@@ -249,6 +249,125 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                         }""")
                         self.assertLessEqual(btn_fs, 12.0, f"Emulator {emu} mixer toolbar font-size too large: {btn_fs}px")
 
+                    # Verify Pan & Width value pairing on emulators showing both knobs (ableton, fl, reaper, default)
+                    if emu in ("ableton", "fl", "reaper", "default"):
+                        pan_pair = page.evaluate("""() => {
+                            const s = document.querySelector('.strip:not(.master)');
+                            if (!s) return { ok: false, reason: 'no_strip' };
+                            const panRow = s.querySelector('.pan-stereo-row');
+                            const widthRow = s.querySelector('.pan-stereo-val');
+                            const panTxt = (panRow && panRow.textContent || '').trim();
+                            const widthTxt = (widthRow && widthRow.textContent || '').trim();
+                            return { ok: !panTxt.includes('%') && widthTxt.includes('%'), panTxt, widthTxt };
+                        }""")
+                        self.assertTrue(pan_pair.get("ok"), f"Emulator {emu} Pan/Width value pairing broken: {pan_pair}")
+
+                ctx.close()
+            finally:
+                browser.close()
+
+    def test_plug_and_play_hotkeys_and_single_browser_selection(self):
+        """Real-Chrome regression gate for plug-and-play hotkeys across all 6 DAWs + single active browser item."""
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+                page = ctx.new_page()
+                page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
+                page.evaluate("() => { if (HX.layoutMode) HX.layoutMode.set('advanced'); }")
+
+                def enter(emu):
+                    page.evaluate(f"() => {{ HX.emulator.set('{emu}', {{ silent: true }}); if (HX.setView) HX.setView('arrange'); if (HX.select && HX.S.session.tracks[0]) HX.select(HX.S.session.tracks[0].id); document.body.focus(); }}")
+                    page.wait_for_timeout(100)
+
+                def st():
+                    return page.evaluate("""() => {
+                        const app = document.getElementById('app');
+                        const insp = document.getElementById('logicInspectorPane');
+                        const activeBr = document.querySelectorAll('#browser .br-cat.on, #browser .br-cat.sel, #browser .br-row.on').length;
+                        return {
+                            view: HX.S && HX.S.ui && HX.S.ui.view,
+                            browserOpen: app ? !app.classList.contains('browser-min') : false,
+                            bottomOpen: app ? !app.classList.contains('bottom-min') : false,
+                            bottomTab: (HX.S && HX.S.ui && HX.S.ui.bottom) || 'devices',
+                            logicInsp: !!(app && app.classList.contains('logic-inspector-open') && insp && !insp.hidden),
+                            ptMode: document.querySelector('.emu-pt-mode.on')?.textContent?.trim() || null,
+                            activeBr,
+                        };
+                    }""")
+
+                # Logic Pro: I (Inspector), Y (Library), B (Smart Controls), X (Mixer), E (Editors)
+                enter("logic")
+                self.assertTrue(st()["logicInsp"])
+                page.keyboard.press("i"); page.wait_for_timeout(60)
+                self.assertFalse(st()["logicInsp"])
+                page.keyboard.press("i"); page.wait_for_timeout(60)
+                self.assertTrue(st()["logicInsp"])
+                page.keyboard.press("x"); page.wait_for_timeout(60)
+                self.assertEqual(st()["view"], "mixer")
+                page.keyboard.press("x"); page.wait_for_timeout(60)
+                self.assertEqual(st()["view"], "arrange")
+                page.keyboard.press("e"); page.wait_for_timeout(60)
+                self.assertTrue(st()["bottomOpen"] and st()["bottomTab"] == "clip")
+
+                # GarageBand: Y (Library), B (Smart Controls), E (Editors)
+                enter("gb")
+                self.assertLessEqual(st()["activeBr"], 1, "GB browser must highlight at most 1 active category")
+                page.keyboard.press("y"); page.wait_for_timeout(60)
+                self.assertFalse(st()["browserOpen"])
+                page.keyboard.press("e"); page.wait_for_timeout(60)
+                self.assertTrue(st()["bottomOpen"] and st()["bottomTab"] == "clip")
+
+                # Pro Tools: Cmd+= (Mix/Edit), F1-F4 modes
+                enter("pt")
+                page.keyboard.press("Meta+="); page.wait_for_timeout(60)
+                self.assertEqual(st()["view"], "mixer")
+                page.keyboard.press("Meta+="); page.wait_for_timeout(60)
+                self.assertEqual(st()["view"], "arrange")
+                page.keyboard.press("F2"); page.wait_for_timeout(60)
+                self.assertEqual(st()["ptMode"], "SLIP")
+                page.keyboard.press("F4"); page.wait_for_timeout(60)
+                self.assertEqual(st()["ptMode"], "GRID")
+
+                # Ableton Live: Tab (Session/Arrange), Shift+Tab (Device/Clip), Cmd+Opt+B/L
+                enter("ableton")
+                page.keyboard.press("Tab"); page.wait_for_timeout(60)
+                self.assertEqual(st()["view"], "session")
+                page.keyboard.press("Tab"); page.wait_for_timeout(60)
+                self.assertEqual(st()["view"], "arrange")
+                t0 = st()["bottomTab"]
+                page.keyboard.press("Shift+Tab"); page.wait_for_timeout(60)
+                self.assertNotEqual(st()["bottomTab"], t0)
+
+                # FL Studio: single active browser row, F9/F6/F5/F7
+                enter("fl")
+                self.assertLessEqual(st()["activeBr"], 1, "FL browser must highlight at most 1 active category")
+                page.keyboard.press("F9"); page.wait_for_timeout(60)
+                self.assertEqual(st()["view"], "mixer")
+                page.keyboard.press("F6"); page.wait_for_timeout(60)
+                self.assertEqual(st()["view"], "session")
+                page.keyboard.press("F5"); page.wait_for_timeout(60)
+                self.assertEqual(st()["view"], "arrange")
+                page.keyboard.press("F7"); page.wait_for_timeout(60)
+                self.assertTrue(st()["bottomOpen"] and st()["bottomTab"] == "clip")
+
+                # REAPER: Cmd+M (Mixer), Cmd+Opt+X (Media Explorer), F (FX Chain)
+                enter("reaper")
+                page.keyboard.press("Meta+m"); page.wait_for_timeout(60)
+                self.assertEqual(st()["view"], "mixer")
+                page.keyboard.press("Meta+m"); page.wait_for_timeout(60)
+                self.assertEqual(st()["view"], "arrange")
+                page.keyboard.press("Meta+Alt+x"); page.wait_for_timeout(60)
+                self.assertTrue(st()["browserOpen"])
+                page.keyboard.press("f"); page.wait_for_timeout(60)
+                self.assertTrue(st()["bottomOpen"] and st()["bottomTab"] == "devices")
+
                 ctx.close()
             finally:
                 browser.close()
