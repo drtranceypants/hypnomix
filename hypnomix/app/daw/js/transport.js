@@ -427,12 +427,15 @@
   /* engine poll (connected only): live.js */
   HX.startPoll = () => HX.liveEngine.start();
 
-  /* ── frame loop ── */
+  /* ── frame loop (pauses cleanly when tab is hidden) ── */
   const frameFns = [];
   HX.onFrame = (fn) => frameFns.push(fn);
   let lastT = performance.now();
+  let mainRafId = null;
   function frame(now) {
-    requestAnimationFrame(frame);
+    mainRafId = null;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    mainRafId = requestAnimationFrame(frame);
     const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
     if (S.session) {
       const t0 = performance.now();
@@ -451,7 +454,21 @@
       T.frameMax = Math.max(T.frameMax || 0, ms);
     }
   }
-  requestAnimationFrame(frame);
+  mainRafId = requestAnimationFrame(frame);
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopClickTimer();
+        if (mainRafId != null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(mainRafId);
+          mainRafId = null;
+        }
+      } else if (mainRafId == null) {
+        lastT = performance.now();
+        mainRafId = requestAnimationFrame(frame);
+      }
+    });
+  }
 
   /* ── session clip launches, quantized to the next bar ── */
   HX.launch = function (trackId, sceneIdx, opts) {
@@ -727,9 +744,21 @@
     } catch (e) {}
   }
   let clickTimer = null;
+  function stopClickTimer() {
+    if (clickTimer != null) {
+      clearInterval(clickTimer);
+      clickTimer = null;
+    }
+  }
   function startClickTimer() {
     if (clickTimer || typeof setInterval !== 'function') return;
-    clickTimer = setInterval(() => { try { if (T.playing && T.metro && S.session) metronome(HX.pos()); } catch (e) {} }, 25);
+    clickTimer = setInterval(() => {
+      if (!T.playing || !T.metro || !S.session || (typeof document !== 'undefined' && document.hidden)) {
+        stopClickTimer();
+        return;
+      }
+      try { metronome(HX.pos()); } catch (e) {}
+    }, 25);
   }
 
   /* ── tempo, tap tempo and time signature editing (kept in its own block for clean merges) ── */

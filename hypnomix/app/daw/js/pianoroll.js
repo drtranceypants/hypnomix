@@ -3329,8 +3329,13 @@
       }
     }
 
+    if (state._gridRO && typeof state._gridRO.disconnect === 'function') {
+      try { state._gridRO.disconnect(); } catch (_) {}
+      state._gridRO = null;
+    }
     if (typeof ResizeObserver === 'function') {
-      new ResizeObserver(() => { state.dirty = true; requestAnimationFrame(draw); }).observe(gridWrap);
+      state._gridRO = new ResizeObserver(() => { state.dirty = true; requestAnimationFrame(draw); });
+      state._gridRO.observe(gridWrap);
     }
 
     updateMpeBadge(t.id, c);

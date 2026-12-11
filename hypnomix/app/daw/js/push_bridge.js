@@ -3578,7 +3578,7 @@
           }
         });
       }
-    } else if (force || now - st.lastStatePushMs >= 400) {
+    } else if (st.hardwareConnected && (force || now - st.lastStatePushMs >= 400)) {
       st.lastStatePushMs = now;
       const sessionTracksPayload = getSessionTracks().slice(0, 8).map((t) => ({
         id: t.id,
@@ -3798,21 +3798,33 @@
     }
     startSseStream();
     if (!eventsTimer) {
+      let lastEventsPollMs = 0;
+      let eventsBackoffMs = 64;
       eventsTimer = setInterval(async () => {
-        if (sseConnected && sseSource && sseSource.readyState === 1) return; // Instant SSE push active (<2ms); skip redundant HTTP polling
+        if (sseConnected && sseSource && sseSource.readyState === 1) { eventsBackoffMs = 64; return; } // Instant SSE push active (<2ms)
         if (st.eventsInFlight) return;
         if (typeof document !== 'undefined' && document.hidden) return;
+        const nowEv = Date.now();
+        const interval = st.hardwareConnected ? 24 : eventsBackoffMs;
+        if (nowEv - lastEventsPollMs < interval) return;
+        lastEventsPollMs = nowEv;
         st.eventsInFlight = true;
         try {
           const res = await apiGet('/api/daw/push/events?since=' + st.eventSeq);
-          applyFastEventPayload(res);
+          if (res) {
+            eventsBackoffMs = st.hardwareConnected ? 24 : 500;
+            applyFastEventPayload(res);
+          } else {
+            eventsBackoffMs = Math.min(3000, eventsBackoffMs * 2);
+          }
         } finally {
           st.eventsInFlight = false;
         }
-      }, 16);
+      }, 24);
     }
     if (!pollTimer) {
       pollTimer = setInterval(async () => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         const res = await apiGet('/api/daw/push/status?since=' + st.eventSeq);
         if (res) ingestServerStatus(res);
       }, 750);

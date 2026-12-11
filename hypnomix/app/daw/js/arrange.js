@@ -383,7 +383,7 @@
 
   HX.on('theme', readColors);
   function readColors() {
-    ['--bg0', '--bg1', '--bg2', '--bg3', '--grid1', '--grid2', '--tx0', '--tx1', '--tx2', '--tx3', '--acc', '--acc-2', '--ai', '--ai-2', '--line', '--line2', '--bad', '--warn', '--ui'].forEach((k) => (colors[k] = HX.css(k)));
+    ['--bg0', '--bg1', '--bg2', '--bg3', '--grid1', '--grid2', '--tx0', '--tx1', '--tx2', '--tx3', '--acc', '--acc-2', '--ai', '--ai-2', '--line', '--line2', '--ok', '--bad', '--warn', '--ui'].forEach((k) => (colors[k] = HX.css(k)));
     colors.clipFont = '600 9.5px ' + (colors['--ui'] || 'sans-serif');
     const th = document.documentElement.dataset.theme;
     colors.light = th === 'light' || th === 'paper' || th === 'session-classic';
@@ -2014,6 +2014,7 @@
       const r = hdrRefs[id], t = HX.track(id); if (!t) continue;
       const rowH = trackRowHeight(t);
       r.el.style.height = rowH + 'px';
+      r._mh = 0;
       const tier = TV.tier(rowH);
       ['s', 'm', 'l'].forEach((k) => r.el.classList.toggle('th-' + k, k === tier));
       r.el.classList.toggle('th-compact-sub', rowH < 72);
@@ -2255,7 +2256,7 @@
       if (f.status === 'skipped') return;
       const r = R.find((r) => r.t.id === f.track); if (!r || !inView(r)) return;
       const x = Math.round(X(f.at)) + 0.5;
-      ctx.fillStyle = f.status === 'approved' ? HX.css('--ok') : colors['--ai'];
+      ctx.fillStyle = f.status === 'approved' ? (colors['--ok'] || HX.css('--ok')) : colors['--ai'];
       ctx.beginPath(); ctx.moveTo(x - 4, r.y + 1); ctx.lineTo(x + 4, r.y + 1); ctx.lineTo(x, r.y + 6); ctx.fill();
     });
     drawTop(w);
@@ -4844,15 +4845,19 @@
         };
         go(x, startY);
         const mv = (ev) => go(ev.clientX - rect.left, ev.clientY);
+        const endOv = () => { topCv.removeEventListener('pointermove', mv); topCv.removeEventListener('pointerup', endOv); topCv.removeEventListener('pointercancel', endOv); };
         topCv.addEventListener('pointermove', mv);
-        topCv.addEventListener('pointerup', () => topCv.removeEventListener('pointermove', mv), { once: true });
+        topCv.addEventListener('pointerup', endOv);
+        topCv.addEventListener('pointercancel', endOv);
         return;
       }
       if (e.shiftKey) { /* shift-drag sets the loop */
         const s0 = snap(B(x));
         const mv = (ev) => { const s1 = snap(B(ev.clientX - rect.left)); S.session.loop.start = Math.min(s0, s1); S.session.loop.end = Math.max(s0, s1) || s0 + 4; if (S.session.loop.end + 16 > S.session.lengthBeats) S.session.lengthBeats = Math.ceil((S.session.loop.end + 16) / 4) * 4; S.session.loop.on = true; A.dirty = true; HX.emit('transport'); };
+        const endLp = () => { topCv.removeEventListener('pointermove', mv); topCv.removeEventListener('pointerup', endLp); topCv.removeEventListener('pointercancel', endLp); if (S.session.loop.on) HX.setLoopRange(S.session.loop.start, S.session.loop.end, true); };
         topCv.addEventListener('pointermove', mv);
-        topCv.addEventListener('pointerup', () => { topCv.removeEventListener('pointermove', mv); if (S.session.loop.on) HX.setLoopRange(S.session.loop.start, S.session.loop.end, true); }, { once: true });
+        topCv.addEventListener('pointerup', endLp);
+        topCv.addEventListener('pointercancel', endLp);
         return;
       }
       const lh = loopHit(x, y);

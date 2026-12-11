@@ -1357,18 +1357,34 @@
       g.restore();
     }
 
+    const lastSlotWheelSig = new Array(8).fill('');
+    let vuIdleTicks = 0;
+
     function animationFrame() {
       if (!mounted) return;
       if (isViewActive() && !(typeof document !== 'undefined' && document.hidden)) {
         const audio = engine();
         const frameNow = nowMs();
+        let anySlotActive = false;
         if (audio) {
           const st = audio.getState();
           for (let i = 0; i < 8; i++) {
-            drawSlotWheel(i, st.slots[i], frameNow, st.timingMode);
+            const sl = st.slots[i];
+            const isDynamic = !!(sl && (sl.state === 'playing' || sl.state === 'recording' || sl.state === 'overdubbing' || sl.state === 'armed' || sl.state === 'countin' || sl.pending || sl.flashUntil > frameNow || (ui.holdSlot === i)));
+            if (isDynamic) anySlotActive = true;
+            const sig = sl
+              ? [sl.state, sl.hasAudio ? 1 : 0, sl.muted ? 1 : 0, sl.solo ? 1 : 0, sl.volume, sl.fxEnabled ? 1 : 0, st.timingMode, ui.pageOffset || 0].join('|')
+              : 'null';
+            if (isDynamic || lastSlotWheelSig[i] !== sig) {
+              lastSlotWheelSig[i] = sig;
+              drawSlotWheel(i, sl, frameNow, st.timingMode);
+            }
           }
         }
-        drawStereoVu();
+        if (anySlotActive || vuIdleTicks < 20) {
+          vuIdleTicks = anySlotActive ? 0 : (vuIdleTicks + 1);
+          drawStereoVu();
+        }
       }
       rafId = root.requestAnimationFrame(animationFrame);
     }

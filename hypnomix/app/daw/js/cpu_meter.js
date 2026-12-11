@@ -207,6 +207,7 @@
   function startPoll() {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (HX.mcp && HX.mcp.connected) poll();
     }, POLL_MS);
   }

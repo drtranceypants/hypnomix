@@ -551,14 +551,19 @@
     if (prev === 'dj' && v !== 'dj' && djSavedPanels) {
       app.classList.toggle('bottom-min', djSavedPanels.bottom);
       djSavedPanels = null;
-    } else if (prev === 'modular' && v !== 'modular' && modularSavedPanels) {
-      app.classList.toggle('browser-min', modularSavedPanels.browser);
-      app.classList.toggle('bottom-min', modularSavedPanels.bottom);
-      app.classList.toggle('dock-min', modularSavedPanels.dock);
-      modularSavedPanels = null;
-    } else if (prev === 'looper' && v !== 'looper' && looperSavedBottom !== null) {
-      app.classList.toggle('bottom-min', looperSavedBottom);
-      looperSavedBottom = null;
+    } else if (prev === 'modular' && v !== 'modular') {
+      if (modularSavedPanels) {
+        app.classList.toggle('browser-min', modularSavedPanels.browser);
+        app.classList.toggle('bottom-min', modularSavedPanels.bottom);
+        app.classList.toggle('dock-min', modularSavedPanels.dock);
+        modularSavedPanels = null;
+      }
+      if (HX.modularRack && typeof HX.modularRack.unmount === 'function') HX.modularRack.unmount();
+    } else if (prev === 'looper' && v !== 'looper') {
+      if (looperSavedBottom !== null) {
+        app.classList.toggle('bottom-min', looperSavedBottom);
+        looperSavedBottom = null;
+      }
       if (HX.looperView && typeof HX.looperView.unmount === 'function') HX.looperView.unmount();
     } else if (prev === 'controller' && v !== 'controller') {
       if (controllerSavedPanels) {

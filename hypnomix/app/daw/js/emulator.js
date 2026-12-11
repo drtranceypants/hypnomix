@@ -758,23 +758,58 @@
     return bar + '|' + beat + '|' + ticks;
   }
 
+  let _counterEls = null;
+  function getCounterEls() {
+    if (_counterEls && _counterEls.bar === toolbarEl) return _counterEls;
+    _counterEls = {
+      bar: toolbarEl,
+      posTime: query('#posTime'),
+      ptMain: query('#ptCounterMain'),
+      ptSub: query('#ptCounterSub'),
+      ptSelStart: query('#ptSelStart'),
+      ptSelEnd: query('#ptSelEnd'),
+      ptSelLen: query('#ptSelLen'),
+      ablPos: query('#ablPos'),
+      ablBpm: query('#ablBpm'),
+      ablBpmVal: query('#ablBpmVal'),
+      ablTimeSig: query('#ablTimeSig'),
+      ablTimeSigVal: query('#ablTimeSigVal'),
+      ablCpu: query('#ablCpu'),
+      logicBar: query('#logicLcdBar'),
+      logicBeat: query('#logicLcdBeat'),
+      logicDiv: query('#logicLcdDiv'),
+      logicTick: query('#logicLcdTick'),
+      logicTempo: query('#logicLcdTempo'),
+      logicSig: query('#logicLcdSig'),
+      logicKey: query('#logicLcdKey'),
+      gbBar: query('#gbLcdBar'),
+      gbBeat: query('#gbLcdBeat'),
+      gbTempo: query('#gbLcdTempo'),
+      gbSig: query('#gbLcdSig'),
+      gbKey: query('#gbLcdKey'),
+    };
+    return _counterEls;
+  }
+
   function syncPtCounters() {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const cur = get();
+    const els = getCounterEls();
     const bbt = parseBBT();
-    const timeEl = query('#posTime');
+    const timeEl = els.posTime || query('#posTime');
     const timeTxt = (timeEl && timeEl.textContent && timeEl.textContent.trim()) || '0:00.000';
 
-    if (cur === 'pt' || query('#ptCounterMain')) {
-      const mainEl = query('#ptCounterMain');
-      const subEl = query('#ptCounterSub');
+    if (cur === 'pt' || els.ptMain) {
+      const mainEl = els.ptMain || query('#ptCounterMain');
+      const subEl = els.ptSub || query('#ptCounterSub');
       const ticks = String(Math.max(0, (bbt.sub - 1) * 240)).padStart(3, '0');
       const curBbt = bbt.bar + '|' + bbt.beat + '|' + ticks;
       setTextIfChanged(mainEl, curBbt);
       setTextIfChanged(subEl, timeTxt);
 
-      const selStartEl = query('#ptSelStart');
-      const selEndEl = query('#ptSelEnd');
-      const selLenEl = query('#ptSelLen');
+      const selStartEl = els.ptSelStart || query('#ptSelStart');
+      const selEndEl = els.ptSelEnd || query('#ptSelEnd');
+      const selLenEl = els.ptSelLen || query('#ptSelLen');
       if (selStartEl || selEndEl || selLenEl) {
         const ts = HX.S && HX.S.ui && HX.S.ui.timeSel;
         if (ts && typeof ts.start === 'number' && typeof ts.end === 'number' && ts.end > ts.start + 1e-6) {
@@ -792,30 +827,30 @@
     }
 
     if (cur === 'ableton') {
-      setTextIfChanged(query('#ablPos'), bbt.bar + '.' + bbt.beat + '.' + bbt.sub);
-      const ablBpmBtn = query('#ablBpm');
+      setTextIfChanged(els.ablPos || query('#ablPos'), bbt.bar + '.' + bbt.beat + '.' + bbt.sub);
+      const ablBpmBtn = els.ablBpm || query('#ablBpm');
       if (!ablBpmBtn || !ablBpmBtn.classList.contains('editing')) {
-        setTextIfChanged(query('#ablBpmVal') || ablBpmBtn, getTempoText());
+        setTextIfChanged(els.ablBpmVal || query('#ablBpmVal') || ablBpmBtn, getTempoText());
       }
-      const ablTsBtn = query('#ablTimeSig');
+      const ablTsBtn = els.ablTimeSig || query('#ablTimeSig');
       if (!ablTsBtn || !ablTsBtn.classList.contains('editing')) {
-        setTextIfChanged(query('#ablTimeSigVal') || ablTsBtn, getTimeSigText());
+        setTextIfChanged(els.ablTimeSigVal || query('#ablTimeSigVal') || ablTsBtn, getTimeSigText());
       }
-      setTextIfChanged(query('#ablCpu'), getCpuText());
+      setTextIfChanged(els.ablCpu || query('#ablCpu'), getCpuText());
     } else if (cur === 'logic') {
       const ticks = String(Math.max(0, (bbt.sub - 1) * 60)).padStart(3, '0');
-      setTextIfChanged(query('#logicLcdBar'), String(bbt.bar));
-      setTextIfChanged(query('#logicLcdBeat'), String(bbt.beat));
-      setTextIfChanged(query('#logicLcdDiv'), String(bbt.sub));
-      setTextIfChanged(query('#logicLcdTick'), ticks);
-      setTextIfChanged(query('#logicLcdTempo'), getTempoText());
-      setTextIfChanged(query('#logicLcdSig'), getTimeSigText());
-      setTextIfChanged(query('#logicLcdKey'), getKeyText());
+      setTextIfChanged(els.logicBar || query('#logicLcdBar'), String(bbt.bar));
+      setTextIfChanged(els.logicBeat || query('#logicLcdBeat'), String(bbt.beat));
+      setTextIfChanged(els.logicDiv || query('#logicLcdDiv'), String(bbt.sub));
+      setTextIfChanged(els.logicTick || query('#logicLcdTick'), ticks);
+      setTextIfChanged(els.logicTempo || query('#logicLcdTempo'), getTempoText());
+      setTextIfChanged(els.logicSig || query('#logicLcdSig'), getTimeSigText());
+      setTextIfChanged(els.logicKey || query('#logicLcdKey'), getKeyText());
     } else if (cur === 'gb') {
-      setTextIfChanged(query('#gbLcdBar'), String(bbt.bar).padStart(3, '0'));
-      setTextIfChanged(query('#gbLcdBeat'), String(bbt.beat));
-      setTextIfChanged(query('#gbLcdTempo'), String(Math.round(parseFloat(getTempoText()) || 92)));
-      setTextIfChanged(query('#gbLcdSig'), getTimeSigText());
+      setTextIfChanged(els.gbBar || query('#gbLcdBar'), String(bbt.bar).padStart(3, '0'));
+      setTextIfChanged(els.gbBeat || query('#gbLcdBeat'), String(bbt.beat));
+      setTextIfChanged(els.gbTempo || query('#gbLcdTempo'), String(Math.round(parseFloat(getTempoText()) || 92)));
+      setTextIfChanged(els.gbSig || query('#gbLcdSig'), getTimeSigText());
       setTextIfChanged(query('#gbLcdKey'), getKeyText());
     }
   }
