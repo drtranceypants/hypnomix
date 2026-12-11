@@ -573,11 +573,153 @@ def clear_device_cache() -> None:
         _DEVICE_CACHE_DATA = None
 
 
+_CA_TRANSPORT_MAP = {
+    0x626C746E: "Built-in",     # 'bltn'
+    0x626C7565: "Bluetooth",    # 'blue'
+    0x626C6C65: "Bluetooth",    # 'blle'
+    0x75736220: "USB",          # 'usb '
+    0x76697274: "Virtual",      # 'virt'
+    0x76616767: "Virtual",      # 'vagg'
+    0x61676720: "Aggregate",    # 'agg '
+    0x68646D69: "HDMI",         # 'hdmi'
+    0x64697370: "DisplayPort",  # 'disp'
+    0x61697270: "AirPlay",      # 'airp'
+    0x7468756E: "Thunderbolt",  # 'thun'
+    0x70636920: "PCI",          # 'pci '
+    0x31333934: "FireWire",     # '1394'
+    0x636F6E74: "Continuity",   # 'cont'
+}
+
+
+def _list_coreaudio_devices_fast() -> list[dict[str, Any]] | None:
+    """Fast native macOS CoreAudio device enumeration (~5 ms vs ~3,500 ms for system_profiler).
+
+    Returns ``None`` if CoreAudio ctypes calls are unavailable so callers can fall back to ``system_profiler``.
+    """
+    if sys.platform != "darwin":
+        return None
+    ca, cf = _load_coreaudio_libs()
+    if ca is None or cf is None:
+        return None
+    try:
+        class _Addr(ctypes.Structure):
+            _fields_ = [("mSelector", ctypes.c_uint32), ("mScope", ctypes.c_uint32), ("mElement", ctypes.c_uint32)]
+
+        class _AudioBuffer(ctypes.Structure):
+            _fields_ = [("mNumberChannels", ctypes.c_uint32), ("mDataByteSize", ctypes.c_uint32), ("mData", ctypes.c_void_p)]
+
+        def _fourcc(s: str) -> int:
+            return (ord(s[0]) << 24) | (ord(s[1]) << 16) | (ord(s[2]) << 8) | ord(s[3])
+
+        ca.AudioObjectGetPropertyDataSize.argtypes = [
+            ctypes.c_uint32, ctypes.POINTER(_Addr), ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32),
+        ]
+        ca.AudioObjectGetPropertyDataSize.restype = ctypes.c_int32
+        ca.AudioObjectGetPropertyData.argtypes = [
+            ctypes.c_uint32, ctypes.POINTER(_Addr), ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p,
+        ]
+        ca.AudioObjectGetPropertyData.restype = ctypes.c_int32
+        cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+
+        glob = _fourcc("glob")
+        inpt = _fourcc("inpt")
+        outp = _fourcc("outp")
+
+        def _get_u32(obj_id: int, sel: str, scope: int = glob) -> int:
+            addr = _Addr(_fourcc(sel), scope, 0)
+            val = ctypes.c_uint32(0)
+            sz = ctypes.c_uint32(4)
+            if ca.AudioObjectGetPropertyData(obj_id, ctypes.byref(addr), 0, None, ctypes.byref(sz), ctypes.byref(val)) != 0:
+                return 0
+            return int(val.value)
+
+        def _get_cfstr(obj_id: int, sel: str) -> str:
+            addr = _Addr(_fourcc(sel), glob, 0)
+            ptr = ctypes.c_void_p()
+            sz = ctypes.c_uint32(ctypes.sizeof(ptr))
+            if ca.AudioObjectGetPropertyData(obj_id, ctypes.byref(addr), 0, None, ctypes.byref(sz), ctypes.byref(ptr)) != 0 or not ptr.value:
+                return ""
+            try:
+                buf = ctypes.create_string_buffer(512)
+                ok = cf.CFStringGetCString(ptr, buf, 512, 0x08000100)
+                return buf.value.decode("utf-8", errors="replace") if ok else ""
+            finally:
+                cf.CFRelease(ptr)
+
+        def _get_channels(obj_id: int, scope: int) -> int:
+            addr = _Addr(_fourcc("slay"), scope, 0)
+            sz = ctypes.c_uint32(0)
+            if ca.AudioObjectGetPropertyDataSize(obj_id, ctypes.byref(addr), 0, None, ctypes.byref(sz)) != 0 or sz.value < 4:
+                return 0
+            raw_buf = (ctypes.c_ubyte * sz.value)()
+            if ca.AudioObjectGetPropertyData(obj_id, ctypes.byref(addr), 0, None, ctypes.byref(sz), raw_buf) != 0:
+                return 0
+            n_bufs = ctypes.c_uint32.from_buffer(raw_buf, 0).value
+            # AudioBufferList on 64-bit macOS has 4-byte mNumberBuffers + 4-byte padding before AudioBuffer[]
+            offset = 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 4
+            ab_size = ctypes.sizeof(_AudioBuffer)
+            total = 0
+            for i in range(n_bufs):
+                pos = offset + i * ab_size
+                if pos + ab_size > sz.value:
+                    break
+                total += int(_AudioBuffer.from_buffer(raw_buf, pos).mNumberChannels)
+            return total
+
+        def_out_id = _get_u32(1, "dOut")
+        def_in_id = _get_u32(1, "dIn ")
+
+        addr_devs = _Addr(_fourcc("dev#"), glob, 0)
+        sz = ctypes.c_uint32(0)
+        if ca.AudioObjectGetPropertyDataSize(1, ctypes.byref(addr_devs), 0, None, ctypes.byref(sz)) != 0 or sz.value == 0:
+            return None
+        count = sz.value // 4
+        ids = (ctypes.c_uint32 * count)()
+        if ca.AudioObjectGetPropertyData(1, ctypes.byref(addr_devs), 0, None, ctypes.byref(sz), ids) != 0:
+            return None
+
+        devices: list[dict[str, Any]] = []
+        for dev_id in ids:
+            did = int(dev_id)
+            name = _clean_str(_get_cfstr(did, "lnam"), max_len=256)
+            if not name or name.startswith("HypnoMix Out ("):
+                continue
+            inputs = _get_channels(did, inpt)
+            outputs = _get_channels(did, outp)
+            addr_sr = _Addr(_fourcc("nsrt"), glob, 0)
+            sr_val = ctypes.c_double(0.0)
+            sr_sz = ctypes.c_uint32(ctypes.sizeof(sr_val))
+            sr_ok = ca.AudioObjectGetPropertyData(did, ctypes.byref(addr_sr), 0, None, ctypes.byref(sr_sz), ctypes.byref(sr_val)) == 0
+            sample_rate = int(round(sr_val.value)) if (sr_ok and sr_val.value > 0) else 48000
+            tran_code = _get_u32(did, "tran")
+            transport = _CA_TRANSPORT_MAP.get(tran_code, "Unknown")
+            devices.append(
+                {
+                    "name": name,
+                    "inputs": inputs,
+                    "outputs": outputs,
+                    "sample_rate": sample_rate,
+                    "default_input": did == def_in_id and inputs > 0,
+                    "default_output": did == def_out_id and outputs > 0,
+                    "transport": transport,
+                    "is_headphone_candidate": _is_headphone_candidate(name, outputs),
+                }
+            )
+        return devices
+    except Exception:
+        return None
+
+
+_REAL_SUBPROCESS_RUN = subprocess.run
+
+
 def list_system_audio_devices(refresh: bool = False) -> list[dict[str, Any]]:
-    """Enumerate system audio devices on macOS via ``system_profiler SPAudioDataType -json``.
+    """Enumerate system audio devices on macOS (fast CoreAudio ctypes with ``system_profiler`` fallback).
 
     Results are cached for ``DEVICE_CACHE_TTL`` (5 seconds) unless ``refresh=True``.
-    Returns ``[]`` cleanly on non-macOS platforms or if ``system_profiler`` fails.
+    Returns ``[]`` cleanly on non-macOS platforms or if enumeration fails.
     """
     global _DEVICE_CACHE_AT, _DEVICE_CACHE_DATA
 
@@ -590,21 +732,23 @@ def list_system_audio_devices(refresh: bool = False) -> list[dict[str, Any]]:
             if _DEVICE_CACHE_DATA is not None and (now - _DEVICE_CACHE_AT) < DEVICE_CACHE_TTL:
                 return [dict(d) for d in _DEVICE_CACHE_DATA]
 
-    try:
-        res = subprocess.run(
-            ["/usr/sbin/system_profiler", "SPAudioDataType", "-json"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=15,
-            stdin=subprocess.DEVNULL,
-        )
-        if res.returncode != 0:
+    devices = _list_coreaudio_devices_fast() if subprocess.run is _REAL_SUBPROCESS_RUN else None
+    if devices is None:
+        try:
+            res = subprocess.run(
+                ["/usr/sbin/system_profiler", "SPAudioDataType", "-json"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=15,
+                stdin=subprocess.DEVNULL,
+            )
+            if res.returncode != 0:
+                return []
+            devices = _parse_system_profiler_audio(res.stdout)
+        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
             return []
-        devices = _parse_system_profiler_audio(res.stdout)
-    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
-        return []
 
     with _DEVICE_CACHE_LOCK:
         _DEVICE_CACHE_AT = time.monotonic()

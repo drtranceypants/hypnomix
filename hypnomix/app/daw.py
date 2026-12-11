@@ -316,10 +316,15 @@ def _replace_device_arg(argv, flag, value):
 
 def default_output():
     """The Mac's default output device (System Settings → Sound → Output), or "" when it can't be read.
-    The engine's CoreAudio backend otherwise takes the first device in its list, which may be a virtual one (a
-    loopback driver) that never answers, and then the engine hangs before it is ready."""
+    Uses fast native CoreAudio ctypes (~5 ms) with ``system_profiler`` fallback so engine startup never stalls."""
     if sys.platform != "darwin":
         return ""
+    try:
+        for dev in daw_audio.list_system_audio_devices():
+            if dev.get("default_output") and dev.get("name"):
+                return str(dev["name"])
+    except Exception:
+        pass
     try:
         r = subprocess.run(["/usr/sbin/system_profiler", "SPAudioDataType", "-json"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=15, stdin=subprocess.DEVNULL)
@@ -2804,7 +2809,26 @@ class Engine:
                     argv = _replace_device_arg(argv, "--input-device", self._override_input_device)
                 if sys.platform == "darwin":
                     eff_out = _extract_opt_value(argv, "--output-device")
-                    if eff_out:
+                    if eff_out and eff_out.strip().lower() not in ("default", "none"):
+                        # Fast pre-spawn check (~5 ms): if a saved Bluetooth/external output is currently offline,
+                        # fall back to the Mac's default output immediately instead of waiting 30+ s for the engine
+                        # to load all session plugins, fail to open CoreAudio, and reload everything a second time.
+                        try:
+                            raw_ca = daw_audio._ca_list_raw_devices()
+                        except Exception:
+                            raw_ca = []
+                        if raw_ca:
+                            has_out = any(
+                                d.get("out_streams", 0) > 0 and str(d.get("name") or "").strip().lower() == eff_out.strip().lower()
+                                for d in raw_ca
+                            )
+                            if not has_out:
+                                fb_out = default_output()
+                                if fb_out and fb_out.strip().lower() != eff_out.strip().lower():
+                                    self._say(f'(Pre-spawn check: "{eff_out}" is offline — using "{fb_out}")')
+                                    self.notice = f'"{eff_out}" is not connected — automatically switched audio output to "{fb_out}".'
+                                    eff_out = fb_out
+                                    argv = _replace_device_arg(argv, "--output-device", eff_out)
                         bridge = daw_audio.ensure_coreaudio_output_bridge(eff_out)
                         if bridge:
                             argv = _replace_device_arg(argv, "--output-device", bridge)
@@ -4092,12 +4116,89 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp"}
 
 
+_BUNDLE_LOCK = threading.Lock()
+_BUNDLE_CACHE = {}   # "css" | "js" -> (sig_tuple, raw_bytes, file_list)
+_CSS_LINK_RE = re.compile(r'<link\s+rel="stylesheet"\s+href="(css/[^"]+)"\s*/?>')
+_JS_SCRIPT_RE = re.compile(r'<script\s+src="(js/[^"]+)"\s*></script>')
+
+
+def _daw_bundle(kind):
+    """Build and cache an in-memory concatenated CSS or JS bundle from index.html's asset list.
+    Invalidates automatically whenever index.html or any constituent file's (mtime_ns, size) changes."""
+    idx_path = ROOT / "index.html"
+    try:
+        idx_st = idx_path.stat()
+        idx_sig = (idx_st.st_mtime_ns, idx_st.st_size)
+    except OSError:
+        return None
+    pat = _CSS_LINK_RE if kind == "css" else _JS_SCRIPT_RE
+    with _BUNDLE_LOCK:
+        cached = _BUNDLE_CACHE.get(kind)
+        if cached is not None:
+            sig, data, rels = cached
+            try:
+                cur_sig = [idx_sig]
+                for rel in rels:
+                    st = (ROOT / rel).stat()
+                    cur_sig.append((st.st_mtime_ns, st.st_size))
+                if tuple(cur_sig) == sig:
+                    return data
+            except OSError:
+                pass
+    try:
+        html = idx_path.read_text(encoding="utf-8")
+        rels = pat.findall(html)
+        if not rels:
+            return None
+        parts = []
+        sig_list = [idx_sig]
+        sep = b"\n" if kind == "css" else b"\n;\n"
+        for rel in rels:
+            fp = (ROOT / rel).resolve()
+            st = fp.stat()
+            sig_list.append((st.st_mtime_ns, st.st_size))
+            parts.append(fp.read_bytes())
+        data = sep.join(parts)
+    except OSError:
+        return None
+    with _BUNDLE_LOCK:
+        _BUNDLE_CACHE[kind] = (tuple(sig_list), data, rels)
+    return data
+
+
+def _rewrite_html_for_bundles(html):
+    """Collapse 22 CSS <link> tags into css/bundle.css and 100 JS <script> tags into js/bundle.js."""
+    css_inserted = False
+
+    def _sub_css(m):
+        nonlocal css_inserted
+        if not css_inserted:
+            css_inserted = True
+            return '<link rel="stylesheet" href="css/bundle.css">'
+        return ""
+
+    js_inserted = False
+
+    def _sub_js(m):
+        nonlocal js_inserted
+        if not js_inserted:
+            js_inserted = True
+            return '<script src="js/bundle.js"></script>'
+        return ""
+
+    out = _CSS_LINK_RE.sub(_sub_css, html)
+    out = _JS_SCRIPT_RE.sub(_sub_js, out)
+    return out
+
+
 def page(token, nonce):
     """The DAW view's page: the token in, and the nonce on each of its inline scripts (the CSP lets nothing else
     inline run; its other scripts are files of this folder)."""
     from hypnomix.app import update as UP
     html = (ROOT / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", token).replace("__VERSION__", UP.current())
     html = html.replace("<script>", f'<script nonce="{nonce}">')
+    if os.environ.get("HYPNOMIX_NO_BUNDLE") != "1":
+        html = _rewrite_html_for_bundles(html)
     if _personal("personal.css"):
         html = html.replace("</head>", '<link rel="stylesheet" href="personal/personal.css">\n</head>', 1)
     if _personal("personal.js"):
@@ -4189,6 +4290,12 @@ def handle_get(path, q, token):
     if path.startswith("/daw/personal/"):
         f = _personal(path[len("/daw/personal/"):])
         return (200, f.read_bytes(), TYPES[f.suffix]) if f else (404, {"error": "not found"})
+    if path == "/daw/css/bundle.css":
+        data = _daw_bundle("css")
+        return (200, data, TYPES[".css"], _STATIC_HEADERS) if data is not None else (404, {"error": "not found"})
+    if path == "/daw/js/bundle.js":
+        data = _daw_bundle("js")
+        return (200, data, TYPES[".js"], _STATIC_HEADERS) if data is not None else (404, {"error": "not found"})
     if path.startswith("/daw/"):
         return static(path[len("/daw/"):]) or (404, {"error": "not found"})
     if path == "/api/daw/state":
