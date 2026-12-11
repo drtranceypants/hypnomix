@@ -5,6 +5,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-10
+
+`1.4.1` is a fast UI polish and release-pipeline update on top of `1.4.0` (continuing to bundle **Engine `0.6.0`**).
+
+### Fixed
+
+- **Removed redundant floating Info View pill (`daw/css/live_parity.css`, `daw/css/simple_mode.css`, `daw/js/arrange.js`):** hid `#hxInfoView` by default across Simple and Advanced modes (native hover tooltips already describe every control), skipped idle hover work while closed, and fixed `.hx-iv-toggle` wrapping if ever opened programmatically.
+- **Minimalist, spacious Simple Mode (`daw/css/simple_mode.css`):** hid `#transportExtras` (stopping 10 advanced transport controls — Follow, Draw, Clear Solo, Punch In/Out, KEY, MIDI Kbd, Link, S/S, Sync — from leaking back into Simple Mode) and hid advanced Arrangement sub-bar toggles in Simple Mode while keeping Advanced Mode 100% full-featured.
+- **Faster release builds & CI reliability (`packaging/mac/build_dmg.sh`, `.github/workflows/*`):** switched macOS DMGs to Apple `ULFO` (LZFSE) compression with shared `uv` Python/wheel caching, added `stage-release-assets.yml` datacenter asset mirroring, defaulted Mac workflows to `macos-15` with `vars.MAC_RUNNER` override, and bumped Windows headless Edge smoke check to 60s with retry.
+
 ## [1.4.0] - 2026-12-10
 
 `1.4.0` delivers full Ableton Live 12 workflow parity across **HypnoMix Studio** and **Engine `0.6.0`** (Apple Silicon `mac-arm64`, Intel `mac-intel`, and `windows-x64`), alongside in-app unified plug-in/engine updates, oversampled DSP upgrades, and a vastly expanded 7-layer pre-deployment QA gate.
