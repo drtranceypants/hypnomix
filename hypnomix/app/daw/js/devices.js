@@ -653,6 +653,7 @@
 
   function render() {
     const t = HX.track(S.ui.trackId); if (!t || !root) { syncWatches(null); return; }
+    /* the engine's read-back redraws the Clip view: keep the keyboard focus on Normalize… if it was there */
     const hadClipNormFocus = S.ui.bottom === 'clip' && typeof document !== 'undefined' && document.activeElement && document.activeElement.id === 'clipNormBtn';
     const sameTrack = (_lastChainTrackId === t.id);
     const savedScrollLeft = (sameTrack && chain) ? chain.scrollLeft : 0;

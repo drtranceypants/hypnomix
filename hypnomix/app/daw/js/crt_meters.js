@@ -796,6 +796,7 @@
   }
 
   function ensureRaf() {
+    idleFrames = 0;
     if (rafHandle != null || mounted.size === 0) return;
     if (typeof requestAnimationFrame === 'function') {
       rafHandle = requestAnimationFrame(rafTick);

@@ -1241,7 +1241,7 @@ button { cursor: default; }
 .tog::after { content: ""; position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%); z-index: -1; }
 /* the hit areas overlap across the 2 px gaps: z-index -1 inside an isolated row keeps every drawn toggle above its
    neighbours' hit areas, so a tap on the right edge of M never lands on S (or S on record arm) */
-.th-ctl, .s-foot .row, .rec-track-row, .cell > div, .mx-row, .th-btns { isolation: isolate; }
+.th-ctl, .s-foot .row, .s-foot-btns, .s-foot-xf, .sg-togs, .rec-track-row, .cell > div, .mx-row, .th-btns { isolation: isolate; }
 @media (pointer: coarse) {
   .tog::after { width: 32px; height: 32px; }
 }

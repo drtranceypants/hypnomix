@@ -164,6 +164,8 @@ def conf_path():
     return Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix").expanduser() / "daw.json"
 
 
+import copy
+_CONF_LOCK = threading.Lock()
 _CONF_CACHE = {"key": None, "data": {}}
 
 
@@ -174,14 +176,16 @@ def _conf():
         key = (str(p), st.st_mtime_ns, st.st_size)
     except OSError:
         key = (str(p), -1, -1)
-    if _CONF_CACHE["key"] == key:
-        return dict(_CONF_CACHE["data"])
+    with _CONF_LOCK:
+        if _CONF_CACHE["key"] == key:
+            return copy.deepcopy(_CONF_CACHE["data"])
     from hypnomix.core import atomic
     c = atomic.load_json(p, {}, warn=False)
     data = c if isinstance(c, dict) else {}
-    _CONF_CACHE["key"] = key
-    _CONF_CACHE["data"] = data
-    return dict(data)
+    with _CONF_LOCK:
+        _CONF_CACHE["key"] = key
+        _CONF_CACHE["data"] = copy.deepcopy(data)
+    return data
 
 
 def candidates():
@@ -7464,13 +7468,16 @@ def rpc_timeout(raw):
             norm = name.replace("/", "_")
             if norm == "session_import_audio":
                 return 600.0
+            if norm == "cue_set_clip":
+                wait = max(wait, 90.0)
+                all_fast_tools = False
             tool_names.append(norm)
             wait = max(wait, SLOW_TOOLS.get(norm, RPC_TIMEOUT))
             if norm not in FAST_RPC_TOOLS:
                 all_fast_tools = False
         else:
             all_fast_tools = False
-    if b"cue_set_clip" in raw:
+    if (isinstance(raw, (bytes, bytearray)) and b"cue_set_clip" in raw) or (isinstance(raw, str) and "cue_set_clip" in raw):
         wait = max(wait, 90.0)
         all_fast_tools = False
     if all_fast_tools and tool_names and wait == RPC_TIMEOUT:

@@ -72,7 +72,7 @@ const readRow = (label) => {
 
 const checks = {};
 const cases = [
-  { id: 'ableton',   recEv: { key: 'F9' },                    loopEv: { key: 'l', metaKey: true },              splitEv: { key: 'e', metaKey: true },             viewEv: { key: 'Tab' } },
+  { id: 'ableton',   recEv: { key: 'F9' },                    loopEv: { key: 'l' },                             splitEv: { key: 'e', metaKey: true },             viewEv: { key: 'Tab' } },
   { id: 'logic',     recEv: { key: 'r' },                     loopEv: { key: 'c' },                             splitEv: { key: 't', metaKey: true },             viewEv: { key: 'x' } },
   { id: 'pt',        recEv: { key: 'F12' },                   loopEv: { key: 'l', metaKey: true, shiftKey: true }, splitEv: { key: 'e', metaKey: true },          viewEv: { key: '=', metaKey: true } },
   { id: 'flstudio',  recEv: { key: 'r' },                     loopEv: { key: 'l' },                             splitEv: { key: 'c' },                            viewEv: { key: 'F9' } },
@@ -105,7 +105,7 @@ console.log(JSON.stringify({ hasSelect: !!sel, optionCount: sel ? sel.children.l
         self.assertEqual(res["optionCount"], 8)
 
         expected_labels = {
-            "ableton":   ("F9",  "⌘L",  "⌘E", "Tab  (⌥Tab)"),
+            "ableton":   ("F9",  "L",   "⌘E", "Tab  (⌥Tab)"),
             "logic":     ("R",   "C",   "⌘T", "X"),
             "pt":        ("F12", "⇧⌘L", "⌘E", "⌘="),
             "flstudio":  ("R",   "L",   "C",  "F9"),

@@ -41,10 +41,10 @@
       actions: {
         play: { keys: 'Space', binds: ['Space'] },
         record: { keys: 'F9', binds: ['F9'] },
-        loop: { keys: '⌘L', binds: ['Mod+L'] },
-        metronome: { keys: 'O', binds: ['O'] },
+        loop: { keys: 'L', binds: ['L'] },
+        metronome: { keys: 'O  (K)', binds: ['O', 'K'] },
         split: { keys: '⌘E', binds: ['Mod+E'] },
-        mute: { keys: '0', binds: ['0'] },
+        mute: { keys: 'M  (0)', binds: ['M', '0'] },
         solo: { keys: 'S', binds: ['S'] },
         undo: { keys: '⌘Z', binds: ['Mod+Z'] },
         redo: { keys: '⇧⌘Z  (⌘Y)', binds: ['Mod+Shift+Z', 'Mod+Y'] },

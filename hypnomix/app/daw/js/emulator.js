@@ -1925,7 +1925,11 @@
         if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
         const tabBtn = query('#bottom [data-b="devices"]');
         if (tabBtn && typeof tabBtn.click === 'function') tabBtn.click();
-        const eqCard = query('#chain .dev[data-kind*="eq" i], #chain .dev[data-name*="eq" i]');
+        let eqCard = query('#chain .dev[data-cat="eq"]');
+        if (!eqCard) {
+          const allCards = queryAll('#chain .dev');
+          eqCard = allCards.find((el) => /eq/i.test((el.querySelector && el.querySelector('.dev-t b') && el.querySelector('.dev-t b').textContent) || '')) || null;
+        }
         if (eqCard && typeof eqCard.scrollIntoView === 'function') {
           eqCard.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
         }

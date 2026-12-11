@@ -116,7 +116,7 @@ HX.groups.read().then(function () {
 class StripWords(unittest.TestCase):
     def test_names_run_to_two_lines_and_the_send_slot_is_short(self):
         mx, css = read("js/mixer.js"), read("css/live.css")
-        self.assertIn("h('span', { title: t.name }, t.name)", mx)
+        self.assertIn("h('span', { title: dispName }, dispName)", mx)
         self.assertIn("t.isMaster ? 'Out 1/2' : '—'", mx)
         self.assertIn("title: none", mx)
         self.assertIn("-webkit-line-clamp: 2", css)
