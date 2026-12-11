@@ -235,7 +235,7 @@ html[data-emulator="reaper"] .slot.clip {
 }
 
 html[data-emulator="reaper"] .app {
-  --hdr-col: 264px;
+  --hdr-col: 268px;
 }
 
 /* ── 4. REAPER MCP (Mixer Control Panel) & Docker Panels ── */
