@@ -168,6 +168,75 @@
     add('act:tuning', 'Music', 'Song Key & Tuning Systems (.scl)…', 'Change global scale, A4 reference pitch, or Scala tuning', '', 'scale microtonal 432hz scala', () => {
       clickSel('#btnSongKey');
     });
+    add('act:splitClip', 'Edit', 'Split Clip at Playhead', 'Slice selected clip at playhead or time selection', '⌘E', 'cut slice divide region', () => {
+      if (!clickSel('#btnEditSplit') && HX.toast) HX.toast('Select a clip in Arrange view to split', 2000);
+    });
+    add('act:dupClip', 'Edit', 'Duplicate Selected Clip', 'Duplicate selected clip or time selection', '⌘D', 'clone copy region', () => {
+      if (typeof HX.duplicateClip === 'function') HX.duplicateClip();
+      else clickSel('#btnEditDuplicate');
+    });
+    add('act:reverseClip', 'Edit', 'Reverse Selected Clip', 'Reverse audio or MIDI playback of selected clip', 'R', 'backwards flip audio', () => {
+      const cid = HX.S && HX.S.ui && HX.S.ui.clipId;
+      if (typeof HX.reverseClip === 'function' && cid) HX.reverseClip(cid);
+      else if (HX.toast) HX.toast('Select a clip first to reverse it', 2000);
+    });
+    add('act:insertMidi', 'Create', 'Insert Empty MIDI Clip', 'Create a blank MIDI clip at the playhead or selection', '⇧⌘M', 'new midi clip notes', () => {
+      if (typeof HX.insertEmptyMidiClip === 'function') HX.insertEmptyMidiClip();
+    });
+    add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
+      if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
+    });
+    add('act:consolidateScene', 'Session', 'Consolidate Time to New Scene', 'Capture Arrangement loop/selection into a new Session scene', '⇧⌘I', 'ableton live scene capture', () => {
+      if (typeof HX.consolidateTimeToNewScene === 'function') HX.consolidateTimeToNewScene();
+    });
+    add('act:foldAll', 'Track', 'Fold All Track Groups', 'Collapse every track group in Arrange & Mixer', '', 'collapse hide groups', () => {
+      if (HX.groups && typeof HX.groups.foldAll === 'function') HX.groups.foldAll(true);
+    });
+    add('act:unfoldAll', 'Track', 'Unfold All Track Groups', 'Expand every track group in Arrange & Mixer', '', 'expand show groups', () => {
+      if (HX.groups && typeof HX.groups.foldAll === 'function') HX.groups.foldAll(false);
+    });
+    add('act:autoColorTracks', 'Track', 'Auto-Color All Tracks (Studio Spectrum)', 'Assign distinct studio spectrum colors across all tracks & clips', '', 'rainbow palette organize color', () => {
+      const sess = HX.S && HX.S.session;
+      const trks = (sess && Array.isArray(sess.tracks)) ? sess.tracks : [];
+      const pal = (Array.isArray(HX.RAINBOW_PALETTE) && HX.RAINBOW_PALETTE.length)
+        ? HX.RAINBOW_PALETTE
+        : ['#e05a47', '#e88b3a', '#e6c24a', '#52c97a', '#3cb7c9', '#5aa8ff', '#9c7bf2', '#e066a6'];
+      trks.forEach((tr, i) => {
+        if (!tr || tr.isMaster) return;
+        const c = pal[i % pal.length];
+        tr.color = c;
+        if (Array.isArray(tr.clips)) tr.clips.forEach((cl) => { if (cl) cl.color = c; });
+      });
+      if (HX.arrange) HX.arrange.dirty = true;
+      if (HX.emit) HX.emit('session-light');
+      if (HX.toast) HX.toast('Auto-colored ' + trks.length + ' tracks across studio spectrum', 2000);
+    });
+    add('act:assignTrackColorClips', 'Track', 'Assign Track Color to All Clips', 'Match every clip color to its parent track color', '', 'ableton color sync clips', () => {
+      const sess = HX.S && HX.S.session;
+      const trks = (sess && Array.isArray(sess.tracks)) ? sess.tracks : [];
+      let n = 0;
+      trks.forEach((tr) => {
+        if (!tr || !tr.color || !Array.isArray(tr.clips)) return;
+        tr.clips.forEach((cl) => { if (cl) { cl.color = tr.color; n++; } });
+      });
+      if (HX.arrange) HX.arrange.dirty = true;
+      if (HX.emit) HX.emit('session-light');
+      if (HX.toast) HX.toast('Matched ' + n + ' clips to their track colors', 2000);
+    });
+    add('act:midiMap', 'MIDI', 'Toggle MIDI Map Mode', 'Click any control and move a hardware knob/fader to map CC', '⌘M', 'controller learn hardware cc', () => {
+      if (HX.midiMap && typeof HX.midiMap.toggleMapMode === 'function') HX.midiMap.toggleMapMode();
+      else clickSel('#btnMidiMap');
+    });
+    add('act:keyMap', 'MIDI', 'Toggle Key Map Mode', 'Map computer keyboard keys directly to DAW buttons & clips', '⌥⌘K', 'hotkey learn trigger', () => {
+      if (HX.keyMap && typeof HX.keyMap.toggleMode === 'function') HX.keyMap.toggleMode();
+      else clickSel('#btnKeyMap');
+    });
+    add('act:trackDelay', 'Mixer', 'Toggle Track Delay Controls', 'Show/hide per-track millisecond delay offset in Mixer', 'D', 'latency offset ms mixer', () => {
+      if (typeof HX.toggleTrackDelay === 'function') HX.toggleTrackDelay();
+    });
+    add('act:lowLatency', 'Audio', 'Toggle Low-Latency Monitoring', 'Bypass high-latency plug-ins while recording', '', 'record zero latency buffer', () => {
+      clickSel('#btnLowLatency');
+    });
 
     /* 4. Themes & Saved Custom Workspaces */
     const themeList = (HX.themes && Array.isArray(HX.themes.THEMES)) ? HX.themes.THEMES : [];
@@ -212,27 +281,31 @@
     });
 
     /* 6. Browser Devices / Plugins (quick-add to selected track) */
-    const br = HX.S && HX.S.browser;
-    if (br && typeof br === 'object') {
-      const seenDev = new Set();
-      ['audio_fx', 'instruments', 'midi_fx', 'tools', 'plugins'].forEach((catKey) => {
-        const arr = br[catKey];
-        if (!Array.isArray(arr)) return;
-        for (let i = 0; i < arr.length && seenDev.size < 60; i++) {
-          const it = arr[i];
-          if (!it || !it.name || seenDev.has(it.name)) continue;
-          seenDev.add(it.name);
-          add('dev:' + it.name, 'Add Device', 'Add ' + it.name,
-            (it.cat || catKey.replace('_', ' ')) + ' → selected track', '', 'plugin effect synth insert', () => {
-              const tid = (HX.S && HX.S.ui && HX.S.ui.trackId) || (tracks[0] && tracks[0].id);
-              if (typeof HX.addDevice === 'function' && tid) {
-                HX.addDevice(tid, it);
-              } else if (typeof HX.toast === 'function') {
-                HX.toast('Selected ' + it.name + ' (open Library to drag onto a track)', 2200);
-              }
-            });
-        }
-      });
+    const seenDev = new Set();
+    if (typeof HX.browserDeviceItems === 'function') {
+      const devList = HX.browserDeviceItems();
+      for (let i = 0; i < devList.length && seenDev.size < 90; i++) {
+        const entry = devList[i];
+        const it = entry && entry.item;
+        if (!it || !it.name || seenDev.has(it.name)) continue;
+        seenDev.add(it.name);
+        add('dev:' + entry.k + ':' + it.name, 'Add Device', 'Add ' + it.name,
+          entry.label + ' → selected track', '', 'plugin effect synth insert ' + entry.label.toLowerCase(), () => {
+            if (typeof HX.activateBrowserItem === 'function') {
+              HX.activateBrowserItem(entry.k, it);
+            }
+          });
+      }
+    }
+    const livePlugins = (HX.liveEngine && Array.isArray(HX.liveEngine.plugins)) ? HX.liveEngine.plugins : [];
+    for (let i = 0; i < livePlugins.length && seenDev.size < 140; i++) {
+      const p = livePlugins[i];
+      if (!p || !p.name || seenDev.has(p.name)) continue;
+      seenDev.add(p.name);
+      add('liveplug:' + (p.pluginId || p.name), 'Plug-in', 'Add ' + p.name,
+        (p.type || 'Plug-in') + ' → selected track', '', 'vst3 au lv2 clap plugin effect', () => {
+          if (typeof HX.insertPlugin === 'function') HX.insertPlugin(null, p);
+        });
     }
 
     return items;

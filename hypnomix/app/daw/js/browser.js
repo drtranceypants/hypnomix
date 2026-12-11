@@ -3104,6 +3104,22 @@
       return;
     }
   }
+  HX.activateBrowserItem = activate;
+  HX.browserDeviceItems = function () {
+    const out = [];
+    const itemsMap = (HX.BROWSER && HX.BROWSER.items) || {};
+    [['afx', 'Audio FX'], ['mfx', 'MIDI FX'], ['inst', 'Instruments'], ['hx', 'HypnoMix']].forEach(([k, label]) => {
+      const arr = itemsMap[k];
+      if (!Array.isArray(arr)) return;
+      for (let i = 0; i < arr.length; i++) {
+        const raw = arr[i];
+        const it = typeof raw === 'string' ? { name: raw } : raw;
+        if (!it || !it.name || it.off) continue;
+        out.push({ k, label, item: it });
+      }
+    });
+    return out;
+  };
 
   /* ── a kit as an instrument: a drum track that plays a built-in kit from its notes ──
      The app writes the kit as a SoundFont file (POST /api/daw/sounds/kit); the engine's own soundfont player loads it.
