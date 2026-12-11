@@ -180,13 +180,11 @@
           ctx.restore();
         }
       }
-      /* diamond handle at the seam */
+      /* diamond handle at the seam: show on hover or selection across all views for a calm, uncluttered timeline */
       if (emu === 'gb') continue;
-      if (emu === 'ableton' || emu === 'logic' || emu === 'pt' || emu === 'fl' || emu === 'reaper') {
-        const hovered = !!(HX.arrange && (HX.arrange.hover === p.left.id || HX.arrange.hover === p.right.id));
-        const selected = !!(HX.S && HX.S.ui && (HX.S.ui.clipId === p.left.id || HX.S.ui.clipId === p.right.id));
-        if (!hovered && !selected) continue;
-      }
+      const hovered = !!(HX.arrange && (HX.arrange.hover === p.left.id || HX.arrange.hover === p.right.id));
+      const selected = !!(HX.S && HX.S.ui && (HX.S.ui.clipId === p.left.id || HX.S.ui.clipId === p.right.id));
+      if (!hovered && !selected) continue;
       ctx.save();
       ctx.fillStyle = colors['--acc'];
       ctx.strokeStyle = colors['--bg0'];

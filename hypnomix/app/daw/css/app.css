@@ -5589,6 +5589,19 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
   transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
 }
 
+/* Wave 29: Calm Review disabled Apply All (0) + compact Session mini-mixer so 5+ clip rows show cleanly */
+#rvApplyAll:disabled {
+  background: var(--bg2) !important;
+  border-color: var(--line) !important;
+  color: var(--tx3) !important;
+  box-shadow: none !important;
+  opacity: 0.65;
+}
+
+.view-session .sg-mix {
+  max-height: 128px;
+}
+
 /* Status bar track/info label: clean UI sans-serif instead of monospace */
 footer.status #infoLine, footer.status .st-track, footer.status #selStatus, footer.status .status-sel { font-family: var(--ui) !important; font-weight: 500; }
 .th.th-3row {
