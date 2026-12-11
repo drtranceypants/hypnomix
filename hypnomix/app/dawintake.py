@@ -1,0 +1,455 @@
+"""The Review view's intake: a few plain-words questions before the scan, and "Train on my taste".
+
+Intake answers (genre, polish, pitch, timing, loudness, vocal level, brightness, reference tracks, scan type) are
+saved per song and remembered as the next song's defaults (the most common of the last five answers, so a default the
+person keeps changing becomes their default). Each answer is mapped onto something the tools already have:
+
+  pitch   Barely / Gentle / Firm       -> taste.tuning_amount 35 / 70 / 100  (where the Amount slider of a tuning fix starts)
+  timing  Leave it / Tighten gently    -> taste.timing "off" / taste.timing_amount 75
+  loudness Streaming / Loud / Dynamic  -> the mix check's target: -14 / -9 / -16 LUFS (true peak stays at the saved ceiling)
+  polish  Keep it raw ... Radio polish -> where every fix's strength starts (50 / 70 / 85 / 100 %) and, in Simple mode,
+                                          the pitch and timing answers the person did not give
+  references                           -> `hypnomix scan --like` (the first one; needs the mix bounce)
+  genre, vocal level, brightness       -> written into intake.json (and as "taste.notes" style words) for the Listener
+
+The scan folder gets `intake.json`: the answers, the preference overlay (`prefs`) the Review reads for fix amounts, the
+loudness `targets` the mix check reads, and the kept taste `anchors`. Nothing here changes a saved preference.
+
+Train on my taste: Ableton sets go through `hypnomix.workflow.library.read_set` (the sets themselves, no audio) and
+`hypnomix.workflow.taste.across`; finished songs (audio) through `hypnomix.session.profile` (measure). The result is a
+short list of plain-language traits, each with a keep switch, saved under HYPNOMIX_HOME/review-taste.json. A kept trait
+is an ANCHOR: a target moves half-way toward the person's own number (never past 2 LU / 2 dB from the default).
+"""
+import os
+import re
+import time
+from pathlib import Path
+
+from hypnomix.core import atomic
+
+SCAN_TYPES = ("quick_mix", "quick", "mastering")
+POLISH = {                      # id: (label, start strength %, pitch, timing)
+    "raw": ("Keep it raw", 50, "barely", "leave"),
+    "light": ("Light touch", 70, "barely", "gentle"),
+    "polished": ("Polished", 85, "gentle", "gentle"),
+    "radio": ("Radio polish", 100, "firm", "gentle"),
+}
+PITCH = {"barely": 35, "gentle": 70, "firm": 100}                  # -> taste.tuning_amount
+TIMING = ("leave", "gentle")                                      # leave -> taste.timing off; gentle -> amount 75
+TIMING_AMOUNT = 75
+LOUDNESS = {"streaming": -14.0, "loud": -9.0, "dynamic": -16.0}   # -> LUFS target
+VOCAL = ("tucked", "balanced", "upfront")
+BRIGHT = ("warm", "neutral", "bright")
+VOCAL_WORDS = {"tucked": "vocals tucked into the mix", "balanced": "vocals balanced with the band",
+               "upfront": "vocals up front"}
+BRIGHT_WORDS = {"warm": "warm, softer top end", "neutral": "natural brightness", "bright": "bright, open top end"}
+GENRES = ["Pop", "Rock", "Country / Folk", "Singer-songwriter / Ballad", "Hip-hop / R&B", "House / Dance",
+          "Trance / Techno", "Drum & Bass", "Dubstep", "Ambient / Cinematic", "Jazz / Soul"]
+RECENT = 5
+AUDIO_EXT = {".wav", ".wave", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a", ".aac"}
+SET_EXT = {".als", ".rpp", ".ardour"}
+DEFAULTS = dict(genre="", polish="light", pitch="gentle", timing="gentle", loudness="streaming", vocal="balanced",
+                brightness="neutral", scan_type="quick_mix", work_with_me=False, references=[],
+                pitch_amount=None, timing_amount=None, lufs=None)
+ENUMS = dict(polish=tuple(POLISH), pitch=tuple(PITCH), timing=TIMING, loudness=tuple(LOUDNESS), vocal=VOCAL,
+             brightness=BRIGHT, scan_type=SCAN_TYPES)
+REMEMBERED = ("polish", "pitch", "timing", "loudness", "vocal", "brightness", "scan_type", "work_with_me")
+
+
+def home():
+    return Path(os.environ.get("HYPNOMIX_HOME", "~/.hypnomix")).expanduser()
+
+
+def store_path():
+    return home() / "review-intake.json"
+
+
+def taste_path():
+    return home() / "review-taste.json"
+
+
+def song_key(session):
+    return re.sub(r"[^A-Za-z0-9._ -]+", "_", Path(str(session)).stem).strip()[:80] or "song"
+
+
+def _store():
+    s = atomic.load_json(store_path(), {}, warn=False)
+    return s if isinstance(s, dict) else {}
+
+
+# ---------------------------------------------------------------- answers
+def clean(raw):
+    """Only the known fields, each checked; anything else is dropped. A value that is not allowed is a ValueError."""
+    if not isinstance(raw, dict):
+        raise ValueError("answers must be an object")
+    out = {}
+    for k, allowed in ENUMS.items():
+        if raw.get(k) is not None:
+            if raw[k] not in allowed:
+                raise ValueError(f"{k} must be one of: {', '.join(allowed)}")
+            out[k] = raw[k]
+    if raw.get("genre") is not None:
+        if not isinstance(raw["genre"], str):
+            raise ValueError("genre must be text")
+        out["genre"] = re.sub(r"\s+", " ", raw["genre"]).strip()[:60]
+    if raw.get("work_with_me") is not None:
+        out["work_with_me"] = raw["work_with_me"] is True
+    if raw.get("references") is not None:
+        refs = raw["references"]
+        if not isinstance(refs, list) or len(refs) > 5 or not all(isinstance(r, str) for r in refs):
+            raise ValueError("references must be a list of up to 5 audio files")
+        good = []
+        for r in refs:
+            p = Path(r).expanduser()
+            if p.suffix.lower() not in AUDIO_EXT:
+                raise ValueError(f"{p.name} is not an audio file the scan can compare with")
+            if not p.is_file():
+                raise ValueError(f"{p.name} is not there")
+            good.append(str(p))
+        out["references"] = good
+    for k, lo, hi in (("pitch_amount", 0, 100), ("timing_amount", 0, 100), ("lufs", -40, -1)):
+        v = raw.get(k)
+        if v is not None:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+                raise ValueError(f"{k} must be a number from {lo} to {hi}")
+            out[k] = float(v) if k == "lufs" else int(round(v))
+    return out
+
+
+def _mode(vals, fallback):
+    """The most common of the recent answers; a tie goes to the latest."""
+    if not vals:
+        return fallback
+    best = max(set(vals), key=lambda x: (vals.count(x), len(vals) - 1 - vals[::-1].index(x)))
+    return best
+
+
+def remembered():
+    """The defaults for a new song: per field the most common of the last answers, else the built-in one."""
+    recent = _store().get("recent", {})
+    d = dict(DEFAULTS)
+    for k in REMEMBERED:
+        vals = recent.get(k) if isinstance(recent.get(k), list) else []
+        d[k] = _mode(vals, d[k])
+    return d
+
+
+def prefilled(session):
+    """What the intake shows for this song: its own saved answers, over the remembered defaults."""
+    a = remembered()
+    mine = _store().get("songs", {}).get(song_key(session))
+    if isinstance(mine, dict):
+        try:
+            a.update(clean(mine))
+        except ValueError:
+            pass                                    # a reference that has moved: keep the rest
+        a["references"] = [r for r in (mine.get("references") or []) if isinstance(r, str) and Path(r).is_file()]
+    return a
+
+
+def resolve(answers, simple=False):
+    """The full answer set for a scan: given fields, else the polish preset (Simple), else the remembered default."""
+    a = remembered()
+    given = clean(answers)
+    if simple:
+        pre = POLISH[given.get("polish") or a["polish"]]
+        for k, v in (("pitch", pre[2]), ("timing", pre[3])):
+            if k not in given:
+                a[k] = v
+        if "scan_type" not in given:
+            a["scan_type"] = "mastering"            # "release-ready" is the full scan; Advanced can pick a faster one
+    a.update(given)
+    a.setdefault("references", [])
+    return a
+
+
+def save(session, answers, simple=False):
+    """Remember the answers for this song and for the next one. Returns the full set."""
+    full = resolve(answers, simple)
+    s = _store()
+    s.setdefault("songs", {})[song_key(session)] = dict(full, saved=time.time())
+    recent = s.setdefault("recent", {})
+    given = clean(answers)
+    for k in REMEMBERED:
+        if k in given:                      # only what the person answered (Simple mode's presets are not answers)
+            recent[k] = (recent.get(k) if isinstance(recent.get(k), list) else [])[-(RECENT - 1):] + [full[k]]
+    atomic.write_json(store_path(), s)
+    return full
+
+
+# ---------------------------------------------------------------- genre guess
+def guess_genre(session):
+    """(genre text, why) from the session, or ("", "") when nothing can be guessed. Only ever shown as a question."""
+    try:
+        from hypnomix.workflow import library as L
+        p = Path(str(session))
+        if p.suffix.lower() == ".als" and p.is_file():
+            g = L.read_set(p).get("genre_guess") or {}
+            return g.get("guess", ""), g.get("why", "")
+        from hypnomix import project as PJ
+        proj = PJ.load(p)
+        roles = {}
+        for t in proj.tracks:
+            if getattr(t, "kind", "") not in ("audio", "midi"):
+                continue
+            n = t.name.lower()
+            r = ("lead" if re.search(r"lead|vox|vocal", n) and not re.search(r"harm|back|bv", n) else
+                 "harmony" if re.search(r"harm|backing|bv\b", n) else
+                 "drums" if re.search(r"drum|kick|snare|hat|perc", n) else
+                 "bass" if "bass" in n else
+                 "keys/guitar/synth" if re.search(r"key|piano|gtr|guitar|synth|pad|organ", n) else "other")
+            roles[r] = roles.get(r, 0) + 1
+        g = L.guess_genre(dict(tempo=float(proj.tempo or 120), roles=roles, instruments=[], plugins=[], samples={},
+                               drum_racks=0))
+        return g["guess"], g["why"]
+    except Exception:
+        return "", ""
+
+
+# ---------------------------------------------------------------- answers -> the tools' own options
+def anchors():
+    """The kept taste traits as {key: value} for the tools: {"lufs": median, "level_vs_lead": {...}, ...}."""
+    t = atomic.load_json(taste_path(), {}, warn=False)
+    if not isinstance(t, dict):
+        return {}
+    out, kept = {}, t.get("kept", {})
+    for tr in t.get("traits", []):
+        if kept.get(tr.get("id"), True) and tr.get("key") and tr.get("value") is not None:
+            if isinstance(tr.get("sub"), str):
+                out.setdefault(tr["key"], {})[tr["sub"]] = tr["value"]
+            else:
+                out[tr["key"]] = tr["value"]
+    return out
+
+
+def toward(default, own, limit=2.0):
+    """A target moved half-way toward the person's own number, never more than `limit` from the default."""
+    return round(default + max(-limit, min(limit, (own - default) / 2.0)), 1)
+
+
+def derive(a):
+    """What the scan folder's intake.json carries besides the answers."""
+    pre = POLISH[a["polish"]]
+    prefs = {"taste": {"tuning_amount": a["pitch_amount"] if a.get("pitch_amount") is not None else PITCH[a["pitch"]]}}
+    if a["timing"] == "leave":
+        prefs["taste"]["timing"] = "off"
+    else:
+        prefs["taste"]["timing_amount"] = a["timing_amount"] if a.get("timing_amount") is not None else TIMING_AMOUNT
+    an = anchors()
+    lufs = a["lufs"] if a.get("lufs") is not None else LOUDNESS[a["loudness"]]
+    if isinstance(an.get("lufs"), (int, float)):
+        lufs = toward(lufs, float(an["lufs"]))
+    notes = [VOCAL_WORDS[a["vocal"]], BRIGHT_WORDS[a["brightness"]]] + ([a["genre"]] if a.get("genre") else [])
+    return dict(prefs=prefs, targets={"lufs": lufs}, strength=pre[1], notes=notes, anchors=an)
+
+
+def write_intake(d, a, simple=False):
+    """intake.json into the scan folder; returns the derived part."""
+    der = derive(a)
+    d = Path(d)
+    d.mkdir(parents=True, exist_ok=True)
+    atomic.write_json(d / "intake.json", dict(answers=a, simple=bool(simple), when=time.time(), **der))
+    return der
+
+
+def read_intake(d):
+    x = atomic.load_json(Path(d) / "intake.json", {}, warn=False)
+    return x if isinstance(x, dict) else {}
+
+
+def prefs_for(d):
+    """The saved preferences with this scan's intake laid over them (for fix amounts); None when it has no intake."""
+    ov = read_intake(d).get("prefs")
+    if not isinstance(ov, dict):
+        return None
+    import copy
+    from hypnomix.workflow import prefs as P
+    base = copy.deepcopy(P.load())
+    for sect, vals in ov.items():
+        if isinstance(vals, dict):
+            base.setdefault(sect, {})
+            if isinstance(base[sect], dict):
+                base[sect].update(vals)
+    return base
+
+
+def scan_targets(od):
+    """The loudness target this scan was asked for ({} when it has none); read by the mix check."""
+    t = read_intake(od).get("targets")
+    return {k: float(v) for k, v in t.items() if isinstance(v, (int, float))} if isinstance(t, dict) else {}
+
+
+def scan_args(a, need_mix):
+    """Extra `hypnomix scan` arguments for these answers (existing options only)."""
+    argv = []
+    refs = [r for r in a.get("references", []) if Path(r).is_file()]
+    if refs and need_mix:
+        argv += ["--like", refs[0]]
+    return argv
+
+
+# ---------------------------------------------------------------- train on my taste
+KIND_WORDS = {"harmony": "harmonies", "drums": "drums", "bass": "bass", "keys/guitar/synth": "keys and guitars",
+              "strings/other": "strings and other parts", "lead": "lead vocals"}
+ROUND = lambda x: int(round(x))
+
+
+def traits_from(prof, audio):
+    """Plain-language traits from a taste profile (workflow.taste.across) and an audio profile (session.profile).
+    Each: id, group, text, key/sub/value (what a tool may anchor on)."""
+    out = []
+
+    def add(i, group, text, key=None, sub=None, value=None):
+        out.append(dict(id=i, group=group, text=text, key=key, sub=sub, value=value))
+    for k, x in (prof or {}).get("level_vs_lead", {}).items():
+        if not x:
+            continue
+        m, w = x["median"], KIND_WORDS.get(k, k)
+        if abs(m) < 0.75:
+            add(f"level:{k}", "Levels", f"Your {w} sit level with your lead vocal.", "level_vs_lead", k, m)
+        else:
+            add(f"level:{k}", "Levels", f"Your {w} sit about {abs(m):.0f} dB {'above' if m > 0 else 'below'} your lead vocal.",
+                "level_vs_lead", k, m)
+    for k, x in (prof or {}).get("pan_width", {}).items():
+        if not x or k == "lead":
+            continue
+        w = KIND_WORDS.get(k, k)
+        if x["median"] >= 0.5:
+            add(f"pan:{k}", "Space", f"You pan {w} wide.", "pan_width", k, x["median"])
+        elif x["median"] <= 0.05:
+            add(f"pan:{k}", "Space", f"You keep {w} in the centre.", "pan_width", k, x["median"])
+        else:
+            add(f"pan:{k}", "Space", f"You pan {w} a little off centre.", "pan_width", k, x["median"])
+    for k in ("lead", "harmony"):
+        x = (prof or {}).get("reverb_send_db", {}).get(k)
+        if x and x["median"] > -60:
+            add(f"reverb:{k}", "Ambience", f"Your {KIND_WORDS.get(k, k)} get a reverb send around {x['median']:+.0f} dB.",
+                "reverb_send_db", k, x["median"])
+    x = (prof or {}).get("harmony_timing_ms")
+    if x:
+        feel = "tight" if x["median"] < 25 else "loose and natural"
+        add("harmony_timing", "Vocals", f"Your harmonies follow the lead within about {x['median']:.0f} ms, {feel}.",
+            "harmony_timing_ms", None, x["median"])
+    main = (prof or {}).get("main_chain") or []
+    if main:
+        add("main_chain", "Chains", "On the master you reach for " + ", ".join(d for d, _ in main[:3]) + ".")
+    a = audio or {}
+
+    def med(k):
+        v = a.get(k)
+        return v["median"] if isinstance(v, dict) else None
+    if med("integrated_lufs") is not None:
+        add("lufs", "Loudness", f"Your finished songs land around {med('integrated_lufs'):.0f} LUFS.", "lufs", None, med("integrated_lufs"))
+    if med("true_peak_dbtp") is not None:
+        add("true_peak", "Loudness", f"You leave about {abs(med('true_peak_dbtp')):.1f} dB of true-peak headroom.",
+            "true_peak", None, med("true_peak_dbtp"))
+    if med("crest_factor_db") is not None:
+        c = med("crest_factor_db")
+        add("crest", "Dynamics", f"Your mixes keep a {'punchy' if c >= 12 else 'moderate' if c >= 9 else 'dense'} dynamic range (crest about {c:.0f} dB).",
+            "crest_factor_db", None, c)
+    if med("spectral_centroid_hz") is not None:
+        add("tone", "Tone", f"Your songs centre their tone around {ROUND(med('spectral_centroid_hz')):d} Hz.",
+            "spectral_centroid_hz", None, med("spectral_centroid_hz"))
+    if med("side_to_mid_db") is not None:
+        s = med("side_to_mid_db")
+        add("width", "Space", f"Your mixes are {'wide' if s > -8 else 'moderately wide' if s > -14 else 'narrow'} (sides {s:+.0f} dB against the middle).",
+            "side_to_mid_db", None, s)
+    return out
+
+
+def train_state():
+    t = atomic.load_json(taste_path(), {}, warn=False)
+    return t if isinstance(t, dict) else {}
+
+
+def taste_view():
+    t = train_state()
+    kept = t.get("kept", {})
+    return dict(trained=bool(t.get("traits")), when=t.get("when"), sources=t.get("sources", []), skipped=t.get("skipped", []),
+                traits=[dict(id=x["id"], group=x["group"], text=x["text"], kept=bool(kept.get(x["id"], True)))
+                        for x in t.get("traits", [])])
+
+
+def set_kept(kept):
+    if not isinstance(kept, dict) or not all(isinstance(k, str) and isinstance(v, bool) for k, v in kept.items()):
+        raise ValueError("kept must map a trait id to true or false")
+    t = train_state()
+    if not t.get("traits"):
+        raise ValueError("train on your taste first")
+    ids = {x["id"] for x in t["traits"]}
+    t.setdefault("kept", {}).update({k: v for k, v in kept.items() if k in ids})
+    atomic.write_json(taste_path(), t)
+    return taste_view()
+
+
+def forget_taste():
+    p = taste_path()
+    if p.exists():
+        p.unlink()
+
+
+def clean_taste_files(files):
+    if not isinstance(files, list) or not files or len(files) > 40 or not all(isinstance(f, str) for f in files):
+        raise ValueError("files must be a list of 1 to 40 project files or songs")
+    sets, audio = [], []
+    for f in files:
+        p = Path(f).expanduser()
+        if not p.is_file() and not (p.suffix.lower() == ".ardour" and p.exists()):
+            raise ValueError(f"{p.name} is not there")
+        ext = p.suffix.lower()
+        if ext in SET_EXT:
+            sets.append(p)
+        elif ext in AUDIO_EXT:
+            audio.append(p)
+        else:
+            raise ValueError(f"{p.name}: give a project (.als, .rpp, .ardour) or a finished song (audio)")
+    return sets, audio
+
+
+def start_training(srv, files):
+    """Run the training as one job (progress in GET /api/job); the result is saved when the last step ends."""
+    sets, audio = clean_taste_files(files)
+    songs, rows, skipped = [], {}, []
+
+    def read_set(p):
+        def go():
+            if p.suffix.lower() != ".als":
+                skipped.append(f"{p.name}: only Ableton sets carry the levels and pans read here")
+                srv.JOB["log"].append(f"skipped {p.name} (only Ableton sets are read for levels and pans)")
+                return
+            from hypnomix.workflow import library as L
+            s = (L.read_set(p) or {}).get("taste") or {}
+            if s.get("skipped"):
+                skipped.append(f"{p.name}: {s['skipped']}")
+                srv.JOB["log"].append(f"skipped {p.name}: {s['skipped']}")
+                return
+            songs.append(s)
+            srv.JOB["log"].append(f"read {p.name}")
+        return go
+
+    def measure(p):
+        def go():
+            from hypnomix.ears.measure import measure as M
+            from hypnomix.session import profile as PR
+            rows[p.stem] = PR.audio_metrics(M(p))
+            srv.JOB["log"].append(f"measured {p.name}")
+        return go
+
+    def finish():
+        from hypnomix.session import profile as PR
+        from hypnomix.workflow import taste as T
+        prof = T.across(songs) if songs else None
+        audio_prof = {k: PR.stats([r[k] for r in rows.values()]) for k in next(iter(rows.values()))} if rows else None
+        traits = traits_from(prof, audio_prof)
+        if not traits:
+            raise RuntimeError("nothing could be read from those files" + (": " + "; ".join(skipped) if skipped else ""))
+        old = train_state().get("kept", {})
+        atomic.write_json(taste_path(), dict(
+            when=time.time(), sources=[p.name for p in sets + audio], skipped=skipped, traits=traits,
+            kept={t["id"]: bool(old.get(t["id"], True)) for t in traits}))
+        srv.JOB["log"].append(f"found {len(traits)} traits of your taste")
+    steps = ([(f"Reading {p.name}", read_set(p), False) for p in sets]
+             + [(f"Measuring {p.name}", measure(p), False) for p in audio]
+             + [("Working out your traits", finish, True)])
+    srv.run_job("taste", "Train on my taste", steps, str(home()))
+    return {"job": srv.JOB["id"], "files": len(sets) + len(audio)}

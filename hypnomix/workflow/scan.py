@@ -851,7 +851,7 @@ def g_mix(als, od, a, tempo=None, mix_path=None):
         out = strip_warnings(out)
         save(od / "raw" / f"{tool}.txt", out)
         if tool == "measure":
-            findings += target_check(out)
+            findings += target_check(out, od)
         sev = "high" if (tool == "qc" and code != 0) else "info"       # one line per tool; a failed release check is loud
         findings.append(dict(id=f"mix-{n}", tool=tool, kind=tool, severity=sev, track="mix", where="",
                              problem=f"{tool} of the mix" + (" FAILED release checks" if sev == "high" else ""),
@@ -885,10 +885,13 @@ def g_mix(als, od, a, tempo=None, mix_path=None):
     return findings, notes
 
 
-def target_check(measure_out):
+def target_check(measure_out, od=None):
     """Compare the mix with the person's loudness / true-peak target (preferences, else -14 LUFS / -1 dBTP)."""
     from hypnomix.workflow import prefs as P
-    t = P.load().get("targets", {})
+    t = dict(P.load().get("targets", {}))
+    if od is not None:                  # the Review's intake (loudness answer, kept taste) for this scan only
+        ti = (AT.load_json(Path(od) / "intake.json", {}, warn=False) or {}).get("targets")
+        t.update({k: float(v) for k, v in ti.items() if isinstance(v, (int, float))} if isinstance(ti, dict) else {})
     lufs_t, tp_t = float(t.get("lufs", -14)), float(t.get("true_peak", -1.0))
     m = re.search(r"(-?\d+(?:\.\d+)?) LUFS.*?TP (-?\d+(?:\.\d+)?) dBTP", measure_out)
     if not m:

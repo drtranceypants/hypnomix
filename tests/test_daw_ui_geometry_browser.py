@@ -309,6 +309,82 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_review_intake_geometry_across_modes_and_widths(self) -> None:
+        """The Review intake (Simple: two questions + one button; Advanced: the full intake + scan picker + taste list):
+        no clipped text, no overlapping controls, every button reachable by a real hit-test, at both desktop widths."""
+        import json as _json
+        from playwright.sync_api import sync_playwright
+
+        intake = {
+            "answers": {"genre": "", "polish": "light", "pitch": "gentle", "timing": "gentle", "loudness": "streaming",
+                        "vocal": "balanced", "brightness": "neutral", "scan_type": "quick_mix", "work_with_me": False,
+                        "references": ["/x/a reference song.wav", "/x/another.flac"], "pitch_amount": None, "timing_amount": None, "lufs": None},
+            "genre_guess": "pop ballad / singer-songwriter (vocal-led)", "genre_why": "72 BPM", "genres": ["Pop", "Rock", "House / Dance"],
+            "taste": {"trained": True, "when": 1, "sources": ["a.als"], "skipped": [], "traits": [
+                {"id": "a", "group": "Levels", "text": "Your harmonies sit about 3 dB below your lead vocal.", "kept": True},
+                {"id": "b", "group": "Space", "text": "You pan keys and guitars wide.", "kept": False}]},
+            "session": "Demo.ardour"}
+        stub = ("() => { localStorage.setItem('hx.tourPrompted', '1'); HX.api.get = async (u) => { "
+                "if (u.indexOf('/api/dawreview/intake') === 0) return " + _json.dumps(intake) + "; "
+                "if (u.indexOf('/api/dawreview/state') === 0) return {connected: true, scanned: false, session: '/p/Demo.ardour'}; return {}; }; "
+                "HX.api.post = async () => ({}); }")
+        measure = """() => {
+            document.querySelectorAll('.tour-nudge, .tour-offer, .toast').forEach(e => e.remove());
+            const vis = el => { if (!el || el.hidden) return false; if (el.closest('details:not([open])') && el.tagName !== 'SUMMARY') return false;
+                const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+                const r = el.getBoundingClientRect(); return r.width > 0 || r.height > 0; };
+            const rv = document.querySelector('.rvi'); if (!rv) return { noPanel: true };
+            const det = rv.querySelector('details'); if (det) det.open = true;
+            const root = rv.closest('.rv-empty') || rv;
+            const ctl = Array.from(root.querySelectorAll('button,select,input,summary')).filter(vis);
+            const clipped = ctl.filter(b => b.tagName !== 'INPUT' && b.scrollWidth > b.clientWidth + 2).map(b => (b.id || b.className) + ':' + (b.textContent || '').trim().slice(0, 20));
+            const rs = ctl.map(b => ({ n: (b.id || b.className || b.tagName) + ':' + (b.textContent || '').trim().slice(0, 14), r: b.getBoundingClientRect(), el: b }));
+            const overlaps = [];
+            for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {
+                const a = rs[i], b = rs[j]; if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+                const ox = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), oy = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+                if (ox > 1 && oy > 1) overlaps.push([a.n, b.n, Math.round(ox), Math.round(oy)]);
+            }
+            const blocked = [];
+            for (const b of ctl.filter(x => x.tagName === 'BUTTON' || x.tagName === 'SELECT')) {
+                b.scrollIntoView({ block: 'center' }); const br = b.getBoundingClientRect();
+                const hit = document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2);
+                if (!hit || !(b === hit || b.contains(hit) || hit.contains(b))) blocked.push((b.id || b.className) + ' <- ' + (hit && (hit.id || hit.className)));
+            }
+            const svgs = Array.from(root.querySelectorAll('svg')).filter(vis).filter(s => { const q = s.getBoundingClientRect(); return q.width < 8 || q.height < 8; }).length;
+            return { n: ctl.length, clipped, overlaps, blocked, svgs, wide: root.scrollWidth > root.clientWidth + 2 };
+        }"""
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                for vw, vh in ((1440, 900), (1280, 800)):
+                    ctx = browser.new_context(viewport={"width": vw, "height": vh})
+                    page = ctx.new_page()
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && window.HX.realReview && window.HX.reviewIntake", timeout=15000)
+                    page.evaluate(stub)
+                    for mode in ("simple", "advanced"):
+                        page.evaluate(f"() => {{ HX.layoutMode.set('{mode}'); HX.setView('review'); }}")
+                        page.wait_for_timeout(300)
+                        page.evaluate("() => { HX.realReview.reset(); HX.realReview.scan(false); }")
+                        page.wait_for_selector(".rvi .rvi-opt", timeout=8000)
+                        res = page.evaluate(measure)
+                        msg = f"vp={vw}x{vh} mode={mode}"
+                        self.assertFalse(res.get("noPanel"), f"{msg}: the intake did not show")
+                        self.assertEqual(res["clipped"], [], f"{msg}: clipped text {res['clipped']}")
+                        self.assertEqual(res["overlaps"], [], f"{msg}: overlapping controls {res['overlaps']}")
+                        self.assertEqual(res["blocked"], [], f"{msg}: controls covered by another layer {res['blocked']}")
+                        self.assertEqual(res["svgs"], 0, f"{msg}: collapsed SVGs")
+                        self.assertFalse(res["wide"], f"{msg}: the intake scrolls sideways")
+                        if mode == "simple":
+                            self.assertLessEqual(res["n"], 8, f"{msg}: Simple shows at most two questions, one big button and the taste link")
+                    ctx.close()
+            finally:
+                browser.close()
+
 
 if __name__ == "__main__":
     unittest.main()

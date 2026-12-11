@@ -1,0 +1,243 @@
+/* HypnoMix Studio · Review intake: a few plain-words questions before the scan, and "Train on my taste".
+   Shown by review.js where it asks which scan to run (HX.reviewIntake.panel). Answers are pre-filled from the song
+   (an automatic genre guess), from this song's last answers and from what the person usually picks (the server keeps
+   the most common of the last five), and are saved when the scan starts (POST /api/dawreview/scan with `intake`).
+   Simple mode: two questions (genre, polish) and one button. Advanced mode: the full intake, reference tracks,
+   per-tool amounts, "work with me", then the existing scan-type picker.
+   Taste: GET /api/dawreview/taste, POST /api/dawreview/taste/train | keep | forget (the training is one job in GET /api/job). */
+(function () {
+  'use strict';
+  const HX = window.HX, h = HX.h;
+
+  const POLISH = [['raw', 'Keep it raw'], ['light', 'Light touch'], ['polished', 'Polished'], ['radio', 'Radio polish']];
+  const PITCH = [['barely', 'Barely'], ['gentle', 'Gentle'], ['firm', 'Firm']];
+  const TIMING = [['leave', 'Leave it'], ['gentle', 'Tighten gently']];
+  const LOUD = [['streaming', 'Streaming'], ['loud', 'Loud'], ['dynamic', 'Dynamic']];
+  const VOCAL = [['tucked', 'Tucked in'], ['balanced', 'Balanced'], ['upfront', 'Upfront']];
+  const BRIGHT = [['warm', 'Warmer'], ['neutral', 'Natural'], ['bright', 'Brighter']];
+  const PITCH_AMT = { barely: 35, gentle: 70, firm: 100 };
+  const LUFS = { streaming: -14, loud: -9, dynamic: -16 };
+  const OTHER = '__other__';
+
+  const I = { loaded: false, loading: false, a: null, guess: '', why: '', genres: [], taste: null, other: false,
+    tasteOpen: false, files: [], tasteBusy: false, tasteMsg: '', err: '', session: '' };
+
+  const isSimple = () => (HX.layoutMode && HX.layoutMode.isSimple ? HX.layoutMode.isSimple()
+    : (document.documentElement.dataset.layoutMode !== 'advanced'));
+  const api = () => HX.api;
+  const base = (p) => String(p || '').split(/[\\/]/).pop();
+
+  function load(redraw) {
+    if (I.loaded || I.loading) return;
+    I.loading = true;
+    Promise.resolve(api().get('/api/dawreview/intake')).then((r) => {
+      I.a = Object.assign({}, r.answers || {});
+      I.guess = r.genre_guess || ''; I.why = r.genre_why || ''; I.genres = r.genres || []; I.taste = r.taste || null;
+      I.session = r.session || '';
+      if (!I.a.genre && I.guess) I.a.genre = I.guess;          // an automatic guess pre-fills; the person can change it
+      I.other = !!(I.a.genre && I.a.genre !== I.guess && I.genres.indexOf(I.a.genre) < 0);
+      I.loaded = true; I.loading = false; I.err = '';
+      if (redraw) redraw();
+    }).catch((e) => { I.loading = false; I.err = (e && e.message) || 'Could not read your earlier answers'; I.a = I.a || {}; I.loaded = true; if (redraw) redraw(); });
+  }
+
+  /* ── small parts ── */
+  function seg(label, opts, key, redraw, tip) {
+    const cur = I.a[key];
+    return h('div.rvi-row', null,
+      h('div.rvi-q', null, label),
+      h('div.rvi-seg', { role: 'radiogroup', 'aria-label': label, 'data-info': tip || label },
+        opts.map(([id, text]) => h('button.rvi-opt' + (cur === id ? '.on' : ''), {
+          type: 'button', role: 'radio', 'aria-checked': String(cur === id), 'data-v': id,
+          onclick: () => { I.a[key] = id; if (key === 'pitch') I.a.pitch_amount = null; if (key === 'timing') I.a.timing_amount = null; if (key === 'loudness') I.a.lufs = null; redraw(); },
+        }, text))));
+  }
+
+  function genreRow(redraw) {
+    const list = I.genres.slice();
+    if (I.guess && list.indexOf(I.guess) < 0) list.unshift(I.guess);
+    const cur = I.other ? OTHER : (I.a.genre || '');
+    const sel = h('select.rvi-select#rviGenre', {
+      'aria-label': 'Genre', 'data-info': I.why ? 'Guessed from the song: ' + I.why : 'The kind of music this is',
+      onchange: (e) => {
+        const v = e.target.value;
+        if (v === OTHER) { I.other = true; I.a.genre = ''; } else { I.other = false; I.a.genre = v; }
+        redraw();
+      },
+    }, h('option', { value: '' }, 'Choose…'),
+      list.map((g) => h('option', Object.assign({ value: g }, g === cur ? { selected: '' } : {}), g + (g === I.guess ? ' (my guess)' : ''))),
+      h('option', Object.assign({ value: OTHER }, cur === OTHER ? { selected: '' } : {}), 'Other…'));
+    if (cur) sel.value = cur;
+    const other = I.other ? h('input.rvi-text#rviGenreOther', {
+      type: 'text', maxlength: '60', placeholder: 'Type a genre', value: I.a.genre || '', 'aria-label': 'Other genre',
+      oninput: (e) => { I.a.genre = e.target.value; },
+    }) : null;
+    return h('div.rvi-row', null, h('div.rvi-q', null, 'What kind of music is it?'), h('div.rvi-fields', null, sel, other));
+  }
+
+  async function pick(kind) {
+    const r = await api().post('/api/pick', { kind });
+    return r && r.path ? r.path : '';
+  }
+
+  function refsRow(redraw) {
+    const refs = I.a.references || (I.a.references = []);
+    return h('div.rvi-row', null,
+      h('div.rvi-q', null, 'Songs you want it to sit next to ', h('span.rvi-opt-tag', null, 'optional')),
+      h('div.rvi-refs', null,
+        refs.map((p, i) => h('span.rvi-chip', { title: p }, h('span.rvi-chip-t', null, base(p)),
+          h('button.rvi-x', { type: 'button', 'aria-label': 'Remove ' + base(p), onclick: () => { refs.splice(i, 1); redraw(); } }, '×'))),
+        refs.length < 5 ? h('button.btn.rvi-add', {
+          type: 'button', 'data-info': 'Pick a finished song you like; the scan compares tone, dynamics and width with it (the first one is used)',
+          onclick: async () => { try { const p = await pick('audio'); if (p && refs.indexOf(p) < 0) refs.push(p); } catch (e) { I.err = e.message; } redraw(); },
+        }, 'Add a reference song…') : null));
+  }
+
+  function amountRow(label, key, shown, redraw, tip) {
+    const own = I.a[key] != null;
+    const v = own ? I.a[key] : shown;
+    const out = h('span.rvi-val', null, v + '%');
+    return h('div.rvi-row', null, h('div.rvi-q', null, label),
+      h('div.rvi-fields', null,
+        h('input.rvi-range', { type: 'range', min: '0', max: '100', step: '5', value: String(v), 'aria-label': label, 'data-info': tip,
+          oninput: (e) => { I.a[key] = +e.target.value; out.textContent = e.target.value + '%'; } }),
+        out,
+        own ? h('button.btn.ghost.rvi-reset', { type: 'button', onclick: () => { I.a[key] = null; redraw(); } }, 'Use my choice above') : null));
+  }
+
+  function lufsRow(redraw) {
+    const shown = LUFS[I.a.loudness] != null ? LUFS[I.a.loudness] : -14;
+    return h('div.rvi-row', null, h('div.rvi-q', null, 'Loudness target'),
+      h('div.rvi-fields', null,
+        h('input.rvi-num', { type: 'number', min: '-40', max: '-1', step: '0.5', value: String(I.a.lufs != null ? I.a.lufs : shown), 'aria-label': 'Loudness target in LUFS',
+          'data-info': 'Integrated loudness the mix check aims for (LUFS)', onchange: (e) => { const n = parseFloat(e.target.value); I.a.lufs = isFinite(n) ? n : null; } }),
+        h('span.rvi-val', null, 'LUFS'),
+        I.a.lufs != null ? h('button.btn.ghost.rvi-reset', { type: 'button', onclick: () => { I.a.lufs = null; redraw(); } }, 'Use my choice above') : null));
+  }
+
+  /* ── Train on my taste ── */
+  function followTaste(redraw) {
+    const tick = () => {
+      Promise.resolve(api().get('/api/job?since=0')).then((j) => {
+        if (j.kind !== 'taste') { I.tasteBusy = false; return redraw(); }
+        I.tasteMsg = j.status === 'running' ? (j.step || 'Working…') : '';
+        if (j.status === 'running') { redraw(); return setTimeout(tick, 700); }
+        I.tasteBusy = false;
+        if (j.status !== 'done') I.err = 'Training did not finish: ' + ((j.log || []).slice(-2).join(' · ') || 'see the log');
+        return Promise.resolve(api().get('/api/dawreview/taste')).then((t) => { I.taste = t; I.files = []; redraw(); });
+      }).catch((e) => { I.tasteBusy = false; I.err = e.message; redraw(); });
+    };
+    tick();
+  }
+
+  function tastePanel(redraw) {
+    const T = I.taste || { trained: false, traits: [] };
+    const box = h('div.rvi-taste#rviTaste');
+    const head = h('button.rvi-link', { type: 'button', 'aria-expanded': String(I.tasteOpen),
+      'data-info': 'Teach HypnoMix your sound from projects and finished songs you like, so fixes move toward your own habits',
+      onclick: () => { I.tasteOpen = !I.tasteOpen; redraw(); } }, (I.tasteOpen ? '▾ ' : '▸ ') + 'Train on my taste' + (T.trained ? ' · ' + T.traits.filter((t) => t.kept).length + ' kept' : ''));
+    box.append(head);
+    if (!I.tasteOpen) return box;
+    const body = h('div.rvi-taste-body');
+    body.append(h('p.rvi-help', null, 'Choose several projects (Live sets give the most) and finished songs you like. Nothing is changed in them. You will see what I notice, and keep or drop each habit.'));
+    const chips = h('div.rvi-refs', null, I.files.map((p, i) => h('span.rvi-chip', { title: p }, h('span.rvi-chip-t', null, base(p)),
+      h('button.rvi-x', { type: 'button', 'aria-label': 'Remove ' + base(p), onclick: () => { I.files.splice(i, 1); redraw(); } }, '×'))));
+    body.append(chips);
+    const acts = h('div.rvi-acts');
+    acts.append(h('button.btn', { type: 'button', disabled: I.tasteBusy, onclick: async () => {
+      try { const p = await pick('song'); if (p && I.files.indexOf(p) < 0) I.files.push(p); } catch (e) { I.err = e.message; } redraw(); } }, 'Add a project or song…'));
+    acts.append(h('button.btn.primary', { type: 'button', disabled: I.tasteBusy || !I.files.length, onclick: () => {
+      I.tasteBusy = true; I.err = ''; I.tasteMsg = 'Starting…'; redraw();
+      Promise.resolve(api().post('/api/dawreview/taste/train', { files: I.files.slice() })).then(() => followTaste(redraw))
+        .catch((e) => { I.tasteBusy = false; I.err = e.message; redraw(); });
+    } }, I.tasteBusy ? 'Learning…' : 'Learn my taste'));
+    body.append(acts);
+    if (I.tasteBusy) body.append(h('div.scanbar', null, h('i', { style: { width: '100%', opacity: '0.35' } })), h('div.rvi-help', null, I.tasteMsg));
+    if (T.trained) {
+      const groups = {};
+      T.traits.forEach((t) => (groups[t.group] = groups[t.group] || []).push(t));
+      const list = h('div.rvi-traits', { 'aria-label': 'What I noticed about your taste' });
+      Object.keys(groups).forEach((g) => {
+        list.append(h('div.rvi-trait-group', null, g));
+        groups[g].forEach((t) => {
+          const cb = h('input', Object.assign({ type: 'checkbox', id: 'rviT_' + t.id.replace(/[^\w-]/g, '_') }, t.kept ? { checked: '' } : {}));
+          cb.checked = !!t.kept;
+          cb.addEventListener('change', () => {
+            t.kept = cb.checked;
+            const k = {}; k[t.id] = cb.checked;
+            Promise.resolve(api().post('/api/dawreview/taste/keep', { kept: k })).catch((e) => { I.err = e.message; redraw(); });
+          });
+          list.append(h('label.rvi-trait', { 'for': cb.id }, cb, h('span', null, t.text), h('span.rvi-keep', null, 'keep')));
+        });
+      });
+      body.append(h('p.rvi-help', null, 'Read from ' + (T.sources || []).length + ' file' + ((T.sources || []).length === 1 ? '' : 's') + '. Kept habits nudge targets part-way toward yours; they never replace the defaults.'), list);
+      if ((T.skipped || []).length) body.append(h('p.rvi-help', null, 'Not read: ' + T.skipped.join('; ')));
+      body.append(h('button.btn.ghost', { type: 'button', onclick: () => {
+        Promise.resolve(api().post('/api/dawreview/taste/forget', {})).then((t) => { I.taste = t; redraw(); }).catch((e) => { I.err = e.message; redraw(); }); } }, 'Forget what I learned'));
+    }
+    box.append(body);
+    return box;
+  }
+
+  /* ── the panel ──
+     opts: { redraw, start, cancel, picker (the scan-type picker), label (the run button's words), busy } */
+  function panel(opts) {
+    const redraw = opts.redraw || function () {};
+    load(redraw);
+    const simple = isSimple();
+    const root = h('div.rvi' + (simple ? '.rvi-simple' : '.rvi-adv'), { 'data-mode': simple ? 'simple' : 'advanced' });
+    if (!I.loaded) { root.append(h('p.rvi-help', null, 'Looking at your song…')); return { el: root, simple }; }
+    const a = I.a;
+    if (I.err) root.append(h('div.rvi-err', { role: 'alert' }, I.err, h('button.btn.ghost', { type: 'button', onclick: () => { I.err = ''; redraw(); } }, 'Dismiss')));
+    if (simple) {
+      root.append(h('h3.rvi-title', null, 'Ready when you are'),
+        h('p.rvi-sub', null, 'I filled in what I could tell from your song. Change anything that is not right.'),
+        genreRow(redraw),
+        seg('How polished?', POLISH, 'polish', redraw, 'Keep it raw changes the least; Radio polish is the most finished. Fixes stay gentle either way'),
+        h('div.rvi-acts.rvi-go', null,
+          h('button.btn.primary.rvi-big#rviGo', { type: 'button', disabled: !!opts.busy, onclick: opts.start }, 'Make it release-ready'),
+          h('button.btn.ghost', { type: 'button', onclick: opts.cancel }, 'Cancel')),
+        h('p.rvi-help.rvi-center', null, 'Nothing is changed until you approve it, and every fix can be undone.'),
+        tastePanel(redraw));
+      return { el: root, simple };
+    }
+    root.append(
+      h('h3.rvi-title', null, 'About this song'),
+      genreRow(redraw), refsRow(redraw),
+      h('h3.rvi-title', null, 'How should it sound?'),
+      seg('How polished?', POLISH, 'polish', redraw, 'Where every fix starts: from barely touched to fully finished'),
+      seg('Pitch correction', PITCH, 'pitch', redraw, 'How much of each proposed tuning move is applied'),
+      seg('Timing', TIMING, 'timing', redraw, 'Leave it: no timing changes proposed. Tighten gently: small nudges only'),
+      seg('Loudness', LOUD, 'loudness', redraw, 'Streaming about -14 LUFS, Loud about -9, Dynamic about -16'),
+      seg('Vocal level', VOCAL, 'vocal', redraw, 'Where the vocal should sit against the band'),
+      seg('Brightness', BRIGHT, 'brightness', redraw, 'Softer or more open top end'),
+      h('details.rvi-det', null, h('summary', null, 'Per-tool settings'),
+        amountRow('Pitch fix amount', 'pitch_amount', PITCH_AMT[a.pitch] != null ? PITCH_AMT[a.pitch] : 70, redraw, 'Where the Amount slider of every tuning fix starts'),
+        amountRow('Timing fix amount', 'timing_amount', 75, redraw, 'Where the Amount slider of every timing fix starts'),
+        lufsRow(redraw)),
+      h('label.rvi-work', { 'data-info': 'Switches auto-apply off and keeps every kind of fix for you to approve' },
+        (function () { const c = h('input#rviWork', Object.assign({ type: 'checkbox' }, a.work_with_me ? { checked: '' } : {})); c.checked = !!a.work_with_me; c.addEventListener('change', () => { a.work_with_me = c.checked; }); return c; })(),
+        h('span', null, 'Work with me: ask before each kind of fix')),
+      tastePanel(redraw),
+      h('h3.rvi-title', null, 'Which scan?'),
+      opts.picker ? opts.picker() : null);
+    return { el: root, simple };
+  }
+
+  /* what review.js sends with the scan: { intake: {answers, simple}, mode, askFirst } (null while the answers have not loaded) */
+  function payload(currentMode) {
+    if (!I.loaded || !I.a) return null;
+    const simple = isSimple();
+    const a = I.a;
+    I.loaded = false;                                  // the next intake is read again (this song's answers are saved by the scan)
+    if (simple) return { intake: { simple: true, answers: { genre: a.genre || '', polish: a.polish || 'light' } }, mode: 'mastering', askFirst: false };
+    const answers = { genre: a.genre || '', polish: a.polish, pitch: a.pitch, timing: a.timing, loudness: a.loudness, vocal: a.vocal,
+      brightness: a.brightness, work_with_me: !!a.work_with_me, references: a.references || [], scan_type: currentMode ? currentMode() : a.scan_type };
+    ['pitch_amount', 'timing_amount', 'lufs'].forEach((k) => { if (a[k] != null) answers[k] = a[k]; });
+    return { intake: { simple: false, answers }, mode: null, askFirst: !!a.work_with_me };
+  }
+
+  const strengthOf = (polish) => ({ raw: 50, light: 70, polished: 85, radio: 100 }[polish] || 100);
+
+  HX.reviewIntake = { panel, payload, simple: isSimple, strengthOf, tastePanel, state: I, reset: () => { I.loaded = false; } };
+})();

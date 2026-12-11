@@ -483,6 +483,7 @@
     R.applied = {}; (R.data.applied || []).forEach((id) => (R.applied[id] = true));   /* from the scan's fix-log.md */
     R.liveApplied = (R.data && R.data.live_applied) || {};
     R.ev = {};
+    if (R.data.intake && R.data.intake.strength && R.intakeDir !== dir) { R.intakeDir = dir; R.globalAmount = clampAmt(R.data.intake.strength); }   /* fixes start at the strength the intake's polish asked for */
     R.ab = await api.get('/api/dawreview/abstate?' + qs({ dir })).catch(() => null);
     const i = keep ? list().findIndex((f) => f.id === keep) : -1;
     const firstFixableOpen = list().findIndex((f) => statusOf(f) === 'open' && (f.handling === 'written' || f.handling === 'file'));
@@ -971,6 +972,9 @@
     if (R.busy) return HX.toast('Wait for the ' + R.busy + ' to finish');
     if (mode === 'quick' || mode === 'quick_mix' || mode === 'mastering') applyScanMode(mode);
     if (!skipAsk) { R.confirm = 'scan'; return draw(); }
+    const IKP = HX.reviewIntake ? HX.reviewIntake.payload(currentScanMode) : null;   /* the intake's answers (null: no intake) */
+    if (IKP && IKP.mode) applyScanMode(IKP.mode);
+    if (IKP && IKP.askFirst) setAutoApply(false);       /* "work with me": nothing is applied until it is approved */
     R.confirm = null; R.err = ''; R.busy = 'scan'; R.job = null; R.log = []; draw();   /* busy at once: a double click starts one scan */
     const listeners = HX.getSelectedListenerModels ? HX.getSelectedListenerModels() : [];
     const only = selectedScanGroups();
@@ -979,6 +983,7 @@
     if (listeners && listeners.length) payload.listeners = listeners;
     if (only && only.length) payload.only = only;
     if (options) payload.options = options;
+    if (IKP) { payload.intake = IKP.intake; if (IKP.mode) payload.scan_mode = IKP.mode; }
     Promise.resolve(HX.endAuditions && HX.endAuditions('scanning')).catch(() => {}).then(() => api.post('/api/dawreview/scan', payload)).then((r) => {   /* ended Hear it first: never saved, never bounced; only reached after "Save and scan" */
       R.busy = 'scan'; R.job = null; draw();
       HX.log('mcp', 'HypnoMix review · scan ' + r.session.split(/[\\/]/).pop() + (only ? ' --only ' + only.join(' ') : ' --mix'));
@@ -1757,14 +1762,20 @@
       else if (R.confirm === 'scan') {
         const curMode = currentScanMode();
         const btnLabel = (R.st && R.st.dirty ? 'Save & ' : 'Run ') + scanModeRunLabel(curMode);
-        add(box, h('h3.hx-empty-title', null, 'Choose scan type'), h('p.hx-empty-sub', null, 'Use Quick Mix & Master to skip slow repair checks and jump straight to mix & master fixes, Initial / Quick Scan while editing, or Full Mastering Scan for the complete review.'),
-          renderScanCatPicker(),
-          R.st && R.st.dirty ? h('p.hx-empty-sub', { style: { color: 'var(--warn)' } }, 'The session has unsaved changes: they are saved first.') : null,
-          h('div.rv-actions.hx-empty-acts', null,
-            h('button.btn.primary', { type: 'button', onclick: () => scan(true) }, btnLabel, h('kbd', null, '⏎')),
-            keyBtn,
-            guideBtn,
-            h('button.btn', { type: 'button', onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
+        const IK = HX.reviewIntake ? HX.reviewIntake.panel({ redraw: draw, start: () => scan(true), cancel: () => { R.confirm = null; draw(); }, picker: renderScanCatPicker, busy: !!R.busy }) : null;
+        const dirtyNote = R.st && R.st.dirty ? h('p.hx-empty-sub', { style: { color: 'var(--warn)' } }, 'The session has unsaved changes: they are saved first.') : null;
+        if (IK && IK.simple) { box.style.maxWidth = '540px'; add(box, IK.el, dirtyNote); }
+        else {
+          if (IK) box.style.maxWidth = '700px';
+          add(box, IK ? null : h('h3.hx-empty-title', null, 'Choose scan type'), IK ? null : h('p.hx-empty-sub', null, 'Use Quick Mix & Master to skip slow repair checks and jump straight to mix & master fixes, Initial / Quick Scan while editing, or Full Mastering Scan for the complete review.'),
+            IK ? IK.el : renderScanCatPicker(),
+            dirtyNote,
+            h('div.rv-actions.hx-empty-acts', null,
+              h('button.btn.primary', { type: 'button', onclick: () => scan(true) }, btnLabel, h('kbd', null, '⏎')),
+              keyBtn,
+              guideBtn,
+              h('button.btn', { type: 'button', onclick: () => { R.confirm = null; draw(); } }, 'Cancel')));
+        }
       }
       else if (R.opened && R.st && R.st.session && (R.st.session.endsWith('/' + R.opened) || R.st.session.endsWith('\\' + R.opened))) add(box, h('h3.hx-empty-title', null, R.opened.replace(/\.ardour$/, '') + ' is open'), h('p.hx-empty-sub', null, 'The engine is on the new snapshot with your approved fixes; the original snapshot is unchanged. Run Quick Mix & Master for fast sound fixes, Quick Scan to verify edits, or Full Mastering Scan for the complete check.'),
         h('div.hx-empty-acts', null,
@@ -1774,7 +1785,10 @@
           keyBtn,
           guideBtn));
       else add(box, h('h3.hx-empty-title', null, 'Find what needs fixing'), h('p.hx-empty-sub', null, 'Run Quick Mix & Master to skip slow repair checks and jump straight to mix & master fixes, Initial / Quick Scan (no mix bounce) while editing, or Full Mastering Scan for every repair + mastering check.'),
-        R.loading ? h('span.stat', null, 'Reading…') : h('div.hx-empty-acts', null,
+        R.loading ? h('span.stat', null, 'Reading…') : (HX.reviewIntake && HX.reviewIntake.simple()) ? h('div.hx-empty-acts', null,
+          h('button.btn.primary.rvi-big', { type: 'button', onclick: () => scan(false) }, 'Make it release-ready'),
+          keyBtn,
+          guideBtn) : h('div.hx-empty-acts', null,
           h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick_mix') }, '🎚 Quick Mix & Master'),
           h('button.btn', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),
           h('button.btn', { type: 'button', onclick: () => scan(false, 'mastering') }, '✦ Full Mastering Scan'),
@@ -1982,10 +1996,11 @@
     if (R.confirm === 'scan') {
       const curMode = currentScanMode();
       const btnLabel = (R.st && R.st.dirty ? 'Save & ' : 'Run ') + scanModeRunLabel(curMode);
+      const IK = HX.reviewIntake ? HX.reviewIntake.panel({ redraw: draw, start: () => scan(true), cancel: () => { R.confirm = null; draw(); }, picker: renderScanCatPicker, busy: !!R.busy }) : null;
       det.append(h('div.rv-confirm', { style: { flexDirection: 'column', alignItems: 'flex-start', gap: '6px' } },
-        h('span', null, 'Choose Quick Mix & Master (skips slow repair checks), Initial / Quick Scan (no mix bounce), or Full Mastering Scan:' + (R.st && R.st.dirty ? ' Unsaved changes are saved first.' : '')),
-        renderScanCatPicker(),
-        h('div', { style: { display: 'flex', gap: '8px' } },
+        IK ? null : h('span', null, 'Choose Quick Mix & Master (skips slow repair checks), Initial / Quick Scan (no mix bounce), or Full Mastering Scan:' + (R.st && R.st.dirty ? ' Unsaved changes are saved first.' : '')),
+        IK ? IK.el : renderScanCatPicker(),
+        IK && IK.simple ? null : h('div', { style: { display: 'flex', gap: '8px' } },
           h('button.btn.primary', { onclick: () => scan(true) }, btnLabel, h('kbd', null, '⏎')),
           h('button.btn', { onclick: () => { R.confirm = null; draw(); } }, 'Cancel'))));
     }
