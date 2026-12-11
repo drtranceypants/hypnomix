@@ -374,10 +374,10 @@ html[data-emulator="logic"] .emu-logic-lcd .lcd-val {
 
 html[data-emulator="logic"] #logicLcd .lcd-lbl,
 html[data-emulator="logic"] .emu-logic-lcd .lcd-lbl {
-  font: 600 9px/1 var(--ui);
+  font: 600 10.5px/1 var(--ui);
   color: #8ab4dc;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
 }
 
 /* Purple Count-In (1234) & Metronome in Logic Control Bar */
@@ -1140,7 +1140,7 @@ html[data-emulator="logic"] .strip .pan-split-val-row {
 
 html[data-emulator="logic"] .strip .scale {
   overflow: visible;
-  font-size: 9.5px;
+  font-size: 10.5px;
   padding: 2px 0;
 }
 
@@ -1459,7 +1459,7 @@ html[data-emulator="logic"] .th.auto .auto-ctl select {
   min-width: 0;
   max-width: 40px;
   height: 20px;
-  font-size: 9.5px;
+  font-size: 10.5px;
   padding: 0 2px;
   flex-shrink: 0;
 }

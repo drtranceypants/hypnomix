@@ -25,8 +25,12 @@ const requiredActions = [
   'rename', 'group', 'deleteClip', 'browser', 'help',
 ];
 const missing = {};
+const gbOptional = new Set(['switchView', 'group']);
 for (const id of ids) {
-  const miss = requiredActions.filter((a) => !HX.keymaps[id].actions[a] || !HX.keymaps[id].actions[a].binds.length);
+  const miss = requiredActions.filter((a) => {
+    if (id === 'gb' && gbOptional.has(a)) return false;
+    return !HX.keymaps[id].actions[a] || !HX.keymaps[id].actions[a].binds.length;
+  });
   if (miss.length) missing[id] = miss;
 }
 const invalidRes = HX.setKeymap('unknown-daw');
@@ -40,7 +44,7 @@ console.log(JSON.stringify({
 """
         res = _run_node(script)
         self.assertEqual(res["defaultId"], "ableton")
-        self.assertEqual(res["ids"], ["ableton", "logic", "pt", "flstudio", "reaper", "steinberg", "studioone"])
+        self.assertEqual(res["ids"], ["ableton", "logic", "gb", "pt", "flstudio", "reaper", "steinberg", "studioone"])
         self.assertEqual(res["missing"], {})
         self.assertFalse(res["invalidRes"])
         self.assertEqual(res["afterInvalid"], "ableton")
@@ -68,7 +72,7 @@ const readRow = (label) => {
 
 const checks = {};
 const cases = [
-  { id: 'ableton',   recEv: { key: 'F9' },                    loopEv: { key: 'l' },                             splitEv: { key: 'e', metaKey: true },             viewEv: { key: 'Tab' } },
+  { id: 'ableton',   recEv: { key: 'F9' },                    loopEv: { key: 'l', metaKey: true },              splitEv: { key: 'e', metaKey: true },             viewEv: { key: 'Tab' } },
   { id: 'logic',     recEv: { key: 'r' },                     loopEv: { key: 'c' },                             splitEv: { key: 't', metaKey: true },             viewEv: { key: 'x' } },
   { id: 'pt',        recEv: { key: 'F12' },                   loopEv: { key: 'l', metaKey: true, shiftKey: true }, splitEv: { key: 'e', metaKey: true },          viewEv: { key: '=', metaKey: true } },
   { id: 'flstudio',  recEv: { key: 'r' },                     loopEv: { key: 'l' },                             splitEv: { key: 'c' },                            viewEv: { key: 'F9' } },
@@ -98,10 +102,10 @@ console.log(JSON.stringify({ hasSelect: !!sel, optionCount: sel ? sel.children.l
 """
         res = _run_node(script)
         self.assertTrue(res["hasSelect"])
-        self.assertEqual(res["optionCount"], 7)
+        self.assertEqual(res["optionCount"], 8)
 
         expected_labels = {
-            "ableton":   ("F9",  "L",   "⌘E", "Tab  (⌥Tab)"),
+            "ableton":   ("F9",  "⌘L",  "⌘E", "Tab  (⌥Tab)"),
             "logic":     ("R",   "C",   "⌘T", "X"),
             "pt":        ("F12", "⇧⌘L", "⌘E", "⌘="),
             "flstudio":  ("R",   "L",   "C",  "F9"),

@@ -1221,7 +1221,7 @@ html[data-emulator="gb"] .th.auto .auto-ctl {
 html[data-emulator="gb"] .th.auto .auto-ctl select {
   max-width: 58px;
   height: 20px;
-  font-size: 10px;
+  font-size: 10.5px;
   padding: 0 3px;
   flex-shrink: 0;
 }

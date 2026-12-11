@@ -512,11 +512,11 @@
       toast('Select a track to record-arm');
       return false;
     }
-    const nextArm = !tr.rec;
+    const nextArm = !tr.arm;
     if (typeof HX.edit === 'function') {
-      HX.edit({ trackId: tr.id, param: 'rec' }, nextArm, (nextArm ? 'Arm ' : 'Disarm ') + (tr.name || 'Track'));
+      HX.edit({ trackId: tr.id, param: 'arm' }, nextArm, (nextArm ? 'Arm ' : 'Disarm ') + (tr.name || 'Track'));
     } else {
-      tr.rec = nextArm;
+      tr.arm = nextArm;
     }
     if (HX.arrange) HX.arrange.dirty = true;
     toast((nextArm ? 'Record Armed: ' : 'Disarmed: ') + (tr.name || 'Track'));
@@ -529,15 +529,19 @@
       toast('Select a track for Input Monitor');
       return false;
     }
-    const cur = !!(tr.inputMonitor || tr.monitor === 'in');
+    const cur = !!(tr.inputMonitor || tr.monitor === 'in' || tr.monitor === 'input');
     const next = !cur;
-    if (typeof HX.edit === 'function') {
-      HX.edit({ trackId: tr.id, param: 'monitor' }, next ? 'in' : 'auto', (next ? 'Input Monitor On: ' : 'Input Monitor Auto: ') + (tr.name || 'Track'));
+    const mode = next ? 'input' : 'auto';
+    if (HX.cueMon && typeof HX.cueMon.setTrackMonitor === 'function') {
+      Promise.resolve(HX.cueMon.setTrackMonitor(tr, mode)).catch(() => {});
+    } else if (HX.mcp && HX.mcp.connected && (!HX.mcp.has || HX.mcp.has('track_set_monitoring'))) {
+      Promise.resolve(HX.mcp.call('track_set_monitoring', { track_id: String(tr.id), mode })).catch(() => {});
     }
     tr.inputMonitor = next;
-    tr.monitor = next ? 'in' : 'auto';
+    tr.monitor = mode;
     if (HX.arrange) HX.arrange.dirty = true;
-    toast('Input Monitor: ' + (next ? 'On' : 'Off') + ' (' + (tr.name || 'Track') + ')');
+    if (typeof HX.emit === 'function') HX.emit('session-light');
+    toast('Input Monitor: ' + (next ? 'On' : 'Auto') + ' (' + (tr.name || 'Track') + ')');
     return true;
   }
 
@@ -952,7 +956,9 @@
     });
 
     qsa('[data-pt-tool]').forEach((btn) => {
-      const on = btn.dataset && btn.dataset.ptTool === st.ptTool;
+      const t = btn.dataset && btn.dataset.ptTool;
+      const on = t === st.ptTool
+        || (st.ptTool === 'smart' && (t === 'trim' || t === 'selector' || t === 'grabber'));
       if (btn.classList) btn.classList.toggle('on', on);
       if (btn.setAttribute) btn.setAttribute('aria-pressed', String(on));
     });
@@ -1304,7 +1310,9 @@
         return 'ableton:deactivate';
       }
       if (low === 'm') {
-        const next = !getToolState().abletonMidiKeyboard;
+        clickEl('#btnMidiKbd');
+        const kbdBtn = qs('#btnMidiKbd');
+        const next = (kbdBtn && kbdBtn.classList) ? kbdBtn.classList.contains('on') : !getToolState().abletonMidiKeyboard;
         setToolState({ abletonMidiKeyboard: next });
         if (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset) {
           document.documentElement.dataset.midiKeyboard = next ? '1' : '0';
@@ -1776,7 +1784,9 @@
         return 'logic:duplicate-track';
       }
       if (low === 'k') {
-        const next = !getToolState().logicMusicalTyping;
+        clickEl('#btnMidiKbd');
+        const kbdBtn = qs('#btnMidiKbd');
+        const next = (kbdBtn && kbdBtn.classList) ? kbdBtn.classList.contains('on') : !getToolState().logicMusicalTyping;
         setToolState({ logicMusicalTyping: next });
         toast('Musical Typing: ' + (next ? 'On' : 'Off'));
         return 'logic:musical-typing';
@@ -1893,8 +1903,11 @@
         return 'logic:toggle-library';
       }
       if (low === 'i') {
-        if (typeof HX.toggleInspector === 'function') HX.toggleInspector();
-        else {
+        if (HX.emulator && typeof HX.emulator.toggleLogicInspector === 'function') {
+          HX.emulator.toggleLogicInspector();
+        } else if (typeof HX.toggleInspector === 'function') {
+          HX.toggleInspector();
+        } else {
           const appEl = qs('#app');
           if (appEl && appEl.classList) appEl.classList.toggle('logic-inspector-open');
         }
@@ -1961,7 +1974,9 @@
         return 'gb:duplicate-track';
       }
       if (low === 'k') {
-        const next = !getToolState().gbMusicalTyping;
+        clickEl('#btnMidiKbd');
+        const kbdBtn = qs('#btnMidiKbd');
+        const next = (kbdBtn && kbdBtn.classList) ? kbdBtn.classList.contains('on') : !getToolState().gbMusicalTyping;
         setToolState({ gbMusicalTyping: next });
         toast('Musical Typing: ' + (next ? 'On' : 'Off'));
         return 'gb:musical-typing';

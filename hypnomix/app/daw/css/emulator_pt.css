@@ -677,7 +677,7 @@ html[data-emulator="pt"] .emu-bar-pt .emu-pt-sel .pt-lbl,
 html[data-emulator="pt"] .emu-bar-pt .pt-grid-nudge .pt-lbl,
 html[data-emulator="pt"] .emu-bar-pt .emu-pt-grid .pt-lbl {
   color: var(--tx3);
-  font-size: 9.5px;
+  font-size: 10.5px;
   text-transform: uppercase;
   letter-spacing: .04em;
 }
@@ -836,9 +836,9 @@ html[data-emulator="pt"] .th .emu-pt-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font: 600 9px/1 var(--mono);
-  height: 14px;
-  line-height: 14px;
+  font: 600 10.5px/1 var(--mono);
+  height: 16px;
+  line-height: 16px;
   max-width: 54px;
   padding: 0 3px;
   border-radius: 1px;
@@ -884,7 +884,7 @@ html[data-emulator="pt"] .th .pt-mini-sel {
   border-radius: 1px;
   background: #1a1d24;
   color: var(--tx2);
-  font: 600 10px/1 var(--ui);
+  font: 600 10.5px/1 var(--ui);
   letter-spacing: .02em;
 }
 
@@ -1088,7 +1088,7 @@ html[data-emulator="pt"] .strip .pan-split-val-row {
 
 html[data-emulator="pt"] .strip .scale {
   overflow: visible;
-  font-size: 9.5px;
+  font-size: 10.5px;
   padding: 2px 0;
 }
 
@@ -1479,7 +1479,7 @@ html[data-emulator="pt"] .th.auto .auto-ctl select {
   min-width: 0;
   max-width: 40px;
   height: 20px;
-  font-size: 9.5px;
+  font-size: 10.5px;
   padding: 0 2px;
   flex-shrink: 0;
 }
