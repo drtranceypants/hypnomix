@@ -330,6 +330,8 @@
       HX.on('theme', () => setTimeout(reflowAllOverflowBars, 50));
       HX.on('view', () => setTimeout(reflowAllOverflowBars, 40));
       HX.on('scale', () => setTimeout(reflowAllOverflowBars, 40));
+      HX.on('layoutMode', () => { reflowAllOverflowBars(); setTimeout(reflowAllOverflowBars, 50); });
+      HX.on('emulator', () => setTimeout(reflowAllOverflowBars, 40));
     }
     if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
       document.fonts.ready.then(() => setTimeout(reflowAllOverflowBars, 0));

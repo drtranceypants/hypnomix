@@ -3067,6 +3067,8 @@
         HX.on('scale', () => scheduleOverflow(true));
         HX.on('theme', () => scheduleOverflow(true));
         HX.on('live', () => scheduleOverflow(true));
+        HX.on('layoutMode', () => syncTransportOverflow(true));
+        HX.on('emulator', () => scheduleOverflow(true));
       }
       if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
         document.fonts.ready.then(() => syncTransportOverflow(true));

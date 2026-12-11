@@ -5176,7 +5176,7 @@
   HX.on('scale', _invLanesW);
   HX.on('view', _invLanesW);
   HX.on('emulator', _invLanesW);
-  HX.on('layout-mode', _invLanesW);
+  HX.on('layoutMode', _invLanesW);
   HX.onFrame((beat) => {
     if (typeof document !== 'undefined' && document.hidden) return;
     const djPeekArrange = S.ui.view === 'dj' && HX.djState && HX.djState.peek === 'arrange';
