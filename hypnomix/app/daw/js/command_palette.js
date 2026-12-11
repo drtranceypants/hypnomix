@@ -41,7 +41,7 @@
   function clickSel(sel) {
     if (typeof document === 'undefined' || !document.querySelector) return false;
     const el = document.querySelector(sel);
-    if (!el || typeof el.click !== 'function') return false;
+    if (!el || el.disabled || typeof el.click !== 'function') return false;
     el.click();
     return true;
   }
@@ -92,7 +92,7 @@
 
     /* 3. Core DAW Actions */
     add('act:play', 'Transport', 'Play / Stop', 'Toggle transport playback', 'Space', 'transport start stop', () => {
-      if (typeof HX.togglePlay === 'function') HX.togglePlay();
+      if (typeof HX.toggle === 'function') HX.toggle();
       else clickSel('#btnPlay');
     });
     add('act:loop', 'Transport', 'Toggle Loop', 'Enable or disable transport loop brace', 'L', 'cycle repeat', () => {
@@ -100,7 +100,8 @@
       else clickSel('#btnLoop');
     });
     add('act:metro', 'Transport', 'Toggle Metronome', 'Enable or disable click track', 'O', 'click tempo', () => {
-      clickSel('#btnMetronome');
+      if (typeof HX.toggleMetro === 'function') HX.toggleMetro();
+      else clickSel('#btnMetro');
     });
     add('act:capture', 'MIDI', 'Capture MIDI', 'Recover recently played MIDI notes without recording', '', 'retrospective record live 12', () => {
       if (HX.captureMidi && HX.captureMidi.capture) HX.captureMidi.capture({ autoCreateMidiTrack: true });
@@ -113,7 +114,7 @@
       if (typeof HX.addTrack === 'function') HX.addTrack('midi');
     });
     add('act:addReturn', 'Track', 'Insert Return / Bus Track', 'Add a new aux return bus', '⌥⌘T', 'new return aux bus', () => {
-      if (typeof HX.addTrack === 'function') HX.addTrack('return');
+      if (typeof HX.addTrack === 'function') HX.addTrack('bus');
     });
     add('act:dupTrack', 'Track', 'Duplicate Selected Track', 'Clone selected track, clips & devices', '', 'clone track', () => {
       if (typeof HX.duplicateTrack === 'function') HX.duplicateTrack();
@@ -166,7 +167,16 @@
       if (HX.themes && HX.themes.openPopover) HX.themes.openPopover(btn);
     });
     add('act:tuning', 'Music', 'Song Key & Tuning Systems (.scl)…', 'Change global scale, A4 reference pitch, or Scala tuning', '', 'scale microtonal 432hz scala', () => {
-      clickSel('#btnSongKey');
+      const btn = typeof document !== 'undefined' && document.querySelector ? document.querySelector('#btnSongKey') : null;
+      if (!btn) return;
+      const morePop = btn.closest ? btn.closest('.hx-more-pop') : null;
+      if (morePop && morePop.hidden) {
+        const moreBtn = (morePop.previousElementSibling && morePop.previousElementSibling.classList && morePop.previousElementSibling.classList.contains('hx-more-btn'))
+          ? morePop.previousElementSibling
+          : (morePop.parentElement && morePop.parentElement.querySelector ? morePop.parentElement.querySelector('.hx-more-btn') : null);
+        if (moreBtn && typeof moreBtn.click === 'function') moreBtn.click();
+      }
+      if (typeof btn.click === 'function') btn.click();
     });
     add('act:splitClip', 'Edit', 'Split Clip at Playhead', 'Slice selected clip at playhead or time selection', '⌘E', 'cut slice divide region', () => {
       if (!clickSel('#btnEditSplit') && HX.toast) HX.toast('Select a clip in Arrange view to split', 2000);
@@ -201,27 +211,72 @@
       const pal = (Array.isArray(HX.RAINBOW_PALETTE) && HX.RAINBOW_PALETTE.length)
         ? HX.RAINBOW_PALETTE
         : ['#e05a47', '#e88b3a', '#e6c24a', '#52c97a', '#3cb7c9', '#5aa8ff', '#9c7bf2', '#e066a6'];
-      trks.forEach((tr, i) => {
+      const ops = [];
+      let coloredTracks = 0;
+      trks.forEach((tr) => {
         if (!tr || tr.isMaster) return;
-        const c = pal[i % pal.length];
-        tr.color = c;
-        if (Array.isArray(tr.clips)) tr.clips.forEach((cl) => { if (cl) cl.color = c; });
+        const c = pal[coloredTracks % pal.length];
+        coloredTracks++;
+        if (tr.color !== c) {
+          ops.push({ trackId: tr.id, param: 'color', before: tr.color || null, after: c });
+        }
+        if (Array.isArray(tr.clips)) {
+          tr.clips.forEach((cl) => {
+            if (cl && cl.color !== c) {
+              ops.push({ trackId: tr.id, param: 'clipColor', key: cl.id, before: cl.color || null, after: c });
+            }
+          });
+        }
       });
+      if (!ops.length) {
+        if (HX.toast) HX.toast('All tracks already match studio spectrum colors', 2000);
+        return;
+      }
+      if (typeof HX.commit === 'function') {
+        HX.commit('Auto-color ' + coloredTracks + ' tracks', ops);
+      } else {
+        ops.forEach((op) => {
+          const tr = HX.track && HX.track(op.trackId);
+          if (!tr) return;
+          if (op.param === 'color') tr.color = op.after;
+          else if (op.param === 'clipColor' && Array.isArray(tr.clips)) {
+            const cl = tr.clips.find((x) => x && x.id === op.key);
+            if (cl) cl.color = op.after;
+          }
+        });
+      }
       if (HX.arrange) HX.arrange.dirty = true;
       if (HX.emit) HX.emit('session-light');
-      if (HX.toast) HX.toast('Auto-colored ' + trks.length + ' tracks across studio spectrum', 2000);
+      if (HX.toast) HX.toast('Auto-colored ' + coloredTracks + ' tracks across studio spectrum', 2000);
     });
     add('act:assignTrackColorClips', 'Track', 'Assign Track Color to All Clips', 'Match every clip color to its parent track color', '', 'ableton color sync clips', () => {
       const sess = HX.S && HX.S.session;
       const trks = (sess && Array.isArray(sess.tracks)) ? sess.tracks : [];
-      let n = 0;
+      const ops = [];
       trks.forEach((tr) => {
-        if (!tr || !tr.color || !Array.isArray(tr.clips)) return;
-        tr.clips.forEach((cl) => { if (cl) { cl.color = tr.color; n++; } });
+        if (!tr || tr.isMaster || !tr.color || !Array.isArray(tr.clips)) return;
+        tr.clips.forEach((cl) => {
+          if (cl && cl.color !== tr.color) {
+            ops.push({ trackId: tr.id, param: 'clipColor', key: cl.id, before: cl.color || null, after: tr.color });
+          }
+        });
       });
+      if (!ops.length) {
+        if (HX.toast) HX.toast('All clips already match their track colors', 2000);
+        return;
+      }
+      if (typeof HX.commit === 'function') {
+        HX.commit('Assign track colors to clips', ops);
+      } else {
+        ops.forEach((op) => {
+          const tr = HX.track && HX.track(op.trackId);
+          const cl = tr && Array.isArray(tr.clips) ? tr.clips.find((x) => x && x.id === op.key) : null;
+          if (cl) cl.color = op.after;
+        });
+      }
       if (HX.arrange) HX.arrange.dirty = true;
       if (HX.emit) HX.emit('session-light');
-      if (HX.toast) HX.toast('Matched ' + n + ' clips to their track colors', 2000);
+      if (HX.toast) HX.toast('Matched ' + ops.length + ' clips to their track colors', 2000);
     });
     add('act:midiMap', 'MIDI', 'Toggle MIDI Map Mode', 'Click any control and move a hardware knob/fader to map CC', '⌘M', 'controller learn hardware cc', () => {
       if (HX.midiMap && typeof HX.midiMap.toggleMapMode === 'function') HX.midiMap.toggleMapMode();
@@ -235,7 +290,8 @@
       if (typeof HX.toggleTrackDelay === 'function') HX.toggleTrackDelay();
     });
     add('act:lowLatency', 'Audio', 'Toggle Low-Latency Monitoring', 'Bypass high-latency plug-ins while recording', '', 'record zero latency buffer', () => {
-      clickSel('#btnLowLatency');
+      if (HX.lowLatency && typeof HX.lowLatency.toggle === 'function') HX.lowLatency.toggle();
+      else clickSel('#btnLowLatency');
     });
 
     /* 4. Themes & Saved Custom Workspaces */
@@ -275,7 +331,7 @@
       const barNum = Math.floor((Number(l.beat) || 0) / 4) + 1;
       add('loc:' + (l.id || l.name), 'Locator', 'Jump to: ' + (l.name || ('Bar ' + barNum)),
         'Bar ' + barNum + ' (beat ' + (Number(l.beat) || 0) + ')', '', 'section marker locator', () => {
-          if (HX.locators && typeof HX.locators.jump === 'function' && l.id) HX.locators.jump(l.id);
+          if (HX.locators && typeof HX.locators.jumpTo === 'function' && l.id) HX.locators.jumpTo(l.id);
           else if (typeof HX.locate === 'function') HX.locate(Number(l.beat) || 0);
         });
     });
@@ -284,7 +340,7 @@
     const seenDev = new Set();
     if (typeof HX.browserDeviceItems === 'function') {
       const devList = HX.browserDeviceItems();
-      for (let i = 0; i < devList.length && seenDev.size < 90; i++) {
+      for (let i = 0; i < devList.length; i++) {
         const entry = devList[i];
         const it = entry && entry.item;
         if (!it || !it.name || seenDev.has(it.name)) continue;
@@ -298,7 +354,7 @@
       }
     }
     const livePlugins = (HX.liveEngine && Array.isArray(HX.liveEngine.plugins)) ? HX.liveEngine.plugins : [];
-    for (let i = 0; i < livePlugins.length && seenDev.size < 140; i++) {
+    for (let i = 0; i < livePlugins.length; i++) {
       const p = livePlugins[i];
       if (!p || !p.name || seenDev.has(p.name)) continue;
       seenDev.add(p.name);
@@ -507,9 +563,24 @@
       const mod = !!(e.metaKey || e.ctrlKey);
       if (mod && e.shiftKey && !e.altKey && (e.key === 'P' || e.key === 'p' || e.code === 'KeyP')) {
         if (HX.noEngineScreen && HX.noEngineScreen()) return;
+        if (!isOpen() && HX.modalOpen && HX.modalOpen()) return;
         e.preventDefault();
         e.stopImmediatePropagation();
         toggle();
+        return;
+      }
+      if (!isOpen()) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        close(true);
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (inputEl && document.activeElement !== inputEl && typeof inputEl.focus === 'function') {
+          try { inputEl.focus(); } catch (_) {}
+        }
+        setActive(activeIdx + (e.shiftKey ? -1 : 1), true);
       }
     }, true);
     const bindMenuTrigger = () => {

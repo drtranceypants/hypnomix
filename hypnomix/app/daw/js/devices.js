@@ -4596,6 +4596,7 @@
   HX.on('regions', () => { if (S.ui.bottom === 'clip' && !HX.dragging) render(); });
   HX.on('bottom', render);
   HX.on('view', () => { if (devicesDirty && isDevicesVisible()) render(); });
+  HX.flushDevicesIfVisible = () => { if (devicesDirty && isDevicesVisible()) render(); };
   HX.on('devices', () => { if (HX.dragging) { pendingRenderWhileDrag = true; return; } render(); });
   HX.on('browser', render); // the engine's plug-in list arrived: the + tile can add
   HX.on('session', () => {

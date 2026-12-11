@@ -163,6 +163,7 @@
       const sf = HX.$('#btnStatusFit');
       if (sf) sf.hidden = !['arrange', 'session', 'mixer'].includes((S.ui && S.ui.view) || 'arrange');
     }
+    if (typeof HX.flushDevicesIfVisible === 'function') HX.flushDevicesIfVisible();
   };
   if (window.matchMedia) { const mq = window.matchMedia('(max-width: 1100px)'); if (mq.addEventListener) mq.addEventListener('change', () => HX.syncPanelToggles()); }
   HX.toggleTopbar = function () {
@@ -5037,8 +5038,10 @@
       const eo = openOverlay('exportOverlay');
       const so = openOverlay('settingsOverlay');
       const ao = openOverlay('appOverlay');
+      const co = openOverlay('cmdPaletteOverlay');
       if (e.key === 'Tab') {
-        if (ao) trapTab(ao, e);
+        if (co) trapTab(co, e);
+        else if (ao) trapTab(ao, e);
         else if (so) trapTab(so, e);
         else if (eo) trapTab(eo, e);
         else if (o) trapTab(o, e);      // a Tab inside the list stops at shortcuts.js's own handler; this one is for the rest
@@ -5046,7 +5049,8 @@
       } else if (e.key === 'Escape') {
         const crOv = HX.$('.cr-part-ov');
         const devOv = HX.$('.dev-win-ov');
-        if (crOv) { e.preventDefault(); if (HX.closeAiPartModal) HX.closeAiPartModal(); else crOv.remove(); }
+        if (co) { e.preventDefault(); if (HX.commandPalette) HX.commandPalette.close(true); }
+        else if (crOv) { e.preventDefault(); if (HX.closeAiPartModal) HX.closeAiPartModal(); else crOv.remove(); }
         else if (devOv) { e.preventDefault(); if (HX.closeDeviceWindow) HX.closeDeviceWindow(); else devOv.remove(); }
         else if (ao) { e.preventDefault(); if (HX.closeAppOverlay) HX.closeAppOverlay(); }
         else if (so) { e.preventDefault(); if (HX.settings) HX.settings.close(); }

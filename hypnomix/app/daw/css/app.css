@@ -748,21 +748,22 @@
   color: var(--tx0);
   border-color: var(--line);
 }
-:root[data-theme="session-classic"] #panelToggles .ptog[aria-pressed="true"] {
+:root[data-theme="session-classic"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill) {
   background: #ffe7c2;
-  color: #7c3b00;
+  color: #5c2800;
   border-color: #c26a00;
 }
 :root[data-theme="session-classic"] .th.auto .auto-state[aria-pressed="true"] {
-  color: #7c3b00;
-  border-color: #9a4a00;
+  background: #ffe7c2;
+  color: #5c2800;
+  border-color: #c26a00;
 }
 :root[data-theme="session-mid-dark"] .tog {
   background: #3b3b3b;
   color: #ececec;
   border-color: #262626;
 }
-:root[data-theme="session-mid-dark"] #panelToggles .ptog[aria-pressed="true"] {
+:root[data-theme="session-mid-dark"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill) {
   background: #332717;
   color: #ffb347;
   border-color: #ff9e1b;
@@ -771,18 +772,18 @@
 :root[data-theme="light"] .mtog {
   color: var(--tx1);
 }
-:root[data-theme="light"] #panelToggles .ptog[aria-pressed="true"],
+:root[data-theme="light"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill),
 :root[data-theme="light"] #app .topbar .top-lib-btn.on {
   background: #dbeafe;
   color: #1e3a8a;
   border-color: #2563eb;
 }
 :root[data-theme="midnight"] #app .topbar .top-lib-btn.on,
-:root[data-theme="midnight"] #panelToggles .ptog[aria-pressed="true"] {
+:root[data-theme="midnight"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill) {
   color: #dbeafe;
 }
 :root[data-theme="high-contrast"] #app .topbar .top-lib-btn.on,
-:root[data-theme="high-contrast"] #panelToggles .ptog[aria-pressed="true"] {
+:root[data-theme="high-contrast"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill) {
   background: #141414;
   color: #ffe600;
   border-color: #ffe600;

@@ -116,6 +116,9 @@
         app.classList.toggle('dock-min', prefDockMin);
       }
     }
+    if (typeof HX.flushDevicesIfVisible === 'function') {
+      HX.flushDevicesIfVisible();
+    }
 
     if (typeof HX.syncPanelToggles === 'function') HX.syncPanelToggles();
     if (typeof HX._syncAssistantCompact === 'function') HX._syncAssistantCompact();

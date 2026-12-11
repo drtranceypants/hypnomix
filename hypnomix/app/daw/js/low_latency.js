@@ -1552,7 +1552,7 @@
     if (btn && !btn._llBound) {
       btn._llBound = true;
       if (typeof btn.addEventListener === 'function') {
-        btn.addEventListener('click', () => { toggle(); });
+        if (!btn.onclick) btn.addEventListener('click', () => { toggle(); });
         btn.addEventListener('contextmenu', (e) => {
           if (e && e.preventDefault) e.preventDefault();
           openMenu(btn);
