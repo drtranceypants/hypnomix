@@ -103,24 +103,56 @@
     mkRow('Chance A %', chanceInp);
 
     /* Engine 0.6.0 quantized Scene Tempo / Meter (scene_set_tempo) */
+    const scObj = (HX.S && Array.isArray(HX.S.scenes) && HX.S.scenes[idx]) || null;
     const bpmInp = doc.createElement('input');
     bpmInp.id = 'sceneTempoBpm'; bpmInp.type = 'number'; bpmInp.min = '20'; bpmInp.max = '999'; bpmInp.step = '0.5'; bpmInp.placeholder = 'Keep';
+    if (scObj && typeof scObj.tempo === 'number' && isFinite(scObj.tempo) && scObj.tempo > 0) {
+      bpmInp.value = String(scObj.tempo);
+    }
     const meterInp = doc.createElement('input');
     meterInp.id = 'sceneTempoMeter'; meterInp.type = 'text'; meterInp.placeholder = '4/4'; meterInp.style.width = '54px';
+    if (scObj && Array.isArray(scObj.meter) && scObj.meter.length >= 2) {
+      meterInp.value = scObj.meter[0] + '/' + scObj.meter[1];
+    } else if (scObj && scObj.timeSigNum && scObj.timeSigDen) {
+      meterInp.value = scObj.timeSigNum + '/' + scObj.timeSigDen;
+    }
     const sendSceneTempo = () => {
       const bpmVal = parseFloat(bpmInp.value);
       const mMatch = String(meterInp.value || '').trim().match(/^(\d{1,2})\s*\/\s*(1|2|4|8|16)$/);
       const bpm = isFinite(bpmVal) && bpmVal >= 20 && bpmVal <= 999 ? bpmVal : null;
       const num = mMatch ? parseInt(mMatch[1], 10) : null;
       const den = mMatch ? parseInt(mMatch[2], 10) : null;
+      if (scObj) {
+        if (bpm != null) scObj.tempo = bpm;
+        if (num != null && den != null) scObj.meter = [num, den];
+      }
       if (typeof HX.setSceneTempo === 'function' && (bpm != null || num != null)) {
         HX.setSceneTempo(idx, bpm, num, den);
       }
     };
+    const clearTempoBtn = doc.createElement('button');
+    clearTempoBtn.id = 'sceneTempoClear';
+    clearTempoBtn.type = 'button';
+    clearTempoBtn.className = 'btn sm';
+    clearTempoBtn.textContent = 'Clear';
+    clearTempoBtn.title = 'Clear scene tempo & time signature override';
+    clearTempoBtn.addEventListener('click', () => {
+      bpmInp.value = '';
+      meterInp.value = '';
+      if (scObj) {
+        delete scObj.tempo;
+        delete scObj.meter;
+        delete scObj.timeSigNum;
+        delete scObj.timeSigDen;
+      }
+      if (typeof HX.setSceneTempo === 'function') HX.setSceneTempo(idx, 0, 0, 0);
+      if (HX.emit) HX.emit('scenes');
+    });
     bpmInp.addEventListener('change', sendSceneTempo);
     meterInp.addEventListener('change', sendSceneTempo);
     mkRow('Scene BPM', bpmInp);
     mkRow('Scene Meter', meterInp);
+    mkRow('Reset Tempo', clearTempoBtn);
 
     scenePopoverAnchorEl = anchorEl || (doc.activeElement || null);
     scenePopoverKeyHandler = (ev) => {

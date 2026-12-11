@@ -1201,6 +1201,7 @@
     { id: 'deleteTime', label: 'Delete Time', keys: '⇧⌘⌫', fn: () => T.deleteTime() },
     { id: 'cutTime', label: 'Cut Time', keys: '⇧⌘X', fn: () => T.cutTime() },
     { id: 'pasteTime', label: 'Paste Time', keys: '⇧⌘V', fn: () => T.pasteTime() },
+    { id: 'consolidateToScene', label: 'Consolidate Time to New Scene', keys: '⇧⌘I', fn: () => HX.consolidateTimeToNewScene && HX.consolidateTimeToNewScene() },
   ];
   T.closeMenu = closeMenu;
   T.openMenu = function (anchor) {
@@ -1257,6 +1258,9 @@
     if (!e.shiftKey && k === 'i') {
       e.preventDefault();
       T.insertSilence();
+    } else if (e.shiftKey && k === 'i') {
+      e.preventDefault();
+      if (typeof HX.consolidateTimeToNewScene === 'function') HX.consolidateTimeToNewScene();
     } else if (e.shiftKey && k === 'd') {
       e.preventDefault();
       T.duplicateTime();

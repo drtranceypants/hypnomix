@@ -326,7 +326,7 @@ HX.timeOps.closeMenu();
 const afterClose = document.querySelectorAll('button').length;
 console.log(JSON.stringify({ items, afterClose }));
 """)
-        self.assertEqual(res["items"], ["insertSilence", "duplicateTime", "deleteTime", "cutTime", "pasteTime"])
+        self.assertEqual(res["items"], ["insertSilence", "duplicateTime", "deleteTime", "cutTime", "pasteTime", "consolidateToScene"])
         self.assertEqual(res["afterClose"], 0)
 
 

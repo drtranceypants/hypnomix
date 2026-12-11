@@ -18,6 +18,8 @@
   const T = (HX.takes = {
     data: {},              // trackId → { compId, compName, takes: [{ id, name, n, clips: [clip], used: [[b0, b1]] }] }
     drag: null,            // { trackId, takeId, b0, b1 } while a range is being dragged
+    focused: null,         // { trackId, takeId } for ↑/↓ cycle & Enter promote
+    audition: null,        // { trackId, takeId } when auditioning a single take lane
     XFADE_MS,
   });
 
@@ -58,19 +60,176 @@
      the comp clips that came from this take */
   const spans = (t, k) => (HX.mcp.connected ? k.used : t.clips.filter((c) => c.take === k.n).map((c) => [c.start, c.start + c.len]));
 
+  T.toggleAll = function (trackOrAll) {
+    if (!S.session || !Array.isArray(S.session.tracks)) return false;
+    const t = trackOrAll || (HX.track && HX.track(S.ui.trackId));
+    if (t && T.count(t) > 0) {
+      setShown(t, !T.shown(t));
+      HX.toast && HX.toast((T.shown(t) ? 'Showing' : 'Hid') + ' take lanes for ' + t.name);
+      return true;
+    }
+    const withTakes = S.session.tracks.filter((tr) => T.count(tr) > 0);
+    if (!withTakes.length) {
+      HX.toast && HX.toast('No tracks with take lanes yet (press ⇧⌥⌘T to insert an empty take lane)');
+      return false;
+    }
+    const anyHidden = withTakes.some((tr) => !T.shown(tr));
+    withTakes.forEach((tr) => setShown(tr, anyHidden));
+    HX.toast && HX.toast(anyHidden ? 'Showing all take lanes' : 'Hid all take lanes');
+    return true;
+  };
+
+  T.insertEmptyLane = function (trackOrId) {
+    const t = (typeof trackOrId === 'string' ? (HX.track && HX.track(trackOrId)) : trackOrId) || (HX.track && HX.track(S.ui.trackId));
+    if (!t || t.isMaster || t.isReturn) {
+      HX.toast && HX.toast('Select an audio or MIDI track to insert an empty take lane');
+      return null;
+    }
+    if (!T.data[t.id]) T.data[t.id] = { compId: 'comp-' + t.id, compName: t.name, takes: [] };
+    const takes = T.data[t.id].takes;
+    const nextN = takes.reduce((m, x) => Math.max(m, Number(x.n) || 0), 0) + 1;
+    const lane = {
+      id: 'take-' + t.id + '-' + Date.now().toString(36) + '-' + nextN,
+      name: t.name + '.take ' + nextN,
+      n: nextN,
+      clips: [],
+      used: [],
+    };
+    takes.push(lane);
+    T.focused = { trackId: t.id, takeId: lane.id };
+    setShown(t, true);
+    if (HX.arrange) HX.arrange.dirty = true;
+    HX.toast && HX.toast('Inserted empty Take ' + nextN + ' on ' + t.name);
+    return lane;
+  };
+
+  T.renameLane = function (t, k, newName) {
+    if (!t || !k) return false;
+    const ans = newName != null ? String(newName) : (typeof prompt === 'function' ? prompt('Rename Take Lane:', k.name || ('Take ' + k.n)) : null);
+    if (!ans || !ans.trim()) return false;
+    k.name = ans.trim();
+    HX.renderArrangeHeaders && HX.renderArrangeHeaders();
+    if (HX.arrange) HX.arrange.dirty = true;
+    return true;
+  };
+
+  T.duplicateLane = function (t, k) {
+    if (!t || !k || !T.data[t.id]) return null;
+    const takes = T.data[t.id].takes;
+    const nextN = takes.reduce((m, x) => Math.max(m, Number(x.n) || 0), 0) + 1;
+    const dup = {
+      id: 'take-' + t.id + '-dup-' + Date.now().toString(36),
+      name: (k.name || ('Take ' + k.n)) + ' (Copy)',
+      n: nextN,
+      clips: (k.clips || []).map((c, ci) => Object.assign({}, c, { id: c.id + '_dup' + nextN + '_' + ci, real: false })),
+      used: [],
+    };
+    const ix = takes.indexOf(k);
+    takes.splice(ix >= 0 ? ix + 1 : takes.length, 0, dup);
+    T.focused = { trackId: t.id, takeId: dup.id };
+    HX.renderArrangeHeaders && HX.renderArrangeHeaders();
+    if (HX.arrange) HX.arrange.dirty = true;
+    HX.toast && HX.toast('Duplicated take lane → Take ' + nextN);
+    return dup;
+  };
+
+  T.deleteLane = function (t, k) {
+    if (!t || !k || !T.data[t.id]) return false;
+    const takes = T.data[t.id].takes;
+    const ix = takes.indexOf(k);
+    if (ix < 0) return false;
+    takes.splice(ix, 1);
+    if (T.focused && T.focused.takeId === k.id) T.focused = null;
+    if (T.audition && T.audition.takeId === k.id) T.audition = null;
+    HX.renderArrangeHeaders && HX.renderArrangeHeaders();
+    if (HX.arrange) HX.arrange.dirty = true;
+    HX.toast && HX.toast('Deleted ' + (k.name || ('Take ' + k.n)));
+    return true;
+  };
+
+  T.toggleAudition = function (t, k) {
+    if (!t || !k) return false;
+    const same = !!(T.audition && T.audition.trackId === t.id && T.audition.takeId === k.id);
+    if (same) {
+      T.audition = null;
+      HX.toast && HX.toast('Take audition off (' + t.name + ' playing comp)');
+    } else {
+      T.audition = { trackId: t.id, takeId: k.id };
+      T.focused = { trackId: t.id, takeId: k.id };
+      HX.toast && HX.toast('Auditioning Take ' + k.n + ' on ' + t.name);
+    }
+    HX.renderArrangeHeaders && HX.renderArrangeHeaders();
+    if (HX.arrange) HX.arrange.dirty = true;
+    if (HX.emit) HX.emit('take-audition', T.audition);
+    return !!T.audition;
+  };
+
+  T.promoteFocused = function () {
+    if (!T.focused) return null;
+    const t = HX.track && HX.track(T.focused.trackId);
+    const d = t && T.data[t.id];
+    const k = d && d.takes.find((x) => x.id === T.focused.takeId);
+    if (!t || !k) return null;
+    const ts = S.ui && S.ui.timeSel && S.ui.timeSel.end > S.ui.timeSel.start + 1e-6 ? S.ui.timeSel : null;
+    const L = S.session && S.session.loop && S.session.loop.end > S.session.loop.start ? S.session.loop : null;
+    const a = ts ? ts.start : (L ? L.start : Math.floor((HX.pos ? HX.pos() : 0) / 4) * 4);
+    const b = ts ? ts.end : (L ? L.end : a + 4);
+    return T.comp(t, k, a, b);
+  };
+
+  T.cycleFocused = function (dir) {
+    const t = HX.track && HX.track((T.focused && T.focused.trackId) || S.ui.trackId);
+    if (!t || !T.shown(t) || !T.data[t.id] || !T.data[t.id].takes.length) return null;
+    const takes = T.data[t.id].takes;
+    const curIdx = T.focused ? takes.findIndex((x) => x.id === T.focused.takeId) : -1;
+    const nextIdx = (curIdx + (dir > 0 ? 1 : -1) + takes.length) % takes.length;
+    const next = takes[nextIdx];
+    T.focused = { trackId: t.id, takeId: next.id };
+    HX.renderArrangeHeaders && HX.renderArrangeHeaders();
+    if (HX.arrange) HX.arrange.dirty = true;
+    return next;
+  };
+
   T.headers = function (t) {
     return T.rows(t, 0).map((r) => {
       const k = r.take;
       const inComp = spans(t, k).length > 0;
+      const isFocused = !!(T.focused && T.focused.trackId === t.id && T.focused.takeId === k.id);
+      const isAud = !!(T.audition && T.audition.trackId === t.id && T.audition.takeId === k.id);
+      const audBtn = h('button.take-aud' + (isAud ? '.on' : ''), {
+        type: 'button',
+        'aria-pressed': String(isAud),
+        'aria-label': (isAud ? 'Stop auditioning ' : 'Audition ') + 'Take ' + k.n,
+        title: isAud ? 'Stop Take Lane Audition' : 'Audition Take Lane (speaker)',
+        onpointerdown: (e) => e.stopPropagation(),
+        onclick: (e) => { e.stopPropagation(); T.toggleAudition(t, k); },
+      }, '🔊');
       const comp = h('button.take-comp', { type: 'button', 'aria-label': 'Comp from take ' + k.n + ' of ' + t.name + ': choose the bars',
         'data-info': 'Comp from take ' + k.n + ' by keyboard: asks for the bars (the loop range to start with), the same as a drag across the lane',
         onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); T.compAsk(t, k); } }, 'Comp');
-      return h('div.th.take', { style: { height: LANE_H + 'px' }, role: 'group', 'aria-label': 'Take ' + k.n + ' of ' + t.name + (inComp ? ', in the comp' : ''), 'data-hk': 'take:' + t.id + ':' + k.id,
-        'data-info': k.name + ' · drag across this lane to comp that range onto ' + t.name + ' (one undo step, ' + XFADE_MS + ' ms crossfades), or press Comp',
-        onpointerdown: () => HX.select(t.id) },
-        h('i.chip', { style: { background: t.color, opacity: 0.45 } }),
-        h('div.th-name', null, h('b', null, 'Take ' + k.n), h('small', null, k.clips.length + ' clip' + (k.clips.length === 1 ? '' : 's') + (inComp ? ' · in the comp' : ''))),
+      const rowEl = h('div.th.take' + (isFocused ? '.sel' : '') + (isAud ? '.auditioning' : ''), { style: { height: LANE_H + 'px' }, role: 'group', 'aria-label': 'Take ' + k.n + ' of ' + t.name + (inComp ? ', in the comp' : ''), 'data-hk': 'take:' + t.id + ':' + k.id,
+        'data-info': k.name + ' · drag across this lane to comp that range onto ' + t.name + ' (one undo step, ' + XFADE_MS + ' ms crossfades), ↑/↓ cycle, Enter promote, or right-click for lane options',
+        onpointerdown: () => { T.focused = { trackId: t.id, takeId: k.id }; HX.select(t.id); } },
+        h('i.chip', { style: { background: t.color, opacity: isAud ? 1 : 0.45 } }),
+        h('div.th-name', null, h('b', null, k.name && !/\.take \d+$/.test(k.name) ? k.name : ('Take ' + k.n)), h('small', null, k.clips.length + ' clip' + (k.clips.length === 1 ? '' : 's') + (inComp ? ' · in the comp' : '') + (isAud ? ' · Audition' : ''))),
+        audBtn,
         comp);
+      rowEl.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!HX.openContextMenu) return;
+        HX.openContextMenu(ev.clientX, ev.clientY, [
+          { header: k.name || ('Take ' + k.n) },
+          { label: isAud ? 'Stop Auditioning Take' : 'Audition Take Lane', checked: isAud, run: () => T.toggleAudition(t, k) },
+          { label: 'Promote Selection to Comp', kbd: 'Enter', run: () => { T.focused = { trackId: t.id, takeId: k.id }; T.promoteFocused(); } },
+          { sep: true },
+          { label: 'Insert Empty Take Lane', kbd: '⇧⌥⌘T', run: () => T.insertEmptyLane(t) },
+          { label: 'Rename Take Lane…', run: () => T.renameLane(t, k) },
+          { label: 'Duplicate Take Lane', run: () => T.duplicateLane(t, k) },
+          { label: 'Delete Take Lane', danger: true, run: () => T.deleteLane(t, k) },
+        ], 'Take lane actions');
+      });
+      return rowEl;
     });
   };
 
@@ -341,4 +500,33 @@
   HX.on('history', () => { if (!HX.mcp.connected && S.session && S.session.tracks.some(T.shown)) HX.renderArrangeHeaders && HX.renderArrangeHeaders(); });
   /* the comp changed (a comp, an edit, an undo): which parts of each take it plays */
   HX.on('regions', (ids) => { if (HX.mcp.connected && ids) T.load([...new Set(ids)]).catch(() => {}); });
+
+  /* Ableton Live 12 Take Lane keyboard shortcuts: ⌥⌘U toggle take lanes, ⇧⌥⌘T insert empty lane, ↑/↓ cycle, Enter promote */
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('keydown', (e) => {
+      if (!S || !S.ui || S.ui.view !== 'arrange' || e.defaultPrevented) return;
+      const a = document.activeElement;
+      if (a && (/INPUT|TEXTAREA|SELECT/.test(a.tagName) || a.isContentEditable)) return;
+      if (HX.modalOpen && HX.modalOpen()) return;
+      const mod = !!(e.metaKey || e.ctrlKey);
+      if (mod && e.altKey && !e.shiftKey && (e.code === 'KeyU' || String(e.key || '').toLowerCase() === 'u')) {
+        e.preventDefault();
+        T.toggleAll();
+        return;
+      }
+      if (mod && e.altKey && e.shiftKey && (e.code === 'KeyT' || String(e.key || '').toLowerCase() === 't')) {
+        e.preventDefault();
+        T.insertEmptyLane();
+        return;
+      }
+      if (!mod && !e.altKey && !e.shiftKey && T.focused) {
+        if (e.key === 'ArrowUp') { e.preventDefault(); T.cycleFocused(-1); return; }
+        if (e.key === 'ArrowDown') { e.preventDefault(); T.cycleFocused(1); return; }
+        if (e.key === 'Enter') {
+          const t = HX.track && HX.track(T.focused.trackId);
+          if (t && T.shown(t)) { e.preventDefault(); T.promoteFocused(); }
+        }
+      }
+    });
+  }
 })();
