@@ -578,7 +578,45 @@ def mixer(t, name):
                 out["auto"][lab] = pts
         elif pts:
             out["other_auto"].append(pid)
+            out.setdefault("other_auto_pts", {})[pid] = pts
+    settle_automated_parameters(t, out.get("other_auto_pts") or {})
     return out
+
+
+def mean_of_points(pts):
+    """The time-weighted mean of an automation lane (straight lines between its points, from its first point to its
+    last): where the parameter sits on average over the song."""
+    pts = sorted(pts)
+    if len(pts) < 2:
+        return pts[0][1] if pts else None
+    total = span = 0.0
+    for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
+        if t1 > t0:
+            total += (v0 + v1) / 2.0 * (t1 - t0)
+            span += t1 - t0
+    return total / span if span > 0 else pts[-1][1]
+
+
+def settle_automated_parameters(t, lanes):
+    """A device parameter that has an automation lane which is not carried plays the LANE in Live, not its knob
+    (the knob's own value is only what it shows when automation is off). So the plug-in the device becomes would
+    start from a value Live never plays: a reverb throw lane that sits at 0 with short pushes would be carried as
+    its knob, 48% wet, all song long. Until the lane itself is carried, the parameter's knob value in the (in-memory)
+    device is replaced by the lane's time-weighted mean, so the plug-in keeps the level the lane averages. On/off
+    switches are left as they are. `lanes` is {automation target id: [(time, value)]}."""
+    devs = t.find("./DeviceChain/DeviceChain/Devices") if t is not None else None
+    if devs is None or not lanes or os.environ.get("HYPNOMIX_IMPORT_KNOBS") == "1":      # =1: the way back, knobs as before
+        return
+    for el in devs.iter():
+        tg = el.find("./AutomationTarget")
+        man = el.find("./Manual")
+        if tg is None or man is None or tg.get("Id") not in lanes:
+            continue
+        if el.tag in ("On", "IsOn", "Speaker") or man.get("Value") in ("true", "false"):
+            continue
+        m = mean_of_points(lanes[tg.get("Id")])
+        if m is not None and math.isfinite(m):
+            man.set("Value", repr(float(m)))
 
 
 # ---------------------------------------------------------------- clips -> pieces
