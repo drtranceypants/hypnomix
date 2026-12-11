@@ -5500,7 +5500,7 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 /* Prevent Master crossfader curve select from clipping "Constant Power" */
 .xf-curve-sel { font-size: 10.5px !important; padding: 1px 12px 1px 4px !important; max-width: 100%; }
 /* Status bar track/info label: clean UI sans-serif instead of monospace */
-footer.status #infoLine, footer.status .st-track { font-family: var(--ui) !important; }
+footer.status #infoLine, footer.status .st-track, footer.status #selStatus, footer.status .status-sel { font-family: var(--ui) !important; font-weight: 500; }
 .th.th-3row {
   align-content: space-between;
   padding-top: 3px;

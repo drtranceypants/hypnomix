@@ -447,7 +447,7 @@
   const trackRowHeight = (t) => {
     if (!t) return TV.DEF;
     if (t.isMaster) return masterRowHeight(t);
-    if (t.miniMuted) return TV.MINI || 16;
+    if (t.miniMuted) return Math.max(22, TV.MINI || 22);
     const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
     const minRowH = scaledMinRowH();
     const emu = getEmulator();
@@ -1672,7 +1672,7 @@
     const rowH = trackRowHeight(t);
     const tier = TV.tier(rowH);
     const emuCls = emu !== 'default' ? ('.emu-th-' + emu) : '';
-    const compactCls = (rowH < 72 ? '.th-compact-sub' : '') + (rowH < 50 ? '.th-compact-ctl' : '') + (t.miniMuted ? '.th-mini-muted' : '');
+    const compactCls = (rowH < 72 ? '.th-compact-sub' : '') + (rowH < 68 ? '.th-compact-ctl' : '') + (t.miniMuted ? '.th-mini-muted' : '');
     const el = h('div.th.th-3row.th-' + tier + compactCls + (cls ? '.' + cls : '') + emuCls + (t.frozen ? '.frozen' : ''), {
       style: { height: rowH + 'px' },
       role: 'group',
@@ -2050,7 +2050,7 @@
       const tier = TV.tier(rowH);
       ['s', 'm', 'l'].forEach((k) => r.el.classList.toggle('th-' + k, k === tier));
       r.el.classList.toggle('th-compact-sub', rowH < 72);
-      r.el.classList.toggle('th-compact-ctl', rowH < 50);
+      r.el.classList.toggle('th-compact-ctl', rowH < 68);
       if (r.size) r.size.setAttribute('aria-valuenow', String(t.height));
       syncFoldTriangle(r, t);
       if (r.monBtn) r.monBtn.hidden = (tier === 's');

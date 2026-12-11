@@ -404,6 +404,13 @@ html[data-emulator="fl"] .th.auto {
   border-left: 3px solid var(--fl-green);
 }
 
+html[data-emulator="fl"] #btnScanDawProjects,
+html[data-emulator="fl"] #btnMissingFileMgr {
+  background: transparent !important;
+  color: var(--tx2) !important;
+  border-color: transparent !important;
+}
+
 html[data-emulator="fl"] .th .th-mid-row {
   justify-content: flex-end;
   gap: 3px;

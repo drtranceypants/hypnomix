@@ -764,11 +764,11 @@ html[data-emulator="gb"] .th.sel::after {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
 }
 
-/* Hide redundant bottom Smart Controls/Clip tab pair when GB header already has Controls/EQ */
+/* Hide redundant bottom Smart Controls/Clip tab pair & non-GB utility buttons */
 html[data-emulator="gb"] #bottom .b-tabs,
 html[data-emulator="gb"] #devSub,
-html[data-emulator="gb"] .br-scan-btn,
-html[data-emulator="gb"] #brScanDawBtn {
+html[data-emulator="gb"] #btnScanDawProjects,
+html[data-emulator="gb"] #btnMissingFileMgr {
   display: none !important;
 }
 

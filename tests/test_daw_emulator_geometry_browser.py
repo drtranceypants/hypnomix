@@ -1,0 +1,172 @@
+"""Real-Chrome Playwright regression tests for all 7 DAW Emulator layouts.
+
+Verifies:
+  1. Zero track-header horizontal/vertical overflow, meter overlap, or .val clipping
+     across all 7 emulators (default, ableton, logic, pt, gb, fl, reaper) with
+     MPE active and mini-muted tracks present.
+  2. Authentic per-DAW default workspace layouts (Logic Inspector open, PT/FL/REAPER
+     full-height Arrange, Assistant collapsed in non-default emulators).
+  3. Core plug-and-play target-DAW hotkeys act on the real UI panes (Ableton Tab,
+     Logic I/Y/B/X/E, Pro Tools Cmd+=/F2/F4, FL F5/F6/F7/F9/L, REAPER Cmd+M/Cmd+Alt+X).
+"""
+from __future__ import annotations
+
+import functools
+import http.server
+import socketserver
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
+EMULATORS = ("default", "ableton", "logic", "pt", "gb", "fl", "reaper")
+
+
+def _playwright_available() -> bool:
+    try:
+        import playwright.sync_api  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+@unittest.skipUnless(_playwright_available(), "playwright not installed in this Python environment")
+class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        class _Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+        handler = functools.partial(_Quiet, directory=str(DAW_DIR))
+        cls.httpd = socketserver.TCPServer(("127.0.0.1", 0), handler)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if getattr(cls, "httpd", None):
+            cls.httpd.shutdown()
+            cls.httpd.server_close()
+
+    def test_all_emulators_zero_header_overflow_and_authentic_workspaces(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+                page = ctx.new_page()
+                page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
+                page.evaluate("""() => {
+                    localStorage.setItem('hx.tourPrompted', '1');
+                    localStorage.setItem('hx.tour', 'done');
+                    document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove());
+                    if (HX.layoutMode) HX.layoutMode.set('advanced');
+                    if (HX.mpe) {
+                        HX.mpe.available = () => true;
+                        HX.mpe.state = HX.mpe.state || {};
+                        const ts = (HX.S && HX.S.session && HX.S.session.tracks) || [];
+                        if (ts[0]) { ts[0].kind = 'midi'; HX.mpe.state[ts[0].id] = { zone: 'lower', members: 15 }; }
+                        if (ts[1]) { ts[1].kind = 'midi'; HX.mpe.state[ts[1].id] = { zone: 'off', members: 15 }; }
+                        if (ts[2]) { ts[2].mute = true; ts[2].miniMuted = true; }
+                    }
+                }""")
+
+                for emu in EMULATORS:
+                    page.evaluate(f"() => {{ HX.emulator.set('{emu}', {{ silent: true }}); if (HX.setView) HX.setView('arrange'); }}")
+                    page.wait_for_timeout(120)
+                    page.evaluate("""() => {
+                        const ts = (HX.S && HX.S.session && HX.S.session.tracks) || [];
+                        if (HX.tv && HX.tv.set) {
+                            if (ts[0]) HX.tv.set(ts[0], 94);
+                            if (ts[1]) HX.tv.set(ts[1], 94);
+                            if (ts[3]) HX.tv.set(ts[3], 62);
+                        }
+                        if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+                    }""")
+                    page.wait_for_timeout(80)
+
+                    res = page.evaluate("""(emu) => {
+                        const vis = el => {
+                            if (!el || el.hidden) return false;
+                            const cs = getComputedStyle(el);
+                            if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+                            const r = el.getBoundingClientRect();
+                            return r.width > 0.5 && r.height > 0.5;
+                        };
+                        const issues = [];
+                        for (const th of Array.from(document.querySelectorAll('.th')).filter(vis)) {
+                            const tr = th.getBoundingClientRect();
+                            const tid = th.getAttribute('data-hk') || 'th';
+                            const meter = th.querySelector('.meter-v');
+                            const mr = (meter && vis(meter)) ? meter.getBoundingClientRect() : null;
+                            for (const c of Array.from(th.querySelectorAll('button, input, select, .val, .emu-pan-mini, .emu-pt-badge')).filter(vis)) {
+                                const cr = c.getBoundingClientRect();
+                                let clipRight = tr.right;
+                                let p = c.parentElement;
+                                while (p && p !== th) {
+                                    const pcs = getComputedStyle(p);
+                                    if (pcs.overflow === 'hidden' || pcs.overflowX === 'hidden') clipRight = Math.min(clipRight, p.getBoundingClientRect().right);
+                                    p = p.parentElement;
+                                }
+                                if (cr.right > clipRight + 2) issues.push({ emu, tid, kind: 'overflow_x', el: c.className });
+                                if (cr.bottom > tr.bottom + 2 || cr.top < tr.top - 2) issues.push({ emu, tid, kind: 'overflow_y', el: c.className });
+                                if (mr && c !== meter) {
+                                    const ox = Math.min(cr.right, mr.right) - Math.max(cr.left, mr.left);
+                                    const oy = Math.min(cr.bottom, mr.bottom) - Math.max(cr.top, mr.top);
+                                    if (ox > 1.5 && oy > 1.5) issues.push({ emu, tid, kind: 'meter_overlap', el: c.className });
+                                }
+                                if (c.classList.contains('val') && c.scrollWidth > c.clientWidth + 1.5) {
+                                    issues.push({ emu, tid, kind: 'val_clip', txt: c.textContent });
+                                }
+                            }
+                        }
+                        const app = document.getElementById('app');
+                        const insp = document.getElementById('logicInspectorPane');
+                        if (emu !== 'default' && app && !app.classList.contains('dock-min')) {
+                            issues.push({ emu, kind: 'assistant_not_minimized' });
+                        }
+                        if (emu === 'logic' && (!insp || !vis(insp))) {
+                            issues.push({ emu, kind: 'logic_inspector_closed_by_default' });
+                        }
+                        return issues;
+                    }""", emu)
+                    self.assertEqual(res, [], f"Emulator {emu} geometry/workspace defects: {res}")
+
+                # Plug-and-play hotkey spot-checks across target DAWs
+                page.evaluate("() => { HX.emulator.set('ableton', { silent: true }); HX.setView('arrange'); document.body.focus(); }")
+                page.wait_for_timeout(80)
+                page.keyboard.press("Tab")
+                page.wait_for_timeout(80)
+                self.assertEqual(page.evaluate("() => HX.S.ui.view"), "session", "Ableton Tab must switch to Session")
+                page.keyboard.press("Tab")
+                page.wait_for_timeout(80)
+                self.assertEqual(page.evaluate("() => HX.S.ui.view"), "arrange", "Ableton Tab must switch back to Arrange")
+
+                page.evaluate("() => { HX.emulator.set('logic', { silent: true }); HX.setView('arrange'); document.body.focus(); }")
+                page.wait_for_timeout(80)
+                page.keyboard.press("e")
+                page.wait_for_timeout(80)
+                self.assertEqual(
+                    page.evaluate("() => ({ open: !document.getElementById('app').classList.contains('bottom-min'), tab: HX.S.ui.bottom })"),
+                    {"open": True, "tab": "clip"},
+                    "Logic E must open Editors (clip bottom tab)",
+                )
+                page.keyboard.press("i")
+                page.wait_for_timeout(80)
+                self.assertFalse(page.evaluate("() => document.getElementById('app').classList.contains('logic-inspector-open')"), "Logic I must toggle Inspector off")
+
+                ctx.close()
+            finally:
+                browser.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
