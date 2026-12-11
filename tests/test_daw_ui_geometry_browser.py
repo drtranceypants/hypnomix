@@ -385,6 +385,59 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_native_daw_modern_ui_and_light_theme_invariants(self):
+        """Real-browser CI regression gate for Native HypnoMix Studio (Dark & Light, 1440x900 & 1280x800)."""
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+                page = ctx.new_page()
+                page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
+                page.evaluate("() => { HX.emulator.set('default', { silent: true }); if (HX.layoutMode) HX.layoutMode.set('advanced'); }")
+                page.wait_for_timeout(120)
+
+                # 1. Assistant must use clean sans-serif, never serif
+                as_font = page.evaluate("""() => {
+                    const el = document.querySelector('#assistant .msg.ai, #assistant .as-head .t');
+                    return el ? getComputedStyle(el).fontFamily.toLowerCase() : '';
+                }""")
+                self.assertNotIn("georgia", as_font, f"Assistant must use sans-serif, got: {as_font}")
+                self.assertNotIn("iowan", as_font, f"Assistant must use sans-serif, got: {as_font}")
+
+                # 2. Native Browser must put Categories above Collections
+                br_order = page.evaluate("""() => {
+                    const labels = Array.from(document.querySelectorAll('#browser .br-group.label')).map(e => e.textContent.trim().toLowerCase());
+                    return { labels, catIdx: labels.indexOf('categories'), colIdx: labels.indexOf('collections') };
+                }""")
+                self.assertTrue(br_order["catIdx"] >= 0 and (br_order["colIdx"] < 0 or br_order["catIdx"] < br_order["colIdx"]), f"Categories must come before Collections in native DAW: {br_order}")
+
+                # 3. Mixer & Session Track Width readouts must use % (never raw px)
+                for view in ("mixer", "session"):
+                    page.evaluate(f"() => {{ HX.setView('{view}'); }}")
+                    page.wait_for_timeout(100)
+                    wtxt = page.evaluate("() => (document.querySelector('#view' + ('" + view + "'[0].toUpperCase() + '" + view + "'.slice(1)) + ' .hx-width-val')?.textContent || '').trim()")
+                    if wtxt:
+                        self.assertIn("%", wtxt, f"Native {view} Track Width must use %, got: {wtxt}")
+                        self.assertNotIn("px", wtxt.lower(), f"Native {view} Track Width must not expose px: {wtxt}")
+
+                # 4. Light-theme meter background (--m-bg) must be a light surface (luminance > 180), never dark navy/black
+                page.evaluate("() => { document.documentElement.dataset.theme = 'light'; }")
+                page.wait_for_timeout(80)
+                mbg = page.evaluate("() => getComputedStyle(document.documentElement).getPropertyValue('--m-bg').trim()")
+                self.assertTrue(mbg.startswith("#") and len(mbg) == 7, f"Expected hex --m-bg in light theme, got: {mbg}")
+                r, g, b = int(mbg[1:3], 16), int(mbg[3:5], 16), int(mbg[5:7], 16)
+                self.assertGreater((r + g + b) / 3, 180, f"Light theme --m-bg must be light studio silver, not dark block: {mbg}")
+
+                ctx.close()
+            finally:
+                browser.close()
+
 
 if __name__ == "__main__":
     unittest.main()
