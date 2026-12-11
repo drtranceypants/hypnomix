@@ -233,6 +233,39 @@
       }
     }
     mxRow._gridH = nextH;
+    // Align every strip's .fader-wrap (and 0 dB unity line) to the exact same top & bottom baseline across channels, returns, and Master
+    const strips = mxRow.querySelectorAll('.strip');
+    if (strips && strips.length > 1) {
+      const fws = [];
+      for (let i = 0; i < strips.length; i++) {
+        const fw = strips[i].querySelector('.fader-wrap');
+        if (!fw) continue;
+        fw.style.marginTop = '';
+        fw.style.marginBottom = '';
+        fws.push([strips[i], fw]);
+      }
+      if (fws.length > 1) {
+        let maxTop = 0, maxBot = 0;
+        const meas = [];
+        for (let i = 0; i < fws.length; i++) {
+          const sr = fws[i][0].getBoundingClientRect();
+          const fr = fws[i][1].getBoundingClientRect();
+          if (sr.height <= 0 || fr.height <= 0) continue;
+          const topOff = fr.top - sr.top;
+          const botOff = sr.bottom - fr.bottom;
+          if (topOff > maxTop) maxTop = topOff;
+          if (botOff > maxBot) maxBot = botOff;
+          meas.push([fws[i][1], topOff, botOff]);
+        }
+        for (let i = 0; i < meas.length; i++) {
+          const [fw, topOff, botOff] = meas[i];
+          const addTop = Math.max(0, Math.round(maxTop - topOff));
+          const addBot = Math.max(0, Math.round(maxBot - botOff));
+          if (addTop > 0) fw.style.marginTop = addTop + 'px';
+          if (addBot > 0) fw.style.marginBottom = addBot + 'px';
+        }
+      }
+    }
     for (const id in refs) { refs[id]._mw = 0; refs[id]._mh = 0; }
     if (!userScrolledMx && mx && (mx.scrollTop || 0) !== 0) mx.scrollTop = 0;
   }

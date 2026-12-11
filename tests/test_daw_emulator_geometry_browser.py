@@ -163,6 +163,38 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                 page.wait_for_timeout(80)
                 self.assertFalse(page.evaluate("() => document.getElementById('app').classList.contains('logic-inspector-open')"), "Logic I must toggle Inspector off")
 
+                # Mixer fader & 0 dB unity alignment across channels, returns, and Master
+                for emu in ("logic", "pt", "reaper", "fl", "ableton", "default"):
+                    page.evaluate(f"() => {{ HX.emulator.set('{emu}', {{ silent: true }}); HX.setView('mixer'); }}")
+                    page.wait_for_timeout(160)
+                    align = page.evaluate("""() => {
+                        const strips = Array.from(document.querySelectorAll('.strip'));
+                        const rows = [];
+                        for (const s of strips) {
+                            const f = s.querySelector('.fader');
+                            const u = s.querySelector('.fader-wrap .unity, .fader .zero');
+                            if (!f || !u) continue;
+                            const fr = f.getBoundingClientRect();
+                            const ur = u.getBoundingClientRect();
+                            if (fr.height <= 0) continue;
+                            rows.push({
+                                master: s.classList.contains('master'),
+                                top: Math.round(fr.top),
+                                bot: Math.round(fr.bottom),
+                                unity: Math.round(ur.top),
+                            });
+                        }
+                        if (rows.length < 2) return { ok: false, reason: 'too_few_strips', count: rows.length };
+                        const tops = rows.map(r => r.top);
+                        const bots = rows.map(r => r.bot);
+                        const unities = rows.map(r => r.unity);
+                        const dTop = Math.max(...tops) - Math.min(...tops);
+                        const dBot = Math.max(...bots) - Math.min(...bots);
+                        const dUni = Math.max(...unities) - Math.min(...unities);
+                        return { ok: dTop <= 2 && dBot <= 2 && dUni <= 2, dTop, dBot, dUni, count: rows.length };
+                    }""")
+                    self.assertTrue(align.get("ok"), f"Emulator {emu} mixer fader/0dB misaligned: {align}")
+
                 ctx.close()
             finally:
                 browser.close()
