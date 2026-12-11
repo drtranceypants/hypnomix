@@ -302,7 +302,7 @@ def _load_song_chroma(scan, log):
     if not chord_src or not Path(chord_src).exists():
         return None
     try:
-        return CHD.chroma(chord_src)
+        return CHD.song_harmony(chord_src)
     except Exception as e:
         msg = f"could not read chord reference '{Path(chord_src).name}' ({e}); tuning without chord check"
         log.append(f"- tune: {msg}")

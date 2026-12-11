@@ -208,7 +208,7 @@ def tune_takes(p, f, key, scan, sd, log, failed, out_dir=None):
     song_ch = None
     if chord_src and Path(chord_src).exists():
         try:
-            song_ch = CHD.chroma(chord_src)
+            song_ch = CHD.song_harmony(chord_src)
         except Exception as e:
             failed.append(f"{f['id']}: not tuned: could not read chord reference '{Path(chord_src).name}' ({e})")
             print(f"tune       REFUSED  {f['track']}: could not read chord reference ({e})")

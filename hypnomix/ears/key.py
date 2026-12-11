@@ -187,6 +187,9 @@ def main():
         pc, bass, final = audio_evidence(a.audio)
         s = key_scores(pc); total += s; parts["audio"] = (kname(int(np.argmax(s))), None)
         tonic += tonic_vote(bass, final)
+    if not parts:                       # nothing to read a key from: say so in one sentence (never a made-up C major)
+        sys.exit("no key evidence: the set's arrangement has too few MIDI notes on unmuted, non-drum tracks (under 20) and no "
+                 "--audio was given; give --audio MIX.wav (or the instrumental, or the vocals) to read the key from the sound")
     if tonic.sum() > 0:                                                            # tonic evidence shifts each key
         tn = tonic / tonic.sum()
         for i in range(24): total[i] += 1.5 * tn[i % 12]
@@ -264,8 +267,11 @@ def section_map(als=None, audio=None, bars=8, hop_bars=4, bpm=None, sure_cov=0.8
         sr = 22050; y = _load_mono(audio, sr); h = harmonic(y, margin=3)
         hop = 2048; C = np.abs(librosa.cqt(h, sr=sr, hop_length=hop, fmin=librosa.note_to_hz("C1"), n_bins=84))
         fr_s = hop / sr; dur = len(y) / sr
-    else:
+    elif notes:
         dur = max(e for _, e, _, _ in notes) * 60 / tempo
+    else:
+        raise SystemExit("no key evidence for the section map: the set's arrangement has no MIDI notes on unmuted, non-drum "
+                         "tracks and no --audio was given; give --audio MIX.wav (or the instrumental, or the vocals)")
     sets = scale_sets(); rows = []
     nbars = int(np.ceil(dur / bar_s))
     for b0 in range(0, max(1, nbars - bars + hop_bars), hop_bars):

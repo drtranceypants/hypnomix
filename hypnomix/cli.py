@@ -32,6 +32,8 @@ GROUPS = [
         ("vocalign", "hypnomix.studio.vocalign", "align doubles and harmonies to the lead: timing, optional pitch match, formant"),
         ("alignset", "hypnomix.studio.alignset", "align vocal parts inside a Live set or REAPER project: warp / stretch markers on your own clips"),
         ("tune", "hypnomix.studio.tune", "natural pitch correction: each note's centre to the song's tuning, vibrato and slides kept"),
+        ("harmony", "hypnomix.studio.harmony", "the chord and key under the vocal, half bar by half bar, each with how sure it is (what tune pulls notes toward)"),
+        ("naturalness", "hypnomix.ears.naturalness", "before/after check of a pitch correction: vibrato, jitter, slides, voice colour and joins kept?"),
         ("clipmatch", "hypnomix.studio.clipmatch", "even out clips recorded at different gain / mic positions (files, Live, REAPER or HypnoMix Studio)"),
         ("dehiss", "hypnomix.studio.dehiss", "spectral de-hiss + smart gate for one track (free stand-in for a spectral de-noiser)"),
         ("deess", "hypnomix.studio.deess", "split-band de-esser for one vocal: turns down only the 's' moments, lists each one"),
