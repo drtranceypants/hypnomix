@@ -4,7 +4,7 @@ Discrete, opt-in composition engine for:
   1. Making a song from scratch (4-stem editable MIDI + studio instrument presets)
   2. Adding a key-, scale-, and tempo-locked instrument part to an existing song
   3. Reporting availability of local open-weight audio models (ACE-Step, MusicGen-Melody,
-     Stable Audio Open) and cloud audio APIs (Google Lyria via Gemini API, Replicate).
+     Stable Audio Open) and cloud audio APIs (Replicate).
 
 All MIDI generation uses deterministic, music-theory-grounded harmony, voice leading,
 scale quantization, and genre groove templates — zero network calls required.
@@ -501,14 +501,8 @@ def get_status(daw_name: str | None = None) -> dict[str, Any]:
             "tag": "ready" if musicgen else "optional local weights",
             "desc": "Melody- and rhythm-conditioned local audio loop & instrument overdub model (~2.8 GB weights in ~/.hypnomix/models/musicgen).",
         },
-        {
-            "id": "lyria",
-            "name": "Google Lyria (Gemini Cloud)",
-            "kind": "cloud",
-            "ready": gemini_key,
-            "tag": "cloud · ready" if gemini_key else "needs Gemini API key",
-            "desc": "Cloud generative audio via your Gemini API key — generates stereo instrumental stems and falls back cleanly to editable MIDI if unavailable.",
-        },
+        # Google Lyria is hidden until a real Gemini/Lyria audio call is wired in;
+        # listing it showed "cloud · ready" for a path that only ever returned MIDI.
         {
             "id": "stable-audio",
             "name": "Stable Audio Open (Local)",

@@ -46,7 +46,7 @@
 
   const state = {
     mode: 'song',         // 'song' | 'part' | 'pattern'
-    engine: 'midi',       // 'midi' | 'ace-step' | 'musicgen' | 'lyria' | 'stable-audio'
+    engine: 'midi',       // 'midi' | 'ace-step' | 'musicgen' | 'stable-audio'
     style: 'indie',
     instrument: 'bass',
     prompt: '',
@@ -501,7 +501,6 @@
       { id: 'midi', name: 'MIDI + Studio Synth', ready: true, tag: 'instant · editable', desc: 'Editable MIDI locked to BPM, key & scale.' },
       { id: 'ace-step', name: 'ACE-Step (Local Audio)', ready: false, tag: 'optional local weights', desc: 'Open-weight local audio generator.' },
       { id: 'musicgen', name: 'MusicGen-Melody (Local Audio)', ready: false, tag: 'optional local weights', desc: 'Rhythm & melody-conditioned local audio.' },
-      { id: 'lyria', name: 'Google Lyria (Gemini Cloud)', ready: false, tag: 'cloud', desc: 'Cloud stereo audio generation via Gemini API.' },
     ];
 
     const header = h('div.cr-head', null,

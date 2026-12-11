@@ -3069,7 +3069,6 @@
           { id: 'midi', name: 'MIDI + Studio Synth', ready: true, tag: 'instant · editable', desc: 'Editable multi-stem or single-part MIDI locked to BPM, key, and scale.' },
           { id: 'ace-step', name: 'ACE-Step (Local Audio)', ready: false, tag: 'optional local weights', desc: 'Open-weight local full-song & stem generator (~/.hypnomix/models/ace-step).' },
           { id: 'musicgen', name: 'MusicGen-Melody (Local Audio)', ready: false, tag: 'optional local weights', desc: 'Rhythm- and melody-conditioned local audio loops (~/.hypnomix/models/musicgen).' },
-          { id: 'lyria', name: 'Google Lyria (Gemini Cloud)', ready: false, tag: 'needs Gemini API key', desc: 'Cloud stereo generation via your Gemini API key.' },
           { id: 'stable-audio', name: 'Stable Audio Open (Local)', ready: false, tag: 'optional local weights', desc: 'Local soundscapes & rhythmic loops (~/.hypnomix/models/stable-audio).' },
         ];
 
@@ -3088,7 +3087,7 @@
         onclick: () => { close(); if (HX.openAppOverlay) HX.openAppOverlay('setup'); },
       }, 'Configure API Keys…'),
       engineRows,
-      'composition audio engines midi studio synth ace-step musicgen lyria stable audio'
+      'composition audio engines midi studio synth ace-step musicgen stable audio'
     );
 
     return [modeCard, enginesCard];

@@ -13,8 +13,10 @@ class GenerativeMusicBackendTests(unittest.TestCase):
         engines = {e["id"]: e for e in st["engines"]}
         self.assertIn("midi", engines)
         self.assertTrue(engines["midi"]["ready"])
-        for eng_id in ("ace-step", "musicgen", "lyria", "stable-audio"):
+        for eng_id in ("ace-step", "musicgen", "stable-audio"):
             self.assertIn(eng_id, engines)
+        # Lyria stays hidden until a real Gemini/Lyria audio call is wired in.
+        self.assertNotIn("lyria", engines)
         self.assertGreaterEqual(len(st["styles"]), 8)
         self.assertGreaterEqual(len(st["instruments"]), 8)
         self.assertEqual(len(st["roots"]), 12)
