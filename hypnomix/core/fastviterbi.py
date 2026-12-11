@@ -166,7 +166,13 @@ def patch(module):
     if plain is None or getattr(plain, "_hypnomix_fast", False) or not enabled():
         return
 
-    def _viterbi(log_prob, log_trans, log_p_init):
+    def _viterbi(log_prob, log_trans, log_p_init, *extra):
+        if extra:
+            _load_numpy()
+            if len(extra) == 1 and not np.isfinite(extra[0]):
+                return viterbi(log_prob, log_trans, log_p_init, lambda a, b, c: plain(a, b, c, *extra))
+            _STATS["plain"] += 1
+            return plain(log_prob, log_trans, log_p_init, *extra)
         return viterbi(log_prob, log_trans, log_p_init, plain)
 
     _viterbi._hypnomix_fast = True

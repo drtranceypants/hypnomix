@@ -155,7 +155,7 @@ class Taste(Home):
         with self.assertRaises(ValueError):
             IN.clean_taste_files(["/nowhere/a.als"])
         txt = self.home / "a.txt"
-        txt.write_text("x")
+        txt.write_text("x", encoding="utf-8")
         with self.assertRaises(ValueError):
             IN.clean_taste_files([str(txt)])
 

@@ -7,11 +7,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [1.5.0] - 2026-12-11
 
-`1.5.0` is a major milestone for **HypnoMix Studio** and the **AI Mixing & Mastering Engine** (continuing to bundle **Engine `0.6.0`**), delivering complete Ableton Live 12 workflow parity, **7 authentic DAW layout emulators** (adding **FL Studio** and **REAPER**), a Universal Command Palette (`⇧⌘P`), 1.8× faster boot & sub-frame view/emulator switching, Review Intake & Taste learning, and the **Humanity Budget** gate.
+`1.5.0` is a major milestone for **HypnoMix Studio** and the **AI Mixing & Mastering Engine** (continuing to bundle **Engine `0.6.0`**), delivering complete Ableton Live 12 workflow parity, **7 authentic DAW layout emulators** (adding **FL-style** and **REAPER**), a Universal Command Palette (`⇧⌘P`), 1.8× faster boot & sub-frame view/emulator switching, Review Intake & Taste learning, and the **Humanity Budget** gate.
 
 ### Added
 
-- **7 Authentic DAW Layout Emulators (`daw/css/emulator_fl.css`, `daw/css/emulator_reaper.css`, `daw/js/emulator.js`, `daw/js/emulator_behaviors.js`):** added full **FL Studio** (`PAT/SONG`, Playlist tools `P/B/D/T/C/E/Z`, `F5–F9` window shortcuts, dynamic Hint Panel, emerald mute LEDs) and **REAPER** (dark transport LCD, `X-Fade/Ripple/Snap/Lock/Env` toolbar, `L` lock) alongside overhauled **Ableton Live 12**, **Logic Pro** (interactive Dual Channel Strip), **Pro Tools** (`F6+F7` Smart Tool), **GarageBand**, and **HypnoMix Native**.
+- **7 Authentic DAW Layout Emulators (`daw/css/emulator_fl.css`, `daw/css/emulator_reaper.css`, `daw/js/emulator.js`, `daw/js/emulator_behaviors.js`):** added full **FL-style** (`PAT/SONG`, Playlist tools `P/B/D/T/C/E/Z`, `F5–F9` window shortcuts, dynamic Hint Panel, emerald mute LEDs) and **REAPER** (dark transport LCD, `X-Fade/Ripple/Snap/Lock/Env` toolbar, `L` lock) alongside overhauled **Ableton Live 12**, **Logic-style** (interactive Dual Channel Strip), **PT-style** (`F6+F7` Smart Tool), **GB-style**, and **HypnoMix Native**.
 - **Universal DAW Command Palette (`⇧⌘P`, `daw/js/command_palette.js`):** instant fuzzy search across all 208 Browser devices (Audio FX, MIDI FX, Instruments, HypnoMix tools), views, all 7 layout emulators, themes, tracks, locators, and 14+ pro Live 12 actions with atomic undo.
 - **Full Ableton Live 12 Feature Parity (`daw/js/tuning_systems.js`, `daw/js/pianoroll.js`, `daw/js/devices.js`, `daw/js/browser.js`):**
   - **Tuning Systems & Microtonality:** 13 built-in tuning presets, Scala `.scl` parser/importer, and custom A4 reference Hz.

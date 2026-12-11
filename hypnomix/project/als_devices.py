@@ -914,7 +914,7 @@ def reverb(d, macros=None, is_return=False):
     notes.append("HypnoMix Reverb's algorithmic tail differs from Live's Reverb: check by ear")
     summary = f"decay {decay_s:.2f} s, pre-delay {predelay:.0f} ms, dry/wet {dw:.0f}%"
     plans = [Plan("HypnoMix Reverb", v, _on(d))]
-    if is_return and REVERB_RETURN_TRIM_DB and os.environ.get("HYPNOMIX_IMPORT_REVERB_TRIM") != "0":
+    if is_return and _on(d) and REVERB_RETURN_TRIM_DB and os.environ.get("HYPNOMIX_IMPORT_REVERB_TRIM") != "0":
         plans.append(_utility_gain_plan(REVERB_RETURN_TRIM_DB, _on(d), notes, "Reverb level"))
         notes.append(f"{REVERB_RETURN_TRIM_DB:+.1f} dB on a Hypnomix Utility after it: HypnoMix Reverb fully wet came out "
                      "about 7 dB louder than Live's Reverb fully wet on a measured return (hypnomix importcheck)")

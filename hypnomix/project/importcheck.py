@@ -277,7 +277,7 @@ class Engine:
         Path(home).mkdir(parents=True, exist_ok=True)
         self.p = subprocess.Popen([str(find_engine()), "--port", str(port), "--no-websockets", "-b", "None (Dummy)",
                                    "--parent-pid", str(os.getpid()), str(self.session), snapshot or self.session.name],
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True)
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True, encoding="utf-8")
         for line in self.p.stdout:
             if "READY" in line:
                 m = re.search(r"rate=(\d+)", line)
@@ -492,7 +492,7 @@ def run(als, *, ref=None, session=None, out=None, stems_ref=None, mix=True, sr=N
             report["tracks_unmatched"] = [t["name"] for t in tr if t["id"] not in mp]
     finally:
         eng.close()
-    (out / "importcheck.json").write_text(json.dumps(report, indent=1))
+    (out / "importcheck.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     return report
 
 

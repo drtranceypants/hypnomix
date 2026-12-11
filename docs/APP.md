@@ -790,6 +790,7 @@ cut). On the demo song, Review's findings are scripted.
 | `HYPNOMIX_MRT3D_PORT`, `HYPNOMIX_MRT3D_URL`, `HYPNOMIX_MRT3D_BIN`, `HYPNOMIX_MRT3_WEIGHTS` | optional overrides for embedded HypnoJam (Magenta RealTime 3 on Apple Silicon): local loopback port (default `17393`), loopback URL, `hypnomix-mrt3d` binary path, and local MRT3 model weights directory |
 | `HYPNOMIX_MCP_URL` | the MCP address `chain master --ardour` talks to (default the same; `--mcp-url` for one run) |
 | `HYPNOMIX_DAW_UPLOADS` | where dropped audio waits for the engine (default `daw-uploads` in the app's work folder) |
+| `HYPNOMIX_NO_BUNDLE` | `1` disables in-memory JS/CSS bundling in HypnoMix Studio so individual files under `daw/js/` and `daw/css/` are served separately (useful when debugging front-end modules) |
 | `HYPNOMIX_STORE_ROOT` | puts every Store target (plug-ins, library, manifest, downloads) under that folder, for trying the Store out; it also lets the Store run on a system that is not a Mac |
 | `HYPNOMIX_STORE_NO_OPEN` | the Store does not open Apple's Installer for a `.pkg` item (for tests) |
 | `HYPNOMIX_GITHUB_TOKEN`, `GITHUB_TOKEN` | a GitHub token for the Store's release look-ups (a higher limit than the 60 an hour without one); only sent to GitHub |

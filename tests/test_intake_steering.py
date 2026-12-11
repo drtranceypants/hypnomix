@@ -47,11 +47,11 @@ class Mappings(unittest.TestCase):
     def test_tilted_target_file_only_when_there_is_a_tilt(self):
         with tempfile.TemporaryDirectory() as td:
             tf = Path(td) / "t.json"
-            tf.write_text(json.dumps(dict(name="x", eight=[dict(mean_db=-10.0, low_db=-12.0, high_db=-8.0)] * 4, third=[])))
+            tf.write_text(json.dumps(dict(name="x", eight=[dict(mean_db=-10.0, low_db=-12.0, high_db=-8.0)] * 4, third=[])), encoding="utf-8")
             self.assertEqual(IK.tilted_target_file(_intake({"brightness": "neutral"}, d=td), str(tf)), str(tf))
             out = IK.tilted_target_file(_intake({"brightness": "bright"}, d=td), str(tf))
             self.assertNotEqual(out, str(tf))
-            self.assertAlmostEqual(json.loads(Path(out).read_text())["eight"][-1]["mean_db"], -9.0)
+            self.assertAlmostEqual(json.loads(Path(out).read_text(encoding="utf-8"))["eight"][-1]["mean_db"], -9.0)
 
     def test_anchor_moves_half_way_and_never_past_the_range(self):
         self.assertEqual(IK.toward_range(0.0, -6.0, -2.0), -1.0)      # outside: half-way to the nearest edge (-2), not to the median
@@ -93,7 +93,7 @@ class Mappings(unittest.TestCase):
     def test_load_reads_a_scan_folder(self):
         with tempfile.TemporaryDirectory() as td:
             self.assertEqual(IK.load(td), {})
-            (Path(td) / "intake.json").write_text(json.dumps(_intake({"vocal": "tucked"})))
+            (Path(td) / "intake.json").write_text(json.dumps(_intake({"vocal": "tucked"})), encoding="utf-8")
             self.assertEqual(IK.load(td)["answers"]["vocal"], "tucked")
             ns = argparse.Namespace(intake=td)
             self.assertEqual(IK.from_args(ns)["answers"]["vocal"], "tucked")
@@ -156,7 +156,7 @@ class Anchors(Home):
         p.write_text(json.dumps(dict(traits=[
             dict(id="a", key="level_vs_lead", sub="harmony", value=-4.0, lo=-5.0, hi=-3.0),
             dict(id="b", key="lufs", value=-11.0, lo=-12.0, hi=-10.0),
-            dict(id="c", key="pan_width", sub="drums", value=0.3, lo=0.2, hi=0.4)], kept={"c": False})))
+            dict(id="c", key="pan_width", sub="drums", value=0.3, lo=0.2, hi=0.4)], kept={"c": False})), encoding="utf-8")
         an = IN.anchors()
         self.assertEqual(an["level_vs_lead"]["harmony"], dict(median=-4.0, lo=-5.0, hi=-3.0))
         self.assertEqual(an["lufs"], dict(median=-11.0, lo=-12.0, hi=-10.0))
@@ -182,7 +182,7 @@ class ProjectTaste(unittest.TestCase):
             fx = '    <FXCHAIN\n      <VST "VST: ReaVerbate (Cockos)" reverbate.dll 0 "" 0<00> ""\n      >\n    >\n'
             rpp = ('<REAPER_PROJECT 0.1 "7.86/macOS-arm64" 1700000000\n  TEMPO 100 4 4\n  SAMPLERATE 44100 0 0\n'
                    + tr("Lead Vocal", 1.0, 0.0, fx) + tr("Harmony 1", 0.5, -0.6) + tr("Drums", 0.7, 0.0) + tr("Bass", 0.5, 0.0) + '>\n')
-            (td / "S.rpp").write_text(rpp)
+            (td / "S.rpp").write_text(rpp, encoding="utf-8")
             s = IN.taste_song_from_project(td / "S.rpp")
             self.assertFalse(s.get("skipped"), s)
             self.assertEqual(s["song"], "S")
@@ -194,7 +194,7 @@ class ProjectTaste(unittest.TestCase):
 
     def test_project_without_a_lead_is_skipped_plainly(self):
         with tempfile.TemporaryDirectory() as td:
-            (Path(td) / "S.rpp").write_text('<REAPER_PROJECT 0.1 "7" 1\n  TEMPO 100 4 4\n>\n')
+            (Path(td) / "S.rpp").write_text('<REAPER_PROJECT 0.1 "7" 1\n  TEMPO 100 4 4\n>\n', encoding="utf-8")
             self.assertIn("lead", IN.taste_song_from_project(Path(td) / "S.rpp")["skipped"])
 
 

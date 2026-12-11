@@ -93,10 +93,10 @@ class Bypass(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             s = Path(d) / "song"
             s.mkdir()
-            (s / "song.ardour").write_text(SESSION)
+            (s / "song.ardour").write_text(SESSION, encoding="utf-8")
             name = IC.bypass_snapshot(s, spec)
-            self.assertEqual((s / "song.ardour").read_text(), SESSION)          # the session itself is untouched
-            return (s / (name + ".ardour")).read_text()
+            self.assertEqual((s / "song.ardour").read_text(encoding="utf-8"), SESSION)          # the session itself is untouched
+            return (s / (name + ".ardour")).read_text(encoding="utf-8")
 
     def test_third_party_only(self):
         t = self.snap("third-party")
