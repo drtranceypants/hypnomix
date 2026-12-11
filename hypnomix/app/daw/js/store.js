@@ -647,11 +647,15 @@
     });
     return ops.length ? HX.commit('Solo only ' + t.name, ops) : Promise.resolve();
   };
-  /* clear every soloed track in one batch */
+  /* clear every soloed track in one batch (plus engine-level session_clear_solos to purge any stale solo/listen latches) */
   HX.clearAllSolos = function () {
     const ops = HX.allTracks().filter((x) => !x.isMaster && x.solo)
       .map((x) => ({ trackId: x.id, param: 'solo', before: true, after: false }));
-    return ops.length ? HX.commit('Clear all solos', ops) : Promise.resolve();
+    const p = ops.length ? HX.commit('Clear all solos', ops) : Promise.resolve();
+    if (HX.mcp && typeof HX.mcp.has === 'function' && HX.mcp.has('session_clear_solos')) {
+      return p.finally(() => HX.mcp.call('session_clear_solos', {}).catch(() => {}));
+    }
+    return p;
   };
   function describe(op, v) {
     const t = HX.track(op.trackId);
