@@ -77,7 +77,7 @@ html:root[data-emulator="logic"][data-theme][data-scheme] {
   --r3: 8px;
   --th-w: 268px;
   --hdr-w: 268px;
-  --hdr-col: 268px;
+  --hdr-col: 288px;
 
   --hl-top: rgba(255, 255, 255, 0.07);
   --hl-edge: rgba(255, 255, 255, 0.04);
@@ -866,23 +866,47 @@ html[data-emulator="logic"] .th .th-name-row {
   min-width: 0;
 }
 
+html[data-emulator="logic"] .th .th-sub-row {
+  display: none !important;
+}
+
 html[data-emulator="logic"] .th .th-mid-row {
   display: flex;
   align-items: center;
   gap: 2px;
   line-height: 1.15;
   min-width: 0;
+  overflow: hidden;
+}
+
+html[data-emulator="logic"] .th .th-mid-row .th-ctl {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 html[data-emulator="logic"] .th .th-mid-row .tog,
 html[data-emulator="logic"] .th .th-ctl .tog {
   height: 18px;
+  min-width: 18px;
   line-height: 16px;
+}
+
+html[data-emulator="logic"] .th .emu-logic-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  height: 14px;
+  font-size: 11px;
+  flex-shrink: 0;
 }
 
 html[data-emulator="logic"] .th .th-name b,
 html[data-emulator="logic"] .th .th-name-row b {
-  min-width: 80px;
+  min-width: 64px;
   font-size: 11.5px;
   line-height: 1.15;
   font-weight: 600;
@@ -895,10 +919,10 @@ html[data-emulator="logic"] .th .th-name-row b {
 }
 
 html[data-emulator="logic"] .th .emu-logic-vol-slider {
-  width: 60px;
-  max-width: 60px;
-  min-width: 44px;
-  flex: 0 0 60px;
+  width: auto !important;
+  max-width: 58px !important;
+  min-width: 24px !important;
+  flex: 1 1 36px !important;
   height: 4px;
   accent-color: var(--logic-blue-hi);
 }
@@ -919,6 +943,11 @@ html[data-emulator="logic"] .th .meter-v {
 }
 
 /* Horizontal mini volume fader & circular pan dial in Logic track header */
+html[data-emulator="logic"] .th .th-ctl2 {
+  gap: 3px;
+  padding-right: 4px;
+}
+
 html[data-emulator="logic"] .th .th-ctl2 .val,
 html[data-emulator="logic"] .th .emu-logic-vol {
   position: relative;
@@ -926,7 +955,9 @@ html[data-emulator="logic"] .th .emu-logic-vol {
   background: linear-gradient(180deg, #151517 0%, #1d1d20 100%);
   border: 1px solid #121214;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.05);
-  padding: 0 7px;
+  padding: 0 5px;
+  min-width: 44px;
+  font-size: 10.5px;
   color: var(--tx1);
 }
 

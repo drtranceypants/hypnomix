@@ -63,7 +63,7 @@ html:root[data-emulator="pt"][data-theme][data-scheme] {
   --r3: 3px;
   --th-w: 272px;
   --hdr-w: 272px;
-  --hdr-col: 272px;
+  --hdr-col: 294px;
 
   /* Beveled 3D chrome & shadows */
   --hl-top: rgba(255, 255, 255, .10);
@@ -833,14 +833,28 @@ html[data-emulator="pt"] .th.sel .th-name b {
   color: #ffffff;
 }
 
+html[data-emulator="pt"] .th .th-sub-row {
+  display: none !important;
+}
+
+html[data-emulator="pt"] .th .th-mid-row {
+  justify-content: flex-start;
+  gap: 2px;
+}
+
+html[data-emulator="pt"] .th .th-mid-row .th-ctl {
+  margin-left: 0;
+  gap: 2px;
+}
+
 html[data-emulator="pt"] .th .emu-pt-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font: 600 10.5px/1 var(--mono);
+  font: 600 10px/1 var(--mono);
   height: 16px;
   line-height: 16px;
-  max-width: 54px;
+  max-width: 50px;
   padding: 0 3px;
   border-radius: 1px;
   background: #121519;

@@ -5457,26 +5457,44 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 
 /* Arrange View 3-Row Track Headers (.th.th-3row): Row 1 full-width title, Row 2 info + M/S/Arm/Auto/MPE, Row 3 dB/Pan/Send */
 .th.th-mini-muted {
-  min-height: 20px !important;
-  height: 20px !important;
-  padding: 0 5px !important;
+  min-height: 22px !important;
+  height: 22px !important;
+  padding: 0 6px !important;
   gap: 0 !important;
-  opacity: .74;
+  opacity: .78;
   background: var(--bg0);
   background: color-mix(in srgb, var(--bg0) 65%, var(--bg1));
   border-bottom: 1px solid var(--line);
-  justify-content: center;
+  align-items: center !important;
+  align-content: center !important;
+  overflow: hidden !important;
   cursor: pointer;
 }
-.th.th-mini-muted:hover { opacity: .96; background: var(--bg2); }
+.th.th-mini-muted:hover { opacity: .98; background: var(--bg2); }
 .th.th-mini-muted .th-r2,
 .th.th-mini-muted .th-r3,
+.th.th-mini-muted .th-mid-row,
+.th.th-mini-muted .th-sub-row,
+.th.th-mini-muted .th-ctl2,
 .th.th-mini-muted .th-size,
 .th.th-mini-muted small { display: none !important; }
 .th.th-mini-muted .meter-v { visibility: hidden !important; }
-.th.th-mini-muted .th-r1 { height: 19px; min-height: 19px; gap: 4px; }
-.th.th-mini-muted .th-name { font-size: 10.5px; line-height: 1; color: var(--tx2); }
-.th.th-mini-muted .arr-fold-btn { width: 20px !important; height: 18px !important; font-size: 14px !important; line-height: 1; }
+.th.th-mini-muted .th-r1,
+.th.th-mini-muted .th-name-row { height: 20px !important; min-height: 20px !important; max-height: 20px !important; gap: 4px; align-items: center; }
+.th.th-mini-muted .th-name {
+  grid-column: 2 / 4 !important;
+  grid-row: 1 !important;
+  padding: 0 4px 0 0 !important;
+  gap: 0 !important;
+  font-size: 11px;
+  line-height: 1.15;
+  color: var(--tx2);
+  justify-content: center !important;
+}
+.th.th-mini-muted .th-name b,
+.th.th-mini-muted .th-name-row b { font-size: 11px !important; line-height: 1.15 !important; }
+.th.th-mini-muted .chip { height: 12px !important; align-self: center !important; margin: 0 !important; }
+.th.th-mini-muted .arr-fold-btn { width: 16px !important; height: 16px !important; font-size: 12px !important; line-height: 1 !important; margin: 0 !important; padding: 0 !important; }
 .th.th-3row {
   align-content: space-between;
   padding-top: 3px;

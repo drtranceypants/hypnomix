@@ -815,6 +815,19 @@ html[data-emulator="ableton"] .th .meter-v {
   border-radius: 1px;
 }
 
+/* Ableton Live shows dB inline in Row 2 (.emu-abl-vol), so hide duplicate volume box in .th-ctl2 and narrow crushed subtext */
+html[data-emulator="ableton"] .th:not(.master) .th-ctl2 > .val:first-child {
+  display: none;
+}
+
+html[data-emulator="ableton"] .th .th-sub-row small {
+  display: none !important;
+}
+
+html[data-emulator="ableton"] .th .th-lat-slot {
+  margin-left: 0 !important;
+}
+
 /* Flat numbered Track Activator / Mute / Solo / Arm squares */
 html[data-emulator="ableton"] .tog {
   border-radius: var(--r1);
