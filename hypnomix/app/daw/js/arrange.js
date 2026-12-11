@@ -5237,7 +5237,29 @@
     if (videoState.open && videoState.srcUrl) syncVideoTime(HX.pos ? HX.pos() : 0, wasPlaying);
     A.dirty = true;
   });
-  HX.on('view', () => (A.dirty = true));
+  let headersDirty = false;
+  function isArrangeShown() {
+    return S.ui.view === 'arrange' || (S.ui.view === 'dj' && HX.djState && HX.djState.peek === 'arrange');
+  }
+  HX.on('view', () => {
+    if (headersDirty && root && isArrangeShown()) {
+      headersDirty = false;
+      renderHeaders();
+    }
+    A.dirty = true;
+  });
+  HX.on('dj-peek', () => {
+    if (headersDirty && root && isArrangeShown()) {
+      headersDirty = false;
+      renderHeaders();
+      A.dirty = true;
+    }
+  });
   HX.on('scale', () => { if (root) { renderHeaders(); syncHeights(); syncFoldBtn(); A.dirty = true; } });
-  HX.on('emulator', () => { if (root) { renderHeaders(); A.dirty = true; } });
+  HX.on('emulator', () => {
+    if (!root) return;
+    if (isArrangeShown()) { headersDirty = false; renderHeaders(); }
+    else { headersDirty = true; }
+    A.dirty = true;
+  });
 })();

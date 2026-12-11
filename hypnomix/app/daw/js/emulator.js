@@ -2633,9 +2633,10 @@
         }
       }
       toolbarEl = existingList[0];
-      ensureLogicTracksBar();
-      ensureLogicInspectorPane();
-      syncGbSmartDeck();
+      const curEmu = get();
+      if (curEmu === 'logic' || logicTracksBarEl) ensureLogicTracksBar();
+      if (curEmu === 'logic' || logicInspectorEl) ensureLogicInspectorPane();
+      if (curEmu === 'gb' || gbSmartDeckEl) syncGbSmartDeck();
       return toolbarEl;
     }
 
@@ -2966,10 +2967,10 @@
       setBtnState(query('#btnRprMedia'), brOn);
     }
 
-    syncGbSmartDeck();
+    if (cur === 'gb' || gbSmartDeckEl) syncGbSmartDeck();
     syncBottomPanelContext();
-    syncLogicInspector();
-    syncPtCounters();
+    if (cur === 'logic' || logicInspectorEl) syncLogicInspector();
+    if (cur === 'pt') syncPtCounters();
   }
 
   function syncUI() {
@@ -3037,6 +3038,9 @@
     const o = opts || {};
     const prev = get();
     const next = validId(id);
+    if (next === prev && toolbarEl && o.force !== true) {
+      return next;
+    }
     const def = EMULATOR_MAP[next];
     const docEl = getDocEl();
 

@@ -651,8 +651,20 @@
 
   let _lastChainTrackId = null;
 
+  let devicesDirty = false;
+  function isDevicesVisible() {
+    if (!root) return false;
+    if (typeof document === 'undefined' || !document.getElementById) return true;
+    const app = document.getElementById('app');
+    if (app && app.classList && app.classList.contains('bottom-min')) return false;
+    const v = S && S.ui && S.ui.view;
+    if (v === 'review' || v === 'dj' || v === 'looper' || v === 'modular') return false;
+    return true;
+  }
   function render() {
     const t = HX.track(S.ui.trackId); if (!t || !root) { syncWatches(null); return; }
+    if (!isDevicesVisible()) { devicesDirty = true; syncWatches(null); return; }
+    devicesDirty = false;
     /* the engine's read-back redraws the Clip view: keep the keyboard focus on Normalize… if it was there */
     const hadClipNormFocus = S.ui.bottom === 'clip' && typeof document !== 'undefined' && document.activeElement && document.activeElement.id === 'clipNormBtn';
     const sameTrack = (_lastChainTrackId === t.id);
@@ -4583,6 +4595,7 @@
   HX.on('peaks', (id) => { if (S.ui.bottom === 'clip' && id === S.ui.clipId) render(); });
   HX.on('regions', () => { if (S.ui.bottom === 'clip' && !HX.dragging) render(); });
   HX.on('bottom', render);
+  HX.on('view', () => { if (devicesDirty && isDevicesVisible()) render(); });
   HX.on('devices', () => { if (HX.dragging) { pendingRenderWhileDrag = true; return; } render(); });
   HX.on('browser', render); // the engine's plug-in list arrived: the + tile can add
   HX.on('session', () => {
