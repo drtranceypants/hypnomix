@@ -1892,20 +1892,7 @@
         !t.isMaster && { label: 'Rename', kbd: '⌘R', run: () => HX.renameSelectedTrack && HX.renameSelectedTrack() },
         !t.isMaster && !t.isReturn && {
           label: 'Duplicate Track',
-          run: () => {
-            if (!S.session) return;
-            const copy = JSON.parse(JSON.stringify(t));
-            copy.id = 't_' + Date.now();
-            copy.name = t.name + ' (Copy)';
-            copy.real = false;
-            (copy.clips || []).forEach((c, idx) => { c.id = copy.id + '_c' + idx; c.real = false; });
-            const ix = S.session.tracks.indexOf(t);
-            S.session.tracks.splice(ix >= 0 ? ix + 1 : S.session.tracks.length, 0, copy);
-            HX.select(copy.id);
-            HX.emit('session-light');
-            renderHeaders();
-            HX.toast('Duplicated ' + t.name);
-          },
+          run: () => HX.duplicateTrack && HX.duplicateTrack(t.id),
         },
         !t.isMaster && { label: 'Delete Track', kbd: '⌫', danger: true, run: () => HX.deleteTrack && HX.deleteTrack(t) },
         { sep: true },
@@ -3866,7 +3853,18 @@
         {
           swatches: HX.STUDIO_COLORS, active: c.color || row.t.color, label: 'Clip Color',
           onPick: (col) => {
-            found.forEach((f) => { f.clip.color = col; });
+            const ops = found.map((f) => ({
+              trackId: f.track.id,
+              param: 'clipColor',
+              key: f.clip.id,
+              before: f.clip.color || null,
+              after: col,
+            }));
+            if (typeof HX.commit === 'function' && ops.length) {
+              HX.commit(multi ? ('Color ' + found.length + ' clips') : ('Color ' + c.name), ops);
+            } else {
+              found.forEach((f) => { f.clip.color = col; });
+            }
             A.dirty = true;
             HX.toast(multi ? ('Colored ' + found.length + ' clips') : ('Colored ' + c.name));
           },
@@ -3904,19 +3902,7 @@
         hasClipboard && !t.isReturn && !t.isMaster && { label: 'Paste Here', kbd: '⌘V', run: () => HX.pasteClip && HX.pasteClip(t.id, at) },
         t.kind === 'midi' && !t.isReturn && !t.isMaster && {
           label: 'Insert Empty MIDI Clip', kbd: '⇧⌘M',
-          run: () => {
-            const id = t.id + '_midi_' + Date.now();
-            const len = Math.max(4, snapBeats() * 4);
-            const clipObj = { id, name: t.name + ' MIDI', kind: 'midi', start: at, len, color: t.color, notes: [] };
-            t.clips = t.clips || [];
-            t.clips.push(clipObj);
-            HX.select(t.id, id);
-            S.ui.bottom = 'clip';
-            HX.emit('bottom');
-            A.dirty = true;
-            HX.toast('Inserted MIDI clip at ' + HX.bbtStr(at));
-            warnMasterFade(at, len);
-          },
+          run: () => HX.insertEmptyMidiClip && HX.insertEmptyMidiClip({ trackId: t.id, start: at, len: Math.max(4, snapBeats() * 4) }),
         },
         t.kind === 'audio' && !t.isReturn && !t.isMaster && { label: 'Import Audio Here…', run: () => openImport && openImport() },
         { sep: true },
@@ -4249,30 +4235,200 @@
   A.nudgeSelectedClip = nudgeSelectedClip;
   HX.nudgeClip = nudgeSelectedClip;
 
-  HX.insertEmptyMidiClip = function () {
-    const t = HX.track && HX.track(S.ui.trackId);
+  HX.opHandlers.midiClipInsert = HX.opHandlers.midiClipInsert || {
+    undo: 'insert midi clip',
+    get: (op) => {
+      const t = HX.track && HX.track(op.trackId);
+      const found = t && Array.isArray(t.clips) ? t.clips.find((c) => c && c.id === op.key) : null;
+      return found ? JSON.parse(JSON.stringify(found)) : null;
+    },
+    apply(op, v) {
+      const t = HX.track && HX.track(op.trackId);
+      if (!t) return;
+      if (!Array.isArray(t.clips)) t.clips = [];
+      const ix = t.clips.findIndex((c) => c && c.id === op.key);
+      if (v) {
+        const clone = JSON.parse(JSON.stringify(v));
+        if (ix >= 0) t.clips[ix] = clone;
+        else t.clips.push(clone);
+        HX.select && HX.select(t.id, clone.id);
+      } else if (ix >= 0) {
+        t.clips.splice(ix, 1);
+      }
+      A.dirty = true;
+      HX.emit && HX.emit('regions');
+    },
+    send: async (op, v) => {
+      if (!HX.mcp || !HX.mcp.connected) {
+        HX.log && HX.log('mock', (v ? 'midi_region_add_samples ' : 'region_remove ') + JSON.stringify({ trackId: op.trackId, key: op.key }));
+        return null;
+      }
+      if (v && (!HX.mcp.has || HX.mcp.has('midi_region_add_samples'))) {
+        const sr = (S.session && Number(S.session.sampleRate)) || 48000;
+        const bpm = (S.session && Number(S.session.tempo)) || 120;
+        const spb = (60 / bpm) * sr;
+        const startSample = Math.max(0, Math.round((Number(v.start) || 0) * spb));
+        const endSample = Math.max(startSample + 256, Math.round(((Number(v.start) || 0) + (Number(v.len) || 4)) * spb));
+        const res = await HX.mcp.call('midi_region_add_samples', {
+          trackId: String(op.trackId),
+          name: String(v.name || 'MIDI Clip'),
+          startSample,
+          endSample,
+        });
+        const newId = res && ((res.region && (res.region.regionId || res.region.id)) || res.regionId || res.id);
+        if (newId) {
+          const t = HX.track && HX.track(op.trackId);
+          const local = t && Array.isArray(t.clips) && t.clips.find((c) => c && c.id === op.key);
+          if (local) {
+            local.id = String(newId);
+            local.real = true;
+            op.key = String(newId);
+            if (op.after) op.after.id = String(newId);
+            HX.select && HX.select(t.id, local.id);
+          }
+          if (Array.isArray(v.notes) && v.notes.length && (!HX.mcp.has || HX.mcp.has('midi_note_import_json_into_region'))) {
+            await HX.mcp.call('midi_note_import_json_into_region', {
+              regionId: String(newId),
+              midi: {
+                notes: v.notes.map((n) => ({
+                  pitch: n.pitch != null ? n.pitch : (n.p != null ? n.p : 60),
+                  startBeats: n.t || 0,
+                  lengthBeats: n.len || 0.5,
+                  velocity: n.vel != null ? n.vel : (n.v != null ? n.v : 100),
+                })),
+              },
+            }).catch(() => {});
+          }
+          HX.liveEngine && HX.liveEngine.refreshRegions && HX.liveEngine.refreshRegions();
+        }
+        return res;
+      }
+      if (!v && (!HX.mcp.has || HX.mcp.has('region_remove'))) {
+        return HX.mcp.call('region_remove', { region_id: String(op.key) }).catch(() => null);
+      }
+      return null;
+    },
+  };
+
+  HX.opHandlers.trackDuplicate = HX.opHandlers.trackDuplicate || {
+    undo: 'duplicate track',
+    get: (op) => {
+      const list = S.session && S.session.tracks;
+      const found = Array.isArray(list) ? list.find((tr) => tr && tr.id === op.key) : null;
+      return found ? JSON.parse(JSON.stringify(found)) : null;
+    },
+    apply(op, v) {
+      if (!S.session || !Array.isArray(S.session.tracks)) return;
+      const ix = S.session.tracks.findIndex((tr) => tr && tr.id === op.key);
+      if (v) {
+        const clone = JSON.parse(JSON.stringify(v));
+        if (ix >= 0) S.session.tracks[ix] = clone;
+        else {
+          const srcIx = S.session.tracks.findIndex((tr) => tr && tr.id === op.trackId);
+          S.session.tracks.splice(srcIx >= 0 ? srcIx + 1 : S.session.tracks.length, 0, clone);
+        }
+        HX.select && HX.select(clone.id);
+      } else if (ix >= 0) {
+        S.session.tracks.splice(ix, 1);
+      }
+      HX.emit && HX.emit('session-light');
+      renderHeaders();
+      A.dirty = true;
+    },
+    send: async (op, v) => {
+      if (!HX.mcp || !HX.mcp.connected) {
+        HX.log && HX.log('mock', (v ? 'tracks_add ' : 'track_remove ') + JSON.stringify({ key: op.key }));
+        return null;
+      }
+      if (v && (!HX.mcp.has || HX.mcp.has('tracks_add'))) {
+        const kind = v.kind === 'midi' ? 'midi' : 'audio';
+        const res = await HX.mcp.call('tracks_add', { type: kind, count: 1 });
+        const created = res && ((Array.isArray(res.tracks) && res.tracks[0]) || res.track || res);
+        const newId = created && (created.trackId || created.id);
+        if (newId) {
+          const local = S.session && Array.isArray(S.session.tracks) && S.session.tracks.find((tr) => tr && tr.id === op.key);
+          if (local) {
+            local.id = String(newId);
+            local.real = true;
+            op.key = String(newId);
+            if (op.after) op.after.id = String(newId);
+          }
+          if (v.name && (!HX.mcp.has || HX.mcp.has('track_rename'))) {
+            await HX.mcp.call('track_rename', { id: String(newId), newName: String(v.name) }).catch(() => {});
+          }
+          if (typeof v.faderDb === 'number' && (!HX.mcp.has || HX.mcp.has('track_set_gain'))) {
+            await HX.mcp.call('track_set_gain', { trackId: String(newId), db: v.faderDb }).catch(() => {});
+          }
+          if (typeof v.pan === 'number' && (!HX.mcp.has || HX.mcp.has('track_set_pan'))) {
+            await HX.mcp.call('track_set_pan', { id: String(newId), position: v.pan }).catch(() => {});
+          }
+          HX.liveEngine && HX.liveEngine.refresh && HX.liveEngine.refresh();
+        }
+        return res;
+      }
+      if (!v && (!HX.mcp.has || HX.mcp.has('track_remove'))) {
+        return HX.mcp.call('track_remove', { track_id: String(op.key), confirm: true }).catch(() => null);
+      }
+      return null;
+    },
+  };
+
+  HX.duplicateTrack = function (trackId) {
+    if (!S.session) return false;
+    const t = HX.track && HX.track(trackId || S.ui.trackId);
+    if (!t || t.isMaster || t.isReturn) {
+      HX.toast('Select an audio or MIDI track to duplicate');
+      return false;
+    }
+    const copy = JSON.parse(JSON.stringify(t));
+    copy.id = 't_' + Date.now().toString(36) + '_' + (++dupSeq);
+    copy.name = t.name + ' (Copy)';
+    copy.real = false;
+    (copy.clips || []).forEach((c, idx) => { c.id = copy.id + '_c' + idx; c.real = false; });
+    if (typeof HX.commit === 'function') {
+      HX.commit('Duplicate ' + t.name, [{ trackId: t.id, param: 'trackDuplicate', key: copy.id, before: null, after: copy }]);
+    } else {
+      const ix = S.session.tracks.indexOf(t);
+      S.session.tracks.splice(ix >= 0 ? ix + 1 : S.session.tracks.length, 0, copy);
+      HX.select(copy.id);
+      HX.emit('session-light');
+      renderHeaders();
+    }
+    HX.toast('Duplicated ' + t.name);
+    return true;
+  };
+
+  HX.insertEmptyMidiClip = function (opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const t = HX.track && HX.track(o.trackId || S.ui.trackId);
     if (!t || t.isMaster || t.isReturn || t.kind !== 'midi') {
       HX.toast('Select a MIDI track first to insert an empty MIDI clip (⇧⌘M)');
       return false;
     }
     const ts = S.ui && S.ui.timeSel && S.ui.timeSel.end > S.ui.timeSel.start + 1e-6 ? S.ui.timeSel : null;
-    const rawStart = ts ? ts.start : (S.ui && typeof S.ui.insertBeat === 'number' ? S.ui.insertBeat : HX.pos());
+    const rawStart = typeof o.start === 'number' ? o.start : (ts ? ts.start : (S.ui && typeof S.ui.insertBeat === 'number' ? S.ui.insertBeat : HX.pos()));
     const start = Math.max(0, snap(rawStart));
-    const len = ts ? Math.max(0.25, ts.end - ts.start) : Math.max(4, (S.session && S.session.meter && S.session.meter[0]) || 4);
+    const len = typeof o.len === 'number' && o.len > 0
+      ? o.len
+      : (ts ? Math.max(0.25, ts.end - ts.start) : Math.max(4, (S.session && S.session.meter && S.session.meter[0]) || 4));
     const clip = {
       id: 'midi.' + t.id + '.' + Date.now().toString(36) + '.' + (++dupSeq),
-      name: t.name + ' MIDI',
+      name: o.name || (t.name + ' MIDI'),
       kind: 'midi',
       start,
       len,
       offs: 0,
-      notes: [],
+      notes: Array.isArray(o.notes) ? JSON.parse(JSON.stringify(o.notes)) : [],
       muted: false,
-      color: t.color,
+      color: o.color || t.color,
     };
-    if (!Array.isArray(t.clips)) t.clips = [];
-    t.clips.push(clip);
-    HX.select(t.id, clip.id);
+    if (typeof HX.commit === 'function') {
+      HX.commit('Insert MIDI clip', [{ trackId: t.id, param: 'midiClipInsert', key: clip.id, before: null, after: clip }]);
+    } else {
+      if (!Array.isArray(t.clips)) t.clips = [];
+      t.clips.push(clip);
+      HX.select(t.id, clip.id);
+    }
     S.ui.bottom = 'clip';
     HX.emit('bottom');
     A.dirty = true;
@@ -4376,14 +4532,38 @@
       return false;
     }
     const grid = Math.max(1 / 16, snapBeats());
+    const before = f.clip.notes.map((n) => Object.assign({}, n));
+    const after = before.map((n) => Object.assign({}, n));
+    const edits = [];
     let moved = 0;
-    f.clip.notes.forEach((n) => {
+    after.forEach((n) => {
       const q = Math.max(0, Math.round(n.t / grid) * grid);
-      if (Math.abs(q - n.t) > 1e-4) { n.t = q; moved++; }
+      if (Math.abs(q - n.t) > 1e-4) {
+        n.t = q;
+        moved++;
+        if (n.noteId != null && n.noteId !== '') {
+          edits.push({ noteId: String(n.noteId), startBeats: q });
+        }
+      }
     });
+    if (!moved) {
+      HX.toast(f.clip.name + ' is already quantized');
+      return true;
+    }
+    if (typeof HX.commit === 'function') {
+      HX.commit('Quantize ' + f.clip.name, [{
+        trackId: f.track.id,
+        param: 'midiNotes',
+        key: f.clip.id,
+        before: { notes: before, edits: [] },
+        after: { notes: after, edits },
+      }]);
+    } else {
+      f.clip.notes = after;
+    }
     A.dirty = true;
     HX.emit('select');
-    HX.toast(moved ? ('Quantized ' + moved + ' note' + (moved === 1 ? '' : 's') + ' in ' + f.clip.name) : (f.clip.name + ' is already quantized'));
+    HX.toast('Quantized ' + moved + ' note' + (moved === 1 ? '' : 's') + ' in ' + f.clip.name);
     return true;
   };
 

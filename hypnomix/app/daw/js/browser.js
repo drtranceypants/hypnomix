@@ -2902,11 +2902,23 @@
       if (p.kind === 'clip' && p.payload && p.payload.clip) {
         const t = HX.track && HX.track(S.ui.trackId);
         if (t && !t.isMaster && !t.isReturn) {
-          const clipCopy = Object.assign({ id: 'preset_' + Date.now().toString(36), start: HX.pos ? HX.pos() : 0 }, JSON.parse(JSON.stringify(p.payload.clip)));
-          t.clips = t.clips || [];
-          t.clips.push(clipCopy);
-          if (HX.select) HX.select(t.id, clipCopy.id);
-          if (HX.arrange) HX.arrange.dirty = true;
+          const pc = p.payload.clip;
+          if (pc.kind === 'midi' && t.kind === 'midi' && typeof HX.insertEmptyMidiClip === 'function') {
+            HX.insertEmptyMidiClip({
+              trackId: t.id,
+              start: HX.pos ? HX.pos() : 0,
+              len: Number(pc.len) || 4,
+              name: pc.name || p.name,
+              color: pc.color || t.color,
+              notes: Array.isArray(pc.notes) ? pc.notes : [],
+            });
+          } else {
+            const clipCopy = Object.assign({ id: 'preset_' + Date.now().toString(36), start: HX.pos ? HX.pos() : 0 }, JSON.parse(JSON.stringify(pc)));
+            t.clips = t.clips || [];
+            t.clips.push(clipCopy);
+            if (HX.select) HX.select(t.id, clipCopy.id);
+            if (HX.arrange) HX.arrange.dirty = true;
+          }
           HX.toast && HX.toast('Loaded clip preset ' + p.name + ' onto ' + t.name);
         } else {
           HX.toast && HX.toast('Select an audio or MIDI track to load ' + p.name);
@@ -2915,7 +2927,36 @@
       }
       if ((p.kind === 'track' || p.kind === 'default_track') && p.payload && p.payload.track) {
         const spec = p.payload.track;
-        if (HX.addTrack) HX.addTrack(spec.kind === 'midi' ? 'midi' : 'audio');
+        const beforeCount = (S.session && Array.isArray(S.session.tracks)) ? S.session.tracks.length : 0;
+        const addRes = HX.addTrack ? HX.addTrack(spec.kind === 'midi' ? 'midi' : 'audio') : null;
+        Promise.resolve(addRes).then(() => {
+          const tracks = (S.session && Array.isArray(S.session.tracks)) ? S.session.tracks : [];
+          const added = tracks.length > beforeCount ? tracks[tracks.length - 1] : (HX.track && HX.track(S.ui.trackId));
+          if (added && !added.isMaster && !added.isReturn) {
+            if (spec.name) added.name = spec.name;
+            if (spec.color) added.color = spec.color;
+            if (typeof spec.faderDb === 'number') {
+              added.faderDb = spec.faderDb;
+              if (typeof HX.live === 'function') HX.live({ trackId: added.id, param: 'fader' }, spec.faderDb);
+            }
+            if (typeof spec.pan === 'number') {
+              added.pan = spec.pan;
+              if (typeof HX.live === 'function') HX.live({ trackId: added.id, param: 'pan' }, spec.pan);
+            }
+            if (Array.isArray(spec.devices) && spec.devices.length) {
+              added.devices = JSON.parse(JSON.stringify(spec.devices));
+              if (HX.mcp && HX.mcp.connected && (!HX.mcp.has || HX.mcp.has('plugin_add_by_unique_id'))) {
+                spec.devices.forEach((dv) => {
+                  if (dv && dv.uniqueId) {
+                    HX.mcp.call('plugin_add_by_unique_id', { id: String(added.id), uniqueId: String(dv.uniqueId) }).catch(() => {});
+                  }
+                });
+              }
+            }
+            HX.emit && HX.emit('session-light');
+            HX.emit && HX.emit('devices');
+          }
+        }).catch(() => {});
         HX.toast && HX.toast('Loaded track preset ' + p.name);
         return;
       }
