@@ -1187,8 +1187,13 @@
       HX.toast('Selected ' + allIds.length + ' clips');
     });
     bindClick('btnEditTimeOps', () => {
-      if (HX.timeOps && HX.timeOps.openMenu) HX.timeOps.openMenu(HX.$('#timeBtn') || HX.$('#btnEditMenu'));
-      else HX.toast('Switch to Arrange view for Time operations');
+      if (HX.timeOps && HX.timeOps.openMenu) {
+        const anchor = HX.$('#timeBtn') || HX.$('#btnEditMenu') || HX.$('#appNav') || document.body;
+        const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+        HX.timeOps.openMenu((r && r.width > 0 && r.height > 0) ? anchor : (HX.$('#appNav') || document.body));
+      } else {
+        HX.toast('Switch to Arrange view for Time operations');
+      }
     });
 
     /* Create ▾ */
@@ -1296,6 +1301,19 @@
     bindClick('btnHelpRestartEngine', () => HX.restartEngine && HX.restartEngine());
     bindClick('btnHelpWiki', () => HX.openAppOverlay && HX.openAppOverlay('wiki'));
     bindClick('btnHelpTeacher', () => HX.openAppOverlay && HX.openAppOverlay('teach'));
+
+    /* Bridge for native macOS system menu bar items (Hypnomix.swift): ensures clip-edit buttons
+       stay synced even when their in-window dropdown menu is hidden on macOS. */
+    HX.triggerNativeMenu = function (selector) {
+      const el = selector ? document.querySelector(selector) : null;
+      if (!el) return false;
+      if (selector === '#btnEditSplit' || selector === '#btnEditDuplicate' || selector === '#btnEditDelete') {
+        el.disabled = false;
+      }
+      if (el.disabled) return false;
+      el.click();
+      return true;
+    };
   }
 
   /* ── Song Key / Scale pill + Mini Stereo Master Meter (topbar Row 1) ── */

@@ -823,6 +823,19 @@ html[data-mac-app="1"][data-mac-fullscreen="1"] .appbar {
 html[data-mac-app="1"] body > header {
   padding-left: 84px !important;
 }
+/* macOS native menu bar deduplication: Settings, Preferences, Setup, and File/Edit/Create/View/Options/Help
+   live in the native macOS system menu bar, so hide their duplicates from the in-window .appbar. */
+html[data-mac-app="1"] #appNav #btnSettings,
+html[data-mac-app="1"] #appNav #fileMenuWrap,
+html[data-mac-app="1"] #appNav #editMenuWrap,
+html[data-mac-app="1"] #appNav #createMenuWrap,
+html[data-mac-app="1"] #appNav #viewMenuWrap,
+html[data-mac-app="1"] #appNav #optionsMenuWrap,
+html[data-mac-app="1"] #appNav #helpMenuWrap,
+html[data-mac-app="1"] #appNav a[href="/#prefs"],
+html[data-mac-app="1"] #appNav a[href="/#setup"] {
+  display: none !important;
+}
 
 /* Signature animated visual treatments for Psychedelic Future & Maximum Rainbow themes */
 @keyframes hxRainbowFlow {

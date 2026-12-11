@@ -274,8 +274,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         cfg.userContentController.add(self, name: "hxPickPath")
         cfg.userContentController.add(self, name: "hxWindowChrome")
         cfg.userContentController.add(self, name: "hxVoice")
-        let macFlagScript = "try { document.documentElement.dataset.macApp = '1'; document.documentElement.dataset.macVoice = '1'; } catch(e) {}"
+        let macFlagScript = "(function(){ var s=function(){ try{ if(document.documentElement){ document.documentElement.dataset.macApp='1'; document.documentElement.dataset.macVoice='1'; } }catch(e){} }; s(); document.addEventListener('DOMContentLoaded', s); })()"
         cfg.userContentController.addUserScript(WKUserScript(source: macFlagScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        cfg.userContentController.addUserScript(WKUserScript(source: macFlagScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let env = ProcessInfo.processInfo.environment
         if let td = env["HYPNOMIX_TEST_DIR"], !td.isEmpty {
             testDir = td
@@ -343,8 +344,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         cfg.userContentController.add(self, name: "hxPickPath")
         cfg.userContentController.add(self, name: "hxWindowChrome")
         cfg.userContentController.add(self, name: "hxVoice")
-        let macFlagScript = "try { document.documentElement.dataset.macApp = '1'; document.documentElement.dataset.macVoice = '1'; } catch(e) {}"
+        let macFlagScript = "(function(){ var s=function(){ try{ if(document.documentElement){ document.documentElement.dataset.macApp='1'; document.documentElement.dataset.macVoice='1'; } }catch(e){} }; s(); document.addEventListener('DOMContentLoaded', s); })()"
         cfg.userContentController.addUserScript(WKUserScript(source: macFlagScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        cfg.userContentController.addUserScript(WKUserScript(source: macFlagScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let env = ProcessInfo.processInfo.environment
         if includeTestHook, let td = env["HYPNOMIX_TEST_DIR"], !td.isEmpty {
             testDir = td
@@ -931,6 +933,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // ---- File → New Session… / Open Session… (DAW mode): a file panel here, then the DAW view asks the app's
     // supervisor (POST /api/daw/new or /api/daw/open, with the page's own token) through HX.menuSession
     var pendingSession: [String: String]?
+    var pendingMenuSelector: String?
 
     /// HypnoMix Studio is there: added from Setup (<HypnoMix home>/engine/<version>/bin/hypnomix-engine), or inside a test build.
     /// Looked up each time the File menu opens, so the items come alive as soon as the add-on is in, with no restart.
@@ -1007,9 +1010,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func webView(_ w: WKWebView, didFinish nav: WKNavigation!) {
-        guard let req = pendingSession, w.url?.path.hasPrefix("/daw") == true else { return }
-        pendingSession = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.callMenu(req) }   // its scripts set HX up first
+        if let req = pendingSession, w.url?.path.hasPrefix("/daw") == true {
+            pendingSession = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.callMenu(req) }   // its scripts set HX up first
+        }
+        if let sel = pendingMenuSelector, w.url?.path.hasPrefix("/daw") == true {
+            pendingMenuSelector = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.execMenuSelector(sel) }
+        }
+    }
+
+    /// Fire a Studio DOM menu item (even when hidden in .appbar on macOS) or navigate to a top-level HypnoMix tab.
+    func execMenuSelector(_ target: String) {
+        if target.hasPrefix("nav:") {
+            let path = String(target.dropFirst(4))
+            let jPath = Self.jsonValue(path)
+            let js = """
+            (function() {
+              var p = \(jPath);
+              var a = document.querySelector('#appNav a[href="' + p + '"]');
+              if (a) { a.click(); return true; }
+              if (window.HX && typeof window.HX.openAppOverlay === 'function' && p.indexOf('/#') === 0) {
+                window.HX.openAppOverlay(p.slice(2));
+                return true;
+              }
+              window.location.href = p;
+              return true;
+            })()
+            """
+            web.evaluateJavaScript(js, completionHandler: nil)
+            return
+        }
+        let jSel = Self.jsonValue(target)
+        let js = """
+        (function() {
+          var sel = \(jSel);
+          if (window.HX && typeof window.HX.triggerNativeMenu === 'function') {
+            return window.HX.triggerNativeMenu(sel);
+          }
+          var el = document.querySelector(sel);
+          if (!el || el.disabled) return false;
+          el.click();
+          return true;
+        })()
+        """
+        web.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    @objc func runMenuAction(_ sender: NSMenuItem) {
+        guard let target = sender.representedObject as? String, !target.isEmpty else { return }
+        if target.hasPrefix("nav:") {
+            execMenuSelector(target)
+            return
+        }
+        if web.url?.host == "127.0.0.1", web.url?.path.hasPrefix("/daw") == true {
+            execMenuSelector(target)
+            return
+        }
+        pendingMenuSelector = target
+        web.load(authorizedRequest(home.appendingPathComponent("daw/")))
     }
 
     func alert(_ text: String) { let a = NSAlert(); a.messageText = text; a.runModal() }
@@ -1045,24 +1104,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func editPaste() { dispatchEdit("paste", native: #selector(NSText.paste(_:))) }
     @objc func editSelectAll() { dispatchEdit("selectAll", native: #selector(NSText.selectAll(_:))) }
 
+    func addMenuAction(_ menu: NSMenu, title: String, selector target: String, key: String = "", mods: NSEvent.ModifierFlags = [.command]) {
+        let item = menu.addItem(withTitle: title, action: #selector(runMenuAction(_:)), keyEquivalent: key)
+        if !key.isEmpty { item.keyEquivalentModifierMask = mods }
+        item.target = self
+        item.representedObject = target
+    }
+
     func buildMenu() {
         let main = NSMenu()
+
+        // ── HypnoMix (App) Menu ──
         let app = NSMenuItem(); main.addItem(app)
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About HypnoMix", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
+        addMenuAction(appMenu, title: "Settings…", selector: "#btnSettings", key: ",")
+        addMenuAction(appMenu, title: "Preferences…", selector: "nav:/#prefs")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide HypnoMix", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit HypnoMix", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         app.submenu = appMenu
-        do {   // always there; its items are dimmed until HypnoMix Studio has been added (validateMenuItem)
+
+        // ── File Menu ──
+        do {
             let file = NSMenuItem(); main.addItem(file)
             let fileMenu = NSMenu(title: "File")
             let n = fileMenu.addItem(withTitle: "New Session…", action: #selector(newSession), keyEquivalent: "n"); n.target = self
             let o = fileMenu.addItem(withTitle: "Open Session…", action: #selector(openSession), keyEquivalent: "o"); o.target = self
+            addMenuAction(fileMenu, title: "Open EDM Demo Set (AI Banger)", selector: "#btnFileDemoEdm")
             fileMenu.addItem(.separator())
-            let i = fileMenu.addItem(withTitle: "Import Project…", action: #selector(importProject), keyEquivalent: "i"); i.target = self
+            let i = fileMenu.addItem(withTitle: "Import Project (.als / Stems)…", action: #selector(importProject), keyEquivalent: "i"); i.target = self
+            addMenuAction(fileMenu, title: "New from Template…", selector: "#btnTemplates")
+            fileMenu.addItem(.separator())
+            addMenuAction(fileMenu, title: "Save", selector: "#btnSave", key: "s")
+            addMenuAction(fileMenu, title: "Save As…", selector: "#btnSaveAs", key: "S", mods: [.command, .shift])
+            addMenuAction(fileMenu, title: "Collect All & Save", selector: "#btnCollectAll")
+            addMenuAction(fileMenu, title: "Reveal Current Set in Finder", selector: "#btnRevealSession")
+            fileMenu.addItem(.separator())
+            addMenuAction(fileMenu, title: "Export Audio / Stems…", selector: "#btnExport", key: "R", mods: [.command, .shift])
             file.submenu = fileMenu
         }
+
+        // ── Edit Menu ──
         let edit = NSMenuItem(); main.addItem(edit)
         let editMenu = NSMenu(title: "Edit")
         let u = editMenu.addItem(withTitle: "Undo", action: #selector(editUndo), keyEquivalent: "z"); u.target = self
@@ -1072,11 +1156,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let cc = editMenu.addItem(withTitle: "Copy", action: #selector(editCopy), keyEquivalent: "c"); cc.target = self
         let cv = editMenu.addItem(withTitle: "Paste", action: #selector(editPaste), keyEquivalent: "v"); cv.target = self
         let ca = editMenu.addItem(withTitle: "Select All", action: #selector(editSelectAll), keyEquivalent: "a"); ca.target = self
+        editMenu.addItem(.separator())
+        addMenuAction(editMenu, title: "Split Clip at Playhead", selector: "#btnEditSplit", key: "e")
+        addMenuAction(editMenu, title: "Duplicate Selected Clip", selector: "#btnEditDuplicate", key: "d")
+        addMenuAction(editMenu, title: "Delete Selected Clip", selector: "#btnEditDelete")
+        editMenu.addItem(.separator())
+        addMenuAction(editMenu, title: "Insert / Cut / Duplicate Time…", selector: "#btnEditTimeOps")
         edit.submenu = editMenu
+
+        // ── Create Menu ──
+        let create = NSMenuItem(); main.addItem(create)
+        let createMenu = NSMenu(title: "Create")
+        addMenuAction(createMenu, title: "Insert Audio Track", selector: "#btnCreateAudio", key: "t")
+        addMenuAction(createMenu, title: "Insert MIDI Track", selector: "#btnCreateMidi", key: "T", mods: [.command, .shift])
+        addMenuAction(createMenu, title: "Insert Return Bus", selector: "#btnCreateBus", key: "t", mods: [.command, .option])
+        addMenuAction(createMenu, title: "Group Selected Tracks", selector: "#btnCreateGroup", key: "g")
+        createMenu.addItem(.separator())
+        addMenuAction(createMenu, title: "Add Locator at Playhead", selector: "#btnCreateLocator")
+        addMenuAction(createMenu, title: "AI Compose / Add Instrument Part…", selector: "#btnCreateAiPart")
+        addMenuAction(createMenu, title: "AI Jam Track (HypnoJam)…", selector: "#btnCreateHypnoJam")
+        addMenuAction(createMenu, title: "Open Modular Rack…", selector: "#btnCreateModular")
+        addMenuAction(createMenu, title: "Browse Instruments & Effects", selector: "#btnCreateBrowse", key: "f")
+        create.submenu = createMenu
+
+        // ── View Menu ──
         let view = NSMenuItem(); main.addItem(view)
         let viewMenu = NSMenu(title: "View")
+        addMenuAction(viewMenu, title: "Arrange View", selector: "[data-view-menu=\"arrange\"]", key: "1")
+        addMenuAction(viewMenu, title: "Session View", selector: "[data-view-menu=\"session\"]", key: "2")
+        addMenuAction(viewMenu, title: "Mixer View", selector: "[data-view-menu=\"mixer\"]", key: "3")
+        addMenuAction(viewMenu, title: "Review View", selector: "[data-view-menu=\"review\"]", key: "4")
+        addMenuAction(viewMenu, title: "Record View", selector: "[data-view-menu=\"record\"]", key: "5")
+        addMenuAction(viewMenu, title: "DJ View", selector: "[data-view-menu=\"dj\"]", key: "6")
+        addMenuAction(viewMenu, title: "Modular Rack", selector: "[data-view-menu=\"modular\"]", key: "8")
+        addMenuAction(viewMenu, title: "Loop Station", selector: "[data-view-menu=\"looper\"]", key: "9")
+        addMenuAction(viewMenu, title: "Control Surface Companion", selector: "[data-view-menu=\"controller\"]")
+        viewMenu.addItem(.separator())
+        addMenuAction(viewMenu, title: "Toggle Library Browser", selector: "#btnViewToggleBrowser", key: "b", mods: [.command, .option])
+        addMenuAction(viewMenu, title: "Toggle Bottom Device Rack", selector: "#btnViewToggleDevices", key: "p", mods: [.command, .option])
+        addMenuAction(viewMenu, title: "Toggle Push 3 Pedalboard LCD", selector: "#btnViewTogglePush3")
+        addMenuAction(viewMenu, title: "Toggle AI Assistant", selector: "#btnViewToggleAssistant", key: "a", mods: [.command, .option])
+        addMenuAction(viewMenu, title: "Float / Dock Assistant Window", selector: "#btnViewFloatAssistant")
+        addMenuAction(viewMenu, title: "Fold / Unfold All Groups", selector: "#btnViewFoldGroups")
+        viewMenu.addItem(.separator())
+        addMenuAction(viewMenu, title: "Theme & Colors…", selector: "#btnViewTheme")
+        addMenuAction(viewMenu, title: "DAW Emulator Mode…", selector: "#btnViewEmulator", key: "E", mods: [.command, .shift])
+        addMenuAction(viewMenu, title: "UI Zoom: Reset to 100%", selector: "#btnViewZoomReset", key: "0")
+        viewMenu.addItem(.separator())
         let r = viewMenu.addItem(withTitle: "Reload", action: #selector(reload), keyEquivalent: "r"); r.target = self
         view.submenu = viewMenu
+
+        // ── Options Menu ──
+        let options = NSMenuItem(); main.addItem(options)
+        let optionsMenu = NSMenu(title: "Options")
+        addMenuAction(optionsMenu, title: "Metronome", selector: "#btnOptMetro")
+        addMenuAction(optionsMenu, title: "Loop Playback", selector: "#btnOptLoop")
+        addMenuAction(optionsMenu, title: "Follow Playhead", selector: "#btnOptFollow")
+        addMenuAction(optionsMenu, title: "Low-Latency Monitoring", selector: "#btnOptLowLatency")
+        addMenuAction(optionsMenu, title: "Mix A/B Bypass", selector: "#btnOptMixAB")
+        addMenuAction(optionsMenu, title: "Master Mono Check", selector: "#btnOptMono")
+        optionsMenu.addItem(.separator())
+        let autosaveItem = NSMenuItem(title: "Crash Autosave", action: nil, keyEquivalent: "")
+        let autosaveMenu = NSMenu(title: "Crash Autosave")
+        addMenuAction(autosaveMenu, title: "Every 30 seconds", selector: "#btnOptAutosave30")
+        addMenuAction(autosaveMenu, title: "Every 1 minute (Recommended)", selector: "#btnOptAutosave60")
+        addMenuAction(autosaveMenu, title: "Every 2 minutes", selector: "#btnOptAutosave120")
+        addMenuAction(autosaveMenu, title: "Off", selector: "#btnOptAutosave0")
+        autosaveItem.submenu = autosaveMenu
+        optionsMenu.addItem(autosaveItem)
+        optionsMenu.addItem(.separator())
+        addMenuAction(optionsMenu, title: "Audio, MIDI & Plug-In Settings…", selector: "#btnOptSettings")
+        options.submenu = optionsMenu
+
+        // ── Window Menu ──
         let win = NSMenuItem(); main.addItem(win)
         let winMenu = NSMenu(title: "Window")
         let secondWin = winMenu.addItem(withTitle: "Second Window", action: #selector(openSecondWindow), keyEquivalent: "W")
@@ -1088,8 +1240,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         minItem.keyEquivalentModifierMask = [.command, .option]
         winMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         win.submenu = winMenu
+
+        // ── Help Menu ──
+        let help = NSMenuItem(); main.addItem(help)
+        let helpMenu = NSMenu(title: "Help")
+        addMenuAction(helpMenu, title: "Guided Interactive Tour", selector: "#btnHelpTour")
+        addMenuAction(helpMenu, title: "Guided Setup Wizard…", selector: "#btnHelpSetup")
+        addMenuAction(helpMenu, title: "Command Palette…", selector: "#btnHelpCmdPalette", key: "P", mods: [.command, .shift])
+        addMenuAction(helpMenu, title: "Keyboard Shortcuts", selector: "#btnHelpShortcuts")
+        addMenuAction(helpMenu, title: "Load EDM Demo Song (AI Banger)", selector: "#btnHelpEdmDemo")
+        addMenuAction(helpMenu, title: "Restart Audio Engine", selector: "#btnHelpRestartEngine")
+        helpMenu.addItem(.separator())
+        addMenuAction(helpMenu, title: "Production Wiki", selector: "#btnHelpWiki")
+        addMenuAction(helpMenu, title: "Step-by-Step Teacher", selector: "#btnHelpTeacher")
+        help.submenu = helpMenu
+
         NSApp.mainMenu = main
         NSApp.windowsMenu = winMenu
+        NSApp.helpMenu = helpMenu
     }
 }
 
