@@ -6416,18 +6416,20 @@
     if (!isSessionVisible()) { sessionDirty = true; return; }
     renderStrip();
   });
-  HX.on('view', (v) => {
-    const showSession = v === 'session' || (v === 'dj' && HX.djState && HX.djState.peek === 'session');
-    if (showSession && grid) {
-      if (engine) renderStrip();
-      else if (strip) strip.hidden = true;
-      if (sessionDirty || !grid.childElementCount) render();
-      else {
-        syncLaunch();
-        if (engine) renderProps();
-      }
-      if (HX.fitSession) requestAnimationFrame(() => HX.fitSession({ auto: true }));
+  function flushVisibleSession() {
+    if (!grid || !isSessionVisible()) return;
+    if (engine) renderStrip();
+    else if (strip) strip.hidden = true;
+    if (sessionDirty || !grid.childElementCount) render();
+    else {
+      syncLaunch();
+      if (engine) renderProps();
     }
+    if (HX.fitSession) requestAnimationFrame(() => HX.fitSession({ auto: true }));
+  }
+  HX.on('view', () => flushVisibleSession());
+  HX.on('dj-peek', (mode) => {
+    if (mode === 'session') flushVisibleSession();
   });
   HX.on('cues-error', () => { if (grid && engine) { if (isSessionVisible()) { renderStrip(); syncLaunch(); } else sessionDirty = true; } });
   HX.on('cues', () => { if (!grid) return; if (live() !== engine) renderOrDefer(); else if (isSessionVisible()) syncLaunch(); });

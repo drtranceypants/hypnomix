@@ -362,7 +362,6 @@
     const clamped = round1(clamp(db, -48, 6));
     const bus = findCueBus();
     if (bus && String(bus.id) === String(busId)) bus.faderDb = clamped;
-    if (HX.on) HX.on('cue-mon-dim', syncDomIndicators);
     if (isConnected()) {
       if (hasTool('track_set_fader_db')) {
         await HX.mcp.call('track_set_fader_db', { id: String(busId), db: clamped });
@@ -871,7 +870,6 @@
 
     t.monitor = norm;
 
-    if (HX.on) HX.on('cue-mon-dim', syncDomIndicators);
     if (isConnected()) {
       if (hasTool('track_set_monitoring')) {
         await HX.mcp.call('track_set_monitoring', { track_id: String(t.id), mode: norm });
@@ -1322,7 +1320,6 @@
     loadPersisted();
     ensureStyles();
     syncDomIndicators();
-    if (HX.on) HX.on('cue-mon-dim', syncDomIndicators);
     if (isConnected()) {
       refreshOutputs().catch(() => {});
     }
@@ -1334,6 +1331,7 @@
   syncDomIndicators();
 
   if (HX.on) {
+    HX.on('cue-mon-dim', syncDomIndicators);
     HX.on('live', () => {
       if (HX.mcp && HX.mcp.connected) {
         refreshOutputs().catch(() => {});

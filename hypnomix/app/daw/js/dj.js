@@ -2785,6 +2785,7 @@
       applyClampedPeekHeight('session');
       syncSessionCueStripVisibility();
     }
+    if (HX.emit) HX.emit('dj-peek', mode);
     if (mode === 'player') {
       applyClampedPeekHeight('player');
       renderPlayerHead();
