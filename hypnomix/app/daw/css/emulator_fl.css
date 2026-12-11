@@ -429,6 +429,194 @@ html[data-emulator="fl"] .view-session .hx-width-ctl {
   display: none;
 }
 
+/* Authentic FL Studio 16-Step Channel Rack (F6 / Rack) */
+html[data-emulator="fl"] #viewSession.has-fl-rack > :not(#flChannelRackPane) {
+  display: none !important;
+}
+
+html[data-emulator="fl"] #flChannelRackPane {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: #1f262d;
+  color: var(--tx0);
+  overflow: auto;
+  padding: 12px 16px;
+  box-sizing: border-box;
+  gap: 8px;
+}
+
+html[data-emulator="fl"] #flChannelRackPane[hidden] {
+  display: none !important;
+}
+
+html[data-emulator="fl"] .fl-rack-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: linear-gradient(180deg, #323d48 0%, #262f38 100%);
+  border: 1px solid #12171c;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+html[data-emulator="fl"] .fl-rack-title {
+  font: 700 12px/1 var(--ui);
+  color: var(--tx0);
+  letter-spacing: 0.01em;
+}
+
+html[data-emulator="fl"] .fl-rack-hdr-ctls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+html[data-emulator="fl"] .fl-rack-pat-badge {
+  padding: 3px 8px;
+  background: #13181e;
+  border: 1px solid #0b0e12;
+  border-radius: 3px;
+  color: var(--fl-orange);
+  font: 700 11px/1 var(--mono);
+}
+
+html[data-emulator="fl"] .fl-rack-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 3px;
+  border: 1px solid #12171c;
+  background: linear-gradient(180deg, #3a4654 0%, #2c3641 100%);
+  color: var(--tx1);
+  font: 600 11px/1 var(--ui);
+  cursor: pointer;
+}
+
+html[data-emulator="fl"] .fl-rack-btn:hover {
+  background: linear-gradient(180deg, #475566 0%, #35414f 100%);
+  color: #ffffff;
+}
+
+html[data-emulator="fl"] .fl-rack-btn.primary {
+  background: linear-gradient(180deg, #ffad61 0%, #e58333 100%);
+  border-color: #ffc58f;
+  color: #1a0f04;
+}
+
+html[data-emulator="fl"] .fl-rack-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: #252d36;
+  border: 1px solid #12171c;
+  border-radius: 4px;
+  padding: 8px;
+}
+
+html[data-emulator="fl"] .fl-rack-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  background: #2b343e;
+  border: 1px solid #192028;
+  border-radius: 3px;
+}
+
+html[data-emulator="fl"] .fl-rack-row.sel {
+  border-color: var(--fl-green);
+  background: #303b46;
+}
+
+html[data-emulator="fl"] .fl-rack-led {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid #10151a;
+  background: #1b222a;
+  padding: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+html[data-emulator="fl"] .fl-rack-led.on {
+  background: var(--fl-green);
+  box-shadow: 0 0 6px rgba(91, 224, 120, 0.65);
+}
+
+html[data-emulator="fl"] .fl-rack-vol {
+  width: 58px;
+  flex: 0 0 58px;
+  height: 4px;
+  accent-color: var(--fl-orange);
+}
+
+html[data-emulator="fl"] .fl-rack-mixnum {
+  width: 24px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #141a20;
+  border: 1px solid #0c1015;
+  border-radius: 2px;
+  color: var(--fl-orange);
+  font: 700 10.5px/1 var(--mono);
+  flex-shrink: 0;
+}
+
+html[data-emulator="fl"] .fl-rack-ch {
+  width: 168px;
+  flex: 0 0 168px;
+  height: 24px;
+  padding: 0 8px;
+  text-align: left;
+  background: linear-gradient(180deg, #3c4754 0%, #2f3843 100%);
+  border: 1px solid #141920;
+  border-left: 4px solid var(--fl-orange);
+  border-radius: 3px;
+  color: var(--tx0);
+  font: 600 11px/1 var(--ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+html[data-emulator="fl"] .fl-rack-ch.sel {
+  box-shadow: inset 0 0 0 1px var(--fl-green);
+}
+
+html[data-emulator="fl"] .fl-rack-steps {
+  display: grid;
+  grid-template-columns: repeat(16, minmax(22px, 1fr));
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+html[data-emulator="fl"] .fl-step {
+  height: 24px;
+  border-radius: 3px;
+  border: 1px solid #12171c;
+  background: linear-gradient(180deg, #434f5c 0%, #333d48 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  padding: 0;
+  cursor: pointer;
+}
+
+html[data-emulator="fl"] .fl-step.alt {
+  background: linear-gradient(180deg, #5a3c42 0%, #472d33 100%);
+}
+
+html[data-emulator="fl"] .fl-step.on {
+  background: linear-gradient(180deg, #ffd6a5 0%, #ff9c4d 100%);
+  border-color: #ffe3bf;
+  box-shadow: 0 0 6px rgba(255, 170, 92, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
 html[data-emulator="fl"] .th .th-mid-row {
   justify-content: flex-end;
   gap: 3px;

@@ -2816,6 +2816,121 @@
     HX.setView = guarded;
   }
 
+  let flRackEl = null;
+  const flRackSteps = Object.create(null);
+
+  function getFlStepsForTrack(t, idx) {
+    if (!flRackSteps[t.id]) {
+      const arr = new Array(16).fill(false);
+      if (idx === 0) [0, 4, 8, 12].forEach((i) => { arr[i] = true; });
+      else if (idx === 1) [2, 6, 10, 14].forEach((i) => { arr[i] = true; });
+      else if (idx === 3) [4, 12].forEach((i) => { arr[i] = true; });
+      else if (idx === 4) [0, 2, 4, 6, 8, 10, 12, 14].forEach((i) => { arr[i] = true; });
+      flRackSteps[t.id] = arr;
+    }
+    return flRackSteps[t.id];
+  }
+
+  function syncFlChannelRack() {
+    const cur = get();
+    const curView = (HX.S && HX.S.ui && HX.S.ui.view) || '';
+    const host = query('#viewSession');
+    if (!host) return;
+    const show = cur === 'fl' && curView === 'session';
+    if (host.classList) host.classList.toggle('has-fl-rack', show);
+    if (!show) {
+      if (flRackEl) flRackEl.hidden = true;
+      return;
+    }
+    if (!flRackEl || flRackEl.parentNode !== host) {
+      flRackEl = query('#flChannelRackPane') || createEl('div', {
+        id: 'flChannelRackPane',
+        className: 'emu-fl-rack',
+        role: 'region',
+        'aria-label': 'FL Studio Channel Rack',
+      });
+      if (flRackEl.parentNode !== host) host.appendChild(flRackEl);
+    }
+    flRackEl.hidden = false;
+    const tracks = (HX.S && HX.S.session && Array.isArray(HX.S.session.tracks)) ? HX.S.session.tracks : [];
+    const selId = (HX.S && HX.S.ui && HX.S.ui.trackId) || '';
+    const patNum = (toolState.flPattern || 1);
+
+    flRackEl.innerHTML = '';
+    const hdr = createEl('div', { className: 'fl-rack-hdr' }, [
+      createEl('span', { className: 'fl-rack-title', textContent: 'Channel rack — Pattern ' + patNum }),
+      createEl('div', { className: 'fl-rack-hdr-ctls' }, [
+        createEl('button', {
+          type: 'button', className: 'fl-rack-btn', textContent: '− Pat',
+          onClick: () => { toolState.flPattern = Math.max(1, (toolState.flPattern || 1) - 1); syncFlChannelRack(); },
+        }),
+        createEl('span', { className: 'fl-rack-pat-badge', textContent: 'PAT ' + patNum }),
+        createEl('button', {
+          type: 'button', className: 'fl-rack-btn', textContent: '+ Pat',
+          onClick: () => { toolState.flPattern = Math.min(16, (toolState.flPattern || 1) + 1); syncFlChannelRack(); },
+        }),
+        createEl('button', {
+          type: 'button', className: 'fl-rack-btn', textContent: 'Piano Roll (F7)',
+          onClick: () => toggleBottomTab('clip'),
+        }),
+        createEl('button', {
+          type: 'button', className: 'fl-rack-btn primary', textContent: '+ Channel',
+          onClick: () => { if (typeof HX.addTrack === 'function') HX.addTrack('midi'); },
+        }),
+      ]),
+    ]);
+    flRackEl.appendChild(hdr);
+
+    const list = createEl('div', { className: 'fl-rack-rows' });
+    tracks.forEach((t, idx) => {
+      if (!t || t.isMaster || t.isReturn) return;
+      const steps = getFlStepsForTrack(t, idx);
+      const isSel = t.id === selId;
+      const led = createEl('button', {
+        type: 'button',
+        className: 'fl-rack-led' + (!t.mute ? ' on' : ''),
+        title: (t.mute ? 'Unmute ' : 'Mute ') + t.name,
+        'aria-pressed': String(!t.mute),
+        onClick: () => { if (typeof HX.edit === 'function') HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); syncFlChannelRack(); },
+      });
+      const vol = createEl('input', {
+        type: 'range', className: 'fl-rack-vol', min: '0', max: '1', step: '0.01',
+        value: String(HX.dbToPos ? HX.dbToPos(t.faderDb) : 0.75),
+        'aria-label': t.name + ' volume',
+        onInput: (ev) => {
+          const db = HX.posToDb ? Math.round(HX.posToDb(parseFloat(ev.target.value)) * 10) / 10 : 0;
+          if (typeof HX.edit === 'function') HX.edit({ trackId: t.id, param: 'fader' }, db, t.name + ' volume');
+        },
+      });
+      const mixNum = createEl('span', { className: 'fl-rack-mixnum', title: 'Mixer Track ' + (idx + 1), textContent: String(idx + 1) });
+      const chBtn = createEl('button', {
+        type: 'button',
+        className: 'fl-rack-ch' + (isSel ? ' sel' : ''),
+        textContent: t.name || ('Channel ' + (idx + 1)),
+        onClick: () => { if (typeof HX.select === 'function') HX.select(t.id); syncFlChannelRack(); },
+      });
+      chBtn.style.borderLeftColor = t.color || '#ffaa5c';
+
+      const stepGrid = createEl('div', { className: 'fl-rack-steps', role: 'group', 'aria-label': t.name + ' 16-step sequencer' });
+      for (let s = 0; s < 16; s++) {
+        const beatGrp = Math.floor(s / 4) % 2 === 1 ? ' alt' : '';
+        const sb = createEl('button', {
+          type: 'button',
+          className: 'fl-step' + beatGrp + (steps[s] ? ' on' : ''),
+          'aria-label': t.name + ' step ' + (s + 1),
+          'aria-pressed': String(!!steps[s]),
+          onClick: () => { steps[s] = !steps[s]; sb.classList.toggle('on', steps[s]); sb.setAttribute('aria-pressed', String(steps[s])); },
+        });
+        stepGrid.appendChild(sb);
+      }
+
+      list.appendChild(createEl('div', { className: 'fl-rack-row' + (isSel ? ' sel' : '') }, [
+        led, vol, mixNum, chBtn, stepGrid,
+      ]));
+    });
+    flRackEl.appendChild(list);
+  }
+
   function syncToolbarState() {
     const bar = toolbarEl || query('#emulatorToolbar');
     if (!bar) return;
@@ -3054,6 +3169,7 @@
     if (cur === 'gb' || gbSmartDeckEl) syncGbSmartDeck();
     syncBottomPanelContext();
     if (cur === 'logic' || logicInspectorEl) syncLogicInspector();
+    if (cur === 'fl' || flRackEl) syncFlChannelRack();
     if (cur === 'pt') syncPtCounters();
   }
 
