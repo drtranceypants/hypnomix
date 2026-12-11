@@ -1565,3 +1565,26 @@ html[data-emulator="ableton"] #devices .dev-t > b {
 html[data-emulator="ableton"] .mx-bar .hx-width-ctl {
   display: none !important;
 }
+
+/* Ableton Live: compact Presets button, readable Ask AI contrast with clipped glow, subtle device-chain scroll cue */
+html[data-emulator="ableton"] #devices .dev-t .dev-pre {
+  font-size: 10px !important;
+  padding: 1px 5px !important;
+  min-height: 16px !important;
+}
+
+html[data-emulator="ableton"] #panelToggles .ptog.ai-pill {
+  overflow: hidden !important;
+  color: #161616 !important;
+  background: linear-gradient(135deg, #f5b96b 0%, #e09142 100%) !important;
+  border-color: #c87b30 !important;
+}
+
+html[data-emulator="ableton"] #panelToggles .ptog.ai-pill::after {
+  display: none !important;
+}
+
+html[data-emulator="ableton"] #devices .dev-chain {
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 18px), rgba(0, 0, 0, 0.35) 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 18px), rgba(0, 0, 0, 0.35) 100%);
+}

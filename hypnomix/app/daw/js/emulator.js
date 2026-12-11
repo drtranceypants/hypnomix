@@ -2813,8 +2813,15 @@
     if (devTabBtn) {
       const label = (cur === 'logic' || cur === 'gb')
         ? 'Smart Controls'
-        : (cur === 'pt' ? 'Inserts' : 'Devices');
+        : (cur === 'pt' ? 'Inserts' : (cur === 'reaper' ? 'FX Chain' : 'Devices'));
       setTextIfChanged(devTabBtn, label);
+    }
+    const clipTabBtn = query('#devices .dev-head .seg button[data-b="clip"]');
+    if (clipTabBtn) {
+      const clipLbl = (cur === 'logic' || cur === 'gb')
+        ? 'Editors'
+        : (cur === 'fl' ? 'Piano Roll' : (cur === 'reaper' ? 'MIDI Editor' : 'Clip'));
+      setTextIfChanged(clipTabBtn, clipLbl);
     }
   }
 

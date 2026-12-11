@@ -1094,17 +1094,17 @@ html[data-emulator="pt"] .strip > .s-sends {
 
 html[data-emulator="pt"] .strip > [data-mx-sec="io"],
 html[data-emulator="pt"] .strip > .st-io,
-html[data-emulator="pt"] .strip > .s-io,
-html[data-emulator="pt"] .strip > .pt-strip-io {
+html[data-emulator="pt"] .strip > .s-io {
   order: 30;
 }
 
-html[data-emulator="pt"] .strip > .pt-strip-io {
+html[data-emulator="pt"] .strip .pt-strip-io {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 3px 4px;
-  background: #171b22;
+  padding: 3px 0;
+  margin-top: 2px;
+  border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
 

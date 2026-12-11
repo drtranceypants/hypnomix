@@ -1356,3 +1356,14 @@ html[data-emulator="gb"] [data-layout-mode="simple"] #emulatorToolbar {
     border-right-width: 2px;
   }
 }
+
+/* GarageBand collapsed mini-muted track header: center text cleanly without border pinch */
+html[data-emulator="gb"] .th.th-mini-muted {
+  padding: 0 6px !important;
+  align-items: center !important;
+}
+
+html[data-emulator="gb"] .th.th-mini-muted .th-name {
+  line-height: 18px !important;
+  padding: 0 !important;
+}

@@ -1859,6 +1859,18 @@
       const none = t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends';
       sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, t.isMaster ? 'Out 1/2' : '—')));
     }
+    // Pro Tools Mix Window compact I/O + Automation Mode section (visible only under data-emulator="pt")
+    // Placed inside .s-sends right before .s-pan so Pro Tools order is authentic: Inserts -> Sends -> I/O -> Auto -> Pan -> Buttons -> Fader
+    const ptRetShort = t.isReturn ? (/reverb/i.test(t.name || '') ? 'Rev' : /delay/i.test(t.name || '') ? 'Dly' : String(t.name || 'Aux').slice(0, 5)) : '';
+    const ptInLbl = t.isMaster ? 'Bus 1-2' : (t.isReturn ? 'Bus ' + ptRetShort : (t.kind === 'midi' ? 'MIDI All' : 'In 1-2'));
+    const ptOutLbl = 'Out 1-2';
+    const ptAutoLbl = String((t.autoMode || 'read')).toLowerCase();
+    const ptIoSec = h('div.pt-strip-io', { 'data-mx-sec': 'pt-io', 'aria-label': t.name + ' Pro Tools I/O and Automation' },
+      h('div.pt-io-row', { title: 'Input: ' + ptInLbl }, h('span.pt-io-k', null, 'I'), h('span.pt-io-v', null, ptInLbl)),
+      h('div.pt-io-row', { title: 'Output: ' + ptOutLbl }, h('span.pt-io-k', null, 'O'), h('span.pt-io-v', null, ptOutLbl)),
+      h('div.pt-auto-pill', { title: 'Automation Mode: ' + ptAutoLbl }, ptAutoLbl)
+    );
+    sp.append(ptIoSec);
     if (!t.isMaster) {
       const isSplit = t.panMode === 'split';
       r.panModeBtn = h('button.pan-mode-btn' + (isSplit ? '.on' : ''), {
@@ -1931,17 +1943,6 @@
       sp.append(h('div.s-pan', { 'data-mx-sec': 'pan' }, r.panStereoRow, r.panStereoValRow, r.panSplitRow, r.panSplitValRow));
     }
     el.append(sp);
-    // Pro Tools Mix Window compact I/O + Automation Mode section (visible only under data-emulator="pt")
-    const ptRetShort = t.isReturn ? (/reverb/i.test(t.name || '') ? 'Rev' : /delay/i.test(t.name || '') ? 'Dly' : String(t.name || 'Aux').slice(0, 5)) : '';
-    const ptInLbl = t.isMaster ? 'Bus 1-2' : (t.isReturn ? 'Bus ' + ptRetShort : (t.kind === 'midi' ? 'MIDI All' : 'In 1-2'));
-    const ptOutLbl = t.isMaster ? 'Out 1-2' : 'Out 1-2';
-    const ptAutoLbl = String((t.autoMode || 'read')).toLowerCase();
-    const ptIoSec = h('div.pt-strip-io', { 'data-mx-sec': 'pt-io', 'aria-label': t.name + ' Pro Tools I/O and Automation' },
-      h('div.pt-io-row', { title: 'Input: ' + ptInLbl }, h('span.pt-io-k', null, 'I'), h('span.pt-io-v', null, ptInLbl)),
-      h('div.pt-io-row', { title: 'Output: ' + ptOutLbl }, h('span.pt-io-k', null, 'O'), h('span.pt-io-v', null, ptOutLbl)),
-      h('div.pt-auto-pill', { title: 'Automation Mode: ' + ptAutoLbl }, ptAutoLbl)
-    );
-    el.append(ptIoSec);
     // I-O routing section (Ableton Live 12 style, shown when I-O toggle is active)
     if (HX.ioRouting && !t.isMaster) {
       const ioSec = HX.ioRouting.renderSection(t);

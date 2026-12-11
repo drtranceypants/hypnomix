@@ -1237,3 +1237,42 @@
 .strip .pt-strip-io {
   display: none;
 }
+
+/* Wave 18: Unified Typography Scale across all 6 DAW Emulators (eliminates 1.5x FL/REAPER toolbar & send label jump) */
+html[data-emulator]:not([data-emulator="default"]) .mx-bar .mx-bar-btn,
+html[data-emulator]:not([data-emulator="default"]) .mx-bar .mx-io-toggle {
+  font-size: 11px !important;
+  font-family: var(--sans) !important;
+  font-weight: 500 !important;
+  letter-spacing: 0.01em !important;
+}
+
+html[data-emulator]:not([data-emulator="default"]) .br-search input {
+  font-size: 11.5px !important;
+}
+
+html[data-emulator]:not([data-emulator="default"]) .strip .sendrow .label,
+html[data-emulator]:not([data-emulator="default"]) .strip .send-pos {
+  font-size: 10.5px !important;
+}
+
+/* Logic Inspector scrollability when Editors / Smart Controls opens */
+#logicInspectorPane {
+  overflow-y: auto;
+}
+
+/* Hide Ableton-only T / MPE track header buttons on Logic, GB, PT, REAPER; hide A on GB; hide freeze icon on FL/REAPER mixer */
+html[data-emulator="logic"] .th .tog.tk,
+html[data-emulator="logic"] .th .tog.mpe,
+html[data-emulator="gb"] .th .tog.tk,
+html[data-emulator="gb"] .th .tog.mpe,
+html[data-emulator="gb"] .th .tog.a,
+html[data-emulator="pt"] .th .tog.tk,
+html[data-emulator="pt"] .th .tog.mpe,
+html[data-emulator="pt"] .th .tog.a,
+html[data-emulator="reaper"] .th .tog.tk,
+html[data-emulator="reaper"] .th .tog.mpe,
+html[data-emulator="fl"] .strip .tog.frz,
+html[data-emulator="reaper"] .strip .tog.frz {
+  display: none !important;
+}
