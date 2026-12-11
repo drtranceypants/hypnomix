@@ -446,7 +446,7 @@ html[data-emulator="fl"] .mx-row .strip.master {
 
 html[data-emulator="fl"] .strip .pan-stereo-row::before {
   content: "Pan";
-  font-size: 9.5px;
+  font-size: 10.5px;
   color: var(--tx2);
   margin-right: auto;
 }

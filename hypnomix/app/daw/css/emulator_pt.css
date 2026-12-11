@@ -890,7 +890,7 @@ html[data-emulator="pt"] .th .emu-pt-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font: 600 10px/1 var(--mono);
+  font: 600 10.5px/1 var(--mono);
   height: 16px;
   line-height: 16px;
   max-width: 58px;
@@ -1120,7 +1120,7 @@ html[data-emulator="pt"] .strip .pt-io-row {
   background: linear-gradient(180deg, #272c36 0%, #1c2028 100%);
   border: 1px solid #0d1015;
   border-radius: 1px;
-  font-size: 9.5px;
+  font-size: 10.5px;
   color: #cbd5e1;
   overflow: hidden;
 }
@@ -1147,7 +1147,7 @@ html[data-emulator="pt"] .strip .pt-auto-pill {
   border: 1px solid #2b4c3d;
   border-radius: 1px;
   color: #6ee7b7;
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: lowercase;

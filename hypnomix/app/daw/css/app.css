@@ -5568,7 +5568,7 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
   background: transparent !important;
   border: 1px solid var(--line2) !important;
   color: var(--tx2) !important;
-  font-size: 9.5px !important;
+  font-size: 10.5px !important;
   font-weight: 500 !important;
   padding: 1px 4px !important;
   min-height: 16px !important;
@@ -5605,7 +5605,7 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 
 /* Wave 31: Mixer typography hierarchy (strip name > muted send labels), clear Snap/Grid active state, balanced Assistant chips */
 .strip .sendrow .label {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 500;
   color: var(--tx2);
   letter-spacing: 0.02em;
@@ -5626,7 +5626,7 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 /* Wave 33: Label Simple-mode top master meter ("OUT") + cohesive modern studio <select> styling */
 :root[data-layout-mode="simple"] #topMasterMeter::before {
   content: "OUT";
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.05em;
   color: var(--tx2);

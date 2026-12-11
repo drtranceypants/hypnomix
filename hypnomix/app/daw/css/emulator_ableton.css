@@ -1568,7 +1568,7 @@ html[data-emulator="ableton"] .mx-bar .hx-width-ctl {
 
 /* Ableton Live: compact Presets button, readable Ask AI contrast with clipped glow, subtle device-chain scroll cue */
 html[data-emulator="ableton"] #devices .dev-t .dev-pre {
-  font-size: 10px !important;
+  font-size: 10.5px !important;
   padding: 1px 5px !important;
   min-height: 16px !important;
 }
@@ -1604,7 +1604,7 @@ html[data-emulator="ableton"] .sg .col-h:last-child {
 
 html[data-emulator="ableton"] .strip .pan-stereo-row::before {
   content: "Pan";
-  font-size: 9.5px;
+  font-size: 10.5px;
   color: var(--tx2);
   margin-right: auto;
 }
