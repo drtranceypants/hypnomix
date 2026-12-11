@@ -996,8 +996,10 @@
   }
   HX.syncMuteSoloButtons = syncClearSolo;
 
+  let mixerEmuDirty = false;
   function render() {
     if (!root) return;
+    mixerEmuDirty = false;
     const prevMx = root.querySelector('.mx');
     const sx = prevMx ? prevMx.scrollLeft : root.scrollLeft;
     const sy = prevMx ? prevMx.scrollTop : null;
@@ -1445,14 +1447,19 @@
   HX.on('view', (v) => {
     closePop();
     if (v === 'mixer') {
+      if (mixerEmuDirty && root) render();
       raf(() => { syncStripGrid(); scrollToFaders(); if (root && root._syncFitWidth) root._syncFitWidth(); hasAutoScrolled = true; });
     }
   });
   HX.on('theme', () => { if (S.ui.view === 'mixer') raf(syncStripGrid); });
   HX.on('emulator', () => {
     if (!root) return;
+    if (S.ui && S.ui.view && S.ui.view !== 'mixer') {
+      mixerEmuDirty = true;
+      return;
+    }
     render();
-    if (S.ui.view === 'mixer') raf(syncStripGrid);
+    raf(syncStripGrid);
   });
   HX.on('scale', () => {
     if (!root) return;

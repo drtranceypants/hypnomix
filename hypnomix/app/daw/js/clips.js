@@ -4665,8 +4665,21 @@
       }, isAbl ? 'Main' : 'Scenes'));
   }
 
+  let sessionDirty = false;
+  function isSessionVisible() {
+    if (!S || !S.ui || !S.ui.view) return true;
+    if (S.ui.view === 'session') return true;
+    return S.ui.view === 'dj' && !!(HX.djState && HX.djState.peek === 'session');
+  }
+  function renderOrDefer() {
+    if (!root) return;
+    if (isSessionVisible()) render();
+    else sessionDirty = true;
+  }
+
   function render() {
     if (!grid || !strip) return;
+    sessionDirty = false;
     const refocus = !!(grid && grid.contains(document.activeElement) && document.activeElement.closest('.cell-k'));
     draw();
     rove();
@@ -6360,10 +6373,27 @@
   HX.on('slot-legato', () => { metaFieldGen.launchMaps++; });
   HX.on('clip-launch', () => { metaFieldGen.launchMaps++; });
   HX.on('scene-follow', (ev) => { if (ev && (ev.restored || ev.remapped)) return; metaFieldGen.launchMaps++; });
-  HX.on('select', () => { if (!grid) return; syncLaunch(); if (engine) { renderStrip(); renderProps(); } });
-  HX.on('bottom', () => { if (grid && engine) { renderProps(); scheduleDockProps(); } });
-  HX.on('theme', () => { if (grid && engine) { renderProps(); scheduleDockProps(); } });
-  HX.on('devices', () => { if (grid && engine) scheduleDockProps(); });
+  HX.on('select', () => {
+    if (!grid) return;
+    if (!isSessionVisible()) { sessionDirty = true; return; }
+    syncLaunch();
+    if (engine) { renderStrip(); renderProps(); }
+  });
+  HX.on('bottom', () => {
+    if (!grid || !engine) return;
+    if (!isSessionVisible()) { sessionDirty = true; return; }
+    renderProps(); scheduleDockProps();
+  });
+  HX.on('theme', () => {
+    if (!grid || !engine) return;
+    if (!isSessionVisible()) { sessionDirty = true; return; }
+    renderProps(); scheduleDockProps();
+  });
+  HX.on('devices', () => {
+    if (!grid || !engine) return;
+    if (!isSessionVisible()) { sessionDirty = true; return; }
+    scheduleDockProps();
+  });
   HX.on('param', (op) => {
     const t = HX.track(op.trackId);
     if (!t) return;
@@ -6377,29 +6407,38 @@
       }
     }
   });
-  HX.on('session', () => { lastKnownEngineScenes = null; lastOwnCommittedSnap = null; sessionSceneNamesGen = metaFieldGen.sceneNames; loadGridState(true); if (root) render(); });
-  HX.on('session-light', () => root && render());
-  HX.on('live', () => root && live() !== engine && render());
-  HX.on('cues-structure', () => { syncCueSourcesFromEngine(); if (root) render(); });
-  HX.on('regions', () => { if (grid && engine) renderStrip(); });
+  HX.on('session', () => { lastKnownEngineScenes = null; lastOwnCommittedSnap = null; sessionSceneNamesGen = metaFieldGen.sceneNames; loadGridState(true); renderOrDefer(); });
+  HX.on('session-light', () => renderOrDefer());
+  HX.on('live', () => { if (root && live() !== engine) renderOrDefer(); });
+  HX.on('cues-structure', () => { syncCueSourcesFromEngine(); renderOrDefer(); });
+  HX.on('regions', () => {
+    if (!grid || !engine) return;
+    if (!isSessionVisible()) { sessionDirty = true; return; }
+    renderStrip();
+  });
   HX.on('view', (v) => {
-    if ((v === 'session' || v === 'dj') && grid) {
+    const showSession = v === 'session' || (v === 'dj' && HX.djState && HX.djState.peek === 'session');
+    if (showSession && grid) {
       if (engine) renderStrip();
       else if (strip) strip.hidden = true;
-      render();
+      if (sessionDirty || !grid.childElementCount) render();
+      else {
+        syncLaunch();
+        if (engine) renderProps();
+      }
       if (HX.fitSession) requestAnimationFrame(() => HX.fitSession({ auto: true }));
     }
   });
-  HX.on('cues-error', () => { if (grid && engine) { renderStrip(); syncLaunch(); } });
-  HX.on('cues', () => { if (!grid) return; if (live() !== engine) render(); else syncLaunch(); });
+  HX.on('cues-error', () => { if (grid && engine) { if (isSessionVisible()) { renderStrip(); syncLaunch(); } else sessionDirty = true; } });
+  HX.on('cues', () => { if (!grid) return; if (live() !== engine) renderOrDefer(); else if (isSessionVisible()) syncLaunch(); });
   HX.on('scale', () => {
-    if (!root) return;
+    if (!root || !isSessionVisible()) return;
     if (root._reclampMixHeight) root._reclampMixHeight();
     if (root._fitSceneRows) root._fitSceneRows();
     if (root._syncMixScrollbar) root._syncMixScrollbar();
   });
   HX.on('emulator', () => {
-    if (root && grid) render();
+    if (root && grid) renderOrDefer();
   });
 
   const mctx = new WeakMap();

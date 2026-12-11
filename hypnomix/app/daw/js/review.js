@@ -3456,8 +3456,10 @@
   }
 
   /* ── render ── */
+  let mockReviewDirty = true;
   function render() {
     if (!root) return;
+    mockReviewDirty = false;
     if (HX.ensureReviewPolishStyles) HX.ensureReviewPolishStyles();
     hideScannerTip();
     if (real()) return RR.render(root);
@@ -4003,10 +4005,14 @@
     if (map[k]) { e.preventDefault(); e.stopImmediatePropagation(); map[k](); }
   }, true);
 
-  HX.on('findings', () => { const b = HX.$('#reviewBadge'); if (b) b.textContent = S.findings.filter((f) => f.status === 'open').length || ''; });
-  HX.on('view', (v) => { if (real()) { if (v === 'review') RR.refresh(); else RR.leave(); return; } if (v !== 'review' && S.findings[cur]) leave(S.findings[cur]); if (v === 'review') render(); });
-  HX.on('session', () => { cur = 0; confirm = null; openGroups = {}; groupPct = {}; itemPct = {}; mockItemOverrides = {}; mockLiveApplied = {}; mockSnapSaved = false; if (real()) RR.refresh(true); else { RR.reset(); render(); } });
-  HX.on('theme', () => render());
+  HX.on('findings', () => { mockReviewDirty = true; const b = HX.$('#reviewBadge'); if (b) b.textContent = S.findings.filter((f) => f.status === 'open').length || ''; });
+  HX.on('view', (v) => {
+    if (real()) { if (v === 'review') RR.refresh(); else RR.leave(); return; }
+    if (v !== 'review' && S.findings[cur]) leave(S.findings[cur]);
+    if (v === 'review' && (mockReviewDirty || !root || !root.childElementCount)) render();
+  });
+  HX.on('session', () => { cur = 0; confirm = null; openGroups = {}; groupPct = {}; itemPct = {}; mockItemOverrides = {}; mockLiveApplied = {}; mockSnapSaved = false; mockReviewDirty = true; if (real()) RR.refresh(true); else { RR.reset(); if (S.ui.view === 'review') render(); } });
+  HX.on('theme', () => { mockReviewDirty = true; if (S.ui.view === 'review') render(); });
   function submitGoogleListener(modelId, tieScan) {
     const songName = (S.session && S.session.name) || 'Current Track';
     const models = HX.LISTENER_MODELS || [];

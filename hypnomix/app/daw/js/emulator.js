@@ -844,7 +844,7 @@
     const timeEl = els.posTime || query('#posTime');
     const timeTxt = (timeEl && timeEl.textContent && timeEl.textContent.trim()) || '0:00.000';
 
-    if (cur === 'pt' || els.ptMain) {
+    if (cur === 'pt') {
       const mainEl = els.ptMain || query('#ptCounterMain');
       const subEl = els.ptSub || query('#ptCounterSub');
       const ticks = String(Math.max(0, (bbt.sub - 1) * 240)).padStart(3, '0');
@@ -896,7 +896,7 @@
       setTextIfChanged(els.gbBeat || query('#gbLcdBeat'), String(bbt.beat));
       setTextIfChanged(els.gbTempo || query('#gbLcdTempo'), String(Math.round(parseFloat(getTempoText()) || 92)));
       setTextIfChanged(els.gbSig || query('#gbLcdSig'), getTimeSigText());
-      setTextIfChanged(query('#gbLcdKey'), getKeyText());
+      setTextIfChanged(els.gbKey || query('#gbLcdKey'), getKeyText());
     } else if (cur === 'fl') {
       const sub2 = String(Math.max(0, (bbt.sub - 1) * 24)).padStart(2, '0');
       setTextIfChanged(els.flPos || query('#flPos'), bbt.bar + ':' + String(bbt.beat).padStart(2, '0') + ':' + sub2);
@@ -3340,8 +3340,18 @@
       });
     }
     if (typeof HX.onFrame === 'function') {
-      HX.onFrame(() => {
-        if (!isDefault()) syncPtCounters();
+      let _lastFrameSig = '';
+      HX.onFrame((beat) => {
+        if (isDefault()) return;
+        const cur = get();
+        const ts = HX.S && HX.S.ui && HX.S.ui.timeSel;
+        const playing = !!(HX.T && HX.T.playing);
+        const sig = cur + '|' + (playing ? '1' : '0') + '|' + (typeof beat === 'number' ? Math.round(beat * 16) : -1)
+          + '|' + (ts ? (ts.start + ':' + ts.end) : '')
+          + '|' + (HX.S && HX.S.session ? (HX.S.session.tempo + ':' + (HX.S.session.key || '')) : '');
+        if (!playing && sig === _lastFrameSig) return;
+        _lastFrameSig = sig;
+        syncPtCounters();
       });
     }
   }

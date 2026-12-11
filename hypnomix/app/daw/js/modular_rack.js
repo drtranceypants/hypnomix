@@ -2844,8 +2844,12 @@
       cleanups.push(HX.on('view', () => {
         if (isRackVisible()) {
           if (uiRefs) uiRefs._crtFit = null;
-          renderCrtFrame();
-          startAnimLoop();
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => { if (isRackVisible()) { renderCrtFrame(); startAnimLoop(); } });
+          } else {
+            renderCrtFrame();
+            startAnimLoop();
+          }
         } else {
           stopAnimLoop();
         }
