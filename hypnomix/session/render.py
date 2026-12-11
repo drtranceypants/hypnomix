@@ -23,7 +23,7 @@ Clips are played like Live: from the start marker, and looped clips wrap from lo
 (missing this put whole phrases in the wrong place on sets that use looped vocal clips).
 
 Render cache: each rendered clip is kept (HypnoMix home/cache/render, capped at HYPNOMIX_RENDER_CACHE_MB, default
-2048) keyed by its source file, its settings, the tempo and the sample rate, so rendering the same set again only
+6144, or 2048 on a disk with under 24 GB free) keyed by its source file, its settings, the tempo and the sample rate, so rendering the same set again only
 renders what changed, bit for bit the same. --no-cache (or HYPNOMIX_NO_CACHE=1) renders everything again.
 
 Limits: warped clips are rendered from their first and last warp markers (a straight-line stretch); clips
@@ -65,7 +65,7 @@ def clip_source(c, als, sources):
 # Each rendered clip is kept under <HypnoMix home>/cache/render/, keyed by a hash of: the source file (path, mtime,
 # size), the clip's XML (warp markers, loop, fades, gain: everything but where it sits on the timeline), its
 # length, the tempo, the sample rate, --tighten and the stretcher in use. A changed clip or file is a new key, so
-# a stale render is never reused. Size cap: HYPNOMIX_RENDER_CACHE_MB (default 2048), oldest-used removed first,
+# a stale render is never reused. Size cap: HYPNOMIX_RENDER_CACHE_MB (default 6144, or 2048 when the disk has under 24 GB free), oldest-used removed first,
 # kept with a running total (CacheIndex below): the folder is listed once, not again every few writes.
 # Off with --no-cache or HYPNOMIX_NO_CACHE=1. Clips are kept as 32-bit float (what render writes; clips on one
 # Arrangement track never overlap, so the written files are bit for bit the same with or without the cache).
@@ -145,7 +145,7 @@ def cache_put(key, seg):
     d = cache_dir() / key[:2]
     try:
         d.mkdir(parents=True, exist_ok=True)
-        tmp = d / f".{key}.{os.getpid()}.tmp.npy"
+        tmp = d / f".{key}.{os.getpid()}.{threading.get_ident()}.tmp.npy"
         np.save(tmp, np.asarray(seg, dtype=np.float32), allow_pickle=False)
         final = d / f"{key}.npy"
         os.replace(tmp, final)
@@ -234,8 +234,25 @@ _INDEX_LOCK = threading.Lock()
 RESCAN_S = 600.0              # look at the whole folder again after this long, for what other programs wrote or removed
 
 
+def default_cap_mb():
+    """A song of 40+ tracks needs 2 to 3 GB of rendered clips; a 2 GB cap made every scan of such a song throw out
+    what it was about to need next (the oldest clip went first, and the oldest is the next one asked for) and render
+    it again. 6 GB when the disk has room (24 GB free or more), else the old 2 GB."""
+    try:
+        root = cache_dir()
+        probe = root if root.exists() else root.parent
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        if shutil.disk_usage(probe).free >= 24e9:
+            return 6144
+    except OSError:
+        pass
+    return 2048
+
+
 def _cap_bytes(cap_mb=None):
-    return float(cap_mb if cap_mb is not None else os.environ.get("HYPNOMIX_RENDER_CACHE_MB", 2048)) * 1e6
+    env = os.environ.get("HYPNOMIX_RENDER_CACHE_MB", "")
+    return float(cap_mb if cap_mb is not None else (env or default_cap_mb())) * 1e6
 
 
 def _after_put(final):
@@ -272,6 +289,7 @@ _STRETCH = collections.OrderedDict()      # whole-file stretches, least recently
 _STRETCH_BYTES = [0]
 _STRETCH_MAX_BYTES = 512 * 1024 * 1024    # the oldest stretches are dropped past this total
 _STRETCH_LOCK = threading.Lock()          # segments render in a thread pool
+_STRETCH_GATES = {}                       # one lock per (file, factor, rate): the stretch is made once
 
 
 def _stretch_put(key, a):
@@ -293,6 +311,16 @@ def stretched(src, k, SR):
         if key in _STRETCH:
             _STRETCH.move_to_end(key)
             return _STRETCH[key]
+        gate = _STRETCH_GATES.setdefault(key, threading.Lock())
+    with gate:                                 # clips rendering side by side that need the same stretch wait for one
+        with _STRETCH_LOCK:
+            if key in _STRETCH:
+                _STRETCH.move_to_end(key)
+                return _STRETCH[key]
+        return _stretched_new(src, k, SR, key)
+
+
+def _stretched_new(src, k, SR, key):
     from hypnomix.core import dsp
     a, sr = dsp.load(src)                  # falls back to ffmpeg for formats soundfile can't read (some .aif loops)
     a = a.mean(1)
@@ -774,12 +802,23 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on,
     return seg
 
 
-def render_track(t, als, spb, N, SR, sources, tighten, warn, cache=None):
+def render_jobs():
+    """How many clips of a track are rendered side by side (HYPNOMIX_RENDER_JOBS; default up to 4 of this
+    computer's cores). Rubber Band runs as its own program, so threads overlap its work for real."""
+    try:
+        n = int(os.environ.get("HYPNOMIX_RENDER_JOBS", "") or 0)
+    except ValueError:
+        n = 0
+    return max(1, n) if n > 0 else max(1, min(4, os.cpu_count() or 1))
+
+
+def render_track(t, als, spb, N, SR, sources, tighten, warn, cache=None, jobs=None):
     y = np.zeros(N)
     name = v(t, "./Name/EffectiveName")
     clips = [c for c in t.findall(".//ArrangerAutomation/Events/AudioClip") if v(c, "./Disabled") != "true"]
     prev_end = None
     prev_fo_beats = 0.0
+    plan = []                    # one entry per clip that has a source: where it goes and how to render it
     for idx, c in enumerate(clips):
         s, e = float(v(c, "./CurrentStart")), float(v(c, "./CurrentEnd"))
         ls, le = float(v(c, "./Loop/LoopStart")), float(v(c, "./Loop/LoopEnd"))
@@ -813,17 +852,31 @@ def render_track(t, als, spb, N, SR, sources, tighten, warn, cache=None):
                       pre_beats=actual_pre, xfade_out=xfade_out)
             if cache_enabled(cache) else None
         )
+        plan.append((c, src, s, e, ls, le, start_rel, loop_on, actual_pre, xfade_out, ck))
+        prev_end, prev_fo_beats = e, fo_beats
+
+    def one(item):
+        c, src, s, e, ls, le, start_rel, loop_on, actual_pre, xfade_out, ck = item
         seg = cache_get(ck)
         if seg is None:
             seg = clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on,
                              pre_beats=actual_pre, xfade_out=xfade_out)
-            if seg is None:
-                prev_end, prev_fo_beats = e, 0.0
-                continue
-            if ck:      # kept as 32-bit float, like the files render writes: a first and a cached run are identical
+            if seg is not None and ck:      # kept as 32-bit float, like the files render writes: a first and a cached run are identical
                 seg = seg.astype(np.float32)
                 cache_put(ck, seg)
-        prev_end, prev_fo_beats = e, fo_beats
+        return seg
+
+    nj = render_jobs() if jobs is None else max(1, int(jobs))
+    if nj > 1 and len(plan) > 1:
+        # clips are independent of each other: the cached ones come back at once, the rest render side by side
+        with concurrent.futures.ThreadPoolExecutor(max_workers=nj) as ex:
+            segs = list(ex.map(one, plan))
+    else:
+        segs = [one(it) for it in plan]
+    for item, seg in zip(plan, segs):        # laid down in order, so the sum is the same as one clip after another
+        if seg is None:
+            continue
+        s, actual_pre = item[2], item[8]
         eff_s = s - actual_pre
         i = int(round(eff_s * spb * SR))
         if i < 0:

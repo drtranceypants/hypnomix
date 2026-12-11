@@ -40,6 +40,44 @@ def set_info(als):
         end = max(ends or [0])
     return r, tempo, end
 
+_WORKER = {}
+
+
+def _track_features(als, tid, spb, N, render_jobs):
+    """One audio track's sound features, made in a worker process: the set is read once per worker."""
+    if _WORKER.get("als") != als:
+        _WORKER.clear()
+        _WORKER["als"] = als
+        _WORKER["tracks"] = {t.get("Id"): t for t in set_info(als)[0].find(".//Tracks")}
+    t = _WORKER["tracks"][tid]
+    return audio_features(render_track(t, als, spb, N, SR, None, 0, [], jobs=render_jobs))
+
+
+def precompute_features(als, tracks, spb, N, jobs):
+    """{track id: features} for the audio tracks, `jobs` at a time in worker processes (pitch tracking holds Python's
+    lock, so threads would not help). Any trouble gives back what was done; the caller measures the rest itself."""
+    ids = [t.get("Id") for t in tracks if t.tag == "AudioTrack"]
+    done = {}
+    if jobs <= 1 or len(ids) < 2:
+        return done
+    ex = None
+    try:
+        import multiprocessing
+        from concurrent.futures import ProcessPoolExecutor
+        ex = ProcessPoolExecutor(max_workers=min(jobs, len(ids)), mp_context=multiprocessing.get_context("spawn"))
+        futs = {tid: ex.submit(_track_features, str(als), tid, spb, N, 1) for tid in ids}
+        for tid, fu in futs.items():
+            try:
+                done[tid] = fu.result()
+            except Exception:
+                pass
+        ex.shutdown()
+    except Exception:
+        if ex is not None:
+            ex.shutdown(wait=False, cancel_futures=True)
+    return done
+
+
 DEFAULT_NAME = re.compile(r"^(\d+-)*(\d+-)?(audio|midi|group|track)?\s*\d*(\s+\d+)*$|^\d+-\d+-(audio|midi)\s*\d*(\s+\d+)*$|^\d+-(audio|midi|group)\b.*$", re.I)
 KEYWORDS = [  # (regex, label) -- first match wins
     (r"lead\s*vo|main\s*vo", "Lead Vocal"), (r"harm|backing|bvs?\b|choir", "Harmony"),
@@ -379,6 +417,8 @@ def main():
     ap.add_argument("set"); ap.add_argument("--out")
     ap.add_argument("--apply", action="store_true"); ap.add_argument("--undo", action="store_true")
     ap.add_argument("--all", action="store_true"); ap.add_argument("--names")
+    ap.add_argument("--jobs", type=int, default=0, help="audio tracks measured side by side (default: up to 4 of this "
+                    "computer's cores; 1 = one after the other)")
     a = ap.parse_args()
     out = str(out_at(a.out, "names", Path(a.set).stem) / "names.json")
     if a.undo:
@@ -393,6 +433,8 @@ def main():
     name = {t.get("Id"): v(t, "./Name/EffectiveName") for t in tracks}
     parent = {t.get("Id"): v(t, "./TrackGroupId") for t in tracks}
     rows = {}
+    jobs = a.jobs if a.jobs > 0 else max(1, min(4, os.cpu_count() or 1))
+    pre = precompute_features(a.set, tracks, spb, N, jobs)
     for t in tracks:
         tid, n = t.get("Id"), name[t.get("Id")]
         rec = {"old": n, "kind": t.tag.replace("Track", ""), "group": name.get(parent[tid]),
@@ -403,7 +445,10 @@ def main():
         clipnames = [v(c, "./Name") for c in list(t.iter("AudioClip")) + list(t.iter("MidiClip"))][:20]
         rec["text_clue"] = text_clue(n if not DEFAULT_NAME.match(n) else "", " ".join(devs), " ".join(files), " ".join(c or "" for c in clipnames))
         if t.tag == "AudioTrack":
-            F = audio_features(render_track(t, a.set, spb, N, SR, None, 0, warn)); rec["features"] = F
+            F = pre.get(tid)
+            if F is None:
+                F = audio_features(render_track(t, a.set, spb, N, SR, None, 0, warn))
+            rec["features"] = F
             lab, conf, why = classify_audio(F)
         elif t.tag == "MidiTrack":
             med, cnt = midi_info(t); rec["midi_median_note"] = med

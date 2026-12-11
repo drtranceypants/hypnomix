@@ -440,8 +440,13 @@ is read from its backup, with a warning.
 `render` (and every check that renders: vocals, names, edges, previews) keeps each rendered clip in
 `~/.hypnomix/cache/render/`, keyed by the source file (path, modification time, size), the clip's settings, its
 length, the tempo, the sample rate and the stretcher. Rendering the same set again only renders what changed, and
-the files are bit for bit the same. Capped at 2 GB (`HYPNOMIX_RENDER_CACHE_MB`), least recently used first;
+the files are bit for bit the same. Capped at 6 GB (2 GB when the disk has under 24 GB free) (`HYPNOMIX_RENDER_CACHE_MB`), least recently used first;
 `render --no-cache` or `HYPNOMIX_NO_CACHE=1` turns it off.
+
+A first scan is faster, with the same findings: a track's clips render side by side (`HYPNOMIX_RENDER_JOBS`, `1` =
+one at a time), `name` measures audio tracks in worker processes (`--jobs 1` = one after the other), the recordings
+check measures source files in worker processes first, the slowest checks start first, and the pitch tracker's search
+skips work that cannot change its answer (`HYPNOMIX_FAST_VITERBI=0` = librosa's own). Results are identical.
 
 ## 5. Before the final mixdown: keep it moving
 

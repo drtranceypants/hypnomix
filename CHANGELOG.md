@@ -5,6 +5,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Faster first scan, same findings (`session/render.py`, `session/names.py`, `workflow/scan.py`, `workflow/scan_project.py`, `core/fastviterbi.py`):** a track's clips render side by side (`HYPNOMIX_RENDER_JOBS`, `1` = one at a time), `hypnomix name` measures audio tracks in worker processes (`--jobs 1` = one after the other), the recordings check warms the source files' sound in worker processes, the slowest checks start first, librosa's pitch decoder skips work that cannot change its answer (`HYPNOMIX_FAST_VITERBI=0` = librosa's own; path and probability identical), and the render cache cap is 6 GB when the disk has 24 GB or more free (2 GB otherwise; a 40-track song needs 2 to 3 GB, so the old cap re-rendered every scan).
+
 ## [1.4.1] - 2026-12-10
 
 `1.4.1` is a fast UI polish and release-pipeline update on top of `1.4.0` (continuing to bundle **Engine `0.6.0`**).
