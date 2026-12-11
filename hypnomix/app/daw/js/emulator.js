@@ -2927,6 +2927,16 @@
       setBtnState(query('#btnGbTabControls'), toolState.gbSmartControlsView === 'controls');
       setBtnState(query('#btnGbTabEq'), toolState.gbSmartControlsView === 'eq');
     } else if (cur === 'fl') {
+      const flHintMap = {
+        arrange: 'FL-style · Playlist',
+        session: 'FL-style · Channel Rack',
+        mixer: 'FL-style · Mixer',
+        review: 'FL-style · Mix Review',
+        dj: 'FL-style · Performance',
+        looper: 'FL-style · Looper',
+        modular: 'FL-style · Patcher',
+      };
+      setTextIfChanged(query('#flHintText'), flHintMap[curView] || 'FL-style · Playlist');
       const btnOverdub = query('#btnOverdub');
       const btnMidiKbd = query('#btnMidiKbd');
       setBtnState(query('#btnFlPat'), toolState.flMode === 'pat');

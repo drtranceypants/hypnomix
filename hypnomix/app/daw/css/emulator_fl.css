@@ -376,6 +376,14 @@ html[data-emulator="fl"] .strip .ins i {
   background: var(--fl-green);
 }
 
+/* Authentic FL Studio emerald-green active channel indicator on unmuted M buttons */
+html[data-emulator="fl"] .strip .tog.m:not(.on),
+html[data-emulator="fl"] .sg-mix .sg-togs .tog.m:not(.on) {
+  border-color: #2f8f5b;
+  color: #7bf1a8;
+  background: #1b2d24;
+}
+
 html[data-emulator="fl"] .browser,
 html[data-emulator="fl"] .devices {
   background: #20272f;

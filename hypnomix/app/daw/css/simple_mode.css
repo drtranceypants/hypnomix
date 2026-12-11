@@ -194,7 +194,8 @@
 :root[data-layout-mode="simple"] .arr-tools #arrMixerBtn,
 :root[data-layout-mode="simple"] .arr-tools #videoTrackBtn,
 :root[data-layout-mode="simple"] .arr-tools #tempoBtn,
-:root[data-layout-mode="simple"] .arr-tools #followBtn {
+:root[data-layout-mode="simple"] .arr-tools #followBtn,
+:root[data-layout-mode="simple"] .arr-tools #groupBtn {
   display: none;
 }
 

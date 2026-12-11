@@ -4696,11 +4696,11 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 
 /* automation lanes and the tempo track (js/automation.js) */
 .tog.au.on { background: var(--acc); border-color: var(--acc); color: #121212; }
-.th.auto, .th.tempo { background: var(--bg0); grid-template-columns: 4px minmax(0, 1fr) auto; }
+.th.auto, .th.tempo { background: var(--bg0); grid-template-columns: 4px minmax(0, 1fr) auto; gap: 3px; padding-right: 4px; }
 .th.auto .th-name, .th.tempo .th-name { min-width: 0; overflow: hidden; }
 .th.auto .th-name b, .th.tempo .th-name b { font-weight: 500; color: var(--tx1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .th.auto:focus-visible, .th.tempo:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
-.th.auto .auto-ctl { grid-column: 3; grid-row: 1; display: flex; gap: var(--s1); align-items: center; }
+.th.auto .auto-ctl { grid-column: 3; grid-row: 1; display: flex; gap: 2px; align-items: center; }
 .th.auto .auto-state, .th.auto .auto-hide { background: none; border: 1px solid var(--line2); border-radius: 3px; color: var(--tx2); font-size: var(--fs-2xs); padding: 0 5px; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
 .th.auto .auto-state, .th.auto .auto-shape, .th.auto .auto-hide { background: none; border: 1px solid var(--line2); border-radius: 3px; color: var(--tx2); font-size: var(--fs-2xs); padding: 0 4px; cursor: pointer; }
 .th.auto .auto-shape { max-width: 58px; padding: 0 3px; }
