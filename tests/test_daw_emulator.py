@@ -29,6 +29,8 @@ INDEX_HTML_CSS_FILES = (
     "emulator_ableton.css",
     "emulator_pt.css",
     "emulator_logic.css",
+    "emulator_fl.css",
+    "emulator_reaper.css",
 )
 
 EMULATOR_CSS_FILES = (
@@ -37,9 +39,11 @@ EMULATOR_CSS_FILES = (
     "emulator_pt.css",
     "emulator_logic.css",
     "emulator_gb.css",
+    "emulator_fl.css",
+    "emulator_reaper.css",
 )
 
-EMULATOR_IDS = ("gb", "ableton", "pt", "logic")
+EMULATOR_IDS = ("gb", "ableton", "pt", "logic", "fl", "reaper")
 
 
 def _hex_to_rgb(h: str) -> tuple[float, float, float]:
@@ -430,7 +434,7 @@ const initial = {
 };
 
 const switches = {};
-for (const emu of ['ableton', 'pt', 'logic', 'gb']) {
+for (const emu of ['ableton', 'pt', 'logic', 'gb', 'fl', 'reaper']) {
   HX.emulator.set(emu, { silent: true });
   const bar = document.querySelector('#emulatorToolbar');
   const pill = document.querySelector('#emuStatusPill');
@@ -447,10 +451,10 @@ for (const emu of ['ableton', 'pt', 'logic', 'gb']) {
   };
 }
 
-// Verify 5-way cycle covers all 5 layouts and returns cleanly without duplicates or leaks
+// Verify 7-way cycle covers all 7 layouts and returns cleanly without duplicates or leaks
 HX.emulator.set('default', { silent: true });
 const cycled = [];
-for (let i = 0; i < 5; i++) {
+for (let i = 0; i < 7; i++) {
   cycled.push(HX.emulator.cycle({ silent: true }));
 }
 HX.emulator.ensureToolbar();
@@ -484,7 +488,7 @@ console.log(JSON.stringify({ initial, switches, restored }));
         self.assertTrue(res["initial"]["toolbarHidden"])
         self.assertTrue(res["initial"]["pillHidden"])
 
-        expected_km = {"ableton": "ableton", "pt": "pt", "logic": "logic", "gb": "gb"}
+        expected_km = {"ableton": "ableton", "pt": "pt", "logic": "logic", "gb": "gb", "fl": "flstudio", "reaper": "reaper"}
         for emu, km in expected_km.items():
             sw = res["switches"][emu]
             self.assertEqual(sw["id"], emu)
@@ -507,7 +511,7 @@ console.log(JSON.stringify({ initial, switches, restored }));
         self.assertEqual(res["restored"]["theme"], "midnight")
         self.assertEqual(res["restored"]["scheme"], "cyan")
         self.assertEqual(res["restored"]["keymap"], "reaper")
-        self.assertEqual(set(res["restored"]["cycled"]), {"default", "gb", "logic", "pt", "ableton"})
+        self.assertEqual(set(res["restored"]["cycled"]), {"default", "gb", "logic", "pt", "ableton", "fl", "reaper"})
         self.assertEqual(res["restored"]["cycled"][-1], "default")
         self.assertEqual(res["restored"]["gbMenuItems"], 1)
         self.assertEqual(res["restored"]["gbDef"]["name"], "GB-style")

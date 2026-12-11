@@ -1,0 +1,270 @@
+/* ============================================================================
+   HypnoMix DAW Emulator — REAPER (REAPER 7 Default Flat Metallic)
+   Strictly scoped under html[data-emulator="reaper"].
+   Zero effect when data-emulator="default" or any other emulator is active.
+   WCAG AA >= 5.94:1 verified for --tx0..--tx3 & --acc on --bg0..--bg3.
+   ============================================================================ */
+
+/* ── 1. REAPER 7 Dark Steel & Seafoam-Teal Palette ── */
+html:root[data-emulator="reaper"],
+html:root[data-emulator="reaper"][data-theme],
+html:root[data-emulator="reaper"][data-scheme],
+html:root[data-emulator="reaper"][data-theme][data-scheme] {
+  color-scheme: dark;
+
+  --bg0: #191b1e;
+  --bg1: #212428;
+  --bg2: #2a2e34;
+  --bg3: #343940;
+  --bg4: #40464f;
+
+  --line: #111316;
+  --line2: #4b525c;
+  --grid1: rgba(210, 224, 236, .055);
+  --grid2: rgba(210, 224, 236, .13);
+
+  --tx0: #eef1f4;
+  --tx1: #dce1e7;
+  --tx2: #c4cbd4;
+  --tx3: #b2bac5;
+
+  --acc: #6ce0c4;
+  --acc-dim: #3fb89c;
+  --acc-bg: rgba(108, 224, 196, .16);
+  --acc-2: rgba(108, 224, 196, .24);
+  --acc-ink: #071b16;
+  --focus: #9af0db;
+
+  --btn-blue: #4e98e6;
+  --btn-blue-hi: #74b4f5;
+  --btn-blue-ink: #061424;
+
+  --ai: #a796ff;
+  --ai-2: rgba(167, 150, 255, .16);
+  --ai-ink: #120d26;
+  --ok: #5dd489;
+  --warn: #f0c050;
+  --bad: #ff5a52;
+
+  --m-bg: #101214;
+  --m-lo: #4cd47e;
+  --m-mid: #e6c64d;
+  --m-hi: #ff4a42;
+
+  --r1: 2px;
+  --r2: 2px;
+  --r3: 3px;
+  --th-w: 268px;
+  --hdr-w: 268px;
+  --hdr-col: 268px;
+
+  --rpr-teal: #6ce0c4;
+  --rpr-red: #e54842;
+  --rpr-yellow: #e8c44a;
+  --rpr-lcd-bg: #101215;
+}
+
+/* ── 2. Appbar & Primary REAPER Main Action Toolbar + Transport ── */
+html[data-emulator="reaper"] .app {
+  background: var(--line);
+}
+
+html[data-emulator="reaper"] .appbar,
+html:root[data-emulator="reaper"][data-theme] .appbar {
+  background: linear-gradient(180deg, #32373e 0%, #25292f 100%);
+  animation: none;
+  border-bottom: 1px solid var(--line);
+}
+
+html:root[data-emulator="reaper"][data-theme] .appbar::after {
+  content: none;
+}
+
+html[data-emulator="reaper"] #emulatorToolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: linear-gradient(180deg, #30353c 0%, #24282e 100%);
+  border-bottom: 1px solid var(--line);
+  min-height: 42px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+html[data-emulator="reaper"] #emulatorToolbar[hidden] {
+  display: none !important;
+}
+
+html[data-emulator="reaper"] .emu-bar-reaper {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+html[data-emulator="reaper"] .emu-bar-reaper .emu-rpr-btn {
+  height: 26px;
+  min-width: 26px;
+  padding: 0 7px;
+  border-radius: 2px;
+  border: 1px solid #16181c;
+  background: linear-gradient(180deg, #3c424a 0%, #2e333a 100%);
+  color: var(--tx1);
+  font: 600 10.5px/1 var(--ui);
+}
+
+html[data-emulator="reaper"] .emu-bar-reaper .emu-rpr-btn:hover {
+  background: linear-gradient(180deg, #49505a 0%, #383e47 100%);
+  color: var(--tx0);
+}
+
+html[data-emulator="reaper"] .emu-bar-reaper .emu-rpr-btn.on,
+html[data-emulator="reaper"] .emu-bar-reaper .emu-rpr-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #7be8ce 0%, #44bfa3 100%);
+  border-color: #a6f5e2;
+  color: #061a15;
+}
+
+html[data-emulator="reaper"] .emu-bar-reaper #btnRprPlay.on,
+html[data-emulator="reaper"] .emu-bar-reaper #btnRprPlay[aria-pressed="true"] {
+  background: linear-gradient(180deg, #62de8d 0%, #39b065 100%);
+  border-color: #93edb3;
+  color: #061c0e;
+}
+
+html[data-emulator="reaper"] .emu-bar-reaper #btnRprRec.on,
+html[data-emulator="reaper"] .emu-bar-reaper #btnRprRec[aria-pressed="true"] {
+  background: linear-gradient(180deg, #f25c55 0%, #cc3731 100%);
+  border-color: #ff948f;
+  color: #ffffff;
+}
+
+html[data-emulator="reaper"] .emu-bar-reaper .emu-rpr-lcd {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  margin: 0 auto;
+  border-radius: 2px;
+  background: var(--rpr-lcd-bg);
+  border: 1px solid #0b0d0f;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, .82);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+html[data-emulator="reaper"] .emu-bar-reaper .emu-rpr-pos {
+  font: 700 13px/1 var(--mono);
+  color: var(--rpr-teal);
+  min-width: 68px;
+}
+
+html[data-emulator="reaper"] .emu-bar-reaper .emu-rpr-num {
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid #262b30;
+  border-radius: 2px;
+  background: #181c20;
+  color: var(--tx0);
+  font: 700 11.5px/1 var(--mono);
+  cursor: pointer;
+}
+
+html[data-emulator="reaper"] .emu-bar-reaper .emu-rpr-num:hover {
+  border-color: var(--rpr-teal);
+}
+
+html[data-emulator="reaper"] .emu-bar-reaper .emu-rpr-rate {
+  color: var(--tx3);
+  font: 600 10.5px/1 var(--mono);
+}
+
+html[data-emulator="reaper"] .emu-bar-reaper .emu-rpr-right {
+  margin-left: auto;
+}
+
+/* ── 3. REAPER Compact TCP (Track Control Panel) & Crisp Media Items ── */
+html[data-emulator="reaper"] .th {
+  background: linear-gradient(180deg, #2d3137 0%, #24282d 100%);
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-emulator="reaper"] .th.sel {
+  background: linear-gradient(180deg, #383e46 0%, #2e333a 100%);
+  box-shadow: inset 3px 0 0 var(--rpr-teal);
+}
+
+html[data-emulator="reaper"] .tog {
+  border-radius: 2px;
+  border: 1px solid #14161a;
+  background: #272b30;
+  color: var(--tx2);
+  font-weight: 700;
+}
+
+html[data-emulator="reaper"] .tog.m.on {
+  background: #d94c45;
+  border-color: #f07d78;
+  color: #ffffff;
+}
+
+html[data-emulator="reaper"] .tog.s.on {
+  background: var(--rpr-yellow);
+  border-color: #f5df8a;
+  color: #1c1602;
+}
+
+html[data-emulator="reaper"] .tog.r.on {
+  background: var(--rpr-red);
+  border-color: #ff8c87;
+  color: #ffffff;
+}
+
+html[data-emulator="reaper"] .clip,
+html[data-emulator="reaper"] .slot.clip {
+  border-radius: 2px;
+  border: 1px solid rgba(0, 0, 0, .55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18);
+}
+
+/* ── 4. REAPER MCP (Mixer Control Panel) & Docker Panels ── */
+html[data-emulator="reaper"] .view-mixer {
+  background: #17191c;
+}
+
+html[data-emulator="reaper"] .strip {
+  background: linear-gradient(180deg, #2b2f35 0%, #202328 100%);
+  border-right: 1px solid #111316;
+}
+
+html[data-emulator="reaper"] .strip.sel {
+  background: linear-gradient(180deg, #353b42 0%, #292d33 100%);
+}
+
+html[data-emulator="reaper"] .strip .ins {
+  border-radius: 2px;
+  background: #1c2024;
+  border: 1px solid #121417;
+  color: var(--tx1);
+}
+
+html[data-emulator="reaper"] .strip .ins i {
+  background: var(--rpr-teal);
+}
+
+html[data-emulator="reaper"] .browser,
+html[data-emulator="reaper"] .devices {
+  background: #1f2226;
+}
+
+html[data-emulator="reaper"] footer.status {
+  background: #181a1d;
+  border-top: 1px solid var(--line);
+}

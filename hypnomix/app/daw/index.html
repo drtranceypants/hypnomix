@@ -25,6 +25,8 @@
 <link rel="stylesheet" href="css/emulator_pt.css">
 <link rel="stylesheet" href="css/emulator_logic.css">
 <link rel="stylesheet" href="css/emulator_gb.css">
+<link rel="stylesheet" href="css/emulator_fl.css">
+<link rel="stylesheet" href="css/emulator_reaper.css">
 <link rel="stylesheet" href="css/simple_mode.css">
 <link rel="stylesheet" href="css/live_parity.css">
 <script>
@@ -45,7 +47,7 @@
     if (!schemes[s]) s = 'amber';
     document.documentElement.dataset.theme = t;
     document.documentElement.dataset.scheme = s;
-    var emulators = { default: 1, gb: 1, ableton: 1, pt: 1, logic: 1 };
+    var emulators = { default: 1, gb: 1, ableton: 1, pt: 1, logic: 1, fl: 1, reaper: 1 };
     var emu = null;
     try { emu = localStorage.getItem('hx_emulator'); } catch (e) {}
     if (!emulators[emu]) emu = 'default';
@@ -184,6 +186,8 @@
           <button class="top-pop-item emu-opt" data-emulator-pick="logic" type="button" role="menuitemradio" aria-checked="false"><span>Logic-style</span><kbd>Logic</kbd></button>
           <button class="top-pop-item emu-opt" data-emulator-pick="pt" type="button" role="menuitemradio" aria-checked="false"><span>PT-style</span><kbd>PT</kbd></button>
           <button class="top-pop-item emu-opt" data-emulator-pick="ableton" type="button" role="menuitemradio" aria-checked="false"><span>Ableton Live (Live 12)</span><kbd>Live 12</kbd></button>
+          <button class="top-pop-item emu-opt" data-emulator-pick="fl" type="button" role="menuitemradio" aria-checked="false"><span>FL-style (Pattern Studio)</span><kbd>FL</kbd></button>
+          <button class="top-pop-item emu-opt" data-emulator-pick="reaper" type="button" role="menuitemradio" aria-checked="false"><span>REAPER (Flat Metallic)</span><kbd>REAPER</kbd></button>
           <div class="top-pop-sep" role="separator"></div>
           <div class="top-pop-h">Workspace Presets</div>
           <button type="button" class="top-pop-item" data-layout-preset="edit" role="menuitem"><span>Edit (Balanced)</span><kbd>Arrange</kbd></button>

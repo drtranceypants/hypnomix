@@ -2104,6 +2104,127 @@
     return null;
   }
 
+  /* ── FL Studio Key Handler ── */
+  function handleFlKey(e) {
+    const mod = !!(e.metaKey || e.ctrlKey);
+    const alt = !!e.altKey;
+    const shift = !!e.shiftKey;
+    const key = String(e.key || '');
+    const low = key.toLowerCase();
+
+    if (!mod && !alt && !shift) {
+      if (key === 'F5') {
+        if (typeof HX.setView === 'function') HX.setView('arrange');
+        return 'fl:view-playlist';
+      }
+      if (key === 'F6') {
+        if (typeof HX.setView === 'function') HX.setView('session');
+        return 'fl:view-channel-rack';
+      }
+      if (key === 'F7') {
+        if (typeof HX.togglePianoRoll === 'function') HX.togglePianoRoll();
+        else openClipDetailView(null, null);
+        return 'fl:view-piano-roll';
+      }
+      if (key === 'F9') {
+        const nextView = HX.S && HX.S.ui && HX.S.ui.view === 'mixer' ? 'arrange' : 'mixer';
+        if (typeof HX.setView === 'function') HX.setView(nextView);
+        return 'fl:view-mixer';
+      }
+      if (low === 'l') {
+        const st = getToolState();
+        const nextMode = st.flMode === 'pat' ? 'song' : 'pat';
+        setToolState({ flMode: nextMode });
+        if (typeof HX.setView === 'function') HX.setView(nextMode === 'pat' ? 'session' : 'arrange');
+        toast('FL Mode: ' + (nextMode === 'pat' ? 'PAT' : 'SONG'));
+        return 'fl:toggle-pat-song';
+      }
+      const flToolMap = { p: 'draw', b: 'paint', d: 'delete', t: 'mute', c: 'slice', e: 'select', z: 'zoom' };
+      if (flToolMap[low]) {
+        const tool = flToolMap[low];
+        setToolState({ flTool: tool });
+        const hintEl = qs('#flHintText');
+        if (hintEl) hintEl.textContent = 'Tool: ' + tool.charAt(0).toUpperCase() + tool.slice(1);
+        toast('Playlist Tool: ' + tool.charAt(0).toUpperCase() + tool.slice(1));
+        return 'fl:tool-' + tool;
+      }
+      if (low === 'r') {
+        if (!clickEl('#btnRec') && typeof HX.toggleRec === 'function') HX.toggleRec();
+        return 'fl:record';
+      }
+    }
+    if (!mod && alt && !shift && key === 'F8') {
+      if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
+      return 'fl:toggle-browser';
+    }
+    if (mod && !alt && !shift && low === 'm') {
+      if (!clickEl('#btnMetro') && typeof HX.toggleMetro === 'function') HX.toggleMetro();
+      return 'fl:metronome';
+    }
+    return null;
+  }
+
+  /* ── REAPER Key Handler ── */
+  function handleReaperKey(e) {
+    const mod = !!(e.metaKey || e.ctrlKey);
+    const alt = !!e.altKey;
+    const shift = !!e.shiftKey;
+    const key = String(e.key || '');
+    const low = key.toLowerCase();
+
+    if (!mod && !alt && !shift) {
+      if (low === 's') {
+        splitSelectedClipAtPlayhead();
+        return 'reaper:split-item';
+      }
+      if (low === 'r') {
+        if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop();
+        return 'reaper:toggle-repeat';
+      }
+      if (key === 'Home') {
+        if (!clickEl('#btnStart') && typeof HX.locate === 'function') HX.locate(0);
+        return 'reaper:go-start';
+      }
+    }
+    if (!mod && alt && !shift) {
+      if (low === 'p') {
+        const modes = ['Off', 'Track', 'All'];
+        const cur = getToolState().reaperRipple || 'Off';
+        const next = modes[(modes.indexOf(cur) + 1) % modes.length];
+        setToolState({ reaperRipple: next });
+        toast('Ripple Edit: ' + next);
+        return 'reaper:cycle-ripple';
+      }
+      if (low === 's') {
+        if (!clickEl('#gridSnapBtn') && HX.arrange && typeof HX.arrange.toggleSnap === 'function') HX.arrange.toggleSnap();
+        toast('Snap to Grid toggled');
+        return 'reaper:toggle-snap';
+      }
+      if (low === 'x') {
+        const next = !getToolState().reaperAutoXfade;
+        setToolState({ reaperAutoXfade: next });
+        toast('Auto-Crossfade: ' + (next ? 'On' : 'Off'));
+        return 'reaper:toggle-xfade';
+      }
+    }
+    if (mod && !alt && !shift) {
+      if (low === 'm') {
+        const nextView = HX.S && HX.S.ui && HX.S.ui.view === 'mixer' ? 'arrange' : 'mixer';
+        if (typeof HX.setView === 'function') HX.setView(nextView);
+        return 'reaper:toggle-mixer';
+      }
+      if (low === 'r') {
+        if (!clickEl('#btnRec') && typeof HX.toggleRec === 'function') HX.toggleRec();
+        return 'reaper:record';
+      }
+    }
+    if (mod && alt && !shift && low === 'x') {
+      if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
+      return 'reaper:toggle-media-explorer';
+    }
+    return null;
+  }
+
   /* ── Top-level keydown dispatcher ── */
   function handleKey(e) {
     if (!e) return false;
@@ -2146,6 +2267,8 @@
     else if (emu === 'pt') action = handlePtKey(e);
     else if (emu === 'logic') action = handleLogicKey(e);
     else if (emu === 'gb') action = handleGbKey(e);
+    else if (emu === 'fl') action = handleFlKey(e);
+    else if (emu === 'reaper') action = handleReaperKey(e);
 
     if (action) {
       if (typeof e.preventDefault === 'function') e.preventDefault();
@@ -2762,6 +2885,50 @@
           return;
         }
       }
+
+      /* ── FL Studio Playlist pointer tools ── */
+      if (emu === 'fl') {
+        const tool = st.flTool || 'draw';
+        if (tool === 'slice' && info.onClip && info.track && info.clip) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          const cutBeat = snapBeatVal(info.beat != null ? info.beat : 0, e);
+          splitClipAtBeat(info.track, info.clip, cutBeat);
+          lastAction = 'fl:pointer-slice';
+          return;
+        }
+        if (tool === 'delete' && info.onClip && info.track && info.clip) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          deleteSpecificClip(info.track, info.clip);
+          lastAction = 'fl:pointer-delete';
+          return;
+        }
+        if (tool === 'mute' && info.onClip && info.track && info.clip) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          toggleMuteSpecificClip(info.track, info.clip);
+          lastAction = 'fl:pointer-mute';
+          return;
+        }
+        if (tool === 'select') {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          startTimeSelDrag(e, info);
+          lastAction = 'fl:pointer-select';
+          return;
+        }
+        if (tool === 'zoom') {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          const factor = e.altKey ? (1 / zoomStep()) : zoomStep();
+          if (typeof HX.zoomBy === 'function') HX.zoomBy(factor, info.x);
+          lastAction = 'fl:pointer-zoom';
+          return;
+        }
+        if ((tool === 'draw' || tool === 'paint') && !info.onClip && info.track) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          const startBeat = snapBeatVal(info.beat != null ? info.beat : 0, e);
+          createClipOnTrack(info.track, startBeat, 4);
+          lastAction = 'fl:pointer-draw';
+          return;
+        }
+      }
     }, true);
 
     /* Double-click clip in Ableton Live opens Clip Detail View (#devices in Clip tab) */
@@ -2837,6 +3004,19 @@
       { group: 'Editing', label: 'Mute Region / Cycle by Selection / Musical Typing', keys: '⌃M / ⌘U / ⌘K' },
       { group: 'Tracks', label: 'New Track / Duplicate Track / Delete Track', keys: '⌥⌘N / ⌘D / ⌘⌫' },
       { group: 'Views', label: 'Horizontal Zoom Out / In', keys: '⌘← / ⌘→' },
+    ],
+    fl: [
+      { group: 'Transport', label: 'Play / Pause · Record · Pattern/Song Mode', keys: 'Space · R · L' },
+      { group: 'Transport', label: 'Toggle Metronome', keys: '⌘M' },
+      { group: 'Windows', label: 'Playlist / Channel Rack / Piano Roll / Mixer', keys: 'F5 / F6 / F7 / F9' },
+      { group: 'Windows', label: 'Toggle Browser', keys: '⌥F8' },
+      { group: 'Playlist Tools', label: 'Draw / Paint / Delete / Mute / Slice / Select / Zoom', keys: 'P / B / D / T / C / E / Z' },
+    ],
+    reaper: [
+      { group: 'Transport', label: 'Play / Stop · Record · Repeat · Go to Start', keys: 'Space · ⌘R · R · Home' },
+      { group: 'Editing', label: 'Split Item at Cursor · Auto-Crossfade · Snap', keys: 'S · ⌥X · ⌥S' },
+      { group: 'Editing', label: 'Cycle Ripple Editing (Off / Track / All)', keys: '⌥P' },
+      { group: 'Views', label: 'Toggle Mixer · Media Explorer', keys: '⌘M · ⌘⌥X' },
     ],
   };
 

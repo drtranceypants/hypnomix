@@ -1,0 +1,348 @@
+/* ============================================================================
+   HypnoMix DAW Emulator — FL Studio (FL-style)
+   Strictly scoped under html[data-emulator="fl"].
+   Zero effect when data-emulator="default" or any other emulator is active.
+   WCAG AA >= 5.77:1 verified for --tx0..--tx3 & --acc on --bg0..--bg3.
+   ============================================================================ */
+
+/* ── 1. FL Studio Slate-Teal Graphite Palette & Design Tokens ── */
+html:root[data-emulator="fl"],
+html:root[data-emulator="fl"][data-theme],
+html:root[data-emulator="fl"][data-scheme],
+html:root[data-emulator="fl"][data-theme][data-scheme] {
+  color-scheme: dark;
+
+  --bg0: #1c2228;
+  --bg1: #232a32;
+  --bg2: #2b333d;
+  --bg3: #343e4a;
+  --bg4: #3f4b59;
+
+  --line: #12171c;
+  --line2: #4a5766;
+  --grid1: rgba(180, 208, 232, .06);
+  --grid2: rgba(180, 208, 232, .14);
+
+  --tx0: #f0f4f8;
+  --tx1: #dde4ec;
+  --tx2: #c5d0dc;
+  --tx3: #b3c0cf;
+
+  --acc: #ffaa5c;
+  --acc-dim: #e58333;
+  --acc-bg: rgba(255, 170, 92, .18);
+  --acc-2: rgba(255, 170, 92, .26);
+  --acc-ink: #1a0f04;
+  --focus: #ffc285;
+
+  --btn-blue: #4aa8e0;
+  --btn-blue-hi: #6ec2f5;
+  --btn-blue-ink: #071620;
+
+  --ai: #a796ff;
+  --ai-2: rgba(167, 150, 255, .16);
+  --ai-ink: #120d26;
+  --ok: #5be078;
+  --warn: #ffaa5c;
+  --bad: #ff5c5c;
+
+  --m-bg: #10151a;
+  --m-lo: #5be078;
+  --m-mid: #ffaa5c;
+  --m-hi: #ff4d4d;
+
+  --r1: 3px;
+  --r2: 4px;
+  --r3: 6px;
+  --th-w: 268px;
+  --hdr-w: 268px;
+  --hdr-col: 268px;
+
+  --fl-orange: #ff9c4d;
+  --fl-green: #5be078;
+  --fl-red: #ff5252;
+  --fl-lcd-bg: #12171d;
+  --fl-lcd-fg: #ffaa5c;
+  --fl-lcd-sub: #7ee898;
+}
+
+/* ── 2. Appbar & Primary FL Control Bar ── */
+html[data-emulator="fl"] .app {
+  background: var(--line);
+}
+
+html[data-emulator="fl"] .appbar,
+html:root[data-emulator="fl"][data-theme] .appbar {
+  background: linear-gradient(180deg, #343f4b 0%, #27303a 100%);
+  animation: none;
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07);
+}
+
+html:root[data-emulator="fl"][data-theme] .appbar::after {
+  content: none;
+}
+
+html[data-emulator="fl"] #emulatorToolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: linear-gradient(180deg, #333e4a 0%, #262f38 100%);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06);
+  min-height: 42px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+html[data-emulator="fl"] #emulatorToolbar[hidden] {
+  display: none !important;
+}
+
+html[data-emulator="fl"] .emu-bar-fl {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-hint {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  max-width: 150px;
+  padding: 0 8px;
+  border-radius: 3px;
+  background: var(--fl-lcd-bg);
+  border: 1px solid #0e1318;
+  color: var(--tx2);
+  font: 600 10.5px/1 var(--ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+}
+
+/* Iconic PAT / SONG Switch */
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-patsong {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 3px;
+  background: #141a20;
+  border: 1px solid #0e1318;
+  flex-shrink: 0;
+}
+
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-ps-btn {
+  height: 13px !important;
+  min-width: 40px;
+  padding: 0 5px !important;
+  border: 0 !important;
+  border-radius: 2px !important;
+  background: #27303a;
+  color: var(--tx3);
+  font: 700 10.5px/1 var(--mono) !important;
+  letter-spacing: 0.04em;
+}
+
+html[data-emulator="fl"] .emu-bar-fl #btnFlPat.on,
+html[data-emulator="fl"] .emu-bar-fl #btnFlPat[aria-pressed="true"] {
+  background: var(--fl-orange);
+  color: #1a0f04;
+}
+
+html[data-emulator="fl"] .emu-bar-fl #btnFlSong.on,
+html[data-emulator="fl"] .emu-bar-fl #btnFlSong[aria-pressed="true"] {
+  background: var(--fl-green);
+  color: #061c0c;
+}
+
+/* FL Orange Digital Tempo & Song Position LCDs */
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-lcd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 4px;
+  background: var(--fl-lcd-bg);
+  border: 1px solid #0c1015;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, .75);
+  color: var(--fl-lcd-fg);
+  font: 700 13px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+html[data-emulator="fl"] .emu-bar-fl #flPos {
+  color: var(--fl-lcd-sub);
+  min-width: 74px;
+}
+
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-btn {
+  height: 26px;
+  min-width: 26px;
+  border-radius: 3px;
+  border: 1px solid #161d24;
+  background: linear-gradient(180deg, #3b4654 0%, #2d3640 100%);
+  color: var(--tx1);
+}
+
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-btn:hover {
+  background: linear-gradient(180deg, #475464 0%, #37424f 100%);
+  color: var(--tx0);
+}
+
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-btn.on,
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #ffae63 0%, #e58333 100%);
+  border-color: #ffc58f;
+  color: #1a0f04;
+}
+
+html[data-emulator="fl"] .emu-bar-fl #btnFlPlay.on,
+html[data-emulator="fl"] .emu-bar-fl #btnFlPlay[aria-pressed="true"] {
+  background: linear-gradient(180deg, #6bf088 0%, #3dc45c 100%);
+  border-color: #9bf7af;
+  color: #061c0c;
+}
+
+html[data-emulator="fl"] .emu-bar-fl #btnFlRec.on,
+html[data-emulator="fl"] .emu-bar-fl #btnFlRec[aria-pressed="true"] {
+  background: linear-gradient(180deg, #ff6666 0%, #d93636 100%);
+  border-color: #ff9999;
+  color: #ffffff;
+}
+
+/* FL Playlist Tool Strip & 5-Window Toolbar */
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 4px;
+  background: #171d23;
+  border: 1px solid #10151a;
+  flex-shrink: 0;
+}
+
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-tool {
+  height: 22px;
+  min-width: 24px;
+  padding: 0 5px;
+  font-size: 11px;
+  border-radius: 3px;
+}
+
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-wins {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-win-btn {
+  height: 26px;
+  padding: 0 7px;
+  font: 700 10.5px/1 var(--ui);
+  border-radius: 3px;
+}
+
+html[data-emulator="fl"] .emu-bar-fl .emu-fl-cpu {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 3px;
+  background: var(--fl-lcd-bg);
+  border: 1px solid #0e1318;
+  color: var(--fl-orange);
+  font: 700 11px/1 var(--mono);
+  flex-shrink: 0;
+}
+
+/* ── 3. Playlist Track Headers (FL Green Oval LEDs) & Glossy Clips ── */
+html[data-emulator="fl"] .th {
+  background: linear-gradient(180deg, #2d3640 0%, #252d36 100%);
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-emulator="fl"] .th.sel {
+  background: linear-gradient(180deg, #364250 0%, #2c3642 100%);
+}
+
+html[data-emulator="fl"] .tog {
+  border-radius: 999px;
+  border: 1px solid #13181e;
+  background: #1f262e;
+  color: var(--tx2);
+}
+
+html[data-emulator="fl"] .tog.m.on {
+  background: #ff9c4d;
+  border-color: #ffc285;
+  color: #1a0f04;
+}
+
+html[data-emulator="fl"] .tog.s.on {
+  background: var(--fl-green);
+  border-color: #9bf7af;
+  color: #061c0c;
+}
+
+html[data-emulator="fl"] .tog.r.on {
+  background: var(--fl-red);
+  border-color: #ff9999;
+  color: #ffffff;
+}
+
+html[data-emulator="fl"] .clip,
+html[data-emulator="fl"] .slot.clip {
+  border-radius: 5px;
+  border: 1px solid rgba(0, 0, 0, .48);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 1px 3px rgba(0, 0, 0, .35);
+}
+
+/* ── 4. FL Studio Mixer Console & Browser ── */
+html[data-emulator="fl"] .view-mixer {
+  background: #181e24;
+}
+
+html[data-emulator="fl"] .strip {
+  background: linear-gradient(180deg, #2b343e 0%, #212830 100%);
+  border-right: 1px solid #12171c;
+}
+
+html[data-emulator="fl"] .strip.sel {
+  background: linear-gradient(180deg, #34404d 0%, #28313b 100%);
+}
+
+html[data-emulator="fl"] .strip .ins {
+  border-radius: 3px;
+  background: #20272f;
+  border: 1px solid #12171c;
+  color: var(--tx1);
+}
+
+html[data-emulator="fl"] .strip .ins i {
+  background: var(--fl-green);
+}
+
+html[data-emulator="fl"] .browser,
+html[data-emulator="fl"] .devices {
+  background: #20272f;
+}
+
+html[data-emulator="fl"] footer.status {
+  background: #1a2026;
+  border-top: 1px solid var(--line);
+}

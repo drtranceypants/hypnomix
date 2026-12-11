@@ -66,6 +66,24 @@
       description: 'Ableton Live 12 matte chrome, right-side track headers and Live hotkeys',
       accent: '#ff764d',
     },
+    {
+      id: 'fl',
+      name: 'FL-style',
+      shortName: 'FL',
+      badge: 'FL Studio',
+      keymap: 'flstudio',
+      description: 'FL Studio slate-teal graphite, PAT/SONG switch, Playlist tools and F5–F9 window toolbar',
+      accent: '#ffaa5c',
+    },
+    {
+      id: 'reaper',
+      name: 'REAPER',
+      shortName: 'REAPER',
+      badge: 'REAPER',
+      keymap: 'reaper',
+      description: 'REAPER 7 flat metallic action toolbar, compact TCP/MCP and Ripple Edit workflow',
+      accent: '#6ce0c4',
+    },
   ];
 
   const EMULATOR_MAP = Object.create(null);
@@ -100,6 +118,16 @@
   const LOGIC_DRAG_MODES = ['No Overlap', 'Overlap', 'X-Fade'];
   const PT_ZOOM_PRESETS = [12, 22, 38, 62, 96];
   const PT_NUDGE_VALUES = ['1 Bar', '1/4', '1/8', '1/16', '1/32', '10ms'];
+  const FL_TOOLS = [
+    { id: 'draw',   label: 'Draw (P)',   glyph: '✎' },
+    { id: 'paint',  label: 'Paint (B)',  glyph: '▤' },
+    { id: 'delete', label: 'Delete (D)', glyph: '✕' },
+    { id: 'mute',   label: 'Mute (T)',   glyph: '⊘' },
+    { id: 'slice',  label: 'Slice (C)',  glyph: '✂' },
+    { id: 'select', label: 'Select (E)', glyph: '⬚' },
+    { id: 'zoom',   label: 'Zoom (Z)',   glyph: '⌕' },
+  ];
+  const REAPER_RIPPLE_MODES = ['Off', 'Track', 'All'];
 
   const toolState = {
     ptMode: 'grid',
@@ -122,6 +150,11 @@
     gbSmartControlsView: 'controls',
     gbQuickHelp: false,
     gbTuner: false,
+    flMode: 'song',
+    flTool: 'draw',
+    reaperRipple: 'Off',
+    reaperAutoXfade: true,
+    reaperLock: false,
   };
 
   let toolbarEl = null;
@@ -790,6 +823,15 @@
       gbTempo: query('#gbLcdTempo'),
       gbSig: query('#gbLcdSig'),
       gbKey: query('#gbLcdKey'),
+      flPos: query('#flPos'),
+      flTempo: query('#flTempo'),
+      flTempoVal: query('#flTempoVal'),
+      flCpu: query('#flCpu'),
+      rprPos: query('#reaperPos'),
+      rprBpm: query('#reaperBpm'),
+      rprBpmVal: query('#reaperBpmVal'),
+      rprSig: query('#reaperSig'),
+      rprSigVal: query('#reaperSigVal'),
     };
     return _counterEls;
   }
@@ -855,6 +897,25 @@
       setTextIfChanged(els.gbTempo || query('#gbLcdTempo'), String(Math.round(parseFloat(getTempoText()) || 92)));
       setTextIfChanged(els.gbSig || query('#gbLcdSig'), getTimeSigText());
       setTextIfChanged(query('#gbLcdKey'), getKeyText());
+    } else if (cur === 'fl') {
+      const sub2 = String(Math.max(0, (bbt.sub - 1) * 24)).padStart(2, '0');
+      setTextIfChanged(els.flPos || query('#flPos'), bbt.bar + ':' + String(bbt.beat).padStart(2, '0') + ':' + sub2);
+      const flBpmBtn = els.flTempo || query('#flTempo');
+      if (!flBpmBtn || !flBpmBtn.classList.contains('editing')) {
+        setTextIfChanged(els.flTempoVal || query('#flTempoVal') || flBpmBtn, getTempoText());
+      }
+      setTextIfChanged(els.flCpu || query('#flCpu'), getCpuText());
+    } else if (cur === 'reaper') {
+      const sub2 = String(Math.max(0, (bbt.sub - 1) * 25)).padStart(2, '0');
+      setTextIfChanged(els.rprPos || query('#reaperPos'), bbt.bar + '.' + bbt.beat + '.' + sub2);
+      const rprBpmBtn = els.rprBpm || query('#reaperBpm');
+      if (!rprBpmBtn || !rprBpmBtn.classList.contains('editing')) {
+        setTextIfChanged(els.rprBpmVal || query('#reaperBpmVal') || rprBpmBtn, getTempoText() + ' BPM');
+      }
+      const rprSigBtn = els.rprSig || query('#reaperSig');
+      if (!rprSigBtn || !rprSigBtn.classList.contains('editing')) {
+        setTextIfChanged(els.rprSigVal || query('#reaperSigVal') || rprSigBtn, getTimeSigText());
+      }
     }
   }
 
@@ -2244,6 +2305,270 @@
     }
   }
 
+  /* ── 5. FL Studio Control Bar (PAT/SONG, Transport, Tempo/Pos LCD, Playlist Tools, F5–F9 Windows) ── */
+  function buildFlSection() {
+    const hint = createEl('span', {
+      id: 'flHintText',
+      className: 'emu-fl-hint',
+      textContent: 'FL-style · Playlist',
+      title: 'Hint Panel',
+    });
+
+    const btnPat = createEl('button', {
+      type: 'button',
+      id: 'btnFlPat',
+      className: 'emu-btn emu-fl-ps-btn' + (toolState.flMode === 'pat' ? ' on' : ''),
+      'aria-pressed': String(toolState.flMode === 'pat'),
+      title: 'Pattern Mode (L)',
+      textContent: 'PAT',
+      onClick: () => {
+        setToolState({ flMode: 'pat' });
+        if (typeof HX.setView === 'function') HX.setView('session');
+        syncToolbarState();
+      },
+    });
+    const btnSong = createEl('button', {
+      type: 'button',
+      id: 'btnFlSong',
+      className: 'emu-btn emu-fl-ps-btn' + (toolState.flMode !== 'pat' ? ' on' : ''),
+      'aria-pressed': String(toolState.flMode !== 'pat'),
+      title: 'Song Mode (L)',
+      textContent: 'SONG',
+      onClick: () => {
+        setToolState({ flMode: 'song' });
+        if (typeof HX.setView === 'function') HX.setView('arrange');
+        syncToolbarState();
+      },
+    });
+    const patSong = createEl('div', { className: 'emu-fl-patsong', role: 'group', 'aria-label': 'Pattern or Song Mode' }, [btnPat, btnSong]);
+
+    const flTempoVal = createEl('span', { id: 'flTempoVal', textContent: getTempoText() });
+    const flTempoBtn = createEl('button', {
+      type: 'button',
+      id: 'flTempo',
+      className: 'emu-fl-lcd num',
+      title: 'Tempo (BPM) — click to edit',
+      onClick: () => editEmuTempo(flTempoBtn, flTempoVal),
+    }, [flTempoVal]);
+
+    const flPos = createEl('span', {
+      id: 'flPos',
+      className: 'emu-fl-lcd num',
+      title: 'Song Position (Bar:Beat:Tick)',
+      textContent: '1:01:00',
+    });
+
+    const toolBtns = FL_TOOLS.map((t) => createEl('button', {
+      type: 'button',
+      className: 'emu-btn emu-fl-btn emu-fl-tool' + (toolState.flTool === t.id ? ' on' : ''),
+      dataset: { flTool: t.id },
+      'aria-pressed': String(toolState.flTool === t.id),
+      title: t.label,
+      textContent: t.glyph,
+      onClick: () => {
+        setToolState({ flTool: t.id });
+        setTextIfChanged(query('#flHintText'), 'Tool: ' + t.label);
+      },
+    }));
+
+    const mkWinBtn = (id, label, title, onClick) => createEl('button', {
+      type: 'button',
+      id,
+      className: 'emu-btn emu-fl-btn emu-fl-win-btn',
+      'aria-pressed': 'false',
+      title,
+      textContent: label,
+      onClick,
+    });
+
+    const winCluster = createEl('div', { className: 'emu-fl-wins', role: 'group', 'aria-label': 'FL Studio Windows' }, [
+      mkWinBtn('btnFlPlaylist', 'Playlist', 'View Playlist (F5)', () => {
+        if (typeof HX.setView === 'function') HX.setView('arrange');
+        syncToolbarState();
+      }),
+      mkWinBtn('btnFlRack', 'Rack', 'View Channel Rack / Session (F6)', () => {
+        if (typeof HX.setView === 'function') HX.setView('session');
+        syncToolbarState();
+      }),
+      mkWinBtn('btnFlPianoRoll', 'Piano', 'View Piano Roll (F7)', () => {
+        if (typeof HX.togglePianoRoll === 'function') HX.togglePianoRoll();
+        else toggleBottomTab('clip');
+        syncToolbarState();
+      }),
+      mkWinBtn('btnFlBrowser', 'Browser', 'View Browser (⌥F8)', () => {
+        if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
+        syncToolbarState();
+      }),
+      mkWinBtn('btnFlMixer', 'Mixer', 'View Mixer (F9)', () => {
+        const nextView = HX.S && HX.S.ui && HX.S.ui.view === 'mixer' ? 'arrange' : 'mixer';
+        if (typeof HX.setView === 'function') HX.setView(nextView);
+        syncToolbarState();
+      }),
+      createEl('span', { id: 'flCpu', className: 'emu-fl-cpu num', title: 'CPU Load', textContent: getCpuText() }),
+    ]);
+
+    return createEl('div', { className: 'emu-bar-section emu-bar-fl', 'aria-label': 'FL Studio Control Bar' }, [
+      hint,
+      patSong,
+      createEl('div', { className: 'emu-grp', role: 'group', 'aria-label': 'FL Transport' }, [
+        mkIconBtn('btnFlPlay', 'play', 'Play / Pause (Space)', 'emu-fl-btn emu-tr-play', () => { if (!clickEl('#btnPlay') && typeof HX.toggle === 'function') HX.toggle(); syncToolbarState(); }),
+        mkIconBtn('btnFlStop', 'stop', 'Stop', 'emu-fl-btn', () => { if (!clickEl('#btnStop') && typeof HX.stop === 'function') HX.stop(); syncToolbarState(); }),
+        mkIconBtn('btnFlRec',  'rec',  'Record (R)', 'emu-fl-btn emu-tr-rec', () => { if (!clickEl('#btnRec') && typeof HX.toggleRec === 'function') HX.toggleRec(); syncToolbarState(); }),
+        flTempoBtn,
+      ]),
+      createEl('div', { className: 'emu-grp', role: 'group', 'aria-label': 'Recording Helpers' }, [
+        mkIconBtn('btnFlMetro',   'metro',   'Metronome (⌘M)', 'emu-fl-btn', () => { if (!clickEl('#btnMetro') && typeof HX.toggleMetro === 'function') HX.toggleMetro(); syncToolbarState(); }),
+        createEl('button', { type: 'button', id: 'btnFlCountIn', className: 'emu-btn emu-fl-btn emu-countin-btn', 'aria-pressed': 'false', title: 'Countdown before recording', textContent: '321', onClick: toggleCountIn }),
+        mkIconBtn('btnFlOverdub', 'overdub', 'Blend Recording (Overdub)', 'emu-fl-btn', () => { clickEl('#btnOverdub'); syncToolbarState(); }),
+        mkIconBtn('btnFlLoop',    'loop',    'Loop Recording', 'emu-fl-btn', () => { if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop(); syncToolbarState(); }),
+        mkIconBtn('btnFlKbd',     'kbd',     'Typing Keyboard to Piano Keyboard', 'emu-fl-btn', () => { clickEl('#btnMidiKbd'); syncToolbarState(); }),
+      ]),
+      flPos,
+      createEl('div', { className: 'emu-fl-tools', role: 'group', 'aria-label': 'Playlist Tools' }, toolBtns),
+      winCluster,
+    ]);
+  }
+
+  /* ── 6. REAPER 7 Main Action Toolbar & Transport ── */
+  function buildReaperSection() {
+    const rprBpmVal = createEl('span', { id: 'reaperBpmVal', textContent: getTempoText() + ' BPM' });
+    const rprBpmBtn = createEl('button', {
+      type: 'button',
+      id: 'reaperBpm',
+      className: 'emu-rpr-num num',
+      title: 'Project Tempo (BPM) — click to edit',
+      onClick: () => editEmuTempo(rprBpmBtn, rprBpmVal),
+    }, [rprBpmVal]);
+
+    const rprSigVal = createEl('span', { id: 'reaperSigVal', textContent: getTimeSigText() });
+    const rprSigBtn = createEl('button', {
+      type: 'button',
+      id: 'reaperSig',
+      className: 'emu-rpr-num num',
+      title: 'Time Signature — click to edit',
+      onClick: () => editEmuMeter(rprSigBtn, rprSigVal),
+    }, [rprSigVal]);
+
+    const btnRipple = createEl('button', {
+      type: 'button',
+      id: 'btnRprRipple',
+      className: 'emu-btn emu-rpr-btn',
+      'aria-pressed': 'false',
+      title: 'Cycle Ripple Editing (⌥P: Off / Per-Track / All Tracks)',
+      textContent: 'Ripple: Off',
+      onClick: () => {
+        const idx = REAPER_RIPPLE_MODES.indexOf(toolState.reaperRipple);
+        const next = REAPER_RIPPLE_MODES[(idx + 1) % REAPER_RIPPLE_MODES.length];
+        setToolState({ reaperRipple: next });
+        if (typeof HX.toast === 'function') HX.toast('Ripple Edit: ' + next);
+      },
+    });
+
+    const lcd = createEl('div', { id: 'reaperLcd', className: 'emu-rpr-lcd', 'aria-label': 'REAPER Transport Readout' }, [
+      createEl('span', { id: 'reaperPos', className: 'emu-rpr-pos num', textContent: '1.1.00', title: 'Edit / Play Cursor (Measures.Beats.Hundredths)' }),
+      rprBpmBtn,
+      rprSigBtn,
+      createEl('span', { className: 'emu-rpr-rate num', textContent: '48kHz', title: 'Audio Sample Rate' }),
+    ]);
+
+    return createEl('div', { className: 'emu-bar-section emu-bar-reaper', 'aria-label': 'REAPER Main Toolbar and Transport' }, [
+      createEl('div', { className: 'emu-grp', role: 'group', 'aria-label': 'Action Toolbar' }, [
+        mkIconBtn('btnRprMetro', 'metro', 'Metronome (⇧⌥M)', 'emu-rpr-btn', () => { if (!clickEl('#btnMetro') && typeof HX.toggleMetro === 'function') HX.toggleMetro(); syncToolbarState(); }),
+        createEl('button', {
+          type: 'button',
+          id: 'btnRprXfade',
+          className: 'emu-btn emu-rpr-btn' + (toolState.reaperAutoXfade ? ' on' : ''),
+          'aria-pressed': String(!!toolState.reaperAutoXfade),
+          title: 'Auto-Crossfade Media Items (⌥X)',
+          textContent: 'X-Fade',
+          onClick: () => setToolState({ reaperAutoXfade: !toolState.reaperAutoXfade }),
+        }),
+        btnRipple,
+        createEl('button', {
+          type: 'button',
+          id: 'btnRprSnap',
+          className: 'emu-btn emu-rpr-btn',
+          'aria-pressed': 'true',
+          title: 'Snap to Grid (⌥S)',
+          textContent: 'Snap',
+          onClick: () => {
+            if (!clickEl('#gridSnapBtn') && HX.arrange && typeof HX.arrange.toggleSnap === 'function') HX.arrange.toggleSnap();
+            syncToolbarState();
+          },
+        }),
+        createEl('button', {
+          type: 'button',
+          id: 'btnRprLock',
+          className: 'emu-btn emu-rpr-btn',
+          'aria-pressed': 'false',
+          title: 'Item Locking (L)',
+          textContent: 'Lock',
+          onClick: () => setToolState({ reaperLock: !toolState.reaperLock }),
+        }),
+        createEl('button', {
+          type: 'button',
+          id: 'btnRprEnv',
+          className: 'emu-btn emu-rpr-btn',
+          'aria-pressed': 'false',
+          title: 'Toggle Track Envelopes',
+          textContent: 'Env',
+          onClick: () => {
+            if (typeof HX.toggleAutomation === 'function') HX.toggleAutomation();
+            else clickEl('#btnAutoArm');
+            syncToolbarState();
+          },
+        }),
+      ]),
+      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
+      createEl('div', { className: 'emu-grp', role: 'group', 'aria-label': 'REAPER Transport' }, [
+        mkIconBtn('btnRprStart',  'rew-start', 'Go to Start of Project (Home)', 'emu-rpr-btn', () => { if (!clickEl('#btnStart') && typeof HX.seek === 'function') HX.seek(0); }),
+        mkIconBtn('btnRprRew',    'rew',       'Rewind 1 Measure', 'emu-rpr-btn', () => stepPlayheadBars(-1)),
+        mkIconBtn('btnRprPlay',   'play',      'Play / Stop (Space)', 'emu-rpr-btn emu-tr-play', () => { if (!clickEl('#btnPlay') && typeof HX.toggle === 'function') HX.toggle(); syncToolbarState(); }),
+        mkIconBtn('btnRprStop',   'stop',      'Stop', 'emu-rpr-btn', () => { if (!clickEl('#btnStop') && typeof HX.stop === 'function') HX.stop(); syncToolbarState(); }),
+        mkIconBtn('btnRprFfw',    'ffw',       'Forward 1 Measure', 'emu-rpr-btn', () => stepPlayheadBars(1)),
+        mkIconBtn('btnRprRec',    'rec',       'Record (⌘R)', 'emu-rpr-btn emu-tr-rec', () => { if (!clickEl('#btnRec') && typeof HX.toggleRec === 'function') HX.toggleRec(); syncToolbarState(); }),
+        mkIconBtn('btnRprRepeat', 'loop',      'Toggle Repeat (R)', 'emu-rpr-btn', () => { if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop(); syncToolbarState(); }),
+      ]),
+      lcd,
+      createEl('div', { className: 'emu-grp emu-rpr-right', role: 'group', 'aria-label': 'REAPER Docker Views' }, [
+        createEl('button', {
+          type: 'button',
+          id: 'btnRprMixer',
+          className: 'emu-btn emu-rpr-btn',
+          'aria-pressed': 'false',
+          title: 'Toggle Mixer (⌘M)',
+          textContent: 'Mixer',
+          onClick: () => {
+            const nextView = HX.S && HX.S.ui && HX.S.ui.view === 'mixer' ? 'arrange' : 'mixer';
+            if (typeof HX.setView === 'function') HX.setView(nextView);
+            syncToolbarState();
+          },
+        }),
+        createEl('button', {
+          type: 'button',
+          id: 'btnRprFx',
+          className: 'emu-btn emu-rpr-btn',
+          'aria-pressed': 'false',
+          title: 'Track FX Chain',
+          textContent: 'FX',
+          onClick: () => toggleBottomTab('devices'),
+        }),
+        createEl('button', {
+          type: 'button',
+          id: 'btnRprMedia',
+          className: 'emu-btn emu-rpr-btn',
+          'aria-pressed': 'false',
+          title: 'Media Explorer (⌘⌥X)',
+          textContent: 'Media',
+          onClick: () => {
+            if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
+            syncToolbarState();
+          },
+        }),
+      ]),
+    ]);
+  }
+
   function ensureToolbar() {
     if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') {
       return null;
@@ -2277,6 +2602,8 @@
       buildPtSection(),
       buildLogicSection(),
       buildGbSection(),
+      buildFlSection(),
+      buildReaperSection(),
     ]);
 
     const topbarEl = query('.topbar');
@@ -2530,6 +2857,44 @@
     }
     setBtnState(query('#btnGbTabControls'), toolState.gbSmartControlsView === 'controls');
     setBtnState(query('#btnGbTabEq'), toolState.gbSmartControlsView === 'eq');
+
+    const curView = (HX.S && HX.S.ui && HX.S.ui.view) || 'arrange';
+    setBtnState(query('#btnFlPat'), toolState.flMode === 'pat');
+    setBtnState(query('#btnFlSong'), toolState.flMode !== 'pat');
+    setBtnState(query('#btnFlPlay'), playing);
+    setBtnState(query('#btnFlRec'), recording);
+    setBtnState(query('#btnFlMetro'), metroOn);
+    setBtnState(query('#btnFlCountIn'), ciOn);
+    setBtnState(query('#btnFlOverdub'), !!(btnOverdub && btnOverdub.classList && btnOverdub.classList.contains('on')));
+    setBtnState(query('#btnFlLoop'), loopOn);
+    setBtnState(query('#btnFlKbd'), !!(btnMidiKbd && btnMidiKbd.classList && btnMidiKbd.classList.contains('on')));
+    setBtnState(query('#btnFlPlaylist'), curView === 'arrange');
+    setBtnState(query('#btnFlRack'), curView === 'session');
+    setBtnState(query('#btnFlPianoRoll'), bottomOn && bottomTab === 'clip');
+    setBtnState(query('#btnFlBrowser'), brOn);
+    setBtnState(query('#btnFlMixer'), curView === 'mixer');
+    if (typeof bar.querySelectorAll === 'function') {
+      bar.querySelectorAll('[data-fl-tool]').forEach((b) => {
+        setBtnState(b, b.dataset.flTool === toolState.flTool);
+      });
+    }
+
+    setBtnState(query('#btnRprMetro'), metroOn);
+    setBtnState(query('#btnRprXfade'), !!toolState.reaperAutoXfade);
+    const rprRip = query('#btnRprRipple');
+    if (rprRip) {
+      setTextIfChanged(rprRip, 'Ripple: ' + (toolState.reaperRipple || 'Off'));
+      setBtnState(rprRip, toolState.reaperRipple && toolState.reaperRipple !== 'Off');
+    }
+    setBtnState(query('#btnRprSnap'), snapOn);
+    setBtnState(query('#btnRprLock'), !!toolState.reaperLock);
+    setBtnState(query('#btnRprEnv'), !!(HX.auto && HX.auto.mode));
+    setBtnState(query('#btnRprPlay'), playing);
+    setBtnState(query('#btnRprRec'), recording);
+    setBtnState(query('#btnRprRepeat'), loopOn);
+    setBtnState(query('#btnRprMixer'), curView === 'mixer');
+    setBtnState(query('#btnRprFx'), bottomOn && bottomTab === 'devices');
+    setBtnState(query('#btnRprMedia'), brOn);
 
     syncGbSmartDeck();
     syncBottomPanelContext();

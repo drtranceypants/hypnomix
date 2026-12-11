@@ -68,7 +68,9 @@
 :root[data-emulator="ableton"] .topbar,
 :root[data-emulator="logic"] .topbar,
 :root[data-emulator="pt"] .topbar,
-:root[data-emulator="gb"] .topbar {
+:root[data-emulator="gb"] .topbar,
+:root[data-emulator="fl"] .topbar,
+:root[data-emulator="reaper"] .topbar {
   display: none !important;
 }
 
@@ -76,17 +78,23 @@
 :root[data-emulator="logic"] .arr-bar,
 :root[data-emulator="pt"] .arr-bar,
 :root[data-emulator="gb"] .arr-bar,
+:root[data-emulator="fl"] .arr-bar,
+:root[data-emulator="reaper"] .arr-bar,
 :root[data-emulator="ableton"] .arr-top .arr-tools,
 :root[data-emulator="logic"] .arr-top .arr-tools,
 :root[data-emulator="pt"] .arr-top .arr-tools,
-:root[data-emulator="gb"] .arr-top .arr-tools {
+:root[data-emulator="gb"] .arr-top .arr-tools,
+:root[data-emulator="fl"] .arr-top .arr-tools,
+:root[data-emulator="reaper"] .arr-top .arr-tools {
   display: none !important;
 }
 
 :root[data-emulator="ableton"] .app,
 :root[data-emulator="logic"] .app,
 :root[data-emulator="pt"] .app,
-:root[data-emulator="gb"] .app {
+:root[data-emulator="gb"] .app,
+:root[data-emulator="fl"] .app,
+:root[data-emulator="reaper"] .app {
   --top-h: 42px;
 }
 
@@ -117,14 +125,18 @@
 :root[data-emulator="ableton"] #emulatorToolbar.emu-toolbar,
 :root[data-emulator="pt"] #emulatorToolbar.emu-toolbar,
 :root[data-emulator="logic"] #emulatorToolbar.emu-toolbar,
-:root[data-emulator="gb"] #emulatorToolbar.emu-toolbar {
+:root[data-emulator="gb"] #emulatorToolbar.emu-toolbar,
+:root[data-emulator="fl"] #emulatorToolbar.emu-toolbar,
+:root[data-emulator="reaper"] #emulatorToolbar.emu-toolbar {
   display: flex;
 }
 
 :root[data-emulator="ableton"] .main,
 :root[data-emulator="pt"] .main,
 :root[data-emulator="logic"] .main,
-:root[data-emulator="gb"] .main {
+:root[data-emulator="gb"] .main,
+:root[data-emulator="fl"] .main,
+:root[data-emulator="reaper"] .main {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -133,7 +145,9 @@
 :root[data-emulator="ableton"] .app:not([data-view="dj"]) .main > .view,
 :root[data-emulator="pt"] .app:not([data-view="dj"]) .main > .view,
 :root[data-emulator="logic"] .app:not([data-view="dj"]) .main > .view,
-:root[data-emulator="gb"] .app:not([data-view="dj"]) .main > .view {
+:root[data-emulator="gb"] .app:not([data-view="dj"]) .main > .view,
+:root[data-emulator="fl"] .app:not([data-view="dj"]) .main > .view,
+:root[data-emulator="reaper"] .app:not([data-view="dj"]) .main > .view {
   position: relative;
   inset: auto;
   flex: 1 1 0;
@@ -160,7 +174,9 @@
 :root[data-emulator="ableton"] #emulatorToolbar .emu-bar-ableton,
 :root[data-emulator="pt"] #emulatorToolbar .emu-bar-pt,
 :root[data-emulator="logic"] #emulatorToolbar .emu-bar-logic,
-:root[data-emulator="gb"] #emulatorToolbar .emu-bar-gb {
+:root[data-emulator="gb"] #emulatorToolbar .emu-bar-gb,
+:root[data-emulator="fl"] #emulatorToolbar .emu-bar-fl,
+:root[data-emulator="reaper"] #emulatorToolbar .emu-bar-reaper {
   display: flex;
 }
 
@@ -1104,20 +1120,26 @@
   color: #faf7f2;
 }
 
-/* ── Shared Arrangement Track Header Flip: Right -> Left for GB, PT & Logic ── */
+/* ── Shared Arrangement Track Header Flip: Right -> Left for GB, PT, Logic, FL & REAPER ── */
 :root[data-emulator="pt"] .arr-top,
 :root[data-emulator="logic"] .arr-top,
-:root[data-emulator="gb"] .arr-top {
+:root[data-emulator="gb"] .arr-top,
+:root[data-emulator="fl"] .arr-top,
+:root[data-emulator="reaper"] .arr-top {
   grid-template-columns: var(--hdr-col) minmax(0, 1fr);
 }
 :root[data-emulator="pt"] .arr-top > div:first-child,
 :root[data-emulator="logic"] .arr-top > div:first-child,
-:root[data-emulator="gb"] .arr-top > div:first-child {
+:root[data-emulator="gb"] .arr-top > div:first-child,
+:root[data-emulator="fl"] .arr-top > div:first-child,
+:root[data-emulator="reaper"] .arr-top > div:first-child {
   grid-column: 2;
 }
 :root[data-emulator="pt"] .arr-top .arr-corner,
 :root[data-emulator="logic"] .arr-top .arr-corner,
-:root[data-emulator="gb"] .arr-top .arr-corner {
+:root[data-emulator="gb"] .arr-top .arr-corner,
+:root[data-emulator="fl"] .arr-top .arr-corner,
+:root[data-emulator="reaper"] .arr-top .arr-corner {
   grid-column: 1;
   border-left: 0;
   border-right: 1px solid var(--line);
@@ -1125,12 +1147,16 @@
 
 :root[data-emulator="pt"] .arr-grid,
 :root[data-emulator="logic"] .arr-grid,
-:root[data-emulator="gb"] .arr-grid {
+:root[data-emulator="gb"] .arr-grid,
+:root[data-emulator="fl"] .arr-grid,
+:root[data-emulator="reaper"] .arr-grid {
   grid-template-columns: var(--hdr-col) minmax(0, 1fr);
 }
 :root[data-emulator="pt"] .arr-headers,
 :root[data-emulator="logic"] .arr-headers,
-:root[data-emulator="gb"] .arr-headers {
+:root[data-emulator="gb"] .arr-headers,
+:root[data-emulator="fl"] .arr-headers,
+:root[data-emulator="reaper"] .arr-headers {
   grid-column: 1;
   grid-row: 1;
   border-left: 0;
@@ -1138,19 +1164,25 @@
 }
 :root[data-emulator="pt"] .arr-lanes,
 :root[data-emulator="logic"] .arr-lanes,
-:root[data-emulator="gb"] .arr-lanes {
+:root[data-emulator="gb"] .arr-lanes,
+:root[data-emulator="fl"] .arr-lanes,
+:root[data-emulator="reaper"] .arr-lanes {
   grid-column: 2;
   grid-row: 1;
 }
 
 :root[data-emulator="pt"] .arr-foot,
 :root[data-emulator="logic"] .arr-foot,
-:root[data-emulator="gb"] .arr-foot {
+:root[data-emulator="gb"] .arr-foot,
+:root[data-emulator="fl"] .arr-foot,
+:root[data-emulator="reaper"] .arr-foot {
   grid-template-columns: var(--hdr-col) minmax(0, 1fr);
 }
 :root[data-emulator="pt"] .arr-foot .hint,
 :root[data-emulator="logic"] .arr-foot .hint,
-:root[data-emulator="gb"] .arr-foot .hint {
+:root[data-emulator="gb"] .arr-foot .hint,
+:root[data-emulator="fl"] .arr-foot .hint,
+:root[data-emulator="reaper"] .arr-foot .hint {
   grid-column: 1;
   grid-row: 1;
   border-left: 0;
@@ -1158,14 +1190,18 @@
 }
 :root[data-emulator="pt"] .arr-foot .arr-hscroll-wrap,
 :root[data-emulator="logic"] .arr-foot .arr-hscroll-wrap,
-:root[data-emulator="gb"] .arr-foot .arr-hscroll-wrap {
+:root[data-emulator="gb"] .arr-foot .arr-hscroll-wrap,
+:root[data-emulator="fl"] .arr-foot .arr-hscroll-wrap,
+:root[data-emulator="reaper"] .arr-foot .arr-hscroll-wrap {
   grid-column: 2;
   grid-row: 1;
 }
 
 :root[data-emulator="pt"] .th.sel::after,
 :root[data-emulator="logic"] .th.sel::after,
-:root[data-emulator="gb"] .th.sel::after {
+:root[data-emulator="gb"] .th.sel::after,
+:root[data-emulator="fl"] .th.sel::after,
+:root[data-emulator="reaper"] .th.sel::after {
   border-left: 0;
   border-right: 1px solid var(--acc);
 }
