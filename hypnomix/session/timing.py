@@ -575,6 +575,17 @@ def write_json(path, src, tempo, tracks, issues, notes, a):
                                       "findings": out}, indent=1), encoding="utf-8")
 
 
+def print_clips(fs, notes):
+    print("\nclip placement (a whole clip, or a stretch of one, against the band; a player's usual feel is kept):")
+    if not fs:
+        print("  every clip sits where its own player usually plays it")
+    for f in fs:
+        print(f"  {f['id']:<15} {f['where']:>9}  {f['track'][:26]:<26} {f['kind']:<11} {f['problem']}")
+        print(f"  {'':<15} {'':>9}  {'':<26} fix: {f['fix']}")
+    if notes.get("more"):
+        print(f"  ({notes['more']} weaker clip finding(s) not listed)")
+
+
 def unroll_for(root, src, approved, tempo, skipped):
     """Unroll the looped clips that hold approved hits (one copy per pass), each checked by rendering its track before
     and after: a clip that would not play sample for sample the same is put back. True if anything was unrolled."""
@@ -668,6 +679,12 @@ def main():
                     help="treat melodic tracks like the others (normal tolerance, full move): when you ask for them")
     ap.add_argument("--melodic", action="append", default=[], help="a melodic track (guitar, keys, strings; repeatable): "
                     "only clear outliers, offered as optional, moved at most 30%% of the way and 15 ms")
+    ap.add_argument("--clips", action="store_true",
+                    help="also look one level up: whole clips (or stretches of a long clip) out of time with the band, "
+                         "and clips that slowly drift. Fixed by moving the clip part of the way back (a new set); the "
+                         "hits inside stay as played. A player's usual lay-back is kept. See hypnomix.session.cliptime")
+    ap.add_argument("--vocal", action="append", default=[], help="with --clips: a vocal part (repeatable); vocal parts are "
+                    "compared with the other vocal parts' average, never with one lead")
     ap.add_argument("--apply", metavar="OUT.als", help="write warp-marker fixes to this new set")
     ap.add_argument("--strength", type=float, default=1.0, help="scale every move (0-1, default 1)")
     ap.add_argument("--list", type=int, default=40, help="how many problem hits to print (default 40)")
@@ -684,8 +701,19 @@ def main():
     spb = 60 / tempo
     for n, i in enumerate(issues, 1):
         i["id"] = f"timing-{n}"
+    clip_fs, clip_notes = [], {}
+    if a.clips:
+        from hypnomix.session import cliptime as CT
+        _, clip_fs, clip_notes = CT.analyse(root, src.parent, a.track, a.vocal, a.include_off)
     if a.json:
         write_json(a.json, src, tempo, tracks, issues, notes, a)
+        if a.clips:
+            import json
+            d = json.loads(Path(a.json).read_text(encoding="utf-8"))
+            d["clips"], d["vocals"] = True, list(a.vocal)
+            d["clip_usual_ms"] = clip_notes.get("usual", {})
+            d["findings"] += [CT.public(f) for f in clip_fs]
+            Path(a.json).write_text(json.dumps(d, indent=1), encoding="utf-8")
     print(f"{src.name}: {tempo:g} BPM, {len(tracks)} tracks, "
           f"{sum(len(h) for _, _, h in tracks)} hits compared\n")
     for tname, _, hits in tracks:
@@ -695,7 +723,9 @@ def main():
         print(f"  {tname:<28} {len(hits):5d} hits, plays {abs(lag) * 1000:3.0f} ms "
               f"{'behind' if lag > 0 else 'ahead of'} the grid (spread {spread * 1000:.0f} ms), "
               f"{len(mine)} out of place")
-    if not issues:
+    if a.clips:
+        print_clips(clip_fs, clip_notes)
+    if not issues and not (a.apply and clip_fs):
         print("\nEverything is within tolerance.")
         return
     print("\nmessiest bars (total ms out of place, hits):")
@@ -719,18 +749,27 @@ def main():
         print(f"skipped (audio file not found): {m}")
 
     if a.apply:
+        clip_todo = list(clip_fs)
         if a.ids:
             want = {x.strip() for x in a.ids.split(",") if x.strip()}
             issues = [i for i in issues if i["id"] in want]
-            if not issues:
+            clip_todo = [f for f in clip_fs if f["id"] in want]
+            if not issues and not clip_todo:
                 sys.exit("none of those ids were found (same options as the scan?)")
         if not a.ids and not a.all_listed:         # options (melodic parts, programmed-feel notes) only when asked for
+            clip_todo = [f for f in clip_todo if not f.get("optional")]
             held = [i for i in issues if i.get("optional") or i.get("deliberate")]
             issues = [i for i in issues if not (i.get("optional") or i.get("deliberate"))]
             if held:
                 print(f"{len(held)} optional item(s) not applied (melodic parts, notes that look deliberate): "
                       "name them with --ids, or --all-listed")
-        done, skipped = apply_in_passes(root, src, a, issues, tracks, tempo, notes)
+        done, skipped = apply_in_passes(root, src, a, issues, tracks, tempo, notes) if issues else ([], [])
+        if clip_todo:                                  # after the hit nudges: a moved clip changes where its hits land
+            cdone, cskipped = CT.apply(clip_todo, tempo, a.strength)
+            print(f"moved {len(cdone)} clip finding(s) (whole clips shifted partway, never per hit); "
+                  f"{len(cskipped)} left alone")
+            for f, why in cskipped:
+                print(f"  {f['id']}: {why}")
         switched = sorted({i["track"] for i in done if i.get("warp_switched_on")})
         if switched:
             print(f"warp switched on (playing as before, same warp mode) for clips on: {', '.join(switched)}; "
