@@ -9,6 +9,20 @@
   const THEME_KEY = 'hx_theme';
   const LEGACY_THEME_KEY = 'hx.theme';
   const SCHEME_KEY = 'hx_scheme';
+  const DENSITY_KEY = 'hx_ui_density';
+  const CUSTOM_COLORS_KEY = 'hx_custom_colors';
+  const CUSTOM_COLOR_FIELDS = [
+    { token: '--bg0',  label: 'Canvas BG', fallback: '#14171d' },
+    { token: '--bg1',  label: 'Panels',    fallback: '#1a1e26' },
+    { token: '--acc',  label: 'Accent',    fallback: '#f5a623' },
+    { token: '--tx0',  label: 'Text',      fallback: '#f2eee6' },
+    { token: '--m-lo', label: 'Meters',    fallback: '#52c97a' },
+  ];
+  const DENSITIES = [
+    { id: 'compact',     label: 'Compact' },
+    { id: 'default',     label: 'Default' },
+    { id: 'comfortable', label: 'Cozy' },
+  ];
 
   const THEMES = [
     { id: 'dark',             label: 'Studio Dark',             light: false, scheme: 'amber',   chip: '#161a22', accent: '#f5a623' },
@@ -66,6 +80,82 @@
     return 'amber';
   }
 
+  function getDensity() {
+    const cur = document.documentElement.dataset.density;
+    if (cur === 'compact' || cur === 'comfortable' || cur === 'default') return cur;
+    const saved = readStorage(DENSITY_KEY);
+    if (saved === 'compact' || saved === 'comfortable' || saved === 'default') return saved;
+    return 'default';
+  }
+
+  function setDensity(d, persist) {
+    const next = (d === 'compact' || d === 'comfortable') ? d : 'default';
+    if (next === 'default') delete document.documentElement.dataset.density;
+    else document.documentElement.dataset.density = next;
+    if (persist !== false) writeStorage(DENSITY_KEY, next);
+    syncPopover();
+    if (typeof HX.reflowToolbars === 'function') HX.reflowToolbars();
+    if (HX.arrange) HX.arrange.dirty = true;
+    if (HX.emit) HX.emit('density', next);
+    return next;
+  }
+
+  function getCustomColors() {
+    try {
+      const raw = readStorage(CUSTOM_COLORS_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (e) { return {}; }
+  }
+
+  function applyCustomColors(colors, persist) {
+    const clean = {};
+    const validHex = /^#[0-9a-fA-F]{6}$/;
+    CUSTOM_COLOR_FIELDS.forEach((f) => {
+      const v = colors && colors[f.token];
+      if (typeof v === 'string' && validHex.test(v.trim())) {
+        clean[f.token] = v.trim();
+        document.documentElement.style.setProperty(f.token, v.trim());
+      } else {
+        document.documentElement.style.removeProperty(f.token);
+      }
+    });
+    if (persist !== false) {
+      if (Object.keys(clean).length) writeStorage(CUSTOM_COLORS_KEY, JSON.stringify(clean));
+      else try { localStorage.removeItem(CUSTOM_COLORS_KEY); } catch (e) {}
+    }
+    syncPopover();
+    if (HX.emit) HX.emit('theme', getTheme());
+    return clean;
+  }
+
+  function resetCustomColors() {
+    return applyCustomColors({}, true);
+  }
+
+  function exportThemeJson() {
+    return JSON.stringify({
+      version: 1,
+      theme: getTheme(),
+      scheme: getScheme(),
+      density: getDensity(),
+      customColors: getCustomColors(),
+    }, null, 2);
+  }
+
+  function importThemeJson(raw) {
+    try {
+      const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (!obj || typeof obj !== 'object') return false;
+      if (obj.theme && THEME_IDS.has(obj.theme)) applyTheme(obj.theme, true);
+      if (obj.scheme && SCHEME_IDS.has(obj.scheme)) applyScheme(obj.scheme, true);
+      if (obj.density) setDensity(obj.density, true);
+      if (obj.customColors && typeof obj.customColors === 'object') applyCustomColors(obj.customColors, true);
+      return true;
+    } catch (e) { return false; }
+  }
+
   let popEl = null;
   let anchorEl = null;
   let zoomPopEl = null;
@@ -84,6 +174,19 @@
       const on = b.dataset.schemePick === curS;
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', String(on));
+    });
+    const curD = getDensity();
+    popEl.querySelectorAll('[data-density-pick]').forEach((b) => {
+      const on = b.dataset.densityPick === curD;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    const customMap = getCustomColors();
+    const cs = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+    popEl.querySelectorAll('[data-custom-token]').forEach((inp) => {
+      const tok = inp.dataset.customToken;
+      const val = customMap[tok] || (cs && cs.getPropertyValue(tok).trim()) || inp.dataset.fallback || '#161a22';
+      if (/^#[0-9a-fA-F]{6}$/.test(val) && document.activeElement !== inp) inp.value = val;
     });
   }
 
@@ -258,6 +361,92 @@
       sGrid.appendChild(b);
     });
     el.appendChild(sGrid);
+
+    /* UI Density selector */
+    const dHead = document.createElement('div');
+    dHead.className = 'theme-pop-h';
+    dHead.textContent = 'UI Density';
+    el.appendChild(dHead);
+
+    const dRow = document.createElement('div');
+    dRow.className = 'theme-density-row';
+    DENSITIES.forEach((d) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'scheme-chip';
+      b.dataset.densityPick = d.id;
+      b.textContent = d.label;
+      b.addEventListener('click', () => setDensity(d.id, true));
+      dRow.appendChild(b);
+    });
+    el.appendChild(dRow);
+
+    /* Collapsible Custom Theme Color Builder + Export/Import */
+    const customBox = document.createElement('details');
+    customBox.className = 'theme-custom-box';
+    const customSum = document.createElement('summary');
+    customSum.className = 'theme-pop-h theme-custom-sum';
+    customSum.textContent = 'Customize Colors & Export…';
+    customBox.appendChild(customSum);
+
+    const pickGrid = document.createElement('div');
+    pickGrid.className = 'theme-custom-grid';
+    CUSTOM_COLOR_FIELDS.forEach((f) => {
+      const row = document.createElement('label');
+      row.className = 'theme-custom-row';
+      const span = document.createElement('span');
+      span.textContent = f.label;
+      const inp = document.createElement('input');
+      inp.type = 'color';
+      inp.className = 'theme-color-inp';
+      inp.dataset.customToken = f.token;
+      inp.dataset.fallback = f.fallback;
+      inp.value = f.fallback;
+      inp.addEventListener('input', () => {
+        const cur = getCustomColors();
+        cur[f.token] = inp.value;
+        applyCustomColors(cur, true);
+      });
+      row.appendChild(span);
+      row.appendChild(inp);
+      pickGrid.appendChild(row);
+    });
+    customBox.appendChild(pickGrid);
+
+    const actRow = document.createElement('div');
+    actRow.className = 'theme-custom-acts';
+    const mkAct = (label, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'scheme-chip';
+      b.textContent = label;
+      b.addEventListener('click', fn);
+      return b;
+    };
+    actRow.appendChild(mkAct('Reset', () => {
+      resetCustomColors();
+      if (HX.toast) HX.toast('Custom theme colors reset');
+    }));
+    actRow.appendChild(mkAct('Copy JSON', () => {
+      const txt = exportThemeJson();
+      if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => HX.toast && HX.toast('Theme JSON copied to clipboard')).catch(() => {});
+      } else if (HX.toast) {
+        HX.toast('Theme JSON ready');
+      }
+    }));
+    actRow.appendChild(mkAct('Import…', () => {
+      if (typeof window === 'undefined' || typeof window.prompt !== 'function') return;
+      const raw = window.prompt('Paste HypnoMix Theme JSON:');
+      if (!raw) return;
+      if (importThemeJson(raw)) {
+        if (HX.toast) HX.toast('Imported custom theme');
+      } else if (HX.toast) {
+        HX.toast('Invalid theme JSON');
+      }
+    }));
+    customBox.appendChild(actRow);
+    el.appendChild(customBox);
 
     document.body.appendChild(el);
     popEl = el;
@@ -485,9 +674,12 @@
     }
   });
 
-  /* Apply initial saved theme & scheme */
+  /* Apply initial saved theme, scheme, density & custom colors */
   applyTheme(getTheme(), false);
   applyScheme(getScheme(), false);
+  setDensity(getDensity(), false);
+  const savedCustom = getCustomColors();
+  if (Object.keys(savedCustom).length) applyCustomColors(savedCustom, false);
 
   /* Native macOS unified titlebar: drag window from empty .appbar space & double-click to zoom */
   if (typeof document !== 'undefined' && document.addEventListener) {
@@ -520,6 +712,13 @@
     SCHEME_KEY,
     getTheme,
     getScheme,
+    getDensity,
+    setDensity,
+    getCustomColors,
+    applyCustomColors,
+    resetCustomColors,
+    exportThemeJson,
+    importThemeJson,
     isLightTheme,
     applyTheme,
     applyScheme,

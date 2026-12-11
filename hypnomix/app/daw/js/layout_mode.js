@@ -14,12 +14,17 @@
   const HX = rootWin.HX || (rootWin.HX = {});
 
   const STORAGE_KEY = 'hx_layout_mode';
+  const WORKSPACES_KEY = 'hx_custom_workspaces';
+  const HDR_FIELDS_KEY = 'hx_hdr_fields';
+  const DEFAULT_HDR_FIELDS = { number: true, pan: true, meter: true, auto: true };
   const EMULATOR_SHORT_LABELS = {
     default: 'Native',
     gb: 'GB-style',
     logic: 'Logic',
     pt: 'PT',
     ableton: 'Live 12',
+    fl: 'FL',
+    reaper: 'REAPER',
   };
 
   let initialized = false;
@@ -621,6 +626,190 @@
     }
   }
 
+  function getHeaderFields() {
+    try {
+      const raw = readStorage(HDR_FIELDS_KEY);
+      if (!raw) return Object.assign({}, DEFAULT_HDR_FIELDS);
+      return Object.assign({}, DEFAULT_HDR_FIELDS, JSON.parse(raw));
+    } catch (_) { return Object.assign({}, DEFAULT_HDR_FIELDS); }
+  }
+
+  function applyHeaderFields(fields, persist) {
+    const f = Object.assign({}, DEFAULT_HDR_FIELDS, fields || {});
+    const app = query('#app');
+    if (app && app.dataset) {
+      Object.keys(DEFAULT_HDR_FIELDS).forEach((k) => {
+        const attr = 'hideHdr' + k.charAt(0).toUpperCase() + k.slice(1);
+        if (f[k] === false) app.dataset[attr] = '1';
+        else delete app.dataset[attr];
+      });
+    }
+    if (persist !== false) writeStorage(HDR_FIELDS_KEY, JSON.stringify(f));
+    return f;
+  }
+
+  function setHeaderField(field, visible) {
+    if (!Object.prototype.hasOwnProperty.call(DEFAULT_HDR_FIELDS, field)) return getHeaderFields();
+    const cur = getHeaderFields();
+    cur[field] = !!visible;
+    return applyHeaderFields(cur, true);
+  }
+
+  function listWorkspaces() {
+    try {
+      const raw = readStorage(WORKSPACES_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) { return []; }
+  }
+
+  function saveWorkspace(name) {
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return null;
+    const app = query('#app');
+    const snap = {
+      name: cleanName,
+      view: getCurrentView(),
+      layoutMode: get(),
+      emulator: (HX.emulator && typeof HX.emulator.get === 'function') ? HX.emulator.get() : 'default',
+      browserMin: !!(app && app.classList && app.classList.contains('browser-min')),
+      bottomMin: !!(app && app.classList && app.classList.contains('bottom-min')),
+      dockMin: !!(app && app.classList && app.classList.contains('dock-min')),
+      density: (HX.themes && typeof HX.themes.getDensity === 'function') ? HX.themes.getDensity() : 'default',
+      hdrFields: getHeaderFields(),
+    };
+    const list = listWorkspaces().filter((w) => w && w.name !== cleanName);
+    list.push(snap);
+    writeStorage(WORKSPACES_KEY, JSON.stringify(list.slice(-12)));
+    renderCustomWorkspaceMenu();
+    if (typeof HX.toast === 'function') HX.toast('Saved workspace "' + cleanName + '"');
+    return snap;
+  }
+
+  function loadWorkspace(name) {
+    const snap = listWorkspaces().find((w) => w && w.name === name);
+    if (!snap) return false;
+    if (snap.emulator && HX.emulator && typeof HX.emulator.set === 'function') HX.emulator.set(snap.emulator, { silent: true });
+    if (snap.layoutMode) set(snap.layoutMode, { silent: true });
+    if (snap.view && typeof HX.setView === 'function') HX.setView(snap.view);
+    if (snap.density && HX.themes && typeof HX.themes.setDensity === 'function') HX.themes.setDensity(snap.density, true);
+    if (snap.hdrFields) applyHeaderFields(snap.hdrFields, true);
+    const app = query('#app');
+    if (app && app.classList) {
+      app.classList.toggle('browser-min', !!snap.browserMin);
+      app.classList.toggle('bottom-min', !!snap.bottomMin);
+      app.classList.toggle('dock-min', !!snap.dockMin);
+    }
+    if (typeof HX.syncPanelToggles === 'function') HX.syncPanelToggles();
+    if (typeof HX.reflowToolbars === 'function') HX.reflowToolbars();
+    if (typeof HX.toast === 'function') HX.toast('Loaded workspace "' + snap.name + '"');
+    return true;
+  }
+
+  function deleteWorkspace(name) {
+    const next = listWorkspaces().filter((w) => w && w.name !== name);
+    writeStorage(WORKSPACES_KEY, JSON.stringify(next));
+    renderCustomWorkspaceMenu();
+  }
+
+  function renderCustomWorkspaceMenu() {
+    const pop = query('#emulatorPop');
+    if (!pop || typeof pop.appendChild !== 'function' || typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+    let host = pop.querySelector('#customWorkspaceMenuGroup');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'customWorkspaceMenuGroup';
+      pop.appendChild(host);
+    }
+    while (host.firstChild) host.removeChild(host.firstChild);
+
+    const sep = document.createElement('div');
+    sep.className = 'top-pop-sep';
+    sep.setAttribute('role', 'separator');
+    host.appendChild(sep);
+
+    const hdr = document.createElement('div');
+    hdr.className = 'top-pop-h';
+    hdr.textContent = 'Custom Workspaces';
+    host.appendChild(hdr);
+
+    listWorkspaces().forEach((w) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'top-pop-item custom-ws-item';
+      btn.setAttribute('role', 'menuitem');
+      const sp = document.createElement('span');
+      sp.textContent = w.name;
+      const del = document.createElement('kbd');
+      del.textContent = '×';
+      del.title = 'Delete workspace ' + w.name;
+      del.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        deleteWorkspace(w.name);
+      });
+      btn.appendChild(sp);
+      btn.appendChild(del);
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        loadWorkspace(w.name);
+        closeLayoutMenu(false);
+      });
+      host.appendChild(btn);
+    });
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.id = 'btnSaveWorkspacePreset';
+    saveBtn.className = 'top-pop-item';
+    saveBtn.setAttribute('role', 'menuitem');
+    const sLbl = document.createElement('span');
+    sLbl.textContent = '+ Save Current Workspace…';
+    saveBtn.appendChild(sLbl);
+    saveBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (typeof rootWin.prompt !== 'function') return;
+      const nm = rootWin.prompt('Name for this workspace preset:', 'My Mix Setup');
+      if (nm && nm.trim()) saveWorkspace(nm.trim());
+    });
+    host.appendChild(saveBtn);
+
+    const sep2 = document.createElement('div');
+    sep2.className = 'top-pop-sep';
+    sep2.setAttribute('role', 'separator');
+    host.appendChild(sep2);
+
+    const hdr2 = document.createElement('div');
+    hdr2.className = 'top-pop-h';
+    hdr2.textContent = 'Track Header Fields';
+    host.appendChild(hdr2);
+
+    const curFields = getHeaderFields();
+    [
+      ['number', 'Track Numbers'],
+      ['pan', 'Pan Controls'],
+      ['meter', 'Level Meters'],
+      ['auto', 'Automation Toggle'],
+    ].forEach(([key, label]) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'top-pop-item' + (curFields[key] !== false ? ' on' : '');
+      item.setAttribute('role', 'menuitemcheckbox');
+      item.setAttribute('aria-checked', String(curFields[key] !== false));
+      const sp = document.createElement('span');
+      sp.textContent = label;
+      const kb = document.createElement('kbd');
+      kb.textContent = curFields[key] !== false ? 'Shown' : 'Hidden';
+      item.appendChild(sp);
+      item.appendChild(kb);
+      item.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        setHeaderField(key, curFields[key] === false);
+        renderCustomWorkspaceMenu();
+      });
+      host.appendChild(item);
+    });
+  }
+
   function init() {
     const mode = get();
     const docEl = getDocEl();
@@ -630,7 +819,9 @@
     if (HX.S && HX.S.ui) {
       HX.S.ui.layoutMode = mode;
     }
+    applyHeaderFields(getHeaderFields(), false);
     bindEvents();
+    renderCustomWorkspaceMenu();
     if (mode === 'simple') {
       applyPanelsForMode('simple');
     }
@@ -648,6 +839,12 @@
     isSimple,
     sync,
     openMenu,
+    saveWorkspace,
+    loadWorkspace,
+    deleteWorkspace,
+    listWorkspaces,
+    getHeaderFields,
+    setHeaderField,
   };
 
   if (typeof document !== 'undefined' && document) {

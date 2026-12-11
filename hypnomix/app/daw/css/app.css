@@ -8753,3 +8753,25 @@ footer.status .ptog.gen-pill.on {
     .pr-lane-cv { height: 34px; }
   }
 }
+
+/* ── Ultimate Customization Suite: UI Density, Custom Theme Builder, Shortcut Rebinding & Track Header Fields ── */
+:root[data-density="compact"] { --s1: 2px; --s2: 4px; --s3: 6px; --s4: 9px; }
+:root[data-density="comfortable"] { --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; }
+.theme-density-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-bottom: 6px; }
+.theme-custom-box { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 4px; }
+.theme-custom-sum { cursor: pointer; list-style: none; }
+.theme-custom-grid { display: flex; flex-direction: column; gap: 4px; padding: 4px 2px 6px; }
+.theme-custom-row { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--tx1); gap: 8px; }
+.theme-color-inp { width: 34px; height: 20px; padding: 0; border: 1px solid var(--line2); border-radius: 3px; background: transparent; cursor: pointer; }
+.theme-custom-acts { display: flex; gap: 4px; flex-wrap: wrap; }
+.help-keymap { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.kb-search { flex: 1 1 200px; min-width: 140px; height: 26px; padding: 0 8px; border-radius: var(--r2); border: 1px solid var(--line2); background: var(--bg0); color: var(--tx0); font-size: 11.5px; }
+.help .k kbd.rebindable { cursor: pointer; border-color: var(--line2); }
+.help .k kbd.rebindable:hover { border-color: var(--acc); color: var(--tx0); }
+.help .k kbd.custom { border-color: var(--acc); color: var(--acc); }
+.help .k kbd.capturing { background: var(--acc); color: var(--acc-ink, #121212); border-color: var(--acc); }
+#app[data-hide-hdr-number="1"] .th .th-num { display: none !important; }
+#app[data-hide-hdr-pan="1"] .th .pan-ctl,
+#app[data-hide-hdr-pan="1"] .th .emu-logic-pan { display: none !important; }
+#app[data-hide-hdr-meter="1"] .th .meter-v { display: none !important; }
+#app[data-hide-hdr-auto="1"] .th .tog.au { display: none !important; }

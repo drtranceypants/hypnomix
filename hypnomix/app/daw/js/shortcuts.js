@@ -271,9 +271,97 @@
     return shift === needShift && e.key === keyPart;
   };
 
+  const CUSTOM_BINDS_KEY = 'hx_custom_binds';
+  function loadCustomBinds() {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(CUSTOM_BINDS_KEY) : null;
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (e) { return {}; }
+  }
+  let customBinds = loadCustomBinds();
+  function saveCustomBinds() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        if (Object.keys(customBinds).length) localStorage.setItem(CUSTOM_BINDS_KEY, JSON.stringify(customBinds));
+        else localStorage.removeItem(CUSTOM_BINDS_KEY);
+      }
+    } catch (e) {}
+  }
+  function eventToKeyToken(e) {
+    if (!e || !e.key) return null;
+    if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return null;
+    const parts = [];
+    if (e.metaKey || e.ctrlKey) parts.push('Mod');
+    if (e.altKey) parts.push('Alt');
+    if (e.shiftKey && e.key.length > 1 || (e.shiftKey && /^[a-zA-Z0-9]$/.test(e.key))) parts.push('Shift');
+    let k = e.key === ' ' ? 'Space' : (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+    parts.push(k);
+    const token = parts.join('+');
+    const sym = (parts.includes('Mod') ? '⌘' : '') + (parts.includes('Alt') ? '⌥' : '') + (parts.includes('Shift') ? '⇧' : '')
+      + (k === 'Backspace' ? '⌫' : k === 'Enter' ? '↩' : k === 'Escape' ? 'Esc' : k);
+    return { token, keys: sym };
+  }
+  HX.getCustomBinds = function () { return Object.assign({}, customBinds); };
+  HX.rebindAction = function (action, token, displayKeys) {
+    if (!action || !token) return { ok: false, conflict: null };
+    const km = HX.keymaps[activeKeymap] || HX.keymaps[DEFAULT_KEYMAP];
+    let conflict = null;
+    if (km && km.actions) {
+      Object.keys(km.actions).forEach((other) => {
+        if (other === action) return;
+        const spec = customBinds[other] || km.actions[other];
+        if (spec && Array.isArray(spec.binds) && spec.binds.includes(token)) conflict = other;
+      });
+    }
+    customBinds[action] = { keys: displayKeys || token, binds: [token] };
+    saveCustomBinds();
+    syncShortcutsToKeymap();
+    if (HX.emit) HX.emit('keymap', activeKeymap);
+    return { ok: true, conflict };
+  };
+  HX.resetActionBind = function (action) {
+    if (action && customBinds[action]) {
+      delete customBinds[action];
+      saveCustomBinds();
+      syncShortcutsToKeymap();
+      if (HX.emit) HX.emit('keymap', activeKeymap);
+    }
+  };
+  HX.resetAllCustomBinds = function () {
+    customBinds = {};
+    saveCustomBinds();
+    syncShortcutsToKeymap();
+    if (HX.emit) HX.emit('keymap', activeKeymap);
+  };
+  HX.exportKeymapJson = function () {
+    return JSON.stringify({ version: 1, keymap: activeKeymap, customBinds }, null, 2);
+  };
+  HX.importKeymapJson = function (raw) {
+    try {
+      const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (!obj || typeof obj !== 'object') return false;
+      if (obj.keymap && HX.keymaps[obj.keymap]) HX.setKeymap(obj.keymap);
+      if (obj.customBinds && typeof obj.customBinds === 'object') {
+        customBinds = {};
+        Object.keys(obj.customBinds).forEach((k) => {
+          const v = obj.customBinds[k];
+          if (v && Array.isArray(v.binds) && v.binds.length) {
+            customBinds[k] = { keys: String(v.keys || v.binds[0]), binds: v.binds.map(String) };
+          }
+        });
+        saveCustomBinds();
+        syncShortcutsToKeymap();
+        if (HX.emit) HX.emit('keymap', activeKeymap);
+      }
+      return true;
+    } catch (e) { return false; }
+  };
+
   HX.matchAction = function (e, action) {
     const km = HX.keymaps[activeKeymap] || HX.keymaps[DEFAULT_KEYMAP];
-    const spec = km && km.actions && km.actions[action];
+    const spec = customBinds[action] || (km && km.actions && km.actions[action]);
     if (!spec || !spec.binds) return false;
     if (action === 'switchView' && e && e.key === 'Tab' && !e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey && e.target) {
       const target = (typeof document !== 'undefined' && document.activeElement) ? document.activeElement : e.target;
@@ -473,14 +561,14 @@
     const km = HX.keymaps[activeKeymap] || HX.keymaps[DEFAULT_KEYMAP];
     if (!km || !km.actions) return;
     HX.SHORTCUTS.forEach((item) => {
-      if (item.action && km.actions[item.action]) {
-        const spec = km.actions[item.action];
+      if (item.action && (customBinds[item.action] || km.actions[item.action])) {
+        const spec = customBinds[item.action] || km.actions[item.action];
         item.keys = spec.keys;
         item.binds = spec.binds.slice();
       } else if (item.actions && item.actions.length) {
         const ks = [], bs = [];
         item.actions.forEach((a) => {
-          const spec = km.actions[a];
+          const spec = customBinds[a] || km.actions[a];
           if (spec) {
             ks.push(spec.keys);
             spec.binds.forEach((b) => bs.push(b));
@@ -495,15 +583,31 @@
   }
   syncShortcutsToKeymap();
 
-  function renderShortcutCols(cols) {
+  let capturingAction = null;
+  function renderShortcutCols(cols, filterText) {
     if (cols.replaceChildren) cols.replaceChildren(); else cols.innerHTML = '';
+    const q = String(filterText || '').trim().toLowerCase();
     let lastGroup = null;
     HX.SHORTCUTS.forEach((item) => {
+      if (q) {
+        const hay = (item.group + ' ' + item.label + ' ' + item.keys).toLowerCase();
+        if (!hay.includes(q)) return;
+      }
       if (item.group !== lastGroup) {
         lastGroup = item.group;
         cols.append(h('div.grp.label', null, item.group));
       }
-      cols.append(h('div.k', null, h('span', null, item.label), h('kbd', null, prettyKey(item.keys))));
+      const isCustom = !!(item.action && customBinds[item.action]);
+      const kbd = h('kbd' + (item.action ? '.rebindable' : '') + (isCustom ? '.custom' : ''), {
+        title: item.action ? 'Click to rebind shortcut (Esc to cancel)' : null,
+        onclick: item.action ? (ev) => {
+          ev.stopPropagation();
+          capturingAction = item.action;
+          kbd.textContent = 'Press keys…';
+          kbd.classList.add('capturing');
+        } : null,
+      }, prettyKey(item.keys));
+      cols.append(h('div.k', null, h('span', null, item.label), kbd));
     });
   }
 
@@ -544,7 +648,7 @@
     prevFocus = document.activeElement;
     syncShortcutsToKeymap();
     const cols = h('div.cols');
-    renderShortcutCols(cols);
+    renderShortcutCols(cols, '');
     const keymapSel = h('select#keymapSel', {
       'aria-label': 'DAW keymap preset',
       onchange: (e) => HX.setKeymap(e.target.value),
@@ -554,9 +658,52 @@
       return opt;
     }));
     keymapSel.value = activeKeymap;
+    const searchInp = h('input#kbSearch.kb-search', {
+      type: 'search',
+      placeholder: 'Search shortcuts… (click any highlighted key to rebind)',
+      'aria-label': 'Filter keyboard shortcuts',
+      oninput: (e) => renderShortcutCols(cols, e.target.value),
+    });
+    const resetBindsBtn = h('button.btn', {
+      type: 'button',
+      title: 'Reset all custom key bindings to preset defaults',
+      onclick: () => {
+        HX.resetAllCustomBinds();
+        renderShortcutCols(cols, searchInp.value);
+        if (HX.toast) HX.toast('Custom shortcuts reset');
+      },
+    }, 'Reset Custom');
+    const expBindsBtn = h('button.btn', {
+      type: 'button',
+      title: 'Copy keymap JSON to clipboard',
+      onclick: () => {
+        const txt = HX.exportKeymapJson();
+        if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(() => HX.toast && HX.toast('Keymap JSON copied')).catch(() => {});
+        } else if (HX.toast) HX.toast('Keymap JSON ready');
+      },
+    }, 'Export');
+    const impBindsBtn = h('button.btn', {
+      type: 'button',
+      title: 'Import keymap JSON',
+      onclick: () => {
+        if (typeof window === 'undefined' || typeof window.prompt !== 'function') return;
+        const raw = window.prompt('Paste HypnoMix Keymap JSON:');
+        if (!raw) return;
+        if (HX.importKeymapJson(raw)) {
+          keymapSel.value = activeKeymap;
+          renderShortcutCols(cols, searchInp.value);
+          if (HX.toast) HX.toast('Imported keymap');
+        } else if (HX.toast) HX.toast('Invalid keymap JSON');
+      },
+    }, 'Import');
     const presetRow = h('div.help-keymap', null,
       h('label', { for: 'keymapSel' }, 'Keymap preset'),
-      keymapSel);
+      keymapSel,
+      searchInp,
+      resetBindsBtn,
+      expBindsBtn,
+      impBindsBtn);
     const closeBtn = h('button.btn.help-close', { type: 'button', 'aria-label': 'Close shortcuts', onclick: HX.hideHelp }, 'Close');
     const dialog = h('div.help', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Keyboard shortcuts', tabindex: '-1' },
       h('h3', null, 'Keyboard shortcuts', h('small', null, 'Esc to close'), closeBtn),
@@ -564,15 +711,37 @@
       cols);
     o.replaceChildren(dialog);
     o.hidden = false;
+    capturingAction = null;
     HX.emit('help', o);
     o.onclick = (e) => { if (e.target === o) HX.hideHelp(); };
     /* the list takes the keyboard while it is open: Esc and ? close it whatever has the focus, and Tab goes round the
        list's own controls (Close, keymap picker, the tour button), never to the page behind it */
     o.onkeydown = (e) => {
+      if (capturingAction) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          capturingAction = null;
+          renderShortcutCols(cols, searchInp.value);
+          return;
+        }
+        const parsed = eventToKeyToken(e);
+        if (!parsed) return;
+        const act = capturingAction;
+        capturingAction = null;
+        const res = HX.rebindAction(act, parsed.token, parsed.keys);
+        renderShortcutCols(cols, searchInp.value);
+        if (HX.toast) {
+          HX.toast(res.conflict
+            ? 'Bound ' + parsed.keys + ' (also used by ' + res.conflict + ')'
+            : 'Bound ' + act + ' → ' + parsed.keys);
+        }
+        return;
+      }
       if (e.key === 'Escape' || (e.key === '?' && !typing())) { e.preventDefault(); e.stopPropagation(); HX.hideHelp(); return; }
       if (e.key !== 'Tab') return;
       e.preventDefault(); e.stopPropagation();
-      const f = [...o.querySelectorAll('button, a[href], select, [tabindex]')].filter((x) => x !== dialog && !x.disabled && x.tabIndex >= 0);
+      const f = [...o.querySelectorAll('button, a[href], select, input, [tabindex]')].filter((x) => x !== dialog && !x.disabled && x.tabIndex >= 0);
       if (!f.length) { dialog.focus(); return; }
       const i = f.indexOf(document.activeElement);
       f[i < 0 ? (e.shiftKey ? f.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
