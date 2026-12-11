@@ -198,6 +198,14 @@
   display: none;
 }
 
+/* Mixer & Session toolbars in Simple Mode: hide pro-only Delay/CPU/Auto-Scenes/Auto-Switch controls */
+:root[data-layout-mode="simple"] .mx-bar #btnTrackDelay,
+:root[data-layout-mode="simple"] .mx-bar #btnTrackCpu,
+:root[data-layout-mode="simple"] .sg-bar .sg-auto-scenes-btn,
+:root[data-layout-mode="simple"] .sg-bar .sg-autoswitch-btn {
+  display: none;
+}
+
 /* Footer status bar in Simple Mode: keep Ask AI, Library, Devices & Fit toggles crisp;
    hide pro Knobs/Controllers/Layout-presets/Monitor buttons (all remain reachable in menus). */
 :root[data-layout-mode="simple"] footer.status #togControls,

@@ -319,8 +319,9 @@
   box-shadow: 0 0 8px #38bdf8, 0 0 14px rgba(56, 189, 248, 0.7);
 }
 
-/* Presets Select & History Badge */
-.mr-preset-select {
+/* Presets & Toolbar Selects + History Badge */
+.mr-preset-select,
+.mr-tb-select {
   min-height: clamp(24px, calc(28px * var(--mr-scale)), 36px);
   max-width: clamp(140px, calc(185px * var(--mr-scale)), 240px);
   padding: 0 8px;
