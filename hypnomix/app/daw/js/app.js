@@ -3132,8 +3132,13 @@
 
   const bbtEl = HX.$('#posBBT'), timeEl = HX.$('#posTime');
   if (HX.cpuMeter) HX.cpuMeter.init();
-  HX.onFrame((beat, dt, now) => {
+  let _lastClockBeat = NaN, _lastClockTempo = NaN, _lastClockMeter = '';
+  HX.onFrame((beat) => {
     if (typeof document !== 'undefined' && document.hidden) return;
+    const tempo = S.session ? S.session.tempo : 120;
+    const meter = S.session && S.session.meter ? (S.session.meter[0] + '/' + S.session.meter[1]) : '4/4';
+    if (beat === _lastClockBeat && tempo === _lastClockTempo && meter === _lastClockMeter) return;
+    _lastClockBeat = beat; _lastClockTempo = tempo; _lastClockMeter = meter;
     const b = HX.bbtStr(beat); if (bbtEl.textContent !== b) bbtEl.textContent = b;
     const t = HX.timeStr(HX.beatsToSec(beat)); if (timeEl.textContent !== t) timeEl.textContent = t;
   });

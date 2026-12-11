@@ -6445,7 +6445,9 @@
   });
 
   const mctx = new WeakMap();
+  const SES_SILENT_METER = Object.freeze({ l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false });
   HX.onFrame((beat) => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const djPeekSession = S.ui.view === 'dj' && HX.djState && HX.djState.peek === 'session';
     if ((S.ui.view !== 'session' && !djPeekSession) || !grid) return;
     // Batch layout reads BEFORE style mutations so Session view never triggers 60fps synchronous reflow
@@ -6455,7 +6457,7 @@
       if (!t || !cv) continue;
       const mw = cv._mwCached || (cv._mwCached = Math.max(6, Math.round(cv.clientWidth || 7)));
       const mh = cv._mhCached || (cv._mhCached = Math.max(22, Math.round(cv.clientHeight || 64)));
-      meterJobs.push({ cv, mw, mh, m: t.mute ? { l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false } : t.meter });
+      meterJobs.push({ cv, mw, mh, m: t.mute ? SES_SILENT_METER : t.meter });
     }
     /* O(active) per-frame updates: compute each active slot's info ONCE per frame and update both .prog and .tstat (zero DOM queries or rebuilds) */
     const frameNow = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();

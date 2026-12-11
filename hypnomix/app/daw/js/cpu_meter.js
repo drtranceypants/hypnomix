@@ -248,6 +248,7 @@
 
     if (typeof HX.onFrame === 'function') {
       HX.onFrame((beat, dt, now) => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         if (HX.mcp && HX.mcp.connected) return;
         stepDemo(now);
       });

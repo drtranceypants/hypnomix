@@ -5131,12 +5131,23 @@
     A.dirty = true;
   };
 
-  /* ── per frame ── */
+  /* ── per frame (zero per-frame heap allocations & zero redundant layout reads) ── */
   const meterCtx = new WeakMap();      // keyed by the canvas: a re-built header takes its context with it
+  const SILENT_METER = Object.freeze({ l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false });
+  const _mCv = [], _mH = [], _mData = [];
+  let _cachedLanesW = 0;
+  const _invLanesW = () => { _cachedLanesW = 0; };
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', _invLanesW);
+  HX.on('scale', _invLanesW);
+  HX.on('view', _invLanesW);
+  HX.on('emulator', _invLanesW);
+  HX.on('layout-mode', _invLanesW);
   HX.onFrame((beat) => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const djPeekArrange = S.ui.view === 'dj' && HX.djState && HX.djState.peek === 'arrange';
     if ((S.ui.view !== 'arrange' && !djPeekArrange) || !lanesWrap) return;
-    const w = lanesWrap.clientWidth;
+    if (A.dirty || !_cachedLanesW) _cachedLanesW = lanesWrap.clientWidth || 0;
+    const w = _cachedLanesW;
     if (w <= 0) return;
     if (A.isFollowing() && HX.T.playing) {
       const next = A.pageScroll(beat, S.ui.scrollX, S.ui.zoom, w, S.session.lengthBeats);
@@ -5158,13 +5169,18 @@
       }
     }
     // Read visible header meter heights BEFORE mutating playhead styles (prevents 60fps synchronous reflow)
-    const meterJobs = [];
+    let mCount = 0;
     for (const id in hdrRefs) {
       const r = hdrRefs[id], cv = r.meter;
       if (!HX.isVisible(cv)) continue;                 // scrolled out of view: nothing to draw
       const t = HX.track(id); if (!t) continue;
       const mh = r._mh || (r._mh = cv.clientHeight);
-      if (mh > 0) meterJobs.push({ cv, mh, m: t.mute ? { l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false } : t.meter });
+      if (mh > 0) {
+        _mCv[mCount] = cv;
+        _mH[mCount] = mh;
+        _mData[mCount] = t.mute ? SILENT_METER : t.meter;
+        mCount++;
+      }
     }
     const x = X(beat);
     const vis = x >= 0 && x <= w;
@@ -5188,12 +5204,13 @@
       }
     }
     // header meters
-    for (let i = 0; i < meterJobs.length; i++) {
-      const { cv, mh, m } = meterJobs[i];
+    for (let i = 0; i < mCount; i++) {
+      const cv = _mCv[i], mh = _mH[i], m = _mData[i];
       let ctx = meterCtx.get(cv);
       if (!ctx || cv._h !== mh) { ctx = HX.fitCanvas(cv, 6, mh); meterCtx.set(cv, ctx); cv._h = mh; cv._ep = -1; }
       HX.drawMeterIfChanged(cv, ctx, 6, mh, m, { noTicks: true });
     }
+    for (let i = mCount; i < _mCv.length; i++) { _mCv[i] = null; _mData[i] = null; }
     if (videoState.open && videoState.srcUrl) {
       syncVideoTime(beat, !!(HX.T && HX.T.playing));
       if (videoPanelEl && videoPanelEl._tcEl) {
