@@ -3212,9 +3212,9 @@ button { cursor: default; }
 .view-mixer.fixed-w .strip.master { flex: 0 0 max(92px, calc(var(--mx-strip-w, 128px) * 0.9)); width: max(92px, calc(var(--mx-strip-w, 128px) * 0.9)); min-width: 92px; }
 .strip.sel { background: var(--bg2); }
 .strip.sel::before { content: ""; position: absolute; inset: 0; border: 1px solid var(--acc); opacity: .45; pointer-events: none; z-index: 5; }
-.strip .s-name { position: sticky; top: 0; z-index: 4; background: var(--bg1); height: calc(30px * var(--ui-scale)); display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s3); font-weight: 600; font-size: var(--fs-s); color: var(--tx0); border-bottom: 1px solid var(--line); border-top: 3px solid var(--c); white-space: nowrap; overflow: hidden; flex: none; }
+.strip .s-name { position: sticky; top: 0; z-index: 4; background: var(--bg1); height: calc(26px * var(--ui-scale)); display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3); font-weight: 600; font-size: 11.5px; color: var(--tx0); border-bottom: 1px solid var(--line); border-top: 3px solid var(--c); white-space: nowrap; overflow: hidden; flex: none; }
 .strip.sel .s-name { background: var(--bg2); }
-.strip .s-name span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), transparent 100%); }
+.strip .s-name span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-mask-image: none; mask-image: none; }
 .strip .s-sec { padding: 6px 8px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
 .strip .s-ins { flex: 0 0 auto; min-height: calc(92px * var(--ui-scale)); max-height: calc(96px * var(--ui-scale)); overflow: hidden; padding: 4px 5px; }
 .strip .s-sends { flex: none; min-height: var(--sends-h, auto); justify-content: flex-end; }
@@ -3476,8 +3476,7 @@ button { cursor: default; }
 .dev-t .led { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line2); background: var(--acc); padding: 0; flex: none; }
 .dev.off .dev-t .led { background: transparent; }
 .dev-t small { margin-left: auto; color: var(--tx3); font-size: clamp(10.5px, calc(10.5px * min(1.15, var(--ui-scale))), 12px); flex-shrink: 0; white-space: nowrap; }
-.dev-t .dev-act, .dev-t .dev-what { font-size: clamp(10.5px, calc(10.5px * min(1.15, var(--ui-scale))), 11.5px); }
-.dev-t .dev-what { min-width: 0; flex: 0 2 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-t .dev-act, .dev-t .dev-what { display: none; }
 .dev-t .dev-pre { height: auto !important; min-height: 18px; padding: 1px 6px; font-size: clamp(10.5px, calc(10.5px * min(1.15, var(--ui-scale))), 11.5px); line-height: 1.2; flex-shrink: 0; }
 .dev-t .dev-ab { height: auto; min-height: 18px; min-width: 20px; padding: 1px 5px; font-size: clamp(10.5px, calc(10.5px * min(1.15, var(--ui-scale))), 11.5px); font-weight: 700; line-height: 1.2; border-radius: 3px; border: 1px solid var(--line2); background: var(--bg2); color: var(--tx1); cursor: pointer; flex-shrink: 0; }
 .dev-t .dev-ab.on { border-color: var(--acc); color: var(--acc); background: var(--acc-2); }
@@ -4256,8 +4255,8 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
 .session-name { font-family: var(--serif); font-size: var(--fs-m); color: var(--tx0); letter-spacing: -.005em; }
 .session-name::before { font-family: var(--ui); font-size: var(--fs-s); }
 .as-head { height: calc(28px * var(--ui-scale)); }
-.as-head .t { font-family: var(--serif); font-weight: 400; font-size: var(--fs-m); }
-.msg.ai { font-family: var(--serif); font-size: var(--fs-s); line-height: 1.55; color: var(--tx0); }
+.as-head .t { font-family: var(--ui); font-weight: 600; font-size: 13px; letter-spacing: -.01em; }
+.msg.ai { font-family: var(--ui); font-size: 12.5px; line-height: 1.5; color: var(--tx0); }
 .msg.ai b { font-weight: 600; }
 .msg.ai .chips { font-family: var(--ui); }
 .msg.ai .reads { font: 400 var(--fs-2xs)/1.5 var(--mono); color: var(--tx3); display: flex; flex-direction: column; margin: 0 0 var(--s3); }
@@ -5499,6 +5498,29 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 #assistant, #assistant .as-body, #assistant .as-msg, #assistant p { font-family: var(--ui); }
 /* Prevent Master crossfader curve select from clipping "Constant Power" */
 .xf-curve-sel { font-size: 10.5px !important; padding: 1px 12px 1px 4px !important; max-width: 100%; }
+/* Hide crushed 1-letter "M." / "MI..." track sub-row in 3-row headers so controls & latency badge breathe cleanly */
+.th.th-3row .th-sub-row {
+  display: none !important;
+}
+
+/* Modern native mixer typography & crisp insert/toolbar polish */
+.mx-bar .mx-bar-btn,
+.mx-bar .mx-io-toggle {
+  font-size: 11px;
+  font-family: var(--ui);
+}
+
+.strip .ins {
+  font-size: 10.5px;
+  padding: 0 5px;
+}
+
+.strip .ins .ins-lbl {
+  text-overflow: ellipsis;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
 /* Status bar track/info label: clean UI sans-serif instead of monospace */
 footer.status #infoLine, footer.status .st-track, footer.status #selStatus, footer.status .status-sel { font-family: var(--ui) !important; font-weight: 500; }
 .th.th-3row {

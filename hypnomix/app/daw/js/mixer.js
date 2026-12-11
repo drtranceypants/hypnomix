@@ -1104,7 +1104,8 @@
     root.classList.toggle('mx-compact', curStripW < 86);
     if (fixedStripW && root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', curStripW + 'px');
     else if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
-    const widthVal = h('span.hx-width-val', null, curStripW + 'px');
+    const fmtStripScale = (px) => Math.round((px / 112) * 100) + '%';
+    const widthVal = h('span.hx-width-val', null, fmtStripScale(curStripW));
     const applyStripWidth = (rawW, persist) => {
       const mw = minStripW();
       const w = Math.max(mw, Math.min(320, Math.round(rawW)));
@@ -1116,7 +1117,7 @@
       if (root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', w + 'px');
       widthSlider.min = String(mw);
       widthSlider.value = String(w);
-      widthVal.textContent = w + 'px';
+      widthVal.textContent = fmtStripScale(w);
       if (persist !== false && HX.prefs) HX.prefs.set('mixStripW', w);
       raf(syncStripGrid);
     };
@@ -1140,7 +1141,7 @@
           if (HX.prefs) HX.prefs.set('mixStripW', null);
           widthSlider.min = String(mw);
           widthSlider.value = String(Math.max(mw, Math.min(320, ideal)));
-          widthVal.textContent = Math.min(220, ideal) + 'px';
+          widthVal.textContent = fmtStripScale(Math.min(220, ideal));
           if (mxEl) { mxEl.scrollLeft = 0; mxEl.scrollTop = 0; }
           syncStripGrid();
           raf(() => { syncFitWidth(); syncStripGrid(); });
@@ -1190,7 +1191,7 @@
       if (w >= 40) {
         const clamped = Math.max(mw, Math.min(320, w));
         widthSlider.value = String(clamped);
-        widthVal.textContent = w + 'px';
+        widthVal.textContent = fmtStripScale(w);
         root.classList.toggle('mx-compact', w < 86);
       }
     };
