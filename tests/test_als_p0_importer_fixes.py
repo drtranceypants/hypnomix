@@ -242,6 +242,64 @@ class TestAlsP0ImporterFixes(unittest.TestCase):
             self.assertEqual(tracks[1]["_stem_path"], stem_wav)
             self.assertTrue(tr["muted"])
 
+    def test_all_midi_tracks_always_get_unmuted_stem_and_muted_midi_by_default(self):
+        import numpy as np
+        import soundfile as sf
+        from hypnomix.project import als2ardour as A2A
+
+        with tempfile.TemporaryDirectory(prefix="hypnomix-all-midi-stems-") as td:
+            root = Path(td)
+            als_path = root / "Hollow.als"
+            als_path.write_bytes(b"")
+            song = {"path": als_path, "tracks": [], "bpm": 106.0, "tempo": [], "meter": (4, 4)}
+            w = A2A.Writer(song, root / "out", 48000, lambda *a: None, dry_midi_stems=True)
+            tmp_stems = root / "tmp_stems"
+            tmp_stems.mkdir()
+
+            # 1) Live VST3/AU instrument track with NO external stem -> still renders a stem, stem ON, MIDI muted
+            tr_inst = dict(
+                A2A.mixer(None, "2-Equator2"),
+                kind="midi", ardour_name="2-Equator2", live_id="tr-2", group=None, colour=0,
+                devices=[], plans=[], device_entries=[], el=None, delay=None, output=None,
+                clips=[], take_lanes=0, session_clips=0, return_index=None, sends=[],
+                regions=0, notes=4, _inst=True,
+            )
+            # 2) Drum track with external stem -> stem ON, MIDI muted
+            drum_wav = root / "drum_stem.wav"
+            sf.write(str(drum_wav), np.zeros((4800, 2), dtype=np.float32), 48000)
+            tr_drum = dict(
+                A2A.mixer(None, "1-Fly Situation Kit"),
+                kind="midi", ardour_name="1-Fly Situation Kit", live_id="tr-1", group=None, colour=0,
+                devices=[], plans=[], device_entries=[], el=None, delay=None, output=None,
+                clips=[], take_lanes=0, session_clips=0, return_index=None, sends=[],
+                regions=0, notes=4,
+            )
+            tracks = [tr_drum, tr_inst]
+            used = {"1-Fly Situation Kit", "2-Equator2"}
+
+            def fake_find(tr):
+                if tr["name"] == "1-Fly Situation Kit":
+                    return (drum_wav, True, None)
+                return (None, False, "no export")
+
+            def fake_render(tr, d):
+                p = Path(d) / (tr["name"] + "_rendered.wav")
+                sf.write(str(p), np.zeros((4800, 2), dtype=np.float32), 48000)
+                return p
+
+            with mock.patch.object(w, "find_track_stem", side_effect=fake_find), \
+                 mock.patch.object(w, "_render_dry_midi_track_wav", side_effect=fake_render):
+                w._insert_dry_midi_stem_tracks(tracks, used, tmp_stems)
+
+            by_name = {t["name"]: t for t in tracks}
+            self.assertIn("1-Fly Situation Kit (Stem)", by_name)
+            self.assertIn("2-Equator2 (Stem)", by_name)
+            # Stems ON (unmuted), MIDI tracks OFF (muted)
+            self.assertFalse(by_name["1-Fly Situation Kit (Stem)"]["muted"])
+            self.assertTrue(by_name["1-Fly Situation Kit"]["muted"])
+            self.assertFalse(by_name["2-Equator2 (Stem)"]["muted"])
+            self.assertTrue(by_name["2-Equator2"]["muted"])
+
 
 if __name__ == "__main__":
     unittest.main()

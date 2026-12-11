@@ -2270,35 +2270,25 @@ class Writer:
         tracks[:] = out
 
     def _insert_dry_midi_stem_tracks(self, tracks, used, tmp_stem_dir):
-        """When `dry_midi_stems=True`, create a companion audio stem track below every MIDI track:
-        - Normal instrument MIDI tracks without a post-FX stem export: MIDI stays UNMUTED, `<Name> (Dry Stem)` is MUTED.
-        - Drum tracks or tracks with a post-FX stem export: MIDI is MUTED and `<Name> (Stem)` is UNMUTED."""
-        from hypnomix.project import drum_kit as DK
+        """When `dry_midi_stems=True`, create a companion audio stem track below EVERY MIDI track (including drums
+        and live VST3/AU instrument tracks). By default the audio stem is ON (unmuted) and the MIDI track stays
+        OFF (muted) so playback matches Ableton immediately while keeping the full MIDI & plugin chain editable."""
         created = {}
         for tr in tracks:
             if tr["kind"] != "midi" or tr.get("_extra"):
                 continue
             stem_path, is_wet_export, why = self.find_track_stem(tr)
-            has_live_inst = bool(tr.get("_inst")) or any(
-                getattr(pl, "instrument", False) for pl in (tr.get("plans") or ())
-            )
             if stem_path is None:
-                if has_live_inst and not DK.is_drum_track(tr):
-                    # Real VST3/AU instrument track (e.g. Equator2) with no exported stem: keep the live
-                    # instrument MIDI track canonical instead of synthesizing a fake non-MPE placeholder stem.
-                    continue
                 stem_path = self._render_dry_midi_track_wav(tr, tmp_stem_dir)
                 is_wet_export = False
-            needs_stem_play = bool(tr.get("_drum_needs_stem_playback") or is_wet_export or DK.is_drum_track(tr))
-            suffix = " (Stem)" if needs_stem_play else " (Dry Stem)"
-            stem_name = f"{tr['name']}{suffix}"
+            stem_name = f"{tr['name']} (Stem)"
             base = legal(stem_name)
             aname, idx = base, 2
             while aname.lower() in {u.lower() for u in used}:
                 aname, idx = f"{base} {idx}", idx + 1
             used.add(aname)
-            # For dry stems (not post-FX Ableton exports), carry the MIDI track's post-instrument FX chain and
-            # track automation so EQ, compression, saturation, utility, and volume/pan/send automation stay active.
+            # For dry rendered stems (not post-FX Ableton exports), carry the MIDI track's post-instrument FX chain
+            # and track automation so EQ, compression, saturation, utility, and volume/pan/send automation stay active.
             if is_wet_export:
                 stem_plans = []
                 stem_auto = mixer(None, stem_name)["auto"]
@@ -2330,23 +2320,21 @@ class Writer:
                 return_index=None,
                 sends=[dict(s) for s in tr["sends"]],
                 auto=stem_auto,
-                muted=not needs_stem_play,
+                muted=False,
                 volume=1.0 if is_wet_export else tr["volume"],
                 pan=0.0 if is_wet_export else tr["pan"],
                 _extra=True,
                 _stem_path=stem_path,
                 regions=0,
             )
-            if needs_stem_play:
-                tr["muted"] = True
-                tr["auto"] = dict(tr["auto"], speaker=None)
-                tr["_active_stem_track"] = stem_tr
+            tr["muted"] = True
+            tr["auto"] = dict(tr["auto"], speaker=None)
+            tr["_active_stem_track"] = stem_tr
             tr["_stem_track"] = stem_tr
             if tr.get("_mpe_report_row") is not None:
                 tr["_mpe_report_row"]["why"] = why
-                if needs_stem_play:
-                    tr["_mpe_report_row"]["stem_file"] = stem_path.name
-                    tr["_mpe_report_row"]["stem_track"] = aname
+                tr["_mpe_report_row"]["stem_file"] = stem_path.name
+                tr["_mpe_report_row"]["stem_track"] = aname
             self.report["midi_stems"].append({
                 "midi_track": tr["name"],
                 "stem_track": aname,
@@ -3817,8 +3805,11 @@ def main(argv=None):
                          ".aiff or .flac, full length from the song start). For a MIDI track with per-note expression "
                          "(MPE) a stem becomes an audio track \"<name> (stem)\" and the MPE track is muted; every such "
                          "track also gets a muted plain \"<name> (simple)\" MIDI copy")
+    ap.add_argument("--no-midi-stems", action="store_true",
+                    help="skip exporting companion audio stem tracks for MIDI tracks (by default every MIDI track "
+                         "including drums gets an unmuted '<name> (Stem)' audio track and the MIDI track stays muted)")
     a_ = ap.parse_args(argv)
-    f, rep, w = convert(a_.als, a_.out, a_.sr, stems=a_.stems)
+    f, rep, w = convert(a_.als, a_.out, a_.sr, stems=a_.stems, dry_midi_stems=not a_.no_midi_stems)
     n = sum(tr.get("regions", 0) for tr in w.song["tracks"])
     print(f"wrote {f}")
     print(f"  {sum(1 for t in w.song['tracks'] if not t.get('_extra'))} Live tracks -> {n} regions; report: {rep}")

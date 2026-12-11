@@ -1259,10 +1259,11 @@ class DrumSamplerParityAndDryMidiStems(unittest.TestCase):
         self.assertIn("Acoustic Kit (Stem)", by_name)
         self.assertFalse(by_name["Acoustic Kit (Stem)"].muted)
         self.assertNotIn("Acoustic Kit (simple)", by_name)
-        # Normal melodic Simpler MIDI track keeps MIDI UNMUTED + Dry Stem MUTED
-        self.assertFalse(by_name["Keys"].muted)
-        self.assertIn("Keys (Dry Stem)", by_name)
-        self.assertTrue(by_name["Keys (Dry Stem)"].muted)
+        # Every MIDI track (drums and melodic instruments) follows the universal stem rule:
+        # companion Stem ON (unmuted) by default, MIDI track OFF (muted) by default.
+        self.assertTrue(by_name["Keys"].muted)
+        self.assertIn("Keys (Stem)", by_name)
+        self.assertFalse(by_name["Keys (Stem)"].muted)
 
         sfz_path = td / "OutReal" / "externals" / "acoustic-kit-kit.sfz"
         self.assertTrue(sfz_path.is_file())
@@ -1402,10 +1403,10 @@ class DrumSamplerParityAndDryMidiStems(unittest.TestCase):
         self.assertIn("1-Pocket Kit (Stem)", by_name)
         self.assertFalse(by_name["1-Pocket Kit (Stem)"].muted)
         self.assertEqual(len(by_name["1-Pocket Kit (Stem)"].clips), 1)
-        # Normal MIDI track in same full import keeps MIDI UNMUTED + Dry Stem MUTED
-        self.assertFalse(by_name["Keys"].muted)
-        self.assertIn("Keys (Dry Stem)", by_name)
-        self.assertTrue(by_name["Keys (Dry Stem)"].muted)
+        # Every MIDI track in full import defaults to Stem ON (unmuted) + MIDI OFF (muted)
+        self.assertTrue(by_name["Keys"].muted)
+        self.assertIn("Keys (Stem)", by_name)
+        self.assertFalse(by_name["Keys (Stem)"].muted)
 
         sfz_path = td / "FullImported" / "externals" / "1-pocket-kit-kit.sfz"
         self.assertTrue(sfz_path.is_file())
