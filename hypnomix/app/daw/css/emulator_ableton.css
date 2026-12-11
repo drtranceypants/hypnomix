@@ -835,16 +835,21 @@ html[data-emulator="ableton"] #devSub {
 }
 
 html[data-emulator="ableton"] footer.status .pill,
-html[data-emulator="ableton"] footer.status .st-emu-badge {
-  background: #333333 !important;
+html[data-emulator="ableton"] footer.status .st-emu-badge,
+html[data-emulator="ableton"] footer.status .ptog,
+html[data-emulator="ableton"] footer.status #emuStatusPill {
+  background: #2f2f2f !important;
   border-color: #181818 !important;
-  color: var(--tx1) !important;
+  color: var(--tx2) !important;
 }
 
-html[data-emulator="ableton"] footer.status .pill.on {
-  background: #464646 !important;
-  border-color: #5c5c5c !important;
-  color: #ffffff !important;
+html[data-emulator="ableton"] footer.status .pill.on,
+html[data-emulator="ableton"] footer.status .ptog.on,
+html[data-emulator="ableton"] footer.status #emuStatusPill {
+  background: #3d3d3d !important;
+  border-color: #5a5a5a !important;
+  border-bottom: 2px solid var(--acc) !important;
+  color: #f0f0f0 !important;
 }
 
 /* Keep Ableton right-side headers strictly inside viewport & align Mixer insert wells */

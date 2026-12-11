@@ -458,6 +458,23 @@ html[data-emulator="logic"] .arr-head-top {
   padding: 2px 6px;
 }
 
+/* Balanced Logic Inspector sections with authentic macOS graphite framing */
+html[data-emulator="logic"] #logicInspectorPane .emu-insp-box {
+  background: #262930;
+  border: 1px solid #14161a;
+  border-radius: 5px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+html[data-emulator="logic"] #logicInspectorPane .emu-insp-hdr {
+  padding: 4px 8px;
+  background: linear-gradient(180deg, #343842 0%, #2a2e36 100%);
+  border-bottom: 1px solid #16181d;
+  font: 600 11px/1.2 var(--ui);
+  color: var(--tx0);
+}
+
 /* Uniform Logic Mixer strip horizontal alignment & clean 11px channel names */
 html[data-emulator="logic"] .strip .s-ins {
   min-height: calc(94px * var(--ui-scale)) !important;

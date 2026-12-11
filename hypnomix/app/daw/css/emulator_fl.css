@@ -411,6 +411,11 @@ html[data-emulator="fl"] #btnMissingFileMgr {
   border-color: transparent !important;
 }
 
+/* Keep FL Channel Rack / Session toolbar clean & uncrowded */
+html[data-emulator="fl"] .view-session .hx-width-ctl {
+  display: none;
+}
+
 html[data-emulator="fl"] .th .th-mid-row {
   justify-content: flex-end;
   gap: 3px;
