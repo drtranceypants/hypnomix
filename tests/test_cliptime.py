@@ -256,6 +256,90 @@ class Command(unittest.TestCase):
             self.assertEqual(starts(before, "Keys"), starts(after, "Keys"))
 
 
+class Preview(unittest.TestCase):
+    def test_ab_pair_for_a_clip_move_and_scan_options_reach_the_commands(self):
+        import contextlib, io, json, os, sys
+        from hypnomix.session import timing as T
+        from hypnomix.workflow import ab as AB
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["HYPNOMIX_HOME"] = str(Path(td) / "hm")
+            src = build(td)
+            sd = Path(td) / "scan"
+            (sd / "raw").mkdir(parents=True)
+            old = sys.argv
+            try:
+                sys.argv = ["timing", str(src), "--clips", "--vocal", "Voice A", "--vocal", "Voice B", "--vocal", "Voice C",
+                            "--list", "0", "--json", str(sd / "raw" / "timing.json")]
+                with contextlib.redirect_stdout(io.StringIO()):
+                    T.main()
+            finally:
+                sys.argv = old
+            d = json.loads((sd / "raw" / "timing.json").read_text(encoding="utf-8"))
+            g = next(f for f in d["findings"] if f["track"] == "Guitar" and f["kind"] == "clip-offset")
+            self.assertTrue(g["ref_tracks"])
+            args = AB.timing_args(sd, src, Path(td) / "x.als", [g["id"]], False, 100)      # the options the scan used
+            self.assertIn("--clips", args)
+            self.assertEqual([args[i + 1] for i, x in enumerate(args) if x == "--vocal"], ["Voice A", "Voice B", "Voice C"])
+            manifest = {}
+            AB.preview_clips([g], src, {}, sd, 2.0, 4.0, manifest, 22050)
+            row = manifest[g["id"]]
+            self.assertIn("a", row, row)
+            self.assertTrue((sd / "ab" / row["a"]).exists() and (sd / "ab" / row["b"]).exists())
+            self.assertIn("the hits inside it are the same", row["note"])
+
+
+class ScanOptions(unittest.TestCase):
+    def _run(self, **opts):
+        import json
+        from hypnomix.workflow import scan as S
+        seen = []
+        with tempfile.TemporaryDirectory() as td:
+            od = Path(td)
+            (od / "raw").mkdir()
+            role = {"Gtr": dict(kind="Audio", label="Guitar"), "Lead": dict(kind="Audio", label="Vocal lead"),
+                    "Harm": dict(kind="Audio", label="Vocal harmony")}
+            rows = [dict(id="timing-clip-1", tool="timing", kind="clip-offset", severity="medium", track="Lead", where="5.1.00",
+                         problem="p", fix="f", applies="set")]
+
+            def fake_hx(*args, **kw):
+                seen.append([str(x) for x in args])
+                (od / "raw" / "timing.json").write_text(json.dumps(dict(findings=rows, looseness_ms=9, tracks=["Gtr"], grid=[],
+                                                                       clips=True, vocals=["Lead", "Harm"])), encoding="utf-8")
+                return 0, ""
+            real = S.hx
+            S.hx = fake_hx
+            try:
+                a = type("A", (), dict(timing_track=["Gtr"], **opts))()
+                found, notes = S.g_timing(Path("S.als"), od, a, role)
+            finally:
+                S.hx = real
+        return seen[0], found, notes
+
+    def test_the_scan_asks_for_clip_placement_with_the_vocal_parts(self):
+        args, found, notes = self._run()
+        self.assertIn("--clips", args)
+        self.assertEqual([args[i + 1] for i, x in enumerate(args) if x == "--vocal"], ["Lead", "Harm"])
+        self.assertTrue(any("clip placement" in n for n in notes))
+        self.assertEqual([f["id"] for f in found], ["timing-clip-1"])
+
+    def test_fix_and_recheck_repeat_the_scans_clip_options(self):
+        import json
+        from hypnomix.workflow import fix as F
+        with tempfile.TemporaryDirectory() as td:
+            sd = Path(td)
+            (sd / "raw").mkdir()
+            (sd / "raw" / "timing.json").write_text(json.dumps(dict(clips=True, vocals=["Lead", "Harm"], tracks=["Gtr"])),
+                                                    encoding="utf-8")
+            args = [str(x) for x in F.apply_args("timing", "a.als", "b.als", ["timing-clip-1"], [], sd, {}, {}, "a.als",
+                                                  ["Gtr"], [], [])]
+            self.assertIn("--clips", args)
+            self.assertEqual([args[i + 1] for i, x in enumerate(args) if x == "--vocal"], ["Lead", "Harm"])
+
+    def test_no_clip_timing_is_the_way_back(self):
+        args, _, _ = self._run(no_clip_timing=True)
+        self.assertNotIn("--clips", args)
+
+
 class Core(unittest.TestCase):
     def test_best_offset_is_exact_to_a_millisecond(self):
         rng = np.random.default_rng(0)

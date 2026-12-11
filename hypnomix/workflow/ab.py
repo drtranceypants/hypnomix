@@ -22,6 +22,9 @@ What can be previewed without Live or REAPER:
                           different. REAPER: the item rendered along its stretch markers by HypnoMix's own renderer
                           (varispeed per segment: timing is exact, pitch may shift slightly where stretched). A nudge
                           of a MIDI note is refused (the instrument is not rendered offline).
+  clip moves (timing)     Live: the clip's track with the parts it was measured against (the other vocal parts, or the
+                          loudest band tracks), the clip where it is (A) and where the fix would put it (B); the hits
+                          inside the clip are the same in both
   device changes          Live: a change to a Compressor, Glue Compressor, Gate, EQ Eight, Utility, Limiter, Saturator,
                           Delay or Reverb setting (devices, sidechain, distortion fixes): the track played through
                           HypnoMix's MODEL of the device, in the set as it is and with only that fix applied

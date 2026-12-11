@@ -361,7 +361,7 @@ the three REAPER effects were checked as text and by arithmetic, not inside REAP
 
 **Which tool for which job** (several overlap on purpose):
 
-- Timing: `timing` fixes the few hits that disagree with the band (use it first, it is the first-pass check).
+- Timing: `timing` fixes the few hits that disagree with the band (use it first, it is the first-pass check). `timing --clips` (on in the scan; `scan --no-clip-timing` is the way back) also finds whole clips, or drifting stretches, out of time with their own player's usual feel (vocal parts against the middle of the stack) and moves them part of the way back; never per hit.
   `tighten` treats a whole take, part of the way to the click (only when the person asks for a tighter take).
   `vocalign` is for sung words against other sung words. None of them snaps anything fully to a grid.
 - Variety: `variations` uses spare takes of the same part from this project's recordings. `borrow` uses clips

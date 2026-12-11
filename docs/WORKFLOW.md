@@ -11,7 +11,7 @@ it, every approved change lands in **new files** next to the originals, and the 
              │                           order + vocal-stack parts by pitch (ON by default, opt out)
              ├─ files    (refs)          missing audio
              ├─ clips    (smooth)        clicks, level jumps at cuts, spikes
- Song.als ───┼─ timing   (timing)        hits out of time with the band
+ Song.als ───┼─ timing   (timing)        hits out of time with the band, and whole clips out of place
   (+ mix)    ├─ vocals   (render+tune)   pitch of every vocal, harmonies vs lead
              ├─ effects  (distortion,    distortion in takes and device chains,
              │            sidechain,     sidechain ducking, device-chain audit
@@ -194,7 +194,7 @@ hypnomix review "hypnomix-out/scan/Song" --serve    # a page: play A, play B, ap
 
 `ab` builds the "after" in a temporary copy that is deleted again. It can preview clip fixes (clicks, cuts,
 spikes), vocal tuning, repaired recordings, timing nudges (the clip stretched along the markers the nudge
-writes, with Rubber Band, so the pitch stays), masking cuts and changes to a Compressor, Glue Compressor, Gate,
+writes, with Rubber Band, so the pitch stays; a clip move is the track with the parts it is measured against), masking cuts and changes to a Compressor, Glue Compressor, Gate,
 EQ Eight, Utility, Limiter, Saturator, Delay or Reverb. Device pairs are labelled "a model of the device, not Live
 itself" (and Saturator, Delay and Reverb as approximate models): HypnoMix plays the track through its own model of the
 device. It cannot preview a device it has no model of (racks, plug-ins without `--plugins`, other Live devices such as

@@ -93,7 +93,7 @@ GROUPS = [
         ("edges", "hypnomix.session.edges", "clip edges and fades that cut into a word (a long fade-in ducking the first consonant, a comp edit that loses a sound)"),
         ("tidy", "hypnomix.session.tidy", "retire switched-off tracks (after an archive copy) and put one instrument's clips on one track (a Live set: writes a new set; a HypnoMix Studio session: groups are written into the open engine only with --engine --ids)"),
         ("order", "hypnomix.session.order", "put tracks in working order (drums, bass, keys/guitar/synth, vocals, other; low to high) and vocal-stack clips on the track for their pitch (a Live set: writes a new set; a HypnoMix Studio session: groups are written into the open engine only with --engine --ids)"),
-        ("timing", "hypnomix.session.timing", "find hits out of time with the band; nudge only those with warp markers (writes a new set)"),
+        ("timing", "hypnomix.session.timing", "find hits out of time with the band; nudge only those with warp markers (--clips: also whole clips out of time or drifting, moved part of the way back; writes a new set)"),
         ("groove", "hypnomix.session.groove", "extract a 1- or 2-bar groove (timing offsets and velocity accents) from MIDI or audio and apply it gently to Live, REAPER or HypnoMix Studio"),
         ("tempomap", "hypnomix.session.tempomap", "map the tempo of a take played without a click; warp it to the grid, or make the grid follow it"),
         ("tempofollower", "hypnomix.session.tempofollower", "real-time onset-based Tempo Follower (Ableton Tempo Follower / BeatSeeker style): track human tempo drift and export a tempo map"),
