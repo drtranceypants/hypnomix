@@ -439,7 +439,7 @@ def g_vocals(als, od, a, role):
         info.setdefault("scan_dir", str(od.resolve()))
         AT.write_json(od / "scan.json", info)
     findings, notes = [], []
-    kf, kq = key_map(als, od, a)
+    kf, kq = key_map(als, od, a, vocals=files.values())
     findings += kq["findings"]
     notes += kq["notes"]
 
@@ -559,7 +559,29 @@ def set_has_notes(als):
         return True                  # cannot tell: let the key check run and say what it finds
 
 
-def key_map(als, od, a):
+def _vocals_sum(files, dest):
+    """The rendered vocal parts summed into one file (the key is read from what they sing when there is no mix)."""
+    import numpy as np
+    import soundfile as sf
+    mix, sr = None, None
+    for p in files:
+        y, r = sf.read(str(p), dtype="float32", always_2d=True)
+        y = y.mean(1)
+        if sr is None:
+            sr, mix = r, y.astype(np.float64)
+        elif r == sr:
+            n = max(len(mix), len(y))
+            m = np.zeros(n)
+            m[:len(mix)] += mix
+            m[:len(y)] += y
+            mix = m
+    if mix is None or not np.abs(mix).max() > 0:
+        return None
+    sf.write(str(dest), (mix / np.abs(mix).max() * 0.9).astype(np.float32), sr)
+    return dest
+
+
+def key_map(als, od, a, vocals=None):
     """Key section by section (`hypnomix key --sections`): songs change key and borrow chords.
 
     Returns (path of the map or None, {findings, notes}). Each question the map can't settle (two scales that
@@ -569,14 +591,21 @@ def key_map(als, od, a):
     fail), and it says so unless the person already gave the key with --key. A set with MIDI notes still gets its map
     when --key is given, so `fix --key sections` can follow it section by section."""
     j = od / "raw" / "key.json"
-    if not a.ref and not set_has_notes(als):
+    audio, from_vocals = a.ref, False
+    if not audio and vocals:              # no mix: read the key from the set's MIDI AND what the vocals sing (a set whose
+        try:                              # MIDI is muted, in Session clips or drums only has no other evidence)
+            audio = _vocals_sum(list(vocals), od / "raw" / "key-vocals.wav")
+            from_vocals = audio is not None
+        except Exception:
+            audio = None
+    if not audio and not set_has_notes(als):
         if a.key:
             return None, {"findings": [], "notes": []}
         return None, {"findings": [], "notes": ["key map: not made, the set has no MIDI notes; give --mix or --ref to read "
                                                 "the key from the audio (vocal tuning uses one key for the whole song)"]}
     args = ["key", "--set", als, "--sections", "--json", j]
-    if a.ref:
-        args += ["--audio", a.ref]
+    if audio:
+        args += ["--audio", audio]
     code, out = hx(*args)
     save(od / "raw" / "key.txt", strip_warnings(out))
     if not j.exists():
@@ -587,7 +616,8 @@ def key_map(als, od, a):
     main = d["key"]
     moves = sorted({s["scale"] for s in secs})
     notes = [f"key map: {main} ({'sure' if d.get('sure') else 'UNSURE'}), {len(secs)} sections, scales used: "
-             f"{'; '.join(moves)}" + ("" if a.ref else " (from the set's MIDI only: give --mix/--ref for the audio)")]
+             f"{'; '.join(moves)}" + ("" if a.ref else " (from the set's MIDI and the vocals: give --mix/--ref for the band)"
+                                      if from_vocals else " (from the set's MIDI only: give --mix/--ref for the audio)")]
     findings = []
     for n, q in enumerate(qs, 1):
         findings.append(dict(
@@ -598,7 +628,7 @@ def key_map(als, od, a):
             fix=f"ask: {q['question']} Then tune with the answer: `fix --key sections --answer "
                 f"{q['notes'][1]}` (or `--answer \"BARS=NOTE\"`, or `--answer both`)",
             applies="answer", notes=q["notes"], bars=q["bars"]))
-    if not qs and not d.get("sure"):
+    if not qs and not d.get("sure") and not getattr(a, "key", None):   # a key given with --key needs no confirming
         notes.append(f"key map: whole-song key unsure ({main} vs {d.get('runner_up')}): confirm it with the person")
     return j, {"findings": findings, "notes": notes}
 
