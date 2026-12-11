@@ -5009,9 +5009,9 @@
           const isDeact = deactivatedSlots.has(key);
           const launchEng = () => {
             if (deactivatedSlots.has(key)) { HX.toast && HX.toast('Clip is deactivated — press 0 to activate', 2000); return; }
+            HX.launch(t.id, n);
             if (selectOnLaunch()) selectSlotCell(el, t.id, n, cueId, { openClipView: false });
             else { focusKey = key; rove(); }
-            HX.launch(t.id, n);
           };
           const launchBtn = h('button.slot-launch', {
             type: 'button', tabindex: '-1', 'aria-label': 'Launch ' + s.name,

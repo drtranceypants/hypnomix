@@ -2098,6 +2098,17 @@ def _without_meter_switch(payload):
         except ValueError:
             return payload, False
     else:
+        items = payload if isinstance(payload, list) else [payload]
+        if not any(
+            isinstance(m, dict)
+            and m.get("method") == "tools/call"
+            and isinstance(m.get("params"), dict)
+            and str(m["params"].get("name") or "") == "meters_get"
+            and isinstance(m["params"].get("arguments"), dict)
+            and any(m["params"]["arguments"].get(k) for k in METER_SWITCH)
+            for m in items
+        ):
+            return payload, False
         try:
             msg = json.loads(json.dumps(payload))                # a copy: the caller's body is never changed
         except (TypeError, ValueError):
@@ -3611,13 +3622,16 @@ class Engine:
         can be sent again on open or restart (the headless engine does not save them in the session file)."""
         try:
             msg = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
-            res = json.loads(raw or b"{}")
         except ValueError:
             return
         if not isinstance(msg, dict) or msg.get("method") != "tools/call":
             return
         pr = msg.get("params") if isinstance(msg.get("params"), dict) else {}
         if str(pr.get("name") or "").replace("/", "_") != "transport_set_click":
+            return
+        try:
+            res = json.loads(raw or b"{}")
+        except ValueError:
             return
         if not isinstance(res, dict) or res.get("error") or (res.get("result") or {}).get("isError"):
             return

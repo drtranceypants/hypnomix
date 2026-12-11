@@ -704,12 +704,14 @@ The routes are `POST /api/dawreview/scan`, `decide`, `apply`, `ab`, `abset {dir}
 
 **The Session view on the engine** (`daw/js/cues.js`, `daw/js/clips.js`). The grid is the engine's cue slots: every
 audio and MIDI track's 16 slots from `cue_list`, read about every 600 ms while the Session view is open (every 150 ms
-while a clip is queued or playing, never two requests out), and not polled in the other views (read once when the
+while a clip is playing, every 35 ms while a clip is queued or switching, never two requests out, and kicks queued
+while a read is in flight run as soon as it returns), and not polled in the other views (read once when the
 session or the engine changes, and soon after play or stop in the Session view; a read that is already due sooner is
 never put off, so frequent events cannot hold it back). A failed read is said under the grid at once ("cue slots: …"), and the
 playing slots' bars stop moving until a read works again. Launching and stopping change nothing that is saved, so they
 do not mark the session unsaved; filling or clearing a slot does. A click on a clip is `cue_launch` (it starts on the slot's
-quantization, the next bar by default, and rolls the transport if it is stopped; a clip playing on the track hands
+quantization, the next bar by default, rolls the transport if it is stopped, and applies the engine's confirmed slot
+state directly from the `cue_launch` reply before the next `cue_list` poll; a clip playing on the track hands
 over there); an empty slot or a track's stop button is `cue_stop {track_id}`, the bottom-right stop `cue_stop {}`, a
 scene (or keys 1-8) `scene_launch`. Slots light as the engine reports them: queued (`waiting_to_start`), playing, and
 stopping or switching on the next bar, with the clip's position between polls moved on by the clock. To fill a slot,
