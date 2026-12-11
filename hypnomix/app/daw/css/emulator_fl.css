@@ -60,7 +60,7 @@ html:root[data-emulator="fl"][data-theme][data-scheme] {
 
   --fl-orange: #ff9c4d;
   --fl-green: #5be078;
-  --fl-red: #ff5252;
+  --fl-red: #b91c1c;
   --fl-lcd-bg: #12171d;
   --fl-lcd-fg: #ffaa5c;
   --fl-lcd-sub: #7ee898;
@@ -217,8 +217,8 @@ html[data-emulator="fl"] .emu-bar-fl #btnFlPlay[aria-pressed="true"] {
 
 html[data-emulator="fl"] .emu-bar-fl #btnFlRec.on,
 html[data-emulator="fl"] .emu-bar-fl #btnFlRec[aria-pressed="true"] {
-  background: linear-gradient(180deg, #ff6666 0%, #d93636 100%);
-  border-color: #ff9999;
+  background: linear-gradient(180deg, #b91c1c 0%, #991b1b 100%);
+  border-color: #ef4444;
   color: #ffffff;
 }
 

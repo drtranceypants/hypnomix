@@ -731,11 +731,16 @@
         const spec = targetSpec(track, clip, activeTarget);
         const cur = ensure(clip, activeTarget);
         const len = effectiveLength(cur, clip);
-        const next = cloneEnv(_clipEnvClipboard);
-        next.points = sortPoints((next.points || []).map((pt) => ({
-          beat: clamp(Number(pt.beat) || 0, 0, len),
-          value: clamp(Number(pt.value) || spec.def, spec.min, spec.max),
-        })));
+        const next = cloneEnv(cur);
+        next.shape = _clipEnvClipboard.shape || cur.shape || 'linear';
+        next.points = sortPoints((_clipEnvClipboard.points || []).map((pt) => {
+          const rawB = Number(pt.beat);
+          const rawV = Number(pt.value);
+          return {
+            beat: clamp(Number.isFinite(rawB) ? rawB : 0, 0, len),
+            value: clamp(Number.isFinite(rawV) ? rawV : spec.def, spec.min, spec.max),
+          };
+        }));
         commit(track, clip, activeTarget, next, 'Paste clip envelope · ' + clip.name);
         renderEditor();
         HX.toast && HX.toast('Pasted envelope (' + next.points.length + ' pts)');

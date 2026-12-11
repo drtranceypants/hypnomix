@@ -59,7 +59,7 @@ html:root[data-emulator="reaper"][data-theme][data-scheme] {
   --hdr-col: 268px;
 
   --rpr-teal: #6ce0c4;
-  --rpr-red: #e54842;
+  --rpr-red: #b91c1c;
   --rpr-yellow: #e8c44a;
   --rpr-lcd-bg: #101215;
 }
@@ -139,8 +139,8 @@ html[data-emulator="reaper"] .emu-bar-reaper #btnRprPlay[aria-pressed="true"] {
 
 html[data-emulator="reaper"] .emu-bar-reaper #btnRprRec.on,
 html[data-emulator="reaper"] .emu-bar-reaper #btnRprRec[aria-pressed="true"] {
-  background: linear-gradient(180deg, #f25c55 0%, #cc3731 100%);
-  border-color: #ff948f;
+  background: linear-gradient(180deg, #b91c1c 0%, #991b1b 100%);
+  border-color: #ef4444;
   color: #ffffff;
 }
 
@@ -210,8 +210,8 @@ html[data-emulator="reaper"] .tog {
 }
 
 html[data-emulator="reaper"] .tog.m.on {
-  background: #d94c45;
-  border-color: #f07d78;
+  background: #b91c1c;
+  border-color: #ef4444;
   color: #ffffff;
 }
 

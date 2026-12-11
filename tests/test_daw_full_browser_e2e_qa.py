@@ -664,11 +664,11 @@ with sync_playwright() as p:
                 raf_settle()
                 report["geometry"].append(page.evaluate(GEOM_CHECK_JS, f"{vw}x{vh}/{mode_name}/{v}"))
 
-    # Emulators (Ableton, Logic, PT, GB) + Themes (Dark, Light, High-Contrast) at 1440x900 & 1280x800
+    # Emulators (Ableton, Logic, PT, GB, FL, REAPER) + Themes (Dark, Light, High-Contrast) at 1440x900 & 1280x800
     page.evaluate("() => { if (HX.layoutMode && HX.layoutMode.set) HX.layoutMode.set('advanced'); }")
     for vw, vh in ((1440, 900), (1280, 800)):
         page.set_viewport_size({"width": vw, "height": vh})
-        for emu in ("ableton", "logic", "pt", "gb"):
+        for emu in ("ableton", "logic", "pt", "gb", "fl", "reaper"):
             page.evaluate(f"() => {{ if (HX.emulator && HX.emulator.set) HX.emulator.set('{emu}'); }}")
             raf_settle()
             report["geometry"].append(page.evaluate(GEOM_CHECK_JS, f"{vw}x{vh}/emu:{emu}"))

@@ -947,7 +947,7 @@
 
   function openBrowserCategory(pattern, fallbackLabel) {
     const appEl = query('#app');
-    const brClosed = appEl && appEl.classList && appEl.classList.contains('br-min');
+    const brClosed = !!(appEl && appEl.classList && appEl.classList.contains('browser-min'));
     if (brClosed) {
       if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
     }
@@ -955,8 +955,6 @@
     const match = tabs.find((b) => pattern.test(String((b.dataset && (b.dataset.tab || b.dataset.cat)) || b.textContent || '')));
     if (match && typeof match.click === 'function') {
       match.click();
-    } else if (!brClosed && !match) {
-      if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
     }
     if (fallbackLabel && typeof HX.toast === 'function') HX.toast(fallbackLabel);
     syncToolbarState();
@@ -1652,20 +1650,38 @@
             value: '0',
             'aria-label': 'Inspector Track Pan',
             title: 'Pan (double-click to center)',
+            onPointerdown: (ev) => {
+              const tr = getSelectedTrack();
+              if (tr && ev && ev.currentTarget && ev.currentTarget.dataset) {
+                ev.currentTarget.dataset.beforeVal = String(typeof tr.pan === 'number' ? tr.pan : 0);
+              }
+            },
             onInput: (ev) => {
               const tr = getSelectedTrack();
-              if (!tr) return;
+              if (!tr || (typeof HX.editBlocked === 'function' && HX.editBlocked())) return;
               const p = Math.round(Number(ev.target.value)) / 100;
-              tr.pan = p;
               if (typeof HX.live === 'function') HX.live({ trackId: tr.id, param: 'pan' }, p);
-              else if (typeof HX.emit === 'function') HX.emit('session-light');
+              else { tr.pan = p; if (typeof HX.emit === 'function') HX.emit('session-light'); }
+              syncLogicInspector();
+            },
+            onChange: (ev) => {
+              const tr = getSelectedTrack();
+              if (!tr || (typeof HX.editBlocked === 'function' && HX.editBlocked())) return;
+              const p = Math.round(Number(ev.target.value)) / 100;
+              const rawBefore = ev && ev.currentTarget && ev.currentTarget.dataset ? parseFloat(ev.currentTarget.dataset.beforeVal) : NaN;
+              const before = Number.isFinite(rawBefore) ? rawBefore : (typeof tr.pan === 'number' ? tr.pan : 0);
+              if (typeof HX.commit === 'function' && Math.abs(p - before) > 1e-4) {
+                HX.commit('Pan ' + (tr.name || 'Track'), [{ trackId: tr.id, param: 'pan', before, after: p }]);
+              } else if (typeof HX.edit === 'function') {
+                HX.edit({ trackId: tr.id, param: 'pan' }, p, 'Pan ' + (tr.name || 'Track'));
+              }
               syncLogicInspector();
             },
             onDblclick: () => {
               const tr = getSelectedTrack();
-              if (!tr) return;
-              tr.pan = 0;
+              if (!tr || (typeof HX.editBlocked === 'function' && HX.editBlocked())) return;
               if (typeof HX.edit === 'function') HX.edit({ trackId: tr.id, param: 'pan' }, 0, 'Center Pan');
+              else tr.pan = 0;
               syncLogicInspector();
             },
           }),
@@ -1683,20 +1699,38 @@
             value: '0',
             'aria-label': 'Inspector Track Volume',
             title: 'Volume in dB (double-click for 0.0 dB)',
+            onPointerdown: (ev) => {
+              const tr = getSelectedTrack();
+              if (tr && ev && ev.currentTarget && ev.currentTarget.dataset) {
+                ev.currentTarget.dataset.beforeVal = String(typeof tr.faderDb === 'number' ? tr.faderDb : 0);
+              }
+            },
             onInput: (ev) => {
               const tr = getSelectedTrack();
-              if (!tr) return;
+              if (!tr || (typeof HX.editBlocked === 'function' && HX.editBlocked())) return;
               const db = Math.round(Number(ev.target.value) * 10) / 10;
-              tr.faderDb = db;
               if (typeof HX.live === 'function') HX.live({ trackId: tr.id, param: 'fader' }, db);
-              else if (typeof HX.emit === 'function') HX.emit('session-light');
+              else { tr.faderDb = db; if (typeof HX.emit === 'function') HX.emit('session-light'); }
+              syncLogicInspector();
+            },
+            onChange: (ev) => {
+              const tr = getSelectedTrack();
+              if (!tr || (typeof HX.editBlocked === 'function' && HX.editBlocked())) return;
+              const db = Math.round(Number(ev.target.value) * 10) / 10;
+              const rawBefore = ev && ev.currentTarget && ev.currentTarget.dataset ? parseFloat(ev.currentTarget.dataset.beforeVal) : NaN;
+              const before = Number.isFinite(rawBefore) ? rawBefore : (typeof tr.faderDb === 'number' ? tr.faderDb : 0);
+              if (typeof HX.commit === 'function' && Math.abs(db - before) > 1e-4) {
+                HX.commit('Volume ' + (tr.name || 'Track'), [{ trackId: tr.id, param: 'fader', before, after: db }]);
+              } else if (typeof HX.edit === 'function') {
+                HX.edit({ trackId: tr.id, param: 'fader' }, db, 'Volume ' + (tr.name || 'Track'));
+              }
               syncLogicInspector();
             },
             onDblclick: () => {
               const tr = getSelectedTrack();
-              if (!tr) return;
-              tr.faderDb = 0;
+              if (!tr || (typeof HX.editBlocked === 'function' && HX.editBlocked())) return;
               if (typeof HX.edit === 'function') HX.edit({ trackId: tr.id, param: 'fader' }, 0, 'Reset Volume');
+              else tr.faderDb = 0;
               syncLogicInspector();
             },
           }),
@@ -1751,20 +1785,38 @@
               value: '0',
               'aria-label': 'Stereo Out Volume',
               title: 'Stereo Out Volume in dB (double-click for 0.0 dB)',
+              onPointerdown: (ev) => {
+                const m = HX.S && HX.S.session && HX.S.session.master;
+                if (m && ev && ev.currentTarget && ev.currentTarget.dataset) {
+                  ev.currentTarget.dataset.beforeVal = String(typeof m.faderDb === 'number' ? m.faderDb : 0);
+                }
+              },
               onInput: (ev) => {
                 const m = HX.S && HX.S.session && HX.S.session.master;
-                if (!m) return;
+                if (!m || (typeof HX.editBlocked === 'function' && HX.editBlocked())) return;
                 const db = Math.round(Number(ev.target.value) * 10) / 10;
-                m.faderDb = db;
                 if (typeof HX.live === 'function') HX.live({ trackId: m.id, param: 'fader' }, db);
-                else if (typeof HX.emit === 'function') HX.emit('session-light');
+                else { m.faderDb = db; if (typeof HX.emit === 'function') HX.emit('session-light'); }
+                syncLogicInspector();
+              },
+              onChange: (ev) => {
+                const m = HX.S && HX.S.session && HX.S.session.master;
+                if (!m || (typeof HX.editBlocked === 'function' && HX.editBlocked())) return;
+                const db = Math.round(Number(ev.target.value) * 10) / 10;
+                const rawBefore = ev && ev.currentTarget && ev.currentTarget.dataset ? parseFloat(ev.currentTarget.dataset.beforeVal) : NaN;
+                const before = Number.isFinite(rawBefore) ? rawBefore : (typeof m.faderDb === 'number' ? m.faderDb : 0);
+                if (typeof HX.commit === 'function' && Math.abs(db - before) > 1e-4) {
+                  HX.commit('Stereo Out Volume', [{ trackId: m.id, param: 'fader', before, after: db }]);
+                } else if (typeof HX.edit === 'function') {
+                  HX.edit({ trackId: m.id, param: 'fader' }, db, 'Stereo Out Volume');
+                }
                 syncLogicInspector();
               },
               onDblclick: () => {
                 const m = HX.S && HX.S.session && HX.S.session.master;
-                if (!m) return;
-                m.faderDb = 0;
+                if (!m || (typeof HX.editBlocked === 'function' && HX.editBlocked())) return;
                 if (typeof HX.edit === 'function') HX.edit({ trackId: m.id, param: 'fader' }, 0, 'Reset Master');
+                else m.faderDb = 0;
                 syncLogicInspector();
               },
             }),

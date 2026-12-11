@@ -602,7 +602,14 @@
         title: item.action ? 'Click to rebind shortcut (Esc to cancel)' : null,
         onclick: item.action ? (ev) => {
           ev.stopPropagation();
+          if (capturingAction && capturingAction !== item.action) {
+            cols.querySelectorAll('kbd.capturing').forEach((prevEl) => {
+              prevEl.classList.remove('capturing');
+              if (prevEl.dataset && prevEl.dataset.origText != null) prevEl.textContent = prevEl.dataset.origText;
+            });
+          }
           capturingAction = item.action;
+          if (kbd.dataset) kbd.dataset.origText = kbd.textContent;
           kbd.textContent = 'Press keys…';
           kbd.classList.add('capturing');
         } : null,
@@ -621,7 +628,8 @@
     const o = HX.$('#helpOverlay');
     if (o && !o.hidden) {
       const cols = o.querySelector('.cols');
-      if (cols) renderShortcutCols(cols);
+      const searchEl = o.querySelector('#kbSearch');
+      if (cols) renderShortcutCols(cols, searchEl ? searchEl.value : '');
       const sel = o.querySelector('#keymapSel');
       if (sel && sel.value !== id) sel.value = id;
     }
@@ -660,15 +668,12 @@
     keymapSel.value = activeKeymap;
     const searchInp = h('input#kbSearch.kb-search', {
       type: 'search',
-      tabindex: '-1',
       placeholder: 'Search shortcuts… (press / or click · click any key to rebind)',
       'aria-label': 'Filter keyboard shortcuts',
       oninput: (e) => renderShortcutCols(cols, e.target.value),
     });
-    const resetBindsBtn = h('button.btn.kb-util', {
+    const resetBindsBtn = h('button.btn', {
       type: 'button',
-      tabindex: '-1',
-      'data-kb-util': '1',
       title: 'Reset all custom key bindings to preset defaults',
       onclick: () => {
         HX.resetAllCustomBinds();
@@ -676,10 +681,8 @@
         if (HX.toast) HX.toast('Custom shortcuts reset');
       },
     }, 'Reset Custom');
-    const expBindsBtn = h('button.btn.kb-util', {
+    const expBindsBtn = h('button.btn', {
       type: 'button',
-      tabindex: '-1',
-      'data-kb-util': '1',
       title: 'Copy keymap JSON to clipboard',
       onclick: () => {
         const txt = HX.exportKeymapJson();
@@ -688,10 +691,8 @@
         } else if (HX.toast) HX.toast('Keymap JSON ready');
       },
     }, 'Export');
-    const impBindsBtn = h('button.btn.kb-util', {
+    const impBindsBtn = h('button.btn', {
       type: 'button',
-      tabindex: '-1',
-      'data-kb-util': '1',
       title: 'Import keymap JSON',
       onclick: () => {
         if (typeof window === 'undefined' || typeof window.prompt !== 'function') return;
@@ -704,14 +705,18 @@
         } else if (HX.toast) HX.toast('Invalid keymap JSON');
       },
     }, 'Import');
-    [searchInp, resetBindsBtn, expBindsBtn, impBindsBtn].forEach((el) => { el.tabIndex = -1; });
+    const customPanel = h('div.kb-custom-panel', null, searchInp, resetBindsBtn, expBindsBtn, impBindsBtn);
+    customPanel.hidden = true;
+    const customDetails = h('details.kb-custom-details', {
+      ontoggle: () => {
+        customPanel.hidden = !customDetails.open;
+        if (customPanel.removeAttribute && customDetails.open) customPanel.removeAttribute('hidden');
+      },
+    }, h('summary.kb-custom-sum', null, 'Search, Rebind & Export…'), customPanel);
     const presetRow = h('div.help-keymap', null,
       h('label', { for: 'keymapSel' }, 'Keymap preset'),
       keymapSel,
-      searchInp,
-      resetBindsBtn,
-      expBindsBtn,
-      impBindsBtn);
+      customDetails);
     const closeBtn = h('button.btn.help-close', { type: 'button', 'aria-label': 'Close shortcuts', onclick: HX.hideHelp }, 'Close');
     const dialog = h('div.help', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Keyboard shortcuts', tabindex: '-1' },
       h('h3', null, 'Keyboard shortcuts', h('small', null, 'Esc to close'), closeBtn),
@@ -749,13 +754,19 @@
       if (e.key === '/' && !typing()) {
         e.preventDefault();
         e.stopPropagation();
+        customDetails.open = true;
+        customPanel.hidden = false;
         try { searchInp.focus(); } catch (err) {}
         return;
       }
       if (e.key === 'Escape' || (e.key === '?' && !typing())) { e.preventDefault(); e.stopPropagation(); HX.hideHelp(); return; }
       if (e.key !== 'Tab') return;
       e.preventDefault(); e.stopPropagation();
-      const f = [...o.querySelectorAll('button, a[href], select, [tabindex]')].filter((x) => x !== dialog && x !== searchInp && x !== resetBindsBtn && x !== expBindsBtn && x !== impBindsBtn && !x.disabled && x.tabIndex >= 0);
+      const f = [...o.querySelectorAll('button, input, a[href], select, [tabindex]')].filter((x) => {
+        if (x === dialog || x.disabled || x.hidden || x.tabIndex < 0) return false;
+        if (customPanel.hidden && (x === searchInp || x === resetBindsBtn || x === expBindsBtn || x === impBindsBtn)) return false;
+        return true;
+      });
       if (!f.length) { dialog.focus(); return; }
       const i = f.indexOf(document.activeElement);
       f[i < 0 ? (e.shiftKey ? f.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();

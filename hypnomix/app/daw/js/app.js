@@ -3398,8 +3398,24 @@
     syncSave();
   }
   let popReturn = null;
+  function isHiddenEl(el) {
+    if (!el) return false;
+    if (el.hidden) return true;
+    if (el.hasAttribute && el.hasAttribute('hidden')) return true;
+    if (el.attrs && Object.prototype.hasOwnProperty.call(el.attrs, 'hidden') && el.attrs.hidden !== false) return true;
+    return false;
+  }
   function focusables(root) {
-    return [...root.querySelectorAll('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')].filter((el) => !el.disabled && !el.hidden && !(el.getAttribute && el.getAttribute('tabindex') === '-1') && !(el.attrs && el.attrs.tabindex === '-1'));
+    return [...root.querySelectorAll('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')].filter((el) => {
+      if (el.disabled || isHiddenEl(el)) return false;
+      if ((el.getAttribute && el.getAttribute('tabindex') === '-1') || (el.attrs && el.attrs.tabindex === '-1')) return false;
+      let p = el.parentElement || el.parent;
+      while (p && p !== root) {
+        if (isHiddenEl(p)) return false;
+        p = p.parentElement || p.parent;
+      }
+      return true;
+    });
   }
   function trapTab(root, e) {
     e.preventDefault();

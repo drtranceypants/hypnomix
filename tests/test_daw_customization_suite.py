@@ -173,6 +173,113 @@ console.log(JSON.stringify({
         self.assertAlmostEqual(res["octRatio"], 2.0, places=3)
         self.assertEqual(res["activeSys"], "custom")
 
+    def test_clip_envelope_paste_preserves_zero_values(self) -> None:
+        script = _harness() + r"""
+load('util.js');
+window.HX.S = {
+  tracks: [{
+    id: 't1',
+    name: 'Lead',
+    type: 'audio',
+    devices: [{ name: 'Filter', params: [{ name: 'Mix', v: 0.5, min: 0, max: 1 }] }],
+    clips: [
+      { id: 'c1', name: 'Clip 1', start: 0, len: 4, envelopes: {
+        'dev:0:0': { linked: true, lengthBeats: 4, shape: 's_curve', points: [{ beat: 0, value: 0 }, { beat: 2, value: 0.8 }, { beat: 4, value: 0 }] },
+      } },
+      { id: 'c2', name: 'Clip 2', start: 4, len: 4, envelopes: {} },
+    ],
+  }],
+  ui: { trackId: 't1', clipId: 'c1', view: 'arrange' },
+};
+window.HX.track = (id) => window.HX.S.tracks.find((t) => t.id === id);
+window.HX.findClip = (id) => {
+  for (const t of window.HX.S.tracks) {
+    const c = t.clips.find((x) => x.id === id);
+    if (c) return { track: t, clip: c };
+  }
+  return null;
+};
+window.HX.emit = () => {};
+window.HX.toast = () => {};
+window.HX.commit = (_lbl, ops) => { (ops || []).forEach((op) => { if (window.HX.opHandlers && window.HX.opHandlers[op.param]) window.HX.opHandlers[op.param].apply(op, op.after); }); };
+document.createElementNS = (_ns, tag) => {
+  const el = document.createElement(tag);
+  el.appendChild = (c) => { el.append(c); return c; };
+  el.createSVGPoint = () => ({ x: 0, y: 0, matrixTransform: () => ({ x: 0, y: 0 }) });
+  el.getScreenCTM = () => ({ inverse: () => ({}) });
+  return el;
+};
+load('clip_envelopes.js');
+const CE = window.HX.clipEnv;
+const tr = window.HX.S.tracks[0];
+const findNode = (root, pred) => {
+  if (pred(root)) return root;
+  for (const ch of (root.children || [])) {
+    const f = findNode(ch, pred);
+    if (f) return f;
+  }
+  return null;
+};
+const fire = (el, type) => ((el._listeners && el._listeners[type]) || []).forEach((fn) => fn({ type, target: el, stopPropagation() {}, preventDefault() {} }));
+const box1 = document.createElement('div');
+const sec1 = CE.mount(box1, tr, tr.clips[0]);
+const sel1 = findNode(sec1, (el) => el.tagName === 'SELECT');
+sel1.value = 'dev:0:0';
+fire(sel1, 'change');
+const copyBtn = findNode(sec1, (el) => el.classList && el.classList.contains('clip-env-copy'));
+fire(copyBtn, 'click');
+const box2 = document.createElement('div');
+const sec2 = CE.mount(box2, tr, tr.clips[1]);
+const sel2 = findNode(sec2, (el) => el.tagName === 'SELECT');
+sel2.value = 'dev:0:0';
+fire(sel2, 'change');
+const pasteBtn = findNode(sec2, (el) => el.classList && el.classList.contains('clip-env-paste'));
+fire(pasteBtn, 'click');
+const pasted = CE.get(tr.clips[1], 'dev:0:0');
+console.log(JSON.stringify({
+  values: pasted.points.map((p) => p.value),
+  shape: pasted.shape,
+  linked: pasted.linked,
+}));
+"""
+        res = _run_node(script)
+        self.assertEqual(res["values"], [0, 0.8, 0])
+        self.assertEqual(res["shape"], "s_curve")
+        self.assertTrue(res["linked"])
+
+    def test_reaper_lock_hotkey_toggles_item_lock(self) -> None:
+        script = _harness() + r"""
+load('util.js');
+const events = {};
+const toolState = { reaperLock: false };
+window.HX.on = (ev, fn) => { (events[ev] = events[ev] || []).push(fn); return () => {}; };
+window.HX.emit = (ev, a) => (events[ev] || []).forEach((fn) => fn(a));
+window.HX.S = { tracks: [], ui: { view: 'arrange' } };
+window.HX.modalOpen = () => false;
+window.HX.noEngineScreen = () => false;
+window.HX.toast = () => {};
+window.HX.emulator = {
+  get: () => 'reaper',
+  set: () => {},
+  getToolState: () => toolState,
+  setToolState: (p) => Object.assign(toolState, p),
+};
+load('emulator_behaviors.js');
+const EB = window.HX.emulatorBehaviors;
+const beforeLock = !!toolState.reaperLock;
+const handledLock = EB.handleKey({ key: 'l', code: 'KeyL', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault() {}, stopPropagation() {} });
+const afterLock = !!toolState.reaperLock;
+const splitWhileLocked = EB.handleKey({ key: 's', code: 'KeyS', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'BODY' }, preventDefault() {}, stopPropagation() {} });
+const lastAction = EB.getLastAction();
+console.log(JSON.stringify({ beforeLock, handledLock, afterLock, splitWhileLocked, lastAction }));
+"""
+        res = _run_node(script)
+        self.assertFalse(res["beforeLock"])
+        self.assertTrue(res["handledLock"])
+        self.assertTrue(res["afterLock"])
+        self.assertTrue(res["splitWhileLocked"])
+        self.assertEqual(res["lastAction"], "reaper:locked")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1502,9 +1502,12 @@
       }
     }
 
-    /* Tab / Alt+Tab: Jump to next / previous clip boundary */
+    /* Tab / Alt+Tab: Jump to next / previous clip boundary or transient */
     if (!mod && !shift && key === 'Tab') {
       jumpClipBoundary(alt ? -1 : 1);
+      if (state.ptTabToTransient) {
+        toast(alt ? 'Prev Transient' : 'Tab to Transient');
+      }
       return alt ? 'pt:tab-prev-boundary' : 'pt:tab-next-boundary';
     }
 
@@ -1545,18 +1548,18 @@
       }
       if (key === 'F6') {
         const now = Date.now();
-        lastPtF6At = now;
-        const tool = (now - lastPtF7At <= 220) ? 'smart' : 'trim';
+        const tool = (now - lastPtF7At <= 450) ? 'smart' : 'trim';
         setToolState({ ptTool: tool });
         toast(tool === 'smart' ? 'Tool: Smart Tool' : 'Tool: Trim');
+        lastPtF6At = Date.now();
         return 'pt:tool-' + tool;
       }
       if (key === 'F7') {
         const now = Date.now();
-        lastPtF7At = now;
-        const tool = (now - lastPtF6At <= 220) ? 'smart' : 'selector';
+        const tool = (now - lastPtF6At <= 450) ? 'smart' : 'selector';
         setToolState({ ptTool: tool });
         toast(tool === 'smart' ? 'Tool: Smart Tool' : 'Tool: Selector');
+        lastPtF7At = Date.now();
         return 'pt:tool-' + tool;
       }
       if (key === 'F8') {
@@ -1587,16 +1590,6 @@
         toast('Tool: ' + nextTool.charAt(0).toUpperCase() + nextTool.slice(1));
         return 'pt:tool-cycle';
       }
-      if (key === 'Tab' && state.ptTabToTransient && !isExemptView() && !hasOpenPopoverOrTour()) {
-        jumpClipBoundary(1);
-        toast('Tab to Transient');
-        return 'pt:tab-to-transient';
-      }
-    }
-    if (!mod && alt && !shift && key === 'Tab' && state.ptTabToTransient && !isExemptView() && !hasOpenPopoverOrTour()) {
-      jumpClipBoundary(-1);
-      toast('Prev Transient');
-      return 'pt:tab-to-transient-prev';
     }
 
     /* Commands Keyboard Focus (a..z) */
@@ -2174,8 +2167,15 @@
 
     if (!mod && !alt && !shift) {
       if (low === 's') {
+        if (getToolState().reaperLock) { toast('Item Locking is On (press L to unlock)'); return 'reaper:locked'; }
         splitSelectedClipAtPlayhead();
         return 'reaper:split-item';
+      }
+      if (low === 'l') {
+        const nextLock = !getToolState().reaperLock;
+        setToolState({ reaperLock: nextLock });
+        toast('Item Locking: ' + (nextLock ? 'On' : 'Off'));
+        return 'reaper:toggle-lock';
       }
       if (low === 'r') {
         if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop();
@@ -2927,6 +2927,21 @@
           createClipOnTrack(info.track, startBeat, 4);
           lastAction = 'fl:pointer-draw';
           return;
+        }
+      }
+
+      /* ── REAPER pointer behaviors (Item Locking + Auto-Crossfade/Ripple awareness) ── */
+      if (emu === 'reaper' && info.onClip) {
+        if (st.reaperLock) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (info.track && info.clip && typeof HX.select === 'function') HX.select(info.track.id, info.clip.id);
+          toast('Items Locked (press L to unlock)');
+          lastAction = 'reaper:pointer-locked';
+          return;
+        }
+        if (st.reaperRipple && st.reaperRipple !== 'Off' && info.track && info.clip) {
+          /* Select clip and allow Ripple mode indicator; delete/move follow Ripple state */
+          lastAction = 'reaper:pointer-ripple-' + st.reaperRipple.toLowerCase();
         }
       }
     }, true);
