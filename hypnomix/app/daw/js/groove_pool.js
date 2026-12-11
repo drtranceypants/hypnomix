@@ -376,13 +376,67 @@
         extracted = res && res.groove;
       } catch (_) {}
     }
+    if (!extracted && c.real && HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has('region_detect_transients')) {
+      try {
+        const trRes = await HX.mcp.call('region_detect_transients', { region_id: c.id, sensitivity: 0.5 }, { quiet: true });
+        const bpm = (S && S.session && Number(S.session.tempo)) || 120;
+        const sr = (S && S.session && Number(S.session.sampleRate)) || 48000;
+        const rawTrans = (trRes && (trRes.transients || trRes.onsets || trRes.times)) || [];
+        if (Array.isArray(rawTrans) && rawTrans.length) {
+          const pseudo = rawTrans.map((item) => {
+            const sec = typeof item === 'number'
+              ? item
+              : (typeof item.time === 'number' ? item.time : (typeof item.sample === 'number' ? item.sample / sr : 0));
+            const beat = typeof item === 'object' && typeof item.beat === 'number' ? item.beat : (sec * bpm / 60);
+            const strength = (typeof item === 'object' && typeof item.strength === 'number') ? item.strength : 0.8;
+            return { t: Math.max(0, beat), vel: clamp(Math.round(50 + strength * 75), 20, 127) };
+          });
+          extracted = extractGrooveFromMidiNotes(pseudo, { name: 'Groove · ' + (c.name || 'Transients') });
+        }
+      } catch (_) {}
+    }
     if (!extracted) {
-      /* Audio clip without backend file path: build gentle pocket groove from warp/peaks if available */
-      extracted = extractGrooveFromMidiNotes([], { name: 'Groove · ' + (c.name || 'Clip') });
+      /* Audio clip fallback: extract groove rhythm from warpMarkers or cached waveform peak onsets */
+      const pseudo = [];
+      if (Array.isArray(c.warpMarkers) && c.warpMarkers.length > 1) {
+        c.warpMarkers.forEach((m) => {
+          const bt = typeof m.target_beat === 'number' ? m.target_beat : (typeof m.source_beat === 'number' ? m.source_beat : null);
+          if (bt != null) pseudo.push({ t: Math.max(0, bt), vel: 100 });
+        });
+      } else {
+        const pk = (HX.peaks && typeof HX.peaks.get === 'function' ? HX.peaks.get(c.id) : null) || c.peaks;
+        const arr = pk && (pk.max || pk.data || (Array.isArray(pk) ? pk : null));
+        if (arr && arr.length > 8) {
+          const lenB = Math.max(1, Number(c.len) || 4);
+          for (let i = 1; i < arr.length - 1; i++) {
+            const v = Math.abs(arr[i] || 0);
+            if (v > 0.18 && v >= Math.abs(arr[i - 1] || 0) * 1.28 && v >= Math.abs(arr[i + 1] || 0)) {
+              pseudo.push({ t: (i / arr.length) * lenB, vel: clamp(Math.round(40 + v * 85), 20, 127) });
+            }
+          }
+        }
+      }
+      extracted = extractGrooveFromMidiNotes(pseudo, { name: 'Groove · ' + (c.name || 'Clip') });
     }
     addToPool(extracted);
     if (HX.toast) HX.toast('Extracted groove: ' + extracted.name, 2800);
     return extracted;
+  }
+
+  function getPreviewNotes(clip) {
+    if (!clip || clip.kind !== 'midi') return null;
+    const notes = Array.isArray(clip.notes) ? clip.notes : [];
+    if (!clip.grooveId) return notes;
+    const g = getPoolGroove(clip.grooveId);
+    if (!g) return notes;
+    return applyGrooveToNotes(notes, g, { globalAmount: state.globalAmount }).notes;
+  }
+
+  function getPreviewWarpMarkers(clip) {
+    if (!clip || clip.kind === 'midi' || !clip.grooveId) return null;
+    const g = getPoolGroove(clip.grooveId);
+    if (!g) return null;
+    return computeAudioWarpMarkers(clip, g, { globalAmount: state.globalAmount });
   }
 
   function assignClipGroove(clipId, grooveId) {
@@ -391,14 +445,34 @@
     const c = hit.clip;
     if (!grooveId) {
       delete c.grooveId;
+      delete c._groovePreviewNotes;
+      delete c._groovePreviewWarp;
+      if (HX.arrange) HX.arrange.dirty = true;
       if (HX.emit) HX.emit('groove-pool', { clipId: c.id, grooveId: null });
       return true;
     }
     const g = addToPool(grooveId) || getPoolGroove(grooveId);
     if (!g) return false;
     c.grooveId = g.id;
+    if (c.kind === 'midi') c._groovePreviewNotes = getPreviewNotes(c);
+    else c._groovePreviewWarp = getPreviewWarpMarkers(c);
+    if (HX.arrange) HX.arrange.dirty = true;
     if (HX.emit) HX.emit('groove-pool', { clipId: c.id, grooveId: g.id });
     return true;
+  }
+
+  function refreshActiveGroovePreviews() {
+    if (!S || !S.session || !Array.isArray(S.session.tracks)) return;
+    let touched = false;
+    S.session.tracks.forEach((tr) => {
+      (tr.clips || []).forEach((c) => {
+        if (!c || !c.grooveId) return;
+        touched = true;
+        if (c.kind === 'midi') c._groovePreviewNotes = getPreviewNotes(c);
+        else c._groovePreviewWarp = getPreviewWarpMarkers(c);
+      });
+    });
+    if (touched && HX.arrange) HX.arrange.dirty = true;
   }
 
   async function commitGrooveToClip(clipId) {
@@ -415,6 +489,7 @@
       const before = (c.notes || []).map((n) => Object.assign({}, n));
       const res = applyGrooveToNotes(before, g, { globalAmount: state.globalAmount });
       delete c.grooveId;
+      delete c._groovePreviewNotes;
       if (!res.edits.length && c.real) {
         if (HX.toast) HX.toast('Groove produced no timing/velocity changes');
         return res;
@@ -431,23 +506,43 @@
       if (HX.emit) HX.emit('midiNotes', c.id);
       return res;
     }
-    /* Audio clip: write warp markers via region_set_warp (or local clip.warpMarkers) */
+    /* Audio clip: write warp anchors via HX.commit('regionWarp') / Engine 0.6.0 { source_time, timeline_time } seconds */
     const markers = computeAudioWarpMarkers(c, g, { globalAmount: state.globalAmount });
+    const bpm = (S && S.session && Number(S.session.tempo)) || 120;
+    const anchorsSec = markers.map((m) => ({
+      source_time: Number(((Number(m.source_beat) || 0) * 60 / bpm).toFixed(6)),
+      timeline_time: Number(((Number(m.target_beat) || 0) * 60 / bpm).toFixed(6)),
+    }));
     const prevMarkers = Array.isArray(c.warpMarkers) ? c.warpMarkers.slice() : [];
+    const prevAnchors = prevMarkers.map((m) => ({
+      source_time: typeof m.source_time === 'number' ? m.source_time : Number(((Number(m.source_beat) || 0) * 60 / bpm).toFixed(6)),
+      timeline_time: typeof m.timeline_time === 'number' ? m.timeline_time : Number(((Number(m.target_beat) || 0) * 60 / bpm).toFixed(6)),
+    }));
     c.warpMarkers = markers;
     c.warped = true;
     delete c.grooveId;
-    if (c.real && HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has('region_set_warp')) {
+    delete c._groovePreviewWarp;
+    if (typeof HX.commit === 'function' && HX.opHandlers && HX.opHandlers.regionWarp) {
+      HX.commit('Commit groove: ' + g.name, [{
+        trackId: t.id,
+        param: 'regionWarp',
+        key: c.id,
+        before: prevAnchors,
+        after: anchorsSec,
+      }]);
+    } else if (c.real && HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has('region_set_warp')) {
       try {
         await HX.mcp.call('region_set_warp', {
           region_id: c.id,
-          anchors: markers.map((m) => ({ source_sample: m.source_sample, target_sample: m.target_sample })),
+          anchors: anchorsSec,
         });
-      } catch (_) {}
+      } catch (err) {
+        if (HX.toast) HX.toast('Could not write warp markers: ' + ((err && err.message) || err), 3200);
+      }
     }
-    if (HX.emit) HX.emit('groove-pool', { clipId: c.id, committed: true, markers, prevMarkers });
+    if (HX.emit) HX.emit('groove-pool', { clipId: c.id, committed: true, markers, anchors: anchorsSec, prevMarkers });
     if (HX.toast) HX.toast('Committed groove warp markers to ' + (c.name || 'audio clip'));
-    return { markers };
+    return { markers, anchors: anchorsSec };
   }
 
   /* ── Groove Pool UI Panel & Clip Groove Controls ── */
@@ -459,7 +554,7 @@
     const gSlider = h('input.gp-gslider', {
       type: 'range', min: '0', max: '130', step: '1', value: String(state.globalAmount),
       'aria-label': 'Global Groove Amount (0–130%)',
-      oninput: (e) => { setGlobalAmount(e.target.value); gVal.textContent = state.globalAmount + '%'; },
+      oninput: (e) => { setGlobalAmount(e.target.value); gVal.textContent = state.globalAmount + '%'; refreshActiveGroovePreviews(); },
     });
     const addSel = h('select.gp-add-sel', {
       'aria-label': 'Add groove from library',
@@ -491,6 +586,7 @@
             const v = Number(e.target.value);
             updatePoolGroove(g.id, { [field]: v });
             valEl.textContent = Math.round(v) + '%';
+            refreshActiveGroovePreviews();
           },
         });
         return h('label.gp-ctl', null, h('span', null, lbl), inp, valEl);
@@ -500,7 +596,8 @@
         h('div.gp-row-top', null,
           h('span.gp-name', null, g.name),
           baseSel,
-          h('button.btn.sm', { type: 'button', title: 'Assign to selected clip', onclick: () => { if (S && S.ui && S.ui.clipId) { assignClipGroove(S.ui.clipId, g.id); if (HX.toast) HX.toast('Assigned ' + g.name); } } }, 'Use'),
+          h('button.btn.sm', { type: 'button', title: 'Assign to selected clip (live preview)', onclick: () => { if (S && S.ui && S.ui.clipId) { assignClipGroove(S.ui.clipId, g.id); if (HX.toast) HX.toast('Assigned ' + g.name + ' (live preview)'); } } }, 'Use'),
+          h('button.btn.sm', { type: 'button', title: 'Commit groove to selected clip (undoable)', onclick: () => { if (S && S.ui && S.ui.clipId) { assignClipGroove(S.ui.clipId, g.id); commitGrooveToClip(S.ui.clipId); } } }, 'Commit'),
           h('button.btn.sm', { type: 'button', 'aria-label': 'Remove ' + g.name, onclick: () => removeFromPool(g.id) }, '×')),
         h('div.gp-row-sliders', null,
           mkSlider('quantize', 'Quant', 0, 100),
@@ -575,6 +672,9 @@
     computeAudioWarpMarkers,
     extractGrooveFromMidiNotes,
     extractGrooveFromClip,
+    getPreviewNotes,
+    getPreviewWarpMarkers,
+    refreshActiveGroovePreviews,
     assignClipGroove,
     commitGrooveToClip,
     openPanel,
