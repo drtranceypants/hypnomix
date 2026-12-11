@@ -16,6 +16,10 @@ from hypnomix.core import numbacache as _numbacache  # noqa: E402
 
 _numbacache.setup()
 
+from hypnomix.core import fastviterbi as _fastviterbi  # noqa: E402
+
+_fastviterbi.install()      # librosa's pitch decoding, same answers with far less work (HYPNOMIX_FAST_VITERBI=0: off)
+
 from hypnomix.extras import add_to_path as _add_extras  # noqa: E402
 
 _add_extras()      # the optional extras the app's Setup installed (~/.hypnomix/extras), when there are any

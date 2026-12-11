@@ -220,4 +220,4 @@ hypnomix watch "Song.als"                               # a quick check on every
 ```
 
 Renders are cached per clip (bit-identical, about nine times faster the second time); set
-`HYPNOMIX_RENDER_CACHE_MB` to change the 2 GB cap, or `HYPNOMIX_NO_CACHE=1` to turn it off.
+`HYPNOMIX_RENDER_CACHE_MB` to change the 6 GB cap (2 GB when the disk has under 24 GB free), or `HYPNOMIX_NO_CACHE=1` to turn it off.

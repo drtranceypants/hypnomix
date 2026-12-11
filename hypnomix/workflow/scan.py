@@ -96,6 +96,7 @@ from hypnomix.core import atomic as AT
 from hypnomix.core import audio_convert as AC
 
 GROUPS = ["names", "files", "clips", "timing", "vocals", "effects", "devices", "mix", "recordings", "noise", "intent", "structure", "stems"]
+SLOW_FIRST = ["vocals", "clips", "recordings", "devices", "effects", "structure", "noise", "timing"]   # longest first
 QUICK_MIX_GROUPS = ["mix", "devices", "effects", "stems"]
 FOLDER_GROUPS = ["recordings", "stems"]
 FILE_GROUPS = ["mix", "recordings"]
@@ -201,11 +202,11 @@ def pref_wants(kind):
 
 
 # ---------------------------------------------------------------- track roles
-def roles(als, od):
+def roles(als, od, jobs=None):
     """Track name -> role label from `hypnomix name` (written once, reused by every group)."""
     path = od / "raw" / "names" / "names.json"
     if not path.exists():
-        code, out = hx("name", als, "--out", od / "raw" / "names")
+        code, out = hx("name", als, "--out", od / "raw" / "names", *(["--jobs", jobs] if jobs else []))
         save(od / "raw" / "names.txt", strip_warnings(out))
         if code != 0 or not path.exists():
             return {}
@@ -2585,7 +2586,7 @@ def main():
         return finish(od, since)
     if folder:
         warm_features(audio_files(als), a.jobs)
-    role = roles(als, od) if {"names", "timing", "vocals", "devices"} & set(groups) else {}
+    role = roles(als, od, a.jobs) if {"names", "timing", "vocals", "devices"} & set(groups) else {}
     if role:
         vox = [t for t, r in role.items() if is_vocal(r["label"])]
         print(f"  track roles from `name`: {len(vox)} vocal, {len(role) - len(vox)} other")
@@ -2617,8 +2618,10 @@ def main():
         print(f"  {g:<8} {len(f):4d} findings  ({secs:.0f} s)")
         return g
 
+    # the slow groups go first: a long one started last would run on alone while the others sat finished
+    order = sorted(groups, key=lambda g: SLOW_FIRST.index(g) if g in SLOW_FIRST else len(SLOW_FIRST))
     with ThreadPoolExecutor(max_workers=max(1, min(a.jobs, len(groups) or 1))) as ex:
-        list(ex.map(run, groups))
+        list(ex.map(run, order))
     finish(od, since)
     if a.devices and not audio_file:
         add_devices(als)
