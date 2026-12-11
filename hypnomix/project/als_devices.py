@@ -2143,8 +2143,8 @@ def chain(track_el, live_major=None, automated=(), tempo=None):
         if _aid(d, "On") in automated:
             auto.append("On")
         if auto:
-            notes = notes + [f"its automation ({', '.join(auto)}) is not carried: the plug-in keeps the device's "
-                             "own setting"]
+            notes = notes + [f"its automation ({', '.join(auto)}) is not carried: the plug-in is set to the "
+                             "lane's average over the song, not to the knob's own setting"]
         if not _on(d):
             notes = ["switched off in Live: carried switched off"] + notes
         plans += ps
