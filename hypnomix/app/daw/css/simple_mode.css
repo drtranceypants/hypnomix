@@ -212,6 +212,32 @@
   display: none !important;
 }
 
+/* Simple Mode Beginner Quick-Create Bar inside .arr-tools (hidden in Advanced & Emulator modes) */
+.simple-quick-bar {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+:root[data-layout-mode="simple"][data-emulator="default"] .simple-quick-bar {
+  display: inline-flex;
+}
+
+.simple-quick-btn {
+  border-color: var(--acc) !important;
+  border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)) !important;
+  background: var(--bg3) !important;
+  background: color-mix(in srgb, var(--acc) 12%, var(--bg2)) !important;
+  color: var(--tx0) !important;
+  font-weight: 600;
+}
+
+.simple-quick-btn:hover {
+  background: var(--bg4) !important;
+  background: color-mix(in srgb, var(--acc) 22%, var(--bg3)) !important;
+}
+
 /* Front-and-center Voice-Mode AI Assistant subtle anchor accent in Simple Mode */
 :root[data-layout-mode="simple"] .app:not(.dock-min) #assistant {
   border-top: 1px solid var(--acc);

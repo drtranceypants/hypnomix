@@ -807,6 +807,16 @@
         tool('.zb#tracksShorterBtn', '−', 'All tracks shorter · ⌥− , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(-1), { 'aria-label': 'All tracks shorter' }),
         tool('.zb#tracksTallerBtn', '+', 'All tracks taller · ⌥+ , or ⌥-scroll · one track: drag the lower edge of its header', () => HX.trackHeights(1), { 'aria-label': 'All tracks taller' }),
         tool('#tracksFoldBtn', 'Fold', 'Collapse all tracks to compact height, or expand back', () => HX.toggleFoldTracks(), { 'aria-label': 'Collapse or expand all tracks', 'aria-pressed': 'false' })),
+      h('div.simple-quick-bar', { role: 'group', 'aria-label': 'Quick start', 'data-pin': '1' },
+        tool('.simple-quick-btn#btnSimpleAddAudio', '+ Audio', 'Add a new audio track for vocals, guitar, or recordings · ⌘T', () => {
+          const b = HX.$('#btnCreateAudio'); if (b) b.click(); else if (HX.addTrack) HX.addTrack('audio');
+        }),
+        tool('.simple-quick-btn#btnSimpleAddInst', '+ Instrument', 'Add a new MIDI / instrument track for synths, drums, or keys · ⇧⌘T', () => {
+          const b = HX.$('#btnCreateMidi'); if (b) b.click(); else if (HX.addTrack) HX.addTrack('midi');
+        }),
+        tool('.simple-quick-btn#btnSimpleSounds', 'Sounds & FX', 'Open the Library to browse instruments, loops, and audio effects · ⌘⌥B', () => {
+          const b = HX.$('#togBrowser'); if (b) b.click(); else if (HX.toggleBrowser) HX.toggleBrowser();
+        })),
       h('span.arr-break', { 'aria-hidden': 'true' }),
       h('div.arr-grid-ctl', { role: 'group', 'aria-label': 'Grid and snap' },
         h('select.grid-div#gridDivSel', {

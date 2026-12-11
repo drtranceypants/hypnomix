@@ -1361,6 +1361,7 @@ button { cursor: default; }
   gap: 3px;
 }
 .topbar-row1 > #viewTabs { justify-self: center; position: relative; z-index: 3; flex: none; }
+.topbar-row1 > #viewTabs button { padding: 0 9px; }
 .topbar-left > .hx-more-wrap,
 .topbar-right-slot > .hx-more-wrap { margin-left: 0; flex-shrink: 0; }
 .topbar-left > .hx-more-wrap .hx-more-btn,
@@ -1427,6 +1428,9 @@ button { cursor: default; }
 .tbtn.with-label { padding: 0 10px; gap: 5px; }
 .topbar .tbtn#btnTheme { width: var(--row); padding: 0; }
 .topbar #btnStop { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0; flex: none; }
+@media (min-width: 769px) {
+  .topbar #btnStop { min-width: calc(28px * var(--chrome-scale)); min-height: 0; height: calc(25px * var(--chrome-scale)); }
+}
 .topbar .tbtn#btnZoom { width: auto; min-width: var(--row); padding: 0 7px; gap: 4px; }
 .topbar .tbtn#btnZoom .zoom-pct { font: 600 clamp(10.5px, calc(11px * var(--chrome-scale)), 14px)/1 var(--mono); font-variant-numeric: tabular-nums; }
 .topbar #btnMidiMap, .topbar #btnKeyMap, .topbar #btnTap { width: auto; }
@@ -2713,6 +2717,7 @@ button { cursor: default; }
 .app[data-view="dj"] .th.master { min-height: calc(26px * var(--chrome-scale)); max-height: calc(30px * var(--chrome-scale)); padding-top: 2px; padding-bottom: 2px; }
 .arr-top .arr-tools { grid-row: 1; grid-column: 1 / -1; border-bottom: 1px solid var(--line); border-left: 0; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 6px; padding: 5px 10px; min-width: 0; font-size: clamp(11px, calc(12px * var(--chrome-scale)), 15px); background: var(--bg1); }
 .arr-tools .arr-zoom { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; white-space: nowrap; }
+.arr-tools .arr-zoom input[type="range"] { width: 72px; min-width: 56px; }
 .arr-tools .arr-zoom .label { margin-right: 2px; letter-spacing: .05em; white-space: nowrap; font-size: var(--fs-2xs); color: var(--tx2); }
 .arr-tools .arr-break { display: none; }
 .arr-tools button, .arr-tools select {
@@ -2722,8 +2727,8 @@ button { cursor: default; }
 }
 .arr-tools button:hover { background: var(--bg4); color: var(--tx0); }
 .arr-tools button.on { background: var(--bg3); background: color-mix(in srgb, var(--acc) 14%, var(--bg3)); color: var(--acc); border-color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); font-weight: 600; }   /* v0.4.5 look: accent text on a quiet button, never a solid fill */
-.arr-tools .arr-grid-ctl { display: flex; align-items: center; gap: 2px; }
-.arr-tools .grid-div { height: calc(23px * var(--ui-scale)); padding: 0 4px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font: 500 var(--fs-2xs)/1 var(--mono); }
+.arr-tools .arr-grid-ctl { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.arr-tools .grid-div { height: calc(23px * var(--ui-scale)); max-width: 82px; padding: 0 4px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg3); color: var(--tx1); font: 500 var(--fs-2xs)/1 var(--mono); text-overflow: ellipsis; }
 .arr-tools .grid-div:focus-visible { outline: 1px solid var(--acc); outline-offset: 1px; }
 .arr-tools .btn { padding: 0 calc(5px * var(--ui-scale)); }
 .arr-tools .btn.zb { width: calc(22px * var(--ui-scale)); padding: 0; justify-content: center; border-color: var(--line2); background: var(--bg3); color: var(--tx1); font: 600 var(--fs-s)/1 var(--mono); }

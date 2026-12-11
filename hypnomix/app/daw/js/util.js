@@ -490,6 +490,18 @@
           moved++;
           idx++;
         }
+        /* Reclaim pass: if the pre-measured batch over-moved an item (e.g., because of a flex
+           margin or wide group), pull leading non-forced items back while they fit cleanly. */
+        while (moved > 0 && morePop.firstChild) {
+          const cand = morePop.firstChild;
+          if (cand.dataset && cand.dataset.hxMore === '1') break;
+          barEl.insertBefore(cand, moreWrap);
+          if (isBarOverflowing(barEl)) {
+            morePop.insertBefore(cand, morePop.firstChild);
+            break;
+          }
+          moved--;
+        }
         if (moved === 0) {
           moreWrap.hidden = true;
           close();
