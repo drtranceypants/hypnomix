@@ -275,10 +275,17 @@
   align-self: stretch;
 }
 
-:root:not([data-hw-craft="0"]) .dev-b:has(.viz) > .hx-crt-widget.hx-crt-compact {
+:root:not([data-hw-craft="0"]) .dev-b.has-viz > .hx-crt-widget.hx-crt-compact {
   flex: 0 1 clamp(66px, calc(78px * var(--dev-scale, 1)), 96px);
   min-width: 62px;
   max-width: 96px;
+}
+@supports selector(:has(*)) {
+  :root:not([data-hw-craft="0"]) .dev-b:has(.viz) > .hx-crt-widget.hx-crt-compact {
+    flex: 0 1 clamp(66px, calc(78px * var(--dev-scale, 1)), 96px);
+    min-width: 62px;
+    max-width: 96px;
+  }
 }
 
 :root:not([data-hw-craft="0"]) .devices[data-density="compact"] .dev-b > .hx-crt-widget.hx-crt-compact {

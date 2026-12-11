@@ -427,6 +427,26 @@
   }
 }
 
+@supports not (container-type: inline-size) {
+  @media (max-width: 1120px) {
+    .dj-hw-grid {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .dj-hw-center {
+      grid-column: 1 / -1;
+      order: 3;
+    }
+  }
+  @media (max-width: 720px) {
+    .dj-hw-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .dj-hw-center {
+      order: 0;
+    }
+  }
+}
+
 /* Individual Deck Chassis */
 .dj-hw-deck {
   box-sizing: border-box;

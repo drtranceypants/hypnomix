@@ -776,7 +776,6 @@ html[data-emulator="logic"] .arr-lane {
 }
 
 /* Bright Yellow Logic-style Cycle Range Strip along top of Timeline Ruler when Loop is active */
-html[data-emulator="logic"]:has(#btnLoop.on) .arr-top > div:first-child::before,
 html[data-emulator="logic"] .arr-top.loop-on > div:first-child::before,
 html[data-emulator="logic"] .arr-top[data-loop="1"] > div:first-child::before {
   content: "";

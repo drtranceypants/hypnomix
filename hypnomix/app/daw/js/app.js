@@ -5013,7 +5013,7 @@
       if (act('addAudioTrack')) return HX.addTrack && HX.addTrack('audio');
       return HX.toggleDock();
     }
-    if (mod && e.altKey && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); HX.toggleTopbar(); return; }
+    if (mod && e.altKey && e.shiftKey && e.code === 'KeyT') { e.preventDefault(); HX.toggleTopbar(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm' && (!HX.getKeymap || HX.getKeymap() === 'ableton')) {   /* MIDI Map: the Live-style keymap only (FL/Logic-style use ⌘M) */ e.preventDefault(); const b = HX.$('#btnMidiMap'); if (b) b.click(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key === '7' && HX.getGenerativeMode && HX.getGenerativeMode()) { e.preventDefault(); HX.setView('create'); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key === '8') { e.preventDefault(); HX.setView('modular'); return; }

@@ -1241,8 +1241,7 @@ button { cursor: default; }
 .tog::after { content: ""; position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%); z-index: -1; }
 /* the hit areas overlap across the 2 px gaps: z-index -1 inside an isolated row keeps every drawn toggle above its
    neighbours' hit areas, so a tap on the right edge of M never lands on S (or S on record arm) */
-.th-ctl, .s-foot .row, .rec-track-row, .cell > div { isolation: isolate; }
-:has(> .tog) { isolation: isolate; }
+.th-ctl, .s-foot .row, .rec-track-row, .cell > div, .mx-row, .th-btns { isolation: isolate; }
 @media (pointer: coarse) {
   .tog::after { width: 32px; height: 32px; }
 }
@@ -7965,15 +7964,27 @@ svg.hx-ico {
   color: var(--acc-ink, #121212);
 }
 
-.hx-confirm .confirm:has(.dlg-daw-scan) {
+.hx-confirm .confirm.has-daw-scan {
   width: min(740px, 94vw);
   max-height: 88vh;
   overflow: hidden;
 }
-.hx-confirm .confirm:has(.dlg-daw-scan) .confirm-body {
+.hx-confirm .confirm.has-daw-scan .confirm-body {
   min-height: 0;
   overflow: hidden;
   flex: 1 1 auto;
+}
+@supports selector(:has(*)) {
+  .hx-confirm .confirm:has(.dlg-daw-scan) {
+    width: min(740px, 94vw);
+    max-height: 88vh;
+    overflow: hidden;
+  }
+  .hx-confirm .confirm:has(.dlg-daw-scan) .confirm-body {
+    min-height: 0;
+    overflow: hidden;
+    flex: 1 1 auto;
+  }
 }
 .dlg-daw-scan {
   display: flex;
@@ -8213,6 +8224,39 @@ svg.hx-ico {
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.14s, border-color 0.14s, color 0.14s, box-shadow 0.14s;
+}
+[data-theme="light"] .dj-power-btn,
+[data-theme="paper"] .dj-power-btn,
+[data-theme="session-classic"] .dj-power-btn {
+  border-color: var(--line2);
+  background: var(--bg2);
+  color: var(--tx0);
+}
+[data-theme="light"] .dub-top,
+[data-theme="paper"] .dub-top,
+[data-theme="session-classic"] .dub-top,
+[data-theme="light"] .dub-subbar,
+[data-theme="paper"] .dub-subbar,
+[data-theme="session-classic"] .dub-subbar,
+[data-theme="light"] .dj-genres-menu,
+[data-theme="paper"] .dj-genres-menu,
+[data-theme="session-classic"] .dj-genres-menu,
+[data-theme="light"] .gen-panel,
+[data-theme="paper"] .gen-panel,
+[data-theme="session-classic"] .gen-panel {
+  background: var(--bg1);
+  border-color: var(--line2);
+  color: var(--tx0);
+}
+[data-theme="light"] .dub-status,
+[data-theme="paper"] .dub-status,
+[data-theme="session-classic"] .dub-status,
+[data-theme="light"] .dub-pill,
+[data-theme="paper"] .dub-pill,
+[data-theme="session-classic"] .dub-pill {
+  background: var(--bg2);
+  border-color: var(--line2);
+  color: var(--tx0);
 }
 .dj-power-btn .dj-power-dot {
   width: 7px;

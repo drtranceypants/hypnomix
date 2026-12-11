@@ -659,7 +659,6 @@ html[data-emulator="gb"] .arr-foot .arr-hscroll-wrap {
 }
 
 /* Iconic Yellow Cycle Strip along Timeline Ruler when Loop is active */
-html[data-emulator="gb"]:has(#btnLoop.on) .arr-top > div:first-child::before,
 html[data-emulator="gb"] .arr-top.loop-on > div:first-child::before,
 html[data-emulator="gb"] .arr-top[data-loop="1"] > div:first-child::before {
   content: "";

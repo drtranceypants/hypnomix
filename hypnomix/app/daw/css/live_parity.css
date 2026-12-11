@@ -7,17 +7,20 @@
    Safari 15.6.1 / macOS 12 WKWebView compatible (always pairs -webkit-backdrop-filter; no unprefixed color-mix). */
 
 /* ── 1. High-Contrast WCAG AAA Accessibility Theme ── */
-html[data-theme="high-contrast"] {
+html:root[data-theme="high-contrast"],
+html:root[data-theme="high-contrast"][data-scheme] {
   --bg0: #000000;
   --bg1: #0a0a0a;
   --bg2: #121212;
   --bg3: #1c1c1c;
+  --bg4: #262626;
   --panel: #0a0a0a;
   --tx0: #ffffff;
   --tx1: #f5f5f5;
   --tx2: #dcdcdc;
   --tx3: #b0b0b0;
   --acc: #ffe600;
+  --acc-ink: #000000;
   --acc-2: rgba(255, 230, 0, 0.28);
   --ai: #00f0ff;
   --ai-2: rgba(0, 240, 255, 0.24);
@@ -34,6 +37,15 @@ html[data-theme="high-contrast"] select,
 html[data-theme="high-contrast"] input {
   border-color: #ffffff;
   color: #ffffff;
+}
+html[data-theme="high-contrast"] button.primary,
+html[data-theme="high-contrast"] .btn.primary,
+html[data-theme="high-contrast"] .tog.m.on,
+html[data-theme="high-contrast"] .tog.s.on,
+html[data-theme="high-contrast"] .tog.frz.on,
+html[data-theme="high-contrast"] .tog.xf-a.on,
+html[data-theme="high-contrast"] .tog.xf-b.on {
+  color: #000000;
 }
 html[data-theme="high-contrast"] button:focus-visible,
 html[data-theme="high-contrast"] select:focus-visible,
@@ -683,21 +695,29 @@ body.key-map-mode .locator-flag,
   background: rgba(56, 189, 248, 0.18) !important;
   color: #ffffff !important;
 }
-[data-theme="light"] .hx-engine-badge.is-webaudio {
+[data-theme="light"] .hx-engine-badge.is-webaudio,
+[data-theme="paper"] .hx-engine-badge.is-webaudio,
+[data-theme="session-classic"] .hx-engine-badge.is-webaudio {
   background: rgba(180, 83, 9, 0.12);
   color: #78350f;
   border-color: rgba(180, 83, 9, 0.4);
 }
-[data-theme="light"] .hx-engine-badge.is-bridge {
+[data-theme="light"] .hx-engine-badge.is-bridge,
+[data-theme="paper"] .hx-engine-badge.is-bridge,
+[data-theme="session-classic"] .hx-engine-badge.is-bridge {
   background: rgba(4, 120, 87, 0.12);
   color: #065f46;
   border-color: rgba(4, 120, 87, 0.4);
 }
-[data-theme="light"] .hx-load-native-btn {
+[data-theme="light"] .hx-load-native-btn,
+[data-theme="paper"] .hx-load-native-btn,
+[data-theme="session-classic"] .hx-load-native-btn {
   border-color: rgba(3, 105, 161, 0.5) !important;
   color: #075985 !important;
 }
-[data-theme="light"] .hx-load-native-btn:hover {
+[data-theme="light"] .hx-load-native-btn:hover,
+[data-theme="paper"] .hx-load-native-btn:hover,
+[data-theme="session-classic"] .hx-load-native-btn:hover {
   background: rgba(3, 105, 161, 0.14) !important;
   color: #0c4a6e !important;
 }
