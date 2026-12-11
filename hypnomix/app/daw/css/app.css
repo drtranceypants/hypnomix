@@ -8800,3 +8800,23 @@ footer.status .ptog.gen-pill.on {
 .strip .s-cpu-seg.on { background: var(--ok, #52c97a); border-color: transparent; }
 .strip .s-cpu-seg.on.hot { background: var(--warn, #f5a623); }
 .strip .s-cpu-val { font-size: 10.5px; color: var(--tx2); white-space: nowrap; }
+
+/* ── Universal DAW Command Palette (⇧⌘P) ── */
+.cmdp-ov { align-items: flex-start; padding-top: min(12vh, 96px); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+.cmdp-dlg { width: min(600px, 92vw); max-height: 72vh; background: var(--bg1); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden; }
+.cmdp-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.cmdp-input { flex: 1 1 auto; min-width: 0; border: 1px solid var(--line2); border-radius: var(--r2); background: var(--bg0); color: var(--tx0); padding: 7px 10px; font: 400 13.5px/1.3 var(--ui); }
+.cmdp-input:focus { outline: 2px solid var(--acc); outline-offset: -1px; }
+.cmdp-hint { flex: none; font: 500 11px/1 var(--mono); color: var(--tx2); background: var(--bg1); border: 1px solid var(--line2); border-radius: 3px; padding: 3px 6px; }
+.cmdp-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.cmdp-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid transparent; border-radius: var(--r2); background: transparent; color: var(--tx0); text-align: left; cursor: pointer; font: inherit; }
+.cmdp-item:hover, .cmdp-item.on { background: var(--bg3); background: color-mix(in srgb, var(--acc) 16%, var(--bg2)); border-color: var(--acc); border-color: color-mix(in srgb, var(--acc) 45%, var(--line2)); }
+.cmdp-cat { flex: 0 0 74px; font: 600 10.5px/1.1 var(--ui); text-transform: uppercase; letter-spacing: 0.04em; color: var(--tx2); background: var(--bg2); border: 1px solid var(--line); border-radius: 3px; padding: 2px 5px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmdp-item.on .cmdp-cat { color: var(--tx0); border-color: var(--acc); }
+.cmdp-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cmdp-title { font-size: 12.5px; font-weight: 600; color: var(--tx0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmdp-sub { font-size: 11px; color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmdp-kbd { flex: none; font: 500 11px/1.2 var(--mono); color: var(--tx1); background: var(--bg2); border: 1px solid var(--line2); border-radius: 3px; padding: 2px 6px; white-space: nowrap; }
+.cmdp-empty { padding: 20px 12px; text-align: center; color: var(--tx2); font-size: 12.5px; }
+.cmdp-foot { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; border-top: 1px solid var(--line); background: var(--bg2); font-size: 11px; color: var(--tx2); }
+.cmdp-count { font-family: var(--mono); }

@@ -457,6 +457,7 @@
     { group: 'Views', label: 'Follow playhead', keys: 'F', binds: ['F'] },
     { group: 'Views', label: 'Hide / show the Devices / Clip panel', keys: '⌘⌥P', binds: ['Mod+Alt+P'] },
     { group: 'Views', label: 'Control Surface Companion', keys: '⌥⇧P', binds: ['Alt+Shift+P'] },
+    { group: 'Views', label: 'Command Palette (Quick Action Search)', keys: '⇧⌘P', binds: ['Mod+Shift+P'] },
     { group: 'Views', label: 'DAW Emulator Mode', keys: '⇧⌘E', binds: ['Mod+Shift+E'] },
     { group: 'Views', label: 'Generative AI Studio sidebar', keys: '⌥⌘G', binds: ['Mod+Alt+G'] },
     { group: 'Views', label: 'Light / dark theme', keys: '⇧T', binds: ['Shift+T'] },

@@ -313,6 +313,44 @@ console.log(JSON.stringify({ hasMono, hasDim, monoActive, dimTitle, dimDb: windo
         self.assertEqual(res["dimDb"], -18)
         self.assertIn("-18 dB", res["dimTitle"])
 
+    def test_universal_command_palette_fuzzy_search_and_execution(self) -> None:
+        script = _harness() + r"""
+load('util.js');
+let switchedEmu = null;
+let selectedTrack = null;
+window.HX.S = {
+  session: {
+    tracks: [
+      { id: 't1', name: 'Lead Vocal', kind: 'audio' },
+      { id: 't2', name: 'Acid Bass', kind: 'midi' },
+    ],
+    locators: [{ id: 'loc1', name: 'Chorus 1', beat: 32 }],
+  },
+  ui: { view: 'arrange', trackId: 't1' },
+};
+window.HX.emulator = { set: (id) => { switchedEmu = id; } };
+window.HX.select = (id) => { selectedTrack = id; };
+load('command_palette.js');
+const CP = window.HX.commandPalette;
+const flMatches = CP.search('fl studio');
+const flTopId = flMatches.length ? flMatches[0].id : null;
+const ranFl = CP.run('emu:fl');
+const trackMatches = CP.search('acid bass');
+const trackTopId = trackMatches.length ? trackMatches[0].id : null;
+const ranTrack = CP.run('track:t2');
+const recents = CP.search('').slice(0, 2).map((x) => x.id);
+console.log(JSON.stringify({ flTopId, ranFl, switchedEmu, trackTopId, ranTrack, selectedTrack, recents }));
+"""
+        res = _run_node(script)
+        self.assertEqual(res["flTopId"], "emu:fl")
+        self.assertTrue(res["ranFl"])
+        self.assertEqual(res["switchedEmu"], "fl")
+        self.assertEqual(res["trackTopId"], "track:t2")
+        self.assertTrue(res["ranTrack"])
+        self.assertEqual(res["selectedTrack"], "t2")
+        self.assertEqual(res["recents"][0], "track:t2")
+        self.assertEqual(res["recents"][1], "emu:fl")
+
 
 if __name__ == "__main__":
     unittest.main()

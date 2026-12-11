@@ -6375,9 +6375,10 @@
   HX.on('scene-follow', (ev) => { if (ev && (ev.restored || ev.remapped)) return; metaFieldGen.launchMaps++; });
   HX.on('select', () => {
     if (!grid) return;
+    if (engine) renderStrip();
     if (!isSessionVisible()) { sessionDirty = true; return; }
     syncLaunch();
-    if (engine) { renderStrip(); renderProps(); }
+    if (engine) renderProps();
   });
   HX.on('bottom', () => {
     if (!grid || !engine) return;
@@ -6413,8 +6414,8 @@
   HX.on('cues-structure', () => { syncCueSourcesFromEngine(); renderOrDefer(); });
   HX.on('regions', () => {
     if (!grid || !engine) return;
-    if (!isSessionVisible()) { sessionDirty = true; return; }
     renderStrip();
+    if (!isSessionVisible()) sessionDirty = true;
   });
   function flushVisibleSession() {
     if (!grid || !isSessionVisible()) return;
