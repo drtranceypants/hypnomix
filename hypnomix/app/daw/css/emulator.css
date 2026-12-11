@@ -1284,3 +1284,32 @@ html[data-emulator="fl"] .strip .tog.frz,
 html[data-emulator="reaper"] .strip .tog.frz {
   display: none !important;
 }
+
+/* Wave 22: Clean full device titles across all 6 DAW emulators (no redundant Active/category/ms clutter squeezing titles to "ACE C...") */
+html[data-emulator]:not([data-emulator="default"]) #devices .dev-t .dev-act,
+html[data-emulator]:not([data-emulator="default"]) #devices .dev-t .dev-what,
+html[data-emulator]:not([data-emulator="default"]) #devices .dev-t > small,
+html[data-emulator]:not([data-emulator="default"]) #devices .dev-t .ll-badge {
+  display: none !important;
+}
+
+html[data-emulator]:not([data-emulator="default"]) #devices .dev-t > b {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-emulator]:not([data-emulator="default"]) #devices .dev-t .dev-pre {
+  font-size: 10px !important;
+  padding: 1px 5px !important;
+  min-height: 16px !important;
+}
+
+/* Prevent light-theme white .ptog overrides from clashing with dark DAW emulator status bars */
+:root[data-emulator]:not([data-emulator="default"]) #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill) {
+  background: color-mix(in srgb, var(--acc) 22%, #24262b) !important;
+  color: var(--tx0) !important;
+  border-color: var(--acc) !important;
+}

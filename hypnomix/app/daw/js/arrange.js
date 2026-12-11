@@ -100,7 +100,7 @@
           ['ellipse', { cx: 8, cy: 5.5, rx: 5.5, ry: 2.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }],
           ['path', { d: 'M2.5 5.5v5c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-5M5 7.5v4.6M11 7.5v4.6', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2 }],
         ];
-      } else if (/\b(vox|vocal|voice|sing|mic|rap|choir)s?\b/i.test(t.name || '')) {
+      } else if (/\b(vox|vocal|voice|sing|mic|rap|choir|harm|harmony|harmonies|backing|adlib)s?\b/i.test(t.name || '')) {
         shapes = [
           ['rect', { x: 5.5, y: 2, width: 5, height: 7, rx: 2.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }],
           ['path', { d: 'M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.2M5.5 14.2h5', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linecap': 'round' }],
