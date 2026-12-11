@@ -133,8 +133,10 @@ class GuiAuditPolish(unittest.TestCase):
 
     def test_v1_polish_additions_exist_and_are_wired(self):
         html = read("index.html")
-        for el_id in ("btnUndo", "btnRedo", "btnQuickSave", "btnLayoutMenu", "layoutPop", "btnMonMono", "btnMonDim"):
+        for el_id in ("btnUndo", "btnRedo", "btnQuickSave", "btnEmulatorMenu", "emulatorPop", "btnMonMono", "btnMonDim"):
             self.assertIn(f'id="{el_id}"', html)
+        self.assertNotIn('id="btnLayoutMenu"', html)
+        self.assertIn('data-layout-preset="reset"', html)
         self.assertIn('class="field pos pos-bbt"', html)
         app_js = read("js/app.js")
         for sym in ("syncUndoRedo", "applyLayoutPreset", "resetPeaks", "toggleMonitorDim", "toggleMonitorMono", "setTrackFilter"):

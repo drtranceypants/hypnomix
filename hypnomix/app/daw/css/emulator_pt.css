@@ -5,35 +5,35 @@
    WCAG AA >= 4.5:1 verified for --tx0..--tx3 & --acc on --bg0..--bg3.
    ============================================================================ */
 
-/* ── 1. PT-style Dark Metallic Slate Palette & Design Tokens ── */
+/* ── 1. PT-style Dark Steel Palette & Design Tokens ── */
 html:root[data-emulator="pt"],
 html:root[data-emulator="pt"][data-theme],
 html:root[data-emulator="pt"][data-scheme],
 html:root[data-emulator="pt"][data-theme][data-scheme] {
   color-scheme: dark;
 
-  /* Core metallic slate surfaces */
-  --bg0: #15181e;   /* timeline lanes, recessed wells, insert bays */
-  --bg1: #21252d;   /* panels, track headers, mixer strips */
-  --bg2: #2c313b;   /* raised headers, toolbars, device titlebars */
-  --bg3: #363c48;   /* beveled buttons, active controls */
-  --bg4: #444b5a;   /* hover / lit metallic surface */
+  /* Authentic Avid dark steel surfaces */
+  --bg0: #16181c;   /* timeline lanes, recessed wells, insert bays */
+  --bg1: #1e2026;   /* panels, track headers, mixer strips */
+  --bg2: #262930;   /* raised headers, toolbars, device titlebars */
+  --bg3: #30343d;   /* beveled buttons, active controls */
+  --bg4: #3c414d;   /* hover / lit metallic surface */
 
   /* Crisp dark bevel borders */
-  --line: #111318;
-  --line2: #525a6a;
+  --line: #0f1115;
+  --line2: #4b5262;
   --grid1: rgba(200, 220, 245, .055);
   --grid2: rgba(200, 220, 245, .125);
 
-  /* High-contrast typography (all >= 5.76:1 on --bg0..--bg3) */
-  --tx0: #f0f4fa;
-  --tx1: #dce3ee;
-  --tx2: #c2cbd9;
-  --tx3: #b0bccd;
+  /* High-contrast typography (all >= 5.97:1 on --bg0..--bg3) */
+  --tx0: #e8ecf2;
+  --tx1: #d6dce6;
+  --tx2: #bcc5d4;
+  --tx3: #aab4c6;
 
-  /* PT-style signature electric cyan-blue accent (6.42:1 on --bg3) */
+  /* PT-style signature electric cyan-blue accent (7.22:1 on --bg3) */
   --acc: #4cd4ff;
-  --acc-dim: #1ca9db;
+  --acc-dim: #2e86ff;
   --acc-bg: rgba(76, 212, 255, .18);
   --acc-2: rgba(76, 212, 255, .24);
   --acc-ink: #07131a;
@@ -47,54 +47,57 @@ html:root[data-emulator="pt"][data-theme][data-scheme] {
   --ai: #a796ff;
   --ai-2: rgba(167, 150, 255, .16);
   --ai-ink: #120d26;
-  --ok: #24d959;
-  --warn: #f5d728;
-  --bad: #ff3b30;
+  --ok: #3ea65b;
+  --warn: #f2c94c;
+  --bad: #c83c3c;
 
   /* Iconic PT-style segmented meters: emerald green -> yellow -> hot red */
-  --m-bg: #090c10;
+  --m-bg: #080a0d;
   --m-lo: #24d959;
-  --m-mid: #f5d728;
+  --m-mid: #f2c94c;
   --m-hi: #ff3b30;
 
   /* Sharp PT-style geometry */
   --r1: 1px;
   --r2: 2px;
   --r3: 3px;
+  --th-w: 272px;
+  --hdr-w: 272px;
+  --hdr-col: 272px;
 
   /* Beveled 3D chrome & shadows */
-  --hl-top: rgba(255, 255, 255, .11);
-  --hl-edge: rgba(255, 255, 255, .06);
+  --hl-top: rgba(255, 255, 255, .10);
+  --hl-edge: rgba(255, 255, 255, .05);
   --shadow: 0 2px 4px rgba(0, 0, 0, .55), 0 10px 26px rgba(0, 0, 0, .52);
   --elev-0: inset 0 1px 3px rgba(0, 0, 0, .65);
-  --elev-1: inset 0 1px 0 rgba(255, 255, 255, .10), 0 1px 2px rgba(0, 0, 0, .45);
-  --elev-2: inset 0 1px 0 rgba(255, 255, 255, .12), 0 8px 22px rgba(0, 0, 0, .58);
-  --elev-3: inset 0 1px 0 rgba(255, 255, 255, .14), 0 18px 46px rgba(0, 0, 0, .72);
-  --glass-pop: #272c36;
+  --elev-1: inset 0 1px 0 rgba(255, 255, 255, .09), 0 1px 2px rgba(0, 0, 0, .45);
+  --elev-2: inset 0 1px 0 rgba(255, 255, 255, .11), 0 8px 22px rgba(0, 0, 0, .58);
+  --elev-3: inset 0 1px 0 rgba(255, 255, 255, .13), 0 18px 46px rgba(0, 0, 0, .72);
+  --glass-pop: #262930;
   --clip-tx: rgba(10, 14, 20, .92);
   --wave-a: .88;
 
   /* PT-style dedicated hardware tokens */
-  --pt-lcd-bg: #080d12;
-  --pt-lcd-fg: #5ce1ff;
+  --pt-lcd-bg: #070a0d;
+  --pt-lcd-fg: #5ce67e;
   --pt-lcd-sub: #9bd8ea;
-  --pt-chrome-grad: linear-gradient(180deg, #434a59 0%, #343a47 50%, #2a2f3a 100%);
-  --pt-chrome-hover: linear-gradient(180deg, #4f5768 0%, #3d4453 50%, #323845 100%);
-  --pt-chrome-press: linear-gradient(180deg, #1f232c 0%, #2a2f3a 100%);
-  --pt-bar-grad: linear-gradient(180deg, #313744 0%, #252a34 55%, #1e222b 100%);
-  --pt-bevel-out: inset 0 1px 0 rgba(255, 255, 255, .13), inset 0 -1px 0 rgba(0, 0, 0, .42), 0 1px 1px rgba(0, 0, 0, .35);
-  --pt-bevel-in: inset 0 1px 3px rgba(0, 0, 0, .72), 0 1px 0 rgba(255, 255, 255, .07);
+  --pt-chrome-grad: linear-gradient(180deg, #3c424f 0%, #2f343f 50%, #252932 100%);
+  --pt-chrome-hover: linear-gradient(180deg, #484f5e 0%, #383e4b 50%, #2d323d 100%);
+  --pt-chrome-press: linear-gradient(180deg, #1b1e25 0%, #252932 100%);
+  --pt-bar-grad: linear-gradient(180deg, #2d313b 0%, #22252d 55%, #1b1e25 100%);
+  --pt-bevel-out: inset 0 1px 0 rgba(255, 255, 255, .12), inset 0 -1px 0 rgba(0, 0, 0, .42), 0 1px 1px rgba(0, 0, 0, .35);
+  --pt-bevel-in: inset 0 1px 3px rgba(0, 0, 0, .72), 0 1px 0 rgba(255, 255, 255, .06);
 
-  /* PT-style signature status colors */
-  --pt-shuffle: #e52521;
-  --pt-slip: #24c959;
-  --pt-spot: #2e86ff;
-  --pt-grid: #00b8e6;
+  /* Authentic Pro Tools Edit Mode & Track Status Colors */
+  --pt-shuffle: #c83c3c;
+  --pt-slip: #3ea65b;
+  --pt-spot: #d9822b;
+  --pt-grid: #2e86ff;
   --pt-rec: #e52521;
-  --pt-input: #24d959;
-  --pt-solo: #f5d728;
-  --pt-mute: #f08c24;
-  --pt-focus: #f5d728;
+  --pt-input: #3ea65b;
+  --pt-solo: #f2c94c;
+  --pt-mute: #d9822b;
+  --pt-focus: #f2c94c;
   --pt-send-blue: #2e86ff;
   --pt-send-gold: #f0b429;
 }
@@ -367,7 +370,7 @@ html[data-emulator="pt"] .emu-bar-pt [data-mode]:hover {
   color: var(--tx0);
 }
 
-/* SHUFFLE — Red-lit */
+/* SHUFFLE — Red-lit (#c83c3c) */
 html[data-emulator="pt"] .emu-bar-pt [data-mode="shuffle"].on,
 html[data-emulator="pt"] .emu-bar-pt [data-mode="shuffle"].active,
 html[data-emulator="pt"] .emu-bar-pt [data-mode="shuffle"][aria-pressed="true"],
@@ -375,14 +378,15 @@ html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="shuffle"].on,
 html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="shuffle"][aria-pressed="true"],
 html[data-emulator="pt"] .emu-bar-pt #btnPtShuffle.on,
 html[data-emulator="pt"] .emu-bar-pt #btnPtShuffle[aria-pressed="true"] {
-  background: linear-gradient(180deg, #ff4742 0%, #cc1b17 100%);
-  border-color: #ff827d;
+  background: #c83c3c;
+  background-image: linear-gradient(180deg, #d84b4b 0%, #b53232 100%);
+  border-color: #ef6e6e;
   color: #ffffff;
-  box-shadow: 0 0 8px rgba(229, 37, 33, .65), inset 0 1px 0 rgba(255, 255, 255, .32);
+  box-shadow: 0 0 7px rgba(200, 60, 60, .60), inset 0 1px 0 rgba(255, 255, 255, .28);
   text-shadow: 0 1px 1px rgba(0, 0, 0, .5);
 }
 
-/* SLIP — Green-lit */
+/* SLIP — Green-lit (#3ea65b) */
 html[data-emulator="pt"] .emu-bar-pt [data-mode="slip"].on,
 html[data-emulator="pt"] .emu-bar-pt [data-mode="slip"].active,
 html[data-emulator="pt"] .emu-bar-pt [data-mode="slip"][aria-pressed="true"],
@@ -390,14 +394,15 @@ html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="slip"].on,
 html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="slip"][aria-pressed="true"],
 html[data-emulator="pt"] .emu-bar-pt #btnPtSlip.on,
 html[data-emulator="pt"] .emu-bar-pt #btnPtSlip[aria-pressed="true"] {
-  background: linear-gradient(180deg, #35e56c 0%, #19a845 100%);
-  border-color: #7df5a2;
+  background: #3ea65b;
+  background-image: linear-gradient(180deg, #4db86a 0%, #33914d 100%);
+  border-color: #79d992;
   color: #06170b;
-  box-shadow: 0 0 8px rgba(36, 201, 89, .58), inset 0 1px 0 rgba(255, 255, 255, .38);
+  box-shadow: 0 0 7px rgba(62, 166, 91, .56), inset 0 1px 0 rgba(255, 255, 255, .34);
   text-shadow: none;
 }
 
-/* SPOT — Blue-lit */
+/* SPOT — Orange-lit (#d9822b) */
 html[data-emulator="pt"] .emu-bar-pt [data-mode="spot"].on,
 html[data-emulator="pt"] .emu-bar-pt [data-mode="spot"].active,
 html[data-emulator="pt"] .emu-bar-pt [data-mode="spot"][aria-pressed="true"],
@@ -405,14 +410,15 @@ html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="spot"].on,
 html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="spot"][aria-pressed="true"],
 html[data-emulator="pt"] .emu-bar-pt #btnPtSpot.on,
 html[data-emulator="pt"] .emu-bar-pt #btnPtSpot[aria-pressed="true"] {
-  background: linear-gradient(180deg, #4b9aff 0%, #1c6de0 100%);
-  border-color: #8cc0ff;
-  color: #ffffff;
-  box-shadow: 0 0 8px rgba(46, 134, 255, .62), inset 0 1px 0 rgba(255, 255, 255, .32);
-  text-shadow: 0 1px 1px rgba(0, 0, 0, .45);
+  background: #d9822b;
+  background-image: linear-gradient(180deg, #e8943e 0%, #c4701d 100%);
+  border-color: #f5b978;
+  color: #140b02;
+  box-shadow: 0 0 7px rgba(217, 130, 43, .58), inset 0 1px 0 rgba(255, 255, 255, .34);
+  text-shadow: none;
 }
 
-/* GRID — Cyan-lit */
+/* GRID — Blue-lit (#2e86ff) */
 html[data-emulator="pt"] .emu-bar-pt [data-mode="grid"].on,
 html[data-emulator="pt"] .emu-bar-pt [data-mode="grid"].active,
 html[data-emulator="pt"] .emu-bar-pt [data-mode="grid"][aria-pressed="true"],
@@ -420,17 +426,19 @@ html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="grid"].on,
 html[data-emulator="pt"] .emu-bar-pt [data-pt-mode="grid"][aria-pressed="true"],
 html[data-emulator="pt"] .emu-bar-pt #btnPtGrid.on,
 html[data-emulator="pt"] .emu-bar-pt #btnPtGrid[aria-pressed="true"] {
-  background: linear-gradient(180deg, #5ce1ff 0%, #12a8d1 100%);
-  border-color: #9beeff;
-  color: #06151c;
-  box-shadow: 0 0 8px rgba(76, 212, 255, .58), inset 0 1px 0 rgba(255, 255, 255, .40);
-  text-shadow: none;
+  background: #2e86ff;
+  background-image: linear-gradient(180deg, #4b9aff 0%, #1c6de0 100%);
+  border-color: #8cc0ff;
+  color: #ffffff;
+  box-shadow: 0 0 7px rgba(46, 134, 255, .60), inset 0 1px 0 rgba(255, 255, 255, .32);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, .42);
 }
 
 /* Iconic PT-style Edit Tools Cluster (Zoomer, Trim, Selector, Grabber, Smart Tool, Scrubber, Pencil) */
 html[data-emulator="pt"] .emu-bar-pt .pt-tools,
 html[data-emulator="pt"] .emu-bar-pt .emu-pt-tools {
   display: inline-flex;
+  flex-direction: row;
   align-items: flex-end;
   gap: 2px;
   padding: 2px 3px;
@@ -443,8 +451,8 @@ html[data-emulator="pt"] .emu-bar-pt .emu-pt-tools {
 }
 
 html[data-emulator="pt"] .emu-bar-pt .pt-tool,
-html[data-emulator="pt"] .emu-bar-pt [data-pt-tool],
-html[data-emulator="pt"] .emu-bar-pt [data-tool] {
+html[data-emulator="pt"] .emu-bar-pt [data-pt-tool]:not(.emu-pt-smart-bracket),
+html[data-emulator="pt"] .emu-bar-pt [data-tool]:not(.emu-pt-smart-bracket) {
   min-width: 28px;
   height: 24px;
   padding: 0 6px;
@@ -462,8 +470,8 @@ html[data-emulator="pt"] .emu-bar-pt [data-tool] {
 }
 
 html[data-emulator="pt"] .emu-bar-pt .pt-tool:hover,
-html[data-emulator="pt"] .emu-bar-pt [data-pt-tool]:hover,
-html[data-emulator="pt"] .emu-bar-pt [data-tool]:hover {
+html[data-emulator="pt"] .emu-bar-pt [data-pt-tool]:not(.emu-pt-smart-bracket):hover,
+html[data-emulator="pt"] .emu-bar-pt [data-tool]:not(.emu-pt-smart-bracket):hover {
   background: var(--pt-chrome-hover);
   color: var(--tx0);
 }
@@ -471,10 +479,10 @@ html[data-emulator="pt"] .emu-bar-pt [data-tool]:hover {
 html[data-emulator="pt"] .emu-bar-pt .pt-tool.on,
 html[data-emulator="pt"] .emu-bar-pt .pt-tool.active,
 html[data-emulator="pt"] .emu-bar-pt .pt-tool[aria-pressed="true"],
-html[data-emulator="pt"] .emu-bar-pt [data-pt-tool].on,
-html[data-emulator="pt"] .emu-bar-pt [data-pt-tool][aria-pressed="true"],
-html[data-emulator="pt"] .emu-bar-pt [data-tool].on,
-html[data-emulator="pt"] .emu-bar-pt [data-tool][aria-pressed="true"] {
+html[data-emulator="pt"] .emu-bar-pt [data-pt-tool]:not(.emu-pt-smart-bracket).on,
+html[data-emulator="pt"] .emu-bar-pt [data-pt-tool]:not(.emu-pt-smart-bracket)[aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt [data-tool]:not(.emu-pt-smart-bracket).on,
+html[data-emulator="pt"] .emu-bar-pt [data-tool]:not(.emu-pt-smart-bracket)[aria-pressed="true"] {
   background: linear-gradient(180deg, #4cd4ff 0%, #1da2d4 100%);
   border-color: #8ee5ff;
   color: #06141c;
@@ -484,7 +492,8 @@ html[data-emulator="pt"] .emu-bar-pt [data-tool][aria-pressed="true"] {
 
 /* Smart Tool Bracket Group (spans Trim + Selector + Grabber) */
 html[data-emulator="pt"] .emu-bar-pt .pt-smart-group,
-html[data-emulator="pt"] .emu-bar-pt .pt-smart-wrap {
+html[data-emulator="pt"] .emu-bar-pt .pt-smart-wrap,
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-smart-wrap {
   display: inline-flex;
   flex-direction: column;
   align-items: stretch;
@@ -492,37 +501,35 @@ html[data-emulator="pt"] .emu-bar-pt .pt-smart-wrap {
   position: relative;
 }
 
-html[data-emulator="pt"] .emu-bar-pt .pt-smart-row {
+html[data-emulator="pt"] .emu-bar-pt .pt-smart-row,
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-smart-row {
   display: inline-flex;
   align-items: center;
   gap: 2px;
 }
 
-html[data-emulator="pt"] .emu-bar-pt .pt-smart-bracket,
-html[data-emulator="pt"] .emu-bar-pt #btnPtSmart.pt-smart-bracket {
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-smart-bracket,
+html[data-emulator="pt"] .emu-bar-pt #btnPtSmart.emu-pt-smart-bracket {
+  margin-left: 0;
   width: 100%;
-  height: 9px;
-  min-height: 9px;
-  padding: 0 4px;
-  border: 1px solid #111318;
+  height: 6px;
+  min-height: 0;
+  max-height: 6px;
+  padding: 0;
+  border: 1px solid #6b7688;
   border-bottom: 0;
   border-radius: 2px 2px 0 0;
-  background: linear-gradient(180deg, #464e5e 0%, #2f3542 100%);
-  color: var(--tx2);
-  font: 700 10.5px/1 var(--mono);
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
+  background: transparent;
+  box-shadow: none;
 }
 
-html[data-emulator="pt"] .emu-bar-pt .pt-smart-bracket.on,
-html[data-emulator="pt"] .emu-bar-pt .pt-smart-bracket[aria-pressed="true"],
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-smart-bracket.on,
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-smart-bracket[aria-pressed="true"],
 html[data-emulator="pt"] .emu-bar-pt #btnPtSmart.on,
 html[data-emulator="pt"] .emu-bar-pt #btnPtSmart[aria-pressed="true"] {
-  background: linear-gradient(180deg, #6ee2ff 0%, #1db3e3 100%);
-  border-color: #9beeff;
-  color: #06151c;
-  box-shadow: 0 0 9px rgba(76, 212, 255, .62), inset 0 1px 0 rgba(255, 255, 255, .45);
+  border-color: #4cd4ff;
+  background: rgba(76, 212, 255, 0.22);
+  box-shadow: 0 0 6px rgba(76, 212, 255, 0.35);
 }
 
 /* When Smart Tool is active, visually link Trim + Selector + Grabber */
@@ -562,10 +569,10 @@ html[data-emulator="pt"] #btnPtFocus.active,
 html[data-emulator="pt"] #btnPtFocus[aria-pressed="true"],
 html[data-emulator="pt"] .emu-bar-pt .pt-focus-btn.on,
 html[data-emulator="pt"] .emu-bar-pt .pt-focus-btn[aria-pressed="true"] {
-  background: linear-gradient(180deg, #ffe85c 0%, #e6be12 100%);
-  border-color: #fff399;
-  color: #111318;
-  box-shadow: 0 0 9px rgba(245, 215, 40, .62), inset 0 1px 0 rgba(255, 255, 255, .48);
+  background: #f2c94c;
+  border-color: #fae08c;
+  color: #111111;
+  box-shadow: 0 0 8px rgba(242, 201, 76, .58), inset 0 1px 0 rgba(255, 255, 255, .44);
   text-shadow: none;
 }
 
@@ -633,8 +640,8 @@ html[data-emulator="pt"] .emu-bar-pt .emu-counter-main,
 html[data-emulator="pt"] .emu-bar-pt .pt-counter-main .val,
 html[data-emulator="pt"] .emu-bar-pt .pt-counter-main .num {
   font: 700 13px/1 var(--mono);
-  color: var(--pt-lcd-fg);
-  text-shadow: 0 0 8px rgba(92, 225, 255, .45);
+  color: #5ce67e;
+  text-shadow: 0 0 8px rgba(92, 230, 126, .45);
 }
 
 html[data-emulator="pt"] .emu-bar-pt #ptSubCounter,
@@ -645,6 +652,43 @@ html[data-emulator="pt"] .emu-bar-pt .pt-counter-sub .num {
   font: 600 11.5px/1 var(--mono);
   color: var(--pt-lcd-sub);
   text-shadow: 0 0 4px rgba(92, 225, 255, .24);
+}
+
+/* Pro Tools Start/End/Length & Grid/Nudge Recessed Readout Boxes */
+html[data-emulator="pt"] .emu-bar-pt .pt-sel-boxes,
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-sel,
+html[data-emulator="pt"] .emu-bar-pt .pt-grid-nudge,
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-grid {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  background: var(--pt-lcd-bg);
+  border: 1px solid #090c11;
+  border-radius: var(--r1);
+  box-shadow: var(--pt-bevel-in);
+  font: 600 10.5px/1 var(--mono);
+  color: var(--tx1);
+  flex-shrink: 0;
+}
+
+html[data-emulator="pt"] .emu-bar-pt .pt-sel-boxes .pt-lbl,
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-sel .pt-lbl,
+html[data-emulator="pt"] .emu-bar-pt .pt-grid-nudge .pt-lbl,
+html[data-emulator="pt"] .emu-bar-pt .emu-pt-grid .pt-lbl {
+  color: var(--tx3);
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+html[data-emulator="pt"] .emu-bar-pt #ptGridVal,
+html[data-emulator="pt"] .emu-bar-pt #ptNudgeVal,
+html[data-emulator="pt"] .emu-bar-pt #ptSelStart,
+html[data-emulator="pt"] .emu-bar-pt #ptSelEnd,
+html[data-emulator="pt"] .emu-bar-pt #ptSelLen {
+  color: #5ce67e;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── 5. PT-style Edit Window Layout — LEFT-Side Track Headers ── */
@@ -734,7 +778,7 @@ html[data-emulator="pt"] .arr-ruler {
 
 /* PT-style Track Header Styling (.th) */
 html[data-emulator="pt"] .th:not(.auto):not(.tempo):not(.take) {
-  grid-template-columns: 6px 1fr auto 10px;
+  grid-template-columns: 6px minmax(96px, 1fr) auto 6px;
   background: linear-gradient(180deg, #2d333e 0%, #242933 100%);
   border-bottom: 1px solid var(--line);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06);
@@ -763,16 +807,52 @@ html[data-emulator="pt"] .th .chip {
   box-shadow: inset 1px 0 0 rgba(255, 255, 255, .24);
 }
 
-/* Bold PT-style track nameplate */
-html[data-emulator="pt"] .th .th-name b {
+/* Bold PT-style track nameplate (protected from badge/button crush) */
+html[data-emulator="pt"] .th .th-name {
+  min-width: 96px;
+  flex: 1 1 96px;
+  overflow: hidden;
+}
+
+html[data-emulator="pt"] .th .th-name b,
+html[data-emulator="pt"] .th .th-name-row b {
+  min-width: 84px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--tx0);
   letter-spacing: .01em;
   text-shadow: 0 1px 0 rgba(0, 0, 0, .45);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
 }
 
 html[data-emulator="pt"] .th.sel .th-name b {
   color: #ffffff;
+}
+
+html[data-emulator="pt"] .th .emu-pt-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 9px/1 var(--mono);
+  height: 14px;
+  line-height: 14px;
+  max-width: 54px;
+  padding: 0 3px;
+  border-radius: 1px;
+  background: #121519;
+  border: 1px solid #303540;
+  color: #9aa6b8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+html[data-emulator="pt"] .th.th-s .emu-pt-badge {
+  display: none;
 }
 
 html[data-emulator="pt"] .th .th-ctl2 .val {
@@ -786,9 +866,30 @@ html[data-emulator="pt"] .th .th-ctl2 .val {
 }
 
 html[data-emulator="pt"] .th .meter-v {
-  background: var(--m-bg);
-  border: 1px solid #0b0e13;
+  width: 3px;
+  min-width: 3px;
+  max-width: 3px;
+  background: rgba(255, 255, 255, .06);
+  border: 0;
   border-radius: 1px;
+}
+
+/* Pro Tools waveform & read mini-selectors in track header */
+html[data-emulator="pt"] .th .emu-pt-view-sel,
+html[data-emulator="pt"] .th .emu-pt-auto-sel,
+html[data-emulator="pt"] .th .pt-mini-sel {
+  height: 16px;
+  padding: 0 4px;
+  border: 1px solid #0d1015;
+  border-radius: 1px;
+  background: #1a1d24;
+  color: var(--tx2);
+  font: 600 10px/1 var(--ui);
+  letter-spacing: .02em;
+}
+
+html[data-emulator="pt"] .th .emu-pt-auto-sel {
+  color: #5ce67e;
 }
 
 /* PT-style Square R (Red), I (Green), S (Bright Yellow), M (Amber/Orange) Track Buttons */
@@ -911,16 +1012,98 @@ html[data-emulator="pt"] .view-mixer {
   background: #12151b;
 }
 
-html[data-emulator="pt"] .mx-bar {
-  background: var(--pt-bar-grad);
-  border-bottom: 1px solid var(--line);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+/* Hide generic top mixer toolbar in Pro Tools Mix Window */
+html[data-emulator="pt"] .view-mixer .mx-bar,
+html[data-emulator="pt"] .view-mixer .mix-bar {
+  display: none !important;
 }
 
 html[data-emulator="pt"] .strip {
-  background: linear-gradient(180deg, #2a2f39 0%, #22262f 58%, #1d2129 100%);
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(180deg, #272b34 0%, #1f222a 58%, #1a1d24 100%);
   border-right: 1px solid #0e1015;
   box-shadow: inset 1px 0 0 rgba(255, 255, 255, .05);
+}
+
+/* Authentic Pro Tools Mix Strip Order:
+   Inserts A-E -> Sends A-E -> I/O -> Pan -> ● I S M -> Fader+Meter -> Colored Nameplate at BOTTOM */
+html[data-emulator="pt"] .strip > [data-mx-sec="ins"],
+html[data-emulator="pt"] .strip > .st-ins,
+html[data-emulator="pt"] .strip > .s-ins {
+  order: 10;
+}
+
+html[data-emulator="pt"] .strip > [data-mx-sec="sends"],
+html[data-emulator="pt"] .strip > .st-sends,
+html[data-emulator="pt"] .strip > .s-sends {
+  order: 20;
+}
+
+html[data-emulator="pt"] .strip > [data-mx-sec="io"],
+html[data-emulator="pt"] .strip > .st-io,
+html[data-emulator="pt"] .strip > .s-io {
+  order: 30;
+}
+
+html[data-emulator="pt"] .strip > [data-mx-sec="pan"],
+html[data-emulator="pt"] .strip > .st-pan {
+  order: 40;
+}
+
+html[data-emulator="pt"] .strip > [data-mx-sec="btns"],
+html[data-emulator="pt"] .strip > .st-btns,
+html[data-emulator="pt"] .strip > .s-foot {
+  order: 50;
+}
+
+html[data-emulator="pt"] .strip > [data-mx-sec="fader"],
+html[data-emulator="pt"] .strip > .st-fader,
+html[data-emulator="pt"] .strip > .fader-wrap {
+  order: 60;
+  flex: 1 1 180px;
+  min-height: 180px;
+}
+
+/* Hide Ableton-only strip controls & duplicate pan button in Pro Tools Mix Window */
+html[data-emulator="pt"] .strip .s-mon,
+html[data-emulator="pt"] .strip .mon-grp,
+html[data-emulator="pt"] .strip .mon-pills,
+html[data-emulator="pt"] .strip .s-foot-mon-spacer,
+html[data-emulator="pt"] .strip .s-xf,
+html[data-emulator="pt"] .strip .xf-grp,
+html[data-emulator="pt"] .strip .xf-assign,
+html[data-emulator="pt"] .strip .s-foot-xf,
+html[data-emulator="pt"] .strip.master .s-xf,
+html[data-emulator="pt"] .strip.master .xf-master,
+html[data-emulator="pt"] .strip.master .cue-sec,
+html[data-emulator="pt"] .strip.master .s-cue,
+html[data-emulator="pt"] .strip .s-pan-mode,
+html[data-emulator="pt"] .strip .pan-lbl,
+html[data-emulator="pt"] .strip .pan-mode-btn,
+html[data-emulator="pt"] .strip .pan-split-row,
+html[data-emulator="pt"] .strip .pan-split-val-row {
+  display: none !important;
+}
+
+html[data-emulator="pt"] .strip .scale {
+  overflow: visible;
+  font-size: 9.5px;
+  padding: 2px 0;
+}
+
+html[data-emulator="pt"] .strip > [data-mx-sec="head"],
+html[data-emulator="pt"] .strip > .st-head,
+html[data-emulator="pt"] .strip > .s-name {
+  order: 90;
+  border-top: 2px solid var(--c, var(--acc));
+  border-bottom: 4px solid var(--c, var(--acc));
+  background: #1d2129;
+  background: color-mix(in srgb, var(--c, var(--acc)) 22%, #1d2129);
+}
+
+html[data-emulator="pt"] .strip .s-foot .s-foot-name {
+  display: none;
 }
 
 html[data-emulator="pt"] .strip.master {
@@ -961,6 +1144,9 @@ html[data-emulator="pt"] .strip .s-ins {
   background: #171b22;
   border-bottom: 1px solid var(--line);
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, .55);
+  padding: 3px 4px;
+  gap: 2px;
+  min-height: auto;
 }
 
 html[data-emulator="pt"] .strip .ins {
@@ -968,7 +1154,25 @@ html[data-emulator="pt"] .strip .ins {
   border: 1px solid #0c0f14;
   border-radius: 1px;
   color: var(--tx1);
+  font-size: 10.5px;
+  height: 18px;
+  line-height: 16px;
+  padding: 0 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+
+html[data-emulator="pt"] .strip .ins .ins-lbl {
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 html[data-emulator="pt"] .strip .ins:hover {
@@ -998,10 +1202,28 @@ html[data-emulator="pt"] .strip .ins.empty {
 }
 
 /* Blue / Gold PT-style Send Slots */
-html[data-emulator="pt"] .strip .s-sends {
+html[data-emulator="pt"] .strip .s-sends,
+html[data-emulator="pt"] .strip.return .s-sends,
+html[data-emulator="pt"] .strip.master .s-sends {
   background: #191d25;
   border-bottom: 1px solid var(--line);
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, .5);
+  padding: 3px 4px;
+  gap: 2px;
+  min-height: 68px;
+  height: 68px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+html[data-emulator="pt"] .strip .sendrow .label,
+html[data-emulator="pt"] .strip .send-pos,
+html[data-emulator="pt"] .strip .io-sel {
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 html[data-emulator="pt"] .strip .sendrow {
@@ -1049,6 +1271,24 @@ html[data-emulator="pt"] .strip .io-sel {
 /* PT-style Sculpted Metallic Fader Cap with Center Line & Recessed Track */
 html[data-emulator="pt"] .strip .fader-wrap {
   background: linear-gradient(180deg, #1d2129 0%, #171a21 100%);
+  grid-template-columns: 20px 1fr 14px;
+  justify-items: center;
+}
+
+html[data-emulator="pt"] .strip .fader-wrap > .scale {
+  width: 100%;
+}
+
+html[data-emulator="pt"] .strip .fader-wrap > .fader {
+  width: 24px;
+}
+
+html[data-emulator="pt"] .strip .fader-wrap > div:not(.fader-scale) {
+  width: 14px;
+  max-width: 14px;
+  min-width: 12px;
+  height: 100%;
+  justify-self: center;
 }
 
 html[data-emulator="pt"] .strip .fader .track {
@@ -1109,7 +1349,13 @@ html[data-emulator="pt"] .fader-scale .fs-tick.unity {
 
 /* Bright Segmented Vertical PT-style Meter Well & Peak Readout */
 html[data-emulator="pt"] .strip canvas.meter {
-  background: var(--m-bg);
+  width: 14px;
+  max-width: 14px;
+  min-width: 12px;
+  height: 100%;
+  background:
+    repeating-linear-gradient(to top, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 4px),
+    var(--m-bg);
   border: 1px solid #090b0f;
   border-radius: 1px;
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, .85);
@@ -1191,6 +1437,93 @@ html[data-emulator="pt"] .app.ai-float .assistant {
   background: var(--bg1);
   border: 1px solid var(--acc);
   box-shadow: var(--elev-2);
+}
+
+/* ── 9. Round-3 Typography Normalization, Sidebar Collections & Device Header Cleanup ── */
+html[data-emulator="pt"] .arr-corner button,
+html[data-emulator="pt"] .br-search input,
+html[data-emulator="pt"] .sg-bar button,
+html[data-emulator="pt"] .sg-bar .sg-bar-btn,
+html[data-emulator="pt"] .mx-bar .mx-bar-btn {
+  font-size: 11px;
+}
+
+html[data-emulator="pt"] .th.auto {
+  grid-template-columns: 4px minmax(60px, 1fr) auto;
+  gap: 2px;
+  padding: 2px 4px 2px 2px !important;
+  box-sizing: border-box;
+}
+
+html[data-emulator="pt"] .th.auto .th-name {
+  min-width: 60px;
+  flex: 1 1 60px;
+  padding: 0;
+  overflow: hidden;
+}
+
+html[data-emulator="pt"] .th.auto .th-name small {
+  display: none !important;
+}
+
+html[data-emulator="pt"] .th.auto .auto-ctl {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding-right: 0;
+}
+
+html[data-emulator="pt"] .th.auto .auto-ctl select {
+  width: 40px;
+  min-width: 0;
+  max-width: 40px;
+  height: 20px;
+  font-size: 9.5px;
+  padding: 0 2px;
+  flex-shrink: 0;
+}
+
+html[data-emulator="pt"] .th.auto .auto-ctl select.auto-state {
+  width: 38px;
+  max-width: 38px;
+}
+
+html[data-emulator="pt"] .th.auto .auto-ctl button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  min-width: 16px;
+  height: 20px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+html[data-emulator="pt"] .th.auto .th-name b,
+html[data-emulator="pt"] .th.auto-lane .th-name b,
+html[data-emulator="pt"] .auto-hdr .th-name b {
+  min-width: 0;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Hide Ableton Collections in Pro Tools left browser */
+html[data-emulator="pt"] .browser .br-collections,
+html[data-emulator="pt"] .browser [data-sec="collections"],
+html[data-emulator="pt"] .browser .br-col-row,
+html[data-emulator="pt"] .browser .br-cats > .br-group.label:first-child {
+  display: none !important;
+}
+
+/* Hide Ableton Macros & Chains buttons in #devices header */
+html[data-emulator="pt"] #devices .dev-head .rack-macros-toggle,
+html[data-emulator="pt"] #devices .dev-head .rack-chains-toggle {
+  display: none !important;
 }
 
 @media (max-width: 1360px) {

@@ -1,5 +1,6 @@
 /* HypnoMix Studio · DAW Emulator Core
-   Switches complete UI theme, layout, keymap preset, toolbar chrome, and behavioral mode:
+   Switches complete UI theme, layout, keymap preset, authentic single-row DAW Control Bars,
+   and behavioral mode:
      default — HypnoMix Studio (Default)
      gb      — GB-style (Home Studio)
      logic   — Logic-style (Logic Studio)
@@ -17,6 +18,7 @@
   const PREV_THEME_KEY = 'hx_emulator_prev_theme';
   const PREV_SCHEME_KEY = 'hx_emulator_prev_scheme';
   const PREV_KEYMAP_KEY = 'hx_emulator_prev_keymap';
+  const SVG_NS = 'http://www.w3.org/2000/svg';
 
   const EMULATORS = [
     {
@@ -33,7 +35,7 @@
       name: 'GB-style',
       shortName: 'GB',
       badge: 'Home Studio',
-      keymap: 'logic',
+      keymap: 'gb',
       description: 'GB-style warm charcoal & walnut Home Studio, centered LCD, Smart Controls and Quick Help',
       accent: '#52dca0',
     },
@@ -70,49 +72,265 @@
   EMULATORS.forEach((def) => { EMULATOR_MAP[def.id] = def; });
 
   const PT_MODES = [
-    { id: 'shuffle', label: 'Shuffle', key: 'F1' },
-    { id: 'slip',    label: 'Slip',    key: 'F2' },
-    { id: 'spot',    label: 'Spot',    key: 'F3' },
-    { id: 'grid',    label: 'Grid',    key: 'F4' },
+    { id: 'shuffle', label: 'SHUFFLE', key: 'F1' },
+    { id: 'slip',    label: 'SLIP',    key: 'F2' },
+    { id: 'spot',    label: 'SPOT',    key: 'F3' },
+    { id: 'grid',    label: 'GRID',    key: 'F4' },
   ];
 
-  const PT_TOOLS = [
-    { id: 'zoomer',   label: 'Zoom',   key: 'F5' },
-    { id: 'trim',     label: 'Trim',   key: 'F6' },
-    { id: 'selector', label: 'Select', key: 'F7' },
-    { id: 'grabber',  label: 'Grab',   key: 'F8' },
-    { id: 'smart',    label: 'Smart',  key: 'F6+F7+F8' },
-    { id: 'scrubber', label: 'Scrub',  key: 'F9' },
-    { id: 'pencil',   label: 'Pencil', key: 'F10' },
+  const PT_ICON_TOOLS = [
+    { id: 'zoomer',   label: 'Zoomer',   icon: 'pt-zoom',   key: 'F5' },
+    { id: 'trim',     label: 'Trim',     icon: 'pt-trim',   key: 'F6', inSmart: true },
+    { id: 'selector', label: 'Selector', icon: 'pt-select', key: 'F7', inSmart: true },
+    { id: 'grabber',  label: 'Grabber',  icon: 'pt-grab',   key: 'F8', inSmart: true },
+    { id: 'scrubber', label: 'Scrubber', icon: 'pt-scrub',  key: 'F9' },
+    { id: 'pencil',   label: 'Pencil',   icon: 'pencil',    key: 'F10' },
   ];
 
   const LOGIC_TOOLS = [
-    { id: 'pointer',  label: 'Pointer' },
-    { id: 'pencil',   label: 'Pencil' },
-    { id: 'eraser',   label: 'Eraser' },
-    { id: 'scissors', label: 'Scissors' },
-    { id: 'marquee',  label: 'Marquee' },
-    { id: 'fade',     label: 'Fade' },
-    { id: 'zoom',     label: 'Zoom' },
+    { id: 'pointer',  label: 'Pointer',  glyph: '↖' },
+    { id: 'pencil',   label: 'Pencil',   glyph: '✎' },
+    { id: 'eraser',   label: 'Eraser',   glyph: '⌫' },
+    { id: 'scissors', label: 'Scissors', glyph: '✂' },
+    { id: 'marquee',  label: 'Marquee',  glyph: '✛' },
+    { id: 'fade',     label: 'Fade',     glyph: '◢' },
+    { id: 'zoom',     label: 'Zoom',     glyph: '⌕' },
   ];
+
+  const LOGIC_DRAG_MODES = ['No Overlap', 'Overlap', 'X-Fade'];
+  const PT_ZOOM_PRESETS = [12, 22, 38, 62, 96];
 
   const toolState = {
     ptMode: 'grid',
     ptTool: 'smart',
     ptKeyboardFocus: true,
     ptInsertionFollowsPlayback: false,
+    ptTabToTransient: false,
+    ptLinkTimelineEdit: true,
+    ptZoomPreset: 2,
     logicMainTool: 'pointer',
     logicCmdTool: 'marquee',
+    logicInspectorOpen: false,
+    logicQuickHelp: false,
+    logicTuner: false,
+    logicDragMode: 'No Overlap',
     abletonDraw: false,
     abletonAuto: false,
     gbSmartControlsTab: 'track',
+    gbSmartControlsView: 'controls',
     gbQuickHelp: false,
+    gbTuner: false,
   };
 
   let toolbarEl = null;
+  let logicTracksBarEl = null;
+  let logicInspectorEl = null;
+  let gbSmartDeckEl = null;
   let initialized = false;
   let popOrigParent = null;
   let popOrigNext = null;
+  let lastMasterVolPct = 80;
+
+  /* ── Crisp inline SVG vector icon library (explicit width & height on every <svg>) ── */
+  const ICONS = {
+    'rew-start': [
+      ['rect', { x: '2.5', y: '3.2', width: '1.8', height: '9.6', rx: '0.5', fill: 'currentColor', stroke: 'none' }],
+      ['path', { d: 'M13.2 3.4L5.6 8l7.6 4.6V3.4z', fill: 'currentColor', stroke: 'none' }],
+    ],
+    'rew': [
+      ['path', { d: 'M8.2 3.8L2.2 8l6 4.2V3.8zm5.6 0L7.8 8l6 4.2V3.8z', fill: 'currentColor', stroke: 'none' }],
+    ],
+    'ffw': [
+      ['path', { d: 'M2.2 3.8L8.2 8l-6 4.2V3.8zm5.6 0L13.8 8l-6 4.2V3.8z', fill: 'currentColor', stroke: 'none' }],
+    ],
+    'ffw-end': [
+      ['path', { d: 'M2.8 3.4L10.4 8l-7.6 4.6V3.4z', fill: 'currentColor', stroke: 'none' }],
+      ['rect', { x: '11.7', y: '3.2', width: '1.8', height: '9.6', rx: '0.5', fill: 'currentColor', stroke: 'none' }],
+    ],
+    'stop': [
+      ['rect', { x: '3.5', y: '3.5', width: '9', height: '9', rx: '1', fill: 'currentColor', stroke: 'none' }],
+    ],
+    'play': [
+      ['path', { d: 'M4 2.8v10.4L13.2 8 4 2.8z', fill: 'currentColor', stroke: 'none' }],
+    ],
+    'rec': [
+      ['circle', { cx: '8', cy: '8', r: '4.6', fill: 'currentColor', stroke: 'none' }],
+    ],
+    'overdub': [
+      ['path', { d: 'M8 3.2v9.6M3.2 8h9.6', 'stroke-width': '1.8' }],
+    ],
+    'loop': [
+      ['path', { d: 'M3 9.5V7a2.2 2.2 0 0 1 2.2-2.2h6.8m-2-2 2 2-2 2M13 6.5V9a2.2 2.2 0 0 1-2.2 2.2H4m2 2-2-2 2-2' }],
+    ],
+    'metro-dots': [
+      ['circle', { cx: '5.2', cy: '8', r: '2.6', fill: 'currentColor', stroke: 'none' }],
+      ['circle', { cx: '11.2', cy: '8', r: '2.4', fill: 'none', 'stroke-width': '1.5' }],
+    ],
+    'metro': [
+      ['path', { d: 'M4.5 13.5h7L9.3 2.8H6.7L4.5 13.5z' }],
+      ['path', { d: 'M8 10.5l3.6-5.2' }],
+    ],
+    'follow': [
+      ['path', { d: 'M2.8 4.2v7.6M6 8h7.2M10.2 5.2L13.2 8l-3 2.8' }],
+    ],
+    'auto-arm': [
+      ['circle', { cx: '4.2', cy: '11.2', r: '2', fill: 'currentColor', stroke: 'none' }],
+      ['circle', { cx: '11.8', cy: '4.8', r: '2', fill: 'currentColor', stroke: 'none' }],
+      ['path', { d: 'M5.8 9.9l4.4-3.8', 'stroke-width': '1.5' }],
+    ],
+    'reenable': [
+      ['path', { d: 'M12.5 9.8a4.2 4.2 0 0 0-4.2-4.2H4.2M6.4 3.2L3.8 5.6 6.4 8' }],
+    ],
+    'capture': [
+      ['rect', { x: '2.8', y: '3.2', width: '10.4', height: '9.6', rx: '1.2', 'stroke-dasharray': '2.4 1.6' }],
+      ['circle', { cx: '8', cy: '8', r: '1.7', fill: 'currentColor', stroke: 'none' }],
+    ],
+    'punch-in': [
+      ['path', { d: 'M3.5 3.5h3v9h-3M9.5 8h4M11.2 5.8L9 8l2.2 2.2' }],
+    ],
+    'punch-out': [
+      ['path', { d: 'M12.5 3.5h-3v9h3M2.5 8h4M4.8 5.8L7 8l-2.2 2.2' }],
+    ],
+    'pencil': [
+      ['path', { d: 'M11.6 2.6l1.8 1.8-7.4 7.4-2.8.8.8-2.8 7.6-7.2z' }],
+    ],
+    'kbd': [
+      ['rect', { x: '2', y: '4', width: '12', height: '8', rx: '1' }],
+      ['path', { d: 'M5 4v4.5M8 4v4.5M11 4v4.5', 'stroke-width': '1.6' }],
+    ],
+    'arrange-view': [
+      ['path', { d: 'M2.5 4.2h11M2.5 8h11M2.5 11.8h11', 'stroke-width': '1.6' }],
+    ],
+    'session-view': [
+      ['path', { d: 'M4.2 2.5v11M8 2.5v11M11.8 2.5v11', 'stroke-width': '1.6' }],
+    ],
+    'fold': [
+      ['path', { d: 'M3 5.5h10M3 10.5h10M6 3l2 2 2-2M6 13l2-2 2 2' }],
+    ],
+    'library': [
+      ['rect', { x: '2.5', y: '2.8', width: '11', height: '10.4', rx: '1.4' }],
+      ['path', { d: 'M2.5 7.2h11M6.2 5h3.6M6.2 10h3.6' }],
+    ],
+    'inspector': [
+      ['circle', { cx: '8', cy: '8', r: '5.8' }],
+      ['circle', { cx: '8', cy: '5.3', r: '0.8', fill: 'currentColor', stroke: 'none' }],
+      ['path', { d: 'M8 7.4v3.8', 'stroke-width': '1.6' }],
+    ],
+    'quickhelp': [
+      ['circle', { cx: '8', cy: '8', r: '5.8' }],
+      ['path', { d: 'M6.4 6.2a1.7 1.7 0 0 1 3.2.7c0 1.1-1.6 1.3-1.6 2.4' }],
+      ['circle', { cx: '8', cy: '11.4', r: '0.75', fill: 'currentColor', stroke: 'none' }],
+    ],
+    'smartctl': [
+      ['circle', { cx: '8', cy: '8.4', r: '5.2' }],
+      ['path', { d: 'M8 8.4l2.8-2.8', 'stroke-width': '1.6' }],
+      ['path', { d: 'M4.4 4.4l.8.8M8 2.2v1M11.6 4.4l-.8.8' }],
+    ],
+    'mixer': [
+      ['path', { d: 'M4 3v10M8 3v10M12 3v10' }],
+      ['rect', { x: '2.7', y: '5.2', width: '2.6', height: '2', rx: '0.5', fill: 'currentColor', stroke: 'none' }],
+      ['rect', { x: '6.7', y: '9', width: '2.6', height: '2', rx: '0.5', fill: 'currentColor', stroke: 'none' }],
+      ['rect', { x: '10.7', y: '4.5', width: '2.6', height: '2', rx: '0.5', fill: 'currentColor', stroke: 'none' }],
+    ],
+    'scissors': [
+      ['circle', { cx: '4.6', cy: '11.4', r: '1.8' }],
+      ['circle', { cx: '4.6', cy: '4.6', r: '1.8' }],
+      ['path', { d: 'M6.2 5.6L13 11.4M6.2 10.4L13 4.6' }],
+    ],
+    'replace': [
+      ['path', { d: 'M3 4.2h10M3 11.8h10M5.5 6.2l5 3.6M10.5 6.2l-5 3.6' }],
+    ],
+    'tuner': [
+      ['path', { d: 'M5.5 2.5v4.2a2.5 2.5 0 0 0 5 0V2.5M8 9.2v4.3' }],
+    ],
+    'solo': [
+      ['path', { d: 'M10.8 5.2c-.5-.8-1.4-1.2-2.6-1.2-1.5 0-2.5.8-2.5 1.9 0 1 .7 1.5 2.3 1.9l.9.2c1.4.3 2.1.9 2.1 2 0 1.2-1.1 2-2.8 2-1.4 0-2.5-.5-3-1.4' }],
+    ],
+    'volume': [
+      ['path', { d: 'M2.8 6.4h2.5l3.2-2.6v8.4L5.3 9.6H2.8V6.4z', fill: 'currentColor', stroke: 'none' }],
+      ['path', { d: 'M10.8 5.6a3.4 3.4 0 0 1 0 4.8M12.6 4a5.6 5.6 0 0 1 0 8' }],
+    ],
+    'list': [
+      ['path', { d: 'M5.5 4.5h8M5.5 8h8M5.5 11.5h8' }],
+      ['circle', { cx: '3', cy: '4.5', r: '0.9', fill: 'currentColor', stroke: 'none' }],
+      ['circle', { cx: '3', cy: '8', r: '0.9', fill: 'currentColor', stroke: 'none' }],
+      ['circle', { cx: '3', cy: '11.5', r: '0.9', fill: 'currentColor', stroke: 'none' }],
+    ],
+    'notepad': [
+      ['rect', { x: '3', y: '2.5', width: '10', height: '11', rx: '1.2' }],
+      ['path', { d: 'M5.2 5.8h5.6M5.2 8.4h5.6M5.2 11h3.6' }],
+    ],
+    'loops': [
+      ['path', { d: 'M5.2 11.4a3.4 3.4 0 1 1 2.8-5.3 3.4 3.4 0 1 1 2.8 5.3' }],
+      ['circle', { cx: '8', cy: '8', r: '2.8' }],
+    ],
+    'browser': [
+      ['path', { d: 'M2.5 4.2h4.2l1.4 1.5h5.4v6.8h-11V4.2z' }],
+    ],
+    'pt-zoom': [
+      ['circle', { cx: '7', cy: '7', r: '4.2' }],
+      ['path', { d: 'M10.2 10.2L13.6 13.6', 'stroke-width': '1.6' }],
+    ],
+    'pt-trim': [
+      ['path', { d: 'M9.5 3H6.2v10h3.3M3 8h3.2', 'stroke-width': '1.6' }],
+    ],
+    'pt-select': [
+      ['path', { d: 'M5.5 3h5M8 3v10M5.5 13h5', 'stroke-width': '1.5' }],
+    ],
+    'pt-grab': [
+      ['path', { d: 'M6 7.5V4.2a.9.9 0 0 1 1.8 0V7M7.8 7V3.6a.9.9 0 0 1 1.8 0V7M9.6 7V4.6a.9.9 0 0 1 1.8 0V9.2c0 2.1-1.3 3.6-3.4 3.6H7.2c-1.5 0-2.5-.9-3.1-2.2l-1-2a.9.9 0 0 1 1.5-.9L6 9' }],
+    ],
+    'pt-scrub': [
+      ['path', { d: 'M5.5 5.5l2.5-2v9l-2.5-2H3.5v-5h2z', fill: 'currentColor', stroke: 'none' }],
+      ['path', { d: 'M10.5 8h3M11.8 6.2L13.6 8l-1.8 1.8' }],
+    ],
+    'pt-tab-trans': [
+      ['path', { d: 'M2.5 8h2.2l1.5-4.5 1.8 9 1.6-4.5h3.8M11.5 6l2 2-2 2' }],
+    ],
+    'pt-link-tl': [
+      ['path', { d: 'M6.5 9.5l3-3M5 11a2.2 2.2 0 0 1 0-3.1l1.5-1.5M11 5a2.2 2.2 0 0 1 0 3.1L9.5 9.6' }],
+    ],
+    'zoom-out': [
+      ['path', { d: 'M9.5 4.2L5.5 8l4 3.8', 'stroke-width': '1.6' }],
+    ],
+    'zoom-in': [
+      ['path', { d: 'M6.5 4.2L10.5 8l-4 3.8', 'stroke-width': '1.6' }],
+    ],
+    'tools-menu': [
+      ['path', { d: 'M3.5 3.5l4.2 9.2 1.6-3.4 3.4-1.6-9.2-4.2z' }],
+    ],
+  };
+
+  function makeSvg(name, size) {
+    const px = size || 14;
+    const shapes = ICONS[name];
+    const mk = (tag) => (typeof document !== 'undefined' && typeof document.createElementNS === 'function'
+      ? document.createElementNS(SVG_NS, tag)
+      : document.createElement(tag));
+    const svg = mk('svg');
+    svg.setAttribute('class', 'emu-ico');
+    svg.setAttribute('width', String(px));
+    svg.setAttribute('height', String(px));
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.4');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    if (Array.isArray(shapes)) {
+      shapes.forEach((sh) => {
+        const node = mk(sh[0]);
+        const attrs = sh[1] || {};
+        Object.keys(attrs).forEach((k) => {
+          if (attrs[k] != null) node.setAttribute(k, String(attrs[k]));
+        });
+        svg.appendChild(node);
+      });
+    }
+    return svg;
+  }
 
   function readStorage(key) {
     try {
@@ -279,282 +497,165 @@
     return false;
   }
 
-  function syncPtCounters() {
-    const mainEl = query('#ptCounterMain');
-    const subEl = query('#ptCounterSub');
-    if (!mainEl && !subEl) return;
+  function setTextIfChanged(el, txt) {
+    if (el && el.textContent !== txt) el.textContent = txt;
+  }
+
+  function setBtnState(el, on) {
+    if (!el) return;
+    const b = !!on;
+    el.classList.toggle('on', b);
+    el.setAttribute('aria-pressed', String(b));
+  }
+
+  function stepPlayheadBars(deltaBars) {
+    const beatsPerBar = (HX.S && HX.S.session && HX.S.session.ts && HX.S.session.ts[0]) || 4;
+    const curBeat = (HX.T && typeof HX.T.beat === 'number') ? HX.T.beat : 0;
+    const nextBeat = Math.max(0, Math.round((curBeat + deltaBars * beatsPerBar) * 4) / 4);
+    if (typeof HX.seek === 'function') HX.seek(nextBeat);
+    else if (HX.T) {
+      HX.T.beat = nextBeat;
+      if (typeof HX.emit === 'function') HX.emit('pos', nextBeat);
+    }
+  }
+
+  function setMasterVolumePct(pct) {
+    const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+    lastMasterVolPct = clamped;
+    const db = clamped <= 0 ? -60 : -48 + (clamped / 100) * 54;
+    const m = HX.S && HX.S.session && HX.S.session.master;
+    if (m) {
+      m.gain = db;
+      if (typeof HX.setMasterGain === 'function') HX.setMasterGain(db);
+      else if (typeof HX.emit === 'function') HX.emit('session-light');
+    }
+  }
+
+  function parseBBT() {
     const bbtEl = query('#posBBT');
-    const timeEl = query('#posTime');
-    if (mainEl && bbtEl && bbtEl.textContent) {
-      const bbt = bbtEl.textContent.trim();
-      if (bbt && mainEl.textContent !== bbt) mainEl.textContent = bbt;
-    }
-    if (subEl && timeEl && timeEl.textContent) {
-      const tm = timeEl.textContent.trim();
-      if (tm && subEl.textContent !== tm) subEl.textContent = tm;
-    }
-  }
-
-  function buildPtSection() {
-    const modeBtns = PT_MODES.map((m) => createEl('button', {
-      type: 'button',
-      className: 'emu-btn emu-pt-mode',
-      dataset: { ptMode: m.id },
-      'aria-pressed': String(toolState.ptMode === m.id),
-      title: 'Edit Mode: ' + m.label + ' (' + m.key + ')',
-      onClick: () => {
-        if (HX.S && HX.S.ui && (m.id === 'slip' || m.id === 'grid')) {
-          const wantSnap = m.id === 'grid';
-          if (HX.arrange && typeof HX.arrange.toggleSnap === 'function') {
-            if (!!HX.S.ui.snap !== wantSnap) HX.arrange.toggleSnap();
-          } else {
-            HX.S.ui.snap = wantSnap;
-            if (HX.arrange) HX.arrange.dirty = true;
-          }
-        }
-        setToolState({ ptMode: m.id });
-        if (typeof HX.emit === 'function') HX.emit('ui');
-      },
-    }, [
-      createEl('span', { textContent: m.label }),
-      createEl('kbd', { textContent: m.key }),
-    ]));
-
-    const toolBtns = PT_TOOLS.map((t) => createEl('button', {
-      type: 'button',
-      className: 'emu-btn emu-pt-tool' + (t.id === 'smart' ? ' emu-pt-smart' : ''),
-      dataset: { ptTool: t.id },
-      'aria-pressed': String(toolState.ptTool === t.id),
-      title: 'Edit Tool: ' + t.label + ' (' + t.key + ')',
-      onClick: () => setToolState({ ptTool: t.id }),
-    }, [
-      createEl('span', { textContent: t.label }),
-    ]));
-
-    const btnFocus = createEl('button', {
-      type: 'button',
-      id: 'btnPtFocus',
-      className: 'emu-btn emu-pt-focus' + (toolState.ptKeyboardFocus ? ' on' : ''),
-      'aria-pressed': String(toolState.ptKeyboardFocus),
-      title: 'Commands Keyboard Focus (a..z single-key shortcuts)',
-      textContent: 'a..z',
-      onClick: () => setToolState({ ptKeyboardFocus: !toolState.ptKeyboardFocus }),
-    });
-
-    const btnFollow = createEl('button', {
-      type: 'button',
-      id: 'btnPtFollow',
-      className: 'emu-btn emu-pt-follow' + (toolState.ptInsertionFollowsPlayback ? ' on' : ''),
-      'aria-pressed': String(toolState.ptInsertionFollowsPlayback),
-      title: 'Insertion Follows Playback (N)',
-      textContent: 'N',
-      onClick: () => setToolState({ ptInsertionFollowsPlayback: !toolState.ptInsertionFollowsPlayback }),
-    });
-
-    const counters = createEl('div', { className: 'emu-grp emu-pt-counters' }, [
-      createEl('span', { className: 'emu-counter-main num', id: 'ptCounterMain', textContent: '1. 1. 1', title: 'Main Counter (Bars.Beats.Sixteenths)' }),
-      createEl('span', { className: 'emu-counter-sub num', id: 'ptCounterSub', textContent: '0:00.000', title: 'Sub Counter (Min:Sec)' }),
-    ]);
-
-    return createEl('div', { className: 'emu-bar-section emu-bar-pt', 'aria-label': 'PT-style Edit Toolbar' }, [
-      createEl('span', { className: 'emu-bar-tag', textContent: 'PT STUDIO' }),
-      createEl('div', { className: 'emu-grp emu-pt-modes', role: 'group', 'aria-label': 'Edit Modes' }, modeBtns),
-      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
-      createEl('div', { className: 'emu-grp emu-pt-tools', role: 'group', 'aria-label': 'Edit Tools' }, toolBtns),
-      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
-      createEl('div', { className: 'emu-grp emu-pt-flags', role: 'group', 'aria-label': 'Keyboard Focus and Insertion' }, [btnFocus, btnFollow]),
-      counters,
-    ]);
-  }
-
-  function buildLogicSection() {
-    const mainSel = createEl('select', {
-      id: 'logicMainTool',
-      className: 'emu-select',
-      'aria-label': 'Logic Primary Click Tool',
-      title: 'Left-Click Tool (T for tool menu)',
-      onChange: (ev) => setToolState({ logicMainTool: ev.target.value }),
-    }, LOGIC_TOOLS.map((t) => createEl('option', { value: t.id, textContent: t.label })));
-    mainSel.value = toolState.logicMainTool;
-
-    const cmdSel = createEl('select', {
-      id: 'logicCmdTool',
-      className: 'emu-select',
-      'aria-label': 'Logic Command-Click Tool',
-      title: 'Command-Click Secondary Tool',
-      onChange: (ev) => setToolState({ logicCmdTool: ev.target.value }),
-    }, LOGIC_TOOLS.map((t) => createEl('option', { value: t.id, textContent: '⌘ ' + t.label })));
-    cmdSel.value = toolState.logicCmdTool;
-
-    const mkToggle = (id, label, key, title, onClick) => createEl('button', {
-      type: 'button',
-      id,
-      className: 'emu-btn emu-logic-btn',
-      'aria-pressed': 'false',
-      title: title + ' (' + key + ')',
-      onClick,
-    }, [
-      createEl('span', { textContent: label }),
-      createEl('kbd', { textContent: key }),
-    ]);
-
-    const onInspector = () => {
-      if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
-      syncToolbarState();
-    };
-    const onSmartCtl = () => {
-      if (!clickEl('#togDevices') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
-      syncToolbarState();
-    };
-    const onMixer = () => {
-      const nextView = HX.S && HX.S.ui && HX.S.ui.view === 'mixer' ? 'arrange' : 'mixer';
-      if (typeof HX.setView === 'function') HX.setView(nextView);
-      else clickEl('#viewTabs [data-view="' + nextView + '"]');
-      syncToolbarState();
-    };
-    const onEditor = () => {
-      if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
-      else clickEl('#togDevices');
-      syncToolbarState();
-    };
-    const onToolMenu = (ev) => {
-      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
-      const eb = HX.emulatorBehaviors;
-      if (!eb) return;
-      if (typeof eb.isLogicToolMenuOpen === 'function' && eb.isLogicToolMenuOpen()) {
-        if (typeof eb.closeLogicToolMenu === 'function') eb.closeLogicToolMenu();
-      } else if (typeof eb.openLogicToolMenu === 'function') {
-        const btn = ev && ev.currentTarget;
-        const r = btn && typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
-        if (r && (r.width || r.height)) eb.openLogicToolMenu(Math.round(r.left), Math.round(r.bottom + 4));
-        else eb.openLogicToolMenu();
+    if (bbtEl && bbtEl.textContent) {
+      const m = bbtEl.textContent.trim().match(/(\d+)\s*[.|:]\s*(\d+)\s*[.|:]\s*(\d+)/);
+      if (m) {
+        return {
+          bar: parseInt(m[1], 10) || 1,
+          beat: parseInt(m[2], 10) || 1,
+          sub: parseInt(m[3], 10) || 1,
+          raw: bbtEl.textContent.trim(),
+        };
       }
-    };
-    const onCycle = () => {
-      if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop();
-      syncToolbarState();
-    };
-
-    return createEl('div', { className: 'emu-bar-section emu-bar-logic', 'aria-label': 'Logic-style Control Bar' }, [
-      createEl('span', { className: 'emu-bar-tag', textContent: 'LOGIC STUDIO' }),
-      createEl('div', { className: 'emu-grp emu-logic-panes', role: 'group', 'aria-label': 'Workspace Panes' }, [
-        mkToggle('btnLogicInspector', 'Inspector', 'I', 'Toggle Inspector', onInspector),
-        mkToggle('btnLogicSmartCtl',  'Smart Ctl', 'B', 'Toggle Smart Controls', onSmartCtl),
-        mkToggle('btnLogicMixer',     'Mixer',     'X', 'Toggle Mixer', onMixer),
-        mkToggle('btnLogicEditor',    'Editor',    'E', 'Toggle Editor', onEditor),
-      ]),
-      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
-      createEl('div', { className: 'emu-grp emu-logic-tools', role: 'group', 'aria-label': 'Dual Mouse Tools' }, [
-        mainSel,
-        cmdSel,
-        mkToggle('btnLogicToolMenu', 'Tools', 'T', 'Open Tool Menu', onToolMenu),
-      ]),
-      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
-      createEl('div', { className: 'emu-grp emu-logic-cycle', role: 'group', 'aria-label': 'Cycle Mode' }, [
-        mkToggle('btnLogicCycle', 'Cycle', 'C', 'Toggle Cycle Mode', onCycle),
-      ]),
-    ]);
+    }
+    const totalBeats = (HX.T && typeof HX.T.beat === 'number' && isFinite(HX.T.beat)) ? Math.max(0, HX.T.beat) : 0;
+    const bpb = (HX.S && HX.S.session && HX.S.session.ts && HX.S.session.ts[0]) || 4;
+    const bar = Math.floor(totalBeats / bpb) + 1;
+    const remBeat = totalBeats % bpb;
+    const beat = Math.floor(remBeat) + 1;
+    const sub = Math.floor((remBeat - Math.floor(remBeat)) * 4) + 1;
+    return { bar, beat, sub, raw: bar + '. ' + beat + '. ' + sub };
   }
 
-  function buildAbletonSection() {
-    const btnDraw = createEl('button', {
-      type: 'button',
-      id: 'btnAblDraw',
-      className: 'emu-btn emu-abl-btn' + (toolState.abletonDraw ? ' on' : ''),
-      'aria-pressed': String(toolState.abletonDraw),
-      title: 'Draw Mode (B)',
-      onClick: () => {
-        if (!clickEl('#btnDraw') && typeof HX.toggleDrawMode === 'function') {
-          HX.toggleDrawMode();
-        }
-        const drawOn = typeof HX.drawMode === 'function' ? !!HX.drawMode() : !toolState.abletonDraw;
-        setToolState({ abletonDraw: drawOn });
-      },
-    }, [
-      createEl('span', { textContent: 'Draw' }),
-      createEl('kbd', { textContent: 'B' }),
-    ]);
-
-    const btnAuto = createEl('button', {
-      type: 'button',
-      id: 'btnAblAuto',
-      className: 'emu-btn emu-abl-btn' + (toolState.abletonAuto ? ' on' : ''),
-      'aria-pressed': String(toolState.abletonAuto),
-      title: 'Automation Mode (A)',
-      onClick: () => {
-        let autoOn = !toolState.abletonAuto;
-        if (HX.auto && typeof HX.auto.setMode === 'function') {
-          HX.auto.setMode(!HX.auto.mode);
-          autoOn = !!HX.auto.mode;
-        } else if (clickEl('#btnAutoArm')) {
-          autoOn = typeof HX.autoArm === 'boolean' ? HX.autoArm : autoOn;
-        }
-        setToolState({ abletonAuto: autoOn });
-      },
-    }, [
-      createEl('span', { textContent: 'Automation' }),
-      createEl('kbd', { textContent: 'A' }),
-    ]);
-
-    const btnSession = createEl('button', {
-      type: 'button',
-      id: 'btnAblSession',
-      className: 'emu-btn emu-abl-btn',
-      title: 'Toggle Arrangement / Session View (Tab)',
-      onClick: () => {
-        const nextView = HX.S && HX.S.ui && HX.S.ui.view === 'session' ? 'arrange' : 'session';
-        if (typeof HX.setView === 'function') HX.setView(nextView);
-        else clickEl('#viewTabs [data-view="' + nextView + '"]');
-        syncToolbarState();
-      },
-    }, [
-      createEl('span', { textContent: 'Session' }),
-      createEl('kbd', { textContent: 'Tab' }),
-    ]);
-
-    const btnFold = createEl('button', {
-      type: 'button',
-      id: 'btnAblFold',
-      className: 'emu-btn emu-abl-btn',
-      title: 'Optimize / Fold Arrangement Height (H)',
-      onClick: () => {
-        if (!clickEl('#btnStatusFit') && typeof HX.autoFitActiveView === 'function') {
-          HX.autoFitActiveView();
-        }
-      },
-    }, [
-      createEl('span', { textContent: 'Fold' }),
-      createEl('kbd', { textContent: 'H' }),
-    ]);
-
-    const gridLabel = createEl('span', {
-      id: 'ablGridLabel',
-      className: 'emu-abl-grid num',
-      textContent: '1/16',
-      title: 'Current Grid Subdivision (⌘1 narrower · ⌘2 wider · ⌘3 triplet · ⌘4 off)',
-    });
-
-    const hint = createEl('span', {
-      id: 'ablHint',
-      className: 'emu-abl-hint',
-      textContent: '⌘E Split · ⌘J Consolidate · ⌘D Duplicate · 0 Deactivate',
-    });
-
-    return createEl('div', { className: 'emu-bar-section emu-bar-ableton', 'aria-label': 'Ableton Live Toolbar' }, [
-      createEl('span', { className: 'emu-bar-tag', textContent: 'LIVE 12' }),
-      createEl('div', { className: 'emu-grp', role: 'group', 'aria-label': 'Ableton Modes' }, [
-        btnDraw,
-        btnAuto,
-        btnSession,
-        btnFold,
-      ]),
-      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
-      gridLabel,
-      hint,
-    ]);
+  function getTempoText() {
+    const tEl = query('#tempo');
+    if (tEl && tEl.textContent && tEl.textContent.trim()) return tEl.textContent.trim();
+    const bpm = HX.S && HX.S.session && typeof HX.S.session.bpm === 'number' ? HX.S.session.bpm : 92;
+    return bpm.toFixed(2);
   }
 
-  function toggleGbCountIn() {
+  function getTimeSigText() {
+    const tsEl = query('#timeSig');
+    if (tsEl && tsEl.textContent && tsEl.textContent.trim()) {
+      return tsEl.textContent.trim().replace(/\s*\/\s*/g, '/');
+    }
+    const ts = HX.S && HX.S.session && Array.isArray(HX.S.session.ts) ? HX.S.session.ts : [4, 4];
+    return ts[0] + '/' + ts[1];
+  }
+
+  function getKeyText() {
+    const kEl = query('#songKeyLabel');
+    if (kEl && kEl.textContent && kEl.textContent.trim()) {
+      return kEl.textContent.trim().replace(/Minor/i, 'min').replace(/Major/i, 'maj');
+    }
+    return 'C maj';
+  }
+
+  function getCpuText() {
+    const cEl = query('#cpuPct');
+    if (cEl && cEl.textContent && cEl.textContent.trim()) return cEl.textContent.trim();
+    return '0%';
+  }
+
+  function formatPtBeats(beats, isDuration) {
+    const b = (typeof beats === 'number' && isFinite(beats)) ? Math.max(0, beats) : 0;
+    const bpb = (HX.S && HX.S.session && HX.S.session.ts && HX.S.session.ts[0]) || 4;
+    const wholeBeats = Math.floor(b);
+    const frac = b - wholeBeats;
+    const ticks = String(Math.min(959, Math.max(0, Math.round(frac * 960)))).padStart(3, '0');
+    if (isDuration) {
+      const bars = Math.floor(wholeBeats / bpb);
+      const remBeats = wholeBeats % bpb;
+      return bars + '|' + remBeats + '|' + ticks;
+    }
+    const bar = Math.floor(wholeBeats / bpb) + 1;
+    const beat = (wholeBeats % bpb) + 1;
+    return bar + '|' + beat + '|' + ticks;
+  }
+
+  function syncPtCounters() {
+    const cur = get();
+    const bbt = parseBBT();
+    const timeEl = query('#posTime');
+    const timeTxt = (timeEl && timeEl.textContent && timeEl.textContent.trim()) || '0:00.000';
+
+    if (cur === 'pt' || query('#ptCounterMain')) {
+      const mainEl = query('#ptCounterMain');
+      const subEl = query('#ptCounterSub');
+      const ticks = String(Math.max(0, (bbt.sub - 1) * 240)).padStart(3, '0');
+      const curBbt = bbt.bar + '|' + bbt.beat + '|' + ticks;
+      setTextIfChanged(mainEl, curBbt);
+      setTextIfChanged(subEl, timeTxt);
+
+      const selStartEl = query('#ptSelStart');
+      const selEndEl = query('#ptSelEnd');
+      const selLenEl = query('#ptSelLen');
+      if (selStartEl || selEndEl || selLenEl) {
+        const ts = HX.S && HX.S.ui && HX.S.ui.timeSel;
+        if (ts && typeof ts.start === 'number' && typeof ts.end === 'number' && ts.end > ts.start + 1e-6) {
+          setTextIfChanged(selStartEl, formatPtBeats(ts.start, false));
+          setTextIfChanged(selEndEl, formatPtBeats(ts.end, false));
+          setTextIfChanged(selLenEl, formatPtBeats(ts.end - ts.start, true));
+        } else {
+          const curBeat = (HX.T && typeof HX.T.beat === 'number' && isFinite(HX.T.beat)) ? Math.max(0, HX.T.beat) : null;
+          const posTxt = curBeat != null ? formatPtBeats(curBeat, false) : curBbt;
+          setTextIfChanged(selStartEl, posTxt);
+          setTextIfChanged(selEndEl, posTxt);
+          setTextIfChanged(selLenEl, '0|0|000');
+        }
+      }
+    }
+
+    if (cur === 'ableton') {
+      setTextIfChanged(query('#ablPos'), bbt.bar + '.' + bbt.beat + '.' + bbt.sub);
+      setTextIfChanged(query('#ablBpm'), getTempoText());
+      setTextIfChanged(query('#ablTimeSig'), getTimeSigText());
+      setTextIfChanged(query('#ablCpu'), getCpuText());
+    } else if (cur === 'logic') {
+      const ticks = String(Math.max(0, (bbt.sub - 1) * 60)).padStart(3, '0');
+      setTextIfChanged(query('#logicLcdBar'), String(bbt.bar));
+      setTextIfChanged(query('#logicLcdBeat'), String(bbt.beat));
+      setTextIfChanged(query('#logicLcdDiv'), String(bbt.sub));
+      setTextIfChanged(query('#logicLcdTick'), ticks);
+      setTextIfChanged(query('#logicLcdTempo'), getTempoText());
+      setTextIfChanged(query('#logicLcdSig'), getTimeSigText());
+      setTextIfChanged(query('#logicLcdKey'), getKeyText());
+    } else if (cur === 'gb') {
+      setTextIfChanged(query('#gbLcdBar'), String(bbt.bar).padStart(3, '0'));
+      setTextIfChanged(query('#gbLcdBeat'), String(bbt.beat));
+      setTextIfChanged(query('#gbLcdTempo'), String(Math.round(parseFloat(getTempoText()) || 92)));
+      setTextIfChanged(query('#gbLcdSig'), getTimeSigText());
+      setTextIfChanged(query('#gbLcdKey'), getKeyText());
+    }
+  }
+
+  function toggleCountIn() {
     const sel = query('#topCountIn');
     if (sel) {
       const curVal = String(sel.value || '0');
@@ -574,6 +675,10 @@
       if (typeof HX.toast === 'function') HX.toast(HX.S.ui.countIn === '0' ? 'Count-In: Off' : 'Count-In: 1 Bar');
     }
     syncToolbarState();
+  }
+
+  function toggleGbCountIn() {
+    toggleCountIn();
   }
 
   function setGbSmartControlsScope(scope) {
@@ -609,18 +714,825 @@
     syncToolbarState();
   }
 
-  function buildGbSection() {
-    const mkBtn = (id, label, key, title, onClick) => createEl('button', {
+  function mkIconBtn(id, iconName, title, cls, onClick, extraAttrs) {
+    return createEl('button', Object.assign({
       type: 'button',
       id,
-      className: 'emu-btn emu-gb-btn',
+      className: 'emu-btn emu-icon-btn' + (cls ? ' ' + cls : ''),
+      'aria-label': title,
       'aria-pressed': 'false',
-      title: key ? (title + ' (' + key + ')') : title,
+      title,
       onClick,
-    }, key
-      ? [createEl('span', { textContent: label }), createEl('kbd', { textContent: key })]
-      : [createEl('span', { textContent: label })]);
+    }, extraAttrs || {}), [makeSvg(iconName, 14)]);
+  }
 
+  /* ── 1. Ableton Live 12 Control Bar ── */
+  function buildAbletonSection() {
+    const btnLink = createEl('button', {
+      type: 'button',
+      id: 'btnAblLink',
+      className: 'emu-btn emu-abl-btn emu-abl-txt',
+      'aria-pressed': 'false',
+      title: 'Ableton Link',
+      textContent: 'Link',
+      onClick: () => { clickEl('#btnLink'); syncToolbarState(); },
+    });
+
+    const btnTap = createEl('button', {
+      type: 'button',
+      id: 'btnAblTap',
+      className: 'emu-btn emu-abl-btn emu-abl-txt',
+      title: 'Tap Tempo',
+      textContent: 'Tap',
+      onClick: () => { clickEl('#btnTap'); syncToolbarState(); },
+    });
+
+    const bpmBtn = createEl('button', {
+      type: 'button',
+      id: 'ablBpm',
+      className: 'emu-abl-num num',
+      title: 'Tempo (BPM) — click to edit',
+      textContent: getTempoText(),
+      onClick: () => clickEl('#tempoField'),
+    });
+
+    const tsBtn = createEl('button', {
+      type: 'button',
+      id: 'ablTimeSig',
+      className: 'emu-abl-num num',
+      title: 'Time Signature — click to edit',
+      textContent: getTimeSigText(),
+      onClick: () => clickEl('#meterField'),
+    });
+
+    const btnMetro = mkIconBtn('btnAblMetro', 'metro-dots', 'Metronome', 'emu-abl-btn', () => {
+      if (!clickEl('#btnMetro') && typeof HX.toggleMetro === 'function') HX.toggleMetro();
+      syncToolbarState();
+    });
+
+    const quantSel = createEl('select', {
+      id: 'ablQuant',
+      className: 'emu-select emu-abl-quant',
+      'aria-label': 'Global Quantization',
+      title: 'Global Launch Quantization',
+      onChange: (ev) => {
+        const gq = query('#globalQuant');
+        if (gq) {
+          gq.value = ev.target.value;
+          if (typeof gq.dispatchEvent === 'function' && typeof Event === 'function') {
+            gq.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        }
+      },
+    }, ['None', '8 Bars', '4 Bars', '2 Bars', '1 Bar', '1/2', '1/4', '1/8', '1/16'].map((q) =>
+      createEl('option', { value: q, textContent: q })
+    ));
+    quantSel.value = '1 Bar';
+
+    const btnFollow = mkIconBtn('btnAblFollow', 'follow', 'Follow Playhead', 'emu-abl-btn', () => {
+      if (!clickEl('#btnFollow') && HX.arrange && typeof HX.arrange.toggleFollow === 'function') {
+        HX.arrange.toggleFollow();
+      }
+      syncToolbarState();
+    });
+
+    const posReadout = createEl('span', {
+      id: 'ablPos',
+      className: 'emu-abl-pos num',
+      title: 'Arrangement Position (Bars.Beats.Sixteenths)',
+      textContent: '1.1.1',
+    });
+
+    const btnPlay = mkIconBtn('btnAblPlay', 'play', 'Play / Pause', 'emu-abl-btn emu-tr-play', () => {
+      if (!clickEl('#btnPlay') && typeof HX.toggle === 'function') HX.toggle();
+      syncToolbarState();
+    });
+    const btnStop = mkIconBtn('btnAblStop', 'stop', 'Stop', 'emu-abl-btn', () => {
+      if (!clickEl('#btnStop') && typeof HX.stop === 'function') HX.stop();
+      syncToolbarState();
+    });
+    const btnRec = mkIconBtn('btnAblRec', 'rec', 'Arrangement Record', 'emu-abl-btn emu-tr-rec', () => {
+      if (!clickEl('#btnRec') && typeof HX.toggleRec === 'function') HX.toggleRec();
+      syncToolbarState();
+    });
+    const btnOverdub = mkIconBtn('btnAblOverdub', 'overdub', 'MIDI Arrangement Overdub', 'emu-abl-btn', () => {
+      clickEl('#btnOverdub');
+      syncToolbarState();
+    });
+    const btnAuto = mkIconBtn('btnAblAuto', 'auto-arm', 'Automation Mode', 'emu-abl-btn', () => {
+      let autoOn = !toolState.abletonAuto;
+      if (HX.auto && typeof HX.auto.setMode === 'function') {
+        HX.auto.setMode(!HX.auto.mode);
+        autoOn = !!HX.auto.mode;
+      } else if (clickEl('#btnAutoArm')) {
+        autoOn = typeof HX.autoArm === 'boolean' ? HX.autoArm : autoOn;
+      }
+      setToolState({ abletonAuto: autoOn });
+    });
+    const btnReenable = mkIconBtn('btnAblReenable', 'reenable', 'Re-Enable Automation', 'emu-abl-btn', () => {
+      clickEl('#btnReenableAuto');
+      syncToolbarState();
+    });
+    const btnCapture = mkIconBtn('btnAblCapture', 'capture', 'Capture MIDI', 'emu-abl-btn', () => {
+      clickEl('#btnCaptureMidi');
+      syncToolbarState();
+    });
+
+    const btnPunchIn = mkIconBtn('btnAblPunchIn', 'punch-in', 'Punch-In Switch', 'emu-abl-btn', () => {
+      clickEl('#btnPunchIn');
+      syncToolbarState();
+    });
+    const btnLoop = mkIconBtn('btnAblLoop', 'loop', 'Loop Switch', 'emu-abl-btn emu-tr-loop', () => {
+      if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop();
+      syncToolbarState();
+    });
+    const btnPunchOut = mkIconBtn('btnAblPunchOut', 'punch-out', 'Punch-Out Switch', 'emu-abl-btn', () => {
+      clickEl('#btnPunchOut');
+      syncToolbarState();
+    });
+
+    const btnDraw = mkIconBtn('btnAblDraw', 'pencil', 'Draw Mode', 'emu-abl-btn', () => {
+      if (!clickEl('#btnDraw') && typeof HX.toggleDrawMode === 'function') {
+        HX.toggleDrawMode();
+      }
+      const drawOn = typeof HX.drawMode === 'function' ? !!HX.drawMode() : !toolState.abletonDraw;
+      setToolState({ abletonDraw: drawOn });
+    });
+    const btnKbd = mkIconBtn('btnAblKbd', 'kbd', 'Computer MIDI Keyboard', 'emu-abl-btn', () => {
+      clickEl('#btnMidiKbd');
+      syncToolbarState();
+    });
+    const btnKey = createEl('button', {
+      type: 'button',
+      id: 'btnAblKey',
+      className: 'emu-btn emu-abl-btn emu-abl-txt',
+      'aria-pressed': 'false',
+      title: 'Key Map Mode',
+      textContent: 'KEY',
+      onClick: () => { clickEl('#btnKeyMap'); syncToolbarState(); },
+    });
+    const btnMidi = createEl('button', {
+      type: 'button',
+      id: 'btnAblMidi',
+      className: 'emu-btn emu-abl-btn emu-abl-txt',
+      'aria-pressed': 'false',
+      title: 'MIDI Map Mode',
+      textContent: 'MIDI',
+      onClick: () => { clickEl('#btnMidiMap'); syncToolbarState(); },
+    });
+    const cpuReadout = createEl('span', {
+      id: 'ablCpu',
+      className: 'emu-abl-cpu num',
+      title: 'DSP CPU Load',
+      textContent: getCpuText(),
+    });
+
+    const gridLabel = createEl('span', {
+      id: 'ablGridLabel',
+      className: 'emu-abl-grid num',
+      textContent: '1/16',
+      title: 'Current Grid Subdivision',
+    });
+
+    const btnFold = mkIconBtn('btnAblFold', 'fold', 'Fold / Fit Arrangement Tracks', 'emu-abl-btn', () => {
+      if (!clickEl('#btnStatusFit') && typeof HX.autoFitActiveView === 'function') {
+        HX.autoFitActiveView();
+      }
+    });
+
+    const btnArrView = mkIconBtn('btnAblArrange', 'arrange-view', 'Arrangement View', 'emu-abl-btn emu-abl-view-btn', () => {
+      if (typeof HX.setView === 'function') HX.setView('arrange');
+      else clickEl('#viewTabs [data-view="arrange"]');
+      syncToolbarState();
+    });
+    const btnSession = mkIconBtn('btnAblSession', 'session-view', 'Session View', 'emu-abl-btn emu-abl-view-btn', () => {
+      const nextView = HX.S && HX.S.ui && HX.S.ui.view === 'session' ? 'arrange' : 'session';
+      if (typeof HX.setView === 'function') HX.setView(nextView);
+      else clickEl('#viewTabs [data-view="' + nextView + '"]');
+      syncToolbarState();
+    });
+
+    return createEl('div', { className: 'emu-bar-section emu-bar-ableton', 'aria-label': 'Ableton Live Control Bar' }, [
+      createEl('div', { className: 'emu-grp emu-abl-left', role: 'group', 'aria-label': 'Tempo and Sync' }, [
+        btnLink, btnTap, bpmBtn, tsBtn, btnMetro, quantSel, btnFollow,
+      ]),
+      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
+      createEl('div', { className: 'emu-grp emu-abl-transport', role: 'group', 'aria-label': 'Transport' }, [
+        posReadout, btnPlay, btnStop, btnRec, btnOverdub, btnAuto, btnReenable, btnCapture,
+      ]),
+      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
+      createEl('div', { className: 'emu-grp emu-abl-loop', role: 'group', 'aria-label': 'Punch and Loop' }, [
+        btnPunchIn, btnLoop, btnPunchOut,
+      ]),
+      createEl('div', { className: 'emu-grp emu-abl-right', role: 'group', 'aria-label': 'Draw, MIDI, CPU and Views' }, [
+        btnDraw, btnKbd, btnKey, btnMidi, cpuReadout, gridLabel, btnFold,
+        createEl('div', { className: 'emu-abl-view-pair', role: 'group', 'aria-label': 'Arrangement and Session Views' }, [
+          btnArrView, btnSession,
+        ]),
+      ]),
+    ]);
+  }
+
+  /* ── 2. Logic Pro Control Bar, Tracks Area Header & Collapsible Inspector ── */
+  function buildLogicSection() {
+    const onLibrary = () => {
+      if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
+      syncToolbarState();
+    };
+    const onInspector = () => {
+      const nextOpen = !toolState.logicInspectorOpen;
+      setToolState({ logicInspectorOpen: nextOpen });
+      syncLogicInspector();
+    };
+    const onQuickHelp = () => {
+      const nextQh = !toolState.logicQuickHelp;
+      setToolState({ logicQuickHelp: nextQh });
+      if (typeof HX.toast === 'function') HX.toast(nextQh ? 'Quick Help: Hover any control' : 'Quick Help: Off');
+    };
+    const onSmartCtl = () => {
+      if (!clickEl('#togDevices') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+      syncToolbarState();
+    };
+    const onMixer = () => {
+      const nextView = HX.S && HX.S.ui && HX.S.ui.view === 'mixer' ? 'arrange' : 'mixer';
+      if (typeof HX.setView === 'function') HX.setView(nextView);
+      else clickEl('#viewTabs [data-view="' + nextView + '"]');
+      syncToolbarState();
+    };
+    const onEditor = () => {
+      if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
+      else clickEl('#togDevices');
+      syncToolbarState();
+    };
+    const onCycle = () => {
+      if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop();
+      syncToolbarState();
+    };
+
+    const lcd = createEl('div', { id: 'logicLcd', className: 'emu-lcd emu-logic-lcd', 'aria-label': 'Logic Transport Display' }, [
+      createEl('div', { className: 'emu-lcd-seg emu-lcd-pos' }, [
+        createEl('span', { className: 'emu-lcd-col' }, [
+          createEl('span', { id: 'logicLcdBar', className: 'emu-lcd-val num', textContent: '1' }),
+          createEl('span', { className: 'emu-lcd-lbl', textContent: 'BAR' }),
+        ]),
+        createEl('span', { className: 'emu-lcd-col' }, [
+          createEl('span', { id: 'logicLcdBeat', className: 'emu-lcd-val num', textContent: '1' }),
+          createEl('span', { className: 'emu-lcd-lbl', textContent: 'BEAT' }),
+        ]),
+        createEl('span', { className: 'emu-lcd-col' }, [
+          createEl('span', { id: 'logicLcdDiv', className: 'emu-lcd-val num', textContent: '1' }),
+          createEl('span', { className: 'emu-lcd-lbl', textContent: 'DIV' }),
+        ]),
+        createEl('span', { className: 'emu-lcd-col' }, [
+          createEl('span', { id: 'logicLcdTick', className: 'emu-lcd-val num', textContent: '000' }),
+          createEl('span', { className: 'emu-lcd-lbl', textContent: 'TICK' }),
+        ]),
+      ]),
+      createEl('span', { className: 'emu-lcd-div', 'aria-hidden': 'true' }),
+      createEl('button', {
+        type: 'button',
+        className: 'emu-lcd-seg emu-lcd-btn',
+        title: 'Tempo — click to edit',
+        onClick: () => clickEl('#tempoField'),
+      }, [
+        createEl('span', { id: 'logicLcdTempo', className: 'emu-lcd-val num', textContent: getTempoText() }),
+        createEl('span', { className: 'emu-lcd-lbl', textContent: 'TEMPO' }),
+      ]),
+      createEl('span', { className: 'emu-lcd-div', 'aria-hidden': 'true' }),
+      createEl('button', {
+        type: 'button',
+        className: 'emu-lcd-seg emu-lcd-btn',
+        title: 'Time Signature & Key — click to edit',
+        onClick: () => clickEl('#btnSongKey') || clickEl('#meterField'),
+      }, [
+        createEl('span', { id: 'logicLcdSig', className: 'emu-lcd-val num', textContent: getTimeSigText() }),
+        createEl('span', { id: 'logicLcdKey', className: 'emu-lcd-lbl', textContent: getKeyText() }),
+      ]),
+    ]);
+
+    const masterVol = createEl('div', { className: 'emu-vol-wrap', title: 'Master Volume' }, [
+      makeSvg('volume', 13),
+      createEl('input', {
+        type: 'range',
+        id: 'logicMasterVol',
+        className: 'emu-vol-slider',
+        min: '0',
+        max: '100',
+        value: String(lastMasterVolPct),
+        'aria-label': 'Master Volume',
+        onInput: (ev) => setMasterVolumePct(ev.target.value),
+      }),
+    ]);
+
+    return createEl('div', { className: 'emu-bar-section emu-bar-logic', 'aria-label': 'Logic Control Bar' }, [
+      createEl('div', { className: 'emu-grp emu-logic-panes', role: 'group', 'aria-label': 'Workspace Panes' }, [
+        mkIconBtn('btnLogicLibrary',   'library',   'Library',        'emu-logic-btn', onLibrary),
+        mkIconBtn('btnLogicInspector', 'inspector', 'Inspector',      'emu-logic-btn', onInspector),
+        mkIconBtn('btnLogicQuickHelp', 'quickhelp', 'Quick Help',     'emu-logic-btn', onQuickHelp),
+        mkIconBtn('btnLogicSmartCtl',  'smartctl',  'Smart Controls', 'emu-logic-btn', onSmartCtl),
+        mkIconBtn('btnLogicMixer',     'mixer',     'Mixer',          'emu-logic-btn', onMixer),
+        mkIconBtn('btnLogicEditor',    'scissors',  'Editors',        'emu-logic-btn', onEditor),
+      ]),
+      createEl('div', { className: 'emu-grp emu-logic-transport', role: 'group', 'aria-label': 'Transport' }, [
+        mkIconBtn('btnLogicRew',   'rew',  'Rewind',  'emu-logic-btn', () => stepPlayheadBars(-1)),
+        mkIconBtn('btnLogicFfw',   'ffw',  'Forward', 'emu-logic-btn', () => stepPlayheadBars(1)),
+        mkIconBtn('btnLogicStop',  'stop', 'Stop',    'emu-logic-btn', () => { if (!clickEl('#btnStop') && typeof HX.stop === 'function') HX.stop(); syncToolbarState(); }),
+        mkIconBtn('btnLogicPlay',  'play', 'Play',    'emu-logic-btn emu-tr-play', () => { if (!clickEl('#btnPlay') && typeof HX.toggle === 'function') HX.toggle(); syncToolbarState(); }),
+        mkIconBtn('btnLogicRec',   'rec',  'Record',  'emu-logic-btn emu-tr-rec', () => { if (!clickEl('#btnRec') && typeof HX.toggleRec === 'function') HX.toggleRec(); syncToolbarState(); }),
+        mkIconBtn('btnLogicCycle', 'loop', 'Cycle',   'emu-logic-btn emu-logic-cycle-btn', onCycle),
+      ]),
+      lcd,
+      createEl('div', { className: 'emu-grp emu-logic-modes', role: 'group', 'aria-label': 'Modes and Click' }, [
+        mkIconBtn('btnLogicReplace', 'replace', 'Replace Mode', 'emu-logic-btn', () => { clickEl('#btnOverdub'); syncToolbarState(); }),
+        mkIconBtn('btnLogicTuner',   'tuner',   'Tuner',        'emu-logic-btn', () => setToolState({ logicTuner: !toolState.logicTuner })),
+        mkIconBtn('btnLogicSolo',    'solo',    'Solo',         'emu-logic-btn', () => { clickEl('#btnClearSolo'); syncToolbarState(); }),
+        createEl('button', {
+          type: 'button',
+          id: 'btnLogicCountIn',
+          className: 'emu-btn emu-logic-btn emu-countin-btn',
+          'aria-pressed': 'false',
+          title: 'Count-In (1234)',
+          textContent: '1234',
+          onClick: toggleCountIn,
+        }),
+        mkIconBtn('btnLogicMetro', 'metro', 'Metronome', 'emu-logic-btn emu-metro-btn', () => {
+          if (!clickEl('#btnMetro') && typeof HX.toggleMetro === 'function') HX.toggleMetro();
+          syncToolbarState();
+        }),
+      ]),
+      createEl('div', { className: 'emu-grp emu-logic-right', role: 'group', 'aria-label': 'Master Volume and Browsers' }, [
+        masterVol,
+        mkIconBtn('btnLogicList',    'list',    'List Editors', 'emu-logic-btn', () => clickEl('#btnViewToggleDevices')),
+        mkIconBtn('btnLogicNotes',   'notepad', 'Note Pad',     'emu-logic-btn', () => { if (typeof HX.toast === 'function') HX.toast('Note Pad'); }),
+        mkIconBtn('btnLogicLoops',   'loops',   'Loop Browser', 'emu-logic-btn', onLibrary),
+        mkIconBtn('btnLogicBrowser', 'browser', 'All Files',    'emu-logic-btn', onLibrary),
+      ]),
+    ]);
+  }
+
+  function ensureLogicTracksBar() {
+    if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') return null;
+    const existing = query('#logicTracksBar');
+    if (existing) {
+      logicTracksBarEl = existing;
+      return logicTracksBarEl;
+    }
+    const host = query('#main') || query('.main');
+    if (!host) return null;
+
+    const mainSel = createEl('select', {
+      id: 'logicMainTool',
+      className: 'emu-select emu-logic-tool-sel',
+      'aria-label': 'Logic Primary Click Tool',
+      title: 'Left-Click Tool',
+      onChange: (ev) => setToolState({ logicMainTool: ev.target.value }),
+    }, LOGIC_TOOLS.map((t) => createEl('option', { value: t.id, textContent: t.glyph + ' ' + t.label })));
+    mainSel.value = toolState.logicMainTool;
+
+    const cmdSel = createEl('select', {
+      id: 'logicCmdTool',
+      className: 'emu-select emu-logic-tool-sel',
+      'aria-label': 'Logic Command-Click Tool',
+      title: 'Command-Click Secondary Tool',
+      onChange: (ev) => setToolState({ logicCmdTool: ev.target.value }),
+    }, LOGIC_TOOLS.map((t) => createEl('option', { value: t.id, textContent: '⌘ ' + t.glyph + ' ' + t.label })));
+    cmdSel.value = toolState.logicCmdTool;
+
+    const onToolMenu = (ev) => {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      const eb = HX.emulatorBehaviors;
+      if (!eb) return;
+      if (typeof eb.isLogicToolMenuOpen === 'function' && eb.isLogicToolMenuOpen()) {
+        if (typeof eb.closeLogicToolMenu === 'function') eb.closeLogicToolMenu();
+      } else if (typeof eb.openLogicToolMenu === 'function') {
+        const btn = ev && ev.currentTarget;
+        const r = btn && typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
+        if (r && (r.width || r.height)) eb.openLogicToolMenu(Math.round(r.left), Math.round(r.bottom + 4));
+        else eb.openLogicToolMenu();
+      }
+    };
+
+    const bar = createEl('div', {
+      id: 'logicTracksBar',
+      className: 'emu-logic-tracks-bar',
+      role: 'toolbar',
+      'aria-label': 'Tracks Area Header',
+      hidden: get() !== 'logic',
+    }, [
+      createEl('div', { className: 'emu-grp' }, [
+        createEl('button', { type: 'button', className: 'emu-trk-menu-btn', textContent: 'Edit ▾', onClick: () => clickEl('#btnEditMenu') }),
+        createEl('button', { type: 'button', className: 'emu-trk-menu-btn', textContent: 'Functions ▾', onClick: () => clickEl('#timeBtn') || clickEl('#btnToolsMenu') }),
+        createEl('button', { type: 'button', className: 'emu-trk-menu-btn', textContent: 'View ▾', onClick: () => clickEl('#btnViewMenu') }),
+      ]),
+      createEl('div', { className: 'emu-grp emu-logic-tools', role: 'group', 'aria-label': 'Dual Mouse Tools' }, [
+        mainSel,
+        cmdSel,
+        mkIconBtn('btnLogicToolMenu', 'tools-menu', 'Tool Menu', 'emu-logic-tool-menu-btn', onToolMenu),
+      ]),
+      createEl('div', { className: 'emu-grp emu-logic-tracks-right' }, [
+        createEl('button', {
+          type: 'button',
+          id: 'btnLogicSnap',
+          className: 'emu-trk-menu-btn',
+          'aria-pressed': 'true',
+          textContent: 'Snap ▾',
+          onClick: () => {
+            if (!clickEl('#gridSnapBtn') && HX.arrange && typeof HX.arrange.toggleSnap === 'function') {
+              HX.arrange.toggleSnap();
+            }
+            syncToolbarState();
+          },
+        }),
+        createEl('button', {
+          type: 'button',
+          id: 'btnLogicDrag',
+          className: 'emu-trk-menu-btn',
+          textContent: 'Drag: ' + toolState.logicDragMode + ' ▾',
+          onClick: () => {
+            const idx = LOGIC_DRAG_MODES.indexOf(toolState.logicDragMode);
+            const next = LOGIC_DRAG_MODES[(idx + 1) % LOGIC_DRAG_MODES.length];
+            setToolState({ logicDragMode: next });
+            const el = query('#btnLogicDrag');
+            if (el) el.textContent = 'Drag: ' + next + ' ▾';
+          },
+        }),
+        createEl('button', {
+          type: 'button',
+          className: 'emu-trk-zoom-btn',
+          title: 'Zoom Out Horizontally',
+          textContent: '−',
+          onClick: () => { if (!clickEl('#zoomOutBtn') && typeof HX.zoomBy === 'function') HX.zoomBy(0.8); },
+        }),
+        createEl('button', {
+          type: 'button',
+          className: 'emu-trk-zoom-btn',
+          title: 'Zoom In Horizontally',
+          textContent: '+',
+          onClick: () => { if (!clickEl('#zoomInBtn') && typeof HX.zoomBy === 'function') HX.zoomBy(1.25); },
+        }),
+      ]),
+    ]);
+
+    const arrangeEl = query('#viewArrange');
+    if (arrangeEl && arrangeEl.parentNode === host) {
+      host.insertBefore(bar, arrangeEl);
+    } else if (host.firstChild) {
+      host.insertBefore(bar, host.firstChild);
+    } else {
+      host.appendChild(bar);
+    }
+    logicTracksBarEl = bar;
+    return logicTracksBarEl;
+  }
+
+  function ensureLogicInspectorPane() {
+    if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') return null;
+    const existing = query('#logicInspectorPane');
+    if (existing) {
+      logicInspectorEl = existing;
+      return logicInspectorEl;
+    }
+    const host = query('#main') || query('.main');
+    if (!host) return null;
+
+    const pane = createEl('aside', {
+      id: 'logicInspectorPane',
+      className: 'emu-logic-inspector',
+      'aria-label': 'Logic Track and Region Inspector',
+      hidden: true,
+    }, [
+      createEl('details', { className: 'emu-insp-box', open: true }, [
+        createEl('summary', { className: 'emu-insp-hdr', textContent: 'Region' }),
+        createEl('div', { id: 'logicInspRegionBody', className: 'emu-insp-body' }, [
+          createEl('div', { className: 'emu-insp-row' }, [
+            createEl('span', { className: 'emu-insp-k', textContent: 'Name' }),
+            createEl('span', { id: 'logicInspRegionName', className: 'emu-insp-v', textContent: 'No Region' }),
+          ]),
+          createEl('div', { className: 'emu-insp-row' }, [
+            createEl('span', { className: 'emu-insp-k', textContent: 'Mute' }),
+            createEl('span', { id: 'logicInspRegionMute', className: 'emu-insp-v', textContent: 'Off' }),
+          ]),
+          createEl('div', { className: 'emu-insp-row' }, [
+            createEl('span', { className: 'emu-insp-k', textContent: 'Length' }),
+            createEl('span', { id: 'logicInspRegionLen', className: 'emu-insp-v num', textContent: '—' }),
+          ]),
+        ]),
+      ]),
+      createEl('details', { className: 'emu-insp-box', open: true }, [
+        createEl('summary', { className: 'emu-insp-hdr', textContent: 'Track' }),
+        createEl('div', { id: 'logicInspTrackBody', className: 'emu-insp-body' }, [
+          createEl('div', { className: 'emu-insp-row' }, [
+            createEl('span', { className: 'emu-insp-k', textContent: 'Track' }),
+            createEl('span', { id: 'logicInspTrackName', className: 'emu-insp-v', textContent: 'Master' }),
+          ]),
+          createEl('div', { className: 'emu-insp-row' }, [
+            createEl('span', { className: 'emu-insp-k', textContent: 'Channel' }),
+            createEl('span', { id: 'logicInspTrackChan', className: 'emu-insp-v', textContent: 'Stereo Out' }),
+          ]),
+        ]),
+      ]),
+      createEl('div', { className: 'emu-insp-strip' }, [
+        createEl('div', { className: 'emu-insp-strip-hdr', textContent: 'Audio FX' }),
+        createEl('div', { id: 'logicInspInserts', className: 'emu-insp-inserts' }),
+        createEl('div', { className: 'emu-insp-strip-ctl' }, [
+          createEl('div', { className: 'emu-insp-row' }, [
+            createEl('span', { className: 'emu-insp-k', textContent: 'Pan' }),
+            createEl('span', { id: 'logicInspPan', className: 'emu-insp-v num', textContent: 'C' }),
+          ]),
+          createEl('div', { className: 'emu-insp-row' }, [
+            createEl('span', { className: 'emu-insp-k', textContent: 'Volume' }),
+            createEl('span', { id: 'logicInspVol', className: 'emu-insp-v num', textContent: '0.0 dB' }),
+          ]),
+          createEl('div', { className: 'emu-insp-ms' }, [
+            createEl('button', {
+              type: 'button',
+              id: 'btnLogicInspMute',
+              className: 'emu-insp-ms-btn mute',
+              textContent: 'M',
+              title: 'Mute Selected Track',
+              onClick: () => {
+                const tr = getSelectedTrack();
+                if (tr && typeof HX.toggleMute === 'function') HX.toggleMute(tr.id);
+                else if (tr) { tr.mute = !tr.mute; if (typeof HX.emit === 'function') HX.emit('session-light'); }
+                syncLogicInspector();
+              },
+            }),
+            createEl('button', {
+              type: 'button',
+              id: 'btnLogicInspSolo',
+              className: 'emu-insp-ms-btn solo',
+              textContent: 'S',
+              title: 'Solo Selected Track',
+              onClick: () => {
+                const tr = getSelectedTrack();
+                if (tr && typeof HX.toggleSolo === 'function') HX.toggleSolo(tr.id);
+                else if (tr) { tr.solo = !tr.solo; if (typeof HX.emit === 'function') HX.emit('session-light'); }
+                syncLogicInspector();
+              },
+            }),
+          ]),
+        ]),
+      ]),
+    ]);
+
+    host.insertBefore(pane, host.firstChild || null);
+    logicInspectorEl = pane;
+    return logicInspectorEl;
+  }
+
+  function getSelectedTrack() {
+    const S = HX.S;
+    if (!S || !S.session) return null;
+    const tid = S.ui && S.ui.trackId;
+    if (tid && typeof HX.track === 'function') {
+      const t = HX.track(tid);
+      if (t) return t;
+    }
+    if (tid && Array.isArray(S.session.tracks)) {
+      const t = S.session.tracks.find((x) => x && x.id === tid);
+      if (t) return t;
+    }
+    return (Array.isArray(S.session.tracks) && S.session.tracks[0]) || S.session.master || null;
+  }
+
+  function syncLogicInspector() {
+    const cur = get();
+    const show = cur === 'logic' && !!toolState.logicInspectorOpen;
+    const appEl = query('#app');
+    if (appEl && appEl.classList) {
+      appEl.classList.toggle('logic-inspector-open', show);
+    }
+    const pane = logicInspectorEl || query('#logicInspectorPane');
+    if (!pane) return;
+    pane.hidden = !show;
+    if (!show) return;
+
+    const tr = getSelectedTrack();
+    const clipId = HX.S && HX.S.ui && HX.S.ui.clipId;
+    const clipHit = clipId && typeof HX.findClip === 'function' ? HX.findClip(clipId) : null;
+    const clip = clipHit && clipHit.clip ? clipHit.clip : null;
+
+    setTextIfChanged(query('#logicInspRegionName'), clip ? (clip.name || 'Region') : 'No Region');
+    setTextIfChanged(query('#logicInspRegionMute'), clip && clip.muted ? 'On' : 'Off');
+    setTextIfChanged(query('#logicInspRegionLen'), clip && typeof clip.len === 'number' ? (clip.len.toFixed(1) + ' b') : '—');
+
+    setTextIfChanged(query('#logicInspTrackName'), tr ? (tr.name || 'Track') : 'Master');
+    setTextIfChanged(query('#logicInspTrackChan'), tr && tr.type ? String(tr.type).toUpperCase() : 'Audio');
+
+    const panVal = tr && typeof tr.pan === 'number' ? tr.pan : 0;
+    const panStr = Math.abs(panVal) < 0.02 ? 'C' : (panVal < 0 ? 'L' + Math.round(-panVal * 64) : 'R' + Math.round(panVal * 64));
+    setTextIfChanged(query('#logicInspPan'), panStr);
+
+    const volVal = tr && typeof tr.gain === 'number' ? tr.gain : 0;
+    setTextIfChanged(query('#logicInspVol'), (volVal >= 0 ? '+' : '') + volVal.toFixed(1) + ' dB');
+
+    setBtnState(query('#btnLogicInspMute'), !!(tr && tr.mute));
+    setBtnState(query('#btnLogicInspSolo'), !!(tr && tr.solo));
+
+    const insWrap = query('#logicInspInserts');
+    if (insWrap) {
+      const devs = (tr && Array.isArray(tr.devices)) ? tr.devices : [];
+      const key = devs.map((d) => (d.name || 'FX') + ':' + (d.on === false ? '0' : '1')).join('|');
+      if (insWrap.dataset && insWrap.dataset.sig !== key) {
+        insWrap.dataset.sig = key;
+        while (insWrap.firstChild) insWrap.removeChild(insWrap.firstChild);
+        if (devs.length === 0) {
+          insWrap.appendChild(createEl('div', { className: 'emu-insp-ins empty', textContent: '— Empty Slot —' }));
+        } else {
+          devs.slice(0, 6).forEach((d) => {
+            insWrap.appendChild(createEl('div', {
+              className: 'emu-insp-ins' + (d.on === false ? ' off' : ''),
+              textContent: d.name || 'Plug-in',
+            }));
+          });
+        }
+      }
+    }
+  }
+
+  /* ── 3. Pro Tools Edit Window Toolbar ── */
+  function buildPtSection() {
+    const modeBtns = PT_MODES.map((m) => createEl('button', {
+      type: 'button',
+      className: 'emu-btn emu-pt-mode',
+      dataset: { ptMode: m.id },
+      'aria-pressed': String(toolState.ptMode === m.id),
+      title: 'Edit Mode: ' + m.label + ' (' + m.key + ')',
+      textContent: m.label,
+      onClick: () => {
+        if (HX.S && HX.S.ui && (m.id === 'slip' || m.id === 'grid')) {
+          const wantSnap = m.id === 'grid';
+          if (HX.arrange && typeof HX.arrange.toggleSnap === 'function') {
+            if (!!HX.S.ui.snap !== wantSnap) HX.arrange.toggleSnap();
+          } else {
+            HX.S.ui.snap = wantSnap;
+            if (HX.arrange) HX.arrange.dirty = true;
+          }
+        }
+        setToolState({ ptMode: m.id });
+        if (typeof HX.emit === 'function') HX.emit('ui');
+      },
+    }));
+
+    const zoomCluster = createEl('div', { className: 'emu-pt-zoom-cluster', role: 'group', 'aria-label': 'Zoom Presets' }, [
+      createEl('div', { className: 'emu-pt-zoom-arrows' }, [
+        mkIconBtn('btnPtZoomOut', 'zoom-out', 'Zoom Out', 'emu-pt-zbtn', () => {
+          if (!clickEl('#zoomOutBtn') && typeof HX.zoomBy === 'function') HX.zoomBy(0.8);
+        }),
+        mkIconBtn('btnPtZoomIn', 'zoom-in', 'Zoom In', 'emu-pt-zbtn', () => {
+          if (!clickEl('#zoomInBtn') && typeof HX.zoomBy === 'function') HX.zoomBy(1.25);
+        }),
+      ]),
+      createEl('div', { className: 'emu-pt-zoom-presets' }, [1, 2, 3, 4, 5].map((n) => createEl('button', {
+        type: 'button',
+        className: 'emu-pt-zpreset' + (toolState.ptZoomPreset === n ? ' on' : ''),
+        dataset: { ptZoomPreset: String(n) },
+        title: 'Zoom Preset ' + n,
+        textContent: String(n),
+        onClick: () => {
+          setToolState({ ptZoomPreset: n });
+          if (HX.S && HX.S.ui) {
+            HX.S.ui.zoom = PT_ZOOM_PRESETS[n - 1] || 22;
+            if (HX.arrange) HX.arrange.dirty = true;
+            if (typeof HX.emit === 'function') HX.emit('ui');
+          }
+        },
+      }))),
+    ]);
+
+    const smartBracket = createEl('button', {
+      type: 'button',
+      id: 'btnPtSmart',
+      className: 'emu-pt-smart-bracket' + (toolState.ptTool === 'smart' ? ' on' : ''),
+      dataset: { ptTool: 'smart' },
+      'aria-pressed': String(toolState.ptTool === 'smart'),
+      'aria-label': 'Smart Tool (Trim + Selector + Grabber)',
+      title: 'Smart Tool (F6+F7+F8)',
+      onClick: () => setToolState({ ptTool: 'smart' }),
+    });
+
+    const mkPtToolBtn = (t) => createEl('button', {
+      type: 'button',
+      className: 'emu-btn emu-icon-btn emu-pt-tool' + (t.inSmart ? ' in-smart' : ''),
+      dataset: { ptTool: t.id },
+      'aria-pressed': String(toolState.ptTool === t.id),
+      'aria-label': t.label + ' Tool',
+      title: t.label + ' Tool (' + t.key + ')',
+      onClick: () => setToolState({ ptTool: t.id }),
+    }, [makeSvg(t.icon, 13)]);
+
+    const zoomerTool = PT_ICON_TOOLS.find((t) => t.id === 'zoomer');
+    const smartTools = PT_ICON_TOOLS.filter((t) => t.inSmart);
+    const trailingTools = PT_ICON_TOOLS.filter((t) => !t.inSmart && t.id !== 'zoomer');
+
+    const smartWrap = createEl('div', { className: 'emu-pt-smart-wrap' }, [
+      smartBracket,
+      createEl('div', { className: 'emu-pt-smart-row' }, smartTools.map(mkPtToolBtn)),
+    ]);
+
+    const toolsWrap = createEl('div', { className: 'emu-pt-tools emu-pt-tools-wrap', role: 'group', 'aria-label': 'Edit Tools' }, [
+      zoomerTool ? mkPtToolBtn(zoomerTool) : null,
+      smartWrap,
+      ...trailingTools.map(mkPtToolBtn),
+    ]);
+
+    const btnTabTrans = mkIconBtn('btnPtTabTrans', 'pt-tab-trans', 'Tab to Transients', 'emu-pt-flag', () => {
+      setToolState({ ptTabToTransient: !toolState.ptTabToTransient });
+    });
+    const btnLinkTl = mkIconBtn('btnPtLinkEdit', 'pt-link-tl', 'Link Timeline and Edit Selection', 'emu-pt-flag', () => {
+      setToolState({ ptLinkTimelineEdit: !toolState.ptLinkTimelineEdit });
+    });
+    const btnFocus = createEl('button', {
+      type: 'button',
+      id: 'btnPtFocus',
+      className: 'emu-btn emu-pt-focus' + (toolState.ptKeyboardFocus ? ' on' : ''),
+      'aria-pressed': String(toolState.ptKeyboardFocus),
+      title: 'Commands Keyboard Focus (a..z)',
+      textContent: 'a..z',
+      onClick: () => setToolState({ ptKeyboardFocus: !toolState.ptKeyboardFocus }),
+    });
+    const btnFollow = createEl('button', {
+      type: 'button',
+      id: 'btnPtFollow',
+      className: 'emu-btn emu-pt-follow' + (toolState.ptInsertionFollowsPlayback ? ' on' : ''),
+      'aria-pressed': String(toolState.ptInsertionFollowsPlayback),
+      title: 'Insertion Follows Playback (N)',
+      textContent: 'N',
+      onClick: () => setToolState({ ptInsertionFollowsPlayback: !toolState.ptInsertionFollowsPlayback }),
+    });
+
+    const counters = createEl('div', { className: 'emu-grp emu-pt-counters' }, [
+      createEl('div', { className: 'emu-pt-led-bay' }, [
+        createEl('span', { className: 'emu-counter-main num', id: 'ptCounterMain', textContent: '1|1|000', title: 'Main Counter (Bars|Beats|Ticks)' }),
+        createEl('span', { className: 'emu-counter-sub num', id: 'ptCounterSub', textContent: '0:00.000', title: 'Sub Counter (Min:Sec)' }),
+      ]),
+      createEl('div', { className: 'emu-pt-sel-boxes', 'aria-label': 'Selection Start, End and Length' }, [
+        createEl('span', { className: 'emu-pt-sel-col' }, [
+          createEl('span', { className: 'emu-pt-sel-lbl', textContent: 'START' }),
+          createEl('span', { id: 'ptSelStart', className: 'emu-pt-sel-val num', textContent: '1|1|000' }),
+        ]),
+        createEl('span', { className: 'emu-pt-sel-col' }, [
+          createEl('span', { className: 'emu-pt-sel-lbl', textContent: 'END' }),
+          createEl('span', { id: 'ptSelEnd', className: 'emu-pt-sel-val num', textContent: '1|1|000' }),
+        ]),
+        createEl('span', { className: 'emu-pt-sel-col' }, [
+          createEl('span', { className: 'emu-pt-sel-lbl', textContent: 'LEN' }),
+          createEl('span', { id: 'ptSelLen', className: 'emu-pt-sel-val num', textContent: '0|0|000' }),
+        ]),
+      ]),
+      createEl('div', { className: 'emu-pt-grid-nudge' }, [
+        createEl('span', { className: 'emu-pt-gn-row' }, [
+          createEl('span', { className: 'emu-pt-gn-lbl', textContent: 'GRID' }),
+          createEl('span', { id: 'ptGridVal', className: 'emu-pt-gn-val num', textContent: '1/16' }),
+        ]),
+        createEl('span', { className: 'emu-pt-gn-row' }, [
+          createEl('span', { className: 'emu-pt-gn-lbl', textContent: 'NUDGE' }),
+          createEl('span', { id: 'ptNudgeVal', className: 'emu-pt-gn-val num', textContent: '1/16' }),
+        ]),
+      ]),
+    ]);
+
+    const transport = createEl('div', { className: 'emu-grp emu-pt-transport', role: 'group', 'aria-label': 'Pro Tools Transport' }, [
+      mkIconBtn('btnPtStart', 'rew-start', 'Return to Zero', 'emu-pt-tr', () => { if (!clickEl('#btnStart') && typeof HX.seek === 'function') HX.seek(0); }),
+      mkIconBtn('btnPtRew',   'rew',       'Rewind',         'emu-pt-tr', () => stepPlayheadBars(-1)),
+      mkIconBtn('btnPtFfw',   'ffw',       'Fast Forward',   'emu-pt-tr', () => stepPlayheadBars(1)),
+      mkIconBtn('btnPtEnd',   'ffw-end',   'Go to End',      'emu-pt-tr', () => stepPlayheadBars(8)),
+      mkIconBtn('btnPtStop',  'stop',      'Stop',           'emu-pt-tr', () => { if (!clickEl('#btnStop') && typeof HX.stop === 'function') HX.stop(); syncToolbarState(); }),
+      mkIconBtn('btnPtPlay',  'play',      'Play',           'emu-pt-tr emu-tr-play', () => { if (!clickEl('#btnPlay') && typeof HX.toggle === 'function') HX.toggle(); syncToolbarState(); }),
+      mkIconBtn('btnPtRec',   'rec',       'Record',         'emu-pt-tr emu-tr-rec', () => { if (!clickEl('#btnRec') && typeof HX.toggleRec === 'function') HX.toggleRec(); syncToolbarState(); }),
+      mkIconBtn('btnPtLoop',  'loop',      'Loop Playback',  'emu-pt-tr emu-tr-loop', () => { if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop(); syncToolbarState(); }),
+      createEl('button', {
+        type: 'button',
+        id: 'btnPtCountIn',
+        className: 'emu-btn emu-pt-tr emu-countin-btn',
+        'aria-pressed': 'false',
+        title: 'Count-In',
+        textContent: '1234',
+        onClick: toggleCountIn,
+      }),
+      mkIconBtn('btnPtClick', 'metro', 'Click Track', 'emu-pt-tr emu-metro-btn', () => {
+        if (!clickEl('#btnMetro') && typeof HX.toggleMetro === 'function') HX.toggleMetro();
+        syncToolbarState();
+      }),
+    ]);
+
+    return createEl('div', { className: 'emu-bar-section emu-bar-pt', 'aria-label': 'Pro Tools Edit Window Toolbar' }, [
+      createEl('div', { className: 'emu-pt-modes-grid', role: 'group', 'aria-label': 'Edit Modes' }, modeBtns),
+      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
+      zoomCluster,
+      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
+      toolsWrap,
+      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
+      createEl('div', { className: 'emu-grp emu-pt-flags', role: 'group', 'aria-label': 'Edit Flags' }, [
+        btnTabTrans, btnLinkTl, btnFocus, btnFollow,
+      ]),
+      counters,
+      transport,
+    ]);
+  }
+
+  /* ── 4. GarageBand Control Bar + Smart Controls Deck Header ── */
+  function buildGbSection() {
     const onLibrary = () => {
       if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
       syncToolbarState();
@@ -642,6 +1554,10 @@
       if (!clickEl('#togDevices') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
       syncToolbarState();
     };
+    const onEditor = () => {
+      if (!clickEl('#togDevices') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+      syncToolbarState();
+    };
     const onCycle = () => {
       if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop();
       syncToolbarState();
@@ -651,6 +1567,93 @@
       syncToolbarState();
     };
 
+    const lcd = createEl('div', { id: 'gbLcd', className: 'emu-lcd emu-gb-lcd', 'aria-label': 'GarageBand LCD Display' }, [
+      createEl('div', { className: 'emu-lcd-seg emu-lcd-pos' }, [
+        createEl('span', { className: 'emu-lcd-col' }, [
+          createEl('span', { id: 'gbLcdBar', className: 'emu-lcd-val num', textContent: '001' }),
+          createEl('span', { className: 'emu-lcd-lbl', textContent: 'BAR' }),
+        ]),
+        createEl('span', { className: 'emu-lcd-col' }, [
+          createEl('span', { id: 'gbLcdBeat', className: 'emu-lcd-val num', textContent: '1' }),
+          createEl('span', { className: 'emu-lcd-lbl', textContent: 'BEAT' }),
+        ]),
+      ]),
+      createEl('span', { className: 'emu-lcd-div', 'aria-hidden': 'true' }),
+      createEl('button', {
+        type: 'button',
+        className: 'emu-lcd-seg emu-lcd-btn',
+        title: 'Tempo — click to edit',
+        onClick: () => clickEl('#tempoField'),
+      }, [
+        createEl('span', { id: 'gbLcdTempo', className: 'emu-lcd-val num', textContent: '92' }),
+        createEl('span', { className: 'emu-lcd-lbl', textContent: 'TEMPO' }),
+      ]),
+      createEl('span', { className: 'emu-lcd-div', 'aria-hidden': 'true' }),
+      createEl('button', {
+        type: 'button',
+        className: 'emu-lcd-seg emu-lcd-btn',
+        title: 'Time Signature & Key — click to edit',
+        onClick: () => clickEl('#btnSongKey') || clickEl('#meterField'),
+      }, [
+        createEl('span', { id: 'gbLcdSig', className: 'emu-lcd-val num', textContent: getTimeSigText() }),
+        createEl('span', { id: 'gbLcdKey', className: 'emu-lcd-lbl', textContent: getKeyText() }),
+      ]),
+    ]);
+
+    const masterVol = createEl('div', { className: 'emu-vol-wrap', title: 'Master Volume' }, [
+      makeSvg('volume', 13),
+      createEl('input', {
+        type: 'range',
+        id: 'gbMasterVol',
+        className: 'emu-vol-slider',
+        min: '0',
+        max: '100',
+        value: String(lastMasterVolPct),
+        'aria-label': 'Master Volume',
+        onInput: (ev) => setMasterVolumePct(ev.target.value),
+      }),
+    ]);
+
+    return createEl('div', { className: 'emu-bar-section emu-bar-gb', 'aria-label': 'GarageBand Control Bar' }, [
+      createEl('div', { className: 'emu-grp emu-gb-panes', role: 'group', 'aria-label': 'Panels' }, [
+        mkIconBtn('btnGbLibrary',   'library',   'Library',        'emu-gb-btn', onLibrary),
+        mkIconBtn('btnGbQuickHelp', 'quickhelp', 'Quick Help',     'emu-gb-btn', onQuickHelp),
+        mkIconBtn('btnGbSmartCtl',  'smartctl',  'Smart Controls', 'emu-gb-btn', onSmartCtl),
+        mkIconBtn('btnGbEditor',    'scissors',  'Editors',        'emu-gb-btn', onEditor),
+      ]),
+      createEl('div', { className: 'emu-grp emu-gb-transport', role: 'group', 'aria-label': 'Transport' }, [
+        mkIconBtn('btnGbStart', 'rew-start', 'Go to Beginning', 'emu-gb-btn', () => { if (!clickEl('#btnStart') && typeof HX.seek === 'function') HX.seek(0); }),
+        mkIconBtn('btnGbRew',   'rew',       'Rewind',          'emu-gb-btn', () => stepPlayheadBars(-1)),
+        mkIconBtn('btnGbFfw',   'ffw',       'Forward',         'emu-gb-btn', () => stepPlayheadBars(1)),
+        mkIconBtn('btnGbStop',  'stop',      'Stop',            'emu-gb-btn', () => { if (!clickEl('#btnStop') && typeof HX.stop === 'function') HX.stop(); syncToolbarState(); }),
+        mkIconBtn('btnGbPlay',  'play',      'Play',            'emu-gb-btn emu-tr-play', () => { if (!clickEl('#btnPlay') && typeof HX.toggle === 'function') HX.toggle(); syncToolbarState(); }),
+        mkIconBtn('btnGbRec',   'rec',       'Record',          'emu-gb-btn emu-tr-rec', () => { if (!clickEl('#btnRec') && typeof HX.toggleRec === 'function') HX.toggleRec(); syncToolbarState(); }),
+        mkIconBtn('btnGbCycle', 'loop',      'Cycle',           'emu-gb-btn emu-gb-cycle-btn', onCycle),
+      ]),
+      lcd,
+      createEl('div', { className: 'emu-grp emu-gb-modes', role: 'group', 'aria-label': 'Tuner, Count-In and Metronome' }, [
+        mkIconBtn('btnGbTuner', 'tuner', 'Tuner', 'emu-gb-btn', () => setToolState({ gbTuner: !toolState.gbTuner })),
+        createEl('button', {
+          type: 'button',
+          id: 'btnGbCountIn',
+          className: 'emu-btn emu-gb-btn emu-countin-btn',
+          'aria-pressed': 'false',
+          title: 'Count-In (1234)',
+          textContent: '1234',
+          onClick: toggleGbCountIn,
+        }),
+        mkIconBtn('btnGbMetro', 'metro', 'Metronome', 'emu-gb-btn emu-metro-btn', onMetro),
+      ]),
+      createEl('div', { className: 'emu-grp emu-gb-right', role: 'group', 'aria-label': 'Master Volume and Media' }, [
+        masterVol,
+        mkIconBtn('btnGbNotes', 'notepad', 'Notepad',       'emu-gb-btn', () => { if (typeof HX.toast === 'function') HX.toast('Notepad'); }),
+        mkIconBtn('btnGbLoops', 'loops',   'Loop Browser',  'emu-gb-btn', onLibrary),
+        mkIconBtn('btnGbMedia', 'browser', 'Media Browser', 'emu-gb-btn', onLibrary),
+      ]),
+    ]);
+  }
+
+  function buildGbSmartDeckBar() {
     const btnTrack = createEl('button', {
       type: 'button',
       id: 'btnGbScopeTrack',
@@ -678,21 +1681,57 @@
       'aria-label': 'Smart Controls Scope',
     }, [btnTrack, btnMaster]);
 
-    return createEl('div', { className: 'emu-bar-section emu-bar-gb', 'aria-label': 'GB-style Home Studio Toolbar' }, [
-      createEl('span', { className: 'emu-bar-tag', textContent: 'HOME STUDIO' }),
-      createEl('div', { className: 'emu-grp emu-gb-panes', role: 'group', 'aria-label': 'Home Studio Panels' }, [
-        mkBtn('btnGbLibrary', 'Library', 'Y', 'Toggle Sound Library', onLibrary),
-        mkBtn('btnGbQuickHelp', 'Quick Help', 'I', 'Toggle Quick Help Guide', onQuickHelp),
-        mkBtn('btnGbSmartCtl', 'Smart Controls', 'B', 'Toggle Smart Controls Strip', onSmartCtl),
-      ]),
-      createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
-      scopePill,
-      createEl('div', { className: 'emu-grp emu-gb-right', role: 'group', 'aria-label': 'Cycle, Count-In and Metronome' }, [
-        mkBtn('btnGbCycle', 'Cycle', 'C', 'Toggle Cycle Loop', onCycle),
-        mkBtn('btnGbCountIn', '1234', '⇧K', 'Toggle 1-Bar Count-In', toggleGbCountIn),
-        mkBtn('btnGbMetro', 'Metronome', 'K', 'Toggle Metronome Click', onMetro),
-      ]),
-    ]);
+    const btnControls = createEl('button', {
+      type: 'button',
+      id: 'btnGbTabControls',
+      className: 'emu-gb-deck-tab' + (toolState.gbSmartControlsView === 'controls' ? ' on' : ''),
+      'aria-pressed': String(toolState.gbSmartControlsView === 'controls'),
+      textContent: 'Controls',
+      onClick: () => setToolState({ gbSmartControlsView: 'controls' }),
+    });
+    const btnEq = createEl('button', {
+      type: 'button',
+      id: 'btnGbTabEq',
+      className: 'emu-gb-deck-tab' + (toolState.gbSmartControlsView === 'eq' ? ' on' : ''),
+      'aria-pressed': String(toolState.gbSmartControlsView === 'eq'),
+      textContent: 'EQ',
+      onClick: () => setToolState({ gbSmartControlsView: 'eq' }),
+    });
+    const deckTabs = createEl('div', {
+      id: 'gbSmartTabs',
+      className: 'emu-gb-deck-tabs',
+      role: 'tablist',
+      'aria-label': 'Smart Controls View',
+    }, [btnControls, btnEq]);
+
+    return createEl('div', {
+      id: 'gbSmartDeckBar',
+      className: 'emu-gb-smart-deck-bar',
+      hidden: get() !== 'gb',
+    }, [scopePill, deckTabs]);
+  }
+
+  function syncGbSmartDeck() {
+    if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') return;
+    if (!gbSmartDeckEl) {
+      gbSmartDeckEl = query('#gbSmartDeckBar') || buildGbSmartDeckBar();
+    }
+    const isGb = get() === 'gb';
+    gbSmartDeckEl.hidden = !isGb;
+
+    const devRoot = query('#devices');
+    const devHead = (devRoot && typeof devRoot.querySelector === 'function')
+      ? devRoot.querySelector('.dev-head')
+      : query('#devices .dev-head');
+    const appFallback = query('#app');
+    const targetParent = devHead || devRoot || appFallback;
+    if (targetParent && gbSmartDeckEl.parentNode !== targetParent) {
+      if (targetParent.firstChild && typeof targetParent.insertBefore === 'function') {
+        targetParent.insertBefore(gbSmartDeckEl, targetParent.firstChild);
+      } else if (typeof targetParent.appendChild === 'function') {
+        targetParent.appendChild(gbSmartDeckEl);
+      }
+    }
   }
 
   function ensureToolbar() {
@@ -707,19 +1746,21 @@
         }
       }
       toolbarEl = existingList[0];
-      if (toolbarEl && typeof toolbarEl.querySelector === 'function' && !toolbarEl.querySelector('.emu-bar-gb')) {
-        toolbarEl.appendChild(buildGbSection());
-      }
+      ensureLogicTracksBar();
+      ensureLogicInspectorPane();
+      syncGbSmartDeck();
       return toolbarEl;
     }
-    const host = query('#main') || query('.main');
+
+    const appEl = query('#app');
+    const host = appEl || query('#main') || query('.main');
     if (!host) return null;
 
     const bar = createEl('div', {
       id: 'emulatorToolbar',
       className: 'emu-toolbar',
       role: 'toolbar',
-      'aria-label': 'DAW Emulator Toolbar',
+      'aria-label': 'DAW Emulator Control Bar',
       hidden: isDefault(),
     }, [
       buildAbletonSection(),
@@ -728,18 +1769,25 @@
       buildGbSection(),
     ]);
 
-    const arrangeEl = query('#viewArrange');
-    const noticeEl = query('#engineNotice');
-    if (arrangeEl && arrangeEl.parentNode === host) {
-      host.insertBefore(bar, arrangeEl);
-    } else if (noticeEl && noticeEl.parentNode === host) {
-      host.insertBefore(bar, noticeEl.nextSibling);
+    const topbarEl = query('.topbar');
+    const sidecolEl = query('#sidecol');
+    const mainEl = query('#main');
+    if (topbarEl && topbarEl.parentNode === host) {
+      host.insertBefore(bar, topbarEl.nextSibling);
+    } else if (sidecolEl && sidecolEl.parentNode === host) {
+      host.insertBefore(bar, sidecolEl);
+    } else if (mainEl && mainEl.parentNode === host) {
+      host.insertBefore(bar, mainEl);
     } else if (host.firstChild) {
       host.insertBefore(bar, host.firstChild);
     } else {
       host.appendChild(bar);
     }
+
     toolbarEl = bar;
+    ensureLogicTracksBar();
+    ensureLogicInspectorPane();
+    syncGbSmartDeck();
     syncToolbarState();
     return toolbarEl;
   }
@@ -770,6 +1818,40 @@
     });
   }
 
+  function syncBottomPanelContext() {
+    const cur = get();
+    const devRoot = query('#devices');
+    if (devRoot && devRoot.dataset) {
+      if (cur === 'logic' || cur === 'gb') {
+        devRoot.dataset.emuPanel = 'smart-controls';
+      } else if (cur === 'pt') {
+        devRoot.dataset.emuPanel = 'inserts';
+      } else {
+        delete devRoot.dataset.emuPanel;
+      }
+    }
+    const devTabBtn = query('#devices .dev-head .seg button[data-b="devices"]');
+    if (devTabBtn) {
+      const label = (cur === 'logic' || cur === 'gb')
+        ? 'Smart Controls'
+        : (cur === 'pt' ? 'Inserts' : 'Devices');
+      setTextIfChanged(devTabBtn, label);
+    }
+  }
+
+  function installGbViewGuard() {
+    if (typeof HX.setView !== 'function' || HX.setView._emuGbGuarded) return;
+    const origSetView = HX.setView;
+    const guarded = function (v) {
+      if (get() === 'gb' && (v === 'mixer' || v === 'session')) {
+        return origSetView.call(this, 'arrange');
+      }
+      return origSetView.apply(this, arguments);
+    };
+    guarded._emuGbGuarded = true;
+    HX.setView = guarded;
+  }
+
   function syncToolbarState() {
     const bar = toolbarEl || query('#emulatorToolbar');
     if (!bar) return;
@@ -777,141 +1859,141 @@
     bar.hidden = cur === 'default';
     if (bar.dataset) bar.dataset.emulator = cur;
 
-    if (typeof bar.querySelectorAll === 'function') {
-      bar.querySelectorAll('[data-pt-mode]').forEach((b) => {
-        const on = b.dataset.ptMode === toolState.ptMode;
-        b.classList.toggle('on', on);
-        b.setAttribute('aria-pressed', String(on));
-      });
-      bar.querySelectorAll('[data-pt-tool]').forEach((b) => {
-        const on = b.dataset.ptTool === toolState.ptTool;
-        b.classList.toggle('on', on);
-        b.setAttribute('aria-pressed', String(on));
-      });
-    }
-
-    const ptFocus = query('#btnPtFocus');
-    if (ptFocus) {
-      ptFocus.classList.toggle('on', !!toolState.ptKeyboardFocus);
-      ptFocus.setAttribute('aria-pressed', String(!!toolState.ptKeyboardFocus));
-    }
-    const ptFollow = query('#btnPtFollow');
-    if (ptFollow) {
-      ptFollow.classList.toggle('on', !!toolState.ptInsertionFollowsPlayback);
-      ptFollow.setAttribute('aria-pressed', String(!!toolState.ptInsertionFollowsPlayback));
-    }
-    const logicMain = query('#logicMainTool');
-    if (logicMain && logicMain.value !== toolState.logicMainTool) {
-      logicMain.value = toolState.logicMainTool;
-    }
-    const logicCmd = query('#logicCmdTool');
-    if (logicCmd && logicCmd.value !== toolState.logicCmdTool) {
-      logicCmd.value = toolState.logicCmdTool;
-    }
-    const ablDraw = query('#btnAblDraw');
-    if (ablDraw) {
-      ablDraw.classList.toggle('on', !!toolState.abletonDraw);
-      ablDraw.setAttribute('aria-pressed', String(!!toolState.abletonDraw));
-    }
-    const ablAuto = query('#btnAblAuto');
-    if (ablAuto) {
-      ablAuto.classList.toggle('on', !!toolState.abletonAuto);
-      ablAuto.setAttribute('aria-pressed', String(!!toolState.abletonAuto));
-    }
-    const ablSession = query('#btnAblSession');
-    if (ablSession) {
-      const inSession = !!(HX.S && HX.S.ui && HX.S.ui.view === 'session');
-      ablSession.classList.toggle('on', inSession);
-      ablSession.setAttribute('aria-pressed', String(inSession));
-    }
-    const logicCycle = query('#btnLogicCycle');
-    if (logicCycle) {
-      const btnLoop = query('#btnLoop');
-      const loopOn = !!(HX.S && HX.S.session && HX.S.session.loop && HX.S.session.loop.on)
-        || !!(btnLoop && btnLoop.classList && btnLoop.classList.contains('on'));
-      logicCycle.classList.toggle('on', loopOn);
-      logicCycle.setAttribute('aria-pressed', String(loopOn));
-    }
-    const logicMixer = query('#btnLogicMixer');
-    if (logicMixer) {
+    const ltb = logicTracksBarEl || query('#logicTracksBar');
+    if (ltb) {
       const inMixer = !!(HX.S && HX.S.ui && HX.S.ui.view === 'mixer');
-      logicMixer.classList.toggle('on', inMixer);
-      logicMixer.setAttribute('aria-pressed', String(inMixer));
-    }
-    const logicInsp = query('#btnLogicInspector');
-    if (logicInsp) {
-      const togBr = query('#togBrowser');
-      const brOn = !!(togBr && togBr.classList && togBr.classList.contains('on'));
-      logicInsp.classList.toggle('on', brOn);
-      logicInsp.setAttribute('aria-pressed', String(brOn));
-    }
-    const logicSmart = query('#btnLogicSmartCtl');
-    if (logicSmart) {
-      const togDev = query('#togDevices');
-      const devOn = !!(togDev && togDev.classList && togDev.classList.contains('on'));
-      logicSmart.classList.toggle('on', devOn);
-      logicSmart.setAttribute('aria-pressed', String(devOn));
-    }
-    const logicEditor = query('#btnLogicEditor');
-    if (logicEditor) {
-      const togDev = query('#togDevices');
-      const appEl = query('#app');
-      const edOn = (HX.S && HX.S.ui && typeof HX.S.ui.bottomOpen === 'boolean')
-        ? !!HX.S.ui.bottomOpen
-        : (togDev && togDev.classList && togDev.classList.contains('on'))
-          || !!(appEl && appEl.classList && !appEl.classList.contains('bottom-min') && !togDev);
-      logicEditor.classList.toggle('on', !!edOn);
-      logicEditor.setAttribute('aria-pressed', String(!!edOn));
+      ltb.hidden = cur !== 'logic' || inMixer;
     }
 
-    const ablGrid = query('#ablGridLabel');
-    if (ablGrid) {
-      const snapBtn = query('#gridSnapBtn');
-      const tripBtn = query('#gridTripletBtn');
-      const divSel = query('#gridDivSel');
-      if (snapBtn && snapBtn.classList && !snapBtn.classList.contains('on')) {
-        ablGrid.textContent = 'Grid Off';
-      } else if (divSel && divSel.options && divSel.selectedIndex >= 0) {
-        const lbl = (divSel.options[divSel.selectedIndex].textContent || divSel.value || '1/16').trim();
-        ablGrid.textContent = lbl + (tripBtn && tripBtn.classList && tripBtn.classList.contains('on') ? 'T' : '');
-      }
-    }
-
+    const btnPlay = query('#btnPlay');
+    const playing = !!(HX.T && HX.T.playing) || !!(btnPlay && btnPlay.classList && btnPlay.classList.contains('on'));
+    const btnRec = query('#btnRec');
+    const recording = !!(HX.T && HX.T.rec) || !!(btnRec && btnRec.classList && btnRec.classList.contains('on'));
     const btnLoop = query('#btnLoop');
     const loopOn = !!(HX.S && HX.S.session && HX.S.session.loop && HX.S.session.loop.on)
       || !!(HX.S && HX.S.transport && HX.S.transport.loop)
       || !!(btnLoop && btnLoop.classList && btnLoop.classList.contains('on'));
+    const btnMetro = query('#btnMetro');
+    const metroOn = !!(HX.T && HX.T.metro) || !!(btnMetro && btnMetro.classList && btnMetro.classList.contains('on'));
+    const ciSel = query('#topCountIn');
+    const ciVal = ciSel ? String(ciSel.value || '0') : String((HX.S && HX.S.ui && HX.S.ui.countIn) || '0');
+    const ciOn = ciVal !== '0';
+    const togBr = query('#togBrowser');
+    const brOn = !!(togBr && togBr.classList && togBr.classList.contains('on'));
+    const togDev = query('#togDevices');
+    const appEl = query('#app');
+    const bottomOn = (HX.S && HX.S.ui && typeof HX.S.ui.bottomOpen === 'boolean')
+      ? !!HX.S.ui.bottomOpen
+      : (togDev && togDev.classList && togDev.classList.contains('on'))
+        || !!(appEl && appEl.classList && !appEl.classList.contains('bottom-min') && !togDev);
+
+    if (typeof bar.querySelectorAll === 'function') {
+      bar.querySelectorAll('[data-pt-mode]').forEach((b) => {
+        setBtnState(b, b.dataset.ptMode === toolState.ptMode);
+      });
+      bar.querySelectorAll('[data-pt-tool]').forEach((b) => {
+        const t = b.dataset.ptTool;
+        const on = t === toolState.ptTool
+          || (toolState.ptTool === 'smart' && (t === 'trim' || t === 'selector' || t === 'grabber'));
+        setBtnState(b, on);
+      });
+      bar.querySelectorAll('[data-pt-zoom-preset]').forEach((b) => {
+        b.classList.toggle('on', Number(b.dataset.ptZoomPreset) === toolState.ptZoomPreset);
+      });
+    }
+
+    setBtnState(query('#btnPtFocus'), !!toolState.ptKeyboardFocus);
+    setBtnState(query('#btnPtFollow'), !!toolState.ptInsertionFollowsPlayback);
+    setBtnState(query('#btnPtTabTrans'), !!toolState.ptTabToTransient);
+    setBtnState(query('#btnPtLinkEdit'), !!toolState.ptLinkTimelineEdit);
+    setBtnState(query('#btnPtPlay'), playing);
+    setBtnState(query('#btnPtRec'), recording);
+    setBtnState(query('#btnPtLoop'), loopOn);
+    setBtnState(query('#btnPtCountIn'), ciOn);
+    setBtnState(query('#btnPtClick'), metroOn);
+
+    const logicMain = query('#logicMainTool');
+    if (logicMain && logicMain.value !== toolState.logicMainTool) logicMain.value = toolState.logicMainTool;
+    const logicCmd = query('#logicCmdTool');
+    if (logicCmd && logicCmd.value !== toolState.logicCmdTool) logicCmd.value = toolState.logicCmdTool;
+
+    setBtnState(query('#btnLogicLibrary'), brOn);
+    setBtnState(query('#btnLogicInspector'), !!toolState.logicInspectorOpen);
+    setBtnState(query('#btnLogicQuickHelp'), !!toolState.logicQuickHelp);
+    setBtnState(query('#btnLogicSmartCtl'), bottomOn);
+    setBtnState(query('#btnLogicMixer'), !!(HX.S && HX.S.ui && HX.S.ui.view === 'mixer'));
+    setBtnState(query('#btnLogicEditor'), bottomOn);
+    setBtnState(query('#btnLogicPlay'), playing);
+    setBtnState(query('#btnLogicRec'), recording);
+    setBtnState(query('#btnLogicCycle'), loopOn);
+    setBtnState(query('#btnLogicTuner'), !!toolState.logicTuner);
+    setBtnState(query('#btnLogicCountIn'), ciOn);
+    setBtnState(query('#btnLogicMetro'), metroOn);
+    const snapBtn = query('#gridSnapBtn');
+    const snapOn = snapBtn ? snapBtn.classList.contains('on') : !!(HX.S && HX.S.ui && HX.S.ui.snap !== false);
+    setBtnState(query('#btnLogicSnap'), snapOn);
+
+    const inSession = !!(HX.S && HX.S.ui && HX.S.ui.view === 'session');
+    setBtnState(query('#btnAblDraw'), !!toolState.abletonDraw);
+    setBtnState(query('#btnAblAuto'), !!toolState.abletonAuto);
+    setBtnState(query('#btnAblSession'), inSession);
+    setBtnState(query('#btnAblArrange'), !inSession);
+    setBtnState(query('#btnAblPlay'), playing);
+    setBtnState(query('#btnAblRec'), recording);
+    setBtnState(query('#btnAblLoop'), loopOn);
+    setBtnState(query('#btnAblMetro'), metroOn);
+    const btnFollow = query('#btnFollow');
+    setBtnState(query('#btnAblFollow'), !!(btnFollow && btnFollow.classList && btnFollow.classList.contains('on')));
+    const btnLink = query('#btnLink');
+    setBtnState(query('#btnAblLink'), !!(btnLink && btnLink.classList && btnLink.classList.contains('on')));
+    const btnOverdub = query('#btnOverdub');
+    setBtnState(query('#btnAblOverdub'), !!(btnOverdub && btnOverdub.classList && btnOverdub.classList.contains('on')));
+    const btnPunchIn = query('#btnPunchIn');
+    setBtnState(query('#btnAblPunchIn'), !!(btnPunchIn && btnPunchIn.classList && btnPunchIn.classList.contains('on')));
+    const btnPunchOut = query('#btnPunchOut');
+    setBtnState(query('#btnAblPunchOut'), !!(btnPunchOut && btnPunchOut.classList && btnPunchOut.classList.contains('on')));
+    const btnMidiKbd = query('#btnMidiKbd');
+    setBtnState(query('#btnAblKbd'), !!(btnMidiKbd && btnMidiKbd.classList && btnMidiKbd.classList.contains('on')));
+    const btnKeyMap = query('#btnKeyMap');
+    setBtnState(query('#btnAblKey'), !!(btnKeyMap && btnKeyMap.classList && btnKeyMap.classList.contains('on')));
+    const btnMidiMap = query('#btnMidiMap');
+    setBtnState(query('#btnAblMidi'), !!(btnMidiMap && btnMidiMap.classList && btnMidiMap.classList.contains('on')));
+
+    const ablGrid = query('#ablGridLabel');
+    const ptGrid = query('#ptGridVal');
+    const tripBtn = query('#gridTripletBtn');
+    const divSel = query('#gridDivSel');
+    let gridText = '1/16';
+    if (snapBtn && snapBtn.classList && !snapBtn.classList.contains('on')) {
+      gridText = 'Off';
+    } else if (divSel && divSel.options && divSel.selectedIndex >= 0) {
+      const lbl = (divSel.options[divSel.selectedIndex].textContent || divSel.value || '1/16').trim();
+      gridText = lbl + (tripBtn && tripBtn.classList && tripBtn.classList.contains('on') ? 'T' : '');
+    }
+    setTextIfChanged(ablGrid, gridText === 'Off' ? 'Grid Off' : gridText);
+    setTextIfChanged(ptGrid, gridText);
+
     const arrTop = query('.arr-top');
     if (arrTop && arrTop.dataset) {
       if (cur === 'logic' || cur === 'gb') arrTop.dataset.loop = loopOn ? '1' : '0';
       else delete arrTop.dataset.loop;
     }
 
-    const gbLib = query('#btnGbLibrary');
-    if (gbLib) {
-      const togBr = query('#togBrowser');
-      const brOn = !!(togBr && togBr.classList && togBr.classList.contains('on'));
-      gbLib.classList.toggle('on', brOn);
-      gbLib.setAttribute('aria-pressed', String(brOn));
-    }
-    const gbQh = query('#btnGbQuickHelp');
-    if (gbQh) {
-      const eb = HX.emulatorBehaviors;
-      const qhOn = (eb && typeof eb.isGbQuickHelpOpen === 'function')
-        ? !!eb.isGbQuickHelpOpen()
-        : !!toolState.gbQuickHelp;
-      gbQh.classList.toggle('on', qhOn);
-      gbQh.setAttribute('aria-pressed', String(qhOn));
-    }
-    const gbSmart = query('#btnGbSmartCtl');
-    if (gbSmart) {
-      const togDev = query('#togDevices');
-      const devOn = (HX.S && HX.S.ui && typeof HX.S.ui.bottomOpen === 'boolean')
-        ? !!HX.S.ui.bottomOpen
-        : !!(togDev && togDev.classList && togDev.classList.contains('on'));
-      gbSmart.classList.toggle('on', devOn);
-      gbSmart.setAttribute('aria-pressed', String(devOn));
-    }
+    setBtnState(query('#btnGbLibrary'), brOn);
+    const eb = HX.emulatorBehaviors;
+    const qhOn = (eb && typeof eb.isGbQuickHelpOpen === 'function')
+      ? !!eb.isGbQuickHelpOpen()
+      : !!toolState.gbQuickHelp;
+    setBtnState(query('#btnGbQuickHelp'), qhOn);
+    setBtnState(query('#btnGbSmartCtl'), bottomOn);
+    setBtnState(query('#btnGbEditor'), bottomOn);
+    setBtnState(query('#btnGbPlay'), playing);
+    setBtnState(query('#btnGbRec'), recording);
+    setBtnState(query('#btnGbCycle'), loopOn);
+    setBtnState(query('#btnGbCountIn'), ciOn);
+    setBtnState(query('#btnGbMetro'), metroOn);
+    setBtnState(query('#btnGbTuner'), !!toolState.gbTuner);
+
     const gbScopeTrack = query('#btnGbScopeTrack');
     const gbScopeMaster = query('#btnGbScopeMaster');
     if (gbScopeTrack || gbScopeMaster) {
@@ -919,36 +2001,15 @@
       const onMaster = masterId && HX.S && HX.S.ui && HX.S.ui.trackId === masterId
         ? true
         : toolState.gbSmartControlsTab === 'master';
-      if (gbScopeTrack) {
-        gbScopeTrack.classList.toggle('on', !onMaster);
-        gbScopeTrack.setAttribute('aria-pressed', String(!onMaster));
-      }
-      if (gbScopeMaster) {
-        gbScopeMaster.classList.toggle('on', !!onMaster);
-        gbScopeMaster.setAttribute('aria-pressed', String(!!onMaster));
-      }
+      setBtnState(gbScopeTrack, !onMaster);
+      setBtnState(gbScopeMaster, !!onMaster);
     }
-    const gbCycle = query('#btnGbCycle');
-    if (gbCycle) {
-      gbCycle.classList.toggle('on', loopOn);
-      gbCycle.setAttribute('aria-pressed', String(loopOn));
-    }
-    const gbCountIn = query('#btnGbCountIn');
-    if (gbCountIn) {
-      const ciSel = query('#topCountIn');
-      const ciVal = ciSel ? String(ciSel.value || '0') : String((HX.S && HX.S.ui && HX.S.ui.countIn) || '0');
-      const ciOn = ciVal !== '0';
-      gbCountIn.classList.toggle('on', ciOn);
-      gbCountIn.setAttribute('aria-pressed', String(ciOn));
-    }
-    const gbMetro = query('#btnGbMetro');
-    if (gbMetro) {
-      const btnMetro = query('#btnMetro');
-      const metroOn = !!(HX.T && HX.T.metro)
-        || !!(btnMetro && btnMetro.classList && btnMetro.classList.contains('on'));
-      gbMetro.classList.toggle('on', metroOn);
-      gbMetro.setAttribute('aria-pressed', String(metroOn));
-    }
+    setBtnState(query('#btnGbTabControls'), toolState.gbSmartControlsView === 'controls');
+    setBtnState(query('#btnGbTabEq'), toolState.gbSmartControlsView === 'eq');
+
+    syncGbSmartDeck();
+    syncBottomPanelContext();
+    syncLogicInspector();
     syncPtCounters();
   }
 
@@ -961,8 +2022,8 @@
     const btn = query('#btnEmulatorMenu');
     if (btn) {
       btn.textContent = cur === 'default'
-        ? 'Emulator ▾'
-        : 'Emulator: ' + def.shortName + ' ▾';
+        ? 'Layout ▾'
+        : 'Layout: ' + def.shortName + ' ▾';
       btn.classList.toggle('on', cur !== 'default');
       if (btn.dataset) btn.dataset.emulator = cur;
     }
@@ -980,7 +2041,7 @@
     if (pill) {
       pill.hidden = cur === 'default';
       if (cur !== 'default') {
-        pill.textContent = def.name + ' · ' + def.badge;
+        pill.textContent = def.name;
         if (pill.dataset) pill.dataset.emulator = cur;
       } else {
         pill.textContent = '';
@@ -1059,6 +2120,14 @@
       HX.setKeymap(def.keymap);
     }
 
+    installGbViewGuard();
+
+    // GarageBand has no Mixer or Session view: switch cleanly to Arrange
+    if (next === 'gb' && HX.S && HX.S.ui && (HX.S.ui.view === 'mixer' || HX.S.ui.view === 'session')) {
+      if (typeof HX.setView === 'function') HX.setView('arrange');
+      else clickEl('#viewTabs [data-view="arrange"]');
+    }
+
     syncUI();
 
     if (typeof HX.emit === 'function') {
@@ -1073,7 +2142,7 @@
       HX.toast(
         next === 'default'
           ? 'DAW Emulator: HypnoMix Studio (Default)'
-          : 'DAW Emulator: ' + def.name + ' (' + def.badge + ')'
+          : 'DAW Emulator: ' + def.name
       );
     }
 
@@ -1288,8 +2357,14 @@
       HX.on('view', syncToolbarState);
       HX.on('ui', syncToolbarState);
       HX.on('bottom', syncToolbarState);
+      HX.on('devices', () => {
+        syncGbSmartDeck();
+        syncBottomPanelContext();
+        syncLogicInspector();
+      });
       HX.on('select', syncToolbarState);
       HX.on('session', syncToolbarState);
+      HX.on('session-light', syncLogicInspector);
       HX.on('mode', () => {
         if (isNoEngineActive() && pop && !pop.hidden) closeMenu(false);
         syncToolbarState();
@@ -1297,7 +2372,7 @@
     }
     if (typeof HX.onFrame === 'function') {
       HX.onFrame(() => {
-        if (get() === 'pt') syncPtCounters();
+        if (!isDefault()) syncPtCounters();
       });
     }
   }
@@ -1311,6 +2386,7 @@
     if (HX.S && HX.S.ui) {
       HX.S.ui.emulator = cur;
     }
+    installGbViewGuard();
     bindEvents();
     syncUI();
     if (cur !== 'default') {
@@ -1337,6 +2413,9 @@
     ensureMenuItems,
     syncUI,
     syncToolbarState,
+    syncPtCounters,
+    syncLogicInspector,
+    syncGbSmartDeck,
     setGbSmartControlsScope,
     toggleGbCountIn,
   };

@@ -625,7 +625,6 @@ with sync_playwright() as p:
         {"name": "File", "btn": "#btnFileMenu", "pop": "#filePop"},
         {"name": "Create", "btn": "#btnCreateMenu", "pop": "#createPop"},
         {"name": "Layout_Top", "btn": "#btnEmulatorMenu", "pop": "#emulatorPop"},
-        {"name": "Layout_Status", "btn": "#btnLayoutMenu", "pop": "#layoutPop"},
         {"name": "Tools_AppBar", "btn": "#btnToolsMenu", "pop": "#toolsPop"},
         {"name": "Tools_Top", "btn": "#btnTopToolsMenu", "pop": "#topToolsPop"},
         {"name": "More", "btn": "#btnTransportMore", "pop": "#transportPop"},

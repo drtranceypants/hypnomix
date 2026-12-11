@@ -1,8 +1,9 @@
 /* HypnoMix Studio · DAW Emulator Core Styles
-   Menu chrome, active status pill, context toolbar, and shared left-side track header
-   layout flip for GB-style, PT-style & Logic-style emulator modes. */
+   Menu chrome, active status pill, authentic single-row DAW Control Bars,
+   Logic Tracks Header & Inspector, GarageBand Smart Controls Deck Header,
+   and shared left-side track header layout flip for GB, PT & Logic modes. */
 
-/* ── Top appbar Emulator menu button & dropdown ── */
+/* ── Top appbar Emulator / Layout menu button & dropdown ── */
 .emu-menu-btn {
   font-weight: 600;
   letter-spacing: 0.01em;
@@ -63,21 +64,48 @@
   display: none;
 }
 
-/* ── DAW Emulator secondary toolbar (top of #viewArrange / .main) ── */
+/* ── Replace redundant HypnoMix chrome when an emulator is active ── */
+:root[data-emulator="ableton"] .topbar,
+:root[data-emulator="logic"] .topbar,
+:root[data-emulator="pt"] .topbar,
+:root[data-emulator="gb"] .topbar {
+  display: none !important;
+}
+
+:root[data-emulator="ableton"] .arr-bar,
+:root[data-emulator="logic"] .arr-bar,
+:root[data-emulator="pt"] .arr-bar,
+:root[data-emulator="gb"] .arr-bar,
+:root[data-emulator="ableton"] .arr-top .arr-tools,
+:root[data-emulator="logic"] .arr-top .arr-tools,
+:root[data-emulator="pt"] .arr-top .arr-tools,
+:root[data-emulator="gb"] .arr-top .arr-tools {
+  display: none !important;
+}
+
+:root[data-emulator="ableton"] .app,
+:root[data-emulator="logic"] .app,
+:root[data-emulator="pt"] .app,
+:root[data-emulator="gb"] .app {
+  --top-h: 40px;
+}
+
+/* ── Primary DAW Control Bar (#emulatorToolbar, mounted in grid-area: top) ── */
 #emulatorToolbar.emu-toolbar {
   display: none;
+  grid-area: top;
   flex: none;
   align-items: center;
-  min-height: calc(30px * min(var(--ui-scale, 1), 1.25));
+  min-height: 40px;
   padding: 4px 10px;
-  background: var(--bg1);
+  background: var(--bg2);
   border-bottom: 1px solid var(--line);
   color: var(--tx1);
   font-size: var(--fs-xs, 11.5px);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  z-index: 4;
+  z-index: 6;
 }
 #emulatorToolbar.emu-toolbar::-webkit-scrollbar {
   display: none;
@@ -86,13 +114,22 @@
   display: none !important;
 }
 
+:root[data-emulator="ableton"] #emulatorToolbar.emu-toolbar,
+:root[data-emulator="pt"] #emulatorToolbar.emu-toolbar,
+:root[data-emulator="logic"] #emulatorToolbar.emu-toolbar,
+:root[data-emulator="gb"] #emulatorToolbar.emu-toolbar {
+  display: flex;
+}
+
 :root[data-emulator="ableton"] .main,
 :root[data-emulator="pt"] .main,
 :root[data-emulator="logic"] .main,
 :root[data-emulator="gb"] .main {
+  position: relative;
   display: flex;
   flex-direction: column;
 }
+
 :root[data-emulator="ableton"] .app:not([data-view="dj"]) .main > .view,
 :root[data-emulator="pt"] .app:not([data-view="dj"]) .main > .view,
 :root[data-emulator="logic"] .app:not([data-view="dj"]) .main > .view,
@@ -102,13 +139,6 @@
   flex: 1 1 0;
   min-height: 0;
   width: 100%;
-}
-
-:root[data-emulator="ableton"] #emulatorToolbar.emu-toolbar,
-:root[data-emulator="pt"] #emulatorToolbar.emu-toolbar,
-:root[data-emulator="logic"] #emulatorToolbar.emu-toolbar,
-:root[data-emulator="gb"] #emulatorToolbar.emu-toolbar {
-  display: flex;
 }
 
 .emu-bar-section {
@@ -135,25 +165,11 @@
 }
 
 [data-layout-mode="simple"] #emulatorToolbar.emu-toolbar {
-  min-height: 30px;
+  min-height: 38px;
   padding: 3px 8px;
 }
 
-.emu-bar-tag {
-  flex: none;
-  font: 700 10.5px/1 var(--mono);
-  letter-spacing: 0.08em;
-  padding: 3px 6px;
-  border-radius: var(--r1, 3px);
-  background: var(--bg2);
-  background: color-mix(in srgb, var(--acc) 16%, var(--bg2));
-  color: var(--acc);
-  border: 1px solid var(--acc);
-  border: 1px solid color-mix(in srgb, var(--acc) 40%, var(--line2));
-  -webkit-user-select: none;
-  user-select: none;
-}
-
+/* ── Shared Control Bar Primitives ── */
 .emu-grp {
   display: inline-flex;
   align-items: center;
@@ -163,10 +179,17 @@
 
 .emu-sep {
   width: 1px;
-  height: 16px;
+  height: 18px;
   background: var(--line2);
+  opacity: 0.55;
   margin: 0 3px;
   flex-shrink: 0;
+}
+
+.emu-ico {
+  display: block;
+  flex-shrink: 0;
+  pointer-events: none;
 }
 
 .emu-btn {
@@ -174,43 +197,73 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: calc(22px * min(var(--ui-scale, 1), 1.25));
+  height: 26px;
   padding: 0 7px;
   border: 1px solid var(--line);
   border-radius: var(--r2, 4px);
-  background: var(--bg2);
+  background: var(--bg3);
   color: var(--tx1);
-  font: 600 var(--fs-2xs, 11px)/1 var(--ui);
+  font: 600 11px/1 var(--ui);
   white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 80ms ease, color 80ms ease, border-color 80ms ease;
+}
+#emulatorToolbar .emu-btn:not(.emu-pt-mode),
+#emulatorToolbar .emu-abl-txt,
+#btnAblLink,
+#btnAblTap,
+#btnAblKey,
+#btnAblMidi {
+  font-size: 11px !important;
+  font-weight: 600;
+  line-height: 1 !important;
 }
 .emu-btn:hover {
   background: var(--bg4);
   color: var(--tx0);
   border-color: var(--line2);
 }
+.emu-btn:focus-visible {
+  outline: 1px solid var(--acc);
+  outline-offset: 1px;
+}
 .emu-btn.on,
 .emu-btn[aria-pressed="true"] {
   background: var(--bg3);
-  background: color-mix(in srgb, var(--acc) 18%, var(--bg3));
+  background: color-mix(in srgb, var(--acc) 22%, var(--bg3));
   color: var(--acc);
   border-color: var(--acc);
-  border-color: color-mix(in srgb, var(--acc) 55%, var(--line2));
+  border-color: color-mix(in srgb, var(--acc) 58%, var(--line2));
 }
-.emu-btn kbd {
-  font: 500 10.5px/1 var(--mono);
-  opacity: 0.72;
+
+.emu-icon-btn {
+  width: 28px;
+  padding: 0;
+}
+
+.emu-tr-play.on,
+.emu-tr-play[aria-pressed="true"] {
+  background: #22c55e;
+  color: #091a0f;
+  border-color: #22c55e;
+}
+.emu-tr-rec.on,
+.emu-tr-rec[aria-pressed="true"] {
+  background: #ef4444;
+  color: #ffffff;
+  border-color: #ef4444;
 }
 
 .emu-select {
-  height: calc(22px * min(var(--ui-scale, 1), 1.25));
+  height: 24px;
   padding: 0 6px;
   border: 1px solid var(--line2);
   border-radius: var(--r2, 4px);
-  background: var(--bg2);
+  background: var(--bg3);
   color: var(--tx0);
-  font: 600 var(--fs-2xs, 11px)/1 var(--ui);
+  font: 600 11px/1 var(--ui);
+  flex-shrink: 0;
   cursor: pointer;
 }
 .emu-select:focus-visible {
@@ -218,43 +271,737 @@
   outline-offset: 1px;
 }
 
-.emu-pt-counters {
-  margin-left: auto;
+/* ── Shared Glass LCD Display (Logic Pro & GarageBand) ── */
+.emu-lcd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 8px;
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--r2, 4px);
-  background: var(--bg0);
+  height: 32px;
+  padding: 0 12px;
+  margin: 0 auto;
+  border-radius: 5px;
+  border: 1px solid #0d1624;
+  background: linear-gradient(180deg, #0b1628 0%, #102038 55%, #132744 100%);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.72), 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #b4dcff;
+  flex-shrink: 0;
 }
-.emu-counter-main {
-  font: 700 12px/1 var(--mono);
-  color: var(--tx0);
-  letter-spacing: 0.04em;
+.emu-lcd-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
-.emu-counter-sub {
-  font: 500 11px/1 var(--mono);
-  color: var(--tx2);
+.emu-lcd-btn {
+  flex-direction: column;
+  gap: 1px;
+  background: transparent;
+  border: 0;
+  padding: 1px 4px;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 3px;
 }
-
-.emu-abl-grid {
-  padding: 2px 7px;
-  border: 1px solid var(--line2);
-  border-radius: var(--r1, 3px);
-  background: var(--bg0);
-  color: var(--tx0);
-  font: 600 11px/1 var(--mono);
+.emu-lcd-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.emu-lcd-col {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 20px;
+}
+.emu-lcd-val {
+  font: 700 12.5px/1.05 var(--mono);
+  letter-spacing: 0.03em;
+  color: #e4f2ff;
   white-space: nowrap;
 }
-.emu-abl-hint {
-  margin-left: auto;
+.emu-lcd-lbl {
+  font: 600 8.5px/1 var(--ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #82b2e0;
+  white-space: nowrap;
+}
+.emu-lcd-div {
+  width: 1px;
+  height: 20px;
+  background: rgba(160, 208, 255, 0.20);
+  flex-shrink: 0;
+}
+
+.emu-vol-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px;
   color: var(--tx2);
-  font-size: var(--fs-2xs, 11px);
+  flex-shrink: 0;
+}
+.emu-vol-slider {
+  width: 68px;
+  height: 4px;
+  accent-color: var(--acc);
+  cursor: pointer;
+}
+
+/* ── 1. Ableton Live 12 Control Bar ── */
+.emu-bar-ableton {
+  gap: 4px;
+}
+.emu-bar-ableton .emu-btn {
+  height: 24px;
+  border-radius: 2px;
+  background: #3d3d3d;
+  border-color: #1c1c1c;
+  color: #e0e0e0;
+}
+.emu-bar-ableton .emu-btn:hover {
+  background: #4d4d4d;
+  color: #ffffff;
+}
+.emu-bar-ableton .emu-btn.on,
+.emu-bar-ableton .emu-btn[aria-pressed="true"] {
+  background: #ffb326;
+  color: #141414;
+  border-color: #1c1c1c;
+}
+.emu-bar-ableton .emu-tr-play.on {
+  background: #3be84e;
+  color: #0e1e10;
+}
+.emu-bar-ableton .emu-tr-rec.on {
+  background: #e03324;
+  color: #ffffff;
+}
+.emu-abl-txt {
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+.emu-abl-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid #181818;
+  border-radius: 2px;
+  background: #242424;
+  color: #f2f2f2;
+  font: 700 11.5px/1 var(--mono);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.emu-abl-num:hover {
+  border-color: #ffb326;
+}
+.emu-abl-quant {
+  height: 24px;
+  border-radius: 2px;
+  background: #3d3d3d;
+  border-color: #1c1c1c;
+  color: #f2f2f2;
+  font-size: 10.5px;
+}
+.emu-abl-pos {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid #181818;
+  border-radius: 2px;
+  background: #1d1d1d;
+  color: #f2f2f2;
+  font: 700 12px/1 var(--mono);
+  letter-spacing: 0.04em;
+  min-width: 60px;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.emu-abl-right {
+  margin-left: auto;
+}
+.emu-abl-cpu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 34px;
+  padding: 0 6px;
+  border: 1px solid #181818;
+  border-radius: 2px;
+  background: #1d1d1d;
+  color: #c8c8c8;
+  font: 600 10.5px/1 var(--mono);
+  flex-shrink: 0;
+}
+.emu-abl-grid {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid #181818;
+  border-radius: 2px;
+  background: #242424;
+  color: #c8c8c8;
+  font: 600 10.5px/1 var(--mono);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.emu-abl-view-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding-left: 3px;
+}
+
+/* ── 2. Logic Pro Control Bar, Tracks Area Header & Collapsible Inspector ── */
+.emu-bar-logic .emu-logic-btn.on,
+.emu-bar-logic .emu-logic-btn[aria-pressed="true"] {
+  background: #2f7df6;
+  color: #ffffff;
+  border-color: #1f5ec2;
+}
+.emu-bar-logic .emu-logic-cycle-btn.on,
+.emu-bar-logic .emu-logic-cycle-btn[aria-pressed="true"] {
+  background: #e5c100;
+  color: #1a1500;
+  border-color: #b89b00;
+}
+.emu-bar-logic .emu-countin-btn,
+.emu-bar-gb .emu-countin-btn,
+.emu-bar-pt .emu-countin-btn {
+  padding: 0 6px;
+  font: 700 10.5px/1 var(--mono);
+  letter-spacing: -0.02em;
+}
+.emu-bar-logic .emu-countin-btn.on,
+.emu-bar-logic .emu-metro-btn.on,
+.emu-bar-gb .emu-countin-btn.on,
+.emu-bar-gb .emu-metro-btn.on {
+  background: #8b3be0;
+  color: #ffffff;
+  border-color: #7028bf;
+}
+.emu-bar-logic .emu-logic-right {
+  margin-left: 4px;
+}
+
+/* Logic Tracks Area Header strip (directly below Control Bar inside .main) */
+.emu-logic-tracks-bar {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  background: linear-gradient(180deg, #32363e 0%, #272b32 100%);
+  border-bottom: 1px solid #141619;
+  color: #dce3ee;
+  font-size: 11px;
+  z-index: 4;
+}
+:root[data-emulator="logic"] .emu-logic-tracks-bar:not([hidden]) {
+  display: flex;
+}
+:root[data-emulator="logic"] #app[data-view="mixer"] #logicTracksBar {
+  display: none !important;
+}
+.emu-trk-menu-btn {
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #d4dce8;
+  font: 500 11px/1 var(--ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.emu-trk-menu-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+.emu-trk-menu-btn.on,
+.emu-trk-menu-btn[aria-pressed="true"] {
+  background: rgba(110, 181, 255, 0.20);
+  color: #8ac4ff;
+  border-color: rgba(110, 181, 255, 0.45);
+}
+.emu-logic-tool-sel {
+  height: 21px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #23262c;
+  border: 1px solid #484e59;
+  color: #eef3fa;
+  font-size: 11px;
+}
+.emu-logic-tool-menu-btn {
+  height: 21px;
+  width: 24px;
+}
+.emu-trk-zoom-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #484e59;
+  border-radius: 4px;
+  background: #2d3139;
+  color: #e1e6ee;
+  font: 700 12px/1 var(--mono);
+  cursor: pointer;
+}
+.emu-trk-zoom-btn:hover {
+  background: #3d434e;
+  color: #ffffff;
+}
+
+/* Collapsible Logic Inspector Left Pane */
+:root[data-emulator="logic"] .app.logic-inspector-open .main {
+  padding-left: 210px;
+}
+.emu-logic-inspector {
+  display: none;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 210px;
+  flex-direction: column;
+  background: #21242a;
+  border-right: 1px solid #141619;
+  color: #dce3ee;
+  font-size: 11px;
+  overflow-y: auto;
+  z-index: 5;
+}
+:root[data-emulator="logic"] .app.logic-inspector-open .emu-logic-inspector:not([hidden]) {
+  display: flex;
+}
+.emu-insp-box {
+  border-bottom: 1px solid #141619;
+}
+.emu-insp-hdr {
+  padding: 6px 10px;
+  background: linear-gradient(180deg, #32363e 0%, #292d34 100%);
+  color: #eef3fa;
+  font: 600 11px/1 var(--ui);
+  cursor: pointer;
+  list-style: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.emu-insp-body {
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: #1d2026;
+}
+.emu-insp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.emu-insp-k {
+  color: #9aa5b6;
+  font-size: 10.5px;
+}
+.emu-insp-v {
+  color: #edf2f8;
+  font-weight: 600;
+  font-size: 10.5px;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.emu-insp-strip {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  padding: 8px 10px;
+  gap: 8px;
+  background: #1a1d22;
+}
+.emu-insp-strip-hdr {
+  font: 700 10px/1 var(--ui);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8f9bb0;
+}
+.emu-insp-inserts {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.emu-insp-ins {
+  padding: 4px 7px;
+  border-radius: 3px;
+  background: #2664b8;
+  color: #ffffff;
+  font: 600 10.5px/1.1 var(--ui);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.emu-insp-ins.off {
+  background: #363c48;
+  color: #9aa5b6;
+}
+.emu-insp-ins.empty {
+  background: #242830;
+  color: #828e9f;
+  text-align: center;
+  font-weight: 500;
+}
+.emu-insp-strip-ctl {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid #2b303a;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.emu-insp-ms {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+.emu-insp-ms-btn {
+  flex: 1 1 0;
+  height: 22px;
+  border: 1px solid #484e59;
+  border-radius: 4px;
+  background: #2c313a;
+  color: #dce3ee;
+  font: 700 11px/1 var(--ui);
+  cursor: pointer;
+}
+.emu-insp-ms-btn.mute.on {
+  background: #3b82f6;
+  color: #ffffff;
+  border-color: #2563eb;
+}
+.emu-insp-ms-btn.solo.on {
+  background: #eab308;
+  color: #1a1500;
+  border-color: #ca8a04;
+}
 
-/* ── Shared Arrangement Track Header Flip: Right -> Left for GB-style, PT-style & Logic-style ── */
+/* ── 3. Pro Tools Edit Window Toolbar ── */
+.emu-bar-pt,
+:root[data-emulator="pt"] #emulatorToolbar .emu-bar-pt {
+  justify-content: space-between;
+  gap: 6px;
+}
+.emu-pt-modes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 56px);
+  grid-template-rows: repeat(2, 15px);
+  gap: 2px;
+  flex-shrink: 0;
+}
+.emu-pt-mode {
+  height: 15px !important;
+  padding: 0 3px !important;
+  border-radius: 2px !important;
+  font: 700 8.5px/1 var(--ui) !important;
+  letter-spacing: 0.04em;
+  background: linear-gradient(180deg, #404756 0%, #2c313c 100%);
+  border: 1px solid #14171e;
+  color: #cfd8e6;
+}
+.emu-pt-mode[data-pt-mode="shuffle"].on {
+  background: #e52521;
+  color: #ffffff;
+  border-color: #9e1613;
+}
+.emu-pt-mode[data-pt-mode="slip"].on {
+  background: #24c959;
+  color: #061b0c;
+  border-color: #148a3a;
+}
+.emu-pt-mode[data-pt-mode="spot"].on {
+  background: #2e86ff;
+  color: #ffffff;
+  border-color: #1a5dc0;
+}
+.emu-pt-mode[data-pt-mode="grid"].on {
+  background: #00b8e6;
+  color: #041920;
+  border-color: #0082a3;
+}
+
+.emu-pt-zoom-cluster {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.emu-pt-zoom-arrows {
+  display: inline-flex;
+  gap: 2px;
+}
+.emu-pt-zbtn {
+  width: 24px !important;
+  height: 15px !important;
+  border-radius: 2px !important;
+}
+.emu-pt-zoom-presets {
+  display: inline-flex;
+  gap: 1px;
+}
+.emu-pt-zpreset {
+  width: 14px;
+  height: 13px;
+  padding: 0;
+  border: 1px solid #14171e;
+  border-radius: 1px;
+  background: #2b303a;
+  color: #b8c4d6;
+  font: 700 8.5px/1 var(--mono);
+  cursor: pointer;
+}
+.emu-pt-zpreset.on,
+.emu-pt-zpreset:hover {
+  background: #4cd4ff;
+  color: #07131a;
+}
+
+/* Pro Tools Edit Tools with Smart Tool Bracket */
+.emu-pt-tools,
+.emu-pt-tools-wrap {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.emu-pt-smart-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.emu-pt-smart-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.emu-pt-smart-bracket,
+:root[data-emulator="pt"] #emulatorToolbar .emu-bar-pt #btnPtSmart.emu-pt-smart-bracket,
+:root[data-emulator="pt"] #emulatorToolbar .emu-bar-pt #btnPtSmart[data-pt-tool="smart"] {
+  width: 100% !important;
+  min-width: 0 !important;
+  height: 6px !important;
+  min-height: 0 !important;
+  max-height: 6px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 1px solid currentColor !important;
+  border-bottom: 0 !important;
+  border-radius: 2px 2px 0 0 !important;
+  background: transparent !important;
+  color: #6b768a !important;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+.emu-pt-smart-bracket.on,
+.emu-pt-smart-bracket[aria-pressed="true"],
+:root[data-emulator="pt"] #emulatorToolbar .emu-bar-pt #btnPtSmart.on,
+:root[data-emulator="pt"] #emulatorToolbar .emu-bar-pt #btnPtSmart[aria-pressed="true"] {
+  border-color: #4cd4ff !important;
+  border-bottom: 0 !important;
+  background: rgba(76, 212, 255, 0.22) !important;
+  color: #4cd4ff !important;
+  box-shadow: 0 0 6px rgba(76, 212, 255, 0.35) !important;
+}
+.emu-pt-tools-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.emu-pt-tool {
+  width: 24px !important;
+  height: 22px !important;
+  border-radius: 2px !important;
+}
+.emu-pt-tool.on,
+.emu-pt-tool[aria-pressed="true"] {
+  background: #4cd4ff !important;
+  color: #07131a !important;
+  border-color: #1ca9db !important;
+}
+
+.emu-pt-focus.on {
+  background: #f5d728 !important;
+  color: #1a1500 !important;
+  border-color: #c2a70a !important;
+}
+
+.emu-pt-counters {
+  margin-left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border: 1px solid #111318;
+  border-radius: 3px;
+  background: #080d12;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+.emu-pt-sel-boxes {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 8px;
+  border-left: 1px solid rgba(92, 225, 255, 0.22);
+  flex-shrink: 0;
+}
+.emu-pt-sel-col {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+.emu-pt-sel-lbl {
+  font: 700 8px/1 var(--ui);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #7ea7ba;
+  white-space: nowrap;
+}
+.emu-pt-sel-val {
+  font: 600 9.5px/1 var(--mono);
+  color: #5ce1ff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.emu-pt-led-bay {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+.emu-counter-main {
+  font: 700 12.5px/1.05 var(--mono);
+  color: #5ce1ff;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+.emu-counter-sub {
+  font: 600 9.5px/1 var(--mono);
+  color: #9bd8ea;
+  white-space: nowrap;
+}
+.emu-pt-grid-nudge {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 7px;
+  border-left: 1px solid rgba(92, 225, 255, 0.22);
+}
+.emu-pt-gn-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.emu-pt-gn-lbl {
+  font: 700 8px/1 var(--ui);
+  letter-spacing: 0.05em;
+  color: #7ea7ba;
+}
+.emu-pt-gn-val {
+  font: 600 9.5px/1 var(--mono);
+  color: #5ce1ff;
+  white-space: nowrap;
+}
+.emu-pt-tr {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 2px;
+}
+.emu-bar-pt .emu-countin-btn {
+  width: auto;
+  padding: 0 5px;
+}
+
+/* ── 4. GarageBand Control Bar & Smart Controls Deck Header ── */
+.emu-gb-lcd {
+  border-color: #0b1612;
+  background: linear-gradient(180deg, #0b1915 0%, #0f241e 55%, #132d25 100%);
+  color: #9ff7d4;
+}
+.emu-gb-lcd .emu-lcd-val {
+  color: #b7fce0;
+}
+.emu-gb-lcd .emu-lcd-lbl {
+  color: #6fd3aa;
+}
+.emu-gb-lcd .emu-lcd-div {
+  background: rgba(159, 247, 212, 0.20);
+}
+.emu-bar-gb .emu-gb-cycle-btn.on,
+.emu-bar-gb .emu-gb-cycle-btn[aria-pressed="true"] {
+  background: #f0c929;
+  color: #1a1500;
+  border-color: #c29e0c;
+}
+
+/* GarageBand Smart Controls bottom deck header (injected into #devices .dev-head) */
+.emu-gb-smart-deck-bar {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  margin-right: 10px;
+  flex-shrink: 0;
+}
+:root[data-emulator="gb"] .emu-gb-smart-deck-bar:not([hidden]) {
+  display: inline-flex;
+}
+.emu-gb-scope-pill,
+.emu-gb-deck-tabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid #4d4843;
+  background: #1b1a19;
+  gap: 2px;
+}
+.emu-gb-scope-btn,
+.emu-gb-deck-tab {
+  height: 20px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #c9c1b7;
+  font: 600 11px/1 var(--ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.emu-gb-scope-btn.on,
+.emu-gb-scope-btn[aria-pressed="true"],
+.emu-gb-deck-tab.on,
+.emu-gb-deck-tab[aria-pressed="true"] {
+  background: #47443f;
+  color: #faf7f2;
+}
+
+/* ── Shared Arrangement Track Header Flip: Right -> Left for GB, PT & Logic ── */
 :root[data-emulator="pt"] .arr-top,
 :root[data-emulator="logic"] .arr-top,
 :root[data-emulator="gb"] .arr-top {
@@ -318,4 +1065,31 @@
 :root[data-emulator="gb"] .th.sel::after {
   border-left: 0;
   border-right: 1px solid var(--acc);
+}
+
+/* ── Per-layout Bottom Panel Context (Smart Controls / Inserts; hide Ableton Macros/Chains) ── */
+:root[data-emulator="logic"] #btnDevMacros,
+:root[data-emulator="logic"] #btnDevChains,
+:root[data-emulator="logic"] #devices .rack-chains-toggle,
+:root[data-emulator="logic"] #devices .rack-macros-toggle,
+:root[data-emulator="pt"] #btnDevMacros,
+:root[data-emulator="pt"] #btnDevChains,
+:root[data-emulator="pt"] #devices .rack-chains-toggle,
+:root[data-emulator="pt"] #devices .rack-macros-toggle,
+:root[data-emulator="gb"] #btnDevMacros,
+:root[data-emulator="gb"] #btnDevChains,
+:root[data-emulator="gb"] #devices .rack-chains-toggle,
+:root[data-emulator="gb"] #devices .rack-macros-toggle {
+  display: none !important;
+}
+
+#devices[data-emu-panel="smart-controls"] .dev-head .t::after {
+  content: " · Smart Controls";
+  color: var(--tx2);
+  font-weight: 500;
+  margin-left: 4px;
+}
+
+#devices[data-emu-panel="smart-controls"] #devSub {
+  display: none;
 }

@@ -5,6 +5,16 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
+  function getEmulator() {
+    return (HX.emulator && typeof HX.emulator.get === 'function')
+      ? HX.emulator.get()
+      : ((typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.emulator) || 'default');
+  }
+  function sessionReturns() {
+    if (getEmulator() !== 'ableton') return [];
+    const rets = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
+    return rets.filter((r) => r && !(HX.trackMatchesFilter && !HX.trackMatchesFilter(r)));
+  }
   const COL = 118, SCN = 176;
   const MAX_SCENES = 64, MAX_SCENE_IDX = 63;
   HX.MAX_SCENES = MAX_SCENES;
@@ -3441,7 +3451,7 @@
     const sesWidthVal = h('span.hx-width-val', null, colMinW + 'px');
     const fitTrackWidth = () => {
       const tracks = engine ? C().columns() : S.session.tracks;
-      const n = Math.max(1, (tracks && tracks.length) || 1);
+      const n = Math.max(1, ((tracks && tracks.length) || 0) + sessionReturns().length);
       const avail = (scrollBox && scrollBox.clientWidth) || (root && root.clientWidth) || 0;
       const scnW = sceneColWidth();
       if (root && root.style && root.style.setProperty) root.style.setProperty('--sg-scn-w', scnW + 'px');
@@ -3452,14 +3462,14 @@
       if (root && root.style && root.style.setProperty) root.style.setProperty('--sg-scn-w', sceneColWidth() + 'px');
       if (fixedColW) {
         const tracks = engine ? C().columns() : S.session.tracks;
-        if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length);
+        if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length + sessionReturns().length);
         return;
       }
       const fw = fitTrackWidth();
       colMinW = fw;
       if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', fw + 'px');
       const tracks = engine ? C().columns() : S.session.tracks;
-      if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length);
+      if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length + sessionReturns().length);
       sesWidthSlider.value = String(fw);
       sesWidthVal.textContent = fw + 'px';
     };
@@ -3474,7 +3484,7 @@
         root.style.setProperty('--sg-scn-w', sceneColWidth() + 'px');
       }
       const tracks = engine ? C().columns() : S.session.tracks;
-      if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length);
+      if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length + sessionReturns().length);
       sesWidthSlider.value = String(colMinW);
       sesWidthVal.textContent = colMinW + 'px';
       syncMixScrollbar();
@@ -3501,8 +3511,9 @@
       const gaps = sceneCount + 1;
       const minRowH = djHost ? 20 : (isPhone || compactH) ? 22 : Math.round(24 * Math.min(1.35, Math.max(0.95, sc)));
       const maxRowH = djHost ? 68 : isPhone ? 44 : 140;
-      const rawRowH = Math.floor((availH - hdrH - stpH - gaps - 1) / sceneCount);
-      const rowH = HX.clamp(rawRowH, minRowH, maxRowH);
+      const rawRowH = Math.floor((availH - hdrH - stpH - gaps - 2) / sceneCount);
+      const effMinRowH = sceneCount <= 8 ? Math.min(minRowH, Math.max(18, rawRowH)) : minRowH;
+      const rowH = HX.clamp(rawRowH, effMinRowH, maxRowH);
       if (grid.style && grid.style.setProperty) {
         grid.style.setProperty('--sg-row-h', rowH + 'px');
         grid.style.gridTemplateRows = hdrH + 'px repeat(' + sceneCount + ', ' + rowH + 'px) ' + stpH + 'px';
@@ -4642,9 +4653,16 @@
   }
 
   function scenesHeaderCell() {
-    return h('div.col-h.col-h-scenes', { role: 'columnheader' },
+    const isAbl = getEmulator() === 'ableton';
+    return h('div.col-h.col-h-scenes', {
+      role: 'columnheader',
+      'data-emu-main': isAbl ? '1' : null,
+      style: isAbl ? { overflow: 'visible', lineHeight: '1.2' } : null,
+    },
       qbarEl,
-      h('span.col-h-scenes-lbl', null, 'Scenes'));
+      h('span.col-h-scenes-lbl', {
+        style: isAbl ? { display: 'inline-flex', alignItems: 'center', lineHeight: '1.2', whiteSpace: 'nowrap', overflow: 'visible' } : null,
+      }, isAbl ? 'Main' : 'Scenes'));
   }
 
   function render() {
@@ -4661,7 +4679,7 @@
   function makeColHead(t, infoText) {
     const grp = HX.groups && HX.groups.ofBus && HX.groups.ofBus(t);
     const memGrp = !grp && HX.groups && HX.groups.ofMember && HX.groups.ofMember(t);
-    const cls = 'div.col-h' + (S.ui.trackId === t.id ? '.sel' : '') + (grp ? '.col-group.is-group' : '') + (memGrp ? '.col-member' : '');
+    const cls = 'div.col-h' + (S.ui.trackId === t.id ? '.sel' : '') + (t.isReturn ? '.col-return' : '') + (grp ? '.col-group.is-group' : '') + (memGrp ? '.col-member' : '');
     const foldBtn = grp ? h('button.grp-fold', {
       type: 'button',
       'aria-expanded': String(!grp.folded),
@@ -4676,8 +4694,10 @@
     }, h('i', { style: { background: t.color } }), h('span.col-h-name', null, t.name), h('i.col-h-play', { 'aria-hidden': 'true' }));
     const el = h(cls, {
       'data-tid': t.id,
+      'data-return': t.isReturn ? '1' : null,
       role: 'columnheader',
     }, foldBtn, selBtn);
+    if (el.style && el.style.setProperty) el.style.setProperty('--tc', t.color || '#d4a24e');
     colHeadEls[t.id] = el;
     return el;
   }
@@ -4798,8 +4818,10 @@
     if (engine) return renderEngine();
     const allTracks = S.session.tracks;
     const tracks = allTracks.filter((t) => !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
+    const rets = sessionReturns();
+    const totalCols = tracks.length + rets.length;
     if (root && root.style && root.style.setProperty) root.style.setProperty('--sg-scn-w', sceneColWidth() + 'px');
-    grid.style.gridTemplateColumns = colTemplate(tracks.length);
+    grid.style.gridTemplateColumns = colTemplate(totalCols);
     grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};
     const frag = makeBatch(grid);
     const hdrRow = h('div.sg-row', { role: 'row' });
@@ -4823,6 +4845,9 @@
         ], t.name + ' options');
       });
       hdrRow.append(colH);
+    });
+    rets.forEach((rt, ri) => {
+      hdrRow.append(makeColHead(rt, rt.name + ' · Return ' + String.fromCharCode(65 + ri) + ' · click to select'));
     });
     hdrRow.append(scenesHeaderCell());
     frag.append(hdrRow);
@@ -4924,6 +4949,13 @@
         slotMeta[key] = { el, prog: el._prog || null, tid: t.id, row: si, isGroup: false };
         rowEl.append(el);
       });
+      rets.forEach((rt) => {
+        rowEl.append(h('div.slot.slot-return', {
+          'data-tid': rt.id,
+          'aria-hidden': 'true',
+          onclick: () => HX.select && HX.select(rt.id),
+        }));
+      });
       const n = sc.slots.filter(Boolean).length;
       const hdrMeta = HX.parseSceneHeader(sc.name);
       const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : '') + (currentSelectedScene() === si ? '.sel' : ''), {
@@ -4933,13 +4965,13 @@
       }, h('i.tri'), h('span.scene-name', null, sc.name), h('small', null, (sc.len / 4) + ' bars'));
       bindSceneDragAndMenu(scn, si, sc.name, sceneList.length);
       sceneEls[si] = scn; if (HX.autoSwitch) HX.autoSwitch.decorate(scn, si);
-      cell(scn, null, si, tracks.length, 'Launch scene ' + (si + 1) + ', ' + sc.name + ', ' + n + ' clip' + (n === 1 ? '' : 's'), 'scene:' + si);
+      cell(scn, null, si, totalCols, 'Launch scene ' + (si + 1) + ', ' + sc.name + ', ' + n + ' clip' + (n === 1 ? '' : 's'), 'scene:' + si);
       rowEl.append(scn);
       frag.append(rowEl);
     });
-    stopRow(tracks, sceneList.length, () => Object.keys(S.launched).forEach(HX.stopTrackClip), '', frag);
+    stopRow(tracks, sceneList.length, () => Object.keys(S.launched).forEach(HX.stopTrackClip), '', frag, rets);
     flushBatch(grid, frag);
-    renderMix(tracks);
+    renderMix(tracks, rets);
     syncLaunch();
   }
 
@@ -4947,12 +4979,17 @@
   const C = () => HX.cues;
   function renderEngine() {
     const tracks = C().columns(), rows = engineRowsCount();
+    const rets = sessionReturns();
+    const totalCols = tracks.length + rets.length;
     if (root && root.style && root.style.setProperty) root.style.setProperty('--sg-scn-w', sceneColWidth() + 'px');
-    grid.style.gridTemplateColumns = colTemplate(tracks.length);
+    grid.style.gridTemplateColumns = colTemplate(totalCols);
     grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};
     const frag = makeBatch(grid);
     const hdrRow = h('div.sg-row', { role: 'row' });
     tracks.forEach((t) => hdrRow.append(makeColHead(t, t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)')));
+    rets.forEach((rt, ri) => {
+      hdrRow.append(makeColHead(rt, rt.name + ' · Return ' + String.fromCharCode(65 + ri) + ' · click to select'));
+    });
     hdrRow.append(scenesHeaderCell());
     frag.append(hdrRow);
     for (let n = 0; n < rows; n++) {
@@ -5074,6 +5111,13 @@
         slotMeta[key] = { el, prog: el._prog || null, tid: t.id, row: n, isGroup: !!grp, grp };
         rowEl.append(el);
       });
+      rets.forEach((rt) => {
+        rowEl.append(h('div.slot.slot-return', {
+          'data-tid': rt.id,
+          'aria-hidden': 'true',
+          onclick: () => HX.select && HX.select(rt.id),
+        }));
+      });
       const sName = sceneNames[n] || ('Scene ' + (n + 1));
       const hdrMeta = HX.parseSceneHeader(sName);
       const scn = h('div.scene' + (hdrMeta.bpm != null || hdrMeta.meter != null ? '.has-tempo' : '') + (currentSelectedScene() === n ? '.sel' : ''), {
@@ -5083,13 +5127,13 @@
       }, h('i.tri'), h('span.scene-name', null, sName), h('small', null, filled ? filled + '' : ''));
       bindSceneDragAndMenu(scn, n, sName, rows);
       sceneEls[n] = scn; if (HX.autoSwitch) HX.autoSwitch.decorate(scn, n);
-      cell(scn, null, n, tracks.length, 'Launch ' + (sceneNames[n] ? sName : ('scene ' + (n + 1))) + ', ' + filled + ' clip' + (filled === 1 ? '' : 's'), 'scene:' + n);
+      cell(scn, null, n, totalCols, 'Launch ' + (sceneNames[n] ? sName : ('scene ' + (n + 1))) + ', ' + filled + ' clip' + (filled === 1 ? '' : 's'), 'scene:' + n);
       rowEl.append(scn);
       frag.append(rowEl);
     }
-    stopRow(tracks, rows, () => HX.stopAllClips(), ' (on the bar)', frag);
+    stopRow(tracks, rows, () => HX.stopAllClips(), ' (on the bar)', frag, rets);
     flushBatch(grid, frag);
-    renderMix(tracks);
+    renderMix(tracks, rets);
     renderStrip();
     renderProps();
     syncLaunch();
@@ -5457,8 +5501,9 @@
   }
 
   /* the stop buttons & Ableton-style Track Status fields under the grid: one per track, and Stop all under the scenes */
-  function stopRow(tracks, row, stopAll, when, target) {
+  function stopRow(tracks, row, stopAll, when, target, returns) {
     const out = target || grid;
+    const rets = Array.isArray(returns) ? returns : [];
     const rowEl = h('div.sg-row', { role: 'row' });
     tracks.forEach((t, ti) => {
       const isGrp = !!(t.isGroup || (HX.groups && HX.groups.ofBus && HX.groups.ofBus(t)));
@@ -5483,11 +5528,17 @@
       statusRefs[t.id] = { cell: el, stopSq, info: infoEl, cnt: cntEl, pie: pieEl, len: lenEl, bar: barEl, barFill, rem: remEl, sr: srEl, isGroup: isGrp, _active: false, _mode: '', _aria: '' };
       rowEl.append(el);
     });
+    rets.forEach((rt) => {
+      rowEl.append(h('div.stoprow.stoprow-return', {
+        'data-tid': rt.id,
+        'aria-hidden': 'true',
+      }));
+    });
     const allSq = h('b.stop-sq', { 'aria-hidden': 'true' });
     const allBadge = h('span.tstat-all-cnt', { id: 'tstat-all-sr' });
     const all = h('div.stoprow.tstat.stoprow-all', { 'aria-describedby': 'tstat-all-sr', onclick: stopAll, 'data-info': 'Stop all clips' + (when || '') }, allSq, allBadge);
     all._launch = stopAll;
-    cell(all, null, row, tracks.length, 'Stop all clips', 'stop:all');
+    cell(all, null, row, tracks.length + rets.length, 'Stop all clips', 'stop:all');
     statusRefs.__all = { cell: all, stopSq: allSq, badge: allBadge, _cnt: -1 };
     rowEl.append(all);
     out.append(rowEl);
@@ -5834,24 +5885,31 @@
     return { fader, cap, fill };
   }
 
-  function renderMix(tracks) {
+  function renderMix(tracks, returns) {
     mix.innerHTML = ''; mixRefs = {};
     const mfrag = makeBatch(mix);
-    tracks.forEach((t) => {
-      const r = {};
+    const emu = getEmulator();
+    const isAbl = emu === 'ableton';
+    const rets = Array.isArray(returns) ? returns : [];
+    const mixList = tracks.concat(rets);
+    let retIdx = 0;
+    mixList.forEach((t, idx) => {
+      const isRet = !!t.isReturn;
+      const retLetter = isRet ? String.fromCharCode(65 + (retIdx++)) : '';
+      const r = { emu };
       const revSend = findSend(t, /reverb|hall|room|plate|verb/i, 0);
       const dlySend = findSend(t, /delay|echo|dub|tape/i, 1);
 
-      /* 3 mini knobs: Reverb send, Delay send, Pan */
+      /* 3 mini knobs: Reverb send (A), Delay send (B), Pan */
       r.revK = h('div.knob.sm', {
         style: { '--c': '#8eaab8' },
-        'data-info': t.name + ' Reverb send · drag up/down, double-click = off',
-        title: 'Reverb Send',
+        'data-info': t.name + (isAbl ? ' Send A' : ' Reverb send') + ' · drag up/down, double-click = off',
+        title: isAbl ? 'Send A' : 'Reverb Send',
       });
       r.dlyK = h('div.knob.sm', {
         style: { '--c': '#b098f0' },
-        'data-info': t.name + ' Delay send · drag up/down, double-click = off',
-        title: 'Delay Send',
+        'data-info': t.name + (isAbl ? ' Send B' : ' Delay send') + ' · drag up/down, double-click = off',
+        title: isAbl ? 'Send B' : 'Delay Send',
       });
       r.panK = h('div.knob.sm.bi', {
         style: { '--c': 'var(--acc)' },
@@ -5877,18 +5935,28 @@
       });
 
       const knobsRow = h('div.sg-knobs', null,
-        h('div.sg-kitem', null, h('span.sg-klbl', null, 'Rev'), r.revK),
-        h('div.sg-kitem', null, h('span.sg-klbl', null, 'Dly'), r.dlyK),
+        h('div.sg-kitem', null, h('span.sg-klbl', null, isAbl ? 'A' : 'Rev'), r.revK),
+        h('div.sg-kitem', null, h('span.sg-klbl', null, isAbl ? 'B' : 'Dly'), r.dlyK),
         h('div.sg-kitem', null, h('span.sg-klbl', null, 'Pan'), r.panK));
 
-      /* Mini vertical fader + live meter + readouts + M/S */
+      /* Mini vertical fader + live meter + readouts + M/S (+ Record Arm in Ableton) */
       const mf = makeMiniFader(t, t.name);
       r.fader = mf.fader; r.cap = mf.cap; r.fill = mf.fill;
       r.meter = h('canvas.sg-meter');
       r.vol = h('span.val');
       r.pan = h('span.val.sg-pan-read');
-      r.m = h('button.tog.m', { 'aria-label': 'Mute ' + t.name, onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); } }, 'M');
+      const muteClick = (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); };
+      r.m = isAbl
+        ? h('button.tog.m.emu-abl-act', { 'data-info': 'Track Activator (Mute ' + t.name + ') · M on the selected track', 'aria-label': 'Mute ' + t.name, onclick: muteClick }, isRet ? retLetter : String(idx + 1))
+        : h('button.tog.m', { 'aria-label': 'Mute ' + t.name, onclick: muteClick }, 'M');
       r.s = h('button.tog.s', { 'aria-label': 'Solo ' + t.name, 'data-info': 'Solo · Alt-click for exclusive solo', onclick: (e) => { e.stopPropagation(); HX.soloTrack(t, !!e.altKey); } }, 'S');
+      if (isAbl && !isRet) {
+        r.r = h('button.tog.r', {
+          'aria-label': 'Record arm ' + t.name,
+          'data-info': 'Arm ' + t.name + ' for recording',
+          onclick: (e) => { e.stopPropagation(); HX.edit({ trackId: t.id, param: 'arm' }, !t.arm, (t.arm ? 'Disarm ' : 'Arm ') + t.name); },
+        }, '●');
+      }
       HX.bindDrag(r.vol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
       HX.bindDrag(r.pan, () => ({ trackId: t.id, param: 'pan' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 0, label: (o, v) => t.name + ' pan ' + HX.fmtPan(v) });
 
@@ -5896,27 +5964,31 @@
         h('div.sg-ctl-col', null,
           h('div.sg-top-reads', null, r.vol, r.pan),
           knobsRow,
-          h('div.sg-togs', null, r.m, r.s)),
+          h('div.sg-togs', null, r.m, r.s, r.r || null)),
         h('div.sg-fader-stage', null, r.meter, r.fader));
 
-      const cellEl = h('div.cell.trk-cell' + (HX.isTrackSelected(t.id) ? '.sel' : ''), {
+      const cellEl = h('div.cell.trk-cell' + (isRet ? '.return-cell' : '') + (HX.isTrackSelected(t.id) ? '.sel' : ''), {
         'data-tid': t.id,
+        'data-return': isRet ? '1' : null,
         onpointerdown: (e) => { if (!e.target.closest || !e.target.closest('button')) HX.selectPress(e, t.id); },
       }, faderRow);
+      if (cellEl.style && cellEl.style.setProperty) cellEl.style.setProperty('--tc', t.color || '#d4a24e');
       r.cell = cellEl;
       mfrag.append(cellEl);
       mixRefs[t.id] = r; sync(t);
     });
     const m = S.session.master;
-    const mf = makeMiniFader(m, 'Master');
+    const masterLbl = isAbl ? 'Main' : 'Master';
+    const mf = makeMiniFader(m, masterLbl);
     const r = {
+      emu,
       fader: mf.fader, cap: mf.cap, fill: mf.fill,
       meter: h('canvas.sg-meter', { style: { width: '9px' } }),
       vol: h('span.val.sg-master-vol'),
     };
-    HX.bindDrag(r.vol, () => ({ trackId: m.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => 'Master volume ' + HX.fmtDb(v) + ' dB' });
+    HX.bindDrag(r.vol, () => ({ trackId: m.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (o, v) => masterLbl + ' volume ' + HX.fmtDb(v) + ' dB' });
     mfrag.append(h('div.cell.master-cell', {
-      'data-info': 'Master output · double-click to open Master device chain',
+      'data-info': masterLbl + ' output · double-click to open ' + masterLbl + ' device chain',
       onclick: () => { if (S.session && S.session.master && HX.select) HX.select(S.session.master.id); },
       ondblclick: (e) => {
         if (e && e.target && e.target.closest && e.target.closest('.sg-fader, .sg-master-vol, .val, button, input')) return;
@@ -5924,8 +5996,8 @@
       },
     },
       h('div.sg-fader-row', null,
-        h('div.sg-m-meta', null,
-          h('span.label', null, 'Master'),
+        h('div.sg-m-meta', { style: { gap: '2px' } },
+          h('span.label', { style: { lineHeight: '1.2', overflow: 'visible' } }, masterLbl),
           r.vol,
           h('span.sg-m-sub', null, 'Out 1/2')),
         h('div.sg-fader-stage', null, r.meter, r.fader))));
@@ -5958,8 +6030,23 @@
       r.dlyK.style.setProperty('--v', (HX.dbToPos ? HX.dbToPos(db) : 0).toFixed(3));
       r.dlyK.title = 'Delay: ' + HX.fmtDb(db) + ' dB';
     }
-    r.m && r.m.classList.toggle('on', t.mute);
-    r.s && r.s.classList.toggle('on', t.solo);
+    if (r.m) {
+      r.m.classList.toggle('on', !!t.mute);
+      r.m.setAttribute('aria-pressed', String(!!t.mute));
+      if (r.emu === 'ableton') {
+        r.m.classList.toggle('emu-act-on', !t.mute);
+        r.m.classList.toggle('off', !!t.mute);
+        r.m.setAttribute('data-active', String(!t.mute));
+      }
+    }
+    if (r.s) {
+      r.s.classList.toggle('on', !!t.solo);
+      r.s.setAttribute('aria-pressed', String(!!t.solo));
+    }
+    if (r.r) {
+      r.r.classList.toggle('on', !!t.arm);
+      r.r.setAttribute('aria-pressed', String(!!t.arm));
+    }
     r.cell && r.cell.classList.toggle('sel', HX.isTrackSelected(t.id));
   }
 
@@ -6310,6 +6397,9 @@
     if (root._reclampMixHeight) root._reclampMixHeight();
     if (root._fitSceneRows) root._fitSceneRows();
     if (root._syncMixScrollbar) root._syncMixScrollbar();
+  });
+  HX.on('emulator', () => {
+    if (root && grid) render();
   });
 
   const mctx = new WeakMap();

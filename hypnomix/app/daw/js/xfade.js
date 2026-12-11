@@ -149,6 +149,9 @@
     const { X, w, colors } = g;
     const pairs = XF.pairs(row.t);
     if (!pairs.length) return;
+    const emu = (HX.emulator && typeof HX.emulator.get === 'function')
+      ? HX.emulator.get()
+      : (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.emulator) || 'default';
     const hh = row.hgt - 2, head = hh > 34 ? 12 : 0, by = row.y + 1 + head, bh = hh - head;
     for (const p of pairs) {
       const pt = handleXY(p, row, X);
@@ -178,6 +181,12 @@
         }
       }
       /* diamond handle at the seam */
+      if (emu === 'gb') continue;
+      if (emu === 'ableton' || emu === 'logic' || emu === 'pt') {
+        const hovered = !!(HX.arrange && (HX.arrange.hover === p.left.id || HX.arrange.hover === p.right.id));
+        const selected = !!(HX.S && HX.S.ui && (HX.S.ui.clipId === p.left.id || HX.S.ui.clipId === p.right.id));
+        if (!hovered && !selected) continue;
+      }
       ctx.save();
       ctx.fillStyle = colors['--acc'];
       ctx.strokeStyle = colors['--bg0'];

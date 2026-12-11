@@ -484,7 +484,7 @@ console.log(JSON.stringify({ initial, switches, restored }));
         self.assertTrue(res["initial"]["toolbarHidden"])
         self.assertTrue(res["initial"]["pillHidden"])
 
-        expected_km = {"ableton": "ableton", "pt": "pt", "logic": "logic", "gb": "logic"}
+        expected_km = {"ableton": "ableton", "pt": "pt", "logic": "logic", "gb": "gb"}
         for emu, km in expected_km.items():
             sw = res["switches"][emu]
             self.assertEqual(sw["id"], emu)
@@ -513,7 +513,7 @@ console.log(JSON.stringify({ initial, switches, restored }));
         self.assertEqual(res["restored"]["gbDef"]["name"], "GB-style")
         self.assertEqual(res["restored"]["gbDef"]["shortName"], "GB")
         self.assertEqual(res["restored"]["gbDef"]["badge"], "Home Studio")
-        self.assertEqual(res["restored"]["gbDef"]["keymap"], "logic")
+        self.assertEqual(res["restored"]["gbDef"]["keymap"], "gb")
 
     def test_ableton_hotkeys_and_click_behaviors(self) -> None:
         script = _emu_harness() + r"""
@@ -905,7 +905,7 @@ console.log(JSON.stringify({
         self.assertIn("emu-tool-item", res["itemClasses"])
         self.assertFalse(res["menuAfterI"])
         self.assertEqual(res["toolAfterI"], "scissors")
-        self.assertEqual(res["toolAfterM"], "marquee")
+        self.assertEqual(res["toolAfterM"], "mute")
         self.assertEqual(res["toolAfterT"], "pointer")
         self.assertTrue(res["menuOpenEsc"])
         self.assertFalse(res["menuAfterEsc"])

@@ -319,12 +319,17 @@
   { const th = HX.$('#togHistory'); if (th) th.onclick = () => toggleAssistantTab('history'); }
   { const tl = HX.$('#togLog'); if (tl) tl.onclick = () => toggleAssistantTab('log'); }
 
-  /* ── workspace layout presets & Reset Layout (bottom bar popover) ── */
+  /* ── workspace layout presets & Reset Layout (unified in top Layout ▾ menu #emulatorPop) ── */
   const layoutBtn = HX.$('#btnLayoutMenu'), layoutPop = HX.$('#layoutPop');
+  const emuPop = HX.$('#emulatorPop');
   function closeLayoutMenu() {
-    if (!layoutPop || layoutPop.hidden) return;
-    layoutPop.hidden = true;
-    if (layoutBtn) layoutBtn.setAttribute('aria-expanded', 'false');
+    if (layoutPop && !layoutPop.hidden) {
+      layoutPop.hidden = true;
+      if (layoutBtn) layoutBtn.setAttribute('aria-expanded', 'false');
+    }
+    if (HX.emulator && typeof HX.emulator.closeMenu === 'function') {
+      HX.emulator.closeMenu(false);
+    }
   }
   HX.applyLayoutPreset = function (preset) {
     closeLayoutMenu();
@@ -393,6 +398,12 @@
     HX.arrange.dirty = true;
     HX.autoFitActiveView();
   };
+  if (emuPop) {
+    emuPop.addEventListener('click', (ev) => {
+      const item = ev.target.closest('[data-layout-preset]');
+      if (item) HX.applyLayoutPreset(item.dataset.layoutPreset);
+    });
+  }
   if (layoutBtn && layoutPop) {
     layoutBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();

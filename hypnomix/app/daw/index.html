@@ -184,6 +184,12 @@
           <button class="top-pop-item emu-opt" data-emulator-pick="logic" type="button" role="menuitemradio" aria-checked="false"><span>Logic-style</span><kbd>Logic</kbd></button>
           <button class="top-pop-item emu-opt" data-emulator-pick="pt" type="button" role="menuitemradio" aria-checked="false"><span>PT-style</span><kbd>PT</kbd></button>
           <button class="top-pop-item emu-opt" data-emulator-pick="ableton" type="button" role="menuitemradio" aria-checked="false"><span>Ableton Live (Live 12)</span><kbd>Live 12</kbd></button>
+          <div class="top-pop-sep" role="separator"></div>
+          <div class="top-pop-h">Workspace Presets</div>
+          <button type="button" class="top-pop-item" data-layout-preset="edit" role="menuitem"><span>Edit (Balanced)</span><kbd>Arrange</kbd></button>
+          <button type="button" class="top-pop-item" data-layout-preset="mix" role="menuitem"><span>Mix (Full Mixer)</span><kbd>Mixer</kbd></button>
+          <button type="button" class="top-pop-item" data-layout-preset="focus" role="menuitem"><span>Focus (Canvas)</span><kbd>Clean</kbd></button>
+          <button type="button" class="top-pop-item" data-layout-preset="reset" role="menuitem"><span>Reset Layout</span><kbd>↺</kbd></button>
         </div>
       </div>
       <div class="top-menu" id="toolsMenuWrap">
@@ -479,7 +485,6 @@
       <button type="button" class="ptog" id="togControls" aria-pressed="false" data-info="Knobs: single-row performance knob rack across the bottom bar (Filter, Resonance, Washout, Reverb, Delay, Phaser, Width, Pump, Warmth, Trance)">Knobs</button>
       <button type="button" class="ptog hx-ctrl-menu-btn" id="btnControllers" aria-haspopup="menu" aria-expanded="false" data-info="Compatible Hardware Controllers (Ableton Push 3, Push 2, External USB MIDI Controllers) · auto-lights up when connected">Controllers ▾</button>
       <button type="button" class="ptog" id="togPush3" hidden aria-pressed="false" data-info="Push 3 Master Control Surface Companion · ⌥⇧P">Push 3</button>
-      <button type="button" class="ptog" id="btnLayoutMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="layoutPop" data-info="Workspace layout presets (Edit, Mix, Focus) and Reset Layout">Layout ▾</button>
       <button type="button" class="ptog hx-status-fit" id="btnStatusFit" data-info="Fit all tracks, knobs, faders, scenes, or clips into the active view">Fit</button>
     </div>
     <span class="info" id="infoLine">Hover any control to see what it does.</span>
@@ -506,13 +511,6 @@
   </div>
 </section>
 
-<div class="layout-pop" id="layoutPop" role="menu" aria-label="Workspace layout presets" hidden>
-  <button type="button" class="top-pop-item" data-layout-preset="edit" role="menuitem"><span>Edit (Balanced)</span><kbd>Arrange</kbd></button>
-  <button type="button" class="top-pop-item" data-layout-preset="mix" role="menuitem"><span>Mix (Full Mixer)</span><kbd>Mixer</kbd></button>
-  <button type="button" class="top-pop-item" data-layout-preset="focus" role="menuitem"><span>Focus (Canvas)</span><kbd>Clean</kbd></button>
-  <div class="top-pop-sep" role="separator"></div>
-  <button type="button" class="top-pop-item" data-layout-preset="reset" role="menuitem"><span>Reset Layout</span><kbd>↺</kbd></button>
-</div>
 <div class="overlay" id="helpOverlay" hidden></div>
 <div class="overlay" id="exportOverlay" hidden></div>
 <div class="overlay" id="settingsOverlay" hidden></div>

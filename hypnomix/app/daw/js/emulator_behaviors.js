@@ -7,14 +7,18 @@
   const DEFAULT_TOOL_STATE = {
     abletonDraw: false,
     abletonAuto: false,
+    abletonMidiKeyboard: false,
+    abletonFades: true,
     ptMode: 'grid',
     ptTool: 'smart',
     ptKeyboardFocus: true,
     ptInsertionFollowsPlayback: false,
     logicMainTool: 'pointer',
     logicCmdTool: 'marquee',
+    logicMusicalTyping: false,
     gbSmartControlsTab: 'track',
     gbQuickHelp: false,
+    gbMusicalTyping: false,
   };
 
   const PT_TOOL_CYCLE = ['zoomer', 'trim', 'selector', 'grabber', 'scrubber', 'pencil', 'smart'];
@@ -24,9 +28,13 @@
     { id: 'pencil',   label: 'Pencil Tool',   key: 'P', cursor: 'crosshair' },
     { id: 'eraser',   label: 'Eraser Tool',   key: 'E', cursor: 'not-allowed' },
     { id: 'scissors', label: 'Scissors Tool', key: 'I', cursor: 'col-resize' },
-    { id: 'marquee',  label: 'Marquee Tool',  key: 'M', cursor: 'crosshair' },
+    { id: 'marquee',  label: 'Marquee Tool',  key: 'R', cursor: 'crosshair' },
+    { id: 'mute',     label: 'Mute Tool',     key: 'M', cursor: 'not-allowed' },
     { id: 'fade',     label: 'Fade Tool',     key: 'A', cursor: 'ew-resize' },
     { id: 'zoom',     label: 'Zoom Tool',     key: 'Z', cursor: 'zoom-in' },
+    { id: 'glue',     label: 'Glue Tool',     key: 'G', cursor: 'cell' },
+    { id: 'solo',     label: 'Solo Tool',     key: 'S', cursor: 'pointer' },
+    { id: 'text',     label: 'Text Tool',     key: 'X', cursor: 'text' },
   ];
 
   const LOGIC_TOOL_BY_KEY = Object.create(null);
@@ -51,6 +59,7 @@
   let lastPtF6At = 0;
   let lastPtF7At = 0;
   let lastAbletonZoomPrev = null;
+  let lastPtZoomTogglePrev = null;
   let lastPointerPos = { x: 240, y: 180 };
   let logicToolMenuOpen = false;
   let gbQuickHelpOpen = false;
@@ -468,6 +477,332 @@
     }
   }
 
+  function getSelectedTrack() {
+    const S = HX.S;
+    const tid = S && S.ui && S.ui.trackId;
+    if (tid && typeof HX.track === 'function') return HX.track(tid);
+    const tracks = (S && S.session && S.session.tracks) || [];
+    if (tid) return tracks.find((t) => t && t.id === tid) || tracks[0] || null;
+    return tracks[0] || null;
+  }
+
+  function snapBeatVal(beat, e) {
+    const b = Math.max(0, Number(beat) || 0);
+    if (typeof HX.snapBeat === 'function') return Math.max(0, HX.snapBeat(b, e));
+    const S = HX.S;
+    if (S && S.ui && !S.ui.snap) return b;
+    return Math.round(b * 4) / 4;
+  }
+
+  function seekToBeat(beat) {
+    const b = Math.max(0, Number(beat) || 0);
+    if (HX.S && HX.S.ui) HX.S.ui.insertBeat = b;
+    if (HX.arrange) {
+      HX.arrange.insertBeat = b;
+      HX.arrange.dirty = true;
+    }
+    if (typeof HX.seek === 'function') HX.seek(b);
+    else if (typeof HX.locate === 'function') HX.locate(b);
+    return b;
+  }
+
+  function armSelectedTrack() {
+    const tr = getSelectedTrack();
+    if (!tr || tr.isMaster) {
+      toast('Select a track to record-arm');
+      return false;
+    }
+    const nextArm = !tr.rec;
+    if (typeof HX.edit === 'function') {
+      HX.edit({ trackId: tr.id, param: 'rec' }, nextArm, (nextArm ? 'Arm ' : 'Disarm ') + (tr.name || 'Track'));
+    } else {
+      tr.rec = nextArm;
+    }
+    if (HX.arrange) HX.arrange.dirty = true;
+    toast((nextArm ? 'Record Armed: ' : 'Disarmed: ') + (tr.name || 'Track'));
+    return true;
+  }
+
+  function toggleInputMonitorSelectedTrack() {
+    const tr = getSelectedTrack();
+    if (!tr || tr.isMaster) {
+      toast('Select a track for Input Monitor');
+      return false;
+    }
+    const cur = !!(tr.inputMonitor || tr.monitor === 'in');
+    const next = !cur;
+    if (typeof HX.edit === 'function') {
+      HX.edit({ trackId: tr.id, param: 'monitor' }, next ? 'in' : 'auto', (next ? 'Input Monitor On: ' : 'Input Monitor Auto: ') + (tr.name || 'Track'));
+    }
+    tr.inputMonitor = next;
+    tr.monitor = next ? 'in' : 'auto';
+    if (HX.arrange) HX.arrange.dirty = true;
+    toast('Input Monitor: ' + (next ? 'On' : 'Off') + ' (' + (tr.name || 'Track') + ')');
+    return true;
+  }
+
+  function duplicateSelectedTrack() {
+    const tr = getSelectedTrack();
+    if (typeof HX.duplicateTrack === 'function' && tr) {
+      HX.duplicateTrack(tr.id);
+      return true;
+    }
+    if (typeof HX.addTrack === 'function') {
+      HX.addTrack((tr && tr.kind === 'midi') ? 'midi' : 'audio');
+      toast('Duplicated Track' + (tr && tr.name ? ': ' + tr.name : ''));
+      return true;
+    }
+    toast('Duplicate Track');
+    return true;
+  }
+
+  function deleteSelectedTrack() {
+    const tr = getSelectedTrack();
+    if (!tr || tr.isMaster) {
+      toast('No removable track selected');
+      return false;
+    }
+    if (typeof HX.deleteTrack === 'function') {
+      HX.deleteTrack(tr);
+      return true;
+    }
+    toast('Delete Track: ' + (tr.name || 'Track'));
+    return true;
+  }
+
+  function openClipDetailView(track, clip) {
+    if (track && clip && typeof HX.select === 'function') {
+      HX.select(track.id, clip.id);
+    }
+    const appEl = qs('#app');
+    if (appEl && appEl.classList && appEl.classList.contains('bottom-min')) {
+      if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
+      else appEl.classList.remove('bottom-min');
+    }
+    if (!clickEl('#devices .tab[data-tab="clip"]')) {
+      const tabs = qsa('#devices .tab');
+      for (let i = 0; i < tabs.length; i++) {
+        if (/clip|piano|editor/i.test(String(tabs[i].textContent || ''))) {
+          if (typeof tabs[i].click === 'function') tabs[i].click();
+          break;
+        }
+      }
+    }
+    if (HX.arrange) HX.arrange.dirty = true;
+  }
+
+  function openBrowserTab(pattern, fallbackLabel) {
+    const appEl = qs('#app');
+    const wasMin = !!(appEl && appEl.classList && appEl.classList.contains('browser-min'));
+    if (wasMin) {
+      if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
+    } else if (!pattern) {
+      if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
+      return;
+    }
+    if (pattern) {
+      const tabs = qsa('#browser .tab, #browser [role="tab"], #browser button[data-cat], .br-cats button');
+      let matched = false;
+      for (let i = 0; i < tabs.length; i++) {
+        const txt = String(tabs[i].textContent || '') + ' ' + String(tabs[i].dataset && tabs[i].dataset.cat || '');
+        if (pattern.test(txt)) {
+          if (typeof tabs[i].click === 'function') tabs[i].click();
+          matched = true;
+          break;
+        }
+      }
+      if (!matched && !wasMin) {
+        if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
+      }
+    }
+    if (fallbackLabel) toast(fallbackLabel);
+  }
+
+  function jumpClipBoundary(dir) {
+    const S = HX.S;
+    const cur = typeof HX.pos === 'function' ? Number(HX.pos()) || 0 : 0;
+    const tr = getSelectedTrack();
+    const tracks = (tr && !tr.isMaster && (tr.clips || []).length)
+      ? [tr]
+      : ((S && S.session && S.session.tracks) || []);
+    const pts = [];
+    for (let i = 0; i < tracks.length; i++) {
+      const clips = (tracks[i] && tracks[i].clips) || [];
+      for (let j = 0; j < clips.length; j++) {
+        const c = clips[j];
+        if (!c) continue;
+        const st = Number(c.start || 0);
+        const en = st + Number(c.len || 0);
+        pts.push(st, en);
+      }
+    }
+    const uniq = Array.from(new Set(pts)).sort((a, b) => a - b);
+    let target = null;
+    if (dir > 0) {
+      for (let i = 0; i < uniq.length; i++) {
+        if (uniq[i] > cur + 1e-4) { target = uniq[i]; break; }
+      }
+    } else {
+      for (let i = uniq.length - 1; i >= 0; i--) {
+        if (uniq[i] < cur - 1e-4) { target = uniq[i]; break; }
+      }
+    }
+    if (target == null) {
+      target = dir > 0 ? cur + 4 : Math.max(0, cur - 4);
+    }
+    seekToBeat(target);
+    if (typeof HX.scrollToBeat === 'function') HX.scrollToBeat(target);
+    return target;
+  }
+
+  function nudgeSelectedClipBy(dir, fine) {
+    if (typeof HX.nudgeClip === 'function') {
+      HX.nudgeClip(dir, !!fine);
+      return true;
+    }
+    const info = getSelectedClipInfo();
+    if (!info || !info.clip) {
+      toast('Select a clip to nudge');
+      return false;
+    }
+    const c = info.clip;
+    const step = fine ? 0.0625 : 0.25;
+    const before = { trackId: info.track.id, start: Number(c.start || 0) };
+    const after = { trackId: info.track.id, start: Math.max(0, before.start + dir * step) };
+    if (typeof HX.commit === 'function') {
+      HX.commit('Nudge ' + (c.name || 'clip'), [
+        { trackId: info.track.id, param: 'regionMove', key: c.id, before, after },
+      ]);
+    } else {
+      c.start = after.start;
+    }
+    if (HX.arrange) HX.arrange.dirty = true;
+    return true;
+  }
+
+  function splitClipAtBeat(track, clip, beat) {
+    if (!track || !clip) return false;
+    const start = Number(clip.start || 0);
+    const len = Number(clip.len || 0);
+    const cut = Number(beat);
+    if (!(cut > start + 1e-4 && cut < start + len - 1e-4)) {
+      toast('Click inside a clip to split');
+      return false;
+    }
+    if (typeof HX.commit === 'function') {
+      HX.commit('Split ' + (clip.name || 'clip'), [
+        { trackId: track.id, param: 'regionSplit', key: clip.id, before: Object.assign({}, clip), after: cut },
+      ]);
+    } else {
+      const rightLen = start + len - cut;
+      const rightClip = Object.assign({}, clip, { id: clip.id + '.spl' + (++emuOpSeq), start: cut, len: rightLen });
+      clip.len = cut - start;
+      if (Array.isArray(track.clips)) track.clips.push(rightClip);
+    }
+    if (HX.arrange) HX.arrange.dirty = true;
+    toast('Split ' + (clip.name || 'clip'));
+    return true;
+  }
+
+  function deleteSpecificClip(track, clip) {
+    if (!track || !clip) return false;
+    if (typeof HX.commit === 'function') {
+      HX.commit('Delete ' + (clip.name || 'region'), [
+        { trackId: track.id, param: 'regionRemove', key: clip.id, before: { clip: Object.assign({}, clip), index: (track.clips || []).indexOf(clip) }, after: null },
+      ]);
+    } else if (Array.isArray(track.clips)) {
+      const idx = track.clips.indexOf(clip);
+      if (idx >= 0) track.clips.splice(idx, 1);
+    }
+    if (HX.arrange) HX.arrange.dirty = true;
+    toast('Deleted ' + (clip.name || 'region'));
+    return true;
+  }
+
+  function toggleMuteSpecificClip(track, clip) {
+    if (!track || !clip) return false;
+    const nextMute = !clip.muted;
+    if (typeof HX.commit === 'function') {
+      HX.commit((nextMute ? 'Mute ' : 'Unmute ') + (clip.name || 'region'), [
+        { trackId: track.id, param: 'regionMute', key: clip.id, before: !!clip.muted, after: nextMute },
+      ]);
+    } else {
+      clip.muted = nextMute;
+    }
+    if (HX.arrange) HX.arrange.dirty = true;
+    toast((nextMute ? 'Muted ' : 'Unmuted ') + (clip.name || 'region'));
+    return true;
+  }
+
+  function toggleLoopSpecificClip(track, clip) {
+    if (!clip) return false;
+    if (typeof HX.toggleClipLoop === 'function') {
+      HX.toggleClipLoop(clip.id);
+      return true;
+    }
+    const nextLoop = !clip.loop;
+    if (typeof HX.commit === 'function' && track) {
+      HX.commit((nextLoop ? 'Loop ' : 'Unloop ') + (clip.name || 'region'), [
+        { trackId: track.id, param: 'regionLoop', key: clip.id, before: !!clip.loop, after: nextLoop },
+      ]);
+    } else {
+      clip.loop = nextLoop;
+    }
+    if (HX.arrange) HX.arrange.dirty = true;
+    toast((nextLoop ? 'Looped ' : 'Unlooped ') + (clip.name || 'region'));
+    return true;
+  }
+
+  function createClipOnTrack(track, startBeat, lengthBeats) {
+    if (!track || track.isMaster || track.isReturn) return false;
+    const start = Math.max(0, Number(startBeat) || 0);
+    const len = Math.max(1, Number(lengthBeats) || 4);
+    if (typeof HX.select === 'function') HX.select(track.id);
+    if (HX.S && HX.S.ui) HX.S.ui.insertBeat = start;
+    if (track.kind === 'midi' && typeof HX.insertEmptyMidiClip === 'function') {
+      HX.insertEmptyMidiClip();
+      if (HX.arrange) HX.arrange.dirty = true;
+      toast('Created MIDI Region');
+      return true;
+    }
+    const newId = 'c_' + track.id + '_emu' + (++emuOpSeq);
+    const clip = {
+      id: newId,
+      name: (track.name || 'Region') + ' ' + emuOpSeq,
+      start,
+      len,
+      kind: track.kind === 'midi' ? 'midi' : 'audio',
+      notes: track.kind === 'midi' ? [] : undefined,
+      color: track.color,
+    };
+    if (Array.isArray(track.clips)) track.clips.push(clip);
+    if (typeof HX.select === 'function') HX.select(track.id, clip.id);
+    if (HX.arrange) HX.arrange.dirty = true;
+    toast('Created ' + clip.name);
+    return true;
+  }
+
+  function duplicateClipToBeat(track, clip, targetStart) {
+    if (!track || !clip) return false;
+    const start = Math.max(0, Number(targetStart));
+    const len = Number(clip.len || 4);
+    const newId = clip.id + '.dup' + (++emuOpSeq);
+    if (typeof HX.commit === 'function') {
+      HX.commit('Duplicate ' + (clip.name || 'clip'), [{
+        trackId: track.id,
+        param: 'regionDuplicate',
+        key: clip.id,
+        before: null,
+        after: { id: newId, start, len, clip: Object.assign({}, clip) },
+      }]);
+    } else if (Array.isArray(track.clips)) {
+      track.clips.push(Object.assign({}, clip, { id: newId, start, len }));
+    }
+    if (HX.arrange) HX.arrange.dirty = true;
+    toast('Duplicated ' + (clip.name || 'clip'));
+    return true;
+  }
+
   /* ── Smart Tool spatial hit-testing (PT-style) ── */
   function resolvePtSmartToolZone(relX, relY, width, height) {
     let nx = Number(relX);
@@ -536,8 +871,12 @@
         eraser: 'delete-clip',
         scissors: 'split-clip',
         marquee: 'marquee-select',
+        mute: 'mute-clip',
         fade: 'fade',
         zoom: 'zoom',
+        glue: 'glue-clips',
+        solo: 'solo-clip',
+        text: 'rename-clip',
       };
       const meta = LOGIC_TOOL_BY_ID[tool] || LOGIC_TOOLS[0];
       return {
@@ -550,8 +889,20 @@
     }
 
     if (id === 'gb') {
-      if (c.onClip && c.altKey) {
-        return { emulator: 'gb', tool: 'duplicate', action: 'duplicate-clip', cursor: 'copy' };
+      if (c.onClip) {
+        if (c.altKey) {
+          return { emulator: 'gb', tool: 'duplicate', action: 'duplicate-clip', cursor: 'copy' };
+        }
+        let nx = typeof c.relX === 'number' ? c.relX : 0.5;
+        let ny = typeof c.relY === 'number' ? c.relY : 0.5;
+        if (typeof c.width === 'number' && c.width > 0) nx = nx / c.width;
+        if (typeof c.height === 'number' && c.height > 0) ny = ny / c.height;
+        if (nx > 0.85 && ny < 0.5) {
+          return { emulator: 'gb', tool: 'loop', action: 'loop-clip', cursor: 'alias' };
+        }
+        if (nx > 0.85 && ny >= 0.5) {
+          return { emulator: 'gb', tool: 'resize', action: 'resize-clip', cursor: 'ew-resize' };
+        }
       }
       return { emulator: 'gb', tool: 'pointer', action: 'select-move', cursor: 'default' };
     }
@@ -861,6 +1212,20 @@
     const key = String(e.key || '');
     const low = key.toLowerCase();
 
+    /* ⌘⌥L: Toggle Detail View (bottom clip/device bar) */
+    if (mod && alt && !shift && (low === 'l' || e.code === 'KeyL')) {
+      if (!clickEl('#togDevices') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+      toast('Toggled Detail View');
+      return 'ableton:toggle-detail-view';
+    }
+
+    /* ⌥U: Unfold / Fold all tracks */
+    if (!mod && alt && !shift && (low === 'u' || e.code === 'KeyU')) {
+      if (typeof HX.toggleFoldTracks === 'function') HX.toggleFoldTracks();
+      toast('Toggled Fold All Tracks');
+      return 'ableton:unfold-all';
+    }
+
     if (!mod && !alt && shift && key === 'Tab') {
       if (typeof HX.toggleClipDeviceView === 'function') HX.toggleClipDeviceView();
       else if (!clickEl('#devices .tab:not(.on)')) {
@@ -906,13 +1271,26 @@
         else if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop();
         return 'ableton:loop-selection';
       }
+      if (low === 'e') {
+        splitSelectedClipAtPlayhead();
+        return 'ableton:split';
+      }
       if (low === 'j') {
         consolidateSelectedClip();
         return 'ableton:consolidate';
       }
+      if (low === 'd') {
+        duplicateSelectedClip();
+        return 'ableton:duplicate';
+      }
     }
 
     if (!mod && !alt && !shift) {
+      if (key === 'F10') {
+        if (typeof HX.backToArrangement === 'function') HX.backToArrangement();
+        toast('Back to Arrangement');
+        return 'ableton:back-to-arrangement';
+      }
       if (low === 'b') {
         toggleDrawModeSynced();
         return 'ableton:draw-toggle';
@@ -925,6 +1303,43 @@
         toggleClipDeactivate(false);
         return 'ableton:deactivate';
       }
+      if (low === 'm') {
+        const next = !getToolState().abletonMidiKeyboard;
+        setToolState({ abletonMidiKeyboard: next });
+        if (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset) {
+          document.documentElement.dataset.midiKeyboard = next ? '1' : '0';
+        }
+        toast('Computer MIDI Keyboard: ' + (next ? 'On' : 'Off'));
+        return 'ableton:computer-midi-keyboard';
+      }
+      if (low === 'c') {
+        armSelectedTrack();
+        return 'ableton:arm-track';
+      }
+      if (low === 'u') {
+        const tr = getSelectedTrack();
+        if (tr && HX.groups && typeof HX.groups.toggleFold === 'function' && tr.isGroup) {
+          HX.groups.toggleFold(tr.id);
+        } else if (typeof HX.toggleFoldTracks === 'function') {
+          HX.toggleFoldTracks();
+        }
+        toast('Toggled Track Fold');
+        return 'ableton:fold-toggle';
+      }
+      if (low === 'f') {
+        const next = !getToolState().abletonFades;
+        setToolState({ abletonFades: next });
+        if (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset) {
+          document.documentElement.dataset.abletonFades = next ? '1' : '0';
+        }
+        if (HX.arrange) HX.arrange.dirty = true;
+        toast('Show Fades: ' + (next ? 'On' : 'Off'));
+        return 'ableton:toggle-fades';
+      }
+      /* Block non-Live plain T (tap), K (metronome), and 1–8 (scene launch) */
+      if (low === 't') return 'ableton:blocked-tap';
+      if (low === 'k') return 'ableton:blocked-k';
+      if (/^[1-8]$/.test(key)) return 'ableton:blocked-scene-num';
       if (low === 'z') {
         const S = HX.S;
         if (S && S.ui && typeof S.ui.zoom === 'number') lastAbletonZoomPrev = S.ui.zoom;
@@ -971,11 +1386,54 @@
     const alt = !!e.altKey;
     const shift = !!e.shiftKey;
     const key = String(e.key || '');
+    const code = String(e.code || '');
     const low = key.toLowerCase();
     const state = getToolState();
 
+    /* Full Pro Tools Numpad transport & marker shortcuts via e.code */
+    if (!mod && !alt && !shift && code.indexOf('Numpad') === 0) {
+      if (code === 'Numpad0') {
+        if (typeof HX.toggle === 'function') HX.toggle();
+        else if (typeof HX.play === 'function') HX.play();
+        return 'pt:numpad-play-stop';
+      }
+      if (code === 'Numpad1') {
+        const pos = typeof HX.pos === 'function' ? Number(HX.pos()) || 0 : 0;
+        seekToBeat(Math.max(0, pos - 4));
+        return 'pt:numpad-rewind';
+      }
+      if (code === 'Numpad2') {
+        const pos = typeof HX.pos === 'function' ? Number(HX.pos()) || 0 : 0;
+        seekToBeat(pos + 4);
+        return 'pt:numpad-ffwd';
+      }
+      if (code === 'Numpad3') {
+        if (typeof HX.toggleRec === 'function') HX.toggleRec();
+        else clickEl('#btnRec');
+        return 'pt:numpad-record';
+      }
+      if (code === 'Numpad4') {
+        if (typeof HX.toggleLoop === 'function') HX.toggleLoop();
+        else clickEl('#btnLoop');
+        return 'pt:numpad-loop';
+      }
+      if (code === 'Numpad7') {
+        if (typeof HX.toggleMetro === 'function') HX.toggleMetro();
+        else clickEl('#btnMetro');
+        return 'pt:numpad-metronome';
+      }
+      if (code === 'NumpadEnter') {
+        const pos = typeof HX.pos === 'function' ? Number(HX.pos()) || 0 : 0;
+        if (HX.locators && typeof HX.locators.add === 'function') {
+          HX.locators.add(pos, 'Marker ' + (++emuOpSeq));
+        }
+        toast('Added Memory Location / Marker');
+        return 'pt:numpad-add-marker';
+      }
+    }
+
     /* ⌘= toggles Edit (arrange) ↔ Mix (mixer) */
-    if (mod && !alt && !shift && (key === '=' || key === '+' || e.code === 'Equal')) {
+    if (mod && !alt && !shift && (key === '=' || key === '+' || code === 'Equal')) {
       const cur = HX.S && HX.S.ui ? HX.S.ui.view : 'arrange';
       const next = cur === 'mixer' ? 'arrange' : 'mixer';
       if (typeof HX.setView === 'function') HX.setView(next);
@@ -988,9 +1446,64 @@
       if (typeof HX.addTrack === 'function') HX.addTrack('audio');
       return 'pt:add-audio-track';
     }
-    if (mod && shift && alt && (low === 'n' || e.code === 'KeyN')) {
+    if (mod && shift && alt && (low === 'n' || code === 'KeyN')) {
       if (typeof HX.addTrack === 'function') HX.addTrack('midi');
       return 'pt:add-midi-track';
+    }
+
+    /* ⌥⌘G: Group Clips */
+    if (mod && alt && !shift && (low === 'g' || code === 'KeyG')) {
+      if (HX.groups && typeof HX.groups.groupSelected === 'function') HX.groups.groupSelected();
+      else toast('Grouped Clips');
+      return 'pt:group-clips';
+    }
+
+    /* ⌘F Create Fade, ⌘D Duplicate, ⌘M Mute Clip, ⌘[ / ⌘] Zoom Out/In */
+    if (mod && !alt && !shift) {
+      if (low === 'f') {
+        applyClipFade('cross');
+        return 'pt:create-fade';
+      }
+      if (low === 'd') {
+        duplicateSelectedClip();
+        return 'pt:duplicate';
+      }
+      if (low === 'm') {
+        toggleClipDeactivate(true);
+        return 'pt:mute-clip';
+      }
+      if (key === '[' || code === 'BracketLeft') {
+        if (typeof HX.zoomBy === 'function') HX.zoomBy(1 / zoomStep());
+        return 'pt:zoom-out';
+      }
+      if (key === ']' || code === 'BracketRight') {
+        if (typeof HX.zoomBy === 'function') HX.zoomBy(zoomStep());
+        return 'pt:zoom-in';
+      }
+    }
+
+    /* ⇧R Record Arm, ⇧I Input Monitor */
+    if (!mod && !alt && shift) {
+      if (low === 'r') {
+        armSelectedTrack();
+        return 'pt:record-arm';
+      }
+      if (low === 'i') {
+        toggleInputMonitorSelectedTrack();
+        return 'pt:input-monitor';
+      }
+    }
+
+    /* Tab / Alt+Tab: Jump to next / previous clip boundary */
+    if (!mod && !shift && key === 'Tab') {
+      jumpClipBoundary(alt ? -1 : 1);
+      return alt ? 'pt:tab-prev-boundary' : 'pt:tab-next-boundary';
+    }
+
+    /* Return (non-numpad): Return to Zero */
+    if (!mod && !alt && !shift && (key === 'Enter' || key === 'Return') && code !== 'NumpadEnter') {
+      seekToBeat(0);
+      return 'pt:return-to-zero';
     }
 
     /* Function keys (Edit Modes F1-F4, Edit Tools F5-F10, Record F12) */
@@ -1077,6 +1590,36 @@
       if (low === 't') {
         if (typeof HX.zoomBy === 'function') HX.zoomBy(zoomStep());
         return 'pt:az-zoom-in';
+      }
+      if (low === 'e') {
+        const S = HX.S;
+        if (lastPtZoomTogglePrev != null && S && S.ui && typeof S.ui.zoom === 'number' && typeof HX.zoomBy === 'function') {
+          const factor = lastPtZoomTogglePrev / Math.max(0.01, S.ui.zoom);
+          lastPtZoomTogglePrev = null;
+          HX.zoomBy(factor);
+        } else {
+          if (S && S.ui && typeof S.ui.zoom === 'number') lastPtZoomTogglePrev = S.ui.zoom;
+          if (typeof HX.zoomToSelection === 'function') HX.zoomToSelection();
+          else if (typeof HX.zoomBy === 'function') HX.zoomBy(zoomStep() * 2);
+        }
+        toast('Zoom Toggle');
+        return 'pt:az-zoom-toggle';
+      }
+      if (low === 'l') {
+        jumpClipBoundary(-1);
+        return 'pt:az-prev-clip';
+      }
+      if (key === '\'') {
+        jumpClipBoundary(1);
+        return 'pt:az-next-clip';
+      }
+      if (key === ',') {
+        nudgeSelectedClipBy(-1, false);
+        return 'pt:az-nudge-left';
+      }
+      if (key === '.') {
+        nudgeSelectedClipBy(1, false);
+        return 'pt:az-nudge-right';
       }
       if (low === 'a') {
         trimClipToPlayhead('start');
@@ -1185,7 +1728,36 @@
       return 'logic:region-mute';
     }
 
-    /* Modifier shortcuts (⌘T, ⌘R, ⌘J, ⌘U, ⌘←, ⌘→) */
+    /* Shift+N: Rename selected region */
+    if (!mod && !alt && shift && low === 'n') {
+      const info = getSelectedClipInfo();
+      if (info && info.clip && typeof HX.renameClip === 'function') {
+        HX.renameClip(info.clip.id);
+      } else {
+        toast('Select a region to rename');
+      }
+      return 'logic:rename-region';
+    }
+
+    /* Shift+Space: Play from Selection */
+    if (!mod && !alt && shift && (key === ' ' || e.code === 'Space')) {
+      const ts = HX.S && HX.S.ui && HX.S.ui.timeSel;
+      const info = getSelectedClipInfo();
+      if (ts && typeof ts.start === 'number') seekToBeat(ts.start);
+      else if (info && info.clip) seekToBeat(Number(info.clip.start || 0));
+      if (typeof HX.play === 'function') HX.play();
+      else if (typeof HX.toggle === 'function') HX.toggle();
+      return 'logic:play-from-selection';
+    }
+
+    /* ⌥⌘N: New Track */
+    if (mod && alt && !shift && (low === 'n' || e.code === 'KeyN')) {
+      if (typeof HX.openAddTrackMenu === 'function') HX.openAddTrackMenu();
+      else if (typeof HX.addTrack === 'function') HX.addTrack('audio');
+      return 'logic:new-track';
+    }
+
+    /* Modifier shortcuts (⌘T, ⌘R, ⌘J, ⌘U, ⌘D, ⌘K, ⌘←, ⌘→) */
     if (mod && !alt && !shift) {
       if (low === 't') {
         splitSelectedClipAtPlayhead();
@@ -1198,6 +1770,16 @@
       if (low === 'j') {
         consolidateSelectedClip();
         return 'logic:join-regions';
+      }
+      if (low === 'd') {
+        duplicateSelectedTrack();
+        return 'logic:duplicate-track';
+      }
+      if (low === 'k') {
+        const next = !getToolState().logicMusicalTyping;
+        setToolState({ logicMusicalTyping: next });
+        toast('Musical Typing: ' + (next ? 'On' : 'Off'));
+        return 'logic:musical-typing';
       }
       if (low === 'u') {
         if (typeof HX.loopSelectedClips === 'function') HX.loopSelectedClips();
@@ -1265,6 +1847,38 @@
         else if (HX.S && HX.S.ui) HX.S.ui.view = next;
         return 'logic:toggle-mixer';
       }
+      if (low === 'p') {
+        if (typeof HX.togglePianoRoll === 'function') HX.togglePianoRoll();
+        else openClipDetailView(null, null);
+        return 'logic:toggle-piano-roll';
+      }
+      if (low === 'o') {
+        openBrowserTab(/loop|sample|audio/i, 'Apple Loops / Browser');
+        return 'logic:toggle-loops';
+      }
+      if (low === 'f') {
+        openBrowserTab(/file|project|media/i, 'All Files Browser');
+        return 'logic:toggle-files-browser';
+      }
+      if (low === 'z') {
+        if (typeof HX.zoomToSelection === 'function') HX.zoomToSelection();
+        else if (typeof HX.zoomFit === 'function') HX.zoomFit();
+        return 'logic:zoom-fit';
+      }
+      if (key === '/') {
+        const curBar = Math.floor((typeof HX.pos === 'function' ? Number(HX.pos()) || 0 : 0) / 4) + 1;
+        if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+          const val = window.prompt('Go to Position (bar number):', String(curBar));
+          const barNum = val != null ? parseFloat(val) : NaN;
+          if (isFinite(barNum) && barNum >= 1) {
+            seekToBeat((barNum - 1) * 4);
+            if (typeof HX.scrollToBeat === 'function') HX.scrollToBeat((barNum - 1) * 4);
+          }
+        } else {
+          toast('Go to Position');
+        }
+        return 'logic:go-to-position';
+      }
       if (low === 'e') {
         if (typeof HX.togglePianoRoll === 'function') HX.togglePianoRoll();
         else if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
@@ -1321,7 +1935,14 @@
       return 'gb:toggle-count-in';
     }
 
-    /* Modifier shortcuts (⌘T, ⌘R, ⌘J, ⌘U, ⌘←, ⌘→) */
+    /* ⌥⌘N: New Track */
+    if (mod && alt && !shift && (low === 'n' || e.code === 'KeyN')) {
+      if (typeof HX.openAddTrackMenu === 'function') HX.openAddTrackMenu();
+      else if (typeof HX.addTrack === 'function') HX.addTrack('audio');
+      return 'gb:new-track';
+    }
+
+    /* Modifier shortcuts (⌘T, ⌘R, ⌘J, ⌘U, ⌘D, ⌘K, ⌘⌫, ⌘←, ⌘→) */
     if (mod && !alt && !shift) {
       if (low === 't') {
         splitSelectedClipAtPlayhead();
@@ -1334,6 +1955,20 @@
       if (low === 'j') {
         consolidateSelectedClip();
         return 'gb:join-regions';
+      }
+      if (low === 'd') {
+        duplicateSelectedTrack();
+        return 'gb:duplicate-track';
+      }
+      if (low === 'k') {
+        const next = !getToolState().gbMusicalTyping;
+        setToolState({ gbMusicalTyping: next });
+        toast('Musical Typing: ' + (next ? 'On' : 'Off'));
+        return 'gb:musical-typing';
+      }
+      if (key === 'Backspace' || key === 'Delete') {
+        deleteSelectedTrack();
+        return 'gb:delete-track';
       }
       if (low === 'u') {
         if (typeof HX.loopSelectedClips === 'function') HX.loopSelectedClips();
@@ -1378,6 +2013,11 @@
 
     /* Single-key GB-style Home Studio shortcuts */
     if (!mod && !alt && !shift) {
+      /* Block X — GarageBand has no Mixer! */
+      if (low === 'x') {
+        toast('GarageBand has no Mixer view');
+        return 'gb:blocked-mixer';
+      }
       if (low === 'r') {
         if (!clickEl('#btnRec') && typeof HX.toggleRec === 'function') HX.toggleRec();
         return 'gb:record';
@@ -1397,6 +2037,25 @@
       if (low === 'y') {
         if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
         return 'gb:toggle-library';
+      }
+      if (low === 'o') {
+        openBrowserTab(/loop|sample|audio/i, 'Apple Loops');
+        return 'gb:toggle-loops';
+      }
+      if (low === 'f') {
+        openBrowserTab(/media|file|audio/i, 'Media Browser');
+        return 'gb:toggle-media';
+      }
+      if (low === 'p') {
+        if (typeof HX.togglePianoRoll === 'function') HX.togglePianoRoll();
+        else openClipDetailView(null, null);
+        return 'gb:toggle-piano-roll';
+      }
+      if (low === 'l') {
+        const info = getSelectedClipInfo();
+        if (info && info.clip) toggleLoopSpecificClip(info.track, info.clip);
+        else toast('Select a region to loop');
+        return 'gb:loop-region';
       }
       if (low === 'e') {
         if (typeof HX.togglePianoRoll === 'function') HX.togglePianoRoll();
@@ -1473,24 +2132,389 @@
     return false;
   }
 
-  /* ── Timeline & clip pointer listeners on #viewArrange ── */
+  /* ── Timeline & clip pointer hit-testing and real tool gestures on #viewArrange ── */
   function getClipRelativeCoords(e) {
     const target = e && e.target;
+    const S = HX.S;
+
+    /* 1. Canvas-based Arrangement hit-testing on .arr-lanes */
+    const lanesWrap = (target && typeof target.closest === 'function' && target.closest('.arr-lanes'))
+      || qs('#viewArrange .arr-lanes');
+    if (lanesWrap && typeof lanesWrap.getBoundingClientRect === 'function' && S && S.session && S.ui) {
+      const rect = lanesWrap.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0 &&
+          typeof e.clientX === 'number' && typeof e.clientY === 'number' &&
+          e.clientX >= rect.left && e.clientX <= rect.right &&
+          e.clientY >= rect.top && e.clientY <= rect.bottom) {
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const zoom = Math.max(1, Number(S.ui.zoom) || 24);
+        const scrollX = Number(S.ui.scrollX) || 0;
+        const beat = Math.max(0, x / zoom + scrollX);
+        const tracks = S.session.tracks || [];
+        let curY = 0;
+        if (HX.auto && typeof HX.auto.tempoRows === 'function') {
+          const tRows = HX.auto.tempoRows() || [];
+          for (let i = 0; i < tRows.length; i++) curY += Number(tRows[i].hgt || 0);
+        }
+        let hitTrack = null;
+        let rowY = 0;
+        let rowH = 62;
+        for (let i = 0; i < tracks.length; i++) {
+          const t = tracks[i];
+          if (!t) continue;
+          if (HX.groups && typeof HX.groups.hidden === 'function' && HX.groups.hidden(t)) continue;
+          if (typeof HX.trackMatchesFilter === 'function' && !HX.trackMatchesFilter(t)) continue;
+          const th = (HX.tv && typeof HX.tv.get === 'function') ? Number(HX.tv.get(t) || 62) : Number(t.h || 62);
+          if (y >= curY && y < curY + th) {
+            hitTrack = t;
+            rowY = curY;
+            rowH = th;
+            break;
+          }
+          curY += th;
+          if (HX.takes && typeof HX.takes.rows === 'function') {
+            const takeRows = HX.takes.rows(t, curY) || [];
+            for (let k = 0; k < takeRows.length; k++) curY += Number(takeRows[k].hgt || 0);
+          }
+          if (HX.auto && typeof HX.auto.rows === 'function') {
+            const autoRows = HX.auto.rows(t, curY) || [];
+            for (let k = 0; k < autoRows.length; k++) curY += Number(autoRows[k].hgt || 0);
+          }
+        }
+        if (hitTrack) {
+          const clips = hitTrack.clips || [];
+          let hitClip = null;
+          for (let j = clips.length - 1; j >= 0; j--) {
+            const c = clips[j];
+            if (!c) continue;
+            const cs = Number(c.start || 0);
+            const ce = cs + Number(c.len || 0);
+            if (beat >= cs && beat <= ce) {
+              hitClip = c;
+              break;
+            }
+          }
+          if (hitClip) {
+            const cx0 = (Number(hitClip.start || 0) - scrollX) * zoom;
+            const cx1 = (Number(hitClip.start || 0) + Number(hitClip.len || 0) - scrollX) * zoom;
+            const w = Math.max(1, cx1 - cx0);
+            const h = Math.max(1, rowH - 2);
+            return {
+              onClip: true,
+              onLane: true,
+              clipEl: null,
+              track: hitTrack,
+              clip: hitClip,
+              beat,
+              x,
+              y,
+              relX: x - cx0,
+              relY: y - (rowY + 1),
+              width: w,
+              height: h,
+              rowY,
+              rowH,
+              lanesWrap,
+              rect,
+              zoom,
+              scrollX,
+            };
+          }
+          return {
+            onClip: false,
+            onLane: true,
+            clipEl: null,
+            track: hitTrack,
+            clip: null,
+            beat,
+            x,
+            y,
+            relX: 0.5,
+            relY: 0.5,
+            width: 0,
+            height: rowH,
+            rowY,
+            rowH,
+            lanesWrap,
+            rect,
+            zoom,
+            scrollX,
+          };
+        }
+      }
+    }
+
+    /* 2. Fallback: DOM .clip / [data-clip-id] hit-testing */
     const clipEl = target && typeof target.closest === 'function' ? target.closest('.clip, [data-clip-id]') : null;
     if (!clipEl || typeof clipEl.getBoundingClientRect !== 'function') {
-      return { onClip: false, clipEl: null, relX: 0.5, relY: 0.5, width: 0, height: 0 };
+      return { onClip: false, onLane: false, clipEl: null, track: null, clip: null, beat: null, x: 0, y: 0, relX: 0.5, relY: 0.5, width: 0, height: 0 };
     }
     const r = clipEl.getBoundingClientRect();
     const w = r.width || 1;
     const h = r.height || 1;
+    const relX = (e.clientX || 0) - r.left;
+    const relY = (e.clientY || 0) - r.top;
+    const clipId = (clipEl.dataset && clipEl.dataset.clipId) || (typeof clipEl.getAttribute === 'function' && clipEl.getAttribute('data-clip-id')) || null;
+    let found = clipId && typeof HX.findClip === 'function' ? HX.findClip(clipId) : null;
+    if (!found) found = getSelectedClipInfo();
+    const clip = found && found.clip ? found.clip : null;
+    const track = found && found.track ? found.track : null;
+    const beat = clip ? (Number(clip.start || 0) + Math.max(0, Math.min(1, relX / w)) * Number(clip.len || 0)) : (typeof HX.pos === 'function' ? HX.pos() : 0);
     return {
       onClip: true,
+      onLane: true,
       clipEl,
-      relX: (e.clientX || 0) - r.left,
-      relY: (e.clientY || 0) - r.top,
+      track,
+      clip,
+      beat,
+      x: relX,
+      y: relY,
+      relX,
+      relY,
       width: w,
       height: h,
     };
+  }
+
+  function clientXToBeat(clientX, hit) {
+    const S = HX.S;
+    const rect = hit && hit.rect;
+    const zoom = (hit && hit.zoom) || (S && S.ui && Number(S.ui.zoom)) || 24;
+    const scrollX = (hit && typeof hit.scrollX === 'number') ? hit.scrollX : ((S && S.ui && Number(S.ui.scrollX)) || 0);
+    if (rect) return Math.max(0, (clientX - rect.left) / Math.max(1, zoom) + scrollX);
+    return Math.max(0, Number(hit && hit.beat) || 0);
+  }
+
+  function startPointerDrag(onMove, onUp) {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const moveFn = (ev) => { if (onMove) onMove(ev); };
+    const upFn = (ev) => {
+      window.removeEventListener('pointermove', moveFn, true);
+      window.removeEventListener('pointerup', upFn, true);
+      window.removeEventListener('pointercancel', upFn, true);
+      if (onUp) onUp(ev);
+    };
+    window.addEventListener('pointermove', moveFn, true);
+    window.addEventListener('pointerup', upFn, true);
+    window.addEventListener('pointercancel', upFn, true);
+  }
+
+  function startTimeSelDrag(e, hit) {
+    const S = HX.S;
+    const startX = e.clientX || 0;
+    const startY = e.clientY || 0;
+    const anchorBeat = snapBeatVal(hit.beat != null ? hit.beat : 0, e);
+    let dragged = false;
+    startPointerDrag(
+      (mv) => {
+        if (Math.hypot((mv.clientX || 0) - startX, (mv.clientY || 0) - startY) < 4) return;
+        dragged = true;
+        const curBeat = snapBeatVal(clientXToBeat(mv.clientX || 0, hit), mv);
+        const b0 = Math.min(anchorBeat, curBeat);
+        const b1 = Math.max(anchorBeat, curBeat);
+        if (S && S.ui) {
+          S.ui.timeSel = b1 > b0 + 1e-4 ? { start: b0, end: b1, trackIds: hit.track ? [hit.track.id] : [] } : null;
+        }
+        if (HX.arrange) HX.arrange.dirty = true;
+      },
+      (up) => {
+        if (!dragged) {
+          if (S && S.ui) S.ui.timeSel = null;
+          seekToBeat(anchorBeat);
+        } else {
+          const curBeat = snapBeatVal(clientXToBeat(up.clientX || 0, hit), up);
+          const b0 = Math.min(anchorBeat, curBeat);
+          const b1 = Math.max(anchorBeat, curBeat);
+          if (S && S.ui) {
+            S.ui.timeSel = b1 > b0 + 1e-4 ? { start: b0, end: b1, trackIds: hit.track ? [hit.track.id] : [] } : null;
+          }
+          if (HX.arrange) HX.arrange.dirty = true;
+        }
+      }
+    );
+  }
+
+  function startFadeDrag(e, hit, forcedSide) {
+    const clip = hit.clip;
+    const track = hit.track;
+    if (!clip || !track) return;
+    const start = Number(clip.start || 0);
+    const len = Math.max(0.25, Number(clip.len || 0));
+    const end = start + len;
+    const maxFade = len / 2;
+    const nx = hit.width > 0 ? hit.relX / hit.width : 0.5;
+    const side = forcedSide || (nx <= 0.5 ? 'in' : 'out');
+    const before = {
+      fin: Number(clip.fadeIn || 0),
+      fout: Number(clip.fadeOut || 0),
+      shapeIn: clip.fadeInShape,
+      shapeOut: clip.fadeOutShape,
+    };
+    const applyAt = (beat) => {
+      let nextFin = before.fin;
+      let nextFout = before.fout;
+      if (side === 'in') nextFin = Math.max(0.05, Math.min(maxFade, beat - start));
+      else nextFout = Math.max(0.05, Math.min(maxFade, end - beat));
+      clip.fadeIn = nextFin;
+      clip.fadeOut = nextFout;
+      if (HX.arrange) HX.arrange.dirty = true;
+      return { fin: nextFin, fout: nextFout, shapeIn: before.shapeIn, shapeOut: before.shapeOut };
+    };
+    let latest = applyAt(hit.beat != null ? hit.beat : (side === 'in' ? start + 0.5 : end - 0.5));
+    startPointerDrag(
+      (mv) => { latest = applyAt(clientXToBeat(mv.clientX || 0, hit)); },
+      () => {
+        if (typeof HX.commit === 'function') {
+          HX.commit((side === 'in' ? 'Fade In ' : 'Fade Out ') + (clip.name || 'clip'), [
+            { trackId: track.id, param: 'regionFades', key: clip.id, before, after: latest },
+          ]);
+        }
+        if (HX.arrange) HX.arrange.dirty = true;
+      }
+    );
+  }
+
+  function startTrimDrag(e, hit, forcedEdge) {
+    const clip = hit.clip;
+    const track = hit.track;
+    if (!clip || !track) return;
+    const origStart = Number(clip.start || 0);
+    const origLen = Math.max(0.25, Number(clip.len || 0));
+    const origEnd = origStart + origLen;
+    const nx = hit.width > 0 ? hit.relX / hit.width : 0.5;
+    const edge = forcedEdge || (nx <= 0.5 ? 'start' : 'end');
+    let nextStart = origStart;
+    let nextLen = origLen;
+    let moved = false;
+    startPointerDrag(
+      (mv) => {
+        moved = true;
+        const b = snapBeatVal(clientXToBeat(mv.clientX || 0, hit), mv);
+        if (edge === 'start') {
+          nextStart = Math.max(0, Math.min(origEnd - 0.25, b));
+          nextLen = origEnd - nextStart;
+        } else {
+          const ne = Math.max(origStart + 0.25, b);
+          nextLen = ne - origStart;
+        }
+        clip.start = nextStart;
+        clip.len = nextLen;
+        if (HX.arrange) HX.arrange.dirty = true;
+      },
+      () => {
+        if (!moved) return;
+        if (typeof HX.commit === 'function') {
+          HX.commit('Trim ' + (clip.name || 'clip'), [
+            { trackId: track.id, param: 'regionTrim', key: clip.id, before: { start: origStart, len: origLen }, after: { start: nextStart, len: nextLen } },
+          ]);
+        }
+        if (HX.arrange) HX.arrange.dirty = true;
+      }
+    );
+  }
+
+  function startAltDuplicateDrag(e, hit) {
+    const clip = hit.clip;
+    const track = hit.track;
+    if (!clip || !track) return;
+    const startX = e.clientX || 0;
+    const startY = e.clientY || 0;
+    const origStart = Number(clip.start || 0);
+    const grabOffset = (hit.beat != null ? hit.beat : origStart) - origStart;
+    let dragged = false;
+    startPointerDrag(
+      (mv) => {
+        if (Math.hypot((mv.clientX || 0) - startX, (mv.clientY || 0) - startY) >= 5) {
+          dragged = true;
+        }
+      },
+      (up) => {
+        if (!dragged) return;
+        const dropBeat = snapBeatVal(Math.max(0, clientXToBeat(up.clientX || 0, hit) - grabOffset), up);
+        duplicateClipToBeat(track, clip, dropBeat);
+      }
+    );
+  }
+
+  function snapShuffleStart(track, clip, proposedStart) {
+    const others = (track.clips || []).filter((c) => c && c.id !== clip.id)
+      .sort((a, b) => Number(a.start || 0) - Number(b.start || 0));
+    if (!others.length) return 0;
+    let best = 0;
+    let bestDist = Math.abs(proposedStart - 0);
+    for (let i = 0; i < others.length; i++) {
+      const end = Number(others[i].start || 0) + Number(others[i].len || 0);
+      const d = Math.abs(proposedStart - end);
+      if (d < bestDist) { bestDist = d; best = end; }
+    }
+    return Math.max(0, best);
+  }
+
+  function startPtGrabberDrag(e, hit, ptMode) {
+    const clip = hit.clip;
+    const track = hit.track;
+    if (!clip || !track) return;
+    if (typeof HX.select === 'function') HX.select(track.id, clip.id);
+    if (ptMode === 'spot') {
+      const curBar = Math.floor(Number(clip.start || 0) / 4) + 1;
+      let targetBar = curBar;
+      if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+        const val = window.prompt('Spot Clip "' + (clip.name || 'Clip') + '" to bar:', String(curBar));
+        const parsed = val != null ? parseFloat(val) : NaN;
+        if (isFinite(parsed) && parsed >= 1) targetBar = parsed;
+        else return;
+      }
+      const targetStart = Math.max(0, (targetBar - 1) * 4);
+      const before = { trackId: track.id, start: Number(clip.start || 0) };
+      if (typeof HX.commit === 'function') {
+        HX.commit('Spot ' + (clip.name || 'clip'), [
+          { trackId: track.id, param: 'regionMove', key: clip.id, before, after: { trackId: track.id, start: targetStart } },
+        ]);
+      } else {
+        clip.start = targetStart;
+      }
+      if (HX.arrange) HX.arrange.dirty = true;
+      toast('Spotted to Bar ' + targetBar);
+      return;
+    }
+
+    const startX = e.clientX || 0;
+    const origStart = Number(clip.start || 0);
+    const grabOffset = (hit.beat != null ? hit.beat : origStart) - origStart;
+    let nextStart = origStart;
+    let moved = false;
+    startPointerDrag(
+      (mv) => {
+        if (Math.abs((mv.clientX || 0) - startX) < 3 && !moved) return;
+        moved = true;
+        const raw = Math.max(0, clientXToBeat(mv.clientX || 0, hit) - grabOffset);
+        if (ptMode === 'shuffle') nextStart = snapShuffleStart(track, clip, raw);
+        else if (ptMode === 'slip') nextStart = raw;
+        else nextStart = snapBeatVal(raw, mv);
+        clip.start = nextStart;
+        if (HX.arrange) HX.arrange.dirty = true;
+      },
+      () => {
+        if (!moved) return;
+        if (ptMode === 'shuffle') {
+          /* Ensure seamless non-overlapping layout after shuffle snap */
+          const sorted = (track.clips || []).slice().sort((a, b) => Number(a.start || 0) - Number(b.start || 0));
+          let cursor = 0;
+          for (let i = 0; i < sorted.length; i++) {
+            if (sorted[i].start < cursor) sorted[i].start = cursor;
+            cursor = Number(sorted[i].start || 0) + Number(sorted[i].len || 0);
+          }
+          nextStart = Number(clip.start || 0);
+        }
+        if (typeof HX.commit === 'function') {
+          HX.commit('Move ' + (clip.name || 'clip'), [
+            { trackId: track.id, param: 'regionMove', key: clip.id, before: { trackId: track.id, start: origStart }, after: { trackId: track.id, start: nextStart } },
+          ]);
+        }
+        if (HX.arrange) HX.arrange.dirty = true;
+      }
+    );
   }
 
   function bindArrangePointers() {
@@ -1506,7 +2530,7 @@
       const st = getToolState();
       const info = getClipRelativeCoords(e);
       if (emu === 'pt' && st.ptTool === 'smart') {
-        const zone = info.onClip ? resolvePtSmartToolZone(info.relX, info.relY, info.width, info.height) : null;
+        const zone = info.onClip ? resolvePtSmartToolZone(info.relX, info.relY, info.width, info.height) : 'selector';
         syncCursor('pt', st, zone, false);
       } else if (emu === 'logic') {
         syncCursor('logic', st, null, !!(e.metaKey || e.ctrlKey));
@@ -1523,31 +2547,192 @@
       }
     });
 
+    /* Capture phase so emulator pointer tools intercept before default arrange.js handlers */
     viewArrange.addEventListener('pointerdown', (e) => {
       if (!isEmulatorActive() || isNoEngineScreen() || isModalOpen()) return;
+      if (typeof e.button === 'number' && e.button !== 0) return;
       if (isLogicToolMenuOpen()) closeLogicToolMenu();
       if (isGbQuickHelpOpen()) closeGbQuickHelp();
       const emu = activeEmulatorId();
+      const st = getToolState();
       const info = getClipRelativeCoords(e);
+      if (!info.onLane && !info.onClip) return;
+
       const res = resolveClickBehavior(emu, Object.assign({}, info, {
         metaKey: !!e.metaKey,
         ctrlKey: !!e.ctrlKey,
         altKey: !!e.altKey,
         shiftKey: !!e.shiftKey,
       }));
-      if (emu === 'logic' && info.onClip) {
-        if (res.action === 'split-clip') {
-          splitSelectedClipAtPlayhead();
-        } else if (res.action === 'delete-clip') {
-          const clipInfo = getSelectedClipInfo();
-          if (clipInfo && clipInfo.clip && typeof HX.commit === 'function') {
-            HX.commit('Delete ' + (clipInfo.clip.name || 'region'), [
-              { trackId: clipInfo.track.id, param: 'regionRemove', key: clipInfo.clip.id, before: { clip: Object.assign({}, clipInfo.clip) }, after: null },
-            ]);
-          }
+
+      /* ── Ableton Live 12 pointer behaviors ── */
+      if (emu === 'ableton') {
+        if (info.onClip && e.altKey) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          startAltDuplicateDrag(e, info);
+          lastAction = 'ableton:pointer-alt-drag-duplicate';
+          return;
         }
-      } else if ((emu === 'ableton' || emu === 'gb') && info.onClip && res.action === 'duplicate-clip') {
-        duplicateSelectedClip();
+        if (info.beat != null && (!info.onClip || res.action === 'place-insert-marker')) {
+          const snapped = snapBeatVal(info.beat, e);
+          seekToBeat(snapped);
+          lastAction = 'ableton:pointer-insert-marker';
+        }
+        return;
+      }
+
+      /* ── Logic Pro pointer tools ── */
+      if (emu === 'logic') {
+        if (res.action === 'split-clip' && info.onClip) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          const cutBeat = snapBeatVal(info.beat != null ? info.beat : (typeof HX.pos === 'function' ? HX.pos() : 0), e);
+          if (info.track && info.clip) splitClipAtBeat(info.track, info.clip, cutBeat);
+          else splitSelectedClipAtPlayhead();
+          lastAction = 'logic:pointer-scissors';
+          return;
+        }
+        if (res.action === 'delete-clip' && info.onClip) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          const target = (info.track && info.clip) ? info : getSelectedClipInfo();
+          if (target && target.track && target.clip) deleteSpecificClip(target.track, target.clip);
+          lastAction = 'logic:pointer-eraser';
+          return;
+        }
+        if (res.action === 'marquee-select') {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          startTimeSelDrag(e, info);
+          lastAction = 'logic:pointer-marquee';
+          return;
+        }
+        if (res.action === 'mute-clip' && info.onClip) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          const target = (info.track && info.clip) ? info : getSelectedClipInfo();
+          if (target && target.track && target.clip) toggleMuteSpecificClip(target.track, target.clip);
+          lastAction = 'logic:pointer-mute';
+          return;
+        }
+        if (res.action === 'fade' && info.onClip) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (info.track && info.clip) startFadeDrag(e, info);
+          else applyClipFade('in');
+          lastAction = 'logic:pointer-fade';
+          return;
+        }
+        if (res.action === 'zoom') {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          const factor = e.altKey ? (1 / zoomStep()) : zoomStep();
+          if (typeof HX.zoomBy === 'function') HX.zoomBy(factor, info.x);
+          lastAction = e.altKey ? 'logic:pointer-zoom-out' : 'logic:pointer-zoom-in';
+          return;
+        }
+        if (res.action === 'draw' && !info.onClip && info.track) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          const startBeat = snapBeatVal(info.beat != null ? info.beat : 0, e);
+          createClipOnTrack(info.track, startBeat, 4);
+          lastAction = 'logic:pointer-pencil-create';
+          return;
+        }
+        if (res.action === 'glue-clips' && info.onClip && info.track && info.clip) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (typeof HX.select === 'function') HX.select(info.track.id, info.clip.id);
+          consolidateSelectedClip();
+          lastAction = 'logic:pointer-glue';
+          return;
+        }
+        if (res.action === 'solo-clip' && info.track && !info.track.isMaster) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          const nextSolo = !info.track.solo;
+          if (typeof HX.edit === 'function') HX.edit({ trackId: info.track.id, param: 'solo' }, nextSolo, (nextSolo ? 'Solo ' : 'Unsolo ') + info.track.name);
+          else info.track.solo = nextSolo;
+          lastAction = 'logic:pointer-solo';
+          return;
+        }
+        if (res.action === 'rename-clip' && info.onClip && info.clip) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (typeof HX.renameClip === 'function') HX.renameClip(info.clip.id);
+          lastAction = 'logic:pointer-text-rename';
+          return;
+        }
+        return;
+      }
+
+      /* ── Pro Tools pointer tools (Selector, Grabber, Trim, Smart Tool, Zoomer, Pencil) ── */
+      if (emu === 'pt') {
+        const effAction = (st.ptTool === 'smart')
+          ? (info.onClip ? resolvePtSmartToolZone(info.relX, info.relY, info.width, info.height) : 'selector')
+          : res.action;
+        if (effAction === 'zoomer') {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          const factor = e.altKey ? (1 / zoomStep()) : zoomStep();
+          if (typeof HX.zoomBy === 'function') HX.zoomBy(factor, info.x);
+          lastAction = e.altKey ? 'pt:pointer-zoom-out' : 'pt:pointer-zoom-in';
+          return;
+        }
+        if (effAction === 'selector') {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          startTimeSelDrag(e, info);
+          lastAction = 'pt:pointer-selector';
+          return;
+        }
+        if (effAction === 'grabber' && info.onClip) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          startPtGrabberDrag(e, info, st.ptMode || 'grid');
+          lastAction = 'pt:pointer-grabber';
+          return;
+        }
+        if (effAction === 'trim' && info.onClip) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          startTrimDrag(e, info);
+          lastAction = 'pt:pointer-trim';
+          return;
+        }
+        if (effAction === 'fade' && info.onClip) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          startFadeDrag(e, info);
+          lastAction = 'pt:pointer-fade';
+          return;
+        }
+        if (effAction === 'pencil' && !info.onClip && info.track) {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          const startBeat = snapBeatVal(info.beat != null ? info.beat : 0, e);
+          createClipOnTrack(info.track, startBeat, 4);
+          lastAction = 'pt:pointer-pencil';
+          return;
+        }
+        return;
+      }
+
+      /* ── GarageBand pointer behaviors ── */
+      if (emu === 'gb' && info.onClip) {
+        if (e.altKey || res.action === 'duplicate-clip') {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          startAltDuplicateDrag(e, info);
+          lastAction = 'gb:pointer-alt-drag-duplicate';
+          return;
+        }
+        if (res.action === 'loop-clip') {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          toggleLoopSpecificClip(info.track, info.clip);
+          lastAction = 'gb:pointer-loop-corner';
+          return;
+        }
+        if (res.action === 'resize-clip') {
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          startTrimDrag(e, info, 'end');
+          lastAction = 'gb:pointer-resize-corner';
+          return;
+        }
+      }
+    }, true);
+
+    /* Double-click clip in Ableton Live opens Clip Detail View (#devices in Clip tab) */
+    viewArrange.addEventListener('dblclick', (e) => {
+      if (!isEmulatorActive() || isNoEngineScreen() || isModalOpen()) return;
+      if (activeEmulatorId() !== 'ableton') return;
+      const info = getClipRelativeCoords(e);
+      if (info.onClip) {
+        openClipDetailView(info.track, info.clip);
+        lastAction = 'ableton:dblclick-clip-detail';
       }
     });
   }
@@ -1558,48 +2743,60 @@
       { group: 'Editing', label: 'Toggle Draw Mode', keys: 'B' },
       { group: 'Automation', label: 'Toggle Automation Mode', keys: 'A' },
       { group: 'Editing', label: 'Deactivate / Mute Clip or Track', keys: '0' },
-      { group: 'Views', label: 'Toggle Clip / Device View', keys: '⇧Tab' },
+      { group: 'Editing', label: 'Computer MIDI Keyboard', keys: 'M' },
+      { group: 'Tracks', label: 'Arm Selected Track', keys: 'C' },
+      { group: 'Tracks', label: 'Fold / Unfold Track (All Tracks)', keys: 'U / ⌥U' },
+      { group: 'Editing', label: 'Show / Hide Fades', keys: 'F' },
+      { group: 'Views', label: 'Toggle Detail View / Clip-Device', keys: '⌥⌘L / ⇧Tab' },
+      { group: 'Transport', label: 'Back to Arrangement', keys: 'F10' },
       { group: 'Views', label: 'Zoom In / Back Out', keys: 'Z / X' },
       { group: 'Views', label: 'Horizontal Zoom In / Out', keys: '+ / −' },
       { group: 'Views', label: 'Optimize Height / Fit Width', keys: 'H / W' },
       { group: 'Grid', label: 'Narrow / Widen / Triplet / Snap Grid', keys: '⌘1 ⌘2 ⌘3 ⌘4' },
-      { group: 'Transport', label: 'Loop Selection', keys: '⌘L' },
-      { group: 'Editing', label: 'Consolidate Selection', keys: '⌘J' },
-      { group: 'Transport', label: 'Continue Playback from Stop', keys: '⇧Space' },
+      { group: 'Transport', label: 'Loop Selection / Continue Playback', keys: '⌘L / ⇧Space' },
+      { group: 'Editing', label: 'Split / Duplicate / Consolidate', keys: '⌘E / ⌘D / ⌘J' },
     ],
     pt: [
       { group: 'Edit Modes', label: 'Shuffle / Slip / Spot / Grid', keys: 'F1 F2 F3 F4' },
       { group: 'Edit Tools', label: 'Zoomer / Trim / Selector / Grabber / Scrubber / Pencil', keys: 'F5–F10' },
       { group: 'Edit Tools', label: 'Smart Tool / Cycle Tools', keys: 'F6+F7 / Esc' },
-      { group: 'Commands Focus (a..z)', label: 'Zoom Out / Zoom In', keys: 'R / T' },
+      { group: 'Numpad Transport', label: 'Play / Rewind / FFwd / Record / Loop / Click', keys: 'Num 0 1 2 3 4 7' },
+      { group: 'Numpad Transport', label: 'Add Marker (Memory Location)', keys: 'Num ↩' },
+      { group: 'Navigation', label: 'Next / Prev Clip Boundary · Return to Zero', keys: 'Tab / ⌥Tab · ↩' },
+      { group: 'Commands Focus (a..z)', label: 'Zoom Out / In / Toggle', keys: 'R / T / E' },
+      { group: 'Commands Focus (a..z)', label: 'Prev / Next Clip · Nudge Left / Right', keys: 'L / \' · , / .' },
       { group: 'Commands Focus (a..z)', label: 'Trim Start / Trim End to Playhead', keys: 'A / S' },
       { group: 'Commands Focus (a..z)', label: 'Separate Clip at Playhead', keys: 'B' },
       { group: 'Commands Focus (a..z)', label: 'Fade In / Fade Out / Crossfade', keys: 'D / G / F' },
       { group: 'Commands Focus (a..z)', label: 'Undo / Cut / Copy / Paste', keys: 'Z / X / C / V' },
-      { group: 'Commands Focus (a..z)', label: 'Insertion Follows Playback', keys: 'N' },
-      { group: 'Commands Focus (a..z)', label: 'Previous / Next Track', keys: 'P / ;' },
-      { group: 'Views', label: 'Toggle Edit ↔ Mix Window', keys: '⌘=' },
-      { group: 'Tracks', label: 'New Audio / MIDI Track', keys: '⇧⌘N / ⇧⌥⌘N' },
+      { group: 'Commands Focus (a..z)', label: 'Insertion Follows Playback · Prev / Next Track', keys: 'N · P / ;' },
+      { group: 'Editing', label: 'Create Fade / Duplicate / Mute Clip / Group Clips', keys: '⌘F / ⌘D / ⌘M / ⌥⌘G' },
+      { group: 'Views', label: 'Toggle Edit ↔ Mix Window · Zoom Out / In', keys: '⌘= · ⌘[ / ⌘]' },
+      { group: 'Tracks', label: 'New Audio / MIDI Track · Arm / Input Monitor', keys: '⇧⌘N / ⇧⌥⌘N · ⇧R / ⇧I' },
       { group: 'Transport', label: 'Record', keys: 'F12' },
     ],
     logic: [
-      { group: 'Transport', label: 'Record / Cycle / Metronome', keys: 'R / C / K' },
-      { group: 'Transport', label: 'Return to Bar 1 / Rewind / Forward', keys: '↩ / , / .' },
-      { group: 'Views', label: 'Mixer / Editor / Smart Controls / Library / Inspector', keys: 'X / E / B / Y / I' },
+      { group: 'Transport', label: 'Record / Cycle / Metronome / Play from Selection', keys: 'R / C / K / ⇧Space' },
+      { group: 'Transport', label: 'Return to Bar 1 / Rewind / Forward / Go to Position', keys: '↩ / , / . / /' },
+      { group: 'Views', label: 'Mixer / Editor / Piano Roll / Smart Controls', keys: 'X / E / P / B' },
+      { group: 'Views', label: 'Library / Inspector / Loops / All Files', keys: 'Y / I / O / F' },
+      { group: 'Views', label: 'Zoom to Fit / Horizontal Zoom Out / In', keys: 'Z / ⌘← / ⌘→' },
       { group: 'Automation', label: 'Toggle Automation', keys: 'A' },
-      { group: 'Tools', label: 'Floating Tool Menu (then T/P/E/I/M/A/Z)', keys: 'T' },
+      { group: 'Tools', label: 'Floating Tool Menu (T/P/E/I/R/M/A/Z/G/S/X)', keys: 'T' },
       { group: 'Editing', label: 'Split / Repeat / Join / Cycle by Selection', keys: '⌘T / ⌘R / ⌘J / ⌘U' },
-      { group: 'Editing', label: 'Mute / Unmute Region', keys: '⌃M' },
-      { group: 'Views', label: 'Horizontal Zoom Out / In', keys: '⌘← / ⌘→' },
+      { group: 'Editing', label: 'Mute Region / Rename Region / Musical Typing', keys: '⌃M / ⇧N / ⌘K' },
+      { group: 'Tracks', label: 'New Track / Duplicate Track', keys: '⌥⌘N / ⌘D' },
     ],
     gb: [
       { group: 'Transport', label: 'Play / Stop', keys: 'Space' },
       { group: 'Transport', label: 'Record / Cycle / Metronome / Count-In', keys: 'R / C / K / ⇧K' },
       { group: 'Transport', label: 'Return to Bar 1 / Rewind / Forward', keys: '↩ / , / .' },
-      { group: 'Views', label: 'Smart Controls / Library / Editor / Quick Help', keys: 'B / Y / E / I' },
+      { group: 'Views', label: 'Library / Smart Controls / Editors / Piano Roll', keys: 'Y / B / E / P' },
+      { group: 'Views', label: 'Apple Loops / Media Browser / Quick Help', keys: 'O / F / I' },
       { group: 'Automation', label: 'Toggle Automation', keys: 'A' },
-      { group: 'Editing', label: 'Split / Repeat / Join / Cycle by Selection', keys: '⌘T / ⌘R / ⌘J / ⌘U' },
-      { group: 'Editing', label: 'Mute / Unmute Region', keys: '⌃M' },
+      { group: 'Editing', label: 'Split / Repeat / Join / Loop Region', keys: '⌘T / ⌘R / ⌘J / L' },
+      { group: 'Editing', label: 'Mute Region / Cycle by Selection / Musical Typing', keys: '⌃M / ⌘U / ⌘K' },
+      { group: 'Tracks', label: 'New Track / Duplicate Track / Delete Track', keys: '⌥⌘N / ⌘D / ⌘⌫' },
       { group: 'Views', label: 'Horizontal Zoom Out / In', keys: '⌘← / ⌘→' },
     ],
   };

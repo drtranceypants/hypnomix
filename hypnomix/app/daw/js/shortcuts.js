@@ -33,7 +33,7 @@
   }
   HX.prettyKey = prettyKey;
 
-  /* 7 DAW keymap presets mapping canonical Studio actions to each DAW's standard hotkeys. */
+  /* 8 DAW keymap presets mapping canonical Studio actions to each DAW's standard hotkeys. */
   HX.keymaps = {
     ableton: {
       id: 'ableton',
@@ -41,10 +41,10 @@
       actions: {
         play: { keys: 'Space', binds: ['Space'] },
         record: { keys: 'F9', binds: ['F9'] },
-        loop: { keys: 'L', binds: ['L'] },
-        metronome: { keys: 'O  (K)', binds: ['O', 'K'] },
+        loop: { keys: '⌘L', binds: ['Mod+L'] },
+        metronome: { keys: 'O', binds: ['O'] },
         split: { keys: '⌘E', binds: ['Mod+E'] },
-        mute: { keys: 'M', binds: ['M'] },
+        mute: { keys: '0', binds: ['0'] },
         solo: { keys: 'S', binds: ['S'] },
         undo: { keys: '⌘Z', binds: ['Mod+Z'] },
         redo: { keys: '⇧⌘Z  (⌘Y)', binds: ['Mod+Shift+Z', 'Mod+Y'] },
@@ -76,8 +76,32 @@
         switchView: { keys: 'X', binds: ['X'] },
         addAudioTrack: { keys: '⌥⌘A', binds: ['Mod+Alt+A'] },
         addMidiTrack: { keys: '⌥⌘S', binds: ['Mod+Alt+S'] },
-        rename: { keys: '⇧N', binds: ['Shift+N'] },
+        rename: { keys: '⇧↩', binds: ['Shift+Enter'] },
         group: { keys: '⇧⌘G', binds: ['Mod+Shift+G'] },
+        deleteClip: { keys: '⌫', binds: ['Delete', 'Backspace'] },
+        browser: { keys: 'Y', binds: ['Y'] },
+        help: { keys: '?', binds: ['?'] },
+      },
+    },
+    gb: {
+      id: 'gb',
+      name: 'GarageBand',
+      actions: {
+        play: { keys: 'Space', binds: ['Space'] },
+        record: { keys: 'R', binds: ['R'] },
+        loop: { keys: 'C', binds: ['C'] },
+        metronome: { keys: 'K', binds: ['K'] },
+        split: { keys: '⌘T', binds: ['Mod+T'] },
+        mute: { keys: 'M', binds: ['M'] },
+        solo: { keys: 'S', binds: ['S'] },
+        undo: { keys: '⌘Z', binds: ['Mod+Z'] },
+        redo: { keys: '⇧⌘Z', binds: ['Mod+Shift+Z'] },
+        save: { keys: '⌘S', binds: ['Mod+S'] },
+        switchView: { keys: '', binds: [] },
+        addAudioTrack: { keys: '⌥⌘N', binds: ['Mod+Alt+N'] },
+        addMidiTrack: { keys: '⌥⌘S', binds: ['Mod+Alt+S'] },
+        rename: { keys: '⇧↩', binds: ['Shift+Enter'] },
+        group: { keys: '', binds: [] },
         deleteClip: { keys: '⌫', binds: ['Delete', 'Backspace'] },
         browser: { keys: 'Y', binds: ['Y'] },
         help: { keys: '?', binds: ['?'] },
@@ -90,7 +114,7 @@
         play: { keys: 'Space', binds: ['Space'] },
         record: { keys: 'F12', binds: ['F12'] },
         loop: { keys: '⇧⌘L', binds: ['Mod+Shift+L'] },
-        metronome: { keys: '7', binds: ['7'] },
+        metronome: { keys: 'Num 7', binds: ['Numpad7'] },
         split: { keys: '⌘E', binds: ['Mod+E'] },
         mute: { keys: '⇧M', binds: ['Shift+M'] },
         solo: { keys: '⇧S', binds: ['Shift+S'] },
@@ -100,7 +124,7 @@
         switchView: { keys: '⌘=', binds: ['Mod+='] },
         addAudioTrack: { keys: '⇧⌘N', binds: ['Mod+Shift+N'] },
         addMidiTrack: { keys: '⇧⌥⌘N', binds: ['Mod+Shift+Alt+N'] },
-        rename: { keys: '⌘R', binds: ['Mod+R'] },
+        rename: { keys: '⇧↩', binds: ['Shift+Enter'] },
         group: { keys: '⌘G', binds: ['Mod+G'] },
         deleteClip: { keys: '⌫', binds: ['Delete', 'Backspace'] },
         browser: { keys: '⌥;', binds: ['Alt+;'] },
@@ -228,6 +252,9 @@
     const shift = !!e.shiftKey;
     if (mod !== needMod || alt !== needAlt) return false;
     if (keyPart === 'Space') return shift === needShift && e.key === ' ';
+    if (/^Numpad/.test(keyPart)) {
+      return shift === needShift && e.code === keyPart;
+    }
     if (/^[A-Z]$/.test(keyPart)) {
       if (shift !== needShift) return false;
       if (alt && e.code === 'Key' + keyPart) return true;
@@ -277,6 +304,7 @@
     { group: 'Transport', label: 'Metronome', action: 'metronome', keys: 'O  (K)', binds: ['O', 'K'] },
     { group: 'Transport', label: 'Tap tempo', keys: 'T', binds: ['T'] },
     { group: 'Transport', label: 'MIDI Panic (All Notes Off)', keys: '⇧Esc', binds: ['Shift+Escape'] },
+    { group: 'Transport', label: 'Computer MIDI Keyboard', keys: 'M', binds: ['M'] },
 
     /* Editing */
     { group: 'Editing', label: 'Undo / redo', actions: ['undo', 'redo'], keys: '⌘Z  ⇧⌘Z  (⌘Y)', binds: ['Mod+Z', 'Mod+Shift+Z', 'Mod+Y'] },
