@@ -2270,7 +2270,14 @@
         ? [[30, '30'], [50, '50'], [100, '100'], [200, '200'], [500, '500'], [1000, '1k'], [2000, '2k'], [5000, '5k'], [10000, '10k'], [16000, '16k']]
         : [[100, '100'], [1000, '1k'], [10000, '10k']];
       lblFreqs.forEach(([f, txt]) => {
-        ctx.fillText(txt, freqToX(f, w) + 3, h - 4);
+        const fx = freqToX(f, w);
+        if (!expanded && fx > w - 36) {
+          ctx.textAlign = 'right';
+          ctx.fillText(txt, Math.min(fx - 3, w - 18), h - 4);
+          ctx.textAlign = 'left';
+        } else {
+          ctx.fillText(txt, fx + 3, h - 4);
+        }
       });
       ctx.fillText('+12', 3, dbToY(12, h, 18) - 2);
       ctx.fillText('-12', 3, dbToY(-12, h, 18) + 9);

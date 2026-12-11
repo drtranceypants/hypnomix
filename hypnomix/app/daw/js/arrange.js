@@ -3312,7 +3312,7 @@
         const major = (gl.bar - 1) % every === 0;
         ctx.fillStyle = major ? colors['--tx2'] : colors['--tx3'];
         ctx.fillRect(x, TOP_H - (major ? 8 : 4), 1, major ? 8 : 4);
-        if (major) { ctx.fillStyle = colors['--tx1']; ctx.fillText(String(gl.bar), x + 3, TOP_H - 6); }
+        if (major && x + 22 < w) { ctx.fillStyle = colors['--tx1']; ctx.fillText(String(gl.bar), x + 3, TOP_H - 6); }
       }
     }
     // findings markers in the ruler: cluster within 10px (keeping highest severity) and sit above bar numbers
