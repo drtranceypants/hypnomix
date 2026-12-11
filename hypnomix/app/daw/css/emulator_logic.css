@@ -374,7 +374,7 @@ html[data-emulator="logic"] #logicLcd .lcd-val,
 html[data-emulator="logic"] .emu-logic-lcd .lcd-val,
 html[data-emulator="logic"] #logicLcd .emu-lcd-val,
 html[data-emulator="logic"] .emu-logic-lcd .emu-lcd-val {
-  font: 700 12.5px/1.05 var(--mono);
+  font: 700 12px/1 var(--mono);
   color: #dbeeff;
   letter-spacing: 0.03em;
 }
@@ -383,10 +383,17 @@ html[data-emulator="logic"] #logicLcd .lcd-lbl,
 html[data-emulator="logic"] .emu-logic-lcd .lcd-lbl,
 html[data-emulator="logic"] #logicLcd .emu-lcd-lbl,
 html[data-emulator="logic"] .emu-logic-lcd .emu-lcd-lbl {
-  font: 600 10.5px/1 var(--ui);
+  font: 600 8.5px/1 var(--ui);
   color: #8ab4dc;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+html[data-emulator="logic"] #logicLcd button,
+html[data-emulator="logic"] .emu-logic-lcd button {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  height: auto !important;
 }
 
 /* Purple Count-In (1234) & Metronome in Logic Control Bar */
@@ -494,17 +501,16 @@ html[data-emulator="logic"] .th.auto {
   border-left: 3px solid #f0c419;
 }
 
-html[data-emulator="logic"] .strip .pan-stereo-val .label,
-html[data-emulator="logic"] .strip .pan-stereo-val .pan-width {
+html[data-emulator="logic"] .strip .pan-stereo-val {
   display: none !important;
 }
 
 html[data-emulator="logic"] .strip .pan-stereo-row {
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
-}
-
-html[data-emulator="logic"] .strip .pan-stereo-val {
-  justify-content: center;
+  gap: 2px;
+  height: auto !important;
 }
 
 html[data-emulator="logic"] #logicInspectorPane[hidden],

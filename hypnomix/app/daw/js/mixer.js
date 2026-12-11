@@ -1216,6 +1216,7 @@
       HX.prefs && HX.prefs.set('mxShowIns', showIns);
       raf(syncStripGrid);
     });
+    if (insTog && insTog.classList) insTog.classList.add('mx-ins-tog');
     const sendsTog = secBtn('Sends', showSends, 'Show/hide Sends & Pan section on mixer strips', () => {
       showSends = !showSends;
       root.classList.toggle('mx-hide-sends', !showSends);
@@ -1622,6 +1623,7 @@
     r.chip = h('button.chip', { 'data-info': 'Track colour · click to choose', 'aria-label': 'Colour of ' + t.name, onclick: (e) => { e.stopPropagation(); colourPicker(t, r.chip); } });
     r.freezeBadge = !t.isMaster && !t.isReturn ? h('span.freeze-badge', { title: 'Frozen track', 'aria-label': 'Frozen', hidden: !t.frozen }, '❄') : null;
     r.nameSpan = h('span', { title: dispName }, dispName);
+    if (t.isMaster && emu === 'logic') { r.nameSpan.textContent = 'Stereo Out'; r.nameSpan.title = 'Stereo Out'; }
     const name = h('div.s-name', { 'data-mx-sec': 'name', 'data-info': dispName + (group ? ' · drag sideways to move' : '') },
       t.isMaster ? null : r.chip, r.nameSpan,
       r.freezeBadge,
@@ -1875,7 +1877,7 @@
     const ptOutLbl = 'Out 1-2';
     const ptAutoLbl = String((t.autoMode || 'read')).toLowerCase();
     const ptIoSec = h('div.pt-strip-io', { 'data-mx-sec': 'pt-io', 'aria-label': t.name + ' Pro Tools I/O and Automation' },
-      h('div.pt-io-row', { title: 'Input: ' + ptInLbl }, h('span.pt-io-k', null, 'I'), h('span.pt-io-v', null, ptInLbl)),
+      !t.isMaster ? h('div.pt-io-row', { title: 'Input: ' + ptInLbl }, h('span.pt-io-k', null, 'I'), h('span.pt-io-v', null, ptInLbl)) : null,
       h('div.pt-io-row', { title: 'Output: ' + ptOutLbl }, h('span.pt-io-k', null, 'O'), h('span.pt-io-v', null, ptOutLbl)),
       h('div.pt-auto-pill', { title: 'Automation Mode: ' + ptAutoLbl }, ptAutoLbl)
     );
@@ -1939,8 +1941,8 @@
       HX.bindDrag(r.panR, () => ({ trackId: t.id, param: 'panR' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 1, label: (o, v) => t.name + ' pan R ' + HX.fmtPan(v) });
       r.panSplitV = h('span.mono.sv');
 
-      r.panStereoRow = h('div.sendrow.pan-stereo-row', { hidden: isSplit }, r.panModeBtn, r.pan);
-      r.panStereoValRow = h('div.sendrow.pan-stereo-val', { hidden: isSplit }, h('span.label', { title: 'Stereo Width' }, 'W'), r.panWidth, r.panV);
+      r.panStereoRow = h('div.sendrow.pan-stereo-row', { hidden: isSplit }, r.panModeBtn, r.pan, r.panV);
+      r.panStereoValRow = h('div.sendrow.pan-stereo-val', { hidden: isSplit }, h('span.label', { title: 'Stereo Width' }, 'W'), r.panWidth, r.panWidthV);
       r.panSplitRow = h('div.sendrow.pan-split-row', { hidden: !isSplit },
         h('button.pan-mode-btn.on', {
           type: 'button',
@@ -2122,8 +2124,9 @@
     r.fader.addEventListener('contextmenu', onFaderCtx);
     r.meter.addEventListener('contextmenu', onFaderCtx);
     // Compact foot: full-width track name, Peak & dB, M/S/Arm/Freeze + A/B buttons underneath, Monitor pills
-    r.footNameTxt = h('span.s-foot-name-txt', null, dispName);
-    r.footName = h('div.s-foot-name', { title: dispName, 'data-info': dispName }, h('span.num-id', null, String(num)), h('span.s-foot-dot'), r.footNameTxt);
+    const footDispName = (t.isMaster && getEmulator() === 'logic') ? 'Stereo Out' : dispName;
+    r.footNameTxt = h('span.s-foot-name-txt', null, footDispName);
+    r.footName = h('div.s-foot-name', { title: footDispName, 'data-info': footDispName }, h('span.num-id', null, String(num)), h('span.s-foot-dot'), r.footNameTxt);
     const resetTrackPeak = (e) => {
       if (e && e.stopPropagation) e.stopPropagation();
       t.meter.pk = -100; t.meter.pkT = 0; t.meter.pkL = -100; t.meter.pkR = -100; t.meter.pkLT = 0; t.meter.pkRT = 0; t.meter.clip = false;
@@ -2277,6 +2280,7 @@
       setAttrIfChanged(r.pan, 'aria-valuenow', String(Number.isFinite(t.pan) ? t.pan : 0));
       setAttrIfChanged(r.pan, 'aria-valuetext', HX.fmtPan(t.pan));
       setTextIfChanged(r.panV, HX.fmtPan(t.pan));
+      if (r.panWidthV) setTextIfChanged(r.panWidthV, Math.round((Number.isFinite(t.panWidth) ? t.panWidth : 1) * 100) + '%');
       if (r.panWidth) {
         const w = Number.isFinite(t.panWidth) ? t.panWidth : 1;
         r.panWidth._set(Math.max(0, Math.min(1, w / 2)));

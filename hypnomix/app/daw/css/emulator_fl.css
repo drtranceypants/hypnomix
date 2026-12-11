@@ -451,6 +451,10 @@ html[data-emulator="fl"] .strip .pan-stereo-row::before {
   margin-right: auto;
 }
 
+html[data-emulator="fl"] .strip .send-pos {
+  display: none !important;
+}
+
 /* FL Studio Channel Rack: Group filter select + Swing control */
 html[data-emulator="fl"] .fl-rack-group-sel {
   height: 22px;

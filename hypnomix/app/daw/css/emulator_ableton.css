@@ -1589,9 +1589,17 @@ html[data-emulator="ableton"] #devices .dev-chain {
   -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 18px), rgba(0, 0, 0, 0.35) 100%);
 }
 
-/* Authentic Ableton Live Mixer: no per-strip insert rack (devices live in Device View) + explicit Pan label */
-html[data-emulator="ableton"] .strip .s-ins {
+/* Authentic Ableton Live Mixer: no per-strip insert rack (devices live in Device View), no per-send Post, hide Inserts toolbar button */
+html[data-emulator="ableton"] .strip .s-ins,
+html[data-emulator="ableton"] .strip .send-pos,
+html[data-emulator="ableton"] .mx-bar .mx-ins-tog {
   display: none !important;
+}
+
+/* Ableton Session View: keep Master column header ("▼Main") cleanly padded inside right edge */
+html[data-emulator="ableton"] .sg .col-h.master,
+html[data-emulator="ableton"] .sg .col-h:last-child {
+  padding-right: 8px;
 }
 
 html[data-emulator="ableton"] .strip .pan-stereo-row::before {

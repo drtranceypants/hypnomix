@@ -2277,7 +2277,7 @@
         ['plug', 'Plugin database', 'plug'],
         ['afx', 'Plugin presets', 'afx'],
         ['inst', 'Channel presets', 'inst'],
-        ['afx', 'Mixer presets', 'afx'],
+        ['afx', 'Mixer presets', 'tools'],
         ['drums', 'Packs', 'drums'],
         ['samp', 'Samples', 'samp'],
         ['clips', 'Scores', 'clips'],
