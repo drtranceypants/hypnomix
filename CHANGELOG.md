@@ -5,6 +5,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-11
+
+`1.5.1` is a fast hotfix release on top of `1.5.0` (continuing to bundle **Engine `0.6.0`**).
+
+### Fixed
+
+- **Python 3.12 / `librosa 1.0.1` pitch-detection crash (`core/fastviterbi.py`):** updated the patched `_viterbi` wrapper to accept `librosa 1.0.1`'s 4th `log_trans_threshold` argument, fixing `TypeError` failures on pitch, tuning, bassline extraction, and humanity checks in bundled Python 3.12 installers.
+- **Import parity for bypassed return Reverbs (`project/als_devices.py`):** only append the `-7 dB` return Reverb trim Utility when the Reverb itself is active (`_on(d)`).
+- **UI & portability polish (`daw/css/simple_mode.css`, `daw/js/create.js`, `daw/js/settings.js`, `app/daw_generate.py`, `project/importcheck.py`):** raised `.rvi-opt-tag` to the `10.5px` font floor, hid the un-wired Lyria generator option until live audio synthesis is hooked up, added explicit `encoding="utf-8"` for Windows text I/O, and documented `HYPNOMIX_NO_BUNDLE` in `docs/APP.md`.
+
 ## [1.5.0] - 2026-12-11
 
 `1.5.0` is a major milestone for **HypnoMix Studio** and the **AI Mixing & Mastering Engine** (continuing to bundle **Engine `0.6.0`**), delivering complete Ableton Live 12 workflow parity, **7 authentic DAW layout emulators** (adding **FL-style** and **REAPER**), a Universal Command Palette (`⇧⌘P`), 1.8× faster boot & sub-frame view/emulator switching, Review Intake & Taste learning, and the **Humanity Budget** gate.
