@@ -45,7 +45,7 @@
   const INS_MAX_SLOTS = 4;
   const INS_DEFAULT_SLOTS = 4;
   const raf = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : fn());
-  let root, refs = {}, showDelay = false, insPages = {}, hasAutoScrolled = false, currentInsSlots = INS_DEFAULT_SLOTS, mxRO = null;
+  let root, refs = {}, showDelay = false, showCpu = !!(HX.prefs && HX.prefs.get && HX.prefs.get('mxShowCpu', false)), insPages = {}, hasAutoScrolled = false, currentInsSlots = INS_DEFAULT_SLOTS, mxRO = null;
   /* Mixer defaults to showing grouped tracks (group buses collapsed) rather than every child member strip */
   let mxGroupsOnly = true;
   if (S && S.ui) {
@@ -232,6 +232,26 @@
       if (refs[id].delayRow) refs[id].delayRow.hidden = !showDelay;
     }
     return showDelay;
+  };
+  function estimateTrackCpuPct(t) {
+    if (!t || t.mute || t.frozen) return 0;
+    if (typeof t.cpuPct === 'number' && Number.isFinite(t.cpuPct)) return Math.max(0, Math.min(100, Math.round(t.cpuPct)));
+    const activeDevs = Array.isArray(t.devices) ? t.devices.filter((d) => d && d.on !== false).length : 0;
+    const base = t.isMaster ? 2 : (t.kind === 'midi' ? 3 : 1);
+    const devWeight = activeDevs * 4;
+    const sendWeight = Array.isArray(t.sends) ? t.sends.filter((s) => s && (s.db == null ? (s.v || 0) > 0.01 : s.db > -59)).length : 0;
+    return Math.min(100, base + devWeight + sendWeight);
+  }
+  HX.togglePerformanceImpact = function (force) {
+    showCpu = force === undefined ? !showCpu : !!force;
+    if (S && S.ui) S.ui.showTrackCpu = showCpu;
+    if (HX.prefs && HX.prefs.set) HX.prefs.set('mxShowCpu', showCpu);
+    const btn = HX.$('#btnTrackCpu');
+    if (btn) { btn.classList.toggle('on', showCpu); btn.setAttribute('aria-pressed', String(showCpu)); }
+    for (const id in refs) {
+      if (refs[id].cpuRow) refs[id].cpuRow.hidden = !showCpu;
+    }
+    return showCpu;
   };
 
   /* ── A/B crossfader (curves: constant_power, linear, transition, cut; -1.0 = full A, 0 = centre, +1.0 = full B) ── */
@@ -1156,6 +1176,15 @@
       'data-info': 'Track delay (D) · show/hide per-track -500 to +500 ms delay offset',
       onclick: () => HX.toggleTrackDelay(),
     }, 'Delay');
+    const cpuBtn = h('button.btn.ghost.mx-bar-btn.mx-sec-btn.mx-cpu-tog' + (showCpu ? '.on' : ''), {
+      id: 'btnTrackCpu',
+      type: 'button',
+      'aria-label': 'Performance Impact (per-track CPU)',
+      'aria-pressed': String(showCpu),
+      title: 'Show/hide per-track Performance Impact CPU meters (Live 12 C)',
+      'data-info': 'Performance Impact (C) · show/hide per-track DSP CPU load meters on mixer strips',
+      onclick: () => HX.togglePerformanceImpact(),
+    }, 'CPU');
     const xfTog = secBtn('X-Fade', showXf, 'Show/hide A/B crossfader assignments & master crossfader', () => {
       showXf = !showXf;
       root.classList.toggle('mx-hide-xf', !showXf);
@@ -1210,7 +1239,7 @@
       onclick: () => HX.resetPeaks && HX.resetPeaks(),
     }, 'Reset peaks');
     const mxBar = h('div.mx-bar', null,
-      widthCtl, secGrp, ioTog, dBtn, xfTog, safetyGrp,
+      widthCtl, secGrp, ioTog, dBtn, cpuBtn, xfTog, safetyGrp,
       h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
       addGrp, streamAddEl, resetPkBtn);
     const mxRow = h('div.mx-row.mx-strips');
@@ -2061,10 +2090,16 @@
         r.monPills.style.maxWidth = '100%';
       }
     }
+    const cpuSegs = [0, 1, 2, 3, 4, 5].map(() => h('i.s-cpu-seg'));
+    const cpuPctLbl = h('span.s-cpu-val.num', null, '0%');
+    r.cpuSegs = cpuSegs;
+    r.cpuPctLbl = cpuPctLbl;
+    r.cpuRow = h('div.s-cpu', { title: 'Track Performance Impact (estimated DSP load)' }, h('span.s-cpu-bars', { 'aria-hidden': 'true' }, ...cpuSegs), cpuPctLbl);
+    r.cpuRow.hidden = !showCpu;
     const monSlot = r.monPills || (t.isMaster ? xfRow : h('div.row.s-foot-spacer.s-foot-mon-spacer', { 'aria-hidden': 'true' }));
     const btnsSlot = t.isMaster ? null : btnRow;
     const xfSlot = t.isMaster ? null : xfRow;
-    el.append(h('div.s-foot', { 'data-mx-sec': 'btns' }, r.footName, readoutsRow, btnsSlot, xfSlot, monSlot, r.delayRow || null));
+    el.append(h('div.s-foot', { 'data-mx-sec': 'btns' }, r.footName, readoutsRow, btnsSlot, xfSlot, monSlot, r.delayRow || null, r.cpuRow));
     if (HX.streamOut && HX.streamOut.isStreamBus(t)) HX.streamOut.mountStrip(t, el, r);
     HX.watchVisible(el);
     refs[t.id] = r; sync(t);
@@ -2221,6 +2256,19 @@
     }
     if (r.delayInp) r.delayInp.value = String(t.delayMs || 0);
     if (r.delayRow) r.delayRow.hidden = !showDelay;
+    if (r.cpuRow) {
+      r.cpuRow.hidden = !showCpu;
+      const pct = estimateTrackCpuPct(t);
+      const lit = pct <= 0 ? 0 : Math.min(6, Math.max(1, Math.ceil(pct / 12)));
+      if (r.cpuSegs) {
+        for (let i = 0; i < r.cpuSegs.length; i++) {
+          const on = i < lit;
+          r.cpuSegs[i].classList.toggle('on', on);
+          r.cpuSegs[i].classList.toggle('hot', on && i >= 4);
+        }
+      }
+      setTextIfChanged(r.cpuPctLbl, t.frozen ? '❄ 0%' : (pct + '%'));
+    }
   }
 
   HX.on('param', (op) => {

@@ -131,6 +131,48 @@ console.log(JSON.stringify({ saved: !!saved, loaded, fieldsAfter, listedBefore, 
         self.assertEqual(res["listedBefore"], ["Vocal Tracking"])
         self.assertEqual(res["listedAfter"], [])
 
+    def test_live12_tuning_systems_and_scala_scl_parser(self) -> None:
+        script = _harness() + r"""
+load('util.js');
+load('tuning_systems.js');
+const T = window.HX.tuning;
+const a4Std = Math.round(T.midiToHz(69) * 100) / 100;
+T.setSystem('12-tet-432');
+const a4_432 = Math.round(T.midiToHz(69) * 100) / 100;
+T.setSystem('just-5');
+const justFifthRatio = Math.round((T.midiToHz(67) / T.midiToHz(60)) * 10000) / 10000;
+const scl = [
+  '! test_pentatonic.scl',
+  'Test 5-note Just Pentatonic',
+  ' 5',
+  '!',
+  ' 9/8',
+  ' 5/4',
+  ' 3/2',
+  ' 5/3',
+  ' 2/1',
+].join('\n');
+const loaded = T.loadScl(scl, 'Just Penta');
+const octRatio = Math.round((T.midiToHz(65) / T.midiToHz(60)) * 10000) / 10000;
+console.log(JSON.stringify({
+  presetCount: T.PRESETS.length,
+  a4Std,
+  a4_432,
+  justFifthRatio,
+  loadedCount: loaded ? loaded.cents.length : 0,
+  octRatio,
+  activeSys: T.getSystem(),
+}));
+"""
+        res = _run_node(script)
+        self.assertGreaterEqual(res["presetCount"], 13)
+        self.assertAlmostEqual(res["a4Std"], 440.0, places=1)
+        self.assertAlmostEqual(res["a4_432"], 432.0, places=1)
+        self.assertAlmostEqual(res["justFifthRatio"], 1.5, places=3)
+        self.assertEqual(res["loadedCount"], 5)
+        self.assertAlmostEqual(res["octRatio"], 2.0, places=3)
+        self.assertEqual(res["activeSys"], "custom")
+
 
 if __name__ == "__main__":
     unittest.main()

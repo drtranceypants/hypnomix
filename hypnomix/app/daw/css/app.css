@@ -8775,3 +8775,18 @@ footer.status .ptog.gen-pill.on {
 #app[data-hide-hdr-pan="1"] .th .emu-logic-pan { display: none !important; }
 #app[data-hide-hdr-meter="1"] .th .meter-v { display: none !important; }
 #app[data-hide-hdr-auto="1"] .th .tog.au { display: none !important; }
+
+/* ── Ableton Live 12 Tuning Systems (.scl) & Mixer Performance Impact (CPU) ── */
+.sk-tuning-wrap { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.sk-tuning-sel { width: 100%; height: 24px; padding: 0 6px; border: 1px solid var(--line2); border-radius: var(--r2); background: var(--bg0); color: var(--tx0); font-size: 11px; }
+.sk-tuning-row { display: flex; align-items: center; gap: 6px; }
+.sk-tuning-a4-lbl { font-size: 10.5px; color: var(--tx2); white-space: nowrap; }
+.sk-tuning-a4 { width: 58px; height: 22px; padding: 0 4px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg0); color: var(--tx0); font-size: 11px; }
+.sk-tuning-info { font-size: 10.5px; color: var(--tx3); }
+.strip .s-cpu { display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%; padding: 2px 3px 0; }
+.strip .s-cpu[hidden] { display: none !important; }
+.strip .s-cpu-bars { display: inline-flex; align-items: center; gap: 2px; flex: 1 1 auto; }
+.strip .s-cpu-seg { display: inline-block; flex: 1 1 0; height: 5px; border-radius: 1px; background: var(--bg0); border: 1px solid var(--line); }
+.strip .s-cpu-seg.on { background: var(--ok, #52c97a); border-color: transparent; }
+.strip .s-cpu-seg.on.hot { background: var(--warn, #f5a623); }
+.strip .s-cpu-val { font-size: 10.5px; color: var(--tx2); white-space: nowrap; }

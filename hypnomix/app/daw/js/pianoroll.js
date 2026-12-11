@@ -119,7 +119,9 @@
       const now = previewCtx.currentTime;
       const freq = (HX.midiTools && HX.midiTools.midiNoteToFreq && state.tuningId && state.tuningId !== '12tet')
         ? HX.midiTools.midiNoteToFreq(p, state.tuningId)
-        : (440 * Math.pow(2, (p - 69) / 12));
+        : ((HX.tuning && typeof HX.tuning.midiToHz === 'function')
+          ? HX.tuning.midiToHz(p)
+          : (440 * Math.pow(2, (p - 69) / 12)));
       const amp = Math.max(0.03, Math.min(0.22, ((vel != null ? vel : 100) / 127) * 0.18));
       const osc1 = previewCtx.createOscillator();
       const osc2 = previewCtx.createOscillator();
