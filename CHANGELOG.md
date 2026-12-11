@@ -5,13 +5,33 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-11
+
+`1.5.0` is a major milestone for **HypnoMix Studio** and the **AI Mixing & Mastering Engine** (continuing to bundle **Engine `0.6.0`**), delivering complete Ableton Live 12 workflow parity, **7 authentic DAW layout emulators** (adding **FL Studio** and **REAPER**), a Universal Command Palette (`⇧⌘P`), 1.8× faster boot & sub-frame view/emulator switching, Review Intake & Taste learning, and the **Humanity Budget** gate.
+
 ### Added
 
+- **7 Authentic DAW Layout Emulators (`daw/css/emulator_fl.css`, `daw/css/emulator_reaper.css`, `daw/js/emulator.js`, `daw/js/emulator_behaviors.js`):** added full **FL Studio** (`PAT/SONG`, Playlist tools `P/B/D/T/C/E/Z`, `F5–F9` window shortcuts, dynamic Hint Panel, emerald mute LEDs) and **REAPER** (dark transport LCD, `X-Fade/Ripple/Snap/Lock/Env` toolbar, `L` lock) alongside overhauled **Ableton Live 12**, **Logic Pro** (interactive Dual Channel Strip), **Pro Tools** (`F6+F7` Smart Tool), **GarageBand**, and **HypnoMix Native**.
+- **Universal DAW Command Palette (`⇧⌘P`, `daw/js/command_palette.js`):** instant fuzzy search across all 208 Browser devices (Audio FX, MIDI FX, Instruments, HypnoMix tools), views, all 7 layout emulators, themes, tracks, locators, and 14+ pro Live 12 actions with atomic undo.
+- **Full Ableton Live 12 Feature Parity (`daw/js/tuning_systems.js`, `daw/js/pianoroll.js`, `daw/js/devices.js`, `daw/js/browser.js`):**
+  - **Tuning Systems & Microtonality:** 13 built-in tuning presets, Scala `.scl` parser/importer, and custom A4 reference Hz.
+  - **All 22 Live 12 Piano Roll Transforms & Generators:** wired Glissando, Ornament (Hits/Trill/Scale-Aware), Span (Stretch/Fixed/Legato/Offset/Variation), and Connect (Passing Notes/Rate/Density/Scale-Aware) with atomic undo.
+  - **Live 12 Device, Browser & Session Tools:** `⌘D` Duplicate Device with parameter copy, inline Device A/B compare, Rack Zones & Macro lock/rename, Mixer Performance Impact CPU meters, `⇧⌘I` Consolidate Time to New Scene, 36 Song Key scales + MIDI FX scale awareness, Headphone Auto-Preview, Smart Filter Facets, Saved Browser Views, Master `Mono/Dim` (`dimDb`), and 1-click Export Quick Presets.
+- **Ultimate Customization Suite & Beginner Quick-Start (`daw/js/themes.js`, `daw/js/shortcuts.js`, `daw/css/simple_mode.css`):** live Custom Theme Color Builder, UI Density (`Compact / Default / Cozy`), JSON theme import/export, Shortcut Search/Rebind/Export, Custom Saved Workspaces, Track Header field toggles, and Simple Mode beginner Quick-Start bar (`+ Audio`, `+ Instrument`, `Sounds & FX`).
+- **Humanity Budget Check & Gate (`hypnomix humanity`):** checks whether pitch/timing fixes kept the human feel in vocal, instrument, and mix takes, with an automatic gate in `fix` that shrinks or drops tuned takes that cost too much feel.
+- **Clip-Level Timing Offset & Drift Findings (`workflow/timing.py`):** detects per-clip timing offset and drift with A/B previews and scan flags.
 - **Review intake and "Train on my taste" (`daw/js/review_intake.js`, `app/dawintake.py`):** before a scan Review asks a few plain questions (genre guessed from the song, polish, pitch, timing, loudness, vocal level, brightness, optional reference songs), pre-filled from the song's last answers and your most common recent ones. Simple Mode shows two questions and one "Make it release-ready" button; Advanced Mode shows the full set, per-tool amounts and a "Work with me" switch. Answers go to the scan folder as `intake.json` and map onto the existing tuning/timing amounts, loudness target and `--like`. "Train on my taste" reads your projects and finished songs and lists your habits in plain words, each with a keep switch; kept habits pull targets part-way toward yours. Undo: delete `review-intake.json` / `review-taste.json` in the HypnoMix home folder, or switch the habits off.
 - **The intake answers now steer the tools (`workflow/intake.py`, `--intake` on `balance`, `automix`, `master`, `vocallevel` and `tonal check`):** Vocal level moves the lead -1.5 / 0 / +1.5 dB against the band; Brightness leans the master's tonal target and the tonal check by -1 / 0 / +1 dB (a tilted copy in the scan folder, nothing without a target); Genre only pre-fills loudness and brightness (your answer or a 3-of-5 habit wins); kept taste habits (vocal vs band level, pan width, reverb send, loudness, harmony depth) move defaults half-way toward your own range, never past it. Taste also reads REAPER and HypnoMix Studio projects (faders, pans, plug-in names). Way back: choose the middle answers, untick a habit or forget the taste; the tools run unchanged without `--intake`.
+
 ### Changed
 
+- **~1.8× Faster DAW Boot, Sub-Frame Switching & Zero-Alloc 60 FPS Hot Loops (`daw/js/arrange.js`, `daw/js/clips.js`, `daw/js/devices.js`, `daw/js/mixer.js`, `app/daw.py`):** cold boot `840 ms → ~460 ms`, 45-switch stress `25.4 ms → ~13.2 ms`, warm view/emulator switches `0.5–12.9 ms` / `6.4–11.1 ms`, lazy offscreen rendering, hidden-tab rAF/timer pause, eliminated `/mcp` RPC triple JSON serialization, cached `daw.json`, and hardened CoreAudio ctypes bindings.
 - **Faster first scan, same findings (`session/render.py`, `session/names.py`, `workflow/scan.py`, `workflow/scan_project.py`, `core/fastviterbi.py`):** a track's clips render side by side (`HYPNOMIX_RENDER_JOBS`, `1` = one at a time), `hypnomix name` measures audio tracks in worker processes (`--jobs 1` = one after the other), the recordings check warms the source files' sound in worker processes, the slowest checks start first, librosa's pitch decoder skips work that cannot change its answer (`HYPNOMIX_FAST_VITERBI=0` = librosa's own; path and probability identical), and the render cache cap is 6 GB when the disk has 24 GB or more free (2 GB otherwise; a 40-track song needs 2 to 3 GB, so the old cap re-rendered every scan).
+
+### Fixed
+
+- **Zero-Overflow Mixers, Unclipped Automation Headers & 13-Theme WCAG AA Polish:** collapsed 161px dead Master spacer (`mxOverflowY: 0`, 3× taller Master fader), unclipped `+6` scale tick, styled `.auto-add-sub` (`20×22px`) & unclipped `● Fader | Shape… | Read` across all 7 emulators, portaled overflowed `.top-pop` submenus (`#songKeyPop` inside `More ▾`), fixed `Simple ↔ Advanced` `#transport` overflow, eliminated deferred Mixer scroll-reset race, eradicated 118 contrast defects across all 13 themes, and replaced `.innerHTML` SVG sinks with pure DOM `createElementNS`.
+- **Import Reverb Trim:** trimmed return Live Reverb by `-7 dB` (measured against Live's own export) for closer Ableton `.als` import parity.
 
 ## [1.4.1] - 2026-12-10
 
