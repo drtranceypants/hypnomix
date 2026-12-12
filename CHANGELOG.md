@@ -5,6 +5,33 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-12
+
+`1.8.0` adds a Polyrhythmic Step Sequencer, Loudness-Matched Reference Track A/B Deck, Strip Silence & Dynamic Split,
+Streaming Loudness Target & Metadata Export, 13-theme WCAG contrast polish, uniform button corners across every DAW layout,
+middle-truncated mixer names, and a broader real-browser CI suite (continuing to bundle **Engine `0.6.0`**).
+
+### Added
+- **Polyrhythmic Step Sequencer (`Steps` in the status bar · `⌥⇧Q`):** tactile 8-row drum & synth pattern grid with
+  per-row polyrhythmic step lengths (4–32 steps), per-step Velocity, Probability (%), and Ratchet (1×/2×/3×/4×),
+  per-row Euclidean rhythm generator, Swing, 8 genre presets, zero-latency WebAudio drum preview, and 1-click
+  **Print to MIDI Clip**.
+- **Reference Track A/B Deck (`Options ▾ → Reference Track A/B Deck…` · `⌥⇧R`):** load up to 4 local reference tracks
+  (or built-in Pink Noise tonal calibration), auto-match loudness to target LUFS, instant-toggle Mix ↔ Reference
+  (automatically muting the mix while auditioning the reference), store and jump between 4 section cue points
+  (Intro / Verse / Chorus / Drop), and view a live Reference FFT Spectrum.
+- **Strip Silence & Dynamic Split (`⌃X` or Command Palette):** analyze selected audio clips with live waveform
+  threshold preview, adjustable Threshold (dB), Min Silence (ms), Pre/Post Pad (ms), Min Clip Length, and Auto Fade
+  In/Out (beats), advancing each kept slice's source offset cleanly.
+- **Streaming Loudness Targets & Release Metadata in Export Audio (`⇧⌘R`):** master exports now support ITU-R BS.1770
+  K-weighted loudness targets (`-14 LUFS` Spotify/YouTube, `-16 LUFS` Apple Music, `-9 LUFS` Club/EDM, `-23 LUFS`
+  Broadcast) with a 4× oversampled true-peak ceiling guard (`-1.0 / -0.5 / -0.1 dBTP`), plus optional release metadata
+  tagging (Title, Artist, Album, BPM, Key, ISRC).
+- **Expanded Real-Browser CI Pipeline:** added permanent Playwright Chromium gates for all 13 themes' WCAG contrast
+  (`test_theme_contrast_browser.py`), button corner consistency across all 7 DAW layouts (`test_button_corners.py`),
+  Step Sequencer / Reference Deck / Strip Silence E2E (`test_step_sequencer_browser.py`), and interactive menu/modal/DOM
+  hygiene (`test_interactive_controls_ci_v180.py`).
+
 ### Changed
 - Tune & Align: playing the same preview again (switching Original/Tuned, replaying a note) answers at once from
   the last render instead of rendering it again; any change to the notes, the span, the options or the file renders anew.
@@ -16,6 +43,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   for pushes only, never for pull requests.
 
 ### Fixed
+- **13-Theme WCAG Contrast:** fixed low-contrast controls across Light, Paper, Session-Classic, and High-Contrast themes
+  (DJ knob On buttons, Looper wheel hub labels, Modular Rack toolbar native-load button, Paper automation/monitor pills,
+  and High-Contrast active toolbar & silver Eurorack jack labels).
 - Every button has the same rounded corners in every view and DAW layout. Before, several DAW emulator
   layouts drew many buttons square, Demo, Simple, Ask AI and the Assistant's suggestions were pills, and Mute, Solo and
   Arm were round, next to buttons rounded anywhere from 1 to 7 px. Circles drawn on purpose (the Looper's record wheel,

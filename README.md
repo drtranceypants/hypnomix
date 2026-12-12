@@ -26,6 +26,14 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
+## What's new in v1.8.0
+
+- **Polyrhythmic Step Sequencer (`Steps` · `⌥⇧Q`):** 8-row tactile pattern grid with per-row step lengths (4–32), Euclidean rhythm fills, per-step Velocity, Probability, and Ratchets (1×–4×), Swing, built-in WebAudio drum preview, and 1-click Print to MIDI Clip.
+- **Reference Track A/B Deck (`⌥⇧R`):** load up to 4 commercial reference tracks (or Pink Noise calibration), auto-match loudness, jump between 4 section cue points, and instant-toggle Mix ↔ Reference with a live FFT spectrum.
+- **Strip Silence & Dynamic Split (`⌃X`):** clean vocal breaths and silent gaps with live waveform threshold preview, pre/post padding, and auto-fades.
+- **Streaming Loudness Targets & Release Metadata Export (`⇧⌘R`):** export masters straight to `-14 / -16 / -9 / -23 LUFS` with a 4× oversampled true-peak ceiling guard and embedded release metadata tags.
+- **13-Theme Contrast & UI Polish:** fixed contrast across Light, Paper, Session-Classic, and High-Contrast themes, unified rounded button corners across all 7 DAW layouts, middle-truncated long mixer track names, and added 4 new real-browser Playwright CI gates.
+
 ## What's new in v1.7.0
 
 `v1.7.0` adds three big Studio tools and polishes the whole interface (see [CHANGELOG.md](CHANGELOG.md)):
