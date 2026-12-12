@@ -10,7 +10,22 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-os.environ.setdefault("HYPNOMIX_NO_CACHE", "1")
+# never write the pitch cache from these tests; set while this module runs only (an import-time setting leaked into
+# every other test the runner loaded in the same process and turned their caches off)
+_NO_CACHE_BEFORE = None
+
+
+def setUpModule():
+    global _NO_CACHE_BEFORE
+    _NO_CACHE_BEFORE = os.environ.get("HYPNOMIX_NO_CACHE")
+    os.environ["HYPNOMIX_NO_CACHE"] = "1"
+
+
+def tearDownModule():
+    if _NO_CACHE_BEFORE is None:
+        os.environ.pop("HYPNOMIX_NO_CACHE", None)
+    else:
+        os.environ["HYPNOMIX_NO_CACHE"] = _NO_CACHE_BEFORE
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
