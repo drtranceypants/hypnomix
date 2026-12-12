@@ -3478,8 +3478,10 @@
     const el = HX.$('#verLabel'); if (!el) return;
     const app = window.HX_VERSION && !/^__/.test(window.HX_VERSION) ? 'v' + window.HX_VERSION : '';
     const eng = HX.mcp.connected ? HX.realEngineVersion(HX.mcp.serverInfo) : '';
-    el.textContent = app + (app && eng ? ' · ' : '') + (eng ? 'engine ' + eng : '');
-    el.hidden = !el.textContent;
+    const txt = app + (app && eng ? ' · ' : '') + (eng ? 'engine ' + eng : '');
+    if (el.textContent === txt && el.hidden === !txt) return;   /* unchanged: no toolbar re-fit (setConn calls this often) */
+    el.textContent = txt;
+    el.hidden = !txt;
     if (HX.reflowToolbars) HX.reflowToolbars();
   }
   function setConn(state, label) {
