@@ -12,6 +12,7 @@ import tests.test_browser_chaos_and_perf_v170 as _chaos  # module import, so its
 HEIGHT = "(() => [Math.round(document.querySelector('#taPanel').getBoundingClientRect().height), parseInt(getComputedStyle(document.querySelector('.app')).paddingBottom, 10)])()"
 
 
+@unittest.skipUnless(_chaos.HAVE_PW or _chaos.REQUIRED, "Playwright is not installed (pip install playwright)")
 class TuneAlignPanelHeight(unittest.TestCase):
     setUpClass = classmethod(_chaos.BrowserChaosAndPerf.setUpClass.__func__)
     tearDownClass = classmethod(_chaos.BrowserChaosAndPerf.tearDownClass.__func__)

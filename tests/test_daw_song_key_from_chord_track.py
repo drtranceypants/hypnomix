@@ -13,6 +13,7 @@ import unittest
 import tests.test_browser_chaos_and_perf_v170 as _chaos  # module import, so its test class is not collected here too
 
 
+@unittest.skipUnless(_chaos.HAVE_PW or _chaos.REQUIRED, "Playwright is not installed (pip install playwright)")
 class SongKeyFromChordTrack(unittest.TestCase):
     setUpClass = classmethod(_chaos.BrowserChaosAndPerf.setUpClass.__func__)
     tearDownClass = classmethod(_chaos.BrowserChaosAndPerf.tearDownClass.__func__)
