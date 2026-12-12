@@ -92,11 +92,11 @@ jobs:
           ARCH: ${{ matrix.arch }}
           EDITION: ${{ matrix.edition }}
         run: |
-          # build_dmg.sh builds the app in packaging/build/mac-<arch>-<edition>/Hypnomix.app
-          py="packaging/build/mac-$ARCH-$EDITION/Hypnomix.app/Contents/Resources/python/bin/python3"
+          # build_dmg.sh builds the app in packaging/build/mac-<arch>-<edition>/dmg/Hypnomix.app
+          py="$PWD/packaging/build/mac-$ARCH-$EDITION/dmg/Hypnomix.app/Contents/Resources/python/bin/python3"
           if [ ! -x "$py" ]; then
-            echo "::warning::Crash smoke SKIPPED: no bundled python3 at $py"
-            exit 0
+            echo "::error::Crash smoke: no bundled python3 at $py (did the app layout change? update this path)"
+            exit 1
           fi
           if ! "$py" -c "import hypnomix" 2>/dev/null; then
             echo "::warning::Crash smoke SKIPPED: the bundled Python cannot be run on this runner (an Intel build on Apple silicon without Rosetta?)"

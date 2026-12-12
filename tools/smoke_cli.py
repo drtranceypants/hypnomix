@@ -200,7 +200,7 @@ def main(argv=None):
     ap.add_argument("--quick", action="store_true", help="a faster subset of the commands")
     ap.add_argument("--keep", action="store_true", help="keep the temporary folder (printed at the end)")
     a = ap.parse_args(argv)
-    python = a.python
+    python = os.path.abspath(a.python) if os.sep in a.python else a.python   # the commands run in a temp folder
     tmp = Path(tempfile.mkdtemp(prefix="hypnomix-smoke-"))
     home = tmp / "hm"
     env = dict(os.environ)
