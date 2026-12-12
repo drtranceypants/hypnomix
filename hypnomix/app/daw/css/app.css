@@ -9731,3 +9731,7 @@ footer.status .ptog.gen-pill.on {
   scrollbar-width: thin;
   scrollbar-color: var(--line2) transparent;
 }
+
+/* While a view switch settles (about a tenth of a second), panels appear at once instead of fading/sliding:
+   dozens of transitions starting together on a newly shown view cost 60–70 ms frames. */
+.view-switching *, .view-switching *::before, .view-switching *::after { transition: none !important; }
