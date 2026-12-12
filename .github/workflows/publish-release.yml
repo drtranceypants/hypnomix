@@ -64,7 +64,7 @@ jobs:
           uv pip install --upgrade ".[assistant]"
           uv pip list | grep -i -E "^(librosa|numpy|scipy|numba|soundfile) " || true
       - name: Crash smoke test (real commands on made-up audio)
-        run: .venv/bin/python tools/smoke_cli.py
+        run: .venv/bin/python tools/smoke_cli.py --require-rubberband
 
   publish:
     needs: smoke          # no `if:` and nothing that skip_checks can change: a failing smoke stops the release

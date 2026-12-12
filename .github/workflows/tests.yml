@@ -166,4 +166,4 @@ jobs:
           uv pip list | grep -i -E "^(librosa|numpy|scipy|numba|soundfile) " || true
       - name: Crash smoke test (real commands on made-up audio)
         shell: bash
-        run: .venv/bin/python tools/smoke_cli.py
+        run: .venv/bin/python tools/smoke_cli.py --require-rubberband

@@ -199,6 +199,8 @@ def main(argv=None):
     ap.add_argument("--python", default=sys.executable, help="the Python to test (default: this one)")
     ap.add_argument("--quick", action="store_true", help="a faster subset of the commands")
     ap.add_argument("--keep", action="store_true", help="keep the temporary folder (printed at the end)")
+    ap.add_argument("--require-rubberband", action="store_true",
+                    help="fail (instead of skip) a command that stops because Rubber Band is not installed")
     a = ap.parse_args(argv)
     python = os.path.abspath(a.python) if os.sep in a.python else a.python   # the commands run in a temp folder
     tmp = Path(tempfile.mkdtemp(prefix="hypnomix-smoke-"))
@@ -226,10 +228,15 @@ def main(argv=None):
         helps = [] if a.quick else [(f"{n} --help", [n, "--help"], (0,)) for n in names]
         if a.quick:
             helps = [(f"{n} --help", [n, "--help"], (0,)) for n in ("tune", "vocalign", "alignset")]
-        total = 0
+        total = skipped = 0
         for label, args, ok in jobs + helps:
             why, dt, out = run_one(python, env, label, args, ok, home, 600 if not label.endswith("--help") else 120, work)
             total += 1
+            if (why and why.startswith("exit code") and "needs Rubber Band" in out and "not installed" in out
+                    and not a.require_rubberband):      # a clean, explained refusal, not a crash
+                skipped += 1
+                print("skip  %-40s %5.1f s  Rubber Band is not installed here" % (label, dt))
+                continue
             if why:
                 fails.append((label, why))
                 print("FAIL  %-40s %5.1f s  %s" % (label, dt, why))
@@ -239,7 +246,7 @@ def main(argv=None):
             else:
                 print("ok    %-40s %5.1f s" % (label, dt))
         print()
-        print("%d commands run, %d failed" % (total, len(fails)))
+        print("%d commands run, %d failed%s" % (total, len(fails), ", %d skipped (no Rubber Band)" % skipped if skipped else ""))
         for label, why in fails:
             print("  FAILED: %s: %s" % (label, why))
         if a.keep:
