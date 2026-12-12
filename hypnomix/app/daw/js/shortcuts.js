@@ -85,7 +85,7 @@
     },
     gb: {
       id: 'gb',
-      name: 'GarageBand',
+      name: 'GB-style',
       actions: {
         play: { keys: 'Space', binds: ['Space'] },
         record: { keys: 'R', binds: ['R'] },

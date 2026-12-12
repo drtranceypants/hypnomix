@@ -209,17 +209,17 @@ class TestAlsP0ImporterFixes(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="hypnomix-mpe-stem-") as td:
             root = Path(td)
-            als_path = root / "Hollow.als"
+            als_path = root / "Demo Song.als"
             als_path.write_bytes(b"")
             ref_dir = root / "import-reference"
             ref_dir.mkdir()
-            stem_wav = ref_dir / "Hollow ref 2-Equator2.wav"
+            stem_wav = ref_dir / "Demo Song ref 2-Equator2.wav"
             sf.write(str(stem_wav), np.zeros((4800, 2), dtype=np.float32), 48000)
 
             song = {"path": als_path, "tracks": [], "bpm": 106.0, "tempo": [], "meter": (4, 4)}
             w = A2A.Writer(song, root / "out", 48000, lambda *a: None, dry_midi_stems=False)
 
-            # Matches both "2-Equator2" and unnumbered "Equator2" against "Hollow ref 2-Equator2.wav"
+            # Matches both "2-Equator2" and unnumbered "Equator2" against "Demo Song ref 2-Equator2.wav"
             hit_num, why_num = w._match_stem_in_dir(ref_dir, "2-Equator2")
             hit_plain, why_plain = w._match_stem_in_dir(ref_dir, "Equator2")
             self.assertEqual(hit_num, stem_wav)
@@ -249,7 +249,7 @@ class TestAlsP0ImporterFixes(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="hypnomix-all-midi-stems-") as td:
             root = Path(td)
-            als_path = root / "Hollow.als"
+            als_path = root / "Demo Song.als"
             als_path.write_bytes(b"")
             song = {"path": als_path, "tracks": [], "bpm": 106.0, "tempo": [], "meter": (4, 4)}
             w = A2A.Writer(song, root / "out", 48000, lambda *a: None, dry_midi_stems=True)

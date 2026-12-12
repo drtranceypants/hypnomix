@@ -88,7 +88,7 @@ html:root[data-emulator="pt"][data-theme][data-scheme] {
   --pt-bevel-out: inset 0 1px 0 rgba(255, 255, 255, .12), inset 0 -1px 0 rgba(0, 0, 0, .42), 0 1px 1px rgba(0, 0, 0, .35);
   --pt-bevel-in: inset 0 1px 3px rgba(0, 0, 0, .72), 0 1px 0 rgba(255, 255, 255, .06);
 
-  /* Authentic Pro Tools Edit Mode & Track Status Colors */
+  /* Authentic PT-style Edit Mode & Track Status Colors */
   --pt-shuffle: #c83c3c;
   --pt-slip: #3ea65b;
   --pt-spot: #d9822b;
@@ -655,7 +655,7 @@ html[data-emulator="pt"] .emu-bar-pt .pt-counter-sub .num {
   text-shadow: 0 0 4px rgba(72, 201, 107, .28);
 }
 
-/* Pro Tools Start/End/Length & Grid/Nudge Recessed Readout Boxes */
+/* PT-style Start/End/Length & Grid/Nudge Recessed Readout Boxes */
 html[data-emulator="pt"] .emu-bar-pt .pt-sel-boxes,
 html[data-emulator="pt"] .emu-bar-pt .emu-pt-sel,
 html[data-emulator="pt"] .emu-bar-pt .pt-grid-nudge,
@@ -875,7 +875,7 @@ html[data-emulator="pt"] .th .meter-v {
   border-radius: 1px;
 }
 
-/* Pro Tools waveform & read mini-selectors in track header */
+/* PT-style waveform & read mini-selectors in track header */
 html[data-emulator="pt"] .th .emu-pt-view-sel,
 html[data-emulator="pt"] .th .emu-pt-auto-sel,
 html[data-emulator="pt"] .th .pt-mini-sel {
@@ -1013,7 +1013,7 @@ html[data-emulator="pt"] .view-mixer {
   background: #12151b;
 }
 
-/* Hide generic top mixer toolbar in Pro Tools Mix Window */
+/* Hide generic top mixer toolbar in PT-style Mix Window */
 html[data-emulator="pt"] .view-mixer .mx-bar,
 html[data-emulator="pt"] .view-mixer .mix-bar {
   display: none !important;
@@ -1027,7 +1027,7 @@ html[data-emulator="pt"] .strip {
   box-shadow: inset 1px 0 0 rgba(255, 255, 255, .05);
 }
 
-/* Authentic Pro Tools Mix Strip Order:
+/* Authentic PT-style Mix Strip Order:
    Inserts A-E -> Sends A-E -> I/O -> Pan -> ● I S M -> Fader+Meter -> Colored Nameplate at BOTTOM */
 html[data-emulator="pt"] .strip > [data-mx-sec="ins"],
 html[data-emulator="pt"] .strip > .st-ins,
@@ -1066,7 +1066,7 @@ html[data-emulator="pt"] .strip > .fader-wrap {
   min-height: 180px;
 }
 
-/* Hide Ableton-only strip controls & duplicate pan button in Pro Tools Mix Window */
+/* Hide Ableton-only strip controls & duplicate pan button in PT-style Mix Window */
 html[data-emulator="pt"] .strip .s-mon,
 html[data-emulator="pt"] .strip .mon-grp,
 html[data-emulator="pt"] .strip .mon-pills,
@@ -1510,7 +1510,7 @@ html[data-emulator="pt"] .auto-hdr .th-name b {
   white-space: nowrap;
 }
 
-/* Hide Ableton Collections in Pro Tools left browser */
+/* Hide Ableton Collections in PT-style left browser */
 html[data-emulator="pt"] .browser .br-collections,
 html[data-emulator="pt"] .browser [data-sec="collections"],
 html[data-emulator="pt"] .browser .br-col-row,

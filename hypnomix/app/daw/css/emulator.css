@@ -1,6 +1,6 @@
 /* HypnoMix Studio · DAW Emulator Core Styles
    Menu chrome, active status pill, authentic single-row DAW Control Bars,
-   Logic Tracks Header & Inspector, GarageBand Smart Controls Deck Header,
+   Logic Tracks Header & Inspector, GB-style Smart Controls Deck Header,
    and shared left-side track header layout flip for GB, PT & Logic modes. */
 
 /* ── Top appbar Emulator / Layout menu button & dropdown ── */
@@ -287,7 +287,7 @@
   outline-offset: 1px;
 }
 
-/* ── Shared Glass LCD Display (Logic Pro & GarageBand) ── */
+/* ── Shared Glass LCD Display (Logic-style & GB-style) ── */
 .emu-lcd {
   display: inline-flex;
   align-items: center;
@@ -476,7 +476,7 @@
   padding-left: 3px;
 }
 
-/* ── 2. Logic Pro Control Bar, Tracks Area Header & Collapsible Inspector ── */
+/* ── 2. Logic-style Control Bar, Tracks Area Header & Collapsible Inspector ── */
 .emu-bar-logic .emu-logic-btn.on,
 .emu-bar-logic .emu-logic-btn[aria-pressed="true"] {
   background: #2f7df6;
@@ -816,7 +816,7 @@
   border-color: #ca8a04;
 }
 
-/* ── 3. Pro Tools Edit Window Toolbar ── */
+/* ── 3. PT-style Edit Window Toolbar ── */
 .emu-bar-pt,
 :root[data-emulator="pt"] #emulatorToolbar .emu-bar-pt {
   justify-content: space-between;
@@ -896,7 +896,7 @@
   color: #07131a;
 }
 
-/* Pro Tools Edit Tools with Smart Tool Bracket */
+/* PT-style Edit Tools with Smart Tool Bracket */
 .emu-pt-tools,
 .emu-pt-tools-wrap {
   display: inline-flex;
@@ -1057,7 +1057,7 @@
   padding: 0 5px;
 }
 
-/* ── 4. GarageBand Control Bar & Smart Controls Deck Header ── */
+/* ── 4. GB-style Control Bar & Smart Controls Deck Header ── */
 .emu-gb-lcd {
   border-color: #0b1612;
   background: linear-gradient(180deg, #0b1915 0%, #0f241e 55%, #132d25 100%);
@@ -1079,7 +1079,7 @@
   border-color: #c29e0c;
 }
 
-/* GarageBand Smart Controls bottom deck header (injected into #devices .dev-head) */
+/* GB-style Smart Controls bottom deck header (injected into #devices .dev-head) */
 .emu-gb-smart-deck-bar {
   display: none;
   align-items: center;

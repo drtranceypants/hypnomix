@@ -296,7 +296,8 @@ class Engine:
             b["params"] = params
         rq = urllib.request.Request(f"http://127.0.0.1:{self.port}/mcp", json.dumps(b).encode(),
                                     {"Content-Type": "application/json"})
-        msg = json.loads(urllib.request.urlopen(rq, timeout=900).read())
+        from hypnomix.core import loopback
+        msg = json.loads(loopback.urlopen(rq, timeout=900).read())
         if msg.get("error"):
             raise RuntimeError(str(msg["error"].get("message") or msg["error"]))
         return msg.get("result")

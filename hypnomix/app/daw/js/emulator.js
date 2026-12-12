@@ -70,9 +70,9 @@
       id: 'fl',
       name: 'FL-style',
       shortName: 'FL',
-      badge: 'FL Studio',
+      badge: 'FL-style',
       keymap: 'flstudio',
-      description: 'FL Studio slate-teal graphite, PAT/SONG switch, Playlist tools and F5–F9 window toolbar',
+      description: 'FL-style slate-teal graphite, PAT/SONG switch, Playlist tools and F5–F9 window toolbar',
       accent: '#ffaa5c',
     },
     {
@@ -1319,7 +1319,7 @@
     ]);
   }
 
-  /* ── 2. Logic Pro Control Bar, Tracks Area Header & Collapsible Inspector ── */
+  /* ── 2. Logic-style Control Bar, Tracks Area Header & Collapsible Inspector ── */
   function buildLogicSection() {
     const onLibrary = () => {
       if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
@@ -1948,7 +1948,7 @@
     }
   }
 
-  /* ── 3. Pro Tools Edit Window Toolbar ── */
+  /* ── 3. PT-style Edit Window Toolbar ── */
   function buildPtSection() {
     const modeBtns = PT_MODES.map((m) => createEl('button', {
       type: 'button',
@@ -2090,7 +2090,7 @@
       ]),
     ]);
 
-    const transport = createEl('div', { className: 'emu-grp emu-pt-transport', role: 'group', 'aria-label': 'Pro Tools Transport' }, [
+    const transport = createEl('div', { className: 'emu-grp emu-pt-transport', role: 'group', 'aria-label': 'PT-style Transport' }, [
       mkIconBtn('btnPtStart', 'rew-start', 'Return to Zero', 'emu-pt-tr', () => { if (!clickEl('#btnStart') && typeof HX.seek === 'function') HX.seek(0); }),
       mkIconBtn('btnPtRew',   'rew',       'Rewind',         'emu-pt-tr', () => stepPlayheadBars(-1)),
       mkIconBtn('btnPtFfw',   'ffw',       'Fast Forward',   'emu-pt-tr', () => stepPlayheadBars(1)),
@@ -2114,7 +2114,7 @@
       }),
     ]);
 
-    return createEl('div', { className: 'emu-bar-section emu-bar-pt', 'aria-label': 'Pro Tools Edit Window Toolbar' }, [
+    return createEl('div', { className: 'emu-bar-section emu-bar-pt', 'aria-label': 'PT-style Edit Window Toolbar' }, [
       createEl('div', { className: 'emu-pt-modes-grid', role: 'group', 'aria-label': 'Edit Modes' }, modeBtns),
       createEl('span', { className: 'emu-sep', 'aria-hidden': 'true' }),
       zoomCluster,
@@ -2129,7 +2129,7 @@
     ]);
   }
 
-  /* ── 4. GarageBand Control Bar + Smart Controls Deck Header ── */
+  /* ── 4. GB-style Control Bar + Smart Controls Deck Header ── */
   function buildGbSection() {
     const onLibrary = () => {
       if (!clickEl('#togBrowser') && typeof HX.toggleBrowser === 'function') HX.toggleBrowser();
@@ -2184,7 +2184,7 @@
       createEl('span', { id: 'gbLcdKey', className: 'emu-lcd-lbl', textContent: getKeyText() }),
     ]);
 
-    const lcd = createEl('div', { id: 'gbLcd', className: 'emu-lcd emu-gb-lcd', 'aria-label': 'GarageBand LCD Display' }, [
+    const lcd = createEl('div', { id: 'gbLcd', className: 'emu-lcd emu-gb-lcd', 'aria-label': 'GB-style LCD Display' }, [
       createEl('div', { className: 'emu-lcd-seg emu-lcd-pos' }, [
         createEl('span', { className: 'emu-lcd-col' }, [
           createEl('span', { id: 'gbLcdBar', className: 'emu-lcd-val num', textContent: '001' }),
@@ -2215,7 +2215,7 @@
       }),
     ]);
 
-    return createEl('div', { className: 'emu-bar-section emu-bar-gb', 'aria-label': 'GarageBand Control Bar' }, [
+    return createEl('div', { className: 'emu-bar-section emu-bar-gb', 'aria-label': 'GB-style Control Bar' }, [
       createEl('div', { className: 'emu-grp emu-gb-panes', role: 'group', 'aria-label': 'Panels' }, [
         mkIconBtn('btnGbLibrary',   'library',   'Library',        'emu-gb-btn', onLibrary),
         mkIconBtn('btnGbQuickHelp', 'quickhelp', 'Quick Help',     'emu-gb-btn', onQuickHelp),
@@ -2357,7 +2357,7 @@
     }
   }
 
-  /* ── 5. FL Studio Control Bar (PAT/SONG, Transport, Tempo/Pos LCD, Playlist Tools, F5–F9 Windows) ── */
+  /* ── 5. FL-style Control Bar (PAT/SONG, Transport, Tempo/Pos LCD, Playlist Tools, F5–F9 Windows) ── */
   function buildFlSection() {
     const hint = createEl('span', {
       id: 'flHintText',
@@ -2433,7 +2433,7 @@
       onClick,
     });
 
-    const winCluster = createEl('div', { className: 'emu-fl-wins', role: 'group', 'aria-label': 'FL Studio Windows' }, [
+    const winCluster = createEl('div', { className: 'emu-fl-wins', role: 'group', 'aria-label': 'FL-style Windows' }, [
       mkWinBtn('btnFlPlaylist', 'Playlist', 'View Playlist (F5)', () => {
         if (typeof HX.setView === 'function') HX.setView('arrange');
         syncToolbarState();
@@ -2459,7 +2459,7 @@
       createEl('span', { id: 'flCpu', className: 'emu-fl-cpu num', title: 'CPU Load', textContent: getCpuText() }),
     ]);
 
-    return createEl('div', { className: 'emu-bar-section emu-bar-fl', 'aria-label': 'FL Studio Control Bar' }, [
+    return createEl('div', { className: 'emu-bar-section emu-bar-fl', 'aria-label': 'FL-style Control Bar' }, [
       hint,
       patSong,
       createEl('div', { className: 'emu-grp', role: 'group', 'aria-label': 'FL Transport' }, [
@@ -3096,7 +3096,7 @@
 
     installGbViewGuard();
 
-    // GarageBand has no Mixer or Session view: switch cleanly to Arrange
+    // GB-style has no Mixer or Session view: switch cleanly to Arrange
     if (next === 'gb' && HX.S && HX.S.ui && (HX.S.ui.view === 'mixer' || HX.S.ui.view === 'session')) {
       if (typeof HX.setView === 'function') HX.setView('arrange');
       else clickEl('#viewTabs [data-view="arrange"]');

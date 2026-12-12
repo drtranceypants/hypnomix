@@ -1,9 +1,9 @@
 /* ============================================================================
-   HypnoMix DAW Emulator — GarageBand 10 (Home Studio)
+   HypnoMix DAW Emulator — GB-style 10 (Home Studio)
    Strictly scoped under html[data-emulator="gb"] so default and other
    emulators remain completely untouched.
 
-   Aesthetic: Modern GarageBand 10 warm dark macOS graphite, clean rounded
+   Aesthetic: Modern GB-style 10 warm dark macOS graphite, clean rounded
    macOS buttons, centered blue-teal glass LCD (#15232e), friendly left track
    headers with large instrument icons, speaker (mute) & headphone (solo),
    and Smart Controls bottom deck with Track|Master & Controls|EQ pills.
@@ -13,14 +13,14 @@
      Text/Acc: --tx0 #f0f0f2 | --tx1 #dfdfe4 | --tx2 #c8c8cf | --tx3 #babac2 | --acc #52dca0
    ============================================================================ */
 
-/* ── 1. Core GarageBand 10 Palette & Design Tokens ────────────────────────── */
+/* ── 1. Core GB-style 10 Palette & Design Tokens ────────────────────────── */
 html:root[data-emulator="gb"],
 html:root[data-emulator="gb"][data-theme],
 html:root[data-emulator="gb"][data-scheme],
 html:root[data-emulator="gb"][data-theme][data-scheme] {
   color-scheme: dark;
 
-  /* Modern GarageBand 10 warm dark macOS graphite surfaces */
+  /* Modern GB-style 10 warm dark macOS graphite surfaces */
   --bg0: #1f1f22;   /* timeline lanes, recessed panels, inset wells */
   --bg1: #29292d;   /* primary chrome panels, track headers */
   --bg2: #343438;   /* raised satin control bars, smart control headers */
@@ -53,7 +53,7 @@ html:root[data-emulator="gb"][data-theme][data-scheme] {
   --btn-blue-hi: #5ca2ff;
   --btn-blue-ink: #ffffff;
 
-  /* GarageBand 10 blue-teal glass LCD & semantic colors */
+  /* GB-style 10 blue-teal glass LCD & semantic colors */
   --gb-lcd-top: #101b24;
   --gb-lcd-mid: #15232e;
   --gb-lcd-bot: #1a2c3a;
@@ -79,7 +79,7 @@ html:root[data-emulator="gb"][data-theme][data-scheme] {
   --m-mid: #f0c929;
   --m-hi: #e5484d;
 
-  /* Friendly rounded GarageBand 10 geometry */
+  /* Friendly rounded GB-style 10 geometry */
   --r1: 5px;
   --r2: 7px;
   --r3: 10px;
@@ -99,7 +99,7 @@ html:root[data-emulator="gb"][data-theme][data-scheme] {
   --wave-a: 0.88;
 }
 
-/* ── 2. Clean GarageBand 10 Shell & Hide Mixer/Session/Pro Clutter ────────── */
+/* ── 2. Clean GB-style 10 Shell & Hide Mixer/Session/Pro Clutter ────────── */
 html[data-emulator="gb"] body {
   background: var(--bg1);
   color: var(--tx1);
@@ -113,7 +113,7 @@ html[data-emulator="gb"] .app {
   box-shadow: none;
 }
 
-/* GarageBand 10 has no Mixer console, Session clip grid, or Inserts/Sends clutter */
+/* GB-style 10 has no Mixer console, Session clip grid, or Inserts/Sends clutter */
 html[data-emulator="gb"] #viewMixer,
 html[data-emulator="gb"] #viewSession,
 html[data-emulator="gb"] #viewTabs [data-view="mixer"],
@@ -814,7 +814,7 @@ html[data-emulator="gb"] .th .chip {
     0 1px 3px rgba(0, 0, 0, 0.42);
 }
 
-/* Friendly GarageBand 10 Instrument Icon, Volume Slider with Green LED Meter & Pan Knob */
+/* Friendly GB-style 10 Instrument Icon, Volume Slider with Green LED Meter & Pan Knob */
 html[data-emulator="gb"] .th .emu-gb-icon {
   display: inline-flex;
   align-items: center;
@@ -952,7 +952,7 @@ html[data-emulator="gb"] .clip-card-hdr {
   font-weight: 600;
 }
 
-/* ── 7. GarageBand 10 Smart Controls Bottom Deck (#devices) ───────────────── */
+/* ── 7. GB-style 10 Smart Controls Bottom Deck (#devices) ───────────────── */
 html[data-emulator="gb"] .devices {
   background: linear-gradient(180deg, #2b2b2f 0%, #1f1f22 100%);
   border-top: 1px solid var(--line);
@@ -1259,7 +1259,7 @@ html[data-emulator="gb"] .auto-hdr .th-name b {
   white-space: nowrap;
 }
 
-/* Hide Read automation mode selector in GarageBand */
+/* Hide Read automation mode selector in GB-style */
 html[data-emulator="gb"] .th.auto .auto-state,
 html[data-emulator="gb"] .th.auto select.auto-state,
 html[data-emulator="gb"] .th.auto-lane .auto-state,
@@ -1267,7 +1267,7 @@ html[data-emulator="gb"] .auto-hdr .auto-state {
   display: none !important;
 }
 
-/* Hide Ableton Collections in GarageBand left browser */
+/* Hide Ableton Collections in GB-style left browser */
 html[data-emulator="gb"] .browser .br-collections,
 html[data-emulator="gb"] .browser [data-sec="collections"],
 html[data-emulator="gb"] .browser .br-col-row,

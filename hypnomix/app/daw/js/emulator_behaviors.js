@@ -1398,7 +1398,7 @@
     const low = key.toLowerCase();
     const state = getToolState();
 
-    /* Full Pro Tools Numpad transport & marker shortcuts via e.code */
+    /* Full PT-style Numpad transport & marker shortcuts via e.code */
     if (!mod && !alt && !shift && code.indexOf('Numpad') === 0) {
       if (code === 'Numpad0') {
         if (typeof HX.toggle === 'function') HX.toggle();
@@ -2031,9 +2031,9 @@
 
     /* Single-key GB-style Home Studio shortcuts */
     if (!mod && !alt && !shift) {
-      /* Block X — GarageBand has no Mixer! */
+      /* Block X — GB-style has no Mixer! */
       if (low === 'x') {
-        toast('GarageBand has no Mixer view');
+        toast('GB-style has no Mixer view');
         return 'gb:blocked-mixer';
       }
       if (low === 'r') {
@@ -2097,7 +2097,7 @@
     return null;
   }
 
-  /* ── FL Studio Key Handler ── */
+  /* ── FL-style Key Handler ── */
   function handleFlKey(e) {
     const mod = !!(e.metaKey || e.ctrlKey);
     const alt = !!e.altKey;
@@ -2729,7 +2729,7 @@
         return;
       }
 
-      /* ── Logic Pro pointer tools ── */
+      /* ── Logic-style pointer tools ── */
       if (emu === 'logic') {
         if (res.action === 'split-clip' && info.onClip) {
           if (typeof e.stopPropagation === 'function') e.stopPropagation();
@@ -2804,7 +2804,7 @@
         return;
       }
 
-      /* ── Pro Tools pointer tools (Selector, Grabber, Trim, Smart Tool, Zoomer, Pencil) ── */
+      /* ── PT-style pointer tools (Selector, Grabber, Trim, Smart Tool, Zoomer, Pencil) ── */
       if (emu === 'pt') {
         const effAction = (st.ptTool === 'smart')
           ? (info.onClip ? resolvePtSmartToolZone(info.relX, info.relY, info.width, info.height) : 'selector')
@@ -2864,7 +2864,7 @@
         return;
       }
 
-      /* ── GarageBand pointer behaviors ── */
+      /* ── GB-style pointer behaviors ── */
       if (emu === 'gb' && info.onClip) {
         if (e.altKey || res.action === 'duplicate-clip') {
           if (typeof e.stopPropagation === 'function') e.stopPropagation();
@@ -2886,7 +2886,7 @@
         }
       }
 
-      /* ── FL Studio Playlist pointer tools ── */
+      /* ── FL-style Playlist pointer tools ── */
       if (emu === 'fl') {
         const tool = st.flTool || 'draw';
         if (tool === 'slice' && info.onClip && info.track && info.clip) {

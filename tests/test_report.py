@@ -878,7 +878,12 @@ class Server(Homed):
     def test_the_daw_view_has_the_report_link_and_records_its_page_errors(self):
         code, page = self.call("/daw/", token=False)
         self.assertEqual(code, 200)
-        self.assertIn(b'<script src="js/report.js"></script>', page)
+        if b'<script src="js/bundle.js"></script>' in page:             # the scripts are served as one bundle
+            code, bundle = self.call("/daw/js/bundle.js", token=False)
+            self.assertEqual(code, 200)
+            self.assertIn(b"/api/crashes/page", bundle, "report.js is inside the bundle")
+        else:
+            self.assertIn(b'<script src="js/report.js"></script>', page)
         code, js = self.call("/daw/js/report.js", token=False)
         self.assertEqual(code, 200)
         text = js.decode("utf-8")

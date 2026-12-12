@@ -32,7 +32,9 @@ class StudioPage(unittest.TestCase):
         self.assertIn("title: 'Automation lanes', 'aria-label': 'Automation lanes'", read(JS / "automation.js"))
 
     def test_hover_text_is_also_a_tooltip(self):
-        self.assertIn("if (!el.title) el.title = el.dataset.info;", read(JS / "app.js"))
+        app = read(JS / "app.js")          # the hover tooltip shows data-info text (and title text) for every control
+        self.assertIn("closest('[data-info],[title],[data-hx-tip]')", app)
+        self.assertIn("showTip(el, txt)", app)
 
     def test_review_scan_names_the_deep_scan(self):
         self.assertIn("a deep scan, as in Songs", read(JS / "review.js"))

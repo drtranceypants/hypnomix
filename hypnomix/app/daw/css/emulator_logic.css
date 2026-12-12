@@ -1,5 +1,5 @@
 /* ============================================================================
-   HypnoMix DAW Emulator — Logic Pro 11 Studio
+   HypnoMix DAW Emulator — Logic-style 11 Studio
    Strictly scoped under html[data-emulator="logic"] so default and other
    emulators remain completely untouched.
 
@@ -14,7 +14,7 @@ html:root[data-emulator="logic"][data-scheme],
 html:root[data-emulator="logic"][data-theme][data-scheme] {
   color-scheme: dark;
 
-  /* Authentic Logic Pro 11 neutral Apple graphite / charcoal surfaces (ZERO blue flood) */
+  /* Authentic Logic-style 11 neutral Apple graphite / charcoal surfaces (ZERO blue flood) */
   --bg0: #1b1b1d;
   --bg1: #242426;
   --bg2: #2e2e31;
@@ -271,7 +271,7 @@ html[data-emulator="logic"] #btnMetro.on {
   box-shadow: 0 0 10px rgba(155, 114, 255, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.26);
 }
 
-/* ───────────── Logic Pro 11 Control Bar (#emulatorToolbar & .emu-bar-logic) ───────────── */
+/* ───────────── Logic-style 11 Control Bar (#emulatorToolbar & .emu-bar-logic) ───────────── */
 html[data-emulator="logic"] #emulatorToolbar {
   display: flex;
   align-items: center;
@@ -312,7 +312,7 @@ html[data-emulator="logic"] .emu-bar-logic {
   flex-wrap: nowrap;
 }
 
-/* Centered Dark-Blue Glass Logic Pro LCD Display (#logicLcd) */
+/* Centered Dark-Blue Glass Logic-style LCD Display (#logicLcd) */
 html[data-emulator="logic"] #logicLcd,
 html[data-emulator="logic"] .emu-logic-lcd {
   display: inline-flex;
@@ -1050,7 +1050,7 @@ html[data-emulator="logic"] .strip {
   box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.04);
 }
 
-/* Authentic Logic Pro Channel Strip Order:
+/* Authentic Logic-style Channel Strip Order:
    Setting/Inserts -> Sends -> I/O -> Pan -> Fader+Meter -> R/I/M/S -> Nameplate at BOTTOM */
 html[data-emulator="logic"] .strip > [data-mx-sec="ins"],
 html[data-emulator="logic"] .strip > .st-ins,
