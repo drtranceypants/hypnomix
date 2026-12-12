@@ -1,0 +1,38 @@
+/* Chord Track lane header, chord picker and genre dialog (js/chord_track.js). Theme tokens only, so Dark and Light both work. */
+.th.chord { background: var(--bg0); grid-template-columns: 4px minmax(0, 1fr) auto; gap: 3px; padding-right: 4px; }
+.th.chord .th-name { min-width: 0; overflow: hidden; padding: var(--s1) 0; gap: 0; }
+.th.chord .th-name b { font-weight: 500; color: var(--tx1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th.chord:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
+.ct-menu-btn {
+  width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: transparent;
+  color: var(--tx1); font-size: 15px; line-height: 1; cursor: pointer; align-self: center;
+}
+.ct-menu-btn:hover, .ct-menu-btn:focus-visible { background: var(--bg3); color: var(--tx0); outline: none; }
+.ct-menu-btn:focus-visible { box-shadow: 0 0 0 1px var(--acc); }
+
+.ct-pop, .ct-dlg {
+  background: var(--bg2); color: var(--tx0); border: 1px solid var(--line2); border-radius: 10px;
+  box-shadow: var(--shadow), 0 6px 24px rgba(0, 0, 0, .45); padding: 12px 14px;
+  font-size: var(--fs-s);
+}
+.ct-pop { position: fixed; z-index: 600; width: 300px; max-width: calc(100vw - 16px); box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; }
+.ct-pop-name { font-size: 22px; font-weight: 600; letter-spacing: .01em; color: var(--acc); text-align: center; padding: 2px 0 4px; }
+.ct-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--tx1); }
+.ct-row > span:first-child { white-space: nowrap; }
+.ct-sel {
+  min-width: 0; width: 100%; height: 26px; padding: 0 6px; border-radius: 6px;
+  border: 1px solid var(--line2); background: var(--bg1); color: var(--tx0); font: inherit;
+}
+.ct-sel:focus-visible { outline: 1px solid var(--acc); outline-offset: 0; }
+.ct-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 6px; min-width: 0; }
+.ct-pop-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.ct-pop-actions .ct-del { margin-right: auto; }
+
+.ct-dlg-back {
+  position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 610; display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .45);
+}
+.ct-dlg { width: min(420px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; }
+.ct-dlg h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.ct-sub { margin: 0; color: var(--tx2); line-height: 1.4; }
+.ct-hint { color: var(--tx2); font-size: 11.5px; line-height: 1.4; min-height: 16px; }

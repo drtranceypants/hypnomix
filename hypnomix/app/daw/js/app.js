@@ -1239,6 +1239,7 @@
         tog('btnViewToggleBrowser', !app.classList.contains('browser-min'));
         tog('btnViewToggleDevices', !app.classList.contains('bottom-min') && curV !== 'review');
         tog('btnViewTogglePush3', curV === 'controller' || !!(HX.push3 && HX.push3.isOpen && HX.push3.isOpen()));
+        tog('btnViewChordTrack', HX.chordTrack && HX.chordTrack.isShown());
         tog('btnViewToggleAssistant', !app.classList.contains('dock-min'));
         tog('btnViewFloatAssistant', app.classList.contains('as-floating'));
       };
