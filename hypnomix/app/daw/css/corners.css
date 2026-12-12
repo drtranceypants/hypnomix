@@ -1,0 +1,14 @@
+/* One corner shape for every button, in every look.
+   Buttons had 1 to 7 px corners, pills and square corners side by side (the Live, Pro Tools and REAPER looks made
+   theirs square or nearly; Demo, Simple, Ask AI and the chips were pills; Mute, Solo and Arm were round).
+   Now every button, button-like link and drop-down menu has the same rounded corners, whatever the look.
+   Loaded last, and !important, because each look sets corners on its own controls with long selectors.
+
+   Kept as they are, on purpose: controls drawn as circles (the Looper's record wheel, the microphone button, lights),
+   and clip cells on the timeline (they tile edge to edge). */
+:root { --r-btn: 5px; }
+
+:is(button, .btn, select, a.btn, input[type="button"], input[type="submit"], input[type="reset"], .chip-btn, .ptog, .tog, .strip .peak):not([role="gridcell"]):not(.lp-wheel-btn, .as-voice-btn, .fl-rack-led, .led, .pg-h):not([class*="wheel"], [class*="-led"], [class*="jog"], [class*="-dot"], [class*="jack"]) {
+  border-radius: var(--r-btn) !important;
+}
+

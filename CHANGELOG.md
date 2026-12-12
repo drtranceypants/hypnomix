@@ -13,6 +13,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   groups its updates into one pull request per week per ecosystem. The light Mac jobs can run on our own Mac (`MAC_RUNNER`),
   for pushes only, never for pull requests.
 
+### Fixed
+- Every button has the same rounded corners in every view and DAW layout. Before, the Live, Pro Tools and REAPER
+  layouts drew many buttons square, Demo, Simple, Ask AI and the Assistant's suggestions were pills, and Mute, Solo and
+  Arm were round, next to buttons rounded anywhere from 1 to 7 px. Circles drawn on purpose (the Looper's record wheel,
+  the microphone button, lights) stay round.
+
 ## [1.7.0] - 2026-12-12
 
 `1.7.0` adds Tune & Align, a Chord Track and an FX Chain library to Studio, polishes the whole interface, and adds a much
