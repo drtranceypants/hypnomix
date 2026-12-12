@@ -549,7 +549,7 @@ def _parse_system_profiler_audio(raw_json: str) -> list[dict[str, Any]]:
             raw_sr = _coerce_int(dev.get("coreaudio_device_srate"))
             inputs = max(0, raw_in) if raw_in is not None else 0
             outputs = max(0, raw_out) if raw_out is not None else 0
-            sample_rate = raw_sr if (raw_sr is not None and raw_sr > 0) else 48000
+            sample_rate = raw_sr if (raw_sr is not None and raw_sr > 0) else None   # unknown: never a made-up 48 kHz
             devices.append(
                 {
                     "name": name,
@@ -692,7 +692,7 @@ def _list_coreaudio_devices_fast() -> list[dict[str, Any]] | None:
             sr_val = ctypes.c_double(0.0)
             sr_sz = ctypes.c_uint32(ctypes.sizeof(sr_val))
             sr_ok = ca.AudioObjectGetPropertyData(did, ctypes.byref(addr_sr), 0, None, ctypes.byref(sr_sz), ctypes.byref(sr_val)) == 0
-            sample_rate = int(round(sr_val.value)) if (sr_ok and sr_val.value > 0) else 48000
+            sample_rate = int(round(sr_val.value)) if (sr_ok and sr_val.value > 0) else None   # unknown: never a made-up 48 kHz
             tran_code = _get_u32(did, "tran")
             transport = _CA_TRANSPORT_MAP.get(tran_code, "Unknown")
             devices.append(
@@ -1181,7 +1181,9 @@ def resolve_device_compatibility(
 
     transport = str(match.get("transport", "")).strip().lower()
     is_bt = transport == "bluetooth"
-    dev_sr = _coerce_int(match.get("sample_rate"))
+    dev_sr = _coerce_int(match.get("sample_rate"))     # None: the device did not say; no rate check is made
+    if dev_sr is not None and dev_sr <= 0:
+        dev_sr = None
     has_src_bridge_clock = sys.platform == "darwin" and any(
         isinstance(d, dict)
         and (_coerce_int(d.get("outputs")) or 0) > 0
@@ -1191,7 +1193,7 @@ def resolve_device_compatibility(
         for d in dev_list
     )
     if is_bt:
-        if (not has_src_bridge_clock) and dev_sr in SUPPORTED_SAMPLE_RATES and out.get("sample_rate") != dev_sr:
+        if dev_sr is not None and (not has_src_bridge_clock) and dev_sr in SUPPORTED_SAMPLE_RATES and out.get("sample_rate") != dev_sr:
             out["sample_rate"] = dev_sr
             notes.append(f"sample rate set to {dev_sr / 1000:g} kHz for Bluetooth output")
         cur_buf = _coerce_int(out.get("buffer_size")) or 256

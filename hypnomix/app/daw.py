@@ -3589,18 +3589,10 @@ class Engine:
                         batch = parsed
                 except ValueError:
                     batch = None
+        if batch is not None:
+            return self._rpc_send_batch(url, batch, timeout, edits0)
         try:
-            if batch is not None:
-                replies = []
-                code = 200
-                for item in batch:
-                    c_i, r_i = post_json(url, item, timeout)
-                    if c_i != 200 and code == 200:
-                        code = c_i
-                    replies.append(r_i if isinstance(r_i, (bytes, bytearray)) else str(r_i).encode())
-                raw = b"[" + b",".join(replies) + b"]"
-            else:
-                code, raw = post_json(url, payload, timeout)
+            code, raw = post_json(url, payload, timeout)
         except Exception as e:
             refused = isinstance(e, (ConnectionRefusedError, ValueError)) or isinstance(getattr(e, "reason", None), ConnectionRefusedError)
             if not refused:                                    # it may have got there: count the change
@@ -3621,6 +3613,71 @@ class Engine:
                     autosave_clear(self.session)
         if code == 200:
             self._remember_click(payload, raw)
+        if self._meters_wanted and self.dirty:
+            self._switch_meters()
+        return code, raw
+
+    def _rpc_send_batch(self, url, batch, timeout, edits0):
+        """A JSON-RPC batch, sent one message at a time under ONE deadline for the whole batch (never N x timeout).
+        Empty replies (notifications) are left out, so the reply is always a valid JSON array. When the deadline passes
+        (504) or a message fails to arrive (502) part-way, the error says how many messages were applied and carries
+        their replies: those changes did happen and count as unsaved."""
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        replies, code, sent = [], 200, 0
+        total = len(batch)
+
+        def joined():
+            return b"[" + b",".join(replies) + b"]"
+
+        def partial(status, message):
+            applied = batch[:sent]
+            if applied:
+                self._track(applied, edits0, 200, joined())
+            try:
+                done = json.loads(joined())
+            except ValueError:                                 # a reply that is not plain JSON (SSE framing): as text
+                done = [r.decode("utf-8", "replace") for r in replies]
+            data = {"applied": sent, "total": total, "replies": done}
+            return status, json.dumps({"jsonrpc": "2.0", "id": None,
+                                       "error": {"code": -32000, "message": message, "data": data}}).encode()
+
+        for item in batch:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return partial(504, f"the batch ran out of time after {sent} of {total} messages")
+            try:
+                c_i, r_i = post_json(url, item, left)
+            except Exception as e:
+                refused = isinstance(e, (ConnectionRefusedError, ValueError)) or isinstance(getattr(e, "reason", None), ConnectionRefusedError)
+                if not refused:                                # it may have got there: count the change
+                    self._track([item], self._edits, None, None)
+                if sent == 0 and self.mode == "attached" and not self._imports:
+                    self.mode, self.state = None, "stopped"
+                    self.error = f"the HypnoMix Studio window at {url} stopped answering"
+                if sent == 0:
+                    return 502, _err(None, -32000, f"engine unreachable at {url}: {e}")
+                return partial(502, f"engine unreachable at {url} after {sent} of {total} messages: {e}")
+            sent += 1
+            r_i = r_i if isinstance(r_i, (bytes, bytearray)) else str(r_i or "").encode()
+            if not r_i.strip() and c_i in (200, 202, 204):      # a notification has no reply: never `[,{...}]`
+                continue
+            if c_i != 200 and code == 200:
+                code = c_i
+            if r_i.strip():
+                replies.append(bytes(r_i).strip())
+        raw = joined()
+        self._track(batch, edits0, code, raw)
+        if code == 200 and (_calls_tool(batch, "session_rename") or _calls_tool(batch, "session_save")):
+            bad = _failed_ids(code, raw)
+            if bad is not True and not bad:
+                self._sync_session(url)
+                if any(kind == "save" for _, kind in _events(batch)):
+                    with self.lock:
+                        self._pending_expected = self._pending_loaded = False
+                        self._autosave_live = False
+                    autosave_clear(self.session)
+        if code == 200:
+            self._remember_click(batch, raw)
         if self._meters_wanted and self.dirty:
             self._switch_meters()
         return code, raw
@@ -4062,9 +4119,20 @@ ENGINE = Engine()
 STATE = {"daw": False}            # the app was started in DAW mode (`hypnomix app --daw`)
 _PAUSED_FOR_M4L = False
 _PAUSE_M4L_IN_FLIGHT = False
+_PAUSE_M4L_LOCK = threading.Lock()  # the in-flight check and set are one step: concurrent device polls start one worker
+_PAUSE_OP_WAIT = 2.0                # how long the pause waits for a start/restart in progress before giving up
+_PAUSE_SAVE_TIMEOUT = RPC_TIMEOUT   # the pre-pause save gets the same time as any other save call
 M4L_PAUSE_NOTICE = (
     "Studio engine paused automatically for Max for Live standalone mode (low CPU). "
     "Click Start in HypnoMix Studio when you want the Studio engine again."
+)
+M4L_PAUSE_SAVE_FAILED_NOTICE = (
+    "Max for Live connected, but the Studio engine was NOT paused: saving the session first did not work. "
+    "Your edits are still in the open session. Save it (Cmd/Ctrl+S), then stop the engine if you want low-CPU mode."
+)
+M4L_PAUSE_BUSY_NOTICE = (
+    "Max for Live connected while the Studio engine was starting, so it was not paused. "
+    "Stop the engine yourself if you want low-CPU mode."
 )
 
 
@@ -4078,58 +4146,88 @@ def _clear_m4l_pause():
                 ENGINE.notice = ""
 
 
+def _start_pause_worker(fn):
+    threading.Thread(target=fn, name="hypnomix-pause-for-m4l", daemon=True).start()
+
+
+def _pause_save_problem(eng):
+    """Save the open session before a pause -> "" when it was saved, else why not. Uses the normal save timeout and
+    reads the reply: an HTTP error, a JSON-RPC error or a tool isError all count as not saved."""
+    url = eng.url()
+    if not url:
+        return "the engine did not answer"
+    try:
+        end_preview("pausing Studio engine for Max for Live")
+    except Exception:
+        pass
+    try:
+        code, raw = post_json(url, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                    "params": {"name": "session_save", "arguments": {}}}, timeout=_PAUSE_SAVE_TIMEOUT)
+    except Exception as e:
+        return f"the save did not finish ({e or type(e).__name__})"
+    if code != 200:
+        return f"the engine answered HTTP {code}"
+    bad = _failed_ids(code, raw)
+    if bad is True or (isinstance(bad, set) and bad):
+        return "the engine reported an error while saving"
+    return ""
+
+
 def pause_engine_for_m4l(reason="m4l"):
-    """Auto-shut down `hypnomix-engine` when any Max for Live device connects so HypnoMix runs in standalone mode."""
+    """Auto-shut down `hypnomix-engine` when any Max for Live device connects so HypnoMix runs in standalone mode.
+
+    Never loses work and never interrupts a start: the session is saved first (and the pause is called off when that
+    save fails), and the engine is only stopped while holding its op lock (a start or restart in progress calls the
+    pause off instead). Either way the engine notice says what happened."""
     global _PAUSED_FOR_M4L, _PAUSE_M4L_IN_FLIGHT
     eng = ENGINE
     proc = eng.proc
     state = eng.state
     if (proc is None or proc.poll() is not None) and state not in ("running", "starting", "crashed"):
         return {"was_running": False, "engine_running": False}
-    _PAUSED_FOR_M4L = True
-    if _PAUSE_M4L_IN_FLIGHT:
-        return {"was_running": True, "engine_running": False, "paused_for_m4l": True, "stopping": True}
-    _PAUSE_M4L_IN_FLIGHT = True
-    eng._stopping = True
+    with _PAUSE_M4L_LOCK:
+        _PAUSED_FOR_M4L = True
+        if _PAUSE_M4L_IN_FLIGHT:
+            return {"was_running": True, "engine_running": False, "paused_for_m4l": True, "stopping": True}
+        _PAUSE_M4L_IN_FLIGHT = True
+        was_stopping = eng._stopping
+        eng._stopping = True
     reason_label = str(reason or "m4l")
+
+    def _call_off(notice, line):
+        global _PAUSED_FOR_M4L
+        _PAUSED_FOR_M4L = False
+        with eng.lock:
+            eng._stopping = was_stopping
+            eng.notice = notice
+            eng._say(line)
 
     def _worker():
         global _PAUSE_M4L_IN_FLIGHT
         try:
-            if eng.mode == "engine" and state == "running":
-                url = eng.url()
-                if url:
-                    try:
-                        end_preview("pausing Studio engine for Max for Live")
-                    except Exception:
-                        pass
-                    try:
-                        post_json(
-                            url,
-                            {
-                                "jsonrpc": "2.0",
-                                "id": 1,
-                                "method": "tools/call",
-                                "params": {"name": "session_save", "arguments": {}},
-                            },
-                            timeout=1.5,
-                        )
-                    except Exception:
-                        pass
-            got = eng._op.acquire(timeout=2.0)
+            if not eng._op.acquire(timeout=_PAUSE_OP_WAIT):     # a start/restart is in progress: never stop it mid-way
+                _call_off(M4L_PAUSE_BUSY_NOTICE,
+                          f"(Studio engine not paused for {reason_label}: it was starting; nothing was stopped)")
+                return
             try:
+                if eng.mode == "engine" and eng.state == "running":
+                    why = _pause_save_problem(eng)
+                    if why:                                     # unsaved work is never dropped: keep the engine running
+                        _call_off(M4L_PAUSE_SAVE_FAILED_NOTICE,
+                                  f"(Studio engine not paused for {reason_label}: the session could not be saved first: {why})")
+                        return
                 eng._stop(timeout=2.0, kill_wait=1.0)
                 with eng.lock:
                     eng.error = ""
                     eng.notice = M4L_PAUSE_NOTICE
                     eng._say(f"(Studio engine paused automatically for {reason_label}: standalone low-CPU mode)")
             finally:
-                if got:
-                    eng._op.release()
+                eng._op.release()
         finally:
-            _PAUSE_M4L_IN_FLIGHT = False
+            with _PAUSE_M4L_LOCK:
+                _PAUSE_M4L_IN_FLIGHT = False
 
-    threading.Thread(target=_worker, name="hypnomix-pause-for-m4l", daemon=True).start()
+    _start_pause_worker(_worker)
     return {"was_running": True, "engine_running": False, "paused_for_m4l": True, "stopping": True}
 
 

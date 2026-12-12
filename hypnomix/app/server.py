@@ -2268,10 +2268,52 @@ _M4L_PREFIXES = (
 _DAW_MOD = None
 
 
-def _pause_for_m4l_if_needed(path):
-    """Shut down `hypnomix-engine` asynchronously whenever any Max for Live endpoint connects."""
+_M4L_ALWAYS_PREFIXES = ("/api/m4l/",)     # the device's own chat surface (a jweb page inside Live): always a device
+_M4L_CLIENTS = frozenset({"m4l", "max", "maxforlive", "max-for-live", "device", "live-device"})
+
+
+def _hdr(headers, name):
+    try:
+        return str((headers or {}).get(name) or "").strip()
+    except Exception:
+        return ""
+
+
+def _is_m4l_request(path, headers=None):
+    """True when this request comes from a Max for Live device (so the Studio engine should pause).
+
+    The devices (hypnomix/app/device.py, aligndevice.py, probe.py, masterchain.py) call through Max's own
+    XMLHttpRequest, which sends no browser fetch metadata. The app's own pages (the main app's Review, Probe and
+    Align panels, the DAW view) are browser pages: they always send Sec-Fetch-* and/or Origin/Referer. So the shared
+    routes (/api/ab/, /api/master/, /api/align/, /api/probe/, /api/live/) pause only for a caller without those
+    markers, or for a browser page loaded inside a device (Referer /m4l-chat). /m4l-chat and /api/m4l/ are only ever
+    the device. An explicit X-HypnoMix-Client header (m4l | anything else) settles it either way."""
+    if not (path in _M4L_EXACT or path.startswith(_M4L_PREFIXES)):
+        return False
+    client = _hdr(headers, "X-HypnoMix-Client").lower()
+    if client:
+        return client in _M4L_CLIENTS
+    if path in _M4L_EXACT or path.startswith(_M4L_ALWAYS_PREFIXES):
+        return True
+    referer = _hdr(headers, "Referer")
+    if referer:
+        try:
+            rpath = urlparse(referer).path or ""
+        except ValueError:
+            rpath = ""
+        if rpath in _M4L_EXACT or rpath.startswith("/m4l-chat"):
+            return True
+    if (_hdr(headers, "Sec-Fetch-Site") or _hdr(headers, "Sec-Fetch-Mode") or _hdr(headers, "Origin")
+            or referer):
+        return False                        # a browser page of the app itself (Review's remake, the Probe panel, ...)
+    return True
+
+
+def _pause_for_m4l_if_needed(path, headers=None):
+    """Shut down `hypnomix-engine` asynchronously whenever a Max for Live device connects (never for the app's own
+    pages calling the same routes: see _is_m4l_request)."""
     global _DAW_MOD
-    if path in _M4L_EXACT or path.startswith(_M4L_PREFIXES):
+    if _is_m4l_request(path, headers):
         dw = _DAW_MOD
         if dw is None:
             from hypnomix.app import daw as dw
@@ -2460,7 +2502,7 @@ def make_handler(port):
                     AC.issue_unlock_code(port=port)
                     nonce = secrets.token_urlsafe(16)
                     return self.send(200, AC.unlock_page("/", nonce, port=port).encode(), "text/html; charset=utf-8", nonce=nonce)
-                _pause_for_m4l_if_needed(u.path)
+                _pause_for_m4l_if_needed(u.path, self.headers)
                 if u.path in ("/m4l-chat", "/m4l-chat/") or u.path.startswith("/api/m4l/"):
                     from hypnomix.app import m4l_chat_ui as MCU
                     r = MCU.handle_get(u.path, q, TOKEN)
@@ -2471,6 +2513,11 @@ def make_handler(port):
                                 r.append(None)
                             r[3] = dict(r[3] or {}, **{"Set-Cookie": AC.session_cookie_header(AC.new_session())})
                         return self.send(*r)
+                if u.path == "/api/daw/fx-chains":          # the FX chain / plug-in preset library (always the page's token)
+                    if not AC.is_authorized(self.headers, TOKEN):
+                        return self.send(403, {"error": "open the app's own page to do this"})
+                    from hypnomix.app import daw_chains as FXC
+                    return self.send(*FXC.handle("GET", u.path, q))
                 if u.path == "/api/daw/push/stream":
                     return self.push_event_stream(q)
                 if u.path.startswith("/api/daw/hypnojam/") or u.path == "/api/daw/separate-stems/status":
@@ -2769,6 +2816,31 @@ def make_handler(port):
             finally:
                 self.close_connection = True
 
+        def do_DELETE(self):
+            """DELETE is taken for one thing only: removing a saved user FX chain (/api/daw/fx-chains/<id>)."""
+            u = urlparse(self.path)
+            if not self.local():
+                return self.send(403, {"error": "this computer only"}, close=True)
+            from hypnomix.app import access as AC
+            cl = (self.headers.get("Content-Length") or "0").strip()
+            if self.headers.get("Transfer-Encoding") or not (cl.isascii() and cl.isdigit()) or int(cl[:12] or 0) > 64 * 1024:
+                return self.send(400, {"error": "bad request"}, close=True)
+            if int(cl):
+                self.rfile.read(int(cl))                     # nothing is read from a DELETE body
+            self._disarm()
+            if not u.path.startswith("/api/daw/fx-chains/"):
+                return self.send(405, {"error": "not allowed here"})
+            if not AC.is_authorized(self.headers, TOKEN):
+                return self.send(403, {"error": "open the app's own page to do this"})
+            try:
+                from hypnomix.app import daw_chains as FXC
+                r = FXC.handle("DELETE", unquote(u.path), {})
+                return self.send(*(r or (404, {"error": "not found"})))
+            except (ConnectionError, TimeoutError, socket.timeout):
+                raise
+            except Exception as e:
+                return self.crashed("DELETE", e)
+
         def do_POST(self):
             u = urlparse(self.path)
             if not self.local():
@@ -2852,7 +2924,7 @@ def make_handler(port):
                 if u.path in ("/api/probe/start", "/api/probe/stop") and not AC.is_authorized(self.headers, TOKEN):
                     return self.send(403, {"error": "open the app's own page to do this"})
                 if not AC.route_requires_token("POST", u.path) or AC.is_authorized(self.headers, TOKEN):
-                    _pause_for_m4l_if_needed(u.path)
+                    _pause_for_m4l_if_needed(u.path, self.headers)
                 # the device (inside Live) may step through findings and record decisions; nothing is applied by these
                 if u.path == "/api/live/step":
                     live_step(whole(body.get("delta", 1), "delta", -1000, 1000), bool(body.get("undecided")))
@@ -2973,6 +3045,11 @@ def make_handler(port):
                 if u.path.startswith("/api/setup/"):       # the guided setup: save a key and test it, Live, the command
                     from hypnomix.app import setup as SU
                     r = SU.handle_post(u.path, body)
+                    if r:
+                        return self.send(*r)
+                if u.path == "/api/daw/fx-chains" or u.path.startswith("/api/daw/fx-chains/"):   # FX chain library (token checked above)
+                    from hypnomix.app import daw_chains as FXC
+                    r = FXC.handle("POST", u.path, body)
                     if r:
                         return self.send(*r)
                 if u.path.startswith("/api/dawreview/"):   # the DAW view's Review: scan, decide, apply, A/B

@@ -38,6 +38,11 @@ from pathlib import Path
 
 import numpy as np
 
+from hypnomix.core.gz import CAP as _GZ_CAP, read_gz
+
+PROJECT_GZ_CAP = _GZ_CAP           # a gzipped Live set may unpack to at most this (1 GB): project_tracks reads it capped
+PROJECT_XML_CAP = 256 << 20        # a plain-XML .als or .ardour file bigger than this is not read at all
+
 SR = 44100
 PREVIEW_S = 8.0                # a preview is never longer
 PREVIEW_PEAK = 0.5             # ... nor louder than this (-6 dBFS), whatever the file holds
@@ -1533,6 +1538,13 @@ def similar_sounds(item_id, limit=12, session=None, path=None):
 
 
 # ---------------------------------------------------------------- Expand / Import Individual Tracks from Projects
+def _project_size_ok(p):
+    """Refuse a plain project file over PROJECT_XML_CAP before a byte of it is read into memory."""
+    size = p.stat().st_size
+    if size > PROJECT_XML_CAP:
+        raise ValueError(f"this project file is too large to list its tracks ({size >> 20} MB; the limit is {PROJECT_XML_CAP >> 20} MB)")
+
+
 def project_tracks(project_path):
     """Parse individual tracks from an .ardour or .als (Ableton Live Set) project file so the user
     can expand a project in the Browser and drag a single track into the open session."""
@@ -1553,6 +1565,7 @@ def project_tracks(project_path):
 
     tracks = []
     if suf == ".ardour":
+        _project_size_ok(p)
         tree = ET.parse(str(p))
         root = tree.getroot()
         sources_by_id = {}
@@ -1593,12 +1606,17 @@ def project_tracks(project_path):
             idx += 1
         return dict(ok=True, project_name=p.stem, format="ardour", path=str(p), tracks=tracks)
 
-    # .als (Ableton Live Set — gzipped XML or plain XML)
-    raw_bytes = p.read_bytes()
-    if raw_bytes[:2] == b"\x1f\x8b":
-        xml_bytes = gzip.decompress(raw_bytes)
+    # .als (Ableton Live Set — gzipped XML or plain XML): never unpacked or read without a size cap
+    with open(p, "rb") as fh:
+        magic = fh.read(2)
+    if magic == b"\x1f\x8b":
+        try:
+            xml_bytes = read_gz(p, cap=PROJECT_GZ_CAP)
+        except (OSError, EOFError) as e:
+            raise ValueError(f"this Live set could not be unpacked ({e})") from None
     else:
-        xml_bytes = raw_bytes
+        _project_size_ok(p)
+        xml_bytes = p.read_bytes()
     root = ET.fromstring(xml_bytes)
     idx = 0
     for tag, kind in (("AudioTrack", "audio"), ("MidiTrack", "midi"), ("GroupTrack", "group")):

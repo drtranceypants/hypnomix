@@ -139,7 +139,7 @@ class TestSystemAudioDevices(unittest.TestCase):
         self.assertFalse(mono_hp["is_headphone_candidate"])  # outputs < 2
 
         multi = by_name["Multi-Output Device"]
-        self.assertEqual(multi["sample_rate"], 48000)  # missing srate defaults to 48000
+        self.assertIsNone(multi["sample_rate"])  # missing srate is unknown (None), never a made-up 48000 (v1.7.0)
         self.assertEqual(multi["transport"], "Unknown")
         self.assertTrue(multi["is_headphone_candidate"])
 
