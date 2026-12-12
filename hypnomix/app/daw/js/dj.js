@@ -5794,12 +5794,19 @@
       }
       if (state.peek === 'player') { renderPlayerHead(); renderPlayerBody(); updatePlayerFrame(); }
       const t = busTrack(state.bus);
+      const djRoot = document.getElementById('viewDj');
+      const alreadyBuilt = !!(djRoot && djRoot.childElementCount > 0);
       if (state.connected && t && t.id === link.trackId) {
-        render();
+        if (!alreadyBuilt) render();
         pushState(true);
         return;
       }
-      syncEngine(true).then(() => { render(); pushState(true); });
+      const prevConnected = state.connected;
+      const prevTrackId = link.trackId;
+      syncEngine(true).then(() => {
+        if (!alreadyBuilt || state.connected !== prevConnected || link.trackId !== prevTrackId) render();
+        pushState(true);
+      });
     };
     HX.djActivate = () => { if (inDj()) activateDj(!inDjView()); };
     HX.djDeactivate = () => { if (!inDj()) releaseAllPads(); };
