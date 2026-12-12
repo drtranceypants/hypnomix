@@ -304,6 +304,18 @@
       st.reflow();
     });
   }
+  /* after a view switch: only a bar whose width changed since its last fit needs re-fitting (a hidden bar is skipped) */
+  function reflowResizedOverflowBars() {
+    overflowBars.forEach((st) => {
+      if (!st.bar || !st.bar.isConnected) {
+        if (st.ro) st.ro.disconnect();
+        if (st.mo) st.mo.disconnect();
+        overflowBars.delete(st);
+        return;
+      }
+      (st.reflowIfResized || st.reflow)();
+    });
+  }
   function ensureOverflowGlobalHooks() {
     if (overflowHooksBound || typeof document === 'undefined') return;
     overflowHooksBound = true;
@@ -328,7 +340,7 @@
     }
     if (HX.on) {
       HX.on('theme', () => setTimeout(reflowAllOverflowBars, 50));
-      HX.on('view', () => setTimeout(reflowAllOverflowBars, 40));
+      HX.on('view', () => setTimeout(reflowResizedOverflowBars, 40));
       HX.on('scale', () => setTimeout(reflowAllOverflowBars, 40));
       HX.on('layoutMode', () => { reflowAllOverflowBars(); setTimeout(reflowAllOverflowBars, 50); });
       HX.on('emulator', () => setTimeout(reflowAllOverflowBars, 40));
@@ -523,7 +535,7 @@
 
     const rafFn = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
     let roPending = false;
-    st = { bar: barEl, wrap: moreWrap, btn: moreBtn, pop: morePop, reflow: () => reflow(true), close, ro: null, mo: null };
+    st = { bar: barEl, wrap: moreWrap, btn: moreBtn, pop: morePop, reflow: () => reflow(true), reflowIfResized: () => reflow(false), close, ro: null, mo: null };
     if (typeof ResizeObserver === 'function') {
       st.ro = new ResizeObserver(() => {
         if (roPending) return;
@@ -546,6 +558,7 @@
     return st;
   };
   HX.reflowToolbars = reflowAllOverflowBars;
+  HX.reflowToolbarsIfResized = reflowResizedOverflowBars;
 
   HX.timeStr = function (sec) {
     const m = Math.floor(sec / 60), s = sec - m * 60;

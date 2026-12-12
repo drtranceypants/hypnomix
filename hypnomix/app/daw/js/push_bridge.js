@@ -3357,7 +3357,7 @@
   function ingestServerStatus(data) {
     if (!data || typeof data !== 'object') return;
     if (data.display) {
-      st.hardwareConnected = !!data.display.connected;
+      setHardwareConnected(data.display.connected);
       st.hardwareModel = data.display.model || 'Virtual 960×160 Mirror';
       st.measuredFps = Number(data.display.measured_fps || 0);
     }
@@ -3670,7 +3670,7 @@
 
   function applyFastEventPayload(res) {
     if (!res || !res.ok) return;
-    if (typeof res.hardware_connected === 'boolean') st.hardwareConnected = res.hardware_connected;
+    if (typeof res.hardware_connected === 'boolean') setHardwareConnected(res.hardware_connected);
     if (Array.isArray(res.touched_encoders) && res.touched_encoders.length === 8) {
       let touchChanged = false;
       for (let i = 0; i < 8; i++) {
@@ -4716,6 +4716,29 @@
     return next;
   }
 
+  /* A view switch tells the Push controller which mode to show. With no controller connected there is nobody to
+     tell, so nothing is sent (the mode is remembered and sent once, when a controller appears). With one connected,
+     quick switches are merged: only the last mode goes out, 150 ms after the last switch. */
+  let modeSendTimer = 0;
+  let modeNeedsSend = false;
+  function flushMode() {
+    modeSendTimer = 0;
+    if (!st.hardwareConnected) return;
+    modeNeedsSend = false;
+    apiPost('/api/daw/push/mode', { mode: st.mode, auto_switch: true });
+  }
+  function sendModeSoon() {
+    modeNeedsSend = true;
+    if (!st.hardwareConnected) return;
+    clearTimeout(modeSendTimer);
+    modeSendTimer = setTimeout(flushMode, 150);
+  }
+  function setHardwareConnected(on) {
+    const was = st.hardwareConnected;
+    st.hardwareConnected = !!on;
+    if (st.hardwareConnected && !was && modeNeedsSend) sendModeSoon();
+  }
+
   function syncView(viewName) {
     if (!st.autoSwitch) return;
     const mapped = VIEW_TO_MODE[String(viewName || '').toLowerCase()];
@@ -4723,7 +4746,7 @@
       st.mode = mapped;
       st.bank = 0;
       syncModeButtons();
-      apiPost('/api/daw/push/mode', { mode: mapped, auto_switch: true });
+      sendModeSoon();
       if (shouldLoopRun()) renderNow(true);
     }
   }
@@ -4770,6 +4793,7 @@
     toggle,
     isOpen: () => Boolean(st.open || attachedCanvasEl || isCompanionOpen()),
     isStreaming: () => Boolean(attachedCanvasEl || st.open || st.hardwareConnected),
+    setHardwareConnectedForTest: setHardwareConnected,   /* tests: pretend a controller is (not) connected */
     attachCanvas,
     detachCanvas,
     setMode,
