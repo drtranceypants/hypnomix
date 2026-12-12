@@ -598,6 +598,35 @@ def _route_save(body):
     return save(body["session"], body.get("chords") or [], body.get("key"), body.get("bpm"), body.get("genre"))
 
 
+def _route_transpose(body):
+    """{chords, semitones, key?, flats?} -> {chords, key}: every chord moved together, and the key with them."""
+    semi = int(body.get("semitones", 0))
+    if abs(semi) > 24:
+        raise ValueError("transpose by at most two octaves (24 semitones)")
+    chords = normalize(body.get("chords") or [])
+    key = body.get("key")
+    flats = body.get("flats")
+    new_key = None
+    if key:
+        tonic, mode = parse_key(key)
+        target = (tonic + semi) % 12
+        if flats is None:
+            flats = key_uses_flats(f"{FLAT[target]} {mode}")
+        new_key = f"{note_name(target, bool(flats))} {mode}"
+    elif flats is None:
+        flats = any("b" in c["root"][1:] for c in chords)
+    out = transpose(chords, semi, bool(flats))
+    if new_key and not flats:
+        # a key without flats that is not a sharp key (C major, A minor) still writes its Bb, Eb and Ab as flats
+        t, m = parse_key(new_key)
+        if t not in ({7, 2, 9, 4, 11, 6} if m == "major" else {4, 11, 6, 1, 8, 3}):
+            fix = {3: "Eb", 8: "Ab", 10: "Bb"}
+            spell = lambda n: fix.get(pitch_class(n), n) if n else n
+            out = [make_chord(c["start_beat"], c["duration_beats"], spell(c["root"]), c["quality"], spell(c["bass"]), id=c["id"])
+                   for c in out]
+    return {"chords": out, "key": new_key}
+
+
 def get_routes():
     """{(method, path): handler(body dict) -> dict} for server.py to mount (Wave 3)."""
     return {
@@ -607,4 +636,5 @@ def get_routes():
         ("POST", "/api/daw/chord-track/midi"): _route_midi,
         ("POST", "/api/daw/chord-track/get"): _route_get,
         ("POST", "/api/daw/chord-track/save"): _route_save,
+        ("POST", "/api/daw/chord-track/transpose"): _route_transpose,
     }

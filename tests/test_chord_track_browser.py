@@ -61,7 +61,7 @@ class ChordTrackBrowser(unittest.TestCase):
         finally:
             cls.srv.close()
 
-    def open_app(self, width=1440, height=900, theme="dark"):
+    def open_app(self, width=1440, height=900, theme="dark", sess=None):
         ctx = self.browser.new_context(viewport={"width": width, "height": height})
         self.addCleanup(ctx.close)
         page = ctx.new_page()
@@ -76,8 +76,13 @@ class ChordTrackBrowser(unittest.TestCase):
         page.wait_for_function("() => document.getElementById('app').dataset.mode === 'demo'", timeout=15000)
         page.wait_for_timeout(800)
         page.evaluate(SET_THEME_JS, theme)
-        page.evaluate("(d) => { HX.S.session.dir = d; }", str(self.sess))
+        page.evaluate("(d) => { HX.S.session.dir = d; }", str(sess or self.sess))
         return page, events
+
+    def fresh(self, name):
+        d = self.srv.root / "user" / ("chord-" + name)
+        d.mkdir(parents=True, exist_ok=True)
+        return d
 
     def lane_xy(self, page, beat):
         g = page.evaluate(LANE_JS)
@@ -197,6 +202,101 @@ class ChordTrackBrowser(unittest.TestCase):
         self.assertTrue(page2.evaluate("HX.chordTrack.isShown()"), "shown when the session has chords")
         page2.wait_for_selector(".th.chord", timeout=3000)
         self.assertEqual(events + events2, [])
+
+
+    def test_flat_slash_chords_keep_their_bass_and_flat_keys_are_named(self):
+        page, events = self.open_app(sess=self.fresh("flat"))
+        self.show_lane(page)
+        page.evaluate("HX.chordTrack.addAt(0)")
+        page.wait_for_function("() => HX.chordTrack.chords.length === 1", timeout=3000)
+        page.keyboard.press("Escape")
+        page.evaluate("document.querySelector('.ct-pop') && document.querySelector('.ct-pop').remove()")
+        x, y = self.lane_xy(page, 1)
+        page.mouse.dblclick(x, y)
+        page.wait_for_selector(".ct-pop", timeout=3000)
+        page.locator(".ct-pop select[aria-label='Chord root']").select_option("Bb")
+        page.wait_for_function("() => HX.chordTrack.chords[0].root === 'Bb'", timeout=3000)
+        page.locator(".ct-pop select[aria-label='Chord quality']").select_option("maj")
+        page.wait_for_function("() => HX.chordTrack.chords[0].quality === 'maj'", timeout=3000)
+        page.locator(".ct-pop select[aria-label='Bass note']").select_option("Ab")
+        page.wait_for_function("() => HX.chordTrack.chords[0].bass === 'Ab'", timeout=3000)
+        self.assertEqual(page.evaluate("HX.chordTrack.chords[0].label"), "Bb/Ab")
+        # the same pitch under another spelling is not a slash chord
+        page.locator(".ct-pop select[aria-label='Bass note']").select_option("")
+        page.keyboard.press("Escape")
+        # the genre dialog names keys the standard way: Bb, not A#
+        page.evaluate("HX.S.session.key = 'Bb'; HX.S.session.scale = 'major'")
+        page.evaluate("HX.chordTrack.openGenreDialog()")
+        page.wait_for_selector(".ct-dlg", timeout=4000)
+        opts = page.evaluate("Array.from(document.querySelectorAll(\".ct-dlg select[aria-label='Key'] option\")).map(o => o.value)")
+        self.assertEqual(opts, ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"])
+        self.assertEqual(page.evaluate("document.querySelector(\".ct-dlg select[aria-label='Key']\").value"), "Bb")
+        self.assertEqual(events, [])
+
+    def test_pending_save_goes_to_the_session_it_was_made_in(self):
+        mine_dir = self.fresh("mine")
+        page, events = self.open_app(sess=mine_dir)
+        other = self.fresh("other")
+        self.show_lane(page)
+        page.evaluate("HX.chordTrack.addAt(0)")
+        page.wait_for_function("() => HX.chordTrack.chords.length === 1", timeout=3000)
+        page.keyboard.press("Escape")
+        # switch session straight away, before the 600 ms debounce would have fired
+        page.evaluate("(d) => { HX.S.session.dir = d; HX.emit('session'); }", str(other))
+        page.wait_for_timeout(1800)
+        mine = mine_dir / "hypnomix" / "chord-track.json"
+        self.assertTrue(mine.exists(), "the edit was flushed to the session it was made in")
+        self.assertIn('"chords"', mine.read_text())
+        self.assertFalse((other / "hypnomix" / "chord-track.json").exists() and '"root"' in (other / "hypnomix" / "chord-track.json").read_text(),
+                         "the old song's chords were not written into the new session")
+        self.assertEqual(events, [])
+
+    def test_keyboard_steps_through_chords(self):
+        page, events = self.open_app(sess=self.fresh("kbd"))
+        self.show_lane(page)
+        self.start_genre(page)
+        page.locator(".th.chord").focus()
+        self.assertEqual(page.evaluate("HX.chordTrack.selected"), None)
+        page.keyboard.press("ArrowRight")
+        first = page.evaluate("HX.chordTrack.selected")
+        self.assertIsNotNone(first)
+        page.keyboard.press("ArrowRight")
+        second = page.evaluate("HX.chordTrack.selected")
+        self.assertNotEqual(first, second)
+        page.keyboard.press("ArrowLeft")
+        self.assertEqual(page.evaluate("HX.chordTrack.selected"), first)
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".ct-pop", timeout=3000)
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".ct-pop", state="detached", timeout=3000)
+        n = len(page.evaluate(STATE_JS)["chords"])
+        page.locator(".th.chord").focus()
+        page.keyboard.press("Delete")
+        self.assertEqual(len(page.evaluate(STATE_JS)["chords"]), n - 1)
+        # focus is still on the lane header after the edit redraws it
+        self.assertTrue(page.evaluate("document.activeElement && !!document.activeElement.closest('.th.chord')"))
+        self.assertEqual(events, [])
+
+    def test_diatonic_palette_and_transpose(self):
+        page, events = self.open_app(sess=self.fresh("pal"))
+        self.show_lane(page)
+        page.evaluate("HX.S.session.key = 'G'; HX.S.session.scale = 'major'")
+        self.start_genre(page)
+        x, y = self.lane_xy(page, 2)
+        page.mouse.dblclick(x, y)
+        page.wait_for_selector(".ct-pop .ct-pal-btn", timeout=3000)
+        self.assertEqual(page.locator(".ct-pop .ct-pal-btn").count(), 7)
+        page.locator(".ct-pop .ct-pal-btn").nth(3).click()          # IV of G major = C
+        page.wait_for_function("() => HX.chordTrack.chords[0].label === 'C'", timeout=3000)
+        page.keyboard.press("Escape")
+        before = page.evaluate("HX.chordTrack.chords.length")
+        page.locator(".th.chord .ct-menu-btn").click()
+        page.get_by_role("menuitem", name="Transpose…").click()
+        page.locator(".ct-dlg select").select_option("2")
+        page.locator(".ct-dlg .btn.primary").click()
+        page.wait_for_function("() => HX.chordTrack.chords[0].label === 'D'", timeout=4000)
+        self.assertEqual(page.evaluate("HX.chordTrack.chords.length"), before)
+        self.assertEqual(events, [])
 
 
 if __name__ == "__main__":
