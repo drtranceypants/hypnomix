@@ -92,6 +92,21 @@ class ReplacementsTakeEveryArgument(unittest.TestCase):
                 found.setdefault(f.relative_to(ROOT).as_posix(), set()).add(m.group(1))
         self.assertEqual(found, known)
 
+    def test_the_release_can_never_skip_the_smoke(self):
+        """publish-release must wait for the smoke job, and nothing skip_checks touches may turn it off."""
+        import re
+        wf = (ROOT / ".github/workflows/publish-release.yml").read_text(encoding="utf-8")
+        jobs = "\n" + re.sub(r"(?m)^\s*#.*\n|\s+#.*$", "", wf.split("\njobs:\n", 1)[1])   # comments out
+        smoke = re.search(r"\n  smoke:\n(.*?)(?=\n  [A-Za-z_-]+:\n)", jobs, re.S).group(1)
+        publish = "\n" + re.search(r"\n  publish:\n(.*)", jobs, re.S).group(1)
+        self.assertIn("tools/smoke_cli.py --require-rubberband", smoke)
+        self.assertNotIn("skip_checks", smoke)
+        self.assertNotRegex(smoke, r"\n    if:|continue-on-error")
+        self.assertRegex(publish, r"\n    needs:\s*\[?[^\n]*\bsmoke\b")
+        self.assertNotRegex(publish.split("\n    steps:", 1)[0], r"\n    if:")
+        for name in ("tests.yml", "installers.yml"):
+            self.assertIn("tools/smoke_cli.py", (ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), name)
+
 
 if __name__ == "__main__":
     unittest.main()
