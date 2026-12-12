@@ -5,6 +5,24 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-11
+
+`1.5.2` fixes the pitch-tracking crash in `1.5.1` and adds release checks so a crash like it cannot ship again (continuing to bundle **Engine `0.6.0`**).
+
+### Fixed
+
+- **Pitch tracking crashed in 1.5.1 (`studio/tune.py`):** with `librosa 1.0.1` (what the installers bundle), every pitch track failed with `banded_viterbi() got an unexpected keyword argument 'transition_min_prob'`, so `tune`, `vocalign --pitch`, `alignset --pitch` and the pitch checks stopped. The fast decoder now takes that option and keeps only the moves librosa keeps (the same pitch path, checked at every setting), and hands any option it does not know to librosa's own decoder.
+- **Fast-decoder fallback (`core/fastviterbi.py`):** calls librosa 1.0's 4-argument decoder correctly when it falls back to it.
+- **Studio:** the real-track EQ display no longer bounces between two spectra; MPE stems are found by themselves on import; the top menu bar uses one font size; stale solo latches are cleared with Clear All Solos.
+- **Layout menu wording:** the layouts are named by style everywhere (Logic-style, PT-style, GB-style, FL-style).
+
+### Added
+
+- **Mac app menus:** Settings and Studio menus moved into the macOS menu bar, and the duplicate in-window bar items are gone.
+- **`als2ardour`:** every MIDI track (drums too) also gets an audio stem track, playing, with the MIDI track muted, so the song sounds right at once; `--no-midi-stems` leaves them out.
+- **Crash smoke test (`tools/smoke_cli.py`):** runs the real pitch and timing commands (and `--help` for every command) on made-up audio. It runs on every push and daily with the newest libraries, inside the built Mac app's own Python after each installer build, and before every publish, where `skip_checks` cannot skip it. Run it yourself with `python tools/smoke_cli.py` (add `--python /Applications/Hypnomix.app/Contents/Resources/python/bin/python3` to check an installed app).
+- **Tests:** every HypnoMix replacement for a library function must accept every option the original takes (the cause of the 1.5.1 crash).
+
 ## [1.5.1] - 2026-12-11
 
 `1.5.1` is a fast hotfix release on top of `1.5.0` (continuing to bundle **Engine `0.6.0`**).
