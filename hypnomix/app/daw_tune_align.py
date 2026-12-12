@@ -473,19 +473,26 @@ def _apply_timing(y, sr, nudges):
         env[-f:] = np.linspace(1, 0, f)
         out[a:b] = out[a:b] * (1 - env[:, None]) + w * env[:, None]
         done.append((t0, t1, ms))
-        edges += [a + f, b - f]
+        edges += [(a + f, abs(d)), (b - f, abs(d))]       # (position, how far the audio there was moved in time)
     return out, done, edges
 
 
 def _clicks(orig, out, sr, edges):
-    """Edges where the rendered audio jumps more than the original did there (max sample-to-sample step)."""
+    """Edges where the rendered audio jumps more than the original did there (max sample-to-sample step). An edge is
+    a sample position, or (position, moved): audio re-timed by `moved` samples (a nudged note's join), whose sound
+    there came from up to `moved` samples away in the original, so the original is read over that wider window
+    (a note's decaying tail slid 40 ms over a silent gap is not a click)."""
     bad = 0
     w = int(0.01 * sr)
-    for i in edges:
-        a, b = max(1, i - w), min(len(out), i + w)
+    for e in edges:
+        i, moved = (e if isinstance(e, tuple) else (e, 0))
+        a, b = max(1, i - w - moved), min(len(out), i + w + moved)
         if b - a < 2:
             continue
-        jump_out = np.abs(np.diff(out[a - 1:b], axis=0)).max()
+        a2, b2 = max(1, i - w), min(len(out), i + w)
+        if b2 - a2 < 2:
+            continue
+        jump_out = np.abs(np.diff(out[a2 - 1:b2], axis=0)).max()
         jump_in = np.abs(np.diff(orig[a - 1:b], axis=0)).max()
         if jump_out > 1.5 * jump_in + 0.01:
             bad += 1
