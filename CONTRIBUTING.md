@@ -142,6 +142,16 @@ out, it'll take the next person a while too.
 
 - The release gate: `publish-release` makes a release public only when the `tests` and `installers` runs for the tag's exact commit both succeeded; otherwise the release stays a draft.
 - The manual `skip_checks` input overrides that gate and prints a warning, so use it only on purpose.
+- The crash smoke test: `tools/smoke_cli.py` makes a small made-up song (a lead vocal, two harmonies, an instrument), then runs
+  the real pitch and timing commands on it (`tune`, `vocalign` and `alignset` with pitch, and a few analysis commands) and
+  `--help` for every command. It fails if a command exits with an error, prints a Python traceback or saves a crash report.
+  It exists because a new release of a library we use (librosa, in 1.5.1) once broke every pitch command and the unit tests
+  did not see it. It runs on every `publish-release` (with the newest libraries, on Python 3.9 and 3.12) and **`skip_checks`
+  never skips it**, so a release that crashes cannot be made public. The `tests` workflow also runs it every day, and the Mac
+  installer build runs a quick version against the app's own bundled Python.
+- To run it yourself: `python tools/smoke_cli.py` (about 3 minutes; `--quick` is faster). To check an installed app, point it at
+  the app's own Python: `python tools/smoke_cli.py --python /Applications/Hypnomix.app/Contents/Resources/python/bin/python3`.
+  It works in a temporary folder with its own `HOME`, so it never touches your songs, Live or REAPER.
 - To run the tests locally, first point `HOME`, `HYPNOMIX_HOME`, `HYPNOMIX_APP_HOME` and `HYPNOMIX_USER_HOME` at a scratch folder, as step 1 under "Testing without touching your own setup" shows.
 
 ## Licence
