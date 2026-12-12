@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import importlib
 import importlib.util
 import math
 import os
@@ -36,15 +37,29 @@ try:
 except Exception:  # pragma: no cover - graceful fallback when daw_palette is unavailable
     DP = None  # type: ignore[assignment]
 
-try:
-    from hypnomix.app import daw_harmonic as DH
-except Exception:  # pragma: no cover - graceful fallback when daw_harmonic is unavailable
-    DH = None  # type: ignore[assignment]
+class _LazyModule:
+    """Imports a heavy module (librosa / scipy) on first attribute use, so cheap calls such as
+    GET /api/daw/remix/status don't pay ~1 s of imports. A module that fails to import acts as
+    absent: hasattr() is False, as with the old `DH = None` fallback."""
 
-try:
-    from hypnomix.app import daw_render as DREN
-except Exception:  # pragma: no cover - graceful fallback when daw_render is unavailable
-    DREN = None  # type: ignore[assignment]
+    def __init__(self, name: str) -> None:
+        self._name, self._mod, self._failed = name, None, False
+
+    def __getattr__(self, attr: str) -> Any:
+        if self._mod is None and not self._failed:
+            try:
+                self._mod = importlib.import_module(self._name)
+            except Exception:  # pragma: no cover - graceful fallback when the module is unavailable
+                self._failed = True
+        if self._mod is None:
+            raise AttributeError(attr)
+        return getattr(self._mod, attr)
+
+
+DH: Any = _LazyModule("hypnomix.app.daw_harmonic")
+
+# daw_render (scipy / pyloudnorm) is imported by render_stems on first use
+DREN = None  # type: ignore[assignment]
 
 # ---------------------------------------------------------------------------
 # 1. Strict DAW gating
