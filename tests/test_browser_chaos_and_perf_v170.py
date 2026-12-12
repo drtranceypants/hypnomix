@@ -1,7 +1,7 @@
 """HypnoMix Studio in a real browser: every main view, both themes, two laptop screen sizes, plus a speed check.
 
 Runs the real app server (tests.test_api_fuzz_and_auth_v170.AppServer: a child process in its own temporary home, no
-engine) and drives /daw/ in headless Chromium with Playwright, on the demo song (chosen from the no-engine screen). For each theme (Dark, Light) and window size (1440x900,
+engine) and drives /daw/ in headless Chromium with Playwright, on the demo song (chosen from the no-engine screen). For each theme (Dark, Light) and window size (1024x700, 1440x900,
 1280x800) it opens every view (Arrange, Session, Mixer, Review, Modular, DJ, Looper) by clicking its tab, after first
 checking with document.elementFromPoint that nothing covers the tab, and fails on:
 
@@ -30,7 +30,7 @@ if str(ROOT) not in sys.path:
 
 VIEWS = ("arrange", "session", "mixer", "review", "modular", "dj", "looper")
 THEMES = ("dark", "light")
-SIZES = ((1440, 900), (1280, 800))
+SIZES = ((1440, 900), (1280, 800), (1024, 700))   # 1024x700: a small laptop window (found the Chain Library confirm bug)
 SWITCHES = 20
 P95_LIMIT_MS = 2500          # a view switch slower than this at the 95th percentile is a regression, not noise
 NODE_GROWTH_LIMIT = 0.25     # after 20 switches back to Arrange, at most 25% more page elements than before
