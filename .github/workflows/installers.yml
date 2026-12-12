@@ -107,7 +107,7 @@ jobs:
           test -f "$(dirname "$py")/../../licenses/rubberband/COPYING" || { echo "::error::Rubber Band's GPL text is missing"; exit 1; }
           # the smoke script itself uses only the standard library; the commands run in the bundled Python
           python3 tools/smoke_cli.py --quick --python "$py" --require-rubberband   # the app bundles Rubber Band
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac-${{ matrix.arch }}-${{ matrix.edition }}
           path: packaging/dist/*.dmg
@@ -266,7 +266,7 @@ jobs:
           & "$env:RUNNER_TEMP\hx\python\pythonw.exe" "$env:RUNNER_TEMP\hx\launcher.pyw" --stop
           Start-Process "$env:RUNNER_TEMP\hx\unins000.exe" -ArgumentList "/VERYSILENT" -Wait
           exit 0
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x64-${{ matrix.edition }}
           path: packaging/dist/*-setup.exe
