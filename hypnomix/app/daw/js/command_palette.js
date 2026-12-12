@@ -193,6 +193,15 @@
     add('act:insertMidi', 'Create', 'Insert Empty MIDI Clip', 'Create a blank MIDI clip at the playhead or selection', '⇧⌘M', 'new midi clip notes', () => {
       if (typeof HX.insertEmptyMidiClip === 'function') HX.insertEmptyMidiClip();
     });
+    add('act:stepSequencer', 'Create', 'Step Sequencer (Polyrhythmic Pattern Grid)', 'Open the multi-row step sequencer with Euclidean fills, ratchets, and Print to MIDI', '⌥⇧S', 'drum machine beat pattern channel rack sequencer', () => {
+      if (HX.stepSequencer && typeof HX.stepSequencer.toggle === 'function') HX.stepSequencer.toggle();
+    });
+    add('act:refDeck', 'Mix', 'Reference Track A/B Deck', 'Load up to 4 commercial reference tracks with loudness matching, cue points, and live FFT spectrum', '⌥⇧R', 'reference track ab compare metric loudness master', () => {
+      if (HX.refDeck && typeof HX.refDeck.toggle === 'function') HX.refDeck.toggle();
+    });
+    add('act:stripSilence', 'Edit', 'Strip Silence & Dynamic Split', 'Detect and remove silent gaps from the selected audio clip with threshold, padding, and auto-fades', '⌃X', 'strip silence dynamic split gate breaths trim gaps', () => {
+      if (HX.stripSilence && typeof HX.stripSilence.open === 'function') HX.stripSilence.open();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });

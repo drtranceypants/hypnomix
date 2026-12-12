@@ -1,0 +1,185 @@
+/* HypnoDAW · Reference Track A/B Deck (v1.8.0)
+   Loudness-matched commercial reference player with 4 slots, section cue points,
+   instant Mix <-> Ref toggle, and live FFT spectrum + stereo correlation canvas. */
+
+.hx-ref-drawer {
+  position: fixed;
+  right: 14px;
+  bottom: 36px;
+  width: min(560px, calc(100vw - 28px));
+  z-index: 945;
+  background: var(--bg1);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.58);
+  color: var(--tx0);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.hx-ref-drawer[hidden] {
+  display: none !important;
+}
+
+.hx-ref-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line);
+}
+.hx-ref-title {
+  font-weight: 700;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.hx-ref-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg3);
+  border: 1px solid var(--line2);
+  color: var(--acc);
+}
+.hx-ref-spacer { flex: 1 1 auto; }
+
+.hx-ref-body {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hx-ref-ab-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+.hx-ref-ab-btn {
+  height: 34px;
+  border-radius: 6px;
+  border: 1px solid var(--line2);
+  background: var(--bg2);
+  color: var(--tx1);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hx-ref-ab-btn.is-active {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--acc-ink, #121212);
+}
+.hx-ref-ab-btn.is-ref.is-active {
+  background: #0ea5e9;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
+.hx-ref-slots {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.hx-ref-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--tx1);
+  cursor: pointer;
+  min-width: 0;
+  text-align: left;
+}
+.hx-ref-slot.is-sel {
+  border-color: var(--acc);
+  background: var(--bg3);
+}
+.hx-ref-slot-num {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--tx3);
+  text-transform: uppercase;
+}
+.hx-ref-slot-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tx0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+.hx-ref-slot-lufs {
+  font-size: 10px;
+  font-family: var(--mono, monospace);
+  color: var(--tx2);
+}
+
+.hx-ref-scope-wrap {
+  position: relative;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #0b0f17;
+  overflow: hidden;
+  height: 92px;
+}
+.hx-ref-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.hx-ref-scope-meta {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  font-size: 10px;
+  font-family: var(--mono, monospace);
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.hx-ref-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--tx2);
+}
+.hx-ref-row input[type="range"] {
+  width: 96px;
+  accent-color: var(--acc);
+}
+.hx-ref-cues {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.hx-ref-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--line2);
+  background: var(--bg2);
+  color: var(--tx0);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.hx-ref-btn:hover { border-color: var(--acc); }
+.hx-ref-btn.on {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--acc-ink, #121212);
+}

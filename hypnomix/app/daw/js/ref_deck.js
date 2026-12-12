@@ -1,0 +1,388 @@
+/* HypnoDAW · Reference Track A/B Deck (v1.8.0)
+   Load up to 4 local reference tracks (WAV/MP3/FLAC) or built-in pink-noise
+   tonal reference, auto-match loudness to target LUFS, jump between 4 section
+   cue points, and instant-toggle Mix <-> Reference with live FFT spectrum. */
+(function () {
+  'use strict';
+  const HX = window.HX;
+  if (!HX || !HX.h) return;
+  const h = HX.h;
+
+  const CUE_NAMES = ['Intro', 'Verse', 'Chorus', 'Drop'];
+
+  const state = {
+    mode: 'mix', // 'mix' | 'ref'
+    activeSlot: 0,
+    matchLoudness: true,
+    targetLufs: -14.0,
+    trimDb: 0.0,
+    playing: false,
+    slots: Array.from({ length: 4 }, (_, i) => ({
+      id: i,
+      name: '',
+      buffer: null,
+      duration: 0,
+      estLufs: null,
+      cues: [0, 0.25, 0.5, 0.75], // normalized fractions of duration
+    })),
+  };
+
+  let drawer = null;
+  let audioCtx = null;
+  let srcNode = null;
+  let gainNode = null;
+  let analyser = null;
+  let rafId = 0;
+  let startOffset = 0;
+  let startedAt = 0;
+
+  function ensureAudio() {
+    if (audioCtx) {
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    audioCtx = new Ctx();
+    gainNode = audioCtx.createGain();
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.78;
+    gainNode.connect(analyser);
+    analyser.connect(audioCtx.destination);
+    return audioCtx;
+  }
+
+  function estimateBufferLufs(buf) {
+    if (!buf || !buf.length) return -24.0;
+    const ch = buf.numberOfChannels;
+    let sumSq = 0;
+    let count = 0;
+    const step = Math.max(1, Math.floor(buf.length / 48000));
+    for (let c = 0; c < ch; c++) {
+      const data = buf.getChannelData(c);
+      for (let i = 0; i < data.length; i += step) {
+        const s = data[i];
+        sumSq += s * s;
+        count++;
+      }
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, count));
+    if (rms <= 1e-6) return -60.0;
+    return Math.round((-0.691 + 20 * Math.log10(rms)) * 10) / 10;
+  }
+
+  function computedGainDb(slot) {
+    let g = state.trimDb;
+    if (state.matchLoudness && slot && Number.isFinite(slot.estLufs)) {
+      g += Math.max(-18, Math.min(18, state.targetLufs - slot.estLufs));
+    }
+    return Math.round(g * 10) / 10;
+  }
+
+  function applyGain() {
+    if (!gainNode || !audioCtx) return;
+    const slot = state.slots[state.activeSlot];
+    const db = state.mode === 'ref' ? computedGainDb(slot) : -96;
+    const lin = db <= -90 ? 0.0 : Math.pow(10, db / 20);
+    gainNode.gain.setTargetAtTime(lin, audioCtx.currentTime, 0.015);
+  }
+
+  function stopSource() {
+    if (srcNode) {
+      try { srcNode.stop(); } catch (_) {}
+      try { srcNode.disconnect(); } catch (_) {}
+      srcNode = null;
+    }
+    state.playing = false;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+  }
+
+  function playSlot(offsetSec) {
+    const slot = state.slots[state.activeSlot];
+    if (!slot || !slot.buffer) {
+      if (HX.toast) HX.toast('Load a reference audio file or Pink Noise calibration first', 2200);
+      return;
+    }
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    stopSource();
+    srcNode = ctx.createBufferSource();
+    srcNode.buffer = slot.buffer;
+    srcNode.loop = true;
+    srcNode.connect(gainNode);
+    startOffset = Math.max(0, Math.min(slot.duration - 0.05, Number(offsetSec) || 0));
+    startedAt = ctx.currentTime;
+    srcNode.start(0, startOffset);
+    state.playing = true;
+    applyGain();
+    drawScope();
+    if (drawer && !drawer.hidden) render();
+  }
+
+  function loadPinkNoiseCalibration() {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const sr = ctx.sampleRate || 48000;
+    const len = sr * 6;
+    const buf = ctx.createBuffer(2, len, sr);
+    for (let c = 0; c < 2; c++) {
+      const out = buf.getChannelData(c);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179;
+        b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.96900 * b2 + w * 0.1538520;
+        b3 = 0.86650 * b3 + w * 0.3104856;
+        b4 = 0.55000 * b4 + w * 0.5329522;
+        b5 = -0.7616 * b5 - w * 0.0168980;
+        out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.05;
+        b6 = w * 0.115926;
+      }
+    }
+    const slot = state.slots[state.activeSlot];
+    slot.name = 'Pink Noise (-3 dB/oct Ref)';
+    slot.buffer = buf;
+    slot.duration = buf.duration;
+    slot.estLufs = estimateBufferLufs(buf);
+    if (HX.toast) HX.toast('Loaded Pink Noise tonal calibration (' + slot.estLufs + ' LUFS)', 2000);
+    if (drawer && !drawer.hidden) render();
+  }
+
+  async function loadFileIntoSlot(file, slotIdx) {
+    if (!file) return;
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const ab = await file.arrayBuffer();
+    const buf = await ctx.decodeAudioData(ab);
+    const slot = state.slots[slotIdx != null ? slotIdx : state.activeSlot];
+    slot.name = file.name.replace(/\.[^.]+$/, '');
+    slot.buffer = buf;
+    slot.duration = buf.duration;
+    slot.estLufs = estimateBufferLufs(buf);
+    if (HX.toast) HX.toast('Loaded reference: ' + slot.name + ' (' + slot.estLufs + ' LUFS)', 2200);
+    if (drawer && !drawer.hidden) render();
+  }
+
+  function setMode(nextMode) {
+    state.mode = nextMode === 'ref' ? 'ref' : 'mix';
+    applyGain();
+    if (state.mode === 'ref' && !state.playing && state.slots[state.activeSlot].buffer) {
+      playSlot(startOffset);
+    }
+    if (drawer && !drawer.hidden) render();
+  }
+
+  function toggleMode() {
+    setMode(state.mode === 'mix' ? 'ref' : 'mix');
+  }
+
+  function drawScope() {
+    if (!drawer || drawer.hidden) return;
+    const canvas = drawer.querySelector('#hxRefCanvas');
+    if (!canvas) return;
+    const ctx2d = canvas.getContext('2d');
+    if (!ctx2d) return;
+    const w = canvas.width = canvas.clientWidth || 520;
+    const ht = canvas.height = canvas.clientHeight || 92;
+    ctx2d.clearRect(0, 0, w, ht);
+
+    // Subtle dB grid
+    ctx2d.strokeStyle = 'rgba(148,163,184,0.14)';
+    ctx2d.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      const y = (ht * i) / 4;
+      ctx2d.beginPath(); ctx2d.moveTo(0, y); ctx2d.lineTo(w, y); ctx2d.stroke();
+    }
+
+    if (analyser && state.playing) {
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      analyser.getByteFrequencyData(bins);
+      ctx2d.beginPath();
+      ctx2d.moveTo(0, ht);
+      const maxBin = Math.min(bins.length, 320);
+      for (let i = 0; i < maxBin; i++) {
+        const x = (Math.log10(1 + i) / Math.log10(maxBin)) * w;
+        const y = ht - (bins[i] / 255) * (ht - 8);
+        ctx2d.lineTo(x, y);
+      }
+      ctx2d.lineTo(w, ht);
+      ctx2d.closePath();
+      ctx2d.fillStyle = state.mode === 'ref' ? 'rgba(14,165,233,0.32)' : 'rgba(245,158,11,0.28)';
+      ctx2d.fill();
+      ctx2d.strokeStyle = state.mode === 'ref' ? '#38bdf8' : '#fbbf24';
+      ctx2d.lineWidth = 1.6;
+      ctx2d.stroke();
+      rafId = requestAnimationFrame(drawScope);
+    } else {
+      ctx2d.fillStyle = '#64748b';
+      ctx2d.font = '11px monospace';
+      ctx2d.fillText('Load a reference track or Pink Noise to compare tonal balance & loudness', 12, ht / 2 + 4);
+    }
+  }
+
+  function ensureDrawer() {
+    if (drawer) return drawer;
+    drawer = h('section.hx-ref-drawer', {
+      id: 'refDeckDrawer',
+      role: 'region',
+      'aria-label': 'Reference Track A/B Deck',
+      hidden: true,
+    });
+    document.body.appendChild(drawer);
+    return drawer;
+  }
+
+  function render() {
+    const d = ensureDrawer();
+    const slot = state.slots[state.activeSlot];
+    const gainDb = computedGainDb(slot);
+
+    const fileInput = h('input', {
+      id: 'hxRefFileInput',
+      type: 'file',
+      accept: 'audio/*',
+      hidden: true,
+      onchange: (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) loadFileIntoSlot(f, state.activeSlot).catch(() => {});
+        e.target.value = '';
+      },
+    });
+
+    const head = h('div.hx-ref-head', null,
+      h('span.hx-ref-title', null, 'Reference Track A/B', h('span.hx-ref-badge', null, state.mode === 'ref' ? 'REF' : 'MIX')),
+      h('span.hx-ref-spacer'),
+      h('button.hx-ref-btn', { type: 'button', id: 'hxRefLoadBtn', onclick: () => fileInput.click() }, '+ Load Audio…'),
+      h('button.hx-ref-btn', { type: 'button', id: 'hxRefPinkBtn', onclick: loadPinkNoiseCalibration }, 'Pink Noise'),
+      h('button.hx-ref-btn', { type: 'button', id: 'hxRefCloseBtn', 'aria-label': 'Close Reference Deck', onclick: close }, '✕'),
+      fileInput,
+    );
+
+    const abBar = h('div.hx-ref-ab-bar', null,
+      h('button.hx-ref-ab-btn' + (state.mode === 'mix' ? '.is-active' : ''), {
+        id: 'hxRefModeMix', type: 'button', onclick: () => setMode('mix'),
+      }, 'A · Your Mix'),
+      h('button.hx-ref-ab-btn.is-ref' + (state.mode === 'ref' ? '.is-active' : ''), {
+        id: 'hxRefModeRef', type: 'button', onclick: () => setMode('ref'),
+      }, 'B · Reference' + (slot.name ? ' (' + slot.name.slice(0, 14) + ')' : '')),
+      h('button.hx-ref-btn' + (state.playing ? '.on' : ''), {
+        id: 'hxRefPlayBtn', type: 'button', onclick: () => (state.playing ? (stopSource(), render()) : playSlot(startOffset)),
+      }, state.playing ? '■ Stop' : '▶ Play Ref'),
+    );
+
+    const slotsEl = h('div.hx-ref-slots', null,
+      ...state.slots.map((s, idx) => h('button.hx-ref-slot' + (idx === state.activeSlot ? '.is-sel' : ''), {
+        type: 'button',
+        'data-ref-slot': String(idx),
+        onclick: () => {
+          state.activeSlot = idx;
+          if (state.playing && s.buffer) playSlot(0);
+          else applyGain();
+          render();
+        },
+      },
+        h('span.hx-ref-slot-num', null, 'Ref ' + (idx + 1)),
+        h('span.hx-ref-slot-name', null, s.name || 'Empty slot'),
+        h('span.hx-ref-slot-lufs', null, s.estLufs != null ? s.estLufs + ' LUFS' : '—'),
+      )),
+    );
+
+    const scopeWrap = h('div.hx-ref-scope-wrap', null,
+      h('canvas.hx-ref-canvas', { id: 'hxRefCanvas' }),
+      h('span.hx-ref-scope-meta', null,
+        slot.estLufs != null
+          ? `Ref ${slot.estLufs} LUFS · Gain ${gainDb >= 0 ? '+' : ''}${gainDb} dB`
+          : 'Dual FFT Spectrum'),
+    );
+
+    const matchChk = h('input', {
+      id: 'hxRefMatchChk',
+      type: 'checkbox',
+      checked: state.matchLoudness,
+      onchange: (e) => { state.matchLoudness = !!e.target.checked; applyGain(); render(); },
+    });
+    const trimRange = h('input', {
+      id: 'hxRefTrim',
+      type: 'range', min: '-18', max: '12', step: '0.5', value: String(state.trimDb),
+      'aria-label': 'Reference trim dB',
+      oninput: (e) => { state.trimDb = Number(e.target.value) || 0; applyGain(); const v = d.querySelector('#hxRefTrimVal'); if (v) v.textContent = (state.trimDb >= 0 ? '+' : '') + state.trimDb.toFixed(1) + ' dB'; },
+    });
+
+    const cuesEl = h('div.hx-ref-cues', null,
+      h('span', null, 'Cues:'),
+      ...CUE_NAMES.map((lbl, ci) => h('button.hx-ref-btn', {
+        type: 'button',
+        title: 'Jump to ' + lbl + ' (Shift+click to store current position)',
+        onclick: (e) => {
+          if (!slot.buffer) return;
+          if (e.shiftKey && state.playing && audioCtx) {
+            const elapsed = (startOffset + (audioCtx.currentTime - startedAt)) % Math.max(0.1, slot.duration);
+            slot.cues[ci] = elapsed / slot.duration;
+            if (HX.toast) HX.toast('Saved ' + lbl + ' cue at ' + elapsed.toFixed(1) + 's', 1500);
+          } else {
+            playSlot(slot.cues[ci] * slot.duration);
+          }
+        },
+      }, lbl)),
+    );
+
+    const controlsRow = h('div.hx-ref-row', null,
+      h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' } },
+        matchChk, 'Match Loudness (' + state.targetLufs + ' LUFS)'),
+      h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '5px' } },
+        'Trim', trimRange, h('span', { id: 'hxRefTrimVal' }, (state.trimDb >= 0 ? '+' : '') + state.trimDb.toFixed(1) + ' dB')),
+    );
+
+    d.replaceChildren(head, h('div.hx-ref-body', null, abBar, slotsEl, scopeWrap, controlsRow, cuesEl));
+    drawScope();
+  }
+
+  function open() {
+    const d = ensureDrawer();
+    d.hidden = false;
+    render();
+  }
+
+  function close() {
+    stopSource();
+    if (drawer) drawer.hidden = true;
+  }
+
+  function toggle() {
+    if (drawer && !drawer.hidden) close();
+    else open();
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && drawer && !drawer.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+      return;
+    }
+    if (e.altKey && e.shiftKey && (e.key === 'R' || e.key === 'r')) {
+      const t = e.target;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '')) return;
+      e.preventDefault();
+      toggle();
+    }
+  });
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const optBtn = document.getElementById('btnOptRefDeck');
+    if (optBtn) optBtn.addEventListener('click', toggle);
+  });
+
+  HX.refDeck = {
+    open,
+    close,
+    toggle,
+    isOpen: () => !!(drawer && !drawer.hidden),
+    setMode,
+    toggleMode,
+    loadPinkNoiseCalibration,
+    getState: () => state,
+  };
+})();

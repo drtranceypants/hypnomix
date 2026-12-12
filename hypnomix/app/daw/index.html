@@ -33,6 +33,9 @@
 <link rel="stylesheet" href="css/fx_chains.css">
 <link rel="stylesheet" href="css/chord_track.css">
 <link rel="stylesheet" href="css/tune_align.css">
+<link rel="stylesheet" href="css/step_sequencer.css">
+<link rel="stylesheet" href="css/ref_deck.css">
+<link rel="stylesheet" href="css/strip_silence.css">
 <link rel="stylesheet" href="css/hit_targets.css">
 <link rel="stylesheet" href="css/corners.css">
 <script>
@@ -237,6 +240,7 @@
           <button class="top-pop-item" id="btnOptFollow" type="button" role="menuitem"><span>Follow Playhead</span><kbd>F</kbd></button>
           <button class="top-pop-item" id="btnOptLowLatency" type="button" role="menuitem"><span>Low-Latency Monitoring</span><kbd>⌥L</kbd></button>
           <button class="top-pop-item" id="btnOptMixAB" type="button" role="menuitem"><span>Mix A/B Bypass</span></button>
+          <button class="top-pop-item" id="btnOptRefDeck" type="button" role="menuitem"><span>Reference Track A/B Deck…</span><kbd>⌥⇧R</kbd></button>
           <button class="top-pop-item" id="btnOptMono" type="button" role="menuitem"><span>Master Mono Check</span></button>
           <div class="top-pop-sep" role="separator"></div>
           <div class="top-pop-h">Crash Autosave</div>
@@ -495,6 +499,7 @@
       <button type="button" class="ptog on" id="togBrowser" aria-pressed="true" data-info="Show or hide the Library (folders; their items open in the pop-out) · ⌘⌥B">Library</button>
       <button type="button" class="ptog on" id="togDevices" aria-pressed="true" data-info="Show or hide the Devices / Clip lower bar · ⌘⌥P">Devices</button>
       <button type="button" class="ptog" id="togControls" aria-pressed="false" data-info="Knobs: single-row performance knob rack across the bottom bar (Filter, Resonance, Washout, Reverb, Delay, Phaser, Width, Pump, Warmth, Trance)">Knobs</button>
+      <button type="button" class="ptog" id="togStepSeq" aria-pressed="false" data-info="Polyrhythmic Step Sequencer: tactile multi-row drum &amp; synth pattern grid with Euclidean fills, ratchets, swing &amp; Print to MIDI · ⌥⇧S">Steps</button>
       <button type="button" class="ptog hx-ctrl-menu-btn" id="btnControllers" aria-haspopup="menu" aria-expanded="false" data-info="Compatible Hardware Controllers (Ableton Push 3, Push 2, External USB MIDI Controllers) · auto-lights up when connected">Controllers ▾</button>
       <button type="button" class="ptog" id="togPush3" hidden aria-pressed="false" data-info="Push 3 Master Control Surface Companion · ⌥⇧P">Push 3</button>
       <button type="button" class="ptog hx-status-fit" id="btnStatusFit" data-info="Fit all tracks, knobs, faders, scenes, or clips into the active view">Fit</button>
@@ -627,6 +632,9 @@
 <script src="js/command_palette.js"></script>
 <script src="js/gen_sidebar.js"></script>
 <script src="js/tune_align.js"></script>
+<script src="js/step_sequencer.js"></script>
+<script src="js/ref_deck.js"></script>
+<script src="js/strip_silence.js"></script>
 <script src="js/app.js"></script>
 <script src="js/layout_mode.js"></script>
 <script src="js/emulator.js"></script>
