@@ -223,7 +223,7 @@ function clearDawPending(action) {
   if (typeof HX.emit === 'function') HX.emit('setup:closed', { daw: daw || (U && U.daw) || '', action: action || 'close' });
 }
 
-async function open(force) {
+async function open(force, atStep) {
   if (IN_DAW && window.HX) {
     if (!force && HX.api && HX.api.inApp === false) { HX.setupPending = false; return; }
     HX.setupPending = true;
@@ -236,6 +236,7 @@ async function open(force) {
     daw = 'hypnomix'; U.daw = 'hypnomix';
   }
   teach = U.teach_level || ''; step = force && U.done ? 1 : 0; msg = null; liveLog = ''; cliDone = null;
+  if (atStep === 'extras') step = Math.max(0, steps().indexOf('Extras'));   // e.g. the Store's "Open in Setup → Extras"
   const sp = U.settings.provider, saved = (U.settings.providers.find(p => p.id === sp) || {}).key_hint;
   prov = U.providers[sp] && saved ? sp : 'gemini';     // the recommended free start, unless a key is already saved
   if (sp === 'ollama' || sp === 'custom') loc = sp === 'ollama' ? 'ollama' : 'lmstudio';
@@ -305,7 +306,7 @@ async function finish(a) {
   }
   if (a === 'finish' && typeof go === 'function') go(teach ? 'teach' : mode === 'key' || mode === 'local' || mode === 'cli' ? 'chat' : 'home');
 }
-window.openSetup = () => open(true);
+window.openSetup = (at) => open(true, typeof at === 'string' ? at : undefined);
 
 function draw() {
   const d = document.getElementById('su'); if (!d) return;

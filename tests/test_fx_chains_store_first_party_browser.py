@@ -31,6 +31,9 @@ CHAINS = [
 FP = [{"id": "hypnoboard", "name": "HypnoBoard", "kind": "effect", "vendor": "HypnoMix", "plugin_type": "Distortion & Saturation",
        "formats": ["CLAP", "VST3", "AU"], "tags": ["pedalboard", "guitar", "first-party"],
        "about": "A two-row pedalboard for guitar, bass and voice: 68 blocks including amps and cabinets."},
+      {"id": "hypnobalance", "name": "HypnoBalance", "kind": "effect", "vendor": "HypnoMix", "plugin_type": "Analyzer & Utility",
+       "formats": ["CLAP", "VST3", "AU"], "tags": ["loudness"],
+       "about": "Keeps a mix level with a LUFS loudness meter (ITU-R BS.1770) and a gentle balance. More text follows."},
       {"id": "hypnoverb", "name": "HypnoVerb", "kind": "effect", "vendor": "HypnoMix", "plugin_type": "Reverb & Space",
        "formats": ["CLAP", "VST3", "AU"], "tags": ["reverb"], "about": "A lush reverb for voices and pads."}]
 STORE = {"version": "x", "items": [{"id": "surge", "name": "Surge XT", "kind": "synth", "formats": ["VST3"], "about": "A synth.", "plugin_type": "Synth", "tags": []}],
@@ -148,6 +151,128 @@ class FxChainsAndFirstPartyBrowser(unittest.TestCase):
                 finally:
                     browser.close()
 
+    FAKE = """() => {
+      const plugs = { }; window.__calls = [];
+      const t = HX.track(HX.S.ui.trackId); t.real = true;
+      plugs[t.id] = [{ index: 0, name: 'Existing EQ', enabled: true }];
+      t.devices = [{ real: true, name: 'Existing EQ', uid: 'Existing EQ', on: true, params: [], loaded: true, index: 0 }];
+      HX.mcp.connected = true; HX.mcp.has = () => true;
+      HX.liveEngine = HX.liveEngine || {}; HX.liveEngine.refresh = async () => {};
+      HX.mcp.call = async (tool, args) => {
+        window.__calls.push([tool, args.pluginIndex === undefined ? args.uniqueId : args.pluginIndex]);
+        const L = plugs[args.id] = plugs[args.id] || [];
+        if (tool === 'track_get_info') return { plugins: L.map((p) => Object.assign({}, p)) };
+        if (tool === 'plugin_add_by_unique_id') { const i = L.length ? Math.max(...L.map((p) => p.index)) + 1 : 0; L.push({ index: i, name: args.uniqueId, enabled: args.enabled !== false }); return {}; }   // no pluginIndex on purpose
+        if (tool === 'plugin_remove') { const k = L.findIndex((p) => p.index === args.pluginIndex); if (k >= 0) L.splice(k, 1); L.forEach((p, n) => { p.index = n; }); return {}; }
+        if (tool === 'plugin_set_enabled') { const p = L.find((x) => x.index === args.pluginIndex); if (p) p.enabled = args.enabled; return {}; }
+        if (tool === 'plugin_get_description') return { parameters: [{ label: 'Ratio', index: 3, isInput: true }] };
+        return {};
+      };
+      window.__plugs = () => plugs[t.id].map((p) => p.name + (p.enabled ? '' : ' (off)'));
+    }"""
+
+    def test_load_is_one_undo_step_append_replace_and_bypass(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser, page, errs, _ = self._page(p, 1440, 900, "dark")
+            try:
+                page.evaluate(self.FAKE)
+                page.click("#btnFxChains")
+                page.wait_for_selector(".fxc-card")
+                # Append: the 3 devices land after the existing one even though the engine gave no pluginIndex
+                page.locator(".fxc-card[data-id=factory-warm-vocal] [data-act=load]").click()
+                page.wait_for_function("() => window.__plugs().length === 4", timeout=5000)
+                self.assertEqual(page.evaluate("() => window.__plugs()"), ["Existing EQ", "urn:ardour:a-eq", "urn:ardour:a-comp#stereo", "urn:ardour:a-reverb"])
+                self.assertEqual(page.evaluate("() => HX.S.history[HX.S.history.length - 1].label"), "Load chain \u201cWarm Vocal Chain\u201d")
+                page.screenshot(path=str(SHOTS / "fx-chains-loaded-dark.png"))
+                # A/B bypass: the added inserts go off and on, the old one is untouched
+                page.click("[data-act=bypass]")
+                page.wait_for_function("() => window.__plugs().filter(n => n.includes('(off)')).length === 3", timeout=3000)
+                self.assertEqual(page.evaluate("() => window.__plugs()[0]"), "Existing EQ")
+                page.click("[data-act=bypass]")
+                page.wait_for_function("() => !window.__plugs().some(n => n.includes('(off)'))", timeout=3000)
+                # one undo removes exactly the three added inserts
+                page.evaluate("() => HX.undo()")
+                page.wait_for_function("() => window.__plugs().length === 1", timeout=5000)
+                self.assertEqual(page.evaluate("() => window.__plugs()"), ["Existing EQ"])
+                self.assertEqual(page.locator("[data-act=bypass]").count(), 0)
+                # Replace: the old insert goes first; undo puts it back and removes the new ones
+                page.click(".fxc-seg button[data-k=replace]")
+                page.locator(".fxc-card[data-id=factory-tight-sub-bass] [data-act=load]").click()
+                page.wait_for_function("() => window.__plugs().length === 1 && window.__plugs()[0] === 'urn:ardour:a-eq'", timeout=5000)
+                page.evaluate("() => HX.undo()")
+                page.wait_for_function("() => window.__plugs().length === 1 && window.__plugs()[0] === 'Existing EQ'", timeout=5000)
+                self.assertEqual(page.evaluate("() => window.__calls.filter(c => c[0] === 'plugin_remove').length"), 5)
+                self.assertEqual(errs, [])
+            finally:
+                browser.close()
+
+    def test_waits_for_the_plugin_scan_and_can_be_cancelled(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser, page, errs, _ = self._page(p, 1440, 900, "dark")
+            try:
+                page.evaluate(self.FAKE)
+                page.evaluate("""() => { const real = HX.mcp.call; window.__scanLeft = 2;
+                  HX.mcp.call = async (tool, args) => { if (tool === 'plugin_add_by_unique_id' && window.__scanLeft > 0) { window.__scanLeft--; throw new Error('Plug-in scan in progress'); } return real(tool, args); }; }""")
+                page.click("#btnFxChains")
+                page.wait_for_selector(".fxc-card")
+                page.locator(".fxc-card[data-id=factory-warm-vocal] [data-act=load]").click()
+                page.wait_for_selector(".fxc-scan:not([hidden])", timeout=4000)
+                self.assertIn("still being scanned", page.locator(".fxc-scan").inner_text())
+                page.screenshot(path=str(SHOTS / "fx-chains-scanning-dark.png"))
+                page.wait_for_function("() => window.__plugs().length === 4", timeout=15000)
+                self.assertEqual(page.locator(".fxc-scan:not([hidden])").count(), 0)
+                self.assertNotIn("not found", page.evaluate("() => Array.from(document.querySelectorAll('.toast')).map(t => t.textContent).join(' ')"))
+                # cancel: nothing added, and no "missing" report
+                page.evaluate("() => { HX.undo(); }")
+                page.wait_for_function("() => window.__plugs().length === 1", timeout=5000)
+                page.evaluate("() => { window.__scanLeft = 1000; }")
+                page.locator(".fxc-card[data-id=factory-tight-sub-bass] [data-act=load]").click()
+                page.wait_for_selector("[data-act=cancel-scan]", timeout=4000)
+                page.click("[data-act=cancel-scan]")
+                page.wait_for_function("() => !document.querySelector('.fxc-scan:not([hidden])')", timeout=6000)
+                self.assertEqual(page.evaluate("() => window.__plugs().length"), 1)
+                self.assertEqual(errs, [])
+            finally:
+                browser.close()
+
+    def test_library_button_name_popover_clearance_and_no_track(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            for vw, vh, theme in ((1440, 900, "dark"), (1280, 800, "light")):
+                browser, page, errs, _ = self._page(p, vw, vh, theme)
+                try:
+                    self.assertEqual(page.locator("#btnFxChains").inner_text().strip(), "Chain Library")
+                    self.assertGreaterEqual(page.locator("#btnFxChains .fxc-ico svg").count(), 1)
+                    page.click("#btnFxChains")
+                    page.wait_for_selector(".fxc-card")
+                    top = page.evaluate("() => document.querySelector('.fxc-pop').getBoundingClientRect().top")
+                    bar = page.evaluate("() => Math.max(...Array.from(document.querySelectorAll('.appbar, .topbar, #transport')).filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect().bottom))")
+                    self.assertGreaterEqual(top, bar - 1, "the popover must stay below the menus and view tabs")
+                    # Cancel returns focus to the Save button
+                    page.click("[data-act=save]")
+                    page.click(".fxc-form .btn:not(.primary)")
+                    self.assertEqual(page.evaluate("() => document.activeElement && document.activeElement.dataset.act"), "save")
+                    # no track selected: disabled with a hint, no crash
+                    page.evaluate("() => { HX.S.ui.trackId = null; }")
+                    page.keyboard.press("Escape"); page.click("#btnFxChains")
+                    page.wait_for_selector(".fxc-card")
+                    self.assertTrue(page.locator("[data-act=save]").is_disabled())
+                    self.assertIn("Select a track", page.locator("#fxcHint").inner_text())
+                    self.assertNotIn("null", page.locator(".fxc-foot").inner_text())
+                    # edit a user chain in place, per-chain export
+                    page.evaluate("() => { HX.S.ui.trackId = HX.S.session.tracks[0].id; }")
+                    page.fill(".fxc-pop input[type=search]", "guitar")
+                    page.click("[data-act=edit]")
+                    page.fill(".fxc-form input[aria-label='Chain name']", "My Guitar 2")
+                    page.click(".fxc-form .btn.primary")
+                    page.wait_for_function("() => !document.querySelector('.fxc-form')", timeout=3000)
+                    self.assertGreaterEqual(page.locator("[data-act=export]").count(), 1)
+                    self.assertEqual(errs, [])
+                finally:
+                    browser.close()
+
     def test_store_made_by_hypnomix(self):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
@@ -156,9 +281,9 @@ class FxChainsAndFirstPartyBrowser(unittest.TestCase):
                 try:
                     page.evaluate("() => HX.openAppOverlay('store')")
                     page.wait_for_selector(".hx-fp-card", timeout=5000)
-                    self.assertEqual(page.locator(".hx-fp-card").count(), 2)
+                    self.assertEqual(page.locator(".hx-fp-card").count(), 3)
                     self.assertIn("Made by HypnoMix", page.locator(".hx-fp-title").inner_text())
-                    self.assertEqual(page.locator(".hx-fp-card button:has-text('Open in Setup')").count(), 2)
+                    self.assertEqual(page.locator(".hx-fp-card button:has-text('Open in Setup')").count(), 3)
                     # no download/install button on first-party cards
                     self.assertEqual(page.locator(".hx-fp-card button:has-text('Install')").count(), 0)
                     # the section sits above the type pills and the grid
@@ -169,6 +294,24 @@ class FxChainsAndFirstPartyBrowser(unittest.TestCase):
                     visible = page.evaluate("() => Array.from(document.querySelectorAll('.hx-fp-card')).filter(c => !c.hidden).map(c => c.dataset.id)")
                     self.assertEqual(visible, ["hypnoverb"])
                     page.fill("input.hx-ov-search", "")
+                    # the pitch stops at a real sentence end, not inside "BS.1770"
+                    pitch = page.locator(".hx-fp-card[data-id=hypnobalance] .hx-fp-pitch").inner_text()
+                    self.assertIn("BS.1770)", pitch)
+                    self.assertNotIn("More text", pitch)
+                    # the type filter applies to the section
+                    page.select_option("select[aria-label='Filter by plugin type']", "Synth")
+                    self.assertEqual(page.evaluate("() => Array.from(document.querySelectorAll('.hx-fp-card')).filter(c => !c.hidden).length"), 0)
+                    page.select_option("select[aria-label='Filter by plugin type']", "all")
+                    # searching for a first-party plug-in shows no "No matching" card beside its match
+                    page.fill("input.hx-ov-search", "hypnoboard")
+                    self.assertNotIn("No matching", page.locator(".hx-ov-grid").inner_text())
+                    page.fill("input.hx-ov-search", "")
+                    # the button opens the guided setup at its Extras step
+                    page.evaluate("() => { window.__setupAt = null; window.openSetup = (a) => { window.__setupAt = a; }; }")
+                    page.locator(".hx-fp-card button:has-text('Open in Setup')").first.click()
+                    self.assertEqual(page.evaluate("() => window.__setupAt"), "extras")
+                    page.evaluate("() => HX.openAppOverlay('store')")
+                    page.wait_for_selector(".hx-fp-card", timeout=5000)
                     page.screenshot(path=str(SHOTS / f"store-first-party-browser-{theme}.png"))
                     self.assertEqual(errs, [])
                 finally:

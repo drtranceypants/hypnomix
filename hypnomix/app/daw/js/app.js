@@ -2148,10 +2148,10 @@
             return words.every((w) => hay.includes(w));
           });
           const sorted = sortList(filtered);
-          if (fpSec) fpSec.filter(words);
+          const fpShown = fpSec ? fpSec.filter(words, typeFilter) : 0;
           countMeta.textContent = sorted.length + ' of ' + items.length;
           if (!sorted.length) {
-            grid.append(HX.h('div.hx-ov-card', null, HX.h('p', null, 'No matching plug-ins or packs found.')));
+            if (!fpShown) grid.append(HX.h('div.hx-ov-card', null, HX.h('p', null, 'No matching plug-ins or packs found.')));
             return;
           }
           if (sortBy === 'type' && typeFilter === 'all') {

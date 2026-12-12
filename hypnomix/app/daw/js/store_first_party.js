@@ -7,7 +7,7 @@
   const hay = (it) => [it.name, it.about, it.vendor, it.plugin_type, it.kind, (it.formats || []).join(' '), (it.tags || []).join(' '), 'hypnomix included made by'].join(' ').toLowerCase();
   const pitch = (it) => {
     const t = String(it.about || '').trim();
-    const m = t.match(/^[^.]*\./);
+    const m = t.match(/^.*?\.(?=\s|$)/);   // the first real sentence: a full stop inside "BS.1770" does not end it
     const one = m ? m[0] : t;
     return one.length > 150 ? one.slice(0, 147).replace(/\s+\S*$/, '') + '…' : one;
   };
@@ -32,15 +32,15 @@
           HX.h('div.hx-fp-acts', null,
             HX.h('span.hx-fp-incl', null, '✓ Included with HypnoMix'),
             HX.h('button.hx-fp-open', { type: 'button', 'data-info': 'Setup → Extras installs every Hypno Suite plug-in',
-              onclick: () => { if (HX.openAppOverlay) HX.openAppOverlay('setup'); } }, 'Open in Setup → Extras')));
+              onclick: () => { if (HX.closeAppOverlay) HX.closeAppOverlay(); if (typeof window.openSetup === 'function') window.openSetup('extras'); else if (HX.openAppOverlay) HX.openAppOverlay('setup'); } }, 'Open in Setup → Extras')));
         return { it, card, h: hay(it) };
       });
       grid.append(...cards.map((c) => c.card));
       const api = {
         el,
-        filter(words) {
+        filter(words, type) {
           let n = 0;
-          cards.forEach((c) => { const on = !words.length || words.every((w) => c.h.includes(w)); c.card.hidden = !on; if (on) n++; });
+          cards.forEach((c) => { const on = (!type || type === 'all' || c.it.plugin_type === type) && (!words.length || words.every((w) => c.h.includes(w))); c.card.hidden = !on; if (on) n++; });
           count.textContent = n + ' of ' + cards.length;
           el.hidden = n === 0;
           return n;
