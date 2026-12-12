@@ -256,7 +256,9 @@ jobs:
         run: |
           export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
           uv run --no-project --with playwright --with pytest python -m playwright install chromium
-          uv run --no-project --with playwright --with pytest pytest -q -rs \
+          # with the package and its main dependencies: the app server needs its own dependencies (numpy and the rest), or every
+          # route that loads them answers 500 and the gates fail on the setup, not on the app
+          uv run --no-project --with-editable . --with playwright --with pytest pytest -q -rs \
             tests/test_daw_ui_geometry_browser.py \
             tests/test_daw_emulator_geometry_browser.py \
             tests/test_browser_chaos_and_perf_v170.py

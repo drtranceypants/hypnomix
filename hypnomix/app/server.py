@@ -2448,7 +2448,29 @@ def make_handler(port):
             self._nonce = None
             super().end_headers()
 
+        def _drain_unread_body(self):
+            """Before a refusal closes the connection, take (at most 64 KB of) a body nobody read: closing a socket with
+            unread bytes makes Windows reset it, and the client then never sees the refusal. Never waits for bytes that
+            are not already on their way (0.2 s at most)."""
+            try:
+                left = int((self.headers.get("Content-Length") or "0").strip()[:12] or 0)
+            except (TypeError, ValueError):
+                return
+            left, end = min(left, 64 * 1024), time.monotonic() + 0.2
+            try:
+                while left > 0 and time.monotonic() < end:
+                    if not select.select([self.connection], [], [], 0.05)[0]:
+                        break
+                    got = self.connection.recv(min(left, 8192))
+                    if not got:
+                        break
+                    left -= len(got)
+            except (OSError, ValueError):
+                pass
+
         def send(self, code, body, ctype="application/json", extra=None, nonce=None, close=False):
+            if close and code >= 400 and self.command in ("POST", "PUT", "DELETE", "PATCH"):
+                self._drain_unread_body()
             if not isinstance(body, (bytes, bytearray)):
                 body = _json_dumps_safe(body, default=str).encode("utf-8")
             has_ce_or_cr = bool(extra) and any(k.lower() in ("content-encoding", "content-range") for k in extra)

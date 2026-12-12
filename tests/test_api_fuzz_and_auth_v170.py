@@ -26,6 +26,7 @@ import json
 import os
 import re
 import socket
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -160,7 +161,13 @@ class AppServer:
                 self.proc.kill()
                 self.proc.wait()
         self.log.close()
-        self.td.cleanup()
+        for _ in range(10):                 # Windows lets go of a dead process's folder a moment late (WinError 32/5)
+            try:
+                self.td.cleanup()
+                return
+            except OSError:
+                time.sleep(0.5)
+        shutil.rmtree(self.td.name, ignore_errors=True)
 
 
 def git_status():
