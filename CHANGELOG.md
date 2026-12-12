@@ -6,6 +6,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- Tune & Align: playing the same preview again (switching Original/Tuned, replaying a note) answers at once from
+  the last render instead of rendering it again; any change to the notes, the span, the options or the file renders anew.
 - Faster releases: the release commit is tested on a `release/X.Y.Z` branch before it is tagged (`tools/release_preflight.sh`,
   which also runs the browser layout tests with Playwright's own Chromium as CI does: `tools/browser_ci_check.py`). Tag
   pushes and Dependabot branch pushes no longer run the tests, a commit that already passed is not tested again, and the
