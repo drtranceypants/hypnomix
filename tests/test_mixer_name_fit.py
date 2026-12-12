@@ -44,9 +44,9 @@ class MiddleNameRule(unittest.TestCase):
         for name, n, _ in CASES:
             js += f"out.push(HX.middleName({json.dumps(name)}, function (t) {{ return t.length <= {n}; }}));\n"
         js += "print(JSON.stringify(out));\n"
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as f:
             f.write(js)
-        got = json.loads(subprocess.run(run + [f.name], capture_output=True, text=True, timeout=30).stdout.strip().splitlines()[-1])
+        got = json.loads(subprocess.run(run + [f.name], capture_output=True, text=True, encoding="utf-8", timeout=30).stdout.strip().splitlines()[-1])
         for (name, n, want), res in zip(CASES, got):
             self.assertEqual(res, want, name)
             if res != name:

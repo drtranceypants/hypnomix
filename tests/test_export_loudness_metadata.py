@@ -85,6 +85,7 @@ class ExportLoudnessAndMetadataTest(unittest.TestCase):
             probe = subprocess.check_output(
                 ["ffprobe", "-v", "error", "-show_entries", "format_tags=title,artist", "-of", "default=noprint_wrappers=1", str(final)],
                 text=True,
+                encoding="utf-8",
             )
             self.assertIn("Deep Horizon", probe)
             self.assertIn("HypnoDAW", probe)

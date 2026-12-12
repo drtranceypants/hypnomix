@@ -1,5 +1,5 @@
 /* HypnoDAW · Strip Silence & Dynamic Transient Split (v1.8.0)
-   Logic Pro ^X / REAPER Dynamic Split style silence remover with live waveform
+   Silence remover and dynamic transient splitter with live waveform
    threshold preview, min-silence, pre/post pad, auto-fade, and 1-click split. */
 (function () {
   'use strict';

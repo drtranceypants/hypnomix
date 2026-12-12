@@ -16,7 +16,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   for pushes only, never for pull requests.
 
 ### Fixed
-- Every button has the same rounded corners in every view and DAW layout. Before, the Live, Pro Tools and REAPER
+- Every button has the same rounded corners in every view and DAW layout. Before, several DAW emulator
   layouts drew many buttons square, Demo, Simple, Ask AI and the Assistant's suggestions were pills, and Mute, Solo and
   Arm were round, next to buttons rounded anywhere from 1 to 7 px. Circles drawn on purpose (the Looper's record wheel,
   the microphone button, lights) stay round.

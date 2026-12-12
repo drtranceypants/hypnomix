@@ -1,5 +1,5 @@
 /* One corner shape for every button, in every look.
-   Buttons had 1 to 7 px corners, pills and square corners side by side (the Live, Pro Tools and REAPER looks made
+   Buttons had 1 to 7 px corners, pills and square corners side by side (several DAW emulator looks made
    theirs square or nearly; Demo, Simple, Ask AI and the chips were pills; Mute, Solo and Arm were round).
    Now every button, button-like link and drop-down menu has the same rounded corners, whatever the look.
    Loaded last, and !important, because each look sets corners on its own controls with long selectors.
