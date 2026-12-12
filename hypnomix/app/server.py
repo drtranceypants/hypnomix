@@ -2351,6 +2351,21 @@ def _v170_route(method, path, body):
         return 400, {"error": f"that audio file could not be read ({str(e)[:160] or type(e).__name__})"}
 
 
+def _tune_align_preview_file(name):
+    """The WAV a Tune & Align preview wrote, or None: only a file called preview.wav inside a
+    `hypnomix-tunealign-preview-*` folder of the system temp folder is ever served."""
+    try:
+        f = Path(str(name)).resolve()
+        import tempfile
+        tmp = Path(tempfile.gettempdir()).resolve()
+        if f.name == "preview.wav" and f.parent.parent == tmp and f.parent.name.startswith("hypnomix-tunealign-preview-") \
+                and f.is_file():
+            return f
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+
 def _pause_for_m4l_if_needed(path, headers=None):
     """Shut down `hypnomix-engine` asynchronously whenever a Max for Live device connects (never for the app's own
     pages calling the same routes: see _is_m4l_request)."""
@@ -2558,6 +2573,11 @@ def make_handler(port):
                 if u.path.startswith(("/api/daw/tune-align/", "/api/daw/chord-track/")):   # v1.7.0 tools (page token)
                     if not AC.is_authorized(self.headers, TOKEN):
                         return self.send(403, {"error": "open the app's own page to do this"})
+                    if u.path == "/api/daw/tune-align/audio":     # a Tune & Align preview render, for the page to play
+                        pv = _tune_align_preview_file(q.get("f") if isinstance(q, dict) else None)
+                        if pv is None:
+                            return self.send(404, {"error": "that preview is gone: press Play again"})
+                        return self.send(200, pv.read_bytes(), "audio/wav")
                     return self.send(*_v170_route("GET", u.path, dict(q) if isinstance(q, dict) else {}))
                 if u.path == "/api/daw/fx-chains":          # the FX chain / plug-in preset library (always the page's token)
                     if not AC.is_authorized(self.headers, TOKEN):

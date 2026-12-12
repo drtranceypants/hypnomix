@@ -1,0 +1,533 @@
+/* HypnoMix Studio · Tune & Align: a gentle pitch and level editor for one audio clip (usually a vocal).
+   Opens as a bottom panel. The app listens to the clip (POST /api/daw/tune-align/analyze), draws every note on a pitch
+   grid with a suggested move, lets you accept or skip each one, plays the original and the tuned version, and writes
+   "<clip> (tuned).wav" next to the original (POST /api/daw/tune-align/apply). The original file is never changed:
+   the tuned file is imported as a new track and the original clip is muted, both undoable.
+   The limits come from the app and are shown, never exceeded: only notes more than 20 cents off are moved, 35% of the
+   way, at most 25 cents; level evening at most 4 dB. Notes that clash with the chord, or are far off, are asked, never moved. */
+(function () {
+  'use strict';
+  const HX = (window.HX = window.HX || {});
+  const h = (...a) => HX.h(...a);
+  const SVGNS = 'http://www.w3.org/2000/svg';
+
+  const LIM = { minOff: 20, maxShift: 25, flag: 45, levelMax: 4 };
+  const MODES = [{ id: 'gentle', label: 'Gentle', frac: 0.25, tip: 'Moves a note 25% of the way to in tune' },
+    { id: 'natural', label: 'Natural', frac: 0.35, tip: 'Moves a note 35% of the way to in tune (recommended)' }];
+  const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const fmtT = (s) => { const m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(1).padStart(4, '0'); };
+  const midiName = (m) => NAMES[((Math.round(m) % 12) + 12) % 12] + (Math.floor(Math.round(m) / 12) - 1);
+  const svg = (tag, attrs, ...kids) => {
+    const el = document.createElementNS(SVGNS, tag);
+    for (const k in (attrs || {})) if (attrs[k] != null && attrs[k] !== false) el.setAttribute(k, attrs[k]);
+    kids.flat().forEach((k) => { if (k) el.append(k.nodeType ? k : document.createTextNode(k)); });
+    return el;
+  };
+
+  let root = null, ui = null, st = null, audio = null;
+  const urlCache = new Map();
+
+  function sessionDir() {
+    const S = HX.S || {};
+    const p = (S.session && (S.session.dir || S.session.path)) || HX.engineSessionPath || '';
+    if (!p) return '';
+    return /\.[A-Za-z0-9]{2,8}$/.test(p.split(/[\\/]/).pop()) ? p.replace(/[\\/][^\\/]*$/, '') : p;
+  }
+  const api = (url, body, opts) => HX.api.post(url, body, Object.assign({ timeoutMs: 600000 }, opts || {}));
+
+  /* ── the chord track: chords in seconds of the audio file, and the song's key ── */
+  async function chordInfo(clip, dur) {
+    const dir = sessionDir();
+    if (!dir) return { chords: null, key: null };
+    try {
+      const ct = await api('/api/daw/chord-track/get', { session: dir });
+      const S = HX.S || {};
+      const bpm = Number(ct.bpm) || Number(S.session && S.session.tempo) || 120;
+      const fileStart = (clip.start || 0) - (clip.offs || 0);
+      const chords = (ct.chords || []).map((c) => ({
+        t0: (c.start_beat - fileStart) * 60 / bpm, t1: (c.start_beat + c.duration_beats - fileStart) * 60 / bpm, name: c.label,
+      })).filter((c) => c.t1 > 0 && c.t0 < dur);
+      return { chords: chords.length ? chords : null, key: ct.key || null };
+    } catch (e) { return { chords: null, key: null }; }
+  }
+
+  /* ── what the person has decided ── */
+  function gentleCents(n, frac) { return r1(clamp(-n.cents_off * frac, -LIM.maxShift, LIM.maxShift)); }
+  function initDecisions() {
+    const frac = MODES.find((m) => m.id === st.mode).frac;
+    st.dec = {};
+    st.data.notes.forEach((n) => {
+      const d = { skip: false, cents: 0, db: n.level_even_db || 0 };
+      if (n.action === 'fix') d.cents = gentleCents(n, frac);
+      st.dec[n.id] = d;
+    });
+  }
+  function nudgeTowardChord(n) {          // asked notes: a gentle move toward the other neighbour (the chord tone)
+    const dir = n.cents_off > 0 ? 1 : -1;
+    return r1(dir * Math.min(LIM.maxShift, (100 - Math.abs(n.cents_off)) * 0.35));
+  }
+  function effectiveEdits() {
+    const out = [];
+    st.data.notes.forEach((n) => {
+      const d = st.dec[n.id];
+      if (!d || d.skip || n.is_breath_or_sibilance) return;
+      const shift = st.fixPitch ? clamp(d.cents, -LIM.maxShift, LIM.maxShift) : 0;
+      const gain = st.fixLevel ? clamp(d.db, -LIM.levelMax, LIM.levelMax) : 0;
+      if (shift || gain) out.push({ t0: n.t0, t1: n.t1, shift_cents: shift, gain_db: gain });
+    });
+    return out;
+  }
+  function counts() {
+    const c = { fix: 0, ask: 0, flag: 0, fine: 0 };
+    st.data.notes.forEach((n) => {
+      if (n.action === 'fix') c.fix++;
+      else if (n.action === 'ask') c.ask++;
+      else if (n.action === 'flag') c.flag++;
+      else c.fine++;
+    });
+    c.moving = effectiveEdits().filter((e) => e.shift_cents).length;
+    return c;
+  }
+  function pushUndo() {
+    st.undo.push(JSON.stringify({ dec: st.dec, fixPitch: st.fixPitch, fixLevel: st.fixLevel }));
+    if (st.undo.length > 100) st.undo.shift();
+    st.redo = [];
+  }
+  function restore(json) {
+    const o = JSON.parse(json);
+    st.dec = o.dec; st.fixPitch = o.fixPitch; st.fixLevel = o.fixLevel;
+  }
+  function undo(redo) {
+    const from = redo ? st.redo : st.undo, to = redo ? st.undo : st.redo;
+    if (!from.length) return;
+    to.push(JSON.stringify({ dec: st.dec, fixPitch: st.fixPitch, fixLevel: st.fixLevel }));
+    restore(from.pop());
+    drawAll();
+  }
+  function setDec(n, patch) {
+    pushUndo();
+    Object.assign(st.dec[n.id], patch);
+    drawAll();
+  }
+
+  /* ── drawing ── */
+  function plotGeom() {
+    const notes = st.data.notes.filter((n) => n.centre != null);
+    const cs = notes.map((n) => n.centre);
+    let lo = cs.length ? Math.floor(Math.min(...cs)) - 2 : 57, hi = cs.length ? Math.ceil(Math.max(...cs)) + 2 : 72;
+    if (hi - lo < 9) { const m = Math.round((hi + lo) / 2); lo = m - 5; hi = m + 5; }
+    const wrapW = ui.plot.clientWidth || 700;
+    const pps = clamp((wrapW - 56) / Math.max(1, st.data.duration), 60, 320);
+    const rowH = clamp(Math.floor(190 / (hi - lo)), 11, 22);
+    return { lo, hi, pps, rowH, G: 44, T: 22, W: Math.round(44 + st.data.duration * pps + 12), H: 22 + (hi - lo) * rowH + 22 };
+  }
+  function drawAll() {
+    if (!st || !st.data) return;
+    drawPlot();
+    drawSummary();
+    drawInspector();
+    ui.fixPitch.checked = st.fixPitch;
+    ui.fixLevel.checked = st.fixLevel;
+    ui.applyBtn.disabled = st.busy || !effectiveEdits().length;
+    ui.undoBtn.disabled = !st.undo.length;
+  }
+  function drawPlot() {
+    const g = st.g = plotGeom();
+    const s = svg('svg', { class: 'ta-svg', width: g.W, height: g.H, viewBox: '0 0 ' + g.W + ' ' + g.H, role: 'img',
+      'aria-label': 'Notes of the clip on a pitch grid' });
+    const X = (t) => g.G + t * g.pps, Y = (m) => g.T + (g.hi - m) * g.rowH;
+    // pitch rows
+    for (let m = g.lo; m <= g.hi; m++) {
+      const pc = ((m % 12) + 12) % 12, black = [1, 3, 6, 8, 10].includes(pc);
+      s.append(svg('rect', { x: g.G, y: Y(m + 0.5), width: g.W - g.G, height: g.rowH, class: 'ta-row' + (black ? ' blk' : '') }));
+      if (pc === 0 || g.rowH >= 14 || pc % 2 === 0) s.append(svg('text', { x: g.G - 6, y: Y(m) + 3.5, class: 'ta-rowlbl', 'text-anchor': 'end' }, midiName(m)));
+    }
+    // seconds
+    for (let t = 0; t <= st.data.duration + 0.01; t += st.data.duration > 30 ? 5 : 1) {
+      s.append(svg('path', { d: 'M' + X(t) + ' ' + g.T + ' V' + (g.H - 22), class: 'ta-tick' }));
+      s.append(svg('text', { x: X(t) + 3, y: g.H - 8, class: 'ta-tlbl' }, fmtT(t)));
+    }
+    // chords
+    (st.chords || []).forEach((c) => {
+      const x0 = Math.max(g.G, X(c.t0)), x1 = Math.min(g.W, X(c.t1));
+      if (x1 - x0 < 4) return;
+      s.append(svg('rect', { x: x0 + 1, y: 2, width: x1 - x0 - 2, height: 16, rx: 4, class: 'ta-chord' }));
+      if (x1 - x0 > 30) s.append(svg('text', { x: x0 + 6, y: 14, class: 'ta-chordlbl' }, c.name));
+    });
+    // pitch curve
+    let d = '', pen = false;
+    const step = st.data.pitch_step || 0.02;
+    st.data.pitch_curve.forEach((v, i) => {
+      if (v == null || v < g.lo - 1 || v > g.hi + 1) { pen = false; return; }
+      d += (pen ? ' L' : ' M') + X(i * step).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true;
+    });
+    s.append(svg('path', { d: d.trim(), class: 'ta-curve' }));
+    // notes
+    const nh = clamp(g.rowH * 0.72, 9, 15), labels = [];
+    st.data.notes.forEach((n) => {
+      const x0 = X(n.t0), w = Math.max(6, X(n.t1) - x0);
+      const dd = st.dec[n.id] || {};
+      if (n.centre == null) {                       // breath or sibilant: a small marker at the bottom, left alone
+        s.append(svg('rect', { x: x0, y: g.H - 30, width: w, height: 4, rx: 2, class: 'ta-breath' }, svg('title', null, 'Breath or consonant: left alone')));
+        return;
+      }
+      const y = Y(n.centre);
+      const moving = !dd.skip && st.fixPitch && dd.cents && n.action !== 'alone';
+      const kind = n.action === 'fix' || (moving && (n.action === 'ask' || n.action === 'flag')) ? 'fix' : n.action;
+      const grp = svg('g', { class: 'ta-note ta-n-' + kind + (dd.skip ? ' skipped' : '') + (st.sel === n.id ? ' sel' : ''), tabindex: 0, role: 'button',
+        'data-note': n.id, 'aria-label': noteLabel(n) });
+      grp.append(svg('rect', { x: x0, y: y - nh / 2, width: w, height: nh, rx: nh / 2, class: 'ta-blob' }));
+      if (moving) {                                  // where the note will sit after the fix: a bright line
+        const ty = Y(n.centre + dd.cents / 100);
+        grp.append(svg('path', { d: 'M' + x0 + ' ' + ty.toFixed(1) + ' H' + (x0 + w), class: 'ta-target' }));
+      }
+      if (n.action === 'ask') grp.append(svg('text', { x: x0 + 4, y: y + 3.5, class: 'ta-q' }, '?'));
+      if (n.action === 'flag') grp.append(svg('text', { x: x0 + 4, y: y + 3.5, class: 'ta-q' }, '!'));
+      if (w > 34 && n.action !== 'ok' && n.action !== 'alone') {
+        const lab = n.action === 'fix' || moving ? (dd.cents > 0 ? '+' : '') + Math.round(dd.cents) + ' c' : (n.action === 'ask' ? 'chord?' : 'check');
+        labels.push(svg('text', { x: x0 + w / 2, y: y - nh / 2 - 4, 'text-anchor': 'middle', class: 'ta-nl' }, lab));
+      }
+      const pick = () => select(n.id);
+      grp.addEventListener('click', pick);
+      grp.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); pick(); } });
+      s.append(grp);
+    });
+    labels.forEach((l) => s.append(l));
+    st.playhead = svg('path', { d: 'M0 ' + g.T + ' V' + (g.H - 22), class: 'ta-play', visibility: 'hidden' });
+    s.append(st.playhead);
+    ui.plot.replaceChildren(s);
+  }
+  function noteLabel(n) {
+    if (n.centre == null) return 'Breath or consonant at ' + fmtT(n.t0) + ', left alone';
+    return n.note + ' at ' + fmtT(n.t0) + ', ' + Math.abs(n.cents_off) + ' cents ' + (n.cents_off > 0 ? 'sharp' : 'flat') + ': ' +
+      ({ ok: 'in tune', alone: 'left alone', fix: 'gentle fix suggested', ask: 'clashes with the chord, your call', flag: 'far off, your call' }[n.action] || '');
+  }
+  function drawSummary() {
+    const c = counts();
+    const total = st.data.notes.filter((n) => n.centre != null).length;
+    ui.summary.replaceChildren(...[
+      h('span.ta-sum-main', null, total + ' notes · ' + c.moving + ' gentle fix' + (c.moving === 1 ? '' : 'es') + ' ready'),
+      c.ask + c.flag ? h('span.ta-pill.ask', { 'data-info': 'Notes that clash with the chord, or are far off: you decide, nothing moves until you say so' }, (c.ask + c.flag) + ' to decide') : null,
+      h('span.ta-pill.fine', null, c.fine + ' left as sung')].filter(Boolean));
+  }
+  function drawInspector() {
+    const box = ui.side;
+    const n = st.data.notes.find((x) => x.id === st.sel);
+    box.replaceChildren();
+    if (!n) {
+      box.append(h('div.ta-ins-empty', null, 'Click a note to see what the app heard and what it suggests.'),
+        h('p.ta-hint', null, 'Amber notes get a gentle fix. A yellow ? clashes with the chord and a red ! is far off: those wait for your decision.'));
+      return;
+    }
+    const d = st.dec[n.id];
+    if (n.centre == null) {
+      box.append(h('div.ta-ins-title', null, 'Breath or consonant'), h('p', null, 'Not a sung note, so it is always left alone.'));
+      return;
+    }
+    const off = Math.abs(n.cents_off) + ' cents ' + (n.cents_off > 0 ? 'sharp' : 'flat');
+    box.append(h('div.ta-ins-title', null, n.note, h('small', null, ' · ' + fmtT(n.t0) + '–' + fmtT(n.t1))),
+      h('div.ta-ins-sub', null, n.action === 'alone' ? 'Short ornament: left alone' : off + (n.chord_at_note ? ' · chord ' + n.chord_at_note : '')));
+    if (n.action === 'ok') box.append(h('p', null, 'Within ' + LIM.minOff + ' cents of the note, so it is left as sung. That is the human feel.'));
+    if (n.action === 'alone') box.append(h('p', null, 'Very short notes and slides are never moved.'));
+    if (n.action === 'ask') box.append(h('div.ta-callout.ask', null, h('b', null, 'Clashes with the chord. '),
+      (n.chord_at_note || 'The chord') + ' is playing and ' + n.note + ' is not in it. ' + n.suggest + ' is. Move it, or leave it as you sang it.'));
+    if (n.action === 'flag') box.append(h('div.ta-callout.flag', null, h('b', null, 'Far off. '),
+      'More than ' + LIM.flag + ' cents from ' + n.note + ': maybe ' + n.suggest + ' was meant. Moves are capped at ' + LIM.maxShift + ' cents, so only a gentle nudge is offered.'));
+    const row = h('div.ta-btnrow');
+    if (n.action === 'fix') {
+      row.append(h('button.btn.sm' + (!d.skip ? '.primary' : ''), { type: 'button', 'aria-pressed': String(!d.skip), 'data-info': 'Use the suggested gentle fix for this note',
+        onclick: () => setDec(n, { skip: false, cents: d.cents || gentleCents(n, MODES.find((m) => m.id === st.mode).frac) }) }, 'Accept fix'));
+    } else if (n.action === 'ask' || n.action === 'flag') {
+      const to = n.action === 'ask' ? nudgeTowardChord(n) : gentleCents(n, MODES.find((m) => m.id === st.mode).frac);
+      const acc = !d.skip && d.cents !== 0;
+      row.append(h('button.btn.sm' + (acc ? '.primary' : ''), { type: 'button', 'aria-pressed': String(acc),
+        'data-info': n.action === 'ask' ? 'Nudge this note gently toward the chord tone ' + n.suggest : 'Nudge this note gently toward in tune',
+        onclick: () => setDec(n, { skip: false, cents: to }) }, n.action === 'ask' ? 'Nudge toward ' + n.suggest : 'Nudge toward in tune'));
+    }
+    if (n.action !== 'ok' && n.action !== 'alone') {
+      const left = d.skip || (d.cents === 0 && n.action !== 'fix');
+      row.append(h('button.btn.sm' + (left ? '.on' : ''), { type: 'button', 'aria-pressed': String(left), 'data-info': 'Leave this note exactly as sung (Backspace)',
+        onclick: () => setDec(n, { skip: true, cents: n.action === 'fix' ? d.cents : 0 }) }, 'Leave as sung'));
+    }
+    box.append(row);
+    if (n.action === 'fix' || d.cents !== 0) {
+      const sl = h('input', { type: 'range', min: -LIM.maxShift, max: LIM.maxShift, step: 1, value: d.cents, 'aria-label': 'Pitch move in cents',
+        oninput: (e) => { ui.centsVal.textContent = fmtC(+e.target.value); },
+        onchange: (e) => setDec(n, { skip: false, cents: clamp(+e.target.value, -LIM.maxShift, LIM.maxShift) }) });
+      ui.centsVal = h('b', null, fmtC(d.cents));
+      box.append(h('label.ta-field', null, h('span', null, 'Pitch move ', ui.centsVal), sl, h('small', null, 'Up to ' + LIM.maxShift + ' cents: a gentle move keeps the human feel.')));
+    }
+    if (n.level_even_db) {
+      const sl = h('input', { type: 'range', min: -LIM.levelMax, max: LIM.levelMax, step: 0.5, value: d.db, 'aria-label': 'Level change in dB',
+        oninput: (e) => { ui.dbVal.textContent = fmtDb(+e.target.value); },
+        onchange: (e) => setDec(n, { db: clamp(+e.target.value, -LIM.levelMax, LIM.levelMax) }) });
+      ui.dbVal = h('b', null, fmtDb(d.db));
+      box.append(h('label.ta-field', null, h('span', null, 'Level ', ui.dbVal), sl, h('small', null, 'This note is ' + Math.abs(n.level_even_db * 2).toFixed(0) + ' dB ' + (n.level_even_db > 0 ? 'quieter' : 'louder') + ' than the rest. Up to ' + LIM.levelMax + ' dB.')));
+    }
+    if (n.vibrato_depth_cents >= 10) box.append(h('p.ta-keep', null, '✓ Your vibrato (' + Math.round(n.vibrato_depth_cents) + ' cents) is kept.'));
+    box.append(h('div.ta-btnrow', null,
+      h('button.btn.sm', { type: 'button', 'data-info': 'Hear this note as sung', onclick: () => playRange('original', n.t0 - 0.25, n.t1 + 0.25) }, '▶ As sung'),
+      h('button.btn.sm', { type: 'button', 'data-info': 'Hear this note with your fixes', onclick: () => playRange('tuned', n.t0 - 0.25, n.t1 + 0.25) }, '▶ With fixes')));
+  }
+  const fmtC = (v) => (v > 0 ? '+' : '') + Math.round(v) + ' cents';
+  const fmtDb = (v) => (v > 0 ? '+' : '') + v.toFixed(1) + ' dB';
+
+  function select(id) {
+    st.sel = id;
+    drawAll();
+    const el = ui.plot.querySelector('[data-note="' + id + '"]');
+    if (el && el.scrollIntoView && ui.plotWrap.scrollWidth > ui.plotWrap.clientWidth) {
+      const g = st.g, n = st.data.notes.find((x) => x.id === id);
+      const x = g.G + n.t0 * g.pps;
+      if (x < ui.plotWrap.scrollLeft + 20 || x > ui.plotWrap.scrollLeft + ui.plotWrap.clientWidth - 60) ui.plotWrap.scrollLeft = Math.max(0, x - 80);
+    }
+    if (el && el.focus) el.focus({ preventScroll: true });
+  }
+  function stepSel(dir) {
+    const ns = st.data.notes.filter((n) => n.centre != null);
+    if (!ns.length) return;
+    let i = ns.findIndex((n) => n.id === st.sel);
+    i = i < 0 ? (dir > 0 ? 0 : ns.length - 1) : clamp(i + dir, 0, ns.length - 1);
+    select(ns[i].id);
+  }
+
+  /* ── listening: a rendered preview of the original or the tuned clip ── */
+  async function previewUrl(which, t0, t1) {
+    const edits = which === 'tuned' ? effectiveEdits() : [];
+    const key = JSON.stringify([st.path, edits, t0 == null ? null : r1(t0), t1 == null ? null : r1(t1)]);
+    if (urlCache.has(key)) return urlCache.get(key);
+    const rep = await api('/api/daw/tune-align/preview', { path: st.path, edits, t0: t0 == null ? undefined : Math.max(0, t0), t1: t1 == null ? undefined : t1 });
+    const r = await fetch('/api/daw/tune-align/audio?f=' + encodeURIComponent(rep.out), { headers: { 'X-Hypnomix': window.HX_TOKEN || '' }, cache: 'no-store' });
+    if (!r.ok) throw new Error('the preview could not be played: press Play again');
+    const url = URL.createObjectURL(await r.blob());
+    urlCache.set(key, url);
+    if (urlCache.size > 24) { const k = urlCache.keys().next().value; URL.revokeObjectURL(urlCache.get(k)); urlCache.delete(k); }
+    return url;
+  }
+  function stopPlay() {
+    if (audio) { audio.pause(); audio = null; }
+    cancelAnimationFrame(st && st.raf);
+    if (st && st.playhead) st.playhead.setAttribute('visibility', 'hidden');
+    if (ui) { ui.playBtn.textContent = '▶ Play'; ui.playBtn.setAttribute('aria-pressed', 'false'); }
+  }
+  async function playRange(which, t0, t1) {
+    stopPlay();
+    ui.playBtn.textContent = 'Rendering…';
+    try {
+      const url = await previewUrl(which, t0, t1);
+      const base = t0 == null ? 0 : Math.max(0, t0);
+      audio = new Audio(url);
+      st.which = which;
+      ui.playBtn.textContent = '■ Stop'; ui.playBtn.setAttribute('aria-pressed', 'true');
+      audio.addEventListener('ended', stopPlay);
+      const tick = () => {
+        if (!audio) return;
+        const x = st.g.G + (base + audio.currentTime) * st.g.pps;
+        st.playhead.setAttribute('transform', 'translate(' + x + ' 0)');
+        st.playhead.setAttribute('visibility', 'visible');
+        st.raf = requestAnimationFrame(tick);
+      };
+      await audio.play();
+      tick();
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;          // a newer Play replaced this one
+      stopPlay();
+      say(HX.cleanEngineError ? HX.cleanEngineError(e.message || e) : (e.message || String(e)), true);
+    }
+  }
+  function say(msg, bad) {
+    ui.status.textContent = msg;
+    ui.status.classList.toggle('bad', !!bad);
+  }
+
+  /* ── apply: write the tuned file, import it as a new track, mute the original ── */
+  function tunedPath() {
+    const dir = st.path.replace(/[\\/][^\\/]*$/, '');
+    const sep = st.path.includes('\\') && !st.path.includes('/') ? '\\' : '/';
+    const base = String(st.clip.name || 'Clip').replace(/\s*\(tuned\)$/i, '').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'Clip';
+    return dir + sep + base + ' (tuned).wav';
+  }
+  async function apply() {
+    const edits = effectiveEdits();
+    if (!edits.length || st.busy) return;
+    if (HX.editBlocked && HX.editBlocked()) { say(HX.editBlocked(), true); return; }
+    stopPlay();
+    busy('Writing the tuned copy…');
+    const out = tunedPath();
+    try {
+      const rep = await api('/api/daw/tune-align/apply', { path: st.path, out, edits, keep_formants: st.formants, preserve_vibrato: true });
+      let placed = false;
+      const f = HX.findClip && HX.findClip(st.clip.id);
+      if (HX.importAudio && HX.mcp && HX.mcp.connected) {
+        busy('Adding it to your session…');
+        const beat = Math.max(0, (st.clip.start || 0) - (st.clip.offs || 0));
+        await HX.importAudio([rep.out || out], { beat });
+        if (f && f.clip) {
+          HX.commit('Mute ' + f.clip.name + ' (replaced by Tune & Align)', [{ trackId: f.track.id, param: 'regionMute', key: f.clip.id, before: !!f.clip.muted, after: true }]);
+        }
+        placed = true;
+      }
+      const verdict = rep.ok === false ? ' Heads-up: the check found ' + (rep.clicks ? rep.clicks + ' click(s)' : 'a changed vibrato') + '; listen before you keep it.' : ' Checked: no clicks, vibrato kept.';
+      const msg = placed ? 'Tuned copy added as a new track, original muted. ⌘Z undoes it.' + verdict
+        : 'Tuned copy saved next to the original (' + out.split(/[\\/]/).pop() + '). Connect the engine to place it in the session.' + verdict;
+      HX.toast && HX.toast(msg, 6000);
+      say(msg, rep.ok === false);
+      busy(null);
+      if (placed) close();
+    } catch (e) {
+      busy(null);
+      say(HX.cleanEngineError ? HX.cleanEngineError(e.message || e) : (e.message || String(e)), true);
+    }
+  }
+  function busy(msg) {
+    st.busy = !!msg;
+    ui.busy.hidden = !msg;
+    ui.busyMsg.textContent = msg || '';
+    if (ui.applyBtn) ui.applyBtn.disabled = !!msg || !effectiveEdits().length;
+  }
+
+  /* ── open / close ── */
+  function build() {
+    ui = {};
+    ui.title = h('span.ta-title', null, 'Tune & Align');
+    ui.clipChip = h('span.ta-chip');
+    ui.keyChip = h('span.ta-chip', { hidden: true });
+    ui.modes = h('div.seg', { role: 'group', 'aria-label': 'How far each note is moved' }, MODES.map((m) =>
+      h('button', { type: 'button', 'data-mode': m.id, 'data-info': m.tip, onclick: () => setMode(m.id) }, m.label)));
+    ui.ab = h('div.seg', { role: 'group', 'aria-label': 'Which version to hear' },
+      h('button', { type: 'button', 'data-ab': 'original', 'data-info': 'Hear the clip as sung', onclick: () => setAB('original') }, 'Original'),
+      h('button', { type: 'button', 'data-ab': 'tuned', 'data-info': 'Hear the clip with your fixes', onclick: () => setAB('tuned') }, 'Tuned'));
+    ui.playBtn = h('button.btn.sm#taPlay', { type: 'button', 'aria-pressed': 'false', 'data-info': 'Play the clip (Space). Switch Original and Tuned to compare', onclick: () => (audio ? stopPlay() : playRange(st.ab)) }, '▶ Play');
+    ui.fixPitch = h('input', { type: 'checkbox', id: 'taFixPitch', onchange: (e) => { pushUndo(); st.fixPitch = e.target.checked; drawAll(); } });
+    ui.fixLevel = h('input', { type: 'checkbox', id: 'taFixLevel', onchange: (e) => { pushUndo(); st.fixLevel = e.target.checked; drawAll(); } });
+    ui.formants = h('input', { type: 'checkbox', id: 'taFormants', checked: true, onchange: (e) => { st.formants = e.target.checked; urlCache.clear(); } });
+    ui.undoBtn = h('button.btn.sm', { type: 'button', 'data-info': 'Undo your last choice in this editor (⌘Z)', onclick: () => undo(false) }, '↶ Undo');
+    ui.applyBtn = h('button.btn.sm.primary#taApply', { type: 'button', 'data-info': 'Write "<clip> (tuned).wav" next to the original and add it as a new track. The original is never changed', onclick: apply }, 'Apply gentle fixes');
+    ui.closeBtn = h('button.btn.sm.ta-x', { type: 'button', 'aria-label': 'Close Tune & Align', 'data-info': 'Close (Esc)', onclick: close }, '✕');
+    ui.summary = h('div.ta-summary', { 'aria-live': 'polite' });
+    ui.plot = h('div.ta-plot');
+    ui.plotWrap = h('div.ta-plotwrap', null, ui.plot);
+    ui.side = h('aside.ta-side', { 'aria-label': 'Selected note' });
+    ui.status = h('span.ta-status', { role: 'status' });
+    ui.busyMsg = h('b');
+    ui.busy = h('div.ta-busy', { hidden: true, role: 'status' }, h('div.ta-spin'), ui.busyMsg, h('div.ta-bar', null, h('i')));
+    const opts = h('div.ta-opts', null,
+      h('label', { 'data-info': 'Fix notes that are more than 20 cents out of tune' }, ui.fixPitch, 'Fix out-of-tune notes gently'),
+      h('label', { 'data-info': 'Even out notes that are clearly louder or quieter than the rest, by 4 dB at most' }, ui.fixLevel, 'Even out levels gently'),
+      h('label', { 'data-info': 'Keep the singer’s tone when a note is moved (needs Rubber Band; otherwise a gentle shift is used)' }, ui.formants, 'Keep voice character'));
+    root = h('section.ta-panel#taPanel', { role: 'region', 'aria-label': 'Tune & Align', tabindex: '-1', hidden: true },
+      h('div.ta-head', null, ui.title, ui.clipChip, ui.keyChip, ui.modes, h('span.ta-sp'), ui.ab, ui.playBtn, ui.undoBtn, ui.applyBtn, ui.closeBtn),
+      h('div.ta-sub', null, ui.summary, opts),
+      h('div.ta-body', null, ui.plotWrap, ui.side),
+      h('div.ta-foot', null, h('span.ta-limits', null, 'Gentle by design: only notes more than ' + LIM.minOff + ' cents out are moved, part of the way, by ' + LIM.maxShift +
+        ' cents at most. Level changes stay within ' + LIM.levelMax + ' dB. Vibrato and slides are kept. Nothing is snapped to a grid.'), ui.status),
+      ui.busy);
+    root.addEventListener('keydown', onKey);
+    document.body.append(root);
+  }
+  function onKey(e) {
+    if (!st || e.target.matches('input[type=text],input[type=number]')) return;
+    const k = e.key;
+    if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if ((e.metaKey || e.ctrlKey) && (k === 'z' || k === 'Z')) { e.preventDefault(); e.stopPropagation(); undo(e.shiftKey); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey || !st.data) return;
+    if (e.target.matches('input[type=range],input[type=checkbox]') && (k === ' ')) return;
+    const n = st.data.notes.find((x) => x.id === st.sel);
+    if (k === 'ArrowRight') { e.preventDefault(); stepSel(1); }
+    else if (k === 'ArrowLeft') { e.preventDefault(); stepSel(-1); }
+    else if (k === ' ' && !e.target.matches('button')) { e.preventDefault(); audio ? stopPlay() : playRange(st.ab); }
+    else if ((k === 'Backspace' || k === 'Delete') && n && n.centre != null) { e.preventDefault(); setDec(n, { skip: true }); }
+    else if (k === 'Enter' && n && n.centre != null && !e.target.matches('button,[role=button]')) {
+      e.preventDefault();
+      const d = st.dec[n.id];
+      setDec(n, { skip: false, cents: d.cents || (n.action === 'ask' ? nudgeTowardChord(n) : gentleCents(n, MODES.find((m) => m.id === st.mode).frac)) });
+    }
+  }
+  function setMode(id) {
+    if (st.mode === id) return;
+    pushUndo();
+    st.mode = id;
+    const frac = MODES.find((m) => m.id === id).frac;
+    st.data.notes.forEach((n) => { if (n.action === 'fix' && !st.dec[n.id].skip) st.dec[n.id].cents = gentleCents(n, frac); });
+    syncSegs(); drawAll();
+  }
+  function setAB(v) { st.ab = v; syncSegs(); if (audio) playRange(v); }
+  function syncSegs() {
+    ui.modes.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
+    ui.ab.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b.dataset.ab === st.ab); b.setAttribute('aria-pressed', String(b.dataset.ab === st.ab)); });
+    ui.modes.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === st.mode)));
+  }
+  function close() {
+    if (!root || root.hidden) return;
+    stopPlay();
+    root.hidden = true;
+    document.documentElement.classList.remove('ta-open');
+    urlCache.forEach((u) => URL.revokeObjectURL(u));
+    urlCache.clear();
+    const back = st && st.opener;
+    st = null;
+    if (back && back.focus && document.contains(back)) back.focus();
+  }
+
+  /* spec: { path, name, start, offs, id } (a clip, or just a file for the tests). Opens the panel and listens to the audio. */
+  async function openFile(clip, opener) {
+    if (!(HX.api && HX.api.inApp)) { HX.toast && HX.toast('Tune & Align needs the HypnoMix app: open Studio from the app.', 4500); return; }
+    const path = clip.sourcePath || clip.path || '';
+    if (!/^([A-Za-z]:)?[\\/]/.test(path)) { HX.toast && HX.toast('This clip’s audio file is not available here. Import the audio file, then try again.', 4500); return; }
+    if (!root) build();
+    if (st) stopPlay();
+    st = { clip, path, mode: 'natural', ab: 'tuned', data: null, dec: {}, undo: [], redo: [], sel: null, fixPitch: true, fixLevel: true,
+      formants: true, busy: false, opener: opener || document.activeElement, chords: null };
+    ui.clipChip.textContent = clip.name || path.split(/[\\/]/).pop();
+    ui.keyChip.hidden = true;
+    ui.plot.replaceChildren(); ui.summary.replaceChildren(); ui.side.replaceChildren(); say('');
+    ui.applyBtn.disabled = true;
+    root.hidden = false;
+    document.documentElement.classList.add('ta-open');
+    syncSegs();
+    busy('Listening to the notes…');
+    const mine = st;
+    try {
+      const ci = await chordInfo(clip, 1e9);
+      const data = await api('/api/daw/tune-align/analyze', { path, key: ci.key || undefined, chords: ci.chords || undefined, mode: 'natural' });
+      if (st !== mine) return;
+      st.data = data;
+      st.chords = ci.chords;
+      if (ci.key) { ui.keyChip.textContent = 'Key: ' + ci.key; ui.keyChip.hidden = false; }
+      initDecisions();
+      st.mode = 'natural';
+      busy(null);
+      syncSegs();
+      drawAll();
+      const first = data.notes.find((n) => n.action === 'ask' || n.action === 'flag') || data.notes.find((n) => n.action === 'fix');
+      if (first) select(first.id);
+      if (!data.notes.length) say('No sung notes were found in this clip.', true);
+      else if (!counts().moving && !counts().ask && !counts().flag) say('Everything is in tune. Nothing to fix.');
+      root.focus({ preventScroll: true });
+    } catch (e) {
+      if (st !== mine) return;
+      busy(null);
+      say((HX.cleanEngineError ? HX.cleanEngineError(e.message || e) : (e.message || String(e))), true);
+    }
+  }
+  function open(track, clip, opener) {
+    const c = clip || (HX.findClip && S0().ui && HX.findClip(S0().ui.clipId) || {}).clip;
+    if (!c || c.kind !== 'audio') { HX.toast && HX.toast('Select an audio clip first.'); return; }
+    return openFile(c, opener);
+  }
+  const S0 = () => HX.S || {};
+
+  /* the clip right-click menu and the Clip tab ask for these */
+  function menuItems(t, c) {
+    if (!c || c.kind !== 'audio') return [];
+    return [{ sep: true }, { label: 'Tune & Align…', run: () => open(t, c) }];
+  }
+  function button(c) {
+    if (!c || c.kind !== 'audio') return null;
+    return h('button.btn.sm#clipTuneBtn', { type: 'button', 'data-info': 'Gently fix out-of-tune notes and uneven levels in this clip, with a before/after listen. The original is never changed',
+      onclick: (e) => open(null, c, e.currentTarget) }, 'Tune…');
+  }
+  HX.tuneAlign = { open, openFile, close, menuItems, button, limits: LIM, isOpen: () => !!(root && !root.hidden) };
+})();

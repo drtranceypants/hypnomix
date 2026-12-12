@@ -404,8 +404,22 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
     return report
 
 
+def _sweep_previews(max_age_s=3600.0):
+    """Delete preview folders older than an hour (each listen makes one; nothing else ever removes them)."""
+    import shutil
+    import time
+    cut = time.time() - max_age_s
+    for d in Path(tempfile.gettempdir()).glob("hypnomix-tunealign-preview-*"):
+        try:
+            if d.is_dir() and d.stat().st_mtime < cut:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+
+
 def preview(wav_path, edits, t0=None, t1=None, **kw):
     """Render edits to a temporary file (optionally only [t0, t1] seconds of it) for listening -> report with 'out'."""
+    _sweep_previews()
     td = Path(tempfile.mkdtemp(prefix="hypnomix-tunealign-preview-"))
     out = td / "preview.wav"
     rep = apply_note_edits(wav_path, out, edits, verify=False, **kw)

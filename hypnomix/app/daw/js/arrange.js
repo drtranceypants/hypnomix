@@ -4012,6 +4012,7 @@
             HX.batchd.slipRegion(row.t, c, HX.batchd.slipDelta(beats));
           } });
         }
+        if (HX.tuneAlign && HX.tuneAlign.menuItems) HX.tuneAlign.menuItems(row.t, c).slice(1).forEach((si) => items.push(si));
         if (HX.sliceMidi && HX.sliceMidi.menuItems) {
           HX.sliceMidi.menuItems(row.t, c).forEach((si) => items.push(si));
         }
