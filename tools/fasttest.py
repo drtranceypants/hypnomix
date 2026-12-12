@@ -226,6 +226,9 @@ def command(runner, files):
 PYTEST_START = re.compile(r"^(tests/test_\w+\.py)::\S")
 PYTEST_DONE = re.compile(r"^=+ .*\b(?:passed|failed|error|errors|skipped|deselected|no tests ran)\b.* in [\d.]+s")
 FILE_TIMEOUT = 300.0          # --file-timeout: seconds one test file may run before the child is stopped
+# Files that are long by design (thousands of real requests): their own limit, never lower than --file-timeout.
+# The API fuzz takes ~85 s on a macOS runner and over 300 s on a Windows one.
+FILE_TIMEOUT_AT_LEAST = {"test_api_fuzz_and_auth_v170.py": 900.0}
 MAX_RERUN_DEPTH = 12          # crash forensics never re-runs deeper than this (each level removes a file or halves the set)
 
 
@@ -363,9 +366,10 @@ def run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_fi
         def watchdog():
             while not done.wait(1.0):
                 f = state["started"]
-                if f and file_timeout and time.time() - state["started_t"] > file_timeout and state["timed_out"] is None:
+                limit = max(file_timeout, FILE_TIMEOUT_AT_LEAST.get(f or "", 0.0)) if file_timeout else 0
+                if f and limit and time.time() - state["started_t"] > limit and state["timed_out"] is None:
                     state["timed_out"] = f
-                    progress(f"[{g.name}] {f} still running after {file_timeout:.0f}s (--file-timeout): stopping the group")
+                    progress(f"[{g.name}] {f} still running after {limit:.0f}s (--file-timeout): stopping the group")
                     _stop(proc)
                     return
 

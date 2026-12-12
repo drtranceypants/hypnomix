@@ -91,7 +91,10 @@ class BusyBridge(unittest.TestCase):
             time.sleep(1.8)
             (self.d / "busy").unlink()
             for f in self.d.glob("req-*.txt"):
-                (self.d / f.name.replace("req-", "res-").replace(".txt", ".json")).write_bytes(b'{"ok": true, "result": 7}')
+                out = self.d / f.name.replace("req-", "res-").replace(".txt", ".json")
+                tmp = out.with_suffix(".tmp")            # like bridge.lua: write, then rename (never a half-written answer)
+                tmp.write_bytes(b'{"ok": true, "result": 7}')
+                os.replace(tmp, out)
                 f.unlink()
 
         t = threading.Thread(target=bridge, daemon=True); t.start()

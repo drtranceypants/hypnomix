@@ -168,7 +168,9 @@ class CappedWait(unittest.TestCase):
             time.sleep(3.0)                                  # past the 2 s timeout: the render ends, then ours
             (self.d / "busy").unlink()
             for f in self.d.glob("req-*.txt"):
-                (self.d / f.name.replace("req-", "res-").replace(".txt", ".json")).write_bytes(b'{"ok": true, "result": 5}')
+                out = self.d / f.name.replace("req-", "res-").replace(".txt", ".json")
+                out.with_suffix(".tmp").write_bytes(b'{"ok": true, "result": 5}')   # write, then rename, like bridge.lua
+                os.replace(out.with_suffix(".tmp"), out)
                 f.unlink()
         import threading
         threading.Thread(target=bridge, daemon=True).start()
@@ -190,7 +192,9 @@ class CappedWait(unittest.TestCase):
             time.sleep(3.0)
             (self.d / "busy").unlink()
             for f in self.d.glob("req-*.txt"):
-                (self.d / f.name.replace("req-", "res-").replace(".txt", ".json")).write_bytes(b'{"ok": true, "result": 6}')
+                out = self.d / f.name.replace("req-", "res-").replace(".txt", ".json")
+                out.with_suffix(".tmp").write_bytes(b'{"ok": true, "result": 6}')   # write, then rename, like bridge.lua
+                os.replace(out.with_suffix(".tmp"), out)
                 f.unlink()
         threading.Thread(target=bridge, daemon=True).start()
         slow = types.SimpleNamespace(time=time.time, sleep=lambda s: time.sleep(s * 5))   # each sleep lasts 5x longer
