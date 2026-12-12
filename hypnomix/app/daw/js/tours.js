@@ -426,9 +426,13 @@
       const statusR = visRect('.status');
       const topbarR = visRect('.topbar');
       const browserR = visRect('#browser');
-      const minBottom = statusR ? Math.max(12, Math.ceil(vh - statusR.top) + 10) : 44;
+      const asR = visRect('#assistant');
+      let minBottom = statusR ? Math.max(12, Math.ceil(vh - statusR.top) + 10) : 44;
       const topFloor = topbarR ? Math.ceil(topbarR.bottom) + 8 : 8;
-      el.style.top = '';
+      if (vw > 600 && asR && asR.top > topFloor + 160) {
+        minBottom = Math.max(minBottom, Math.ceil(vh - asR.top) + 12);
+      }
+      el.style.top = 'auto';
       el.style.bottom = minBottom + 'px';
       if (vw > 600) {
         const rightGap = 16;
