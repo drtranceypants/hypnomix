@@ -109,7 +109,7 @@
 
 .hx-seq-row {
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr);
+  grid-template-columns: 228px minmax(0, 1fr);
   gap: 8px;
   align-items: center;
 }

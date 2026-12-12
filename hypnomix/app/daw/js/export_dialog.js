@@ -37,9 +37,9 @@
     { value: '-23', label: '-23 LUFS · Broadcast (EBU R128)' },
   ];
   const TRUE_PEAK_CEILINGS = [
-    { value: '-1.0', label: '-1.0 dBTP (Streaming)' },
+    { value: '-1.0', label: '-1.0 dBTP' },
     { value: '-0.5', label: '-0.5 dBTP' },
-    { value: '-0.1', label: '-0.1 dBTP (Loud)' },
+    { value: '-0.1', label: '-0.1 dBTP' },
   ];
 
   let prevFocus = null;
@@ -627,10 +627,10 @@
     dither.value = 'none';
 
     const normalize = h('input', { id: 'expNormalize', type: 'checkbox', 'aria-label': 'Normalize' });
-    const lufsTarget = h('select', { id: 'expLufsTarget', 'aria-label': 'Loudness Target (LUFS)', onchange: updateDerived },
+    const lufsTarget = h('select', { id: 'expLufsTarget', 'aria-label': 'Loudness Target (LUFS)', style: { flex: '1 1 0', minWidth: '0' }, onchange: updateDerived },
       ...LUFS_TARGETS.map((t) => h('option', { value: t.value }, t.label)));
     lufsTarget.value = 'off';
-    const truePeak = h('select', { id: 'expTruePeak', 'aria-label': 'True-Peak Ceiling', onchange: updateDerived },
+    const truePeak = h('select', { id: 'expTruePeak', 'aria-label': 'True-Peak Ceiling', style: { flex: '0 0 auto', width: '112px' }, onchange: updateDerived },
       ...TRUE_PEAK_CEILINGS.map((c) => h('option', { value: c.value }, c.label)));
     truePeak.value = '-1.0';
     const initBpm = s.tempo || s.bpm ? String(Math.round(Number(s.tempo || s.bpm))) : '';
