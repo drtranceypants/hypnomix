@@ -9286,3 +9286,123 @@ footer.status .ptog.gen-pill.on {
   border-color: #8b5cf6;
   color: #2e1065;
 }
+
+/* ── Native HypnoMix Studio UI Polish — Wave 50: Arrange Toolbar, Track Headers, Library & Device Rack ── */
+:root[data-emulator="default"] .arr-tools {
+  background: var(--bg1);
+  border-bottom: 1px solid var(--line);
+  gap: 6px;
+}
+:root[data-emulator="default"] .arr-tools .simple-quick-bar,
+:root[data-emulator="default"] .arr-tools .arr-grid-ctl {
+  position: relative;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+:root[data-emulator="default"] .arr-tools .gd-topbtn,
+:root[data-emulator="default"] .sg-bar .gd-topbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+:root[data-emulator="default"] .arr-tools .gd-ico,
+:root[data-emulator="default"] .sg-bar .gd-ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--acc);
+}
+:root[data-emulator="default"] .arr-tools .grid-div {
+  border-radius: 5px;
+  padding: 0 7px;
+  background: var(--bg2);
+  border: 1px solid var(--line2);
+  transition: border-color 110ms ease, background 110ms ease;
+}
+:root[data-emulator="default"] .arr-tools .grid-div:hover {
+  border-color: var(--tx2);
+  background: var(--bg3);
+}
+:root[data-emulator="default"] .arr-tools .simple-quick-btn {
+  border-radius: 6px;
+  padding: 0 9px;
+  transition: background 110ms ease, border-color 110ms ease, transform 110ms ease;
+}
+:root[data-emulator="default"] .arr-tools .btn.zb {
+  border-radius: 5px;
+}
+
+/* Track Header Corner Actions (+ Track / Import audio...) & Track Row Polish */
+:root[data-emulator="default"] .arr-corner {
+  gap: 6px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+:root[data-emulator="default"] .arr-corner .btn {
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0 8px;
+  font-weight: 550;
+  color: var(--tx1);
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+:root[data-emulator="default"] .arr-corner .btn:hover {
+  background: var(--bg3);
+  border-color: var(--line2);
+  color: var(--tx0);
+}
+:root[data-emulator="default"] .th {
+  transition: background 100ms ease;
+}
+:root[data-emulator="default"] .th:hover {
+  background: var(--bg2);
+}
+:root[data-emulator="default"] .th.sel {
+  background: var(--bg2);
+  background: color-mix(in srgb, var(--acc) 7%, var(--bg2));
+}
+:root[data-emulator="default"] .th .tog {
+  border-radius: 4px;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+:root[data-emulator="default"] .th .tog.r:hover:not(.on) {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+
+/* Library Browser Category Active Accent & Search Well */
+:root[data-emulator="default"] .browser .br-cat {
+  border-radius: 5px;
+  margin: 0 4px;
+  transition: background 100ms ease, color 100ms ease;
+}
+:root[data-emulator="default"] .browser .br-cat.on {
+  box-shadow: inset 2.5px 0 0 var(--acc);
+}
+:root[data-emulator="default"] .browser .br-search-wrap input,
+:root[data-emulator="default"] .browser input[type="search"] {
+  border-radius: 6px;
+  box-shadow: var(--elev-0);
+}
+
+/* Bottom Device Rack Header & Segmented Switch */
+:root[data-emulator="default"] .dev-head {
+  background: linear-gradient(180deg, var(--bg2) 0%, var(--bg1) 100%);
+  padding: 0 10px;
+}
+:root[data-emulator="default"] .dev-head .seg {
+  border-radius: 6px;
+  padding: 2px;
+}
+:root[data-emulator="default"] .dev-head .seg button {
+  border-radius: 4px;
+  font-weight: 550;
+}
+:root[data-emulator="default"] .dev-head .seg button.on {
+  box-shadow: 0 1px 0 var(--hl-top) inset, 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+:root[data-emulator="default"] .dev-chain {
+  gap: 8px;
+  padding: 6px 8px;
+}

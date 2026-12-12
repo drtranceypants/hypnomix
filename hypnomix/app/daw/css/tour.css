@@ -40,11 +40,11 @@
 .tour-btns .tour-skip { padding: 0 var(--s3); }
 .tour-card button:focus-visible, .tour-offer button:focus-visible, .tour-list button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 
-/* the first offer: compact, anchored bottom-right (clear of #browser on the left), never takes focus */
-.tour-offer { position: fixed; z-index: 45; left: auto; right: 16px; bottom: 48px; width: min(312px, calc(100vw - 32px)); background: var(--bg2); color: var(--tx1);
-  border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--shadow); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.45; }
+/* the first offer: compact, anchored top-right below toolbar (clear of #browser, .topbar, .status & Assistant input), never takes focus */
+.tour-offer { position: fixed; z-index: 45; left: auto; right: 16px; top: calc(var(--app-h, 28px) + var(--top-h, 62px) + 52px); bottom: auto; width: min(312px, calc(100vw - 32px)); background: var(--bg2); color: var(--tx1);
+  border: 1px solid var(--line2); border-top: 2px solid var(--acc); border-radius: 10px; box-shadow: var(--elev-2, var(--shadow)); padding: 13px 15px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.45; }
 .app:not(.as-bottom-dock):not(.as-floating):not(.dock-min) ~ .tour-offer { right: calc(var(--dock-w, 340px) + 16px); }
-.tour-offer b { font-family: var(--serif); font-weight: 500; font-size: 15px; color: var(--tx0); }
+.tour-offer b { font-family: var(--ui); font-weight: 650; font-size: 14.5px; color: var(--tx0); letter-spacing: -0.01em; }
 .tour-offer p { margin: 0; color: var(--tx2); }
 .tour-offer .row { display: flex; gap: var(--s3); flex-wrap: wrap; }
 

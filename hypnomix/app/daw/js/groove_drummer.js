@@ -1782,6 +1782,17 @@
     if (arrTools && !arrTools.querySelector('#btnGrooveDrummer')) {
       const stale = document.getElementById('btnGrooveDrummer');
       if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+      const mkDrumIcon = () => {
+        const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        s.setAttribute('width', '14');
+        s.setAttribute('height', '14');
+        s.setAttribute('viewBox', '0 0 16 16');
+        s.setAttribute('fill', 'none');
+        s.setAttribute('aria-hidden', 'true');
+        s.className.baseVal = 'gd-ico';
+        s.innerHTML = '<rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.4" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1.4" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1.4" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="9" width="5.5" height="5.5" rx="1.4" stroke="currentColor" stroke-width="1.35"/>';
+        return s;
+      };
       const btn = el('button', {
         type: 'button',
         id: 'btnGrooveDrummer',
@@ -1791,7 +1802,7 @@
         title: 'Groove Drummer: generate humanized drum tracks, sections, turnarounds & fills (or seed from an audio/MIDI clip)',
         'data-info': 'Groove Drummer: auto-generate humanized drum tracks, sections, turnarounds & fills (or seed from your own audio/MIDI loop)',
         onClick: () => openModal(),
-      }, '🥁 Groove Drummer');
+      }, mkDrumIcon(), el('span', null, 'Groove Drummer'));
       const arrangerBtn = arrTools.querySelector('#arrangerBtn');
       const autoBtn = arrTools.querySelector('#autoModeBtn');
       if (arrangerBtn && arrangerBtn.parentNode === arrTools) {
@@ -1809,6 +1820,17 @@
     // 2. Session View toolbar directly below #transport (.sg-bar)
     const sgBar = document.querySelector && document.querySelector('.sg-bar');
     if (sgBar && !sgBar.querySelector('#btnGrooveDrummerSession')) {
+      const mkSesDrumIcon = () => {
+        const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        s.setAttribute('width', '14');
+        s.setAttribute('height', '14');
+        s.setAttribute('viewBox', '0 0 16 16');
+        s.setAttribute('fill', 'none');
+        s.setAttribute('aria-hidden', 'true');
+        s.className.baseVal = 'gd-ico';
+        s.innerHTML = '<rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.4" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1.4" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1.4" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="9" width="5.5" height="5.5" rx="1.4" stroke="currentColor" stroke-width="1.35"/>';
+        return s;
+      };
       const sesBtn = el('button', {
         type: 'button',
         id: 'btnGrooveDrummerSession',
@@ -1818,7 +1840,7 @@
         title: 'Groove Drummer: generate humanized drum tracks, sections, turnarounds & fills (or seed from an audio/MIDI clip)',
         'data-info': 'Groove Drummer: auto-generate humanized drum tracks, sections, turnarounds & fills (or seed from your own audio/MIDI loop)',
         onClick: () => openModal(),
-      }, '🥁 Groove Drummer');
+      }, mkSesDrumIcon(), el('span', null, 'Groove Drummer'));
       const spacer = sgBar.querySelector('.hx-bar-spacer');
       if (spacer && spacer.parentNode === sgBar) {
         sgBar.insertBefore(sesBtn, spacer);
