@@ -9698,6 +9698,7 @@ footer.status .ptog.gen-pill.on {
   box-shadow: var(--elev-3);
 }
 
+/* (.dev-chain keeps its own scrollbar: a thin one took room from the device cards and clipped their tab bars) */
 /* ── Native HypnoMix Studio UI Polish — Wave 55: Arranger CTA, Tempo Hover, Modal Cohesion & Thin Scrollbars ── */
 :root[data-emulator="default"] #arrgScanBtn.arrg-scan-btn:not(:disabled) {
   justify-content: center;
@@ -9724,7 +9725,6 @@ footer.status .ptog.gen-pill.on {
   box-shadow: var(--elev-3);
 }
 :root[data-emulator="default"] .browser,
-:root[data-emulator="default"] .dev-chain,
 :root[data-emulator="default"] .mx-strips,
 :root[data-emulator="default"] .assistant .as-body {
   scrollbar-width: thin;

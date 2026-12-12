@@ -369,12 +369,9 @@ class ApiFuzzAndAuth(unittest.TestCase):
             self.assertEqual(new_files, [], "new files appeared in the repository during the fuzz")
         # the fuzz values carry MARK: no file or folder by that name may exist anywhere a traversal could reach
         places = [ROOT, ROOT.parent, Path(tempfile.gettempdir()), Path("/tmp"), self.srv.root.parent.parent]
-        try:
-            import pwd
-            real = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        if os.environ.get("HX_TESTS_REAL_HOME"):
+            real = Path(os.environ["HX_TESTS_REAL_HOME"])
             places += [real, real / ".hypnomix", real / "Documents" / "Hypnomix", real / "Documents"]
-        except (ImportError, KeyError):
-            pass
         escaped = [str(p / MARK) for p in places if (p / MARK).exists() or (p / (MARK + ".json")).exists()]
         self.assertEqual(escaped, [], "a fuzz value became a file outside the temporary home")
 

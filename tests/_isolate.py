@@ -135,6 +135,8 @@ def isolate():
             p.mkdir()
             os.environ[name] = str(p)
     if moved_home:
+        # the real home, for the few tests that look for things the person installed there (Playwright's browsers)
+        os.environ.setdefault("HX_TESTS_REAL_HOME", os.environ.get("HOME") or os.environ.get("USERPROFILE") or "")
         fake = root / "home_dir"
         fake.mkdir()
         os.environ["HOME"] = os.environ["USERPROFILE"] = str(fake)

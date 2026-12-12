@@ -39,11 +39,8 @@ REQUIRED = os.environ.get("HX_BROWSER_JOB") == "1"
 
 def _real_home() -> Path:
     """tests/_isolate moves HOME; the browsers Playwright downloaded live under the person's real home."""
-    try:
-        import pwd
-        return Path(pwd.getpwuid(os.getuid()).pw_dir)
-    except (ImportError, KeyError):
-        return Path(os.environ.get("USERPROFILE") or Path.home())
+    real = os.environ.get("HX_TESTS_REAL_HOME")
+    return Path(real) if real else Path.home()
 
 
 def _point_playwright_at_real_cache() -> None:
@@ -63,6 +60,7 @@ try:
     HAVE_PW = True
 except Exception:  # pragma: no cover - depends on the machine
     HAVE_PW = False
+    sync_playwright = None
 
 INIT = """
 try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}

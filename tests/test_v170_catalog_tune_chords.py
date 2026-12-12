@@ -439,9 +439,9 @@ class ChordTrackAudioMidiAndState(unittest.TestCase):
         self.assertEqual((back["key"], back["bpm"], back["genre"]), ("D minor", 100.0, "synthwave"))
         self.assertEqual(sorted(p.name for p in (session / "hypnomix").iterdir() if not p.name.endswith(".bak")),
                          ["chord-track.json"])
-        data = json.loads(CT.state_path(session).read_text())
+        data = json.loads(CT.state_path(session).read_text(encoding="utf-8"))
         data["version"] = 99
-        CT.state_path(session).write_text(json.dumps(data))
+        CT.state_path(session).write_text(json.dumps(data), encoding="utf-8")
         with self.assertRaises(ValueError):
             CT.load(session)
         with self.assertRaises(ValueError):
@@ -462,7 +462,7 @@ class StartUp(unittest.TestCase):
         import subprocess
         code = ("import sys, hypnomix.app.daw_tune_align, hypnomix.app.daw_chord_track; "
                 "print([m for m in ('numpy', 'librosa', 'soundfile', 'scipy') if m in sys.modules])")
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT), timeout=60)
         self.assertEqual(r.stdout.strip(), "[]", r.stderr)
 
 

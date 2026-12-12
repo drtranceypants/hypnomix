@@ -442,7 +442,7 @@ class FxChainLibraryTests(unittest.TestCase):
         self.assertTrue(c["id"].startswith("user-"))
         f = Path(self.td.name) / "fx_chains" / f"{c['id']}.json"
         self.assertTrue(f.is_file())
-        self.assertEqual(json.loads(f.read_text())["name"], "My Vocal")
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8"))["name"], "My Vocal")
         self.assertIn(c["id"], [x["id"] for x in self.C.list_chains()["chains"]])
         c2 = self.C.save_chain(dict(self._chain(name="Renamed"), id=c["id"]))   # update in place
         self.assertEqual(c2["id"], c["id"])
@@ -470,7 +470,7 @@ class FxChainLibraryTests(unittest.TestCase):
 
     def test_path_traversal_ids_refused(self):
         outside = Path(self.td.name) / "secret.json"
-        outside.write_text("{}")
+        outside.write_text("{}", encoding="utf-8")
         for bad in ("../secret", "..\\secret", "/etc/passwd", "user-../../x", "", "a" * 200, "user-x/y", "user-\x00"):
             with self.assertRaises(ValueError, msg=bad):
                 self.C.delete_chain(bad)
@@ -499,8 +499,8 @@ class FxChainLibraryTests(unittest.TestCase):
     def test_corrupt_files_are_skipped(self):
         d = Path(self.td.name) / "fx_chains"
         d.mkdir(parents=True)
-        (d / "user-broken.json").write_text("{not json")
-        (d / "notes.txt").write_text("hi")
+        (d / "user-broken.json").write_text("{not json", encoding="utf-8")
+        (d / "notes.txt").write_text("hi", encoding="utf-8")
         lst = self.C.list_chains()
         self.assertTrue(all(c["builtin"] for c in lst["chains"]))
 
@@ -617,7 +617,7 @@ class FxChainServerTests(unittest.TestCase):
 
     def test_delete_other_paths_not_allowed(self):
         code, _ = self.req("DELETE", "/api/daw/status")
-        self.assertIn(code, (404, 405))
+        self.assertIn(code, (404, 405, 501))
 
 
 if __name__ == "__main__":

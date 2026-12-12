@@ -34,10 +34,10 @@
 #taPanel .ta-svg { display: block; }
 #taPanel .ta-row { fill: transparent; }
 #taPanel .ta-row.blk { fill: var(--grid1); }
-#taPanel .ta-rowlbl, #taPanel .ta-tlbl { fill: var(--tx3); font-size: 10px; }
+#taPanel .ta-rowlbl, #taPanel .ta-tlbl { fill: var(--tx3); font-size: 10.5px; }
 #taPanel .ta-tick { stroke: var(--grid2); stroke-width: 1; fill: none; }
 #taPanel .ta-chord { fill: var(--acc-bg); stroke: var(--line2); }
-#taPanel .ta-chordlbl { fill: var(--tx1); font-size: 10px; font-weight: 600; }
+#taPanel .ta-chordlbl { fill: var(--tx1); font-size: 10.5px; font-weight: 600; }
 #taPanel .ta-curve { fill: none; stroke: var(--tx2); stroke-width: 1.2; opacity: .7; stroke-linejoin: round; }
 #taPanel .ta-blob { fill: var(--ta-ok); fill-opacity: .55; stroke: var(--ta-ok); stroke-width: 1; }
 #taPanel .ta-n-alone .ta-blob { fill: var(--tx3); fill-opacity: .35; stroke: var(--tx3); }
@@ -52,7 +52,7 @@
 #taPanel .ta-note:focus-visible .ta-blob { stroke: var(--focus); stroke-width: 2.5; }
 #taPanel .ta-target { stroke: var(--tx0); stroke-width: 2; stroke-linecap: round; fill: none; }
 #taPanel .ta-q { fill: var(--acc-ink); font-weight: 800; font-size: 11px; pointer-events: none; }
-#taPanel .ta-nl { fill: var(--tx1); font-size: 10px; pointer-events: none; }
+#taPanel .ta-nl { fill: var(--tx1); font-size: 10.5px; pointer-events: none; }
 #taPanel .ta-breath { fill: var(--tx3); opacity: .6; }
 #taPanel .ta-play { stroke: var(--tx0); stroke-width: 1.5; fill: none; pointer-events: none; }
 #taPanel .ta-side { flex: none; width: 272px; max-width: 34vw; overflow-y: auto; padding: 10px 12px; background: var(--bg1); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }

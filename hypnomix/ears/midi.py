@@ -199,7 +199,7 @@ def transcribe_muscriptor(audio, bpm=120, muscriptor_bin=None, timeout=180):
         cmd = [exe, "transcribe", str(audio), "--output", str(out_mid)]
         if bpm:
             cmd += ["--bpm", str(float(bpm)), "--fixed-tempo"]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout or "").strip()[:300]
             raise RuntimeError(f"muscriptor transcribe failed (exit {proc.returncode}): {detail}")

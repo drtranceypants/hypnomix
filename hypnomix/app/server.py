@@ -2895,7 +2895,7 @@ def make_handler(port):
                 self.rfile.read(int(cl))                     # nothing is read from a DELETE body
             self._disarm()
             if not u.path.startswith("/api/daw/fx-chains/"):
-                return self.send(405, {"error": "not allowed here"})
+                return self.send(501, {"error": "not supported"})
             if not AC.is_authorized(self.headers, TOKEN):
                 return self.send(403, {"error": "open the app's own page to do this"})
             try:
