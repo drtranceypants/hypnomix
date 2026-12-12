@@ -9129,3 +9129,160 @@ footer.status .ptog.gen-pill.on {
 
 /* PT Mix Master Fader pan placeholder (only shown by emulator_pt.css) */
 .strip .pt-master-pan-ph { display: none; }
+
+/* ── Native HypnoMix Studio UI Polish — Wave 49: Appbar, Topbar, Transport & Footer ── */
+:root[data-emulator="default"] .appbar {
+  background: var(--bg0);
+  gap: 3px;
+}
+:root[data-emulator="default"] .appbar > a:not(.on),
+:root[data-emulator="default"] .appbar > #assistantMenuWrap .appbar-link {
+  opacity: 0.78;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+:root[data-emulator="default"] .appbar > a:not(.on):hover,
+:root[data-emulator="default"] .appbar > a:not(.on):focus-visible,
+:root[data-emulator="default"] .appbar > #assistantMenuWrap .appbar-link:hover,
+:root[data-emulator="default"] .appbar > #assistantMenuWrap .appbar-link[aria-expanded="true"] {
+  opacity: 1;
+}
+:root[data-emulator="default"] .appbar a.on {
+  background: var(--bg2);
+  border-color: var(--line2);
+  box-shadow: 0 1px 0 var(--hl-top) inset;
+}
+
+/* Segmented View Tabs (#viewTabs) — sleek recessed track + elevated active pill with accent indicator */
+:root[data-emulator="default"] .topbar-row1 > #viewTabs {
+  background: var(--bg0);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+:root[data-emulator="default"][data-theme="light"] .topbar-row1 > #viewTabs {
+  background: #e5eaf2;
+  border-color: #cbd5e1;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+:root[data-emulator="default"] .topbar-row1 > #viewTabs button {
+  position: relative;
+  border-radius: 5px;
+  padding: 0 11px;
+  font-weight: 500;
+  color: var(--tx2);
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+:root[data-emulator="default"] .topbar-row1 > #viewTabs button:hover {
+  color: var(--tx0);
+  background: rgba(255, 255, 255, 0.04);
+}
+:root[data-emulator="default"][data-theme="light"] .topbar-row1 > #viewTabs button:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+:root[data-emulator="default"] .topbar-row1 > #viewTabs button.on {
+  background: var(--bg3);
+  color: var(--tx0);
+  font-weight: 600;
+  box-shadow: 0 1px 0 var(--hl-top) inset, 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+:root[data-emulator="default"] .topbar-row1 > #viewTabs button.on::after {
+  content: "";
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: 1px;
+  height: 2px;
+  border-radius: 99px;
+  background: var(--acc);
+  pointer-events: none;
+}
+:root[data-emulator="default"][data-theme="light"] .topbar-row1 > #viewTabs button.on {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.06);
+}
+
+/* Transport Deck & Readouts — studio hardware depth */
+:root[data-emulator="default"] .topbar {
+  background: linear-gradient(180deg, var(--bg2) 0%, var(--bg1) 100%);
+  border-bottom: 1px solid var(--line);
+}
+:root[data-emulator="default"] .topbar .field {
+  box-shadow: var(--elev-0);
+  border-radius: 6px;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+:root[data-emulator="default"] .topbar .field:hover {
+  border-color: var(--line2);
+}
+:root[data-emulator="default"] .topbar .tbtn {
+  border-radius: 6px;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+:root[data-emulator="default"] .topbar .top-undo-grp .tbtn:disabled {
+  opacity: 0.48;
+}
+:root[data-emulator="default"][data-layout-mode="simple"] #transport {
+  padding: 5px 10px 2px;
+  gap: 8px;
+}
+
+/* Status Footer & Ask AI pill — clean elevated violet-glass pill (no blurry corner bleed) */
+:root[data-emulator="default"] footer.status {
+  border-top: 1px solid var(--line);
+  background: var(--bg1);
+}
+:root[data-emulator="default"] #panelToggles .ptog {
+  border-radius: 5px;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+:root[data-emulator="default"] #panelToggles .ptog.ai-pill {
+  align-self: center;
+  height: calc(22px * var(--chrome-scale));
+  min-height: 24px;
+  padding: 0 11px 0 9px;
+  margin: 0 4px 0 0;
+  border-radius: 99px;
+  border: 1px solid rgba(170, 158, 224, 0.42);
+  background: rgba(139, 92, 246, 0.16);
+  background: color-mix(in srgb, var(--ai) 18%, var(--bg2));
+  color: var(--tx0);
+  font-weight: 650;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+}
+:root[data-emulator="default"] #panelToggles .ptog.ai-pill::before,
+:root[data-emulator="default"] #panelToggles .ptog.ai-pill::after {
+  display: none;
+}
+:root[data-emulator="default"] #panelToggles .ptog.ai-pill .ai-spark {
+  color: var(--ai);
+  filter: none;
+}
+:root[data-emulator="default"] #panelToggles .ptog.ai-pill:hover {
+  background: rgba(139, 92, 246, 0.24);
+  background: color-mix(in srgb, var(--ai) 26%, var(--bg2));
+  border-color: var(--ai);
+  color: var(--tx0);
+  filter: none;
+}
+:root[data-emulator="default"] #panelToggles .ptog.ai-pill.on {
+  background: rgba(139, 92, 246, 0.28);
+  background: color-mix(in srgb, var(--ai) 28%, var(--bg3));
+  border-color: var(--ai);
+  color: var(--tx0);
+  box-shadow: 0 0 0 1px rgba(170, 158, 224, 0.28) inset, 0 1px 4px rgba(139, 92, 246, 0.22);
+}
+:root[data-emulator="default"][data-theme="light"] #panelToggles .ptog.ai-pill,
+:root[data-emulator="default"][data-theme="paper"] #panelToggles .ptog.ai-pill {
+  background: #ede9fe;
+  border-color: #c4b5fd;
+  color: #3b0764;
+}
+:root[data-emulator="default"][data-theme="light"] #panelToggles .ptog.ai-pill.on,
+:root[data-emulator="default"][data-theme="paper"] #panelToggles .ptog.ai-pill.on {
+  background: #ddd6fe;
+  border-color: #8b5cf6;
+  color: #2e1065;
+}
