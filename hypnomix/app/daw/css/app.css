@@ -9406,3 +9406,98 @@ footer.status .ptog.gen-pill.on {
   gap: 8px;
   padding: 6px 8px;
 }
+
+/* ── Native HypnoMix Studio UI Polish — Wave 51: Mixer & Session View Craft ── */
+:root[data-emulator="default"] .mx-bar,
+:root[data-emulator="default"] .sg-bar {
+  background: var(--bg1);
+  border-bottom: 1px solid var(--line);
+}
+:root[data-emulator="default"] .mx-bar-grp {
+  border-radius: 6px;
+  padding: 2px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+:root[data-emulator="default"][data-theme="light"] .mx-bar-grp {
+  background: #e5eaf2;
+  border-color: #cbd5e1;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+:root[data-emulator="default"] .mx-bar-grp .mx-bar-btn,
+:root[data-emulator="default"] .mx-bar-grp .sg-bar-btn,
+:root[data-emulator="default"] .mx-bar-grp .mx-io-toggle,
+:root[data-emulator="default"] .mx-bar-grp .mx-delay-tog {
+  border-radius: 4px;
+  transition: background 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+:root[data-emulator="default"] .mx-bar-grp .mx-sec-btn.on,
+:root[data-emulator="default"] .mx-bar-grp .mx-io-toggle.on {
+  box-shadow: 0 1px 0 var(--hl-top) inset, 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+:root[data-emulator="default"][data-theme="light"] .mx-bar-grp .mx-sec-btn.on,
+:root[data-emulator="default"][data-theme="light"] .mx-bar-grp .mx-io-toggle.on {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.06);
+}
+
+/* Mixer Channel Strips — tactile studio console polish */
+:root[data-emulator="default"] .strip {
+  transition: background 110ms ease;
+}
+:root[data-emulator="default"] .strip:hover {
+  background: var(--bg2);
+  background: color-mix(in srgb, var(--bg2) 45%, var(--bg1));
+}
+:root[data-emulator="default"] .strip.sel {
+  background: var(--bg2);
+  background: color-mix(in srgb, var(--acc) 5%, var(--bg1));
+}
+:root[data-emulator="default"] .strip.master {
+  background: var(--bg2);
+  border-left: 2px solid var(--line2);
+}
+:root[data-emulator="default"] .strip .fader .cap {
+  border-radius: 3px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.14) inset, 0 2px 5px rgba(0, 0, 0, 0.48);
+  transition: border-color 100ms ease, box-shadow 100ms ease;
+}
+:root[data-emulator="default"] .strip .fader:hover .cap {
+  border-color: var(--acc);
+}
+:root[data-emulator="default"] .strip .s-foot .tog,
+:root[data-emulator="default"] .strip .s-foot button {
+  border-radius: 4px;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+
+/* Session Clip Matrix & Mini-Mixer — crisp tactile clip cards */
+:root[data-emulator="default"] .slot.clip {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(0, 0, 0, 0.18);
+  transition: filter 100ms ease, box-shadow 100ms ease;
+}
+:root[data-emulator="default"] .slot.clip:hover {
+  filter: brightness(1.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+}
+:root[data-emulator="default"] .slot.empty {
+  transition: background 100ms ease;
+}
+:root[data-emulator="default"] .slot.empty:hover {
+  background: var(--bg1);
+}
+:root[data-emulator="default"] .sg-mix .cell.trk-cell {
+  padding: 6px 8px;
+  transition: background 100ms ease;
+}
+:root[data-emulator="default"] .sg-mix .cell.trk-cell:hover {
+  background: var(--bg2);
+  background: color-mix(in srgb, var(--bg2) 45%, var(--bg1));
+}
+:root[data-emulator="default"] .sg-mix .sg-togs .tog {
+  border-radius: 4px;
+}
+:root[data-emulator="default"] .sg-mix .sg-fader .cap {
+  border-radius: 3px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.16) inset, 0 2px 4px rgba(0, 0, 0, 0.45);
+}
