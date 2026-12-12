@@ -569,6 +569,11 @@
   HX.setView = function (v) {
     if (v === 'create' && !(HX.getGenerativeMode && HX.getGenerativeMode())) v = 'arrange';
     const prev = S.ui.view;
+    if (prev !== v) {                 // a view switch shows and hides whole panels: their hover/fade transitions only cost frames here
+      app.classList.add('view-switching');
+      clearTimeout(HX._viewSwitchT);
+      HX._viewSwitchT = setTimeout(() => app.classList.remove('view-switching'), 120);
+    }
     if (prev === 'dj' && v !== 'dj' && djSavedPanels) {
       app.classList.toggle('bottom-min', djSavedPanels.bottom);
       djSavedPanels = null;

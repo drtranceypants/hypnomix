@@ -3200,7 +3200,7 @@ button { cursor: default; }
 .view-mixer.mx-hide-xf .strip .xf-master { display: none; }
 .mx { flex: 1 1 0; min-height: 0; height: 100%; display: block; width: 100%; overflow-x: auto; overflow-y: auto; padding: 0; }
 .mx-row, .mx-strips { display: flex; align-items: stretch; min-height: 100%; height: auto; min-width: 100%; width: fit-content; }
-.strip { flex: 1 1 0px; min-width: 96px; min-height: 100%; height: auto; overflow-x: hidden; overflow-x: clip; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg1); position: relative; container-type: inline-size; }
+.strip { flex: 1 1 0px; min-width: 96px; min-height: 100%; height: auto; overflow-x: hidden; overflow-x: clip; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg1); position: relative; container-type: inline-size; contain: layout; /* each strip lays out on its own: showing the Mixer re-lays-out far less */ }
 .strip.master { flex: 1.15 1 0px; min-width: 96px; max-width: 148px; margin-left: 0; border-left: 2px solid var(--line2); }
 .view-mixer.mx-fit .mx-row,
 .view-mixer.mx-fit .mx-strips { width: 100%; min-width: 100%; max-width: 100%; }
@@ -9731,3 +9731,7 @@ footer.status .ptog.gen-pill.on {
   scrollbar-width: thin;
   scrollbar-color: var(--line2) transparent;
 }
+
+/* While a view switch settles (about a tenth of a second), panels appear at once instead of fading/sliding:
+   dozens of transitions starting together on a newly shown view cost 60–70 ms frames. */
+.view-switching *, .view-switching *::before, .view-switching *::after { transition: none !important; }

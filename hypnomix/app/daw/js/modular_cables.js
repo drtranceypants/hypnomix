@@ -684,8 +684,16 @@
     }
 
     /* Wire DOM listeners & observers cleanly */
-    const onWinResize = () => updateJackPositions();
-    const onRackScroll = () => updateJackPositions();
+    /* Observer, scroll and resize triggers fire in bursts (every mutation of a fresh mount); measure every jack once
+       per frame instead of once per trigger, so the page does not re-lay-out between them. */
+    let jackRaf = 0;
+    const updateJackPositionsSoon = () => {
+      if (typeof requestAnimationFrame !== 'function') { updateJackPositions(); return; }
+      if (jackRaf) return;
+      jackRaf = requestAnimationFrame(() => { jackRaf = 0; if (!destroyed) updateJackPositions(); });
+    };
+    const onWinResize = () => updateJackPositionsSoon();
+    const onRackScroll = () => updateJackPositionsSoon();
     if (rackEl && typeof rackEl.addEventListener === 'function') {
       rackEl.addEventListener('pointerdown', onPointerDown);
       rackEl.addEventListener('contextmenu', onContextMenu);
@@ -701,14 +709,14 @@
     let resizeObs = null;
     if (typeof ResizeObserver === 'function' && rackEl) {
       try {
-        resizeObs = new ResizeObserver(() => updateJackPositions());
+        resizeObs = new ResizeObserver(() => updateJackPositionsSoon());
         resizeObs.observe(rackEl);
       } catch (_) { resizeObs = null; }
     }
     let mutObs = null;
     if (typeof MutationObserver === 'function' && rackEl) {
       try {
-        mutObs = new MutationObserver(() => updateJackPositions());
+        mutObs = new MutationObserver(() => updateJackPositionsSoon());
         mutObs.observe(rackEl, { childList: true, subtree: true });
       } catch (_) { mutObs = null; }
     }
