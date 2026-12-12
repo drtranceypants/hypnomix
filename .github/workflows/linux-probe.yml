@@ -1,10 +1,13 @@
 # Manual-only measurement, not a gate: how much of the test suite passes on Linux, and how fast. HypnoMix is not
 # supported on Linux (tests.yml header); this answers whether most tests could move to Linux runners, which are
 # cheaper and never queue like the Mac ones. Run it from the Actions tab; nothing waits on it.
+# Measured: see the run summaries (each shard writes its time and failures there).
 name: linux-probe
 
 on:
   workflow_dispatch:
+  push:
+    paths: [".github/workflows/linux-probe.yml"]    # also when this file changes (a manual run needs it on main first)
 
 permissions:
   contents: read
