@@ -6,6 +6,7 @@ faster stand-in did not take it, so every pitch command failed. If a library gai
 (with the newest libraries installed) instead of in a person's hands.
 """
 import inspect
+import os
 import subprocess
 import sys
 import unittest
@@ -47,8 +48,10 @@ def missing_arguments(original, replacement):
 
 class SmokeCli(unittest.TestCase):
     def test_quick_smoke_passes(self):
+        env = dict(os.environ)          # the commands run this checkout's package, whatever the venv was installed from
+        env["PYTHONPATH"] = os.pathsep.join([str(ROOT)] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p])
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "smoke_cli.py"), "--quick"], capture_output=True, text=True, encoding="utf-8",
-                           cwd=str(ROOT), timeout=600)
+                           cwd=str(ROOT), timeout=600, env=env)
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-1500:])
 
 
