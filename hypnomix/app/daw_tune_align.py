@@ -58,6 +58,8 @@ LEVEL_MAX_DB = 4.0
 VIBRATO_KEEP_MIN = 0.90
 RAMP_S = 0.08             # every pitch move glides in and out over about this long
 GAIN_RAMP_S = 0.03
+VOCODER_XFADE_S = 0.015   # the phase-vocoder fallback joins the dry and the shifted audio over this long (short: no two-pitch beating)
+SPAN_FADE_S = 0.003       # a rendered span cut out of a longer file gets this fade where it was cut
 FLAT_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
 
 
@@ -314,12 +316,30 @@ def _clicks(orig, out, sr, edges):
     return bad
 
 
+def unique_out_path(out_path):
+    """out_path, or the first free "(tuned 2)", "(tuned 3)" ... sibling when it already exists: never overwrites."""
+    import re
+    p = Path(out_path)
+    if not p.exists():
+        return p
+    stem = p.stem
+    for k in range(2, 1000):
+        if re.search(r"\(tuned(?: \d+)?\)$", stem):
+            cand = p.with_name(re.sub(r"\(tuned(?: \d+)?\)$", f"(tuned {k})", stem) + p.suffix)
+        else:
+            cand = p.with_name(f"{stem} {k}{p.suffix}")
+        if not cand.exists():
+            return cand
+    raise ValueError("too many copies with this name: rename or remove some")
+
+
 def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_vibrato=True, engine="auto",
-                     verify=True):
+                     verify=True, span=None):
     """Render approved edits [{t0, t1, shift_cents|suggested_cents, gain_db|level_even_db}] into out_path.
 
     The original file is never written (out_path must be a different file). Edits over the humanity budget are
-    refused (ValueError). Returns a report: engine, edits applied, clicks found, vibrato kept, measured shifts, ok."""
+    refused (ValueError). span=(a, b) seconds: render only that part of the file (edits outside it are skipped
+    before any pitch shifting, so a one-note listen costs about one note); the cut edges get a 3 ms fade. Returns a report: engine, edits applied, clicks found, vibrato kept, measured shifts, ok."""
     src, dst = Path(wav_path).resolve(), Path(out_path).resolve()
     if src == dst:
         raise ValueError("Tune & Align never writes over the original: choose another output file")
@@ -335,6 +355,15 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
         if shift or gain:
             vals.append((t0, t1, shift, gain))
     y, sr = _load(src)
+    cut_l = cut_r = False
+    if span is not None:
+        a, b = max(0, int(float(span[0]) * sr)), min(len(y), int(float(span[1]) * sr))
+        if b - a < 1:
+            raise ValueError("the part to render is empty")
+        cut_l, cut_r = a > 0, b < len(y)
+        y = y[a:b]
+        dur = (b - a) / sr
+        vals = [(t0 - a / sr, t1 - a / sr, sh, g) for t0, t1, sh, g in vals if t1 - a / sr > 0 and t0 - a / sr < dur]
     n = len(y)
     out = y.copy()
     use_rb = engine == "rubberband" or (engine == "auto" and keep_formants and _rubberband_ok())
@@ -348,17 +377,18 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
             for t0, t1, shift, _ in pitch_edits:
                 curve += shift * _envelope(n, sr, int(t0 * sr), int(t1 * sr), RAMP_S)
             shifted = _shift_rubberband(y, sr, curve)
-            for t0, t1, shift, _ in pitch_edits:
-                m = int(0.03 * sr)                             # take the rendered audio where the map is moving,
-                w = _envelope(n, sr, int(t0 * sr) - m, int(t1 * sr) + m, 0.03)[:, None]   # join on both sides of it
-                out = out * (1 - w) + shifted * w
+            m = int(0.03 * sr)                                 # take the rendered audio where the map is moving,
+            w = np.zeros(n)                                    # join on both sides of it: one mask for every note
+            for t0, t1, shift, _ in pitch_edits:               # (the strongest of the overlapping ones), blended once
+                w = np.maximum(w, _envelope(n, sr, int(t0 * sr) - m, int(t1 * sr) + m, 0.03))
                 edges += [int(t0 * sr) - m, int(t1 * sr) + m]
+            out = out * (1 - w[:, None]) + shifted * w[:, None]
         else:
             for t0, t1, shift, _ in pitch_edits:
                 m = int(0.05 * sr)
                 a, b = max(0, int(t0 * sr) - m), min(n, int(t1 * sr) + m)
                 shifted = _shift_vocoder(y[a:b], sr, shift)
-                w = _envelope(n, sr, int(t0 * sr), int(t1 * sr), RAMP_S)[a:b, None]
+                w = _envelope(n, sr, int(t0 * sr), int(t1 * sr), VOCODER_XFADE_S)[a:b, None]
                 out[a:b] = out[a:b] * (1 - w) + shifted[:b - a] * w
                 edges += [int(t0 * sr), int(t1 * sr)]
     for t0, t1, _, gain in vals:
@@ -366,6 +396,12 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
             g = _envelope(n, sr, int(t0 * sr), int(t1 * sr), GAIN_RAMP_S)
             out *= (1 + (10 ** (gain / 20) - 1) * g)[:, None]
             edges += [int(t0 * sr), int(t1 * sr)]
+    f = min(int(SPAN_FADE_S * sr), n // 2)
+    if f > 1:
+        if cut_l:
+            out[:f] *= np.linspace(0, 1, f)[:, None]
+        if cut_r:
+            out[n - f:] *= np.linspace(1, 0, f)[:, None]
     peak = float(np.abs(out).max()) if n else 0.0
     if peak > 0.999:                                         # never clip the file: lower the whole edit result
         out *= 0.999 / peak
@@ -377,6 +413,7 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
     atomic_replace(tmp, dst)
     report = {"out": str(dst), "engine": ("rubberband" if use_rb else "vocoder") if pitch_edits else "gain",
               "formants_kept": bool(use_rb) if pitch_edits else True, "edits_applied": len(vals),
+              "span": None if span is None else [float(span[0]), float(span[1])],
               "clicks": _clicks(y, out, sr, edges), "notes": [], "vibrato_kept_min": None,
               "budget": {"max_shift_cents": MAX_SHIFT_C, "level_max_db": LEVEL_MAX_DB,
                          "vibrato_keep_min": VIBRATO_KEEP_MIN}}
@@ -417,18 +454,26 @@ def _sweep_previews(max_age_s=3600.0):
             pass
 
 
+PREVIEW_PAD_S = 0.3
+
+
 def preview(wav_path, edits, t0=None, t1=None, **kw):
-    """Render edits to a temporary file (optionally only [t0, t1] seconds of it) for listening -> report with 'out'."""
+    """Render edits to a temporary file (optionally only [t0, t1] seconds of it) for listening -> report with 'out'.
+    With t0/t1 only [t0 - 0.3, t1 + 0.3] is rendered (and only the edits touching it), then trimmed to [t0, t1]."""
     _sweep_previews()
     td = Path(tempfile.mkdtemp(prefix="hypnomix-tunealign-preview-"))
     out = td / "preview.wav"
-    rep = apply_note_edits(wav_path, out, edits, verify=False, **kw)
-    if t0 is not None or t1 is not None:
-        import soundfile as sf
-        y, sr = sf.read(str(out), always_2d=True)
-        a = int(max(0.0, float(t0 or 0)) * sr)
-        b = int(float(t1) * sr) if t1 is not None else len(y)
-        sf.write(str(out), y[a:b], sr, subtype="FLOAT")
+    if t0 is None and t1 is None:
+        return apply_note_edits(wav_path, out, edits, verify=False, **kw)
+    a0 = max(0.0, float(t0 or 0.0))
+    b0 = float(t1) if t1 is not None else 1e9
+    pa = max(0.0, a0 - PREVIEW_PAD_S)
+    rep = apply_note_edits(wav_path, out, edits, verify=False, span=(pa, b0 + PREVIEW_PAD_S), **kw)
+    import soundfile as sf
+    y, sr = sf.read(str(out), always_2d=True)
+    a = int(round((a0 - pa) * sr))
+    b = min(len(y), int(round((b0 - pa) * sr))) if t1 is not None else len(y)
+    sf.write(str(out), y[a:b], sr, subtype="FLOAT")
     return rep
 
 
@@ -439,13 +484,18 @@ def _route_analyze(body):
 
 
 def _route_apply(body):
-    return apply_note_edits(body["path"], body["out"], body.get("edits") or [],
+    span = body.get("span_s")
+    if span is not None and not (isinstance(span, (list, tuple)) and len(span) == 2):
+        raise ValueError("span_s must be [start, end] in seconds")
+    out = unique_out_path(body["out"]) if body.get("unique", True) else body["out"]
+    return apply_note_edits(body["path"], out, body.get("edits") or [],
                             keep_formants=bool(body.get("keep_formants", True)),
-                            preserve_vibrato=bool(body.get("preserve_vibrato", True)))
+                            preserve_vibrato=bool(body.get("preserve_vibrato", True)), span=span)
 
 
 def _route_preview(body):
-    return preview(body["path"], body.get("edits") or [], body.get("t0"), body.get("t1"))
+    return preview(body["path"], body.get("edits") or [], body.get("t0"), body.get("t1"),
+                   keep_formants=bool(body.get("keep_formants", True)))
 
 
 def get_routes():

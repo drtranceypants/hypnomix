@@ -26,7 +26,7 @@ teaser: Right-click an audio clip and choose Tune & Align. The app reads each no
     <tr><td>Green</td><td>In tune enough (within 20 cents). Left exactly as sung.</td></tr>
     <tr><td>Amber, with a white line</td><td>A gentle fix is ready. The white line shows where the note will sit after the fix. The label (for example <b>-13 c</b>) is how many cents it moves.</td></tr>
     <tr><td>Yellow <b>?</b></td><td>The note clashes with the chord playing under it (needs your Chord Track). Nothing moves until you choose <b>Nudge toward</b> the chord tone, or leave it.</td></tr>
-    <tr><td>Red <b>!</b></td><td>More than 45 cents off, so a different note may have been meant. It waits for your decision.</td></tr>
+    <tr><td>Red <b>!</b></td><td>More than 45 cents off, so a different note may have been meant. It waits for your decision: choose <b>Nudge toward</b> the lower or the upper neighbouring note. The note only goes <b>partway</b> (25 cents at most), so it is a gentle push, not a jump.</td></tr>
     <tr><td>Grey</td><td>Very short notes and slides, left alone. Breaths and consonants show as small marks at the bottom.</td></tr>
     <tr><td>Dashed outline</td><td>You chose <b>Leave as sung</b>.</td></tr>
   </table></div>
@@ -37,7 +37,9 @@ teaser: Right-click an audio clip and choose Tune & Align. The app reads each no
   <ul>
     <li><b>Gentle / Natural</b>: how far a note is moved toward in tune, 25% or 35% (Natural is the default and the recommended choice).</li>
     <li><b>Accept fix / Leave as sung / Nudge toward…</b>: your decision for the selected note. <b>Backspace</b> leaves it as sung, <b>Enter</b> accepts, <b>←</b> and <b>→</b> move to the previous or next note, <b>Space</b> plays and stops.</li>
-    <li><b>Pitch move</b> and <b>Level</b> sliders: fine-tune one note, always within the limits below.</li>
+    <li><b>Pitch move</b> and <b>Level</b> sliders: fine-tune one note, always within the limits below. The pitch slider is there for every amber, yellow and red note.</li>
+    <li><b>♫ Play with mix</b>: with the engine connected, plays your song from the note you are on while you hear the tuned clip. The original clip is muted for that time and put back when you stop. It needs the engine (the button is greyed out, with a tooltip, without it) and is roughly in time, so judge the tuning, not the timing.</li>
+    <li>Switching between <b>Original</b> and <b>Tuned</b> while playing keeps your place.</li>
     <li><b>Fix out-of-tune notes gently</b> and <b>Even out levels gently</b>: switch either kind of fix off for the whole clip.</li>
     <li><b>Keep voice character</b>: keeps the singer's tone when a note moves (uses Rubber Band when it is installed; otherwise a very small shift is made, too small to hear).</li>
     <li><b>Undo</b> (or ⌘Z while the panel is focused) steps back through your choices in the editor. <b>Esc</b> closes the panel.</li>
@@ -56,7 +58,7 @@ teaser: Right-click an audio clip and choose Tune & Align. The app reads each no
 
 <h3 class="sub-h">Apply: what happens to your files</h3>
 <div class="prose paper">
-  <p>Apply writes a new file called <code>&lt;clip name&gt; (tuned).wav</code> next to your original. Your original file is never changed. The tuned file is added to the session as a <b>new track</b> and the original clip is <b>muted</b>, so you can unmute it any time to compare in the mix. Undo (⌘Z) takes both steps back: first the muting, then the new track. The app checks the result for clicks and for lost vibrato and tells you if anything looks off.</p>
+  <p>Apply writes a new file called <code>&lt;clip name&gt; (tuned).wav</code> next to your original. It never replaces a file: if the name is taken, the next one is <code>(tuned 2)</code>, <code>(tuned 3)</code> and so on, so you can tune a tuned clip again. Your original file is never changed. Only the part of the recording your clip actually plays is written, so a trimmed clip lines up where it was. The tuned file is added to the session as a <b>new track</b> and the original clip is <b>muted</b>, so you can unmute it any time to compare in the mix. One <b>Undo (⌘Z)</b> takes both back. The app checks the result for clicks and for lost vibrato and tells you if anything looks off.</p>
   <p>If the engine is not connected, the tuned file is still written next to the original, and you can import it later.</p>
 </div>
 
