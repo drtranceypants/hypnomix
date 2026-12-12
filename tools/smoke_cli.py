@@ -161,7 +161,7 @@ def command_list(song, work, quick):
 
 def all_commands(python, env, cwd):
     code = "from hypnomix.cli import COMMANDS; import hypnomix; print(hypnomix.__file__); print(*COMMANDS)"
-    r = subprocess.run([python, "-c", code], env=env, capture_output=True, text=True, timeout=120, cwd=str(cwd))
+    r = subprocess.run([python, "-c", code], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, cwd=str(cwd))
     if r.returncode != 0:
         raise SystemExit("cannot import hypnomix with %s:\n%s" % (python, r.stderr[-2000:]))
     first, _, rest = r.stdout.partition("\n")
@@ -177,7 +177,7 @@ def run_one(python, env, label, argv, ok_codes, home, timeout, cwd):
     before = crash_files(home)
     t0 = time.time()
     try:
-        r = subprocess.run([python, "-m", "hypnomix", *argv], env=env, capture_output=True, text=True, timeout=timeout,
+        r = subprocess.run([python, "-m", "hypnomix", *argv], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
                            stdin=subprocess.DEVNULL, cwd=str(cwd))      # cwd: commands write ./hypnomix-out
         code, out = r.returncode, (r.stdout or "") + "\n" + (r.stderr or "")
     except subprocess.TimeoutExpired as e:

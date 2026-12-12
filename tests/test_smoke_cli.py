@@ -47,7 +47,7 @@ def missing_arguments(original, replacement):
 
 class SmokeCli(unittest.TestCase):
     def test_quick_smoke_passes(self):
-        r = subprocess.run([sys.executable, str(ROOT / "tools" / "smoke_cli.py"), "--quick"], capture_output=True, text=True,
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "smoke_cli.py"), "--quick"], capture_output=True, text=True, encoding="utf-8",
                            cwd=str(ROOT), timeout=600)
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-1500:])
 
