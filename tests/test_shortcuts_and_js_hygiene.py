@@ -16,8 +16,11 @@ INDEX_HTML = DAW_DIR / "index.html"
 
 class ShortcutsAndJsHygieneTest(unittest.TestCase):
     def test_all_daw_js_files_parse_cleanly_in_node(self):
+        import os
         node = shutil.which("node")
         if not node:
+            if os.environ.get("CI") == "true":
+                self.fail("node is required in CI for JS syntax verification")
             self.skipTest("node not installed")
         bad = []
         for js in sorted(JS_DIR.glob("*.js")):
@@ -43,23 +46,37 @@ class ShortcutsAndJsHygieneTest(unittest.TestCase):
         self.assertEqual(missing, [], f"Missing assets referenced in index.html: {missing}")
 
     def test_no_duplicate_option_shift_global_shortcuts(self):
-        """Detect collisions among global Option+Shift+<Key> shortcuts across daw/js/*.js."""
-        pat = re.compile(
-            r"altKey\s*&&\s*e\.shiftKey[^\n]{0,90}e\.code\s*===\s*['\"](Key[A-Z])['\"]"
+        """Detect collisions among global Option+Shift+<Key> shortcuts across daw/js/*.js
+        and ensure none use e.key (which breaks on macOS Option dead keys)."""
+        pat_code = re.compile(
+            r"altKey\s*&&\s*(?:e\.)?shiftKey[^\n]{0,120}e\.code\s*===\s*['\"](Key[A-Z])['\"]"
+        )
+        pat_key = re.compile(
+            r"altKey\s*&&\s*(?:e\.)?shiftKey[^\n]{0,120}e\.key\s*===\s*['\"]([A-Za-z])['\"]"
         )
         owners: dict[str, list[str]] = {}
+        bad_key_uses: list[str] = []
         for js in sorted(JS_DIR.glob("*.js")):
             text = js.read_text(encoding="utf-8", errors="replace")
-            for m in pat.finditer(text):
+            for m in pat_code.finditer(text):
                 code = m.group(1)
                 owners.setdefault(code, [])
                 if js.name not in owners[code]:
                     owners[code].append(js.name)
+            for line in text.splitlines():
+                if pat_key.search(line) and "e.code" not in line:
+                    m = pat_key.search(line)
+                    bad_key_uses.append(f"{js.name}: e.key === '{m.group(1)}'")
         collisions = {k: v for k, v in owners.items() if len(v) > 1}
         self.assertEqual(
             collisions,
             {},
             f"Duplicate Option+Shift global shortcuts detected: {collisions}",
+        )
+        self.assertEqual(
+            bad_key_uses,
+            [],
+            f"Option+Shift shortcuts must use e.code (not e.key, which fails on macOS): {bad_key_uses}",
         )
 
 

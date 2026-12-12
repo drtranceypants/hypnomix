@@ -63,9 +63,9 @@
   }
 
   function jumpToBeat(beat) {
-    const S = HX.S || {};
-    if (S.transport) S.transport.beat = beat;
-    if (HX.seek) { try { HX.seek(beat); } catch (_) {} }
+    if (typeof HX.locate === 'function') {
+      try { HX.locate(beat); } catch (_) {}
+    }
     if (HX.emit) HX.emit('session');
   }
 
@@ -190,12 +190,17 @@
     return !!document.querySelector('.overlay:not([hidden]), .hx-ss-overlay:not([hidden]), #cmdPaletteOverlay:not([hidden])');
   }
 
+  if (HX.on) {
+    HX.on('select', () => { if (drawer && !drawer.hidden) render(); });
+  }
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && drawer && !drawer.hidden) {
       if (hasHigherModalOpen()) return;
       const t = e.target;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '') && !drawer.contains(t)) return;
       e.preventDefault();
+      e.stopImmediatePropagation();
       close();
       return;
     }

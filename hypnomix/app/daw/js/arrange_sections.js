@@ -64,7 +64,29 @@
   function beatsPerBar() {
     const s = HX.S && HX.S.session;
     const ts = s && (s.meter || s.sig || s.timeSig);
-    return (ts && ts[0] > 0) ? ts[0] : 4;
+    if (Array.isArray(ts) && ts[0] > 0 && ts[1] > 0) return (ts[0] * 4) / ts[1];
+    return 4;
+  }
+
+  function storageKey() {
+    const s = HX.S && HX.S.session;
+    const id = (s && (s.id || s.path || s.name)) || 'default';
+    return 'hx_arr_sections_' + String(id).toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  }
+
+  function saveSections() {
+    try { localStorage.setItem(storageKey(), JSON.stringify(state.sections)); } catch (_) {}
+  }
+
+  function restoreSections() {
+    try {
+      const raw = localStorage.getItem(storageKey());
+      const arr = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(arr) && arr.length) {
+        state.sections = arr;
+        state.selectedId = arr[0].id;
+      }
+    } catch (_) {}
   }
 
   function loadTemplate(key) {
@@ -96,13 +118,12 @@
     const sp = spans.find((x) => x.id === secId);
     if (!sp) return;
     state.selectedId = secId;
-    const S = HX.S || {};
-    if (S.transport) S.transport.beat = sp.startBeat;
-    if (HX.seek) {
-      try { HX.seek(sp.startBeat); } catch (_) {}
+    if (typeof HX.locate === 'function') {
+      try { HX.locate(sp.startBeat); } catch (_) {}
     }
+    const S = HX.S || {};
     if (state.loopOnClick && S.session) {
-      S.session.loop = Object.assign({}, S.session.loop || {}, { on: true, enabled: true, start: sp.startBeat, end: sp.endBeat });
+      S.session.loop = Object.assign({}, S.session.loop || {}, { on: true, start: sp.startBeat, end: sp.endBeat });
     }
     if (HX.emit) HX.emit('session');
     if (HX.toast) HX.toast(`Section: ${sp.name} (Bars ${sp.startBar}–${sp.endBar})`, 1500);
@@ -137,9 +158,17 @@
     const tmp = state.sections[lo];
     state.sections[lo] = state.sections[hi];
     state.sections[hi] = tmp;
+    saveSections();
     if (HX.emit) HX.emit('session');
     if (drawer && !drawer.hidden) render();
     return true;
+  }
+
+  function deepCloneClip(c, newStart) {
+    const copy = typeof structuredClone === 'function' ? structuredClone(c) : JSON.parse(JSON.stringify(c));
+    copy.id = 'clip_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
+    copy.start = newStart;
+    return copy;
   }
 
   function duplicateSection(secId) {
@@ -150,7 +179,7 @@
     const S = HX.S || {};
     const tracks = HX.allTracks ? HX.allTracks() : (S.tracks || []);
 
-    // Shift clips after sp.endBeat right by sp.lenBeats, and duplicate clips inside [sp.startBeat, sp.endBeat)
+    // Shift clips after sp.endBeat right by sp.lenBeats, and deep-clone clips inside [sp.startBeat, sp.endBeat)
     tracks.forEach((tr) => {
       if (!tr || !Array.isArray(tr.clips)) return;
       const cloned = [];
@@ -159,10 +188,7 @@
         if (c.start >= sp.endBeat - 1e-4) {
           c.start = +(c.start + sp.lenBeats).toFixed(4);
         } else if (c.start >= sp.startBeat - 1e-4 && c.start < sp.endBeat - 1e-4) {
-          cloned.push(Object.assign({}, c, {
-            id: c.id + '_dup_' + Date.now() + '_' + Math.floor(Math.random() * 999),
-            start: +(c.start + sp.lenBeats).toFixed(4),
-          }));
+          cloned.push(deepCloneClip(c, +(c.start + sp.lenBeats).toFixed(4)));
         }
       });
       if (cloned.length) tr.clips.push(...cloned);
@@ -176,6 +202,7 @@
     };
     state.sections.splice(idx + 1, 0, copy);
     state.selectedId = copy.id;
+    saveSections();
     if (HX.emit) HX.emit('session');
     if (drawer && !drawer.hidden) render();
     return copy;
@@ -298,6 +325,7 @@
   }
 
   function open() {
+    restoreSections();
     const d = ensureDrawer();
     d.hidden = false;
     render();
@@ -324,6 +352,7 @@
       const t = e.target;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '') && !drawer.contains(t)) return;
       e.preventDefault();
+      e.stopImmediatePropagation();
       close();
       return;
     }

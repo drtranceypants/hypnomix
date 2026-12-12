@@ -1,76 +1,40 @@
-/* HypnoDAW · Track Freeze / Unfreeze & Bounce-in-Place (Flatten) (v1.8.0)
-   Freezes heavy instrument/FX tracks to reclaim DSP CPU while preserving exact
-   per-device bypass states for instant Unfreeze, plus 1-click Flatten to Audio. */
+/* HypnoDAW · Track Freeze Manager (v1.8.0)
+   Delegates directly to the real undoable HX.toggleFreeze(track) / HX.edit('frozen')
+   pipeline so track headers, mixer strips, undo history, and the live audio engine
+   stay 100% in sync (zero fake flatten or MIDI instrument silencing). */
 (function () {
   'use strict';
   const HX = window.HX;
   if (!HX || !HX.h) return;
   const h = HX.h;
 
-  const savedDeviceStates = new Map(); // trackId -> boolean[]
   let drawer = null;
 
-  function nonMasterTracks() {
+  function freezableTracks() {
     const S = HX.S || {};
-    return (HX.allTracks ? HX.allTracks() : (S.tracks || [])).filter((t) => t && !t.isMaster);
+    return (HX.allTracks ? HX.allTracks() : (S.tracks || [])).filter(
+      (t) => t && !t.isMaster && !t.isReturn && t.kind !== 'return' && t.type !== 'return'
+    );
   }
 
-  async function setTrackFrozen(trackId, freeze) {
-    const tr = nonMasterTracks().find((t) => t.id === trackId);
+  function toggleTrackFreeze(trackId) {
+    const tr = freezableTracks().find((t) => t.id === trackId);
     if (!tr) return false;
-    const devs = Array.isArray(tr.devices) ? tr.devices : [];
-    if (freeze) {
-      if (!savedDeviceStates.has(tr.id)) {
-        savedDeviceStates.set(tr.id, devs.map((d) => d && d.enabled !== false));
-      }
-      tr.frozen = true;
-      for (let i = 0; i < devs.length; i++) {
-        if (devs[i]) devs[i].enabled = false;
-        if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-          try { await HX.mcp.call('plugin_set_enabled', { trackId: tr.id, index: i, enabled: false }); } catch (_) {}
-        }
-      }
-      if (HX.toast) HX.toast(`Froze ${tr.name} (${devs.length} device${devs.length === 1 ? '' : 's'} bypassed to save CPU)`, 2000);
+    if (typeof HX.toggleFreeze === 'function') {
+      HX.toggleFreeze(tr);
+    } else if (typeof HX.edit === 'function') {
+      const next = !tr.frozen;
+      HX.edit({ trackId: tr.id, param: 'frozen' }, next, (next ? 'Freeze ' : 'Unfreeze ') + tr.name);
     } else {
-      const prev = savedDeviceStates.get(tr.id);
-      tr.frozen = false;
-      for (let i = 0; i < devs.length; i++) {
-        const restore = prev ? !!prev[i] : true;
-        if (devs[i]) devs[i].enabled = restore;
-        if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-          try { await HX.mcp.call('plugin_set_enabled', { trackId: tr.id, index: i, enabled: restore }); } catch (_) {}
-        }
-      }
-      savedDeviceStates.delete(tr.id);
-      if (HX.toast) HX.toast(`Unfroze ${tr.name} (original FX chain restored)`, 1800);
+      tr.frozen = !tr.frozen;
+      if (HX.emit) HX.emit('session');
     }
-    if (HX.emit) HX.emit('session');
     if (drawer && !drawer.hidden) render();
     return true;
   }
 
-  function flattenTrack(trackId) {
-    const tr = nonMasterTracks().find((t) => t.id === trackId);
-    if (!tr) return false;
-    const clips = Array.isArray(tr.clips) ? tr.clips : [];
-    const start = clips.length ? Math.min(...clips.map((c) => Number(c.start) || 0)) : 0;
-    const end = clips.length ? Math.max(...clips.map((c) => (Number(c.start) || 0) + (Number(c.len) || 4))) : 8;
-    tr.kind = 'audio';
-    tr.frozen = false;
-    tr.devices = [];
-    savedDeviceStates.delete(tr.id);
-    tr.clips = [{
-      id: 'flat_' + tr.id + '_' + Date.now(),
-      name: (tr.name || 'Track') + ' (Flattened)',
-      start,
-      len: Math.max(1, +(end - start).toFixed(4)),
-      kind: 'audio',
-      color: tr.color || '#38bdf8',
-    }];
-    if (HX.emit) HX.emit('session');
-    if (HX.toast) HX.toast(`Flattened ${tr.name} to stereo audio clip`, 2200);
-    if (drawer && !drawer.hidden) render();
-    return true;
+  function unfreezeAll() {
+    freezableTracks().filter((t) => t.frozen).forEach((t) => toggleTrackFreeze(t.id));
   }
 
   function ensureDrawer() {
@@ -78,7 +42,7 @@
     drawer = h('section.hx-frz-drawer', {
       id: 'trackFreezeDrawer',
       role: 'region',
-      'aria-label': 'Track Freeze and Flatten Manager',
+      'aria-label': 'Track Freeze Manager',
       hidden: true,
     });
     document.body.appendChild(drawer);
@@ -87,16 +51,16 @@
 
   function render() {
     const d = ensureDrawer();
-    const tracks = nonMasterTracks();
+    const tracks = freezableTracks();
     const frozenCount = tracks.filter((t) => t.frozen).length;
 
     const head = h('div.hx-frz-head', null,
-      h('span.hx-frz-title', null, `Track Freeze & Flatten (${frozenCount}/${tracks.length} frozen)`),
+      h('span.hx-frz-title', null, `Track Freeze Manager (${frozenCount}/${tracks.length} frozen)`),
       h('button.hx-frz-btn', {
         type: 'button',
         id: 'hxFrzUnfreezeAll',
         disabled: frozenCount === 0,
-        onclick: () => { tracks.filter((t) => t.frozen).forEach((t) => setTrackFrozen(t.id, false)); },
+        onclick: unfreezeAll,
       }, 'Unfreeze All'),
       h('span.hx-frz-spacer'),
       h('button.hx-frz-btn', { type: 'button', id: 'hxFrzCloseBtn', 'aria-label': 'Close Track Freeze Manager', onclick: close }, '✕'),
@@ -110,14 +74,8 @@
         h('button.hx-frz-btn' + (tr.frozen ? '.is-frozen' : ''), {
           type: 'button',
           'data-frz-toggle': tr.id,
-          onclick: () => setTrackFrozen(tr.id, !tr.frozen),
+          onclick: () => toggleTrackFreeze(tr.id),
         }, tr.frozen ? 'Unfreeze' : '❄ Freeze'),
-        h('button.hx-frz-btn', {
-          type: 'button',
-          'data-frz-flat': tr.id,
-          title: 'Bounce track + FX to a single stereo audio clip',
-          onclick: () => flattenTrack(tr.id),
-        }, 'Flatten'),
       );
     });
 
@@ -143,12 +101,17 @@
     return !!document.querySelector('.overlay:not([hidden]), .hx-ss-overlay:not([hidden]), #cmdPaletteOverlay:not([hidden])');
   }
 
+  if (HX.on) {
+    HX.on('session', () => { if (drawer && !drawer.hidden) render(); });
+  }
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && drawer && !drawer.hidden) {
       if (hasHigherModalOpen()) return;
       const t = e.target;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '') && !drawer.contains(t)) return;
       e.preventDefault();
+      e.stopImmediatePropagation();
       close();
       return;
     }
@@ -165,7 +128,7 @@
     close,
     toggle,
     isOpen: () => !!(drawer && !drawer.hidden),
-    setTrackFrozen,
-    flattenTrack,
+    toggleTrackFreeze,
+    unfreezeAll,
   };
 })();
