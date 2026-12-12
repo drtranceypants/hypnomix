@@ -200,7 +200,9 @@ class Whole(unittest.TestCase):
         self.assertIsNone(self.route("Keys").find("MPE"))
 
     def test_the_file_holds_the_expression_and_the_values_hold(self):
-        f = next((self.out / "interchange").glob("*/midifiles/Pads*.mid"))
+        # the exact file: "Pads*.mid" also matches the plain "Pads (simple)" track, and glob order is the
+        # directory's order (APFS happened to list this one first; Linux ext4 hashes names, so it did not)
+        f = next((self.out / "interchange").glob("*/midifiles/Pads (Live clip 1).mid"))
         ev = T.events_of(f)
         s = {d["key"]: d for d in state(ev, 1.75)}
         self.assertEqual((s[64]["bend"], s[60]["pressure"], s[67]["slide"]), (6144, 100, 127))

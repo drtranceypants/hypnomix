@@ -114,6 +114,13 @@ def items(path=None):
     return load(path)["items"]
 
 
+def first_party(path=None):
+    """The first-party Hypno suite (HypnoBoard, HypnoHarmony, HypnoBass, ...): HypnoMix's own plug-ins. They are
+    listed apart from `items` because the store never downloads them: they are installed with HypnoMix itself
+    (Setup, then Extras), so each one is a "page" item pointing at the HypnoMix download page."""
+    return load(path).get("first_party", [])
+
+
 def get(item_id, path=None):
     for it in items(path):
         if it["id"] == item_id:
@@ -275,6 +282,39 @@ def validate(data):
                 errs.append(f"{where}: a page source installs as method 'page'")
         else:
             errs.append(f"{where}: source type must be github, url or page")
+    if "first_party" in data:
+        errs += _validate_first_party(data["first_party"], seen)
+    return errs
+
+
+FIRST_PARTY_VENDOR = "HypnoMix"
+
+
+def _validate_first_party(fp, item_ids):
+    """The optional "first_party" list: every rule of an item (above), plus: vendor HypnoMix, MIT, a "page" source
+    (the store never downloads them; they come with HypnoMix), a plugin_type, CLAP/VST3/AU, and no id shared with
+    `items`."""
+    if not isinstance(fp, list):
+        return ["first_party must be a list"]
+    errs = ["first party " + e for e in validate({"schema": 1, "version": "2000.1.1", "items": fp})]
+    for n, it in enumerate(fp):
+        if not isinstance(it, dict):
+            continue
+        where = "first party " + str(it.get("id") or f"item {n}")
+        if it.get("id") in item_ids:
+            errs.append(f"{where}: id also used in items")
+        if it.get("vendor") != FIRST_PARTY_VENDOR:
+            errs.append(f"{where}: vendor must be {FIRST_PARTY_VENDOR}")
+        if it.get("licence") != "MIT":
+            errs.append(f"{where}: licence must be MIT (HypnoMix's own)")
+        if (it.get("source") or {}).get("type") != "page" or it.get("method") != "page":
+            errs.append(f"{where}: first-party plug-ins come with HypnoMix: source type and method must be page")
+        if not str(it.get("note", "")).strip():
+            errs.append(f"{where}: needs a note saying it is installed with HypnoMix")
+        if it.get("plugin_type") not in PLUGIN_TYPES:
+            errs.append(f"{where}: needs a plugin_type, one of {PLUGIN_TYPES}")
+        if not set(it.get("formats") or ()) >= {"CLAP", "VST3", "AU"}:
+            errs.append(f"{where}: formats must include CLAP, VST3 and AU")
     return errs
 
 

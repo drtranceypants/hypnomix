@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2026.12.10",
+  "version": "2026.12.12",
   "about": "The HypnoMix store's catalogue: free plug-ins, instruments and sample content from their publishers' own download pages. Each source was checked on the publisher's site or GitHub releases API when it was added. GitHub sources are resolved when you install, to the newest release asset matching the pattern, and checked against the sha256 GitHub publishes for it (when it publishes one). An item with no fingerprint to check against is installed only after a second, plain-words confirmation that it is not verified. To add an item, copy an entry, fill every field, and run python -m unittest tests.test_store.",
   "left_out": [
     {
@@ -3929,6 +3929,372 @@
       "rating": 4.6,
       "popularity": 75,
       "reviews": 120
+    }
+  ],
+  "first_party": [
+    {
+      "id": "hypnoboard",
+      "name": "HypnoBoard",
+      "kind": "effect",
+      "vendor": "HypnoMix",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
+      "about": "A two-row pedalboard for guitar, bass and voice: 68 blocks including 18 amps and cabinets, drives, modulation, delays and reverbs, 205 board presets, your own .nam captures and .wav cabinet IRs, and a Live Mode with 0.0 ms of latency for playing while you record.",
+      "source": {
+        "type": "page",
+        "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
+      },
+      "method": "page",
+      "size": "8 MB",
+      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own.",
+      "category": "effect",
+      "plugin_type": "Distortion & Saturation",
+      "tags": [
+        "pedalboard",
+        "guitar",
+        "bass",
+        "vocal",
+        "amp sim",
+        "cab sim",
+        "nam",
+        "ir loader",
+        "zero latency",
+        "presets",
+        "hypno suite",
+        "first-party"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
+    },
+    {
+      "id": "hypnoharmony",
+      "name": "HypnoHarmony",
+      "kind": "effect",
+      "vendor": "HypnoMix",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
+      "about": "A live studio vocal harmonizer: up to 4 harmony voices that follow the chords from a sidechain, a MIDI track or the song's key, a Vocoder MIDI mode that sings the notes you hold, formant preservation and smooth voice leading. 58 presets.",
+      "source": {
+        "type": "page",
+        "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
+      },
+      "method": "page",
+      "size": "2 MB",
+      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own. In hosts that load only Audio Units, the MIDI modes do not work yet; the sidechain and scale modes work everywhere.",
+      "category": "effect",
+      "plugin_type": "Vocal & Pitch",
+      "tags": [
+        "vocal",
+        "harmonizer",
+        "harmony",
+        "chord follow",
+        "vocoder",
+        "formant",
+        "pitch",
+        "hypno suite",
+        "first-party"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
+    },
+    {
+      "id": "hypnobass",
+      "name": "HypnoBass",
+      "kind": "synth",
+      "vendor": "HypnoMix",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
+      "about": "An MPE bass synth: wavetable plus 6-operator FM, ZDF filters, a 3-band OTT, a 16-stage disperser and DJ FX, with 45 presets across 15 dubstep and EDM styles.",
+      "source": {
+        "type": "page",
+        "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
+      },
+      "method": "page",
+      "size": "5 MB",
+      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own.",
+      "category": "synth",
+      "plugin_type": "Synth",
+      "tags": [
+        "synth",
+        "bass",
+        "mpe",
+        "wavetable",
+        "fm",
+        "dubstep",
+        "edm",
+        "hypno suite",
+        "first-party"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
+    },
+    {
+      "id": "hypnochannel",
+      "name": "HypnoChannel",
+      "kind": "effect",
+      "vendor": "HypnoMix",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
+      "about": "A channel strip: high-pass filter and gate, spectral sculpt, 4-band dynamic EQ, transient shaper, exciter, console compressor and soft clipper.",
+      "source": {
+        "type": "page",
+        "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
+      },
+      "method": "page",
+      "size": "2 MB",
+      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own.",
+      "category": "mixing",
+      "plugin_type": "Compressor & Dynamics",
+      "tags": [
+        "channel strip",
+        "dynamics",
+        "compressor",
+        "dynamic eq",
+        "gate",
+        "transient",
+        "hypno suite",
+        "first-party"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
+    },
+    {
+      "id": "hypnomaster",
+      "name": "HypnoMaster",
+      "kind": "effect",
+      "vendor": "HypnoMix",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
+      "about": "A mastering suite: 5-band mid/side EQ, low-end focus, exciter, 4-band dynamics, stereo imager and a true-peak maximizer.",
+      "source": {
+        "type": "page",
+        "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
+      },
+      "method": "page",
+      "size": "2 MB",
+      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own.",
+      "category": "mastering",
+      "plugin_type": "Limiter & Mastering",
+      "tags": [
+        "mastering",
+        "limiter",
+        "eq",
+        "multiband",
+        "stereo",
+        "true peak",
+        "hypno suite",
+        "first-party"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
+    },
+    {
+      "id": "hypnovocal",
+      "name": "HypnoVocal",
+      "kind": "effect",
+      "vendor": "HypnoMix",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
+      "about": "A vocal chain: breath gate, auto-level rider, split-band de-esser, 4-band EQ, dual compressor, tube saturation, doubler, plate reverb and ping-pong delay.",
+      "source": {
+        "type": "page",
+        "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
+      },
+      "method": "page",
+      "size": "2 MB",
+      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own.",
+      "category": "mixing",
+      "plugin_type": "Vocal & Pitch",
+      "tags": [
+        "vocal",
+        "de-esser",
+        "compressor",
+        "eq",
+        "doubler",
+        "plate",
+        "hypno suite",
+        "first-party"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
+    },
+    {
+      "id": "hypnobalance",
+      "name": "HypnoBalance",
+      "kind": "effect",
+      "vendor": "HypnoMix",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
+      "about": "A tonal balance meter: 32-band spectrum with genre target ranges, LUFS loudness (ITU-R BS.1770), true peak and phase correlation.",
+      "source": {
+        "type": "page",
+        "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
+      },
+      "method": "page",
+      "size": "2 MB",
+      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own.",
+      "category": "mastering",
+      "plugin_type": "Analyzer & Utility",
+      "tags": [
+        "metering",
+        "analyzer",
+        "spectrum",
+        "lufs",
+        "loudness",
+        "tonal balance",
+        "hypno suite",
+        "first-party"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
+    },
+    {
+      "id": "hypnojam",
+      "name": "HypnoJam",
+      "kind": "instrument",
+      "vendor": "HypnoMix",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
+      "about": "Real-time AI live accompaniment: it listens to what you play and answers with Magenta RealTime 3 running locally on Apple Silicon.",
+      "source": {
+        "type": "page",
+        "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
+      },
+      "method": "page",
+      "size": "2 MB",
+      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own. The accompaniment model runs in a separate local helper that HypnoMix sets up; the plug-in alone makes no sound.",
+      "category": "instrument",
+      "plugin_type": "Instrument & Sampler",
+      "tags": [
+        "ai",
+        "accompaniment",
+        "generative",
+        "live jam",
+        "hypno suite",
+        "first-party"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
+    },
+    {
+      "id": "the-hypnotizer",
+      "name": "The Hypnotizer",
+      "kind": "effect",
+      "vendor": "HypnoMix",
+      "licence": "MIT",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
+      "about": "A performance multi-effect for live sets: key shift, drive, filter, stutter and pump, echo, wash and an Auto Mode, on six big knobs.",
+      "source": {
+        "type": "page",
+        "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
+      },
+      "method": "page",
+      "size": "1 MB",
+      "note": "First-party: made by HypnoMix and installed with the HypnoMix app (Setup, then Extras), not downloaded on its own; the MIT licence is HypnoMix's own.",
+      "category": "effect",
+      "plugin_type": "Multi-FX & Modular",
+      "tags": [
+        "performance",
+        "multi-fx",
+        "dj",
+        "filter",
+        "stutter",
+        "echo",
+        "hypno suite",
+        "first-party"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ]
     }
   ]
 }

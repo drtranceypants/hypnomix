@@ -1,0 +1,443 @@
+"""HypnoMix Studio: Tune & Align backend (clip pitch and level analysis, gentle surgical apply).
+
+analyze_clip_notes(wav) reads a sung clip into notes, the data the Tune & Align editor draws:
+
+    {"notes": [{id, t0, t1, centre, note, cents_off, abs_cents, suggested_cents, action, decision, kind,
+                chord_at_note, suggest, is_breath_or_sibilance, vibrato_depth_cents, vibrato_rate_hz,
+                scoop_cents, drift_cents_per_s, rms_db, level_even_db, sure}],
+     "pitch_curve": [...MIDI or None every pitch_step s], "pitch_step", "humanity_budget", "decisions_count", ...}
+
+The rules are HypnoMix's gentle-tuning ones (the human feel stays):
+  - only a note more than 20 cents off is moved, only 35% of the way ("natural"), never more than 25 cents;
+  - only the note's centre moves: the whole note shifts by one amount that glides in and out (a raised-cosine
+    ramp), so vibrato, scoops and falls keep their shape;
+  - the chord under the note is checked first: when the nearest semitone clashes with the chord and the other
+    neighbour is a chord tone, the note is a DECISION for a person ("ask"), never moved automatically;
+    a note more than 45 cents off is a decision too ("flag": maybe a different note was meant);
+  - breaths and sibilants (unpitched sounds) and short ornaments (< 0.15 s) are left alone;
+  - level: each note's RMS over its middle 60%; only notes more than 2 dB from the clip's typical level are
+    evened, halfway, at most 4 dB, and at most 20% of the notes.
+
+apply_note_edits(wav, out, edits) renders approved edits into a NEW file (the original is never written), then
+measures the result: no clicks at any edit edge, vibrato kept (>= 90% of its depth), shift and gain within the
+budget. Rubber Band (formants kept) is used when installed, else a phase-vocoder shift (at <= 25 cents the
+formant movement is under 1.5%, too small to hear).
+"""
+from __future__ import annotations
+
+import math
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+
+from hypnomix.app import daw_chord_track as CT
+
+
+class _LazyNumpy:
+    """numpy, imported on first use: server.py mounts this module's routes and its start-up must not pull numpy in
+    (tests/test_python_startup_budget.py)."""
+
+    def __getattr__(self, name):
+        import numpy
+        return getattr(numpy, name)
+
+
+np = _LazyNumpy()
+
+TUNE_FRACTION = {"gentle": 0.25, "natural": 0.35, "tight": 0.6}
+MIN_OFF_C = 20.0          # closer than this: left alone
+FLAG_C = 45.0             # further than this: a person decides (a different note may have been meant)
+MAX_SHIFT_C = 25.0        # the most any note is moved
+ORNAMENT_S = 0.15         # shorter notes keep their pitch (passing notes, runs)
+LEVEL_OUTLIER_DB = 2.0
+LEVEL_SHARE_MAX = 0.20
+LEVEL_MAX_DB = 4.0
+VIBRATO_KEEP_MIN = 0.90
+RAMP_S = 0.08             # every pitch move glides in and out over about this long
+GAIN_RAMP_S = 0.03
+FLAT_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
+
+
+# ------------------------------------------------------------------ reading
+def _load(path):
+    from hypnomix.core import dsp
+    y, sr = dsp.load(str(path))
+    return y, int(sr)
+
+
+def _track(mono, sr):
+    """MIDI pitch (NaN unvoiced) on tune.py's 10 ms grid, and that grid's step in seconds."""
+    from hypnomix.studio import tune as T
+    return np.asarray(T.track_pitch(mono.astype(np.float32), sr), float), T.HOP / T.SR_A
+
+
+def _segment(midi):
+    from hypnomix.studio import tune as T
+    return T.segment_notes(midi)
+
+
+def _rms_db(x):
+    return float(20 * np.log10(np.sqrt(np.mean(np.square(x))) + 1e-12)) if len(x) else -120.0
+
+
+def vibrato(body_midi, dt):
+    """(depth in cents, peak to centre; rate Hz) of a note's pitch frames: the 3-9 Hz part of the pitch after its
+    slow movement (a quadratic) is taken out. Depth 0 when there is too little to measure."""
+    b = np.asarray(body_midi, float)
+    b = b[np.isfinite(b)]
+    if len(b) < max(8, int(0.25 / dt)):
+        return 0.0, 0.0
+    x = np.arange(len(b)) * dt
+    resid = b - np.polyval(np.polyfit(x, b, 2), x)
+    n = 1 << int(math.ceil(math.log2(len(resid) * 4)))
+    spec = np.abs(np.fft.rfft(resid * np.hanning(len(resid)), n))
+    f = np.fft.rfftfreq(n, dt)
+    band = (f >= 3.0) & (f <= 9.0)
+    if not band.any() or spec[band].max() <= 1e-12:
+        return 0.0, 0.0
+    rate = float(f[band][np.argmax(spec[band])])
+    depth = float(np.sqrt(2) * np.std(resid) * 100)
+    return round(depth, 1), round(rate, 2)
+
+
+def _scoop_and_drift(body, centre, dt):
+    b = np.asarray(body, float)
+    head = b[: max(2, int(0.06 / dt))]
+    head = head[np.isfinite(head)]
+    scoop = float((np.median(head) - centre) * 100) if len(head) else 0.0
+    L = len(b)
+    mid = b[int(L * 0.2): max(int(L * 0.2) + 2, int(L * 0.8))]
+    ok = np.isfinite(mid)
+    drift = 0.0
+    if ok.sum() >= 4:
+        x = np.arange(len(mid))[ok] * dt
+        drift = float(np.polyfit(x, mid[ok], 1)[0] * 100)
+    return round(scoop, 1), round(drift, 1)
+
+
+def _name(m):
+    m = int(round(m))
+    return f"{FLAT_NAMES[m % 12]}{m // 12 - 1}"
+
+
+def _chord_at(chords, t):
+    """chords: [{t0, t1, name|label}] (seconds) -> (label, pcs) at time t, or (None, [])."""
+    for c in chords or ():
+        t0, t1 = float(c.get("t0", c.get("start", 0))), float(c.get("t1", c.get("end", 0)))
+        if t0 <= t < t1:
+            label = c.get("name") or c.get("label")
+            try:
+                p = CT.parse_chord(label)
+            except ValueError:
+                return label, []
+            return (label, CT.chord_pcs(p["root"], p["quality"])) if p else (None, [])
+    return None, []
+
+
+def _unpitched_runs(mono, sr, midi, dt, floor_db):
+    """Breaths and sibilants: runs of >= 40 ms with sound but no pitch."""
+    hop = max(1, int(round(dt * sr)))
+    n = len(midi)
+    frames = [mono[k * hop:(k + 1) * hop] for k in range(n)]
+    db = np.array([_rms_db(f) for f in frames])
+    noisy = (db > floor_db) & ~np.isfinite(midi)
+    out, k = [], 0
+    while k < n:
+        if not noisy[k]:
+            k += 1
+            continue
+        j = k
+        while j < n and noisy[j]:
+            j += 1
+        if (j - k) * dt >= 0.04:
+            seg = mono[k * hop:j * hop]
+            spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg)))) if len(seg) > 8 else np.zeros(2)
+            f = np.fft.rfftfreq(len(seg), 1 / sr) if len(seg) > 8 else np.zeros(2)
+            centroid = float((spec * f).sum() / (spec.sum() + 1e-12))
+            out.append(dict(t0=round(k * dt, 4), t1=round(j * dt, 4), what="sibilance" if centroid > 3500 else "breath",
+                            rms_db=round(_rms_db(seg), 1)))
+        k = j
+    return out
+
+
+def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural"):
+    """Read a sung clip -> the Tune & Align data (see the module docstring). Nothing is written.
+    key: 'A minor' etc. (a target that leaves the key is asked, not moved); chords: [{t0, t1, name}] in seconds
+    (from the Chord Track) for the chord check."""
+    if mode not in TUNE_FRACTION:
+        raise ValueError(f"mode must be one of {', '.join(TUNE_FRACTION)}")
+    frac = TUNE_FRACTION[mode]
+    scale = set(CT.scale_pcs(key)) if key else None
+    y, sr = _load(wav_path)
+    mono = y.mean(1)
+    midi, dt = _track(mono, sr)
+    hop = dt * sr
+    notes = []
+    for k, nt in enumerate(_segment(midi)):
+        k0, k1 = nt["k0"], nt["k1"]
+        body = midi[k0:k1]
+        centre = float(nt["centre"])
+        if not np.isfinite(centre):
+            continue
+        t0, t1 = float(nt["t0"]), float(nt["t1"])
+        r = int(round(centre))
+        cents = (centre - r) * 100
+        depth, rate = vibrato(body, dt)
+        scoop, drift = _scoop_and_drift(body, centre, dt)
+        L = int((t1 - t0) * sr)
+        a0 = int(t0 * sr)
+        mid = mono[a0 + int(L * 0.2): a0 + int(L * 0.8)]
+        label, pcs = _chord_at(chords, (t0 + t1) / 2)
+        row = dict(id=f"n{k + 1}", t0=round(t0, 4), t1=round(t1, 4), centre=round(centre, 4), note=_name(centre),
+                   cents_off=round(cents, 1), abs_cents=round(abs(cents), 1), suggested_cents=0.0, action="ok",
+                   decision=False, kind="melody", chord_at_note=label, suggest=None, is_breath_or_sibilance=False,
+                   vibrato_depth_cents=depth, vibrato_rate_hz=rate, scoop_cents=scoop, drift_cents_per_s=drift,
+                   rms_db=round(_rms_db(mid), 1), level_even_db=0.0, sure=round(float(nt.get("sure", 1.0)), 2))
+        other = r + (1 if centre > r else -1)
+        if t1 - t0 < ORNAMENT_S:
+            row["action"] = "alone"
+        elif abs(cents) > FLAG_C:
+            row["action"], row["decision"] = "flag", True
+            row["suggest"] = _name(other)
+        elif abs(cents) >= MIN_OFF_C:
+            clash = (pcs and r % 12 not in pcs and other % 12 in pcs) or \
+                    (not pcs and scale and r % 12 not in scale and other % 12 in scale)
+            if clash:
+                row["action"], row["decision"], row["suggest"] = "ask", True, _name(other)
+            else:
+                row["action"] = "fix"
+                row["suggested_cents"] = round(float(np.clip(-cents * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
+        notes.append(row)
+    # level: even out only the clear outliers, halfway, a few notes at most
+    sung = [n for n in notes if n["action"] != "alone"]
+    level_share = 0.0
+    if len(sung) >= 3:
+        ref = float(np.median([n["rms_db"] for n in sung]))
+        out = sorted((n for n in sung if abs(n["rms_db"] - ref) > LEVEL_OUTLIER_DB), key=lambda n: -abs(n["rms_db"] - ref))
+        cap = int(math.floor(LEVEL_SHARE_MAX * len(notes) + 1e-9))
+        for n in out[:cap]:
+            n["level_even_db"] = round(float(np.clip((ref - n["rms_db"]) / 2, -LEVEL_MAX_DB, LEVEL_MAX_DB)), 1)
+        level_share = min(len(out), cap) / max(1, len(notes))
+    for b in _unpitched_runs(mono, sr, midi, dt, floor_db=max(n["rms_db"] for n in notes) - 40 if notes else -60):
+        notes.append(dict(id=f"u{len(notes) + 1}", t0=b["t0"], t1=b["t1"], centre=None, note="", cents_off=None,
+                          abs_cents=None, suggested_cents=0.0, action="alone", decision=False, kind="",
+                          chord_at_note=None, suggest=None, is_breath_or_sibilance=True, unpitched=b["what"],
+                          vibrato_depth_cents=0.0, vibrato_rate_hz=0.0, scoop_cents=0.0, drift_cents_per_s=0.0,
+                          rms_db=b["rms_db"], level_even_db=0.0, sure=1.0))
+    notes.sort(key=lambda n: n["t0"])
+    step = max(1, int(round(0.02 / dt)))
+    counts = {}
+    for n in notes:
+        counts[n["action"]] = counts.get(n["action"], 0) + 1
+    moved = counts.get("fix", 0)
+    pitched = sum(1 for n in notes if not n["is_breath_or_sibilance"])
+    return {
+        "version": 1, "file": str(wav_path), "sr": sr, "duration": round(len(mono) / sr, 4), "key": key, "mode": mode,
+        "pitch_curve": [None if not np.isfinite(v) else round(float(v), 2) for v in midi[::step]],
+        "pitch_step": round(step * dt, 5), "notes": notes, "counts": counts,
+        "decisions_count": sum(1 for n in notes if n["decision"]),
+        "fine_count": sum(1 for n in notes if n["action"] in ("ok", "alone")),
+        "humanity_budget": {"tune_fraction": frac, "min_off_cents": MIN_OFF_C, "max_shift_cents": MAX_SHIFT_C,
+                            "flag_cents": FLAG_C, "level_outlier_db": LEVEL_OUTLIER_DB, "level_max_db": LEVEL_MAX_DB,
+                            "level_share_max": LEVEL_SHARE_MAX, "level_share_used": round(level_share, 3),
+                            "notes_moved": moved, "notes_moved_share": round(moved / max(1, pitched), 3),
+                            "vibrato_keep_min": VIBRATO_KEEP_MIN},
+    }
+
+
+# ------------------------------------------------------------------ applying
+def _edit_values(e):
+    shift = float(e.get("shift_cents", e.get("suggested_cents", 0.0)) or 0.0)
+    gain = float(e.get("gain_db", e.get("level_even_db", 0.0)) or 0.0)
+    return float(e["t0"]), float(e["t1"]), shift, gain
+
+
+def _envelope(n, sr, i0, i1, ramp_s):
+    """0..1 over [i0, i1): raised-cosine ramps in and out (each at most a quarter of the span), 1 between."""
+    w = np.zeros(n)
+    i0, i1 = max(0, i0), min(n, i1)
+    if i1 <= i0:
+        return w
+    r = max(1, min(int(ramp_s * sr), (i1 - i0) // 4))
+    w[i0:i1] = 1.0
+    up = 0.5 - 0.5 * np.cos(np.pi * np.arange(r) / r)
+    w[i0:i0 + r] = up
+    w[i1 - r:i1] = up[::-1]
+    return w
+
+
+def _rubberband_ok():
+    return shutil.which("rubberband") is not None
+
+
+def _shift_rubberband(y, sr, curve_c):
+    """The whole clip through Rubber Band R3 with formants kept, following a pitch map (semitones per sample)."""
+    import soundfile as sf
+    with tempfile.TemporaryDirectory(prefix="hypnomix-tunealign-") as td:
+        fi, fo, pm = Path(td) / "in.wav", Path(td) / "out.wav", Path(td) / "pm.txt"
+        sf.write(str(fi), y, sr, subtype="FLOAT")
+        idx = list(range(0, len(curve_c), 256))
+        with open(pm, "w", encoding="utf-8") as f:
+            for i in idx:
+                f.write(f"{i} {curve_c[i] / 100.0:.5f}\n")
+        r = subprocess.run(["rubberband", "-3", "-F", "-q", "--pitchmap", str(pm), str(fi), str(fo)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr[-300:])
+        out, _ = sf.read(str(fo), dtype="float64", always_2d=True)
+    if len(out) < len(y):
+        out = np.vstack([out, np.zeros((len(y) - len(out), out.shape[1]))])
+    return out[:len(y)]
+
+
+def _shift_vocoder(seg, sr, cents):
+    import librosa
+    return np.stack([librosa.effects.pitch_shift(seg[:, c].astype(np.float32), sr=sr, n_steps=cents / 100.0)
+                     for c in range(seg.shape[1])], 1).astype(np.float64)
+
+
+def _clicks(orig, out, sr, edges):
+    """Edges where the rendered audio jumps more than the original did there (max sample-to-sample step)."""
+    bad = 0
+    w = int(0.01 * sr)
+    for i in edges:
+        a, b = max(1, i - w), min(len(out), i + w)
+        if b - a < 2:
+            continue
+        jump_out = np.abs(np.diff(out[a - 1:b], axis=0)).max()
+        jump_in = np.abs(np.diff(orig[a - 1:b], axis=0)).max()
+        if jump_out > 1.5 * jump_in + 0.01:
+            bad += 1
+    return bad
+
+
+def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_vibrato=True, engine="auto",
+                     verify=True):
+    """Render approved edits [{t0, t1, shift_cents|suggested_cents, gain_db|level_even_db}] into out_path.
+
+    The original file is never written (out_path must be a different file). Edits over the humanity budget are
+    refused (ValueError). Returns a report: engine, edits applied, clicks found, vibrato kept, measured shifts, ok."""
+    src, dst = Path(wav_path).resolve(), Path(out_path).resolve()
+    if src == dst:
+        raise ValueError("Tune & Align never writes over the original: choose another output file")
+    vals = []
+    for e in edits or ():
+        t0, t1, shift, gain = _edit_values(e)
+        if t1 <= t0:
+            raise ValueError(f"edit at {t0:.3f} s: it ends before it starts")
+        if abs(shift) > MAX_SHIFT_C + 1e-9:
+            raise ValueError(f"edit at {t0:.3f} s moves {shift:.1f} cents; the most a note is moved is {MAX_SHIFT_C:.0f}")
+        if abs(gain) > LEVEL_MAX_DB + 1e-9:
+            raise ValueError(f"edit at {t0:.3f} s changes the level {gain:.1f} dB; the most is {LEVEL_MAX_DB:.0f} dB")
+        if shift or gain:
+            vals.append((t0, t1, shift, gain))
+    y, sr = _load(src)
+    n = len(y)
+    out = y.copy()
+    use_rb = engine == "rubberband" or (engine == "auto" and keep_formants and _rubberband_ok())
+    if engine not in ("auto", "rubberband", "vocoder"):
+        raise ValueError("engine must be auto, rubberband or vocoder")
+    edges = []
+    pitch_edits = [v for v in vals if v[2]]
+    if pitch_edits:
+        if use_rb:
+            curve = np.zeros(n)
+            for t0, t1, shift, _ in pitch_edits:
+                curve += shift * _envelope(n, sr, int(t0 * sr), int(t1 * sr), RAMP_S)
+            shifted = _shift_rubberband(y, sr, curve)
+            for t0, t1, shift, _ in pitch_edits:
+                m = int(0.03 * sr)                             # take the rendered audio where the map is moving,
+                w = _envelope(n, sr, int(t0 * sr) - m, int(t1 * sr) + m, 0.03)[:, None]   # join on both sides of it
+                out = out * (1 - w) + shifted * w
+                edges += [int(t0 * sr) - m, int(t1 * sr) + m]
+        else:
+            for t0, t1, shift, _ in pitch_edits:
+                m = int(0.05 * sr)
+                a, b = max(0, int(t0 * sr) - m), min(n, int(t1 * sr) + m)
+                shifted = _shift_vocoder(y[a:b], sr, shift)
+                w = _envelope(n, sr, int(t0 * sr), int(t1 * sr), RAMP_S)[a:b, None]
+                out[a:b] = out[a:b] * (1 - w) + shifted[:b - a] * w
+                edges += [int(t0 * sr), int(t1 * sr)]
+    for t0, t1, _, gain in vals:
+        if gain:
+            g = _envelope(n, sr, int(t0 * sr), int(t1 * sr), GAIN_RAMP_S)
+            out *= (1 + (10 ** (gain / 20) - 1) * g)[:, None]
+            edges += [int(t0 * sr), int(t1 * sr)]
+    peak = float(np.abs(out).max()) if n else 0.0
+    if peak > 0.999:                                         # never clip the file: lower the whole edit result
+        out *= 0.999 / peak
+    import soundfile as sf
+    from hypnomix.core.atomic import replace as atomic_replace
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(f".{dst.stem}.{os.getpid()}.tmp.wav")
+    sf.write(str(tmp), out, sr, subtype="FLOAT")
+    atomic_replace(tmp, dst)
+    report = {"out": str(dst), "engine": ("rubberband" if use_rb else "vocoder") if pitch_edits else "gain",
+              "formants_kept": bool(use_rb) if pitch_edits else True, "edits_applied": len(vals),
+              "clicks": _clicks(y, out, sr, edges), "notes": [], "vibrato_kept_min": None,
+              "budget": {"max_shift_cents": MAX_SHIFT_C, "level_max_db": LEVEL_MAX_DB,
+                         "vibrato_keep_min": VIBRATO_KEEP_MIN}}
+    if verify and pitch_edits:
+        m0, dt = _track(y.mean(1), sr)
+        m1, _ = _track(out.mean(1), sr)
+        kept = []
+        for t0, t1, shift, _ in pitch_edits:
+            k0, k1 = int((t0 + 0.1 * (t1 - t0)) / dt), int((t1 - 0.1 * (t1 - t0)) / dt)
+            a, b = m0[k0:k1], m1[k0:k1]
+            ok = np.isfinite(a) & np.isfinite(b)
+            moved = float(np.median((b - a)[ok]) * 100) if ok.sum() >= 5 else None
+            d0, _ = vibrato(a, dt)
+            d1, _ = vibrato(b, dt)
+            ratio = (d1 / d0) if d0 >= 10 else None
+            if ratio is not None:
+                kept.append(min(ratio, 1 / ratio if ratio > 0 else 0))
+            report["notes"].append({"t0": t0, "t1": t1, "asked_cents": shift,
+                                    "moved_cents": None if moved is None else round(moved, 1),
+                                    "vibrato_before": d0, "vibrato_after": d1,
+                                    "vibrato_kept": None if ratio is None else round(ratio, 3)})
+        report["vibrato_kept_min"] = round(min(kept), 3) if kept else None
+    report["ok"] = report["clicks"] == 0 and (not preserve_vibrato or report["vibrato_kept_min"] is None
+                                              or report["vibrato_kept_min"] >= VIBRATO_KEEP_MIN)
+    return report
+
+
+def preview(wav_path, edits, t0=None, t1=None, **kw):
+    """Render edits to a temporary file (optionally only [t0, t1] seconds of it) for listening -> report with 'out'."""
+    td = Path(tempfile.mkdtemp(prefix="hypnomix-tunealign-preview-"))
+    out = td / "preview.wav"
+    rep = apply_note_edits(wav_path, out, edits, verify=False, **kw)
+    if t0 is not None or t1 is not None:
+        import soundfile as sf
+        y, sr = sf.read(str(out), always_2d=True)
+        a = int(max(0.0, float(t0 or 0)) * sr)
+        b = int(float(t1) * sr) if t1 is not None else len(y)
+        sf.write(str(out), y[a:b], sr, subtype="FLOAT")
+    return rep
+
+
+# ------------------------------------------------------------------ routes (mounted by server.py)
+def _route_analyze(body):
+    return analyze_clip_notes(body["path"], key=body.get("key"), chords=body.get("chords"),
+                              mode=body.get("mode", "natural"))
+
+
+def _route_apply(body):
+    return apply_note_edits(body["path"], body["out"], body.get("edits") or [],
+                            keep_formants=bool(body.get("keep_formants", True)),
+                            preserve_vibrato=bool(body.get("preserve_vibrato", True)))
+
+
+def _route_preview(body):
+    return preview(body["path"], body.get("edits") or [], body.get("t0"), body.get("t1"))
+
+
+def get_routes():
+    """{(method, path): handler(body dict) -> dict} for server.py to mount (Wave 3)."""
+    return {
+        ("POST", "/api/daw/tune-align/analyze"): _route_analyze,
+        ("POST", "/api/daw/tune-align/apply"): _route_apply,
+        ("POST", "/api/daw/tune-align/preview"): _route_preview,
+    }

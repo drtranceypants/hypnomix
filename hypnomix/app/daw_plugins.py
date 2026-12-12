@@ -371,6 +371,37 @@ NATIVE_PLUGINS = {
         "tags": ("ai accompaniment", "magenta realtime 3", "audio-to-audio", "live jam", "generative"),
         "aliases": ("hypnojam", "hypnomix jam"),
     },
+    "HypnoBoard": {
+        "what": "pedalboard & amps",
+        "category": "Audio Effects",
+        "description": (
+            "Guitar, bass and vocal pedalboard with 68 blocks (18 amps, cabinets, drives, modulation, delays and "
+            "reverbs) on two rows. Live Mode adds 0.0 ms of latency, so you can play through it while recording. "
+            "Load your own Neural Amp Modeler (.nam) captures and .wav cabinet IRs; 205 board presets to start from."
+        ),
+        "tags": ("pedalboard", "guitar", "bass", "vocal", "amp sim", "cab sim", "nam", "neural amp modeler",
+                 "impulse response", "ir loader", "drive", "fuzz", "modulation", "delay", "reverb", "zero latency",
+                 "live mode", "presets"),
+        "blocks": 68,
+        "presets": 205,
+        "latency_ms": 0.0,
+        "beginner": "Put it on a guitar, bass or vocal track, pick a preset, then turn pedals on and off like a real board.",
+        "aliases": ("hypnoboard", "hypnomix board", "hypno board", "hypnomix pedalboard"),
+    },
+    "HypnoHarmony": {
+        "what": "vocal harmonizer",
+        "category": "Audio Effects",
+        "description": (
+            "Live studio vocal harmonizer: up to 4 harmony voices that follow the chords automatically (from a "
+            "sidechain, a MIDI track or the song's key and scale), plus a Vocoder MIDI mode that sings the notes you "
+            "hold. Formant preservation keeps the voices natural, with smooth voice leading and no hard jumps."
+        ),
+        "tags": ("vocal", "harmonizer", "harmony", "auto harmony", "chord follow", "sidechain", "vocoder",
+                 "midi vocoder", "formant preservation", "voice leading", "pitch", "doubler", "live"),
+        "presets": 58,
+        "beginner": "Put it on your lead vocal, choose a key or let it follow the chords, and it adds backing harmonies as you sing.",
+        "aliases": ("hypnoharmony", "hypnomix harmony", "hypno harmony", "hypnomix harmonizer"),
+    },
 }
 
 _NATIVE_BY_ALIAS = {}
@@ -563,6 +594,9 @@ def native_info(name):
     }
     if meta.get("mpe"):
         out["mpe"] = meta["mpe"]
+    for k in ("blocks", "presets", "latency_ms", "beginner"):      # optional card facts (HypnoBoard, HypnoHarmony)
+        if k in meta:
+            out[k] = meta[k]
     return out
 
 

@@ -1,0 +1,610 @@
+"""HypnoMix Studio: the global Chord Track (backend).
+
+A song's chord progression as plain data, one dict per chord:
+
+    {"id": "c1a2b3c4", "start_beat": 0.0, "duration_beats": 4.0, "root": "A", "quality": "min",
+     "bass": None, "label": "Am", "notes": [57, 60, 64]}
+
+`notes` are MIDI numbers of the chord in close position around middle C (what the Chord Track lane shows and
+auditions); a slash chord's `bass` is a note name ("E" in "Am/E").
+
+What it does:
+  - chord theory: parse a label ("F#m7/C#"), spell one, its notes, inversions, and a voice-leading optimiser
+    that moves each voice as little as possible from chord to chord;
+  - 12 genre starter progressions, put in the song's key (a minor-mode starter in a major key uses the
+    relative minor, so it stays in the key);
+  - detect_chords_from_audio: chords read from a mix or an instrument stem, on the song's beat grid, from the
+    same chroma HypnoMix's tune step uses (hypnomix.studio.chords);
+  - export_chords_to_midi_notes / write_midi: the Chord Track as a MIDI clip for any synth or piano track;
+  - save / load: kept with the session (<session folder>/hypnomix/chord-track.json), written atomically.
+
+Pure Python + numpy (librosa only for detection). Mounted on the Studio server by get_routes() (wired in server.py).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import struct
+from itertools import permutations
+from pathlib import Path
+
+
+class _LazyNumpy:
+    """numpy, imported on first use: server.py mounts this module's routes and its start-up must not pull numpy in
+    (tests/test_python_startup_budget.py)."""
+
+    def __getattr__(self, name):
+        import numpy
+        return getattr(numpy, name)
+
+
+np = _LazyNumpy()
+
+
+SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+FLAT = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
+PC = {"C": 0, "B#": 0, "C#": 1, "DB": 1, "D": 2, "D#": 3, "EB": 3, "E": 4, "FB": 4, "E#": 5, "F": 5, "F#": 6,
+      "GB": 6, "G": 7, "G#": 8, "AB": 8, "A": 9, "A#": 10, "BB": 10, "B": 11, "CB": 11}
+
+# quality -> (intervals above the root, label suffix)
+QUALITIES = {
+    "maj": ((0, 4, 7), ""),
+    "min": ((0, 3, 7), "m"),
+    "7": ((0, 4, 7, 10), "7"),
+    "maj7": ((0, 4, 7, 11), "maj7"),
+    "m7": ((0, 3, 7, 10), "m7"),
+    "sus2": ((0, 2, 7), "sus2"),
+    "sus4": ((0, 5, 7), "sus4"),
+    "dim": ((0, 3, 6), "dim"),
+    "aug": ((0, 4, 8), "aug"),
+    "add9": ((0, 4, 7, 14), "add9"),
+    "5": ((0, 7), "5"),
+    "dim7": ((0, 3, 6, 9), "dim7"),
+    "m7b5": ((0, 3, 6, 10), "m7b5"),
+}
+# spellings people type -> quality (longest first when parsing)
+_SUFFIX = {
+    "": "maj", "maj": "maj", "M": "maj", "major": "maj",
+    "m": "min", "min": "min", "-": "min", "minor": "min",
+    "7": "7", "dom7": "7",
+    "maj7": "maj7", "M7": "maj7", "Δ": "maj7", "Δ7": "maj7",
+    "m7": "m7", "min7": "m7", "-7": "m7",
+    "sus2": "sus2", "sus4": "sus4", "sus": "sus4",
+    "dim": "dim", "°": "dim", "o": "dim",
+    "aug": "aug", "+": "aug",
+    "add9": "add9", "add2": "add9",
+    "5": "5", "power": "5",
+    "dim7": "dim7", "°7": "dim7", "o7": "dim7",
+    "m7b5": "m7b5", "ø": "m7b5", "ø7": "m7b5",
+}
+_FLAT_KEYS = {"F", "Bb", "Eb", "Ab", "Db", "Gb", "Cb"}           # major keys spelled with flats
+_FLAT_MINOR = {"D", "G", "C", "F", "Bb", "Eb", "Ab"}             # minor keys spelled with flats
+
+
+# ------------------------------------------------------------------ names and keys
+def pitch_class(name):
+    """'F#' / 'Gb' / 'bb' -> 0..11; ValueError for anything else."""
+    s = str(name or "").strip()
+    if not s:
+        raise ValueError("empty note name")
+    k = (s[0].upper() + s[1:].replace("♯", "#").replace("♭", "b")).upper()
+    if k not in PC:
+        raise ValueError(f"not a note name: {name!r}")
+    return PC[k]
+
+
+def note_name(pc, flats=False):
+    return (FLAT if flats else SHARP)[int(pc) % 12]
+
+
+def midi_name(m, flats=False):
+    m = int(m)
+    return f"{note_name(m, flats)}{m // 12 - 1}"
+
+
+def parse_key(key):
+    """'A minor', 'Am', 'C#', 'Eb major', 'f# min' -> (tonic pc, 'major' | 'minor'). None/'' -> (0, 'major')."""
+    s = str(key or "").strip()
+    if not s:
+        return 0, "major"
+    m = re.match(r"^\s*([A-Ga-g])([#b♯♭]?)\s*(.*)$", s)
+    if not m:
+        raise ValueError(f"not a key: {key!r}")
+    tonic = pitch_class(m.group(1) + m.group(2))
+    rest = m.group(3).strip().lower()
+    if rest in ("", "maj", "major", "ionian", "M"):
+        return tonic, "major"
+    if rest in ("m", "min", "minor", "aeolian", "-"):
+        return tonic, "minor"
+    raise ValueError(f"not a key: {key!r} (say e.g. 'A minor' or 'C major')")
+
+
+def key_uses_flats(key):
+    tonic, mode = parse_key(key)
+    name = FLAT[tonic]
+    return name in (_FLAT_MINOR if mode == "minor" else _FLAT_KEYS) or "b" in str(key or "")[1:2]
+
+
+def scale_pcs(key):
+    tonic, mode = parse_key(key)
+    steps = (0, 2, 4, 5, 7, 9, 11) if mode == "major" else (0, 2, 3, 5, 7, 8, 10)
+    return [(tonic + s) % 12 for s in steps]
+
+
+def parse_chord(label):
+    """'F#m7/C#' -> {"root": "F#", "quality": "m7", "bass": "C#"}; 'N' / 'N.C.' -> None (no chord)."""
+    s = str(label or "").strip()
+    if s.upper() in ("N", "NC", "N.C.", "-", ""):
+        return None
+    main, _, bass = s.partition("/")
+    m = re.match(r"^([A-Ga-g])([#b♯♭]?)(.*)$", main.strip())
+    if not m:
+        raise ValueError(f"not a chord: {label!r}")
+    root = m.group(1).upper() + m.group(2).replace("♯", "#").replace("♭", "b")
+    suffix = m.group(3).strip()
+    if suffix not in _SUFFIX and suffix.lower() in _SUFFIX:
+        suffix = suffix.lower()
+    if suffix not in _SUFFIX:
+        raise ValueError(f"unknown chord quality {suffix!r} in {label!r}")
+    pitch_class(root)
+    if bass:
+        bass = bass.strip()
+        bass = bass[0].upper() + bass[1:]
+        pitch_class(bass)
+    return {"root": root, "quality": _SUFFIX[suffix], "bass": bass or None}
+
+
+def chord_label(root, quality, bass=None):
+    if quality not in QUALITIES:
+        raise ValueError(f"unknown chord quality {quality!r}")
+    return f"{root}{QUALITIES[quality][1]}" + (f"/{bass}" if bass else "")
+
+
+def chord_pcs(root, quality):
+    """Pitch classes of a chord, root first."""
+    r = pitch_class(root)
+    out = []
+    for iv in QUALITIES[quality][0]:
+        pc = (r + iv) % 12
+        if pc not in out:
+            out.append(pc)
+    return out
+
+
+def chord_notes(root, quality, bass=None, inversion=0, octave=4):
+    """Close-position MIDI notes of a chord, root in `octave` (4 = middle C's octave), turned `inversion` times
+    (the lowest note goes up an octave each time). A slash bass is added below, under the chord."""
+    base = 12 * (octave + 1) + pitch_class(root)
+    notes = [base + iv for iv in QUALITIES[quality][0]]
+    for _ in range(int(inversion) % max(1, len(notes))):
+        notes = sorted(notes[1:] + [notes[0] + 12])
+    if bass:
+        b = pitch_class(bass)
+        low = notes[0] - ((notes[0] - b) % 12 or 12)
+        notes = [low] + notes
+    return sorted(notes)
+
+
+# ------------------------------------------------------------------ voice leading
+def _candidates(pcs, low=52, high=79):
+    """Every close or open voicing of the pitch classes (one note each) inside [low, high]."""
+    n = len(pcs)
+    out = set()
+    for order in permutations(pcs):
+        for start in range(low, low + 12):
+            if start % 12 != order[0]:
+                continue
+            v = [start]
+            for pc in order[1:]:
+                nxt = v[-1] + ((pc - v[-1]) % 12 or 12)
+                v.append(nxt)
+            if v[-1] <= high and v[-1] - v[0] <= 19:
+                out.add(tuple(v))
+    if not out:                                     # range too tight: plain root position around middle C
+        out.add(tuple(sorted(60 + ((pc - 60) % 12) for pc in pcs)))
+    return [list(v) for v in out]
+
+
+def _movement(a, b):
+    """Total semitones the voices travel from voicing a to voicing b (sorted voices matched in order; a voice
+    added or dropped counts from/to its nearest neighbour)."""
+    a, b = sorted(a), sorted(b)
+    if len(a) == len(b):
+        return sum(abs(x - y) for x, y in zip(a, b))
+    small, big = (a, b) if len(a) < len(b) else (b, a)
+    return sum(min(abs(x - y) for y in small) for x in big)
+
+
+def voice_lead(prev, root, quality, low=52, high=79):
+    """The voicing of a chord (upper voices, no bass) closest to `prev` (list of MIDI notes). With no `prev`, the
+    voicing nearest a middle-C centre. Ties go to the more compact voicing."""
+    pcs = chord_pcs(root, quality)
+    cands = _candidates(pcs, low, high)
+    if not prev:
+        return min(cands, key=lambda v: (abs(np.mean(v) - 64), v[-1] - v[0], v))
+    return min(cands, key=lambda v: (_movement(prev, v), v[-1] - v[0], v))
+
+
+def voice_progression(chords, voicing="smooth", bass=True):
+    """[(chord dict, [MIDI notes])] for a progression. voicing: "smooth" (voice-led upper voices, bass below),
+    "close" (root position, octave 4), "root" (close + a root/slash bass an octave down)."""
+    out, prev = [], None
+    for c in chords:
+        if voicing == "smooth":
+            upper = voice_lead(prev, c["root"], c["quality"])
+            prev = upper
+            notes = list(upper)
+            if bass:
+                b = pitch_class(c.get("bass") or c["root"])
+                notes = [36 + ((b - 36) % 12)] + notes             # bass in C2..B2
+        elif voicing == "close":
+            notes = chord_notes(c["root"], c["quality"], c.get("bass"))
+        elif voicing == "root":
+            notes = chord_notes(c["root"], c["quality"])
+            b = pitch_class(c.get("bass") or c["root"])
+            notes = [36 + ((b - 36) % 12)] + notes
+        else:
+            raise ValueError("voicing must be smooth, close or root")
+        out.append((c, sorted(set(notes))))
+    return out
+
+
+# ------------------------------------------------------------------ the data model
+def _chord_id(start_beat, label, n=0):
+    return hashlib.sha1(f"{start_beat:.4f}|{label}|{n}".encode()).hexdigest()[:8]
+
+
+def make_chord(start_beat, duration_beats, root, quality="maj", bass=None, flats=None, id=None):
+    """One chord of the Chord Track (see the module docstring). Spelling follows `flats` when given."""
+    if duration_beats is None or float(duration_beats) <= 0:
+        raise ValueError("a chord needs a duration above 0 beats")
+    if float(start_beat) < 0:
+        raise ValueError("a chord cannot start before beat 0")
+    if quality not in QUALITIES:
+        raise ValueError(f"unknown chord quality {quality!r}")
+    if flats is not None:
+        root = note_name(pitch_class(root), flats)
+        bass = note_name(pitch_class(bass), flats) if bass else None
+    label = chord_label(root, quality, bass)
+    return {"id": id or _chord_id(float(start_beat), label), "start_beat": round(float(start_beat), 4),
+            "duration_beats": round(float(duration_beats), 4), "root": root, "quality": quality, "bass": bass or None,
+            "label": label, "notes": chord_notes(root, quality, bass)}
+
+
+def chord_from_label(start_beat, duration_beats, label, id=None):
+    p = parse_chord(label)
+    if p is None:
+        raise ValueError("no chord (N.C.) is a gap in the Chord Track, not a chord")
+    return make_chord(start_beat, duration_beats, p["root"], p["quality"], p["bass"], id=id)
+
+
+def normalize(chords):
+    """Check and tidy a progression: every chord rebuilt from its root/quality/bass (or its label), sorted by
+    start, unique ids, no overlaps. -> new list. ValueError says what is wrong."""
+    out = []
+    for n, c in enumerate(chords or []):
+        if not isinstance(c, dict):
+            raise ValueError(f"chord {n}: must be an object")
+        if "root" in c and "quality" in c:
+            ch = make_chord(c.get("start_beat", 0), c.get("duration_beats", 4), c["root"], c["quality"], c.get("bass"),
+                            id=c.get("id"))
+        elif c.get("label"):
+            ch = chord_from_label(c.get("start_beat", 0), c.get("duration_beats", 4), c["label"], id=c.get("id"))
+        else:
+            raise ValueError(f"chord {n}: needs root and quality, or a label")
+        out.append(ch)
+    out.sort(key=lambda c: c["start_beat"])
+    seen = set()
+    for k, c in enumerate(out):
+        if not re.match(r"^[A-Za-z0-9_-]{1,64}$", str(c["id"])):
+            raise ValueError(f"chord at beat {c['start_beat']}: id must be letters, digits, - or _")
+        if c["id"] in seen:
+            c["id"] = _chord_id(c["start_beat"], c["label"], k)
+        seen.add(c["id"])
+        if k and out[k - 1]["start_beat"] + out[k - 1]["duration_beats"] > c["start_beat"] + 1e-6:
+            raise ValueError(f"chords overlap at beat {c['start_beat']}: {out[k - 1]['label']} and {c['label']}")
+    return out
+
+
+def transpose(chords, semitones, flats=None):
+    out = []
+    for c in normalize(chords):
+        root = note_name(pitch_class(c["root"]) + semitones, bool(flats))
+        bass = note_name(pitch_class(c["bass"]) + semitones, bool(flats)) if c.get("bass") else None
+        out.append(make_chord(c["start_beat"], c["duration_beats"], root, c["quality"], bass, id=c["id"]))
+    return out
+
+
+# ------------------------------------------------------------------ genre starters
+# Roman numerals over the tonic's MAJOR scale, with b/# for borrowed degrees (minor-mode songs read i bVI bIII bVII).
+# mode: the mode the starter is written in; it is put in the song's key (or its relative, see starter_progression).
+GENRES = {
+    "pop-ballad": {"name": "Pop / Ballad", "mode": "major", "bpm": 76,
+                   "chords": [("I", "maj"), ("V", "maj"), ("vi", "min"), ("IV", "maj")]},
+    "uplifting-trance": {"name": "Uplifting Trance", "mode": "minor", "bpm": 138,
+                         "chords": [("i", "min"), ("bVI", "maj"), ("bIII", "maj"), ("bVII", "maj")]},
+    "house-edm": {"name": "House / EDM", "mode": "minor", "bpm": 124,
+                  "chords": [("i", "m7"), ("iv", "m7"), ("bVII", "7"), ("bIII", "maj7")]},
+    "lofi-chill": {"name": "Lo-Fi Chill", "mode": "major", "bpm": 82,
+                   "chords": [("ii", "m7"), ("V", "7"), ("I", "maj7"), ("vi", "m7")]},
+    "synthwave": {"name": "Synthwave", "mode": "minor", "bpm": 100,
+                  "chords": [("i", "min"), ("bVII", "maj"), ("bVI", "maj"), ("bVII", "maj")]},
+    "rock-indie": {"name": "Rock / Indie", "mode": "major", "bpm": 120,
+                   "chords": [("I", "maj"), ("bVII", "maj"), ("IV", "maj"), ("I", "maj")]},
+    "neo-soul": {"name": "Neo-Soul", "mode": "major", "bpm": 88,
+                 "chords": [("IV", "maj7"), ("iii", "m7"), ("ii", "m7"), ("I", "maj7")]},
+    "cinematic-minor": {"name": "Cinematic Minor", "mode": "minor", "bpm": 90,
+                        "chords": [("i", "min"), ("iv", "min"), ("bVI", "maj"), ("V", "maj")]},
+    "country": {"name": "Country", "mode": "major", "bpm": 110,
+                "chords": [("I", "maj"), ("IV", "maj"), ("V", "maj"), ("I", "maj")]},
+    "dark-techno": {"name": "Dark Techno", "mode": "minor", "bpm": 130,
+                    "chords": [("i", "5"), ("bII", "maj"), ("i", "5"), ("bVII", "sus4")]},
+    "acoustic-folk": {"name": "Acoustic Folk", "mode": "major", "bpm": 96,
+                      "chords": [("I", "maj"), ("IV", "add9"), ("vi", "min"), ("V", "sus4")]},
+    "rnb": {"name": "R&B", "mode": "major", "bpm": 92,
+            "chords": [("I", "maj7"), ("vi", "m7"), ("ii", "m7"), ("V", "7")]},
+}
+_ROMAN = {"I": 0, "II": 2, "III": 4, "IV": 5, "V": 7, "VI": 9, "VII": 11}
+
+
+def degree_semitones(roman):
+    m = re.match(r"^([b#]?)([ivIV]+)$", roman)
+    if not m or m.group(2).upper() not in _ROMAN:
+        raise ValueError(f"not a degree: {roman!r}")
+    return (_ROMAN[m.group(2).upper()] + {"b": -1, "#": 1, "": 0}[m.group(1)]) % 12
+
+
+def genres():
+    """[{id, name, mode, bpm, numerals}] for the starter menu."""
+    def numeral(r, q):
+        if q in ("maj", "min"):
+            return r
+        suffix = QUALITIES[q][1]
+        return r + (suffix[1:] if r.lstrip("b#").islower() and suffix.startswith("m") and suffix != "maj7" else suffix)
+    return [{"id": g, "name": v["name"], "mode": v["mode"], "bpm": v["bpm"],
+             "numerals": [numeral(r, q) for r, q in v["chords"]]}
+            for g, v in GENRES.items()]
+
+
+def starter_progression(genre, key="C major", beats_per_chord=4, start_beat=0.0, repeats=1):
+    """A genre starter in the song's key -> (chords, info). A minor-mode starter in a major key is played in the
+    relative minor (and the other way round), so every chord stays in the song's key signature."""
+    if genre not in GENRES:
+        raise ValueError(f"unknown genre {genre!r}; one of {', '.join(GENRES)}")
+    g = GENRES[genre]
+    tonic, mode = parse_key(key)
+    if g["mode"] == "minor" and mode == "major":
+        tonic = (tonic + 9) % 12
+    elif g["mode"] == "major" and mode == "minor":
+        tonic = (tonic + 3) % 12
+    flats = key_uses_flats(key)
+    chords, beat = [], float(start_beat)
+    for _ in range(max(1, int(repeats))):
+        for roman, quality in g["chords"]:
+            root = note_name(tonic + degree_semitones(roman), flats)
+            ch = make_chord(beat, beats_per_chord, root, quality)
+            ch["id"] = _chord_id(beat, ch["label"], len(chords))
+            ch["numeral"] = roman
+            chords.append(ch)
+            beat += beats_per_chord
+    info = {"genre": genre, "name": g["name"], "key": key, "played_in": f"{note_name(tonic, flats)} {g['mode']}",
+            "bpm": g["bpm"]}
+    return chords, info
+
+
+# ------------------------------------------------------------------ chords from audio
+_DETECT_QUALITIES = ("maj", "min", "7", "maj7", "m7", "sus2", "sus4", "dim", "aug", "5")
+_COMPLEXITY = {"maj": 0.0, "min": 0.0, "5": 0.04, "7": 0.035, "maj7": 0.035, "m7": 0.035, "sus2": 0.05,
+               "sus4": 0.05, "dim": 0.06, "aug": 0.08}
+
+
+def _templates():
+    out = []
+    for q in _DETECT_QUALITIES:
+        ivs = sorted({iv % 12 for iv in QUALITIES[q][0]})
+        for r in range(12):
+            t = np.zeros(12)
+            for iv in ivs:
+                t[(r + iv) % 12] = 1.0
+            t[r] += 0.25                                       # the root counts a little more
+            out.append((r, q, t / np.linalg.norm(t)))
+    return out
+
+
+def match_chroma(c, flats=False):
+    """One 12-bin chroma vector -> (root name, quality, score 0..1); simpler chords win near-ties."""
+    c = np.asarray(c, float)
+    if c.max() <= 1e-9:
+        return None
+    v = c / np.linalg.norm(c)
+    best = None
+    for r, q, t in _templates():
+        s = float(v @ t) - _COMPLEXITY[q]
+        if best is None or s > best[2]:
+            best = (note_name(r, flats), q, s)
+    return best
+
+
+def chroma_of(wav_path):
+    """12 x N chroma on hypnomix.studio.chords' grid (silent frames zero)."""
+    from hypnomix.studio import chords as CH
+    return CH.chroma(wav_path), CH.HOP_S
+
+
+def detect_chords_from_audio(wav_path, bpm, beats_per_chord=2, beats_per_bar=4, offset_s=0.0, key=None,
+                             min_score=0.55, merge=True):
+    """Chords of a recording on the song's beat grid -> list of chord dicts (each with a `confidence`).
+
+    One chord per `beats_per_chord` beats (2 = half a bar, how the tune step reads harmony), starting at
+    `offset_s` (where beat 0 falls in the file). Silent or unclear windows are left out (a gap in the track).
+    Equal neighbours are merged when `merge`."""
+    bpm = float(bpm)
+    if not bpm or bpm <= 0:
+        raise ValueError("bpm must be above 0")
+    ch, hop_s = chroma_of(wav_path)
+    flats = key_uses_flats(key) if key else False
+    spb = 60.0 / bpm
+    win = spb * beats_per_chord
+    n_frames = ch.shape[1]
+    total = n_frames * hop_s
+    out, t, beat = [], float(offset_s), 0.0
+    while t < total - 0.25 * win:
+        k0, k1 = int(t / hop_s), min(n_frames, int((t + win) / hop_s))
+        sounding = (ch[:, k0:k1].max(0) > 0).mean() if k1 > k0 else 0.0
+        if sounding >= 0.5:                         # a mostly silent window is a gap, not the last chord's tail
+            m = match_chroma(ch[:, k0:k1].mean(1), flats)
+            if m and m[2] >= min_score:
+                root, q, score = m
+                label = chord_label(root, q)
+                if merge and out and out[-1]["label"] == label and abs(out[-1]["start_beat"] + out[-1]["duration_beats"] - beat) < 1e-6:
+                    out[-1]["duration_beats"] = round(out[-1]["duration_beats"] + beats_per_chord, 4)
+                    out[-1]["confidence"] = round(min(out[-1]["confidence"], score), 3)
+                else:
+                    c = make_chord(beat, beats_per_chord, root, q)
+                    c["id"] = _chord_id(beat, label, len(out))
+                    c["confidence"] = round(score, 3)
+                    out.append(c)
+        t += win
+        beat += beats_per_chord
+    return out
+
+
+# ------------------------------------------------------------------ MIDI export
+def export_chords_to_midi_notes(chords, bpm, voicing="smooth", velocity=90, bass=True):
+    """The Chord Track as notes for a MIDI clip: [{pitch, start_beat, duration_beats, start_s, duration_s,
+    velocity, chord_id}], sorted by start then pitch. voicing: smooth (voice-led), close or root."""
+    bpm = float(bpm)
+    if bpm <= 0:
+        raise ValueError("bpm must be above 0")
+    spb = 60.0 / bpm
+    vel = int(max(1, min(127, velocity)))
+    out = []
+    for c, notes in voice_progression(normalize(chords), voicing, bass):
+        for p in notes:
+            out.append({"pitch": int(p), "start_beat": c["start_beat"], "duration_beats": c["duration_beats"],
+                        "start_s": round(c["start_beat"] * spb, 6), "duration_s": round(c["duration_beats"] * spb, 6),
+                        "velocity": vel if p >= 48 else min(127, vel + 8), "chord_id": c["id"]})
+    out.sort(key=lambda n: (n["start_beat"], n["pitch"]))
+    return out
+
+
+def _vlq(n):
+    n = int(n)
+    b = [n & 0x7F]
+    n >>= 7
+    while n:
+        b.append((n & 0x7F) | 0x80)
+        n >>= 7
+    return bytes(reversed(b))
+
+
+def midi_bytes(notes, bpm, ppq=480, channel=0, name="Chord Track"):
+    """A format-0 Standard MIDI File of export_chords_to_midi_notes' notes."""
+    ev = []
+    for n in notes:
+        t0 = int(round(n["start_beat"] * ppq))
+        t1 = int(round((n["start_beat"] + n["duration_beats"]) * ppq))
+        ev.append((t1, 0, bytes((0x80 | channel, n["pitch"], 64))))
+        ev.append((t0, 1, bytes((0x90 | channel, n["pitch"], n["velocity"]))))
+    ev.sort(key=lambda e: (e[0], e[1]))
+    tempo = int(round(60_000_000 / float(bpm)))
+    nm = name.encode("utf-8")[:120]
+    body = b"\x00\xff\x03" + _vlq(len(nm)) + nm
+    body += b"\x00\xff\x51\x03" + tempo.to_bytes(3, "big")
+    body += b"\x00\xff\x58\x04\x04\x02\x18\x08"
+    last = 0
+    for t, _, msg in ev:
+        body += _vlq(t - last) + msg
+        last = t
+    body += b"\x00\xff\x2f\x00"
+    return b"MThd" + struct.pack(">IHHH", 6, 0, 1, ppq) + b"MTrk" + struct.pack(">I", len(body)) + body
+
+
+def write_midi(chords, bpm, path, voicing="smooth", velocity=90):
+    """Write the Chord Track as a .mid file (atomically) -> the path."""
+    from hypnomix.core.atomic import replace as atomic_replace
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_bytes(midi_bytes(export_chords_to_midi_notes(chords, bpm, voicing, velocity), bpm))
+    atomic_replace(tmp, p)
+    return str(p)
+
+
+# ------------------------------------------------------------------ kept with the session
+STATE_VERSION = 1
+
+
+def state_path(session_dir):
+    return Path(session_dir) / "hypnomix" / "chord-track.json"
+
+
+def save(session_dir, chords, key=None, bpm=None, genre=None):
+    """Keep the Chord Track with the session, written whole then renamed (a crash never leaves half a file)."""
+    from hypnomix.core.atomic import write_json
+    if key:
+        parse_key(key)
+    data = {"version": STATE_VERSION, "key": key or None, "bpm": float(bpm) if bpm else None, "genre": genre or None,
+            "chords": normalize(chords)}
+    p = state_path(session_dir)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    write_json(p, data)
+    return data
+
+
+def load(session_dir):
+    """The session's Chord Track, or an empty one. A file from a newer HypnoMix is refused, not misread."""
+    p = state_path(session_dir)
+    if not p.exists():
+        return {"version": STATE_VERSION, "key": None, "bpm": None, "genre": None, "chords": []}
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if int(data.get("version", 0)) > STATE_VERSION:
+        raise ValueError("this Chord Track was saved by a newer HypnoMix; update HypnoMix to open it")
+    data["chords"] = normalize(data.get("chords") or [])
+    return data
+
+
+# ------------------------------------------------------------------ routes (mounted by server.py)
+def _route_genres(body):
+    return {"genres": genres()}
+
+
+def _route_starter(body):
+    chords, info = starter_progression(body.get("genre", "pop-ballad"), body.get("key") or "C major",
+                                       float(body.get("beats_per_chord", 4)), float(body.get("start_beat", 0)),
+                                       int(body.get("repeats", 1)))
+    return {"chords": chords, "info": info}
+
+
+def _route_detect(body):
+    return {"chords": detect_chords_from_audio(body["path"], float(body["bpm"]), float(body.get("beats_per_chord", 2)),
+                                               offset_s=float(body.get("offset_s", 0)), key=body.get("key"))}
+
+
+def _route_midi(body):
+    notes = export_chords_to_midi_notes(body.get("chords") or [], float(body["bpm"]), body.get("voicing", "smooth"))
+    out = {"notes": notes}
+    if body.get("out"):
+        out["path"] = write_midi(body["chords"], float(body["bpm"]), body["out"], body.get("voicing", "smooth"))
+    return out
+
+
+def _route_get(body):
+    return load(body["session"])
+
+
+def _route_save(body):
+    return save(body["session"], body.get("chords") or [], body.get("key"), body.get("bpm"), body.get("genre"))
+
+
+def get_routes():
+    """{(method, path): handler(body dict) -> dict} for server.py to mount (Wave 3)."""
+    return {
+        ("GET", "/api/daw/chord-track/genres"): _route_genres,
+        ("POST", "/api/daw/chord-track/starter"): _route_starter,
+        ("POST", "/api/daw/chord-track/detect"): _route_detect,
+        ("POST", "/api/daw/chord-track/midi"): _route_midi,
+        ("POST", "/api/daw/chord-track/get"): _route_get,
+        ("POST", "/api/daw/chord-track/save"): _route_save,
+    }
