@@ -309,6 +309,7 @@ function makeList(ps) {
 
 const { HX, slotEl } = mountHarness(async (name, args) => {
   if (name === 'cue_launch') {
+    forceStaleSnapshot = null;   /* a poll that starts after the launch was sent is never stale */
     await new Promise((r) => setTimeout(r, 12));
     playingSlot = args.slot;
     return {
@@ -353,7 +354,10 @@ const { HX, slotEl } = mountHarness(async (name, args) => {
     replyOverheadMs.push(performance.now() - tAfter);
   }
 
-  /* Stale in-flight poll race: poll starts while slot 1 plays, launch switches to slot 0, stale poll lands after */
+  /* Stale in-flight poll race: poll starts while slot 1 plays, launch switches to slot 0, stale poll lands after.
+     First let the loop's slow (120 ms) polls finish, so kick() really starts the stale poll instead of joining one. */
+  listDelayMs = 5;
+  await new Promise((r) => setTimeout(r, 200));
   HX.cues.apply(makeList(1));
   playingSlot = 1;
   listDelayMs = 45;

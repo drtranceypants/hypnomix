@@ -1,6 +1,8 @@
 """Unit tests for MuScriptor CLI Audio-to-MIDI integration & SMF parser."""
 
+import os
 import stat
+import sys
 import struct
 import tempfile
 import unittest
@@ -74,18 +76,22 @@ class TestMuscriptorMidi(unittest.TestCase):
             sample_mid = td_path / "fixture.mid"
             _build_test_smf(sample_mid)
 
-            fake_bin = td_path / "muscriptor"
-            fake_bin.write_text(
-                "#!/bin/sh\n"
-                "OUT=''\n"
-                "while [ $# -gt 0 ]; do\n"
-                "  if [ \"$1\" = '--output' ]; then shift; OUT=\"$1\"; fi\n"
-                "  shift\n"
-                "done\n"
-                f"cp \"{sample_mid}\" \"$OUT\"\n",
+            # a fake MuScriptor CLI that copies the fixture to --output: Python, so it runs on Windows too (a .cmd
+            # wrapper there, a #! script elsewhere)
+            fake_py = td_path / "fake_muscriptor.py"
+            fake_py.write_text(
+                "import shutil, sys\n"
+                "a = sys.argv[1:]\n"
+                f"shutil.copyfile({str(sample_mid)!r}, a[a.index('--output') + 1])\n",
                 encoding="utf-8",
             )
-            fake_bin.chmod(fake_bin.stat().st_mode | stat.S_IEXEC)
+            if os.name == "nt":
+                fake_bin = td_path / "muscriptor.cmd"
+                fake_bin.write_text(f'@"{sys.executable}" "{fake_py}" %*\r\n', encoding="utf-8")
+            else:
+                fake_bin = td_path / "muscriptor"
+                fake_bin.write_text(f"#!{sys.executable}\n" + fake_py.read_text(encoding="utf-8"), encoding="utf-8")
+                fake_bin.chmod(fake_bin.stat().st_mode | stat.S_IEXEC)
 
             sr = 22050
             t = np.arange(sr) / sr
