@@ -81,6 +81,14 @@ class V170ToolRoutes(unittest.TestCase):
         self.assertIn(".wav", body["error"])
         self.assertEqual(self.req("POST", "/api/daw/chord-track/midi", {"chords": [], "bpm": 120, "out": "/tmp/x.wav"})[0], 400)
 
+    def test_chord_midi_options_are_validated(self):
+        chords = [{"start_beat": 0, "duration_beats": 4, "root": "C", "quality": "maj"}]
+        code, body = self.req("POST", "/api/daw/chord-track/midi", {"chords": chords, "bpm": 120, "pattern": "arp_up", "rate": "1/16", "voicing": "open"})
+        self.assertEqual(code, 200)
+        self.assertEqual(len(body["notes"]), 16)
+        for bad in ({"voicing": "x"}, {"pattern": "x"}, {"octave": 99}, {"velocity": 0}, {"rate": "1/4"}):
+            self.assertEqual(self.req("POST", "/api/daw/chord-track/midi", dict({"chords": chords, "bpm": 120}, **bad))[0], 400, bad)
+
     def test_bad_input_is_400_and_wrong_method_405(self):
         self.assertEqual(self.req("POST", "/api/daw/tune-align/analyze", {})[0], 400)
         self.assertEqual(self.req("POST", "/api/daw/chord-track/genres", {})[0], 405)

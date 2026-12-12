@@ -1,7 +1,7 @@
 /* HypnoMix Studio · Chord Track (a lane at the top of the Arrangement, as in other full-featured DAWs).
    The song's chords as blocks on the timeline: click to select, double-click to pick the chord, drag to move,
    drag an edge to resize, Delete removes, ⌘/Ctrl+D duplicates. The lane's ⋯ menu starts from a genre, reads
-   chords from a selected audio clip, sends the chords to a new MIDI track or clears them.
+   chords from a selected audio clip, sends the chords to a new MIDI track (Send to MIDI… picks voicing, pattern, octave, velocity and a gentle humanise) or clears them.
    Chords are kept with the session by /api/daw/chord-track/save (debounced) and read back on session open.
    Every edit is one step in Studio Undo History (HX.commitUndoable). Lane hooks live in js/arrange.js. */
 (function () {
@@ -198,6 +198,7 @@
       CT.key = (d && d.key) || null; CT.genre = (d && d.genre) || null; CT.sel = null;
       if (CT.chords.length) { CT.shown = true; }
       rerender();
+      if (HX.emit) HX.emit('chords');
     } catch (e) {
       HX.toast && HX.toast('Could not read the saved Chord Track: ' + plain(e), 4200);
     }
@@ -471,7 +472,7 @@
       { label: 'Start from a genre…', run: openGenreDialog },
       { label: 'Detect from selected audio clip', run: detectFromClip },
       { label: 'Transpose…', disabled: !has, run: openTransposeDialog },
-      { label: 'Send chords to a new MIDI track', disabled: !has, run: sendToMidi },
+      { label: 'Send to MIDI…', disabled: !has, run: openMidiDialog },
       { sep: true },
       { label: 'Clear', danger: true, disabled: !has, run: () => { edit('Clear Chord Track', [], { genre: null }); } },
       { sep: true },
@@ -506,21 +507,113 @@
     } finally { CT.busy = false; rerender(); }
   }
 
-  async function sendToMidi() {
+  /* ── Send to MIDI: how the chords become notes ── */
+  const MIDI_KEY = 'hx.chordtrack.midi';
+  const MIDI_DEFAULT = { voicing: 'smooth', pattern: 'block', rate: '1/8', comp_style: 'pop', octave: 0, velocity: 90, humanise: true };
+  const VOICINGS = [['smooth', 'Smooth voice-leading'], ['close', 'Close'], ['root', 'Root position'], ['open', 'Open (spread)']];
+  const VOICING_HINT = {
+    smooth: 'Each chord uses the inversion closest to the one before, so the top notes barely move.',
+    close: 'Every chord stacked tightly from its root.',
+    root: 'Every chord from its root, with a low bass note under it.',
+    open: 'Chord tones spread over two octaves for a wide, airy sound.',
+  };
+  const PATTERNS = [['block', 'Block chords'], ['pad', 'Pad (held, legato)'], ['strum', 'Strum'], ['arp_up', 'Arpeggio up'], ['arp_updown', 'Arpeggio up and down'], ['comp', 'Rhythmic comp']];
+  const PATTERN_HINT = {
+    block: 'All the notes together for the whole chord.',
+    pad: 'Notes held and joined into the next chord, for a smooth pad.',
+    strum: 'The notes land a few thousandths of a second apart, low to high, like a guitar.',
+    arp_up: 'One note at a time, low to high, then around again.',
+    arp_updown: 'One note at a time, up and then back down.',
+    comp: 'Short chords on a rhythm, like a keyboard or guitar accompaniment.',
+  };
+  const COMP_STYLES = [['pop', 'Pop'], ['reggae', 'Reggae skank'], ['house', 'House stabs'], ['bossa', 'Bossa nova']];
+  const OCTAVES = [['-2', 'Down 2 octaves'], ['-1', 'Down 1 octave'], ['0', 'As written'], ['1', 'Up 1 octave'], ['2', 'Up 2 octaves']];
+  function midiOptions() {
+    let o = {};
+    try { o = JSON.parse(localStorage.getItem(MIDI_KEY) || '{}') || {}; } catch (e) {}
+    const m = Object.assign({}, MIDI_DEFAULT);
+    if (VOICINGS.some((v) => v[0] === o.voicing)) m.voicing = o.voicing;
+    if (PATTERNS.some((v) => v[0] === o.pattern)) m.pattern = o.pattern;
+    if (o.rate === '1/8' || o.rate === '1/16') m.rate = o.rate;
+    if (COMP_STYLES.some((v) => v[0] === o.comp_style)) m.comp_style = o.comp_style;
+    if (Number.isInteger(o.octave) && o.octave >= -2 && o.octave <= 2) m.octave = o.octave;
+    if (Number(o.velocity) >= 1 && Number(o.velocity) <= 127) m.velocity = Math.round(Number(o.velocity));
+    if (typeof o.humanise === 'boolean') m.humanise = o.humanise;
+    return m;
+  }
+
+  function openMidiDialog() {
     if (!CT.chords.length) return;
+    closeDlg(); closePop();
+    const m = midiOptions();
+    const voicingSel = select(VOICINGS, m.voicing, 'Voicing');
+    const patternSel = select(PATTERNS, m.pattern, 'Pattern');
+    const rateSel = select([['1/8', 'Eighth notes (1/8)'], ['1/16', 'Sixteenth notes (1/16)']], m.rate, 'Arpeggio speed');
+    const styleSel = select(COMP_STYLES, m.comp_style, 'Comping rhythm');
+    const octSel = select(OCTAVES, String(m.octave), 'Octave');
+    const velIn = h('input.ct-range', { type: 'range', min: '1', max: '127', step: '1', value: String(m.velocity), 'aria-label': 'Velocity' });
+    const velOut = h('span.ct-val', null, String(m.velocity));
+    velIn.addEventListener('input', () => { velOut.textContent = velIn.value; });
+    const humIn = h('input', { type: 'checkbox', id: 'ctHumanise' });
+    humIn.checked = m.humanise;
+    const rateRow = h('label.ct-row', null, h('span', null, 'Speed'), rateSel);
+    const styleRow = h('label.ct-row', null, h('span', null, 'Rhythm'), styleSel);
+    const hint = h('div.ct-hint');
+    const sync = () => {
+      const p = patternSel.value;
+      rateRow.hidden = !(p === 'arp_up' || p === 'arp_updown');
+      styleRow.hidden = p !== 'comp';
+      hint.textContent = (VOICING_HINT[voicingSel.value] || '') + ' ' + (PATTERN_HINT[p] || '');
+    };
+    [voicingSel, patternSel].forEach((x) => x.addEventListener('change', sync));
+    sync();
+    const read = () => ({ voicing: voicingSel.value, pattern: patternSel.value, rate: rateSel.value, comp_style: styleSel.value, octave: Number(octSel.value), velocity: Number(velIn.value), humanise: humIn.checked });
+    const go = h('button.btn.sm.primary', { type: 'button' }, 'Send to MIDI');
+    go.addEventListener('click', async () => {
+      const o = read();
+      try { localStorage.setItem(MIDI_KEY, JSON.stringify(o)); } catch (e) {}
+      go.disabled = true;
+      const ok = await sendToMidi(o);
+      if (ok) closeDlg(); else go.disabled = false;
+    });
+    const el = h('div.ct-dlg-back', null, h('div.ct-dlg', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Send the Chord Track to a MIDI track' },
+      h('h3', null, 'Send to MIDI'),
+      h('p.ct-sub', null, 'Makes a new MIDI track with the chords as notes, ready for any instrument. The Chord Track stays as it is.'),
+      h('label.ct-row', null, h('span', null, 'Voicing'), voicingSel),
+      h('label.ct-row', null, h('span', null, 'Pattern'), patternSel),
+      rateRow, styleRow,
+      h('label.ct-row', null, h('span', null, 'Octave'), octSel),
+      h('label.ct-row', null, h('span', null, 'Velocity'), h('span.ct-range-wrap', null, velIn, velOut)),
+      h('label.ct-row', { 'data-info': 'Moves each note by a few thousandths of a second and a few velocity steps, so it does not sound machine-made' }, h('span', null, 'Humanise'), h('span.ct-check', null, humIn, h('span', null, 'Gentle timing and velocity variation'))),
+      hint,
+      h('div.ct-pop-actions', null, h('button.btn.sm', { type: 'button', onclick: closeDlg }, 'Cancel'), go)));
+    el.addEventListener('pointerdown', (ev) => { if (ev.target === el) closeDlg(); });
+    el._prev = document.activeElement;
+    el._key = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeDlg(); } };
+    dlg = el;
+    document.body.append(el);
+    document.addEventListener('keydown', el._key, true);
+    voicingSel.focus();
+  }
+
+  async function sendToMidi(opts) {
+    if (!CT.chords.length) return false;
+    const o = Object.assign({}, MIDI_DEFAULT, opts || midiOptions());
     try {
-      const r = await api('POST', '/api/daw/chord-track/midi', { chords: CT.chords, bpm: tempo() });
+      const r = await api('POST', '/api/daw/chord-track/midi', { chords: CT.chords, bpm: tempo(), voicing: o.voicing, pattern: o.pattern, rate: o.rate, comp_style: o.comp_style, octave: o.octave, velocity: o.velocity, humanise: o.humanise });
       const notes = ((r && r.notes) || []).map((n, i) => ({ noteId: 'chord-' + i, t: n.start_beat, len: n.duration_beats, pitch: n.pitch, vel: n.velocity }));
-      if (!notes.length) { HX.toast && HX.toast('There are no notes to send.', 3000); return; }
+      if (!notes.length) { HX.toast && HX.toast('There are no notes to send.', 3000); return false; }
       const end = CT.chords.reduce((m, c) => Math.max(m, c.start_beat + c.duration_beats), 0);
       const len = Math.max(4, Math.ceil(end / 4) * 4);
       await HX.addTrack('midi');
       let tr = HX.track && S.ui && S.ui.trackId ? HX.track(S.ui.trackId) : null;
       if (!tr || tr.kind !== 'midi') tr = (S.session.tracks || []).filter((t) => t.kind === 'midi').pop();
-      if (!tr) { HX.toast && HX.toast('Could not make a MIDI track. Add one yourself and try again.', 4200); return; }
+      if (!tr) { HX.toast && HX.toast('Could not make a MIDI track. Add one yourself and try again.', 4200); return false; }
       HX.insertEmptyMidiClip({ trackId: tr.id, start: 0, len, name: 'Chord Track', notes });
+      return true;
     } catch (e) {
       HX.toast && HX.toast('Could not send the chords to a MIDI track: ' + plain(e), 4800);
+      return false;
     }
   }
 
@@ -682,7 +775,26 @@
     }
   }, 250);
 
+  /* chord tones for the Piano Roll's chord follow: [{start, end, root, label, pcs}] and the key's scale pitch classes */
+  const IV = { maj: [0, 4, 7], min: [0, 3, 7], '7': [0, 4, 7, 10], maj7: [0, 4, 7, 11], m7: [0, 3, 7, 10], sus2: [0, 2, 7], sus4: [0, 5, 7], dim: [0, 3, 6], aug: [0, 4, 8], add9: [0, 4, 7, 2], '5': [0, 7], dim7: [0, 3, 6, 9], m7b5: [0, 3, 6, 10] };
+  function toneList() {
+    return CT.chords.map((c) => {
+      const r = pcOf(c.root);
+      const pcs = (IV[c.quality] || IV.maj).map((i) => (r + i) % 12);
+      if (c.bass && pcOf(c.bass) >= 0 && !pcs.includes(pcOf(c.bass))) pcs.push(pcOf(c.bass));
+      return { start: c.start_beat, end: c.start_beat + c.duration_beats, root: r, label: c.label, pcs };
+    });
+  }
+  function keyPcs() {
+    const sess = (S && S.session) || {};
+    if (!String(sess.key || '').trim() && !CT.key) return null;
+    const k = songKey(), t = pcOf(k.tonic);
+    if (t < 0) return null;
+    return (k.mode === 'minor' ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]).map((i) => (t + i) % 12);
+  }
+
   HX.chordTrack = {
+    toneList, keyPcs,
     rows, header, draw, pointerDown, dblclick, info,
     contextMenu: (x, y, beat) => { const c = chordAt(beat); if (c) CT.sel = c.id; touch(); openMenu(x, y); },
     toggle: () => setShown(!CT.shown),
@@ -692,7 +804,7 @@
     get selected() { return CT.sel; },
     laneHeight: LANE_H,
     reload: () => { CT.lastLoaded = ''; return load(); },
-    openGenreDialog, sendToMidi, detectFromClip,
+    openGenreDialog, openMidiDialog, sendToMidi, detectFromClip, midiOptions,
     addAt: (beat) => addChordAt(beat),
   };
 

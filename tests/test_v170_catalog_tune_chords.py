@@ -456,6 +456,113 @@ class ChordTrackAudioMidiAndState(unittest.TestCase):
         self.assertTrue(r["notes"])
 
 
+class ChordMidiVoicingsAndPatterns(unittest.TestCase):
+    """The Send to MIDI options: voicings, patterns, octave, velocity and the gentle humanise."""
+
+    def chords(self):                       # I - vi - IV - V in C, one bar each
+        return [CT.make_chord(4.0 * i, 4.0, r, q) for i, (r, q) in enumerate([("C", "maj"), ("A", "min"), ("F", "maj"), ("G", "maj")])]
+
+    def notes(self, **kw):
+        return CT.export_chords_to_midi_notes(self.chords(), 120, **kw)
+
+    def per_chord(self, notes):
+        out = {}
+        for n in notes:
+            out.setdefault(n["chord_id"], []).append(n)
+        return list(out.values())
+
+    def test_smooth_moves_no_more_than_close_on_I_vi_IV_V(self):
+        def travel(v):
+            ps = [p for _, p in CT.voice_progression(self.chords(), v, bass=False)]
+            return sum(CT._movement(a, b) for a, b in zip(ps, ps[1:]))
+        self.assertLessEqual(travel("smooth"), travel("close"))
+        self.assertLess(travel("smooth"), travel("close"))
+
+    def test_voicings_differ_and_open_is_wider(self):
+        sets = {v: sorted({n["pitch"] for n in self.notes(voicing=v)}) for v in CT.VOICINGS}
+        self.assertEqual(len({tuple(x) for x in sets.values()}), 4)
+        width = lambda v: max(max(n["pitch"] for n in g) - min(n["pitch"] for n in g) for g in self.per_chord(self.notes(voicing=v)))
+        self.assertGreater(width("open"), width("close"))
+
+    def test_block_and_pad_hold_the_chord(self):
+        block = self.notes(pattern="block")
+        self.assertTrue(all(n["duration_beats"] == 4.0 for n in block))
+        pad = self.notes(pattern="pad")
+        self.assertEqual(len(pad), len(block))
+        first = [n for n in pad if n["start_beat"] == 0.0]
+        self.assertTrue(all(n["duration_beats"] > 4.0 for n in first), "legato: reaches into the next chord")
+        last = [n for n in pad if n["start_beat"] == 12.0]
+        self.assertTrue(all(n["duration_beats"] == 4.0 for n in last))
+
+    def test_strum_offsets_are_10_to_25_ms_and_ascending(self):
+        for g in self.per_chord(self.notes(pattern="strum")):
+            g.sort(key=lambda n: n["pitch"])
+            offs = [n["start_s"] - g[0]["start_s"] for n in g]
+            self.assertEqual(offs[0], 0)
+            gaps = [b - a for a, b in zip(offs, offs[1:])]
+            self.assertTrue(all(0.0099 <= x <= 0.0251 for x in gaps), gaps)
+            ends = {round(n["start_beat"] + n["duration_beats"], 4) for n in g}
+            self.assertEqual(len(ends), 1, "the notes still end together")
+
+    def test_arpeggio_note_counts(self):
+        for rate, per_bar in (("1/8", 8), ("1/16", 16)):
+            for pat in ("arp_up", "arp_updown"):
+                for g in self.per_chord(self.notes(pattern=pat, rate=rate)):
+                    self.assertEqual(len(g), per_bar)
+        self.assertEqual(CT.arpeggio_order(3, 8, False), [0, 1, 2, 0, 1, 2, 0, 1])
+        self.assertEqual(CT.arpeggio_order(3, 8, True), [0, 1, 2, 1, 0, 1, 2, 1])
+        self.assertEqual(CT.arpeggio_order(4, 6, True), [0, 1, 2, 3, 2, 1])
+        g = sorted(self.per_chord(self.notes(pattern="arp_up", rate="1/8"))[0], key=lambda n: n["start_beat"])
+        self.assertEqual([n["pitch"] for n in g[:3]], sorted(n["pitch"] for n in g[:3]))
+
+    def test_comp_styles_differ_and_stay_inside_the_chord(self):
+        by = {s: self.notes(pattern="comp", comp_style=s) for s in CT.COMP_STYLES}
+        self.assertEqual(len({tuple((n["start_beat"], n["pitch"]) for n in v) for v in by.values()}), len(CT.COMP_STYLES))
+        for v in by.values():
+            for n in v:
+                end = (int(n["start_beat"] // 4) + 1) * 4
+                self.assertLessEqual(n["start_beat"] + n["duration_beats"], end + 1e-6)
+
+    def test_octave_and_velocity(self):
+        base = self.notes()
+        up = self.notes(octave=1)
+        self.assertEqual([n["pitch"] + 12 for n in base], [n["pitch"] for n in up])
+        quiet = self.notes(velocity=40)
+        self.assertLess(max(n["velocity"] for n in quiet), 60)
+
+    def test_humanise_is_small_and_off_means_exact(self):
+        exact = self.notes()
+        self.assertTrue(all(n["start_beat"] % 4.0 == 0 for n in exact))
+        h = self.notes(humanise=True)
+        self.assertEqual(len(h), len(exact))
+        spb = 0.5
+        moved = 0
+        for a, b in zip(sorted(exact, key=lambda n: (n["chord_id"], n["pitch"])), sorted(h, key=lambda n: (n["chord_id"], n["pitch"]))):
+            self.assertLessEqual(abs(b["start_beat"] - a["start_beat"]) * spb, 0.0081)
+            self.assertLessEqual(abs(b["velocity"] - a["velocity"]), 7)
+            moved += b["start_beat"] != a["start_beat"] or b["velocity"] != a["velocity"]
+        self.assertGreater(moved, 0)
+        self.assertEqual(self.notes(humanise=True, seed=3), self.notes(humanise=True, seed=3))
+        self.assertTrue(all(n["start_beat"] >= 0 for n in h))
+
+    def test_bad_values_raise(self):
+        for kw in ({"voicing": "wide"}, {"pattern": "wobble"}, {"rate": "1/3"}, {"comp_style": "polka"},
+                   {"octave": 9}, {"octave": 0.5}, {"velocity": 0}, {"velocity": 200}, {"velocity": "loud"}):
+            with self.assertRaises(ValueError, msg=str(kw)):
+                self.notes(**kw)
+
+    def test_route_passes_options_and_writes_a_file(self):
+        routes = CT.get_routes()
+        r = routes[("POST", "/api/daw/chord-track/midi")]({"chords": self.chords(), "bpm": 100, "voicing": "open", "pattern": "arp_up",
+                                                           "rate": "1/16", "octave": -1, "velocity": 70, "humanise": True})
+        self.assertEqual(len(r["notes"]), 4 * 16)
+        with self.assertRaises(ValueError):
+            routes[("POST", "/api/daw/chord-track/midi")]({"chords": self.chords(), "bpm": 100, "pattern": "nope"})
+        with tempfile.TemporaryDirectory() as td:
+            out = routes[("POST", "/api/daw/chord-track/midi")]({"chords": self.chords(), "bpm": 100, "pattern": "strum", "out": str(Path(td) / "c.mid")})
+            self.assertTrue(Path(out["path"]).read_bytes().startswith(b"MThd"))
+
+
 class StartUp(unittest.TestCase):
     def test_importing_the_new_modules_pulls_in_no_heavy_library(self):
         """server.py mounts both modules' routes (Wave 3); its start-up budget forbids numpy, librosa and soundfile."""
