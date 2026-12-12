@@ -127,6 +127,19 @@ class ArrangerVcaNotesBrowserTest(unittest.TestCase):
         page.keyboard.press("Escape")
         self.assertFalse(page.evaluate("HX.mixNotes.isOpen()"))
 
+        # 4. Track Freeze & Flatten Manager
+        page.evaluate("HX.trackFreeze.open()")
+        page.wait_for_selector("#trackFreezeDrawer:not([hidden])", timeout=5000)
+        first_btn = page.locator("#trackFreezeDrawer [data-frz-toggle]").first
+        first_btn.click()
+        page.wait_for_timeout(120)
+        self.assertIn("1/", page.locator(".hx-frz-title").inner_text())
+        page.locator("#hxFrzUnfreezeAll").click()
+        page.wait_for_timeout(120)
+        self.assertIn("0/", page.locator(".hx-frz-title").inner_text())
+        page.keyboard.press("Escape")
+        self.assertFalse(page.evaluate("HX.trackFreeze.isOpen()"))
+
         self.assertEqual(errors, [], f"Runtime errors: {errors}")
 
 

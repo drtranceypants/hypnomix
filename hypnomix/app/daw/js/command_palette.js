@@ -211,6 +211,9 @@
     add('act:mixNotes', 'Session', 'Mix Notes & Timestamped Markers', 'Add timestamped revision checklists that jump the playhead plus per-track recall notes', '⌥⇧N', 'mix notes notepad recall markers revision checklist', () => {
       if (HX.mixNotes && typeof HX.mixNotes.toggle === 'function') HX.mixNotes.toggle();
     });
+    add('act:trackFreeze', 'Track', 'Track Freeze & Flatten Manager', 'Freeze heavy tracks to reclaim DSP CPU and restore exact FX states on unfreeze, or Flatten to audio', '⌥⇧F', 'freeze unfreeze flatten bounce in place cpu save', () => {
+      if (HX.trackFreeze && typeof HX.trackFreeze.toggle === 'function') HX.trackFreeze.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });
