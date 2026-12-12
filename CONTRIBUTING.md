@@ -145,8 +145,8 @@ out, it'll take the next person a while too.
 - The crash smoke test: `tools/smoke_cli.py` makes a small made-up song (a lead vocal, two harmonies, an instrument), then runs
   the real pitch and timing commands on it (`tune`, `vocalign` and `alignset` with pitch, and a few analysis commands) and
   `--help` for every command. It fails if a command exits with an error, prints a Python traceback or saves a crash report.
-  It exists because a new release of a library we use (librosa, in 1.5.1) once broke every pitch command and the unit tests
-  did not see it. It runs on every `publish-release` (with the newest libraries, on Python 3.9 and 3.12) and **`skip_checks`
+  It exists because a new release of a library we use (librosa, in 1.5.1) once broke every pitch command: the Python 3.12
+  tests did fail, but the release was published with `skip_checks`. It runs on every `publish-release` (with the newest libraries, on Python 3.9 and 3.12) and **`skip_checks`
   never skips it**, so a release that crashes cannot be made public. The `tests` workflow also runs it every day, and the Mac
   installer build runs a quick version against the app's own bundled Python.
 - To run it yourself: `python tools/smoke_cli.py` (about 3 minutes; `--quick` is faster). To check an installed app, point it at
