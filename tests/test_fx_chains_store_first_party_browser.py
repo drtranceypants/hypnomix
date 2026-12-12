@@ -273,6 +273,32 @@ class FxChainsAndFirstPartyBrowser(unittest.TestCase):
                 finally:
                     browser.close()
 
+    def test_a_confirm_sits_above_the_chain_library_on_a_small_screen(self):
+        """A confirm (e.g. Delete a chain) is a modal alert: on a small screen it must not end up under the Chain Library,
+        where its buttons cannot be clicked (seen at 1024x700 and 1280x720 before 1.7.0 shipped)."""
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            for vw, vh, theme in ((1024, 700, "dark"), (1280, 720, "light")):
+                browser, page, errs, _ = self._page(p, vw, vh, theme)
+                try:
+                    page.click("#btnFxChains")
+                    page.wait_for_selector(".fxc-card")
+                    page.evaluate("() => { window.__ans = 'pending'; HX.confirm('Delete this chain?', 'A test.', 'Delete').then(v => { window.__ans = v; }); }")
+                    page.wait_for_selector(".hx-confirm button", timeout=3000)
+                    page.wait_for_timeout(200)                        # the confirm's fade-in
+                    covered = page.evaluate("""() => Array.from(document.querySelectorAll('.hx-confirm button')).filter(b => {
+                        const r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                        return !(e && (e === b || b.contains(e))); }).map(b => b.textContent.trim())""")
+                    self.assertEqual(covered, [], f"{vw}x{vh}: confirm buttons covered by another element")
+                    z = page.evaluate("() => [document.querySelector('.hx-confirm'), document.querySelector('.fxc-pop')].map(e => +getComputedStyle(e).zIndex || 0)")
+                    self.assertGreater(z[0], z[1], "the confirm must stack above the Chain Library wherever the two meet")
+                    page.click(".hx-confirm button:has-text('Delete')", timeout=3000)
+                    page.wait_for_function("() => window.__ans !== 'pending'", timeout=3000)
+                    self.assertTrue(page.evaluate("window.__ans"))
+                    self.assertEqual(errs, [])
+                finally:
+                    browser.close()
+
     def test_store_made_by_hypnomix(self):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:

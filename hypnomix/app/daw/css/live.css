@@ -26,6 +26,8 @@
 .hx-swatches button.on, .hx-swatches button:hover { outline: 2px solid var(--tx0); outline-offset: 1px; }
 
 /* confirmation */
+/* a confirm is a modal alert: above every panel and popover (Chain Library 9000, Push companion 12000) */
+.overlay.hx-confirm { z-index: 13000; }
 .hx-confirm:not([hidden]) { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: hxFadeIn 140ms var(--ease) both; }
 .hx-confirm .confirm { background: var(--bg1); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--elev-3, var(--shadow)); padding: var(--s6) var(--s7); width: min(400px, 92vw); display: flex; flex-direction: column; gap: var(--s4); animation: hxModalIn 140ms var(--ease) both; }
 .hx-confirm h3 { margin: 0; font-family: var(--serif); font-weight: 600; font-size: var(--fs-l); color: var(--tx0); }
