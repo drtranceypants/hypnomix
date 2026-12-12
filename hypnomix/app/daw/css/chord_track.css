@@ -33,7 +33,8 @@
   background: rgba(0, 0, 0, .45);
 }
 .ct-dlg { width: min(420px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; }
-.ct-dlg h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.ct-dlg h3 { margin: 0; font-size: 17px; font-weight: 650; }
+.ct-dlg .ct-sub { margin: 2px 0 6px; font-size: 13px; line-height: 1.45; color: var(--tx2); }
 .ct-sub { margin: 0; color: var(--tx2); line-height: 1.4; }
 .ct-hint { color: var(--tx2); font-size: 11.5px; line-height: 1.4; min-height: 16px; }
 .ct-row[hidden] { display: none; }
