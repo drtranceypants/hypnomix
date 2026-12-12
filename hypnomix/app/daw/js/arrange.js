@@ -4416,16 +4416,13 @@
             HX.select && HX.select(t.id, local.id);
           }
           if (Array.isArray(v.notes) && v.notes.length && (!HX.mcp.has || HX.mcp.has('midi_note_import_json_into_region'))) {
+            const importJson = (notes) => (HX.pianoRoll && HX.pianoRoll.notesToImportJson ? HX.pianoRoll.notesToImportJson(notes.map((n) => ({
+              t: n.t || 0, len: n.len || 0.5, pitch: n.pitch != null ? n.pitch : (n.p != null ? n.p : 60), vel: n.vel != null ? n.vel : (n.v != null ? n.v : 100), channel: n.channel,
+            }))) : { ticks_per_quarter: 480, time_signature: '4/4', channel_base: 'one', midi_events: notes.map((n) => ({
+              bar: Math.floor((n.t || 0) / 4) + 1, b: 1 + ((n.t || 0) % 4), n: n.pitch != null ? n.pitch : (n.p != null ? n.p : 60), v: n.vel != null ? n.vel : (n.v != null ? n.v : 100), l: n.len || 0.5, channel: n.channel || 1 })) });
             await HX.mcp.call('midi_note_import_json_into_region', {
               regionId: String(newId),
-              midi: {
-                notes: v.notes.map((n) => ({
-                  pitch: n.pitch != null ? n.pitch : (n.p != null ? n.p : 60),
-                  startBeats: n.t || 0,
-                  lengthBeats: n.len || 0.5,
-                  velocity: n.vel != null ? n.vel : (n.v != null ? n.v : 100),
-                })),
-              },
+              midi: importJson(v.notes),   // the engine's format is midi.midi_events (bar / b / n / v / l), not midi.notes
             }).catch(() => {});
           }
           HX.liveEngine && HX.liveEngine.refreshRegions && HX.liveEngine.refreshRegions();

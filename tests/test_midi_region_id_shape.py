@@ -12,6 +12,14 @@ class MidiRegionIdShapeTests(unittest.TestCase):
             src = (JS / name).read_text(encoding="utf-8")
             self.assertIn(f"({var}.created && {var}.created.regionId)", src, name)
 
+    def test_note_import_uses_midi_events(self):
+        """The engine refuses midi.notes ('Missing midi.midi_events'); the page's error was swallowed, leaving the clip empty."""
+        src = (JS / "arrange.js").read_text(encoding="utf-8")
+        i = src.index("midi_note_import_json_into_region")
+        block = src[i:i + 1800]
+        self.assertIn("midi_events", block)
+        self.assertNotIn("startBeats:", block)
+
 
 if __name__ == "__main__":
     unittest.main()
