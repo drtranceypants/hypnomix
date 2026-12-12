@@ -444,6 +444,10 @@
   .mr-mod-vco .mr-knob-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+  /* Wave 43: 4 + 3 knobs, the short second row spreads across the faceplate (no empty fourth column) */
+  .mr-rows .mr-mod-vco .mr-knob-grid > .mr-knob-wrap {
+    flex-basis: calc(25% - 4px);
+  }
   .mr-mod-vco    { grid-column: span 5; order: 1; }
   .mr-mod-lfo    { grid-column: span 4; order: 2; }
   .mr-mod-adsr   { grid-column: span 5; order: 3; }
@@ -604,6 +608,18 @@
 
 .mr-knob-grid.is-compact {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Wave 43: the VCO's 7 knobs wrap as a flex row so a short last row is spread evenly instead of
+   leaving empty grid cells on the right */
+.mr-mod-vco .mr-knob-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.mr-mod-vco .mr-knob-grid > .mr-knob-wrap {
+  flex: 1 0 calc(33.333% - 4px);
+  min-width: 0;
 }
 
 .mr-knob-wrap {
@@ -1317,6 +1333,20 @@
   font-weight: 700;
   letter-spacing: 0.03em;
   white-space: nowrap;
+  /* Wave 43: jack labels print above the patch-cable layer (.mr-cable-canvas, z-index 20) on a small
+     faceplate-coloured backing, so a cord leaving a jack never hides its name */
+  position: relative;
+  z-index: 21;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(22, 27, 35, 0.86);
+  line-height: 1.25;
+}
+.mr-finish-silver .mr-jack-lbl {
+  background: rgba(205, 212, 222, 0.92);
+}
+.mr-finish-silver .mr-jack-group.is-out .mr-jack-lbl {
+  background: rgba(18, 24, 34, 0.92);
 }
 
 /* ── Playable 2-Octave Mini-Keyboard Strip (hidden by default; toggled via toolbar Keys button) ── */
@@ -1505,4 +1535,22 @@
 @keyframes mr-rec-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
+}
+
+/* Wave 46: module names (code chip + title) print above the patch-cable layer (.mr-cable-canvas, z-index 20)
+   like the Wave 43 jack labels, so a cord resting across a second-row faceplate (DLY-2, CHAMBER REVERB)
+   never hides which module it is. The title gets the same small faceplate-coloured backing. */
+.mr-mod-head .mr-mod-code,
+.mr-mod-head .mr-mod-title {
+  position: relative;
+  z-index: 21;
+}
+.mr-mod-head .mr-mod-title {
+  padding: 0 3px;
+  margin: 0 -3px;
+  border-radius: 3px;
+  background: rgba(22, 27, 35, 0.86);
+}
+.mr-finish-silver .mr-mod-head .mr-mod-title {
+  background: rgba(205, 212, 222, 0.92);
 }

@@ -639,8 +639,9 @@
     const grid2 = (HX.css && HX.css('--grid2')) || grid1;
     const tx2 = (HX.css && HX.css('--tx2')) || '#a1a1aa';
     const mono = (HX.css && HX.css('--mono')) || 'monospace';
-    const themeId = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme) || 'dark';
-    const isLight = themeId === 'light' || themeId === 'paper';
+    const dsP = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset) || {};
+    const themeId = dsP.theme || 'dark';
+    const isLight = (themeId === 'light' || themeId === 'paper') && (!dsP.emulator || dsP.emulator === 'default');
 
     ctx.fillStyle = bg0;
     ctx.fillRect(0, 0, w, ch);

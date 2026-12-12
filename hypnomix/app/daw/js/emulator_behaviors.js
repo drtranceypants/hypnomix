@@ -1232,10 +1232,27 @@
       return 'ableton:unfold-all';
     }
 
+    if (!mod && !alt && !shift && key === 'Tab') {
+      const curV = (HX.S && HX.S.ui && HX.S.ui.view) || 'arrange';
+      const nextV = curV === 'session' ? 'arrange' : 'session';
+      if (typeof HX.setView === 'function') HX.setView(nextV);
+      else if (HX.S && HX.S.ui) HX.S.ui.view = nextV;
+      toast(nextV === 'session' ? 'Session View' : 'Arrangement View');
+      return 'ableton:tab-session-arrange';
+    }
+
     if (!mod && !alt && shift && key === 'Tab') {
-      if (typeof HX.toggleClipDeviceView === 'function') HX.toggleClipDeviceView();
-      else if (!clickEl('#devices .tab:not(.on)')) {
-        if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
+      if (typeof HX.toggleClipDeviceView === 'function') {
+        HX.toggleClipDeviceView();
+      } else {
+        const appEl = qs('#app');
+        const closed = !!(appEl && appEl.classList && appEl.classList.contains('bottom-min'));
+        const curTab = (HX.S && HX.S.ui && HX.S.ui.bottom) || 'devices';
+        const nextTab = curTab === 'clip' ? 'devices' : 'clip';
+        if (HX.S && HX.S.ui) HX.S.ui.bottom = nextTab;
+        if (closed && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+        clickEl('#bottom [data-b="' + nextTab + '"]');
+        if (typeof HX.emit === 'function') HX.emit('bottom');
       }
       toast('Toggled Clip / Device View');
       return 'ableton:clip-device-toggle';
@@ -1893,8 +1910,21 @@
         return 'logic:go-to-position';
       }
       if (low === 'e') {
-        if (typeof HX.togglePianoRoll === 'function') HX.togglePianoRoll();
-        else if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
+        if (typeof HX.togglePianoRoll === 'function') {
+          HX.togglePianoRoll();
+        } else {
+          const appEl = qs('#app');
+          const closed = !!(appEl && appEl.classList && appEl.classList.contains('bottom-min'));
+          const curTab = (HX.S && HX.S.ui && HX.S.ui.bottom) || 'devices';
+          if (!closed && curTab === 'clip') {
+            if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
+          } else {
+            if (HX.S && HX.S.ui) HX.S.ui.bottom = 'clip';
+            if (closed && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+            clickEl('#bottom [data-b="clip"]');
+            if (typeof HX.emit === 'function') HX.emit('bottom');
+          }
+        }
         return 'logic:toggle-editor';
       }
       if (low === 'b') {
@@ -2076,8 +2106,21 @@
         return 'gb:loop-region';
       }
       if (low === 'e') {
-        if (typeof HX.togglePianoRoll === 'function') HX.togglePianoRoll();
-        else if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
+        if (typeof HX.togglePianoRoll === 'function') {
+          HX.togglePianoRoll();
+        } else {
+          const appEl = qs('#app');
+          const closed = !!(appEl && appEl.classList && appEl.classList.contains('bottom-min'));
+          const curTab = (HX.S && HX.S.ui && HX.S.ui.bottom) || 'devices';
+          if (!closed && curTab === 'clip') {
+            if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
+          } else {
+            if (HX.S && HX.S.ui) HX.S.ui.bottom = 'clip';
+            if (closed && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+            clickEl('#bottom [data-b="clip"]');
+            if (typeof HX.emit === 'function') HX.emit('bottom');
+          }
+        }
         return 'gb:toggle-editor';
       }
       if (low === 'i') {
@@ -2176,6 +2219,21 @@
         setToolState({ reaperLock: nextLock });
         toast('Item Locking: ' + (nextLock ? 'On' : 'Off'));
         return 'reaper:toggle-lock';
+      }
+      if (low === 'f') {
+        const appEl = qs('#app');
+        const closed = !!(appEl && appEl.classList && appEl.classList.contains('bottom-min'));
+        const curTab = (HX.S && HX.S.ui && HX.S.ui.bottom) || 'devices';
+        if (!closed && curTab === 'devices') {
+          if (typeof HX.toggleBottom === 'function') HX.toggleBottom();
+        } else {
+          if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
+          if (closed && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+          clickEl('#bottom [data-b="devices"]');
+          if (typeof HX.emit === 'function') HX.emit('bottom');
+        }
+        toast('FX Chain toggled');
+        return 'reaper:toggle-fx';
       }
       if (low === 'r') {
         if (!clickEl('#btnLoop') && typeof HX.toggleLoop === 'function') HX.toggleLoop();

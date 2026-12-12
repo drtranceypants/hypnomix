@@ -18,7 +18,19 @@
   const PREV_THEME_KEY = 'hx_emulator_prev_theme';
   const PREV_SCHEME_KEY = 'hx_emulator_prev_scheme';
   const PREV_KEYMAP_KEY = 'hx_emulator_prev_keymap';
+  const PREV_WORKSPACE_KEY = 'hx_emulator_prev_workspace';
   const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  /* Authentic out-of-the-box workspace defaults (sidebars, bottom drawer, Inspector, Assistant)
+     matching each target DAW's real default layout. Switching back to 'default' restores prior panels. */
+  const DEFAULT_WORKSPACES = {
+    ableton: { browserOpen: true,  bottomOpen: true,  bottomTab: 'devices', dockOpen: false, logicInspector: false },
+    logic:   { browserOpen: false, bottomOpen: false, bottomTab: 'devices', dockOpen: false, logicInspector: true  },
+    gb:      { browserOpen: true,  bottomOpen: true,  bottomTab: 'devices', dockOpen: false, logicInspector: false },
+    pt:      { browserOpen: false, bottomOpen: false, bottomTab: 'devices', dockOpen: false, logicInspector: false },
+    fl:      { browserOpen: true,  bottomOpen: false, bottomTab: 'clip',    dockOpen: false, logicInspector: false },
+    reaper:  { browserOpen: false, bottomOpen: false, bottomTab: 'devices', dockOpen: false, logicInspector: false },
+  };
 
   const EMULATORS = [
     {
@@ -473,12 +485,56 @@
       const curKeymap = typeof HX.getKeymap === 'function' ? HX.getKeymap() : readStorage('hx_keymap');
       if (curKeymap) writeStorage(PREV_KEYMAP_KEY, curKeymap);
     }
+    if (readStorage(PREV_WORKSPACE_KEY) == null) {
+      const appEl = query('#app');
+      if (appEl && appEl.classList) {
+        const ws = {
+          browserMin: appEl.classList.contains('browser-min'),
+          bottomMin: appEl.classList.contains('bottom-min'),
+          dockMin: appEl.classList.contains('dock-min'),
+          bottomTab: (HX.S && HX.S.ui && HX.S.ui.bottom) || 'devices',
+        };
+        try { writeStorage(PREV_WORKSPACE_KEY, JSON.stringify(ws)); } catch (_) {}
+      }
+    }
+  }
+
+  function applyWorkspaceDefaults(emuId) {
+    const cfg = DEFAULT_WORKSPACES[emuId];
+    if (!cfg) return;
+    const appEl = query('#app');
+    if (appEl && appEl.classList) {
+      appEl.classList.toggle('browser-min', !cfg.browserOpen);
+      appEl.classList.toggle('bottom-min', !cfg.bottomOpen);
+      appEl.classList.toggle('dock-min', !cfg.dockOpen);
+    }
+    if (HX.S && HX.S.ui) {
+      HX.S.ui.bottomOpen = !!cfg.bottomOpen;
+      if (cfg.bottomTab) HX.S.ui.bottom = cfg.bottomTab;
+    }
+    if (cfg.bottomOpen && cfg.bottomTab) {
+      const tabBtn = query('#bottom [data-b="' + cfg.bottomTab + '"]');
+      if (tabBtn && typeof tabBtn.click === 'function') {
+        try { tabBtn.click(); } catch (_) {}
+      }
+      if (typeof HX.flushDevicesIfVisible === 'function') {
+        try { HX.flushDevicesIfVisible(); } catch (_) {}
+      }
+    }
+    toolState.logicInspectorOpen = (emuId === 'logic') && !!cfg.logicInspector;
+    if (typeof HX.syncPanelToggles === 'function') {
+      try { HX.syncPanelToggles(); } catch (_) {}
+    }
+    if (typeof HX.reflowToolbars === 'function') {
+      try { HX.reflowToolbars(); } catch (_) {}
+    }
   }
 
   function restorePreviousState() {
     const prevKeymap = readStorage(PREV_KEYMAP_KEY);
     const prevTheme = readStorage(PREV_THEME_KEY);
     const prevScheme = readStorage(PREV_SCHEME_KEY);
+    const prevWsRaw = readStorage(PREV_WORKSPACE_KEY);
 
     if (prevKeymap && typeof HX.setKeymap === 'function') {
       HX.setKeymap(prevKeymap);
@@ -489,10 +545,28 @@
     if (prevScheme && HX.themes && typeof HX.themes.setScheme === 'function') {
       HX.themes.setScheme(prevScheme);
     }
+    if (prevWsRaw) {
+      try {
+        const ws = JSON.parse(prevWsRaw);
+        const appEl = query('#app');
+        if (appEl && appEl.classList && ws && typeof ws === 'object') {
+          if (typeof ws.browserMin === 'boolean') appEl.classList.toggle('browser-min', ws.browserMin);
+          if (typeof ws.bottomMin === 'boolean') appEl.classList.toggle('bottom-min', ws.bottomMin);
+          if (typeof ws.dockMin === 'boolean') appEl.classList.toggle('dock-min', ws.dockMin);
+        }
+        if (HX.S && HX.S.ui) {
+          if (typeof ws.bottomMin === 'boolean') HX.S.ui.bottomOpen = !ws.bottomMin;
+          if (ws.bottomTab) HX.S.ui.bottom = ws.bottomTab;
+        }
+        if (typeof HX.syncPanelToggles === 'function') HX.syncPanelToggles();
+        if (typeof HX.flushDevicesIfVisible === 'function') HX.flushDevicesIfVisible();
+      } catch (_) {}
+    }
 
     removeStorage(PREV_THEME_KEY);
     removeStorage(PREV_SCHEME_KEY);
     removeStorage(PREV_KEYMAP_KEY);
+    removeStorage(PREV_WORKSPACE_KEY);
   }
 
   function createEl(tag, attrs, children) {
@@ -1636,6 +1710,21 @@
       createEl('div', { className: 'emu-insp-strip' }, [
         createEl('div', { className: 'emu-insp-strip-hdr', textContent: 'Audio FX' }),
         createEl('div', { id: 'logicInspInserts', className: 'emu-insp-inserts' }),
+        createEl('div', { className: 'emu-insp-io' }, [
+          createEl('div', { className: 'emu-insp-strip-hdr', textContent: 'Sends & Routing' }),
+          createEl('div', { className: 'emu-insp-io-pill' }, [
+            createEl('small', { textContent: 'Sends' }),
+            createEl('span', { textContent: 'Bus 1 · Reverb' }),
+          ]),
+          createEl('div', { className: 'emu-insp-io-pill' }, [
+            createEl('small', { textContent: 'Output' }),
+            createEl('span', { textContent: 'Stereo Out' }),
+          ]),
+          createEl('div', { className: 'emu-insp-io-pill' }, [
+            createEl('small', { textContent: 'Auto' }),
+            createEl('span', { textContent: 'Read' }),
+          ]),
+        ]),
         createEl('div', { className: 'emu-insp-strip-ctl' }, [
           createEl('div', { className: 'emu-insp-row' }, [
             createEl('span', { className: 'emu-insp-k', textContent: 'Pan' }),
@@ -2712,6 +2801,8 @@
     const cur = get();
     const devRoot = query('#devices');
     if (devRoot && devRoot.dataset) {
+      const bTab = (HX.S && HX.S.ui && HX.S.ui.bottom) || 'devices';
+      devRoot.dataset.emuBottomTab = bTab;
       if (cur === 'logic' || cur === 'gb') {
         devRoot.dataset.emuPanel = 'smart-controls';
       } else if (cur === 'pt') {
@@ -2724,8 +2815,15 @@
     if (devTabBtn) {
       const label = (cur === 'logic' || cur === 'gb')
         ? 'Smart Controls'
-        : (cur === 'pt' ? 'Inserts' : 'Devices');
+        : (cur === 'pt' ? 'Inserts' : (cur === 'reaper' ? 'FX Chain' : 'Devices'));
       setTextIfChanged(devTabBtn, label);
+    }
+    const clipTabBtn = query('#devices .dev-head .seg button[data-b="clip"]');
+    if (clipTabBtn) {
+      const clipLbl = (cur === 'logic' || cur === 'gb')
+        ? 'Editors'
+        : (cur === 'fl' ? 'Piano Roll' : (cur === 'reaper' ? 'MIDI Editor' : 'Clip'));
+      setTextIfChanged(clipTabBtn, clipLbl);
     }
   }
 
@@ -2740,6 +2838,174 @@
     };
     guarded._emuGbGuarded = true;
     HX.setView = guarded;
+  }
+
+  let flRackEl = null;
+  const flRackSteps = Object.create(null);
+
+  function getFlStepsForTrack(t, idx) {
+    if (!flRackSteps[t.id]) {
+      const arr = new Array(16).fill(false);
+      if (idx === 0) [0, 4, 8, 12].forEach((i) => { arr[i] = true; });
+      else if (idx === 1) [2, 6, 10, 14].forEach((i) => { arr[i] = true; });
+      else if (idx === 3) [4, 12].forEach((i) => { arr[i] = true; });
+      else if (idx === 4) [0, 2, 4, 6, 8, 10, 12, 14].forEach((i) => { arr[i] = true; });
+      flRackSteps[t.id] = arr;
+    }
+    return flRackSteps[t.id];
+  }
+
+  /* keep FL Channel Rack pan knobs turning live while a pan is dragged (rack rows only rebuild on session changes) */
+  if (typeof HX.on === 'function') {
+    HX.on('param', (op) => {
+      if (!op || op.param !== 'pan' || !flRackEl || flRackEl.hidden) return;
+      const k = flRackEl.querySelector('.fl-rack-pan[data-track-id="' + String(op.trackId).replace(/"/g, '') + '"]');
+      const tr = k && typeof HX.track === 'function' ? HX.track(op.trackId) : null;
+      if (!k || !tr) return;
+      const v = typeof tr.pan === 'number' ? tr.pan : 0;
+      k.style.setProperty('--fl-pan', String(v));
+      k.setAttribute('aria-valuenow', String(v));
+    });
+  }
+
+  function syncFlChannelRack() {
+    const cur = get();
+    const curView = (HX.S && HX.S.ui && HX.S.ui.view) || '';
+    const host = query('#viewSession');
+    if (!host) return;
+    const show = cur === 'fl' && curView === 'session';
+    if (host.classList) host.classList.toggle('has-fl-rack', show);
+    if (!show) {
+      if (flRackEl) flRackEl.hidden = true;
+      return;
+    }
+    if (!flRackEl || flRackEl.parentNode !== host) {
+      flRackEl = query('#flChannelRackPane') || createEl('div', {
+        id: 'flChannelRackPane',
+        className: 'emu-fl-rack',
+        role: 'region',
+        'aria-label': 'FL Studio Channel Rack',
+      });
+      if (flRackEl.parentNode !== host) host.appendChild(flRackEl);
+    }
+    flRackEl.hidden = false;
+    const tracks = (HX.S && HX.S.session && Array.isArray(HX.S.session.tracks)) ? HX.S.session.tracks : [];
+    const selId = (HX.S && HX.S.ui && HX.S.ui.trackId) || '';
+    const patNum = (toolState.flPattern || 1);
+
+    flRackEl.innerHTML = '';
+    const flSwingVal = Number(toolState.flSwing || 0);
+    const flGroupVal = String(toolState.flGroup || 'All');
+    const swingLbl = createEl('span', { className: 'fl-rack-swing-lbl', textContent: 'Swing ' + flSwingVal + '%' });
+    const swingSlider = createEl('input', {
+      type: 'range',
+      className: 'fl-rack-swing',
+      min: '0',
+      max: '100',
+      step: '1',
+      value: String(flSwingVal),
+      'aria-label': 'Channel Rack Swing',
+      onInput: (ev) => {
+        const v = parseInt(ev.target.value, 10) || 0;
+        toolState.flSwing = v;
+        swingLbl.textContent = 'Swing ' + v + '%';
+      },
+    });
+    const grpSel = createEl('select', {
+      className: 'fl-rack-group-sel',
+      'aria-label': 'Channel Rack filter group',
+      onChange: (ev) => {
+        toolState.flGroup = ev.target.value;
+        syncFlChannelRack();
+      },
+    }, ['All', 'Audio', 'MIDI / Synth'].map((g) => createEl('option', { value: g, selected: g === flGroupVal, textContent: g })));
+    const hdr = createEl('div', { className: 'fl-rack-hdr' }, [
+      createEl('span', { className: 'fl-rack-title', textContent: 'Channel rack — Pattern ' + patNum }),
+      grpSel,
+      createEl('div', { className: 'fl-rack-swing-wrap' }, [swingLbl, swingSlider]),
+      createEl('div', { className: 'fl-rack-hdr-ctls' }, [
+        createEl('button', {
+          type: 'button', className: 'fl-rack-btn', textContent: '− Pat',
+          onClick: () => { toolState.flPattern = Math.max(1, (toolState.flPattern || 1) - 1); syncFlChannelRack(); },
+        }),
+        createEl('span', { className: 'fl-rack-pat-badge', textContent: 'PAT ' + patNum }),
+        createEl('button', {
+          type: 'button', className: 'fl-rack-btn', textContent: '+ Pat',
+          onClick: () => { toolState.flPattern = Math.min(16, (toolState.flPattern || 1) + 1); syncFlChannelRack(); },
+        }),
+        createEl('button', {
+          type: 'button', className: 'fl-rack-btn', textContent: 'Piano Roll (F7)',
+          onClick: () => toggleBottomTab('clip'),
+        }),
+        createEl('button', {
+          type: 'button', className: 'fl-rack-btn primary', textContent: '+ Channel',
+          onClick: () => { if (typeof HX.addTrack === 'function') HX.addTrack('midi'); },
+        }),
+      ]),
+    ]);
+    flRackEl.appendChild(hdr);
+
+    const list = createEl('div', { className: 'fl-rack-rows' });
+    tracks.forEach((t, idx) => {
+      if (!t || t.isMaster || t.isReturn) return;
+      if (flGroupVal === 'Audio' && t.kind === 'midi') return;
+      if (flGroupVal === 'MIDI / Synth' && t.kind !== 'midi') return;
+      const steps = getFlStepsForTrack(t, idx);
+      const isSel = t.id === selId;
+      const led = createEl('button', {
+        type: 'button',
+        className: 'fl-rack-led' + (!t.mute ? ' on' : ''),
+        title: (t.mute ? 'Unmute ' : 'Mute ') + t.name,
+        'aria-pressed': String(!t.mute),
+        onClick: () => { if (typeof HX.edit === 'function') HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name); syncFlChannelRack(); },
+      });
+      const vol = createEl('input', {
+        type: 'range', className: 'fl-rack-vol', min: '0', max: '1', step: '0.01',
+        value: String(HX.dbToPos ? HX.dbToPos(t.faderDb) : 0.75),
+        'aria-label': t.name + ' volume',
+        onInput: (ev) => {
+          const db = HX.posToDb ? Math.round(HX.posToDb(parseFloat(ev.target.value)) * 10) / 10 : 0;
+          if (typeof HX.edit === 'function') HX.edit({ trackId: t.id, param: 'fader' }, db, t.name + ' volume');
+        },
+      });
+      const panVal = typeof t.pan === 'number' ? t.pan : 0;
+      const panKnob = createEl('span', {
+        className: 'fl-rack-pan', role: 'slider', tabindex: '0',
+        'aria-label': t.name + ' pan', 'aria-valuemin': '-1', 'aria-valuemax': '1', 'aria-valuenow': String(panVal),
+        'data-track-id': t.id,
+        title: 'Pan ' + (HX.fmtPan ? HX.fmtPan(panVal) : panVal) + ' · drag up/down, double-click = centre',
+      });
+      panKnob.style.setProperty('--fl-pan', String(panVal));
+      if (typeof HX.bindDrag === 'function') {
+        HX.bindDrag(panKnob, () => ({ trackId: t.id, param: 'pan' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 0, label: (op, v) => t.name + ' pan ' + (HX.fmtPan ? HX.fmtPan(v) : v) });
+      }
+      const mixNum = createEl('span', { className: 'fl-rack-mixnum', title: 'Mixer Track ' + (idx + 1), textContent: String(idx + 1) });
+      const chBtn = createEl('button', {
+        type: 'button',
+        className: 'fl-rack-ch' + (isSel ? ' sel' : ''),
+        textContent: t.name || ('Channel ' + (idx + 1)),
+        onClick: () => { if (typeof HX.select === 'function') HX.select(t.id); syncFlChannelRack(); },
+      });
+      chBtn.style.borderLeftColor = t.color || '#ffaa5c';
+
+      const stepGrid = createEl('div', { className: 'fl-rack-steps', role: 'group', 'aria-label': t.name + ' 16-step sequencer' });
+      for (let s = 0; s < 16; s++) {
+        const beatGrp = Math.floor(s / 4) % 2 === 1 ? ' alt' : '';
+        const sb = createEl('button', {
+          type: 'button',
+          className: 'fl-step' + beatGrp + (steps[s] ? ' on' : ''),
+          'aria-label': t.name + ' step ' + (s + 1),
+          'aria-pressed': String(!!steps[s]),
+          onClick: () => { steps[s] = !steps[s]; sb.classList.toggle('on', steps[s]); sb.setAttribute('aria-pressed', String(steps[s])); },
+        });
+        stepGrid.appendChild(sb);
+      }
+
+      list.appendChild(createEl('div', { className: 'fl-rack-row' + (isSel ? ' sel' : '') }, [
+        led, panKnob, vol, mixNum, chBtn, stepGrid,
+      ]));
+    });
+    flRackEl.appendChild(list);
   }
 
   function syncToolbarState() {
@@ -2980,6 +3246,7 @@
     if (cur === 'gb' || gbSmartDeckEl) syncGbSmartDeck();
     syncBottomPanelContext();
     if (cur === 'logic' || logicInspectorEl) syncLogicInspector();
+    if (cur === 'fl' || flRackEl) syncFlChannelRack();
     if (cur === 'pt') syncPtCounters();
   }
 
@@ -3090,8 +3357,13 @@
       if (prev !== 'default') {
         restorePreviousState();
       }
-    } else if (def.keymap && typeof HX.setKeymap === 'function') {
-      HX.setKeymap(def.keymap);
+    } else {
+      if (def.keymap && typeof HX.setKeymap === 'function') {
+        HX.setKeymap(def.keymap);
+      }
+      if (o.keepWorkspace !== true) {
+        applyWorkspaceDefaults(next);
+      }
     }
 
     installGbViewGuard();
@@ -3339,7 +3611,10 @@
       HX.on('tick', syncPtCounters);
       HX.on('view', syncToolbarState);
       HX.on('ui', syncToolbarState);
-      HX.on('bottom', syncToolbarState);
+      HX.on('bottom', () => {
+        syncToolbarState();
+        syncBottomPanelContext();
+      });
       HX.on('devices', () => {
         syncGbSmartDeck();
         syncBottomPanelContext();

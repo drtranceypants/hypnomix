@@ -107,6 +107,9 @@
     document.addEventListener('mouseover', (e) => {
       const el = e.target && e.target.closest ? e.target.closest('[data-info],[title],[data-hx-tip]') : null;
       if (!el) { hideTip(); return; }
+      if (el.dataset && el.dataset.info) {
+        if (!el.title) el.title = el.dataset.info;
+      }
       let txt = (el.dataset && (el.dataset.info || el.dataset.hxTip)) || '';
       if (el.hasAttribute && el.hasAttribute('title')) {
         const rawTitle = el.getAttribute('title') || '';
@@ -551,6 +554,13 @@
   /* ── views ── */
   let recordSavedBottom = null;
   let mixerSavedBottom = null;
+  if (HX.on) {
+    HX.on('emulator', () => {
+      mixerSavedBottom = null;
+      recordSavedBottom = null;
+      looperSavedBottom = null;
+    });
+  }
   let mixerDirty = false;
   let reviewSavedDock = null;
   let modularSavedPanels = null;

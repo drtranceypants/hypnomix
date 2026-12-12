@@ -77,7 +77,7 @@ html:root[data-emulator="logic"][data-theme][data-scheme] {
   --r3: 8px;
   --th-w: 268px;
   --hdr-w: 268px;
-  --hdr-col: 268px;
+  --hdr-col: 288px;
 
   --hl-top: rgba(255, 255, 255, 0.07);
   --hl-edge: rgba(255, 255, 255, 0.04);
@@ -374,7 +374,7 @@ html[data-emulator="logic"] #logicLcd .lcd-val,
 html[data-emulator="logic"] .emu-logic-lcd .lcd-val,
 html[data-emulator="logic"] #logicLcd .emu-lcd-val,
 html[data-emulator="logic"] .emu-logic-lcd .emu-lcd-val {
-  font: 700 12.5px/1.05 var(--mono);
+  font: 700 12px/1 var(--mono);
   color: #dbeeff;
   letter-spacing: 0.03em;
 }
@@ -387,6 +387,13 @@ html[data-emulator="logic"] .emu-logic-lcd .emu-lcd-lbl {
   color: #8ab4dc;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+html[data-emulator="logic"] #logicLcd button,
+html[data-emulator="logic"] .emu-logic-lcd button {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  height: auto !important;
 }
 
 /* Purple Count-In (1234) & Metronome in Logic Control Bar */
@@ -438,12 +445,72 @@ html[data-emulator="logic"] .emu-logic-inspector {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  justify-content: flex-start;
+  gap: 6px;
   padding: 6px;
-  background: #1f1f21;
+  background: #1d1f24;
   border-right: 1px solid var(--line);
   color: var(--tx1);
   overflow-y: auto;
+}
+
+/* Hide HypnoMix developer-style sublabel inside Logic Smart Controls */
+html[data-emulator="logic"] #devSub {
+  display: none;
+}
+
+/* Sleeker Logic-style track header utility bar (+ Track) */
+html[data-emulator="logic"] .arr-head-top {
+  min-height: 26px;
+  padding: 2px 6px;
+}
+
+/* Balanced Logic Inspector sections with authentic macOS graphite framing */
+html[data-emulator="logic"] #logicInspectorPane .emu-insp-box {
+  background: #262930;
+  border: 1px solid #14161a;
+  border-radius: 5px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+html[data-emulator="logic"] #logicInspectorPane .emu-insp-hdr {
+  padding: 4px 8px;
+  background: linear-gradient(180deg, #343842 0%, #2a2e36 100%);
+  border-bottom: 1px solid #16181d;
+  font: 600 11px/1.2 var(--ui);
+  color: var(--tx0);
+}
+
+/* Uniform Logic Mixer strip horizontal alignment & clean 11px channel names */
+html[data-emulator="logic"] .strip .s-ins {
+  min-height: var(--ins-h, auto) !important; /* Wave 35: hug the tallest strip's Audio FX stack (no dead gap above Sends) */
+}
+
+html[data-emulator="logic"] .strip.return .s-sends {
+  min-height: var(--sends-h, 88px) !important;
+}
+
+html[data-emulator="logic"] .strip .s-name {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+}
+
+/* Authentic Logic yellow/amber automation lane accent & clean single-knob pan row */
+html[data-emulator="logic"] .th.auto {
+  border-left: 3px solid #f0c419;
+}
+
+html[data-emulator="logic"] .strip .pan-stereo-val {
+  display: none !important;
+}
+
+html[data-emulator="logic"] .strip .pan-stereo-row {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: auto !important;
 }
 
 html[data-emulator="logic"] #logicInspectorPane[hidden],
@@ -499,14 +566,42 @@ html[data-emulator="logic"] .emu-logic-inspector .emu-insp-row strong {
 
 html[data-emulator="logic"] #logicInspectorPane .emu-insp-strip,
 html[data-emulator="logic"] .emu-logic-inspector .emu-insp-strip {
-  margin-top: auto;
-  padding: 6px;
-  background: #242426;
-  border: 1px solid #141416;
+  margin-top: 2px;
+  padding: 7px 6px;
+  background: #24262b;
+  border: 1px solid #141619;
   border-radius: 5px;
   display: flex;
   flex-direction: column;
+  flex: 0 0 auto;
   gap: 5px;
+}
+
+html[data-emulator="logic"] #logicInspectorPane .emu-insp-io {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid #2b303a;
+}
+
+html[data-emulator="logic"] #logicInspectorPane .emu-insp-io-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 6px;
+  background: #1a1c21;
+  border: 1px solid #121418;
+  border-radius: 3px;
+  font: 600 10.5px/1.2 var(--ui);
+  color: var(--tx1);
+}
+
+html[data-emulator="logic"] #logicInspectorPane .emu-insp-io-pill small {
+  color: var(--tx3);
+  font-size: 10.5px;
+  text-transform: uppercase;
 }
 
 /* Primary Tool + ⌘-Click Tool dual-selector boxes */
@@ -866,23 +961,49 @@ html[data-emulator="logic"] .th .th-name-row {
   min-width: 0;
 }
 
+html[data-emulator="logic"] .th .th-sub-row,
+html[data-emulator="logic"] .th .th-ctl2,
+html[data-emulator="logic"] .th .tog.tk {
+  display: none !important;
+}
+
 html[data-emulator="logic"] .th .th-mid-row {
   display: flex;
   align-items: center;
   gap: 2px;
   line-height: 1.15;
   min-width: 0;
+  overflow: hidden;
+}
+
+html[data-emulator="logic"] .th .th-mid-row .th-ctl {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 html[data-emulator="logic"] .th .th-mid-row .tog,
 html[data-emulator="logic"] .th .th-ctl .tog {
   height: 18px;
+  min-width: 18px;
   line-height: 16px;
+}
+
+html[data-emulator="logic"] .th .emu-logic-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  height: 14px;
+  font-size: 11px;
+  flex-shrink: 0;
 }
 
 html[data-emulator="logic"] .th .th-name b,
 html[data-emulator="logic"] .th .th-name-row b {
-  min-width: 80px;
+  min-width: 64px;
   font-size: 11.5px;
   line-height: 1.15;
   font-weight: 600;
@@ -895,10 +1016,10 @@ html[data-emulator="logic"] .th .th-name-row b {
 }
 
 html[data-emulator="logic"] .th .emu-logic-vol-slider {
-  width: 60px;
-  max-width: 60px;
-  min-width: 44px;
-  flex: 0 0 60px;
+  width: auto !important;
+  max-width: 58px !important;
+  min-width: 24px !important;
+  flex: 1 1 36px !important;
   height: 4px;
   accent-color: var(--logic-blue-hi);
 }
@@ -919,6 +1040,11 @@ html[data-emulator="logic"] .th .meter-v {
 }
 
 /* Horizontal mini volume fader & circular pan dial in Logic track header */
+html[data-emulator="logic"] .th .th-ctl2 {
+  gap: 3px;
+  padding-right: 4px;
+}
+
 html[data-emulator="logic"] .th .th-ctl2 .val,
 html[data-emulator="logic"] .th .emu-logic-vol {
   position: relative;
@@ -926,7 +1052,9 @@ html[data-emulator="logic"] .th .emu-logic-vol {
   background: linear-gradient(180deg, #151517 0%, #1d1d20 100%);
   border: 1px solid #121214;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.05);
-  padding: 0 7px;
+  padding: 0 5px;
+  min-width: 44px;
+  font-size: 10.5px;
   color: var(--tx1);
 }
 
@@ -1553,4 +1681,23 @@ html[data-emulator="logic"] #devices .dev-head .rack-chains-toggle {
   html[data-emulator="logic"] .emu-bar-logic .emu-sep {
     margin: 0 1px;
   }
+}
+
+/* Logic Pro Mixer Toolbar: hide Ableton-only Delay / CPU / X-Fade / Track Width clutter */
+html[data-emulator="logic"] .mx-bar .mx-delay-tog,
+html[data-emulator="logic"] .mx-bar .mx-cpu-tog,
+html[data-emulator="logic"] .mx-bar .mx-xf-tog,
+html[data-emulator="logic"] .mx-bar .hx-width-ctl {
+  display: none !important;
+}
+
+/* Wave 35: Logic return & Stereo Out readouts share the channel strips' baseline
+   (bottom-justified short footers used to drop their dB readouts a row lower) */
+html[data-emulator="logic"] .view-mixer .strip.return .s-foot,
+html[data-emulator="logic"] .view-mixer .strip.master .s-foot {
+  justify-content: flex-start;
+}
+html[data-emulator="logic"] .view-mixer .strip.master .s-foot {
+  min-height: var(--foot-h, 36px);
+  padding-top: 3px;
 }

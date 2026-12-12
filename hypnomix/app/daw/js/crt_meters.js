@@ -10,12 +10,43 @@
   const MODES = ['scope', 'fft', 'vu'];
   const MODE_LABELS = { scope: 'SCOPE', fft: 'FFT', vu: 'VU' };
 
-  const P31_BG = '#050d08';
-  const P31_BG_EDGE = '#020704';
-  const P31_GRID = '#1a5c32';
-  const P31_CORE = '#4dff88';
-  const P31_HOT = '#a8ffc4';
-  const P31_CLIP = '#ff4444';
+  /* Dark themes get the green P31 phosphor; light themes (Light, Paper, Session Classic) get a flat
+     studio-silver well with cobalt bars so the Light screen never shows harsh black boxes. */
+  const _backdropCache = new Map();
+  const _scanlineCache = new Map();
+  const LIGHT_THEMES = { light: 1, paper: 1, 'session-classic': 1 };
+  let P31_BG = '#050d08';
+  let P31_BG_EDGE = '#020704';
+  let P31_BG_CORE = '#091a0f';
+  let P31_GRID = '#1a5c32';
+  let P31_CORE = '#4dff88';
+  let P31_HOT = '#a8ffc4';
+  let P31_CLIP = '#ff4444';
+  let P31_TRACK = 'rgba(26, 92, 50, 0.28)';
+  let P31_TICK = 'rgba(26, 92, 50, 0.65)';
+  let P31_SCAN = 'rgba(0, 0, 0, 0.22)';
+  let paletteKey = '';
+  function syncCrtPalette() {
+    const ds = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset) || {};
+    const t = ds.theme || 'dark';
+    /* DAW layouts (GarageBand, Logic, ...) keep their own dark palette in every theme */
+    const light = !!LIGHT_THEMES[t] && (!ds.emulator || ds.emulator === 'default');
+    const key = light ? 'light' : 'dark';
+    if (key === paletteKey) return false;
+    paletteKey = key;
+    if (light) {
+      P31_BG = '#eef2f7'; P31_BG_EDGE = '#e3e8f0'; P31_BG_CORE = '#f6f8fb';
+      P31_GRID = '#8a9ab0'; P31_CORE = '#0284c7'; P31_HOT = '#0369a1'; P31_CLIP = '#dc2626';
+      P31_TRACK = 'rgba(30, 45, 75, 0.08)'; P31_TICK = 'rgba(30, 45, 75, 0.20)'; P31_SCAN = 'rgba(0, 0, 0, 0)';
+    } else {
+      P31_BG = '#050d08'; P31_BG_EDGE = '#020704'; P31_BG_CORE = '#091a0f';
+      P31_GRID = '#1a5c32'; P31_CORE = '#4dff88'; P31_HOT = '#a8ffc4'; P31_CLIP = '#ff4444';
+      P31_TRACK = 'rgba(26, 92, 50, 0.28)'; P31_TICK = 'rgba(26, 92, 50, 0.65)'; P31_SCAN = 'rgba(0, 0, 0, 0.22)';
+    }
+    _backdropCache.clear();
+    _scanlineCache.clear();
+    return true;
+  }
 
   const clamp = (v, a, b) => (!Number.isFinite(v) ? a : v < a ? a : v > b ? b : v);
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -357,8 +388,6 @@
   }
 
   /* ── P31 CRT Drawing Primitives (cached backdrop + scanlines per size) ── */
-  const _backdropCache = new Map();
-  const _scanlineCache = new Map();
 
   function getCachedBackdrop(w, h) {
     if (typeof document === 'undefined' || !document.createElement) return null;
@@ -375,7 +404,7 @@
     if (!g) return null;
     if (typeof g.createRadialGradient === 'function') {
       const grad = g.createRadialGradient(iw * 0.5, ih * 0.5, 2, iw * 0.5, ih * 0.5, Math.max(iw, ih) * 0.72);
-      grad.addColorStop(0, '#091a0f');
+      grad.addColorStop(0, P31_BG_CORE);
       grad.addColorStop(0.68, P31_BG);
       grad.addColorStop(1, P31_BG_EDGE);
       g.fillStyle = grad;
@@ -400,7 +429,7 @@
     c.height = ih;
     const g = c.getContext && c.getContext('2d');
     if (!g) return null;
-    g.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    g.fillStyle = P31_SCAN;
     for (let y = 1; y < ih; y += 2) {
       g.fillRect(0, y, iw, 1);
     }
@@ -416,7 +445,7 @@
     }
     if (typeof ctx.createRadialGradient === 'function') {
       const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 2, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
-      grad.addColorStop(0, '#091a0f');
+      grad.addColorStop(0, P31_BG_CORE);
       grad.addColorStop(0.68, P31_BG);
       grad.addColorStop(1, P31_BG_EDGE);
       ctx.fillStyle = grad;
@@ -433,7 +462,7 @@
       return;
     }
     ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    ctx.fillStyle = P31_SCAN;
     for (let y = 1; y < h; y += 2) {
       ctx.fillRect(0, y, w, 1);
     }
@@ -678,11 +707,11 @@
 
     const drawChannelBar = (y, normVal) => {
       /* Unlit phosphor segment track */
-      ctx.fillStyle = 'rgba(26, 92, 50, 0.28)';
+      ctx.fillStyle = P31_TRACK;
       ctx.fillRect(padX, y, barMaxW, barH);
 
       /* Tick marks */
-      ctx.fillStyle = 'rgba(26, 92, 50, 0.65)';
+      ctx.fillStyle = P31_TICK;
       [0.25, 0.5, 0.72, 0.86].forEach((u) => {
         ctx.fillRect(padX + barMaxW * u, y, 1, barH);
       });
@@ -735,6 +764,11 @@
     ['transport', 'play', 'param', 'devices', 'select', 'theme', 'emulator', 'session'].forEach((ev) => {
       HX.on(ev, wakeCrtLoop);
     });
+    HX.on('theme', syncCrtPalette);
+  }
+  if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.documentElement) {
+    new MutationObserver(() => { if (syncCrtPalette()) wakeCrtLoop(); })
+      .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-emulator'] });
   }
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('visibilitychange', () => {
@@ -744,6 +778,7 @@
 
   function rafTick(now) {
     rafHandle = null;
+    syncCrtPalette();
     const tNow = Number.isFinite(now) ? now : (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
     const dt = lastFrameMs ? clamp((tNow - lastFrameMs) / 1000, 0.001, 0.1) : 1 / 60;
     lastFrameMs = tNow;

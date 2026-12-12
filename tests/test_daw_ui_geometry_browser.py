@@ -385,6 +385,608 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_native_daw_modern_ui_and_light_theme_invariants(self):
+        """Real-browser CI regression gate for Native HypnoMix Studio (Dark & Light, 1440x900 & 1280x800)."""
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+                page = ctx.new_page()
+                page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
+                page.evaluate("() => { HX.emulator.set('default', { silent: true }); if (HX.layoutMode) HX.layoutMode.set('advanced'); }")
+                page.wait_for_timeout(120)
+
+                # 1. Assistant must use clean sans-serif, never serif
+                as_font = page.evaluate("""() => {
+                    const el = document.querySelector('#assistant .msg.ai, #assistant .as-head .t');
+                    return el ? getComputedStyle(el).fontFamily.toLowerCase() : '';
+                }""")
+                self.assertNotIn("georgia", as_font, f"Assistant must use sans-serif, got: {as_font}")
+                self.assertNotIn("iowan", as_font, f"Assistant must use sans-serif, got: {as_font}")
+
+                # 2. Native Browser must put Categories above Collections
+                br_order = page.evaluate("""() => {
+                    const labels = Array.from(document.querySelectorAll('#browser .br-group.label')).map(e => e.textContent.trim().toLowerCase());
+                    return { labels, catIdx: labels.indexOf('categories'), colIdx: labels.indexOf('collections') };
+                }""")
+                self.assertTrue(br_order["catIdx"] >= 0 and (br_order["colIdx"] < 0 or br_order["catIdx"] < br_order["colIdx"]), f"Categories must come before Collections in native DAW: {br_order}")
+
+                # 3. Mixer & Session Track Width readouts must use % (never raw px)
+                for view in ("mixer", "session"):
+                    page.evaluate(f"() => {{ HX.setView('{view}'); }}")
+                    page.wait_for_timeout(100)
+                    wtxt = page.evaluate("() => (document.querySelector('#view' + ('" + view + "'[0].toUpperCase() + '" + view + "'.slice(1)) + ' .hx-width-val')?.textContent || '').trim()")
+                    if wtxt:
+                        self.assertIn("%", wtxt, f"Native {view} Track Width must use %, got: {wtxt}")
+                        self.assertNotIn("px", wtxt.lower(), f"Native {view} Track Width must not expose px: {wtxt}")
+
+                # 4. Light-theme meter background (--m-bg) must be a light surface (luminance > 180), never dark navy/black
+                page.evaluate("() => { document.documentElement.dataset.theme = 'light'; }")
+                page.wait_for_timeout(80)
+                mbg = page.evaluate("() => getComputedStyle(document.documentElement).getPropertyValue('--m-bg').trim()")
+                self.assertTrue(mbg.startswith("#") and len(mbg) == 7, f"Expected hex --m-bg in light theme, got: {mbg}")
+                r, g, b = int(mbg[1:3], 16), int(mbg[3:5], 16), int(mbg[5:7], 16)
+                self.assertGreater((r + g + b) / 3, 180, f"Light theme --m-bg must be light studio silver, not dark block: {mbg}")
+
+                ctx.close()
+            finally:
+                browser.close()
+
+
+    # ------------------------------------------------------------------ helpers for the ratchet tests
+    def _open_page(self, p, width=1440, height=900):
+        try:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+        except Exception:
+            browser = p.chromium.launch(headless=True)
+        ctx = browser.new_context(viewport={"width": width, "height": height})
+        page = ctx.new_page()
+        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+        page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+        page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
+        page.evaluate("() => { document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove()); if (HX.layoutMode) HX.layoutMode.set('advanced'); }")
+        return browser, page
+
+    @staticmethod
+    def _set_theme(page, theme):
+        page.evaluate(
+            "(t) => { if (t === 'light') document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme; if (HX.emit) HX.emit('theme'); }",
+            theme,
+        )
+        page.wait_for_timeout(250)
+
+    # JS hook: record arrangement-canvas text (with the pixel underneath it) and the 5x5 fade-handle outlines.
+    _ARR_CANVAS_HOOK = """() => {
+        window.__arrText = []; window.__arrHandles = [];
+        const P = CanvasRenderingContext2D.prototype;
+        if (!P.__hxOrig) P.__hxOrig = { fillText: P.fillText, strokeRect: P.strokeRect };
+        const onLanes = (ctx) => ctx.canvas && ctx.canvas.parentElement && ctx.canvas.parentElement.classList.contains('arr-lanes');
+        P.fillText = function (t, x, y) {
+            try {
+                if (onLanes(this)) {
+                    const tr = this.getTransform();
+                    const d = this.getImageData(Math.round(tr.a * (x + 4) + tr.e), Math.round(tr.d * y + tr.f), 1, 1).data;
+                    window.__arrText.push({ t: String(t), fs: String(this.fillStyle), ga: this.globalAlpha, bg: [d[0], d[1], d[2]], font: this.font });
+                }
+            } catch (e) {}
+            return P.__hxOrig.fillText.apply(this, arguments);
+        };
+        P.strokeRect = function (x, y, w, h) {
+            try { if (onLanes(this) && w === 5 && h === 5) window.__arrHandles.push([x, y]); } catch (e) {}
+            return P.__hxOrig.strokeRect.apply(this, arguments);
+        };
+    }"""
+
+    # ------------------------------------------------------------------ 1. light-mode flat meter wells
+    def test_light_mode_meter_wells_are_flat_and_light(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        lum_js = """(css) => {
+            const m = (css || '').match(/[\\d.]+/g) || [];
+            const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+            return 0.2126 * lin(+m[0]) + 0.7152 * lin(+m[1]) + 0.0722 * lin(+m[2]);
+        }"""
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                page.evaluate("() => HX.setView('mixer')")
+                page.wait_for_timeout(300)
+
+                # Dark default: sanity-check that the wells are dark so the light assertions below prove a real switch.
+                dark = page.evaluate("() => [...document.querySelectorAll('.hx-crt-bezel')].map(e => getComputedStyle(e).backgroundColor)")
+                self.assertTrue(dark, "expected .hx-crt-bezel elements in the DOM")
+                for bg in dark:
+                    self.assertLess(page.evaluate(f"(c) => ({lum_js})(c)", bg), 0.25, f"dark theme CRT bezel should stay dark: {bg}")
+
+                self._set_theme(page, "light")
+                page.evaluate("() => HX.setView('mixer')")
+                page.wait_for_timeout(300)
+
+                bez = page.evaluate("""() => [...document.querySelectorAll('.hx-crt-bezel')].map(e => {
+                    const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+                    const glass = e.querySelector('.hx-crt-glass');
+                    const gcs = glass ? getComputedStyle(glass) : null;
+                    return { bg: cs.backgroundColor, vis: r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden',
+                             glassImg: gcs ? gcs.backgroundImage : 'none', glassBg: gcs ? gcs.backgroundColor : 'rgba(0, 0, 0, 0)' };
+                })""")
+                self.assertTrue(bez, "expected .hx-crt-bezel elements in the DOM")
+                # Some wells live in panels that are collapsed in the mixer view (0x0); the flat-light rule must hold for every
+                # well in the DOM, visible or not, so the first time one is shown it is already light.
+                for b in bez:
+                    lum = page.evaluate(f"(c) => ({lum_js})(c)", b["bg"])
+                    self.assertGreater(lum, 0.5, f"light-theme .hx-crt-bezel must be a flat light well, got {b['bg']} (L={lum:.3f}, visible={b['vis']})")
+                    self.assertEqual(b["glassImg"], "none", f"light-theme .hx-crt-glass must have no vignette/gradient: {b}")
+                    self.assertLess(float((b["glassBg"].split(",")[3].strip(" )") if b["glassBg"].count(",") == 3 else 1)), 0.01, f"light-theme .hx-crt-glass must be transparent: {b}")
+
+                # Mixer strip meter canvases (drawn by crt_meters.js): centre pixel must be a light surface.
+                px = page.evaluate("""() => {
+                    const out = [];
+                    for (const c of document.querySelectorAll('.strip canvas.meter')) {
+                        const r = c.getBoundingClientRect();
+                        if (r.width < 4 || r.height < 4 || !c.width || !c.height) continue;
+                        const d = c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data;
+                        out.push([d[0], d[1], d[2], d[3]]);
+                    }
+                    return out;
+                }""")
+                self.assertTrue(px, "expected visible strip meter canvases in the mixer view")
+                for rgba in px:
+                    self.assertTrue(all(ch > 180 for ch in rgba[:3]), f"light-theme meter canvas centre pixel must be light, got {rgba}")
+            finally:
+                browser.close()
+
+    # ------------------------------------------------------------------ 2. WCAG clip-title readability
+    def test_arrangement_clip_titles_meet_wcag_contrast_in_dark_and_light(self) -> None:
+        """Every clip title drawn on the arrangement canvas must reach WCAG AA (4.5:1, or 3:1 for large text).
+
+        Clip titles are painted with ctx.fillText on the lanes canvas (no DOM node), so the hook records each title's
+        fillStyle and the real pixel underneath it just before it is painted.
+        """
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                page.evaluate("() => HX.setView('arrange')")
+                page.evaluate(self._ARR_CANVAS_HOOK)
+                names = page.evaluate("() => { const n = new Set(); HX.S.session.tracks.forEach(t => (t.clips || []).forEach(c => c.name && n.add(c.name))); return [...n]; }")
+                if not names:
+                    self.skipTest("default demo project has no clips to measure")
+                offenders = []
+                for theme in ("dark", "light"):
+                    self._set_theme(page, theme)
+                    page.evaluate("() => { HX.setView('arrange'); window.__arrText = []; HX.arrange.dirty = true; }")
+                    page.wait_for_timeout(350)
+                    rows = page.evaluate("""(names) => {
+                        const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+                        const L = (r, g, b) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+                        const cv = document.createElement('canvas').getContext('2d');
+                        const out = [];
+                        for (const rec of window.__arrText) {
+                            if (!names.some((n) => rec.t.startsWith(n))) continue;
+                            cv.fillStyle = '#000'; cv.fillStyle = rec.fs;          // normalise hex/rgba/named colours
+                            const norm = cv.fillStyle;
+                            let r, g, b, a = 1;
+                            if (norm[0] === '#') { r = parseInt(norm.slice(1, 3), 16); g = parseInt(norm.slice(3, 5), 16); b = parseInt(norm.slice(5, 7), 16); }
+                            else { const m = norm.match(/[\\d.]+/g).map(Number); [r, g, b] = m; if (m.length > 3) a = m[3]; }
+                            a *= rec.ga;
+                            const bg = rec.bg;
+                            const fr = r * a + bg[0] * (1 - a), fg = g * a + bg[1] * (1 - a), fb = b * a + bg[2] * (1 - a);
+                            const l1 = L(fr, fg, fb), l2 = L(bg[0], bg[1], bg[2]);
+                            const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+                            const px = parseFloat((rec.font.match(/([\\d.]+)px/) || [0, 12])[1]);
+                            const bold = /^(bold|[6-9]00)\\b/.test(rec.font.trim());
+                            const large = px >= 18.66 || (bold && px >= 14);
+                            out.push({ title: rec.t, ink: norm, a, bg, ratio, need: large ? 3 : 4.5, px });
+                        }
+                        return out;
+                    }""", names)
+                    self.assertTrue(rows, f"no clip titles were painted in the {theme} theme")
+                    for r in rows:
+                        if r["ratio"] < r["need"]:
+                            offenders.append(f"{theme}: '{r['title']}' ink {r['ink']} (a={r['a']:.2f}) on rgb{tuple(r['bg'])} = {r['ratio']:.2f}:1 < {r['need']}:1 at {r['px']}px")
+                uniq = sorted(set(offenders))
+                self.assertFalse(
+                    uniq,
+                    "APP BUG: clip titles below WCAG AA (%d distinct, showing 8):\n  %s" % (len(uniq), "\n  ".join(uniq[:8])),
+                )
+            finally:
+                browser.close()
+
+    # ------------------------------------------------------------------ 3. no fade-handle clutter at rest
+    def test_fade_handles_hidden_at_rest_and_shown_on_hover(self) -> None:
+        """Fade handles are painted (6x6 squares, 5x5 outline) on the arrangement canvas only for the selected or hovered clip."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                page.evaluate("() => { HX.setView('arrange'); if (HX.clearClipSelection) HX.clearClipSelection(); HX.S.ui.clipId = null; }")
+                page.evaluate(self._ARR_CANVAS_HOOK)
+                page.mouse.move(5, 5)
+                page.wait_for_timeout(150)
+                page.evaluate("() => { window.__arrHandles = []; HX.arrange.dirty = true; }")
+                page.wait_for_timeout(350)
+                sel = page.evaluate("() => (HX.selectedClipIds ? HX.selectedClipIds() : []).length")
+                self.assertEqual(sel, 0, "test precondition: no clip may be selected")
+                self.assertEqual(page.evaluate("() => HX.arrange.hover"), None)
+                rest = page.evaluate("() => window.__arrHandles.length")
+                self.assertEqual(rest, 0, f"fade handles must be invisible at rest, saw {rest} handle outlines")
+
+                # Find an audio clip under the pointer by sweeping the lanes with real hover hit-testing.
+                spot = page.evaluate("""() => {
+                    const w = document.querySelector('.arr-lanes'), b = w.getBoundingClientRect();
+                    for (let y = b.top + 6; y < b.bottom - 4; y += 6) {
+                        for (let x = b.left + 6; x < b.right - 4; x += 12) {
+                            w.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true }));
+                            const id = HX.arrange.hover;
+                            if (!id) continue;
+                            const f = HX.findClip(id);
+                            if (f && f.clip.kind === 'audio') return { x, y, id };
+                        }
+                    }
+                    return null;
+                }""")
+                self.assertIsNotNone(spot, "could not find a hoverable audio clip in the demo project")
+                page.mouse.move(5, 5)
+                page.wait_for_timeout(150)
+                page.mouse.move(spot["x"], spot["y"])
+                page.wait_for_timeout(150)
+                page.evaluate("() => { window.__arrHandles = []; HX.arrange.dirty = true; }")
+                page.wait_for_timeout(350)
+                self.assertEqual(page.evaluate("() => HX.arrange.hover"), spot["id"])
+                hov = page.evaluate("() => window.__arrHandles.length")
+                self.assertGreaterEqual(hov, 2, f"hovering clip {spot['id']} must show its fade-in and fade-out handles, saw {hov}")
+
+                # Leaving the clip hides them again.
+                page.mouse.move(5, 5)
+                page.wait_for_timeout(150)
+                page.evaluate("() => { window.__arrHandles = []; HX.arrange.dirty = true; }")
+                page.wait_for_timeout(350)
+                self.assertEqual(page.evaluate("() => window.__arrHandles.length"), 0, "fade handles must disappear when the pointer leaves the clip")
+            finally:
+                browser.close()
+
+    # ------------------------------------------------------------------ 6. no clipped buttons across views / modes / themes / sizes
+    def test_no_clipped_button_text_across_views_modes_themes_and_sizes(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        scan_js = """(ctx) => {
+            const vis = (el) => {
+                if (!el || el.hidden) return false;
+                for (let n = el; n && n !== document.body; n = n.parentElement) {
+                    const cs = getComputedStyle(n);
+                    if (cs.display === 'none' || cs.visibility === 'hidden' || n.hidden) return false;
+                    if (n.getAttribute && n.getAttribute('aria-hidden') === 'true') return false;
+                }
+                const r = el.getBoundingClientRect();
+                return r.width > 0.5 && r.height > 0.5 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+            };
+            const inClosedPop = (el) => !!el.closest('.top-pop:not(.open), .pop:not(.open), [role="menu"]:not(.open), dialog:not([open]), .modal:not(.open)');
+            const bad = [];
+            let scanned = 0;
+            const sel = '.topbar button, .appbar button, .rv-bar button, #assistant button, .arr-top button, .toolbar button, [class*="toolbar"] button, .th button, .strip button, #emulatorToolbar button';
+            for (const b of document.querySelectorAll(sel)) {
+                if (!vis(b) || inClosedPop(b)) continue;
+                const txt = (b.textContent || '').trim();
+                if (!txt) continue;
+                scanned++;
+                if (b.scrollWidth > b.clientWidth + 2) {
+                    bad.push(`${b.id ? '#' + b.id : b.tagName.toLowerCase() + '.' + String(b.className).trim().split(/\\s+/).join('.')} "${txt.slice(0, 24)}" sw=${b.scrollWidth} cw=${b.clientWidth} [${ctx}]`);
+                }
+            }
+            return { bad, scanned };
+        }"""
+        with sync_playwright() as p:
+            offenders = []
+            for vw, vh in ((1440, 900), (1280, 800)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    cases = [
+                        ("arrange", "advanced", "dark"), ("mixer", "advanced", "dark"), ("session", "advanced", "dark"), ("review", "advanced", "dark"),
+                        ("arrange", "simple", "dark"), ("arrange", "advanced", "light"), ("mixer", "advanced", "light"),
+                    ]
+                    for view, mode, theme in cases:
+                        self._set_theme(page, theme)
+                        page.evaluate(
+                            "([v, m]) => { if (HX.layoutMode) HX.layoutMode.set(m); HX.setView(v); if (HX.reflowToolbars) HX.reflowToolbars(); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }",
+                            [view, mode],
+                        )
+                        page.wait_for_timeout(250)
+                        res = page.evaluate(scan_js, f"{view}/{mode}/{theme}/{vw}x{vh}")
+                        self.assertGreater(res["scanned"], 5, f"scan found almost no labelled buttons in {view}/{mode}/{theme}/{vw}x{vh}: {res}")
+                        offenders += res["bad"]
+                finally:
+                    browser.close()
+            uniq = sorted(set(offenders))
+            self.assertFalse(uniq, "clipped button text (scrollWidth > clientWidth + 2):\n  " + "\n  ".join(uniq))
+
+
+    # ── Wave 41 (Milestone 7): DJ/Looper/Modular buttons, whole-row Session grid, device header scale ──
+    _VIEW_BTN_CLIP_JS = """(view) => {
+        const vis = (el) => {
+            for (let n = el; n && n !== document.body; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === 'none' || cs.visibility === 'hidden' || n.hidden) return false;
+            }
+            const r = el.getBoundingClientRect();
+            return r.width > 0.5 && r.height > 0.5 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+        };
+        const root = document.getElementById('view' + view.charAt(0).toUpperCase() + view.slice(1));
+        const bad = [];
+        let scanned = 0;
+        for (const b of (root ? root.querySelectorAll('button') : [])) {
+            if (!vis(b)) continue;
+            const txt = (b.textContent || '').trim();
+            if (!txt) continue;
+            scanned++;
+            if (b.scrollWidth > b.clientWidth + 2) bad.push(`${view}: "${txt.slice(0, 24)}" .${String(b.className).trim().split(/\\s+/).join('.')} sw=${b.scrollWidth} cw=${b.clientWidth}`);
+        }
+        return { scanned, bad };
+    }"""
+
+    def test_dj_looper_modular_have_zero_clipped_buttons(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            offenders = []
+            for vw, vh in ((1440, 900), (1280, 800)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    for theme in ("dark", "light"):
+                        self._set_theme(page, theme)
+                        for view in ("dj", "looper", "modular"):
+                            page.evaluate("(v) => { HX.setView(v); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }", view)
+                            page.wait_for_timeout(250)
+                            res = page.evaluate(self._VIEW_BTN_CLIP_JS, view)
+                            self.assertGreater(res["scanned"], 20, f"{view} {theme} {vw}x{vh}: scan found too few labelled buttons: {res}")
+                            offenders += [f"{b} [{theme} {vw}x{vh}]" for b in res["bad"]]
+                finally:
+                    browser.close()
+            self.assertFalse(offenders, "clipped button text in DJ/Looper/Modular:\n  " + "\n  ".join(sorted(set(offenders))))
+
+    def test_session_scene_grid_shows_whole_rows_only(self) -> None:
+        """When the scenes overflow, no sliver of a cut-off scene may peek above the pinned stop row."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const sb = document.querySelector('#viewSession .sg-scroll');
+            const g = sb && sb.querySelector('.sg-grid');
+            const stop = g && g.querySelector('.stoprow');
+            const hdr = g && g.querySelector('.col-h');
+            if (!sb || !stop || !hdr) return null;
+            sb.scrollTop = 0;
+            const top = hdr.getBoundingClientRect().bottom, bottom = stop.getBoundingClientRect().top;
+            const rows = [...g.querySelectorAll('.scene')].map(e => e.getBoundingClientRect()).filter(r => r.height > 0);
+            const partial = rows.filter(r => r.top < bottom - 0.5 && r.bottom > bottom + 0.5).map(r => [Math.round(r.top), Math.round(r.bottom)]);
+            return { n: rows.length, partial, stopTop: Math.round(bottom), overflow: sb.scrollHeight > sb.clientHeight + 1 };
+        }"""
+        with sync_playwright() as p:
+            for vw, vh in ((1440, 900), (1280, 800), (1920, 1080)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    page.evaluate("() => { HX.setView('session'); if (HX.fitSession) HX.fitSession({ auto: true }); }")
+                    page.wait_for_timeout(350)
+                    res = page.evaluate(js)
+                    self.assertIsNotNone(res, f"session grid not found at {vw}x{vh}")
+                    self.assertGreater(res["n"], 0)
+                    self.assertEqual(res["partial"], [], f"{vw}x{vh}: a scene row is cut by the stop row: {res}")
+                finally:
+                    browser.close()
+
+    def test_device_header_title_on_chrome_type_scale(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                page.evaluate("""() => {
+                    HX.setView('arrange');
+                    const app = document.getElementById('app');
+                    if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
+                    if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
+                    const db = document.querySelector('#devices [data-b="devices"]'); if (db) db.click();
+                }""")
+                page.wait_for_timeout(300)
+                res = page.evaluate("""() => {
+                    const head = document.querySelector('#devices .dev-head');
+                    const t = head && head.querySelector('.t'), sub = document.getElementById('devSub');
+                    if (!head || !t) return null;
+                    return { head: head.getBoundingClientRect().height, t: parseFloat(getComputedStyle(t).fontSize),
+                             sub: sub ? parseFloat(getComputedStyle(sub).fontSize) : 0 };
+                }""")
+                self.assertIsNotNone(res, "device header not rendered")
+                self.assertLessEqual(res["t"], 15.0, f"device header title too large for its bar: {res}")
+                self.assertGreaterEqual(res["t"], 10.5, res)
+                self.assertLessEqual(res["sub"], res["t"], f"subtitle must not outsize the title: {res}")
+                self.assertGreaterEqual(res["sub"], 10.5, res)
+            finally:
+                browser.close()
+
+    # ── Wave 44 (Milestone 8): Looper rows, single Review key link, Simple automation lanes, all-view clipping ──
+    def test_looper_rows_5_to_8_visible_without_assistant_crowding(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const as = document.getElementById('assistant');
+            const asShown = !!(as && getComputedStyle(as).display !== 'none' && as.getBoundingClientRect().height > 2);
+            const con = document.querySelector('#viewLooper .lp-console');
+            const cards = [...document.querySelectorAll('#viewLooper .lp-card')];
+            if (!con || cards.length !== 8) return null;
+            const cr = con.getBoundingClientRect();
+            const heads = cards.map(c => { const h = c.querySelector('.lp-card-head'); const r = h.getBoundingClientRect(); const cb = c.getBoundingClientRect();
+                const over = [...h.querySelectorAll('*')].filter(e => { const er = e.getBoundingClientRect(); return er.width > 0 && er.right > cb.right - 1; }).length;
+                return { h: Math.round(r.height), over }; });
+            return { asShown, conBottom: Math.round(cr.bottom), lastBottom: Math.round(Math.max(...cards.map(c => c.getBoundingClientRect().bottom))),
+                     scrolls: con.scrollHeight > con.clientHeight + 1, heads };
+        }"""
+        with sync_playwright() as p:
+            # Wave 46: the short-screen header compaction keeps loops 5-8 fully on screen at 1280x800 and 1366x768 too
+            for vw, vh, must_fit in ((1440, 900, True), (1920, 1080, True), (1280, 800, True), (1366, 768, True)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    page.evaluate("() => { HX.setView('looper'); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }")
+                    page.wait_for_timeout(450)
+                    res = page.evaluate(js)
+                    self.assertIsNotNone(res, f"looper deck not mounted at {vw}x{vh}")
+                    self.assertFalse(res["asShown"], f"{vw}x{vh}: the Assistant must stay collapsed in Looper so it never crowds the deck: {res}")
+                    for i, hd in enumerate(res["heads"]):
+                        self.assertLessEqual(hd["h"], 24, f"{vw}x{vh}: loop {i + 1} card header wraps to two lines: {res['heads']}")
+                        self.assertEqual(hd["over"], 0, f"{vw}x{vh}: loop {i + 1} card header spills past the card edge: {res['heads']}")
+                    if must_fit:
+                        self.assertLessEqual(res["lastBottom"], res["conBottom"] + 1, f"{vw}x{vh}: loops 5-8 must be fully on screen: {res}")
+                finally:
+                    browser.close()
+
+    def test_modular_module_names_print_above_patch_cables(self) -> None:
+        """Wave 46: a cord resting across a second-row faceplate (DLY-2, CHAMBER REVERB) never hides the module name.
+        The cable canvas is made hit-testable for the probe, so elementFromPoint reports the true paint order."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const cv = document.querySelector('#viewModular .mr-cable-canvas');
+            if (!cv) return null;
+            const prev = cv.style.pointerEvents; cv.style.pointerEvents = 'auto';
+            const out = [];
+            for (const t of document.querySelectorAll('#viewModular .mr-mod-head .mr-mod-title, #viewModular .mr-mod-head .mr-mod-code')) {
+                const r = t.getBoundingClientRect();
+                if (r.width < 2 || r.height < 2) continue;
+                const cr = cv.getBoundingClientRect();
+                if (r.top < cr.top || r.bottom > cr.bottom) continue;
+                const pts = [[r.left + 3, r.top + r.height / 2], [r.left + r.width / 2, r.top + r.height / 2], [r.right - 3, r.top + r.height / 2]];
+                const hidden = pts.filter(([x, y]) => document.elementFromPoint(x, y) === cv).length;
+                out.push({ t: t.textContent.trim(), hidden });
+            }
+            cv.style.pointerEvents = prev;
+            return out;
+        }"""
+        with sync_playwright() as p:
+            for vw, vh in ((1440, 900), (1280, 800)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    page.evaluate("() => { HX.setView('modular'); document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove()); }")
+                    page.wait_for_timeout(700)
+                    page.evaluate("() => document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove())")
+                    res = page.evaluate(js)
+                    self.assertIsNotNone(res, f"{vw}x{vh}: modular cable canvas not mounted")
+                    names = [r["t"].upper() for r in res]
+                    self.assertTrue(any("DLY" in n for n in names) and any("CHAMBER" in n for n in names), f"{vw}x{vh}: second-row titles not on screen: {names}")
+                    hidden = [r for r in res if r["hidden"]]
+                    self.assertEqual(hidden, [], f"{vw}x{vh}: module names painted under the patch-cable layer: {hidden}")
+                finally:
+                    browser.close()
+
+    def test_review_single_connect_key_link_and_one_line_scanner_chips(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const vis = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.display === 'none' || cs.visibility === 'hidden') return false; }
+                const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+            const keys = [...document.querySelectorAll('a, button')].filter(e => vis(e) && /connect ai key/i.test(e.textContent || ''));
+            const names = [...document.querySelectorAll('#rvListenerModels .rv-mchip-n')].filter(vis).map(e => {
+                const lh = parseFloat(getComputedStyle(e).lineHeight) || parseFloat(getComputedStyle(e).fontSize) * 1.3;
+                return { t: e.textContent.trim(), h: e.getBoundingClientRect().height, lh, lines: e.getClientRects().length, sw: e.scrollWidth, cw: e.clientWidth };
+            });
+            const chips = [...document.querySelectorAll('#rvListenerModels .rv-mchip')].filter(vis).map(e => Math.round(e.getBoundingClientRect().top));
+            return { keys: keys.map(e => e.className + ':' + e.textContent.trim()), names, chipTops: [...new Set(chips)] };
+        }"""
+        with sync_playwright() as p:
+            for vw, vh in ((1440, 900), (1280, 800)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    page.evaluate("() => { HX.setView('review'); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }")
+                    page.wait_for_timeout(500)
+                    res = page.evaluate(js)
+                    self.assertEqual(len(res["keys"]), 1, f"{vw}x{vh}: Review must show exactly one Connect AI Key link: {res['keys']}")
+                    flash = [n for n in res["names"] if "3.5 Flash" in n["t"]]
+                    self.assertTrue(flash, f"{vw}x{vh}: Gemini 3.5 Flash scanner chip missing: {res['names']}")
+                    for n in res["names"]:
+                        self.assertLessEqual(n["h"], n["lh"] * 1.4, f"{vw}x{vh}: scanner chip '{n['t']}' wraps: {n}")
+                        self.assertLessEqual(n["sw"], n["cw"] + 2, f"{vw}x{vh}: scanner chip '{n['t']}' is clipped: {n}")
+                    if vw >= 1440:
+                        self.assertEqual(len(res["chipTops"]), 1, f"{vw}x{vh}: AI scanner chips must sit on one line: {res['chipTops']}")
+                finally:
+                    browser.close()
+
+    def test_simple_mode_hides_automation_shape_and_read_dropdowns(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const vis = e => e.getBoundingClientRect().width > 0 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden';
+            return { lanes: [...document.querySelectorAll('.th.auto')].filter(vis).length,
+                     shape: [...document.querySelectorAll('.th.auto .auto-shape')].filter(vis).length,
+                     state: [...document.querySelectorAll('.th.auto .auto-state')].filter(vis).length };
+        }"""
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                page.evaluate("() => { HX.setView('arrange'); HX.auto.setMode(true); }")
+                page.wait_for_timeout(400)
+                adv = page.evaluate(js)
+                self.assertGreater(adv["lanes"], 0, f"automation lanes did not open: {adv}")
+                self.assertGreater(adv["state"], 0, f"Advanced mode must keep the automation Read/Write dropdowns: {adv}")
+                page.evaluate("() => { HX.layoutMode.set('simple'); HX.setView('arrange'); HX.auto.setMode(true); }")
+                page.wait_for_timeout(400)
+                simple = page.evaluate(js)
+                self.assertGreater(simple["lanes"], 0, f"Simple mode still shows the lanes themselves: {simple}")
+                self.assertEqual((simple["shape"], simple["state"]), (0, 0), f"Simple mode must hide the Shape and Read dropdowns on automation lanes: {simple}")
+            finally:
+                browser.close()
+
+    def test_zero_clipped_buttons_across_every_view_mode_and_theme(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        js = """(ctx) => {
+            const vis = (el) => {
+                for (let n = el; n && n !== document.body; n = n.parentElement) {
+                    const cs = getComputedStyle(n);
+                    if (cs.display === 'none' || cs.visibility === 'hidden' || n.hidden) return false;
+                    if (n.getAttribute && n.getAttribute('aria-hidden') === 'true') return false;
+                }
+                const r = el.getBoundingClientRect();
+                return r.width > 0.5 && r.height > 0.5 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+            };
+            const closed = (el) => !!el.closest('.top-pop:not(.open), .pop:not(.open), [role="menu"]:not(.open), dialog:not([open]), .modal:not(.open)');
+            const bad = []; let scanned = 0;
+            for (const b of document.querySelectorAll('button')) {
+                if (!vis(b) || closed(b)) continue;
+                const txt = (b.textContent || '').trim();
+                if (!txt) continue;
+                scanned++;
+                if (b.scrollWidth > b.clientWidth + 2) bad.push(`"${txt.slice(0, 24)}" .${String(b.className).trim().split(/\\s+/).join('.')} sw=${b.scrollWidth} cw=${b.clientWidth} [${ctx}]`);
+            }
+            return { scanned, bad };
+        }"""
+        views = ("arrange", "session", "mixer", "review", "dj", "looper", "modular")
+        with sync_playwright() as p:
+            offenders = []
+            for vw, vh in ((1440, 900), (1280, 800)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    for emu, mode, theme in (("default", "advanced", "dark"), ("default", "simple", "dark"), ("default", "advanced", "light"), ("gb", "advanced", "light")):
+                        page.evaluate("(e) => HX.emulator.set(e, { silent: true })", emu)
+                        self._set_theme(page, theme)
+                        for view in views:
+                            page.evaluate(
+                                "([v, m]) => { if (HX.layoutMode) HX.layoutMode.set(m); HX.setView(v); if (HX.reflowToolbars) HX.reflowToolbars(); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }",
+                                [view, mode],
+                            )
+                            page.wait_for_timeout(220)
+                            ctx = f"{view}/{mode}/{theme}/{emu}/{vw}x{vh}"
+                            res = page.evaluate(js, ctx)
+                            self.assertGreater(res["scanned"], 5, f"scan found almost no labelled buttons in {ctx}: {res}")
+                            offenders += res["bad"]
+                finally:
+                    browser.close()
+            uniq = sorted(set(offenders))
+            self.assertFalse(uniq, f"clipped button text in {len(uniq)} places:\n  " + "\n  ".join(uniq[:60]))
+
 
 if __name__ == "__main__":
     unittest.main()

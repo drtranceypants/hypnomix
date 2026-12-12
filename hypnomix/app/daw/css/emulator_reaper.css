@@ -54,9 +54,9 @@ html:root[data-emulator="reaper"][data-theme][data-scheme] {
   --r1: 2px;
   --r2: 2px;
   --r3: 3px;
-  --th-w: 268px;
-  --hdr-w: 268px;
-  --hdr-col: 268px;
+  --th-w: 280px;
+  --hdr-w: 280px;
+  --hdr-col: 280px;
 
   --rpr-teal: #6ce0c4;
   --rpr-red: #b91c1c;
@@ -235,7 +235,7 @@ html[data-emulator="reaper"] .slot.clip {
 }
 
 html[data-emulator="reaper"] .app {
-  --hdr-col: 268px;
+  --hdr-col: 280px;
 }
 
 /* ── 4. REAPER MCP (Mixer Control Panel) & Docker Panels ── */
@@ -265,13 +265,18 @@ html[data-emulator="reaper"] .strip .s-ins {
 }
 
 html[data-emulator="reaper"] .strip .fader-wrap {
-  padding: 7px 5px 4px;
+  padding: 4px 5px;
   min-height: 48px;
 }
 
 html[data-emulator="reaper"] .strip .s-foot {
   padding: 4px 5px;
   gap: 2px;
+  justify-content: flex-start !important;
+}
+
+html[data-emulator="reaper"] .strip .s-foot-name-txt {
+  text-align: left !important;
 }
 
 html[data-emulator="reaper"] .strip.sel {
@@ -298,6 +303,81 @@ html[data-emulator="reaper"] .strip .ins i {
   background: var(--rpr-teal);
 }
 
+/* Authentic REAPER 7 TCP Track Headers: clean flat metallic, no crushed sub-row, Ableton delay box, or send-A/Auto clutter */
+html[data-emulator="reaper"] .th .th-sub-row,
+html[data-emulator="reaper"] .th .th-lat-slot,
+html[data-emulator="reaper"] .th .th-ctl2 > .label,
+html[data-emulator="reaper"] .th .th-ctl2 > .label + .val,
+html[data-emulator="reaper"] .th .th-ctl2 > button {
+  display: none !important;
+}
+
+html[data-emulator="reaper"] .th .th-mid-row {
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+html[data-emulator="reaper"] .th .th-ctl2 {
+  gap: 3px;
+  padding-right: 4px;
+}
+
+html[data-emulator="reaper"] .th .th-ctl2 .val {
+  background: #15181c;
+  border: 1px solid #2b3038;
+  border-radius: 2px;
+  color: var(--rpr-teal);
+  font-size: 10.5px;
+  padding: 0 3px;
+  min-width: 48px;
+}
+
+/* REAPER 7 Mixer: uniform insert height, crisp 11px text, hide grey Pan mode button */
+html[data-emulator="reaper"] .strip .s-ins {
+  min-height: calc(94px * var(--ui-scale)) !important;
+}
+
+html[data-emulator="reaper"] .strip .ins {
+  font-size: 10.5px !important;
+  padding: 0 4px !important;
+}
+
+html[data-emulator="reaper"] .strip .s-name {
+  font-size: 11px !important;
+}
+
+html[data-emulator="reaper"] .strip .pan-mode-btn,
+html[data-emulator="reaper"] .strip .s-mon,
+html[data-emulator="reaper"] .strip .mon-grp,
+html[data-emulator="reaper"] .strip .mon-pills,
+html[data-emulator="reaper"] .strip .s-foot-xf,
+html[data-emulator="reaper"] .strip.master .xf-master,
+html[data-emulator="reaper"] .strip.master .cue-sec,
+html[data-emulator="reaper"] .strip.master .s-cue {
+  display: none !important;
+}
+
+html[data-emulator="reaper"] .th.auto {
+  border-left: 3px solid var(--rpr-teal);
+}
+
+/* Authentic REAPER 7 TCP M (red), S (yellow), R (red) active button states & clean header */
+html[data-emulator="reaper"] .th .tog.m.on {
+  background: #c93b3b;
+  border-color: #ef6666;
+  color: #ffffff;
+}
+
+html[data-emulator="reaper"] .th .tog.s.on {
+  background: #d9b226;
+  border-color: #f5d862;
+  color: #181400;
+}
+
+html[data-emulator="reaper"] #devSub {
+  display: none;
+}
+
 html[data-emulator="reaper"] .browser,
 html[data-emulator="reaper"] .devices {
   background: #1f2226;
@@ -306,4 +386,60 @@ html[data-emulator="reaper"] .devices {
 html[data-emulator="reaper"] footer.status {
   background: #181a1d;
   border-top: 1px solid var(--line);
+}
+
+/* REAPER 7 Mixer Toolbar: hide Ableton-only Delay / CPU / X-Fade / I-O / Track Width clutter */
+html[data-emulator="reaper"] .mx-bar .mx-delay-tog,
+html[data-emulator="reaper"] .mx-bar .mx-cpu-tog,
+html[data-emulator="reaper"] .mx-bar .mx-xf-tog,
+html[data-emulator="reaper"] .mx-bar #btnMixerIO,
+html[data-emulator="reaper"] .mx-bar .hx-width-ctl {
+  display: none !important;
+}
+
+/* Authentic REAPER Mixer: arrow sends without Ableton Post badge + explicit Pan label */
+html[data-emulator="reaper"] .strip .send-pos {
+  display: none !important;
+}
+
+html[data-emulator="reaper"] .strip .pan-stereo-row::before {
+  content: "Pan";
+  font-size: 10.5px;
+  color: var(--tx2);
+  margin-right: auto;
+}
+
+/* Iconic REAPER 7 TCP FX button */
+html[data-emulator="reaper"] .th .tog.emu-rpr-fx {
+  min-width: 24px;
+  padding: 0 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: #23282e;
+  border: 1px solid #39414a;
+  color: #9ba6b2;
+}
+
+html[data-emulator="reaper"] .th .tog.emu-rpr-fx.on {
+  background: color-mix(in srgb, var(--rpr-teal) 24%, #1d2228);
+  border-color: var(--rpr-teal);
+  color: var(--rpr-teal);
+}
+
+/* Wave 35: REAPER 7 TCP I/O route button (teal when the track has sends or a custom output) */
+html[data-emulator="reaper"] .th .tog.emu-rpr-io {
+  min-width: 26px;
+  padding: 0 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: #23282e;
+  border: 1px solid #39414a;
+  color: #9ba6b2;
+}
+html[data-emulator="reaper"] .th .tog.emu-rpr-io.on {
+  background: color-mix(in srgb, var(--rpr-teal) 16%, #1d2228);
+  border-color: color-mix(in srgb, var(--rpr-teal) 70%, #39414a);
+  color: var(--rpr-teal);
 }

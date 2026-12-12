@@ -3448,7 +3448,8 @@
     colMinW = fixedColW ? Math.max(MIN_SES_COL_W, Math.round(savedColW)) : COL;
     if (root.style && root.style.setProperty) root.style.setProperty('--sg-col-w', colMinW + 'px');
     root.classList.toggle('fixed-w', fixedColW);
-    const sesWidthVal = h('span.hx-width-val', null, colMinW + 'px');
+    const fmtSesScale = (px) => Math.round((px / 140) * 100) + '%';
+    const sesWidthVal = h('span.hx-width-val', null, fmtSesScale(colMinW));
     const fitTrackWidth = () => {
       const tracks = engine ? C().columns() : S.session.tracks;
       const n = Math.max(1, ((tracks && tracks.length) || 0) + sessionReturns().length);
@@ -3471,7 +3472,7 @@
       const tracks = engine ? C().columns() : S.session.tracks;
       if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length + sessionReturns().length);
       sesWidthSlider.value = String(fw);
-      sesWidthVal.textContent = fw + 'px';
+      sesWidthVal.textContent = fmtSesScale(fw);
     };
     const applyColW = (w, save, useFixed) => {
       fixedColW = !!useFixed;
@@ -3486,7 +3487,7 @@
       const tracks = engine ? C().columns() : S.session.tracks;
       if (grid && tracks) grid.style.gridTemplateColumns = colTemplate(tracks.length + sessionReturns().length);
       sesWidthSlider.value = String(colMinW);
-      sesWidthVal.textContent = colMinW + 'px';
+      sesWidthVal.textContent = fmtSesScale(colMinW);
       syncMixScrollbar();
       if (save && HX.prefs) HX.prefs.set('sesColW', fixedColW ? colMinW : null);
     };
@@ -3513,7 +3514,17 @@
       const maxRowH = djHost ? 68 : isPhone ? 44 : 140;
       const rawRowH = Math.floor((availH - hdrH - stpH - gaps - 2) / sceneCount);
       const effMinRowH = sceneCount <= 8 ? Math.min(minRowH, Math.max(18, rawRowH)) : minRowH;
-      const rowH = HX.clamp(rawRowH, effMinRowH, maxRowH);
+      let rowH = HX.clamp(rawRowH, effMinRowH, maxRowH);
+      /* Wave 39: when the scenes don't all fit, show whole rows only — no sliver of a cut-off scene peeking
+         above the pinned stop row. Rows grow by a fraction of a pixel so N rows exactly fill the view. */
+      if (!djHost && rawRowH < effMinRowH) {
+        const gcs = typeof getComputedStyle === 'function' ? getComputedStyle(grid) : null;
+        const rg = (gcs && parseFloat(gcs.rowGap)) || 0;
+        const body = availH - hdrH - stpH;
+        const vis = Math.max(1, Math.floor((body + rg) / (rowH + rg)));
+        const snapped = Math.floor(((body + rg) / vis - rg) * 100) / 100;
+        if (snapped >= rowH && snapped <= maxRowH) rowH = snapped;
+      }
       if (grid.style && grid.style.setProperty) {
         grid.style.setProperty('--sg-row-h', rowH + 'px');
         grid.style.gridTemplateRows = hdrH + 'px repeat(' + sceneCount + ', ' + rowH + 'px) ' + stpH + 'px';

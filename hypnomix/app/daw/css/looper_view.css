@@ -747,8 +747,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: clamp(124px, 12.2vw, 164px);
-  height: clamp(124px, 12.2vw, 164px);
+  width: var(--lp-wheel, clamp(124px, 12.2vw, 164px));
+  height: var(--lp-wheel, clamp(124px, 12.2vw, 164px));
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -803,6 +803,40 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: #b8c5da;
+}
+
+/* Wave 42: laptop-height fit (looper_view.js fitDeck sets --lp-wheel) keeps loops 5-8 on screen */
+.lp-grid.lp-fit .lp-card {
+  gap: 5px;
+  padding-top: 7px;
+  padding-bottom: 8px;
+}
+.lp-grid.lp-fit .lp-wheel-hub {
+  padding: 0 8px;
+}
+.lp-grid.lp-fit .lp-hub-primary {
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+/* Wave 44: narrow laptop cards keep "LOOP 1" / "PAD 1" on one line (was wrapping to two at 1280-1366px) */
+.lp-card-head { min-width: 0; }
+.lp-card-id,
+.lp-card-badges { flex-wrap: nowrap; white-space: nowrap; min-width: 0; }
+.lp-card-id { flex: 0 0 auto; }
+.lp-card-badges { flex: 0 1 auto; }
+.lp-slot-name,
+.lp-pad-badge { white-space: nowrap; }
+@media (max-width: 1400px) {
+  .lp-card-id, .lp-card-badges { gap: 4px; }
+  .lp-slot-name { letter-spacing: 0.04em; }
+  .lp-pad-badge { padding: 1.5px 4px; }
+}
+/* Very narrow cards (1280px with Library open): the layer count already shows in the wheel hub ("4B · L0") */
+.lp-grid > .lp-card { container-type: inline-size; container-name: lp-card; }
+@container lp-card (max-width: 245px) {
+  .lp-card-badges .lp-layer-badge { display: none; }
 }
 
 /* ── 9. Per-Slot Input Source Mini-Selector ── */
@@ -2164,4 +2198,37 @@
   color: #f1f5f9;
   background: #273145;
   border-color: rgba(255, 255, 255, 0.18);
+}
+
+/* Wave 46: short laptop screens (1280x800, 1366x768) — tighter header so loops 5-8 sit on screen
+   instead of being cut through their wheels. Two-row (4-column) deck only; tall screens are unchanged.
+   The tip/status bar moves up beside the RC-8 plate (empty space on that line), saving a whole row. */
+@media (max-height: 820px) and (min-width: 1025px) {
+  .lp-console { padding-top: 6px; padding-bottom: 8px; gap: 7px; }
+  .lp-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 12px;
+    row-gap: 5px;
+    padding: 6px 10px;
+  }
+  .lp-header-top { display: contents; }
+  .lp-header > .lp-header-top > .lp-brand-group { grid-column: 1; grid-row: 1; }
+  .lp-header > .lp-legend-bar { grid-column: 2; grid-row: 1; align-self: center; min-width: 0; }
+  .lp-header > .lp-header-top > .lp-input-strip { grid-column: 1 / -1; grid-row: 2; }
+  .lp-header > .lp-header-workflow { grid-column: 1 / -1; grid-row: 3; padding-top: 4px; row-gap: 5px; }
+  .lp-header-workflow .lp-seg-btn { padding-left: 7px; padding-right: 7px; }
+  .lp-actions-group { gap: 4px; }
+  .lp-act-btn { padding: 3.5px 6px; }
+  /* One-line legend: the long tip trims with an ellipsis and the status pills stay at the right */
+  .lp-legend-bar { flex-wrap: nowrap; padding: 2px 8px; }
+  .lp-legend-text { flex: 1 1 auto; min-width: 0; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .lp-legend-text > * { display: inline; }
+  .lp-legend-meta { flex: 0 0 auto; }
+  /* Loop cards: slimmer control rows (same 10.5 px text) so the wheels keep their size */
+  .lp-grid { gap: 8px; }
+  .lp-grid.lp-fit .lp-card { gap: 4px; padding-top: 6px; padding-bottom: 7px; }
+  .lp-grid.lp-fit .lp-ctl-btn { padding-top: 3px; padding-bottom: 3px; }
+  .lp-grid.lp-fit .lp-level-row { padding-top: 2px; padding-bottom: 2px; }
+  .lp-grid.lp-fit .lp-slot-inputs { padding: 1px; }
 }

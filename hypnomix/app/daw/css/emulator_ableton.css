@@ -815,6 +815,59 @@ html[data-emulator="ableton"] .th .meter-v {
   border-radius: 1px;
 }
 
+/* Ableton Live shows dB inline in Row 2 (.emu-abl-vol), so hide duplicate volume box in .th-ctl2 and narrow crushed subtext */
+html[data-emulator="ableton"] .th:not(.master) .th-ctl2 > .val:first-child {
+  display: none;
+}
+
+html[data-emulator="ableton"] .th .th-sub-row small,
+html[data-emulator="ableton"] .th .th-lat-slot {
+  display: none !important;
+}
+
+html[data-emulator="ableton"] .th .th-sub-row {
+  display: none !important;
+}
+
+/* Clean Ableton Detail View header: hide HypnoMix developer sublabel & keep status bar matte chrome */
+html[data-emulator="ableton"] #devSub {
+  display: none;
+}
+
+html[data-emulator="ableton"] footer.status .pill,
+html[data-emulator="ableton"] footer.status .st-emu-badge,
+html[data-emulator="ableton"] footer.status .ptog,
+html[data-emulator="ableton"] footer.status #emuStatusPill {
+  background: #2f2f2f !important;
+  border-color: #181818 !important;
+  color: var(--tx2) !important;
+}
+
+html[data-emulator="ableton"] footer.status .pill.on,
+html[data-emulator="ableton"] footer.status .ptog.on,
+html[data-emulator="ableton"] footer.status #emuStatusPill {
+  background: #3d3d3d !important;
+  border-color: #5a5a5a !important;
+  border-bottom: 2px solid var(--acc) !important;
+  color: #f0f0f0 !important;
+}
+
+/* Keep Ableton right-side headers strictly inside viewport & align Mixer insert wells */
+html[data-emulator="ableton"] .arr-headers,
+html[data-emulator="ableton"] .th {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+html[data-emulator="ableton"] .strip .s-ins {
+  min-height: calc(94px * var(--ui-scale)) !important;
+}
+
+/* Hide redundant grey "Pan" label button in Ableton Mixer (keeps clean pan/width knobs) */
+html[data-emulator="ableton"] .strip .pan-mode-btn {
+  display: none !important;
+}
+
 /* Flat numbered Track Activator / Mute / Solo / Arm squares */
 html[data-emulator="ableton"] .tog {
   border-radius: var(--r1);
@@ -1490,4 +1543,108 @@ html[data-emulator="ableton"] .master-auto-detail {
   html[data-emulator="ableton"] .emu-bar-ableton kbd {
     display: none;
   }
+}
+
+/* Authentic Ableton Live Device Title Bar: yellow LED + full device title + presets/close (no redundant Active/EQ/ms clutter) */
+html[data-emulator="ableton"] #devices .dev-t .dev-act,
+html[data-emulator="ableton"] #devices .dev-t .dev-what,
+html[data-emulator="ableton"] #devices .dev-t > small,
+html[data-emulator="ableton"] #devices .dev-t .ll-badge {
+  display: none !important;
+}
+
+html[data-emulator="ableton"] #devices .dev-t > b {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Ableton Live Mixer Toolbar: hide developer Track Width px slider by default */
+html[data-emulator="ableton"] .mx-bar .hx-width-ctl {
+  display: none !important;
+}
+
+/* Ableton Live: compact Presets button, readable Ask AI contrast with clipped glow, subtle device-chain scroll cue */
+html[data-emulator="ableton"] #devices .dev-t .dev-pre {
+  font-size: 10.5px !important;
+  padding: 1px 5px !important;
+  min-height: 16px !important;
+}
+
+html[data-emulator="ableton"] #panelToggles .ptog.ai-pill {
+  overflow: hidden !important;
+  color: #161616 !important;
+  background: linear-gradient(135deg, #f5b96b 0%, #e09142 100%) !important;
+  border-color: #c87b30 !important;
+}
+
+html[data-emulator="ableton"] #panelToggles .ptog.ai-pill::after {
+  display: none !important;
+}
+
+html[data-emulator="ableton"] #devices .dev-chain {
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 18px), rgba(0, 0, 0, 0.35) 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 18px), rgba(0, 0, 0, 0.35) 100%);
+}
+
+/* Authentic Ableton Live Mixer: no per-strip insert rack (devices live in Device View), no per-send Post, hide Inserts toolbar button */
+html[data-emulator="ableton"] .strip .s-ins,
+html[data-emulator="ableton"] .strip .send-pos,
+html[data-emulator="ableton"] .mx-bar .mx-ins-tog {
+  display: none !important;
+}
+
+/* Ableton Session View: keep Master column header ("▼Main") cleanly padded inside right edge */
+html[data-emulator="ableton"] .sg .col-h.master,
+html[data-emulator="ableton"] .sg .col-h:last-child {
+  padding-right: 8px;
+}
+
+html[data-emulator="ableton"] .strip .pan-stereo-row::before {
+  content: "Pan";
+  font-size: 10.5px;
+  color: var(--tx2);
+  margin-right: auto;
+}
+
+/* Ableton Session View: clean Master scene rows (hide non-Live "8 bars" length badge & prevent right-edge icon clipping) */
+html[data-emulator="ableton"] .scene {
+  padding: 0 8px;
+  box-sizing: border-box;
+}
+
+html[data-emulator="ableton"] .scene small {
+  display: none !important;
+}
+
+/* Wave 38: uncrowded Session "Main" scene-column header. The full "Q + 1 Bar select" plus the
+   ▲▼ scene buttons left no room, so "Main" ran over ▼. In Live the column title leads and the
+   launch quantization is a compact chip: [Main] ······ [1 Bar ▾] [▲][▼] */
+html[data-emulator="ableton"] .sg .col-h.col-h-scenes {
+  gap: 4px;
+  padding: 0 4px 0 6px;
+}
+html[data-emulator="ableton"] .sg .col-h-scenes > .col-h-scenes-lbl {
+  order: -1;
+  margin-right: auto;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tx1);
+}
+html[data-emulator="ableton"] .sg .col-h-scenes .sg-qbar {
+  gap: 2px;
+  flex: 0 1 auto;
+}
+html[data-emulator="ableton"] .sg .col-h-scenes .sg-qbar-lbl,
+html[data-emulator="ableton"] .sg .col-h-scenes .launch-q-sel {
+  display: none;
+}
+html[data-emulator="ableton"] .sg .col-h-scenes .launch-q-btn {
+  display: inline-flex;
+  white-space: nowrap;
+}
+html[data-emulator="ableton"] .sg .col-h-scenes .sg-scene-nav {
+  margin-left: 2px;
 }

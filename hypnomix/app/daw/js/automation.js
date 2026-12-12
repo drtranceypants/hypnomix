@@ -469,7 +469,14 @@
       let max = meta && typeof meta.max === 'number' ? meta.max : 1;
       let cur = meta && typeof meta.current === 'number' ? meta.current : 0;
       let unit = (meta && meta.unit) || '';
-      if (control === 'gain') { name = 'Fader'; unit = 'dB'; cur = t.faderDb || 0; }
+      if (control === 'gain') {
+        const emu = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.emulator) || 'default';
+        name = (emu === 'logic' || emu === 'gb' || emu === 'reaper') ? 'Volume'
+          : emu === 'pt' ? 'volume'
+          : (emu === 'ableton' || emu === 'fl') ? 'Track Volume'
+          : 'Fader';
+        unit = 'dB'; cur = t.faderDb || 0;
+      }
       else if (control === 'trim') { name = 'Trim'; unit = 'dB'; min = -20; max = 20; cur = 0; }
       else if (control === 'pan_azimuth') { name = 'Pan'; unit = 'pan'; min = -1; max = 1; cur = t.pan || 0; }
       else if (control === 'pan_width') { name = 'Width'; unit = '%'; min = 0; max = 1; cur = 1; }
@@ -1270,7 +1277,10 @@
     const style = laneCurveStyle(lane, r.control);
     const overridden = !!lane.overridden;
     const on = !overridden && lane.state && lane.state !== 'manual';
-    const strokeCol = overridden ? (colors['--warn'] || '#f59e0b') : on ? t.color : colors['--tx3'];
+    const emu = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.emulator) || 'default';
+    const EMU_AUTO_COLORS = { logic: '#e8c547', gb: '#f0c93d', pt: '#5ea8ff', fl: '#5cd65c', reaper: '#4fd1c5', ableton: '#ff5252' };
+    const laneCol = EMU_AUTO_COLORS[emu] || t.color;
+    const strokeCol = overridden ? (colors['--warn'] || '#f59e0b') : on ? laneCol : colors['--tx3'];
 
     /* Build smooth polyline path for fill + stroke */
     const traceCurve = () => {

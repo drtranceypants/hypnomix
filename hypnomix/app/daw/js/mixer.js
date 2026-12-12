@@ -110,10 +110,17 @@
     else if (/sub|bass/i.test(clean)) abbr = 'Sub';
     else abbr = clean.slice(0, 4);
     const pfx = letter ? letter + ' · ' : '';
+    const emu = getEmulator();
+    const busNum = letter ? Math.max(1, letter.charCodeAt(0) - 64) : 1;
+    const shortLbl = emu === 'logic'
+      ? ('Bus ' + busNum)
+      : emu === 'reaper'
+        ? ('→ ' + abbr)
+        : (letter ? (letter + ' ' + abbr) : abbr);
     return {
       clean,
       tiny: abbr,
-      short: letter ? (letter + ' ' + abbr) : abbr,
+      short: shortLbl,
       full: pfx + clean,
     };
   }
@@ -233,6 +240,39 @@
       }
     }
     mxRow._gridH = nextH;
+    // Align every strip's .fader-wrap (and 0 dB unity line) to the exact same top & bottom baseline across channels, returns, and Master
+    const strips = mxRow.querySelectorAll('.strip');
+    if (strips && strips.length > 1) {
+      const fws = [];
+      for (let i = 0; i < strips.length; i++) {
+        const fw = strips[i].querySelector('.fader-wrap');
+        if (!fw) continue;
+        fw.style.marginTop = '';
+        fw.style.marginBottom = '';
+        fws.push([strips[i], fw]);
+      }
+      if (fws.length > 1) {
+        let maxTop = 0, maxBot = 0;
+        const meas = [];
+        for (let i = 0; i < fws.length; i++) {
+          const sr = fws[i][0].getBoundingClientRect();
+          const fr = fws[i][1].getBoundingClientRect();
+          if (sr.height <= 0 || fr.height <= 0) continue;
+          const topOff = fr.top - sr.top;
+          const botOff = sr.bottom - fr.bottom;
+          if (topOff > maxTop) maxTop = topOff;
+          if (botOff > maxBot) maxBot = botOff;
+          meas.push([fws[i][1], topOff, botOff]);
+        }
+        for (let i = 0; i < meas.length; i++) {
+          const [fw, topOff, botOff] = meas[i];
+          const addTop = Math.max(0, Math.round(maxTop - topOff));
+          const addBot = Math.max(0, Math.round(maxBot - botOff));
+          if (addTop > 0) fw.style.marginTop = addTop + 'px';
+          if (addBot > 0) fw.style.marginBottom = addBot + 'px';
+        }
+      }
+    }
     for (const id in refs) { refs[id]._mw = 0; refs[id]._mh = 0; }
     if (!userScrolledMx && mx && (mx.scrollTop || 0) !== 0) mx.scrollTop = 0;
   }
@@ -1064,7 +1104,8 @@
     root.classList.toggle('mx-compact', curStripW < 86);
     if (fixedStripW && root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', curStripW + 'px');
     else if (root.style && root.style.removeProperty) root.style.removeProperty('--mx-strip-w');
-    const widthVal = h('span.hx-width-val', null, curStripW + 'px');
+    const fmtStripScale = (px) => { const pct = Math.round((px / 112) * 100); return (Math.abs(pct - 100) <= 2 ? 100 : pct) + '%'; };
+    const widthVal = h('span.hx-width-val', null, fmtStripScale(curStripW));
     const applyStripWidth = (rawW, persist) => {
       const mw = minStripW();
       const w = Math.max(mw, Math.min(320, Math.round(rawW)));
@@ -1076,7 +1117,7 @@
       if (root.style && root.style.setProperty) root.style.setProperty('--mx-strip-w', w + 'px');
       widthSlider.min = String(mw);
       widthSlider.value = String(w);
-      widthVal.textContent = w + 'px';
+      widthVal.textContent = fmtStripScale(w);
       if (persist !== false && HX.prefs) HX.prefs.set('mixStripW', w);
       raf(syncStripGrid);
     };
@@ -1100,7 +1141,7 @@
           if (HX.prefs) HX.prefs.set('mixStripW', null);
           widthSlider.min = String(mw);
           widthSlider.value = String(Math.max(mw, Math.min(320, ideal)));
-          widthVal.textContent = Math.min(220, ideal) + 'px';
+          widthVal.textContent = fmtStripScale(Math.min(220, ideal));
           if (mxEl) { mxEl.scrollLeft = 0; mxEl.scrollTop = 0; }
           syncStripGrid();
           raf(() => { syncFitWidth(); syncStripGrid(); });
@@ -1150,7 +1191,7 @@
       if (w >= 40) {
         const clamped = Math.max(mw, Math.min(320, w));
         widthSlider.value = String(clamped);
-        widthVal.textContent = w + 'px';
+        widthVal.textContent = fmtStripScale(w);
         root.classList.toggle('mx-compact', w < 86);
       }
     };
@@ -1176,6 +1217,7 @@
       HX.prefs && HX.prefs.set('mxShowIns', showIns);
       raf(syncStripGrid);
     });
+    if (insTog && insTog.classList) insTog.classList.add('mx-ins-tog');
     const sendsTog = secBtn('Sends', showSends, 'Show/hide Sends & Pan section on mixer strips', () => {
       showSends = !showSends;
       root.classList.toggle('mx-hide-sends', !showSends);
@@ -1209,6 +1251,7 @@
       HX.prefs && HX.prefs.set('mxShowXf', showXf);
       raf(syncStripGrid);
     });
+    if (xfTog && xfTog.classList) xfTog.classList.add('mx-xf-tog');
     const hasAnyGroups = !!(HX.groups && Array.isArray(HX.groups.list) && HX.groups.list.some((g) => g && g.busId && (g.members || []).length > 0));
     const allGroupedNow = mxGroupsOnly && mxExpandedGroups.size === 0;
     const grpTog = hasAnyGroups ? secBtn('Groups', allGroupedNow, 'Collapse member tracks into their Group strips (default) or expand all individual tracks', () => {
@@ -1581,6 +1624,7 @@
     r.chip = h('button.chip', { 'data-info': 'Track colour · click to choose', 'aria-label': 'Colour of ' + t.name, onclick: (e) => { e.stopPropagation(); colourPicker(t, r.chip); } });
     r.freezeBadge = !t.isMaster && !t.isReturn ? h('span.freeze-badge', { title: 'Frozen track', 'aria-label': 'Frozen', hidden: !t.frozen }, '❄') : null;
     r.nameSpan = h('span', { title: dispName }, dispName);
+    if (t.isMaster && emu === 'logic') { r.nameSpan.textContent = 'Stereo Out'; r.nameSpan.title = 'Stereo Out'; }
     const name = h('div.s-name', { 'data-mx-sec': 'name', 'data-info': dispName + (group ? ' · drag sideways to move' : '') },
       t.isMaster ? null : r.chip, r.nameSpan,
       r.freezeBadge,
@@ -1823,8 +1867,24 @@
       visibleSends.forEach((s, si) => buildSendRow(s, String.fromCharCode(65 + si), null));
     } else {
       const none = t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends';
-      sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, t.isMaster ? 'Out 1/2' : '—')));
+      const baseOutLbl = t.isMaster ? 'Out 1/2' : '—';
+      const dispOutLbl = (t.isMaster && getEmulator() === 'logic') ? 'Stereo Out' : baseOutLbl;
+      sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, dispOutLbl)));
     }
+    // Pro Tools Mix Window compact I/O + Automation Mode section (visible only under data-emulator="pt")
+    // Placed inside .s-sends right before .s-pan so Pro Tools order is authentic: Inserts -> Sends -> I/O -> Auto -> Pan -> Buttons -> Fader
+    const ptRetShort = t.isReturn ? (/reverb/i.test(t.name || '') ? 'Rev' : /delay/i.test(t.name || '') ? 'Dly' : String(t.name || 'Aux').slice(0, 5)) : '';
+    const ptInLbl = t.isMaster ? 'Bus 1-2' : (t.isReturn ? 'Bus ' + ptRetShort : (t.kind === 'midi' ? 'MIDI All' : 'In 1-2'));
+    const ptOutLbl = 'Out 1-2';
+    const ptAutoLbl = String((t.autoMode || 'read')).toLowerCase();
+    const ptIoSec = h('div.pt-strip-io', { 'data-mx-sec': 'pt-io', 'aria-label': t.name + ' Pro Tools I/O and Automation' },
+      !t.isMaster ? h('div.pt-io-row', { title: 'Input: ' + ptInLbl }, h('span.pt-io-k', null, 'I'), h('span.pt-io-v', null, ptInLbl)) : h('div.pt-io-row.pt-io-ph', { 'aria-hidden': 'true' }, h('span.pt-io-k', null, 'I'), h('span.pt-io-v', null, '')),
+      h('div.pt-io-row', { title: 'Output: ' + ptOutLbl }, h('span.pt-io-k', null, 'O'), h('span.pt-io-v', null, ptOutLbl)),
+      h('div.pt-auto-pill', { title: 'Automation Mode: ' + ptAutoLbl }, ptAutoLbl)
+    );
+    sp.append(ptIoSec);
+    /* PT Mix: the Master Fader has no input or pan, so blank placeholders keep its Output/automation rows on the channel I/O baseline */
+    if (t.isMaster) sp.append(h('div.s-pan.pt-master-pan-ph', { 'aria-hidden': 'true' }));
     if (!t.isMaster) {
       const isSplit = t.panMode === 'split';
       r.panModeBtn = h('button.pan-mode-btn' + (isSplit ? '.on' : ''), {
@@ -1884,8 +1944,8 @@
       HX.bindDrag(r.panR, () => ({ trackId: t.id, param: 'panR' }), { min: -1, max: 1, sens: 0.01, step: 0.02, reset: 1, label: (o, v) => t.name + ' pan R ' + HX.fmtPan(v) });
       r.panSplitV = h('span.mono.sv');
 
-      r.panStereoRow = h('div.sendrow.pan-stereo-row', { hidden: isSplit }, r.panModeBtn, r.pan);
-      r.panStereoValRow = h('div.sendrow.pan-stereo-val', { hidden: isSplit }, h('span.label', { title: 'Stereo Width' }, 'W'), r.panWidth, r.panV);
+      r.panStereoRow = h('div.sendrow.pan-stereo-row', { hidden: isSplit }, r.panModeBtn, r.pan, r.panV);
+      r.panStereoValRow = h('div.sendrow.pan-stereo-val', { hidden: isSplit }, h('span.label', { title: 'Stereo Width' }, 'W'), r.panWidth, r.panWidthV);
       r.panSplitRow = h('div.sendrow.pan-split-row', { hidden: !isSplit },
         h('button.pan-mode-btn.on', {
           type: 'button',
@@ -2067,8 +2127,9 @@
     r.fader.addEventListener('contextmenu', onFaderCtx);
     r.meter.addEventListener('contextmenu', onFaderCtx);
     // Compact foot: full-width track name, Peak & dB, M/S/Arm/Freeze + A/B buttons underneath, Monitor pills
-    r.footNameTxt = h('span.s-foot-name-txt', null, dispName);
-    r.footName = h('div.s-foot-name', { title: dispName, 'data-info': dispName }, h('span.num-id', null, String(num)), h('span.s-foot-dot'), r.footNameTxt);
+    const footDispName = (t.isMaster && getEmulator() === 'logic') ? 'Stereo Out' : dispName;
+    r.footNameTxt = h('span.s-foot-name-txt', null, footDispName);
+    r.footName = h('div.s-foot-name', { title: footDispName, 'data-info': footDispName }, h('span.num-id', null, String(num)), h('span.s-foot-dot'), r.footNameTxt);
     const resetTrackPeak = (e) => {
       if (e && e.stopPropagation) e.stopPropagation();
       t.meter.pk = -100; t.meter.pkT = 0; t.meter.pkL = -100; t.meter.pkR = -100; t.meter.pkLT = 0; t.meter.pkRT = 0; t.meter.clip = false;
@@ -2145,7 +2206,7 @@
   }
 
   function capTop(q) {
-    return 'calc(4px + ' + ((1 - q) * 100).toFixed(3) + '% - ' + ((1 - q) * 8).toFixed(2) + 'px)';
+    return ((1 - q) * 100).toFixed(2) + '%';
   }
   function findSendByIndex(sends, idx) {
     if (!sends || idx == null) return null;
@@ -2222,6 +2283,7 @@
       setAttrIfChanged(r.pan, 'aria-valuenow', String(Number.isFinite(t.pan) ? t.pan : 0));
       setAttrIfChanged(r.pan, 'aria-valuetext', HX.fmtPan(t.pan));
       setTextIfChanged(r.panV, HX.fmtPan(t.pan));
+      if (r.panWidthV) setTextIfChanged(r.panWidthV, Math.round((Number.isFinite(t.panWidth) ? t.panWidth : 1) * 100) + '%');
       if (r.panWidth) {
         const w = Number.isFinite(t.panWidth) ? t.panWidth : 1;
         r.panWidth._set(Math.max(0, Math.min(1, w / 2)));
@@ -2370,6 +2432,14 @@
     if (!S.session) return;
     HX.allTracks().forEach(sync);
   });
+  HX.on('bottom', () => {
+    for (const id in refs) { refs[id]._mw = 0; refs[id]._mh = 0; }
+    raf(syncStripGrid);
+  });
+  HX.on('emulator', () => {
+    for (const id in refs) { refs[id]._mw = 0; refs[id]._mh = 0; }
+    raf(() => raf(syncStripGrid));
+  });
   HX.on('low-latency', () => {
     if (!S.session) return;
     for (const id in refs) {
@@ -2392,8 +2462,9 @@
       const r = refs[id], t = HX.track(id); if (!t) continue;
       if (!HX.isVisible(r.el)) continue;               // a strip scrolled out of view costs nothing
       const cv = r.meter;
-      const w = r._mw || (r._mw = cv.clientWidth);
-      const hh = r._mh || (r._mh = cv.clientHeight);
+      const box = cv.parentElement || cv;
+      const w = r._mw || (r._mw = box.clientWidth || cv.clientWidth);
+      const hh = r._mh || (r._mh = box.clientHeight || cv.clientHeight);
       _visR[visCount] = r;
       _visT[visCount] = t;
       _visCv[visCount] = cv;

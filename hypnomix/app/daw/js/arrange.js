@@ -90,20 +90,26 @@
     }
     if (emu === 'gb') {
       let shapes;
-      if (/\b(vox|vocal|vocals|voice|sing|mic|rap|choir)\b/i.test(nm)) {
+      if (t.isMaster) {
         shapes = [
-          ['rect', { x: 5.5, y: 2, width: 5, height: 7, rx: 2.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }],
-          ['path', { d: 'M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.2M5.5 14.2h5', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linecap': 'round' }],
+          ['path', { d: 'M3 5.5h2.8L9.5 2.5v11L5.8 10.5H3z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linejoin': 'round' }],
+          ['path', { d: 'M11.6 5.2a3.6 3.6 0 0 1 0 5.6M13.3 3.5a6 6 0 0 1 0 9', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linecap': 'round' }],
         ];
-      } else if (isDrumTrack(t)) {
+      } else if (/\b(drum|kit|perc|808|beat|kick|snare|hat)s?\b/i.test(t.name || '') || isDrumTrack(t)) {
         shapes = [
           ['ellipse', { cx: 8, cy: 5.5, rx: 5.5, ry: 2.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }],
           ['path', { d: 'M2.5 5.5v5c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-5M5 7.5v4.6M11 7.5v4.6', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2 }],
         ];
-      } else if (/\b(guit|guitar|bass|sub|pluck|strum|acoustic)\b/i.test(nm)) {
+      } else if (/\b(vox|vocal|voice|sing|mic|rap|choir|harm|harmony|harmonies|backing|adlib)s?\b/i.test(t.name || '')) {
         shapes = [
-          ['path', { d: 'M11.5 2.2l2.3 2.3-4.6 4.6a2.8 2.8 0 1 1-2.3-2.3l4.6-4.6z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linejoin': 'round' }],
-          ['circle', { cx: 5.2, cy: 10.8, r: 1, fill: 'currentColor' }],
+          ['rect', { x: 5.5, y: 2, width: 5, height: 7, rx: 2.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }],
+          ['path', { d: 'M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.2M5.5 14.2h5', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linecap': 'round' }],
+        ];
+      } else if (/\b(guit(?:ar)?|bass(?:es)?|sub|pluck|strum|acoustic)s?\b/i.test(t.name || '')) {
+        shapes = [
+          ['path', { d: 'M12.2 1.8l2 2-1.5 1.5-2-2zM10.9 4.5L7.6 7.8', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
+          ['path', { d: 'M7.8 7.5c-1.1-.7-2.6-.5-3.4.5-.6.8-.5 1.7-.9 2.3-.5.7-1.6.9-1.9 2-.3 1.2.6 2.3 1.8 2.4 1.2.1 2.2-.7 2.8-1.6.5-.7 1.4-.9 2-1.7.8-1 .7-2.9-.4-3.9z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.25, 'stroke-linejoin': 'round' }],
+          ['circle', { cx: 5.1, cy: 11.1, r: 1, fill: 'currentColor' }],
         ];
       } else {
         shapes = [
@@ -420,8 +426,9 @@
   function readColors() {
     ['--bg0', '--bg1', '--bg2', '--bg3', '--grid1', '--grid2', '--tx0', '--tx1', '--tx2', '--tx3', '--acc', '--acc-2', '--ai', '--ai-2', '--line', '--line2', '--ok', '--bad', '--warn', '--ui'].forEach((k) => (colors[k] = HX.css(k)));
     colors.clipFont = '600 9.5px ' + (colors['--ui'] || 'sans-serif');
-    const th = document.documentElement.dataset.theme;
-    colors.light = th === 'light' || th === 'paper' || th === 'session-classic';
+    const th = document.documentElement.dataset.theme, emu = document.documentElement.dataset.emulator;
+    /* DAW layouts keep their own dark palette in every theme, so they draw with the dark-theme inks */
+    colors.light = (th === 'light' || th === 'paper' || th === 'session-classic') && (!emu || emu === 'default');
     A.dirty = true;
   }
 
@@ -447,7 +454,7 @@
   const trackRowHeight = (t) => {
     if (!t) return TV.DEF;
     if (t.isMaster) return masterRowHeight(t);
-    if (t.miniMuted) return TV.MINI || 16;
+    if (t.miniMuted) return Math.max(22, TV.MINI || 22);
     const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
     const minRowH = scaledMinRowH();
     const emu = getEmulator();
@@ -1665,6 +1672,42 @@
   }
   HX.renderArrangeHeaders = renderHeaders;
 
+  /* REAPER 7 TCP: FX chain button + I/O route button (lit when the track has an active send or a non-default output) */
+  function appendReaperTcpButtons(t, ctl) {
+    const hasFx = Array.isArray(t.devices) && t.devices.length > 0;
+    const fxBtn = h('button.tog.emu-rpr-fx' + (hasFx ? '.on' : ''), {
+      type: 'button',
+      'aria-label': 'FX Chain for ' + t.name,
+      'data-info': 'Open FX Chain for ' + t.name + ' (F)',
+      onclick: (e) => {
+        e.stopPropagation();
+        if (typeof HX.select === 'function') HX.select(t.id);
+        const appEl = document.getElementById('app');
+        if (appEl && appEl.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') HX.toggleBottom();
+        if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
+        if (typeof HX.emit === 'function') HX.emit('bottom');
+      },
+    }, 'FX');
+    ctl.append(fxBtn);
+    if (t.isMaster) return;
+    const io = HX.ioRouting && typeof HX.ioRouting.getState === 'function' ? HX.ioRouting.getState(t) : null;
+    const outTo = io && io.audioTo && io.audioTo !== 'master' ? String(io.audioTo) : 'Master';
+    const sends = Array.isArray(t.sends) ? t.sends.filter((sd) => sd && Number.isFinite(sd.db) && sd.db > -60) : [];
+    const routed = outTo !== 'Master' || sends.length > 0;
+    const ioBtn = h('button.tog.emu-rpr-io' + (routed ? '.on' : ''), {
+      type: 'button',
+      'aria-label': 'Routing (I/O) for ' + t.name,
+      'data-info': 'Routing for ' + t.name + ': out to ' + outTo + (sends.length ? ' + ' + sends.length + ' send' + (sends.length === 1 ? '' : 's') : '') + ' · click to open I/O in the Mixer',
+      onclick: (e) => {
+        e.stopPropagation();
+        if (typeof HX.select === 'function') HX.select(t.id);
+        if (HX.ioRouting && typeof HX.ioRouting.setVisible === 'function') HX.ioRouting.setVisible(true);
+        if (typeof HX.setView === 'function') HX.setView('mixer');
+      },
+    }, 'I/O');
+    ctl.append(ioBtn);
+  }
+
   function header(t, cls, trackNum) {
     const r = {};
     const emu = getEmulator();
@@ -1672,7 +1715,7 @@
     const rowH = trackRowHeight(t);
     const tier = TV.tier(rowH);
     const emuCls = emu !== 'default' ? ('.emu-th-' + emu) : '';
-    const compactCls = (rowH < 72 ? '.th-compact-sub' : '') + (rowH < 50 ? '.th-compact-ctl' : '') + (t.miniMuted ? '.th-mini-muted' : '');
+    const compactCls = (rowH < 72 ? '.th-compact-sub' : '') + (rowH < 68 ? '.th-compact-ctl' : '') + (t.miniMuted ? '.th-mini-muted' : '');
     const el = h('div.th.th-3row.th-' + tier + compactCls + (cls ? '.' + cls : '') + emuCls + (t.frozen ? '.frozen' : ''), {
       style: { height: rowH + 'px' },
       role: 'group',
@@ -1814,6 +1857,7 @@
           r.r = h('button.tog.r', { 'data-info': 'Arm ' + t.name + ' for recording', 'aria-label': 'Record arm ' + t.name, onclick: armClick }, '●');
           ctl.append(r.r);
         }
+        if (emu === 'reaper') appendReaperTcpButtons(t, ctl);
         r.ablVol = h('span.val.emu-abl-vol', { 'data-info': 'Volume (dB) · drag, shift = fine, double-click = 0 dB' });
         HX.bindDrag(r.ablVol, () => ({ trackId: t.id, param: 'fader' }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.004, reset: 0, label: (op, v) => t.name + ' volume ' + HX.fmtDb(v) + ' dB' });
         ctl.append(r.ablVol);
@@ -1853,6 +1897,7 @@
           r.r = h('button.tog.r', { 'data-info': 'Arm ' + t.name + ' for recording', 'aria-label': 'Record arm ' + t.name, onclick: armClick }, '●');
           ctl.append(r.r);
         }
+        if (emu === 'reaper') appendReaperTcpButtons(t, ctl);
       }
       if (!t.isReturn) {
         r.bta = h('button.tog.bta', {
@@ -2050,7 +2095,7 @@
       const tier = TV.tier(rowH);
       ['s', 'm', 'l'].forEach((k) => r.el.classList.toggle('th-' + k, k === tier));
       r.el.classList.toggle('th-compact-sub', rowH < 72);
-      r.el.classList.toggle('th-compact-ctl', rowH < 50);
+      r.el.classList.toggle('th-compact-ctl', rowH < 68);
       if (r.size) r.size.setAttribute('aria-valuenow', String(t.height));
       syncFoldTriangle(r, t);
       if (r.monBtn) r.monBtn.hidden = (tier === 's');
@@ -2848,14 +2893,20 @@
     } else if (emu === 'logic') {
       radius = 4;
       head = hgt > 30 ? 16 : (hgt > 20 ? 13 : 0);
-      if (!muted) col = c.kind === 'midi' ? '#3da85b' : '#3b7dd8';
+      if (!muted) col = (c.kind === 'midi' || t.kind === 'midi') ? '#3da85b' : '#3b7dd8';
     } else if (emu === 'pt') {
       radius = 0;
       head = 0;
     } else if (emu === 'gb') {
       radius = 5;
       head = hgt > 30 ? 16 : (hgt > 20 ? 13 : 0);
-      if (!muted) col = isDrumTrack(t) ? '#d9a72e' : (c.kind === 'midi' ? '#46b362' : '#3a82d4');
+      if (!muted) col = isDrumTrack(t) ? '#d9a72e' : ((c.kind === 'midi' || t.kind === 'midi') ? '#46b362' : '#3a82d4');
+    } else if (emu === 'fl') {
+      radius = 3;
+      head = hgt > 24 ? 15 : 0;
+    } else if (emu === 'reaper') {
+      radius = 1;
+      head = hgt > 26 ? 14 : 0;
     }
     const prev = HX.preview && HX.preview.clipGain(c.id);
     ctx.save();
@@ -2878,10 +2929,32 @@
         ctx.fillStyle = 'rgba(0,0,0,.18)';
         ctx.fillRect(x, y + head - 1, w, 1);
       }
-      ctx.fillStyle = (emu === 'logic' || emu === 'gb') ? 'rgba(255,255,255,.94)' : emu === 'ableton' ? '#111111' : 'rgba(0,0,0,.78)';
+      // WCAG relative luminance (sRGB-linearised) so the clip title ink is whichever of
+      // white / near-black gives the higher contrast on the clip colour (keeps titles >= 4.5:1).
+      const hexLum = (hx) => {
+        const str = String(hx || '').trim();
+        let r, g, b;
+        const m = /^#?([0-9a-f]{6})$/i.exec(str);
+        const mr = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(str);
+        if (m) { const n = parseInt(m[1], 16); r = (n >> 16) & 255; g = (n >> 8) & 255; b = n & 255; }
+        else if (mr) { r = +mr[1]; g = +mr[2]; b = +mr[3]; }
+        else return 0.5;
+        const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      };
+      const bgL = hexLum(col);
+      const autoInk = (bgL + 0.05) / 0.06 >= 1.05 / (bgL + 0.05) ? 'rgba(12,16,24,.92)' : 'rgba(255,255,255,.95)';
+      ctx.fillStyle = (emu === 'logic' || emu === 'gb') ? autoInk : emu === 'ableton' ? '#111111' : autoInk;
       ctx.font = colors.clipFont || ('600 9.5px ' + HX.css('--ui'));
       ctx.textBaseline = 'middle';
-      ctx.fillText(clipLabel, Math.max(x, 0) + 4, y + head / 2 + 0.5);
+      const lblX = Math.max(x, 0) + 4;
+      const maxLblW = Math.max(0, (x + w - 4) - lblX);
+      let drawLbl = clipLabel;
+      if (maxLblW > 8 && ctx.measureText(drawLbl).width > maxLblW) {
+        while (drawLbl.length > 1 && ctx.measureText(drawLbl + '…').width > maxLblW) drawLbl = drawLbl.slice(0, -1);
+        drawLbl = drawLbl.length > 1 ? drawLbl + '…' : '';
+      }
+      if (drawLbl) ctx.fillText(drawLbl, lblX, y + head / 2 + 0.5);
     }
     const fxN = (c.fx && c.fx.length) || c.fxCount || 0;
     let badgeRight = x + w - 3;
@@ -2947,13 +3020,19 @@
       ctx.textBaseline = 'top';
       const tx = Math.max(x, 0) + 4;
       const ty = y + 2.5;
-      const tw = Math.min(w - 8, Math.ceil(ctx.measureText(clipLabel).width) + 6);
-      if (tw > 8) {
+      const maxPtW = Math.max(0, w - 10);
+      let ptLbl = clipLabel;
+      if (maxPtW > 8 && ctx.measureText(ptLbl).width > maxPtW) {
+        while (ptLbl.length > 1 && ctx.measureText(ptLbl + '…').width > maxPtW) ptLbl = ptLbl.slice(0, -1);
+        ptLbl = ptLbl.length > 1 ? ptLbl + '…' : '';
+      }
+      const tw = Math.min(w - 8, Math.ceil(ctx.measureText(ptLbl).width) + 6);
+      if (tw > 8 && ptLbl) {
         ctx.fillStyle = colors.light ? 'rgba(255,255,255,.78)' : 'rgba(255,255,255,.62)';
         ctx.fillRect(tx - 2, ty - 1, tw, 12);
       }
       ctx.fillStyle = '#111418';
-      ctx.fillText(clipLabel, tx, ty);
+      if (ptLbl) ctx.fillText(ptLbl, tx, ty);
       ctx.restore();
     }
     if (c.loop && c.loopBaseLen > 0 && c.len > c.loopBaseLen + 1e-6) {
@@ -3018,9 +3097,7 @@
       ctx.bezierCurveTo(outCurve.c1x, outCurve.c1y, outCurve.c2x, outCurve.c2y, outCurve.ex, outCurve.ey);
       ctx.stroke();
     }
-    const showFadeHandles = emu === 'default'
-      ? (sel || A.hover === c.id || (c.fadeIn || 0) > 0 || (c.fadeOut || 0) > 0 || draggingThis)
-      : (sel || A.hover === c.id || draggingThis);
+    const showFadeHandles = (sel || A.hover === c.id || draggingThis);
     if (c.kind === 'audio' && w > 16 && showFadeHandles) {
       const inCx = HX.clamp(x + Math.max(fi, 3), x + 3, x + w - 3);
       const outCx = HX.clamp(x + w - Math.max(fo, 3), x + 3, x + w - 3);
@@ -3300,7 +3377,7 @@
         const major = (gl.bar - 1) % every === 0;
         ctx.fillStyle = major ? colors['--tx2'] : colors['--tx3'];
         ctx.fillRect(x, TOP_H - (major ? 8 : 4), 1, major ? 8 : 4);
-        if (major) { ctx.fillStyle = colors['--tx1']; ctx.fillText(String(gl.bar), x + 3, TOP_H - 6); }
+        if (major && x + 22 < w) { ctx.fillStyle = colors['--tx1']; ctx.fillText(String(gl.bar), x + 3, TOP_H - 6); }
       }
     }
     // findings markers in the ruler: cluster within 10px (keeping highest severity) and sit above bar numbers

@@ -167,3 +167,25 @@ jobs:
       - name: Crash smoke test (real commands on made-up audio)
         shell: bash
         run: .venv/bin/python tools/smoke_cli.py --require-rubberband
+
+  ui-browser-geometry:
+    # Real-browser Playwright UI geometry, mixer 0 dB alignment, popover hit-test, and plug-and-play hotkey gate
+    # across the native HypnoMix Studio layout and all 6 DAW emulators.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
+    timeout-minutes: 15
+    env:
+      CI: "true"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+      - name: Install Playwright Chromium & run real-browser UI geometry gates
+        shell: bash
+        run: |
+          uv run --no-project --with playwright --with pytest python -m playwright install chromium
+          uv run --no-project --with playwright --with pytest pytest -q \
+            tests/test_daw_ui_geometry_browser.py \
+            tests/test_daw_emulator_geometry_browser.py

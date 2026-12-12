@@ -85,7 +85,7 @@ html:root[data-emulator="gb"][data-theme][data-scheme] {
   --r3: 10px;
   --th-w: 248px;
   --hdr-w: 248px;
-  --hdr-col: 248px;
+  --hdr-col: 276px;
 
   --hl-top: rgba(255, 255, 255, 0.08);
   --hl-edge: rgba(255, 255, 255, 0.04);
@@ -747,8 +747,38 @@ html[data-emulator="gb"] .th.th-3row.th-s .th-name-row {
   line-height: 1.1;
 }
 
-html[data-emulator="gb"] .th .th-mid-row,
-html[data-emulator="gb"] .th.th-3row.th-s .th-mid-row {
+html[data-emulator="gb"] .th .th-sub-row,
+html[data-emulator="gb"] .th .th-ctl2,
+html[data-emulator="gb"] .th .tog.tk,
+html[data-emulator="gb"] .th .tog.mpe {
+  display: none !important;
+}
+
+/* Authentic GarageBand uses clean lightened graphite for selected track, not green outline */
+html[data-emulator="gb"] .th.sel:not(.auto):not(.tempo):not(.take) {
+  background: linear-gradient(180deg, #4b4844 0%, #3d3b38 100%) !important;
+  border-color: #6b6863 !important;
+}
+
+html[data-emulator="gb"] .th.sel::after {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+}
+
+/* Hide redundant bottom Smart Controls/Clip tab pair & non-GB utility buttons */
+html[data-emulator="gb"] #bottom .b-tabs,
+html[data-emulator="gb"] #devSub,
+html[data-emulator="gb"] #btnScanDawProjects,
+html[data-emulator="gb"] #btnMissingFileMgr {
+  display: none !important;
+}
+
+html[data-emulator="gb"] .th.th-mini-muted .emu-gb-icon {
+  width: 15px !important;
+  height: 15px !important;
+}
+
+html[data-emulator="gb"] .th:not(.th-mini-muted) .th-mid-row,
+html[data-emulator="gb"] .th.th-3row.th-s:not(.th-mini-muted) .th-mid-row {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -757,6 +787,7 @@ html[data-emulator="gb"] .th.th-3row.th-s .th-mid-row {
   height: 18px;
   max-height: 18px;
   line-height: 1.1;
+  overflow: hidden;
 }
 
 html[data-emulator="gb"] .th .th-mid-row .tog {
@@ -768,14 +799,16 @@ html[data-emulator="gb"] .th .th-mid-row .th-ctl {
   margin-left: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 html[data-emulator="gb"] .th .emu-gb-vol-slider {
-  width: 80px;
-  max-width: 80px;
-  min-width: 64px;
-  flex: 0 0 80px;
+  width: auto !important;
+  max-width: 78px !important;
+  min-width: 28px !important;
+  flex: 1 1 42px !important;
   height: 4px;
   accent-color: var(--acc);
 }
@@ -871,12 +904,19 @@ html[data-emulator="gb"] .th .th-name-row b {
   display: block;
 }
 
+html[data-emulator="gb"] .th .th-ctl2 {
+  gap: 3px;
+  padding-right: 4px;
+}
+
 html[data-emulator="gb"] .th .th-ctl2 .val {
   border-radius: 999px;
   background: linear-gradient(180deg, #171615 0%, #1f1e1c 100%);
   border: 1px solid #121110;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 250, 244, 0.06);
-  padding: 0 7px;
+  padding: 0 5px;
+  min-width: 44px;
+  font-size: 10.5px;
   color: var(--tx1);
 }
 
@@ -1315,4 +1355,69 @@ html[data-emulator="gb"] [data-layout-mode="simple"] #emulatorToolbar {
     border-left-width: 2px;
     border-right-width: 2px;
   }
+}
+
+/* GarageBand collapsed mini-muted track header: center text cleanly without border pinch */
+html[data-emulator="gb"] .th.th-mini-muted {
+  padding: 0 6px !important;
+  align-items: center !important;
+}
+
+html[data-emulator="gb"] .th.th-mini-muted .th-name {
+  line-height: 18px !important;
+  padding: 0 !important;
+}
+
+/* GarageBand automation lane header: rounded tile styling matching GB track headers */
+html[data-emulator="gb"] .th.auto {
+  border-radius: 6px;
+  background: #282828;
+  border: 1px solid #3c3c3c;
+  border-left: 3px solid #f0c93d;
+}
+
+/* Wave 38: Smart Controls deck header polish — one graphite bar, one type scale.
+   Track title drops from the 18.75px panel font to a 13px semibold deck title, and the
+   Smart Controls | Editors switch uses the same recessed capsule as Track | Master. */
+html[data-emulator="gb"] #devices .dev-head {
+  min-height: 30px;
+  padding: 0 8px;
+  background: linear-gradient(180deg, #3a3a3f 0%, #2a2a2e 100%);
+  border-bottom: 1px solid #141416;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 1px 0 rgba(0, 0, 0, 0.35);
+}
+html[data-emulator="gb"] #devices .dev-head .t {
+  font: 600 13px/1.2 var(--ui);
+  letter-spacing: 0;
+  color: var(--tx0);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-emulator="gb"] #devices .dev-head .seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: #1a1a1d;
+  border: 1px solid #121214;
+  border-radius: 999px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+html[data-emulator="gb"] #devices .dev-head .seg button {
+  height: 20px;
+  min-height: 20px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tx2);
+  font: 600 11px/1 var(--ui);
+  box-shadow: none;
+}
+html[data-emulator="gb"] #devices .dev-head .seg button.on {
+  background: #48484f;
+  color: var(--tx0);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }

@@ -672,6 +672,7 @@
     _lastChainTrackId = t.id;
     headT.innerHTML = ''; headT.append(h('i', { style: { background: t.color } }), t.name);
     HX.prefs.set('bottom', S.ui.bottom);
+    if (root && root.dataset) root.dataset.emuBottomTab = S.ui.bottom || 'devices';
     HX.$$('button', tabs).forEach((b) => b.classList.toggle('on', b.dataset.b === S.ui.bottom));
     if (chain && chain.children) {
       for (let ci = 0; ci < chain.children.length; ci++) {
@@ -3720,7 +3721,21 @@
   function renderClip(t) {
     chain._redrawClip = null;
     const f = S.ui.clipId && HX.findClip(S.ui.clipId);
-    if (!f) { HX.$('#devSub').textContent = 'no clip selected'; chain.append(h('div.dev-add', { style: { width: '100%' } }, 'Select a clip in the Arrangement or Session view')); return; }
+    if (!f) {
+      const emu = (HX.emulator && typeof HX.emulator.get === 'function') ? HX.emulator.get() : 'default';
+      const msg = (emu === 'logic' || emu === 'gb')
+        ? 'Select a region in the Tracks area'
+        : emu === 'pt'
+          ? 'Select a clip in the Edit window'
+          : emu === 'fl'
+            ? 'Select a pattern or audio clip in the Playlist'
+            : emu === 'reaper'
+              ? 'Select a media item in the Arrange view'
+              : 'Select a clip in the Arrangement or Session view';
+      HX.$('#devSub').textContent = (emu === 'logic' || emu === 'gb') ? 'no region selected' : 'no clip selected';
+      chain.append(h('div.dev-add', { style: { width: '100%' } }, msg));
+      return;
+    }
     const c = f.clip;
     HX.$('#devSub').textContent = c.name + ' · ' + (c.kind === 'midi' ? 'MIDI' : 'audio') + (c.real ? ' · region ' + c.id : ' · mock');
     if (c.kind === 'midi' && HX.pianoRoll && HX.pianoRoll.mount) {

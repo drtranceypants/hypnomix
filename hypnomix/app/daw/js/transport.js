@@ -689,7 +689,10 @@
       ctx.globalAlpha = 0.42; zones(x, top, rtop); ctx.globalAlpha = 1;
       zones(x, rtop, h);
     }
-    if (h >= 60) {
+    const dsT = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset) || {};
+    const isLight = (dsT.theme === 'light' || dsT.theme === 'paper') && (!dsT.emulator || dsT.emulator === 'default');
+    const hasSig = Math.max(m.l, m.r) > -68;
+    if (h >= 60 && (!isLight || hasSig)) {
       const pat = getSegPattern(ctx);
       if (pat) {
         ctx.fillStyle = pat;
@@ -700,7 +703,7 @@
       }
     }
     if (!opts || !opts.noTicks) {
-      ctx.fillStyle = 'rgba(0,0,0,.55)';
+      ctx.fillStyle = isLight ? 'rgba(15,23,42,.10)' : 'rgba(0,0,0,.55)';
       for (let i = 0; i < METER_TICKS.length; i++) ctx.fillRect(0, Math.round(h * (1 - HX.meterPos(METER_TICKS[i]))), w, 1);
     }
     const pkL = m.pkL != null ? m.pkL : m.pk;
