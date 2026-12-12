@@ -1688,7 +1688,7 @@
       ui.activeBadge = el('span', { className: 'lp-meta-pill', text: '0 / 8 ACTIVE' });
 
       const legendBar = el('div', { className: 'lp-legend-bar' },
-        el('div', { className: 'lp-legend-text' },
+        el('div', { className: 'lp-legend-text', title: 'Wheel: Tap Rec/Play/Dub · Double-Tap Stop · Hold 0.65s Delete · Drum Pad: Hold 0.45s Sound Editor · Drag X/Y MPE · Keys 1–8 loops' },
           el('strong', { text: 'Wheel:' }), ' Tap Rec/Play/Dub · Double-Tap Stop · Hold 0.65s Delete',
           el('span', { className: 'lp-dot', text: '·' }),
           el('strong', { text: 'Drum Pad:' }), ' Hold 0.45s Sound Editor · Drag X/Y MPE',

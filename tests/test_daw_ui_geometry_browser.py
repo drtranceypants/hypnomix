@@ -827,7 +827,8 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                      scrolls: con.scrollHeight > con.clientHeight + 1, heads };
         }"""
         with sync_playwright() as p:
-            for vw, vh, must_fit in ((1440, 900, True), (1920, 1080, True), (1280, 800, False), (1366, 768, False)):
+            # Wave 46: the short-screen header compaction keeps loops 5-8 fully on screen at 1280x800 and 1366x768 too
+            for vw, vh, must_fit in ((1440, 900, True), (1920, 1080, True), (1280, 800, True), (1366, 768, True)):
                 browser, page = self._open_page(p, vw, vh)
                 try:
                     page.evaluate("() => { HX.setView('looper'); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }")
@@ -840,6 +841,44 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                         self.assertEqual(hd["over"], 0, f"{vw}x{vh}: loop {i + 1} card header spills past the card edge: {res['heads']}")
                     if must_fit:
                         self.assertLessEqual(res["lastBottom"], res["conBottom"] + 1, f"{vw}x{vh}: loops 5-8 must be fully on screen: {res}")
+                finally:
+                    browser.close()
+
+    def test_modular_module_names_print_above_patch_cables(self) -> None:
+        """Wave 46: a cord resting across a second-row faceplate (DLY-2, CHAMBER REVERB) never hides the module name.
+        The cable canvas is made hit-testable for the probe, so elementFromPoint reports the true paint order."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const cv = document.querySelector('#viewModular .mr-cable-canvas');
+            if (!cv) return null;
+            const prev = cv.style.pointerEvents; cv.style.pointerEvents = 'auto';
+            const out = [];
+            for (const t of document.querySelectorAll('#viewModular .mr-mod-head .mr-mod-title, #viewModular .mr-mod-head .mr-mod-code')) {
+                const r = t.getBoundingClientRect();
+                if (r.width < 2 || r.height < 2) continue;
+                const cr = cv.getBoundingClientRect();
+                if (r.top < cr.top || r.bottom > cr.bottom) continue;
+                const pts = [[r.left + 3, r.top + r.height / 2], [r.left + r.width / 2, r.top + r.height / 2], [r.right - 3, r.top + r.height / 2]];
+                const hidden = pts.filter(([x, y]) => document.elementFromPoint(x, y) === cv).length;
+                out.push({ t: t.textContent.trim(), hidden });
+            }
+            cv.style.pointerEvents = prev;
+            return out;
+        }"""
+        with sync_playwright() as p:
+            for vw, vh in ((1440, 900), (1280, 800)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    page.evaluate("() => { HX.setView('modular'); document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove()); }")
+                    page.wait_for_timeout(700)
+                    page.evaluate("() => document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove())")
+                    res = page.evaluate(js)
+                    self.assertIsNotNone(res, f"{vw}x{vh}: modular cable canvas not mounted")
+                    names = [r["t"].upper() for r in res]
+                    self.assertTrue(any("DLY" in n for n in names) and any("CHAMBER" in n for n in names), f"{vw}x{vh}: second-row titles not on screen: {names}")
+                    hidden = [r for r in res if r["hidden"]]
+                    self.assertEqual(hidden, [], f"{vw}x{vh}: module names painted under the patch-cable layer: {hidden}")
                 finally:
                     browser.close()
 

@@ -1536,3 +1536,21 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
 }
+
+/* Wave 46: module names (code chip + title) print above the patch-cable layer (.mr-cable-canvas, z-index 20)
+   like the Wave 43 jack labels, so a cord resting across a second-row faceplate (DLY-2, CHAMBER REVERB)
+   never hides which module it is. The title gets the same small faceplate-coloured backing. */
+.mr-mod-head .mr-mod-code,
+.mr-mod-head .mr-mod-title {
+  position: relative;
+  z-index: 21;
+}
+.mr-mod-head .mr-mod-title {
+  padding: 0 3px;
+  margin: 0 -3px;
+  border-radius: 3px;
+  background: rgba(22, 27, 35, 0.86);
+}
+.mr-finish-silver .mr-mod-head .mr-mod-title {
+  background: rgba(205, 212, 222, 0.92);
+}

@@ -1249,7 +1249,7 @@
 html[data-emulator]:not([data-emulator="default"]) .mx-bar .mx-bar-btn,
 html[data-emulator]:not([data-emulator="default"]) .mx-bar .mx-io-toggle {
   font-size: 11px !important;
-  font-family: var(--sans) !important;
+  font-family: var(--ui) !important;
   font-weight: 500 !important;
   letter-spacing: 0.01em !important;
 }
