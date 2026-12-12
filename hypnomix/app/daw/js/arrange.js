@@ -426,8 +426,9 @@
   function readColors() {
     ['--bg0', '--bg1', '--bg2', '--bg3', '--grid1', '--grid2', '--tx0', '--tx1', '--tx2', '--tx3', '--acc', '--acc-2', '--ai', '--ai-2', '--line', '--line2', '--ok', '--bad', '--warn', '--ui'].forEach((k) => (colors[k] = HX.css(k)));
     colors.clipFont = '600 9.5px ' + (colors['--ui'] || 'sans-serif');
-    const th = document.documentElement.dataset.theme;
-    colors.light = th === 'light' || th === 'paper' || th === 'session-classic';
+    const th = document.documentElement.dataset.theme, emu = document.documentElement.dataset.emulator;
+    /* DAW layouts keep their own dark palette in every theme, so they draw with the dark-theme inks */
+    colors.light = (th === 'light' || th === 'paper' || th === 'session-classic') && (!emu || emu === 'default');
     A.dirty = true;
   }
 

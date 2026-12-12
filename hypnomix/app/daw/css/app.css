@@ -768,8 +768,8 @@
   color: #ffb347;
   border-color: #ff9e1b;
 }
-:root[data-theme="light"] .ptog,
-:root[data-theme="light"] .mtog {
+:root[data-theme="light"]:not([data-emulator]:not([data-emulator="default"])) .ptog,
+:root[data-theme="light"]:not([data-emulator]:not([data-emulator="default"])) .mtog {
   color: var(--tx1);
 }
 :root[data-theme="light"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill),

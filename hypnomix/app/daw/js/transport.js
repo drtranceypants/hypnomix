@@ -689,7 +689,8 @@
       ctx.globalAlpha = 0.42; zones(x, top, rtop); ctx.globalAlpha = 1;
       zones(x, rtop, h);
     }
-    const isLight = typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && (document.documentElement.dataset.theme === 'light' || document.documentElement.dataset.theme === 'paper');
+    const dsT = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset) || {};
+    const isLight = (dsT.theme === 'light' || dsT.theme === 'paper') && (!dsT.emulator || dsT.emulator === 'default');
     const hasSig = Math.max(m.l, m.r) > -68;
     if (h >= 60 && (!isLight || hasSig)) {
       const pat = getSegPattern(ctx);

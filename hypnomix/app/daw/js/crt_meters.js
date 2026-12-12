@@ -27,8 +27,10 @@
   let P31_SCAN = 'rgba(0, 0, 0, 0.22)';
   let paletteKey = '';
   function syncCrtPalette() {
-    const t = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset.theme) || 'dark';
-    const light = !!LIGHT_THEMES[t];
+    const ds = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset) || {};
+    const t = ds.theme || 'dark';
+    /* DAW layouts (GarageBand, Logic, ...) keep their own dark palette in every theme */
+    const light = !!LIGHT_THEMES[t] && (!ds.emulator || ds.emulator === 'default');
     const key = light ? 'light' : 'dark';
     if (key === paletteKey) return false;
     paletteKey = key;
@@ -766,7 +768,7 @@
   }
   if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.documentElement) {
     new MutationObserver(() => { if (syncCrtPalette()) wakeCrtLoop(); })
-      .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+      .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-emulator'] });
   }
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('visibilitychange', () => {
