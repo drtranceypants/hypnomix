@@ -104,6 +104,13 @@ class V170ToolRoutes(unittest.TestCase):
         code, body = self.req("POST", "/api/daw/tune-align/preview", {"path": junk, "edits": []})
         self.assertEqual(code, 400, body)
 
+    def test_align_guide_path_is_checked_too(self):
+        for bad in ("/etc/passwd", "relative.wav", "/no/such/file.wav", 7, None):
+            code, body = self.req("POST", "/api/daw/tune-align/align", {"guide": bad, "notes": []})
+            self.assertEqual(code, 400, (bad, body))
+        code, body = self.req("POST", "/api/daw/tune-align/align", {"guide_onsets": [0.5, 1.0], "notes": []})
+        self.assertEqual(code, 200, body)
+
 
 if __name__ == "__main__":
     unittest.main()

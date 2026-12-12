@@ -2331,8 +2331,11 @@ def _v170_route(method, path, body):
         want = ".wav" if path.startswith("/api/daw/tune-align/") else ".mid"
         if not isinstance(out, str) or Path(out).suffix.lower() != want:
             return 400, {"error": f"the output file must end in {want}"}
-    src = body.get("path")
-    if src is not None or path.endswith(("/analyze", "/apply", "/preview", "/detect")):
+    for key, needed in (("path", path.endswith(("/analyze", "/apply", "/preview", "/detect"))),
+                        ("guide", path.endswith("/align") and body.get("guide_onsets") is None)):          # every audio file the request names is checked
+        src = body.get(key)
+        if src is None and not needed:
+            continue
         sp = Path(src) if isinstance(src, str) and src else None
         if sp is None or not sp.is_absolute() or sp.suffix.lower() not in _V170_AUDIO or not sp.is_file():
             return 400, {"error": "choose an audio file (WAV, AIFF, FLAC, MP3, OGG or M4A) from your session"}
