@@ -65,6 +65,8 @@ larger set of automatic checks (continuing to bundle **Engine `0.6.0`**).
 - Studio opens faster: the generator status no longer loads the audio-analysis libraries on every page load.
 - Piano Roll: notes read from the engine showed a "1%" chance label, and setting a note's chance was refused by the
   engine (it counts chance from 0 to 1, the page from 0 to 100); both directions are converted now.
+- Devices in the narrow rack: long plug-in reading names (Gain Reduction, Input Level, Output Level) wrap onto two
+  lines instead of being cut off. Chain Library: the bypass button keeps its full label ("Turn chain on").
 
 ### Testing
 

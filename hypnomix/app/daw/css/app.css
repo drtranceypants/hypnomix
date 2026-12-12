@@ -3527,7 +3527,9 @@ button { cursor: default; }
   max-width: none !important;
   height: 100% !important;
 }
-.dev-b .outs { max-width: 124px; padding-left: 6px; gap: 2px 6px; font-size: 10.5px; }
+.dev-b .outs { max-width: 150px; padding-left: 6px; gap: 2px 6px; font-size: 10.5px; }
+/* narrow rack: long plug-in reading names wrap onto two lines instead of being cut off */
+.dev.dev-b .outs .label { white-space: normal; overflow: visible; text-overflow: clip; max-width: 112px; line-height: 1.15; }
 .params {
   flex: 0 1 auto;
   display: grid;

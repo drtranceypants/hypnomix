@@ -2637,7 +2637,7 @@
       const visibleOuts = d.outs.filter((o) => !/^(?:signal\s+)?latency$/i.test(String(o && o.n || '').trim()));
       if (visibleOuts.length) {
         const outs = h('div.outs', { 'data-info': d.name + ' · readings from the plug-in (refreshed while shown)' });
-        visibleOuts.slice(0, d.expanded ? 24 : 6).forEach((o) => { const v = h('span.mono'); o._el = v; outs.append(h('span.label', null, o.n + (o.unit ? ' (' + o.unit + ')' : '')), v); });
+        visibleOuts.slice(0, d.expanded ? 24 : 6).forEach((o) => { const v = h('span.mono'); o._el = v; const nm = o.n + (o.unit ? ' (' + o.unit + ')' : ''); outs.append(h('span.label', { 'data-info': nm }, nm), v); });
         el._outs = d;
         body.append(outs);
         syncOuts(d);

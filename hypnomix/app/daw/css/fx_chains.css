@@ -21,6 +21,7 @@
 .fxc-lbl { font-size: 11.5px; color: var(--tx2); }
 .fxc-ab { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 14px 8px; padding: 6px 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg2); }
 .fxc-ab:empty { display: none; }
+.fxc-ab > .btn { flex: 0 0 auto; white-space: nowrap; }
 .fxc-ab-t { color: var(--tx1); font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fxc-btn { display: inline-flex; align-items: center; gap: 5px; }
 .fxc-ico { display: inline-flex; }

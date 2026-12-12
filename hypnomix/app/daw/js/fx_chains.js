@@ -311,7 +311,7 @@
     if (!rec) return;
     box.append(h('span.fxc-ab-t', null, '“' + rec.name + '” on ' + t.name),
       h('button.btn.sm' + (rec.bypassed ? '' : '.primary'), { type: 'button', 'data-act': 'bypass', 'aria-pressed': String(!!rec.bypassed),
-        'data-info': 'A/B: switch the loaded chain off and on to hear what it does', onclick: toggleBypass }, rec.bypassed ? 'Chain bypassed: turn on' : 'Bypass chain'));
+        'data-info': 'A/B: switch the loaded chain off and on to hear what it does', onclick: toggleBypass }, rec.bypassed ? 'Turn chain on' : 'Bypass chain'));
   }
   const URL_ = window.URL;
   function libIcon() {
