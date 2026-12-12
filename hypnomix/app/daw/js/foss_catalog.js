@@ -198,6 +198,7 @@
       { name: 'Vaporizer2', cat: 'Synths · Hybrid & Wavetable', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · VST3/AU/CLAP/LV2', vendor: 'VAST Dynamics', license: 'GPL-3.0', storeId: 'vaporizer2', foss: true },
       { name: 'Resonarium', cat: 'Synths · Physical & Modular', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · VST3/AU', vendor: 'Resonarium project', license: 'GPL-3.0', storeId: 'resonarium', foss: true },
       { name: 'Cardinal', cat: 'Synths · Physical & Modular', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · VST3/AU/CLAP/LV2', vendor: 'DISTRHO', license: 'GPL-3.0', storeId: 'cardinal', foss: true },
+      { name: 'Unracked', cat: 'Synths · Physical & Modular', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · CLAP/VST3 Eurorack', vendor: 'Little Fish Audio', license: 'GPL-3.0', storeId: 'unracked', foss: true },
       { name: 'TAL-NoiseMaker', cat: 'Synths · Virtual Analog', type: 'Freeware', sub: 'Freeware · VST3/AU/CLAP', vendor: 'TAL Software', license: 'freeware', storeId: 'tal-noisemaker', foss: false },
       { name: 'TyrellN6', cat: 'Synths · Virtual Analog', type: 'Freeware', sub: 'Freeware · VST3/AU/CLAP', vendor: 'u-he', license: 'freeware', storeId: 'tyrell-n6', foss: false },
       { name: 'Podolski', cat: 'Synths · Virtual Analog', type: 'Freeware', sub: 'Freeware · VST3/AU/CLAP', vendor: 'u-he', license: 'freeware', storeId: 'podolski', foss: false },
@@ -211,6 +212,7 @@
       { name: 'Sfizioso Player', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · AGPL-3.0 · MPE SFZ', vendor: 'Sfizioso project', license: 'AGPL-3.0', storeId: 'sfizioso-player', foss: true },
       { name: 'sfizz', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · BSD-2 · SFZ Player', vendor: 'SFZTools', license: 'BSD-2-Clause', storeId: 'sfizz', foss: true },
       { name: 'Shortcircuit XT (beta)', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · AGPL-3.0 · Multi-Zone', vendor: 'Surge Synth Team', license: 'AGPL-3.0', storeId: 'shortcircuit-xt', foss: true },
+      { name: 'INTERSECT', cat: 'Samplers & SFZ Players', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Time-Stretch Slicer', vendor: 'INTERSECT project', license: 'GPL-3.0', storeId: 'intersect', foss: true },
       { name: 'plugdata', cat: 'Synths · Physical & Modular', type: 'Free / Open Source', sub: 'FOSS · GPL-3.0 · Pure Data', vendor: 'plugdata team', license: 'GPL-3.0', storeId: 'plugdata', foss: true },
       { name: 'ChowKick', cat: 'Drum Synths & Percussion', type: 'Free / Open Source', sub: 'FOSS · BSD-3 · Kick Synth', vendor: 'Chowdhury DSP', license: 'BSD-3-Clause', storeId: 'chowkick', foss: true },
       { name: 'Membrum', cat: 'Drum Synths & Percussion', type: 'Free / Open Source', sub: 'FOSS · MIT · 32-Pad Drum Synth', vendor: 'Krate Audio', license: 'MIT', storeId: 'membrum', foss: true },
@@ -405,6 +407,7 @@
 
       /* Airwindows */
       { name: 'Airwindows Consolidated', cat: 'Airwindows', type: 'Free / Open Source', sub: 'FOSS · VST3/AU/CLAP · MIT', vendor: 'Airwindows', license: 'MIT', storeId: 'airwindows-consolidated', foss: true },
+      { name: 'Airwindows BezEQ4', cat: 'Airwindows', type: 'Free / Open Source', sub: 'FOSS · Zero-Latency Bezier 4-Band EQ · MIT', vendor: 'Airwindows', license: 'MIT', storeId: 'airwindows-consolidated', foss: true },
       { name: 'Airwindows ToTape8', cat: 'Airwindows', type: 'Free / Open Source', sub: 'FOSS · VST3/AU · MIT', vendor: 'Airwindows', license: 'MIT', foss: true },
       { name: 'Airwindows Console8', cat: 'Airwindows', type: 'Free / Open Source', sub: 'FOSS · VST3/AU · MIT', vendor: 'Airwindows', license: 'MIT', foss: true },
       { name: 'Airwindows Galactic Reverb', cat: 'Airwindows', type: 'Free / Open Source', sub: 'FOSS · VST3/AU · MIT', vendor: 'Airwindows', license: 'MIT', foss: true },
@@ -437,6 +440,7 @@
       { name: 'SatComp Suite', cat: 'Dynamics & Saturation', type: 'Free / Open Source', sub: 'FOSS · CLAP/VST3 · GPL-3.0', vendor: 'SatComp project', license: 'GPL-3.0', storeId: 'satcomp-suite', foss: true },
       { name: 'VST_Craft Suite', cat: 'Crafted Audio', type: 'Free / Open Source', sub: 'FOSS · CLAP/VST3 · Apache-2.0', vendor: 'Crafted Audio Project', license: 'Apache-2.0', storeId: 'vst-craft-suite', foss: true },
       { name: 'Topology Audio Classics', cat: 'Analog Modeling', type: 'Free / Open Source', sub: 'FOSS · CLAP/VST3 (Win64) · GPL-3.0', vendor: 'Topology Audio', license: 'GPL-3.0', storeId: 'topology-audio-suite', foss: true },
+      { name: 'NeuralNote', cat: 'Audio-to-MIDI & Utility', type: 'Free / Open Source', sub: 'FOSS · VST3/AU · Apache-2.0 · MuScriptor', vendor: 'NeuralNote project', license: 'Apache-2.0', storeId: 'neuralnote', foss: true },
 
       /* Calf Studio Gear */
       { name: 'Calf Multiband Compressor', cat: 'Calf Studio Gear', type: 'Free / Open Source', sub: 'FOSS · LV2 · LGPL-2.1', vendor: 'Calf Studio Gear', license: 'LGPL-2.1', foss: true },

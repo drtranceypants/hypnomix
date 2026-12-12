@@ -470,6 +470,9 @@ KNOWN = {
     "satcomp-suite": [("satcomp", "compressor and saturator")],
     "vst-craft-suite": [("vst_craft", "effect collection"), ("vst craft", "effect collection")],
     "topology-audio-suite": [("topology audio", "effect collection")],
+    "unracked": [("unracked", "modular synth")],
+    "intersect": [("intersect", "sample slicer")],
+    "neuralnote": [("neuralnote", "audio-to-MIDI transcription")],
 }
 
 # A plug-in's own category, in the words its format uses (LV2 class local names, the VST3 sub-categories, the AU

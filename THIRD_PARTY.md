@@ -16,6 +16,16 @@ licence), which the person builds and keeps outside HypnoMix; none of its code i
 (`hypnomix/logic/`) follows its design: its tools and resources, and its Honest Contract (a write is State A only when
 it was read back). Its copyright notice and licence stay with it, in its `LICENSE`.
 
+## Airwindows BezEQ4 (MIT port)
+`hypnomix/core/dsp.py` (`bez_eq4`) includes a zero-latency 4-band Bezier-spline tone-shaping EQ ported from
+[Airwindows BezEQ4](https://github.com/airwindows/airwindows/tree/master/plugins/LinuxVST/src/BezEQ4) by Chris Johnson
+(Airwindows), MIT licence.
+
+## MuScriptor (optional local CLI, not bundled)
+`hypnomix/ears/midi.py` and `hypnomix/studio/audio_to_midi.py` can optionally invoke a user-installed
+[MuScriptor](https://github.com/muscriptor/muscriptor) CLI (MIT code by Kyutai and Mirelo; model weights downloaded
+separately by the user under their own CC BY-NC 4.0 licence). Neither MuScriptor code nor weights are bundled in HypnoMix.
+
 ## Dependencies
 numpy, scipy (BSD) · soundfile (BSD) · sounddevice (MIT) · pyloudnorm (MIT) · librosa (ISC) ·
 matplotlib (PSF-based) · python-osc (Unlicense) · noisereduce (MIT).

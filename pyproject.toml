@@ -20,7 +20,7 @@ dependencies = [
 [project.optional-dependencies]
 # GPL-3.0: kept optional so hypnomix itself stays MIT
 reference = ["matchering>=2.0"]
-ml = ["audio-separator>=0.30", "basic-pitch>=0.4"]
+ml = ["audio-separator>=0.49.1", "basic-pitch>=0.4"]
 # `critique` and the Assistant's Listening: Gemini or OpenRouter, both through the OpenAI-compatible client
 critique = ["openai>=1.0"]
 # the app's Assistant tab: bring your own key from Anthropic or any OpenAI-compatible provider

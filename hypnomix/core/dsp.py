@@ -356,6 +356,174 @@ class EQ:
         return filt(y, s) if s is not None else y
 
 
+def bez_eq4(
+    y,
+    sr,
+    high=0.5,
+    hmid=0.5,
+    lmid=0.5,
+    bass=0.5,
+    high_f=0.5,
+    hmid_f=0.5,
+    lmid_f=0.5,
+    bass_f=0.5,
+):
+    """Zero-latency 4-band Bezier-spline tone-shaping EQ (MIT port of Airwindows BezEQ4).
+
+    Copyright (c) Airwindows (Chris Johnson), MIT license.
+    Complements surgical biquad `EQ` with broad, phase-gentle Bezier crossover curves.
+    All band gains (`high`, `hmid`, `lmid`, `bass`) and crossover positions (`*_f`) are
+    normalized to [0.0, 1.0], with 0.5 as unity / neutral center.
+    """
+    arr = np.asarray(y, dtype=np.float64)
+    if arr.size == 0:
+        return arr.copy()
+    a = min(1.0, max(0.0, float(high)))
+    b = min(1.0, max(0.0, float(hmid)))
+    c = min(1.0, max(0.0, float(lmid)))
+    d = min(1.0, max(0.0, float(bass)))
+    e = min(1.0, max(0.0, float(high_f)))
+    f = min(1.0, max(0.0, float(hmid_f)))
+    g = min(1.0, max(0.0, float(lmid_f)))
+    h = min(1.0, max(0.0, float(bass_f)))
+
+    # Unity fast-path: neutral gains pass signal cleanly without unnecessary work.
+    if abs(a - 0.5) < 1e-6 and abs(b - 0.5) < 1e-6 and abs(c - 0.5) < 1e-6 and abs(d - 0.5) < 1e-6:
+        return arr.copy()
+
+    mono = arr.ndim == 1
+    if mono:
+        L = arr.tolist()
+        R = None
+    elif arr.ndim == 2 and arr.shape[1] >= 2:
+        L = arr[:, 0].tolist()
+        R = arr[:, 1].tolist()
+    elif arr.ndim == 2 and arr.shape[1] == 1:
+        L = arr[:, 0].tolist()
+        R = None
+    else:
+        raise ValueError(f"bez_eq4 expects 1D or 2D audio, got shape {arr.shape}")
+
+    overallscale = max(1e-6, float(sr) / 44100.0)
+    high_gain = ((a + 0.5) ** 3 + 2.0) * 0.3333333
+    hmid_gain = ((b + 0.5) ** 3 + 2.0) * 0.3333333
+    lmid_gain = ((c + 0.5) ** 3 + 2.0) * 0.3333333
+    bass_gain = ((d + 0.5) ** 3 + 2.0) * 0.3333333
+
+    treble_ref = e - 0.3
+    highmid_ref = f - 0.5
+    lowmid_ref = g - 0.7
+    bass_ref = h - 0.9
+
+    hm_derez = (0.75 + treble_ref * 0.25) / overallscale
+    lm_derez = (0.25 + bass_ref * 0.25) / overallscale
+    m_derez = ((0.75 + treble_ref * 0.25) + (0.25 + bass_ref * 0.25) + highmid_ref + lowmid_ref) * 0.25 / overallscale
+    if hm_derez > 1.0:
+        hm_derez = 1.0
+    if m_derez > 1.0:
+        m_derez = 1.0
+    if lm_derez > 1.0:
+        lm_derez = 1.0
+
+    def _quant(dr):
+        stepped = 999999 if dr <= 0.000001 else max(1, int(1.0 / dr))
+        qdr = 0.99999999 / stepped
+        trim = 1.0 - (qdr * (stepped / (stepped + 1.0)))
+        return qdr, trim
+
+    hm_derez, hm_trim = _quant(hm_derez)
+    m_derez, m_trim = _quant(m_derez)
+    lm_derez, lm_trim = _quant(lm_derez)
+
+    high_q = 0.84 + (highmid_ref - treble_ref) * 0.1666666
+    mid_q = 0.84 + (lowmid_ref - highmid_ref) * 0.1666666
+    low_q = 0.84 + (bass_ref - lowmid_ref) * 0.1666666
+
+    hm_scale = 0.5 - (hm_derez * 0.082)
+    m_scale = 0.5 - (m_derez * 0.082)
+    lm_scale = 0.5 - (lm_derez * 0.082)
+
+    def _run_channel(samples):
+        n = len(samples)
+        out = [0.0] * n
+        # 3 cascaded poles per channel
+        hm_a = [0.0, 0.0, 0.0]
+        hm_b = [0.0, 0.0, 0.0]
+        hm_c = [0.0, 0.0, 0.0]
+        hm_d = [0.0, 0.0, 0.0]
+        hm_cy = [0.0, 0.0, 0.0]
+        m_a = [0.0, 0.0, 0.0]
+        m_b = [0.0, 0.0, 0.0]
+        m_c = [0.0, 0.0, 0.0]
+        m_d = [0.0, 0.0, 0.0]
+        m_cy = [0.0, 0.0, 0.0]
+        lm_a = [0.0, 0.0, 0.0]
+        lm_b = [0.0, 0.0, 0.0]
+        lm_c = [0.0, 0.0, 0.0]
+        lm_d = [0.0, 0.0, 0.0]
+        lm_cy = [0.0, 0.0, 0.0]
+
+        for i in range(n):
+            s = samples[i]
+            for p in range(3):
+                high_s = s
+                cy = hm_cy[p] + hm_derez
+                ha = hm_a[p] + high_s * hm_derez
+                if cy > hm_trim:
+                    hm_d[p] = hm_c[p]
+                    hm_c[p] = hm_b[p]
+                    hm_b[p] = ha * hm_scale
+                    ha = 0.0
+                    cy = 0.0
+                hm_a[p] = ha
+                hm_cy[p] = cy
+                omx = 1.0 - cy
+                hmid_s = (hm_c[p] + hm_d[p] * omx * omx + hm_c[p] * 2.0 * omx * cy + hm_b[p] * cy * cy) * high_q
+                high_s -= hmid_s
+
+                cy = m_cy[p] + m_derez
+                ma = m_a[p] + hmid_s * m_derez
+                if cy > m_trim:
+                    m_d[p] = m_c[p]
+                    m_c[p] = m_b[p]
+                    m_b[p] = ma * m_scale
+                    ma = 0.0
+                    cy = 0.0
+                m_a[p] = ma
+                m_cy[p] = cy
+                omx = 1.0 - cy
+                lmid_s = (m_c[p] + m_d[p] * omx * omx + m_c[p] * 2.0 * omx * cy + m_b[p] * cy * cy) * mid_q
+                hmid_s -= lmid_s
+
+                cy = lm_cy[p] + lm_derez
+                la = lm_a[p] + lmid_s * lm_derez
+                if cy > lm_trim:
+                    lm_d[p] = lm_c[p]
+                    lm_c[p] = lm_b[p]
+                    lm_b[p] = la * lm_scale
+                    la = 0.0
+                    cy = 0.0
+                lm_a[p] = la
+                lm_cy[p] = cy
+                omx = 1.0 - cy
+                bass_s = (lm_c[p] + lm_d[p] * omx * omx + lm_c[p] * 2.0 * omx * cy + lm_b[p] * cy * cy) * low_q
+                lmid_s -= bass_s
+
+                s = high_s * high_gain + hmid_s * hmid_gain + lmid_s * lmid_gain + bass_s * bass_gain
+            out[i] = s
+        return out
+
+    out_l = _run_channel(L)
+    if R is None:
+        res = np.asarray(out_l, dtype=np.float64)
+        return res if mono else res[:, None]
+    out_r = _run_channel(R)
+    res = np.column_stack((out_l, out_r))
+    if arr.shape[1] > 2:
+        res = np.concatenate((res, arr[:, 2:]), axis=1)
+    return res
+
+
 # ---------------------------------------------------------------- dynamics
 def _smooth_db(target_db, sr, attack_ms, release_ms, block):
     """Attack/release smoothing of a gain-reduction curve (dB, <= 0) at block rate, then back to samples."""
