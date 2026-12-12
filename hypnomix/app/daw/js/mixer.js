@@ -1871,13 +1871,13 @@
       const dispOutLbl = (t.isMaster && getEmulator() === 'logic') ? 'Stereo Out' : baseOutLbl;
       sp.append(h('div.sendrow', { style: { height: '20px' } }, h('span.label', { title: none }, dispOutLbl)));
     }
-    // Pro Tools Mix Window compact I/O + Automation Mode section (visible only under data-emulator="pt")
-    // Placed inside .s-sends right before .s-pan so Pro Tools order is authentic: Inserts -> Sends -> I/O -> Auto -> Pan -> Buttons -> Fader
+    // PT-style Mix Window compact I/O + Automation Mode section (visible only under data-emulator="pt")
+    // Placed inside .s-sends right before .s-pan so PT-style order is authentic: Inserts -> Sends -> I/O -> Auto -> Pan -> Buttons -> Fader
     const ptRetShort = t.isReturn ? (/reverb/i.test(t.name || '') ? 'Rev' : /delay/i.test(t.name || '') ? 'Dly' : String(t.name || 'Aux').slice(0, 5)) : '';
     const ptInLbl = t.isMaster ? 'Bus 1-2' : (t.isReturn ? 'Bus ' + ptRetShort : (t.kind === 'midi' ? 'MIDI All' : 'In 1-2'));
     const ptOutLbl = 'Out 1-2';
     const ptAutoLbl = String((t.autoMode || 'read')).toLowerCase();
-    const ptIoSec = h('div.pt-strip-io', { 'data-mx-sec': 'pt-io', 'aria-label': t.name + ' Pro Tools I/O and Automation' },
+    const ptIoSec = h('div.pt-strip-io', { 'data-mx-sec': 'pt-io', 'aria-label': t.name + ' PT-style I/O and Automation' },
       !t.isMaster ? h('div.pt-io-row', { title: 'Input: ' + ptInLbl }, h('span.pt-io-k', null, 'I'), h('span.pt-io-v', null, ptInLbl)) : h('div.pt-io-row.pt-io-ph', { 'aria-hidden': 'true' }, h('span.pt-io-k', null, 'I'), h('span.pt-io-v', null, '')),
       h('div.pt-io-row', { title: 'Output: ' + ptOutLbl }, h('span.pt-io-k', null, 'O'), h('span.pt-io-v', null, ptOutLbl)),
       h('div.pt-auto-pill', { title: 'Automation Mode: ' + ptAutoLbl }, ptAutoLbl)

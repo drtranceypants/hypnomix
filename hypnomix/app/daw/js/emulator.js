@@ -2884,7 +2884,7 @@
         id: 'flChannelRackPane',
         className: 'emu-fl-rack',
         role: 'region',
-        'aria-label': 'FL Studio Channel Rack',
+        'aria-label': 'FL-style Channel Rack',
       });
       if (flRackEl.parentNode !== host) host.appendChild(flRackEl);
     }

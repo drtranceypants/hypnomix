@@ -422,6 +422,7 @@ html[data-emulator="reaper"] .th .tog.emu-rpr-fx {
 }
 
 html[data-emulator="reaper"] .th .tog.emu-rpr-fx.on {
+  background: #1d2228;   /* Safari 15 fallback */
   background: color-mix(in srgb, var(--rpr-teal) 24%, #1d2228);
   border-color: var(--rpr-teal);
   color: var(--rpr-teal);
@@ -439,7 +440,9 @@ html[data-emulator="reaper"] .th .tog.emu-rpr-io {
   color: #9ba6b2;
 }
 html[data-emulator="reaper"] .th .tog.emu-rpr-io.on {
+  background: #1d2228;   /* Safari 15 fallback */
   background: color-mix(in srgb, var(--rpr-teal) 16%, #1d2228);
+  border-color: #39414a;   /* Safari 15 fallback */
   border-color: color-mix(in srgb, var(--rpr-teal) 70%, #39414a);
   color: var(--rpr-teal);
 }

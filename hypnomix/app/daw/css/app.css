@@ -5157,6 +5157,7 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
   background: var(--bg3);
   background: color-mix(in srgb, var(--acc) 14%, var(--bg3)); color: var(--acc);
   border-color: var(--acc);
+  border-color: var(--line2);   /* Safari 15 fallback */
   border-color: color-mix(in srgb, var(--acc) 45%, var(--line2));
 }
 .arrg-row-ctl { display: inline-flex; align-items: center; gap: 4px; }
@@ -5215,6 +5216,7 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
   background: var(--bg3);
   background: color-mix(in srgb, var(--acc) 14%, var(--bg3)); color: var(--acc);
   border-color: var(--acc);
+  border-color: var(--line2);   /* Safari 15 fallback */
   border-color: color-mix(in srgb, var(--acc) 45%, var(--line2));
 }
 .arrg-pick-main {
@@ -5534,8 +5536,10 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 
 #btnFollow.on,
 #btnLoop.on {
+  background: var(--bg2) !important;   /* Safari 15 fallback */
   background: color-mix(in srgb, var(--acc) 18%, var(--bg2)) !important;
   color: var(--acc) !important;
+  border-color: var(--line2) !important;   /* Safari 15 fallback */
   border-color: color-mix(in srgb, var(--acc) 55%, var(--line2)) !important;
   box-shadow: none !important;
 }
@@ -5618,8 +5622,10 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
 }
 
 .arr-grid-ctl button[aria-pressed="true"] {
+  background: var(--bg2);   /* Safari 15 fallback */
   background: color-mix(in srgb, var(--acc) 16%, var(--bg2));
   color: var(--acc);
+  border-color: var(--line2);   /* Safari 15 fallback */
   border-color: color-mix(in srgb, var(--acc) 45%, var(--line2));
 }
 
@@ -6388,6 +6394,7 @@ html .app.as-floating > .assistant .as-float-resize {
 }
 .dj-tp-row.sel {
   background: var(--bg2);
+  background: var(--bg2);   /* Safari 15 fallback */
   background: color-mix(in srgb, var(--acc) 16%, var(--bg2));
 }
 .dj-tp-row-play {
@@ -7633,8 +7640,10 @@ button.pg-h:hover .pg-chev {
 }
 
 #btnLoop.on {
+  background: var(--bg2) !important;   /* Safari 15 fallback */
   background: color-mix(in srgb, var(--acc) 18%, var(--bg2)) !important;
   color: var(--acc) !important;
+  border-color: var(--line2) !important;   /* Safari 15 fallback */
   border-color: color-mix(in srgb, var(--acc) 55%, var(--line2)) !important;
   box-shadow: none !important;
 }
@@ -8185,6 +8194,7 @@ svg.hx-ico {
 }
 .br-cat.br-scan-daws:hover,
 .br-cat.br-scan-daws:focus-visible {
+  background: var(--bg2);   /* Safari 15 fallback */
   background: linear-gradient(color-mix(in srgb, var(--acc) 18%, transparent), color-mix(in srgb, var(--acc) 18%, transparent)), var(--bg2);
 }
 .br-cat.br-scan-daws:hover,

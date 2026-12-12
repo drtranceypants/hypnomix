@@ -104,7 +104,7 @@
 }
 
 /* Wave 43: the Light silver faceplate + silver knob rules above apply to the native layout only, so every DAW
-   layout (GarageBand, Logic, ...) keeps exactly its dark-theme hardware cards in Light theme (sheen included) */
+   layout (GB-style, Logic, ...) keeps exactly its dark-theme hardware cards in Light theme (sheen included) */
 
 /* ── 2. Oiled Walnut End-Trim Cheeks (zero horizontal overflow) ── */
 :root:not([data-hw-craft="0"]) .dev.hx-hw-card.hx-hw-wood::before,
@@ -415,7 +415,7 @@
 
 /* Wave 34: Light-mode CRT wells — flat studio-silver bezel, no glass vignette, cobalt mode chip
    (the canvas palette itself switches in crt_meters.js syncCrtPalette).
-   Wave 43: native layout only: every DAW layout (GarageBand, Logic, ...) keeps its own dark palette in Light theme,
+   Wave 43: native layout only: every DAW layout (GB-style, Logic, ...) keeps its own dark palette in Light theme,
    so white wells there were a contrast break in the dark Smart Controls deck */
 :root:is([data-theme="light"], [data-theme="paper"], [data-theme="session-classic"]):not([data-hw-craft="0"]):not([data-emulator]:not([data-emulator="default"])) .hx-crt-bezel {
   background: #eef2f7;

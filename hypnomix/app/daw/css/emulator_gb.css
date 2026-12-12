@@ -754,7 +754,7 @@ html[data-emulator="gb"] .th .tog.mpe {
   display: none !important;
 }
 
-/* Authentic GarageBand uses clean lightened graphite for selected track, not green outline */
+/* Authentic GB-style uses clean lightened graphite for selected track, not green outline */
 html[data-emulator="gb"] .th.sel:not(.auto):not(.tempo):not(.take) {
   background: linear-gradient(180deg, #4b4844 0%, #3d3b38 100%) !important;
   border-color: #6b6863 !important;
@@ -1357,7 +1357,7 @@ html[data-emulator="gb"] [data-layout-mode="simple"] #emulatorToolbar {
   }
 }
 
-/* GarageBand collapsed mini-muted track header: center text cleanly without border pinch */
+/* GB-style collapsed mini-muted track header: center text cleanly without border pinch */
 html[data-emulator="gb"] .th.th-mini-muted {
   padding: 0 6px !important;
   align-items: center !important;
@@ -1368,7 +1368,7 @@ html[data-emulator="gb"] .th.th-mini-muted .th-name {
   padding: 0 !important;
 }
 
-/* GarageBand automation lane header: rounded tile styling matching GB track headers */
+/* GB-style automation lane header: rounded tile styling matching GB track headers */
 html[data-emulator="gb"] .th.auto {
   border-radius: 6px;
   background: #282828;

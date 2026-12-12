@@ -29,7 +29,7 @@
   function syncCrtPalette() {
     const ds = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset) || {};
     const t = ds.theme || 'dark';
-    /* DAW layouts (GarageBand, Logic, ...) keep their own dark palette in every theme */
+    /* DAW layouts (GB-style, Logic, ...) keep their own dark palette in every theme */
     const light = !!LIGHT_THEMES[t] && (!ds.emulator || ds.emulator === 'default');
     const key = light ? 'light' : 'dark';
     if (key === paletteKey) return false;

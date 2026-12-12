@@ -839,7 +839,7 @@ html[data-emulator="pt"] .th .tog.tk {
   display: none !important;
 }
 
-/* Uniform Pro Tools Mixer insert height & crisp 11px nameplates */
+/* Uniform PT-style Mixer insert height & crisp 11px nameplates */
 html[data-emulator="pt"] .strip .s-ins {
   /* Wave 38: hug the tallest strip's insert stack (A-E slots + pager) — no dead gap above Sends */
   min-height: var(--ins-h, auto) !important;
@@ -850,7 +850,7 @@ html[data-emulator="pt"] .strip .s-name {
   font-weight: 600 !important;
 }
 
-/* Authentic Pro Tools cyan-blue automation lane accent & Edit Window ruler framing */
+/* Authentic PT-style cyan-blue automation lane accent & Edit Window ruler framing */
 html[data-emulator="pt"] .th.auto {
   border-left: 3px solid #4cd4ff;
 }

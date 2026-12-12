@@ -7,7 +7,7 @@ Verifies:
   2. Authentic per-DAW default workspace layouts (Logic Inspector open, PT/FL/REAPER
      full-height Arrange, Assistant collapsed in non-default emulators).
   3. Core plug-and-play target-DAW hotkeys act on the real UI panes (Ableton Tab,
-     Logic I/Y/B/X/E, Pro Tools Cmd+=/F2/F4, FL F5/F6/F7/F9/L, REAPER Cmd+M/Cmd+Alt+X).
+     Logic I/Y/B/X/E, PT-style Cmd+=/F2/F4, FL F5/F6/F7/F9/L, REAPER Cmd+M/Cmd+Alt+X).
 """
 from __future__ import annotations
 
@@ -302,7 +302,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                         };
                     }""")
 
-                # Logic Pro: I (Inspector), Y (Library), B (Smart Controls), X (Mixer), E (Editors)
+                # Logic-style: I (Inspector), Y (Library), B (Smart Controls), X (Mixer), E (Editors)
                 enter("logic")
                 self.assertTrue(st()["logicInsp"])
                 page.keyboard.press("i"); page.wait_for_timeout(60)
@@ -316,7 +316,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                 page.keyboard.press("e"); page.wait_for_timeout(60)
                 self.assertTrue(st()["bottomOpen"] and st()["bottomTab"] == "clip")
 
-                # GarageBand: Y (Library), B (Smart Controls), E (Editors)
+                # GB-style: Y (Library), B (Smart Controls), E (Editors)
                 enter("gb")
                 self.assertLessEqual(st()["activeBr"], 1, "GB browser must highlight at most 1 active category")
                 page.keyboard.press("y"); page.wait_for_timeout(60)
@@ -324,7 +324,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                 page.keyboard.press("e"); page.wait_for_timeout(60)
                 self.assertTrue(st()["bottomOpen"] and st()["bottomTab"] == "clip")
 
-                # Pro Tools: Cmd+= (Mix/Edit), F1-F4 modes
+                # PT-style: Cmd+= (Mix/Edit), F1-F4 modes
                 enter("pt")
                 page.keyboard.press("Meta+="); page.wait_for_timeout(60)
                 self.assertEqual(st()["view"], "mixer")
@@ -345,7 +345,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                 page.keyboard.press("Shift+Tab"); page.wait_for_timeout(60)
                 self.assertNotEqual(st()["bottomTab"], t0)
 
-                # FL Studio: single active browser row, F9/F6/F5/F7
+                # FL-style: single active browser row, F9/F6/F5/F7
                 enter("fl")
                 self.assertLessEqual(st()["activeBr"], 1, "FL browser must highlight at most 1 active category")
                 page.keyboard.press("F9"); page.wait_for_timeout(60)

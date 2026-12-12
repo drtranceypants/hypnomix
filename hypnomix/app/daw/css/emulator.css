@@ -1240,7 +1240,7 @@
   display: none;
 }
 
-/* Pro Tools Mix Window compact I/O + Automation row: hidden unless data-emulator="pt" */
+/* PT-style Mix Window compact I/O + Automation row: hidden unless data-emulator="pt" */
 .strip .pt-strip-io {
   display: none;
 }
@@ -1309,6 +1309,7 @@ html[data-emulator]:not([data-emulator="default"]) #devices .dev-t .dev-pre {
 
 /* Prevent light-theme white .ptog overrides from clashing with dark DAW emulator status bars */
 :root[data-emulator]:not([data-emulator="default"]) #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill) {
+  background: #24262b !important;   /* Safari 15 fallback */
   background: color-mix(in srgb, var(--acc) 22%, #24262b) !important;
   color: var(--tx0) !important;
   border-color: var(--acc) !important;
