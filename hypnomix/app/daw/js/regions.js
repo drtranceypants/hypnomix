@@ -404,7 +404,9 @@
       if (n.noteId != null) o.noteId = String(n.noteId);                             // the piano roll edits a note by its id
       if (typeof n.channel === 'number') o.channel = n.channel;                      // and keeps its channel (MPE member channels)
       if (typeof n.probability === 'number' && isFinite(n.probability)) {
-        o.probability = Math.max(0, Math.min(100, Math.round(n.probability)));
+        /* the engine reports a note's chance as 0.0-1.0; the page keeps 0-100 % (a plain note came out as "1%") */
+        const pr = n.probability <= 1 ? n.probability * 100 : n.probability;
+        o.probability = Math.max(0, Math.min(100, Math.round(pr)));
       }
       const vr = n.vel_range != null ? n.vel_range : n.velRange;
       if (typeof vr === 'number' && isFinite(vr) && vr > 0) {

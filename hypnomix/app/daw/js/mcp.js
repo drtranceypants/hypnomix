@@ -38,6 +38,19 @@
     if (el) el.textContent = n;
   }
 
+  /* The page keeps a note's chance as 0-100 (%); the engine's midi_note_edit takes 0.0-1.0 (it refuses 1-100 as
+     "Invalid probability"). Converted here, at the one door every engine call goes through (call and callBatch). */
+  const pctToFrac = (it) => (it && typeof it.probability === 'number' && isFinite(it.probability)
+    ? Object.assign({}, it, { probability: Math.max(0, Math.min(1, it.probability / 100)) }) : it);
+  function toEngineArgs(name, a) {
+    if (name !== 'midi_note_edit' || !a) return a;
+    const out = Object.assign({}, a);
+    if (Array.isArray(out.edits)) out.edits = out.edits.map(pctToFrac);
+    if (Array.isArray(out.add)) out.add = out.add.map(pctToFrac);
+    return out;
+  }
+  HX._toEngineArgs = toEngineArgs;
+
   const mcp = (HX.mcp = {
     endpoint: viaProxy ? '/mcp' : DIRECT,
     connected: false,
@@ -119,7 +132,7 @@
             callArgs.end_samples = endS;
           }
         }
-        const r = await mcp.rpc('tools/call', { name, arguments: callArgs }, false, (opts && opts.timeoutMs) || SLOW_MS[name] || SLOW_MS[String(name).replace(/\//g, '_')]);
+        const r = await mcp.rpc('tools/call', { name, arguments: toEngineArgs(name, callArgs) }, false, (opts && opts.timeoutMs) || SLOW_MS[name] || SLOW_MS[String(name).replace(/\//g, '_')]);
         if (!(opts && opts.quiet)) HX.log('mcp', name + ' ' + JSON.stringify(callArgs) + '  · ' + Math.round(performance.now() - t0) + ' ms');
         if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
         if (!READS.test(name) && HX.markDirty) HX.markDirty();   // a change reached the engine: the session has unsaved edits (the app keeps the true count)
@@ -151,7 +164,7 @@
         const chunk = calls.slice(off, off + 45);
         const batch = chunk.map((c) => {
           if (!READS.test(c.name)) anyWrite = true;
-          return { jsonrpc: '2.0', id: ++mcp._id, method: 'tools/call', params: { name: c.name, arguments: c.args || {} } };
+          return { jsonrpc: '2.0', id: ++mcp._id, method: 'tools/call', params: { name: c.name, arguments: toEngineArgs(c.name, c.args || {}) } };
         });
         let chunkLimit = (opts && opts.timeoutMs) || mcp.timeoutMs;
         for (let ci = 0; ci < chunk.length; ci++) {

@@ -63,6 +63,8 @@ larger set of automatic checks (continuing to bundle **Engine `0.6.0`**).
 - HypnoMaster: turning the Maximizer on or off no longer shifts the audio by about two samples (its reported latency
   now includes the true-peak stage).
 - Studio opens faster: the generator status no longer loads the audio-analysis libraries on every page load.
+- Piano Roll: notes read from the engine showed a "1%" chance label, and setting a note's chance was refused by the
+  engine (it counts chance from 0 to 1, the page from 0 to 100); both directions are converted now.
 
 ### Testing
 
