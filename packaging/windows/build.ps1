@@ -26,6 +26,8 @@ param(
 $ErrorActionPreference = "Stop"
 $PyVer = if ($env:HYPNOMIX_PYTHON) { $env:HYPNOMIX_PYTHON } else { "3.12" }
 $Extras = "assistant,critique"
+$RbVer = "4.0.0"                       # Rubber Band, bundled as its own program (GPL); packaging/rubberband-SOURCE.txt
+$RbWinSha256 = "f2d47fc64dbb42f6cc62edf7933ac4fa89d8f0ef8b9cf97b6afc263a7fe05644"
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Repo = (Resolve-Path "$Here\..\..").Path
@@ -65,6 +67,21 @@ $Ff = Get-ChildItem "$App\python\Lib\site-packages\imageio_ffmpeg\binaries" -Fil
 if (-not $Ff) { throw "no ffmpeg binary in imageio-ffmpeg" }
 Copy-Item $Ff.FullName "$App\bin\ffmpeg.exe"
 uv pip uninstall --quiet --python $Py imageio-ffmpeg
+
+Write-Host "-- Rubber Band $RbVer (the official GPL command-line program, run as a separate program)"
+# Pinned and checked; the launcher and hypnomix (core/tools.py add_bundled_bin) put <app>\bin first on PATH.
+$RbZip = "$Work\rubberband-$RbVer-gpl-executable-windows.zip"
+Invoke-WebRequest -UseBasicParsing -Uri "https://breakfastquay.com/files/releases/rubberband-$RbVer-gpl-executable-windows.zip" -OutFile $RbZip
+if ((Get-FileHash -Algorithm SHA256 $RbZip).Hash.ToLower() -ne $RbWinSha256) { throw "Rubber Band download does not match its checksum" }
+Expand-Archive -Force $RbZip "$Work\rubberband-x"
+$RbDir = "$Work\rubberband-x\rubberband-$RbVer-gpl-executable-windows"
+Copy-Item "$RbDir\rubberband.exe", "$RbDir\sndfile.dll" "$App\bin\"
+New-Item -ItemType Directory -Force -Path "$App\licenses\rubberband" | Out-Null
+Copy-Item "$RbDir\COPYING.txt" "$App\licenses\rubberband\COPYING.txt"
+(Get-Content -Raw "$Repo\packaging\rubberband-SOURCE.txt").Replace("@RB_VER@", $RbVer) | Set-Content -Encoding utf8 "$App\licenses\rubberband\SOURCE.txt"
+Remove-Item -Recurse -Force "$Work\rubberband-x", $RbZip
+& "$App\bin\rubberband.exe" --version
+if ($LASTEXITCODE) { throw "bundled rubberband does not run" }
 Remove-Item -Force -ErrorAction SilentlyContinue "$App\python\Scripts\hypnomix.exe"   # points at this build folder
 
 Write-Host "-- launcher and icon"

@@ -24,7 +24,16 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
-## What's new in v1.5.2
+## What's new in v1.6.0
+
+`v1.6.0` brings Rubber Band inside the installers and a big polish pass on Studio's DAW-style layouts (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **Rubber Band comes with the app:** tuning, vocal alignment, formant shifts and tempo-matched renders work right after install on Mac and Windows, with no Homebrew or extra download. It is the official GPL program by Breakfast Quay, run on its own; HypnoMix stays MIT.
+- **DAW-style layouts that feel like home:** the Ableton-, Logic-, PT-, GB-, FL- and REAPER-style layouts get their own mixers, track headers, browsers and automation lane names, an FL-style 16-step Channel Rack (F6), fixed hotkeys, faders that line up at 0 dB, and no cut-off buttons or labels, in Dark and Light themes.
+- **Looper and Modular fit small laptop screens:** loops 1-8 fit without scrolling, and Modular names sit above the patch cables.
+- **Checked in a real browser on every change:** Studio and all six layouts are measured in Chromium for overlaps, clipping and hotkeys.
+
+## Earlier: what's new in v1.5.2
 
 `v1.5.2` fixes the pitch crash in `v1.5.1` and adds release checks so a crash like it cannot ship again (see [CHANGELOG.md](CHANGELOG.md)):
 
@@ -399,7 +408,7 @@ It is built on Ardour, a free open-source DAW under the GNU General Public Licen
 HypnoMix Studio is new: its engine is for Apple-silicon Macs. Steps written here for it were written against Ardour 8 or 9, the free DAW it is built on, and not every one has been tried in HypnoMix Studio yet. HypnoMix Studio is for Apple-silicon Macs (macOS 13+), and a beta for Intel Macs (macOS 12+) and Windows 10/11 (64-bit). HypnoMix Studio is coming later for Linux; HypnoMix Standalone works with Live, REAPER or another DAW. There is **no engine for Linux yet**: there the app says HypnoMix Studio is not available for that computer yet and downloads nothing. Its engine is a separate program under the GNU General Public License (version 2 or later), shipped with `COPYING` and `SOURCE.txt`; HypnoMix itself stays MIT and contains none of the engine's code (see [THIRD_PARTY.md](THIRD_PARTY.md)).
 The engine's source is public at https://github.com/drtranceypants/hypnomix-daw.
 
-**The easy way: download an installer.** Every installer carries its own Python and ffmpeg, so there is nothing else to set up.
+**The easy way: download an installer.** Every installer carries its own Python, ffmpeg and Rubber Band (the official GPL program, run on its own; its licence and source are in the app's `licenses/rubberband` folder and attached to every release), so there is nothing else to set up.
 
 | platform | **HypnoMix** (with built-in Studio DAW) | **HypnoMix Standalone** (pure MIT, for Live / REAPER / other DAWs) |
 |---|---|---|

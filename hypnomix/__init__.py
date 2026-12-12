@@ -1,7 +1,7 @@
 """HypnoMix: mixing and mastering help for Ableton Live, REAPER and HypnoMix Studio."""
 import os
 
-__version__ = "1.5.2"
+__version__ = "1.6.0"
 
 # OpenBLAS (numpy's and scipy's maths library) keeps a thread pool and a fork handler that waits for it.
 # Tools such as Rubber Band run from our worker threads (subprocess forks), and a fork landing while that
@@ -19,6 +19,10 @@ _numbacache.setup()
 from hypnomix.core import fastviterbi as _fastviterbi  # noqa: E402
 
 _fastviterbi.install()      # librosa's pitch decoding, same answers with far less work (HYPNOMIX_FAST_VITERBI=0: off)
+
+from hypnomix.core.tools import add_bundled_bin as _add_bundled_bin  # noqa: E402
+
+_add_bundled_bin()      # the installed app's own ffmpeg and Rubber Band (Resources/bin, <app>/bin) come first on PATH
 
 from hypnomix.extras import add_to_path as _add_extras  # noqa: E402
 

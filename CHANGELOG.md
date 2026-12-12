@@ -5,6 +5,28 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-11
+
+`1.6.0` bundles Rubber Band in the installers and polishes Studio's DAW-style layouts (continuing to bundle **Engine `0.6.0`**).
+
+### Added
+
+- **Rubber Band in every installer (Mac Apple silicon and Intel, both editions, and Windows):** the official Rubber Band 4.0.0 command-line program by Breakfast Quay, pinned by checksum, in `Contents/Resources/bin` (Mac) and `bin\` (Windows), so `tune`, `vocalign`, `alignset --pitch`, formant shifts and tempo-matched renders work right after install. It is GPL-2.0-or-later software shipped unchanged and run as a separate program; HypnoMix stays MIT. Its licence text and source offer are in the app's `licenses/rubberband/` folder, `THIRD_PARTY.md` credits it, and its exact source (`rubberband-4.0.0.tar.bz2`) is attached to every release. On Windows it comes with `sndfile.dll` (libsndfile, LGPL-2.1+).
+- **The installed app finds its own programs first (`core/tools.py` `add_bundled_bin`):** importing HypnoMix from the app's own Python puts its `bin` folder first on `PATH`, from the window, a Terminal or a worker. A source checkout is left alone.
+- **FL-style 16-step Channel Rack (F6 / Rack)** with Swing and a Group filter; GB-style Sound Library, Logic-style Patch Library, FL-style Browser tree and REAPER-style Media Explorer.
+- **Real-browser layout checks in CI:** Studio and all six DAW-style layouts are measured in Chromium on every push (overlaps, clipped buttons and labels, mixer 0 dB alignment, popover hit areas, plug-and-play hotkeys).
+
+### Changed
+
+- **DAW-style layouts:** each layout has its own mixer (FL-style Master on the left, Logic-style Bus and Stereo Out, PT-style I/O, Auto and Pan order, REAPER-style sends), track headers, automation lane names and colours, default workspace and device titles; Light theme keeps the hardware dark with studio-silver meters; clip titles meet WCAG contrast; crossfade and fade handles show on hover.
+- **Looper** fits loops 1-8 on small laptop screens; **Modular** names sit above the patch cables; Session scenes fit the whole row.
+
+### Fixed
+
+- Ableton-style `Shift+Tab` detail toggle, GB-style `E` Editors tab and REAPER-style `F` FX Chain toggle.
+- Track header overlaps, squashed muted lanes, clipped dB readouts and buttons, EQ/VU label collisions and ruler bar numbers cut off at the right edge; fader caps sit dead centre at 0 dB in every layout.
+- **Installers:** the built Mac app's crash smoke now requires Rubber Band (it can no longer skip the pitch commands), and the Windows installer check fails if the app does not find its own Rubber Band or its licence text.
+
 ## [1.5.2] - 2026-12-11
 
 `1.5.2` fixes the pitch-tracking crash in `1.5.1` and adds release checks so a crash like it cannot ship again (continuing to bundle **Engine `0.6.0`**).

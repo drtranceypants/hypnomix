@@ -102,8 +102,11 @@ jobs:
             echo "::warning::Crash smoke SKIPPED: the bundled Python cannot be run on this runner (an Intel build on Apple silicon without Rosetta?)"
             exit 0
           fi
+          # the app's own Rubber Band (Resources/bin) must be the one it finds, with its GPL text beside it
+          "$py" -c "from hypnomix.core import tools; p = tools.rubberband_path(); print('rubberband:', p); assert p and '/Contents/Resources/bin/' in p"
+          test -f "$(dirname "$py")/../../licenses/rubberband/COPYING" || { echo "::error::Rubber Band's GPL text is missing"; exit 1; }
           # the smoke script itself uses only the standard library; the commands run in the bundled Python
-          python3 tools/smoke_cli.py --quick --python "$py"
+          python3 tools/smoke_cli.py --quick --python "$py" --require-rubberband   # the app bundles Rubber Band
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mac-${{ matrix.arch }}-${{ matrix.edition }}
@@ -176,6 +179,8 @@ jobs:
           # doctor exits 1 here because Live's remote script isn't installed on the runner; check the rows that matter
           if ($doc -notmatch "Python packages\s+all present") { throw "packages missing in the installed app" }
           if ($doc -notmatch "ffmpeg\s+.*\\hx\\bin\\ffmpeg") { throw "the installed app doesn't find its own ffmpeg" }
+          if ($doc -notmatch "Rubber Band.*\\hx\\bin\\rubberband") { throw "the installed app doesn't find its own Rubber Band" }
+          if (-not (Test-Path "$env:RUNNER_TEMP\hx\licenses\rubberband\COPYING.txt")) { throw "Rubber Band's GPL text is missing" }
           & "$env:RUNNER_TEMP\hx\python\python.exe" -c "import hypnomix, sys; p = hypnomix.__file__; print(p); sys.exit(0 if 'hx' in p else 1)"
           if ($LASTEXITCODE) { throw "hypnomix was imported from somewhere other than the install folder" }
           $tokPath = "$env:USERPROFILE\.hypnomix\app-token"
@@ -311,6 +316,12 @@ jobs:
           for f in Hypnomix-Standalone-[0-9]*-windows-x64-setup.exe; do cp "$f" Hypnomix-Standalone-windows-setup.exe; done
           sha256sum Hypnomix-*.dmg Hypnomix-*.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      - name: Rubber Band source (GPL), next to the installers that bundle its program
+        run: |
+          # every installer carries the official Rubber Band program; its exact source rides along with each release
+          # (packaging/rubberband-SOURCE.txt points here). Keep the version in step with packaging/mac/build_dmg.sh.
+          curl -fsSL -o dist/rubberband-4.0.0.tar.bz2 https://breakfastquay.com/files/releases/rubberband-4.0.0.tar.bz2
+          echo "af050313ee63bc18b35b2e064e5dce05b276aaf6d1aa2b8a82ced1fe2f8028e9  dist/rubberband-4.0.0.tar.bz2" | sha256sum -c -
       - name: Build provenance (gh attestation verify FILE -R drtranceypants/hypnomix)
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
@@ -325,4 +336,4 @@ jobs:
           gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft --title "HypnoMix $GITHUB_REF_NAME" \
               --notes "Installers: Mac (Apple silicon & Intel) and Windows. See the README's Install section."
-          gh release upload "$GITHUB_REF_NAME" dist/*.dmg dist/*.exe dist/SHA256SUMS.txt -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/*.dmg dist/*.exe dist/SHA256SUMS.txt dist/rubberband-*.tar.bz2 -R "$GITHUB_REPOSITORY" --clobber

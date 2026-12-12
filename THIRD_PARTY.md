@@ -45,6 +45,13 @@ The Mac .dmg and Windows setup .exe also carry, unchanged, each under its own li
 - an FFmpeg program (`bin/ffmpeg`) from [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg)'s builds. FFmpeg is
   LGPL/GPL software run as a separate program; its source is at https://ffmpeg.org/download.html and the build scripts
   at https://github.com/imageio/imageio-binaries
+- the **Rubber Band** command-line program (`bin/rubberband`, `bin\rubberband.exe`), version 4.0.0, the official build by
+  Chris Cannam / Particular Programs Ltd (Breakfast Quay), https://breakfastquay.com/rubberband/. It is **GPL-2.0-or-later**
+  software, shipped unchanged and run as a separate program (HypnoMix calls it by name for tune, vocal alignment, formant
+  shifts and warp renders), so HypnoMix itself stays MIT. Its licence text and the source offer are in
+  `licenses/rubberband/` inside the app (`COPYING`, `SOURCE.txt`); the exact source, `rubberband-4.0.0.tar.bz2`, is attached
+  to every GitHub release next to the installers and is at https://breakfastquay.com/files/releases/rubberband-4.0.0.tar.bz2.
+  On Windows it comes with `sndfile.dll` (libsndfile, LGPL-2.1 or later, https://github.com/libsndfile/libsndfile)
 - libsndfile (LGPL-2.1 or later), inside the soundfile wheel (`_soundfile_data`); its licence text is `COPYING` there
 - soxr (LGPL-2.1 or later), a librosa dependency
 - PortAudio (MIT), inside the sounddevice wheel (`_sounddevice_data`)

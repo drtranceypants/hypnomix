@@ -78,6 +78,8 @@ case "$arch" in arm64|aarch64) arch=arm64; pyarch=aarch64; target=arm64-apple-ma
                 *) echo "unknown architecture $arch (arm64 or x86_64)"; exit 1 ;; esac
 PYVER="${HYPNOMIX_PYTHON:-3.12}"
 EXTRAS="assistant,critique"            # the GPL extras (reference, plugins) and the big ml one stay out
+RB_VER="4.0.0"                         # Rubber Band, bundled as its own program (GPL); packaging/rubberband-SOURCE.txt
+RB_MAC_SHA256="0dc91509a31a94c1144436cc20e6f1d165bdab39fe125f9be7d46139921b733f"
 
 repo="$(cd "$here/../.." && pwd)"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/pyproject.toml" | head -1)"
@@ -121,6 +123,22 @@ ff="$(find "$res/python/lib/python$PYVER/site-packages/imageio_ffmpeg/binaries" 
 [ -n "$ff" ] || { echo "no ffmpeg binary in imageio-ffmpeg"; exit 1; }
 cp "$ff" "$res/bin/ffmpeg"; chmod +x "$res/bin/ffmpeg"
 uv pip uninstall --quiet --python "$py" imageio-ffmpeg
+
+echo "-- Rubber Band $RB_VER (the official GPL command-line program, run as a separate program)"
+# Pinned and checked: tune, vocal alignment, formant and warp renders call `rubberband` by name, and hypnomix puts
+# Resources/bin first on PATH (hypnomix/core/tools.py add_bundled_bin). Its GPL text and source link go beside it.
+rbcache="$repo/packaging/build/.rubberband"; mkdir -p "$rbcache"
+rbtar="$rbcache/rubberband-$RB_VER-gpl-executable-macos.tar.bz2"
+[ -f "$rbtar" ] || curl -fsSL -o "$rbtar" "https://breakfastquay.com/files/releases/rubberband-$RB_VER-gpl-executable-macos.tar.bz2"
+echo "$RB_MAC_SHA256  $rbtar" | shasum -a 256 -c - >/dev/null || { echo "Rubber Band download does not match its checksum"; rm -f "$rbtar"; exit 1; }
+rbx="$work/rubberband-x"; rm -rf "$rbx"; mkdir -p "$rbx"; tar -xjf "$rbtar" -C "$rbx"
+rbd="$rbx/rubberband-$RB_VER-gpl-executable-macos"
+lipo "$rbd/rubberband" -thin "$arch" -output "$res/bin/rubberband"; chmod +x "$res/bin/rubberband"   # universal upstream; keep this Mac's half
+mkdir -p "$res/licenses/rubberband"
+cp "$rbd/COPYING" "$res/licenses/rubberband/COPYING"
+sed "s/@RB_VER@/$RB_VER/g" "$repo/packaging/rubberband-SOURCE.txt" > "$res/licenses/rubberband/SOURCE.txt"
+rm -rf "$rbx"
+"$res/bin/rubberband" --version >/dev/null 2>&1 || [ "$arch" != "$(uname -m | sed s/aarch64/arm64/)" ] || { echo "bundled rubberband does not run"; exit 1; }
 find "$res/python" -name '__pycache__' -type d -prune -exec rm -rf {} +
 rm -f "$res/python/bin/"{hypnomix,pip*,idle*,pydoc*,2to3*} 2>/dev/null || true   # their #! lines point at this build folder
 

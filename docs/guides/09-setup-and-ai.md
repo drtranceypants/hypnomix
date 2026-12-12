@@ -25,10 +25,14 @@ yet: playback and recording through a real sound card, the native File menu clic
 notarised engine, an Intel Mac, and real MPE controllers.
 
 There are two ways to install the app. The **installer** is for most people: download it, open it, done. It
-carries its own Python and ffmpeg, and the first time the app opens a short **guided setup** asks how you want to
+carries its own Python, ffmpeg and Rubber Band (the stretch program behind tuning and vocal alignment), and the first time the app opens a short **guided setup** asks how you want to
 work. The **source install** (the Getting Started guide and the README) is for people who use a terminal or want to work
 on HypnoMix itself. The installed app gets every optional extra too (the setup's **Extras** step), and the Claude
 Code skills (the **A desktop AI app** option).
+
+Rubber Band is free software by Breakfast Quay under the GNU General Public License. The app runs it as a separate
+program and keeps its licence text and source details in the app's `licenses/rubberband` folder (inside
+`Hypnomix.app/Contents/Resources` on a Mac). Its source is also attached to every HypnoMix release on GitHub.
 
 ## Install the app
 
