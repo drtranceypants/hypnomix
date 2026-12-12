@@ -544,7 +544,7 @@
                     endBar: eBbt.bar,
                     endBeat: eBbt.beat,
                   });
-              regionId = regRes && ((regRes.region && (regRes.region.regionId || regRes.region.id)) || regRes.regionId || regRes.id);
+              regionId = regRes && ((regRes.created && regRes.created.regionId) || (regRes.region && (regRes.region.regionId || regRes.region.id)) || regRes.regionId || regRes.id);   // the real engine answers {created:{regionId}}
               if (regionId) {
                 r = await HX.mcp.call('midi_note_import_json_into_region', {
                   regionId: String(regionId),

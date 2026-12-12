@@ -4404,7 +4404,7 @@
           startSample,
           endSample,
         });
-        const newId = res && ((res.region && (res.region.regionId || res.region.id)) || res.regionId || res.id);
+        const newId = res && ((res.created && res.created.regionId) || (res.region && (res.region.regionId || res.region.id)) || res.regionId || res.id);   // the real engine answers {created:{regionId}}
         if (newId) {
           const t = HX.track && HX.track(op.trackId);
           const local = t && Array.isArray(t.clips) && t.clips.find((c) => c && c.id === op.key);
