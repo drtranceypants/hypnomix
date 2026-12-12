@@ -2016,6 +2016,7 @@
         const countMeta = HX.h('span.hx-ov-meta', null, items.length + ' of ' + items.length);
         const pills = HX.h('div.hx-ov-pills');
         const grid = HX.h('div.hx-ov-grid');
+        const fpSec = HX.storeFirstParty ? HX.storeFirstParty.build(data) : null;   // "Made by HypnoMix" (js/store_first_party.js)
 
         function drawPills() {
           pills.replaceChildren();
@@ -2146,6 +2147,7 @@
             return words.every((w) => hay.includes(w));
           });
           const sorted = sortList(filtered);
+          if (fpSec) fpSec.filter(words);
           countMeta.textContent = sorted.length + ' of ' + items.length;
           if (!sorted.length) {
             grid.append(HX.h('div.hx-ov-card', null, HX.h('p', null, 'No matching plug-ins or packs found.')));
@@ -2171,7 +2173,7 @@
         }
         drawPills();
         draw();
-        pane.replaceChildren(HX.h('div.hx-ov-toolbar', null, searchIn, typeSel, sortSel, countMeta), pills, grid);
+        pane.replaceChildren(HX.h('div.hx-ov-toolbar', null, searchIn, typeSel, sortSel, countMeta), ...(fpSec ? [fpSec.el] : []), pills, grid);
       }
 
       function renderSetupTab(pane, data) {
