@@ -4525,16 +4525,23 @@
     return track;
   }
 
-  function isNarrowDjBar(barEl) {
-    if (barEl && barEl.clientWidth > 40) return barEl.clientWidth < (state.slowMo ? 1320 : 1140);
+  /* The bar's last measured width: render() builds a new bar on every visit, and reading clientWidth right after
+     that forces a full layout of the whole new view. Render uses this number instead; the bar's ResizeObserver
+     (set up in render) measures for real one frame later and corrects it. */
+  let lastDjBarW = 0;
+  function isNarrowDjBar(barEl, cachedOnly) {
+    if (cachedOnly && lastDjBarW > 40) return lastDjBarW < (state.slowMo ? 1320 : 1140);
+    if (barEl && barEl.clientWidth > 40) { lastDjBarW = barEl.clientWidth; return lastDjBarW < (state.slowMo ? 1320 : 1140); }
     if (typeof window === 'undefined' || !window.innerWidth) return false;
     return window.innerWidth > 0 && window.innerWidth < 860;
   }
 
-  function syncDjBarResponsive(djBarEl) {
+  function syncDjBarResponsive(djBarEl, cachedOnly) {
     const bar = djBarEl || (typeof document !== 'undefined' && document.querySelector ? document.querySelector('#viewDj .dj-bar') : null);
     if (!bar || !bar.querySelectorAll) return;
-    const narrow = isNarrowDjBar(bar);
+    const narrow = isNarrowDjBar(bar, cachedOnly);
+    const unchanged = bar._djNarrowApplied === narrow;
+    bar._djNarrowApplied = narrow;
     bar.querySelectorAll('.dj-wide-btn').forEach((el) => {
       el.hidden = narrow;
       if (narrow) {
@@ -4557,7 +4564,8 @@
         if (el.removeAttribute) el.removeAttribute('data-hx-more');
       }
     });
-    if (bar._hxOverflow && typeof bar._hxOverflow.reflow === 'function') {
+    /* from render(): the overflow folder already re-measures itself on the next frame (bindToolbarOverflow) */
+    if (!cachedOnly && !unchanged && bar._hxOverflow && typeof bar._hxOverflow.reflow === 'function') {
       bar._hxOverflow.reflow();
     }
   }
@@ -5584,7 +5592,7 @@
     root.querySelector('#djReset').onclick = () => resetDj();
     const djBarEl = root.querySelector('.dj-bar');
     if (djBarEl && HX.bindToolbarOverflow) HX.bindToolbarOverflow(djBarEl, { keepFirst: 1, label: 'More' });
-    syncDjBarResponsive(djBarEl);
+    syncDjBarResponsive(djBarEl, lastDjBarW > 40);
     if (barResizeObs) {
       try { barResizeObs.disconnect(); } catch (_) {}
       barResizeObs = null;

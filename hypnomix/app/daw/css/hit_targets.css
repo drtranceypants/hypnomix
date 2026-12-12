@@ -1,0 +1,37 @@
+/* Hit targets: every clickable control has a box of at least 16 x 16 px (tests/test_daw_hit_targets_browser.py).
+   The controls keep their look and their place: the extra area is an invisible ::before overlay, or, for range
+   sliders (which cannot have one), padding that is paid back with a negative margin and kept out of the paint. */
+.arr-fold-btn,
+.strip .send-pos,
+.strip .s-del,
+button.chip { position: relative; }
+.strip .s-del { position: absolute; }          /* it is already placed absolutely (live.css); keep that */
+
+.arr-fold-btn::before,
+.strip .send-pos::before,
+.strip .s-del::before,
+button.chip::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100%, 18px);
+  height: max(100%, 18px);
+  transform: translate(-50%, -50%);
+}
+button.chip::before { width: 20px; height: 20px; }
+/* the fold arrow's own box is 15 px: its overlay grows up and to the left, so the button's text area is not made to scroll */
+.arr-fold-btn::before { left: -2px; top: -2px; width: 16px; height: 16px; transform: none; }
+
+/* Native range sliders: grow the box to 16 px tall without moving anything (the margin pays the growth back). */
+.hx-width-slider { height: 16px; margin-top: -2px; margin-bottom: -2px; }
+.strip .xf-slider { height: 16px; margin-top: -1px; margin-bottom: -1px; }
+.lp-level-slider {
+  box-sizing: content-box;
+  padding: 5px 0;
+  margin: -5px 0;
+  background-clip: content-box;
+}
+
+/* The Modular fader is an invisible input laid over its drawing: let it reach 2 px past each side. */
+.mr-fader-input { inset: 0 -2px; width: calc(100% + 4px); }

@@ -680,8 +680,9 @@
     if (v === 'mixer' && mixerDirty && HX.mountMixer) { mixerDirty = false; HX.mountMixer(); }
     HX.emit('view', v);
     if (HX.reflowToolbars) {
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => HX.reflowToolbars());
-      else HX.reflowToolbars();
+      const refit = () => (HX.reflowToolbarsIfResized || HX.reflowToolbars)();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(refit);
+      else refit();
     }
   };
   HX.toggleSessionArrange = function () {
