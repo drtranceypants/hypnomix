@@ -1,0 +1,78 @@
+"""Tune & Align and Chord Track routes mounted in server.py (v1.7.0): token, path guards, real round trips."""
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from unittest import mock
+
+from hypnomix.app import server as S
+
+
+class V170ToolRoutes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.td = tempfile.TemporaryDirectory()
+        cls.env = mock.patch.dict(os.environ, {"HYPNOMIX_APP_HOME": cls.td.name})
+        cls.env.start()
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), S.make_handler(0))
+        cls.port = cls.srv.server_address[1]
+        cls.srv.RequestHandlerClass = S.make_handler(cls.port)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+        cls.env.stop()
+        cls.td.cleanup()
+
+    def req(self, method, path, body=None, token=True):
+        h = {"X-Hypnomix": S.TOKEN} if token else {}
+        data = None
+        if body is not None:
+            h["Content-Type"] = "application/json"
+            data = json.dumps(body).encode()
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=h, method=method)
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_needs_the_token(self):
+        self.assertEqual(self.req("GET", "/api/daw/chord-track/genres", token=False)[0], 403)
+        self.assertEqual(self.req("POST", "/api/daw/chord-track/starter", {}, token=False)[0], 403)
+
+    def test_genres_and_starter(self):
+        code, body = self.req("GET", "/api/daw/chord-track/genres")
+        self.assertEqual(code, 200, body)
+        self.assertGreaterEqual(len(body["genres"]), 12)
+        code, body = self.req("POST", "/api/daw/chord-track/starter", {"genre": "pop-ballad", "key": "G major"})
+        self.assertEqual(code, 200, body)
+        self.assertTrue(body["chords"])
+
+    def test_save_and_get_need_a_session_folder(self):
+        self.assertEqual(self.req("POST", "/api/daw/chord-track/save", {"session": "/no/such/dir", "chords": []})[0], 400)
+        code, _ = self.req("POST", "/api/daw/chord-track/save", {"session": self.td.name, "chords": [], "key": "C major"})
+        self.assertEqual(code, 200)
+        code, body = self.req("POST", "/api/daw/chord-track/get", {"session": self.td.name})
+        self.assertEqual((code, body["key"]), (200, "C major"))
+
+    def test_output_extension_is_checked(self):
+        code, body = self.req("POST", "/api/daw/tune-align/apply", {"path": "/a.wav", "out": "/tmp/x.txt", "edits": []})
+        self.assertEqual(code, 400)
+        self.assertIn(".wav", body["error"])
+        self.assertEqual(self.req("POST", "/api/daw/chord-track/midi", {"chords": [], "bpm": 120, "out": "/tmp/x.wav"})[0], 400)
+
+    def test_bad_input_is_400_and_wrong_method_405(self):
+        self.assertEqual(self.req("POST", "/api/daw/tune-align/analyze", {})[0], 400)
+        self.assertEqual(self.req("POST", "/api/daw/chord-track/genres", {})[0], 405)
+        self.assertEqual(self.req("POST", "/api/daw/chord-track/nope", {})[0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

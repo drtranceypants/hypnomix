@@ -2309,6 +2309,36 @@ def _is_m4l_request(path, headers=None):
     return True
 
 
+_V170_ROUTES = None
+
+
+def _v170_route(method, path, body):
+    """Tune & Align and Chord Track routes (v1.7.0) -> (status, payload) or None when the path is not theirs.
+    Output paths must carry the right extension and the session must be an existing folder; bad input is a 400."""
+    global _V170_ROUTES
+    if not (path.startswith("/api/daw/tune-align/") or path.startswith("/api/daw/chord-track/")):
+        return None
+    if _V170_ROUTES is None:
+        from hypnomix.app import daw_chord_track as _CT, daw_tune_align as _TA
+        _V170_ROUTES = {**_TA.get_routes(), **_CT.get_routes()}
+    fn = _V170_ROUTES.get((method, path))
+    if fn is None:
+        return 405 if any(p == path for _, p in _V170_ROUTES) else 404, {"error": "not here"}
+    body = body if isinstance(body, dict) else {}
+    out = body.get("out")
+    if out:
+        want = ".wav" if path.startswith("/api/daw/tune-align/") else ".mid"
+        if not isinstance(out, str) or Path(out).suffix.lower() != want:
+            return 400, {"error": f"the output file must end in {want}"}
+    sess = body.get("session")
+    if path.endswith(("/get", "/save")) and not (isinstance(sess, str) and sess and Path(sess).is_dir()):
+        return 400, {"error": "open a session first"}
+    try:
+        return 200, fn(body)
+    except (KeyError, TypeError, ValueError, FileNotFoundError) as e:
+        return 400, {"error": str(e) or type(e).__name__}
+
+
 def _pause_for_m4l_if_needed(path, headers=None):
     """Shut down `hypnomix-engine` asynchronously whenever a Max for Live device connects (never for the app's own
     pages calling the same routes: see _is_m4l_request)."""
@@ -2513,6 +2543,10 @@ def make_handler(port):
                                 r.append(None)
                             r[3] = dict(r[3] or {}, **{"Set-Cookie": AC.session_cookie_header(AC.new_session())})
                         return self.send(*r)
+                if u.path.startswith(("/api/daw/tune-align/", "/api/daw/chord-track/")):   # v1.7.0 tools (page token)
+                    if not AC.is_authorized(self.headers, TOKEN):
+                        return self.send(403, {"error": "open the app's own page to do this"})
+                    return self.send(*_v170_route("GET", u.path, dict(q) if isinstance(q, dict) else {}))
                 if u.path == "/api/daw/fx-chains":          # the FX chain / plug-in preset library (always the page's token)
                     if not AC.is_authorized(self.headers, TOKEN):
                         return self.send(403, {"error": "open the app's own page to do this"})
@@ -3047,6 +3081,9 @@ def make_handler(port):
                     r = SU.handle_post(u.path, body)
                     if r:
                         return self.send(*r)
+                r = _v170_route("POST", u.path, body)        # Tune & Align, Chord Track (token checked above)
+                if r:
+                    return self.send(*r)
                 if u.path == "/api/daw/fx-chains" or u.path.startswith("/api/daw/fx-chains/"):   # FX chain library (token checked above)
                     from hypnomix.app import daw_chains as FXC
                     r = FXC.handle("POST", u.path, body)
@@ -3379,6 +3416,15 @@ def main():
         AC.issue_unlock_code(port=a.port)
     if not a.no_open:
         threading.Timer(0.4, lambda: open_web(url)).start()
+    if a.daw or a.session:                    # Tune & Align's first analysis waits ~40 s on a cold librosa import:
+        def _warm_librosa():                  # load it quietly once the window is up, not on the user's first click
+            try:
+                import librosa  # noqa: F401
+            except Exception:
+                pass
+        t = threading.Timer(8.0, _warm_librosa)
+        t.daemon = True
+        t.start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
