@@ -14,7 +14,18 @@
 .fxc-seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 7px; overflow: hidden; }
 .fxc-seg button { appearance: none; border: 0; background: transparent; color: var(--tx1); height: 24px; padding: 0 10px; font-size: 11.5px; cursor: pointer; }
 .fxc-seg button + button { border-left: 1px solid var(--line2); }
-.fxc-seg button.on { background: var(--acc); background: color-mix(in srgb, var(--acc) 28%, var(--bg1)); color: var(--tx0); font-weight: 650; }
+.fxc-seg button.on { background: var(--acc); color: var(--acc-ink, #140d02); font-weight: 650; }
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+  .fxc-seg button.on { background: var(--acc-bg, var(--acc)); background: color-mix(in srgb, var(--acc) 28%, var(--bg1)); color: var(--tx0); }
+}
+.fxc-lbl { font-size: 11.5px; color: var(--tx2); }
+.fxc-ab { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 14px 8px; padding: 6px 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg2); }
+.fxc-ab:empty { display: none; }
+.fxc-ab-t { color: var(--tx1); font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fxc-btn { display: inline-flex; align-items: center; gap: 5px; }
+.fxc-ico { display: inline-flex; }
+.fxc-btn:focus-visible, .fxc-pop button:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.fxc-pop button:disabled { opacity: .5; cursor: not-allowed; }
 .fxc-list { flex: 1 1 auto; min-height: 120px; overflow-y: auto; padding: 2px 14px 10px; display: grid; gap: 8px; align-content: start; }
 .fxc-card { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .fxc-card:hover { border-color: var(--acc); }
@@ -35,3 +46,12 @@
 .fxc-form .fxc-in { flex: 1 1 160px; }
 .fxc-note { color: var(--tx2); font-size: 11.5px; flex-basis: 100%; }
 .fxc-note:empty { display: none; }
+
+.fxc-scan { display: flex; align-items: center; gap: 8px; margin: 0 14px 8px; padding: 6px 10px; border: 1px solid var(--acc); border-radius: 8px; background: var(--bg2); }
+.fxc-scan[hidden] { display: none; }
+.fxc-scan-t { flex: 1; min-width: 0; font-size: 11.5px; color: var(--tx0); }
+.fxc-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line2); border-top-color: var(--acc); animation: fxcspin .9s linear infinite; flex: none; }
+@keyframes fxcspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .fxc-spin { animation: none; } }
+.fxc-bar2 { padding-top: 0; justify-content: space-between; }
+.fxc-bar { flex: none; }
