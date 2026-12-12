@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import functools
 import http.server
-import socketserver
 import threading
 import unittest
 from pathlib import Path
@@ -153,11 +152,13 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         class _Quiet(http.server.SimpleHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"   # keep connections open: the page loads dozens of files
+
             def log_message(self, *args):
                 pass
 
         handler = functools.partial(_Quiet, directory=str(DAW_DIR))
-        cls.httpd = socketserver.TCPServer(("127.0.0.1", 0), handler)
+        cls.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)  # threaded: Chromium opens spare connections that would stall a one-at-a-time server
         cls.port = cls.httpd.server_address[1]
         cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
