@@ -437,7 +437,7 @@ class Routes(unittest.TestCase):
                if re.search(r"\b[A-Za-z_]\w*\s=\s[^=].*;\s*$", tail(l))]
         self.assertEqual(bad, [])
         js = (root / "setup.js").read_text(encoding="utf-8")
-        body = js[js.index("async function open(force)"):js.index("function close(")]
+        body = js[js.index("async function open(force"):js.index("function close(")]
         for stmt in ("teach = U.teach_level || ''", "step = force && U.done ? 1 : 0", "msg = null", "liveLog = ''", "cliDone = null"):
             line = next(l for l in body.splitlines() if stmt in l)
             self.assertNotIn("//", line.split(stmt)[0], stmt)          # the statement runs: no comment opens before it
