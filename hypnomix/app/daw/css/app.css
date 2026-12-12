@@ -9501,3 +9501,163 @@ footer.status .ptog.gen-pill.on {
   border-radius: 3px;
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.16) inset, 0 2px 4px rgba(0, 0, 0, 0.45);
 }
+
+/* ── Native HypnoMix Studio UI Polish — Wave 53: Review Hero Card, Assistant Bar, Command Palette & DJ/Looper Polish ── */
+:root[data-emulator="default"] .rv-empty.hx-empty {
+  max-width: 540px;
+  padding: 28px 32px;
+  background: var(--bg1);
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  box-shadow: var(--elev-2);
+  gap: 14px;
+}
+:root[data-emulator="default"][data-theme="light"] .rv-empty.hx-empty {
+  background: #ffffff;
+  border-color: #d6dde8;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-ico {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  background: var(--bg2);
+  border: 1px solid var(--line2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 24px rgba(245, 166, 35, 0.14);
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-title {
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--tx0);
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-sub {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--tx2);
+  max-width: 440px;
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+  width: 100%;
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-acts .btn {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 99px;
+  font-weight: 600;
+  transition: transform 110ms ease, background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-acts .btn.ai {
+  padding: 0 20px;
+  box-shadow: 0 2px 10px rgba(139, 92, 246, 0.28);
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-acts .btn:hover {
+  transform: translateY(-1px);
+}
+
+/* Assistant Bar & Starter Chips — sleek studio polish */
+:root[data-emulator="default"] #assistant .chips button,
+:root[data-emulator="default"] #assistant .as-chip {
+  border-radius: 99px;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+:root[data-emulator="default"] #assistant .chips button:hover,
+:root[data-emulator="default"] #assistant .as-chip:hover {
+  border-color: var(--acc);
+  border-color: color-mix(in srgb, var(--acc) 55%, var(--line2));
+  color: var(--tx0);
+}
+:root[data-emulator="default"] #assistant .as-input,
+:root[data-emulator="default"] #assistant .as-compose {
+  border-radius: 8px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+:root[data-emulator="default"] #assistant .as-compose:focus-within {
+  border-color: var(--acc);
+  box-shadow: 0 0 0 2px rgba(245, 166, 35, 0.16);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 18%, transparent);
+}
+
+/* Command Palette — flagship modal polish */
+:root[data-emulator="default"] .cmdp-dlg {
+  border-radius: 12px;
+  box-shadow: var(--elev-3);
+}
+:root[data-emulator="default"] .cmdp-head {
+  padding: 12px 14px;
+}
+:root[data-emulator="default"] .cmdp-input {
+  border-radius: 7px;
+  padding: 8px 12px;
+}
+:root[data-emulator="default"] .cmdp-item {
+  border-radius: 7px;
+  transition: background 100ms ease, border-color 100ms ease;
+}
+
+/* DJ Performance Knob Cards — crisp hover feedback */
+:root[data-emulator="default"] .dj-knob {
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+:root[data-emulator="default"] .dj-knob:hover {
+  border-color: var(--line2);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+
+/* Dropdown Popovers (.top-pop) — crisp macOS-grade menu sizing & glass depth */
+:root[data-emulator="default"] .top-pop {
+  border-radius: 10px;
+  padding: 5px;
+  box-shadow: var(--elev-3);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+:root[data-emulator="default"] .top-pop-item {
+  border-radius: 6px;
+  padding: 5px 10px;
+  gap: 12px;
+  transition: background 90ms ease, color 90ms ease;
+}
+:root[data-emulator="default"] .top-pop-item kbd {
+  font-size: 11px;
+  line-height: 1.2;
+  opacity: 0.76;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+}
+:root[data-emulator="default"][data-theme="light"] .top-pop-item kbd {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+/* Export Audio Dialog & Studio Modals — unified modern sans-serif typography & clean controls */
+:root[data-emulator="default"] .export-dlg {
+  border-radius: 12px;
+  box-shadow: var(--elev-3);
+}
+:root[data-emulator="default"] .export-dlg h3,
+:root[data-emulator="default"] .hx-confirm .confirm h3,
+:root[data-emulator="default"] .tour-card .tour-title {
+  font-family: var(--ui);
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+:root[data-emulator="default"] .export-dlg .exp-presets button,
+:root[data-emulator="default"] .export-dlg .btn {
+  border-radius: 6px;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+:root[data-emulator="default"] .export-dlg select,
+:root[data-emulator="default"] .export-dlg input[type="text"],
+:root[data-emulator="default"] .export-dlg input[type="number"] {
+  border-radius: 6px;
+  min-height: 30px;
+}
