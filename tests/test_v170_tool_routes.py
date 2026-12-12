@@ -55,6 +55,19 @@ class V170ToolRoutes(unittest.TestCase):
         self.assertEqual(code, 200, body)
         self.assertTrue(body["chords"])
 
+    def test_transpose_route(self):
+        chords = [{"start_beat": 0, "duration_beats": 4, "root": "Bb", "quality": "maj", "bass": "Ab"},
+                  {"start_beat": 4, "duration_beats": 4, "root": "G", "quality": "min"}]
+        code, body = self.req("POST", "/api/daw/chord-track/transpose", {"chords": chords, "semitones": 2, "key": "Bb major"})
+        self.assertEqual(code, 200, body)
+        self.assertEqual([c["label"] for c in body["chords"]], ["C/Bb", "Am"])
+        self.assertEqual(body["key"], "C major")
+        code, body = self.req("POST", "/api/daw/chord-track/transpose", {"chords": chords, "semitones": -2, "key": "Bb major"})
+        self.assertEqual(body["key"], "Ab major")
+        self.assertEqual([c["label"] for c in body["chords"]], ["Ab/Gb", "Fm"])
+        self.assertEqual(self.req("POST", "/api/daw/chord-track/transpose", {"chords": chords, "semitones": 40})[0], 400)
+        self.assertEqual(self.req("POST", "/api/daw/chord-track/transpose", {"chords": chords, "semitones": 2}, token=False)[0], 403)
+
     def test_save_and_get_need_a_session_folder(self):
         self.assertEqual(self.req("POST", "/api/daw/chord-track/save", {"session": "/no/such/dir", "chords": []})[0], 400)
         code, _ = self.req("POST", "/api/daw/chord-track/save", {"session": self.td.name, "chords": [], "key": "C major"})

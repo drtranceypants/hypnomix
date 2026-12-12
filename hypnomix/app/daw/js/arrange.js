@@ -4084,7 +4084,7 @@
       const hz = c ? hit.zone : null;
       if (A.hover !== hv || A.hoverZone !== hz) { A.hover = hv; A.hoverZone = hz; A.dirty = true; }
       lanesWrap.style.cursor = c ? CURSOR[hit.zone] : '';
-      HX.info(hit && hit.zone === 'xfade' ? HX.xfade.info(hit) : hit && (hit.row.autoLane || hit.row.tempoLane) ? HX.auto.info(hit) : hit && hit.row.chordLane ? HX.chordTrack.info() : hit && hit.row.lane ? HX.takes.info(hit) : c ? c.name + ' · ' + hit.row.t.name + ' · bar ' + (Math.floor(c.start / 4) + 1) + ', ' + (c.len / 4).toFixed(2) + ' bars · ' + INFO[hit.zone] : 'Click to place the playhead · pinch, ⌘-scroll, or Shift-scroll to zoom at pointer · ⌥-scroll: track height · drop audio files here to import');
+      HX.info(hit && hit.zone === 'xfade' ? HX.xfade.info(hit) : hit && (hit.row.autoLane || hit.row.tempoLane) ? HX.auto.info(hit) : hit && hit.row.chordLane ? HX.chordTrack.info(hit) : hit && hit.row.lane ? HX.takes.info(hit) : c ? c.name + ' · ' + hit.row.t.name + ' · bar ' + (Math.floor(c.start / 4) + 1) + ', ' + (c.len / 4).toFixed(2) + ' bars · ' + INFO[hit.zone] : 'Click to place the playhead · pinch, ⌘-scroll, or Shift-scroll to zoom at pointer · ⌥-scroll: track height · drop audio files here to import');
     });
     lanesWrap.addEventListener('mouseleave', () => { if (A.hover || A.hoverZone) { A.hover = null; A.hoverZone = null; A.dirty = true; } });
     bindDrop();

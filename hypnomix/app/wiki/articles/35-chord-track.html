@@ -25,12 +25,14 @@ teaser: The Chord Track is a lane at the top of the Arrangement where the song's
 <h3 class="sub-h">Edit a chord</h3>
 <div class="prose paper">
   <ul>
-    <li><b>Click</b> a block to select it.</li>
-    <li><b>Double-click</b> a block to open the picker: <b>Root</b> (the chord's name note), <b>Quality</b> (Major, Minor, Dominant 7th, Major 7th, Minor 7th, Suspended 2nd or 4th, Diminished, Augmented, Add 9, Power chord, Diminished 7th, Half-diminished) and <b>Bass note</b>. Choosing a bass note other than the root makes a slash chord, such as F/A (an F chord with A in the bass). The name at the top of the picker updates as you choose. <b>Done</b>, Enter or Escape closes it; <b>Delete chord</b> removes the chord.</li>
+    <li><b>Click</b> a block to select it and hear it: a short, soft chord plays (on the selected MIDI track's instrument when the engine is running, otherwise a small built-in tone). Choosing a different chord in the picker plays it too.</li>
+    <li><b>Double-click</b> a block to open the picker: <b>Root</b> (the chord's name note), <b>Quality</b> (Major, Minor, Dominant 7th, Major 7th, Minor 7th, Suspended 2nd or 4th, Diminished, Augmented, Add 9, Power chord, Diminished 7th, Half-diminished) and <b>Bass note</b>. Above them is a row of the seven chords that belong to the song's key (I ii iii IV V vi vii°, or i ii° III iv v VI VII in a minor key); click one to use it. Choosing a bass note other than the root makes a slash chord, such as F/A (an F chord with A in the bass). The name at the top of the picker updates as you choose. <b>Done</b>, Enter or Escape closes it; <b>Delete chord</b> removes the chord.</li>
     <li><b>Drag</b> a block to move it, or <b>drag its left or right edge</b> to change its length. Blocks snap to the grid (hold ⌘ or Ctrl to drag freely) and stop at their neighbours, so chords never overlap.</li>
     <li><b>Delete</b> (or Backspace) removes the selected chord. <b>⌘D</b> (Ctrl+D on Windows) duplicates it right after itself, if there is room.</li>
     <li>Every change is one step in Undo History: <b>⌘Z</b> brings back the chord you removed or the progression you replaced.</li>
-    <li>While the song plays, the chord under the playhead is lit.</li>
+    <li>While the song plays, the chord under the playhead is lit, and the lane's name area says <b>now:</b> and the chord.</li>
+    <li><b>From the keyboard:</b> Tab to the lane's name area (it shows a clear outline), then <b>→</b> and <b>←</b> move to the next or previous chord, <b>Enter</b> opens the picker for the selected chord, <b>A</b> adds a chord at the playhead and <b>Delete</b> removes the selected chord.</li>
+    <li>When the song is zoomed out so far that blocks are too narrow to hold a name, the lane never shows a name that is not there. A stretch that repeats one progression is labelled once, for example <b>C–G–Am–F ×24</b>; point at any block to read its chord in the status line, or zoom in.</li>
   </ul>
 </div>
 
@@ -40,6 +42,7 @@ teaser: The Chord Track is a lane at the top of the Arrangement where the song's
     <tr><th>Item</th><th>What it does</th></tr>
     <tr><td>Start from a genre…</td><td>Fills the lane with a style's typical progression in your key</td></tr>
     <tr><td>Detect from selected audio clip</td><td>Writes the chords heard in the selected audio clip</td></tr>
+    <tr><td>Transpose…</td><td>Moves every chord up or down by up to an octave (and the key with them), keeping lengths. Undo brings the old chords back</td></tr>
     <tr><td>Send chords to a new MIDI track</td><td>Makes a new MIDI track with one clip holding the chords as notes, voiced so each chord moves as little as possible from the one before. Put any synth or piano on that track to hear them</td></tr>
     <tr><td>Clear</td><td>Removes every chord (undo brings them back)</td></tr>
     <tr><td>Hide Chord Track</td><td>Hides the lane; the chords are kept</td></tr>

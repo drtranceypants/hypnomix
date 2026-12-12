@@ -36,3 +36,15 @@
 .ct-dlg h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .ct-sub { margin: 0; color: var(--tx2); line-height: 1.4; }
 .ct-hint { color: var(--tx2); font-size: 11.5px; line-height: 1.4; min-height: 16px; }
+
+/* keyboard focus on the lane header, and the in-key chord buttons of the picker */
+.th.chord:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.ct-pal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.ct-pal-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; min-width: 0; min-height: 34px; padding: 2px 0;
+  border: 1px solid var(--line2); border-radius: 5px; background: var(--bg1); color: var(--tx0); cursor: pointer; line-height: 1.15;
+}
+.ct-pal-btn b { font-size: 10.5px; font-weight: 600; color: var(--tx2); }
+.ct-pal-btn small { font-size: 11px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-pal-btn:hover { background: var(--bg3); }
+.ct-pal-btn:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }

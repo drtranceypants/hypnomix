@@ -25,9 +25,14 @@
   ];
   const ROOTS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
   const SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const PCS = { C: 0, 'B#': 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, Fb: 4, E: 4, 'E#': 5, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11, Cb: 11 };
+  const FLATN = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+  const pcOf = (n) => (n in PCS ? PCS[n] : -1);                                  // flat and sharp spellings alike
+  const samePc = (a, b) => pcOf(a) >= 0 && pcOf(a) === pcOf(b);
+  const stdName = (n) => (pcOf(n) < 0 ? n : ROOTS[pcOf(n)]);   // C, Db, D, Eb, E, F, F#, G, Ab, A, Bb, B
   const pretty = (n) => String(n || '').replace('#', '♯').replace(/^([A-G])b/, '$1♭');
 
-  const CT = { chords: [], key: null, genre: null, shown: false, sel: null, dir: '', drag: null, busy: false, tried: false, genres: null, lastLoaded: '', saveTimer: 0, warned: false, under: null };
+  const CT = { chords: [], key: null, genre: null, shown: false, sel: null, dir: '', drag: null, busy: false, tried: false, genres: null, lastLoaded: '', saveTimer: 0, pending: null, subEl: null, warned: false, under: null };
   let pop = null;
 
   /* ── helpers ── */
@@ -35,7 +40,13 @@
   const sorted = (l) => l.sort((a, b) => a.start_beat - b.start_beat);
   const labelOf = (c) => c.root + (SUFFIX[c.quality] || '') + (c.bass ? '/' + c.bass : '');
   const touch = () => { if (HX.arrange) HX.arrange.dirty = true; };
-  const rerender = () => { touch(); if (HX.renderArrangeHeaders) HX.renderArrangeHeaders(); };
+  const rerender = () => {
+    touch();
+    const ae = document.activeElement;
+    const had = !!(ae && ae.closest && ae.closest('.th.chord')) && !(ae.classList && ae.classList.contains('ct-menu-btn'));
+    if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+    if (had) { const el = document.querySelector('.th.chord'); if (el) el.focus(); }
+  };
   const newId = () => 'cd' + Math.random().toString(36).slice(2, 9);
   const fix = (c) => { c.label = labelOf(c); return c; };
   const tempo = () => Number(S.session && (S.session.tempo || S.session.bpm)) || 120;
@@ -80,13 +91,56 @@
     if (m) {
       const name = m[1].toUpperCase() + m[2].replace('♯', '#').replace('♭', 'b');
       const minor = /min|aeolian/.test(sc) || /\bm(in(or)?)?$/i.test(k.slice(m[0].length).trim());
-      return { tonic: name, mode: minor ? 'minor' : 'major' };
+      return { tonic: stdName(name), mode: minor ? 'minor' : 'major' };
     }
     if (CT.key) {
       const m2 = /^([A-G][#b]?)\s*(.*)$/.exec(CT.key);
-      if (m2) return { tonic: m2[1], mode: /^m(in)?/i.test(m2[2]) ? 'minor' : 'major' };
+      if (m2) return { tonic: stdName(m2[1]), mode: /^m(in)?/i.test(m2[2]) ? 'minor' : 'major' };
     }
     return { tonic: 'C', mode: 'major' };
+  }
+
+  /* ── hearing a chord: the engine's note preview on the selected MIDI track when there is one, else a short soft tone ── */
+  const QI = { maj: [0, 4, 7], min: [0, 3, 7], '7': [0, 4, 7, 10], maj7: [0, 4, 7, 11], m7: [0, 3, 7, 10], sus2: [0, 2, 7], sus4: [0, 5, 7], dim: [0, 3, 6], aug: [0, 4, 8], add9: [0, 4, 7, 14], '5': [0, 7], dim7: [0, 3, 6, 9], m7b5: [0, 3, 6, 10] };
+  function chordMidi(c) {
+    const pc = Math.max(0, pcOf(c.root));
+    const out = (QI[c.quality] || QI.maj).map((i) => 48 + pc + i);
+    if (c.bass && pcOf(c.bass) >= 0) out.unshift(36 + pcOf(c.bass));
+    return out;
+  }
+  let audCtx = null;
+  function audition(c) {
+    if (!c) return;
+    const notes = chordMidi(c);
+    try {
+      const B = HX.batchd, tr = HX.track && S.ui && S.ui.trackId ? HX.track(S.ui.trackId) : null;
+      if (B && B.canPreviewNote && B.canPreviewNote() && HX.mcp && HX.mcp.connected && tr && tr.kind === 'midi') {
+        notes.forEach((n) => B.previewNote(tr.id, n, 90, 700, 1).catch(() => {}));
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audCtx) audCtx = new AC();
+      if (audCtx.state === 'suspended' && audCtx.resume) audCtx.resume().catch(() => {});
+      const now = audCtx.currentTime, amp = 0.25 / notes.length;       // all notes together peak near -12 dBFS
+      notes.forEach((n) => {
+        const f = 440 * Math.pow(2, (n - 69) / 12);
+        const g = audCtx.createGain(), o1 = audCtx.createOscillator(), o2 = audCtx.createOscillator(), g2 = audCtx.createGain();
+        o1.type = 'triangle'; o1.frequency.value = f; o2.type = 'sine'; o2.frequency.value = f * 2; g2.gain.value = 0.2;
+        g.gain.setValueAtTime(0.0001, now); g.gain.linearRampToValueAtTime(amp, now + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+        o1.connect(g); o2.connect(g2); g2.connect(g); g.connect(audCtx.destination);
+        o1.start(now); o2.start(now); o1.stop(now + 0.95); o2.stop(now + 0.95);
+      });
+    } catch (e) {}
+  }
+  /* the seven in-key chords for the session key: I ii iii IV V vi vii° (or i ii° III iv v VI VII in a minor key) */
+  function diatonic() {
+    const k = songKey(), t = pcOf(k.tonic), flats = /b/.test(k.tonic) || (k.mode === 'major' ? ['F'].indexOf(k.tonic) >= 0 : ['D', 'G', 'C', 'F'].indexOf(k.tonic) >= 0);
+    const major = k.mode === 'major';
+    const steps = major ? [0, 2, 4, 5, 7, 9, 11] : [0, 2, 3, 5, 7, 8, 10];
+    const q = major ? ['maj', 'min', 'min', 'maj', 'maj', 'min', 'dim'] : ['min', 'dim', 'maj', 'min', 'min', 'maj', 'maj'];
+    const nums = major ? ['I', 'ii', 'iii', 'IV', 'V', 'vi', 'vii°'] : ['i', 'ii°', 'III', 'iv', 'v', 'VI', 'VII'];
+    return steps.map((st, i) => ({ num: nums[i], root: (flats ? FLATN : ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'])[(t + st) % 12], quality: q[i] }));
   }
 
   /* ── state changes, each one undoable ── */
@@ -109,23 +163,34 @@
     });
   }
 
+  /* what is saved is a snapshot taken when the edit was made, so a session switch can never write one song's chords into another */
   function scheduleSave() {
     clearTimeout(CT.saveTimer);
+    CT.pending = { dir: CT.dir || sessionDirSync(), chords: clone(CT.chords), key: CT.key, bpm: tempo(), genre: CT.genre };
     CT.saveTimer = setTimeout(save, 600);
   }
-  async function save() {
-    const dir = CT.dir || sessionDirSync();
-    if (!dir) return;                       // demo or unsaved session: the chords stay on this page only
+  async function save(keepalive) {
+    clearTimeout(CT.saveTimer);
+    const snap = CT.pending; CT.pending = null;
+    if (!snap || !snap.dir) return;         // demo or unsaved session: the chords stay on this page only
+    const body = { session: snap.dir, chords: snap.chords, key: snap.key, bpm: snap.bpm, genre: snap.genre };
     try {
-      await api('POST', '/api/daw/chord-track/save', { session: dir, chords: CT.chords, key: CT.key, bpm: tempo(), genre: CT.genre });
+      if (keepalive === true) {
+        fetch('/api/daw/chord-track/save', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Hypnomix': window.HX_TOKEN || '' }, body: JSON.stringify(body) }).catch(() => {});
+        return;
+      }
+      await api('POST', '/api/daw/chord-track/save', body);
       CT.warned = false;
     } catch (e) {
       if (!CT.warned) { CT.warned = true; HX.toast && HX.toast('The Chord Track could not be saved with the session: ' + plain(e) + ' Your chords are still here.', 5200); }
     }
   }
+  const flush = () => (CT.pending ? save() : Promise.resolve());
+  window.addEventListener('pagehide', () => { if (CT.pending) save(true); });
   async function load() {
     const dir = await sessionDir();
     if (!dir || dir === CT.lastLoaded) return;
+    await flush();                          // the song we are leaving keeps its last edit
     CT.lastLoaded = dir; CT.dir = dir;
     try {
       const d = await api('POST', '/api/daw/chord-track/get', { session: dir });
@@ -176,7 +241,8 @@
       else runs.push({ label: c.label, root: c.root, quality: c.quality, start: c.start_beat, end: c.start_beat + c.duration_beats, ids: [c.id], cuts: [] });
     });
     const y = r.y + 4, bh = r.hgt - 9;
-    let labelRight = -1e9;
+    const tw = (t) => ctx.measureText(t).width;
+    runs.forEach((k) => { k.x0 = Math.round(X(k.start)) + 1; k.bw = Math.max(2, Math.round(X(k.end)) - 1 - k.x0); });
     runs.forEach((k) => {
       const x0 = Math.round(X(k.start)) + 1, x1 = Math.round(X(k.end)) - 1;
       if (x1 < 0 || x0 > w) return;
@@ -194,20 +260,35 @@
         ctx.globalAlpha = 1; ctx.lineWidth = 2; ctx.strokeStyle = colors['--acc']; ctx.strokeRect(sx0, y, Math.max(2, sx1 - sx0), bh); ctx.restore();
       }
       if (bw >= 8) k.cuts.forEach((b) => { const cx = Math.round(X(b)); ctx.fillStyle = colors['--acc']; ctx.globalAlpha = 0.35; ctx.fillRect(cx, y + 3, 1, bh - 6); ctx.globalAlpha = 1; });
-      /* the name: the full chord when it fits, then without the slash bass, then root and quality, then the root alone;
-         blocks under 14 px wide get a name only every so often, written over their neighbours */
-      const inner = bw - 8, tw = (t) => ctx.measureText(t).width;
-      const root = k.label.split('/')[0];
-      const tries = [k.label, root, k.root];
+      /* the name goes inside its own block, and only when it fits there; a block that is too narrow shows nothing of its own */
+      const inner = bw - 8;
       ctx.font = font; ctx.fillStyle = colors['--tx0'];
       if (bw >= 14) {
-        const pick = tries.find((t) => tw(t) <= inner);
+        const pick = [k.label, k.label.split('/')[0], k.root].find((t) => tw(t) <= inner);
         if (pick) ctx.fillText(pick, x0 + 5, y + bh / 2 + 0.5);
-      } else if (x0 >= labelRight + 6) {
-        ctx.fillText(k.label, x0 + 1, y + bh / 2 + 0.5);
-        labelRight = x0 + 1 + tw(k.label);
       }
     });
+    /* a stretch of narrow blocks that repeats one phrase says so once ("C–G–Am–F ×24"); a stretch with no repeat stays unlabelled
+       (hover it, or watch the header, for the chord) rather than showing chords that are not there */
+    for (let i = 0; i < runs.length;) {
+      if (!(runs[i].bw < 14)) { i++; continue; }
+      let j = i;
+      while (j < runs.length && runs[j].bw < 14) j++;
+      const grp = runs.slice(i, j), seq = grp.map((k) => k.label);
+      let period = 0;
+      for (let p2 = 1; p2 <= 8 && p2 * 2 <= seq.length && !period; p2++) if (seq.every((l, n) => l === seq[n % p2])) period = p2;
+      if (period) {
+        const phrase = seq.slice(0, period).join('–'), cnt = seq.length / period;
+        const text = Number.isInteger(cnt) ? phrase + ' ×' + cnt : phrase + ' …';
+        const gx0 = Math.max(0, grp[0].x0), gx1 = Math.min(w, grp[grp.length - 1].x0 + grp[grp.length - 1].bw);
+        const t2 = [text, phrase].find((t) => tw(t) + 12 <= gx1 - gx0);
+        if (t2) {
+          ctx.fillStyle = colors['--bg1']; ctx.globalAlpha = 0.88; ctx.fillRect(gx0 + 3, y + 3, tw(t2) + 10, bh - 6); ctx.globalAlpha = 1;
+          ctx.fillStyle = colors['--tx0']; ctx.fillText(t2, gx0 + 8, y + bh / 2 + 0.5);
+        }
+      }
+      i = j;
+    }
     ctx.fillStyle = colors['--line']; ctx.fillRect(0, r.y + r.hgt - 1, w, 1);
   }
 
@@ -226,7 +307,7 @@
     const c = chordAt(beat);
     closePop();
     if (!c) { CT.sel = null; touch(); if (HX.locate) HX.locate(Math.max(0, HX.snapBeat ? HX.snapBeat(beat, e) : beat)); return; }
-    CT.sel = c.id; touch();
+    CT.sel = c.id; touch(); audition(c);
     const zone = zoneOf(c, x, X);
     const { lo, hi } = neighbours(c);
     const orig = { start: c.start_beat, dur: c.duration_beats };
@@ -314,19 +395,26 @@
     if (chord.bass && ROOTS.indexOf(chord.bass) < 0) bassOpts.push([chord.bass, pretty(chord.bass)]);
     const bassSel = select(bassOpts, chord.bass || '', 'Bass note');
     const big = h('div.ct-pop-name', { 'aria-live': 'polite' }, chord.label);
+    const pal = h('div.ct-pal', { role: 'group', 'aria-label': 'Chords in the key of the song' }, diatonic().map((d) => {
+      const lbl = d.root + (SUFFIX[d.quality] || '');
+      return h('button.ct-pal-btn', { type: 'button', title: lbl, 'aria-label': d.num + ', ' + lbl,
+        onclick: () => { rootSel.value = d.root; if (!Array.from(rootSel.options).some((o) => o.value === d.root)) { rootSel.prepend(h('option', { value: d.root }, pretty(d.root))); rootSel.value = d.root; } qualSel.value = d.quality; bassSel.value = ''; change(); } },
+      h('b', null, d.num), h('small', null, lbl));
+    }));
     const refresh = () => { const c = cur(); if (c) big.textContent = c.label; };
     const change = () => {
       const c = cur(); if (!c) return;
       const n = Object.assign({}, c, { root: rootSel.value, quality: qualSel.value, bass: bassSel.value || null });
-      if (n.bass && SHARP.indexOf(n.bass) === SHARP.indexOf(n.root)) n.bass = null;
+      if (n.bass && samePc(n.bass, n.root)) n.bass = null;
       fix(n);
+      audition(n);
       edit('Change chord to ' + n.label, CT.chords.map((k) => (k.id === id ? n : k))).then(refresh);
     };
     [rootSel, qualSel, bassSel].forEach((s) => s.addEventListener('change', change));
     const del = h('button.btn.sm.ct-del', { type: 'button', onclick: () => { closePop(); removeSelected(); } }, 'Delete chord');
     const done = h('button.btn.sm.primary', { type: 'button', onclick: closePop }, 'Done');
     const el = h('div.ct-pop', { role: 'dialog', 'aria-label': 'Choose chord' },
-      big,
+      big, pal,
       h('label.ct-row', null, h('span', null, 'Root'), rootSel),
       h('label.ct-row', null, h('span', null, 'Quality'), qualSel),
       h('label.ct-row', { 'data-info': 'A different bass note makes a slash chord, like F/A' }, h('span', null, 'Bass note'), bassSel),
@@ -381,6 +469,7 @@
       { header: 'Chord Track' },
       { label: 'Start from a genre…', run: openGenreDialog },
       { label: 'Detect from selected audio clip', run: detectFromClip },
+      { label: 'Transpose…', disabled: !has, run: openTransposeDialog },
       { label: 'Send chords to a new MIDI track', disabled: !has, run: sendToMidi },
       { sep: true },
       { label: 'Clear', danger: true, disabled: !has, run: () => { edit('Clear Chord Track', [], { genre: null }); } },
@@ -455,8 +544,7 @@
     if (!genres.length) { HX.toast && HX.toast('No genre starters are available.', 3200); return; }
     const k = songKey();
     const genreSel = select(genres.map((g) => [g.id, g.name]), CT.genre && genres.some((g) => g.id === CT.genre) ? CT.genre : genres[0].id, 'Genre');
-    const tonicIdx = SHARP.indexOf(k.tonic) >= 0 ? SHARP.indexOf(k.tonic) : Math.max(0, ROOTS.indexOf(k.tonic));
-    const rootSel = select(SHARP.map((r) => [r, pretty(r)]), SHARP[tonicIdx], 'Key');
+    const rootSel = select(ROOTS.map((r) => [r, pretty(r)]), stdName(k.tonic), 'Key');
     const modeSel = select([['major', 'Major'], ['minor', 'Minor']], k.mode, 'Major or minor');
     const lenSel = select([['4', 'One bar'], ['2', 'Half a bar'], ['8', 'Two bars']], '4', 'How long each chord lasts');
     const repSel = select([['1', 'Once'], ['2', 'Twice'], ['4', '4 times'], ['8', '8 times'], ['16', '16 times'], ['32', '32 times']], '2', 'How many times to repeat');
@@ -511,6 +599,36 @@
     genreSel.focus();
   }
 
+  function openTransposeDialog() {
+    closeDlg(); closePop();
+    const opts = [];
+    for (let n = -12; n <= 12; n++) if (n) opts.push([String(n), (n > 0 ? 'Up ' : 'Down ') + Math.abs(n) + (Math.abs(n) === 1 ? ' semitone' : ' semitones')]);
+    const sel = select(opts, '2', 'How far to transpose');
+    const go = h('button.btn.sm.primary', { type: 'button' }, 'Transpose');
+    go.addEventListener('click', async () => {
+      go.disabled = true;
+      try {
+        const semi = Number(sel.value);
+        const r = await api('POST', '/api/daw/chord-track/transpose', { chords: CT.chords, semitones: semi, key: CT.key || null });
+        closeDlg();
+        const extra = r && r.key ? { key: r.key } : {};
+        await edit('Transpose chords ' + (semi > 0 ? 'up ' : 'down ') + Math.abs(semi), (r && r.chords) || CT.chords, extra);
+      } catch (e) { go.disabled = false; HX.toast && HX.toast('Could not transpose the chords: ' + plain(e), 4800); }
+    });
+    const el = h('div.ct-dlg-back', null, h('div.ct-dlg', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Transpose the Chord Track' },
+      h('h3', null, 'Transpose chords'),
+      h('p.ct-sub', null, 'Moves every chord up or down together, keeping their lengths. You can undo it.'),
+      h('label.ct-row', null, h('span', null, 'Move'), sel),
+      h('div.ct-pop-actions', null, h('button.btn.sm', { type: 'button', onclick: closeDlg }, 'Cancel'), go)));
+    el.addEventListener('pointerdown', (ev) => { if (ev.target === el) closeDlg(); });
+    el._prev = document.activeElement;
+    el._key = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeDlg(); } };
+    dlg = el;
+    document.body.append(el);
+    document.addEventListener('keydown', el._key, true);
+    sel.focus();
+  }
+
   /* ── show / hide ── */
   function setShown(on, quiet) {
     CT.shown = !!on;
@@ -529,20 +647,38 @@
     const names = CT.chords.slice(0, 8).map((c) => c.label).join(', ');
     const menuBtn = h('button.ct-menu-btn', { type: 'button', 'aria-label': 'Chord Track menu', 'aria-haspopup': 'menu', 'data-info': 'Start from a genre, detect chords from audio, send chords to a MIDI track, or clear' }, '⋯');
     menuBtn.addEventListener('click', (e) => { e.stopPropagation(); const r = menuBtn.getBoundingClientRect(); openMenu(r.left, r.bottom + 4); });
+    CT.subBase = sub;
     const el = h('div.th.chord', { style: { height: LANE_H + 'px' }, role: 'group', tabindex: '0', 'data-hk': 'chord',
       'aria-label': 'Chord Track: ' + (n ? names : 'no chords yet'), 'data-info': 'Chord Track · double-click the lane to add a chord, drag to move, drag an edge to resize, Delete removes' },
-    h('i.chip', { style: { background: 'var(--acc)' } }), h('div.th-name', null, h('b', null, 'Chords'), h('small', null, sub)), menuBtn);
+    h('i.chip', { style: { background: 'var(--acc)' } }), h('div.th-name', null, h('b', null, 'Chords'), (CT.subEl = h('small', null, sub))), menuBtn);
     el.addEventListener('contextmenu', (e) => { e.preventDefault(); openMenu(e.clientX, e.clientY); });
-    el.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === el) { e.preventDefault(); const r = menuBtn.getBoundingClientRect(); openMenu(r.left, r.bottom + 4); } });
+    el.addEventListener('keydown', (e) => {
+      if (e.target !== el || e.metaKey || e.ctrlKey || e.altKey) return;
+      const i = CT.chords.findIndex((c) => c.id === CT.sel);
+      const go = (n) => { const c = CT.chords[n]; if (!c) return; CT.sel = c.id; touch(); audition(c); const vw = (document.querySelector('.arr-lanes') || {}).clientWidth || 800; if (c.start_beat < S.ui.scrollX || c.start_beat + c.duration_beats > S.ui.scrollX + vw / S.ui.zoom) HX.scrollToBeat && HX.scrollToBeat(Math.max(0, c.start_beat - 1)); };
+      if (e.key === 'ArrowRight') { e.preventDefault(); if (CT.chords.length) go(i < 0 ? 0 : Math.min(CT.chords.length - 1, i + 1)); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); if (CT.chords.length) go(i < 0 ? CT.chords.length - 1 : Math.max(0, i - 1)); }
+      else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault(); const r = el.getBoundingClientRect();
+        if (i >= 0) openPicker(CT.chords[i], r.right, r.top); else openMenu(r.left + 12, r.bottom + 4);
+      } else if (e.key === 'a' || e.key === 'A') { e.preventDefault(); const at = Math.max(0, HX.snapBeat ? HX.snapBeat(HX.pos ? HX.pos() : 0) : 0); const r = el.getBoundingClientRect(); addChordAt(at, r.right, r.top); }
+    });
     return [el];
   }
-  function info() { return 'Chord Track · double-click to add or change a chord · drag to move · drag an edge to resize · ⌫ deletes · ⌘D duplicates · right-click for more'; }
+  function info(hit) {
+    const c = hit && chordAt(hit.beat);
+    if (c) return 'Chord Track · ' + c.label + ' · ' + c.duration_beats + (c.duration_beats === 1 ? ' beat' : ' beats') + ' · click to hear it, double-click to change, drag to move, drag an edge to resize';
+    return 'Chord Track · double-click to add or change a chord · drag to move · drag an edge to resize · ⌫ deletes · ⌘D duplicates · right-click for more';
+  }
 
   /* a chord under the playhead lights up */
   setInterval(() => {
     if (!CT.shown || !CT.chords.length) return;
     const p = HX.pos ? HX.pos() : -1, c = chordAt(p), id = c ? c.id : null;
-    if (id !== CT.under) { CT.under = id; touch(); }
+    if (id !== CT.under) {
+      CT.under = id; touch();
+      if (CT.subEl && CT.subEl.isConnected) CT.subEl.textContent = c ? 'now: ' + c.label : CT.subBase;
+    }
   }, 250);
 
   HX.chordTrack = {
