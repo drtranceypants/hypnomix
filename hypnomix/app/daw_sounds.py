@@ -1329,6 +1329,8 @@ def _sf2(name, voices):
 def kit_file(item_id=None):
     """A built-in kit as a SoundFont file the engine's soundfont player can load -> {path, name, kit, instrument}.
     Written once into <HYPNOMIX_HOME>/sounds/kits (under 1 MB each) and reused."""
+    if item_id is not None and not isinstance(item_id, str):
+        raise ValueError("unknown kit")
     kit = (item_id or "gen:kit:clean").rsplit(":", 1)[-1]
     if not re.fullmatch(r"gen:kit:[a-z]+", item_id or "gen:kit:clean") or kit not in KITS:
         raise ValueError("unknown kit")

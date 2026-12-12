@@ -73,6 +73,16 @@ class V170ToolRoutes(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/daw/chord-track/genres", {})[0], 405)
         self.assertEqual(self.req("POST", "/api/daw/chord-track/nope", {})[0], 404)
 
+    def test_audio_path_is_checked(self):
+        for bad in ("/etc/passwd", "relative.wav", "/no/such/file.wav", 7):
+            code, body = self.req("POST", "/api/daw/tune-align/preview", {"path": bad, "edits": []})
+            self.assertEqual(code, 400, (bad, body))
+        junk = os.path.join(self.td.name, "junk.wav")
+        with open(junk, "wb") as f:
+            f.write(b"not audio at all" * 10)
+        code, body = self.req("POST", "/api/daw/tune-align/preview", {"path": junk, "edits": []})
+        self.assertEqual(code, 400, body)
+
 
 if __name__ == "__main__":
     unittest.main()

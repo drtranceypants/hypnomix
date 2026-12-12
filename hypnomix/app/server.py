@@ -2310,6 +2310,7 @@ def _is_m4l_request(path, headers=None):
 
 
 _V170_ROUTES = None
+_V170_AUDIO = frozenset({".wav", ".wave", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a"})
 
 
 def _v170_route(method, path, body):
@@ -2330,6 +2331,11 @@ def _v170_route(method, path, body):
         want = ".wav" if path.startswith("/api/daw/tune-align/") else ".mid"
         if not isinstance(out, str) or Path(out).suffix.lower() != want:
             return 400, {"error": f"the output file must end in {want}"}
+    src = body.get("path")
+    if src is not None or path.endswith(("/analyze", "/apply", "/preview", "/detect")):
+        sp = Path(src) if isinstance(src, str) and src else None
+        if sp is None or not sp.is_absolute() or sp.suffix.lower() not in _V170_AUDIO or not sp.is_file():
+            return 400, {"error": "choose an audio file (WAV, AIFF, FLAC, MP3, OGG or M4A) from your session"}
     sess = body.get("session")
     if path.endswith(("/get", "/save")) and not (isinstance(sess, str) and sess and Path(sess).is_dir()):
         return 400, {"error": "open a session first"}
@@ -2337,6 +2343,12 @@ def _v170_route(method, path, body):
         return 200, fn(body)
     except (KeyError, TypeError, ValueError, FileNotFoundError) as e:
         return 400, {"error": str(e) or type(e).__name__}
+    except Exception as e:                                    # unreadable audio: libsndfile / audioread errors
+        if not (isinstance(e, (OSError, RuntimeError, EOFError))
+                or type(e).__name__ == "AudioReadError"
+                or type(e).__module__.startswith(("audioread", "soundfile", "librosa"))):
+            raise
+        return 400, {"error": f"that audio file could not be read ({str(e)[:160] or type(e).__name__})"}
 
 
 def _pause_for_m4l_if_needed(path, headers=None):

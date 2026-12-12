@@ -283,6 +283,8 @@ def save_chain(body):
     if not isinstance(body, dict):
         raise ValueError("a chain must be an object")
     want = body.get("id")
+    if want is not None and not isinstance(want, str):
+        raise ValueError("a chain id must be text")
     if want not in (None, "") and want not in _FACTORY_IDS:
         _check_id(want)
     chain = _clean(body)

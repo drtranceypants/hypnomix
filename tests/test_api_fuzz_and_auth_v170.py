@@ -50,12 +50,7 @@ SIDE_EFFECTS = re.compile(
 # Real app bugs this fuzz found (v1.7.0 ratchet, Stream B), reported for a fix. Each entry is tolerated only for its
 # route, and the test fails when the route answers cleanly again, so the entry must then be deleted.
 KNOWN_BUGS = {
-    # daw_chains.save_chain: a non-string "id" (dict/list) raises TypeError "unhashable type" -> HTTP 500
-    "/api/daw/fx-chains": "a non-string id gives HTTP 500 (daw_chains.save_chain)",
-    # daw_sounds.kit_file line ~1332: a non-string "id" (int/bool) has no .rsplit -> AttributeError -> HTTP 500
-    "/api/daw/sounds/kit": "a non-string id gives HTTP 500 (daw_sounds.kit_file)",
-    # daw_tune_align._route_preview: an unreadable/missing "path" raises AudioReadError, which nothing catches -> 500
-    "/api/daw/tune-align/preview": "a missing or non-audio path gives HTTP 500 (daw_tune_align._route_preview)",
+    # (all three found on 2026-12-12 are fixed: fx-chains non-text id, sounds/kit non-text id, tune-align preview path)
 }
 MARK = "hxfuzzmarker-v170"     # a name no real file has: a file called this outside the sandbox is an escape
 DANGEROUS = ("/api/app/shutdown", "/api/diskcare/run", "/api/update/download", "/api/wiki/publish")
