@@ -98,6 +98,8 @@ class QuickMixScanTests(unittest.TestCase):
 
         fake_engine = mock.MagicMock()
         fake_engine.dirty = False
+        job_id = SV.JOB["id"]                        # the fake run_job sets a text id: put the real one back afterwards
+        self.addCleanup(SV.JOB.__setitem__, "id", job_id)
         with mock.patch.object(DR, "_engine", return_value=fake_engine), \
              mock.patch.object(DR, "open_session", return_value=(self.sess, False)), \
              mock.patch.object(SV, "run_job", side_effect=fake_run_job):

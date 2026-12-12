@@ -440,6 +440,14 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
 
 
     # ------------------------------------------------------------------ helpers for the ratchet tests
+    @staticmethod
+    def _settle(page, cond_js, arg=None, timeout=8000):
+        """Wait until cond_js is true (a slow, busy CI runner paints later than a desktop), then let the assertion judge."""
+        try:
+            page.wait_for_function(cond_js, arg=arg, timeout=timeout)
+        except Exception:
+            pass
+
     def _open_page(self, p, width=1440, height=900):
         try:
             browser = p.chromium.launch(channel="chrome", headless=True)
@@ -525,6 +533,10 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                     self.assertLess(float((b["glassBg"].split(",")[3].strip(" )") if b["glassBg"].count(",") == 3 else 1)), 0.01, f"light-theme .hx-crt-glass must be transparent: {b}")
 
                 # Mixer strip meter canvases (drawn by crt_meters.js): centre pixel must be a light surface.
+                self._settle(page, """() => [...document.querySelectorAll('.strip canvas.meter')].some((c) => {
+                    const r = c.getBoundingClientRect();
+                    if (r.width < 4 || r.height < 4 || !c.width || !c.height) return false;
+                    return c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] > 0; })""")
                 px = page.evaluate("""() => {
                     const out = [];
                     for (const c of document.querySelectorAll('.strip canvas.meter')) {
@@ -563,6 +575,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                     self._set_theme(page, theme)
                     page.evaluate("() => { HX.setView('arrange'); window.__arrText = []; HX.arrange.dirty = true; }")
                     page.wait_for_timeout(350)
+                    self._settle(page, "(names) => (window.__arrText || []).some((r) => names.some((n) => r.t.startsWith(n)))", names)
                     rows = page.evaluate("""(names) => {
                         const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
                         const L = (r, g, b) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
@@ -833,6 +846,8 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 try:
                     page.evaluate("() => { HX.setView('looper'); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }")
                     page.wait_for_timeout(450)
+                    if must_fit:
+                        self._settle(page, f"() => {{ const r = ({js})(); return r && r.lastBottom <= r.conBottom + 1; }}")
                     res = page.evaluate(js)
                     self.assertIsNotNone(res, f"looper deck not mounted at {vw}x{vh}")
                     self.assertFalse(res["asShown"], f"{vw}x{vh}: the Assistant must stay collapsed in Looper so it never crowds the deck: {res}")
