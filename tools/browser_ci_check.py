@@ -35,4 +35,6 @@ if __name__ == "__main__":
             os.path.join(home, "Library", "Caches", "ms-playwright") if sys.platform == "darwin"
             else os.path.join(os.environ.get("LOCALAPPDATA", home), "ms-playwright") if os.name == "nt"
             else os.path.join(home, ".cache", "ms-playwright"))
-    sys.exit(pytest.main(["-q", *(sys.argv[1:] or TESTS)]))
+    args = sys.argv[1:]
+    paths = [a for a in args if not a.startswith("-")]
+    sys.exit(pytest.main(["-q", *[a for a in args if a.startswith("-")], *(paths or TESTS)]))

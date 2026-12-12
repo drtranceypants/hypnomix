@@ -319,6 +319,7 @@ const { HX, slotEl } = mountHarness(async (name, args) => {
   }
   if (name === 'cue_list') {
     const snap = forceStaleSnapshot != null ? forceStaleSnapshot : playingSlot;
+    forceStaleSnapshot = null;   /* only the one poll already in flight is stale: a later poll reports the engine's real state */
     await new Promise((r) => setTimeout(r, listDelayMs));
     return makeList(snap);
   }
