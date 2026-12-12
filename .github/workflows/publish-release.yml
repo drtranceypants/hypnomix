@@ -3,6 +3,10 @@
 #
 # Run by hand once SHA256SUMS.txt has been signed offline (tools/sign_sums.py) and SHA256SUMS.txt.sig has been
 # uploaded to the draft release: Actions -> publish-release -> Run workflow.
+#
+# The `smoke` job (tools/smoke_cli.py) runs the real pitch and timing commands on made-up audio with the NEWEST versions of
+# every dependency, and the publish job needs it. skip_checks never skips it: that input only skips the "tests and installers
+# were green" gate inside the publish job. (1.5.1 shipped with a crash that this would have caught.)
 name: publish-release
 
 on:
@@ -12,7 +16,7 @@ on:
         description: "Release tag to verify and publish (e.g. v1.0.0)"
         required: true
       skip_checks:
-        description: "EMERGENCY ONLY: publish even if the tests or installers run for this tag's commit did not succeed"
+        description: "EMERGENCY ONLY: publish even if the tests or installers run for this tag's commit did not succeed (the crash smoke test still runs and must pass)"
         type: boolean
         default: false
   workflow_call:
@@ -32,7 +36,38 @@ env:
   TAG: ${{ inputs.tag }}      # used only as "$TAG", never interpolated directly into a script, and checked first
 
 jobs:
+  smoke:
+    # Crash smoke test: never skipped, whatever skip_checks says. Newest dependencies (no lock), the oldest and the newest Python.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - name: Check the tag
+        run: |
+          re='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+          [[ "$TAG" =~ $re ]] || { echo "::error::The tag must be a release version like v1.0.0."; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - name: System programs the commands use
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg rubberband-cli libsndfile1
+      - name: Install HypnoMix with the newest dependencies
+        run: |
+          uv venv --python ${{ matrix.python }}
+          uv pip install --upgrade ".[assistant]"
+          uv pip list | grep -i -E "^(librosa|numpy|scipy|numba|soundfile) " || true
+      - name: Crash smoke test (real commands on made-up audio)
+        run: .venv/bin/python tools/smoke_cli.py
+
   publish:
+    needs: smoke          # no `if:` and nothing that skip_checks can change: a failing smoke stops the release
     runs-on: ubuntu-latest
     steps:
       - name: Check the tag

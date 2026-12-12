@@ -28,6 +28,9 @@ name: tests
 on:
   push:
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * *"      # daily: the `smoke-newest` job below re-resolves the newest libraries, so a new librosa/numpy/scipy that breaks a command fails here first
 
 permissions:
   contents: read
@@ -132,3 +135,35 @@ jobs:
           # one slice of the files (tools/fasttest.py --shard i/5), three parallel groups inside it, each with its own scratch home;
           # it uses unittest here (pytest is not installed on the runners). Locally, `python tools/fasttest.py` runs it all.
           "$PY" tools/fasttest.py --runner unittest --jobs 3 --shard ${{ matrix.shard }}/5
+
+  smoke-newest:
+    # The crash smoke test (tools/smoke_cli.py) with freshly resolved NEWEST dependencies (no lock, no cache), so a library
+    # release that breaks a command fails here, daily and on every push, before a release is cut. publish-release.yml runs
+    # the same thing again on the release tag, and skip_checks cannot skip that one.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - name: System programs the commands use
+        shell: bash
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v rubberband >/dev/null 2>&1; then
+            brew install ffmpeg rubberband
+          fi
+      - name: Install HypnoMix with the newest dependencies
+        shell: bash
+        run: |
+          uv venv --python ${{ matrix.python }}
+          uv pip install --upgrade ".[assistant]"
+          uv pip list | grep -i -E "^(librosa|numpy|scipy|numba|soundfile) " || true
+      - name: Crash smoke test (real commands on made-up audio)
+        shell: bash
+        run: .venv/bin/python tools/smoke_cli.py

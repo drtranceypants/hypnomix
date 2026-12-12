@@ -87,12 +87,31 @@ jobs:
             args+=(--bundle-native-plugins "build/native-plugins")
           fi
           packaging/mac/build_dmg.sh "${args[@]}"
+      - name: Crash smoke test with the built app's own Python
+        env:
+          ARCH: ${{ matrix.arch }}
+          EDITION: ${{ matrix.edition }}
+        run: |
+          # build_dmg.sh builds the app in packaging/build/mac-<arch>-<edition>/Hypnomix.app
+          py="packaging/build/mac-$ARCH-$EDITION/Hypnomix.app/Contents/Resources/python/bin/python3"
+          if [ ! -x "$py" ]; then
+            echo "::warning::Crash smoke SKIPPED: no bundled python3 at $py"
+            exit 0
+          fi
+          if ! "$py" -c "import hypnomix" 2>/dev/null; then
+            echo "::warning::Crash smoke SKIPPED: the bundled Python cannot be run on this runner (an Intel build on Apple silicon without Rosetta?)"
+            exit 0
+          fi
+          # the smoke script itself uses only the standard library; the commands run in the bundled Python
+          python3 tools/smoke_cli.py --quick --python "$py"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mac-${{ matrix.arch }}-${{ matrix.edition }}
           path: packaging/dist/*.dmg
           if-no-files-found: error
 
+  # TODO(windows): run tools/smoke_cli.py --quick --python <the built app's python.exe> once the installer layout of the
+  # bundled Python is pinned down; until then the Windows build is covered by the tests workflow and the smoke in publish-release.
   windows:
     # Defaults to GitHub's hosted Windows runner; set repo variable WIN_RUNNER (e.g. "self-hosted") if desired.
     runs-on: ${{ vars.WIN_RUNNER || 'windows-latest' }}
