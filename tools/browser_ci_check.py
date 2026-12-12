@@ -5,7 +5,7 @@ so a layout that only breaks in Chromium (as v1.6.0's tag run found) passes loca
 every test takes the fallback, like the CI runner. Used by tools/release_preflight.sh before a release is tagged:
 
     uv run --no-project --with playwright --with pytest python -m playwright install chromium
-    uv run --no-project --with playwright --with pytest python tools/browser_ci_check.py
+    uv run --no-project --with-editable . --with playwright --with pytest python tools/browser_ci_check.py
 """
 import os
 import sys

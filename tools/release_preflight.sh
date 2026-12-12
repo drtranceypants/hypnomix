@@ -48,7 +48,7 @@ fi
 
 say "2. Browser geometry tests with Playwright's Chromium (as on CI)"
 uv run --no-project --with playwright --with pytest python -m playwright install chromium >/dev/null
-uv run --no-project --with playwright --with pytest python tools/browser_ci_check.py || fail=1
+uv run --no-project --with-editable . --with playwright --with pytest python tools/browser_ci_check.py || fail=1   # with the app's own dependencies (numpy...), as CI
 
 say "3. The tests workflow on GitHub for this commit"
 sha=$(git rev-parse HEAD)
