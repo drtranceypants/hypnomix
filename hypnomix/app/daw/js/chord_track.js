@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Chord Track (a lane at the top of the Arrangement, like Cubase / Studio One).
+/* HypnoMix Studio · Chord Track (a lane at the top of the Arrangement, as in other full-featured DAWs).
    The song's chords as blocks on the timeline: click to select, double-click to pick the chord, drag to move,
    drag an edge to resize, Delete removes, ⌘/Ctrl+D duplicates. The lane's ⋯ menu starts from a genre, reads
    chords from a selected audio clip, sends the chords to a new MIDI track or clears them.
@@ -452,6 +452,7 @@
   }
   document.addEventListener('keydown', (e) => {
     if (!CT.shown || !CT.sel || e.defaultPrevented) return;
+    if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
     const t = e.target, tag = t && t.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
     if (pop) return;

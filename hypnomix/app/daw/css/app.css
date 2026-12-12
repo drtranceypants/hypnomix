@@ -9708,6 +9708,7 @@ footer.status .ptog.gen-pill.on {
   background: var(--bg3);
   background: color-mix(in srgb, var(--acc) 18%, var(--bg2));
   border: 1px solid var(--acc);
+  border-color: var(--acc);
   border-color: color-mix(in srgb, var(--acc) 55%, var(--line2));
   transition: background 110ms ease, border-color 110ms ease, transform 110ms ease;
 }

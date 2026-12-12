@@ -246,8 +246,8 @@ class ChordTrackBrowser(unittest.TestCase):
         page.wait_for_timeout(1800)
         mine = mine_dir / "hypnomix" / "chord-track.json"
         self.assertTrue(mine.exists(), "the edit was flushed to the session it was made in")
-        self.assertIn('"chords"', mine.read_text())
-        self.assertFalse((other / "hypnomix" / "chord-track.json").exists() and '"root"' in (other / "hypnomix" / "chord-track.json").read_text(),
+        self.assertIn('"chords"', mine.read_text(encoding="utf-8"))
+        self.assertFalse((other / "hypnomix" / "chord-track.json").exists() and '"root"' in (other / "hypnomix" / "chord-track.json").read_text(encoding="utf-8"),
                          "the old song's chords were not written into the new session")
         self.assertEqual(events, [])
 
