@@ -65,6 +65,8 @@ MIN_NOTE_S = 0.03         # an edited note is never shorter than this
 MAX_NUDGE_MS = 80.0       # the most a note's start is moved in time (gentle: a nudge, never a re-timing)
 ALIGN_NEAR_S = 0.06       # "Align to": only onsets within this of a guide onset are pulled
 ALIGN_FRACTION = 0.5      # ... halfway (group-average spirit), never fully onto the guide
+MIN_NUDGE_MS = 1.0        # a smaller nudge than this is inaudible and is not rendered (a stretch change that small only risks a glitch)
+MIN_LEAD_S = 0.01         # a nudged note keeps at least this much of its lead-in (the part stretched with it) after the nudge
 TIME_PAD_S = 0.15         # the quiet lead-in in front of a nudged note that is stretched along with it
 FLAT_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
 
@@ -257,6 +259,22 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural"):
 
 
 # ------------------------------------------------------------------ applying
+def nudge_plan(t0, t1, ms, guard=0.0):
+    """The short time map for one nudged note, in seconds: (a, d) where the lead-in [a, t0] (never reaching back past
+    `guard`: the end of the note before, or the clip's start) and the body [t0, t1] are re-timed so t0 lands at
+    t0 + ms and both ends stay put. ValueError (a plain sentence) when that map would not be monotonic: no room in
+    front of the note for the move, or a body left under 30 ms."""
+    d = ms / 1000.0
+    g = max(0.0, float(guard or 0.0))
+    lead = t0 - g
+    pad = min(max(TIME_PAD_S, 2 * abs(d)), lead)
+    if pad < MIN_LEAD_S or pad + d < MIN_LEAD_S - 1e-9:
+        raise ValueError(f"edit at {t0:.3f} s: there is no room before this note to move its start {ms:.0f} ms; move it less, or not at all")
+    if t1 - t0 - d < MIN_NOTE_S - 1e-9:
+        raise ValueError(f"edit at {t0:.3f} s: that nudge would leave the note shorter than {int(MIN_NOTE_S * 1000)} ms")
+    return t0 - pad, d
+
+
 def validate_edits(edits, duration=None):
     """Edited note boundaries must be sound before anything is rendered: each note at least 30 ms long and inside
     the clip (when its length is known), the list sorted by start and not overlapping, a nudge within +-80 ms and
@@ -281,8 +299,10 @@ def validate_edits(edits, duration=None):
         ms = float(e.get("nudge_ms", 0.0) or 0.0)
         if abs(ms) > MAX_NUDGE_MS + 1e-9:
             raise ValueError(f"edit at {t0:.3f} s moves the start {ms:.0f} ms; the most is {MAX_NUDGE_MS:.0f} ms")
-        if t1 - (t0 + ms / 1000.0) < MIN_NOTE_S - 1e-9:
-            raise ValueError(f"edit at {t0:.3f} s: that nudge would leave the note shorter than {int(MIN_NOTE_S * 1000)} ms")
+        if ms:
+            if t0 + ms / 1000.0 < -1e-9:
+                raise ValueError(f"edit at {t0:.3f} s: that nudge would start the note before the clip does")
+            nudge_plan(t0, t1, ms, max(prev_end or 0.0, float(e.get("guard_t", 0.0) or 0.0)))
         prev_t0, prev_end = t0, t1
     return True
 
@@ -294,7 +314,10 @@ def merge_touching(edits):
     for e in edits or ():
         t0, t1, shift, gain = _edit_values(e)
         ms = float(e.get("nudge_ms", 0.0) or 0.0)
-        cur = dict(t0=t0, t1=t1, shift_cents=shift, gain_db=gain, nudge_ms=ms)
+        if abs(ms) < MIN_NUDGE_MS:
+            ms = 0.0
+        cur = dict(t0=t0, t1=t1, shift_cents=shift, gain_db=gain, nudge_ms=ms,
+                   guard=max(out[-1]["t1"] if out else 0.0, float(e.get("guard_t", 0.0) or 0.0)))
         if out:
             p = out[-1]
             if abs(p["t1"] - t0) < 0.001 and p["shift_cents"] == shift and p["gain_db"] == gain and p["nudge_ms"] == 0.0 and ms == 0.0:
@@ -354,16 +377,57 @@ def _shift_vocoder(seg, sr, cents):
                      for c in range(seg.shape[1])], 1).astype(np.float64)
 
 
+def _fade_end(o, f):
+    if f > 1 and len(o) > f:
+        o = o.copy()
+        o[-f:] *= np.linspace(1, 0, f)[:, None]
+    return o
+
+
+def _shift_crossfaded(seg, sr, k, d):
+    """No stretching, so the pitch is untouched: the note (seg[k:]) is moved d samples (later when d > 0), the lead-in
+    is cut short or topped up with its own last bit, and every join is a crossfade (5 ms at the start, 20 ms where the
+    shifted note gives way to the original again at the end)."""
+    n = len(seg)
+    f_in, f_out = min(int(0.005 * sr), max(2, k // 2)), min(int(0.02 * sr), max(2, (n - k - abs(d)) // 3))
+    tail = seg[max(0, k - int(0.02 * sr)):k]                       # the quiet lead-in's last bit: it fills any gap
+    lead = seg.copy()
+    if len(tail):
+        reps = int(np.ceil((n - k) / len(tail))) + 1             # back and forth: the join of two copies is continuous
+        lead[k:] = np.concatenate([tail[::-1] if i % 2 == 0 else tail for i in range(reps)])[:n - k]
+    else:
+        lead[k:] = 0.0
+    note = np.zeros_like(seg)                                       # the note, moved d samples
+    if d >= 0:
+        note[k + d:] = seg[k:n - d]
+    else:
+        src = np.vstack([seg[k:], np.zeros((-d, seg.shape[1]))])
+        note[k + d:] = src[:n - (k + d)]
+    s0 = max(0, k + d)
+    wi = np.zeros(n)
+    wi[s0:] = 1.0
+    r = min(f_in, n - s0)
+    if r > 1:
+        wi[s0:s0 + r] = np.linspace(0, 1, r)
+    moved = lead * (1 - wi[:, None]) + note * wi[:, None]
+    wo = np.ones(n)                                                 # (a note moved earlier has no audio of its own for its last |d| samples: the original is back before then)
+    e = n + min(d, 0)
+    f_out = min(f_out, e - s0)
+    if f_out > 1:
+        wo[e - f_out:e] = np.linspace(1, 0, f_out)
+        wo[e:] = 0.0
+    return moved * wo[:, None] + seg * (1 - wo[:, None])
+
+
 def _warp_segment(y, sr, a, b, onset, d):
-    """Samples [a, b) of y with the point `onset` moved d samples later (earlier when d < 0) and both ends fixed: the
-    lead-in a..onset is stretched or squeezed, onset..b the opposite, so the length stays and the cut is seamless.
-    Rubber Band (formants kept) does the stretch when installed, else the segment is resampled (a very short, small
-    ratio: the pitch change over that stretch is under a few cents)."""
+    """Samples [a, b) of y with the point `onset` moved d samples later (earlier when d < 0) and both ends fixed.
+    Rubber Band (formants kept) stretches the lead-in and the body when installed; without it a crossfaded shift is
+    used instead (no resampling, so the pitch cannot change)."""
     seg = y[a:b]
     n = len(seg)
     k = onset - a
     ref = [(0, 0), (k, k + d), (n, n)]
-    if _rubberband_ok() and n > 2048:
+    if _rubberband_ok() and n > 2048 and k + d > 0:
         try:
             import soundfile as sf
             with tempfile.TemporaryDirectory(prefix="hypnomix-tunealign-") as td:
@@ -377,28 +441,30 @@ def _warp_segment(y, sr, a, b, onset, d):
                 if r.returncode == 0:
                     o, _ = sf.read(str(fo), dtype="float64", always_2d=True)
                     if len(o) < n:
-                        o = np.vstack([o, np.zeros((n - len(o), o.shape[1]))])
+                        o = np.vstack([_fade_end(o, int(0.005 * sr)), np.zeros((n - len(o), o.shape[1]))])
                     return o[:n]
         except Exception:
             pass
-    xs = np.interp(np.arange(n), [r[1] for r in ref], [r[0] for r in ref])
-    return np.stack([np.interp(xs, np.arange(n), seg[:, c]) for c in range(seg.shape[1])], 1)
+    return _shift_crossfaded(seg, sr, k, d)
 
 
 def _apply_timing(y, sr, nudges):
-    """nudges: [(t0, t1, ms)] -> y with each note's start moved by its nudge (a short stretch of just that note's
-    lead-in and body). Notes are handled in order; each joins the rest with a 5 ms crossfade."""
+    """nudges: [(t0, t1, ms, guard)] -> (y with each note's start moved by its nudge, the nudges that were applied,
+    the sample positions of every join). A short stretch of just that note's lead-in (never reaching back past
+    `guard`, the end of the note before) and body; each joins the rest with a 5 ms crossfade."""
     out = y.copy()
     n = len(y)
-    for t0, t1, ms in nudges:
-        d = int(round(ms / 1000.0 * sr))
-        if not d:
+    done, edges = [], []
+    for t0, t1, ms, guard in nudges:
+        try:
+            a_s, d_s = nudge_plan(t0, t1, ms, guard)
+        except ValueError:
             continue
-        pad = max(TIME_PAD_S, 2 * abs(ms) / 1000.0)
-        a = max(0, int((t0 - pad) * sr))
+        d = int(round(d_s * sr))
+        a = max(0, int(round(a_s * sr)))
         b = min(n, int(t1 * sr))
-        on = int(t0 * sr)
-        if b - a < 64 or on - a < 16 or b - on < abs(d) + 16:
+        on = int(round(t0 * sr))
+        if not d or b - a < 64 or on - a < 16 or on - a + d < 8 or b - on - d < 16:
             continue
         w = _warp_segment(out, sr, a, b, on, d)
         f = min(int(0.005 * sr), (b - a) // 4)
@@ -406,7 +472,9 @@ def _apply_timing(y, sr, nudges):
         env[:f] = np.linspace(0, 1, f)
         env[-f:] = np.linspace(1, 0, f)
         out[a:b] = out[a:b] * (1 - env[:, None]) + w * env[:, None]
-    return out
+        done.append((t0, t1, ms))
+        edges += [a + f, b - f]
+    return out, done, edges
 
 
 def _clicks(orig, out, sr, edges):
@@ -466,7 +534,7 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
     validate_edits(edits, len(y) / sr)
     for e in merge_touching(edits):
         if e["shift_cents"] or e["gain_db"] or e["nudge_ms"]:
-            vals.append((e["t0"], e["t1"], e["shift_cents"], e["gain_db"], e["nudge_ms"]))
+            vals.append((e["t0"], e["t1"], e["shift_cents"], e["gain_db"], e["nudge_ms"], e["guard"]))
     cut_l = cut_r = False
     if span is not None:
         a, b = max(0, int(float(span[0]) * sr)), min(len(y), int(float(span[1]) * sr))
@@ -475,23 +543,29 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
         cut_l, cut_r = a > 0, b < len(y)
         y = y[a:b]
         dur = (b - a) / sr
-        vals = [(t0 - a / sr, t1 - a / sr, sh, g, ms) for t0, t1, sh, g, ms in vals if t1 - a / sr > 0 and t0 - a / sr < dur]
-    timing = [(t0, t1, ms) for t0, t1, _, _, ms in vals if ms]
-    if timing:
-        y = _apply_timing(y, sr, timing)
-        vals = [(t0 + ms / 1000.0, t1, sh, g, 0.0) for t0, t1, sh, g, ms in vals]   # the note now starts where it was nudged to
+        vals = [(t0 - a / sr, t1 - a / sr, sh, g, ms, max(0.0, gd - a / sr)) for t0, t1, sh, g, ms, gd in vals
+                if t1 - a / sr > 0 and t0 - a / sr < dur]
+    y_orig = y
+    timing, timing_edges, dropped = [], [], 0
+    if any(v[4] for v in vals):
+        y, timing, timing_edges = _apply_timing(y, sr, [(v[0], v[1], v[4], v[5]) for v in vals if v[4]])
+        applied = {(t0, t1) for t0, t1, _ in timing}
+        dropped = sum(1 for v in vals if v[4] and (v[0], v[1]) not in applied)
+        # a note that was nudged now starts where it was moved to; one whose nudge could not be rendered stays put
+        vals = [(t0 + (ms / 1000.0 if (t0, t1) in applied else 0.0), t1, sh, g, 0.0, gd) for t0, t1, sh, g, ms, gd in vals]
     n = len(y)
     out = y.copy()
     use_rb = engine == "rubberband" or (engine == "auto" and keep_formants and _rubberband_ok())
     if engine not in ("auto", "rubberband", "vocoder"):
         raise ValueError("engine must be auto, rubberband or vocoder")
-    edges = []
     pitch_edits = [v[:4] for v in vals if v[2]]
+    edges = list(timing_edges)
     if pitch_edits:
         if use_rb:
             curve = np.zeros(n)
             for t0, t1, shift, _ in pitch_edits:
                 curve += shift * _envelope(n, sr, int(t0 * sr), int(t1 * sr), RAMP_S)
+            curve = np.clip(curve, -cap, cap)             # envelopes never add past the budget, even where two meet
             shifted = _shift_rubberband(y, sr, curve)
             m = int(0.03 * sr)                                 # take the rendered audio where the map is moving,
             w = np.zeros(n)                                    # join on both sides of it: one mask for every note
@@ -507,7 +581,7 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
                 w = _envelope(n, sr, int(t0 * sr), int(t1 * sr), VOCODER_XFADE_S)[a:b, None]
                 out[a:b] = out[a:b] * (1 - w) + shifted[:b - a] * w
                 edges += [int(t0 * sr), int(t1 * sr)]
-    for t0, t1, _, gain, _ms in vals:
+    for t0, t1, _, gain, _ms, _gd in vals:
         if gain:
             g = _envelope(n, sr, int(t0 * sr), int(t1 * sr), GAIN_RAMP_S)
             out *= (1 + (10 ** (gain / 20) - 1) * g)[:, None]
@@ -528,9 +602,9 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
     sf.write(str(tmp), out, sr, subtype="FLOAT")
     atomic_replace(tmp, dst)
     report = {"out": str(dst), "engine": ("rubberband" if use_rb else "vocoder") if pitch_edits else ("timing" if timing else "gain"),
-              "formants_kept": bool(use_rb) if pitch_edits else True, "edits_applied": len(vals), "nudged": len(timing),
+              "formants_kept": bool(use_rb) if pitch_edits else True, "edits_applied": len(vals), "nudged": len(timing), "nudge_dropped": dropped,
               "span": None if span is None else [float(span[0]), float(span[1])],
-              "clicks": _clicks(y, out, sr, edges), "notes": [], "vibrato_kept_min": None,
+              "clicks": _clicks(y_orig, out, sr, edges), "notes": [], "vibrato_kept_min": None,
               "budget": {"max_shift_cents": cap, "max_nudge_ms": MAX_NUDGE_MS, "level_max_db": LEVEL_MAX_DB,
                          "vibrato_keep_min": VIBRATO_KEEP_MIN}}
     if verify and pitch_edits:

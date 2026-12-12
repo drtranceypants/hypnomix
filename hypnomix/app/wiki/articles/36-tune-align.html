@@ -65,7 +65,8 @@ teaser: Right-click an audio clip and choose Tune & Align. The app reads each no
 <div class="prose paper">
   <ul>
     <li>Only notes more than <b>20 cents</b> out of tune are moved by the automatic fixes, and only part of the way (25% or 35%), by <b>25 cents at most</b>. Your own drags follow the same 25-cent limit unless you turn on <b>Allow bigger moves</b>.</li>
-    <li>A note's start moves <b>80 ms at most</b>, and a note is never shorter than <b>30 ms</b>.</li>
+    <li>A note's start moves <b>80 ms at most</b>, and a note is never shorter than <b>30 ms</b>. A note needs a little room in front of it (it can't be pushed into the note before it or before the clip's start) and a note that touches the one before it, as a split half does, can't start earlier. The panel stops the drag at the limit and tells you, so what you see is what is rendered.</li>
+    <li><b>Join</b> only joins notes that touch or nearly touch (within about 150 ms), so a breath or a rest is never bridged. <b>Reset to as sung</b> in the note panel puts a dragged note back.</li>
     <li>Level evening changes a note by <b>4 dB at most</b>, and only notes clearly louder or quieter than the rest (at most one note in five).</li>
     <li>Only the middle of a note moves, with a smooth glide in and out, so vibrato, scoops and falls keep their shape. Nothing is quantised.</li>
     <li>Notes that clash with the chord, and notes far off, are always your call.</li>

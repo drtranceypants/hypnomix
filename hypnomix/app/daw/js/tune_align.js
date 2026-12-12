@@ -11,7 +11,7 @@
   const h = (...a) => HX.h(...a);
   const SVGNS = 'http://www.w3.org/2000/svg';
 
-  const LIM = { minOff: 20, maxShift: 25, bigShift: 100, flag: 45, levelMax: 4, nudgeMs: 80, minNoteS: 0.03, alignNearMs: 60 };
+  const LIM = { minOff: 20, maxShift: 25, bigShift: 100, flag: 45, levelMax: 4, nudgeMs: 80, minNoteS: 0.03, joinGapS: 0.15, alignNearMs: 60 };
   const MODES = [{ id: 'gentle', label: 'Gentle', frac: 0.25, tip: 'Moves a note 25% of the way to in tune' },
     { id: 'natural', label: 'Natural', frac: 0.35, tip: 'Moves a note 35% of the way to in tune (recommended)' }];
   const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
@@ -28,6 +28,27 @@
 
   let root = null, ui = null, st = null, audio = null;
   const urlCache = new Map();
+  /* how far this note's start can move: 80 ms, less when the note is short (it keeps 30 ms) or when little room lies in
+     front of it (the note before, or the clip's start): the same rule the app checks, so a nudge is never silently dropped */
+  function spanStart() { const bpm = Number((HX.S.session && HX.S.session.tempo) || 120), c = st.clip; return c && c.len > 0 ? Math.max(0, (c.offs || 0) * 60 / bpm) : 0; }
+  function guardFor(n) {
+    const ps = st.data.notes.filter((x) => x.centre != null), i = ps.indexOf(n);
+    return Math.max(i > 0 ? ps[i - 1].t1 : 0, spanStart());
+  }
+  function msRange(n) {
+    const lead = n.t0 - guardFor(n);
+    const hi = lead >= 0.0105 ? Math.min(LIM.nudgeMs, Math.floor((n.t1 - n.t0 - LIM.minNoteS) * 1000)) : 0;
+    const lo = lead >= 0.15 ? LIM.nudgeMs : Math.max(0, Math.floor((lead - 0.0105) * 1000));
+    return [-Math.min(LIM.nudgeMs, lo), Math.max(0, hi)];
+  }
+  function limitMs(n, ms, announce) {
+    const [lo, hi] = msRange(n), v = r1(clamp(ms, lo, hi));
+    if (announce && v !== r1(clamp(ms, -LIM.nudgeMs, LIM.nudgeMs)) && st) {
+      say(lo === 0 && hi === 0 ? 'This note can’t be nudged: it is too close to the note before it, or too short.'
+        : 'Nudged as far as it can go (' + fmtMs(v) + '): a note keeps at least 30 ms and needs room in front of it.', true);
+    }
+    return Math.abs(v) < 1 ? 0 : v;
+  }
   const maxShift = () => (st && st.big ? LIM.bigShift : LIM.maxShift);   // 25 cents, or 100 only when "Allow bigger moves" is on
 
   function sessionDir() {
@@ -82,9 +103,8 @@
       if (!d || d.skip || n.is_breath_or_sibilance) return;
       const shift = st.fixPitch ? clamp(d.cents, -maxShift(), maxShift()) : 0;
       const gain = st.fixLevel ? clamp(d.db, -LIM.levelMax, LIM.levelMax) : 0;
-      let ms = clamp(d.ms || 0, -LIM.nudgeMs, LIM.nudgeMs);
-      if (n.t1 - n.t0 - ms / 1000 < LIM.minNoteS) ms = 0;
-      if (shift || gain || ms) out.push({ t0: n.t0, t1: n.t1, shift_cents: shift, gain_db: gain, nudge_ms: ms });
+      const ms = limitMs(n, d.ms || 0, false);
+      if (shift || gain || ms) out.push({ t0: n.t0, t1: n.t1, shift_cents: shift, gain_db: gain, nudge_ms: ms, guard_t: guardFor(n) });
     });
     return out;
   }
@@ -290,8 +310,12 @@
           onclick: () => setDec(n, { skip: false, cents: to }) }, 'Nudge toward ' + midiName(m) + ' (partway)'));
       });
     }
+    if ((n.action === 'ok' || n.action === 'alone') && !d.skip && (d.cents || d.ms || (d.db && n.level_even_db !== d.db))) {
+      row.append(h('button.btn.sm', { type: 'button', 'data-info': 'Put this note back exactly as sung: removes the pitch move and the start nudge',
+        onclick: () => setDec(n, { skip: false, cents: 0, ms: 0 }) }, 'Reset to as sung'));
+    }
     if (n.action !== 'ok' && n.action !== 'alone') {
-      const left = d.skip || (d.cents === 0 && n.action !== 'fix');
+      const left = d.skip || (d.cents === 0 && !d.ms && n.action !== 'fix');
       row.append(h('button.btn.sm' + (left ? '.on' : ''), { type: 'button', 'aria-pressed': String(left), 'data-info': 'Leave this note exactly as sung (Backspace)',
         onclick: () => setDec(n, { skip: true, cents: n.action === 'fix' ? d.cents : 0 }) }, 'Leave as sung'));
     }
@@ -303,11 +327,12 @@
         onchange: (e) => setDec(n, { skip: false, cents: clamp(+e.target.value, -mx, mx) }) });
       ui.centsVal = h('b', null, fmtC(d.cents));
       box.append(h('label.ta-field', null, h('span', null, 'Pitch move ', ui.centsVal), sl, h('small', null, 'Up to ' + mx + ' cents: a gentle move keeps the human feel. Drag the note, or use ↑ ↓.')));
-      const ts = h('input', { type: 'range', min: -LIM.nudgeMs, max: LIM.nudgeMs, step: 1, value: d.ms || 0, 'aria-label': 'Start time nudge in milliseconds',
+      const [mlo, mhi] = msRange(n);
+      const ts = h('input', { type: 'range', min: mlo, max: mhi, step: 1, disabled: mlo === 0 && mhi === 0, value: d.ms || 0, 'aria-label': 'Start time nudge in milliseconds',
         oninput: (e) => { ui.msVal.textContent = fmtMs(+e.target.value); },
-        onchange: (e) => setDec(n, { skip: false, ms: clamp(+e.target.value, -LIM.nudgeMs, LIM.nudgeMs) }) });
+        onchange: (e) => setDec(n, { skip: false, ms: limitMs(n, +e.target.value, true) }) });
       ui.msVal = h('b', null, fmtMs(d.ms || 0));
-      box.append(h('label.ta-field', null, h('span', null, 'Start time ', ui.msVal), ts, h('small', null, 'Up to ' + LIM.nudgeMs + ' ms earlier or later. Drag sideways, or use Alt + ← →.')));
+      box.append(h('label.ta-field', null, h('span', null, 'Start time ', ui.msVal), ts, h('small', null, mlo === 0 && mhi === 0 ? 'This note is too close to its neighbour, or too short, to move its start.' : 'Up to ' + LIM.nudgeMs + ' ms earlier or later, less for a short note or little room. Drag sideways, or use Alt + ← →.')));
     }
     if (n.level_even_db) {
       const sl = h('input', { type: 'range', min: -LIM.levelMax, max: LIM.levelMax, step: 0.5, value: d.db, 'aria-label': 'Level change in dB',
@@ -389,12 +414,14 @@
       const capped = Math.abs(D.c0 - dy * 2 * fine) > maxShift();
       say(n.note + ': ' + fmtC(D.cents) + (capped ? ' (the most; turn on “Allow bigger moves” to go further)' : ''));
     } else {                                  // 1 pixel of drag is 1 pixel of time (a fifth with Shift), at most 80 ms
-      D.ms = r1(clamp(D.m0 + dx / g.pps * 1000 * fine, -LIM.nudgeMs, LIM.nudgeMs));
+      const want = D.m0 + dx / g.pps * 1000 * fine;
+      D.ms = limitMs(n, want, false);
+      const stopped = Math.abs(D.ms - r1(clamp(want, -LIM.nudgeMs, LIM.nudgeMs))) >= 1;
       let t = D.grp.querySelector('.ta-target');
       if (!t) { t = svg('path', { class: 'ta-target' }); D.grp.append(t); }
       const nx = x0 + D.ms / 1000 * g.pps;
       t.setAttribute('d', 'M' + nx.toFixed(1) + ' ' + (y - nh / 2 - 2).toFixed(1) + ' V' + (y + nh / 2 + 2).toFixed(1));
-      say(n.note + ': start ' + fmtMs(D.ms));
+      say(n.note + ': start ' + fmtMs(D.ms) + (stopped ? ' (as far as it can go: a note needs room in front of it and keeps 30 ms)' : ''), stopped);
     }
   }
   function onDragEnd() {
@@ -433,7 +460,7 @@
   function bump(n, kind, dir, fine) {
     const d = st.dec[n.id], step = fine ? 1 : 5;
     if (kind === 'pitch') setDec(n, { skip: false, cents: r1(clamp((d.cents || 0) + dir * step, -maxShift(), maxShift())) });
-    else setDec(n, { skip: false, ms: r1(clamp((d.ms || 0) + dir * step, -LIM.nudgeMs, LIM.nudgeMs)) });
+    else setDec(n, { skip: false, ms: limitMs(n, (d.ms || 0) + dir * step, true) });
   }
 
   function splitNote(n, at) {
@@ -447,10 +474,12 @@
     st.dec[b.id] = Object.assign({}, st.dec[n.id], { ms: 0 });
     st.data.notes.splice(st.data.notes.indexOf(n) + 1, 0, b);
     st.sel = n.id; st.sel2 = null;
-    say('Split at ' + fmtT(t) + '. Drag either half, or press J to join them again.');
+    fitNudges();
+    say('Split at ' + fmtT(t) + '. Drag either half, or press J to join them again. The later half can’t start earlier: it touches the first.');
     drawAll();
   }
   const r4 = (v) => Math.round(v * 10000) / 10000;
+  function fitNudges() { pitched().forEach((n) => { const d = st.dec[n.id]; if (d && d.ms) d.ms = limitMs(n, d.ms, false); }); }
   function splitSelected() {
     const n = noteById(st.sel);
     if (!n) { say('Click a note first, then split it (S, or double-click where to cut).', true); return; }
@@ -462,6 +491,7 @@
     const ps = pitched(), ia = ps.indexOf(a), ib = ps.indexOf(b);
     if (ia < 0 || ib < 0 || Math.abs(ia - ib) !== 1) { say('Pick two notes next to each other to join them.', true); return; }
     if (ia > ib) { const t = a; a = b; b = t; }
+    if (b.t0 - a.t1 > LIM.joinGapS) { say('These two notes are ' + Math.round((b.t0 - a.t1) * 1000) + ' ms apart (a breath or a rest): joining would bridge it. Join only notes that touch or nearly touch.', true); return; }
     pushUndo();
     const la = a.t1 - a.t0, lb = b.t1 - b.t0, da = st.dec[a.id], db = st.dec[b.id];
     const keep = (RANK[b.action] > RANK[a.action]) ? b : a;
@@ -476,6 +506,7 @@
     L.splice(L.indexOf(a), 1, j);
     L.splice(L.indexOf(b), 1);
     st.sel = j.id; st.sel2 = null;
+    fitNudges();
     say('Joined into one note, ' + fmtT(j.t0) + '–' + fmtT(j.t1) + '.');
     drawAll();
   }
@@ -567,8 +598,10 @@
       busy(null);
       if (!r.suggestions.length) { say('No note starts within ' + LIM.alignNearMs + ' ms of that clip, so nothing moved. Align only pulls starts that are already close.'); drawAll(); return; }
       pushUndo();
-      r.suggestions.forEach((x) => { const d = st.dec[x.id]; if (d) { d.ms = clamp(x.nudge_ms, -LIM.nudgeMs, LIM.nudgeMs); d.skip = false; } });
-      say('Pulled ' + r.suggestions.length + ' note start' + (r.suggestions.length === 1 ? '' : 's') + ' halfway toward ' + (label || 'the guide') + '. Nothing is snapped: Undo or drag any note to adjust.');
+      let pulled = 0;
+      r.suggestions.forEach((x) => { const d = st.dec[x.id], n = noteById(x.id); if (d && n) { d.ms = limitMs(n, x.nudge_ms, false); d.skip = false; if (d.ms) pulled++; } });
+      if (!pulled) { say('Those starts have no room to move (too close to the note before, or too short), so nothing moved.'); drawAll(); return; }
+      say('Pulled ' + pulled + ' note start' + (pulled === 1 ? '' : 's') + ' halfway toward ' + (label || 'the guide') + '. Nothing is snapped: Undo or drag any note to adjust.');
       drawAll();
     } catch (e) {
       if (st !== mine) return;
@@ -929,5 +962,5 @@
     return h('button.btn.sm#clipTuneBtn', { type: 'button', 'data-info': 'Gently fix out-of-tune notes and uneven levels in this clip, with a before/after listen. The original is never changed',
       onclick: (e) => open(null, c, e.currentTarget) }, 'Tune…');
   }
-  HX.tuneAlign = { open, openFile, close, menuItems, button, limits: LIM, alignTo, splitNote: (id, t) => splitNote(noteById(id), t), isOpen: () => !!(root && !root.hidden) };
+  HX.tuneAlign = { open, openFile, close, menuItems, button, limits: LIM, alignTo, edits: effectiveEdits, notes: () => (st && st.data ? st.data.notes : []), splitNote: (id, t) => splitNote(noteById(id), t), isOpen: () => !!(root && !root.hidden) };
 })();

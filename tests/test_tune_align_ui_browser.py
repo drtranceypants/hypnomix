@@ -275,7 +275,7 @@ class TuneAlignBrowser(unittest.TestCase):
 
     def test_drag_start_time_is_gentle_and_applies(self):
         page, events = self.open_clip()
-        nid = page.locator("#taPanel .ta-n-fix").first.get_attribute("data-note")
+        nid = page.locator("#taPanel .ta-n-fix").nth(1).get_attribute("data-note")      # has room in front of it
         sel = f"[data-note='{nid}']"
         page.locator("#taPanel " + sel).first.click()
         self.drag(page, sel, 12, 0)
@@ -370,6 +370,49 @@ class TuneAlignBrowser(unittest.TestCase):
         page.locator("#taAlign").click()
         self.assertIn("No other audio clip", page.locator("#taPanel .ta-menu").inner_text())
         page.keyboard.press("Escape")
+        self.assertEqual(events, [])
+
+    def test_nudge_limits_reset_and_join_gap(self):
+        page, events = self.open_clip()
+        # the very first note starts almost at the clip start: no room to nudge it earlier, and it says so
+        first = page.locator("#taPanel .ta-note").first
+        nid = first.get_attribute("data-note")
+        sel = f"[data-note='{nid}']"
+        page.locator("#taPanel " + sel).first.click()
+        self.drag(page, sel, -60, 0)
+        lo = float(page.get_attribute("#taPanel .ta-side input[aria-label='Start time nudge in milliseconds']", "min"))
+        self.assertGreater(lo, -40.0)                                  # the note starts about 20 ms in: that is all the room it has
+        self.assertGreaterEqual(self.slider(page, "Start time nudge in milliseconds"), lo)
+        self.assertRegex(page.locator("#taPanel .ta-status").inner_text(), r"can’t be nudged|as far as it can go")
+        # a later note: a nudge shown is a nudge rendered (the edits the panel sends carry it and the app accepts it)
+        nid2 = page.locator("#taPanel .ta-note").nth(1).get_attribute("data-note")
+        sel2 = f"[data-note='{nid2}']"
+        page.locator("#taPanel " + sel2).first.click()
+        self.drag(page, sel2, 400, 0)
+        shown = self.slider(page, "Start time nudge in milliseconds")
+        edits = page.evaluate("() => HX.tuneAlign.edits()")
+        sent = [e["nudge_ms"] for e in edits if e.get("nudge_ms")]
+        self.assertIn(shown, sent)
+        self.assertTrue(all(abs(v) <= 80 for v in sent))
+        # an in-tune note that was dragged can be reset
+        ok = page.locator("#taPanel .ta-n-ok").first
+        oid = ok.get_attribute("data-note")
+        page.locator(f"#taPanel [data-note='{oid}']").first.click()
+        self.drag(page, f"[data-note='{oid}']", 0, -8)
+        btn = page.locator("#taPanel .ta-side button", has_text="Reset to as sung")
+        self.assertEqual(btn.count(), 1)
+        btn.click()
+        self.assertEqual(self.slider(page, "Pitch move in cents"), 0.0)
+        # join refuses across a rest
+        ids = page.evaluate("() => HX.tuneAlign.notes().filter(n => n.centre != null).map(n => [n.id, n.t0, n.t1])")
+        page.evaluate("() => { HX.tuneAlign.limits.joinGapS = 0.02; }")          # the clip's rests are about 0.15 s: pretend the limit is tighter
+        gap = next(i for i in range(len(ids) - 1) if ids[i + 1][1] - ids[i][2] > 0.02)
+        n0 = page.locator("#taPanel .ta-note").count()
+        page.locator(f"#taPanel [data-note='{ids[gap][0]}']").first.click()
+        page.locator(f"#taPanel [data-note='{ids[gap + 1][0]}']").first.click(modifiers=["Shift"])
+        page.keyboard.press("j")
+        self.assertEqual(page.locator("#taPanel .ta-note").count(), n0)
+        self.assertIn("apart", page.locator("#taPanel .ta-status").inner_text())
         self.assertEqual(events, [])
 
     def test_editing_layout_both_themes_and_screens(self):
