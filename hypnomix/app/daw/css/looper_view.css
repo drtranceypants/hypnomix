@@ -838,6 +838,12 @@
 @container lp-card (max-width: 245px) {
   .lp-card-badges .lp-layer-badge { display: none; }
 }
+/* Safari 15 has no container queries: hide the layer badge on narrow windows instead (the hub still shows it) */
+@supports not (container-type: inline-size) {
+  @media (max-width: 1360px) {
+    .lp-card-badges .lp-layer-badge { display: none; }
+  }
+}
 
 /* ── 9. Per-Slot Input Source Mini-Selector ── */
 .lp-slot-inputs {

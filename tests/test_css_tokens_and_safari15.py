@@ -18,9 +18,8 @@ and the CSS written from the page scripts (hypnomix/app/daw/js), and fails on:
 structuredClone and findLast arrived in Safari 15.4, inside the 15.6.1 floor, but macOS 12.0 to 12.2 shipped an older
 WebKit; they must carry a feature check (`typeof structuredClone`) or not be used.
 
-ALLOW lists any accepted exception, each with its reason. When this gate was written (v1.7.0 ratchet) it found one: the
-looper's narrow-card @container rule has no fallback (on Safari 15 the layer badge simply stays visible). Remove the
-entry once looper_view.css gains its `@supports not (container-type: inline-size)` block.
+ALLOW lists any accepted exception, each with its reason. The one it found when written (the looper's narrow-card
+@container rule) now has its `@supports not` fallback.
 """
 from __future__ import annotations
 
@@ -36,12 +35,7 @@ JS_DIR = DAW / "js"
 INDEX = DAW / "index.html"
 
 # "file: snippet" -> reason. Keep it empty unless a real, reviewed exception exists.
-ALLOW: dict[str, str] = {
-    "hypnomix/app/daw/css/looper_view.css: uses container":
-        "v1.7.0 finding, reported for a fix: `.lp-grid > .lp-card` container + `@container lp-card (max-width: 245px)` only "
-        "hides the layer badge on very narrow cards; Safari 15 keeps it visible (cosmetic), but it needs the same "
-        "@supports-not fallback dj_hardware.css and groups.css carry.",
-}
+ALLOW: dict[str, str] = {}
 
 
 def strip_css_comments(css: str) -> str:
