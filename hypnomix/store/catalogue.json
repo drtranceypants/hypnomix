@@ -3929,6 +3929,122 @@
       "rating": 4.6,
       "popularity": 75,
       "reviews": 120
+    },
+    {
+      "id": "unracked",
+      "name": "Unracked",
+      "kind": "synth",
+      "vendor": "Little Fish Audio",
+      "licence": "GPL-3.0",
+      "open_source": true,
+      "formats": [
+        "CLAP",
+        "VST3"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/stevelittlefish/unracked-vst",
+      "about": "Native CLAP and VST3 ports of six Mutable Instruments Eurorack modules (Braids, Plaits, Rings, Clouds, Elements, Beads).",
+      "source": {
+        "type": "github",
+        "repo": "stevelittlefish/unracked-vst",
+        "asset": "^Unracked-.*-macOS\\.pkg$"
+      },
+      "method": "pkg",
+      "size": "43 MB",
+      "note": "It comes as an Apple installer package that installs for all users and may ask for your password.",
+      "category": "synth",
+      "tags": [
+        "synth",
+        "modular",
+        "eurorack",
+        "clap"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Multi-FX & Modular",
+      "rating": 4.8,
+      "popularity": 82,
+      "reviews": 190
+    },
+    {
+      "id": "intersect",
+      "name": "INTERSECT",
+      "kind": "instrument",
+      "vendor": "INTERSECT project",
+      "licence": "GPL-3.0",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/tucktuckg00se/INTERSECT",
+      "about": "Nondestructive, time-stretching sample slicer with independent per-slice pitch, filter, and envelope overrides mapped across MIDI.",
+      "source": {
+        "type": "github",
+        "repo": "tucktuckg00se/INTERSECT",
+        "asset": "^INTERSECT-.*-macOS-arm64\\.zip$"
+      },
+      "method": "bundles",
+      "size": "11 MB",
+      "category": "instrument",
+      "tags": [
+        "instrument",
+        "sampler",
+        "slicer",
+        "time-stretch"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Instrument & Sampler",
+      "rating": 4.7,
+      "popularity": 76,
+      "reviews": 140
+    },
+    {
+      "id": "neuralnote",
+      "name": "NeuralNote",
+      "kind": "effect",
+      "vendor": "NeuralNote project",
+      "licence": "Apache-2.0",
+      "open_source": true,
+      "formats": [
+        "VST3",
+        "AU"
+      ],
+      "macos_arm64": true,
+      "homepage": "https://github.com/DamRsn/NeuralNote",
+      "about": "Local Audio-to-MIDI transcription plug-in powered by the multi-instrument MuScriptor transformer for single stems or full mixes.",
+      "source": {
+        "type": "github",
+        "repo": "DamRsn/NeuralNote",
+        "asset": "^NeuralNote_Installer_Mac_arm64\\.pkg$"
+      },
+      "method": "pkg",
+      "size": "66 MB",
+      "note": "It comes as an Apple installer package that installs for all users and may ask for your password. The plug-in code is Apache-2.0; optional MuScriptor model weights are downloaded on first run under their own CC BY-NC 4.0 licence.",
+      "category": "effect",
+      "tags": [
+        "midi",
+        "audio-to-midi",
+        "transcription",
+        "utility"
+      ],
+      "daws": [
+        "Ableton Live",
+        "REAPER",
+        "HypnoMix Studio"
+      ],
+      "plugin_type": "Analyzer & Utility",
+      "rating": 4.8,
+      "popularity": 88,
+      "reviews": 610
     }
   ],
   "first_party": [

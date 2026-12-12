@@ -13,7 +13,7 @@ Writes <out>/<name>.mid and prints note count, range and key.
 """
 from hypnomix.core.paths import out_at
 from hypnomix.core import args as A
-import argparse, sys, warnings
+import argparse, shutil, struct, subprocess, sys, tempfile, warnings
 from pathlib import Path
 
 import numpy as np
@@ -59,8 +59,170 @@ def to_live(notes, track, slot, bpm):
     live.close()
 
 
-def transcribe(audio, bpm=120, onset=0.5, frame=0.3, min_ms=80, fmin=None, fmax=None):
-    """Transcribe an audio file to notes with Basic Pitch: returns (midi, sorted_notes)."""
+def _read_vlq(data, pos):
+    val = 0
+    while pos < len(data):
+        b = data[pos]
+        pos += 1
+        val = (val << 7) | (b & 0x7F)
+        if not (b & 0x80):
+            break
+    return val, pos
+
+
+def _parse_smf_notes(midi_path, default_bpm=120.0):
+    """Zero-dependency Standard MIDI File reader returning sorted (start_s, end_s, pitch, amp, track_name)."""
+    raw = Path(midi_path).read_bytes()
+    if len(raw) < 14 or raw[:4] != b"MThd":
+        raise ValueError(f"not a valid Standard MIDI file: {midi_path}")
+    hdr_len, _fmt, n_tracks, division = struct.unpack(">IHHH", raw[4:14])
+    if division & 0x8000:
+        raise ValueError("SMPTE timecode MIDI files are not supported")
+    tpq = max(1, division)
+    pos = 8 + hdr_len
+
+    # Collect tempo changes and note events in ticks across all tracks
+    tempos = [(0, 60_000_000.0 / max(20.0, float(default_bpm or 120.0)))]
+    raw_notes = []  # (start_tick, end_tick, pitch, velocity, track_name, is_drum)
+
+    for t_idx in range(n_tracks):
+        if pos + 8 > len(raw) or raw[pos:pos + 4] != b"MTrk":
+            break
+        trk_len = struct.unpack(">I", raw[pos + 4:pos + 8])[0]
+        end_pos = min(len(raw), pos + 8 + trk_len)
+        p = pos + 8
+        tick = 0
+        running = 0
+        track_name = f"Track {t_idx + 1}"
+        active = {}  # (ch, pitch) -> (start_tick, vel)
+
+        while p < end_pos:
+            delta, p = _read_vlq(raw, p)
+            tick += delta
+            if p >= end_pos:
+                break
+            status = raw[p]
+            if status & 0x80:
+                p += 1
+                if status < 0xF0:
+                    running = status
+            else:
+                status = running
+
+            if status == 0xFF:
+                if p >= end_pos:
+                    break
+                meta_type = raw[p]
+                p += 1
+                m_len, p = _read_vlq(raw, p)
+                m_data = raw[p:p + m_len]
+                p += m_len
+                if meta_type == 0x51 and len(m_data) == 3:
+                    us_per_qn = (m_data[0] << 16) | (m_data[1] << 8) | m_data[2]
+                    if us_per_qn > 0:
+                        tempos.append((tick, float(us_per_qn)))
+                elif meta_type == 0x03 and m_data:
+                    track_name = m_data.decode("utf-8", errors="replace").strip() or track_name
+            elif status in (0xF0, 0xF7):
+                s_len, p = _read_vlq(raw, p)
+                p += s_len
+            else:
+                ev_type = status & 0xF0
+                ch = status & 0x0F
+                if ev_type in (0xC0, 0xD0):
+                    p += 1
+                elif ev_type in (0x80, 0x90, 0xA0, 0xB0, 0xE0):
+                    if p + 2 > end_pos:
+                        break
+                    d1, d2 = raw[p], raw[p + 1]
+                    p += 2
+                    if ev_type == 0x90 and d2 > 0:
+                        active[(ch, d1)] = (tick, d2)
+                    elif ev_type == 0x80 or (ev_type == 0x90 and d2 == 0):
+                        prev = active.pop((ch, d1), None)
+                        if prev is not None and tick > prev[0]:
+                            raw_notes.append((prev[0], tick, d1, prev[1], track_name, ch == 9))
+                else:
+                    break
+
+        for (ch, pitch), (st, vel) in active.items():
+            raw_notes.append((st, max(st + tpq // 4, tick), pitch, vel, track_name, ch == 9))
+        pos = end_pos
+
+    tempos.sort(key=lambda x: x[0])
+
+    def _tick_to_sec(t_val):
+        sec = 0.0
+        last_t = 0
+        cur_us = tempos[0][1]
+        for tt, us in tempos:
+            if tt >= t_val:
+                break
+            sec += (tt - last_t) * (cur_us / 1_000_000.0) / tpq
+            last_t = tt
+            cur_us = us
+        sec += (t_val - last_t) * (cur_us / 1_000_000.0) / tpq
+        return sec
+
+    notes = []
+    for st, en, pitch, vel, tname, is_drum in raw_notes:
+        s_sec = _tick_to_sec(st)
+        e_sec = max(s_sec + 0.02, _tick_to_sec(en))
+        amp = max(0.01, min(1.0, float(vel) / 127.0))
+        meta = {"track": tname, "is_drum": bool(is_drum)}
+        notes.append((s_sec, e_sec, int(pitch), amp, meta))
+    notes.sort(key=lambda n: (n[0], n[2]))
+    return notes
+
+
+def muscriptor_available(muscriptor_bin=None):
+    """Return path to a locally installed `muscriptor` CLI binary, or None."""
+    if muscriptor_bin:
+        p = Path(muscriptor_bin)
+        return str(p) if p.is_file() else shutil.which(str(muscriptor_bin))
+    return shutil.which("muscriptor")
+
+
+def transcribe_muscriptor(audio, bpm=120, muscriptor_bin=None, timeout=180):
+    """Transcribe an audio file using a user-installed MuScriptor CLI (MIT code; weights user-supplied).
+
+    Returns (midi_bytes, sorted_notes) where sorted_notes are (start_s, end_s, pitch, amp, meta).
+    """
+    exe = muscriptor_available(muscriptor_bin)
+    if not exe:
+        raise ImportError(
+            "muscriptor CLI not found on PATH. Install NeuralNote v2 from the HypnoMix Store "
+            "or install muscriptor locally (`uvx muscriptor`) to enable multi-instrument transcription."
+        )
+    with tempfile.TemporaryDirectory(prefix="hypnomix-muscriptor-") as td:
+        out_mid = Path(td) / "out.mid"
+        cmd = [exe, "transcribe", str(audio), "--output", str(out_mid)]
+        if bpm:
+            cmd += ["--bpm", str(float(bpm)), "--fixed-tempo"]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()[:300]
+            raise RuntimeError(f"muscriptor transcribe failed (exit {proc.returncode}): {detail}")
+        if not out_mid.is_file():
+            # Some CLI versions write <stem>.mid inside an output directory
+            mids = list(Path(td).rglob("*.mid"))
+            if not mids:
+                raise RuntimeError("muscriptor finished without writing a .mid file")
+            out_mid = mids[0]
+        midi_bytes = out_mid.read_bytes()
+        notes = _parse_smf_notes(out_mid, default_bpm=bpm or 120)
+    return midi_bytes, notes
+
+
+def transcribe(audio, bpm=120, onset=0.5, frame=0.3, min_ms=80, fmin=None, fmax=None, backend="basic_pitch"):
+    """Transcribe an audio file to notes with Basic Pitch or user-installed MuScriptor."""
+    if backend == "muscriptor":
+        return transcribe_muscriptor(audio, bpm=bpm)
+    if backend == "auto" and muscriptor_available():
+        try:
+            return transcribe_muscriptor(audio, bpm=bpm)
+        except Exception:
+            pass
     try:
         from basic_pitch.inference import predict
         from basic_pitch import ICASSP_2022_MODEL_PATH
@@ -93,19 +255,24 @@ def main():
     ap.add_argument("--frame", type=float, default=0.3, help="higher = notes end sooner")
     ap.add_argument("--min-ms", type=float, default=80)
     ap.add_argument("--fmin", type=float); ap.add_argument("--fmax", type=float)
+    ap.add_argument("--backend", choices=("auto", "basic_pitch", "muscriptor"), default="basic_pitch",
+                    help="transcription backend (basic_pitch default; muscriptor uses local MuScriptor CLI)")
     ap.add_argument("--to-live", nargs=2, metavar=("TRACK", "SLOT"))
     a = ap.parse_args()
 
     try:
         midi, notes = transcribe(a.audio, bpm=a.bpm or 120, onset=a.onset, frame=a.frame,
-                                 min_ms=a.min_ms, fmin=a.fmin, fmax=a.fmax)
-    except ImportError as e:
+                                 min_ms=a.min_ms, fmin=a.fmin, fmax=a.fmax, backend=a.backend)
+    except (ImportError, RuntimeError) as e:
         sys.exit(str(e))
     if not notes:
         raise SystemExit("no notes found — try a lower --onset/--frame")
     out = out_at(a.out, "midi"); out.mkdir(parents=True, exist_ok=True)
     mid = out / (Path(a.audio).stem + ".mid")
-    midi.write(str(mid))
+    if isinstance(midi, (bytes, bytearray)):
+        mid.write_bytes(midi)
+    else:
+        midi.write(str(mid))
     lo, hi = min(int(n[2]) for n in notes), max(int(n[2]) for n in notes)
     name = lambda p: f"{PITCHES[p % 12]}{p // 12 - 1}"
     key, conf = key_from_notes(notes)

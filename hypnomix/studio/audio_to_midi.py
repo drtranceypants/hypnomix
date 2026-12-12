@@ -430,6 +430,97 @@ def _notes_from_basic_pitch(raw_notes: Any, bpm: float, mode: str) -> list[dict[
     return mono_events
 
 
+def _notes_from_muscriptor(
+    raw_notes: list[tuple[Any, ...]],
+    bpm: float,
+    mode: str,
+) -> list[dict[str, Any]]:
+    """Convert MuScriptor `(start_s, end_s, pitch, amp, meta)` tuples into HypnoMix events."""
+    beats_per_sec = float(bpm) / 60.0
+    events: list[dict[str, Any]] = []
+    for item in raw_notes:
+        if len(item) < 4:
+            continue
+        start_s = float(item[0])
+        end_s = float(item[1])
+        pitch = int(round(float(item[2])))
+        amp = float(item[3])
+        meta = item[4] if len(item) > 4 and isinstance(item[4], dict) else {}
+        is_drum = bool(meta.get("is_drum"))
+        track_name = str(meta.get("track") or "")
+
+        if mode == "drums" and not is_drum:
+            continue
+        if mode in ("melody", "harmony") and is_drum:
+            continue
+
+        note_num = max(0, min(127, pitch)) if is_drum else max(21, min(108, pitch))
+        start_beats = round(max(0.0, start_s * beats_per_sec), 6)
+        length_beats = round(max(0.0625, (end_s - start_s) * beats_per_sec), 6)
+        vel = int(round(max(24.0, min(127.0, amp * 127.0))))
+        ev: dict[str, Any] = {
+            "note": note_num,
+            "startBeats": start_beats,
+            "lengthBeats": length_beats,
+            "velocity": vel,
+        }
+        if track_name:
+            ev["instrument"] = track_name
+        events.append(ev)
+
+    if mode != "melody" or len(events) <= 1:
+        return events
+
+    # Monophonic reduction for melody mode (matching Basic Pitch melody handling)
+    events.sort(key=lambda e: (e["startBeats"], -e["velocity"], -e["note"]))
+    mono_events: list[dict[str, Any]] = []
+    for ev in events:
+        if mono_events and abs(ev["startBeats"] - mono_events[-1]["startBeats"]) < 0.08:
+            prev = mono_events[-1]
+            if (ev["velocity"], ev["note"]) > (prev["velocity"], prev["note"]):
+                mono_events[-1] = ev
+        else:
+            if mono_events:
+                prev = mono_events[-1]
+                gap = ev["startBeats"] - prev["startBeats"]
+                if prev["lengthBeats"] > gap:
+                    prev["lengthBeats"] = round(max(0.0625, gap), 6)
+            mono_events.append(ev)
+    return mono_events
+
+
+def _try_muscriptor(
+    mono: np.ndarray,
+    sr: int,
+    mode: str,
+    bpm: float,
+    audio_path: str | Path | None = None,
+    muscriptor_bin: str | None = None,
+) -> list[dict[str, Any]] | None:
+    """Attempt multi-instrument neural transcription via user-installed MuScriptor CLI."""
+    try:
+        from hypnomix.ears import midi as ears_midi
+
+        if not ears_midi.muscriptor_available(muscriptor_bin):
+            return None
+        existing = Path(audio_path) if audio_path is not None else None
+        if existing is not None and existing.is_file():
+            _, raw_notes = ears_midi.transcribe_muscriptor(
+                str(existing), bpm=float(bpm), muscriptor_bin=muscriptor_bin
+            )
+        else:
+            with tempfile.TemporaryDirectory(prefix="hypnomix-a2m-ms-") as td:
+                wav_path = Path(td) / "input.wav"
+                _write_temp_wav(mono, int(sr), wav_path)
+                _, raw_notes = ears_midi.transcribe_muscriptor(
+                    str(wav_path), bpm=float(bpm), muscriptor_bin=muscriptor_bin
+                )
+        events = _notes_from_muscriptor(raw_notes, float(bpm), mode)
+        return events if events else None
+    except Exception:
+        return None
+
+
 def _try_basic_pitch(
     mono: np.ndarray,
     sr: int,
@@ -526,13 +617,14 @@ def convert_audio_to_midi_result(
     bpm: float = 120.0,
     audio_path: str | Path | None = None,
     use_neural: bool = True,
+    backend: str = "auto",
 ) -> dict[str, Any]:
     """Convert audio to MIDI note events and return a dict including ``engine`` metadata.
 
     Returns:
         Dict ``{mode, bpm, sr, notes, engine}`` where ``engine`` is
-        ``'basic_pitch'`` when neural transcription succeeded or ``'builtin'``
-        when using the pure-NumPy extractor.
+        ``'muscriptor'`` (user-installed MuScriptor CLI), ``'basic_pitch'``
+        (Spotify Basic Pitch), or ``'builtin'`` (pure-NumPy extractor).
     """
     if mode not in CONVERT_MODES:
         raise ValueError(f"mode must be one of {CONVERT_MODES}, got {mode!r}")
@@ -540,6 +632,8 @@ def convert_audio_to_midi_result(
         raise ValueError(f"sr must be > 0, got {sr}")
     if bpm <= 0:
         raise ValueError(f"bpm must be > 0, got {bpm}")
+    if backend not in ("auto", "muscriptor", "basic_pitch", "builtin"):
+        raise ValueError(f"backend must be one of ('auto', 'muscriptor', 'basic_pitch', 'builtin'), got {backend!r}")
 
     mono = _to_mono_float(samples)
     if mono.size == 0 or float(np.max(np.abs(mono))) < 1e-6:
@@ -551,7 +645,18 @@ def convert_audio_to_midi_result(
             "engine": "builtin",
         }
 
-    if use_neural and mode in ("melody", "harmony"):
+    if use_neural and backend in ("auto", "muscriptor"):
+        ms_events = _try_muscriptor(mono, int(sr), mode, float(bpm), audio_path=audio_path)
+        if ms_events:
+            return {
+                "mode": mode,
+                "bpm": float(bpm),
+                "sr": int(sr),
+                "notes": ms_events,
+                "engine": "muscriptor",
+            }
+
+    if use_neural and backend in ("auto", "basic_pitch") and mode in ("melody", "harmony"):
         neural_events = _try_basic_pitch(mono, int(sr), mode, float(bpm), audio_path=audio_path)
         if neural_events:
             return {
@@ -580,6 +685,7 @@ def convert_audio_to_midi(
     audio_path: str | Path | None = None,
     use_neural: bool = True,
     return_meta: bool = False,
+    backend: str = "auto",
 ) -> list[dict[str, Any]] | dict[str, Any]:
     """Convert audio to MIDI note events in ``drums``, ``melody``, or ``harmony`` mode.
 
@@ -588,12 +694,14 @@ def convert_audio_to_midi(
         sr: Sample rate in Hz (> 0).
         mode: ``'drums'``, ``'melody'``, or ``'harmony'``.
         bpm: Tempo in beats per minute (> 0).
-        audio_path: Optional path to the source WAV file (passed to Basic Pitch
+        audio_path: Optional path to the source WAV file (passed to neural backends
             directly when available to avoid writing a temporary WAV).
-        use_neural: When True (default), attempt Basic Pitch neural transcription
-            for ``melody`` and ``harmony`` modes before falling back to builtin DSP.
+        use_neural: When True (default), attempt neural transcription (MuScriptor
+            when installed, else Basic Pitch for ``melody``/``harmony``) before
+            falling back to builtin DSP.
         return_meta: When False (default), return ``list[dict]`` for full backwards
             compatibility. When True, return ``{mode, bpm, sr, notes, engine}``.
+        backend: ``'auto'`` (default), ``'muscriptor'``, ``'basic_pitch'``, or ``'builtin'``.
 
     Returns:
         List of MIDI note dicts ``{note, startBeats, lengthBeats, velocity}``, or
@@ -606,5 +714,6 @@ def convert_audio_to_midi(
         bpm=bpm,
         audio_path=audio_path,
         use_neural=use_neural,
+        backend=backend,
     )
     return res if return_meta else res["notes"]

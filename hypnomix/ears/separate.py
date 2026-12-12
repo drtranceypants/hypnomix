@@ -4,12 +4,14 @@
 Runs on the M1 GPU. Output files are named Vocals.wav, Drums.wav, … so ears/stems_report.py reads them directly.
 
 Usage:
-    hypnomix separate song.wav [more.wav …] [--model 4stem|6stem|vocals] [--out stems]
+    hypnomix separate song.wav [more.wav …] [--model 4stem|6stem|vocals|mel_vocals|vocals_onnx] [--out stems]
 
 Models (downloaded once to ~/.cache/audio-separator-models):
-    4stem   htdemucs_ft        Vocals, Drums, Bass, Other            (default)
-    6stem   htdemucs_6s        Vocals, Drums, Bass, Guitar, Piano, Other
-    vocals  BS-Roformer        Vocals, Instrumental (cleanest vocal split)
+    4stem        htdemucs_ft        Vocals, Drums, Bass, Other            (default)
+    6stem        htdemucs_6s        Vocals, Drums, Bass, Guitar, Piano, Other
+    vocals       BS-Roformer        Vocals, Instrumental (cleanest vocal split)
+    mel_vocals   Mel-Band-Roformer  Vocals, Instrumental (Mel-Band Roformer Viperx 1143)
+    vocals_onnx  UVR-MDX-NET ONNX   Vocals, Instrumental (fast ONNX Runtime / CoreML)
 """
 import argparse, re, sys, time
 from pathlib import Path
@@ -18,6 +20,8 @@ MODELS = {
     "4stem": "htdemucs_ft.yaml",
     "6stem": "htdemucs_6s.yaml",
     "vocals": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+    "mel_vocals": "model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt",
+    "vocals_onnx": "UVR-MDX-NET-Inst_HQ_3.onnx",
 }
 MODEL_DIR = Path.home() / ".cache" / "audio-separator-models"
 
