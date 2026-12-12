@@ -1,0 +1,53 @@
+<!--
+title: Chord Track: the song's chords on the timeline
+sub: a lane at the top of the Arrangement that holds your chord progression · start from a genre, read chords from audio, send them to a MIDI track
+group: DAW: HypnoMix Studio
+teaser: The Chord Track is a lane at the top of the Arrangement where the song's chords sit as blocks (Am7, F/A, G…). Start from a genre's typical progression in your key, let HypnoMix Studio listen to an audio clip and write the chords it hears, edit any block, then send the chords to a new MIDI track to play them with any instrument. The chords are saved with the session.
+-->
+<div class="prose paper">
+  <p class="lead">The Chord Track is a lane that runs along the top of the Arrangement, under the ruler. Each chord is a block with its name on it, lined up with the bars below, so you can see which chord is playing under any vocal line or instrument part. It scrolls and zooms with the timeline and snaps to the grid like everything else.</p>
+</div>
+
+<h3 class="sub-h">Show it</h3>
+<div class="prose paper">
+  <p>Choose <b>View, Chord Track</b>. The lane appears at the top of the Arrangement, next to the Tempo lane. It is off for a new song and comes back on by itself when a session that has chords is opened. Choosing the same menu item again (or <b>Hide Chord Track</b> in the lane's menu) hides it; your chords are kept.</p>
+</div>
+
+<h3 class="sub-h">Put chords on the lane</h3>
+<div class="prose paper">
+  <ul>
+    <li><b>Double-click an empty spot</b> on the lane to add a chord there. It starts as the key's main chord, up to one bar long (shorter if the next chord is close), and a small picker opens.</li>
+    <li><b>Start from a genre…</b> in the lane's <b>⋯</b> menu fills the lane with a typical progression for the style: Pop / Ballad, Uplifting Trance, House / EDM, Lo-Fi Chill and more. Pick the genre, your key (major or minor), how long each chord lasts (half a bar, one bar or two bars) and how many times to play the loop, then press <b>Create chords</b>. The progression is written in your key, and it replaces the chords on the lane. It does not change your session's tempo; the typical tempo for the style is shown as a hint.</li>
+    <li><b>Detect from selected audio clip</b> listens to the audio clip you have selected and writes the chords it hears, one chord every half bar, merging neighbours that are the same. It needs the HypnoMix app and a saved session. Only the part of the lane under that clip is replaced. Detection is a good first guess, not a transcription: listen, and fix any block that sounds wrong.</li>
+  </ul>
+</div>
+
+<h3 class="sub-h">Edit a chord</h3>
+<div class="prose paper">
+  <ul>
+    <li><b>Click</b> a block to select it.</li>
+    <li><b>Double-click</b> a block to open the picker: <b>Root</b> (the chord's name note), <b>Quality</b> (Major, Minor, Dominant 7th, Major 7th, Minor 7th, Suspended 2nd or 4th, Diminished, Augmented, Add 9, Power chord, Diminished 7th, Half-diminished) and <b>Bass note</b>. Choosing a bass note other than the root makes a slash chord, such as F/A (an F chord with A in the bass). The name at the top of the picker updates as you choose. <b>Done</b>, Enter or Escape closes it; <b>Delete chord</b> removes the chord.</li>
+    <li><b>Drag</b> a block to move it, or <b>drag its left or right edge</b> to change its length. Blocks snap to the grid (hold ⌘ or Ctrl to drag freely) and stop at their neighbours, so chords never overlap.</li>
+    <li><b>Delete</b> (or Backspace) removes the selected chord. <b>⌘D</b> (Ctrl+D on Windows) duplicates it right after itself, if there is room.</li>
+    <li>Every change is one step in Undo History: <b>⌘Z</b> brings back the chord you removed or the progression you replaced.</li>
+    <li>While the song plays, the chord under the playhead is lit.</li>
+  </ul>
+</div>
+
+<h3 class="sub-h">The lane's ⋯ menu</h3>
+<div class="prose paper">
+  <div class="tablewrap"><table>
+    <tr><th>Item</th><th>What it does</th></tr>
+    <tr><td>Start from a genre…</td><td>Fills the lane with a style's typical progression in your key</td></tr>
+    <tr><td>Detect from selected audio clip</td><td>Writes the chords heard in the selected audio clip</td></tr>
+    <tr><td>Send chords to a new MIDI track</td><td>Makes a new MIDI track with one clip holding the chords as notes, voiced so each chord moves as little as possible from the one before. Put any synth or piano on that track to hear them</td></tr>
+    <tr><td>Clear</td><td>Removes every chord (undo brings them back)</td></tr>
+    <tr><td>Hide Chord Track</td><td>Hides the lane; the chords are kept</td></tr>
+  </table></div>
+  <p>Right-clicking the lane or its name on the left opens the same menu.</p>
+</div>
+
+<h3 class="sub-h">Where the chords are kept</h3>
+<div class="prose paper">
+  <p>The chords are saved with the session a moment after each change, in <code>hypnomix/chord-track.json</code> inside the session folder, and read back when the session opens. In Demo mode, or before a session has been saved, the chords stay on the page only. If saving fails, a message says so and the chords stay on the lane.</p>
+</div>

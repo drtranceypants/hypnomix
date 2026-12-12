@@ -29,6 +29,7 @@
 <link rel="stylesheet" href="css/emulator_reaper.css">
 <link rel="stylesheet" href="css/simple_mode.css">
 <link rel="stylesheet" href="css/live_parity.css">
+<link rel="stylesheet" href="css/chord_track.css">
 <script>
   /* served by the hypnomix app (/daw/): its token goes with every engine call (POST /mcp) and Assistant request */
   window.HX_TOKEN = "__TOKEN__";
@@ -163,6 +164,7 @@
           <button class="top-pop-item" id="btnViewToggleBrowser" type="button" role="menuitem"><span>Toggle Library Browser</span><kbd>⌘⌥B</kbd></button>
           <button class="top-pop-item" id="btnViewToggleDevices" type="button" role="menuitem"><span>Toggle Bottom Device Rack</span><kbd>⌘⌥P</kbd></button>
           <button class="top-pop-item" id="btnViewTogglePush3" type="button" role="menuitem"><span>Toggle Push 3 Pedalboard LCD</span></button>
+          <button class="top-pop-item" id="btnViewChordTrack" type="button" role="menuitem"><span>Chord Track</span></button>
           <button class="top-pop-item" id="btnViewToggleAssistant" type="button" role="menuitem"><span>Toggle AI Assistant</span><kbd>⌥⌘A</kbd></button>
           <button class="top-pop-item" id="btnViewToggleGenSidebar" type="button" role="menuitem" hidden><span>Toggle Generative AI Studio</span><kbd>⌥⌘G</kbd></button>
           <button class="top-pop-item" id="btnViewFloatAssistant" type="button" role="menuitem"><span>Float / Dock Assistant Window</span></button>
@@ -545,6 +547,7 @@
 <script src="js/xfade.js"></script>
 <script src="js/auto_shapes_lfo.js"></script>
 <script src="js/automation.js"></script>
+<script src="js/chord_track.js"></script>
 <script src="js/envelope.js"></script>
 <script src="js/clip_envelopes.js"></script>
 <script src="js/mpe.js"></script>
