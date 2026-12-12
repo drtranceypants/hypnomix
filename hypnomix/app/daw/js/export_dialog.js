@@ -29,6 +29,18 @@
     { value: 'all', label: 'All Individual Tracks' },
     { value: 'selected', label: 'Selected Tracks' },
   ];
+  const LUFS_TARGETS = [
+    { value: 'off', label: 'Off (Keep Mix Level)' },
+    { value: '-14', label: '-14 LUFS · Spotify / YouTube' },
+    { value: '-16', label: '-16 LUFS · Apple Music' },
+    { value: '-9', label: '-9 LUFS · Club / EDM Master' },
+    { value: '-23', label: '-23 LUFS · Broadcast (EBU R128)' },
+  ];
+  const TRUE_PEAK_CEILINGS = [
+    { value: '-1.0', label: '-1.0 dBTP (Streaming)' },
+    { value: '-0.5', label: '-0.5 dBTP' },
+    { value: '-0.1', label: '-0.1 dBTP (Loud)' },
+  ];
 
   let prevFocus = null;
   let running = false;
@@ -139,6 +151,16 @@
     const bitDepth = Number(els.bitDepth.value) || 24;
     const dither = bitDepth === 32 ? 'none' : els.dither.value;
     const normalize = !!els.normalize.checked;
+    const rawLufs = els.lufsTarget ? els.lufsTarget.value : 'off';
+    const targetLufs = rawLufs && rawLufs !== 'off' ? Number(rawLufs) : null;
+    const truePeakDb = els.truePeak ? Number(els.truePeak.value) : -1.0;
+    const metadata = {};
+    if (els.metaTitle && els.metaTitle.value.trim()) metadata.title = els.metaTitle.value.trim();
+    if (els.metaArtist && els.metaArtist.value.trim()) metadata.artist = els.metaArtist.value.trim();
+    if (els.metaAlbum && els.metaAlbum.value.trim()) metadata.album = els.metaAlbum.value.trim();
+    if (els.metaBpm && els.metaBpm.value.trim()) metadata.bpm = els.metaBpm.value.trim();
+    if (els.metaKey && els.metaKey.value.trim()) metadata.key = els.metaKey.value.trim();
+    if (els.metaIsrc && els.metaIsrc.value.trim()) metadata.isrc = els.metaIsrc.value.trim();
     const convertMono = !!(els.convertMono && els.convertMono.checked);
     const realtime = !!(els.realtime && els.realtime.checked);
     const includeMasterChain = !!(els.includeMasterChain && els.includeMasterChain.checked);
@@ -159,6 +181,9 @@
       bitDepth,
       dither,
       normalize,
+      targetLufs,
+      truePeakDb,
+      metadata,
       convertMono,
       realtime,
       includeMasterChain,
@@ -255,6 +280,9 @@
     if (els.includeMasterChain) {
       els.includeMasterChain.disabled = running || o.renderedTrack === 'master';
     }
+    if (els.truePeak) {
+      els.truePeak.disabled = running || o.targetLufs == null;
+    }
     if (els.trackHint) {
       if (o.renderedTrack === 'master') {
         els.trackHint.textContent = 'Stereo master output';
@@ -284,7 +312,7 @@
     if (!els) return;
     els.exportBtn.disabled = running;
     els.exportBtn.textContent = running ? 'Exporting…' : 'Export';
-    [els.renderedTrack, els.startBar, els.lengthBars, els.sampleRate, els.bitDepth, els.dither, els.normalize, els.convertMono, els.realtime, els.includeMasterChain, els.tailSeconds, els.format, els.folder, els.folderBrowse, els.name, els.projectFormat, els.projectExportBtn].forEach((el) => {
+    [els.renderedTrack, els.startBar, els.lengthBars, els.sampleRate, els.bitDepth, els.dither, els.normalize, els.lufsTarget, els.truePeak, els.convertMono, els.realtime, els.includeMasterChain, els.tailSeconds, els.format, els.folder, els.folderBrowse, els.name, els.metaTitle, els.metaArtist, els.metaAlbum, els.metaBpm, els.metaKey, els.metaIsrc, els.projectFormat, els.projectExportBtn].forEach((el) => {
       if (el) el.disabled = running;
     });
     if (!running) updateDerived();
@@ -336,11 +364,12 @@
         'Demo mode summary — no files were written to disk.',
         'Source: ' + targetLabel,
         'Format: ' + opts.format.toUpperCase() + ' · ' + opts.sampleRate + ' Hz · ' + opts.bitDepth + '-bit · Dither: ' + opts.dither
-          + (opts.normalize ? ' · Normalized' : '')
+          + (opts.targetLufs != null ? ' · Target ' + opts.targetLufs + ' LUFS (' + opts.truePeakDb + ' dBTP)' : (opts.normalize ? ' · Normalized' : ''))
           + (opts.convertMono ? ' · Mono' : '')
           + (opts.realtime ? ' · Real-Time' : '')
           + (opts.includeMasterChain && opts.renderedTrack !== 'master' ? ' · Via Master FX' : '')
-          + (opts.tailSeconds > 0 ? ' · Tail ' + opts.tailSeconds + 's' : ''),
+          + (opts.tailSeconds > 0 ? ' · Tail ' + opts.tailSeconds + 's' : '')
+          + (Object.keys(opts.metadata || {}).length ? ' · Tagged (' + Object.keys(opts.metadata).join(', ') + ')' : ''),
         'Range: Bar ' + opts.startBar + ', length ' + opts.lengthBars + ' bars (' + fmtDur(beatsToSec(opts.lengthBeats)) + ')',
         'RPC: ' + payload.tool,
       ]);
@@ -432,7 +461,8 @@
       /* a MIDI track with no instrument is left out by the engine (stems_export "skipped"), not a failed export */
       const skipped = (lastJob && Array.isArray(lastJob.skipped)) ? lastJob.skipped : [];
       let encodeNote = '';
-      const needStemPost = (prep && prep.stems_folder) || opts.convertMono || opts.normalize;
+      const hasMeta = Object.keys(opts.metadata || {}).length > 0;
+      const needStemPost = (prep && prep.stems_folder) || opts.convertMono || opts.normalize || opts.targetLufs != null || hasMeta;
       if (opts.renderedTrack !== 'master' && needStemPost && HX.api && HX.api.inApp) {
         const wavs = ((lastJob && lastJob.stems) || []).filter((st) => st.state === 'done' && st.path).map((st) => st.path);
         if (wavs.length) {
@@ -444,11 +474,15 @@
             sample_rate: opts.sampleRate,
             mono: opts.convertMono,
             normalize: opts.normalize,
+            target_lufs: opts.targetLufs,
+            true_peak_db: opts.truePeakDb,
+            metadata: opts.metadata,
           });
           if (fin && Array.isArray(fin.failed) && fin.failed.length) encodeNote = 'Not finalized: ' + fin.failed.join('; ');
         }
       }
-      const needMasterPost = (prep && prep.needs_transcode) || (opts.convertMono && prep && prep.wav_path);
+      let loudnessNote = '';
+      const needMasterPost = (prep && prep.needs_transcode) || ((opts.convertMono || opts.targetLufs != null || hasMeta) && prep && prep.wav_path);
       if (opts.renderedTrack === 'master' && needMasterPost && HX.api && HX.api.inApp) {
         setProgress(95, 'Finalizing ' + opts.format.toUpperCase() + '…');
         const fin = await HX.api.post('/api/daw/export-finalize', {
@@ -459,16 +493,24 @@
           sample_rate: opts.sampleRate,
           mono: opts.convertMono,
           normalize: opts.normalize,
+          target_lufs: opts.targetLufs,
+          true_peak_db: opts.truePeakDb,
+          metadata: opts.metadata,
         });
         if (fin && fin.path) finalDest = fin.path;
+        if (fin && fin.loudness) {
+          loudnessNote = 'Loudness: ' + fin.loudness.output_lufs + ' LUFS (from ' + fin.loudness.measured_lufs + ' LUFS) · Peak ' + fin.loudness.true_peak_db + ' dBTP';
+        }
       }
       setProgress(100, 'Export complete', 'done');
 
       showSummary([
         'Exported via ' + payload.tool,
         'Destination: ' + finalDest,
-        'Format: ' + opts.format.toUpperCase() + ' · ' + opts.sampleRate + ' Hz · ' + opts.bitDepth + '-bit · Dither: ' + opts.dither + (opts.normalize ? ' · Normalized' : ''),
-      ].concat(skipped.map((sk) => 'Left out: ' + (sk.trackName || 'a track') + ' (' + (sk.reason || 'nothing to export') + ')'))
+        'Format: ' + opts.format.toUpperCase() + ' · ' + opts.sampleRate + ' Hz · ' + opts.bitDepth + '-bit · Dither: ' + opts.dither
+          + (opts.targetLufs != null ? ' · Target ' + opts.targetLufs + ' LUFS' : (opts.normalize ? ' · Normalized' : '')),
+      ].concat(loudnessNote ? [loudnessNote] : [])
+        .concat(skipped.map((sk) => 'Left out: ' + (sk.trackName || 'a track') + ' (' + (sk.reason || 'nothing to export') + ')' ))
         .concat(encodeNote ? [encodeNote] : []));
       if (HX.toast) HX.toast('Export finished', 2600);
     } catch (err) {
@@ -577,6 +619,20 @@
     dither.value = 'none';
 
     const normalize = h('input', { id: 'expNormalize', type: 'checkbox', 'aria-label': 'Normalize' });
+    const lufsTarget = h('select', { id: 'expLufsTarget', 'aria-label': 'Loudness Target (LUFS)', onchange: updateDerived },
+      ...LUFS_TARGETS.map((t) => h('option', { value: t.value }, t.label)));
+    lufsTarget.value = 'off';
+    const truePeak = h('select', { id: 'expTruePeak', 'aria-label': 'True-Peak Ceiling', onchange: updateDerived },
+      ...TRUE_PEAK_CEILINGS.map((c) => h('option', { value: c.value }, c.label)));
+    truePeak.value = '-1.0';
+    const initBpm = s.tempo || s.bpm ? String(Math.round(Number(s.tempo || s.bpm))) : '';
+    const initKey = String(s.key || '');
+    const metaTitle = h('input', { id: 'expMetaTitle', type: 'text', value: initName, placeholder: 'Track Title', 'aria-label': 'Metadata Title' });
+    const metaArtist = h('input', { id: 'expMetaArtist', type: 'text', value: '', placeholder: 'Artist Name', 'aria-label': 'Metadata Artist' });
+    const metaAlbum = h('input', { id: 'expMetaAlbum', type: 'text', value: '', placeholder: 'Album / EP', 'aria-label': 'Metadata Album' });
+    const metaBpm = h('input', { id: 'expMetaBpm', type: 'text', value: initBpm, placeholder: '128', 'aria-label': 'Metadata BPM' });
+    const metaKey = h('input', { id: 'expMetaKey', type: 'text', value: initKey, placeholder: 'F minor', 'aria-label': 'Metadata Key' });
+    const metaIsrc = h('input', { id: 'expMetaIsrc', type: 'text', value: '', placeholder: 'US-XXX-26-00001', 'aria-label': 'Metadata ISRC' });
     const convertMono = h('input', { id: 'expMono', type: 'checkbox', 'aria-label': 'Convert to Mono' });
     const realtime = h('input', { id: 'expRealtime', type: 'checkbox', 'aria-label': 'Real-Time Export' });
     const includeMasterChain = h('input', { id: 'expIncludeMaster', type: 'checkbox', 'aria-label': 'Include Return and Master FX' });
@@ -676,6 +732,9 @@
       h('label', { for: 'expNormalize' }, 'Normalize'),
       h('div.exp-field', null, h('label.exp-chk', null, normalize, h('span', null, 'Normalize peak to 0 dBFS (Master & Stems)'))),
 
+      h('label', { for: 'expLufsTarget' }, 'Loudness Target'),
+      h('div.exp-field.exp-folder-row', null, lufsTarget, truePeak),
+
       h('label', { for: 'expMono' }, 'Channels & Mode'),
       h('div.exp-field', null,
         h('label.exp-chk', null, convertMono, h('span', null, 'Convert to Mono')),
@@ -700,11 +759,24 @@
       h('div.exp-field.exp-folder-row', null, projectFormat, projectExportBtn),
     );
 
+    const metaDetails = h('details.exp-meta-details', { id: 'expMetaDetails' },
+      h('summary.exp-meta-summary', null, 'Release Metadata (ID3 / BWF Tags — optional)'),
+      h('div.exp-meta-grid', null,
+        h('label', { for: 'expMetaTitle' }, 'Title'), metaTitle,
+        h('label', { for: 'expMetaArtist' }, 'Artist'), metaArtist,
+        h('label', { for: 'expMetaAlbum' }, 'Album'), metaAlbum,
+        h('label', { for: 'expMetaBpm' }, 'BPM'), metaBpm,
+        h('label', { for: 'expMetaKey' }, 'Key'), metaKey,
+        h('label', { for: 'expMetaIsrc' }, 'ISRC'), metaIsrc,
+      ),
+    );
+
     const EXPORT_PRESETS = [
-      { id: 'streaming', label: 'Streaming WAV', tip: 'Master · 48 kHz · 24-bit WAV · No dither', renderedTrack: 'master', sampleRate: '48000', bitDepth: '24', dither: 'none', format: 'wav', normalize: false, convertMono: false, includeMasterChain: false },
-      { id: 'cd', label: 'CD Master', tip: 'Master · 44.1 kHz · 16-bit WAV · Shaped dither', renderedTrack: 'master', sampleRate: '44100', bitDepth: '16', dither: 'shaped', format: 'wav', normalize: false, convertMono: false, includeMasterChain: false },
-      { id: 'mp3', label: 'MP3 Demo', tip: 'Master · 44.1 kHz · 24-bit MP3 · Normalized', renderedTrack: 'master', sampleRate: '44100', bitDepth: '24', dither: 'none', format: 'mp3', normalize: true, convertMono: false, includeMasterChain: false },
-      { id: 'stems', label: 'All Stems', tip: 'All Individual Tracks · 48 kHz · 24-bit WAV · 2s tail', renderedTrack: 'all', sampleRate: '48000', bitDepth: '24', dither: 'none', format: 'wav', normalize: false, convertMono: false, includeMasterChain: true, tailSeconds: '2' },
+      { id: 'streaming', label: 'Streaming (-14 LUFS)', tip: 'Master · 48 kHz · 24-bit WAV · -14 LUFS · -1.0 dBTP', renderedTrack: 'master', sampleRate: '48000', bitDepth: '24', dither: 'none', format: 'wav', normalize: false, lufsTarget: '-14', truePeak: '-1.0', convertMono: false, includeMasterChain: false },
+      { id: 'club', label: 'Club (-9 LUFS)', tip: 'Master · 48 kHz · 24-bit WAV · -9 LUFS · -0.5 dBTP', renderedTrack: 'master', sampleRate: '48000', bitDepth: '24', dither: 'none', format: 'wav', normalize: false, lufsTarget: '-9', truePeak: '-0.5', convertMono: false, includeMasterChain: false },
+      { id: 'cd', label: 'CD Master', tip: 'Master · 44.1 kHz · 16-bit WAV · Shaped dither', renderedTrack: 'master', sampleRate: '44100', bitDepth: '16', dither: 'shaped', format: 'wav', normalize: false, lufsTarget: 'off', truePeak: '-1.0', convertMono: false, includeMasterChain: false },
+      { id: 'mp3', label: 'MP3 Demo', tip: 'Master · 44.1 kHz · 24-bit MP3 · -14 LUFS', renderedTrack: 'master', sampleRate: '44100', bitDepth: '24', dither: 'none', format: 'mp3', normalize: false, lufsTarget: '-14', truePeak: '-1.0', convertMono: false, includeMasterChain: false },
+      { id: 'stems', label: 'All Stems', tip: 'All Individual Tracks · 48 kHz · 24-bit WAV · 2s tail', renderedTrack: 'all', sampleRate: '48000', bitDepth: '24', dither: 'none', format: 'wav', normalize: false, lufsTarget: 'off', truePeak: '-1.0', convertMono: false, includeMasterChain: true, tailSeconds: '2' },
     ];
     const presetBtns = EXPORT_PRESETS.map((p) => h('button.btn.sm.exp-preset-btn', {
       type: 'button',
@@ -718,6 +790,8 @@
         dither.value = p.dither;
         format.value = p.format;
         normalize.checked = !!p.normalize;
+        if (p.lufsTarget !== undefined) lufsTarget.value = p.lufsTarget;
+        if (p.truePeak !== undefined) truePeak.value = p.truePeak;
         convertMono.checked = !!p.convertMono;
         includeMasterChain.checked = !!p.includeMasterChain;
         if (p.tailSeconds !== undefined) tailSeconds.value = p.tailSeconds;
@@ -739,6 +813,7 @@
       h('h3', null, 'Export Audio', modeBadge, h('small', null, '⇧⌘R · Esc to close')),
       presetsRow,
       form,
+      metaDetails,
       progWrap,
       summary,
       h('div.exp-actions', null, closeBtn, exportBtn),
@@ -746,8 +821,9 @@
 
     els = {
       renderedTrack, trackHint, startBar, lengthBars, rangeHint,
-      sampleRate, bitDepth, dither, normalize, convertMono, realtime, includeMasterChain, tailSeconds,
+      sampleRate, bitDepth, dither, normalize, lufsTarget, truePeak, convertMono, realtime, includeMasterChain, tailSeconds,
       format, projectFormat, projectExportBtn, folder, folderBrowse, name,
+      metaTitle, metaArtist, metaAlbum, metaBpm, metaKey, metaIsrc,
       progWrap, progBar, progText, summary, closeBtn, exportBtn, dialog,
     };
 

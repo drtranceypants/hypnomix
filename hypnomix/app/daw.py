@@ -1487,10 +1487,125 @@ def export_prepare_handle(body):
     }
 
 
-def _encode_cmd(ff, wav_p, final_p, fmt, bit_depth, mono=False):
+def _parse_lufs_target(raw):
+    if raw in (None, "", "off", "none", False):
+        return None
+    if isinstance(raw, bool):
+        raise ValueError("target_lufs: must be a finite number or 'off'")
+    try:
+        v = float(raw)
+        if not math.isfinite(v) or v < -30.0 or v > -5.0:
+            raise ValueError("target_lufs: must be between -30 and -5 LUFS")
+        return round(v, 2)
+    except (TypeError, ValueError, OverflowError) as e:
+        raise ValueError("target_lufs: must be between -30 and -5 LUFS") from e
+
+
+def _parse_true_peak_ceiling(raw):
+    if raw in (None, ""):
+        return -1.0
+    if isinstance(raw, bool):
+        raise ValueError("true_peak_db: must be a finite number")
+    try:
+        v = float(raw)
+        if not math.isfinite(v) or v < -6.0 or v > 0.0:
+            raise ValueError("true_peak_db: must be between -6.0 and 0.0 dBTP")
+        return round(v, 2)
+    except (TypeError, ValueError, OverflowError) as e:
+        raise ValueError("true_peak_db: must be between -6.0 and 0.0 dBTP") from e
+
+
+def _parse_export_metadata(raw):
+    if not isinstance(raw, dict):
+        return {}
+    allowed = ("title", "artist", "album", "bpm", "key", "isrc")
+    out = {}
+    for k in allowed:
+        val = raw.get(k)
+        if val is None:
+            continue
+        s = re.sub(r"[\x00-\x1f\x7f]+", " ", str(val)).strip()[:160]
+        if s:
+            out[k] = s
+    return out
+
+
+def _ffmpeg_metadata_args(meta, fmt):
+    if not meta:
+        return []
+    args = []
+    mapping = {
+        "title": "title",
+        "artist": "artist",
+        "album": "album",
+        "bpm": "TBPM" if fmt == "mp3" else "bpm",
+        "key": "TKEY" if fmt == "mp3" else "initialkey",
+        "isrc": "TSRC" if fmt == "mp3" else "isrc",
+    }
+    for k, tag in mapping.items():
+        if meta.get(k):
+            args += ["-metadata", f"{tag}={meta[k]}"]
+    return args
+
+
+def _measure_lufs_kweighted(y, sr):
+    """Estimate integrated loudness (LUFS) using BS.1770 K-weighting (400 ms gated blocks)."""
+    import numpy as np
+    if y.size == 0 or sr <= 0:
+        return -70.0
+    x = y.astype(np.float64, copy=False)
+    # 2nd-order high-pass (RLB ~38 Hz) + high-shelf (+4 dB @ ~1.68 kHz) via scipy if available, else clean RMS fallback
+    try:
+        from scipy import signal
+        # Stage 1: pre-filter high-shelf (+4 dB above 1.68 kHz)
+        f0 = 1681.974450955533
+        G = 3.999843853973347
+        Q = 0.7071752369554196
+        K = math.tan(math.pi * f0 / sr)
+        Vh = 10.0 ** (G / 20.0)
+        Vb = Vh ** 0.4996667741545416
+        a0 = 1.0 + K / Q + K * K
+        b1 = np.array([(Vh + Vb * K / Q + K * K) / a0, 2.0 * (K * K - Vh) / a0, (Vh - Vb * K / Q + K * K) / a0])
+        a1 = np.array([1.0, 2.0 * (K * K - 1.0) / a0, (1.0 - K / Q + K * K) / a0])
+        # Stage 2: RLB high-pass (~38 Hz)
+        f2 = 38.13547087602444
+        Q2 = 0.5003270373238773
+        K2 = math.tan(math.pi * f2 / sr)
+        a0_2 = 1.0 + K2 / Q2 + K2 * K2
+        b2 = np.array([1.0, -2.0, 1.0]) / a0_2
+        a2 = np.array([1.0, 2.0 * (K2 * K2 - 1.0) / a0_2, (1.0 - K2 / Q2 + K2 * K2) / a0_2])
+        xk = signal.lfilter(b2, a2, signal.lfilter(b1, a1, x, axis=0), axis=0)
+    except Exception:
+        xk = x
+    block = max(1, int(round(0.4 * sr)))
+    hop = max(1, int(round(0.1 * sr)))
+    n = xk.shape[0]
+    if n < block:
+        mean_sq = float(np.sum(np.mean(xk * xk, axis=0)))
+        return -70.0 if mean_sq <= 1e-12 else -0.691 + 10.0 * math.log10(mean_sq)
+    energies = []
+    for start in range(0, n - block + 1, hop):
+        seg = xk[start:start + block]
+        e = float(np.sum(np.mean(seg * seg, axis=0)))
+        if e > 1e-12:
+            l_blk = -0.691 + 10.0 * math.log10(e)
+            if l_blk > -70.0:
+                energies.append(e)
+    if not energies:
+        return -70.0
+    avg1 = sum(energies) / len(energies)
+    rel_gate = -0.691 + 10.0 * math.log10(avg1) - 10.0
+    gated = [e for e in energies if (-0.691 + 10.0 * math.log10(e)) > rel_gate]
+    if not gated:
+        gated = energies
+    return -0.691 + 10.0 * math.log10(sum(gated) / len(gated))
+
+
+def _encode_cmd(ff, wav_p, final_p, fmt, bit_depth, mono=False, metadata=None):
     cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav_p)]
     if mono:
         cmd += ["-ac", "1"]
+    cmd += _ffmpeg_metadata_args(metadata or {}, fmt)
     if fmt == "flac":
         return cmd + ["-sample_fmt", "s16" if bit_depth <= 16 else "s32", str(final_p)]
     if fmt == "mp3":
@@ -1498,10 +1613,28 @@ def _encode_cmd(ff, wav_p, final_p, fmt, bit_depth, mono=False):
     raise ValueError(f"unsupported export format: {fmt}")
 
 
-def _postprocess_wav_inplace(wav_p, mono=False, normalize=False, bit_depth=24):
-    """Optional mono downmix and/or 0 dBFS peak normalize on an exported WAV file."""
-    if not mono and not normalize:
+def _tag_wav_metadata_inplace(wav_p, metadata):
+    if not metadata:
         return
+    ff = _find_ffmpeg()
+    if not ff:
+        return
+    tmp = wav_p.parent / f".{wav_p.name}.meta.wav"
+    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav_p), "-c", "copy"]
+    cmd += _ffmpeg_metadata_args(metadata, "wav") + [str(tmp)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                              **tools.no_window_kwargs())
+        if proc.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 44:
+            os.replace(tmp, wav_p)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _postprocess_wav_inplace(wav_p, mono=False, normalize=False, bit_depth=24, target_lufs=None, true_peak_db=-1.0):
+    """Optional mono downmix, 0 dBFS peak normalize, or LUFS target + true-peak ceiling on an exported WAV."""
+    if not mono and not normalize and target_lufs is None:
+        return None
     import numpy as np
     import soundfile as sf
 
@@ -1509,7 +1642,32 @@ def _postprocess_wav_inplace(wav_p, mono=False, normalize=False, bit_depth=24):
     y, sr = sf.read(str(wav_p), always_2d=True, dtype="float64")
     if mono and y.shape[1] > 1:
         y = np.mean(y, axis=1, keepdims=True)
-    if normalize and y.size > 0:
+    stats = None
+    if target_lufs is not None and y.size > 0:
+        meas = _measure_lufs_kweighted(y, sr)
+        if meas > -65.0:
+            gain_db = max(-24.0, min(24.0, float(target_lufs) - meas))
+            y = y * (10.0 ** (gain_db / 20.0))
+        ceil_lin = min(0.9999, 10.0 ** (float(true_peak_db) / 20.0))
+        peak = float(np.max(np.abs(y)))
+        if peak > ceil_lin and peak > 1e-9:
+            # Soft-knee true-peak ceiling guard so peaks never exceed true_peak_db
+            knee = ceil_lin * 0.92
+            mag = np.abs(y)
+            over = mag > knee
+            if np.any(over):
+                excess = (mag[over] - knee) / max(1e-9, ceil_lin - knee)
+                limited = knee + (ceil_lin - knee) * np.tanh(excess)
+                y[over] = np.sign(y[over]) * np.minimum(ceil_lin, limited)
+            y = np.clip(y, -ceil_lin, ceil_lin)
+        out_lufs = _measure_lufs_kweighted(y, sr)
+        out_peak = float(np.max(np.abs(y)))
+        stats = {
+            "measured_lufs": round(meas, 2),
+            "output_lufs": round(out_lufs, 2),
+            "true_peak_db": round(20.0 * math.log10(max(1e-9, out_peak)), 2),
+        }
+    elif normalize and y.size > 0:
         peak = float(np.max(np.abs(y)))
         if peak > 1e-9:
             y = y * (0.9999 / peak)
@@ -1522,6 +1680,7 @@ def _postprocess_wav_inplace(wav_p, mono=False, normalize=False, bit_depth=24):
         os.replace(tmp, wav_p)
     finally:
         tmp.unlink(missing_ok=True)
+    return stats
 
 
 def _parse_export_bit_depth(raw):
@@ -1539,10 +1698,13 @@ def _parse_export_bit_depth(raw):
 
 
 def _finalize_stems(body, fmt):
-    """Stems in FLAC/MP3 (or WAV with mono/normalize post-processing): encode or post-process exported stems."""
+    """Stems in FLAC/MP3 (or WAV with mono/normalize/loudness/metadata post-processing): encode or post-process exported stems."""
     mono = bool(body.get("mono") or body.get("convert_to_mono"))
     normalize = bool(body.get("normalize"))
     bit_depth = _parse_export_bit_depth(body.get("bit_depth"))
+    target_lufs = _parse_lufs_target(body.get("target_lufs"))
+    true_peak_db = _parse_true_peak_ceiling(body.get("true_peak_db"))
+    metadata = _parse_export_metadata(body.get("metadata"))
     if fmt == "wav":
         wavs = []
         for raw in body.get("wav_paths") or []:
@@ -1555,7 +1717,12 @@ def _finalize_stems(body, fmt):
         out, failed = [], []
         for wav_p in wavs:
             try:
-                _postprocess_wav_inplace(wav_p, mono=mono, normalize=normalize, bit_depth=bit_depth)
+                _postprocess_wav_inplace(
+                    wav_p, mono=mono, normalize=normalize, bit_depth=bit_depth,
+                    target_lufs=target_lufs, true_peak_db=true_peak_db,
+                )
+                if metadata:
+                    _tag_wav_metadata_inplace(wav_p, metadata)
                 out.append(str(wav_p))
             except Exception as e:
                 failed.append(f"{wav_p.name}: {e}")
@@ -1582,9 +1749,12 @@ def _finalize_stems(body, fmt):
             failed.append(f"{wav_p.name}: not written")
             continue
         try:
-            if mono or normalize:
-                _postprocess_wav_inplace(wav_p, mono=mono, normalize=normalize, bit_depth=bit_depth)
-            proc = subprocess.run(_encode_cmd(ff, wav_p, final_p, fmt, bit_depth, mono=mono), capture_output=True, text=True,
+            if mono or normalize or target_lufs is not None:
+                _postprocess_wav_inplace(
+                    wav_p, mono=mono, normalize=normalize, bit_depth=bit_depth,
+                    target_lufs=target_lufs, true_peak_db=true_peak_db,
+                )
+            proc = subprocess.run(_encode_cmd(ff, wav_p, final_p, fmt, bit_depth, mono=mono, metadata=metadata), capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=300, **tools.no_window_kwargs())
             if proc.returncode != 0 or not final_p.is_file():
                 failed.append(f"{wav_p.name}: " + ((proc.stderr or "encoding failed").strip()[-200:]))
@@ -1607,12 +1777,15 @@ def _finalize_stems(body, fmt):
 
 
 def export_finalize_handle(body):
-    """POST /api/daw/export-finalize: transcode temporary bounced WAV(s) to FLAC or MP3 (and optional mono/normalize)."""
+    """POST /api/daw/export-finalize: transcode temporary bounced WAV(s) to FLAC or MP3 (and optional mono/normalize/LUFS/metadata)."""
     if not isinstance(body, dict):
         raise ValueError("body must be a JSON object")
     fmt = (_text(body, "format", required=False) or "wav").strip().lower()
     mono = bool(body.get("mono") or body.get("convert_to_mono"))
     normalize = bool(body.get("normalize"))
+    target_lufs = _parse_lufs_target(body.get("target_lufs"))
+    true_peak_db = _parse_true_peak_ceiling(body.get("true_peak_db"))
+    metadata = _parse_export_metadata(body.get("metadata"))
     if "wav_paths" in body and body["wav_paths"] is not None:
         if not isinstance(body["wav_paths"], list):
             raise ValueError("wav_paths must be a list")
@@ -1621,11 +1794,21 @@ def export_finalize_handle(body):
         final_raw = _text(body, "final_path", required=False)
         wav_raw = _text(body, "wav_path", required=False)
         target_raw = final_raw or wav_raw or ""
-        if target_raw and (mono or normalize):
+        loudness_stats = None
+        if target_raw and (mono or normalize or target_lufs is not None or metadata):
             p = Path(target_raw).expanduser().resolve()
             if p.is_file() and p.suffix.lower() == ".wav":
-                _postprocess_wav_inplace(p, mono=mono, normalize=normalize, bit_depth=_parse_export_bit_depth(body.get("bit_depth")))
-        return 200, {"ok": True, "path": target_raw}
+                loudness_stats = _postprocess_wav_inplace(
+                    p, mono=mono, normalize=normalize,
+                    bit_depth=_parse_export_bit_depth(body.get("bit_depth")),
+                    target_lufs=target_lufs, true_peak_db=true_peak_db,
+                )
+                if metadata:
+                    _tag_wav_metadata_inplace(p, metadata)
+        resp = {"ok": True, "path": target_raw}
+        if loudness_stats:
+            resp["loudness"] = loudness_stats
+        return 200, resp
     if fmt not in ("flac", "mp3"):
         raise ValueError(f"unsupported export format: {fmt}")
 
@@ -1652,9 +1835,13 @@ def export_finalize_handle(body):
         raise RuntimeError("ffmpeg is required to encode FLAC or MP3 exports")
 
     final_p.parent.mkdir(parents=True, exist_ok=True)
-    if mono or normalize:
-        _postprocess_wav_inplace(wav_p, mono=mono, normalize=normalize, bit_depth=bit_depth)
-    cmd = _encode_cmd(ff, wav_p, final_p, fmt, bit_depth, mono=mono)
+    loudness_stats = None
+    if mono or normalize or target_lufs is not None:
+        loudness_stats = _postprocess_wav_inplace(
+            wav_p, mono=mono, normalize=normalize, bit_depth=bit_depth,
+            target_lufs=target_lufs, true_peak_db=true_peak_db,
+        )
+    cmd = _encode_cmd(ff, wav_p, final_p, fmt, bit_depth, mono=mono, metadata=metadata)
 
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
@@ -1664,7 +1851,10 @@ def export_finalize_handle(body):
     finally:
         if wav_p != final_p and wav_p.name.startswith(".") and wav_p.name.lower().endswith(".bounce.wav"):
             wav_p.unlink(missing_ok=True)
-    return 200, {"ok": True, "path": str(final_p)}
+    resp = {"ok": True, "path": str(final_p)}
+    if loudness_stats:
+        resp["loudness"] = loudness_stats
+    return 200, resp
 
 
 def export_project_handle(body):
