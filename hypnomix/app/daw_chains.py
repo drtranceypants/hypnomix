@@ -71,7 +71,7 @@ FACTORY = (
                              "Frequency 3": 3000.0, "Gain 3": -1.0, "Frequency H": 10000.0, "Gain H": 2.0}),
          _dev("ACE Compressor (stereo)", _COMP, {"Attack": 10.0, "Release": 120.0, "Ratio": 3.0, "Threshold": -18.0,
                                                  "Makeup": 3.0, "Mix": 100.0}),
-         _dev("ACE Reverb", _REVERB, {"Blend": 0.15, "Room size": 0.35}),
+         _dev("ACE Reverb", _REVERB, {"Blend": 0.15, "Room size": 0.5}),
      ]},
     {"id": "factory-punchy-drum-bus", "name": "Punchy Drum Bus", "category": "drums", "tags": ["drums", "bus", "punch", "starter"],
      "description": "Glues a drum group together: a touch of low-end weight and snap, then parallel-style "
