@@ -13,6 +13,58 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   groups its updates into one pull request per week per ecosystem. The light Mac jobs can run on our own Mac (`MAC_RUNNER`),
   for pushes only, never for pull requests.
 
+## [1.7.0] - 2026-12-12
+
+`1.7.0` adds Tune & Align, a Chord Track and an FX Chain library to Studio, polishes the whole interface, and adds a much
+larger set of automatic checks (continuing to bundle **Engine `0.6.0`**).
+
+### Added
+
+- **Tune & Align (Studio):** a pitch and timing editor for vocal clips, from a clip's menu or the Clip tab. It shows every
+  sung note against the song's chords, suggests gentle fixes (only notes more than 20 cents out, moved part of the way,
+  25 cents at most unless you allow bigger moves; never snapped to a grid), and lets you drag a note up or down for pitch
+  or sideways for its start (up to 80 ms), split and join notes, and pull a double's timing halfway toward a guide clip
+  ("Align to…"). Original/Tuned A/B keeps the playhead, "Play with mix" hears the fix in the song, "Keep voice character"
+  preserves the formants, and Apply writes a new "(tuned)" clip and mutes the original, undone in one step.
+- **Chord Track (Studio):** a chord lane above the Arrangement. Start from 12 genre progressions, detect chords from an
+  audio clip, or click to add; drag to move or resize, double-click for the picker (root, quality, bass note and an
+  in-key chord row), hear each chord as you pick it, transpose the whole track, and step through it with the keyboard.
+  "Send to MIDI…" makes a MIDI track with your choice of voicing (smooth voice-leading, close, root position, open) and
+  pattern (block, pad, strum, arpeggio, rhythmic comp), with gentle humanise. The Piano Roll shades the chord tones under
+  each chord ("Chord tones").
+- **FX Chain library (Studio):** six built-in effect chains (vocals, drums, bass, keys, mix bus) and your own, saved from
+  any track. Append or Replace on load (one Undo), bypass the loaded chain to compare, edit names, tags and descriptions,
+  and export or import chains. Waits for a plug-in scan instead of calling devices missing.
+- **Made by HypnoMix in the Store:** our own nine plug-ins in their own section, with HypnoBoard and HypnoHarmony in the
+  plug-in catalogue.
+- **More free tools:** Unracked, INTERSECT and NeuralNote in the Store; a 4-band Bezier tone EQ ported from Airwindows
+  BezEQ4 (MIT); optional multi-instrument audio-to-MIDI through a user-installed MuScriptor; audio-separator 0.49.1 for
+  stems.
+
+### Changed
+
+- **Interface polish across Studio:** segmented view tabs and toolbars, a calmer top bar, Simple mode's two toolbars in one
+  row on desktop, Mixer strips, Session clip cards, Review, export and other dialogs, the Theme Picker and popover key
+  badges; every small control now has a click area of at least 16 pixels.
+- **Faster:** entering DJ mode no longer rebuilds its toolbars, view switches only re-measure toolbars whose width changed,
+  and a page with no Push controller sends nothing to it on view switches.
+- **Sturdier engine link:** batched engine calls share one deadline and report partial results; pausing the engine for a
+  Max for Live device waits for the engine's current job and checks the save; very large projects are refused with a plain
+  message instead of filling memory; an unknown audio-device rate is no longer taken as 48 kHz.
+
+### Fixed
+
+- Chords sent to a new MIDI track made an empty clip (the engine's answer and note format were misread).
+- The Warm Vocal Chain reverb was silently clamped; a narrow device rack cut off the compressor's tabs; several requests
+  with odd values crashed with a 500 instead of a plain 400.
+
+### Testing
+
+- Every push now also runs: an API fuzz and access test, a browser chaos and performance check (view-switch speed, memory
+  growth, long tasks), a Safari 15 CSS check, a start-up time budget, wiki link checks, per-view switch budgets and a
+  click-target size check; the full suite runs nightly in shuffled order with crash forensics, and every job has a
+  time limit.
+
 ## [1.6.0] - 2026-12-11
 
 `1.6.0` bundles Rubber Band in the installers and polishes Studio's DAW-style layouts (continuing to bundle **Engine `0.6.0`**).

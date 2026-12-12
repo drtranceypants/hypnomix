@@ -24,7 +24,17 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
-## What's new in v1.6.0
+## What's new in v1.7.0
+
+`v1.7.0` adds three big Studio tools and polishes the whole interface (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **Tune & Align:** see every sung note, fix pitch gently (never snapped to a grid), drag notes for pitch or timing, split and join them, and line a double up with its lead, all non-destructive with one-step Undo.
+- **Chord Track:** a chord lane above your song. Start from a genre, detect chords from audio, hear and transpose them, and send them to MIDI as pads, strums, arpeggios or comping, with the Piano Roll showing the chord tones.
+- **FX Chain library:** load a whole vocal, drum or mix-bus chain onto a track in one click, compare it with bypass, and save your own.
+- **A calmer, more polished Studio:** refined toolbars, mixer, dialogs and Simple mode, bigger click targets, and faster view switches.
+- **Many more automatic checks** on every change, so fewer bugs reach you.
+
+## Earlier: what's new in v1.6.0
 
 `v1.6.0` brings Rubber Band inside the installers and a big polish pass on Studio's DAW-style layouts (see [CHANGELOG.md](CHANGELOG.md)):
 
