@@ -303,7 +303,8 @@ class TuneAlign(unittest.TestCase):
         shutil.rmtree(Path(rep["out"]).parent, ignore_errors=True)
         routes = TA.get_routes()
         self.assertEqual(set(p for _, p in routes), {"/api/daw/tune-align/analyze", "/api/daw/tune-align/apply",
-                                                     "/api/daw/tune-align/preview"})
+                                                     "/api/daw/tune-align/preview",
+                                                     "/api/daw/tune-align/align"})
         self.assertTrue(all(callable(f) for f in routes.values()))
 
 

@@ -82,3 +82,22 @@
 @media (prefers-reduced-motion: reduce) { #taPanel .ta-spin, #taPanel .ta-bar i { animation: none; } }
 html.ta-open .app { padding-bottom: clamp(300px, 46vh, 460px); }
 @media (max-width: 1100px) { #taPanel .ta-side { width: 220px; } #taPanel .ta-limits { display: none; } #taPanel .ta-status { flex-basis: 100%; text-align: left; } }
+/* editing: tools row, drag cursors, note menu */
+#taPanel .ta-tools { display: flex; align-items: center; gap: 10px; padding: 4px 12px; flex: none; flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(--bg1); min-width: 0; }
+#taPanel .ta-tools label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--tx1); }
+#taPanel .ta-tools label input { margin: 0; width: 14px; height: 14px; accent-color: var(--acc); }
+#taPanel .ta-tools .btn[disabled] { opacity: .45; cursor: default; }
+#taPanel .ta-tip { color: var(--tx2); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+#taPanel kbd { display: inline-block; min-width: 14px; padding: 0 4px; margin-left: 3px; border-radius: 4px; border: 1px solid var(--line2); background: var(--bg3); color: var(--tx1); font: 600 10.5px/15px var(--ui, system-ui, sans-serif); text-align: center; }
+#taPanel .ta-note { touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+#taPanel .ta-note:active { cursor: grabbing; }
+#taPanel .ta-note.sel2 .ta-blob { stroke: var(--acc); stroke-dasharray: 4 2; }
+#taPanel .ta-lead { stroke: var(--tx0); stroke-width: 1.5; stroke-dasharray: 3 2; fill: none; pointer-events: none; }
+#taPanel .ta-target { pointer-events: none; }
+#taPanel .ta-menu { position: fixed; z-index: 5; min-width: 180px; max-width: 280px; padding: 4px; border-radius: 8px; background: var(--bg2); border: 1px solid var(--line2); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); display: flex; flex-direction: column; gap: 1px; }
+#taPanel .ta-mi { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; padding: 3px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--tx0); font: inherit; text-align: left; cursor: pointer; }
+#taPanel .ta-mi:hover, #taPanel .ta-mi:focus-visible { background: var(--bg4); outline: none; }
+#taPanel .ta-mi[disabled] { opacity: .4; cursor: default; }
+#taPanel .ta-mh { padding: 3px 8px; color: var(--tx2); font-size: 11px; }
+#taPanel .ta-mn { padding: 3px 8px; color: var(--tx2); font-size: 11px; max-width: 260px; }
+@media (max-width: 1100px) { #taPanel .ta-tip { display: none; } }

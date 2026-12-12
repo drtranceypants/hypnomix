@@ -11,7 +11,7 @@
   const h = (...a) => HX.h(...a);
   const SVGNS = 'http://www.w3.org/2000/svg';
 
-  const LIM = { minOff: 20, maxShift: 25, flag: 45, levelMax: 4 };
+  const LIM = { minOff: 20, maxShift: 25, bigShift: 100, flag: 45, levelMax: 4, nudgeMs: 80, minNoteS: 0.03, alignNearMs: 60 };
   const MODES = [{ id: 'gentle', label: 'Gentle', frac: 0.25, tip: 'Moves a note 25% of the way to in tune' },
     { id: 'natural', label: 'Natural', frac: 0.35, tip: 'Moves a note 35% of the way to in tune (recommended)' }];
   const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
@@ -28,6 +28,7 @@
 
   let root = null, ui = null, st = null, audio = null;
   const urlCache = new Map();
+  const maxShift = () => (st && st.big ? LIM.bigShift : LIM.maxShift);   // 25 cents, or 100 only when "Allow bigger moves" is on
 
   function sessionDir() {
     const S = HX.S || {};
@@ -54,12 +55,12 @@
   }
 
   /* ── what the person has decided ── */
-  function gentleCents(n, frac) { return r1(clamp(-n.cents_off * frac, -LIM.maxShift, LIM.maxShift)); }
+  function gentleCents(n, frac) { return r1(clamp(-n.cents_off * frac, -maxShift(), maxShift())); }
   function initDecisions() {
     const frac = MODES.find((m) => m.id === st.mode).frac;
     st.dec = {};
     st.data.notes.forEach((n) => {
-      const d = { skip: false, cents: 0, db: n.level_even_db || 0 };
+      const d = { skip: false, cents: 0, db: n.level_even_db || 0, ms: 0 };
       if (n.action === 'fix') d.cents = gentleCents(n, frac);
       st.dec[n.id] = d;
     });
@@ -67,7 +68,7 @@
   /* a gentle move toward a chosen neighbour note (MIDI number): 35% of the way, never more than 25 cents */
   function nudgeToward(n, targetMidi) {
     const dist = Math.abs(targetMidi - n.centre) * 100;
-    return r1((targetMidi > n.centre ? 1 : -1) * Math.min(LIM.maxShift, dist * 0.35));
+    return r1((targetMidi > n.centre ? 1 : -1) * Math.min(maxShift(), dist * 0.35));
   }
   function neighbours(n) {                 // the two notes the sung pitch sits between, lower first
     const r = Math.round(n.centre), other = r + (n.centre > r ? 1 : -1);
@@ -79,9 +80,11 @@
     st.data.notes.forEach((n) => {
       const d = st.dec[n.id];
       if (!d || d.skip || n.is_breath_or_sibilance) return;
-      const shift = st.fixPitch ? clamp(d.cents, -LIM.maxShift, LIM.maxShift) : 0;
+      const shift = st.fixPitch ? clamp(d.cents, -maxShift(), maxShift()) : 0;
       const gain = st.fixLevel ? clamp(d.db, -LIM.levelMax, LIM.levelMax) : 0;
-      if (shift || gain) out.push({ t0: n.t0, t1: n.t1, shift_cents: shift, gain_db: gain });
+      let ms = clamp(d.ms || 0, -LIM.nudgeMs, LIM.nudgeMs);
+      if (n.t1 - n.t0 - ms / 1000 < LIM.minNoteS) ms = 0;
+      if (shift || gain || ms) out.push({ t0: n.t0, t1: n.t1, shift_cents: shift, gain_db: gain, nudge_ms: ms });
     });
     return out;
   }
@@ -93,10 +96,12 @@
       else if (n.action === 'flag') c.flag++;
       else c.fine++;
     });
-    c.moving = effectiveEdits().filter((e) => e.shift_cents).length;
+    const ed = effectiveEdits();
+    c.moving = ed.filter((e) => e.shift_cents).length;
+    c.timing = ed.filter((e) => e.nudge_ms).length;
     return c;
   }
-  const snap = () => JSON.stringify({ dec: st.dec, fixPitch: st.fixPitch, fixLevel: st.fixLevel, mode: st.mode });
+  const snap = () => JSON.stringify({ dec: st.dec, fixPitch: st.fixPitch, fixLevel: st.fixLevel, mode: st.mode, big: st.big, notes: st.data.notes });
   function pushUndo() {
     st.undo.push(snap());
     if (st.undo.length > 100) st.undo.shift();
@@ -104,7 +109,12 @@
   }
   function restore(json) {
     const o = JSON.parse(json);
-    st.dec = o.dec; st.fixPitch = o.fixPitch; st.fixLevel = o.fixLevel; st.mode = o.mode || st.mode; syncSegs();
+    st.dec = o.dec; st.fixPitch = o.fixPitch; st.fixLevel = o.fixLevel; st.mode = o.mode || st.mode;
+    if (o.notes) st.data.notes = o.notes;
+    st.big = !!o.big;
+    if (!st.data.notes.some((x) => x.id === st.sel)) st.sel = null;
+    st.sel2 = null;
+    syncSegs();
   }
   function undo(redo) {
     const from = redo ? st.redo : st.undo, to = redo ? st.undo : st.redo;
@@ -145,6 +155,9 @@
     else if (back && back[1] >= 0) { const el = ui.side.querySelectorAll('button,input')[back[1]]; if (el && el.focus) el.focus({ preventScroll: true }); }
     ui.fixPitch.checked = st.fixPitch;
     ui.fixLevel.checked = st.fixLevel;
+    ui.big.checked = !!st.big;
+    ui.joinBtn.disabled = !st.sel;
+    ui.splitBtn.disabled = !st.sel;
     ui.applyBtn.disabled = st.busy || !effectiveEdits().length;
     ui.undoBtn.disabled = !st.undo.length;
   }
@@ -189,22 +202,34 @@
         return;
       }
       const y = Y(n.centre);
-      const moving = !dd.skip && st.fixPitch && dd.cents && n.action !== 'alone';
-      const kind = n.action === 'fix' || (moving && (n.action === 'ask' || n.action === 'flag')) ? 'fix' : n.action;
-      const grp = svg('g', { class: 'ta-note ta-n-' + kind + (dd.skip ? ' skipped' : '') + (st.sel === n.id ? ' sel' : ''), tabindex: 0, role: 'button',
+      const moving = !dd.skip && st.fixPitch && dd.cents;
+      const nudged = !dd.skip && dd.ms;
+      const kind = n.action === 'fix' || moving || nudged ? 'fix' : n.action;
+      const grp = svg('g', { class: 'ta-note ta-n-' + kind + (dd.skip ? ' skipped' : '') + (st.sel === n.id ? ' sel' : '') + (st.sel2 === n.id ? ' sel sel2' : ''), tabindex: 0, role: 'button',
         'data-note': n.id, 'aria-label': noteLabel(n) });
       grp.append(svg('rect', { x: x0, y: y - nh / 2, width: w, height: nh, rx: nh / 2, class: 'ta-blob' }));
       if (moving) {                                  // where the note will sit after the fix: a bright line
         const ty = Y(n.centre + dd.cents / 100);
         grp.append(svg('path', { d: 'M' + x0 + ' ' + ty.toFixed(1) + ' H' + (x0 + w), class: 'ta-target' }));
       }
+      if (nudged) {                                  // where the note will start after the nudge: a bright tick and a dashed lead
+        const nx = x0 + dd.ms / 1000 * g.pps;
+        grp.append(svg('path', { d: 'M' + x0 + ' ' + y.toFixed(1) + ' H' + nx.toFixed(1), class: 'ta-lead' }),
+          svg('path', { d: 'M' + nx.toFixed(1) + ' ' + (y - nh / 2 - 2).toFixed(1) + ' V' + (y + nh / 2 + 2).toFixed(1), class: 'ta-target' }));
+      }
       if (n.action === 'ask') grp.append(svg('text', { x: x0 + 4, y: y + 3.5, class: 'ta-q' }, '?'));
       if (n.action === 'flag') grp.append(svg('text', { x: x0 + 4, y: y + 3.5, class: 'ta-q' }, '!'));
-      if (w > 34 && n.action !== 'ok' && n.action !== 'alone') {
-        const lab = n.action === 'fix' || moving ? (dd.cents > 0 ? '+' : '') + Math.round(dd.cents) + ' c' : (n.action === 'ask' ? 'chord?' : 'check');
+      if (w > 34 && ((n.action !== 'ok' && n.action !== 'alone') || moving || nudged)) {
+        let lab = n.action === 'fix' || moving ? (dd.cents > 0 ? '+' : '') + Math.round(dd.cents) + ' c' : (n.action === 'ask' ? 'chord?' : 'check');
+        if (nudged) lab = (n.action === 'fix' || moving ? lab + ' · ' : '') + (dd.ms > 0 ? '+' : '') + Math.round(dd.ms) + ' ms';
         labels.push(svg('text', { x: x0 + w / 2, y: y - nh / 2 - 4, 'text-anchor': 'middle', class: 'ta-nl' }, lab));
       }
-      const pick = () => select(n.id);
+      const pick = (ev) => {
+        if (st.noClick) return;                       // the click that ends a drag is not a selection
+        if (ev && ev.shiftKey && st.sel && st.sel !== n.id) { st.sel2 = n.id; drawAll(); return; }
+        st.sel2 = null;
+        select(n.id);
+      };
       grp.addEventListener('click', pick);
       grp.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); pick(); } });
       s.append(grp);
@@ -223,7 +248,7 @@
     const c = counts();
     const total = st.data.notes.filter((n) => n.centre != null).length;
     ui.summary.replaceChildren(...[
-      h('span.ta-sum-main', null, total + ' notes · ' + c.moving + ' gentle fix' + (c.moving === 1 ? '' : 'es') + ' ready'),
+      h('span.ta-sum-main', null, total + ' notes · ' + c.moving + ' gentle fix' + (c.moving === 1 ? '' : 'es') + ' ready' + (c.timing ? ' · ' + c.timing + ' timing nudge' + (c.timing === 1 ? '' : 's') : '')),
       c.ask + c.flag ? h('span.ta-pill.ask', { 'data-info': 'Notes that clash with the chord, or are far off: you decide, nothing moves until you say so' }, (c.ask + c.flag) + ' to decide') : null,
       h('span.ta-pill.fine', null, c.fine + ' left as sung')].filter(Boolean));
   }
@@ -233,6 +258,7 @@
     box.replaceChildren();
     if (!n) {
       box.append(h('div.ta-ins-empty', null, 'Click a note to see what the app heard and what it suggests.'),
+        h('p.ta-hint', null, 'Drag a note up or down to move its pitch, left or right to nudge its start (hold Shift for fine). Double-click to split it.'),
         h('p.ta-hint', null, 'Amber notes get a gentle fix. A yellow ? clashes with the chord and a red ! is far off: those wait for your decision.'));
       return;
     }
@@ -270,12 +296,18 @@
         onclick: () => setDec(n, { skip: true, cents: n.action === 'fix' ? d.cents : 0 }) }, 'Leave as sung'));
     }
     box.append(row);
-    if (n.action === 'fix' || n.action === 'ask' || n.action === 'flag') {
-      const sl = h('input', { type: 'range', min: -LIM.maxShift, max: LIM.maxShift, step: 1, value: d.cents, 'aria-label': 'Pitch move in cents',
+    {
+      const mx = maxShift();
+      const sl = h('input', { type: 'range', min: -mx, max: mx, step: 1, value: clamp(d.cents, -mx, mx), 'aria-label': 'Pitch move in cents',
         oninput: (e) => { ui.centsVal.textContent = fmtC(+e.target.value); },
-        onchange: (e) => setDec(n, { skip: false, cents: clamp(+e.target.value, -LIM.maxShift, LIM.maxShift) }) });
+        onchange: (e) => setDec(n, { skip: false, cents: clamp(+e.target.value, -mx, mx) }) });
       ui.centsVal = h('b', null, fmtC(d.cents));
-      box.append(h('label.ta-field', null, h('span', null, 'Pitch move ', ui.centsVal), sl, h('small', null, 'Up to ' + LIM.maxShift + ' cents: a gentle move keeps the human feel.')));
+      box.append(h('label.ta-field', null, h('span', null, 'Pitch move ', ui.centsVal), sl, h('small', null, 'Up to ' + mx + ' cents: a gentle move keeps the human feel. Drag the note, or use ↑ ↓.')));
+      const ts = h('input', { type: 'range', min: -LIM.nudgeMs, max: LIM.nudgeMs, step: 1, value: d.ms || 0, 'aria-label': 'Start time nudge in milliseconds',
+        oninput: (e) => { ui.msVal.textContent = fmtMs(+e.target.value); },
+        onchange: (e) => setDec(n, { skip: false, ms: clamp(+e.target.value, -LIM.nudgeMs, LIM.nudgeMs) }) });
+      ui.msVal = h('b', null, fmtMs(d.ms || 0));
+      box.append(h('label.ta-field', null, h('span', null, 'Start time ', ui.msVal), ts, h('small', null, 'Up to ' + LIM.nudgeMs + ' ms earlier or later. Drag sideways, or use Alt + ← →.')));
     }
     if (n.level_even_db) {
       const sl = h('input', { type: 'range', min: -LIM.levelMax, max: LIM.levelMax, step: 0.5, value: d.db, 'aria-label': 'Level change in dB',
@@ -291,6 +323,7 @@
   }
   const plural = (v, w) => v + ' ' + w + (v === 1 ? '' : 's');
   const fmtC = (v) => (v > 0 ? '+' : '') + plural(Math.round(v), 'cent');
+  const fmtMs = (v) => (v > 0 ? '+' : '') + Math.round(v) + ' ms';
   const fmtDb = (v) => (v > 0 ? '+' : '') + v.toFixed(1) + ' dB';
 
   function select(id) {
@@ -312,13 +345,262 @@
     select(ns[i].id);
   }
 
+  /* ── editing the notes themselves: drag (pitch up/down, start time sideways), split, join, align to a guide ── */
+  const pitched = () => st.data.notes.filter((n) => n.centre != null);
+  const svgEl = () => ui.plot.querySelector('svg');
+  const timeAt = (clientX) => { const r = svgEl().getBoundingClientRect(); return (clientX - r.left - st.g.G) / st.g.pps; };
+  const noteById = (id) => st.data.notes.find((x) => x.id === id);
+
+  function onPlotDown(e) {
+    if (e.button !== 0 || !st || !st.data) return;
+    const grp = e.target.closest && e.target.closest('[data-note]');
+    const n = grp && noteById(grp.dataset.note);
+    if (!n || n.centre == null) return;
+    const d = st.dec[n.id];
+    const now = Date.now(), ld = st.lastDown;
+    st.lastDown = { t: now, x: e.clientX, y: e.clientY, id: n.id };
+    const dbl = !!(ld && ld.id === n.id && now - ld.t < 450 && Math.hypot(e.clientX - ld.x, e.clientY - ld.y) < 6);   // a double-click (no drag) splits where it lands
+    st.drag = { n, d, x0: e.clientX, y0: e.clientY, c0: d.cents || 0, m0: d.ms || 0, mode: null, cents: d.cents || 0, ms: d.ms || 0, grp, dbl, atX: e.clientX };
+    document.addEventListener('pointermove', onDragMove);
+    document.addEventListener('pointerup', onDragEnd);
+    document.addEventListener('pointercancel', onDragCancel);
+  }
+  function endDragListeners() {
+    document.removeEventListener('pointermove', onDragMove);
+    document.removeEventListener('pointerup', onDragEnd);
+    document.removeEventListener('pointercancel', onDragCancel);
+  }
+  function onDragMove(e) {
+    const D = st && st.drag;
+    if (!D) return;
+    const dx = e.clientX - D.x0, dy = e.clientY - D.y0;
+    if (!D.mode) {
+      if (Math.hypot(dx, dy) < 4) return;
+      D.mode = Math.abs(dy) >= Math.abs(dx) ? 'pitch' : 'time';
+    }
+    const fine = e.shiftKey ? 0.2 : 1;
+    const g = st.g, n = D.n, nh = clamp(g.rowH * 0.72, 9, 15), y = g.T + (g.hi - n.centre) * g.rowH, x0 = g.G + n.t0 * g.pps;
+    if (D.mode === 'pitch') {                 // 2 cents a pixel, a fifth of that with Shift; never past the limit, never snapped
+      D.cents = r1(clamp(D.c0 - dy * 2 * fine, -maxShift(), maxShift()));
+      let t = D.grp.querySelector('.ta-target');
+      if (!t) { t = svg('path', { class: 'ta-target' }); D.grp.append(t); }
+      const ty = g.T + (g.hi - (n.centre + D.cents / 100)) * g.rowH;
+      t.setAttribute('d', 'M' + x0 + ' ' + ty.toFixed(1) + ' H' + (x0 + Math.max(6, (n.t1 - n.t0) * g.pps)));
+      const capped = Math.abs(D.c0 - dy * 2 * fine) > maxShift();
+      say(n.note + ': ' + fmtC(D.cents) + (capped ? ' (the most; turn on “Allow bigger moves” to go further)' : ''));
+    } else {                                  // 1 pixel of drag is 1 pixel of time (a fifth with Shift), at most 80 ms
+      D.ms = r1(clamp(D.m0 + dx / g.pps * 1000 * fine, -LIM.nudgeMs, LIM.nudgeMs));
+      let t = D.grp.querySelector('.ta-target');
+      if (!t) { t = svg('path', { class: 'ta-target' }); D.grp.append(t); }
+      const nx = x0 + D.ms / 1000 * g.pps;
+      t.setAttribute('d', 'M' + nx.toFixed(1) + ' ' + (y - nh / 2 - 2).toFixed(1) + ' V' + (y + nh / 2 + 2).toFixed(1));
+      say(n.note + ': start ' + fmtMs(D.ms));
+    }
+  }
+  function onDragEnd() {
+    const D = st && st.drag;
+    endDragListeners();
+    if (!D) return;
+    st.drag = null;
+    if (!D.mode) {
+      if (D.dbl) {
+        st.lastDown = null; st.noClick = true;
+        setTimeout(() => { if (st) st.noClick = false; }, 0);
+        st.sel = D.n.id; st.sel2 = null;
+        splitNote(D.n, timeAt(D.atX));
+      }
+      return;
+    }
+    st.noClick = true;
+    setTimeout(() => { if (st) st.noClick = false; }, 0);
+    const patch = { skip: false };
+    if (D.mode === 'pitch') patch.cents = D.cents; else patch.ms = D.ms;
+    if ((D.mode === 'pitch' && D.cents === D.c0 && !D.d.skip) || (D.mode === 'time' && D.ms === D.m0 && !D.d.skip)) { drawAll(); return; }
+    st.sel = D.n.id; st.sel2 = null;
+    setDec(D.n, patch);
+    const el = ui.plot.querySelector('[data-note="' + D.n.id + '"]');
+    if (el && el.focus) el.focus({ preventScroll: true });
+    audition(D.n);
+  }
+  function onDragCancel() {
+    endDragListeners();
+    if (st) { st.drag = null; drawAll(); }
+  }
+  /* the one-note listen: only [note - 0.25 s, note + 0.25 s] is rendered, so it answers quickly */
+  function audition(n) { if (!st || st.busy) return; playRange('tuned', Math.max(0, n.t0 - 0.25), n.t1 + 0.25); }
+
+  /* keyboard: ↑ ↓ move pitch 5 cents (Shift 1), Alt + ← → move the start 5 ms (Shift 1) */
+  function bump(n, kind, dir, fine) {
+    const d = st.dec[n.id], step = fine ? 1 : 5;
+    if (kind === 'pitch') setDec(n, { skip: false, cents: r1(clamp((d.cents || 0) + dir * step, -maxShift(), maxShift())) });
+    else setDec(n, { skip: false, ms: r1(clamp((d.ms || 0) + dir * step, -LIM.nudgeMs, LIM.nudgeMs)) });
+  }
+
+  function splitNote(n, at) {
+    if (!n || n.centre == null) { say('Select a sung note to split.', true); return; }
+    const t = r4(at);
+    if (t - n.t0 < LIM.minNoteS || n.t1 - t < LIM.minNoteS) { say('Too close to the edge: a note can’t be shorter than 30 ms. Pick a spot nearer the middle.', true); return; }
+    pushUndo();
+    const b = JSON.parse(JSON.stringify(n));
+    b.id = 's' + (++st.seq) + '-' + n.id; b.t0 = t; b.t1 = n.t1;
+    n.t1 = t;
+    st.dec[b.id] = Object.assign({}, st.dec[n.id], { ms: 0 });
+    st.data.notes.splice(st.data.notes.indexOf(n) + 1, 0, b);
+    st.sel = n.id; st.sel2 = null;
+    say('Split at ' + fmtT(t) + '. Drag either half, or press J to join them again.');
+    drawAll();
+  }
+  const r4 = (v) => Math.round(v * 10000) / 10000;
+  function splitSelected() {
+    const n = noteById(st.sel);
+    if (!n) { say('Click a note first, then split it (S, or double-click where to cut).', true); return; }
+    const t = st.ptrT != null && st.ptrT > n.t0 && st.ptrT < n.t1 ? st.ptrT : (n.t0 + n.t1) / 2;
+    splitNote(n, t);
+  }
+  const RANK = { alone: 0, ok: 1, fix: 2, ask: 3, flag: 4 };
+  function joinNotes(a, b) {
+    const ps = pitched(), ia = ps.indexOf(a), ib = ps.indexOf(b);
+    if (ia < 0 || ib < 0 || Math.abs(ia - ib) !== 1) { say('Pick two notes next to each other to join them.', true); return; }
+    if (ia > ib) { const t = a; a = b; b = t; }
+    pushUndo();
+    const la = a.t1 - a.t0, lb = b.t1 - b.t0, da = st.dec[a.id], db = st.dec[b.id];
+    const keep = (RANK[b.action] > RANK[a.action]) ? b : a;
+    const centre = (a.centre * la + b.centre * lb) / (la + lb);
+    const j = Object.assign({}, JSON.parse(JSON.stringify(keep)), { id: a.id, t0: a.t0, t1: b.t1, centre: r4(centre) });
+    j.note = midiName(centre);
+    j.cents_off = r1((centre - Math.round(centre)) * 100); j.abs_cents = Math.abs(j.cents_off);
+    st.dec[a.id] = { skip: da.skip && db.skip, cents: r1(clamp((da.cents * la + db.cents * lb) / (la + lb), -maxShift(), maxShift())),
+      db: r1((da.db * la + db.db * lb) / (la + lb)), ms: da.ms || 0 };
+    delete st.dec[b.id];
+    const L = st.data.notes;
+    L.splice(L.indexOf(a), 1, j);
+    L.splice(L.indexOf(b), 1);
+    st.sel = j.id; st.sel2 = null;
+    say('Joined into one note, ' + fmtT(j.t0) + '–' + fmtT(j.t1) + '.');
+    drawAll();
+  }
+  function joinSelected() {
+    const a = noteById(st.sel);
+    let b = noteById(st.sel2);
+    if (a && !b) {                              // one note picked: join it with the next one
+      const ps = pitched(), i = ps.indexOf(a);
+      b = ps[i + 1];
+      if (!b) { say('Select two neighbouring notes (Shift-click the second), then press J.', true); return; }
+    }
+    if (!a || !b) { say('Select two neighbouring notes (Shift-click the second), then press J.', true); return; }
+    joinNotes(a, b);
+  }
+  function extendSel(dir) {
+    const ps = pitched();
+    const cur = noteById(st.sel2) || noteById(st.sel);
+    if (!cur) return;
+    const i = ps.indexOf(cur) + dir;
+    if (i < 0 || i >= ps.length) return;
+    if (!st.sel) st.sel = ps[i].id; else st.sel2 = ps[i].id === st.sel ? null : ps[i].id;
+    drawAll();
+  }
+
+  /* right-click menu on a note */
+  function closeMenu() { if (ui.menu) { ui.menu.remove(); ui.menu = null; } }
+  function onPlotMenu(e) {
+    const grp = e.target.closest && e.target.closest('[data-note]');
+    const n = grp && noteById(grp.dataset.note);
+    if (!n || n.centre == null) return;
+    e.preventDefault();
+    st.sel = n.id; st.sel2 = null;
+    st.ptrT = timeAt(e.clientX);
+    const at = clamp(st.ptrT, n.t0, n.t1);
+    drawAll();
+    closeMenu();
+    const ps = pitched(), i = ps.indexOf(n);
+    const item = (label, key, fn, off) => h('button.ta-mi', { type: 'button', role: 'menuitem', disabled: !!off, onclick: () => { closeMenu(); fn(); } }, h('span', null, label), key ? h('kbd', null, key) : null);
+    ui.menu = h('div.ta-menu', { role: 'menu', 'aria-label': 'Note actions' },
+      item('Split here', 'S', () => splitNote(noteById(n.id), at)),
+      item('Join with next note', 'J', () => { const nx = pitched()[pitched().indexOf(noteById(n.id)) + 1]; if (nx) joinNotes(noteById(n.id), nx); }, !ps[i + 1]),
+      item('Leave as sung', '⌫', () => setDec(noteById(n.id), { skip: true })));
+    ui.menu.style.left = Math.min(e.clientX, innerWidth - 190) + 'px';
+    ui.menu.style.top = Math.min(e.clientY, innerHeight - 120) + 'px';
+    root.append(ui.menu);
+    const f = ui.menu.querySelector('button:not([disabled])');
+    if (f) f.focus();
+  }
+  function onMenuKey(e) {
+    if (!ui.menu || !ui.menu.contains(e.target)) return false;
+    const items = Array.from(ui.menu.querySelectorAll('button:not([disabled])')), i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); return true; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); return true; }
+    return false;
+  }
+
+  /* "Allow bigger moves": off by default. Turning it off puts every move back within 25 cents. */
+  function setBig(on) {
+    pushUndo();
+    st.big = !!on;
+    if (!on) Object.keys(st.dec).forEach((k) => { st.dec[k].cents = clamp(st.dec[k].cents || 0, -LIM.maxShift, LIM.maxShift); });
+    ui.big.checked = st.big;
+    say(on ? 'Bigger moves are on: up to ' + LIM.bigShift + ' cents a note. The human feel is yours to protect.' : 'Back to the gentle limit: ' + LIM.maxShift + ' cents a note.');
+    drawAll();
+  }
+
+  /* "Align to…": pull note starts part of the way toward another clip's onsets */
+  function guideClips() {
+    const out = [], tr = (HX.S && HX.S.session && HX.S.session.tracks) || [];
+    tr.forEach((t) => (t.clips || []).forEach((c) => {
+      const p = c.sourcePath || c.path || '';
+      if (c.kind === 'audio' && c.id !== st.clip.id && /^([A-Za-z]:)?[\\/]/.test(p)) out.push({ track: t, clip: c, path: p });
+    }));
+    return out;
+  }
+  function offsetFor(g) {
+    const bpm = Number((HX.S.session && HX.S.session.tempo) || 120);
+    return ((g.start || 0) - (g.offs || 0) - ((st.clip.start || 0) - (st.clip.offs || 0))) * 60 / bpm;   // seconds to add to a guide time to get this clip's file time
+  }
+  async function alignTo(guidePath, offsetS, label) {
+    if (!st || !st.data || st.busy) return;
+    closeMenu();
+    busy('Listening to “' + (label || 'the guide') + '”…');
+    const mine = st;
+    try {
+      const notes = pitched().filter((n) => !st.dec[n.id].skip).map((n) => ({ id: n.id, t0: n.t0 }));
+      const r = await api('/api/daw/tune-align/align', { guide: guidePath, notes, offset_s: offsetS || 0 });
+      if (st !== mine) return;
+      busy(null);
+      if (!r.suggestions.length) { say('No note starts within ' + LIM.alignNearMs + ' ms of that clip, so nothing moved. Align only pulls starts that are already close.'); drawAll(); return; }
+      pushUndo();
+      r.suggestions.forEach((x) => { const d = st.dec[x.id]; if (d) { d.ms = clamp(x.nudge_ms, -LIM.nudgeMs, LIM.nudgeMs); d.skip = false; } });
+      say('Pulled ' + r.suggestions.length + ' note start' + (r.suggestions.length === 1 ? '' : 's') + ' halfway toward ' + (label || 'the guide') + '. Nothing is snapped: Undo or drag any note to adjust.');
+      drawAll();
+    } catch (e) {
+      if (st !== mine) return;
+      busy(null);
+      say(HX.cleanEngineError ? HX.cleanEngineError(e.message || e) : (e.message || String(e)), true);
+    }
+  }
+  function openAlignMenu() {
+    closeMenu();
+    const gs = guideClips();
+    const r = ui.alignBtn.getBoundingClientRect();
+    ui.menu = h('div.ta-menu', { role: 'menu', 'aria-label': 'Align to' },
+      h('div.ta-mh', null, 'Pull note starts toward…'),
+      gs.length ? gs.map((g) => h('button.ta-mi', { type: 'button', role: 'menuitem', onclick: () => alignTo(g.path, offsetFor(g.clip), g.clip.name || g.track.name) },
+        h('span', null, (g.track.name || 'Track') + ' · ' + (g.clip.name || 'clip'))))
+        : h('div.ta-mn', null, 'No other audio clip with a file in this session. Add the clip to follow (a lead vocal or drums), then try again.'),
+      h('div.ta-mn', null, 'Only starts within ' + LIM.alignNearMs + ' ms are pulled, halfway. Nothing snaps to a grid.'));
+    ui.menu.style.left = Math.min(r.left, innerWidth - 290) + 'px';
+    ui.menu.style.bottom = (innerHeight - r.top + 4) + 'px';
+    ui.menu.style.top = 'auto';
+    root.append(ui.menu);
+    const f = ui.menu.querySelector('button');
+    if (f) f.focus(); else ui.alignBtn.focus();
+  }
+
   /* ── listening: a rendered preview of the original or the tuned clip ── */
   async function previewUrl(which, t0, t1) {
     const edits = which === 'tuned' ? effectiveEdits() : [];
     const path = st.path, keep = st.formants;
-    const key = JSON.stringify([path, edits, keep, t0 == null ? null : r1(t0), t1 == null ? null : r1(t1)]);
+    const key = JSON.stringify([path, edits, keep, st.big, t0 == null ? null : r1(t0), t1 == null ? null : r1(t1)]);
     if (urlCache.has(key)) return urlCache.get(key);
-    const rep = await api('/api/daw/tune-align/preview', { path, edits, keep_formants: keep, t0: t0 == null ? undefined : Math.max(0, t0), t1: t1 == null ? undefined : t1 });
+    const rep = await api('/api/daw/tune-align/preview', { path, edits, keep_formants: keep, allow_bigger: st.big, t0: t0 == null ? undefined : Math.max(0, t0), t1: t1 == null ? undefined : t1 });
     const r = await fetch('/api/daw/tune-align/audio?f=' + encodeURIComponent(rep.out), { headers: { 'X-Hypnomix': window.HX_TOKEN || '' }, cache: 'no-store' });
     if (!r.ok) throw new Error('the preview could not be played: press Play again');
     const url = URL.createObjectURL(await r.blob());
@@ -426,7 +708,7 @@
     const mine = st;
     try {
       const span = clipSpan();
-      const rep = await api('/api/daw/tune-align/apply', { path: st.path, out: tunedPath(), edits, keep_formants: st.formants, preserve_vibrato: true, span_s: span || undefined });
+      const rep = await api('/api/daw/tune-align/apply', { path: st.path, out: tunedPath(), edits, keep_formants: st.formants, allow_bigger: st.big, preserve_vibrato: true, span_s: span || undefined });
       const out = rep.out;
       let placed = false, one = false;
       const f = HX.findClip && HX.findClip(st.clip.id);
@@ -477,6 +759,16 @@
     ui.undoBtn = h('button.btn.sm', { type: 'button', 'data-info': 'Undo your last choice in this editor (⌘Z)', onclick: () => undo(false) }, '↶ Undo');
     ui.applyBtn = h('button.btn.sm.primary#taApply', { type: 'button', 'data-info': 'Write "<clip> (tuned).wav" next to the original and add it as a new track. The original is never changed', onclick: apply }, 'Apply gentle fixes');
     ui.closeBtn = h('button.btn.sm.ta-x', { type: 'button', 'aria-label': 'Close Tune & Align', 'data-info': 'Close (Esc)', onclick: close }, '✕');
+    ui.splitBtn = h('button.btn.sm', { type: 'button', 'data-info': 'Cut the selected note in two where the pointer is (S), or double-click the note where you want the cut', onclick: splitSelected }, 'Split ', h('kbd', null, 'S'));
+    ui.joinBtn = h('button.btn.sm', { type: 'button', 'data-info': 'Join the selected note with its neighbour: Shift-click the second note, then press J', onclick: joinSelected }, 'Join ', h('kbd', null, 'J'));
+    ui.alignBtn = h('button.btn.sm#taAlign', { type: 'button', 'aria-haspopup': 'menu', 'data-info': 'Pull note starts part of the way toward another clip (a lead vocal or drums). Gentle: only starts within 60 ms, halfway', onclick: openAlignMenu }, 'Align to…');
+    ui.big = h('input', { type: 'checkbox', id: 'taBig', onchange: (e) => setBig(e.target.checked) });
+    ui.tools = h('div.ta-tools', { role: 'toolbar', 'aria-label': 'Edit notes' },
+      h('div.seg', { role: 'group', 'aria-label': 'Cut and join' }, ui.splitBtn, ui.joinBtn),
+      ui.alignBtn,
+      h('label', { 'data-info': 'Off: a note moves 25 cents at most, the gentle limit. On: up to 100 cents when you drag or set it yourself' }, ui.big, 'Allow bigger moves'),
+      h('span.ta-sp'),
+      h('span.ta-tip', null, 'Drag a note up or down for pitch, sideways for its start. Shift = fine.'));
     ui.summary = h('div.ta-summary', { 'aria-live': 'polite' });
     ui.plot = h('div.ta-plot');
     ui.plotWrap = h('div.ta-plotwrap', null, ui.plot);
@@ -491,23 +783,45 @@
     root = h('section.ta-panel#taPanel', { role: 'region', 'aria-label': 'Tune & Align', tabindex: '-1', hidden: true },
       h('div.ta-head', null, ui.title, ui.clipChip, ui.keyChip, ui.modes, h('span.ta-sp'), ui.ab, ui.playBtn, ui.mixBtn, ui.undoBtn, ui.applyBtn, ui.closeBtn),
       h('div.ta-sub', null, ui.summary, opts),
+      ui.tools,
       h('div.ta-body', null, ui.plotWrap, ui.side),
       h('div.ta-foot', null, h('span.ta-limits', null, 'Gentle by design: only notes more than ' + LIM.minOff + ' cents out are moved, part of the way, by ' + LIM.maxShift +
         ' cents at most. Level changes stay within ' + LIM.levelMax + ' dB. Vibrato and slides are kept. Nothing is snapped to a grid.'), ui.status),
       ui.busy);
     root.addEventListener('keydown', onKey);
+    ui.plot.addEventListener('pointerdown', onPlotDown);
+    ui.plot.addEventListener('pointermove', (e) => { if (st && st.g && svgEl()) st.ptrT = timeAt(e.clientX); });
+    ui.plot.addEventListener('contextmenu', onPlotMenu);
+    root.addEventListener('pointerdown', (e) => { if (ui.menu && !ui.menu.contains(e.target) && e.target !== ui.alignBtn) closeMenu(); });
     document.body.append(root);
   }
   function onKey(e) {
     if (!st || e.target.matches('input[type=text],input[type=number]')) return;
     const k = e.key;
-    if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if (k === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      if (st.drag) { onDragCancel(); return; }
+      if (ui.menu) { closeMenu(); return; }
+      close(); return;
+    }
+    if (onMenuKey(e)) return;
     if ((e.metaKey || e.ctrlKey) && (k === 'z' || k === 'Z')) { e.preventDefault(); e.stopPropagation(); undo(e.shiftKey); return; }
-    if (e.metaKey || e.ctrlKey || e.altKey || !st.data) return;
+    if (e.metaKey || e.ctrlKey || !st.data) return;
+    const sn = st.data.notes.find((x) => x.id === st.sel);
+    if (e.altKey && (k === 'ArrowLeft' || k === 'ArrowRight') && sn && sn.centre != null && !e.target.matches('input[type=range]')) {
+      e.preventDefault(); bump(sn, 'time', k === 'ArrowRight' ? 1 : -1, e.shiftKey); return;
+    }
+    if (e.altKey) return;
     if (e.target.matches('input[type=range],input[type=checkbox]') && (k === ' ')) return;
-    const n = st.data.notes.find((x) => x.id === st.sel);
-    if (k === 'ArrowRight') { e.preventDefault(); stepSel(1); }
-    else if (k === 'ArrowLeft') { e.preventDefault(); stepSel(-1); }
+    const n = sn;
+    if ((k === 'ArrowUp' || k === 'ArrowDown') && n && n.centre != null && !e.target.matches('input[type=range],select')) {
+      e.preventDefault(); bump(n, 'pitch', k === 'ArrowUp' ? 1 : -1, e.shiftKey);
+    }
+    else if (k === 's' || k === 'S') { if (!e.target.matches('input')) { e.preventDefault(); splitSelected(); } }
+    else if (k === 'j' || k === 'J') { if (!e.target.matches('input')) { e.preventDefault(); joinSelected(); } }
+    else if (e.shiftKey && (k === 'ArrowRight' || k === 'ArrowLeft')) { e.preventDefault(); extendSel(k === 'ArrowRight' ? 1 : -1); }
+    else if (k === 'ArrowRight') { e.preventDefault(); st.sel2 = null; stepSel(1); }
+    else if (k === 'ArrowLeft') { e.preventDefault(); st.sel2 = null; stepSel(-1); }
     else if (k === ' ' && !e.target.matches('button')) { e.preventDefault(); audio ? stopPlay() : playRange(st.ab); }
     else if ((k === 'Backspace' || k === 'Delete') && n && n.centre != null) { e.preventDefault(); setDec(n, { skip: true }); }
     else if (k === 'Enter' && n && n.centre != null && !e.target.matches('button,[role=button]')) {
@@ -550,6 +864,8 @@
     document.documentElement.classList.remove('ta-open');
     urlCache.forEach((u) => URL.revokeObjectURL(u));
     urlCache.clear();
+    closeMenu();
+    if (st) endDragListeners();
     const back = st && st.opener;
     st = null;
     if (back && back.focus && document.contains(back)) back.focus();
@@ -563,7 +879,7 @@
     if (!root) build();
     if (st) stopPlay();
     st = { clip, path, mode: 'natural', ab: 'tuned', data: null, dec: {}, undo: [], redo: [], sel: null, fixPitch: true, fixLevel: true,
-      formants: true, busy: false, opener: opener || document.activeElement, chords: null };
+      formants: true, big: false, sel2: null, seq: 0, drag: null, noClick: false, ptrT: null, busy: false, opener: opener || document.activeElement, chords: null };
     ui.clipChip.textContent = clip.name || path.split(/[\\/]/).pop();
     ui.keyChip.hidden = true;
     ui.plot.replaceChildren(); ui.summary.replaceChildren(); ui.side.replaceChildren(); say('');
@@ -613,5 +929,5 @@
     return h('button.btn.sm#clipTuneBtn', { type: 'button', 'data-info': 'Gently fix out-of-tune notes and uneven levels in this clip, with a before/after listen. The original is never changed',
       onclick: (e) => open(null, c, e.currentTarget) }, 'Tune…');
   }
-  HX.tuneAlign = { open, openFile, close, menuItems, button, limits: LIM, isOpen: () => !!(root && !root.hidden) };
+  HX.tuneAlign = { open, openFile, close, menuItems, button, limits: LIM, alignTo, splitNote: (id, t) => splitNote(noteById(id), t), isOpen: () => !!(root && !root.hidden) };
 })();
