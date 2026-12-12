@@ -8,9 +8,14 @@ on:
   workflow_dispatch:
   push:
     paths: [".github/workflows/linux-probe.yml"]    # also when this file changes (a manual run needs it on main first)
+    branches-ignore: ["dependabot/**"]              # a Dependabot bump of this file must not spend five runners
 
 permissions:
   contents: read
+
+concurrency:
+  group: linux-probe-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   unittest:
@@ -23,6 +28,7 @@ jobs:
     env:
       CI: "true"
       PYTHONIOENCODING: utf-8
+      PYTHONFAULTHANDLER: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2

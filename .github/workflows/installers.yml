@@ -27,6 +27,8 @@ jobs:
     # Defaults to GitHub's hosted Apple-silicon macOS 15 runner (less congested than macos-latest / macos-26);
     # set repo variable MAC_RUNNER (e.g. "self-hosted") to route builds to a local Apple-silicon Mac.
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
+    # a starved or stuck runner stops here instead of holding the release for GitHub's default 6 hours (builds take 27-42 min)
+    timeout-minutes: 75
     env:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
       HAS_NOTARY: ${{ secrets.APPLE_APP_PASSWORD != '' }}
@@ -118,6 +120,7 @@ jobs:
   windows:
     # Defaults to GitHub's hosted Windows runner; set repo variable WIN_RUNNER (e.g. "self-hosted") if desired.
     runs-on: ${{ vars.WIN_RUNNER || 'windows-latest' }}
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

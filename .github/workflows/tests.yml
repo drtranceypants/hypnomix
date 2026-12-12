@@ -31,6 +31,12 @@
 # warning that names it. The tests that check what HypnoMix says when it is missing run everywhere
 # (tests/test_fix_portability.py). A skip here is not a pass: read the warning.
 #
+# PYTHONFAULTHANDLER=1 in every test job: a native crash (numba/llvmlite on 3.9, a Windows access violation) prints the
+# Python stack of every thread instead of nothing, and tools/fasttest.py names the file a dead group was running and runs
+# the files it never reached in a fresh group. The nightly `unittest-shuffle` job deals the files into groups in a random
+# order (fasttest --shuffle, the seed is the run id and is printed), so a test that passes only after another one fails
+# there first. It runs on Windows: the Mac runners are the scarce ones, and this workflow never uses Linux (above).
+#
 # Every run step says `shell: bash` (Git Bash on Windows), so one script serves both systems. The first step turns off
 # core.autocrlf before the checkout: the Windows image would otherwise write CRLF into the repository's shell scripts, and the
 # tests that run them (and the ones that read files as bytes) would see a carriage return at the end of every line.
@@ -97,6 +103,8 @@ jobs:
       PY: ${{ matrix.os == 'windows-latest' && '.venv/Scripts/python.exe' || '.venv/bin/python' }}
       # a pipe on Windows is cp1252 otherwise (a console is not); the app sets this for the commands it runs too
       PYTHONIOENCODING: utf-8
+      # a native crash prints every thread's Python stack (header)
+      PYTHONFAULTHANDLER: "1"
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
@@ -187,6 +195,7 @@ jobs:
       matrix:
         python: ["3.9", "3.12"]
     env:
+      PYTHONFAULTHANDLER: "1"
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
@@ -210,24 +219,91 @@ jobs:
 
   ui-browser-geometry:
     # Real-browser Playwright UI geometry, mixer 0 dB alignment, popover hit-test, and plug-and-play hotkey gate
-    # across the native HypnoMix Studio layout and all 6 DAW emulators.
+    # across the native HypnoMix Studio layout and all 6 DAW emulators; plus the chaos suite: every main view in both
+    # themes at two window sizes with zero page errors, zero console errors, zero failed 5xx requests, hit-tested
+    # buttons, Escape closing popovers, and view-switch latency and DOM-growth budgets (test_browser_chaos_and_perf_v170).
+    # HX_BROWSER_JOB=1 makes a missing Playwright or browser FAIL these files instead of skipping them: a skip says OK.
+    # Playwright's browsers are cached in ~/.cache/ms-playwright (PLAYWRIGHT_BROWSERS_PATH), keyed by Playwright's version.
     needs: already-tested
     if: needs.already-tested.outputs.done != 'true'
     runs-on: ${{ (github.event_name != 'pull_request' && vars.MAC_RUNNER) || 'macos-15' }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       CI: "true"
       PYTHONIOENCODING: utf-8
+      PYTHONFAULTHANDLER: "1"
+      HX_BROWSER_JOB: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
           enable-cache: true
           cache-dependency-glob: "pyproject.toml"
-      - name: Install Playwright Chromium & run real-browser UI geometry gates
+      - name: Which Playwright (the browser cache is keyed by it)
+        id: pw
         shell: bash
         run: |
+          v="$(uv run --no-project --with playwright python -c "import importlib.metadata as m; print(m.version('playwright'))")"
+          echo "Playwright $v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright's browsers
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.pw.outputs.version }}
+      - name: Install Playwright Chromium & run real-browser UI geometry and chaos gates
+        shell: bash
+        run: |
+          export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
           uv run --no-project --with playwright --with pytest python -m playwright install chromium
-          uv run --no-project --with playwright --with pytest pytest -q \
+          uv run --no-project --with playwright --with pytest pytest -q -rs \
             tests/test_daw_ui_geometry_browser.py \
-            tests/test_daw_emulator_geometry_browser.py
+            tests/test_daw_emulator_geometry_browser.py \
+            tests/test_browser_chaos_and_perf_v170.py
+
+  unittest-shuffle:
+    # Nightly (and by hand): the suite with its files dealt into groups in a random order (header), on Windows, 3.12.
+    # The seed is this run's id; the log prints it, and `python tools/fasttest.py --shuffle SEED --shard i/5` repeats it.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    env:
+      CI: "true"
+      PY: .venv/Scripts/python.exe
+      PYTHONIOENCODING: utf-8
+      PYTHONFAULTHANDLER: "1"
+    steps:
+      - name: Keep line endings as in the repository (Windows checks out CRLF by default)
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+      - name: Cache Chocolatey downloads (Windows)
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ~/AppData/Local/Temp/chocolatey
+          key: choco-${{ runner.os }}-${{ runner.arch }}-ffmpeg-v1
+          restore-keys: |
+            choco-${{ runner.os }}-${{ runner.arch }}-
+      - name: System programs the tests use (ffmpeg)
+        shell: bash
+        run: |
+          command -v node >/dev/null || { echo "::error::Node.js is not on this runner: the page and device script tests would be skipped"; exit 1; }
+          if ! command -v ffmpeg >/dev/null 2>&1; then choco install ffmpeg -y --no-progress; fi
+      - name: Install hypnomix with the Assistant extra
+        shell: bash
+        run: |
+          uv venv --python 3.12
+          uv pip install -e ".[assistant]"
+      - name: Run the tests in a shuffled order
+        shell: bash
+        run: |
+          echo "shuffle seed ${{ github.run_id }} (repeat: python tools/fasttest.py --runner unittest --jobs 3 --shard ${{ matrix.shard }}/5 --shuffle ${{ github.run_id }})"
+          "$PY" tools/fasttest.py --runner unittest --jobs 3 --shard ${{ matrix.shard }}/5 --shuffle ${{ github.run_id }}

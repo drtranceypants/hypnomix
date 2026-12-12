@@ -9,6 +9,8 @@
     python tools/fasttest.py --record             run everything, then rewrite tests/.durations.json
     python tools/fasttest.py --runner unittest    use unittest (the default is pytest when it is installed)
     python tools/fasttest.py --shard 2/3          the second of three fixed slices (CI runs one slice per job)
+    python tools/fasttest.py --shuffle 1234       files dealt into groups in a random order fixed by the seed (catches order coupling)
+    python tools/fasttest.py --file-timeout 120   stop a test file that runs longer than 120 s (default 300), and go on
 
 How it works. The test FILES are dealt into groups so that each group should take about the same time (the times are in
 tests/.durations.json; a file without one gets the median). Every group is its own child process with its OWN scratch
@@ -22,13 +24,22 @@ entry another process wrote first, and numba itself writes each file through a t
 sees half a file. The first run compiles (librosa needs 15 s or more); later runs load the result. Matplotlib's font cache
 (MPLCONFIGDIR) is kept there too: with a fresh HOME per group every child process would otherwise rebuild it (10 s or more).
 
+CRASH FORENSICS. Every child runs with PYTHONFAULTHANDLER=1 (a segfault or abort prints every thread's Python stack) and
+unbuffered output. When a group's child dies before its summary (a native crash, an abort, os._exit, or a file stopped by
+--file-timeout), the reader names the file whose test was running ("group g2 DIED (exit 139) while running test_x.py;
+re-running 17 remaining files"), fails that one file only, and runs the files the child never reached in a fresh group,
+so one crash can never hide the results of the files after it. A crash before any test started (while importing) is
+found by halving the unreached files until the one that crashes is alone.
+
 The exit status is 0 only when every test passed.
 """
 import argparse
 import json
 import os
 import re
+import random
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -98,6 +109,26 @@ def shard_of(files, spec, w):
     return sorted(slices[i - 1])
 
 
+def shuffled(files, seed):
+    """The files in a random order that the seed fixes (test_00_isolation stays first: it checks the isolation itself)."""
+    first = [f for f in files if f.startswith("test_00")]
+    rest = sorted(f for f in files if not f.startswith("test_00"))
+    random.Random(seed).shuffle(rest)
+    return first + rest
+
+
+def shuffled_deal(files, n, seed):
+    """--shuffle: files dealt round-robin into n groups from a seeded random order, kept in that order inside each group,
+    so a different seed puts different files side by side in one process, in a different order."""
+    order = shuffled(files, seed)
+    first = [f for f in order if f.startswith("test_00")]
+    rest = [f for f in order if not f.startswith("test_00")]
+    bins = [list(first) for _ in range(max(1, min(n, len(rest))))]
+    for i, f in enumerate(rest):
+        bins[i % len(bins)].append(f)
+    return [b for b in bins if b]
+
+
 # ------------------------------------------------------------------ --changed
 def git(*args):
     r = subprocess.run(["git", *args], cwd=str(REPO), capture_output=True, text=True, encoding="utf-8")
@@ -156,6 +187,15 @@ class Group:
         self.rc = None
         self.logfile = None
         self.todo = list(files)
+        self.reruns = []            # the fresh groups that ran this group's files after it died (crash forensics)
+        self.died = None            # (exit status, the file it was running or None) when the child died mid-run
+
+    def tree(self):
+        """This group and every re-run group under it."""
+        out = [self]
+        for r in self.reruns:
+            out += r.tree()
+        return out
 
 
 def child_env(scratch, numba_dir, mpl_dir):
@@ -168,7 +208,10 @@ def child_env(scratch, numba_dir, mpl_dir):
     env.update(HOME=str(home), USERPROFILE=str(home), HYPNOMIX_HOME=str(scratch / "hm"),
                HYPNOMIX_APP_HOME=str(scratch / "app"), TMPDIR=str(scratch / "tmp"), TEMP=str(scratch / "tmp"),
                TMP=str(scratch / "tmp"), NUMBA_CACHE_DIR=str(numba_dir), MPLCONFIGDIR=str(mpl_dir), HYPNOMIX_DISKCARE="off", CI="true",
-               PYTHONIOENCODING="utf-8", PYTHONUTF8="1", PYTHONPATH=str(REPO) + os.pathsep + env.get("PYTHONPATH", ""))
+               PYTHONIOENCODING="utf-8", PYTHONUTF8="1", PYTHONPATH=str(REPO) + os.pathsep + env.get("PYTHONPATH", ""),
+               # a native crash (segfault, abort) prints every thread's Python stack instead of nothing, and nothing the
+               # child printed before it died is lost in a buffer: the log then names the test that was running
+               PYTHONFAULTHANDLER="1", PYTHONUNBUFFERED="1")
     return env
 
 
@@ -179,17 +222,103 @@ def command(runner, files):
     return [sys.executable, "-u", "-m", "unittest", "-v", *["tests." + f[:-3] for f in files]]
 
 
-def run_group(g, runner, scratch_root, numba_dir, progress, total, done_files):
+# what the runner prints as a test STARTS (before its result): the file a dead or hung child was running
+PYTEST_START = re.compile(r"^(tests/test_\w+\.py)::\S")
+PYTEST_DONE = re.compile(r"^=+ .*\b(?:passed|failed|error|errors|skipped|deselected|no tests ran)\b.* in [\d.]+s")
+FILE_TIMEOUT = 300.0          # --file-timeout: seconds one test file may run before the child is stopped
+MAX_RERUN_DEPTH = 12          # crash forensics never re-runs deeper than this (each level removes a file or halves the set)
+
+
+def run_group(g, runner, scratch_root, numba_dir, progress, total, done_files, file_timeout=FILE_TIMEOUT, depth=0):
     """run_group_inner, but a crash of this reader is a failure in the summary, never a silent pass."""
     try:
-        run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_files)
+        run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_files, file_timeout, depth)
     except Exception as e:                                  # noqa: BLE001
         import traceback
         g.failures.append(f"{g.name}::(fasttest itself failed: {e!r}) " + traceback.format_exc().replace("\n", " | "))
         g.counts["failed"] += 1
 
 
-def run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_files):
+def _stop(proc):
+    """Stop a hung child: SIGABRT first where there is one, so faulthandler prints every thread's stack, then kill."""
+    try:
+        if hasattr(signal, "SIGABRT") and os.name != "nt":
+            proc.send_signal(signal.SIGABRT)
+            try:
+                proc.wait(timeout=10)
+                return
+            except subprocess.TimeoutExpired:
+                pass
+        proc.kill()
+    except OSError:
+        pass
+
+
+def _fatal_excerpt(text, limit=14):
+    """The faulthandler report in a log, if there is one: the lines from 'Fatal Python error' (or 'Thread 0x') on."""
+    i = max(text.rfind("Fatal Python error"), -1)
+    if i < 0:
+        i = text.find("Thread 0x")
+    if i < 0:
+        i = text.find("Current thread 0x")
+    if i < 0:
+        return ""
+    lines = text[i:].splitlines()[:limit]
+    return " | ".join(l.strip() for l in lines if l.strip())
+
+
+def handle_death(g, runner, scratch_root, numba_dir, progress, total, done_files, file_timeout, depth, state, unseen):
+    """The child died before its summary. Name the file it was running, fail ONLY that file, and run the files it never
+    reached in a fresh group, so one crash can never hide the results of the files after it. When the child died before
+    any test had started (a crash while importing), halve the unreached files until the one that crashes is alone."""
+    why = f"TIMED OUT after {file_timeout:.0f}s" if state["timed_out"] else f"DIED (exit {g.rc})"
+    dead = state["timed_out"] or (state["started"] if state["open"] else None)
+    excerpt = _fatal_excerpt(g.logfile.read_text(encoding="utf-8", errors="replace"))
+    tail = (" " + excerpt) if excerpt else ""
+    g.died = (g.rc, dead)
+
+    def fail(f, what):
+        g.failures.append(f"{f}::(group {g.name} {why} {what}; see {g.logfile}){tail}")
+        g.counts["failed"] += 1
+        g.per_file.setdefault(f, 0.0)
+        if f not in done_files:
+            done_files.append(f)
+
+    if dead:
+        rest = [f for f in unseen if f != dead]
+        progress(f"group {g.name} {why} while running {dead}; re-running {len(rest)} remaining files"
+                 + (f"\n    {excerpt}" if excerpt else ""))
+        fail(dead, "while running this file")
+        subsets = [rest] if rest else []
+    elif len(unseen) == 1:
+        progress(f"group {g.name} {why} while starting {unseen[0]}" + (f"\n    {excerpt}" if excerpt else ""))
+        fail(unseen[0], "while importing or starting this file")
+        subsets = []
+    elif not unseen:
+        last = state["started"] or g.name
+        progress(f"group {g.name} {why} after the last test of {last} (in its clean-up)" + (f"\n    {excerpt}" if excerpt else ""))
+        fail(last, "after this file's last test, in its clean-up")
+        subsets = []
+    else:
+        progress(f"group {g.name} {why} between files ({len(unseen)} not reached); re-running them in halves to find it"
+                 + (f"\n    {excerpt}" if excerpt else ""))
+        half = (len(unseen) + 1) // 2
+        subsets = [unseen[:half], unseen[half:]]
+    if depth >= MAX_RERUN_DEPTH and subsets:
+        for f in (x for sub in subsets for x in sub):
+            fail(f, "and crash forensics reached its depth limit: not re-run")
+        subsets = []
+    for i, files in enumerate(subsets):
+        r = Group(f"{g.name}r{i + 1}" if len(subsets) > 1 else f"{g.name}r", files)
+        g.reruns.append(r)
+        run_group(r, runner, scratch_root, numba_dir, progress, total, done_files, file_timeout, depth + 1)
+    if not dead and len(subsets) == 2 and not any(r.died for r in g.reruns):
+        # the halves both ran to the end: the crash came from the files together (or from the clean-up after the last test)
+        last = state["started"] or g.name
+        fail(last, "after this file's last test, and the files it had not reached pass on their own")
+
+
+def run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_files, file_timeout=FILE_TIMEOUT, depth=0):
     scratch = scratch_root / g.name
     scratch.mkdir(parents=True, exist_ok=True)
     env = child_env(scratch, numba_dir, numba_dir.parent / "matplotlib")
@@ -198,6 +327,8 @@ def run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_fi
     cur, cur_t = None, t0
     seen = set()
     ran = None                     # unittest's own count ("Ran N tests"), to compare with the results this reader found
+    summary = False                # the runner printed its closing summary: it was not killed mid-run
+    state = {"started": None, "started_t": t0, "timed_out": None, "open": False}
 
     def finish(f, now):
         nonlocal cur
@@ -208,46 +339,96 @@ def run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_fi
         bad = [x for x in g.failures if x.startswith(f + "::")]
         progress(f"[{g.name}] {len(done_files):>3}/{total} {f} {g.per_file[f]:.1f}s {'FAILED ' + str(len(bad)) if bad else 'ok'}")
 
+    def note_start(text):
+        """A test of a file began (its name printed before its result): the file the child is running now."""
+        f = None
+        if runner == "pytest":
+            m = PYTEST_START.match(text)
+            if m:
+                f = m.group(1)[6:]
+        else:
+            mi = UNIT_ID.search(text)
+            if mi:
+                f = mi.group(1).split(".")[1] + ".py"
+        if f:
+            state["open"] = True
+            if f != state["started"]:
+                state["started"], state["started_t"] = f, time.time()
+
     with open(g.logfile, "w", encoding="utf-8", errors="replace") as out:
         proc = subprocess.Popen(command(runner, g.files), cwd=str(REPO), env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+                                stderr=subprocess.STDOUT)
+        done = threading.Event()
+
+        def watchdog():
+            while not done.wait(1.0):
+                f = state["started"]
+                if f and file_timeout and time.time() - state["started_t"] > file_timeout and state["timed_out"] is None:
+                    state["timed_out"] = f
+                    progress(f"[{g.name}] {f} still running after {file_timeout:.0f}s (--file-timeout): stopping the group")
+                    _stop(proc)
+                    return
+
+        wd = threading.Thread(target=watchdog, daemon=True)
+        wd.start()
         last_id = None
-        for line in proc.stdout:
-            out.write(line)
-            f = status = test = None
-            if runner == "pytest":
-                m = PYTEST_LINE.match(line)
-                if m:
-                    f, test, status = m.group(1)[6:], m.group(2), m.group(3)
-            else:
-                mi = UNIT_ID.search(line)
-                if mi:
-                    last_id = mi.group(1)
-                mr = UNIT_RAN.match(line)
-                if mr:
-                    ran = int(mr.group(1))
-                mu = UNIT_RESULT.search(line) if last_id else None
-                if mu and last_id:
-                    f, test = last_id.split(".")[1] + ".py", last_id
-                    status = {"ok": "PASSED", "FAIL": "FAILED", "ERROR": "ERROR"}.get(mu.group(1), "SKIPPED")
-                    if mu.group(1) in ("expected failure",):
-                        status = "PASSED"
-                    last_id = None
-            if f is None:
-                continue
-            if f != cur:
-                finish(cur, time.time())
-                cur, cur_t = f, time.time()
-            seen.add(f)
-            if status in ("PASSED", "XFAIL"):
-                g.counts["passed"] += 1
-            elif status in ("SKIPPED",):
-                g.counts["skipped"] += 1
-            else:
-                g.counts["failed"] += 1
-                g.failures.append(f"{f}::{test}")
+        buf = b""
+        fd = proc.stdout.fileno()
+        while True:
+            chunk = os.read(fd, 65536)
+            eof = not chunk
+            buf += chunk
+            parts = buf.split(b"\n")
+            buf = b"" if eof else parts.pop()
+            if eof and parts and parts[-1] == b"":
+                parts.pop()
+            for raw in parts:
+                line = raw.decode("utf-8", errors="replace").rstrip("\r") + "\n"
+                out.write(line)
+                note_start(line)
+                f = status = test = None
+                if runner == "pytest":
+                    if PYTEST_DONE.match(line):
+                        summary = True
+                    m = PYTEST_LINE.match(line)
+                    if m:
+                        f, test, status = m.group(1)[6:], m.group(2), m.group(3)
+                else:
+                    mi = UNIT_ID.search(line)
+                    if mi:
+                        last_id = mi.group(1)
+                    mr = UNIT_RAN.match(line)
+                    if mr:
+                        ran = int(mr.group(1))
+                        summary = True
+                    mu = UNIT_RESULT.search(line) if last_id else None
+                    if mu and last_id:
+                        f, test = last_id.split(".")[1] + ".py", last_id
+                        status = {"ok": "PASSED", "FAIL": "FAILED", "ERROR": "ERROR"}.get(mu.group(1), "SKIPPED")
+                        if mu.group(1) in ("expected failure",):
+                            status = "PASSED"
+                        last_id = None
+                if f is None:
+                    continue
+                state["open"] = False
+                if f != cur:
+                    finish(cur, time.time())
+                    cur, cur_t = f, time.time()
+                seen.add(f)
+                if status in ("PASSED", "XFAIL"):
+                    g.counts["passed"] += 1
+                elif status in ("SKIPPED",):
+                    g.counts["skipped"] += 1
+                else:
+                    g.counts["failed"] += 1
+                    g.failures.append(f"{f}::{test}")
+            if buf:                                       # a test's name printed, its result not yet: it is running now
+                note_start(buf.decode("utf-8", errors="replace"))
+            if eof:
+                break
         proc.stdout.close()
         g.rc = proc.wait()
+        done.set()
     finish(cur, time.time())
     counted = sum(g.counts.values())
     # A result line this reader did not see must never pass quietly. More lines than tests is allowed: Python 3.12
@@ -255,13 +436,19 @@ def run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_fi
     if ran is not None and counted < ran:
         g.failures.append(f"{g.name}::(unittest ran {ran} tests but {counted} results were read; see {g.logfile})")
         g.counts["failed"] += 1
-    for f in g.files:                                      # a file that never reported (it crashed on import or the child died)
-        if f not in seen:
-            g.failures.append(f"{f}::(no test of this file reported; see {g.logfile})")
-            g.counts["failed"] += 1
-            g.per_file.setdefault(f, 0.0)
-            done_files.append(f)
-            progress(f"[{g.name}] {len(done_files):>3}/{total} {f} NO RESULT")
+
+    unseen = [f for f in g.files if f not in seen]
+    # ---- crash forensics: the child died (segfault, abort, os._exit, a hang stopped by --file-timeout) before its summary
+    if g.rc not in (0, None) and (not summary or state["timed_out"]):
+        handle_death(g, runner, scratch_root, numba_dir, progress, total, done_files, file_timeout, depth, state, unseen)
+        return
+
+    for f in unseen:                                       # a file that never reported (it crashed on import or holds no test)
+        g.failures.append(f"{f}::(no test of this file reported; see {g.logfile})")
+        g.counts["failed"] += 1
+        g.per_file.setdefault(f, 0.0)
+        done_files.append(f)
+        progress(f"[{g.name}] {len(done_files):>3}/{total} {f} NO RESULT")
     if g.rc not in (0, None) and not g.failures:
         g.failures.append(f"{g.name}::(exit status {g.rc} with no failing test; see {g.logfile})")
         g.counts["failed"] += 1
@@ -302,6 +489,10 @@ def main(argv=None):
     ap.add_argument("--runner", choices=("unittest", "pytest"), help="default: pytest when installed, else unittest")
     ap.add_argument("--shard", metavar="i/n", help="run slice i of n of the files (for CI)")
     ap.add_argument("--list", action="store_true", help="print the groups and stop")
+    ap.add_argument("--file-timeout", type=float, default=FILE_TIMEOUT, metavar="SECONDS",
+                    help=f"stop a group whose current test file has run this long, fail that file, run the rest (default {FILE_TIMEOUT:.0f}; 0 = never)")
+    ap.add_argument("--shuffle", type=int, metavar="SEED",
+                    help="deal the files into groups in a random order made from SEED (the same SEED gives the same order): finds tests that pass only after another")
     args = ap.parse_args(argv)
 
     runner = pick_runner(args.runner)
@@ -323,11 +514,18 @@ def main(argv=None):
     extra_serial = {Path(s).name for s in args.serial}
     serial = [f for f in files if f in SERIAL or f in extra_serial]
     parallel = [f for f in files if f not in serial]
-    groups = [Group(f"g{i + 1}", fs) for i, fs in enumerate(deal(parallel, min(args.jobs, len(parallel)) if parallel else 1, w))] if parallel else []
+    if args.shuffle is not None:
+        groups = [Group(f"g{i + 1}", fs) for i, fs in enumerate(shuffled_deal(parallel, min(args.jobs, len(parallel)), args.shuffle))] if parallel else []
+        serial = shuffled(serial, args.shuffle)
+    else:
+        groups = [Group(f"g{i + 1}", fs) for i, fs in enumerate(deal(parallel, min(args.jobs, len(parallel)) if parallel else 1, w))] if parallel else []
     if args.list:
         for g in groups:
             log(f"{g.name}: {sum(w[f] for f in g.files):.0f}s  {len(g.files)} files")
         log(f"serial: {len(serial)} files " + " ".join(serial))
+        if args.shuffle is not None:
+            for g in groups:
+                log(f"{g.name} order: " + " ".join(g.files))
         return 0
 
     scratch_root = Path(tempfile.mkdtemp(prefix="hypnomix-fasttest-"))
@@ -345,7 +543,8 @@ def main(argv=None):
     except (AttributeError, OSError):
         load = float("nan")
     log(f"fasttest: {len(files)} files, {len(groups)} parallel groups + {len(serial)} serial, runner {runner}, "
-        f"load {load:.1f} at start, scratch {scratch_root}")
+        f"load {load:.1f} at start, scratch {scratch_root}"
+        + (f", shuffle seed {args.shuffle} (rerun the same order: --shuffle {args.shuffle})" if args.shuffle is not None else ""))
     total, done_files, lock = len(files), [], threading.Lock()
 
     def progress(msg):
@@ -353,7 +552,8 @@ def main(argv=None):
             log(msg)
 
     started = time.time()
-    threads = [threading.Thread(target=run_group, args=(g, runner, scratch_root, numba_dir, progress, total, done_files)) for g in groups]
+    threads = [threading.Thread(target=run_group, args=(g, runner, scratch_root, numba_dir, progress, total, done_files, args.file_timeout))
+               for g in groups]
     for t in threads:
         t.start()
     for t in threads:
@@ -362,10 +562,12 @@ def main(argv=None):
     all_groups = list(groups)
     for i, f in enumerate(serial):                          # one file at a time, each in a fresh scratch home
         one = Group(f"serial{i + 1}", [f])
-        run_group(one, runner, scratch_root, numba_dir, progress, total, done_files)
+        run_group(one, runner, scratch_root, numba_dir, progress, total, done_files, args.file_timeout)
         all_groups.append(one)
     wall = time.time() - started
     del ser
+    deaths = [g for g in all_groups for g in g.tree() if g.died]
+    all_groups = [x for g in all_groups for x in g.tree()]        # the re-run groups of a group that died count too
 
     # ---- summary
     passed = sum(g.counts["passed"] for g in all_groups)
@@ -390,7 +592,11 @@ def main(argv=None):
     except (AttributeError, OSError):
         load_end = float("nan")
     log(f"\nfasttest: {passed} passed, {len(failures)} failed, {skipped} skipped, {len(per_file)} files, "
-        f"{len(groups)} parallel groups + {len(serial)} serial files, wall {wall:.0f}s, load {load:.1f} -> {load_end:.1f}")
+        f"{len(groups)} parallel groups + {len(serial)} serial files, wall {wall:.0f}s, load {load:.1f} -> {load_end:.1f}"
+        + (f", shuffle seed {args.shuffle}" if args.shuffle is not None else ""))
+    for g in deaths:
+        log(f"group {g.name} died (exit {g.died[0]}) while running {g.died[1] or 'no single test (see its re-runs)'}; "
+            f"re-ran: {', '.join(r.name for r in g.reruns) or 'nothing left'}")
     if failures:
         log("FAILED:")
         for x in failures:

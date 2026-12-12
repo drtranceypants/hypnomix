@@ -78,6 +78,9 @@ jobs:
       # The build uses only Python's standard library, and the runner's own python3 is enough: no setup step.
       - name: Build the pages
         run: python3 -m hypnomix.app.wiki_github --out "$RUNNER_TEMP/wiki-build"
+      # nothing is pushed while a page links to a page or a heading the build does not have (standard library only)
+      - name: Check the built pages' internal links and anchors
+        run: python3 tests/test_wiki_links_integrity.py --check-dir "$RUNNER_TEMP/wiki-build"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ${{ github.repository }}.wiki

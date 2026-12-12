@@ -3,18 +3,48 @@
 #   1. the version is the same in every file that carries it,
 #   2. the real-browser geometry tests pass with Playwright's own Chromium, as on CI (tools/browser_ci_check.py),
 #   3. the branch is pushed and its `tests` run on GitHub succeeded for this exact commit.
-# Usage: tools/release_preflight.sh 1.7.0
+# Usage: tools/release_preflight.sh 1.7.0                  all three
+#        tools/release_preflight.sh 1.7.0 --versions-only  step 1 only (offline: no browser, no GitHub)
 set -euo pipefail
-ver="${1:?usage: tools/release_preflight.sh X.Y.Z}"
+ver="${1:?usage: tools/release_preflight.sh X.Y.Z [--versions-only]}"
+only_versions=0
+[[ "${2:-}" == "--versions-only" ]] && only_versions=1
 cd "$(dirname "$0")/.."
 fail=0
 say() { printf '%s\n' "$*"; }
+[[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { say "the version must look like X.Y.Z, not '$ver'"; exit 2; }
+vre="${ver//./\\.}"                                     # the version as a regular expression (dots literal)
 
-say "1. Version $ver in pyproject.toml, hypnomix/__init__.py, .claude-plugin/plugin.json and CHANGELOG.md"
-grep -q "^version = \"$ver\"" pyproject.toml || { say "   pyproject.toml does not say $ver"; fail=1; }
-grep -q "__version__ = \"$ver\"" hypnomix/__init__.py || { say "   hypnomix/__init__.py does not say $ver"; fail=1; }
-grep -q "\"version\": \"$ver\"" .claude-plugin/plugin.json || { say "   .claude-plugin/plugin.json does not say $ver"; fail=1; }
-grep -q "^## \[$ver\]" CHANGELOG.md || { say "   CHANGELOG.md has no [$ver] section"; fail=1; }
+say "1. Version $ver in every file that carries it"
+grep -q "^version = \"$vre\"" pyproject.toml || { say "   pyproject.toml does not say $ver"; fail=1; }
+grep -q "__version__ = \"$vre\"" hypnomix/__init__.py || { say "   hypnomix/__init__.py does not say $ver"; fail=1; }
+grep -q "\"version\": \"$vre\"" .claude-plugin/plugin.json || { say "   .claude-plugin/plugin.json does not say $ver"; fail=1; }
+grep -q "^## \[$vre\]" CHANGELOG.md || { say "   CHANGELOG.md has no [$ver] section"; fail=1; }
+# the newest released section of the changelog is this one (an older number above it means the new notes went to the wrong place)
+newest="$(grep -E '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md | head -1 | sed -E 's/^## \[([^]]+)\].*/\1/')"
+[[ "$newest" == "$ver" ]] || { say "   CHANGELOG.md: the newest released section is [$newest], not [$ver]"; fail=1; }
+# the README's release notes name this version
+grep -q "^## What's new in v$vre\b" README.md || { say "   README.md has no \"## What's new in v$ver\" section"; fail=1; }
+# the Mac Info.plist templates (macapp/build.sh, packaging/mac/build_dmg.sh) and the Windows installer take the version
+# from pyproject.toml when they build; a number written into them by hand would ship a stale version
+for f in macapp/build.sh packaging/mac/build_dmg.sh; do
+  [[ -f "$f" ]] || continue
+  grep -q 'version="$(sed -n .s/^version = ' "$f" || { say "   $f no longer reads the version from pyproject.toml"; fail=1; }
+  if grep -E 'CFBundleShortVersionString</key><string>[0-9]' "$f" >/dev/null; then
+    say "   $f writes a fixed CFBundleShortVersionString instead of \$version"; fail=1
+  fi
+done
+if [[ -f packaging/windows/build.ps1 ]]; then
+  grep -q 'pyproject.toml' packaging/windows/build.ps1 || { say "   packaging/windows/build.ps1 no longer reads the version from pyproject.toml"; fail=1; }
+fi
+if [[ -f packaging/windows/hypnomix.iss ]]; then
+  iss="$(sed -n 's/^ *#define AppVersion "\(.*\)"/\1/p' packaging/windows/hypnomix.iss | head -1)"
+  [[ -z "$iss" || "$iss" == "0.0.0" || "$iss" == "$ver" ]] || { say "   packaging/windows/hypnomix.iss defaults AppVersion to $iss (build.ps1 passes the real one: keep 0.0.0)"; fail=1; }
+fi
+if (( only_versions )); then
+  if (( fail )); then say "Versions: not consistent."; exit 1; fi
+  say "Versions: $ver everywhere."; exit 0
+fi
 
 say "2. Browser geometry tests with Playwright's Chromium (as on CI)"
 uv run --no-project --with playwright --with pytest python -m playwright install chromium >/dev/null
