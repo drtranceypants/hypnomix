@@ -18,7 +18,18 @@
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const r1 = (v) => Math.round(v * 10) / 10;
   const fmtT = (s) => { const m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(1).padStart(4, '0'); };
-  const midiName = (m) => NAMES[((Math.round(m) % 12) + 12) % 12] + (Math.floor(Math.round(m) / 12) - 1);
+  const SHARPS = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+  const FLATS = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
+  /* note names follow the song key: flats in F, B♭, E♭, A♭, D♭ major (and D, G, C, F, B♭ minor), sharps elsewhere */
+  function keyNames() {
+    const k = HX.getSongKey && HX.getSongKey();
+    const sess = HX.S && HX.S.session;
+    if (!k || typeof k.root !== 'number' || k.scaleId === 'none' || (sess && sess._keyDefault)) return NAMES;
+    const minor = /minor|aeolian|dorian|phrygian|locrian/.test(String(k.scaleId || ''));
+    const major = ((k.root + (minor ? 3 : 0)) % 12 + 12) % 12;
+    return [5, 10, 3, 8, 1].includes(major) ? FLATS : SHARPS;
+  }
+  const midiName = (m) => keyNames()[((Math.round(m) % 12) + 12) % 12] + (Math.floor(Math.round(m) / 12) - 1);
   const svg = (tag, attrs, ...kids) => {
     const el = document.createElementNS(SVGNS, tag);
     for (const k in (attrs || {})) if (attrs[k] != null && attrs[k] !== false) el.setAttribute(k, attrs[k]);

@@ -67,6 +67,9 @@ larger set of automatic checks (continuing to bundle **Engine `0.6.0`**).
   engine (it counts chance from 0 to 1, the page from 0 to 100); both directions are converted now.
 - Devices in the narrow rack: long plug-in reading names (Gain Reduction, Input Level, Output Level) wrap onto two
   lines instead of being cut off. Chain Library: the bypass button keeps its full label ("Turn chain on").
+- Song key: a key the Chord Track knows (detected or chosen) becomes the song key in the top bar and Piano Roll when the
+  song names no key of its own; before, the Piano Roll kept showing the last key used (often A Minor). Keys are written
+  the way musicians write them (Db Major, Bb Minor), and Tune & Align's note names follow the key's sharps or flats.
 
 ### Testing
 

@@ -282,6 +282,10 @@ class ApiFuzzAndAuth(unittest.TestCase):
                 except (ConnectionError, http.client.HTTPException) as e:
                     if "over the limit" in what:     # it may answer 413 and close before reading the whole body
                         continue
+                    # no usable length: the server refuses and closes without reading the body, which Windows may report
+                    # to the client as an aborted/reset connection (WinError 10053/10054); the server's liveness is still checked
+                    if "Content-Length" in what and isinstance(e, (ConnectionAbortedError, ConnectionResetError)):
+                        continue
                     bad.append(f"POST {p} {what}: connection failed: {e!r}")
                     continue
                 problem = self.clean(p, status, raw, what)

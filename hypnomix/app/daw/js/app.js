@@ -1336,6 +1336,13 @@
   /* ── Song Key / Scale pill + Mini Stereo Master Meter (topbar Row 1) ── */
   {
     const ROOTS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+    const FLAT_ROOTS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+    /* a key is named the way musicians write it: Db major and Bb minor, not C# major and A# minor */
+    const rootName = (root, scaleId) => {
+      const minor = /minor|aeolian|dorian|phrygian|locrian/.test(String(scaleId || ''));
+      const rel = ((root + (minor ? 3 : 0)) % 12 + 12) % 12;
+      return ([5, 10, 3, 8, 1].includes(rel) ? FLAT_ROOTS : ROOTS)[root] || 'C';
+    };
     const SHORT_SCALE = {
       major: 'Major', minor: 'Minor', dorian: 'Dorian', phrygian: 'Phrygian',
       lydian: 'Lydian', mixolydian: 'Mixolydian', locrian: 'Locrian',
@@ -1371,7 +1378,7 @@
     } catch (e) {}
 
     function renderSongKeyUI() {
-      const noteName = ROOTS[songKey.root] || 'C';
+      const noteName = rootName(songKey.root, songKey.scaleId);
       const scLabel = formatScaleLabel(songKey.scaleId);
       if (keyLbl) keyLbl.textContent = songKey.scaleId === 'none' ? 'Scale: Off' : (noteName + ' ' + scLabel);
       if (rootsBox) {
@@ -1399,15 +1406,16 @@
     function setSongKey(root, scaleId, broadcast) {
       songKey.root = ((parseInt(root, 10) || 0) % 12 + 12) % 12;
       songKey.scaleId = scaleId || 'minor';
+      if (S.session) delete S.session._keyDefault;
       try { localStorage.setItem('hx_song_key_scale', JSON.stringify(songKey)); } catch (e) {}
       if (S.session) {
-        S.session.key = ROOTS[songKey.root];
+        S.session.key = rootName(songKey.root, songKey.scaleId);
         S.session.scale = songKey.scaleId === 'none' ? '' : songKey.scaleId;
       }
       renderSongKeyUI();
       if (broadcast) HX.emit('song-key', { root: songKey.root, scaleId: songKey.scaleId, source: 'topbar' });
     }
-    HX.getSongKey = () => ({ root: songKey.root, scaleId: songKey.scaleId, label: ROOTS[songKey.root] + ' ' + formatScaleLabel(songKey.scaleId) });
+    HX.getSongKey = () => ({ root: songKey.root, scaleId: songKey.scaleId, label: rootName(songKey.root, songKey.scaleId) + ' ' + formatScaleLabel(songKey.scaleId) });
     HX.setSongKey = (root, scaleId) => setSongKey(root, scaleId, true);
     HX.on('song-key', (ev) => {
       if (!ev || ev.source === 'topbar') return;
@@ -1418,7 +1426,8 @@
         const parsed = HX.midiTools.parseSongKeyScale(S.session);
         if (parsed) { setSongKey(parsed.root, parsed.scaleId, false); return; }
       }
-      if (S.session) { S.session.key = ROOTS[songKey.root]; S.session.scale = songKey.scaleId === 'none' ? '' : songKey.scaleId; }
+      /* the song names no key: show the last one used, marked as a stand-in so a key the Chord Track knows can replace it */
+      if (S.session) { S.session.key = rootName(songKey.root, songKey.scaleId); S.session.scale = songKey.scaleId === 'none' ? '' : songKey.scaleId; S.session._keyDefault = true; }
       renderSongKeyUI();
     });
     renderSongKeyUI();

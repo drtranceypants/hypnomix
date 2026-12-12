@@ -85,7 +85,7 @@
   /* the key of the song as {tonic, mode}: from the session when it knows one */
   function songKey() {
     const sess = (S && S.session) || {};
-    const k = String(sess.key || '').trim();
+    const k = sess._keyDefault && CT.key ? '' : String(sess.key || '').trim();   /* a stand-in song key gives way to the Chord Track's own */
     const sc = String(sess.scale || '').toLowerCase();
     const m = /^([A-Ga-g])([#b♯♭]?)/.exec(k);
     if (m) {
@@ -143,6 +143,15 @@
     return steps.map((st, i) => ({ num: nums[i], root: (flats ? FLATN : ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'])[(t + st) % 12], quality: q[i] }));
   }
 
+  /* the Chord Track's key becomes the song key (top bar, Piano Roll) when it is set, or when the song names none */
+  function shareKey(k, onlyIfUnset) {
+    const m = /^([A-Ga-g])([#b\u266F\u266D]?)\s*(.*)$/.exec(String(k || '').trim());
+    if (!m || !HX.setSongKey) return;
+    if (onlyIfUnset && !(S && S.session && S.session._keyDefault)) return;
+    const root = ({ C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1].toUpperCase()] + (/[#\u266F]/.test(m[2]) ? 1 : /[b\u266D]/.test(m[2]) ? 11 : 0)) % 12;
+    HX.setSongKey(root, /^m(?!aj)|min|aeolian/i.test(m[3]) ? 'minor' : 'major');
+  }
+
   /* ── state changes, each one undoable ── */
   function apply(list) {
     CT.chords = sorted(clone(list)).map(fix);
@@ -157,9 +166,9 @@
     const keyBefore = CT.key, genreBefore = CT.genre;
     const fn = extra || {};
     return HX.commitUndoable(label, {
-      do: () => { if ('key' in fn) CT.key = fn.key; if ('genre' in fn) CT.genre = fn.genre; apply(next); },
+      do: () => { if ('key' in fn) { CT.key = fn.key; shareKey(fn.key); } if ('genre' in fn) CT.genre = fn.genre; apply(next); },
       undo: () => { CT.key = keyBefore; CT.genre = genreBefore; apply(before); },
-      redo: () => { if ('key' in fn) CT.key = fn.key; if ('genre' in fn) CT.genre = fn.genre; apply(next); },
+      redo: () => { if ('key' in fn) { CT.key = fn.key; shareKey(fn.key); } if ('genre' in fn) CT.genre = fn.genre; apply(next); },
     });
   }
 
@@ -196,6 +205,7 @@
       const d = await api('POST', '/api/daw/chord-track/get', { session: dir });
       CT.chords = sorted(((d && d.chords) || []).map(fix));
       CT.key = (d && d.key) || null; CT.genre = (d && d.genre) || null; CT.sel = null;
+      if (CT.key) shareKey(CT.key, true);
       if (CT.chords.length) { CT.shown = true; }
       rerender();
       if (HX.emit) HX.emit('chords');
