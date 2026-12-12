@@ -15,9 +15,9 @@
   box-shadow: var(--shadow), 0 6px 24px rgba(0, 0, 0, .45); padding: 12px 14px;
   font-size: var(--fs-s);
 }
-.ct-pop { position: fixed; z-index: 600; width: 272px; display: flex; flex-direction: column; gap: 8px; }
+.ct-pop { position: fixed; z-index: 600; width: 300px; max-width: calc(100vw - 16px); box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; }
 .ct-pop-name { font-size: 22px; font-weight: 600; letter-spacing: .01em; color: var(--acc); text-align: center; padding: 2px 0 4px; }
-.ct-row { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--tx1); }
+.ct-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--tx1); }
 .ct-row > span:first-child { white-space: nowrap; }
 .ct-sel {
   min-width: 0; width: 100%; height: 26px; padding: 0 6px; border-radius: 6px;

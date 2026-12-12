@@ -11,7 +11,7 @@
   const S = HX.S;
   const h = HX.h;
 
-  const LANE_H = 30;
+  const LANE_H = 36;
   const MIN_BEATS = 0.25;
   const EDGE_PX = 6;
   const SHOWN_KEY = 'hx.chordtrack.shown';
@@ -21,7 +21,7 @@
   const QUALITY_NAMES = [
     ['maj', 'Major'], ['min', 'Minor'], ['7', 'Dominant 7th'], ['maj7', 'Major 7th'], ['m7', 'Minor 7th'],
     ['sus2', 'Suspended 2nd'], ['sus4', 'Suspended 4th'], ['dim', 'Diminished'], ['aug', 'Augmented'],
-    ['add9', 'Add 9'], ['5', 'Power chord (root and fifth)'], ['dim7', 'Diminished 7th'], ['m7b5', 'Half-diminished (m7♭5)'],
+    ['add9', 'Add 9'], ['5', 'Power chord (5)'], ['dim7', 'Diminished 7th'], ['m7b5', 'Half-diminished (m7♭5)'],
   ];
   const ROOTS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
   const SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -160,7 +160,7 @@
   function draw(ctx, r, g) {
     const { X, w, colors } = g;
     ctx.fillStyle = colors['--bg1']; ctx.fillRect(0, r.y, w, r.hgt);
-    const font = '600 11px ' + (colors['--ui'] || 'sans-serif');
+    const font = '600 12px ' + (colors['--ui'] || 'sans-serif');
     ctx.font = font; ctx.textBaseline = 'middle';
     const list = CT.drag && CT.drag.preview ? CT.drag.preview : CT.chords;
     const pos = HX.pos ? HX.pos() : -1;
@@ -168,23 +168,45 @@
       ctx.fillStyle = colors['--tx3'];
       ctx.fillText('Double-click to add a chord, or use the ⋯ menu to start from a genre', 10, r.y + r.hgt / 2);
     }
+    /* neighbours with the same chord read as one block (a four-bar Am is one Am); the lane stays readable zoomed out */
+    const runs = [];
     list.forEach((c) => {
-      const x0 = Math.round(X(c.start_beat)) + 1, x1 = Math.round(X(c.start_beat + c.duration_beats)) - 1;
+      const last = runs[runs.length - 1];
+      if (last && last.label === c.label && Math.abs(last.end - c.start_beat) < 1e-6) { last.end = c.start_beat + c.duration_beats; last.ids.push(c.id); last.cuts.push(c.start_beat); }
+      else runs.push({ label: c.label, root: c.root, quality: c.quality, start: c.start_beat, end: c.start_beat + c.duration_beats, ids: [c.id], cuts: [] });
+    });
+    const y = r.y + 4, bh = r.hgt - 9;
+    let labelRight = -1e9;
+    runs.forEach((k) => {
+      const x0 = Math.round(X(k.start)) + 1, x1 = Math.round(X(k.end)) - 1;
       if (x1 < 0 || x0 > w) return;
-      const bw = Math.max(2, x1 - x0), y = r.y + 3, bh = r.hgt - 7;
-      const sel = CT.sel === c.id, under = pos >= c.start_beat && pos < c.start_beat + c.duration_beats;
+      const bw = Math.max(2, x1 - x0);
+      const selHere = k.ids.indexOf(CT.sel) >= 0, sel = selHere && k.ids.length === 1, under = pos >= k.start && pos < k.end;
       ctx.save();
       ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(x0, y, bw, bh, 4); else ctx.rect(x0, y, bw, bh);
-      ctx.fillStyle = colors['--acc']; ctx.globalAlpha = sel ? 0.42 : under ? 0.3 : 0.18; ctx.fill();
-      ctx.globalAlpha = 1; ctx.lineWidth = sel ? 2 : 1; ctx.strokeStyle = colors['--acc'];
-      ctx.globalAlpha = sel || under ? 1 : 0.7; ctx.stroke(); ctx.globalAlpha = 1;
-      if (bw > 20) {
-        ctx.beginPath(); ctx.rect(x0 + 2, y, bw - 4, bh); ctx.clip();
-        ctx.font = font; ctx.fillStyle = colors['--tx0'];
-        ctx.fillText(labelOf(c), x0 + 7, y + bh / 2 + 0.5);
-      }
+      if (bw > 6 && ctx.roundRect) ctx.roundRect(x0, y, bw, bh, 2); else ctx.rect(x0, y, bw, bh);
+      ctx.fillStyle = colors['--acc']; ctx.globalAlpha = sel ? 0.5 : under ? 0.34 : 0.2; ctx.fill();
+      ctx.globalAlpha = sel || under ? 1 : 0.75; ctx.lineWidth = sel ? 2 : 1; ctx.strokeStyle = colors['--acc']; ctx.stroke();
       ctx.restore();
+      if (selHere && !sel) {
+        const m = list.find((c) => c.id === CT.sel), sx0 = Math.round(X(m.start_beat)) + 1, sx1 = Math.round(X(m.start_beat + m.duration_beats)) - 1;
+        ctx.save(); ctx.fillStyle = colors['--acc']; ctx.globalAlpha = 0.3; ctx.fillRect(sx0, y, Math.max(2, sx1 - sx0), bh);
+        ctx.globalAlpha = 1; ctx.lineWidth = 2; ctx.strokeStyle = colors['--acc']; ctx.strokeRect(sx0, y, Math.max(2, sx1 - sx0), bh); ctx.restore();
+      }
+      if (bw >= 8) k.cuts.forEach((b) => { const cx = Math.round(X(b)); ctx.fillStyle = colors['--acc']; ctx.globalAlpha = 0.35; ctx.fillRect(cx, y + 3, 1, bh - 6); ctx.globalAlpha = 1; });
+      /* the name: the full chord when it fits, then without the slash bass, then root and quality, then the root alone;
+         blocks under 14 px wide get a name only every so often, written over their neighbours */
+      const inner = bw - 8, tw = (t) => ctx.measureText(t).width;
+      const root = k.label.split('/')[0];
+      const tries = [k.label, root, k.root];
+      ctx.font = font; ctx.fillStyle = colors['--tx0'];
+      if (bw >= 14) {
+        const pick = tries.find((t) => tw(t) <= inner);
+        if (pick) ctx.fillText(pick, x0 + 5, y + bh / 2 + 0.5);
+      } else if (x0 >= labelRight + 6) {
+        ctx.fillText(k.label, x0 + 1, y + bh / 2 + 0.5);
+        labelRight = x0 + 1 + tw(k.label);
+      }
     });
     ctx.fillStyle = colors['--line']; ctx.fillRect(0, r.y + r.hgt - 1, w, 1);
   }
@@ -288,7 +310,7 @@
     if (rootOpts.indexOf(chord.root) < 0) rootOpts.unshift(chord.root);
     const rootSel = select(rootOpts.map((r) => [r, pretty(r)]), chord.root, 'Chord root');
     const qualSel = select(QUALITY_NAMES, chord.quality, 'Chord quality');
-    const bassOpts = [['', 'Same as the chord root']].concat(ROOTS.map((r) => [r, pretty(r)]));
+    const bassOpts = [['', 'Same as root']].concat(ROOTS.map((r) => [r, pretty(r)]));
     if (chord.bass && ROOTS.indexOf(chord.bass) < 0) bassOpts.push([chord.bass, pretty(chord.bass)]);
     const bassSel = select(bassOpts, chord.bass || '', 'Bass note');
     const big = h('div.ct-pop-name', { 'aria-live': 'polite' }, chord.label);
