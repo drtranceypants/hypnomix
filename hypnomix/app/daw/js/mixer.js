@@ -1452,7 +1452,12 @@
       mxRO = new ResizeObserver(() => {
         if (mxRoPending) return;
         mxRoPending = true;
-        raf(() => { mxRoPending = false; syncStripGrid(); syncFitWidth(); });
+        raf(() => {
+          mxRoPending = false;
+          /* hidden: nothing to measure (it would only force layouts and clear the sizes the next visit re-measures) */
+          if (S.ui && S.ui.view && S.ui.view !== 'mixer') return;
+          syncStripGrid(); syncFitWidth();
+        });
       });
       mxRO.observe(mx);
     }
@@ -1512,8 +1517,9 @@
     if (v === 'mixer') {
       if (mixerEmuDirty && root) render();
       userScrolledMx = false;
-      scrollToFaders(true);
-      raf(() => { syncStripGrid(); scrollToFaders(false); if (root && root._syncFitWidth) root._syncFitWidth(); hasAutoScrolled = true; });
+      /* The scroll reset reads scrollTop, which forces a full layout of the newly shown view; it runs in the same
+         frame's callback (before paint) instead, right after the strip grid is measured. */
+      raf(() => { syncStripGrid(); scrollToFaders(true); if (root && root._syncFitWidth) root._syncFitWidth(); hasAutoScrolled = true; });
     }
   });
   HX.on('theme', () => { if (S.ui.view === 'mixer') raf(syncStripGrid); });

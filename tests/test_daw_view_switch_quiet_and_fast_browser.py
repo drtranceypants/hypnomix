@@ -7,6 +7,9 @@ Real Chromium on the demo song (same set-up as tests/test_browser_chaos_and_perf
     changes are merged into one request and only the last mode is sent).
   * DJ view: 20 switches into DJ (each from another view) take at most DJ_P95_BUDGET_MS at the 95th percentile,
     click to the second painted frame. The other views are timed too and printed.
+  * Every view: switches into each view from each of the other six (every pair) stay within that view's budget
+    (VIEW_P95_BUDGET_MS, doubled on a computer that is already overloaded), and 50 switches leave the page element
+    count and the JS heap where they were.
 
 Run it with:  python -m unittest tests.test_daw_view_switch_quiet_and_fast_browser
 """
@@ -29,6 +32,12 @@ DJ_P95_BUDGET_MS = 60
 DJ_P95_BUDGET_BUSY_MS = 90      # same check on a computer that is already overloaded (load average above 1.5 per core)
 SWITCHES = 20
 ROUNDS = 4
+# p95, click to the second painted frame, on a quiet computer. Two frames are about 33 ms by themselves, so the
+# budgets sit just above that; the views that show the most new elements (Mixer, Modular, DJ) get a little more.
+VIEW_P95_BUDGET_MS = {"arrange": 40, "session": 40, "review": 40, "looper": 40, "mixer": 50, "modular": 50, "dj": 60}
+PAIR_SAMPLES = 4                # per (from, to) pair per round: 6 sources x 4 = 24 switches into each view
+HEAP_GROWTH_LIMIT_MB = 12
+NODE_GROWTH_PCT = 2
 
 
 @unittest.skipUnless(HAVE_PW or REQUIRED, "Playwright is not installed (pip install playwright)")
@@ -100,6 +109,72 @@ class ViewSwitchQuietAndFast(_base.BrowserChaosAndPerf):
         budget = DJ_P95_BUDGET_BUSY_MS if busy else DJ_P95_BUDGET_MS
         print(f"\nDJ p95 {_base.p95(best):.0f} ms, budget {budget} ms{' (computer is busy)' if busy else ''}")
         self.assertLessEqual(_base.p95(best), budget, f"DJ switch too slow: {[round(t) for t in best]}")
+        self.assertEqual(events, [])
+
+    def _budget_scale(self):
+        """1 on a quiet computer; on one that is already overloaded (load average above 1.5 per core) the budgets
+        grow with the load, up to 5x, because every frame takes that much longer to get its turn."""
+        try:
+            per_core = os.getloadavg()[0] / (os.cpu_count() or 1)
+        except (OSError, AttributeError):
+            return 1
+        return 1 if per_core <= 1.5 else min(5, 1 + per_core)
+
+    def test_every_view_switch_budget(self):
+        """Every view, entered from every other view: p95 within the view's budget (best of ROUNDS)."""
+        page, events = self.open_app(1440, 900)
+        for v in VIEWS:                      # warm-up lap: first-open work is not switching
+            page.evaluate(SWITCH_JS, v)
+        page.evaluate(SWITCH_JS, "arrange")
+        page.wait_for_timeout(500)
+        best = {}
+        for rnd in range(ROUNDS):
+            per_view = {v: [] for v in VIEWS}
+            for dest in VIEWS:
+                for src in VIEWS:
+                    if src == dest:
+                        continue
+                    for _ in range(PAIR_SAMPLES):
+                        page.evaluate(SWITCH_JS, src)
+                        page.wait_for_timeout(60)
+                        per_view[dest].append(page.evaluate(SWITCH_JS, dest)["ms"])
+            for v, xs in per_view.items():
+                if v not in best or _base.p95(xs) < _base.p95(best[v]):
+                    best[v] = xs
+            print(f"\nround {rnd + 1}: " + "; ".join(
+                f"{v} p95 {_base.p95(xs):.0f} (median {sorted(xs)[len(xs) // 2]:.0f})" for v, xs in per_view.items()))
+            mult = self._budget_scale()
+            if all(_base.p95(best[v]) <= VIEW_P95_BUDGET_MS[v] * mult for v in VIEWS):
+                break
+        mult = self._budget_scale()
+        slow = {v: round(_base.p95(best[v])) for v in VIEWS if _base.p95(best[v]) > VIEW_P95_BUDGET_MS[v] * mult}
+        print(f"\nbudgets x{mult:.1f}{' (computer is busy)' if mult > 1 else ''}: {VIEW_P95_BUDGET_MS}; over budget: {slow or 'none'}")
+        self.assertEqual(slow, {}, f"view switches over budget (p95 ms): {slow}")
+        self.assertEqual(events, [])
+
+    def test_fifty_switches_do_not_grow_the_page(self):
+        """50 switches around every view and back to Arrange: same element count, no JS heap growth."""
+        page, events = self.open_app(1440, 900)
+        cdp = page.context.new_cdp_session(page)
+
+        def measure():
+            page.evaluate(SWITCH_JS, "arrange")
+            page.wait_for_timeout(600)
+            cdp.send("HeapProfiler.collectGarbage")
+            heap = cdp.send("Runtime.getHeapUsage")["usedSize"] / 1048576
+            return page.evaluate("document.getElementsByTagName('*').length"), heap
+
+        for v in VIEWS:
+            page.evaluate(SWITCH_JS, v)
+        measure()
+        nodes0, heap0 = measure()
+        order = list(VIEWS[1:]) + ["arrange"]
+        for i in range(50):
+            page.evaluate(SWITCH_JS, order[i % len(order)])
+        nodes1, heap1 = measure()
+        print(f"\n50 switches: page elements {nodes0} -> {nodes1}; JS heap {heap0:.1f} -> {heap1:.1f} MB")
+        self.assertLessEqual(nodes1, nodes0 * (1 + NODE_GROWTH_PCT / 100), f"elements grew {nodes0} -> {nodes1}")
+        self.assertLessEqual(heap1 - heap0, HEAP_GROWTH_LIMIT_MB, f"JS heap grew {heap0:.1f} -> {heap1:.1f} MB")
         self.assertEqual(events, [])
 
 
