@@ -429,7 +429,7 @@
       const asR = visRect('#assistant');
       let minBottom = statusR ? Math.max(12, Math.ceil(vh - statusR.top) + 10) : 44;
       const topFloor = topbarR ? Math.ceil(topbarR.bottom) + 8 : 8;
-      if (vw > 600 && asR && asR.top > topFloor + 160) {
+      if (asR && asR.top > topFloor + 160) {
         minBottom = Math.max(minBottom, Math.ceil(vh - asR.top) + 12);
       }
       el.style.top = 'auto';
@@ -507,6 +507,9 @@
         ensureBodyObserver();
         syncOffer();
       });
+    }
+    if (HX && typeof HX.on === 'function') {
+      HX.on('layoutMode', () => { syncOffer(); setTimeout(syncOffer, 60); });
     }
     HX._placeTourOffer = syncOffer;
   }

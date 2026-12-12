@@ -1128,44 +1128,45 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 self.assertGreaterEqual(clip_tabs["count"], 4, f"Expected audio clip tabs: {clip_tabs}")
                 self.assertEqual(clip_tabs["overlaps"], 0, f"Audio clip tabs overlap horizontally: {clip_tabs}")
 
-                # 6. First-visit .tour-offer stays compact vertically and clear of #assistant, #browser, .topbar, .status
-                ctx2 = browser.new_context(viewport={"width": 1440, "height": 900})
-                try:
-                    page2 = ctx2.new_page()
-                    page2.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
-                    page2.wait_for_function("() => window.HX && HX.tour && HX.tour._core", timeout=15000)
-                    page2.evaluate("() => { if (!document.querySelector('.tour-offer') && HX.tour._core.showOffer) HX.tour._core.showOffer(); }")
-                    page2.wait_for_selector(".tour-offer", timeout=5000)
-                    page2.wait_for_timeout(200)
-                    tour_m = page2.evaluate("""() => {
-                        const offer = document.querySelector('.tour-offer');
-                        if (!offer) return null;
-                        const o = offer.getBoundingClientRect();
-                        const hit = (sel) => {
-                            const e = document.querySelector(sel);
-                            if (!e) return false;
-                            const cs = getComputedStyle(e);
-                            if (cs.display === 'none' || cs.visibility === 'hidden') return false;
-                            const r = e.getBoundingClientRect();
-                            if (r.width < 1 || r.height < 1) return false;
-                            return o.left < r.right - 1 && o.right > r.left + 1 && o.top < r.bottom - 1 && o.bottom > r.top + 1;
-                        };
-                        return {
-                            h: Math.round(o.height),
-                            overlapsAssistant: hit('#assistant'),
-                            overlapsBrowser: hit('#browser'),
-                            overlapsTopbar: hit('.topbar'),
-                            overlapsStatus: hit('.status'),
-                        };
-                    }""")
-                finally:
-                    ctx2.close()
-                self.assertIsNotNone(tour_m, ".tour-offer must be mountable")
-                self.assertLessEqual(tour_m["h"], 240, f".tour-offer stretched vertically: {tour_m}")
-                self.assertFalse(tour_m["overlapsAssistant"], f".tour-offer overlaps #assistant: {tour_m}")
-                self.assertFalse(tour_m["overlapsBrowser"], f".tour-offer overlaps #browser: {tour_m}")
-                self.assertFalse(tour_m["overlapsTopbar"], f".tour-offer overlaps .topbar: {tour_m}")
-                self.assertFalse(tour_m["overlapsStatus"], f".tour-offer overlaps .status: {tour_m}")
+                # 6. First-visit .tour-offer stays compact vertically and clear of #assistant, #browser, .topbar, .status across viewports
+                for tv_w, tv_h in ((1440, 900), (1280, 800), (650, 800), (390, 844)):
+                    ctx2 = browser.new_context(viewport={"width": tv_w, "height": tv_h})
+                    try:
+                        page2 = ctx2.new_page()
+                        page2.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                        page2.wait_for_function("() => window.HX && HX.tour && HX.tour._core", timeout=15000)
+                        page2.evaluate("() => { if (!document.querySelector('.tour-offer') && HX.tour._core.showOffer) HX.tour._core.showOffer(); }")
+                        page2.wait_for_selector(".tour-offer", timeout=5000)
+                        page2.wait_for_timeout(200)
+                        tour_m = page2.evaluate("""() => {
+                            const offer = document.querySelector('.tour-offer');
+                            if (!offer) return null;
+                            const o = offer.getBoundingClientRect();
+                            const hit = (sel) => {
+                                const e = document.querySelector(sel);
+                                if (!e) return false;
+                                const cs = getComputedStyle(e);
+                                if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+                                const r = e.getBoundingClientRect();
+                                if (r.width < 1 || r.height < 1) return false;
+                                return o.left < r.right - 1 && o.right > r.left + 1 && o.top < r.bottom - 1 && o.bottom > r.top + 1;
+                            };
+                            return {
+                                h: Math.round(o.height),
+                                overlapsAssistant: hit('#assistant'),
+                                overlapsBrowser: hit('#browser'),
+                                overlapsTopbar: hit('.topbar'),
+                                overlapsStatus: hit('.status'),
+                            };
+                        }""")
+                    finally:
+                        ctx2.close()
+                    self.assertIsNotNone(tour_m, f"{tv_w}x{tv_h}: .tour-offer must be mountable")
+                    self.assertLessEqual(tour_m["h"], 240, f"{tv_w}x{tv_h}: .tour-offer stretched vertically: {tour_m}")
+                    self.assertFalse(tour_m["overlapsAssistant"], f"{tv_w}x{tv_h}: .tour-offer overlaps #assistant: {tour_m}")
+                    self.assertFalse(tour_m["overlapsBrowser"], f"{tv_w}x{tv_h}: .tour-offer overlaps #browser: {tour_m}")
+                    self.assertFalse(tour_m["overlapsTopbar"], f"{tv_w}x{tv_h}: .tour-offer overlaps .topbar: {tour_m}")
+                    self.assertFalse(tour_m["overlapsStatus"], f"{tv_w}x{tv_h}: .tour-offer overlaps .status: {tour_m}")
             finally:
                 browser.close()
 
