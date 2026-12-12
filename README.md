@@ -24,7 +24,15 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
-## What's new in v1.3.2
+## What's new in v1.5.2
+
+`v1.5.2` fixes the pitch crash in `v1.5.1` and adds release checks so a crash like it cannot ship again (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **Pitch tools work again:** `tune`, `vocalign --pitch`, `alignset --pitch` and the pitch checks failed in `1.5.1` with the newest `librosa`; they work again, with the same pitch path librosa finds. If you are on `1.5.1`, please update.
+- **Crash smoke test before every release:** `tools/smoke_cli.py` runs the real pitch and timing commands (and `--help` for every command) on made-up audio on every push, daily with the newest libraries, inside the built Mac app after each installer build, and before every publish, where it can never be skipped.
+- **Studio and Mac app polish:** Settings and Studio menus in the macOS menu bar, a steadier EQ display, MPE stems found on import, clean solo resets, and `als2ardour` audio stems for MIDI tracks (`--no-midi-stems` to leave them out).
+
+## Earlier: what's new in v1.3.2
 
 `v1.3.2` is the first public `1.3` release with 100% green macOS and Windows CI, delivering the `1.2.0` and `1.3.0` Studio upgrades plus a major v1.3.2 wave of AI bandmate, stem/MIDI, Modular, Looper, Clip, Plug-in, Assistant, and `.logicx` import upgrades (see [CHANGELOG.md](CHANGELOG.md)):
 
