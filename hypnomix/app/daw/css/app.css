@@ -4741,7 +4741,7 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 }
 
 /* automation lanes and the tempo track (js/automation.js) */
-.tog.au.on { background: var(--acc); border-color: var(--acc); color: #121212; }
+.tog.au.on { background: var(--acc); border-color: var(--acc); color: var(--acc-ink, #121212); }
 .th.auto, .th.tempo { background: var(--bg0); grid-template-columns: 4px minmax(0, 1fr) auto; gap: 3px; padding-right: 4px; }
 .th.auto .th-name, .th.tempo .th-name { min-width: 0; overflow: hidden; }
 .th.auto .th-name b, .th.tempo .th-name b { font-weight: 500; color: var(--tx1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5593,7 +5593,9 @@ html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: 
   border-color: var(--acc) !important;
 }
 
-[data-theme="light"] .strip .mon-pill.mon-auto.on {
+[data-theme="light"] .strip .mon-pill.mon-auto.on,
+[data-theme="paper"] .strip .mon-pill.mon-auto.on,
+[data-theme="session-classic"] .strip .mon-pill.mon-auto.on {
   background: #2563eb !important;
   border-color: #1d4ed8 !important;
   color: #ffffff !important;
@@ -7168,6 +7170,13 @@ html .app.as-floating > .assistant .as-float-resize {
   background: color-mix(in srgb, #3b82f6 28%, var(--bg1));
   border-color: #3b82f6;
   color: #eef5ff;
+}
+[data-theme="light"] .dj-knob-onoff.on,
+[data-theme="paper"] .dj-knob-onoff.on,
+[data-theme="session-classic"] .dj-knob-onoff.on {
+  background: #2563eb;
+  border-color: #1d4ed8;
+  color: #ffffff;
 }
 .dj-knob:not(.knob-off) .dj-knob-auto.on {
   background: var(--acc);

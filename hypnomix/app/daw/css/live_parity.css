@@ -40,12 +40,18 @@ html[data-theme="high-contrast"] input {
 }
 html[data-theme="high-contrast"] button.primary,
 html[data-theme="high-contrast"] .btn.primary,
+html[data-theme="high-contrast"] .tbtn.on,
+html[data-theme="high-contrast"] .tog.au.on,
 html[data-theme="high-contrast"] .tog.m.on,
 html[data-theme="high-contrast"] .tog.s.on,
 html[data-theme="high-contrast"] .tog.frz.on,
 html[data-theme="high-contrast"] .tog.xf-a.on,
 html[data-theme="high-contrast"] .tog.xf-b.on {
   color: #000000;
+}
+html[data-theme="high-contrast"] .mr-finish-silver .mr-jack-lbl {
+  background: #0a0a0a;
+  color: #ffffff;
 }
 html[data-theme="high-contrast"] button:focus-visible,
 html[data-theme="high-contrast"] select:focus-visible,
@@ -714,6 +720,12 @@ body.key-map-mode .locator-flag,
 [data-theme="session-classic"] .hx-load-native-btn {
   border-color: rgba(3, 105, 161, 0.5) !important;
   color: #075985 !important;
+}
+[data-theme="light"] .mr-toolbar .hx-load-native-btn,
+[data-theme="paper"] .mr-toolbar .hx-load-native-btn,
+[data-theme="session-classic"] .mr-toolbar .hx-load-native-btn {
+  border-color: rgba(56, 189, 248, 0.55) !important;
+  color: #7dd3fc !important;
 }
 [data-theme="light"] .hx-load-native-btn:hover,
 [data-theme="paper"] .hx-load-native-btn:hover,
