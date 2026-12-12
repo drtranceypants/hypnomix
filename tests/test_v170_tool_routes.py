@@ -86,6 +86,8 @@ class V170ToolRoutes(unittest.TestCase):
         code, body = self.req("POST", "/api/daw/chord-track/midi", {"chords": chords, "bpm": 120, "pattern": "arp_up", "rate": "1/16", "voicing": "open"})
         self.assertEqual(code, 200)
         self.assertEqual(len(body["notes"]), 16)
+        self.assertEqual(self.req("POST", "/api/daw/chord-track/midi", {"chords": chords, "bpm": 1, "out": "/tmp/a.mid"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/daw/chord-track/midi", {"chords": chords, "bpm": 1e309})[0], 400)
         for bad in ({"voicing": "x"}, {"pattern": "x"}, {"octave": 99}, {"velocity": 0}, {"rate": "1/4"}):
             self.assertEqual(self.req("POST", "/api/daw/chord-track/midi", dict({"chords": chords, "bpm": 120}, **bad))[0], 400, bad)
 

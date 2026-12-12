@@ -485,15 +485,11 @@ class ChordMidiVoicingsAndPatterns(unittest.TestCase):
         width = lambda v: max(max(n["pitch"] for n in g) - min(n["pitch"] for n in g) for g in self.per_chord(self.notes(voicing=v)))
         self.assertGreater(width("open"), width("close"))
 
-    def test_block_and_pad_hold_the_chord(self):
-        block = self.notes(pattern="block")
-        self.assertTrue(all(n["duration_beats"] == 4.0 for n in block))
-        pad = self.notes(pattern="pad")
-        self.assertEqual(len(pad), len(block))
-        first = [n for n in pad if n["start_beat"] == 0.0]
-        self.assertTrue(all(n["duration_beats"] > 4.0 for n in first), "legato: reaches into the next chord")
-        last = [n for n in pad if n["start_beat"] == 12.0]
-        self.assertTrue(all(n["duration_beats"] == 4.0 for n in last))
+    def test_block_and_pad_hold_the_whole_chord(self):
+        for pat in ("block", "pad"):
+            notes = self.notes(pattern=pat)
+            self.assertEqual(len(notes), len(self.notes(pattern="block")))
+            self.assertTrue(all(3.999 < n["duration_beats"] <= 4.0 for n in notes))
 
     def test_strum_offsets_are_10_to_25_ms_and_ascending(self):
         for g in self.per_chord(self.notes(pattern="strum")):
@@ -545,6 +541,68 @@ class ChordMidiVoicingsAndPatterns(unittest.TestCase):
         self.assertGreater(moved, 0)
         self.assertEqual(self.notes(humanise=True, seed=3), self.notes(humanise=True, seed=3))
         self.assertTrue(all(n["start_beat"] >= 0 for n in h))
+
+    def span_ok(self, chords, notes):
+        spans = {c["id"]: (c["start_beat"], c["start_beat"] + c["duration_beats"]) for c in CT.normalize(chords)}
+        by = {}
+        for n in notes:
+            lo, hi = spans[n["chord_id"]]
+            self.assertGreaterEqual(n["start_beat"], lo - 1e-6, n)
+            self.assertGreater(n["start_beat"], -1e-9)
+            self.assertGreater(n["duration_beats"], 0)
+            self.assertLessEqual(n["start_beat"] + n["duration_beats"], hi + 1e-6, n)
+            by.setdefault(n["pitch"], []).append(n)
+        for ns in by.values():
+            ns.sort(key=lambda n: n["start_beat"])
+            for a, b in zip(ns, ns[1:]):
+                self.assertLessEqual(a["start_beat"] + a["duration_beats"], b["start_beat"] + 1e-9, (a, b))
+
+    def test_no_overlaps_negatives_or_spill_over_every_option(self):
+        slash = [CT.make_chord(0, 4, "C", "maj"), CT.make_chord(4, 4, "G", "maj", "B"), CT.make_chord(8, 0.25, "A", "min", "C"),
+                 CT.make_chord(8.25, 1, "F", "maj7"), CT.make_chord(9.25, 0.5, "C", "maj"), CT.make_chord(9.75, 4, "G", "7")]
+        for chords in (self.chords(), slash):
+            for bpm in (60, 180, 400):
+                for v in CT.VOICINGS:
+                    for pat in CT.PATTERNS:
+                        for hum in (False, True):
+                            notes = CT.export_chords_to_midi_notes(chords, bpm, voicing=v, pattern=pat, humanise=hum, seed=5, rate="1/16")
+                            self.assertTrue(notes, (v, pat))
+                            self.span_ok(chords, notes)
+                            for c in CT.normalize(chords):
+                                self.assertTrue(any(n["chord_id"] == c["id"] for n in notes), (v, pat, c["label"]))
+
+    def test_open_voicing_keeps_the_root_on_slash_chords(self):
+        for root, q, bass in (("A", "min", "C"), ("C", "maj", "E"), ("C", "maj", "G"), ("G", "7", "B")):
+            notes = CT.open_voicing(root, q, bass)
+            pcs = {p % 12 for p in notes}
+            self.assertEqual(notes[0] % 12, CT.pitch_class(bass))
+            self.assertTrue(set(CT.chord_pcs(root, q)) <= pcs, (root, q, bass, notes))
+        self.assertEqual(len(set(CT.open_voicing("C", "maj"))), 3)
+
+    def test_short_chords_stay_inside_and_comp_never_goes_silent(self):
+        short = [CT.make_chord(0, 0.25, "C", "maj"), CT.make_chord(0.25, 1, "G", "maj")]
+        arp = CT.export_chords_to_midi_notes(short, 120, pattern="arp_up", rate="1/8")
+        self.assertTrue(all(n["duration_beats"] <= 0.25 + 1e-9 for n in arp if n["chord_id"] == short[0]["id"]))
+        strum = CT.export_chords_to_midi_notes(short, 180, pattern="strum", voicing="open")
+        self.assertLessEqual(max(n["start_beat"] for n in strum if n["chord_id"] == short[0]["id"]), 0.125 + 1e-6)
+        for style in CT.COMP_STYLES:
+            comp = CT.export_chords_to_midi_notes(short, 120, pattern="comp", comp_style=style)
+            self.assertTrue(any(n["chord_id"] == short[1]["id"] for n in comp), style)
+            self.assertTrue(any(n["chord_id"] == short[0]["id"] for n in comp), style)
+
+    def test_bpm_is_checked(self):
+        for bpm in (0, 1, 19.9, 400.1, float("nan"), float("inf"), 1e309, "fast", -5):
+            with self.assertRaises(ValueError, msg=str(bpm)):
+                CT.export_chords_to_midi_notes(self.chords(), bpm)
+        CT.export_chords_to_midi_notes(self.chords(), 20)
+        CT.export_chords_to_midi_notes(self.chords(), 400)
+
+    def test_shared_chord_tone_is_never_cut_by_the_next_chord(self):
+        for hum in (False, True):
+            for pat in ("block", "pad"):
+                for seed in range(20):
+                    notes = CT.export_chords_to_midi_notes(self.chords(), 120, voicing="smooth", pattern=pat, humanise=hum, seed=seed)
+                    self.span_ok(self.chords(), notes)
 
     def test_bad_values_raise(self):
         for kw in ({"voicing": "wide"}, {"pattern": "wobble"}, {"rate": "1/3"}, {"comp_style": "polka"},

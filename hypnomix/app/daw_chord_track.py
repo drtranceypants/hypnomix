@@ -259,8 +259,10 @@ def open_voicing(root, quality, bass=None):
     b = pitch_class(bass or root)
     low = 36 + ((b - 36) % 12)
     notes = [low]
-    lower = pcs[2:3]
-    upper = pcs[1:2] + pcs[3:]
+    lower = [pc for pc in pcs[2:3] if pc != b]
+    upper = [pc for pc in pcs[1:2] + pcs[3:] if pc != b]
+    if b != pcs[0]:
+        upper.insert(0, pcs[0])                     # a slash chord keeps its own root above the bass
     prev = low
     if lower:
         prev = low + 12 + ((lower[0] - low) % 12)
@@ -542,7 +544,7 @@ def _pattern_events(pattern, notes, dur, rate, comp_style, rng):
         step = RATES[rate]
         count = max(1, int(dur / step + 1e-6))
         order = arpeggio_order(len(notes), count, pattern == "arp_updown")
-        return [(notes[k], i * step, step * 0.95, 1.0) for i, k in enumerate(order)]
+        return [(notes[k], i * step, min(step * 0.95, dur - i * step), 1.0) for i, k in enumerate(order)]
     out = []                                                                          # comp
     bar = 0.0
     while bar < dur - 1e-6:
@@ -551,7 +553,7 @@ def _pattern_events(pattern, notes, dur, rate, comp_style, rng):
             if t < dur - 1e-6:
                 out.extend((p, t, min(ln * 0.9, dur - t), 1.0 if at in (0, 1.5, 3) else 0.9) for p in notes)
         bar += 4.0
-    return out
+    return out or [(p, 0.0, dur, 1.0) for p in notes]          # a chord too short for the rhythm is held as a block
 
 
 def export_chords_to_midi_notes(chords, bpm, voicing="smooth", velocity=90, bass=True, pattern="block", rate="1/8",
@@ -559,15 +561,15 @@ def export_chords_to_midi_notes(chords, bpm, voicing="smooth", velocity=90, bass
     """The Chord Track as notes for a MIDI clip: [{pitch, start_beat, duration_beats, start_s, duration_s,
     velocity, chord_id}], sorted by start then pitch.
     voicing: smooth (voice-led), close, root (root position + bass) or open (spread).
-    pattern: block, pad (held, legato into the next chord), strum (notes 10-25 ms apart), arp_up or arp_updown at
+    pattern: block, pad (held for the whole chord, so it joins the next one), strum (notes 10-25 ms apart), arp_up or arp_updown at
     `rate` 1/8 or 1/16, comp (a rhythm from `comp_style`: pop, reggae, house, bossa).
     octave: -3..3 octaves up or down. humanise: tiny random timing (+-8 ms) and velocity (+-6), never quantised;
     `seed` makes it repeatable (by default the same chords give the same result)."""
     import random
     _check_options(voicing, pattern, rate, comp_style, octave, velocity)
     bpm = float(bpm)
-    if bpm <= 0:
-        raise ValueError("bpm must be above 0")
+    if not 20 <= bpm <= 400:                        # also rejects nan and infinity
+        raise ValueError("the tempo must be between 20 and 400 BPM")
     spb = 60.0 / bpm
     vel = int(max(1, min(127, velocity)))
     prog = voice_progression(normalize(chords), voicing, bass)
@@ -577,22 +579,35 @@ def export_chords_to_midi_notes(chords, bpm, voicing="smooth", velocity=90, bass
         shift = 12 * octave
         notes = [p + shift for p in notes if 0 <= p + shift <= 127]
         dur = c["duration_beats"]
-        nxt = prog[i + 1][0] if i + 1 < len(prog) else None
-        for p, off, ln, vs in _pattern_events(pattern, notes, dur, rate, comp_style, rng):
-            if pattern == "strum":
-                off = off / spb                      # seconds -> beats
-                ln = max(0.05, ln - off)
-            if pattern == "pad" and nxt and abs(nxt["start_beat"] - (c["start_beat"] + dur)) < 1e-6:
-                ln += 0.04                           # a hair of overlap so the next chord joins without a gap
+        end = c["start_beat"] + dur
+        events = _pattern_events(pattern, notes, dur, rate, comp_style, rng)
+        if pattern == "strum":                       # offsets are seconds here: keep the whole strum inside half the chord
+            cap = dur * 0.5 * spb
+            top = max((e[1] for e in events), default=0.0)
+            k = min(1.0, cap / top) if top > 0 else 1.0
+            events = [(p, off * k / spb, dur - off * k / spb, vs) for p, off, _, vs in events]
+        for p, off, ln, vs in events:
             t = c["start_beat"] + off
             v = vel * vs
             if humanise:
-                t = max(0.0, t + rng.uniform(-HUMAN_MS, HUMAN_MS) / 1000.0 / spb)
+                t += rng.uniform(-HUMAN_MS, HUMAN_MS) / 1000.0 / spb
                 v += rng.uniform(-HUMAN_VEL, HUMAN_VEL)
+                t = min(max(t, c["start_beat"]), end - 1e-3)
+            ln = min(ln, end - t)
             v = int(round(max(1, min(127, v if p >= 48 + shift else v + 8))))
-            out.append({"pitch": int(p), "start_beat": round(t, 6), "duration_beats": round(ln, 6),
-                        "start_s": round(t * spb, 6), "duration_s": round(ln * spb, 6),
-                        "velocity": v, "chord_id": c["id"]})
+            out.append({"pitch": int(p), "start_beat": t, "duration_beats": ln, "velocity": v, "chord_id": c["id"]})
+    # one note per pitch at a time: a note ends before the next one of the same pitch begins
+    by_pitch = {}
+    for n in out:
+        by_pitch.setdefault(n["pitch"], []).append(n)
+    for ns in by_pitch.values():
+        ns.sort(key=lambda n: n["start_beat"])
+        for a_, b_ in zip(ns, ns[1:]):
+            if a_["start_beat"] + a_["duration_beats"] > b_["start_beat"] - 1e-4:
+                a_["duration_beats"] = max(1e-4, b_["start_beat"] - 1e-4 - a_["start_beat"])
+    for n in out:
+        t, ln = round(n["start_beat"], 6), round(n["duration_beats"], 6)
+        n.update(start_beat=t, duration_beats=ln, start_s=round(t * spb, 6), duration_s=round(ln * spb, 6))
     out.sort(key=lambda n: (n["start_beat"], n["pitch"]))
     return out
 
