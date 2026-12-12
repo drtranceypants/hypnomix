@@ -310,3 +310,10 @@
 .rvi-keep { flex: 0 0 auto; font-size: 10.5px; color: var(--tx3); }
 .rvi .btn { font-size: 12px; }
 .rv-scan-modes .btn, .rv-scan-modes .btn span { white-space: normal; overflow-wrap: anywhere; }
+
+/* Wave 42: Simple mode keeps automation lanes calm: the lane name, point count and hide button stay,
+   the advanced Shape… inserter and Off/Read/Touch/Latch/Write mode menu live in Advanced mode */
+:root[data-layout-mode="simple"] .th.auto .auto-shape,
+:root[data-layout-mode="simple"] .th.auto .auto-state {
+  display: none !important;
+}

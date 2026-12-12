@@ -314,6 +314,7 @@
     let mounted = false;
     let rafId = null;
     let pollTimer = null;
+    let deckFitObserver = null;
     let unsubAudio = null;
     let unsubInput = null;
     let unsubDrum = null;
@@ -2608,6 +2609,31 @@
       return host.offsetParent !== null;
     }
 
+    /* Wave 42: shrink the loop wheels just enough that both rows of loops (1-4 and 5-8) fit the visible
+       deck on laptop-height screens; the drum dock below stays a scroll away. Two-row (4-column) layout only. */
+    function fitDeck() {
+      if (!rootEl || !rootEl.isConnected) return;
+      const grid = rootEl.querySelector('.lp-grid');
+      const card = grid && grid.querySelector('.lp-card');
+      const wrap = card && card.querySelector('.lp-wheel-wrap');
+      if (!grid || !card || !wrap || !rootEl.clientHeight) return;
+      const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length;
+      const natural = Math.min(164, Math.max(124, (root.innerWidth || 1440) * 0.122));
+      const clear = () => { grid.classList.remove('lp-fit'); grid.style.removeProperty('--lp-wheel'); };
+      if (cols < 4) { clear(); return; }
+      grid.classList.add('lp-fit');
+      const rc = rootEl.getBoundingClientRect();
+      const gridTop = grid.getBoundingClientRect().top - rc.top + rootEl.scrollTop;
+      const padB = parseFloat(getComputedStyle(rootEl).paddingBottom) || 0;
+      const gap = parseFloat(getComputedStyle(grid).rowGap) || 10;
+      const rowH = (rootEl.clientHeight - gridTop - padB - gap) / 2;
+      const wrapPad = (parseFloat(getComputedStyle(wrap).paddingTop) || 0) + (parseFloat(getComputedStyle(wrap).paddingBottom) || 0);
+      const fixed = card.getBoundingClientRect().height - wrap.getBoundingClientRect().height + wrapPad;
+      const wheel = Math.floor(rowH - fixed - 1);
+      if (wheel >= natural) { clear(); return; }
+      grid.style.setProperty('--lp-wheel', Math.max(84, wheel) + 'px');
+    }
+
     function mount(hostEl) {
       const target = hostEl || (typeof document !== 'undefined' ? document.getElementById('viewLooper') : null);
       if (!target) throw new Error('HX.looperView.mount requires a host element');
@@ -2681,11 +2707,18 @@
       if (typeof root.requestAnimationFrame === 'function') {
         rafId = root.requestAnimationFrame(animationFrame);
       }
+      fitDeck();
+      if (typeof root.ResizeObserver === 'function') {
+        deckFitObserver = new root.ResizeObserver(() => fitDeck());
+        deckFitObserver.observe(rootEl);
+        deckFitObserver.observe(header);
+      }
       return rootEl;
     }
 
     function unmount() {
       mounted = false;
+      if (deckFitObserver) { deckFitObserver.disconnect(); deckFitObserver = null; }
       if (rafId !== null && typeof root.cancelAnimationFrame === 'function') {
         root.cancelAnimationFrame(rafId);
         rafId = null;

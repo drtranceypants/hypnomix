@@ -867,7 +867,7 @@
         return;
       }
       const view = (S.ui && S.ui.view) || '';
-      const hideForView = view === 'record' || view === 'dj';
+      const hideForView = view === 'record' || view === 'dj' || view === 'looper';
       if (!hideForView) userForcedChatInView = false;
       app.classList.toggle('as-view-hide', hideForView && !userForcedChatInView);
 

@@ -6570,6 +6570,10 @@ html .app.as-floating > .assistant .as-float-resize {
 }
 .rv-mchip { max-width: 100%; }
 #rvListenerModels.rv-model-groups::-webkit-scrollbar { display: none; }
+/* Wave 42: tighter Cloud scanner chips so all five (incl. Gemini 3.5 Flash + KEY) stay on one line at 1440 px */
+#rvListenerModels .rv-mchip.rv-mchip-dense { padding: 0 4px !important; gap: 3px !important; }
+#app #rvListenerModels.rv-model-groups.rv-model-inline,
+#rvListenerModels.rv-model-groups.rv-model-inline { column-gap: 3px; }
 @media (max-width: 720px) {
   #app #rvGoogleListener.rv-listener-bar,
   #app #rvGoogleListener.rv-listener-bar.rv-listener-dense {
