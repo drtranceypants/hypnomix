@@ -498,5 +498,169 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                 browser.close()
 
 
+    # ── Wave 41 (Milestone 7): PT insert gap, Ableton Main header, Scan footer, GB deck, zero clipped buttons ──
+    def test_pt_mix_inserts_hug_content_and_unity_line_is_flat(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_emulator_page(p)
+            try:
+                page.evaluate("() => { HX.emulator.set('pt', { silent: true }); HX.setView('mixer'); }")
+                page.wait_for_timeout(400)
+                res = page.evaluate("""() => [...document.querySelectorAll('.view-mixer .strip')].filter(st => st.getBoundingClientRect().width > 0).map(st => {
+                    const ins = st.querySelector('.s-ins');
+                    const kids = ins ? [...ins.children].filter(c => c.getBoundingClientRect().height > 0) : [];
+                    const last = kids[kids.length - 1];
+                    const zero = [...st.querySelectorAll('.scale *')].find(e => !e.children.length && e.textContent.trim() === '0');
+                    return {
+                        name: (st.querySelector('.s-name') || {}).textContent || '?',
+                        gap: ins && last ? Math.round(ins.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom) : null,
+                        zero: zero ? Math.round(zero.getBoundingClientRect().top) : null,
+                    };
+                })""")
+                self.assertGreaterEqual(len(res), 8, f"expected the demo's tracks + returns + master in the PT Mix window: {res}")
+                for r in res:
+                    self.assertIsNotNone(r["gap"], r)
+                    self.assertLessEqual(r["gap"], 8, f"dead band under PT inserts (was ~60px): {r}")
+                zeros = {r["zero"] for r in res if r["zero"] is not None}
+                self.assertGreaterEqual(len([r for r in res if r["zero"] is not None]), 8, f"0 dB scale mark missing on strips: {res}")
+                self.assertLessEqual(max(zeros) - min(zeros), 1, f"0 dB unity line must be ruler-flat across strips: {res}")
+            finally:
+                browser.close()
+
+    def test_ableton_session_main_header_is_uncrowded(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_emulator_page(p)
+            try:
+                page.evaluate("() => { HX.emulator.set('ableton', { silent: true }); HX.setView('session'); }")
+                page.wait_for_timeout(400)
+                res = page.evaluate("""() => {
+                    const h = document.querySelector('#viewSession .col-h-scenes');
+                    if (!h) return null;
+                    const hr = h.getBoundingClientRect();
+                    const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).display !== 'none'; };
+                    const parts = [h.querySelector('.col-h-scenes-lbl'), ...h.querySelectorAll('.sg-qbar > *:not(.sg-scene-nav), .sg-scene-nav button')]
+                        .filter(e => e && vis(e)).map(e => { const r = e.getBoundingClientRect(); return { t: e.textContent.trim().slice(0, 12), l: r.left, r: r.right, top: r.top, b: r.bottom }; });
+                    return { hr: { l: hr.left, r: hr.right, top: hr.top, b: hr.bottom }, parts };
+                }""")
+                self.assertIsNotNone(res, "Ableton Session scene header missing")
+                labels = [x["t"] for x in res["parts"]]
+                self.assertIn("Main", labels, res)
+                parts = sorted(res["parts"], key=lambda x: x["l"])
+                self.assertEqual(parts[0]["t"], "Main", f"'Main' must lead the column header: {labels}")
+                for a, b in zip(parts, parts[1:]):
+                    self.assertLessEqual(a["r"], b["l"] + 0.5, f"header items overlap: {a} / {b}")
+                for x in parts:
+                    self.assertGreaterEqual(x["l"], res["hr"]["l"] - 0.5, x)
+                    self.assertLessEqual(x["r"], res["hr"]["r"] + 0.5, f"header item spills out of the column: {x}")
+            finally:
+                browser.close()
+
+    def test_scan_daw_projects_footer_fully_visible_and_row_sized(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_emulator_page(p)
+            try:
+                for emu, view in (("default", "arrange"), ("ableton", "mixer"), ("logic", "arrange")):
+                    page.evaluate("([e, v]) => { HX.emulator.set(e, { silent: true }); HX.setView(v); }", [emu, view])
+                    page.wait_for_timeout(300)
+                    res = page.evaluate("""() => {
+                        const b = document.getElementById('btnScanDawProjects');
+                        const list = b && b.closest('.br-cats');
+                        if (!b || !list || !b.getBoundingClientRect().height || !list.getBoundingClientRect().height) return null;
+                        list.scrollTop = 0;
+                        const br = b.getBoundingClientRect(), lr = list.getBoundingClientRect();
+                        const row = [...list.querySelectorAll('.br-cat')].find(e => e !== b && e.tagName !== 'BUTTON' && e.getBoundingClientRect().height > 0);
+                        return { top: br.top, bottom: br.bottom, lt: lr.top, lb: lr.bottom,
+                                 fs: parseFloat(getComputedStyle(b).fontSize), rowFs: row ? parseFloat(getComputedStyle(row).fontSize) : null };
+                    }""")
+                    if res is None:
+                        continue  # browser collapsed in this layout's default workspace
+                    self.assertGreaterEqual(res["top"], res["lt"] - 0.5, f"{emu}: Scan DAW Projects clipped at top: {res}")
+                    self.assertLessEqual(res["bottom"], res["lb"] + 0.5, f"{emu}: Scan DAW Projects half-clipped at the list's bottom edge: {res}")
+                    if res["rowFs"]:
+                        self.assertLessEqual(abs(res["fs"] - res["rowFs"]), 0.6, f"{emu}: Scan row must match category row type size: {res}")
+            finally:
+                browser.close()
+
+    def test_gb_smart_controls_deck_header_is_one_type_scale(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_emulator_page(p)
+            try:
+                page.evaluate("""() => {
+                    HX.emulator.set('gb', { silent: true }); HX.setView('arrange');
+                    const app = document.getElementById('app');
+                    if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
+                    if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
+                    const db = document.querySelector('#devices [data-b="devices"]'); if (db) db.click();
+                }""")
+                page.wait_for_timeout(350)
+                res = page.evaluate("""() => {
+                    const head = document.querySelector('#devices .dev-head');
+                    if (!head || !head.getBoundingClientRect().height) return null;
+                    const fs = (e) => e ? parseFloat(getComputedStyle(e).fontSize) : null;
+                    const seg = [...head.querySelectorAll('.seg button')].filter(b => b.getBoundingClientRect().width > 0);
+                    const pills = [...head.querySelectorAll('.emu-gb-scope-pill button, .emu-gb-deck-tabs button')].filter(b => b.getBoundingClientRect().width > 0);
+                    return { panel: (document.getElementById('devices').dataset || {}).emuPanel, title: fs(head.querySelector('.t')),
+                             seg: seg.map(b => [b.textContent.trim(), fs(b), Math.round(b.getBoundingClientRect().height)]),
+                             pills: pills.map(b => [b.textContent.trim(), fs(b), Math.round(b.getBoundingClientRect().height)]) };
+                }""")
+                self.assertIsNotNone(res, "GB Smart Controls deck did not open")
+                self.assertEqual(res["panel"], "smart-controls", res)
+                self.assertLessEqual(res["title"], 14.0, f"deck title must sit on the deck scale: {res}")
+                self.assertIn("Smart Controls", [s[0] for s in res["seg"]], res)
+                ref = {(round(f, 1), h) for _, f, h in res["pills"]}
+                for name, f, h in res["seg"]:
+                    self.assertIn((round(f, 1), h), ref, f"'{name}' must match the Track | Master capsule style: {res}")
+            finally:
+                browser.close()
+
+    def test_all_emulators_zero_clipped_button_text(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        scan = """() => {
+            const vis = (el) => {
+                for (let n = el; n && n !== document.body; n = n.parentElement) {
+                    const cs = getComputedStyle(n);
+                    if (cs.display === 'none' || cs.visibility === 'hidden' || n.hidden) return false;
+                }
+                const r = el.getBoundingClientRect();
+                return r.width > 0.5 && r.height > 0.5 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+            };
+            const v = HX.S.ui.view;
+            const root = document.getElementById('view' + v.charAt(0).toUpperCase() + v.slice(1));
+            const bad = []; let n = 0;
+            for (const b of (root ? root.querySelectorAll('button') : [])) {
+                if (!vis(b)) continue;
+                const t = (b.textContent || '').trim();
+                if (!t) continue;
+                n++;
+                if (b.scrollWidth > b.clientWidth + 2) bad.push(`"${t.slice(0, 20)}" sw=${b.scrollWidth} cw=${b.clientWidth}`);
+            }
+            return { n, bad };
+        }"""
+        with sync_playwright() as p:
+            browser, page = self._open_emulator_page(p)
+            try:
+                offenders = []
+                for emu in EMULATORS:
+                    for view in ("arrange", "mixer", "session"):
+                        if emu == "gb" and view == "mixer":
+                            continue
+                        page.evaluate("([e, v]) => { HX.emulator.set(e, { silent: true }); HX.setView(v); if (HX.reflowToolbars) HX.reflowToolbars(); }", [emu, view])
+                        page.wait_for_timeout(220)
+                        res = page.evaluate(scan)
+                        self.assertGreater(res["n"], 3, f"{emu}/{view}: too few labelled buttons scanned: {res}")
+                        offenders += [f"{emu}/{view}: {b}" for b in res["bad"]]
+                self.assertFalse(offenders, "clipped button text:\n  " + "\n  ".join(offenders))
+            finally:
+                browser.close()
+
+
 if __name__ == "__main__":
     unittest.main()

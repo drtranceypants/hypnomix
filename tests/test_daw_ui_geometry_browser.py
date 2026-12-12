@@ -708,5 +708,107 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             self.assertFalse(uniq, "clipped button text (scrollWidth > clientWidth + 2):\n  " + "\n  ".join(uniq))
 
 
+    # ── Wave 41 (Milestone 7): DJ/Looper/Modular buttons, whole-row Session grid, device header scale ──
+    _VIEW_BTN_CLIP_JS = """(view) => {
+        const vis = (el) => {
+            for (let n = el; n && n !== document.body; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === 'none' || cs.visibility === 'hidden' || n.hidden) return false;
+            }
+            const r = el.getBoundingClientRect();
+            return r.width > 0.5 && r.height > 0.5 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+        };
+        const root = document.getElementById('view' + view.charAt(0).toUpperCase() + view.slice(1));
+        const bad = [];
+        let scanned = 0;
+        for (const b of (root ? root.querySelectorAll('button') : [])) {
+            if (!vis(b)) continue;
+            const txt = (b.textContent || '').trim();
+            if (!txt) continue;
+            scanned++;
+            if (b.scrollWidth > b.clientWidth + 2) bad.push(`${view}: "${txt.slice(0, 24)}" .${String(b.className).trim().split(/\\s+/).join('.')} sw=${b.scrollWidth} cw=${b.clientWidth}`);
+        }
+        return { scanned, bad };
+    }"""
+
+    def test_dj_looper_modular_have_zero_clipped_buttons(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            offenders = []
+            for vw, vh in ((1440, 900), (1280, 800)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    for theme in ("dark", "light"):
+                        self._set_theme(page, theme)
+                        for view in ("dj", "looper", "modular"):
+                            page.evaluate("(v) => { HX.setView(v); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }", view)
+                            page.wait_for_timeout(250)
+                            res = page.evaluate(self._VIEW_BTN_CLIP_JS, view)
+                            self.assertGreater(res["scanned"], 20, f"{view} {theme} {vw}x{vh}: scan found too few labelled buttons: {res}")
+                            offenders += [f"{b} [{theme} {vw}x{vh}]" for b in res["bad"]]
+                finally:
+                    browser.close()
+            self.assertFalse(offenders, "clipped button text in DJ/Looper/Modular:\n  " + "\n  ".join(sorted(set(offenders))))
+
+    def test_session_scene_grid_shows_whole_rows_only(self) -> None:
+        """When the scenes overflow, no sliver of a cut-off scene may peek above the pinned stop row."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const sb = document.querySelector('#viewSession .sg-scroll');
+            const g = sb && sb.querySelector('.sg-grid');
+            const stop = g && g.querySelector('.stoprow');
+            const hdr = g && g.querySelector('.col-h');
+            if (!sb || !stop || !hdr) return null;
+            sb.scrollTop = 0;
+            const top = hdr.getBoundingClientRect().bottom, bottom = stop.getBoundingClientRect().top;
+            const rows = [...g.querySelectorAll('.scene')].map(e => e.getBoundingClientRect()).filter(r => r.height > 0);
+            const partial = rows.filter(r => r.top < bottom - 0.5 && r.bottom > bottom + 0.5).map(r => [Math.round(r.top), Math.round(r.bottom)]);
+            return { n: rows.length, partial, stopTop: Math.round(bottom), overflow: sb.scrollHeight > sb.clientHeight + 1 };
+        }"""
+        with sync_playwright() as p:
+            for vw, vh in ((1440, 900), (1280, 800), (1920, 1080)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    page.evaluate("() => { HX.setView('session'); if (HX.fitSession) HX.fitSession({ auto: true }); }")
+                    page.wait_for_timeout(350)
+                    res = page.evaluate(js)
+                    self.assertIsNotNone(res, f"session grid not found at {vw}x{vh}")
+                    self.assertGreater(res["n"], 0)
+                    self.assertEqual(res["partial"], [], f"{vw}x{vh}: a scene row is cut by the stop row: {res}")
+                finally:
+                    browser.close()
+
+    def test_device_header_title_on_chrome_type_scale(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                page.evaluate("""() => {
+                    HX.setView('arrange');
+                    const app = document.getElementById('app');
+                    if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
+                    if (HX.S && HX.S.ui) HX.S.ui.bottom = 'devices';
+                    const db = document.querySelector('#devices [data-b="devices"]'); if (db) db.click();
+                }""")
+                page.wait_for_timeout(300)
+                res = page.evaluate("""() => {
+                    const head = document.querySelector('#devices .dev-head');
+                    const t = head && head.querySelector('.t'), sub = document.getElementById('devSub');
+                    if (!head || !t) return null;
+                    return { head: head.getBoundingClientRect().height, t: parseFloat(getComputedStyle(t).fontSize),
+                             sub: sub ? parseFloat(getComputedStyle(sub).fontSize) : 0 };
+                }""")
+                self.assertIsNotNone(res, "device header not rendered")
+                self.assertLessEqual(res["t"], 15.0, f"device header title too large for its bar: {res}")
+                self.assertGreaterEqual(res["t"], 10.5, res)
+                self.assertLessEqual(res["sub"], res["t"], f"subtitle must not outsize the title: {res}")
+                self.assertGreaterEqual(res["sub"], 10.5, res)
+            finally:
+                browser.close()
+
+
 if __name__ == "__main__":
     unittest.main()
