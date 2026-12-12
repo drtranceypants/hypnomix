@@ -1,0 +1,135 @@
+/* HypnoDAW · Arrangement Sections Track ("Arranger Track") (v1.8.0)
+   Interactive song-structure blocks (Intro, Verse, Chorus, Bridge, Drop, Outro)
+   with 1-click loop-jump, drag/button reorder, duplicate section, and song templates. */
+
+.hx-sec-drawer {
+  position: fixed;
+  left: 14px;
+  right: 14px;
+  top: 96px;
+  z-index: 935;
+  background: var(--bg1);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.52);
+  color: var(--tx0);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.hx-sec-drawer[hidden] {
+  display: none !important;
+}
+
+.hx-sec-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 12px;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--line);
+}
+.hx-sec-title {
+  font-weight: 700;
+  font-size: 12.5px;
+  color: var(--tx0);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.hx-sec-spacer { flex: 1 1 auto; }
+.hx-sec-btn {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--line2);
+  background: var(--bg1);
+  color: var(--tx0);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.hx-sec-btn:hover { border-color: var(--acc); }
+.hx-sec-btn.is-primary {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--acc-ink, #121212);
+}
+.hx-sec-sel {
+  height: 25px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line2);
+  background: var(--bg1);
+  color: var(--tx0);
+  font-size: 11.5px;
+}
+
+.hx-sec-lane {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  background: var(--bg0, #0c0e13);
+}
+
+.hx-sec-block {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 96px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--sec-bg, #1e293b);
+  color: #ffffff;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 80ms ease, box-shadow 100ms ease;
+}
+.hx-sec-block:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+.hx-sec-block.is-sel {
+  box-shadow: 0 0 0 2px #ffffff, 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+.hx-sec-block-name {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hx-sec-block-meta {
+  font-size: 10px;
+  font-family: var(--mono, monospace);
+  opacity: 0.88;
+}
+
+.hx-sec-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 12px;
+  background: var(--bg2);
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--tx2);
+}
+.hx-sec-foot input[type="text"],
+.hx-sec-foot input[type="number"] {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line2);
+  background: var(--bg1);
+  color: var(--tx0);
+  font-size: 11.5px;
+}
+.hx-sec-foot input[type="number"] { width: 54px; }
+.hx-sec-foot input[type="text"] { width: 120px; }

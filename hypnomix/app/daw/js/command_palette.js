@@ -202,6 +202,15 @@
     add('act:stripSilence', 'Edit', 'Strip Silence & Dynamic Split', 'Detect and remove silent gaps from the selected audio clip with threshold, padding, and auto-fades', '⌃X', 'strip silence dynamic split gate breaths trim gaps', () => {
       if (HX.stripSilence && typeof HX.stripSilence.open === 'function') HX.stripSilence.open();
     });
+    add('act:arrangeSections', 'Arrange', 'Arrangement Sections Track (Arranger)', 'Reorder, duplicate, and loop-jump song sections (Intro, Verse, Chorus, Drop, Outro)', '⌥⇧A', 'arranger track song structure sections reorder verse chorus', () => {
+      if (HX.arrangeSections && typeof HX.arrangeSections.toggle === 'function') HX.arrangeSections.toggle();
+    });
+    add('act:vcaGang', 'Mix', 'VCA Faders & Gain Staging', 'Control relative levels across assigned tracks with 4 VCA master faders and 1-click headroom trim', '⌥⇧G', 'vca fader gang group headroom gain stage trim', () => {
+      if (HX.vcaGang && typeof HX.vcaGang.toggle === 'function') HX.vcaGang.toggle();
+    });
+    add('act:mixNotes', 'Session', 'Mix Notes & Timestamped Markers', 'Add timestamped revision checklists that jump the playhead plus per-track recall notes', '⌥⇧N', 'mix notes notepad recall markers revision checklist', () => {
+      if (HX.mixNotes && typeof HX.mixNotes.toggle === 'function') HX.mixNotes.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });
