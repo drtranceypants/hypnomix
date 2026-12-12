@@ -30,6 +30,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 
@@ -654,9 +655,53 @@ def _sweep_previews(max_age_s=3600.0):
 PREVIEW_PAD_S = 0.3
 
 
+PREVIEW_CACHE_N = 48
+_preview_cache = {}            # key -> report; insertion order = least recently used first
+_preview_lock = threading.Lock()
+
+
+def _preview_key(wav_path, edits, t0, t1, kw):
+    """The same file (unchanged on disk), edits, span and options: the same preview."""
+    import json
+    st = os.stat(wav_path)
+    return (str(Path(wav_path).resolve()), st.st_mtime_ns, st.st_size,
+            json.dumps(edits, sort_keys=True, default=str), t0, t1, json.dumps(kw, sort_keys=True, default=str))
+
+
 def preview(wav_path, edits, t0=None, t1=None, **kw):
     """Render edits to a temporary file (optionally only [t0, t1] seconds of it) for listening -> report with 'out'.
-    With t0/t1 only [t0 - 0.3, t1 + 0.3] is rendered (and only the edits touching it), then trimmed to [t0, t1]."""
+    With t0/t1 only [t0 - 0.3, t1 + 0.3] is rendered (and only the edits touching it), then trimmed to [t0, t1].
+    The same request again (A/B, replaying a note) answers from the last render while its file is still there;
+    HYPNOMIX_NO_CACHE=1 renders every time."""
+    import copy
+    key = None
+    if not os.environ.get("HYPNOMIX_NO_CACHE"):
+        try:
+            key = _preview_key(wav_path, edits, t0, t1, kw)
+        except (OSError, TypeError, ValueError):
+            key = None
+    if key is not None:
+        with _preview_lock:
+            hit = _preview_cache.pop(key, None)
+            if hit is not None and Path(hit["out"]).is_file():
+                _preview_cache[key] = hit
+                try:
+                    os.utime(Path(hit["out"]).parent)       # recently used: the hourly sweep keeps it
+                except OSError:
+                    pass
+                rep = copy.deepcopy(hit)
+                rep["cached"] = True
+                return rep
+    rep = _render_preview(wav_path, edits, t0, t1, **kw)
+    if key is not None and isinstance(rep, dict) and rep.get("out"):
+        with _preview_lock:
+            _preview_cache[key] = copy.deepcopy(rep)
+            while len(_preview_cache) > PREVIEW_CACHE_N:
+                _preview_cache.pop(next(iter(_preview_cache)))
+    return rep
+
+
+def _render_preview(wav_path, edits, t0=None, t1=None, **kw):
     _sweep_previews()
     td = Path(tempfile.mkdtemp(prefix="hypnomix-tunealign-preview-"))
     out = td / "preview.wav"
