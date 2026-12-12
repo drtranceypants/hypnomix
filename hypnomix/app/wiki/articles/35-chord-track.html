@@ -2,7 +2,7 @@
 title: Chord Track: the song's chords on the timeline
 sub: a lane at the top of the Arrangement that holds your chord progression · start from a genre, read chords from audio, send them to a MIDI track
 group: DAW: HypnoMix Studio
-teaser: The Chord Track is a lane at the top of the Arrangement where the song's chords sit as blocks (Am7, F/A, G…). Start from a genre's typical progression in your key, let HypnoMix Studio listen to an audio clip and write the chords it hears, edit any block, then send the chords to a new MIDI track to play them with any instrument. The chords are saved with the session.
+teaser: The Chord Track is a lane at the top of the Arrangement where the song's chords sit as blocks (Am7, F/A, G…). Start from a genre's typical progression in your key, let HypnoMix Studio listen to an audio clip and write the chords it hears, edit any block, then send the chords to a new MIDI track, with the voicing and pattern you choose, to play them with any instrument, and see them as shading in the Piano Roll. The chords are saved with the session.
 -->
 <div class="prose paper">
   <p class="lead">The Chord Track is a lane that runs along the top of the Arrangement, under the ruler. Each chord is a block with its name on it, lined up with the bars below, so you can see which chord is playing under any vocal line or instrument part. It scrolls and zooms with the timeline and snaps to the grid like everything else.</p>
@@ -43,11 +43,36 @@ teaser: The Chord Track is a lane at the top of the Arrangement where the song's
     <tr><td>Start from a genre…</td><td>Fills the lane with a style's typical progression in your key</td></tr>
     <tr><td>Detect from selected audio clip</td><td>Writes the chords heard in the selected audio clip</td></tr>
     <tr><td>Transpose…</td><td>Moves every chord up or down by up to an octave (and the key with them), keeping lengths. Undo brings the old chords back</td></tr>
-    <tr><td>Send chords to a new MIDI track</td><td>Makes a new MIDI track with one clip holding the chords as notes, voiced so each chord moves as little as possible from the one before. Put any synth or piano on that track to hear them</td></tr>
+    <tr><td>Send to MIDI…</td><td>Opens a small window to choose how the chords become notes (see below), then makes a new MIDI track with one clip holding them. Put any synth or piano on that track to hear them</td></tr>
     <tr><td>Clear</td><td>Removes every chord (undo brings them back)</td></tr>
     <tr><td>Hide Chord Track</td><td>Hides the lane; the chords are kept</td></tr>
   </table></div>
   <p>Right-clicking the lane or its name on the left opens the same menu.</p>
+</div>
+
+<h3 class="sub-h">Send to MIDI</h3>
+<div class="prose paper">
+  <p>Choose <b>Send to MIDI…</b> in the lane's <b>⋯</b> menu, set the options and press <b>Send to MIDI</b>. The Chord Track itself does not change. Your last choices are remembered for next time.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Option</th><th>What it does</th></tr>
+    <tr><td>Voicing: Smooth voice-leading</td><td>Each chord uses the inversion closest to the chord before it, so the top notes barely move (the default)</td></tr>
+    <tr><td>Voicing: Close</td><td>Every chord stacked tightly from its root</td></tr>
+    <tr><td>Voicing: Root position</td><td>Every chord from its root, with a low bass note under it</td></tr>
+    <tr><td>Voicing: Open (spread)</td><td>Chord tones spread over two octaves for a wide, airy sound</td></tr>
+    <tr><td>Pattern: Block chords</td><td>All the notes together for the whole chord</td></tr>
+    <tr><td>Pattern: Pad (held, legato)</td><td>Notes held and joined into the next chord with no gap</td></tr>
+    <tr><td>Pattern: Strum</td><td>Notes land 10 to 25 thousandths of a second apart, low to high, like a guitar</td></tr>
+    <tr><td>Pattern: Arpeggio up, Arpeggio up and down</td><td>One note at a time, at eighth notes (1/8) or sixteenth notes (1/16)</td></tr>
+    <tr><td>Pattern: Rhythmic comp</td><td>Short chords on a rhythm: Pop, Reggae skank, House stabs or Bossa nova</td></tr>
+    <tr><td>Octave</td><td>Moves everything up or down by one or two octaves</td></tr>
+    <tr><td>Velocity</td><td>How hard the notes are played (1 to 127)</td></tr>
+    <tr><td>Humanise</td><td>On by default. Moves each note by a few thousandths of a second and a few velocity steps, so it never sounds quantised. Turn it off for exact timing</td></tr>
+  </table></div>
+</div>
+
+<h3 class="sub-h">The Piano Roll follows the chords</h3>
+<div class="prose paper">
+  <p>When the song has a Chord Track, the Piano Roll softly shades the notes of the chord under each beat, with the chord's name at the top of its stretch, so you can see which notes fit. If the song's key is known and the Piano Roll's own <b>Scale</b> highlight is off, the notes of the key get a fainter shade. The <b>Chord tones</b> button in the Piano Roll's top bar turns it on or off (it is on by default and remembered). With no chords on the Chord Track the button is hidden and nothing is shaded.</p>
 </div>
 
 <h3 class="sub-h">Where the chords are kept</h3>

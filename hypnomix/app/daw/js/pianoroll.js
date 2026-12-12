@@ -1709,6 +1709,8 @@
       ctx.fillRect(0, y + ROW_H - 1, gw, 1);
     }
 
+    if (HX.prChords && HX.prChords.shade) HX.prChords.shade(ctx, { clipStart: c.start || 0, xOfBeat, yOfPitch, rowH: ROW_H, gw, gh, rowPitches, scaleOn: !!hasScale });
+
     const step = pageGridBeats() || 0.25;
     const b0 = Math.max(0, Math.floor(beatOfX(0) / step) * step);
     const b1 = Math.ceil(beatOfX(gw) / step) * step;
@@ -3027,7 +3029,7 @@
     const side = h('div.pr-side', null, clipHdr, sideTabs, h('div.clip-panes', null, notesPane, HX.clipEnv ? envPane : null));
 
     const prTopBar = h('div.pr-top-bar', { role: 'toolbar', 'aria-label': 'Piano roll view controls' },
-      h('div.pr-cluster', { role: 'group', 'aria-label': 'Preview and scale' }, auditionBtn, scaleHiBtn),
+      h('div.pr-cluster', { role: 'group', 'aria-label': 'Preview and scale' }, auditionBtn, scaleHiBtn, HX.prChords && HX.prChords.button ? HX.prChords.button(() => { state.dirty = true; draw(); }) : null),
       h('div.pr-cluster', { role: 'group', 'aria-label': 'Fold view' }, foldUsedBtn, foldBtn),
       h('span.hx-bar-spacer.pr-top-spacer'),
       h('div.pr-cluster', { role: 'group', 'aria-label': 'Zoom' }, zoomOutBtn, zoomInBtn, zoomFitBtn));

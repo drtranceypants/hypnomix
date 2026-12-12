@@ -176,7 +176,12 @@ class ChordTrackBrowser(unittest.TestCase):
                 # send to a new MIDI track
                 tracks0 = page.evaluate("HX.S.session.tracks.length")
                 page.locator(".th.chord .ct-menu-btn").click()
-                page.get_by_role("menuitem", name="Send chords to a new MIDI track").click()
+                page.get_by_role("menuitem", name="Send to MIDI").click()
+                page.wait_for_selector(".ct-dlg", timeout=4000)
+                self.assertEqual(self.inside(page, ".ct-dlg"), "ok", where)
+                if SHOTS and w == 1440:
+                    page.screenshot(path=f"{SHOTS}/chord-track-send-to-midi-{theme}.png")
+                page.locator(".ct-dlg .btn.primary").click()
                 page.wait_for_function("(n) => HX.S.session.tracks.length > n && HX.S.session.tracks[HX.S.session.tracks.length-1].clips.some(c => (c.notes||[]).length)", arg=tracks0, timeout=8000)
                 # clear, then undo
                 page.locator(".th.chord .ct-menu-btn").click()
@@ -187,6 +192,134 @@ class ChordTrackBrowser(unittest.TestCase):
                 problems += [f"{where}: {e}" for e in events]
                 page.close()
         self.assertEqual(problems, [], "\n".join(problems[:40]))
+
+    def send_with(self, page, voicing=None, pattern=None, octave=None, humanise=None, rate=None, shot=None):
+        """Open Send to MIDI, set the options the way a person does, send, and return the new clip's notes."""
+        page.locator(".th.chord .ct-menu-btn").click()
+        page.get_by_role("menuitem", name="Send to MIDI").click()
+        page.wait_for_selector(".ct-dlg", timeout=4000)
+        if voicing:
+            page.locator(".ct-dlg").get_by_label("Voicing", exact=True).select_option(voicing)
+        if pattern:
+            page.locator(".ct-dlg").get_by_label("Pattern", exact=True).select_option(pattern)
+        if rate:
+            page.locator(".ct-dlg").get_by_label("Arpeggio speed", exact=True).select_option(rate)
+        if octave is not None:
+            page.locator(".ct-dlg").get_by_label("Octave", exact=True).select_option(str(octave))
+        if humanise is not None:
+            page.locator("#ctHumanise").set_checked(humanise)
+        if shot:
+            page.screenshot(path=shot)
+        n0 = page.evaluate("HX.S.session.tracks.length")
+        page.locator(".ct-dlg .btn.primary").click()
+        page.wait_for_function("(n) => HX.S.session.tracks.length > n && HX.S.session.tracks[HX.S.session.tracks.length-1].clips.some(c => (c.notes||[]).length)", arg=n0, timeout=8000)
+        page.wait_for_selector(".ct-dlg", state="detached", timeout=4000)
+        return page.evaluate("HX.S.session.tracks[HX.S.session.tracks.length-1].clips[0].notes.map(n => [n.t, n.pitch, n.len, n.vel])")
+
+    def test_send_to_midi_options_change_the_notes_and_are_remembered(self):
+        page, events = self.open_app(sess=self.fresh("sendopts"))
+        page.evaluate("HX.setView('arrange')")
+        self.show_lane(page)
+        self.start_genre(page)
+        smooth = self.send_with(page, voicing="smooth", pattern="block", humanise=False)
+        openv = self.send_with(page, voicing="open", pattern="block", humanise=False)
+        arp = self.send_with(page, voicing="close", pattern="arp_up", rate="1/16", humanise=False)
+        strum = self.send_with(page, voicing="close", pattern="strum", humanise=False)
+        up = self.send_with(page, voicing="close", pattern="block", octave=1, humanise=False)
+        close = self.send_with(page, voicing="close", pattern="block", octave=0, humanise=False)
+        pitches = lambda ns: sorted({n[1] for n in ns})
+        self.assertNotEqual(pitches(smooth), pitches(openv))
+        self.assertNotEqual(pitches(openv), pitches(close))
+        self.assertGreater(len(arp), len(close) * 2, "arpeggio makes many short notes")
+        self.assertEqual(len({n[0] for n in close}), len({n[0] for n in smooth}), "block chords share a start")
+        self.assertGreater(len({n[0] for n in strum}), len({n[0] for n in close}), "a strum staggers the starts")
+        self.assertEqual([p + 12 for p in pitches(close)], pitches(up))
+        # humanise off keeps exact starts, on moves them a little
+        self.assertTrue(all(n[0] == int(n[0]) for n in close))
+        hum = self.send_with(page, voicing="close", pattern="block", octave=0, humanise=True)
+        self.assertEqual(len(hum), len(close))
+        self.assertTrue(any(n[0] != int(n[0]) or n[3] != 90 for n in hum))
+        # the last choice is remembered
+        page.locator(".th.chord .ct-menu-btn").click()
+        page.get_by_role("menuitem", name="Send to MIDI").click()
+        page.wait_for_selector(".ct-dlg", timeout=4000)
+        self.assertEqual(page.locator(".ct-dlg").get_by_label("Voicing", exact=True).input_value(), "close")
+        self.assertTrue(page.locator("#ctHumanise").is_checked())
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".ct-dlg", state="detached", timeout=4000)
+        self.assertEqual(events, [])
+        page.close()
+
+    def test_send_to_midi_dialog_both_themes_and_sizes(self):
+        problems = []
+        for (w, h) in ((1440, 900), (1280, 800)):
+            for theme in ("dark", "light"):
+                page, events = self.open_app(w, h, theme)
+                page.evaluate("HX.setView('arrange')")
+                self.show_lane(page)
+                self.start_genre(page)
+                page.locator(".th.chord .ct-menu-btn").click()
+                page.get_by_role("menuitem", name="Send to MIDI").click()
+                page.wait_for_selector(".ct-dlg", timeout=4000)
+                page.locator(".ct-dlg").get_by_label("Pattern", exact=True).select_option("comp")
+                if self.inside(page, ".ct-dlg") != "ok":
+                    problems.append(f"{theme} {w}x{h}: dialog off screen")
+                if SHOTS and w == 1440:
+                    page.screenshot(path=f"{SHOTS}/chord-track-send-to-midi-comp-{theme}.png")
+                page.keyboard.press("Escape")
+                problems += [f"{theme} {w}x{h}: {e}" for e in events]
+                page.close()
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def open_roll(self, page):
+        """A MIDI clip with chord-shaped notes, open in the Piano Roll."""
+        self.send_with(page, voicing="smooth", pattern="block", humanise=False)
+        page.evaluate("""() => { const t = HX.S.session.tracks[HX.S.session.tracks.length - 1]; const c = t.clips[0];
+          HX.S.ui.trackId = t.id; HX.S.ui.clipId = c.id; HX.S.ui.clipSel = [c.id]; HX.emit('select'); }""")
+        page.evaluate("() => { if (HX.layoutMode) HX.layoutMode.set('advanced'); }")
+        page.locator("button[data-b='clip']:visible").first.click()
+        page.wait_for_selector(".pr-wrap canvas", timeout=8000)
+
+    def test_piano_roll_follows_the_chords_and_the_toggle_turns_it_off(self):
+        for theme in ("dark", "light"):
+            page, events = self.open_app(1440, 900, theme, sess=self.fresh("roll-" + theme))
+            page.evaluate("HX.setView('arrange')")
+            self.show_lane(page)
+            # no Chord Track yet: no button, nothing drawn
+            page.evaluate("HX.addTrack('midi')")
+            self.assertFalse(page.evaluate("HX.prChords.active"))
+            self.start_genre(page)
+            self.open_roll(page)
+            self.assertTrue(page.evaluate("HX.prChords.active"))
+            btn = page.locator(".pr-chords-btn")
+            self.assertTrue(btn.is_visible())
+            self.assertEqual(btn.get_attribute("aria-pressed"), "true")
+            probe = """() => { HX.pianoRoll.state.dirty = true; HX.pianoRoll.draw();
+              const cv = document.querySelector('.pr-wrap canvas.pr-grid, .pr-wrap canvas'); return 1; }"""
+            counts = []
+            for _ in range(2):
+                page.evaluate("""() => { window.__fills = 0; const g = CanvasRenderingContext2D.prototype; if (!g.__orig) { g.__orig = g.fillRect; }
+                  g.fillRect = function () { if (this.fillStyle && String(this.fillStyle).toLowerCase() === String(window.__acc || '') ) window.__fills++; return g.__orig.apply(this, arguments); }; }""")
+                page.evaluate("window.__acc = (() => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = HX.css('--acc'); return c.fillStyle; })()")
+                page.evaluate("() => { window.__fills = 0; HX.pianoRoll.draw(); }")
+                counts.append(page.evaluate("window.__fills"))
+                if len(counts) == 1:
+                    if SHOTS:
+                        page.screenshot(path=f"{SHOTS}/piano-roll-chord-tones-{theme}.png")
+                    btn.click()
+                    self.assertEqual(btn.get_attribute("aria-pressed"), "false")
+            self.assertGreater(counts[0], counts[1] + 4, f"{theme}: shading drawn with the toggle on, absent when off")
+            # on again and remembered
+            btn.click()
+            self.assertEqual(btn.get_attribute("aria-pressed"), "true")
+            # clearing the Chord Track removes the shading and the button
+            page.evaluate("HX.chordTrack.reload")
+            page.locator(".th.chord .ct-menu-btn").click()
+            page.get_by_role("menuitem", name="Clear").click()
+            page.wait_for_function("() => !HX.prChords.active", timeout=4000)
+            self.assertFalse(btn.is_visible())
+            self.assertEqual(events, [], theme)
+            page.close()
 
     def test_saves_and_loads_with_the_session(self):
         page, events = self.open_app()

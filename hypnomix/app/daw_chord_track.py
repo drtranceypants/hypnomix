@@ -244,10 +244,32 @@ def voice_progression(chords, voicing="smooth", bass=True):
             notes = chord_notes(c["root"], c["quality"])
             b = pitch_class(c.get("bass") or c["root"])
             notes = [36 + ((b - 36) % 12)] + notes
+        elif voicing == "open":
+            notes = open_voicing(c["root"], c["quality"], c.get("bass"))
         else:
-            raise ValueError("voicing must be smooth, close or root")
+            raise ValueError("voicing must be smooth, close, root or open")
         out.append((c, sorted(set(notes))))
     return out
+
+
+def open_voicing(root, quality, bass=None):
+    """A spread voicing: the bass note low, the fifth an octave above it, the other chord tones stacked above
+    with room between them (about two octaves wide)."""
+    pcs = chord_pcs(root, quality)
+    b = pitch_class(bass or root)
+    low = 36 + ((b - 36) % 12)
+    notes = [low]
+    lower = pcs[2:3]
+    upper = pcs[1:2] + pcs[3:]
+    prev = low
+    if lower:
+        prev = low + 12 + ((lower[0] - low) % 12)
+        notes.append(prev)
+    for pc in upper:
+        n = prev + 3 + ((pc - prev - 3) % 12)
+        notes.append(n)
+        prev = n
+    return notes
 
 
 # ------------------------------------------------------------------ the data model
@@ -471,20 +493,106 @@ def detect_chords_from_audio(wav_path, bpm, beats_per_chord=2, beats_per_bar=4, 
 
 
 # ------------------------------------------------------------------ MIDI export
-def export_chords_to_midi_notes(chords, bpm, voicing="smooth", velocity=90, bass=True):
+VOICINGS = ("smooth", "close", "root", "open")
+PATTERNS = ("block", "pad", "strum", "arp_up", "arp_updown", "comp")
+RATES = {"1/8": 0.5, "1/16": 0.25}
+# rhythmic comping figures within a 4-beat bar: (start beat, length in beats)
+COMP_STYLES = {
+    "pop": [(0, 1.5), (1.5, 1.0), (2.5, 0.5), (3.5, 0.5)],
+    "reggae": [(1, 0.5), (3, 0.5)],
+    "house": [(0.5, 0.25), (1.5, 0.25), (2.5, 0.25), (3.5, 0.25)],
+    "bossa": [(0, 1.5), (1.5, 1.0), (3, 0.5)],
+}
+STRUM_MS = (10.0, 25.0)       # gap between strummed notes
+HUMAN_MS, HUMAN_VEL = 8.0, 6  # humanise: timing +-ms, velocity +-
+
+
+def _check_options(voicing, pattern, rate, comp_style, octave, velocity):
+    if voicing not in VOICINGS:
+        raise ValueError("voicing must be one of: " + ", ".join(VOICINGS))
+    if pattern not in PATTERNS:
+        raise ValueError("pattern must be one of: " + ", ".join(PATTERNS))
+    if rate not in RATES:
+        raise ValueError("rate must be 1/8 or 1/16")
+    if comp_style not in COMP_STYLES:
+        raise ValueError("comp_style must be one of: " + ", ".join(COMP_STYLES))
+    if isinstance(octave, bool) or not isinstance(octave, int) or not -3 <= octave <= 3:
+        raise ValueError("octave must be a whole number from -3 to 3")
+    if isinstance(velocity, bool) or not isinstance(velocity, (int, float)) or not 1 <= velocity <= 127:
+        raise ValueError("velocity must be a number from 1 to 127")
+
+
+def arpeggio_order(n, steps, updown=False):
+    """The index into n sorted chord notes for each of `steps` arpeggio steps (up, or up then back down)."""
+    if n <= 1:
+        return [0] * steps
+    cycle = list(range(n)) + (list(range(n - 2, 0, -1)) if updown else [])
+    return [cycle[i % len(cycle)] for i in range(steps)]
+
+
+def _pattern_events(pattern, notes, dur, rate, comp_style, rng):
+    """[(pitch, offset_beats, length_beats, velocity_scale)] for one chord lasting `dur` beats."""
+    notes = sorted(notes)
+    if pattern in ("block", "pad"):
+        return [(p, 0.0, dur, 1.0) for p in notes]
+    if pattern == "strum":
+        gap_s = rng.uniform(*STRUM_MS) / 1000.0
+        return [(p, i * gap_s, dur, 1.0 - 0.03 * i) for i, p in enumerate(notes)]     # offsets in seconds here
+    if pattern in ("arp_up", "arp_updown"):
+        step = RATES[rate]
+        count = max(1, int(dur / step + 1e-6))
+        order = arpeggio_order(len(notes), count, pattern == "arp_updown")
+        return [(notes[k], i * step, step * 0.95, 1.0) for i, k in enumerate(order)]
+    out = []                                                                          # comp
+    bar = 0.0
+    while bar < dur - 1e-6:
+        for at, ln in COMP_STYLES[comp_style]:
+            t = bar + at
+            if t < dur - 1e-6:
+                out.extend((p, t, min(ln * 0.9, dur - t), 1.0 if at in (0, 1.5, 3) else 0.9) for p in notes)
+        bar += 4.0
+    return out
+
+
+def export_chords_to_midi_notes(chords, bpm, voicing="smooth", velocity=90, bass=True, pattern="block", rate="1/8",
+                                comp_style="pop", octave=0, humanise=False, seed=None):
     """The Chord Track as notes for a MIDI clip: [{pitch, start_beat, duration_beats, start_s, duration_s,
-    velocity, chord_id}], sorted by start then pitch. voicing: smooth (voice-led), close or root."""
+    velocity, chord_id}], sorted by start then pitch.
+    voicing: smooth (voice-led), close, root (root position + bass) or open (spread).
+    pattern: block, pad (held, legato into the next chord), strum (notes 10-25 ms apart), arp_up or arp_updown at
+    `rate` 1/8 or 1/16, comp (a rhythm from `comp_style`: pop, reggae, house, bossa).
+    octave: -3..3 octaves up or down. humanise: tiny random timing (+-8 ms) and velocity (+-6), never quantised;
+    `seed` makes it repeatable (by default the same chords give the same result)."""
+    import random
+    _check_options(voicing, pattern, rate, comp_style, octave, velocity)
     bpm = float(bpm)
     if bpm <= 0:
         raise ValueError("bpm must be above 0")
     spb = 60.0 / bpm
     vel = int(max(1, min(127, velocity)))
+    prog = voice_progression(normalize(chords), voicing, bass)
+    rng = random.Random(seed if seed is not None else len(prog) * 7919 + int(bpm))
     out = []
-    for c, notes in voice_progression(normalize(chords), voicing, bass):
-        for p in notes:
-            out.append({"pitch": int(p), "start_beat": c["start_beat"], "duration_beats": c["duration_beats"],
-                        "start_s": round(c["start_beat"] * spb, 6), "duration_s": round(c["duration_beats"] * spb, 6),
-                        "velocity": vel if p >= 48 else min(127, vel + 8), "chord_id": c["id"]})
+    for i, (c, notes) in enumerate(prog):
+        shift = 12 * octave
+        notes = [p + shift for p in notes if 0 <= p + shift <= 127]
+        dur = c["duration_beats"]
+        nxt = prog[i + 1][0] if i + 1 < len(prog) else None
+        for p, off, ln, vs in _pattern_events(pattern, notes, dur, rate, comp_style, rng):
+            if pattern == "strum":
+                off = off / spb                      # seconds -> beats
+                ln = max(0.05, ln - off)
+            if pattern == "pad" and nxt and abs(nxt["start_beat"] - (c["start_beat"] + dur)) < 1e-6:
+                ln += 0.04                           # a hair of overlap so the next chord joins without a gap
+            t = c["start_beat"] + off
+            v = vel * vs
+            if humanise:
+                t = max(0.0, t + rng.uniform(-HUMAN_MS, HUMAN_MS) / 1000.0 / spb)
+                v += rng.uniform(-HUMAN_VEL, HUMAN_VEL)
+            v = int(round(max(1, min(127, v if p >= 48 + shift else v + 8))))
+            out.append({"pitch": int(p), "start_beat": round(t, 6), "duration_beats": round(ln, 6),
+                        "start_s": round(t * spb, 6), "duration_s": round(ln * spb, 6),
+                        "velocity": v, "chord_id": c["id"]})
     out.sort(key=lambda n: (n["start_beat"], n["pitch"]))
     return out
 
@@ -521,13 +629,13 @@ def midi_bytes(notes, bpm, ppq=480, channel=0, name="Chord Track"):
     return b"MThd" + struct.pack(">IHHH", 6, 0, 1, ppq) + b"MTrk" + struct.pack(">I", len(body)) + body
 
 
-def write_midi(chords, bpm, path, voicing="smooth", velocity=90):
+def write_midi(chords, bpm, path, voicing="smooth", velocity=90, **options):
     """Write the Chord Track as a .mid file (atomically) -> the path."""
     from hypnomix.core.atomic import replace as atomic_replace
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")
-    tmp.write_bytes(midi_bytes(export_chords_to_midi_notes(chords, bpm, voicing, velocity), bpm))
+    tmp.write_bytes(midi_bytes(export_chords_to_midi_notes(chords, bpm, voicing, velocity, **options), bpm))
     atomic_replace(tmp, p)
     return str(p)
 
@@ -582,11 +690,21 @@ def _route_detect(body):
                                                offset_s=float(body.get("offset_s", 0)), key=body.get("key"))}
 
 
+def _midi_options(body):
+    o = {"pattern": body.get("pattern", "block"), "rate": body.get("rate", "1/8"),
+         "comp_style": body.get("comp_style", "pop"), "octave": body.get("octave", 0),
+         "humanise": bool(body.get("humanise", False))}
+    if body.get("seed") is not None:
+        o["seed"] = int(body["seed"])
+    return o
+
+
 def _route_midi(body):
-    notes = export_chords_to_midi_notes(body.get("chords") or [], float(body["bpm"]), body.get("voicing", "smooth"))
+    voicing, velocity, opts = body.get("voicing", "smooth"), body.get("velocity", 90), _midi_options(body)
+    notes = export_chords_to_midi_notes(body.get("chords") or [], float(body["bpm"]), voicing, velocity, **opts)
     out = {"notes": notes}
     if body.get("out"):
-        out["path"] = write_midi(body["chords"], float(body["bpm"]), body["out"], body.get("voicing", "smooth"))
+        out["path"] = write_midi(body["chords"], float(body["bpm"]), body["out"], voicing, velocity, **opts)
     return out
 
 
