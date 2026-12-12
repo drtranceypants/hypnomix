@@ -199,15 +199,26 @@ def _banded_viterbi_kernel():
 _BANDED = None
 
 
-def banded_viterbi(prob, transition, p_init=None, return_logp=False):
+def _orig_viterbi(prob, transition, p_init=None, return_logp=False, **extra):
+    """librosa's own decoder, given only the options it was given (an older librosa knows no `transition_min_prob`)."""
+    from hypnomix.studio import tune as _self
+    kw = {k: v for k, v in extra.items() if v is not None}
+    return _self._ORIG_VITERBI(prob, transition, p_init=p_init, return_logp=return_logp, **kw)
+
+
+def banded_viterbi(prob, transition, *, p_init=None, return_logp=False, transition_min_prob=None, **extra):
     """librosa.sequence.viterbi for pYIN, the same path to the last bit, about ten times faster: pYIN's transition matrix only
     lets the pitch move a few bins a frame, so most of it is zero, and a zero entry is only ever chosen when it is the best
-    state anywhere (checked once per frame) instead of for every pair of states. Anything else goes to librosa's own."""
-    from hypnomix.studio import tune as _self
-    orig = _self._ORIG_VITERBI
+    state anywhere (checked once per frame) instead of for every pair of states. Anything else goes to librosa's own.
+
+    librosa 1.0 adds `transition_min_prob` (pYIN passes 1e-4): only moves at least that likely are tried, so the
+    "best state anywhere" fallback is never taken and the pass keeps just those moves, exactly as librosa does.
+    Any other option a later librosa adds goes straight to librosa's own decoder."""
     lead = prob.shape[:-2]
-    if return_logp or int(np.prod(lead)) != 1 or transition.shape[0] > 65535:
-        return orig(prob, transition, p_init=p_init, return_logp=return_logp)
+    if (extra or return_logp or int(np.prod(lead)) != 1 or transition.shape[0] > 65535
+            or (transition_min_prob is not None and not transition_min_prob >= 0)):
+        return _orig_viterbi(prob, transition, p_init=p_init, return_logp=return_logp,
+                             transition_min_prob=transition_min_prob, **extra)
     prob = prob.reshape(prob.shape[-2:])                # pYIN passes (1, states, frames) for one channel
     from librosa.util import tiny
     n_states = prob.shape[0]
@@ -217,18 +228,27 @@ def banded_viterbi(prob, transition, p_init=None, return_logp=False):
     log_trans = np.log(transition + eps)
     log_prob = np.log(prob + eps)
     log_p_init = np.log(p_init + eps)
-    log_eps = float(np.log(0.0 + eps))
-    nz = transition.T != 0                            # column j: the states it can be reached from
+    pruned = transition_min_prob is not None and transition_min_prob > 0
+    if pruned:                                        # librosa: log(A + eps) >= log(min + eps), no fallback
+        nz = log_trans.T >= np.log(transition_min_prob + eps)
+        log_eps = -np.inf
+        if not nz.any(1).all():                       # a state no move reaches: librosa says why
+            return _orig_viterbi(prob[None] if lead else prob, transition, p_init=p_init,
+                                 transition_min_prob=transition_min_prob)
+    else:
+        nz = transition.T != 0                        # column j: the states it can be reached from
+        log_eps = float(np.log(0.0 + eps))
     col_ptr = np.concatenate(([0], np.cumsum(nz.sum(1)))).astype(np.int64)
     rows, cols = np.nonzero(nz)                       # row-major over transition.T: ascending k for every j
     col_idx = cols.astype(np.int64)
     col_val = log_trans.T[rows, cols].astype(np.float64)
-    if col_val.size and col_val.min() <= log_eps:
-        return orig(prob, transition, p_init=p_init)
+    if not pruned and col_val.size and col_val.min() <= log_eps:
+        return _orig_viterbi(prob[None] if lead else prob, transition, p_init=p_init)
     try:
         state = _banded_viterbi_kernel()(np.ascontiguousarray(log_prob.T), col_ptr, col_idx, col_val, log_eps, log_p_init)
     except Exception:                                 # no numba, or it cannot compile here: librosa's own pass
-        return orig(prob[None] if lead else prob, transition, p_init=p_init)
+        return _orig_viterbi(prob[None] if lead else prob, transition, p_init=p_init,
+                             transition_min_prob=transition_min_prob)
     return state.reshape(lead + state.shape)
 
 

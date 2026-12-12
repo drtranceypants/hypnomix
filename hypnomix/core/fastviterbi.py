@@ -160,11 +160,21 @@ def enabled():
     return os.environ.get("HYPNOMIX_FAST_VITERBI", "1").strip().lower() not in ("0", "off", "no", "false")
 
 
+def exact(plain):
+    """librosa's `_viterbi` as a 3-argument exact search: librosa 1.0 added a 4th, the pruning threshold (-inf: none)."""
+    code = getattr(getattr(plain, "py_func", plain), "__code__", None)
+    if code is not None and code.co_argcount >= 4:
+        return lambda a, b, c: plain(a, b, c, -np.inf)
+    return plain
+
+
 def patch(module):
     """Swap `_viterbi` in librosa's sequence module (once)."""
     plain = getattr(module, "_viterbi", None)
     if plain is None or getattr(plain, "_hypnomix_fast", False) or not enabled():
         return
+    _load_numpy()
+    plain3 = exact(plain)
 
     def _viterbi(log_prob, log_trans, log_p_init, *extra):
         if extra:
@@ -173,7 +183,7 @@ def patch(module):
                 return viterbi(log_prob, log_trans, log_p_init, lambda a, b, c: plain(a, b, c, *extra))
             _STATS["plain"] += 1
             return plain(log_prob, log_trans, log_p_init, *extra)
-        return viterbi(log_prob, log_trans, log_p_init, plain)
+        return viterbi(log_prob, log_trans, log_p_init, plain3)
 
     _viterbi._hypnomix_fast = True
     _viterbi._hypnomix_plain = plain

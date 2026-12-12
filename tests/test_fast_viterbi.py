@@ -14,7 +14,9 @@ class FastViterbi(unittest.TestCase):
         import librosa.sequence as LS
         from hypnomix.core import fastviterbi as F
         cls.LS, cls.F = LS, F
-        cls.plain = staticmethod(getattr(LS._viterbi, "_hypnomix_plain", LS._viterbi))
+        raw = getattr(LS._viterbi, "_hypnomix_plain", LS._viterbi)
+        cls.raw = staticmethod(raw)
+        cls.plain = staticmethod(F.exact(raw))       # librosa 1.0 takes a 4th argument (-inf: the exact, full search)
 
     def _pyin_like(self, n_pitch=60, width=9, T=80, seed=0, sp=0.01):
         LS = self.LS
@@ -66,7 +68,7 @@ class FastViterbi(unittest.TestCase):
         f = 220 * 2 ** (np.round(np.sin(t * 2.0) * 3) / 12)
         y = (0.4 * np.sin(2 * np.pi * np.cumsum(f) / sr) + 0.05 * np.random.default_rng(0).standard_normal(len(t))).astype(np.float32)
         fast = librosa.pyin(y, fmin=65, fmax=1100, sr=sr, frame_length=2048, hop_length=512)
-        librosa.sequence._viterbi = self.plain
+        librosa.sequence._viterbi = self.raw
         try:
             plain = librosa.pyin(y, fmin=65, fmax=1100, sr=sr, frame_length=2048, hop_length=512)
         finally:

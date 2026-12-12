@@ -224,6 +224,46 @@ class FastViterbi(unittest.TestCase):
         self.assertTrue(np.array_equal(np.nan_to_num(fast), np.nan_to_num(slow)), "the same pitch track to the last bit")
         self.assertIs(librosa.sequence.viterbi, tune._ORIG_VITERBI, "librosa is given its own decoder back")
 
+    def _pyin_like(self, n=40, T=120, seed=3):
+        import librosa
+        rng = np.random.default_rng(seed)
+        trans = librosa.sequence.transition_local(n, 7, window="triangle", wrap=False)
+        trans = np.kron(librosa.sequence.transition_loop(2, 0.99), trans)
+        prob = rng.random((2 * n, T)) ** 4
+        prob /= prob.sum(0, keepdims=True)
+        return prob[None], trans, np.full(2 * n, 1 / (2 * n))
+
+    def test_every_option_librosa_passes_is_taken(self):
+        """1.5.1 crashed on every pitch track: librosa 1.0's pYIN passes `transition_min_prob`. Whatever the installed
+        librosa's own decoder accepts, the fast one must accept too, and give the same path."""
+        import inspect
+        import librosa
+        orig = tune._ORIG_VITERBI or librosa.sequence.viterbi
+        tune._ORIG_VITERBI = orig
+        mine = set(inspect.signature(tune.banded_viterbi).parameters)
+        theirs = inspect.signature(orig).parameters
+        has_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in inspect.signature(tune.banded_viterbi).parameters.values())
+        for name in theirs:
+            self.assertTrue(name in mine or has_var_kw, f"librosa's viterbi takes {name!r}; the fast one must too")
+        prob, trans, p0 = self._pyin_like()
+        mins = [None]
+        if "transition_min_prob" in theirs:
+            mins += [0, 1e-4, 1e-2]
+        for m in mins:
+            kw = {} if m is None else {"transition_min_prob": m}
+            a = tune.banded_viterbi(prob, trans, p_init=p0, **kw)
+            b = orig(prob, trans, p_init=p0, **kw)
+            self.assertTrue(np.array_equal(a, b), f"same path with transition_min_prob={m}")
+
+    def test_an_option_it_does_not_know_goes_to_librosa(self):
+        import librosa
+        tune._ORIG_VITERBI = tune._ORIG_VITERBI or librosa.sequence.viterbi
+        prob, trans, p0 = self._pyin_like(T=20)
+        seen = {}
+        with mock.patch.object(tune, "_ORIG_VITERBI", side_effect=lambda *a, **k: seen.update(k) or np.zeros(20, np.uint16)):
+            tune.banded_viterbi(prob, trans, p_init=p0, some_future_option=7)
+        self.assertEqual(seen.get("some_future_option"), 7)
+
 
 class PartialVerify(unittest.TestCase):
     def test_only_changed_stretches_are_tracked_again(self):
