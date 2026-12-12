@@ -4993,7 +4993,8 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 .theme-opt {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 10px;
   width: 100%;
   padding: var(--s2) var(--s3);
   border: 1px solid transparent;
@@ -9660,4 +9661,39 @@ footer.status .ptog.gen-pill.on {
 :root[data-emulator="default"] .export-dlg input[type="number"] {
   border-radius: 6px;
   min-height: 30px;
+}
+
+/* ── Native HypnoMix Studio UI Polish — Wave 54: Piano Roll Lane Bar, Audio Clip Tabs, Theme Picker & Help Modal ── */
+:root[data-emulator="default"] .pr-lane-tog {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  box-shadow: -8px 0 8px var(--bg2);
+}
+:root[data-emulator="default"] .clip-side-tabs {
+  gap: 3px;
+  padding: 4px 6px;
+}
+:root[data-emulator="default"] .clip-stab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 8px;
+  font-size: 11px;
+  overflow: visible;
+  text-overflow: clip;
+  transition: background 100ms ease, color 100ms ease;
+}
+:root[data-emulator="default"] .help {
+  border-radius: 12px;
+  box-shadow: var(--elev-3);
+}
+:root[data-emulator="default"] .help select {
+  border-radius: 6px;
+}
+:root[data-emulator="default"] #themePopover {
+  border-radius: 11px;
+  box-shadow: var(--elev-3);
 }

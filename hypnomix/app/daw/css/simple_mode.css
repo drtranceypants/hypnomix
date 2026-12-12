@@ -413,3 +413,10 @@
     font-size: 12px;
   }
 }
+
+/* Keep Bars.Beats.Sixteenths LCD visible in Simple Mode on 721px-1119px (2-row fallback) so .tr-island-lcd never collapses to an empty dash */
+@media (min-width: 721px) and (max-width: 1119px) {
+  :root[data-layout-mode="simple"][data-emulator="default"] .topbar .tr-island-lcd .field.pos-bbt {
+    display: inline-flex;
+  }
+}
