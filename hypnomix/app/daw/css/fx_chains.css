@@ -16,7 +16,7 @@
 .fxc-seg button + button { border-left: 1px solid var(--line2); }
 .fxc-seg button.on { background: var(--acc); color: var(--acc-ink, #140d02); font-weight: 650; }
 @supports (background: color-mix(in srgb, red 50%, blue)) {
-  .fxc-seg button.on { background: color-mix(in srgb, var(--acc) 28%, var(--bg1)); color: var(--tx0); }
+  .fxc-seg button.on { background: var(--acc-bg, var(--acc)); background: color-mix(in srgb, var(--acc) 28%, var(--bg1)); color: var(--tx0); }
 }
 .fxc-lbl { font-size: 11.5px; color: var(--tx2); }
 .fxc-ab { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 14px 8px; padding: 6px 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg2); }

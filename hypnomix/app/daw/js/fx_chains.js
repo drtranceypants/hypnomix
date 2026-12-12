@@ -314,6 +314,13 @@
         'data-info': 'A/B: switch the loaded chain off and on to hear what it does', onclick: toggleBypass }, rec.bypassed ? 'Chain bypassed: turn on' : 'Bypass chain'));
   }
   const URL_ = window.URL;
+  function libIcon() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    ['width:12', 'height:12', 'viewBox:0 0 16 16', 'fill:none', 'stroke:currentColor', 'stroke-width:1.6', 'stroke-linecap:round', 'stroke-linejoin:round'].forEach((kv) => { const i = kv.indexOf(':'); svg.setAttribute(kv.slice(0, i), kv.slice(i + 1)); });
+    ['M3 2.5v11M6.5 2.5v11', 'M10 3.4l3.4 9.6'].forEach((d) => { const pth = document.createElementNS(NS, 'path'); pth.setAttribute('d', d); svg.appendChild(pth); });
+    const w = h('span.fxc-ico', { 'aria-hidden': 'true' }); w.appendChild(svg); return w;
+  }
 
   function close() {
     if (!pop) return;
@@ -377,7 +384,7 @@
         type: 'button', 'aria-pressed': 'false', 'aria-haspopup': 'dialog',
         'data-info': 'Chain Library: load a ready-made effect chain onto this track, or save and share your own',
         onclick: open,
-      }, h('span.fxc-ico', { 'aria-hidden': 'true', html: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5v11M6.5 2.5v11"/><path d="M10 3.4l3.4 9.6" /></svg>' }), 'Chain Library');
+      }, libIcon(), 'Chain Library');
       return btn;
     },
     open, close, load: loadChain,
