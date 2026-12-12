@@ -5,6 +5,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Faster releases: the release commit is tested on a `release/X.Y.Z` branch before it is tagged (`tools/release_preflight.sh`,
+  which also runs the browser layout tests with Playwright's own Chromium as CI does: `tools/browser_ci_check.py`). Tag
+  pushes and Dependabot branch pushes no longer run the tests, a commit that already passed is not tested again, and the
+  release gate accepts any successful test run for the tag's commit. Python 3.9 on the Mac runs nightly only. Dependabot
+  groups its updates into one pull request per week per ecosystem. The light Mac jobs can run on our own Mac (`MAC_RUNNER`),
+  for pushes only, never for pull requests.
+
 ## [1.6.0] - 2026-12-11
 
 `1.6.0` bundles Rubber Band in the installers and polishes Studio's DAW-style layouts (continuing to bundle **Engine `0.6.0`**).

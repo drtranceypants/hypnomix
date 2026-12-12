@@ -6,8 +6,19 @@
 # Which Pythons: pyproject.toml says requires-python >=3.9. 3.9 is the oldest (the Assistant extra installs without
 # Anthropic's library there, because it needs 3.10, and the tests use their stand-ins: tests/_isolate.py) and 3.12 is the
 # newest. 3.10 and 3.11 would add jobs and no code path that those two do not already run (3.10 and later all have the real
-# library), so they are left out: four combinations, each split into three slices (twelve jobs), keeps the run short.
-# The release gate (publish-release.yml) reads this whole workflow's run for the tag's commit, so all twelve must pass.
+# library), so they are left out. On pushes and pull requests the Mac runs 3.12 only (3.9 on a Mac runs in the nightly
+# scheduled run and on a manual run; Windows keeps both on every push, and so does smoke-newest), which saves five of the
+# scarce Mac runners on every push. Each combination is split into five slices.
+#
+# Releases: tag pushes do not run this workflow. The release commit is tested on its release/x.y.z branch first
+# (tools/release_preflight.sh and packaging/README.md, "Releases"), and the release gate (publish-release.yml) accepts any
+# successful run of this workflow for the tag's commit. When the same commit is pushed again (main fast-forwarded to the
+# release branch), the `already-tested` job finds that success and the other jobs are skipped instead of running twice.
+# Dependabot's own branch pushes do not run it either: its pull requests do.
+#
+# Self-hosted Mac (repo variable MAC_RUNNER, e.g. "imac"): only the light Mac jobs (smoke-newest and ui-browser-geometry)
+# go there, and only for pushes, the nightly run and manual runs. Pull requests always use GitHub's runners, so code from
+# a fork never runs on our own computer. Clear the variable to put everything back on GitHub's runners.
 #
 # CI=true makes the tests that need an optional extra (the Assistant's SDKs) or a tool (Node.js, which runs the page and
 # device scripts and parses every page script) fail when it is missing instead of skipping: a skipped safety test says
@@ -27,6 +38,9 @@ name: tests
 
 on:
   push:
+    # only branches are listed, so tag pushes (v1.6.0) do not run this workflow: the release branch already ran it
+    branches-ignore:
+      - "dependabot/**"
   pull_request:
   workflow_dispatch:
   schedule:
@@ -40,10 +54,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  already-tested:
+    # A push of a commit that already has a successful run of this workflow (main fast-forwarded to a tested release
+    # branch) skips the other jobs. Scheduled and manual runs always test.
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      done: ${{ steps.look.outputs.done }}
+    steps:
+      - id: look
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          done=false
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.total_count' || echo 0)
+            if [[ "$n" != "0" ]]; then done=true; echo "Commit $GITHUB_SHA already passed this workflow: skipping the test jobs."; fi
+          fi
+          echo "done=$done" >> "$GITHUB_OUTPUT"
+
   unittest:
-    # Mac jobs default to Apple-silicon macos-15 (less congested than macos-latest / macos-26), or route to a
-    # local Apple-silicon Mac when repo variable MAC_RUNNER is set (e.g. "self-hosted").
-    runs-on: ${{ matrix.os == 'macos-15' && (vars.MAC_RUNNER || 'macos-15') || matrix.os }}
+    needs: already-tested
+    if: needs.already-tested.outputs.done != 'true'
+    # Mac jobs run on GitHub's Apple-silicon macos-15 (less congested than macos-latest / macos-26).
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -51,8 +87,10 @@ jobs:
         os: [macos-15, windows-latest]
         python: ["3.9", "3.12"]
         # five slices of the test files per system and Python, dealt by tools/fasttest.py from tests/.durations.json (the same
-        # slices on every run): 20 jobs total fits GitHub's free public concurrency cap and cuts wall time sharply
+        # slices on every run)
         shard: [1, 2, 3, 4, 5]
+        # 3.9 on the Mac only in the nightly and manual runs (header)
+        exclude: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '[{"os":"macos-15","python":"3.9"}]' || '[]') }}
     env:
       CI: "true"
       # where `uv venv` puts the interpreter: bin on a Mac, Scripts on Windows
@@ -140,7 +178,9 @@ jobs:
     # The crash smoke test (tools/smoke_cli.py) with freshly resolved NEWEST dependencies (no lock, no cache), so a library
     # release that breaks a command fails here, daily and on every push, before a release is cut. publish-release.yml runs
     # the same thing again on the release tag, and skip_checks cannot skip that one.
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
+    needs: already-tested
+    if: needs.already-tested.outputs.done != 'true'
+    runs-on: ${{ (github.event_name != 'pull_request' && vars.MAC_RUNNER) || 'macos-15' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -171,7 +211,9 @@ jobs:
   ui-browser-geometry:
     # Real-browser Playwright UI geometry, mixer 0 dB alignment, popover hit-test, and plug-and-play hotkey gate
     # across the native HypnoMix Studio layout and all 6 DAW emulators.
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
+    needs: already-tested
+    if: needs.already-tested.outputs.done != 'true'
+    runs-on: ${{ (github.event_name != 'pull_request' && vars.MAC_RUNNER) || 'macos-15' }}
     timeout-minutes: 15
     env:
       CI: "true"

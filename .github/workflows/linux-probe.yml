@@ -1,0 +1,45 @@
+# Manual-only measurement, not a gate: how much of the test suite passes on Linux, and how fast. HypnoMix is not
+# supported on Linux (tests.yml header); this answers whether most tests could move to Linux runners, which are
+# cheaper and never queue like the Mac ones. Run it from the Actions tab; nothing waits on it.
+name: linux-probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unittest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    env:
+      CI: "true"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+      - name: System programs the tests use
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg rubberband-cli lua5.4 libsndfile1 libportaudio2 >/dev/null
+          sudo ln -sf "$(command -v lua5.4)" /usr/local/bin/lua
+          node --version; ffmpeg -version | head -1; rubberband --version 2>&1 | head -1; lua -v
+      - name: Install hypnomix with the Assistant extra
+        run: |
+          uv venv --python 3.12
+          uv pip install -e ".[assistant]"
+      - name: Run the tests (failures are recorded, not fatal)
+        run: |
+          start=$(date +%s)
+          .venv/bin/python tools/fasttest.py --runner unittest --jobs 3 --shard ${{ matrix.shard }}/5 2>&1 | tee out.txt || true
+          echo "shard ${{ matrix.shard }}: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E "^(FAIL|ERROR):" out.txt | sort | uniq | tee -a "$GITHUB_STEP_SUMMARY" || true
+          tail -5 out.txt | tee -a "$GITHUB_STEP_SUMMARY"

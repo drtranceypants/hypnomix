@@ -84,7 +84,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SKIP_CHECKS: ${{ inputs.skip_checks }}
         run: |
-          # the latest tests and installers runs for the exact commit the tag points at must both have concluded success
+          # tests: any successful run for the exact commit the tag points at (it ran on the release branch before the tag;
+          # a later scheduled run on the same commit does not undo it). installers: the latest run, the one that built the
+          # draft's files, must have concluded success.
           if [[ "$SKIP_CHECKS" == "true" ]]; then
             echo "::warning::WARNING: skip_checks is set. $TAG is being published WITHOUT checking its tests and installers runs."
             echo "WARNING: skip_checks is set. Publishing $TAG without the release gate. Use this only on purpose."
@@ -92,13 +94,14 @@ jobs:
           fi
           sha=$(git -C src rev-parse HEAD) || { echo "::error::Not published: could not read the commit of $TAG. The release stays a draft."; exit 1; }
           for wf in tests.yml installers.yml; do
-            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?head_sha=$sha&per_page=1" --jq '.workflow_runs[0] | if . == null then "no run" else (.conclusion // .status) end') || {
+            filter=""; [[ "$wf" == tests.yml ]] && filter="&status=success"
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?head_sha=$sha$filter&per_page=1" --jq '.workflow_runs[0] | if . == null then "no run" else (.conclusion // .status) end') || {
               echo "::error::Not published: could not read the $wf runs for $sha. The release stays a draft."; exit 1; }
             if [[ "$state" != "success" ]]; then
-              echo "::error::Not published: the latest $wf run for $TAG ($sha) is '$state', not success, so the release stays a draft; re-run it, or run publish-release again with skip_checks set only if you accept publishing without it."
+              echo "::error::Not published: $wf has no successful run for $TAG ($sha) (latest: '$state'), so the release stays a draft; re-run it, or run publish-release again with skip_checks set only if you accept publishing without it."
               exit 1
             fi
-            echo "$wf: latest run for $sha succeeded."
+            echo "$wf: a run for $sha succeeded."
           done
       - name: Check the publisher signature, only then publish
         env:

@@ -8,6 +8,7 @@ Limits are set near ~10x the measured baseline (with a 50 ms floor for fast
 operations) to catch 10x regressions without flakiness; each step counts its best of up to 3 runs.
 """
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -268,13 +269,18 @@ class TestDawBigSession(unittest.TestCase):
             path = Path(f.name)
         # Limits near 10x the measured baseline (Node and JavaScriptCore on a Mac, 2026-11-28:
         # build 4-10, arrange 10-17, scroll 2-5, mixer 5-8, session 6-17, devices 1-2, edits <1 ms),
-        # with a 50 ms floor for the fast steps. Each step's time is the best of up to 3 fresh runs:
+        # with a 50 ms floor for the fast steps. Each step's time is the best of up to 5 fresh runs:
         # a GC pause or a busy machine slows one run, a real 10x slowdown slows all of them.
-        limits = {"buildMs": 100.0, "arrangeMountDrawMs": 200.0, "arrangeScrollDrawMs": 50.0, "mountMixerMs": 100.0,
-                  "mountSessionMs": 150.0, "devicesRender10Ms": 50.0, "twentyEditsMs": 50.0}
+        # On CI (CI=true) the limits are doubled: a hosted runner running three test groups at once measured
+        # mountMixerMs over 100 in three runs in a row (v1.6.0 tag run) with no code change. A 10x slowdown is still
+        # caught on a developer's computer, and a 25x one on CI.
+        scale = 2.0 if os.environ.get("CI") == "true" else 1.0
+        limits = {k: v * scale for k, v in {
+            "buildMs": 100.0, "arrangeMountDrawMs": 200.0, "arrangeScrollDrawMs": 50.0, "mountMixerMs": 100.0,
+            "mountSessionMs": 150.0, "devicesRender10Ms": 50.0, "twentyEditsMs": 50.0}.items()}
         best = {}
         try:
-            for _ in range(3):
+            for _ in range(5):
                 p = subprocess.run([*rt, str(path)], capture_output=True, text=True, encoding="utf-8", timeout=30)
                 self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
                 out = json.loads(p.stdout.strip().splitlines()[-1])

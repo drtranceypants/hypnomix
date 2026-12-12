@@ -620,6 +620,11 @@ class Environment(unittest.TestCase):
         """The owner's decision (after 0.3.1): the project tests on macOS and Windows only; Linux is left to outside people."""
         wf = read(".github/workflows/tests.yml")
         code = "\n".join(l for l in wf.splitlines() if not l.lstrip().startswith("#"))       # the header may name Linux
+        # the `already-tested` job runs no tests (it asks GitHub whether the commit already passed), so it may use Linux
+        m = re.search(r"(?ms)^  already-tested:\n.*?(?=^  \S)", code)
+        if m:
+            self.assertNotRegex(m.group(0), r"fasttest|unittest|pytest|smoke_cli|pip install")
+            code = code.replace(m.group(0), "")
         self.assertRegex(code, r"(?m)^\s*os:\s*\[[^\]]*\bmacos-(?:latest|\d+)\b")
         self.assertRegex(code, r"(?m)^\s*os:\s*\[[^\]]*\bwindows-latest\b")
         self.assertNotRegex(code, r"(?i)ubuntu|\blinux\b|apt-get|\bsudo\b")

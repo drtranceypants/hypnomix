@@ -1,10 +1,18 @@
 version: 2
+# One grouped pull request per ecosystem per week, instead of one per package. Dependabot's branch pushes do not run the
+# tests (tests.yml ignores dependabot/** branches); its pull requests do.
 updates:
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      python:
+        patterns: ["*"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      actions:
+        patterns: ["*"]

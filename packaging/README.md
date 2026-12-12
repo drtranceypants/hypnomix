@@ -112,11 +112,25 @@ the updater, the Assistant):
 ## Releases
 
 `.github/workflows/installers.yml` builds all three. Run it from the Actions tab for test builds (downloadable
-artifacts), or push a tag to publish a release:
+artifacts), or push a tag to publish a release.
+
+Test the release commit before you tag it, so a red test never means moving a tag:
+
+1. Put the release on a branch, `release/X.Y.Z` (version bump, CHANGELOG, README), and push it. The `tests` workflow
+   runs on it (tag pushes do not run `tests`).
+2. Run `tools/release_preflight.sh X.Y.Z`. It checks the version in every file, runs the real-browser geometry tests
+   with Playwright's own Chromium as CI does (`tools/browser_ci_check.py`; on a Mac the tests otherwise use Google
+   Chrome, which hides Chromium-only layout bugs), and says whether the branch's `tests` run succeeded.
+3. When it says ready, fast-forward main to the branch and tag it:
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git switch main && git merge --ff-only release/X.Y.Z && git push origin main
+git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z
 ```
+
+The push to main does not test the commit again (the `already-tested` job in `tests.yml` sees the branch's
+successful run and skips the rest), and `publish-release.yml` accepts any successful `tests` run for the tag's
+commit, so a later nightly run on the same commit cannot hold the release back.
 
 The release also gets stable names for both installers: `Hypnomix-mac-arm64.dmg`, `Hypnomix-mac-intel.dmg`, `Hypnomix-windows-setup.exe` (DAW) and `Hypnomix-Standalone-mac-arm64.dmg`, `Hypnomix-Standalone-mac-intel.dmg`, `Hypnomix-Standalone-windows-setup.exe` (Standalone),
 so `https://github.com/drtranceypants/hypnomix/releases/latest/download/<name>` always points at the newest one. The
