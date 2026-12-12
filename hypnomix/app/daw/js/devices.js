@@ -443,7 +443,7 @@
     tabs = h('div.seg', null,
       h('button', { 'data-b': 'devices', onclick: () => { S.ui.bottom = 'devices'; render(); }, 'data-info': 'Device chain of the selected track' }, 'Devices'),
       h('button', { 'data-b': 'clip', onclick: () => { S.ui.bottom = 'clip'; render(); }, 'data-info': 'Detail of the selected clip' }, 'Clip'));
-    root.append(h('div.dev-head', null, headT, h('span.sub#devSub'), h('span', { style: { marginLeft: 'auto' } }), macrosBtn, chainsBtn, tabs));
+    root.append(h('div.dev-head', null, headT, h('span.sub#devSub'), h('span', { style: { marginLeft: 'auto' } }), macrosBtn, chainsBtn, HX.fxChains ? HX.fxChains.makeButton() : null, tabs));
     chain = h('div.dev-chain');
     root.append(chain);
     const hasPluginDrag = (e) => {

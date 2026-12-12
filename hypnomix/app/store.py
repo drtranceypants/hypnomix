@@ -228,6 +228,7 @@ def state():
     ratings = load_ratings()
     items = [enrich_item(it, ratings) for it in data["items"]]
     return dict(version=data["version"], left_out=data.get("left_out", []), items=items, status=st,
+                first_party=list(data.get("first_party", [])),
                 supported=I.supported(), platform_note="" if I.supported() else I.PLATFORM_NOTE,
                 kinds=list(C.KINDS), plugin_types=list(C.PLUGIN_TYPES), ratings=ratings,
                 formats=sorted({f for it in data["items"] for f in it["formats"]}),

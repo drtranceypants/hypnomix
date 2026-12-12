@@ -1,0 +1,50 @@
+<!--
+title: FX Chains: ready-made effect chains
+sub: load a whole chain of effects onto a track in one click, save your own, and share them as a file
+group: DAW: HypnoMix Studio
+teaser: The FX Chains button in the device rack opens a library of effect chains. Six starter chains (a vocal chain, a drum bus, an acoustic polish, a wide synth pad, a tight bass and a gentle master glue) come with HypnoMix. Load one and its devices are added to the selected track with their settings; save the selected track's inserts as your own chain; export your chains to a .json file and import someone else's.
+-->
+<div class="prose paper">
+  <p class="lead">An FX chain is a saved list of effects in order, with every setting. Instead of adding an equaliser, then a compressor, then a reverb and dialling each one in, you load the chain and start from a good place. Everything it adds is a normal insert, so you can change or remove any of it afterwards.</p>
+</div>
+
+<h3 class="sub-h">Load a chain onto a track</h3>
+<div class="prose paper">
+  <ol>
+    <li>Click the track you want in the Arrangement or Session view.</li>
+    <li>In the device rack at the bottom, click <b>FX Chains</b> (next to Macros and Chains). A panel opens above it.</li>
+    <li>Look through the cards. Each shows the chain's name, what it is for, and its devices in the order they run (1, 2, 3 …). A device shown struck through is loaded switched off. A small lock marks a built-in chain.</li>
+    <li>Press <b>Load</b>. The devices are added after the inserts the track already has, and their settings are applied. A message tells you what was added. If a plug-in in the chain is not installed on this computer, it is skipped and the message says how many.</li>
+  </ol>
+  <p>Loading needs the HypnoMix Studio engine to be running with a session open. To take a chain back out, remove its devices from the rack (or press <b>Undo</b> where it applies), just as you would any insert.</p>
+</div>
+
+<h3 class="sub-h">Find the right chain</h3>
+<div class="prose paper">
+  <ul>
+    <li><b>Search</b> looks in the name, description, tags and device names.</li>
+    <li><b>Category</b> narrows to vocal, drums, bass, keys, synth, guitar, bus, master, fx or other.</li>
+    <li><b>All / Built-in / Mine</b> switches between every chain, the six starters, and the chains you saved or imported.</li>
+  </ul>
+</div>
+
+<h3 class="sub-h">Save your own</h3>
+<div class="prose paper">
+  <ol>
+    <li>Select the track whose inserts you like and open <b>FX Chains</b>.</li>
+    <li>Press <b>Save this track's chain…</b>, type a name and pick a category, then press <b>Save</b>.</li>
+    <li>The chain keeps each plug-in's name, format, on/off state and every setting. It appears under <b>Mine</b>.</li>
+  </ol>
+  <p>The built-in chains cannot be changed or deleted; saving over one makes your own copy. To delete one of yours, press <b>Delete</b> on its card and confirm once. Tracks that already use it are not touched.</p>
+</div>
+
+<h3 class="sub-h">Share chains</h3>
+<div class="prose paper">
+  <p><b>Export</b> downloads all your own chains as one <code>hypnomix-fx-chains.json</code> file. <b>Import…</b> reads such a file and adds its chains to your library; any entry that is not a valid chain is skipped and counted in the message. Chains refer to plug-ins by name and ID, so a friend needs the same plug-ins installed for a chain to load fully. The free ones are in the Store.</p>
+  <p>Your chains are kept in the <code>fx_chains</code> folder of your HypnoMix files, one small file each, so they survive updates.</p>
+</div>
+
+<h3 class="sub-h">Keys</h3>
+<div class="prose paper">
+  <p><b>Esc</b> closes the panel. Everything in it can be reached with <b>Tab</b>, and <b>Enter</b> presses the focused button.</p>
+</div>
