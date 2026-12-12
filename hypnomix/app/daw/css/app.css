@@ -8160,6 +8160,23 @@ svg.hx-ico {
 .br-cat.br-scan-daws svg {
   color: var(--acc);
 }
+/* Wave 38: browser action rows (Scan DAW Projects / Missing Files / Add folder) match the
+   category row type size (button `font: inherit` was pulling the 18.75px list font), and the
+   Scan CTA pins as an opaque footer so it is never half-clipped by the list's bottom edge. */
+.br-cats > button.br-cat {
+  font-size: clamp(11.5px, calc(12px * var(--chrome-scale)), 15px);
+}
+.br-cat.br-scan-daws {
+  position: sticky;
+  bottom: calc(-1 * var(--s3)); /* flush with the list's bottom edge, over its padding */
+  z-index: 2;
+  background: var(--bg1);
+  background: linear-gradient(color-mix(in srgb, var(--acc) 10%, transparent), color-mix(in srgb, var(--acc) 10%, transparent)), var(--bg1);
+}
+.br-cat.br-scan-daws:hover,
+.br-cat.br-scan-daws:focus-visible {
+  background: linear-gradient(color-mix(in srgb, var(--acc) 18%, transparent), color-mix(in srgb, var(--acc) 18%, transparent)), var(--bg2);
+}
 .br-cat.br-scan-daws:hover,
 .br-cat.br-scan-daws:focus-visible {
   background: var(--bg2);

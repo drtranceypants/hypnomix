@@ -841,7 +841,8 @@ html[data-emulator="pt"] .th .tog.tk {
 
 /* Uniform Pro Tools Mixer insert height & crisp 11px nameplates */
 html[data-emulator="pt"] .strip .s-ins {
-  min-height: calc(94px * var(--ui-scale)) !important;
+  /* Wave 38: hug the tallest strip's insert stack (A-E slots + pager) — no dead gap above Sends */
+  min-height: var(--ins-h, auto) !important;
 }
 
 html[data-emulator="pt"] .strip .s-name {
@@ -1674,4 +1675,33 @@ html[data-emulator="pt"] .strip.master .pt-master-pan-ph {
   display: block;
   visibility: hidden;
   min-height: calc(44px * min(1.2, var(--ui-scale, 1)));
+}
+
+/* Wave 38: slot-height insert pager (‹ 1/2 ›) so a paged strip's insert stack is as tall as
+   a plain A-E stack — every strip's Sends start right under its inserts, no dead band */
+html[data-emulator="pt"] .strip .s-ins .ins-pager {
+  height: 18px;
+  min-height: 18px;
+  max-height: 18px;
+  padding: 0;
+  font-size: 11px;
+  line-height: 18px;
+}
+html[data-emulator="pt"] .strip .s-ins .ins-pager .ins-pg-btn {
+  height: 18px;
+  min-height: 18px;
+  width: 18px;
+  min-width: 18px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+html[data-emulator="pt"] .strip .s-ins .ins-pager > :not(button) {
+  font-size: 11px;
+  line-height: 18px;
+}
+html[data-emulator="pt"] .strip .s-ins .ins-pager .ins-pg-ind {
+  font-size: 11px;
+  line-height: 18px;
+  height: 18px;
 }

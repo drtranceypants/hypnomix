@@ -1618,3 +1618,33 @@ html[data-emulator="ableton"] .scene {
 html[data-emulator="ableton"] .scene small {
   display: none !important;
 }
+
+/* Wave 38: uncrowded Session "Main" scene-column header. The full "Q + 1 Bar select" plus the
+   ▲▼ scene buttons left no room, so "Main" ran over ▼. In Live the column title leads and the
+   launch quantization is a compact chip: [Main] ······ [1 Bar ▾] [▲][▼] */
+html[data-emulator="ableton"] .sg .col-h.col-h-scenes {
+  gap: 4px;
+  padding: 0 4px 0 6px;
+}
+html[data-emulator="ableton"] .sg .col-h-scenes > .col-h-scenes-lbl {
+  order: -1;
+  margin-right: auto;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tx1);
+}
+html[data-emulator="ableton"] .sg .col-h-scenes .sg-qbar {
+  gap: 2px;
+  flex: 0 1 auto;
+}
+html[data-emulator="ableton"] .sg .col-h-scenes .sg-qbar-lbl,
+html[data-emulator="ableton"] .sg .col-h-scenes .launch-q-sel {
+  display: none;
+}
+html[data-emulator="ableton"] .sg .col-h-scenes .launch-q-btn {
+  display: inline-flex;
+  white-space: nowrap;
+}
+html[data-emulator="ableton"] .sg .col-h-scenes .sg-scene-nav {
+  margin-left: 2px;
+}

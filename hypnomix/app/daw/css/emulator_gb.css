@@ -1375,3 +1375,49 @@ html[data-emulator="gb"] .th.auto {
   border: 1px solid #3c3c3c;
   border-left: 3px solid #f0c93d;
 }
+
+/* Wave 38: Smart Controls deck header polish — one graphite bar, one type scale.
+   Track title drops from the 18.75px panel font to a 13px semibold deck title, and the
+   Smart Controls | Editors switch uses the same recessed capsule as Track | Master. */
+html[data-emulator="gb"] #devices .dev-head {
+  min-height: 30px;
+  padding: 0 8px;
+  background: linear-gradient(180deg, #3a3a3f 0%, #2a2a2e 100%);
+  border-bottom: 1px solid #141416;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 1px 0 rgba(0, 0, 0, 0.35);
+}
+html[data-emulator="gb"] #devices .dev-head .t {
+  font: 600 13px/1.2 var(--ui);
+  letter-spacing: 0;
+  color: var(--tx0);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-emulator="gb"] #devices .dev-head .seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: #1a1a1d;
+  border: 1px solid #121214;
+  border-radius: 999px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+html[data-emulator="gb"] #devices .dev-head .seg button {
+  height: 20px;
+  min-height: 20px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tx2);
+  font: 600 11px/1 var(--ui);
+  box-shadow: none;
+}
+html[data-emulator="gb"] #devices .dev-head .seg button.on {
+  background: #48484f;
+  color: var(--tx0);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}

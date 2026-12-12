@@ -1319,3 +1319,7 @@ html[data-emulator]:not([data-emulator="default"]) #browser .br-cats,
 html[data-emulator]:not([data-emulator="default"]) #browser .br-list {
   padding-bottom: 10px;
 }
+/* Wave 38: pinned Scan DAW Projects footer sits flush on that 10px padding */
+html[data-emulator]:not([data-emulator="default"]) #browser .br-cats > .br-scan-daws {
+  bottom: -10px;
+}
