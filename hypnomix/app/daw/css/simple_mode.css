@@ -357,7 +357,8 @@
     width: auto;
     flex: 0 0 auto;
     border-top: 0;
-    padding: 0 6px;
+    border-left: 1px solid var(--line);
+    padding: 0 6px 0 10px;
     gap: 4px;
     justify-content: center;
   }

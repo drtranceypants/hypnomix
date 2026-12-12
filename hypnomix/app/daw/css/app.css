@@ -9697,3 +9697,36 @@ footer.status .ptog.gen-pill.on {
   border-radius: 11px;
   box-shadow: var(--elev-3);
 }
+
+/* ── Native HypnoMix Studio UI Polish — Wave 55: Arranger CTA, Tempo Hover, Modal Cohesion & Thin Scrollbars ── */
+:root[data-emulator="default"] #arrgScanBtn.arrg-scan-btn:not(:disabled) {
+  justify-content: center;
+  border-radius: 7px;
+  font-weight: 650;
+  color: var(--tx0);
+  background: var(--bg3);
+  background: color-mix(in srgb, var(--acc) 18%, var(--bg2));
+  border: 1px solid var(--acc);
+  border-color: color-mix(in srgb, var(--acc) 55%, var(--line2));
+  transition: background 110ms ease, border-color 110ms ease, transform 110ms ease;
+}
+:root[data-emulator="default"] #arrgScanBtn.arrg-scan-btn:not(:disabled):hover {
+  background: var(--bg4);
+  background: color-mix(in srgb, var(--acc) 26%, var(--bg3));
+  border-color: var(--acc);
+}
+:root[data-emulator="default"] .topbar .field.tempo:hover {
+  border-color: var(--acc);
+  border-color: color-mix(in srgb, var(--acc) 55%, var(--line2));
+}
+:root[data-emulator="default"] .gd-modal {
+  border-radius: 12px;
+  box-shadow: var(--elev-3);
+}
+:root[data-emulator="default"] .browser,
+:root[data-emulator="default"] .dev-chain,
+:root[data-emulator="default"] .mx-strips,
+:root[data-emulator="default"] .assistant .as-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line2) transparent;
+}
