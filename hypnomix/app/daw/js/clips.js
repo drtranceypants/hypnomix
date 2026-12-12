@@ -3514,7 +3514,17 @@
       const maxRowH = djHost ? 68 : isPhone ? 44 : 140;
       const rawRowH = Math.floor((availH - hdrH - stpH - gaps - 2) / sceneCount);
       const effMinRowH = sceneCount <= 8 ? Math.min(minRowH, Math.max(18, rawRowH)) : minRowH;
-      const rowH = HX.clamp(rawRowH, effMinRowH, maxRowH);
+      let rowH = HX.clamp(rawRowH, effMinRowH, maxRowH);
+      /* Wave 39: when the scenes don't all fit, show whole rows only — no sliver of a cut-off scene peeking
+         above the pinned stop row. Rows grow by a fraction of a pixel so N rows exactly fill the view. */
+      if (!djHost && rawRowH < effMinRowH) {
+        const gcs = typeof getComputedStyle === 'function' ? getComputedStyle(grid) : null;
+        const rg = (gcs && parseFloat(gcs.rowGap)) || 0;
+        const body = availH - hdrH - stpH;
+        const vis = Math.max(1, Math.floor((body + rg) / (rowH + rg)));
+        const snapped = Math.floor(((body + rg) / vis - rg) * 100) / 100;
+        if (snapped >= rowH && snapped <= maxRowH) rowH = snapped;
+      }
       if (grid.style && grid.style.setProperty) {
         grid.style.setProperty('--sg-row-h', rowH + 'px');
         grid.style.gridTemplateRows = hdrH + 'px repeat(' + sceneCount + ', ' + rowH + 'px) ' + stpH + 'px';

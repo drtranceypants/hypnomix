@@ -3228,6 +3228,8 @@ button { cursor: default; }
 .strip .ins-pager { display: flex; align-items: stretch; gap: 0; height: calc(20px * var(--ui-scale)); border: 1px solid var(--line); border-radius: var(--r2); background: var(--bg0); overflow: hidden; flex: none; min-width: 0; }
 .strip .ins-pg-btn, .strip .ins-pg-ind { height: 100%; border: 0; border-radius: 0; background: transparent; color: var(--tx2); font-size: var(--fs-xs); font-family: var(--mono); padding: 0 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
 .strip .ins-pg-ind { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+/* Wave 39: pager page number on the slot type scale (was --fs-xs, 17.25px at 150% next to 10.5px slots) */
+.strip .ins-pg-ind, .strip .ins-pg-btn { font-size: clamp(10.5px, calc(12px * var(--ui-scale) * 0.667), 12px); }
 .strip .ins-pg-btn { flex: none; min-width: 18px; padding: 0 3px; font-weight: 700; white-space: nowrap; }
 .strip .ins-pg-add { padding: 0 5px; font-family: var(--ui); font-weight: 600; border-left: 1px dashed var(--line); }
 .strip .ins-pg-btn:hover, .strip .ins-pg-ind:hover { background: var(--bg2); color: var(--tx0); }
@@ -3463,6 +3465,10 @@ button { cursor: default; }
 .dev-head { height: clamp(26px, calc(23px * var(--chrome-scale)), 34px); flex: none; display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s4); border-bottom: 1px solid var(--line); min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .dev-head::-webkit-scrollbar { display: none; }
 .dev-head .t { font-weight: 600; color: var(--tx0); display: block; flex: 0 1 auto; min-width: 0; max-width: 48%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Wave 39: the 30px device header carried the 18.75px panel font — title and "N devices" subtitle
+   now sit on the chrome type scale (title 15px max, subtitle one step smaller and quieter) */
+.dev-head .t { font-size: clamp(12px, calc(11.5px * var(--chrome-scale)), 15px); line-height: 1.25; }
+#devSub { font-size: clamp(11px, calc(11px * var(--chrome-scale)), 13px); line-height: 1.25; font-weight: 500; }
 .dev-head .t i { display: inline-block; vertical-align: middle; margin-right: var(--s3); width: 8px; height: 8px; border-radius: 2px; }
 .dev-head .sub { color: var(--tx3); flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dev-head .seg { flex-shrink: 0; }
