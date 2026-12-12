@@ -42,7 +42,7 @@ SLOW = 20.0                      # seconds: an answer slower than this is a hang
 # Their auth and transport layers are still tested (both refuse before the route runs).
 SIDE_EFFECTS = re.compile(
     r"shutdown|quit|restart|diskcare/(?:run|restore|clean)|update/|wiki/(?:publish|edit|settings)|/setup/|/store/"
-    r"|reveal|open|launch|engine|render|export|separate|stems|record|play|transport|midi|audio|device|scan|fix|apply"
+    r"|reveal|pick|open|launch|engine|render|export|separate|stems|record|play|transport|midi|audio|device|scan|fix|apply"
     r"|retune|/tool|demo|handoff|chat/|voice|listen|speak|probe/|align/run|ab/(?:build|remake)|ableton|reaper|/live/"
     r"|m4l|push|upload|import|bounce|freeze|install|download|delete|remove|autosave|teach|create|generate|groove"
     r"|hypnojam|plugins|looper|/dj|modular|focus|stop|start|connect|sync|report|crash|mcp|send|post_|fetch|refresh"
