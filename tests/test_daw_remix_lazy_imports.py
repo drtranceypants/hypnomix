@@ -18,7 +18,7 @@ print("DH_OK=" + str(hasattr(DR.DH, "quantize_midi_to_scale")))
 
 class RemixStatusStaysLight(unittest.TestCase):
     def test_status_does_not_import_scipy_and_harmony_still_loads_on_use(self):
-        out = subprocess.run([sys.executable, "-c", CHECK], capture_output=True, text=True, timeout=120)
+        out = subprocess.run([sys.executable, "-c", CHECK], capture_output=True, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(out.returncode, 0, out.stderr[-2000:])
         lines = dict(l.split("=", 1) for l in out.stdout.splitlines() if "=" in l)
         self.assertEqual(lines.get("HEAVY"), "", "remix status imported heavy modules: " + lines.get("HEAVY", "?"))
