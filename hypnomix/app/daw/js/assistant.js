@@ -2529,6 +2529,21 @@
     cancel(c); return true;
   };
 
+  HX.on('layoutMode', () => {
+    const want = isSimpleLayoutActive() ? 'Switch to Advanced mode' : 'Switch to Simple mode';
+    let changed = false;
+    msgs.forEach((m) => {
+      if (!m || !Array.isArray(m.chips)) return;
+      m.chips = m.chips.map((c) => {
+        if (c === 'Switch to Advanced mode' || c === 'Switch to Simple mode') {
+          if (c !== want) changed = true;
+          return want;
+        }
+        return c;
+      });
+    });
+    if (changed && tab === 'chat') renderBody();
+  });
   HX.on('history', () => { if (tab === 'chat') renderBody(); });
   HX.on('log', () => { if (tab === 'log') { clearTimeout(renderBody._t); renderBody._t = setTimeout(renderBody, 60); } });
   HX.on('session', () => { cards.forEach((c) => { if (c.audition) stopAudition(c, 'the session was read again', false).catch(() => {}); if (c.state === 'pending') c.state = 'cancelled'; }); if (root && HX.mcp.connected) {

@@ -1002,6 +1002,174 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             uniq = sorted(set(offenders))
             self.assertFalse(uniq, f"clipped button text in {len(uniq)} places:\n  " + "\n  ".join(uniq[:60]))
 
+    def test_simple_mode_unified_single_row_topbar_at_1440_and_1280(self) -> None:
+        """Wave 52/55: In native Simple Mode on desktop (>=1120px), Row 1 and Transport combine into one
+        single-row bar with zero overflow or clipping; at 1024px the 2-row fallback keeps 1.1.1 visible."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const tb = document.querySelector('.topbar');
+            const tr = document.querySelector('#transport');
+            const vt = document.querySelector('#viewTabs');
+            const th = document.querySelector('#btnTheme');
+            const bbt = document.querySelector('#transport .field.pos-bbt');
+            const clipped = [];
+            tb.querySelectorAll('button').forEach(el => {
+                const cs = getComputedStyle(el);
+                if (cs.display === 'none' || cs.visibility === 'hidden') return;
+                const r = el.getBoundingClientRect();
+                if (r.width > 0 && el.scrollWidth > el.clientWidth + 2) clipped.push(el.id || el.textContent.trim());
+                if (r.right > window.innerWidth + 1) clipped.push('OFF:' + (el.id || el.textContent.trim()));
+            });
+            return {
+                topbarH: Math.round(tb.getBoundingClientRect().height),
+                overflow: tb.scrollWidth > tb.clientWidth + 2,
+                trTop: Math.round(tr.getBoundingClientRect().top),
+                vtTop: Math.round(vt.getBoundingClientRect().top),
+                themeOnBar: !!(th && th.getBoundingClientRect().width >= 16 && th.getBoundingClientRect().right <= window.innerWidth + 1),
+                bbtVis: !!(bbt && getComputedStyle(bbt).display !== 'none' && bbt.getBoundingClientRect().width > 30),
+                clipped,
+            };
+        }"""
+        with sync_playwright() as p:
+            for vw, vh, expect_single_row in ((1440, 900, True), (1280, 800, True), (1024, 768, False)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    page.evaluate("() => { if (HX.emulator) HX.emulator.set('default', { silent: true }); if (HX.layoutMode) HX.layoutMode.set('simple'); HX.setView('arrange'); document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove()); }")
+                    page.wait_for_timeout(350)
+                    res = page.evaluate(js)
+                    self.assertFalse(res["overflow"], f"{vw}x{vh} Simple topbar overflowed: {res}")
+                    self.assertEqual(res["clipped"], [], f"{vw}x{vh} Simple topbar clipped buttons: {res}")
+                    self.assertTrue(res["themeOnBar"], f"{vw}x{vh} #btnTheme must stay visible on Simple topbar: {res}")
+                    self.assertTrue(res["bbtVis"], f"{vw}x{vh} Simple transport 1.1.1 LCD must remain visible: {res}")
+                    if expect_single_row:
+                        self.assertLessEqual(res["topbarH"], 54, f"{vw}x{vh} Simple topbar must be a compact single row: {res}")
+                        self.assertLessEqual(abs(res["trTop"] - res["vtTop"]), 8, f"{vw}x{vh} #transport and #viewTabs must share one row: {res}")
+                finally:
+                    browser.close()
+
+    def test_native_ui_wave49_to_54_craft_invariants(self) -> None:
+        """Waves 49–54: dynamic Assistant mode chip, Groove Drummer vector SVG icon, left-aligned Theme Picker,
+        sticky unclipped Piano Roll Hide button, non-overlapping Audio Clip tabs, and top-right tour offer."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_page(p, 1440, 900)
+            try:
+                page.evaluate("() => { if (HX.emulator) HX.emulator.set('default', { silent: true }); if (HX.layoutMode) HX.layoutMode.set('simple'); HX.setView('arrange'); }")
+                page.wait_for_timeout(350)
+
+                # 1. Dynamic Assistant mode chip flips when toggling Simple -> Advanced -> Simple
+                chips_simple = page.evaluate("() => [...document.querySelectorAll('#assistant .chips button, #assistant .chip')].map(b => b.textContent.trim())")
+                self.assertIn("Switch to Advanced mode", chips_simple, f"Expected Advanced chip in Simple mode: {chips_simple}")
+                page.evaluate("() => { if (HX.layoutMode) HX.layoutMode.set('advanced'); }")
+                page.wait_for_timeout(200)
+                chips_adv = page.evaluate("() => [...document.querySelectorAll('#assistant .chips button, #assistant .chip')].map(b => b.textContent.trim())")
+                self.assertIn("Switch to Simple mode", chips_adv, f"Expected Simple chip after switching to Advanced mode: {chips_adv}")
+
+                # 2. Groove Drummer toolbar button renders crisp SVG (no drum emoji)
+                gd = page.evaluate("""() => {
+                    const b = document.getElementById('btnGrooveDrummer');
+                    const svg = b && b.querySelector('svg');
+                    const sr = svg && svg.getBoundingClientRect();
+                    return { text: b ? b.textContent.trim() : '', hasSvg: !!svg, w: sr ? Math.round(sr.width) : 0, h: sr ? Math.round(sr.height) : 0 };
+                }""")
+                self.assertNotIn("🥁", gd["text"], f"Groove Drummer toolbar button should use vector SVG instead of emoji: {gd}")
+                self.assertTrue(gd["hasSvg"] and gd["w"] >= 12 and gd["h"] >= 12, f"Groove Drummer SVG missing or collapsed: {gd}")
+
+                # 3. Theme Picker labels sit immediately next to their swatches (left-aligned)
+                page.evaluate("() => { const b = document.getElementById('btnTheme'); if (b) b.click(); }")
+                page.wait_for_timeout(200)
+                theme_gap = page.evaluate("""() => {
+                    const opt = document.querySelector('#themePopover .theme-opt');
+                    if (!opt) return null;
+                    const kids = [...opt.children];
+                    if (kids.length < 2) return null;
+                    const r0 = kids[0].getBoundingClientRect(), r1 = kids[1].getBoundingClientRect();
+                    return { gap: Math.round(r1.left - r0.right), jc: getComputedStyle(opt).justifyContent };
+                }""")
+                self.assertIsNotNone(theme_gap, "Theme popover option not found")
+                self.assertLessEqual(theme_gap["gap"], 20, f"Theme Picker label drifted away from swatch: {theme_gap}")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
+
+                # 4. Piano Roll sticky Hide button is unclipped & inside .pr-lane-tabs
+                page.evaluate("""() => {
+                    const app = document.getElementById('app');
+                    if (app && app.classList.contains('bottom-min')) { const b = document.getElementById('togDevices'); if (b) b.click(); }
+                    HX.select('t6', 'c32');
+                    const clipBtn = [...document.querySelectorAll('.dev-head button')].find(b => b.textContent.trim() === 'Clip');
+                    if (clipBtn) clipBtn.click();
+                }""")
+                page.wait_for_timeout(350)
+                pr = page.evaluate("""() => {
+                    const bar = document.querySelector('.pr-lane-tabs');
+                    const tog = document.querySelector('.pr-lane-tog');
+                    if (!bar || !tog) return null;
+                    const br = bar.getBoundingClientRect(), tr = tog.getBoundingClientRect();
+                    return { sw: tog.scrollWidth, cw: tog.clientWidth, insideRight: tr.right <= br.right + 2 };
+                }""")
+                self.assertIsNotNone(pr, "Piano Roll lane bar not rendered")
+                self.assertLessEqual(pr["sw"], pr["cw"] + 2, f"Piano Roll Hide button text clipped: {pr}")
+                self.assertTrue(pr["insideRight"], f"Piano Roll Hide button spills past lane bar: {pr}")
+
+                # 5. Audio Clip side tabs have zero horizontal overlap
+                page.evaluate("() => { HX.select('t1', 'c1'); }")
+                page.wait_for_timeout(300)
+                clip_tabs = page.evaluate("""() => {
+                    const tabs = [...document.querySelectorAll('.clip-side-tabs .clip-stab')];
+                    const rects = tabs.map(t => ({ t: t.textContent.trim(), l: Math.round(t.getBoundingClientRect().left), r: Math.round(t.getBoundingClientRect().right) }));
+                    let overlaps = 0;
+                    for (let i = 1; i < rects.length; i++) {
+                        if (rects[i].l < rects[i - 1].r - 1) overlaps++;
+                    }
+                    return { count: rects.length, overlaps, rects };
+                }""")
+                self.assertGreaterEqual(clip_tabs["count"], 4, f"Expected audio clip tabs: {clip_tabs}")
+                self.assertEqual(clip_tabs["overlaps"], 0, f"Audio clip tabs overlap horizontally: {clip_tabs}")
+
+                # 6. First-visit .tour-offer stays compact vertically and clear of #assistant, #browser, .topbar, .status across viewports
+                for tv_w, tv_h in ((1440, 900), (1280, 800), (650, 800), (390, 844)):
+                    ctx2 = browser.new_context(viewport={"width": tv_w, "height": tv_h})
+                    try:
+                        page2 = ctx2.new_page()
+                        page2.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                        page2.wait_for_function("() => window.HX && HX.tour && HX.tour._core", timeout=15000)
+                        page2.evaluate("() => { if (!document.querySelector('.tour-offer') && HX.tour._core.showOffer) HX.tour._core.showOffer(); }")
+                        page2.wait_for_selector(".tour-offer", timeout=5000)
+                        page2.wait_for_timeout(200)
+                        tour_m = page2.evaluate("""() => {
+                            const offer = document.querySelector('.tour-offer');
+                            if (!offer) return null;
+                            const o = offer.getBoundingClientRect();
+                            const hit = (sel) => {
+                                const e = document.querySelector(sel);
+                                if (!e) return false;
+                                const cs = getComputedStyle(e);
+                                if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+                                const r = e.getBoundingClientRect();
+                                if (r.width < 1 || r.height < 1) return false;
+                                return o.left < r.right - 1 && o.right > r.left + 1 && o.top < r.bottom - 1 && o.bottom > r.top + 1;
+                            };
+                            return {
+                                h: Math.round(o.height),
+                                overlapsAssistant: hit('#assistant'),
+                                overlapsBrowser: hit('#browser'),
+                                overlapsTopbar: hit('.topbar'),
+                                overlapsStatus: hit('.status'),
+                            };
+                        }""")
+                    finally:
+                        ctx2.close()
+                    self.assertIsNotNone(tour_m, f"{tv_w}x{tv_h}: .tour-offer must be mountable")
+                    self.assertLessEqual(tour_m["h"], 240, f"{tv_w}x{tv_h}: .tour-offer stretched vertically: {tour_m}")
+                    self.assertFalse(tour_m["overlapsAssistant"], f"{tv_w}x{tv_h}: .tour-offer overlaps #assistant: {tour_m}")
+                    self.assertFalse(tour_m["overlapsBrowser"], f"{tv_w}x{tv_h}: .tour-offer overlaps #browser: {tour_m}")
+                    self.assertFalse(tour_m["overlapsTopbar"], f"{tv_w}x{tv_h}: .tour-offer overlaps .topbar: {tour_m}")
+                    self.assertFalse(tour_m["overlapsStatus"], f"{tv_w}x{tv_h}: .tour-offer overlaps .status: {tour_m}")
+            finally:
+                browser.close()
+
 
 if __name__ == "__main__":
     unittest.main()

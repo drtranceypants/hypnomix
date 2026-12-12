@@ -4993,7 +4993,8 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 .theme-opt {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 10px;
   width: 100%;
   padding: var(--s2) var(--s3);
   border: 1px solid transparent;
@@ -9129,3 +9130,603 @@ footer.status .ptog.gen-pill.on {
 
 /* PT Mix Master Fader pan placeholder (only shown by emulator_pt.css) */
 .strip .pt-master-pan-ph { display: none; }
+
+/* ── Native HypnoMix Studio UI Polish — Wave 49: Appbar, Topbar, Transport & Footer ── */
+:root[data-emulator="default"] .appbar {
+  background: var(--bg0);
+  gap: 3px;
+}
+:root[data-emulator="default"] .appbar > a:not(.on),
+:root[data-emulator="default"] .appbar > #assistantMenuWrap .appbar-link {
+  opacity: 0.78;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+:root[data-emulator="default"] .appbar > a:not(.on):hover,
+:root[data-emulator="default"] .appbar > a:not(.on):focus-visible,
+:root[data-emulator="default"] .appbar > #assistantMenuWrap .appbar-link:hover,
+:root[data-emulator="default"] .appbar > #assistantMenuWrap .appbar-link[aria-expanded="true"] {
+  opacity: 1;
+}
+:root[data-emulator="default"] .appbar a.on {
+  background: var(--bg2);
+  border-color: var(--line2);
+  box-shadow: 0 1px 0 var(--hl-top) inset;
+}
+
+/* Segmented View Tabs (#viewTabs) — sleek recessed track + elevated active pill with accent indicator */
+:root[data-emulator="default"] .topbar-row1 > #viewTabs {
+  background: var(--bg0);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+:root[data-emulator="default"][data-theme="light"] .topbar-row1 > #viewTabs {
+  background: #e5eaf2;
+  border-color: #cbd5e1;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+:root[data-emulator="default"] .topbar-row1 > #viewTabs button {
+  position: relative;
+  border-radius: 5px;
+  padding: 0 11px;
+  font-weight: 500;
+  color: var(--tx2);
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+:root[data-emulator="default"] .topbar-row1 > #viewTabs button:hover {
+  color: var(--tx0);
+  background: rgba(255, 255, 255, 0.04);
+}
+:root[data-emulator="default"][data-theme="light"] .topbar-row1 > #viewTabs button:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+:root[data-emulator="default"] .topbar-row1 > #viewTabs button.on {
+  background: var(--bg3);
+  color: var(--tx0);
+  font-weight: 600;
+  box-shadow: 0 1px 0 var(--hl-top) inset, 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+:root[data-emulator="default"] .topbar-row1 > #viewTabs button.on::after {
+  content: "";
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: 1px;
+  height: 2px;
+  border-radius: 99px;
+  background: var(--acc);
+  pointer-events: none;
+}
+:root[data-emulator="default"][data-theme="light"] .topbar-row1 > #viewTabs button.on {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.06);
+}
+
+/* Transport Deck & Readouts — studio hardware depth */
+:root[data-emulator="default"] .topbar {
+  background: linear-gradient(180deg, var(--bg2) 0%, var(--bg1) 100%);
+  border-bottom: 1px solid var(--line);
+}
+:root[data-emulator="default"] .topbar .field {
+  box-shadow: var(--elev-0);
+  border-radius: 6px;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+:root[data-emulator="default"] .topbar .field:hover {
+  border-color: var(--line2);
+}
+:root[data-emulator="default"] .topbar .tbtn {
+  border-radius: 6px;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+:root[data-emulator="default"] .topbar .top-undo-grp .tbtn:disabled {
+  opacity: 0.48;
+}
+:root[data-emulator="default"][data-layout-mode="simple"] #transport {
+  padding: 5px 10px 2px;
+  gap: 8px;
+}
+
+/* Status Footer & Ask AI pill — clean elevated violet-glass pill (no blurry corner bleed) */
+:root[data-emulator="default"] footer.status {
+  border-top: 1px solid var(--line);
+  background: var(--bg1);
+}
+:root[data-emulator="default"] #panelToggles .ptog {
+  border-radius: 5px;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+:root[data-emulator="default"] #panelToggles .ptog.ai-pill {
+  align-self: center;
+  height: calc(22px * var(--chrome-scale));
+  min-height: 24px;
+  padding: 0 11px 0 9px;
+  margin: 0 4px 0 0;
+  border-radius: 99px;
+  border: 1px solid rgba(170, 158, 224, 0.42);
+  background: rgba(139, 92, 246, 0.16);
+  background: color-mix(in srgb, var(--ai) 18%, var(--bg2));
+  color: var(--tx0);
+  font-weight: 650;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+}
+:root[data-emulator="default"] #panelToggles .ptog.ai-pill::before,
+:root[data-emulator="default"] #panelToggles .ptog.ai-pill::after {
+  display: none;
+}
+:root[data-emulator="default"] #panelToggles .ptog.ai-pill .ai-spark {
+  color: var(--ai);
+  filter: none;
+}
+:root[data-emulator="default"] #panelToggles .ptog.ai-pill:hover {
+  background: rgba(139, 92, 246, 0.24);
+  background: color-mix(in srgb, var(--ai) 26%, var(--bg2));
+  border-color: var(--ai);
+  color: var(--tx0);
+  filter: none;
+}
+:root[data-emulator="default"] #panelToggles .ptog.ai-pill.on {
+  background: rgba(139, 92, 246, 0.28);
+  background: color-mix(in srgb, var(--ai) 28%, var(--bg3));
+  border-color: var(--ai);
+  color: var(--tx0);
+  box-shadow: 0 0 0 1px rgba(170, 158, 224, 0.28) inset, 0 1px 4px rgba(139, 92, 246, 0.22);
+}
+:root[data-emulator="default"][data-theme="light"] #panelToggles .ptog.ai-pill,
+:root[data-emulator="default"][data-theme="paper"] #panelToggles .ptog.ai-pill {
+  background: #ede9fe;
+  border-color: #c4b5fd;
+  color: #3b0764;
+}
+:root[data-emulator="default"][data-theme="light"] #panelToggles .ptog.ai-pill.on,
+:root[data-emulator="default"][data-theme="paper"] #panelToggles .ptog.ai-pill.on {
+  background: #ddd6fe;
+  border-color: #8b5cf6;
+  color: #2e1065;
+}
+
+/* ── Native HypnoMix Studio UI Polish — Wave 50: Arrange Toolbar, Track Headers, Library & Device Rack ── */
+:root[data-emulator="default"] .arr-tools {
+  background: var(--bg1);
+  border-bottom: 1px solid var(--line);
+  gap: 6px;
+}
+:root[data-emulator="default"] .arr-tools .simple-quick-bar,
+:root[data-emulator="default"] .arr-tools .arr-grid-ctl {
+  position: relative;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+:root[data-emulator="default"] .arr-tools .gd-topbtn,
+:root[data-emulator="default"] .sg-bar .gd-topbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+:root[data-emulator="default"] .arr-tools .gd-ico,
+:root[data-emulator="default"] .sg-bar .gd-ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--acc);
+}
+:root[data-emulator="default"] .arr-tools .grid-div {
+  border-radius: 5px;
+  padding: 0 7px;
+  background: var(--bg2);
+  border: 1px solid var(--line2);
+  transition: border-color 110ms ease, background 110ms ease;
+}
+:root[data-emulator="default"] .arr-tools .grid-div:hover {
+  border-color: var(--tx2);
+  background: var(--bg3);
+}
+:root[data-emulator="default"] .arr-tools .simple-quick-btn {
+  border-radius: 6px;
+  padding: 0 9px;
+  transition: background 110ms ease, border-color 110ms ease, transform 110ms ease;
+}
+:root[data-emulator="default"] .arr-tools .btn.zb {
+  border-radius: 5px;
+}
+
+/* Track Header Corner Actions (+ Track / Import audio...) & Track Row Polish */
+:root[data-emulator="default"] .arr-corner {
+  gap: 6px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+:root[data-emulator="default"] .arr-corner .btn {
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0 8px;
+  font-weight: 550;
+  color: var(--tx1);
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+:root[data-emulator="default"] .arr-corner .btn:hover {
+  background: var(--bg3);
+  border-color: var(--line2);
+  color: var(--tx0);
+}
+:root[data-emulator="default"] .th {
+  transition: background 100ms ease;
+}
+:root[data-emulator="default"] .th:hover {
+  background: var(--bg2);
+}
+:root[data-emulator="default"] .th.sel {
+  background: var(--bg2);
+  background: color-mix(in srgb, var(--acc) 7%, var(--bg2));
+}
+:root[data-emulator="default"] .th .tog {
+  border-radius: 4px;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+:root[data-emulator="default"] .th .tog.r:hover:not(.on) {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+
+/* Library Browser Category Active Accent & Search Well */
+:root[data-emulator="default"] .browser .br-cat {
+  border-radius: 5px;
+  margin: 0 4px;
+  transition: background 100ms ease, color 100ms ease;
+}
+:root[data-emulator="default"] .browser .br-cat.on {
+  box-shadow: inset 2.5px 0 0 var(--acc);
+}
+:root[data-emulator="default"] .browser .br-search-wrap input,
+:root[data-emulator="default"] .browser input[type="search"] {
+  border-radius: 6px;
+  box-shadow: var(--elev-0);
+}
+
+/* Bottom Device Rack Header & Segmented Switch */
+:root[data-emulator="default"] .dev-head {
+  background: linear-gradient(180deg, var(--bg2) 0%, var(--bg1) 100%);
+  padding: 0 10px;
+}
+:root[data-emulator="default"] .dev-head .seg {
+  border-radius: 6px;
+  padding: 2px;
+}
+:root[data-emulator="default"] .dev-head .seg button {
+  border-radius: 4px;
+  font-weight: 550;
+}
+:root[data-emulator="default"] .dev-head .seg button.on {
+  box-shadow: 0 1px 0 var(--hl-top) inset, 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+:root[data-emulator="default"] .dev-chain {
+  gap: 8px;
+  padding: 6px 8px;
+}
+
+/* ── Native HypnoMix Studio UI Polish — Wave 51: Mixer & Session View Craft ── */
+:root[data-emulator="default"] .mx-bar,
+:root[data-emulator="default"] .sg-bar {
+  background: var(--bg1);
+  border-bottom: 1px solid var(--line);
+}
+:root[data-emulator="default"] .mx-bar-grp {
+  border-radius: 6px;
+  padding: 2px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+:root[data-emulator="default"][data-theme="light"] .mx-bar-grp {
+  background: #e5eaf2;
+  border-color: #cbd5e1;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+:root[data-emulator="default"] .mx-bar-grp .mx-bar-btn,
+:root[data-emulator="default"] .mx-bar-grp .sg-bar-btn,
+:root[data-emulator="default"] .mx-bar-grp .mx-io-toggle,
+:root[data-emulator="default"] .mx-bar-grp .mx-delay-tog {
+  border-radius: 4px;
+  transition: background 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+:root[data-emulator="default"] .mx-bar-grp .mx-sec-btn.on,
+:root[data-emulator="default"] .mx-bar-grp .mx-io-toggle.on {
+  box-shadow: 0 1px 0 var(--hl-top) inset, 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+:root[data-emulator="default"][data-theme="light"] .mx-bar-grp .mx-sec-btn.on,
+:root[data-emulator="default"][data-theme="light"] .mx-bar-grp .mx-io-toggle.on {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.06);
+}
+
+/* Mixer Channel Strips — tactile studio console polish */
+:root[data-emulator="default"] .strip {
+  transition: background 110ms ease;
+}
+:root[data-emulator="default"] .strip:hover {
+  background: var(--bg2);
+  background: color-mix(in srgb, var(--bg2) 45%, var(--bg1));
+}
+:root[data-emulator="default"] .strip.sel {
+  background: var(--bg2);
+  background: color-mix(in srgb, var(--acc) 5%, var(--bg1));
+}
+:root[data-emulator="default"] .strip.master {
+  background: var(--bg2);
+  border-left: 2px solid var(--line2);
+}
+:root[data-emulator="default"] .strip .fader .cap {
+  border-radius: 3px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.14) inset, 0 2px 5px rgba(0, 0, 0, 0.48);
+  transition: border-color 100ms ease, box-shadow 100ms ease;
+}
+:root[data-emulator="default"] .strip .fader:hover .cap {
+  border-color: var(--acc);
+}
+:root[data-emulator="default"] .strip .s-foot .tog,
+:root[data-emulator="default"] .strip .s-foot button {
+  border-radius: 4px;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+
+/* Session Clip Matrix & Mini-Mixer — crisp tactile clip cards */
+:root[data-emulator="default"] .slot.clip {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(0, 0, 0, 0.18);
+  transition: filter 100ms ease, box-shadow 100ms ease;
+}
+:root[data-emulator="default"] .slot.clip:hover {
+  filter: brightness(1.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+}
+:root[data-emulator="default"] .slot.empty {
+  transition: background 100ms ease;
+}
+:root[data-emulator="default"] .slot.empty:hover {
+  background: var(--bg1);
+}
+:root[data-emulator="default"] .sg-mix .cell.trk-cell {
+  padding: 6px 8px;
+  transition: background 100ms ease;
+}
+:root[data-emulator="default"] .sg-mix .cell.trk-cell:hover {
+  background: var(--bg2);
+  background: color-mix(in srgb, var(--bg2) 45%, var(--bg1));
+}
+:root[data-emulator="default"] .sg-mix .sg-togs .tog {
+  border-radius: 4px;
+}
+:root[data-emulator="default"] .sg-mix .sg-fader .cap {
+  border-radius: 3px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.16) inset, 0 2px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* ── Native HypnoMix Studio UI Polish — Wave 53: Review Hero Card, Assistant Bar, Command Palette & DJ/Looper Polish ── */
+:root[data-emulator="default"] .rv-empty.hx-empty {
+  max-width: 540px;
+  padding: 28px 32px;
+  background: var(--bg1);
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  box-shadow: var(--elev-2);
+  gap: 14px;
+}
+:root[data-emulator="default"][data-theme="light"] .rv-empty.hx-empty {
+  background: #ffffff;
+  border-color: #d6dde8;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-ico {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  background: var(--bg2);
+  border: 1px solid var(--line2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 24px rgba(245, 166, 35, 0.14);
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-title {
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--tx0);
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-sub {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--tx2);
+  max-width: 440px;
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+  width: 100%;
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-acts .btn {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 99px;
+  font-weight: 600;
+  transition: transform 110ms ease, background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-acts .btn.ai {
+  padding: 0 20px;
+  box-shadow: 0 2px 10px rgba(139, 92, 246, 0.28);
+}
+:root[data-emulator="default"] .rv-empty.hx-empty .hx-empty-acts .btn:hover {
+  transform: translateY(-1px);
+}
+
+/* Assistant Bar & Starter Chips — sleek studio polish */
+:root[data-emulator="default"] #assistant .chips button,
+:root[data-emulator="default"] #assistant .as-chip {
+  border-radius: 99px;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+:root[data-emulator="default"] #assistant .chips button:hover,
+:root[data-emulator="default"] #assistant .as-chip:hover {
+  border-color: var(--acc);
+  border-color: color-mix(in srgb, var(--acc) 55%, var(--line2));
+  color: var(--tx0);
+}
+:root[data-emulator="default"] #assistant .as-input,
+:root[data-emulator="default"] #assistant .as-compose {
+  border-radius: 8px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+:root[data-emulator="default"] #assistant .as-compose:focus-within {
+  border-color: var(--acc);
+  box-shadow: 0 0 0 2px rgba(245, 166, 35, 0.16);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 18%, transparent);
+}
+
+/* Command Palette — flagship modal polish */
+:root[data-emulator="default"] .cmdp-dlg {
+  border-radius: 12px;
+  box-shadow: var(--elev-3);
+}
+:root[data-emulator="default"] .cmdp-head {
+  padding: 12px 14px;
+}
+:root[data-emulator="default"] .cmdp-input {
+  border-radius: 7px;
+  padding: 8px 12px;
+}
+:root[data-emulator="default"] .cmdp-item {
+  border-radius: 7px;
+  transition: background 100ms ease, border-color 100ms ease;
+}
+
+/* DJ Performance Knob Cards — crisp hover feedback */
+:root[data-emulator="default"] .dj-knob {
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+:root[data-emulator="default"] .dj-knob:hover {
+  border-color: var(--line2);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+
+/* Dropdown Popovers (.top-pop) — crisp macOS-grade menu sizing & glass depth */
+:root[data-emulator="default"] .top-pop {
+  border-radius: 10px;
+  padding: 5px;
+  box-shadow: var(--elev-3);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+:root[data-emulator="default"] .top-pop-item {
+  border-radius: 6px;
+  padding: 5px 10px;
+  gap: 12px;
+  transition: background 90ms ease, color 90ms ease;
+}
+:root[data-emulator="default"] .top-pop-item kbd {
+  font-size: 11px;
+  line-height: 1.2;
+  opacity: 0.76;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+}
+:root[data-emulator="default"][data-theme="light"] .top-pop-item kbd {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+/* Export Audio Dialog & Studio Modals — unified modern sans-serif typography & clean controls */
+:root[data-emulator="default"] .export-dlg {
+  border-radius: 12px;
+  box-shadow: var(--elev-3);
+}
+:root[data-emulator="default"] .export-dlg h3,
+:root[data-emulator="default"] .hx-confirm .confirm h3,
+:root[data-emulator="default"] .tour-card .tour-title {
+  font-family: var(--ui);
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+:root[data-emulator="default"] .export-dlg .exp-presets button,
+:root[data-emulator="default"] .export-dlg .btn {
+  border-radius: 6px;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+:root[data-emulator="default"] .export-dlg select,
+:root[data-emulator="default"] .export-dlg input[type="text"],
+:root[data-emulator="default"] .export-dlg input[type="number"] {
+  border-radius: 6px;
+  min-height: 30px;
+}
+
+/* ── Native HypnoMix Studio UI Polish — Wave 54: Piano Roll Lane Bar, Audio Clip Tabs, Theme Picker & Help Modal ── */
+:root[data-emulator="default"] .pr-lane-tog {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  box-shadow: -8px 0 8px var(--bg2);
+}
+:root[data-emulator="default"] .clip-side-tabs {
+  gap: 3px;
+  padding: 4px 6px;
+}
+:root[data-emulator="default"] .clip-stab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 8px;
+  font-size: 11px;
+  overflow: visible;
+  text-overflow: clip;
+  transition: background 100ms ease, color 100ms ease;
+}
+:root[data-emulator="default"] .help {
+  border-radius: 12px;
+  box-shadow: var(--elev-3);
+}
+:root[data-emulator="default"] .help select {
+  border-radius: 6px;
+}
+:root[data-emulator="default"] #themePopover {
+  border-radius: 11px;
+  box-shadow: var(--elev-3);
+}
+
+/* ── Native HypnoMix Studio UI Polish — Wave 55: Arranger CTA, Tempo Hover, Modal Cohesion & Thin Scrollbars ── */
+:root[data-emulator="default"] #arrgScanBtn.arrg-scan-btn:not(:disabled) {
+  justify-content: center;
+  border-radius: 7px;
+  font-weight: 650;
+  color: var(--tx0);
+  background: var(--bg3);
+  background: color-mix(in srgb, var(--acc) 18%, var(--bg2));
+  border: 1px solid var(--acc);
+  border-color: color-mix(in srgb, var(--acc) 55%, var(--line2));
+  transition: background 110ms ease, border-color 110ms ease, transform 110ms ease;
+}
+:root[data-emulator="default"] #arrgScanBtn.arrg-scan-btn:not(:disabled):hover {
+  background: var(--bg4);
+  background: color-mix(in srgb, var(--acc) 26%, var(--bg3));
+  border-color: var(--acc);
+}
+:root[data-emulator="default"] .topbar .field.tempo:hover {
+  border-color: var(--acc);
+  border-color: color-mix(in srgb, var(--acc) 55%, var(--line2));
+}
+:root[data-emulator="default"] .gd-modal {
+  border-radius: 12px;
+  box-shadow: var(--elev-3);
+}
+:root[data-emulator="default"] .browser,
+:root[data-emulator="default"] .dev-chain,
+:root[data-emulator="default"] .mx-strips,
+:root[data-emulator="default"] .assistant .as-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line2) transparent;
+}
