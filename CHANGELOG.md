@@ -70,6 +70,9 @@ larger set of automatic checks (continuing to bundle **Engine `0.6.0`**).
 - Song key: a key the Chord Track knows (detected or chosen) becomes the song key in the top bar and Piano Roll when the
   song names no key of its own; before, the Piano Roll kept showing the last key used (often A Minor). Keys are written
   the way musicians write them (Db Major, Bb Minor), and Tune & Align's note names follow the key's sharps or flats.
+- Tune & Align: the panel opens taller on big screens, and its top edge can be dragged (or moved with the arrow keys) to
+  make it taller or shorter; the height is remembered, double-click resets it. When the analysis fails, its message is
+  shown (before, the panel stayed on "Listening to the notes…").
 
 ### Testing
 

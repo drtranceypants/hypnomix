@@ -109,6 +109,7 @@
   const nudgeTowardChord = (n) => { const nb = neighbours(n); return nudgeToward(n, n.cents_off > 0 ? nb[1] : nb[0]); };
   function effectiveEdits() {
     const out = [];
+    if (!st || !st.data || !Array.isArray(st.data.notes)) return out;   /* nothing analysed yet, or the analysis failed */
     st.data.notes.forEach((n) => {
       const d = st.dec[n.id];
       if (!d || d.skip || n.is_breath_or_sibilance) return;
@@ -832,12 +833,40 @@
       h('div.ta-foot', null, h('span.ta-limits', null, 'Gentle by design: only notes more than ' + LIM.minOff + ' cents out are moved, part of the way, by ' + LIM.maxShift +
         ' cents at most. Level changes stay within ' + LIM.levelMax + ' dB. Vibrato and slides are kept. Nothing is snapped to a grid.'), ui.status),
       ui.busy);
+    root.prepend(grip());
     root.addEventListener('keydown', onKey);
     ui.plot.addEventListener('pointerdown', onPlotDown);
     ui.plot.addEventListener('pointermove', (e) => { if (st && st.g && svgEl()) st.ptrT = timeAt(e.clientX); });
     ui.plot.addEventListener('contextmenu', onPlotMenu);
     root.addEventListener('pointerdown', (e) => { if (ui.menu && !ui.menu.contains(e.target) && e.target !== ui.alignBtn) closeMenu(); });
     document.body.append(root);
+  }
+  /* the panel's height: drag its top edge (or arrow keys on it); remembered; double-click goes back to the default */
+  function setHeight(px) {
+    const de = document.documentElement;
+    if (!px) { de.style.removeProperty('--ta-h'); try { localStorage.removeItem('hx_ta_height'); } catch (e) {} return; }
+    const v = Math.round(Math.max(240, Math.min(window.innerHeight - 140, px)));
+    de.style.setProperty('--ta-h', v + 'px');
+    try { localStorage.setItem('hx_ta_height', String(v)); } catch (e) {}
+  }
+  function grip() {
+    try { const v = parseInt(localStorage.getItem('hx_ta_height') || '', 10); if (v > 0) setHeight(v); } catch (e) {}
+    const g = h('div.ta-grip', { role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': 'Panel height', tabindex: '0',
+      'data-info': 'Drag to make the Tune & Align panel taller or shorter · double-click: default height' });
+    g.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); g.setPointerCapture(e.pointerId);
+      const y0 = e.clientY, h0 = root.getBoundingClientRect().height;
+      const mv = (ev) => setHeight(h0 + (y0 - ev.clientY));
+      const up = () => { g.removeEventListener('pointermove', mv); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); };
+      g.addEventListener('pointermove', mv); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+    });
+    g.addEventListener('dblclick', () => setHeight(0));
+    g.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault(); e.stopPropagation();
+      setHeight(root.getBoundingClientRect().height + (e.key === 'ArrowUp' ? 24 : -24));
+    });
+    return g;
   }
   function onKey(e) {
     if (!st || e.target.matches('input[type=text],input[type=number]')) return;
