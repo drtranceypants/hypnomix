@@ -42,11 +42,11 @@ def _real_home() -> Path:
 
 def _default_engine() -> Path:
     eng_root = _real_home() / ".hypnomix" / "engine"
-    for ver in ("0.5.2", "0.5.1", "0.5.0"):
+    for ver in ("0.6.1", "0.6.0", "0.5.2", "0.5.1", "0.5.0"):
         cand = eng_root / ver / "bin" / "hypnomix-engine"
         if cand.is_file():
             return cand
-    return eng_root / "0.5.1" / "bin" / "hypnomix-engine"
+    return eng_root / "0.6.0" / "bin" / "hypnomix-engine"
 
 
 REAL_HOME = _real_home()

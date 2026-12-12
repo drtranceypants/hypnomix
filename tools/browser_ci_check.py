@@ -13,7 +13,14 @@ import sys
 import pytest
 from playwright.sync_api._generated import BrowserType
 
-TESTS = ["tests/test_daw_ui_geometry_browser.py", "tests/test_daw_emulator_geometry_browser.py"]
+TESTS = [
+    "tests/test_daw_ui_geometry_browser.py",
+    "tests/test_daw_emulator_geometry_browser.py",
+    "tests/test_button_corners.py",
+    "tests/test_theme_contrast_browser.py",
+    "tests/test_step_sequencer_browser.py",
+    "tests/test_interactive_controls_ci_v180.py",
+]
 
 _launch = BrowserType.launch
 
