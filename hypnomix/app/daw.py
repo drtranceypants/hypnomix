@@ -1488,7 +1488,7 @@ def export_prepare_handle(body):
 
 
 def _parse_lufs_target(raw):
-    if raw in (None, "", "off", "none", False):
+    if raw is False or raw is None or (isinstance(raw, str) and raw.strip().lower() in ("", "off", "none")):
         return None
     if isinstance(raw, bool):
         raise ValueError("target_lufs: must be a finite number or 'off'")
@@ -1631,8 +1631,24 @@ def _tag_wav_metadata_inplace(wav_p, metadata):
         tmp.unlink(missing_ok=True)
 
 
+def _measure_true_peak_lin(y):
+    """4x oversampled true-peak amplitude (falls back to sample peak if scipy unavailable)."""
+    import numpy as np
+    if y.size == 0:
+        return 0.0
+    sample_peak = float(np.max(np.abs(y)))
+    try:
+        from scipy import signal
+        if y.shape[0] >= 16:
+            up = signal.resample_poly(y, 4, 1, axis=0)
+            return max(sample_peak, float(np.max(np.abs(up))))
+    except Exception:
+        pass
+    return sample_peak
+
+
 def _postprocess_wav_inplace(wav_p, mono=False, normalize=False, bit_depth=24, target_lufs=None, true_peak_db=-1.0):
-    """Optional mono downmix, 0 dBFS peak normalize, or LUFS target + true-peak ceiling on an exported WAV."""
+    """Optional mono downmix, 0 dBFS peak normalize, or LUFS target + 4x true-peak ceiling on an exported WAV."""
     if not mono and not normalize and target_lufs is None:
         return None
     import numpy as np
@@ -1649,23 +1665,26 @@ def _postprocess_wav_inplace(wav_p, mono=False, normalize=False, bit_depth=24, t
             gain_db = max(-24.0, min(24.0, float(target_lufs) - meas))
             y = y * (10.0 ** (gain_db / 20.0))
         ceil_lin = min(0.9999, 10.0 ** (float(true_peak_db) / 20.0))
-        peak = float(np.max(np.abs(y)))
-        if peak > ceil_lin and peak > 1e-9:
-            # Soft-knee true-peak ceiling guard so peaks never exceed true_peak_db
-            knee = ceil_lin * 0.92
+        tp = _measure_true_peak_lin(y)
+        if tp > ceil_lin and tp > 1e-9:
+            # First pull back inter-sample overshoot, then apply gentle soft-knee ceiling guard
+            knee = ceil_lin * 0.90
             mag = np.abs(y)
             over = mag > knee
             if np.any(over):
                 excess = (mag[over] - knee) / max(1e-9, ceil_lin - knee)
                 limited = knee + (ceil_lin - knee) * np.tanh(excess)
                 y[over] = np.sign(y[over]) * np.minimum(ceil_lin, limited)
+            tp2 = _measure_true_peak_lin(y)
+            if tp2 > ceil_lin and tp2 > 1e-9:
+                y = y * (ceil_lin / tp2)
             y = np.clip(y, -ceil_lin, ceil_lin)
         out_lufs = _measure_lufs_kweighted(y, sr)
-        out_peak = float(np.max(np.abs(y)))
+        out_tp = _measure_true_peak_lin(y)
         stats = {
             "measured_lufs": round(meas, 2),
             "output_lufs": round(out_lufs, 2),
-            "true_peak_db": round(20.0 * math.log10(max(1e-9, out_peak)), 2),
+            "true_peak_db": round(20.0 * math.log10(max(1e-9, out_tp)), 2),
         }
     elif normalize and y.size > 0:
         peak = float(np.max(np.abs(y)))
@@ -1698,13 +1717,15 @@ def _parse_export_bit_depth(raw):
 
 
 def _finalize_stems(body, fmt):
-    """Stems in FLAC/MP3 (or WAV with mono/normalize/loudness/metadata post-processing): encode or post-process exported stems."""
+    """Stems in FLAC/MP3 (or WAV with mono/normalize/metadata post-processing): never per-stem LUFS normalize so stem balance stays intact."""
     mono = bool(body.get("mono") or body.get("convert_to_mono"))
     normalize = bool(body.get("normalize"))
     bit_depth = _parse_export_bit_depth(body.get("bit_depth"))
-    target_lufs = _parse_lufs_target(body.get("target_lufs"))
-    true_peak_db = _parse_true_peak_ceiling(body.get("true_peak_db"))
+    # Never apply mix LUFS targets per stem (that would destroy stem balance when summed)
+    target_lufs = None
+    true_peak_db = -1.0
     metadata = _parse_export_metadata(body.get("metadata"))
+    metadata.pop("title", None)  # keep each stem's own filename as title rather than overwriting with song title
     if fmt == "wav":
         wavs = []
         for raw in body.get("wav_paths") or []:

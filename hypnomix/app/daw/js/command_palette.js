@@ -193,7 +193,7 @@
     add('act:insertMidi', 'Create', 'Insert Empty MIDI Clip', 'Create a blank MIDI clip at the playhead or selection', '⇧⌘M', 'new midi clip notes', () => {
       if (typeof HX.insertEmptyMidiClip === 'function') HX.insertEmptyMidiClip();
     });
-    add('act:stepSequencer', 'Create', 'Step Sequencer (Polyrhythmic Pattern Grid)', 'Open the multi-row step sequencer with Euclidean fills, ratchets, and Print to MIDI', '⌥⇧S', 'drum machine beat pattern channel rack sequencer', () => {
+    add('act:stepSequencer', 'Create', 'Step Sequencer (Polyrhythmic Pattern Grid)', 'Open the multi-row step sequencer with Euclidean fills, ratchets, and Print to MIDI', '⌥⇧Q', 'drum machine beat pattern channel rack sequencer', () => {
       if (HX.stepSequencer && typeof HX.stepSequencer.toggle === 'function') HX.stepSequencer.toggle();
     });
     add('act:refDeck', 'Mix', 'Reference Track A/B Deck', 'Load up to 4 commercial reference tracks with loudness matching, cue points, and live FFT spectrum', '⌥⇧R', 'reference track ab compare metric loudness master', () => {

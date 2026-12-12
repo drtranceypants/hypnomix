@@ -43,7 +43,9 @@
     }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return null;
-    audioCtx = new Ctx();
+    audioCtx = window.__hxSharedAudioCtx || new Ctx();
+    window.__hxSharedAudioCtx = audioCtx;
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     gainNode = audioCtx.createGain();
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 1024;
@@ -56,20 +58,22 @@
   function estimateBufferLufs(buf) {
     if (!buf || !buf.length) return -24.0;
     const ch = buf.numberOfChannels;
-    let sumSq = 0;
-    let count = 0;
+    let totalMeanSq = 0;
     const step = Math.max(1, Math.floor(buf.length / 48000));
     for (let c = 0; c < ch; c++) {
       const data = buf.getChannelData(c);
+      let sumSq = 0;
+      let count = 0;
       for (let i = 0; i < data.length; i += step) {
         const s = data[i];
         sumSq += s * s;
         count++;
       }
+      totalMeanSq += sumSq / Math.max(1, count);
     }
-    const rms = Math.sqrt(sumSq / Math.max(1, count));
-    if (rms <= 1e-6) return -60.0;
-    return Math.round((-0.691 + 20 * Math.log10(rms)) * 10) / 10;
+    if (totalMeanSq <= 1e-12) return -60.0;
+    // BS.1770 stereo sum (-0.691 + 10*log10(sum_ch mean_sq))
+    return Math.round((-0.691 + 10 * Math.log10(totalMeanSq)) * 10) / 10;
   }
 
   function computedGainDb(slot) {
@@ -165,8 +169,38 @@
     if (drawer && !drawer.hidden) render();
   }
 
+  let prevMasterMuted = null;
+
+  function syncMixMuteForAB(muteMix) {
+    const S = HX.S || {};
+    const master = (HX.allTracks ? HX.allTracks() : (S.tracks || [])).find((t) => t && t.isMaster);
+    if (muteMix) {
+      if (prevMasterMuted === null && master) {
+        prevMasterMuted = !!master.mute;
+        if (!master.mute) {
+          master.mute = true;
+          if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
+            HX.mcp.call('track_set_mute', { trackId: master.id, mute: true }).catch(() => {});
+          }
+          if (HX.emit) HX.emit('session');
+        }
+      }
+    } else if (prevMasterMuted !== null && master) {
+      const restore = prevMasterMuted;
+      prevMasterMuted = null;
+      if (master.mute !== restore) {
+        master.mute = restore;
+        if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
+          HX.mcp.call('track_set_mute', { trackId: master.id, mute: restore }).catch(() => {});
+        }
+        if (HX.emit) HX.emit('session');
+      }
+    }
+  }
+
   function setMode(nextMode) {
     state.mode = nextMode === 'ref' ? 'ref' : 'mix';
+    syncMixMuteForAB(state.mode === 'ref');
     applyGain();
     if (state.mode === 'ref' && !state.playing && state.slots[state.activeSlot].buffer) {
       playSlot(startOffset);
@@ -178,14 +212,25 @@
     setMode(state.mode === 'mix' ? 'ref' : 'mix');
   }
 
+  function scheduleScope() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (!drawer || drawer.hidden) return;
+    drawScope();
+  }
+
   function drawScope() {
+    rafId = 0;
     if (!drawer || drawer.hidden) return;
     const canvas = drawer.querySelector('#hxRefCanvas');
     if (!canvas) return;
     const ctx2d = canvas.getContext('2d');
     if (!ctx2d) return;
-    const w = canvas.width = canvas.clientWidth || 520;
-    const ht = canvas.height = canvas.clientHeight || 92;
+    const targetW = canvas.clientWidth || 520;
+    const targetH = canvas.clientHeight || 92;
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
+    const w = canvas.width;
+    const ht = canvas.height;
     ctx2d.clearRect(0, 0, w, ht);
 
     // Subtle dB grid
@@ -246,7 +291,11 @@
       hidden: true,
       onchange: (e) => {
         const f = e.target.files && e.target.files[0];
-        if (f) loadFileIntoSlot(f, state.activeSlot).catch(() => {});
+        if (f) {
+          loadFileIntoSlot(f, state.activeSlot).catch((err) => {
+            if (HX.toast) HX.toast('Could not decode reference audio: ' + ((err && err.message) || 'unsupported format'), 3000);
+          });
+        }
         e.target.value = '';
       },
     });
@@ -294,7 +343,7 @@
       h('span.hx-ref-scope-meta', null,
         slot.estLufs != null
           ? `Ref ${slot.estLufs} LUFS · Gain ${gainDb >= 0 ? '+' : ''}${gainDb} dB`
-          : 'Dual FFT Spectrum'),
+          : 'Reference FFT Spectrum'),
     );
 
     const matchChk = h('input', {
@@ -336,7 +385,7 @@
     );
 
     d.replaceChildren(head, h('div.hx-ref-body', null, abBar, slotsEl, scopeWrap, controlsRow, cuesEl));
-    drawScope();
+    scheduleScope();
   }
 
   function open() {
@@ -347,6 +396,8 @@
 
   function close() {
     stopSource();
+    state.mode = 'mix';
+    syncMixMuteForAB(false);
     if (drawer) drawer.hidden = true;
   }
 
@@ -355,14 +406,20 @@
     else open();
   }
 
+  function hasHigherModalOpen() {
+    return !!document.querySelector('.overlay:not([hidden]), .hx-ss-overlay:not([hidden]), #cmdPalette:not([hidden])');
+  }
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && drawer && !drawer.hidden) {
+      if (hasHigherModalOpen()) return;
+      const t = e.target;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '') && !drawer.contains(t)) return;
       e.preventDefault();
-      e.stopPropagation();
       close();
       return;
     }
-    if (e.altKey && e.shiftKey && (e.key === 'R' || e.key === 'r')) {
+    if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyR') {
       const t = e.target;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '')) return;
       e.preventDefault();

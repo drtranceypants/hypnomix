@@ -92,13 +92,36 @@ class ExportLoudnessAndMetadataTest(unittest.TestCase):
 
     def test_invalid_lufs_and_ceiling_rejected(self):
         with self.assertRaises(ValueError):
+            daw._parse_lufs_target(0)
+        with self.assertRaises(ValueError):
             daw._parse_lufs_target(-2.0)
         with self.assertRaises(ValueError):
             daw._parse_lufs_target(-50.0)
         with self.assertRaises(ValueError):
             daw._parse_true_peak_ceiling(1.0)
         self.assertIsNone(daw._parse_lufs_target("off"))
+        self.assertIsNone(daw._parse_lufs_target(False))
         self.assertEqual(daw._parse_lufs_target("-14"), -14.0)
+
+    def test_high_crest_transient_signal_respects_true_peak_ceiling(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "transient.wav"
+            sr = 48000
+            n = sr * 2
+            sig = np.full(n, 0.02, dtype=np.float64) * np.sin(2.0 * math.pi * 220.0 * np.arange(n) / sr)
+            # Inject sharp 0.95 amplitude drum transients every 0.25s (high crest factor)
+            for k in range(0, n, sr // 4):
+                sig[k:k + 40] = 0.95 * np.exp(-np.arange(min(40, n - k)) / 8.0)
+            y = np.column_stack([sig, sig])
+            sf.write(str(p), y, sr, subtype="PCM_24")
+            code, resp = daw.export_finalize_handle({
+                "format": "wav",
+                "final_path": str(p),
+                "target_lufs": -14.0,
+                "true_peak_db": -1.0,
+            })
+            self.assertEqual(code, 200)
+            self.assertLessEqual(resp["loudness"]["true_peak_db"], -0.95)
 
 
 if __name__ == "__main__":

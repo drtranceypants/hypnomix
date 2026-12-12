@@ -31,20 +31,24 @@
    * peaks: array of normalized peak amplitudes [0..1] across totalDurSec.
    * Returns { kept: [{startSec, endSec}], removedSec: number, gapCount: number }.
    */
+  function isPeakSequence(p) {
+    return !!(p && (Array.isArray(p) || ArrayBuffer.isView(p)) && p.length > 0);
+  }
+
   function detectActiveRegions(peaks, totalDurSec, cfg) {
     const c = Object.assign({}, DEFAULTS, cfg || {});
     const dur = Math.max(0.05, Number(totalDurSec) || 1);
-    const arr = Array.isArray(peaks) && peaks.length ? peaks : [];
-    if (!arr.length) return { kept: [{ startSec: 0, endSec: dur }], removedSec: 0, gapCount: 0 };
+    if (!isPeakSequence(peaks)) return { kept: [{ startSec: 0, endSec: dur }], removedSec: 0, gapCount: 0 };
 
-    const n = arr.length;
+    const n = peaks.length;
     const binSec = dur / n;
     const thresh = dbToLin(c.thresholdDb);
     const minSilBins = Math.max(1, Math.round((c.minSilenceMs / 1000) / binSec));
     const minActBins = Math.max(1, Math.round((c.minActiveMs / 1000) / binSec));
 
-    // Mark active bins
-    const active = arr.map((v) => Math.abs(Number(v) || 0) >= thresh);
+    // Mark active bins (works for both plain Array and Float32Array)
+    const active = new Array(n);
+    for (let idx = 0; idx < n; idx++) active[idx] = Math.abs(Number(peaks[idx]) || 0) >= thresh;
 
     // Bridge short silent gaps (< minSilenceMs) so breaths/pauses shorter than threshold stay intact
     let i = 0;
@@ -126,11 +130,6 @@
         if (c) return { track: t, clip: c };
       }
     }
-    for (const t of tracks) {
-      if (!t || t.isMaster || !Array.isArray(t.clips) || !t.clips.length) continue;
-      const c = t.clips.find((x) => x && x.kind !== 'midi') || t.clips[0];
-      if (c) return { track: t, clip: c };
-    }
     return { track: null, clip: null };
   }
 
@@ -186,27 +185,40 @@
     ctx.setLineDash([]);
   }
 
+  let usingRealPeaks = false;
+
   function applyStripSilence() {
     if (!activeClip || !activeTrack) {
-      if (HX.toast) HX.toast('No clip selected to strip silence', 2000);
-      return { ok: false, keptCount: 0 };
+      if (HX.toast) HX.toast('Select an audio clip in Arrangement first', 2200);
+      return { ok: false, keptCount: 0, reason: 'no_clip' };
+    }
+    if (activeClip.kind === 'midi') {
+      if (HX.toast) HX.toast('Strip Silence works on audio clips (not MIDI clips)', 2400);
+      return { ok: false, keptCount: 0, reason: 'midi_clip' };
+    }
+    if (!usingRealPeaks) {
+      if (HX.toast) HX.toast('Waveform peaks are not loaded for this clip yet — cannot cut safely', 2600);
+      return { ok: false, keptCount: 0, reason: 'no_peaks' };
     }
     const dur = clipDurSec(activeClip);
     const res = detectActiveRegions(activePeaks, dur, opts);
     if (!res.kept.length) {
       if (HX.toast) HX.toast('Threshold removed entire clip — lower threshold to keep audio', 2400);
-      return { ok: false, keptCount: 0 };
+      return { ok: false, keptCount: 0, reason: 'all_removed' };
     }
     const bpm = (HX.S && HX.S.session && (HX.S.session.tempo || HX.S.session.bpm)) || 120;
     const secToBeats = (sec) => (sec * bpm) / 60;
     const baseStart = Number(activeClip.start) || 0;
+    const baseOffs = Number(activeClip.offs) || 0;
+    const fadeBeats = +secToBeats(opts.fadeMs / 1000).toFixed(4);
     const newClips = res.kept.map((sp, idx) => Object.assign({}, activeClip, {
       id: activeClip.id + '_ss_' + idx,
       name: (activeClip.name || 'Clip') + ' #' + (idx + 1),
       start: +(baseStart + secToBeats(sp.startSec)).toFixed(4),
+      offs: +(baseOffs + secToBeats(sp.startSec)).toFixed(4),
       len: +(Math.max(0.0625, secToBeats(sp.endSec - sp.startSec))).toFixed(4),
-      fadeIn: opts.fadeMs / 1000,
-      fadeOut: opts.fadeMs / 1000,
+      fadeIn: fadeBeats,
+      fadeOut: fadeBeats,
     }));
 
     const ix = (activeTrack.clips || []).findIndex((c) => c && c.id === activeClip.id);
@@ -229,29 +241,43 @@
     return overlay;
   }
 
+  function updateLivePreview() {
+    if (!overlay || overlay.hidden) return;
+    const dur = clipDurSec(activeClip);
+    const analysis = detectActiveRegions(activePeaks, dur, opts);
+    const statEl = overlay.querySelector('#hxSsStat');
+    if (statEl) {
+      statEl.textContent = `Keep ${analysis.kept.length} clip${analysis.kept.length === 1 ? '' : 's'} · Remove ${analysis.gapCount} gap${analysis.gapCount === 1 ? '' : 's'} (${analysis.removedSec.toFixed(2)}s)`;
+    }
+    drawPreview(analysis);
+  }
+
   function render() {
     const o = ensureOverlay();
     const dur = clipDurSec(activeClip);
     const analysis = detectActiveRegions(activePeaks, dur, opts);
 
     const slider = (id, label, key, min, max, step, unit) => {
+      const valEl = h('strong', { id: id + 'Val' }, opts[key] + ' ' + unit);
       const inp = h('input', {
         id, type: 'range', min: String(min), max: String(max), step: String(step), value: String(opts[key]),
         oninput: (e) => {
           opts[key] = Number(e.target.value);
-          render();
+          valEl.textContent = opts[key] + ' ' + unit;
+          updateLivePreview();
         },
       });
       return h('label.hx-ss-ctl', null,
-        h('span.hx-ss-ctl-top', null, h('span', null, label), h('strong', null, opts[key] + ' ' + unit)),
+        h('span.hx-ss-ctl-top', null, h('span', null, label), valEl),
         inp,
       );
     };
 
+    const canApply = !!(activeClip && activeTrack && activeClip.kind !== 'midi' && usingRealPeaks);
     const dlg = h('div.hx-ss-dlg', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Strip Silence' },
       h('div.hx-ss-head', null,
         h('h3', null, 'Strip Silence & Dynamic Split'),
-        h('span.hx-ss-clip-tag', null, activeClip ? (activeClip.name || 'Selected Clip') : 'Demo Preview'),
+        h('span.hx-ss-clip-tag', null, activeClip ? (activeClip.name || 'Selected Clip') : 'Demo Preview (select audio clip to apply)'),
         h('span.hx-ss-spacer'),
         h('button.hx-ss-btn', { type: 'button', 'aria-label': 'Close Strip Silence', onclick: close }, '✕'),
       ),
@@ -273,7 +299,7 @@
       h('div.hx-ss-foot', null,
         h('button.hx-ss-btn', { type: 'button', id: 'hxSsResetBtn', onclick: () => { opts = Object.assign({}, DEFAULTS); render(); } }, 'Reset'),
         h('button.hx-ss-btn', { type: 'button', id: 'hxSsCancelBtn', onclick: close }, 'Cancel'),
-        h('button.hx-ss-btn.is-primary', { type: 'button', id: 'hxSsApplyBtn', onclick: applyStripSilence }, 'Apply Strip Silence'),
+        h('button.hx-ss-btn.is-primary', { type: 'button', id: 'hxSsApplyBtn', disabled: !canApply, title: canApply ? 'Apply Strip Silence to selected clip' : 'Select an audio clip with loaded waveform peaks to apply', onclick: applyStripSilence }, 'Apply Strip Silence'),
       ),
     );
     o.replaceChildren(dlg);
@@ -289,9 +315,8 @@
       activeClip = found.clip;
       activeTrack = found.track;
     }
-    activePeaks = (activeClip && Array.isArray(activeClip.peaks) && activeClip.peaks.length >= 16)
-      ? activeClip.peaks
-      : synthDemoPeaks(160);
+    usingRealPeaks = !!(activeClip && activeClip.kind !== 'midi' && isPeakSequence(activeClip.peaks) && activeClip.peaks.length >= 16);
+    activePeaks = usingRealPeaks ? activeClip.peaks : synthDemoPeaks(160);
     const o = ensureOverlay();
     o.hidden = false;
     render();
@@ -306,6 +331,13 @@
       e.preventDefault();
       e.stopPropagation();
       close();
+      return;
+    }
+    if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'KeyX') {
+      const t = e.target;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '')) return;
+      e.preventDefault();
+      open();
     }
   });
 

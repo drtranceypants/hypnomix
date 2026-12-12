@@ -280,8 +280,16 @@
     if (els.includeMasterChain) {
       els.includeMasterChain.disabled = running || o.renderedTrack === 'master';
     }
+    if (els.lufsTarget) {
+      const isMaster = o.renderedTrack === 'master';
+      els.lufsTarget.disabled = running || !isMaster;
+      if (!isMaster) els.lufsTarget.value = 'off';
+      els.lufsTarget.title = isMaster
+        ? 'Target integrated loudness for Master export'
+        : 'Loudness target applies to Master export only so stem balance stays intact';
+    }
     if (els.truePeak) {
-      els.truePeak.disabled = running || o.targetLufs == null;
+      els.truePeak.disabled = running || o.renderedTrack !== 'master' || o.targetLufs == null;
     }
     if (els.trackHint) {
       if (o.renderedTrack === 'master') {
@@ -760,7 +768,7 @@
     );
 
     const metaDetails = h('details.exp-meta-details', { id: 'expMetaDetails' },
-      h('summary.exp-meta-summary', null, 'Release Metadata (ID3 / BWF Tags — optional)'),
+      h('summary.exp-meta-summary', null, 'Release Metadata (Title, Artist, Album; full tags on FLAC/MP3)'),
       h('div.exp-meta-grid', null,
         h('label', { for: 'expMetaTitle' }, 'Title'), metaTitle,
         h('label', { for: 'expMetaArtist' }, 'Artist'), metaArtist,

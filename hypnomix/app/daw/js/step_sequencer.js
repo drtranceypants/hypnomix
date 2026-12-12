@@ -166,9 +166,15 @@
       if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
       return audioCtx;
     }
+    if (window.__hxSharedAudioCtx) {
+      audioCtx = window.__hxSharedAudioCtx;
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return null;
     audioCtx = new Ctx();
+    window.__hxSharedAudioCtx = audioCtx;
     return audioCtx;
   }
 
@@ -281,7 +287,8 @@
     const sixteenth = 60 / bpm / 4;
     const anySolo = state.rows.some((r) => r.solo);
 
-    state.tick = (state.tick + 1) % 64;
+    // Monotonic tick counter so polyrhythmic row lengths (6/10/12/24/32) never phase-jump
+    state.tick = state.tick + 1;
     const isOdd = (state.tick % 2) === 1;
     const swingDelay = isOdd ? (state.swing / 100) * (sixteenth * 0.5) : 0;
     const baseTime = ctx ? ctx.currentTime + 0.015 + swingDelay : 0;
@@ -367,51 +374,75 @@
     const S = HX.S || {};
     const tracks = (HX.allTracks ? HX.allTracks() : (S.tracks || [])).filter((t) => t && !t.isMaster);
     let target = tracks.find((t) => t.id === (S.ui && S.ui.trackId) && (t.kind === 'midi' || t.type === 'midi'))
-      || tracks.find((t) => t.kind === 'midi' || t.type === 'midi')
-      || tracks[0];
+      || tracks.find((t) => t.kind === 'midi' || t.type === 'midi');
+    if (!target) {
+      if (HX.toast) HX.toast('Select or add a MIDI track before printing a Step Sequencer clip', 2600);
+      return { ok: false, count: 0, reason: 'no_midi_track' };
+    }
 
-    if (HX.mcp && HX.mcp.connected && target && typeof HX.mcp.call === 'function') {
+    const startBeat = (S.transport && Number.isFinite(S.transport.beat)) ? Math.max(0, Math.floor(S.transport.beat)) : 0;
+    const clipName = 'Step Pattern (' + (PRESETS[state.preset] ? PRESETS[state.preset].label.split('·')[0].trim() : 'Custom') + ')';
+    const hasTool = (name) => !!(HX.mcp && (!HX.mcp.has || HX.mcp.has(name)));
+
+    if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function' && (hasTool('midi_region_add_samples') || hasTool('midi_region_add_bbt'))) {
       try {
-        const startBeat = (S.transport && Number.isFinite(S.transport.beat)) ? Math.max(0, Math.floor(S.transport.beat)) : 0;
-        const reg = await HX.mcp.call('midi_region_create', {
-          track_id: target.id,
-          start_beats: startBeat,
-          length_beats: lenBeats,
-          name: 'Step Pattern (' + (PRESETS[state.preset] ? PRESETS[state.preset].label.split('·')[0].trim() : 'Custom') + ')',
-        });
-        const rid = reg && (reg.region_id || reg.id);
-        if (rid) {
+        const sr = Number(S.session && S.session.sampleRate) || 48000;
+        const bpm = currentBpm();
+        const startSamples = Math.round((startBeat * 60 / bpm) * sr);
+        const lengthSamples = Math.max(1, Math.round((lenBeats * 60 / bpm) * sr));
+        const reg = hasTool('midi_region_add_samples')
+          ? await HX.mcp.call('midi_region_add_samples', {
+              trackId: target.id,
+              positionSamples: startSamples,
+              lengthSamples,
+              name: clipName,
+            })
+          : await HX.mcp.call('midi_region_add_bbt', {
+              trackId: target.id,
+              startBeat,
+              lengthBeats: lenBeats,
+              name: clipName,
+            });
+        const rid = reg && (reg.regionId || reg.region_id || reg.id);
+        if (rid && hasTool('midi_note_import_json_into_region')) {
           await HX.mcp.call('midi_note_import_json_into_region', {
-            region_id: rid,
-            notes_json: JSON.stringify(notes),
+            regionId: rid,
+            midi: {
+              midi_events: notes.map((n) => ({
+                note: n.pitch,
+                start_beats: n.start,
+                length_beats: n.duration,
+                velocity: n.velocity,
+                chance: n.chance,
+              })),
+            },
           });
           if (HX.toast) HX.toast('Printed ' + notes.length + ' notes to ' + target.name, 2600);
           return { ok: true, count: notes.length, trackId: target.id, regionId: rid };
         }
+        if (HX.toast) HX.toast('Engine could not create MIDI region — check engine connection', 2600);
+        return { ok: false, count: 0, reason: 'engine_region_failed' };
       } catch (e) {
-        if (HX.toast) HX.toast('Engine MIDI print fallback: ' + (e.message || e), 2200);
+        if (HX.toast) HX.toast('Could not print to MIDI clip: ' + (e.message || e), 2600);
+        return { ok: false, count: 0, reason: String(e && e.message || e) };
       }
     }
 
-    // Demo / offline session fallback: push directly into target track clips
-    if (target) {
-      if (!Array.isArray(target.clips)) target.clips = [];
-      const startBeat = (S.transport && Number.isFinite(S.transport.beat)) ? Math.max(0, Math.floor(S.transport.beat)) : 0;
-      const clipId = 'seq_' + Date.now();
-      target.clips.push({
-        id: clipId,
-        name: 'Step Pattern (' + notes.length + 'n)',
-        start: startBeat,
-        len: lenBeats,
-        kind: 'midi',
-        color: '#f59e0b',
-        notes,
-      });
-      if (HX.emit) HX.emit('session');
-      if (HX.toast) HX.toast('Printed ' + notes.length + ' MIDI notes to ' + target.name, 2600);
-      return { ok: true, count: notes.length, trackId: target.id, clipId };
-    }
-    return { ok: false, count: notes.length };
+    // Demo / offline session: push into target MIDI track clips
+    if (!Array.isArray(target.clips)) target.clips = [];
+    const clipId = 'seq_' + Date.now();
+    target.clips.push({
+      id: clipId,
+      name: clipName + ' (' + notes.length + 'n)',
+      start: startBeat,
+      len: lenBeats,
+      kind: 'midi',
+      color: '#f59e0b',
+      notes,
+    });
+    if (HX.emit) HX.emit('session');
+    if (HX.toast) HX.toast('Printed ' + notes.length + ' MIDI notes to ' + target.name, 2600);
+    return { ok: true, count: notes.length, trackId: target.id, clipId };
   }
 
   function ensureDrawer() {
@@ -559,15 +590,35 @@
       );
     });
 
+    const updateSelectedPadVisual = () => {
+      const padEl = d.querySelector(`.hx-seq-pad[data-r="${state.selected.rowIdx}"][data-s="${selIdx}"]`);
+      if (padEl) {
+        padEl.classList.toggle('is-on', selCell.on);
+        padEl.style.setProperty('--vel-pct', Math.round((selCell.vel / 127) * 100) + '%');
+        padEl.style.setProperty('--prob-alpha', String(0.35 + (selCell.prob / 100) * 0.65));
+      }
+    };
+    const velValEl = h('span', { id: 'hxSeqVelVal' }, String(selCell.vel));
+    const probValEl = h('span', { id: 'hxSeqProbVal' }, selCell.prob + '%');
     const velInp = h('input', {
       type: 'range', min: '20', max: '127', value: String(selCell.vel),
       'aria-label': 'Selected step velocity',
-      oninput: (e) => { selCell.vel = Number(e.target.value) || 100; selCell.on = true; render(); },
+      oninput: (e) => {
+        selCell.vel = Number(e.target.value) || 100;
+        selCell.on = true;
+        velValEl.textContent = String(selCell.vel);
+        updateSelectedPadVisual();
+      },
     });
     const probInp = h('input', {
       type: 'range', min: '10', max: '100', step: '5', value: String(selCell.prob),
       'aria-label': 'Selected step probability',
-      oninput: (e) => { selCell.prob = Number(e.target.value) || 100; selCell.on = true; render(); },
+      oninput: (e) => {
+        selCell.prob = Number(e.target.value) || 100;
+        selCell.on = true;
+        probValEl.textContent = selCell.prob + '%';
+        updateSelectedPadVisual();
+      },
     });
     const ratchSel = h('select', {
       'aria-label': 'Selected step ratchet',
@@ -577,8 +628,8 @@
     const foot = h('div.hx-seq-foot', null,
       h('span.hx-seq-inspector', null,
         h('strong', null, `${selRow.name} · Step ${selIdx + 1}/${selRow.steps}`),
-        h('label.hx-seq-ctl', null, 'Vel', velInp, h('span', null, String(selCell.vel))),
-        h('label.hx-seq-ctl', null, 'Chance', probInp, h('span', null, selCell.prob + '%')),
+        h('label.hx-seq-ctl', null, 'Vel', velInp, velValEl),
+        h('label.hx-seq-ctl', null, 'Chance', probInp, probValEl),
         h('label.hx-seq-ctl', null, 'Ratchet', ratchSel),
       ),
       h('span.hx-seq-hint', null, 'Click step to toggle · Right-click to cycle 2×/3×/4× ratchet · Esc to close'),
@@ -617,14 +668,20 @@
 
   loadPreset('house');
 
+  function hasHigherModalOpen() {
+    return !!document.querySelector('.overlay:not([hidden]), .hx-ss-overlay:not([hidden]), #cmdPalette:not([hidden])');
+  }
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && drawer && !drawer.hidden) {
+      if (hasHigherModalOpen()) return;
+      const t = e.target;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '') && !drawer.contains(t)) return;
       e.preventDefault();
-      e.stopPropagation();
       close();
       return;
     }
-    if (e.altKey && e.shiftKey && (e.key === 'S' || e.key === 's')) {
+    if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyQ') {
       const t = e.target;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '')) return;
       e.preventDefault();

@@ -140,19 +140,27 @@ class StepSequencerBrowserTest(unittest.TestCase):
         page.wait_for_timeout(120)
         self.assertFalse(page.evaluate("HX.refDeck.isOpen()"))
 
-        # Test Strip Silence & Dynamic Split end-to-end
+        # Test Strip Silence & Dynamic Split end-to-end (including Float32Array peaks, offset advance, and beats fades)
         page.evaluate("HX.stripSilence.open()")
         page.wait_for_selector("#stripSilenceOverlay:not([hidden])", timeout=5000)
         self.assertTrue(page.evaluate("HX.stripSilence.isOpen()"))
         stat = page.locator("#hxSsStat").inner_text()
         self.assertIn("Keep 3 clips", stat)
-        # Verify deterministic algorithm directly
+        # Verify Float32Array peaks + offset advancement + beats fades
         det = page.evaluate("""() => {
-          const peaks = [0.001, 0.001, 0.5, 0.6, 0.001, 0.001, 0.001, 0.001, 0.7, 0.5, 0.001];
+          const peaks = new Float32Array([0.001, 0.001, 0.5, 0.6, 0.001, 0.001, 0.001, 0.001, 0.7, 0.5, 0.001]);
           return HX.stripSilence.detectActiveRegions(peaks, 2.2, { thresholdDb: -30, minSilenceMs: 200, minActiveMs: 100, prePadMs: 0, postPadMs: 0 });
         }""")
         self.assertEqual(len(det["kept"]), 2)
         self.assertGreater(det["removedSec"], 0.8)
+        # Verify dragging slider updates value without replacing DOM element (focus preserved)
+        same_el = page.evaluate("""() => {
+          const el = document.getElementById('hxSsThresh');
+          el.value = '-24';
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          return document.getElementById('hxSsThresh') === el;
+        }""")
+        self.assertTrue(same_el, "Slider input must not destroy and replace the slider element mid-drag")
         page.keyboard.press("Escape")
         page.wait_for_timeout(120)
         self.assertFalse(page.evaluate("HX.stripSilence.isOpen()"))

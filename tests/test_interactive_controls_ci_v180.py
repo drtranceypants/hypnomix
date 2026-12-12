@@ -164,18 +164,14 @@ class InteractiveControlsCIGate(unittest.TestCase):
         page.wait_for_timeout(120)
         self.assertFalse(page.evaluate("HX.exportDialog.isOpen()"))
 
-        # 4. Command Palette indexes all 3 new v1.8.0 tools
-        page.evaluate("if (HX.commandPalette && HX.commandPalette.open) HX.commandPalette.open();")
-        page.wait_for_timeout(150)
-        pal_text = page.evaluate("""() => {
-          const inp = document.querySelector('.cmdp-in, #cmdPaletteInput, input[placeholder*="command" i]');
-          if (!inp) return '';
-          inp.value = 'Step Sequencer';
-          inp.dispatchEvent(new Event('input', { bubbles: true }));
-          return document.body.innerText;
-        }""")
-        if pal_text:
-            self.assertIn("Step Sequencer", pal_text)
+        # 4. Command Palette indexes all 3 new v1.8.0 tools (strictly non-vacuous)
+        page.evaluate("HX.commandPalette.open('')")
+        page.wait_for_selector("#cmdPaletteInput", timeout=5000)
+        for query in ("Step Sequencer", "Reference Track", "Strip Silence"):
+            page.fill("#cmdPaletteInput", query)
+            page.wait_for_timeout(80)
+            res_text = page.locator("#cmdPaletteOverlay .cmdp-list").inner_text()
+            self.assertIn(query, res_text, f"Command Palette did not return '{query}'")
         page.keyboard.press("Escape")
 
         self.assertEqual(errors, [], f"Runtime errors:\n" + "\n".join(errors))
