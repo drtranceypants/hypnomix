@@ -317,3 +317,99 @@
 :root[data-layout-mode="simple"] .th.auto .auto-state {
   display: none !important;
 }
+
+/* Wave 52: Simple Mode unified single-row top toolbar (combines Row 1 + Transport into one sleek bar on desktop >= 1120px) */
+@media (min-width: 1120px) {
+  :root[data-layout-mode="simple"][data-emulator="default"] {
+    --top-h: calc(34px * var(--chrome-scale));
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app .topbar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 4px 10px;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app .topbar-row1 {
+    display: contents;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #topbarLeft {
+    order: 1;
+    flex: 0 0 auto;
+    padding-right: 2px;
+    gap: 5px;
+    overflow: visible;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #topbarLeft #topMasterMeter {
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    padding: 0 6px;
+    flex: 0 0 auto;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #topbarLeft #topMasterMeter .tmm-bars {
+    width: 30px;
+    min-width: 28px;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #transport {
+    order: 2;
+    width: auto;
+    flex: 0 0 auto;
+    border-top: 0;
+    padding: 0 6px;
+    gap: 4px;
+    justify-content: center;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #transport .tbtn {
+    min-width: 26px;
+    height: calc(22px * var(--chrome-scale));
+    padding: 0 5px;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #transport #btnStop {
+    min-width: 28px;
+    min-height: 26px;
+    height: calc(22px * var(--chrome-scale));
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #transport .field {
+    height: calc(22px * var(--chrome-scale));
+    padding: 0 6px;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #transport .field .num.big {
+    min-width: 54px;
+    font-size: clamp(11.5px, calc(11.5px * var(--chrome-scale)), 14px);
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app .topbar-row1 > #viewTabs {
+    order: 3;
+    flex: 0 0 auto;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app .topbar-row1 > #viewTabs button {
+    padding: 0 7px;
+    height: calc(22px * var(--chrome-scale));
+    font-size: clamp(11.5px, calc(11px * var(--chrome-scale)), 13.5px);
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #topbarRight {
+    order: 4;
+    flex: 0 0 auto;
+    padding-left: 2px;
+    gap: 3px;
+  }
+}
+
+@media (min-width: 1120px) and (max-width: 1359px) {
+  :root[data-layout-mode="simple"][data-emulator="default"] #app .topbar {
+    gap: 4px;
+    padding: 4px 6px;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #topbarLeft #topMasterMeter {
+    display: none;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app #transport {
+    padding: 0 2px;
+    gap: 3px;
+  }
+  :root[data-layout-mode="simple"][data-emulator="default"] #app .topbar-row1 > #viewTabs button {
+    padding: 0 6px;
+    font-size: 12px;
+  }
+}
