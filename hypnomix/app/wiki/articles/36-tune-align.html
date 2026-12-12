@@ -1,6 +1,6 @@
 <!--
 title: Tune & Align: gentle pitch and level fixes for a clip
-sub: HypnoMix Studio listens to a sung clip, shows every note on a pitch grid and suggests small, human-sounding fixes you accept or skip one by one
+sub: HypnoMix Studio listens to a sung clip, shows every note on a pitch grid and suggests small, human-sounding fixes. You can also drag, split, join and nudge notes yourself
 group: DAW: HypnoMix Studio
 teaser: Right-click an audio clip and choose Tune & Align. The app reads each note, marks the ones that are a little out of tune, moves them only part of the way, and never touches a note that clashes with the chord until you say so. You hear the original and the tuned version, then Apply writes a new "(tuned)" file and leaves your original alone.
 -->
@@ -46,10 +46,26 @@ teaser: Right-click an audio clip and choose Tune & Align. The app reads each no
   </ul>
 </div>
 
+<h3 class="sub-h">Edit the notes yourself</h3>
+<div class="prose paper">
+  <p>Every note is a handle. Nothing here snaps to a grid, and every move stays within the same gentle limits, so the singer still sounds like the singer.</p>
+  <ul>
+    <li><b>Drag up or down</b> to move a note's pitch. It is a smooth move (about 2 cents for every pixel), never a jump to the nearest note. Hold <b>Shift</b> while dragging for a fine move (a fifth of that). When you let go, the app plays just that note so you hear it at once.</li>
+    <li><b>Drag left or right</b> to nudge where a note starts, up to <b>80 ms</b> earlier or later. Only that note's lead-in and body are stretched a little (with Rubber Band when it is installed), so the notes around it stay where they were.</li>
+    <li><b>Split</b>: double-click a note where you want the cut, or select it, point at the spot and press <b>S</b>, or right-click and choose <b>Split here</b>. A note can't be shorter than 30 ms. Each half can then be moved on its own.</li>
+    <li><b>Join</b>: select a note, <b>Shift-click</b> its neighbour (or press <b>Shift</b> + <b>→</b>), then press <b>J</b> or click <b>Join</b>. The joined note takes the average of the two moves.</li>
+    <li><b>Keyboard</b>: <b>↑</b> and <b>↓</b> move the pitch by 5 cents (hold Shift for 1), <b>Alt</b> + <b>←</b> or <b>→</b> move the start by 5 ms (Shift for 1). The <b>Pitch move</b> and <b>Start time</b> sliders in the note panel do the same.</li>
+    <li><b>Allow bigger moves</b> (off by default): the gentle limit is 25 cents a note. Turn this on only when you really want more; the limit becomes 100 cents. Turning it off again brings every move back within 25 cents.</li>
+    <li><b>Align to…</b>: choose another audio clip in your session (a lead vocal, drums) and each note start that is already within <b>60 ms</b> of one of its onsets is pulled <b>halfway</b> toward it. Starts further away are left alone, and nothing is ever snapped onto the guide or a grid. Check the result with the nudge labels, then change any note by dragging it.</li>
+    <li>All of it is undoable with <b>Undo</b> (⌘Z) inside the panel, in both the Dark and Light themes.</li>
+  </ul>
+</div>
+
 <h3 class="sub-h">The limits (shown in the panel, never exceeded)</h3>
 <div class="prose paper">
   <ul>
-    <li>Only notes more than <b>20 cents</b> out of tune are moved, and only part of the way (25% or 35%), by <b>25 cents at most</b>.</li>
+    <li>Only notes more than <b>20 cents</b> out of tune are moved by the automatic fixes, and only part of the way (25% or 35%), by <b>25 cents at most</b>. Your own drags follow the same 25-cent limit unless you turn on <b>Allow bigger moves</b>.</li>
+    <li>A note's start moves <b>80 ms at most</b>, and a note is never shorter than <b>30 ms</b>.</li>
     <li>Level evening changes a note by <b>4 dB at most</b>, and only notes clearly louder or quieter than the rest (at most one note in five).</li>
     <li>Only the middle of a note moves, with a smooth glide in and out, so vibrato, scoops and falls keep their shape. Nothing is quantised.</li>
     <li>Notes that clash with the chord, and notes far off, are always your call.</li>
