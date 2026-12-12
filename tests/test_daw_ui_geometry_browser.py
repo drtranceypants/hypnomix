@@ -809,6 +809,145 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             finally:
                 browser.close()
 
+    # ── Wave 44 (Milestone 8): Looper rows, single Review key link, Simple automation lanes, all-view clipping ──
+    def test_looper_rows_5_to_8_visible_without_assistant_crowding(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const as = document.getElementById('assistant');
+            const asShown = !!(as && getComputedStyle(as).display !== 'none' && as.getBoundingClientRect().height > 2);
+            const con = document.querySelector('#viewLooper .lp-console');
+            const cards = [...document.querySelectorAll('#viewLooper .lp-card')];
+            if (!con || cards.length !== 8) return null;
+            const cr = con.getBoundingClientRect();
+            const heads = cards.map(c => { const h = c.querySelector('.lp-card-head'); const r = h.getBoundingClientRect(); const cb = c.getBoundingClientRect();
+                const over = [...h.querySelectorAll('*')].filter(e => { const er = e.getBoundingClientRect(); return er.width > 0 && er.right > cb.right - 1; }).length;
+                return { h: Math.round(r.height), over }; });
+            return { asShown, conBottom: Math.round(cr.bottom), lastBottom: Math.round(Math.max(...cards.map(c => c.getBoundingClientRect().bottom))),
+                     scrolls: con.scrollHeight > con.clientHeight + 1, heads };
+        }"""
+        with sync_playwright() as p:
+            for vw, vh, must_fit in ((1440, 900, True), (1920, 1080, True), (1280, 800, False), (1366, 768, False)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    page.evaluate("() => { HX.setView('looper'); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }")
+                    page.wait_for_timeout(450)
+                    res = page.evaluate(js)
+                    self.assertIsNotNone(res, f"looper deck not mounted at {vw}x{vh}")
+                    self.assertFalse(res["asShown"], f"{vw}x{vh}: the Assistant must stay collapsed in Looper so it never crowds the deck: {res}")
+                    for i, hd in enumerate(res["heads"]):
+                        self.assertLessEqual(hd["h"], 24, f"{vw}x{vh}: loop {i + 1} card header wraps to two lines: {res['heads']}")
+                        self.assertEqual(hd["over"], 0, f"{vw}x{vh}: loop {i + 1} card header spills past the card edge: {res['heads']}")
+                    if must_fit:
+                        self.assertLessEqual(res["lastBottom"], res["conBottom"] + 1, f"{vw}x{vh}: loops 5-8 must be fully on screen: {res}")
+                finally:
+                    browser.close()
+
+    def test_review_single_connect_key_link_and_one_line_scanner_chips(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const vis = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.display === 'none' || cs.visibility === 'hidden') return false; }
+                const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+            const keys = [...document.querySelectorAll('a, button')].filter(e => vis(e) && /connect ai key/i.test(e.textContent || ''));
+            const names = [...document.querySelectorAll('#rvListenerModels .rv-mchip-n')].filter(vis).map(e => {
+                const lh = parseFloat(getComputedStyle(e).lineHeight) || parseFloat(getComputedStyle(e).fontSize) * 1.3;
+                return { t: e.textContent.trim(), h: e.getBoundingClientRect().height, lh, lines: e.getClientRects().length, sw: e.scrollWidth, cw: e.clientWidth };
+            });
+            const chips = [...document.querySelectorAll('#rvListenerModels .rv-mchip')].filter(vis).map(e => Math.round(e.getBoundingClientRect().top));
+            return { keys: keys.map(e => e.className + ':' + e.textContent.trim()), names, chipTops: [...new Set(chips)] };
+        }"""
+        with sync_playwright() as p:
+            for vw, vh in ((1440, 900), (1280, 800)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    page.evaluate("() => { HX.setView('review'); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }")
+                    page.wait_for_timeout(500)
+                    res = page.evaluate(js)
+                    self.assertEqual(len(res["keys"]), 1, f"{vw}x{vh}: Review must show exactly one Connect AI Key link: {res['keys']}")
+                    flash = [n for n in res["names"] if "3.5 Flash" in n["t"]]
+                    self.assertTrue(flash, f"{vw}x{vh}: Gemini 3.5 Flash scanner chip missing: {res['names']}")
+                    for n in res["names"]:
+                        self.assertLessEqual(n["h"], n["lh"] * 1.4, f"{vw}x{vh}: scanner chip '{n['t']}' wraps: {n}")
+                        self.assertLessEqual(n["sw"], n["cw"] + 2, f"{vw}x{vh}: scanner chip '{n['t']}' is clipped: {n}")
+                    if vw >= 1440:
+                        self.assertEqual(len(res["chipTops"]), 1, f"{vw}x{vh}: AI scanner chips must sit on one line: {res['chipTops']}")
+                finally:
+                    browser.close()
+
+    def test_simple_mode_hides_automation_shape_and_read_dropdowns(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const vis = e => e.getBoundingClientRect().width > 0 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden';
+            return { lanes: [...document.querySelectorAll('.th.auto')].filter(vis).length,
+                     shape: [...document.querySelectorAll('.th.auto .auto-shape')].filter(vis).length,
+                     state: [...document.querySelectorAll('.th.auto .auto-state')].filter(vis).length };
+        }"""
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                page.evaluate("() => { HX.setView('arrange'); HX.auto.setMode(true); }")
+                page.wait_for_timeout(400)
+                adv = page.evaluate(js)
+                self.assertGreater(adv["lanes"], 0, f"automation lanes did not open: {adv}")
+                self.assertGreater(adv["state"], 0, f"Advanced mode must keep the automation Read/Write dropdowns: {adv}")
+                page.evaluate("() => { HX.layoutMode.set('simple'); HX.setView('arrange'); HX.auto.setMode(true); }")
+                page.wait_for_timeout(400)
+                simple = page.evaluate(js)
+                self.assertGreater(simple["lanes"], 0, f"Simple mode still shows the lanes themselves: {simple}")
+                self.assertEqual((simple["shape"], simple["state"]), (0, 0), f"Simple mode must hide the Shape and Read dropdowns on automation lanes: {simple}")
+            finally:
+                browser.close()
+
+    def test_zero_clipped_buttons_across_every_view_mode_and_theme(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        js = """(ctx) => {
+            const vis = (el) => {
+                for (let n = el; n && n !== document.body; n = n.parentElement) {
+                    const cs = getComputedStyle(n);
+                    if (cs.display === 'none' || cs.visibility === 'hidden' || n.hidden) return false;
+                    if (n.getAttribute && n.getAttribute('aria-hidden') === 'true') return false;
+                }
+                const r = el.getBoundingClientRect();
+                return r.width > 0.5 && r.height > 0.5 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+            };
+            const closed = (el) => !!el.closest('.top-pop:not(.open), .pop:not(.open), [role="menu"]:not(.open), dialog:not([open]), .modal:not(.open)');
+            const bad = []; let scanned = 0;
+            for (const b of document.querySelectorAll('button')) {
+                if (!vis(b) || closed(b)) continue;
+                const txt = (b.textContent || '').trim();
+                if (!txt) continue;
+                scanned++;
+                if (b.scrollWidth > b.clientWidth + 2) bad.push(`"${txt.slice(0, 24)}" .${String(b.className).trim().split(/\\s+/).join('.')} sw=${b.scrollWidth} cw=${b.clientWidth} [${ctx}]`);
+            }
+            return { scanned, bad };
+        }"""
+        views = ("arrange", "session", "mixer", "review", "dj", "looper", "modular")
+        with sync_playwright() as p:
+            offenders = []
+            for vw, vh in ((1440, 900), (1280, 800)):
+                browser, page = self._open_page(p, vw, vh)
+                try:
+                    for emu, mode, theme in (("default", "advanced", "dark"), ("default", "simple", "dark"), ("default", "advanced", "light"), ("gb", "advanced", "light")):
+                        page.evaluate("(e) => HX.emulator.set(e, { silent: true })", emu)
+                        self._set_theme(page, theme)
+                        for view in views:
+                            page.evaluate(
+                                "([v, m]) => { if (HX.layoutMode) HX.layoutMode.set(m); HX.setView(v); if (HX.reflowToolbars) HX.reflowToolbars(); document.querySelectorAll('.tour-nudge, .toast').forEach(e => e.remove()); }",
+                                [view, mode],
+                            )
+                            page.wait_for_timeout(220)
+                            ctx = f"{view}/{mode}/{theme}/{emu}/{vw}x{vh}"
+                            res = page.evaluate(js, ctx)
+                            self.assertGreater(res["scanned"], 5, f"scan found almost no labelled buttons in {ctx}: {res}")
+                            offenders += res["bad"]
+                finally:
+                    browser.close()
+            uniq = sorted(set(offenders))
+            self.assertFalse(uniq, f"clipped button text in {len(uniq)} places:\n  " + "\n  ".join(uniq[:60]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -820,6 +820,25 @@
   white-space: nowrap;
 }
 
+/* Wave 44: narrow laptop cards keep "LOOP 1" / "PAD 1" on one line (was wrapping to two at 1280-1366px) */
+.lp-card-head { min-width: 0; }
+.lp-card-id,
+.lp-card-badges { flex-wrap: nowrap; white-space: nowrap; min-width: 0; }
+.lp-card-id { flex: 0 0 auto; }
+.lp-card-badges { flex: 0 1 auto; }
+.lp-slot-name,
+.lp-pad-badge { white-space: nowrap; }
+@media (max-width: 1400px) {
+  .lp-card-id, .lp-card-badges { gap: 4px; }
+  .lp-slot-name { letter-spacing: 0.04em; }
+  .lp-pad-badge { padding: 1.5px 4px; }
+}
+/* Very narrow cards (1280px with Library open): the layer count already shows in the wheel hub ("4B · L0") */
+.lp-grid > .lp-card { container-type: inline-size; container-name: lp-card; }
+@container lp-card (max-width: 245px) {
+  .lp-card-badges .lp-layer-badge { display: none; }
+}
+
 /* ── 9. Per-Slot Input Source Mini-Selector ── */
 .lp-slot-inputs {
   display: grid;
