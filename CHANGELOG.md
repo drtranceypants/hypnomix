@@ -13,6 +13,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   groups its updates into one pull request per week per ecosystem. The light Mac jobs can run on our own Mac (`MAC_RUNNER`),
   for pushes only, never for pull requests.
 
+### Fixed
+- Mixer track names that do not fit are shortened in the middle, so the end that tells similar tracks apart stays:
+  "1-Fly Situation Kit (Stem)" shows as "1-Fly…(Stem)" instead of "1-Fly Si…", the same as the kit next to it, and
+  "Harmony 4 CLEAN" keeps its "4 CLEAN". Hover for the whole name; widening the strips shows it again.
+
 ## [1.7.0] - 2026-12-12
 
 `1.7.0` adds Tune & Align, a Chord Track and an FX Chain library to Studio, polishes the whole interface, and adds a much

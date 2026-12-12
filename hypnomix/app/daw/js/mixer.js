@@ -9,6 +9,66 @@
       ? HX.emulator.get()
       : ((typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.emulator) || 'default');
   }
+  /* Track names that do not fit are shortened in the MIDDLE, so the end that tells similar tracks apart stays:
+     "1-Fly Situation Kit (Stem)" -> "1-Fly…(Stem)", "Harmony 4 CLEAN" -> "Harm…4 CLEAN" (an end cut showed
+     "1-Fly Si…" for both the kit and its stem). The kept end is the last word, with the short number before it;
+     a name with no such end (one long word) keeps the ordinary end cut. fits(text) says if a text fits. */
+  HX.middleName = function (full, fits) {
+    full = String(full == null ? '' : full);
+    if (!full || fits(full)) return full;
+    const words = full.split(' ');
+    if (words.length < 2) return full;
+    let n = 1;
+    if (words.length > 2 && /\d/.test(words[words.length - 2]) && words[words.length - 2].length <= 3 && !/\d/.test(words[words.length - 1])) n = 2;
+    const tail = words.slice(words.length - n).join(' ');
+    const head = words.slice(0, words.length - n).join(' ');
+    if (tail.length > 12) return full;
+    const longest = (end, min) => {
+      let lo = min, hi = head.length, best = 0;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (fits(head.slice(0, mid).trimEnd() + '…' + end)) { best = mid; lo = mid + 1; } else hi = mid - 1;
+      }
+      return best ? head.slice(0, best).trimEnd() + '…' + end : '';
+    };
+    /* keep at least 3 letters of the start ("1-F…(Stem)"), dropping the end's brackets before giving those up */
+    const bare = tail.replace(/^\((.*)\)$/, '$1');
+    return longest(tail, Math.min(3, head.length)) || (bare !== tail && longest(bare, Math.min(3, head.length)))
+      || longest(bare, 1) || full;
+  };
+  let nameCtx = null, nameRO = null;
+  function fitName(el) {
+    const full = el && el.dataset ? el.dataset.full : null;
+    if (full == null) return;
+    const w = el.clientWidth;
+    if (!w) { if (el.textContent !== full) el.textContent = full; return; }
+    if (!nameCtx && typeof document !== 'undefined' && document.createElement) {
+      const c = document.createElement('canvas'); nameCtx = c && c.getContext ? c.getContext('2d') : null;
+    }
+    if (!nameCtx || typeof getComputedStyle !== 'function') return;
+    const cs = getComputedStyle(el);
+    nameCtx.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+    /* the canvas misses the skin's letter spacing and font details: scale by what the page drew for the full name */
+    if (el.textContent === full && el.scrollWidth > w) {   // overflowing: scrollWidth is the drawn text's width
+      const m = nameCtx.measureText(full).width;
+      if (m > 0) el._fitScale = el.scrollWidth / m;
+    }
+    const k = el._fitScale || 1;
+    const next = HX.middleName(full, (txt) => nameCtx.measureText(txt).width * k <= w - 1);
+    if (el.textContent !== next) el.textContent = next;
+  }
+  /* Shows a strip name, shortened to fit; refits on its own when the strip's width changes. */
+  function setStripName(el, full) {
+    if (!el) return;
+    if (el.dataset.full === full) return;
+    el.dataset.full = full;
+    el.textContent = full;
+    if (!nameRO && typeof ResizeObserver !== 'undefined') {
+      nameRO = new ResizeObserver((entries) => { for (const e of entries) fitName(e.target); });
+    }
+    if (nameRO) { if (!el._nameObserved) { nameRO.observe(el); el._nameObserved = true; } fitName(el); }
+  }
+  HX.fitStripName = fitName;
   function makeSvg(w, hgt, viewBox, shapes) {
     if (typeof document === 'undefined' || !document.createElementNS) {
       return h('span', { 'aria-hidden': 'true' });
@@ -1629,8 +1689,9 @@
     r.emu = emu;
     r.chip = h('button.chip', { 'data-info': 'Track colour · click to choose', 'aria-label': 'Colour of ' + t.name, onclick: (e) => { e.stopPropagation(); colourPicker(t, r.chip); } });
     r.freezeBadge = !t.isMaster && !t.isReturn ? h('span.freeze-badge', { title: 'Frozen track', 'aria-label': 'Frozen', hidden: !t.frozen }, '❄') : null;
-    r.nameSpan = h('span', { title: dispName }, dispName);
-    if (t.isMaster && emu === 'logic') { r.nameSpan.textContent = 'Stereo Out'; r.nameSpan.title = 'Stereo Out'; }
+    r.nameSpan = h('span', { title: dispName });
+    setStripName(r.nameSpan, dispName);
+    if (t.isMaster && emu === 'logic') { setStripName(r.nameSpan, 'Stereo Out'); r.nameSpan.title = 'Stereo Out'; }
     const name = h('div.s-name', { 'data-mx-sec': 'name', 'data-info': dispName + (group ? ' · drag sideways to move' : '') },
       t.isMaster ? null : r.chip, r.nameSpan,
       r.freezeBadge,
@@ -2134,7 +2195,8 @@
     r.meter.addEventListener('contextmenu', onFaderCtx);
     // Compact foot: full-width track name, Peak & dB, M/S/Arm/Freeze + A/B buttons underneath, Monitor pills
     const footDispName = (t.isMaster && getEmulator() === 'logic') ? 'Stereo Out' : dispName;
-    r.footNameTxt = h('span.s-foot-name-txt', null, footDispName);
+    r.footNameTxt = h('span.s-foot-name-txt');
+    setStripName(r.footNameTxt, footDispName);
     r.footName = h('div.s-foot-name', { title: footDispName, 'data-info': footDispName }, h('span.num-id', null, String(num)), h('span.s-foot-dot'), r.footNameTxt);
     const resetTrackPeak = (e) => {
       if (e && e.stopPropagation) e.stopPropagation();
@@ -2240,9 +2302,9 @@
     const g = HX.preview && HX.preview.target(t.id, 'fader');
     r.ghost.classList.toggle('on', g != null);
     if (g != null) r.ghost.style.top = capTop(HX.dbToPos(g));
-    const dispName = (t.isMaster && r.emu === 'ableton') ? 'Main' : (t.name || '');
-    if (r.nameSpan) setTextIfChanged(r.nameSpan, dispName);
-    if (r.footNameTxt) setTextIfChanged(r.footNameTxt, dispName);
+    const dispName = (t.isMaster && r.emu === 'ableton') ? 'Main' : (t.isMaster && r.emu === 'logic') ? 'Stereo Out' : (t.name || '');
+    if (r.nameSpan) { setStripName(r.nameSpan, dispName); setAttrIfChanged(r.nameSpan, 'title', dispName); }
+    if (r.footNameTxt) setStripName(r.footNameTxt, dispName);
     if (r.footName) setAttrIfChanged(r.footName, 'title', dispName);
     setTextIfChanged(r.vol, HX.fmtDb(t.faderDb));
     setAttrIfChanged(r.fader, 'aria-valuenow', String(Number.isFinite(t.faderDb) ? t.faderDb : 0));
