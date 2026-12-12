@@ -4029,6 +4029,7 @@
             'data-info': 'Normalize clip peak (changes clip gain only)',
             onclick: () => HX.normalizeClip && HX.normalizeClip(c.id),
           }, 'Norm…'),
+          HX.tuneAlign ? HX.tuneAlign.button(c) : null,
           loopBtn,
           loopHalfBtn,
           loopDoubleBtn,

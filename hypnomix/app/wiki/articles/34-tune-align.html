@@ -1,0 +1,66 @@
+<!--
+title: Tune & Align: gentle pitch and level fixes for a clip
+sub: HypnoMix Studio listens to a sung clip, shows every note on a pitch grid and suggests small, human-sounding fixes you accept or skip one by one
+group: DAW: HypnoMix Studio
+teaser: Right-click an audio clip and choose Tune & Align. The app reads each note, marks the ones that are a little out of tune, moves them only part of the way, and never touches a note that clashes with the chord until you say so. You hear the original and the tuned version, then Apply writes a new "(tuned)" file and leaves your original alone.
+-->
+<div class="prose paper">
+  <p class="lead">Tune & Align is for the small stuff: a note that is a touch sharp, a word that is a little quieter than the rest. It keeps the singer's vibrato, slides and feel. It never snaps notes to a grid, and it never changes your original recording.</p>
+</div>
+
+<h3 class="sub-h">How to use it</h3>
+<div class="prose paper">
+  <ol>
+    <li>Right-click an <b>audio clip</b> (usually a vocal) in the Arrangement and choose <b>Tune & Align…</b>. You can also select the clip, open the <b>Clip</b> tab at the bottom and click <b>Tune…</b>.</li>
+    <li>A panel opens at the bottom and shows <b>Listening to the notes…</b> while the app reads the clip. The first time after you start the app it can take a little longer.</li>
+    <li>Each sung note appears as a bar on a pitch grid, with the pitch line the singer actually sang running through it. Click a note to see what the app heard in the panel on the right.</li>
+    <li>Press <b>Play</b> and use <b>Original</b> and <b>Tuned</b> to compare. <b>▶ As sung</b> and <b>▶ With fixes</b> in the note panel play just that note.</li>
+    <li>When you like it, click <b>Apply gentle fixes</b>.</li>
+  </ol>
+</div>
+
+<h3 class="sub-h">What the colours mean</h3>
+<div class="prose paper">
+  <div class="tablewrap"><table>
+    <tr><th>Look</th><th>Meaning</th></tr>
+    <tr><td>Green</td><td>In tune enough (within 20 cents). Left exactly as sung.</td></tr>
+    <tr><td>Amber, with a white line</td><td>A gentle fix is ready. The white line shows where the note will sit after the fix. The label (for example <b>-13 c</b>) is how many cents it moves.</td></tr>
+    <tr><td>Yellow <b>?</b></td><td>The note clashes with the chord playing under it (needs your Chord Track). Nothing moves until you choose <b>Nudge toward</b> the chord tone, or leave it.</td></tr>
+    <tr><td>Red <b>!</b></td><td>More than 45 cents off, so a different note may have been meant. It waits for your decision.</td></tr>
+    <tr><td>Grey</td><td>Very short notes and slides, left alone. Breaths and consonants show as small marks at the bottom.</td></tr>
+    <tr><td>Dashed outline</td><td>You chose <b>Leave as sung</b>.</td></tr>
+  </table></div>
+</div>
+
+<h3 class="sub-h">The controls</h3>
+<div class="prose paper">
+  <ul>
+    <li><b>Gentle / Natural</b>: how far a note is moved toward in tune, 25% or 35% (Natural is the default and the recommended choice).</li>
+    <li><b>Accept fix / Leave as sung / Nudge toward…</b>: your decision for the selected note. <b>Backspace</b> leaves it as sung, <b>Enter</b> accepts, <b>←</b> and <b>→</b> move to the previous or next note, <b>Space</b> plays and stops.</li>
+    <li><b>Pitch move</b> and <b>Level</b> sliders: fine-tune one note, always within the limits below.</li>
+    <li><b>Fix out-of-tune notes gently</b> and <b>Even out levels gently</b>: switch either kind of fix off for the whole clip.</li>
+    <li><b>Keep voice character</b>: keeps the singer's tone when a note moves (uses Rubber Band when it is installed; otherwise a very small shift is made, too small to hear).</li>
+    <li><b>Undo</b> (or ⌘Z while the panel is focused) steps back through your choices in the editor. <b>Esc</b> closes the panel.</li>
+  </ul>
+</div>
+
+<h3 class="sub-h">The limits (shown in the panel, never exceeded)</h3>
+<div class="prose paper">
+  <ul>
+    <li>Only notes more than <b>20 cents</b> out of tune are moved, and only part of the way (25% or 35%), by <b>25 cents at most</b>.</li>
+    <li>Level evening changes a note by <b>4 dB at most</b>, and only notes clearly louder or quieter than the rest (at most one note in five).</li>
+    <li>Only the middle of a note moves, with a smooth glide in and out, so vibrato, scoops and falls keep their shape. Nothing is quantised.</li>
+    <li>Notes that clash with the chord, and notes far off, are always your call.</li>
+  </ul>
+</div>
+
+<h3 class="sub-h">Apply: what happens to your files</h3>
+<div class="prose paper">
+  <p>Apply writes a new file called <code>&lt;clip name&gt; (tuned).wav</code> next to your original. Your original file is never changed. The tuned file is added to the session as a <b>new track</b> and the original clip is <b>muted</b>, so you can unmute it any time to compare in the mix. Undo (⌘Z) takes both steps back: first the muting, then the new track. The app checks the result for clicks and for lost vibrato and tells you if anything looks off.</p>
+  <p>If the engine is not connected, the tuned file is still written next to the original, and you can import it later.</p>
+</div>
+
+<h3 class="sub-h">Chords and key</h3>
+<div class="prose paper">
+  <p>If the session has a saved Chord Track, its chords and key are used, so a note that would fight the chord is asked about instead of moved. Without one, notes are judged only by how far they are from the nearest note.</p>
+</div>
