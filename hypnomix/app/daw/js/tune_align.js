@@ -907,8 +907,9 @@
   /* spec: { path, name, start, offs, id } (a clip, or just a file for the tests). Opens the panel and listens to the audio. */
   async function openFile(clip, opener) {
     if (!(HX.api && HX.api.inApp)) { HX.toast && HX.toast('Tune & Align needs the HypnoMix app: open Studio from the app.', 4500); return; }
-    const path = clip.sourcePath || clip.path || '';
-    if (!/^([A-Za-z]:)?[\\/]/.test(path)) { HX.toast && HX.toast('This clip’s audio file is not available here. Import the audio file, then try again.', 4500); return; }
+    const path = clip.sourcePath || clip.path || clip.source || '';
+    /* a full path, or the file's name alone (the server finds it in the open session's audio folders) */
+    if (!/^([A-Za-z]:)?[\\/]/.test(path) && !/^[^\\/]+\.(wav|aiff?|flac|mp3|ogg|m4a)$/i.test(path)) { HX.toast && HX.toast('This clip’s audio file is not available here. Import the audio file, then try again.', 4500); return; }
     if (!root) build();
     if (st) stopPlay();
     st = { clip, path, mode: 'natural', ab: 'tuned', data: null, dec: {}, undo: [], redo: [], sel: null, fixPitch: true, fixLevel: true,

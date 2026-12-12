@@ -57,6 +57,12 @@ larger set of automatic checks (continuing to bundle **Engine `0.6.0`**).
 - Chords sent to a new MIDI track made an empty clip (the engine's answer and note format were misread).
 - The Warm Vocal Chain reverb was silently clamped; a narrow device rack cut off the compressor's tabs; several requests
   with odd values crashed with a 500 instead of a plain 400.
+- Tune & Align and chord detection could not open a clip after the session was reloaded (the clip's file was known by
+  name only); they now find the file in the session's audio folders.
+- Scanning a project with two same-named tracks could fail on Windows (both renders were written to one file at once).
+- HypnoMaster: turning the Maximizer on or off no longer shifts the audio by about two samples (its reported latency
+  now includes the true-peak stage).
+- Studio opens faster: the generator status no longer loads the audio-analysis libraries on every page load.
 
 ### Testing
 

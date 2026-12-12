@@ -213,8 +213,13 @@ class Renders:
                 self._put(out, y.astype(np.float32))
             return t, out
 
+        uniq, seen = [], set()               # same-named tracks share one render file: write it once, never from
+        for t in tracks:                     # two threads at the same time (Windows refuses the second rename)
+            if t.safe_name not in seen:
+                seen.add(t.safe_name)
+                uniq.append(t)
         with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
-            for t, path in ex.map(one, tracks):
+            for t, path in ex.map(one, uniq):
                 if path is not None:
                     self.files[t.name] = path
         return self

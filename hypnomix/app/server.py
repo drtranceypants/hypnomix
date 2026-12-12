@@ -2336,6 +2336,15 @@ def _v170_route(method, path, body):
         src = body.get(key)
         if src is None and not needed:
             continue
+        if isinstance(src, str) and src.strip() and not re.search(r"[/\\]", src.strip()):
+            # the engine names a clip's file without its folder (and the page loses the full path on a full reload):
+            # find it in the open session's audio folders (no traversal; never outside the session)
+            try:
+                from hypnomix.app import daw as _dw
+                src = str(_dw._resolve_audio_to_midi_path(src.strip(), session_dir=body.get("session") or body.get("session_dir")))
+                body[key] = src
+            except (OSError, ValueError):
+                pass
         sp = Path(src) if isinstance(src, str) and src else None
         if sp is None or not sp.is_absolute() or sp.suffix.lower() not in _V170_AUDIO or not sp.is_file():
             return 400, {"error": "choose an audio file (WAV, AIFF, FLAC, MP3, OGG or M4A) from your session"}

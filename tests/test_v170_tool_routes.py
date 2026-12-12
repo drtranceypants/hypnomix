@@ -106,6 +106,21 @@ class V170ToolRoutes(unittest.TestCase):
         code, body = self.req("POST", "/api/daw/tune-align/preview", {"path": junk, "edits": []})
         self.assertEqual(code, 400, body)
 
+    def test_a_clip_named_by_its_file_alone_is_found_in_the_session(self):
+        # the engine names a clip's file without its folder; the route finds it in the session's audio folders
+        import math, struct, wave
+        sess = os.path.join(self.td.name, "Song")
+        af = os.path.join(sess, "interchange", "Song", "audiofiles")
+        os.makedirs(af, exist_ok=True)
+        with wave.open(os.path.join(af, "Lead Vocal.wav"), "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+            w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 220 * i / 44100))) for i in range(44100)))
+        code, body = self.req("POST", "/api/daw/tune-align/analyze", {"path": "Lead Vocal.wav", "session_dir": sess})
+        self.assertEqual(code, 200, body)
+        for bad in ("../Lead Vocal.wav", "Missing.wav"):           # no climbing out, and a name not in the session is refused
+            code, body = self.req("POST", "/api/daw/tune-align/analyze", {"path": bad, "session_dir": sess})
+            self.assertEqual(code, 400, (bad, body))
+
     def test_align_guide_path_is_checked_too(self):
         for bad in ("/etc/passwd", "relative.wav", "/no/such/file.wav", 7, None):
             code, body = self.req("POST", "/api/daw/tune-align/align", {"guide": bad, "notes": []})
