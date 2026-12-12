@@ -18,6 +18,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   layouts drew many buttons square, Demo, Simple, Ask AI and the Assistant's suggestions were pills, and Mute, Solo and
   Arm were round, next to buttons rounded anywhere from 1 to 7 px. Circles drawn on purpose (the Looper's record wheel,
   the microphone button, lights) stay round.
+- Mixer track names that do not fit are shortened in the middle, so the end that tells similar tracks apart stays:
+  "1-Fly Situation Kit (Stem)" shows as "1-Fly…(Stem)" instead of "1-Fly Si…", the same as the kit next to it, and
+  "Harmony 4 CLEAN" keeps its "4 CLEAN". Hover for the whole name; widening the strips shows it again.
 
 ## [1.7.0] - 2026-12-12
 

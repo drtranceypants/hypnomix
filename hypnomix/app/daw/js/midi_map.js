@@ -1679,7 +1679,7 @@
         if (byAria) return byAria.id;
         if (typeof strip.querySelector === 'function') {
           const nameEl = strip.querySelector('.s-name span');
-          const bySpan = nameEl && findTrackByName(nameEl.textContent);
+          const bySpan = nameEl && findTrackByName((nameEl.dataset && nameEl.dataset.full) || nameEl.textContent);   // the full name: the shown one may be shortened
           if (bySpan) return bySpan.id;
         }
       }
