@@ -26,6 +26,7 @@ TESTS = [
     "tests/test_full_app_7views_8menus_browser.py",
     "tests/test_interactive_controls_ci_v180.py",
     "tests/test_review_user_edit_protection_browser.py",
+    "tests/test_remix_mode_browser.py",
 ]
 
 _launch = BrowserType.launch

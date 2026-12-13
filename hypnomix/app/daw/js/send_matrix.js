@@ -53,9 +53,10 @@
       if (HX.toast) HX.toast(label + ': add a Compressor on "' + dst.name + '" first to key sidechain', 2800);
       return;
     }
+    if (typeof HX.refuseEdit === 'function' && HX.refuseEdit('Route sidechain')) return;
     if (typeof HX.edit === 'function') {
-      HX.edit({ trackId: dst.id, param: 'sidechain', key: pi }, { source: src.id, tap: 'pre_fader' });
-      if (HX.toast) HX.toast('Sidechain routed: ' + src.name + ' → ' + dst.name + ' (undoable)', 2400);
+      const ok = HX.edit({ trackId: dst.id, param: 'sidechain', key: pi }, { source: src.id, tap: 'pre_fader' });
+      if (ok !== false && HX.toast) HX.toast('Sidechain routed: ' + src.name + ' → ' + dst.name + ' (undoable)', 2400);
     }
   }
 
@@ -74,8 +75,10 @@
       if (HX.toast) HX.toast('All sends are already at -∞ dB', 1800);
       return;
     }
+    if (typeof HX.refuseEdit === 'function' && HX.refuseEdit('Reset sends')) return;
     if (typeof HX.commit === 'function') {
-      HX.commit('Reset all sends', ops, 'you');
+      const res = HX.commit('Reset all sends', ops, 'you');
+      if (res === false) return;
     } else if (typeof HX.edit === 'function') {
       ops.forEach((op) => HX.edit({ trackId: op.trackId, param: 'send', key: op.key }, op.after));
     }
@@ -98,8 +101,10 @@
       if (HX.toast) HX.toast('All sends are already Post-Fader', 1800);
       return;
     }
+    if (typeof HX.refuseEdit === 'function' && HX.refuseEdit('Set sends Post-Fader')) return;
     if (typeof HX.commit === 'function') {
-      HX.commit('Set all sends Post-Fader', ops, 'you');
+      const res = HX.commit('Set all sends Post-Fader', ops, 'you');
+      if (res === false) return;
     } else if (typeof HX.edit === 'function') {
       ops.forEach((op) => HX.edit({ trackId: op.trackId, param: 'sendPos', key: op.key }, true));
     }
@@ -153,9 +158,9 @@
 
     const quick = h('div.hx-sm-quick', null,
       h('span.hx-sm-qlbl', null, '1-Click Sidechain:'),
-      h('button.hx-sm-btn', { type: 'button', onclick: () => wireSidechainPreset('Kick → Bass', /kick|drum/i, /bass|sub|808/i) }, 'Kick → Bass'),
-      h('button.hx-sm-btn', { type: 'button', onclick: () => wireSidechainPreset('Vocal → Keys', /vocal|vox|lead/i, /key|piano|synth|pad/i) }, 'Vocal → Keys'),
-      h('button.hx-sm-btn', { type: 'button', onclick: () => wireSidechainPreset('Vocal → Reverb', /vocal|vox|lead/i, /reverb|verb|hall/i) }, 'Vocal → Reverb'),
+      h('button.hx-sm-btn', { type: 'button', onclick: () => wireSidechainPreset('Kick → Bass', /\b(kick|drum|drums)\b/i, /\b(bass|808|sub\s*bass)\b/i) }, 'Kick → Bass'),
+      h('button.hx-sm-btn', { type: 'button', onclick: () => wireSidechainPreset('Vocal → Keys', /\b(vocal|vox)\b/i, /\b(keys?|piano|synth|pad)\b/i) }, 'Vocal → Keys'),
+      h('button.hx-sm-btn', { type: 'button', onclick: () => wireSidechainPreset('Vocal → Reverb', /\b(vocal|vox)\b/i, /\b(reverb|verb|hall)\b/i) }, 'Vocal → Reverb'),
       h('button.hx-sm-btn', { type: 'button', onclick: setAllPostFader }, 'All Post-Fader'),
       h('button.hx-sm-btn.warn', { type: 'button', onclick: resetAllSends }, 'Reset Sends'));
 
@@ -179,6 +184,8 @@
           const curDb = Number.isFinite(Number(s.db)) ? Number(s.db) : -60;
           const isPost = s.postFader !== false;
           const dbLbl = h('span.hx-sm-db' + (curDb > -30 ? '.hot' : ''), null, fmtDb(curDb));
+          let startDb = curDb;
+          const finishDrag = () => { state.dragging = false; };
           const rng = h('input.hx-sm-rng', {
             type: 'range',
             min: '-60',
@@ -186,17 +193,33 @@
             step: '0.5',
             value: String(Math.max(-60, Math.min(6, curDb))),
             'aria-label': tr.name + ' send to ' + col.name,
-            onpointerdown: () => { state.dragging = true; },
-            onpointerup: () => { state.dragging = false; },
-            onpointercancel: () => { state.dragging = false; },
-            onchange: () => { state.dragging = false; },
+            onfocus: () => { startDb = Number.isFinite(Number(s.db)) ? Number(s.db) : -60; },
+            onpointerdown: () => {
+              state.dragging = true;
+              startDb = Number.isFinite(Number(s.db)) ? Number(s.db) : -60;
+              window.addEventListener('pointerup', finishDrag, { once: true });
+              window.addEventListener('pointercancel', finishDrag, { once: true });
+            },
             oninput: (e) => {
               const v = Number(e.target.value);
               dbLbl.textContent = fmtDb(v);
               dbLbl.classList.toggle('hot', v > -30);
-              if (typeof HX.edit === 'function') {
+              if (typeof HX.live === 'function') {
+                HX.live({ trackId: tr.id, param: 'send', key: s.index }, v);
+              } else {
+                s.db = v;
+              }
+            },
+            onchange: (e) => {
+              state.dragging = false;
+              const v = Number(e.target.value);
+              if (Math.abs(v - startDb) < 0.01) return;
+              if (typeof HX.commit === 'function') {
+                HX.commit('Send level', [{ trackId: tr.id, param: 'send', key: s.index, before: startDb, after: v }], 'you');
+              } else if (typeof HX.edit === 'function') {
                 HX.edit({ trackId: tr.id, param: 'send', key: s.index }, v);
               }
+              startDb = v;
             },
           });
           const posBtn = h('button.hx-sm-pos' + (isPost ? '' : '.pre'), {
@@ -247,9 +270,24 @@
     return state.open ? close() : open();
   }
 
+  function isTextTyping(el) {
+    if (!el) return false;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (tag === 'INPUT') {
+      const t = String(el.type || 'text').toLowerCase();
+      return !['button', 'submit', 'reset', 'checkbox', 'radio', 'range'].includes(t);
+    }
+    return !!el.isContentEditable;
+  }
+
+  function sliderFocusedInDrawer() {
+    const ae = typeof document !== 'undefined' && document.activeElement;
+    return !!(drawerEl && ae && drawerEl.contains(ae) && String(ae.tagName || '').toUpperCase() === 'INPUT');
+  }
+
   document.addEventListener('keydown', (e) => {
-    const tag = (e.target && e.target.tagName) || '';
-    const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable);
+    const typing = isTextTyping(e.target);
     if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyY' && !typing) {
       e.preventDefault();
       toggle();
@@ -257,14 +295,19 @@
     }
     if (e.key === 'Escape' && state.open && !typing) {
       if (HX.modalOpen && HX.modalOpen()) return;
+      e.preventDefault();
+      e.stopPropagation();
       close();
     }
   });
 
   if (typeof HX.on === 'function') {
-    HX.on('session', () => { if (state.open && !state.dragging) render(); });
-    HX.on('session-light', () => { if (state.open && !state.dragging) render(); });
-    HX.on('edit', () => { if (state.open && !state.dragging) render(); });
+    const safeRefresh = () => { if (state.open && !state.dragging && !sliderFocusedInDrawer()) render(); };
+    HX.on('session', safeRefresh);
+    HX.on('session-light', safeRefresh);
+    HX.on('edit', safeRefresh);
+    HX.on('param', safeRefresh);
+    HX.on('history', () => { if (state.open && !state.dragging) render(); });
   }
 
   function wireMenu() {

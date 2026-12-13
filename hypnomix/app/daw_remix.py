@@ -5623,10 +5623,15 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             if host_audio_path and str(host_audio_path) not in all_host_paths:
                 all_host_paths.append(str(host_audio_path))
             # Always include any explicit vocal/harmony paths supplied in body
+            explicit_vocal_paths: list[str] = []
             for vk in ("vocal_paths", "harmony_paths"):
                 for vp in (body.get(vk) or []):
-                    if vp and str(vp) not in all_host_paths:
-                        all_host_paths.append(str(vp))
+                    if vp:
+                        vp_s = str(vp)
+                        if vp_s not in explicit_vocal_paths:
+                            explicit_vocal_paths.append(vp_s)
+                        if vp_s not in all_host_paths:
+                            all_host_paths.append(vp_s)
 
             fallback_rendered: dict[str, Any] = {}
             for st in stems_list:
@@ -5656,6 +5661,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 techniques=active_techs,
                 out_dir=stem_out_dir,
                 host_audio_paths=all_host_paths or None,
+                vocal_paths=explicit_vocal_paths or None,
                 rendered_stems=fallback_rendered or None,
                 instrument_actions=inst_actions if isinstance(inst_actions, dict) else None,
                 variation_amount=var_amt,

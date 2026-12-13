@@ -532,16 +532,17 @@ def _load_audio_resampled(path: str | Path, sr: int, target_len: int) -> np.ndar
 
 def _classify_stem_path(path_str: str) -> str:
     low = Path(path_str).name.lower()
-    if any(k in low for k in ("vox", "vocal", "voice", "sing", "lead_vox", "harm", "bgv", "choir", "backing", "double", "adlib")):
-        return "vocals"
-    if any(k in low for k in ("guitar", "gtr", "banjo", "acoustic", "electric", "lead")):
-        return "guitars"
+    # Check specific instrument families BEFORE broad adjectives like "acoustic", "electric", or "double"
     if any(k in low for k in ("drum", "kick", "snare", "hat", "kit", "perc", "break")):
         return "drums"
     if any(k in low for k in ("bass", "sub", "808")):
         return "bass"
     if any(k in low for k in ("pad", "synth", "key", "piano", "rhodes", "equator", "string", "organ")):
         return "keys_pads"
+    if any(k in low for k in ("vox", "vocal", "voice", "sing", "lead_vox", "harm", "bgv", "choir", "backing", "adlib")):
+        return "vocals"
+    if any(k in low for k in ("guitar", "gtr", "banjo", "acoustic", "electric", "lead")):
+        return "guitars"
     return "other"
 
 
@@ -550,6 +551,7 @@ def render_sample_flip_stems(
     techniques: list[str] | set[str],
     out_dir: str | Path,
     host_audio_paths: list[str] | None = None,
+    vocal_paths: list[str] | None = None,
     rendered_stems: dict[str, np.ndarray] | None = None,
     instrument_actions: dict[str, str] | None = None,
     variation_amount: float = 0.65,
@@ -569,19 +571,27 @@ def render_sample_flip_stems(
     out_path.mkdir(parents=True, exist_ok=True)
 
     # Bucket available host stems by category.
-    # IMPORTANT: For vocals, ALWAYS sum ALL lead vocal AND harmony/backing stems together
-    # (panning extra harmony voices wide L/R if mono) so vocal harmonies are never dropped!
+    # IMPORTANT: Explicit vocal_paths ALWAYS route to "vocals" (even if the take filename is e.g. "Audio 12.wav"),
+    # and ALL lead + harmony/backing vocal stems are summed together so harmonies are never dropped or chopped as melody!
+    explicit_vocals = {str(Path(p).resolve()) if Path(p).exists() else str(p) for p in (vocal_paths or [])}
     buckets: dict[str, np.ndarray] = {}
     vocal_count = 0
-    for p in (host_audio_paths or []):
-        cat = _classify_stem_path(str(p))
+    seen_paths: set[str] = set()
+    ordered_paths = list(vocal_paths or []) + list(host_audio_paths or [])
+    for p in ordered_paths:
+        p_str = str(p)
+        p_key = str(Path(p_str).resolve()) if Path(p_str).exists() else p_str
+        if p_key in seen_paths:
+            continue
+        seen_paths.add(p_key)
+        cat = "vocals" if p_key in explicit_vocals else _classify_stem_path(p_str)
         if cat != "vocals" and cat in buckets:
             continue
-        arr = _load_audio_resampled(str(p), sr, n_samples)
+        arr = _load_audio_resampled(p_str, sr, n_samples)
         if arr is None:
             continue
         if cat == "vocals":
-            low_name = Path(str(p)).name.lower()
+            low_name = Path(p_str).name.lower()
             is_harm = any(k in low_name for k in ("harm", "bgv", "backing", "choir", "double", "adlib"))
             if is_harm and float(np.max(np.abs(arr[:, 0] - arr[:, 1]))) < 1e-4:
                 pan = -0.62 if (vocal_count % 2 == 0) else 0.62

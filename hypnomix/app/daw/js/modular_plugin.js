@@ -76,7 +76,8 @@
       type: 'button',
       onclick: (e) => {
         e.stopPropagation();
-        setMode(state.mode === 'full' ? 'half' : 'full');
+        const isHalf = state.mode === 'half' || (state.mode === 'custom' && Number(state.customTopPx) > window.innerHeight * 0.3);
+        setMode(isHalf ? 'full' : 'half');
       },
     }, '⬓ Half Screen');
 
@@ -193,7 +194,14 @@
   document.addEventListener('keydown', (e) => {
     if (!state.open) return;
     if (e.key === 'Escape') {
+      const ae = document.activeElement;
+      const tag = ae && String(ae.tagName || '').toUpperCase();
+      if (tag === 'TEXTAREA' || tag === 'SELECT' || (ae && ae.isContentEditable) || (tag === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'range'].includes(String(ae.type || 'text').toLowerCase()))) {
+        return;
+      }
       if (HX.modalOpen && HX.modalOpen()) return;
+      e.preventDefault();
+      e.stopPropagation();
       close();
     }
   });

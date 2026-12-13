@@ -57,6 +57,7 @@
       const latSamp = trackLatencySamples(tr);
       const latMs = (latSamp / sr) * 1000;
       const isReturn = tr.kind === 'return' || tr.isReturn || returnIds.has(tr.id);
+      const isBusOrGroup = isReturn || tr.kind === 'bus' || tr.kind === 'group' || tr.isGroup;
       totalClips += clips;
       activePlugins += act;
       bypassedPlugins += byp;
@@ -64,7 +65,7 @@
       if (!tr.isMaster) {
         if (tr.solo) soloed += 1;
         if (tr.mute) muted += 1;
-        if (!isReturn && clips === 0) emptyTracks += 1;
+        if (!isBusOrGroup && tr.kind !== 'midi' && clips === 0) emptyTracks += 1;
       }
       return {
         idx,
@@ -120,7 +121,7 @@
     if (!state.open) return;
 
     const rep = gatherReport();
-    const llOn = !!(HX.lowLatency && typeof HX.lowLatency.isOn === 'function' && HX.lowLatency.isOn());
+    const llOn = !!(HX.lowLatency && HX.lowLatency.state && HX.lowLatency.state.enabled);
 
     const kpis = h('div.hx-sd-kpis', null,
       h('div.hx-sd-kpi', null, h('span.hx-sd-k', null, 'Tracks'), h('strong.hx-sd-v', null, String(rep.trackCount))),
@@ -218,6 +219,8 @@
   if (HX.on) {
     HX.on('session', () => { if (state.open) render(); });
     HX.on('edit', () => { if (state.open) render(); });
+    HX.on('param', () => { if (state.open) render(); });
+    HX.on('history', () => { if (state.open) render(); });
   }
 
   function wireMenuBtn() {

@@ -543,8 +543,11 @@
       }
       state.analysis = res && res.blueprint ? res.blueprint : res;
       const vCount = sources.vocal_paths.length || countVocalAndHarmonyTracks();
+      const keyStr = state.analysis.root
+        ? (state.analysis.root + ' ' + (state.analysis.scale || 'minor'))
+        : ((getSession().key && String(getSession().key)) || 'Session Key');
       state.notice = 'Scanned session: ' + Math.round(state.analysis.bpm || sources.bpm) + ' BPM · '
-        + (state.analysis.root || 'A#') + ' ' + (state.analysis.scale || 'minor') + ' · '
+        + keyStr + ' · '
         + (state.analysis.bars || computeSongBars()) + ' bars'
         + (vCount > 0 ? (' · ' + vCount + ' vocal & harmony track' + (vCount === 1 ? '' : 's') + ' protected.') : '.');
       state.noticeKind = 'ok';
@@ -625,13 +628,18 @@
       sess.tracks.push({
         id: tid,
         name: prefix + (item.name || item.role || 'Remix Track'),
+        kind: item.path ? 'audio' : 'midi',
         type: item.path ? 'audio' : 'midi',
         color: item.color || '#d4845a',
         mute: false,
         solo: false,
         arm: false,
-        vol: 0.78,
+        faderDb: -2.0,
         pan: 0,
+        sends: [],
+        devices: [],
+        height: 64,
+        meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false },
         clips: secClips,
         generatedRemixVersion: version,
       });
@@ -654,17 +662,18 @@
     let scenesAdded = 0;
     if (state.prefs.add_to_session_scenes && HX.S) {
       if (!Array.isArray(HX.S.scenes)) HX.S.scenes = [];
+      const createdSet = new Set(createdTrackIds);
       for (let s = 0; s < secs.length; s++) {
         const sec = secs[s];
-        const slots = {};
-        for (let t = 0; t < createdTrackIds.length; t++) {
-          slots[createdTrackIds[t]] = {
+        const slots = sess.tracks.map((tr) => {
+          if (!tr || !createdSet.has(tr.id)) return null;
+          return {
             name: prefix + (sec.name || ('Scene ' + (s + 1))),
             bars: Number(sec.bars) || 4,
-            color: (activeItems[t] && activeItems[t].color) || '#d4845a',
+            color: tr.color || '#d4845a',
             generated: true,
           };
-        }
+        });
         HX.S.scenes.push({
           id: 'rmx_scene_v' + version + '_' + s,
           name: prefix + (sec.name || ('Scene ' + (s + 1))),
@@ -688,7 +697,8 @@
     const M = HX.mcp;
     const sess = getSession();
     const sr = Number(sess.sampleRate || sess.sr) || 48000;
-    const bpm = Number(remix.target_bpm || sess.tempo) || 120;
+    // Always place clips using the live session's actual tempo so bar positions align with markers
+    const bpm = Number(sess.tempo || remix.target_bpm) || 120;
     const barSec = (4 * 60) / Math.max(40, bpm);
     const posSamples = Math.round((startBar - 1) * barSec * sr);
     const prefix = 'R' + version + ' · ';
@@ -847,7 +857,10 @@
       );
 
       let resultCounts = { tracksAdded: 0, scenesAdded: 0 };
-      if (isEngineConnected && usedBackend) {
+      if (isEngineConnected) {
+        if (!usedBackend) {
+          throw new Error('Remix backend failed while live engine is connected; no phantom tracks were added.');
+        }
         state.busyText = 'Rendering Remix #' + version + ' stems, reverse swells & Session scenes…';
         render();
         const allHost = [].concat(sources.harmonic_paths, sources.drum_paths, sources.vocal_paths);
@@ -866,6 +879,9 @@
           remix_version: version,
         });
         resultCounts = await applyLiveEngineStemsAndScenes(remix, renderRes, startBar, version);
+        if (resultCounts.tracksAdded <= 0) {
+          throw new Error('No remix stems could be imported into the engine session.');
+        }
       } else {
         resultCounts = appendMockArrangementAndScenes(remix, startBar, version, remix.tracks || []);
       }
@@ -904,7 +920,9 @@
 
   function jumpToBarInArrange(bar) {
     const targetBeat = Math.max(0, (Number(bar) - 1) * 4);
-    if (HX.S && HX.S.transport) {
+    if (typeof HX.locate === 'function') {
+      HX.locate(targetBeat);
+    } else if (HX.S && HX.S.transport) {
       HX.S.transport.beat = targetBeat;
     }
     if (typeof HX.setView === 'function') {
