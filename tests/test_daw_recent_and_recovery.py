@@ -85,9 +85,13 @@ class TestDawRecentAndRecovery(unittest.TestCase):
                 secret = root / "outside.txt"
                 secret.write_text("SECRET", encoding="utf-8")
                 sym = proj / "leak.ardour.bak"
-                sym.symlink_to(secret)
-                with self.assertRaises(ValueError):
-                    daw.validate_recovery_path(str(sym))
+                try:
+                    sym.symlink_to(secret)
+                except OSError:
+                    sym = None
+                if sym is not None:
+                    with self.assertRaises(ValueError):
+                        daw.validate_recovery_path(str(sym))
                 with self.assertRaises(ValueError):
                     daw.validate_recovery_path(str(secret))
 
