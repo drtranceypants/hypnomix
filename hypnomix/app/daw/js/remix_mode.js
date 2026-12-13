@@ -1039,6 +1039,9 @@
 
     // 1) Non-destructive clip copy for open live sessions (keeps every vocal harmony & band track individually editable with zero shared-bus bleed)
     const toolsList = Array.isArray(M && M.tools) ? M.tools : [];
+    const sessMeter = Array.isArray(sess.meter) ? sess.meter : [4, 4];
+    const bpb = Math.max(1, (Number(sessMeter[0]) || 4) * 4 / Math.max(1, Number(sessMeter[1]) || 4));
+    const origSongEndBeat = computeSongBars() * bpb;
     if (
       state.prefs.preserve_editable_tracks &&
       state.prefs.placement_mode === 'append_after' &&
@@ -1047,29 +1050,38 @@
       toolsList.includes('region_copy_to_bbt')
     ) {
       const origTracks = getSessionTracks().filter((tr) => tr && !tr.isMaster && !tr.isReturn && !tr.mute && !/^R\d+\s*[·\-]/i.test(String(tr.name || '')));
+      let copiedCount = 0;
       for (let ti = 0; ti < origTracks.length; ti++) {
         const tr = origTracks[ti];
         const clips = Array.isArray(tr.clips) ? tr.clips : [];
         for (let ci = 0; ci < clips.length; ci++) {
           const cl = clips[ci];
           if (!cl || !cl.id || cl.muted || cl.generated) continue;
-          const origBar = Math.max(1, Math.floor((Number(cl.start) || 0) / 4) + 1);
+          const clStart = Number(cl.start) || 0;
+          // Only copy original song clips (never re-copy clips from earlier Remix #1/#2 variations!)
+          if (clStart >= origSongEndBeat - 0.01) continue;
+          const origBar = Math.max(1, Math.floor(clStart / bpb) + 1);
+          const origBeat = Math.max(1, Math.round(((clStart % bpb) + 1) * 100) / 100);
           const destBar = startBar + origBar - 1;
           try {
             await M.call('region_copy_to_bbt', {
               regionId: String(cl.id),
-              targetTrackId: String(tr.id),
+              trackId: String(tr.id),
               bar: destBar,
-              beat: 1,
-              tick: 0,
+              beat: origBeat,
             });
+            copiedCount += 1;
           } catch (_) {}
         }
+      }
+      if (copiedCount > 0 && HX.toast) {
+        HX.toast('Copied ' + copiedCount + ' original clips non-destructively to Bar ' + startBar, 2200);
       }
     }
 
     // 2) Real editable MIDI tracks for added companion instruments (HypnoBass / HypnoMix Synth) when allow_generative_midi is ON
     const midiCreatedRoles = new Set();
+    const midiTrackIds = [];
     if (
       state.prefs.allow_generative_midi &&
       state.prefs.generation_policy !== 'sample_only' &&
@@ -1082,6 +1094,7 @@
         wobble_bass: 'vst3:717367CF5F4A6D5D998D97AE23DC353D',
         pad: 'lv2:urn:hypnomix:synth',
       };
+      const remixBars = Math.max(4, Number(remix.bars) || 32);
       for (let mi = 0; mi < remix.tracks.length; mi++) {
         const mt = remix.tracks[mi];
         if (!mt || mt.muted_by_default || !Array.isArray(mt.notes) || !mt.notes.length) continue;
@@ -1101,33 +1114,54 @@
           if (toolsList.includes('plugins_add')) {
             try { await M.call('plugins_add', { track: mTid, plugin: plugUri }); } catch (_) {}
           }
-          const notesPayload = mt.notes.map((n) => ({
-            pitch: Number(n.pitch) || 48,
-            start_beat: Number(n.start != null ? n.start : (n.t || 0)),
-            duration_beats: Math.max(0.125, Number(n.dur != null ? n.dur : (n.len || 0.5))),
-            velocity: Math.max(1, Math.min(127, Number(n.vel) || 96)),
-          }));
+          const events = [];
+          let maxEvBar = startBar + remixBars;
+          mt.notes.forEach((n) => {
+            const stB = Number(n.start != null ? n.start : (n.t || 0));
+            const durB = Math.max(0.125, Number(n.dur != null ? n.dur : (n.len || 0.5)));
+            const pitch = Math.max(0, Math.min(127, Math.round(Number(n.pitch) || 48)));
+            const vel = Math.max(1, Math.min(127, Math.round(Number(n.vel) || 96)));
+            const onBar = startBar + Math.floor(stB / bpb);
+            const onBeat = (stB % bpb) + 1;
+            const offB = stB + durB;
+            const offBar = startBar + Math.floor(offB / bpb);
+            const offBeat = (offB % bpb) + 1;
+            if (offBar + 1 > maxEvBar) maxEvBar = offBar + 1;
+            events.push({ type: 'note_on', channel: 1, note: pitch, velocity: vel, bar: onBar, beat: onBeat, tick: 0 });
+            events.push({ type: 'note_off', channel: 1, note: pitch, velocity: 0, bar: offBar, beat: offBeat, tick: 0 });
+          });
           await M.call('midi_note_import_json_to_new_region_bbt', {
             trackId: mTid,
-            bar: startBar,
-            beat: 1,
-            tick: 0,
             name: mName,
-            notes_json: JSON.stringify(notesPayload),
+            startBar,
+            startBeat: 1,
+            endBar: maxEvBar,
+            endBeat: 1,
+            midi: {
+              ticks_per_quarter: 960,
+              time_signature: sessMeter[0] + '/' + sessMeter[1],
+              channel_base: 'one',
+              channel: 1,
+              is_drum_mode: false,
+              midi_events: events,
+            },
           });
           if (toolsList.includes('track_set_fader_db') && roleFaderDb[mRole] != null) {
             try { await M.call('track_set_fader_db', { id: mTid, db: roleFaderDb[mRole] }); } catch (_) {}
           }
           midiCreatedRoles.add(mRole);
+          midiTrackIds.push(mTid);
         } catch (_) {}
       }
     }
 
     const stemIdToTrackId = {};
-    let tracksAdded = 0;
+    let tracksAdded = midiTrackIds.length;
 
     for (let i = 0; i < stems.length; i++) {
       const st = stems[i];
+      // Skip duplicate audio stem when an editable MIDI track was already created for this role
+      if (midiCreatedRoles.has(String(st.role || '').toLowerCase())) continue;
       const trackName = prefix + (st.name || st.role || ('Stem ' + (i + 1)));
       try {
         await M.call('tracks_add', {
@@ -1264,7 +1298,7 @@
     if (typeof HX.loadFromEngine === 'function') {
       try { await HX.loadFromEngine(); } catch (_) {}
     }
-    return { tracksAdded, scenesAdded, padTrackId, trackIds: Object.values(stemIdToTrackId) };
+    return { tracksAdded, scenesAdded, padTrackId, trackIds: midiTrackIds.concat(Object.values(stemIdToTrackId)) };
   }
 
   async function generateAndAddRemix() {
@@ -1322,6 +1356,9 @@
           selective_fx: activeSelectiveFxIds(),
           fx_target_scope: state.prefs.fx_target_scope || 'per_section_smart',
           fx_sparsity: state.prefs.fx_sparsity || 'balanced',
+          preserve_editable_tracks: !!state.prefs.preserve_editable_tracks,
+          companion_balance: state.prefs.companion_balance || 'tucked',
+          custom_prompt: String(state.prefs.custom_prompt || '').trim(),
           instrument_actions: Object.assign({}, state.prefs.instrument_actions),
           variation_amount: state.prefs.variation_amount / 100,
           loop_length_bars: state.prefs.loop_length_bars,

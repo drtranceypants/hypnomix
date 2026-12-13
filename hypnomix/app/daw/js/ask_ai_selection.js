@@ -44,16 +44,34 @@
     return Math.max(1, Math.floor((Number(beat) || 0) / bpb) + 1);
   }
 
+  function safeLabel(s) {
+    return String(s || '').replace(/[\r\n\[\]]+/g, ' ').trim().slice(0, 80);
+  }
+
   function buildContextSummary(ctx) {
     const sess = (HX.S && HX.S.session) || {};
     const bpm = Math.round(Number(sess.tempo) || 120);
-    const key = sess.key ? String(sess.key) + (sess.scale ? (' ' + sess.scale) : '') : '';
+    const key = sess.key ? safeLabel(sess.key) + (sess.scale ? (' ' + safeLabel(sess.scale)) : '') : '';
     const badges = [];
     const lines = [];
     let title = 'Ask AI About Selection';
     let scopeKind = (ctx && ctx.kind) || 'song';
 
-    if (ctx && ctx.kind === 'section' && Number.isFinite(ctx.startBeat) && Number.isFinite(ctx.endBeat)) {
+    if (ctx && ctx.kind === 'scene') {
+      const sName = safeLabel(ctx.sceneName || ('Scene ' + ((Number(ctx.sceneIndex) || 0) + 1)));
+      title = ctx.track && ctx.track.name
+        ? ('Ask AI · ' + safeLabel(ctx.track.name) + ' · ' + sName)
+        : ('Ask AI · Session Scene "' + sName + '"');
+      badges.push('Session View');
+      badges.push(sName);
+      if (ctx.track && ctx.track.name) {
+        const tName = safeLabel(ctx.track.name);
+        badges.push('Track: ' + tName);
+        lines.push('Target: Session View clip slot on track "' + tName + '" (id ' + safeLabel(ctx.track.id) + ') in scene "' + sName + '" (row ' + ((Number(ctx.sceneIndex) || 0) + 1) + ').');
+      } else {
+        lines.push('Target: Session View scene "' + sName + '" (row ' + ((Number(ctx.sceneIndex) || 0) + 1) + ').');
+      }
+    } else if (ctx && ctx.kind === 'section' && Number.isFinite(ctx.startBeat) && Number.isFinite(ctx.endBeat)) {
       const sb = beatToBar(ctx.startBeat);
       const eb = Math.max(sb, Math.ceil(ctx.endBeat / beatsPerBar()));
       title = ctx.sectionName
@@ -179,17 +197,12 @@
     const clean = String(userPrompt || '').trim();
     if (!clean) return;
     const fullPrompt = '[' + contextPrefix + ']\n' + clean;
-    closeModal();
     if (typeof HX.assistantAsk === 'function') {
-      HX.assistantAsk(fullPrompt);
+      const res = HX.assistantAsk(fullPrompt);
+      if (res !== false) closeModal();
       return;
     }
-    // Fallback: open bottom Assistant bar and prefill input if assistantAsk isn't ready
-    const app = document.getElementById('app');
-    if (app && app.classList.contains('bottom-min') && typeof HX.toggleBottom === 'function') {
-      HX.toggleBottom();
-    }
-    if (HX.toast) HX.toast('Sent request to AI Assistant', 2400);
+    if (HX.toast) HX.toast('AI Assistant is not available right now.', 2400);
   }
 
   function openAskAiSelection(ctx) {

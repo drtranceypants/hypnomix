@@ -4890,7 +4890,7 @@
       const cancelDisabled = engine && !hasCancelTool && (!qState.queued || (engineCannotCancelSwitch && qState.switching > 0));
       const items = [
         { header: sName },
-        HX.askAIForSelection && { label: '✦ Ask AI about "' + sName + '"…', run: () => HX.askAIForSelection({ kind: 'section', startBeat: idx * 16, endBeat: (idx + 1) * 16, sectionName: sName }) },
+        HX.askAIForSelection && { label: '✦ Ask AI about "' + sName + '"…', run: () => HX.askAIForSelection({ kind: 'scene', sceneIndex: idx, sceneName: sName }) },
         { sep: true },
         { label: 'Launch Scene', run: () => HX.launchScene(idx) },
         { label: 'Cancel Scene Launch', disabled: cancelDisabled, run: () => Promise.resolve(HX.cancelSceneLaunch(idx)).catch(() => {}) },
@@ -5042,7 +5042,7 @@
             HX.select(t.id);
             HX.openContextMenu(e.clientX, e.clientY, [
               { header: t.name + ' · ' + sc.name },
-              HX.askAIForSelection && { label: '✦ Ask AI to generate clip here…', run: () => HX.askAIForSelection({ kind: 'section', startBeat: si * 16, endBeat: (si + 1) * 16, sectionName: sc.name, track: t }) },
+              HX.askAIForSelection && { label: '✦ Ask AI to generate clip here…', run: () => HX.askAIForSelection({ kind: 'scene', sceneIndex: si, sceneName: sc.name, track: t }) },
               { sep: true },
               hasPasteableClipboard() && { label: 'Paste Here', kbd: '⌘V', run: () => Promise.resolve(HX.pasteToSession(t.id, si)).catch(() => {}) },
               { label: 'Insert Clip Here', run: () => { sc.slots[slotIdx] = { name: t.name + ' ' + sc.name, clipId: t.id + '_s' + si + '_' + Date.now() }; render(); } },

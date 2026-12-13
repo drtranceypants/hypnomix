@@ -1,6 +1,6 @@
-/* Gain Staging & Headroom Assistant (Option+Shift+H)
- * Visualizes per-track fader & peak headroom against a target mix ceiling (-6 dB / -12 dB / -18 dB),
- * flags hot/clipping or buried channels, and applies proportional mix-preserving trim in ONE undoable HX.commit batch.
+/* Gain Staging & Headroom Assistant (Option+Shift+W)
+ * Visualizes per-track fader & measured peak headroom against a target mix ceiling (-6 dB / -12 dB / -18 dB),
+ * flags hot/clipping or quiet channels, and applies proportional mix-preserving trim in ONE undoable HX.commit batch.
  */
 (() => {
   'use strict';
@@ -45,7 +45,8 @@
   function allMixTracks() {
     const sess = (HX.S && HX.S.session) || {};
     const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
-    return tracks.filter((t) => t && !t.isMaster && !t.isReturn);
+    // Exclude master, returns, and group/bus parent tracks so grouped children aren't double-trimmed
+    return tracks.filter((t) => t && !t.isMaster && !t.isReturn && !t.isGroup && t.kind !== 'group' && t.kind !== 'bus');
   }
 
   function trackFaderDb(t) {
@@ -53,17 +54,18 @@
     return Number.isFinite(v) ? v : 0;
   }
 
-  function trackPeakDb(t) {
-    const m = (HX.meters && t && HX.meters[t.id]) || (t && t.meter) || null;
-    if (!m) return trackFaderDb(t) - 6;
-    const pL = Number(m.peakL != null ? m.peakL : m.l);
-    const pR = Number(m.peakR != null ? m.peakR : m.r);
-    const pk = Math.max(Number.isFinite(pL) ? pL : -60, Number.isFinite(pR) ? pR : -60);
-    return pk > -59 ? pk : (trackFaderDb(t) - 6);
+  function trackMeasuredPeakDb(t) {
+    const m = t && t.meter;
+    if (!m) return null;
+    const candidates = [m.pk, m.peakL, m.peakR, m.l, m.r].map(Number).filter((x) => Number.isFinite(x));
+    if (!candidates.length) return null;
+    const pk = Math.max.apply(null, candidates);
+    return pk > -59 ? pk : null;
   }
 
   function clampFader(db) {
-    return Math.max(-60, Math.min(12, Math.round(db * 10) / 10));
+    if (db <= -190) return -193;
+    return Math.max(-193, Math.min(6, Math.round(db * 10) / 10));
   }
 
   async function applyDeltaToAll(deltaDb, label) {
@@ -73,20 +75,28 @@
     }
     const tracks = allMixTracks();
     const ops = [];
+    let clampedCount = 0;
     tracks.forEach((t) => {
       const before = trackFaderDb(t);
-      const after = clampFader(before + deltaDb);
+      // Never unmute a fader parked at -∞ (-193 dB)
+      if (before <= -190) return;
+      const rawAfter = before + deltaDb;
+      const after = clampFader(rawAfter);
+      if (Math.abs(rawAfter - after) > 0.1) clampedCount += 1;
       if (Math.abs(after - before) >= 0.05) {
         ops.push({ trackId: t.id, param: 'fader', before, after });
       }
     });
     if (!ops.length) {
-      if (HX.toast) HX.toast('All tracks are already at target headroom.', 2000);
+      if (HX.toast) HX.toast('All active tracks are already at target headroom.', 2000);
       return;
     }
     try {
       const ok = await HX.commit(label, ops);
-      if (ok !== false && HX.toast) HX.toast(label + ' (' + ops.length + ' tracks · ⌘Z to undo)', 2600);
+      if (ok !== false && HX.toast) {
+        const note = clampedCount > 0 ? (' · ' + clampedCount + ' hit fader limit') : '';
+        HX.toast(label + ' (' + ops.length + ' tracks' + note + ' · ⌘Z to undo)', 2800);
+      }
     } catch (_) {}
     render();
   }
@@ -94,7 +104,12 @@
   async function normalizeMixHeadroom() {
     const tracks = allMixTracks();
     if (!tracks.length) return;
-    const hottest = tracks.reduce((m, t) => Math.max(m, trackPeakDb(t)), -60);
+    const measured = tracks.map(trackMeasuredPeakDb).filter((x) => x != null);
+    if (!measured.length) {
+      if (HX.toast) HX.toast('Play the song briefly so real track peaks can be measured before auto-balancing.', 3000);
+      return;
+    }
+    const hottest = Math.max.apply(null, measured);
     const delta = Math.round((state.targetDb - hottest) * 10) / 10;
     if (Math.abs(delta) < 0.2) {
       if (HX.toast) HX.toast('Mix headroom is already right on ' + state.targetDb + ' dB!', 2200);
@@ -158,21 +173,23 @@
   function render() {
     if (!state.open || !state.el) return;
     const tracks = allMixTracks();
-    const hotCount = tracks.filter((t) => trackPeakDb(t) > -3.0).length;
-    const lowCount = tracks.filter((t) => trackPeakDb(t) < -30.0).length;
-    const hottest = tracks.length ? tracks.reduce((m, t) => Math.max(m, trackPeakDb(t)), -60) : -60;
-    const suggestedTrim = Math.round((state.targetDb - hottest) * 10) / 10;
+    const measuredPeaks = tracks.map(trackMeasuredPeakDb).filter((x) => x != null);
+    const hotCount = measuredPeaks.filter((pk) => pk > -3.0).length;
+    const lowCount = measuredPeaks.filter((pk) => pk < -30.0).length;
+    const hottest = measuredPeaks.length ? Math.max.apply(null, measuredPeaks) : null;
+    const suggestedTrim = hottest != null ? Math.round((state.targetDb - hottest) * 10) / 10 : null;
 
     const rows = tracks.map((t) => {
       const fdb = trackFaderDb(t);
-      const pk = trackPeakDb(t);
-      const status = pk > -3.0 ? 'hot' : (pk < -30.0 ? 'low' : 'ok');
-      const pct = Math.max(4, Math.min(100, Math.round(((pk + 48) / 54) * 100)));
+      const pk = trackMeasuredPeakDb(t);
+      const dispLevel = pk != null ? pk : (fdb <= -190 ? -60 : Math.min(0, fdb - 6));
+      const status = pk == null ? 'low' : (pk > -3.0 ? 'hot' : (pk < -30.0 ? 'low' : 'ok'));
+      const pct = Math.max(4, Math.min(100, Math.round(((dispLevel + 48) / 54) * 100)));
       return h('div.hx-gs-row.' + status, null,
         h('span.hx-gs-name', { title: t.name }, t.name || ('Track ' + t.id)),
         h('div.hx-gs-bar-wrap', null,
           h('div.hx-gs-bar-fill.' + status, { style: { width: pct + '%' } })),
-        h('span.hx-gs-val', null, (fdb >= 0 ? '+' : '') + fdb.toFixed(1) + ' dB'),
+        h('span.hx-gs-val', null, fdb <= -190 ? '-∞' : ((fdb >= 0 ? '+' : '') + fdb.toFixed(1) + ' dB')),
         h('div.hx-gs-trims', null,
           h('button.btn.xs', { type: 'button', title: 'Trim -3 dB', onclick: () => trimSingleTrack(t, -3) }, '-3'),
           h('button.btn.xs', { type: 'button', title: 'Boost +3 dB', onclick: () => trimSingleTrack(t, 3) }, '+3')));
@@ -187,7 +204,9 @@
       h('div.hx-gs-kpis', null,
         h('span.hx-gs-pill' + (hotCount > 0 ? '.hot' : '.ok'), null, hotCount > 0 ? (hotCount + ' hot (> -3 dB)') : 'No hot tracks'),
         h('span.hx-gs-pill', null, lowCount + ' quiet (< -30 dB)'),
-        h('span.hx-gs-pill', null, 'Suggested trim: ' + (suggestedTrim > 0 ? '+' : '') + suggestedTrim.toFixed(1) + ' dB')),
+        h('span.hx-gs-pill', null, suggestedTrim != null
+          ? ('Suggested trim: ' + (suggestedTrim > 0 ? '+' : '') + suggestedTrim.toFixed(1) + ' dB')
+          : 'Play to measure peaks')),
       h('div.hx-gs-targets', { role: 'group', 'aria-label': 'Headroom Target' },
         ...TARGETS.map((tg) =>
           h('button.hx-gs-tbtn' + (state.targetDb === tg.id ? '.on' : ''), {
@@ -230,15 +249,15 @@
 
   document.addEventListener('keydown', (e) => {
     if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
+    const tag = e.target && e.target.tagName;
+    const typing = tag === 'INPUT' && !['range', 'checkbox', 'button'].includes(e.target.type) || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable);
+    if (typing) return;
     if (e.key === 'Escape' && state.open) {
       e.preventDefault();
       e.stopImmediatePropagation();
       close();
       return;
     }
-    const tag = e.target && e.target.tagName;
-    const typing = tag === 'INPUT' && !['range', 'checkbox', 'button'].includes(e.target.type) || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable);
-    if (typing) return;
     if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyW') {
       e.preventDefault();
       toggle();
