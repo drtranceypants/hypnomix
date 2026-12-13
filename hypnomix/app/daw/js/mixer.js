@@ -1761,6 +1761,8 @@
         { sep: true },
         { label: 'Reset Volume to 0.0 dB', run: () => HX.edit({ trackId: t.id, param: 'fader' }, 0, t.name + ' volume 0.0 dB') },
         !t.isMaster && { label: 'Reset Pan to Center', run: () => HX.edit({ trackId: t.id, param: 'pan' }, 0, t.name + ' pan C') },
+        HX.gainStaging && { label: 'Gain Staging & Headroom…', kbd: '⌥⇧W', run: () => HX.gainStaging.open() },
+        HX.sendMatrix && { label: 'Send & Sidechain Matrix…', kbd: '⌥⇧Y', run: () => HX.sendMatrix.open() },
         !t.isMaster && { label: t.mute ? 'Unmute' : 'Mute', kbd: 'M', checked: !!t.mute, run: () => HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name) },
         !t.isMaster && { label: t.solo ? 'Unsolo' : 'Solo', kbd: 'S', checked: !!t.solo, run: () => HX.soloTrack && HX.soloTrack(t, false) },
         !t.isMaster && !t.isReturn && { sep: true },

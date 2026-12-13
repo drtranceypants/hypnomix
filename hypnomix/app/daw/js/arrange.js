@@ -2049,6 +2049,11 @@
           label: 'Flatten Track / Bounce in Place',
           run: () => bounceTrack(t),
         },
+        !t.isMaster && HX.trackOrganizer && {
+          label: 'Auto-Organize & Color All Tracks…',
+          kbd: '⌥⇧O',
+          run: () => HX.trackOrganizer.open(),
+        },
         !t.isMaster && !t.isReturn && {
           label: LT.isLinked(t.id) ? 'Unlink Track Editing' : 'Link Selected Tracks (Phase-Locked)',
           checked: LT.isLinked(t.id),
@@ -4012,6 +4017,7 @@
         !multi && { label: ts ? 'Crop to Selection' : 'Crop Clip', run: () => HX.cropClip && HX.cropClip(c.id) },
         !multi && c.kind === 'midi' && { label: 'Quantize Notes', kbd: '⌘U', run: () => HX.quantizeSelectedClip && HX.quantizeSelectedClip() },
         !multi && c.kind === 'midi' && HX.midiHumanize && { label: 'Humanize, Strum & Scale-Snap…', kbd: '⌥⇧Z', run: () => HX.midiHumanize.open() },
+        !multi && c.kind !== 'midi' && HX.stripSilence && { label: 'Strip Silence…', run: () => HX.stripSilence.open() },
         { label: 'Loop Selection', kbd: '⌘L', run: () => HX.loopSelectedClips() },
         !multi && { label: c.loop ? 'Unloop Clip' : 'Loop Clip (×2)', run: () => HX.toggleClipLoop && HX.toggleClipLoop(c.id) },
         { sep: true },
