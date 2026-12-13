@@ -3980,6 +3980,7 @@
         { label: ts ? 'Consolidate Selection' : 'Consolidate', kbd: '⌘J', run: () => HX.consolidateClip && HX.consolidateClip(ts ? null : c.id) },
         !multi && { label: ts ? 'Crop to Selection' : 'Crop Clip', run: () => HX.cropClip && HX.cropClip(c.id) },
         !multi && c.kind === 'midi' && { label: 'Quantize Notes', kbd: '⌘U', run: () => HX.quantizeSelectedClip && HX.quantizeSelectedClip() },
+        !multi && c.kind === 'midi' && HX.midiHumanize && { label: 'Humanize, Strum & Scale-Snap…', kbd: '⌥⇧Z', run: () => HX.midiHumanize.open() },
         { label: 'Loop Selection', kbd: '⌘L', run: () => HX.loopSelectedClips() },
         !multi && { label: c.loop ? 'Unloop Clip' : 'Loop Clip (×2)', run: () => HX.toggleClipLoop && HX.toggleClipLoop(c.id) },
         { sep: true },

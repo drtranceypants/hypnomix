@@ -241,6 +241,25 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
             self.assertAlmostEqual(gs_res["after"], gs_res["before"] - 3.0, places=1)
             self.assertAlmostEqual(gs_res["undone"], gs_res["before"], places=1)
 
+            # 9. MIDI Humanizer, Strum & Scale-Snap: +1 Oct transpose + 1-step undo
+            mh_res = page.evaluate("""async () => {
+              HX.midiHumanize.open();
+              const midiTr = HX.S.session.tracks.find(t => t.kind === 'midi');
+              const cl = midiTr.clips.find(c => c.notes && c.notes.length);
+              HX.select(midiTr.id, cl.id);
+              const beforeP = cl.notes[0].pitch;
+              document.getElementById('hxMhOctUpBtn').click();
+              await new Promise(r => setTimeout(r, 50));
+              const afterP = cl.notes[0].pitch;
+              await HX.undo();
+              await new Promise(r => setTimeout(r, 50));
+              const undoneP = cl.notes[0].pitch;
+              HX.midiHumanize.close();
+              return { beforeP, afterP, undoneP };
+            }""")
+            self.assertEqual(mh_res["afterP"], min(127, mh_res["beforeP"] + 12))
+            self.assertEqual(mh_res["undoneP"], mh_res["beforeP"])
+
             self.assertEqual(errors, [], f"Console/page errors during v1.8.0 studio tools E2E: {errors}")
         finally:
             ctx.close()

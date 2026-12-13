@@ -485,6 +485,7 @@
     { group: 'Studio Tools', label: 'Chord Pads & Progression Builder', keys: '⌥⇧C', binds: ['Alt+Shift+C'] },
     { group: 'Studio Tools', label: 'Tap Tempo & Metronome Studio', keys: '⌥⇧J', binds: ['Alt+Shift+J'] },
     { group: 'Studio Tools', label: 'Gain Staging & Headroom Assistant', keys: '⌥⇧W', binds: ['Alt+Shift+W'] },
+    { group: 'Studio Tools', label: 'MIDI Humanize, Strum & Scale-Snap', keys: '⌥⇧Z', binds: ['Alt+Shift+Z'] },
     { group: 'Studio Tools', label: 'Strip Silence & Dynamic Split', keys: '⌃X', binds: ['Ctrl+X'] },
 
     /* Browser */

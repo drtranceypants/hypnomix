@@ -256,6 +256,9 @@
     add('act:gainStaging', 'Studio', 'Gain Staging & Headroom Assistant', 'Visualize per-track peak headroom against -6/-12/-18 dB targets and proportionally trim all faders in 1 undo step', '⌥⇧W', 'gain staging headroom trim normalize faders clipping mix level', () => {
       if (HX.gainStaging && typeof HX.gainStaging.toggle === 'function') HX.gainStaging.toggle();
     });
+    add('act:midiHumanize', 'Studio', 'MIDI Humanize, Strum & Scale-Snap', 'Humanize MIDI timing & velocity, strum chords, adjust legato/staccato gate, octave shift, or snap notes to Song Key', '⌥⇧Z', 'midi humanize strum chord scale snap quantize legato staccato octave feel', () => {
+      if (HX.midiHumanize && typeof HX.midiHumanize.toggle === 'function') HX.midiHumanize.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });
