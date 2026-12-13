@@ -22,6 +22,7 @@ TESTS = [
     "tests/test_arranger_vca_notes_browser.py",
     "tests/test_tuner_gen_browser.py",
     "tests/test_master_analyzer_browser.py",
+    "tests/test_tempo_calc_browser.py",
     "tests/test_interactive_controls_ci_v180.py",
 ]
 

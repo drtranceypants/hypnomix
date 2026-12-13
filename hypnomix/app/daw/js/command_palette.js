@@ -220,6 +220,9 @@
     add('act:masterAnalyzer', 'Metering', 'Master Analyzer & Loudness Studio', '48-band spectrum with genre tonal targets, stereo vectorscope, phase correlation & 60s LUFS history', '⌥⇧M', 'analyzer spectrum goniometer vectorscope phase correlation lufs loudness meter mastering', () => {
       if (HX.masterAnalyzer && typeof HX.masterAnalyzer.toggle === 'function') HX.masterAnalyzer.toggle();
     });
+    add('act:tempoCalc', 'Utility', 'Delay & Reverb BPM Calculator', 'Tempo-synced delay ms/Hz table, reverb pre-delay/decay times & sample pitch-BPM converter', '⌥⇧D', 'delay reverb bpm calculator ms hz dotted triplet predelay pitch stretch tempo', () => {
+      if (HX.tempoCalc && typeof HX.tempoCalc.toggle === 'function') HX.tempoCalc.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });
