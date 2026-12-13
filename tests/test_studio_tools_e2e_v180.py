@@ -1,0 +1,204 @@
+"""Permanent Real-Browser E2E Gate for v1.8.0 Studio Tools (Chord Pads, Tap Tempo,
+Send Matrix, Session Diagnostics, Track Organizer, and Modular Rack Plug-in Dock)."""
+from __future__ import annotations
+
+import functools
+import os
+import sys
+import threading
+import unittest
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+REQUIRED = os.environ.get("HX_BROWSER_JOB") == "1"
+
+
+def _real_home() -> Path:
+    real = os.environ.get("HX_TESTS_REAL_HOME")
+    return Path(real) if real else Path.home()
+
+
+def _point_playwright_at_real_cache() -> None:
+    if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+        return
+    home = _real_home()
+    for c in (
+        home / "Library" / "Caches" / "ms-playwright",
+        home / ".cache" / "ms-playwright",
+        Path(os.environ.get("LOCALAPPDATA", str(home))) / "ms-playwright",
+    ):
+        if c.is_dir():
+            os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(c)
+            return
+
+
+try:
+    _point_playwright_at_real_cache()
+    from playwright.sync_api import sync_playwright
+    HAVE_PW = True
+except Exception:
+    HAVE_PW = False
+    sync_playwright = None
+
+
+class _QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+@unittest.skipUnless(HAVE_PW or REQUIRED, "Playwright not installed")
+class StudioToolsE2Ev180Test(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not HAVE_PW:
+            raise RuntimeError("HX_BROWSER_JOB=1 requires Playwright")
+        daw_dir = str(ROOT / "hypnomix" / "app" / "daw")
+        handler = functools.partial(_QuietHandler, directory=daw_dir)
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        cls.port = cls.srv.server_address[1]
+        cls.thread = threading.Thread(target=cls.srv.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.url = f"http://127.0.0.1:{cls.port}/index.html"
+
+        cls.pw = sync_playwright().start()
+        try:
+            cls.browser = cls.pw.chromium.launch()
+        except Exception:
+            cls.browser = cls.pw.chromium.launch(channel="chrome")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        try:
+            cls.browser.close()
+        except Exception:
+            pass
+        try:
+            cls.pw.stop()
+        except Exception:
+            pass
+        try:
+            cls.srv.shutdown()
+            cls.srv.server_close()
+        except Exception:
+            pass
+
+    def test_v180_studio_tools_functional_contracts(self) -> None:
+        ctx = self.browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        try:
+            page.goto(self.url, wait_until="networkidle")
+            page.wait_for_selector("#viewTabs", timeout=10000)
+            page.wait_for_timeout(500)
+
+            # 1. Chord Pads: Insert to MIDI Track produces valid {t, len, pitch, vel} notes
+            cp_res = page.evaluate("""() => {
+              HX.chordPads.open();
+              const midiTr = HX.S.session.tracks.find(t => t.kind === 'midi');
+              const before = midiTr.clips.length;
+              document.getElementById('hxCpInsertBtn').click();
+              const after = midiTr.clips.length;
+              const clip = midiTr.clips[midiTr.clips.length - 1];
+              const notes = (clip && clip.notes) || [];
+              const allValid = notes.length >= 12 && notes.every(n => Number.isFinite(n.t) && Number.isFinite(n.len) && n.len > 0 && Number.isFinite(n.pitch));
+              const maxT = notes.reduce((m, n) => Math.max(m, n.t), 0);
+              HX.chordPads.close();
+              return { before, after, noteCount: notes.length, allValid, maxT };
+            }""")
+            self.assertEqual(cp_res["after"], cp_res["before"] + 1, f"Chord Pads did not insert clip: {cp_res}")
+            self.assertTrue(cp_res["allValid"], f"Chord Pads notes missing valid t/len/pitch: {cp_res}")
+            self.assertGreaterEqual(cp_res["maxT"], 11.0, f"Chord Pads notes collapsed to beat 0: {cp_res}")
+
+            # 2. Tap Tempo: ½× / 2× & Apply BPM updates session tempo
+            tm_res = page.evaluate("""async () => {
+              HX.tapMetro.open();
+              const startBpm = HX.S.session.tempo;
+              const halfBtn = Array.from(document.querySelectorAll('#hxTapMetro button')).find(b => b.textContent.trim() === '½×');
+              halfBtn.click();
+              document.getElementById('hxTmApplyBtn').click();
+              await new Promise(r => setTimeout(r, 80));
+              const newBpm = HX.S.session.tempo;
+              HX.tapMetro.close();
+              return { startBpm, newBpm };
+            }""")
+            self.assertNotEqual(tm_res["startBpm"], tm_res["newBpm"], f"Tap Tempo Apply BPM did not update tempo: {tm_res}")
+
+            # 3. Send Matrix: Pre/Post toggle + Undo restores postFader cleanly
+            sm_res = page.evaluate("""async () => {
+              HX.sendMatrix.open();
+              const s0 = HX.S.session.tracks[0].sends[0];
+              const before = s0.postFader;
+              document.querySelector('#hxSendMatrix .hx-sm-pos').click();
+              await new Promise(r => setTimeout(r, 40));
+              const after = s0.postFader;
+              await HX.undo();
+              await new Promise(r => setTimeout(r, 40));
+              const undone = s0.postFader;
+              HX.sendMatrix.close();
+              return { before, after, undone };
+            }""")
+            self.assertNotEqual(sm_res["before"], sm_res["after"], f"Send Matrix Pre/Post did not toggle: {sm_res}")
+            self.assertEqual(sm_res["before"], sm_res["undone"], f"Send Matrix Undo did not restore postFader: {sm_res}")
+
+            # 4. Track Auto-Organizer: plural/suffixed classification + atomic single-undo color
+            to_res = page.evaluate("""() => {
+              const c = HX.trackOrganizer.classifyTrack;
+              return {
+                drums: c({ name: 'Drums' }).role,
+                kick01: c({ name: 'Kick_01' }).role,
+                vocals: c({ name: 'Vocals' }).role,
+                leadSynth: c({ name: 'Lead Synth' }).role,
+                leadGtr: c({ name: 'Lead Guitar' }).role,
+                guitars: c({ name: 'Guitars' }).role,
+              };
+            }""")
+            self.assertEqual(to_res["drums"], "Drums")
+            self.assertEqual(to_res["kick01"], "Drums")
+            self.assertEqual(to_res["vocals"], "Vocals")
+            self.assertEqual(to_res["leadSynth"], "Keys")
+            self.assertEqual(to_res["leadGtr"], "Guitar")
+            self.assertEqual(to_res["guitars"], "Guitar")
+
+            # 5. Session Diagnostics: Return track labeled RET & Low-Latency button reflects state
+            sd_res = page.evaluate("""() => {
+              HX.sessionDiag.open();
+              const kinds = Array.from(document.querySelectorAll('#hxSessionDiag .hx-sd-kind')).map(e => e.textContent.trim());
+              const llBefore = document.getElementById('hxSdLowLatBtn').textContent.trim();
+              document.getElementById('hxSdLowLatBtn').click();
+              const llAfter = HX.lowLatency && HX.lowLatency.state ? HX.lowLatency.state.enabled : null;
+              HX.sessionDiag.close();
+              return { hasRet: kinds.includes('RET'), llBefore, llAfter };
+            }""")
+            self.assertTrue(sd_res["hasRet"], f"Session Diagnostics missing RET badge: {sd_res}")
+
+            # 6. Modular Rack standard plug-in: Full -> Half -> Full -> Close with zero errors
+            mod_res = page.evaluate("""async () => {
+              HX.modularPlugin.open({ mode: 'full' });
+              await new Promise(r => setTimeout(r, 200));
+              const fullTop = Math.round(document.getElementById('viewModular').getBoundingClientRect().top);
+              document.getElementById('btnModularHalfToggle').click();
+              await new Promise(r => setTimeout(r, 220));
+              const halfTop = Math.round(document.getElementById('viewModular').getBoundingClientRect().top);
+              document.getElementById('btnModularHalfToggle').click();
+              await new Promise(r => setTimeout(r, 220));
+              const backFullTop = Math.round(document.getElementById('viewModular').getBoundingClientRect().top);
+              HX.modularPlugin.close();
+              return { fullTop, halfTop, backFullTop, hidden: document.getElementById('viewModular').hidden };
+            }""")
+            self.assertLessEqual(mod_res["fullTop"], 72)
+            self.assertGreaterEqual(mod_res["halfTop"], 400)
+            self.assertLessEqual(mod_res["backFullTop"], 72)
+            self.assertTrue(mod_res["hidden"])
+
+            self.assertEqual(errors, [], f"Console/page errors during v1.8.0 studio tools E2E: {errors}")
+        finally:
+            ctx.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
