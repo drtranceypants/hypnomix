@@ -163,6 +163,35 @@ class FullApp7Views8MenusAndCamelotTest(unittest.TestCase):
         page.wait_for_selector("#hxTrackOrgDrawer", state="hidden", timeout=3000)
         page.keyboard.press("Alt+Shift+KeyO")
         page.wait_for_selector("#hxTrackOrgDrawer:not([hidden])", state="visible", timeout=3000)
+        page.keyboard.press("Escape")
+
+        # 5. Narrow laptop viewport (1024x700) bounds & zero-clipping check for all 11 studio drawers
+        page.set_viewport_size({"width": 1024, "height": 700})
+        drawer_issues = page.evaluate("""() => {
+          const list = [
+            ['stepSequencer', '.hx-seq-drawer'], ['refDeck', '.hx-ref-drawer'],
+            ['masterAnalyzer', '#hxMasterAnalyzerDrawer'], ['tunerGen', '#hxTunerDrawer'],
+            ['tempoCalc', '#hxTempoCalcDrawer'], ['camelotWheel', '#hxCamelotDrawer'],
+            ['arrangeSections', '.hx-sec-drawer'], ['vcaGang', '.hx-vca-drawer'],
+            ['mixNotes', '.hx-notes-drawer'], ['trackFreeze', '.hx-frz-drawer'],
+            ['trackOrganizer', '#hxTrackOrgDrawer'],
+          ];
+          const bad = [];
+          for (const [api, sel] of list) {
+            const mod = HX[api];
+            if (!mod || !mod.open) { bad.push(api + ':missing'); continue; }
+            mod.open();
+            const d = document.querySelector(sel);
+            if (!d || d.hidden) { bad.push(api + ':hidden'); continue; }
+            const r = d.getBoundingClientRect();
+            if (r.left < -2 || r.top < -2 || r.right > window.innerWidth + 2 || r.bottom > window.innerHeight + 2) {
+              bad.push(api + ':oob');
+            }
+            mod.close();
+          }
+          return bad;
+        }""")
+        self.assertEqual(drawer_issues, [], f"Narrow viewport drawer issues: {drawer_issues}")
 
         self.assertEqual(errors, [], f"Console/page errors: {errors}")
 
