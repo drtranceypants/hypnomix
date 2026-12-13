@@ -442,7 +442,7 @@
     { group: 'Editing', label: 'Import audio', keys: 'drop files', binds: [] },
 
     /* Views */
-    { group: 'Views', label: 'Arrange · Session · Mixer · Review · Record · DJ · Compose · Modular · Looper', keys: '⌘1 ⌘2 ⌘3 ⌘4 ⌘5 ⌘6 ⌘7 ⌘8 ⌘9', binds: ['Mod+1', 'Mod+2', 'Mod+3', 'Mod+4', 'Mod+5', 'Mod+6', 'Mod+7', 'Mod+8', 'Mod+9'] },
+    { group: 'Views', label: 'Arrange · Session · Mixer · Review · Record · DJ · Compose · Remix · Looper', keys: '⌘1 ⌘2 ⌘3 ⌘4 ⌘5 ⌘6 ⌘7 ⌘8 ⌘9', binds: ['Mod+1', 'Mod+2', 'Mod+3', 'Mod+4', 'Mod+5', 'Mod+6', 'Mod+7', 'Mod+8', 'Mod+9'] },
     { group: 'Views', label: 'Switch Arrange / Session', action: 'switchView', keys: 'Tab  (⌥Tab)', binds: ['Tab', 'Alt+Tab'] },
     { group: 'Views', label: 'Zoom in / out in time', keys: '+ −  (pinch, ⌘-scroll)', binds: ['+', '=', '-', '_'] },
     { group: 'Views', label: 'Zoom to selection / fit the song', keys: 'Z', binds: ['Z'] },
@@ -573,29 +573,6 @@
     { group: 'Review', label: 'Approve · skip · change', keys: 'Y N C  (or A S C)', binds: ['Y', 'N', 'C'] },
     { group: 'Review', label: 'A/B', keys: 'B', binds: ['B'] },
     { group: 'Review', label: 'Play from finding', keys: 'P', binds: ['P'] },
-
-    /* Studio Tools (v1.8.0) */
-    { group: 'Studio Tools', label: 'Polyrhythmic Step Sequencer', keys: '⌥⇧Q', binds: [] },
-    { group: 'Studio Tools', label: 'Reference A/B Deck', keys: '⌥⇧R', binds: [] },
-    { group: 'Studio Tools', label: 'Arranger Sections & Song Blocks', keys: '⌥⇧A', binds: [] },
-    { group: 'Studio Tools', label: 'VCA & Fader Gang Studio', keys: '⌥⇧G', binds: [] },
-    { group: 'Studio Tools', label: 'Mix Notes & Session Checklist', keys: '⌥⇧N', binds: [] },
-    { group: 'Studio Tools', label: 'Track Freeze & CPU Saver', keys: '⌥⇧F', binds: [] },
-    { group: 'Studio Tools', label: 'Chromatic Tuner & Signal Generator', keys: '⌥⇧U', binds: [] },
-    { group: 'Studio Tools', label: 'Master Analyzer & Loudness Studio', keys: '⌥⇧M', binds: [] },
-    { group: 'Studio Tools', label: 'Delay & Reverb BPM Calculator', keys: '⌥⇧D', binds: [] },
-    { group: 'Studio Tools', label: 'Camelot Wheel & Harmonic Compass', keys: '⌥⇧K', binds: [] },
-    { group: 'Studio Tools', label: 'Track Auto-Organizer & Hygiene', keys: '⌥⇧O', binds: [] },
-    { group: 'Studio Tools', label: 'BPM Speed Trainer & Practice Loop', keys: '⌥⇧B', binds: [] },
-    { group: 'Studio Tools', label: 'Mix Snapshots A/B/C/D', keys: '⌥⇧X', binds: [] },
-    { group: 'Studio Tools', label: 'Frequency & EQ Reference Guide', keys: '⌥⇧E', binds: [] },
-    { group: 'Studio Tools', label: 'Monitor Translation & Mono Check', keys: '⌥⇧L', binds: [] },
-    { group: 'Studio Tools', label: 'Session Diagnostics & Latency Manager', keys: '⌥⇧I', binds: [] },
-    { group: 'Studio Tools', label: 'Send & Sidechain Routing Matrix', keys: '⌥⇧Y', binds: [] },
-    { group: 'Studio Tools', label: 'Chord Pads & Progression Builder', keys: '⌥⇧C', binds: [] },
-    { group: 'Studio Tools', label: 'Tap Tempo & Metronome Studio', keys: '⌥⇧J', binds: [] },
-    { group: 'Studio Tools', label: 'Gain Staging & Headroom Assistant', keys: '⌥⇧W', binds: [] },
-    { group: 'Studio Tools', label: 'MIDI Humanize, Strum & Scale-Snap', keys: '⌥⇧Z', binds: [] },
 
     /* Interface */
     { group: 'Interface', label: 'MIDI Map mode (Live-style keymap)', keys: '⌘M', binds: ['Mod+M'] },

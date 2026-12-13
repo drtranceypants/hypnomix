@@ -561,12 +561,24 @@ class TestDawRemixModeBackend(unittest.TestCase):
         })
         self.assertTrue(r["ok"])
         ps = r.get("prompt_steering") or {}
-        self.assertIn("reverse_swells", r["techniques"])
+        self.assertIn("reverse_pad_swells", r["techniques"])
+        self.assertIn("reverse_guitar_swells", r["techniques"])
         self.assertIn("strings_violin_loops", r["techniques"])
         self.assertIn("tape_flutter", r["techniques"])
         self.assertIn("stutter_gate", r["selective_fx"])
         self.assertIn("dub_delay_throws", r["selective_fx"])
         self.assertEqual(ps.get("reverb_bias"), "neutral")
+
+        # "washout" must NOT falsely trigger reverb_bias="lush", and wobble maps to canonical "dubstep_wobble_fill"
+        r_wo = DR.build_remix({
+            "genre": "sample_flip",
+            "bpm": 120,
+            "bars": 16,
+            "selective_fx": ["filter_sweep"],
+            "custom_prompt": "big washout riser into dubstep wobble drop",
+        })
+        self.assertEqual(r_wo["prompt_steering"]["reverb_bias"], "neutral")
+        self.assertIn("dubstep_wobble_fill", r_wo["selective_fx"])
 
         # Explicitly disabling all FX with selective_fx=[] must still be respected even with prompt keywords
         r_dry = DR.build_remix({

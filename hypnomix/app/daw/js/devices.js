@@ -448,7 +448,7 @@
     root.append(chain);
     chain.addEventListener('contextmenu', (e) => {
       if (e.defaultPrevented || !HX.openContextMenu) return;
-      if (e.target && e.target.closest && e.target.closest('input, textarea, select, canvas, .dev-title')) return;
+      if (e.target && e.target.closest && e.target.closest('input, textarea, select, canvas, button, .dev, .dev-t, .dev-b, .rack-macros-panel, .rack-chains-panel')) return;
       const t = HX.track ? HX.track(S.ui && S.ui.trackId) : null;
       if (!t || (S.ui && S.ui.bottom !== 'devices')) return;
       e.preventDefault();
@@ -459,7 +459,7 @@
         HX.openDevicePicker && { label: 'Add Plug-in / Device…', run: () => HX.openDevicePicker(t, chain) },
         HX.modularPlugin && { label: 'Open Modular Rack Plug-in', run: () => HX.modularPlugin.open({ mode: 'half' }) },
         { sep: true },
-        HX.macros && typeof HX.macros.toggleOpen === 'function' && { label: 'Toggle Macro Knobs (1–16)', run: () => HX.macros.toggleOpen(t) },
+        !t.isMaster && HX.macros && typeof HX.macros.toggleOpen === 'function' && { label: 'Toggle Macro Knobs (1–16)', run: () => HX.macros.toggleOpen(t) },
         HX.racks && HX.racks.isSupported && HX.racks.isSupported(t) && { label: 'Toggle Parallel Rack Chains', run: () => HX.racks.toggleOpen(t) },
         { sep: true },
         HX.gainStaging && { label: 'Gain Staging & Headroom…', kbd: '⌥⇧W', run: () => HX.gainStaging.open() },

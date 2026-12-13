@@ -1149,7 +1149,8 @@ def _interpret_custom_prompt(prompt: str) -> Dict[str, Any]:
     reverb_bias = "neutral"
 
     if any(k in low for k in ("reverse", "swell", "backwards")):
-        extra_techniques.append("reverse_swells")
+        extra_techniques.append("reverse_pad_swells")
+        extra_techniques.append("reverse_guitar_swells")
     if any(k in low for k in ("vocal chop", "chopped vocal", "vox chop")):
         extra_techniques.append("vocal_chops")
     if any(k in low for k in ("string", "violin", "cello", "orchestr")):
@@ -1159,7 +1160,7 @@ def _interpret_custom_prompt(prompt: str) -> Dict[str, Any]:
     if any(k in low for k in ("tape", "lofi", "lo-fi", "vinyl", "analog", "warm")):
         extra_techniques.append("tape_flutter")
     if any(k in low for k in ("wide", "stereo", "haas", "pan")):
-        extra_techniques.append("beat_shifted_stereo")
+        extra_techniques.append("beat_shifted_layers")
 
     if any(k in low for k in ("stutter", "glitch", "gate")):
         extra_fx.append("stutter_gate")
@@ -1172,13 +1173,13 @@ def _interpret_custom_prompt(prompt: str) -> Dict[str, Any]:
     if any(k in low for k in ("washout", "riser", "build")):
         extra_fx.append("washout_riser")
     if any(k in low for k in ("wobble", "dubstep", "growl", "riddim")):
-        extra_fx.append("dj_wobble_fill")
+        extra_fx.append("dubstep_wobble_fill")
     if any(k in low for k in ("distort", "saturat", "crunch", "grit")):
         extra_fx.append("drive_crunch")
 
     if any(k in low for k in ("dry", "tight", "punchy", "intimate")):
         reverb_bias = "dry"
-    elif any(k in low for k in ("lush", "cathedral", "ambient", "wash", "hall", "shimmer")):
+    elif any(k in low for k in ("lush", "cathedral", "ambient", "hall", "shimmer")) or re.search(r"\bwash\b", low):
         reverb_bias = "lush"
         extra_techniques.append("match_reverb_fx")
 
@@ -5393,6 +5394,20 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     minor = DG._is_minor_like(scale_name)
     prog = list(sub["prog_minor"] if minor else sub["prog_major"])
 
+    custom_prompt = str(body.get("custom_prompt") or "").strip()[:500]
+    prompt_steering = _interpret_custom_prompt(custom_prompt)
+    if prompt_steering:
+        for t_id in prompt_steering.get("extra_techniques", []):
+            if t_id not in techniques:
+                techniques.append(t_id)
+        if prompt_steering.get("variation_delta"):
+            variation_amount = max(0.1, min(1.0, round(variation_amount + float(prompt_steering["variation_delta"]), 2)))
+            variation_explicit = True
+        if prompt_steering.get("reverb_bias") == "dry" and "match_original_levels_fx" not in body:
+            match_original_levels_fx = False
+        elif prompt_steering.get("reverb_bias") == "lush":
+            match_original_levels_fx = True
+
     base_seed = f"{genre_id}|{sub_id}|{root_name}|{scale_name}|{bars}|{target_bpm:.1f}|{wobble_rate}|{drum_groove_mode}"
     if variation_explicit or remix_version > 1 or structure_mode != "keep_structure":
         base_seed = f"{base_seed}|v={variation_amount:.2f}|rv={remix_version}|sm={structure_mode}"
@@ -5663,19 +5678,10 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     companion_balance = str(body.get("companion_balance") or "tucked").strip().lower()
     if companion_balance not in ("tucked", "balanced", "replace"):
         companion_balance = "tucked"
-    custom_prompt = str(body.get("custom_prompt") or "").strip()[:500]
-    prompt_steering = _interpret_custom_prompt(custom_prompt)
-    if prompt_steering:
-        for t_id in prompt_steering.get("extra_techniques", []):
-            if t_id not in techniques:
-                techniques.append(t_id)
-        # Only add prompt-inferred selective FX if the user didn't explicitly disable all FX with []
-        if not (isinstance(raw_sel_fx, list) and len(raw_sel_fx) == 0):
-            for fx_id in prompt_steering.get("extra_selective_fx", []):
-                if fx_id not in selective_fx:
-                    selective_fx.append(fx_id)
-        if prompt_steering.get("variation_delta"):
-            variation_amount = max(0.1, min(1.0, round(variation_amount + float(prompt_steering["variation_delta"]), 2)))
+    if prompt_steering and not (isinstance(raw_sel_fx, list) and len(raw_sel_fx) == 0):
+        for fx_id in prompt_steering.get("extra_selective_fx", []):
+            if fx_id not in selective_fx:
+                selective_fx.append(fx_id)
     selective_fx_plan = _build_selective_fx_plan(
         sections=sections,
         selective_fx=selective_fx,

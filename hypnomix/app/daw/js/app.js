@@ -1082,6 +1082,19 @@
     openTopMenu(m);
     return !m.pop.hidden;
   };
+  HX.openFileMenuPopover = function () {
+    const m = topMenus.find((x) => x && x.pop && x.pop.id === 'filePop');
+    if (!m) return false;
+    const r = m.btn && m.btn.getBoundingClientRect ? m.btn.getBoundingClientRect() : null;
+    if (!r || (r.width === 0 && r.height === 0)) {
+      if (m.pop.parentNode !== document.body) document.body.appendChild(m.pop);
+      m._forceAnchor = HX.$('#topbarLeft') || HX.$('#topbar') || true;
+    } else {
+      m._forceAnchor = null;
+    }
+    openTopMenu(m);
+    return !m.pop.hidden;
+  };
   const isInsideTopMenuClick = (ev) => {
     if (ev && typeof ev.composedPath === 'function') {
       const path = ev.composedPath();

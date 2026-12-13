@@ -4913,6 +4913,49 @@
     });
   }
 
+  function attachTrackColMenu(colH, t) {
+    colH.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (!HX.openContextMenu) return;
+      HX.select(t.id);
+      HX.openContextMenu(e.clientX, e.clientY, [
+        { header: t.name },
+        HX.askAIForSelection && { label: '✦ Ask AI about ' + t.name + '…', run: () => HX.askAIForSelection({ kind: 'track', track: t }) },
+        { sep: true },
+        { label: 'Rename Track', kbd: '⌘R', run: () => HX.renameSelectedTrack && HX.renameSelectedTrack() },
+        { label: 'Stop Track Clips', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
+        { label: t.mute ? 'Unmute Track' : 'Mute Track', checked: !!t.mute, run: () => HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name) },
+        { label: t.solo ? 'Unsolo Track' : 'Solo Track', checked: !!t.solo, run: () => HX.soloTrack && HX.soloTrack(t, false) },
+        { sep: true },
+        HX.gainStaging && { label: 'Gain Staging & Headroom…', kbd: '⌥⇧W', run: () => HX.gainStaging.open() },
+        HX.sendMatrix && { label: 'Send & Sidechain Matrix…', kbd: '⌥⇧Y', run: () => HX.sendMatrix.open() },
+        { label: 'Insert Audio Track', kbd: '⌘T', run: () => HX.addTrack && HX.addTrack('audio') },
+        { label: 'Insert MIDI Track', kbd: '⇧⌘T', run: () => HX.addTrack && HX.addTrack('midi') },
+        { sep: true },
+        { swatches: HX.STUDIO_COLORS, active: t.color, onPick: (col) => HX.edit({ trackId: t.id, param: 'color' }, col, t.name + ' color') },
+        { label: 'Delete Track', danger: true, run: () => HX.deleteTrack && HX.deleteTrack(t) },
+      ], t.name + ' options');
+    });
+  }
+
+  function attachReturnColMenu(retH, rt, ri) {
+    retH.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (!HX.openContextMenu) return;
+      HX.select(rt.id);
+      HX.openContextMenu(e.clientX, e.clientY, [
+        { header: rt.name + ' (Return ' + String.fromCharCode(65 + ri) + ')' },
+        HX.askAIForSelection && { label: '✦ Ask AI about ' + rt.name + '…', run: () => HX.askAIForSelection({ kind: 'track', track: rt }) },
+        { sep: true },
+        { label: 'Rename Return', kbd: '⌘R', run: () => HX.renameSelectedTrack && HX.renameSelectedTrack() },
+        { label: rt.mute ? 'Unmute Return' : 'Mute Return', checked: !!rt.mute, run: () => HX.edit({ trackId: rt.id, param: 'mute' }, !rt.mute, (rt.mute ? 'Unmute ' : 'Mute ') + rt.name) },
+        { label: rt.solo ? 'Unsolo Return' : 'Solo Return', checked: !!rt.solo, run: () => HX.soloTrack && HX.soloTrack(rt, false) },
+        HX.sendMatrix && { sep: true },
+        HX.sendMatrix && { label: 'Send & Sidechain Matrix…', kbd: '⌥⇧Y', run: () => HX.sendMatrix.open() },
+      ], rt.name + ' return options');
+    });
+  }
+
   function draw() {
     cells = [];
     engine = live();
@@ -4930,47 +4973,12 @@
     const hdrRow = h('div.sg-row', { role: 'row' });
     tracks.forEach((t) => {
       const colH = makeColHead(t, t.name + ' · click to select (shift-click a range, ⌘-click one more)');
-      colH.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        if (!HX.openContextMenu) return;
-        HX.select(t.id);
-        HX.openContextMenu(e.clientX, e.clientY, [
-          { header: t.name },
-          HX.askAIForSelection && { label: '✦ Ask AI about ' + t.name + '…', run: () => HX.askAIForSelection({ kind: 'track', track: t }) },
-          { sep: true },
-          { label: 'Rename Track', kbd: '⌘R', run: () => HX.renameSelectedTrack && HX.renameSelectedTrack() },
-          { label: 'Stop Track Clips', run: () => HX.stopTrackClip && HX.stopTrackClip(t.id) },
-          { label: t.mute ? 'Unmute Track' : 'Mute Track', checked: !!t.mute, run: () => HX.edit({ trackId: t.id, param: 'mute' }, !t.mute, (t.mute ? 'Unmute ' : 'Mute ') + t.name) },
-          { label: t.solo ? 'Unsolo Track' : 'Solo Track', checked: !!t.solo, run: () => HX.soloTrack && HX.soloTrack(t, false) },
-          { sep: true },
-          HX.gainStaging && { label: 'Gain Staging & Headroom…', kbd: '⌥⇧W', run: () => HX.gainStaging.open() },
-          HX.sendMatrix && { label: 'Send & Sidechain Matrix…', kbd: '⌥⇧Y', run: () => HX.sendMatrix.open() },
-          { label: 'Insert Audio Track', kbd: '⌘T', run: () => HX.addTrack && HX.addTrack('audio') },
-          { label: 'Insert MIDI Track', kbd: '⇧⌘T', run: () => HX.addTrack && HX.addTrack('midi') },
-          { sep: true },
-          { swatches: HX.STUDIO_COLORS, active: t.color, onPick: (col) => HX.edit({ trackId: t.id, param: 'color' }, col, t.name + ' color') },
-          { label: 'Delete Track', danger: true, run: () => HX.deleteTrack && HX.deleteTrack(t) },
-        ], t.name + ' options');
-      });
+      attachTrackColMenu(colH, t);
       hdrRow.append(colH);
     });
     rets.forEach((rt, ri) => {
       const retH = makeColHead(rt, rt.name + ' · Return ' + String.fromCharCode(65 + ri) + ' · click to select');
-      retH.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        if (!HX.openContextMenu) return;
-        HX.select(rt.id);
-        HX.openContextMenu(e.clientX, e.clientY, [
-          { header: rt.name + ' (Return ' + String.fromCharCode(65 + ri) + ')' },
-          HX.askAIForSelection && { label: '✦ Ask AI about ' + rt.name + '…', run: () => HX.askAIForSelection({ kind: 'track', track: rt }) },
-          { sep: true },
-          { label: 'Rename Return', kbd: '⌘R', run: () => HX.renameSelectedTrack && HX.renameSelectedTrack() },
-          { label: rt.mute ? 'Unmute Return' : 'Mute Return', checked: !!rt.mute, run: () => HX.edit({ trackId: rt.id, param: 'mute' }, !rt.mute, (rt.mute ? 'Unmute ' : 'Mute ') + rt.name) },
-          { label: rt.solo ? 'Unsolo Return' : 'Solo Return', checked: !!rt.solo, run: () => HX.soloTrack && HX.soloTrack(rt, false) },
-          HX.sendMatrix && { sep: true },
-          HX.sendMatrix && { label: 'Send & Sidechain Matrix…', kbd: '⌥⇧Y', run: () => HX.sendMatrix.open() },
-        ], rt.name + ' return options');
-      });
+      attachReturnColMenu(retH, rt, ri);
       hdrRow.append(retH);
     });
     hdrRow.append(scenesHeaderCell());
@@ -5118,9 +5126,15 @@
     grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};
     const frag = makeBatch(grid);
     const hdrRow = h('div.sg-row', { role: 'row' });
-    tracks.forEach((t) => hdrRow.append(makeColHead(t, t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)')));
+    tracks.forEach((t) => {
+      const colH = makeColHead(t, t.name + ' · click to select, shift-click a range, ⌘-click one more (its regions show under the grid, to drag into a slot)');
+      attachTrackColMenu(colH, t);
+      hdrRow.append(colH);
+    });
     rets.forEach((rt, ri) => {
-      hdrRow.append(makeColHead(rt, rt.name + ' · Return ' + String.fromCharCode(65 + ri) + ' · click to select'));
+      const retH = makeColHead(rt, rt.name + ' · Return ' + String.fromCharCode(65 + ri) + ' · click to select');
+      attachReturnColMenu(retH, rt, ri);
+      hdrRow.append(retH);
     });
     hdrRow.append(scenesHeaderCell());
     frag.append(hdrRow);

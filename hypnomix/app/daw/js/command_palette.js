@@ -272,8 +272,12 @@
       else HX.askAIForSelection({ kind: 'song' });
     });
     add('act:openRecent', 'File', 'Open Recent & Autosaved Sessions', 'Browse recent sets, crash-recovery (.pending), autosaves (.bak), and snapshots', '', 'open recent autosave recovery crash backup snapshot file menu', () => {
-      const btn = HX.$ && HX.$('#btnFileMenu');
-      if (btn) btn.click();
+      if (typeof HX.openFileMenuPopover === 'function') {
+        HX.openFileMenuPopover();
+      } else {
+        const btn = HX.$ && HX.$('#btnFileMenu');
+        if (btn) btn.click();
+      }
     });
     [
       ['all', 'Show All Tracks', 'Clear active track role filter'],
