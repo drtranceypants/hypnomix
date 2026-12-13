@@ -5,6 +5,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-13
+
+Hotfix release resolving native VST3 plugin activation & Master Listen freezes across **HypnoMaster**, **HypnoChannel**, **HypnoVocal**, **HypnoBalance**, **HypnoHarmony**, and **The Hypnotizer**, plus HypnoDAW UI device-activation re-entrancy guards.
+
+### Fixed
+- **HypnoMaster & Hypno Suite VST3 Audio-Thread Deadlock (`clap-wrapper` `tail_changed()`):** patched `ClapAsVst3::tail_changed()` so tail updates never synchronously call `IComponentHandler::restartComponent(kLatencyChanged)` from the real-time audio thread (which previously forced the engine's disk-streaming butler thread into mid-playback `deactivate(); activate()` loops when activating `HypnoMaster`, finishing **Master Listen**, or adjusting release/decay on multi-track sessions).
+- **Safe `pl_activate()` State Preservation (HypnoRack & The Hypnotizer):** preserved the live lock-free SPSC GUI queue (`gui_q`) and avoided zeroing active analyzer/queue structs across same-sample-rate reactivations so activating a plugin while its editor window is open cannot corrupt main-thread telemetry reads.
+- **Native macOS `WKWebView` Telemetry Backpressure:** guarded the 30 Hz `NSTimer` `evaluateJavaScript` telemetry loop in `hr_gui_macos.mm` with an in-flight completion latch and closing check to prevent unbounded WebContent IPC pile-up during heavy multi-track playback.
+- **HypnoDAW Device Rack Power & Native Editor Re-Entrancy Guards (`devices.js`):** added per-device `_editor.busy` and `_onBusy` guards on native plugin editor open/close and power-toggle clicks so rapid clicks cannot stack overlapping `plugin_editor_open` / `plugin_set_enabled` engine calls.
+
 ## [2.0.0] - 2026-12-13
 
 `2.0.0` is a major milestone release adding a full Song Remixer (Remix Mode), Universal Right-Click "Ask AI About Selection", File Menu `Open Recent` & `Autosaved & Recovery Sessions` (macOS native + in-app), Mixer Console Instant Role Filter Pills, HypnoBass Dubstep Mode + Push 3 Remote Controls, The Hypnotizer DJ Dubstep Audio FX, Polyrhythmic Step Sequencer, Loudness-Matched Reference Track A/B Deck, Master Analyzer & Loudness Studio, Chromatic Tuner & Signal Generator, Delay & Reverb BPM Calculator, Arrangement Sections Track, VCA Faders & Gain Staging, MIDI Humanize & Strum, Mix Notes, Track Freeze Manager, Strip Silence, Streaming Loudness & File-Size Preview Export, 13-theme WCAG contrast polish, uniform button corners across every DAW layout, and a broader real-browser CI suite (continuing to bundle **Engine `0.6.0`**).

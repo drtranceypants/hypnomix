@@ -1612,12 +1612,15 @@
       if (sv && sv.sync) sv.sync();
     };
 
-    /* Power / Bypass toggle */
+    /* Power / Bypass toggle (re-entrancy guarded for heavy PDC VST3 plugins like HypnoMaster) */
     const pwrBtn = h('button.dw-pwr-btn' + (d.on ? '.on' : ''), {
       type: 'button',
       'aria-pressed': String(!!d.on),
       title: 'Bypass / Enable ' + d.name,
       onclick: () => {
+        if (d._onBusy) return;
+        d._onBusy = true;
+        setTimeout(() => { d._onBusy = false; }, 220);
         const next = !d.on;
         const op = Object.assign({ trackId: t.id, param: 'devOn', key: di }, d.real ? { pluginIndex: d.index } : null);
         if (HX.edit) HX.edit(op, next, (next ? 'Enable ' : 'Bypass ') + d.name);
@@ -1936,8 +1939,9 @@
       render();
       return;
     }
-    if (!d._editor) d._editor = { hasEditor: true, open: false, loaded: true };
-    if (!d._editor.hasEditor) return;
+    if (!d._editor) d._editor = { hasEditor: true, open: false, loaded: true, busy: false };
+    if (!d._editor.hasEditor || d._editor.busy) return;
+    d._editor.busy = true;
     const pluginIndex = d.real ? d.index : di;
     const nextOpen = !d._editor.open;
     const isNativeEnginePlugin = !!(d.real && HX.mcp && HX.mcp.connected);
@@ -1969,6 +1973,8 @@
         render();
       }
       HX.toast && HX.toast(msg, 3200);
+    } finally {
+      d._editor.busy = false;
     }
   }
   async function openPluginFromMixer(t, d, di) {
@@ -1999,8 +2005,10 @@
     const isNativeEnginePlugin = !!(d.real && HX.mcp && HX.mcp.connected);
     const ext = isExternalPlugin(d);
     if (isNativeEnginePlugin && hasEditorTools() && ext) {
-      if (!d._editor) d._editor = { hasEditor: true, open: false, loaded: true };
+      if (!d._editor) d._editor = { hasEditor: true, open: false, loaded: true, busy: false };
       else d._editor.hasEditor = true;
+      if (d._editor.busy) return;
+      d._editor.busy = true;
       const pluginIndex = d.real ? d.index : devIndex;
       try {
         const r = await callDeviceTool('plugin_editor_open', { track: t.id, plugin: pluginIndex });
@@ -2017,6 +2025,8 @@
         } else {
           HX.toast && HX.toast(msg, 3200);
         }
+      } finally {
+        d._editor.busy = false;
       }
     }
     openBottomChain();
