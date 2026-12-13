@@ -5707,6 +5707,8 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         fx_sparsity = "balanced"
     preserve_editable_tracks = bool(body.get("preserve_editable_tracks", True))
     build_on_existing_tracks = bool(body.get("build_on_existing_tracks", True))
+    staged_intro_outro = bool(body.get("staged_intro_outro", True))
+    sparse_micro_samples = bool(body.get("sparse_micro_samples", True))
     humanized_pitch_timing = bool(body.get("humanized_pitch_timing", False))
     remix_mode = str(body.get("remix_mode") or "studio_deep").strip().lower()
     if remix_mode not in ("live_performance", "studio_deep"):
@@ -5753,6 +5755,15 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "selective_fx_plan": selective_fx_plan,
         "preserve_editable_tracks": preserve_editable_tracks,
         "build_on_existing_tracks": build_on_existing_tracks,
+        "staged_intro_outro": staged_intro_outro,
+        "sparse_micro_samples": sparse_micro_samples,
+        "track_group_plan": [
+            "Original Vocals",
+            "Backing Harmonies",
+            "Drums & Bass",
+            "Guitars / Instruments",
+            "Remix FX",
+        ],
         "humanized_pitch_timing": humanized_pitch_timing,
         "remix_mode": remix_mode,
         "sampler_pad_count": sampler_pad_count,
