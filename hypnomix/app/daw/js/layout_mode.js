@@ -443,6 +443,9 @@
       case 'stem-separate':
         if (typeof HX.openStemSeparate === 'function') HX.openStemSeparate();
         break;
+      case 'ai-arranger':
+        if (typeof HX.openAiArranger === 'function') HX.openAiArranger();
+        break;
       case 'slice-midi':
         if (typeof HX.openSliceMidi === 'function') HX.openSliceMidi();
         break;

@@ -5067,6 +5067,8 @@ def handle_get(path, q, token):
             return DHJ.handle_get(path, q, engine=ENGINE)
         except TypeError:
             return DHJ.handle_get(path, q)
+    if path.startswith("/api/daw/ai/"):
+        return _ai_get(path, q)
     if path == "/api/daw/separate-stems" or path == "/api/daw/separate-stems/status" or path.startswith("/api/daw/separate-stems/"):
         try:
             from hypnomix.app import daw_stems as DSTM
@@ -7207,6 +7209,8 @@ def handle_post(path, body):
         except ImportError:
             return 503, {"ok": False, "error": "HypnoJam backend is not installed"}
         return DHJ.handle_post(path, body, engine=ENGINE)
+    if path.startswith("/api/daw/ai/"):
+        return _ai_post(path, body)
     if path == "/api/daw/separate-stems" or path.startswith("/api/daw/separate-stems/"):
         try:
             from hypnomix.app import daw_stems as DSTM
@@ -7218,6 +7222,59 @@ def handle_post(path, body):
         return DMR.render_and_measure(body, engine=ENGINE)
     if path == "/api/daw/plugins/check-new":
         return check_new_plugins_post(body)
+    return None
+
+
+def _ai_get(path, q):
+    """AI Arranger reads: the model list and the job queue (ai_models.py). Refused in REAPER like the other generative tools."""
+    from hypnomix.app import daw_remix as DR
+    allowed, active_daw = DR.is_generative_allowed(_generative_daw_param(q))
+    if not allowed:
+        return 403, {"ok": False, "error": _REAPER_GENERATIVE_ERROR, "disabled_for_daw": active_daw or "reaper"}
+    try:
+        from hypnomix.app import ai_models as AIM
+    except ImportError:
+        return 503, {"ok": False, "error": "The AI Arranger is not installed"}
+    if path == "/api/daw/ai/models":
+        return 200, AIM.status()
+    if path == "/api/daw/ai/jobs":
+        return 200, {"jobs": AIM.jobs()}
+    if path.startswith("/api/daw/ai/jobs/") and path.count("/") == 5:
+        j = AIM.job(path.rsplit("/", 1)[1])
+        return (200, j) if j else (404, {"ok": False, "error": "no such job"})
+    return None
+
+
+def _ai_post(path, body):
+    """AI Arranger writes: install or stop a model, submit or cancel a job. A ValueError from the modules is the person's
+    mistake (400 with its message); nothing runs unless the person pressed Generate."""
+    payload = body if isinstance(body, dict) else {}
+    blocked = _generative_reaper_gate(payload)
+    if blocked is not None:
+        return blocked
+    try:
+        from hypnomix.app import ai_models as AIM
+    except ImportError:
+        return 503, {"ok": False, "error": "The AI Arranger is not installed"}
+    try:
+        if path == "/api/daw/ai/models/install":
+            return 200, AIM.install(_text(payload, "model", required=False) or "ace-step-1.5")
+        if path == "/api/daw/ai/models/stop":
+            return 200, AIM.stop(_text(payload, "model", required=False))
+        if path == "/api/daw/ai/jobs":
+            kind = payload.get("kind")
+            if kind not in ("add_part", "redo_section"):
+                raise ValueError('"kind" must be "add_part" or "redo_section"')
+            params = payload.get("params")
+            if not isinstance(params, dict):
+                raise ValueError('this request needs "params" (an object)')
+            from hypnomix.app import ai_arranger as AIA
+            AIA.register()
+            return 202, AIM.submit(kind, params)
+        if path.startswith("/api/daw/ai/jobs/") and path.endswith("/cancel") and path.count("/") == 6:
+            return 200, AIM.cancel(path.split("/")[5])
+    except ValueError as e:
+        return 400, {"ok": False, "error": str(e)}
     return None
 
 

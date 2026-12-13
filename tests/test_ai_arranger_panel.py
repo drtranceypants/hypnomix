@@ -1,0 +1,284 @@
+"""AI Arranger panel (js/ai_arranger.js) in node with a stubbed HX, HX.mcp, a fake fetch/HX.api and a tiny fake DOM:
+landing (tracks + imports at the right position, ONE HX.commit), once per job across a reload, Keep, Discard all,
+the Install card, and REAPER hiding the entry. Pattern: tests/test_feat_stem_separation.py."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+JS = ROOT / "hypnomix" / "app" / "daw" / "js" / "ai_arranger.js"
+HTML = ROOT / "hypnomix" / "app" / "daw" / "index.html"
+
+PRELUDE = r"""
+const window = globalThis;
+window.__HX_AIA_NOAUTO = true;
+class Node_ {
+  constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.listeners = {}; this._text = ''; this.hidden = false;
+    this.classList = { add: (c) => { this.cls = (this.cls || '') + ' ' + c; } }; this.style = { setProperty() {} }; this.value = ''; }
+  setAttribute(k, v) { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; if (k === 'checked') this.checked = true; if (k === 'disabled') this.disabled = true; }
+  addEventListener(t, f) { this.listeners[t] = f; }
+  append(...kids) { kids.forEach((k) => this.children.push(typeof k === 'string' ? { text: k, children: [] } : k)); }
+  set innerHTML(v) { this.children = []; }
+  set textContent(v) { this._text = String(v); this.children = []; }
+  get textContent() { return this._text + this.children.map((c) => (c.text != null ? c.text : c.textContent)).join(''); }
+  set id(v) { this._id = v; } get id() { return this._id; }
+}
+const all = (n, out = []) => { out.push(n); (n.children || []).forEach((c) => c.children && all(c, out)); return out; };
+const byAct = (n, act) => all(n).filter((e) => e.attrs && e.attrs['data-act'] === act);
+const click = async (e) => { await e.listeners.click({ target: e }); };
+const document = { body: new Node_('body'), createElement: (t) => new Node_(t), createTextNode: (t) => ({ text: String(t), children: [] }),
+  getElementById: (id) => document._ids[id] || null, _ids: {}, readyState: 'complete' };
+window.document = document;
+const store = {};
+window.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+const HX = window.HX = {
+  h: (sel, attrs, ...kids) => {
+    const m = sel.match(/^([a-z0-9]+)?((?:[.#][\w-]+)*)$/i);
+    const el = document.createElement((m && m[1]) || 'div');
+    if (m && m[2]) m[2].replace(/([.#])([\w-]+)/g, (_, t, n) => { if (t === '.') el.classList.add(n); else el.id = n; });
+    if (attrs) for (const k in attrs) { const v = attrs[k]; if (v == null || v === false) continue;
+      if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k === 'text') el.textContent = v;
+      else el.setAttribute(k, v === true ? '' : v); }
+    for (const k of kids.flat()) if (k != null && k !== false) el.append(k.children ? k : String(k));
+    return el; },
+  S: { session: { name: 'Song', dir: '/songs/Song', tempo: 120, sampleRate: 48000, loop: { on: true, start: 8, end: 16 }, tracks: [
+      { id: 'T1', name: 'Drums', kind: 'audio', clips: [{ id: 'c1', name: 'd', kind: 'audio', start: 0, len: 64, path: '/songs/Song/d.wav', gainDb: 0 }] },
+      { id: 'T2', name: 'Piano', kind: 'audio', clips: [{ id: 'c2', name: 'p', kind: 'audio', start: 0, len: 64, path: '/songs/Song/p.wav', gainDb: 0 }] } ] },
+    ui: {}, history: [] },
+  opHandlers: {}, toast: () => {}, emit: () => {}, log: () => {},
+  track: (id) => HX.S.session.tracks.find((t) => String(t.id) === String(id)),
+};
+const calls = [], commits = [], posts = [];
+let apiState = {};
+let nextId = 100;
+HX.mcp = { connected: true, tools: ['tracks_add', 'track_rename', 'track_set_color', 'session_import_audio', 'track_remove', 'region_mute', 'track_reorder'],
+  call: async (tool, args) => { calls.push({ tool, args }); if (tool === 'tracks_add') { const id = String(nextId++); return { ids: [id] }; } return {}; } };
+HX.commit = async (label, ops) => {
+  commits.push({ label, n: ops.length, params: ops.map((o) => o.param) });
+  for (const o of ops) { const hd = HX.opHandlers[o.param]; if (hd) { hd.apply(o, o.after); if (hd.send) await hd.send(o, o.after); } else if (o.param === 'regionMute') { /* state only */ } }
+};
+HX.api = { inApp: true,
+  get: async (u) => { if (apiState.forbidden) { const e = new Error('no'); e.status = 403; throw e; } return u.indexOf('/jobs') >= 0 ? { jobs: apiState.jobs || [] } : apiState.models; },
+  post: async (u, b) => { posts.push({ u, b }); return {}; } };
+const modelsReady = { models: [{ id: 'ace-step-1.5', name: 'ACE-Step 1.5', state: 'stopped', installed: true, rss_mb: 0 }], free_disk_gb: 80, free_ram_mb: 9000 };
+const doneJob = (id, kind) => ({ id, kind: kind || 'add_part', state: 'done', created_at: 1,
+  params: kind === 'redo_section' ? { track_name: 'Piano', start_s: 4, end_s: 8, caption: 'x', count: 2 } : { part: 'bass', start_s: 4, end_s: 8, count: 2, caption: 'x' },
+  result: { variants: [{ path: '/songs/Song/AI Parts/b1.wav', name: 'Bass (AI 1)', color: '#56a6cf', position_s: 4 }, { path: '/songs/Song/AI Parts/b2.wav', name: 'Bass (AI 2)', color: '#56a6cf', position_s: 4 }],
+    dropped: [{ reason: 'noise', score: 0.4 }] } });
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is required for JS runtime checks")
+class AiArrangerPanelTests(unittest.TestCase):
+    def run_node(self, body: str) -> dict:
+        src = JS.read_text(encoding="utf-8")
+        full = PRELUDE + src + "\n(async () => {\n" + body + "\nprocess.exit(0);\n})().catch((e) => { console.error(e); process.exit(1); });\n"
+        proc = subprocess.run(["node", "-e", full], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(proc.returncode, 0, f"node failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        return json.loads([ln for ln in proc.stdout.strip().splitlines() if ln.strip()][-1])
+
+    def test_landing_creates_tracks_imports_at_position_in_one_commit(self):
+        out = self.run_node(r"""
+apiState = { models: modelsReady, jobs: [doneJob('j1')] };
+const ok = await HX.aiArranger.landJob(doneJob('j1'));
+const imports = calls.filter((c) => c.tool === 'session_import_audio').map((c) => c.args);
+console.log(JSON.stringify({ ok, commits, adds: calls.filter((c) => c.tool === 'tracks_add').map((c) => c.args.name),
+  colours: calls.filter((c) => c.tool === 'track_set_color').map((c) => c.args.color), imports,
+  ids: HX.S.session.tracks.map((t) => t.id) }));
+""")
+        self.assertTrue(out["ok"])
+        self.assertEqual(len(out["commits"]), 1)
+        self.assertEqual(out["commits"][0]["params"], ["aiArrangerTracks"])
+        self.assertEqual(out["adds"], ["Bass (AI 1)", "Bass (AI 2)"])
+        self.assertEqual(out["colours"], ["#56a6cf", "#56a6cf"])
+        # 4.0 s at 48 kHz = 192000 samples, each variant to its own new track
+        self.assertEqual([i["position_samples"] for i in out["imports"]], [192000, 192000])
+        self.assertEqual([i["mode"] for i in out["imports"]], ["to_track", "to_track"])
+        self.assertEqual([i["track_id"] for i in out["imports"]], ["100", "101"])
+        self.assertEqual(out["ids"][-2:], ["100", "101"])
+
+    def test_landing_happens_once_per_job_even_across_a_reload(self):
+        out = self.run_node(r"""
+apiState = { models: modelsReady, jobs: [doneJob('j1')] };
+const first = await HX.aiArranger.landJob(doneJob('j1'));
+const twice = await HX.aiArranger.landJob(doneJob('j1'));
+// "reload": the panel's own memory is gone, only localStorage stays
+const again = await HX.aiArranger.landJob(JSON.parse(JSON.stringify(doneJob('j1'))));
+const parallel = await Promise.all([HX.aiArranger.landJob(doneJob('j2')), HX.aiArranger.landJob(doneJob('j2'))]);
+console.log(JSON.stringify({ first, twice, again, parallel, commits: commits.length, stored: Object.keys(JSON.parse(store['hx.aiArranger.landed./songs/Song'])) }));
+""")
+        self.assertEqual([out["first"], out["twice"], out["again"]], [True, False, False])
+        self.assertEqual(sorted(out["parallel"]), [False, True])
+        self.assertEqual(out["commits"], 2)
+        self.assertEqual(out["stored"], ["j1", "j2"])
+
+    def test_keep_removes_the_others_and_redo_mutes_the_source(self):
+        out = self.run_node(r"""
+apiState = { models: modelsReady, jobs: [] };
+const job = doneJob('j3', 'redo_section');
+await HX.aiArranger.landJob(job);
+const before = HX.S.session.tracks.map((t) => t.id + ':' + t.name);
+const keep = HX.S.session.tracks.find((t) => t.name === 'Bass (AI 2)');
+commits.length = 0; calls.length = 0;
+await HX.aiArranger.keepVariant(job, keep.id);
+console.log(JSON.stringify({ before, after: HX.S.session.tracks.map((t) => t.name), commits, removed: calls.filter((c) => c.tool === 'track_remove').map((c) => c.args.track_id), keepId: keep.id,
+  moved: calls.filter((c) => c.tool === 'track_reorder').length }));
+""")
+        self.assertEqual(out["after"], ["Drums", "Piano", "Bass (AI 2)"])
+        self.assertEqual(len(out["commits"]), 1)
+        self.assertEqual(out["commits"][0]["params"], ["aiArrangerTracks", "regionMute"])
+        self.assertEqual(len(out["removed"]), 1)
+        self.assertNotIn(out["keepId"], out["removed"])
+        # the variants went right under the source (Piano) on landing
+        self.assertEqual(out["before"][2].split(":")[1], "Bass (AI 1)")
+
+    def test_keep_on_add_a_part_does_not_touch_the_source_and_delete_removes_one(self):
+        out = self.run_node(r"""
+apiState = { models: modelsReady, jobs: [] };
+const job = doneJob('j4');
+await HX.aiArranger.landJob(job);
+commits.length = 0;
+const first = HX.S.session.tracks.find((t) => t.name === 'Bass (AI 1)');
+await HX.aiArranger.deleteVariant(job, first.id);
+const afterDelete = HX.S.session.tracks.map((t) => t.name);
+const second = HX.S.session.tracks.find((t) => t.name === 'Bass (AI 2)');
+await HX.aiArranger.keepVariant(job, second.id);
+console.log(JSON.stringify({ afterDelete, commits, final: HX.S.session.tracks.map((t) => t.name) }));
+""")
+        self.assertEqual(out["afterDelete"], ["Drums", "Piano", "Bass (AI 2)"])
+        self.assertEqual([c["n"] for c in out["commits"]], [1])  # keep with nothing else to remove makes no second step
+        self.assertEqual(out["final"], ["Drums", "Piano", "Bass (AI 2)"])
+
+    def test_discard_all_removes_every_variant_and_unmutes_what_keep_muted(self):
+        out = self.run_node(r"""
+apiState = { models: modelsReady, jobs: [] };
+const job = doneJob('j5', 'redo_section');
+await HX.aiArranger.landJob(job);
+const piano = HX.S.session.tracks.find((t) => t.name === 'Piano');
+piano.clips[0].muted = true;     // as if Keep had muted it
+const rec = JSON.parse(store['hx.aiArranger.landed./songs/Song']); rec.j5.muted = ['c2']; store['hx.aiArranger.landed./songs/Song'] = JSON.stringify(rec);
+commits.length = 0;
+await HX.aiArranger.discardAll(job);
+console.log(JSON.stringify({ names: HX.S.session.tracks.map((t) => t.name), commits }));
+""")
+        self.assertEqual(out["names"], ["Drums", "Piano"])
+        self.assertEqual(len(out["commits"]), 1)
+        self.assertEqual(out["commits"][0]["params"], ["aiArrangerTracks", "regionMute"])
+
+    def test_install_card_when_not_installed_and_no_form(self):
+        out = self.run_node(r"""
+apiState = { models: { models: [{ id: 'ace-step-1.5', name: 'ACE-Step 1.5', state: 'not_installed', installed: false }], free_disk_gb: 80 }, jobs: [] };
+HX.aiArranger.open();
+await HX.aiArranger.refresh();
+const panel = document.body.children[0];
+const text = panel.textContent;
+const install = byAct(panel, 'install');
+await click(install[0]);
+console.log(JSON.stringify({ text, hasInstall: install.length, generate: byAct(panel, 'generate').length, posted: posts }));
+""")
+        self.assertIn("ACE-Step 1.5, a free open-source music model that runs on this Mac", out["text"])
+        self.assertIn("20 GB", out["text"])
+        self.assertIn("80 GB free", out["text"])
+        self.assertEqual(out["hasInstall"], 1)
+        self.assertEqual(out["generate"], 0)
+        self.assertEqual(out["posted"][0], {"u": "/api/daw/ai/models/install", "b": {"model": "ace-step-1.5"}})
+
+    def test_generate_sends_the_loop_range_and_ticked_tracks(self):
+        out = self.run_node(r"""
+apiState = { models: modelsReady, jobs: [] };
+HX.aiArranger.open();
+await HX.aiArranger.refresh();
+const panel = document.body.children[0];
+await click(byAct(panel, 'count-3')[0]);
+const hear = all(panel).filter((e) => e.attrs && e.attrs['data-role'] === 'hear');
+hear[0].listeners.change({ target: { checked: false } });     // untick Drums
+await click(byAct(panel, 'generate')[0]);
+const sent = posts.find((p) => p.u === '/api/daw/ai/jobs');
+console.log(JSON.stringify({ sent, text: panel.textContent, chips: all(panel).filter((e) => (e.attrs || {})['data-act'] || '').map((e) => e.attrs['data-act']).filter((a) => a.indexOf('part-') === 0).length }));
+""")
+        sent = out["sent"]["b"]
+        self.assertEqual(sent["kind"], "add_part")
+        p = sent["params"]
+        self.assertEqual((p["part"], p["count"], p["start_s"], p["end_s"]), ("bass", 3, 4.0, 8.0))
+        self.assertEqual([s["path"] for s in p["sources"]], ["/songs/Song/p.wav"])
+        self.assertIn("Loop range 0:04-0:08", out["text"])
+        self.assertEqual(out["chips"], 12)
+
+    def test_redo_needs_a_loop_range_and_says_so(self):
+        out = self.run_node(r"""
+apiState = { models: modelsReady, jobs: [] };
+HX.S.session.loop.on = false;
+HX.aiArranger.open();
+await HX.aiArranger.refresh();
+const panel = document.body.children[0];
+await click(byAct(panel, 'tab-redo')[0]);
+await click(byAct(panel, 'generate')[0]);
+console.log(JSON.stringify({ text: panel.textContent, posted: posts.filter((p) => p.u === '/api/daw/ai/jobs').length }));
+""")
+        self.assertIn("There is no loop range", out["text"])
+        self.assertEqual(out["posted"], 0)
+
+    def test_jobs_list_shows_progress_cancel_and_dropped_note(self):
+        out = self.run_node(r"""
+const running = { id: 'jr', kind: 'add_part', state: 'running', progress: 0.4, message: 'Listening to your mix', created_at: 5, params: { part: 'bass' } };
+apiState = { models: modelsReady, jobs: [running, doneJob('j6')] };
+HX.aiArranger.open();
+await HX.aiArranger.refresh();
+const panel = document.body.children[0];
+await new Promise((r) => setTimeout(r, 50));
+await click(byAct(panel, 'cancel')[0]);
+console.log(JSON.stringify({ text: panel.textContent, posted: posts.map((p) => p.u), solo: byAct(panel, 'solo').length, keep: byAct(panel, 'keep').length }));
+""")
+        self.assertIn("40%", out["text"])
+        self.assertIn("Listening to your mix", out["text"])
+        self.assertIn("1 variant was dropped: it was mostly noise.", out["text"])
+        self.assertIn("/api/daw/ai/jobs/jr/cancel", out["posted"])
+        self.assertEqual((out["solo"], out["keep"]), (2, 2))
+
+    def test_chip_shows_running_model_and_memory_and_hides_without_a_model(self):
+        out = self.run_node(r"""
+const mk = (id) => { const e = new Node_('span'); document._ids[id] = e; return e; };
+mk('aiChip').hidden = true; mk('aiChipLabel'); mk('aiChipUnload');
+apiState = { models: { models: [{ id: 'ace-step-1.5', name: 'ACE-Step 1.5', state: 'running', installed: true, rss_mb: 10035 }], free_ram_mb: 4000 }, jobs: [] };
+await HX.aiArranger.init();
+const shown = { hidden: document._ids.aiChip.hidden, label: document._ids.aiChipLabel.textContent, unload: document._ids.aiChipUnload.hidden };
+apiState = { models: { models: [{ id: 'ace-step-1.5', name: 'ACE-Step 1.5', state: 'not_installed', installed: false }] }, jobs: [] };
+await HX.aiArranger.refresh();
+console.log(JSON.stringify({ shown, hiddenAfter: document._ids.aiChip.hidden }));
+process.exit(0);
+""")
+        self.assertFalse(out["shown"]["hidden"])
+        self.assertEqual(out["shown"]["label"], "ACE-Step · running · 9.8 GB")
+        self.assertFalse(out["shown"]["unload"])
+        self.assertTrue(out["hiddenAfter"])
+
+    def test_reaper_403_hides_the_entry_and_the_chip(self):
+        out = self.run_node(r"""
+const mk = (id) => { const e = new Node_('span'); document._ids[id] = e; return e; };
+mk('btnToolAiArranger'); mk('aiChip'); mk('aiChipLabel'); mk('aiChipUnload');
+apiState = { forbidden: true };
+await HX.aiArranger.init();
+const opened = HX.aiArranger.open();
+console.log(JSON.stringify({ entryHidden: document._ids.btnToolAiArranger.hidden, opened, chipHidden: document._ids.aiChip.hidden }));
+""")
+        self.assertTrue(out["entryHidden"])
+        self.assertFalse(out["opened"])
+
+    def test_html_wires_the_entry_next_to_stem_separation_and_loads_the_script(self):
+        html = HTML.read_text(encoding="utf-8")
+        self.assertIn('<script src="js/ai_arranger.js"></script>', html)
+        self.assertIn('id="btnToolAiArranger" data-tool-action="ai-arranger"', html)
+        self.assertLess(html.index("btnToolStemSeparate"), html.index("btnToolAiArranger"))
+        self.assertLess(html.index("js/store.js"), html.index("js/ai_arranger.js"))
+        self.assertLess(html.index("js/ai_arranger.js"), html.index("js/app.js"))
+        self.assertIn('id="aiChip"', html)
+
+
+if __name__ == "__main__":
+    unittest.main()
