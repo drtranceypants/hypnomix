@@ -143,7 +143,7 @@ class TestBonIverPadSampler(unittest.TestCase):
     def test_js_syntax_slice_midi_and_looper_view(self):
         app_js = Path(daw.__file__).resolve().parent / "daw" / "js"
         for name in ("slice_midi.js", "looper_view.js", "looper_audio.js"):
-            r = subprocess.run(["node", "--check", str(app_js / name)], capture_output=True, text=True)
+            r = subprocess.run(["node", "--check", str(app_js / name)], capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(r.returncode, 0, f"node --check failed on {name}: {r.stderr}")
 
         # Verify sliceToPadInstrument invokes HX.api.post('/api/daw/slice-pad-instrument') and preserves zonesText
@@ -201,7 +201,7 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
   console.log('SLICE_RUNTIME_OK');
 })().catch((e) => { console.error(e); process.exit(1); });
 """
-        res = subprocess.run(["node", "-e", probe, str(app_js / "slice_midi.js")], capture_output=True, text=True)
+        res = subprocess.run(["node", "-e", probe, str(app_js / "slice_midi.js")], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
         self.assertIn("SLICE_RUNTIME_OK", res.stdout)
 

@@ -1,4 +1,4 @@
-"""Live Clip-to-Pad Sampler Instrument Engine (Bon Iver / April Base / OP-1 Edition).
+"""Live Clip-to-Pad Sampler Instrument Engine (Indie Folktronica / Tape / Micro-Sample Edition).
 
 Turns any recorded audio clip, Looper slot, Session scene clip, or bounced MIDI track into
 a playable 16-pad sampler instrument (C1–D#2, MIDI 36–51) formatted for HypnoMix Sampler
@@ -40,21 +40,21 @@ PAD_FLAVORS: dict[str, dict[str, Any]] = {
     },
     "messina-harmony": {
         "id": "messina-harmony",
-        "name": "715 Messina Harmony Pads",
-        "short": "Messina Pads",
-        "description": "Fused 3-voice harmony chord stack per slice with April Base tape grit and warm top roll-off.",
+        "name": "Choir Harmony Pads",
+        "short": "Choir Pads",
+        "description": "Fused 3-voice harmony chord stack per slice with warm tape grit and gentle top roll-off.",
         "choke_group": 0,
         "accent": "#5cc8d8",
-        "suggested_fx": ["HypnoHarmony: Messina 715 Live Choir"],
+        "suggested_fx": ["HypnoHarmony: Live Choir"],
     },
     "cavern-delay": {
         "id": "cavern-delay",
         "name": "33 GOD Delay & Cavern",
         "short": "Cavern Delay",
-        "description": "Tempo-synced dotted-eighth ping-pong tape delay and Eventide-style cavernous diffusion tails.",
+        "description": "Tempo-synced dotted-eighth ping-pong tape delay and shimmering cavernous diffusion tails.",
         "choke_group": 0,
         "accent": "#b69bf5",
-        "suggested_fx": ["HypnoBoard: 33 GOD Eventide Cavern"],
+        "suggested_fx": ["HypnoBoard: Shimmer Cavern"],
     },
     "broken-tape": {
         "id": "broken-tape",
@@ -87,7 +87,7 @@ PAD_FLAVORS: dict[str, dict[str, Any]] = {
 
 
 def list_pad_flavors() -> list[dict[str, Any]]:
-    """Return ordered list of Bon Iver pad instrument flavor metadata."""
+    """Return ordered list of pad instrument flavor metadata."""
     return [dict(v) for v in PAD_FLAVORS.values()]
 
 
@@ -356,7 +356,7 @@ def _process_pad(
     pad_idx: int,
     bpm: float,
 ) -> tuple[np.ndarray, str, float]:
-    """Apply a Bon Iver flavor transformation to one slice.
+    """Apply a sampler flavor transformation to one slice.
 
     Returns `(processed_stereo, tag_label, suggested_pan)`.
     """
@@ -389,7 +389,7 @@ def _process_pad(
         return y, tag, pan
 
     if flavor == "messina-harmony":
-        # 715 Messina fused chord stack: blend root + harmonic intervals + warm tape grit
+        # Fused vocal-choir chord stack: blend root + harmonic intervals + warm tape grit
         voicings = [
             ((0.0, 7.0, 12.0), "5th+Oct"),
             ((0.0, 4.0, 7.0), "Maj"),
@@ -431,7 +431,7 @@ def _process_pad(
             length=tail_len,
             max_tail_s=2.0,
         )
-        # Diffuse tail with two prime-length allpass stages for Eventide cavern feel
+        # Diffuse tail with two prime-length allpass stages for shimmering cavern feel
         ap1 = A.allpass_loop(wet, max(64, int(sr * 0.031)), 0.55)
         ap2 = A.allpass_loop(ap1, max(64, int(sr * 0.047)), 0.52)
         ap2 = _apply_edge_fades(ap2, sr, fade_in_ms=10.0, fade_out_ms=60.0)
@@ -491,7 +491,7 @@ def build_pad_instrument(
     base_note: int = 36,
     clip_name: str = "",
 ) -> dict[str, Any]:
-    """Slice `source_path` into a 16-pad Bon Iver sampler instrument inside `out_dir`.
+    """Slice `source_path` into a 16-pad sampler instrument inside `out_dir`.
 
     Writes `pad_01.wav .. pad_16.wav` and returns a manifest containing:
       - `flavor`, `flavorName`, `trackName`, `bpm`, `sr`, `chokeGroup`, `suggestedFx`
