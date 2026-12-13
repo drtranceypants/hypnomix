@@ -101,6 +101,14 @@
       if (tr.name) badges.push(tr.name);
       badges.push('Bars ' + sb + '–' + eb);
       lines.push('Target: ' + (c.kind === 'midi' ? 'MIDI' : 'Audio') + ' clip "' + (c.name || c.id) + '" (id ' + c.id + ') on track "' + (tr.name || tr.id || '') + '" at Bars ' + sb + '–' + eb + '.');
+    } else if (ctx && ctx.kind === 'device' && ctx.device) {
+      const d = ctx.device;
+      const tr = ctx.track || {};
+      title = 'Ask AI · ' + (d.name || 'Device') + (tr.name ? (' on ' + tr.name) : '');
+      badges.push('Plug-in / Device');
+      if (d.name) badges.push(d.name);
+      if (tr.name) badges.push(tr.name);
+      lines.push('Target: Device "' + (d.name || 'Plug-in') + '" on track "' + (tr.name || tr.id || '') + '".');
     } else if (ctx && ctx.kind === 'track' && ctx.track) {
       const tr = ctx.track;
       title = 'Ask AI · Track "' + (tr.name || 'Track') + '"';
@@ -127,6 +135,14 @@
         'Build a smooth reverb automation swell across this clip',
         'Add warm saturation & gentle sidechain pumping here',
         'Tighten timing, clean silence & polish levels on this clip',
+      ];
+    }
+    if (scopeKind === 'device') {
+      return [
+        'Dial in a warm, balanced studio preset on this plug-in',
+        'Automate a smooth intensity sweep on this effect into the chorus',
+        'Subtly tighten tone & dynamics without losing natural feel',
+        'Compare an alternate creative sound-design setting on this device',
       ];
     }
     if (scopeKind === 'track') {

@@ -2476,6 +2476,8 @@
       if (!HX.openContextMenu) return;
       HX.openContextMenu(e.clientX, e.clientY, [
         { header: d.name },
+        HX.askAIForSelection && { label: '✦ Ask AI to tweak ' + d.name + '…', run: () => HX.askAIForSelection({ kind: 'device', track: t, device: d }) },
+        { sep: true },
         { label: d.on ? 'Deactivate / Bypass Device' : 'Activate Device', checked: !!d.on, run: flip },
         { label: 'Duplicate Device', kbd: '⌘D', run: async () => {
           if (d.real && HX.mcp && HX.mcp.connected && d.uniqueId && (!HX.mcp.has || HX.mcp.has('plugin_add_by_unique_id'))) {

@@ -198,6 +198,32 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
             self.assertLessEqual(mod_res["backFullTop"], 72)
             self.assertTrue(mod_res["hidden"])
 
+            # 7. Universal Right-Click Ask AI About Selection modal (section + device scopes)
+            aai_res = page.evaluate("""() => {
+              let sent = null;
+              const origAsk = HX.assistantAsk;
+              HX.assistantAsk = (txt) => { sent = txt; };
+              try {
+                HX.askAIForSelection({ kind: 'section', startBeat: 16, endBeat: 48, sectionName: 'Chorus' });
+                const open1 = HX.modalOpen();
+                const chip = document.querySelector('#hxAskAiSelectionModal .hx-aai-chip');
+                if (chip) chip.click();
+                const sendBtn = document.getElementById('hxAskAiSend');
+                if (sendBtn) sendBtn.click();
+                const closed1 = !HX.modalOpen();
+                HX.askAIForSelection({ kind: 'device', track: { id: 't1', name: 'Bass' }, device: { name: 'HypnoBass' } });
+                const devTitle = document.querySelector('#hxAskAiSelectionModal .hx-aai-title')?.textContent || '';
+                HX.closeAskAISelection();
+                return { open1, closed1, sent, devTitle };
+              } finally {
+                HX.assistantAsk = origAsk;
+              }
+            }""")
+            self.assertTrue(aai_res["open1"])
+            self.assertTrue(aai_res["closed1"])
+            self.assertIn("Bars 5", aai_res["sent"] or "")
+            self.assertIn("HypnoBass", aai_res["devTitle"])
+
             self.assertEqual(errors, [], f"Console/page errors during v1.8.0 studio tools E2E: {errors}")
         finally:
             ctx.close()
