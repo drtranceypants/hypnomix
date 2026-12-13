@@ -170,32 +170,63 @@
   }
 
   let prevMasterMuted = null;
+  let prevMasterSessionKey = null;
+
+  function currentSessionKey() {
+    const S = HX.S || {};
+    return (S.session && (S.session.path || S.session.name)) || 'default';
+  }
 
   function syncMixMuteForAB(muteMix) {
     const S = HX.S || {};
     const master = (HX.allTracks ? HX.allTracks() : (S.tracks || [])).find((t) => t && t.isMaster);
+    const sKey = currentSessionKey();
     if (muteMix) {
       if (prevMasterMuted === null && master) {
         prevMasterMuted = !!master.mute;
+        prevMasterSessionKey = sKey;
         if (!master.mute) {
           master.mute = true;
           if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-            HX.mcp.call('track_set_mute', { id: master.id, value: true }).catch(() => {});
+            HX.mcp.call('track_set_mute', { id: String(master.id), value: true }).catch(() => {
+              master.mute = false;
+              prevMasterMuted = null;
+              prevMasterSessionKey = null;
+              if (HX.toast) HX.toast('Could not mute DAW master for Reference A/B', 2400);
+              if (HX.emit) HX.emit('session');
+            });
           }
           if (HX.emit) HX.emit('session');
         }
       }
     } else if (prevMasterMuted !== null && master) {
       const restore = prevMasterMuted;
+      const sameSession = prevMasterSessionKey === sKey;
       prevMasterMuted = null;
-      if (master.mute !== restore) {
+      prevMasterSessionKey = null;
+      if (sameSession && master.mute !== restore) {
         master.mute = restore;
         if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-          HX.mcp.call('track_set_mute', { id: master.id, value: restore }).catch(() => {});
+          HX.mcp.call('track_set_mute', { id: String(master.id), value: restore }).catch(() => {
+            if (HX.toast) HX.toast('Could not restore DAW master mute state', 2400);
+          });
         }
         if (HX.emit) HX.emit('session');
       }
     }
+  }
+
+  window.addEventListener('beforeunload', () => {
+    if (prevMasterMuted !== null) syncMixMuteForAB(false);
+  });
+  if (typeof HX.on === 'function') {
+    HX.on('session', () => {
+      if (prevMasterMuted !== null && prevMasterSessionKey && prevMasterSessionKey !== currentSessionKey()) {
+        prevMasterMuted = null;
+        prevMasterSessionKey = null;
+        state.mode = 'mix';
+      }
+    });
   }
 
   function setMode(nextMode) {

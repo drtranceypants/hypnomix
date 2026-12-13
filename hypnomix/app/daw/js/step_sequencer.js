@@ -384,7 +384,9 @@
     const clipName = 'Step Pattern (' + (PRESETS[state.preset] ? PRESETS[state.preset].label.split('·')[0].trim() : 'Custom') + ')';
     const hasTool = (name) => !!(HX.mcp && (!HX.mcp.has || HX.mcp.has(name)));
 
-    if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function' && (hasTool('midi_region_add_samples') || hasTool('midi_region_add_bbt'))) {
+    if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function'
+      && (hasTool('midi_region_add_samples') || hasTool('midi_region_add_bbt'))
+      && hasTool('midi_note_import_json_into_region')) {
       try {
         const sr = Number(S.session && S.session.sampleRate) || 48000;
         const bpm = currentBpm();
@@ -398,23 +400,23 @@
         const endBeatInBar = (endTotal % bpb) + 1;
         const reg = hasTool('midi_region_add_samples')
           ? await HX.mcp.call('midi_region_add_samples', {
-              trackId: target.id,
+              trackId: String(target.id),
               startSample,
               endSample,
               name: clipName,
             })
           : await HX.mcp.call('midi_region_add_bbt', {
-              trackId: target.id,
+              trackId: String(target.id),
               startBar,
               startBeat: startBeatInBar,
               endBar,
               endBeat: endBeatInBar,
               name: clipName,
             });
-        const rid = reg && (reg.regionId || reg.region_id || reg.id);
-        if (rid && hasTool('midi_note_import_json_into_region')) {
+        const rid = reg && ((reg.created && reg.created.regionId) || reg.regionId || reg.region_id || reg.id);
+        if (rid) {
           await HX.mcp.call('midi_note_import_json_into_region', {
-            regionId: rid,
+            regionId: String(rid),
             midi: {
               midi_events: notes.map((n) => ({
                 note: n.pitch,

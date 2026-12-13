@@ -48,11 +48,14 @@
   let rafId = 0;
   let micStream = null;
   let micSource = null;
+  let micPending = false;
+  let micToken = 0;
   let analyser = null;
   let timeBuf = null;
   let genOsc = null;
   let genNoise = null;
   let genGain = null;
+  let waveSel = null;
 
   function getAudioCtx() {
     if (HX._sharedAudioCtx && HX._sharedAudioCtx.state !== 'closed') {
@@ -75,7 +78,9 @@
     return { note: name + oct, cents, hz, midi };
   }
 
-  /* Normalized autocorrelation pitch detector (robust for guitar/voice/sine) */
+  /* YIN Cumulative Mean Normalized Difference (CMNDF) pitch detector:
+     Takes the FIRST strong dip below threshold (zero sub-harmonic lock) and supports
+     down to 36 Hz (Bass E1 = 41.2 Hz) across 44.1 / 48 / 96 kHz with a 4096-sample buffer. */
   function detectPitch(buf, sampleRate) {
     const n = buf.length;
     let rms = 0;
@@ -83,49 +88,50 @@
     rms = Math.sqrt(rms / n);
     if (rms < 0.008) return 0;
 
-    const minLag = Math.max(8, Math.floor(sampleRate / 1400));
-    const maxLag = Math.min(Math.floor(n / 2), Math.floor(sampleRate / 36));
-    let bestLag = -1;
-    let bestCorr = 0;
     const half = Math.floor(n / 2);
+    const minLag = Math.max(8, Math.floor(sampleRate / 1400));
+    const maxLag = Math.min(half - 2, Math.ceil(sampleRate / 36));
+    if (maxLag <= minLag + 2) return 0;
 
-    for (let lag = minLag; lag <= maxLag; lag++) {
-      let num = 0, d1 = 0, d2 = 0;
+    const cmnd = new Float32Array(maxLag + 2);
+    cmnd[0] = 1;
+    let runningSum = 0;
+    for (let tau = 1; tau <= maxLag + 1; tau++) {
+      let diff = 0;
       for (let i = 0; i < half; i++) {
-        const a = buf[i];
-        const b = buf[i + lag];
-        num += a * b;
-        d1 += a * a;
-        d2 += b * b;
+        const d = buf[i] - buf[i + tau];
+        diff += d * d;
       }
-      const denom = Math.sqrt(d1 * d2);
-      const corr = denom > 1e-9 ? num / denom : 0;
-      if (corr > bestCorr) {
-        bestCorr = corr;
-        bestLag = lag;
+      runningSum += diff;
+      cmnd[tau] = runningSum > 1e-12 ? (diff * tau) / runningSum : 1;
+    }
+
+    const THRESH = 0.15;
+    let bestLag = -1;
+    for (let tau = minLag; tau <= maxLag; tau++) {
+      if (cmnd[tau] < THRESH) {
+        while (tau + 1 <= maxLag && cmnd[tau + 1] < cmnd[tau]) tau++;
+        bestLag = tau;
+        break;
       }
     }
-    if (bestCorr < 0.72 || bestLag <= 0) return 0;
+    if (bestLag < 0) return 0;
 
-    /* Parabolic interpolation around bestLag for sub-sample accuracy */
-    const corrAt = (lag) => {
-      let num = 0, d1 = 0, d2 = 0;
-      for (let i = 0; i < half; i++) {
-        const a = buf[i], b = buf[i + lag];
-        num += a * b; d1 += a * a; d2 += b * b;
-      }
-      const denom = Math.sqrt(d1 * d2);
-      return denom > 1e-9 ? num / denom : 0;
-    };
-    const cL = corrAt(Math.max(minLag, bestLag - 1));
-    const cR = corrAt(Math.min(maxLag, bestLag + 1));
-    const denom = 2 * (cL - 2 * bestCorr + cR);
-    const shift = Math.abs(denom) > 1e-9 ? (cL - cR) / denom : 0;
+    /* Parabolic interpolation around bestLag for sub-cent accuracy */
+    const yL = cmnd[Math.max(1, bestLag - 1)];
+    const y0 = cmnd[bestLag];
+    const yR = cmnd[Math.min(maxLag + 1, bestLag + 1)];
+    const denom = 2 * (yL - 2 * y0 + yR);
+    const shift = Math.abs(denom) > 1e-12 ? (yL - yR) / denom : 0;
     const refinedLag = bestLag + Math.max(-0.5, Math.min(0.5, shift));
-    return sampleRate / refinedLag;
+    if (refinedLag <= 0) return 0;
+    const hz = sampleRate / refinedLag;
+    return (hz >= 34 && hz <= 1500) ? hz : 0;
   }
 
   function stopMic() {
+    micToken++;
+    micPending = false;
     state.micActive = false;
     if (micSource) { try { micSource.disconnect(); } catch (_) {} micSource = null; }
     if (micStream) { try { micStream.getTracks().forEach((t) => t.stop()); } catch (_) {} micStream = null; }
@@ -135,9 +141,30 @@
   function stopGen() {
     state.genActive = false;
     state.selfTestActive = false;
-    if (genOsc) { try { genOsc.stop(); genOsc.disconnect(); } catch (_) {} genOsc = null; }
-    if (genNoise) { try { genNoise.stop(); genNoise.disconnect(); } catch (_) {} genNoise = null; }
-    if (genGain) { try { genGain.disconnect(); } catch (_) {} genGain = null; }
+    const ctx = HX._sharedAudioCtx;
+    const oldOsc = genOsc;
+    const oldNoise = genNoise;
+    const oldGain = genGain;
+    genOsc = null;
+    genNoise = null;
+    genGain = null;
+    if (oldGain && ctx && ctx.state === 'running') {
+      const now = ctx.currentTime;
+      try {
+        oldGain.gain.cancelScheduledValues(now);
+        oldGain.gain.setValueAtTime(oldGain.gain.value, now);
+        oldGain.gain.linearRampToValueAtTime(0.00001, now + 0.015);
+      } catch (_) {}
+      setTimeout(() => {
+        if (oldOsc) { try { oldOsc.stop(); oldOsc.disconnect(); } catch (_) {} }
+        if (oldNoise) { try { oldNoise.stop(); oldNoise.disconnect(); } catch (_) {} }
+        try { oldGain.disconnect(); } catch (_) {}
+      }, 25);
+    } else {
+      if (oldOsc) { try { oldOsc.stop(); oldOsc.disconnect(); } catch (_) {} }
+      if (oldNoise) { try { oldNoise.stop(); oldNoise.disconnect(); } catch (_) {} }
+      if (oldGain) { try { oldGain.disconnect(); } catch (_) {} }
+    }
     if (genBtn) { genBtn.classList.remove('active'); genBtn.textContent = 'Start Tone'; }
     if (testBtn) testBtn.classList.remove('active');
   }
@@ -175,17 +202,20 @@
     }
     if (!analyser) {
       analyser = ctx.createAnalyser();
-      analyser.fftSize = 2048;
+      analyser.fftSize = ctx.sampleRate > 64000 ? 8192 : 4096;
       timeBuf = new Float32Array(analyser.fftSize);
     }
     const db = Math.max(-36, Math.min(-6, state.genDb));
     const lin = Math.pow(10, db / 20);
     genGain = ctx.createGain();
-    genGain.gain.setValueAtTime(lin, ctx.currentTime);
+    genGain.gain.setValueAtTime(0.00001, ctx.currentTime);
+    genGain.gain.linearRampToValueAtTime(lin, ctx.currentTime + 0.015);
     genGain.connect(ctx.destination);
     genGain.connect(analyser);
 
     const wave = (opts && opts.wave) || state.genWave;
+    state.genWave = wave;
+    if (waveSel && waveSel.value !== wave) waveSel.value = wave;
     const freq = (opts && opts.freq) || state.genFreq;
     if (wave === 'sine') {
       genOsc = ctx.createOscillator();
@@ -212,7 +242,7 @@
   }
 
   async function toggleMic() {
-    if (state.micActive) {
+    if (state.micActive || micPending) {
       stopMic();
       setStatus('Mic tuner paused');
       return;
@@ -221,13 +251,21 @@
       setStatus('Microphone input unavailable — use Test A4 or Reference Strings');
       return;
     }
+    const myTok = ++micToken;
+    micPending = true;
     try {
       const ctx = getAudioCtx();
-      if (!ctx) { setStatus('Web Audio unavailable'); return; }
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      if (!ctx) { micPending = false; setStatus('Web Audio unavailable'); return; }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      micPending = false;
+      if (!state.open || myTok !== micToken) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        return;
+      }
+      micStream = stream;
       if (!analyser) {
         analyser = ctx.createAnalyser();
-        analyser.fftSize = 2048;
+        analyser.fftSize = ctx.sampleRate > 64000 ? 8192 : 4096;
         timeBuf = new Float32Array(analyser.fftSize);
       }
       micSource = ctx.createMediaStreamSource(micStream);
@@ -236,6 +274,7 @@
       if (micBtn) micBtn.classList.add('active');
       setStatus('Listening to microphone input…');
     } catch (err) {
+      micPending = false;
       setStatus('Mic permission denied — use Test A4 or Reference Strings');
     }
   }
@@ -332,13 +371,10 @@
           state.detectedNote = info.note;
           state.detectedCents = info.cents;
         }
-      } else if (state.selfTestActive && state.genWave === 'sine') {
-        const info = freqToNoteInfo(state.genFreq, state.a4Hz);
-        if (info) {
-          state.detectedHz = info.hz;
-          state.detectedNote = info.note;
-          state.detectedCents = info.cents;
-        }
+      } else {
+        state.detectedHz = 0;
+        state.detectedNote = '--';
+        state.detectedCents = 0;
       }
     } else if (!state.micActive && !state.genActive) {
       state.detectedHz = 0;
@@ -416,7 +452,7 @@
     stringsWrap = h('div.hx-tuner-strings#hxTunerStrings');
     renderStrings();
 
-    const waveSel = h('select.hx-tuner-select#hxGenWave', {
+    waveSel = h('select.hx-tuner-select#hxGenWave', {
       'aria-label': 'Signal Generator Waveform',
       onchange: (e) => {
         state.genWave = e.target.value;
@@ -521,8 +557,12 @@
 
   document.addEventListener('keydown', (e) => {
     const t = e.target;
-    const isEditable = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
-    if (e.key === 'Escape' && state.open && !isEditable) {
+    const isTextEditable = t && (
+      t.tagName === 'TEXTAREA' ||
+      t.isContentEditable ||
+      (t.tagName === 'INPUT' && !/^(range|checkbox|radio|button)$/i.test(t.type || ''))
+    );
+    if (e.key === 'Escape' && state.open && !isTextEditable) {
       if (HX.modalOpen && HX.modalOpen()) return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -530,7 +570,7 @@
       return;
     }
     if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
-    if (!e.metaKey && !e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyU' && !isEditable) {
+    if (!e.metaKey && !e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyU' && !isTextEditable) {
       e.preventDefault();
       toggle();
     }

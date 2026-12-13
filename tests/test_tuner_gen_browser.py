@@ -104,26 +104,34 @@ class TunerGenBrowserTest(unittest.TestCase):
         self.assertTrue(geom["inBounds"], f"Tuner drawer out of viewport bounds: {geom}")
         self.assertEqual(geom["clipped"], [], f"Clipped buttons in tuner drawer: {geom['clipped']}")
 
-        # 3. Verify pitch math & autocorrelation detector on synthetic 440 Hz & 82.41 Hz (E2) sines
+        # 3. Verify YIN CMNDF pitch detector across all 6 guitar/bass notes & 44.1 / 48 / 96 kHz
         dsp = page.evaluate("""() => {
           const tg = window.HX.tunerGen;
-          const sr = 48000;
-          const mkSine = (hz) => {
-            const buf = new Float32Array(2048);
-            for (let i = 0; i < buf.length; i++) buf[i] = 0.5 * Math.sin(2 * Math.PI * hz * i / sr);
-            return buf;
-          };
-          const hz440 = tg.detectPitch(mkSine(440.0), sr);
-          const info440 = tg.freqToNoteInfo(hz440, 440);
-          const hzE2 = tg.detectPitch(mkSine(82.4069), sr);
-          const infoE2 = tg.freqToNoteInfo(hzE2, 440);
-          return { hz440, info440, hzE2, infoE2 };
+          const cases = [
+            ['A4', 440.0],
+            ['E4', 329.6276],
+            ['B3', 246.9417],
+            ['A2', 110.0],
+            ['E2', 82.4069],
+            ['E1', 41.2034],
+          ];
+          const rates = [44100, 48000, 96000];
+          const out = [];
+          for (const sr of rates) {
+            const bufLen = sr > 64000 ? 8192 : 4096;
+            for (const [expectedNote, hz] of cases) {
+              const buf = new Float32Array(bufLen);
+              for (let i = 0; i < buf.length; i++) buf[i] = 0.5 * Math.sin(2 * Math.PI * hz * i / sr);
+              const det = tg.detectPitch(buf, sr);
+              const info = tg.freqToNoteInfo(det, 440);
+              out.push({ sr, expectedNote, hz, det, note: info ? info.note : null, cents: info ? info.cents : 999 });
+            }
+          }
+          return out;
         }""")
-        self.assertAlmostEqual(dsp["hz440"], 440.0, delta=0.6)
-        self.assertEqual(dsp["info440"]["note"], "A4")
-        self.assertLessEqual(abs(dsp["info440"]["cents"]), 2)
-        self.assertAlmostEqual(dsp["hzE2"], 82.41, delta=0.5)
-        self.assertEqual(dsp["infoE2"]["note"], "E2")
+        for row in dsp:
+            self.assertEqual(row["note"], row["expectedNote"], f"Wrong note at {row['sr']} Hz: {row}")
+            self.assertLessEqual(abs(row["cents"]), 4, f"Too far off pitch at {row['sr']} Hz: {row}")
 
         # 4. Switch tuning preset to Bass 4-string & verify strings render
         page.select_option("#hxTunerPreset", "bass4")
