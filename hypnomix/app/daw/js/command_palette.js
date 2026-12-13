@@ -60,7 +60,8 @@
       ['review', 'AI Mix Review', 'Scan, A/B & live fix mix issues', '⌘4'],
       ['dj', 'DJ Mode', 'Performance FX knobs, slow-mo & decks', ''],
       ['looper', 'Loop Station', 'RC-8 multi-track live looper', ''],
-      ['modular', 'Modular Rack', 'Patchable analog/FM synth & FX rack', ''],
+      ['remix', 'Song Remixer (Remix Mode)', 'AI sample-flip, editable MIDI companions, selective FX & Session scenes', '⌘8'],
+      ['modular', 'Modular Rack Plug-in', 'Patchable analog/FM synth & FX rack (Full or Half-Screen dock)', ''],
     ];
     views.forEach(([id, label, sub, k]) => {
       add('view:' + id, 'View', label, sub, k, 'view open switch ' + id, () => {
@@ -258,6 +259,34 @@
     });
     add('act:midiHumanize', 'Studio', 'MIDI Humanize, Strum & Scale-Snap', 'Humanize MIDI timing & velocity, strum chords, adjust legato/staccato gate, octave shift, or snap notes to Song Key', '⌥⇧Z', 'midi humanize strum chord scale snap quantize legato staccato octave feel', () => {
       if (HX.midiHumanize && typeof HX.midiHumanize.toggle === 'function') HX.midiHumanize.toggle();
+    });
+    add('act:askAiSel', 'AI', 'Ask AI About Current Selection…', 'Ask the AI Assistant to edit, remix, automate, or layer on your selected track, clip, or time range', '', 'ask ai selection clip track section remix automate layer prompt', () => {
+      if (typeof HX.askAIForSelection !== 'function') return;
+      const S = HX.S || {};
+      const ts = S.ui && S.ui.timeSel && S.ui.timeSel.end > S.ui.timeSel.start + 1e-6 ? S.ui.timeSel : null;
+      const tr = S.ui && S.ui.trackId && HX.track ? HX.track(S.ui.trackId) : null;
+      const fc = S.ui && S.ui.clipId && HX.findClip ? HX.findClip(S.ui.clipId) : null;
+      if (ts) HX.askAIForSelection({ kind: 'section', startBeat: ts.start, endBeat: ts.end, track: tr });
+      else if (fc) HX.askAIForSelection({ kind: 'clip', track: fc.track, clip: fc.clip });
+      else if (tr) HX.askAIForSelection({ kind: 'track', track: tr });
+      else HX.askAIForSelection({ kind: 'song' });
+    });
+    add('act:openRecent', 'File', 'Open Recent & Autosaved Sessions', 'Browse recent sets, crash-recovery (.pending), autosaves (.bak), and snapshots', '', 'open recent autosave recovery crash backup snapshot file menu', () => {
+      const btn = HX.$ && HX.$('#btnFileMenu');
+      if (btn) btn.click();
+    });
+    [
+      ['all', 'Show All Tracks', 'Clear active track role filter'],
+      ['vox', 'Filter Tracks: Vocals', 'Show only Vocal & Harmony channels in Mixer and Arrange'],
+      ['drums', 'Filter Tracks: Drums', 'Show only Drum & Percussion channels'],
+      ['bass', 'Filter Tracks: Bass', 'Show only Bass & 808 channels'],
+      ['guitar', 'Filter Tracks: Guitars & Strings', 'Show only Guitar & String channels'],
+      ['keys', 'Filter Tracks: Keys & Synths', 'Show only Keys, Piano & Synth channels'],
+      ['bus', 'Filter Tracks: Buses & Returns', 'Show only Group, Return & FX Bus channels'],
+    ].forEach(([rid, title, sub]) => {
+      add('act:roleFilter:' + rid, 'Mixer', title, sub, '', 'filter role tracks mixer console ' + rid, () => {
+        if (typeof HX.setTrackRoleFilter === 'function') HX.setTrackRoleFilter(rid);
+      });
     });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();

@@ -519,13 +519,13 @@
     { group: 'Session', label: 'Pick a region chip, then put it in a slot', keys: '⏎  then ⏎', binds: ['Enter'] },
     { group: 'Session', label: 'Let go of a picked region', keys: 'Esc', binds: ['Escape'] },
 
-    /* Modular Rack */
-    { group: 'Modular Rack', label: 'Open Modular Rack', keys: '⌘8', binds: [] },
-    { group: 'Modular Rack', label: 'Play audition keyboard (QWERTY)', keys: 'A–K / W–U', binds: [] },
-    { group: 'Modular Rack', label: 'Audition octave down / up', keys: 'Z  X', binds: [] },
-    { group: 'Modular Rack', label: 'Show / hide audition keyboard', keys: 'Keys button', binds: [] },
-    { group: 'Modular Rack', label: 'Undo / redo cable patch', keys: '⌘Z  ⇧⌘Z', binds: [] },
-    { group: 'Modular Rack', label: 'Unplug patch cable', keys: 'right-click / double-click jack', binds: [] },
+    /* Remix Mode & Modular Rack */
+    { group: 'Remix & Modular', label: 'Open Song Remixer (Remix Mode)', keys: '⌘8', binds: [] },
+    { group: 'Remix & Modular', label: 'Open Modular Rack Plug-in (Full / Half-Screen)', keys: 'Tools → Modular Rack', binds: [] },
+    { group: 'Remix & Modular', label: 'Modular: Play audition keyboard (QWERTY)', keys: 'A–K / W–U', binds: [] },
+    { group: 'Remix & Modular', label: 'Modular: Audition octave down / up', keys: 'Z  X', binds: [] },
+    { group: 'Remix & Modular', label: 'Modular: Undo / redo cable patch', keys: '⌘Z  ⇧⌘Z', binds: [] },
+    { group: 'Remix & Modular', label: 'Modular: Unplug patch cable', keys: 'right-click / double-click jack', binds: [] },
 
     /* Looper */
     { group: 'Looper', label: 'Open 32-track Loop Station', keys: '⌘9', binds: [] },
@@ -573,6 +573,29 @@
     { group: 'Review', label: 'Approve · skip · change', keys: 'Y N C  (or A S C)', binds: ['Y', 'N', 'C'] },
     { group: 'Review', label: 'A/B', keys: 'B', binds: ['B'] },
     { group: 'Review', label: 'Play from finding', keys: 'P', binds: ['P'] },
+
+    /* Studio Tools (v1.8.0) */
+    { group: 'Studio Tools', label: 'Polyrhythmic Step Sequencer', keys: '⌥⇧Q', binds: [] },
+    { group: 'Studio Tools', label: 'Reference A/B Deck', keys: '⌥⇧R', binds: [] },
+    { group: 'Studio Tools', label: 'Arranger Sections & Song Blocks', keys: '⌥⇧A', binds: [] },
+    { group: 'Studio Tools', label: 'VCA & Fader Gang Studio', keys: '⌥⇧G', binds: [] },
+    { group: 'Studio Tools', label: 'Mix Notes & Session Checklist', keys: '⌥⇧N', binds: [] },
+    { group: 'Studio Tools', label: 'Track Freeze & CPU Saver', keys: '⌥⇧F', binds: [] },
+    { group: 'Studio Tools', label: 'Chromatic Tuner & Signal Generator', keys: '⌥⇧U', binds: [] },
+    { group: 'Studio Tools', label: 'Master Analyzer & Loudness Studio', keys: '⌥⇧M', binds: [] },
+    { group: 'Studio Tools', label: 'Delay & Reverb BPM Calculator', keys: '⌥⇧D', binds: [] },
+    { group: 'Studio Tools', label: 'Camelot Wheel & Harmonic Compass', keys: '⌥⇧K', binds: [] },
+    { group: 'Studio Tools', label: 'Track Auto-Organizer & Hygiene', keys: '⌥⇧O', binds: [] },
+    { group: 'Studio Tools', label: 'BPM Speed Trainer & Practice Loop', keys: '⌥⇧B', binds: [] },
+    { group: 'Studio Tools', label: 'Mix Snapshots A/B/C/D', keys: '⌥⇧X', binds: [] },
+    { group: 'Studio Tools', label: 'Frequency & EQ Reference Guide', keys: '⌥⇧E', binds: [] },
+    { group: 'Studio Tools', label: 'Monitor Translation & Mono Check', keys: '⌥⇧L', binds: [] },
+    { group: 'Studio Tools', label: 'Session Diagnostics & Latency Manager', keys: '⌥⇧I', binds: [] },
+    { group: 'Studio Tools', label: 'Send & Sidechain Routing Matrix', keys: '⌥⇧Y', binds: [] },
+    { group: 'Studio Tools', label: 'Chord Pads & Progression Builder', keys: '⌥⇧C', binds: [] },
+    { group: 'Studio Tools', label: 'Tap Tempo & Metronome Studio', keys: '⌥⇧J', binds: [] },
+    { group: 'Studio Tools', label: 'Gain Staging & Headroom Assistant', keys: '⌥⇧W', binds: [] },
+    { group: 'Studio Tools', label: 'MIDI Humanize, Strum & Scale-Snap', keys: '⌥⇧Z', binds: [] },
 
     /* Interface */
     { group: 'Interface', label: 'MIDI Map mode (Live-style keymap)', keys: '⌘M', binds: ['Mod+M'] },
