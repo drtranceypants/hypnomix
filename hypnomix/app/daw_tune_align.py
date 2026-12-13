@@ -148,6 +148,77 @@ def _chord_at(chords, t):
     return None, []
 
 
+def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=62.0):
+    """Chord-aware harmonic-gravity pitch target selector with Half-Step Collision Guard.
+
+    Returns (target_midi, confidence_0_1, human_flag_reason_or_None).
+    Weighted by harmonic consonance with the active chord:
+      - Chord Root / Fifth: 1.00
+      - Chord Third:        0.88
+      - Chord Seventh:      0.78
+      - Pentatonic tones:   0.68
+      - Non-chord tension:  0.22
+    Never pulls a slightly sharp/flat chord anchor onto a half-step avoid tone; ambiguous
+    half-step pairs or >max_auto_cents deviations return (raw_midi, 0.0, reason) for human review.
+    """
+    raw_pc = raw_midi % 12.0
+    chord_list = [int(p) % 12 for p in (chord_pcs or ())]
+    root_pc = chord_list[0] if len(chord_list) >= 1 else -1
+    third_pc = chord_list[1] if len(chord_list) >= 2 else -1
+    fifth_pc = chord_list[2] if len(chord_list) >= 3 else -1
+    seventh_pc = chord_list[3] if len(chord_list) >= 4 else -1
+    scale_list = [int(p) % 12 for p in (scale_pcs or ())]
+    if not scale_list and chord_list:
+        scale_list = list(chord_list)
+    if not scale_list:
+        r = float(round(raw_midi))
+        return r, 1.0, None
+    s_root = scale_list[0]
+    is_minor = ((s_root + 3) % 12) in scale_list and ((s_root + 4) % 12) not in scale_list
+    pent_offsets = (0, 3, 5, 7, 10) if is_minor else (0, 2, 4, 7, 9)
+    pent_set = {(s_root + o) % 12 for o in pent_offsets}
+
+    cands = []
+    for spc in dict.fromkeys(scale_list + chord_list):
+        diff = ((spc - raw_pc + 6.0) % 12.0) - 6.0
+        dist = abs(diff)
+        if dist > 1.35:
+            continue
+        if spc == root_pc or spc == fifth_pc:
+            grav, role = 1.00, "chord_anchor"
+        elif spc == third_pc:
+            grav, role = 0.88, "chord_third"
+        elif spc == seventh_pc:
+            grav, role = 0.78, "chord_seventh"
+        elif spc in pent_set:
+            grav, role = 0.68, "pentatonic"
+        else:
+            grav, role = 0.22, "scale_tension"
+        eff_cost = dist - 0.48 * (grav - 0.50)
+        cands.append((eff_cost, dist, diff, spc, grav, role))
+
+    if not cands:
+        return raw_midi, 0.0, "outside_scale_window"
+
+    cands.sort(key=lambda x: x[0])
+    _, best_dist, best_diff, best_pc, best_grav, best_role = cands[0]
+
+    if len(cands) >= 2:
+        _, sec_dist, _, sec_pc, sec_grav, sec_role = cands[1]
+        if abs(((best_pc - sec_pc + 6) % 12) - 6) == 1:
+            if abs(best_grav - sec_grav) < 0.25 and abs(best_dist - sec_dist) < 0.28:
+                return raw_midi, 0.0, f"half_step_ambiguity ({_name(best_pc)}[{best_role}] vs {_name(sec_pc)}[{sec_role}])"
+            if best_role == "scale_tension" and best_dist > 0.28:
+                return raw_midi, 0.0, f"avoid_tension_guard ({_name(best_pc)})"
+
+    if best_dist * 100.0 > max_auto_cents:
+        return raw_midi, 0.0, f"large_deviation_guard ({best_dist * 100:.0f}c from {_name(best_pc)})"
+    if best_dist * 100.0 < MIN_OFF_C:
+        return raw_midi, 0.0, None
+    conf = max(0.20, min(1.0, (best_grav - 0.15) / 0.85))
+    return raw_midi + best_diff, conf, None
+
+
 def _unpitched_runs(mono, sr, midi, dt, floor_db):
     """Breaths and sibilants: runs of >= 40 ms with sound but no pitch."""
     hop = max(1, int(round(dt * sr)))
@@ -181,7 +252,8 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural"):
     if mode not in TUNE_FRACTION:
         raise ValueError(f"mode must be one of {', '.join(TUNE_FRACTION)}")
     frac = TUNE_FRACTION[mode]
-    scale = set(CT.scale_pcs(key)) if key else None
+    scale_list = list(CT.scale_pcs(key)) if key else None
+    scale = set(scale_list) if scale_list else None
     y, sr = _load(wav_path)
     mono = y.mean(1)
     midi, dt = _track(mono, sr)
@@ -218,9 +290,27 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural"):
                     (not pcs and scale and r % 12 not in scale and other % 12 in scale)
             if clash:
                 row["action"], row["decision"], row["suggest"] = "ask", True, _name(other)
+                if pcs or scale_list:
+                    t_m, _, h_flag = choose_harmonic_target(centre, scale_list, pcs)
+                    row["harmonic_target"] = _name(t_m)
+                    if h_flag:
+                        row["human_review_reason"] = h_flag
             else:
-                row["action"] = "fix"
-                row["suggested_cents"] = round(float(np.clip(-cents * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
+                if pcs or scale_list:
+                    t_m, h_conf, h_flag = choose_harmonic_target(centre, scale_list, pcs)
+                    if h_flag:
+                        row["action"], row["decision"] = "ask", True
+                        row["human_review_reason"] = h_flag
+                        row["suggest"] = _name(other)
+                    else:
+                        delta_c = (t_m - centre) * 100.0 if h_conf > 0.0 else -cents
+                        row["action"] = "fix"
+                        row["suggested_cents"] = round(float(np.clip(delta_c * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
+                        row["harmonic_target"] = _name(t_m)
+                        row["harmonic_confidence"] = round(float(h_conf), 2)
+                else:
+                    row["action"] = "fix"
+                    row["suggested_cents"] = round(float(np.clip(-cents * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
         notes.append(row)
     # level: even out only the clear outliers, halfway, a few notes at most
     sung = [n for n in notes if n["action"] != "alone"]
