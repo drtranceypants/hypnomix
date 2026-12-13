@@ -224,6 +224,23 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
             self.assertIn("Bars 5", aai_res["sent"] or "")
             self.assertIn("HypnoBass", aai_res["devTitle"])
 
+            # 8. Gain Staging & Headroom Assistant: proportional trim + 1-step undo
+            gs_res = page.evaluate("""async () => {
+              HX.gainStaging.open();
+              const t0 = HX.S.session.tracks[0];
+              const before = t0.faderDb;
+              document.getElementById('hxGsTrim3Btn').click();
+              await new Promise(r => setTimeout(r, 50));
+              const after = t0.faderDb;
+              await HX.undo();
+              await new Promise(r => setTimeout(r, 50));
+              const undone = t0.faderDb;
+              HX.gainStaging.close();
+              return { before, after, undone };
+            }""")
+            self.assertAlmostEqual(gs_res["after"], gs_res["before"] - 3.0, places=1)
+            self.assertAlmostEqual(gs_res["undone"], gs_res["before"], places=1)
+
             self.assertEqual(errors, [], f"Console/page errors during v1.8.0 studio tools E2E: {errors}")
         finally:
             ctx.close()

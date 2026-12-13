@@ -253,6 +253,9 @@
     add('act:tapMetro', 'Studio', 'Tap Tempo & Metronome Studio', 'Tactile tap-tempo pad with jitter readout, ½×/2× time, odd-meter click audition, and 1-click Apply BPM', '⌥⇧J', 'tap tempo metronome click bpm meter subdivision woodblock', () => {
       if (HX.tapMetro && typeof HX.tapMetro.toggle === 'function') HX.tapMetro.toggle();
     });
+    add('act:gainStaging', 'Studio', 'Gain Staging & Headroom Assistant', 'Visualize per-track peak headroom against -6/-12/-18 dB targets and proportionally trim all faders in 1 undo step', '⌥⇧W', 'gain staging headroom trim normalize faders clipping mix level', () => {
+      if (HX.gainStaging && typeof HX.gainStaging.toggle === 'function') HX.gainStaging.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });
