@@ -303,10 +303,10 @@
     const rad = Math.min(w * 0.42, 118);
 
     const cs = getComputedStyle(document.documentElement);
-    const ink2 = cs.getPropertyValue('--ink-2').trim() || '#9aa4b8';
-    const good = cs.getPropertyValue('--good').trim() || '#22c55e';
-    const accent = cs.getPropertyValue('--accent').trim() || '#48b8ff';
-    const warn = cs.getPropertyValue('--warn').trim() || '#f59e0b';
+    const ink2 = cs.getPropertyValue('--tx2').trim() || '#64748b';
+    const good = '#16a34a';
+    const accent = cs.getPropertyValue('--ok').trim() || '#3b82f6';
+    const warn = cs.getPropertyValue('--warn').trim() || '#d97706';
 
     /* Background arc (-50c to +50c) */
     const startA = -Math.PI * 0.80;

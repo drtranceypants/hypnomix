@@ -156,9 +156,9 @@
     if (!p) return;
     const { ctx, w, h: ch } = p;
     const cs = getComputedStyle(document.documentElement);
-    const accent = cs.getPropertyValue('--accent').trim() || '#48b8ff';
-    const warn = cs.getPropertyValue('--warn').trim() || '#f59e0b';
-    const ink2 = cs.getPropertyValue('--ink-2').trim() || '#9aa4b8';
+    const accent = cs.getPropertyValue('--ok').trim() || '#3b82f6';
+    const warn = cs.getPropertyValue('--warn').trim() || '#d97706';
+    const ink2 = cs.getPropertyValue('--tx2').trim() || '#64748b';
 
     /* Grid */
     ctx.strokeStyle = 'rgba(148,163,184,0.14)';
@@ -234,9 +234,9 @@
     const cx = w / 2, cy = ch / 2;
     const r = Math.min(w, ch) * 0.44;
     const cs = getComputedStyle(document.documentElement);
-    const accent = cs.getPropertyValue('--accent').trim() || '#48b8ff';
-    const good = cs.getPropertyValue('--good').trim() || '#22c55e';
-    const ink2 = cs.getPropertyValue('--ink-2').trim() || '#9aa4b8';
+    const accent = cs.getPropertyValue('--ok').trim() || '#3b82f6';
+    const good = '#16a34a';
+    const ink2 = cs.getPropertyValue('--tx2').trim() || '#64748b';
 
     /* Diamond & axes (M vertical, S horizontal, L/R 45 deg) */
     ctx.strokeStyle = 'rgba(148,163,184,0.18)';
@@ -280,8 +280,8 @@
     if (!p) return;
     const { ctx, w, h: ch } = p;
     const cs = getComputedStyle(document.documentElement);
-    const accent = cs.getPropertyValue('--accent').trim() || '#48b8ff';
-    const good = cs.getPropertyValue('--good').trim() || '#22c55e';
+    const accent = cs.getPropertyValue('--ok').trim() || '#3b82f6';
+    const good = '#16a34a';
 
     const dbToY = (db) => Math.max(4, Math.min(ch - 4, ((-Math.max(-42, Math.min(0, db))) / 42) * (ch - 8) + 4));
 
