@@ -51,11 +51,17 @@
       } catch (_) {}
     }
     const oldNoise = noiseNode;
+    const ctxRef = audioCtx;
     noiseNode = null;
     filterNode = null;
     gainNode = null;
     if (oldNoise) {
-      setTimeout(() => { try { oldNoise.stop(); oldNoise.disconnect(); } catch (_) {} }, 25);
+      setTimeout(() => {
+        try { oldNoise.stop(); oldNoise.disconnect(); } catch (_) {}
+        if (!noiseNode && ctxRef && ctxRef.state === 'running' && typeof ctxRef.suspend === 'function') {
+          ctxRef.suspend().catch(() => {});
+        }
+      }, 28);
     }
   }
 
@@ -86,6 +92,12 @@
         b5 = -0.7616 * b5 - white * 0.0168980;
         ch[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.05;
         b6 = white * 0.115926;
+      }
+      // Crossfade loop seam (2048 samples) for seamless click-free looping
+      const xf = Math.min(2048, Math.floor(len / 8));
+      for (let i = 0; i < xf; i++) {
+        const t = i / xf;
+        ch[i] = ch[i] * t + ch[len - xf + i] * (1 - t);
       }
       const src = audioCtx.createBufferSource();
       src.buffer = buf;

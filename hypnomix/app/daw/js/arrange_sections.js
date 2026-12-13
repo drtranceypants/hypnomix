@@ -107,11 +107,13 @@
     const bpb = beatsPerBar();
     let barCursor = 1;
     return state.sections.map((s) => {
-      const startBar = barCursor;
-      const startBeat = (startBar - 1) * bpb;
+      const hasExplicit = Number.isFinite(s.startBeat) && s.startBeat >= 0;
+      const startBeat = hasExplicit ? s.startBeat : (barCursor - 1) * bpb;
+      const startBar = Math.floor(startBeat / bpb) + 1;
       const lenBeats = s.bars * bpb;
-      barCursor += s.bars;
-      return { ...s, startBar, endBar: barCursor - 1, startBeat, endBeat: startBeat + lenBeats, lenBeats };
+      const endBar = Math.max(startBar, startBar + s.bars - 1);
+      barCursor = Math.max(barCursor, endBar + 1);
+      return { ...s, startBar, endBar, startBeat, endBeat: startBeat + lenBeats, lenBeats };
     });
   }
 
@@ -393,6 +395,7 @@
   });
 
   function createSectionFromRange(startBeat, endBeat, name) {
+    restoreSections();
     const bpb = beatsPerBar();
     const s0 = Math.max(0, Number(startBeat) || 0);
     const s1 = Math.max(s0 + bpb, Number(endBeat) || (s0 + bpb * 4));
@@ -410,6 +413,13 @@
     render();
     if (HX.toast) HX.toast('Created song section "' + label + '" (' + bars + ' bar' + (bars === 1 ? '' : 's') + ')', 2200);
     return { id, name: label, bars, startBeat: s0, endBeat: s1, color: col };
+  }
+
+  if (HX.on) {
+    HX.on('session', () => {
+      restoreSections();
+      if (drawer && !drawer.hidden) render();
+    });
   }
 
   HX.arrangeSections = {

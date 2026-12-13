@@ -4035,7 +4035,8 @@
     }
 
     function openRangeSectionModal(startBeat, endBeat, mode) {
-      const bpb = (S.session && S.session.meter && S.session.meter[0]) || 4;
+      const m = S.session && S.session.meter;
+      const bpb = m ? ((Number(m[0]) || 4) * 4 / (Number(m[1]) || 4)) : 4;
       const b1 = Math.floor(startBeat / bpb) + 1;
       const b2 = Math.max(b1, Math.ceil(endBeat / bpb));
       const bars = Math.max(1, Math.round((endBeat - startBeat) / bpb));
@@ -4046,7 +4047,15 @@
         ov = h('div.overlay#hxRangeSecOverlay', { hidden: true });
         document.body.appendChild(ov);
       }
-      const closeModal = () => { ov.hidden = true; ov.replaceChildren(); };
+      const onEsc = (e) => {
+        if (e.key === 'Escape' && !ov.hidden) { e.preventDefault(); closeModal(); }
+      };
+      const closeModal = () => {
+        document.removeEventListener('keydown', onEsc);
+        ov.hidden = true;
+        ov.replaceChildren();
+      };
+      document.addEventListener('keydown', onEsc);
       const nameInp = h('input#hxRangeSecName', {
         type: 'text',
         value: isScene ? ('Scene · Bar ' + b1) : ('Section · Bar ' + b1),

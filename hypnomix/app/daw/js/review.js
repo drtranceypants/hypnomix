@@ -52,8 +52,11 @@
     dismissed: false,
   };
   function _rpSessionKey() {
-    const p = (R.st && R.st.session) || (S.session && (S.session.path || S.session.id || S.session.name)) || 'default';
-    return String(p || 'default');
+    const s = S && S.session;
+    const base = (s && (s.path || s.id || s.name))
+      || (R.st && R.st.session && String(R.st.session).split(/[\\/]/).pop().replace(/\.ardour$/i, ''))
+      || 'default';
+    return String(base || 'default');
   }
   function _rpLoad() {
     const key = _rpSessionKey();
@@ -1550,7 +1553,11 @@
         }
         markers();
       }
-      const remOffline = list().filter(appliable);
+      const remOffline = list().filter((f) => inScope(f) && appliable(f));
+      const protectedApprovedOffline = list().filter((f) => _rpIsProtected(f) && appliable(f));
+      if (protectedApprovedOffline.length) {
+        await decideBatch(protectedApprovedOffline.map((f) => f.id), 'clear', undefined, false);
+      }
       if (remOffline.length) {
         if (HX.api && HX.api.inApp) await api.post('/api/daw/save', {}).catch(() => {});
         else if (HX.mcp && HX.mcp.save) await HX.mcp.save().catch(() => {});

@@ -175,6 +175,7 @@ class FullApp7Views8MenusAndCamelotTest(unittest.TestCase):
             ['arrangeSections', '.hx-sec-drawer'], ['vcaGang', '.hx-vca-drawer'],
             ['mixNotes', '.hx-notes-drawer'], ['trackFreeze', '.hx-frz-drawer'],
             ['trackOrganizer', '#hxTrackOrgDrawer'], ['speedTrainer', '#hxSpeedTrainerDrawer'],
+            ['mixSnapshots', '#hxMixSnaps'], ['eqGuide', '#hxEqGuide'],
           ];
           const bad = [];
           for (const [api, sel] of list) {

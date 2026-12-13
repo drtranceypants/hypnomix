@@ -76,8 +76,13 @@
     if (!state.running) return;
     const T = HX.T || {};
     if (!T.playing) { state.lastBeat = -1; return; }
-    const bpb = Number((HX.S && HX.S.session && HX.S.session.meter && HX.S.session.meter[0]) || 4);
-    const beat = Number.isFinite(T.beat) ? T.beat : (Number.isFinite(T.anchorBeat) ? T.anchorBeat : 0);
+    const bpb = (() => {
+      const m = HX.S && HX.S.session && HX.S.session.meter;
+      return m ? ((Number(m[0]) || 4) * 4 / (Number(m[1]) || 4)) : 4;
+    })();
+    const beat = (typeof HX.pos === 'function')
+      ? HX.pos()
+      : (Number.isFinite(T.beat) ? T.beat : (Number.isFinite(T.anchorBeat) ? T.anchorBeat : 0));
     if (state.lastBeat >= 0) {
       const wrapped = beat < state.lastBeat - 0.5;
       const prevBar = Math.floor(state.lastBeat / bpb);
@@ -169,15 +174,22 @@
     return drawer;
   }
 
+  function sessionTag() {
+    const s = HX.S && HX.S.session;
+    return String((s && (s.path || s.id || s.name)) || 'default');
+  }
+
   function open() {
-    if (!state.running) {
+    const tag = sessionTag();
+    if (!state.running && state.capturedSession !== tag) {
+      state.capturedSession = tag;
       state.songBpm = currentSessionBpm();
       state.targetBpm = state.songBpm;
       state.startBpm = Math.max(40, Math.round(state.songBpm * 0.75));
       state.activePct = 100;
     }
     buildDrawer();
-    if (!state.running) {
+    if (!state.running && startInp && targetInp) {
       startInp.value = String(state.startBpm);
       targetInp.value = String(state.targetBpm);
     }
@@ -205,7 +217,6 @@
     if (e.key === 'Escape' && state.open && !isTextEditable) {
       if (HX.modalOpen && HX.modalOpen()) return;
       e.preventDefault();
-      e.stopImmediatePropagation();
       close();
       return;
     }
@@ -229,6 +240,17 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireMenu);
   else wireMenu();
+
+  if (HX.on) {
+    HX.on('session', () => {
+      const tag = sessionTag();
+      if (state.capturedSession && state.capturedSession !== tag) {
+        stopRamp();
+        state.capturedSession = null;
+        state.activePct = 100;
+      }
+    });
+  }
 
   HX.speedTrainer = { open, close, toggle, setPracticePct, startRamp, stopRamp, restoreSongBpm, isOpen: () => state.open };
 })();

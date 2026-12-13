@@ -165,12 +165,15 @@
         if (!!tr.solo !== !!saved.solo) ops.push({ trackId: tr.id, param: 'solo', before: !!tr.solo, after: !!saved.solo });
       }
     });
+    const presentIds = new Set(allTracks().map((t) => String(t && t.id)));
+    const missingCount = Object.keys(snap.tracks).filter((id) => !presentIds.has(id)).length;
+    const missingNote = missingCount ? (' · ' + missingCount + ' removed track' + (missingCount === 1 ? '' : 's') + ' skipped') : '';
     state.activeSlot = slotId;
     if (ops.length && typeof HX.commit === 'function') {
       HX.commit('Recall Mix Snapshot ' + slotId + ' (' + snap.label + ')', ops);
-      if (HX.toast) HX.toast('Recalled Snapshot ' + slotId + ' (' + ops.length + ' param' + (ops.length === 1 ? '' : 's') + ' updated · ⌘Z to undo)', 2600);
+      if (HX.toast) HX.toast('Recalled Snapshot ' + slotId + ' (' + ops.length + ' param' + (ops.length === 1 ? '' : 's') + ' updated · ⌘Z to undo' + missingNote + ')', 2600);
     } else {
-      if (HX.toast) HX.toast('Mix already matches Snapshot ' + slotId, 2000);
+      if (HX.toast) HX.toast('Mix already matches Snapshot ' + slotId + missingNote, 2000);
     }
     render();
   }
@@ -318,7 +321,12 @@
 
   if (HX.on) {
     HX.on('session', () => { loadSlots(); if (state.open) render(); });
-    HX.on('edit', () => { if (state.open) render(); });
+    HX.on('edit', () => {
+      if (!state.open) return;
+      const ae = typeof document !== 'undefined' && document.activeElement;
+      if (ae && drawerEl && drawerEl.contains(ae) && ae.tagName === 'INPUT') return;
+      render();
+    });
   }
 
   function wireMenuBtn() {
