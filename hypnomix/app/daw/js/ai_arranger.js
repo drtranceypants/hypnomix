@@ -30,7 +30,7 @@
 
   const st = {
     open: false, mode: 'add', part: 'bass', desc: {}, lyrics: '', count: 2, ticked: null, redoTrack: null, redoDesc: '',
-    models: null, jobs: [], error: '', busy: false, allowed: true, probed: false,
+    models: null, jobs: [], otherActive: 0, error: '', busy: false, allowed: true, probed: false,
   };
   const landing = new Set();
   let root = null, ui = null, jobTimer = null, chipTimer = null, chipEl = null;
@@ -54,6 +54,8 @@
     return /\.[A-Za-z0-9]{2,8}$/.test(String(p).split(/[\\/]/).pop()) ? String(p).replace(/[\\/][^\\/]*$/, '') : String(p);
   }
   const sessionKey = () => sessionDir() || String(sess().name || 'demo');
+  const normDir = (d) => String(d || '').replace(/[\\/]+$/, '');
+  const mine = (j) => normDir(j && j.params && j.params.session_dir) === normDir(sessionDir());
 
   /* ── what was already put on the timeline (remembered per session, so a reload never lands a job twice) ── */
   const LS = 'hx.aiArranger.landed.';
@@ -66,14 +68,70 @@
   function setLanded(jobId, entry) { const rec = readLanded(); rec[jobId] = entry; writeLanded(rec); }
 
   /* ── clips and regions ── */
-  function audioTracks() {
-    return ((sess().tracks) || []).filter((t) => t && t.kind === 'audio' && !t.isBus && !t.isMaster && !t.isReturn && !t.aiJob);
+  /* variants still waiting for Keep or Delete: not something the model should hear, nor a track to redo */
+  function pendingVariantIds() {
+    const all = readLanded(), out = new Set();
+    Object.keys(all).forEach((k) => {
+      const r = all[k] || {}, kept = new Set((r.kept || []).map(String));
+      (r.tracks || []).forEach((e) => { if (e && e.id != null && !kept.has(String(e.id))) out.add(String(e.id)); });
+    });
+    return out;
   }
-  function clipPath(c) { return String((c && (c.path || c.sourcePath)) || '').trim(); }
+  function audioTracks() {
+    const pending = pendingVariantIds();
+    return ((sess().tracks) || []).filter((t) => t && t.kind === 'audio' && !t.isBus && !t.isMaster && !t.isReturn && !t.aiJob && !pending.has(String(t.id)));
+  }
+  /* The page does not know a recorded or imported clip's file: the engine does (region_get_info: sourceFiles, one mono
+     file per channel for an imported stereo file, and sourceStartSamples for a front trim). Read once per clip and edit. */
+  const srcInfo = new Map();
+  let resolving = null;
+  const infoKey = (c) => [c.id, c.pos, c.lenS, c.offS].join('|');
+  function clipInfo(c) { return c && c.real ? srcInfo.get(infoKey(c)) || null : null; }
+  function clipFiles(c) {
+    const i = clipInfo(c);
+    if (i && i.paths.length) return i.paths;
+    const p = String((c && (c.path || c.sourcePath)) || '').trim();
+    return p && /[\\/]/.test(p) ? [p] : [];
+  }
+  function clipPath(c) { return clipFiles(c)[0] || ''; }
+  function clipOffsetS(c) {
+    const i = clipInfo(c);
+    if (i && i.offS != null) return i.offS / sampleRate();
+    return c.real ? (Number(c.offS) || 0) / sampleRate() : b2s(Number(c.offs) || 0);
+  }
   function clipSource(c) {
-    const off = Number(c.offs) || 0;
-    return { path: clipPath(c), position_s: b2s(c.start), source_offset_s: b2s(off), length_s: b2s(c.len),
+    const files = clipFiles(c);
+    const out = { path: files[0] || '', position_s: b2s(c.start), source_offset_s: clipOffsetS(c), length_s: b2s(c.len),
       gain_db: Number(c.gainDb) || 0, muted: !!c.muted };
+    if (files.length > 1) out.paths = files.slice();
+    return out;
+  }
+  function entryFrom(g) {
+    const files = g && Array.isArray(g.sourceFiles) ? g.sourceFiles.filter(Boolean).map(String) : [];
+    const off = g ? Number(g.sourceStartSamples) : NaN;
+    return { paths: files, offS: Number.isFinite(off) ? off : null };
+  }
+  function resolveSources() {
+    if (resolving || !live()) return resolving || Promise.resolve();
+    const need = (c) => c && c.kind === 'audio' && c.real && !srcInfo.has(infoKey(c));
+    const todo = audioTracks().filter((t) => (t.clips || []).some(need));
+    if (!todo.length) return Promise.resolve();
+    if (srcInfo.size > 4000) srcInfo.clear();
+    resolving = (async () => {
+      for (const t of todo.slice(0, 64)) {                 /* one call a track (track_get_regions), not one a clip */
+        let list = [];
+        if (mcpHas('track_get_regions')) {
+          try { const r = await HX.mcp.call('track_get_regions', { id: String(t.id) }, { quiet: true }); list = (r && (r.regions || r)) || []; } catch (e) { list = []; }
+        }
+        const by = new Map((Array.isArray(list) ? list : []).map((g) => [String(g.regionId || g.id), g]));
+        for (const c of (t.clips || []).filter(need)) {
+          let g = by.get(String(c.id)) || null;
+          if (!g && mcpHas('region_get_info')) { try { g = await HX.mcp.call('region_get_info', { regionId: String(c.id) }, { quiet: true }); } catch (e) { g = null; } }
+          srcInfo.set(infoKey(c), entryFrom(g));             /* a clip the engine cannot describe is left out of what the model hears */
+        }
+      }
+    })().finally(() => { resolving = null; render(); });
+    return resolving;
   }
   function loopRange() {
     const l = sess().loop;
@@ -119,7 +177,7 @@
       if (!t) return { why: 'Pick the audio track to redo.' };
       if (!lp) return { why: 'Set a loop range around the section you want redone, then press Generate.' };
       const clips = (t.clips || []).filter((c) => c.kind === 'audio' && clipPath(c) && overlapS(c, lp) > 0);
-      if (!clips.length) return { why: 'That track has no audio inside the loop range.' };
+      if (!clips.length) return { why: resolving ? 'Reading the clips on your tracks…' : 'That track has no audio inside the loop range.' };
       clips.sort((a, b) => overlapS(b, lp) - overlapS(a, lp));
       return { kind: 'redo_section', params: { caption: (st.redoDesc || '').trim() || t.name, count: st.count,
         start_s: lp.start_s, end_s: lp.end_s, source: clipSource(clips[0]), track_name: t.name,
@@ -131,6 +189,7 @@
     tracks.forEach((t) => (t.clips || []).forEach((c) => {
       if (c.kind === 'audio' && clipPath(c) && overlapS(c, r) > 0) sources.push(clipSource(c));
     }));
+    if (!sources.length && resolving) return { why: 'Reading the clips on your tracks…' };
     if (!sources.length) return { why: 'Tick at least one audio track that has audio in this range, so the model has something to listen to.' };
     if (!(r.end_s - r.start_s > 0.5)) return { why: 'The range is too short.' };
     const p = partById(st.part);
@@ -141,6 +200,16 @@
 
   /* ── the tracks the variants live on: one reversible step for adding or removing a set of them ── */
   function hash(str) { let x = 2166136261; for (let i = 0; i < str.length; i++) { x ^= str.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; }
+  const recEntry = (t) => ({ id: t.id, name: t.name, path: t.aiPath, pos: t.aiPosS, color: t.color });
+  /* the engine gives a re-made track a new id (landing, or undoing a Keep / Discard): the panel's record follows it */
+  function remapLanded(jobId, prev, id) {
+    if (!jobId || !prev || !id || prev === id) return;
+    const all = readLanded(), rec = all[jobId];
+    if (!rec || !Array.isArray(rec.tracks)) return;
+    let hit = false;
+    rec.tracks.forEach((e) => { if (e && String(e.id) === String(prev)) { e.id = id; hit = true; } });
+    if (hit) writeLanded(all);
+  }
   function trackSpec(job, v, i, ctx) {
     const lenBeats = Math.max(0.5, s2b(Number(ctx.lenS) || 1));
     const n = Math.max(16, Math.min(24000, Math.ceil(lenBeats * (Number(HX.PEAK_RES) || 48))));
@@ -173,7 +242,7 @@
     const rest = order.filter((id) => ids.indexOf(id) < 0);
     const at = rest.indexOf(String(srcId)) + 1;
     const next = rest.slice(0, at).concat(ids.filter((id) => order.indexOf(id) >= 0), rest.slice(at));
-    if (next.join('|') === order.join('|')) return;
+    /* always sent: the page already shows them under the source (apply put them there), the engine does not yet */
     try { await HX.mcp.call('track_reorder', { order: next }); } catch (e) { /* the variants stay at the end */ }
   }
   HX.opHandlers = HX.opHandlers || {};
@@ -210,6 +279,7 @@
           const id = extractId(add);
           if (id) {
             tr.id = id; tr.real = true; made.push(id);
+            remapLanded(tr.aiJob, prev, id);
             const S = getS();
             if (S && S.ui && S.ui.trackId === prev) S.ui.trackId = id;
             if (mcpHas('track_rename')) { try { await HX.mcp.call('track_rename', { id: id, newName: tr.name }); } catch (e) { /* the name is cosmetic */ } }
@@ -223,8 +293,9 @@
             try { await M.call('session_import_audio', args, { timeoutMs: 600000 }); } finally { M._importing = Math.max(0, (M._importing || 1) - 1); }
           }
         }
+        await placeUnder(op.srcTrackId, made);             /* before the reload, so the reload shows them in place */
         if (typeof HX.reloadKeepingHistory === 'function') { try { await HX.reloadKeepingHistory(); } catch (e) { /* the next reload shows them */ } }
-        await placeUnder(op.srcTrackId, made);
+        render();
       } else {
         for (let i = specs.length - 1; i >= 0; i--) {
           if (specs[i] && specs[i].id && specs[i].real !== false && (!HX.mcp.tools || !HX.mcp.tools.length || mcpHas('track_remove'))) {
@@ -232,7 +303,39 @@
           }
         }
         if (typeof HX.reloadKeepingHistory === 'function') { try { await HX.reloadKeepingHistory(); } catch (e) { /* as above */ } }
+        render();
       }
+    },
+  };
+
+  /* Keep on a redone section mutes the original only inside the range: its clip is split at the range edges and the
+     middle piece muted. These are the engine's own steps (op.engineSteps), so one undo puts the clip back whole. */
+  function pieceAt(r, at, right) {
+    const list = (r && r.createdRegions) || [];
+    const g = list.find((x) => Math.abs(Number(right ? x.startSample : x.endSample) - at) <= 1);
+    return g ? String(g.regionId || g.id) : null;
+  }
+  HX.opHandlers.aiMuteRange = {
+    undo: 'mute region',
+    get: function () { return false; },
+    apply: function () { if (HX.arrange) HX.arrange.dirty = true; },
+    tracks: function (op) { return [op.trackId]; },
+    send: async function (op, v) {
+      if (!v || !live()) return null;
+      op.engineSteps = []; op.mutedIds = [];
+      const sr = sampleRate(), a = Math.round(op.start_s * sr), b = Math.round(op.end_s * sr);
+      const step = async (tool, args, name) => { const r = await HX.mcp.call(tool, args); op.engineSteps.push(name); return r; };
+      for (const id of op.clipIds || []) {
+        let mid = String(id);
+        const info = await HX.mcp.call('region_get_info', { regionId: mid }, { quiet: true });
+        const s0 = Number(info && info.startSample), s1 = Number(info && info.endSample);
+        if (!(s1 > a && s0 < b)) continue;
+        if (s0 < a - 1) { mid = pieceAt(await step('region_split', { regionId: mid, sample: a }, 'split region'), a, true); if (!mid) break; }
+        if (s1 > b + 1) { mid = pieceAt(await step('region_split', { regionId: mid, sample: b }, 'split region'), b, false); if (!mid) break; }
+        await step('region_mute', { region_id: mid, muted: true }, 'mute region');
+        op.mutedIds.push(mid);
+      }
+      return null;
     },
   };
 
@@ -253,7 +356,7 @@
       const lenS = Math.max(0.5, (Number(p.end_s) || 0) - (Number(p.start_s) || 0)) || 1;
       const specs = res.variants.map((v, i) => trackSpec(job, v, i, { lenS: lenS }));
       const src = job.kind === 'redo_section' ? audioTracks().find((t) => t.name === p.track_name) : null;
-      const rec = { tracks: specs.map((t) => ({ id: t.id, name: t.name, path: t.aiPath })), srcTrackId: src ? src.id : null, muted: [], t: Date.now() };
+      const rec = { tracks: specs.map(recEntry), srcTrackId: src ? src.id : null, muted: [], t: Date.now() };
       setLanded(job.id, rec);                              /* remembered before the commit: a second poll can never add them again */
       const op = { trackId: src ? src.id : '', param: 'aiArrangerTracks', key: 'ai:' + job.id, srcTrackId: src ? src.id : null,
         before: null, after: specs, tracks: specs };
@@ -263,8 +366,10 @@
         const r2 = readLanded(); delete r2[job.id]; writeLanded(r2);
         throw e;
       }
-      rec.tracks = specs.map((t) => ({ id: t.id, name: t.name, path: t.aiPath }));   /* the engine's own ids, once it made them */
-      setLanded(job.id, rec);
+      const now = readLanded()[job.id] || rec;           /* send() already moved the record onto the engine's ids */
+      now.tracks = specs.map(recEntry);
+      rec.tracks = now.tracks;
+      setLanded(job.id, now);
       toast('Added ' + specs.length + ' variants. Press Play solo to hear each one.', 4500);
       render();
       return true;
@@ -294,8 +399,19 @@
   }
   async function removeTracks(label, jobId, list, extraOps) {
     if (!list.length && !(extraOps && extraOps.length)) return;
+    /* what undo puts back: the engine's track objects no longer know their file, so each copy carries it again */
+    const rec = readLanded()[jobId] || {};
+    const job = (st.jobs || []).find((j) => j && j.id === jobId);
+    const vars = (job && job.result && job.result.variants) || [];
+    list = list.map((t) => {
+      const e = (rec.tracks || []).find((x) => x && String(x.id) === String(t.id)) || {};
+      const v = vars.find((x) => x && x.path === e.path) || {};
+      const pos = e.pos != null ? Number(e.pos) : Number(v.position_s) || 0;
+      return Object.assign({}, t, { aiJob: jobId, aiPath: e.path || t.aiPath || v.path, aiPosS: pos, color: t.color || e.color });
+    });
     const ops = [];
-    if (list.length) ops.push({ trackId: list[0].id, param: 'aiArrangerTracks', key: 'rm:' + jobId + ':' + list.map((t) => t.id).join(','), before: list, after: null, tracks: list });
+    const srcId = rec.srcTrackId && liveTrack(rec.srcTrackId) ? rec.srcTrackId : null;   /* undo puts a redo take back under its source */
+    if (list.length) ops.push({ trackId: list[0].id, param: 'aiArrangerTracks', key: 'rm:' + jobId + ':' + list.map((t) => t.id).join(','), before: list, after: null, tracks: list, srcTrackId: srcId });
     await commit(label, ops.concat(extraOps || []));
     render();
   }
@@ -304,21 +420,30 @@
     const all = variantTracks(job.id);
     const others = all.filter((x) => String(x.t.id) !== String(trackId)).map((x) => x.t);
     const extra = [];
-    const noteMute = [];
+    let noteMute = [];
     if (job.kind === 'redo_section') {
+      const p = job.params || {};
       const src = rec && rec.srcTrackId ? liveTrack(rec.srcTrackId) : null;
-      const canMute = !!src && typeof HX.commit === 'function' && (!(HX.mcp && Array.isArray(HX.mcp.tools) && HX.mcp.tools.length) || mcpHas('region_mute'));
-      if (canMute) {
-        sourceClipsInRange(job, rec).forEach((c) => {
-          if (!c.muted) { extra.push({ trackId: src.id, param: 'regionMute', key: c.id, before: false, after: true }); noteMute.push(c.id); }
-        });
+      const clips = sourceClipsInRange(job, rec).filter((c) => !c.muted);
+      const engine = live() && mcpHas('region_split') && mcpHas('region_mute');
+      if (src && clips.length && typeof HX.commit === 'function') {
+        if (engine) {
+          extra.push({ trackId: src.id, param: 'aiMuteRange', key: 'mr:' + job.id, start_s: Number(p.start_s) || 0, end_s: Number(p.end_s) || 0,
+            clipIds: clips.map((c) => String(c.id)), before: false, after: true });
+        } else if (!live()) {
+          clips.forEach((c) => { extra.push({ trackId: src.id, param: 'regionMute', key: c.id, before: false, after: true }); noteMute.push(c.id); });
+        }
       }
     }
     const kept = all.find((x) => String(x.t.id) === String(trackId));
     await removeTracks('Keep ' + (kept ? kept.t.name : 'variant'), job.id, others, extra);
-    if (noteMute.length && rec) { rec.muted = (rec.muted || []).concat(noteMute); setLanded(job.id, rec); }
-    if (job.kind === 'redo_section' && !extra.length) toast('Mute the original part yourself.', 4500);
+    const mr = extra.find((o) => o.param === 'aiMuteRange');
+    if (mr) noteMute = (mr.mutedIds || []).slice();
+    const now = readLanded()[job.id];
+    if (now) { now.kept = [String(trackId)]; if (noteMute.length) now.muted = (now.muted || []).concat(noteMute); setLanded(job.id, now); }
+    if (job.kind === 'redo_section' && !noteMute.length) toast('Mute the original part yourself.', 4500);
     else if (job.kind === 'redo_section') toast('Kept. The original part is muted in that range, not deleted.', 4500);
+    render();
   }
   async function deleteVariant(job, trackId) {
     const x = variantTracks(job.id).find((y) => String(y.t.id) === String(trackId));
@@ -331,7 +456,8 @@
     const extra = [];
     if (src) (src.clips || []).forEach((c) => { if (c.muted && rec.muted && rec.muted.indexOf(c.id) >= 0) extra.push({ trackId: src.id, param: 'regionMute', key: c.id, before: true, after: false }); });
     await removeTracks('Discard AI variants', job.id, list, extra);
-    if (rec) { rec.muted = []; setLanded(job.id, rec); }
+    const now = readLanded()[job.id];
+    if (now) { now.muted = []; now.kept = []; setLanded(job.id, now); }
   }
   async function playSolo(job, trackId) {
     const ops = [];
@@ -353,11 +479,13 @@
   async function loadJobs() {
     try {
       const r = await HX.api.get('/api/daw/ai/jobs');
-      st.jobs = ((r && r.jobs) || []).slice().sort((a, b) => (Number(b.created_at || b.submitted_at || 0) - Number(a.created_at || a.submitted_at || 0)) || 0);
+      const all = ((r && r.jobs) || []).slice().sort((a, b) => (Number(b.created_at || b.submitted_at || 0) - Number(a.created_at || a.submitted_at || 0)) || 0);
+      st.jobs = all.filter(mine);                          /* a job lands in, and is listed for, the song it was made for */
+      st.otherActive = all.filter((j) => !mine(j) && JOB_ACTIVE[j.state]).length;
     } catch (e) { if (e && e.status === 403) { st.allowed = false; hideEntry(); } return; }
     for (const j of st.jobs) await landJob(j);
   }
-  const anyActive = () => st.jobs.some((j) => JOB_ACTIVE[j.state]);
+  const anyActive = () => st.jobs.some((j) => JOB_ACTIVE[j.state]) || st.otherActive > 0;
   const installing = () => !!(st.models && (st.models.models || []).some((m) => m.state === 'installing' || m.state === 'starting'));
   function schedule() {
     if (jobTimer) { clearInterval(jobTimer); jobTimer = null; }
@@ -368,6 +496,7 @@
   async function refresh() { await loadModels(); await loadJobs(); render(); schedule(); }
 
   async function generate() {
+    await resolveSources();
     const req = buildRequest();
     if (!req.kind) { st.error = req.why || ''; render(); return; }
     st.busy = true; st.error = ''; render();
@@ -503,6 +632,7 @@
 
   function renderJobs() {
     const el = ui.jobs; el.innerHTML = '';
+    if (st.otherActive) el.append(h('p.aia-dim', { 'data-role': 'other-jobs', text: st.otherActive === 1 ? 'A part for another song is being made first.' : st.otherActive + ' parts for other songs are being made first.' }));
     if (!st.jobs.length) { el.append(h('p.aia-dim', { text: 'Nothing generated yet.' })); return; }
     st.jobs.forEach((j) => {
       const card = h('div.aia-job', { 'data-job': j.id, 'data-state': j.state });
@@ -540,6 +670,7 @@
     ui.demo.hidden = inApp();
     ui.body.hidden = !inApp();
     renderInstall();
+    if (inApp()) resolveSources();
     const m = activeModel();
     const noModel = !!(st.models && (st.models.models || []).some((x) => x.state === 'not_installed'));
     ui.form.hidden = noModel;

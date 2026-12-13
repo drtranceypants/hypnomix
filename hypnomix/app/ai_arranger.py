@@ -94,6 +94,21 @@ def _read(path, start_s=0.0, length_s=None, sr=SR) -> np.ndarray:
     return _resample(_stereo(y), fsr, sr)
 
 
+def _read_source(s, start_s, length_s, sr=SR) -> np.ndarray:
+    """A clip's audio as stereo. HypnoDAW keeps an imported stereo file as one mono file per channel
+    ("song%L.wav", "song%R.wav"): a source lists them all in "paths" and they are put back together here."""
+    paths = [x for x in (s.get("paths") or []) if x] or [s["path"]]
+    if len(paths) == 1:
+        return _read(paths[0], start_s, length_s, sr)
+    chans = [_read(x, start_s, length_s, sr).mean(axis=1) for x in paths]
+    n = min(c.shape[0] for c in chans)
+    chans = [c[:n] for c in chans]
+    if len(chans) == 2:
+        return np.stack(chans, axis=1).astype(np.float32)
+    mono = np.mean(np.stack(chans, axis=1), axis=1)
+    return np.stack([mono, mono], axis=1).astype(np.float32)
+
+
 def _fit(y: np.ndarray, n: int) -> np.ndarray:
     if y.shape[0] >= n:
         return y[:n]
@@ -109,7 +124,8 @@ def _write24(path: Path, y: np.ndarray, sr=SR) -> Path:
 def build_context(sources, start_s, end_s, out_wav, sr=SR, normalize=True):
     """Sum the clips into one stereo float WAV covering [start_s, end_s] (at most 600 s); peak -1 dBFS unless silent.
 
-    Each source: {"path", "position_s", "source_offset_s", "length_s", "gain_db", "muted"}."""
+    Each source: {"path", "paths" (optional, one file per channel), "position_s", "source_offset_s", "length_s",
+    "gain_db", "muted"}."""
     start_s = float(start_s)
     end_s = min(float(end_s), start_s + MAX_REGION_S)
     if end_s <= start_s:
@@ -125,7 +141,7 @@ def build_context(sources, start_s, end_s, out_wav, sr=SR, normalize=True):
         t0, t1 = max(pos, start_s), min(pos + length, end_s)
         if t1 <= t0:
             continue
-        y = _read(s["path"], off + (t0 - pos), t1 - t0, sr)
+        y = _read_source(s, off + (t0 - pos), t1 - t0, sr)
         y = y * np.float32(10.0 ** (float(s.get("gain_db", 0.0)) / 20.0))
         a = int(round((t0 - start_s) * sr))
         y = y[: max(0, n - a)]

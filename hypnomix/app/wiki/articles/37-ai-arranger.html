@@ -1,0 +1,51 @@
+<!--
+title: AI Arranger
+sub: Add a part or redo a section with a free music model on your Mac · HypnoDAW
+group: DAW: HypnoMix Studio
+teaser: The AI Arranger listens to the tracks you choose and writes one new part for them, such as a bass line, drums or strings, in the song's tempo and key. It can also rewrite a section of one track. Every result lands on a new track, so your own recordings are never changed.
+-->
+<div class="prose paper">
+<p>The <b>AI Arranger</b> listens to the tracks you choose and writes one new part for them, in the song's tempo and key. It can also rewrite a section of one track. It uses <b>ACE-Step 1.5</b>, a free, open-source music model that runs on your Mac. Nothing is sent over the internet.</p>
+<p>It never changes your audio. Each result is a new file on a new track, and you decide what stays.</p>
+
+<h3>Set it up once</h3>
+<ol>
+<li>Open the <b>Tools</b> menu and choose <b>AI Arranger</b>, right under AI Stem Separation.</li>
+<li>Under <b>Install the AI model</b>, press <b>Install</b>. The model needs about 20 GB of free disk space. The panel shows how much you have and will not start the install if there is not enough.</li>
+<li>The first time you generate, the model downloads its files. That takes a while. Later runs start much faster.</li>
+</ol>
+
+<h3>Add a part</h3>
+<ol>
+<li>Choose <b>Add a part</b>.</li>
+<li>Pick the instrument: drums, bass, guitar, keyboard, synth, strings, brass, woodwinds, percussion, FX, vocals or backing vocals.</li>
+<li>Describe the part in a few words, for example "warm analog bass, syncopated 16th notes, low register". Describe only the new part. The instrument button already tells the model what to write.</li>
+<li>Under <b>The model hears</b>, tick the tracks it should listen to. Keep the drums ticked if you have them: the model follows their groove. Variants you have not kept or deleted yet are left out, so the model never copies its own earlier tries.</li>
+<li>Choose 2, 3 or 4 variants, and press <b>Generate</b>.</li>
+</ol>
+<p>If a loop range is set, the part covers the loop range. Otherwise it covers the whole song, up to 10 minutes.</p>
+
+<h3>Redo a section</h3>
+<p>Choose <b>Redo a section</b>, pick the track under <b>Track to redo</b>, set a loop range around the part you want rewritten, describe what you want, and press <b>Generate</b>. The model hears a few seconds on each side of the range, so the new take joins smoothly. The original track stays as it is.</p>
+
+<h3>Choose the best take</h3>
+<p>Each variant arrives on its own track, named like <b>Bass (AI 1)</b> and placed at the start of the range. A redo take goes right under the track it redoes. Press <b>Play solo</b> to hear one against your song, then:</p>
+<ul>
+<li><b>Keep</b> one: the other variants of that run are deleted. For a redo, the original clip is split at the edges of the range and only the part inside the range is muted. Nothing is deleted.</li>
+<li><b>Delete</b> one you don't like.</li>
+<li><b>Discard all</b> removes every variant of that run and unmutes anything Keep muted.</li>
+</ul>
+<p>Each of these is one undo step. Undo brings the variants back with their audio, in the same place.</p>
+<p>The model sometimes returns hiss instead of an instrument, or a copy of what it heard. The Arranger checks every variant for both. It quietly tries again, up to two times, and tells you if a variant was dropped. Drums, percussion and FX are not checked for hiss, because noisy sounds are normal there.</p>
+
+<h3>One model at a time</h3>
+<p>Music models use a lot of memory, so only one runs at a time. While it runs, the top bar shows a chip with the memory it uses and an <b>Unload</b> button. It also unloads on its own after 10 minutes with nothing to do. Your runs wait in a queue that survives closing the page or restarting the app. Each run belongs to the song it was made for: its variants only ever land in that song.</p>
+
+<h3>Good to know</h3>
+<ul>
+<li>A generated part is a starting point. Edit it, chop it, or play your own version over it.</li>
+<li>ACE-Step 1.5's code and model are MIT-licensed. You are responsible for what you publish, and the model's makers warn that a result can resemble existing music by chance.</li>
+<li>The AI Arranger is in HypnoDAW only. REAPER mode does not offer it.</li>
+</ul>
+<p>Credits: ACE-Step 1.5 by ACE Studio and StepFun. The idea of variants on their own lanes, and the hiss and copy checks, come from Remiqora by Nikolay Cherkashin (MIT).</p>
+</div>

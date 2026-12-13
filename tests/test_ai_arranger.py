@@ -243,6 +243,16 @@ class ContextTests(Env):
         z, _ = sf.read(str(out))
         self.assertEqual(float(np.abs(z).max()), 0.0)
 
+    def test_one_file_per_channel_is_put_back_together(self):
+        # HypnoDAW keeps an imported stereo file as "song%L.wav" + "song%R.wav": left 440 Hz, right 1000 Hz
+        left = self.clip("song%L.wav", tone(440, 1.0))
+        right = self.clip("song%R.wav", tone(1000, 1.0))
+        src = dict(left, paths=[left["path"], right["path"]])
+        out = self.m.build_context([src], 0.0, 1.0, self.dir / "c.wav")
+        z, _ = sf.read(str(out), always_2d=True)
+        self.assertEqual(int(np.argmax(np.abs(np.fft.rfft(z[:, 0])))), 440)
+        self.assertEqual(int(np.argmax(np.abs(np.fft.rfft(z[:, 1])))), 1000)
+
     def test_cap_600(self):
         a = self.clip("a.wav", tone(440, 1.0), length_s=1.0)
         out = self.m.build_context([a], 0, 1000, self.dir / "c.wav", sr=1000)

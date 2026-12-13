@@ -57,8 +57,16 @@ const HX = window.HX = {
 const calls = [], commits = [], posts = [];
 let apiState = {};
 let nextId = 100;
-HX.mcp = { connected: true, tools: ['tracks_add', 'track_rename', 'track_set_color', 'session_import_audio', 'track_remove', 'region_mute', 'track_reorder'],
-  call: async (tool, args) => { calls.push({ tool, args }); if (tool === 'tracks_add') { const id = String(nextId++); return { ids: [id] }; } return {}; } };
+HX.mcp = { connected: true, tools: ['tracks_add', 'track_rename', 'track_set_color', 'session_import_audio', 'track_remove', 'region_mute', 'track_reorder',
+    'region_split', 'region_get_info', 'track_get_regions'],
+  regions: {},   // track id -> what track_get_regions answers
+  call: async (tool, args) => { calls.push({ tool, args });
+    if (tool === 'tracks_add') { const id = String(nextId++); return { ids: [id] }; }
+    if (tool === 'track_get_regions') return { regions: HX.mcp.regions[args.id] || [] };
+    if (tool === 'region_get_info') return { regionId: args.regionId, startSample: 0, endSample: 32 * 48000 };
+    if (tool === 'region_split') { const n = String(nextId++), m = String(nextId++);
+      return { createdRegions: [{ regionId: n, startSample: 0, endSample: args.sample }, { regionId: m, startSample: args.sample, endSample: 32 * 48000 }] }; }
+    return {}; } };
 HX.commit = async (label, ops) => {
   commits.push({ label, n: ops.length, params: ops.map((o) => o.param) });
   for (const o of ops) { const hd = HX.opHandlers[o.param]; if (hd) { hd.apply(o, o.after); if (hd.send) await hd.send(o, o.after); } else if (o.param === 'regionMute') { /* state only */ } }
@@ -68,7 +76,7 @@ HX.api = { inApp: true,
   post: async (u, b) => { posts.push({ u, b }); return {}; } };
 const modelsReady = { models: [{ id: 'ace-step-1.5', name: 'ACE-Step 1.5', state: 'stopped', installed: true, rss_mb: 0 }], free_disk_gb: 80, free_ram_mb: 9000 };
 const doneJob = (id, kind) => ({ id, kind: kind || 'add_part', state: 'done', created_at: 1,
-  params: kind === 'redo_section' ? { track_name: 'Piano', start_s: 4, end_s: 8, caption: 'x', count: 2 } : { part: 'bass', start_s: 4, end_s: 8, count: 2, caption: 'x' },
+  params: kind === 'redo_section' ? { track_name: 'Piano', start_s: 4, end_s: 8, caption: 'x', count: 2, session_dir: '/songs/Song' } : { part: 'bass', start_s: 4, end_s: 8, count: 2, caption: 'x', session_dir: '/songs/Song' },
   result: { variants: [{ path: '/songs/Song/AI Parts/b1.wav', name: 'Bass (AI 1)', color: '#56a6cf', position_s: 4 }, { path: '/songs/Song/AI Parts/b2.wav', name: 'Bass (AI 2)', color: '#56a6cf', position_s: 4 }],
     dropped: [{ reason: 'noise', score: 0.4 }] } });
 """
@@ -128,11 +136,18 @@ const keep = HX.S.session.tracks.find((t) => t.name === 'Bass (AI 2)');
 commits.length = 0; calls.length = 0;
 await HX.aiArranger.keepVariant(job, keep.id);
 console.log(JSON.stringify({ before, after: HX.S.session.tracks.map((t) => t.name), commits, removed: calls.filter((c) => c.tool === 'track_remove').map((c) => c.args.track_id), keepId: keep.id,
-  moved: calls.filter((c) => c.tool === 'track_reorder').length }));
+  moved: calls.filter((c) => c.tool === 'track_reorder').length, splits: calls.filter((c) => c.tool === 'region_split').map((c) => c.args.sample),
+  muted: calls.filter((c) => c.tool === 'region_mute').map((c) => c.args), rec: JSON.parse(store['hx.aiArranger.landed./songs/Song']).j3 }));
 """)
         self.assertEqual(out["after"], ["Drums", "Piano", "Bass (AI 2)"])
         self.assertEqual(len(out["commits"]), 1)
-        self.assertEqual(out["commits"][0]["params"], ["aiArrangerTracks", "regionMute"])
+        self.assertEqual(out["commits"][0]["params"], ["aiArrangerTracks", "aiMuteRange"])
+        # only the redone range (4-8 s) of the original is muted: split at both edges, the middle piece muted
+        self.assertEqual(out["splits"], [192000, 384000])
+        self.assertEqual(len(out["muted"]), 1)
+        self.assertTrue(out["muted"][0]["muted"])
+        self.assertEqual(out["rec"]["muted"], [out["muted"][0]["region_id"]])
+        self.assertEqual(out["rec"]["kept"], [out["keepId"]])
         self.assertEqual(len(out["removed"]), 1)
         self.assertNotIn(out["keepId"], out["removed"])
         # the variants went right under the source (Piano) on landing
@@ -226,7 +241,7 @@ console.log(JSON.stringify({ text: panel.textContent, posted: posts.filter((p) =
 
     def test_jobs_list_shows_progress_cancel_and_dropped_note(self):
         out = self.run_node(r"""
-const running = { id: 'jr', kind: 'add_part', state: 'running', progress: 0.4, message: 'Listening to your mix', created_at: 5, params: { part: 'bass' } };
+const running = { id: 'jr', kind: 'add_part', state: 'running', progress: 0.4, message: 'Listening to your mix', created_at: 5, params: { part: 'bass', session_dir: '/songs/Song' } };
 apiState = { models: modelsReady, jobs: [running, doneJob('j6')] };
 HX.aiArranger.open();
 await HX.aiArranger.refresh();
@@ -278,6 +293,91 @@ console.log(JSON.stringify({ entryHidden: document._ids.btnToolAiArranger.hidden
         self.assertLess(html.index("js/store.js"), html.index("js/ai_arranger.js"))
         self.assertLess(html.index("js/ai_arranger.js"), html.index("js/app.js"))
         self.assertIn('id="aiChip"', html)
+
+    def test_jobs_from_another_song_are_not_landed_or_listed(self):
+        out = self.run_node(r"""
+const other = doneJob('jo'); other.params.session_dir = '/songs/Other';
+const busy = { id: 'jb', kind: 'add_part', state: 'running', progress: 0.1, created_at: 9, params: { part: 'drums', session_dir: '/songs/Other' } };
+apiState = { models: modelsReady, jobs: [other, busy] };
+HX.aiArranger.open();
+await HX.aiArranger.refresh();
+const panel = document.body.children[0];
+console.log(JSON.stringify({ tracks: HX.S.session.tracks.map((t) => t.name), cards: all(panel).filter((e) => e.attrs && e.attrs['data-job']).length,
+  text: panel.textContent, adds: calls.filter((c) => c.tool === 'tracks_add').length }));
+""")
+        self.assertEqual(out["tracks"], ["Drums", "Piano"])
+        self.assertEqual(out["adds"], 0)
+        self.assertEqual(out["cards"], 0)
+        self.assertIn("A part for another song is being made first.", out["text"])
+
+    def test_variants_waiting_for_a_decision_are_not_heard_but_a_kept_one_is(self):
+        out = self.run_node(r"""
+apiState = { models: modelsReady, jobs: [] };
+const job = doneJob('j7');
+await HX.aiArranger.landJob(job);
+const paths = () => (HX.aiArranger.buildRequest().params.sources || []).map((s) => s.path);
+const before = paths();
+HX.S.session.tracks.forEach((t) => { if (t.aiJob) delete t.aiJob; });   // what a reload from the engine looks like
+const afterReload = paths();
+const keep = HX.S.session.tracks.find((t) => t.name === 'Bass (AI 1)');
+await HX.aiArranger.keepVariant(job, keep.id);
+console.log(JSON.stringify({ before, afterReload, afterKeep: paths() }));
+""")
+        self.assertEqual(out["before"], ["/songs/Song/d.wav", "/songs/Song/p.wav"])
+        self.assertEqual(out["afterReload"], ["/songs/Song/d.wav", "/songs/Song/p.wav"])
+        self.assertIn("/songs/Song/AI Parts/b1.wav", out["afterKeep"])
+
+    def test_clip_files_come_from_the_engine_one_call_a_track(self):
+        out = self.run_node(r"""
+apiState = { models: modelsReady, jobs: [] };
+HX.S.session.loop.on = false;   // the whole song
+HX.S.session.tracks = [{ id: 'T9', name: 'Song', kind: 'audio', clips: [
+  { id: 'r1', name: 'a', kind: 'audio', real: true, start: 0, len: 16, pos: 0, lenS: 384000, offS: 0, gainDb: 0 },
+  { id: 'r2', name: 'b', kind: 'audio', real: true, start: 16, len: 16, pos: 384000, lenS: 384000, offS: 0, gainDb: 0 } ] }];
+HX.mcp.regions.T9 = [
+  { regionId: 'r1', sourceFiles: ['/s/a%L.wav', '/s/a%R.wav'], sourceStartSamples: 48000 },
+  { regionId: 'r2', sourceFiles: ['/s/b.wav'], sourceStartSamples: 0 } ];
+const first = HX.aiArranger.buildRequest();
+HX.aiArranger.open();
+await new Promise((r) => setTimeout(r, 30));
+const req = HX.aiArranger.buildRequest();
+console.log(JSON.stringify({ firstWhy: first.why || null, sources: req.params.sources, lookups: calls.filter((c) => c.tool === 'track_get_regions' || c.tool === 'region_get_info').length }));
+""")
+        self.assertIsNotNone(out["firstWhy"])
+        self.assertEqual(out["lookups"], 1)
+        a, b = out["sources"]
+        self.assertEqual(a["path"], "/s/a%L.wav")
+        self.assertEqual(a["paths"], ["/s/a%L.wav", "/s/a%R.wav"])
+        self.assertAlmostEqual(a["source_offset_s"], 1.0)
+        self.assertEqual(b["path"], "/s/b.wav")
+        self.assertNotIn("paths", b)
+        self.assertEqual(b["position_s"], 8.0)
+
+    def test_undoing_keep_puts_the_variant_files_back_and_follows_the_new_ids(self):
+        out = self.run_node(r"""
+apiState = { models: modelsReady, jobs: [] };
+const job = doneJob('j8');
+await HX.aiArranger.landJob(job);
+apiState.jobs = [job];
+await HX.aiArranger.refresh();
+// after a reload the tracks are the engine's: no file path on them any more
+HX.S.session.tracks.forEach((t) => { if (t.aiJob) { delete t.aiJob; delete t.aiPath; t.real = true; } });
+const keep = HX.S.session.tracks.find((t) => t.name === 'Bass (AI 2)');
+let rmOp = null;
+const realCommit = HX.commit;
+HX.commit = async (label, ops) => { rmOp = ops[0]; return realCommit(label, ops); };
+await HX.aiArranger.keepVariant(job, keep.id);
+calls.length = 0;
+// undo: the handler gets the "before" value back
+const hd = HX.opHandlers.aiArrangerTracks;
+hd.apply(rmOp, rmOp.before); await hd.send(rmOp, rmOp.before);
+const rec = JSON.parse(store['hx.aiArranger.landed./songs/Song']).j8;
+console.log(JSON.stringify({ imports: calls.filter((c) => c.tool === 'session_import_audio').map((c) => c.args.paths[0] + '@' + c.args.position_samples),
+  recIds: rec.tracks.map((e) => e.id), live: HX.S.session.tracks.map((t) => String(t.id)) }));
+""")
+        self.assertEqual(out["imports"], ["/songs/Song/AI Parts/b1.wav@192000"])
+        for i in out["recIds"]:
+            self.assertIn(i, out["live"])
 
 
 if __name__ == "__main__":
