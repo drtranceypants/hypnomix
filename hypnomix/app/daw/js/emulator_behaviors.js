@@ -2675,6 +2675,8 @@
         } else {
           clip.start = targetStart;
         }
+        if (HX.arrange) HX.arrange.dirty = true;
+        toast('Spotted to Bar ' + targetBar);
       };
       if (typeof HX.promptDialog === 'function') {
         HX.promptDialog({ title: 'Spot Clip', label: 'Move "' + (clip.name || 'Clip') + '" to bar:', defaultValue: String(curBar), okLabel: 'Spot' }).then((val) => {
@@ -2684,8 +2686,6 @@
       } else {
         applySpot(curBar);
       }
-      if (HX.arrange) HX.arrange.dirty = true;
-      toast('Spotted to Bar ' + targetBar);
       return;
     }
 

@@ -596,17 +596,23 @@
             style: 'width:100%;padding:8px 10px;border-radius:7px;border:1px solid var(--line2,#374357);background:var(--bg0,#0f1217);color:var(--tx0,#f2f5fa);font-size:13px;',
           });
       if (o.multiline && o.defaultValue != null) inp.value = String(o.defaultValue);
+      const prevFocus = document.activeElement;
       let done = false;
       const finish = (val) => {
         if (done) return;
         done = true;
         document.removeEventListener('keydown', onKey, true);
         ov.remove();
+        if (prevFocus && typeof prevFocus.focus === 'function' && prevFocus.isConnected) {
+          try { prevFocus.focus(); } catch (_) {}
+        }
         resolve(val);
       };
       const onKey = (e) => {
+        if (e.isComposing) return;
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); }
         else if (e.key === 'Enter' && (!o.multiline || e.metaKey || e.ctrlKey)) {
+          if (document.activeElement && document.activeElement.tagName === 'BUTTON') return;
           e.preventDefault(); e.stopPropagation(); finish(inp.value);
         }
       };
