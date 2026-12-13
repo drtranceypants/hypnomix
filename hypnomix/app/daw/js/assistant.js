@@ -2237,7 +2237,7 @@
     const promptChips = ['Summarize this mix', 'Check the vocal levels', 'Where is Export?', 'Open DJ Mode', 'Scan the mix'];
     if (shouldShowQuickAiCard()) body.append(buildQuickAiCard());
     if (quickAi.connectedMsg) body.append(buildQuickAiSuccessBanner());
-    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · Ask anything about HypnoMix Studio or tell me what to open or mix:', chips: starterChips() }));
+    if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · Ask anything about HypnoDAW or tell me what to open or mix:', chips: starterChips() }));
     R.items.forEach((it) => {
       if (it.kind === 'user') body.append(h('div.msg.me', null, it.text));
       else if (it.kind === 'assistant') body.append(h('div.msg.ai', { html: md(it.text) }));

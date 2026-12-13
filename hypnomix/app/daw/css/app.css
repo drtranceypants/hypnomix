@@ -3223,10 +3223,11 @@ button { cursor: default; }
 .strip .s-ins { flex: 0 0 auto; min-height: calc(92px * var(--ui-scale)); max-height: calc(96px * var(--ui-scale)); overflow: hidden; padding: 4px 5px; }
 .strip .s-sends { flex: none; min-height: var(--sends-h, auto); justify-content: flex-end; padding: 3px 5px; gap: 2px; }
 .strip .s-sends .knob.sm { width: 16px; height: 16px; flex-shrink: 0; }
-.strip .sendrow.send-one { gap: 3px; min-height: 18px; line-height: 1; }
+.strip .sendrow.send-one { gap: 2px; min-height: 18px; line-height: 1; }
+.strip .sendrow.send-one .sn { font-size: 9.5px; letter-spacing: -0.02em; }
 .strip .sendrow.send-one .sv-u { display: none; }
-.strip .sendrow.send-one .sv { font-size: 10.5px; min-width: 26px; text-align: right; flex-shrink: 0; }
-.strip .sendrow.send-one .send-pos { padding: 1px 3px; font-size: 10.5px; min-width: 16px; flex-shrink: 0; }
+.strip .sendrow.send-one .sv { font-size: 10px; min-width: 24px; text-align: right; flex-shrink: 0; }
+.strip .sendrow.send-one .send-pos { padding: 1px 2px; font-size: 9.5px; min-width: 16px; flex-shrink: 0; }
 .strip .s-sends .s-pan { gap: 2px; margin-top: 1px; padding-top: 2px; border-top: 1px solid var(--line); }
 .strip .s-sends .pan-stereo-row, .strip .s-sends .pan-stereo-val { min-height: 18px; gap: 3px; }
 .strip.master .s-sends { min-height: 0; }

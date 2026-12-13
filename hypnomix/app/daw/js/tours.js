@@ -39,10 +39,10 @@
 
     /* sentences the tour itself says */
     ui: {
-      listTitle: 'Tours inside HypnoMix Studio',
+      listTitle: 'Tours inside HypnoDAW',
       listIntro: 'Each tour points at the real controls, one step at a time. Nothing changes unless you do it yourself, and Escape ends a tour whenever you like.',
       offerTitle: 'New here?',
-      offerText: 'A short, optional tour points at the real controls of HypnoMix Studio, a step at a time. You can start it later: press ? and choose Take a tour, or use the Tour button in the top bar.',
+      offerText: 'A short, optional tour points at the real controls of HypnoDAW, a step at a time. You can start it later: press ? and choose Take a tour, or use the Tour button in the top bar.',
       offerSpeak: 'A short guided tour is on offer at the bottom right of the page. Press Escape to dismiss it.',
       accept: 'Show me around',
       decline: 'Not now',
@@ -70,7 +70,7 @@
       resumed: 'Carrying on with {title}, at step {i}.',
       closingNote: 'The last step of the tour: there is nothing to point at here.',
       tourButton: 'Tour',
-      tourButtonInfo: 'Guided tours of HypnoMix Studio: each step is shown on the real screen',
+      tourButtonInfo: 'Guided tours of HypnoDAW: each step is shown on the real screen',
       helpButton: 'Take a tour',
       start: 'Start',
       cont: 'Continue',
@@ -138,7 +138,7 @@
         blurb: 'Every part of the window in eleven steps: the transport, tracks, timeline, automation, mixer, effects, browser, Review, Assistant, Save and the engine.',
         steps: [
           { id: 'transport', title: 'The transport', target: 'transport', wait: 'play',
-            say: ['Welcome to HypnoMix Studio. A **DAW** (digital audio workstation) is the program where you play, edit and mix a song.',
+            say: ['Welcome to HypnoDAW. A **DAW** (digital audio workstation) is the program where you play, edit and mix a song.',
               'These buttons are the **transport**, like the buttons on a tape player: metronome click (with level, record-only, emphasis and count-in when the engine offers them), back to the start, play, stop, loop and record.'],
             doing: 'Press play and watch the line move.',
             demoDoing: 'Press play. The demo song is made up and plays no sound, but you will see the line move.',

@@ -198,11 +198,11 @@ class TheData(unittest.TestCase):
         self.assertEqual(sorted(set(self.x["checks"]) - used), [], "a check no step waits for")
 
     def test_words(self):
-        """House voice: plain, no em dashes, the product is HypnoMix and the DAW is HypnoMix Studio, no other product named."""
+        """House voice: plain, no em dashes, the product is HypnoMix and the DAW is HypnoDAW, no other product named."""
         text = json.dumps(self.d, ensure_ascii=False)
         self.assertNotIn("—", text)
         self.assertNotIn("Hypnomix", text.replace("hypnomix.", ""), "visible text spells the product HypnoMix")
-        self.assertIn("HypnoMix Studio", text)
+        self.assertIn("HypnoDAW", text)
         from tests.test_repo_rules import names_in          # the repository's own list of names that must not appear (kept as fingerprints)
         self.assertEqual(names_in(text), set(), "a product, hardware, artist or song name is in the tour text")
         # the first time a term shows in bold it is explained in the same step: every bold word is followed by sentence text
