@@ -264,13 +264,35 @@
     };
   }
 
+  function estimateExportSizeBytes(o, lenSec) {
+    const totalSec = Math.max(0.1, (Number(lenSec) || 0) + (Number(o.tailSeconds) || 0));
+    const channels = o.convertMono ? 1 : 2;
+    const count = o.renderedTrack === 'master' ? 1 : Math.max(0, o.tracks ? o.tracks.length : 0);
+    if (!count) return 0;
+    const sr = Number(o.sampleRate) || 48000;
+    const bytesPerSample = Math.max(2, Math.round((Number(o.bitDepth) || 24) / 8));
+    let perTrack = sr * channels * bytesPerSample * totalSec;
+    if (o.format === 'flac') perTrack *= 0.58;
+    else if (o.format === 'mp3') perTrack = (320000 / 8) * totalSec * (channels === 1 ? 0.65 : 1.0);
+    return perTrack * count;
+  }
+
+  function fmtSize(bytes) {
+    if (!bytes || bytes <= 0) return '';
+    if (bytes >= 1024 * 1024 * 1024) return '~' + (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    if (bytes >= 1024 * 1024) return '~' + (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    return '~' + Math.max(1, Math.round(bytes / 1024)) + ' KB';
+  }
+
   function updateDerived() {
     if (!els) return;
     const o = readOptions();
     const startSec = beatsToSec(o.startBeat);
     const lenSec = beatsToSec(o.lengthBeats);
     if (els.rangeHint) {
-      els.rangeHint.textContent = fmtDur(startSec) + ' → ' + fmtDur(startSec + lenSec) + ' (' + fmtDur(lenSec) + ')';
+      const est = fmtSize(estimateExportSizeBytes(o, lenSec));
+      const tailNote = o.tailSeconds > 0 ? (' +' + o.tailSeconds + 's tail') : '';
+      els.rangeHint.textContent = fmtDur(startSec) + ' → ' + fmtDur(startSec + lenSec) + ' (' + fmtDur(lenSec) + tailNote + (est ? ' · ' + est : '') + ')';
     }
     if (els.dither) {
       const isFloat = o.bitDepth === 32;
@@ -293,7 +315,7 @@
     }
     if (els.trackHint) {
       if (o.renderedTrack === 'master') {
-        els.trackHint.textContent = 'Stereo master output';
+        els.trackHint.textContent = o.convertMono ? 'Mono master output' : 'Stereo master output';
       } else if (o.renderedTrack === 'all') {
         els.trackHint.textContent = o.tracks.length + ' individual track' + (o.tracks.length === 1 ? '' : 's');
       } else {
@@ -641,7 +663,7 @@
     const metaBpm = h('input', { id: 'expMetaBpm', type: 'text', value: initBpm, placeholder: '128', 'aria-label': 'Metadata BPM' });
     const metaKey = h('input', { id: 'expMetaKey', type: 'text', value: initKey, placeholder: 'F minor', 'aria-label': 'Metadata Key' });
     const metaIsrc = h('input', { id: 'expMetaIsrc', type: 'text', value: '', placeholder: 'US-XXX-26-00001', 'aria-label': 'Metadata ISRC' });
-    const convertMono = h('input', { id: 'expMono', type: 'checkbox', 'aria-label': 'Convert to Mono' });
+    const convertMono = h('input', { id: 'expMono', type: 'checkbox', 'aria-label': 'Convert to Mono', onchange: updateDerived });
     const realtime = h('input', { id: 'expRealtime', type: 'checkbox', 'aria-label': 'Real-Time Export' });
     const includeMasterChain = h('input', { id: 'expIncludeMaster', type: 'checkbox', 'aria-label': 'Include Return and Master FX' });
     const tailSeconds = h('input', {
