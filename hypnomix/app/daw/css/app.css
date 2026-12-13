@@ -1883,7 +1883,7 @@ button { cursor: default; }
 .app[data-view="dj"] .view-dj,
 .app[data-view="looper"] .view-looper,
 .app[data-view="controller"] .view-controller,
-.app[data-view="modular"] .view-modular { display: flex; }
+.app[data-view="remix"] .view-remix { display: flex; }
 .app[data-view="controller"] {
   --browser-w: 0px;
   --bottom-h: 0px;

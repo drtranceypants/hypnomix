@@ -567,6 +567,15 @@
   let looperSavedBottom = null;
   let controllerSavedPanels = null;
   HX.setView = function (v) {
+    if (v === 'modular') {
+      if (HX.modularPlugin && typeof HX.modularPlugin.open === 'function') {
+        HX.modularPlugin.open({ mode: 'full' });
+      }
+      return;
+    }
+    if (HX.modularPlugin && typeof HX.modularPlugin.isOpen === 'function' && HX.modularPlugin.isOpen() && v !== S.ui.view) {
+      HX.modularPlugin.close();
+    }
     if (v === 'create' && !(HX.getGenerativeMode && HX.getGenerativeMode())) v = 'arrange';
     const prev = S.ui.view;
     if (prev !== v) {                 // a view switch shows and hides whole panels: their hover/fade transitions only cost frames here
@@ -577,14 +586,8 @@
     if (prev === 'dj' && v !== 'dj' && djSavedPanels) {
       app.classList.toggle('bottom-min', djSavedPanels.bottom);
       djSavedPanels = null;
-    } else if (prev === 'modular' && v !== 'modular') {
-      if (modularSavedPanels) {
-        app.classList.toggle('browser-min', modularSavedPanels.browser);
-        app.classList.toggle('bottom-min', modularSavedPanels.bottom);
-        app.classList.toggle('dock-min', modularSavedPanels.dock);
-        modularSavedPanels = null;
-      }
-      if (HX.modularRack && typeof HX.modularRack.unmount === 'function') HX.modularRack.unmount();
+    } else if (prev === 'remix' && v !== 'remix') {
+      if (HX.remixView && typeof HX.remixView.unmount === 'function') HX.remixView.unmount();
     } else if (prev === 'looper' && v !== 'looper') {
       if (looperSavedBottom !== null) {
         app.classList.toggle('bottom-min', looperSavedBottom);
@@ -631,19 +634,10 @@
     } else if (v === 'record' && prev === 'record' && !app.dataset.view) {
       recordSavedBottom = app.classList.contains('bottom-min');
       app.classList.add('bottom-min');
-    } else if (v === 'modular' && (prev !== 'modular' || !app.dataset.view)) {
-      if (!modularSavedPanels) {
-        modularSavedPanels = {
-          browser: app.classList.contains('browser-min'),
-          bottom: app.classList.contains('bottom-min'),
-          dock: app.classList.contains('dock-min'),
-        };
-      }
-      app.classList.add('browser-min', 'bottom-min', 'dock-min');
-      if (HX.browserPopout && HX.browserPopout.close) HX.browserPopout.close();
-      const mrHost = HX.$('#viewModular');
-      if (mrHost && HX.modularRack && typeof HX.modularRack.mount === 'function') {
-        HX.modularRack.mount(mrHost);
+    } else if (v === 'remix' && (prev !== 'remix' || !app.dataset.view)) {
+      const rxHost = HX.$('#viewRemix');
+      if (rxHost && HX.remixView && typeof HX.remixView.mount === 'function') {
+        HX.remixView.mount(rxHost);
       }
     } else if (v === 'looper' && (prev !== 'looper' || !app.dataset.view)) {
       if (looperSavedBottom === null) looperSavedBottom = app.classList.contains('bottom-min');
@@ -1223,7 +1217,7 @@
       else if (HX.setView && HX.getGenerativeMode && HX.getGenerativeMode()) HX.setView('create');
       else HX.settings && HX.settings.open('generative');
     });
-    bindClick('btnCreateModular', () => HX.setView && HX.setView('modular'));
+    bindClick('btnCreateModular', () => HX.modularPlugin && HX.modularPlugin.open({ mode: 'full' }));
     bindClick('btnCreateBrowse', () => {
       app.classList.remove('browser-min');
       if (HX.prefs) HX.prefs.set('browserMin', false);
@@ -5185,7 +5179,7 @@
     if (mod && e.altKey && e.shiftKey && e.code === 'KeyH') { e.preventDefault(); HX.toggleTopbar(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm' && (!HX.getKeymap || HX.getKeymap() === 'ableton')) {   /* MIDI Map: the Live-style keymap only (FL/Logic-style use ⌘M) */ e.preventDefault(); const b = HX.$('#btnMidiMap'); if (b) b.click(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key === '7' && HX.getGenerativeMode && HX.getGenerativeMode()) { e.preventDefault(); HX.setView('create'); return; }
-    if (mod && !e.altKey && !e.shiftKey && e.key === '8') { e.preventDefault(); HX.setView('modular'); return; }
+    if (mod && !e.altKey && !e.shiftKey && e.key === '8') { e.preventDefault(); HX.setView('remix'); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key === '9') { e.preventDefault(); HX.openLooperView(); return; }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
@@ -5202,7 +5196,8 @@
       return;
     }
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */
-    if (S.ui.view === 'modular' && !mod && !e.altKey && /^[a-z]$/i.test(String(e.key || ''))) return;
+    const modOpen = !!(HX.modularPlugin && HX.modularPlugin.isOpen && HX.modularPlugin.isOpen());
+    if (modOpen && !mod && !e.altKey && /^[a-z]$/i.test(String(e.key || ''))) return;
     if (act('switchView')) { e.preventDefault(); return HX.toggleSessionArrange(); }
     if (act('rename')) { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') { if (e.defaultPrevented) return; e.preventDefault(); return HX.loopToSelectedClip && HX.loopToSelectedClip(); }
@@ -5213,14 +5208,14 @@
     if (act('undo')) {
       e.preventDefault();
       if (HX.dragging) return;
-      if (S.ui.view === 'modular' && HX.modularRack && typeof HX.modularRack.undo === 'function')
+      if (HX.modularPlugin && HX.modularPlugin.isOpen && HX.modularPlugin.isOpen() && HX.modularRack && typeof HX.modularRack.undo === 'function')
         return (e.stopImmediatePropagation && e.stopImmediatePropagation(), HX.modularRack.undo());
       return HX.undo();
     }
     if (act('redo')) {
       e.preventDefault();
       if (HX.dragging) return;
-      if (S.ui.view === 'modular' && HX.modularRack && typeof HX.modularRack.redo === 'function')
+      if (HX.modularPlugin && HX.modularPlugin.isOpen && HX.modularPlugin.isOpen() && HX.modularRack && typeof HX.modularRack.redo === 'function')
         return (e.stopImmediatePropagation && e.stopImmediatePropagation(), HX.modularRack.redo());
       return HX.redo();
     }
@@ -5455,7 +5450,7 @@
     const qView = (typeof location !== 'undefined' && location.search && typeof URLSearchParams === 'function')
       ? (new URLSearchParams(location.search).get('view') || '').toLowerCase() : '';
     const reqView = qView || hView;
-    if (reqView === 'modular' || reqView === 'dj' || reqView === 'looper' || reqView === 'controller' || reqView === 'arrange' || reqView === 'session' || reqView === 'mixer' || reqView === 'review' || reqView === 'record') {
+    if (reqView === 'remix' || reqView === 'modular' || reqView === 'dj' || reqView === 'looper' || reqView === 'controller' || reqView === 'arrange' || reqView === 'session' || reqView === 'mixer' || reqView === 'review' || reqView === 'record') {
       v = reqView;
     }
   } catch (e) {}

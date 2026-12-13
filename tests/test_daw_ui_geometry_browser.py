@@ -270,7 +270,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                         self.assertEqual(res["asOverlaps"], [], f"{ctx_msg}: assistant controls overlapped: {res['asOverlaps']}")
                         self.assertTrue(res["themeOnBar"], f"{ctx_msg}: #btnTheme must stay directly visible on #topbarRight")
                         self.assertFalse(res["infoVisible"], f"{ctx_msg}: floating #hxInfoView pill must stay hidden by default")
-                        for v in ("arrange", "session", "mixer", "review", "dj", "looper", "modular"):
+                        for v in ("arrange", "session", "mixer", "review", "dj", "looper", "remix"):
                             self.assertIn(v, res["visibleViews"], f"{ctx_msg}: view tab '{v}' must remain visible in #viewTabs")
                         max_simple = 72 if mode == "simple" else 88
                         self.assertLessEqual(res["simpleW"], max_simple, f"{ctx_msg}: #btnSimpleMode too wide ({res['simpleW']}px > {max_simple}px)")

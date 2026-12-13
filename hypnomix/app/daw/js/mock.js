@@ -764,7 +764,7 @@
 
   HX.BROWSER = {
     cats: [
-      { id: 'sounds', name: 'Sounds', n: 12 }, { id: 'drums', name: 'Drums', n: 8 }, { id: 'inst', name: 'Instruments', n: 9 },
+      { id: 'sounds', name: 'Sounds', n: 12 }, { id: 'drums', name: 'Drums', n: 8 }, { id: 'inst', name: 'Instruments', n: 10 },
       { id: 'afx', name: 'Audio Effects', n: 16 }, { id: 'mfx', name: 'MIDI Effects', n: 7 }, { id: 'plug', name: 'Plug-ins', n: 7 },
       { id: 'hx', name: 'HypnoMix Tools', n: 6 },
       { id: 'grooves', name: 'Grooves', n: 7 }, { id: 'clips', name: 'Clips', n: 8 }, { id: 'samples', name: 'Samples', n: 10 },
@@ -796,6 +796,7 @@
         { name: 'Perc & Shakers', cat: 'Percussion', type: 'Built-in', sub: 'Built-in · Percussion' },
       ],
       inst: [
+        { name: 'Modular Rack', cat: 'Built-in', type: 'Built-in', sub: 'Built-in · 10-Module Eurorack', pluginId: 'hx:modular-rack' },
         { name: 'General MIDI Synth', cat: 'Built-in', type: 'Built-in', sub: 'Built-in · GM' },
         { name: 'Reasonable Synth', cat: 'Built-in', type: 'Built-in', sub: 'Built-in · Synth' },
         { name: 'ACE Fluid Synth', cat: 'Sampler', type: 'Built-in', sub: 'Built-in · SF2' },
@@ -1158,6 +1159,8 @@
   /* ── mock region effects (region_fx_* tools, used until the engine side is accepted) ── */
   /* region-effect stand-ins with parameters (offline Clip effects picker); HX.MOCK_PLUGINS is the scanned list */
   HX.MOCK_FX_PLUGINS = [
+    { pluginId: 'hx:modular-rack', name: 'Modular Rack', type: 'Built-in', typeLabel: 'Built-in', creator: 'HypnoDAW', isEffect: false, isInstrument: true, needsMidiInput: true, isModularPlugin: true,
+      params: [P('Cutoff', 1200, 40, 14000, 'Hz', { log: true }), P('Resonance', 35, 0, 100, '%'), P('Drive', 15, 0, 100, '%'), P('Mix', 100, 0, 100, '%')] },
     { pluginId: 'lv2:urn:ardour:a-eq', name: 'ACE EQ', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,
       params: [P('Low', 0, -15, 15, 'dB'), P('Mid', 0, -15, 15, 'dB'), P('High', 0, -15, 15, 'dB'), P('Out', 0, -12, 12, 'dB')] },
     { pluginId: 'lv2:urn:ardour:a-comp', name: 'ACE Compressor', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,

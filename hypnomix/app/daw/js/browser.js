@@ -3081,6 +3081,12 @@
     return it.name;
   }
   function activate(k, it) {
+    if (it && (it.pluginId === 'hx:modular-rack' || (k === 'inst' && /^modular rack$/i.test(String(it.name || ''))))) {
+      if (HX.modularPlugin && typeof HX.modularPlugin.open === 'function') {
+        HX.modularPlugin.open({ mode: 'full' });
+        return;
+      }
+    }
     if (it.off) return HX.toast(it.name + ' is installed, but the engine has not scanned it, so it cannot be added yet', 4200);
     if (it.preset) {
       const p = it.preset;

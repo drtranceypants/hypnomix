@@ -2785,6 +2785,9 @@
 
   function isModularViewActive() {
     if (!mounted || !rootEl) return false;
+    if (HX.modularPlugin && typeof HX.modularPlugin.isOpen === 'function') {
+      return HX.modularPlugin.isOpen();
+    }
     const app = typeof document.getElementById === 'function' ? document.getElementById('app') : null;
     if (app && app.dataset && app.dataset.view) {
       return app.dataset.view === 'modular';

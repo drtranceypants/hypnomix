@@ -40,7 +40,7 @@ except Exception:
     HAVE_PW = False
     sync_playwright = None
 
-VIEWS = ["arrange", "session", "mixer", "review", "dj", "looper", "modular"]
+VIEWS = ["arrange", "session", "mixer", "review", "dj", "looper", "remix"]
 MENUS = ["#btnFileMenu", "#btnEditMenu", "#btnCreateMenu", "#btnViewMenu", "#btnLayoutMenu", "#btnToolsMenu", "#btnOptionsMenu", "#btnHelpMenu"]
 
 
@@ -176,7 +176,7 @@ class FullApp7Views8MenusAndCamelotTest(unittest.TestCase):
             ['mixNotes', '.hx-notes-drawer'], ['trackFreeze', '.hx-frz-drawer'],
             ['trackOrganizer', '#hxTrackOrgDrawer'], ['speedTrainer', '#hxSpeedTrainerDrawer'],
             ['mixSnapshots', '#hxMixSnaps'], ['eqGuide', '#hxEqGuide'],
-            ['monitorTranslate', '#hxMonitorTranslate'],
+            ['monitorTranslate', '#hxMonitorTranslate'], ['sessionDiag', '#hxSessionDiag'],
           ];
           const bad = [];
           for (const [api, sel] of list) {
@@ -194,6 +194,16 @@ class FullApp7Views8MenusAndCamelotTest(unittest.TestCase):
           return bad;
         }""")
         self.assertEqual(drawer_issues, [], f"Narrow viewport drawer issues: {drawer_issues}")
+
+        # 6. Verify DJ Mode Performance Knobs sit on one aligned horizontal baseline
+        page.set_viewport_size({"width": 1440, "height": 900})
+        page.evaluate("HX.setView('dj')")
+        page.wait_for_timeout(200)
+        dj_knob_ys = page.evaluate(
+            "() => Array.from(document.querySelectorAll('.dj-knob .fx-knob')).slice(0, 7).map(el => Math.round(el.getBoundingClientRect().top))"
+        )
+        self.assertGreaterEqual(len(dj_knob_ys), 5, "Expected at least 5 DJ performance knobs")
+        self.assertLessEqual(max(dj_knob_ys) - min(dj_knob_ys), 2, f"DJ Mode knobs misaligned vertically: {dj_knob_ys}")
 
         self.assertEqual(errors, [], f"Console/page errors: {errors}")
 

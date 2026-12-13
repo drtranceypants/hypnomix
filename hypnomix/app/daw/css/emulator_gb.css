@@ -120,7 +120,7 @@ html[data-emulator="gb"] #viewTabs [data-view="mixer"],
 html[data-emulator="gb"] #viewTabs [data-view="session"],
 html[data-emulator="gb"] #viewTabs [data-view="dj"],
 html[data-emulator="gb"] #viewTabs [data-view="looper"],
-html[data-emulator="gb"] #viewTabs [data-view="modular"],
+html[data-emulator="gb"] #viewTabs [data-view="remix"],
 html[data-emulator="gb"] .strip .s-ins,
 html[data-emulator="gb"] .strip .s-sends {
   display: none !important;

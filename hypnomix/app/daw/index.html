@@ -14,6 +14,8 @@
 <link rel="stylesheet" href="css/stock_visualizers.css">
 <link rel="stylesheet" href="css/hardware_craft.css">
 <link rel="stylesheet" href="css/modular_rack.css">
+<link rel="stylesheet" href="css/modular_plugin.css">
+<link rel="stylesheet" href="css/remix_placeholder.css">
 <link rel="stylesheet" href="css/dj_hardware.css">
 <link rel="stylesheet" href="css/push_lcd.css">
 <link rel="stylesheet" href="css/looper_view.css">
@@ -49,6 +51,7 @@
 <link rel="stylesheet" href="css/mix_snapshots.css">
 <link rel="stylesheet" href="css/eq_guide.css">
 <link rel="stylesheet" href="css/monitor_translate.css">
+<link rel="stylesheet" href="css/session_diag.css">
 <link rel="stylesheet" href="css/hit_targets.css">
 <link rel="stylesheet" href="css/corners.css">
 <script>
@@ -178,7 +181,7 @@
           <button class="top-pop-item" data-view-menu="review" type="button" role="menuitem"><span>Review View</span><kbd>⌘4</kbd></button>
           <button class="top-pop-item" data-view-menu="record" type="button" role="menuitem"><span>Record View</span><kbd>⌘5</kbd></button>
           <button class="top-pop-item" data-view-menu="dj" type="button" role="menuitem"><span>DJ View</span><kbd>⌘6</kbd></button>
-          <button class="top-pop-item" data-view-menu="modular" type="button" role="menuitem"><span>Modular Rack</span><kbd>⌘8</kbd></button>
+          <button class="top-pop-item" data-view-menu="remix" type="button" role="menuitem"><span>Remix Mode</span><kbd>⌘8</kbd></button>
           <button class="top-pop-item" data-view-menu="looper" type="button" role="menuitem"><span>Loop Station</span><kbd>⌘9</kbd></button>
           <button class="top-pop-item" data-view-menu="controller" type="button" role="menuitem"><span>Control Surface Companion</span><kbd>⌥⇧P</kbd></button>
           <div class="top-pop-sep" role="separator"></div>
@@ -235,7 +238,7 @@
           <button class="top-pop-item" id="btnToolVoiceMode" data-tool-action="voice-mode" type="button" role="menuitem"><span>AI Assistant Voice Mode</span><kbd>⌥⇧V</kbd></button>
           <div class="top-pop-sep" role="separator"></div>
           <div class="top-pop-h">Instruments &amp; Live Performance</div>
-          <button class="top-pop-item" id="btnToolModular" data-tool-action="modular" type="button" role="menuitem"><span>Modular Rack</span><kbd>⌘8</kbd></button>
+          <button class="top-pop-item" id="btnToolModular" data-tool-action="modular" type="button" role="menuitem"><span>Modular Rack Plug-in</span></button>
           <button class="top-pop-item" id="btnToolLooper" data-tool-action="looper" type="button" role="menuitem"><span>32-Track Loop Station</span><kbd>⌘9</kbd></button>
           <button class="top-pop-item" id="btnToolDj" data-tool-action="dj" type="button" role="menuitem"><span>DJ Mode</span><kbd>⌘6</kbd></button>
           <button class="top-pop-item" id="btnToolController" data-tool-action="controller" type="button" role="menuitem"><span>Control Surface Companion</span><kbd>⌥⇧P</kbd></button>
@@ -263,6 +266,7 @@
           <button class="top-pop-item" id="btnOptMixSnapshots" type="button" role="menuitem"><span>Mix Snapshots A/B/C/D…</span><kbd>⌥⇧X</kbd></button>
           <button class="top-pop-item" id="btnOptEqGuide" type="button" role="menuitem"><span>Frequency &amp; EQ Reference…</span><kbd>⌥⇧E</kbd></button>
           <button class="top-pop-item" id="btnOptMonitorTranslate" type="button" role="menuitem"><span>Monitor Translation &amp; Mono…</span><kbd>⌥⇧L</kbd></button>
+          <button class="top-pop-item" id="btnOptSessionDiag" type="button" role="menuitem"><span>Session Diagnostics &amp; Latency…</span><kbd>⌥⇧I</kbd></button>
           <button class="top-pop-item" id="btnOptMono" type="button" role="menuitem"><span>Master Mono Check</span></button>
           <div class="top-pop-sep" role="separator"></div>
           <div class="top-pop-h">Crash Autosave</div>
@@ -362,7 +366,7 @@
         <button data-view="record" hidden data-info="Record mode: inputs, big clock, meter bridge, soundcheck · ⌘5">Record</button>
         <button data-view="dj" data-info="DJ mode: Entrancer live performance rack, 3-band kill EQ, washout &amp; momentary FX · ⌘6">DJ</button>
         <button data-view="looper" id="tabLooper" data-info="Loop Station: expandable 32-track live looper with first-time pad-controller Guided Tour, Grid/Freeform timing, 24-pad MPE Drum Kit (10 kits), 40-patch MPE &amp; Classic Synth, Per-Track Smart FX, Master DJ FX &amp; Input 1/2 routing · ⌘9">Looper</button>
-        <button data-view="modular" id="tabModular" data-info="Modular Rack: full-screen clean-room 10-module Eurorack synthesizer with braided patch cables, collapsible Keys strip, Follow Song MIDI Track &amp; Record to Song Track · ⌘8">Modular</button>
+        <button data-view="remix" id="tabRemix" data-info="Remix Mode: stem flipping, reverse swells, vocal chops &amp; arrangement remix studio · ⌘8">Remix</button>
         <button data-view="create" id="tabCreate" hidden data-info="Compose: Generative Music Studio — compose from scratch or add key- and tempo-locked instruments · ⌘7 (enabled in Settings)">✦ Compose</button>
       </nav>
 
@@ -503,9 +507,12 @@
     <section class="view view-dj" id="viewDj" aria-label="DJ Mode"></section>
     <section class="view view-looper" id="viewLooper" aria-label="Loop Station"></section>
     <section class="view view-controller" id="viewController" aria-label="Control Surface Companion"></section>
-    <section class="view view-modular" id="viewModular" aria-label="HypnoMix Modular Rack"></section>
+    <section class="view view-remix" id="viewRemix" aria-label="HypnoDAW Remix Mode"></section>
     <section class="view view-create" id="viewCreate" aria-label="Compose — Generative Music"></section>
   </main>
+
+  <!-- ───────────── Modular Rack standard plug-in shell (full-screen + draggable half-screen) ───────────── -->
+  <section class="view-modular hx-modular-plugin-shell" id="viewModular" aria-label="HypnoDAW Modular Rack Plug-in" hidden></section>
 
   <!-- ───────────── right-side generative AI sidebar (hidden when collapsed or for REAPER) ───────────── -->
   <aside class="gen-sidebar" id="genSidebar" aria-label="Generative AI Studio" hidden></aside>
@@ -603,6 +610,8 @@
 <script src="js/modular_audio.js"></script>
 <script src="js/modular_cables.js"></script>
 <script src="js/modular_rack.js"></script>
+<script src="js/modular_plugin.js"></script>
+<script src="js/remix_placeholder.js"></script>
 <script src="js/devices.js"></script>
 <script src="js/store_first_party.js"></script>
 <script src="js/fx_chains.js"></script>
@@ -670,6 +679,7 @@
 <script src="js/mix_snapshots.js"></script>
 <script src="js/eq_guide.js"></script>
 <script src="js/monitor_translate.js"></script>
+<script src="js/session_diag.js"></script>
 <script src="js/app.js"></script>
 <script src="js/layout_mode.js"></script>
 <script src="js/emulator.js"></script>

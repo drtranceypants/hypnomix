@@ -241,6 +241,9 @@
     add('act:monitorTranslate', 'Mixer', 'Monitor Translation & Mono Check', 'Toggle Mono Sum, Studio Dim, and inspect Laptop/Phone/Car/Club Sub translation curves', '⌥⇧L', 'monitor translation mono dim laptop phone car club sub speaker check', () => {
       if (HX.monitorTranslate && typeof HX.monitorTranslate.toggle === 'function') HX.monitorTranslate.toggle();
     });
+    add('act:sessionDiag', 'Studio', 'Session Diagnostics & Latency Manager', 'Inspect per-track plugin counts, latency (ms), bypassed devices, solos, and Low-Latency toggle', '⌥⇧I', 'session diagnostics latency cpu plugins audit performance manager', () => {
+      if (HX.sessionDiag && typeof HX.sessionDiag.toggle === 'function') HX.sessionDiag.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });

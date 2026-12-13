@@ -843,6 +843,17 @@
     if (!tr || !anchor) return;
     const isLive = !!(HX.mcp && HX.mcp.connected && HX.liveEngine && HX.liveEngine.plugins && HX.liveEngine.plugins.length);
     const onPick = isLive ? null : (p) => {
+      if (p && (p.pluginId === 'hx:modular-rack' || p.isModularPlugin)) {
+        tr.devices = tr.devices || [];
+        if (!tr.devices.some((d) => d && (d.pluginId === 'hx:modular-rack' || /^modular rack$/i.test(String(d.name || ''))))) {
+          tr.devices.push({ id: 'dev_' + Date.now() + '_' + Math.floor(Math.random() * 999), name: 'Modular Rack', pluginId: 'hx:modular-rack', kind: 'synth', on: true, params: (p.params || []).map((q) => Object.assign({}, q)) });
+          if (HX.emit) { HX.emit('devices', tr.id); HX.emit('session-light'); }
+          render();
+        }
+        if (HX.modularPlugin && typeof HX.modularPlugin.open === 'function') HX.modularPlugin.open({ mode: 'full' });
+        if (HX.toast) HX.toast('Opened Modular Rack Plug-in on ' + tr.name, 2200);
+        return;
+      }
       const kind = /reverb/i.test(p.name) ? 'reverb' : /delay/i.test(p.name) ? 'delay' : /sat|dist|drive/i.test(p.name) ? 'sat' : /comp|limit/i.test(p.name) ? 'comp' : /eq/i.test(p.name) ? 'eq' : 'plugin';
       const params = (p.params || [{ n: 'Mix', v: 50, min: 0, max: 100, unit: '%', def: 50 }]).map((q) => Object.assign({}, q));
       tr.devices = tr.devices || [];
@@ -1958,6 +1969,12 @@
       }
     };
     if (!d) { openBottomChain(); return; }
+    if (d.pluginId === 'hx:modular-rack' || d.uid === 'hx.modular' || /^modular rack$/i.test(String(d.name || ''))) {
+      if (HX.modularPlugin && typeof HX.modularPlugin.open === 'function') {
+        HX.modularPlugin.open({ mode: 'full' });
+        return;
+      }
+    }
     const isNativeEnginePlugin = !!(d.real && HX.mcp && HX.mcp.connected);
     const ext = isExternalPlugin(d);
     if (isNativeEnginePlugin && hasEditorTools() && ext) {
@@ -3302,7 +3319,12 @@
   HX.on('view', closePick);
   function picker(t, anchor, onPick) {
     closePick();
-    const all = HX.mcp.connected ? (HX.liveEngine.plugins || []) : (HX.MOCK_FX_PLUGINS || []); // mock plug-ins only offline, never offered to a real engine
+    const base = HX.mcp.connected ? (HX.liveEngine.plugins || []) : (HX.MOCK_FX_PLUGINS || []); // mock plug-ins only offline, never offered to a real engine
+    const hasModular = base.some((p) => p && (p.pluginId === 'hx:modular-rack' || /^modular rack$/i.test(String(p.name || ''))));
+    const all = hasModular ? base : [
+      { pluginId: 'hx:modular-rack', name: 'Modular Rack', type: 'Built-in', typeLabel: 'Built-in', creator: 'HypnoDAW', isEffect: false, isInstrument: true, needsMidiInput: true, isModularPlugin: true, what: '10-Module Eurorack Synthesizer' },
+      ...base,
+    ];
     const midi = t.kind === 'midi';
     const rank = (p) => (/^hypnomix/i.test(p.name) ? 0 : p.isEffect ? 1 : p.isInstrument ? (midi ? 1 : 3) : 2);
     const list = all.filter((p) => midi || !p.isInstrument && !p.needsMidiInput).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
@@ -3311,7 +3333,13 @@
       hay: (p.name + ' ' + (p.what || '') + ' ' + (p.creator || '') + ' ' + (p.typeLabel || p.type || '')).toLowerCase(),
       sub: (p.what ? p.what + ' · ' : '') + (p.mpe ? p.mpe + ' · ' : '') + (p.typeLabel || p.type) + (p.creator ? ' · ' + p.creator : ''),
     }));
-    const choose = onPick || ((p) => HX.liveEngine.addPlugin(t, p));
+    const choose = onPick || ((p) => {
+      if (p && (p.pluginId === 'hx:modular-rack' || p.isModularPlugin)) {
+        if (HX.modularPlugin && typeof HX.modularPlugin.open === 'function') HX.modularPlugin.open({ mode: 'full' });
+        return;
+      }
+      return HX.liveEngine.addPlugin(t, p);
+    });
     const r = anchor.getBoundingClientRect();
     const q = h('input', { placeholder: 'Search by name or kind (reverb, synth…)', spellcheck: 'false' });
     const ul = h('div.pick-list');

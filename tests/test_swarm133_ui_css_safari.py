@@ -439,7 +439,7 @@ async function openFrame(w, h, theme, fn){
     return { modalOv, segOv };
   });
   out.mod1440 = await openFrame(1440, 900, 'dark', async (win, d) => {
-    d.getElementById('tabModular').click();
+    if (win.HX && win.HX.modularPlugin) win.HX.modularPlugin.open({ mode: 'full' });
     await wait(250);
     var clipped = 0;
     d.querySelectorAll('.mr-mod').forEach(m => {
