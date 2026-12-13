@@ -237,6 +237,7 @@
       genNoise.start();
     }
     state.genActive = true;
+    ensureRaf();
     if (opts && opts.selfTest) {
       state.selfTestActive = true;
       if (testBtn) testBtn.classList.add('active');
@@ -277,6 +278,7 @@
       micSource = ctx.createMediaStreamSource(micStream);
       micSource.connect(analyser);
       state.micActive = true;
+      ensureRaf();
       if (micBtn) micBtn.classList.add('active');
       setStatus('Listening to microphone input…');
     } catch (err) {
@@ -372,9 +374,13 @@
     ctx.stroke();
   }
 
+  function ensureRaf() {
+    if (state.open && !rafId) rafId = requestAnimationFrame(tick);
+  }
+
   function tick() {
     if (!state.open) { rafId = 0; return; }
-    if (document.hidden) { rafId = requestAnimationFrame(tick); return; }
+    if (document.hidden) { rafId = 0; return; }
     if ((state.micActive || state.genActive) && analyser && timeBuf && HX._sharedAudioCtx) {
       analyser.getFloatTimeDomainData(timeBuf);
       const hz = detectPitch(timeBuf, HX._sharedAudioCtx.sampleRate);
@@ -411,8 +417,15 @@
       hzEl.textContent = state.detectedHz > 0 ? state.detectedHz.toFixed(2) + ' Hz' : '---.-- Hz';
     }
     drawDial();
-    rafId = requestAnimationFrame(tick);
+    if (state.micActive || state.genActive) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      rafId = 0;
+    }
   }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && state.open && (state.micActive || state.genActive)) ensureRaf();
+  });
 
   function renderStrings() {
     if (!stringsWrap) return;

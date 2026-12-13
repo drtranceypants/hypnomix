@@ -332,9 +332,16 @@
     ctx.stroke();
   }
 
+  function wakeRaf() {
+    if (state.open && !rafId) {
+      state.idleFrames = 0;
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
   function tick() {
     if (!state.open) { rafId = 0; return; }
-    if (document.hidden) { rafId = requestAnimationFrame(tick); return; }
+    if (document.hidden) { rafId = 0; return; }
     syncThemeColors();
     const playing = !!(HX.T && HX.T.playing);
     if (!state.frozen) {
@@ -343,9 +350,12 @@
         sampleMasterState();
         state.idleFrames = playing ? 0 : (state.idleFrames + 1);
       } else {
-        rafId = requestAnimationFrame(tick);
+        rafId = 0;
         return;
       }
+    } else {
+      rafId = 0;
+      return;
     }
     if (elModeTag) elModeTag.textContent = state.isLive ? 'LIVE' : 'DEMO';
     if (elM) elM.textContent = state.lufsM <= -59 ? '-∞' : state.lufsM.toFixed(1);
@@ -388,6 +398,7 @@
         state.curveKey = e.target.value;
         const c = TARGET_CURVES[state.curveKey];
         if (c && c.targetLufs) state.lufsTarget = c.targetLufs;
+        if (state.frozen) { drawSpectrum(); drawHistory(); } else wakeRaf();
       },
     }, ...Object.keys(TARGET_CURVES).map((k) => h('option', { value: k, selected: k === state.curveKey }, TARGET_CURVES[k].label)));
 
@@ -397,10 +408,11 @@
         state.frozen = !state.frozen;
         freezeBtn.classList.toggle('active', state.frozen);
         freezeBtn.textContent = state.frozen ? 'Frozen' : 'Freeze';
+        if (!state.frozen) wakeRaf();
       },
     }, 'Freeze');
 
-    const resetBtn = h('button.hx-ma-btn#hxMaResetBtn', { type: 'button', onclick: resetMeters }, 'Reset');
+    const resetBtn = h('button.hx-ma-btn#hxMaResetBtn', { type: 'button', onclick: () => { resetMeters(); wakeRaf(); } }, 'Reset');
 
     drawer = h('aside.hx-ma-drawer#hxMasterAnalyzerDrawer', { role: 'region', 'aria-label': 'Master Analyzer and Loudness Studio', hidden: true },
       h('div.hx-ma-head', null,
@@ -445,7 +457,12 @@
     return drawer;
   }
 
-  window.addEventListener('resize', () => { cachedWidths.spec = 0; cachedWidths.gonio = 0; cachedWidths.hist = 0; });
+  window.addEventListener('resize', () => { cachedWidths.spec = 0; cachedWidths.gonio = 0; cachedWidths.hist = 0; wakeRaf(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && state.open) wakeRaf(); });
+  if (typeof HX.on === 'function') {
+    HX.on('transport', () => wakeRaf());
+    HX.on('meters', () => { if (state.open && !rafId && HX.T && HX.T.playing) wakeRaf(); });
+  }
 
   function open() {
     buildDrawer();

@@ -233,8 +233,18 @@
     render();
   }
 
+  let rafRender = 0;
+  function scheduleRender() {
+    if (!state.open || rafRender) return;
+    rafRender = requestAnimationFrame(() => {
+      rafRender = 0;
+      if (state.open) render();
+    });
+  }
+
   function close() {
     state.open = false;
+    if (rafRender) { cancelAnimationFrame(rafRender); rafRender = 0; }
     if (state.el) state.el.hidden = true;
   }
 
@@ -244,7 +254,7 @@
   }
 
   ['session', 'edit', 'param', 'history'].forEach((ev) => {
-    if (typeof HX.on === 'function') HX.on(ev, () => { if (state.open) render(); });
+    if (typeof HX.on === 'function') HX.on(ev, () => { if (state.open) scheduleRender(); });
   });
 
   document.addEventListener('keydown', (e) => {
