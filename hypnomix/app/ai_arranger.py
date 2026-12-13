@@ -320,7 +320,7 @@ def _new_seed(rng):
 
 # ---------------------------------------------------------------- runners
 
-def add_part(job, progress):
+def _add_part(job, progress):
     p = dict(job.get("params") or {})
     part = p.get("part")
     if part not in PART_CLASSES:
@@ -413,7 +413,7 @@ def add_part(job, progress):
             "seconds": round(time.time() - t_begin, 1)}
 
 
-def redo_section(job, progress):
+def _redo_section(job, progress):
     p = dict(job.get("params") or {})
     count = _check_count(p)
     start_s, end_s = _check_region(p)
@@ -468,6 +468,22 @@ def redo_section(job, progress):
     progress(1.0, "Done")
     return {"variants": variants, "dropped": [], "retries": 0, "model": MODEL_ID, "dit": DIT_REDO,
             "seconds": round(time.time() - t_begin, 1)}
+
+
+def _cleaning(fn):
+    """Run a job and always remove its scratch folder (context mixes and raw downloads can be hundreds of MB),
+    also when the model fails or the job is cancelled."""
+    def run(job, progress):
+        try:
+            return fn(job, progress)
+        finally:
+            shutil.rmtree(_home() / "ai" / "work" / str(job.get("id", "job")), ignore_errors=True)
+    run.__name__ = fn.__name__.lstrip("_")
+    return run
+
+
+add_part = _cleaning(_add_part)
+redo_section = _cleaning(_redo_section)
 
 
 def register():
