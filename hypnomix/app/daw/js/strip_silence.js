@@ -333,6 +333,7 @@
       close();
       return;
     }
+    if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
     if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'KeyX') {
       const t = e.target;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '')) return;

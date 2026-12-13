@@ -211,8 +211,11 @@
     add('act:mixNotes', 'Session', 'Mix Notes & Timestamped Markers', 'Add timestamped revision checklists that jump the playhead plus per-track recall notes', '⌥⇧N', 'mix notes notepad recall markers revision checklist', () => {
       if (HX.mixNotes && typeof HX.mixNotes.toggle === 'function') HX.mixNotes.toggle();
     });
-    add('act:trackFreeze', 'Track', 'Track Freeze & Flatten Manager', 'Freeze heavy tracks to reclaim DSP CPU and restore exact FX states on unfreeze, or Flatten to audio', '⌥⇧F', 'freeze unfreeze flatten bounce in place cpu save', () => {
+    add('act:trackFreeze', 'Track', 'Track Freeze Manager', 'Freeze heavy tracks to reclaim DSP CPU and restore exact FX states on unfreeze', '⌥⇧F', 'freeze unfreeze cpu save', () => {
       if (HX.trackFreeze && typeof HX.trackFreeze.toggle === 'function') HX.trackFreeze.toggle();
+    });
+    add('act:tunerGen', 'Utility', 'Chromatic Tuner & Signal Generator', 'Live pitch tuner with A4 calibration, string presets & safety-limited sine/pink/white tone generator', '⌥⇧U', 'tuner chromatic pitch tune guitar calibration sine pink white noise generator', () => {
+      if (HX.tunerGen && typeof HX.tunerGen.toggle === 'function') HX.tunerGen.toggle();
     });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();

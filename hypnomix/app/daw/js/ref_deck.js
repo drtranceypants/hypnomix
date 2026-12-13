@@ -180,7 +180,7 @@
         if (!master.mute) {
           master.mute = true;
           if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-            HX.mcp.call('track_set_mute', { trackId: master.id, mute: true }).catch(() => {});
+            HX.mcp.call('track_set_mute', { id: master.id, value: true }).catch(() => {});
           }
           if (HX.emit) HX.emit('session');
         }
@@ -191,7 +191,7 @@
       if (master.mute !== restore) {
         master.mute = restore;
         if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
-          HX.mcp.call('track_set_mute', { trackId: master.id, mute: restore }).catch(() => {});
+          HX.mcp.call('track_set_mute', { id: master.id, value: restore }).catch(() => {});
         }
         if (HX.emit) HX.emit('session');
       }
@@ -411,6 +411,7 @@
   }
 
   document.addEventListener('keydown', (e) => {
+    if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
     if (e.key === 'Escape' && drawer && !drawer.hidden) {
       if (hasHigherModalOpen()) return;
       const t = e.target;

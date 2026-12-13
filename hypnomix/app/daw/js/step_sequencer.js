@@ -388,19 +388,27 @@
       try {
         const sr = Number(S.session && S.session.sampleRate) || 48000;
         const bpm = currentBpm();
-        const startSamples = Math.round((startBeat * 60 / bpm) * sr);
-        const lengthSamples = Math.max(1, Math.round((lenBeats * 60 / bpm) * sr));
+        const startSample = Math.round((startBeat * 60 / bpm) * sr);
+        const endSample = startSample + Math.max(1, Math.round((lenBeats * 60 / bpm) * sr));
+        const bpb = Number((S.session && S.session.meter && S.session.meter.num) || 4);
+        const startBar = Math.floor(startBeat / bpb) + 1;
+        const startBeatInBar = (startBeat % bpb) + 1;
+        const endTotal = startBeat + lenBeats;
+        const endBar = Math.floor(endTotal / bpb) + 1;
+        const endBeatInBar = (endTotal % bpb) + 1;
         const reg = hasTool('midi_region_add_samples')
           ? await HX.mcp.call('midi_region_add_samples', {
               trackId: target.id,
-              positionSamples: startSamples,
-              lengthSamples,
+              startSample,
+              endSample,
               name: clipName,
             })
           : await HX.mcp.call('midi_region_add_bbt', {
               trackId: target.id,
-              startBeat,
-              lengthBeats: lenBeats,
+              startBar,
+              startBeat: startBeatInBar,
+              endBar,
+              endBeat: endBeatInBar,
               name: clipName,
             });
         const rid = reg && (reg.regionId || reg.region_id || reg.id);
@@ -673,6 +681,7 @@
   }
 
   document.addEventListener('keydown', (e) => {
+    if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
     if (e.key === 'Escape' && drawer && !drawer.hidden) {
       if (hasHigherModalOpen()) return;
       const t = e.target;

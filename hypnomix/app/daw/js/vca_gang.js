@@ -246,6 +246,7 @@
   }
 
   document.addEventListener('keydown', (e) => {
+    if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
     if (e.key === 'Escape' && drawer && !drawer.hidden) {
       if (hasHigherModalOpen()) return;
       const t = e.target;

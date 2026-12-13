@@ -1,0 +1,554 @@
+/* HypnoDAW — Studio Chromatic Tuner & Calibration Signal Generator (v1.8.0)
+   Shortcut: ⌥⇧U · Menu: Options ▾ → Chromatic Tuner & Signal Generator…
+   Uses autocorrelation pitch detection on mic input or self-test reference tone,
+   plus a safety-limited Sine / Pink / White calibration generator. */
+(function () {
+  'use strict';
+  const HX = (window.HX = window.HX || {});
+  const h = HX.h;
+
+  const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const TUNING_PRESETS = {
+    guitar:  { label: 'Guitar (EADGBE)', notes: [['E2', 82.41], ['A2', 110.00], ['D3', 146.83], ['G3', 196.00], ['B3', 246.94], ['E4', 329.63]] },
+    dropd:   { label: 'Guitar Drop D',   notes: [['D2', 73.42], ['A2', 110.00], ['D3', 146.83], ['G3', 196.00], ['B3', 246.94], ['E4', 329.63]] },
+    bass4:   { label: 'Bass (EADG)',     notes: [['E1', 41.20], ['A1', 55.00],  ['D2', 73.42],  ['G2', 98.00]] },
+    ukulele: { label: 'Ukulele (GCEA)',  notes: [['G4', 392.00], ['C4', 261.63], ['E4', 329.63], ['A4', 440.00]] },
+  };
+
+  const state = {
+    open: false,
+    a4Hz: 440,
+    presetKey: 'guitar',
+    micActive: false,
+    selfTestActive: false,
+    genActive: false,
+    genWave: 'sine',   // 'sine' | 'pink' | 'white'
+    genFreq: 440,
+    genDb: -18,        // clamped -36..-6 dBFS for monitor safety
+    detectedHz: 0,
+    detectedNote: '--',
+    detectedCents: 0,
+    statusText: 'Click Listen (Mic) or Test A4 to tune',
+  };
+
+  let drawer = null;
+  let canvas = null;
+  let noteEl = null;
+  let centsEl = null;
+  let hzEl = null;
+  let statusEl = null;
+  let micBtn = null;
+  let testBtn = null;
+  let genBtn = null;
+  let freqValEl = null;
+  let dbValEl = null;
+  let freqSlider = null;
+  let stringsWrap = null;
+
+  let rafId = 0;
+  let micStream = null;
+  let micSource = null;
+  let analyser = null;
+  let timeBuf = null;
+  let genOsc = null;
+  let genNoise = null;
+  let genGain = null;
+
+  function getAudioCtx() {
+    if (HX._sharedAudioCtx && HX._sharedAudioCtx.state !== 'closed') {
+      if (HX._sharedAudioCtx.state === 'suspended') HX._sharedAudioCtx.resume().catch(() => {});
+      return HX._sharedAudioCtx;
+    }
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    HX._sharedAudioCtx = new Ctx();
+    return HX._sharedAudioCtx;
+  }
+
+  function freqToNoteInfo(hz, a4) {
+    if (!Number.isFinite(hz) || hz < 28 || hz > 4200) return null;
+    const midiFloat = 69 + 12 * Math.log2(hz / (a4 || 440));
+    const midi = Math.round(midiFloat);
+    const cents = Math.round((midiFloat - midi) * 100);
+    const name = NOTE_NAMES[((midi % 12) + 12) % 12];
+    const oct = Math.floor(midi / 12) - 1;
+    return { note: name + oct, cents, hz, midi };
+  }
+
+  /* Normalized autocorrelation pitch detector (robust for guitar/voice/sine) */
+  function detectPitch(buf, sampleRate) {
+    const n = buf.length;
+    let rms = 0;
+    for (let i = 0; i < n; i++) rms += buf[i] * buf[i];
+    rms = Math.sqrt(rms / n);
+    if (rms < 0.008) return 0;
+
+    const minLag = Math.max(8, Math.floor(sampleRate / 1400));
+    const maxLag = Math.min(Math.floor(n / 2), Math.floor(sampleRate / 36));
+    let bestLag = -1;
+    let bestCorr = 0;
+    const half = Math.floor(n / 2);
+
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      let num = 0, d1 = 0, d2 = 0;
+      for (let i = 0; i < half; i++) {
+        const a = buf[i];
+        const b = buf[i + lag];
+        num += a * b;
+        d1 += a * a;
+        d2 += b * b;
+      }
+      const denom = Math.sqrt(d1 * d2);
+      const corr = denom > 1e-9 ? num / denom : 0;
+      if (corr > bestCorr) {
+        bestCorr = corr;
+        bestLag = lag;
+      }
+    }
+    if (bestCorr < 0.72 || bestLag <= 0) return 0;
+
+    /* Parabolic interpolation around bestLag for sub-sample accuracy */
+    const corrAt = (lag) => {
+      let num = 0, d1 = 0, d2 = 0;
+      for (let i = 0; i < half; i++) {
+        const a = buf[i], b = buf[i + lag];
+        num += a * b; d1 += a * a; d2 += b * b;
+      }
+      const denom = Math.sqrt(d1 * d2);
+      return denom > 1e-9 ? num / denom : 0;
+    };
+    const cL = corrAt(Math.max(minLag, bestLag - 1));
+    const cR = corrAt(Math.min(maxLag, bestLag + 1));
+    const denom = 2 * (cL - 2 * bestCorr + cR);
+    const shift = Math.abs(denom) > 1e-9 ? (cL - cR) / denom : 0;
+    const refinedLag = bestLag + Math.max(-0.5, Math.min(0.5, shift));
+    return sampleRate / refinedLag;
+  }
+
+  function stopMic() {
+    state.micActive = false;
+    if (micSource) { try { micSource.disconnect(); } catch (_) {} micSource = null; }
+    if (micStream) { try { micStream.getTracks().forEach((t) => t.stop()); } catch (_) {} micStream = null; }
+    if (micBtn) micBtn.classList.remove('active');
+  }
+
+  function stopGen() {
+    state.genActive = false;
+    state.selfTestActive = false;
+    if (genOsc) { try { genOsc.stop(); genOsc.disconnect(); } catch (_) {} genOsc = null; }
+    if (genNoise) { try { genNoise.stop(); genNoise.disconnect(); } catch (_) {} genNoise = null; }
+    if (genGain) { try { genGain.disconnect(); } catch (_) {} genGain = null; }
+    if (genBtn) { genBtn.classList.remove('active'); genBtn.textContent = 'Start Tone'; }
+    if (testBtn) testBtn.classList.remove('active');
+  }
+
+  function createNoiseBuffer(ctx, isPink) {
+    const len = ctx.sampleRate * 2;
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    if (!isPink) {
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * 0.5;
+      return buf;
+    }
+    /* Paul Kellet 7-stage pink noise filter */
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + w * 0.0555179;
+      b1 = 0.99332 * b1 + w * 0.0750759;
+      b2 = 0.96900 * b2 + w * 0.1538520;
+      b3 = 0.86650 * b3 + w * 0.3104856;
+      b4 = 0.55000 * b4 + w * 0.5329522;
+      b5 = -0.7616 * b5 - w * 0.0168980;
+      d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.08;
+      b6 = w * 0.115926;
+    }
+    return buf;
+  }
+
+  function startGen(opts) {
+    stopGen();
+    const ctx = getAudioCtx();
+    if (!ctx) {
+      setStatus('Web Audio unavailable in this browser');
+      return;
+    }
+    if (!analyser) {
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      timeBuf = new Float32Array(analyser.fftSize);
+    }
+    const db = Math.max(-36, Math.min(-6, state.genDb));
+    const lin = Math.pow(10, db / 20);
+    genGain = ctx.createGain();
+    genGain.gain.setValueAtTime(lin, ctx.currentTime);
+    genGain.connect(ctx.destination);
+    genGain.connect(analyser);
+
+    const wave = (opts && opts.wave) || state.genWave;
+    const freq = (opts && opts.freq) || state.genFreq;
+    if (wave === 'sine') {
+      genOsc = ctx.createOscillator();
+      genOsc.type = 'sine';
+      genOsc.frequency.setValueAtTime(freq, ctx.currentTime);
+      genOsc.connect(genGain);
+      genOsc.start();
+    } else {
+      genNoise = ctx.createBufferSource();
+      genNoise.buffer = createNoiseBuffer(ctx, wave === 'pink');
+      genNoise.loop = true;
+      genNoise.connect(genGain);
+      genNoise.start();
+    }
+    state.genActive = true;
+    if (opts && opts.selfTest) {
+      state.selfTestActive = true;
+      if (testBtn) testBtn.classList.add('active');
+      setStatus('Self-test tone active (' + freq.toFixed(1) + ' Hz)');
+    } else {
+      if (genBtn) { genBtn.classList.add('active'); genBtn.textContent = 'Stop Tone'; }
+      setStatus('Generator running (' + wave.toUpperCase() + (wave === 'sine' ? ' ' + Math.round(freq) + ' Hz' : '') + ' @ ' + db + ' dBFS)');
+    }
+  }
+
+  async function toggleMic() {
+    if (state.micActive) {
+      stopMic();
+      setStatus('Mic tuner paused');
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus('Microphone input unavailable — use Test A4 or Reference Strings');
+      return;
+    }
+    try {
+      const ctx = getAudioCtx();
+      if (!ctx) { setStatus('Web Audio unavailable'); return; }
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      if (!analyser) {
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 2048;
+        timeBuf = new Float32Array(analyser.fftSize);
+      }
+      micSource = ctx.createMediaStreamSource(micStream);
+      micSource.connect(analyser);
+      state.micActive = true;
+      if (micBtn) micBtn.classList.add('active');
+      setStatus('Listening to microphone input…');
+    } catch (err) {
+      setStatus('Mic permission denied — use Test A4 or Reference Strings');
+    }
+  }
+
+  function setStatus(msg) {
+    state.statusText = msg;
+    if (statusEl) statusEl.textContent = msg;
+  }
+
+  function drawDial() {
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(200, Math.round(rect.width || 380));
+    const hPx = 112;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(hPx * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(hPx * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, hPx);
+
+    const cx = w / 2;
+    const cy = hPx + 24;
+    const rad = Math.min(w * 0.42, 118);
+
+    const cs = getComputedStyle(document.documentElement);
+    const ink2 = cs.getPropertyValue('--ink-2').trim() || '#9aa4b8';
+    const good = cs.getPropertyValue('--good').trim() || '#22c55e';
+    const accent = cs.getPropertyValue('--accent').trim() || '#48b8ff';
+    const warn = cs.getPropertyValue('--warn').trim() || '#f59e0b';
+
+    /* Background arc (-50c to +50c) */
+    const startA = -Math.PI * 0.80;
+    const endA = -Math.PI * 0.20;
+    ctx.strokeStyle = 'rgba(148,163,184,0.22)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, startA, endA);
+    ctx.stroke();
+
+    /* In-tune green center arc (-5c..+5c) */
+    const midA = -Math.PI * 0.5;
+    const span = (endA - startA) * 0.06;
+    ctx.strokeStyle = good;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, midA - span, midA + span);
+    ctx.stroke();
+
+    /* Tick marks (-50, -25, 0, +25, +50) */
+    ctx.fillStyle = ink2;
+    ctx.font = '600 10px -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    [-50, -25, 0, 25, 50].forEach((c) => {
+      const t = (c + 50) / 100;
+      const a = startA + t * (endA - startA);
+      const x1 = cx + Math.cos(a) * (rad - 6);
+      const y1 = cy + Math.sin(a) * (rad - 6);
+      const x2 = cx + Math.cos(a) * (rad + 6);
+      const y2 = cy + Math.sin(a) * (rad + 6);
+      ctx.strokeStyle = c === 0 ? good : 'rgba(148,163,184,0.45)';
+      ctx.lineWidth = c === 0 ? 2 : 1.2;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      const lx = cx + Math.cos(a) * (rad - 18);
+      const ly = cy + Math.sin(a) * (rad - 18) + 3;
+      ctx.fillText(c === 0 ? '0' : (c > 0 ? '+' + c : String(c)), lx, ly);
+    });
+
+    /* Needle */
+    const active = state.detectedHz > 0;
+    const clampedCents = Math.max(-50, Math.min(50, state.detectedCents));
+    const na = startA + ((clampedCents + 50) / 100) * (endA - startA);
+    const inTune = active && Math.abs(state.detectedCents) <= 3;
+    ctx.strokeStyle = !active ? 'rgba(148,163,184,0.35)' : (inTune ? good : (Math.abs(state.detectedCents) <= 12 ? accent : warn));
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 16);
+    ctx.lineTo(cx + Math.cos(na) * (rad - 4), cy + Math.sin(na) * (rad - 4));
+    ctx.stroke();
+  }
+
+  function tick() {
+    if (!state.open) { rafId = 0; return; }
+    if ((state.micActive || state.genActive) && analyser && timeBuf && HX._sharedAudioCtx) {
+      analyser.getFloatTimeDomainData(timeBuf);
+      const hz = detectPitch(timeBuf, HX._sharedAudioCtx.sampleRate);
+      if (hz > 0) {
+        const info = freqToNoteInfo(hz, state.a4Hz);
+        if (info) {
+          state.detectedHz = info.hz;
+          state.detectedNote = info.note;
+          state.detectedCents = info.cents;
+        }
+      } else if (state.selfTestActive && state.genWave === 'sine') {
+        const info = freqToNoteInfo(state.genFreq, state.a4Hz);
+        if (info) {
+          state.detectedHz = info.hz;
+          state.detectedNote = info.note;
+          state.detectedCents = info.cents;
+        }
+      }
+    } else if (!state.micActive && !state.genActive) {
+      state.detectedHz = 0;
+      state.detectedNote = '--';
+      state.detectedCents = 0;
+    }
+
+    const inTune = state.detectedHz > 0 && Math.abs(state.detectedCents) <= 3;
+    if (noteEl) {
+      noteEl.textContent = state.detectedNote;
+      noteEl.classList.toggle('in-tune', inTune);
+    }
+    if (centsEl) {
+      centsEl.textContent = state.detectedHz > 0
+        ? (state.detectedCents > 0 ? '+' : '') + state.detectedCents + ' cents'
+        : '0 cents';
+      centsEl.classList.toggle('in-tune', inTune);
+    }
+    if (hzEl) {
+      hzEl.textContent = state.detectedHz > 0 ? state.detectedHz.toFixed(2) + ' Hz' : '---.-- Hz';
+    }
+    drawDial();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function renderStrings() {
+    if (!stringsWrap) return;
+    stringsWrap.replaceChildren();
+    const p = TUNING_PRESETS[state.presetKey] || TUNING_PRESETS.guitar;
+    p.notes.forEach(([label, hz]) => {
+      const btn = h('button.hx-tuner-str-btn', {
+        type: 'button',
+        title: 'Audition ' + label + ' (' + hz.toFixed(1) + ' Hz)',
+        onclick: () => {
+          state.genWave = 'sine';
+          state.genFreq = hz;
+          if (freqSlider) freqSlider.value = String(Math.round(hz));
+          if (freqValEl) freqValEl.textContent = Math.round(hz) + ' Hz';
+          startGen({ wave: 'sine', freq: hz, selfTest: true });
+        },
+      }, label);
+      stringsWrap.appendChild(btn);
+    });
+  }
+
+  function buildDrawer() {
+    if (drawer) return drawer;
+    canvas = h('canvas.hx-tuner-canvas', { width: 380, height: 112 });
+    noteEl = h('div.hx-tuner-note#hxTunerNote', null, '--');
+    centsEl = h('div.hx-tuner-cents#hxTunerCents', null, '0 cents');
+    hzEl = h('div#hxTunerHz', null, '---.-- Hz');
+    statusEl = h('div.hx-tuner-status#hxTunerStatus', null, state.statusText);
+
+    micBtn = h('button.hx-tuner-btn#hxTunerMicBtn', { type: 'button', onclick: toggleMic }, 'Listen (Mic)');
+    testBtn = h('button.hx-tuner-btn#hxTunerTestBtn', {
+      type: 'button',
+      onclick: () => {
+        if (state.selfTestActive) { stopGen(); setStatus('Self-test stopped'); return; }
+        state.genWave = 'sine';
+        state.genFreq = state.a4Hz;
+        startGen({ wave: 'sine', freq: state.a4Hz, selfTest: true });
+      },
+    }, 'Test A4');
+
+    const a4Sel = h('select.hx-tuner-select#hxTunerA4', {
+      'aria-label': 'A4 Reference Pitch',
+      onchange: (e) => { state.a4Hz = Number(e.target.value) || 440; },
+    }, ...[432, 440, 442, 444].map((hz) => h('option', { value: String(hz), selected: hz === 440 }, 'A4 = ' + hz + ' Hz')));
+
+    const presetSel = h('select.hx-tuner-select#hxTunerPreset', {
+      'aria-label': 'Instrument Tuning Reference',
+      onchange: (e) => { state.presetKey = e.target.value; renderStrings(); },
+    }, ...Object.keys(TUNING_PRESETS).map((k) => h('option', { value: k, selected: k === state.presetKey }, TUNING_PRESETS[k].label)));
+
+    stringsWrap = h('div.hx-tuner-strings#hxTunerStrings');
+    renderStrings();
+
+    const waveSel = h('select.hx-tuner-select#hxGenWave', {
+      'aria-label': 'Signal Generator Waveform',
+      onchange: (e) => {
+        state.genWave = e.target.value;
+        if (state.genActive && !state.selfTestActive) startGen();
+      },
+    },
+      h('option', { value: 'sine', selected: true }, 'Sine Wave'),
+      h('option', { value: 'pink' }, 'Pink Noise'),
+      h('option', { value: 'white' }, 'White Noise'),
+    );
+
+    genBtn = h('button.hx-tuner-btn.danger#hxGenToggleBtn', {
+      type: 'button',
+      onclick: () => {
+        if (state.genActive && !state.selfTestActive) { stopGen(); setStatus('Signal generator stopped'); }
+        else startGen();
+      },
+    }, 'Start Tone');
+
+    freqValEl = h('span.hx-tuner-val#hxGenFreqVal', null, state.genFreq + ' Hz');
+    freqSlider = h('input#hxGenFreq', {
+      type: 'range', min: 40, max: 4000, step: 1, value: state.genFreq,
+      'aria-label': 'Generator Frequency',
+      oninput: (e) => {
+        state.genFreq = Number(e.target.value) || 440;
+        freqValEl.textContent = state.genFreq + ' Hz';
+        if (genOsc && HX._sharedAudioCtx) genOsc.frequency.setTargetAtTime(state.genFreq, HX._sharedAudioCtx.currentTime, 0.015);
+      },
+    });
+
+    dbValEl = h('span.hx-tuner-val#hxGenDbVal', null, state.genDb + ' dB');
+    const dbSlider = h('input#hxGenDb', {
+      type: 'range', min: -36, max: -6, step: 1, value: state.genDb,
+      'aria-label': 'Generator Level (dBFS)',
+      oninput: (e) => {
+        state.genDb = Math.max(-36, Math.min(-6, Number(e.target.value) || -18));
+        dbValEl.textContent = state.genDb + ' dB';
+        if (genGain && HX._sharedAudioCtx) genGain.gain.setTargetAtTime(Math.pow(10, state.genDb / 20), HX._sharedAudioCtx.currentTime, 0.015);
+      },
+    });
+
+    const quickFreqs = h('div.hx-tuner-strings', null, ...[60, 100, 440, 1000, 4000].map((hz) =>
+      h('button.hx-tuner-str-btn', {
+        type: 'button',
+        onclick: () => {
+          state.genFreq = hz;
+          freqSlider.value = String(hz);
+          freqValEl.textContent = hz + ' Hz';
+          if (genOsc && HX._sharedAudioCtx) genOsc.frequency.setTargetAtTime(hz, HX._sharedAudioCtx.currentTime, 0.015);
+        },
+      }, hz >= 1000 ? (hz / 1000) + 'k' : hz + 'Hz')
+    ));
+
+    drawer = h('aside.hx-tuner-drawer#hxTunerDrawer', { role: 'region', 'aria-label': 'Chromatic Tuner and Signal Generator', hidden: true },
+      h('div.hx-tuner-head', null,
+        h('div.hx-tuner-title', null, 'Chromatic Tuner & Signal Generator', h('span.hx-tuner-badge', null, '⌥⇧U')),
+        h('button.hx-tuner-close#hxTunerClose', { type: 'button', 'aria-label': 'Close Tuner', onclick: close }, '×'),
+      ),
+      h('div.hx-tuner-body', null,
+        h('div.hx-tuner-dial-wrap', null,
+          canvas,
+          h('div.hx-tuner-readout', null,
+            noteEl,
+            h('div.hx-tuner-meta', null, centsEl, hzEl),
+          ),
+        ),
+        h('div.hx-tuner-row', null, micBtn, testBtn, a4Sel),
+        h('div.hx-tuner-row', null, presetSel, stringsWrap),
+        h('div.hx-tuner-section', null,
+          h('div.hx-tuner-sec-h', null, h('span', null, 'Calibration Signal Generator'), h('span', null, 'Safety Limit -6 dBFS')),
+          h('div.hx-tuner-row', null, waveSel, genBtn),
+          h('div.hx-tuner-slider-row', null, h('span', null, 'Freq'), freqSlider, freqValEl),
+          quickFreqs,
+          h('div.hx-tuner-slider-row', null, h('span', null, 'Level'), dbSlider, dbValEl),
+        ),
+        statusEl,
+      ),
+    );
+    document.body.appendChild(drawer);
+    return drawer;
+  }
+
+  function open() {
+    buildDrawer();
+    state.open = true;
+    drawer.hidden = false;
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function close() {
+    state.open = false;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    stopMic();
+    stopGen();
+    if (drawer) drawer.hidden = true;
+  }
+
+  function toggle() {
+    if (state.open) close(); else open();
+  }
+
+  document.addEventListener('keydown', (e) => {
+    const t = e.target;
+    const isEditable = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    if (e.key === 'Escape' && state.open && !isEditable) {
+      if (HX.modalOpen && HX.modalOpen()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close();
+      return;
+    }
+    if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
+    if (!e.metaKey && !e.ctrlKey && e.altKey && e.shiftKey && e.code === 'KeyU' && !isEditable) {
+      e.preventDefault();
+      toggle();
+    }
+  });
+
+  function wireMenu() {
+    const btn = document.getElementById('btnOptTunerGen');
+    if (btn && !btn.dataset.hxWired) {
+      btn.dataset.hxWired = '1';
+      btn.addEventListener('click', () => {
+        if (HX.closeTopMenus) HX.closeTopMenus();
+        toggle();
+      });
+    }
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireMenu);
+  else wireMenu();
+
+  HX.tunerGen = { open, close, toggle, freqToNoteInfo, detectPitch, isOpen: () => state.open };
+})();
