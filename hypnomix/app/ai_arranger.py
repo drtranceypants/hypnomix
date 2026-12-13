@@ -1,0 +1,474 @@
+"""AI Arranger, the musical part: builds the context mix, asks ACE-Step 1.5 for parts, screens and saves them.
+
+Two job runners are registered with the model manager (hypnomix.app.ai_models, imported lazily so this file stands alone):
+
+    add_part      the `lego` task: a new instrument part that fits the ticked tracks, 2 to 4 variants
+    redo_section  the `repaint` task: one range of one track rewritten, 2 to 4 variants
+
+Nothing here edits the person's audio. Every variant is a new 48 kHz, 24-bit stereo WAV, exactly as long as the region.
+Design and contracts: docs/plans/ai-arranger.md.
+
+ACE-Step API shapes used (upstream docs/en/API.md, https://github.com/ace-step/ACE-Step-1.5):
+    section 2   every answer is {"data": ..., "code": 200, "error": null, "timestamp": ..., "extra": null}
+    section 4   POST /release_task (JSON) -> data = {"task_id", "status": "queued", "queue_position"};
+                src_audio_path must be an absolute path on the server (it is local, so ours); fields used: caption, lyrics,
+                task_type, track_name (plan), src_audio_path, bpm, key_scale, inference_steps, guidance_scale, batch_size,
+                use_random_seed, seed, audio_format, repainting_start, repainting_end
+    section 5   POST /query_result {"task_id_list": [id]} -> data = [{"task_id", "status": 0|1|2,
+                "result": "<JSON STRING>"}]; the string parses to a list with one item per variant, each {"file":
+                "/v1/audio?path=...", "status", "seed_value", ...}. Status 0 = queued or running, 1 = done, 2 = failed.
+    section 11  GET <base>/v1/audio?path=... returns the audio file (the item's "file" is relative to the base URL)
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import random
+import shutil
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+
+MODEL_ID = "ace-step-1.5"
+DIT_ADD = "acestep-v15-base"      # the lego task does not run on turbo
+DIT_REDO = "acestep-v15-turbo"
+SR = 48000
+MAX_REGION_S = 600.0              # ACE-Step's limit
+REDO_CONTEXT_S = 10.0
+NOISE_LIMIT = 0.10                # drop at >= this
+COPY_LIMIT = 0.30                 # drop at > this
+MAX_RETRIES = 2
+POLL_S = 2.0
+TASK_TIMEOUT_S = 3600.0
+NOISE_EXEMPT = ("drums", "percussion", "fx")
+
+PART_CLASSES = ("drums", "bass", "guitar", "keyboard", "synth", "strings", "brass", "woodwinds", "percussion", "fx",
+                "vocals", "backing_vocals")
+PART_LABELS = {"drums": "Drums", "bass": "Bass", "guitar": "Guitar", "keyboard": "Keys", "synth": "Synth",
+               "strings": "Strings", "brass": "Brass", "woodwinds": "Woodwinds", "percussion": "Percussion",
+               "fx": "FX", "vocals": "Vocals", "backing_vocals": "Backing Vocals"}
+# drums, bass, vocals and guitar match ROLE_COLORS in js/stem_separate.js; keyboard follows its piano colour
+PART_COLORS = {"drums": "#e05a54", "bass": "#56a6cf", "guitar": "#de9b52", "keyboard": "#8578de", "synth": "#a46ad8",
+               "strings": "#c9a063", "brass": "#e3bd4a", "woodwinds": "#7bc96f", "percussion": "#e0825a",
+               "fx": "#4fb3a9", "vocals": "#cf72b2", "backing_vocals": "#e39ac8"}
+
+
+# ---------------------------------------------------------------- audio helpers
+
+def _sf():
+    import soundfile
+    return soundfile
+
+
+def _resample(y: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
+    """y is (frames, channels)."""
+    if sr_in == sr_out or y.shape[0] == 0:
+        return y
+    from scipy.signal import resample_poly
+    g = math.gcd(int(sr_in), int(sr_out))
+    return resample_poly(y, int(sr_out) // g, int(sr_in) // g, axis=0).astype(np.float32)
+
+
+def _stereo(y: np.ndarray) -> np.ndarray:
+    if y.ndim == 1:
+        y = y[:, None]
+    if y.shape[1] == 1:
+        return np.repeat(y, 2, axis=1)
+    return y[:, :2]
+
+
+def _read(path, start_s=0.0, length_s=None, sr=SR) -> np.ndarray:
+    """Part of a file as float32 stereo at `sr` (frames, 2)."""
+    sf = _sf()
+    with sf.SoundFile(str(path)) as f:
+        fsr = f.samplerate
+        a = max(0, int(round(start_s * fsr)))
+        f.seek(min(a, f.frames))
+        n = -1 if length_s is None else max(0, int(round(length_s * fsr)))
+        y = f.read(frames=n, dtype="float32", always_2d=True)
+    return _resample(_stereo(y), fsr, sr)
+
+
+def _fit(y: np.ndarray, n: int) -> np.ndarray:
+    if y.shape[0] >= n:
+        return y[:n]
+    return np.concatenate([y, np.zeros((n - y.shape[0], y.shape[1]), dtype=y.dtype)])
+
+
+def _write24(path: Path, y: np.ndarray, sr=SR) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _sf().write(str(path), np.clip(y, -1.0, 1.0), sr, subtype="PCM_24")
+    return path
+
+
+def build_context(sources, start_s, end_s, out_wav, sr=SR, normalize=True):
+    """Sum the clips into one stereo float WAV covering [start_s, end_s] (at most 600 s); peak -1 dBFS unless silent.
+
+    Each source: {"path", "position_s", "source_offset_s", "length_s", "gain_db", "muted"}."""
+    start_s = float(start_s)
+    end_s = min(float(end_s), start_s + MAX_REGION_S)
+    if end_s <= start_s:
+        raise ValueError("The end of the region must be after its start.")
+    n = int(round((end_s - start_s) * sr))
+    mix = np.zeros((n, 2), dtype=np.float32)
+    for s in sources or []:
+        if s.get("muted"):
+            continue
+        pos = float(s.get("position_s", 0.0))
+        length = float(s.get("length_s", 0.0))
+        off = float(s.get("source_offset_s", 0.0))
+        t0, t1 = max(pos, start_s), min(pos + length, end_s)
+        if t1 <= t0:
+            continue
+        y = _read(s["path"], off + (t0 - pos), t1 - t0, sr)
+        y = y * np.float32(10.0 ** (float(s.get("gain_db", 0.0)) / 20.0))
+        a = int(round((t0 - start_s) * sr))
+        y = y[: max(0, n - a)]
+        mix[a:a + y.shape[0]] += y
+    peak = float(np.max(np.abs(mix))) if n else 0.0
+    if normalize and peak > 1e-9:
+        mix *= np.float32(10.0 ** (-1.0 / 20.0) / peak)
+    out_wav = Path(out_wav)
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    _sf().write(str(out_wav), mix, sr, subtype="FLOAT")
+    return out_wav
+
+
+def _mono(y) -> np.ndarray:
+    y = np.asarray(y, dtype=np.float64)
+    return y.mean(axis=1) if y.ndim == 2 else y
+
+
+def noise_score(y, sr) -> float:
+    """Mean spectral flatness over up to 256 frames of 2048 samples (white noise ~0.5, a tone ~0)."""
+    m = _mono(y)
+    size = 2048
+    if m.shape[0] < size:
+        m = np.concatenate([m, np.zeros(size - m.shape[0])])
+    nfr = (m.shape[0] - size) // size + 1
+    starts = (np.arange(nfr) * size) if nfr <= 256 else np.linspace(0, m.shape[0] - size, 256).astype(int)
+    win = np.hanning(size)
+    vals = []
+    for a in starts:
+        p = np.abs(np.fft.rfft(m[a:a + size] * win)) ** 2
+        if p.sum() < 1e-12:
+            continue                      # silence says nothing about hiss
+        p = p + 1e-20
+        vals.append(float(np.exp(np.mean(np.log(p))) / np.mean(p)))
+    return float(np.mean(vals)) if vals else 0.0
+
+
+def copy_score(part, context, sr) -> float:
+    """Absolute peak of the normalised cross-correlation of part and context, mono at 4 kHz, lags within +-50 ms."""
+    def prep(y):
+        m = _mono(y)
+        if sr != 4000:
+            g = math.gcd(int(sr), 4000)
+            from scipy.signal import resample_poly
+            m = resample_poly(m, 4000 // g, int(sr) // g)
+        return m
+    a, b = prep(part), prep(context)
+    n = min(a.shape[0], b.shape[0])
+    if n < 16:
+        return 0.0
+    a, b = a[:n], b[:n]
+    na, nb = float(np.sqrt(np.sum(a * a))), float(np.sqrt(np.sum(b * b)))
+    if na < 1e-9 or nb < 1e-9:
+        return 0.0
+    from scipy.signal import fftconvolve
+    cc = fftconvolve(a, b[::-1], mode="full")      # index n-1 is lag 0
+    lag = min(200, n - 1)
+    seg = cc[n - 1 - lag:n + lag]
+    return float(np.max(np.abs(seg)) / (na * nb))
+
+
+# ---------------------------------------------------------------- ACE-Step client
+
+def _models():
+    from hypnomix.app import ai_models
+    return ai_models
+
+
+def _home() -> Path:
+    return Path(os.environ.get("HYPNOMIX_HOME", "~/.hypnomix")).expanduser()
+
+
+def _call(url, body=None, timeout=60):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"} if data else {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+    except (urllib.error.URLError, OSError) as e:
+        raise RuntimeError("Could not reach the AI model (%s). Try again." % e) from e
+    return raw
+
+
+def _api(url, body=None):
+    out = json.loads(_call(url, body).decode("utf-8"))
+    if isinstance(out, dict) and out.get("code", 200) not in (200, None):
+        raise RuntimeError("The AI model refused the request: %s" % (out.get("error") or out.get("code")))
+    return out.get("data") if isinstance(out, dict) else out
+
+
+def _release(base, body) -> str:
+    data = _api(base + "/release_task", body)
+    tid = (data or {}).get("task_id")
+    if not tid:
+        raise RuntimeError("The AI model did not start the job.")
+    return tid
+
+
+def _wait(base, tid, job_id, ai):
+    """Poll /query_result until done. Returns the list of result items, or None when the job was cancelled."""
+    t0 = time.time()
+    while True:
+        if ai.cancelled(job_id):
+            return None
+        data = _api(base + "/query_result", {"task_id_list": [tid]})
+        entry = next((d for d in (data or []) if d.get("task_id") == tid), None) or ((data or [None])[0])
+        status = (entry or {}).get("status", 0)
+        if status == 1:
+            res = entry.get("result")
+            items = json.loads(res) if isinstance(res, str) else (res or [])
+            return [i for i in items if isinstance(i, dict) and i.get("file") and i.get("status", 1) != 2]
+        if status == 2:
+            raise RuntimeError("The AI model could not make this part. Try again, or change the description.")
+        if time.time() - t0 > TASK_TIMEOUT_S:
+            raise RuntimeError("The AI model took too long. Try a shorter region.")
+        ai.touch(MODEL_ID)
+        time.sleep(POLL_S)
+        if ai.cancelled(job_id):
+            return None
+
+
+def _download(base, item, dest: Path) -> Path:
+    f = item["file"]
+    url = f if "://" in f else base + (f if f.startswith("/") else "/" + f)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(_call(url, timeout=300))
+    return dest
+
+
+# ---------------------------------------------------------------- shared bits
+
+def _fail(msg):
+    raise ValueError(msg)
+
+
+def _check_region(p):
+    try:
+        s, e = float(p.get("start_s")), float(p.get("end_s"))
+    except (TypeError, ValueError):
+        _fail("Pick a start and an end for the region.")
+    if not (e > s):
+        _fail("The end of the region must be after its start.")
+    if e - s > MAX_REGION_S:
+        _fail("The region is longer than 10 minutes. Set a loop range of 10 minutes or less.")
+    return s, e
+
+
+def _check_count(p):
+    try:
+        c = int(p.get("count", 2))
+    except (TypeError, ValueError):
+        _fail("Choose 2, 3 or 4 variants.")
+    if not 2 <= c <= 4:
+        _fail("Choose 2, 3 or 4 variants.")
+    return c
+
+
+def _unique(folder: Path, stem: str) -> Path:
+    p = folder / (stem + ".wav")
+    k = 2
+    while p.exists():
+        p = folder / ("%s %d.wav" % (stem, k))
+        k += 1
+    return p
+
+
+def _out_folder(p, job_id) -> Path:
+    sd = p.get("session_dir")
+    if sd:
+        sd = Path(sd)
+        return sd / "interchange" / sd.name / "audiofiles" / "AI Parts"
+    return _home() / "ai" / "parts" / str(job_id)
+
+
+def _work_folder(job_id) -> Path:
+    d = _home() / "ai" / "work" / str(job_id)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _seed_args(seed):
+    if seed is None:
+        return {"use_random_seed": True}
+    return {"use_random_seed": False, "seed": int(seed)}
+
+
+def _new_seed(rng):
+    return rng.randint(1, 2 ** 31 - 1)
+
+
+# ---------------------------------------------------------------- runners
+
+def add_part(job, progress):
+    p = dict(job.get("params") or {})
+    part = p.get("part")
+    if part not in PART_CLASSES:
+        _fail("Pick one of the instruments: %s." % ", ".join(PART_LABELS[c] for c in PART_CLASSES))
+    count = _check_count(p)
+    start_s, end_s = _check_region(p)
+    if not p.get("sources"):
+        _fail("Tick at least one track for the model to hear.")
+    job_id = job.get("id", "job")
+    ai = _models()
+    t_begin = time.time()
+    work = _work_folder(job_id)
+    length_s = end_s - start_s
+    n_out = int(round(length_s * SR))
+
+    progress(0.02, "Preparing the tracks the model will hear")
+    ctx_path = build_context(p["sources"], start_s, end_s, work / "context.wav")
+    context = _read(ctx_path)
+    if ai.cancelled(job_id):
+        return {"cancelled": True, "variants": [], "dropped": [], "retries": 0}
+
+    progress(0.08, "Starting the AI model (the first time takes a few minutes)")
+    base = ai.ensure_running(MODEL_ID, dit=DIT_ADD).rstrip("/")
+
+    lyrics = "[Instrumental]"
+    if part in ("vocals", "backing_vocals") and str(p.get("lyrics") or "").strip():
+        lyrics = str(p["lyrics"])
+    req = {"task_type": "lego", "track_name": part, "lyrics": lyrics, "caption": str(p.get("caption") or ""),
+           "src_audio_path": str(Path(ctx_path).resolve()), "inference_steps": 50, "guidance_scale": 7.0,
+           "audio_format": "wav", "thinking": False}
+    if p.get("bpm"):
+        req["bpm"] = int(round(float(p["bpm"])))
+    if p.get("key"):
+        req["key_scale"] = str(p["key"])
+    rng = random.Random(p.get("seed"))
+    exempt = part in NOISE_EXEMPT
+
+    kept, dropped = [], []
+    retries = 0
+    need = count
+    seed = p.get("seed")
+    rnd = 0
+    while need > 0:
+        progress(0.12 + 0.55 * min(rnd, 2) / 3.0, "Generating %d variant%s" % (need, "" if need == 1 else "s")
+                 + ("" if rnd == 0 else " (retry %d)" % rnd))
+        body = dict(req, batch_size=need, **_seed_args(seed))
+        tid = _release(base, body)
+        items = _wait(base, tid, job_id, ai)
+        if items is None:
+            shutil.rmtree(work, ignore_errors=True)
+            return {"cancelled": True, "variants": [], "dropped": dropped, "retries": retries}
+        progress(0.7, "Checking the variants")
+        for k, it in enumerate(items[:need]):
+            raw = _download(base, it, work / ("raw_%d_%d.wav" % (rnd, k)))
+            y = _fit(_read(raw), n_out)
+            ns = noise_score(y, SR)
+            cs = copy_score(y, context, SR)
+            if not exempt and ns >= NOISE_LIMIT:
+                dropped.append({"reason": "noise", "score": round(ns, 3)})
+            elif cs > COPY_LIMIT:
+                dropped.append({"reason": "copy", "score": round(cs, 3)})
+            else:
+                kept.append((y, ns, cs))
+        need = count - len(kept)
+        if need > 0:
+            if retries >= MAX_RETRIES:
+                break
+            retries += 1
+            rnd += 1
+            seed = _new_seed(rng)
+    ai.touch(MODEL_ID)
+
+    if not kept:
+        why = ", ".join("%s %.2f" % (d["reason"], d["score"]) for d in dropped) or "none came back"
+        raise RuntimeError("The model's variants did not pass the quality checks (%s). Try again or change the "
+                           "description." % why)
+
+    progress(0.9, "Saving the variants")
+    folder = _out_folder(p, job_id)
+    label = PART_LABELS[part]
+    variants = []
+    for i, (y, ns, cs) in enumerate(kept, 1):
+        name = "%s (AI %d)" % (label, i)
+        f = _write24(_unique(folder, name), y)
+        variants.append({"path": str(f), "name": name, "color": PART_COLORS[part], "position_s": start_s,
+                         "noise": round(ns, 3), "copy": round(cs, 3)})
+    shutil.rmtree(work, ignore_errors=True)
+    progress(1.0, "Done")
+    return {"variants": variants, "dropped": dropped, "retries": retries, "model": MODEL_ID, "dit": DIT_ADD,
+            "seconds": round(time.time() - t_begin, 1)}
+
+
+def redo_section(job, progress):
+    p = dict(job.get("params") or {})
+    count = _check_count(p)
+    start_s, end_s = _check_region(p)
+    src = p.get("source")
+    if not isinstance(src, dict) or not src.get("path"):
+        _fail("Pick the track to redo.")
+    job_id = job.get("id", "job")
+    ai = _models()
+    t_begin = time.time()
+    work = _work_folder(job_id)
+    length_s = end_s - start_s
+    n_out = int(round(length_s * SR))
+
+    margin = max(0.0, min(REDO_CONTEXT_S, (MAX_REGION_S - length_s) / 2.0))
+    ctx_start = max(0.0, start_s - margin)
+    clip_end = float(src.get("position_s", 0.0)) + float(src.get("length_s", 0.0))
+    ctx_end = max(end_s, min(end_s + margin, clip_end))
+    progress(0.02, "Preparing the track")
+    ctx_path = build_context([dict(src, muted=False)], ctx_start, ctx_end, work / "source.wav", normalize=False)
+    if ai.cancelled(job_id):
+        return {"cancelled": True, "variants": [], "dropped": [], "retries": 0}
+
+    progress(0.08, "Starting the AI model (the first time takes a few minutes)")
+    base = ai.ensure_running(MODEL_ID, dit=DIT_REDO).rstrip("/")
+    progress(0.15, "Generating %d variants" % count)
+    body = {"task_type": "repaint", "src_audio_path": str(Path(ctx_path).resolve()),
+            "repainting_start": start_s - ctx_start, "repainting_end": end_s - ctx_start,
+            "caption": str(p.get("caption") or ""), "lyrics": "[Instrumental]", "inference_steps": 8,
+            "batch_size": count, "audio_format": "wav", "thinking": False, **_seed_args(p.get("seed"))}
+    tid = _release(base, body)
+    items = _wait(base, tid, job_id, ai)
+    if items is None:
+        shutil.rmtree(work, ignore_errors=True)
+        return {"cancelled": True, "variants": [], "dropped": [], "retries": 0}
+    if not items:
+        raise RuntimeError("The AI model did not return any variants. Try again.")
+    ai.touch(MODEL_ID)
+
+    progress(0.8, "Saving the variants")
+    folder = _out_folder(p, job_id)
+    track = str(p.get("track_name") or "Track")
+    off = int(round((start_s - ctx_start) * SR))
+    variants = []
+    for i, it in enumerate(items[:count], 1):
+        raw = _download(base, it, work / ("raw_%d.wav" % i))
+        y = _fit(_read(raw)[off:], n_out)
+        name = "%s (redo %d)" % (track, i)
+        f = _write24(_unique(folder, name), y)
+        variants.append({"path": str(f), "name": name, "color": src.get("color") or "#56b986", "position_s": start_s,
+                         "noise": round(noise_score(y, SR), 3), "copy": None})
+    shutil.rmtree(work, ignore_errors=True)
+    progress(1.0, "Done")
+    return {"variants": variants, "dropped": [], "retries": 0, "model": MODEL_ID, "dit": DIT_REDO,
+            "seconds": round(time.time() - t_begin, 1)}
+
+
+def register():
+    ai = _models()
+    ai.register_runner("add_part", add_part)
+    ai.register_runner("redo_section", redo_section)
