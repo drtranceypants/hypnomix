@@ -2833,6 +2833,7 @@ button { cursor: default; }
 .arr-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; color: var(--tx2); font: 500 var(--fs-s)/1.4 var(--ui); text-align: center; padding: var(--s4); z-index: 2; }
 .arr-empty[hidden] { display: none; }
 .arr-headers { border-left: 1px solid var(--line); background: var(--bg1); }
+.arr-headers .th { content-visibility: auto; contain-intrinsic-size: auto 76px; }
 .playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--acc); pointer-events: none; will-change: transform; z-index: 3; box-shadow: 0 0 6px rgba(255,181,71,.35); }
 .insert-marker {
   position: absolute; top: 0; bottom: 0; left: 0; width: 2px;

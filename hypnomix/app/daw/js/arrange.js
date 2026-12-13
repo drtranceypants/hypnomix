@@ -912,7 +912,14 @@
     mountInfoView();
     if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(tools, { keepFirst: 1, label: 'More' });
     bindLanes(); bindTop();
-    body.addEventListener('scroll', () => { A.dirty = true; }, { passive: true });   // only the rows in view are drawn: the ones scrolled in need drawing
+    let lastScrollTop = 0;
+    body.addEventListener('scroll', () => {
+      const curTop = body ? body.scrollTop : 0;
+      if (curTop !== lastScrollTop && !A.dirty) A._verticalScrollOnly = true;
+      else A._verticalScrollOnly = false;
+      lastScrollTop = curTop;
+      A.dirty = true;
+    }, { passive: true });   // only the rows in view are drawn: the ones scrolled in need drawing
     new ResizeObserver(() => {
       A.dirty = true;
       if (!A.fitted && lanesWrap.clientWidth > 0) {
@@ -2266,15 +2273,31 @@
   HX.on('back-to-arrangement', syncTrackBtaHeaders);
 
   /* ── drawing ── */
+  let lastTopW = -1, lastTopSX = NaN, lastTopZ = NaN, lastTopLen = -1;
   function draw() {
     const w = lanesWrap.clientWidth;
     const R = rows();
-    const ctx = HX.fitCanvas(lanesCv, w, R.total);
+    const scrollY = body ? Math.max(0, Math.round(body.scrollTop)) : 0;
+    const bodyH = body && body.clientHeight > 60 ? body.clientHeight : 900;
+    /* Cap canvas texture height to the visible viewport (+buffer) so 150–500 track sessions never
+       exceed WebKit/WKWebView's 16,384px max GPU texture limit (~8 MB vs ~280 MB at 191 tracks). */
+    const viewH = Math.min(R.total, Math.max(200, bodyH + 160));
+    const paintY = Math.max(0, Math.min(Math.max(0, R.total - viewH), scrollY));
+    if (lanesWrap && lanesWrap.style) lanesWrap.style.height = R.total + 'px';
+    const ctx = HX.fitCanvas(lanesCv, w, viewH);
+    if (lanesCv && lanesCv.style) {
+      lanesCv.style.position = 'absolute';
+      lanesCv.style.top = '0px';
+      lanesCv.style.left = '0px';
+      lanesCv.style.transform = paintY > 0 ? ('translate3d(0,' + paintY + 'px,0)') : '';
+    }
+    if (typeof ctx.save === 'function') ctx.save();
+    if (paintY > 0 && typeof ctx.translate === 'function') ctx.translate(0, -paintY);
     const z = S.ui.zoom, sx = S.ui.scrollX;
-    /* the canvas is as tall as every track; only the rows in view (and a little around them) are drawn, which keeps a
+    /* only the rows in view (and a little around them) are drawn, which keeps a
        redraw of a 200-track session about as cheap as one of ten */
-    const vTop = body ? body.scrollTop - 120 : 0, vBot = body ? body.scrollTop + body.clientHeight + 120 : R.total;
-    const visTop = Math.max(0, vTop), visH = Math.max(0, Math.min(R.total, vBot) - visTop);
+    const vTop = Math.max(0, paintY - 40), vBot = Math.min(R.total, paintY + viewH + 40);
+    const visTop = paintY, visH = viewH;
     const inView = (r) => r.y + r.hgt >= vTop && r.y <= vBot;
     ctx.fillStyle = colors['--bg0']; ctx.fillRect(0, visTop, w, visH);
     // selected lane tint + lane separators
@@ -2348,7 +2371,7 @@
           ctx.fillRect(Math.round(tx0), r.y + 1, 1.5, Math.max(2, r.hgt - 2));
           ctx.fillRect(Math.round(tx1) - 1, r.y + 1, 1.5, Math.max(2, r.hgt - 2));
         });
-        ctx.restore();
+        if (typeof ctx.restore === 'function') ctx.restore();
       }
     }
     // Ableton-style insert cursor line directly on the clicked track/clip (visible even while playhead plays elsewhere)
@@ -2365,7 +2388,7 @@
           ctx.fillRect(ix - 1, trRow.y + 1, 4, Math.max(2, trRow.hgt - 2));
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(ix, trRow.y + 1, 2, Math.max(2, trRow.hgt - 2));
-          ctx.restore();
+          if (typeof ctx.restore === 'function') ctx.restore();
         }
       }
     }
@@ -2377,7 +2400,14 @@
       ctx.fillStyle = f.status === 'approved' ? (colors['--ok'] || HX.css('--ok')) : colors['--ai'];
       ctx.beginPath(); ctx.moveTo(x - 4, r.y + 1); ctx.lineTo(x + 4, r.y + 1); ctx.lineTo(x, r.y + 6); ctx.fill();
     });
-    drawTop(w);
+    if (typeof ctx.restore === 'function') ctx.restore();
+    const curLen = S.session ? (S.session.lengthBeats || 0) : 0;
+    const skipTop = A._verticalScrollOnly && lastTopW === w && lastTopSX === sx && lastTopZ === z && lastTopLen === curLen;
+    A._verticalScrollOnly = false;
+    if (!skipTop) {
+      lastTopW = w; lastTopSX = sx; lastTopZ = z; lastTopLen = curLen;
+      drawTop(w);
+    }
   }
 
   /* Reusable typed buffers for 60 fps zero-GC composite Master waveform rendering */
@@ -2649,7 +2679,7 @@
     ctx.globalAlpha = colors.light ? 0.22 : 0.24;
     ctx.fillRect(bodyX0, Math.round(mid), bodyW, 1);
 
-    ctx.restore();
+    if (typeof ctx.restore === 'function') ctx.restore();
   }
   A.drawMasterWave = drawMasterWave;
 
@@ -2786,7 +2816,7 @@
       ctx.textBaseline = 'top';
       ctx.fillText(c.name || m.name, Math.max(cx + 3, 3), bodyY + 1);
     }
-    ctx.restore();
+    if (typeof ctx.restore === 'function') ctx.restore();
   }
 
   function drawGroupRow(ctx, r, w) {
@@ -2867,7 +2897,7 @@
             drawMiniMemberClip(ctx, m, it.clip, cx, subY, cw, Math.max(2, subH - 0.5), busCol, w);
           }
         }
-        ctx.restore();
+        if (typeof ctx.restore === 'function') ctx.restore();
         ctx.strokeStyle = busCol;
         ctx.globalAlpha = colors.light ? 0.65 : 0.55;
         ctx.lineWidth = 1;
@@ -2917,7 +2947,7 @@
         ctx.textBaseline = 'top';
         ctx.fillText((r.group.name || r.t.name) + ' · ' + members.length + ' tracks', Math.max(x0 + 5, 5), y + 4);
       }
-      ctx.restore();
+      if (typeof ctx.restore === 'function') ctx.restore();
     }
   }
 
@@ -3074,7 +3104,7 @@
       }
       ctx.fillStyle = '#111418';
       if (ptLbl) ctx.fillText(ptLbl, tx, ty);
-      ctx.restore();
+      if (typeof ctx.restore === 'function') ctx.restore();
     }
     if (c.loop && c.loopBaseLen > 0 && c.len > c.loopBaseLen + 1e-6) {
       const seamCol = colors.light ? 'rgba(0,0,0,.45)' : 'rgba(255,255,255,.45)';
@@ -3091,7 +3121,7 @@
         ctx.beginPath(); ctx.moveTo(sx - 3, by); ctx.lineTo(sx + 3, by); ctx.lineTo(sx, by + 4); ctx.closePath(); ctx.fill();
         ctx.beginPath(); ctx.moveTo(sx - 3, by + bh); ctx.lineTo(sx + 3, by + bh); ctx.lineTo(sx, by + bh - 4); ctx.closePath(); ctx.fill();
       }
-      ctx.restore();
+      if (typeof ctx.restore === 'function') ctx.restore();
     }
     const isClipActive = sel || A.hover === c.id;
     const warpEditActive = !!(S.ui && (S.ui.warpMode || S.ui.warpEdit || S.ui.tool === 'warp')) || !!(HX.warp && HX.warp.editMode);
@@ -3194,7 +3224,7 @@
       ctx.fillStyle = 'rgba(110, 200, 255, 0.14)';
       ctx.fillRect(x, y, w, hgt);
     }
-    ctx.restore();
+    if (typeof ctx.restore === 'function') ctx.restore();
     // outline
     ctx.strokeStyle = sel ? colors['--tx0'] : prev != null ? colors['--ai'] : 'rgba(0,0,0,.35)';
     ctx.lineWidth = sel || prev != null ? 1.5 : 1;
@@ -3347,7 +3377,7 @@
         ctx.fillStyle = colors['--ai'] || colors['--acc'];
         ctx.fillText((hasSameLoc ? '' : '  ') + tag, tx + nw + (hasSameLoc ? 0 : 3), ty);
       }
-      ctx.restore();
+      if (typeof ctx.restore === 'function') ctx.restore();
     });
     // locator flags in the ruler + lightweight MIDI/Key mappable DOM targets
     if (HX.locators) {
