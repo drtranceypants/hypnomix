@@ -1,0 +1,615 @@
+"""AI model manager and job queue (the AI Arranger's engine room).
+
+One AI model runs at a time, as a server process in its own process group. Starting one stops the other. A job
+queue survives a page reload and an app restart. Nothing starts at import: threads begin on first use, and
+everything is safe with nothing installed.
+
+    REGISTRY                        {"ace-step-1.5": ModelSpec}
+    status()                        what the top-bar chip shows (models, active, free memory and disk, idle stop)
+    install(model_id)               clone + set up in a background thread (needs 25 GB free)
+    ensure_running(id, dit=None)    start (or restart for another dit), wait for health, return the base URL
+    stop(id=None)                   SIGTERM to the process group, SIGKILL after 10 s; None = the active model
+    touch(id)                       mark the model used (resets the idle timer)
+
+    submit(kind, params)            queue a job; jobs(limit), job(id), cancel(id)
+    register_runner(kind, fn)       fn(job, progress) -> result dict; progress(frac, label)
+    cancelled(job_id)               a runner asks this to see whether the person pressed Cancel
+
+Files: <HYPNOMIX_HOME>/models/<id> (the install), <HYPNOMIX_HOME>/ai/jobs.json, <HYPNOMIX_HOME>/ai/settings.json.
+"""
+import collections
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Optional
+
+from hypnomix.core import atomic, paths
+from hypnomix.core.tools import no_window_kwargs
+
+MIN_DISK_GB = 25
+KILL_AFTER_S = 10.0             # SIGTERM first, SIGKILL when the group is still there after this long
+WATCHDOG_S = 2.0
+MAX_JOBS = 200
+DEFAULT_IDLE_STOP_MIN = 10
+ACE_STEP_PIN = "ca1e85fe9430179831e6bc6be790c332190a3866"       # ace-step/ACE-Step-1.5 HEAD, 2026-12-13
+ACE_STEP_REPO = "https://github.com/ace-step/ACE-Step-1.5"
+DEFAULT_DIT = "acestep-v15-turbo"
+LM_MODEL = "acestep-5Hz-lm-1.7B"
+INSTALLED_MARK = ".hypnomix-installed"
+
+
+def _home():
+    return Path(paths.HOME)
+
+
+def models_dir():
+    return _home() / "models"
+
+
+def ai_dir():
+    return _home() / "ai"
+
+
+@dataclass
+class ModelSpec:
+    id: str
+    name: str
+    license: str
+    repo: str
+    pin: str
+    default_dit: Optional[str] = None
+    health_path: str = "/health"
+    # launch(spec, port, dit) -> (argv, cwd, env); a test registry points this at a fake server
+    launch: Optional[Callable] = None
+    # installed(spec) -> bool; a test can override
+    installed: Optional[Callable] = None
+    # install_steps(spec) -> [(argv, cwd)]; a test can override
+    install_steps: Optional[Callable] = None
+    extra: dict = field(default_factory=dict)
+
+    def install_dir(self):
+        return models_dir() / self.id
+
+    def is_installed(self):
+        if self.installed is not None:
+            return bool(self.installed(self))
+        return (self.install_dir() / INSTALLED_MARK).is_file()
+
+    def build_launch(self, port, dit):
+        if self.launch is not None:
+            return self.launch(self, port, dit)
+        return _ace_launch(self, port, dit)
+
+    def build_install_steps(self):
+        if self.install_steps is not None:
+            return self.install_steps(self)
+        d = self.install_dir()
+        return [(["git", "clone", self.repo, str(d)], d.parent),
+                (["git", "checkout", self.pin], d),
+                (["uv", "sync"], d)]
+
+
+def _ace_launch(spec, port, dit):
+    argv = ["uv", "run", "acestep-api", "--host", "127.0.0.1", "--port", str(port), "--lm-model-path", LM_MODEL]
+    env = dict(os.environ)
+    env["ACESTEP_CONFIG_PATH"] = dit or spec.default_dit or DEFAULT_DIT
+    return argv, str(spec.install_dir()), env
+
+
+REGISTRY = {
+    "ace-step-1.5": ModelSpec("ace-step-1.5", "ACE-Step 1.5", "MIT", ACE_STEP_REPO, ACE_STEP_PIN, default_dit=DEFAULT_DIT),
+}
+
+# ---------------------------------------------------------------- runtime state
+
+_S = threading.RLock()          # short: guards _RT and the job list
+_L = threading.RLock()          # long: ensure_running / stop / install start serialise here
+_RT = {}                        # model id -> runtime dict
+_WATCH = {"thread": None}
+
+
+def _rt(model_id):
+    with _S:
+        return _RT.setdefault(model_id, {"state": "stopped", "proc": None, "port": None, "dit": None, "started_at": None,
+                                         "last_used_at": None, "error": None, "log": collections.deque(maxlen=20),
+                                         "installing": False})
+
+
+def _spec(model_id):
+    spec = REGISTRY.get(model_id)
+    if spec is None:
+        raise KeyError(f"unknown AI model: {model_id}")
+    return spec
+
+
+def _settings():
+    try:
+        d = atomic.load_json(ai_dir() / "settings.json", {})
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def idle_stop_min():
+    v = _settings().get("idle_stop_min", DEFAULT_IDLE_STOP_MIN)
+    return v if isinstance(v, (int, float)) and v >= 0 else DEFAULT_IDLE_STOP_MIN
+
+
+def _free_port():
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
+def _alive(proc):
+    return proc is not None and proc.poll() is None
+
+
+def _health_ok(port, path, timeout=1.5):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=timeout) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def _ensure_watchdog():
+    with _S:
+        t = _WATCH["thread"]
+        if t is None or not t.is_alive():
+            t = threading.Thread(target=_watchdog, name="ai-watchdog", daemon=True)
+            _WATCH["thread"] = t
+            t.start()
+
+
+# ---------------------------------------------------------------- start / stop
+
+def _kill_group(proc):
+    """SIGTERM to the process group, SIGKILL after KILL_AFTER_S; reaps the child."""
+    if proc is None:
+        return
+    pgid = proc.pid
+    if sys.platform == "win32":
+        try:
+            proc.terminate()
+            proc.wait(KILL_AFTER_S)
+        except Exception:
+            proc.kill()
+        return
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
+    deadline = time.time() + KILL_AFTER_S
+    while time.time() < deadline:
+        try:
+            proc.wait(0.05)
+        except subprocess.TimeoutExpired:
+            continue
+        # the leader is gone; give stragglers in the group the same deadline
+        try:
+            os.killpg(pgid, 0)
+        except (ProcessLookupError, PermissionError):
+            return
+        time.sleep(0.05)
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        proc.wait(2)
+    except Exception:
+        pass
+
+
+def _stop_locked(model_id, error=None):
+    rt = _rt(model_id)
+    with _S:
+        proc = rt["proc"]
+    _kill_group(proc)
+    with _S:
+        rt.update(proc=None, port=None, state="error" if error else "stopped", error=error, dit=None, started_at=None)
+
+
+def stop(model_id=None):
+    """Stop one model, or (None) the active one. Returns status()."""
+    with _L:
+        ids = [model_id] if model_id else [m for m, r in list(_RT.items()) if r["proc"] is not None]
+        for m in ids:
+            if m in _RT and _RT[m]["proc"] is not None:
+                _stop_locked(m)
+    return status()
+
+
+def ensure_running(model_id, dit=None, timeout_s=900):
+    """Base URL of the model's server. Stops any other model first; restarts it when a different dit is asked for."""
+    spec = _spec(model_id)
+    with _L:
+        if not spec.is_installed():
+            raise RuntimeError(f"{spec.name} is not installed yet")
+        _ensure_watchdog()
+        for other, orr in list(_RT.items()):
+            if other != model_id and orr["proc"] is not None:
+                _stop_locked(other)
+        rt = _rt(model_id)
+        want = dit or (rt["dit"] if _alive(rt["proc"]) else None) or spec.default_dit
+        if _alive(rt["proc"]) and rt["state"] == "running" and rt["dit"] == want:
+            rt["last_used_at"] = time.time()
+            return f"http://127.0.0.1:{rt['port']}"
+        if rt["proc"] is not None:
+            _stop_locked(model_id)
+        port = _free_port()
+        try:
+            argv, cwd, env = spec.build_launch(port, want)
+            kw = no_window_kwargs()
+            if sys.platform != "win32":
+                kw["start_new_session"] = True
+            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, **kw)
+        except Exception as e:
+            with _S:
+                rt.update(state="error", error=f"could not start {spec.name}: {e}"[:300], proc=None)
+            raise RuntimeError(rt["error"])
+        now = time.time()
+        with _S:
+            rt.update(proc=proc, port=port, dit=want, state="starting", error=None, started_at=now, last_used_at=now)
+        deadline = time.time() + timeout_s
+        while True:
+            if proc.poll() is not None:
+                msg = f"{spec.name} stopped while starting (exit {proc.returncode})"
+                break
+            if _health_ok(port, spec.health_path):
+                with _S:
+                    rt.update(state="running", last_used_at=time.time())
+                return f"http://127.0.0.1:{port}"
+            if time.time() >= deadline:
+                msg = f"{spec.name} did not become ready within {int(timeout_s)} seconds"
+                break
+            time.sleep(0.1)
+        _stop_locked(model_id, error=msg)
+        raise RuntimeError(msg)
+
+
+def touch(model_id):
+    with _S:
+        _rt(model_id)["last_used_at"] = time.time()
+
+
+# ---------------------------------------------------------------- install
+
+def _free_disk_gb():
+    p = models_dir()
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        return shutil.disk_usage(str(p)).free / 1e9
+    except Exception:
+        return 0.0
+
+
+def install(model_id):
+    """Start the install in a background thread. Returns the model's status entry."""
+    spec = _spec(model_id)
+    rt = _rt(model_id)
+    with _S:
+        if rt["installing"]:
+            return _entry(model_id)
+        if spec.is_installed():
+            return _entry(model_id)
+        free = _free_disk_gb()
+        if free < MIN_DISK_GB:
+            rt["error"] = (f"Not enough free disk space: {spec.name} needs about {MIN_DISK_GB} GB and this Mac has "
+                           f"{free:.0f} GB free. Free some space and try again.")
+            return _entry(model_id)
+        rt.update(installing=True, error=None)
+        rt["log"].clear()
+    threading.Thread(target=_install_run, args=(spec,), name="ai-install", daemon=True).start()
+    return _entry(model_id)
+
+
+def _install_run(spec):
+    rt = _rt(spec.id)
+    err = None
+    try:
+        spec.install_dir().parent.mkdir(parents=True, exist_ok=True)
+        for argv, cwd in spec.build_install_steps():
+            with _S:
+                rt["log"].append("$ " + " ".join(str(a) for a in argv))
+            p = subprocess.Popen(argv, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True, errors="replace", **no_window_kwargs())
+            for line in p.stdout:
+                line = line.rstrip()
+                if line:
+                    with _S:
+                        rt["log"].append(line[:300])
+            p.stdout.close()
+            if p.wait() != 0:
+                err = f"install step failed: {' '.join(str(a) for a in argv[:2])} (exit {p.returncode})"
+                break
+        if err is None and spec.installed is None:
+            (spec.install_dir() / INSTALLED_MARK).write_text(spec.pin + "\n")
+    except FileNotFoundError as e:
+        err = f"install needs a program that is missing: {e.filename or e}"
+    except Exception as e:
+        err = f"install failed: {e}"[:300]
+    with _S:
+        rt.update(installing=False, error=err)
+
+
+# ---------------------------------------------------------------- status
+
+def _rss_mb(proc):
+    if not _alive(proc):
+        return 0
+    try:
+        import psutil
+        p = psutil.Process(proc.pid)
+        total = 0
+        for q in [p] + p.children(recursive=True):
+            try:
+                total += q.memory_info().rss
+            except Exception:
+                pass
+        return int(total / 1048576)
+    except ImportError:
+        pass
+    except Exception:
+        return 0
+    try:
+        out = subprocess.run(["ps", "-o", "rss=", "-g", str(proc.pid)], capture_output=True, text=True, timeout=3).stdout
+        return int(sum(int(x) for x in out.split() if x.isdigit()) / 1024)
+    except Exception:
+        return 0
+
+
+def _free_ram_mb():
+    try:
+        import psutil
+        return int(psutil.virtual_memory().available / 1048576)
+    except ImportError:
+        pass
+    except Exception:
+        return 0
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=3).stdout
+            page = 4096
+            vals = {}
+            for line in out.splitlines():
+                if "page size of" in line:
+                    page = int(line.split("page size of")[1].split()[0])
+                elif ":" in line:
+                    k, v = line.split(":", 1)
+                    v = v.strip().rstrip(".")
+                    if v.isdigit():
+                        vals[k.strip()] = int(v)
+            pages = vals.get("Pages free", 0) + vals.get("Pages inactive", 0) + vals.get("Pages speculative", 0)
+            return int(pages * page / 1048576)
+        if sys.platform.startswith("linux"):
+            for line in Path("/proc/meminfo").read_text().splitlines():
+                if line.startswith("MemAvailable:"):
+                    return int(int(line.split()[1]) / 1024)
+    except Exception:
+        pass
+    return 0
+
+
+def _entry(model_id):
+    spec = REGISTRY[model_id]
+    rt = _rt(model_id)
+    with _S:
+        installed = spec.is_installed()
+        if rt["installing"]:
+            state = "installing"
+        elif not installed:
+            state = "error" if rt["error"] else "not_installed"
+        else:
+            state = rt["state"]
+        proc = rt["proc"]
+        e = {"id": spec.id, "name": spec.name, "license": spec.license, "state": state, "installed": installed,
+             "port": rt["port"], "dit": rt["dit"], "rss_mb": _rss_mb(proc), "started_at": rt["started_at"],
+             "last_used_at": rt["last_used_at"], "error": rt["error"], "install_log_tail": list(rt["log"])}
+    return e
+
+
+def status():
+    models = [_entry(m) for m in list(REGISTRY)]
+    active = next((m["id"] for m in models if m["state"] in ("starting", "running")), None)
+    return {"models": models, "active": active, "free_ram_mb": _free_ram_mb(),
+            "free_disk_gb": round(_free_disk_gb(), 1), "idle_stop_min": idle_stop_min()}
+
+
+# ---------------------------------------------------------------- watchdog
+
+def _busy_jobs():
+    with _S:
+        return any(j["state"] in ("queued", "running") for j in _load_jobs())
+
+
+def _watch_once():
+    idle_s = idle_stop_min() * 60
+    for mid, rt in list(_RT.items()):
+        with _S:
+            proc, state, last = rt["proc"], rt["state"], rt["last_used_at"]
+        if proc is None or state == "starting":
+            continue
+        if proc.poll() is not None:
+            with _S:
+                if rt["proc"] is proc:
+                    name = REGISTRY[mid].name if mid in REGISTRY else mid
+                    rt.update(state="error", proc=None, port=None, started_at=None, dit=None,
+                              error=f"{name} stopped unexpectedly (exit {proc.returncode})")
+            continue
+        if state == "running" and last is not None and time.time() - last > idle_s and not _busy_jobs():
+            if _L.acquire(blocking=False):
+                try:
+                    if rt["proc"] is proc:
+                        _stop_locked(mid)
+                finally:
+                    _L.release()
+
+
+def _watchdog():
+    while True:
+        time.sleep(WATCHDOG_S)
+        try:
+            _watch_once()
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------- job queue
+
+_J = {"jobs": None, "thread": None, "runners": {}, "cv": threading.Condition(_S)}
+
+
+def _jobs_file():
+    return ai_dir() / "jobs.json"
+
+
+def _load_jobs():
+    """The job list (loaded on first use; jobs left 'running' go back to 'queued'). Call with _S held."""
+    if _J["jobs"] is None:
+        data = atomic.load_json(_jobs_file(), [])
+        data = data if isinstance(data, list) else []
+        for j in data:
+            if isinstance(j, dict) and j.get("state") == "running":
+                j["state"] = "queued"
+                j["progress"] = 0.0
+                j.pop("cancel_requested", None)
+        _J["jobs"] = [j for j in data if isinstance(j, dict) and "id" in j]
+        _save_jobs()
+    return _J["jobs"]
+
+
+def _save_jobs():
+    jobs_ = _J["jobs"]
+    if len(jobs_) > MAX_JOBS:
+        extra = len(jobs_) - MAX_JOBS
+        keep = []
+        for j in jobs_:
+            if extra > 0 and j["state"] in ("done", "failed", "cancelled"):
+                extra -= 1
+                continue
+            keep.append(j)
+        jobs_[:] = keep
+    try:
+        ai_dir().mkdir(parents=True, exist_ok=True)
+        atomic.write_json(_jobs_file(), jobs_)
+    except Exception:
+        pass
+
+
+def register_runner(kind, fn):
+    with _S:
+        _J["runners"][kind] = fn
+
+
+def submit(kind, params):
+    with _S:
+        lst = _load_jobs()
+        j = {"id": f"{int(time.time() * 1000):x}{os.urandom(3).hex()}", "kind": kind, "params": params or {},
+             "state": "queued", "progress": 0.0, "label": "Waiting", "created_at": time.time(),
+             "started_at": None, "finished_at": None, "result": None, "error": None}
+        lst.append(j)
+        _save_jobs()
+        _ensure_worker()
+        _J["cv"].notify_all()
+        return dict(j)
+
+
+def jobs(limit=50):
+    with _S:
+        lst = _load_jobs()
+        return [dict(j) for j in lst[-limit:]][::-1] if limit else []
+
+
+def job(job_id):
+    with _S:
+        for j in _load_jobs():
+            if j["id"] == job_id:
+                return dict(j)
+    return None
+
+
+def cancelled(job_id):
+    with _S:
+        for j in _load_jobs():
+            if j["id"] == job_id:
+                return bool(j.get("cancel_requested")) or j["state"] == "cancelled"
+    return False
+
+
+def cancel(job_id):
+    with _S:
+        for j in _load_jobs():
+            if j["id"] == job_id:
+                if j["state"] == "queued":
+                    j.update(state="cancelled", label="Cancelled", finished_at=time.time())
+                elif j["state"] == "running":
+                    j["cancel_requested"] = True
+                    j["label"] = "Cancelling"
+                _save_jobs()
+                return dict(j)
+    return {"error": "no such job"}
+
+
+def _ensure_worker():
+    t = _J["thread"]
+    if t is None or not t.is_alive():
+        t = threading.Thread(target=_worker, name="ai-jobs", daemon=True)
+        _J["thread"] = t
+        t.start()
+
+
+def _worker():
+    me = threading.current_thread()
+    while True:
+        with _S:
+            nxt = None
+            while nxt is None:
+                if _J["thread"] is not me:          # replaced (a test resets the queue): this one ends
+                    return
+                nxt = next((j for j in _load_jobs() if j["state"] == "queued"), None)
+                if nxt is None:
+                    _J["cv"].wait(timeout=30)
+            nxt.update(state="running", started_at=time.time(), label="Starting")
+            _save_jobs()
+            fn = _J["runners"].get(nxt["kind"])
+            snapshot = dict(nxt)
+
+        def progress(frac, label="", _j=nxt):
+            with _S:
+                _j["progress"] = max(0.0, min(1.0, float(frac)))
+                if label:
+                    _j["label"] = str(label)
+                _save_jobs()
+        result, err = None, None
+        if fn is None:
+            err = f"no runner is registered for '{nxt['kind']}'"
+        else:
+            try:
+                result = fn(snapshot, progress)
+            except Exception as e:
+                err = (f"{type(e).__name__}: {e}" if str(e) else type(e).__name__)[:300]
+        with _S:
+            if err is not None:
+                nxt.update(state="failed", error=err, label="Failed")
+            elif nxt.get("cancel_requested"):
+                nxt.update(state="cancelled", label="Cancelled")
+            else:
+                nxt.update(state="done", result=result, progress=1.0, label="Done")
+            nxt["finished_at"] = time.time()
+            _save_jobs()
