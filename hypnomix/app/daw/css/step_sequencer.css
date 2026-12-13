@@ -147,7 +147,7 @@
   border: 1px solid var(--line2);
   background: var(--bg1);
   color: var(--tx2);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -159,7 +159,7 @@
 .hx-seq-len {
   width: 38px;
   height: 20px;
-  font-size: 10px;
+  font-size: 10.5px;
   font-family: var(--mono, monospace);
   background: var(--bg1);
   color: var(--tx1);
@@ -217,7 +217,7 @@
   position: absolute;
   top: 2px;
   right: 3px;
-  font-size: 9px;
+  font-size: 10.5px;
   font-weight: 800;
   font-family: var(--mono, monospace);
   color: #ffffff;
