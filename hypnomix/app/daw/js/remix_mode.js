@@ -911,10 +911,44 @@
       }
     }
 
+    // Optionally auto-load generated 16-pad sample kit into a live Drum Rack / hx-sampler track
+    let padTrackId = null;
+    const samplePads = Array.isArray(renderRes && renderRes.sample_pads) ? renderRes.sample_pads : [];
+    if (samplePads.length && M && typeof M.call === 'function') {
+      const kitName = prefix + '16-Pad Sample Kit';
+      try {
+        await M.call('tracks_add', { type: 'midi', count: 1, name: kitName, insert: 'end' });
+        const tl2 = await M.call('tracks_list');
+        const list2 = (tl2 && tl2.tracks) || tl2 || [];
+        for (let k = list2.length - 1; k >= 0; k--) {
+          if (list2[k] && list2[k].name === kitName) { padTrackId = String(list2[k].id); break; }
+        }
+        if (padTrackId && Array.isArray(M.tools) && M.tools.includes('plugins_add') && M.tools.includes('plugin_set_property')) {
+          const zones = samplePads.slice(0, 16).map((p, idx) => ({
+            note: Number(p.note || (36 + idx)),
+            name: String(p.label || ('Pad ' + (idx + 1))),
+            file: String(p.path || ''),
+            gain: 0,
+            pan: 0,
+            chokeGroup: 0,
+          })).filter((z) => z.file);
+          if (zones.length) {
+            await M.call('plugins_add', { track: padTrackId, plugin: 'lv2:https://hypnomix.app/plugins/hx-sampler' });
+            await M.call('plugin_set_property', {
+              track: padTrackId,
+              plugin: 0,
+              property: 'urn:hypnomix:sampler:zones',
+              value: JSON.stringify(zones),
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
     if (typeof HX.loadFromEngine === 'function') {
       try { await HX.loadFromEngine(); } catch (_) {}
     }
-    return { tracksAdded, scenesAdded };
+    return { tracksAdded, scenesAdded, padTrackId };
   }
 
   async function generateAndAddRemix() {
@@ -1001,6 +1035,7 @@
         tracksAdded: resultCounts.tracksAdded,
         scenesAdded: resultCounts.scenesAdded,
         padsAdded: resultCounts.padsAdded || 0,
+        padTrackId: resultCounts.padTrackId || null,
         techniquesCount: activeTechniqueIds().length,
       });
       state.nextVersion = version + 1;
@@ -1091,8 +1126,20 @@
                   item.scenesAdded > 0
                     ? h('button.btn.sm', {
                         type: 'button',
-                        onclick: () => HX.setView && HX.setView('live'),
+                        onclick: () => HX.setView && HX.setView('session'),
                       }, 'Scenes')
+                    : null,
+                  item.padsAdded > 0
+                    ? h('button.btn.sm', {
+                        type: 'button',
+                        onclick: () => {
+                          if (item.padTrackId && HX.select) HX.select(item.padTrackId);
+                          const app = document.getElementById('app');
+                          if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom();
+                          if (HX.S && HX.S.ui) { HX.S.ui.bottom = 'devices'; if (HX.emit) HX.emit('bottom'); }
+                          if (HX.setView) HX.setView('arrange');
+                        },
+                      }, 'Pad Kit')
                     : null)))));
   }
 
@@ -1145,7 +1192,7 @@
           }, 'Arrangement'),
           h('button.btn.sm', {
             type: 'button',
-            onclick: () => HX.setView && HX.setView('live'),
+            onclick: () => HX.setView && HX.setView('session'),
           }, 'Session View'))),
 
       // Two-column studio body
@@ -1230,6 +1277,20 @@
                   placeholder: 'Path to a reference WAV / MP3 / AIFF (or click Use Ref Deck)',
                   oninput: (e) => { state.prefs.reference_track_path = e.target.value; },
                 }),
+                typeof HX.pickPath === 'function'
+                  ? h('button.btn.sm#rmxBrowseRef', {
+                      type: 'button',
+                      onclick: async () => {
+                        try {
+                          const chosen = await HX.pickPath('file');
+                          if (chosen) {
+                            state.prefs.reference_track_path = String(chosen);
+                            render();
+                          }
+                        } catch (_) {}
+                      },
+                    }, 'Browse…')
+                  : null,
                 h('button.btn.sm#rmxUseRefDeck', {
                   type: 'button',
                   onclick: () => pullActiveRefDeckTrack(),
