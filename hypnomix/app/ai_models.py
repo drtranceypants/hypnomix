@@ -98,10 +98,27 @@ class ModelSpec:
                 (["uv", "sync"], d)]
 
 
+def work_root() -> Path:
+    """<home>/ai/work: the model server's temp folder. acestep-api only accepts an absolute src_audio_path inside its
+    own tempfile.gettempdir() (acestep/api/http/release_task_audio_paths.py), so the server runs with TMPDIR set here
+    and the Arranger writes its context mixes under it."""
+    d = _home() / "ai" / "work"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def log_path(model_id) -> Path:
+    d = _home() / "ai" / "logs"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{model_id}.log"
+
+
 def _ace_launch(spec, port, dit):
     argv = ["uv", "run", "acestep-api", "--host", "127.0.0.1", "--port", str(port), "--lm-model-path", LM_MODEL]
     env = dict(os.environ)
     env["ACESTEP_CONFIG_PATH"] = dit or spec.default_dit or DEFAULT_DIT
+    tmp = str(work_root())
+    env["TMPDIR"] = env["TEMP"] = env["TMP"] = tmp
     return argv, str(spec.install_dir()), env
 
 
@@ -256,8 +273,12 @@ def ensure_running(model_id, dit=None, timeout_s=900):
             kw = no_window_kwargs()
             if sys.platform != "win32":
                 kw["start_new_session"] = True
-            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, **kw)
+            log = open(log_path(model_id), "ab")       # the server's own output, for "why did it fail"
+            try:
+                proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                        stderr=subprocess.STDOUT, **kw)
+            finally:
+                log.close()
         except Exception as e:
             with _S:
                 rt.update(state="error", error=f"could not start {spec.name}: {e}"[:300], proc=None)
@@ -564,6 +585,15 @@ def cancel(job_id):
                 _save_jobs()
                 return dict(j)
     return {"error": "no such job"}
+
+
+def resume():
+    """Start the worker if jobs are waiting (e.g. ones put back to "queued" after the app restarted). Call it once
+    the runners are registered, so a waiting job never meets a missing runner."""
+    with _S:
+        if any(j["state"] == "queued" for j in _load_jobs()):
+            _ensure_worker()
+            _J["cv"].notify_all()
 
 
 def _ensure_worker():

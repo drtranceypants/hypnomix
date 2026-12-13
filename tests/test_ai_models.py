@@ -103,6 +103,8 @@ class ModelTests(Base):
         self.assertIn("4321", argv)
         self.assertEqual(env["ACESTEP_CONFIG_PATH"], "acestep-v15-turbo")
         self.assertTrue(cwd.endswith("ace-step-1.5"))
+        # acestep-api only takes source audio from its own temp folder: the Arranger writes there.
+        self.assertEqual(env["TMPDIR"], str(M.work_root()))
 
     def test_install_refuses_low_disk(self):
         M = self.M
@@ -324,3 +326,21 @@ class JobTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResumeTests(Base):
+    def test_resume_runs_a_job_left_running_by_a_closed_app(self):
+        M = self.M
+        M.ai_dir().mkdir(parents=True, exist_ok=True)
+        M.atomic.write_json(M._jobs_file(), [{"id": "restart1", "kind": "later", "params": {}, "state": "running",
+                                              "progress": 0.4, "label": "Generating", "created_at": 1.0}])
+        done = []
+        M.register_runner("later", lambda job, progress: done.append(job["id"]) or {"ok": True})
+        M.resume()
+        import time as _t
+        for _ in range(100):
+            if M.job("restart1")["state"] == "done":
+                break
+            _t.sleep(0.05)
+        self.assertEqual(done, ["restart1"])
+        self.assertEqual(M.job("restart1")["state"], "done")

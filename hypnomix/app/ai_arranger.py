@@ -301,6 +301,8 @@ def _out_folder(p, job_id) -> Path:
 
 
 def _work_folder(job_id) -> Path:
+    # Must sit under the model server's temp folder (ai_models.work_root): acestep-api refuses any other
+    # absolute src_audio_path.
     d = _home() / "ai" / "work" / str(job_id)
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -472,3 +474,5 @@ def register():
     ai = _models()
     ai.register_runner("add_part", add_part)
     ai.register_runner("redo_section", redo_section)
+    if hasattr(ai, "resume"):
+        ai.resume()        # jobs that were waiting when the app last closed

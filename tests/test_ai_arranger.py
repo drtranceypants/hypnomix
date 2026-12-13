@@ -65,6 +65,15 @@ class FakeAce:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if self.path == "/release_task":
+                    # Like acestep-api (release_task_audio_paths.py): an absolute source path must sit in the
+                    # server's temp folder, which ai_models sets to <home>/ai/work.
+                    sp = body.get("src_audio_path")
+                    if sp:
+                        work = os.path.realpath(os.path.join(os.environ["HYPNOMIX_HOME"], "ai", "work"))
+                        if os.path.commonpath([work, os.path.realpath(sp)]) != work:
+                            self.send_response(400); self.end_headers()
+                            self.wfile.write(b'{"detail":"absolute audio file paths are not allowed"}')
+                            return
                     idx = len(outer.bodies)
                     outer.bodies.append(body)
                     tid = "task-%d" % idx
