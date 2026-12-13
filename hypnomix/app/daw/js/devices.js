@@ -446,6 +446,27 @@
     root.append(h('div.dev-head', null, headT, h('span.sub#devSub'), h('span', { style: { marginLeft: 'auto' } }), macrosBtn, chainsBtn, HX.fxChains ? HX.fxChains.makeButton() : null, tabs));
     chain = h('div.dev-chain');
     root.append(chain);
+    chain.addEventListener('contextmenu', (e) => {
+      if (e.defaultPrevented || !HX.openContextMenu) return;
+      if (e.target && e.target.closest && e.target.closest('input, textarea, select, canvas, .dev-title')) return;
+      const t = HX.track ? HX.track(S.ui && S.ui.trackId) : null;
+      if (!t || (S.ui && S.ui.bottom !== 'devices')) return;
+      e.preventDefault();
+      HX.openContextMenu(e.clientX, e.clientY, [
+        { header: t.name + ' · Device Rack' },
+        HX.askAIForSelection && { label: '✦ Ask AI about ' + t.name + '…', run: () => HX.askAIForSelection({ kind: 'track', track: t }) },
+        { sep: true },
+        HX.openDevicePicker && { label: 'Add Plug-in / Device…', run: () => HX.openDevicePicker(t, chain) },
+        HX.modularPlugin && { label: 'Open Modular Rack Plug-in', run: () => HX.modularPlugin.open({ mode: 'half' }) },
+        { sep: true },
+        HX.macros && typeof HX.macros.toggleOpen === 'function' && { label: 'Toggle Macro Knobs (1–16)', run: () => HX.macros.toggleOpen(t) },
+        HX.racks && HX.racks.isSupported && HX.racks.isSupported(t) && { label: 'Toggle Parallel Rack Chains', run: () => HX.racks.toggleOpen(t) },
+        { sep: true },
+        HX.gainStaging && { label: 'Gain Staging & Headroom…', kbd: '⌥⇧W', run: () => HX.gainStaging.open() },
+        HX.sendMatrix && { label: 'Send & Sidechain Matrix…', kbd: '⌥⇧Y', run: () => HX.sendMatrix.open() },
+        !t.isMaster && !t.isReturn && { label: t.frozen ? 'Unfreeze Track' : 'Freeze Track', checked: !!t.frozen, run: () => (HX.toggleFreeze ? HX.toggleFreeze(t) : HX.edit({ trackId: t.id, param: 'frozen' }, !t.frozen, (t.frozen ? 'Unfreeze ' : 'Freeze ') + t.name)) },
+      ], t.name + ' device rack options');
+    });
     const hasPluginDrag = (e) => {
       if (HX._dragPlugin) return true;
       const types = e.dataTransfer && e.dataTransfer.types;
