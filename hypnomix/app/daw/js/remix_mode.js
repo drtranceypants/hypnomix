@@ -298,6 +298,10 @@
       fx_target_scope: 'per_section_smart',
       fx_sparsity: 'balanced',
       preserve_editable_tracks: true,
+      build_on_existing_tracks: true,
+      humanized_pitch_timing: false,
+      remix_mode: 'studio_deep',
+      sampler_pad_count: 16,
       companion_balance: 'tucked',
       custom_prompt: '',
       placement_mode: 'append_after',
@@ -780,6 +784,10 @@
       fx_target_scope: state.prefs.fx_target_scope || 'per_section_smart',
       fx_sparsity: state.prefs.fx_sparsity || 'balanced',
       preserve_editable_tracks: !!state.prefs.preserve_editable_tracks,
+      build_on_existing_tracks: !!state.prefs.build_on_existing_tracks,
+      humanized_pitch_timing: !!state.prefs.humanized_pitch_timing,
+      remix_mode: state.prefs.remix_mode || 'studio_deep',
+      sampler_pad_count: Number(state.prefs.sampler_pad_count) || 16,
       companion_balance: state.prefs.companion_balance || 'tucked',
       custom_prompt: String(state.prefs.custom_prompt || '').trim(),
       instrument_actions: Object.assign({}, state.prefs.instrument_actions),
@@ -1357,6 +1365,10 @@
           fx_target_scope: state.prefs.fx_target_scope || 'per_section_smart',
           fx_sparsity: state.prefs.fx_sparsity || 'balanced',
           preserve_editable_tracks: !!state.prefs.preserve_editable_tracks,
+          build_on_existing_tracks: !!state.prefs.build_on_existing_tracks,
+          humanized_pitch_timing: !!state.prefs.humanized_pitch_timing,
+          remix_mode: state.prefs.remix_mode || 'studio_deep',
+          sampler_pad_count: Number(state.prefs.sampler_pad_count) || 16,
           companion_balance: state.prefs.companion_balance || 'tucked',
           custom_prompt: String(state.prefs.custom_prompt || '').trim(),
           instrument_actions: Object.assign({}, state.prefs.instrument_actions),
@@ -1607,12 +1619,43 @@
                   onclick: () => HX.trackOrganizer && HX.trackOrganizer.open && HX.trackOrganizer.open(),
                 }, 'Track Organizer')))),
 
-          // Speed & Quality Tier (Fast Live / Medium Studio / Extreme Release-Ready)
+          // Two-Mode Iteration Switcher (Live Looping / Performance vs. Studio / Deep) + Speed & Quality Tier
           h('section.rmx-card#rmxSpeedCard', null,
             h('div.rmx-card-head', null,
               h('h3.rmx-card-title', null, 'Remix Workflow, Speed & Quality'),
               h('span.rmx-meta-pill.ok', null,
-                (SPEED_TIERS.find((t) => t.id === state.prefs.speed_mode) || SPEED_TIERS[1]).label)),
+                state.prefs.remix_mode === 'live_performance'
+                  ? 'Live · 64-Pad Push 3 + 8 Scenes'
+                  : (SPEED_TIERS.find((t) => t.id === state.prefs.speed_mode) || SPEED_TIERS[1]).label)),
+            h('div.rmx-seg#rmxIterationMode', { role: 'group', 'aria-label': 'Remix Mode Iteration' },
+              h('button.rmx-seg-btn' + (state.prefs.remix_mode === 'live_performance' ? '.on' : ''), {
+                type: 'button',
+                'aria-pressed': state.prefs.remix_mode === 'live_performance' ? 'true' : 'false',
+                'data-rmx-mode': 'live_performance',
+                onclick: () => {
+                  state.prefs.remix_mode = 'live_performance';
+                  state.prefs.sampler_pad_count = 64;
+                  applySpeedTierPreset('fast');
+                  render();
+                },
+              }, 'Live Looping / Performance (Instant · 64-Pad Push 3)'),
+              h('button.rmx-seg-btn' + (state.prefs.remix_mode !== 'live_performance' ? '.on' : ''), {
+                type: 'button',
+                'aria-pressed': state.prefs.remix_mode !== 'live_performance' ? 'true' : 'false',
+                'data-rmx-mode': 'studio_deep',
+                onclick: () => {
+                  state.prefs.remix_mode = 'studio_deep';
+                  if (state.prefs.sampler_pad_count === 64) state.prefs.sampler_pad_count = 16;
+                  render();
+                },
+              }, 'Studio / Deep Arrangement (Timeline · Editable)')),
+            state.prefs.remix_mode === 'live_performance'
+              ? h('div.rmx-inline-actions#rmxLiveDeckLinks', { style: 'margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;' },
+                  h('span.rmx-hint', null, 'Seamless Push 3 Live Deck:'),
+                  h('button.btn.sm', { type: 'button', onclick: () => HX.setView && HX.setView('session') }, 'Session Scenes (⌘2)'),
+                  h('button.btn.sm', { type: 'button', onclick: () => HX.setView && HX.setView('looper') }, '32-Track Looper (⌘9)'),
+                  h('button.btn.sm', { type: 'button', onclick: () => HX.setView && HX.setView('dj') }, 'DJ Mode (⌘6)'))
+              : null,
             h('div.rmx-speed-grid#rmxSpeedMode', { role: 'group', 'aria-label': 'Remix Speed Mode' },
               ...SPEED_TIERS.map((tier) => {
                 const isOn = state.prefs.speed_mode === tier.id;
@@ -1674,6 +1717,20 @@
                 onchange: (e) => { state.prefs.preserve_editable_tracks = !!e.target.checked; render(); },
               }),
               h('span', null, 'Keep original vocal, harmony & band tracks individually editable (non-destructive copy, zero shared-bus bleed)')),
+            h('label.rmx-check', null,
+              h('input#rmxBuildExisting', {
+                type: 'checkbox',
+                checked: !!state.prefs.build_on_existing_tracks,
+                onchange: (e) => { state.prefs.build_on_existing_tracks = !!e.target.checked; render(); },
+              }),
+              h('span', null, 'Build on existing tracks (place remix clips further right without duplicating all 20+ song tracks)')),
+            h('label.rmx-check', null,
+              h('input#rmxHumanizedAlign', {
+                type: 'checkbox',
+                checked: !!state.prefs.humanized_pitch_timing,
+                onchange: (e) => { state.prefs.humanized_pitch_timing = !!e.target.checked; render(); },
+              }),
+              h('span', null, 'Subtle humanized vocal & instrument pitch/timing alignment (preserves natural human feel)')),
             h('div.rmx-field', null,
               h('span.rmx-label', null, 'New Companion Instrument Balance'),
               h('div.rmx-seg#rmxCompanionBalance', { role: 'group', 'aria-label': 'Companion Balance' },

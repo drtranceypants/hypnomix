@@ -1023,6 +1023,35 @@ SPEED_MODES = [
         "desc": "Diligent multi-layer production with extended 8–16 bar arcs, turnarounds, risers, breakdowns, and lush hall FX.",
     },
 ]
+REMIX_ITERATION_MODES = [
+    {
+        "id": "live_performance",
+        "label": "Live Looping / Performance",
+        "badge": "Instant · Push 3",
+        "desc": "Zero-wait live remixing: populates 8 Session View scenes + a 64-pad Push 3 Sampler kit (8 FX'd slices × 8 tracks) with seamless Looper, DJ & Sampler switching.",
+    },
+    {
+        "id": "studio_deep",
+        "label": "Studio / Deep Arrangement",
+        "badge": "Timeline · Editable",
+        "desc": "Builds full-length remix versions sequentially on your existing tracks with dry stems, live editable plug-in chains, DJ section automation, and optional humanized pitch/timing.",
+    },
+]
+HYPNOHARMONY_SMOOTH_PRESET = {
+    "mode": 0,                 # HH_MODE_AUTO_SIDECHAIN (safe fallback: 1 = HH_MODE_SCALE_SMART; never silent Vocoder MIDI)
+    "fallback_mode": 1,        # HH_MODE_SCALE_SMART
+    "lead_level": 1.0,         # Never mute the lead vocal
+    "vocoder_synth": 0.0,      # Organic vocal timbre, non-robotic
+    "glide_ms": 55.0,
+    "humanize": 0.65,
+    "pitch_drift_cents": 10.0,
+    "time_spread_ms": 16.0,
+    "consonant_bypass": 0.85,
+    "harm_tuck": 0.55,
+    "voice_leading": 1.0,
+    "prism_snap": 0.30,
+    "automate_harm_level_on": ["chorus", "drop", "swell", "outro"],
+}
 LOOP_LENGTH_MODES = [
     {"id": 2, "label": "Short Chops (1–2 Bars)", "desc": "Punchy rhythmic sample chops and quick call-and-response flips."},
     {"id": 4, "label": "Phrase Loops (4 Bars)", "desc": "Full lyrical and guitar phrases that evolve every 4 bars."},
@@ -1867,6 +1896,8 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
         "default_genre": "dubstep",
         "default_substyle": "melodic_chill",
         "engines": list(ENGINE_MODES),
+        "remix_iteration_modes": list(REMIX_ITERATION_MODES),
+        "harmony_preset": dict(HYPNOHARMONY_SMOOTH_PRESET),
         "speed_modes": list(SPEED_MODES),
         "loop_length_modes": list(LOOP_LENGTH_MODES),
         "generation_policies": list(GENERATION_POLICIES),
@@ -5675,6 +5706,19 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     if fx_sparsity not in ("subtle", "balanced", "dramatic"):
         fx_sparsity = "balanced"
     preserve_editable_tracks = bool(body.get("preserve_editable_tracks", True))
+    build_on_existing_tracks = bool(body.get("build_on_existing_tracks", True))
+    humanized_pitch_timing = bool(body.get("humanized_pitch_timing", False))
+    remix_mode = str(body.get("remix_mode") or "studio_deep").strip().lower()
+    if remix_mode not in ("live_performance", "studio_deep"):
+        remix_mode = "studio_deep"
+    raw_pad_count = body.get("sampler_pad_count")
+    if raw_pad_count is not None:
+        sampler_pad_count = 64 if int(raw_pad_count) >= 32 else 16
+    else:
+        sampler_pad_count = 64 if remix_mode == "live_performance" else 16
+    if remix_mode == "live_performance":
+        generate_sample_pads = True
+        add_to_session_scenes = True
     companion_balance = str(body.get("companion_balance") or "tucked").strip().lower()
     if companion_balance not in ("tucked", "balanced", "replace"):
         companion_balance = "tucked"
@@ -5708,6 +5752,11 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "fx_sparsity": fx_sparsity,
         "selective_fx_plan": selective_fx_plan,
         "preserve_editable_tracks": preserve_editable_tracks,
+        "build_on_existing_tracks": build_on_existing_tracks,
+        "humanized_pitch_timing": humanized_pitch_timing,
+        "remix_mode": remix_mode,
+        "sampler_pad_count": sampler_pad_count,
+        "harmony_preset": dict(HYPNOHARMONY_SMOOTH_PRESET),
         "companion_balance": companion_balance,
         "custom_prompt": custom_prompt,
         "prompt_steering": prompt_steering,
@@ -6438,13 +6487,14 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
 
             rv = max(1, int(body.get("remix_version") or remix.get("remix_version") or 1))
             bpm_eff = float(remix.get("target_bpm") or (remix.get("blueprint") or {}).get("target_bpm") or 120.0)
+            pad_cap = int(body.get("sampler_pad_count") or remix.get("sampler_pad_count") or 16)
             active_stems_for_pads = [s for s in stems_list if not s.get("muted_by_default")]
             res["sample_pads"] = DSF.extract_sample_pad_slices(
                 stems=active_stems_for_pads,
                 bpm=bpm_eff,
                 sr=sr,
                 out_dir=stem_out_dir,
-                max_pads=16,
+                max_pads=max(16, min(64, pad_cap)),
                 version_prefix=f"R{rv}",
             )
         except Exception as exc:

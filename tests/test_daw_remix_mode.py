@@ -591,6 +591,28 @@ class TestDawRemixModeBackend(unittest.TestCase):
         self.assertEqual(r_dry["selective_fx"], [])
         self.assertEqual(r_dry["prompt_steering"]["reverb_bias"], "dry")
 
+    def test_two_remix_modes_64pad_push3_and_smooth_harmony_preset(self):
+        from hypnomix.app import daw_remix as DR
+        st = DR.get_remix_status()
+        mode_ids = [m["id"] for m in st.get("remix_iteration_modes", [])]
+        self.assertEqual(mode_ids, ["live_performance", "studio_deep"])
+        hp = st.get("harmony_preset") or {}
+        self.assertEqual(hp.get("mode"), 0)
+        self.assertEqual(hp.get("lead_level"), 1.0)
+        self.assertEqual(hp.get("vocoder_synth"), 0.0)
+
+        r_live = DR.build_remix({"genre": "sample_flip", "remix_mode": "live_performance", "bpm": 106, "bars": 16})
+        self.assertEqual(r_live["remix_mode"], "live_performance")
+        self.assertEqual(r_live["sampler_pad_count"], 64)
+        self.assertTrue(r_live["generate_sample_pads"])
+        self.assertTrue(r_live["add_to_session_scenes"])
+        self.assertTrue(r_live["build_on_existing_tracks"])
+
+        r_studio = DR.build_remix({"genre": "sample_flip", "remix_mode": "studio_deep", "humanized_pitch_timing": True, "bpm": 106, "bars": 16})
+        self.assertEqual(r_studio["remix_mode"], "studio_deep")
+        self.assertEqual(r_studio["sampler_pad_count"], 16)
+        self.assertTrue(r_studio["humanized_pitch_timing"])
+
 
 class TestRemixModeFrontendContracts(unittest.TestCase):
     def test_js_syntax_and_index_wiring(self):

@@ -560,6 +560,8 @@ def apply_hall_reverb(
     wet_l = fftconvolve(x64[:, 0], ir[:, 0], mode="full")[:n]
     wet_r = fftconvolve(x64[:, 1], ir[:, 1], mode="full")[:n]
     wet_sig = np.stack([wet_l, wet_r], axis=1)
+    # Post-reverb HPF (240 Hz) & warm LPF (5.8 kHz): convolution re-generates low-mid mud if unfiltered
+    wet_sig = _bandpass(wet_sig, sr, hp_hz=240.0, lp_hz=5800.0)
     # Match wet RMS sensibly so reverb blooms without blowing up gain
     src_rms = float(np.sqrt(np.mean(x64 * x64)) + 1e-12)
     w_rms = float(np.sqrt(np.mean(wet_sig * wet_sig)) + 1e-12)
@@ -652,7 +654,7 @@ def extract_sample_pad_slices(
     max_pads: int = 16,
     version_prefix: str = "R1",
 ) -> list[dict[str, Any]]:
-    """Slice top punchy hits & 1-2 bar phrases into a playable 16-pad Drum Rack / Sampler kit."""
+    """Slice top punchy hits & 1-2 bar phrases into a playable 16-pad or 64-pad Push 3 Sampler kit."""
     import soundfile as sf
 
     if not stems:
@@ -677,7 +679,7 @@ def extract_sample_pad_slices(
     }
 
     pads_out: list[dict[str, Any]] = []
-    cap = max(4, min(16, int(max_pads or 16)))
+    cap = max(4, min(64, int(max_pads or 16)))
     # Collect candidate slices across active stems evenly so the 4x4 pad grid is immediately playable
     per_stem_quota = max(1, int(math.ceil(cap / max(1, len(stems)))))
 
