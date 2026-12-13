@@ -119,12 +119,43 @@
     },
   };
 
+  const SPEED_TIERS = [
+    {
+      id: 'fast',
+      label: 'Fast · Live',
+      eta: 'Instant',
+      desc: 'Live performance mode: quick remix, Session scenes & 16-pad sample kit on the fly.',
+    },
+    {
+      id: 'medium',
+      label: 'Medium · Studio',
+      eta: '1–3 min',
+      desc: 'Balanced remix with matched levels/reverb, guitar & violin loops, and scenes.',
+    },
+    {
+      id: 'slow',
+      label: 'Slow · Deep Craft',
+      eta: 'Deep pass',
+      desc: 'Prolonged producer pass with 8–16 bar arcs, turnarounds, risers & lush hall FX.',
+    },
+  ];
+
+  const LOOP_LENGTH_OPTIONS = [
+    { id: 2, label: '2 Bars' },
+    { id: 4, label: '4 Bars' },
+    { id: 8, label: '8 Bars' },
+    { id: 16, label: '16 Bars' },
+  ];
+
   const DEFAULT_TECHNIQUES = [
     { id: 'reverse_pad_swells', label: 'Reverse Pad Swells', desc: 'Beat-synced reversed pad blooms into every bar.' },
     { id: 'reverse_guitar_swells', label: 'Reverse Guitar Swells', desc: 'Warm reversed guitar swells with soft tape edges.' },
     { id: 'guitar_chops', label: 'Guitar / Melody Chops', desc: 'Resequences guitar & melody phrases locked to chords.' },
     { id: 'beat_shifted_layers', label: 'Beat-Shifted Overdubs', desc: 'Wide stereo layer shifted back 1-2 beats for fresh rhythm.' },
-    { id: 'vocal_chops', label: 'Vocal Hook Chops', desc: 'Chopped lead + harmony stabs in breakdowns & transitions.' },
+    { id: 'vocal_chops', label: 'Vocal & Harmony Loops', desc: 'Reverbed lead + all harmony phrase echoes in transitions.' },
+    { id: 'strings_violin_loops', label: 'Rising Violin & Strings', desc: 'Longer 4-16 bar violin layers rising & falling in hall reverb.' },
+    { id: 'longer_phrase_loops', label: 'Longer Phrase Loops (4-8 Bar)', desc: 'Full 4-8 bar evolving guitar & vocal loops instead of short chops.' },
+    { id: 'match_reverb_fx', label: 'Match Original Levels & Reverb', desc: 'Preserves your song\'s original vocal presence and lush hall tail.' },
     { id: 'ratchet_buildups', label: 'Buildup Ratchets & Stops', desc: 'Accelerating 1/4 -> 1/8 -> 1/16 builds into a clean drop.' },
     { id: 'filter_sweeps', label: 'Filter Sweeps', desc: 'Smooth low-pass and high-pass sweeps through builds.' },
     { id: 'sidechain_pump', label: 'Sidechain Pump', desc: 'Kick-synced rhythmic breathing on swells and pads.' },
@@ -132,11 +163,12 @@
   ];
 
   const INSTRUMENT_ROLES = [
-    { id: 'vocals', label: 'Vocals & All Harmonies', note: 'Lead vocal + every backing & harmony track together' },
-    { id: 'guitars', label: 'Guitars / Melodic', note: 'Electric, acoustic, plucked & lead lines' },
-    { id: 'keys_pads', label: 'Keys / Synths / Pads', note: 'Chords, synths, piano & atmospheric swells' },
+    { id: 'vocals', label: 'Vocals & All Harmonies', note: 'Lead vocal + every backing & harmony track at matched levels & reverb' },
+    { id: 'guitars', label: 'Guitars / Melodic', note: 'Electric, acoustic, plucked & longer 4-8 bar phrase loops' },
+    { id: 'strings', label: 'Strings / Violin', note: 'Rising & falling reverbed violin and strings arcs (4-16 bars)' },
+    { id: 'keys_pads', label: 'Keys / Synths / Pads', note: 'Chords, synths, piano & atmospheric reverse swells' },
     { id: 'bass', label: 'Bass / Low End', note: 'Clean mono sub-bass & genre bassline' },
-    { id: 'drums', label: 'Drums & Percussion', note: 'Existing kit vs. layered or fresh remix beat' },
+    { id: 'drums', label: 'Drums & Percussion', note: 'Existing kit vs. layered companion beat or fresh kit' },
   ];
 
   const ACTION_OPTIONS = [
@@ -151,12 +183,15 @@
 
   function defaultPrefs() {
     return {
+      speed_mode: 'medium',
       genre: 'sample_flip',
       substyle: 'psych_breakbeat',
       drum_groove_mode: 'match_user_drums',
       structure_mode: 'keep_structure',
       length_mode: 'same',
       variation_amount: 65,
+      loop_length_bars: 8,
+      match_original_levels_fx: true,
       add_new_drums: true,
       add_buildups: true,
       add_breakdowns: true,
@@ -167,6 +202,9 @@
         guitar_chops: true,
         beat_shifted_layers: true,
         vocal_chops: true,
+        strings_violin_loops: true,
+        longer_phrase_loops: true,
+        match_reverb_fx: true,
         ratchet_buildups: true,
         filter_sweeps: true,
         sidechain_pump: true,
@@ -175,6 +213,7 @@
       instrument_actions: {
         vocals: 'keep',
         guitars: 'sample_flip',
+        strings: 'sample_flip',
         keys_pads: 'sample_flip',
         bass: 'replace',
         drums: 'replace',
@@ -182,7 +221,45 @@
       untouched_track_ids: [],
       placement_mode: 'append_after',
       add_to_session_scenes: true,
+      generate_sample_pads: false,
+      reference_track_path: '',
     };
+  }
+
+  function applySpeedTierPreset(tierId) {
+    state.prefs.speed_mode = tierId;
+    if (tierId === 'fast') {
+      state.prefs.add_to_session_scenes = true;
+      state.prefs.generate_sample_pads = true;
+      state.prefs.loop_length_bars = 4;
+      state.prefs.variation_amount = 45;
+    } else if (tierId === 'slow') {
+      state.prefs.loop_length_bars = 16;
+      state.prefs.variation_amount = 80;
+      state.prefs.techniques.strings_violin_loops = true;
+      state.prefs.techniques.longer_phrase_loops = true;
+      state.prefs.techniques.match_reverb_fx = true;
+    } else {
+      state.prefs.loop_length_bars = 8;
+      state.prefs.variation_amount = 65;
+    }
+  }
+
+  function pullActiveRefDeckTrack() {
+    const rd = HX.refDeck;
+    if (rd && typeof rd.getActive === 'function') {
+      const active = rd.getActive();
+      if (active && (active.path || active.filePath || active.name)) {
+        state.prefs.reference_track_path = String(active.path || active.filePath || active.name);
+        state.notice = 'Linked Reference Deck track: ' + (active.name || state.prefs.reference_track_path);
+        state.noticeKind = 'ok';
+        render();
+        return;
+      }
+    }
+    state.notice = 'Load a track in the Reference Deck (Ref A/B) first, or paste any local WAV/MP3 path above.';
+    state.noticeKind = '';
+    render();
   }
 
   const state = {
@@ -194,6 +271,7 @@
     prefs: defaultPrefs(),
     analysis: null,
     lastRemix: null,
+    lastSamplePads: [],
     history: [],
     nextVersion: 1,
     busy: false,
@@ -439,11 +517,15 @@
       tracks.push({ id: 'beat_shifted_layers', name: 'Beat-Shifted Guitar L/R', role: 'beat_shifted', color: '#f59e0b', notes: [] });
     }
     if (activeTechs.includes('vocal_chops') && state.prefs.instrument_actions.vocals !== 'mute') {
-      tracks.push({ id: 'vocal_chops', name: 'Vocal & Harmony Chops', role: 'vocal_chops', color: '#ec4899', notes: [] });
+      tracks.push({ id: 'vocal_chops', name: 'Vocal & Harmony Loops', role: 'vocal_chops', color: '#ec4899', notes: [] });
+    }
+    if (activeTechs.includes('strings_violin_loops') && state.prefs.instrument_actions.strings !== 'mute') {
+      tracks.push({ id: 'strings_violin_loops', name: 'Violin & Strings Swells', role: 'strings_swells', color: '#a855f7', notes: [] });
     }
 
     return {
       ok: true,
+      speed_mode: state.prefs.speed_mode,
       genre: state.prefs.genre,
       genre_label: gObj.label,
       substyle: state.prefs.substyle,
@@ -455,6 +537,10 @@
       techniques: activeTechs,
       instrument_actions: Object.assign({}, state.prefs.instrument_actions),
       keep_vocal_harmonies: state.prefs.keep_vocal_harmonies,
+      match_original_levels_fx: state.prefs.match_original_levels_fx,
+      loop_length_bars: state.prefs.loop_length_bars,
+      generate_sample_pads: state.prefs.generate_sample_pads,
+      reference_track_path: state.prefs.reference_track_path,
       placement_mode: state.prefs.placement_mode,
       start_bar: startBar,
       remix_version: version,
@@ -464,6 +550,7 @@
 
   function buildRequestPayload(sources, startBar, version) {
     return {
+      speed_mode: state.prefs.speed_mode,
       genre: state.prefs.genre,
       substyle: state.prefs.substyle,
       bpm: sources.bpm,
@@ -476,6 +563,8 @@
       structure_mode: state.prefs.structure_mode,
       length_mode: state.prefs.length_mode,
       variation_amount: state.prefs.variation_amount / 100,
+      loop_length_bars: state.prefs.loop_length_bars,
+      match_original_levels_fx: state.prefs.match_original_levels_fx,
       add_new_drums: state.prefs.add_new_drums,
       add_buildups: state.prefs.add_buildups,
       add_breakdowns: state.prefs.add_breakdowns,
@@ -488,6 +577,8 @@
       start_bar: startBar,
       remix_version: version,
       add_to_session_scenes: state.prefs.add_to_session_scenes,
+      generate_sample_pads: state.prefs.generate_sample_pads,
+      reference_track_path: (state.prefs.reference_track_path || '').trim() || undefined,
       conform_tempo: state.prefs.drum_groove_mode === 'ai_sets_groove',
       daw_target: 'studio',
     };
@@ -717,6 +808,7 @@
       guitar_chops: '#eab308',
       beat_shifted: '#f97316',
       vocal_chops: '#ec4899',
+      strings_swells: '#a855f7',
     };
 
     const stemIdToTrackId = {};
@@ -856,40 +948,50 @@
         HX.mcp.tools.includes('session_import_audio')
       );
 
-      let resultCounts = { tracksAdded: 0, scenesAdded: 0 };
+      let resultCounts = { tracksAdded: 0, scenesAdded: 0, padsAdded: 0 };
       if (isEngineConnected) {
         if (!usedBackend) {
           throw new Error('Remix backend failed while live engine is connected; no phantom tracks were added.');
         }
-        state.busyText = 'Rendering Remix #' + version + ' stems, reverse swells & Session scenes…';
+        state.busyText = 'Rendering Remix #' + version + ' (' + state.prefs.speed_mode + ' mode) stems, swells & scenes…';
         render();
         const allHost = [].concat(sources.harmonic_paths, sources.drum_paths, sources.vocal_paths);
         const renderRes = await apiPost('/api/daw/remix/render_stems', {
           remix,
           render_engine: 'dsp',
+          speed_mode: state.prefs.speed_mode,
           host_audio_paths: allHost,
           vocal_paths: sources.vocal_paths,
           session_dir: sources.session_dir || undefined,
           techniques: activeTechniqueIds(),
           instrument_actions: Object.assign({}, state.prefs.instrument_actions),
           variation_amount: state.prefs.variation_amount / 100,
+          loop_length_bars: state.prefs.loop_length_bars,
+          match_original_levels_fx: state.prefs.match_original_levels_fx,
           keep_vocal_harmonies: state.prefs.keep_vocal_harmonies,
           add_to_session_scenes: state.prefs.add_to_session_scenes,
+          generate_sample_pads: state.prefs.generate_sample_pads,
+          reference_track_path: (state.prefs.reference_track_path || '').trim() || undefined,
           placement_mode: state.prefs.placement_mode,
           remix_version: version,
         });
         resultCounts = await applyLiveEngineStemsAndScenes(remix, renderRes, startBar, version);
+        const pads = Array.isArray(renderRes && renderRes.sample_pads) ? renderRes.sample_pads : [];
+        state.lastSamplePads = pads;
+        resultCounts.padsAdded = pads.length;
         if (resultCounts.tracksAdded <= 0) {
           throw new Error('No remix stems could be imported into the engine session.');
         }
       } else {
         resultCounts = appendMockArrangementAndScenes(remix, startBar, version, remix.tracks || []);
+        resultCounts.padsAdded = state.prefs.generate_sample_pads ? 16 : 0;
       }
 
       const endBar = startBar + Math.max(1, Number(remix.bars) || 32) - 1;
       const gObj = state.genres[state.prefs.genre] || { label: state.prefs.genre };
       state.history.unshift({
         version,
+        speedMode: state.prefs.speed_mode,
         genre: state.prefs.genre,
         genreLabel: remix.genre_label || gObj.label,
         substyleLabel: remix.substyle_label || state.prefs.substyle,
@@ -898,13 +1000,15 @@
         bars: Number(remix.bars) || 32,
         tracksAdded: resultCounts.tracksAdded,
         scenesAdded: resultCounts.scenesAdded,
+        padsAdded: resultCounts.padsAdded || 0,
         techniquesCount: activeTechniqueIds().length,
       });
       state.nextVersion = version + 1;
 
       state.notice = 'Added Remix #' + version + ' (' + (remix.genre_label || gObj.label)
-        + ') to Arrangement at Bars ' + startBar + '–' + endBar
-        + (resultCounts.scenesAdded > 0 ? (' + ' + resultCounts.scenesAdded + ' Session View scenes') : '')
+        + ' · ' + state.prefs.speed_mode + ') to Arrangement at Bars ' + startBar + '–' + endBar
+        + (resultCounts.scenesAdded > 0 ? (' + ' + resultCounts.scenesAdded + ' Session scenes') : '')
+        + (resultCounts.padsAdded > 0 ? (' + ' + resultCounts.padsAdded + ' sample pads') : '')
         + '. Keep tweaking and click again to add Remix #' + state.nextVersion + '!';
       state.noticeKind = 'ok';
       if (HX.toast) HX.toast('Added Remix #' + version + ' at Bar ' + startBar, 3800);
@@ -944,7 +1048,7 @@
         h('span.rmx-meta-pill', null, 'Bars ' + startBar + '–' + (startBar + totalBars - 1) + ' (' + totalBars + ' bars)')),
       h('p.rmx-card-sub', null,
         state.prefs.structure_mode === 'keep_structure'
-          ? 'Honors your song\'s original sections and chord changes so lyrics and vocal harmonies stay locked.'
+          ? 'Play-Along Mode: keeps your original song intact & layers companion tracks with strategic drop-outs at turnarounds, risers, and breakdowns.'
           : (state.prefs.structure_mode === 'club_extended'
             ? 'Extended DJ intro & outro wrapping a double-drop arrangement.'
             : 'Re-arranged dynamic arc with breakdowns, buildup ratchets, and high-impact drops.')),
@@ -977,7 +1081,8 @@
                   h('span.rmx-hist-sub', null,
                     'Bars ' + item.startBar + '–' + item.endBar
                     + ' · ' + item.tracksAdded + ' tracks'
-                    + (item.scenesAdded > 0 ? (' · ' + item.scenesAdded + ' scenes') : ''))),
+                    + (item.scenesAdded > 0 ? (' · ' + item.scenesAdded + ' scenes') : '')
+                    + (item.padsAdded > 0 ? (' · ' + item.padsAdded + ' pads') : ''))),
                 h('div.rmx-hist-btns', null,
                   h('button.btn.sm', {
                     type: 'button',
@@ -1047,10 +1152,34 @@
       h('div.rmx-grid', null,
         // Left column: all creative controls
         h('div.rmx-col', null,
-          // 1. Genre & Vibe
+          // 0. Speed & Depth Tier (Fast Live / Medium Studio / Slow Deep Craft)
+          h('section.rmx-card#rmxSpeedCard', null,
+            h('div.rmx-card-head', null,
+              h('h3.rmx-card-title', null, 'Remix Workflow & Speed'),
+              h('span.rmx-meta-pill.ok', null,
+                (SPEED_TIERS.find((t) => t.id === state.prefs.speed_mode) || SPEED_TIERS[1]).label)),
+            h('div.rmx-speed-grid#rmxSpeedMode', { role: 'group', 'aria-label': 'Remix Speed Mode' },
+              ...SPEED_TIERS.map((tier) => {
+                const isOn = state.prefs.speed_mode === tier.id;
+                return h('button.rmx-speed-btn' + (isOn ? '.on' : ''), {
+                  type: 'button',
+                  'aria-pressed': isOn ? 'true' : 'false',
+                  'data-speed': tier.id,
+                  onclick: () => {
+                    applySpeedTierPreset(tier.id);
+                    render();
+                  },
+                },
+                  h('span.rmx-speed-top', null,
+                    h('span.rmx-speed-name', null, tier.label),
+                    h('span.rmx-speed-eta', null, tier.eta)),
+                  h('span.rmx-speed-desc', null, tier.desc));
+              }))),
+
+          // 1. Genre, Style & Optional Reference Track
           h('section.rmx-card#rmxGenreCard', null,
             h('div.rmx-card-head', null,
-              h('h3.rmx-card-title', null, '1. Target Genre & Style'),
+              h('h3.rmx-card-title', null, '1. Target Genre, Style & Reference Track'),
               h('span.rmx-meta-pill', null, (genreObj && genreObj.label) || state.prefs.genre)),
             h('div.rmx-genre-chips', null,
               ...FEATURED_GENRES.filter((fg) => state.genres[fg.id]).map((fg) =>
@@ -1087,7 +1216,30 @@
                   },
                 },
                   ...Object.values(substyles).map((sub) =>
-                    h('option', { value: sub.id, selected: sub.id === state.prefs.substyle }, sub.label || sub.id)))))),
+                    h('option', { value: sub.id, selected: sub.id === state.prefs.substyle }, sub.label || sub.id))))),
+            h('div.rmx-ref-box', null,
+              h('span.rmx-label', null,
+                h('span', null, 'Reference Track (Optional — steer the remix toward another song\'s sound)'),
+                state.lastRemix && state.lastRemix.reference_profile && state.lastRemix.reference_profile.ok
+                  ? h('span.rmx-label-val', null, state.lastRemix.reference_profile.summary)
+                  : null),
+              h('div.rmx-ref-row', null,
+                h('input.rmx-input#rmxReferenceTrack', {
+                  type: 'text',
+                  value: state.prefs.reference_track_path || '',
+                  placeholder: 'Path to a reference WAV / MP3 / AIFF (or click Use Ref Deck)',
+                  oninput: (e) => { state.prefs.reference_track_path = e.target.value; },
+                }),
+                h('button.btn.sm#rmxUseRefDeck', {
+                  type: 'button',
+                  onclick: () => pullActiveRefDeckTrack(),
+                }, 'Use Ref Deck'),
+                state.prefs.reference_track_path
+                  ? h('button.btn.sm#rmxClearRef', {
+                      type: 'button',
+                      onclick: () => { state.prefs.reference_track_path = ''; render(); },
+                    }, 'Clear')
+                  : null))),
 
           // 2. Effects & Sampling Techniques
           h('section.rmx-card#rmxTechniquesCard', null,
@@ -1127,6 +1279,17 @@
                 },
               }),
               h('span', null, 'Always include ALL vocal harmonies together with lead vocals (never isolate just one voice)')),
+            h('label.rmx-check', null,
+              h('input#rmxMatchLevelsFx', {
+                type: 'checkbox',
+                checked: !!state.prefs.match_original_levels_fx,
+                onchange: (e) => {
+                  state.prefs.match_original_levels_fx = !!e.target.checked;
+                  state.prefs.techniques.match_reverb_fx = !!e.target.checked;
+                  render();
+                },
+              }),
+              h('span', null, 'Match original song vocal levels & lush hall reverb (only layer & splice more on top)')),
             h('div.rmx-inst-list#rmxInstrumentMatrix', null,
               ...INSTRUMENT_ROLES.map((role) => {
                 const cur = state.prefs.instrument_actions[role.id] || 'keep';
@@ -1201,19 +1364,29 @@
                       'data-length': opt.id,
                       onclick: () => { state.prefs.length_mode = opt.id; render(); },
                     }, opt.label))))),
-            h('div.rmx-field', null,
-              h('span.rmx-label', null, 'Song Structure'),
-              h('div.rmx-seg#rmxStructureMode', { role: 'group', 'aria-label': 'Song Structure' },
-                ...[
-                  { id: 'keep_structure', label: 'Keep Existing Structure' },
-                  { id: 'rearrange_structure', label: 'Re-Arrange Sections' },
-                  { id: 'club_extended', label: 'Extended DJ / Club' },
-                ].map((opt) =>
-                  h('button.rmx-seg-btn' + (state.prefs.structure_mode === opt.id ? '.on' : ''), {
-                    type: 'button',
-                    'data-structure': opt.id,
-                    onclick: () => { state.prefs.structure_mode = opt.id; render(); },
-                  }, opt.label)))),
+            h('div.rmx-row-2', null,
+              h('div.rmx-field', null,
+                h('span.rmx-label', null, 'Song Structure'),
+                h('div.rmx-seg#rmxStructureMode', { role: 'group', 'aria-label': 'Song Structure' },
+                  ...[
+                    { id: 'keep_structure', label: 'Keep Structure (Play-Along)' },
+                    { id: 'rearrange_structure', label: 'Re-Arrange' },
+                    { id: 'club_extended', label: 'DJ / Club' },
+                  ].map((opt) =>
+                    h('button.rmx-seg-btn' + (state.prefs.structure_mode === opt.id ? '.on' : ''), {
+                      type: 'button',
+                      'data-structure': opt.id,
+                      onclick: () => { state.prefs.structure_mode = opt.id; render(); },
+                    }, opt.label)))),
+              h('div.rmx-field', null,
+                h('span.rmx-label', null, 'Sample Phrase Loop Length'),
+                h('div.rmx-seg#rmxLoopLength', { role: 'group', 'aria-label': 'Sample Loop Length' },
+                  ...LOOP_LENGTH_OPTIONS.map((opt) =>
+                    h('button.rmx-seg-btn' + (Number(state.prefs.loop_length_bars) === opt.id ? '.on' : ''), {
+                      type: 'button',
+                      'data-loop-bars': String(opt.id),
+                      onclick: () => { state.prefs.loop_length_bars = opt.id; render(); },
+                    }, opt.label))))),
             h('label.rmx-field', null,
               h('span.rmx-label', null,
                 h('span', null, 'Variation vs. Repetition'),
@@ -1280,6 +1453,13 @@
                 onchange: (e) => { state.prefs.add_to_session_scenes = !!e.target.checked; render(); },
               }),
               h('span', null, 'Also add sections to Session View as playable Scenes')),
+            h('label.rmx-check', null,
+              h('input#rmxGeneratePads', {
+                type: 'checkbox',
+                checked: !!state.prefs.generate_sample_pads,
+                onchange: (e) => { state.prefs.generate_sample_pads = !!e.target.checked; render(); },
+              }),
+              h('span', null, 'Create 16-Pad Sample Kit for Drum Rack / live playing')),
             h('button.rmx-primary-btn#rmxBtnGenerate', {
               type: 'button',
               disabled: state.busy,

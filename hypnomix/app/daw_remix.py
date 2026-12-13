@@ -1003,8 +1003,34 @@ GENRE_PROFILES: dict[str, dict[str, Any]] = {
 }
 
 ENGINE_MODES = ["daw_native", "hybrid", "audio_accompaniment"]
+SPEED_MODES = [
+    {
+        "id": "fast",
+        "label": "Fast · Live Performance",
+        "eta": "Seconds",
+        "desc": "Instant remix, Session View scenes, and a 16-pad playable sample kit you can launch live on the fly.",
+    },
+    {
+        "id": "medium",
+        "label": "Medium · Balanced Studio",
+        "eta": "1–3 min",
+        "desc": "Balanced remix depth with matched reverb, rising violin/guitar layers, scenes, and clean dynamics.",
+    },
+    {
+        "id": "slow",
+        "label": "Slow · Deep Producer Craft",
+        "eta": "Deep pass",
+        "desc": "Diligent multi-layer production with extended 8–16 bar arcs, turnarounds, risers, breakdowns, and lush hall FX.",
+    },
+]
+LOOP_LENGTH_MODES = [
+    {"id": 2, "label": "Short Chops (1–2 Bars)", "desc": "Punchy rhythmic sample chops and quick call-and-response flips."},
+    {"id": 4, "label": "Phrase Loops (4 Bars)", "desc": "Full lyrical and guitar phrases that evolve every 4 bars."},
+    {"id": 8, "label": "Long Arcs (8 Bars)", "desc": "Extended 8-bar guitar, vocal, and violin loops for ever-changing dynamics."},
+    {"id": 16, "label": "Cinematic Arcs (16 Bars)", "desc": "Sweeping 16-bar rising/falling violin and melodic phrase loops."},
+]
 STRUCTURE_MODES = [
-    {"id": "keep_structure", "label": "Keep Existing Structure", "desc": "Honor your song's exact sections and chord timing so lyrics stay locked to their chords."},
+    {"id": "keep_structure", "label": "Keep Existing Structure (Play-Along)", "desc": "Keep your original song intact and layer remix tracks alongside it, with strategic drop-outs for turnarounds, risers, and breakdowns."},
     {"id": "rearrange_structure", "label": "Re-Arrange Structure", "desc": "Build a fresh remix arc with dedicated breakdowns, ratchets, and high-impact drops."},
     {"id": "club_extended", "label": "Extended DJ / Club Arc", "desc": "Wrap your song with DJ-friendly 8-bar intro and outro grooves plus double-drop energy."},
 ]
@@ -1014,8 +1040,9 @@ LENGTH_MODES = [
     {"id": "longer", "label": "Longer Extended (~135%)", "desc": "Stretch into an extended remix with extra groove and breakdown space."},
 ]
 INSTRUMENT_ROLES = [
-    {"id": "vocals", "label": "Vocals & All Harmonies", "default": "keep", "desc": "Keeps lead vocals and every vocal harmony track together."},
+    {"id": "vocals", "label": "Vocals & All Harmonies", "default": "keep", "desc": "Keeps lead vocals and every vocal harmony track together at matched levels & reverb."},
     {"id": "guitars", "label": "Guitars / Melodic", "default": "sample_flip", "desc": "Chop, reverse-swell, or beat-shift guitar and melodic stems."},
+    {"id": "strings", "label": "Strings / Violin", "default": "sample_flip", "desc": "Longer 4–16 bar rising & falling reverbed violin and strings layers."},
     {"id": "keys_pads", "label": "Keys / Synths / Pads", "default": "sample_flip", "desc": "Create reverse pad swells or layer lush chord textures."},
     {"id": "bass", "label": "Bass / Low End", "default": "replace", "desc": "Keep original bass or add a clean mono sub + genre bassline."},
     {"id": "drums", "label": "Drums & Percussion", "default": "replace", "desc": "Keep original drums, layer a new beat, or replace with a fresh kit."},
@@ -1028,12 +1055,16 @@ SAMPLE_FLIP_AUDIO_TECHNIQUES = frozenset({
     "guitar_chops",
     "beat_shifted_layers",
     "vocal_chops",
+    "strings_violin_loops",
 })
 DEFAULT_SAMPLE_FLIP_TECHNIQUES = [
     "reverse_pad_swells",
     "reverse_guitar_swells",
     "guitar_chops",
     "beat_shifted_layers",
+    "strings_violin_loops",
+    "longer_phrase_loops",
+    "match_reverb_fx",
     "ratchet_buildups",
     "filter_sweeps",
     "sidechain_pump",
@@ -1506,6 +1537,8 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
         "default_genre": "dubstep",
         "default_substyle": "melodic_chill",
         "engines": list(ENGINE_MODES),
+        "speed_modes": list(SPEED_MODES),
+        "loop_length_modes": list(LOOP_LENGTH_MODES),
         "techniques": _get_technique_catalog(),
         "structure_modes": list(STRUCTURE_MODES),
         "length_modes": list(LENGTH_MODES),
@@ -1517,6 +1550,7 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
             "genre": "dubstep",
             "substyle": "melodic_chill",
             "engine_mode": "daw_native",
+            "speed_mode": "medium",
             "preserve_amount": default_sub["preserve_default"],
             "keep_stems": {
                 "vocals": True,
@@ -1538,6 +1572,8 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
             "structure_mode": "keep_structure",
             "length_mode": "same",
             "variation_amount": 0.60,
+            "loop_length_bars": 8,
+            "match_original_levels_fx": True,
             "add_new_drums": True,
             "add_buildups": True,
             "add_breakdowns": True,
@@ -1546,6 +1582,8 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
             "keep_vocal_harmonies": True,
             "placement_mode": "append_after",
             "add_to_session_scenes": True,
+            "generate_sample_pads": False,
+            "reference_track_path": "",
         },
     }
 
@@ -4713,6 +4751,64 @@ def _apply_structure_and_length(
     return _finalize(specs), target_bars
 
 
+def _build_play_along_dropout_plan(
+    sections: list[dict[str, Any]],
+    add_buildups: bool = True,
+    add_breakdowns: bool = True,
+) -> list[dict[str, Any]]:
+    """Build strategic mute/carve windows for 'Keep Existing Structure (Play-Along)' mode.
+
+    Keeps the original song's vocals, harmonies, and chord structure intact while briefly
+    carving/ducking backing drums/band at turnarounds, risers, and breakdowns so transitions pop.
+    """
+    if not sections:
+        return []
+    windows: list[dict[str, Any]] = []
+    for idx, sec in enumerate(sections):
+        sb = max(1, int(sec.get("start_bar") or 1))
+        eb = max(sb, int(sec.get("end_bar") or sb))
+        n_bars = eb - sb + 1
+        role = str(sec.get("role") or "groove").lower()
+        name = str(sec.get("name") or f"Section {idx + 1}")
+        if add_breakdowns and role in ("breakdown", "bridge") and n_bars >= 4:
+            windows.append({
+                "kind": "breakdown_carve",
+                "section": name,
+                "start_bar": sb,
+                "end_bar": eb,
+                "gain_db": -11.0,
+                "target_roles": ["drums", "bass"],
+                "reason": "Open space for reverbed vocals, harmonies, and rising violin swells.",
+            })
+        elif add_buildups and role == "buildup" and n_bars >= 2:
+            windows.append({
+                "kind": "pre_drop_dead_stop",
+                "section": name,
+                "start_bar": eb,
+                "end_bar": eb,
+                "start_beat_in_bar": 2.0,
+                "duration_beats": 2.0,
+                "gain_db": -24.0,
+                "target_roles": ["drums", "bass", "original_band"],
+                "reason": "2-beat dead stop before the drop so the chorus/climax hits hard.",
+            })
+        elif add_buildups and idx + 1 < len(sections):
+            nxt_role = str(sections[idx + 1].get("role") or "").lower()
+            if nxt_role in ("drop", "chorus") and n_bars >= 4:
+                windows.append({
+                    "kind": "turnaround_lift",
+                    "section": name,
+                    "start_bar": eb,
+                    "end_bar": eb,
+                    "start_beat_in_bar": 2.0,
+                    "duration_beats": 2.0,
+                    "gain_db": -14.0,
+                    "target_roles": ["drums"],
+                    "reason": "Brief turnaround lift allowing reverse swells to lead into the chorus.",
+                })
+    return windows
+
+
 def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     """Generate editable MIDI tracks, automation curves, synth chains, and AI plan."""
     body = body if isinstance(body, dict) else {}
@@ -4738,6 +4834,10 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
     # Remix Mode extended controls (100% backwards-compatible defaults)
+    speed_mode = str(body.get("speed_mode") or "medium").strip().lower()
+    if speed_mode not in ("fast", "medium", "slow"):
+        speed_mode = "medium"
+
     structure_mode = str(body.get("structure_mode") or "keep_structure").strip().lower()
     if structure_mode not in {m["id"] for m in STRUCTURE_MODES}:
         structure_mode = "keep_structure"
@@ -4747,11 +4847,35 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         length_mode = "same"
 
     variation_explicit = "variation_amount" in body and body["variation_amount"] is not None
+    default_var = 0.45 if speed_mode == "fast" else (0.78 if speed_mode == "slow" else 0.60)
     variation_amount = (
-        _norm_unit(body["variation_amount"], 0.60, field="variation_amount", allow_none=False)
+        _norm_unit(body["variation_amount"], default_var, field="variation_amount", allow_none=False)
         if variation_explicit
-        else 0.60
+        else default_var
     )
+
+    raw_loop_bars = body.get("loop_length_bars")
+    if raw_loop_bars is None:
+        loop_length_bars = 4 if speed_mode == "fast" else (12 if speed_mode == "slow" else 8)
+    else:
+        try:
+            loop_length_bars = max(2, min(16, int(raw_loop_bars)))
+        except (TypeError, ValueError):
+            loop_length_bars = 8
+    match_original_levels_fx = bool(body.get("match_original_levels_fx", True))
+    generate_sample_pads = bool(
+        body.get("generate_sample_pads")
+        if "generate_sample_pads" in body and body["generate_sample_pads"] is not None
+        else (speed_mode == "fast")
+    )
+    reference_track_path = str(body.get("reference_track_path") or "").strip()
+    reference_profile: dict[str, Any] | None = None
+    if reference_track_path:
+        try:
+            from hypnomix.app import daw_sample_flip as DSF
+            reference_profile = DSF.analyze_reference_track(reference_track_path)
+        except Exception as exc:
+            reference_profile = {"ok": False, "path": reference_track_path, "error": str(exc)}
 
     add_new_drums = bool(body.get("add_new_drums", True))
     add_buildups = bool(body.get("add_buildups", True))
@@ -4787,22 +4911,33 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
 
     auto_sections = bool(body.get("auto_sections", True))
     risers_impacts = bool(body.get("risers_impacts", True)) and add_buildups
+    ref_ok = isinstance(reference_profile, dict) and bool(reference_profile.get("ok"))
+    default_filter_eff = (
+        float(reference_profile["suggested_filter_sweep"])
+        if ref_ok and "suggested_filter_sweep" in reference_profile
+        else sub["filter_sweep_default"]
+    )
+    default_pump_eff = (
+        float(reference_profile["suggested_sidechain_pump"])
+        if ref_ok and "suggested_sidechain_pump" in reference_profile
+        else sub["sidechain_default"]
+    )
     filter_sweep_intensity = (
         _norm_unit(
             body["filter_sweep_intensity"],
-            sub["filter_sweep_default"],
+            default_filter_eff,
             field="filter_sweep_intensity",
             allow_none=False,
         )
         if "filter_sweep_intensity" in body
-        else sub["filter_sweep_default"]
+        else default_filter_eff
     )
     if "filter_sweeps" in (body.get("techniques") if isinstance(body.get("techniques"), dict) else {}) and not body["techniques"]["filter_sweeps"]:
         filter_sweep_intensity = 0.0
     sidechain_pump = (
-        _norm_unit(body["sidechain_pump"], sub["sidechain_default"], field="sidechain_pump", allow_none=False)
+        _norm_unit(body["sidechain_pump"], default_pump_eff, field="sidechain_pump", allow_none=False)
         if "sidechain_pump" in body
-        else sub["sidechain_default"]
+        else default_pump_eff
     )
     if "sidechain_pump" in (body.get("techniques") if isinstance(body.get("techniques"), dict) else {}) and not body["techniques"]["sidechain_pump"]:
         sidechain_pump = 0.0
@@ -5109,6 +5244,12 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         risers_impacts=risers_impacts,
     )
 
+    dropout_plan = (
+        _build_play_along_dropout_plan(sections, add_buildups=add_buildups, add_breakdowns=add_breakdowns)
+        if structure_mode == "keep_structure"
+        else []
+    )
+
     return {
         "ok": True,
         "genre": genre_id,
@@ -5116,11 +5257,13 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "substyle": sub_id,
         "substyle_label": sub["label"],
         "engine_mode": engine_mode,
+        "speed_mode": speed_mode,
         "daw_target": daw_target,
         "drum_groove_mode": drum_groove_mode,
         "bars": bars,
         "target_bpm": target_bpm,
         "sections": sections,
+        "dropout_plan": dropout_plan,
         "blueprint": bp,
         "bar_chords": bp["bar_chords"],
         "half_bar_chords": bp["half_bar_chords"],
@@ -5131,6 +5274,8 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "structure_mode": structure_mode,
         "length_mode": length_mode,
         "variation_amount": variation_amount,
+        "loop_length_bars": loop_length_bars,
+        "match_original_levels_fx": match_original_levels_fx,
         "add_new_drums": add_new_drums,
         "add_buildups": add_buildups,
         "add_breakdowns": add_breakdowns,
@@ -5142,6 +5287,9 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "start_bar": start_bar,
         "remix_version": remix_version,
         "add_to_session_scenes": add_to_session_scenes,
+        "generate_sample_pads": generate_sample_pads,
+        "reference_track_path": reference_track_path,
+        "reference_profile": reference_profile,
         "preferences": {
             "preserve_amount": preserve_amount,
             "keep_stems": keep_stems,
@@ -5155,9 +5303,12 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "wobble_rate": wobble_rate,
             "mpe_enabled": mpe_enabled,
             "grouped_alternatives": grouped_alternatives,
+            "speed_mode": speed_mode,
             "structure_mode": structure_mode,
             "length_mode": length_mode,
             "variation_amount": variation_amount,
+            "loop_length_bars": loop_length_bars,
+            "match_original_levels_fx": match_original_levels_fx,
             "add_new_drums": add_new_drums,
             "add_buildups": add_buildups,
             "add_breakdowns": add_breakdowns,
@@ -5169,6 +5320,8 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "start_bar": start_bar,
             "remix_version": remix_version,
             "add_to_session_scenes": add_to_session_scenes,
+            "generate_sample_pads": generate_sample_pads,
+            "reference_track_path": reference_track_path,
         },
         "tracks": tracks,
         "automation": automation,
@@ -5656,6 +5809,17 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             if var_amt > 1.0:
                 var_amt = max(0.0, min(1.0, var_amt / 100.0))
 
+            speed_eff = str(body.get("speed_mode") or remix.get("speed_mode") or "medium").strip().lower()
+            loop_bars_eff = int(body.get("loop_length_bars") or remix.get("loop_length_bars") or 8)
+            match_fx_eff = bool(
+                body.get("match_original_levels_fx")
+                if "match_original_levels_fx" in body
+                else remix.get("match_original_levels_fx", True)
+            )
+            ref_prof_eff = remix.get("reference_profile")
+            if not ref_prof_eff and body.get("reference_track_path"):
+                ref_prof_eff = DSF.analyze_reference_track(str(body.get("reference_track_path")))
+
             flip_stems = DSF.render_sample_flip_stems(
                 remix=remix,
                 techniques=active_techs,
@@ -5666,6 +5830,10 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 instrument_actions=inst_actions if isinstance(inst_actions, dict) else None,
                 variation_amount=var_amt,
                 sr=sr,
+                loop_length_bars=loop_bars_eff,
+                match_original_levels_fx=match_fx_eff,
+                speed_mode=speed_eff,
+                reference_profile=ref_prof_eff if isinstance(ref_prof_eff, dict) else None,
             )
             if flip_stems:
                 stems_list.extend(flip_stems)
@@ -5676,10 +5844,11 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 res["sample_flip_warning"] = str(exc)
 
     # Optionally slice all rendered stems into bar-exact Session View scenes
+    speed_eff_top = str(body.get("speed_mode") or remix.get("speed_mode") or "medium").strip().lower()
     wants_scenes = bool(
         body.get("add_to_session_scenes")
         if "add_to_session_scenes" in body
-        else False
+        else remix.get("add_to_session_scenes", speed_eff_top == "fast")
     )
     if wants_scenes and stem_out_dir is not None and stems_list:
         try:
@@ -5702,8 +5871,39 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 res["scenes"] = []
                 res["scenes_warning"] = str(exc)
 
+    # Optionally slice a playable 16-pad Drum Rack / Sample Pad instrument kit (default ON in fast live mode)
+    wants_pads = bool(
+        body.get("generate_sample_pads")
+        if "generate_sample_pads" in body
+        else remix.get("generate_sample_pads", speed_eff_top == "fast")
+    )
+    if wants_pads and stem_out_dir is not None and stems_list:
+        try:
+            from hypnomix.app import daw_sample_flip as DSF
+
+            rv = max(1, int(body.get("remix_version") or remix.get("remix_version") or 1))
+            bpm_eff = float(remix.get("target_bpm") or (remix.get("blueprint") or {}).get("target_bpm") or 120.0)
+            active_stems_for_pads = [s for s in stems_list if not s.get("muted_by_default")]
+            res["sample_pads"] = DSF.extract_sample_pad_slices(
+                stems=active_stems_for_pads,
+                bpm=bpm_eff,
+                sr=sr,
+                out_dir=stem_out_dir,
+                max_pads=16,
+                version_prefix=f"R{rv}",
+            )
+        except Exception as exc:
+            if isinstance(res, dict):
+                res["sample_pads"] = []
+                res["sample_pads_warning"] = str(exc)
+
     if isinstance(res, dict):
         res["techniques"] = active_techs
+        res["speed_mode"] = speed_eff_top
+        res["match_original_levels_fx"] = bool(
+            body.get("match_original_levels_fx", remix.get("match_original_levels_fx", True))
+        )
+        res["loop_length_bars"] = int(body.get("loop_length_bars") or remix.get("loop_length_bars") or 8)
         res["keep_vocal_harmonies"] = bool(
             body.get("keep_vocal_harmonies", remix.get("keep_vocal_harmonies", True))
         )
@@ -5711,6 +5911,10 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             body.get("placement_mode") or remix.get("placement_mode") or "append_after"
         )
         res["remix_version"] = max(1, int(body.get("remix_version") or remix.get("remix_version") or 1))
+        if remix.get("dropout_plan") is not None:
+            res["dropout_plan"] = remix.get("dropout_plan")
+        if remix.get("reference_profile") is not None:
+            res["reference_profile"] = remix.get("reference_profile")
     return res
 
 

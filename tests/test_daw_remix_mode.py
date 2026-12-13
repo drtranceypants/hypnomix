@@ -230,6 +230,87 @@ class TestDawRemixModeBackend(unittest.TestCase):
             self.assertGreaterEqual(len(res["scenes"]), 1)
             self.assertTrue(all(Path(c["path"]).is_file() for sc in res["scenes"] for c in sc["clips"]))
 
+    def test_speed_modes_sample_pads_violin_swells_and_reference_track(self):
+        import numpy as np
+        import soundfile as sf
+        from hypnomix.app import daw_remix as DR
+        from hypnomix.app import daw_sample_flip as DSF
+
+        st = DR.get_remix_status()
+        speed_ids = [m["id"] for m in st.get("speed_modes", [])]
+        self.assertEqual(speed_ids, ["fast", "medium", "slow"])
+        role_ids = [r["id"] for r in st.get("instrument_roles", [])]
+        self.assertIn("strings", role_ids)
+        self.assertTrue(st["defaults"]["match_original_levels_fx"])
+        self.assertEqual(st["defaults"]["loop_length_bars"], 8)
+
+        sr = 22050
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            t = np.arange(sr * 8, dtype=np.float32) / sr
+            violin_wav = td_path / "Hollow_Solo_Violin.wav"
+            guitar_wav = td_path / "Electric_Guitar.wav"
+            ref_wav = td_path / "Reference_Track.wav"
+            sf.write(str(violin_wav), np.stack([0.25 * np.sin(2 * np.pi * 660 * t), 0.25 * np.sin(2 * np.pi * 663 * t)], axis=1), sr)
+            sf.write(str(guitar_wav), np.stack([0.30 * np.sin(2 * np.pi * 330 * t), 0.30 * np.sin(2 * np.pi * 332 * t)], axis=1), sr)
+            # Pulsed reference track so BPM autocorrelation & spectral ratios are exercised
+            pulse = (0.5 + 0.5 * np.sin(2 * np.pi * 2.0 * t)) * (0.4 * np.sin(2 * np.pi * 90 * t) + 0.15 * np.sin(2 * np.pi * 3200 * t))
+            sf.write(str(ref_wav), np.stack([pulse, pulse], axis=1).astype(np.float32), sr)
+
+            prof = DSF.analyze_reference_track(ref_wav, sr=sr)
+            self.assertTrue(prof.get("ok"), prof)
+            self.assertGreaterEqual(prof["estimated_bpm"], 65.0)
+            self.assertLessEqual(prof["estimated_bpm"], 185.0)
+            self.assertIn("summary", prof)
+
+            # Fast live-performance build with keep_structure Play-Along + Reference Track
+            fast_remix = DR.build_remix({
+                "genre": "sample_flip",
+                "substyle": "psych_breakbeat",
+                "speed_mode": "fast",
+                "bpm": 106,
+                "bars": 16,
+                "structure_mode": "keep_structure",
+                "reference_track_path": str(ref_wav),
+                "sections": [
+                    {"name": "Verse", "role": "verse", "start_bar": 1, "end_bar": 4, "bars": 4, "energy": 0.65},
+                    {"name": "Buildup", "role": "buildup", "start_bar": 5, "end_bar": 6, "bars": 2, "energy": 0.80},
+                    {"name": "Chorus", "role": "drop", "start_bar": 7, "end_bar": 10, "bars": 4, "energy": 0.95},
+                    {"name": "Breakdown", "role": "breakdown", "start_bar": 11, "end_bar": 14, "bars": 4, "energy": 0.35},
+                    {"name": "Outro", "role": "outro", "start_bar": 15, "end_bar": 16, "bars": 2, "energy": 0.30},
+                ],
+            })
+            self.assertTrue(fast_remix["ok"])
+            self.assertEqual(fast_remix["speed_mode"], "fast")
+            self.assertTrue(fast_remix["generate_sample_pads"])
+            self.assertTrue(fast_remix["reference_profile"]["ok"])
+            self.assertGreaterEqual(len(fast_remix["dropout_plan"]), 2)
+
+            render_res = DR.render_blended_stems({
+                "remix": fast_remix,
+                "render_engine": "dsp",
+                "speed_mode": "fast",
+                "sr": sr,
+                "out_dir": str(td_path / "out_fast"),
+                "host_audio_paths": [str(guitar_wav), str(violin_wav)],
+                "techniques": ["guitar_chops", "strings_violin_loops", "match_reverb_fx"],
+                "add_to_session_scenes": True,
+                "generate_sample_pads": True,
+                "remix_version": 2,
+            })
+            self.assertTrue(render_res.get("ok"))
+            roles = {s.get("role") for s in render_res.get("stems", [])}
+            self.assertIn("strings_swells", roles)
+            pads = render_res.get("sample_pads", [])
+            self.assertGreaterEqual(len(pads), 2)
+            self.assertTrue(all(Path(p["path"]).is_file() and 36 <= p["midi_note"] <= 51 for p in pads))
+
+            # Slow deep craft tier defaults to longer loops & higher variation
+            slow_remix = DR.build_remix({"genre": "sample_flip", "speed_mode": "slow", "bpm": 106, "bars": 16})
+            self.assertEqual(slow_remix["speed_mode"], "slow")
+            self.assertGreaterEqual(slow_remix["loop_length_bars"], 12)
+            self.assertGreaterEqual(slow_remix["variation_amount"], 0.75)
+
 
 class TestRemixModeFrontendContracts(unittest.TestCase):
     def test_js_syntax_and_index_wiring(self):

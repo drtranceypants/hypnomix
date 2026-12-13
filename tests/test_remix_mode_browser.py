@@ -121,7 +121,21 @@ class TestRemixModeBrowser(unittest.TestCase):
 
             # Hit-test key interactive controls via real elementFromPoint()
             hit_ok = page.evaluate("""() => {
-                const ids = ['#rmxBtnGenerate', '#rmxBtnAnalyze', '#rmxGenre', '#rmxVariation', '#rmxKeepVocalHarmonies', '#rmxAddScenes'];
+                const ids = [
+                    '#rmxSpeedMode button[data-speed="fast"]',
+                    '#rmxSpeedMode button[data-speed="slow"]',
+                    '#rmxReferenceTrack',
+                    '#rmxUseRefDeck',
+                    '#rmxBtnGenerate',
+                    '#rmxBtnAnalyze',
+                    '#rmxGenre',
+                    '#rmxVariation',
+                    '#rmxKeepVocalHarmonies',
+                    '#rmxMatchLevelsFx',
+                    '#rmxLoopLength button[data-loop-bars="16"]',
+                    '#rmxAddScenes',
+                    '#rmxGeneratePads',
+                ];
                 const bad = [];
                 for (const sel of ids) {
                     const el = document.querySelector(sel);
@@ -136,6 +150,12 @@ class TestRemixModeBrowser(unittest.TestCase):
                 return bad;
             }""")
             self.assertEqual(hit_ok, [], f"Hit-test failures in Remix Mode: {hit_ok}")
+
+            # Verify Fast Live Performance tier auto-enables Sample Pads & Session Scenes
+            page.click('#rmxSpeedMode button[data-speed="fast"]')
+            self.assertTrue(page.locator("#rmxGeneratePads").is_checked())
+            self.assertTrue(page.locator("#rmxAddScenes").is_checked())
+            page.click('#rmxSpeedMode button[data-speed="medium"]')
 
             self._geometry_audit(page, "1440x900-advanced-remix")
             page.screenshot(path=str(SHOT_DIR / "remix_1440x900_advanced.png"))

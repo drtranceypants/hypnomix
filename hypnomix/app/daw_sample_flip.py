@@ -85,6 +85,27 @@ TECHNIQUE_CATALOG: list[dict[str, Any]] = [
         "default": False,
         "desc": "Subtle analog pitch drift and soft tape saturation on sampled layers.",
     },
+    {
+        "id": "strings_violin_loops",
+        "label": "Violin / Strings Swells",
+        "group": "swells",
+        "default": True,
+        "desc": "Longer 8-16 bar soaring violin & string layers that rise and fall with lush hall reverb.",
+    },
+    {
+        "id": "longer_phrase_loops",
+        "label": "Longer Phrase Loops (4-16 Bar)",
+        "group": "sampling",
+        "default": True,
+        "desc": "Uses longer melodic guitar, violin, and vocal phrases so remixes evolve organically.",
+    },
+    {
+        "id": "match_reverb_fx",
+        "label": "Match Original Reverb & Levels",
+        "group": "fx",
+        "default": True,
+        "desc": "Matches your original song's vocal presence and lush hall reverb space on added layers.",
+    },
 ]
 
 TECHNIQUE_IDS: frozenset[str] = frozenset(t["id"] for t in TECHNIQUE_CATALOG)
@@ -505,6 +526,312 @@ def make_vocal_chops(
     return _calibrate_rms(out, target_db=target_rms_db)
 
 
+def apply_hall_reverb(
+    x: np.ndarray,
+    sr: int,
+    rt60_s: float = 2.8,
+    wet: float = 0.48,
+    dry: float = 0.80,
+    predelay_ms: float = 26.0,
+    seed: int = 106,
+) -> np.ndarray:
+    """Lush stereo hall reverb matching warm studio vocal & string tails (zero brittle highs)."""
+    from scipy.signal import fftconvolve
+
+    x64 = _to_stereo_f64(x)
+    n = len(x64)
+    if n < 32:
+        return x64
+    rt = max(0.35, min(6.0, float(rt60_s)))
+    ir_len = min(int(round(min(rt * 1.15, 4.2) * sr)), max(sr // 2, n))
+    rng = np.random.default_rng(seed)
+    t = np.arange(ir_len, dtype=np.float64) / float(sr)
+    decay = np.exp(-6.907755 * t / rt)
+    ir = rng.standard_normal((ir_len, 2)) * decay[:, None]
+    # Soft predelay & early reflections
+    pd = min(ir_len // 4, max(0, int(round((predelay_ms / 1000.0) * sr))))
+    if pd > 0:
+        ir = np.vstack([np.zeros((pd, 2), dtype=np.float64), ir[:-pd]])
+    # Warm hall EQ: remove mud below 140 Hz and harsh sibilance above 5.8 kHz
+    ir = _bandpass(ir, sr, hp_hz=140.0, lp_hz=5800.0)
+    ir_rms = float(np.sqrt(np.mean(ir * ir)) + 1e-12)
+    ir = ir / (ir_rms * math.sqrt(max(1.0, ir_len / float(sr) * 18.0)))
+
+    wet_l = fftconvolve(x64[:, 0], ir[:, 0], mode="full")[:n]
+    wet_r = fftconvolve(x64[:, 1], ir[:, 1], mode="full")[:n]
+    wet_sig = np.stack([wet_l, wet_r], axis=1)
+    # Match wet RMS sensibly so reverb blooms without blowing up gain
+    src_rms = float(np.sqrt(np.mean(x64 * x64)) + 1e-12)
+    w_rms = float(np.sqrt(np.mean(wet_sig * wet_sig)) + 1e-12)
+    if w_rms > 1e-9 and src_rms > 1e-9:
+        wet_sig *= min(2.2, (src_rms / w_rms) * 0.72)
+
+    out = dry * x64 + wet * wet_sig
+    return fade_edges(out, sr, 8.0, 20.0)
+
+
+def make_violin_swell_layers(
+    src: np.ndarray,
+    sr: int,
+    bpm: float,
+    bars: int,
+    loop_bars: int = 8,
+    target_rms_db: float = -19.2,
+    speed_mode: str = "medium",
+) -> np.ndarray:
+    """Longer 4-16 bar rising/falling violin & strings arcs bathed in lush stereo hall reverb."""
+    src64 = _to_stereo_f64(src)
+    bar_s = 4.0 * 60.0 / max(40.0, float(bpm))
+    total_n = max(1, int(round(bars * bar_s * sr)))
+    if len(src64) < sr // 2:
+        return np.zeros((total_n, 2), dtype=np.float64)
+
+    eff_loop_bars = max(4, min(16, int(loop_bars or 8)))
+    if speed_mode == "fast":
+        eff_loop_bars = min(eff_loop_bars, 4)
+    phrase_n = max(sr, int(round(eff_loop_bars * bar_s * sr)))
+    phrase_n = min(phrase_n, len(src64))
+
+    # Rank candidate phrases across the source so we use the richest sustained violin moments
+    step_n = max(sr, int(round(2 * bar_s * sr)))
+    candidates: list[tuple[float, np.ndarray]] = []
+    for s0 in range(0, max(1, len(src64) - phrase_n + 1), step_n):
+        seg = src64[s0 : s0 + phrase_n]
+        rms = float(np.sqrt(np.mean(seg * seg)))
+        candidates.append((rms, seg))
+    candidates.sort(key=lambda it: it[0], reverse=True)
+    top_phrases = [c[1] for c in candidates[: max(1, min(4, len(candidates)))]]
+    if not top_phrases:
+        top_phrases = [src64[:phrase_n]]
+
+    out = np.zeros((total_n, 2), dtype=np.float64)
+    n_slots = max(1, int(math.ceil(total_n / float(phrase_n))))
+    for idx in range(n_slots):
+        s0 = idx * phrase_n
+        s1 = min(total_n, s0 + phrase_n)
+        seg_n = s1 - s0
+        if seg_n < 64:
+            continue
+        chosen = top_phrases[idx % len(top_phrases)][:seg_n].copy()
+        # Smooth rising & falling swell arc so violins breathe organically in & out of the mix
+        ph = np.linspace(0.0, 1.0, seg_n, dtype=np.float64)
+        swell = 0.16 + 0.84 * (np.sin(math.pi * ph) ** 1.35)
+        chosen *= swell[:, None]
+        chosen = fade_edges(chosen, sr, 24.0, 36.0)
+        out[s0:s1] += chosen
+
+    # Warm silky strings tone (never shrill above 5.6 kHz)
+    out = _bandpass(out, sr, hp_hz=180.0, lp_hz=5600.0)
+    rt60 = 2.4 if speed_mode == "fast" else (4.0 if speed_mode == "slow" else 3.4)
+    out = apply_hall_reverb(out, sr=sr, rt60_s=rt60, wet=0.62, dry=0.72, predelay_ms=32.0, seed=212)
+
+    # In medium/slow modes, weave a wide beat-shifted shimmer layer for cinematic motion
+    if speed_mode != "fast":
+        shimmer = make_beat_shifted_stereo_layer(
+            out, sr=sr, bpm=bpm, shift_beats_l=1.5, shift_beats_r=3.0, target_rms_db=target_rms_db - 4.5
+        )
+        out = out + shimmer * 0.42
+
+    out = fade_edges(out, sr, 20.0, 40.0)
+    return _calibrate_rms(out, target_db=target_rms_db)
+
+
+_NOTE_NAMES_SHARP = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
+
+def _midi_note_label(note: int) -> str:
+    octave = (note // 12) - 1
+    return f"{_NOTE_NAMES_SHARP[note % 12]}{octave}"
+
+
+def extract_sample_pad_slices(
+    stems: list[dict[str, Any]],
+    bpm: float,
+    sr: int,
+    out_dir: str | Path,
+    max_pads: int = 16,
+    version_prefix: str = "R1",
+) -> list[dict[str, Any]]:
+    """Slice top punchy hits & 1-2 bar phrases into a playable 16-pad Drum Rack / Sampler kit."""
+    import soundfile as sf
+
+    if not stems:
+        return []
+    pads_dir = Path(out_dir) / "pads"
+    pads_dir.mkdir(parents=True, exist_ok=True)
+    beat_s = 60.0 / max(40.0, float(bpm))
+    bar_s = 4.0 * beat_s
+
+    # Priority order for live performance pads: drums, guitar chops, vocal loops, violin swells, reverse swells, bass
+    role_durations = {
+        "drums": 1.0 * beat_s,
+        "guitar_chops": 2.0 * beat_s,
+        "beat_shifted": 2.0 * beat_s,
+        "vocal_chops": 4.0 * beat_s,
+        "strings_swells": 4.0 * beat_s,
+        "reverse_pad": 4.0 * beat_s,
+        "reverse_guitar": 4.0 * beat_s,
+        "pad": 4.0 * beat_s,
+        "bass": 2.0 * beat_s,
+        "sub_bass": 2.0 * beat_s,
+    }
+
+    pads_out: list[dict[str, Any]] = []
+    cap = max(4, min(16, int(max_pads or 16)))
+    # Collect candidate slices across active stems evenly so the 4x4 pad grid is immediately playable
+    per_stem_quota = max(1, int(math.ceil(cap / max(1, len(stems)))))
+
+    for st in stems:
+        if len(pads_out) >= cap:
+            break
+        if st.get("muted_by_default"):
+            continue
+        p = Path(str(st.get("path") or ""))
+        if not p.is_file():
+            continue
+        try:
+            y, fsr = sf.read(str(p), dtype="float32", always_2d=True)
+        except Exception:
+            continue
+        if y.size == 0 or int(fsr) <= 0:
+            continue
+        y64 = _to_stereo_f64(y)
+        role = str(st.get("role") or "other").lower()
+        stem_name = str(st.get("name") or role.replace("_", " ").title())
+        dur_s = role_durations.get(role, 2.0 * beat_s)
+        win_n = max(int(0.25 * fsr), min(len(y64), int(round(dur_s * fsr))))
+        hop_n = max(int(round(bar_s * fsr)), win_n)
+
+        # Rank non-overlapping bar-aligned windows by RMS energy
+        scored: list[tuple[float, int]] = []
+        for s0 in range(0, max(1, len(y64) - win_n + 1), hop_n):
+            seg = y64[s0 : s0 + win_n]
+            rms = float(np.sqrt(np.mean(seg * seg)))
+            if rms > 2e-4:
+                scored.append((rms, s0))
+        scored.sort(key=lambda item: item[0], reverse=True)
+
+        taken = 0
+        for rms_val, s0 in scored:
+            if taken >= per_stem_quota or len(pads_out) >= cap:
+                break
+            seg = y64[s0 : s0 + win_n].copy()
+            seg = fade_edges(seg, int(fsr), 4.0, 14.0)
+            pk = float(np.max(np.abs(seg)))
+            if pk > 1e-6:
+                seg = seg * min(0.92 / pk, 2.0)
+            pad_idx = len(pads_out)
+            midi_note = 36 + pad_idx  # GM C1 (36) .. D#2 (51) matches drum_rack.js 16-pad grid
+            pad_path = pads_dir / f"pad_{pad_idx + 1:02d}_{role}.wav"
+            sf.write(str(pad_path), seg.astype(np.float32), int(fsr), subtype="PCM_24")
+            pads_out.append({
+                "pad_index": pad_idx,
+                "midi_note": midi_note,
+                "note_name": _midi_note_label(midi_note),
+                "label": f"{version_prefix} {stem_name[:16]} #{taken + 1}",
+                "stem_id": st.get("id"),
+                "role": role,
+                "path": str(pad_path),
+                "duration_sec": round(win_n / float(fsr), 3),
+                "bars": round(dur_s / max(0.25, bar_s), 2),
+                "rms_db": round(20.0 * math.log10(max(1e-12, rms_val)), 2),
+            })
+            taken += 1
+
+    return pads_out
+
+
+def analyze_reference_track(ref_path: str | Path, sr: int = DEFAULT_SR) -> dict[str, Any]:
+    """Extract fast tonal, dynamic, and tempo hints from a user-supplied reference track."""
+    import soundfile as sf
+
+    p = Path(str(ref_path or "").strip())
+    if not str(p) or not p.is_file():
+        return {"ok": False, "error": "Reference track file not found", "path": str(p)}
+    try:
+        info = sf.info(str(p))
+        file_sr = int(info.samplerate or sr)
+        # Analyze up to 45s from the energetic middle section for instant turnaround
+        total_frames = int(info.frames or 0)
+        max_frames = min(total_frames, file_sr * 45)
+        start_frame = max(0, (total_frames - max_frames) // 3)
+        y, file_sr = sf.read(str(p), start=start_frame, frames=max_frames, dtype="float32", always_2d=True)
+    except Exception as exc:
+        return {"ok": False, "error": f"Could not read reference audio: {exc}", "path": str(p)}
+
+    if y.size == 0 or file_sr <= 0:
+        return {"ok": False, "error": "Reference track contains no audio", "path": str(p)}
+
+    mono = np.mean(y.astype(np.float64), axis=1)
+    rms = float(np.sqrt(np.mean(mono * mono)) + 1e-12)
+    peak = float(np.max(np.abs(mono)) + 1e-12)
+    rms_db = round(20.0 * math.log10(rms), 2)
+    peak_dbfs = round(20.0 * math.log10(peak), 2)
+    crest_db = round(peak_dbfs - rms_db, 2)
+
+    # Spectral balance across 3 musical bands using power spectrum
+    n_fft = min(len(mono), 131072)
+    win = np.hanning(n_fft)
+    spec = np.abs(np.fft.rfft(mono[:n_fft] * win)) ** 2
+    freqs = np.fft.rfftfreq(n_fft, d=1.0 / float(file_sr))
+    total_e = float(np.sum(spec) + 1e-12)
+    low_ratio = float(np.sum(spec[(freqs >= 25.0) & (freqs < 160.0)]) / total_e)
+    mid_ratio = float(np.sum(spec[(freqs >= 160.0) & (freqs < 2500.0)]) / total_e)
+    high_ratio = float(np.sum(spec[(freqs >= 2500.0) & (freqs <= 16000.0)]) / total_e)
+
+    # Fast onset-envelope autocorrelation BPM estimate (65-185 BPM)
+    hop = max(1, int(file_sr // 100))  # 100 Hz envelope
+    n_frames = len(mono) // hop
+    estimated_bpm = 120.0
+    if n_frames >= 200:
+        frames = mono[: n_frames * hop].reshape(n_frames, hop)
+        env = np.sqrt(np.mean(frames * frames, axis=1))
+        diff = np.maximum(0.0, np.diff(env))
+        diff = diff - float(np.mean(diff))
+        ac = np.correlate(diff, diff, mode="full")[len(diff) - 1 :]
+        env_sr = float(file_sr) / float(hop)
+        min_lag = max(1, int(round(env_sr * 60.0 / 185.0)))
+        max_lag = min(len(ac) - 1, int(round(env_sr * 60.0 / 65.0)))
+        if max_lag > min_lag:
+            best_lag = int(min_lag + np.argmax(ac[min_lag : max_lag + 1]))
+            if best_lag > 0:
+                estimated_bpm = round(float(env_sr * 60.0 / best_lag), 1)
+
+    # Derive musical remix steering hints from the reference profile
+    suggested_energy = round(max(0.25, min(0.96, 0.35 + (rms_db + 22.0) / 18.0)), 2)
+    suggested_pump = round(max(0.20, min(0.90, 0.32 + low_ratio * 1.15)), 2)
+    suggested_filter = round(max(0.25, min(0.90, 0.35 + high_ratio * 2.1)), 2)
+    suggested_reverb_wet = round(max(0.22, min(0.70, 0.56 - max(0.0, (12.0 - crest_db)) * 0.04)), 2)
+
+    tone_desc = (
+        "bass-heavy club"
+        if low_ratio >= 0.38
+        else ("bright high-energy" if high_ratio >= 0.22 else "warm balanced")
+    )
+    summary = (
+        f"{p.stem}: {tone_desc} profile · ~{estimated_bpm:.0f} BPM · "
+        f"{rms_db:.1f} dB RMS (crest {crest_db:.1f} dB)"
+    )
+    return {
+        "ok": True,
+        "path": str(p),
+        "name": p.name,
+        "duration_sec": round(total_frames / float(file_sr), 2),
+        "rms_db": rms_db,
+        "peak_dbfs": peak_dbfs,
+        "crest_db": crest_db,
+        "low_end_ratio": round(low_ratio, 3),
+        "mid_ratio": round(mid_ratio, 3),
+        "brightness_ratio": round(high_ratio, 3),
+        "estimated_bpm": estimated_bpm,
+        "suggested_energy": suggested_energy,
+        "suggested_sidechain_pump": suggested_pump,
+        "suggested_filter_sweep": suggested_filter,
+        "suggested_reverb_wet": suggested_reverb_wet,
+        "summary": summary,
+    }
+
+
 def _load_audio_resampled(path: str | Path, sr: int, target_len: int) -> np.ndarray | None:
     import soundfile as sf
     from scipy.signal import resample_poly
@@ -537,7 +864,9 @@ def _classify_stem_path(path_str: str) -> str:
         return "drums"
     if any(k in low for k in ("bass", "sub", "808")):
         return "bass"
-    if any(k in low for k in ("pad", "synth", "key", "piano", "rhodes", "equator", "string", "organ")):
+    if any(k in low for k in ("violin", "viola", "cello", "fiddle", "string", "orch")):
+        return "strings"
+    if any(k in low for k in ("pad", "synth", "key", "piano", "rhodes", "equator", "organ")):
         return "keys_pads"
     if any(k in low for k in ("vox", "vocal", "voice", "sing", "lead_vox", "harm", "bgv", "choir", "backing", "adlib")):
         return "vocals"
@@ -556,10 +885,18 @@ def render_sample_flip_stems(
     instrument_actions: dict[str, str] | None = None,
     variation_amount: float = 0.65,
     sr: int = DEFAULT_SR,
+    loop_length_bars: int = 8,
+    match_original_levels_fx: bool = True,
+    speed_mode: str = "medium",
+    reference_profile: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Render requested sample-flip & reverse-swell WAV stems from host audio or fallback stems."""
+    """Render requested sample-flip, reverse-swell, and violin/strings WAV stems from host audio."""
     tech_set = {str(t).strip().lower() for t in (techniques or [])}
     actions = {str(k).lower(): str(v).lower() for k, v in (instrument_actions or {}).items()}
+    speed = str(speed_mode or "medium").strip().lower()
+    if speed not in ("fast", "medium", "slow"):
+        speed = "medium"
+    ref_prof = reference_profile if isinstance(reference_profile, dict) and reference_profile.get("ok") else None
     bp = remix.get("blueprint") if isinstance(remix.get("blueprint"), dict) else {}
     bpm = max(40.0, min(240.0, float(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 120.0)))
     bars = max(4, min(256, int(remix.get("bars") or bp.get("bars") or 16)))
@@ -618,6 +955,9 @@ def render_sample_flip_stems(
 
     pump_pat = "boom-bap" if "sidechain_pump" in tech_set else "none"
     add_flutter = "tape_flutter" in tech_set
+    reverb_wet_eff = float(ref_prof.get("suggested_reverb_wet", 0.52)) if ref_prof else 0.52
+    reverb_rt60 = 1.9 if speed == "fast" else (3.6 if speed == "slow" else 2.8)
+    eff_loop_bars = max(2, min(16, int(loop_length_bars or (4 if speed == "fast" else 8))))
     stems_out: list[dict[str, Any]] = []
 
     def _emit(stem_id: str, name: str, role: str, fname: str, audio: np.ndarray) -> None:
@@ -638,13 +978,25 @@ def render_sample_flip_stems(
 
     if "reverse_pad_swells" in tech_set and pad_src is not None and actions.get("keys_pads") != "mute":
         rev_pad = create_reverse_swell(
-            pad_src, sr=sr, bpm=bpm, mode="pad", chunk_beats=4.0, pump_pattern=pump_pat, target_rms_db=-22.5
+            pad_src,
+            sr=sr,
+            bpm=bpm,
+            mode="pad",
+            chunk_beats=8.0 if speed == "slow" else 4.0,
+            pump_pattern=pump_pat,
+            target_rms_db=-22.5,
         )
         _emit("reverse_pad_swells", "Reverse Pad Swells", "reverse_pad", "06_reverse_pad_swells.wav", rev_pad)
 
     if "reverse_guitar_swells" in tech_set and fallback_melody is not None and actions.get("guitars") != "mute":
         rev_gtr = create_reverse_swell(
-            fallback_melody, sr=sr, bpm=bpm, mode="guitar", chunk_beats=4.0, pump_pattern=pump_pat, target_rms_db=-20.5
+            fallback_melody,
+            sr=sr,
+            bpm=bpm,
+            mode="guitar",
+            chunk_beats=8.0 if speed == "slow" else 4.0,
+            pump_pattern=pump_pat,
+            target_rms_db=-20.5,
         )
         _emit("reverse_guitar_swells", "Reverse Guitar Swells", "reverse_guitar", "07_reverse_guitar_swells.wav", rev_gtr)
 
@@ -655,18 +1007,23 @@ def render_sample_flip_stems(
             bpm=bpm,
             bars=bars,
             variation=variation_amount,
-            reverse_turnarounds=True,
+            reverse_turnarounds=(speed != "fast"),
             target_rms_db=-16.5,
         )
+        if match_original_levels_fx and speed != "fast":
+            chopped = apply_hall_reverb(chopped, sr=sr, rt60_s=reverb_rt60 * 0.72, wet=reverb_wet_eff * 0.62, dry=0.88, seed=108)
         _emit("guitar_chops", "Sample-Flip Guitar", "guitar_chops", "08_sample_flip_guitar.wav", chopped)
 
     if "beat_shifted_layers" in tech_set and fallback_melody is not None and actions.get("guitars") not in ("keep", "mute"):
         shifted = make_beat_shifted_stereo_layer(
             fallback_melody, sr=sr, bpm=bpm, shift_beats_l=1.0, shift_beats_r=2.0, target_rms_db=-19.2
         )
+        if speed == "slow" or match_original_levels_fx:
+            shifted = apply_hall_reverb(shifted, sr=sr, rt60_s=reverb_rt60 * 0.85, wet=reverb_wet_eff * 0.75, dry=0.84, seed=109)
         _emit("beat_shifted_layers", "Beat-Shifted Guitar L/R", "beat_shifted", "09_beat_shifted_guitar_lr.wav", shifted)
 
     vox_src = buckets.get("vocals")
+    wants_reverb = bool(match_original_levels_fx or ("match_reverb_fx" in tech_set))
     if "vocal_chops" in tech_set and vox_src is not None and actions.get("vocals") != "mute":
         vchop = make_vocal_chops(
             vox_src,
@@ -676,9 +1033,26 @@ def render_sample_flip_stems(
             sections=sections,
             variation=variation_amount,
             ratchet_buildups=("ratchet_buildups" in tech_set),
-            target_rms_db=-18.0,
+            target_rms_db=-16.2 if match_original_levels_fx else -17.8,
         )
-        _emit("vocal_chops", "Vocal Sample Chops", "vocal_chops", "10_vocal_sample_chops.wav", vchop)
+        if wants_reverb:
+            vchop = apply_hall_reverb(vchop, sr=sr, rt60_s=reverb_rt60, wet=reverb_wet_eff, dry=0.82, seed=106)
+        _emit("vocal_chops", "Vocal & Harmony Loops", "vocal_chops", "10_vocal_sample_chops.wav", vchop)
+
+    str_src = buckets.get("strings")
+    if str_src is None and "strings_violin_loops" in tech_set:
+        str_src = pad_src
+    if "strings_violin_loops" in tech_set and str_src is not None and actions.get("strings") != "mute":
+        vln_layer = make_violin_swell_layers(
+            str_src,
+            sr=sr,
+            bpm=bpm,
+            bars=bars,
+            loop_bars=max(4, min(16, eff_loop_bars)),
+            target_rms_db=-19.2,
+            speed_mode=speed,
+        )
+        _emit("strings_violin_loops", "Violin & Strings Swells", "strings_swells", "11_violin_strings_swells.wav", vln_layer)
 
     return stems_out
 
