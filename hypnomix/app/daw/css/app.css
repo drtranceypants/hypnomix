@@ -4072,6 +4072,10 @@ button { cursor: default; }
 .rv-actions .seg button.on.a { background: var(--tx1); color: var(--bg0); box-shadow: none; }
 .rv-confirm { border: 1px solid var(--ai); background: var(--ai-2); border-radius: var(--r3); padding: var(--s4) var(--s5); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s4); }
 .rv-confirm span { color: var(--tx0); flex: 1; }
+.rv-protect-banner { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--bg2)); margin: 6px 12px; padding: 10px 14px; }
+.rv-protect-copy { font-size: 12px; line-height: 1.45; color: var(--tx0); flex: 1 1 320px; }
+.rv-protect-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rv-protected-pill { color: var(--warn) !important; border-color: var(--warn) !important; background: color-mix(in srgb, var(--warn) 12%, transparent) !important; font-weight: 600; }
 .rv-empty { margin: auto; text-align: center; color: var(--tx2); display: flex; flex-direction: column; gap: var(--s5); align-items: center; max-width: 360px; }
 .rv-empty h3 { margin: 0; color: var(--tx0); font-size: var(--fs-l); font-weight: 600; }
 @keyframes hxScanShimmer {

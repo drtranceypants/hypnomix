@@ -36,8 +36,15 @@ broader real-browser CI suite (continuing to bundle **Engine `0.6.0`**).
 - **Camelot Wheel & Harmonic Compass (`Options ▾ → Camelot Wheel & Harmonic Compass…` · `⌥⇧K`):** interactive 24-key
   SVG harmonic mixing wheel highlighting Energy Up (+1), Energy Down (-1), Relative Major/Minor, and Energy Boost (+2)
   transitions, with 1-click WebAudio diatonic chord auditioning and Sync to Song Key.
-- **Arrangement Sections Track (`⌥⇧A`):** color-coded song structure bar (Intro, Verse, Pre-Chorus, Chorus, Bridge,
-  Outro) with song templates, bar-accurate playhead jump & auto-loop, and section reorder/duplicate tools.
+- **Arrangement Sections Track (`⌥⇧A`) & Timeline Right-Click Section / Scene Capture:** color-coded song structure bar
+  (Intro, Verse, Pre-Chorus, Chorus, Bridge, Outro) with song templates, bar-accurate playhead jump & auto-loop, section
+  reorder/duplicate tools, and timeline-range right-click to **Create & Name Song Section** or **Add Range to Session
+  View Scene** in one click.
+- **BPM Speed Trainer & Practice Loop (`Options ▾ → BPM Speed Trainer…` · `⌥⇧B`):** gradually ramp session tempo from a
+  starting percentage (e.g. 60%) to 100% by configurable step increments every N loops for nailing tight takes.
+- **Review User-Edit Protection:** any manual mix or plugin adjustment you make after applying a review is automatically
+  tracked and protected — subsequent reviews never overwrite your manual changes via default **Apply All**, instead
+  showing a clear protection banner asking whether to **Allow AI Override** or **Keep My Edits**.
 - **VCA Faders & Gain Staging (`⌥⇧G`):** 4-bank VCA fader desk (Drums, Bass, Vocals, Synths) with auto-assignment,
   1-click -6 dB Mix Headroom Trim, pre-VCA mute preservation, and undoable level edits.
 - **Mix Notes & Timestamped Markers (`⌥⇧N`), Track Freeze Manager (`⌥⇧F`) & Track Auto-Organizer (`⌥⇧O`):** persistent
@@ -55,8 +62,10 @@ broader real-browser CI suite (continuing to bundle **Engine `0.6.0`**).
   (`test_button_corners.py`), Step Sequencer / Reference Deck / Strip Silence (`test_step_sequencer_browser.py`),
   Arrangement Sections / VCA / Mix Notes (`test_arranger_vca_notes_browser.py`), Chromatic Tuner & Signal Generator
   (`test_tuner_gen_browser.py`), Master Analyzer (`test_master_analyzer_browser.py`), Delay/Reverb BPM Calculator
-  (`test_tempo_calc_browser.py`), interactive menu/modal/DOM hygiene (`test_interactive_controls_ci_v180.py`), and
-  Node JS syntax + Option+Shift shortcut collision detection (`test_shortcuts_and_js_hygiene.py`).
+  (`test_tempo_calc_browser.py`), full 7-view × 8-menu `elementFromPoint` hit-testing (`test_full_app_7views_8menus_browser.py`),
+  Review User-Edit Protection (`test_review_user_edit_protection_browser.py`), interactive menu/modal/DOM hygiene
+  (`test_interactive_controls_ci_v180.py`), and Node JS syntax + Option+Shift shortcut collision detection
+  (`test_shortcuts_and_js_hygiene.py`).
 
 ### Changed
 - Tune & Align: playing the same preview again (switching Original/Tuned, replaying a note) answers at once from

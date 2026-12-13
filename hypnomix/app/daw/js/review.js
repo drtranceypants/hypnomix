@@ -42,6 +42,229 @@
     draw();
   }
 
+  /* ── User-Edit Protection: never silently overwrite manual changes made after a review ── */
+  const _PROTECT_PREFIX = 'hx.review.userEdits.v1:';
+  const _RP = {
+    sessionKey: '',
+    appliedAt: 0,
+    edits: [],           // [{ key, trackId, trackName, isMaster, param, family, label, ts }]
+    overrideIds: {},     // { [findingId]: true } — explicitly unlocked for current review only
+    dismissed: false,
+  };
+  function _rpSessionKey() {
+    const p = (R.st && R.st.session) || (S.session && (S.session.path || S.session.id || S.session.name)) || 'default';
+    return String(p || 'default');
+  }
+  function _rpLoad() {
+    const key = _rpSessionKey();
+    if (_RP.sessionKey === key) return;
+    _RP.sessionKey = key;
+    _RP.overrideIds = {};
+    _RP.dismissed = false;
+    try {
+      const raw = window.localStorage && window.localStorage.getItem(_PROTECT_PREFIX + key);
+      const parsed = raw ? JSON.parse(raw) : null;
+      _RP.appliedAt = (parsed && Number(parsed.appliedAt)) || 0;
+      _RP.edits = (parsed && Array.isArray(parsed.edits)) ? parsed.edits.slice(-64) : [];
+    } catch (_) {
+      _RP.appliedAt = 0;
+      _RP.edits = [];
+    }
+  }
+  function _rpSave() {
+    const key = _rpSessionKey();
+    _RP.sessionKey = key;
+    try {
+      if (window.localStorage) {
+        window.localStorage.setItem(_PROTECT_PREFIX + key, JSON.stringify({
+          appliedAt: _RP.appliedAt,
+          edits: _RP.edits.slice(-64),
+        }));
+      }
+    } catch (_) {}
+  }
+  function _rpParamFamily(rawParam, kind, title, device) {
+    const s = [rawParam, kind, title, device].filter(Boolean).join(' ').toLowerCase();
+    if (/\b(fader|faderdb|gain|clipgain|level|volume|trim|vocallevel|harmony|lufs|loudness)\b/.test(s)) return 'level';
+    if (/\b(pan|width|stereo)\b/.test(s)) return 'pan';
+    if (/\b(mute|solo|arm|send)\b/.test(s)) return 'routing';
+    if (/\b(tune|pitch|transpose)\b/.test(s)) return 'pitch';
+    if (/\b(edge|nudge|stack|timing|start|len|offs|fadein|fadeout|clip)\b/.test(s)) return 'timing';
+    if (/\b(device|devparam|devon|insert|plugin|eq|comp|limiter|mask|res|hiss|peak|deess|reverb|delay|ceiling|sidechain|dehiss)\b/.test(s)) return 'device';
+    return 'other';
+  }
+  function _rpTrackInfo(trackIdOrName) {
+    const raw = String(trackIdOrName || '').trim();
+    if (!raw) return { id: '', name: '', isMaster: false };
+    const tr = (HX.track && HX.track(raw)) || null;
+    if (tr) {
+      return {
+        id: String(tr.id || raw),
+        name: String(tr.name || '').trim(),
+        isMaster: !!(tr.isMaster || String(tr.id) === 'm' || /^master$/i.test(String(tr.name || ''))),
+      };
+    }
+    const all = (HX.allTracks && HX.allTracks()) || [];
+    const byName = all.find((t) => t && String(t.name || '').trim().toLowerCase() === raw.toLowerCase());
+    if (byName) {
+      return {
+        id: String(byName.id || ''),
+        name: String(byName.name || raw).trim(),
+        isMaster: !!(byName.isMaster || String(byName.id) === 'm' || /^master$/i.test(String(byName.name || ''))),
+      };
+    }
+    return {
+      id: raw,
+      name: raw,
+      isMaster: /^(m|master)$/i.test(raw),
+    };
+  }
+  function _rpRecordEdit(entry) {
+    _rpLoad();
+    if (!_RP.appliedAt) return;
+    if (!entry || entry.source === 'review' || entry.source === 'system') return;
+    const ops = Array.isArray(entry.ops) ? entry.ops : [];
+    let changed = false;
+    ops.forEach((op) => {
+      if (!op) return;
+      const param = String(op.param || '').trim();
+      if (!param || param === 'color' || param === 'name' || param === 'selected') return;
+      const info = _rpTrackInfo(op.trackId || op.track);
+      if (!info.id && !info.name) return;
+      const family = _rpParamFamily(param, '', entry.label || '', op.devId || '');
+      const key = (info.isMaster ? 'master' : (info.id || info.name.toLowerCase())) + ':' + family;
+      const idx = _RP.edits.findIndex((e) => e.key === key);
+      const rec = {
+        key,
+        trackId: info.id,
+        trackName: info.name || (info.isMaster ? 'Master' : info.id),
+        isMaster: info.isMaster,
+        param,
+        family,
+        label: String(entry.label || (info.name + ' ' + param)).trim(),
+        ts: Date.now(),
+      };
+      if (idx >= 0) _RP.edits[idx] = rec;
+      else _RP.edits.push(rec);
+      changed = true;
+    });
+    if (changed) {
+      _RP.dismissed = false;
+      _rpSave();
+    }
+  }
+  function _rpMarkReviewApplied() {
+    _rpLoad();
+    _RP.appliedAt = Date.now();
+    _rpSave();
+  }
+  function _rpOnNewScan() {
+    _rpLoad();
+    _RP.overrideIds = {};
+    _RP.dismissed = false;
+  }
+  function _rpMatchFinding(f) {
+    _rpLoad();
+    if (!_RP.appliedAt || !_RP.edits.length || !f) return null;
+    if (_RP.overrideIds[f.id]) return null;
+    const fTrackRef = f.engine_track || f.track || (f.fix && f.fix.track) || '';
+    const fInfo = _rpTrackInfo(fTrackRef);
+    const fFix = (f.fix && typeof f.fix === 'object') ? f.fix : {};
+    const fFamily = _rpParamFamily(
+      fFix.param || f.tool || '',
+      f.kind || f.category || '',
+      (f.title || f.problem || '') + ' ' + (fFix.label || (typeof f.fix === 'string' ? f.fix : '')),
+      fFix.device || ''
+    );
+    const fIsMaster = fInfo.isMaster || /\b(master|true[\s-]?peak|dbtp|limiter)\b/i.test(String(f.title || f.problem || ''));
+    for (let i = _RP.edits.length - 1; i >= 0; i--) {
+      const e = _RP.edits[i];
+      const sameTrack = (e.isMaster && fIsMaster)
+        || (e.trackId && fInfo.id && String(e.trackId) === String(fInfo.id))
+        || (e.trackName && fInfo.name && e.trackName.toLowerCase() === fInfo.name.toLowerCase());
+      if (!sameTrack) continue;
+      if (e.family === fFamily) return e;
+      if (e.isMaster && fIsMaster && (e.family === 'level' || e.family === 'device') && (fFamily === 'level' || fFamily === 'device')) return e;
+      if (e.family === 'other' || fFamily === 'other') return e;
+    }
+    return null;
+  }
+  function _rpIsProtected(f) {
+    return !!_rpMatchFinding(f);
+  }
+  function _rpProtectedList(findings) {
+    return (Array.isArray(findings) ? findings : []).filter((f) => _rpIsProtected(f));
+  }
+  function _rpAllowOverride(findings, onDone) {
+    const prot = _rpProtectedList(findings);
+    prot.forEach((f) => { _RP.overrideIds[f.id] = true; });
+    _RP.dismissed = false;
+    if (HX.toast) HX.toast('AI override unlocked for ' + prot.length + ' item' + (prot.length === 1 ? '' : 's') + ' — you can now approve or apply them', 3200);
+    if (typeof onDone === 'function') onDone();
+  }
+  function _rpKeepEdits(findings, skipFn, onDone) {
+    const prot = _rpProtectedList(findings);
+    _RP.dismissed = true;
+    if (typeof skipFn === 'function' && prot.length) skipFn(prot);
+    if (HX.toast) HX.toast('Kept your manual edits (' + prot.length + ' review item' + (prot.length === 1 ? '' : 's') + ' ignored)', 2800);
+    if (typeof onDone === 'function') onDone();
+  }
+  function _rpBuildBanner(findings, opts) {
+    const prot = _rpProtectedList(findings);
+    if (!prot.length || _RP.dismissed) return null;
+    const summaryBits = [];
+    const seen = new Set();
+    prot.forEach((f) => {
+      const m = _rpMatchFinding(f);
+      const bit = m ? (m.trackName + ' · ' + m.param) : (f.track || 'Track');
+      if (!seen.has(bit)) { seen.add(bit); summaryBits.push(bit); }
+    });
+    const listText = summaryBits.slice(0, 4).join(', ') + (summaryBits.length > 4 ? ' +' + (summaryBits.length - 4) + ' more' : '');
+    return h('div.rv-confirm.rv-protect-banner#rvUserEditProtectBanner', { role: 'status', 'aria-live': 'polite' },
+      h('span.rv-protect-copy', null,
+        h('b', null, '🔒 ' + prot.length + ' review item' + (prot.length === 1 ? ' was' : 's were') + ' ignored to protect your manual edits'),
+        ' (' + listText + '). Default Apply All will not overwrite your changes. Let the AI override them?'),
+      h('div.rv-protect-acts', null,
+        h('button.btn.sm#rvAllowAiOverride', {
+          type: 'button',
+          onclick: () => _rpAllowOverride(prot, opts && opts.onRedraw),
+        }, 'Allow AI Override (' + prot.length + ')'),
+        h('button.btn.ghost.sm#rvKeepUserEdits', {
+          type: 'button',
+          onclick: () => _rpKeepEdits(prot, opts && opts.onSkip, opts && opts.onRedraw),
+        }, 'Keep My Edits')));
+  }
+  if (HX.on) {
+    HX.on('edit', (entry) => _rpRecordEdit(entry));
+    HX.on('review', (ev) => {
+      if (ev && (ev.what === 'applied' || ev.what === 'liveapplied')) _rpMarkReviewApplied();
+    });
+    HX.on('session', () => _rpLoad());
+  }
+  HX.reviewProtection = {
+    isFindingProtected: _rpIsProtected,
+    matchFinding: _rpMatchFinding,
+    buildBanner: _rpBuildBanner,
+    getProtectedFindings: _rpProtectedList,
+    getProtectedEdits: () => { _rpLoad(); return _RP.edits.slice(); },
+    markReviewApplied: _rpMarkReviewApplied,
+    onNewScan: _rpOnNewScan,
+    allowOverride: (ids) => {
+      (Array.isArray(ids) ? ids : []).forEach((id) => { _RP.overrideIds[id] = true; });
+    },
+    reset: () => {
+      _RP.appliedAt = 0;
+      _RP.edits = [];
+      _RP.overrideIds = {};
+      _RP.dismissed = false;
+      _rpSave();
+    },
+    getState: () => {
+      _rpLoad();
+      return { sessionKey: _RP.sessionKey, appliedAt: _RP.appliedAt, edits: _RP.edits.slice(), overrideIds: Object.assign({}, _RP.overrideIds), dismissed: _RP.dismissed };
+    },
+  };
+
   function buildListenerMixMasterSummary(findings, models, extraNotes) {
     const items = Array.isArray(findings) ? findings : [];
     const modelList = Array.isArray(models) ? models : [];
@@ -480,6 +703,7 @@
   async function loadFindings(dir) {
     const keep = R.data && list()[R.cur] && list()[R.cur].id;
     R.data = await api.get('/api/dawreview/findings?' + qs({ dir }));
+    _rpOnNewScan();
     R.applied = {}; (R.data.applied || []).forEach((id) => (R.applied[id] = true));   /* from the scan's fix-log.md */
     R.liveApplied = (R.data && R.data.live_applied) || {};
     R.ev = {};
@@ -1298,7 +1522,7 @@
     if (R.busy || !R.data) return;
     R.confirm = null; R.err = '';
     const L = list();
-    const inScope = (f) => isGroupIncluded(groupKeyOf(f));
+    const inScope = (f) => isGroupIncluded(groupKeyOf(f)) && !_rpIsProtected(f);
     let curLiveReady = L.filter((f) => inScope(f) && decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
     let curOffline = L.filter((f) => inScope(f) && appliable(f) && !canApplyLive(f));
     const curOpenFixable = L.filter((f) => inScope(f) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && decOf(f) !== 'approve');
@@ -1551,13 +1775,16 @@
   function renderRow(f, i) {
     const t = trackOf(f), st = statusOf(f), amt = amountOf(f);
     const live = isLiveApplied(f);
+    const protMatch = _rpMatchFinding(f);
     const curEntry = R.data && R.data.decisions && R.data.decisions[f.id];
     const qAns = (f.handling === 'question' || f.applies === 'answer') && curEntry && typeof curEntry === 'object' ? String(curEntry.note || '') : '';
     const pillText = live
       ? ('✓ Applied (' + liveStrengthOf(f) + '%)')
-      : qAns
-        ? ('✓ ' + (qAns === 'both' ? 'Both' : qAns === 'leave' ? 'As sung' : qAns))
-        : (st === 'approved' && isScalableItem(f) && amt < 100 ? st + ' @' + amt + '%' : st);
+      : protMatch
+        ? '🔒 User edit'
+        : qAns
+          ? ('✓ ' + (qAns === 'both' ? 'Both' : qAns === 'leave' ? 'As sung' : qAns))
+          : (st === 'approved' && isScalableItem(f) && amt < 100 ? st + ' @' + amt + '%' : st);
     const rowSlider = isScalableItem(f)
       ? h('div.rv-row-str', {
           onclick: (e) => e.stopPropagation(),
@@ -1578,7 +1805,7 @@
       h('div.ti', null, h('b', null, cleanText(f.problem)), h('small', null, cleanText(f.fix || ''))),
       h('span.tk', null, h('i', { style: { background: t ? t.color : 'var(--line2)' } }), f.engine_track || f.track || ''),
       h('span.at', null, fmtAt(f.at_s)),
-      h('span.pill.' + st, live ? { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } } : null, pillText),
+      h('span.pill.' + st + (protMatch ? '.rv-protected-pill' : ''), live ? { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } } : (protMatch ? { title: 'Ignored by Apply All to protect your manual edit: ' + protMatch.label } : null), pillText),
       rowSlider);
   }
 
@@ -1638,10 +1865,10 @@
     root = el; el.innerHTML = '';
     const L = list(), nApp = approvedN();
     const groups = L.length ? buildGroups(L) : [];
-    const fixableOpen = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && decOf(f) !== 'approve');
+    const fixableOpen = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && !_rpIsProtected(f) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && decOf(f) !== 'approve');
     const rejectableOpen = L.filter((f) => !R.applied[f.id] && !isLiveApplied(f) && decOf(f) !== 'skip');
-    const liveReady = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
-    const offlineOnly = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && appliable(f) && !canApplyLive(f));
+    const liveReady = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && !_rpIsProtected(f) && decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
+    const offlineOnly = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && !_rpIsProtected(f) && appliable(f) && !canApplyLive(f));
     const liveAppliedCount = Object.keys(R.liveApplied || {}).length;
     const actionableApproved = liveReady.length + offlineOnly.length;
     const applyAllCount = actionableApproved > 0
@@ -1845,6 +2072,11 @@
           }, h('span', null, `Mastering Recommendations (${masterCount})`), h('span', { style: { opacity: '0.75' } }, R.masterRecsOpen ? '▴' : '▾')),
           R.masterRecsOpen ? h('ul.rv-rec-list', null, realSum.masteringRecs.map((item) => h('li', null, noTicks(item)))) : null)));
     el.append(h('div.rv-reports#rvRealListenerSummary', null, sumHeader, sumBody));
+    const protectBanner = _rpBuildBanner(L, {
+      onRedraw: () => draw(),
+      onSkip: (items) => decideBatch(items.map((f) => f.id), 'skip', undefined, false),
+    });
+    if (protectBanner) el.append(protectBanner);
     const recsCard = HX.reviewRecs && HX.reviewRecs.card(R.data, { draw });       /* Quick Mix & Master: the plug-in checklist (review_recs.js) */
     if (recsCard) el.append(recsCard);
 
@@ -2239,6 +2471,10 @@
 (function () {
   'use strict';
   const HX = window.HX, S = HX.S, h = HX.h;
+  const _rpIsProtected = (f) => !!(HX.reviewProtection && HX.reviewProtection.isFindingProtected(f));
+  const _rpMatchFinding = (f) => (HX.reviewProtection ? HX.reviewProtection.matchFinding(f) : null);
+  const _rpOnNewScan = () => { if (HX.reviewProtection) HX.reviewProtection.onNewScan(); };
+  const _rpBuildBanner = (items, opts) => (HX.reviewProtection ? HX.reviewProtection.buildBanner(items, opts) : null);
   let root, cur = 0, editing = false, confirm = null, scanning = false,
     viewMode = 'grouped', openGroups = {}, groupPct = {}, itemPct = {}, mockItemOverrides = {}, globalPct = 100, mockLiveApplied = {}, mockSnapSaved = false,
     mockMoreOpen = false, localMenuOpen = false;
@@ -2441,8 +2677,8 @@
   }
   function applyMockAll() {
     leave(S.findings[cur]);
-    let todo = S.findings.filter((f) => (f.status === 'approved' || f.status === 'changed') && (!mockIsLiveApplied(f) || mockIsLiveDirty(f)));
-    const openItems = S.findings.filter((f) => f.status !== 'applied' && f.status !== 'approved' && f.status !== 'changed' && f.status !== 'skipped');
+    let todo = S.findings.filter((f) => !_rpIsProtected(f) && (f.status === 'approved' || f.status === 'changed') && (!mockIsLiveApplied(f) || mockIsLiveDirty(f)));
+    const openItems = S.findings.filter((f) => !_rpIsProtected(f) && f.status !== 'applied' && f.status !== 'approved' && f.status !== 'changed' && f.status !== 'skipped');
     if (!todo.length && !Object.keys(mockLiveApplied).length && openItems.length) {
       openItems.forEach((f) => {
         const p = mockPctOf(f);
@@ -3162,7 +3398,8 @@
       if (bar) bar.style.width = ((k / stages.length) * 100).toFixed(0) + '%';
       if (lab) lab.textContent = stages[Math.min(k, stages.length - 1)] + '…';
       if (k++ < stages.length) return setTimeout(tick, 140 + Math.random() * 110);
-      scanning = false; S.scanned = true; cur = 0; openGroups = {}; groupPct = {}; itemPct = {};
+      scanning = false; S.scanned = true; cur = 0; openGroups = {}; groupPct = {}; itemPct = {}; mockLiveApplied = {}; mockSnapSaved = false;
+      _rpOnNewScan();
       const hasTinyMu = useAi && models.some((m) => m.id === 'tinymu-229m');
       const hasMir = useAi && models.some((m) => m.id === 'mir-pipeline');
       const tinymuCount = (hasTinyMu || hasMir) ? applyTinyMuSectionsToArrangement(hasTinyMu ? 'tinymu-229m' : 'mir-pipeline') : 0;
@@ -3440,9 +3677,12 @@
   function renderMockRow(f, i) {
     const t = trackOf(f), pct = mockPctOf(f);
     const live = mockIsLiveApplied(f);
+    const protMatch = _rpMatchFinding(f);
     const pillText = live
       ? ('✓ Applied (' + mockLiveStrength(f) + '%)')
-      : ((f.status === 'approved' || f.status === 'changed') && pct < 100 ? f.status + ' @' + pct + '%' : f.status);
+      : protMatch
+        ? '🔒 User edit'
+        : ((f.status === 'approved' || f.status === 'changed') && pct < 100 ? f.status + ' @' + pct + '%' : f.status);
     const rowSlider = (f && f.fix)
       ? h('div.rv-row-str', {
           onclick: (e) => e.stopPropagation(),
@@ -3460,7 +3700,7 @@
       h('div.ti', null, h('b', null, String(f.title || '').replace(/`([^`]*)`/g, '$1')), h('small', null, f.fix.label + ' · ' + fmtAmt(f))),
       h('span.tk', null, h('i', { style: { background: t.color } }), t.name),
       h('span.at', null, barStr(f.at)),
-      h('span.pill.' + f.status, live ? { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } } : null, pillText),
+      h('span.pill.' + f.status + (protMatch ? '.rv-protected-pill' : ''), live ? { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } } : (protMatch ? { title: 'Ignored by Apply All to protect your manual edit: ' + protMatch.label } : null), pillText),
       rowSlider);
   }
 
@@ -3479,9 +3719,9 @@
     root.innerHTML = '';
     const nApp = count(['approved', 'changed']);
     const groups = S.findings.length ? mockBuildGroups() : [];
-    const approvableOpen = S.findings.filter((f) => f.status !== 'applied' && f.status !== 'approved' && f.status !== 'changed');
+    const approvableOpen = S.findings.filter((f) => !_rpIsProtected(f) && f.status !== 'applied' && f.status !== 'approved' && f.status !== 'changed');
     const rejectableOpen = S.findings.filter((f) => f.status !== 'applied' && f.status !== 'skipped');
-    const mockLiveTodo = S.findings.filter((f) => (f.status === 'approved' || f.status === 'changed') && (!mockIsLiveApplied(f) || mockIsLiveDirty(f)));
+    const mockLiveTodo = S.findings.filter((f) => !_rpIsProtected(f) && (f.status === 'approved' || f.status === 'changed') && (!mockIsLiveApplied(f) || mockIsLiveDirty(f)));
     const mockLiveCount = Object.keys(mockLiveApplied).length;
     const mockApplyAllCount = mockLiveTodo.length > 0
       ? mockLiveTodo.length
@@ -3676,6 +3916,11 @@
       }
       root.append(h('div.rv-reports#rvListenerReports', null, repTabs, repBody));
     }
+    const mockProtectBanner = _rpBuildBanner(S.findings, {
+      onRedraw: () => render(),
+      onSkip: (items) => mockDecideBatch(items.map((f) => ({ f })), 'skipped', undefined, false),
+    });
+    if (mockProtectBanner) root.append(mockProtectBanner);
 
     const list = h('div.rv-list');
     if (viewMode === 'list') {
