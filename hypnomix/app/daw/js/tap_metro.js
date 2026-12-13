@@ -8,7 +8,7 @@
   'use strict';
   const HX = window.HX;
   if (!HX) return;
-  const h = HX.h;
+  const h = (...args) => HX.h(...args);
 
   const METERS = {
     '4/4': { beats: 4, label: '4/4' },

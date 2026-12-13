@@ -92,9 +92,12 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
         errors: list[str] = []
         page.on("pageerror", lambda err: errors.append(str(err)))
         try:
-            page.goto(self.url, wait_until="networkidle")
-            page.wait_for_selector("#viewTabs", timeout=10000)
-            page.wait_for_timeout(500)
+            page.goto(self.url, wait_until="load")
+            page.wait_for_function(
+                "() => !!(window.HX && typeof HX.h === 'function' && HX.S && HX.S.session && HX.chordPads && HX.tapMetro && HX.sendMatrix && HX.sessionDiag && HX.modularPlugin)",
+                timeout=15000,
+            )
+            page.wait_for_timeout(300)
 
             # 1. Chord Pads: Insert to MIDI Track produces valid {t, len, pitch, vel} notes
             cp_res = page.evaluate("""() => {

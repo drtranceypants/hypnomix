@@ -1159,8 +1159,6 @@
   /* ── mock region effects (region_fx_* tools, used until the engine side is accepted) ── */
   /* region-effect stand-ins with parameters (offline Clip effects picker); HX.MOCK_PLUGINS is the scanned list */
   HX.MOCK_FX_PLUGINS = [
-    { pluginId: 'hx:modular-rack', name: 'Modular Rack', type: 'Built-in', typeLabel: 'Built-in', creator: 'HypnoDAW', isEffect: false, isInstrument: true, needsMidiInput: true, isModularPlugin: true,
-      params: [P('Cutoff', 1200, 40, 14000, 'Hz', { log: true }), P('Resonance', 35, 0, 100, '%'), P('Drive', 15, 0, 100, '%'), P('Mix', 100, 0, 100, '%')] },
     { pluginId: 'lv2:urn:ardour:a-eq', name: 'ACE EQ', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,
       params: [P('Low', 0, -15, 15, 'dB'), P('Mid', 0, -15, 15, 'dB'), P('High', 0, -15, 15, 'dB'), P('Out', 0, -12, 12, 'dB')] },
     { pluginId: 'lv2:urn:ardour:a-comp', name: 'ACE Compressor', type: 'LV2', typeLabel: 'LV2', creator: 'HypnoMix', isEffect: true, isInstrument: false, needsMidiInput: false,

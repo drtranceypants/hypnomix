@@ -7,7 +7,7 @@
   'use strict';
   const HX = window.HX;
   if (!HX) return;
-  const h = HX.h;
+  const h = (...args) => HX.h(...args);
 
   const SHARP_NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const FLAT_NOTES  = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
