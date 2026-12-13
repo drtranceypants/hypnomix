@@ -1016,7 +1016,7 @@ class ArrangerFrontendTests(unittest.TestCase):
         self.assertEqual(out["parts"]["Outro"], "Outro")
         self.assertEqual(out["parts"]["The End"], "Outro")
         self.assertEqual(out["parts"]["Chorus 2"], "Chorus")
-        self.assertEqual(out["parts"]["Pre-Chorus"], "Chorus")
+        self.assertEqual(out["parts"]["Pre-Chorus"], "Pre-Chorus")
         self.assertEqual(out["parts"]["Main Drop"], "Chorus")
         self.assertEqual(out["parts"]["Break 1"], "Bridge")
         self.assertEqual(out["parts"]["Guitar Solo"], "Bridge")
