@@ -164,15 +164,61 @@ class InteractiveControlsCIGate(unittest.TestCase):
         page.wait_for_timeout(120)
         self.assertFalse(page.evaluate("HX.exportDialog.isOpen()"))
 
-        # 4. Command Palette indexes all 3 new v1.8.0 tools (strictly non-vacuous)
+        # 4. Command Palette indexes all new v1.8.0 studio tools (strictly non-vacuous)
         page.evaluate("HX.commandPalette.open('')")
         page.wait_for_selector("#cmdPaletteInput", timeout=5000)
-        for query in ("Step Sequencer", "Reference Track", "Strip Silence"):
+        for query in (
+            "Step Sequencer",
+            "Reference Track",
+            "Strip Silence",
+            "Mix Snapshots",
+            "Frequency & EQ",
+            "Monitor Translation",
+            "BPM Speed Trainer",
+        ):
             page.fill("#cmdPaletteInput", query)
             page.wait_for_timeout(80)
             res_text = page.locator("#cmdPaletteOverlay .cmdp-list").inner_text()
             self.assertIn(query, res_text, f"Command Palette did not return '{query}'")
         page.keyboard.press("Escape")
+
+        # 5. WKWebView-safe HX.promptDialog E2E (Enter resolves value, Escape resolves null, HX.modalOpen true)
+        page.evaluate("() => { window.__p1 = HX.promptDialog({ title: 'Test Prompt', defaultValue: '12' }); }")
+        page.wait_for_selector("#hxPromptDialogInput", state="visible", timeout=3000)
+        self.assertTrue(page.evaluate("HX.modalOpen()"), "HX.modalOpen() must be true while promptDialog is open")
+        page.fill("#hxPromptDialogInput", "42")
+        page.click("#hxPromptDialogOk")
+        self.assertEqual(page.evaluate("() => window.__p1"), "42")
+
+        page.evaluate("() => { window.__p2 = HX.promptDialog({ title: 'Cancel Test', defaultValue: '99' }); }")
+        page.wait_for_selector("#hxPromptDialogInput", state="visible", timeout=3000)
+        page.keyboard.press("Escape")
+        self.assertIsNone(page.evaluate("() => window.__p2"))
+
+        # 6. Monitor Translation & Mono Check E2E
+        page.evaluate("HX.monitorTranslate.open()")
+        page.wait_for_selector("#hxMonitorTranslate:not([hidden])", timeout=3000)
+        page.click('#hxMonitorTranslate button[data-profile="phone"]')
+        self.assertIn("Mono playback", page.locator("#hxMonitorTranslate .hx-mt-tips").inner_text())
+        self.assertTrue(page.evaluate("HX.cueMon.getState().mono"), "Phone profile should engage Mono sum")
+        page.click('#hxMonitorTranslate button[data-profile="studio"]')
+        self.assertFalse(page.evaluate("HX.cueMon.getState().mono"), "Studio profile should restore Stereo")
+        page.evaluate("HX.monitorTranslate.close()")
+        self.assertTrue(page.locator("#hxMonitorTranslate").is_hidden())
+
+        # 7. BPM Speed Trainer preserves original songBpm across close/reopen
+        orig_bpm = page.evaluate("() => Number((HX.S && HX.S.session && HX.S.session.tempo) || 120)")
+        page.evaluate("HX.speedTrainer.open()")
+        page.wait_for_selector("#hxSpeedTrainerDrawer:not([hidden])", timeout=3000)
+        page.locator("#hxSpeedTrainerDrawer button", has_text="50%").click()
+        page.wait_for_timeout(80)
+        page.evaluate("HX.speedTrainer.close()")
+        page.evaluate("HX.speedTrainer.open()")
+        page.click("#hxStRestoreBtn")
+        page.wait_for_timeout(80)
+        restored_bpm = page.evaluate("() => Number((HX.S && HX.S.session && HX.S.session.tempo) || 0)")
+        self.assertAlmostEqual(restored_bpm, orig_bpm, places=1)
+        page.evaluate("HX.speedTrainer.close()")
 
         self.assertEqual(errors, [], f"Runtime errors:\n" + "\n".join(errors))
 
