@@ -244,6 +244,9 @@
     add('act:sessionDiag', 'Studio', 'Session Diagnostics & Latency Manager', 'Inspect per-track plugin counts, latency (ms), bypassed devices, solos, and Low-Latency toggle', '⌥⇧I', 'session diagnostics latency cpu plugins audit performance manager', () => {
       if (HX.sessionDiag && typeof HX.sessionDiag.toggle === 'function') HX.sessionDiag.toggle();
     });
+    add('act:sendMatrix', 'Studio', 'Send & Sidechain Routing Matrix', 'Console matrix of Track → Return sends (dB, Pre/Post) plus 1-click Kick→Bass & Vocal sidechain ducking', '⌥⇧Y', 'send matrix sidechain routing bus return ducking kick bass reverb', () => {
+      if (HX.sendMatrix && typeof HX.sendMatrix.toggle === 'function') HX.sendMatrix.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });

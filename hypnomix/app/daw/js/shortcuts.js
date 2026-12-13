@@ -481,6 +481,7 @@
     { group: 'Studio Tools', label: 'Frequency & EQ Reference', keys: '⌥⇧E', binds: ['Alt+Shift+E'] },
     { group: 'Studio Tools', label: 'Monitor Translation & Mono Check', keys: '⌥⇧L', binds: ['Alt+Shift+L'] },
     { group: 'Studio Tools', label: 'Session Diagnostics & Latency Manager', keys: '⌥⇧I', binds: ['Alt+Shift+I'] },
+    { group: 'Studio Tools', label: 'Send & Sidechain Routing Matrix', keys: '⌥⇧Y', binds: ['Alt+Shift+Y'] },
     { group: 'Studio Tools', label: 'Strip Silence & Dynamic Split', keys: '⌃X', binds: ['Ctrl+X'] },
 
     /* Browser */

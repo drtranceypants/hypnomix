@@ -14,6 +14,7 @@ Export, 13-theme WCAG contrast polish, uniform button corners across every DAW l
 broader real-browser CI suite (continuing to bundle **Engine `0.6.0`**).
 
 ### Added
+- **Send & Sidechain Routing Matrix (`Options ▾ → Send & Sidechain Matrix…` · `⌥⇧Y`):** compact console grid of Track → Return sends with undoable dB sliders, Pre/Post fader toggles, 1-click Sidechain Ducking presets (`Kick → Bass`, `Vocal → Keys`, `Vocal → Reverb`), and batch `All Post-Fader` / `Reset Sends`.
 - **Session Diagnostics & Latency Manager (`Options ▾ → Session Diagnostics & Latency…` · `⌥⇧I`):** live per-track overview of clip counts, active/bypassed plugins, latency (ms/samples), solo/mute hygiene, sortable track table, and 1-click Low-Latency Mode & Clear Solos actions.
 - **Modular Rack as a Standard Plug-in + Compact Eurorack Layout + Top-Bar `Remix` Tab:** Modular Rack is now a standard built-in instrument plug-in (accessible from Library → Instruments, Device Picker, `Tools ▾`, and `Create ▾`) that opens full-screen with compact modules showing both main rows at once and can be dragged down (or toggled) to dock in the lower half of the screen. The top bar now reserves `Remix` (`⌘8`) in its place.
 - **Polyrhythmic Step Sequencer (`Steps` in the status bar · `⌥⇧Q`):** tactile 8-row drum & synth pattern grid with
