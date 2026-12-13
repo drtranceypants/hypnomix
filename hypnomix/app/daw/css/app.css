@@ -2572,11 +2572,12 @@ button { cursor: default; }
 }
 .dj-knob-dial-row {
   width: 100%;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 58px;
+  min-height: 62px;
+  padding: 6px 0 4px;
 }
 .dj-knob-dial-row.has-side {
   gap: 6px;
@@ -2623,7 +2624,7 @@ button { cursor: default; }
 .dj-knob-val { font-variant-numeric: tabular-nums; color: var(--acc); font-weight: 700; font-size: 10.5px; white-space: nowrap; flex-shrink: 0; }
 .dj-cc { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; font-size: 10.5px; font-weight: 700; padding: 1px 4px; border-radius: 4px; background: var(--bg1); background: color-mix(in srgb, #f5a623 25%, var(--bg1)); color: #f5a623; border: 1px solid rgba(245, 166, 35, 0.5); border: 1px solid color-mix(in srgb, #f5a623 50%, transparent); }
 .dj-knob input[type="range"] { width: 100%; height: 20px; accent-color: var(--acc); cursor: pointer; }
-.dj-knob-opts { width: 100%; display: flex; flex-direction: column; gap: 3px; margin-top: 0; flex-shrink: 0; }
+.dj-knob-opts { width: 100%; display: flex; flex-direction: column; gap: 3px; margin-top: auto; flex-shrink: 0; }
 .dj-knob-sub { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; margin-top: 0; }
 .dj-knob-sub.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dj-knob-sub.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -7619,19 +7620,19 @@ button.pg-h:hover .pg-chev {
 }
 
 .top-engine {
-  padding: 2px 3px;
-  border-radius: 999px;
-  background: var(--bg0);
-  background: color-mix(in srgb, var(--bg0) 78%, var(--bg1));
-  border: 1px solid var(--line);
-  box-shadow: inset 0 1px 2px rgba(0,0,0,.35), 0 1px 0 var(--hl-top);
+  padding: 0;
+  gap: 4px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 .top-engine .connect {
   min-width: calc(24px * var(--ui-scale));
   height: calc(24px * var(--ui-scale));
   padding: 0 7px;
   justify-content: center;
-  border-radius: 999px;
+  border-radius: var(--r2, 5px);
 }
 
 #topMasterMeter {
@@ -7641,8 +7642,6 @@ button.pg-h:hover .pg-chev {
   box-shadow: inset 0 1px 2px rgba(0,0,0,.35), 0 1px 0 var(--hl-top);
 }
 
-[data-theme="light"] .top-engine,
-[data-theme="paper"] .top-engine,
 [data-theme="light"] #topMasterMeter,
 [data-theme="paper"] #topMasterMeter {
   background: var(--bg0);

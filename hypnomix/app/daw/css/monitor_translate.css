@@ -41,6 +41,7 @@
   background: var(--bg2);
   color: var(--tx1);
   cursor: pointer;
+  white-space: nowrap;
 }
 .hx-mt-chip.on { border-color: var(--acc); background: var(--acc-bg); color: var(--tx0); font-weight: 600; }
 .hx-mt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }

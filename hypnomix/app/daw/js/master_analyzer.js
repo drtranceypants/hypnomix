@@ -347,7 +347,7 @@
         return;
       }
     }
-    if (elModeTag) elModeTag.textContent = state.isLive ? 'LIVE ENGINE' : 'DEMO PREVIEW';
+    if (elModeTag) elModeTag.textContent = state.isLive ? 'LIVE' : 'DEMO';
     if (elM) elM.textContent = state.lufsM <= -59 ? '-∞' : state.lufsM.toFixed(1);
     if (elS) elS.textContent = state.lufsS <= -59 ? '-∞' : state.lufsS.toFixed(1);
     if (elTp) {
@@ -376,7 +376,7 @@
     elCorr = h('span.hx-ma-kpi-v.good#hxMaCorr', null, '+1.00');
     elWidth = h('span.hx-ma-kpi-v#hxMaWidth', null, '0%');
     elCorrThumb = h('div.hx-ma-corr-thumb#hxMaCorrThumb');
-    elModeTag = h('span.hx-ma-badge#hxMaModeTag', null, 'DEMO PREVIEW');
+    elModeTag = h('span.hx-ma-badge#hxMaModeTag', { title: 'Live Engine Metering when connected, Demo Preview otherwise' }, 'DEMO');
 
     specCanvas = h('canvas.hx-ma-canvas#hxMaSpecCanvas');
     gonioCanvas = h('canvas.hx-ma-canvas#hxMaGonioCanvas');
@@ -404,7 +404,7 @@
 
     drawer = h('aside.hx-ma-drawer#hxMasterAnalyzerDrawer', { role: 'region', 'aria-label': 'Master Analyzer and Loudness Studio', hidden: true },
       h('div.hx-ma-head', null,
-        h('div.hx-ma-title', null, 'Master Analyzer & Loudness Studio', h('span.hx-ma-badge', null, '⌥⇧M'), elModeTag),
+        h('div.hx-ma-title', null, 'Master Analyzer', h('span.hx-ma-badge', null, '⌥⇧M'), elModeTag),
         h('div.hx-ma-controls', null,
           curveSel,
           freezeBtn,

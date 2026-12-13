@@ -2196,12 +2196,12 @@
 .hx-ov-mbar { width: 160px; height: 10px; background: var(--m-bg, #101317); border-radius: 4px; overflow: hidden; }
 .hx-ov-mbar i { display: block; height: 100%; background: linear-gradient(90deg, var(--m-lo, #6cc488) 0%, var(--m-mid, #dcc35a) 78%, var(--m-hi, #e85a48) 100%); }
 
-/* Uniform pill height & alignment for CPU, LL, and Engine/Demo status pills */
+/* Uniform height, corners & alignment for CPU, LL, and Engine/Demo status buttons */
 .top-engine {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 1px 3px;
+  gap: 4px;
+  padding: 0;
 }
 
 .top-engine .cpu-meter,
@@ -2215,7 +2215,7 @@
   justify-content: center;
   padding-top: 0 !important;
   padding-bottom: 0 !important;
-  border-radius: 999px;
+  border-radius: var(--r2, 5px);
   line-height: 1;
   vertical-align: middle;
 }
