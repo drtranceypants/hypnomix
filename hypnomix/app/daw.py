@@ -5717,8 +5717,8 @@ def slice_pad_instrument_post(body):
             return 400, {"error": f"invalid samples payload: {e}"}
         if arr.ndim == 1:
             arr = arr[:, None]
-        if arr.shape[0] < 64:
-            return 400, {"error": "samples buffer is too short to slice into pads"}
+        if arr.ndim != 2 or arr.shape[0] < 64 or arr.shape[1] < 1 or arr.shape[1] > 2:
+            return 400, {"error": "samples must be a 1D or 2D mono/stereo array with at least 64 frames"}
         arr = CA.peak_guard(arr, ceiling_db=-0.5, sr=sr).astype(np.float32)
         tmp_src = out_root / f"_capture_{PS._slug(clip_name or 'live')}_{uuid.uuid4().hex[:6]}.wav"
         CA.save(tmp_src, arr, sr, bits=24, overwrite=True)

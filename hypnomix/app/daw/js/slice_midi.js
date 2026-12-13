@@ -219,7 +219,7 @@
       String(z.path || '').replace(/[\r\n|]/g, ''),
       z.loKey, z.hiKey, z.rootKey,
       0, 127, 0, 0,
-      0, 0, 0,
+      z.gainDb || 0, z.pan || 0, z.tuneCents || 0,
       z.start, z.end, 0,
     ].join('|')).join('\n');
   }
@@ -418,7 +418,7 @@
             id: String(track.id),
             pluginIndex,
             propertyUri: SAMPLER_ZONES_URI,
-            value: serializeSliceZones(plan.zones) || '\n',
+            value: plan.zonesText || serializeSliceZones(plan.zones) || '\n',
             valueType: 'string',
           });
         }
@@ -736,7 +736,10 @@
     let manifest = null;
 
     const hasAudioInput = !!(clipPath || o.samples_b64 || o.samples);
-    if (HX.post && hasAudioInput) {
+    const postFn = (HX.api && typeof HX.api.post === 'function')
+      ? (u, b) => HX.api.post(u, b)
+      : (typeof HX.post === 'function' ? HX.post : null);
+    if (postFn && hasAudioInput) {
       let lastErr = '';
       try {
         const payload = {
@@ -746,6 +749,8 @@
           base_note: BASE_SLICE_NOTE,
           clip_name: clipName,
         };
+        const sessDir = typeof resolveSessionDir === 'function' ? resolveSessionDir() : '';
+        if (sessDir) payload.session_dir = sessDir;
         if (o.samples_b64) {
           payload.samples_b64 = o.samples_b64;
           payload.channels = Number(o.channels) || 1;
@@ -756,7 +761,7 @@
         } else {
           payload.path = clipPath;
         }
-        const res = await HX.post('/api/daw/slice-pad-instrument', payload);
+        const res = await postFn('/api/daw/slice-pad-instrument', payload);
         if (res && res.ok && Array.isArray(res.pads)) manifest = res;
         else if (res && res.error) lastErr = String(res.error);
       } catch (e) {

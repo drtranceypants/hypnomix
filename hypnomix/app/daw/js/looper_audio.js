@@ -3910,6 +3910,10 @@
       getInputLevels,
       getSlotPhase,
       getSlotPeaks,
+      getSlotBuffer: (idx) => {
+        const s = slots[clamp(idx != null ? idx : config.selectedSlot, 0, slots.length - 1)];
+        return (s && s.audioBuffer) ? s.audioBuffer : null;
+      },
       getState,
       writeAutosaveNow,
       restoreAutosave,

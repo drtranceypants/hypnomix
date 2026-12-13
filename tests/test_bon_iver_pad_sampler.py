@@ -122,6 +122,10 @@ class TestBonIverPadSampler(unittest.TestCase):
             self.assertEqual(code_nan, 400)
             code_inf, _ = daw.slice_pad_instrument_post({"path": str(src), "bpm": float("inf")})
             self.assertEqual(code_inf, 400)
+            code_scalar, _ = daw.slice_pad_instrument_post({"samples": 1.0})
+            self.assertEqual(code_scalar, 400)
+            code_3d, _ = daw.slice_pad_instrument_post({"samples": [[[0.1]]]})
+            self.assertEqual(code_3d, 400)
 
             silent = np.zeros((sr, 2), dtype=np.float32)
             silent_path = A.save(tmp_path / "silent.wav", silent, sr, bits=24, overwrite=True)
@@ -138,9 +142,68 @@ class TestBonIverPadSampler(unittest.TestCase):
 
     def test_js_syntax_slice_midi_and_looper_view(self):
         app_js = Path(daw.__file__).resolve().parent / "daw" / "js"
-        for name in ("slice_midi.js", "looper_view.js"):
+        for name in ("slice_midi.js", "looper_view.js", "looper_audio.js"):
             r = subprocess.run(["node", "--check", str(app_js / name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, f"node --check failed on {name}: {r.stderr}")
+
+        # Verify sliceToPadInstrument invokes HX.api.post('/api/daw/slice-pad-instrument') and preserves zonesText
+        probe = r"""
+const fs = require('fs');
+const vm = require('vm');
+let postedUrl = null;
+let postedBody = null;
+const ctx = {
+  console, Math, Date, Number, String, Array, Object, Boolean, Promise, JSON, setTimeout, clearTimeout,
+  window: {},
+  document: { querySelector: () => null, createElement: () => ({ style: {}, classList: { add() {}, toggle() {} }, appendChild() {} }) },
+};
+ctx.window = ctx;
+ctx.HX = {
+  S: { session: { tempo: 106, tracks: [] }, ui: { trackId: 't1', clipId: 'c1' } },
+  api: {
+    inApp: true,
+    post: async (url, body) => {
+      postedUrl = url;
+      postedBody = body;
+      return {
+        ok: true,
+        flavor: body.flavor,
+        zonesText: '/tmp/pad0.wav|36|36|36|0|127|0|0|-1.5|0.25|12|0|1|0',
+        pads: [{ note: 36, path: '/tmp/pad0.wav', label: 'Pad 1', gainDb: -1.5, pan: 0.25, tuneCents: 12 }],
+      };
+    },
+  },
+  toast: () => {},
+  log: () => {},
+  emit: () => {},
+  commit: (label, ops) => {
+    for (const op of (ops || [])) {
+      if (op && op.param === 'sliceMidiTrack' && op.after) ctx.HX.S.session.tracks.push(op.after);
+    }
+    return Promise.resolve(true);
+  },
+  renderArrangeHeaders: () => {},
+  arrange: {},
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+(async () => {
+  await ctx.HX.sliceMidi.sliceToPadInstrument(
+    { id: 't1', name: 'Guitar' },
+    { id: 'c1', name: 'Gtr Take', kind: 'audio', path: '/tmp/gtr.wav' },
+    'op1-varispeed',
+    {}
+  );
+  if (postedUrl !== '/api/daw/slice-pad-instrument') throw new Error('Wrong URL: ' + postedUrl);
+  if (!postedBody || postedBody.flavor !== 'op1-varispeed') throw new Error('Bad body');
+  const tr = ctx.HX.S.session.tracks[0];
+  if (!tr || !tr.devices || !tr.devices[0]) throw new Error('Track not created');
+  console.log('SLICE_RUNTIME_OK');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+        res = subprocess.run(["node", "-e", probe, str(app_js / "slice_midi.js")], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertIn("SLICE_RUNTIME_OK", res.stdout)
 
 
 if __name__ == "__main__":

@@ -1716,8 +1716,9 @@
           return null;
         }
         const flavor = (ui.padFlavorSel && ui.padFlavorSel.value) || 'op1-varispeed';
-        const audio = getAudio();
-        const selIdx = Number(localState && localState.selectedSlot) || 0;
+        const audio = engine();
+        const st = audio && typeof audio.getState === 'function' ? audio.getState() : null;
+        const selIdx = Number(st && st.selectedSlot) || 0;
         let encoded = null;
         let clipName = 'Loop ' + (selIdx + 1);
         if (audio && typeof audio.getSlotBuffer === 'function') {
@@ -1726,15 +1727,19 @@
             encoded = encodeAudioBufferInt16B64(buf);
           }
         }
-        // Fallback: use the currently selected track's first audio clip if no live WebAudio loop buffer is recorded yet
+        // Fallback: use the currently selected track's audio clip if no live WebAudio loop buffer is recorded yet
         const tracks = (HX.S && HX.S.session && HX.S.session.tracks) || [];
-        const selId = HX.S && HX.S.sel && HX.S.sel.trackId;
-        const srcTrack = tracks.find((tr) => tr && tr.id === selId) || tracks.find((tr) => tr && Array.isArray(tr.clips) && tr.clips.some((c) => c && c.kind === 'audio')) || null;
+        const uiSel = HX.S && HX.S.ui;
+        const selTrackId = uiSel && uiSel.trackId;
+        const selClipId = uiSel && uiSel.clipId;
+        const srcTrack = tracks.find((tr) => tr && tr.id === selTrackId && Array.isArray(tr.clips) && tr.clips.some((c) => c && c.kind === 'audio'))
+          || tracks.find((tr) => tr && Array.isArray(tr.clips) && tr.clips.some((c) => c && c.kind === 'audio'))
+          || null;
         const srcClip = srcTrack && Array.isArray(srcTrack.clips)
-          ? (srcTrack.clips.find((c) => c && c.id === (HX.S && HX.S.sel && HX.S.sel.clipId)) || srcTrack.clips.find((c) => c && c.kind === 'audio') || srcTrack.clips[0])
+          ? (srcTrack.clips.find((c) => c && c.id === selClipId && c.kind === 'audio') || srcTrack.clips.find((c) => c && c.kind === 'audio') || null)
           : null;
         if (!encoded && !srcClip) {
-          if (HX.toast) HX.toast('Record a loop or select a track clip first, then slice to Bon Iver Pads');
+          if (HX.toast) HX.toast('Record a loop or select an audio clip first, then slice to Bon Iver Pads');
           return null;
         }
         return HX.sliceMidi.sliceToPadInstrument(srcTrack, srcClip, flavor, {
