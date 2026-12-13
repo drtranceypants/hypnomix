@@ -79,6 +79,20 @@ class ShortcutsAndJsHygieneTest(unittest.TestCase):
             f"Option+Shift shortcuts must use e.code (not e.key, which fails on macOS): {bad_key_uses}",
         )
 
+    def test_no_wkwebview_unsafe_window_prompt_in_daw_js(self) -> None:
+        """macOS WKWebView returns null for window.prompt(); use HX.promptDialog() instead."""
+        offenders: list[str] = []
+        for path in sorted(JS_DIR.glob("*.js")):
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for idx, line in enumerate(text.splitlines(), 1):
+                if "window.prompt(" in line and not line.strip().startswith("//"):
+                    offenders.append(f"{path.name}:{idx}")
+        self.assertEqual(
+            offenders,
+            [],
+            f"WKWebView-unsafe window.prompt() found; replace with HX.promptDialog(): {offenders}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

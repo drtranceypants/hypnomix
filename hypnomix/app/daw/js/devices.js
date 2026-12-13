@@ -1442,8 +1442,13 @@
       if (opts.onLive) opts.onLive(nv);
       if (opts.onCommit) opts.onCommit(before, nv);
     });
-    valEl.addEventListener('click', () => {
-      const raw = typeof window.prompt === 'function' ? window.prompt(opts.label + ' (' + min + ' to ' + max + '):', String(Math.round(val * 100) / 100)) : null;
+    valEl.addEventListener('click', async () => {
+      if (typeof HX.promptDialog !== 'function') return;
+      const raw = await HX.promptDialog({
+        title: String(opts.label || 'Set Value'),
+        label: 'Value (' + min + ' to ' + max + '):',
+        defaultValue: String(Math.round(val * 100) / 100),
+      });
       if (raw == null || raw === '') return;
       const parsed = parseFloat(raw);
       if (!Number.isFinite(parsed)) return;

@@ -435,9 +435,9 @@
         HX.toast('Theme JSON ready');
       }
     }));
-    actRow.appendChild(mkAct('Import…', () => {
-      if (typeof window === 'undefined' || typeof window.prompt !== 'function') return;
-      const raw = window.prompt('Paste HypnoMix Theme JSON:');
+    actRow.appendChild(mkAct('Import…', async () => {
+      if (typeof HX.promptDialog !== 'function') return;
+      const raw = await HX.promptDialog({ title: 'Import Custom Theme', label: 'Paste HypnoMix Theme JSON:', multiline: true, okLabel: 'Import' });
       if (!raw) return;
       if (importThemeJson(raw)) {
         if (HX.toast) HX.toast('Imported custom theme');

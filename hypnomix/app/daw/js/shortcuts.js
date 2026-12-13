@@ -713,9 +713,9 @@
     const impBindsBtn = h('button.btn', {
       type: 'button',
       title: 'Import keymap JSON',
-      onclick: () => {
-        if (typeof window === 'undefined' || typeof window.prompt !== 'function') return;
-        const raw = window.prompt('Paste HypnoMix Keymap JSON:');
+      onclick: async () => {
+        if (typeof HX.promptDialog !== 'function') return;
+        const raw = await HX.promptDialog({ title: 'Import Keymap', label: 'Paste HypnoMix Keymap JSON:', multiline: true, okLabel: 'Import' });
         if (!raw) return;
         if (HX.importKeymapJson(raw)) {
           keymapSel.value = activeKeymap;

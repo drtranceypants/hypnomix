@@ -1897,13 +1897,14 @@
       }
       if (key === '/') {
         const curBar = Math.floor((typeof HX.pos === 'function' ? Number(HX.pos()) || 0 : 0) / 4) + 1;
-        if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
-          const val = window.prompt('Go to Position (bar number):', String(curBar));
-          const barNum = val != null ? parseFloat(val) : NaN;
-          if (isFinite(barNum) && barNum >= 1) {
-            seekToBeat((barNum - 1) * 4);
-            if (typeof HX.scrollToBeat === 'function') HX.scrollToBeat((barNum - 1) * 4);
-          }
+        if (typeof HX.promptDialog === 'function') {
+          HX.promptDialog({ title: 'Go to Position', label: 'Bar number:', defaultValue: String(curBar), okLabel: 'Jump' }).then((val) => {
+            const barNum = val != null ? parseFloat(val) : NaN;
+            if (isFinite(barNum) && barNum >= 1) {
+              seekToBeat((barNum - 1) * 4);
+              if (typeof HX.scrollToBeat === 'function') HX.scrollToBeat((barNum - 1) * 4);
+            }
+          });
         } else {
           toast('Go to Position');
         }
@@ -2664,21 +2665,24 @@
     if (typeof HX.select === 'function') HX.select(track.id, clip.id);
     if (ptMode === 'spot') {
       const curBar = Math.floor(Number(clip.start || 0) / 4) + 1;
-      let targetBar = curBar;
-      if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
-        const val = window.prompt('Spot Clip "' + (clip.name || 'Clip') + '" to bar:', String(curBar));
-        const parsed = val != null ? parseFloat(val) : NaN;
-        if (isFinite(parsed) && parsed >= 1) targetBar = parsed;
-        else return;
-      }
-      const targetStart = Math.max(0, (targetBar - 1) * 4);
-      const before = { trackId: track.id, start: Number(clip.start || 0) };
-      if (typeof HX.commit === 'function') {
-        HX.commit('Spot ' + (clip.name || 'clip'), [
-          { trackId: track.id, param: 'regionMove', key: clip.id, before, after: { trackId: track.id, start: targetStart } },
-        ]);
+      const applySpot = (targetBar) => {
+        const targetStart = Math.max(0, (targetBar - 1) * 4);
+        const before = { trackId: track.id, start: Number(clip.start || 0) };
+        if (typeof HX.commit === 'function') {
+          HX.commit('Spot ' + (clip.name || 'clip'), [
+            { trackId: track.id, param: 'regionMove', key: clip.id, before, after: { trackId: track.id, start: targetStart } },
+          ]);
+        } else {
+          clip.start = targetStart;
+        }
+      };
+      if (typeof HX.promptDialog === 'function') {
+        HX.promptDialog({ title: 'Spot Clip', label: 'Move "' + (clip.name || 'Clip') + '" to bar:', defaultValue: String(curBar), okLabel: 'Spot' }).then((val) => {
+          const parsed = val != null ? parseFloat(val) : NaN;
+          if (isFinite(parsed) && parsed >= 1) applySpot(parsed);
+        });
       } else {
-        clip.start = targetStart;
+        applySpot(curBar);
       }
       if (HX.arrange) HX.arrange.dirty = true;
       toast('Spotted to Bar ' + targetBar);

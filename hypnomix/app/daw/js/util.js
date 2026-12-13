@@ -571,4 +571,61 @@
     const six = Math.floor((beats % 1) * 4) + 1;
     return bar + '. ' + beat + '. ' + six;
   };
+
+  /* WKWebView-safe async modal prompt (replaces window.prompt which returns null in macOS WKWebView) */
+  HX.promptDialog = function (opts) {
+    const o = (typeof opts === 'string') ? { title: opts, label: opts } : (opts || {});
+    if (typeof document === 'undefined' || !document.body) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const ov = HX.h('div.overlay#hxPromptDialogOverlay', {
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': String(o.title || 'Input'),
+        style: 'position:fixed;inset:0;z-index:1200;background:rgba(0,0,0,0.52);display:flex;align-items:center;justify-content:center;',
+      });
+      const inp = o.multiline
+        ? HX.h('textarea#hxPromptDialogInput', {
+            rows: '5',
+            placeholder: String(o.placeholder || ''),
+            style: 'width:100%;padding:8px 10px;border-radius:7px;border:1px solid var(--line2,#374357);background:var(--bg0,#0f1217);color:var(--tx0,#f2f5fa);font-family:var(--mono,monospace);font-size:12px;resize:vertical;',
+          })
+        : HX.h('input#hxPromptDialogInput', {
+            type: 'text',
+            value: o.defaultValue != null ? String(o.defaultValue) : '',
+            placeholder: String(o.placeholder || ''),
+            style: 'width:100%;padding:8px 10px;border-radius:7px;border:1px solid var(--line2,#374357);background:var(--bg0,#0f1217);color:var(--tx0,#f2f5fa);font-size:13px;',
+          });
+      if (o.multiline && o.defaultValue != null) inp.value = String(o.defaultValue);
+      let done = false;
+      const finish = (val) => {
+        if (done) return;
+        done = true;
+        document.removeEventListener('keydown', onKey, true);
+        ov.remove();
+        resolve(val);
+      };
+      const onKey = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); }
+        else if (e.key === 'Enter' && (!o.multiline || e.metaKey || e.ctrlKey)) {
+          e.preventDefault(); e.stopPropagation(); finish(inp.value);
+        }
+      };
+      document.addEventListener('keydown', onKey, true);
+      const box = HX.h('div.hx-prompt-box', {
+        style: 'width:min(420px,calc(100vw - 32px));background:var(--bg1,#171b24);color:var(--tx0,#f2f5fa);border:1px solid var(--line2,#374357);border-radius:10px;padding:14px 16px;box-shadow:0 16px 40px rgba(0,0,0,0.45);display:flex;flex-direction:column;gap:10px;',
+      },
+        HX.h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;' },
+          HX.h('strong', { style: 'font-size:13px;' }, String(o.title || 'Enter value')),
+          HX.h('button.btn.ghost.sm', { type: 'button', 'aria-label': 'Cancel', onclick: () => finish(null) }, '×')),
+        o.label ? HX.h('label', { for: 'hxPromptDialogInput', style: 'font-size:12px;color:var(--tx2,#9aa4b8);' }, String(o.label)) : null,
+        inp,
+        HX.h('div', { style: 'display:flex;justify-content:flex-end;gap:8px;margin-top:2px;' },
+          HX.h('button.btn.sm', { type: 'button', onclick: () => finish(null) }, 'Cancel'),
+          HX.h('button.btn.primary.sm#hxPromptDialogOk', { type: 'button', onclick: () => finish(inp.value) }, String(o.okLabel || 'OK'))));
+      ov.addEventListener('click', (e) => { if (e.target === ov) finish(null); });
+      ov.appendChild(box);
+      document.body.appendChild(ov);
+      setTimeout(() => { try { inp.focus(); if (inp.select) inp.select(); } catch (_) {} }, 10);
+    });
+  };
 })();
