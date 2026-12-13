@@ -583,6 +583,7 @@
         'aria-label': String(o.title || 'Input'),
         style: 'position:fixed;inset:0;z-index:1200;background:rgba(0,0,0,0.52);display:flex;align-items:center;justify-content:center;',
       });
+      const initVal = o.defaultValue != null ? String(o.defaultValue) : (o.value != null ? String(o.value) : '');
       const inp = o.multiline
         ? HX.h('textarea#hxPromptDialogInput', {
             rows: '5',
@@ -591,11 +592,11 @@
           })
         : HX.h('input#hxPromptDialogInput', {
             type: 'text',
-            value: o.defaultValue != null ? String(o.defaultValue) : '',
+            value: initVal,
             placeholder: String(o.placeholder || ''),
             style: 'width:100%;padding:8px 10px;border-radius:7px;border:1px solid var(--line2,#374357);background:var(--bg0,#0f1217);color:var(--tx0,#f2f5fa);font-size:13px;',
           });
-      if (o.multiline && o.defaultValue != null) inp.value = String(o.defaultValue);
+      if (o.multiline && initVal) inp.value = initVal;
       const prevFocus = document.activeElement;
       let done = false;
       const finish = (val) => {
@@ -627,7 +628,7 @@
         inp,
         HX.h('div', { style: 'display:flex;justify-content:flex-end;gap:8px;margin-top:2px;' },
           HX.h('button.btn.sm', { type: 'button', onclick: () => finish(null) }, 'Cancel'),
-          HX.h('button.btn.primary.sm#hxPromptDialogOk', { type: 'button', onclick: () => finish(inp.value) }, String(o.okLabel || 'OK'))));
+          HX.h('button.btn.primary.sm#hxPromptDialogOk', { type: 'button', onclick: () => finish(inp.value) }, String(o.okLabel || o.confirmLabel || 'OK'))));
       ov.addEventListener('click', (e) => { if (e.target === ov) finish(null); });
       ov.appendChild(box);
       document.body.appendChild(ov);

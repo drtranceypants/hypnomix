@@ -58,19 +58,22 @@
       const f = HX.findClip(S.ui.clipId);
       if (f && f.clip && f.clip.kind === 'midi') return f;
     }
-    const tracks = (S.session && Array.isArray(S.session.tracks)) ? S.session.tracks : [];
-    for (let i = 0; i < tracks.length; i++) {
-      const t = tracks[i];
-      if (!t || !Array.isArray(t.clips)) continue;
-      for (let j = 0; j < t.clips.length; j++) {
-        if (t.clips[j] && t.clips[j].kind === 'midi') return { track: t, clip: t.clips[j] };
-      }
-    }
     return null;
   }
 
   function parseSessionScale() {
     const sess = (HX.S && HX.S.session) || {};
+    if (HX.midiTools && typeof HX.midiTools.parseSongKeyScale === 'function') {
+      const parsed = HX.midiTools.parseSongKeyScale(sess);
+      if (parsed && Array.isArray(parsed.intervals) && parsed.intervals.length) {
+        return {
+          rootName: parsed.rootName || String(sess.key || 'C'),
+          rootPc: Number(parsed.rootPc) || 0,
+          mode: parsed.scaleId || parsed.scale || 'major',
+          intervals: parsed.intervals,
+        };
+      }
+    }
     const rawKey = String(sess.key || 'C').trim();
     const rawScale = String(sess.scale || '').trim().toLowerCase();
     const m = rawKey.match(/^([A-Ga-g])([#b]?)\s*(minor|min|m|major|maj)?/i);
@@ -89,12 +92,14 @@
   }
 
   function cloneNotes(notes) {
-    return (Array.isArray(notes) ? notes : []).map((n) => ({
-      t: Number(n.t) || 0,
-      len: Math.max(0.0625, Number(n.len) || 0.25),
-      pitch: Math.max(0, Math.min(127, Math.round(Number(n.pitch) || 60))),
-      vel: Math.max(1, Math.min(127, Math.round(Number(n.vel) || 96))),
-    }));
+    return (Array.isArray(notes) ? notes : []).map((n) => {
+      const copy = Object.assign({}, n);
+      copy.t = Number.isFinite(Number(n.t)) ? Number(n.t) : 0;
+      copy.len = Math.max(0.015625, Number.isFinite(Number(n.len)) ? Number(n.len) : 0.25);
+      copy.pitch = Math.max(0, Math.min(127, Math.round(n.pitch != null && Number.isFinite(Number(n.pitch)) ? Number(n.pitch) : 60)));
+      copy.vel = Math.max(1, Math.min(127, Math.round(n.vel != null && Number.isFinite(Number(n.vel)) ? Number(n.vel) : 96)));
+      return copy;
+    });
   }
 
   async function commitMidiTransform(label, transformFn) {
@@ -107,21 +112,44 @@
       if (HX.toast) HX.toast('Select a MIDI clip first.', 2200);
       return;
     }
+    if (target.clip.notesLoading) {
+      if (HX.toast) HX.toast('Clip notes are still loading — try again in a moment.', 2200);
+      return;
+    }
     const beforeNotes = cloneNotes(target.clip.notes);
     if (!beforeNotes.length) {
       if (HX.toast) HX.toast('Selected MIDI clip has no notes yet.', 2200);
       return;
     }
     const afterNotes = transformFn(cloneNotes(beforeNotes), target.clip);
+    const afterEdits = [];
+    const beforeEdits = [];
+    let changedCount = 0;
+    for (let i = 0; i < beforeNotes.length && i < afterNotes.length; i++) {
+      const b = beforeNotes[i];
+      const a = afterNotes[i];
+      const diff = Math.abs(a.t - b.t) > 1e-4 || Math.abs(a.len - b.len) > 1e-4 || a.pitch !== b.pitch || a.vel !== b.vel;
+      if (!diff) continue;
+      changedCount += 1;
+      if (a.noteId != null && a.noteId !== '') {
+        afterEdits.push({ noteId: String(a.noteId), startBeats: a.t, lengthBeats: a.len, pitch: a.pitch, velocity: a.vel });
+        beforeEdits.push({ noteId: String(b.noteId), startBeats: b.t, lengthBeats: b.len, pitch: b.pitch, velocity: b.vel });
+      }
+    }
+    if (!changedCount) {
+      if (HX.toast) HX.toast('No notes changed for "' + label + '".', 2000);
+      return;
+    }
     try {
-      const ok = await HX.commit(label, [{
+      await HX.commit(label, [{
         trackId: target.track.id,
         param: 'midiNotes',
         key: target.clip.id,
-        before: { notes: beforeNotes, edits: [] },
-        after: { notes: afterNotes, edits: [] },
+        before: { notes: beforeNotes, edits: beforeEdits },
+        after: { notes: afterNotes, edits: afterEdits },
       }]);
-      if (ok !== false && HX.toast) HX.toast(label + ' · ⌘Z to undo', 2400);
+      if (HX.arrange) HX.arrange.dirty = true;
+      if (HX.toast) HX.toast(label + ' (' + changedCount + ' notes · ⌘Z to undo)', 2400);
     } catch (_) {}
     render();
   }
@@ -185,7 +213,10 @@
         if (g.length < 2) return;
         g.sort((a, b) => (state.strumDir === 'up' ? a.pitch - b.pitch : b.pitch - a.pitch));
         g.forEach((n, idx) => {
-          n.t = Math.max(0, Math.min(maxLen - 0.0625, Math.round((n.t + idx * stepBeat) * 1000) / 1000));
+          const nextT = Math.max(0, Math.min(maxLen - 0.015625, Math.round((n.t + idx * stepBeat) * 1000) / 1000));
+          const delta = nextT - n.t;
+          n.t = nextT;
+          if (delta > 0) n.len = Math.max(0.015625, Math.min(maxLen - nextT, Math.round((n.len - delta) * 1000) / 1000));
         });
       });
       return sorted;
@@ -195,15 +226,29 @@
   function applyGate(ratio, name) {
     commitMidiTransform('MIDI Gate: ' + name, (notes, clip) => {
       const maxLen = Math.max(0.25, Number(clip.len) || 16);
-      return notes.map((n) => Object.assign(n, {
-        len: Math.max(0.0625, Math.min(maxLen - n.t, Math.round(n.len * ratio * 1000) / 1000)),
-      }));
+      // Cap legato before the next note of the same pitch to prevent overlap/retrigger hangs
+      return notes.map((n, idx) => {
+        let capEnd = maxLen;
+        for (let j = 0; j < notes.length; j++) {
+          if (j !== idx && notes[j].pitch === n.pitch && notes[j].t > n.t + 1e-4) {
+            if (notes[j].t - 0.01 < capEnd) capEnd = notes[j].t - 0.01;
+          }
+        }
+        const maxDur = Math.max(0.015625, capEnd - n.t);
+        return Object.assign(n, {
+          len: Math.max(0.015625, Math.min(maxDur, Math.round(n.len * ratio * 1000) / 1000)),
+        });
+      });
     });
   }
 
   function applyOctave(semi) {
     commitMidiTransform('Transpose MIDI ' + (semi > 0 ? '+' : '') + semi + ' st', (notes) =>
-      notes.map((n) => Object.assign(n, { pitch: Math.max(0, Math.min(127, n.pitch + semi)) }))
+      notes.map((n) => {
+        const nextP = n.pitch + semi;
+        if (nextP < 0 || nextP > 127) return n;
+        return Object.assign(n, { pitch: nextP });
+      })
     );
   }
 
@@ -259,8 +304,8 @@
             oninput: (e) => { state.strumMs = Number(e.target.value) || 4; const lbl = e.target.previousSibling; if (lbl) lbl.textContent = 'Chord Strum: ' + state.strumMs + ' ms'; },
           })),
         h('div.hx-mh-btns', null,
-          h('button.btn.sm' + (state.strumDir === 'up' ? '.on' : ''), { type: 'button', onclick: () => { state.strumDir = 'up'; render(); } }, 'Up-Strum'),
-          h('button.btn.sm' + (state.strumDir === 'down' ? '.on' : ''), { type: 'button', onclick: () => { state.strumDir = 'down'; render(); } }, 'Down-Strum'),
+          h('button.btn.sm' + (state.strumDir === 'up' ? '.on' : ''), { type: 'button', onclick: () => { state.strumDir = 'up'; render(); } }, 'Low → High'),
+          h('button.btn.sm' + (state.strumDir === 'down' ? '.on' : ''), { type: 'button', onclick: () => { state.strumDir = 'down'; render(); } }, 'High → Low'),
           h('button.btn.sm.prim#hxMhStrumBtn', { type: 'button', disabled: !target, onclick: () => applyStrum() }, 'Apply Strum'))),
       h('div.hx-mh-sec', null,
         h('div.hx-mh-btns', null,

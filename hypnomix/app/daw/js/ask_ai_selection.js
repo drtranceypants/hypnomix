@@ -310,10 +310,14 @@
 
     bind('#tempoField', () => {
       const bpm = Math.round((Number(HX.S && HX.S.session && HX.S.session.tempo) || 120) * 10) / 10;
+      const minB = (HX.tempo && Number(HX.tempo.MIN_BPM)) || 20;
+      const maxB = (HX.tempo && Number(HX.tempo.MAX_BPM)) || 300;
+      const halfB = Math.max(minB, Math.round((bpm / 2) * 10) / 10);
+      const dblB = Math.min(maxB, Math.round((bpm * 2) * 10) / 10);
       return [
         { header: 'Tempo · ' + bpm + ' BPM' },
-        HX.tempo && HX.tempo.setBpm && { label: 'Half-Time (½× · ' + Math.max(40, Math.round(bpm / 2)) + ' BPM)', run: () => HX.tempo.setBpm(Math.max(40, Math.round(bpm / 2))) },
-        HX.tempo && HX.tempo.setBpm && { label: 'Double-Time (2× · ' + Math.min(260, Math.round(bpm * 2)) + ' BPM)', run: () => HX.tempo.setBpm(Math.min(260, Math.round(bpm * 2))) },
+        HX.tempo && HX.tempo.setBpm && { label: 'Half-Time (½× · ' + halfB + ' BPM)', run: () => HX.tempo.setBpm(halfB) },
+        HX.tempo && HX.tempo.setBpm && { label: 'Double-Time (2× · ' + dblB + ' BPM)', run: () => HX.tempo.setBpm(dblB) },
         { sep: true },
         HX.tapMetro && { label: 'Tap Tempo & Metronome Studio…', kbd: '⌥⇧J', run: () => HX.tapMetro.open() },
         HX.speedTrainer && { label: 'BPM Speed Trainer…', kbd: '⌥⇧B', run: () => HX.speedTrainer.open() },
