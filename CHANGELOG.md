@@ -33,6 +33,9 @@ broader real-browser CI suite (continuing to bundle **Engine `0.6.0`**).
 - **Delay, Reverb & Pitch-BPM Sync Calculator (`Options ▾ → Delay & Reverb BPM Calculator…` · `⌥⇧D`):** live-synced
   to the session tempo with 1-click copyable Straight, Dotted, and Triplet ms & Hz LFO values, tempo-locked reverb
   pre-delay/decay presets, and a Sample Pitch ↔ BPM stretch converter.
+- **Camelot Wheel & Harmonic Compass (`Options ▾ → Camelot Wheel & Harmonic Compass…` · `⌥⇧K`):** interactive 24-key
+  SVG harmonic mixing wheel highlighting Energy Up (+1), Energy Down (-1), Relative Major/Minor, and Energy Boost (+2)
+  transitions, with 1-click WebAudio diatonic chord auditioning and Sync to Song Key.
 - **Arrangement Sections Track (`⌥⇧A`):** color-coded song structure bar (Intro, Verse, Pre-Chorus, Chorus, Bridge,
   Outro) with song templates, bar-accurate playhead jump & auto-loop, and section reorder/duplicate tools.
 - **VCA Faders & Gain Staging (`⌥⇧G`):** 4-bank VCA fader desk (Drums, Bass, Vocals, Synths) with auto-assignment,

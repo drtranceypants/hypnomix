@@ -170,8 +170,8 @@
         txt.setAttribute('y', ty.toFixed(1));
         txt.setAttribute('text-anchor', 'middle');
         txt.setAttribute('font-size', '9.5');
-        txt.setAttribute('font-weight', isSel ? '800' : '600');
-        txt.setAttribute('fill', isSel ? '#0b0e14' : '#f2f5fa');
+        txt.setAttribute('font-weight', isSel ? '800' : '700');
+        txt.setAttribute('fill', isSel ? '#ffffff' : 'var(--tx0, #f2f5fa)');
         txt.setAttribute('pointer-events', 'none');
         txt.textContent = ring.lbl;
         svg.appendChild(txt);
