@@ -78,9 +78,14 @@
     return { note: name + oct, cents, hz, midi };
   }
 
+  let cmndBuf = null;
+  let cachedDialTheme = '';
+  let cachedDialW = 0;
+  let dialInk2 = '#64748b', dialAccent = '#3b82f6', dialWarn = '#d97706';
+
   /* YIN Cumulative Mean Normalized Difference (CMNDF) pitch detector:
      Takes the FIRST strong dip below threshold (zero sub-harmonic lock) and supports
-     down to 36 Hz (Bass E1 = 41.2 Hz) across 44.1 / 48 / 96 kHz with a 4096-sample buffer. */
+     down to 36 Hz (Bass E1 = 41.2 Hz) across 44.1 / 48 / 96 kHz with a 4096/8192-sample buffer. */
   function detectPitch(buf, sampleRate) {
     const n = buf.length;
     let rms = 0;
@@ -93,7 +98,8 @@
     const maxLag = Math.min(half - 2, Math.ceil(sampleRate / 36));
     if (maxLag <= minLag + 2) return 0;
 
-    const cmnd = new Float32Array(maxLag + 2);
+    if (!cmndBuf || cmndBuf.length < maxLag + 2) cmndBuf = new Float32Array(maxLag + 2);
+    const cmnd = cmndBuf;
     cmnd[0] = 1;
     let runningSum = 0;
     for (let tau = 1; tau <= maxLag + 1; tau++) {
@@ -286,8 +292,11 @@
 
   function drawDial() {
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const w = Math.max(200, Math.round(rect.width || 380));
+    if (!cachedDialW) {
+      const rect = canvas.getBoundingClientRect();
+      cachedDialW = Math.max(200, Math.round(rect.width || 380));
+    }
+    const w = cachedDialW;
     const hPx = 112;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(hPx * dpr)) {
@@ -302,11 +311,15 @@
     const cy = hPx + 24;
     const rad = Math.min(w * 0.42, 118);
 
-    const cs = getComputedStyle(document.documentElement);
-    const ink2 = cs.getPropertyValue('--tx2').trim() || '#64748b';
-    const good = '#16a34a';
-    const accent = cs.getPropertyValue('--ok').trim() || '#3b82f6';
-    const warn = cs.getPropertyValue('--warn').trim() || '#d97706';
+    const tName = (document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme) || 'dark';
+    if (tName !== cachedDialTheme) {
+      cachedDialTheme = tName;
+      const cs = getComputedStyle(document.documentElement);
+      dialInk2 = cs.getPropertyValue('--tx2').trim() || '#64748b';
+      dialAccent = cs.getPropertyValue('--ok').trim() || '#3b82f6';
+      dialWarn = cs.getPropertyValue('--warn').trim() || '#d97706';
+    }
+    const ink2 = dialInk2, good = '#16a34a', accent = dialAccent, warn = dialWarn;
 
     /* Background arc (-50c to +50c) */
     const startA = -Math.PI * 0.80;
@@ -361,6 +374,7 @@
 
   function tick() {
     if (!state.open) { rafId = 0; return; }
+    if (document.hidden) { rafId = requestAnimationFrame(tick); return; }
     if ((state.micActive || state.genActive) && analyser && timeBuf && HX._sharedAudioCtx) {
       analyser.getFloatTimeDomainData(timeBuf);
       const hz = detectPitch(timeBuf, HX._sharedAudioCtx.sampleRate);
@@ -535,9 +549,12 @@
     return drawer;
   }
 
+  window.addEventListener('resize', () => { cachedDialW = 0; });
+
   function open() {
     buildDrawer();
     state.open = true;
+    cachedDialW = 0;
     drawer.hidden = false;
     if (rafId) cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(tick);

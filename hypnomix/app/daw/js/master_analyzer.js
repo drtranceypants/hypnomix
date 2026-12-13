@@ -136,10 +136,31 @@
     }
   }
 
-  function prepCanvas(cv, cssH) {
+  let cachedTheme = '';
+  let cachedAccent = '#3b82f6';
+  let cachedWarn = '#d97706';
+  let cachedInk2 = '#64748b';
+  let cachedGood = '#16a34a';
+  let cachedWidths = { spec: 0, gonio: 0, hist: 0 };
+
+  function syncThemeColors() {
+    const t = (document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme) || 'dark';
+    if (t === cachedTheme) return;
+    cachedTheme = t;
+    const cs = getComputedStyle(document.documentElement);
+    cachedAccent = cs.getPropertyValue('--ok').trim() || '#3b82f6';
+    cachedWarn = cs.getPropertyValue('--warn').trim() || '#d97706';
+    cachedInk2 = cs.getPropertyValue('--tx2').trim() || '#64748b';
+  }
+
+  function prepCanvas(cv, key, cssH) {
     if (!cv) return null;
-    const rect = cv.getBoundingClientRect();
-    const w = Math.max(120, Math.round(rect.width || 300));
+    let w = cachedWidths[key];
+    if (!w) {
+      const rect = cv.getBoundingClientRect();
+      w = Math.max(120, Math.round(rect.width || 300));
+      cachedWidths[key] = w;
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(cssH * dpr)) {
       cv.width = Math.round(w * dpr);
@@ -152,13 +173,10 @@
   }
 
   function drawSpectrum() {
-    const p = prepCanvas(specCanvas, 142);
+    const p = prepCanvas(specCanvas, 'spec', 142);
     if (!p) return;
     const { ctx, w, h: ch } = p;
-    const cs = getComputedStyle(document.documentElement);
-    const accent = cs.getPropertyValue('--ok').trim() || '#3b82f6';
-    const warn = cs.getPropertyValue('--warn').trim() || '#d97706';
-    const ink2 = cs.getPropertyValue('--tx2').trim() || '#64748b';
+    const accent = cachedAccent, warn = cachedWarn, ink2 = cachedInk2;
 
     /* Grid */
     ctx.strokeStyle = 'rgba(148,163,184,0.14)';
@@ -228,15 +246,12 @@
   }
 
   function drawGoniometer() {
-    const p = prepCanvas(gonioCanvas, 142);
+    const p = prepCanvas(gonioCanvas, 'gonio', 142);
     if (!p) return;
     const { ctx, w, h: ch } = p;
     const cx = w / 2, cy = ch / 2;
     const r = Math.min(w, ch) * 0.44;
-    const cs = getComputedStyle(document.documentElement);
-    const accent = cs.getPropertyValue('--ok').trim() || '#3b82f6';
-    const good = '#16a34a';
-    const ink2 = cs.getPropertyValue('--tx2').trim() || '#64748b';
+    const accent = cachedAccent, good = cachedGood, ink2 = cachedInk2;
 
     /* Diamond & axes (M vertical, S horizontal, L/R 45 deg) */
     ctx.strokeStyle = 'rgba(148,163,184,0.18)';
@@ -276,12 +291,10 @@
   }
 
   function drawHistory() {
-    const p = prepCanvas(histCanvas, 74);
+    const p = prepCanvas(histCanvas, 'hist', 74);
     if (!p) return;
     const { ctx, w, h: ch } = p;
-    const cs = getComputedStyle(document.documentElement);
-    const accent = cs.getPropertyValue('--ok').trim() || '#3b82f6';
-    const good = '#16a34a';
+    const accent = cachedAccent, good = cachedGood;
 
     const dbToY = (db) => Math.max(4, Math.min(ch - 4, ((-Math.max(-42, Math.min(0, db))) / 42) * (ch - 8) + 4));
 
@@ -309,6 +322,8 @@
 
   function tick() {
     if (!state.open) { rafId = 0; return; }
+    if (document.hidden) { rafId = requestAnimationFrame(tick); return; }
+    syncThemeColors();
     if (!state.frozen) {
       state.phase += 0.05;
       sampleMasterState();
@@ -409,9 +424,12 @@
     return drawer;
   }
 
+  window.addEventListener('resize', () => { cachedWidths.spec = 0; cachedWidths.gonio = 0; cachedWidths.hist = 0; });
+
   function open() {
     buildDrawer();
     state.open = true;
+    cachedWidths.spec = 0; cachedWidths.gonio = 0; cachedWidths.hist = 0;
     drawer.hidden = false;
     if (rafId) cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(tick);
