@@ -206,6 +206,21 @@ class FullApp7Views8MenusAndCamelotTest(unittest.TestCase):
         self.assertGreaterEqual(len(dj_knob_ys), 5, "Expected at least 5 DJ performance knobs")
         self.assertLessEqual(max(dj_knob_ys) - min(dj_knob_ys), 2, f"DJ Mode knobs misaligned vertically: {dj_knob_ys}")
 
+        # 7. Verify Modular Rack standard plug-in opens full-screen and docks to lower half
+        mod_geom = page.evaluate("""() => {
+          HX.setView('arrange');
+          HX.modularPlugin.open({ mode: 'full' });
+          const fullTop = Math.round(document.getElementById('viewModular').getBoundingClientRect().top);
+          document.getElementById('btnModularHalfToggle').click();
+          const halfTop = Math.round(document.getElementById('viewModular').getBoundingClientRect().top);
+          HX.modularPlugin.close();
+          const hiddenAfter = document.getElementById('viewModular').hidden;
+          return { fullTop, halfTop, hiddenAfter };
+        }""")
+        self.assertLessEqual(mod_geom["fullTop"], 72, f"Modular plug-in full-screen top too low: {mod_geom}")
+        self.assertGreaterEqual(mod_geom["halfTop"], 400, f"Modular plug-in half-screen did not dock to lower half: {mod_geom}")
+        self.assertTrue(mod_geom["hiddenAfter"], "Modular plug-in failed to close cleanly")
+
         self.assertEqual(errors, [], f"Console/page errors: {errors}")
 
 

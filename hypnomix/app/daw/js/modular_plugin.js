@@ -27,27 +27,36 @@
     return 46;
   }
 
-  function applyGeometry() {
-    if (!shellEl) return;
-    shellEl.classList.toggle('mode-half', state.mode === 'half');
-    if (state.mode === 'full') {
-      shellEl.style.top = topbarHeight() + 'px';
-    } else if (state.mode === 'half') {
-      shellEl.style.top = Math.round(window.innerHeight * 0.5) + 'px';
-    } else if (Number.isFinite(state.customTopPx)) {
-      const minTop = topbarHeight();
-      const maxTop = Math.max(minTop + 120, Math.round(window.innerHeight * 0.65));
-      shellEl.style.top = Math.round(Math.min(maxTop, Math.max(minTop, state.customTopPx))) + 'px';
+  let inApplyGeometry = false;
+
+  function applyGeometry(fromResize) {
+    if (!shellEl || inApplyGeometry) return;
+    inApplyGeometry = true;
+    try {
+      shellEl.classList.toggle('mode-half', state.mode === 'half');
+      if (state.mode === 'full') {
+        shellEl.style.top = topbarHeight() + 'px';
+      } else if (state.mode === 'half') {
+        shellEl.style.top = Math.round(window.innerHeight * 0.5) + 'px';
+      } else if (Number.isFinite(state.customTopPx)) {
+        const minTop = topbarHeight();
+        const maxTop = Math.max(minTop + 120, Math.round(window.innerHeight * 0.65));
+        shellEl.style.top = Math.round(Math.min(maxTop, Math.max(minTop, state.customTopPx))) + 'px';
+      }
+      if (toggleBtn) {
+        const isHalf = state.mode === 'half' || (state.mode === 'custom' && Number(state.customTopPx) > window.innerHeight * 0.3);
+        toggleBtn.textContent = isHalf ? '⛶ Full Screen' : '⬓ Half Screen';
+        toggleBtn.setAttribute('aria-label', isHalf ? 'Expand Modular Rack to full screen' : 'Dock Modular Rack to lower half of screen');
+      }
+      if (HX.modularRack && typeof HX.modularRack.resize === 'function') {
+        try { HX.modularRack.resize(); } catch (_) {}
+      }
+      if (!fromResize) {
+        window.dispatchEvent(new Event('resize'));
+      }
+    } finally {
+      inApplyGeometry = false;
     }
-    if (toggleBtn) {
-      const isHalf = state.mode === 'half' || (state.mode === 'custom' && Number(state.customTopPx) > window.innerHeight * 0.3);
-      toggleBtn.textContent = isHalf ? '⛶ Full Screen' : '⬓ Half Screen';
-      toggleBtn.setAttribute('aria-label', isHalf ? 'Expand Modular Rack to full screen' : 'Dock Modular Rack to lower half of screen');
-    }
-    if (HX.modularRack && typeof HX.modularRack.resize === 'function') {
-      try { HX.modularRack.resize(); } catch (_) {}
-    }
-    window.dispatchEvent(new Event('resize'));
   }
 
   function ensureShell() {
@@ -178,7 +187,7 @@
   }
 
   window.addEventListener('resize', () => {
-    if (state.open) applyGeometry();
+    if (state.open) applyGeometry(true);
   });
 
   document.addEventListener('keydown', (e) => {

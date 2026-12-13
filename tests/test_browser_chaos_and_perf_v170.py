@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-VIEWS = ("arrange", "session", "mixer", "review", "modular", "dj", "looper")
+VIEWS = ("arrange", "session", "mixer", "review", "remix", "dj", "looper")
 THEMES = ("dark", "light")
 SIZES = ((1440, 900), (1280, 800), (1024, 700))   # 1024x700: a small laptop window (found the Chain Library confirm bug)
 SWITCHES = 20

@@ -40,7 +40,7 @@ SWITCHES = 20
 ROUNDS = 4
 # Median, click to the second painted frame, on a quiet computer (today: about 32 ms for most views, two frames
 # are 33 ms by themselves; Mixer about 40-50, DJ about 48).
-VIEW_MEDIAN_BUDGET_MS = {"arrange": 50, "session": 50, "review": 50, "looper": 50, "modular": 50, "mixer": 70, "dj": 72}
+VIEW_MEDIAN_BUDGET_MS = {"arrange": 50, "session": 50, "review": 50, "looper": 50, "remix": 50, "mixer": 70, "dj": 72}
 PAIR_SAMPLES = 4                # per (from, to) pair per round: 6 sources x 4 = 24 switches into each view
 HEAP_GROWTH_LIMIT_MB = 12
 NODE_GROWTH_PCT = 2

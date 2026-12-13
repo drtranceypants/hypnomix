@@ -12,6 +12,7 @@ in a strictly isolated scratch HOME so real user preferences and plug-in caches 
 Usage:
   python3 scripts/release_e2e_gate.py [--engine /path/to/hypnomix-engine] [--plugins name1,name2]
 """
+from __future__ import annotations
 import argparse
 import json
 import math

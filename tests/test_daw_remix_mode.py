@@ -1,0 +1,257 @@
+"""Unit & integration tests for HypnoDAW Remix Mode (daw_sample_flip, daw_remix, remix_mode UI)."""
+from __future__ import annotations
+
+import math
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from hypnomix.app import daw_remix as DR
+from hypnomix.app import daw_sample_flip as DSF
+
+ROOT = Path(__file__).resolve().parent.parent
+DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
+
+
+def _make_sine_wav(path: Path, freq_hz: float, duration_s: float = 4.0, sr: int = 24000, stereo: bool = True, amp: float = 0.25) -> Path:
+    n = int(round(duration_s * sr))
+    t = np.arange(n, dtype=np.float64) / sr
+    sig = amp * np.sin(2.0 * math.pi * freq_hz * t)
+    if stereo:
+        arr = np.stack([sig, sig * 0.9], axis=1)
+    else:
+        arr = sig[:, None]
+    sf.write(str(path), arr.astype(np.float32), sr)
+    return path
+
+
+class TestDawSampleFlipDsp(unittest.TestCase):
+    def test_reverse_swell_pad_and_guitar_modes(self):
+        sr = 24000
+        bpm = 120.0
+        n = int(4.0 * sr)
+        t = np.arange(n, dtype=np.float64) / sr
+        src = np.stack([0.25 * np.sin(2 * math.pi * 220 * t), 0.25 * np.sin(2 * math.pi * 330 * t)], axis=1)
+
+        pad_swell = DSF.create_reverse_swell(src, sr=sr, bpm=bpm, mode="pad", chunk_beats=4.0, pump_pattern="boom-bap")
+        gtr_swell = DSF.create_reverse_swell(src, sr=sr, bpm=bpm, mode="guitar", chunk_beats=4.0, pump_pattern="none")
+
+        self.assertEqual(pad_swell.shape, (n, 2))
+        self.assertEqual(gtr_swell.shape, (n, 2))
+        self.assertTrue(np.all(np.isfinite(pad_swell)))
+        self.assertTrue(np.all(np.isfinite(gtr_swell)))
+        self.assertGreater(float(np.max(np.abs(pad_swell))), 0.01)
+        self.assertGreater(float(np.max(np.abs(gtr_swell))), 0.01)
+        # Edge fade check: start & end samples should be near zero
+        self.assertLess(float(np.max(np.abs(pad_swell[0]))), 1e-3)
+        self.assertLess(float(np.max(np.abs(gtr_swell[-1]))), 1e-3)
+
+    def test_chop_melodic_and_beat_shifted_stereo_layer(self):
+        sr = 24000
+        bpm = 120.0
+        bars = 8
+        n = int(bars * 2.0 * sr)
+        t = np.arange(n, dtype=np.float64) / sr
+        env = 0.5 + 0.5 * np.sin(2 * math.pi * 1.5 * t)
+        src = np.stack([0.3 * env * np.sin(2 * math.pi * 440 * t), 0.3 * env * np.sin(2 * math.pi * 440 * t)], axis=1)
+
+        chop_low = DSF.chop_melodic_stem(src, sr=sr, bpm=bpm, bars=bars, variation=0.15, seed=7)
+        chop_high = DSF.chop_melodic_stem(src, sr=sr, bpm=bpm, bars=bars, variation=0.95, seed=7)
+        self.assertEqual(chop_low.shape, (n, 2))
+        self.assertEqual(chop_high.shape, (n, 2))
+        self.assertFalse(np.allclose(chop_low, chop_high))
+
+        shifted = DSF.make_beat_shifted_stereo_layer(src, sr=sr, bpm=bpm, shift_beats_l=1.0, shift_beats_r=2.0)
+        self.assertEqual(shifted.shape, (n, 2))
+        # Wide stereo separation from different L/R beat shifts
+        self.assertGreater(float(np.max(np.abs(shifted[:, 0] - shifted[:, 1]))), 0.01)
+
+    def test_vocal_harmonies_are_all_summed_never_dropped(self):
+        sr = 24000
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            lead_wav = _make_sine_wav(d / "Lead Vocal CLEAN.wav", freq_hz=440.0, duration_s=8.0, sr=sr, stereo=False, amp=0.22)
+            harm1_wav = _make_sine_wav(d / "Harmony 1 CLEAN.wav", freq_hz=554.37, duration_s=8.0, sr=sr, stereo=False, amp=0.22)
+            harm2_wav = _make_sine_wav(d / "Harmony 2 CLEAN.wav", freq_hz=659.25, duration_s=8.0, sr=sr, stereo=False, amp=0.22)
+            gtr_wav = _make_sine_wav(d / "Electric Guitar.wav", freq_hz=330.0, duration_s=8.0, sr=sr, stereo=True, amp=0.25)
+
+            remix = {
+                "target_bpm": 120.0,
+                "bars": 8,
+                "sections": [
+                    {"name": "Intro", "role": "intro", "start_bar": 1, "end_bar": 4, "bars": 4},
+                    {"name": "Buildup", "role": "buildup", "start_bar": 5, "end_bar": 8, "bars": 4},
+                ],
+            }
+
+            # Single voice only vs lead + 2 harmonies
+            stems_single = DSF.render_sample_flip_stems(
+                remix=remix,
+                techniques=["vocal_chops", "ratchet_buildups"],
+                out_dir=d / "out_single",
+                host_audio_paths=[str(lead_wav), str(gtr_wav)],
+                sr=sr,
+            )
+            stems_harm = DSF.render_sample_flip_stems(
+                remix=remix,
+                techniques=["vocal_chops", "ratchet_buildups"],
+                out_dir=d / "out_harm",
+                host_audio_paths=[str(lead_wav), str(harm1_wav), str(harm2_wav), str(gtr_wav)],
+                sr=sr,
+            )
+            self.assertEqual(len(stems_single), 1)
+            self.assertEqual(len(stems_harm), 1)
+            y_single, _ = sf.read(stems_single[0]["path"], dtype="float32")
+            y_harm, _ = sf.read(stems_harm[0]["path"], dtype="float32")
+            # Summing harmony stems changes the spectral/waveform content significantly vs single lead voice
+            self.assertGreater(float(np.mean(np.abs(y_harm - y_single))), 1e-3)
+
+            # Verify scene slicing produces valid bar-exact Session View scenes
+            scenes = DSF.slice_stems_to_scenes(
+                stems=stems_harm,
+                sections=remix["sections"],
+                bpm=120.0,
+                sr=sr,
+                out_dir=d / "out_harm",
+                version_prefix="R2",
+            )
+            self.assertGreaterEqual(len(scenes), 1)
+            self.assertTrue(scenes[0]["name"].startswith("R2 · "))
+            self.assertTrue(Path(scenes[0]["clips"][0]["path"]).is_file())
+
+
+class TestDawRemixModeBackend(unittest.TestCase):
+    def test_status_exposes_remix_mode_catalogs_and_sample_flip_genre(self):
+        st = DR.get_remix_status()
+        self.assertTrue(st["ok"])
+        self.assertIn("sample_flip", st["genres"])
+        self.assertTrue(st["genres"]["sample_flip"]["enabled"])
+        self.assertIsInstance(st.get("techniques"), list)
+        self.assertGreaterEqual(len(st["techniques"]), 9)
+        self.assertIn("structure_modes", st)
+        self.assertIn("length_modes", st)
+        self.assertIn("instrument_roles", st)
+        self.assertTrue(st["defaults"]["keep_vocal_harmonies"])
+        self.assertEqual(st["defaults"]["placement_mode"], "append_after")
+
+    def test_build_remix_respects_structure_length_dynamics_and_instruments(self):
+        short_res = DR.build_remix({
+            "genre": "sample_flip",
+            "substyle": "psych_breakbeat",
+            "bpm": 106,
+            "bars": 32,
+            "length_mode": "shorter",
+            "structure_mode": "rearrange_structure",
+            "variation_amount": 85,
+            "add_new_drums": False,
+            "add_buildups": False,
+            "add_breakdowns": True,
+            "techniques": ["reverse_pad_swells", "reverse_guitar_swells", "guitar_chops"],
+            "instrument_actions": {"vocals": "keep", "guitars": "sample_flip", "bass": "keep", "drums": "keep"},
+            "keep_vocal_harmonies": True,
+            "placement_mode": "append_after",
+            "start_bar": 85,
+            "remix_version": 2,
+            "add_to_session_scenes": True,
+        })
+        self.assertTrue(short_res["ok"])
+        self.assertLess(short_res["bars"], 32)
+        self.assertEqual(short_res["structure_mode"], "rearrange_structure")
+        self.assertEqual(short_res["length_mode"], "shorter")
+        self.assertAlmostEqual(short_res["variation_amount"], 0.85, places=2)
+        self.assertEqual(short_res["start_bar"], 85)
+        self.assertEqual(short_res["remix_version"], 2)
+        self.assertTrue(short_res["keep_vocal_harmonies"])
+        # Drums & bass should be marked muted_by_default because add_new_drums=False / bass="keep"
+        by_role = {t["role"]: t for t in short_res["tracks"]}
+        self.assertTrue(by_role["drums"].get("muted_by_default"))
+        self.assertTrue(by_role["sub_bass"].get("muted_by_default"))
+        # No buildup sections when add_buildups=False
+        self.assertTrue(all(s["role"] != "buildup" for s in short_res["sections"]))
+
+        long_res = DR.build_remix({
+            "genre": "sample_flip",
+            "bpm": 106,
+            "bars": 32,
+            "length_mode": "longer",
+            "structure_mode": "club_extended",
+        })
+        self.assertGreater(long_res["bars"], 32)
+        self.assertEqual(long_res["sections"][0]["name"], "DJ Intro")
+
+    def test_render_blended_stems_generates_sample_flip_stems_and_scenes(self):
+        sr = 24000
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            gtr = _make_sine_wav(d / "Electric Guitar.wav", freq_hz=330.0, duration_s=8.0, sr=sr)
+            pad = _make_sine_wav(d / "Equator2 Pad.wav", freq_hz=220.0, duration_s=8.0, sr=sr)
+            lead = _make_sine_wav(d / "Lead Vocal CLEAN.wav", freq_hz=440.0, duration_s=8.0, sr=sr, stereo=False)
+            harm = _make_sine_wav(d / "Harmony 1 CLEAN.wav", freq_hz=554.37, duration_s=8.0, sr=sr, stereo=False)
+
+            res = DR.render_blended_stems({
+                "genre": "sample_flip",
+                "substyle": "psych_breakbeat",
+                "bpm": 120.0,
+                "bars": 8,
+                "sr": sr,
+                "render_engine": "dsp",
+                "out_dir": str(d / "stems"),
+                "host_audio_paths": [str(gtr), str(pad), str(lead), str(harm)],
+                "vocal_paths": [str(lead), str(harm)],
+                "techniques": [
+                    "reverse_pad_swells",
+                    "reverse_guitar_swells",
+                    "guitar_chops",
+                    "beat_shifted_layers",
+                    "vocal_chops",
+                    "ratchet_buildups",
+                    "sidechain_pump",
+                ],
+                "instrument_actions": {
+                    "vocals": "keep",
+                    "guitars": "sample_flip",
+                    "keys_pads": "sample_flip",
+                    "bass": "replace",
+                    "drums": "replace",
+                },
+                "add_to_session_scenes": True,
+                "remix_version": 1,
+            })
+            self.assertTrue(res.get("ok"))
+            stem_roles = {s.get("role") for s in res.get("stems", [])}
+            for expected_role in ("reverse_pad", "reverse_guitar", "guitar_chops", "beat_shifted", "vocal_chops"):
+                self.assertIn(expected_role, stem_roles)
+            self.assertIsInstance(res.get("scenes"), list)
+            self.assertGreaterEqual(len(res["scenes"]), 1)
+            self.assertTrue(all(Path(c["path"]).is_file() for sc in res["scenes"] for c in sc["clips"]))
+
+
+class TestRemixModeFrontendContracts(unittest.TestCase):
+    def test_js_syntax_and_index_wiring(self):
+        js_path = DAW_DIR / "js" / "remix_mode.js"
+        css_path = DAW_DIR / "css" / "remix_mode.css"
+        html_path = DAW_DIR / "index.html"
+        self.assertTrue(js_path.is_file())
+        self.assertTrue(css_path.is_file())
+
+        proc = subprocess.run(["node", "--check", str(js_path)], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        html = html_path.read_text(encoding="utf-8")
+        self.assertIn('css/remix_mode.css', html)
+        self.assertIn('js/remix_mode.js', html)
+
+        css = css_path.read_text(encoding="utf-8")
+        # Safari 15 compatibility: no bare color-mix(), and font sizes >= 10.5px
+        self.assertNotIn("color-mix(", css)
+        for m in re.finditer(r"font-size\s*:\s*([0-9.]+)px", css):
+            self.assertGreaterEqual(float(m.group(1)), 10.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

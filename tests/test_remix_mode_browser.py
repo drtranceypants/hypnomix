@@ -1,0 +1,205 @@
+"""Real-browser Playwright E2E + geometry & hit-test verification for HypnoDAW Remix Mode."""
+from __future__ import annotations
+
+import functools
+import http.server
+import os
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
+import tempfile
+SHOT_DIR = Path(os.environ.get("REMIX_SHOT_DIR", str(Path(tempfile.gettempdir()) / "hx_remix_mode_verify")))
+
+
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        return
+
+
+def _start_static_server(directory: Path):
+    handler = functools.partial(_QuietHandler, directory=str(directory))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, port
+
+
+class TestRemixModeBrowser(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import playwright.sync_api  # noqa: F401
+        except Exception as exc:
+            raise unittest.SkipTest(f"playwright not installed: {exc}")
+        cls.server, cls.port = _start_static_server(DAW_DIR)
+        cls.url = f"http://127.0.0.1:{cls.port}/index.html"
+        SHOT_DIR.mkdir(parents=True, exist_ok=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def _geometry_audit(self, page, label: str):
+        report = page.evaluate("""() => {
+            const clipIssues = [];
+            const svgIssues = [];
+            const btns = Array.from(document.querySelectorAll('#viewRemix button, #topbarRight button, .viewtabs button'));
+            for (const b of btns) {
+                const r = b.getBoundingClientRect();
+                if (r.width === 0 || r.height === 0) continue;
+                const cs = getComputedStyle(b);
+                if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+                if (b.scrollWidth > b.clientWidth + 2) {
+                    clipIssues.push({
+                        id: b.id || '',
+                        text: (b.innerText || '').trim().slice(0, 40),
+                        scrollWidth: b.scrollWidth,
+                        clientWidth: b.clientWidth,
+                    });
+                }
+                for (const svg of b.querySelectorAll('svg')) {
+                    const sr = svg.getBoundingClientRect();
+                    if (sr.width < 1 || sr.height < 1) {
+                        svgIssues.push({ id: b.id || '', text: (b.innerText || '').trim().slice(0, 30) });
+                    }
+                }
+            }
+
+            // Check horizontal overflow on #viewRemix
+            const vr = document.querySelector('#viewRemix');
+            const hOverflow = vr ? (vr.scrollWidth - vr.clientWidth) : 0;
+
+            // Check topbar pinned controls (#btnTheme & #btnSimpleMode)
+            const btnTheme = document.querySelector('#btnTheme');
+            const btnSimple = document.querySelector('#btnSimpleMode');
+            const themeRect = btnTheme ? btnTheme.getBoundingClientRect() : null;
+            const simpleRect = btnSimple ? btnSimple.getBoundingClientRect() : null;
+
+            return {
+                clipIssues,
+                svgIssues,
+                hOverflow,
+                themeVisible: !!(themeRect && themeRect.width > 0 && themeRect.height > 0),
+                simpleVisible: !!(simpleRect && simpleRect.width > 0 && simpleRect.height > 0),
+            };
+        }""")
+        self.assertEqual(report["clipIssues"], [], f"[{label}] Clipped buttons: {report['clipIssues']}")
+        self.assertEqual(report["svgIssues"], [], f"[{label}] Zero-size SVGs: {report['svgIssues']}")
+        self.assertLessEqual(report["hOverflow"], 2, f"[{label}] Horizontal overflow in #viewRemix: {report['hOverflow']}px")
+        self.assertTrue(report["themeVisible"], f"[{label}] #btnTheme must stay directly visible")
+        self.assertTrue(report["simpleVisible"], f"[{label}] #btnSimpleMode must stay directly visible")
+
+    def test_remix_mode_e2e_stacking_and_geometry(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch()
+            except Exception:
+                browser = p.chromium.launch(channel="chrome")
+            ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+            page = ctx.new_page()
+            page_errors = []
+            page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+            page.goto(self.url, wait_until="load")
+            page.wait_for_selector("#tabRemix", timeout=10000)
+
+            # Open Remix Mode in Advanced mode at 1440x900
+            page.evaluate("() => { document.documentElement.dataset.layoutMode = 'advanced'; }")
+            page.click("#tabRemix")
+            page.wait_for_selector("#hxRemixModeRoot", timeout=8000)
+
+            # Ensure placeholder was replaced and vocal harmony guard is checked by default
+            self.assertEqual(page.locator("#hxRemixPlaceholder").count(), 0)
+            self.assertTrue(page.locator("#rmxKeepVocalHarmonies").is_checked())
+
+            # Hit-test key interactive controls via real elementFromPoint()
+            hit_ok = page.evaluate("""() => {
+                const ids = ['#rmxBtnGenerate', '#rmxBtnAnalyze', '#rmxGenre', '#rmxVariation', '#rmxKeepVocalHarmonies', '#rmxAddScenes'];
+                const bad = [];
+                for (const sel of ids) {
+                    const el = document.querySelector(sel);
+                    if (!el) { bad.push(sel + ':missing'); continue; }
+                    el.scrollIntoView({ block: 'center', inline: 'center' });
+                    const r = el.getBoundingClientRect();
+                    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                    if (!hit || (hit !== el && !el.contains(hit) && !hit.contains(el))) {
+                        bad.push(sel + ':blocked_by_' + (hit ? (hit.id || hit.className || hit.tagName) : 'null'));
+                    }
+                }
+                return bad;
+            }""")
+            self.assertEqual(hit_ok, [], f"Hit-test failures in Remix Mode: {hit_ok}")
+
+            self._geometry_audit(page, "1440x900-advanced-remix")
+            page.screenshot(path=str(SHOT_DIR / "remix_1440x900_advanced.png"))
+
+            # Stack Remix #1 (Sample Flip / Breakbeat, Keep Existing Structure, Same Length, + Session View Scenes)
+            before_tracks = page.evaluate("() => (HX.S.session.tracks || []).length")
+            before_scenes = page.evaluate("() => (HX.S.scenes || []).length")
+
+            page.click("#rmxBtnGenerate")
+            page.wait_for_selector('#rmxHistoryList [data-remix-version="1"]', timeout=8000)
+
+            after_v1 = page.evaluate("""() => ({
+                tracks: (HX.S.session.tracks || []).length,
+                scenes: (HX.S.scenes || []).length,
+                hist: HX.remixMode.state.history.slice(),
+            })""")
+            self.assertGreater(after_v1["tracks"], before_tracks)
+            self.assertGreater(after_v1["scenes"], before_scenes)
+            v1 = after_v1["hist"][0]
+            self.assertEqual(v1["version"], 1)
+            self.assertGreater(v1["startBar"], 1)
+
+            # Change genre -> Dubstep, structure -> Re-Arrange, length -> Longer, then stack Remix #2!
+            page.click('.rmx-chip[data-genre="dubstep"]')
+            page.click('#rmxStructureMode button[data-structure="rearrange_structure"]')
+            page.click('#rmxLengthMode button[data-length="longer"]')
+            page.click("#rmxBtnGenerate")
+            page.wait_for_selector('#rmxHistoryList [data-remix-version="2"]', timeout=8000)
+
+            after_v2 = page.evaluate("""() => ({
+                tracks: (HX.S.session.tracks || []).length,
+                scenes: (HX.S.scenes || []).length,
+                hist: HX.remixMode.state.history.slice(),
+            })""")
+            self.assertGreater(after_v2["tracks"], after_v1["tracks"])
+            self.assertGreater(after_v2["scenes"], after_v1["scenes"])
+            v2 = after_v2["hist"][0]
+            self.assertEqual(v2["version"], 2)
+            self.assertGreater(v2["startBar"], v1["endBar"], "Remix #2 must sit strictly AFTER Remix #1 on the timeline")
+
+            # Capture screenshot with 2 stacked remixes in history
+            page.screenshot(path=str(SHOT_DIR / "remix_1440x900_stacked.png"))
+
+            # Switch to Simple mode at 1280x800 and verify geometry + screenshot
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.evaluate("() => { document.documentElement.dataset.layoutMode = 'simple'; }")
+            page.wait_for_timeout(150)
+            self._geometry_audit(page, "1280x800-simple-remix")
+            page.screenshot(path=str(SHOT_DIR / "remix_1280x800_simple.png"))
+
+            # Jump to Arrangement & Review views and verify zero errors
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.evaluate("() => { HX.setView('arrange'); }")
+            page.wait_for_timeout(150)
+            page.screenshot(path=str(SHOT_DIR / "arrange_1440x900_after_stack.png"))
+
+            page.evaluate("() => { HX.setView('review'); }")
+            page.wait_for_timeout(150)
+            page.screenshot(path=str(SHOT_DIR / "review_1440x900.png"))
+
+            self.assertEqual(page_errors, [], f"Uncaught page errors: {page_errors}")
+            ctx.close()
+            browser.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

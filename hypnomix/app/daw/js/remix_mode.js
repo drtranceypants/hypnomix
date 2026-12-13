@@ -1,0 +1,1314 @@
+/* HypnoDAW · Full Remix Mode View (window.HX.remixMode)
+ * Mounted inside #viewRemix (#tabRemix / ⌘8) via HX.remixView auto-handoff.
+ * Gives producers full creative control over genre, effects & sampling techniques,
+ * instruments/tracks to touch (always keeping ALL vocal harmonies together),
+ * groove vs. AI beat grid, structure, song length, variation, drums/buildups/breakdowns,
+ * stackable Arrangement placement right beside existing songs, and optional Session View scenes.
+ */
+(function () {
+  'use strict';
+  const HX = window.HX;
+  if (!HX) return;
+  const h = HX.h;
+
+  const FEATURED_GENRES = [
+    { id: 'sample_flip', label: 'Sample Flip / Breakbeat' },
+    { id: 'dubstep', label: 'Dubstep' },
+    { id: 'house', label: 'House' },
+    { id: 'dnb', label: 'Drum & Bass' },
+    { id: 'hiphop', label: 'Hip-Hop / Boom-Bap' },
+    { id: 'lofi', label: 'Lo-Fi' },
+    { id: 'trap', label: 'Trap' },
+    { id: 'pop', label: 'Pop' },
+    { id: 'rnb', label: 'R&B / Neo-Soul' },
+    { id: 'funk', label: 'Funk' },
+    { id: 'ambient', label: 'Ambient' },
+  ];
+
+  const FALLBACK_GENRES = {
+    sample_flip: {
+      id: 'sample_flip',
+      label: 'Sample Flip / Breakbeat',
+      default_substyle: 'psych_breakbeat',
+      substyles: {
+        psych_breakbeat: { id: 'psych_breakbeat', label: 'Psych Breakbeat & Reverse Swells', bpm: 106 },
+        soul_chop: { id: 'soul_chop', label: 'Soul & Guitar Sample Chop', bpm: 94 },
+        lofi_flip: { id: 'lofi_flip', label: 'Dusty Tape Flip', bpm: 86 },
+      },
+    },
+    dubstep: {
+      id: 'dubstep',
+      label: 'Dubstep',
+      default_substyle: 'melodic_chill',
+      substyles: {
+        melodic_chill: { id: 'melodic_chill', label: 'Melodic / Chill Dubstep', bpm: 140 },
+        deep_half: { id: 'deep_half', label: 'Deep Half-Time', bpm: 140 },
+      },
+    },
+    house: {
+      id: 'house',
+      label: 'House',
+      default_substyle: 'deep_house',
+      substyles: {
+        deep_house: { id: 'deep_house', label: 'Deep House', bpm: 122 },
+      },
+    },
+    dnb: {
+      id: 'dnb',
+      label: 'Drum & Bass',
+      default_substyle: 'liquid_dnb',
+      substyles: {
+        liquid_dnb: { id: 'liquid_dnb', label: 'Liquid DnB', bpm: 174 },
+      },
+    },
+    hiphop: {
+      id: 'hiphop',
+      label: 'Hip-Hop / Boom-Bap',
+      default_substyle: 'classic_boombap',
+      substyles: {
+        classic_boombap: { id: 'classic_boombap', label: 'Boom-Bap / Modern Hip-Hop', bpm: 92 },
+      },
+    },
+    lofi: {
+      id: 'lofi',
+      label: 'Lo-Fi',
+      default_substyle: 'dusty_lofi',
+      substyles: {
+        dusty_lofi: { id: 'dusty_lofi', label: 'Dusty Lo-Fi', bpm: 82 },
+      },
+    },
+    trap: {
+      id: 'trap',
+      label: 'Trap',
+      default_substyle: 'modern_trap',
+      substyles: {
+        modern_trap: { id: 'modern_trap', label: 'Modern Trap', bpm: 140 },
+      },
+    },
+    pop: {
+      id: 'pop',
+      label: 'Pop',
+      default_substyle: 'modern_pop',
+      substyles: {
+        modern_pop: { id: 'modern_pop', label: 'Modern Pop', bpm: 118 },
+      },
+    },
+    rnb: {
+      id: 'rnb',
+      label: 'R&B / Neo-Soul',
+      default_substyle: 'neo_soul',
+      substyles: {
+        neo_soul: { id: 'neo_soul', label: 'Neo-Soul', bpm: 92 },
+      },
+    },
+    funk: {
+      id: 'funk',
+      label: 'Funk',
+      default_substyle: 'classic_funk',
+      substyles: {
+        classic_funk: { id: 'classic_funk', label: 'Classic Funk', bpm: 110 },
+      },
+    },
+    ambient: {
+      id: 'ambient',
+      label: 'Ambient',
+      default_substyle: 'cinematic_ambient',
+      substyles: {
+        cinematic_ambient: { id: 'cinematic_ambient', label: 'Cinematic Ambient', bpm: 80 },
+      },
+    },
+  };
+
+  const DEFAULT_TECHNIQUES = [
+    { id: 'reverse_pad_swells', label: 'Reverse Pad Swells', desc: 'Beat-synced reversed pad blooms into every bar.' },
+    { id: 'reverse_guitar_swells', label: 'Reverse Guitar Swells', desc: 'Warm reversed guitar swells with soft tape edges.' },
+    { id: 'guitar_chops', label: 'Guitar / Melody Chops', desc: 'Resequences guitar & melody phrases locked to chords.' },
+    { id: 'beat_shifted_layers', label: 'Beat-Shifted Overdubs', desc: 'Wide stereo layer shifted back 1-2 beats for fresh rhythm.' },
+    { id: 'vocal_chops', label: 'Vocal Hook Chops', desc: 'Chopped lead + harmony stabs in breakdowns & transitions.' },
+    { id: 'ratchet_buildups', label: 'Buildup Ratchets & Stops', desc: 'Accelerating 1/4 -> 1/8 -> 1/16 builds into a clean drop.' },
+    { id: 'filter_sweeps', label: 'Filter Sweeps', desc: 'Smooth low-pass and high-pass sweeps through builds.' },
+    { id: 'sidechain_pump', label: 'Sidechain Pump', desc: 'Kick-synced rhythmic breathing on swells and pads.' },
+    { id: 'tape_flutter', label: 'Tape Warmth & Flutter', desc: 'Subtle analog pitch drift and warm saturation.' },
+  ];
+
+  const INSTRUMENT_ROLES = [
+    { id: 'vocals', label: 'Vocals & All Harmonies', note: 'Lead vocal + every backing & harmony track together' },
+    { id: 'guitars', label: 'Guitars / Melodic', note: 'Electric, acoustic, plucked & lead lines' },
+    { id: 'keys_pads', label: 'Keys / Synths / Pads', note: 'Chords, synths, piano & atmospheric swells' },
+    { id: 'bass', label: 'Bass / Low End', note: 'Clean mono sub-bass & genre bassline' },
+    { id: 'drums', label: 'Drums & Percussion', note: 'Existing kit vs. layered or fresh remix beat' },
+  ];
+
+  const ACTION_OPTIONS = [
+    { id: 'keep', label: 'Keep' },
+    { id: 'sample_flip', label: 'Flip' },
+    { id: 'replace', label: 'Replace' },
+    { id: 'mute', label: 'Mute' },
+  ];
+
+  const VOCAL_RX = /(vox|vocal|voice|sing|harm|bgv|choir|backing|double|adlib|lead\s*v)/i;
+  const DRUM_RX = /(drum|kick|snare|hat|kit|perc|beat|break|tom|cymbal)/i;
+
+  function defaultPrefs() {
+    return {
+      genre: 'sample_flip',
+      substyle: 'psych_breakbeat',
+      drum_groove_mode: 'match_user_drums',
+      structure_mode: 'keep_structure',
+      length_mode: 'same',
+      variation_amount: 65,
+      add_new_drums: true,
+      add_buildups: true,
+      add_breakdowns: true,
+      keep_vocal_harmonies: true,
+      techniques: {
+        reverse_pad_swells: true,
+        reverse_guitar_swells: true,
+        guitar_chops: true,
+        beat_shifted_layers: true,
+        vocal_chops: true,
+        ratchet_buildups: true,
+        filter_sweeps: true,
+        sidechain_pump: true,
+        tape_flutter: false,
+      },
+      instrument_actions: {
+        vocals: 'keep',
+        guitars: 'sample_flip',
+        keys_pads: 'sample_flip',
+        bass: 'replace',
+        drums: 'replace',
+      },
+      untouched_track_ids: [],
+      placement_mode: 'append_after',
+      add_to_session_scenes: true,
+    };
+  }
+
+  const state = {
+    host: null,
+    mounted: false,
+    statusLoaded: false,
+    genres: FALLBACK_GENRES,
+    techniquesCatalog: DEFAULT_TECHNIQUES,
+    prefs: defaultPrefs(),
+    analysis: null,
+    lastRemix: null,
+    history: [],
+    nextVersion: 1,
+    busy: false,
+    busyText: '',
+    notice: '',
+    noticeKind: '',
+  };
+
+  function getAuthHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    if (window.HX_TOKEN && window.HX_TOKEN !== '__TOKEN__') {
+      headers['X-HX-Token'] = window.HX_TOKEN;
+    }
+    return headers;
+  }
+
+  async function apiGet(url) {
+    const resp = await fetch(url, { headers: getAuthHeaders() });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    return resp.json();
+  }
+
+  async function apiPost(url, payload) {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload || {}),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || (data && data.ok === false)) {
+      throw new Error((data && data.error) || ('HTTP ' + resp.status));
+    }
+    return data;
+  }
+
+  function getSession() {
+    return (HX.S && HX.S.session) || { tempo: 120, tracks: [], markers: [] };
+  }
+
+  function getSessionTracks() {
+    const sess = getSession();
+    return Array.isArray(sess.tracks) ? sess.tracks : [];
+  }
+
+  function isGeneratedTrack(tr) {
+    if (!tr) return false;
+    if (tr.generatedRemixVersion) return true;
+    return /^R\d+\s*[·\-]/i.test(String(tr.name || ''));
+  }
+
+  function computeSongBars() {
+    const tracks = getSessionTracks();
+    let maxBeat = 0;
+    for (let i = 0; i < tracks.length; i++) {
+      const tr = tracks[i];
+      if (!tr || tr.isMaster || tr.isReturn || isGeneratedTrack(tr)) continue;
+      const clips = Array.isArray(tr.clips) ? tr.clips : [];
+      for (let c = 0; c < clips.length; c++) {
+        const cl = clips[c];
+        if (!cl || cl.generated) continue;
+        const end = (Number(cl.start) || 0) + (Number(cl.len) || 0);
+        if (end > maxBeat) maxBeat = end;
+      }
+    }
+    const bars = Math.ceil(maxBeat / 4);
+    return Math.max(16, bars || 32);
+  }
+
+  function computeNextAppendStartBar() {
+    const tracks = getSessionTracks();
+    let maxBeat = 0;
+    for (let i = 0; i < tracks.length; i++) {
+      const tr = tracks[i];
+      if (!tr || tr.isMaster || tr.isReturn) continue;
+      const clips = Array.isArray(tr.clips) ? tr.clips : [];
+      for (let c = 0; c < clips.length; c++) {
+        const cl = clips[c];
+        if (!cl) continue;
+        const end = (Number(cl.start) || 0) + (Number(cl.len) || 0);
+        if (end > maxBeat) maxBeat = end;
+      }
+    }
+    if (maxBeat <= 0) return 1;
+    const endBar = Math.ceil(maxBeat / 4);
+    // Snap to next clean 4-bar boundary and leave a 4-bar breathing gap
+    const snapped = Math.ceil(endBar / 4) * 4;
+    return snapped + 5;
+  }
+
+  function activeTechniqueIds() {
+    return Object.keys(state.prefs.techniques).filter((k) => !!state.prefs.techniques[k]);
+  }
+
+  function variationLabel(pct) {
+    if (pct <= 30) return 'Simple & Repetitive';
+    if (pct <= 70) return 'Balanced Variation';
+    return 'High Variation & Flips';
+  }
+
+  function countVocalAndHarmonyTracks() {
+    const tracks = getSessionTracks();
+    let count = 0;
+    for (let i = 0; i < tracks.length; i++) {
+      const tr = tracks[i];
+      if (tr && !tr.isMaster && !tr.isReturn && !isGeneratedTrack(tr) && VOCAL_RX.test(String(tr.name || ''))) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  async function collectAllSessionAudioSources() {
+    const sess = getSession();
+    const tracks = getSessionTracks();
+    const bpm = Number.isFinite(Number(sess.tempo)) && Number(sess.tempo) > 0 ? Number(sess.tempo) : 120;
+    const harmonic_paths = [];
+    const drum_paths = [];
+    const vocal_paths = [];
+    const seen = new Set();
+    const locked = new Set(state.prefs.untouched_track_ids.map(String));
+    const canQuery = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
+    let regionQueries = 0;
+
+    for (let ti = 0; ti < tracks.length; ti++) {
+      const tr = tracks[ti];
+      if (!tr || tr.isMaster || tr.isReturn || tr.mute) continue;
+      if (locked.has(String(tr.id))) continue;
+      const tType = String(tr.type || '').toLowerCase();
+      if (tType === 'midi' || tType === 'bus' || tType === 'master' || tType === 'return') continue;
+      const name = String(tr.name || '');
+      if (/^R\d+\s*[·\-]/i.test(name)) continue;
+
+      const isVocal = VOCAL_RX.test(name);
+      const isDrum = !isVocal && DRUM_RX.test(name);
+      const bucket = isVocal ? vocal_paths : (isDrum ? drum_paths : harmonic_paths);
+      const clips = Array.isArray(tr.clips) ? tr.clips : [];
+
+      for (let ci = 0; ci < clips.length && ci < 2; ci++) {
+        const cl = clips[ci];
+        if (!cl || cl.generated) continue;
+        let path = String(cl.sourcePath || cl.filePath || cl.source || '').trim();
+        if ((!path || !/[\\/]/.test(path)) && canQuery && cl.id != null && regionQueries < 28) {
+          regionQueries += 1;
+          try {
+            const info = await HX.mcp.call('region_get_info', { regionId: String(cl.id) }, { quiet: true });
+            if (info) {
+              const found = info.sourcePath || info.filePath || (info.audio && (info.audio.sourcePath || info.audio.filePath)) || '';
+              if (found) path = String(found).trim();
+            }
+          } catch (_) {}
+        }
+        if (!path || seen.has(path)) continue;
+        seen.add(path);
+        bucket.push(path);
+      }
+    }
+
+    return {
+      bpm,
+      harmonic_paths,
+      drum_paths,
+      vocal_paths,
+      session_dir: sess.path || sess.dir || '',
+    };
+  }
+
+  function buildLocalFallbackRemix(startBar, version) {
+    const sess = getSession();
+    const bpm = Number.isFinite(Number(sess.tempo)) && Number(sess.tempo) > 0 ? Number(sess.tempo) : 120;
+    let baseBars = computeSongBars();
+    if (state.prefs.length_mode === 'shorter') baseBars = Math.max(8, Math.round((baseBars * 0.68) / 4) * 4);
+    if (state.prefs.length_mode === 'longer') baseBars = Math.min(256, Math.round((baseBars * 1.35) / 4) * 4);
+
+    const gObj = state.genres[state.prefs.genre] || FALLBACK_GENRES.sample_flip;
+    const subObj = (gObj.substyles && gObj.substyles[state.prefs.substyle]) || Object.values(gObj.substyles || {})[0] || { label: 'Standard' };
+
+    const specs = state.prefs.structure_mode === 'club_extended'
+      ? [
+          { name: 'DJ Intro', role: 'intro', share: 0.16, energy: 0.35 },
+          { name: 'Buildup 1', role: 'buildup', share: 0.10, energy: 0.70 },
+          { name: 'Main Drop 1', role: 'drop', share: 0.24, energy: 0.94 },
+          { name: 'Breakdown', role: 'breakdown', share: 0.12, energy: 0.32 },
+          { name: 'Final Drop', role: 'drop', share: 0.22, energy: 0.98 },
+          { name: 'DJ Outro', role: 'outro', share: 0.16, energy: 0.28 },
+        ]
+      : state.prefs.structure_mode === 'rearrange_structure'
+      ? [
+          { name: 'Sample Intro', role: 'intro', share: 0.14, energy: 0.38 },
+          { name: 'Riser Buildup', role: 'buildup', share: 0.10, energy: 0.72 },
+          { name: 'Breakbeat Drop 1', role: 'drop', share: 0.26, energy: 0.92 },
+          { name: 'Half-Time Breakdown', role: 'breakdown', share: 0.16, energy: 0.34 },
+          { name: 'Climax Drop 2', role: 'drop', share: 0.22, energy: 0.98 },
+          { name: 'Reverse Swell Outro', role: 'outro', share: 0.12, energy: 0.28 },
+        ]
+      : [
+          { name: 'Intro', role: 'intro', share: 0.15, energy: 0.40 },
+          { name: 'Verse', role: 'verse', share: 0.25, energy: 0.65 },
+          { name: 'Buildup', role: 'buildup', share: 0.10, energy: 0.78 },
+          { name: 'Chorus / Drop', role: 'drop', share: 0.25, energy: 0.95 },
+          { name: 'Breakdown', role: 'breakdown', share: 0.12, energy: 0.35 },
+          { name: 'Outro', role: 'outro', share: 0.13, energy: 0.30 },
+        ];
+
+    const sections = [];
+    let cur = 1;
+    for (let i = 0; i < specs.length && cur <= baseBars; i++) {
+      const sp = specs[i];
+      let role = sp.role;
+      let name = sp.name;
+      if (!state.prefs.add_buildups && role === 'buildup') { role = 'groove'; name = 'Groove'; }
+      if (!state.prefs.add_breakdowns && role === 'breakdown') { role = 'drop'; name = 'Extended Drop'; }
+      const nb = i === specs.length - 1 ? Math.max(1, baseBars - cur + 1) : Math.max(2, Math.round((baseBars * sp.share) / 2) * 2);
+      const eb = Math.min(baseBars, cur + nb - 1);
+      sections.push({
+        name,
+        role,
+        start_bar: cur,
+        end_bar: eb,
+        bars: eb - cur + 1,
+        start_beat: (cur - 1) * 4,
+        end_beat: eb * 4,
+        energy: sp.energy,
+      });
+      cur = eb + 1;
+    }
+
+    const activeTechs = activeTechniqueIds();
+    const tracks = [
+      { id: 'dubstep_drums', name: gObj.label + ' Drums', role: 'drums', color: '#ef4444', muted_by_default: !state.prefs.add_new_drums || state.prefs.instrument_actions.drums === 'keep' || state.prefs.instrument_actions.drums === 'mute', notes: [] },
+      { id: 'mono_sub_bass', name: 'Mono Sub-Bass', role: 'sub_bass', color: '#a855f7', muted_by_default: state.prefs.instrument_actions.bass === 'keep' || state.prefs.instrument_actions.bass === 'mute', notes: [] },
+      { id: 'atmospheric_pad', name: 'Atmospheric Pad', role: 'pad', color: '#3b82f6', muted_by_default: state.prefs.instrument_actions.keys_pads === 'mute', notes: [] },
+    ];
+    if (activeTechs.includes('reverse_pad_swells')) {
+      tracks.push({ id: 'reverse_pad_swells', name: 'Reverse Pad Swells', role: 'reverse_pad', color: '#06b6d4', notes: [] });
+    }
+    if (activeTechs.includes('reverse_guitar_swells')) {
+      tracks.push({ id: 'reverse_guitar_swells', name: 'Reverse Guitar Swells', role: 'reverse_guitar', color: '#22d3ee', notes: [] });
+    }
+    if (activeTechs.includes('guitar_chops') && state.prefs.instrument_actions.guitars !== 'keep') {
+      tracks.push({ id: 'guitar_chops', name: 'Sample-Flip Guitar', role: 'guitar_chops', color: '#eab308', notes: [] });
+    }
+    if (activeTechs.includes('beat_shifted_layers') && state.prefs.instrument_actions.guitars !== 'keep') {
+      tracks.push({ id: 'beat_shifted_layers', name: 'Beat-Shifted Guitar L/R', role: 'beat_shifted', color: '#f59e0b', notes: [] });
+    }
+    if (activeTechs.includes('vocal_chops') && state.prefs.instrument_actions.vocals !== 'mute') {
+      tracks.push({ id: 'vocal_chops', name: 'Vocal & Harmony Chops', role: 'vocal_chops', color: '#ec4899', notes: [] });
+    }
+
+    return {
+      ok: true,
+      genre: state.prefs.genre,
+      genre_label: gObj.label,
+      substyle: state.prefs.substyle,
+      substyle_label: subObj.label,
+      target_bpm: bpm,
+      bars: baseBars,
+      sections,
+      tracks,
+      techniques: activeTechs,
+      instrument_actions: Object.assign({}, state.prefs.instrument_actions),
+      keep_vocal_harmonies: state.prefs.keep_vocal_harmonies,
+      placement_mode: state.prefs.placement_mode,
+      start_bar: startBar,
+      remix_version: version,
+      add_to_session_scenes: state.prefs.add_to_session_scenes,
+    };
+  }
+
+  function buildRequestPayload(sources, startBar, version) {
+    return {
+      genre: state.prefs.genre,
+      substyle: state.prefs.substyle,
+      bpm: sources.bpm,
+      bars: computeSongBars(),
+      harmonic_paths: sources.harmonic_paths,
+      drum_paths: sources.drum_paths,
+      vocal_paths: sources.vocal_paths,
+      session_dir: sources.session_dir || undefined,
+      drum_groove_mode: state.prefs.drum_groove_mode,
+      structure_mode: state.prefs.structure_mode,
+      length_mode: state.prefs.length_mode,
+      variation_amount: state.prefs.variation_amount / 100,
+      add_new_drums: state.prefs.add_new_drums,
+      add_buildups: state.prefs.add_buildups,
+      add_breakdowns: state.prefs.add_breakdowns,
+      risers_impacts: state.prefs.add_buildups,
+      techniques: activeTechniqueIds(),
+      instrument_actions: Object.assign({}, state.prefs.instrument_actions),
+      keep_vocal_harmonies: state.prefs.keep_vocal_harmonies,
+      untouched_track_ids: state.prefs.untouched_track_ids.slice(),
+      placement_mode: state.prefs.placement_mode,
+      start_bar: startBar,
+      remix_version: version,
+      add_to_session_scenes: state.prefs.add_to_session_scenes,
+      conform_tempo: state.prefs.drum_groove_mode === 'ai_sets_groove',
+      daw_target: 'studio',
+    };
+  }
+
+  async function loadStatus() {
+    if (state.statusLoaded) return;
+    state.statusLoaded = true;
+    try {
+      const st = await apiGet('/api/daw/remix/status');
+      if (st && st.genres && typeof st.genres === 'object') {
+        state.genres = st.genres;
+      }
+      if (st && Array.isArray(st.techniques) && st.techniques.length) {
+        state.techniquesCatalog = st.techniques;
+      }
+    } catch (_) {
+      // Static/offline mode keeps FALLBACK_GENRES & DEFAULT_TECHNIQUES
+    }
+    render();
+  }
+
+  async function scanSong() {
+    state.busy = true;
+    state.busyText = 'Scanning song tempo, chords & vocal harmonies…';
+    state.notice = '';
+    render();
+    try {
+      const sources = await collectAllSessionAudioSources();
+      let res = null;
+      try {
+        res = await apiPost('/api/daw/remix/analyze', {
+          bpm: sources.bpm,
+          bars: computeSongBars(),
+          harmonic_paths: sources.harmonic_paths,
+          drum_paths: sources.drum_paths,
+          session_dir: sources.session_dir || undefined,
+          genre: state.prefs.genre,
+          substyle: state.prefs.substyle,
+        });
+      } catch (_) {
+        res = {
+          ok: true,
+          blueprint: {
+            bpm: sources.bpm,
+            target_bpm: sources.bpm,
+            root: 'A#',
+            scale: 'minor',
+            bars: computeSongBars(),
+            sections: buildLocalFallbackRemix(1, state.nextVersion).sections,
+          },
+        };
+      }
+      state.analysis = res && res.blueprint ? res.blueprint : res;
+      const vCount = sources.vocal_paths.length || countVocalAndHarmonyTracks();
+      state.notice = 'Scanned session: ' + Math.round(state.analysis.bpm || sources.bpm) + ' BPM · '
+        + (state.analysis.root || 'A#') + ' ' + (state.analysis.scale || 'minor') + ' · '
+        + (state.analysis.bars || computeSongBars()) + ' bars'
+        + (vCount > 0 ? (' · ' + vCount + ' vocal & harmony track' + (vCount === 1 ? '' : 's') + ' protected.') : '.');
+      state.noticeKind = 'ok';
+    } catch (err) {
+      state.notice = 'Could not scan song: ' + (err && err.message ? err.message : String(err));
+      state.noticeKind = 'err';
+    } finally {
+      state.busy = false;
+      state.busyText = '';
+      render();
+    }
+  }
+
+  async function previewPlanOnly() {
+    state.busy = true;
+    state.busyText = 'Building remix blueprint…';
+    state.notice = '';
+    render();
+    try {
+      const startBar = state.prefs.placement_mode === 'append_after' ? computeNextAppendStartBar() : 1;
+      const version = state.nextVersion;
+      const sources = await collectAllSessionAudioSources();
+      const payload = buildRequestPayload(sources, startBar, version);
+      let remix = null;
+      try {
+        remix = await apiPost('/api/daw/remix/build', payload);
+      } catch (_) {
+        remix = buildLocalFallbackRemix(startBar, version);
+      }
+      state.lastRemix = remix;
+      state.notice = 'Preview ready for Remix #' + version + ' (' + remix.bars + ' bars, '
+        + (remix.sections ? remix.sections.length : 0) + ' sections, placing at Bar ' + startBar + ').';
+      state.noticeKind = 'ok';
+    } catch (err) {
+      state.notice = 'Preview failed: ' + (err && err.message ? err.message : String(err));
+      state.noticeKind = 'err';
+    } finally {
+      state.busy = false;
+      state.busyText = '';
+      render();
+    }
+  }
+
+  function appendMockArrangementAndScenes(remix, startBar, version, stemsOrTracks) {
+    const sess = getSession();
+    if (!Array.isArray(sess.tracks)) sess.tracks = [];
+    if (!Array.isArray(sess.markers)) sess.markers = [];
+
+    const startBeat = (startBar - 1) * 4;
+    const totalBeats = Math.max(16, (Number(remix.bars) || 32) * 4);
+    const prefix = 'R' + version + ' · ';
+    const activeItems = (stemsOrTracks || []).filter((t) => t && !t.muted_by_default);
+    const createdTrackIds = [];
+
+    for (let i = 0; i < activeItems.length; i++) {
+      const item = activeItems[i];
+      const tid = 'rmx_v' + version + '_' + i + '_' + (item.id || 'stem');
+      const secClips = (Array.isArray(remix.sections) && remix.sections.length)
+        ? remix.sections.map((sec, si) => ({
+            id: tid + '_c' + si,
+            name: prefix + (sec.name || ('Part ' + (si + 1))),
+            start: startBeat + ((Number(sec.start_bar) || 1) - 1) * 4,
+            len: Math.max(4, (Number(sec.bars) || 4) * 4),
+            color: item.color || '#d4845a',
+            generated: true,
+            sourcePath: item.path || '',
+          }))
+        : [{
+            id: tid + '_c0',
+            name: prefix + (item.name || 'Remix Stem'),
+            start: startBeat,
+            len: totalBeats,
+            color: item.color || '#d4845a',
+            generated: true,
+            sourcePath: item.path || '',
+          }];
+
+      sess.tracks.push({
+        id: tid,
+        name: prefix + (item.name || item.role || 'Remix Track'),
+        type: item.path ? 'audio' : 'midi',
+        color: item.color || '#d4845a',
+        mute: false,
+        solo: false,
+        arm: false,
+        vol: 0.78,
+        pan: 0,
+        clips: secClips,
+        generatedRemixVersion: version,
+      });
+      createdTrackIds.push(tid);
+    }
+
+    const secs = Array.isArray(remix.sections) ? remix.sections : [];
+    for (let s = 0; s < secs.length; s++) {
+      const sec = secs[s];
+      const absBar = startBar + (Number(sec.start_bar) || 1) - 1;
+      sess.markers.push({
+        id: 'rmx_m_' + version + '_' + s,
+        name: prefix + (sec.name || ('Section ' + (s + 1))),
+        bar: absBar,
+        beat: (absBar - 1) * 4,
+        isSection: true,
+      });
+    }
+
+    let scenesAdded = 0;
+    if (state.prefs.add_to_session_scenes && HX.S) {
+      if (!Array.isArray(HX.S.scenes)) HX.S.scenes = [];
+      for (let s = 0; s < secs.length; s++) {
+        const sec = secs[s];
+        const slots = {};
+        for (let t = 0; t < createdTrackIds.length; t++) {
+          slots[createdTrackIds[t]] = {
+            name: prefix + (sec.name || ('Scene ' + (s + 1))),
+            bars: Number(sec.bars) || 4,
+            color: (activeItems[t] && activeItems[t].color) || '#d4845a',
+            generated: true,
+          };
+        }
+        HX.S.scenes.push({
+          id: 'rmx_scene_v' + version + '_' + s,
+          name: prefix + (sec.name || ('Scene ' + (s + 1))),
+          tempo: Number(remix.target_bpm) || Number(sess.tempo) || 120,
+          bars: Number(sec.bars) || 4,
+          slots,
+        });
+        scenesAdded += 1;
+      }
+    }
+
+    if (typeof HX.emit === 'function') {
+      try { HX.emit('session'); } catch (_) {}
+      try { HX.emit('cues'); } catch (_) {}
+      try { HX.emit('tracks'); } catch (_) {}
+    }
+    return { tracksAdded: createdTrackIds.length, scenesAdded };
+  }
+
+  async function applyLiveEngineStemsAndScenes(remix, renderRes, startBar, version) {
+    const M = HX.mcp;
+    const sess = getSession();
+    const sr = Number(sess.sampleRate || sess.sr) || 48000;
+    const bpm = Number(remix.target_bpm || sess.tempo) || 120;
+    const barSec = (4 * 60) / Math.max(40, bpm);
+    const posSamples = Math.round((startBar - 1) * barSec * sr);
+    const prefix = 'R' + version + ' · ';
+
+    const stems = (Array.isArray(renderRes && renderRes.stems) ? renderRes.stems : [])
+      .filter((st) => st && st.path && !st.muted_by_default);
+
+    const roleColors = {
+      drums: '#ef4444',
+      sub_bass: '#a855f7',
+      wobble_bass: '#7b6bd6',
+      pad: '#3b82f6',
+      fx: '#f59e0b',
+      reverse_pad: '#06b6d4',
+      reverse_guitar: '#22d3ee',
+      guitar_chops: '#eab308',
+      beat_shifted: '#f97316',
+      vocal_chops: '#ec4899',
+    };
+
+    const stemIdToTrackId = {};
+    let tracksAdded = 0;
+
+    for (let i = 0; i < stems.length; i++) {
+      const st = stems[i];
+      const trackName = prefix + (st.name || st.role || ('Stem ' + (i + 1)));
+      try {
+        await M.call('tracks_add', {
+          type: 'audio',
+          count: 1,
+          name: trackName,
+          inputChannels: 2,
+          outputChannels: 2,
+          insert: 'end',
+        });
+        const tl = await M.call('tracks_list');
+        const list = (tl && tl.tracks) || tl || [];
+        let tid = null;
+        for (let k = list.length - 1; k >= 0; k--) {
+          if (list[k] && list[k].name === trackName) {
+            tid = String(list[k].id);
+            break;
+          }
+        }
+        if (tid) {
+          const color = roleColors[st.role] || '#d4845a';
+          try { await M.call('track_set_color', { track_id: tid, color }); } catch (_) {}
+          await M.call('session_import_audio', {
+            paths: [st.path],
+            mode: 'to_track',
+            track_id: tid,
+            position_samples: posSamples,
+          }, { timeoutMs: 60000 });
+          if (Array.isArray(M.tools) && M.tools.includes('route_set_output_auto')) {
+            try { await M.call('route_set_output_auto', { id: tid }); } catch (_) {}
+          }
+          stemIdToTrackId[st.id || st.role || trackName] = tid;
+          tracksAdded += 1;
+        }
+      } catch (_) {}
+    }
+
+    // Add numbered section markers at startBar + sec.start_bar - 1
+    if (Array.isArray(M.tools) && M.tools.includes('markers_add')) {
+      const secs = Array.isArray(remix.sections) ? remix.sections : [];
+      for (let s = 0; s < secs.length; s++) {
+        const sec = secs[s];
+        const absBar = startBar + (Number(sec.start_bar) || 1) - 1;
+        try {
+          await M.call('markers_add', {
+            name: prefix + (sec.name || ('Section ' + (s + 1))),
+            type: 'section',
+            bar: absBar,
+            beat: 1,
+          });
+        } catch (_) {}
+      }
+    }
+
+    // Load Session View scenes strictly serially (FIFO) into first empty scene row
+    let scenesAdded = 0;
+    const scenes = Array.isArray(renderRes && renderRes.scenes) ? renderRes.scenes : [];
+    if (state.prefs.add_to_session_scenes && scenes.length && typeof HX.cueSetClip === 'function') {
+      let baseSlot = 0;
+      const cueTracks = (HX.cues && HX.cues.tracks) || {};
+      Object.keys(cueTracks).forEach((tk) => {
+        const slots = (cueTracks[tk] && cueTracks[tk].slots) || {};
+        Object.keys(slots).forEach((sn) => {
+          const idx = Number(sn);
+          if (Number.isFinite(idx) && slots[sn] && !slots[sn].empty && idx >= baseSlot) {
+            baseSlot = idx + 1;
+          }
+        });
+      });
+
+      for (let si = 0; si < scenes.length; si++) {
+        const sc = scenes[si];
+        const slotIdx = baseSlot + si;
+        const clips = Array.isArray(sc.clips) ? sc.clips : [];
+        let loadedAny = false;
+        for (let ci = 0; ci < clips.length; ci++) {
+          const cl = clips[ci];
+          const tid = stemIdToTrackId[cl.stem_id] || stemIdToTrackId[cl.role];
+          if (!tid || !cl.path) continue;
+          try {
+            await HX.cueSetClip(tid, slotIdx, {
+              file: cl.path,
+              props: {
+                name: sc.name || (prefix + 'Scene ' + (si + 1)),
+                beats: Math.max(4, (Number(cl.bars) || 4) * 4),
+                tempo: bpm,
+              },
+            });
+            loadedAny = true;
+          } catch (_) {}
+        }
+        if (loadedAny) scenesAdded += 1;
+      }
+    }
+
+    if (typeof HX.loadFromEngine === 'function') {
+      try { await HX.loadFromEngine(); } catch (_) {}
+    }
+    return { tracksAdded, scenesAdded };
+  }
+
+  async function generateAndAddRemix() {
+    if (state.busy) return;
+    const version = state.nextVersion;
+    const startBar = state.prefs.placement_mode === 'append_after' ? computeNextAppendStartBar() : 1;
+    state.busy = true;
+    state.busyText = 'Generating Remix #' + version + ' (keeping all vocal harmonies intact)…';
+    state.notice = '';
+    render();
+
+    try {
+      const sources = await collectAllSessionAudioSources();
+      const payload = buildRequestPayload(sources, startBar, version);
+
+      let remix = null;
+      let usedBackend = false;
+      try {
+        remix = await apiPost('/api/daw/remix/build', payload);
+        usedBackend = true;
+      } catch (_) {
+        remix = buildLocalFallbackRemix(startBar, version);
+      }
+      state.lastRemix = remix;
+
+      const isEngineConnected = !!(
+        HX.mcp &&
+        HX.mcp.connected &&
+        typeof HX.mcp.call === 'function' &&
+        Array.isArray(HX.mcp.tools) &&
+        HX.mcp.tools.includes('session_import_audio')
+      );
+
+      let resultCounts = { tracksAdded: 0, scenesAdded: 0 };
+      if (isEngineConnected && usedBackend) {
+        state.busyText = 'Rendering Remix #' + version + ' stems, reverse swells & Session scenes…';
+        render();
+        const allHost = [].concat(sources.harmonic_paths, sources.drum_paths, sources.vocal_paths);
+        const renderRes = await apiPost('/api/daw/remix/render_stems', {
+          remix,
+          render_engine: 'dsp',
+          host_audio_paths: allHost,
+          vocal_paths: sources.vocal_paths,
+          session_dir: sources.session_dir || undefined,
+          techniques: activeTechniqueIds(),
+          instrument_actions: Object.assign({}, state.prefs.instrument_actions),
+          variation_amount: state.prefs.variation_amount / 100,
+          keep_vocal_harmonies: state.prefs.keep_vocal_harmonies,
+          add_to_session_scenes: state.prefs.add_to_session_scenes,
+          placement_mode: state.prefs.placement_mode,
+          remix_version: version,
+        });
+        resultCounts = await applyLiveEngineStemsAndScenes(remix, renderRes, startBar, version);
+      } else {
+        resultCounts = appendMockArrangementAndScenes(remix, startBar, version, remix.tracks || []);
+      }
+
+      const endBar = startBar + Math.max(1, Number(remix.bars) || 32) - 1;
+      const gObj = state.genres[state.prefs.genre] || { label: state.prefs.genre };
+      state.history.unshift({
+        version,
+        genre: state.prefs.genre,
+        genreLabel: remix.genre_label || gObj.label,
+        substyleLabel: remix.substyle_label || state.prefs.substyle,
+        startBar,
+        endBar,
+        bars: Number(remix.bars) || 32,
+        tracksAdded: resultCounts.tracksAdded,
+        scenesAdded: resultCounts.scenesAdded,
+        techniquesCount: activeTechniqueIds().length,
+      });
+      state.nextVersion = version + 1;
+
+      state.notice = 'Added Remix #' + version + ' (' + (remix.genre_label || gObj.label)
+        + ') to Arrangement at Bars ' + startBar + '–' + endBar
+        + (resultCounts.scenesAdded > 0 ? (' + ' + resultCounts.scenesAdded + ' Session View scenes') : '')
+        + '. Keep tweaking and click again to add Remix #' + state.nextVersion + '!';
+      state.noticeKind = 'ok';
+      if (HX.toast) HX.toast('Added Remix #' + version + ' at Bar ' + startBar, 3800);
+    } catch (err) {
+      state.notice = 'Remix generation failed: ' + (err && err.message ? err.message : String(err));
+      state.noticeKind = 'err';
+    } finally {
+      state.busy = false;
+      state.busyText = '';
+      render();
+    }
+  }
+
+  function jumpToBarInArrange(bar) {
+    const targetBeat = Math.max(0, (Number(bar) - 1) * 4);
+    if (HX.S && HX.S.transport) {
+      HX.S.transport.beat = targetBeat;
+    }
+    if (typeof HX.setView === 'function') {
+      HX.setView('arrange');
+    }
+    if (HX.toast) HX.toast('Jumped to Bar ' + bar, 2000);
+  }
+
+  function renderTimelineCard() {
+    const sections = (state.lastRemix && state.lastRemix.sections)
+      || (state.analysis && state.analysis.sections)
+      || buildLocalFallbackRemix(1, state.nextVersion).sections;
+    const totalBars = sections.reduce((acc, s) => acc + Math.max(1, Number(s.bars) || 4), 0) || 32;
+    const startBar = state.prefs.placement_mode === 'append_after' ? computeNextAppendStartBar() : 1;
+
+    return h('div.rmx-card#rmxBlueprintCard', null,
+      h('div.rmx-card-head', null,
+        h('h3.rmx-card-title', null, 'Arrangement Blueprint'),
+        h('span.rmx-meta-pill', null, 'Bars ' + startBar + '–' + (startBar + totalBars - 1) + ' (' + totalBars + ' bars)')),
+      h('p.rmx-card-sub', null,
+        state.prefs.structure_mode === 'keep_structure'
+          ? 'Honors your song\'s original sections and chord changes so lyrics and vocal harmonies stay locked.'
+          : (state.prefs.structure_mode === 'club_extended'
+            ? 'Extended DJ intro & outro wrapping a double-drop arrangement.'
+            : 'Re-arranged dynamic arc with breakdowns, buildup ratchets, and high-impact drops.')),
+      h('div.rmx-timeline', null,
+        ...sections.map((sec) => {
+          const share = Math.max(10, Math.round(((Number(sec.bars) || 4) / totalBars) * 100));
+          const roleCls = 'role-' + String(sec.role || 'groove').toLowerCase();
+          const minH = Math.round(32 + Math.min(1, Math.max(0.2, Number(sec.energy) || 0.6)) * 28);
+          return h('div.rmx-sec-block.' + roleCls, {
+            style: 'flex: ' + share + ' 1 62px; min-height: ' + minH + 'px;',
+            title: sec.name + ' · Bars ' + sec.start_bar + '–' + sec.end_bar,
+          },
+            h('span.rmx-sec-name', null, sec.name || sec.role),
+            h('span.rmx-sec-bars', null, (sec.bars || 4) + ' bars'));
+        })));
+  }
+
+  function renderHistoryCard() {
+    return h('div.rmx-card#rmxHistoryCard', null,
+      h('div.rmx-card-head', null,
+        h('h3.rmx-card-title', null, 'Remixes in This Session'),
+        h('span.rmx-meta-pill', null, state.history.length + ' added')),
+      state.history.length === 0
+        ? h('p.rmx-empty', null, 'Each remix you generate is placed right beside your song in Arrangement View (and optionally added as Session View scenes). Stack as many versions as you like.')
+        : h('div.rmx-history#rmxHistoryList', null,
+            ...state.history.map((item) =>
+              h('div.rmx-hist-item', { 'data-remix-version': String(item.version) },
+                h('div.rmx-hist-meta', null,
+                  h('span.rmx-hist-title', null, 'Remix #' + item.version + ' · ' + item.genreLabel),
+                  h('span.rmx-hist-sub', null,
+                    'Bars ' + item.startBar + '–' + item.endBar
+                    + ' · ' + item.tracksAdded + ' tracks'
+                    + (item.scenesAdded > 0 ? (' · ' + item.scenesAdded + ' scenes') : ''))),
+                h('div.rmx-hist-btns', null,
+                  h('button.btn.sm', {
+                    type: 'button',
+                    onclick: () => jumpToBarInArrange(item.startBar),
+                  }, 'Jump'),
+                  item.scenesAdded > 0
+                    ? h('button.btn.sm', {
+                        type: 'button',
+                        onclick: () => HX.setView && HX.setView('live'),
+                      }, 'Scenes')
+                    : null)))));
+  }
+
+  function render() {
+    if (!state.host || !state.mounted) return;
+    const sess = getSession();
+    const bpm = Math.round(Number(sess.tempo) || 120);
+    const songBars = computeSongBars();
+    const nextStartBar = computeNextAppendStartBar();
+    const vocalTrackCount = countVocalAndHarmonyTracks();
+    const genreObj = state.genres[state.prefs.genre] || FALLBACK_GENRES.sample_flip;
+    const substyles = (genreObj && genreObj.substyles) || {};
+    if (!substyles[state.prefs.substyle]) {
+      state.prefs.substyle = (genreObj && genreObj.default_substyle) || Object.keys(substyles)[0] || 'psych_breakbeat';
+    }
+    const allSessionTracks = getSessionTracks().filter((tr) => tr && !tr.isMaster && !tr.isReturn);
+
+    const shell = h('div.rmx-shell#hxRemixModeRoot', null,
+      // Header bar
+      h('header.rmx-header', null,
+        h('div.rmx-header-left', null,
+          h('span.rmx-badge', null, '✦ Remix Mode'),
+          h('h2.rmx-title', null, 'Song Remixer'),
+          h('div.rmx-meta', null,
+            h('span.rmx-meta-pill', null, bpm + ' BPM'),
+            h('span.rmx-meta-pill', null, songBars + ' bars'),
+            h('span.rmx-meta-pill.ok', null,
+              vocalTrackCount > 0
+                ? (vocalTrackCount + ' Vocal & Harmony Tracks Protected')
+                : 'Vocal Harmonies Protected'))),
+        h('div.rmx-header-actions', null,
+          h('button.btn.sm#rmxBtnAnalyze', {
+            type: 'button',
+            disabled: state.busy,
+            onclick: () => scanSong(),
+          }, 'Scan Song'),
+          h('button.btn.sm#rmxBtnReset', {
+            type: 'button',
+            disabled: state.busy,
+            onclick: () => {
+              state.prefs = defaultPrefs();
+              state.notice = 'Reset all Remix Mode options to defaults.';
+              state.noticeKind = '';
+              render();
+            },
+          }, 'Reset'),
+          h('button.btn.sm', {
+            type: 'button',
+            onclick: () => HX.setView && HX.setView('arrange'),
+          }, 'Arrangement'),
+          h('button.btn.sm', {
+            type: 'button',
+            onclick: () => HX.setView && HX.setView('live'),
+          }, 'Session View'))),
+
+      // Two-column studio body
+      h('div.rmx-grid', null,
+        // Left column: all creative controls
+        h('div.rmx-col', null,
+          // 1. Genre & Vibe
+          h('section.rmx-card#rmxGenreCard', null,
+            h('div.rmx-card-head', null,
+              h('h3.rmx-card-title', null, '1. Target Genre & Style'),
+              h('span.rmx-meta-pill', null, (genreObj && genreObj.label) || state.prefs.genre)),
+            h('div.rmx-genre-chips', null,
+              ...FEATURED_GENRES.filter((fg) => state.genres[fg.id]).map((fg) =>
+                h('button.rmx-chip' + (state.prefs.genre === fg.id ? '.on' : ''), {
+                  type: 'button',
+                  'aria-pressed': state.prefs.genre === fg.id ? 'true' : 'false',
+                  'data-genre': fg.id,
+                  onclick: () => {
+                    state.prefs.genre = fg.id;
+                    const g = state.genres[fg.id];
+                    state.prefs.substyle = (g && g.default_substyle) || Object.keys((g && g.substyles) || {})[0] || '';
+                    render();
+                  },
+                }, fg.label))),
+            h('div.rmx-row-2', null,
+              h('label.rmx-field', null,
+                h('span.rmx-label', null, 'All Genres'),
+                h('select.rmx-select#rmxGenre', {
+                  onchange: (e) => {
+                    state.prefs.genre = e.target.value;
+                    const g = state.genres[state.prefs.genre];
+                    state.prefs.substyle = (g && g.default_substyle) || Object.keys((g && g.substyles) || {})[0] || '';
+                    render();
+                  },
+                },
+                  ...Object.values(state.genres).map((g) =>
+                    h('option', { value: g.id, selected: g.id === state.prefs.genre }, g.label || g.id)))),
+              h('label.rmx-field', null,
+                h('span.rmx-label', null, 'Sub-Style'),
+                h('select.rmx-select#rmxSubstyle', {
+                  onchange: (e) => {
+                    state.prefs.substyle = e.target.value;
+                    render();
+                  },
+                },
+                  ...Object.values(substyles).map((sub) =>
+                    h('option', { value: sub.id, selected: sub.id === state.prefs.substyle }, sub.label || sub.id)))))),
+
+          // 2. Effects & Sampling Techniques
+          h('section.rmx-card#rmxTechniquesCard', null,
+            h('div.rmx-card-head', null,
+              h('h3.rmx-card-title', null, '2. Effects & Sampling Techniques'),
+              h('span.rmx-meta-pill', null, activeTechniqueIds().length + ' active')),
+            h('p.rmx-card-sub', null, 'Choose which sampling flips, reverse swells, beat-shifted overdubs, and remix effects to apply.'),
+            h('div.rmx-tech-grid#rmxTechniquesGrid', null,
+              ...state.techniquesCatalog.map((tech) => {
+                const isOn = !!state.prefs.techniques[tech.id];
+                return h('button.rmx-tech-btn' + (isOn ? '.on' : ''), {
+                  type: 'button',
+                  'aria-pressed': isOn ? 'true' : 'false',
+                  'data-tech': tech.id,
+                  onclick: () => {
+                    state.prefs.techniques[tech.id] = !state.prefs.techniques[tech.id];
+                    render();
+                  },
+                },
+                  h('span.rmx-tech-name', null,
+                    h('span.rmx-tech-dot', null),
+                    tech.label),
+                  h('span.rmx-tech-desc', null, tech.desc || ''));
+              }))),
+
+          // 3. Instruments & Tracks to Touch or Leave Untouched
+          h('section.rmx-card#rmxInstrumentsCard', null,
+            h('div.rmx-card-head', null,
+              h('h3.rmx-card-title', null, '3. Instruments & Tracks to Touch')),
+            h('label.rmx-harmony-guard', null,
+              h('input#rmxKeepVocalHarmonies', {
+                type: 'checkbox',
+                checked: !!state.prefs.keep_vocal_harmonies,
+                onchange: (e) => {
+                  state.prefs.keep_vocal_harmonies = !!e.target.checked;
+                  render();
+                },
+              }),
+              h('span', null, 'Always include ALL vocal harmonies together with lead vocals (never isolate just one voice)')),
+            h('div.rmx-inst-list#rmxInstrumentMatrix', null,
+              ...INSTRUMENT_ROLES.map((role) => {
+                const cur = state.prefs.instrument_actions[role.id] || 'keep';
+                return h('div.rmx-inst-row', { 'data-role': role.id },
+                  h('div.rmx-inst-info', null,
+                    h('span.rmx-inst-name', null, role.label),
+                    h('span.rmx-inst-note', null, role.note)),
+                  h('div.rmx-seg', { role: 'group', 'aria-label': role.label },
+                    ...ACTION_OPTIONS.map((opt) =>
+                      h('button.rmx-seg-btn' + (cur === opt.id ? '.on' : ''), {
+                        type: 'button',
+                        'aria-pressed': cur === opt.id ? 'true' : 'false',
+                        'data-role': role.id,
+                        'data-action': opt.id,
+                        onclick: () => {
+                          state.prefs.instrument_actions[role.id] = opt.id;
+                          render();
+                        },
+                      }, opt.label))));
+              })),
+            allSessionTracks.length > 0
+              ? h('details.rmx-track-locks', null,
+                  h('summary', null,
+                    'Lock specific session tracks untouched (' + state.prefs.untouched_track_ids.length + ' locked)'),
+                  h('div.rmx-track-lock-list', null,
+                    ...allSessionTracks.map((tr) => {
+                      const tid = String(tr.id);
+                      const isLocked = state.prefs.untouched_track_ids.includes(tid);
+                      return h('button.rmx-chip' + (isLocked ? '.on' : ''), {
+                        type: 'button',
+                        'aria-pressed': isLocked ? 'true' : 'false',
+                        onclick: () => {
+                          if (isLocked) {
+                            state.prefs.untouched_track_ids = state.prefs.untouched_track_ids.filter((x) => x !== tid);
+                          } else {
+                            state.prefs.untouched_track_ids = state.prefs.untouched_track_ids.concat([tid]);
+                          }
+                          render();
+                        },
+                      }, (isLocked ? '🔒 ' : '') + (tr.name || ('Track ' + tid)));
+                    })))
+              : null),
+
+          // 4. Groove, Structure, Length, Variation & Dynamics
+          h('section.rmx-card#rmxStructureCard', null,
+            h('div.rmx-card-head', null,
+              h('h3.rmx-card-title', null, '4. Groove, Structure, Length & Variation')),
+            h('div.rmx-row-2', null,
+              h('div.rmx-field', null,
+                h('span.rmx-label', null, 'Beat & Groove'),
+                h('div.rmx-seg#rmxGrooveMode', { role: 'group', 'aria-label': 'Beat and Groove' },
+                  h('button.rmx-seg-btn' + (state.prefs.drum_groove_mode === 'match_user_drums' ? '.on' : ''), {
+                    type: 'button',
+                    'data-groove': 'match_user_drums',
+                    onclick: () => { state.prefs.drum_groove_mode = 'match_user_drums'; render(); },
+                  }, 'Honor My Groove'),
+                  h('button.rmx-seg-btn' + (state.prefs.drum_groove_mode === 'ai_sets_groove' ? '.on' : ''), {
+                    type: 'button',
+                    'data-groove': 'ai_sets_groove',
+                    onclick: () => { state.prefs.drum_groove_mode = 'ai_sets_groove'; render(); },
+                  }, 'Snap to AI Grid'))),
+              h('div.rmx-field', null,
+                h('span.rmx-label', null, 'Song Length'),
+                h('div.rmx-seg#rmxLengthMode', { role: 'group', 'aria-label': 'Song Length' },
+                  ...[
+                    { id: 'shorter', label: 'Shorter' },
+                    { id: 'same', label: 'Same Length' },
+                    { id: 'longer', label: 'Longer' },
+                  ].map((opt) =>
+                    h('button.rmx-seg-btn' + (state.prefs.length_mode === opt.id ? '.on' : ''), {
+                      type: 'button',
+                      'data-length': opt.id,
+                      onclick: () => { state.prefs.length_mode = opt.id; render(); },
+                    }, opt.label))))),
+            h('div.rmx-field', null,
+              h('span.rmx-label', null, 'Song Structure'),
+              h('div.rmx-seg#rmxStructureMode', { role: 'group', 'aria-label': 'Song Structure' },
+                ...[
+                  { id: 'keep_structure', label: 'Keep Existing Structure' },
+                  { id: 'rearrange_structure', label: 'Re-Arrange Sections' },
+                  { id: 'club_extended', label: 'Extended DJ / Club' },
+                ].map((opt) =>
+                  h('button.rmx-seg-btn' + (state.prefs.structure_mode === opt.id ? '.on' : ''), {
+                    type: 'button',
+                    'data-structure': opt.id,
+                    onclick: () => { state.prefs.structure_mode = opt.id; render(); },
+                  }, opt.label)))),
+            h('label.rmx-field', null,
+              h('span.rmx-label', null,
+                h('span', null, 'Variation vs. Repetition'),
+                h('span.rmx-label-val#rmxVariationReadout', null,
+                  state.prefs.variation_amount + '% · ' + variationLabel(state.prefs.variation_amount))),
+              h('input.rmx-slider#rmxVariation', {
+                type: 'range',
+                min: '0',
+                max: '100',
+                step: '5',
+                value: String(state.prefs.variation_amount),
+                oninput: (e) => {
+                  state.prefs.variation_amount = Number(e.target.value) || 0;
+                  const out = state.host && state.host.querySelector('#rmxVariationReadout');
+                  if (out) out.textContent = state.prefs.variation_amount + '% · ' + variationLabel(state.prefs.variation_amount);
+                },
+              })),
+            h('div.rmx-check-row', null,
+              h('label.rmx-check', null,
+                h('input#rmxAddDrums', {
+                  type: 'checkbox',
+                  checked: !!state.prefs.add_new_drums,
+                  onchange: (e) => { state.prefs.add_new_drums = !!e.target.checked; render(); },
+                }),
+                h('span', null, 'Add New Drum Loops')),
+              h('label.rmx-check', null,
+                h('input#rmxAddBuildups', {
+                  type: 'checkbox',
+                  checked: !!state.prefs.add_buildups,
+                  onchange: (e) => { state.prefs.add_buildups = !!e.target.checked; render(); },
+                }),
+                h('span', null, 'Add Buildups & Risers')),
+              h('label.rmx-check', null,
+                h('input#rmxAddBreakdowns', {
+                  type: 'checkbox',
+                  checked: !!state.prefs.add_breakdowns,
+                  onchange: (e) => { state.prefs.add_breakdowns = !!e.target.checked; render(); },
+                }),
+                h('span', null, 'Add Breakdowns & Drop-Outs'))))),
+
+        // Right column: Placement, Generate CTA, Blueprint & History Stack
+        h('div.rmx-col', null,
+          h('section.rmx-card.accent#rmxActionCard', null,
+            h('div.rmx-card-head', null,
+              h('h3.rmx-card-title', null, 'Placement & Export to Timeline'),
+              h('span.rmx-meta-pill.ok', null, 'Remix #' + state.nextVersion)),
+            h('div.rmx-field', null,
+              h('span.rmx-label', null, 'Where to place this remix'),
+              h('div.rmx-seg#rmxPlacementMode', { role: 'group', 'aria-label': 'Placement Mode' },
+                h('button.rmx-seg-btn' + (state.prefs.placement_mode === 'append_after' ? '.on' : ''), {
+                  type: 'button',
+                  'data-placement': 'append_after',
+                  onclick: () => { state.prefs.placement_mode = 'append_after'; render(); },
+                }, 'Next to Song (Bar ' + nextStartBar + ')'),
+                h('button.rmx-seg-btn' + (state.prefs.placement_mode === 'overlay_existing' ? '.on' : ''), {
+                  type: 'button',
+                  'data-placement': 'overlay_existing',
+                  onclick: () => { state.prefs.placement_mode = 'overlay_existing'; render(); },
+                }, 'Layer at Bar 1'))),
+            h('label.rmx-check', null,
+              h('input#rmxAddScenes', {
+                type: 'checkbox',
+                checked: !!state.prefs.add_to_session_scenes,
+                onchange: (e) => { state.prefs.add_to_session_scenes = !!e.target.checked; render(); },
+              }),
+              h('span', null, 'Also add sections to Session View as playable Scenes')),
+            h('button.rmx-primary-btn#rmxBtnGenerate', {
+              type: 'button',
+              disabled: state.busy,
+              onclick: () => generateAndAddRemix(),
+            }, state.busy ? (state.busyText || 'Generating…') : ('✦ Generate & Add Remix #' + state.nextVersion)),
+            h('div.rmx-action-row', null,
+              h('button.btn.sm#rmxBtnPreview', {
+                type: 'button',
+                disabled: state.busy,
+                onclick: () => previewPlanOnly(),
+              }, 'Preview Section Plan'),
+              h('button.btn.sm', {
+                type: 'button',
+                onclick: () => HX.setView && HX.setView('arrange'),
+              }, 'View in Arrangement')),
+            state.notice
+              ? h('div.rmx-status#rmxStatusBanner' + (state.noticeKind ? '.' + state.noticeKind : ''), null, state.notice)
+              : null),
+
+          renderTimelineCard(),
+          renderHistoryCard())));
+
+    state.host.replaceChildren(shell);
+  }
+
+  function mount(host) {
+    if (!host) return;
+    state.host = host;
+    state.mounted = true;
+    host.dataset.remixMounted = 'custom';
+    render();
+    loadStatus();
+  }
+
+  function unmount() {
+    state.mounted = false;
+  }
+
+  HX.remixMode = {
+    mount,
+    unmount,
+    render,
+    state,
+    generateAndAddRemix,
+    scanSong,
+    previewPlanOnly,
+    computeNextAppendStartBar,
+    defaultPrefs,
+  };
+})();

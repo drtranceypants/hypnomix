@@ -1,0 +1,615 @@
+/* HypnoDAW · Full Remix Mode View (#viewRemix)
+ * Safari 15+ compatible, theme-aware, responsive 2-column -> 1-column layout.
+ */
+.app[data-view="remix"] .view-remix {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--bg0);
+  color: var(--tx0);
+}
+
+.rmx-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 16px 20px 28px;
+  box-sizing: border-box;
+}
+
+.rmx-shell .btn.sm {
+  font-size: 12px;
+  padding: 5px 11px;
+  min-height: 28px;
+  line-height: 1.2;
+}
+
+.rmx-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  background: var(--bg1);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.rmx-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.rmx-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--acc-bg);
+  color: var(--acc);
+  border: 1px solid var(--acc);
+  white-space: nowrap;
+}
+
+.rmx-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--tx0);
+  white-space: nowrap;
+}
+
+.rmx-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--tx1);
+}
+
+.rmx-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--tx1);
+  white-space: nowrap;
+}
+
+.rmx-meta-pill.ok {
+  color: var(--acc);
+  border-color: var(--acc);
+  background: var(--acc-bg);
+}
+
+.rmx-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rmx-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.rmx-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.rmx-card {
+  background: var(--bg1);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 0;
+}
+
+.rmx-card.accent {
+  border-color: var(--acc);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.18);
+}
+
+.rmx-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rmx-card-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--tx0);
+}
+
+.rmx-card-sub {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--tx2);
+  line-height: 1.45;
+}
+
+/* Genre quick-pick chips & selects */
+.rmx-genre-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rmx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line2, var(--line));
+  background: var(--bg2);
+  color: var(--tx1);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.rmx-chip:hover {
+  border-color: var(--acc);
+  color: var(--tx0);
+}
+
+.rmx-chip.on,
+.rmx-chip[aria-pressed="true"] {
+  background: var(--acc-bg);
+  border-color: var(--acc);
+  color: var(--acc);
+}
+
+.rmx-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rmx-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.rmx-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tx1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rmx-label-val {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--acc);
+}
+
+.rmx-select {
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line2, var(--line));
+  background: var(--bg2);
+  color: var(--tx0);
+  font-size: 12px;
+  box-sizing: border-box;
+}
+
+/* Techniques grid */
+.rmx-tech-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 7px;
+}
+
+.rmx-tech-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--tx1);
+  cursor: pointer;
+  min-width: 0;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.rmx-tech-btn:hover {
+  border-color: var(--acc);
+  color: var(--tx0);
+}
+
+.rmx-tech-btn.on {
+  background: var(--acc-bg);
+  border-color: var(--acc);
+  color: var(--tx0);
+}
+
+.rmx-tech-name {
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.rmx-tech-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tx2);
+  flex: 0 0 auto;
+}
+
+.rmx-tech-btn.on .rmx-tech-dot {
+  background: var(--acc);
+}
+
+.rmx-tech-desc {
+  font-size: 11px;
+  color: var(--tx2);
+  line-height: 1.32;
+}
+
+/* Instrument matrix */
+.rmx-inst-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.rmx-inst-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+}
+
+.rmx-inst-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 130px;
+  flex: 1 1 150px;
+}
+
+.rmx-inst-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tx0);
+}
+
+.rmx-inst-note {
+  font-size: 11px;
+  color: var(--tx2);
+}
+
+.rmx-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg0);
+  border: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.rmx-seg-btn {
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tx1);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.rmx-seg-btn:hover {
+  color: var(--tx0);
+}
+
+.rmx-seg-btn.on {
+  background: var(--acc);
+  color: var(--bg0);
+  border-color: var(--acc);
+}
+
+.rmx-harmony-guard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--acc-bg);
+  border: 1px solid var(--acc);
+  font-size: 12px;
+  color: var(--tx0);
+  cursor: pointer;
+}
+
+.rmx-track-locks {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.rmx-track-locks summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tx1);
+  cursor: pointer;
+  padding: 3px 0;
+}
+
+.rmx-track-lock-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.rmx-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.rmx-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--tx0);
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.rmx-slider {
+  width: 100%;
+  accent-color: var(--acc);
+  cursor: pointer;
+}
+
+/* Primary action card & status */
+.rmx-primary-btn {
+  width: 100%;
+  min-height: 40px;
+  padding: 9px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--acc);
+  background: var(--acc);
+  color: var(--bg0);
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.rmx-primary-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.rmx-primary-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.rmx-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rmx-status {
+  padding: 9px 11px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  color: var(--tx1);
+}
+
+.rmx-status.ok {
+  border-color: var(--acc);
+  color: var(--tx0);
+  background: var(--acc-bg);
+}
+
+.rmx-status.err {
+  border-color: #ef4444;
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.12);
+}
+
+/* Section timeline bar */
+.rmx-timeline {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  min-height: 62px;
+  padding: 8px;
+  border-radius: 7px;
+  background: var(--bg0);
+  border: 1px solid var(--line);
+  overflow-x: auto;
+}
+
+.rmx-sec-block {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 3px;
+  min-width: 58px;
+  padding: 5px 6px;
+  border-radius: 5px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  box-sizing: border-box;
+}
+
+.rmx-sec-block.role-drop {
+  border-color: var(--acc);
+  background: var(--acc-bg);
+}
+
+.rmx-sec-block.role-buildup {
+  border-color: #f59e0b;
+}
+
+.rmx-sec-block.role-breakdown {
+  border-color: #38bdf8;
+}
+
+.rmx-sec-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tx0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rmx-sec-bars {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--tx2);
+  white-space: nowrap;
+}
+
+/* Added remixes history stack */
+.rmx-history {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.rmx-hist-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+}
+
+.rmx-hist-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rmx-hist-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tx0);
+}
+
+.rmx-hist-sub {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--tx2);
+}
+
+.rmx-hist-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rmx-empty {
+  font-size: 12px;
+  color: var(--tx2);
+  margin: 0;
+  line-height: 1.45;
+}
+
+@media (max-width: 980px) {
+  .rmx-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .rmx-shell {
+    padding: 12px 12px 24px;
+  }
+  .rmx-row-2 {
+    grid-template-columns: 1fr;
+  }
+  .rmx-tech-grid {
+    grid-template-columns: 1fr;
+  }
+}

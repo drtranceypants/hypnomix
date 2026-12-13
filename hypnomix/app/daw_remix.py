@@ -920,9 +920,124 @@ GENRE_PROFILES: dict[str, dict[str, Any]] = {
             },
         },
     },
+    "sample_flip": {
+        "id": "sample_flip",
+        "label": "Sample Flip / Breakbeat",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
+        "default_substyle": "psych_breakbeat",
+        "default_bpm": 106,
+        "bpm_range": [82, 128],
+        "swing_pct": 14.0,
+        "bass_crossover_hz": 95,
+        "voicing_style": "open_spread_7th_9th_sus2",
+        "drum_grid": {
+            "feel": "hiphop_boombap",
+            "kick_beats": [0.0, 1.75, 2.5],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 8,
+            "ghost_perc_vel": [32, 56],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "color_fx"],
+            "sub_bass": ["sub_bass", "color_fx"],
+            "wobble_bass": ["mid_bass", "color_fx"],
+            "pad": ["chords_pad", "space_fx", "color_fx"],
+            "fx": ["space_fx", "color_fx"],
+        },
+        "substyles": {
+            "psych_breakbeat": {
+                "id": "psych_breakbeat",
+                "label": "Psych Breakbeat & Reverse Swells",
+                "bpm": 106,
+                "half_time": False,
+                "preserve_default": 0.78,
+                "filter_sweep_default": 0.55,
+                "sidechain_default": 0.55,
+                "wobble_rate_default": "1/4",
+                "prog_minor": [0, 5, 3, 4],
+                "prog_major": [0, 5, 3, 4],
+                "seventh": True,
+                "energy": 0.76,
+                "drum_feel": "hiphop_boombap",
+                "bass_style": "hiphop_808",
+                "pad_wash": 0.68,
+            },
+            "soul_chop": {
+                "id": "soul_chop",
+                "label": "Soul & Guitar Sample Chop",
+                "bpm": 94,
+                "half_time": False,
+                "preserve_default": 0.82,
+                "filter_sweep_default": 0.40,
+                "sidechain_default": 0.45,
+                "wobble_rate_default": "1/4",
+                "prog_minor": [0, 3, 5, 4],
+                "prog_major": [0, 4, 5, 3],
+                "seventh": True,
+                "energy": 0.68,
+                "drum_feel": "hiphop_boombap",
+                "bass_style": "hiphop_808",
+                "pad_wash": 0.52,
+            },
+            "lofi_flip": {
+                "id": "lofi_flip",
+                "label": "Dusty Tape Flip",
+                "bpm": 86,
+                "half_time": False,
+                "preserve_default": 0.84,
+                "filter_sweep_default": 0.35,
+                "sidechain_default": 0.35,
+                "wobble_rate_default": "1/2",
+                "prog_minor": [0, 5, 3, 4],
+                "prog_major": [0, 5, 1, 4],
+                "seventh": True,
+                "energy": 0.58,
+                "drum_feel": "lofi_swing",
+                "bass_style": "lofi_sub",
+                "pad_wash": 0.72,
+            },
+        },
+    },
 }
 
 ENGINE_MODES = ["daw_native", "hybrid", "audio_accompaniment"]
+STRUCTURE_MODES = [
+    {"id": "keep_structure", "label": "Keep Existing Structure", "desc": "Honor your song's exact sections and chord timing so lyrics stay locked to their chords."},
+    {"id": "rearrange_structure", "label": "Re-Arrange Structure", "desc": "Build a fresh remix arc with dedicated breakdowns, ratchets, and high-impact drops."},
+    {"id": "club_extended", "label": "Extended DJ / Club Arc", "desc": "Wrap your song with DJ-friendly 8-bar intro and outro grooves plus double-drop energy."},
+]
+LENGTH_MODES = [
+    {"id": "shorter", "label": "Shorter Cut (~70%)", "desc": "Tight radio/reel edit with faster section transitions."},
+    {"id": "same", "label": "Same Length", "desc": "Match your original song length bar for bar."},
+    {"id": "longer", "label": "Longer Extended (~135%)", "desc": "Stretch into an extended remix with extra groove and breakdown space."},
+]
+INSTRUMENT_ROLES = [
+    {"id": "vocals", "label": "Vocals & All Harmonies", "default": "keep", "desc": "Keeps lead vocals and every vocal harmony track together."},
+    {"id": "guitars", "label": "Guitars / Melodic", "default": "sample_flip", "desc": "Chop, reverse-swell, or beat-shift guitar and melodic stems."},
+    {"id": "keys_pads", "label": "Keys / Synths / Pads", "default": "sample_flip", "desc": "Create reverse pad swells or layer lush chord textures."},
+    {"id": "bass", "label": "Bass / Low End", "default": "replace", "desc": "Keep original bass or add a clean mono sub + genre bassline."},
+    {"id": "drums", "label": "Drums & Percussion", "default": "replace", "desc": "Keep original drums, layer a new beat, or replace with a fresh kit."},
+]
+INSTRUMENT_ACTION_VALUES = ("keep", "sample_flip", "replace", "mute")
+PLACEMENT_MODES = ("append_after", "overlay_existing")
+SAMPLE_FLIP_AUDIO_TECHNIQUES = frozenset({
+    "reverse_pad_swells",
+    "reverse_guitar_swells",
+    "guitar_chops",
+    "beat_shifted_layers",
+    "vocal_chops",
+})
+DEFAULT_SAMPLE_FLIP_TECHNIQUES = [
+    "reverse_pad_swells",
+    "reverse_guitar_swells",
+    "guitar_chops",
+    "beat_shifted_layers",
+    "ratchet_buildups",
+    "filter_sweeps",
+    "sidechain_pump",
+]
 
 # ---------------------------------------------------------------------------
 # 3. Local Synth & AI Model Palette Scanner
@@ -1356,6 +1471,22 @@ def _build_palette_report(genre_id: str = "dubstep", daw_target: str = "studio")
 # 4. Remix Status
 # ---------------------------------------------------------------------------
 
+def _get_technique_catalog() -> list[dict[str, Any]]:
+    try:
+        from hypnomix.app import daw_sample_flip as DSF
+        return list(DSF.TECHNIQUE_CATALOG)
+    except Exception:
+        return []
+
+
+def _get_technique_ids() -> frozenset[str]:
+    try:
+        from hypnomix.app import daw_sample_flip as DSF
+        return DSF.TECHNIQUE_IDS
+    except Exception:
+        return frozenset(DEFAULT_SAMPLE_FLIP_TECHNIQUES)
+
+
 def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -> dict[str, Any]:
     """Return full remix capabilities, DAW gate status, genres, and synth palette."""
     allowed, active_daw = is_generative_allowed(daw_name)
@@ -1375,6 +1506,11 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
         "default_genre": "dubstep",
         "default_substyle": "melodic_chill",
         "engines": list(ENGINE_MODES),
+        "techniques": _get_technique_catalog(),
+        "structure_modes": list(STRUCTURE_MODES),
+        "length_modes": list(LENGTH_MODES),
+        "instrument_roles": list(INSTRUMENT_ROLES),
+        "placement_modes": list(PLACEMENT_MODES),
         "palette": palette,
         "palette_report": palette_report,
         "defaults": {
@@ -1399,6 +1535,17 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
             "mpe_enabled": True,
             "grouped_alternatives": True,
             "daw_target": "live" if active_daw == "live" else "studio",
+            "structure_mode": "keep_structure",
+            "length_mode": "same",
+            "variation_amount": 0.60,
+            "add_new_drums": True,
+            "add_buildups": True,
+            "add_breakdowns": True,
+            "techniques": list(DEFAULT_SAMPLE_FLIP_TECHNIQUES),
+            "instrument_actions": {r["id"]: r["default"] for r in INSTRUMENT_ROLES},
+            "keep_vocal_harmonies": True,
+            "placement_mode": "append_after",
+            "add_to_session_scenes": True,
         },
     }
 
@@ -4394,6 +4541,178 @@ def _attach_track_options(
         tr["options"] = opts
 
 
+def _normalize_techniques(raw: Any, genre_id: str) -> list[str]:
+    valid = _get_technique_ids()
+    if raw is None:
+        return list(DEFAULT_SAMPLE_FLIP_TECHNIQUES) if genre_id == "sample_flip" else []
+    out: list[str] = []
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            kid = str(k).strip().lower()
+            if bool(v) and kid in valid and kid not in out:
+                out.append(kid)
+    elif isinstance(raw, (list, tuple, set)):
+        for item in raw:
+            kid = str(item).strip().lower()
+            if kid in valid and kid not in out:
+                out.append(kid)
+    return out
+
+
+def _normalize_instrument_actions(raw: Any, keep_vocal_harmonies: bool = True) -> dict[str, str]:
+    defaults = {r["id"]: r["default"] for r in INSTRUMENT_ROLES}
+    if not isinstance(raw, dict):
+        return defaults
+    out = dict(defaults)
+    for k, v in raw.items():
+        role = str(k).strip().lower()
+        act = str(v).strip().lower()
+        if role in out and act in INSTRUMENT_ACTION_VALUES:
+            out[role] = act
+    if keep_vocal_harmonies and out.get("vocals") == "mute":
+        # Respect explicit mute only if user specifically muted vocals
+        pass
+    return out
+
+
+def _resize_bar_list(items: list[Any] | None, target_len: int) -> list[Any]:
+    if not isinstance(items, list) or not items or target_len <= 0:
+        return list(items or [])
+    if len(items) == target_len:
+        return list(items)
+    if len(items) > target_len:
+        return list(items[:target_len])
+    out = list(items)
+    while len(out) < target_len:
+        out.append(items[len(out) % len(items)])
+    return out
+
+
+def _apply_structure_and_length(
+    sections: list[dict[str, Any]],
+    bars: int,
+    structure_mode: str,
+    length_mode: str,
+    add_buildups: bool,
+    add_breakdowns: bool,
+) -> tuple[list[dict[str, Any]], int]:
+    """Adjust arrangement sections & total bar count according to Remix Mode options."""
+    base_bars = max(4, int(bars))
+    if length_mode == "shorter":
+        target_bars = max(8, int(round((base_bars * 0.68) / 4.0)) * 4)
+        if target_bars >= base_bars and base_bars >= 12:
+            target_bars = max(8, base_bars - 4)
+    elif length_mode == "longer":
+        target_bars = min(256, max(base_bars + 4, int(round((base_bars * 1.35) / 4.0)) * 4))
+    else:
+        target_bars = base_bars
+
+    # Fast-path exact preservation when nothing changes structure/length/dynamics
+    if structure_mode == "keep_structure" and target_bars == base_bars and add_buildups and add_breakdowns:
+        return [dict(s) for s in sections], target_bars
+
+    def _finalize(specs: list[tuple[str, str, int, float]]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        cur = 1
+        for name, role, length, energy in specs:
+            if cur > target_bars:
+                break
+            eb = min(target_bars, cur + max(1, int(length)) - 1)
+            r = role
+            if not add_buildups and r == "buildup":
+                r = "groove"
+                name = name.replace("Buildup", "Groove").replace("Build", "Groove")
+            if not add_breakdowns and r == "breakdown":
+                r = "drop"
+                name = name.replace("Breakdown", "Drop")
+            n_b = eb - cur + 1
+            out.append({
+                "name": name,
+                "role": r,
+                "start_bar": cur,
+                "end_bar": eb,
+                "bars": n_b,
+                "start_beat": (cur - 1) * 4,
+                "end_beat": eb * 4,
+                "energy": round(float(energy), 2),
+            })
+            cur = eb + 1
+        if out and out[-1]["end_bar"] < target_bars:
+            out[-1]["end_bar"] = target_bars
+            out[-1]["bars"] = out[-1]["end_bar"] - out[-1]["start_bar"] + 1
+            out[-1]["end_beat"] = target_bars * 4
+        return out
+
+    if structure_mode == "keep_structure":
+        # Proportionally scale existing section spans to target_bars while honoring section order
+        src = sections if sections else [{"name": "Main", "role": "drop", "bars": base_bars, "energy": 0.8}]
+        total_src = max(1, sum(max(1, int(s.get("bars") or 4)) for s in src))
+        specs: list[tuple[str, str, int, float]] = []
+        used = 0
+        for idx, s in enumerate(src):
+            rem_secs = len(src) - idx - 1
+            if rem_secs == 0:
+                nb = max(1, target_bars - used)
+            else:
+                share = max(1, int(s.get("bars") or 4)) / total_src
+                nb = max(2, int(round((target_bars * share) / 2.0)) * 2)
+                nb = min(nb, max(1, target_bars - used - rem_secs * 2))
+            used += nb
+            specs.append((
+                str(s.get("name") or f"Section {idx + 1}"),
+                str(s.get("role") or "groove"),
+                nb,
+                float(s.get("energy") or 0.72),
+            ))
+        return _finalize(specs), target_bars
+
+    if structure_mode == "club_extended":
+        # Wrap with 8-bar DJ intro and 8-bar DJ outro (scaled down for very short songs)
+        dj_edge = 8 if target_bars >= 32 else max(4, target_bars // 4)
+        mid = max(4, target_bars - 2 * dj_edge)
+        b1 = max(2, min(4, mid // 6))
+        d1 = max(4, (mid - b1 * 2) // 2)
+        brk = max(2, min(8, mid - b1 * 2 - d1))
+        d2 = max(4, mid - b1 * 2 - d1 - brk)
+        specs = [
+            ("DJ Intro", "intro", dj_edge, 0.35),
+            ("Buildup 1", "buildup", b1, 0.68),
+            ("Main Drop 1", "drop", d1, 0.94),
+            ("Breakdown", "breakdown", brk, 0.32),
+            ("Buildup 2", "buildup", b1, 0.76),
+            ("Final Drop", "drop", d2, 0.98),
+            ("DJ Outro", "outro", dj_edge, 0.30),
+        ]
+        return _finalize(specs), target_bars
+
+    # "rearrange_structure": energetic breakdown/buildup/drop remix arc
+    if target_bars <= 12:
+        specs = [
+            ("Intro Flip", "intro", max(2, target_bars // 4), 0.40),
+            ("Buildup", "buildup", max(2, target_bars // 4), 0.72),
+            ("Main Drop", "drop", max(4, target_bars - 2 * max(2, target_bars // 4)), 0.95),
+        ]
+    else:
+        u = max(4, (target_bars // 8) // 2 * 2 or 4)
+        intro = min(u, max(4, target_bars // 8))
+        b1 = min(4, max(2, target_bars // 12))
+        d1 = max(4, int(round(target_bars * 0.25 / 4.0)) * 4)
+        brk = max(4, int(round(target_bars * 0.16 / 4.0)) * 4)
+        b2 = min(4, max(2, target_bars // 12))
+        outro = max(4, min(8, target_bars // 8))
+        d2 = max(4, target_bars - (intro + b1 + d1 + brk + b2 + outro))
+        specs = [
+            ("Sample Intro", "intro", intro, 0.38),
+            ("Riser Buildup", "buildup", b1, 0.70),
+            ("Breakbeat Drop 1", "drop", d1, 0.92),
+            ("Half-Time Breakdown", "breakdown", brk, 0.34),
+            ("Ratchet Buildup", "buildup", b2, 0.78),
+            ("Climax Drop 2", "drop", d2, 0.98),
+            ("Reverse Swell Outro", "outro", outro, 0.28),
+        ]
+    return _finalize(specs), target_bars
+
+
 def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     """Generate editable MIDI tracks, automation curves, synth chains, and AI plan."""
     body = body if isinstance(body, dict) else {}
@@ -4418,6 +4737,40 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "drums": bool(raw_keep.get("drums", False)),
     }
 
+    # Remix Mode extended controls (100% backwards-compatible defaults)
+    structure_mode = str(body.get("structure_mode") or "keep_structure").strip().lower()
+    if structure_mode not in {m["id"] for m in STRUCTURE_MODES}:
+        structure_mode = "keep_structure"
+
+    length_mode = str(body.get("length_mode") or "same").strip().lower()
+    if length_mode not in {m["id"] for m in LENGTH_MODES}:
+        length_mode = "same"
+
+    variation_explicit = "variation_amount" in body and body["variation_amount"] is not None
+    variation_amount = (
+        _norm_unit(body["variation_amount"], 0.60, field="variation_amount", allow_none=False)
+        if variation_explicit
+        else 0.60
+    )
+
+    add_new_drums = bool(body.get("add_new_drums", True))
+    add_buildups = bool(body.get("add_buildups", True))
+    add_breakdowns = bool(body.get("add_breakdowns", True))
+    keep_vocal_harmonies = bool(body.get("keep_vocal_harmonies", True))
+    techniques = _normalize_techniques(body.get("techniques"), genre_id)
+    instrument_actions = _normalize_instrument_actions(
+        body.get("instrument_actions"), keep_vocal_harmonies=keep_vocal_harmonies
+    )
+    untouched_track_ids = [
+        str(tid) for tid in (body.get("untouched_track_ids") or []) if str(tid).strip()
+    ]
+    placement_mode = str(body.get("placement_mode") or "append_after").strip().lower()
+    if placement_mode not in PLACEMENT_MODES:
+        placement_mode = "append_after"
+    start_bar = max(1, int(body.get("start_bar") or 1))
+    remix_version = max(1, int(body.get("remix_version") or 1))
+    add_to_session_scenes = bool(body.get("add_to_session_scenes", True))
+
     if "conform_tempo" in body and body["conform_tempo"] is not None:
         conform_tempo = bool(body["conform_tempo"])
     else:
@@ -4433,7 +4786,7 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         drum_groove_mode = "ai_sets_groove"
 
     auto_sections = bool(body.get("auto_sections", True))
-    risers_impacts = bool(body.get("risers_impacts", True))
+    risers_impacts = bool(body.get("risers_impacts", True)) and add_buildups
     filter_sweep_intensity = (
         _norm_unit(
             body["filter_sweep_intensity"],
@@ -4444,11 +4797,15 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         if "filter_sweep_intensity" in body
         else sub["filter_sweep_default"]
     )
+    if "filter_sweeps" in (body.get("techniques") if isinstance(body.get("techniques"), dict) else {}) and not body["techniques"]["filter_sweeps"]:
+        filter_sweep_intensity = 0.0
     sidechain_pump = (
         _norm_unit(body["sidechain_pump"], sub["sidechain_default"], field="sidechain_pump", allow_none=False)
         if "sidechain_pump" in body
         else sub["sidechain_default"]
     )
+    if "sidechain_pump" in (body.get("techniques") if isinstance(body.get("techniques"), dict) else {}) and not body["techniques"]["sidechain_pump"]:
+        sidechain_pump = 0.0
     wobble_rate = str(body.get("wobble_rate") or sub["wobble_rate_default"]).strip()
 
     daw_target_raw = str(body.get("daw_target") or "studio").strip().lower()
@@ -4484,6 +4841,25 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     sections = bp["sections"]
     chords = bp["chords"]
 
+    # Apply Remix Mode structure / length / buildup / breakdown overrides cleanly
+    sections, bars = _apply_structure_and_length(
+        sections=sections,
+        bars=bars,
+        structure_mode=structure_mode,
+        length_mode=length_mode,
+        add_buildups=add_buildups,
+        add_breakdowns=add_breakdowns,
+    )
+    if bars != int(bp["bars"]) or structure_mode != "keep_structure":
+        bp["bars"] = bars
+        bp["sections"] = sections
+        bp["chords"] = _resize_bar_list(bp.get("chords"), bars)
+        chords = bp["chords"]
+        if bp.get("bar_chords"):
+            bp["bar_chords"] = _resize_bar_list(bp["bar_chords"], bars)
+        if bp.get("half_bar_chords"):
+            bp["half_bar_chords"] = _resize_bar_list(bp["half_bar_chords"], bars * 2)
+
     # Use explicit caller or audio-scanned `bar_chords` / `half_bar_chords` / `bass_midi_notes`
     has_real_bar_chords = bool(body.get("bar_chords")) or bool(body.get("half_bar_chords")) or bool(bp.get("detected_from_audio"))
     bar_chords_for_gen = bp.get("bar_chords") if has_real_bar_chords else None
@@ -4500,10 +4876,10 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     minor = DG._is_minor_like(scale_name)
     prog = list(sub["prog_minor"] if minor else sub["prog_major"])
 
-    seed_str = str(
-        body.get("seed")
-        or f"{genre_id}|{sub_id}|{root_name}|{scale_name}|{bars}|{target_bpm:.1f}|{wobble_rate}|{drum_groove_mode}"
-    )
+    base_seed = f"{genre_id}|{sub_id}|{root_name}|{scale_name}|{bars}|{target_bpm:.1f}|{wobble_rate}|{drum_groove_mode}"
+    if variation_explicit or remix_version > 1 or structure_mode != "keep_structure":
+        base_seed = f"{base_seed}|v={variation_amount:.2f}|rv={remix_version}|sm={structure_mode}"
+    seed_str = str(body.get("seed") or base_seed)
     seed_int = int(hashlib.sha256(seed_str.encode("utf-8")).hexdigest()[:12], 16)
     rng = random.Random(seed_int)
 
@@ -4538,6 +4914,7 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "funk": ("Funk Groove Kit", "Slap Octave Bass"),
         "metal": ("Metal Double-Kick Kit", "Heavy Chug Bass"),
         "hiphop": ("Hip-Hop Boom-Bap Kit", "Hip-Hop Bass"),
+        "sample_flip": ("Sample-Flip Breakbeat", "Sub + Fuzz Bass"),
     }
     drums_track_name, bass_track_name = _GENRE_TRACK_NAMES.get(genre_id, ("Dubstep Drums", "Melodic Wobble Bass"))
 
@@ -4652,13 +5029,21 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
                             q_p = _clamp_sub_pitch(q_p)
                         n["pitch"] = q_p
 
-    # By default, always include the grid-locked AI drum kit unless the user explicitly passes
-    # `preserve_host_drums=True` to mute/skip AI drums.
+    # Respect preserve_host_drums / add_new_drums / instrument_actions mute states
     preserve_host_drums = bool(body.get("preserve_host_drums", False))
-    if preserve_host_drums:
-        for tr in tracks:
-            if tr.get("role") == "drums":
-                tr["muted_by_default"] = True
+    mute_ai_drums = preserve_host_drums or (not add_new_drums) or (instrument_actions.get("drums") in ("keep", "mute"))
+    mute_ai_bass = instrument_actions.get("bass") in ("keep", "mute")
+    mute_ai_pad = instrument_actions.get("keys_pads") == "mute"
+    for tr in tracks:
+        role = tr.get("role")
+        if role == "drums" and mute_ai_drums:
+            tr["muted_by_default"] = True
+        elif role in ("sub_bass", "wobble_bass") and mute_ai_bass:
+            tr["muted_by_default"] = True
+        elif role == "pad" and mute_ai_pad:
+            tr["muted_by_default"] = True
+        elif role == "fx" and (not add_buildups):
+            tr["muted_by_default"] = True
 
     mpe_enabled = bool(body.get("mpe_enabled", True))
     if mpe_enabled:
@@ -4743,6 +5128,20 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "bass_midi_notes": bp["bass_midi_notes"],
         "drum_groove": drum_groove,
         "user_drum_align_plan": user_drum_align_plan,
+        "structure_mode": structure_mode,
+        "length_mode": length_mode,
+        "variation_amount": variation_amount,
+        "add_new_drums": add_new_drums,
+        "add_buildups": add_buildups,
+        "add_breakdowns": add_breakdowns,
+        "techniques": techniques,
+        "instrument_actions": instrument_actions,
+        "keep_vocal_harmonies": keep_vocal_harmonies,
+        "untouched_track_ids": untouched_track_ids,
+        "placement_mode": placement_mode,
+        "start_bar": start_bar,
+        "remix_version": remix_version,
+        "add_to_session_scenes": add_to_session_scenes,
         "preferences": {
             "preserve_amount": preserve_amount,
             "keep_stems": keep_stems,
@@ -4756,6 +5155,20 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "wobble_rate": wobble_rate,
             "mpe_enabled": mpe_enabled,
             "grouped_alternatives": grouped_alternatives,
+            "structure_mode": structure_mode,
+            "length_mode": length_mode,
+            "variation_amount": variation_amount,
+            "add_new_drums": add_new_drums,
+            "add_buildups": add_buildups,
+            "add_breakdowns": add_breakdowns,
+            "techniques": techniques,
+            "instrument_actions": instrument_actions,
+            "keep_vocal_harmonies": keep_vocal_harmonies,
+            "untouched_track_ids": untouched_track_ids,
+            "placement_mode": placement_mode,
+            "start_bar": start_bar,
+            "remix_version": remix_version,
+            "add_to_session_scenes": add_to_session_scenes,
         },
         "tracks": tracks,
         "automation": automation,
@@ -5153,11 +5566,12 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             sr=sr,
         )
 
+    res: dict[str, Any] | None = None
     if render_engine in ("vst3", "vst", "vst3_pedalboard", "vst_stems"):
         try:
             from hypnomix.app import daw_vst_render as DVR
 
-            return DVR.render_vst_blended_stems(
+            res = DVR.render_vst_blended_stems(
                 remix=remix,
                 host_audio_paths=host_audio_paths or None,
                 host_audio_path=str(host_audio_path) if host_audio_path else None,
@@ -5165,15 +5579,133 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 sr=sr,
             )
         except Exception:
-            pass
+            res = None
 
-    return render_mod.render_remix_stems(
-        remix=remix,
-        host_audio_paths=host_audio_paths or None,
-        host_audio_path=str(host_audio_path) if host_audio_path else None,
-        out_dir=str(out_dir) if out_dir else None,
-        sr=sr,
+    if res is None:
+        res = render_mod.render_remix_stems(
+            remix=remix,
+            host_audio_paths=host_audio_paths or None,
+            host_audio_path=str(host_audio_path) if host_audio_path else None,
+            out_dir=str(out_dir) if out_dir else None,
+            sr=sr,
+        )
+
+    # Propagate muted_by_default flags from remix tracks onto rendered stems
+    stems_list = res.get("stems") if isinstance(res, dict) and isinstance(res.get("stems"), list) else []
+    muted_roles = {
+        str(tr.get("role") or "")
+        for tr in (remix.get("tracks") or [])
+        if isinstance(tr, dict) and tr.get("muted_by_default")
+    }
+    if muted_roles:
+        for st in stems_list:
+            if isinstance(st, dict) and str(st.get("role") or "") in muted_roles:
+                st["muted_by_default"] = True
+
+    # Render requested sample-flip & reverse-swell stems (preserving ALL vocal harmonies)
+    raw_techs = body.get("techniques") if "techniques" in body else remix.get("techniques")
+    genre_id_eff = str(remix.get("genre") or body.get("genre") or "dubstep").strip().lower()
+    active_techs = _normalize_techniques(raw_techs, genre_id_eff)
+    wants_flip_stems = any(t in SAMPLE_FLIP_AUDIO_TECHNIQUES for t in active_techs)
+
+    stem_out_dir = Path(str(res.get("out_dir") or out_dir or "")) if isinstance(res, dict) else None
+    if (not stem_out_dir or not str(stem_out_dir)) and stems_list:
+        first_p = stems_list[0].get("path")
+        if first_p:
+            stem_out_dir = Path(str(first_p)).parent
+
+    if wants_flip_stems and stem_out_dir is not None:
+        try:
+            import soundfile as sf
+            from hypnomix.app import daw_sample_flip as DSF
+
+            all_host_paths: list[str] = [str(p) for p in host_audio_paths if p]
+            if host_audio_path and str(host_audio_path) not in all_host_paths:
+                all_host_paths.append(str(host_audio_path))
+            # Always include any explicit vocal/harmony paths supplied in body
+            for vk in ("vocal_paths", "harmony_paths"):
+                for vp in (body.get(vk) or []):
+                    if vp and str(vp) not in all_host_paths:
+                        all_host_paths.append(str(vp))
+
+            fallback_rendered: dict[str, Any] = {}
+            for st in stems_list:
+                if isinstance(st, dict) and st.get("role") == "pad" and st.get("path"):
+                    try:
+                        pad_wav, _ = sf.read(str(st["path"]), dtype="float32", always_2d=True)
+                        fallback_rendered["pad"] = pad_wav
+                    except Exception:
+                        pass
+                    break
+
+            inst_actions = (
+                body.get("instrument_actions")
+                if isinstance(body.get("instrument_actions"), dict)
+                else remix.get("instrument_actions")
+            )
+            var_amt = float(
+                body.get("variation_amount")
+                if body.get("variation_amount") is not None
+                else remix.get("variation_amount", 0.60)
+            )
+            if var_amt > 1.0:
+                var_amt = max(0.0, min(1.0, var_amt / 100.0))
+
+            flip_stems = DSF.render_sample_flip_stems(
+                remix=remix,
+                techniques=active_techs,
+                out_dir=stem_out_dir,
+                host_audio_paths=all_host_paths or None,
+                rendered_stems=fallback_rendered or None,
+                instrument_actions=inst_actions if isinstance(inst_actions, dict) else None,
+                variation_amount=var_amt,
+                sr=sr,
+            )
+            if flip_stems:
+                stems_list.extend(flip_stems)
+                res["stems"] = stems_list
+                res["sample_flip_stems"] = flip_stems
+        except Exception as exc:
+            if isinstance(res, dict):
+                res["sample_flip_warning"] = str(exc)
+
+    # Optionally slice all rendered stems into bar-exact Session View scenes
+    wants_scenes = bool(
+        body.get("add_to_session_scenes")
+        if "add_to_session_scenes" in body
+        else False
     )
+    if wants_scenes and stem_out_dir is not None and stems_list:
+        try:
+            from hypnomix.app import daw_sample_flip as DSF
+
+            rv = max(1, int(body.get("remix_version") or remix.get("remix_version") or 1))
+            bpm_eff = float(remix.get("target_bpm") or (remix.get("blueprint") or {}).get("target_bpm") or 120.0)
+            secs_eff = remix.get("sections") or (remix.get("blueprint") or {}).get("sections") or []
+            active_stems_for_scenes = [s for s in stems_list if not s.get("muted_by_default")]
+            res["scenes"] = DSF.slice_stems_to_scenes(
+                stems=active_stems_for_scenes,
+                sections=secs_eff,
+                bpm=bpm_eff,
+                sr=sr,
+                out_dir=stem_out_dir,
+                version_prefix=f"R{rv}",
+            )
+        except Exception as exc:
+            if isinstance(res, dict):
+                res["scenes"] = []
+                res["scenes_warning"] = str(exc)
+
+    if isinstance(res, dict):
+        res["techniques"] = active_techs
+        res["keep_vocal_harmonies"] = bool(
+            body.get("keep_vocal_harmonies", remix.get("keep_vocal_harmonies", True))
+        )
+        res["placement_mode"] = str(
+            body.get("placement_mode") or remix.get("placement_mode") or "append_after"
+        )
+        res["remix_version"] = max(1, int(body.get("remix_version") or remix.get("remix_version") or 1))
+    return res
 
 
 # ---------------------------------------------------------------------------

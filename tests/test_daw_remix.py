@@ -579,13 +579,14 @@ class DawRemixTests(unittest.TestCase):
 
     def test_multi_genre_profiles_complete_for_future_flag_flip(self):
         enabled = [gid for gid, g in DR.GENRE_PROFILES.items() if g["enabled"]]
-        all_16 = [
+        all_17 = [
             "dubstep", "house", "dnb", "lofi", "synthwave", "trap", "ambient",
             "rock", "alternative", "country", "jazz", "pop", "rnb", "funk", "metal", "hiphop",
+            "sample_flip",
         ]
-        assert enabled == all_16
+        assert enabled == all_17
 
-        for gid in all_16:
+        for gid in all_17:
             g = DR.GENRE_PROFILES[gid]
             assert isinstance(g["bpm_range"], list) and len(g["bpm_range"]) == 2
             assert g["bpm_range"][0] <= g["default_bpm"] <= g["bpm_range"][1]
