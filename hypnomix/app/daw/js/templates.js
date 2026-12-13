@@ -130,6 +130,50 @@
         { name: 'SFX', kind: 'audio', color: '#c678dd' },
       ],
     },
+    {
+      id: 'indie-folk',
+      name: 'Indie Folk & Vocal Stack',
+      description: 'Layered vocal harmonies & organic textures at 84 BPM: Lead, 2 Harmonies, Acoustic, Tape Keys, Bass, Room Perc & Ambience.',
+      tempo: 84,
+      timeSig: [4, 4],
+      tracks: [
+        { name: 'Lead Vocal', kind: 'audio', color: '#61afef' },
+        { name: 'Harmony High', kind: 'audio', color: '#56b6c2' },
+        { name: 'Harmony Low', kind: 'audio', color: '#c678dd' },
+        { name: 'Acoustic Guitar', kind: 'audio', color: '#e5c07b' },
+        { name: 'Tape Keys', kind: 'midi', color: '#98c379' },
+        { name: 'Warm Bass', kind: 'audio', color: '#d19a66' },
+        { name: 'Room Percussion', kind: 'audio', color: '#e06c75' },
+        { name: 'Texture / Ambience', kind: 'audio', color: '#7c3aed' },
+      ],
+    },
+    {
+      id: 'remix-stems',
+      name: 'Stem Remix & DJ',
+      description: '4-stem remix layout at 122 BPM: Drums, Bass, Vocals, Music stems plus Chopped Vocal FX & Risers.',
+      tempo: 122,
+      timeSig: [4, 4],
+      tracks: [
+        { name: 'Drums Stem', kind: 'audio', color: '#e06c75' },
+        { name: 'Bass Stem', kind: 'audio', color: '#d19a66' },
+        { name: 'Vocals Stem', kind: 'audio', color: '#61afef' },
+        { name: 'Music Stem', kind: 'audio', color: '#98c379' },
+        { name: 'Vocal Chops FX', kind: 'audio', color: '#c678dd' },
+        { name: 'Risers & Impacts', kind: 'audio', color: '#e5c07b' },
+      ],
+    },
+    {
+      id: 'mastering',
+      name: 'Stereo Mastering',
+      description: 'Dedicated mastering workspace with Mix Print plus Reference A & B tracks for loudness-matched comparison.',
+      tempo: 120,
+      timeSig: [4, 4],
+      tracks: [
+        { name: 'Mix Print', kind: 'audio', color: '#61afef' },
+        { name: 'Reference A', kind: 'audio', color: '#98c379' },
+        { name: 'Reference B', kind: 'audio', color: '#e5c07b' },
+      ],
+    },
   ];
 
   function loadDefault() {
