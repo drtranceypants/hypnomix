@@ -105,12 +105,20 @@
 
   T.renameLane = function (t, k, newName) {
     if (!t || !k) return false;
-    const ans = newName != null ? String(newName) : (typeof prompt === 'function' ? prompt('Rename Take Lane:', k.name || ('Take ' + k.n)) : null);
-    if (!ans || !ans.trim()) return false;
-    k.name = ans.trim();
-    HX.renderArrangeHeaders && HX.renderArrangeHeaders();
-    if (HX.arrange) HX.arrange.dirty = true;
-    return true;
+    const apply = (ans) => {
+      if (!ans || !ans.trim()) return false;
+      k.name = ans.trim();
+      HX.renderArrangeHeaders && HX.renderArrangeHeaders();
+      if (HX.arrange) HX.arrange.dirty = true;
+      return true;
+    };
+    if (newName != null) return apply(String(newName));
+    if (typeof HX.promptDialog === 'function') {
+      HX.promptDialog({ title: 'Rename Take Lane', label: 'Take lane name:', value: k.name || ('Take ' + k.n), confirmLabel: 'Rename' }).then((ans) => { if (ans != null) apply(ans); });
+      return true;
+    }
+    const ans = typeof prompt === 'function' ? prompt('Rename Take Lane:', k.name || ('Take ' + k.n)) : null;
+    return apply(ans);
   };
 
   T.duplicateLane = function (t, k) {

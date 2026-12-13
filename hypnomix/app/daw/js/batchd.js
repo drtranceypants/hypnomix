@@ -323,7 +323,9 @@
     }
     if (c.kind === 'audio' && B.canSlip()) {
       add('Slip audio…', async () => {
-        const ans = typeof prompt === 'function' ? prompt('Slip audio inside ' + c.name + ' by beats (positive = later, negative = earlier):', '0.25') : null;
+        const ans = typeof HX.promptDialog === 'function'
+          ? await HX.promptDialog({ title: 'Slip Audio Inside Clip', label: 'Slip audio inside ' + c.name + ' by beats (positive = later, negative = earlier):', value: '0.25', confirmLabel: 'Slip' })
+          : (typeof prompt === 'function' ? prompt('Slip audio inside ' + c.name + ' by beats (positive = later, negative = earlier):', '0.25') : null);
         if (ans == null) return;
         const beats = Number(ans);
         if (!isFinite(beats) || beats === 0) return;
@@ -370,7 +372,9 @@
     if (B.canSaveTemplate()) {
       out.push(h('button.btn', { type: 'button', 'data-info': 'Save the open session as a reusable template',
         onclick: async () => {
-          const name = typeof prompt === 'function' ? prompt('Template name:', (S.session && S.session.name) || '') : '';
+          const name = typeof HX.promptDialog === 'function'
+            ? await HX.promptDialog({ title: 'Save Session Template', label: 'Template name:', value: (S.session && S.session.name) || '', confirmLabel: 'Save' })
+            : (typeof prompt === 'function' ? prompt('Template name:', (S.session && S.session.name) || '') : '');
           if (!name || !name.trim()) return;
           try { await B.saveTemplate(name.trim()); if (HX.toast) HX.toast('Saved template ' + name.trim()); }
           catch (e) { if (HX.toast) HX.toast('Could not save template: ' + e.message, 5000); }
@@ -384,7 +388,9 @@
             const list = (res && res.templates) || [];
             if (!list.length) { if (HX.toast) HX.toast('No saved templates yet'); return; }
             const names = list.map((x) => x.name).join(', ');
-            const chosen = typeof prompt === 'function' ? prompt('Template (' + names + '):', list[0].name) : '';
+            const chosen = typeof HX.promptDialog === 'function'
+              ? await HX.promptDialog({ title: 'New From Template', label: 'Template (' + names + '):', value: list[0].name, confirmLabel: 'Create' })
+              : (typeof prompt === 'function' ? prompt('Template (' + names + '):', list[0].name) : '');
             if (!chosen || !chosen.trim()) return;
             const f = HX.splitNewPath(sessInput ? sessInput.value : '');
             if (!f.name) { if (HX.toast) HX.toast('Type the new session path first, e.g. ~/Music/New Song', 4000); return; }

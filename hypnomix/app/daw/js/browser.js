@@ -2183,9 +2183,11 @@
       tagBarEl.append(h('button.br-tag-chip.br-save-view', {
         type: 'button',
         title: 'Save current search & filter tags as a reusable Browser view',
-        onclick: () => {
+        onclick: async () => {
           const defName = (query || Array.from(activeFilterTags).join(' + ') || cat).slice(0, 24);
-          const name = typeof prompt === 'function' ? prompt('Save Browser View as:', defName) : defName;
+          const name = typeof HX.promptDialog === 'function'
+            ? await HX.promptDialog({ title: 'Save Browser View', label: 'View name:', value: defName, confirmLabel: 'Save' })
+            : (typeof prompt === 'function' ? prompt('Save Browser View as:', defName) : defName);
           if (!name || !name.trim()) return;
           savedViews.push({ name: name.trim(), cat, query: query || '', tags: Array.from(activeFilterTags) });
           persistSavedViews();
@@ -2729,8 +2731,10 @@
     const itemsList = [
       { header: it.name || key },
       isSound(it) && { label: 'Find Similar Sounds…', run: () => HX.findSimilarSounds(it) },
-      { label: 'Add Custom Tag…', run: () => {
-        const ans = typeof prompt === 'function' ? prompt('Add tag to ' + (it.name || key) + ':', '') : null;
+      { label: 'Add Custom Tag…', run: async () => {
+        const ans = typeof HX.promptDialog === 'function'
+          ? await HX.promptDialog({ title: 'Add Custom Tag', label: 'Add tag to ' + (it.name || key) + ':', value: '', confirmLabel: 'Add Tag' })
+          : (typeof prompt === 'function' ? prompt('Add tag to ' + (it.name || key) + ':', '') : null);
         if (ans && ans.trim()) BT.toggleTag(key, ans.trim());
       } },
       { sep: true },
