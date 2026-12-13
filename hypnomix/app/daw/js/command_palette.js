@@ -223,6 +223,9 @@
     add('act:tempoCalc', 'Utility', 'Delay & Reverb BPM Calculator', 'Tempo-synced delay ms/Hz table, reverb pre-delay/decay times & sample pitch-BPM converter', '⌥⇧D', 'delay reverb bpm calculator ms hz dotted triplet predelay pitch stretch tempo', () => {
       if (HX.tempoCalc && typeof HX.tempoCalc.toggle === 'function') HX.tempoCalc.toggle();
     });
+    add('act:camelotWheel', 'Harmony', 'Camelot Wheel & Harmonic Compass', 'Interactive 24-key harmonic mixing wheel with compatible transitions & diatonic chord audition', '⌥⇧K', 'camelot wheel harmonic mixing key scale chords dj transition compass', () => {
+      if (HX.camelotWheel && typeof HX.camelotWheel.toggle === 'function') HX.camelotWheel.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });

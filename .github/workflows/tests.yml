@@ -269,6 +269,7 @@ jobs:
             tests/test_tuner_gen_browser.py \
             tests/test_master_analyzer_browser.py \
             tests/test_tempo_calc_browser.py \
+            tests/test_full_app_7views_8menus_browser.py \
             tests/test_interactive_controls_ci_v180.py
 
   unittest-shuffle:
