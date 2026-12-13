@@ -7,9 +7,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [1.8.0] - 2026-12-12
 
-`1.8.0` adds a Polyrhythmic Step Sequencer, Loudness-Matched Reference Track A/B Deck, Strip Silence & Dynamic Split,
-Streaming Loudness Target & Metadata Export, 13-theme WCAG contrast polish, uniform button corners across every DAW layout,
-middle-truncated mixer names, and a broader real-browser CI suite (continuing to bundle **Engine `0.6.0`**).
+`1.8.0` adds a Polyrhythmic Step Sequencer, Loudness-Matched Reference Track A/B Deck, Master Analyzer & Loudness Studio,
+Chromatic Tuner & Signal Generator, Delay & Reverb BPM Calculator, Arrangement Sections Track, VCA Faders & Gain Staging,
+Mix Notes & Timestamped Markers, Track Freeze Manager, Strip Silence & Dynamic Split, Streaming Loudness Target & Metadata
+Export, 13-theme WCAG contrast polish, uniform button corners across every DAW layout, middle-truncated mixer names, and a
+broader real-browser CI suite (continuing to bundle **Engine `0.6.0`**).
 
 ### Added
 - **Polyrhythmic Step Sequencer (`Steps` in the status bar · `⌥⇧Q`):** tactile 8-row drum & synth pattern grid with
@@ -20,17 +22,38 @@ middle-truncated mixer names, and a broader real-browser CI suite (continuing to
   (or built-in Pink Noise tonal calibration), auto-match loudness to target LUFS, instant-toggle Mix ↔ Reference
   (automatically muting the mix while auditioning the reference), store and jump between 4 section cue points
   (Intro / Verse / Chorus / Drop), and view a live Reference FFT Spectrum.
+- **Master Analyzer & Loudness Studio (`Options ▾ → Master Analyzer & Loudness Studio…` · `⌥⇧M`):** real-time
+  48-band log-frequency spectrum with genre tonal target curves (Modern Pop, EDM/Club, Hip-Hop/Trap, Modern Rock,
+  Acoustic/Jazz, Pink Noise), Lissajous stereo vectorscope (M/S field), phase correlation bar, Momentary/Short-Term/True-Peak
+  KPIs, Freeze/Reset, and a 60-second rolling LUFS history graph.
+- **Chromatic Tuner & Calibration Signal Generator (`Options ▾ → Chromatic Tuner & Signal Generator…` · `⌥⇧U`):**
+  sub-cent YIN pitch detector supporting 44.1 / 48 / 96 kHz down to low bass E1, A4 calibration (432–444 Hz),
+  Guitar/Drop-D/Bass/Ukulele reference string auditioning, and a click-free safety-limited (-6 dBFS max) Sine / Pink /
+  White noise generator.
+- **Delay, Reverb & Pitch-BPM Sync Calculator (`Options ▾ → Delay & Reverb BPM Calculator…` · `⌥⇧D`):** live-synced
+  to the session tempo with 1-click copyable Straight, Dotted, and Triplet ms & Hz LFO values, tempo-locked reverb
+  pre-delay/decay presets, and a Sample Pitch ↔ BPM stretch converter.
+- **Arrangement Sections Track (`⌥⇧A`):** color-coded song structure bar (Intro, Verse, Pre-Chorus, Chorus, Bridge,
+  Outro) with song templates, bar-accurate playhead jump & auto-loop, and section reorder/duplicate tools.
+- **VCA Faders & Gain Staging (`⌥⇧G`):** 4-bank VCA fader desk (Drums, Bass, Vocals, Synths) with auto-assignment,
+  1-click -6 dB Mix Headroom Trim, pre-VCA mute preservation, and undoable level edits.
+- **Mix Notes & Timestamped Markers (`⌥⇧N`) & Track Freeze Manager (`⌥⇧F`):** persistent revision checklists that
+  jump the playhead to exact bars/beats, per-track recall notepads, and a centralized Track Freeze panel delegating
+  to undoable track freeze.
 - **Strip Silence & Dynamic Split (`⌃X` or Command Palette):** analyze selected audio clips with live waveform
   threshold preview, adjustable Threshold (dB), Min Silence (ms), Pre/Post Pad (ms), Min Clip Length, and Auto Fade
   In/Out (beats), advancing each kept slice's source offset cleanly.
 - **Streaming Loudness Targets & Release Metadata in Export Audio (`⇧⌘R`):** master exports now support ITU-R BS.1770
-  K-weighted loudness targets (`-14 LUFS` Spotify/YouTube, `-16 LUFS` Apple Music, `-9 LUFS` Club/EDM, `-23 LUFS`
+  K-weighted loudness targets (`-14 LUFS` streaming, `-16 LUFS` podcast/streaming, `-9 LUFS` Club/EDM, `-23 LUFS`
   Broadcast) with a 4× oversampled true-peak ceiling guard (`-1.0 / -0.5 / -0.1 dBTP`), plus optional release metadata
   tagging (Title, Artist, Album, BPM, Key, ISRC).
-- **Expanded Real-Browser CI Pipeline:** added permanent Playwright Chromium gates for all 13 themes' WCAG contrast
-  (`test_theme_contrast_browser.py`), button corner consistency across all 7 DAW layouts (`test_button_corners.py`),
-  Step Sequencer / Reference Deck / Strip Silence E2E (`test_step_sequencer_browser.py`), and interactive menu/modal/DOM
-  hygiene (`test_interactive_controls_ci_v180.py`).
+- **Expanded Real-Browser & Static CI Pipeline:** added permanent Playwright Chromium gates for all 13 themes' WCAG
+  contrast (`test_theme_contrast_browser.py`), button corner consistency across all 7 DAW layouts
+  (`test_button_corners.py`), Step Sequencer / Reference Deck / Strip Silence (`test_step_sequencer_browser.py`),
+  Arrangement Sections / VCA / Mix Notes (`test_arranger_vca_notes_browser.py`), Chromatic Tuner & Signal Generator
+  (`test_tuner_gen_browser.py`), Master Analyzer (`test_master_analyzer_browser.py`), Delay/Reverb BPM Calculator
+  (`test_tempo_calc_browser.py`), interactive menu/modal/DOM hygiene (`test_interactive_controls_ci_v180.py`), and
+  Node JS syntax + Option+Shift shortcut collision detection (`test_shortcuts_and_js_hygiene.py`).
 
 ### Changed
 - Tune & Align: playing the same preview again (switching Original/Tuned, replaying a note) answers at once from
