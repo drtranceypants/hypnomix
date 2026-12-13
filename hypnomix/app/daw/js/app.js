@@ -1129,18 +1129,21 @@
 
     const fileMenu = topMenus.find((m) => m.pop && m.pop.id === 'filePop');
     const recentList = HX.$('#fileRecentList');
+    const recoveryList = HX.$('#fileRecoveryList');
     const abletonHead = HX.$('#fileAbletonHead');
     const abletonList = HX.$('#fileAbletonList');
     if (fileMenu) {
       fileMenu.onOpen = async () => {
         if (!recentList) return;
         if (!HX.api || !HX.api.inApp) {
-          recentList.replaceChildren(h('div.top-pop-empty', null, 'Open in HypnoMix app to browse local sets'));
+          recentList.replaceChildren(h('div.top-pop-empty', null, 'Open in HypnoDAW app to browse local sets'));
+          if (recoveryList) recoveryList.replaceChildren(h('div.top-pop-empty', null, 'Available in desktop app'));
           if (abletonHead) abletonHead.hidden = true;
           if (abletonList) abletonList.hidden = true;
           return;
         }
         recentList.replaceChildren(h('div.top-pop-empty', null, 'Scanning recent sets…'));
+        if (recoveryList) recoveryList.replaceChildren(h('div.top-pop-empty', null, 'Scanning autosaves & recovery…'));
         try {
           const data = await HX.api.get('/api/daw/recent');
           const rec = (data && Array.isArray(data.recent)) ? data.recent.slice(0, 10) : [];
@@ -1148,8 +1151,11 @@
             recentList.replaceChildren(h('div.top-pop-empty', null, 'No saved sets found yet in ~/Music/HypnoMix'));
           } else {
             recentList.replaceChildren(...rec.map((item) => {
-              const ts = item.opened_at > 1 ? fmtAgo(item.opened_at) : (item.mtime ? fmtAgo(item.mtime) : '');
-              const sub = [shortFolder(item.folder), ts].filter(Boolean).join(' · ');
+              const bestTs = Math.max(Number(item.opened_at) || 0, Number(item.mtime) || 0);
+              const ts = item.time_label || (bestTs > 1 ? fmtAgo(bestTs) : '');
+              const ago = bestTs > 1 ? fmtAgo(bestTs) : '';
+              const timeStr = (ts && ago && ts !== ago) ? (ts + ' (' + ago + ')') : (ts || ago);
+              const sub = [shortFolder(item.folder), timeStr].filter(Boolean).join(' · ');
               return h('button.top-pop-item.top-pop-recent-item' + (item.current ? '.active-view' : ''), {
                 type: 'button', role: 'menuitem', title: item.path,
                 onclick: () => { if (HX.menuSession) HX.menuSession({ op: 'open', path: item.path }); },
@@ -1159,6 +1165,25 @@
                   sub ? h('span.top-pop-recent-sub', null, sub) : null),
                 item.current ? h('span.top-pop-badge', null, 'Open') : null);
             }));
+          }
+          if (recoveryList) {
+            const auto = (data && Array.isArray(data.autosaves)) ? data.autosaves.slice(0, 8) : [];
+            if (!auto.length) {
+              recoveryList.replaceChildren(h('div.top-pop-empty', null, 'No autosaves or crash-recovery files found'));
+            } else {
+              recoveryList.replaceChildren(...auto.map((item) => {
+                const ts = item.time_label || (item.mtime ? fmtAgo(item.mtime) : '');
+                const sub = [shortFolder(item.folder), ts].filter(Boolean).join(' · ');
+                return h('button.top-pop-item.top-pop-recent-item', {
+                  type: 'button', role: 'menuitem', title: 'Restore safely from ' + item.path,
+                  onclick: () => { if (HX.menuSession) HX.menuSession({ op: 'recover', path: item.path, kind: item.kind || '' }); },
+                },
+                  h('div.top-pop-recent-main', null,
+                    h('span.top-pop-recent-name', null, item.name || item.path),
+                    sub ? h('span.top-pop-recent-sub', null, sub) : null),
+                  h('span.top-pop-badge', null, item.badge || 'Autosave'));
+              }));
+            }
           }
           const als = (data && Array.isArray(data.ableton_projects)) ? data.ableton_projects.filter((x) => x.ext === '.als').slice(0, 5) : [];
           if (abletonHead && abletonList) {
@@ -4296,13 +4321,20 @@
       try { await HX.importProject(req.path, req.allow_outside === '1'); } catch (e) { HX.toast('Could not import: ' + e.message, 8000); HX.log('err', 'import · ' + e.message); }
       return;
     }
-    if (!HX.api.inApp || !req || (req.op !== 'open' && req.op !== 'new')) return;
+    if (!HX.api.inApp || !req || (req.op !== 'open' && req.op !== 'new' && req.op !== 'recover')) return;
     const isNew = req.op === 'new';
-    const what = isNew ? 'make the new session ' + req.name : 'open ' + String(req.path || '').split('/').filter(Boolean).pop();
+    const isRecover = req.op === 'recover';
+    const what = isNew
+      ? 'make the new session ' + req.name
+      : (isRecover ? 'restore ' : 'open ') + String(req.path || '').split('/').filter(Boolean).pop();
+    const endpoint = isNew ? '/api/daw/new' : (isRecover ? '/api/daw/recovery-restore' : '/api/daw/open');
+    const payload = isNew
+      ? { folder: req.folder, name: req.name }
+      : (isRecover ? { path: req.path, kind: req.kind || '' } : { path: req.path });
     try {
-      const st = await HX.guardedPost(isNew ? '/api/daw/new' : '/api/daw/open', isNew ? { folder: req.folder, name: req.name } : { path: req.path },
+      const st = await HX.guardedPost(endpoint, payload,
         'To ' + what + ', the engine closes ' + S.session.name + '.',
-        { before: () => { watchEngine.busy = true; HX.mcp._starting = true; setConn('busy', isNew ? 'Making…' : 'Opening…'); } });
+        { before: () => { watchEngine.busy = true; HX.mcp._starting = true; setConn('busy', isNew ? 'Making…' : (isRecover ? 'Restoring…' : 'Opening…')); } });
       if (st == null) return;                     // cancelled: nothing was touched
       if (!st.connected) throw new Error(st.error || ('the engine is ' + st.state));
       HX.mcp.disconnect();

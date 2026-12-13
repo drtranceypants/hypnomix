@@ -787,11 +787,190 @@ def recent_sessions(limit=20, include_discovered_imports=None):
     for root_dir in scan_roots:
         scan_ardour_dir(root_dir, 0)
 
-    opened = [e for e in entries if e["opened_at"] > 0]
-    unopened = [e for e in entries if e["opened_at"] <= 0]
-    opened.sort(key=lambda x: x["opened_at"], reverse=True)
-    unopened.sort(key=lambda x: x["mtime"], reverse=True)
-    return (opened + unopened)[:limit]
+    for e in entries:
+        ts = max(float(e.get("opened_at") or 0.0), float(e.get("mtime") or 0.0))
+        e["time_label"] = _format_12h_time(ts) if ts > 0 else ""
+
+    entries.sort(
+        key=lambda x: (
+            1 if x.get("current") else 0,
+            max(float(x.get("opened_at") or 0.0), float(x.get("mtime") or 0.0)),
+        ),
+        reverse=True,
+    )
+    return entries[:limit]
+
+
+def _format_12h_time(ts):
+    """Format epoch seconds in 12-hour regular time (e.g., '12:49 AM' or 'Dec 12, 11:30 PM')."""
+    if not ts or ts <= 0:
+        return ""
+    try:
+        dt = time.localtime(float(ts))
+        now = time.localtime()
+        h12 = dt.tm_hour % 12 or 12
+        ampm = "AM" if dt.tm_hour < 12 else "PM"
+        hm = f"{h12}:{dt.tm_min:02d} {ampm}"
+        if (dt.tm_year, dt.tm_mon, dt.tm_mday) == (now.tm_year, now.tm_mon, now.tm_mday):
+            return hm
+        months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        return f"{months[dt.tm_mon - 1]} {dt.tm_mday}, {hm}"
+    except Exception:
+        return ""
+
+
+def autosave_and_recovery_sessions(limit=15):
+    """Scan ~/Music/HypnoMix and recent session folders for crash-recovery (.pending),
+    autosave (.ardour.bak), and non-primary snapshot (.ardour) files, newest first."""
+    c = _conf()
+    scan_roots = [default_sessions_dir()]
+    hm_env = os.environ.get("HYPNOMIX_HOME")
+    if hm_env:
+        scan_roots.append(Path(hm_env).expanduser() / "sessions")
+    recent_raw = c.get("recent") if isinstance(c.get("recent"), list) else []
+    for item in recent_raw[:10]:
+        if isinstance(item, dict) and isinstance(item.get("path"), str):
+            try:
+                p = Path(item["path"]).expanduser()
+                if p.parent.is_dir():
+                    scan_roots.append(p.parent)
+            except Exception:
+                pass
+    if ENGINE.session:
+        try:
+            sp = Path(ENGINE.session).expanduser()
+            if sp.parent.is_dir():
+                scan_roots.append(sp.parent)
+        except Exception:
+            pass
+
+    items = []
+    seen = set()
+    scanned_dirs = set()
+
+    def scan_dir(d, depth):
+        if depth > 2 or not d.is_dir():
+            return
+        try:
+            rd = str(d.resolve())
+        except OSError:
+            return
+        if rd in scanned_dirs:
+            return
+        scanned_dirs.add(rd)
+        try:
+            with os.scandir(d) as it:
+                kids = list(it)
+        except OSError:
+            return
+        ardours = []
+        subdirs = []
+        for ent in kids:
+            if ent.name.startswith("."):
+                continue
+            kp = Path(ent.path)
+            lname = ent.name.lower()
+            try:
+                if ent.is_file(follow_symlinks=False):
+                    if lname.endswith(".pending"):
+                        mt = float(ent.stat().st_mtime)
+                        rp = str(kp.resolve())
+                        if rp not in seen:
+                            seen.add(rp)
+                            base = ent.name[:-len(".pending")]
+                            if base.lower().endswith(".ardour"):
+                                base = base[:-len(".ardour")]
+                            items.append({
+                                "path": str(kp),
+                                "name": base or d.name,
+                                "folder": str(d),
+                                "kind": "recovery",
+                                "badge": "Crash Recovery",
+                                "mtime": mt,
+                                "time_label": _format_12h_time(mt),
+                            })
+                    elif lname.endswith(".ardour.bak"):
+                        mt = float(ent.stat().st_mtime)
+                        rp = str(kp.resolve())
+                        if rp not in seen:
+                            seen.add(rp)
+                            base = ent.name[:-len(".ardour.bak")]
+                            items.append({
+                                "path": str(kp),
+                                "name": base or d.name,
+                                "folder": str(d),
+                                "kind": "autosave",
+                                "badge": "Autosave",
+                                "mtime": mt,
+                                "time_label": _format_12h_time(mt),
+                            })
+                    elif lname.endswith(".ardour") and not _is_autosave_or_backup(kp):
+                        ardours.append((kp, float(ent.stat().st_mtime)))
+                elif ent.is_dir(follow_symlinks=False) and lname not in ("peaks", "interchange", "export", "dead", "auto_scenes"):
+                    subdirs.append(kp)
+            except OSError:
+                continue
+        if len(ardours) > 1:
+            # List secondary snapshots inside a session folder (all .ardour files whose stem != folder name)
+            for kp, mt in ardours:
+                if kp.stem == d.name:
+                    continue
+                try:
+                    rp = str(kp.resolve())
+                except OSError:
+                    rp = str(kp.absolute())
+                if rp in seen:
+                    continue
+                seen.add(rp)
+                items.append({
+                    "path": str(kp),
+                    "name": kp.stem,
+                    "folder": str(d),
+                    "kind": "snapshot",
+                    "badge": "Snapshot",
+                    "mtime": mt,
+                    "time_label": _format_12h_time(mt),
+                })
+        for sd in subdirs:
+            scan_dir(sd, depth + 1)
+
+    for r in scan_roots:
+        scan_dir(r, 0)
+
+    # Sort: Crash Recovery (.pending) first, then newest mtime across autosaves & snapshots
+    items.sort(key=lambda x: (1 if x["kind"] == "recovery" else 0, float(x.get("mtime") or 0.0)), reverse=True)
+    return items[:limit]
+
+
+def prepare_recovery_open_path(raw_path, kind=None):
+    """Resolve a recovery (.pending), autosave (.ardour.bak), or snapshot (.ardour) path into
+    a safe .ardour file to open WITHOUT overwriting any existing user .ardour session in place."""
+    import shutil
+    p = Path(str(raw_path or "")).expanduser()
+    if not p.is_file():
+        raise ValueError(f"Recovery file not found: {p}")
+    lname = p.name.lower()
+    if lname.endswith(".ardour") and not _is_autosave_or_backup(p):
+        return str(p)
+    if lname.endswith(".pending"):
+        base = p.name[:-len(".pending")]
+        if base.lower().endswith(".ardour"):
+            sib = p.parent / base
+        else:
+            sib = p.parent / f"{base}.ardour"
+        if sib.is_file():
+            return str(sib)
+        stamp = time.strftime("%I-%M%p").lstrip("0")
+        dst = p.parent / f"{(base or p.parent.name).replace('.ardour', '')}_Recovered_{stamp}.ardour"
+        shutil.copy2(p, dst)
+        return str(dst)
+    if lname.endswith(".ardour.bak"):
+        base = p.name[:-len(".ardour.bak")] or p.parent.name
+        stamp = time.strftime("%I-%M-%S%p").lstrip("0")
+        dst = p.parent / f"{base}_Autosave_{stamp}.ardour"
+        shutil.copy2(p, dst)
+        return str(dst)
+    raise ValueError(f"Unsupported recovery file type: {p.name}")
 
 
 def autosave_interval_sec():
@@ -3802,6 +3981,9 @@ class Engine:
                     batch = None
         if batch is not None:
             return self._rpc_send_batch(url, batch, timeout, edits0)
+        guarded = self._guard_track_add_send(url, payload)
+        if guarded is not None:
+            return guarded
         try:
             code, raw = post_json(url, payload, timeout)
         except Exception as e:
@@ -3813,7 +3995,7 @@ class Engine:
                 self.error = f"the HypnoMix Studio window at {url} stopped answering"
             return 502, _err(None, -32000, f"engine unreachable at {url}: {e}")
         self._track(payload, edits0, code, raw)
-        if code == 200 and (_calls_tool(payload, "session_rename") or _calls_tool(payload, "session_save")):
+        if code == 200 and self._calls_session_sync_tool(payload):
             bad = _failed_ids(code, raw)
             if bad is not True and not bad:
                 self._sync_session(url)
@@ -3856,6 +4038,11 @@ class Engine:
             left = deadline - time.monotonic()
             if left <= 0:
                 return partial(504, f"the batch ran out of time after {sent} of {total} messages")
+            guarded_i = self._guard_track_add_send(url, item)
+            if guarded_i is not None:
+                sent += 1
+                replies.append(bytes(guarded_i[1]).strip())
+                continue
             try:
                 c_i, r_i = post_json(url, item, left)
             except Exception as e:
@@ -3878,7 +4065,7 @@ class Engine:
                 replies.append(bytes(r_i).strip())
         raw = joined()
         self._track(batch, edits0, code, raw)
-        if code == 200 and (_calls_tool(batch, "session_rename") or _calls_tool(batch, "session_save")):
+        if code == 200 and self._calls_session_sync_tool(batch):
             bad = _failed_ids(code, raw)
             if bad is not True and not bad:
                 self._sync_session(url)
@@ -3892,6 +4079,78 @@ class Engine:
         if self._meters_wanted and self.dirty:
             self._switch_meters()
         return code, raw
+
+    _SESSION_SYNC_TOOLS = (
+        "session_rename",
+        "session_save",
+        "session_save_as",
+        "session_open",
+        "session_new",
+        "session_save_snapshot",
+        "session_load_snapshot",
+    )
+
+    def _guard_track_add_send(self, url, payload):
+        """Prevent hypnomix-engine crash when track_add_send connects mismatched media types
+        (e.g. a MIDI track sending directly to an audio track instead of a bus/return)."""
+        if not (_calls_tool(payload, "track_add_send") or _calls_tool(payload, "track/add_send")):
+            return None
+        try:
+            msg = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
+        except Exception:
+            return None
+        if not isinstance(msg, dict):
+            return None
+        params = msg.get("params") or {}
+        args = params.get("arguments") if isinstance(params, dict) else {}
+        if not isinstance(args, dict):
+            return None
+        src_id = args.get("id") if args.get("id") is not None else args.get("trackId")
+        dst_id = args.get("targetId") if args.get("targetId") is not None else args.get("target_id")
+        if src_id is None or dst_id is None:
+            return None
+        rid = msg.get("id")
+        if str(src_id) == str(dst_id):
+            return 200, json.dumps({
+                "jsonrpc": "2.0", "id": rid,
+                "result": {"isError": True, "content": [{"type": "text", "text": "Cannot add send: source and target track are the same."}]}
+            }).encode()
+        tl = self._read_tool(url, "tracks_list", {"includeHidden": True})
+        tracks = tl.get("tracks") if isinstance(tl, dict) else (tl if isinstance(tl, list) else [])
+        if not isinstance(tracks, list) or not tracks:
+            return None
+        by_id = {str(t.get("id")): t for t in tracks if isinstance(t, dict) and t.get("id") is not None}
+        src = by_id.get(str(src_id))
+        dst = by_id.get(str(dst_id))
+        if not src or not dst:
+            return None
+        def _kind(tr):
+            k = str(tr.get("type") or tr.get("kind") or "").lower()
+            if tr.get("isReturn") or tr.get("isBus") or k in ("bus", "return", "aux", "master"):
+                return "bus"
+            if tr.get("isMidi") or "midi" in k:
+                return "midi"
+            if tr.get("isAudio") or "audio" in k:
+                return "audio"
+            return k or "unknown"
+        sk, dk = _kind(src), _kind(dst)
+        if (sk == "midi" and dk == "audio") or (sk == "audio" and dk == "midi"):
+            sname = src.get("name") or src_id
+            dname = dst.get("name") or dst_id
+            return 200, json.dumps({
+                "jsonrpc": "2.0", "id": rid,
+                "result": {
+                    "isError": True,
+                    "content": [{
+                        "type": "text",
+                        "text": f"Cannot add send from {sk} track '{sname}' to {dk} track '{dname}': media types mismatch. Target an Audio/Return Bus instead.",
+                    }],
+                },
+            }).encode()
+        return None
+
+    def _calls_session_sync_tool(self, payload):
+        return any(_calls_tool(payload, t) for t in self._SESSION_SYNC_TOOLS)
 
     def _session_dir(self):
         """The open session's folder, or None when no session is known."""
@@ -4658,7 +4917,14 @@ def handle_get(path, q, token):
         return 200, dict(st, daw_mode=STATE["daw"], available=available(), studio_supported=bool(addon.get("supported", True)), addon=addon, autosave=autosave_info())
     if path == "/api/daw/recent":
         discovered = discover_imports()
-        return 200, {"recent": recent_sessions(include_discovered_imports=discovered), "ableton_projects": discovered, "default_dir": str(default_sessions_dir())}
+        return 200, {
+            "recent": recent_sessions(include_discovered_imports=discovered),
+            "autosaves": autosave_and_recovery_sessions(),
+            "ableton_projects": discovered,
+            "default_dir": str(default_sessions_dir()),
+        }
+    if path == "/api/daw/recovery":
+        return 200, {"autosaves": autosave_and_recovery_sessions(), "default_dir": str(default_sessions_dir())}
     if path == "/api/daw/discover-imports":
         return 200, {"projects": discover_imports()}
     if path == "/api/daw/external-projects":
@@ -6579,6 +6845,11 @@ def handle_post(path, body):
         target = _text(body, "path")
         snapshot(target)                              # a path that is not a session is refused before anything is asked or saved
         return _unsaved(body) or (200, ENGINE.open(target))
+    if path == "/api/daw/recovery-restore":
+        raw_target = _text(body, "path")
+        kind = _text(body, "kind", required=False)
+        safe_target = prepare_recovery_open_path(raw_target, kind=kind)
+        return _unsaved(body) or (200, ENGINE.open(safe_target))
     if path == "/api/daw/new":
         if body.get("auto_name") is True:
             folder = _text(body, "folder", required=False) or str(default_sessions_dir())

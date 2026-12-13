@@ -222,7 +222,7 @@ final class NativeVoiceController {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSMenuDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var web: DropWebView!
     var secondaryWindows: [NSWindow] = []
@@ -934,6 +934,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // supervisor (POST /api/daw/new or /api/daw/open, with the page's own token) through HX.menuSession
     var pendingSession: [String: String]?
     var pendingMenuSelector: String?
+    var recentSessionsMenu: NSMenu?
+    var recoverySessionsMenu: NSMenu?
 
     /// HypnoMix Studio is there: added from Setup (<HypnoMix home>/engine/<version>/bin/hypnomix-engine), or inside a test build.
     /// Looked up each time the File menu opens, so the items come alive as soon as the add-on is in, with no restart.
@@ -949,8 +951,188 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(newSession) || item.action == #selector(openSession) || item.action == #selector(importProject) { return engineThere }
-        return true                                            // (the three run in the DAW view, which is there only with the engine)
+        if item.action == #selector(newSession) || item.action == #selector(openSession) || item.action == #selector(importProject) || item.action == #selector(openRecentItem(_:)) || item.action == #selector(openRecoveryItem(_:)) { return engineThere }
+        return true                                            // (run in the DAW view, which is there only with the engine)
+    }
+
+    private func format12hDate(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        if Calendar.current.isDateInToday(date) {
+            f.dateFormat = "h:mm a"
+        } else {
+            f.dateFormat = "MMM d, h:mm a"
+        }
+        return f.string(from: date)
+    }
+
+    private func hypnoSessionScanRoots() -> [URL] {
+        let fm = FileManager.default
+        let env = ProcessInfo.processInfo.environment
+        var roots: [URL] = []
+        if let music = fm.urls(for: .musicDirectory, in: .userDomainMask).first {
+            roots.append(music.appendingPathComponent("HypnoMix", isDirectory: true))
+        }
+        let hmHome = env["HYPNOMIX_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? (NSHomeDirectory() + "/.hypnomix")
+        roots.append(URL(fileURLWithPath: hmHome + "/sessions", isDirectory: true))
+        return roots
+    }
+
+    private func readDawJsonConf() -> [String: Any] {
+        let env = ProcessInfo.processInfo.environment
+        let hmHome = env["HYPNOMIX_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? (NSHomeDirectory() + "/.hypnomix")
+        let p = hmHome + "/daw.json"
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: p)),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return obj
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === recentSessionsMenu {
+            populateRecentMenu(menu)
+        } else if menu === recoverySessionsMenu {
+            populateRecoveryMenu(menu)
+        }
+    }
+
+    private func populateRecentMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let fm = FileManager.default
+        struct Entry { let path: String; let name: String; let ts: TimeInterval }
+        var byPath: [String: Entry] = [:]
+        let conf = readDawJsonConf()
+        if let rec = conf["recent"] as? [[String: Any]] {
+            for item in rec {
+                guard let path = item["path"] as? String, fm.fileExists(atPath: path) else { continue }
+                let u = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+                let lname = u.lastPathComponent.lowercased()
+                if lname.hasSuffix(".bak") || lname.hasSuffix(".pending") || lname.hasSuffix(".tmp") { continue }
+                let opened = (item["opened_at"] as? Double) ?? 0
+                let attrs = try? fm.attributesOfItem(atPath: u.path)
+                let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+                let name = (item["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? u.deletingPathExtension().lastPathComponent
+                byPath[u.path] = Entry(path: u.path, name: name, ts: max(opened, mtime))
+            }
+        }
+        if let last = conf["last"] as? String, fm.fileExists(atPath: last) {
+            let u = URL(fileURLWithPath: last).resolvingSymlinksInPath()
+            if byPath[u.path] == nil {
+                let attrs = try? fm.attributesOfItem(atPath: u.path)
+                let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+                byPath[u.path] = Entry(path: u.path, name: u.deletingPathExtension().lastPathComponent, ts: max(0.1, mtime))
+            }
+        }
+        func scan(_ dir: URL, depth: Int) {
+            guard depth <= 2, let kids = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey], options: [.skipsHiddenFiles]) else { return }
+            var ardours: [(URL, TimeInterval)] = []
+            var subdirs: [URL] = []
+            let skip = Set(["backup", "peaks", "interchange", "export", "dead", "auto_scenes"])
+            for k in kids {
+                let rv = try? k.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+                if rv?.isDirectory == true {
+                    if !skip.contains(k.lastPathComponent.lowercased()) { subdirs.append(k) }
+                } else if k.pathExtension.lowercased() == "ardour" {
+                    let mt = rv?.contentModificationDate?.timeIntervalSince1970 ?? 0
+                    ardours.append((k, mt))
+                }
+            }
+            if !ardours.isEmpty {
+                let primary = ardours.first(where: { $0.0.deletingPathExtension().lastPathComponent == dir.lastPathComponent })
+                    ?? ardours.sorted(by: { $0.1 > $1.1 }).first!
+                let rp = primary.0.resolvingSymlinksInPath().path
+                if let existing = byPath[rp] {
+                    byPath[rp] = Entry(path: rp, name: existing.name, ts: max(existing.ts, primary.1))
+                } else {
+                    byPath[rp] = Entry(path: rp, name: primary.0.deletingPathExtension().lastPathComponent, ts: primary.1)
+                }
+            }
+            for sd in subdirs { scan(sd, depth: depth + 1) }
+        }
+        for root in hypnoSessionScanRoots() { scan(root, depth: 0) }
+        let sorted = byPath.values.sorted { $0.ts > $1.ts }.prefix(12)
+        if sorted.isEmpty {
+            let empty = NSMenuItem(title: "No Recent Sessions in ~/Music/HypnoMix", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+            return
+        }
+        for e in sorted {
+            let tStr = e.ts > 1 ? "  —  " + format12hDate(Date(timeIntervalSince1970: e.ts)) : ""
+            let mi = NSMenuItem(title: e.name + tStr, action: #selector(openRecentItem(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.representedObject = e.path
+            mi.toolTip = e.path
+            menu.addItem(mi)
+        }
+    }
+
+    private func populateRecoveryMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let fm = FileManager.default
+        struct RecItem { let path: String; let name: String; let kind: String; let badge: String; let ts: TimeInterval }
+        var found: [String: RecItem] = [:]
+        func scan(_ dir: URL, depth: Int) {
+            guard depth <= 2, let kids = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey], options: [.skipsHiddenFiles]) else { return }
+            var ardours: [(URL, TimeInterval)] = []
+            var subdirs: [URL] = []
+            let skip = Set(["peaks", "interchange", "export", "dead", "auto_scenes"])
+            for k in kids {
+                let rv = try? k.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+                let lname = k.lastPathComponent.lowercased()
+                let mt = rv?.contentModificationDate?.timeIntervalSince1970 ?? 0
+                if rv?.isDirectory == true {
+                    if !skip.contains(lname) { subdirs.append(k) }
+                } else if lname.hasSuffix(".pending") {
+                    let rp = k.resolvingSymlinksInPath().path
+                    let base = String(k.lastPathComponent.dropLast(8)).replacingOccurrences(of: ".ardour", with: "")
+                    found[rp] = RecItem(path: rp, name: base.isEmpty ? dir.lastPathComponent : base, kind: "recovery", badge: "Crash Recovery", ts: mt)
+                } else if lname.hasSuffix(".ardour.bak") {
+                    let rp = k.resolvingSymlinksInPath().path
+                    let base = String(k.lastPathComponent.dropLast(11))
+                    found[rp] = RecItem(path: rp, name: base.isEmpty ? dir.lastPathComponent : base, kind: "autosave", badge: "Autosave", ts: mt)
+                } else if lname.hasSuffix(".ardour") {
+                    ardours.append((k, mt))
+                }
+            }
+            if ardours.count > 1 {
+                for (a, mt) in ardours where a.deletingPathExtension().lastPathComponent != dir.lastPathComponent {
+                    let rp = a.resolvingSymlinksInPath().path
+                    found[rp] = RecItem(path: rp, name: a.deletingPathExtension().lastPathComponent, kind: "snapshot", badge: "Snapshot", ts: mt)
+                }
+            }
+            for sd in subdirs { scan(sd, depth: depth + 1) }
+        }
+        for root in hypnoSessionScanRoots() { scan(root, depth: 0) }
+        let sorted = found.values.sorted {
+            let p0 = $0.kind == "recovery" ? 1 : 0
+            let p1 = $1.kind == "recovery" ? 1 : 0
+            if p0 != p1 { return p0 > p1 }
+            return $0.ts > $1.ts
+        }.prefix(12)
+        if sorted.isEmpty {
+            let empty = NSMenuItem(title: "No Autosaved or Recovery Sessions Found", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+            return
+        }
+        for item in sorted {
+            let tStr = item.ts > 1 ? "  —  " + format12hDate(Date(timeIntervalSince1970: item.ts)) : ""
+            let mi = NSMenuItem(title: "[\(item.badge)] \(item.name)\(tStr)", action: #selector(openRecoveryItem(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.representedObject = ["path": item.path, "kind": item.kind]
+            mi.toolTip = item.path
+            menu.addItem(mi)
+        }
+    }
+
+    @objc func openRecentItem(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String, !path.isEmpty else { return }
+        sendSession(["op": "open", "path": path])
+    }
+
+    @objc func openRecoveryItem(_ sender: NSMenuItem) {
+        guard let info = sender.representedObject as? [String: String], let path = info["path"], !path.isEmpty else { return }
+        sendSession(["op": "recover", "path": path, "kind": info["kind"] ?? ""])
     }
 
     @objc func newSession() {
@@ -1132,6 +1314,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let fileMenu = NSMenu(title: "File")
             let n = fileMenu.addItem(withTitle: "New Session…", action: #selector(newSession), keyEquivalent: "n"); n.target = self
             let o = fileMenu.addItem(withTitle: "Open Session…", action: #selector(openSession), keyEquivalent: "o"); o.target = self
+            let recItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+            let recMenu = NSMenu(title: "Open Recent")
+            recMenu.delegate = self
+            recentSessionsMenu = recMenu
+            recItem.submenu = recMenu
+            fileMenu.addItem(recItem)
+            let autoItem = NSMenuItem(title: "Autosaved & Recovery Sessions", action: nil, keyEquivalent: "")
+            let autoMenu = NSMenu(title: "Autosaved & Recovery Sessions")
+            autoMenu.delegate = self
+            recoverySessionsMenu = autoMenu
+            autoItem.submenu = autoMenu
+            fileMenu.addItem(autoItem)
             addMenuAction(fileMenu, title: "Open EDM Demo Set (AI Banger)", selector: "#btnFileDemoEdm")
             fileMenu.addItem(.separator())
             let i = fileMenu.addItem(withTitle: "Import Project (.als / Stems)…", action: #selector(importProject), keyEquivalent: "i"); i.target = self
