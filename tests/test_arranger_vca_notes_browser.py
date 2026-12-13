@@ -142,6 +142,42 @@ class ArrangerVcaNotesBrowserTest(unittest.TestCase):
 
         self.assertEqual(errors, [], f"Runtime errors: {errors}")
 
+    def test_timeline_highlight_right_click_section_and_scene(self):
+        ctx = self.browser.new_context(viewport={"width": 1440, "height": 900})
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+
+        page.goto(self.srv.base + "/daw/", wait_until="load")
+        page.wait_for_function("() => window.HX && HX.arrangeSections && HX.createSceneFromRange", timeout=30000)
+        page.locator("#noEngine button", has_text="demo song").first.click()
+        page.wait_for_function("() => document.getElementById('app').dataset.mode === 'demo'", timeout=15000)
+        page.click("#viewTabs button[data-view='arrange']")
+        page.wait_for_timeout(150)
+
+        page.evaluate("() => { HX.S.ui.timeSel = { start: 16, end: 32, trackIds: [] }; }")
+        before_scenes = page.evaluate("() => (HX.S.scenes || []).length")
+        box = page.locator(".arr-lanes").first.bounding_box()
+        self.assertIsNotNone(box)
+        page.mouse.click(box["x"] + box["width"] * 0.4, box["y"] + 120, button="right")
+        page.wait_for_selector(".hx-ctx-menu button:has-text('Create & Name Song Section')", state="visible", timeout=5000)
+        page.click(".hx-ctx-menu button:has-text('Create & Name Song Section')")
+        page.wait_for_selector("#hxRangeSecDlg", state="visible", timeout=5000)
+        page.locator("#hxRangeSecDlg button", has_text="Drop").click()
+        page.click("#hxRangeSecConfirm")
+        page.wait_for_selector("#hxRangeSecOverlay", state="hidden", timeout=3000)
+        res = page.evaluate("""() => ({
+          scenes: (HX.S.scenes || []).map(s => s.name),
+          sections: HX.arrangeSections.getState().sections.map(s => s.name),
+        })""")
+        self.assertEqual(len(res["scenes"]), before_scenes + 1)
+        self.assertEqual(res["scenes"][-1], "Drop")
+        self.assertIn("Drop", res["sections"])
+        self.assertEqual(errors, [], f"Runtime errors: {errors}")
+
 
 if __name__ == "__main__":
     unittest.main()

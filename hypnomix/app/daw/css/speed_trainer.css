@@ -1,0 +1,152 @@
+/* HypnoDAW — BPM Speed Trainer & Practice Loop Drawer (v1.8.0) */
+.hx-st-drawer {
+  position: fixed;
+  left: 16px;
+  bottom: 40px;
+  width: 430px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 96px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg1, #161a22);
+  color: var(--tx1, #d2dae6);
+  border: 1px solid var(--line2, #374357);
+  border-radius: 12px;
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.38);
+  z-index: 939;
+  overflow: hidden;
+  font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, sans-serif);
+}
+.hx-st-drawer[hidden] { display: none !important; }
+
+.hx-st-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--bg2, #1d222c);
+  border-bottom: 1px solid var(--line, #283140);
+}
+.hx-st-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--tx0, #f2f5fa);
+}
+.hx-st-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--acc-bg, rgba(245, 166, 35, 0.16));
+  color: var(--acc, #f5a623);
+}
+.hx-st-close {
+  background: var(--bg3, #242b38);
+  border: 1px solid var(--line2, #374357);
+  color: var(--tx0, #f2f5fa);
+  border-radius: 6px;
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+.hx-st-close:hover { background: var(--bg4, #2d3646); }
+
+.hx-st-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hx-st-pills {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.hx-st-btn {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line2, #374357);
+  background: var(--bg3, #242b38);
+  color: var(--tx0, #f2f5fa);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.hx-st-btn:hover { background: var(--bg4, #2d3646); border-color: var(--acc, #f5a623); }
+.hx-st-btn.active {
+  background: var(--acc, #f5a623);
+  color: var(--acc-ink, #140d02);
+  border-color: var(--acc, #f5a623);
+}
+
+.hx-st-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.hx-st-field {
+  background: var(--bg0, #0f1217);
+  border: 1px solid var(--line, #283140);
+  border-radius: 8px;
+  padding: 7px 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--tx2, #9ca7b8);
+}
+.hx-st-num {
+  width: 66px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line2, #374357);
+  background: var(--bg3, #242b38);
+  color: var(--tx0, #f2f5fa);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.hx-st-prog-wrap {
+  background: var(--bg0, #0f1217);
+  border: 1px solid var(--line, #283140);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hx-st-prog-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--tx0, #f2f5fa);
+  font-variant-numeric: tabular-nums;
+}
+.hx-st-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg3, #242b38);
+  overflow: hidden;
+}
+.hx-st-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--acc, #f5a623);
+  transition: width 0.2s ease;
+}
+.hx-st-foot-row {
+  display: flex;
+  gap: 8px;
+}
+.hx-st-foot-row .hx-st-btn { flex: 1; }

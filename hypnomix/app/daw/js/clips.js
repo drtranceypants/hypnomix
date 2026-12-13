@@ -3905,6 +3905,83 @@
     }
     HX.autoDetectSongSections = autoDetectSongSections;
     HX.bestClipForSection = bestClipForSection;
+    HX.createSceneFromRange = async function (startBeat, endBeat, sceneName) {
+      const s0 = Math.max(0, Number(startBeat) || 0);
+      const s1 = Math.max(s0 + 1, Number(endBeat) || (s0 + 16));
+      const lenBeats = Math.max(4, Math.round(s1 - s0));
+      const label = String(sceneName || '').trim() || ('Section Bar ' + (Math.floor(s0 / 4) + 1));
+      const tracks = (S.session && S.session.tracks) || [];
+      const secWin = { start: s0, end: s1 };
+      const picks = [];
+      tracks.forEach((t, ti) => {
+        if (!t || t.isMaster || t.isReturn) return;
+        const best = bestClipForSection(t.clips, secWin);
+        if (best) picks.push({ t, ti, best });
+      });
+
+      if (!engine) {
+        if (!S.scenes) S.scenes = [];
+        const beforeSnap = captureDemoGridSnapshot();
+        const ins = S.scenes.length;
+        const slots = tracks.map(() => null);
+        picks.forEach(({ t, ti, best }) => {
+          slots[ti] = {
+            name: best.name || t.name || label,
+            len: lenBeats,
+            regionId: best.id,
+            color: best.color || t.color,
+            kind: best.kind || t.kind || 'audio',
+          };
+        });
+        S.scenes.push({ name: label, len: lenBeats, slots });
+        saveGridState();
+        const afterSnap = captureDemoGridSnapshot();
+        const mapIns = (r) => (r >= ins ? r + 1 : r);
+        const mapUndo = (r) => (r === ins ? -1 : r > ins ? r - 1 : r);
+        pushGridUndo('Add Range to Scene "' + label + '"', () => restoreDemoGridSnapshot(beforeSnap, mapUndo), () => restoreDemoGridSnapshot(afterSnap, mapIns));
+        focusKey = 'scene:' + ins;
+        render();
+        HX.toast && HX.toast('Added "' + label + '" to Session Scene ' + (ins + 1) + ' (' + picks.length + ' clip' + (picks.length === 1 ? '' : 's') + ')', 2600);
+        return { ok: true, sceneIdx: ins, clipCount: picks.length, name: label };
+      }
+
+      if (sceneOpBusy) return { ok: false, reason: 'busy' };
+      if (HX.editBlocked && HX.editBlocked()) { HX.toast && HX.toast(HX.editBlocked(), 3600); return { ok: false, reason: 'blocked' }; }
+      return enqueueCueEdit(async (tok) => {
+        const lastFilled = engineLastFilledRow();
+        const ins = Math.max(0, lastFilled + 1);
+        if (ins >= MAX_SCENES) {
+          HX.toast && HX.toast('All ' + MAX_SCENES + ' engine scene rows are full; clear a row first', 3400);
+          return { ok: false, reason: 'full' };
+        }
+        sceneOpBusy = true;
+        try {
+          minEngineRows = Math.max(engineRowsCount(), ins + 1);
+          if (C()) C().rows = minEngineRows;
+          sceneNames[ins] = label;
+          metaFieldGen.sceneNames++;
+          if (tok && tok.markMetaTouch) tok.markMetaTouch('sceneNames');
+          let loaded = 0;
+          for (let i = 0; i < picks.length; i++) {
+            const { t, best } = picks[i];
+            if (best && best.id != null) {
+              try {
+                await HX.cueSetClip(t.id, ins, { regionId: best.id });
+                loaded++;
+              } catch (_) {}
+            }
+          }
+          saveGridState();
+          focusKey = 'scene:' + ins;
+          if (C() && C().kick) C().kick();
+          render();
+          HX.toast && HX.toast('Added "' + label + '" to Session Scene ' + (ins + 1) + ' (' + loaded + ' clip' + (loaded === 1 ? '' : 's') + ')', 2600);
+          return { ok: true, sceneIdx: ins, clipCount: loaded, name: label };
+        } finally {
+          if (!tok || !tok.timedOut) sceneOpBusy = false;
+        }
+      }, { structural: true });
+    };
     /* Clear every filled cue slot first so scenes from an earlier run never linger */
     async function clearCueSlots() {
       const clearJobs = [];

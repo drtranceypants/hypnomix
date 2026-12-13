@@ -229,6 +229,9 @@
     add('act:trackOrganizer', 'Track', 'Track Auto-Organizer & Hygiene', 'Auto-color tracks by instrument role and 1-click clear all solos, mutes & record arms', '⌥⇧O', 'track organizer auto color stem hygiene clear solos unmute disarm', () => {
       if (HX.trackOrganizer && typeof HX.trackOrganizer.toggle === 'function') HX.trackOrganizer.toggle();
     });
+    add('act:speedTrainer', 'Transport', 'BPM Speed Trainer & Practice Loop', 'Instant 50%/75%/85%/100% practice speeds & progressive BPM ramp for recording tight takes', '⌥⇧B', 'speed trainer practice loop slow down half speed bpm ramp metronome', () => {
+      if (HX.speedTrainer && typeof HX.speedTrainer.toggle === 'function') HX.speedTrainer.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });

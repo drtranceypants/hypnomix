@@ -174,7 +174,7 @@ class FullApp7Views8MenusAndCamelotTest(unittest.TestCase):
             ['tempoCalc', '#hxTempoCalcDrawer'], ['camelotWheel', '#hxCamelotDrawer'],
             ['arrangeSections', '.hx-sec-drawer'], ['vcaGang', '.hx-vca-drawer'],
             ['mixNotes', '.hx-notes-drawer'], ['trackFreeze', '.hx-frz-drawer'],
-            ['trackOrganizer', '#hxTrackOrgDrawer'],
+            ['trackOrganizer', '#hxTrackOrgDrawer'], ['speedTrainer', '#hxSpeedTrainerDrawer'],
           ];
           const bad = [];
           for (const [api, sel] of list) {

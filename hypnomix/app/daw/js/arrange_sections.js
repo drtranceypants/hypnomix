@@ -365,6 +365,26 @@
     }
   });
 
+  function createSectionFromRange(startBeat, endBeat, name) {
+    const bpb = beatsPerBar();
+    const s0 = Math.max(0, Number(startBeat) || 0);
+    const s1 = Math.max(s0 + bpb, Number(endBeat) || (s0 + bpb * 4));
+    const bars = Math.max(1, Math.round((s1 - s0) / bpb));
+    const label = String(name || '').trim() || ('Section Bar ' + (Math.floor(s0 / bpb) + 1));
+    const id = 'sec-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    const col = COLORS[state.sections.length % COLORS.length];
+    state.sections.push({ id, name: label, bars, startBeat: s0, color: col });
+    state.selectedId = id;
+    saveSections();
+    if (HX.locators && typeof HX.locators.add === 'function') {
+      try { HX.locators.add(s0, label); } catch (_) {}
+    }
+    open();
+    render();
+    if (HX.toast) HX.toast('Created song section "' + label + '" (' + bars + ' bar' + (bars === 1 ? '' : 's') + ')', 2200);
+    return { id, name: label, bars, startBeat: s0, endBeat: s1, color: col };
+  }
+
   HX.arrangeSections = {
     open,
     close,
@@ -376,6 +396,7 @@
     swapAdjacentSections,
     duplicateSection,
     addSection,
+    createSectionFromRange,
     deleteSection,
     getState: () => state,
   };

@@ -4017,16 +4017,106 @@
           HX.sliceMidi.menuItems(row.t, c).forEach((si) => items.push(si));
         }
       }
+      const clipRng = activeRangeForMenu(c, beat);
+      items.push({ sep: true });
+      items.push({ label: clipRng.source === 'selection' ? 'Create & Name Song Section from Selection…' : 'Create & Name Song Section from Clip…', run: () => openRangeSectionModal(clipRng.start, clipRng.end, 'section') });
+      items.push({ label: clipRng.source === 'selection' ? 'Add Selection to Session Scene…' : 'Add Clip Range to Session Scene…', run: () => openRangeSectionModal(clipRng.start, clipRng.end, 'scene') });
       HX.openContextMenu(x, y, items, c.name + ' actions');
+    }
+
+    function activeRangeForMenu(fallbackClip, fallbackBeat) {
+      const ts = S.ui && S.ui.timeSel && S.ui.timeSel.end > S.ui.timeSel.start + 1e-6 ? S.ui.timeSel : null;
+      if (ts) return { start: ts.start, end: ts.end, source: 'selection' };
+      const lp = S.session && S.session.loop && (S.session.loop.on || S.session.loop.enabled) && S.session.loop.end > S.session.loop.start + 1e-6 ? S.session.loop : null;
+      if (lp) return { start: lp.start, end: lp.end, source: 'loop' };
+      if (fallbackClip) return { start: fallbackClip.start, end: fallbackClip.start + Math.max(1, fallbackClip.len || 4), source: 'clip' };
+      const at = Math.max(0, snap(fallbackBeat || 0));
+      return { start: at, end: at + 16, source: 'cursor' };
+    }
+
+    function openRangeSectionModal(startBeat, endBeat, mode) {
+      const bpb = (S.session && S.session.meter && S.session.meter[0]) || 4;
+      const b1 = Math.floor(startBeat / bpb) + 1;
+      const b2 = Math.max(b1, Math.ceil(endBeat / bpb));
+      const bars = Math.max(1, Math.round((endBeat - startBeat) / bpb));
+      const isScene = mode === 'scene';
+
+      let ov = document.getElementById('hxRangeSecOverlay');
+      if (!ov) {
+        ov = h('div.overlay#hxRangeSecOverlay', { hidden: true });
+        document.body.appendChild(ov);
+      }
+      const closeModal = () => { ov.hidden = true; ov.replaceChildren(); };
+      const nameInp = h('input#hxRangeSecName', {
+        type: 'text',
+        value: isScene ? ('Scene · Bar ' + b1) : ('Section · Bar ' + b1),
+        placeholder: 'e.g. Chorus, Verse 1, Drop, Bridge',
+        'aria-label': 'Section or Scene Name',
+        style: 'width:100%;padding:7px 10px;border-radius:7px;border:1px solid var(--line2,#374357);background:var(--bg0,#0f1217);color:var(--tx0,#f2f5fa);font-size:13px;font-weight:600;',
+      });
+      const alsoChk = h('input#hxRangeSecAlso', { type: 'checkbox', checked: true });
+      const chips = ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Drop', 'Bridge', 'Breakdown', 'Outro'].map((lbl) =>
+        h('button.btn.sm', {
+          type: 'button',
+          onclick: () => { nameInp.value = lbl; nameInp.focus(); nameInp.select(); },
+        }, lbl)
+      );
+      const submit = () => {
+        const nm = (nameInp.value || '').trim() || ('Bar ' + b1);
+        const doBoth = !!alsoChk.checked;
+        if (isScene || doBoth) {
+          if (typeof HX.createSceneFromRange === 'function') Promise.resolve(HX.createSceneFromRange(startBeat, endBeat, nm)).catch(() => {});
+        }
+        if (!isScene || doBoth) {
+          if (HX.arrangeSections && typeof HX.arrangeSections.createSectionFromRange === 'function') {
+            HX.arrangeSections.createSectionFromRange(startBeat, endBeat, nm);
+          }
+        }
+        closeModal();
+      };
+      nameInp.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); submit(); }
+        if (ev.key === 'Escape') { ev.preventDefault(); closeModal(); }
+      });
+
+      const dlg = h('div.export-dlg#hxRangeSecDlg', {
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': isScene ? 'Add Range to Session Scene' : 'Create and Name Song Section',
+        style: 'max-width:440px;',
+      },
+        h('h3', null, isScene ? 'Add Range to Session Scene' : 'Create & Name Song Section',
+          h('small', null, 'Bar ' + b1 + ' – ' + b2 + ' · ' + bars + ' bar' + (bars === 1 ? '' : 's'))),
+        h('div', { style: 'display:flex;flex-direction:column;gap:10px;margin:10px 0;' },
+          nameInp,
+          h('div', { style: 'display:flex;flex-wrap:wrap;gap:5px;' }, ...chips),
+          h('label', { style: 'display:flex;align-items:center;gap:7px;font-size:12px;color:var(--tx1,#d2dae6);cursor:pointer;' },
+            alsoChk,
+            h('span', null, isScene ? 'Also create a named Song Section marker' : 'Also add overlapping clips to a new Session Scene'),
+          ),
+        ),
+        h('div.exp-actions', null,
+          h('button.btn.ghost#hxRangeSecCancel', { type: 'button', onclick: closeModal }, 'Cancel'),
+          h('button.btn.pri#hxRangeSecConfirm', { type: 'button', onclick: submit }, isScene ? 'Add to Scene' : 'Create Section'),
+        ),
+      );
+      ov.onclick = (ev) => { if (ev.target === ov) closeModal(); };
+      ov.replaceChildren(dlg);
+      ov.hidden = false;
+      setTimeout(() => { nameInp.focus(); nameInp.select(); }, 20);
     }
 
     function openEmptyLaneMenu(x, y, row, beat) {
       if (!HX.openContextMenu) return;
       const at = Math.max(0, snap(beat));
       const t = row.t;
+      const rng = activeRangeForMenu(null, at);
       const hasClipboard = !!(S.clipboard && (S.clipboard.clip || (S.clipboard.clips && S.clipboard.clips.length) || (S.clipboard.slots && S.clipboard.slots.length)));
       const items = [
         { header: t.name + ' · ' + HX.bbtStr(at) },
+        { label: rng.source === 'selection' ? 'Create & Name Song Section from Selection…' : 'Create & Name Song Section Here…', run: () => openRangeSectionModal(rng.start, rng.end, 'section') },
+        { label: rng.source === 'selection' ? 'Add Selection to Session Scene…' : 'Add Range to Session Scene…', run: () => openRangeSectionModal(rng.start, rng.end, 'scene') },
+        { sep: true },
         hasClipboard && !t.isReturn && !t.isMaster && { label: 'Paste Here', kbd: '⌘V', run: () => HX.pasteClip && HX.pasteClip(t.id, at) },
         t.kind === 'midi' && !t.isReturn && !t.isMaster && {
           label: 'Insert Empty MIDI Clip', kbd: '⇧⌘M',
