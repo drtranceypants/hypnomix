@@ -21,6 +21,15 @@ it was read back). Its copyright notice and licence stay with it, in its `LICENS
 [Airwindows BezEQ4](https://github.com/airwindows/airwindows/tree/master/plugins/LinuxVST/src/BezEQ4) by Chris Johnson
 (Airwindows), MIT licence.
 
+## Open-source Dubstep DSP Toolchest (reference repositories, not bundled)
+HypnoBass Dubstep Mode and The Hypnotizer DJ Dubstep Audio FX were developed and benchmarked against open-source DSP
+reference repositories (kept outside this MIT repository; none of their GPL source code is bundled in HypnoMix):
+- [SST Filters](https://github.com/surge-synthesizer/sst-filters), [SST Waveshapers](https://github.com/surge-synthesizer/sst-waveshapers), and [SST Effects](https://github.com/surge-synthesizer/sst-effects) by the Surge Synthesizer Team (Paul Walker and contributors, GPL-3.0)
+- [BYOD](https://github.com/Chowdhury-DSP/BYOD) by Jatin Chowdhury / Chowdhury DSP (GPL-3.0)
+- [Airwindows](https://github.com/airwindows/airwindows) by Chris Johnson (MIT)
+- [Diopser](https://github.com/robbert-vdh/diopser) by Robbert van der Helm (GPL-3.0)
+- [Vital](https://github.com/mtytel/vital) by Matt Tytel (GPL-3.0)
+
 ## MuScriptor (optional local CLI, not bundled)
 `hypnomix/ears/midi.py` and `hypnomix/studio/audio_to_midi.py` can optionally invoke a user-installed
 [MuScriptor](https://github.com/muscriptor/muscriptor) CLI (MIT code by Kyutai and Mirelo; model weights downloaded

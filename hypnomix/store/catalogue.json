@@ -4147,7 +4147,7 @@
       ],
       "macos_arm64": true,
       "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
-      "about": "An MPE bass synth: wavetable plus 6-operator FM, ZDF filters, a 3-band OTT, a 16-stage disperser and DJ FX, with 45 presets across 15 dubstep and EDM styles.",
+      "about": "An MPE bass synth: wavetable plus 6-operator FM, ZDF filters, a 3-band OTT, a 16-stage disperser and DJ FX, plus a 7-mode Dubstep Mode with beat-locked wobble curves, 6-bank Push 3 Remote Controls, 177 synth presets and 25 DJ FX chains.",
       "source": {
         "type": "page",
         "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
@@ -4165,6 +4165,8 @@
         "fm",
         "dubstep",
         "edm",
+        "push 3",
+        "wobble",
         "hypno suite",
         "first-party"
       ],
@@ -4386,7 +4388,7 @@
       ],
       "macos_arm64": true,
       "homepage": "https://hypnomix.bradfieldenterprises.org/download/",
-      "about": "A performance multi-effect for live sets: key shift, drive, filter, stutter and pump, echo, wash and an Auto Mode, on six big knobs.",
+      "about": "A performance multi-effect for live sets: key shift, drive, filter, stutter and pump, echo, wash and an Auto Mode, plus a 6-style DJ Dubstep Audio FX deck with beat-locked wobble curves, 8-stage disperser, Bode frequency shift, phase-coherent 3-band OTT and Push 3 Remote Controls.",
       "source": {
         "type": "page",
         "note": "Made by HypnoMix and installed with HypnoMix itself (Setup, then Extras): the store opens the HypnoMix download page."
@@ -4400,9 +4402,13 @@
         "performance",
         "multi-fx",
         "dj",
+        "dubstep",
         "filter",
         "stutter",
         "echo",
+        "ott",
+        "disperser",
+        "push 3",
         "hypno suite",
         "first-party"
       ],
