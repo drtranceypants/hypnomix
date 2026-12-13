@@ -193,13 +193,13 @@
 
   document.addEventListener('keydown', (e) => {
     if (!state.open) return;
+    if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
     if (e.key === 'Escape') {
       const ae = document.activeElement;
       const tag = ae && String(ae.tagName || '').toUpperCase();
       if (tag === 'TEXTAREA' || tag === 'SELECT' || (ae && ae.isContentEditable) || (tag === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'range'].includes(String(ae.type || 'text').toLowerCase()))) {
         return;
       }
-      if (HX.modalOpen && HX.modalOpen()) return;
       e.preventDefault();
       e.stopPropagation();
       close();

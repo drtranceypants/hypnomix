@@ -367,7 +367,7 @@
       ['top-min', 'browser-min', 'bottom-min', 'dock-min', 'ai-float', 'as-floating', 'browser-full-h'].forEach((c) => app.classList.remove(c));
       if (HX.browserPopout) HX.browserPopout.close();
       HX.syncPanelToggles();
-      HX.arrange.dirty = true;
+      if (HX.arrange) HX.arrange.dirty = true;
       if (HX.clampBottomHeight) HX.clampBottomHeight();
       HX.autoFitActiveView();
       if (HX.reflowToolbars) HX.reflowToolbars();
@@ -621,16 +621,16 @@
       };
       app.classList.add('bottom-min');
       if (!app.dataset.djPeek) app.dataset.djPeek = 'arrange';
-      HX.arrange.dirty = true;
+      if (HX.arrange) HX.arrange.dirty = true;
     } else if (v === 'mixer' && (prev !== 'mixer' || !app.dataset.view)) {
       if (mixerSavedBottom === null) mixerSavedBottom = app.classList.contains('bottom-min');
       const keepOpen = !!(HX.prefs && HX.prefs.get && HX.prefs.get('mixerBottomOpen', false));
       app.classList.toggle('bottom-min', !keepOpen);
-      HX.arrange.dirty = true;
+      if (HX.arrange) HX.arrange.dirty = true;
     } else if (v === 'record' && prev !== 'record') {
       recordSavedBottom = app.classList.contains('bottom-min');
       app.classList.add('bottom-min');
-      HX.arrange.dirty = true;
+      if (HX.arrange) HX.arrange.dirty = true;
     } else if (v === 'record' && prev === 'record' && !app.dataset.view) {
       recordSavedBottom = app.classList.contains('bottom-min');
       app.classList.add('bottom-min');
@@ -670,7 +670,7 @@
       app.classList.remove('dock-min');
       app.classList.add('browser-min');
       if (HX.browserPopout && HX.browserPopout.close) HX.browserPopout.close();
-      HX.arrange.dirty = true;
+      if (HX.arrange) HX.arrange.dirty = true;
     }
     S.ui.view = v; app.dataset.view = v;
     HX.$$('#viewTabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
@@ -5196,7 +5196,7 @@
       return;
     }
     if ((e.key === ' ' || e.key === 'Enter') && keyboardControl()) return;           /* the focused control answers */
-    const modOpen = !!(HX.modularPlugin && HX.modularPlugin.isOpen && HX.modularPlugin.isOpen());
+    const modOpen = S.ui.view === 'modular' || !!(HX.modularPlugin && HX.modularPlugin.isOpen && HX.modularPlugin.isOpen());
     if (modOpen && !mod && !e.altKey && /^[a-z]$/i.test(String(e.key || ''))) return;
     if (act('switchView')) { e.preventDefault(); return HX.toggleSessionArrange(); }
     if (act('rename')) { e.preventDefault(); return HX.renameSelectedTrack && HX.renameSelectedTrack(); }
@@ -5208,14 +5208,14 @@
     if (act('undo')) {
       e.preventDefault();
       if (HX.dragging) return;
-      if (HX.modularPlugin && HX.modularPlugin.isOpen && HX.modularPlugin.isOpen() && HX.modularRack && typeof HX.modularRack.undo === 'function')
+      if ((S.ui.view === 'modular' || (HX.modularPlugin && HX.modularPlugin.isOpen && HX.modularPlugin.isOpen())) && HX.modularRack && typeof HX.modularRack.undo === 'function')
         return (e.stopImmediatePropagation && e.stopImmediatePropagation(), HX.modularRack.undo());
       return HX.undo();
     }
     if (act('redo')) {
       e.preventDefault();
       if (HX.dragging) return;
-      if (HX.modularPlugin && HX.modularPlugin.isOpen && HX.modularPlugin.isOpen() && HX.modularRack && typeof HX.modularRack.redo === 'function')
+      if ((S.ui.view === 'modular' || (HX.modularPlugin && HX.modularPlugin.isOpen && HX.modularPlugin.isOpen())) && HX.modularRack && typeof HX.modularRack.redo === 'function')
         return (e.stopImmediatePropagation && e.stopImmediatePropagation(), HX.modularRack.redo());
       return HX.redo();
     }
@@ -5386,7 +5386,7 @@
       bottomAutoClamped = false;
       HX.prefs.set('bottomH', null);
       HX.clampBottomHeight();
-      HX.arrange.dirty = true;
+      if (HX.arrange) HX.arrange.dirty = true;
       HX.autoFitActiveView && HX.autoFitActiveView();
       HX.reflowToolbars && HX.reflowToolbars();
     };
@@ -5400,7 +5400,7 @@
       const mv = (ev) => {
         bottomAutoClamped = false;
         app.style.setProperty('--bottom-h', HX.clampBottomHeight(h0 + (y0 - ev.clientY)) + 'px');
-        HX.arrange.dirty = true;
+        if (HX.arrange) HX.arrange.dirty = true;
       };
       const end = () => {
         hd.classList.remove('dragging');
@@ -5410,7 +5410,7 @@
         const hNow = HX.clampBottomHeight(targetEl.getBoundingClientRect().height);
         app.style.setProperty('--bottom-h', hNow + 'px');
         HX.prefs.set('bottomH', hNow);
-        HX.arrange.dirty = true;
+        if (HX.arrange) HX.arrange.dirty = true;
         HX.autoFitActiveView && HX.autoFitActiveView();
         HX.reflowToolbars && HX.reflowToolbars();
       };

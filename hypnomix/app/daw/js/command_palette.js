@@ -247,6 +247,9 @@
     add('act:sendMatrix', 'Studio', 'Send & Sidechain Routing Matrix', 'Console matrix of Track → Return sends (dB, Pre/Post) plus 1-click Kick→Bass & Vocal sidechain ducking', '⌥⇧Y', 'send matrix sidechain routing bus return ducking kick bass reverb', () => {
       if (HX.sendMatrix && typeof HX.sendMatrix.toggle === 'function') HX.sendMatrix.toggle();
     });
+    add('act:chordPads', 'Studio', 'Chord Pads & Progression Builder', '8 key-locked tactile chord pads with live audition, voicings (Triad/7th/9th/Open), hit progressions, and 1-click Insert to MIDI Track', '⌥⇧C', 'chord pads progression builder midi harmony scale keys triad 7th 9th', () => {
+      if (HX.chordPads && typeof HX.chordPads.toggle === 'function') HX.chordPads.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });

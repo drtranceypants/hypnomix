@@ -239,7 +239,7 @@ class TestRemixModeFrontendContracts(unittest.TestCase):
         self.assertTrue(js_path.is_file())
         self.assertTrue(css_path.is_file())
 
-        proc = subprocess.run(["node", "--check", str(js_path)], capture_output=True, text=True)
+        proc = subprocess.run(["node", "--check", str(js_path)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
         html = html_path.read_text(encoding="utf-8")

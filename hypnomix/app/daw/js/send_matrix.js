@@ -287,6 +287,7 @@
   }
 
   document.addEventListener('keydown', (e) => {
+    if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
     const typing = isTextTyping(e.target);
     if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyY' && !typing) {
       e.preventDefault();
@@ -294,7 +295,6 @@
       return;
     }
     if (e.key === 'Escape' && state.open && !typing) {
-      if (HX.modalOpen && HX.modalOpen()) return;
       e.preventDefault();
       e.stopPropagation();
       close();

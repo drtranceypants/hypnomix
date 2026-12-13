@@ -1,0 +1,209 @@
+/* HypnoDAW · Interactive Chord Pads & Progression Builder (v1.8.0) */
+#hxChordPads[hidden] { display: none !important; }
+
+.hx-cp-drawer {
+  position: fixed;
+  left: 16px;
+  bottom: 42px;
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  z-index: 943;
+  background: var(--bg1);
+  color: var(--tx0);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.hx-cp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hx-cp-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.hx-cp-ico { color: var(--acc); font-size: 14px; }
+
+.hx-cp-kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--tx2);
+  background: var(--bg3);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.hx-cp-close {
+  padding: 2px 8px;
+  font-size: 13px;
+  line-height: 1.2;
+  border-radius: var(--r2, 5px);
+}
+
+.hx-cp-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 9px;
+}
+
+.hx-cp-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tx2);
+}
+
+.hx-cp-sel {
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: var(--r2, 5px);
+  border: 1px solid var(--line2);
+  background: var(--bg3);
+  color: var(--tx0);
+}
+
+.hx-cp-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.hx-cp-pad {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-height: 64px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line2);
+  background: var(--bg2);
+  color: var(--tx0);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 90ms ease, transform 70ms ease;
+}
+
+.hx-cp-pad:hover {
+  border-color: var(--acc);
+  background: var(--bg3);
+}
+
+.hx-cp-pad.active,
+.hx-cp-pad:active {
+  border-color: var(--acc);
+  background: var(--acc-bg);
+  transform: translateY(1px);
+}
+
+.hx-cp-pad-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  font-size: 10.5px;
+  color: var(--tx2);
+  font-family: var(--mono);
+}
+
+.hx-cp-pad-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--tx0);
+}
+
+.hx-cp-pad-notes {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--tx2);
+}
+
+.hx-cp-prog-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+
+.hx-cp-prog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hx-cp-prog-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-height: 26px;
+}
+
+.hx-cp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: var(--r2, 5px);
+  border: 1px solid var(--acc);
+  background: var(--acc-bg);
+  color: var(--tx0);
+  cursor: pointer;
+}
+
+.hx-cp-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hx-cp-btn {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: var(--r2, 5px);
+  border: 1px solid var(--line2);
+  background: var(--bg3);
+  color: var(--tx0);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hx-cp-btn:hover { border-color: var(--acc); }
+
+.hx-cp-btn.prim {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--ink, #111);
+  font-weight: 700;
+}
