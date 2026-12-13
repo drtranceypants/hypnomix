@@ -64,6 +64,9 @@ class AiRoutesTests(unittest.TestCase):
         p = mock.patch.dict(sys.modules, {"hypnomix.app.ai_models": self.models, "hypnomix.app.ai_arranger": self.arr})
         p.start()
         self.addCleanup(p.stop)
+        from hypnomix.app import daw as _daw          # runners register once per app run: start each test fresh
+        _daw._AI_REGISTERED.clear()
+        self.addCleanup(_daw._AI_REGISTERED.clear)
         import hypnomix.app as pkg
         for name, mod in (("ai_models", self.models), ("ai_arranger", self.arr)):
             q = mock.patch.object(pkg, name, mod, create=True)
@@ -95,7 +98,7 @@ class AiRoutesTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(self.models.calls[-1], ("stop", None))
 
-    def test_submit_is_202_and_registers_once_per_call(self):
+    def test_submit_is_202_and_registers_the_runners(self):
         params = {"part": "bass", "count": 2}
         code, body = self.post("/api/daw/ai/jobs", {"kind": "add_part", "params": params})
         self.assertEqual(code, 202)

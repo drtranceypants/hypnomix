@@ -7225,6 +7225,16 @@ def handle_post(path, body):
     return None
 
 
+_AI_REGISTERED = []
+
+
+def _ai_register_once():
+    if not _AI_REGISTERED:
+        from hypnomix.app import ai_arranger as AIA
+        AIA.register()
+        _AI_REGISTERED.append(True)
+
+
 def _ai_get(path, q):
     """AI Arranger reads: the model list and the job queue (ai_models.py). Refused in REAPER like the other generative tools."""
     from hypnomix.app import daw_remix as DR
@@ -7238,6 +7248,7 @@ def _ai_get(path, q):
     if path == "/api/daw/ai/models":
         return 200, AIM.status()
     if path == "/api/daw/ai/jobs":
+        _ai_register_once()          # runs jobs that were waiting when the app last closed
         return 200, {"jobs": AIM.jobs()}
     if path.startswith("/api/daw/ai/jobs/") and path.count("/") == 5:
         j = AIM.job(path.rsplit("/", 1)[1])
@@ -7268,8 +7279,7 @@ def _ai_post(path, body):
             params = payload.get("params")
             if not isinstance(params, dict):
                 raise ValueError('this request needs "params" (an object)')
-            from hypnomix.app import ai_arranger as AIA
-            AIA.register()
+            _ai_register_once()
             return 202, AIM.submit(kind, params)
         if path.startswith("/api/daw/ai/jobs/") and path.endswith("/cancel") and path.count("/") == 6:
             return 200, AIM.cancel(path.split("/")[5])
