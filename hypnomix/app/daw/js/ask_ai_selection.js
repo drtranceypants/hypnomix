@@ -294,4 +294,78 @@
 
   HX.askAIForSelection = openAskAiSelection;
   HX.closeAskAISelection = closeModal;
+
+  function bindGlobalControlContextMenus() {
+    const bind = (sel, buildItems, ariaLbl) => {
+      const el = document.querySelector(sel);
+      if (!el || el._hxCtxBound) return;
+      el._hxCtxBound = true;
+      el.addEventListener('contextmenu', (e) => {
+        if (typeof HX.openContextMenu !== 'function') return;
+        e.preventDefault();
+        const items = buildItems().filter(Boolean);
+        if (items.length) HX.openContextMenu(e.clientX, e.clientY, items, ariaLbl);
+      });
+    };
+
+    bind('#tempoField', () => {
+      const bpm = Math.round((Number(HX.S && HX.S.session && HX.S.session.tempo) || 120) * 10) / 10;
+      return [
+        { header: 'Tempo · ' + bpm + ' BPM' },
+        HX.tempo && HX.tempo.setBpm && { label: 'Half-Time (½× · ' + Math.max(40, Math.round(bpm / 2)) + ' BPM)', run: () => HX.tempo.setBpm(Math.max(40, Math.round(bpm / 2))) },
+        HX.tempo && HX.tempo.setBpm && { label: 'Double-Time (2× · ' + Math.min(260, Math.round(bpm * 2)) + ' BPM)', run: () => HX.tempo.setBpm(Math.min(260, Math.round(bpm * 2))) },
+        { sep: true },
+        HX.tapMetro && { label: 'Tap Tempo & Metronome Studio…', kbd: '⌥⇧J', run: () => HX.tapMetro.open() },
+        HX.speedTrainer && { label: 'BPM Speed Trainer…', kbd: '⌥⇧B', run: () => HX.speedTrainer.open() },
+        HX.tempoCalc && { label: 'Delay & Reverb BPM Calculator…', kbd: '⌥⇧D', run: () => HX.tempoCalc.open() },
+      ];
+    }, 'Tempo options');
+
+    bind('#btnMetro', () => [
+      { header: 'Metronome & Timing' },
+      HX.tapMetro && { label: 'Tap Tempo & Metronome Studio…', kbd: '⌥⇧J', run: () => HX.tapMetro.open() },
+      HX.speedTrainer && { label: 'BPM Speed Trainer…', kbd: '⌥⇧B', run: () => HX.speedTrainer.open() },
+    ], 'Metronome options');
+
+    bind('#topMasterMeter', () => [
+      { header: 'Master Output & Loudness' },
+      HX.masterAnalyzer && { label: 'Master Analyzer & Loudness Studio…', kbd: '⌥⇧M', run: () => HX.masterAnalyzer.open() },
+      HX.gainStaging && { label: 'Gain Staging & Headroom…', kbd: '⌥⇧W', run: () => HX.gainStaging.open() },
+      HX.monitorTranslate && { label: 'Monitor Translation & Mono Check…', kbd: '⌥⇧L', run: () => HX.monitorTranslate.open() },
+      HX.refDeck && { label: 'Reference Track A/B Deck…', kbd: '⌥⇧R', run: () => HX.refDeck.open() },
+      { sep: true },
+      HX.resetPeaks && { label: 'Reset Peak Holds', run: () => HX.resetPeaks() },
+      { label: '✦ Ask AI about Master Mix…', run: () => openAskAiSelection({ kind: 'song' }) },
+    ], 'Master output options');
+
+    bind('#btnSongKey', () => [
+      { header: 'Key, Scale & Harmony' },
+      HX.camelotWheel && { label: 'Camelot Wheel & Harmonic Compass…', kbd: '⌥⇧K', run: () => HX.camelotWheel.open() },
+      HX.chordPads && { label: 'Chord Pads & Progression Builder…', kbd: '⌥⇧C', run: () => HX.chordPads.open() },
+      HX.tunerGen && { label: 'Chromatic Tuner & Signal Generator…', kbd: '⌥⇧U', run: () => HX.tunerGen.open() },
+    ], 'Song key options');
+
+    bind('#tabRemix', () => [
+      { header: 'Remix Studio' },
+      { label: 'Open Song Remixer', kbd: '⌘8', run: () => HX.setView && HX.setView('remix') },
+      HX.remixMode && HX.remixMode.scanSong && { label: 'Scan Song & Detect Sections', run: () => { HX.setView && HX.setView('remix'); HX.remixMode.scanSong(); } },
+      { label: '✦ Ask AI to Remix Current Song…', run: () => openAskAiSelection({ kind: 'song' }) },
+    ], 'Remix tab options');
+
+    bind('#btnLoop', () => {
+      const lp = HX.S && HX.S.session && HX.S.session.loop;
+      return [
+        { header: 'Loop & Sections' },
+        HX.loopSelectedClips && { label: 'Loop Selected Clips', kbd: '⌘L', run: () => HX.loopSelectedClips() },
+        HX.arrangeSections && { label: 'Arrangement Sections…', kbd: '⌥⇧A', run: () => HX.arrangeSections.open() },
+        lp && lp.end > lp.start && {
+          label: '✦ Ask AI about Loop Range…',
+          run: () => openAskAiSelection({ kind: 'section', startBeat: lp.start, endBeat: lp.end, sectionName: 'Loop Range' }),
+        },
+      ];
+    }, 'Loop options');
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindGlobalControlContextMenus);
+  else bindGlobalControlContextMenus();
 })();
