@@ -16,17 +16,25 @@
     { role: 'FX/Bus', color: '#94a3b8', rx: /\b(fx|riser|sweep|rev|reverb|delay|aux|return|bus|send|amb)\b/i },
   ];
 
-  const state = { open: false };
+  const PALETTES = {
+    studio: { label: 'Studio Default', Drums: '#f43f5e', Bass: '#f59e0b', Vocals: '#10b981', Keys: '#38bdf8', Guitar: '#a855f7', 'FX/Bus': '#94a3b8', Other: '#60a5fa' },
+    analog: { label: 'Warm Analog',    Drums: '#c85a3a', Bass: '#b4742a', Vocals: '#4d8b6f', Keys: '#5b7fa6', Guitar: '#8c5e8c', 'FX/Bus': '#8a8275', Other: '#9e6b4f' },
+    neon:   { label: 'Neon Club',      Drums: '#ff2e88', Bass: '#ffb800', Vocals: '#00e5a8', Keys: '#00c8ff', Guitar: '#c06bff', 'FX/Bus': '#7c8ba1', Other: '#4f86ff' },
+    pastel: { label: 'Pastel Lo-Fi',   Drums: '#e08d99', Bass: '#dfb476', Vocals: '#7dc3a5', Keys: '#7dbbe0', Guitar: '#b797d6', 'FX/Bus': '#9faab8', Other: '#89a8d6' },
+  };
+
+  const state = { open: false, palette: 'studio' };
   let drawer = null;
   let listEl = null;
 
   function classifyTrack(tr) {
+    const pal = PALETTES[state.palette] || PALETTES.studio;
     const name = String((tr && tr.name) || '');
-    if (tr && (tr.isReturn || tr.type === 'return' || tr.type === 'bus')) return { role: 'FX/Bus', color: '#94a3b8' };
+    if (tr && (tr.isReturn || tr.type === 'return' || tr.type === 'bus' || tr.kind === 'return')) return { role: 'FX/Bus', color: pal['FX/Bus'] };
     for (let i = 0; i < ROLES.length; i++) {
-      if (ROLES[i].rx.test(name)) return { role: ROLES[i].role, color: ROLES[i].color };
+      if (ROLES[i].rx.test(name)) return { role: ROLES[i].role, color: pal[ROLES[i].role] || ROLES[i].color };
     }
-    return { role: 'Other', color: '#60a5fa' };
+    return { role: 'Other', color: pal.Other };
   }
 
   function editableTracks() {
@@ -35,31 +43,53 @@
   }
 
   function autoColorAll() {
+    if (typeof HX.refuseEdit === 'function' && HX.refuseEdit('Auto-color tracks')) return;
     const tracks = editableTracks();
-    let changed = 0;
+    const ops = [];
     tracks.forEach((tr) => {
       const { color } = classifyTrack(tr);
       if (tr.color !== color) {
-        if (typeof HX.edit === 'function') HX.edit({ trackId: tr.id, param: 'color' }, color, 'Auto-color ' + tr.name);
-        else tr.color = color;
-        changed++;
+        ops.push({ trackId: tr.id, param: 'color', before: tr.color, after: color });
       }
     });
-    if (HX.toast) HX.toast(changed ? 'Auto-colored ' + changed + ' track' + (changed === 1 ? '' : 's') + ' by role' : 'All tracks already role-colored', 2000);
+    if (!ops.length) {
+      if (HX.toast) HX.toast('All tracks already match ' + (PALETTES[state.palette] || PALETTES.studio).label, 1800);
+      return;
+    }
+    if (typeof HX.commit === 'function') {
+      const ok = HX.commit('Auto-color tracks (' + (PALETTES[state.palette] || PALETTES.studio).label + ')', ops, 'you');
+      if (ok === false) return;
+    } else if (typeof HX.edit === 'function') {
+      ops.forEach((op) => HX.edit({ trackId: op.trackId, param: 'color' }, op.after));
+    } else {
+      ops.forEach((op) => { const tr = tracks.find((t) => t.id === op.trackId); if (tr) tr.color = op.after; });
+    }
+    if (HX.toast) HX.toast('Auto-colored ' + ops.length + ' track' + (ops.length === 1 ? '' : 's') + ' (⌘Z to undo)', 2000);
     render();
   }
 
   function clearAllFlag(param, label) {
+    if (typeof HX.refuseEdit === 'function' && HX.refuseEdit(label)) return;
     const tracks = editableTracks();
-    let n = 0;
+    const ops = [];
     tracks.forEach((tr) => {
       if (tr[param]) {
-        if (typeof HX.edit === 'function') HX.edit({ trackId: tr.id, param }, false, label + ' · ' + tr.name);
-        else tr[param] = false;
-        n++;
+        ops.push({ trackId: tr.id, param, before: true, after: false });
       }
     });
-    if (HX.toast) HX.toast(n ? label + ' (' + n + ' track' + (n === 1 ? '' : 's') + ')' : 'Nothing to clear', 1800);
+    if (!ops.length) {
+      if (HX.toast) HX.toast('Nothing to clear', 1800);
+      return;
+    }
+    if (typeof HX.commit === 'function') {
+      const ok = HX.commit(label, ops, 'you');
+      if (ok === false) return;
+    } else if (typeof HX.edit === 'function') {
+      ops.forEach((op) => HX.edit({ trackId: op.trackId, param }, false));
+    } else {
+      ops.forEach((op) => { const tr = tracks.find((t) => t.id === op.trackId); if (tr) tr[param] = false; });
+    }
+    if (HX.toast) HX.toast(label + ' (' + ops.length + ' track' + (ops.length === 1 ? '' : 's') + ', ⌘Z to undo)', 1800);
     render();
   }
 
@@ -93,6 +123,10 @@
       ),
       h('div.hx-to-body', null,
         h('div.hx-to-actions', null,
+          h('select.hx-to-btn#hxToPaletteSel', {
+            'aria-label': 'Track color palette',
+            onchange: (e) => { state.palette = e.target.value; render(); },
+          }, ...Object.keys(PALETTES).map((k) => h('option', { value: k, selected: state.palette === k }, PALETTES[k].label))),
           h('button.hx-to-btn.primary#hxToAutoColorBtn', { type: 'button', onclick: autoColorAll }, 'Auto-Color by Role'),
           h('button.hx-to-btn#hxToClearSoloBtn', { type: 'button', onclick: () => clearAllFlag('solo', 'Clear All Solos') }, 'Clear Solos'),
           h('button.hx-to-btn#hxToClearMuteBtn', { type: 'button', onclick: () => clearAllFlag('mute', 'Unmute All') }, 'Unmute All'),
@@ -123,21 +157,25 @@
   }
 
   if (typeof HX.on === 'function') {
-    HX.on('session', () => { if (state.open) render(); });
-    HX.on('session-light', () => { if (state.open) render(); });
+    const safeRender = () => { if (state.open) render(); };
+    HX.on('session', safeRender);
+    HX.on('session-light', safeRender);
+    HX.on('param', safeRender);
+    HX.on('history', safeRender);
   }
 
   document.addEventListener('keydown', (e) => {
     const t = e.target;
     const isTextEditable = t && (
       t.tagName === 'TEXTAREA' ||
+      t.tagName === 'SELECT' ||
       t.isContentEditable ||
       (t.tagName === 'INPUT' && !/^(range|checkbox|radio|button)$/i.test(t.type || ''))
     );
     if (e.key === 'Escape' && state.open && !isTextEditable) {
       if (HX.modalOpen && HX.modalOpen()) return;
       e.preventDefault();
-      e.stopImmediatePropagation();
+      e.stopPropagation();
       close();
       return;
     }
