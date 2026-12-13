@@ -1409,22 +1409,29 @@
   }
 
   /* ── Live beat ticker (visual only; the rhythm itself is played by the plug-in's Pattern) ── */
+  function isDubstepVisible() {
+    const ui = HX.S && HX.S.ui;
+    if (!ui || HX.djRackMode !== 'dubstep') return false;
+    return ui.view === 'dj' || (ui.view === 'session' && ui.sesBottomTab === 'dj');
+  }
+
   function startBeatLoop() {
     if (rafId) return;
-    if (!(HX.S && HX.S.ui && HX.S.ui.view === 'dj' && HX.djRackMode === 'dubstep')) return;
+    if (!isDubstepVisible()) return;
     let lastTs = performance.now();
     const tick = (ts) => {
-      if (!(HX.S && HX.S.ui && HX.S.ui.view === 'dj' && HX.djRackMode === 'dubstep')) {
+      if (!isDubstepVisible()) {
         rafId = null;
         return;
       }
       const dt = Math.min(0.1, (ts - lastTs) / 1000);
       lastTs = ts;
       const bpm = (sess() && (sess().tempo || sess().bpm)) || state.bpm || 140;
-      const playing = !!(HX.S && HX.S.transport && HX.S.transport.playing);
-      if (playing && typeof HX.pos === 'function' && Number.isFinite(HX.pos())) {
-        state._liveBeat = HX.pos();
-      } else if (playing && HX.S.transport && Number.isFinite(HX.S.transport.beat)) {
+      const playing = !!((HX.T && HX.T.playing) || (HX.S && HX.S.transport && HX.S.transport.playing));
+      const pos = playing && typeof HX.pos === 'function' ? HX.pos() : NaN;
+      if (playing && Number.isFinite(pos)) {
+        state._liveBeat = pos;
+      } else if (playing && HX.S && HX.S.transport && Number.isFinite(HX.S.transport.beat)) {
         state._liveBeat = HX.S.transport.beat;
       } else {
         state._liveBeat = (state._liveBeat + dt * (bpm / 60)) % 64;
@@ -1705,7 +1712,7 @@
   }
 
   if (typeof HX.on === 'function') {
-    HX.on('view', () => { if (HX.S && HX.S.ui && HX.S.ui.view === 'dj' && HX.djRackMode === 'dubstep') startBeatLoop(); });
+    HX.on('view', () => { if (isDubstepVisible()) startBeatLoop(); });
     HX.on('live', () => { if (HX.djRackMode === 'dubstep' && state.enabled && mcpAlive() && !state.connected) attachToEngine(); });
     HX.on('session', () => {
       const s = sess();

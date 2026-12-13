@@ -458,7 +458,7 @@
       });
       if (ops.length && typeof HX.commit === 'function') {
         try {
-          await HX.commit(ops, muteTarget ? ('A/B: Audition Original') : ('A/B: Audition Remix #' + item.version));
+          await HX.commit(muteTarget ? ('A/B: Audition Original') : ('A/B: Audition Remix #' + item.version), ops);
         } catch (_) {}
       }
     } else {

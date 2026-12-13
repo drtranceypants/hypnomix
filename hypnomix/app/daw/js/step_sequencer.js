@@ -380,7 +380,10 @@
       return { ok: false, count: 0, reason: 'no_midi_track' };
     }
 
-    const startBeat = (S.transport && Number.isFinite(S.transport.beat)) ? Math.max(0, Math.floor(S.transport.beat)) : 0;
+    const livePos = typeof HX.pos === 'function' ? HX.pos() : NaN;
+    const startBeat = Number.isFinite(livePos)
+      ? Math.max(0, Math.floor(livePos))
+      : ((S.transport && Number.isFinite(S.transport.beat)) ? Math.max(0, Math.floor(S.transport.beat)) : 0);
     const clipName = 'Step Pattern (' + (PRESETS[state.preset] ? PRESETS[state.preset].label.split('·')[0].trim() : 'Custom') + ')';
     const hasTool = (name) => !!(HX.mcp && (!HX.mcp.has || HX.mcp.has(name)));
 
