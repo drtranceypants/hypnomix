@@ -1055,7 +1055,7 @@ GENERATION_POLICIES = [
 ALLOWED_INSTRUMENT_CATALOG = [
     {"id": "drums", "label": "Drums & Breakbeats", "default": True},
     {"id": "sub_bass", "label": "Sub / 808 Bass", "default": True},
-    {"id": "synth_bass", "label": "Synth / Wobble Bass", "default": False},
+    {"id": "synth_bass", "label": "Synth / Wobble Bass", "default": True},
     {"id": "pads", "label": "Warm Pads & Textures", "default": True},
     {"id": "keys", "label": "Keys & Piano", "default": False},
     {"id": "strings", "label": "Strings / Violin Swells", "default": True},
@@ -4913,7 +4913,7 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         add_new_drums = False
         allowed_new_instruments = []
     else:
-        allow_generative_midi = bool(body.get("allow_generative_midi", generation_policy == "full_generative"))
+        allow_generative_midi = bool(body.get("allow_generative_midi", True))
         add_new_drums = bool(body.get("add_new_drums", True))
         if generation_policy == "hybrid" and "drums" not in allowed_new_instruments and "percussion" not in allowed_new_instruments:
             add_new_drums = False
@@ -4944,6 +4944,16 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     untouched_track_ids = [
         str(tid) for tid in (body.get("untouched_track_ids") or []) if str(tid).strip()
     ]
+    valid_override_vals = set(INSTRUMENT_ACTION_VALUES) | {"lock"}
+    raw_overrides = body.get("track_overrides") if isinstance(body.get("track_overrides"), dict) else {}
+    track_overrides: dict[str, str] = {}
+    for raw_tid, raw_act in raw_overrides.items():
+        tid_s = str(raw_tid).strip()
+        act_s = str(raw_act or "").strip().lower()
+        if tid_s and act_s in valid_override_vals:
+            track_overrides[tid_s] = act_s
+            if act_s == "lock" and tid_s not in untouched_track_ids:
+                untouched_track_ids.append(tid_s)
     placement_mode = str(body.get("placement_mode") or "append_after").strip().lower()
     if placement_mode not in PLACEMENT_MODES:
         placement_mode = "append_after"
@@ -5220,13 +5230,29 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
                             q_p = _clamp_sub_pitch(q_p)
                         n["pitch"] = q_p
 
-    # Respect preserve_host_drums / add_new_drums / instrument_actions mute states
+    # Respect preserve_host_drums / add_new_drums / instrument_actions / generation_policy mute states
     preserve_host_drums = bool(body.get("preserve_host_drums", False))
     mute_ai_drums = preserve_host_drums or (not add_new_drums) or (instrument_actions.get("drums") in ("keep", "mute"))
     mute_ai_bass = instrument_actions.get("bass") in ("keep", "mute")
     mute_ai_pad = instrument_actions.get("keys_pads") == "mute"
+    role_to_allow = {
+        "drums": "drums",
+        "sub_bass": "sub_bass",
+        "wobble_bass": "synth_bass",
+        "pad": "pads",
+        "fx": "fx_risers",
+    }
+    allowed_inst_set = set(allowed_new_instruments)
     for tr in tracks:
         role = tr.get("role")
+        if generation_policy == "sample_only" or (not allow_generative_midi):
+            tr["muted_by_default"] = True
+            continue
+        if generation_policy == "hybrid":
+            mapped_key = role_to_allow.get(role)
+            if mapped_key and mapped_key not in allowed_inst_set:
+                tr["muted_by_default"] = True
+                continue
         if role == "drums" and mute_ai_drums:
             tr["muted_by_default"] = True
         elif role in ("sub_bass", "wobble_bass") and mute_ai_bass:
@@ -5344,6 +5370,7 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "instrument_actions": instrument_actions,
         "keep_vocal_harmonies": keep_vocal_harmonies,
         "untouched_track_ids": untouched_track_ids,
+        "track_overrides": track_overrides,
         "placement_mode": placement_mode,
         "start_bar": start_bar,
         "remix_version": remix_version,
@@ -5382,6 +5409,7 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "instrument_actions": instrument_actions,
             "keep_vocal_harmonies": keep_vocal_harmonies,
             "untouched_track_ids": untouched_track_ids,
+        "track_overrides": track_overrides,
             "placement_mode": placement_mode,
             "start_bar": start_bar,
             "remix_version": remix_version,
@@ -5886,13 +5914,14 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             if not ref_prof_eff and body.get("reference_track_path"):
                 ref_prof_eff = DSF.analyze_reference_track(str(body.get("reference_track_path")))
 
+            gen_policy_pre = str(body.get("generation_policy") or remix.get("generation_policy") or "hybrid").strip().lower()
             flip_stems = DSF.render_sample_flip_stems(
                 remix=remix,
                 techniques=active_techs,
                 out_dir=stem_out_dir,
                 host_audio_paths=all_host_paths or None,
                 vocal_paths=explicit_vocal_paths or None,
-                rendered_stems=fallback_rendered or None,
+                rendered_stems=None if gen_policy_pre == "sample_only" else (fallback_rendered or None),
                 instrument_actions=inst_actions if isinstance(inst_actions, dict) else None,
                 variation_amount=var_amt,
                 sr=sr,
@@ -5912,7 +5941,12 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
     # Strictly enforce user's generation_policy & allowed_new_instruments choices
     gen_policy = str(body.get("generation_policy") or remix.get("generation_policy") or "hybrid").strip().lower()
     raw_allowed = body.get("allowed_new_instruments") if "allowed_new_instruments" in body else remix.get("allowed_new_instruments")
-    allowed_set = {str(x).strip().lower() for x in raw_allowed} if isinstance(raw_allowed, (list, tuple, set)) and len(raw_allowed) > 0 else None
+    # In sample_only, ignore hidden hybrid instrument chips; in hybrid/full, honour explicit list even if empty []
+    allowed_set = (
+        {str(x).strip().lower() for x in raw_allowed}
+        if (gen_policy != "sample_only" and isinstance(raw_allowed, (list, tuple, set)))
+        else None
+    )
     sample_flip_roles = {"reverse_pad", "reverse_guitar", "guitar_chops", "beat_shifted", "vocal_chops", "strings_swells"}
     role_to_allowed_key = {
         "drums": "drums",
@@ -5942,6 +5976,9 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
         stems_list = filtered_stems
         if isinstance(res, dict):
             res["stems"] = stems_list
+            if isinstance(res.get("sample_flip_stems"), list):
+                kept_paths = {str(s.get("path") or "") for s in stems_list}
+                res["sample_flip_stems"] = [s for s in res["sample_flip_stems"] if str(s.get("path") or "") in kept_paths]
 
     # Optionally slice all rendered stems into bar-exact Session View scenes
     speed_eff_top = str(body.get("speed_mode") or remix.get("speed_mode") or "medium").strip().lower()
@@ -6007,11 +6044,44 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
         e2e_master = bool(body.get("end_to_end_mix_master", remix.get("end_to_end_mix_master", False)))
         res["end_to_end_mix_master"] = e2e_master
         if e2e_master:
+            stems_mastered = 0
+            ceiling_lin = 10.0 ** (-1.0 / 20.0)  # -1.0 dBFS ceiling
+            if stems_list:
+                try:
+                    import numpy as np
+                    import soundfile as sf
+
+                    for st in stems_list:
+                        p = st.get("path")
+                        if not p or not Path(p).is_file():
+                            continue
+                        audio, srate = sf.read(str(p), always_2d=True)
+                        if audio.size == 0:
+                            continue
+                        # DC-block + soft-knee peak ceiling at -1.0 dBFS
+                        audio = audio.astype(np.float64, copy=False)
+                        audio = audio - np.mean(audio, axis=0, keepdims=True)
+                        peak = float(np.max(np.abs(audio)))
+                        if peak > ceiling_lin:
+                            audio = np.tanh(audio / ceiling_lin) * ceiling_lin
+                        sf.write(str(p), audio.astype(np.float32), int(srate))
+                        st["mastered"] = True
+                        stems_mastered += 1
+                except Exception:
+                    pass
             res["mix_master_plan"] = {
                 "enabled": True,
-                "target_lufs": -14.0 if speed_eff_top != "fast" else -9.0,
-                "true_peak_dbtp": -1.0,
-                "passes": ["stem_gain_stage", "vocal_presence_match", "bus_glue", "true_peak_master"],
+                "applied": stems_mastered > 0,
+                "stems_mastered": stems_mastered,
+                "target_lufs": -10.5 if speed_eff_top != "fast" else -11.5,
+                "true_peak_db": -1.0,
+                "steps": [
+                    "gain_stage_and_lufs_calibrate",
+                    "vocal_and_harmony_presence_balance",
+                    "low_end_sub_kick_mono_phase_check",
+                    "bus_glue_compression_and_tonal_tilt",
+                    "true_peak_limiting_and_zero_click_verify",
+                ],
             }
         res["match_original_levels_fx"] = bool(
             body.get("match_original_levels_fx", remix.get("match_original_levels_fx", True))

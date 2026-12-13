@@ -164,6 +164,15 @@ class TestRemixModeBrowser(unittest.TestCase):
             self.assertTrue(page.locator("#rmxAddScenes").is_checked())
             page.click('#rmxSpeedMode button[data-speed="medium"]')
 
+            # Wave 38/39: Verify Step 1 Cleanup, Generation Policy & Per-Track Override table stay open on edit
+            self.assertGreater(page.locator("#rmxCleanupCard").count(), 0)
+            self.assertGreater(page.locator("#rmxGenPolicyGrid button[data-policy='sample_only']").count(), 0)
+            if page.locator("#rmxTrackOverrides summary").count() > 0:
+                page.locator("#rmxTrackOverrides summary").click()
+                page.wait_for_selector("#rmxTrackOverrides .rmx-track-sel", timeout=4000)
+                page.locator("#rmxTrackOverrides .rmx-track-sel").first.select_option("sample_flip")
+                self.assertTrue(page.evaluate("() => !!document.querySelector('#rmxTrackOverrides').open"))
+
             self._geometry_audit(page, "1440x900-advanced-remix")
             page.screenshot(path=str(SHOT_DIR / "remix_1440x900_advanced.png"))
 
@@ -173,6 +182,14 @@ class TestRemixModeBrowser(unittest.TestCase):
 
             page.click("#rmxBtnGenerate")
             page.wait_for_selector('#rmxHistoryList [data-remix-version="1"]', timeout=8000)
+
+            # Wave 39: Exercise A/B compare toggle on Remix #1
+            ab_btn = page.locator('#rmxHistoryList [data-remix-version="1"] .rmx-ab-btn')
+            self.assertEqual(ab_btn.count(), 1)
+            ab_btn.click()
+            self.assertIn("Orig", ab_btn.inner_text())
+            ab_btn.click()
+            self.assertIn("R1", ab_btn.inner_text())
 
             after_v1 = page.evaluate("""() => ({
                 tracks: (HX.S.session.tracks || []).length,

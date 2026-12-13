@@ -330,7 +330,7 @@ class TestDawRemixModeBackend(unittest.TestCase):
             gtr = td_path / "Electric_Guitar.wav"
             sf.write(str(gtr), np.stack([0.28 * np.sin(2 * np.pi * 220 * t), 0.28 * np.sin(2 * np.pi * 222 * t)], axis=1), sr)
 
-            # 1) sample_only policy: zero synthetic stems, only sample-flip stems
+            # 1) sample_only policy: zero synthetic stems, all synthetic MIDI tracks muted, e2e mix/master applied
             sample_only = DR.build_remix({
                 "genre": "sample_flip",
                 "bpm": 106,
@@ -339,11 +339,15 @@ class TestDawRemixModeBackend(unittest.TestCase):
                 "allow_generative_midi": True,
                 "add_new_drums": True,
                 "end_to_end_mix_master": True,
+                "track_overrides": {"t1": "lock", "t2": "sample_flip"},
             })
             self.assertTrue(sample_only["ok"])
             self.assertEqual(sample_only["generation_policy"], "sample_only")
             self.assertFalse(sample_only["allow_generative_midi"])
             self.assertFalse(sample_only["add_new_drums"])
+            self.assertTrue(all(t.get("muted_by_default") for t in sample_only.get("tracks", [])))
+            self.assertIn("t1", sample_only.get("untouched_track_ids", []))
+            self.assertEqual(sample_only.get("track_overrides"), {"t1": "lock", "t2": "sample_flip"})
             self.assertTrue(sample_only["end_to_end_mix_master"])
             self.assertIsInstance(sample_only.get("mix_master_plan"), dict)
             self.assertGreaterEqual(len(sample_only["mix_master_plan"].get("steps", [])), 4)
@@ -356,17 +360,64 @@ class TestDawRemixModeBackend(unittest.TestCase):
                 "host_audio_paths": [str(gtr)],
                 "techniques": ["guitar_chops", "reverse_guitar_swells"],
                 "generation_policy": "sample_only",
+                "allowed_new_instruments": [],  # hidden hybrid chips must NOT strip real sample flips in sample_only
+                "end_to_end_mix_master": True,
                 "add_to_session_scenes": False,
             })
             self.assertTrue(res_so.get("ok"))
             roles_so = {s.get("role") for s in res_so.get("stems", [])}
             self.assertIn("guitar_chops", roles_so)
-            self.assertNotIn("drums", roles_so)
-            self.assertNotIn("bass", roles_so)
-            self.assertNotIn("chords", roles_so)
-            self.assertNotIn("lead", roles_so)
+            for synth_role in ("drums", "sub_bass", "wobble_bass", "pad", "fx"):
+                self.assertNotIn(synth_role, roles_so)
+            self.assertTrue(res_so["mix_master_plan"]["applied"])
+            self.assertGreaterEqual(res_so["mix_master_plan"]["stems_mastered"], 1)
+            for s in res_so.get("stems", []):
+                if s.get("path") and Path(s["path"]).is_file():
+                    audio_m, _ = sf.read(s["path"], always_2d=True)
+                    self.assertLessEqual(float(np.max(np.abs(audio_m))), 0.90)
 
-            # 2) hybrid policy with only "drums" allowed
+            # 1b) sample_only with vocals-only host audio must NOT synthesize fallback pad audio
+            vox = td_path / "Lead_Vocal.wav"
+            sf.write(str(vox), np.stack([0.25 * np.sin(2 * np.pi * 440 * t), 0.25 * np.sin(2 * np.pi * 442 * t)], axis=1), sr)
+            res_vox_only = DR.render_blended_stems({
+                "remix": sample_only,
+                "render_engine": "dsp",
+                "sr": sr,
+                "out_dir": str(td_path / "out_vox_only"),
+                "host_audio_paths": [str(vox)],
+                "vocal_paths": [str(vox)],
+                "techniques": ["reverse_pad_swells", "guitar_chops", "vocal_chops"],
+                "generation_policy": "sample_only",
+                "add_to_session_scenes": False,
+            })
+            roles_vox = {s.get("role") for s in res_vox_only.get("stems", [])}
+            self.assertNotIn("reverse_pad", roles_vox)
+            self.assertNotIn("guitar_chops", roles_vox)
+
+            # 2) hybrid policy with empty allowed_new_instruments=[] blocks all synthetic stems
+            hybrid_empty = DR.build_remix({
+                "genre": "dubstep",
+                "bpm": 140,
+                "bars": 8,
+                "generation_policy": "hybrid",
+                "allowed_new_instruments": [],
+            })
+            res_hy_empty = DR.render_blended_stems({
+                "remix": hybrid_empty,
+                "render_engine": "dsp",
+                "sr": sr,
+                "out_dir": str(td_path / "out_hybrid_empty"),
+                "host_audio_paths": [str(gtr)],
+                "techniques": ["guitar_chops"],
+                "generation_policy": "hybrid",
+                "allowed_new_instruments": [],
+                "add_to_session_scenes": False,
+            })
+            roles_empty = {s.get("role") for s in res_hy_empty.get("stems", [])}
+            for synth_role in ("drums", "sub_bass", "wobble_bass", "pad", "fx"):
+                self.assertNotIn(synth_role, roles_empty)
+
+            # 3) hybrid policy with only "drums" allowed keeps drums and drops sub_bass/wobble_bass/pad/fx
             hybrid = DR.build_remix({
                 "genre": "sample_flip",
                 "bpm": 106,
@@ -396,9 +447,8 @@ class TestDawRemixModeBackend(unittest.TestCase):
             self.assertTrue(res_hy.get("ok"))
             roles_hy = {s.get("role") for s in res_hy.get("stems", [])}
             self.assertIn("drums", roles_hy)
-            self.assertNotIn("bass", roles_hy)
-            self.assertNotIn("chords", roles_hy)
-            self.assertNotIn("lead", roles_hy)
+            for synth_role in ("sub_bass", "wobble_bass", "pad", "fx"):
+                self.assertNotIn(synth_role, roles_hy)
 
 
 class TestRemixModeFrontendContracts(unittest.TestCase):

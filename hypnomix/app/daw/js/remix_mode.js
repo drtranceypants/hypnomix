@@ -218,7 +218,7 @@
       allowed_new_instruments: {
         drums: true,
         sub_bass: true,
-        synth_bass: false,
+        synth_bass: true,
         pads: true,
         keys: false,
         strings: true,
@@ -280,20 +280,20 @@
       state.prefs.add_to_session_scenes = true;
       state.prefs.generate_sample_pads = true;
       state.prefs.allowed_new_instruments.sample_pads = true;
-      state.prefs.end_to_end_mix_master = false;
+      if (!state.userToggledMixMaster) state.prefs.end_to_end_mix_master = false;
       state.prefs.loop_length_bars = 4;
       state.prefs.variation_amount = 45;
     } else if (tierId === 'slow') {
       state.prefs.loop_length_bars = 16;
       state.prefs.variation_amount = 80;
-      state.prefs.end_to_end_mix_master = true;
+      if (!state.userToggledMixMaster) state.prefs.end_to_end_mix_master = true;
       state.prefs.techniques.strings_violin_loops = true;
       state.prefs.techniques.longer_phrase_loops = true;
       state.prefs.techniques.match_reverb_fx = true;
     } else {
       state.prefs.loop_length_bars = 8;
       state.prefs.variation_amount = 65;
-      state.prefs.end_to_end_mix_master = false;
+      if (!state.userToggledMixMaster) state.prefs.end_to_end_mix_master = false;
     }
   }
 
@@ -330,7 +330,104 @@
     busyText: '',
     notice: '',
     noticeKind: '',
+    trackOverridesOpen: false,
+    abCompare: null,
+    userToggledMixMaster: false,
   };
+
+  const TRACK_OVERRIDE_OPTIONS = [
+    { id: '', label: 'Inherit Role' },
+    { id: 'lock', label: 'Lock Untouched' },
+    { id: 'keep', label: 'Keep Intact' },
+    { id: 'layer_overdub', label: 'Overdub' },
+    { id: 'sample_flip', label: 'Sample FX' },
+    { id: 'replace_midi', label: 'MIDI Inst' },
+    { id: 'replace', label: 'Replace' },
+    { id: 'mute', label: 'Ignore / Mute' },
+  ];
+
+  function detectTrackRoleLabel(name) {
+    const n = String(name || '').toLowerCase();
+    if (/(drum|kick|snare|hat|kit|perc|beat|break|tom|cymbal|808\s*kit)/.test(n)) return 'Drums';
+    if (/(bass|sub|808|low\s*end|reese)/.test(n)) return 'Bass';
+    if (/(violin|cello|viola|string|orch|fiddle)/.test(n)) return 'Strings';
+    if (/(guitar|gtr|strum|riff|tele|strat|les\s*paul)/.test(n)) return 'Guitars';
+    if (/(piano|keys|rhodes|wurlitzer|organ|synth|pad|chord|arp|pluck)/.test(n)) return 'Keys/Pads';
+    if (VOCAL_RX.test(n)) return 'Vocals';
+    return 'Other';
+  }
+
+  async function renameSessionTrackInline(tr) {
+    if (!tr || !tr.id) return;
+    if (typeof HX.editBlocked === 'function' && HX.editBlocked()) {
+      if (typeof HX.refuseEdit === 'function') HX.refuseEdit([]);
+      return;
+    }
+    const curName = String(tr.name || ('Track ' + tr.id));
+    if (typeof HX.promptDialog !== 'function') {
+      if (HX.toast) HX.toast('Rename unavailable in this view.', 2200);
+      return;
+    }
+    const next = await HX.promptDialog({
+      title: 'Rename Track',
+      label: 'Give this track a clear instrument role (e.g. Lead Guitar, Lead Vocal, Kick):',
+      value: curName,
+      placeholder: 'Lead Guitar',
+      confirmLabel: 'Rename',
+    });
+    if (next == null) return;
+    const trimmed = String(next).trim();
+    if (!trimmed || trimmed === curName) return;
+    try {
+      if (typeof HX.edit === 'function') {
+        await HX.edit('rename', tr.id, trimmed);
+      } else {
+        tr.name = trimmed;
+        if (typeof HX.emit === 'function') HX.emit('session');
+      }
+      if (HX.toast) HX.toast('Renamed to "' + trimmed + '" (⌘Z to undo)', 2200);
+    } catch (_) {}
+    render();
+  }
+
+  async function toggleRemixAB(item) {
+    if (!item) return;
+    const cur = state.abCompare && state.abCompare.version === item.version ? state.abCompare.mode : 'B';
+    const nextMode = cur === 'B' ? 'A' : 'B';
+    state.abCompare = { version: item.version, mode: nextMode };
+
+    if (item.placementMode === 'overlay_existing' && Array.isArray(item.trackIds) && item.trackIds.length) {
+      const sess = getSession();
+      const tracks = Array.isArray(sess.tracks) ? sess.tracks : [];
+      const muteTarget = nextMode === 'A';
+      const ops = [];
+      item.trackIds.forEach((tid) => {
+        const tr = tracks.find((t) => t && String(t.id) === String(tid));
+        if (tr && !!tr.mute !== muteTarget) {
+          ops.push({ type: 'mute', id: tr.id, before: !!tr.mute, after: muteTarget });
+        }
+      });
+      if (ops.length && typeof HX.commit === 'function') {
+        try {
+          await HX.commit(ops, muteTarget ? ('A/B: Audition Original') : ('A/B: Audition Remix #' + item.version));
+        } catch (_) {}
+      }
+    } else {
+      const targetBar = nextMode === 'A' ? 1 : item.startBar;
+      const targetBeat = Math.max(0, (Number(targetBar) - 1) * 4);
+      if (typeof HX.locate === 'function') {
+        HX.locate(targetBeat);
+      } else if (HX.S && HX.S.transport) {
+        HX.S.transport.beat = targetBeat;
+      }
+    }
+    if (HX.toast) {
+      HX.toast(nextMode === 'A'
+        ? ('A/B: Auditioning Original (Bar 1)')
+        : ('A/B: Auditioning Remix #' + item.version + ' (Bar ' + item.startBar + ')'), 2200);
+    }
+    render();
+  }
 
   function getAuthHeaders() {
     const headers = { 'Content-Type': 'application/json' };
@@ -551,10 +648,14 @@
     }
 
     const activeTechs = activeTechniqueIds();
+    const isSampleOnly = state.prefs.generation_policy === 'sample_only';
+    const allowMidi = !isSampleOnly && !!state.prefs.allow_generative_midi;
+    const allowMap = state.prefs.allowed_new_instruments || {};
+    const isHybrid = state.prefs.generation_policy === 'hybrid';
     const tracks = [
-      { id: 'dubstep_drums', name: gObj.label + ' Drums', role: 'drums', color: '#ef4444', muted_by_default: !state.prefs.add_new_drums || state.prefs.instrument_actions.drums === 'keep' || state.prefs.instrument_actions.drums === 'mute', notes: [] },
-      { id: 'mono_sub_bass', name: 'Mono Sub-Bass', role: 'sub_bass', color: '#a855f7', muted_by_default: state.prefs.instrument_actions.bass === 'keep' || state.prefs.instrument_actions.bass === 'mute', notes: [] },
-      { id: 'atmospheric_pad', name: 'Atmospheric Pad', role: 'pad', color: '#3b82f6', muted_by_default: state.prefs.instrument_actions.keys_pads === 'mute', notes: [] },
+      { id: 'dubstep_drums', name: gObj.label + ' Drums', role: 'drums', color: '#ef4444', muted_by_default: !allowMidi || (isHybrid && !allowMap.drums) || !state.prefs.add_new_drums || state.prefs.instrument_actions.drums === 'keep' || state.prefs.instrument_actions.drums === 'mute', notes: [] },
+      { id: 'mono_sub_bass', name: 'Mono Sub-Bass', role: 'sub_bass', color: '#a855f7', muted_by_default: !allowMidi || (isHybrid && !allowMap.sub_bass) || state.prefs.instrument_actions.bass === 'keep' || state.prefs.instrument_actions.bass === 'mute', notes: [] },
+      { id: 'atmospheric_pad', name: 'Atmospheric Pad', role: 'pad', color: '#3b82f6', muted_by_default: !allowMidi || (isHybrid && !allowMap.pads) || state.prefs.instrument_actions.keys_pads === 'mute', notes: [] },
     ];
     if (activeTechs.includes('reverse_pad_swells')) {
       tracks.push({ id: 'reverse_pad_swells', name: 'Reverse Pad Swells', role: 'reverse_pad', color: '#06b6d4', notes: [] });
@@ -843,7 +944,7 @@
       try { HX.emit('cues'); } catch (_) {}
       try { HX.emit('tracks'); } catch (_) {}
     }
-    return { tracksAdded: createdTrackIds.length, scenesAdded };
+    return { tracksAdded: createdTrackIds.length, scenesAdded, trackIds: createdTrackIds };
   }
 
   async function applyLiveEngineStemsAndScenes(remix, renderRes, startBar, version) {
@@ -1027,7 +1128,7 @@
     if (typeof HX.loadFromEngine === 'function') {
       try { await HX.loadFromEngine(); } catch (_) {}
     }
-    return { tracksAdded, scenesAdded, padTrackId };
+    return { tracksAdded, scenesAdded, padTrackId, trackIds: Object.values(stemIdToTrackId) };
   }
 
   async function generateAndAddRemix() {
@@ -1120,6 +1221,8 @@
         scenesAdded: resultCounts.scenesAdded,
         padsAdded: resultCounts.padsAdded || 0,
         padTrackId: resultCounts.padTrackId || null,
+        trackIds: Array.isArray(resultCounts.trackIds) ? resultCounts.trackIds : [],
+        placementMode: state.prefs.placement_mode,
         techniquesCount: activeTechniqueIds().length,
       });
       state.nextVersion = version + 1;
@@ -1203,6 +1306,11 @@
                     + (item.scenesAdded > 0 ? (' · ' + item.scenesAdded + ' scenes') : '')
                     + (item.padsAdded > 0 ? (' · ' + item.padsAdded + ' pads') : ''))),
                 h('div.rmx-hist-btns', null,
+                  h('button.btn.sm.rmx-ab-btn' + (state.abCompare && state.abCompare.version === item.version ? '.on' : ''), {
+                    type: 'button',
+                    title: 'Toggle A/B audition between Original Song and Remix #' + item.version,
+                    onclick: () => toggleRemixAB(item),
+                  }, (state.abCompare && state.abCompare.version === item.version && state.abCompare.mode === 'A') ? 'A · Orig' : 'B · R' + item.version),
                   h('button.btn.sm', {
                     type: 'button',
                     onclick: () => jumpToBarInArrange(item.startBar),
@@ -1286,7 +1394,7 @@
       h('div.rmx-grid', null,
         // Left column: all creative controls
         h('div.rmx-col', null,
-          // Step 0: Recommended Song Cleanup & Track Prep Pass
+          // Step 1: Recommended Song Cleanup & Track Prep Pass
           h('section.rmx-card#rmxCleanupCard', null,
             h('div.rmx-card-head', null,
               h('h3.rmx-card-title', null, 'Step 1 · Song Cleanup & Track Audit (Recommended)'),
@@ -1304,7 +1412,7 @@
                   sectionMarkers > 0
                     ? (sectionMarkers + ' section markers')
                     : (state.analysis ? 'Sections scanned' : 'Sections not scanned')),
-                h('span.rmx-meta-pill.ok', null, vocalTrackCount + ' vocal/harmony tracks')),
+                h('span.rmx-meta-pill' + (vocalTrackCount > 0 ? '.ok' : ''), null, vocalTrackCount + ' vocal/harmony tracks')),
               h('div.rmx-cleanup-acts', null,
                 h('button.btn.sm.prim#rmxBtnCleanupPass', {
                   type: 'button',
@@ -1313,11 +1421,13 @@
                     if (HX.trackOrganizer && typeof HX.trackOrganizer.autoColorAll === 'function') {
                       try { await HX.trackOrganizer.autoColorAll(); } catch (_) {}
                     }
+                    if (genericNamedTracks.length > 0) state.trackOverridesOpen = true;
                     await scanSong();
                   },
-                }, 'Run Cleanup & Auto-Tag'),
+                }, 'Auto-Color & Scan Song'),
                 h('button.btn.sm#rmxBtnOpenOrganizer', {
                   type: 'button',
+                  disabled: state.busy,
                   onclick: () => HX.trackOrganizer && HX.trackOrganizer.open && HX.trackOrganizer.open(),
                 }, 'Track Organizer')))),
 
@@ -1349,6 +1459,7 @@
                 type: 'checkbox',
                 checked: !!state.prefs.end_to_end_mix_master,
                 onchange: (e) => {
+                  state.userToggledMixMaster = true;
                   state.prefs.end_to_end_mix_master = !!e.target.checked;
                   render();
                 },
@@ -1555,25 +1666,57 @@
                       }, opt.label))));
               })),
             allSessionTracks.length > 0
-              ? h('details.rmx-track-locks', null,
+              ? h('details.rmx-track-locks#rmxTrackOverrides', {
+                  open: !!state.trackOverridesOpen,
+                  ontoggle: (e) => { state.trackOverridesOpen = !!e.target.open; },
+                },
                   h('summary', null,
-                    'Lock specific session tracks untouched (' + state.prefs.untouched_track_ids.length + ' locked)'),
-                  h('div.rmx-track-lock-list', null,
+                    'Per-track overrides & inline rename ('
+                    + allSessionTracks.length + ' tracks · '
+                    + Object.keys(state.prefs.track_overrides || {}).length + ' overridden · '
+                    + state.prefs.untouched_track_ids.length + ' locked)'),
+                  h('div.rmx-track-table', null,
                     ...allSessionTracks.map((tr) => {
                       const tid = String(tr.id);
+                      const tName = String(tr.name || ('Track ' + tid));
+                      const roleLbl = detectTrackRoleLabel(tName);
                       const isLocked = state.prefs.untouched_track_ids.includes(tid);
-                      return h('button.rmx-chip' + (isLocked ? '.on' : ''), {
-                        type: 'button',
-                        'aria-pressed': isLocked ? 'true' : 'false',
-                        onclick: () => {
-                          if (isLocked) {
-                            state.prefs.untouched_track_ids = state.prefs.untouched_track_ids.filter((x) => x !== tid);
-                          } else {
-                            state.prefs.untouched_track_ids = state.prefs.untouched_track_ids.concat([tid]);
-                          }
-                          render();
-                        },
-                      }, (isLocked ? '🔒 ' : '') + (tr.name || ('Track ' + tid)));
+                      const curOv = (state.prefs.track_overrides && state.prefs.track_overrides[tid]) || (isLocked ? 'lock' : '');
+                      const isGeneric = GENERIC_TRACK_RX.test(tName.trim());
+                      return h('div.rmx-track-row' + (curOv ? '.overridden' : ''), { 'data-track-id': tid },
+                        h('div.rmx-track-meta', null,
+                          h('span.rmx-track-name' + (isGeneric ? '.generic' : ''), null, tName),
+                          h('span.rmx-role-badge', null, roleLbl)),
+                        h('div.rmx-track-ctrls', null,
+                          h('button.btn.xs', {
+                            type: 'button',
+                            title: 'Rename track (undoable)',
+                            onclick: () => renameSessionTrackInline(tr),
+                          }, 'Rename'),
+                          h('select.rmx-track-sel', {
+                            'aria-label': 'Remix action for ' + tName,
+                            onchange: (e) => {
+                              const val = String(e.target.value || '');
+                              if (!state.prefs.track_overrides) state.prefs.track_overrides = {};
+                              if (!val) {
+                                delete state.prefs.track_overrides[tid];
+                                state.prefs.untouched_track_ids = state.prefs.untouched_track_ids.filter((x) => x !== tid);
+                              } else {
+                                state.prefs.track_overrides[tid] = val;
+                                if (val === 'lock') {
+                                  if (!state.prefs.untouched_track_ids.includes(tid)) {
+                                    state.prefs.untouched_track_ids = state.prefs.untouched_track_ids.concat([tid]);
+                                  }
+                                } else {
+                                  state.prefs.untouched_track_ids = state.prefs.untouched_track_ids.filter((x) => x !== tid);
+                                }
+                              }
+                              state.trackOverridesOpen = true;
+                              render();
+                            },
+                          },
+                            ...TRACK_OVERRIDE_OPTIONS.map((opt) =>
+                              h('option', { value: opt.id, selected: curOv === opt.id }, opt.label)))));
                     })))
               : null),
 
@@ -1701,7 +1844,14 @@
               h('input#rmxGeneratePads', {
                 type: 'checkbox',
                 checked: !!state.prefs.generate_sample_pads,
-                onchange: (e) => { state.prefs.generate_sample_pads = !!e.target.checked; render(); },
+                onchange: (e) => {
+                  const checked = !!e.target.checked;
+                  state.prefs.generate_sample_pads = checked;
+                  if (state.prefs.allowed_new_instruments) {
+                    state.prefs.allowed_new_instruments.sample_pads = checked;
+                  }
+                  render();
+                },
               }),
               h('span', null, 'Create 16-Pad Sample Kit for Drum Rack / live playing')),
             h('button.rmx-primary-btn#rmxBtnGenerate', {
