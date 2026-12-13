@@ -1138,6 +1138,63 @@ FX_SPARSITY_MODES: list[dict[str, str]] = [
 ]
 
 
+def _interpret_custom_prompt(prompt: str) -> Dict[str, Any]:
+    """Deterministically extract musical steering hints from a user's Custom Vibe Direction prompt."""
+    low = str(prompt or "").strip().lower()
+    if not low:
+        return {}
+    extra_techniques: List[str] = []
+    extra_fx: List[str] = []
+    variation_delta = 0.0
+    reverb_bias = "neutral"
+
+    if any(k in low for k in ("reverse", "swell", "backwards")):
+        extra_techniques.append("reverse_swells")
+    if any(k in low for k in ("vocal chop", "chopped vocal", "vox chop")):
+        extra_techniques.append("vocal_chops")
+    if any(k in low for k in ("string", "violin", "cello", "orchestr")):
+        extra_techniques.append("strings_violin_loops")
+    if any(k in low for k in ("guitar", "strum", "riff")):
+        extra_techniques.append("guitar_chops")
+    if any(k in low for k in ("tape", "lofi", "lo-fi", "vinyl", "analog", "warm")):
+        extra_techniques.append("tape_flutter")
+    if any(k in low for k in ("wide", "stereo", "haas", "pan")):
+        extra_techniques.append("beat_shifted_stereo")
+
+    if any(k in low for k in ("stutter", "glitch", "gate")):
+        extra_fx.append("stutter_gate")
+    if any(k in low for k in ("tape stop", "brake", "spin down")):
+        extra_fx.append("tape_stop")
+    if any(k in low for k in ("dub", "echo", "delay throw")):
+        extra_fx.append("dub_delay_throws")
+    if any(k in low for k in ("shimmer", "ethereal", "cathedral", "ambient")):
+        extra_fx.append("shimmer_breakdown")
+    if any(k in low for k in ("washout", "riser", "build")):
+        extra_fx.append("washout_riser")
+    if any(k in low for k in ("wobble", "dubstep", "growl", "riddim")):
+        extra_fx.append("dj_wobble_fill")
+    if any(k in low for k in ("distort", "saturat", "crunch", "grit")):
+        extra_fx.append("drive_crunch")
+
+    if any(k in low for k in ("dry", "tight", "punchy", "intimate")):
+        reverb_bias = "dry"
+    elif any(k in low for k in ("lush", "cathedral", "ambient", "wash", "hall", "shimmer")):
+        reverb_bias = "lush"
+        extra_techniques.append("match_reverb_fx")
+
+    if any(k in low for k in ("wild", "experimental", "glitch", "evolving", "chaotic", "creative")):
+        variation_delta += 0.15
+    elif any(k in low for k in ("subtle", "gentle", "minimal", "clean", "chill")):
+        variation_delta -= 0.12
+
+    return {
+        "extra_techniques": list(dict.fromkeys(extra_techniques)),
+        "extra_selective_fx": list(dict.fromkeys(extra_fx)),
+        "variation_delta": round(variation_delta, 2),
+        "reverb_bias": reverb_bias,
+    }
+
+
 def _build_selective_fx_plan(
     sections: list[dict[str, Any]],
     selective_fx: list[str],
@@ -5607,6 +5664,18 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     if companion_balance not in ("tucked", "balanced", "replace"):
         companion_balance = "tucked"
     custom_prompt = str(body.get("custom_prompt") or "").strip()[:500]
+    prompt_steering = _interpret_custom_prompt(custom_prompt)
+    if prompt_steering:
+        for t_id in prompt_steering.get("extra_techniques", []):
+            if t_id not in techniques:
+                techniques.append(t_id)
+        # Only add prompt-inferred selective FX if the user didn't explicitly disable all FX with []
+        if not (isinstance(raw_sel_fx, list) and len(raw_sel_fx) == 0):
+            for fx_id in prompt_steering.get("extra_selective_fx", []):
+                if fx_id not in selective_fx:
+                    selective_fx.append(fx_id)
+        if prompt_steering.get("variation_delta"):
+            variation_amount = max(0.1, min(1.0, round(variation_amount + float(prompt_steering["variation_delta"]), 2)))
     selective_fx_plan = _build_selective_fx_plan(
         sections=sections,
         selective_fx=selective_fx,
@@ -5635,6 +5704,7 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "preserve_editable_tracks": preserve_editable_tracks,
         "companion_balance": companion_balance,
         "custom_prompt": custom_prompt,
+        "prompt_steering": prompt_steering,
         "blueprint": bp,
         "bar_chords": bp["bar_chords"],
         "half_bar_chords": bp["half_bar_chords"],

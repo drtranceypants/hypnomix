@@ -549,6 +549,36 @@ class TestDawRemixModeBackend(unittest.TestCase):
         self.assertEqual(short_proc.shape, short_dry.shape)
         self.assertTrue(np.all(np.isfinite(short_proc)))
 
+    def test_custom_vibe_prompt_steers_techniques_and_selective_fx(self):
+        from hypnomix.app import daw_remix as DR
+        r = DR.build_remix({
+            "genre": "sample_flip",
+            "bpm": 110,
+            "bars": 16,
+            "techniques": ["guitar_chops"],
+            "selective_fx": ["washout_riser"],
+            "custom_prompt": "warm lo-fi tape with reversed violin strings, glitch stutter fills, and dub echo throws",
+        })
+        self.assertTrue(r["ok"])
+        ps = r.get("prompt_steering") or {}
+        self.assertIn("reverse_swells", r["techniques"])
+        self.assertIn("strings_violin_loops", r["techniques"])
+        self.assertIn("tape_flutter", r["techniques"])
+        self.assertIn("stutter_gate", r["selective_fx"])
+        self.assertIn("dub_delay_throws", r["selective_fx"])
+        self.assertEqual(ps.get("reverb_bias"), "neutral")
+
+        # Explicitly disabling all FX with selective_fx=[] must still be respected even with prompt keywords
+        r_dry = DR.build_remix({
+            "genre": "sample_flip",
+            "bpm": 110,
+            "bars": 16,
+            "selective_fx": [],
+            "custom_prompt": "dry tight stutter glitch",
+        })
+        self.assertEqual(r_dry["selective_fx"], [])
+        self.assertEqual(r_dry["prompt_steering"]["reverb_bias"], "dry")
+
 
 class TestRemixModeFrontendContracts(unittest.TestCase):
     def test_js_syntax_and_index_wiring(self):
