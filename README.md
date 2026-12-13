@@ -26,7 +26,7 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
-## What's new in v1.8.0
+## What's new in v2.0.0
 
 - **Polyrhythmic Step Sequencer (`Steps` · `⌥⇧Q`):** 8-row tactile pattern grid with per-row step lengths (4–32), Euclidean rhythm fills, per-step Velocity, Probability, and Ratchets (1×–4×), Swing, built-in WebAudio drum preview, and 1-click Print to MIDI Clip.
 - **Reference Track A/B Deck (`⌥⇧R`) & Master Analyzer Studio (`⌥⇧M`):** load up to 4 commercial reference tracks (or Pink Noise calibration), auto-match loudness, jump between 4 section cue points, and inspect your master with a 48-band log spectrum + genre tonal target curves, stereo vectorscope, phase correlation bar, and 60s LUFS history.
