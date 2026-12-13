@@ -28,13 +28,18 @@ def _start_static_server(directory: Path):
     return server, port
 
 
+def _has_playwright() -> bool:
+    try:
+        import playwright.sync_api  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+@unittest.skipUnless(_has_playwright(), "playwright not installed")
 class TestRemixModeBrowser(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        try:
-            import playwright.sync_api  # noqa: F401
-        except Exception as exc:
-            raise unittest.SkipTest(f"playwright not installed: {exc}")
         from tests.test_api_fuzz_and_auth_v170 import AppServer
         cls.srv = AppServer()
         cls.url = cls.srv.base + "/daw/"
