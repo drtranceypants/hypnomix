@@ -22,7 +22,9 @@
     { num: 11, maj: 'A',  majMidi: 9,  min: 'F#m', minMidi: 6,  color: '#84cc16' },
     { num: 12, maj: 'E',  majMidi: 4,  min: 'C#m', minMidi: 1,  color: '#10b981' },
   ];
-  const NOTE_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+  const FLAT_NAMES  = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+  const SHARP_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const SHARP_CAMELOT_NUMS = new Set([1, 2, 9, 10, 11, 12]);
   const MAJ_SCALE = [
     { deg: 'I',    semi: 0,  qual: '',    triad: [0, 4, 7] },
     { deg: 'ii',   semi: 2,  qual: 'm',   triad: [0, 3, 7] },
@@ -83,12 +85,13 @@
     const e = entryFor(num);
     const rootPc = letter === 'B' ? e.majMidi : e.minMidi;
     const pat = letter === 'B' ? MAJ_SCALE : MIN_SCALE;
+    const names = SHARP_CAMELOT_NUMS.has(wrapNum(num)) ? SHARP_NAMES : FLAT_NAMES;
     return pat.map((d) => {
       const pc = (rootPc + d.semi) % 12;
       const baseMidi = 60 + pc;
       return {
         deg: d.deg,
-        name: NOTE_NAMES[pc] + d.qual,
+        name: names[pc] + d.qual,
         notes: d.triad.map((iv) => baseMidi + iv),
       };
     });
@@ -152,14 +155,21 @@
         const path = document.createElementNS(NS, 'path');
         path.setAttribute('d', wedgePath(110, 110, ring.rIn, ring.rOut, a0 + 1, a1 - 1));
         path.setAttribute('class', 'hx-cw-wedge');
+        path.setAttribute('tabindex', '0');
+        path.setAttribute('role', 'button');
+        path.setAttribute('aria-label', code + ' ' + keyLabel(e.num, ring.letter));
         path.setAttribute('fill', e.color);
         path.setAttribute('fill-opacity', isSel ? '0.96' : (isComp ? '0.62' : '0.22'));
         path.setAttribute('stroke', isSel ? '#ffffff' : (isComp ? '#fbbf24' : 'rgba(15,18,23,0.6)'));
         path.setAttribute('stroke-width', isSel ? '2.2' : (isComp ? '1.4' : '0.8'));
-        path.addEventListener('click', () => {
+        const pick = () => {
           state.num = e.num;
           state.letter = ring.letter;
           renderWheel();
+        };
+        path.addEventListener('click', pick);
+        path.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); }
         });
         svg.appendChild(path);
 
@@ -213,12 +223,21 @@
   }
 
   function applySongKey() {
+    const e = entryFor(state.num);
+    const rootPc = state.letter === 'B' ? e.majMidi : e.minMidi;
+    const scale = state.letter === 'B' ? 'major' : 'minor';
     const label = keyLabel(state.num, state.letter);
-    if (HX.S && HX.S.session) {
+    if (typeof HX.setSongKey === 'function') {
+      HX.setSongKey(rootPc, scale);
+      if (HX.toast) HX.toast('Song key set to ' + label + ' (' + state.num + state.letter + ')', 2000);
+    } else if (HX.S && HX.S.session) {
       HX.S.session.key = label;
+      HX.S.session.scale = scale;
       if (HX.emit) HX.emit('session');
+      if (HX.toast) HX.toast('Song key set to ' + label + ' (' + state.num + state.letter + ')', 2000);
+    } else if (HX.toast) {
+      HX.toast('No active session to apply key', 2000);
     }
-    if (HX.toast) HX.toast('Song key set to ' + label + ' (' + state.num + state.letter + ')', 2000);
   }
 
   function buildDrawer() {

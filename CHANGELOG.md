@@ -40,9 +40,9 @@ broader real-browser CI suite (continuing to bundle **Engine `0.6.0`**).
   Outro) with song templates, bar-accurate playhead jump & auto-loop, and section reorder/duplicate tools.
 - **VCA Faders & Gain Staging (`⌥⇧G`):** 4-bank VCA fader desk (Drums, Bass, Vocals, Synths) with auto-assignment,
   1-click -6 dB Mix Headroom Trim, pre-VCA mute preservation, and undoable level edits.
-- **Mix Notes & Timestamped Markers (`⌥⇧N`) & Track Freeze Manager (`⌥⇧F`):** persistent revision checklists that
-  jump the playhead to exact bars/beats, per-track recall notepads, and a centralized Track Freeze panel delegating
-  to undoable track freeze.
+- **Mix Notes & Timestamped Markers (`⌥⇧N`), Track Freeze Manager (`⌥⇧F`) & Track Auto-Organizer (`⌥⇧O`):** persistent
+  revision checklists that jump the playhead to exact bars/beats, per-track recall notepads, centralized undoable
+  Track Freeze, and 1-click Auto-Color by Role + Clear Solos / Unmute All / Disarm All session hygiene.
 - **Strip Silence & Dynamic Split (`⌃X` or Command Palette):** analyze selected audio clips with live waveform
   threshold preview, adjustable Threshold (dB), Min Silence (ms), Pre/Post Pad (ms), Min Clip Length, and Auto Fade
   In/Out (beats), advancing each kept slice's source offset cleanly.

@@ -85,11 +85,13 @@ class TempoCalcBrowserTest(unittest.TestCase):
         page.wait_for_function("() => window.HX && HX.tempoCalc", timeout=30000)
         page.evaluate("() => { if (HX.noEngineScreen && HX.noEngineScreen()) { const b = document.querySelector('#noEngDemo, #btnDemo'); if (b) b.click(); else HX.mode = 'demo'; } }")
 
-        # 1. Open via Options menu
+        # 1. Open via Options menu and verify it syncs to real S.session.tempo (not hardcoded 120)
+        page.evaluate("() => { if (HX.S && HX.S.session) HX.S.session.tempo = 136; }")
         page.click("#btnOptionsMenu")
         page.wait_for_selector("#btnOptTempoCalc", state="visible", timeout=5000)
         page.click("#btnOptTempoCalc")
         page.wait_for_selector("#hxTempoCalcDrawer:not([hidden])", state="visible", timeout=5000)
+        self.assertEqual(page.locator("#hxTcBpm").input_value(), "136")
 
         # 2. Verify exact math at 120 BPM (1/4 = 500ms, dotted 1/4 = 750ms, triplet 1/4 = 333.33ms, 2x BPM = +12 st)
         math_res = page.evaluate("""() => {

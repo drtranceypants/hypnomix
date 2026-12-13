@@ -1,7 +1,7 @@
 /* HypnoDAW — Master Bus Analyzer, Stereo Vectorscope & Loudness History Studio (v1.8.0)
    Shortcut: ⌥⇧M · Menu: Options ▾ → Master Analyzer & Loudness Studio…
-   Displays real-time 64-band log-Hz spectrum with genre tonal targets, Lissajous
-   stereo vectorscope, phase correlation bar, and 60s scrolling LUFS history. */
+   Reads live engine telemetry (S.session.master._loud & ._mt: momentary/short-term LUFS,
+   true peak, correlation, bandsDb, L/R peak & RMS) with honest Demo Preview fallback. */
 (function () {
   'use strict';
   const HX = (window.HX = window.HX || {});
@@ -23,16 +23,20 @@
   const state = {
     open: false,
     curveKey: 'pop',
-    lufsTarget: -14,
+    lufsTarget: -9,
     peakHold: true,
     frozen: false,
-    lufsM: -18.0,
-    lufsS: -16.0,
-    truePeakDb: -6.0,
+    isLive: false,
+    lufsM: -60.0,
+    lufsS: -60.0,
+    truePeakDb: -80.0,
     peakHoldDb: -80.0,
-    corr: 0.85,
-    widthPct: 58,
+    corr: 1.0,
+    widthPct: 0,
+    peakL: -80,
+    peakR: -80,
     phase: 0,
+    idleFrames: 0,
   };
 
   const BANDS = 48;
@@ -47,7 +51,7 @@
   let specCanvas = null;
   let gonioCanvas = null;
   let histCanvas = null;
-  let elM = null, elS = null, elTp = null, elCorr = null, elWidth = null, elCorrThumb = null;
+  let elM = null, elS = null, elTp = null, elCorr = null, elWidth = null, elCorrThumb = null, elModeTag = null;
   let freezeBtn = null;
   let rafId = 0;
 
@@ -66,34 +70,39 @@
   function sampleMasterState() {
     const S = HX.S || {};
     const T = HX.T || {};
-    const m = S.meters || {};
     const playing = !!T.playing;
 
-    /* Read real engine master telemetry when available */
-    const master = (HX.allTracks ? HX.allTracks() : (S.tracks || [])).find((t) => t && t.isMaster);
-    const livePk = (master && Number.isFinite(master.meter)) ? master.meter : (Number.isFinite(m.masterPeak) ? m.masterPeak : null);
-    const liveLufsS = Number.isFinite(m.lufsS) ? m.lufsS : (Number.isFinite(S.loudS) ? S.loudS : null);
-    const liveLufsM = Number.isFinite(m.lufsM) ? m.lufsM : liveLufsS;
-    const liveTp = Number.isFinite(m.truePeak) ? m.truePeak : null;
-    const liveCorr = Number.isFinite(m.corr) ? m.corr : null;
+    /* Read real engine master loudness & L/R peak telemetry from live.js (S.session.master._loud & ._mt) */
+    const master = (S.session && S.session.master) || (HX.allTracks ? HX.allTracks() : (S.tracks || [])).find((t) => t && t.isMaster);
+    const loud = (master && master._loud) || (HX.liveEngine && HX.liveEngine.master) || null;
+    const mt = (master && master._mt) || null;
+    const hasEngine = !!(HX.mcp && HX.mcp.connected && loud);
+    state.isLive = hasEngine;
+
+    const liveLufsS = (loud && Number.isFinite(loud.s)) ? loud.s : null;
+    const liveLufsM = (loud && Number.isFinite(loud.m)) ? loud.m : liveLufsS;
+    const liveTp = (loud && Number.isFinite(loud.tp)) ? loud.tp : ((mt && Number.isFinite(mt.max)) ? mt.max : null);
+    const liveTpMax = (loud && Number.isFinite(loud.tpMax)) ? loud.tpMax : null;
+    const liveCorr = (loud && Number.isFinite(loud.corr)) ? loud.corr : null;
+    state.peakL = (mt && Number.isFinite(mt.l)) ? mt.l : (playing ? -6 : -80);
+    state.peakR = (mt && Number.isFinite(mt.r)) ? mt.r : (playing ? -6 : -80);
 
     if (liveLufsS !== null) {
       state.lufsS = liveLufsS;
       state.lufsM = liveLufsM !== null ? liveLufsM : liveLufsS;
-    } else if (playing) {
+    } else if (!hasEngine && playing) {
       const beat = Math.pow(0.5 + 0.5 * Math.sin(state.phase * 2.1), 2);
       state.lufsM = -12.5 + beat * 3.2;
       state.lufsS = state.lufsS * 0.94 + state.lufsM * 0.06;
     } else {
-      state.lufsM = state.lufsM * 0.92 + (-60) * 0.08;
-      state.lufsS = state.lufsS * 0.96 + (-60) * 0.04;
+      state.lufsM = state.lufsM * 0.90 + (-60) * 0.10;
+      state.lufsS = state.lufsS * 0.94 + (-60) * 0.06;
     }
 
     if (liveTp !== null) {
       state.truePeakDb = liveTp;
-    } else if (livePk !== null) {
-      state.truePeakDb = livePk > 1e-4 ? 20 * Math.log10(livePk) : -80;
-    } else if (playing) {
+      if (liveTpMax !== null && liveTpMax > state.peakHoldDb) state.peakHoldDb = liveTpMax;
+    } else if (!hasEngine && playing) {
       state.truePeakDb = -3.8 + Math.sin(state.phase * 3.3) * 2.2;
     } else {
       state.truePeakDb = -80;
@@ -102,21 +111,24 @@
 
     if (liveCorr !== null) {
       state.corr = Math.max(-1, Math.min(1, liveCorr));
-    } else if (playing) {
+    } else if (!hasEngine && playing) {
       state.corr = 0.72 + Math.sin(state.phase * 0.7) * 0.18;
     } else {
       state.corr = 1.0;
     }
-    state.widthPct = Math.round(Math.max(0, Math.min(100, (1 - state.corr) * 75 + (playing ? 25 : 0))));
+    state.widthPct = Math.round(Math.max(0, Math.min(100, (1 - state.corr) * 75 + (playing ? 15 : 0))));
 
-    /* Update 48-band spectrum */
-    const engineSpec = Array.isArray(m.spec) && m.spec.length >= 16 ? m.spec : null;
+    /* Update 48-band log-spaced spectrum from real engine loud.bands when present */
+    const engineSpec = (loud && Array.isArray(loud.bands) && loud.bands.length >= 8) ? loud.bands : null;
     for (let i = 0; i < BANDS; i++) {
       let db = -60;
       if (engineSpec) {
-        const idx = Math.min(engineSpec.length - 1, Math.floor((i / BANDS) * engineSpec.length));
-        db = Number(engineSpec[idx]) || -60;
-      } else if (playing) {
+        const pos = (i / (BANDS - 1)) * (engineSpec.length - 1);
+        const lo = Math.floor(pos), hi = Math.min(engineSpec.length - 1, lo + 1);
+        const frac = pos - lo;
+        const v0 = Number(engineSpec[lo]), v1 = Number(engineSpec[hi]);
+        db = (Number.isFinite(v0) && Number.isFinite(v1)) ? (v0 + (v1 - v0) * frac) : -60;
+      } else if (!hasEngine && playing) {
         const u = i / (BANDS - 1);
         const beat = Math.pow(0.5 + 0.5 * Math.sin(state.phase * 2.1), 3);
         const sub = i < 8 ? beat * 14 : 0;
@@ -324,10 +336,18 @@
     if (!state.open) { rafId = 0; return; }
     if (document.hidden) { rafId = requestAnimationFrame(tick); return; }
     syncThemeColors();
+    const playing = !!(HX.T && HX.T.playing);
     if (!state.frozen) {
-      state.phase += 0.05;
-      sampleMasterState();
+      if (playing || state.lufsM > -58.5 || state.idleFrames < 4) {
+        state.phase += 0.05;
+        sampleMasterState();
+        state.idleFrames = playing ? 0 : (state.idleFrames + 1);
+      } else {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
     }
+    if (elModeTag) elModeTag.textContent = state.isLive ? 'LIVE ENGINE' : 'DEMO PREVIEW';
     if (elM) elM.textContent = state.lufsM <= -59 ? '-∞' : state.lufsM.toFixed(1);
     if (elS) elS.textContent = state.lufsS <= -59 ? '-∞' : state.lufsS.toFixed(1);
     if (elTp) {
@@ -356,6 +376,7 @@
     elCorr = h('span.hx-ma-kpi-v.good#hxMaCorr', null, '+1.00');
     elWidth = h('span.hx-ma-kpi-v#hxMaWidth', null, '0%');
     elCorrThumb = h('div.hx-ma-corr-thumb#hxMaCorrThumb');
+    elModeTag = h('span.hx-ma-badge#hxMaModeTag', null, 'DEMO PREVIEW');
 
     specCanvas = h('canvas.hx-ma-canvas#hxMaSpecCanvas');
     gonioCanvas = h('canvas.hx-ma-canvas#hxMaGonioCanvas');
@@ -383,7 +404,7 @@
 
     drawer = h('aside.hx-ma-drawer#hxMasterAnalyzerDrawer', { role: 'region', 'aria-label': 'Master Analyzer and Loudness Studio', hidden: true },
       h('div.hx-ma-head', null,
-        h('div.hx-ma-title', null, 'Master Analyzer & Loudness Studio', h('span.hx-ma-badge', null, '⌥⇧M')),
+        h('div.hx-ma-title', null, 'Master Analyzer & Loudness Studio', h('span.hx-ma-badge', null, '⌥⇧M'), elModeTag),
         h('div.hx-ma-controls', null,
           curveSel,
           freezeBtn,

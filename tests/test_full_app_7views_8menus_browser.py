@@ -139,15 +139,30 @@ class FullApp7Views8MenusAndCamelotTest(unittest.TestCase):
         harm = page.evaluate("""() => {
           const c = HX.camelotWheel.getCompatible(8, 'A');
           const ch = HX.camelotWheel.getDiatonicChords(8, 'B');
-          return { c, chNames: ch.map(x => x.name) };
+          const chE = HX.camelotWheel.getDiatonicChords(12, 'B');
+          return { c, chNames: ch.map(x => x.name), chENames: chE.map(x => x.name) };
         }""")
         self.assertEqual(harm["c"]["relative"]["code"], "8B")
         self.assertEqual(harm["c"]["energyUp"]["code"], "9A")
         self.assertEqual(harm["chNames"], ["C", "Dm", "Em", "F", "G", "Am", "Bdim"])
+        self.assertEqual(harm["chENames"], ["E", "F#m", "G#m", "A", "B", "C#m", "D#dim"])
         page.keyboard.press("Escape")
         page.wait_for_selector("#hxCamelotDrawer", state="hidden", timeout=3000)
         page.keyboard.press("Alt+Shift+KeyK")
         page.wait_for_selector("#hxCamelotDrawer:not([hidden])", state="visible", timeout=3000)
+        page.keyboard.press("Escape")
+
+        # 4. Verify Track Auto-Organizer & Hygiene E2E
+        page.click("#btnOptionsMenu")
+        page.wait_for_selector("#btnOptTrackOrg", state="visible", timeout=5000)
+        page.click("#btnOptTrackOrg")
+        page.wait_for_selector("#hxTrackOrgDrawer:not([hidden])", state="visible", timeout=5000)
+        page.click("#hxToAutoColorBtn")
+        page.click("#hxToClearSoloBtn")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#hxTrackOrgDrawer", state="hidden", timeout=3000)
+        page.keyboard.press("Alt+Shift+KeyO")
+        page.wait_for_selector("#hxTrackOrgDrawer:not([hidden])", state="visible", timeout=3000)
 
         self.assertEqual(errors, [], f"Console/page errors: {errors}")
 

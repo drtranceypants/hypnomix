@@ -31,7 +31,7 @@
 
   function sessionBpm() {
     const S = HX.S || {};
-    const b = Number((S.session && S.session.bpm) || (S.bpm));
+    const b = Number((S.session && (S.session.tempo || S.session.bpm)) || S.tempo || S.bpm);
     return (Number.isFinite(b) && b >= 20 && b <= 320) ? b : 120;
   }
 
@@ -75,9 +75,14 @@
 
   function copyVal(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).catch(() => {});
+      navigator.clipboard.writeText(text).then(() => {
+        if (HX.toast) HX.toast('Copied ' + text, 1600);
+      }).catch(() => {
+        if (HX.toast) HX.toast('Clipboard unavailable — value: ' + text, 2000);
+      });
+    } else if (HX.toast) {
+      HX.toast('Value: ' + text, 1800);
     }
-    if (HX.toast) HX.toast('Copied ' + text, 1600);
   }
 
   function renderValues() {

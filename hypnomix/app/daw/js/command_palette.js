@@ -226,6 +226,9 @@
     add('act:camelotWheel', 'Harmony', 'Camelot Wheel & Harmonic Compass', 'Interactive 24-key harmonic mixing wheel with compatible transitions & diatonic chord audition', '⌥⇧K', 'camelot wheel harmonic mixing key scale chords dj transition compass', () => {
       if (HX.camelotWheel && typeof HX.camelotWheel.toggle === 'function') HX.camelotWheel.toggle();
     });
+    add('act:trackOrganizer', 'Track', 'Track Auto-Organizer & Hygiene', 'Auto-color tracks by instrument role and 1-click clear all solos, mutes & record arms', '⌥⇧O', 'track organizer auto color stem hygiene clear solos unmute disarm', () => {
+      if (HX.trackOrganizer && typeof HX.trackOrganizer.toggle === 'function') HX.trackOrganizer.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });
