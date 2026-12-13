@@ -37,7 +37,7 @@ LOCAL_AI_MODELS: list[dict[str, Any]] = [
     {
         "id": "ace_step_1_5",
         "name": "ACE-Step 1.5",
-        "license": "Apache-2.0",
+        "license": "MIT",
         "pkg": "acestep",
         "model_dirs": ["ace-step-1.5", "ace-step"],
         "vram_gb": 8,
