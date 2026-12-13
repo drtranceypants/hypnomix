@@ -311,6 +311,95 @@ class TestDawRemixModeBackend(unittest.TestCase):
             self.assertGreaterEqual(slow_remix["loop_length_bars"], 12)
             self.assertGreaterEqual(slow_remix["variation_amount"], 0.75)
 
+    def test_generation_policies_allowed_instruments_and_e2e_mix_master(self):
+        import numpy as np
+        import soundfile as sf
+        from hypnomix.app import daw_remix as DR
+
+        st = DR.get_remix_status()
+        policy_ids = [p["id"] for p in st.get("generation_policies", [])]
+        self.assertEqual(policy_ids, ["sample_only", "hybrid", "full_generative"])
+        self.assertGreaterEqual(len(st.get("allowed_instrument_catalog", [])), 8)
+        self.assertIn("layer_overdub", st.get("instrument_action_values", []))
+        self.assertIn("replace_midi", st.get("instrument_action_values", []))
+
+        sr = 22050
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            t = np.arange(sr * 6, dtype=np.float32) / sr
+            gtr = td_path / "Electric_Guitar.wav"
+            sf.write(str(gtr), np.stack([0.28 * np.sin(2 * np.pi * 220 * t), 0.28 * np.sin(2 * np.pi * 222 * t)], axis=1), sr)
+
+            # 1) sample_only policy: zero synthetic stems, only sample-flip stems
+            sample_only = DR.build_remix({
+                "genre": "sample_flip",
+                "bpm": 106,
+                "bars": 8,
+                "generation_policy": "sample_only",
+                "allow_generative_midi": True,
+                "add_new_drums": True,
+                "end_to_end_mix_master": True,
+            })
+            self.assertTrue(sample_only["ok"])
+            self.assertEqual(sample_only["generation_policy"], "sample_only")
+            self.assertFalse(sample_only["allow_generative_midi"])
+            self.assertFalse(sample_only["add_new_drums"])
+            self.assertTrue(sample_only["end_to_end_mix_master"])
+            self.assertIsInstance(sample_only.get("mix_master_plan"), dict)
+            self.assertGreaterEqual(len(sample_only["mix_master_plan"].get("steps", [])), 4)
+
+            res_so = DR.render_blended_stems({
+                "remix": sample_only,
+                "render_engine": "dsp",
+                "sr": sr,
+                "out_dir": str(td_path / "out_sample_only"),
+                "host_audio_paths": [str(gtr)],
+                "techniques": ["guitar_chops", "reverse_guitar_swells"],
+                "generation_policy": "sample_only",
+                "add_to_session_scenes": False,
+            })
+            self.assertTrue(res_so.get("ok"))
+            roles_so = {s.get("role") for s in res_so.get("stems", [])}
+            self.assertIn("guitar_chops", roles_so)
+            self.assertNotIn("drums", roles_so)
+            self.assertNotIn("bass", roles_so)
+            self.assertNotIn("chords", roles_so)
+            self.assertNotIn("lead", roles_so)
+
+            # 2) hybrid policy with only "drums" allowed
+            hybrid = DR.build_remix({
+                "genre": "sample_flip",
+                "bpm": 106,
+                "bars": 8,
+                "generation_policy": "hybrid",
+                "allowed_new_instruments": ["drums"],
+                "add_new_drums": True,
+                "instrument_actions": {
+                    "drums": "replace",
+                    "bass": "replace_midi",
+                    "guitars": "layer_overdub",
+                },
+            })
+            self.assertEqual(hybrid["generation_policy"], "hybrid")
+            self.assertEqual(hybrid["allowed_new_instruments"], ["drums"])
+            res_hy = DR.render_blended_stems({
+                "remix": hybrid,
+                "render_engine": "dsp",
+                "sr": sr,
+                "out_dir": str(td_path / "out_hybrid"),
+                "host_audio_paths": [str(gtr)],
+                "techniques": ["guitar_chops"],
+                "generation_policy": "hybrid",
+                "allowed_new_instruments": ["drums"],
+                "add_to_session_scenes": False,
+            })
+            self.assertTrue(res_hy.get("ok"))
+            roles_hy = {s.get("role") for s in res_hy.get("stems", [])}
+            self.assertIn("drums", roles_hy)
+            self.assertNotIn("bass", roles_hy)
+            self.assertNotIn("chords", roles_hy)
+            self.assertNotIn("lead", roles_hy)
+
 
 class TestRemixModeFrontendContracts(unittest.TestCase):
     def test_js_syntax_and_index_wiring(self):

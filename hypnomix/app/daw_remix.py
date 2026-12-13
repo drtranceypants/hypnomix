@@ -1047,7 +1047,23 @@ INSTRUMENT_ROLES = [
     {"id": "bass", "label": "Bass / Low End", "default": "replace", "desc": "Keep original bass or add a clean mono sub + genre bassline."},
     {"id": "drums", "label": "Drums & Percussion", "default": "replace", "desc": "Keep original drums, layer a new beat, or replace with a fresh kit."},
 ]
-INSTRUMENT_ACTION_VALUES = ("keep", "sample_flip", "replace", "mute")
+GENERATION_POLICIES = [
+    {"id": "sample_only", "label": "Sample-Flip & Overdub Only", "desc": "Uses only your song's existing audio & MIDI tracks to chop, reverse, and layer fresh textures — zero synthetic instruments."},
+    {"id": "hybrid", "label": "Hybrid (Samples + Selected Instruments)", "desc": "Flips and layers your real stems while adding only the new instrument types you explicitly enable."},
+    {"id": "full_generative", "label": "Full Generative + Sample-Flip", "desc": "Unlocks generative MIDI instruments, audio synth layers, and sample-flip textures together."},
+]
+ALLOWED_INSTRUMENT_CATALOG = [
+    {"id": "drums", "label": "Drums & Breakbeats", "default": True},
+    {"id": "sub_bass", "label": "Sub / 808 Bass", "default": True},
+    {"id": "synth_bass", "label": "Synth / Wobble Bass", "default": False},
+    {"id": "pads", "label": "Warm Pads & Textures", "default": True},
+    {"id": "keys", "label": "Keys & Piano", "default": False},
+    {"id": "strings", "label": "Strings / Violin Swells", "default": True},
+    {"id": "vocal_chops", "label": "Vocal Chops & Ad-Libs", "default": True},
+    {"id": "fx_risers", "label": "Risers, Sweeps & FX", "default": True},
+    {"id": "sample_pads", "label": "16-Pad Sample Kit", "default": False},
+]
+INSTRUMENT_ACTION_VALUES = ("keep", "layer_overdub", "sample_flip", "replace_midi", "replace", "mute")
 PLACEMENT_MODES = ("append_after", "overlay_existing")
 SAMPLE_FLIP_AUDIO_TECHNIQUES = frozenset({
     "reverse_pad_swells",
@@ -1539,10 +1555,13 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
         "engines": list(ENGINE_MODES),
         "speed_modes": list(SPEED_MODES),
         "loop_length_modes": list(LOOP_LENGTH_MODES),
+        "generation_policies": list(GENERATION_POLICIES),
+        "allowed_instrument_catalog": list(ALLOWED_INSTRUMENT_CATALOG),
         "techniques": _get_technique_catalog(),
         "structure_modes": list(STRUCTURE_MODES),
         "length_modes": list(LENGTH_MODES),
         "instrument_roles": list(INSTRUMENT_ROLES),
+        "instrument_action_values": list(INSTRUMENT_ACTION_VALUES),
         "placement_modes": list(PLACEMENT_MODES),
         "palette": palette,
         "palette_report": palette_report,
@@ -4877,7 +4896,44 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         except Exception as exc:
             reference_profile = {"ok": False, "path": reference_track_path, "error": str(exc)}
 
-    add_new_drums = bool(body.get("add_new_drums", True))
+    valid_policy_ids = {p["id"] for p in GENERATION_POLICIES}
+    generation_policy = str(body.get("generation_policy") or "hybrid").strip().lower()
+    if generation_policy not in valid_policy_ids:
+        generation_policy = "hybrid"
+    valid_inst_ids = [item["id"] for item in ALLOWED_INSTRUMENT_CATALOG]
+    valid_inst_set = set(valid_inst_ids)
+    raw_allowed_inst = body.get("allowed_new_instruments")
+    if isinstance(raw_allowed_inst, list):
+        allowed_new_instruments = [str(x).strip().lower() for x in raw_allowed_inst if str(x).strip().lower() in valid_inst_set]
+    else:
+        allowed_new_instruments = [item["id"] for item in ALLOWED_INSTRUMENT_CATALOG if item.get("default", True)]
+
+    if generation_policy == "sample_only":
+        allow_generative_midi = False
+        add_new_drums = False
+        allowed_new_instruments = []
+    else:
+        allow_generative_midi = bool(body.get("allow_generative_midi", generation_policy == "full_generative"))
+        add_new_drums = bool(body.get("add_new_drums", True))
+        if generation_policy == "hybrid" and "drums" not in allowed_new_instruments and "percussion" not in allowed_new_instruments:
+            add_new_drums = False
+
+    end_to_end_mix_master = bool(body.get("end_to_end_mix_master", False))
+    mix_master_plan: dict[str, Any] | None = None
+    if end_to_end_mix_master:
+        mix_master_plan = {
+            "enabled": True,
+            "target_lufs": -10.5 if speed_mode != "fast" else -11.5,
+            "true_peak_db": -1.0,
+            "steps": [
+                "gain_stage_and_lufs_calibrate",
+                "vocal_and_harmony_presence_balance",
+                "low_end_sub_kick_mono_phase_check",
+                "bus_glue_compression_and_tonal_tilt",
+                "true_peak_limiting_and_zero_click_verify",
+            ],
+        }
+
     add_buildups = bool(body.get("add_buildups", True))
     add_breakdowns = bool(body.get("add_breakdowns", True))
     keep_vocal_harmonies = bool(body.get("keep_vocal_harmonies", True))
@@ -5276,6 +5332,11 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "variation_amount": variation_amount,
         "loop_length_bars": loop_length_bars,
         "match_original_levels_fx": match_original_levels_fx,
+        "generation_policy": generation_policy,
+        "allow_generative_midi": allow_generative_midi,
+        "allowed_new_instruments": allowed_new_instruments,
+        "end_to_end_mix_master": end_to_end_mix_master,
+        "mix_master_plan": mix_master_plan,
         "add_new_drums": add_new_drums,
         "add_buildups": add_buildups,
         "add_breakdowns": add_breakdowns,
@@ -5309,7 +5370,12 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "variation_amount": variation_amount,
             "loop_length_bars": loop_length_bars,
             "match_original_levels_fx": match_original_levels_fx,
-            "add_new_drums": add_new_drums,
+            "generation_policy": generation_policy,
+        "allow_generative_midi": allow_generative_midi,
+        "allowed_new_instruments": allowed_new_instruments,
+        "end_to_end_mix_master": end_to_end_mix_master,
+        "mix_master_plan": mix_master_plan,
+        "add_new_drums": add_new_drums,
             "add_buildups": add_buildups,
             "add_breakdowns": add_breakdowns,
             "techniques": techniques,
@@ -5843,6 +5909,40 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             if isinstance(res, dict):
                 res["sample_flip_warning"] = str(exc)
 
+    # Strictly enforce user's generation_policy & allowed_new_instruments choices
+    gen_policy = str(body.get("generation_policy") or remix.get("generation_policy") or "hybrid").strip().lower()
+    raw_allowed = body.get("allowed_new_instruments") if "allowed_new_instruments" in body else remix.get("allowed_new_instruments")
+    allowed_set = {str(x).strip().lower() for x in raw_allowed} if isinstance(raw_allowed, (list, tuple, set)) and len(raw_allowed) > 0 else None
+    sample_flip_roles = {"reverse_pad", "reverse_guitar", "guitar_chops", "beat_shifted", "vocal_chops", "strings_swells"}
+    role_to_allowed_key = {
+        "drums": "drums",
+        "sub_bass": "sub_bass",
+        "wobble_bass": "synth_bass",
+        "pad": "pads",
+        "reverse_pad": "pads",
+        "keys": "keys",
+        "strings_swells": "strings",
+        "vocal_chops": "vocal_chops",
+        "fx": "fx_risers",
+        "reverse_guitar": "guitars",
+        "guitar_chops": "guitars",
+        "beat_shifted": "guitars",
+    }
+    if stems_list:
+        filtered_stems: list[dict[str, Any]] = []
+        for st in stems_list:
+            role = str(st.get("role") or "").lower()
+            if gen_policy == "sample_only" and role not in sample_flip_roles:
+                continue
+            if allowed_set is not None:
+                mapped = role_to_allowed_key.get(role)
+                if mapped and mapped != "guitars" and mapped not in allowed_set:
+                    continue
+            filtered_stems.append(st)
+        stems_list = filtered_stems
+        if isinstance(res, dict):
+            res["stems"] = stems_list
+
     # Optionally slice all rendered stems into bar-exact Session View scenes
     speed_eff_top = str(body.get("speed_mode") or remix.get("speed_mode") or "medium").strip().lower()
     wants_scenes = bool(
@@ -5900,6 +6000,19 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
     if isinstance(res, dict):
         res["techniques"] = active_techs
         res["speed_mode"] = speed_eff_top
+        res["generation_policy"] = gen_policy
+        res["allow_generative_midi"] = bool(
+            body.get("allow_generative_midi", remix.get("allow_generative_midi", gen_policy != "sample_only"))
+        )
+        e2e_master = bool(body.get("end_to_end_mix_master", remix.get("end_to_end_mix_master", False)))
+        res["end_to_end_mix_master"] = e2e_master
+        if e2e_master:
+            res["mix_master_plan"] = {
+                "enabled": True,
+                "target_lufs": -14.0 if speed_eff_top != "fast" else -9.0,
+                "true_peak_dbtp": -1.0,
+                "passes": ["stem_gain_stage", "vocal_presence_match", "bus_glue", "true_peak_master"],
+            }
         res["match_original_levels_fx"] = bool(
             body.get("match_original_levels_fx", remix.get("match_original_levels_fx", True))
         )

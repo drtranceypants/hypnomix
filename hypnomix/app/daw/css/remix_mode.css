@@ -724,3 +724,33 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Wave 38 · Step 1 Song Cleanup & Source/Instrument Generation Policy */
+.rmx-cleanup-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rmx-cleanup-chips,
+.rmx-cleanup-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rmx-policy-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.rmx-seg-6 {
+  flex-wrap: wrap;
+}
+.rmx-seg-6 .rmx-seg-btn {
+  padding: 4px 7px;
+  font-size: 11px;
+}

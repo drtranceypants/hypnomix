@@ -178,12 +178,54 @@
     { id: 'mute', label: 'Mute' },
   ];
 
+  const GENERATION_POLICIES = [
+    { id: 'sample_only', label: 'Sample-Flip & Overdub Only', desc: 'Flips, chops & layers only your existing audio & MIDI tracks — zero synthetic instruments.' },
+    { id: 'hybrid', label: 'Hybrid (Samples + Selected)', desc: 'Flips your real stems and adds only the new instrument types you enable below.' },
+    { id: 'full_generative', label: 'Full Generative + Samples', desc: 'Unlocks generative MIDI instruments, audio synth layers & sample flips together.' },
+  ];
+
+  const ALLOWED_NEW_INSTRUMENTS = [
+    { id: 'drums', label: 'Drums & Breakbeats' },
+    { id: 'sub_bass', label: 'Sub / 808 Bass' },
+    { id: 'synth_bass', label: 'Synth / Wobble Bass' },
+    { id: 'pads', label: 'Warm Pads' },
+    { id: 'keys', label: 'Keys & Piano' },
+    { id: 'strings', label: 'Strings / Violin' },
+    { id: 'vocal_chops', label: 'Vocal Chops' },
+    { id: 'fx_risers', label: 'Risers & FX' },
+    { id: 'sample_pads', label: '16-Pad Kit' },
+  ];
+
+  const INSTRUMENT_ACTION_OPTIONS = [
+    { id: 'keep', label: 'Keep' },
+    { id: 'layer_overdub', label: 'Overdub' },
+    { id: 'sample_flip', label: 'Sample FX' },
+    { id: 'replace_midi', label: 'MIDI Inst' },
+    { id: 'replace', label: 'Replace' },
+    { id: 'mute', label: 'Ignore' },
+  ];
+
   const VOCAL_RX = /(vox|vocal|voice|sing|harm|bgv|choir|backing|double|adlib|lead\s*v)/i;
   const DRUM_RX = /(drum|kick|snare|hat|kit|perc|beat|break|tom|cymbal)/i;
+  const GENERIC_TRACK_RX = /^(audio|track|midi|rec|recording|untitled|bus|new track)[\s_-]*\d*$/i;
 
   function defaultPrefs() {
     return {
       speed_mode: 'medium',
+      generation_policy: 'hybrid',
+      allow_generative_midi: true,
+      end_to_end_mix_master: false,
+      allowed_new_instruments: {
+        drums: true,
+        sub_bass: true,
+        synth_bass: false,
+        pads: true,
+        keys: false,
+        strings: true,
+        vocal_chops: true,
+        fx_risers: true,
+        sample_pads: false,
+      },
       genre: 'sample_flip',
       substyle: 'psych_breakbeat',
       drum_groove_mode: 'match_user_drums',
@@ -218,6 +260,7 @@
         bass: 'replace',
         drums: 'replace',
       },
+      track_overrides: {},
       untouched_track_ids: [],
       placement_mode: 'append_after',
       add_to_session_scenes: true,
@@ -226,22 +269,31 @@
     };
   }
 
+  function allowedNewInstrumentIds() {
+    const map = state.prefs.allowed_new_instruments || {};
+    return ALLOWED_NEW_INSTRUMENTS.filter((it) => map[it.id]).map((it) => it.id);
+  }
+
   function applySpeedTierPreset(tierId) {
     state.prefs.speed_mode = tierId;
     if (tierId === 'fast') {
       state.prefs.add_to_session_scenes = true;
       state.prefs.generate_sample_pads = true;
+      state.prefs.allowed_new_instruments.sample_pads = true;
+      state.prefs.end_to_end_mix_master = false;
       state.prefs.loop_length_bars = 4;
       state.prefs.variation_amount = 45;
     } else if (tierId === 'slow') {
       state.prefs.loop_length_bars = 16;
       state.prefs.variation_amount = 80;
+      state.prefs.end_to_end_mix_master = true;
       state.prefs.techniques.strings_violin_loops = true;
       state.prefs.techniques.longer_phrase_loops = true;
       state.prefs.techniques.match_reverb_fx = true;
     } else {
       state.prefs.loop_length_bars = 8;
       state.prefs.variation_amount = 65;
+      state.prefs.end_to_end_mix_master = false;
     }
   }
 
@@ -526,6 +578,11 @@
     return {
       ok: true,
       speed_mode: state.prefs.speed_mode,
+      generation_policy: state.prefs.generation_policy,
+      allow_generative_midi: state.prefs.allow_generative_midi && state.prefs.generation_policy !== 'sample_only',
+      allowed_new_instruments: allowedNewInstrumentIds(),
+      end_to_end_mix_master: !!state.prefs.end_to_end_mix_master,
+      track_overrides: Object.assign({}, state.prefs.track_overrides),
       genre: state.prefs.genre,
       genre_label: gObj.label,
       substyle: state.prefs.substyle,
@@ -551,6 +608,11 @@
   function buildRequestPayload(sources, startBar, version) {
     return {
       speed_mode: state.prefs.speed_mode,
+      generation_policy: state.prefs.generation_policy,
+      allow_generative_midi: state.prefs.allow_generative_midi && state.prefs.generation_policy !== 'sample_only',
+      allowed_new_instruments: allowedNewInstrumentIds(),
+      end_to_end_mix_master: !!state.prefs.end_to_end_mix_master,
+      track_overrides: Object.assign({}, state.prefs.track_overrides),
       genre: state.prefs.genre,
       substyle: state.prefs.substyle,
       bpm: sources.bpm,
@@ -1011,6 +1073,11 @@
           remix,
           render_engine: 'dsp',
           speed_mode: state.prefs.speed_mode,
+          generation_policy: state.prefs.generation_policy,
+          allow_generative_midi: state.prefs.allow_generative_midi && state.prefs.generation_policy !== 'sample_only',
+          allowed_new_instruments: allowedNewInstrumentIds(),
+          end_to_end_mix_master: !!state.prefs.end_to_end_mix_master,
+          track_overrides: Object.assign({}, state.prefs.track_overrides),
           host_audio_paths: allHost,
           vocal_paths: sources.vocal_paths,
           session_dir: sources.session_dir || undefined,
@@ -1173,6 +1240,9 @@
       state.prefs.substyle = (genreObj && genreObj.default_substyle) || Object.keys(substyles)[0] || 'psych_breakbeat';
     }
     const allSessionTracks = getSessionTracks().filter((tr) => tr && !tr.isMaster && !tr.isReturn);
+    const genericNamedTracks = allSessionTracks.filter((tr) => GENERIC_TRACK_RX.test(String(tr.name || '').trim()));
+    const sectionMarkers = Array.isArray(sess.markers) ? sess.markers.length : 0;
+    const cleanupReady = genericNamedTracks.length === 0 && (sectionMarkers > 0 || !!state.analysis);
 
     const shell = h('div.rmx-shell#hxRemixModeRoot', null,
       // Header bar
@@ -1216,10 +1286,45 @@
       h('div.rmx-grid', null,
         // Left column: all creative controls
         h('div.rmx-col', null,
-          // 0. Speed & Depth Tier (Fast Live / Medium Studio / Slow Deep Craft)
+          // Step 0: Recommended Song Cleanup & Track Prep Pass
+          h('section.rmx-card#rmxCleanupCard', null,
+            h('div.rmx-card-head', null,
+              h('h3.rmx-card-title', null, 'Step 1 · Song Cleanup & Track Audit (Recommended)'),
+              h('span.rmx-meta-pill' + (cleanupReady ? '.ok' : ''), null,
+                cleanupReady ? 'Session Ready' : 'Cleanup Recommended')),
+            h('p.rmx-card-sub', null,
+              'Ensure tracks are clearly named & grouped and sections are mapped so the remixer knows every vocal, guitar, drum, bass, and synth role.'),
+            h('div.rmx-cleanup-bar', null,
+              h('div.rmx-cleanup-chips', null,
+                h('span.rmx-meta-pill' + (genericNamedTracks.length === 0 ? '.ok' : ''), null,
+                  genericNamedTracks.length === 0
+                    ? (allSessionTracks.length + ' tracks cleanly named')
+                    : (genericNamedTracks.length + ' generic track name' + (genericNamedTracks.length === 1 ? '' : 's'))),
+                h('span.rmx-meta-pill' + ((sectionMarkers > 0 || state.analysis) ? '.ok' : ''), null,
+                  sectionMarkers > 0
+                    ? (sectionMarkers + ' section markers')
+                    : (state.analysis ? 'Sections scanned' : 'Sections not scanned')),
+                h('span.rmx-meta-pill.ok', null, vocalTrackCount + ' vocal/harmony tracks')),
+              h('div.rmx-cleanup-acts', null,
+                h('button.btn.sm.prim#rmxBtnCleanupPass', {
+                  type: 'button',
+                  disabled: state.busy,
+                  onclick: async () => {
+                    if (HX.trackOrganizer && typeof HX.trackOrganizer.autoColorAll === 'function') {
+                      try { await HX.trackOrganizer.autoColorAll(); } catch (_) {}
+                    }
+                    await scanSong();
+                  },
+                }, 'Run Cleanup & Auto-Tag'),
+                h('button.btn.sm#rmxBtnOpenOrganizer', {
+                  type: 'button',
+                  onclick: () => HX.trackOrganizer && HX.trackOrganizer.open && HX.trackOrganizer.open(),
+                }, 'Track Organizer')))),
+
+          // Speed & Quality Tier (Fast Live / Medium Studio / Extreme Release-Ready)
           h('section.rmx-card#rmxSpeedCard', null,
             h('div.rmx-card-head', null,
-              h('h3.rmx-card-title', null, 'Remix Workflow & Speed'),
+              h('h3.rmx-card-title', null, 'Remix Workflow, Speed & Quality'),
               h('span.rmx-meta-pill.ok', null,
                 (SPEED_TIERS.find((t) => t.id === state.prefs.speed_mode) || SPEED_TIERS[1]).label)),
             h('div.rmx-speed-grid#rmxSpeedMode', { role: 'group', 'aria-label': 'Remix Speed Mode' },
@@ -1238,7 +1343,68 @@
                     h('span.rmx-speed-name', null, tier.label),
                     h('span.rmx-speed-eta', null, tier.eta)),
                   h('span.rmx-speed-desc', null, tier.desc));
-              }))),
+              })),
+            h('label.rmx-check#rmxE2eMasterRow', null,
+              h('input#rmxE2eMixMaster', {
+                type: 'checkbox',
+                checked: !!state.prefs.end_to_end_mix_master,
+                onchange: (e) => {
+                  state.prefs.end_to_end_mix_master = !!e.target.checked;
+                  render();
+                },
+              }),
+              h('span', null, 'Extreme Quality: End-to-End Release-Ready Mix & Master Pass (takes longer — full gain staging, vocal balance, bus glue & true-peak mastering)'))),
+
+          // Source & Generation Policy (Sample-Only vs Hybrid vs Full Generative + Allowed Instruments)
+          h('section.rmx-card#rmxPolicyCard', null,
+            h('div.rmx-card-head', null,
+              h('h3.rmx-card-title', null, 'Source & Instrument Generation Policy'),
+              h('span.rmx-meta-pill', null,
+                state.prefs.generation_policy === 'sample_only'
+                  ? 'Samples & Overdubs Only'
+                  : (allowedNewInstrumentIds().length + ' instrument types allowed'))),
+            h('div.rmx-speed-grid#rmxGenPolicyGrid', { role: 'group', 'aria-label': 'Generation Policy' },
+              ...GENERATION_POLICIES.map((pol) => {
+                const isOn = state.prefs.generation_policy === pol.id;
+                return h('button.rmx-speed-btn' + (isOn ? '.on' : ''), {
+                  type: 'button',
+                  'aria-pressed': isOn ? 'true' : 'false',
+                  'data-policy': pol.id,
+                  onclick: () => {
+                    state.prefs.generation_policy = pol.id;
+                    if (pol.id === 'sample_only') state.prefs.allow_generative_midi = false;
+                    else if (pol.id === 'full_generative') state.prefs.allow_generative_midi = true;
+                    render();
+                  },
+                },
+                  h('span.rmx-speed-top', null, h('span.rmx-speed-name', null, pol.label)),
+                  h('span.rmx-speed-desc', null, pol.desc));
+              })),
+            state.prefs.generation_policy !== 'sample_only'
+              ? h('div.rmx-policy-sub', null,
+                  h('label.rmx-check', null,
+                    h('input#rmxAllowGenMidi', {
+                      type: 'checkbox',
+                      checked: !!state.prefs.allow_generative_midi,
+                      onchange: (e) => { state.prefs.allow_generative_midi = !!e.target.checked; render(); },
+                    }),
+                    h('span', null, 'Allow creating new Generative MIDI Instrument tracks (uncheck for audio sample-flip & overdub tracks only)')),
+                  h('span.rmx-label', null, 'Allowed New Instrument Types to Add:'),
+                  h('div.rmx-genre-chips#rmxAllowedInstGrid', null,
+                    ...ALLOWED_NEW_INSTRUMENTS.map((inst) => {
+                      const on = !!(state.prefs.allowed_new_instruments && state.prefs.allowed_new_instruments[inst.id]);
+                      return h('button.rmx-chip' + (on ? '.on' : ''), {
+                        type: 'button',
+                        'aria-pressed': on ? 'true' : 'false',
+                        'data-allow-inst': inst.id,
+                        onclick: () => {
+                          state.prefs.allowed_new_instruments[inst.id] = !on;
+                          if (inst.id === 'sample_pads') state.prefs.generate_sample_pads = !on;
+                          render();
+                        },
+                      }, (on ? '✓ ' : '+ ') + inst.label);
+                    })))
+              : null),
 
           // 1. Genre, Style & Optional Reference Track
           h('section.rmx-card#rmxGenreCard', null,
@@ -1375,8 +1541,8 @@
                   h('div.rmx-inst-info', null,
                     h('span.rmx-inst-name', null, role.label),
                     h('span.rmx-inst-note', null, role.note)),
-                  h('div.rmx-seg', { role: 'group', 'aria-label': role.label },
-                    ...ACTION_OPTIONS.map((opt) =>
+                  h('div.rmx-seg.rmx-seg-6', { role: 'group', 'aria-label': role.label },
+                    ...INSTRUMENT_ACTION_OPTIONS.map((opt) =>
                       h('button.rmx-seg-btn' + (cur === opt.id ? '.on' : ''), {
                         type: 'button',
                         'aria-pressed': cur === opt.id ? 'true' : 'false',

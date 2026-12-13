@@ -958,9 +958,8 @@ def render_sample_flip_stems(
     reverb_wet_eff = float(ref_prof.get("suggested_reverb_wet", 0.24)) if ref_prof else 0.24
     reverb_rt60 = 1.6 if speed == "fast" else (2.4 if speed == "slow" else 2.0)
     eff_loop_bars = max(2, min(16, int(loop_length_bars or (4 if speed == "fast" else 8))))
-    stems_out: list[dict[str, Any]] = []
 
-    def _emit(stem_id: str, name: str, role: str, fname: str, audio: np.ndarray) -> None:
+    def _emit(stem_id: str, name: str, role: str, fname: str, audio: np.ndarray) -> dict[str, Any]:
         import soundfile as sf
 
         buf = apply_tape_flutter(audio, sr, 0.55, 0.42) if add_flutter else audio
@@ -968,93 +967,89 @@ def render_sample_flip_stems(
         wav = out_path / fname
         sf.write(str(wav), buf.astype(np.float32), sr, subtype="PCM_24")
         pk = float(np.max(np.abs(buf))) if buf.size else 0.0
-        stems_out.append({
+        return {
             "id": stem_id,
             "name": name,
             "role": role,
             "path": str(wav),
             "peak_dbfs": round(20.0 * math.log10(max(1e-12, pk)), 2),
-        })
+        }
+
+    jobs: list[Any] = []
 
     if "reverse_pad_swells" in tech_set and pad_src is not None and actions.get("keys_pads") != "mute":
-        rev_pad = create_reverse_swell(
-            pad_src,
-            sr=sr,
-            bpm=bpm,
-            mode="pad",
-            chunk_beats=8.0 if speed == "slow" else 4.0,
-            pump_pattern=pump_pat,
-            target_rms_db=-22.5,
-        )
-        _emit("reverse_pad_swells", "Reverse Pad Swells", "reverse_pad", "06_reverse_pad_swells.wav", rev_pad)
+        def _job_rev_pad() -> dict[str, Any]:
+            rev_pad = create_reverse_swell(
+                pad_src, sr=sr, bpm=bpm, mode="pad",
+                chunk_beats=8.0 if speed == "slow" else 4.0,
+                pump_pattern=pump_pat, target_rms_db=-22.5,
+            )
+            return _emit("reverse_pad_swells", "Reverse Pad Swells", "reverse_pad", "06_reverse_pad_swells.wav", rev_pad)
+        jobs.append(_job_rev_pad)
 
     if "reverse_guitar_swells" in tech_set and fallback_melody is not None and actions.get("guitars") != "mute":
-        rev_gtr = create_reverse_swell(
-            fallback_melody,
-            sr=sr,
-            bpm=bpm,
-            mode="guitar",
-            chunk_beats=8.0 if speed == "slow" else 4.0,
-            pump_pattern=pump_pat,
-            target_rms_db=-20.5,
-        )
-        _emit("reverse_guitar_swells", "Reverse Guitar Swells", "reverse_guitar", "07_reverse_guitar_swells.wav", rev_gtr)
+        def _job_rev_gtr() -> dict[str, Any]:
+            rev_gtr = create_reverse_swell(
+                fallback_melody, sr=sr, bpm=bpm, mode="guitar",
+                chunk_beats=8.0 if speed == "slow" else 4.0,
+                pump_pattern=pump_pat, target_rms_db=-20.5,
+            )
+            return _emit("reverse_guitar_swells", "Reverse Guitar Swells", "reverse_guitar", "07_reverse_guitar_swells.wav", rev_gtr)
+        jobs.append(_job_rev_gtr)
 
     if "guitar_chops" in tech_set and fallback_melody is not None and actions.get("guitars") not in ("keep", "mute"):
-        chopped = chop_melodic_stem(
-            fallback_melody,
-            sr=sr,
-            bpm=bpm,
-            bars=bars,
-            variation=variation_amount,
-            reverse_turnarounds=(speed != "fast"),
-            target_rms_db=-16.5,
-        )
-        if match_original_levels_fx and speed != "fast":
-            chopped = apply_hall_reverb(chopped, sr=sr, rt60_s=reverb_rt60 * 0.72, wet=reverb_wet_eff * 0.62, dry=0.88, seed=108)
-        _emit("guitar_chops", "Sample-Flip Guitar", "guitar_chops", "08_sample_flip_guitar.wav", chopped)
+        def _job_gtr_chops() -> dict[str, Any]:
+            chopped = chop_melodic_stem(
+                fallback_melody, sr=sr, bpm=bpm, bars=bars,
+                variation=variation_amount, reverse_turnarounds=(speed != "fast"), target_rms_db=-16.5,
+            )
+            if match_original_levels_fx and speed != "fast":
+                chopped = apply_hall_reverb(chopped, sr=sr, rt60_s=reverb_rt60 * 0.72, wet=reverb_wet_eff * 0.62, dry=0.88, seed=108)
+            return _emit("guitar_chops", "Sample-Flip Guitar", "guitar_chops", "08_sample_flip_guitar.wav", chopped)
+        jobs.append(_job_gtr_chops)
 
     if "beat_shifted_layers" in tech_set and fallback_melody is not None and actions.get("guitars") not in ("keep", "mute"):
-        shifted = make_beat_shifted_stereo_layer(
-            fallback_melody, sr=sr, bpm=bpm, shift_beats_l=1.0, shift_beats_r=2.0, target_rms_db=-19.2
-        )
-        if speed == "slow" or match_original_levels_fx:
-            shifted = apply_hall_reverb(shifted, sr=sr, rt60_s=reverb_rt60 * 0.85, wet=reverb_wet_eff * 0.75, dry=0.84, seed=109)
-        _emit("beat_shifted_layers", "Beat-Shifted Guitar L/R", "beat_shifted", "09_beat_shifted_guitar_lr.wav", shifted)
+        def _job_beat_shifted() -> dict[str, Any]:
+            shifted = make_beat_shifted_stereo_layer(
+                fallback_melody, sr=sr, bpm=bpm, shift_beats_l=1.0, shift_beats_r=2.0, target_rms_db=-19.2,
+            )
+            if speed == "slow" or match_original_levels_fx:
+                shifted = apply_hall_reverb(shifted, sr=sr, rt60_s=reverb_rt60 * 0.85, wet=reverb_wet_eff * 0.75, dry=0.84, seed=109)
+            return _emit("beat_shifted_layers", "Beat-Shifted Guitar L/R", "beat_shifted", "09_beat_shifted_guitar_lr.wav", shifted)
+        jobs.append(_job_beat_shifted)
 
     vox_src = buckets.get("vocals")
     wants_reverb = bool(match_original_levels_fx or ("match_reverb_fx" in tech_set))
     if "vocal_chops" in tech_set and vox_src is not None and actions.get("vocals") != "mute":
-        vchop = make_vocal_chops(
-            vox_src,
-            sr=sr,
-            bpm=bpm,
-            bars=bars,
-            sections=sections,
-            variation=variation_amount,
-            ratchet_buildups=("ratchet_buildups" in tech_set),
-            target_rms_db=-16.2 if match_original_levels_fx else -17.8,
-        )
-        if wants_reverb:
-            vchop = apply_hall_reverb(vchop, sr=sr, rt60_s=reverb_rt60, wet=reverb_wet_eff, dry=0.82, seed=106)
-        _emit("vocal_chops", "Vocal & Harmony Loops", "vocal_chops", "10_vocal_sample_chops.wav", vchop)
+        def _job_vox_chops() -> dict[str, Any]:
+            vchop = make_vocal_chops(
+                vox_src, sr=sr, bpm=bpm, bars=bars, sections=sections,
+                variation=variation_amount, ratchet_buildups=("ratchet_buildups" in tech_set),
+                target_rms_db=-16.2 if match_original_levels_fx else -17.8,
+            )
+            if wants_reverb:
+                vchop = apply_hall_reverb(vchop, sr=sr, rt60_s=reverb_rt60, wet=reverb_wet_eff, dry=0.82, seed=106)
+            return _emit("vocal_chops", "Vocal & Harmony Loops", "vocal_chops", "10_vocal_sample_chops.wav", vchop)
+        jobs.append(_job_vox_chops)
 
     str_src = buckets.get("strings")
     if str_src is None and "strings_violin_loops" in tech_set:
         str_src = pad_src
     if "strings_violin_loops" in tech_set and str_src is not None and actions.get("strings") != "mute":
-        vln_layer = make_violin_swell_layers(
-            str_src,
-            sr=sr,
-            bpm=bpm,
-            bars=bars,
-            loop_bars=max(4, min(16, eff_loop_bars)),
-            target_rms_db=-23.5,
-            speed_mode=speed,
-        )
-        _emit("strings_violin_loops", "Violin & Strings Swells", "strings_swells", "11_violin_strings_swells.wav", vln_layer)
+        def _job_strings() -> dict[str, Any]:
+            vln_layer = make_violin_swell_layers(
+                str_src, sr=sr, bpm=bpm, bars=bars,
+                loop_bars=max(4, min(16, eff_loop_bars)),
+                target_rms_db=-23.5, speed_mode=speed,
+            )
+            return _emit("strings_violin_loops", "Violin & Strings Swells", "strings_swells", "11_violin_strings_swells.wav", vln_layer)
+        jobs.append(_job_strings)
 
-    return stems_out
+    if len(jobs) <= 1:
+        return [fn() for fn in jobs]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
+        return list(pool.map(lambda fn: fn(), jobs))
 
 
 def slice_stems_to_scenes(
