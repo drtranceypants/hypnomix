@@ -509,11 +509,32 @@
   { const btm = HX.$('#btnTopMono'); if (btm) btm.onclick = () => HX.toggleMonitorMono(); }
   { const bd = HX.$('#btnMonDim'); if (bd) bd.onclick = () => HX.toggleMonitorDim(); }
 
-  /* ── shared Track Search / Filter (Arrange + Mixer) ── */
+  /* ── shared Track Search & Role Filter (Arrange + Mixer) ── */
   S.ui.trackFilter = '';
+  S.ui.trackRoleFilter = 'all';
+  const TRACK_ROLE_RULES = [
+    { id: 'drums',  rx: /\b(drums?|kicks?|snares?|hihats?|hats?|claps?|perc\w*|toms?|cym\w*|overheads?|kits?|808\s*kick)/i },
+    { id: 'bass',   rx: /\b(bass\w*|808s?|sub\s*bass|reese|low\s*end)/i },
+    { id: 'keys',   rx: /\b(keys?|pianos?|rhodes|synths?|pads?|arps?|organs?|bells?|plucks?|chords?|brass)/i },
+    { id: 'guitar', rx: /\b(gtrs?|guitars?|elec\w*\s*gtr|acoustic\s*gtr|strings?|violins?|cellos?|ukuleles?)/i },
+    { id: 'vox',    rx: /\b(vox|vocals?|lead\s*vox|lead\s*vocals?|harm\w*|bgvs?|choirs?|sing\w*|rap\w*|adlibs?|speech|voices?)/i },
+    { id: 'bus',    rx: /\b(fx|risers?|sweeps?|reverbs?|delays?|aux\w*|returns?|bus\w*|sends?|amb\w*)/i },
+  ];
+  HX.classifyTrackRole = function (t) {
+    if (!t) return 'other';
+    if (t.isReturn || t.type === 'return' || t.type === 'bus' || t.kind === 'return' || t.isGroup || t.kind === 'group') return 'bus';
+    const name = String(t.name || '');
+    for (let i = 0; i < TRACK_ROLE_RULES.length; i++) {
+      if (TRACK_ROLE_RULES[i].rx.test(name)) return TRACK_ROLE_RULES[i].id;
+    }
+    return 'other';
+  };
   HX.trackMatchesFilter = function (t) {
+    if (!t || t.isMaster) return true;
+    const role = S.ui.trackRoleFilter || 'all';
+    if (role !== 'all' && HX.classifyTrackRole(t) !== role) return false;
     const q = (S.ui.trackFilter || '').trim().toLowerCase();
-    if (!q || !t || t.isMaster) return true;
+    if (!q) return true;
     return String(t.name || '').toLowerCase().includes(q);
   };
   HX.setTrackFilter = function (q) {
@@ -528,6 +549,27 @@
     if (HX.mountMixer && S.ui.view === 'mixer') HX.mountMixer();
     HX.emit('track-filter', next);
   };
+  HX.setTrackRoleFilter = function (role) {
+    const valid = ['all', 'vox', 'drums', 'bass', 'guitar', 'keys', 'bus'];
+    const next = valid.includes(role) ? role : 'all';
+    if (S.ui.trackRoleFilter === next) return;
+    S.ui.trackRoleFilter = next;
+    if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+    if (HX.mountMixer && S.ui.view === 'mixer') HX.mountMixer();
+    HX.emit('track-filter', S.ui.trackFilter || '');
+  };
+  {
+    let lastSessionKey = null;
+    if (HX.on) {
+      HX.on('session', () => {
+        const key = S.session ? (S.session.path || S.session.id || S.session.name || '') : '';
+        if (lastSessionKey !== null && key && key !== lastSessionKey && S.ui.trackRoleFilter !== 'all') {
+          S.ui.trackRoleFilter = 'all';
+        }
+        if (key) lastSessionKey = key;
+      });
+    }
+  }
 
   /* ── Discrete opt-in Generative Music Mode (off by default, toggled in Settings → Look & Feel) ── */
   HX.getGenerativeMode = function () {

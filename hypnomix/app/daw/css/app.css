@@ -3190,6 +3190,9 @@ button { cursor: default; }
 .mx-bar-grp .mx-io-toggle.on { background: var(--bg3); color: var(--tx0); box-shadow: 0 0 0 1px var(--line2) inset; }
 .mx-bar-grp .mx-solo-clr.on { background: #5aa8ff; color: #04121f; font-weight: 650; }
 .mx-bar-grp .mx-mute-clr.on { background: var(--acc); color: var(--acc-ink); font-weight: 650; }
+.mx-role-grp .mx-role-btn { padding: 0 5px; }
+.mx-role-grp .mx-role-btn.on:not([data-role="all"]) { background: var(--acc); color: var(--acc-ink); font-weight: 650; box-shadow: none; }
+.mx-role-grp .mx-role-btn.mx-role-empty { opacity: 0.36; cursor: default; }
 .mx-bar .mx-bar-right,
 .sg-bar .mx-bar-right { margin-left: auto; display: flex; align-items: center; gap: var(--s2); flex-shrink: 0; }
 .mx-bar .mx-bar-btn,

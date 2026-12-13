@@ -260,6 +260,83 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
             self.assertEqual(mh_res["afterP"], min(127, mh_res["beforeP"] + 12))
             self.assertEqual(mh_res["undoneP"], mh_res["beforeP"])
 
+            # 10. MIDI Humanize live midi_note_edit op + noteId preservation + HX.promptDialog prefill
+            mh_meta = page.evaluate("""async () => {
+                const HX = window.HX;
+                let capturedOp = null;
+                const origCommit = HX.commit;
+                HX.commit = async (label, ops) => {
+                    capturedOp = (ops && ops[0]) || null;
+                    return origCommit.call(HX, label, ops);
+                };
+                try {
+                    HX.midiHumanize.open();
+                    const tr = HX.S.session.tracks.find(t => t && t.kind === 'midi');
+                    const clip = tr && tr.clips && tr.clips.find(c => c.notes && c.notes.length);
+                    if (clip && clip.notes && clip.notes[0]) {
+                        clip.notes[0].noteId = 'nid-test-42';
+                        clip.notes[0].channel = 3;
+                    }
+                    HX.select(tr.id, clip.id);
+                    const octDown = document.getElementById('hxMhOctDownBtn');
+                    if (octDown) octDown.click();
+                    await new Promise(r => setTimeout(r, 80));
+                    const pRes = {};
+                    const pr = HX.promptDialog({ title: 'Test Rename', value: 'My Track', confirmLabel: 'Save Name' });
+                    await new Promise(r => setTimeout(r, 30));
+                    const inp = document.querySelector('#hxPromptDialogInput');
+                    const okBtn = document.querySelector('#hxPromptDialogOk');
+                    pRes.prefill = inp ? inp.value : null;
+                    pRes.okText = okBtn ? okBtn.textContent.trim() : null;
+                    if (okBtn) okBtn.click();
+                    pRes.returned = await pr;
+                    return {
+                        editsLen: capturedOp && capturedOp.after && Array.isArray(capturedOp.after.edits) ? capturedOp.after.edits.length : 0,
+                        keptNoteId: clip.notes[0].noteId,
+                        keptChannel: clip.notes[0].channel,
+                        pRes,
+                    };
+                } finally {
+                    HX.commit = origCommit;
+                }
+            }""")
+            self.assertGreater(mh_meta["editsLen"], 0)
+            self.assertEqual(mh_meta["keptNoteId"], "nid-test-42")
+            self.assertEqual(mh_meta["keptChannel"], 3)
+            self.assertEqual(mh_meta["pRes"]["prefill"], "My Track")
+            self.assertEqual(mh_meta["pRes"]["okText"], "Save Name")
+            self.assertEqual(mh_meta["pRes"]["returned"], "My Track")
+
+            # 7. Mixer Console Instant Role Filter Pills (Wave 50)
+            role_res = page.evaluate("""async () => {
+                const HX = window.HX;
+                if (HX.midiHumanize) HX.midiHumanize.close();
+                if (HX.setView) HX.setView('mixer');
+                await new Promise(r => setTimeout(r, 120));
+                const allStrips = document.querySelectorAll('.view-mixer .strip:not(.master)').length;
+                const cGtr = HX.classifyTrackRole({ name: 'Lead Guitar' });
+                const cKeys = HX.classifyTrackRole({ name: 'Lead Synth' });
+                const cVox = HX.classifyTrackRole({ name: 'Lead Vocal' });
+                const cDrums = HX.classifyTrackRole({ name: 'Drums 01' });
+                const voxBtn = document.querySelector('#mxRoleFilter button[data-role="vox"]');
+                if (voxBtn && !voxBtn.disabled) voxBtn.click();
+                await new Promise(r => setTimeout(r, 100));
+                const voxStrips = document.querySelectorAll('.view-mixer .strip:not(.master)').length;
+                const voxBtnAfter = document.querySelector('#mxRoleFilter button[data-role="vox"]');
+                const voxActive = !!(voxBtnAfter && voxBtnAfter.classList.contains('on'));
+                if (voxBtnAfter) voxBtnAfter.click();
+                await new Promise(r => setTimeout(r, 100));
+                const restoredStrips = document.querySelectorAll('.view-mixer .strip:not(.master)').length;
+                return { allStrips, voxStrips, voxActive, restoredStrips, cGtr, cKeys, cVox, cDrums };
+            }""")
+            self.assertEqual(role_res["cGtr"], "guitar")
+            self.assertEqual(role_res["cKeys"], "keys")
+            self.assertEqual(role_res["cVox"], "vox")
+            self.assertEqual(role_res["cDrums"], "drums")
+            self.assertTrue(role_res["voxActive"])
+            self.assertLess(role_res["voxStrips"], role_res["allStrips"])
+            self.assertEqual(role_res["restoredStrips"], role_res["allStrips"])
+
             self.assertEqual(errors, [], f"Console/page errors during v1.8.0 studio tools E2E: {errors}")
         finally:
             ctx.close()

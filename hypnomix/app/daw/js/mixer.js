@@ -1352,6 +1352,50 @@
     }, '+ Return');
     const addGrp = h('div.mx-bar-grp', { role: 'group', 'aria-label': 'Add channels' }, addTrkBtn, addRetBtn);
 
+    const activeRole = (S.ui && S.ui.trackRoleFilter) || 'all';
+    const roleCounts = { vox: 0, drums: 0, bass: 0, guitar: 0, keys: 0, bus: 0 };
+    if (S.session && HX.classifyTrackRole) {
+      (S.session.tracks || []).forEach((t) => {
+        if (!t || t.isMaster || isHiddenInMixer(t)) return;
+        const r = HX.classifyTrackRole(t);
+        if (roleCounts[r] != null) roleCounts[r]++;
+      });
+      (S.session.returns || []).forEach((t) => {
+        if (!t || t.isMaster) return;
+        roleCounts.bus++;
+      });
+    }
+    const roleDefs = [
+      { id: 'all',    label: 'All',   title: 'Show all channels' },
+      { id: 'vox',    label: 'Vox',   title: 'Filter to Vocals' },
+      { id: 'drums',  label: 'Drums', title: 'Filter to Drums & Percussion' },
+      { id: 'bass',   label: 'Bass',  title: 'Filter to Bass & 808' },
+      { id: 'guitar', label: 'Gtr',   title: 'Filter to Guitars & Strings' },
+      { id: 'keys',   label: 'Keys',  title: 'Filter to Keys & Synths' },
+      { id: 'bus',    label: 'Bus',   title: 'Filter to Buses & Returns' },
+    ];
+    const roleBtns = roleDefs.map((rd) => {
+      const isOn = activeRole === rd.id;
+      const cnt = rd.id === 'all' ? null : (roleCounts[rd.id] || 0);
+      const isEmpty = rd.id !== 'all' && cnt === 0 && !isOn;
+      const tip = rd.id === 'all'
+        ? rd.title
+        : (rd.title + ' (' + cnt + (cnt === 1 ? ' channel)' : ' channels)') + (isOn ? ' · click again to show all' : ''));
+      return h('button.btn.ghost.mx-bar-btn.mx-sec-btn.mx-role-btn' + (isOn ? '.on' : '') + (isEmpty ? '.mx-role-empty' : ''), {
+        type: 'button',
+        'data-role': rd.id,
+        'aria-pressed': String(isOn),
+        disabled: isEmpty ? true : undefined,
+        title: tip,
+        'data-info': tip,
+        onclick: () => {
+          if (!HX.setTrackRoleFilter) return;
+          HX.setTrackRoleFilter(isOn && rd.id !== 'all' ? 'all' : rd.id);
+        },
+      }, rd.label);
+    });
+    const roleGrp = h('div.mx-bar-grp.mx-role-grp#mxRoleFilter', { role: 'group', 'aria-label': 'Filter mixer by instrument role' }, ...roleBtns);
+
     const streamAddEl = (HX.streamOut && HX.streamOut.available() && !HX.streamOut.findBus()) ? HX.streamOut.renderAddButton() : null;
     const resetPkBtn = h('button.btn.ghost.mx-bar-btn', {
       type: 'button',
@@ -1359,7 +1403,7 @@
       onclick: () => HX.resetPeaks && HX.resetPeaks(),
     }, 'Reset peaks');
     const mxBar = h('div.mx-bar', null,
-      widthCtl, secGrp, ioTog, dBtn, cpuBtn, xfTog, safetyGrp,
+      widthCtl, secGrp, roleGrp, ioTog, dBtn, cpuBtn, xfTog, safetyGrp,
       h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
       addGrp, streamAddEl, resetPkBtn);
     const mxRow = h('div.mx-row.mx-strips');
