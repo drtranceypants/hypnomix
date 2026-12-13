@@ -613,6 +613,59 @@ class TestDawRemixModeBackend(unittest.TestCase):
         self.assertEqual(r_studio["sampler_pad_count"], 16)
         self.assertTrue(r_studio["humanized_pitch_timing"])
 
+    def test_staged_intro_outro_sparse_micro_and_24bit_master_preservation(self):
+        import numpy as np
+        import soundfile as sf
+        from hypnomix.app import daw_remix as DR
+        from hypnomix.app import daw_sample_flip as DSF
+
+        sr = 22050
+        bpm = 120.0
+        bars = 12
+        bar_samps = int(round((4.0 * 60.0 / bpm) * sr))
+        t = np.arange(bars * bar_samps, dtype=np.float64) / sr
+        tone = np.stack([0.35 * np.sin(2.0 * np.pi * 220.0 * t), 0.35 * np.sin(2.0 * np.pi * 222.0 * t)], axis=1)
+
+        # Staged intro/outro silences bars 0-3 on guitar_chops while keeping mid-song full
+        staged_chops = DSF.apply_staged_intro_outro(tone, sr=sr, bpm=bpm, bars=bars, role="guitar_chops")
+        self.assertLess(float(np.max(np.abs(staged_chops[: bar_samps * 4]))), 1e-6)
+        self.assertGreater(float(np.max(np.abs(staged_chops[bar_samps * 5 : bar_samps * 7]))), 0.30)
+        self.assertLess(float(np.max(np.abs(staged_chops[bar_samps * 10 :]))), 1e-6)
+
+        # Sparse micro-sample gate leaves breathing bars silent and keeps turnaround bars (bar 3, 7, 11) full
+        sparse = DSF.apply_sparse_micro_gate(tone, sr=sr, bpm=bpm, bars=bars)
+        self.assertLess(float(np.max(np.abs(sparse[:bar_samps]))), 1e-6)
+        self.assertGreater(float(np.max(np.abs(sparse[bar_samps * 3 + 1000 : bar_samps * 4 - 1000]))), 0.30)
+
+        # End-to-end mix/master preserves PCM_24 subtype instead of silently downgrading to PCM_16
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            gtr_wav = td_path / "Electric_Guitar.wav"
+            sf.write(str(gtr_wav), tone[: sr * 4].astype(np.float32), sr, subtype="PCM_24")
+            remix = DR.build_remix({
+                "genre": "sample_flip",
+                "bpm": 120,
+                "bars": 12,
+                "generation_policy": "sample_only",
+                "staged_intro_outro": True,
+                "sparse_micro_samples": True,
+                "end_to_end_mix_master": True,
+            })
+            res = DR.render_blended_stems({
+                "remix": remix,
+                "render_engine": "dsp",
+                "sr": sr,
+                "out_dir": str(td_path / "out_24bit"),
+                "host_audio_paths": [str(gtr_wav)],
+                "techniques": ["reverse_guitar_swells", "guitar_chops"],
+                "end_to_end_mix_master": True,
+            })
+            self.assertTrue(res.get("ok"))
+            self.assertGreaterEqual(len(res.get("stems", [])), 1)
+            for st in res["stems"]:
+                info = sf.info(str(st["path"]))
+                self.assertEqual(info.subtype, "PCM_24", st)
+
 
 class TestRemixModeFrontendContracts(unittest.TestCase):
     def test_js_syntax_and_index_wiring(self):

@@ -6353,6 +6353,16 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 ref_prof_eff = DSF.analyze_reference_track(str(body.get("reference_track_path")))
 
             gen_policy_pre = str(body.get("generation_policy") or remix.get("generation_policy") or "hybrid").strip().lower()
+            staged_io_eff = bool(
+                body.get("staged_intro_outro")
+                if "staged_intro_outro" in body
+                else remix.get("staged_intro_outro", True)
+            )
+            sparse_micro_eff = bool(
+                body.get("sparse_micro_samples")
+                if "sparse_micro_samples" in body
+                else remix.get("sparse_micro_samples", True)
+            )
             flip_stems = DSF.render_sample_flip_stems(
                 remix=remix,
                 techniques=active_techs,
@@ -6367,6 +6377,8 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 match_original_levels_fx=match_fx_eff,
                 speed_mode=speed_eff,
                 reference_profile=ref_prof_eff if isinstance(ref_prof_eff, dict) else None,
+                staged_intro_outro=staged_io_eff,
+                sparse_micro_samples=sparse_micro_eff,
             )
             if flip_stems:
                 stems_list.extend(flip_stems)
@@ -6547,6 +6559,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                         p = st.get("path")
                         if not p or not Path(p).is_file():
                             continue
+                        info_m = sf.info(str(p))
                         audio, srate = sf.read(str(p), always_2d=True)
                         if audio.size == 0:
                             continue
@@ -6556,7 +6569,8 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                         peak = float(np.max(np.abs(audio)))
                         if peak > ceiling_lin:
                             audio = np.tanh(audio / ceiling_lin) * ceiling_lin
-                        sf.write(str(p), audio.astype(np.float32), int(srate))
+                        out_audio = audio[:, 0] if info_m.channels == 1 else audio
+                        sf.write(str(p), out_audio.astype(np.float32), int(srate), subtype=info_m.subtype or "PCM_24")
                         st["mastered"] = True
                         stems_mastered += 1
                 except Exception:

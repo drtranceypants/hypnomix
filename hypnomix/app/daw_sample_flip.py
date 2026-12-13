@@ -877,6 +877,85 @@ def _classify_stem_path(path_str: str) -> str:
     return "other"
 
 
+def apply_staged_intro_outro(
+    audio: np.ndarray,
+    sr: int,
+    bpm: float,
+    bars: int,
+    role: str,
+) -> np.ndarray:
+    """Layer companion stems IN gradually across the intro and OUT across the outro."""
+    buf = _to_stereo_f64(audio)
+    n = len(buf)
+    if n == 0 or bars < 8 or bpm <= 0:
+        return buf
+    bar_samps = max(1, int(round((4.0 * 60.0 / float(bpm)) * sr)))
+    r = str(role or "").lower()
+    if r in ("reverse_pad", "strings_swells"):
+        in_start_b, in_len_b, out_margin_b, out_len_b = 0, 2, 0, 2
+    elif r in ("reverse_guitar", "beat_shifted"):
+        in_start_b, in_len_b, out_margin_b, out_len_b = 2, 2, 1, 2
+    else:
+        # guitar_chops, vocal_chops, and other rhythmic/melodic accents enter last & exit earliest
+        in_start_b, in_len_b, out_margin_b, out_len_b = 4, 1, 2, 2
+
+    if in_start_b + in_len_b + out_margin_b + out_len_b >= bars:
+        return buf
+
+    env = np.ones(n, dtype=np.float64)
+    i0 = min(n, in_start_b * bar_samps)
+    i1 = min(n, (in_start_b + in_len_b) * bar_samps)
+    if i0 > 0:
+        env[:i0] = 0.0
+    if i1 > i0:
+        t = np.linspace(0.0, math.pi, i1 - i0, dtype=np.float64)
+        env[i0:i1] = 0.5 * (1.0 - np.cos(t))
+
+    o_end = max(0, n - out_margin_b * bar_samps)
+    o_start = max(i1, o_end - out_len_b * bar_samps)
+    if o_end < n:
+        env[o_end:] = 0.0
+    if o_end > o_start:
+        t = np.linspace(0.0, math.pi, o_end - o_start, dtype=np.float64)
+        env[o_start:o_end] *= 0.5 * (1.0 + np.cos(t))
+
+    return buf * env[:, None]
+
+
+def apply_sparse_micro_gate(
+    audio: np.ndarray,
+    sr: int,
+    bpm: float,
+    bars: int,
+) -> np.ndarray:
+    """Keep micro-samples sparse and breathing (keep turnarounds & accent bars, soften busy bars)."""
+    buf = _to_stereo_f64(audio)
+    n = len(buf)
+    if n == 0 or bars < 8 or bpm <= 0:
+        return buf
+    bar_samps = max(1, int(round((4.0 * 60.0 / float(bpm)) * sr)))
+    ramp = max(16, min(bar_samps // 8, int(round(0.025 * sr))))
+    env = np.zeros(n, dtype=np.float64)
+    for b in range(bars):
+        # Keep every 4th turnaround bar (3, 7, 11...) and every 4-bar phrase answer (1, 5, 9...) at 0.72
+        mod = b % 4
+        gain = 1.0 if mod == 3 else (0.72 if mod == 1 else 0.0)
+        if gain <= 0.0:
+            continue
+        s0 = b * bar_samps
+        s1 = min(n, (b + 1) * bar_samps)
+        if s0 >= n or s1 <= s0:
+            break
+        seg = np.full(s1 - s0, gain, dtype=np.float64)
+        r_len = min(ramp, len(seg) // 2)
+        if r_len > 1:
+            t_in = 0.5 * (1.0 - np.cos(np.linspace(0.0, math.pi, r_len, dtype=np.float64)))
+            seg[:r_len] *= t_in
+            seg[-r_len:] *= t_in[::-1]
+        env[s0:s1] = seg
+    return buf * env[:, None]
+
+
 def render_sample_flip_stems(
     remix: dict[str, Any],
     techniques: list[str] | set[str],
@@ -891,6 +970,8 @@ def render_sample_flip_stems(
     match_original_levels_fx: bool = True,
     speed_mode: str = "medium",
     reference_profile: dict[str, Any] | None = None,
+    staged_intro_outro: bool = True,
+    sparse_micro_samples: bool = True,
 ) -> list[dict[str, Any]]:
     """Render requested sample-flip, reverse-swell, and violin/strings WAV stems from host audio."""
     tech_set = {str(t).strip().lower() for t in (techniques or [])}
@@ -965,6 +1046,10 @@ def render_sample_flip_stems(
         import soundfile as sf
 
         buf = apply_tape_flutter(audio, sr, 0.55, 0.42) if add_flutter else audio
+        if sparse_micro_samples and role in ("guitar_chops", "vocal_chops"):
+            buf = apply_sparse_micro_gate(buf, sr=sr, bpm=bpm, bars=bars)
+        if staged_intro_outro:
+            buf = apply_staged_intro_outro(buf, sr=sr, bpm=bpm, bars=bars, role=role)
         buf = fade_edges(buf, sr, 10.0, 16.0)
         wav = out_path / fname
         sf.write(str(wav), buf.astype(np.float32), sr, subtype="PCM_24")
