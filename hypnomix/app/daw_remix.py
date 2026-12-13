@@ -5602,6 +5602,11 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     fx_sparsity = str(body.get("fx_sparsity") or "balanced").strip().lower()
     if fx_sparsity not in ("subtle", "balanced", "dramatic"):
         fx_sparsity = "balanced"
+    preserve_editable_tracks = bool(body.get("preserve_editable_tracks", True))
+    companion_balance = str(body.get("companion_balance") or "tucked").strip().lower()
+    if companion_balance not in ("tucked", "balanced", "replace"):
+        companion_balance = "tucked"
+    custom_prompt = str(body.get("custom_prompt") or "").strip()[:500]
     selective_fx_plan = _build_selective_fx_plan(
         sections=sections,
         selective_fx=selective_fx,
@@ -5627,6 +5632,9 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "fx_target_scope": fx_target_scope,
         "fx_sparsity": fx_sparsity,
         "selective_fx_plan": selective_fx_plan,
+        "preserve_editable_tracks": preserve_editable_tracks,
+        "companion_balance": companion_balance,
+        "custom_prompt": custom_prompt,
         "blueprint": bp,
         "bar_chords": bp["bar_chords"],
         "half_bar_chords": bp["half_bar_chords"],

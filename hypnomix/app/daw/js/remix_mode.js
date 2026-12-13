@@ -297,6 +297,9 @@
       },
       fx_target_scope: 'per_section_smart',
       fx_sparsity: 'balanced',
+      preserve_editable_tracks: true,
+      companion_balance: 'tucked',
+      custom_prompt: '',
       placement_mode: 'append_after',
       add_to_session_scenes: true,
       generate_sample_pads: false,
@@ -776,6 +779,9 @@
       selective_fx: activeSelectiveFxIds(),
       fx_target_scope: state.prefs.fx_target_scope || 'per_section_smart',
       fx_sparsity: state.prefs.fx_sparsity || 'balanced',
+      preserve_editable_tracks: !!state.prefs.preserve_editable_tracks,
+      companion_balance: state.prefs.companion_balance || 'tucked',
+      custom_prompt: String(state.prefs.custom_prompt || '').trim(),
       instrument_actions: Object.assign({}, state.prefs.instrument_actions),
       keep_vocal_harmonies: state.prefs.keep_vocal_harmonies,
       untouched_track_ids: state.prefs.untouched_track_ids.slice(),
@@ -1016,11 +1022,12 @@
       vocal_chops: '#ec4899',
       strings_swells: '#a855f7',
     };
+    const bal = String(state.prefs.companion_balance || 'tucked');
     const roleFaderDb = {
-      drums: -1.5,
-      sub_bass: -3.0,
-      wobble_bass: -3.5,
-      pad: -6.0,
+      drums: bal === 'tucked' ? -7.0 : (bal === 'balanced' ? -3.5 : -1.5),
+      sub_bass: bal === 'tucked' ? -8.5 : (bal === 'balanced' ? -4.5 : -3.0),
+      wobble_bass: bal === 'tucked' ? -7.5 : (bal === 'balanced' ? -4.5 : -3.5),
+      pad: -6.5,
       fx: -6.5,
       reverse_pad: -7.5,
       reverse_guitar: -6.5,
@@ -1029,6 +1036,92 @@
       vocal_chops: -5.0,
       strings_swells: -8.5,
     };
+
+    // 1) Non-destructive clip copy for open live sessions (keeps every vocal harmony & band track individually editable with zero shared-bus bleed)
+    const toolsList = Array.isArray(M && M.tools) ? M.tools : [];
+    if (
+      state.prefs.preserve_editable_tracks &&
+      state.prefs.placement_mode === 'append_after' &&
+      startBar > 1 &&
+      M && typeof M.call === 'function' &&
+      toolsList.includes('region_copy_to_bbt')
+    ) {
+      const origTracks = getSessionTracks().filter((tr) => tr && !tr.isMaster && !tr.isReturn && !tr.mute && !/^R\d+\s*[·\-]/i.test(String(tr.name || '')));
+      for (let ti = 0; ti < origTracks.length; ti++) {
+        const tr = origTracks[ti];
+        const clips = Array.isArray(tr.clips) ? tr.clips : [];
+        for (let ci = 0; ci < clips.length; ci++) {
+          const cl = clips[ci];
+          if (!cl || !cl.id || cl.muted || cl.generated) continue;
+          const origBar = Math.max(1, Math.floor((Number(cl.start) || 0) / 4) + 1);
+          const destBar = startBar + origBar - 1;
+          try {
+            await M.call('region_copy_to_bbt', {
+              regionId: String(cl.id),
+              targetTrackId: String(tr.id),
+              bar: destBar,
+              beat: 1,
+              tick: 0,
+            });
+          } catch (_) {}
+        }
+      }
+    }
+
+    // 2) Real editable MIDI tracks for added companion instruments (HypnoBass / HypnoMix Synth) when allow_generative_midi is ON
+    const midiCreatedRoles = new Set();
+    if (
+      state.prefs.allow_generative_midi &&
+      state.prefs.generation_policy !== 'sample_only' &&
+      M && typeof M.call === 'function' &&
+      toolsList.includes('midi_note_import_json_to_new_region_bbt') &&
+      Array.isArray(remix && remix.tracks)
+    ) {
+      const midiPluginByRole = {
+        sub_bass: 'vst3:717367CF5F4A6D5D998D97AE23DC353D',
+        wobble_bass: 'vst3:717367CF5F4A6D5D998D97AE23DC353D',
+        pad: 'lv2:urn:hypnomix:synth',
+      };
+      for (let mi = 0; mi < remix.tracks.length; mi++) {
+        const mt = remix.tracks[mi];
+        if (!mt || mt.muted_by_default || !Array.isArray(mt.notes) || !mt.notes.length) continue;
+        const mRole = String(mt.role || '').toLowerCase();
+        const plugUri = midiPluginByRole[mRole];
+        if (!plugUri) continue;
+        const mName = prefix + (mt.name || mRole) + ' (MIDI)';
+        try {
+          await M.call('tracks_add', { type: 'midi', count: 1, name: mName, insert: 'end' });
+          const tlM = await M.call('tracks_list');
+          const listM = (tlM && tlM.tracks) || tlM || [];
+          let mTid = null;
+          for (let k = listM.length - 1; k >= 0; k--) {
+            if (listM[k] && listM[k].name === mName) { mTid = String(listM[k].id); break; }
+          }
+          if (!mTid) continue;
+          if (toolsList.includes('plugins_add')) {
+            try { await M.call('plugins_add', { track: mTid, plugin: plugUri }); } catch (_) {}
+          }
+          const notesPayload = mt.notes.map((n) => ({
+            pitch: Number(n.pitch) || 48,
+            start_beat: Number(n.start != null ? n.start : (n.t || 0)),
+            duration_beats: Math.max(0.125, Number(n.dur != null ? n.dur : (n.len || 0.5))),
+            velocity: Math.max(1, Math.min(127, Number(n.vel) || 96)),
+          }));
+          await M.call('midi_note_import_json_to_new_region_bbt', {
+            trackId: mTid,
+            bar: startBar,
+            beat: 1,
+            tick: 0,
+            name: mName,
+            notes_json: JSON.stringify(notesPayload),
+          });
+          if (toolsList.includes('track_set_fader_db') && roleFaderDb[mRole] != null) {
+            try { await M.call('track_set_fader_db', { id: mTid, db: roleFaderDb[mRole] }); } catch (_) {}
+          }
+          midiCreatedRoles.add(mRole);
+        } catch (_) {}
+      }
+    }
 
     const stemIdToTrackId = {};
     let tracksAdded = 0;
@@ -1537,6 +1630,27 @@
                   h('span.rmx-speed-top', null, h('span.rmx-speed-name', null, pol.label)),
                   h('span.rmx-speed-desc', null, pol.desc));
               })),
+            h('label.rmx-check', null,
+              h('input#rmxPreserveEditable', {
+                type: 'checkbox',
+                checked: !!state.prefs.preserve_editable_tracks,
+                onchange: (e) => { state.prefs.preserve_editable_tracks = !!e.target.checked; render(); },
+              }),
+              h('span', null, 'Keep original vocal, harmony & band tracks individually editable (non-destructive copy, zero shared-bus bleed)')),
+            h('div.rmx-field', null,
+              h('span.rmx-label', null, 'New Companion Instrument Balance'),
+              h('div.rmx-seg#rmxCompanionBalance', { role: 'group', 'aria-label': 'Companion Balance' },
+                ...[
+                  { id: 'tucked', label: 'Tucked Under Original' },
+                  { id: 'balanced', label: 'Balanced Blend' },
+                  { id: 'replace', label: 'Replace Original' },
+                ].map((opt) =>
+                  h('button.rmx-seg-btn' + (state.prefs.companion_balance === opt.id ? '.on' : ''), {
+                    type: 'button',
+                    'aria-pressed': state.prefs.companion_balance === opt.id ? 'true' : 'false',
+                    'data-balance': opt.id,
+                    onclick: () => { state.prefs.companion_balance = opt.id; render(); },
+                  }, opt.label)))),
             state.prefs.generation_policy !== 'sample_only'
               ? h('div.rmx-policy-sub', null,
                   h('label.rmx-check', null,
@@ -1604,6 +1718,14 @@
                 },
                   ...Object.values(substyles).map((sub) =>
                     h('option', { value: sub.id, selected: sub.id === state.prefs.substyle }, sub.label || sub.id))))),
+            h('div.rmx-ref-box', null,
+              h('span.rmx-label', null, 'Custom Vibe / Style Direction (Optional)'),
+              h('input.rmx-input#rmxCustomPrompt', {
+                type: 'text',
+                value: state.prefs.custom_prompt || '',
+                placeholder: 'e.g. warm indie-folk harmonies with tape reverb, dusty late-night boom-bap, euphoric club drop…',
+                oninput: (e) => { state.prefs.custom_prompt = e.target.value; },
+              })),
             h('div.rmx-ref-box', null,
               h('span.rmx-label', null,
                 h('span', null, 'Reference Track (Optional — steer the remix toward another song\'s sound)'),
