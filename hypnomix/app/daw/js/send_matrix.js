@@ -53,14 +53,17 @@
       if (HX.toast) HX.toast(label + ': add a Compressor on "' + dst.name + '" first to key sidechain', 2800);
       return;
     }
-    if (typeof HX.refuseEdit === 'function' && HX.refuseEdit('Route sidechain')) return;
+    if (typeof HX.editBlocked === 'function' && HX.editBlocked()) {
+      if (HX.refuseEdit) HX.refuseEdit([]);
+      return;
+    }
     if (typeof HX.edit === 'function') {
       const ok = HX.edit({ trackId: dst.id, param: 'sidechain', key: pi }, { source: src.id, tap: 'pre_fader' });
       if (ok !== false && HX.toast) HX.toast('Sidechain routed: ' + src.name + ' → ' + dst.name + ' (undoable)', 2400);
     }
   }
 
-  function resetAllSends() {
+  async function resetAllSends() {
     const sess = HX.S && HX.S.session;
     if (!sess || !Array.isArray(sess.tracks)) return;
     const ops = [];
@@ -75,9 +78,12 @@
       if (HX.toast) HX.toast('All sends are already at -∞ dB', 1800);
       return;
     }
-    if (typeof HX.refuseEdit === 'function' && HX.refuseEdit('Reset sends')) return;
+    if (typeof HX.editBlocked === 'function' && HX.editBlocked()) {
+      if (HX.refuseEdit) HX.refuseEdit([]);
+      return;
+    }
     if (typeof HX.commit === 'function') {
-      const res = HX.commit('Reset all sends', ops, 'you');
+      const res = await HX.commit('Reset all sends', ops, 'you');
       if (res === false) return;
     } else if (typeof HX.edit === 'function') {
       ops.forEach((op) => HX.edit({ trackId: op.trackId, param: 'send', key: op.key }, op.after));
@@ -86,7 +92,7 @@
     render();
   }
 
-  function setAllPostFader() {
+  async function setAllPostFader() {
     const sess = HX.S && HX.S.session;
     if (!sess || !Array.isArray(sess.tracks)) return;
     const ops = [];
@@ -101,9 +107,12 @@
       if (HX.toast) HX.toast('All sends are already Post-Fader', 1800);
       return;
     }
-    if (typeof HX.refuseEdit === 'function' && HX.refuseEdit('Set sends Post-Fader')) return;
+    if (typeof HX.editBlocked === 'function' && HX.editBlocked()) {
+      if (HX.refuseEdit) HX.refuseEdit([]);
+      return;
+    }
     if (typeof HX.commit === 'function') {
-      const res = HX.commit('Set all sends Post-Fader', ops, 'you');
+      const res = await HX.commit('Set all sends Post-Fader', ops, 'you');
       if (res === false) return;
     } else if (typeof HX.edit === 'function') {
       ops.forEach((op) => HX.edit({ trackId: op.trackId, param: 'sendPos', key: op.key }, true));

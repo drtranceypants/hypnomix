@@ -8,12 +8,12 @@
   const h = HX.h;
 
   const ROLES = [
-    { role: 'Drums',  color: '#f43f5e', rx: /\b(drum|kick|snare|hat|hihat|clap|perc|tom|cym|oh|overhead|kit|808\s*kick)\b/i },
-    { role: 'Bass',   color: '#f59e0b', rx: /\b(bass|808|sub|reese|low\s*end)\b/i },
-    { role: 'Vocals', color: '#10b981', rx: /\b(vox|vocal|lead|harm|harmony|bgv|choir|sing|rap|adlib|speech|voice)\b/i },
-    { role: 'Keys',   color: '#38bdf8', rx: /\b(key|keys|piano|rhodes|synth|pad|arp|organ|bell|pluck|chord|brass)\b/i },
-    { role: 'Guitar', color: '#a855f7', rx: /\b(gtr|guitar|elec|acoustic|string|violin|cello|ukulele)\b/i },
-    { role: 'FX/Bus', color: '#94a3b8', rx: /\b(fx|riser|sweep|rev|reverb|delay|aux|return|bus|send|amb)\b/i },
+    { role: 'Drums',  color: '#f43f5e', rx: /\b(drums?|kicks?|snares?|hihats?|hats?|claps?|perc\w*|toms?|cym\w*|overheads?|kits?|808\s*kick)/i },
+    { role: 'Bass',   color: '#f59e0b', rx: /\b(bass\w*|808s?|sub\s*bass|reese|low\s*end)/i },
+    { role: 'Keys',   color: '#38bdf8', rx: /\b(keys?|pianos?|rhodes|synths?|pads?|arps?|organs?|bells?|plucks?|chords?|brass)/i },
+    { role: 'Guitar', color: '#a855f7', rx: /\b(gtrs?|guitars?|elec\w*\s*gtr|acoustic\s*gtr|strings?|violins?|cellos?|ukuleles?)/i },
+    { role: 'Vocals', color: '#10b981', rx: /\b(vox|vocals?|lead\s*vox|lead\s*vocals?|harm\w*|bgvs?|choirs?|sing\w*|rap\w*|adlibs?|speech|voices?)/i },
+    { role: 'FX/Bus', color: '#94a3b8', rx: /\b(fx|risers?|sweeps?|reverbs?|delays?|aux\w*|returns?|bus\w*|sends?|amb\w*)/i },
   ];
 
   const PALETTES = {
@@ -42,8 +42,11 @@
     return all.filter((t) => t && !t.isMaster);
   }
 
-  function autoColorAll() {
-    if (typeof HX.refuseEdit === 'function' && HX.refuseEdit('Auto-color tracks')) return;
+  async function autoColorAll() {
+    if (typeof HX.editBlocked === 'function' && HX.editBlocked()) {
+      if (HX.refuseEdit) HX.refuseEdit([]);
+      return;
+    }
     const tracks = editableTracks();
     const ops = [];
     tracks.forEach((tr) => {
@@ -57,7 +60,7 @@
       return;
     }
     if (typeof HX.commit === 'function') {
-      const ok = HX.commit('Auto-color tracks (' + (PALETTES[state.palette] || PALETTES.studio).label + ')', ops, 'you');
+      const ok = await HX.commit('Auto-color tracks (' + (PALETTES[state.palette] || PALETTES.studio).label + ')', ops, 'you');
       if (ok === false) return;
     } else if (typeof HX.edit === 'function') {
       ops.forEach((op) => HX.edit({ trackId: op.trackId, param: 'color' }, op.after));
@@ -68,8 +71,11 @@
     render();
   }
 
-  function clearAllFlag(param, label) {
-    if (typeof HX.refuseEdit === 'function' && HX.refuseEdit(label)) return;
+  async function clearAllFlag(param, label) {
+    if (typeof HX.editBlocked === 'function' && HX.editBlocked()) {
+      if (HX.refuseEdit) HX.refuseEdit([]);
+      return;
+    }
     const tracks = editableTracks();
     const ops = [];
     tracks.forEach((tr) => {
@@ -82,7 +88,7 @@
       return;
     }
     if (typeof HX.commit === 'function') {
-      const ok = HX.commit(label, ops, 'you');
+      const ok = await HX.commit(label, ops, 'you');
       if (ok === false) return;
     } else if (typeof HX.edit === 'function') {
       ops.forEach((op) => HX.edit({ trackId: op.trackId, param }, false));
@@ -175,7 +181,7 @@
     if (e.key === 'Escape' && state.open && !isTextEditable) {
       if (HX.modalOpen && HX.modalOpen()) return;
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       close();
       return;
     }

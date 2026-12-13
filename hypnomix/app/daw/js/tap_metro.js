@@ -21,6 +21,7 @@
   const state = {
     open: false,
     bpm: 120,
+    userEditedBpm: false,
     taps: [],
     jitterMs: null,
     playing: false,
@@ -32,6 +33,7 @@
 
   let drawerEl = null;
   let audioCtx = null;
+  let activeClicks = [];
   let schedTimer = null;
   let nextNoteTime = 0;
 
@@ -78,6 +80,19 @@
     gain.connect(audioCtx.destination);
     osc.start(time);
     osc.stop(time + dur + 0.01);
+    activeClicks.push({ osc, gain });
+    osc.onended = () => {
+      activeClicks = activeClicks.filter((c) => c.osc !== osc);
+    };
+  }
+
+  function stopQueuedClicks() {
+    activeClicks.forEach((c) => {
+      try { c.osc.stop(); } catch (_) {}
+      try { c.osc.disconnect(); } catch (_) {}
+      try { c.gain.disconnect(); } catch (_) {}
+    });
+    activeClicks = [];
   }
 
   function updateBeatDots(beatIdx) {
@@ -91,6 +106,10 @@
     const beats = (METERS[state.meter] || METERS['4/4']).beats;
     const totalSteps = beats * state.subdiv;
     const secPerStep = (60 / Math.max(30, state.bpm)) / state.subdiv;
+    // Clamp nextNoteTime if main thread / tab was throttled so we never fire a burst of missed clicks
+    if (nextNoteTime < audioCtx.currentTime - 0.05) {
+      nextNoteTime = audioCtx.currentTime + 0.02;
+    }
     while (nextNoteTime < audioCtx.currentTime + 0.1) {
       const curStep = state.step % totalSteps;
       const isDownbeat = curStep === 0;
@@ -121,6 +140,7 @@
     if (schedTimer) { clearInterval(schedTimer); schedTimer = null; }
     state.playing = false;
     state.step = 0;
+    stopQueuedClicks();
     if (audioCtx && audioCtx.state === 'running') {
       try { audioCtx.suspend(); } catch (_) {}
     }
@@ -141,8 +161,11 @@
       const avg = diffs.reduce((a, b) => a + b, 0) / diffs.length;
       if (avg >= 200 && avg <= 2000) {
         state.bpm = Math.round((60000 / avg) * 10) / 10;
+        state.userEditedBpm = true;
         const maxDev = diffs.reduce((m, d) => Math.max(m, Math.abs(d - avg)), 0);
         state.jitterMs = Math.round(maxDev);
+      } else {
+        state.jitterMs = null;
       }
     }
     const ctx = ensureAudio();
@@ -150,16 +173,20 @@
     render();
   }
 
-  function applyBpmToSession() {
-    if (typeof HX.refuseEdit === 'function' && HX.refuseEdit('Set session tempo')) return;
+  async function applyBpmToSession() {
+    if (typeof HX.editBlocked === 'function' && HX.editBlocked()) {
+      if (HX.refuseEdit) HX.refuseEdit([]);
+      return;
+    }
     const target = Math.max(30, Math.min(300, Math.round(state.bpm * 10) / 10));
+    let ok = true;
     if (HX.tempo && typeof HX.tempo.setBpm === 'function') {
-      HX.tempo.setBpm(target);
+      ok = await HX.tempo.setBpm(target);
     } else if (HX.S && HX.S.session) {
       HX.S.session.tempo = target;
       if (HX.emit) HX.emit('session');
     }
-    if (HX.toast) HX.toast('Session tempo set to ' + target.toFixed(1) + ' BPM', 2200);
+    if (ok !== false && HX.toast) HX.toast('Session tempo set to ' + target.toFixed(1) + ' BPM', 2200);
   }
 
   function ensureDrawer() {
@@ -193,8 +220,8 @@
     },
       h('span.hx-tm-bpm', null, state.bpm.toFixed(1) + ' BPM'),
       h('span.hx-tm-sub', null,
-        state.taps.length >= 2
-          ? ('Tapped (' + state.taps.length + ' hits · ±' + (state.jitterMs ?? 0) + ' ms) · Click to refine')
+        state.taps.length >= 2 && state.jitterMs !== null
+          ? ('Tapped (' + state.taps.length + ' hits · ±' + state.jitterMs + ' ms) · Click to refine')
           : ('Click repeatedly in time to tap tempo · Session: ' + sessionBpm().toFixed(1) + ' BPM')));
 
     const dots = h('div.hx-tm-dots', null, ...Array.from({ length: beats }, (_, i) =>
@@ -235,12 +262,12 @@
         h('button.hx-tm-btn', {
           type: 'button',
           title: 'Half-time BPM',
-          onclick: () => { state.bpm = Math.max(30, Math.round((state.bpm / 2) * 10) / 10); render(); },
+          onclick: () => { state.bpm = Math.max(30, Math.round((state.bpm / 2) * 10) / 10); state.userEditedBpm = true; render(); },
         }, '½×'),
         h('button.hx-tm-btn', {
           type: 'button',
           title: 'Double-time BPM',
-          onclick: () => { state.bpm = Math.min(300, Math.round((state.bpm * 2) * 10) / 10); render(); },
+          onclick: () => { state.bpm = Math.min(300, Math.round((state.bpm * 2) * 10) / 10); state.userEditedBpm = true; render(); },
         }, '2×')),
       h('button.hx-tm-btn.prim#hxTmApplyBtn', { type: 'button', onclick: applyBpmToSession }, 'Apply BPM'));
 
@@ -249,6 +276,7 @@
 
   function open() {
     state.bpm = sessionBpm();
+    state.userEditedBpm = false;
     state.taps = [];
     state.jitterMs = null;
     state.open = true;
@@ -288,14 +316,14 @@
     }
     if (e.key === 'Escape' && state.open && !typing) {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       close();
     }
   });
 
   if (typeof HX.on === 'function') {
     HX.on('session', () => {
-      if (state.open && !state.taps.length) { state.bpm = sessionBpm(); render(); }
+      if (state.open && !state.userEditedBpm) { state.bpm = sessionBpm(); render(); }
     });
   }
 

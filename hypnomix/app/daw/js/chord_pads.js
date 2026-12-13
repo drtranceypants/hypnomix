@@ -43,6 +43,7 @@
     open: false,
     root: 0, // 0=C .. 11=B
     scale: 'major',
+    userPickedKey: false,
     voicing: 'triad', // 'triad' | '7th' | '9th' | 'open'
     octave: 4,
     barsPerChord: 1,
@@ -53,6 +54,7 @@
 
   let drawerEl = null;
   let audioCtx = null;
+  let activeVoices = [];
   let suspendTimer = null;
   let seqTimer = null;
 
@@ -61,20 +63,23 @@
     return useFlats ? FLAT_NOTES : SHARP_NOTES;
   }
 
-  function syncFromSessionKey() {
+  function syncFromSessionKey(force) {
+    if (!force && state.userPickedKey) return;
     const sess = HX.S && HX.S.session;
     if (!sess) return;
     const rawKey = String(sess.key || '').trim();
     const rawScale = String(sess.scale || '').toLowerCase();
     if (rawKey) {
-      const m = rawKey.match(/^([A-G])([#b]?)\s*(m|min|minor|maj|major)?/i);
+      const m = rawKey.match(/^([A-G])([#b]?)\s*(major|maj|minor|min|m\b)?/i);
       if (m) {
         const base = m[1].toUpperCase() + (m[2] || '');
         let idx = SHARP_NOTES.indexOf(base);
         if (idx < 0) idx = FLAT_NOTES.indexOf(base);
         if (idx >= 0) state.root = idx;
-        if (m[3] && /^m(in|$)/i.test(m[3])) state.scale = 'minor';
-        else if (rawScale.includes('min')) state.scale = 'minor';
+        const qual = String(m[3] || '').toLowerCase();
+        if (qual === 'minor' || qual === 'min' || qual === 'm') state.scale = 'minor';
+        else if (qual === 'major' || qual === 'maj') state.scale = 'major';
+        else if (/(min|aeolian|dorian|phrygian|locrian)/i.test(rawScale)) state.scale = 'minor';
         else state.scale = 'major';
       }
     }
@@ -105,8 +110,10 @@
         else if (quality === 'dim') { semis = [0, 3, 6, 10]; suffix = 'm7b5'; }
         else { semis = [0, 4, 7, 11, 14]; suffix = 'maj9'; }
       } else if (state.voicing === 'open') {
-        // Drop-2 / open spread voicing: root + 5th + 10th (3rd up an octave)
-        semis = [semis[0], semis[2], semis[1] + 12];
+        // Drop-2 / open spread voicing: root + 5th + 10th (+ 7th when present on V7)
+        semis = semis.length >= 4
+          ? [semis[0], semis[2], semis[3], semis[1] + 12]
+          : [semis[0], semis[2], semis[1] + 12];
       }
 
       const midi = semis.map((s) => rootMidi + s);
@@ -132,10 +139,20 @@
     return audioCtx;
   }
 
+  function stopActiveVoices() {
+    activeVoices.forEach((v) => {
+      try { v.osc.stop(); } catch (_) {}
+      try { v.osc.disconnect(); } catch (_) {}
+      try { v.gain.disconnect(); } catch (_) {}
+    });
+    activeVoices = [];
+  }
+
   function auditionMidi(midiNotes, durSec) {
     const ctx = ensureAudio();
     if (!ctx) return;
     if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = null; }
+    stopActiveVoices();
     const now = ctx.currentTime;
     const dur = Math.max(0.25, Number(durSec) || 0.75);
     const master = ctx.createGain();
@@ -156,9 +173,11 @@
       osc.connect(lp);
       osc.start(now);
       osc.stop(now + dur + 0.03);
+      activeVoices.push({ osc, gain: master });
     });
 
     suspendTimer = setTimeout(() => {
+      stopActiveVoices();
       if (audioCtx && audioCtx.state === 'running' && !state.playingSeq) {
         try { audioCtx.suspend(); } catch (_) {}
       }
@@ -169,6 +188,7 @@
     if (seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
     state.playingSeq = false;
     state.activePad = -1;
+    stopActiveVoices();
     if (audioCtx && audioCtx.state === 'running') {
       try { audioCtx.suspend(); } catch (_) {}
     }
@@ -200,8 +220,18 @@
     step();
   }
 
+  function beatsPerBar() {
+    const m = (HX.S && HX.S.session && HX.S.session.meter) || [4, 4];
+    const num = Number(Array.isArray(m) ? m[0] : 4) || 4;
+    const den = Number(Array.isArray(m) ? m[1] : 4) || 4;
+    return Math.max(1, (num * 4) / den);
+  }
+
   function insertProgressionToTrack() {
-    if (typeof HX.refuseEdit === 'function' && HX.refuseEdit('Insert chord progression')) return;
+    if (typeof HX.editBlocked === 'function' && HX.editBlocked()) {
+      if (HX.refuseEdit) HX.refuseEdit([]);
+      return;
+    }
     if (!state.progression.length) {
       if (HX.toast) HX.toast('Add at least one chord to the progression first', 2000);
       return;
@@ -219,7 +249,7 @@
       return;
     }
 
-    const beatsPerChord = 4 * state.barsPerChord;
+    const beatsPerChord = beatsPerBar() * state.barsPerChord;
     const notes = [];
     const labels = [];
     state.progression.forEach((pIdx, i) => {
@@ -229,9 +259,9 @@
       const startBeat = i * beatsPerChord;
       ch.midi.forEach((pitch, ni) => {
         notes.push({
+          t: startBeat + ni * 0.015, // subtle musical human strum (beats)
+          len: Math.max(0.5, beatsPerChord - 0.08),
           pitch,
-          start: startBeat + ni * 0.015, // subtle musical human strum
-          dur: Math.max(0.5, beatsPerChord - 0.08),
           vel: Math.max(64, 92 - ni * 5),
         });
       });
@@ -242,7 +272,7 @@
     const clipName = 'Chords · ' + labels.slice(0, 4).join('–');
 
     if (typeof HX.insertEmptyMidiClip === 'function') {
-      HX.insertEmptyMidiClip({
+      const ok = HX.insertEmptyMidiClip({
         trackId: targetTr.id,
         start: startPos,
         len: totalLen,
@@ -250,7 +280,7 @@
         color: targetTr.color || '#38bdf8',
         notes,
       });
-      if (HX.toast) HX.toast('Inserted "' + clipName + '" onto ' + targetTr.name + ' (' + notes.length + ' notes)', 2600);
+      if (ok !== false && HX.toast) HX.toast('Inserted "' + clipName + '" onto ' + targetTr.name + ' (' + notes.length + ' notes)', 2600);
     } else {
       if (HX.toast) HX.toast('MIDI clip insertion unavailable in this view', 2200);
     }
@@ -286,11 +316,11 @@
       h('span.hx-cp-lbl', null, 'Key:'),
       h('select.hx-cp-sel#hxCpRootSel', {
         'aria-label': 'Key root',
-        onchange: (e) => { state.root = Number(e.target.value); render(); },
+        onchange: (e) => { state.root = Number(e.target.value); state.userPickedKey = true; render(); },
       }, ...SHARP_NOTES.map((_, i) => h('option', { value: String(i), selected: state.root === i }, names[i]))),
       h('select.hx-cp-sel#hxCpScaleSel', {
         'aria-label': 'Scale mode',
-        onchange: (e) => { state.scale = e.target.value; render(); },
+        onchange: (e) => { state.scale = e.target.value; state.userPickedKey = true; render(); },
       },
         h('option', { value: 'major', selected: state.scale === 'major' }, 'Major'),
         h('option', { value: 'minor', selected: state.scale === 'minor' }, 'Minor')),
@@ -397,7 +427,7 @@
     }
     if (e.key === 'Escape' && state.open && !typing) {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       close();
     }
   });
