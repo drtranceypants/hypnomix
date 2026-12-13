@@ -464,6 +464,20 @@
     { group: 'Views', label: 'Keyboard shortcuts', action: 'help', keys: '?', binds: ['?'] },
     { group: 'Views', label: 'Close overlay / dialog', keys: 'Esc', binds: ['Escape'] },
 
+    /* Studio Tools */
+    { group: 'Studio Tools', label: 'Polyrhythmic Step Sequencer', keys: '⌥⇧Q', binds: ['Alt+Shift+Q'] },
+    { group: 'Studio Tools', label: 'Reference Track A/B Deck', keys: '⌥⇧R', binds: ['Alt+Shift+R'] },
+    { group: 'Studio Tools', label: 'Master Analyzer & Loudness Studio', keys: '⌥⇧M', binds: ['Alt+Shift+M'] },
+    { group: 'Studio Tools', label: 'Chromatic Tuner & Signal Generator', keys: '⌥⇧U', binds: ['Alt+Shift+U'] },
+    { group: 'Studio Tools', label: 'Delay & Reverb BPM Calculator', keys: '⌥⇧D', binds: ['Alt+Shift+D'] },
+    { group: 'Studio Tools', label: 'Camelot Wheel & Harmonic Compass', keys: '⌥⇧K', binds: ['Alt+Shift+K'] },
+    { group: 'Studio Tools', label: 'Arrangement Sections Track', keys: '⌥⇧A', binds: ['Alt+Shift+A'] },
+    { group: 'Studio Tools', label: 'VCA Faders & Gain Staging', keys: '⌥⇧G', binds: ['Alt+Shift+G'] },
+    { group: 'Studio Tools', label: 'Mix Notes & Timestamped Markers', keys: '⌥⇧N', binds: ['Alt+Shift+N'] },
+    { group: 'Studio Tools', label: 'Track Freeze Manager', keys: '⌥⇧F', binds: ['Alt+Shift+F'] },
+    { group: 'Studio Tools', label: 'Track Auto-Organizer & Hygiene', keys: '⌥⇧O', binds: ['Alt+Shift+O'] },
+    { group: 'Studio Tools', label: 'Strip Silence & Dynamic Split', keys: '⌃X', binds: ['Ctrl+X'] },
+
     /* Browser */
     { group: 'Browser', label: 'Browser search', keys: '⌘F  /', binds: ['Mod+F', '/'] },
     { group: 'Browser', label: 'Move through browser items', keys: '↑ ↓  Home End', binds: [] },

@@ -812,6 +812,37 @@
       h('span.exp-presets-lbl', null, 'Quick Presets'),
       ...presetBtns);
 
+    const readinessBar = h('div.exp-readiness', { id: 'expReadiness', style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:7px;background:var(--bg0,#0f1217);border:1px solid var(--line,#283140);font-size:11.5px;margin-bottom:8px;' });
+    function refreshReadiness() {
+      const trs = (HX.allTracks ? HX.allTracks() : ((HX.S && HX.S.tracks) || [])).filter((t) => t && !t.isMaster);
+      const soloed = trs.filter((t) => t.solo);
+      const muted = trs.filter((t) => t.mute);
+      if (soloed.length > 0) {
+        if (readinessBar.style) readinessBar.style.borderColor = 'var(--warn, #f5a623)';
+        readinessBar.replaceChildren(
+          h('span', { style: 'color:var(--warn,#f5a623);font-weight:700;' },
+            'Solo active on ' + soloed.length + ' track' + (soloed.length === 1 ? '' : 's') + ' (' + soloed.slice(0, 2).map((t) => t.name).join(', ') + (soloed.length > 2 ? '…' : '') + ') — bounce will only include soloed audio'),
+          h('button.btn.sm', {
+            type: 'button',
+            id: 'expClearSolosBtn',
+            onclick: () => {
+              soloed.forEach((t) => {
+                if (typeof HX.edit === 'function') HX.edit({ trackId: t.id, param: 'solo' }, false, 'Clear solo before export');
+                else t.solo = false;
+              });
+              refreshReadiness();
+            },
+          }, 'Clear Solos'),
+        );
+      } else {
+        if (readinessBar.style) readinessBar.style.borderColor = 'var(--line, #283140)';
+        const parts = ['No accidental solos'];
+        if (muted.length > 0) parts.push(muted.length + ' muted track' + (muted.length === 1 ? '' : 's'));
+        readinessBar.replaceChildren(h('span', { style: 'color:var(--tx2,#9ca7b8);' }, 'Pre-Bounce Check: ' + parts.join(' · ')));
+      }
+    }
+    refreshReadiness();
+
     const dialog = h('div.export-dlg', {
       role: 'dialog',
       'aria-modal': 'true',
@@ -819,6 +850,7 @@
       tabindex: '-1',
     },
       h('h3', null, 'Export Audio', modeBadge, h('small', null, '⇧⌘R · Esc to close')),
+      readinessBar,
       presetsRow,
       form,
       metaDetails,
