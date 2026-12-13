@@ -1220,9 +1220,9 @@ def apply_selective_structure_fx(
             g2 = np.where(p2 < 0.52, 1.0, 0.08)
             gate[:half] = g1
             gate[half:] = g2
-            # Smooth gate edges (3 ms) to guarantee zero clicks
-            kern = max(3, int(0.003 * sr))
-            gate = np.convolve(gate, np.ones(kern) / kern, mode="same")
+            # Smooth gate edges (3 ms) to guarantee zero clicks; clamp kernel <= win_n
+            kern = min(win_n, max(3, int(0.003 * sr)))
+            gate = np.convolve(gate, np.ones(kern) / kern, mode="same")[:win_n]
             mix_g = (1.0 - wet_peak) + wet_peak * gate
             proc = seg * mix_g[:, None]
 
@@ -1239,8 +1239,8 @@ def apply_selective_structure_fx(
             i1 = np.minimum(i0 + 1, brake_n - 1)
             frac = (src_pos - i0)[:, None]
             braked = seg[b0 + i0] * (1.0 - frac) + seg[b0 + i1] * frac
-            # Gentle tail fade so stop ends clean
-            tail_fade = np.linspace(1.0, 0.08, brake_n)[:, None]
+            # Smooth tail fade to zero so the drop entry never clicks
+            tail_fade = np.linspace(1.0, 0.0, brake_n)[:, None]
             proc[b0:] = braked * tail_fade
 
         elif fx_id == "dub_delay_throws":
@@ -1299,10 +1299,11 @@ def apply_selective_structure_fx(
             blend[:xf_n] = np.linspace(0.0, 1.0, xf_n)
             if fx_id not in ("washout_riser", "tape_stop"):
                 blend[-xf_n:] = np.linspace(1.0, 0.0, xf_n)
-        out[s0:s1] = seg * (1.0 - blend[:, None]) + proc * blend[:, None]
+        blended = seg * (1.0 - blend[:, None]) + proc * blend[:, None]
+        # Per-window safety peak guard (never touches audio outside scheduled event windows!)
+        pk_win = float(np.max(np.abs(blended)))
+        if pk_win > 0.94:
+            blended = np.tanh(blended / 0.94) * 0.94
+        out[s0:s1] = blended
 
-    # Safety peak guard
-    pk = float(np.max(np.abs(out)))
-    if pk > 0.94:
-        out = np.tanh(out / 0.94) * 0.94
     return out

@@ -1161,13 +1161,24 @@ def _build_selective_fx_plan(
     wet_scale = 0.78 if sparsity == "subtle" else (1.12 if sparsity == "dramatic" else 1.0)
     events: list[dict[str, Any]] = []
 
+    is_zero_based = any(
+        isinstance(s, dict) and s.get("start_bar") is not None and int(s.get("start_bar")) == 0
+        for s in sections
+    )
+
     for idx, sec in enumerate(sections):
         if not isinstance(sec, dict):
             continue
         role = str(sec.get("role") or "groove").strip().lower()
-        name = str(sec.get("name") or role.title()).strip()
-        sb = max(1, int(sec.get("start_bar") or 1))
-        eb = max(sb, int(sec.get("end_bar") or (sb + max(1, int(sec.get("bars") or 4)) - 1)))
+        name = str(sec.get("name") or sec.get("label") or role.title()).strip()
+        raw_sb = int(sec.get("start_bar") if sec.get("start_bar") is not None else (0 if is_zero_based else 1))
+        raw_eb = int(sec.get("end_bar") if sec.get("end_bar") is not None else (raw_sb + max(1, int(sec.get("bars") or 4)) - (0 if is_zero_based else 1)))
+        if is_zero_based:
+            sb = max(1, raw_sb + 1)
+            eb = max(sb, raw_eb)
+        else:
+            sb = max(1, raw_sb)
+            eb = max(sb, raw_eb)
         span = eb - sb + 1
 
         def _roles_for(is_full_moment: bool) -> list[str]:
@@ -6267,22 +6278,34 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
 
             bpm_fx = float(remix.get("target_bpm") or (remix.get("blueprint") or {}).get("target_bpm") or 120.0)
             for st in stems_list:
+                if st.get("selective_fx_applied"):
+                    continue
                 p = st.get("path")
                 if not p or not Path(p).is_file():
                     continue
-                audio_in, srate_in = sf.read(str(p), always_2d=True)
-                if audio_in.size == 0:
-                    continue
-                proc_audio = DSF.apply_selective_structure_fx(
-                    audio_in,
-                    sr=int(srate_in),
-                    bpm=bpm_fx,
-                    fx_events=sel_fx_plan,
-                    stem_role=str(st.get("role") or ""),
-                )
-                sf.write(str(p), proc_audio.astype("float32"), int(srate_in))
-                st["selective_fx_applied"] = True
-                selective_fx_applied += 1
+                try:
+                    info_in = sf.info(str(p))
+                    audio_in, srate_in = sf.read(str(p), always_2d=True)
+                    if audio_in.size == 0:
+                        continue
+                    proc_audio = DSF.apply_selective_structure_fx(
+                        audio_in,
+                        sr=int(srate_in),
+                        bpm=bpm_fx,
+                        fx_events=sel_fx_plan,
+                        stem_role=str(st.get("role") or ""),
+                    )
+                    if audio_in.shape[1] == 1:
+                        proc_out = proc_audio[:, 0].astype("float32")
+                    else:
+                        proc_out = proc_audio.astype("float32")
+                    sub_out = getattr(info_in, "subtype", None) or "PCM_24"
+                    sf.write(str(p), proc_out, int(srate_in), subtype=sub_out)
+                    st["selective_fx_applied"] = True
+                    selective_fx_applied += 1
+                except Exception as stem_exc:
+                    if isinstance(res, dict):
+                        res["selective_fx_warning"] = str(stem_exc)
         except Exception as exc:
             if isinstance(res, dict):
                 res["selective_fx_warning"] = str(exc)

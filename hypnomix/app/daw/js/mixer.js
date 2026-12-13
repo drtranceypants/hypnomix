@@ -1705,7 +1705,14 @@
       const curMon = String(t.monitor || 'auto').toLowerCase();
       HX.openContextMenu(e.clientX, e.clientY, [
         { header: t.name },
-        !t.isMaster && { label: 'Rename Track', kbd: '⌘R', run: () => { const next = typeof prompt === 'function' ? prompt('Rename track:', t.name) : null; if (next && next.trim()) HX.edit({ trackId: t.id, param: 'name' }, next.trim(), 'Rename ' + t.name); } },
+        HX.askAIForSelection && { label: '✦ Ask AI about ' + t.name + '…', run: () => HX.askAIForSelection({ kind: 'track', track: t }) },
+        { sep: true },
+        !t.isMaster && { label: 'Rename Track', kbd: '⌘R', run: async () => {
+          const next = typeof HX.promptDialog === 'function'
+            ? await HX.promptDialog({ title: 'Rename Track', label: 'New track name:', value: t.name, confirmLabel: 'Rename' })
+            : null;
+          if (next && next.trim()) HX.edit({ trackId: t.id, param: 'name' }, next.trim(), 'Rename ' + t.name);
+        } },
         { label: 'Add Plug-in / Device…', run: () => { const app = HX.$('#app'); if (app && app.classList.contains('bottom-min') && HX.toggleBottom) HX.toggleBottom(); if (HX.openDevicePicker) HX.openDevicePicker(t, name); } },
         { sep: true },
         { label: 'Reset Volume to 0.0 dB', run: () => HX.edit({ trackId: t.id, param: 'fader' }, 0, t.name + ' volume 0.0 dB') },
@@ -1827,12 +1834,12 @@
           const nextPost = !(cur && cur.postFader !== false);
           HX.edit({ trackId: t.id, param: 'sendPos', key: activeSend.index }, nextPost, t.name + ' → ' + sendName + (nextPost ? ' post-fader' : ' pre-fader'));
         },
-      }, (activeSend && activeSend.postFader === false) ? 'Pre' : 'P');
+      }, (activeSend && activeSend.postFader === false) ? 'Pre' : 'Post');
       const lblEl = h('span.label.send-lbl', { title: lbls.full },
         h('span.sl-tiny', null, lbls.tiny),
         h('span.sl-short', null, lbls.short),
         h('span.sl-full', null, lbls.full));
-      const rowTop = h('div.sendrow.send-one' + (isVirtual ? '.unassigned' : ''), null, lblEl, pos, k, v);
+      const rowTop = h('div.sendrow.send-top.send-one' + (isVirtual ? '.unassigned' : ''), null, lblEl, pos, k, v);
       const rowBot = rowTop;
       if (activeSend) {
         HX.bindDrag(k, () => ({ trackId: t.id, param: 'send', key: activeSend.index }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.005, reset: -193, label: (o, val) => t.name + ' → ' + lbls.clean + ' ' + HX.fmtDb(val) + ' dB' });
@@ -1934,54 +1941,75 @@
       visibleSends.forEach((s, si) => buildSendRow(s, String.fromCharCode(65 + si), null));
     } else if (!t.isMaster && !t.isReturn) {
       // Even when a session has no Return buses yet, always show ready-to-use A REV & B DLY knobs.
-      // Dragging or clicking either knob lazily creates the Reverb / Delay return bus + send!
+      // Dragging either knob (or pressing ArrowUp / clicking Post) lazily creates the Return bus + plugin + send.
       const defaultVirtualReturns = [
-        { letter: 'A', name: 'Reverb', pluginName: 'ACE Reverb', color: '#4db6ac' },
-        { letter: 'B', name: 'Delay', pluginName: 'ACE Delay', color: '#7986cb' },
+        { letter: 'A', name: 'Reverb', pluginName: 'ACE Reverb', lv2Uri: 'lv2:urn:ardour:a-reverb', color: '#4db6ac' },
+        { letter: 'B', name: 'Delay', pluginName: 'ACE Delay', lv2Uri: 'lv2:urn:ardour:a-delay', color: '#7986cb' },
       ];
+      HX._creatingDefaultReturnBus = HX._creatingDefaultReturnBus || {};
       const ensureDefaultReturnBus = async (spec, targetDb) => {
-        const curRets = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
-        let found = curRets.find((rt) => rt && String(rt.name || '').trim().toLowerCase() === spec.name.toLowerCase());
-        if (!found) {
+        const key = spec.name.toLowerCase();
+        if (HX._creatingDefaultReturnBus[key]) return HX._creatingDefaultReturnBus[key];
+        const work = (async () => {
+          const curRets = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
+          let found = curRets.find((rt) => rt && String(rt.name || '').trim().toLowerCase() === key);
+          let createdBus = false;
           if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
             try {
-              await HX.mcp.call('tracks_add', { type: 'bus', count: 1, name: spec.name, insert: 'end' });
-              if (typeof HX.loadFromEngine === 'function') await HX.loadFromEngine();
-              const refreshedRets = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
-              found = refreshedRets.find((rt) => rt && String(rt.name || '').trim().toLowerCase() === spec.name.toLowerCase());
+              if (!found) {
+                await HX.mcp.call('tracks_add', { type: 'bus', count: 1, name: spec.name, insert: 'end' });
+                createdBus = true;
+                if (typeof HX.loadFromEngine === 'function') await HX.loadFromEngine();
+                const refreshedRets = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
+                found = refreshedRets.find((rt) => rt && String(rt.name || '').trim().toLowerCase() === key);
+                if (found && (!HX.mcp.has || HX.mcp.has('plugins_add'))) {
+                  try { await HX.mcp.call('plugins_add', { track: found.id, plugin: spec.lv2Uri }); } catch (_) {}
+                }
+              }
+              let sentOk = false;
               if (found && t.real && found.real && (!HX.mcp.has || HX.mcp.has('track_add_send'))) {
                 await HX.mcp.call('track_add_send', { id: t.id, targetId: found.id, db: targetDb, postFader: true, enabled: true });
+                sentOk = true;
                 if (typeof HX.loadFromEngine === 'function') await HX.loadFromEngine();
               }
-              HX.toast && HX.toast('Created ' + spec.name + ' return bus & sent ' + t.name + ' (' + HX.fmtDb(targetDb) + ' dB)', 2600);
+              if (sentOk) {
+                HX.toast && HX.toast((createdBus ? ('Created ' + spec.name + ' return & sent ') : ('Sent ')) + t.name + ' (' + HX.fmtDb(targetDb) + ' dB)', 2600);
+              } else if (createdBus) {
+                HX.toast && HX.toast('Created ' + spec.name + ' return bus', 2400);
+              }
             } catch (err) {
-              HX.toast && HX.toast('Could not create ' + spec.name + ' return bus: ' + (err && err.message ? err.message : err), 3200);
+              HX.toast && HX.toast('Could not add ' + spec.name + ' send: ' + (err && err.message ? err.message : err), 3200);
             }
           } else if (S.session) {
             if (!Array.isArray(S.session.returns)) S.session.returns = [];
-            found = {
-              id: 'ret_' + spec.name.toLowerCase() + '_' + Date.now(),
-              name: spec.name,
-              color: spec.color,
-              kind: 'bus',
-              isReturn: true,
-              faderDb: -3.0,
-              pan: 0,
-              mute: false,
-              solo: false,
-              devices: [{ id: 'dev_' + spec.name.toLowerCase(), name: spec.pluginName, enabled: true, params: [] }],
-              sends: [],
-              clips: [],
-              meter: { l: -60, r: -60, peakL: -60, peakR: -60 },
-            };
-            S.session.returns.push(found);
+            if (!found) {
+              found = {
+                id: 'ret_' + key + '_' + Date.now(),
+                name: spec.name,
+                color: spec.color,
+                kind: 'bus',
+                isReturn: true,
+                faderDb: -3.0,
+                pan: 0,
+                mute: false,
+                solo: false,
+                devices: [{ id: 'dev_' + key, name: spec.pluginName, enabled: true, params: [] }],
+                sends: [],
+                clips: [],
+                meter: { l: -60, r: -60, peakL: -60, peakR: -60 },
+              };
+              S.session.returns.push(found);
+              createdBus = true;
+            }
             if (!Array.isArray(t.sends)) t.sends = [];
             const nextIdx = t.sends.reduce((m, x) => Math.max(m, Number(x.index) || 0), -1) + 1;
             t.sends.push({ index: nextIdx, name: found.name, targetId: found.id, db: targetDb, postFader: true });
             HX.emit && HX.emit('session');
-            HX.toast && HX.toast('Created ' + spec.name + ' return bus & sent ' + t.name + ' (' + HX.fmtDb(targetDb) + ' dB)', 2400);
+            HX.toast && HX.toast((createdBus ? ('Created ' + spec.name + ' return & sent ') : ('Sent ')) + t.name + ' (' + HX.fmtDb(targetDb) + ' dB)', 2400);
           }
-        }
+        })();
+        HX._creatingDefaultReturnBus[key] = work;
+        try { return await work; } finally { delete HX._creatingDefaultReturnBus[key]; }
       };
       defaultVirtualReturns.forEach((spec) => {
         const lbls = formatSendLabels(spec.name, spec.letter);
@@ -2003,35 +2031,53 @@
           'aria-label': 'Create ' + spec.name + ' return bus',
           title: 'Post-fader send to ' + spec.name + ' · click to create bus',
           onclick: (e) => { e.stopPropagation(); ensureDefaultReturnBus(spec, -12.0); },
-        }, 'P');
+        }, 'Post');
         const lblEl = h('span.label.send-lbl', { title: lbls.full },
           h('span.sl-tiny', null, lbls.tiny),
           h('span.sl-short', null, lbls.short),
           h('span.sl-full', null, lbls.full));
-        const rowTop = h('div.sendrow.send-one.unassigned', null, lblEl, pos, k, v);
+        const rowTop = h('div.sendrow.send-top.send-one.unassigned', null, lblEl, pos, k, v);
         k.addEventListener('pointerdown', (e) => {
           if (e.button !== 0) return;
           e.preventDefault(); e.stopPropagation();
           const y0 = e.clientY;
           let curDb = -193;
           let moved = false;
+          const cleanup = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onCancel);
+          };
           const onMove = (ev) => {
             const dy = y0 - ev.clientY;
             if (Math.abs(dy) > 3) moved = true;
             const p = Math.max(0, Math.min(1, dy * (ev.shiftKey ? 0.0015 : 0.005)));
             curDb = p <= 0.005 ? -193 : Math.round(HX.posToDb(p) * 10) / 10;
             k._set(p);
+            k.setAttribute('aria-valuenow', String(curDb));
+            k.setAttribute('aria-valuetext', curDb <= -192 ? '-∞ dB' : (HX.fmtDb(curDb) + ' dB'));
             if (curDb <= -192) { vNum.textContent = '-∞'; vUnit.textContent = ''; }
             else { vNum.textContent = HX.fmtDb(curDb); vUnit.textContent = ' dB'; }
           };
           const onUp = () => {
-            window.removeEventListener('pointermove', onMove);
-            window.removeEventListener('pointerup', onUp);
-            if (!moved) curDb = -12.0;
-            if (curDb > -192) ensureDefaultReturnBus(spec, curDb);
+            cleanup();
+            if (moved && curDb > -192) ensureDefaultReturnBus(spec, curDb);
+          };
+          const onCancel = () => {
+            cleanup();
+            k._set(0);
+            k.setAttribute('aria-valuenow', '-193');
+            vNum.textContent = '-∞'; vUnit.textContent = '';
           };
           window.addEventListener('pointermove', onMove);
           window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onCancel);
+        });
+        k.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowUp' || e.key === 'ArrowRight' || e.key === 'PageUp') {
+            e.preventDefault(); e.stopPropagation();
+            ensureDefaultReturnBus(spec, -12.0);
+          }
         });
         sp.append(rowTop);
       });
@@ -2438,7 +2484,7 @@
       x.k.style.setProperty('--c', HX.preview && HX.preview.touches(t.id, 'send') ? 'var(--ai)' : 'var(--acc)');
       if (x.pos) {
         const post = s.postFader !== false;
-        setTextIfChanged(x.pos, post ? 'P' : 'Pre');
+        setTextIfChanged(x.pos, post ? 'Post' : 'Pre');
         x.pos.classList.toggle('pre', !post);
         setAttrIfChanged(x.pos, 'aria-pressed', String(!post));
         setAttrIfChanged(x.pos, 'aria-label', 'Send to ' + s.name + ': ' + (post ? 'post-fader' : 'pre-fader'));

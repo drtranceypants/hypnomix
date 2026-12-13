@@ -1981,6 +1981,8 @@
       };
       const items = [
         { header: t.name },
+        HX.askAIForSelection && { label: '✦ Ask AI about ' + t.name + '…', run: () => HX.askAIForSelection({ kind: 'track', track: t }) },
+        { sep: true },
         !t.isMaster && { label: 'Rename', kbd: '⌘R', run: () => HX.renameSelectedTrack && HX.renameSelectedTrack() },
         !t.isMaster && !t.isReturn && {
           label: 'Duplicate Track',
@@ -3943,6 +3945,21 @@
 
       const items = [
         { header: ts ? ('Selection · ' + (ts.end - ts.start).toFixed(2).replace(/\.00$/, '') + ' beats') : (multi ? (found.length + ' Clips Selected') : c.name) },
+        HX.askAIForSelection && {
+          label: ts
+            ? '✦ Ask AI about Selected Range…'
+            : (multi ? ('✦ Ask AI about ' + found.length + ' Selected Clips…') : ('✦ Ask AI about "' + c.name + '"…')),
+          run: () => {
+            if (ts) {
+              HX.askAIForSelection({ kind: 'section', startBeat: ts.start, endBeat: ts.end, track: row.t });
+            } else if (multi) {
+              HX.askAIForSelection({ kind: 'clips', clips: found });
+            } else {
+              HX.askAIForSelection({ kind: 'clip', track: row.t, clip: c });
+            }
+          },
+        },
+        { sep: true },
         { label: ts ? 'Cut Selection' : (multi ? ('Cut ' + found.length + ' Clips') : 'Cut'), kbd: '⌘X', run: () => HX.cutClip && HX.cutClip(ts || multi ? null : c.id) },
         { label: ts ? 'Copy Selection' : (multi ? ('Copy ' + found.length + ' Clips') : 'Copy'), kbd: '⌘C', run: () => HX.copyClip && HX.copyClip(ts || multi ? null : c.id) },
         hasClipboard && { label: ts ? 'Paste Over Selection' : (typeof S.ui.insertBeat === 'number' ? 'Paste at Insert Marker' : 'Paste at Playhead'), kbd: '⌘V', run: () => HX.pasteClip && HX.pasteClip(row.t.id) },   // where HX.pasteClip puts it
@@ -4123,6 +4140,11 @@
       const hasClipboard = !!(S.clipboard && (S.clipboard.clip || (S.clipboard.clips && S.clipboard.clips.length) || (S.clipboard.slots && S.clipboard.slots.length)));
       const items = [
         { header: t.name + ' · ' + HX.bbtStr(at) },
+        HX.askAIForSelection && {
+          label: rng.source === 'selection' ? '✦ Ask AI about Selected Section…' : ('✦ Ask AI about ' + t.name + ' / Section…'),
+          run: () => HX.askAIForSelection({ kind: 'section', startBeat: rng.start, endBeat: rng.end, track: rng.source === 'selection' ? null : t }),
+        },
+        { sep: true },
         { label: rng.source === 'selection' ? 'Create & Name Song Section from Selection…' : 'Create & Name Song Section Here…', run: () => openRangeSectionModal(rng.start, rng.end, 'section') },
         { label: rng.source === 'selection' ? 'Add Selection to Session Scene…' : 'Add Range to Session Scene…', run: () => openRangeSectionModal(rng.start, rng.end, 'scene') },
         { sep: true },
