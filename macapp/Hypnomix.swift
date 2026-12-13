@@ -1318,7 +1318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         appMenu.addItem(withTitle: "About HypnoMix", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         addMenuAction(appMenu, title: "Settings…", selector: "#btnSettings", key: ",")
-        addMenuAction(appMenu, title: "Preferences…", selector: "nav:/#prefs")
+        addMenuAction(appMenu, title: "AI Mix Preferences…", selector: "nav:/#prefs")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide HypnoMix", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit HypnoMix", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

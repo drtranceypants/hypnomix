@@ -1,4 +1,4 @@
-/* HypnoMix Studio · Tune & Align: a gentle pitch and level editor for one audio clip (usually a vocal).
+/* HypnoDAW · Tune & Align: a gentle pitch and level editor for one audio clip (usually a vocal).
    Opens as a bottom panel. The app listens to the clip (POST /api/daw/tune-align/analyze), draws every note on a pitch
    grid with a suggested move, lets you accept or skip each one, plays the original and the tuned version, and writes
    "<clip> (tuned).wav" next to the original (POST /api/daw/tune-align/apply). The original file is never changed:
@@ -87,7 +87,24 @@
   }
 
   /* ── what the person has decided ── */
-  function gentleCents(n, frac) { return r1(clamp(-n.cents_off * frac, -maxShift(), maxShift())); }
+  function gentleCents(n, frac) {
+    if (typeof n.suggested_cents === 'number' && Number.isFinite(n.suggested_cents) && n.suggested_cents !== 0) {
+      const baseMode = MODES.find((m) => m.id === (st && st.data && st.data.mode)) || MODES[1];
+      const ratio = baseMode && baseMode.frac ? (frac / baseMode.frac) : 1;
+      return r1(clamp(n.suggested_cents * ratio, -maxShift(), maxShift()));
+    }
+    return r1(clamp(-n.cents_off * frac, -maxShift(), maxShift()));
+  }
+  function formatReviewReason(reason) {
+    const raw = String(reason || '').trim();
+    if (!raw) return '';
+    const m = raw.match(/\(([^)]+)\)/);
+    const detail = m ? ' (' + m[1].replace(/_/g, ' ') + ')' : '';
+    if (raw.startsWith('half_step_ambiguity')) return 'Sits on a half-step boundary between two chord/scale notes' + detail + ' — left untouched so you can choose.';
+    if (raw.startsWith('avoid_tension_guard')) return 'Sits near a tense non-chord tone' + detail + ' — left untouched so you can choose.';
+    if (raw.startsWith('large_deviation_guard')) return 'More than 62 cents from the nearest chord/scale anchor' + detail + ' — left untouched for your call.';
+    return raw.replace(/_/g, ' ');
+  }
   function initDecisions() {
     const frac = MODES.find((m) => m.id === st.mode).frac;
     st.dec = {};
@@ -304,10 +321,19 @@
       h('div.ta-ins-sub', null, n.action === 'alone' ? 'Short ornament: left alone' : off + (n.chord_at_note ? ' · chord ' + n.chord_at_note : '')));
     if (n.action === 'ok') box.append(h('p', null, 'Within ' + LIM.minOff + ' cents of the note, so it is left as sung. That is the human feel.'));
     if (n.action === 'alone') box.append(h('p', null, 'Very short notes and slides are never moved.'));
-    if (n.action === 'ask') box.append(h('div.ta-callout.ask', null, h('b', null, 'Clashes with the chord. '),
-      (n.chord_at_note || 'The chord') + ' is playing and ' + n.note + ' is not in it. ' + n.suggest + ' is. Move it, or leave it as you sang it.'));
-    if (n.action === 'flag') box.append(h('div.ta-callout.flag', null, h('b', null, 'Far off. '),
-      'More than ' + LIM.flag + ' cents from ' + n.note + ': maybe ' + n.suggest + ' was meant. Pick a direction below. Moves are capped at ' + LIM.maxShift + ' cents, so the note only goes partway.'));
+    if (n.action === 'ask') {
+      const reasonTxt = formatReviewReason(n.human_review_reason);
+      box.append(h('div.ta-callout.ask', null, h('b', null, reasonTxt ? 'Your call (harmonic guard). ' : 'Clashes with the chord. '),
+        reasonTxt || ((n.chord_at_note || 'The chord') + ' is playing and ' + n.note + ' is not in it. ' + n.suggest + ' is. Move it, or leave it as you sang it.')));
+    }
+    if (n.action === 'flag') {
+      const reasonTxt = formatReviewReason(n.human_review_reason);
+      box.append(h('div.ta-callout.flag', null, h('b', null, 'Far off. '),
+        reasonTxt || ('More than ' + LIM.flag + ' cents from ' + n.note + ': maybe ' + n.suggest + ' was meant. Pick a direction below. Moves are capped at ' + LIM.maxShift + ' cents, so the note only goes partway.')));
+    }
+    if (n.action === 'fix' && n.harmonic_target && n.chord_at_note) {
+      box.append(h('p.ta-keep', null, '✓ Chord-aware target: ' + n.harmonic_target + ' (fits ' + n.chord_at_note + ').'));
+    }
     const row = h('div.ta-btnrow');
     if (n.action === 'fix') {
       row.append(h('button.btn.sm' + (!d.skip ? '.primary' : ''), { type: 'button', 'aria-pressed': String(!d.skip), 'data-info': 'Use the suggested gentle fix for this note',
