@@ -263,8 +263,10 @@
     const items = [
       { label: 'Jump to ' + loc.name, run: () => L.jumpTo(loc.id) },
       { label: 'Loop to Next Locator', run: () => L.loopBetween(loc.id) },
-      { label: 'Rename…', run: () => {
-        const ans = typeof prompt === 'function' ? prompt('Rename locator:', loc.name) : null;
+      { label: 'Rename…', run: async () => {
+        const ans = typeof HX.promptDialog === 'function'
+          ? await HX.promptDialog({ title: 'Rename Locator', label: 'Locator name:', value: loc.name, confirmLabel: 'Rename' })
+          : (typeof prompt === 'function' ? prompt('Rename locator:', loc.name) : null);
         if (ans != null && ans.trim() && ans.trim() !== loc.name) L.rename(loc.id, ans.trim());
       } },
       { label: 'Delete', run: () => L.remove(loc.id) },

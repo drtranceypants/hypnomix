@@ -768,10 +768,11 @@
     const sLbl = document.createElement('span');
     sLbl.textContent = '+ Save Current Workspace…';
     saveBtn.appendChild(sLbl);
-    saveBtn.addEventListener('click', (ev) => {
+    saveBtn.addEventListener('click', async (ev) => {
       ev.stopPropagation();
-      if (typeof rootWin.prompt !== 'function') return;
-      const nm = rootWin.prompt('Name for this workspace preset:', 'My Mix Setup');
+      const nm = (rootWin.HX && typeof rootWin.HX.promptDialog === 'function')
+        ? await rootWin.HX.promptDialog({ title: 'Save Workspace Preset', label: 'Name for this workspace preset:', value: 'My Mix Setup', confirmLabel: 'Save' })
+        : (typeof rootWin.prompt === 'function' ? rootWin.prompt('Name for this workspace preset:', 'My Mix Setup') : null);
       if (nm && nm.trim()) saveWorkspace(nm.trim());
     });
     host.appendChild(saveBtn);

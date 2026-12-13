@@ -4021,8 +4021,10 @@
           items.push({ label: 'Reverse Clip', run: () => HX.batchd.reverseRegion(row.t, c) });
         }
         if (HX.batchd && HX.batchd.canSlip()) {
-          items.push({ label: 'Slip Audio…', run: () => {
-            const ans = typeof prompt === 'function' ? prompt('Slip audio inside ' + c.name + ' by beats (positive = later, negative = earlier):', '0.25') : null;
+          items.push({ label: 'Slip Audio…', run: async () => {
+            const ans = typeof HX.promptDialog === 'function'
+              ? await HX.promptDialog({ title: 'Slip Audio Inside Clip', label: 'Slip audio inside ' + c.name + ' by beats (positive = later, negative = earlier):', value: '0.25', confirmLabel: 'Slip' })
+              : (typeof prompt === 'function' ? prompt('Slip audio inside ' + c.name + ' by beats (positive = later, negative = earlier):', '0.25') : null);
             if (ans == null) return;
             const beats = Number(ans);
             if (!isFinite(beats) || beats === 0) return;
@@ -4689,11 +4691,19 @@
     const f = HX.findClip && HX.findClip(clipId || S.ui.clipId);
     if (!f) { HX.toast('Select a clip to rename'); return false; }
     const c = f.clip;
-    const next = name != null ? String(name) : (typeof prompt === 'function' ? prompt('Rename clip:', c.name) : null);
-    if (!next || !next.trim() || next.trim() === c.name) return false;
-    if (HX.mcp.connected && c.real && !HX.mcp.has('region/rename')) { HX.toast('This engine can’t rename clips (it needs region/rename): update the DAW engine', 4200); return false; }
-    HX.commit('Rename ' + c.name + ' to ' + next.trim(), [{ trackId: f.track.id, param: 'regionRename', key: c.id, before: c.name, after: next.trim() }]);
-    return true;
+    const applyRename = (next) => {
+      if (!next || !next.trim() || next.trim() === c.name) return false;
+      if (HX.mcp.connected && c.real && !HX.mcp.has('region/rename')) { HX.toast('This engine can’t rename clips (it needs region/rename): update the DAW engine', 4200); return false; }
+      HX.commit('Rename ' + c.name + ' to ' + next.trim(), [{ trackId: f.track.id, param: 'regionRename', key: c.id, before: c.name, after: next.trim() }]);
+      return true;
+    };
+    if (name != null) return applyRename(String(name));
+    if (typeof HX.promptDialog === 'function') {
+      HX.promptDialog({ title: 'Rename Clip', label: 'Clip name:', value: c.name, confirmLabel: 'Rename' }).then((ans) => { if (ans != null) applyRename(ans); });
+      return true;
+    }
+    const next = typeof prompt === 'function' ? prompt('Rename clip:', c.name) : null;
+    return applyRename(next);
   };
   /* Crop Clip: with a time selection over the clip, trim the clip to it (the same region trim as dragging its
      edges: start and length only, same name, no new file, one undo step). Audio with no selection has nothing to crop to. */

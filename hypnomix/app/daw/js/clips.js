@@ -5024,7 +5024,13 @@
               { label: 'Copy', kbd: '⌘C', run: () => Promise.resolve(HX.copySessionSlots(t.id, si)).catch(() => {}) },
               { label: 'Cut', kbd: '⌘X', run: () => Promise.resolve(HX.cutSessionSlots(t.id, si)).catch(() => {}) },
               hasPasteableClipboard() && { label: 'Paste', kbd: '⌘V', run: () => Promise.resolve(HX.pasteToSession(t.id, si)).catch(() => {}) },
-              { label: 'Rename Slot…', run: () => { const next = typeof prompt === 'function' ? prompt('Rename clip:', s.name) : null; if (next && next.trim()) { s.name = next.trim(); render(); } } },
+              { label: 'Rename Slot…', run: async () => {
+                const next = typeof HX.promptDialog === 'function'
+                  ? await HX.promptDialog({ title: 'Rename Clip Slot', label: 'Clip name:', value: s.name, confirmLabel: 'Rename' })
+                  : (typeof prompt === 'function' ? prompt('Rename clip:', s.name) : null);
+                if (next && next.trim()) { s.name = next.trim(); render(); }
+              } },
+              HX.askAIForSelection && { label: '✦ Ask AI about "' + s.name + '"…', run: () => HX.askAIForSelection({ kind: 'scene', sceneIndex: si, sceneName: sc.name, track: t }) },
               { label: 'Duplicate to Next Scene', run: () => { if (S.scenes[si + 1]) { S.scenes[si + 1].slots[slotIdx] = Object.assign({}, s); render(); HX.toast('Duplicated ' + s.name); } else HX.toast('No scene below'); } },
               { sep: true },
               { label: 'Remove Clip from Slot', danger: true, run: () => { sc.slots[slotIdx] = null; render(); HX.toast('Removed ' + s.name); } },

@@ -1247,12 +1247,12 @@
       });
       const nameEl = h('span.hx-macro-name', {
         title: k.name + (k.mappings.length ? (' · ' + k.mappings.length + ' mapped') : '') + ' · double-click to rename',
-        ondblclick: (ev) => {
+        ondblclick: async (ev) => {
           ev.stopPropagation();
-          if (typeof prompt === 'function') {
-            const nextName = prompt('Rename Macro ' + (i + 1) + ':', k.name);
-            if (nextName && nextName.trim()) renameMacro(t, i, nextName.trim());
-          }
+          const nextName = typeof HX.promptDialog === 'function'
+            ? await HX.promptDialog({ title: 'Rename Macro ' + (i + 1), label: 'Macro name:', value: k.name, confirmLabel: 'Rename' })
+            : (typeof prompt === 'function' ? prompt('Rename Macro ' + (i + 1) + ':', k.name) : null);
+          if (nextName && nextName.trim()) renameMacro(t, i, nextName.trim());
         },
       }, k.name + (k.mappings.length ? ' ●' : ''));
       const lockBtn = h('button.hx-macro-lock' + (k.excludeRandom ? '.on' : ''), {
@@ -1346,13 +1346,13 @@
       h('span', {
         style: { flex: '1', cursor: 'text' },
         title: 'Double-click to rename variation',
-        ondblclick: () => {
-          if (typeof prompt === 'function') {
-            const nn = prompt('Rename Macro Variation:', v.name);
-            if (nn && nn.trim()) {
-              v.name = nn.trim();
-              emitMacroChange(t, 'variation-rename', { variationId: v.id, name: v.name });
-            }
+        ondblclick: async () => {
+          const nn = typeof HX.promptDialog === 'function'
+            ? await HX.promptDialog({ title: 'Rename Macro Variation', label: 'Variation name:', value: v.name, confirmLabel: 'Rename' })
+            : (typeof prompt === 'function' ? prompt('Rename Macro Variation:', v.name) : null);
+          if (nn && nn.trim()) {
+            v.name = nn.trim();
+            emitMacroChange(t, 'variation-rename', { variationId: v.id, name: v.name });
           }
         },
       }, v.name),
