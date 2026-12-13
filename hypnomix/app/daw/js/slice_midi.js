@@ -10,6 +10,14 @@
 
   const BASE_SLICE_NOTE = 36; // C1
   const MAX_SLICES = 16;      // C1 (36) .. D#2 (51)
+  const PAD_FLAVORS = [
+    { id: 'op1-varispeed',   name: 'OP-1 Varispeed Chops',     short: 'OP-1 Varispeed',  accent: '#e0895d' },
+    { id: 'messina-harmony', name: '715 Messina Harmony Pads', short: 'Messina Pads',    accent: '#5cc8d8' },
+    { id: 'cavern-delay',    name: '33 GOD Delay & Cavern',    short: 'Cavern Delay',    accent: '#b69bf5' },
+    { id: 'broken-tape',     name: '10 dEAThbREasT Broken Tape', short: 'Broken Tape',   accent: '#e87898' },
+    { id: 'micro-stutter',   name: 'iMi Micro-Stutter Pads',   short: 'Micro-Stutter',   accent: '#f0c365' },
+    { id: 'clean-chops',     name: 'Pure 1-Beat Chops',        short: 'Clean Chops',     accent: '#8ad27a' },
+  ];
   let seq = 0;
 
   function toClipNotes(events) {
@@ -561,11 +569,17 @@
               if (v.slicePlan) {
                 await attachSliceInstrumentToEngineTrack(v);
               }
+              if (v.arm && hasTool('track_set_rec_enable')) {
+                try { await HX.mcp.call('track_set_rec_enable', { id: String(v.id), value: true }, { quiet: true }); } catch (_) {}
+              }
               if (HX.select) HX.select(v.id, clip.id);
               if (HX.emit) HX.emit('session-light');
             }
           } else if (v.id && v.slicePlan) {
             await attachSliceInstrumentToEngineTrack(v);
+            if (v.arm && hasTool('track_set_rec_enable')) {
+              try { await HX.mcp.call('track_set_rec_enable', { id: String(v.id), value: true }, { quiet: true }); } catch (_) {}
+            }
           }
         } else if (op.after && op.after.id && hasTool('track_remove')) {
           await HX.mcp.call('track_remove', { track_id: op.after.id, confirm: true });
@@ -597,9 +611,191 @@
     return trackSpec;
   }
 
+  function buildPadInstrumentTrackSpec(srcTrack, clip, manifest, flavorMeta) {
+    const id = 'pad-inst-track-' + (++seq);
+    const clipId = 'pad-inst-clip-' + seq;
+    const baseName = (clip && clip.name) || (srcTrack && srcTrack.name) || 'Live Clip';
+    const pads = (manifest && Array.isArray(manifest.pads) && manifest.pads.length)
+      ? manifest.pads
+      : Array.from({ length: MAX_SLICES }, (_, i) => ({
+          index: i,
+          note: BASE_SLICE_NOTE + i,
+          name: (flavorMeta.short || 'Pad') + ' ' + (i + 1),
+          path: String((clip && (clip.path || clip.sourcePath || clip.source)) || ''),
+          gainDb: 0,
+          pan: 0,
+          tuneCents: 0,
+          chokeGroup: flavorMeta.id === 'messina-harmony' || flavorMeta.id === 'cavern-delay' ? 0 : 1,
+        }));
+
+    const zones = pads.slice(0, 64).map((p) => ({
+      path: String(p.path || ''),
+      loKey: Number(p.note),
+      hiKey: Number(p.note),
+      rootKey: Number(p.note),
+      loVel: 0,
+      hiVel: 127,
+      rrGroup: 0,
+      rrIdx: 0,
+      gainDb: Number(p.gainDb || 0),
+      pan: Number(p.pan || 0),
+      tuneCents: Number(p.tuneCents || 0),
+      start: 0,
+      end: 1,
+      loop: 0,
+      chokeGroup: Number(p.chokeGroup || 0),
+    }));
+
+    const samplerDev = {
+      name: 'HypnoMix Sampler',
+      uid: SAMPLER_UID,
+      pluginId: 'lv2:' + SAMPLER_UID,
+      kind: 'drum_rack',
+      isInstrument: true,
+      on: true,
+      real: false,
+      index: 0,
+      samplePath: zones[0] ? zones[0].path : '',
+      zones,
+      padFlavor: flavorMeta.id,
+      params: [
+        { n: 'Start', symbol: 'start', v: 0, min: 0, max: 1 },
+        { n: 'End', symbol: 'end', v: 1, min: 0, max: 1 },
+        { n: 'Loop', symbol: 'loop', v: 0, min: 0, max: 1 },
+      ],
+    };
+
+    const start = Number(clip && clip.start) || 0;
+    const len = Math.max(4, Number(clip && clip.len) || 4);
+    const starterClip = {
+      id: clipId,
+      name: baseName + ' · ' + flavorMeta.short + ' (Live)',
+      kind: 'midi',
+      start,
+      len,
+      fadeIn: 0,
+      fadeOut: 0,
+      gainDb: 0,
+      muted: false,
+      real: false,
+      notes: [],
+      notesLoaded: true,
+      sourceTrackId: srcTrack ? srcTrack.id : null,
+      sourceClipId: clip ? clip.id : null,
+      sourceClipName: baseName,
+    };
+
+    return {
+      id,
+      name: (manifest && manifest.trackName) || (baseName + ' · ' + flavorMeta.short),
+      color: flavorMeta.accent || '#e0895d',
+      kind: 'midi',
+      role: 'drums',
+      isBus: false,
+      real: false,
+      clips: [starterClip],
+      devices: [samplerDev],
+      sends: [],
+      faderDb: 0,
+      pan: 0,
+      mute: false,
+      solo: false,
+      arm: true,
+      height: 64,
+      meter: { l: -100, r: -100, pk: -100, pkT: 0, clip: false },
+      padFlavor: flavorMeta.id,
+      drumRack: {
+        pads: pads.slice(0, 16).map((p, i) => ({
+          note: Number(p.note),
+          pitch: Number(p.note),
+          name: String(p.name || ('Pad ' + (i + 1))),
+          path: String(p.path || ''),
+          pan: Number(p.pan || 0),
+          chokeGroup: Number(p.chokeGroup || 0),
+        })),
+      },
+      slicePlan: {
+        instrument: 'sampler',
+        clipPath: zones[0] ? zones[0].path : '',
+        baseNote: BASE_SLICE_NOTE,
+        sliceCount: zones.length,
+        zones,
+        zonesText: (manifest && manifest.zonesText) || serializeSliceZones(zones),
+        flavor: flavorMeta.id,
+      },
+    };
+  }
+
+  async function sliceToPadInstrument(srcTrack, clip, flavor, opts) {
+    const flKey = String(flavor || 'op1-varispeed').trim().toLowerCase();
+    const flavorMeta = PAD_FLAVORS.find((f) => f.id === flKey) || PAD_FLAVORS[0];
+    const o = opts || {};
+    const bpm = Number((S && S.session && (S.session.tempo || S.session.bpm)) || o.bpm || 120);
+    const clipPath = String(o.path || (clip && (clip.path || clip.sourcePath || clip.source)) || '');
+    const clipName = String(o.clipName || (clip && clip.name) || (srcTrack && srcTrack.name) || 'Live Clip');
+    let manifest = null;
+
+    const hasAudioInput = !!(clipPath || o.samples_b64 || o.samples);
+    if (HX.post && hasAudioInput) {
+      let lastErr = '';
+      try {
+        const payload = {
+          flavor: flavorMeta.id,
+          bpm,
+          count: MAX_SLICES,
+          base_note: BASE_SLICE_NOTE,
+          clip_name: clipName,
+        };
+        if (o.samples_b64) {
+          payload.samples_b64 = o.samples_b64;
+          payload.channels = Number(o.channels) || 1;
+          payload.sr = Number(o.sr) || 48000;
+        } else if (o.samples) {
+          payload.samples = o.samples;
+          payload.sr = Number(o.sr) || 48000;
+        } else {
+          payload.path = clipPath;
+        }
+        const res = await HX.post('/api/daw/slice-pad-instrument', payload);
+        if (res && res.ok && Array.isArray(res.pads)) manifest = res;
+        else if (res && res.error) lastErr = String(res.error);
+      } catch (e) {
+        lastErr = e && e.message ? e.message : String(e);
+        if (HX.log) HX.log('warn', 'slice_pad_instrument · ' + lastErr);
+      }
+      if (!manifest && !clipPath) {
+        if (HX.toast) HX.toast('Could not slice audio to pads: ' + (lastErr || 'server rejected audio buffer'));
+        return null;
+      }
+    }
+
+    const trackSpec = buildPadInstrumentTrackSpec(srcTrack, clip, manifest, flavorMeta);
+    const commitLabel = 'Bon Iver Pad Instrument (' + flavorMeta.short + '): ' + clipName;
+    await HX.commit(commitLabel, [{
+      trackId: '',
+      param: 'sliceMidiTrack',
+      key: 'pad_instrument:' + flavorMeta.id,
+      srcTrackId: srcTrack ? srcTrack.id : null,
+      srcClipId: clip ? clip.id : null,
+      before: null,
+      after: trackSpec,
+    }]);
+
+    if (HX.select) HX.select(trackSpec.id, trackSpec.clips[0].id);
+    if (HX.push3 && typeof HX.push3.setMode === 'function') {
+      try { HX.push3.setMode('drummer'); } catch (_) {}
+    }
+    if (HX.toast) {
+      HX.toast('Armed ' + trackSpec.name + ' (16 pads C1–D#2 ready for Push 3 & recording)');
+    }
+    return trackSpec;
+  }
+
   HX.sliceMidi = {
+    PAD_FLAVORS,
     sliceClip: (t, c, mode) => runWorkflow('slice', mode || 'transients', t, c, 'Slice to MIDI'),
     sliceToDrumRack: (t, c, mode) => runWorkflow('slice_drum_rack', mode || 'transients', t, c, 'Slice to Drum Rack'),
+    sliceToPadInstrument,
     convertClip: (t, c, mode) => {
       const m = mode || 'melody';
       const title = m === 'drums' ? 'Audio → Drums' : m === 'harmony' ? 'Audio → Harmony' : 'Audio → Melody';
@@ -613,6 +809,14 @@
       const items = [
         { label: 'Slice to MIDI Track', run: () => HX.sliceMidi.sliceClip(t, c, 'transients') },
         { label: 'Slice to Drum Rack', run: () => HX.sliceMidi.sliceToDrumRack(t, c, 'transients') },
+        { sep: true },
+        { label: 'Bon Iver Pads · OP-1 Varispeed', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'op1-varispeed') },
+        { label: 'Bon Iver Pads · 715 Messina Harmony', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'messina-harmony') },
+        { label: 'Bon Iver Pads · 33 GOD Cavern Delay', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'cavern-delay') },
+        { label: 'Bon Iver Pads · 10 dEAThbREasT Broken Tape', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'broken-tape') },
+        { label: 'Bon Iver Pads · iMi Micro-Stutter', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'micro-stutter') },
+        { label: 'Bon Iver Pads · Pure 1-Beat Chops', run: () => HX.sliceMidi.sliceToPadInstrument(t, c, 'clean-chops') },
+        { sep: true },
         { label: 'Audio → Drums', run: () => HX.sliceMidi.convertClip(t, c, 'drums') },
         { label: 'Audio → Melody', run: () => HX.sliceMidi.convertClip(t, c, 'melody') },
         { label: 'Audio → Harmony', run: () => HX.sliceMidi.convertClip(t, c, 'harmony') },
@@ -639,6 +843,8 @@
         h('span.clip-actions', null,
           mkBtn('clipSliceMidiBtn', 'Slice to MIDI Track', 'Slice audio transients into HypnoMix Simpler (Slice mode) on a new MIDI track · one undo step', () => HX.sliceMidi.sliceClip(t, c, 'transients')),
           mkBtn('clipSliceDrumRackBtn', 'Slice to Drum Rack', 'Slice audio transients into a 128-pad Drum Rack (HypnoMix Sampler zones) on a new MIDI track · one undo step', () => HX.sliceMidi.sliceToDrumRack(t, c, 'transients')),
+          mkBtn('clipBonIverPadsBtn', 'Bon Iver Pads (OP-1)', 'Slice best 1-beat chops into a record-armed 16-pad Bon Iver OP-1 Varispeed Sampler Instrument ready for Push 3', () => HX.sliceMidi.sliceToPadInstrument(t, c, 'op1-varispeed')),
+          mkBtn('clipBonIverMessinaBtn', 'Messina Pads', 'Slice best 1-beat chops into a 16-pad 715 Messina Harmony Sampler Instrument ready for Push 3', () => HX.sliceMidi.sliceToPadInstrument(t, c, 'messina-harmony')),
           mkBtn('clipToDrumsBtn', 'Audio → Drums', 'Convert percussive hits to Drum MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'drums')),
           mkBtn('clipToMelodyBtn', 'Audio → Melody', 'Convert monophonic pitch to MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'melody')),
           mkBtn('clipToHarmonyBtn', 'Audio → Harmony', 'Convert polyphonic chords to MIDI notes on a new MIDI track · one undo step', () => HX.sliceMidi.convertClip(t, c, 'harmony'))),

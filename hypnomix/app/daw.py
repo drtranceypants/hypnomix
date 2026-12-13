@@ -4986,6 +4986,9 @@ def handle_get(path, q, token):
         return (200, data, TYPES[".js"], _STATIC_HEADERS) if data is not None else (404, {"error": "not found"})
     if path.startswith("/daw/"):
         return static(path[len("/daw/"):]) or (404, {"error": "not found"})
+    if path == "/api/daw/pad-flavors":
+        from hypnomix.create import pad_sampler as PS
+        return 200, {"ok": True, "flavors": PS.list_pad_flavors()}
     if path == "/api/daw/state":
         if ENGINE.engine_dirty():                         # the engine's own unsaved flag: a change made without the app counts
             ENGINE._switch_meters()                       # unsaved anyway: the view's held-back RMS switch goes in now
@@ -5651,6 +5654,104 @@ def audio_to_midi_post(body):
         return 400, {"error": f"action must be 'slice' or 'convert', got {action!r}"}
     except ValueError as e:
         return 400, {"error": str(e)}
+
+
+def slice_pad_instrument_post(body):
+    """POST /api/daw/slice-pad-instrument: slice a clip/track/looper buffer into a 16-pad Bon Iver sampler instrument."""
+    import base64
+    import math
+    import tempfile
+    import uuid
+    import numpy as np
+    from hypnomix.create import audio as CA, pad_sampler as PS
+
+    body = body or {}
+    flavor = str(body.get("flavor") or "op1-varispeed").strip().lower()
+    clip_name = str(body.get("clip_name") or "").strip()
+    try:
+        bpm = float(body.get("bpm") if body.get("bpm") is not None else 120.0)
+        count = int(body.get("count") if body.get("count") is not None else 16)
+        base_note = int(body.get("base_note") if body.get("base_note") is not None else 36)
+        if not math.isfinite(bpm) or bpm <= 0.0:
+            raise ValueError("bpm must be a finite positive number")
+    except (ValueError, TypeError) as e:
+        return 400, {"error": f"invalid numeric parameter: {e}"}
+
+    out_root = None
+    active_sess = ENGINE.session or (str(Path(ENGINE.new[0]) / ENGINE.new[1]) if ENGINE.new else None)
+    if active_sess:
+        sp = Path(active_sess).resolve()
+        sess_base = sp.parent if sp.is_file() else sp
+        if sess_base.is_dir():
+            out_root = sess_base / "pad_instruments"
+    if out_root is None:
+        out_root = Path(tempfile.gettempdir()) / "hypnodaw_pad_instruments"
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    resolved_path = None
+    if body.get("samples_b64"):
+        try:
+            sr = int(body.get("sr") or 48000)
+            channels = max(1, min(2, int(body.get("channels") or 1)))
+            if sr < 8000 or sr > 192000:
+                raise ValueError("sr out of range (8000..192000)")
+            raw = base64.b64decode(str(body["samples_b64"]), validate=True)
+            pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+            n_frames = pcm.size // channels
+            if n_frames < 64:
+                return 400, {"error": "samples_b64 buffer is too short to slice into pads"}
+            arr = pcm[: n_frames * channels].reshape(n_frames, channels)
+        except (ValueError, TypeError) as e:
+            return 400, {"error": f"invalid samples_b64 payload: {e}"}
+        arr = CA.peak_guard(arr, ceiling_db=-0.5, sr=sr).astype(np.float32)
+        tmp_src = out_root / f"_capture_{PS._slug(clip_name or 'live')}_{uuid.uuid4().hex[:6]}.wav"
+        CA.save(tmp_src, arr, sr, bits=24, overwrite=True)
+        resolved_path = tmp_src
+    elif "samples" in body and body["samples"] is not None:
+        try:
+            sr = int(body.get("sr") or 48000)
+            if sr < 8000 or sr > 192000:
+                raise ValueError("sr out of range (8000..192000)")
+            arr = np.asarray(body["samples"], dtype=np.float32)
+        except (ValueError, TypeError) as e:
+            return 400, {"error": f"invalid samples payload: {e}"}
+        if arr.ndim == 1:
+            arr = arr[:, None]
+        if arr.shape[0] < 64:
+            return 400, {"error": "samples buffer is too short to slice into pads"}
+        arr = CA.peak_guard(arr, ceiling_db=-0.5, sr=sr).astype(np.float32)
+        tmp_src = out_root / f"_capture_{PS._slug(clip_name or 'live')}_{uuid.uuid4().hex[:6]}.wav"
+        CA.save(tmp_src, arr, sr, bits=24, overwrite=True)
+        resolved_path = tmp_src
+    elif body.get("path"):
+        try:
+            resolved_path = _resolve_audio_to_midi_path(
+                body["path"],
+                session_dir=str(out_root.parent) if active_sess else None,
+                engine=ENGINE,
+            )
+        except FileNotFoundError as e:
+            return 404, {"error": str(e)}
+        except (ValueError, OSError) as e:
+            return 400, {"error": str(e)}
+    else:
+        return 400, {"error": "provide 'path', 'samples_b64', or 'samples'"}
+
+    try:
+        manifest = PS.build_pad_instrument(
+            resolved_path,
+            out_root,
+            flavor=flavor,
+            bpm=bpm,
+            count=count,
+            base_note=base_note,
+            clip_name=clip_name or Path(resolved_path).stem,
+        )
+        return 200, manifest
+    except (ValueError, FileNotFoundError) as e:
+        return 400, {"error": str(e)}
+    except Exception as e:
+        return 500, {"error": f"pad instrument build failed: {e}"}
 
 
 ARRANGER_PART_ORDER = ("Intro", "Verse", "Chorus", "Bridge", "Outro")
@@ -6968,6 +7069,11 @@ def handle_post(path, body):
         return mpe_set(body)
     if path == "/api/daw/audio-to-midi":              # Slice to MIDI Track / Convert Audio to MIDI (Drums / Melody / Harmony)
         return audio_to_midi_post(body)
+    if path == "/api/daw/pad-flavors":                # List Bon Iver Clip-to-Pad Sampler Instrument flavors
+        from hypnomix.create import pad_sampler as PS
+        return 200, {"ok": True, "flavors": PS.list_pad_flavors()}
+    if path == "/api/daw/slice-pad-instrument":       # Slice clip/track/looper audio into 16-pad Bon Iver Sampler Instrument
+        return slice_pad_instrument_post(body)
     if path == "/api/daw/entrancer":                  # DJ Mode / The Entrancer live DSP via entrancer_fx.render
         return entrancer_post(body)
     if path == "/api/daw/arranger":                   # Studio Arranger: scan takes for best loops grouped by song part

@@ -116,7 +116,7 @@ class GranulateTables(unittest.TestCase):
         self.assertEqual(P.check_tables(G.PARAMS, G.PRESETS), [])
 
     def test_ten_presets_named_by_what_they_do(self):
-        self.assertEqual(len(G.PRESETS), 10)
+        self.assertEqual(len(G.PRESETS), 12)
         for name, p in G.PRESETS.items():
             self.assertTrue(p.get("_desc"), name)
 

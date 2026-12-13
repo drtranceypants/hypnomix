@@ -177,6 +177,17 @@ PRESETS = {
                             drive=0.25, wobble=True, wow_cents=3.0, wow_hz=0.7, flutter_cents=0.8, flutter_hz=9.0, tone=True,
                             hf_loss_hz=9500.0, head_bump_db=1.0, bump_hz=80.0, low_cut_hz=35.0, hiss=True, hiss_db=-62.0,
                             hiss_top_hz=11000.0),
+    "april-base-redline": _preset("hot-printed broken tape with aggressive saturation, pumping, flutter and dropouts",
+                                  saturation=True, drive=0.9, pump=True, pump_db=7.5, pump_attack_ms=4.0, pump_release_ms=110.0,
+                                  wobble=True, wow_cents=10.0, wow_hz=0.65, flutter_cents=3.5, flutter_hz=10.5, tone=True,
+                                  hf_loss_hz=6200.0, head_bump_db=3.5, bump_hz=72.0, low_cut_hz=38.0, dropouts=True,
+                                  dropout_rate=7.0, dropout_ms=65.0, dropout_db=12.0, dropout_dull_hz=2200.0,
+                                  hiss=True, hiss_db=-52.0, hiss_top_hz=9500.0),
+    "22-over-soon-varispeed": _preset("warm slowed-print varispeed reel with gentle flutter and intimate mid-focused roll-off",
+                                      slow_cents=45.0, saturation=True, drive=0.38, wobble=True, wow_cents=5.5, wow_hz=0.55,
+                                      flutter_cents=1.4, flutter_hz=8.5, tone=True, hf_loss_hz=7200.0, head_bump_db=2.0,
+                                      bump_hz=95.0, low_cut_hz=45.0, hiss=True, hiss_db=-58.0, hiss_top_hz=10000.0,
+                                      narrow=True, width=0.82),
 }
 
 

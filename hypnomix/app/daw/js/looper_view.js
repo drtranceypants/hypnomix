@@ -1665,13 +1665,105 @@
         },
       });
 
+      const padFlavors = (HX.sliceMidi && Array.isArray(HX.sliceMidi.PAD_FLAVORS) && HX.sliceMidi.PAD_FLAVORS.length)
+        ? HX.sliceMidi.PAD_FLAVORS
+        : [
+            { id: 'op1-varispeed',   short: 'OP-1 Varispeed' },
+            { id: 'messina-harmony', short: 'Messina Pads' },
+            { id: 'cavern-delay',    short: 'Cavern Delay' },
+            { id: 'broken-tape',     short: 'Broken Tape' },
+            { id: 'micro-stutter',   short: 'Micro-Stutter' },
+            { id: 'clean-chops',     short: 'Clean Chops' },
+          ];
+      ui.padFlavorSel = el('select', {
+        className: 'lp-act-btn lp-pad-flavor-sel',
+        'aria-label': 'Bon Iver Pad Instrument Flavor',
+        title: 'Choose Bon Iver sampler flavor when slicing a loop or clip to Push 3 pads',
+      }, ...padFlavors.map((f) => el('option', { value: f.id, text: f.short || f.name })));
+
+      function encodeAudioBufferInt16B64(buf) {
+        const rawSr = Number(buf.sampleRate) || 48000;
+        const nCh = Math.min(2, Math.max(1, Number(buf.numberOfChannels) || 1));
+        const ch0 = buf.getChannelData ? buf.getChannelData(0) : buf;
+        const ch1 = nCh > 1 && buf.getChannelData ? buf.getChannelData(1) : null;
+        const rawLen = ch0.length;
+        // Keep base64 payload comfortably under the 1 MB server JSON limit (~260k int16 samples max -> ~700 KB b64)
+        const maxFrames = Math.floor(260000 / nCh);
+        const stride = rawLen > maxFrames ? Math.ceil(rawLen / maxFrames) : 1;
+        const outFrames = Math.floor(rawLen / stride);
+        const pcm = new Int16Array(outFrames * nCh);
+        for (let i = 0; i < outFrames; i++) {
+          const srcIdx = i * stride;
+          const v0 = Math.max(-1, Math.min(1, ch0[srcIdx] || 0));
+          pcm[i * nCh] = v0 < 0 ? Math.round(v0 * 32768) : Math.round(v0 * 32767);
+          if (nCh === 2) {
+            const v1 = Math.max(-1, Math.min(1, (ch1 ? ch1[srcIdx] : ch0[srcIdx]) || 0));
+            pcm[i * nCh + 1] = v1 < 0 ? Math.round(v1 * 32768) : Math.round(v1 * 32767);
+          }
+        }
+        const bytes = new Uint8Array(pcm.buffer);
+        let bin = '';
+        const chunk = 0x8000;
+        for (let off = 0; off < bytes.length; off += chunk) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(off, Math.min(bytes.length, off + chunk)));
+        }
+        return { samples_b64: btoa(bin), channels: nCh, sr: Math.max(8000, Math.round(rawSr / stride)) };
+      }
+
+      async function sliceActiveLoopToBonIverPads() {
+        if (!HX.sliceMidi || typeof HX.sliceMidi.sliceToPadInstrument !== 'function') {
+          if (HX.toast) HX.toast('Pad sampler module is not loaded yet');
+          return null;
+        }
+        const flavor = (ui.padFlavorSel && ui.padFlavorSel.value) || 'op1-varispeed';
+        const audio = getAudio();
+        const selIdx = Number(localState && localState.selectedSlot) || 0;
+        let encoded = null;
+        let clipName = 'Loop ' + (selIdx + 1);
+        if (audio && typeof audio.getSlotBuffer === 'function') {
+          const buf = audio.getSlotBuffer(selIdx);
+          if (buf && buf.length >= 64) {
+            encoded = encodeAudioBufferInt16B64(buf);
+          }
+        }
+        // Fallback: use the currently selected track's first audio clip if no live WebAudio loop buffer is recorded yet
+        const tracks = (HX.S && HX.S.session && HX.S.session.tracks) || [];
+        const selId = HX.S && HX.S.sel && HX.S.sel.trackId;
+        const srcTrack = tracks.find((tr) => tr && tr.id === selId) || tracks.find((tr) => tr && Array.isArray(tr.clips) && tr.clips.some((c) => c && c.kind === 'audio')) || null;
+        const srcClip = srcTrack && Array.isArray(srcTrack.clips)
+          ? (srcTrack.clips.find((c) => c && c.id === (HX.S && HX.S.sel && HX.S.sel.clipId)) || srcTrack.clips.find((c) => c && c.kind === 'audio') || srcTrack.clips[0])
+          : null;
+        if (!encoded && !srcClip) {
+          if (HX.toast) HX.toast('Record a loop or select a track clip first, then slice to Bon Iver Pads');
+          return null;
+        }
+        return HX.sliceMidi.sliceToPadInstrument(srcTrack, srcClip, flavor, {
+          samples_b64: encoded ? encoded.samples_b64 : null,
+          channels: encoded ? encoded.channels : 1,
+          sr: encoded ? encoded.sr : 48000,
+          clipName: encoded ? clipName : ((srcClip && srcClip.name) || (srcTrack && srcTrack.name) || clipName),
+        });
+      }
+
+      ui.sliceLooperToPadsBtn = el('button', {
+        type: 'button',
+        id: 'lpSliceBonIverPadsBtn',
+        className: 'lp-act-btn hx-load-native-btn',
+        'aria-label': 'Slice Loop or Track to Bon Iver Pad Instrument',
+        title: 'Slice the active loop or selected track clip into a 16-pad Bon Iver Sampler Instrument armed for Push 3',
+        text: 'Slice → Pads',
+        onClick: () => { sliceActiveLoopToBonIverPads().catch((e) => HX.toast && HX.toast(e.message)); },
+      });
+
       const actionGroup = el('div', { className: 'lp-actions-group' },
         ui.auditionBtn,
         ui.stopAllBtn,
         ui.clearAllBtn,
         ui.audioModeBadge,
         ui.loadNativeLooperBtn,
-        ui.loadNativeSynthBtn
+        ui.loadNativeSynthBtn,
+        ui.padFlavorSel,
+        ui.sliceLooperToPadsBtn
       );
 
       const topRow = el('div', { className: 'lp-header-row lp-header-top' }, brandGroup, inputStrip);

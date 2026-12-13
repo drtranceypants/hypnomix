@@ -114,7 +114,13 @@ class TablesTest(unittest.TestCase):
         self.assertEqual(P.check_tables(D.PARAMS, D.PRESETS), [])
 
     def test_the_named_starting_points_exist_and_each_names_what_it_does(self):
-        self.assertEqual(set(D.PRESETS), {"worn-cassette", "blown-tape", "dusty-record", "thin-radio", "crushed-low-bit", "slowed-print"})
+        self.assertEqual(
+            set(D.PRESETS),
+            {
+                "worn-cassette", "blown-tape", "dusty-record", "thin-radio",
+                "crushed-low-bit", "slowed-print", "april-base-redline", "22-over-soon-varispeed",
+            },
+        )
         for name, pr in D.PRESETS.items():
             self.assertTrue(pr["_desc"], name)
             r = P.resolve({}, D.PARAMS, D.PRESETS, name)

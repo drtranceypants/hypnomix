@@ -148,6 +148,12 @@ PRESETS = {
               "_desc": "sung syllables re-ordered and re-pitched to the chords, vowel colour kept"},
     "fill": {"chaos": 45, "tapestop": 0.5, "roll": 0.4, "halftime": 0.2,
              "_desc": "the end of each phrase winds down, rolls or drops to half speed"},
+    "bon-iver-op1": {"chaos": 55, "repeat": 0.3, "stutter": 0.45, "roll": 0.15, "reverse": 0.25, "dropout": 0.2,
+                     "halftime": 0.25, "halftime_mode": "tape", "fade_in_ms": 1.0, "fade_out_ms": 4.0, "smear": 0.0,
+                     "_desc": "abrupt OP-1 style rhythmic micro-chops, reverses and tape half-speed flips"},
+    "bon-iver-varispeed": {"chaos": 40, "pitch": 0.65, "pitch_to": "chord", "halftime": 0.35, "halftime_mode": "tape",
+                           "tapestop": 0.2, "reverse": 0.15, "repeat": 0.2, "fade_in_ms": 2.0, "fade_out_ms": 12.0,
+                           "_desc": "chord-locked varispeed tape flips and pitched-out rhythmic slices"},
 }
 
 FLOOR, GAMMA = 0.1, 2.0            # the phrase curve: m(p) = FLOOR + (1 - FLOOR) * p ** GAMMA

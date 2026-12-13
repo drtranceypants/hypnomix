@@ -453,7 +453,7 @@
       item.trackIds.forEach((tid) => {
         const tr = tracks.find((t) => t && String(t.id) === String(tid));
         if (tr && !!tr.mute !== muteTarget) {
-          ops.push({ type: 'mute', id: tr.id, before: !!tr.mute, after: muteTarget });
+          ops.push({ trackId: tr.id, param: 'mute', before: !!tr.mute, after: muteTarget });
         }
       });
       if (ops.length && typeof HX.commit === 'function') {
