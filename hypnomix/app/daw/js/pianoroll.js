@@ -1837,6 +1837,43 @@
       state.hoverNoteId = hit ? hit.note.noteId : null;
     });
 
+    cv.addEventListener('contextmenu', (e) => {
+      const f = currentPair();
+      if (!f || !HX.openContextMenu) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = cv.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const hit = hitTestNote(f.clip, x, y);
+      if (hit && hit.note && hit.note.noteId != null && !state.selected.has(hit.note.noteId)) {
+        state.selected = new Set([hit.note.noteId]);
+        state.dirty = true;
+      }
+      const selCount = selectedNotes(f.clip).length;
+      const totalCount = (f.clip.notes || []).length;
+      const items = [
+        { header: selCount ? (selCount + (selCount === 1 ? ' Note Selected' : ' Notes Selected')) : (f.clip.name || 'MIDI Clip') },
+        HX.askAIForSelection && { label: '✦ Ask AI about "' + (f.clip.name || 'MIDI Clip') + '"…', run: () => HX.askAIForSelection({ kind: 'clip', track: f.track, clip: f.clip }) },
+        { sep: true },
+        totalCount > 0 && { label: 'Quantize Notes', kbd: '⌘U', run: () => quantiseNotes() },
+        totalCount > 0 && { label: 'Quantize Settings…', kbd: '⇧⌘U', run: () => openQuantizeDialog() },
+        HX.midiHumanize && { label: 'Humanize, Strum & Scale-Snap…', kbd: '⌥⇧Z', run: () => HX.midiHumanize.open() },
+        HX.chordPads && { label: 'Chord Pads & Progression Builder…', kbd: '⌥⇧C', run: () => HX.chordPads.open() },
+        { sep: true },
+        selCount > 0 && { label: 'Transpose +1 Octave', kbd: '⇧↑', run: () => transposeSelected(12) },
+        selCount > 0 && { label: 'Transpose -1 Octave', kbd: '⇧↓', run: () => transposeSelected(-12) },
+        selCount > 0 && { label: 'Duplicate Selected Notes', kbd: '⌘D', run: () => duplicateLoopOrSelected() },
+        totalCount > 0 && { label: 'Select All Notes', kbd: '⌘A', run: () => {
+          state.selected = new Set((f.clip.notes || []).map((n) => n.noteId));
+          state.dirty = true;
+        } },
+        selCount > 0 && { sep: true },
+        selCount > 0 && { label: 'Delete Selected Notes', kbd: '⌫', danger: true, run: () => deleteSelected() },
+      ];
+      HX.openContextMenu(e.clientX, e.clientY, items, 'Piano Roll options');
+    });
+
     cv.addEventListener('dblclick', (e) => {
       const f = currentPair();
       if (!f) return;
