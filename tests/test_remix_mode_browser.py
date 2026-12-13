@@ -173,6 +173,17 @@ class TestRemixModeBrowser(unittest.TestCase):
                 page.locator("#rmxTrackOverrides .rmx-track-sel").first.select_option("sample_flip")
                 self.assertTrue(page.evaluate("() => !!document.querySelector('#rmxTrackOverrides').open"))
 
+            # Wave 40: Verify Selective Structure-Aware DJ & Transition FX card, toggles, scope & sparsity
+            self.assertGreater(page.locator("#rmxSelectiveFxCard").count(), 0)
+            stutter_btn = page.locator("#rmxSelectiveFxGrid button[data-sel-fx='stutter_gate']")
+            self.assertEqual(stutter_btn.count(), 1)
+            stutter_btn.click()
+            self.assertEqual(stutter_btn.get_attribute("aria-pressed"), "true")
+            page.locator("#rmxFxScope button[data-fx-scope='full_track_master']").click()
+            self.assertEqual(page.locator("#rmxFxScope button[data-fx-scope='full_track_master']").get_attribute("aria-pressed"), "true")
+            page.locator("#rmxFxSparsity button[data-fx-sparsity='subtle']").click()
+            self.assertEqual(page.locator("#rmxFxSparsity button[data-fx-sparsity='subtle']").get_attribute("aria-pressed"), "true")
+
             self._geometry_audit(page, "1440x900-advanced-remix")
             page.screenshot(path=str(SHOT_DIR / "remix_1440x900_advanced.png"))
 

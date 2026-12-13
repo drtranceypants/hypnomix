@@ -1932,6 +1932,109 @@
       });
     } else if (visibleSends.length) {
       visibleSends.forEach((s, si) => buildSendRow(s, String.fromCharCode(65 + si), null));
+    } else if (!t.isMaster && !t.isReturn) {
+      // Even when a session has no Return buses yet, always show ready-to-use A REV & B DLY knobs.
+      // Dragging or clicking either knob lazily creates the Reverb / Delay return bus + send!
+      const defaultVirtualReturns = [
+        { letter: 'A', name: 'Reverb', pluginName: 'ACE Reverb', color: '#4db6ac' },
+        { letter: 'B', name: 'Delay', pluginName: 'ACE Delay', color: '#7986cb' },
+      ];
+      const ensureDefaultReturnBus = async (spec, targetDb) => {
+        const curRets = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
+        let found = curRets.find((rt) => rt && String(rt.name || '').trim().toLowerCase() === spec.name.toLowerCase());
+        if (!found) {
+          if (HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function') {
+            try {
+              await HX.mcp.call('tracks_add', { type: 'bus', count: 1, name: spec.name, insert: 'end' });
+              if (typeof HX.loadFromEngine === 'function') await HX.loadFromEngine();
+              const refreshedRets = (S.session && Array.isArray(S.session.returns)) ? S.session.returns : [];
+              found = refreshedRets.find((rt) => rt && String(rt.name || '').trim().toLowerCase() === spec.name.toLowerCase());
+              if (found && t.real && found.real && (!HX.mcp.has || HX.mcp.has('track_add_send'))) {
+                await HX.mcp.call('track_add_send', { id: t.id, targetId: found.id, db: targetDb, postFader: true, enabled: true });
+                if (typeof HX.loadFromEngine === 'function') await HX.loadFromEngine();
+              }
+              HX.toast && HX.toast('Created ' + spec.name + ' return bus & sent ' + t.name + ' (' + HX.fmtDb(targetDb) + ' dB)', 2600);
+            } catch (err) {
+              HX.toast && HX.toast('Could not create ' + spec.name + ' return bus: ' + (err && err.message ? err.message : err), 3200);
+            }
+          } else if (S.session) {
+            if (!Array.isArray(S.session.returns)) S.session.returns = [];
+            found = {
+              id: 'ret_' + spec.name.toLowerCase() + '_' + Date.now(),
+              name: spec.name,
+              color: spec.color,
+              kind: 'bus',
+              isReturn: true,
+              faderDb: -3.0,
+              pan: 0,
+              mute: false,
+              solo: false,
+              devices: [{ id: 'dev_' + spec.name.toLowerCase(), name: spec.pluginName, enabled: true, params: [] }],
+              sends: [],
+              clips: [],
+              meter: { l: -60, r: -60, peakL: -60, peakR: -60 },
+            };
+            S.session.returns.push(found);
+            if (!Array.isArray(t.sends)) t.sends = [];
+            const nextIdx = t.sends.reduce((m, x) => Math.max(m, Number(x.index) || 0), -1) + 1;
+            t.sends.push({ index: nextIdx, name: found.name, targetId: found.id, db: targetDb, postFader: true });
+            HX.emit && HX.emit('session');
+            HX.toast && HX.toast('Created ' + spec.name + ' return bus & sent ' + t.name + ' (' + HX.fmtDb(targetDb) + ' dB)', 2400);
+          }
+        }
+      };
+      defaultVirtualReturns.forEach((spec) => {
+        const lbls = formatSendLabels(spec.name, spec.letter);
+        const k = knob('.virtual', 'Send to ' + spec.name + ' · drag up to create ' + spec.name + ' return bus & send');
+        k.setAttribute('role', 'slider');
+        k.setAttribute('tabindex', '0');
+        k.setAttribute('aria-label', t.name + ' send to ' + spec.name);
+        k.setAttribute('aria-valuemin', '-193');
+        k.setAttribute('aria-valuemax', '6');
+        k.setAttribute('aria-valuenow', '-193');
+        k.setAttribute('aria-valuetext', '-∞ dB');
+        k._set(0);
+        const vNum = h('span.sv-num', null, '-∞');
+        const vUnit = h('span.sv-u', null, '');
+        const v = h('span.mono.sv', null, vNum, vUnit);
+        const pos = h('button.send-pos', {
+          type: 'button',
+          'aria-pressed': 'false',
+          'aria-label': 'Create ' + spec.name + ' return bus',
+          onclick: (e) => { e.stopPropagation(); ensureDefaultReturnBus(spec, -12.0); },
+        }, 'Post');
+        const lblEl = h('span.label.send-lbl', { title: lbls.full },
+          h('span.sl-tiny', null, lbls.tiny),
+          h('span.sl-short', null, lbls.short),
+          h('span.sl-full', null, lbls.full));
+        const rowTop = h('div.sendrow.send-top.unassigned', null, lblEl, k);
+        const rowBot = h('div.sendrow.send-bot.unassigned', null, pos, v);
+        k.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault(); e.stopPropagation();
+          const y0 = e.clientY;
+          let curDb = -193;
+          let moved = false;
+          const onMove = (ev) => {
+            const dy = y0 - ev.clientY;
+            if (Math.abs(dy) > 3) moved = true;
+            const p = Math.max(0, Math.min(1, dy * (ev.shiftKey ? 0.0015 : 0.005)));
+            curDb = p <= 0.005 ? -193 : Math.round(HX.posToDb(p) * 10) / 10;
+            k._set(p);
+            if (curDb <= -192) { vNum.textContent = '-∞'; vUnit.textContent = ''; }
+            else { vNum.textContent = HX.fmtDb(curDb); vUnit.textContent = ' dB'; }
+          };
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            if (!moved) curDb = -12.0;
+            if (curDb > -192) ensureDefaultReturnBus(spec, curDb);
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+        });
+        sp.append(rowTop, rowBot);
+      });
     } else {
       const none = t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends';
       const baseOutLbl = t.isMaster ? 'Out 1/2' : '—';

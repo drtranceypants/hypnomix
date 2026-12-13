@@ -450,6 +450,65 @@ class TestDawRemixModeBackend(unittest.TestCase):
             for synth_role in ("sub_bass", "wobble_bass", "pad", "fx"):
                 self.assertNotIn(synth_role, roles_hy)
 
+    def test_selective_structure_aware_dj_fx_plan_and_dsp(self):
+        import numpy as np
+        from hypnomix.app import daw_remix as DR
+        from hypnomix.app import daw_sample_flip as DSF
+
+        st = DR.get_remix_status()
+        self.assertEqual(len(st.get("selective_dj_fx", [])), 8)
+        self.assertEqual([s["id"] for s in st.get("fx_target_scopes", [])], ["selected_instruments", "per_section_smart", "full_track_master"])
+        self.assertEqual([m["id"] for m in st.get("fx_sparsity_modes", [])], ["subtle", "balanced", "dramatic"])
+
+        sections = [
+            {"name": "Verse 1", "role": "verse", "start_bar": 1, "end_bar": 4, "bars": 4, "energy": 0.6},
+            {"name": "Buildup", "role": "buildup", "start_bar": 5, "end_bar": 6, "bars": 2, "energy": 0.8},
+            {"name": "Drop 1", "role": "drop", "start_bar": 7, "end_bar": 10, "bars": 4, "energy": 0.95},
+            {"name": "Breakdown", "role": "breakdown", "start_bar": 11, "end_bar": 14, "bars": 4, "energy": 0.35},
+            {"name": "Outro", "role": "outro", "start_bar": 15, "end_bar": 16, "bars": 2, "energy": 0.25},
+        ]
+        # Empty selective_fx -> zero events
+        r_none = DR.build_remix({"genre": "sample_flip", "bpm": 120, "bars": 16, "sections": sections, "selective_fx": []})
+        self.assertEqual(r_none.get("selective_fx_plan"), [])
+
+        # All 8 selective FX scheduled ONLY at structural windows
+        all_fx = [item["id"] for item in st["selective_dj_fx"]]
+        r_all = DR.build_remix({
+            "genre": "sample_flip",
+            "bpm": 120,
+            "bars": 16,
+            "sections": sections,
+            "selective_fx": all_fx,
+            "fx_target_scope": "per_section_smart",
+            "fx_sparsity": "dramatic",
+        })
+        plan = r_all.get("selective_fx_plan", [])
+        self.assertGreaterEqual(len(plan), 6)
+        # Verify bars 1-3 (main body of Verse 1) have NO events — proves FX are occasional, not constant-on!
+        for ev in plan:
+            self.assertFalse(ev["start_bar"] <= 2 and ev["end_bar"] >= 3, f"Event leaked across verse body: {ev}")
+
+        # DSP verification: untouched bars are bit-exact dry; scheduled bars are modified & bounded
+        sr = 22050
+        bpm = 120.0
+        bar_samps = int(round(2.0 * sr))
+        t = np.arange(bar_samps * 16, dtype=np.float64) / sr
+        dry = np.stack([0.35 * np.sin(2 * np.pi * 330 * t), 0.35 * np.sin(2 * np.pi * 332 * t)], axis=1)
+        proc = DSF.apply_selective_structure_fx(dry, sr=sr, bpm=bpm, fx_events=plan, stem_role="guitar_chops")
+        self.assertEqual(proc.shape, dry.shape)
+        self.assertTrue(np.all(np.isfinite(proc)))
+        self.assertLessEqual(float(np.max(np.abs(proc))), 0.95)
+        # Bars 1..3 (samples 0 .. 3*bar_samps) must remain bit-exact untouched dry
+        self.assertEqual(float(np.max(np.abs(proc[: 3 * bar_samps] - dry[: 3 * bar_samps]))), 0.0)
+        # Buildup window (bars 5..6) MUST be audibly processed
+        buildup_diff = float(np.max(np.abs(proc[4 * bar_samps : 6 * bar_samps] - dry[4 * bar_samps : 6 * bar_samps])))
+        self.assertGreater(buildup_diff, 0.05)
+
+        # Sub-bass safety: washout/shimmer/dub-delay must NEVER muddy sub_bass
+        wash_only = [ev for ev in plan if ev["fx_id"] in ("washout_riser", "shimmer_breakdown", "dub_delay_throws")]
+        sub_proc = DSF.apply_selective_structure_fx(dry, sr=sr, bpm=bpm, fx_events=wash_only, stem_role="sub_bass")
+        self.assertEqual(float(np.max(np.abs(sub_proc - dry))), 0.0)
+
 
 class TestRemixModeFrontendContracts(unittest.TestCase):
     def test_js_syntax_and_index_wiring(self):

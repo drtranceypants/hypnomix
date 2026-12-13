@@ -205,6 +205,29 @@
     { id: 'mute', label: 'Ignore' },
   ];
 
+  const SELECTIVE_DJ_FX_CATALOG = [
+    { id: 'washout_riser', label: 'Washout Riser', desc: 'HPF + hall reverb wash on the final 2 bars of build-ups, hard-cutting dry on drop beat 1.' },
+    { id: 'filter_sweep', label: 'LP/HP Filter Sweep', desc: 'Strategic filter sweeps into breakdowns and opening up into drops.' },
+    { id: 'stutter_gate', label: 'Stutter Gate Fill', desc: 'Occasional 1/8 → 1/16 rhythmic DJ gate right before drops & chorus entries.' },
+    { id: 'tape_stop', label: 'Tape Brake Stop', desc: 'Short 1–2 beat vinyl/tape slowdown right before a major drop.' },
+    { id: 'dub_delay_throws', label: 'Dub Delay Throws', desc: 'Occasional dotted-1/8 stereo feedback throws on phrase turnarounds.' },
+    { id: 'shimmer_breakdown', label: 'Breakdown Shimmer', desc: 'Cathedral reverb bloom only during breakdowns & intros, ducking before drops.' },
+    { id: 'drive_crunch', label: 'Drop Drive Swell', desc: 'Warm analog saturation push selectively during drop & chorus climaxes.' },
+    { id: 'dubstep_wobble_fill', label: 'DJ Wobble Fill', desc: 'Brief 1-bar DJ-mode resonant wobble fill on turnarounds & pre-drop fills.' },
+  ];
+
+  const FX_TARGET_SCOPES = [
+    { id: 'selected_instruments', label: 'Instruments' },
+    { id: 'per_section_smart', label: 'Smart Mix' },
+    { id: 'full_track_master', label: 'Full Track' },
+  ];
+
+  const FX_SPARSITY_MODES = [
+    { id: 'subtle', label: 'Occasional' },
+    { id: 'balanced', label: 'Transitions' },
+    { id: 'dramatic', label: 'Dramatic' },
+  ];
+
   const VOCAL_RX = /(vox|vocal|voice|sing|harm|bgv|choir|backing|double|adlib|lead\s*v)/i;
   const DRUM_RX = /(drum|kick|snare|hat|kit|perc|beat|break|tom|cymbal)/i;
   const GENERIC_TRACK_RX = /^(audio|track|midi|rec|recording|untitled|bus|new track)[\s_-]*\d*$/i;
@@ -262,6 +285,18 @@
       },
       track_overrides: {},
       untouched_track_ids: [],
+      selective_fx: {
+        washout_riser: true,
+        filter_sweep: true,
+        stutter_gate: false,
+        tape_stop: true,
+        dub_delay_throws: true,
+        shimmer_breakdown: true,
+        drive_crunch: false,
+        dubstep_wobble_fill: false,
+      },
+      fx_target_scope: 'per_section_smart',
+      fx_sparsity: 'balanced',
       placement_mode: 'append_after',
       add_to_session_scenes: true,
       generate_sample_pads: false,
@@ -272,6 +307,11 @@
   function allowedNewInstrumentIds() {
     const map = state.prefs.allowed_new_instruments || {};
     return ALLOWED_NEW_INSTRUMENTS.filter((it) => map[it.id]).map((it) => it.id);
+  }
+
+  function activeSelectiveFxIds() {
+    const map = state.prefs.selective_fx || {};
+    return SELECTIVE_DJ_FX_CATALOG.filter((it) => map[it.id]).map((it) => it.id);
   }
 
   function applySpeedTierPreset(tierId) {
@@ -733,6 +773,9 @@
       add_breakdowns: state.prefs.add_breakdowns,
       risers_impacts: state.prefs.add_buildups,
       techniques: activeTechniqueIds(),
+      selective_fx: activeSelectiveFxIds(),
+      fx_target_scope: state.prefs.fx_target_scope || 'per_section_smart',
+      fx_sparsity: state.prefs.fx_sparsity || 'balanced',
       instrument_actions: Object.assign({}, state.prefs.instrument_actions),
       keep_vocal_harmonies: state.prefs.keep_vocal_harmonies,
       untouched_track_ids: state.prefs.untouched_track_ids.slice(),
@@ -1183,6 +1226,9 @@
           vocal_paths: sources.vocal_paths,
           session_dir: sources.session_dir || undefined,
           techniques: activeTechniqueIds(),
+          selective_fx: activeSelectiveFxIds(),
+          fx_target_scope: state.prefs.fx_target_scope || 'per_section_smart',
+          fx_sparsity: state.prefs.fx_sparsity || 'balanced',
           instrument_actions: Object.assign({}, state.prefs.instrument_actions),
           variation_amount: state.prefs.variation_amount / 100,
           loop_length_bars: state.prefs.loop_length_bars,
@@ -1619,6 +1665,60 @@
                     tech.label),
                   h('span.rmx-tech-desc', null, tech.desc || ''));
               }))),
+
+          // 2b. Selective Structure-Aware DJ & Transition FX (occasional, never constant-on)
+          h('section.rmx-card#rmxSelectiveFxCard', null,
+            h('div.rmx-card-head', null,
+              h('h3.rmx-card-title', null, 'DJ & Transition FX (Selective · Structure-Aware)'),
+              h('span.rmx-meta-pill' + (activeSelectiveFxIds().length > 0 ? '.ok' : ''), null,
+                activeSelectiveFxIds().length + ' selected')),
+            h('p.rmx-card-sub', null,
+              'Applied occasionally at build-ups, breakdowns & turnarounds (never constantly on) with hard dry cuts on drops.'),
+            h('div.rmx-tech-grid#rmxSelectiveFxGrid', null,
+              ...SELECTIVE_DJ_FX_CATALOG.map((fx) => {
+                const isOn = !!(state.prefs.selective_fx && state.prefs.selective_fx[fx.id]);
+                return h('button.rmx-tech-btn' + (isOn ? '.on' : ''), {
+                  type: 'button',
+                  'aria-pressed': isOn ? 'true' : 'false',
+                  'data-sel-fx': fx.id,
+                  onclick: () => {
+                    if (!state.prefs.selective_fx) state.prefs.selective_fx = {};
+                    state.prefs.selective_fx[fx.id] = !isOn;
+                    render();
+                  },
+                },
+                  h('span.rmx-tech-name', null,
+                    h('span.rmx-tech-dot', null),
+                    fx.label),
+                  h('span.rmx-tech-desc', null, fx.desc));
+              })),
+            h('div.rmx-row-2', null,
+              h('div.rmx-field', null,
+                h('span.rmx-label', null, 'Where Selective FX Apply'),
+                h('div.rmx-seg#rmxFxScope', { role: 'group', 'aria-label': 'Selective FX Target Scope' },
+                  ...FX_TARGET_SCOPES.map((sc) =>
+                    h('button.rmx-seg-btn' + (state.prefs.fx_target_scope === sc.id ? '.on' : ''), {
+                      type: 'button',
+                      'aria-pressed': state.prefs.fx_target_scope === sc.id ? 'true' : 'false',
+                      'data-fx-scope': sc.id,
+                      onclick: () => { state.prefs.fx_target_scope = sc.id; render(); },
+                    }, sc.label)))),
+              h('div.rmx-field', null,
+                h('span.rmx-label', null, 'How Often FX Fire'),
+                h('div.rmx-seg#rmxFxSparsity', { role: 'group', 'aria-label': 'Selective FX Sparsity' },
+                  ...FX_SPARSITY_MODES.map((sp) =>
+                    h('button.rmx-seg-btn' + (state.prefs.fx_sparsity === sp.id ? '.on' : ''), {
+                      type: 'button',
+                      'aria-pressed': state.prefs.fx_sparsity === sp.id ? 'true' : 'false',
+                      'data-fx-sparsity': sp.id,
+                      onclick: () => { state.prefs.fx_sparsity = sp.id; render(); },
+                    }, sp.label))))),
+            state.lastRemix && Array.isArray(state.lastRemix.selective_fx_plan) && state.lastRemix.selective_fx_plan.length > 0
+              ? h('div.rmx-fx-cue-strip', null,
+                  ...state.lastRemix.selective_fx_plan.slice(0, 6).map((ev) =>
+                    h('span.rmx-meta-pill', { title: ev.section_name + ' (' + ev.target_scope + ')' },
+                      'Bar ' + ev.start_bar + (ev.end_bar > ev.start_bar ? ('–' + ev.end_bar) : '') + ' · ' + ev.label)))
+              : null),
 
           // 3. Instruments & Tracks to Touch or Leave Untouched
           h('section.rmx-card#rmxInstrumentsCard', null,

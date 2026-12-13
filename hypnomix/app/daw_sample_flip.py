@@ -1131,3 +1131,178 @@ def slice_stems_to_scenes(
             })
 
     return scenes_out
+
+
+def apply_selective_structure_fx(
+    audio: np.ndarray,
+    sr: int,
+    bpm: float,
+    fx_events: list[dict[str, Any]],
+    stem_role: str = "",
+) -> np.ndarray:
+    """Apply selective DJ/transition FX ONLY inside scheduled structural windows.
+
+    Outside scheduled event windows, audio is left completely dry and untouched.
+    Every event crossfades smoothly (zero clicks) and hard-cuts cleanly at drop beat 1.
+    """
+    buf = _to_stereo_f64(audio)
+    n_total = len(buf)
+    if n_total == 0 or not fx_events:
+        return buf
+
+    from scipy.signal import butter, sosfilt
+
+    bpm_c = max(40.0, min(240.0, float(bpm or 120.0)))
+    bar_samps = int(round((4.0 * 60.0 / bpm_c) * sr))
+    beat_samps = max(1, int(round((60.0 / bpm_c) * sr)))
+    role_l = str(stem_role or "").strip().lower()
+    sub_safe_roles = {"sub_bass", "bass"}
+
+    out = buf.copy()
+    for ev in fx_events:
+        if not isinstance(ev, dict):
+            continue
+        fx_id = str(ev.get("fx_id") or "").strip().lower()
+        target_roles = ev.get("target_roles")
+        if isinstance(target_roles, (list, tuple, set)) and target_roles and role_l:
+            if "all" not in target_roles and role_l not in target_roles:
+                continue
+        # Never mud sub-bass with reverb/delay/shimmer wash
+        if role_l in sub_safe_roles and fx_id in ("washout_riser", "shimmer_breakdown", "dub_delay_throws"):
+            continue
+
+        sb = max(1, int(ev.get("start_bar") or 1))
+        eb = max(sb, int(ev.get("end_bar") or sb))
+        s0 = (sb - 1) * bar_samps
+        s1 = min(n_total, eb * bar_samps)
+        win_n = s1 - s0
+        if win_n < 64 or s0 >= n_total:
+            continue
+
+        seg = out[s0:s1].copy()
+        wet_peak = max(0.05, min(0.95, float(ev.get("peak_wet", 0.55))))
+        t_norm = np.linspace(0.0, 1.0, win_n, dtype=np.float64)
+
+        if fx_id == "washout_riser":
+            # Progressive HPF + hall reverb bloom that hard-cuts dry on drop beat 1
+            hp_sos = butter(2, min(0.45, 780.0 / (0.5 * sr)), btype="high", output="sos")
+            hp_sig = sosfilt(hp_sos, seg, axis=0)
+            rev = apply_hall_reverb(hp_sig, sr=sr, rt60_s=2.4, wet=0.68, dry=0.45)
+            ramp = (t_norm ** 1.6)[:, None] * wet_peak
+            proc = seg * (1.0 - 0.55 * ramp) + rev * ramp
+            # 6 ms micro-fade at drop boundary so the hard cut never clicks
+            cut_n = min(int(0.006 * sr), win_n // 4)
+            if cut_n > 2:
+                proc[-cut_n:] *= np.linspace(1.0, 0.0, cut_n)[:, None]
+
+        elif fx_id == "filter_sweep":
+            direction = str(ev.get("direction") or "up").lower()
+            lp_sos = butter(2, min(0.45, 620.0 / (0.5 * sr)), btype="low", output="sos")
+            lp_sig = sosfilt(lp_sos, seg, axis=0)
+            if direction == "down":
+                # Smoothly warm/darken into a breakdown
+                env = np.sin(np.pi * t_norm)[:, None] * wet_peak
+            else:
+                # Open up from warm filtered to bright dry before a drop
+                env = (1.0 - t_norm)[:, None] * wet_peak
+            proc = seg * (1.0 - env) + lp_sig * env
+
+        elif fx_id == "stutter_gate":
+            # 1/8 note -> 1/16 note accelerating rhythmic gate over the transition window
+            half = win_n // 2
+            gate = np.ones(win_n, dtype=np.float64)
+            step8 = max(16, beat_samps // 2)
+            step16 = max(16, beat_samps // 4)
+            idx = np.arange(win_n)
+            p1 = (idx[:half] % step8) / float(step8)
+            p2 = ((idx[half:] - half) % step16) / float(step16)
+            g1 = np.where(p1 < 0.58, 1.0, 0.12)
+            g2 = np.where(p2 < 0.52, 1.0, 0.08)
+            gate[:half] = g1
+            gate[half:] = g2
+            # Smooth gate edges (3 ms) to guarantee zero clicks
+            kern = max(3, int(0.003 * sr))
+            gate = np.convolve(gate, np.ones(kern) / kern, mode="same")
+            mix_g = (1.0 - wet_peak) + wet_peak * gate
+            proc = seg * mix_g[:, None]
+
+        elif fx_id == "tape_stop":
+            # Vinyl/tape brake over the final 2 beats of the window
+            brake_n = min(win_n, max(64, int(beat_samps * 1.5)))
+            proc = seg.copy()
+            b0 = win_n - brake_n
+            # Quadratic phase slowdown: instantaneous rate goes 1.0 -> 0.06
+            u = np.linspace(0.0, 1.0, brake_n, dtype=np.float64)
+            src_pos = np.cumsum(1.0 - 0.94 * (u ** 1.4))
+            src_pos = np.clip(src_pos, 0.0, float(brake_n - 1))
+            i0 = np.floor(src_pos).astype(np.int64)
+            i1 = np.minimum(i0 + 1, brake_n - 1)
+            frac = (src_pos - i0)[:, None]
+            braked = seg[b0 + i0] * (1.0 - frac) + seg[b0 + i1] * frac
+            # Gentle tail fade so stop ends clean
+            tail_fade = np.linspace(1.0, 0.08, brake_n)[:, None]
+            proc[b0:] = braked * tail_fade
+
+        elif fx_id == "dub_delay_throws":
+            # Dotted-1/8 (0.75 beat) warm band-passed stereo ping-pong throw
+            d_samps = max(64, int(round(0.75 * beat_samps)))
+            bp_sos = butter(2, [min(0.42, 340.0 / (0.5 * sr)), min(0.46, 3200.0 / (0.5 * sr))], btype="band", output="sos")
+            bp_sig = sosfilt(bp_sos, seg, axis=0)
+            throw = np.zeros_like(seg)
+            fb = 0.46
+            for tap in range(1, 5):
+                off = tap * d_samps
+                if off >= win_n:
+                    break
+                gain = (fb ** tap) * wet_peak
+                if tap % 2 == 1:
+                    throw[off:, 0] += bp_sig[: win_n - off, 1] * gain
+                    throw[off:, 1] += bp_sig[: win_n - off, 0] * (gain * 0.45)
+                else:
+                    throw[off:, 0] += bp_sig[: win_n - off, 1] * (gain * 0.45)
+                    throw[off:, 1] += bp_sig[: win_n - off, 0] * gain
+            proc = seg + throw
+
+        elif fx_id == "shimmer_breakdown":
+            # Lush cathedral reverb bloom only inside breakdown/intro window
+            rev = apply_hall_reverb(seg, sr=sr, rt60_s=2.8, wet=0.52, dry=0.72)
+            env = np.sin(np.pi * t_norm)[:, None] * wet_peak
+            proc = seg * (1.0 - 0.35 * env) + rev * env
+
+        elif fx_id == "drive_crunch":
+            # Warm gain-compensated analog saturation swell on drop peak
+            drive = 1.0 + 2.4 * wet_peak
+            sat = np.tanh(seg * drive) / math.tanh(drive)
+            env = np.sin(np.pi * t_norm)[:, None] * wet_peak
+            proc = seg * (1.0 - env) + sat * env
+
+        elif fx_id == "dubstep_wobble_fill":
+            # 1/8-note DJ-mode resonant wobble modulation over a short turnaround fill
+            lfo_hz = (bpm_c / 60.0) * 2.0
+            t_sec = np.arange(win_n, dtype=np.float64) / float(sr)
+            lfo = 0.5 - 0.5 * np.cos(2.0 * np.pi * lfo_hz * t_sec)
+            lp_sos = butter(2, min(0.45, 420.0 / (0.5 * sr)), btype="low", output="sos")
+            bp_sos = butter(2, [min(0.42, 420.0 / (0.5 * sr)), min(0.46, 2200.0 / (0.5 * sr))], btype="band", output="sos")
+            low_part = sosfilt(lp_sos, seg, axis=0)
+            mid_part = sosfilt(bp_sos, seg, axis=0) * 1.35
+            wob = low_part + mid_part * lfo[:, None]
+            env = (wet_peak * np.sin(np.pi * t_norm))[:, None]
+            proc = seg * (1.0 - env) + wob * env
+
+        else:
+            continue
+
+        # Equal-power 18ms boundary crossfade so entry/exit is always click-free
+        xf_n = min(int(0.018 * sr), win_n // 4)
+        blend = np.ones(win_n, dtype=np.float64)
+        if xf_n > 2:
+            blend[:xf_n] = np.linspace(0.0, 1.0, xf_n)
+            if fx_id not in ("washout_riser", "tape_stop"):
+                blend[-xf_n:] = np.linspace(1.0, 0.0, xf_n)
+        out[s0:s1] = seg * (1.0 - blend[:, None]) + proc * blend[:, None]
+
+    # Safety peak guard
+    pk = float(np.max(np.abs(out)))
+    if pk > 0.94:
+        out = np.tanh(out / 0.94) * 0.94
+    return out

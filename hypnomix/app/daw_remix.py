@@ -1065,6 +1065,251 @@ ALLOWED_INSTRUMENT_CATALOG = [
 ]
 INSTRUMENT_ACTION_VALUES = ("keep", "layer_overdub", "sample_flip", "replace_midi", "replace", "mute")
 PLACEMENT_MODES = ("append_after", "overlay_existing")
+
+SELECTIVE_DJ_FX_CATALOG: list[dict[str, Any]] = [
+    {
+        "id": "washout_riser",
+        "label": "Washout Riser",
+        "desc": "HPF + hall reverb wash on the final 2 bars of build-ups, hard-cutting dry on drop beat 1.",
+        "default": True,
+        "moments": ["buildup"],
+    },
+    {
+        "id": "filter_sweep",
+        "label": "LP/HP Filter Sweep",
+        "desc": "Strategic resonant filter sweeps into breakdowns and opening up into drops.",
+        "default": True,
+        "moments": ["buildup", "breakdown", "intro"],
+    },
+    {
+        "id": "stutter_gate",
+        "label": "Stutter Gate Fill",
+        "desc": "Occasional 1/8 → 1/16 rhythmic DJ gate right before drops & chorus entries.",
+        "default": False,
+        "moments": ["buildup"],
+    },
+    {
+        "id": "tape_stop",
+        "label": "Tape Brake Stop",
+        "desc": "Short 1–2 beat vinyl/tape slowdown right before a major drop or transition.",
+        "default": True,
+        "moments": ["buildup"],
+    },
+    {
+        "id": "dub_delay_throws",
+        "label": "Dub Delay Throws",
+        "desc": "Occasional dotted-1/8 stereo feedback throws on phrase turnarounds (never constant).",
+        "default": True,
+        "moments": ["verse", "groove", "pre_chorus"],
+    },
+    {
+        "id": "shimmer_breakdown",
+        "label": "Breakdown Shimmer",
+        "desc": "Cathedral reverb bloom only during breakdowns & intros, ducking cleanly before drops.",
+        "default": True,
+        "moments": ["breakdown", "intro"],
+    },
+    {
+        "id": "drive_crunch",
+        "label": "Drop Drive Swell",
+        "desc": "Warm analog saturation push selectively during drop & chorus climaxes.",
+        "default": False,
+        "moments": ["drop", "chorus"],
+    },
+    {
+        "id": "dubstep_wobble_fill",
+        "label": "DJ Wobble Fill",
+        "desc": "Brief 1-bar DJ-mode resonant wobble/formant fill on turnarounds & pre-drop fills.",
+        "default": False,
+        "moments": ["buildup", "verse", "groove"],
+    },
+]
+
+FX_TARGET_SCOPES: list[dict[str, str]] = [
+    {"id": "selected_instruments", "label": "Selected Instruments", "desc": "Apply only to melodic/sample-flip layers (guitars, keys, strings, vocal chops)."},
+    {"id": "per_section_smart", "label": "Smart Per-Section", "desc": "Subtle throws on instruments in verses; full-mix sweeps & washouts on build-ups/breakdowns."},
+    {"id": "full_track_master", "label": "Full Track / Master", "desc": "DJ-style sweeps, washouts & tape brakes across all remix stems at transitions."},
+]
+
+FX_SPARSITY_MODES: list[dict[str, str]] = [
+    {"id": "subtle", "label": "Occasional", "desc": "Only major build-ups and breakdowns."},
+    {"id": "balanced", "label": "Transitions", "desc": "Build-ups, breakdowns, and phrase turnarounds."},
+    {"id": "dramatic", "label": "Dramatic", "desc": "Every section transition + pre-drop stops."},
+]
+
+
+def _build_selective_fx_plan(
+    sections: list[dict[str, Any]],
+    selective_fx: list[str],
+    fx_target_scope: str = "per_section_smart",
+    fx_sparsity: str = "balanced",
+) -> list[dict[str, Any]]:
+    """Schedule bar-exact, non-constant DJ & transition FX cues aligned to song structure."""
+    valid_meta = {item["id"]: item for item in SELECTIVE_DJ_FX_CATALOG}
+    chosen = [str(x).strip().lower() for x in (selective_fx or []) if str(x).strip().lower() in valid_meta]
+    if not chosen or not sections:
+        return []
+    scope = str(fx_target_scope or "per_section_smart").strip().lower()
+    if scope not in ("selected_instruments", "per_section_smart", "full_track_master"):
+        scope = "per_section_smart"
+    sparsity = str(fx_sparsity or "balanced").strip().lower()
+    if sparsity not in ("subtle", "balanced", "dramatic"):
+        sparsity = "balanced"
+
+    inst_roles = ["guitar_chops", "reverse_guitar", "beat_shifted", "reverse_pad", "pad", "keys", "strings_swells", "vocal_chops"]
+    all_roles = ["all"]
+    wet_scale = 0.78 if sparsity == "subtle" else (1.12 if sparsity == "dramatic" else 1.0)
+    events: list[dict[str, Any]] = []
+
+    for idx, sec in enumerate(sections):
+        if not isinstance(sec, dict):
+            continue
+        role = str(sec.get("role") or "groove").strip().lower()
+        name = str(sec.get("name") or role.title()).strip()
+        sb = max(1, int(sec.get("start_bar") or 1))
+        eb = max(sb, int(sec.get("end_bar") or (sb + max(1, int(sec.get("bars") or 4)) - 1)))
+        span = eb - sb + 1
+
+        def _roles_for(is_full_moment: bool) -> list[str]:
+            if scope == "full_track_master":
+                return list(all_roles)
+            if scope == "selected_instruments":
+                return list(inst_roles)
+            return list(all_roles) if is_full_moment else list(inst_roles)
+
+        if role in ("buildup", "pre_chorus", "riser"):
+            tail_start = max(sb, eb - (1 if span >= 2 else 0))
+            if "washout_riser" in chosen:
+                events.append({
+                    "fx_id": "washout_riser",
+                    "label": "Washout Riser → Hard Cut",
+                    "section_name": name,
+                    "section_role": role,
+                    "start_bar": tail_start,
+                    "end_bar": eb,
+                    "target_scope": scope,
+                    "target_roles": _roles_for(True),
+                    "peak_wet": round(min(0.85, 0.58 * wet_scale), 2),
+                })
+            if "filter_sweep" in chosen:
+                events.append({
+                    "fx_id": "filter_sweep",
+                    "label": "Filter Sweep Up",
+                    "direction": "up",
+                    "section_name": name,
+                    "section_role": role,
+                    "start_bar": sb,
+                    "end_bar": eb,
+                    "target_scope": scope,
+                    "target_roles": _roles_for(True),
+                    "peak_wet": round(min(0.85, 0.55 * wet_scale), 2),
+                })
+            if "stutter_gate" in chosen and (sparsity != "subtle" or idx > 0):
+                events.append({
+                    "fx_id": "stutter_gate",
+                    "label": "1/8 → 1/16 Stutter Fill",
+                    "section_name": name,
+                    "section_role": role,
+                    "start_bar": tail_start,
+                    "end_bar": eb,
+                    "target_scope": scope,
+                    "target_roles": _roles_for(False),
+                    "peak_wet": round(min(0.85, 0.52 * wet_scale), 2),
+                })
+            if "tape_stop" in chosen:
+                events.append({
+                    "fx_id": "tape_stop",
+                    "label": "Pre-Drop Tape Stop",
+                    "section_name": name,
+                    "section_role": role,
+                    "start_bar": eb,
+                    "end_bar": eb,
+                    "target_scope": scope,
+                    "target_roles": _roles_for(True),
+                    "peak_wet": round(min(0.90, 0.72 * wet_scale), 2),
+                })
+            if "dubstep_wobble_fill" in chosen and sparsity != "subtle":
+                events.append({
+                    "fx_id": "dubstep_wobble_fill",
+                    "label": "DJ Wobble Fill",
+                    "section_name": name,
+                    "section_role": role,
+                    "start_bar": eb,
+                    "end_bar": eb,
+                    "target_scope": scope,
+                    "target_roles": _roles_for(False),
+                    "peak_wet": round(min(0.85, 0.58 * wet_scale), 2),
+                })
+
+        elif role in ("breakdown", "intro", "outro"):
+            if "filter_sweep" in chosen:
+                events.append({
+                    "fx_id": "filter_sweep",
+                    "label": "Warm Breakdown Sweep",
+                    "direction": "down",
+                    "section_name": name,
+                    "section_role": role,
+                    "start_bar": sb,
+                    "end_bar": eb,
+                    "target_scope": scope,
+                    "target_roles": _roles_for(True),
+                    "peak_wet": round(min(0.80, 0.48 * wet_scale), 2),
+                })
+            if "shimmer_breakdown" in chosen:
+                events.append({
+                    "fx_id": "shimmer_breakdown",
+                    "label": "Breakdown Shimmer Wash",
+                    "section_name": name,
+                    "section_role": role,
+                    "start_bar": sb,
+                    "end_bar": eb,
+                    "target_scope": scope,
+                    "target_roles": _roles_for(False),
+                    "peak_wet": round(min(0.75, 0.46 * wet_scale), 2),
+                })
+
+        elif role in ("verse", "groove") and sparsity in ("balanced", "dramatic"):
+            # Turnaround bar only — never the whole verse!
+            if "dub_delay_throws" in chosen:
+                events.append({
+                    "fx_id": "dub_delay_throws",
+                    "label": "Turnaround Dub Throw",
+                    "section_name": name,
+                    "section_role": role,
+                    "start_bar": eb,
+                    "end_bar": eb,
+                    "target_scope": scope,
+                    "target_roles": _roles_for(False),
+                    "peak_wet": round(min(0.75, 0.44 * wet_scale), 2),
+                })
+            if "dubstep_wobble_fill" in chosen and sparsity == "dramatic":
+                events.append({
+                    "fx_id": "dubstep_wobble_fill",
+                    "label": "Turnaround Wobble Fill",
+                    "section_name": name,
+                    "section_role": role,
+                    "start_bar": eb,
+                    "end_bar": eb,
+                    "target_scope": scope,
+                    "target_roles": _roles_for(False),
+                    "peak_wet": round(min(0.75, 0.48 * wet_scale), 2),
+                })
+
+        elif role in ("drop", "chorus") and sparsity in ("balanced", "dramatic"):
+            if "drive_crunch" in chosen:
+                events.append({
+                    "fx_id": "drive_crunch",
+                    "label": "Climax Drive Swell",
+                    "section_name": name,
+                    "section_role": role,
+                    "start_bar": sb,
+                    "end_bar": min(eb, sb + 1),
+                    "target_scope": scope,
+                    "target_roles": _roles_for(False),
+                    "peak_wet": round(min(0.70, 0.36 * wet_scale), 2),
+                })
+
+    return events
 SAMPLE_FLIP_AUDIO_TECHNIQUES = frozenset({
     "reverse_pad_swells",
     "reverse_guitar_swells",
@@ -1557,6 +1802,9 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
         "loop_length_modes": list(LOOP_LENGTH_MODES),
         "generation_policies": list(GENERATION_POLICIES),
         "allowed_instrument_catalog": list(ALLOWED_INSTRUMENT_CATALOG),
+        "selective_dj_fx": list(SELECTIVE_DJ_FX_CATALOG),
+        "fx_target_scopes": list(FX_TARGET_SCOPES),
+        "fx_sparsity_modes": list(FX_SPARSITY_MODES),
         "techniques": _get_technique_catalog(),
         "structure_modes": list(STRUCTURE_MODES),
         "length_modes": list(LENGTH_MODES),
@@ -5332,6 +5580,24 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         else []
     )
 
+    raw_sel_fx = body.get("selective_fx")
+    if isinstance(raw_sel_fx, list):
+        selective_fx = [str(x).strip().lower() for x in raw_sel_fx if str(x).strip()]
+    else:
+        selective_fx = [item["id"] for item in SELECTIVE_DJ_FX_CATALOG if item.get("default", False)]
+    fx_target_scope = str(body.get("fx_target_scope") or "per_section_smart").strip().lower()
+    if fx_target_scope not in ("selected_instruments", "per_section_smart", "full_track_master"):
+        fx_target_scope = "per_section_smart"
+    fx_sparsity = str(body.get("fx_sparsity") or "balanced").strip().lower()
+    if fx_sparsity not in ("subtle", "balanced", "dramatic"):
+        fx_sparsity = "balanced"
+    selective_fx_plan = _build_selective_fx_plan(
+        sections=sections,
+        selective_fx=selective_fx,
+        fx_target_scope=fx_target_scope,
+        fx_sparsity=fx_sparsity,
+    )
+
     return {
         "ok": True,
         "genre": genre_id,
@@ -5346,6 +5612,10 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "target_bpm": target_bpm,
         "sections": sections,
         "dropout_plan": dropout_plan,
+        "selective_fx": selective_fx,
+        "fx_target_scope": fx_target_scope,
+        "fx_sparsity": fx_sparsity,
+        "selective_fx_plan": selective_fx_plan,
         "blueprint": bp,
         "bar_chords": bp["bar_chords"],
         "half_bar_chords": bp["half_bar_chords"],
@@ -5979,6 +6249,47 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             if isinstance(res.get("sample_flip_stems"), list):
                 kept_paths = {str(s.get("path") or "") for s in stems_list}
                 res["sample_flip_stems"] = [s for s in res["sample_flip_stems"] if str(s.get("path") or "") in kept_paths]
+
+    # Apply selective structure-aware DJ & transition FX ONLY inside scheduled transition windows
+    sel_fx_plan = body.get("selective_fx_plan") if isinstance(body.get("selective_fx_plan"), list) else remix.get("selective_fx_plan")
+    if sel_fx_plan is None and isinstance(body.get("selective_fx"), list):
+        sel_fx_plan = _build_selective_fx_plan(
+            sections=remix.get("sections") or (remix.get("blueprint") or {}).get("sections") or [],
+            selective_fx=body.get("selective_fx") or [],
+            fx_target_scope=str(body.get("fx_target_scope") or remix.get("fx_target_scope") or "per_section_smart"),
+            fx_sparsity=str(body.get("fx_sparsity") or remix.get("fx_sparsity") or "balanced"),
+        )
+    selective_fx_applied = 0
+    if sel_fx_plan and stems_list:
+        try:
+            import soundfile as sf
+            from hypnomix.app import daw_sample_flip as DSF
+
+            bpm_fx = float(remix.get("target_bpm") or (remix.get("blueprint") or {}).get("target_bpm") or 120.0)
+            for st in stems_list:
+                p = st.get("path")
+                if not p or not Path(p).is_file():
+                    continue
+                audio_in, srate_in = sf.read(str(p), always_2d=True)
+                if audio_in.size == 0:
+                    continue
+                proc_audio = DSF.apply_selective_structure_fx(
+                    audio_in,
+                    sr=int(srate_in),
+                    bpm=bpm_fx,
+                    fx_events=sel_fx_plan,
+                    stem_role=str(st.get("role") or ""),
+                )
+                sf.write(str(p), proc_audio.astype("float32"), int(srate_in))
+                st["selective_fx_applied"] = True
+                selective_fx_applied += 1
+        except Exception as exc:
+            if isinstance(res, dict):
+                res["selective_fx_warning"] = str(exc)
+
+    if isinstance(res, dict):
+        res["selective_fx_plan"] = sel_fx_plan or []
+        res["selective_fx_applied"] = selective_fx_applied
 
     # Optionally slice all rendered stems into bar-exact Session View scenes
     speed_eff_top = str(body.get("speed_mode") or remix.get("speed_mode") or "medium").strip().lower()

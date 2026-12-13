@@ -824,3 +824,11 @@
   color: var(--acc-ink, #140d02);
   font-weight: 700;
 }
+
+/* Wave 40 · Selective Structure-Aware DJ & Transition FX Cue Strip */
+.rmx-fx-cue-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 4px;
+}
