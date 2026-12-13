@@ -204,6 +204,6 @@
 .hx-cp-btn.prim {
   background: var(--acc);
   border-color: var(--acc);
-  color: var(--ink, #111);
+  color: var(--acc-ink, #140d02);
   font-weight: 700;
 }

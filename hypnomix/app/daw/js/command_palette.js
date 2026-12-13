@@ -250,6 +250,9 @@
     add('act:chordPads', 'Studio', 'Chord Pads & Progression Builder', '8 key-locked tactile chord pads with live audition, voicings (Triad/7th/9th/Open), hit progressions, and 1-click Insert to MIDI Track', '⌥⇧C', 'chord pads progression builder midi harmony scale keys triad 7th 9th', () => {
       if (HX.chordPads && typeof HX.chordPads.toggle === 'function') HX.chordPads.toggle();
     });
+    add('act:tapMetro', 'Studio', 'Tap Tempo & Metronome Studio', 'Tactile tap-tempo pad with jitter readout, ½×/2× time, odd-meter click audition, and 1-click Apply BPM', '⌥⇧J', 'tap tempo metronome click bpm meter subdivision woodblock', () => {
+      if (HX.tapMetro && typeof HX.tapMetro.toggle === 'function') HX.tapMetro.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });

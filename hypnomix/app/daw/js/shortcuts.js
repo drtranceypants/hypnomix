@@ -483,6 +483,7 @@
     { group: 'Studio Tools', label: 'Session Diagnostics & Latency Manager', keys: '⌥⇧I', binds: ['Alt+Shift+I'] },
     { group: 'Studio Tools', label: 'Send & Sidechain Routing Matrix', keys: '⌥⇧Y', binds: ['Alt+Shift+Y'] },
     { group: 'Studio Tools', label: 'Chord Pads & Progression Builder', keys: '⌥⇧C', binds: ['Alt+Shift+C'] },
+    { group: 'Studio Tools', label: 'Tap Tempo & Metronome Studio', keys: '⌥⇧J', binds: ['Alt+Shift+J'] },
     { group: 'Studio Tools', label: 'Strip Silence & Dynamic Split', keys: '⌃X', binds: ['Ctrl+X'] },
 
     /* Browser */
