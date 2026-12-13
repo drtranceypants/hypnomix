@@ -509,6 +509,46 @@ class TestDawRemixModeBackend(unittest.TestCase):
         sub_proc = DSF.apply_selective_structure_fx(dry, sr=sr, bpm=bpm, fx_events=wash_only, stem_role="sub_bass")
         self.assertEqual(float(np.max(np.abs(sub_proc - dry))), 0.0)
 
+    def test_selective_fx_zero_based_hot_dry_safety_and_short_stutter(self):
+        import numpy as np
+        from hypnomix.app import daw_remix as DR
+        from hypnomix.app import daw_sample_flip as DSF
+
+        # 0-based exclusive sections matching normalizer output
+        sections_0 = [
+            {"label": "Verse", "role": "verse", "start_bar": 0, "end_bar": 4, "bars": 4, "energy": 0.6},
+            {"label": "Buildup", "role": "buildup", "start_bar": 4, "end_bar": 6, "bars": 2, "energy": 0.85},
+            {"label": "Drop", "role": "drop", "start_bar": 6, "end_bar": 10, "bars": 4, "energy": 0.95},
+        ]
+        r = DR.build_remix({
+            "genre": "sample_flip",
+            "bpm": 120,
+            "bars": 10,
+            "sections": sections_0,
+            "selective_fx": ["washout_riser", "filter_sweep", "stutter_gate"],
+            "fx_target_scope": "per_section_smart",
+            "fx_sparsity": "dramatic",
+        })
+        plan = r.get("selective_fx_plan", [])
+        self.assertTrue(plan)
+        sr = 22050
+        bpm = 120.0
+        bar_samps = int(round(2.0 * sr))
+        t = np.arange(bar_samps * 10, dtype=np.float64) / sr
+        # Hot dry signal peaking at 0.98 — untouched bars MUST remain bit-exact dry (no whole-stem tanh!)
+        hot_dry = np.stack([0.98 * np.sin(2 * np.pi * 220 * t), 0.98 * np.sin(2 * np.pi * 221 * t)], axis=1)
+        proc = DSF.apply_selective_structure_fx(hot_dry, sr=sr, bpm=bpm, fx_events=plan, stem_role="guitar_chops")
+        self.assertEqual(proc.shape, hot_dry.shape)
+        self.assertEqual(float(np.max(np.abs(proc[: 3 * bar_samps] - hot_dry[: 3 * bar_samps]))), 0.0)
+
+        # Short stem ending 100 samples into a stutter-gate window must not crash
+        short_len = 4 * bar_samps + 100
+        short_dry = hot_dry[:short_len].copy()
+        stutter_ev = [{"fx_id": "stutter_gate", "start_bar": 5, "end_bar": 6, "intensity": 0.85, "scope": "full_track"}]
+        short_proc = DSF.apply_selective_structure_fx(short_dry, sr=sr, bpm=bpm, fx_events=stutter_ev, stem_role="guitar_chops")
+        self.assertEqual(short_proc.shape, short_dry.shape)
+        self.assertTrue(np.all(np.isfinite(short_proc)))
+
 
 class TestRemixModeFrontendContracts(unittest.TestCase):
     def test_js_syntax_and_index_wiring(self):
