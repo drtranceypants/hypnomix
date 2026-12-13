@@ -42,6 +42,12 @@ broader real-browser CI suite (continuing to bundle **Engine `0.6.0`**).
   View Scene** in one click.
 - **BPM Speed Trainer & Practice Loop (`Options ▾ → BPM Speed Trainer…` · `⌥⇧B`):** gradually ramp session tempo from a
   starting percentage (e.g. 60%) to 100% by configurable step increments every N loops for nailing tight takes.
+- **Mix Snapshots A/B/C/D (`Options ▾ → Mix Snapshots A/B/C/D…` · `⌥⇧X`):** store and instantly recall up to 4
+  complete mixer states (Faders, Pan, Mute/Solo with scope toggles) as a single ⌘Z-undoable commit with live track diff
+  and max dB delta readouts.
+- **Interactive Frequency & EQ Reference (`Options ▾ → Frequency & EQ Reference…` · `⌥⇧E`):** visual 7-band mixing
+  frequency chart with per-instrument EQ cheat sheets (Vocals, Kick & Bass, Drums, Guitars/Keys, Master Bus) and
+  click-free band-pass pink-noise auditioning.
 - **Review User-Edit Protection:** any manual mix or plugin adjustment you make after applying a review is automatically
   tracked and protected — subsequent reviews never overwrite your manual changes via default **Apply All**, instead
   showing a clear protection banner asking whether to **Allow AI Override** or **Keep My Edits**.

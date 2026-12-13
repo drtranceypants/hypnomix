@@ -477,6 +477,8 @@
     { group: 'Studio Tools', label: 'Track Freeze Manager', keys: '⌥⇧F', binds: ['Alt+Shift+F'] },
     { group: 'Studio Tools', label: 'Track Auto-Organizer & Hygiene', keys: '⌥⇧O', binds: ['Alt+Shift+O'] },
     { group: 'Studio Tools', label: 'BPM Speed Trainer & Practice Loop', keys: '⌥⇧B', binds: ['Alt+Shift+B'] },
+    { group: 'Studio Tools', label: 'Mix Snapshots A/B/C/D', keys: '⌥⇧X', binds: ['Alt+Shift+X'] },
+    { group: 'Studio Tools', label: 'Frequency & EQ Reference', keys: '⌥⇧E', binds: ['Alt+Shift+E'] },
     { group: 'Studio Tools', label: 'Strip Silence & Dynamic Split', keys: '⌃X', binds: ['Ctrl+X'] },
 
     /* Browser */

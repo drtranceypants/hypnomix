@@ -1697,8 +1697,14 @@
         kctx.font = '9px ' + mono;
         kctx.fillText(pitchName(p), 4, y + ROW_H - 2);
       }
-      ctx.fillStyle = outOfScale ? '#121216' : (isBlack ? bg0 : bg1);
+      ctx.fillStyle = outOfScale ? bg0 : (isBlack ? bg0 : bg1);
       ctx.fillRect(0, y, gw, ROW_H);
+      if (outOfScale) {
+        ctx.fillStyle = tx2;
+        ctx.globalAlpha = 0.055;
+        ctx.fillRect(0, y, gw, ROW_H);
+        ctx.globalAlpha = 1;
+      }
       if (isRoot) {
         ctx.fillStyle = acc;
         ctx.globalAlpha = 0.07;

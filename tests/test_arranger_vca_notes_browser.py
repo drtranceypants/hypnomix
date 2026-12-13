@@ -166,6 +166,9 @@ class ArrangerVcaNotesBrowserTest(unittest.TestCase):
         page.wait_for_selector(".hx-ctx-menu button:has-text('Create & Name Song Section')", state="visible", timeout=5000)
         page.click(".hx-ctx-menu button:has-text('Create & Name Song Section')")
         page.wait_for_selector("#hxRangeSecDlg", state="visible", timeout=5000)
+        page.locator("#hxRangeSecDlg button", has_text="Pre-Chorus").wait_for(state="visible", timeout=5000)
+        page.locator("#hxRangeSecDlg button", has_text="Post-Chorus").click()
+        self.assertEqual(page.locator("#hxRangeSecName").input_value(), "Post-Chorus")
         page.locator("#hxRangeSecDlg button", has_text="Drop").click()
         page.click("#hxRangeSecConfirm")
         page.wait_for_selector("#hxRangeSecOverlay", state="hidden", timeout=3000)
@@ -176,6 +179,62 @@ class ArrangerVcaNotesBrowserTest(unittest.TestCase):
         self.assertEqual(len(res["scenes"]), before_scenes + 1)
         self.assertEqual(res["scenes"][-1], "Drop")
         self.assertIn("Drop", res["sections"])
+        self.assertEqual(errors, [], f"Runtime errors: {errors}")
+
+    def test_mix_snapshots_store_recall_and_undo(self) -> None:
+        ctx = self.browser.new_context(viewport={"width": 1440, "height": 900})
+        self.addCleanup(ctx.close)
+        p = ctx.new_page()
+        errors = []
+        p.on("pageerror", lambda e: errors.append(str(e)))
+        p.on("console", lambda m: m.type == "error" and errors.append(m.text))
+        p.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+
+        p.goto(self.srv.base + "/daw/", wait_until="load")
+        p.wait_for_function("() => window.HX && HX.mixSnapshots", timeout=30000)
+        p.locator("#noEngine button", has_text="demo song").first.click()
+        p.wait_for_function("() => document.getElementById('app').dataset.mode === 'demo'", timeout=15000)
+
+        p.evaluate("() => window.HX.mixSnapshots.open()")
+        p.wait_for_selector("#hxMixSnaps:not([hidden])", timeout=5000)
+
+        # Capture baseline fader on t1 into Snapshot A
+        t1_orig = p.evaluate("() => window.HX.track('t1').faderDb")
+        p.click('#hxMixSnaps button[data-action="store-A"]')
+        p.wait_for_selector('#hxMixSnaps button[data-action="recall-A"]:not([disabled])', timeout=5000)
+
+        # Change t1 fader to -6.0 dB and store into Snapshot B
+        p.evaluate("() => window.HX.edit({ trackId: 't1', param: 'fader' }, -6.0, 'Drop vocal')")
+        p.click('#hxMixSnaps button[data-action="store-B"]')
+        p.wait_for_selector('#hxMixSnaps button[data-action="recall-B"]:not([disabled])', timeout=5000)
+        self.assertAlmostEqual(p.evaluate("() => window.HX.track('t1').faderDb"), -6.0, places=2)
+
+        # Recall Snapshot A -> t1 fader returns to t1_orig
+        p.click('#hxMixSnaps button[data-action="recall-A"]')
+        p.wait_for_timeout(120)
+        self.assertAlmostEqual(p.evaluate("() => window.HX.track('t1').faderDb"), t1_orig, places=2)
+
+        # Undo (HX.undo) -> t1 fader returns to -6.0
+        p.evaluate("() => window.HX.undo()")
+        p.wait_for_timeout(120)
+        self.assertAlmostEqual(p.evaluate("() => window.HX.track('t1').faderDb"), -6.0, places=2)
+
+        # Close cleanly
+        p.evaluate("() => window.HX.mixSnapshots.close()")
+        self.assertTrue(p.locator("#hxMixSnaps").is_hidden())
+
+        # Also test Interactive Frequency & EQ Guide (⌥⇧E)
+        p.evaluate("() => window.HX.eqGuide.open()")
+        p.wait_for_selector("#hxEqGuide:not([hidden])", timeout=5000)
+        self.assertEqual(p.locator("#hxEqGuide .hx-eqg-band").count(), 7)
+        p.locator("#hxEqGuide button.hx-eqg-tab", has_text="Vocals").click()
+        self.assertIn("HPF: 85–110 Hz", p.locator("#hxEqGuide .hx-eqg-tips").inner_text())
+        p.click('#hxEqGuide button[data-action="audition-presence"]')
+        p.wait_for_timeout(80)
+        self.assertEqual(p.evaluate("() => window.HX.eqGuide.state.playingBandId"), "presence")
+        p.evaluate("() => window.HX.eqGuide.close()")
+        self.assertIsNone(p.evaluate("() => window.HX.eqGuide.state.playingBandId"))
+        self.assertTrue(p.locator("#hxEqGuide").is_hidden())
         self.assertEqual(errors, [], f"Runtime errors: {errors}")
 
 

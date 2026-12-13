@@ -8,7 +8,7 @@
   const HX = window.HX, S = HX.S, h = HX.h;
 
   const PANEL_MIN = 260, PANEL_MAX = 520, PANEL_DEFAULT = 340, MAIN_MIN = 360;
-  const PART_ORDER = ['Intro', 'Verse', 'Chorus', 'Bridge', 'Outro'];
+  const PART_ORDER = ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Bridge', 'Outro'];
   const DEFAULT_BARS = [2, 4, 8];
 
   const state = {
@@ -84,6 +84,8 @@
 
   function partFamily(name) {
     const s = String(name || '').replace(/[_-]+/g, ' ').trim();
+    if (/\bpre\s*chorus\b/i.test(s)) return 'Pre-Chorus';
+    if (/\bpost\s*chorus\b/i.test(s)) return 'Post-Chorus';
     if (/\b(?:chorus|hook|drop)\b/i.test(s)) return 'Chorus';
     if (/\bverse\b/i.test(s)) return 'Verse';
     if (/\b(?:bridge|break|solo)\b/i.test(s)) return 'Bridge';
@@ -186,7 +188,7 @@
           { name: 'Chorus 3', start: 80 * bpb, len: 16 * bpb },
           { name: 'Outro', start: 96 * bpb, len: 8 * bpb },
         ];
-    const prio = { Chorus: 0, Verse: 1, Bridge: 2, Intro: 3, Outro: 4, Section: 5 };
+    const prio = { Chorus: 0, 'Post-Chorus': 1, 'Pre-Chorus': 2, Verse: 3, Bridge: 4, Intro: 5, Outro: 6, Section: 7 };
     const rankedSecs = [...sections].sort((a, b) => (prio[partFamily(a.name)] ?? 5) - (prio[partFamily(b.name)] ?? 5) || (a.start - b.start));
 
     const partsSeen = new Set();

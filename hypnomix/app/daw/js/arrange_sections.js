@@ -18,7 +18,9 @@
         { name: 'Verse 1', bars: 8, color: '#7c3aed' },
         { name: 'Pre-Chorus', bars: 4, color: '#0d9488' },
         { name: 'Chorus 1', bars: 8, color: '#d97706' },
+        { name: 'Post-Chorus', bars: 4, color: '#ea580c' },
         { name: 'Verse 2', bars: 8, color: '#7c3aed' },
+        { name: 'Pre-Chorus 2', bars: 4, color: '#0d9488' },
         { name: 'Chorus 2', bars: 8, color: '#d97706' },
         { name: 'Bridge', bars: 8, color: '#db2777' },
         { name: 'Final Chorus', bars: 8, color: '#dc2626' },
@@ -267,9 +269,34 @@
       onchange: (e) => { state.loopOnClick = !!e.target.checked; },
     });
 
+    const quickAddSel = h('select.hx-sec-sel', {
+      id: 'hxSecQuickAdd',
+      'aria-label': 'Add Named Song Section',
+      onchange: (e) => {
+        const v = e.target.value;
+        if (!v) return;
+        const [nm, barsStr, col] = v.split('|');
+        const sec = addSection(nm, Number(barsStr) || 8);
+        if (sec && col) { sec.color = col; saveSections(); render(); }
+        e.target.value = '';
+      },
+    },
+      h('option', { value: '' }, '+ Add Part…'),
+      h('option', { value: 'Intro|4|#0284c7' }, 'Intro (4b)'),
+      h('option', { value: 'Verse|8|#7c3aed' }, 'Verse (8b)'),
+      h('option', { value: 'Pre-Chorus|4|#0d9488' }, 'Pre-Chorus (4b)'),
+      h('option', { value: 'Chorus|8|#d97706' }, 'Chorus (8b)'),
+      h('option', { value: 'Post-Chorus|4|#ea580c' }, 'Post-Chorus (4b)'),
+      h('option', { value: 'Bridge|8|#db2777' }, 'Bridge (8b)'),
+      h('option', { value: 'Drop|8|#dc2626' }, 'Drop (8b)'),
+      h('option', { value: 'Breakdown|8|#059669' }, 'Breakdown (8b)'),
+      h('option', { value: 'Outro|4|#4f46e5' }, 'Outro (4b)'),
+    );
+
     const head = h('div.hx-sec-head', null,
       h('span.hx-sec-title', null, `Arrangement Sections · ${totalBars} Bars`),
       tmplSel,
+      quickAddSel,
       h('button.hx-sec-btn', { type: 'button', id: 'hxSecAddBtn', onclick: () => addSection('New Section', 8) }, '+ Section'),
       h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', color: 'var(--tx2)' } }, loopChk, 'Loop on click'),
       h('span.hx-sec-spacer'),

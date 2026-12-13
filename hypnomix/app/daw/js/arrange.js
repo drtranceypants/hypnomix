@@ -4050,12 +4050,12 @@
       const nameInp = h('input#hxRangeSecName', {
         type: 'text',
         value: isScene ? ('Scene · Bar ' + b1) : ('Section · Bar ' + b1),
-        placeholder: 'e.g. Chorus, Verse 1, Drop, Bridge',
+        placeholder: 'e.g. Pre-Chorus, Chorus, Post-Chorus, Verse 1, Bridge',
         'aria-label': 'Section or Scene Name',
         style: 'width:100%;padding:7px 10px;border-radius:7px;border:1px solid var(--line2,#374357);background:var(--bg0,#0f1217);color:var(--tx0,#f2f5fa);font-size:13px;font-weight:600;',
       });
       const alsoChk = h('input#hxRangeSecAlso', { type: 'checkbox', checked: true });
-      const chips = ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Drop', 'Bridge', 'Breakdown', 'Outro'].map((lbl) =>
+      const chips = ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Drop', 'Bridge', 'Breakdown', 'Outro'].map((lbl) =>
         h('button.btn.sm', {
           type: 'button',
           onclick: () => { nameInp.value = lbl; nameInp.focus(); nameInp.select(); },

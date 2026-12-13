@@ -232,6 +232,12 @@
     add('act:speedTrainer', 'Transport', 'BPM Speed Trainer & Practice Loop', 'Instant 50%/75%/85%/100% practice speeds & progressive BPM ramp for recording tight takes', '⌥⇧B', 'speed trainer practice loop slow down half speed bpm ramp metronome', () => {
       if (HX.speedTrainer && typeof HX.speedTrainer.toggle === 'function') HX.speedTrainer.toggle();
     });
+    add('act:mixSnapshots', 'Mixer', 'Mix Snapshots A/B/C/D', 'Store and instantly recall up to 4 complete mix states (faders, pan, mute/solo) with 1-click undo', '⌥⇧X', 'mix snapshots abcd recall compare balance faders', () => {
+      if (HX.mixSnapshots && typeof HX.mixSnapshots.toggle === 'function') HX.mixSnapshots.toggle();
+    });
+    add('act:eqGuide', 'Mixer', 'Frequency & EQ Reference', 'Interactive 7-band mixing frequency chart with instrument tips and live band-pass audition', '⌥⇧E', 'frequency eq guide mud presence air sibilance instrument reference', () => {
+      if (HX.eqGuide && typeof HX.eqGuide.toggle === 'function') HX.eqGuide.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });
