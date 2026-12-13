@@ -1827,13 +1827,13 @@
           const nextPost = !(cur && cur.postFader !== false);
           HX.edit({ trackId: t.id, param: 'sendPos', key: activeSend.index }, nextPost, t.name + ' → ' + sendName + (nextPost ? ' post-fader' : ' pre-fader'));
         },
-      }, (activeSend && activeSend.postFader === false) ? 'Pre' : 'Post');
+      }, (activeSend && activeSend.postFader === false) ? 'Pre' : 'P');
       const lblEl = h('span.label.send-lbl', { title: lbls.full },
         h('span.sl-tiny', null, lbls.tiny),
         h('span.sl-short', null, lbls.short),
         h('span.sl-full', null, lbls.full));
-      const rowTop = h('div.sendrow.send-top' + (isVirtual ? '.unassigned' : ''), null, lblEl, k);
-      const rowBot = h('div.sendrow.send-bot' + (isVirtual ? '.unassigned' : ''), null, pos, v);
+      const rowTop = h('div.sendrow.send-one' + (isVirtual ? '.unassigned' : ''), null, lblEl, pos, k, v);
+      const rowBot = rowTop;
       if (activeSend) {
         HX.bindDrag(k, () => ({ trackId: t.id, param: 'send', key: activeSend.index }), { toPos: HX.dbToPos, fromPos: (p) => Math.round(HX.posToDb(p) * 10) / 10, sens: 0.005, reset: -193, label: (o, val) => t.name + ' → ' + lbls.clean + ' ' + HX.fmtDb(val) + ' dB' });
       } else if (retBus) {
@@ -1896,7 +1896,7 @@
           HX.edit({ trackId: t.id, param: 'send', key: activeSend.index }, nextDb, t.name + ' → ' + lbls.clean + (nextDb <= -192 ? ' off' : (' ' + HX.fmtDb(nextDb) + ' dB')));
         }
       });
-      sp.append(rowTop, rowBot);
+      sp.append(rowTop);
       r.sends.push({ k, v, setSendValText, pos, rowTop, rowBot, get index() { return activeSend ? activeSend.index : null; }, retId: retBus ? retBus.id : null, retName: retBus ? retBus.name : (s ? s.name : '') });
     };
     const visibleSends = (t.sends || []).filter((s) => {
@@ -2001,14 +2001,14 @@
           type: 'button',
           'aria-pressed': 'false',
           'aria-label': 'Create ' + spec.name + ' return bus',
+          title: 'Post-fader send to ' + spec.name + ' · click to create bus',
           onclick: (e) => { e.stopPropagation(); ensureDefaultReturnBus(spec, -12.0); },
-        }, 'Post');
+        }, 'P');
         const lblEl = h('span.label.send-lbl', { title: lbls.full },
           h('span.sl-tiny', null, lbls.tiny),
           h('span.sl-short', null, lbls.short),
           h('span.sl-full', null, lbls.full));
-        const rowTop = h('div.sendrow.send-top.unassigned', null, lblEl, k);
-        const rowBot = h('div.sendrow.send-bot.unassigned', null, pos, v);
+        const rowTop = h('div.sendrow.send-one.unassigned', null, lblEl, pos, k, v);
         k.addEventListener('pointerdown', (e) => {
           if (e.button !== 0) return;
           e.preventDefault(); e.stopPropagation();
@@ -2033,7 +2033,7 @@
           window.addEventListener('pointermove', onMove);
           window.addEventListener('pointerup', onUp);
         });
-        sp.append(rowTop, rowBot);
+        sp.append(rowTop);
       });
     } else {
       const none = t.isMaster ? 'Stereo out' : t.isReturn ? 'Post fader' : 'No sends';
@@ -2438,7 +2438,7 @@
       x.k.style.setProperty('--c', HX.preview && HX.preview.touches(t.id, 'send') ? 'var(--ai)' : 'var(--acc)');
       if (x.pos) {
         const post = s.postFader !== false;
-        setTextIfChanged(x.pos, post ? 'Post' : 'Pre');
+        setTextIfChanged(x.pos, post ? 'P' : 'Pre');
         x.pos.classList.toggle('pre', !post);
         setAttrIfChanged(x.pos, 'aria-pressed', String(!post));
         setAttrIfChanged(x.pos, 'aria-label', 'Send to ' + s.name + ': ' + (post ? 'post-fader' : 'pre-fader'));

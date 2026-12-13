@@ -1355,6 +1355,10 @@ html[data-emulator="pt"] .strip .send-pos {
   border-radius: 1px;
   color: var(--tx1);
   font-weight: 700;
+  min-width: 16px;
+  padding: 1px 2px;
+  flex-shrink: 0;
+  overflow: visible;
 }
 
 html[data-emulator="pt"] .strip .send-pos.pre {

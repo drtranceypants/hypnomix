@@ -889,22 +889,22 @@
     const st = document.createElement('style');
     st.id = 'hx-cue-mon-style';
     st.textContent = [
-      '.cue-sec{padding:5px 6px;border-bottom:1px solid var(--line,#2c2e34);display:flex;flex-direction:column;gap:4px;min-width:0;box-sizing:border-box;font-size:10px;}',
+      '.cue-sec{padding:3px 5px;border-bottom:1px solid var(--line,#2c2e34);display:flex;flex-direction:column;gap:2px;min-width:0;box-sizing:border-box;font-size:10px;}',
       '.cue-sec *{box-sizing:border-box;min-width:0;}',
-      '.cue-row{display:flex;align-items:center;gap:3px;width:100%;min-width:0;}',
-      '.cue-mode-btn,.cue-click-btn,.cue-mute-btn{appearance:none;border:1px solid var(--line2,#3b3e46);background:var(--bg2,#1f2126);color:var(--tx1,#c7cbd4);border-radius:4px;cursor:pointer;font:inherit;line-height:1.15;padding:2px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-      '.cue-mode-btn{width:100%;font-weight:600;text-align:center;}',
+      '.cue-row{display:flex;align-items:center;gap:2px;width:100%;min-width:0;}',
+      '.cue-mode-btn,.cue-click-btn,.cue-mute-btn{appearance:none;border:1px solid var(--line2,#3b3e46);background:var(--bg2,#1f2126);color:var(--tx1,#c7cbd4);border-radius:4px;cursor:pointer;font:inherit;line-height:1.1;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.cue-mode-btn{flex:1 1 0;min-width:0;font-weight:600;text-align:center;}',
       '.cue-mode-btn.on{background:var(--bg3,#262930);background:color-mix(in srgb,var(--acc,#3b82f6) 22%,var(--bg3,#262930));color:var(--tx0,#f4f6fb);border-color:var(--acc,#3b82f6);}',
-      '.cue-out-sel{width:100%;font:inherit;background:var(--bg1,#17191d);color:var(--tx0,#f4f6fb);border:1px solid var(--line2,#3b3e46);border-radius:4px;padding:2px 3px;min-width:0;overflow:hidden;text-overflow:ellipsis;}',
-      '.cue-vol-row{display:flex;align-items:center;gap:3px;width:100%;}',
-      '.cue-mute-btn{flex:none;padding:2px 4px;font-weight:600;}',
+      '.cue-out-sel{width:100%;font:inherit;background:var(--bg1,#17191d);color:var(--tx0,#f4f6fb);border:1px solid var(--line2,#3b3e46);border-radius:4px;padding:1px 3px;min-width:0;overflow:hidden;text-overflow:ellipsis;}',
+      '.cue-vol-row{display:flex;align-items:center;gap:2px;width:100%;}',
+      '.cue-mute-btn{flex:none;padding:1px 4px;font-weight:600;}',
       '.cue-mute-btn.on{background:var(--bg3,#262930);background:color-mix(in srgb,var(--warn,#f59e0b) 24%,var(--bg3,#262930));color:var(--warn,#f59e0b);border-color:var(--warn,#f59e0b);}',
-      '.cue-vol-val{flex:1 1 auto;text-align:center;padding:2px 3px;border-radius:4px;border:1px solid var(--line,#2c2e34);background:var(--bg1,#17191d);color:var(--tx0,#f4f6fb);cursor:ns-resize;-webkit-user-select:none;user-select:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.cue-vol-val{flex:1 1 auto;text-align:center;padding:1px 3px;border-radius:4px;border:1px solid var(--line,#2c2e34);background:var(--bg1,#17191d);color:var(--tx0,#f4f6fb);cursor:ns-resize;-webkit-user-select:none;user-select:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.cue-vol-val.muted{opacity:0.5;text-decoration:line-through;}',
       '.cue-click-btn{width:100%;text-align:center;font-size:9.5px;}',
       '.cue-click-btn.is-cue,.cue-click-btn.is-both{border-color:var(--acc,#3b82f6);border-color:color-mix(in srgb,var(--acc,#3b82f6) 55%,var(--line2,#3b3e46));color:var(--tx0,#f4f6fb);}',
-      '.cue-mon-row{display:flex;align-items:center;gap:3px;width:100%;}',
-      '.cue-mon-btn{flex:1 1 0;min-width:0;appearance:none;border:1px solid var(--line2,#3b3e46);background:var(--bg2,#1f2126);color:var(--tx1,#c7cbd4);border-radius:4px;cursor:pointer;font:inherit;font-weight:600;line-height:1.15;padding:2px 4px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.cue-mon-row{display:flex;align-items:center;gap:2px;width:100%;}',
+      '.cue-mon-btn{flex:1 1 0;min-width:0;appearance:none;border:1px solid var(--line2,#3b3e46);background:var(--bg2,#1f2126);color:var(--tx1,#c7cbd4);border-radius:4px;cursor:pointer;font:inherit;font-weight:600;line-height:1.1;padding:1px 3px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.cue-mon-btn.on{background:var(--bg3,#262930);background:color-mix(in srgb,var(--acc,#3b82f6) 24%,var(--bg3,#262930));color:var(--tx0,#f4f6fb);border-color:var(--acc,#3b82f6);}',
       '.cue-mon-btn.cue-dim-btn.on{background:var(--bg3,#262930);background:color-mix(in srgb,var(--warn,#f59e0b) 24%,var(--bg3,#262930));color:var(--warn,#f59e0b);border-color:var(--warn,#f59e0b);}',
       '.cue-note{font-size:9px;color:var(--tx2,#8e94a0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
@@ -1187,7 +1187,7 @@
       },
     }, 'Dim');
 
-    const monCtrlRow = h('div.cue-mon-row', null, monoBtn, dimBtn);
+    const monCtrlRow = h('div.cue-mon-row', null, modeBtn, monoBtn, dimBtn);
     const noteEl = h('div.cue-note', { hidden: true });
 
     const sec = h(
@@ -1197,7 +1197,6 @@
         'aria-label': 'Headphone Cue & Master Monitor',
         'data-master-id': masterTrack ? String(masterTrack.id) : 'master',
       },
-      h('div.cue-row', null, modeBtn),
       monCtrlRow,
       h('div.cue-row', null, outSel),
       volRow,
