@@ -1,0 +1,75 @@
+/* HypnoDAW · Monitor Translation & Mono Check (v1.8.0) */
+#hxMonitorTranslate[hidden] { display: none !important; }
+.hx-mt-drawer {
+  position: fixed;
+  right: 16px;
+  bottom: 42px;
+  width: min(468px, calc(100vw - 32px));
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  z-index: 941;
+  background: var(--bg1);
+  color: var(--tx0);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.36);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.hx-mt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hx-mt-title { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.hx-mt-ico { color: var(--acc); font-size: 15px; }
+.hx-mt-kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--tx2);
+  background: var(--bg3);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.hx-mt-monrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hx-mt-dim-group { display: flex; align-items: center; gap: 4px; flex: 1; }
+.hx-mt-dim-lbl { font-size: 11px; color: var(--tx2); font-weight: 600; }
+.hx-mt-chip {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--tx1);
+  cursor: pointer;
+}
+.hx-mt-chip.on { border-color: var(--acc); background: var(--acc-bg); color: var(--tx0); font-weight: 600; }
+.hx-mt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.hx-mt-prof {
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--tx0);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.hx-mt-prof strong { font-size: 11.5px; }
+.hx-mt-prof span { font-size: 10.5px; color: var(--tx2); }
+.hx-mt-prof.on { border-color: var(--acc); background: var(--acc-bg); }
+.hx-mt-cv { width: 100%; height: 92px; border-radius: 6px; border: 1px solid var(--line); display: block; }
+.hx-mt-tips {
+  margin: 0;
+  padding: 7px 12px 7px 24px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--tx1);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}

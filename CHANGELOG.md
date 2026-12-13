@@ -48,6 +48,10 @@ broader real-browser CI suite (continuing to bundle **Engine `0.6.0`**).
 - **Interactive Frequency & EQ Reference (`Options ▾ → Frequency & EQ Reference…` · `⌥⇧E`):** visual 7-band mixing
   frequency chart with per-instrument EQ cheat sheets (Vocals, Kick & Bass, Drums, Guitars/Keys, Master Bus) and
   click-free band-pass pink-noise auditioning.
+- **Monitor Translation & Mono Check (`Options ▾ → Monitor Translation & Mono…` · `⌥⇧L`):** 1-click Master Mono Sum and
+  Studio Dim (`-12 / -18 / -24 dB`) wired to `HX.cueMon`, plus 6 real-world speaker translation profiles (Flat Studio,
+  Laptop, Phone, Car Stereo, Club Sub, Small Single-Cone Cube) with live log-frequency response curves, translation
+  checklists, and click-free calibration audition.
 - **Review User-Edit Protection:** any manual mix or plugin adjustment you make after applying a review is automatically
   tracked and protected — subsequent reviews never overwrite your manual changes via default **Apply All**, instead
   showing a clear protection banner asking whether to **Allow AI Override** or **Keep My Edits**.

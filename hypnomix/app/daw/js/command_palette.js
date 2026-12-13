@@ -238,6 +238,9 @@
     add('act:eqGuide', 'Mixer', 'Frequency & EQ Reference', 'Interactive 7-band mixing frequency chart with instrument tips and live band-pass audition', '⌥⇧E', 'frequency eq guide mud presence air sibilance instrument reference', () => {
       if (HX.eqGuide && typeof HX.eqGuide.toggle === 'function') HX.eqGuide.toggle();
     });
+    add('act:monitorTranslate', 'Mixer', 'Monitor Translation & Mono Check', 'Toggle Mono Sum, Studio Dim, and inspect Laptop/Phone/Car/Club Sub translation curves', '⌥⇧L', 'monitor translation mono dim laptop phone car club sub speaker check', () => {
+      if (HX.monitorTranslate && typeof HX.monitorTranslate.toggle === 'function') HX.monitorTranslate.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });
