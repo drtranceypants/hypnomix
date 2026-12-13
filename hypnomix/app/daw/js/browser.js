@@ -499,7 +499,15 @@
     const defName = kind === 'default_track' ? 'Default Track'
       : kind === 'clip' ? ((f && f.clip ? f.clip.name : 'Clip') + ' Preset')
       : ((t ? t.name : 'Track') + ' ' + (kind === 'rack' ? 'Rack' : 'Preset'));
-    const name = (typeof prompt === 'function' && kind !== 'default_track') ? (prompt('Preset name:', defName) || '').trim() : defName;
+    let rawName = defName;
+    if (kind !== 'default_track') {
+      if (typeof HX.promptDialog === 'function') {
+        rawName = await HX.promptDialog({ title: 'Save Preset', label: 'Preset name:', value: defName, confirmLabel: 'Save' });
+      } else if (typeof prompt === 'function') {
+        rawName = prompt('Preset name:', defName);
+      }
+    }
+    const name = rawName != null ? String(rawName).trim() : '';
     if (!name) return null;
     const payload = kind === 'clip' && f && f.clip
       ? { clip: { name: f.clip.name, kind: f.clip.kind, len: f.clip.len, notes: f.clip.notes || [], pitch: f.clip.pitch || 0, gainDb: f.clip.gainDb || 0 } }

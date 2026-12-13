@@ -1,4 +1,7 @@
 /* Universal Right-Click "Ask AI About Selection" Modal (Safari 15+ & Dark/Paper theme safe) */
+.hx-aai-backdrop[hidden] {
+  display: none !important;
+}
 .hx-aai-backdrop {
   position: fixed;
   inset: 0;
