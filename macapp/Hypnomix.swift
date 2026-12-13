@@ -995,6 +995,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    private func isAutosaveOrBackupName(_ lowerName: String) -> Bool {
+        return lowerName.hasSuffix(".bak")
+            || lowerName.hasSuffix(".pending")
+            || lowerName.hasSuffix(".tmp")
+            || lowerName.hasSuffix(".autosave.ardour")
+            || lowerName.hasSuffix(".pre-recover.ardour")
+            || lowerName.hasSuffix(".bak.ardour")
+    }
+
+    private func stripCISuffix(_ s: String, _ suffix: String) -> String {
+        if s.lowercased().hasSuffix(suffix.lowercased()) {
+            return String(s.dropLast(suffix.count))
+        }
+        return s
+    }
+
     private func populateRecentMenu(_ menu: NSMenu) {
         menu.removeAllItems()
         let fm = FileManager.default
@@ -1006,7 +1022,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 guard let path = item["path"] as? String, fm.fileExists(atPath: path) else { continue }
                 let u = URL(fileURLWithPath: path).resolvingSymlinksInPath()
                 let lname = u.lastPathComponent.lowercased()
-                if lname.hasSuffix(".bak") || lname.hasSuffix(".pending") || lname.hasSuffix(".tmp") { continue }
+                if isAutosaveOrBackupName(lname) { continue }
                 let opened = (item["opened_at"] as? Double) ?? 0
                 let attrs = try? fm.attributesOfItem(atPath: u.path)
                 let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -1031,7 +1047,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 let rv = try? k.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
                 if rv?.isDirectory == true {
                     if !skip.contains(k.lastPathComponent.lowercased()) { subdirs.append(k) }
-                } else if k.pathExtension.lowercased() == "ardour" {
+                } else if k.pathExtension.lowercased() == "ardour" && !isAutosaveOrBackupName(k.lastPathComponent.lowercased()) {
                     let mt = rv?.contentModificationDate?.timeIntervalSince1970 ?? 0
                     ardours.append((k, mt))
                 }
@@ -1075,7 +1091,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard depth <= 2, let kids = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey], options: [.skipsHiddenFiles]) else { return }
             var ardours: [(URL, TimeInterval)] = []
             var subdirs: [URL] = []
-            let skip = Set(["peaks", "interchange", "export", "dead", "auto_scenes"])
+            let skip = Set(["backup", "peaks", "interchange", "export", "dead", "auto_scenes"])
             for k in kids {
                 let rv = try? k.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
                 let lname = k.lastPathComponent.lowercased()
@@ -1084,13 +1100,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     if !skip.contains(lname) { subdirs.append(k) }
                 } else if lname.hasSuffix(".pending") {
                     let rp = k.resolvingSymlinksInPath().path
-                    let base = String(k.lastPathComponent.dropLast(8)).replacingOccurrences(of: ".ardour", with: "")
+                    let base = stripCISuffix(stripCISuffix(k.lastPathComponent, ".pending"), ".ardour")
                     found[rp] = RecItem(path: rp, name: base.isEmpty ? dir.lastPathComponent : base, kind: "recovery", badge: "Crash Recovery", ts: mt)
-                } else if lname.hasSuffix(".ardour.bak") {
+                } else if lname.hasSuffix(".ardour.bak") || lname.hasSuffix(".autosave.ardour") {
                     let rp = k.resolvingSymlinksInPath().path
-                    let base = String(k.lastPathComponent.dropLast(11))
+                    let base = stripCISuffix(stripCISuffix(k.lastPathComponent, ".ardour.bak"), ".autosave.ardour")
                     found[rp] = RecItem(path: rp, name: base.isEmpty ? dir.lastPathComponent : base, kind: "autosave", badge: "Autosave", ts: mt)
-                } else if lname.hasSuffix(".ardour") {
+                } else if lname.hasSuffix(".ardour") && !isAutosaveOrBackupName(lname) {
                     ardours.append((k, mt))
                 }
             }

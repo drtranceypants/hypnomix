@@ -942,35 +942,118 @@ def autosave_and_recovery_sessions(limit=15):
     return items[:limit]
 
 
-def prepare_recovery_open_path(raw_path, kind=None):
-    """Resolve a recovery (.pending), autosave (.ardour.bak), or snapshot (.ardour) path into
-    a safe .ardour file to open WITHOUT overwriting any existing user .ardour session in place."""
-    import shutil
+def _allowed_recovery_roots():
+    c = _conf()
+    roots = [default_sessions_dir()]
+    hm_env = os.environ.get("HYPNOMIX_HOME")
+    if hm_env:
+        roots.append(Path(hm_env).expanduser() / "sessions")
+    recent_raw = c.get("recent") if isinstance(c.get("recent"), list) else []
+    for item in recent_raw[:20]:
+        if isinstance(item, dict) and isinstance(item.get("path"), str):
+            try:
+                p = Path(item["path"]).expanduser()
+                if p.parent.is_dir():
+                    roots.append(p.parent)
+            except Exception:
+                pass
+    last_raw = c.get("last")
+    if isinstance(last_raw, str) and last_raw:
+        try:
+            lp = Path(last_raw).expanduser()
+            if lp.parent.is_dir():
+                roots.append(lp.parent)
+        except Exception:
+            pass
+    if ENGINE.session:
+        try:
+            sp = Path(ENGINE.session).expanduser()
+            if sp.parent.is_dir():
+                roots.append(sp.parent)
+        except Exception:
+            pass
+    out = []
+    seen = set()
+    for r in roots:
+        try:
+            rr = r.resolve()
+        except OSError:
+            continue
+        if str(rr) not in seen:
+            seen.add(str(rr))
+            out.append(rr)
+    return out
+
+
+def _strip_ci_suffix(name, suffix):
+    if name.lower().endswith(suffix.lower()):
+        return name[:-len(suffix)]
+    return name
+
+
+def _unique_ardour_path(parent, stem):
+    cand = parent / f"{stem}.ardour"
+    if not cand.exists():
+        return cand
+    for i in range(2, 1000):
+        cand = parent / f"{stem}_{i}.ardour"
+        if not cand.exists():
+            return cand
+    return parent / f"{stem}_{int(time.time() * 1000)}.ardour"
+
+
+def validate_recovery_path(raw_path):
+    """Validate that raw_path is a real (non-symlink), XML-valid recovery/autosave/snapshot file
+    inside one of the allowed session roots. Does NOT mutate disk."""
     p = Path(str(raw_path or "")).expanduser()
-    if not p.is_file():
-        raise ValueError(f"Recovery file not found: {p}")
+    if p.is_symlink() or not p.is_file():
+        raise ValueError(f"Recovery file not found or invalid: {p}")
+    try:
+        rp = p.resolve()
+    except OSError as e:
+        raise ValueError(f"Cannot resolve recovery path: {e}") from e
+    roots = _allowed_recovery_roots()
+    if not any(rp == r or r in rp.parents for r in roots):
+        raise ValueError("Recovery path is outside allowed session folders")
     lname = p.name.lower()
-    if lname.endswith(".ardour") and not _is_autosave_or_backup(p):
-        return str(p)
+    is_supported = (
+        lname.endswith(".pending")
+        or lname.endswith(".ardour.bak")
+        or lname.endswith(".autosave.ardour")
+        or (lname.endswith(".ardour") and not _is_autosave_or_backup(p))
+    )
+    if not is_supported:
+        raise ValueError(f"Unsupported recovery file type: {p.name}")
+    if not autosave_file_ok(rp):
+        raise ValueError(f"Recovery file is empty or not a valid session XML: {p.name}")
+    return rp
+
+
+def prepare_recovery_open_path(raw_path, kind=None):
+    """Resolve a recovery (.pending), autosave (.ardour.bak / .autosave.ardour), or snapshot (.ardour)
+    path into a safe .ardour file to open WITHOUT overwriting any existing user .ardour session in place."""
+    import shutil
+    rp = validate_recovery_path(raw_path)
+    lname = rp.name.lower()
+    if lname.endswith(".ardour") and not _is_autosave_or_backup(rp):
+        return str(rp)
     if lname.endswith(".pending"):
-        base = p.name[:-len(".pending")]
-        if base.lower().endswith(".ardour"):
-            sib = p.parent / base
-        else:
-            sib = p.parent / f"{base}.ardour"
-        if sib.is_file():
+        base = _strip_ci_suffix(rp.name, ".pending")
+        base_stem = _strip_ci_suffix(base, ".ardour") or rp.parent.name
+        sib = rp.parent / f"{base_stem}.ardour"
+        if sib.is_file() and not sib.is_symlink():
             return str(sib)
-        stamp = time.strftime("%I-%M%p").lstrip("0")
-        dst = p.parent / f"{(base or p.parent.name).replace('.ardour', '')}_Recovered_{stamp}.ardour"
-        shutil.copy2(p, dst)
-        return str(dst)
-    if lname.endswith(".ardour.bak"):
-        base = p.name[:-len(".ardour.bak")] or p.parent.name
         stamp = time.strftime("%I-%M-%S%p").lstrip("0")
-        dst = p.parent / f"{base}_Autosave_{stamp}.ardour"
-        shutil.copy2(p, dst)
+        dst = _unique_ardour_path(rp.parent, f"{base_stem}_Recovered_{stamp}")
+        shutil.copy2(rp, dst)
         return str(dst)
-    raise ValueError(f"Unsupported recovery file type: {p.name}")
+    if lname.endswith(".ardour.bak") or lname.endswith(".autosave.ardour"):
+        base_stem = _strip_ci_suffix(_strip_ci_suffix(rp.name, ".ardour.bak"), ".autosave.ardour") or rp.parent.name
+        stamp = time.strftime("%I-%M-%S%p").lstrip("0")
+        dst = _unique_ardour_path(rp.parent, f"{base_stem}_Autosave_{stamp}")
+        shutil.copy2(rp, dst)
+        return str(dst)
+    raise ValueError(f"Unsupported recovery file type: {rp.name}")
 
 
 def autosave_interval_sec():
@@ -6848,8 +6931,12 @@ def handle_post(path, body):
     if path == "/api/daw/recovery-restore":
         raw_target = _text(body, "path")
         kind = _text(body, "kind", required=False)
+        validate_recovery_path(raw_target)            # validate BEFORE unsaved prompt AND before mutating disk
+        blocked = _unsaved(body)
+        if blocked:
+            return blocked
         safe_target = prepare_recovery_open_path(raw_target, kind=kind)
-        return _unsaved(body) or (200, ENGINE.open(safe_target))
+        return 200, ENGINE.open(safe_target)
     if path == "/api/daw/new":
         if body.get("auto_name") is True:
             folder = _text(body, "folder", required=False) or str(default_sessions_dir())

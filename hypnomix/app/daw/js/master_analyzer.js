@@ -353,9 +353,6 @@
         rafId = 0;
         return;
       }
-    } else {
-      rafId = 0;
-      return;
     }
     if (elModeTag) elModeTag.textContent = state.isLive ? 'LIVE' : 'DEMO';
     if (elM) elM.textContent = state.lufsM <= -59 ? '-∞' : state.lufsM.toFixed(1);
@@ -375,6 +372,7 @@
     drawSpectrum();
     drawGoniometer();
     drawHistory();
+    if (state.frozen) { rafId = 0; return; }
     rafId = requestAnimationFrame(tick);
   }
 
@@ -398,7 +396,7 @@
         state.curveKey = e.target.value;
         const c = TARGET_CURVES[state.curveKey];
         if (c && c.targetLufs) state.lufsTarget = c.targetLufs;
-        if (state.frozen) { drawSpectrum(); drawHistory(); } else wakeRaf();
+        if (state.frozen) { drawSpectrum(); drawGoniometer(); drawHistory(); } else wakeRaf();
       },
     }, ...Object.keys(TARGET_CURVES).map((k) => h('option', { value: k, selected: k === state.curveKey }, TARGET_CURVES[k].label)));
 
@@ -461,12 +459,14 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && state.open) wakeRaf(); });
   if (typeof HX.on === 'function') {
     HX.on('transport', () => wakeRaf());
-    HX.on('meters', () => { if (state.open && !rafId && HX.T && HX.T.playing) wakeRaf(); });
+    HX.on('meter-frame', () => { if (state.open && !rafId && !state.frozen) wakeRaf(); });
+    HX.on('theme', () => { if (state.open) wakeRaf(); });
   }
 
   function open() {
     buildDrawer();
     state.open = true;
+    state.idleFrames = 0;
     cachedWidths.spec = 0; cachedWidths.gonio = 0; cachedWidths.hist = 0;
     drawer.hidden = false;
     if (rafId) cancelAnimationFrame(rafId);

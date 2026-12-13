@@ -142,6 +142,12 @@
     if (micSource) { try { micSource.disconnect(); } catch (_) {} micSource = null; }
     if (micStream) { try { micStream.getTracks().forEach((t) => t.stop()); } catch (_) {} micStream = null; }
     if (micBtn) micBtn.classList.remove('active');
+    if (!state.genActive) {
+      state.detectedHz = 0;
+      state.detectedNote = '--';
+      state.detectedCents = 0;
+      ensureRaf();
+    }
   }
 
   function stopGen() {
@@ -173,6 +179,12 @@
     }
     if (genBtn) { genBtn.classList.remove('active'); genBtn.textContent = 'Start Tone'; }
     if (testBtn) testBtn.classList.remove('active');
+    if (!state.micActive) {
+      state.detectedHz = 0;
+      state.detectedNote = '--';
+      state.detectedCents = 0;
+      ensureRaf();
+    }
   }
 
   function createNoiseBuffer(ctx, isPink) {
@@ -424,7 +436,7 @@
     }
   }
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && state.open && (state.micActive || state.genActive)) ensureRaf();
+    if (!document.hidden && state.open) ensureRaf();
   });
 
   function renderStrings() {
@@ -562,7 +574,8 @@
     return drawer;
   }
 
-  window.addEventListener('resize', () => { cachedDialW = 0; });
+  window.addEventListener('resize', () => { cachedDialW = 0; ensureRaf(); });
+  if (typeof HX.on === 'function') HX.on('theme', () => { cachedDialTheme = ''; ensureRaf(); });
 
   function open() {
     buildDrawer();

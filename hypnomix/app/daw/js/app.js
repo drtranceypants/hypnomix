@@ -566,7 +566,7 @@
       HX.on('session', () => {
         const key = S.session ? (S.session.path || S.session.id || S.session.name || '') : '';
         if (lastSessionKey !== null && key && key !== lastSessionKey && S.ui.trackRoleFilter !== 'all') {
-          S.ui.trackRoleFilter = 'all';
+          HX.setTrackRoleFilter('all');
         }
         if (key) lastSessionKey = key;
       });
@@ -1202,6 +1202,7 @@
           }
         } catch (e) {
           recentList.replaceChildren(h('div.top-pop-empty', null, 'Could not list recent sets'));
+          if (recoveryList) recoveryList.replaceChildren(h('div.top-pop-empty', null, 'Could not scan autosaves'));
         }
       };
     }
