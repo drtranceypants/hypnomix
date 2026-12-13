@@ -42,7 +42,7 @@
   function list() { return typeof HX.djGenreList === 'function' ? HX.djGenreList() : (Array.isArray(HX.GENRE_DATA) ? HX.GENRE_DATA : []); }
   function genre() { return list().find(g => g && g.id === state.genreId) || null; }
   function genreIndex() { return Math.max(0, list().findIndex(g => g && g.id === state.genreId)); }
-  function bpm() { return clamp(+((sess() && sess().bpm) || 120) || 120, 40, 240); }
+  function bpm() { return clamp(+((sess() && (sess().tempo || sess().bpm)) || 120) || 120, 40, 240); }
   function progIdx() { return state.programs[state.genreId] != null ? state.programs[state.genreId] : 1; }
 
   function busTracks(busId) {

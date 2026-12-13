@@ -1006,7 +1006,7 @@
   function buildPortValues(targetTrack) {
     const c = Object.assign({}, state);
     KNOBS.forEach(k => { c[k.id] = effectiveVal(k.id); });
-    return portsFromCfg(c, (sess() && sess().bpm) || state.bpm || 140, effectiveApplyToIdx(targetTrack));
+    return portsFromCfg(c, (sess() && (sess().tempo || sess().bpm)) || state.bpm || 140, effectiveApplyToIdx(targetTrack));
   }
 
   async function pushState() {
@@ -1411,15 +1411,20 @@
   /* ── Live beat ticker (visual only; the rhythm itself is played by the plug-in's Pattern) ── */
   function startBeatLoop() {
     if (rafId) return;
+    if (!(HX.S && HX.S.ui && HX.S.ui.view === 'dj' && HX.djRackMode === 'dubstep')) return;
     let lastTs = performance.now();
     const tick = (ts) => {
-      rafId = requestAnimationFrame(tick);
-      if (!(HX.S && HX.S.ui && HX.S.ui.view === 'dj' && HX.djRackMode === 'dubstep')) return;
+      if (!(HX.S && HX.S.ui && HX.S.ui.view === 'dj' && HX.djRackMode === 'dubstep')) {
+        rafId = null;
+        return;
+      }
       const dt = Math.min(0.1, (ts - lastTs) / 1000);
       lastTs = ts;
-      const bpm = (sess() && sess().bpm) || state.bpm || 140;
+      const bpm = (sess() && (sess().tempo || sess().bpm)) || state.bpm || 140;
       const playing = !!(HX.S && HX.S.transport && HX.S.transport.playing);
-      if (playing && HX.S.transport && Number.isFinite(HX.S.transport.beat)) {
+      if (playing && typeof HX.pos === 'function' && Number.isFinite(HX.pos())) {
+        state._liveBeat = HX.pos();
+      } else if (playing && HX.S.transport && Number.isFinite(HX.S.transport.beat)) {
         state._liveBeat = HX.S.transport.beat;
       } else {
         state._liveBeat = (state._liveBeat + dt * (bpm / 60)) % 64;
@@ -1431,6 +1436,7 @@
         const el = document.getElementById('dubBeat_' + b);
         if (el) el.classList.toggle('active', b === beatNum);
       }
+      rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
   }
@@ -1699,6 +1705,7 @@
   }
 
   if (typeof HX.on === 'function') {
+    HX.on('view', () => { if (HX.S && HX.S.ui && HX.S.ui.view === 'dj' && HX.djRackMode === 'dubstep') startBeatLoop(); });
     HX.on('live', () => { if (HX.djRackMode === 'dubstep' && state.enabled && mcpAlive() && !state.connected) attachToEngine(); });
     HX.on('session', () => {
       const s = sess();
