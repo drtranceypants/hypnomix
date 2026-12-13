@@ -29,10 +29,11 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 ## What's new in v1.8.0
 
 - **Polyrhythmic Step Sequencer (`Steps` · `⌥⇧Q`):** 8-row tactile pattern grid with per-row step lengths (4–32), Euclidean rhythm fills, per-step Velocity, Probability, and Ratchets (1×–4×), Swing, built-in WebAudio drum preview, and 1-click Print to MIDI Clip.
-- **Reference Track A/B Deck (`⌥⇧R`):** load up to 4 commercial reference tracks (or Pink Noise calibration), auto-match loudness, jump between 4 section cue points, and instant-toggle Mix ↔ Reference with a live FFT spectrum.
-- **Strip Silence & Dynamic Split (`⌃X`):** clean vocal breaths and silent gaps with live waveform threshold preview, pre/post padding, and auto-fades.
-- **Streaming Loudness Targets & Release Metadata Export (`⇧⌘R`):** export masters straight to `-14 / -16 / -9 / -23 LUFS` with a 4× oversampled true-peak ceiling guard and embedded release metadata tags.
-- **13-Theme Contrast & UI Polish:** fixed contrast across Light, Paper, Session-Classic, and High-Contrast themes, unified rounded button corners across all 7 DAW layouts, middle-truncated long mixer track names, and added 4 new real-browser Playwright CI gates.
+- **Reference Track A/B Deck (`⌥⇧R`) & Master Analyzer Studio (`⌥⇧M`):** load up to 4 commercial reference tracks (or Pink Noise calibration), auto-match loudness, jump between 4 section cue points, and inspect your master with a 48-band log spectrum + genre tonal target curves, stereo vectorscope, phase correlation bar, and 60s LUFS history.
+- **Chromatic Tuner & Signal Generator (`⌥⇧U`), Delay & Reverb BPM Calculator (`⌥⇧D`) & Camelot Wheel (`⌥⇧K`):** live YIN pitch tuner down to bass E1 across 44.1/48/96 kHz, safety-limited Sine/Pink/White calibration tones, tempo-locked delay/reverb ms & Hz tables, and an interactive 24-key harmonic mixing wheel with diatonic chord audition.
+- **Arrangement Sections (`⌥⇧A`), VCA Faders (`⌥⇧G`), Mix Notes (`⌥⇧N`), Track Freeze (`⌥⇧F`), Track Auto-Organizer (`⌥⇧O`) & Strip Silence (`⌃X`):** structure songs with color-coded section blocks, mix with 4-bank VCA faders & 1-click -6 dB headroom trim, auto-color stems by role, keep timestamped revision checklists, and clean silent clip gaps with auto-fades.
+- **Streaming Loudness Targets, Pre-Bounce Check & Release Metadata Export (`⇧⌘R`):** export masters straight to `-14 / -16 / -9 / -23 LUFS` with a 4× oversampled true-peak ceiling guard, accidental-solo pre-bounce warnings, and embedded release metadata tags.
+- **13-Theme Contrast, UI Polish & Expanded CI:** fixed contrast across Light, Paper, Session-Classic, and High-Contrast themes, unified rounded button corners across all 7 DAW layouts, middle-truncated long mixer track names, and added 8 new real-browser Playwright & static CI gates.
 
 ## What's new in v1.7.0
 
