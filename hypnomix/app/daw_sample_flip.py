@@ -560,13 +560,13 @@ def apply_hall_reverb(
     wet_l = fftconvolve(x64[:, 0], ir[:, 0], mode="full")[:n]
     wet_r = fftconvolve(x64[:, 1], ir[:, 1], mode="full")[:n]
     wet_sig = np.stack([wet_l, wet_r], axis=1)
-    # Post-reverb HPF (240 Hz) & warm LPF (5.8 kHz): convolution re-generates low-mid mud if unfiltered
-    wet_sig = _bandpass(wet_sig, sr, hp_hz=240.0, lp_hz=5800.0)
-    # Match wet RMS sensibly so reverb blooms without blowing up gain
+    # Match wet RMS BEFORE post-reverb HPF so <240 Hz mud stays genuinely attenuated (never boosted back up)
     src_rms = float(np.sqrt(np.mean(x64 * x64)) + 1e-12)
     w_rms = float(np.sqrt(np.mean(wet_sig * wet_sig)) + 1e-12)
     if w_rms > 1e-9 and src_rms > 1e-9:
         wet_sig *= min(2.2, (src_rms / w_rms) * 0.72)
+    # Post-reverb HPF (240 Hz) & warm LPF (5.8 kHz): convolution re-generates low-mid mud if unfiltered
+    wet_sig = _bandpass(wet_sig, sr, hp_hz=240.0, lp_hz=5800.0)
 
     out = dry * x64 + wet * wet_sig
     return fade_edges(out, sr, 8.0, 20.0)

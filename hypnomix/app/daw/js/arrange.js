@@ -2273,11 +2273,11 @@
   HX.on('back-to-arrangement', syncTrackBtaHeaders);
 
   /* ── drawing ── */
-  let lastTopW = -1, lastTopSX = NaN, lastTopZ = NaN, lastTopLen = -1;
+  let lastTopSig = '';
   function draw() {
     const w = lanesWrap.clientWidth;
     const R = rows();
-    const scrollY = body ? Math.max(0, Math.round(body.scrollTop)) : 0;
+    const scrollY = body ? Math.max(0, Math.floor(body.scrollTop)) : 0;
     const bodyH = body && body.clientHeight > 60 ? body.clientHeight : 900;
     /* Cap canvas texture height to the visible viewport (+buffer) so 150–500 track sessions never
        exceed WebKit/WKWebView's 16,384px max GPU texture limit (~8 MB vs ~280 MB at 191 tracks). */
@@ -2401,11 +2401,23 @@
       ctx.beginPath(); ctx.moveTo(x - 4, r.y + 1); ctx.lineTo(x + 4, r.y + 1); ctx.lineTo(x, r.y + 6); ctx.fill();
     });
     if (typeof ctx.restore === 'function') ctx.restore();
-    const curLen = S.session ? (S.session.lengthBeats || 0) : 0;
-    const skipTop = A._verticalScrollOnly && lastTopW === w && lastTopSX === sx && lastTopZ === z && lastTopLen === curLen;
+    const lp = S.session && S.session.loop;
+    const topSig = [
+      w, sx, z,
+      S.session ? (S.session.lengthBeats || 0) : 0,
+      S.session ? (S.session.tempo || 0) : 0,
+      S.ui ? (S.ui.rulerMode || '') : '',
+      lp ? ((lp.on ? 1 : 0) + ':' + lp.start + ':' + lp.end) : '',
+      S.session && S.session.locators ? S.session.locators.length : 0,
+      S.session && S.session.sections ? S.session.sections.length : 0,
+      S.findings ? S.findings.length : 0,
+      colors['--bg1'] || '',
+      TOP_OVW,
+    ].join('|');
+    const skipTop = A._verticalScrollOnly && topSig === lastTopSig;
     A._verticalScrollOnly = false;
     if (!skipTop) {
-      lastTopW = w; lastTopSX = sx; lastTopZ = z; lastTopLen = curLen;
+      lastTopSig = topSig;
       drawTop(w);
     }
   }

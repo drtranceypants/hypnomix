@@ -148,6 +148,13 @@ def _chord_at(chords, t):
     return None, []
 
 
+_PC_NAMES = ("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
+
+
+def _pc_name(pc):
+    return _PC_NAMES[int(pc) % 12]
+
+
 def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=62.0):
     """Chord-aware harmonic-gravity pitch target selector with Half-Step Collision Guard.
 
@@ -164,19 +171,29 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
     raw_pc = raw_midi % 12.0
     chord_list = [int(p) % 12 for p in (chord_pcs or ())]
     root_pc = chord_list[0] if len(chord_list) >= 1 else -1
-    third_pc = chord_list[1] if len(chord_list) >= 2 else -1
-    fifth_pc = chord_list[2] if len(chord_list) >= 3 else -1
-    seventh_pc = chord_list[3] if len(chord_list) >= 4 else -1
+    # Power chord ("5") has [root, fifth] with no 3rd
+    if len(chord_list) == 2 and (chord_list[1] - root_pc) % 12 == 7:
+        third_pc, fifth_pc, seventh_pc = -1, chord_list[1], -1
+    else:
+        third_pc = chord_list[1] if len(chord_list) >= 2 else -1
+        fifth_pc = chord_list[2] if len(chord_list) >= 3 else -1
+        seventh_pc = chord_list[3] if len(chord_list) >= 4 else -1
+
+    ordered_scale = isinstance(scale_pcs, (list, tuple))
     scale_list = [int(p) % 12 for p in (scale_pcs or ())]
     if not scale_list and chord_list:
-        scale_list = list(chord_list)
+        # When no key is supplied, keep all 12 pitch classes reachable so diatonic passing tones
+        # are not rejected as outside_scale_window, while chord tones still carry full gravity.
+        scale_list = list(range(12))
     if not scale_list:
         r = float(round(raw_midi))
         return r, 1.0, None
-    s_root = scale_list[0]
-    is_minor = ((s_root + 3) % 12) in scale_list and ((s_root + 4) % 12) not in scale_list
-    pent_offsets = (0, 3, 5, 7, 10) if is_minor else (0, 2, 4, 7, 9)
-    pent_set = {(s_root + o) % 12 for o in pent_offsets}
+    pent_set = set()
+    if ordered_scale and len(scale_list) >= 5:
+        s_root = scale_list[0]
+        is_minor = ((s_root + 3) % 12) in scale_list and ((s_root + 4) % 12) not in scale_list
+        pent_offsets = (0, 3, 5, 7, 10) if is_minor else (0, 2, 4, 7, 9)
+        pent_set = {(s_root + o) % 12 for o in pent_offsets}
 
     cands = []
     for spc in dict.fromkeys(scale_list + chord_list):
@@ -207,12 +224,12 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
         _, sec_dist, _, sec_pc, sec_grav, sec_role = cands[1]
         if abs(((best_pc - sec_pc + 6) % 12) - 6) == 1:
             if abs(best_grav - sec_grav) < 0.25 and abs(best_dist - sec_dist) < 0.28:
-                return raw_midi, 0.0, f"half_step_ambiguity ({_name(best_pc)}[{best_role}] vs {_name(sec_pc)}[{sec_role}])"
+                return raw_midi, 0.0, f"half_step_ambiguity ({_pc_name(best_pc)}[{best_role}] vs {_pc_name(sec_pc)}[{sec_role}])"
             if best_role == "scale_tension" and best_dist > 0.28:
-                return raw_midi, 0.0, f"avoid_tension_guard ({_name(best_pc)})"
+                return raw_midi, 0.0, f"avoid_tension_guard ({_pc_name(best_pc)})"
 
     if best_dist * 100.0 > max_auto_cents:
-        return raw_midi, 0.0, f"large_deviation_guard ({best_dist * 100:.0f}c from {_name(best_pc)})"
+        return raw_midi, 0.0, f"large_deviation_guard ({best_dist * 100:.0f}c from {_pc_name(best_pc)})"
     if best_dist * 100.0 < MIN_OFF_C:
         return raw_midi, 0.0, None
     conf = max(0.20, min(1.0, (best_grav - 0.15) / 0.85))
@@ -283,8 +300,22 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural"):
         if t1 - t0 < ORNAMENT_S:
             row["action"] = "alone"
         elif abs(cents) > FLAG_C:
-            row["action"], row["decision"] = "flag", True
-            row["suggest"] = _name(other)
+            if pcs:
+                t_m, h_conf, h_flag = choose_harmonic_target(centre, scale_list, pcs, max_auto_cents=62.0)
+                if not h_flag and h_conf >= 0.80 and abs(t_m - centre) * 100.0 <= 62.0:
+                    delta_c = (t_m - centre) * 100.0
+                    row["action"] = "fix"
+                    row["suggested_cents"] = round(float(np.clip(delta_c * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
+                    row["harmonic_target"] = _name(t_m)
+                    row["harmonic_confidence"] = round(float(h_conf), 2)
+                else:
+                    row["action"], row["decision"] = "flag", True
+                    row["suggest"] = _name(t_m if h_conf > 0 else other)
+                    if h_flag:
+                        row["human_review_reason"] = h_flag
+            else:
+                row["action"], row["decision"] = "flag", True
+                row["suggest"] = _name(other)
         elif abs(cents) >= MIN_OFF_C:
             clash = (pcs and r % 12 not in pcs and other % 12 in pcs) or \
                     (not pcs and scale and r % 12 not in scale and other % 12 in scale)

@@ -5714,8 +5714,12 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     if remix_mode not in ("live_performance", "studio_deep"):
         remix_mode = "studio_deep"
     raw_pad_count = body.get("sampler_pad_count")
-    if raw_pad_count is not None:
-        sampler_pad_count = 64 if int(raw_pad_count) >= 32 else 16
+    try:
+        parsed_pad_count = int(raw_pad_count) if raw_pad_count not in (None, "") else None
+    except (TypeError, ValueError):
+        parsed_pad_count = None
+    if parsed_pad_count is not None:
+        sampler_pad_count = 64 if parsed_pad_count >= 32 else 16
     else:
         sampler_pad_count = 64 if remix_mode == "live_performance" else 16
     if remix_mode == "live_performance":
@@ -5841,6 +5845,15 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "add_to_session_scenes": add_to_session_scenes,
             "generate_sample_pads": generate_sample_pads,
             "reference_track_path": reference_track_path,
+            "remix_mode": remix_mode,
+            "sampler_pad_count": sampler_pad_count,
+            "preserve_editable_tracks": preserve_editable_tracks,
+            "build_on_existing_tracks": build_on_existing_tracks,
+            "staged_intro_outro": staged_intro_outro,
+            "sparse_micro_samples": sparse_micro_samples,
+            "humanized_pitch_timing": humanized_pitch_timing,
+            "companion_balance": companion_balance,
+            "custom_prompt": custom_prompt,
         },
         "tracks": tracks,
         "automation": automation,

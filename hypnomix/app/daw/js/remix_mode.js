@@ -1273,11 +1273,12 @@
       }
     }
 
-    // Optionally auto-load generated 16-pad sample kit into a live Drum Rack / hx-sampler track
+    // Optionally auto-load generated 16-pad or 64-pad Push 3 sample kit into a live Drum Rack / hx-sampler track
     let padTrackId = null;
     const samplePads = Array.isArray(renderRes && renderRes.sample_pads) ? renderRes.sample_pads : [];
+    const padCap = Math.max(16, Math.min(64, Number(state.prefs.sampler_pad_count) || 16));
     if (samplePads.length && M && typeof M.call === 'function') {
-      const kitName = prefix + '16-Pad Sample Kit';
+      const kitName = prefix + (padCap >= 64 ? '64-Pad Push 3 Sample Kit' : '16-Pad Sample Kit');
       try {
         await M.call('tracks_add', { type: 'midi', count: 1, name: kitName, insert: 'end' });
         const tl2 = await M.call('tracks_list');
@@ -1286,8 +1287,8 @@
           if (list2[k] && list2[k].name === kitName) { padTrackId = String(list2[k].id); break; }
         }
         if (padTrackId && Array.isArray(M.tools) && M.tools.includes('plugins_add') && M.tools.includes('plugin_set_property')) {
-          const zones = samplePads.slice(0, 16).map((p, idx) => ({
-            note: Number(p.note || (36 + idx)),
+          const zones = samplePads.slice(0, padCap).map((p, idx) => ({
+            note: Number(p.midi_note != null ? p.midi_note : (p.note != null ? p.note : (36 + idx))),
             name: String(p.label || ('Pad ' + (idx + 1))),
             file: String(p.path || ''),
             gain: 0,
@@ -2189,7 +2190,10 @@
                   render();
                 },
               }),
-              h('span', null, 'Create 16-Pad Sample Kit for Drum Rack / live playing')),
+              h('span', null,
+                (Number(state.prefs.sampler_pad_count) >= 64
+                  ? 'Create 64-Pad Push 3 Sample Kit for live finger-drumming'
+                  : 'Create 16-Pad Sample Kit for Drum Rack / live playing'))),
             h('button.rmx-primary-btn#rmxBtnGenerate', {
               type: 'button',
               disabled: state.busy,
