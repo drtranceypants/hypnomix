@@ -777,6 +777,7 @@
 
   /* a chord under the playhead lights up */
   setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     if (!CT.shown || !CT.chords.length) return;
     const p = HX.pos ? HX.pos() : -1, c = chordAt(p), id = c ? c.id : null;
     if (id !== CT.under) {
