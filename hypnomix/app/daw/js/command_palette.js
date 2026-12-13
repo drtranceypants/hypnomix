@@ -217,6 +217,9 @@
     add('act:tunerGen', 'Utility', 'Chromatic Tuner & Signal Generator', 'Live pitch tuner with A4 calibration, string presets & safety-limited sine/pink/white tone generator', '⌥⇧U', 'tuner chromatic pitch tune guitar calibration sine pink white noise generator', () => {
       if (HX.tunerGen && typeof HX.tunerGen.toggle === 'function') HX.tunerGen.toggle();
     });
+    add('act:masterAnalyzer', 'Metering', 'Master Analyzer & Loudness Studio', '48-band spectrum with genre tonal targets, stereo vectorscope, phase correlation & 60s LUFS history', '⌥⇧M', 'analyzer spectrum goniometer vectorscope phase correlation lufs loudness meter mastering', () => {
+      if (HX.masterAnalyzer && typeof HX.masterAnalyzer.toggle === 'function') HX.masterAnalyzer.toggle();
+    });
     add('act:quantizeClip', 'MIDI', 'Quantize Selected Clip', 'Snap MIDI notes to the current grid', '⌘U', 'timing tighten grid', () => {
       if (typeof HX.quantizeSelectedClip === 'function') HX.quantizeSelectedClip();
     });
