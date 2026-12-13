@@ -882,7 +882,11 @@
       tool('#arrMixerBtn', 'Mix', 'Show or hide compact Arrangement Mixer drawer · ⌥⌘M', () => HX.toggleArrangeMixer && HX.toggleArrangeMixer(), { 'aria-label': 'Toggle Arrangement Mixer', 'aria-pressed': 'false' }),
       tool('#videoTrackBtn', 'Video', 'Open floating Video Reference Track synchronized to the playhead for scoring to picture', () => HX.videoTrack && HX.videoTrack.toggle(), { 'aria-label': 'Toggle Video Reference Track', 'aria-pressed': 'false' }),
       tool('#tempoBtn', 'Tempo', 'Show or hide the tempo track: the tempo map, ramps drawn as slopes', () => { if (HX.auto) HX.auto.toggleTempo(); syncTempo(); }, { 'aria-pressed': 'false' }),
-      /* trackFilter is applied from Mixer (#mixTrackFilter) via HX.trackMatchesFilter; Arrange toolbar stays uncluttered */
+      /* Active filter badge: hidden at rest so Arrange stays uncluttered; appears only when Mixer role/text filter is active */
+      tool('#arrFilterPill', 'Filter ×', 'Track filter active — click to show all tracks', () => {
+        if (HX.setTrackRoleFilter) HX.setTrackRoleFilter('all');
+        if (HX.setTrackFilter) HX.setTrackFilter('');
+      }, { hidden: true, 'aria-label': 'Clear active track filter' }),
       tool('#followBtn', 'Follow', 'Follow the playhead by pages while the song plays · key F (scrolling by hand pauses it until Follow or Play)', () => A.toggleFollow()));
     const cornerTools = h('div.arr-corner', null,
       tool('#addTrackBtn', '+ Track', 'Add an audio track, MIDI track, or bus · ⌥⌘N', () => openAddTrackMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),
@@ -926,9 +930,36 @@
     syncFollow();
     syncGrid();
     syncRulerModeBtn();
+    syncArrFilterPill();
     scheduleSrClipMirror();
     if (HX.auto && HX.auto.syncMode) HX.auto.syncMode();
   };
+  function syncArrFilterPill() {
+    const pill = HX.$('#arrFilterPill');
+    if (!pill) return;
+    const role = (S.ui && S.ui.trackRoleFilter && S.ui.trackRoleFilter !== 'all') ? S.ui.trackRoleFilter : '';
+    const q = (S.ui && S.ui.trackFilter || '').trim();
+    const wasHidden = pill.hidden;
+    if (!role && !q) {
+      pill.hidden = true;
+      pill.classList.remove('on');
+    } else {
+      const roleLabels = { vox: 'Vox', drums: 'Drums', bass: 'Bass', guitar: 'Gtr', keys: 'Keys', bus: 'Bus' };
+      const parts = [];
+      if (role) parts.push(roleLabels[role] || role);
+      if (q) parts.push('"' + q.slice(0, 12) + '"');
+      pill.textContent = 'Filter: ' + parts.join(' · ') + ' ×';
+      pill.hidden = false;
+      pill.classList.add('on');
+    }
+    if (wasHidden !== pill.hidden && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+      window.dispatchEvent(new Event('resize'));
+    }
+  }
+  if (HX.on) {
+    HX.on('track-filter', syncArrFilterPill);
+    HX.on('session', syncArrFilterPill);
+  }
   function syncTempo() {
     const b = HX.$('#tempoBtn'); if (!b) return;
     const on = !!(HX.auto && HX.auto.tempo.shown);

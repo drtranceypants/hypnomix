@@ -546,6 +546,7 @@
       if (el && el.value !== next) el.value = next;
     });
     if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+    if (HX.arrange) HX.arrange.dirty = true;
     if (HX.mountMixer && S.ui.view === 'mixer') HX.mountMixer();
     HX.emit('track-filter', next);
   };
@@ -555,6 +556,7 @@
     if (S.ui.trackRoleFilter === next) return;
     S.ui.trackRoleFilter = next;
     if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
+    if (HX.arrange) HX.arrange.dirty = true;
     if (HX.mountMixer && S.ui.view === 'mixer') HX.mountMixer();
     HX.emit('track-filter', S.ui.trackFilter || '');
   };
@@ -604,6 +606,7 @@
     });
   }
   let mixerDirty = false;
+  if (HX.on) HX.on('track-filter', () => { if (S.ui.view !== 'mixer') mixerDirty = true; });
   let reviewSavedDock = null;
   let modularSavedPanels = null;
   let looperSavedBottom = null;

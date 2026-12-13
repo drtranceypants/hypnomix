@@ -324,16 +324,27 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
                 const voxStrips = document.querySelectorAll('.view-mixer .strip:not(.master)').length;
                 const voxBtnAfter = document.querySelector('#mxRoleFilter button[data-role="vox"]');
                 const voxActive = !!(voxBtnAfter && voxBtnAfter.classList.contains('on'));
-                if (voxBtnAfter) voxBtnAfter.click();
+                if (HX.setView) HX.setView('arrange');
+                await new Promise(r => setTimeout(r, 80));
+                const pill = document.getElementById('arrFilterPill');
+                const pillShown = !!(pill && !pill.hidden);
+                const pillText = pill ? pill.textContent.trim() : '';
+                if (pill) pill.click();
+                await new Promise(r => setTimeout(r, 80));
+                const pillHiddenAfter = !!(pill && pill.hidden);
+                if (HX.setView) HX.setView('mixer');
                 await new Promise(r => setTimeout(r, 100));
                 const restoredStrips = document.querySelectorAll('.view-mixer .strip:not(.master)').length;
-                return { allStrips, voxStrips, voxActive, restoredStrips, cGtr, cKeys, cVox, cDrums };
+                return { allStrips, voxStrips, voxActive, pillShown, pillText, pillHiddenAfter, restoredStrips, cGtr, cKeys, cVox, cDrums };
             }""")
             self.assertEqual(role_res["cGtr"], "guitar")
             self.assertEqual(role_res["cKeys"], "keys")
             self.assertEqual(role_res["cVox"], "vox")
             self.assertEqual(role_res["cDrums"], "drums")
             self.assertTrue(role_res["voxActive"])
+            self.assertTrue(role_res["pillShown"])
+            self.assertIn("Vox", role_res["pillText"])
+            self.assertTrue(role_res["pillHiddenAfter"])
             self.assertLess(role_res["voxStrips"], role_res["allStrips"])
             self.assertEqual(role_res["restoredStrips"], role_res["allStrips"])
 
