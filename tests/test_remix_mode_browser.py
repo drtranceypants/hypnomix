@@ -35,14 +35,14 @@ class TestRemixModeBrowser(unittest.TestCase):
             import playwright.sync_api  # noqa: F401
         except Exception as exc:
             raise unittest.SkipTest(f"playwright not installed: {exc}")
-        cls.server, cls.port = _start_static_server(DAW_DIR)
-        cls.url = f"http://127.0.0.1:{cls.port}/index.html"
+        from tests.test_api_fuzz_and_auth_v170 import AppServer
+        cls.srv = AppServer()
+        cls.url = cls.srv.base + "/daw/"
         SHOT_DIR.mkdir(parents=True, exist_ok=True)
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
+        cls.srv.close()
 
     def _geometry_audit(self, page, label: str):
         report = page.evaluate("""() => {
@@ -104,14 +104,21 @@ class TestRemixModeBrowser(unittest.TestCase):
                 browser = p.chromium.launch(channel="chrome")
             ctx = browser.new_context(viewport={"width": 1440, "height": 900})
             page = ctx.new_page()
+            page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
             page_errors = []
             page.on("pageerror", lambda err: page_errors.append(str(err)))
 
             page.goto(self.url, wait_until="load")
+            page.wait_for_function("() => !!(window.HX && HX.remixMode && document.getElementById('app'))", timeout=20000)
+            page.wait_for_timeout(400)
+            if page.locator("#noEngine button", has_text="demo song").count() > 0:
+                page.locator("#noEngine button", has_text="demo song").first.click()
+                page.wait_for_function("() => document.getElementById('app').dataset.mode === 'demo'", timeout=15000)
             page.wait_for_selector("#tabRemix", timeout=10000)
 
             # Open Remix Mode in Advanced mode at 1440x900
-            page.evaluate("() => { document.documentElement.dataset.layoutMode = 'advanced'; }")
+            page.evaluate("() => { if (HX.layoutMode && HX.layoutMode.set) HX.layoutMode.set('advanced'); else document.documentElement.dataset.layoutMode = 'advanced'; }")
+            page.wait_for_timeout(200)
             page.click("#tabRemix")
             page.wait_for_selector("#hxRemixModeRoot", timeout=8000)
 

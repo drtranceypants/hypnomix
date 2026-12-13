@@ -56,13 +56,9 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
     def setUpClass(cls) -> None:
         if not HAVE_PW:
             raise RuntimeError("HX_BROWSER_JOB=1 requires Playwright")
-        daw_dir = str(ROOT / "hypnomix" / "app" / "daw")
-        handler = functools.partial(_QuietHandler, directory=daw_dir)
-        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        cls.port = cls.srv.server_address[1]
-        cls.thread = threading.Thread(target=cls.srv.serve_forever, daemon=True)
-        cls.thread.start()
-        cls.url = f"http://127.0.0.1:{cls.port}/index.html"
+        from tests.test_api_fuzz_and_auth_v170 import AppServer
+        cls.srv = AppServer()
+        cls.url = cls.srv.base + "/daw/"
 
         cls.pw = sync_playwright().start()
         try:
@@ -81,8 +77,7 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
         except Exception:
             pass
         try:
-            cls.srv.shutdown()
-            cls.srv.server_close()
+            cls.srv.close()
         except Exception:
             pass
 
@@ -94,9 +89,14 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
         try:
             page.goto(self.url, wait_until="load")
             page.wait_for_function(
-                "() => !!(window.HX && typeof HX.h === 'function' && HX.S && HX.S.session && HX.chordPads && HX.tapMetro && HX.sendMatrix && HX.sessionDiag && HX.modularPlugin)",
-                timeout=15000,
+                "() => !!(window.HX && typeof HX.h === 'function' && HX.chordPads && HX.tapMetro && HX.sendMatrix && HX.sessionDiag && HX.modularPlugin)",
+                timeout=20000,
             )
+            page.wait_for_timeout(400)
+            if page.locator("#noEngine button", has_text="demo song").count() > 0:
+                page.locator("#noEngine button", has_text="demo song").first.click()
+                page.wait_for_function("() => document.getElementById('app').dataset.mode === 'demo'", timeout=15000)
+            page.wait_for_function("() => !!(HX.S && HX.S.session)", timeout=15000)
             page.wait_for_timeout(300)
 
             # 1. Chord Pads: Insert to MIDI Track produces valid {t, len, pitch, vel} notes

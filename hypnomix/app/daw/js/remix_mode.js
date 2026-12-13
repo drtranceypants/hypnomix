@@ -810,6 +810,19 @@
       vocal_chops: '#ec4899',
       strings_swells: '#a855f7',
     };
+    const roleFaderDb = {
+      drums: -1.5,
+      sub_bass: -3.0,
+      wobble_bass: -3.5,
+      pad: -6.0,
+      fx: -6.5,
+      reverse_pad: -7.5,
+      reverse_guitar: -6.5,
+      guitar_chops: -4.5,
+      beat_shifted: -5.5,
+      vocal_chops: -5.0,
+      strings_swells: -8.5,
+    };
 
     const stemIdToTrackId = {};
     let tracksAdded = 0;
@@ -838,6 +851,10 @@
         if (tid) {
           const color = roleColors[st.role] || '#d4845a';
           try { await M.call('track_set_color', { track_id: tid, color }); } catch (_) {}
+          if (Array.isArray(M.tools) && M.tools.includes('track_set_fader_db')) {
+            const initDb = roleFaderDb[st.role] !== undefined ? roleFaderDb[st.role] : -4.5;
+            try { await M.call('track_set_fader_db', { id: tid, db: initDb }); } catch (_) {}
+          }
           await M.call('session_import_audio', {
             paths: [st.path],
             mode: 'to_track',
@@ -1350,7 +1367,7 @@
                   render();
                 },
               }),
-              h('span', null, 'Match original song vocal levels & lush hall reverb (only layer & splice more on top)')),
+              h('span', null, 'Match original song vocal levels & lush hall reverb (only layer & weave more on top)')),
             h('div.rmx-inst-list#rmxInstrumentMatrix', null,
               ...INSTRUMENT_ROLES.map((role) => {
                 const cur = state.prefs.instrument_actions[role.id] || 'keep';

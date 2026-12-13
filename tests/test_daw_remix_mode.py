@@ -248,7 +248,7 @@ class TestDawRemixModeBackend(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             t = np.arange(sr * 8, dtype=np.float32) / sr
-            violin_wav = td_path / "Hollow_Solo_Violin.wav"
+            violin_wav = td_path / "Solo_Violin.wav"
             guitar_wav = td_path / "Electric_Guitar.wav"
             ref_wav = td_path / "Reference_Track.wav"
             sf.write(str(violin_wav), np.stack([0.25 * np.sin(2 * np.pi * 660 * t), 0.25 * np.sin(2 * np.pi * 663 * t)], axis=1), sr)
