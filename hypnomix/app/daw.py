@@ -268,6 +268,10 @@ _MISSING_DEV_RE = re.compile(
     r'no\s+(output|input)\s+device\s+named\s+"([^"]+)"\s*\(available:\s*([^)]+)\)',
     re.I,
 )
+_SAMPLE_RATE_ERR_RE = re.compile(
+    r"sample\s*rate|failed to set samplerate|cannot set sample rate|buffer\s*frame\s*size",
+    re.I,
+)
 _VIRTUAL_DEV_RE = re.compile(r"loopback|virtual|aggregate|multi-output|2ch|16ch|64ch", re.I)
 _PREF_OUT_RE = re.compile(r"speaker|headphone|built-?in|internal|line\s*out|external", re.I)
 
@@ -332,13 +336,13 @@ def _replace_device_arg(argv, flag, value):
     return out
 
 
-def default_output():
+def default_output(refresh=False):
     """The Mac's default output device (System Settings → Sound → Output), or "" when it can't be read.
     Uses fast native CoreAudio ctypes (~5 ms) with ``system_profiler`` fallback so engine startup never stalls."""
     if sys.platform != "darwin":
         return ""
     try:
-        for dev in daw_audio.list_system_audio_devices():
+        for dev in daw_audio.list_system_audio_devices(refresh=refresh):
             if dev.get("default_output") and dev.get("name"):
                 return str(dev["name"])
     except Exception:
@@ -1453,11 +1457,11 @@ def pick_path(mode="open", initial_dir=None):
             title = "Choose Export Output Folder" if mode == "export_folder" else "Choose Folder"
             chosen = picker.open_folder(title, initial_dir=init_dir)
         elif mode == "import":
-            chosen = picker.open_file("Import DAW Project (.als, .logicx, .band, .dawproject, .rpp, .mid, .ptx, .aaf)", filetypes=None, initial_dir=str(Path("~/Music").expanduser()))
+            chosen = picker.open_file("Import DAW Project (.als, .logicx, .band, .dawproject, .rpp, .mid, .ptx, .aaf)", filetypes=None, initial_dir=str(Path("~/Music").expanduser()), allow_directories=True)
         elif mode == "audio":
             chosen = picker.open_file("Select Audio File", filetypes=None, initial_dir=str(Path("~/Music").expanduser()))
         else:
-            chosen = picker.open_file("Open HypnoMix Studio Session (.ardour)", filetypes=None, initial_dir=init_dir)
+            chosen = picker.open_file("Open Session or Project (.ardour, .als, .band, .logicx, .rpp, .dawproject, .mid)", filetypes=None, initial_dir=init_dir, allow_directories=True)
     except picker.PickUnavailable as e:
         return {"ok": False, "path": "", "unavailable": str(e)}
     path_out = str(chosen or "").strip()
@@ -3208,6 +3212,9 @@ class Engine:
             self._device_fallback_tried = False
             self._override_output_device = None
             self._override_input_device = None
+            self._override_sample_rate = None
+            self._sample_rate_fallback_tried = False
+            self._active_output_device = ""
         try:
             with self._transition():
                 spawned = self._spawn(session, new, _restart_gen)
@@ -3308,8 +3315,11 @@ class Engine:
                     argv = _replace_device_arg(argv, "--output-device", self._override_output_device)
                 if getattr(self, "_override_input_device", None):
                     argv = _replace_device_arg(argv, "--input-device", self._override_input_device)
+                if getattr(self, "_override_sample_rate", None):
+                    argv = _replace_device_arg(argv, "-r", str(self._override_sample_rate))
                 if sys.platform == "darwin":
                     eff_out = _extract_opt_value(argv, "--output-device")
+                    self._active_output_device = str(eff_out or "").strip()
                     if eff_out and eff_out.strip().lower() not in ("default", "none"):
                         # Fast pre-spawn check (~5 ms): if a saved Bluetooth/external output is currently offline,
                         # fall back to the Mac's default output immediately instead of waiting 30+ s for the engine
@@ -3329,6 +3339,7 @@ class Engine:
                                     self._say(f'(Pre-spawn check: "{eff_out}" is offline — using "{fb_out}")')
                                     self.notice = f'"{eff_out}" is not connected — automatically switched audio output to "{fb_out}".'
                                     eff_out = fb_out
+                                    self._active_output_device = eff_out
                                     argv = _replace_device_arg(argv, "--output-device", eff_out)
                         bridge = daw_audio.ensure_coreaudio_output_bridge(eff_out)
                         if bridge:
@@ -3547,6 +3558,9 @@ class Engine:
             self._device_fallback_tried = False        # not the one an earlier missing-device fallback picked
             self._override_output_device = None
             self._override_input_device = None
+            self._override_sample_rate = None
+            self._sample_rate_fallback_tried = False
+            self._active_output_device = ""
             sess = last_session() if (self.session is None and self.new is None) else None
             spawned = self._spawn(session=sess)
         return self._await(spawned, True)
@@ -3860,6 +3874,7 @@ class Engine:
                     threading.Thread(target=self.restore_click, daemon=True).start()
                     threading.Thread(target=self.restore_record_format, daemon=True).start()
                     self._schedule_macos_au_scan(gen)
+                    self._start_macos_output_watcher(gen)
         except Exception as ex:                        # whatever happens to the pipe, the exit below is still handled
             self._say(f"(reading the engine's output stopped: {ex})")
             try:
@@ -3921,6 +3936,25 @@ class Engine:
                     parsed_dev = None
             if parsed_dev:
                 pass
+            elif (
+                sys.platform == "darwin"
+                and self._failed
+                and self.state == "starting"
+                and not self.dummy
+                and not getattr(self, "_sample_rate_fallback_tried", False)
+                and _SAMPLE_RATE_ERR_RE.search(self._failed)
+            ):
+                eff_out = str(getattr(self, "_active_output_device", "") or default_output(refresh=True) or "").strip()
+                native_sr = daw_audio.device_native_sample_rate(eff_out) or 44100
+                self._sample_rate_fallback_tried = True
+                self._override_sample_rate = native_sr
+                self.notice = (
+                    f'"{eff_out or "Audio output"}" rejected the configured sample rate, so HypnoMix '
+                    f'automatically switched to {native_sr / 1000:g} kHz.'
+                )
+                self._say(f'(sample rate rejected by "{eff_out}": retrying at {native_sr} Hz)')
+                self._failed = ""
+                fallback = True
             elif (self._failed and self.state == "starting" and not self.dummy and NO_AUDIO.search(self._failed)
                     and not chose_backend(extra_args())):
                 # no audio device would start (none plugged in, or it is busy): once more on the Dummy backend
@@ -4334,6 +4368,36 @@ class Engine:
                 t.cancel()
             except Exception:
                 pass
+
+    def _start_macos_output_watcher(self, gen, interval_sec=2.5):
+        """Follow macOS System Settings -> Sound -> Output changes (e.g. plugging/unplugging 3.5mm
+        headphones on Intel or Apple Silicon Macs) when Studio Output Device is set to 'Default'."""
+        if sys.platform != "darwin" or self.dummy:
+            return
+
+        def _watch():
+            while True:
+                time.sleep(interval_sec)
+                with self.lock:
+                    if gen != self._gen or self._stopping or self.state != "running" or self.dummy or self.mode != "engine":
+                        return
+                    cur_active = str(getattr(self, "_active_output_device", "") or "").strip()
+                try:
+                    audio_cfg = daw_audio.load_studio_settings().get("audio", {})
+                    if str(audio_cfg.get("output_device") or "Default").strip().lower() != "default":
+                        continue
+                    sys_out = str(default_output(refresh=True) or "").strip()
+                    if not sys_out or sys_out.lower() == cur_active.lower():
+                        continue
+                    swapped, err, missing = audio_live_swap({**audio_cfg, "output_device": "Default"})
+                    if swapped:
+                        self._say(f'(macOS default output changed: "{cur_active}" → "{sys_out}")')
+                    elif err and not missing:
+                        self._say(f'(macOS default output change to "{sys_out}" failed: {err})')
+                except Exception:
+                    pass
+
+        threading.Thread(target=_watch, daemon=True, name="hx-macos-out-watch").start()
 
     def _schedule_macos_au_scan(self, gen, delay_sec=None):
         """Defer background AU/VST3/LV2 plug-in scan until after the session is live and idle,
@@ -6776,11 +6840,31 @@ def audio_live_swap(audio_cfg):
         txt = _tool_text(res)
         if _NO_TOOL.search(txt or ""):
             return False, "", True
-        return False, txt or "the engine refused the audio device", False
+        if sys.platform == "darwin" and out_dev and _SAMPLE_RATE_ERR_RE.search(txt or ""):
+            raw_target = daw_audio._strip_bridge_prefix(out_dev) if hasattr(daw_audio, "_strip_bridge_prefix") else out_dev
+            native_sr = daw_audio.device_native_sample_rate(raw_target) or 44100
+            retry_args = dict(args)
+            retry_args["sample_rate"] = int(native_sr)
+            retry_args["buffer_size"] = max(int(retry_args.get("buffer_size") or 256), 512)
+            try:
+                res2 = ENGINE.call("tools/call", {"name": AUDIO_SWAP_TOOL, "arguments": retry_args}, timeout=25) or {}
+                if not res2.get("isError"):
+                    res = res2
+                    txt = ""
+                else:
+                    txt = _tool_text(res2) or txt
+            except Exception:
+                pass
+        if res.get("isError"):
+            return False, txt or "the engine refused the audio device", False
     with ENGINE.lock:
         ENGINE._device_fallback_tried = False          # the chosen device is the one in use now: no fallback override
         ENGINE._override_output_device = None
         ENGINE._override_input_device = None
+        ENGINE._override_sample_rate = None
+        ENGINE._sample_rate_fallback_tried = False
+        if out_dev:
+            ENGINE._active_output_device = daw_audio._strip_bridge_prefix(out_dev) if hasattr(daw_audio, "_strip_bridge_prefix") else out_dev
         if ENGINE.notice and "automatically switched" in ENGINE.notice:
             ENGINE.notice = ""
     return True, "", False

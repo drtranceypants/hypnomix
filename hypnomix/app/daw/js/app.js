@@ -4335,6 +4335,10 @@
       try { await HX.importProject(req.path, req.allow_outside === '1'); } catch (e) { HX.toast('Could not import: ' + e.message, 8000); HX.log('err', 'import · ' + e.message); }
       return;
     }
+    if (req && req.op === 'open' && IMPORT_PROJ_RE.test(String(req.path || '').trim())) {
+      try { await HX.importProject(req.path, false); } catch (e) { HX.toast('Could not import: ' + e.message, 8000); HX.log('err', 'import · ' + e.message); }
+      return;
+    }
     if (!HX.api.inApp || !req || (req.op !== 'open' && req.op !== 'new' && req.op !== 'recover')) return;
     const isNew = req.op === 'new';
     const isRecover = req.op === 'recover';
@@ -4532,7 +4536,6 @@
       const fileFallback = h('input', {
         type: 'file',
         hidden: true,
-        accept: '.ardour,.als,.logicx,.band,.rpp,.dawproject,.mid,.midi,.ptx,.aaf,audio/*',
         onchange: async () => {
           const files = fileFallback.files ? Array.from(fileFallback.files) : [];
           if (!files.length) return;

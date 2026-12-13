@@ -1152,6 +1152,25 @@ def ensure_coreaudio_output_bridge(device_name: str) -> str | None:
         return None
 
 
+def device_native_sample_rate(
+    device_name: str,
+    devices: list[dict[str, Any]] | None = None,
+) -> int | None:
+    """Return a macOS CoreAudio output device's current nominal sample rate if supported, else None."""
+    want = _clean_device_name(device_name, "")
+    if not want or want.lower() in ("default", "none"):
+        return None
+    dev_list = list_system_audio_devices(refresh=True) if devices is None else list(devices)
+    for d in dev_list:
+        if not isinstance(d, dict):
+            continue
+        if str(d.get("name", "")).strip().lower() == want.lower() and (_coerce_int(d.get("outputs")) or 0) > 0:
+            sr = _coerce_int(d.get("sample_rate"))
+            if sr in SUPPORTED_SAMPLE_RATES:
+                return sr
+    return None
+
+
 def resolve_device_compatibility(
     audio: dict[str, Any],
     devices: list[dict[str, Any]] | None = None,

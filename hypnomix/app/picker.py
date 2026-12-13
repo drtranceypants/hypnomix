@@ -42,6 +42,34 @@ on run argv
 end run
 """
 
+_OSA_OPEN_FILE_OR_PACKAGE = """\
+use framework "AppKit"
+use framework "Foundation"
+use scripting additions
+
+on run argv
+    set p to item 1 of argv
+    set d to item 2 of argv
+    set panel to current application's NSOpenPanel's openPanel()
+    panel's setMessage:p
+    panel's setPrompt:"Open"
+    panel's setCanChooseFiles:true
+    panel's setCanChooseDirectories:true
+    panel's setTreatsFilePackagesAsDirectories:false
+    panel's setAllowsMultipleSelection:false
+    if d is not "" then
+        set dirURL to current application's NSURL's fileURLWithPath:d
+        panel's setDirectoryURL:dirURL
+    end if
+    current application's NSApp's activateIgnoringOtherApps:true
+    set resp to panel's runModal()
+    if resp is (current application's NSModalResponseOK) then
+        return ((panel's |URL|()'s |path|()) as text)
+    end if
+    error number -128
+end run
+"""
+
 _OSA_OPEN_FOLDER = """\
 on run argv
     set p to item 1 of argv
@@ -287,9 +315,17 @@ def _run_tk(kind, prompt, initial_dir=None, default_name=None, filetypes=None):
     return r.stdout.rstrip("\r\n") or None
 
 
-def open_file(prompt="Choose a file", filetypes=None, initial_dir=None):
-    """Open the system's file chooser. Returns the chosen path, or None if the person cancelled."""
+def open_file(prompt="Choose a file", filetypes=None, initial_dir=None, *, allow_directories=False):
+    """Open the system's file chooser. Returns the chosen path, or None if the person cancelled.
+
+    When ``allow_directories=True`` on macOS, uses AppKit ``NSOpenPanel`` with ``canChooseFiles=true``,
+    ``canChooseDirectories=true``, and ``treatsFilePackagesAsDirectories=false`` so DAW packages
+    (``.band``, ``.logicx``), session folders, and project files (``.als``, ``.rpp``, ``.dawproject``,
+    ``.ardour``) always keep the Open button enabled regardless of Launch Services UTI registration.
+    """
     if sys.platform == "darwin":
+        if allow_directories:
+            return _run_osascript(_OSA_OPEN_FILE_OR_PACKAGE, [prompt, str(initial_dir) if initial_dir else ""])
         return _run_osascript(_OSA_OPEN_FILE, [prompt, str(initial_dir) if initial_dir else "", *_macos_extensions(filetypes)])
     if sys.platform == "win32":
         return _run_powershell(_PS_OPEN_FILE, {

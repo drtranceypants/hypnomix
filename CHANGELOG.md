@@ -5,6 +5,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-13
+
+Emergency hotfix release fixing macOS project file browsing (`.band`, `.als`, `.logicx`, `.rpp`, `.dawproject`, `.mid`, `.ardour`) and Intel Mac 3.5mm headphone output playback.
+
+### Fixed
+- **macOS Browse / Open Button for GarageBand, Ableton & DAW Projects (`Hypnomix.swift`, `picker.py`, `daw.py`, `server.py`, `app.js`):** enabled `canChooseDirectories = true` alongside `canChooseFiles = true` and `treatsFilePackagesAsDirectories = false` across native `NSOpenPanel` and AppKit fallback pickers, removed broken macOS `of type` UTI / `<input accept>` filters that greyed out `.band`, `.als`, `.rpp`, `.dawproject`, and `.ardour` files, added `.band`/`.mid` to native drop handling, and routed `File → Open` on importable projects straight into `HX.importProject`.
+- **Intel Mac 3.5mm Headphone Output Playback (`daw_audio.py`, `daw.py`):** added a lightweight macOS default-output watcher so plugging or unplugging 3.5mm headphones automatically live-swaps CoreAudio output when Studio Output Device is `Default`, and added automatic native-sample-rate (`44.1 kHz` / `512` buffer) fallback when CoreAudio rejects `48 kHz` during engine startup or live device swaps.
+
 ## [2.0.1] - 2026-12-13
 
 Hotfix release resolving native VST3 plugin activation & Master Listen freezes across **HypnoMaster**, **HypnoChannel**, **HypnoVocal**, **HypnoBalance**, **HypnoHarmony**, and **The Hypnotizer**, plus HypnoDAW UI device-activation re-entrancy guards.

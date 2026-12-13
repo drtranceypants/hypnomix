@@ -1692,12 +1692,13 @@ from hypnomix.core import audio_convert as _AC
 
 
 PICK_KINDS = ("set", "song", "audio", "midi", "folder")
+_PICK_PROJECT_EXTS = ("als", "band", "logicx", "rpp", "ardour", "dawproject", "mid", "midi", "ptx", "aaf")
 _PICK_SPECS = {
-    "set": ("Choose a Live set", [("Live set", ("als",))]),
+    "set": ("Choose a DAW project or set", [("DAW projects", _PICK_PROJECT_EXTS)]),
     "song": ("Choose a song, project, or audio file",
-             [("Projects & audio", ("als", "rpp", "ardour") + _AC.PICKER_AUDIO_EXTS),
+             [("Projects & audio", _PICK_PROJECT_EXTS + _AC.PICKER_AUDIO_EXTS),
               ("Audio files", _AC.PICKER_AUDIO_EXTS),
-              ("Live set, REAPER project or HypnoMix Studio session", ("als", "rpp", "ardour"))]),
+              ("DAW projects", _PICK_PROJECT_EXTS)]),
     "audio": ("Choose an audio file", [("Audio", _AC.PICKER_AUDIO_EXTS)]),
     "midi": ("Choose a .mid file", [("MIDI", ("mid", "midi"))]),
 }
@@ -1717,6 +1718,8 @@ def pick(kind):
     if kind == "folder":
         return PICKER.open_folder("Choose a folder of recordings or stems") or ""
     prompt, filetypes = _PICK_SPECS[kind]
+    if sys.platform == "darwin" and kind in ("set", "song"):
+        return PICKER.open_file(prompt, filetypes=None, allow_directories=True) or ""
     return PICKER.open_file(prompt, filetypes=filetypes) or ""
 
 
