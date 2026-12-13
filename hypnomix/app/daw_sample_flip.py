@@ -620,17 +620,17 @@ def make_violin_swell_layers(
         chosen = fade_edges(chosen, sr, 24.0, 36.0)
         out[s0:s1] += chosen
 
-    # Warm silky strings tone (never shrill above 5.6 kHz)
-    out = _bandpass(out, sr, hp_hz=180.0, lp_hz=5600.0)
-    rt60 = 2.4 if speed_mode == "fast" else (4.0 if speed_mode == "slow" else 3.4)
-    out = apply_hall_reverb(out, sr=sr, rt60_s=rt60, wet=0.62, dry=0.72, predelay_ms=32.0, seed=212)
+    # Warm silky strings tone (never shrill above 5.2 kHz)
+    out = _bandpass(out, sr, hp_hz=180.0, lp_hz=5200.0)
+    rt60 = 1.9 if speed_mode == "fast" else (2.8 if speed_mode == "slow" else 2.4)
+    out = apply_hall_reverb(out, sr=sr, rt60_s=rt60, wet=0.34, dry=0.88, predelay_ms=26.0, seed=212)
 
-    # In medium/slow modes, weave a wide beat-shifted shimmer layer for cinematic motion
+    # In medium/slow modes, weave a subtle wide beat-shifted shimmer layer for cinematic motion
     if speed_mode != "fast":
         shimmer = make_beat_shifted_stereo_layer(
-            out, sr=sr, bpm=bpm, shift_beats_l=1.5, shift_beats_r=3.0, target_rms_db=target_rms_db - 4.5
+            out, sr=sr, bpm=bpm, shift_beats_l=1.5, shift_beats_r=3.0, target_rms_db=target_rms_db - 6.5
         )
-        out = out + shimmer * 0.42
+        out = out + shimmer * 0.28
 
     out = fade_edges(out, sr, 20.0, 40.0)
     return _calibrate_rms(out, target_db=target_rms_db)
@@ -801,7 +801,7 @@ def analyze_reference_track(ref_path: str | Path, sr: int = DEFAULT_SR) -> dict[
     suggested_energy = round(max(0.25, min(0.96, 0.35 + (rms_db + 22.0) / 18.0)), 2)
     suggested_pump = round(max(0.20, min(0.90, 0.32 + low_ratio * 1.15)), 2)
     suggested_filter = round(max(0.25, min(0.90, 0.35 + high_ratio * 2.1)), 2)
-    suggested_reverb_wet = round(max(0.22, min(0.70, 0.56 - max(0.0, (12.0 - crest_db)) * 0.04)), 2)
+    suggested_reverb_wet = round(max(0.14, min(0.38, 0.30 - max(0.0, (12.0 - crest_db)) * 0.02)), 2)
 
     tone_desc = (
         "bass-heavy club"
@@ -955,8 +955,8 @@ def render_sample_flip_stems(
 
     pump_pat = "boom-bap" if "sidechain_pump" in tech_set else "none"
     add_flutter = "tape_flutter" in tech_set
-    reverb_wet_eff = float(ref_prof.get("suggested_reverb_wet", 0.52)) if ref_prof else 0.52
-    reverb_rt60 = 1.9 if speed == "fast" else (3.6 if speed == "slow" else 2.8)
+    reverb_wet_eff = float(ref_prof.get("suggested_reverb_wet", 0.24)) if ref_prof else 0.24
+    reverb_rt60 = 1.6 if speed == "fast" else (2.4 if speed == "slow" else 2.0)
     eff_loop_bars = max(2, min(16, int(loop_length_bars or (4 if speed == "fast" else 8))))
     stems_out: list[dict[str, Any]] = []
 
@@ -1049,7 +1049,7 @@ def render_sample_flip_stems(
             bpm=bpm,
             bars=bars,
             loop_bars=max(4, min(16, eff_loop_bars)),
-            target_rms_db=-19.2,
+            target_rms_db=-23.5,
             speed_mode=speed,
         )
         _emit("strings_violin_loops", "Violin & Strings Swells", "strings_swells", "11_violin_strings_swells.wav", vln_layer)
