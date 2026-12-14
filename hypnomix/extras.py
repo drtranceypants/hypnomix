@@ -26,6 +26,11 @@ EXTRAS = {
                license="MIT (audio-separator, basic-pitch); brings PyTorch (BSD) and ONNX Runtime (MIT)",
                size="about 1 GB, plus a 320 MB model fetched the first time stem separation runs", commands=["separate", "midi"],
                what="Splits a finished song into stems (vocals, drums, bass, other), and turns a recorded part into MIDI notes."),
+    "ace_flash": dict(title="ACE Music V1 Flash (Optional Generative AI)", modules=["huggingface_hub", "transformers", "torch"],
+                      license="Apache-2.0 (ACE-Music / ACE-Step); brings PyTorch (BSD) and Transformers (Apache-2.0)",
+                      size="about 2 GB runtime, plus ACE-Music-V1-Flash weights fetched on first run",
+                      commands=[],
+                      what="Optional local open-weight music generator (ACE-Music/ACE-Music-V1-Flash) for ultra-fast full-song & stem generation inside HypnoDAW — 100% local, zero cloud."),
     # Anthropic's library needs Python 3.10 or newer (pyproject.toml): on 3.9 the extra is the OpenAI-compatible providers
     "assistant": dict(title="The Assistant tab", modules=["anthropic", "openai"] if sys.version_info >= (3, 10) else ["openai"],
                       license="MIT", size="included",
@@ -39,9 +44,13 @@ EXTRAS = {
 # its other requirements plus onnxruntime first, then basic-pitch itself without dependencies. (The old resampy it
 # needs imports pkg_resources, which setuptools 81 removed. audio-separator imports audioread without listing it:
 # librosa 1.0 stopped bringing it.)
-SPLIT = {"ml": [["audio-separator>=0.30", "audioread", "onnxruntime", "librosa>=0.8.0", "mir-eval>=0.6", "pretty-midi>=0.2.9",
-                 "resampy>=0.2.2,<0.4.3", "setuptools<81", "scikit-learn", "scipy>=1.4.1", "typing-extensions"],
-                ["--no-deps", "basic-pitch>=0.4"]]}
+SPLIT = {
+    "ml": [["audio-separator>=0.30", "audioread", "onnxruntime", "librosa>=0.8.0", "mir-eval>=0.6", "pretty-midi>=0.2.9",
+            "resampy>=0.2.2,<0.4.3", "setuptools<81", "scikit-learn", "scipy>=1.4.1", "typing-extensions"],
+           ["--no-deps", "basic-pitch>=0.4"]],
+    "ace_flash": [["huggingface_hub>=0.25", "safetensors", "soundfile", "scipy>=1.4.1", "torch", "torchaudio",
+                   "transformers>=4.46", "accelerate"]],
+}
 
 _jobs = {}                      # extra -> dict(running, ok, log, started, ended)
 _lock = threading.Lock()

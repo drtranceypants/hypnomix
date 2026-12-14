@@ -463,6 +463,7 @@ def get_status(daw_name: str | None = None) -> dict[str, Any]:
     except Exception:
         pass
 
+    ace_flash = _detect_local_model("ace-music-v1-flash", "transformers") or _detect_local_model("ace-flash", "transformers")
     ace_step = _detect_local_model("ace-step-1.5", "acestep") or _detect_local_model("ace-step", "acestep")
     tangoflux = _detect_local_model("tangoflux", "tangoflux") or _detect_local_model("tango-flux", "tangoflux")
     musicgen = _detect_local_model("musicgen", "audiocraft")
@@ -476,6 +477,14 @@ def get_status(daw_name: str | None = None) -> dict[str, Any]:
             "ready": True,
             "tag": "instant · editable",
             "desc": "Generates editable multi-track or single-instrument MIDI locked to your exact BPM, key, and scale — plays immediately through HypnoMix's FOSS synths & drum kits.",
+        },
+        {
+            "id": "ace-music-v1-flash",
+            "name": "ACE Music V1 Flash (Local Generative AI)",
+            "kind": "local-audio",
+            "ready": ace_flash,
+            "tag": "ready" if ace_flash else "optional · install in Store / Setup → Extras",
+            "desc": "Ultra-fast open-weight local music generator by ACE-Music (Apache-2.0, ACE-Music/ACE-Music-V1-Flash) for full songs & accompaniment (~/.hypnomix/models/ace-music-v1-flash).",
         },
         {
             "id": "ace-step",

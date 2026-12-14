@@ -182,6 +182,15 @@ async function storeView() {
     <button id="stupd" ${ST.checking ? 'disabled' : ''}>${ST.checking ? 'Checking…' : 'Check for updates'}</button>
   </div>
   <div class="st-type-pills" id="stpills" role="group" aria-label="Filter by plugin type">${storePillsHtml()}</div>
+  <div class="it" style="margin:8px 0 12px;border-color:var(--acc,var(--accent))">
+    <h3>ACE Music V1 Flash <small>Optional Local Generative AI · Apache-2.0 · by ACE-Music</small></h3>
+    <p class="note" style="margin:0">Want an optional 100% local generative music model to use with HypnoDAW? Install the <b>ACE Music V1 Flash</b> runtime (<code>ACE-Music/ACE-Music-V1-Flash</code>) for ultra-fast local song &amp; stem generation with zero cloud or subscriptions. Never bundled by default.</p>
+    <div class="acts">
+      <button type="button" class="primary" onclick="if(typeof openSetup==='function'){openSetup('extras');}else{location.hash='#setup';}">Install in Setup → Extras…</button>
+      <a class="btn" href="https://huggingface.co/ACE-Music/ACE-Music-V1-Flash" target="_blank" rel="noopener">Model Card (Hugging Face)</a>
+      <a class="btn" href="https://github.com/ACE-Music/ACE-Step-1.5" target="_blank" rel="noopener">GitHub (ACE-Music)</a>
+    </div>
+  </div>
   <p class="note">The Store works on macOS only for now. Plug-ins go into <code>${esc(D.targets.plugins)}</code>, sounds into <code>${esc(D.targets.library)}</code>. SFZ instruments and drum kits play in <b>sfizz</b> (in this store). <a href="#" data-wiki="store">How the store works</a></p>
   <div id="stlist">${storeList()}</div>
   <h2>Not in the store, and why</h2><ul class="note">${(D.left_out || []).map(x => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul>

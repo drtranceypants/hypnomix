@@ -35,6 +35,17 @@ _ML_PYTHONS: tuple[str, ...] = (
 
 LOCAL_AI_MODELS: list[dict[str, Any]] = [
     {
+        "id": "ace_music_v1_flash",
+        "name": "ACE Music V1 Flash",
+        "license": "Apache-2.0 (ACE-Music)",
+        "pkg": "transformers",
+        "model_dirs": ["ace-music-v1-flash", "ace-flash"],
+        "hf_repo": "ACE-Music/ACE-Music-V1-Flash",
+        "vram_gb": 6,
+        "role": "Ultra-fast local open-weight full-song & stem generative AI (modified Qwen looped transformer + DiT)",
+        "install_cmd": "Setup → Extras → ACE Music V1 Flash (or pip install huggingface_hub torch torchaudio transformers accelerate)",
+    },
+    {
         "id": "ace_step_1_5",
         "name": "ACE-Step 1.5",
         "license": "Apache-2.0",

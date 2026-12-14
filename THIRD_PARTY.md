@@ -125,3 +125,7 @@ A sound pack that is added later lives in its own folder (`sounds/packs/<pack>/`
 `pack.json` naming its `name`, `licence`, `credit` and `url`; the browser shows that licence and credit beside each of
 its sounds. Sounds listed from other music programs on the person's computer are only read where they are; their own
 programs' terms apply to them.
+
+
+### Optional Local Generative AI Models (User-Installed via Setup → Extras / Store)
+- **ACE Music V1 Flash & ACE-Step 1.5** (`ACE-Music/ACE-Music-V1-Flash`, `https://github.com/ACE-Music/ACE-Step-1.5`) — Apache-2.0, by ACE-Music. Optional local open-weight generative music model; never bundled in HypnoDAW installers and only downloaded when explicitly installed by the user.
