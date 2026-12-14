@@ -6789,13 +6789,22 @@ def audio_live_swap(audio_cfg):
     (the caller restarts instead, or says so)."""
     if not (ENGINE.mode == "engine" and ENGINE.state == "running" and ENGINE.connected()):
         return False, "", True
+    cfg = audio_cfg if isinstance(audio_cfg, dict) else {}
+    want_backend = str(cfg.get("backend") or "").strip().lower()
+    active_backend = str(getattr(ENGINE, "backend", "") or "").strip().lower()
+    is_dummy_running = bool(getattr(ENGINE, "dummy", False)) or active_backend == daw_audio.DUMMY_BACKEND.lower()
+    want_dummy = want_backend == daw_audio.DUMMY_BACKEND.lower()
+    if is_dummy_running and not want_dummy:
+        # The engine fell back to the silent Dummy backend (which only lists fake test generators like
+        # "Silence" and "Sine Wave"), so live-swapping to a real device like "Built-in Output" cannot
+        # succeed — the engine must restart onto CoreAudio / the chosen real backend.
+        return False, "the engine is running on the silent Dummy backend and must restart to use real audio hardware", True
     try:
         names = {t.get("name") for t in (ENGINE.tools() or []) if isinstance(t, dict)}
     except Exception:
         names = set()
     if AUDIO_SWAP_TOOL not in names:
         return False, "", True
-    cfg = audio_cfg if isinstance(audio_cfg, dict) else {}
     args = {}
     out_dev = str(cfg.get("output_device") or "").strip()
     if out_dev.lower() in ("", "default"):
@@ -7208,9 +7217,15 @@ def handle_post(path, body):
         if body.get("live_swap") is True and isinstance(patch.get("audio"), dict):
             swapped_live, engine_error, missing = audio_live_swap(daw_audio.load_studio_settings().get("audio", {}))
             if missing and body.get("restart") is not True:
-                engine_error = ((engine_error + ": use Apply & Restart Engine") if engine_error else
-                                ("this engine cannot switch the audio device while it runs (it has no audio_set_device): "
-                                 "use Apply & Restart Engine"))
+                # If the engine fell back to the silent Dummy backend and there are no unsaved edits,
+                # automatically restart onto the real audio backend instead of leaving the user stuck in Dummy.
+                if bool(getattr(ENGINE, "dummy", False)) and not ENGINE.unsaved():
+                    body = dict(body, restart=True)
+                    engine_error = ""
+                else:
+                    engine_error = ((engine_error + ": use Apply & Restart Engine") if engine_error else
+                                    ("this engine cannot switch the audio device while it runs (it has no audio_set_device): "
+                                     "use Apply & Restart Engine"))
             elif missing:
                 engine_error = ""                      # the restart asked for makes the change
             elif not missing:

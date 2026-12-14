@@ -864,6 +864,33 @@ class TestDawPyAudioWiring(unittest.TestCase):
         self.assertEqual(calls[1]["buffer_size"], 512)
         self.assertEqual(eng._active_output_device, "External Headphones")
 
+    def test_dummy_fallback_engine_refuses_live_swap_for_real_coreaudio_device(self) -> None:
+        from hypnomix.app import daw as DW
+
+        class DummyRunningEngine:
+            mode = "engine"
+            state = "running"
+            dummy = True
+            backend = daw_audio.DUMMY_BACKEND
+
+            def connected(self):
+                return True
+
+            def tools(self):
+                return [{"name": "audio_set_device"}]
+
+        with mock.patch.object(DW, "ENGINE", DummyRunningEngine()):
+            swapped, err, missing = DW.audio_live_swap({
+                "backend": "CoreAudio",
+                "output_device": "Built-in Output",
+                "input_device": "None",
+                "sample_rate": 44100,
+                "buffer_size": 512,
+            })
+        self.assertFalse(swapped)
+        self.assertTrue(missing)
+        self.assertIn("Dummy", err)
+
 
 if __name__ == "__main__":
     unittest.main()

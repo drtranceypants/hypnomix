@@ -5,6 +5,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-13
+
+Hotfix release fixing automatic recovery out of the silent Dummy backend when selecting a real CoreAudio output (e.g. `Built-in Output` on Intel Macs).
+
+### Fixed
+- **Dummy Backend → CoreAudio Recovery (`daw.py`):** prevented `audio_live_swap()` from sending real CoreAudio device names (like `Built-in Output`) to an engine that fell back to `None (Dummy)` (which previously threw `No output device named 'Built-in Output' (available: Silence, Sine Wave, ...)` and blocked restarting onto CoreAudio); `POST /api/daw/audio` now automatically restarts the engine out of Dummy fallback onto CoreAudio when there are no unsaved edits, or prompts for **Apply & Restart Engine** when unsaved changes exist.
+
 ## [2.0.2] - 2026-12-13
 
 Emergency hotfix release fixing macOS project file browsing (`.band`, `.als`, `.logicx`, `.rpp`, `.dawproject`, `.mid`, `.ardour`) and Intel Mac 3.5mm headphone output playback.
