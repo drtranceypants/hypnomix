@@ -1,0 +1,638 @@
+"""Remote Support (Tier 1 Read-Only Diagnostics + Tier 2 Ed25519-Signed Hotfixes).
+
+Allows a user to opt into a 15-minute support session from Help -> Remote Support...
+generating a one-time 6-character pairing code (e.g. HX-4K9-M2P) backed by the
+hypnodaw.bradfieldenterprises.org Cloudflare Worker relay:
+
+  - Tier 1 (Diagnostics): collects sanitized runtime state (engine state/backend/log,
+    macOS audio device list, sanitized daw.json with secrets stripped, OS/arch, engine
+    backend binary info, and the latest hypnomix-engine crash log tail).
+  - Tier 2 (Signed Hotfix): polls for an Ed25519-signed hotfix bundle (verified locally
+    against ``hypnomix.app.update.PUBLISHER_PUBLIC_KEY`` via ``_ed25519.verify``).
+    Never applies automatically — presents the exact file list & summary to the user,
+    backs up originals under ``~/.hypnomix/hotfix-backups/<id>/`` with 1-click revert,
+    and writes only allowlisted relative paths inside the ``hypnomix`` package tree.
+"""
+
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from hypnomix.app import _ed25519, update as _update
+from hypnomix.core import atomic, paths
+
+DEFAULT_RELAY_URL = os.environ.get("HYPNOMIX_SUPPORT_URL") or "https://hypnodaw.bradfieldenterprises.org"
+ALLOWED_ROOT_SUBDIRS = ("app", "core", "create", "ears", "engineer", "live", "logic", "project", "reaper", "session", "store", "studio", "workflow")
+ALLOWED_EXTENSIONS = {".py", ".js", ".css", ".html", ".json"}
+MAX_HOTFIX_FILES = 24
+MAX_FILE_BYTES = 1024 * 1024  # 1 MB per file
+
+_SECRET_KEY_RE = re.compile(r"(token|secret|api[_-]?key|password|passwd|auth|cookie|bearer|private[_-]?key|cred)", re.I)
+_SECRET_VAL_RE = re.compile(r"(sk-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]+)")
+
+
+def sanitize_value(obj: Any, *, depth: int = 0) -> Any:
+    """Recursively scrub secrets/API keys/tokens before uploading Tier 1 diagnostics."""
+    if depth > 8:
+        return "[truncated]"
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            ks = str(k)
+            if _SECRET_KEY_RE.search(ks):
+                out[ks] = "[redacted]"
+            else:
+                out[ks] = sanitize_value(v, depth=depth + 1)
+        return out
+    if isinstance(obj, list):
+        return [sanitize_value(item, depth=depth + 1) for item in obj[:200]]
+    if isinstance(obj, str):
+        return _SECRET_VAL_RE.sub("[redacted]", obj)
+    return obj
+
+
+def _safe_run(cmd: list[str], timeout: float = 8.0) -> str:
+    try:
+        r = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+        )
+        out = (r.stdout or "").strip()
+        err = (r.stderr or "").strip()
+        return out if out else err
+    except Exception as e:
+        return f"(unavailable: {e})"
+
+
+def _latest_engine_crash_excerpt() -> dict[str, Any] | None:
+    """Return metadata + top 60 lines of the most recent hypnomix-engine crash log, if any."""
+    candidates: list[Path] = []
+    search_dirs = [
+        Path.home() / "Library" / "Logs" / "DiagnosticReports",
+        paths.HOME / "crashes",
+    ]
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        try:
+            for p in d.iterdir():
+                if p.is_file() and ("hypnomix" in p.name.lower() or "ardour" in p.name.lower()):
+                    candidates.append(p)
+        except OSError:
+            continue
+    if not candidates:
+        return None
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    newest = candidates[0]
+    try:
+        raw = newest.read_text(encoding="utf-8", errors="replace")
+        lines = raw.splitlines()[:60]
+        return {
+            "file": newest.name,
+            "mtime": dt.datetime.fromtimestamp(newest.stat().st_mtime, tz=dt.timezone.utc).isoformat(),
+            "excerpt": sanitize_value("\n".join(lines)[:8000]),
+        }
+    except OSError:
+        return None
+
+
+def collect_diagnostics(engine: Any = None) -> dict[str, Any]:
+    """Collect a Tier 1 read-only diagnostics bundle (strictly sanitized)."""
+    from hypnomix.app import daw_audio
+
+    diag: dict[str, Any] = {
+        "collected_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "app_version": _update.current(),
+        "install_kind": _update.kind() or "source",
+        "platform": sys.platform,
+        "arch": platform.machine(),
+        "os_version": platform.platform(),
+        "python_version": sys.version.split()[0],
+    }
+
+    if sys.platform == "darwin":
+        diag["sw_vers"] = _safe_run(["sw_vers"], timeout=4.0)
+        diag["audio_devices"] = daw_audio.list_system_audio_devices(refresh=True)
+        diag["system_profiler_audio"] = _safe_run(["/usr/sbin/system_profiler", "SPAudioDataType"], timeout=10.0)[:16000]
+        # Check bundled engine backend binaries if running inside Hypnomix.app
+        try:
+            root = _update.app_root()
+            backends_dir = root / "Contents" / "Resources" / "engine" / "lib" / "backends"
+            if backends_dir.is_dir():
+                files = sorted(str(p) for p in backends_dir.iterdir() if p.is_file())
+                diag["engine_backends"] = _safe_run(["file", *files], timeout=5.0) if files else "(empty)"
+        except Exception:
+            pass
+    else:
+        diag["audio_devices"] = daw_audio.list_system_audio_devices(refresh=True)
+
+    # Sanitized daw.json
+    try:
+        conf_p = daw_audio.conf_path()
+        if conf_p.is_file():
+            diag["daw_json"] = sanitize_value(atomic.load_json(conf_p, {}, warn=False))
+    except Exception:
+        pass
+
+    # Live engine status + last 120 log lines
+    if engine is not None:
+        try:
+            st = engine.status() if callable(getattr(engine, "status", None)) else {}
+            log_lines = list(st.get("log") or [])[-120:] if isinstance(st, dict) else []
+            diag["engine"] = sanitize_value({
+                "state": st.get("state") if isinstance(st, dict) else getattr(engine, "state", None),
+                "mode": st.get("mode") if isinstance(st, dict) else getattr(engine, "mode", None),
+                "connected": st.get("connected") if isinstance(st, dict) else False,
+                "backend": st.get("backend") if isinstance(st, dict) else getattr(engine, "backend", ""),
+                "dummy": bool(getattr(engine, "dummy", False)),
+                "error": st.get("error") if isinstance(st, dict) else getattr(engine, "error", ""),
+                "notice": st.get("notice") if isinstance(st, dict) else getattr(engine, "notice", ""),
+                "active_output_device": getattr(engine, "_active_output_device", ""),
+                "log_tail": log_lines,
+            })
+        except Exception as e:
+            diag["engine"] = {"error": f"could not inspect engine: {e}"}
+
+    crash = _latest_engine_crash_excerpt()
+    if crash:
+        diag["latest_crash"] = crash
+
+    return sanitize_value(diag)
+
+
+# ---------------------------------------------------------------- Tier 2: Ed25519-signed hotfix engine
+
+
+def validate_hotfix_relpath(relpath: str) -> str:
+    """Validate that a hotfix file path is strictly inside allowed hypnomix/ subdirs with safe extensions."""
+    raw = str(relpath or "").replace("\\", "/").strip()
+    if not raw or raw.startswith("/") or ".." in raw.split("/"):
+        raise ValueError(f"disallowed hotfix path: {relpath!r}")
+    parts = [p for p in raw.split("/") if p]
+    if len(parts) < 2:
+        raise ValueError(f"hotfix path must be inside a package subdir: {relpath!r}")
+    if parts[0] == "hypnomix":
+        parts = parts[1:]
+    if len(parts) < 2 or parts[0] not in ALLOWED_ROOT_SUBDIRS:
+        raise ValueError(f"hotfix path outside allowed subdirectories: {relpath!r}")
+    if any(p in (".", "..") or p.startswith(".") for p in parts):
+        raise ValueError(f"invalid path segment in hotfix: {relpath!r}")
+    ext = Path(parts[-1]).suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise ValueError(f"disallowed file extension in hotfix: {ext!r}")
+    return "/".join(parts)
+
+
+def build_signed_hotfix_bundle(
+    files_map: dict[str, bytes],
+    *,
+    summary: str,
+    private_seed_hex: str,
+    min_version: str = "",
+) -> dict[str, Any]:
+    """Create and Ed25519-sign a Tier 2 hotfix bundle (used by tools/support_cli.py)."""
+    if not files_map or len(files_map) > MAX_HOTFIX_FILES:
+        raise ValueError(f"hotfix must contain 1..{MAX_HOTFIX_FILES} files")
+    seed = bytes.fromhex(private_seed_hex.strip())
+    if len(seed) != 32:
+        raise ValueError("Ed25519 private seed must be 32 bytes (64 hex chars)")
+
+    manifest_files: list[dict[str, Any]] = []
+    encoded_files: dict[str, str] = {}
+    for raw_path in sorted(files_map.keys()):
+        rel = validate_hotfix_relpath(raw_path)
+        data = files_map[raw_path]
+        if not isinstance(data, (bytes, bytearray)) or len(data) > MAX_FILE_BYTES:
+            raise ValueError(f"{rel}: file exceeds {MAX_FILE_BYTES} byte limit")
+        digest = hashlib.sha256(data).hexdigest()
+        manifest_files.append({"path": rel, "sha256": digest, "size": len(data)})
+        encoded_files[rel] = base64.b64encode(data).decode("ascii")
+
+    manifest = {
+        "schema": "hypnomix-hotfix-v1",
+        "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "summary": str(summary or "Remote support hotfix").strip()[:240],
+        "min_version": str(min_version or "").strip()[:32],
+        "files": manifest_files,
+    }
+    manifest_json = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
+    sig = _ed25519.sign(seed, manifest_json.encode("utf-8"))
+    return {
+        "manifest_json": manifest_json,
+        "signature_hex": sig.hex(),
+        "files": encoded_files,
+    }
+
+
+def verify_hotfix_bundle(
+    bundle: dict[str, Any],
+    *,
+    public_key_hex: str | None = None,
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """Verify Ed25519 signature, path allowlist, and SHA-256 digests of a Tier 2 hotfix bundle."""
+    if not isinstance(bundle, dict):
+        return False, "hotfix bundle must be a JSON object", None
+    manifest_json = bundle.get("manifest_json")
+    sig_hex = str(bundle.get("signature_hex") or "").strip()
+    files_b64 = bundle.get("files")
+    if not isinstance(manifest_json, str) or not sig_hex or not isinstance(files_b64, dict):
+        return False, "hotfix bundle is missing manifest_json, signature_hex, or files", None
+
+    pub_hex = (public_key_hex or _update.PUBLISHER_PUBLIC_KEY).strip()
+    try:
+        pubkey = bytes.fromhex(pub_hex)
+        sig = bytes.fromhex(sig_hex)
+    except ValueError:
+        return False, "invalid hex in public key or signature", None
+
+    if len(pubkey) != 32 or len(sig) != 64:
+        return False, "invalid Ed25519 key or signature length", None
+    if not _ed25519.verify(pubkey, manifest_json.encode("utf-8"), sig):
+        return False, "Ed25519 signature verification failed — refusing untrusted hotfix", None
+
+    try:
+        manifest = json.loads(manifest_json)
+    except json.JSONDecodeError as e:
+        return False, f"invalid manifest JSON: {e}", None
+
+    if not isinstance(manifest, dict) or manifest.get("schema") != "hypnomix-hotfix-v1":
+        return False, "unsupported hotfix schema", None
+
+    entries = manifest.get("files")
+    if not isinstance(entries, list) or not entries or len(entries) > MAX_HOTFIX_FILES:
+        return False, "hotfix manifest has invalid file list", None
+
+    verified_files: dict[str, bytes] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return False, "invalid manifest entry", None
+        try:
+            rel = validate_hotfix_relpath(str(entry.get("path") or ""))
+        except ValueError as e:
+            return False, str(e), None
+        if rel not in files_b64 or not isinstance(files_b64[rel], str):
+            return False, f"missing payload for {rel}", None
+        try:
+            raw = base64.b64decode(files_b64[rel], validate=True)
+        except Exception:
+            return False, f"corrupt base64 payload for {rel}", None
+        if len(raw) > MAX_FILE_BYTES:
+            return False, f"{rel} exceeds max file size", None
+        if hashlib.sha256(raw).hexdigest() != str(entry.get("sha256") or "").lower():
+            return False, f"SHA-256 mismatch for {rel}", None
+        verified_files[rel] = raw
+
+    return True, "", {
+        "summary": str(manifest.get("summary") or "Verified hotfix"),
+        "created_at": str(manifest.get("created_at") or ""),
+        "files": [{"path": k, "size": len(v)} for k, v in verified_files.items()],
+        "_payload": verified_files,
+    }
+
+
+def package_root() -> Path:
+    """Resolve the active ``hypnomix`` package directory (works in both installed app and source checkout)."""
+    return Path(__file__).resolve().parents[1]
+
+
+def backup_base_dir() -> Path:
+    return paths.HOME / "hotfix-backups"
+
+
+def list_hotfix_backups(backup_root: Path | None = None) -> list[dict[str, Any]]:
+    root = Path(backup_root) if backup_root is not None else backup_base_dir()
+    if not root.is_dir():
+        return []
+    out: list[dict[str, Any]] = []
+    for d in sorted(root.iterdir(), reverse=True):
+        mf = d / "backup-manifest.json"
+        if d.is_dir() and mf.is_file():
+            meta = atomic.load_json(mf, {}, warn=False)
+            if isinstance(meta, dict):
+                meta.setdefault("id", d.name)
+                out.append(meta)
+    return out
+
+
+def apply_hotfix_bundle(
+    bundle: dict[str, Any],
+    *,
+    target_root: Path | None = None,
+    backup_root: Path | None = None,
+    public_key_hex: str | None = None,
+) -> dict[str, Any]:
+    """Verify signature, back up originals, and atomically apply a Tier 2 hotfix bundle."""
+    ok, err, parsed = verify_hotfix_bundle(bundle, public_key_hex=public_key_hex)
+    if not ok or parsed is None:
+        raise ValueError(err or "hotfix verification failed")
+
+    pkg_root = (Path(target_root) if target_root is not None else package_root()).resolve()
+    b_root = Path(backup_root) if backup_root is not None else backup_base_dir()
+    backup_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    b_dir = b_root / backup_id
+    suffix = 2
+    while b_dir.exists():
+        b_dir = b_root / f"{backup_id}-{suffix}"
+        suffix += 1
+    b_dir.mkdir(parents=True, exist_ok=True)
+
+    payload: dict[str, bytes] = parsed["_payload"]
+    backup_records: list[dict[str, Any]] = []
+    applied: list[str] = []
+
+    for rel, content in payload.items():
+        dest = (pkg_root / rel).resolve()
+        if pkg_root not in dest.parents:
+            raise ValueError(f"path escape blocked: {rel}")
+        if dest.is_symlink():
+            raise ValueError(f"refusing to overwrite symlink: {rel}")
+
+        existed = dest.is_file()
+        if existed:
+            b_file = b_dir / rel
+            b_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dest, b_file)
+        backup_records.append({"path": rel, "existed": existed})
+
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(f".{dest.name}.hotfix.tmp")
+        tmp.write_bytes(content)
+        os.replace(tmp, dest)
+        applied.append(rel)
+
+        # Clear stale bytecode cache for patched .py files
+        if dest.suffix == ".py":
+            pycache = dest.parent / "__pycache__"
+            if pycache.is_dir():
+                for pyc in pycache.glob(f"{dest.stem}.*.pyc"):
+                    try:
+                        pyc.unlink()
+                    except OSError:
+                        pass
+
+    atomic.write_json(b_dir / "backup-manifest.json", {
+        "id": b_dir.name,
+        "applied_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "summary": parsed["summary"],
+        "files": backup_records,
+    })
+    return {"ok": True, "backup_id": b_dir.name, "summary": parsed["summary"], "applied_files": applied}
+
+
+def revert_last_hotfix(
+    *,
+    target_root: Path | None = None,
+    backup_root: Path | None = None,
+) -> dict[str, Any]:
+    """Restore the most recently applied hotfix backup atomically."""
+    pkg_root = (Path(target_root) if target_root is not None else package_root()).resolve()
+    b_root = Path(backup_root) if backup_root is not None else backup_base_dir()
+    backups = list_hotfix_backups(b_root)
+    if not backups:
+        raise ValueError("no hotfix backup found to revert")
+
+    latest = backups[0]
+    b_dir = b_root / str(latest["id"])
+    restored: list[str] = []
+    for rec in latest.get("files") or []:
+        rel = validate_hotfix_relpath(str(rec.get("path") or ""))
+        dest = (pkg_root / rel).resolve()
+        if pkg_root not in dest.parents:
+            raise ValueError(f"path escape blocked on revert: {rel}")
+        if rec.get("existed"):
+            src = b_dir / rel
+            if not src.is_file():
+                raise ValueError(f"backup file missing: {rel}")
+            tmp = dest.with_name(f".{dest.name}.revert.tmp")
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dest)
+        else:
+            if dest.exists():
+                dest.unlink()
+        restored.append(rel)
+        if dest.suffix == ".py":
+            pycache = dest.parent / "__pycache__"
+            if pycache.is_dir():
+                for pyc in pycache.glob(f"{dest.stem}.*.pyc"):
+                    try:
+                        pyc.unlink()
+                    except OSError:
+                        pass
+
+    shutil.rmtree(b_dir, ignore_errors=True)
+    return {"ok": True, "reverted_id": latest["id"], "restored_files": restored}
+
+
+# ---------------------------------------------------------------- Live Support Session Manager
+
+
+class SupportSession:
+    """Manages an active opt-in Remote Support session on the user's machine."""
+
+    def __init__(self, relay_url: str | None = None):
+        self.relay_url = (relay_url or DEFAULT_RELAY_URL).rstrip("/")
+        self._lock = threading.RLock()
+        self.active = False
+        self.code = ""
+        self.display_code = ""
+        self.host_token = ""
+        self.expires_at = 0.0
+        self.pending_bundle: dict[str, Any] | None = None
+        self.pending_preview: dict[str, Any] | None = None
+        self.last_error = ""
+
+    def _http(self, method: str, path: str, body: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> dict[str, Any]:
+        url = f"{self.relay_url}{path}"
+        hdrs = {"User-Agent": f"HypnoDAW/{_update.current()}", "Accept": "application/json"}
+        if headers:
+            hdrs.update(headers)
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            hdrs["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return json.loads(resp.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as e:
+            raw = ""
+            try:
+                raw = e.read().decode("utf-8", errors="replace")
+                msg = json.loads(raw).get("error") or raw
+            except Exception:
+                msg = raw or str(e)
+            raise RuntimeError(f"Support relay error ({e.code}): {msg}") from e
+        except Exception as e:
+            raise RuntimeError(f"Could not reach support relay: {e}") from e
+
+    def _auth_headers(self) -> dict[str, str]:
+        return {"X-Support-Code": self.code, "X-Support-Host-Token": self.host_token}
+
+    def open(self, engine: Any = None) -> dict[str, Any]:
+        with self._lock:
+            res = self._http("POST", "/api/support/open", {
+                "app_version": _update.current(),
+                "platform": sys.platform,
+                "arch": platform.machine(),
+            })
+            self.active = True
+            self.code = str(res["code"])
+            self.display_code = str(res.get("display_code") or self.code)
+            self.host_token = str(res["host_token"])
+            self.expires_at = time.time() + float(res.get("expires_in") or 900)
+            self.pending_bundle = None
+            self.pending_preview = None
+            self.last_error = ""
+        self.refresh_diagnostics(engine=engine)
+        return self.status()
+
+    def refresh_diagnostics(self, engine: Any = None) -> dict[str, Any]:
+        with self._lock:
+            if not self.active or not self.code:
+                raise RuntimeError("No active support session")
+            hdrs = self._auth_headers()
+            code = self.code
+        diag = collect_diagnostics(engine=engine)
+        self._http("POST", f"/api/support/diagnostics?code={code}", diag, headers=hdrs)
+        return self.status()
+
+    def poll(self) -> dict[str, Any]:
+        with self._lock:
+            if not self.active or not self.code:
+                return self.status()
+            if time.time() > self.expires_at:
+                self._clear_local()
+                return self.status()
+            hdrs = self._auth_headers()
+            code = self.code
+        try:
+            res = self._http("GET", f"/api/support/poll?code={code}", headers=hdrs)
+        except RuntimeError as e:
+            with self._lock:
+                self.last_error = str(e)
+                if "(403)" in str(e) or "(404)" in str(e):
+                    self._clear_local()
+            return self.status()
+
+        raw_patch = res.get("hotfix")
+        with self._lock:
+            self.last_error = ""
+            if raw_patch:
+                ok, err, parsed = verify_hotfix_bundle(raw_patch)
+                if ok and parsed:
+                    self.pending_bundle = raw_patch
+                    self.pending_preview = {
+                        "summary": parsed["summary"],
+                        "created_at": parsed["created_at"],
+                        "files": parsed["files"],
+                        "verified": True,
+                    }
+                else:
+                    self.pending_bundle = None
+                    self.pending_preview = None
+                    self.last_error = f"Blocked unverified hotfix: {err}"
+            else:
+                self.pending_bundle = None
+                self.pending_preview = None
+        return self.status()
+
+    def approve_and_apply(self) -> dict[str, Any]:
+        with self._lock:
+            if not self.active or not self.pending_bundle:
+                raise RuntimeError("No verified pending hotfix to apply")
+            bundle = self.pending_bundle
+            hdrs = self._auth_headers()
+            code = self.code
+        result = apply_hotfix_bundle(bundle)
+        with self._lock:
+            self.pending_bundle = None
+            self.pending_preview = None
+        try:
+            self._http("POST", f"/api/support/status?code={code}", {
+                "status": "applied",
+                "detail": f"Applied {len(result['applied_files'])} file(s): {', '.join(result['applied_files'])}",
+                "clear_patch": True,
+            }, headers=hdrs)
+        except Exception:
+            pass
+        return {**self.status(), **result}
+
+    def decline(self) -> dict[str, Any]:
+        with self._lock:
+            if not self.active or not self.code:
+                return self.status()
+            hdrs = self._auth_headers()
+            code = self.code
+            self.pending_bundle = None
+            self.pending_preview = None
+        try:
+            self._http("POST", f"/api/support/status?code={code}", {
+                "status": "declined",
+                "detail": "User declined hotfix",
+                "clear_patch": True,
+            }, headers=hdrs)
+        except Exception:
+            pass
+        return self.status()
+
+    def close(self) -> dict[str, Any]:
+        with self._lock:
+            was_active = self.active and bool(self.code)
+            hdrs = self._auth_headers()
+            code = self.code
+            self._clear_local()
+        if was_active:
+            try:
+                self._http("POST", f"/api/support/close?code={code}", {}, headers=hdrs)
+            except Exception:
+                pass
+        return self.status()
+
+    def _clear_local(self) -> None:
+        self.active = False
+        self.code = ""
+        self.display_code = ""
+        self.host_token = ""
+        self.expires_at = 0.0
+        self.pending_bundle = None
+        self.pending_preview = None
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            if self.active and time.time() > self.expires_at:
+                self._clear_local()
+            backups = list_hotfix_backups()
+            return {
+                "ok": True,
+                "active": self.active,
+                "code": self.code,
+                "display_code": self.display_code,
+                "expires_in": max(0, int(self.expires_at - time.time())) if self.active else 0,
+                "pending_hotfix": self.pending_preview,
+                "has_backup": bool(backups),
+                "latest_backup": backups[0] if backups else None,
+                "error": self.last_error,
+            }
+
+
+SESSION = SupportSession()

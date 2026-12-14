@@ -5,6 +5,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-14
+
+Feature & supportability release adding opt-in **Remote Support** (Tier 1 read-only diagnostics + Tier 2 Ed25519-signed remote hotfixes with 1-click approval and revert).
+
+### Added
+- **Help → Remote Support… (`remote_support.py`, `daw.py`, `index.html`, `app.js`, `Hypnomix.swift`, `tools/support_cli.py`):** opt-in 15-minute remote support session with a one-time 6-character pairing code (`HX-XXX-XXX`) backed by `hypnodaw.bradfieldenterprises.org/api/support/*`.
+  - **Tier 1 (Read-Only Diagnostics):** uploads secret-scrubbed engine state/logs, macOS CoreAudio device list, bundled backend arch check, sanitized `daw.json`, and latest crash excerpt.
+  - **Tier 2 (Ed25519-Signed Hotfixes):** verifies incoming hotfixes against the bundled Ed25519 publisher public key + SHA-256 + strict package-path allowlist, requires explicit user click (**Apply Hotfix** / **Decline**), backs up originals under `~/.hypnomix/hotfix-backups/`, and provides **1-click Revert Last Hotfix**.
+
 ## [2.0.3] - 2026-12-13
 
 Hotfix release fixing automatic recovery out of the silent Dummy backend when selecting a real CoreAudio output (e.g. `Built-in Output` on Intel Macs).

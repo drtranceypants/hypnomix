@@ -1463,6 +1463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         addMenuAction(helpMenu, title: "Keyboard Shortcuts", selector: "#btnHelpShortcuts")
         addMenuAction(helpMenu, title: "Load EDM Demo Song (AI Banger)", selector: "#btnHelpEdmDemo")
         addMenuAction(helpMenu, title: "Restart Audio Engine", selector: "#btnHelpRestartEngine")
+        addMenuAction(helpMenu, title: "Remote Support…", selector: "#btnHelpRemoteSupport")
         helpMenu.addItem(.separator())
         addMenuAction(helpMenu, title: "Production Wiki", selector: "#btnHelpWiki")
         addMenuAction(helpMenu, title: "Step-by-Step Teacher", selector: "#btnHelpTeacher")

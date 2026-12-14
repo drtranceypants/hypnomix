@@ -1394,6 +1394,7 @@
     bindClick('btnHelpShortcuts', () => HX.showHelp && HX.showHelp());
     bindClick('btnHelpEdmDemo', () => HX.openEdmDemoSession && HX.openEdmDemoSession());
     bindClick('btnHelpRestartEngine', () => HX.restartEngine && HX.restartEngine());
+    bindClick('btnHelpRemoteSupport', () => HX.openRemoteSupportDialog && HX.openRemoteSupportDialog());
     bindClick('btnHelpWiki', () => HX.openAppOverlay && HX.openAppOverlay('wiki'));
     bindClick('btnHelpTeacher', () => HX.openAppOverlay && HX.openAppOverlay('teach'));
 
@@ -5551,6 +5552,129 @@
   HX.setView(v);
   /* the page starts on nothing: inside the app it looks for the engine (and says so if there is none); opened on its own
      (not served by the app) there is only the demo song, and it is labelled */
+  /* Remote Support (Tier 1 Read-Only Diagnostics + Tier 2 Ed25519-Signed Hotfix Approval) */
+  HX.openRemoteSupportDialog = function () {
+    if (!HX.api || !HX.api.inApp) {
+      HX.toast('Remote Support requires the HypnoDAW desktop app.', 4000);
+      return;
+    }
+    const ov = h('div.overlay.hx-open-ov', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Remote Support' });
+    const bodyEl = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '8px' } });
+    const statusEl = h('div', { style: { fontSize: '12px', color: 'var(--tx1)' } });
+    let pollTimer = null;
+    let closed = false;
+
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      ov.remove();
+      document.removeEventListener('keydown', onKey, true);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+
+    const callSupport = async (action) => {
+      try {
+        const res = await HX.api.post('/api/daw/support', { action });
+        render(res);
+        return res;
+      } catch (e) {
+        statusEl.textContent = 'Error: ' + (e && e.message ? e.message : e);
+        return null;
+      }
+    };
+
+    const render = (st) => {
+      if (closed || !st) return;
+      bodyEl.replaceChildren();
+      statusEl.textContent = st.error ? ('Note: ' + st.error) : '';
+
+      if (st.active) {
+        const mins = Math.max(1, Math.ceil((Number(st.expires_in) || 0) / 60));
+        const codeBox = h('div', {
+          style: {
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px',
+            padding: '12px 14px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--ac)',
+          },
+        },
+          h('div', null,
+            h('div', { style: { fontSize: '11px', color: 'var(--tx2)', textTransform: 'uppercase', letterSpacing: '0.08em' } }, 'Share this Support Code (' + mins + 'm left)'),
+            h('div', { style: { fontSize: '22px', fontWeight: '700', fontFamily: 'var(--mono)', letterSpacing: '0.08em', color: 'var(--tx0)' } }, st.display_code || st.code)),
+          h('button.btn.sm', {
+            type: 'button',
+            onclick: () => {
+              try { navigator.clipboard.writeText(st.display_code || st.code); HX.toast('Copied support code', 1800); } catch (e) {}
+            },
+          }, 'Copy'));
+        bodyEl.append(codeBox);
+
+        if (st.pending_hotfix) {
+          const pf = st.pending_hotfix;
+          const fileNames = (pf.files || []).map((f) => f.path).join(', ');
+          const patchCard = h('div', {
+            style: { padding: '12px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid #2ef2a4' },
+          },
+            h('div', { style: { fontWeight: '600', color: '#2ef2a4', marginBottom: '4px' } }, 'Verified Signed Hotfix Ready'),
+            h('div', { style: { fontSize: '13px', color: 'var(--tx0)', marginBottom: '6px' } }, pf.summary || 'Support hotfix'),
+            h('div', { style: { fontSize: '11px', fontFamily: 'var(--mono)', color: 'var(--tx2)', marginBottom: '10px' } }, 'Files: ' + fileNames),
+            h('div.row', null,
+              h('button.btn.primary.sm', {
+                type: 'button',
+                onclick: async () => {
+                  const applied = await callSupport('apply');
+                  if (applied && applied.ok) {
+                    HX.toast('Hotfix applied! Quit (⌘Q) and reopen HypnoDAW to load it.', 8000);
+                  }
+                },
+              }, 'Apply Hotfix'),
+              h('button.btn.sm', { type: 'button', onclick: () => callSupport('decline') }, 'Decline')));
+          bodyEl.append(patchCard);
+        } else {
+          bodyEl.append(h('div', { style: { fontSize: '12px', color: 'var(--tx2)' } }, 'Diagnostics shared (read-only). Checking for verified hotfixes every 4s…'));
+        }
+
+        bodyEl.append(h('div.row', null,
+          h('button.btn.sm', { type: 'button', onclick: () => callSupport('refresh') }, 'Refresh Diagnostics'),
+          h('button.btn.sm', { type: 'button', onclick: () => callSupport('poll') }, 'Check Hotfix'),
+          h('button.btn.sm', { type: 'button', onclick: () => callSupport('close') }, 'Disconnect')));
+
+        if (!pollTimer) {
+          pollTimer = setInterval(() => { if (!closed) callSupport('poll'); }, 4000);
+        }
+      } else {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        bodyEl.append(
+          h('div', { style: { fontSize: '12px', color: 'var(--tx1)', lineHeight: '1.45' } },
+            'Share a temporary 15-minute code so Dr. Trance can pull read-only audio/engine diagnostics and optionally send an Ed25519-signed hotfix that only applies when you click Approve.'),
+          h('div.row', null,
+            h('button.btn.primary', { type: 'button', onclick: () => callSupport('open') }, 'Start Remote Support Session')));
+      }
+
+      if (st.has_backup && st.latest_backup) {
+        bodyEl.append(h('div', { style: { marginTop: '6px', paddingTop: '8px', borderTop: '1px solid var(--ln0)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
+          h('span', { style: { fontSize: '11px', color: 'var(--tx2)' } }, 'Last hotfix: ' + (st.latest_backup.summary || st.latest_backup.id)),
+          h('button.btn.sm', {
+            type: 'button',
+            onclick: async () => {
+              const rev = await callSupport('revert');
+              if (rev && rev.ok) HX.toast('Reverted last hotfix. Quit (⌘Q) and reopen HypnoDAW.', 7000);
+            },
+          }, 'Revert Last Hotfix')));
+      }
+    };
+
+    const dlg = h('div.confirm.hx-open-dlg', null,
+      h('h3', null, 'Remote Support'),
+      bodyEl,
+      statusEl,
+      h('div.row.hx-open-foot', null, h('button.btn', { type: 'button', onclick: close }, 'Close')));
+    ov.append(dlg);
+    ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
+    document.body.append(ov);
+    document.addEventListener('keydown', onKey, true);
+    HX.api.get('/api/daw/support').then(render).catch((e) => { statusEl.textContent = String(e && e.message || e); });
+  };
+
   if (HX.api.inApp) { setMode('noengine'); renderNoEngine(null); setConn(null, idleLabel()); }
   else { HX.userMock = true; setMode('demo'); setConn(null, idleLabel()); }
   requestAnimationFrame(() => HX.zoomFit());

@@ -5091,6 +5091,9 @@ def handle_get(path, q, token):
             raw_refresh = raw_refresh[0] if raw_refresh else None
         refresh = str(raw_refresh or "").strip().lower() in ("1", "true", "yes")
         return 200, daw_audio.get_audio_state(ENGINE, refresh_devices=refresh)
+    if path == "/api/daw/support":
+        from hypnomix.app import remote_support as RS
+        return 200, RS.SESSION.status()
     if path == "/api/daw/generate/status":
         from hypnomix.app import daw_generate as DG
         from hypnomix.app import daw_remix as DR
@@ -7197,6 +7200,28 @@ def handle_post(path, body):
         raise ValueError("action must be \"add\" or \"remove\"")
     if path == "/api/daw/external-projects":
         return external_projects_handle(body)
+    if path == "/api/daw/support":
+        from hypnomix.app import remote_support as RS
+        act = str((body or {}).get("action") or "status").strip().lower()
+        try:
+            if act == "open":
+                return 200, RS.SESSION.open(engine=ENGINE)
+            if act == "refresh":
+                return 200, RS.SESSION.refresh_diagnostics(engine=ENGINE)
+            if act == "poll":
+                return 200, RS.SESSION.poll()
+            if act == "apply":
+                return 200, RS.SESSION.approve_and_apply()
+            if act == "decline":
+                return 200, RS.SESSION.decline()
+            if act == "revert":
+                res = RS.revert_last_hotfix()
+                return 200, {**RS.SESSION.status(), **res}
+            if act == "close":
+                return 200, RS.SESSION.close()
+            return 200, RS.SESSION.status()
+        except Exception as e:
+            return 400, {"ok": False, "error": str(e), **RS.SESSION.status()}
     if path == "/api/daw/audio":
         if not isinstance(body, dict):
             raise ValueError("body must be a JSON object")
