@@ -84,8 +84,9 @@ jobs:
   unittest:
     needs: already-tested
     if: needs.already-tested.outputs.done != 'true'
-    # Mac jobs run on GitHub's Apple-silicon macos-15 (less congested than macos-latest / macos-26).
-    runs-on: ${{ matrix.os }}
+    # Mac jobs run on our self-hosted MAC_RUNNER (imac-1/imac-2) on pushes/schedules when configured,
+    # falling back to GitHub's macos-15 on pull requests or when MAC_RUNNER is unset.
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || ((github.event_name != 'pull_request' && vars.MAC_RUNNER) || 'macos-15') }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
