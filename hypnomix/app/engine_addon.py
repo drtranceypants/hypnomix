@@ -357,14 +357,14 @@ def unavailable_message():
     """Why nothing can be added here, in one plain sentence."""
     key = platform_key()
     if key in ("darwin-x86_64", "mac-intel"):
-        return "HypnoMix Studio is coming later for Intel Macs; HypnoMix Standalone works with Live, REAPER or another DAW."
+        return "HypnoDAW is coming later for Intel Macs; HypnoMix (Plugin Suite and DAW companion) works with Live, REAPER or another DAW."
     if key.startswith("windows") or (not key and platform.system().lower() == "windows"):
-        return "HypnoMix Studio is coming later for Windows; HypnoMix Standalone works with Live, REAPER or another DAW."
+        return "HypnoDAW is coming later for Windows; HypnoMix (Plugin Suite and DAW companion) works with Live, REAPER or another DAW."
     if key.startswith("linux") or (not key and platform.system().lower() == "linux"):
-        return "HypnoMix Studio is coming later for Linux; HypnoMix Standalone works with Live, REAPER or another DAW."
+        return "HypnoDAW is coming later for Linux; HypnoMix (Plugin Suite and DAW companion) works with Live, REAPER or another DAW."
     if key in ("darwin-arm64", "mac-arm64"):
-        return "HypnoMix Studio is coming later for Apple-silicon Macs; HypnoMix Standalone works with Live, REAPER or another DAW."
-    return "HypnoMix Studio is coming later for this computer; HypnoMix Standalone works with Live, REAPER or another DAW."
+        return "HypnoDAW is coming later for Apple-silicon Macs; HypnoMix (Plugin Suite and DAW companion) works with Live, REAPER or another DAW."
+    return "HypnoDAW is coming later for this computer; HypnoMix (Plugin Suite and DAW companion) works with Live, REAPER or another DAW."
 
 
 _ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
@@ -779,8 +779,8 @@ def state():
         msg = unavailable_message()
     beta = bool(e and e.get("beta"))
     if beta:
-        msg += (f" HypnoMix Studio for {'Intel Macs' if key == 'darwin-x86_64' else _place(key)} is a beta: it has not been tested on many computers yet. If it gives you"
-                " trouble, HypnoMix Standalone works with Live, REAPER or another DAW.")
+        msg += (f" HypnoDAW for {'Intel Macs' if key == 'darwin-x86_64' else _place(key)} is a beta: it has not been tested on many computers yet. If it gives you"
+                " trouble, HypnoMix (Plugin Suite and DAW companion) works with Live, REAPER or another DAW.")
     return dict(available=bool(e), supported=sup, beta=beta, min_os=(e.get("min_os") or "") if e else "", platform=key, version=cur, installed=selected_installed, versions=have, current=current,
                 bundled=bool(bundled), bundled_program=str(bundled) if bundled else "",
                 needs_update=needs_update, downgrade=downgrade, size=e["size"] if e else 0, size_text=_size_text(e["size"] if e else 0),

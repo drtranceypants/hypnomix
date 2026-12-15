@@ -1069,11 +1069,19 @@ class Sources:
     recording never has to fit in memory twice; only a file that needs another sample rate or a stretch is read whole
     (one channel at a time, as 32-bit floats)."""
 
-    def __init__(self, audio_dir, sr, warn):
+    def __init__(self, audio_dir, sr, warn, progress=None):
         self.dir, self.sr, self.warn = audio_dir, sr, warn
+        self.progress = progress
         self.done = {}           # (path, rate) -> (names, seconds)
         self.used = set()
         self.next = {}
+
+    def _report(self, detail):
+        if callable(self.progress):
+            try:
+                self.progress(detail=detail)
+            except Exception:
+                pass
 
     def _name(self, stem):
         stem = re.sub(r"[\x00-\x1f\x7f\ufffe\uffff]|[\ud800-\udfff]", "", stem)   # XML cannot hold these
@@ -1269,28 +1277,54 @@ class Sources:
         return names, frames / self.sr
 
     def _convert(self, path, info, rate, stem, written):
-        """Another rate or another speed: one channel at a time, 32-bit floats."""
+        """Another rate or another speed: 32-bit floats.
+
+        Multi-channel stretched clips that fit in MAX_MEMORY_SAMPLES are stretched in a single
+        phase-locked Rubber Band call (2x faster and phase-coherent across stereo channels).
+        """
         subtype = "FLOAT"
         base = self._name(stem)
         names = self._names(base, info.channels)
+        stretchy = abs(rate - 1.0) > 1e-9
+        label = Path(path).name
+        if stretchy:
+            self._report(f"Stretching {label} ({1.0 / rate:.2f}×)…")
+        elif info.samplerate != self.sr:
+            self._report(f"Resampling {label}…")
         frames = 0
-        for ch, fn in enumerate(names):
-            y = np.empty(info.frames, dtype=np.float32)
+        if stretchy and info.channels > 1 and info.frames * info.channels <= MAX_MEMORY_SAMPLES:
+            y = np.empty((info.frames, info.channels), dtype=np.float32)
             n = 0
             with sf.SoundFile(str(path)) as src:
                 for blk in src.blocks(blocksize=BLOCK, dtype="float32", always_2d=True):
-                    y[n:n + len(blk)] = blk[:, ch]
+                    y[n:n + len(blk), :] = blk
                     n += len(blk)
-            y = y[:n]
-            if abs(rate - 1.0) > 1e-9:
-                y = stretch(y[:, None], info.samplerate, 1.0 / rate)[:, 0]
-            if info.samplerate != self.sr:
-                y = self._resample(y, info.samplerate)
-            sf.write(str(self.dir / fn), y, self.sr, subtype=subtype)
-            written.append(fn)
-            frames = len(y)
+            y = stretch(y[:n], info.samplerate, 1.0 / rate)
+            for ch, fn in enumerate(names):
+                yc = y[:, ch]
+                if info.samplerate != self.sr:
+                    yc = self._resample(yc, info.samplerate)
+                sf.write(str(self.dir / fn), yc, self.sr, subtype=subtype)
+                written.append(fn)
+                frames = len(yc)
+        else:
+            for ch, fn in enumerate(names):
+                y = np.empty(info.frames, dtype=np.float32)
+                n = 0
+                with sf.SoundFile(str(path)) as src:
+                    for blk in src.blocks(blocksize=BLOCK, dtype="float32", always_2d=True):
+                        y[n:n + len(blk)] = blk[:, ch]
+                        n += len(blk)
+                y = y[:n]
+                if stretchy:
+                    y = stretch(y[:, None], info.samplerate, 1.0 / rate)[:, 0]
+                if info.samplerate != self.sr:
+                    y = self._resample(y, info.samplerate)
+                sf.write(str(self.dir / fn), y, self.sr, subtype=subtype)
+                written.append(fn)
+                frames = len(y)
         if info.samplerate != self.sr:
-            self.warn.append(f"{Path(path).name}: {info.samplerate} Hz, resampled to the session's {self.sr} Hz")
+            self.warn.append(f"{label}: {info.samplerate} Hz, resampled to the session's {self.sr} Hz")
         return names, frames / self.sr
 
     def _resample(self, y, sr):
@@ -1317,18 +1351,31 @@ class StretchError(RuntimeError):
     """The stretched copy of a clip's audio could not be made (the caller places the clip unstretched and says so)."""
 
 
+STRETCH_TIMEOUT = 600
+
+
+def _stretch_engine_flag():
+    """Choose Rubber Band R2 (-2, ~5x faster on older/low-core CPUs) vs R3 (-3, finer on multi-core)."""
+    env = (os.environ.get("HYPNOMIX_STRETCH_ENGINE") or "").strip()
+    if env in ("2", "-2", "r2", "R2", "fast"):
+        return "-2"
+    if env in ("3", "-3", "r3", "R3", "finer"):
+        return "-3"
+    return "-2" if (os.cpu_count() or 2) <= 4 else "-3"
+
+
 def stretch(y, sr, k):
-    """Every channel `k` times longer, pitch kept (Rubber Band R3)."""
+    """Every channel `k` times longer, pitch kept (Rubber Band R2 on <=4-core CPUs, R3 otherwise)."""
     if not shutil.which("rubberband"):
         raise StretchError("the rubberband command is not installed (brew install rubberband)")
     try:
         with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
             fi, fo = Path(td) / "i.wav", Path(td) / "o.wav"
             sf.write(str(fi), y.astype(np.float32, copy=False), sr, subtype="FLOAT")
-            subprocess.run(["rubberband", "-3", "-q", "-t", f"{k:.9f}", str(fi), str(fo)], check=True,
-                           capture_output=True, **tools.no_window_kwargs())
+            subprocess.run(["rubberband", _stretch_engine_flag(), "-q", "-t", f"{k:.9f}", str(fi), str(fo)], check=True,
+                           capture_output=True, timeout=STRETCH_TIMEOUT, **tools.no_window_kwargs())
             return sf.read(str(fo), always_2d=True, dtype="float32")[0]
-    except (subprocess.CalledProcessError, OSError, RuntimeError) as e:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, RuntimeError) as e:
         raise StretchError(str(e) or type(e).__name__) from e
 
 
@@ -1399,10 +1446,11 @@ def dedupe_points(pts):
 
 
 class Writer:
-    def __init__(self, song, out, sr, log, name=None, stems=None, dry_midi_stems=False, post_loop_filler=False):
+    def __init__(self, song, out, sr, log, name=None, stems=None, dry_midi_stems=False, post_loop_filler=False, progress=None):
         """`out` is the folder written into (a temporary one while building); `name` is the session's name (the final
         folder's name)."""
         self.song, self.out, self.sr, self.log = song, out, sr, log
+        self.progress = progress
         self.stems = Path(stems).expanduser() if stems else None   # folder of audio stems exported from Live
         self.dry_midi_stems = bool(dry_midi_stems)
         self.post_loop_filler = bool(post_loop_filler)
@@ -3040,7 +3088,7 @@ class Writer:
                   out / "peaks", out / "plugins"):
             d.mkdir(parents=True, exist_ok=True)
         warn = song["warnings"]
-        srcs = Sources(audio_dir, self.sr, warn)
+        srcs = Sources(audio_dir, self.sr, warn, progress=self.progress)
         self.src_ids = {}
         self.midi_names = set()
         self.layer = 0
@@ -3404,11 +3452,17 @@ class Writer:
         # routes, in Live's order (master first)
         master["route_el"] = self.route(routes, master, "master", 0, None)
         order = 1
-        for tr in tracks:
+        active_tracks = [t for t in tracks if not (t["kind"] == "group" and not t["bus"])]
+        total_tracks = max(1, len(active_tracks))
+        for tr_idx, tr in enumerate(active_tracks, 1):
             kind = tr["kind"]
-            if kind == "group" and not tr["bus"]:
-                continue
             self.at = f"track {tr['name']!r}"
+            if callable(self.progress):
+                try:
+                    self.progress(stage="tracks", step=tr_idx - 1, total=total_tracks,
+                                  detail=f"Track {tr_idx}/{total_tracks}: {tr['name']}")
+                except Exception:
+                    pass
             if kind in ("audio", "midi"):
                 tr["playlist_id"] = self.ids()
             rkind = {"audio": "audio", "midi": "midi", "group": "bus", "return": "bus"}[kind]
@@ -3423,6 +3477,12 @@ class Writer:
                         tr["regions"] += self.stem_region(tr, pl, sources_el, regions_el, srcs)
                 else:
                     tr["regions"] = self.midi_regions(tr, pl, sources_el, midi_dir)
+            if callable(self.progress):
+                try:
+                    self.progress(stage="tracks", step=tr_idx, total=total_tracks,
+                                  detail=f"Track {tr_idx}/{total_tracks}: {tr['name']}")
+                except Exception:
+                    pass
 
         self._wire_sidechains([master] + tracks, start_slot=slot)
 
@@ -3722,7 +3782,7 @@ def _move_up(tmp, out):
         raise
 
 
-def convert(als, out, sr=None, log=print, stems=None, dry_midi_stems=False, post_loop_filler=False):
+def convert(als, out, sr=None, log=print, stems=None, dry_midi_stems=False, post_loop_filler=False, progress=None):
     """Make the new session at `out`. It is built in a hidden folder next to `out` and renamed into place at the end:
     on any failure nothing is left behind (`out` is not created). Returns (the .ardour file, the report, the Writer)."""
     als = Path(als).expanduser().resolve()
@@ -3737,6 +3797,11 @@ def convert(als, out, sr=None, log=print, stems=None, dry_midi_stems=False, post
         raise SystemExit(f"{out}: already exists and is not empty (choose a new folder)")
     if out == als.parent or als.parent in out.parents:
         raise SystemExit(f"{out}: inside the Live project folder; write the new session somewhere else")
+    if callable(progress):
+        try:
+            progress(stage="read", step=0, total=0, detail=f"Reading {als.name}…")
+        except Exception:
+            pass
     song = read_set(als)
     main_el = song["root"].find(".//MainTrack")
     if main_el is None:
@@ -3761,7 +3826,7 @@ def convert(als, out, sr=None, log=print, stems=None, dry_midi_stems=False, post
         _remove_empty(made)
         raise SystemExit(f"{out}: cannot be created here ({e.strerror or e}); choose a folder you can write to") from e
     w = Writer(song, tmp, rate, log, name=out.name, stems=stems,
-               dry_midi_stems=dry_midi_stems, post_loop_filler=post_loop_filler)
+               dry_midi_stems=dry_midi_stems, post_loop_filler=post_loop_filler, progress=progress)
     try:
         f_tmp = w.build()
         atomic.write_text(tmp / "IMPORT-REPORT.md", report_md(song, w, out / f_tmp.name, rate), backup=False)

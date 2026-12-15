@@ -342,7 +342,7 @@ function trap(e) {
 function welcome() {
   return `<h2>Welcome to HypnoMix</h2><p class="sub">Two minutes of setup. You can change any of it later with the <b>Setup</b> button.</p>
   <p>HypnoMix finds the technical problems in a song (clicks, late hits, flat notes, hiss, clashing frequencies, loudness) and proposes a fix for each. You hear it, then approve or skip it. It never changes your original set.</p>
-  <p>First, how do you want to work: on your own in the app, or with an AI to explain things and do the clicking? Every way gives you the same tools. Then Standalone or Studio: HypnoMix Standalone works beside the DAW you already use (Ableton Live, REAPER or another one); HypnoMix Studio has its own DAW built in, an add-on you add only if you want it.</p>
+  <p>First, how do you want to work: on your own in the app, or with an AI to explain things and do the clicking? Every way gives you the same tools. Then choose HypnoMix or HypnoDAW: <b>HypnoMix</b> (Plugin Suite and DAW companion) works beside the DAW you already use (Ableton Live, REAPER or another one); <b>HypnoDAW</b> is our full desktop DAW, an add-on you add only if you want it.</p>
   <p>On the next steps you can turn on <b>teacher mode</b>: a guided tour of HypnoMix in your DAW if you already engineer, or a 101 crash course from an empty song to a finished master if you're new to audio.</p>`;
 }
 
@@ -410,7 +410,7 @@ function connect() {
 
 function pickDaw() {
   const pick = d => `<button class="mode choice ${daw === d.id ? 'sel' : ''}" data-daw="${d.id}"><b>${_esc(d.title)}</b><p>${_esc(d.note)}</p></button>`;
-  return `<h2>Which DAW do you use?</h2><p class="sub">Pick one option to continue — you can change this anytime. Choose <b>HypnoMix Studio</b> (built-in DAW add-on; downloads nothing until you click Add) or <b>HypnoMix Standalone</b> beside the DAW you already use.</p>
+  return `<h2>Which DAW do you use?</h2><p class="sub">Pick one option to continue — you can change this anytime. Choose <b>HypnoDAW</b> (built-in DAW add-on; downloads nothing until you click Add) or <b>HypnoMix</b> (Plugin Suite and DAW companion) beside the DAW you already use.</p>
   <div class="modes" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))">${U.daws.map(pick).join('')}</div>`;
 }
 

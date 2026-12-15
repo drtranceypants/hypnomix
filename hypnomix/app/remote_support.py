@@ -174,6 +174,29 @@ def collect_diagnostics(engine: Any = None) -> dict[str, Any]:
         except Exception as e:
             diag["engine"] = {"error": f"could not inspect engine: {e}"}
 
+    # Active / recent DAW import jobs (so stuck or slow .als imports are immediately visible)
+    try:
+        from hypnomix.app import daw as _daw
+        with _daw.IMPORT_LOCK:
+            jobs = list(_daw.IMPORT_JOBS.values())[-5:]
+        diag["import_jobs"] = sanitize_value([
+            {
+                "job": j.get("job"),
+                "state": j.get("state"),
+                "name": j.get("name"),
+                "mode": j.get("mode"),
+                "stage": j.get("stage"),
+                "step": j.get("step"),
+                "total": j.get("total"),
+                "detail": j.get("detail"),
+                "error": j.get("error"),
+                "elapsed_s": max(0, int(time.time() - j["started"])) if j.get("started") else 0,
+            }
+            for j in jobs
+        ])
+    except Exception:
+        pass
+
     crash = _latest_engine_crash_excerpt()
     if crash:
         diag["latest_crash"] = crash
@@ -487,6 +510,131 @@ class SupportSession:
         self.pending_bundle: dict[str, Any] | None = None
         self.pending_preview: dict[str, Any] | None = None
         self.last_error = ""
+        self.mode = "15m"
+        self._engine: Any = None
+        self._event_queue: list[dict[str, str]] = []
+        self._stream_thread: threading.Thread | None = None
+        self._restored = False
+
+    @staticmethod
+    def _session_file() -> Path:
+        return paths.HOME / "support_session.json"
+
+    def _save_persisted(self) -> None:
+        p = self._session_file()
+        if not self.active or self.mode != "24h" or not self.code or not self.host_token:
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            data = json.dumps({
+                "code": self.code,
+                "display_code": self.display_code,
+                "host_token": self.host_token,
+                "expires_at": self.expires_at,
+                "mode": self.mode,
+            })
+            atomic.write_text(p, data, backup=False)
+            try:
+                os.chmod(p, 0o600)
+            except OSError:
+                pass
+        except Exception:
+            pass
+
+    def restore_if_active(self, engine: Any = None) -> None:
+        """Auto-resume an active 24h Live Support session across app restarts."""
+        with self._lock:
+            if engine is not None:
+                self._engine = engine
+            if self._restored or self.active:
+                return
+            self._restored = True
+            p = self._session_file()
+            if not p.is_file():
+                return
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+                exp = float(d.get("expires_at") or 0)
+                if exp <= time.time() + 15 or not d.get("code") or not d.get("host_token"):
+                    p.unlink(missing_ok=True)
+                    return
+                self.active = True
+                self.code = str(d["code"])
+                self.display_code = str(d.get("display_code") or self.code)
+                self.host_token = str(d["host_token"])
+                self.expires_at = exp
+                self.mode = str(d.get("mode") or "24h")
+                self._ensure_streamer()
+            except Exception:
+                try:
+                    p.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def record_event(self, level: str, source: str, message: str) -> None:
+        """Queue a sanitized live log or bug event for streaming when a session is active."""
+        with self._lock:
+            if not self.active or not self.code:
+                return
+            ev = {
+                "ts": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "level": str(level or "info")[:16],
+                "source": str(source or "app")[:32],
+                "message": str(sanitize_value(str(message or "")))[:1000],
+            }
+            self._event_queue.append(ev)
+            if len(self._event_queue) > 200:
+                self._event_queue = self._event_queue[-200:]
+
+    def flush_events(self) -> int:
+        with self._lock:
+            if not self.active or not self.code or not self._event_queue:
+                return 0
+            batch = self._event_queue[:100]
+            self._event_queue = self._event_queue[100:]
+            hdrs = self._auth_headers()
+            code = self.code
+        try:
+            self._http("POST", f"/api/support/logs?code={code}", {"events": batch}, headers=hdrs)
+            return len(batch)
+        except RuntimeError as e:
+            if "(403)" in str(e) or "(404)" in str(e):
+                with self._lock:
+                    self._clear_local()
+            return 0
+        except Exception:
+            return 0
+
+    def _ensure_streamer(self) -> None:
+        if self._stream_thread is not None and self._stream_thread.is_alive():
+            return
+        t = threading.Thread(target=self._stream_loop, name="hypnomix-support-stream", daemon=True)
+        self._stream_thread = t
+        t.start()
+
+    def _stream_loop(self) -> None:
+        last_diag = 0.0
+        while True:
+            time.sleep(5.0)
+            with self._lock:
+                if not self.active or not self.code:
+                    return
+                if time.time() > self.expires_at:
+                    self._clear_local()
+                    return
+                eng = self._engine
+            try:
+                self.flush_events()
+                now = time.time()
+                if now - last_diag >= 15.0:
+                    last_diag = now
+                    self.refresh_diagnostics(engine=eng)
+            except Exception:
+                pass
 
     def _http(self, method: str, path: str, body: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> dict[str, Any]:
         url = f"{self.relay_url}{path}"
@@ -515,21 +663,28 @@ class SupportSession:
     def _auth_headers(self) -> dict[str, str]:
         return {"X-Support-Code": self.code, "X-Support-Host-Token": self.host_token}
 
-    def open(self, engine: Any = None) -> dict[str, Any]:
+    def open(self, engine: Any = None, mode: str = "15m") -> dict[str, Any]:
+        req_mode = "24h" if str(mode or "").strip().lower() in ("24h", "24", "live", "extended") else "15m"
         with self._lock:
+            self._engine = engine
             res = self._http("POST", "/api/support/open", {
                 "app_version": _update.current(),
                 "platform": sys.platform,
                 "arch": platform.machine(),
+                "mode": req_mode,
             })
             self.active = True
             self.code = str(res["code"])
             self.display_code = str(res.get("display_code") or self.code)
             self.host_token = str(res["host_token"])
-            self.expires_at = time.time() + float(res.get("expires_in") or 900)
+            self.expires_at = time.time() + float(res.get("expires_in") or (86400 if req_mode == "24h" else 900))
+            self.mode = str(res.get("mode") or req_mode)
             self.pending_bundle = None
             self.pending_preview = None
             self.last_error = ""
+            self._event_queue.clear()
+            self._save_persisted()
+            self._ensure_streamer()
         self.refresh_diagnostics(engine=engine)
         return self.status()
 
@@ -641,8 +796,11 @@ class SupportSession:
         self.display_code = ""
         self.host_token = ""
         self.expires_at = 0.0
+        self.mode = "15m"
         self.pending_bundle = None
         self.pending_preview = None
+        self._event_queue.clear()
+        self._save_persisted()
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -654,6 +812,7 @@ class SupportSession:
                 "active": self.active,
                 "code": self.code,
                 "display_code": self.display_code,
+                "mode": self.mode,
                 "expires_in": max(0, int(self.expires_at - time.time())) if self.active else 0,
                 "pending_hotfix": self.pending_preview,
                 "has_backup": bool(backups),

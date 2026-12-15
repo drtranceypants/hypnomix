@@ -5209,6 +5209,7 @@ def handle_get(path, q, token):
         return 200, daw_audio.get_audio_state(ENGINE, refresh_devices=refresh)
     if path == "/api/daw/support":
         from hypnomix.app import remote_support as RS
+        RS.SESSION.restore_if_active(engine=ENGINE)
         return 200, RS.SESSION.status()
     if path == "/api/daw/generate/status":
         from hypnomix.app import daw_generate as DG
@@ -7330,11 +7331,25 @@ def handle_post(path, body):
         return external_projects_handle(body)
     if path == "/api/daw/support":
         from hypnomix.app import remote_support as RS
+        RS.SESSION.restore_if_active(engine=ENGINE)
         act = str((body or {}).get("action") or "status").strip().lower()
         try:
             if act == "open":
-                return 200, getattr(RS.SESSION, "open")(engine=ENGINE)
+                mode = str((body or {}).get("mode") or "15m").strip().lower()
+                return 200, getattr(RS.SESSION, "open")(engine=ENGINE, mode=mode)
             if act == "refresh":
+                RS.SESSION.flush_events()
+                return 200, RS.SESSION.refresh_diagnostics(engine=ENGINE)
+            if act == "event":
+                RS.SESSION.record_event(
+                    str((body or {}).get("level") or "info"),
+                    str((body or {}).get("source") or "ui"),
+                    str((body or {}).get("message") or ""),
+                )
+                return 200, {"ok": True}
+            if act == "bug":
+                RS.SESSION.record_event("bug", "user", str((body or {}).get("message") or "Bug report"))
+                RS.SESSION.flush_events()
                 return 200, RS.SESSION.refresh_diagnostics(engine=ENGINE)
             if act == "poll":
                 return 200, RS.SESSION.poll()
@@ -8264,31 +8279,76 @@ def import_start(project, out=None, allow_outside=False, mode="full"):
         if any(j["state"] == "running" for j in IMPORT_JOBS.values()):
             raise ValueError("an import is already running: wait for it to finish")
         job = secrets.token_hex(6)
-        IMPORT_JOBS[job] = dict(state="running", project=str(p), out=str(target), mode=mode, started=time.time())
+        IMPORT_JOBS[job] = dict(
+            job=job, state="running", project=str(p), name=p.name, out=str(target), mode=mode,
+            started=time.time(), stage="starting", step=0, total=0,
+            detail=f"Starting import of {p.name}…",
+        )
         for old in sorted(IMPORT_JOBS, key=lambda k: IMPORT_JOBS[k]["started"])[:-IMPORT_KEEP]:
             IMPORT_JOBS.pop(old, None)
+
+    def _on_progress(stage=None, step=None, total=None, detail=None):
+        with IMPORT_LOCK:
+            cur = IMPORT_JOBS.get(job)
+            if not cur or cur.get("state") != "running":
+                return
+            if stage is not None:
+                cur["stage"] = str(stage)
+            if step is not None:
+                cur["step"] = int(step)
+            if total is not None:
+                cur["total"] = int(total)
+            if detail is not None:
+                cur["detail"] = str(detail)
+
+    def _on_log(*args):
+        msg = " ".join(str(a) for a in args if a is not None).strip()
+        if msg:
+            _on_progress(detail=msg[:200])
 
     def run():
         try:
             f, rep, summary = import_project.convert(
-                p, target, log=lambda *a: None, allow_outside=allow_outside, mode=mode
+                p, target, log=_on_log, allow_outside=allow_outside, mode=mode, progress=_on_progress,
             )
-            IMPORT_JOBS[job].update(state="done", session=str(f), report=str(rep), summary=summary, error=None)
+            with IMPORT_LOCK:
+                IMPORT_JOBS[job].update(state="done", session=str(f), report=str(rep), summary=summary, error=None,
+                                        stage="done", detail="Import complete")
         except SystemExit as e:
-            if IMPORT_JOBS[job]["state"] == "running":
-                IMPORT_JOBS[job].update(state="failed", error=str(e))
+            with IMPORT_LOCK:
+                if IMPORT_JOBS[job]["state"] == "running":
+                    IMPORT_JOBS[job].update(state="failed", error=str(e), stage="failed")
         except Exception as e:                             # never leave the job "running" for ever
-            if IMPORT_JOBS[job]["state"] == "running":
-                IMPORT_JOBS[job].update(state="failed", error=f"{type(e).__name__}: {e}")
+            with IMPORT_LOCK:
+                if IMPORT_JOBS[job]["state"] == "running":
+                    IMPORT_JOBS[job].update(state="failed", error=f"{type(e).__name__}: {e}", stage="failed")
     threading.Thread(target=run, name="hypnomix-import", daemon=True).start()
-    return dict(job=job, state="running", out=str(target), mode=mode)
+    return dict(job=job, state="running", name=p.name, out=str(target), mode=mode,
+                stage="starting", step=0, total=0, detail=f"Starting import of {p.name}…", elapsed_s=0)
 
 
 def import_status(job):
-    j = IMPORT_JOBS.get(job or "")
-    if j is None:
-        return dict(state="unknown", error="no such import")
-    out = {k: j.get(k) for k in ("state", "out", "session", "summary", "error", "mode")}
+    with IMPORT_LOCK:
+        if not job:
+            running_jobs = [v for v in IMPORT_JOBS.values() if v.get("state") == "running"]
+            if not running_jobs:
+                return dict(state="idle")
+            j = dict(running_jobs[-1])
+        else:
+            raw = IMPORT_JOBS.get(job)
+            if raw is None:
+                return dict(state="unknown", error="no such import")
+            j = dict(raw)
+    out = {k: j.get(k) for k in ("job", "state", "name", "out", "session", "summary", "error", "mode", "stage", "step", "total", "detail")}
+    started = j.get("started")
+    out["elapsed_s"] = max(0, int(time.time() - started)) if started else 0
+    step, total = int(j.get("step") or 0), int(j.get("total") or 0)
+    if j.get("state") == "done":
+        out["pct"] = 100.0
+    elif total > 0:
+        out["pct"] = round(min(99.0, max(1.0, 100.0 * step / total)), 1)
+    else:
+        out["pct"] = None
     if j.get("report") and j["state"] == "done":
         try:
             out["report"] = Path(j["report"]).read_text(encoding="utf-8")[:20000]
@@ -8542,9 +8602,10 @@ def start_for_app(session=None):
             pass
         if _PAUSED_FOR_M4L:
             return
-        try:
-            ENGINE.start(session=session or last_session())   # no --session: the one open when the app last quit
-        except ValueError as e:                        # a --session that is not a session: say so in the DAW view
-            with ENGINE.lock:
-                ENGINE.state, ENGINE.error = "failed", str(e)
+        if session is not None:
+            try:
+                ENGINE.start(session=session)
+            except ValueError as e:                    # a --session that is not a session: say so in the DAW view
+                with ENGINE.lock:
+                    ENGINE.state, ENGINE.error = "failed", str(e)
     threading.Thread(target=run, daemon=True).start()

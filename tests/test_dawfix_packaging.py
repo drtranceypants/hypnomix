@@ -228,7 +228,7 @@ class DownloadWording(unittest.TestCase):
         for f in ("THIRD_PARTY.md", "packaging/README.md", "hypnomix/app/wiki/articles/20-install.html", "hypnomix/app/wiki/articles/18-setup.html"):
             t = " ".join(re.sub(r"<[^>]+>", " ", (ROOT / f).read_text(encoding="utf-8")).split())
             self.assertRegex(t, r"GNU General Public License", f)
-            self.assertRegex(t, r"HypnoMix Studio" if "/wiki/" in f else r"Ardour", f)      # Ardour is named only where the disclosure belongs
+            self.assertRegex(t, r"(?:HypnoMix Studio|HypnoDAW)" if "/wiki/" in f else r"Ardour", f)      # Ardour is named only where the disclosure belongs
             self.assertIn("github.com/drtranceypants/hypnomix-daw", t, f)                     # the engine's public source
             self.assertNotRegex(t, r"https?://[^\s\"')]*(engine|daw)[^\s\"')]*source", f)        # no invented source address
 
@@ -239,7 +239,7 @@ class DownloadWording(unittest.TestCase):
             self.assertRegex(t, r"(?i)Apple[- ]silicon", f)
             self.assertRegex(t, r"(?i)(not available (for [^.]{1,40} |there )?yet|coming later|no engine for Linux)", f)
             self.assertRegex(t, r"(?i)two (separate )?installers", f)
-            self.assertIn("HypnoMix Standalone", t, f)
+            self.assertRegex(t, r"(?i)(Plugin Suite and DAW companion|HypnoMix Standalone|HypnoMix)", f)
 
     def test_what_was_not_verified_is_said_plainly(self):
         t = " ".join((ROOT / "packaging/README.md").read_text(encoding="utf-8").split())

@@ -97,8 +97,8 @@ def _without_archive(key):
     return lambda: m
 
 class TestStudioUnavailableFallback(unittest.TestCase):
-    INTEL_LINE = "HypnoMix Studio is coming later for Intel Macs; HypnoMix Standalone works with Live, REAPER or another DAW."
-    WIN_LINE = "HypnoMix Studio is coming later for Windows; HypnoMix Standalone works with Live, REAPER or another DAW."
+    INTEL_LINE = "HypnoDAW is coming later for Intel Macs; HypnoMix (Plugin Suite and DAW companion) works with Live, REAPER or another DAW."
+    WIN_LINE = "HypnoDAW is coming later for Windows; HypnoMix (Plugin Suite and DAW companion) works with Live, REAPER or another DAW."
 
     def test_studio_supported_apple_silicon_native_and_rosetta(self):
         with mock.patch("platform.system", return_value="Darwin"), \
@@ -176,7 +176,7 @@ class TestStudioUnavailableFallback(unittest.TestCase):
     def test_daw_app_js_offers_standalone_when_engine_unavailable(self):
         app_js = (Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw" / "js" / "app.js").read_text(encoding="utf-8")
         self.assertIn("st.studio_supported === false", app_js)
-        self.assertIn("Open Standalone", app_js)
+        self.assertIn("Open HypnoMix", app_js)
 
 
 class TestFileUrlAndStoreLinkSecurity(unittest.TestCase):

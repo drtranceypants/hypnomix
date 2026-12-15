@@ -957,7 +957,7 @@ select, input[type="text"], input[type="password"] {
       </div>
     </div>
     <div class="row2">
-      <div class="standalone-badge" id="standaloneBadge"><span class="dot ok"></span><span id="standaloneText">Standalone Mode · Studio Engine Off (Low CPU)</span></div>
+      <div class="standalone-badge" id="standaloneBadge"><span class="dot ok"></span><span id="standaloneText">DAW Companion Mode · HypnoDAW Engine Off (Low CPU)</span></div>
     </div>
   </header>
 
@@ -1324,8 +1324,8 @@ window.HX_TOKEN = __TOKEN_JSON__;
       ? (ctx.track_count + ' tracks · ' + Number(ctx.tempo || 120).toFixed(1) + ' BPM' + (ctx.selected_track ? (' · Selected: ' + ctx.selected_track) : ''))
       : (S.liveConnected ? 'Live connected · syncing…' : 'Waiting for Live Set…');
     const standaloneLabel = S.engineStopped
-      ? 'Standalone Mode · Studio Engine Off (Low CPU)'
-      : 'Standalone Mode · Stopping Studio Engine…';
+      ? 'DAW Companion Mode · HypnoDAW Engine Off (Low CPU)'
+      : 'DAW Companion Mode · Stopping HypnoDAW Engine…';
     const st = S.settings;
     let footTxt = 'Ready';
     if (S.usage && S.usage.calls > 0) {

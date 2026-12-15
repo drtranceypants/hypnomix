@@ -4,7 +4,7 @@ It asks how you want to work, which DAW you use (Ableton Live, REAPER, HypnoMix 
 whether you'd like teacher mode: hypnomix/app/teacher.py, a guided course: a tour of HypnoMix in your DAW for people who
 already engineer, or a 101 crash course for people new to audio), and sets that up. There are two installers per
 platform: HypnoMix (DAW edition, bundling the verified HypnoMix Studio engine so Studio opens immediately) and
-HypnoMix Standalone (pure MIT, where HypnoMix Studio remains an optional add-on in Setup). Choosing it shows what it is, and only the
+HypnoMix (Plugin Suite and DAW companion — pure MIT, where HypnoDAW remains an optional add-on in Setup). Choosing it shows what it is, and only the
 button "Add HypnoMix Studio" fetches it (hypnomix/app/engine_addon.py; the address and the SHA-256 come from the manifest
 shipped inside the app, never from a request). The engine is for Apple-silicon Macs, with a beta for Intel Macs and Windows (marked "beta" in the manifest and on
 the page); where no archive is published for the computer it says so and the choice is remembered:

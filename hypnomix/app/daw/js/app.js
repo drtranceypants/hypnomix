@@ -3927,13 +3927,17 @@
       btns.replaceChildren(again, demo);
     } else if (st.binary && !(st.session || st.new)) {
       /* Simple, uncluttered Studio start screen: immediate New Project or Open Existing Session popup */
-      title.textContent = 'HypnoMix Studio';
-      body.textContent = 'Start a new project or open an existing session.';
-      const newBtn = mkBtn('New Project', 'primary noeng-hero-btn', () => HX.startQuickNewProject());
-      newBtn.id = 'btnIntroNew';
-      const openBtn = mkBtn('Open Existing Session', 'noeng-hero-btn', () => HX.openExistingSessionDialog());
+      title.textContent = 'HypnoDAW';
+      body.textContent = 'Import a project from another DAW, open an existing session, or start a new project.';
+      const importBtn = mkBtn('Import Project (.als / DAW)', 'primary noeng-hero-btn', () => {
+        HX.importProject('', false).catch((e) => HX.toast('Could not import: ' + e.message, 8000));
+      });
+      importBtn.id = 'btnIntroImport';
+      const openBtn = mkBtn('Open Project', 'noeng-hero-btn', () => HX.openExistingSessionDialog());
       openBtn.id = 'btnIntroOpen';
-      const heroRow = h('div.noeng-hero', null, newBtn, openBtn);
+      const newBtn = mkBtn('New Project', 'noeng-hero-btn', () => HX.startQuickNewProject());
+      newBtn.id = 'btnIntroNew';
+      const heroRow = h('div.noeng-hero', null, importBtn, openBtn, newBtn);
       const demoLink = mkBtn('Try Demo', 'noeng-sub-btn', () => HX.enterDemo());
       const tplLink = mkBtn('Templates…', 'noeng-sub-btn', () => {
         if (HX.templates && typeof HX.templates.open === 'function') HX.templates.open();
@@ -3954,9 +3958,9 @@
     } else {
       const ad = st.addon || {};
       if (st.studio_supported === false || ad.supported === false || !ad.available) {
-        title.textContent = 'HypnoMix Studio is not available for this computer yet';
-        body.textContent = ad.message || 'HypnoMix Studio is coming later for this computer; HypnoMix Standalone works with Live, REAPER or another DAW.';
-        const standalone = mkBtn('Open Standalone', 'primary', () => { location.href = '/'; });
+        title.textContent = 'HypnoDAW is not available for this computer yet';
+        body.textContent = ad.message || 'HypnoDAW is coming later for this computer; HypnoMix (Plugin Suite and DAW companion) works with Live, REAPER or another DAW.';
+        const standalone = mkBtn('Open HypnoMix', 'primary', () => { location.href = '/'; });
         btns.replaceChildren(standalone, again, demo);
       } else {
         title.textContent = 'Add HypnoMix Studio';
@@ -4290,6 +4294,125 @@
      it (asked first, like Open). The server runs it as a job (POST /api/daw/import, then GET ?job=); the project is
      only read. `allowOutside`: also copy audio the project points to outside its folder (left out by default).
      Resolves to the new session's path, or null. */
+  /* Persistent live Import Progress bar with smooth incremental easing (never jumps abruptly) */
+  const importProg = (() => {
+    let box = null, titleEl = null, metaEl = null, detailEl = null, fillEl = null;
+    let dispPct = 0, targetPct = 0, ceilPct = 10, lastElapsed = 0, smoothTimer = null, active = false;
+    const fmtSec = (s) => {
+      const n = Math.max(0, Math.floor(Number(s) || 0));
+      const m = Math.floor(n / 60), r = n % 60;
+      return m + ':' + String(r).padStart(2, '0');
+    };
+    const ensure = () => {
+      if (box && box.isConnected) return box;
+      titleEl = h('span.hx-import-prog-title');
+      metaEl = h('span.hx-import-prog-meta');
+      detailEl = h('div.hx-import-prog-detail');
+      fillEl = h('div.hx-import-prog-fill');
+      box = h('div.hx-import-prog', { id: 'hxImportBar', role: 'status', 'aria-live': 'polite' },
+        h('div.hx-import-prog-head', null, titleEl, metaEl),
+        detailEl,
+        h('div.hx-import-prog-track', null, fillEl));
+      document.body.append(box);
+      return box;
+    };
+    const renderBar = () => {
+      if (!box || !active) return;
+      const shown = Math.max(1, Math.min(99, Math.floor(dispPct)));
+      fillEl.classList.remove('is-indet');
+      fillEl.style.width = Math.max(1, Math.min(99, dispPct)).toFixed(2) + '%';
+      metaEl.textContent = shown + '% · ' + fmtSec(lastElapsed);
+    };
+    const startSmooth = () => {
+      if (smoothTimer) return;
+      smoothTimer = setInterval(() => {
+        if (!active) { clearInterval(smoothTimer); smoothTimer = null; return; }
+        if (dispPct < targetPct) {
+          /* Glide smoothly toward targetPct (at most +0.6% per 150ms tick -> ~4%/sec max) */
+          dispPct = Math.min(targetPct, dispPct + Math.max(0.2, Math.min(0.6, (targetPct - dispPct) * 0.2)));
+        } else if (dispPct < ceilPct) {
+          /* Gentle steady trickle while a single long clip is stretching */
+          dispPct = Math.min(ceilPct, dispPct + 0.05);
+        }
+        renderBar();
+      }, 150);
+    };
+    return {
+      update(name, modeLabel, st) {
+        ensure();
+        if (!active) {
+          dispPct = 1;
+          targetPct = 2;
+          ceilPct = 12;
+          active = true;
+          startSmooth();
+        }
+        box.hidden = false;
+        const rawPct = (st && typeof st.pct === 'number' && Number.isFinite(st.pct)) ? Math.max(1, Math.min(99, st.pct)) : null;
+        const total = (st && Number(st.total) > 0) ? Number(st.total) : 0;
+        const stepWidth = total > 0 ? (100 / total) : 10;
+        if (rawPct != null) {
+          targetPct = Math.max(targetPct, rawPct);
+          ceilPct = Math.min(98, Math.max(targetPct, targetPct + stepWidth * 0.8));
+        } else {
+          ceilPct = Math.max(ceilPct, 18);
+        }
+        lastElapsed = st && st.elapsed_s != null ? Number(st.elapsed_s) : lastElapsed;
+        titleEl.textContent = 'Importing ' + (name || (st && st.name) || 'project');
+        detailEl.textContent = (st && st.detail) ? st.detail : ((modeLabel || 'Converting') + '… (original file is only read)');
+        renderBar();
+      },
+      hide() {
+        active = false;
+        if (smoothTimer) { clearInterval(smoothTimer); smoothTimer = null; }
+        if (box) box.hidden = true;
+      },
+    };
+  })();
+
+  let _activeImportWatch = null;
+  async function _watchImportJob(jobId, name, modeLabel, mode, initialSt) {
+    if (_activeImportWatch) return _activeImportWatch;
+    const run = (async () => {
+      let st = initialSt || { state: 'running' };
+      importProg.update(name, modeLabel, st);
+      try {
+        for (let i = 0; st.state === 'running' && i < 7200; i++) {
+          await new Promise((ok) => setTimeout(ok, 1000));
+          st = await HX.api.get('/api/daw/import?job=' + encodeURIComponent(jobId));
+          if (st.state === 'running') importProg.update(name || st.name, modeLabel, st);
+        }
+      } finally {
+        importProg.hide();
+        _activeImportWatch = null;
+      }
+      if (st.state !== 'done') throw new Error(st.error || ('the import is ' + st.state));
+      const finalName = name || st.name || 'project';
+      HX.log('mcp', 'import · ' + st.summary);
+      const open = await HX.dialog({ title: 'Imported ' + finalName, cancel: false,
+        body: [st.summary + '.', 'The new session is ' + st.session + '. What was left out or changed, and what the file type could not carry (plug-ins, instruments, automation…), is listed in IMPORT-REPORT.md beside it.'],
+        buttons: [{ label: 'Not now', value: false }, { label: 'Open it', value: true, focus: true }] });
+      if (!open) return st.session;
+      if (HX.drumKit && (mode || st.mode) === 'full') HX.drumKit.pending = true;      /* its drum tracks get the default kit once it is open (browser.js) */
+      if (HX.api.inApp && HX.menuSession) await HX.menuSession({ op: 'open', path: st.session });
+      return st.session;
+    })();
+    _activeImportWatch = run;
+    return run;
+  }
+
+  /* On load, if an import is already running on the server, re-attach the live progress bar automatically */
+  if (HX.api && HX.api.inApp) {
+    setTimeout(() => {
+      HX.api.get('/api/daw/import').then((st) => {
+        if (st && st.state === 'running' && st.job) {
+          const ml = st.mode === 'stems-wet' ? 'Wet Stems' : st.mode === 'stems-dry' ? 'Dry Stems' : 'Full Import & Rebuild';
+          _watchImportJob(st.job, st.name || 'project', ml, st.mode || 'full', st).catch((e) => HX.toast('Could not import: ' + e.message, 8000));
+        }
+      }).catch(() => {});
+    }, 600);
+  }
+
   HX.importProject = async function (path, allowOutside, opts) {
     path = String(path || '').trim();
     let mode = (opts && opts.mode) ? String(opts.mode) : 'full';
@@ -4305,21 +4428,8 @@
     const name = path.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
     const modeLabel = mode === 'stems-wet' ? 'Wet Stems' : mode === 'stems-dry' ? 'Dry Stems' : 'Full Import & Rebuild';
     const job = await HX.api.post('/api/daw/import', { path, allow_outside: ao, mode });
-    HX.toast('Importing ' + name + ' (' + modeLabel + ')… (the project is only read)', 6000);
-    let st = job;
-    for (let i = 0; st.state === 'running' && i < 7200; i++) {
-      await new Promise((ok) => setTimeout(ok, 1500));
-      st = await HX.api.get('/api/daw/import?job=' + encodeURIComponent(job.job));
-    }
-    if (st.state !== 'done') throw new Error(st.error || ('the import is ' + st.state));
-    HX.log('mcp', 'import · ' + st.summary);
-    const open = await HX.dialog({ title: 'Imported ' + name, cancel: false,
-      body: [st.summary + '.', 'The new session is ' + st.session + '. What was left out or changed, and what the file type could not carry (plug-ins, instruments, automation…), is listed in IMPORT-REPORT.md beside it.'],
-      buttons: [{ label: 'Not now', value: false }, { label: 'Open it', value: true, focus: true }] });
-    if (!open) return st.session;
-    if (HX.drumKit && mode === 'full') HX.drumKit.pending = true;      /* its drum tracks get the default kit once it is open (browser.js) */
-    if (HX.api.inApp && HX.menuSession) await HX.menuSession({ op: 'open', path: st.session });
-    return st.session;
+    HX.toast('Importing ' + name + ' (' + modeLabel + ')…', 3500);
+    return await _watchImportJob(job.job, name, modeLabel, mode, job);
   };
   {
     const btnFileImp = typeof HX.$ === 'function' ? HX.$('#btnFileImportProject') : (typeof document !== 'undefined' && document.querySelector ? document.querySelector('#btnFileImportProject') : null);
@@ -5588,9 +5698,10 @@
     };
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
 
-    const callSupport = async (action) => {
+    const callSupport = async (action, extra) => {
       try {
-        const res = await HX.api.post('/api/daw/support', { action });
+        const res = await HX.api.post('/api/daw/support', { action, ...(extra || {}) });
+        if (res && typeof res.active === 'boolean') window._hxSupportActive = res.active;
         render(res);
         return res;
       } catch (e) {
@@ -5599,13 +5710,24 @@
       }
     };
 
+    const fmtLeft = (sec) => {
+      const s = Math.max(0, Number(sec) || 0);
+      if (s >= 3600) {
+        const hrs = Math.floor(s / 3600);
+        const mins = Math.floor((s % 3600) / 60);
+        return hrs + 'h ' + mins + 'm left';
+      }
+      return Math.max(1, Math.ceil(s / 60)) + 'm left';
+    };
+
     const render = (st) => {
       if (closed || !st) return;
+      window._hxSupportActive = !!st.active;
       bodyEl.replaceChildren();
       statusEl.textContent = st.error ? ('Note: ' + st.error) : '';
 
       if (st.active) {
-        const mins = Math.max(1, Math.ceil((Number(st.expires_in) || 0) / 60));
+        const modeTag = st.mode === '24h' ? '24h Live Help · ' : '';
         const codeBox = h('div', {
           style: {
             display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px',
@@ -5613,7 +5735,7 @@
           },
         },
           h('div', null,
-            h('div', { style: { fontSize: '11px', color: 'var(--tx2)', textTransform: 'uppercase', letterSpacing: '0.08em' } }, 'Share this Support Code (' + mins + 'm left)'),
+            h('div', { style: { fontSize: '11px', color: 'var(--tx2)', textTransform: 'uppercase', letterSpacing: '0.08em' } }, modeTag + 'Support Code (' + fmtLeft(st.expires_in) + ')'),
             h('div', { style: { fontSize: '22px', fontWeight: '700', fontFamily: 'var(--mono)', letterSpacing: '0.08em', color: 'var(--tx0)' } }, st.display_code || st.code)),
           h('button.btn.sm', {
             type: 'button',
@@ -5645,13 +5767,33 @@
               h('button.btn.sm', { type: 'button', onclick: () => callSupport('decline') }, 'Decline')));
           bodyEl.append(patchCard);
         } else {
-          bodyEl.append(h('div', { style: { fontSize: '12px', color: 'var(--tx2)' } }, 'Diagnostics shared (read-only). Checking for verified hotfixes every 4s…'));
+          bodyEl.append(h('div', { style: { fontSize: '12px', color: 'var(--tx2)' } },
+            st.mode === '24h'
+              ? '24-hour Live Help active: auto-streaming sanitized logs, import progress & UI errors (persists across restarts until you Disconnect).'
+              : 'Diagnostics & live logs streaming (read-only). Checking for verified hotfixes every 4s…'));
         }
+
+        const bugInput = h('input', {
+          type: 'text', placeholder: 'Describe a bug to stream directly with logs…',
+          style: { flex: '1', minWidth: '0' },
+        });
+        bodyEl.append(h('div.row', null,
+          bugInput,
+          h('button.btn.sm', {
+            type: 'button',
+            onclick: async () => {
+              const note = String(bugInput.value || '').trim();
+              if (!note) return;
+              bugInput.value = '';
+              await callSupport('bug', { message: note });
+              HX.toast('Bug report streamed to support', 2500);
+            },
+          }, 'Send Bug Note')));
 
         bodyEl.append(h('div.row', null,
           h('button.btn.sm', { type: 'button', onclick: () => callSupport('refresh') }, 'Refresh Diagnostics'),
           h('button.btn.sm', { type: 'button', onclick: () => callSupport('poll') }, 'Check Hotfix'),
-          h('button.btn.sm', { type: 'button', onclick: () => callSupport('close') }, 'Disconnect')));
+          h('button.btn.sm', { type: 'button', onclick: () => callSupport('close') }, 'Disconnect & Wipe')));
 
         if (!pollTimer) {
           pollTimer = setInterval(() => { if (!closed) callSupport('poll'); }, 4000);
@@ -5660,9 +5802,10 @@
         if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
         bodyEl.append(
           h('div', { style: { fontSize: '12px', color: 'var(--tx1)', lineHeight: '1.45' } },
-            'Share a temporary 15-minute code so Dr. Trance can pull read-only audio/engine diagnostics and optionally send an Ed25519-signed hotfix that only applies when you click Approve.'),
+            'Share a support code so Dr. Trance can livestream secret-scrubbed logs, import progress & bug reports and optionally send an Ed25519-signed hotfix that only applies when you click Approve.'),
           h('div.row', null,
-            h('button.btn.primary', { type: 'button', onclick: () => callSupport('open') }, 'Start Remote Support Session')));
+            h('button.btn.primary', { type: 'button', onclick: () => callSupport('open', { mode: '24h' }) }, 'Start 24-Hr Live Help'),
+            h('button.btn', { type: 'button', onclick: () => callSupport('open', { mode: '15m' }) }, 'Start 15-Min Session')));
       }
 
       if (st.has_backup && st.latest_backup) {
@@ -5689,6 +5832,19 @@
     document.addEventListener('keydown', onKey, true);
     HX.api.get('/api/daw/support').then(render).catch((e) => { statusEl.textContent = String(e && e.message || e); });
   };
+
+  /* Auto-resume 24h Live Help session across restarts & stream uncaught browser errors while active */
+  if (HX.api && HX.api.inApp) {
+    HX.api.get('/api/daw/support').then((st) => {
+      if (st && st.active) window._hxSupportActive = true;
+    }).catch(() => {});
+    const sendUiErr = (source, msg) => {
+      if (!window._hxSupportActive) return;
+      HX.api.post('/api/daw/support', { action: 'event', level: 'error', source, message: String(msg || '').slice(0, 800) }).catch(() => {});
+    };
+    window.addEventListener('error', (ev) => sendUiErr('js', (ev && ev.message) || 'window error'));
+    window.addEventListener('unhandledrejection', (ev) => sendUiErr('promise', (ev && ev.reason && (ev.reason.message || ev.reason)) || 'unhandled rejection'));
+  }
 
   if (HX.api.inApp) { setMode('noengine'); renderNoEngine(null); setConn(null, idleLabel()); }
   else { HX.userMock = true; setMode('demo'); setConn(null, idleLabel()); }

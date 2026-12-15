@@ -420,7 +420,7 @@ class M4LChatUIStandaloneAndPerfTests(unittest.TestCase):
 
     def test_m4l_chat_ui_gpu_scroll_no_heavy_css_and_standalone_badge(self):
         html = MCU.render_m4l_chat_html("tok-test", nonce="n1")
-        self.assertIn("Standalone Mode · Studio Engine Off (Low CPU)", html)
+        self.assertIn("DAW Companion Mode · HypnoDAW Engine Off (Low CPU)", html)
         self.assertIn("overscroll-behavior: contain;", html)
         self.assertIn("transform: translateZ(0);", html)
         self.assertIn("overflow-y: auto;", html)

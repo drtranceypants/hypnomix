@@ -413,7 +413,7 @@ class Disclosure(unittest.TestCase):
 
     def test_third_party_names_what_it_gives_notice_of(self):
         t = squash(read("THIRD_PARTY.md"))
-        self.assertIn("HypnoMix Studio: built on Ardour", t)
+        self.assertIn("HypnoDAW: built on Ardour", t)
         self.assertRegex(t, r"GNU General Public License, version 2 or later")
 
     def test_the_honesty_line_is_said_in_these_places_and_no_others(self):

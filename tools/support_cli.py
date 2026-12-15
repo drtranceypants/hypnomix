@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -115,6 +116,48 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_stream(args: argparse.Namespace) -> int:
+    code = _normalize_code(args.code)
+    tok = _admin_token(args.admin_token)
+    interval = max(2.0, float(args.interval or 4.0))
+    seq = 0
+    last_import = ""
+    last_eng_line = ""
+    print(f"Streaming live support session HX-{code[:3]}-{code[3:]} (Ctrl-C to stop)…", flush=True)
+    try:
+        while True:
+            res = _req(args.relay, "GET", f"/api/support/stream?code={code}&since={seq}", tok)
+            seq = max(seq, int(res.get("seq") or 0))
+            for ev in res.get("events") or []:
+                ts = str(ev.get("ts") or "")[-13:-5]
+                lvl = str(ev.get("level") or "info").upper()
+                src = str(ev.get("source") or "app")
+                msg = str(ev.get("message") or "")
+                print(f"[{ts}] [{lvl}:{src}] {msg}", flush=True)
+            diag = res.get("diagnostics") or {}
+            jobs = diag.get("import_jobs") or []
+            if jobs:
+                j = jobs[-1]
+                sig = f"{j.get('state')}|{j.get('step')}/{j.get('total')}|{j.get('detail')}|{j.get('error')}"
+                if sig != last_import:
+                    last_import = sig
+                    print(f"[IMPORT] {j.get('name')} ({j.get('state')}, {j.get('step')}/{j.get('total')}, {j.get('elapsed_s')}s): {j.get('detail') or j.get('error') or ''}", flush=True)
+            eng_lines = (diag.get("engine") or {}).get("log_tail") or []
+            if eng_lines and eng_lines[-1] != last_eng_line:
+                if last_eng_line in eng_lines:
+                    idx = len(eng_lines) - 1 - eng_lines[::-1].index(last_eng_line)
+                    new_lines = eng_lines[idx + 1:]
+                else:
+                    new_lines = eng_lines[-5:]
+                for ln in new_lines:
+                    print(f"[ENGINE] {ln}", flush=True)
+                last_eng_line = eng_lines[-1]
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        print("\nStopped stream.")
+        return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="HypnoDAW Remote Support Operator CLI")
     ap.add_argument("--relay", default=DEFAULT_RELAY)
@@ -136,6 +179,11 @@ def main() -> int:
     p_st = sub.add_parser("status", help="Check session & hotfix apply status")
     p_st.add_argument("code")
     p_st.set_defaults(func=cmd_status)
+
+    p_str = sub.add_parser("stream", help="Livestream logs, import progress & bug reports in real time")
+    p_str.add_argument("code")
+    p_str.add_argument("--interval", type=float, default=4.0, help="Poll interval in seconds (default: 4)")
+    p_str.set_defaults(func=cmd_stream)
 
     args = ap.parse_args()
     return int(args.func(args))

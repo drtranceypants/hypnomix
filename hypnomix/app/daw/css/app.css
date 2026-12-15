@@ -9769,3 +9769,71 @@ footer.status .ptog.gen-pill.on {
 /* While a view switch settles (about a tenth of a second), panels appear at once instead of fading/sliding:
    dozens of transitions starting together on a newly shown view cost 60–70 ms frames. */
 .view-switching *, .view-switching *::before, .view-switching *::after { transition: none !important; }
+
+/* Persistent live Import Progress card (bottom-right, above status bar) */
+.hx-import-prog {
+  position: fixed;
+  right: 16px;
+  bottom: 44px;
+  z-index: 920;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  padding: 11px 14px 12px;
+  border-radius: 10px;
+  background: var(--bg2);
+  border: 1px solid var(--acc);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  color: var(--tx0);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fs-s);
+}
+.hx-import-prog[hidden] { display: none; }
+.hx-import-prog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.hx-import-prog-title {
+  font-weight: 600;
+  color: var(--tx0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hx-import-prog-meta {
+  flex: none;
+  font: 500 11px/1 var(--mono);
+  color: var(--tx2);
+}
+.hx-import-prog-detail {
+  font-size: var(--fs-xs);
+  color: var(--tx1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hx-import-prog-track {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg4);
+  overflow: hidden;
+}
+.hx-import-prog-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--acc);
+  width: 2%;
+  transition: width 300ms linear;
+}
+.hx-import-prog-fill.is-indet {
+  width: 35%;
+  animation: hxImportSweep 1.35s ease-in-out infinite;
+}
+@keyframes hxImportSweep {
+  0%   { transform: translateX(-110%); }
+  100% { transform: translateX(310%); }
+}

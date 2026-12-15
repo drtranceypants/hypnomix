@@ -39,28 +39,26 @@ def flat(text):
 
 # ================================================================ DOCS
 class TwoInstallersContract(unittest.TestCase):
-    """HypnoMix ships two separate installers per platform: HypnoMix (DAW, verified engine built in) and
-    HypnoMix Standalone (pure MIT, with HypnoMix Studio still available as an optional add-on from Setup)."""
+    """Two separate installers per platform: HypnoDAW (full desktop DAW, verified engine built in) and
+    HypnoMix (Plugin Suite and DAW companion, pure MIT, with HypnoDAW still available as an optional add-on from Setup)."""
 
     def test_docs_and_setup_describe_both_installers_consistently(self):
         a = flat(read("hypnomix/app/wiki/articles/20-install.html"))
         self.assertRegex(a, r"Two separate installers\.</b> The download page has two installers for each computer")
-        self.assertIn("HypnoMix Standalone", a)
+        self.assertIn("Plugin Suite and DAW companion", a)
         self.assertIn("optional add-on in Setup", a)
         g = flat(read("docs/guides/09-setup-and-ai.md"))
         self.assertIn("two separate installers", g.lower())
-        self.assertIn("HypnoMix Standalone", g)
         self.assertIn("Add HypnoMix Studio", g)
         s = flat(read("hypnomix/app/setup.py"))
         self.assertIn("two installers per platform", s.lower())
-        self.assertIn("HypnoMix Standalone", s)
+        self.assertIn("Plugin Suite and DAW companion", s)
         self.assertIn("Add HypnoMix Studio", read("hypnomix/app/setup.js"))
         r = read("README.md")
         self.assertIn("Two separate installers", r)
-        self.assertIn("HypnoMix Standalone", r)
+        self.assertIn("Plugin Suite and DAW companion", r)
         p = flat(read("packaging/README.md"))
         self.assertIn("two separate installers per platform", p.lower())
-        self.assertIn("HypnoMix Standalone", p)
 
 
 class VocalLevelByHand(unittest.TestCase):

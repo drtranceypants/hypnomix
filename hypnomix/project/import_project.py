@@ -288,7 +288,7 @@ def read(path, kind, media, session_info=None):
 
 
 def convert(project, out, sr=None, kind=None, log=print, allow_outside=False, stems=None, mode="full",
-            dry_midi_stems=None, post_loop_filler=None, session_info=None):
+            dry_midi_stems=None, post_loop_filler=None, session_info=None, progress=None):
     """-> (the .ardour file, the report, a short summary line). `session_info`: a session-info text export to add to a
     .ptx or .aaf (default: the one named like it beside it, when there is one). In a stems mode it fills in the full
     session the stems are rendered from, whose tempo and markers the stems session keeps."""
@@ -326,7 +326,7 @@ def convert(project, out, sr=None, kind=None, log=print, allow_outside=False, st
         use_filler = (mode == "full" and not in_stem_tmp) if post_loop_filler is None else bool(post_loop_filler)
         f, rep, w = als2ardour.convert(
             project, out, sr, log=log, stems=stems,
-            dry_midi_stems=use_dry_stems, post_loop_filler=use_filler,
+            dry_midi_stems=use_dry_stems, post_loop_filler=use_filler, progress=progress,
         )
         n = sum(t.get("regions", 0) for t in w.song["tracks"])
         try:                                              # read back, as every other kind is
