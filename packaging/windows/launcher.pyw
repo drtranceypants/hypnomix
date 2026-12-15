@@ -81,6 +81,31 @@ def _ask_yes_no_cancel(text):
     return ctypes.windll.user32.MessageBoxW(None, text, "HypnoMix", 0x03 | 0x30)
 
 
+def _pid_is_ours(pid):
+    """On Windows, verify PID actually belongs to our bundled python.exe before taskkill (prevents killing unrelated apps after PID reuse)."""
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+        if not h:
+            return False
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = ctypes.c_ulong(len(buf))
+            ok = ctypes.windll.kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size))
+            if not ok:
+                return False
+            img = os.path.normcase(os.path.abspath(buf.value))
+            want = os.path.normcase(os.path.abspath(str(PY)))
+            want_w = os.path.normcase(os.path.abspath(str(HERE / "python" / "pythonw.exe")))
+            return img in (want, want_w)
+        finally:
+            ctypes.windll.kernel32.CloseHandle(h)
+    except Exception:
+        return False
+
+
 def _pid_alive(pid_str):
     try:
         pid = int(str(pid_str).strip())
@@ -97,7 +122,7 @@ def _pid_alive(pid_str):
             code = ctypes.c_ulong()
             ok = ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
             ctypes.windll.kernel32.CloseHandle(h)
-            return bool(ok) and code.value == 259
+            return bool(ok) and code.value == 259 and _pid_is_ours(pid)
         except Exception:
             return False
     try:

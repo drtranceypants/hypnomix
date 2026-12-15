@@ -116,5 +116,17 @@ jobs:
             echo "::error::Not published: the draft has no SHA256SUMS.txt.sig. The release stays a draft. Sign SHA256SUMS.txt offline (tools/sign_sums.py), upload the .sig, then run publish-release again for this tag."; exit 1; }
           python3 -I src/tools/sign_sums.py --verify signed/SHA256SUMS.txt --sig signed/SHA256SUMS.txt.sig || {
             echo "::error::Not published: SHA256SUMS.txt.sig does not verify against the tagged source's publisher key. The release stays a draft."; exit 1; }
-          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
-          echo "Published $TAG as the latest release."
+          # Confirm all 6 stable-named installers are present on the release and listed in the signed SHA256SUMS.txt.
+          assets=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for want in Hypnomix-mac-arm64.dmg Hypnomix-mac-intel.dmg Hypnomix-windows-setup.exe \
+                      Hypnomix-Standalone-mac-arm64.dmg Hypnomix-Standalone-mac-intel.dmg Hypnomix-Standalone-windows-setup.exe; do
+            echo "$assets" | grep -Fxq "$want" || { echo "::error::Not published: missing release asset $want"; exit 1; }
+            grep -Eq "^[0-9a-f]{64}  $want$" signed/SHA256SUMS.txt || { echo "::error::Not published: $want missing from signed SHA256SUMS.txt"; exit 1; }
+          done
+          if [[ "$TAG" == *-* ]]; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+            echo "Published pre-release $TAG (not marked latest)."
+          else
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+            echo "Published $TAG as the latest release."
+          fi

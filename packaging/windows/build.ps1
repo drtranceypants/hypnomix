@@ -102,6 +102,9 @@ if ($Edition -eq "daw") {
   if ($EngineArchive) { $FetchArgs += @("--archive", $EngineArchive) }
   & $Py @FetchArgs
   if ($LASTEXITCODE) { throw "fetch_engine_kit.py failed" }
+  # Pre-sync Lua DSP scripts into the bundled engine before packaging so the app never mutates its own install folder at runtime.
+  & $Py -c "from hypnomix.ardour import sync_studio_scripts; assert sync_studio_scripts(r'$App\engine') is not None, 'sync_studio_scripts did not recognize kit'"
+  if ($LASTEXITCODE) { throw "sync_studio_scripts failed" }
 }
 
 if ($NativePluginsDir -and (Test-Path $NativePluginsDir -PathType Container)) {

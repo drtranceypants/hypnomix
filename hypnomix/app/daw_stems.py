@@ -716,7 +716,7 @@ def start_separation_job(
                     cur.update(res)
                     cur["job_id"] = job_id
                     cur["finished_at"] = time.time()
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             with _JOBS_LOCK:
                 cur = _JOBS.get(job_id)
                 if cur is not None:

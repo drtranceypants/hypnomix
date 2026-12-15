@@ -26,6 +26,16 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
+## What's new in v2.0.5
+
+`v2.0.5` is a major cross-OS reliability, performance, and compatibility release across macOS 12.7.6 (Intel Monterey), Apple Silicon, and Windows 10/11 (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **Locked 60 FPS on large 80-track / 400-clip sessions:** eliminated per-frame `measureText` / `getComputedStyle` thrashing in Arrangement, batched Mixer `ResizeObserver` name fitting, and stopped duplicate engine poll loops on reconnect.
+- **Reliable native plug-in windows:** raised `plugin_editor_open` timeout to 20 s with state recovery, and added real-engine plugin-editor soak testing + 80-track Playwright stress gates in CI.
+- **macOS 12.7.6 Monterey & Apple Silicon polish:** fixed main-window close/reopen and double-quit handling, Safari 15.6 CSS compatibility, `MACOSX_DEPLOYMENT_TARGET=12.0` wheel resolution, and pre-signed Lua script bundling.
+- **Windows 10/11 hardening:** PID image verification before `taskkill`, Windows Defender auto-update rename retries, process-tree cleanup, symlink fallbacks, `MinVersion=10.0.17763`, and Windows CLI crash smoke testing in CI.
+- **Bug fixes across Review, Settings, Stems, Piano Roll, Step Sequencer, Looper & Remote Support:** fixed Cue Volume dB scaling, Review live apply/undo, headless stem-import pipe deadlock, Step Sequencer printed MIDI visibility, and atomic Remote Support hotfix rollback.
+
 ## What's new in v2.0.4
 
 `v2.0.4` rolls up four fix releases on top of `v2.0.0` (see [CHANGELOG.md](CHANGELOG.md)):

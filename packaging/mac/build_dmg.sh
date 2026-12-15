@@ -114,6 +114,7 @@ rm -f "$res/python/lib/python$PYVER/EXTERNALLY-MANAGED"
 rm -rf "$res/python/lib/python$PYVER/"{test,idlelib,tkinter,turtledemo,ensurepip} "$res/python/lib/"{tcl*,tk*,itcl*,thread*} 2>/dev/null || true
 
 echo "-- HypnoMix and its packages"
+export MACOSX_DEPLOYMENT_TARGET="$min_os"
 # numba/llvmlite: wheels only (newer llvmlite has no Intel Mac wheel; the resolver picks one that does)
 uv pip install --quiet --python "$py" --python-platform "$plat" --only-binary llvmlite --only-binary numba "$repo[$EXTRAS]" imageio-ffmpeg pip   # pip: Setup → Extras installs the other extras with it
 
@@ -183,6 +184,8 @@ if [ "$edition" = "daw" ]; then
   [ -n "$engine_kit" ] && fetch_args+=(--kit "$engine_kit")
   [ -n "$engine_archive" ] && fetch_args+=(--archive "$engine_archive")
   python3 "$repo/packaging/fetch_engine_kit.py" "${fetch_args[@]}"
+  # Pre-sync Lua DSP scripts into the bundled engine BEFORE codesign so the app never mutates its own signed bundle at runtime.
+  PYTHONPATH="$repo" python3 -c "from hypnomix.ardour import sync_studio_scripts; assert sync_studio_scripts('$res/engine') is not None, 'sync_studio_scripts did not recognize kit'"
   bash "$here/check_kit.sh" "$res/engine"
 fi
 

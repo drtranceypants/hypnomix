@@ -1971,6 +1971,15 @@
         d._editor.hasEditor = false;
         d._editor.open = false;
         render();
+      } else if (isNativeEnginePlugin && /abort|timeout|timed out/i.test(msg)) {
+        try {
+          const st = await callDeviceTool('plugin_editor_state', { track: t.id, plugin: pluginIndex });
+          if (st && typeof st.open === 'boolean') {
+            d._editor.open = st.open;
+            render();
+            if (st.open === nextOpen) return;
+          }
+        } catch (_e) {}
       }
       HX.toast && HX.toast(msg, 3200);
     } finally {
@@ -2023,6 +2032,16 @@
           d._editor.hasEditor = false;
           d._editor.open = false;
         } else {
+          if (/abort|timeout|timed out/i.test(msg)) {
+            try {
+              const st = await callDeviceTool('plugin_editor_state', { track: t.id, plugin: pluginIndex });
+              if (st && typeof st.open === 'boolean') {
+                d._editor.open = st.open;
+                render();
+                if (st.open) return;
+              }
+            } catch (_e) {}
+          }
           HX.toast && HX.toast(msg, 3200);
         }
       } finally {

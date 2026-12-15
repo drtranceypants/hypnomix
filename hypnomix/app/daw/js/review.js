@@ -1632,8 +1632,18 @@
     const p = R.abPlay;
     const pick = (s) => (s === 'C' && p.c ? p.c : (s === 'B' ? p.b : p.a));
     const from = pick(p.side), to = pick(side);
-    if (from !== to && !from.paused) { to.currentTime = from.currentTime; from.pause(); to.play(); }
-    else if (to.paused) to.play(); else { to.pause(); }
+    if (from !== to && !from.paused) {
+      const targetT = from.currentTime;
+      if (to.readyState >= 1) {
+        try { to.currentTime = targetT; } catch (_) {}
+      } else {
+        to.addEventListener('loadedmetadata', () => { try { to.currentTime = targetT; } catch (_) {} }, { once: true });
+      }
+      from.pause();
+      const pr = to.play(); if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+    } else if (to.paused) {
+      const pr = to.play(); if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+    } else { to.pause(); }
     p.side = side; draw();
     HX.emit('review', { what: 'ab', side });
   }
@@ -2468,7 +2478,7 @@
     if (map[k]) { e.preventDefault(); e.stopImmediatePropagation(); map[k](); }
   }
 
-  HX.realReview = { render, scan, select, key, applyAll, paintSpectrum, spectrumSummary, refresh: (force) => refresh(force), leave: () => { R.moreOpen = false; stopAB(); if (R.flip || R.want) unflip().then(() => draw()); }, reset: () => { stopAB(); R.flip = null; R.blind = null; R.ab = null; R.st = null; R.data = null; R.confirm = null; R.moreOpen = false; R.err = ''; R.openGroups = {}; R.amounts = {}; R.groupAmounts = {}; R.itemOverrides = {}; R.liveApplied = {}; R.liveSnapSaved = false; } };
+  HX.realReview = { render, scan, select, key, applyAll, applyLive, undoLive, paintSpectrum, spectrumSummary, refresh: (force) => refresh(force), leave: () => { R.moreOpen = false; stopAB(); if (R.flip || R.want) unflip().then(() => draw()); }, reset: () => { stopAB(); R.flip = null; R.blind = null; R.ab = null; R.st = null; R.data = null; R.confirm = null; R.moreOpen = false; R.err = ''; R.openGroups = {}; R.amounts = {}; R.groupAmounts = {}; R.itemOverrides = {}; R.liveApplied = {}; R.liveSnapSaved = false; } };
 })();
 
 /* Hypnomix · the review loop as a view: Scan → findings → A/B → Approve / Skip / Change →
@@ -3699,7 +3709,7 @@
             amount: pct,
             compact: true,
             previewFn: (v) => v + '%',
-            onCommit: (v, redraw) => setMockItemPct(f, v, redraw),
+            onCommit: (v, redraw) => setMockItemPct(f, v, null, null, redraw),
           }))
       : null;
     return h('div.rv-row' + (i === cur ? '.on' : ''), { onclick: () => select(i) },
@@ -4300,8 +4310,8 @@
       if (n > 0) apply();
       return n;
     },
-    applyLive: (ids, strength) => (real() ? applyLive(ids, strength) : applyMockLive(ids || S.findings.filter((f) => f.status === 'approved' || f.status === 'changed'), strength)),
-    undoLive: (ids, all) => (real() ? undoLive(ids, all) : undoMockLive(ids, all)),
+    applyLive: (ids, strength) => (real() ? (HX.realReview && HX.realReview.applyLive ? HX.realReview.applyLive(ids, strength) : null) : applyMockLive(ids || S.findings.filter((f) => f.status === 'approved' || f.status === 'changed'), strength)),
+    undoLive: (ids, all) => (real() ? (HX.realReview && HX.realReview.undoLive ? HX.realReview.undoLive(ids, all) : null) : undoMockLive(ids, all)),
     toggleAB: (i) => {
       if (!S.findings || !S.findings[i]) return null;
       select(i);

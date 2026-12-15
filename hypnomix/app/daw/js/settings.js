@@ -200,14 +200,14 @@
   const LAUNCH_QUANTS = ['None', '8 Bars', '4 Bars', '2 Bars', '1 Bar', '1/2', '1/4', '1/8', '1/16', '1/32'];
   const QUANT_LABEL_TO_CODE = {
     'None': 'none', '8 Bars': '8bars', '4 Bars': '4bars', '2 Bars': '2bars',
-    '1 Bar': 'bar', '1/2': 'half', '1/4': 'beat', '1/8': 'eighth', '1/16': 'sixteenth', '1/32': 'sixteenth',
+    '1 Bar': 'bar', '1/2': 'half', '1/4': 'beat', '1/8': 'eighth', '1/16': 'sixteenth', '1/32': 'thirtysecond',
   };
 
   function defaultSettings() {
     const isWin = typeof navigator !== 'undefined' && /Win/i.test(navigator.platform || navigator.userAgent || '');
     return {
       audio: {
-        backend: isWin ? 'WASAPI' : 'CoreAudio',
+        backend: isWin ? 'PortAudio' : 'CoreAudio',
         input_device: 'None',
         output_device: 'Default',
         headphone_device: 'Default',
@@ -566,7 +566,16 @@
     if (!canSwapLive()) return false;
     const cur = state.settings.audio;
     const app = state.appliedAudio || cur;
-    return LIVE_SWAP_AUDIO_KEYS.some((k) => String(cur[k]) !== String(app[k]));
+    if (LIVE_SWAP_AUDIO_KEYS.some((k) => String(cur[k]) !== String(app[k]))) return true;
+    // Also need live swap if the running engine fell back to a different output device
+    // (e.g. a saved Bluetooth device was offline at launch and is now connected).
+    const wantOut = String(cur.output_device || '').trim();
+    const activeOut = String(state.activeOutputDevice || '').trim();
+    if (wantOut && wantOut.toLowerCase() !== 'default' && wantOut.toLowerCase() !== 'none'
+        && activeOut && wantOut.toLowerCase() !== activeOut.toLowerCase()) {
+      return true;
+    }
+    return false;
   }
 
   function isAudioRestartNeeded() {
@@ -623,6 +632,9 @@
     }
     if (typeof data.restart_required === 'boolean') {
       state.serverRestartRequired = data.restart_required;
+    }
+    if (typeof data.active_output_device === 'string') {
+      state.activeOutputDevice = data.active_output_device;
     }
     syncExternalModulesFromState();
   }
@@ -688,6 +700,9 @@
         }
         if (res.latency) state.serverLatency = clone(res.latency);
         if (Array.isArray(res.devices)) state.devices = res.devices.slice();
+        if (typeof res.active_output_device === 'string') {
+          state.activeOutputDevice = res.active_output_device;
+        }
         if (typeof res.restart_required === 'boolean') {
           state.serverRestartRequired = res.restart_required;
         } else if (options.restart) {
@@ -790,7 +805,7 @@
         HX.cueMon.configure({
           soloMode: m.solo_mode,
           cueOutPair: state.settings.audio.cue_out_pair,
-          cueVolume: m.cue_volume,
+          cueVolume: cueFracToDb(m.cue_volume),
           metronomeOutput: m.metronome_output,
           dimDb: m.dim_db,
           inputMonitoringDefault: m.input_monitoring_default,
@@ -879,12 +894,18 @@
     return { bypassedCount: names.length, savedMs: Math.round(saved * 10) / 10, names };
   }
 
+  function cueFracToDb(frac) {
+    const f = Number(frac);
+    if (!isFinite(f) || f <= 0.001) return -48;
+    return Math.max(-48, Math.min(6, 20 * Math.log10(f)));
+  }
+
   function pushCueMonUpdate(patch) {
     const m = state.settings.monitoring;
     if (HX.cueMon) {
       if (patch.solo_mode !== undefined && typeof HX.cueMon.setSoloMode === 'function') HX.cueMon.setSoloMode(patch.solo_mode);
       if (patch.cue_out_pair !== undefined && typeof HX.cueMon.setCueOutPair === 'function') HX.cueMon.setCueOutPair(patch.cue_out_pair);
-      if (patch.cue_volume !== undefined && typeof HX.cueMon.setCueVolume === 'function') HX.cueMon.setCueVolume(patch.cue_volume);
+      if (patch.cue_volume !== undefined && typeof HX.cueMon.setCueVolume === 'function') HX.cueMon.setCueVolume(cueFracToDb(patch.cue_volume));
       if (patch.metronome_output !== undefined && typeof HX.cueMon.setMetronomeOutput === 'function') HX.cueMon.setMetronomeOutput(patch.metronome_output);
       if (patch.dim_db !== undefined && typeof HX.cueMon.setDimDb === 'function') HX.cueMon.setDimDb(patch.dim_db);
       if (patch.mono !== undefined && typeof HX.cueMon.setMono === 'function') HX.cueMon.setMono(!!patch.mono);
@@ -892,24 +913,28 @@
         HX.cueMon.setDefaultInputMonitoring(patch.input_monitoring_default);
       }
       if (typeof HX.cueMon.configure === 'function') {
-        HX.cueMon.configure({
+        const cfg = {
           soloMode: m.solo_mode,
           cueOutPair: state.settings.audio.cue_out_pair,
-          cueVolume: m.cue_volume,
+          cueVolume: cueFracToDb(m.cue_volume),
           metronomeOutput: m.metronome_output,
           dimDb: m.dim_db,
-          mono: state.masterMono,
           inputMonitoringDefault: m.input_monitoring_default,
-        });
+        };
+        if (patch.mono !== undefined) cfg.mono = !!patch.mono;
+        HX.cueMon.configure(cfg);
       }
     }
     if (patch.mono !== undefined) {
+      state.masterMono = !!patch.mono;
       if (HX.S && HX.S.ui) HX.S.ui.mono = !!patch.mono;
-      const monoBtn = qs('#btnMono');
-      if (monoBtn && monoBtn.classList) {
-        monoBtn.classList.toggle('on', !!patch.mono);
-        monoBtn.setAttribute('aria-pressed', String(!!patch.mono));
-      }
+      ['#btnMono', '#btnMonMono', '#btnTopMono'].forEach((sel) => {
+        const monoBtn = qs(sel);
+        if (monoBtn && monoBtn.classList) {
+          monoBtn.classList.toggle('on', !!patch.mono);
+          monoBtn.setAttribute('aria-pressed', String(!!patch.mono));
+        }
+      });
     }
     emit('cue-mon-config', {
       soloMode: m.solo_mode,
@@ -962,8 +987,9 @@
     if (p.use_vst3) formats.push('vst3');
     if (p.use_vst2) formats.push('vst');
     if (p.use_lv2) formats.push('lv2');
+    const isWin = typeof navigator !== 'undefined' && /Win/i.test(navigator.platform || navigator.userAgent || '');
     /* Engine partial rescan overwrites the other format's persisted cache; always include both AU and VST3 when scanning on macOS */
-    const reqFormats = (formats.includes('au') || formats.includes('vst3'))
+    const reqFormats = (!isWin && (formats.includes('au') || formats.includes('vst3')))
       ? Array.from(new Set(formats.concat(['au', 'vst3'])))
       : formats;
     state.rescanningPlugins = true;

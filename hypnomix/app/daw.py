@@ -3355,9 +3355,12 @@ class Engine:
                 argv += ["--", str(sp.parent), sp.stem]
             self._say("$ " + " ".join(shlex.quote(a) for a in argv))
             try:
-                # App's Lua copy deliberately wins over the copy CI bundled in the kit (app and Lua ship together).
-                from hypnomix.ardour import sync_studio_scripts
-                sync_studio_scripts(b, ignore_errors=True)
+                # Sync Lua scripts into mutable engine kits, but never mutate a signed macOS .app/Contents/ bundle at runtime.
+                _b_parts = Path(b).resolve().parts
+                _in_signed_app = any(p.endswith(".app") for p in _b_parts) and "Contents" in _b_parts
+                if not _in_signed_app:
+                    from hypnomix.ardour import sync_studio_scripts
+                    sync_studio_scripts(b, ignore_errors=True)
             except Exception:
                 pass
             try:
@@ -3528,6 +3531,14 @@ class Engine:
         try:
             if os.name == "nt":
                 if sig == getattr(signal, "SIGKILL", 9):
+                    try:
+                        from hypnomix.core import tools as _tools
+                        subprocess.run(
+                            ["taskkill", "/T", "/F", "/PID", str(p.pid)],
+                            capture_output=True, timeout=5, **_tools.no_window_kwargs(),
+                        )
+                    except Exception:
+                        pass
                     p.kill()
                 else:
                     ctrl_break = getattr(signal, "CTRL_BREAK_EVENT", None)
@@ -4371,7 +4382,8 @@ class Engine:
 
     def _start_macos_output_watcher(self, gen, interval_sec=2.5):
         """Follow macOS System Settings -> Sound -> Output changes (e.g. plugging/unplugging 3.5mm
-        headphones on Intel or Apple Silicon Macs) when Studio Output Device is set to 'Default'."""
+        headphones) when Output Device is 'Default', AND auto-reconnect/fall back when a saved
+        Bluetooth/external output device connects or disconnects."""
         if sys.platform != "darwin" or self.dummy:
             return
 
@@ -4384,16 +4396,38 @@ class Engine:
                     cur_active = str(getattr(self, "_active_output_device", "") or "").strip()
                 try:
                     audio_cfg = daw_audio.load_studio_settings().get("audio", {})
-                    if str(audio_cfg.get("output_device") or "Default").strip().lower() != "default":
-                        continue
-                    sys_out = str(default_output(refresh=True) or "").strip()
-                    if not sys_out or sys_out.lower() == cur_active.lower():
-                        continue
-                    swapped, err, missing = audio_live_swap({**audio_cfg, "output_device": "Default"})
-                    if swapped:
-                        self._say(f'(macOS default output changed: "{cur_active}" → "{sys_out}")')
-                    elif err and not missing:
-                        self._say(f'(macOS default output change to "{sys_out}" failed: {err})')
+                    saved_out = str(audio_cfg.get("output_device") or "Default").strip()
+                    if saved_out.lower() == "default":
+                        sys_out = str(default_output(refresh=True) or "").strip()
+                        if not sys_out or sys_out.lower() == cur_active.lower():
+                            continue
+                        swapped, err, missing = audio_live_swap({**audio_cfg, "output_device": "Default"})
+                        if swapped:
+                            self._say(f'(macOS default output changed: "{cur_active}" → "{sys_out}")')
+                        elif err and not missing:
+                            self._say(f'(macOS default output change to "{sys_out}" failed: {err})')
+                    elif saved_out.lower() != "none":
+                        raw_ca = daw_audio._ca_list_raw_devices()
+                        if not raw_ca:
+                            continue
+                        saved_online = any(
+                            d.get("out_streams", 0) > 0 and str(d.get("name") or "").strip().lower() == saved_out.lower()
+                            for d in raw_ca
+                        )
+                        if saved_online and cur_active.lower() != saved_out.lower():
+                            swapped, err, missing = audio_live_swap(audio_cfg)
+                            if swapped:
+                                self._say(f'(Bluetooth/external output reconnected: "{cur_active}" → "{saved_out}")')
+                            elif err and not missing:
+                                self._say(f'(Bluetooth/external output reconnect to "{saved_out}" failed: {err})')
+                        elif not saved_online and cur_active.lower() == saved_out.lower():
+                            fb_out = str(default_output(refresh=True) or "").strip()
+                            if fb_out and fb_out.lower() != cur_active.lower():
+                                swapped, err, missing = audio_live_swap({**audio_cfg, "output_device": fb_out})
+                                if swapped:
+                                    with self.lock:
+                                        self.notice = f'"{saved_out}" disconnected — automatically switched audio output to "{fb_out}".'
+                                    self._say(f'(Output "{saved_out}" disconnected → "{fb_out}")')
                 except Exception:
                     pass
 
@@ -6852,21 +6886,33 @@ def audio_live_swap(audio_cfg):
         txt = _tool_text(res)
         if _NO_TOOL.search(txt or ""):
             return False, "", True
-        if sys.platform == "darwin" and out_dev and _SAMPLE_RATE_ERR_RE.search(txt or ""):
+        if sys.platform == "darwin" and out_dev:
             raw_target = daw_audio._strip_bridge_prefix(out_dev) if hasattr(daw_audio, "_strip_bridge_prefix") else out_dev
-            native_sr = daw_audio.device_native_sample_rate(raw_target) or 44100
-            retry_args = dict(args)
-            retry_args["sample_rate"] = int(native_sr)
-            retry_args["buffer_size"] = max(int(retry_args.get("buffer_size") or 256), 512)
-            try:
-                res2 = ENGINE.call("tools/call", {"name": AUDIO_SWAP_TOOL, "arguments": retry_args}, timeout=25) or {}
-                if not res2.get("isError"):
-                    res = res2
-                    txt = ""
-                else:
-                    txt = _tool_text(res2) or txt
-            except Exception:
-                pass
+            retry_args = None
+            if _SAMPLE_RATE_ERR_RE.search(txt or ""):
+                native_sr = daw_audio.device_native_sample_rate(raw_target) or 44100
+                retry_args = dict(args)
+                retry_args["sample_rate"] = int(native_sr)
+                retry_args["buffer_size"] = max(int(retry_args.get("buffer_size") or 256), 512)
+            elif out_dev.startswith("HypnoMix Out ("):
+                # Newly created CoreAudio Bluetooth aggregate bridges can take ~250 ms to propagate
+                # to the running engine's HAL device list; wait briefly and retry once.
+                time.sleep(0.35)
+                native_sr = daw_audio.device_native_sample_rate(raw_target) or 44100
+                retry_args = dict(args)
+                if not retry_args.get("sample_rate") or int(retry_args["sample_rate"]) != int(native_sr):
+                    retry_args["sample_rate"] = int(native_sr)
+                retry_args["buffer_size"] = max(int(retry_args.get("buffer_size") or 256), 512)
+            if retry_args is not None:
+                try:
+                    res2 = ENGINE.call("tools/call", {"name": AUDIO_SWAP_TOOL, "arguments": retry_args}, timeout=25) or {}
+                    if not res2.get("isError"):
+                        res = res2
+                        txt = ""
+                    else:
+                        txt = _tool_text(res2) or txt
+                except Exception:
+                    pass
         if res.get("isError"):
             return False, txt or "the engine refused the audio device", False
     with ENGINE.lock:
@@ -6877,7 +6923,7 @@ def audio_live_swap(audio_cfg):
         ENGINE._sample_rate_fallback_tried = False
         if out_dev:
             ENGINE._active_output_device = daw_audio._strip_bridge_prefix(out_dev) if hasattr(daw_audio, "_strip_bridge_prefix") else out_dev
-        if ENGINE.notice and "automatically switched" in ENGINE.notice:
+        if ENGINE.notice and ("automatically switched" in ENGINE.notice or "not connected" in ENGINE.notice):
             ENGINE.notice = ""
     return True, "", False
 
@@ -7205,7 +7251,7 @@ def handle_post(path, body):
         act = str((body or {}).get("action") or "status").strip().lower()
         try:
             if act == "open":
-                return 200, RS.SESSION.open(engine=ENGINE)
+                return 200, getattr(RS.SESSION, "open")(engine=ENGINE)
             if act == "refresh":
                 return 200, RS.SESSION.refresh_diagnostics(engine=ENGINE)
             if act == "poll":
@@ -7239,7 +7285,16 @@ def handle_post(path, body):
         if isinstance(rec_patch, dict) and any(k in rec_patch for k in ("file_type", "bit_depth", "create_fades")) \
                 and body.get("restart") is not True and ENGINE.state == "running":
             record_format = ENGINE.restore_record_format(saved if isinstance(saved, dict) else None)
-        if body.get("live_swap") is True and isinstance(patch.get("audio"), dict):
+        want_live_swap = body.get("live_swap") is True
+        if not want_live_swap and isinstance(patch.get("audio"), dict) and ENGINE.state == "running" and body.get("restart") is not True:
+            # If the running engine fell back to a different device (e.g. Bluetooth was offline at boot)
+            # and the user clicks Save after connecting it, always attempt the live swap.
+            cur_saved_audio = daw_audio.load_studio_settings().get("audio", {})
+            want_out = str(cur_saved_audio.get("output_device") or "Default").strip()
+            active_out = str(getattr(ENGINE, "_active_output_device", "") or "").strip()
+            if want_out.lower() not in ("", "default", "none") and active_out and want_out.lower() != active_out.lower():
+                want_live_swap = True
+        if want_live_swap and isinstance(patch.get("audio"), dict):
             swapped_live, engine_error, missing = audio_live_swap(daw_audio.load_studio_settings().get("audio", {}))
             if missing and body.get("restart") is not True:
                 # If the engine fell back to the silent Dummy backend and there are no unsaved edits,
@@ -7972,11 +8027,24 @@ def external_projects_handle(body):
                     if audio_folder is not None and audio_folder != p and audio_folder.is_dir():
                         _copy_project_audio_capped(audio_folder, dest_dir, p, budget)
             else:
-                os.symlink(str(p), str(dest_target))
-                if audio_folder is not None and audio_folder != p and audio_folder.is_dir():
-                    proj_link = dest_dir / "Project Folder"
-                    if not proj_link.exists() and not proj_link.is_symlink():
-                        os.symlink(str(audio_folder), str(proj_link))
+                try:
+                    os.symlink(str(p), str(dest_target), target_is_directory=p.is_dir())
+                    if audio_folder is not None and audio_folder != p and audio_folder.is_dir():
+                        proj_link = dest_dir / "Project Folder"
+                        if not proj_link.exists() and not proj_link.is_symlink():
+                            os.symlink(str(audio_folder), str(proj_link), target_is_directory=True)
+                except OSError:
+                    # Windows without Developer Mode / admin privileges cannot create symlinks: fall back to copy
+                    if dest_target.is_symlink():
+                        dest_target.unlink(missing_ok=True)
+                    mode = "copy"
+                    budget = {"remaining": EXTERNAL_COPY_CAP_BYTES}
+                    if p.is_dir():
+                        _copy_package_capped(p, dest_target, budget)
+                    else:
+                        _copy_or_link_file(p, dest_target, budget)
+                        if audio_folder is not None and audio_folder != p and audio_folder.is_dir():
+                            _copy_project_audio_capped(audio_folder, dest_dir, p, budget)
 
             target_or_source = str(p) if (mode == "link" and openable) else str(dest_target)
             entry = {

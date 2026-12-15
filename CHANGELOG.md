@@ -5,6 +5,18 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-12-15
+
+Stability, heavy-session performance, and cross-OS (macOS 12.7.6 Intel Monterey, Apple Silicon, Windows 10/11) reliability release.
+
+### Fixed
+- **80-track / 400-clip UI performance (`arrange.js`, `mixer.js`, `assistant.js`, `store.js`):** cached canvas text measurements with binary-search truncation (`measureTextWidth`/`fitClipLabel`), cached `--mono` fonts in `readColors()`, batched `drawRealWave()` fills, removed per-note `clientWidth` layout reads, added zero-alloc fast paths in `HX.preview`, batched `ResizeObserver` name fitting in Mixer strips, and switched large clip selections + unknown track lookups to `Set`-backed O(1) caches.
+- **Engine polling & plugin editor reliability (`live.js`, `mcp.js`, `devices.js`):** added generation tokens to `tick`, `refreshLoop`, and `devLoop` so reconnects/visibility changes never spawn duplicate polling loops; raised `plugin_editor_open` timeout to 20 s with `plugin_editor_state` recovery on abort.
+- **macOS 12.7.6 Monterey & Apple Silicon compatibility (`Hypnomix.swift`, `build_dmg.sh`, `app.css`, `settings.css`, `modular_plugin.css`, `gain_staging.css`):** fixed main-window `isReleasedWhenClosed = false` + `applicationShouldHandleReopen` and double-quit hang; exported `MACOSX_DEPLOYMENT_TARGET=12.0` before wheel installs; pre-synced bundled Lua DSP scripts before `codesign` (never mutating signed `.app` bundles at runtime); fixed Safari 15.6 unitless SVG `r` rules, undefined CSS tokens (`--topbar-h`, `--err`, `--ac`, `--ln0`), and modal/context-menu/tooltip `z-index` layering.
+- **Windows 10/11 reliability & installer hardening (`launcher.pyw`, `hypnomix.iss`, `build.ps1`, `update.py`, `daw.py`, `daw_audio.py`, `measure.py`, `installers.yml`):** verified PID image path via `QueryFullProcessImageNameW` before `taskkill`; added `MinVersion=10.0.17763` and `CloseApplications=force`; added Windows Defender rename retry in auto-updater and `taskkill /T /F` process-tree cleanup; added Windows symlink fallback in External Projects; fixed Windows `use_au` / `PortAudio` defaults and `ffmpeg` `no_window_kwargs`; enabled Windows CLI crash smoke test in CI.
+- **Review, Settings, Stems, Step Sequencer, Piano Roll, Looper & Remote Support (`review.js`, `settings.js`, `stem_import.py`, `daw_stems.py`, `step_sequencer.js`, `pianoroll.js`, `looper_view.js`, `remote_support.py`, `store.js`, `core/tools.py`):** fixed `applyLive`/`undoLive` `ReferenceError` and Safari 15.6 `playAB()` `InvalidStateError`; fixed Settings Cue Volume fraction-to-dB conversion and `1/32` Launch Quantization; fixed headless stem-import pipe deadlock and `SystemExit` stuck jobs; fixed Step Sequencer printed MIDI note schema, Piano Roll right-to-left velocity ramp, Looper hold-to-delete countdown ring, atomic Remote Support hotfix rollback, CSP inline handler in Store, and non-dict `ffprobe` fallback.
+- **Release & CI gates (`tests.yml`, `installers.yml`, `publish-release.yml`, `test_daw_heavy_load_stress_browser.py`, `test_daw_engine_plugin_soak.py`):** added 80-track/400-clip Playwright performance gate and live engine plugin-editor soak test; hardened `installers.yml` against overwriting published releases and verified all 6 stable-named installers + signed `SHA256SUMS.txt` in `publish-release.yml`.
+
 ## [2.0.4] - 2026-12-14
 
 Feature & supportability release adding opt-in **Remote Support** (Tier 1 read-only diagnostics + Tier 2 Ed25519-signed remote hotfixes with 1-click approval and revert).

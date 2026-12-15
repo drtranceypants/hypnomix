@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import platform
+import secrets
 import re
 import shutil
 import subprocess
@@ -357,38 +358,64 @@ def apply_hotfix_bundle(
     b_dir.mkdir(parents=True, exist_ok=True)
 
     payload: dict[str, bytes] = parsed["_payload"]
-    backup_records: list[dict[str, Any]] = []
-    applied: list[str] = []
-
+    # Pre-validate ALL target paths and symlinks before touching disk
+    validated: list[tuple[str, Path, bytes]] = []
     for rel, content in payload.items():
         dest = (pkg_root / rel).resolve()
         if pkg_root not in dest.parents:
             raise ValueError(f"path escape blocked: {rel}")
         if dest.is_symlink():
             raise ValueError(f"refusing to overwrite symlink: {rel}")
+        validated.append((rel, dest, content))
 
-        existed = dest.is_file()
-        if existed:
-            b_file = b_dir / rel
-            b_file.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(dest, b_file)
-        backup_records.append({"path": rel, "existed": existed})
+    backup_records: list[dict[str, Any]] = []
+    applied: list[str] = []
+    try:
+        for rel, dest, content in validated:
+            existed = dest.is_file()
+            if existed:
+                b_file = b_dir / rel
+                b_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, b_file)
+            backup_records.append({"path": rel, "existed": existed})
 
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(f".{dest.name}.hotfix.tmp")
-        tmp.write_bytes(content)
-        os.replace(tmp, dest)
-        applied.append(rel)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(f".{dest.name}.{secrets.token_hex(4)}.hotfix.tmp")
+            try:
+                tmp.write_bytes(content)
+                os.replace(tmp, dest)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            applied.append(rel)
 
-        # Clear stale bytecode cache for patched .py files
-        if dest.suffix == ".py":
-            pycache = dest.parent / "__pycache__"
-            if pycache.is_dir():
-                for pyc in pycache.glob(f"{dest.stem}.*.pyc"):
+            # Clear stale bytecode cache for patched .py files
+            if dest.suffix == ".py":
+                pycache = dest.parent / "__pycache__"
+                if pycache.is_dir():
+                    for pyc in pycache.glob(f"{dest.stem}.*.pyc"):
+                        try:
+                            pyc.unlink()
+                        except OSError:
+                            pass
+    except BaseException:
+        # Roll back any already-applied files so a mid-loop failure never leaves a half-patched app
+        for rec in reversed(backup_records):
+            rel = rec["path"]
+            dest = (pkg_root / rel).resolve()
+            if rec["existed"]:
+                b_file = b_dir / rel
+                if b_file.is_file():
                     try:
-                        pyc.unlink()
+                        shutil.copy2(b_file, dest)
                     except OSError:
                         pass
+            else:
+                try:
+                    dest.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        raise
 
     atomic.write_json(b_dir / "backup-manifest.json", {
         "id": b_dir.name,

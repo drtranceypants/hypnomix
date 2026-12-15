@@ -86,6 +86,8 @@ def media_info(path, timeout=60):
                                 "sample_rate,width,height", "-of", "json", "-i", str(path)], capture_output=True, text=True,
                                encoding="utf-8", errors="replace", timeout=timeout, **no_window_kwargs())
             d = json.loads(r.stdout or "{}")
+            if not isinstance(d, dict):
+                raise ValueError("ffprobe output is not a JSON object")
             try:
                 out["duration"] = float((d.get("format") or {}).get("duration"))
             except (TypeError, ValueError):

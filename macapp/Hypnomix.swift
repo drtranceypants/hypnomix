@@ -307,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.title = "HypnoMix"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentView = web
         window.center()
@@ -788,10 +789,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // So: ask the server (GET /api/daw/state "dirty"); if it is, offer Save / Don't Save / Cancel; then stop the server
     // and WAIT for it to exit (it stops the engine first, up to about 15 s) before the app itself quits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if quitting { return .terminateLater }
+        let stop = { self.stopServer { NSApp.reply(toApplicationShouldTerminate: true) } }
+        if quitting {
+            if forceQuit { stop(); return .terminateLater }
+            return .terminateCancel
+        }
         guard let p = server, p.isRunning else { return .terminateNow }        // a server this app did not start is left running
         quitting = true
-        let stop = { self.stopServer { NSApp.reply(toApplicationShouldTerminate: true) } }
         if forceQuit { stop(); return .terminateLater }
         // HypnoMix Studio is an add-on, so the engine can be running in any window of this app: ask the server every time.
         // A test build that carries the engine (dawMode) also asks when the server does not answer; an ordinary window does not nag.
@@ -816,6 +820,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationWillTerminate(_ note: Notification) { voice?.stop(deliver: false); server?.terminate() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { window?.makeKeyAndOrderFront(nil) }
+        return true
+    }
 
     /// Ends the server this app started and calls `done` on the main queue once it has exited (after 25 s it is killed).
     func stopServer(_ done: @escaping () -> Void) {
@@ -1183,7 +1191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func importProject() {
         let panel = NSOpenPanel()
         panel.title = "Import Project"
-        panel.message = "Choose a project from another DAW: a .als set, a .band GarageBand project, a .logicx project, a .dawproject file, a .rpp project, or a .mid file (.ptx/.aaf with the HypnoMix Studio add-on). It is only read."
+        panel.message = "Choose a project from another DAW: a .als set, a .band project package, a .logicx project, a .dawproject file, a .rpp project, or a .mid file (.ptx/.aaf with the HypnoMix Studio add-on). It is only read."
         panel.prompt = "Import"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true

@@ -87,8 +87,8 @@
 }
 
 .hx-gs-pill.hot {
-  border-color: var(--err, #ef4444);
-  color: var(--err, #ef4444);
+  border-color: var(--bad, #ef4444);
+  color: var(--bad, #ef4444);
 }
 
 .hx-gs-pill.ok {
@@ -172,7 +172,7 @@
 }
 
 .hx-gs-bar-fill.hot {
-  background: var(--err, #ef4444);
+  background: var(--bad, #ef4444);
 }
 
 .hx-gs-bar-fill.low {

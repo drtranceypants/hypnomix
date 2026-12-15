@@ -57,6 +57,8 @@ LEVEL_OUTLIER_DB = 2.0
 LEVEL_SHARE_MAX = 0.20
 LEVEL_MAX_DB = 4.0
 VIBRATO_KEEP_MIN = 0.90
+VIBRATO_KEEP_MIN_BIG = 0.80  # intentional >25c half-step shifts (allow_bigger=True) have slightly higher pitch-tracker variance on short notes
+SLIDE_STD_C = 55.0        # middle-60% pitch std >= this is an expressive vocal slide/scoop, not a sustained out-of-tune note
 RAMP_S = 0.08             # every pitch move glides in and out over about this long
 GAIN_RAMP_S = 0.03
 VOCODER_XFADE_S = 0.015   # the phase-vocoder fallback joins the dry and the shifted audio over this long (short: no two-pitch beating)
@@ -262,7 +264,93 @@ def _unpitched_runs(mono, sr, midi, dt, floor_db):
     return out
 
 
-def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural"):
+def _body_std_cents(body):
+    b = np.asarray(body, float)
+    L = len(b)
+    mid = b[int(L * 0.2): max(int(L * 0.2) + 2, int(L * 0.8))]
+    ok = mid[np.isfinite(mid)]
+    if len(ok) < 4:
+        return 0.0
+    return round(float(np.std(ok) * 100.0), 1)
+
+
+_MIXED_VOCAL_BUS_RE = __import__("re").compile(
+    r"(?:vocal\s*bus|vox[\s_-]*bus|vocals?[\s_&+-]+harmon(?:y|ies)|vox[\s_-]*harm|lead[\s_&+-]+harmon(?:y|ies)|full[\s_-]*vocals?[\s_-]*harmon(?:y|ies))",
+    __import__("re").I,
+)
+
+
+def mixed_vocal_bus_warning(name_or_path):
+    """Return a plain warning if a track/clip name indicates a mixed vocal + harmony bus."""
+    text = Path(str(name_or_path or "")).stem if name_or_path else ""
+    if text and _MIXED_VOCAL_BUS_RE.search(text):
+        return (
+            "Mixed vocal + harmony bus detected: monophonic pitch-shifting this clip will also shift "
+            "baked backing harmonies. Tune the isolated lead vocal track instead."
+        )
+    return None
+
+
+def flag_harmony_clashes(notes, harmony_wavs, *, min_rms_db=-55.0):
+    """Flag pitched notes that clash by a minor 2nd / minor 9th against active backing harmony stems.
+
+    An in-scale lead note (e.g. F#3 in Gb major) can still clash a half-step against a backing
+    harmony singing F4; marking it as a human decision ('ask') surfaces it for review.
+    """
+    if not notes or not harmony_wavs:
+        return 0
+    harm_tracks = []
+    for hp in harmony_wavs:
+        try:
+            hy, hsr = _load(hp)
+            hmono = hy.mean(1)
+            hmidi, hdt = _track(hmono, hsr)
+            harm_tracks.append((Path(str(hp)).stem, hmono, hsr, hmidi, hdt))
+        except Exception:
+            continue
+    if not harm_tracks:
+        return 0
+    flagged = 0
+    for row in notes:
+        if row.get("is_breath_or_sibilance") or row.get("action") == "alone":
+            continue
+        centre = row.get("centre")
+        if centre is None or not np.isfinite(centre):
+            continue
+        t0, t1 = float(row["t0"]), float(row["t1"])
+        if t1 - t0 < ORNAMENT_S:
+            continue
+        lead_r = int(round(centre))
+        lead_pc = lead_r % 12
+        for hname, hmono, hsr, hmidi, hdt in harm_tracks:
+            a, b = int(t0 * hsr), int(t1 * hsr)
+            if b <= a or a >= len(hmono):
+                continue
+            seg = hmono[a:min(b, len(hmono))]
+            if _rms_db(seg) < min_rms_db:
+                continue
+            k0, k1 = int(t0 / hdt), int(t1 / hdt)
+            hseg = hmidi[k0:min(k1, len(hmidi))]
+            hok = hseg[np.isfinite(hseg)]
+            if len(hok) < 4:
+                continue
+            h_med = float(np.median(hok))
+            harm_r = int(round(h_med))
+            harm_pc = harm_r % 12
+            semi_diff = ((harm_pc - lead_pc + 6) % 12) - 6
+            if abs(semi_diff) == 1:
+                tgt_midi = lead_r + semi_diff
+                row["action"] = "ask"
+                row["decision"] = True
+                row["suggested_cents"] = 0.0
+                row["suggest"] = _name(tgt_midi)
+                row["human_review_reason"] = f"harmony_clash ({_name(lead_r)} vs {hname} {_name(harm_r)})"
+                flagged += 1
+                break
+    return flagged
+
+
+def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmony_wavs=None):
     """Read a sung clip -> the Tune & Align data (see the module docstring). Nothing is written.
     key: 'A minor' etc. (a target that leaves the key is asked, not moved); chords: [{t0, t1, name}] in seconds
     (from the Chord Track) for the chord check."""
@@ -287,6 +375,7 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural"):
         cents = (centre - r) * 100
         depth, rate = vibrato(body, dt)
         scoop, drift = _scoop_and_drift(body, centre, dt)
+        body_std = _body_std_cents(body)
         L = int((t1 - t0) * sr)
         a0 = int(t0 * sr)
         mid = mono[a0 + int(L * 0.2): a0 + int(L * 0.8)]
@@ -295,10 +384,14 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural"):
                    cents_off=round(cents, 1), abs_cents=round(abs(cents), 1), suggested_cents=0.0, action="ok",
                    decision=False, kind="melody", chord_at_note=label, suggest=None, is_breath_or_sibilance=False,
                    vibrato_depth_cents=depth, vibrato_rate_hz=rate, scoop_cents=scoop, drift_cents_per_s=drift,
+                   body_std_cents=body_std,
                    rms_db=round(_rms_db(mid), 1), level_even_db=0.0, sure=round(float(nt.get("sure", 1.0)), 2))
         other = r + (1 if centre > r else -1)
         if t1 - t0 < ORNAMENT_S:
             row["action"] = "alone"
+        elif body_std >= SLIDE_STD_C:
+            row["action"] = "alone"
+            row["kind"] = "slide"
         elif abs(cents) > FLAG_C:
             if pcs:
                 t_m, h_conf, h_flag = choose_harmonic_target(centre, scale_list, pcs, max_auto_cents=62.0)
@@ -359,6 +452,8 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural"):
                           chord_at_note=None, suggest=None, is_breath_or_sibilance=True, unpitched=b["what"],
                           vibrato_depth_cents=0.0, vibrato_rate_hz=0.0, scoop_cents=0.0, drift_cents_per_s=0.0,
                           rms_db=b["rms_db"], level_even_db=0.0, sure=1.0))
+    if harmony_wavs:
+        flag_harmony_clashes(notes, harmony_wavs)
     notes.sort(key=lambda n: n["t0"])
     step = max(1, int(round(0.02 / dt)))
     counts = {}
@@ -366,7 +461,8 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural"):
         counts[n["action"]] = counts.get(n["action"], 0) + 1
     moved = counts.get("fix", 0)
     pitched = sum(1 for n in notes if not n["is_breath_or_sibilance"])
-    return {
+    bus_warn = mixed_vocal_bus_warning(wav_path)
+    out_doc = {
         "version": 1, "file": str(wav_path), "sr": sr, "duration": round(len(mono) / sr, 4), "key": key, "mode": mode,
         "pitch_curve": [None if not np.isfinite(v) else round(float(v), 2) for v in midi[::step]],
         "pitch_step": round(step * dt, 5), "notes": notes, "counts": counts,
@@ -378,6 +474,9 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural"):
                             "notes_moved": moved, "notes_moved_share": round(moved / max(1, pitched), 3),
                             "vibrato_keep_min": VIBRATO_KEEP_MIN},
     }
+    if bus_warn:
+        out_doc["polyphonic_bus_warning"] = bus_warn
+    return out_doc
 
 
 # ------------------------------------------------------------------ applying
@@ -730,12 +829,13 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
     tmp = dst.with_name(f".{dst.stem}.{os.getpid()}.tmp.wav")
     sf.write(str(tmp), out, sr, subtype="FLOAT")
     atomic_replace(tmp, dst)
+    vib_min_req = VIBRATO_KEEP_MIN_BIG if (allow_bigger and any(abs(s) > MAX_SHIFT_C for _, _, s, _ in pitch_edits)) else VIBRATO_KEEP_MIN
     report = {"out": str(dst), "engine": ("rubberband" if use_rb else "vocoder") if pitch_edits else ("timing" if timing else "gain"),
               "formants_kept": bool(use_rb) if pitch_edits else True, "edits_applied": len(vals), "nudged": len(timing), "nudge_dropped": dropped,
               "span": None if span is None else [float(span[0]), float(span[1])],
               "clicks": _clicks(y_orig, out, sr, edges), "notes": [], "vibrato_kept_min": None,
               "budget": {"max_shift_cents": cap, "max_nudge_ms": MAX_NUDGE_MS, "level_max_db": LEVEL_MAX_DB,
-                         "vibrato_keep_min": VIBRATO_KEEP_MIN}}
+                         "vibrato_keep_min": vib_min_req}}
     if verify and pitch_edits:
         m0, dt = _track(y.mean(1), sr)
         m1, _ = _track(out.mean(1), sr)
@@ -756,7 +856,7 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
                                     "vibrato_kept": None if ratio is None else round(ratio, 3)})
         report["vibrato_kept_min"] = round(min(kept), 3) if kept else None
     report["ok"] = report["clicks"] == 0 and (not preserve_vibrato or report["vibrato_kept_min"] is None
-                                              or report["vibrato_kept_min"] >= VIBRATO_KEEP_MIN)
+                                              or report["vibrato_kept_min"] >= vib_min_req)
     return report
 
 

@@ -30,11 +30,13 @@ SHORT_TERM_S = 3          # the short-term loudness window, seconds
 
 def ffmpeg_ebur128(path):
     """Integrated LUFS, LRA, true peak from ffmpeg's EBU R128 filter."""
+    from hypnomix.core import tools as _tools
     try:
         p = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path),
                             "-af", "ebur128=peak=true", "-f", "null", "-"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
-    except FileNotFoundError:                       # ffmpeg not installed: the pyloudnorm figures still work
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=120, **_tools.no_window_kwargs())
+    except (FileNotFoundError, subprocess.TimeoutExpired):  # ffmpeg not installed or hung: pyloudnorm figures still work
         return {"integrated_lufs": None, "lra_lu": None, "true_peak_dbtp": None}
     summary = p.stderr[p.stderr.rfind("Summary:"):]
     grab = lambda pat: (lambda m: float(m.group(1)) if m else None)(re.search(pat, summary))

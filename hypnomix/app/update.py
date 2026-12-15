@@ -464,9 +464,20 @@ def _download():
         if got != want:
             part.unlink(missing_ok=True)
             raise RuntimeError("the download didn't match the release's checksum, so it was deleted. Try again later")
-        part.replace(dest)
+        if os.name == "nt":
+            # Windows Defender's on-close scan can hold a freshly written 150-250 MB .exe for several seconds.
+            for _attempt in range(15):
+                try:
+                    part.replace(dest)
+                    break
+                except PermissionError:
+                    if _attempt == 14:
+                        raise
+                    time.sleep(min(1.5, 0.25 * (1.3 ** _attempt)))
+        else:
+            part.replace(dest)
         for old in DIR.glob("*"):                               # keep only this one
-            if old != dest and old.name != "update.log" and not old.name.startswith("update-helper"):
+            if old != dest and old.name != "update.log" and not old.name.startswith("update-helper") and not old.is_dir():
                 old.unlink(missing_ok=True)
         JOB.update(status="ready", file=str(dest), sha=want)
     except Exception as e:

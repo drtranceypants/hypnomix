@@ -37,26 +37,44 @@
       || longest(bare, 1) || full;
   };
   let nameCtx = null, nameRO = null;
-  function fitName(el) {
-    const full = el && el.dataset ? el.dataset.full : null;
-    if (full == null) return;
-    const w = el.clientWidth;
-    if (!w) { if (el.textContent !== full) el.textContent = full; return; }
+  function fitNamesBatch(els) {
+    if (!els || !els.length) return;
     if (!nameCtx && typeof document !== 'undefined' && document.createElement) {
       const c = document.createElement('canvas'); nameCtx = c && c.getContext ? c.getContext('2d') : null;
     }
-    if (!nameCtx || typeof getComputedStyle !== 'function') return;
-    const cs = getComputedStyle(el);
-    nameCtx.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
-    /* the canvas misses the skin's letter spacing and font details: scale by what the page drew for the full name */
-    if (el.textContent === full && el.scrollWidth > w) {   // overflowing: scrollWidth is the drawn text's width
-      const m = nameCtx.measureText(full).width;
-      if (m > 0) el._fitScale = el.scrollWidth / m;
+    const fontByClass = new Map();
+    const plans = [];
+    /* Pass 1 (READ ONLY): gather clientWidth, scrollWidth, and font per class to avoid forced reflows */
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i];
+      const full = el && el.dataset ? el.dataset.full : null;
+      if (full == null) continue;
+      const w = el.clientWidth;
+      if (!w) {
+        if (el.textContent !== full) plans.push([el, full]);
+        continue;
+      }
+      if (!nameCtx || typeof getComputedStyle !== 'function') continue;
+      const cls = el.className || '';
+      let font = fontByClass.get(cls);
+      if (!font) {
+        const cs = getComputedStyle(el);
+        font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+        fontByClass.set(cls, font);
+      }
+      nameCtx.font = font;
+      if (el.textContent === full && el.scrollWidth > w) {
+        const m = nameCtx.measureText(full).width;
+        if (m > 0) el._fitScale = el.scrollWidth / m;
+      }
+      const k = el._fitScale || 1;
+      const next = HX.middleName(full, (txt) => nameCtx.measureText(txt).width * k <= w - 1);
+      if (el.textContent !== next) plans.push([el, next]);
     }
-    const k = el._fitScale || 1;
-    const next = HX.middleName(full, (txt) => nameCtx.measureText(txt).width * k <= w - 1);
-    if (el.textContent !== next) el.textContent = next;
+    /* Pass 2 (WRITE ONLY): apply textContent updates */
+    for (let i = 0; i < plans.length; i++) plans[i][0].textContent = plans[i][1];
   }
+  function fitName(el) { fitNamesBatch([el]); }
   /* Shows a strip name, shortened to fit; refits on its own when the strip's width changes. */
   function setStripName(el, full) {
     if (!el) return;
@@ -64,7 +82,11 @@
     el.dataset.full = full;
     el.textContent = full;
     if (!nameRO && typeof ResizeObserver !== 'undefined') {
-      nameRO = new ResizeObserver((entries) => { for (const e of entries) fitName(e.target); });
+      nameRO = new ResizeObserver((entries) => {
+        const targets = [];
+        for (let i = 0; i < entries.length; i++) targets.push(entries[i].target);
+        fitNamesBatch(targets);
+      });
     }
     if (nameRO) { if (!el._nameObserved) { nameRO.observe(el); el._nameObserved = true; } fitName(el); }
   }

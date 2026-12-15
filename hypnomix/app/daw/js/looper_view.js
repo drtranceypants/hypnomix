@@ -1371,10 +1371,11 @@
           const st = audio.getState();
           for (let i = 0; i < 8; i++) {
             const sl = st.slots[i];
-            const isDynamic = !!(sl && (sl.state === 'playing' || sl.state === 'recording' || sl.state === 'overdubbing' || sl.state === 'armed' || sl.state === 'countin' || sl.pending || sl.flashUntil > frameNow || (ui.holdSlot === i)));
+            const rt = slotRuntime[i];
+            const isDynamic = !!(sl && (sl.state === 'playing' || sl.state === 'recording' || sl.state === 'overdubbing' || sl.state === 'armed' || sl.state === 'countin' || sl.state === 'muted' || sl.pending || (rt && (rt.holding || rt.clearFlashUntil > frameNow))));
             if (isDynamic) anySlotActive = true;
             const sig = sl
-              ? [sl.state, sl.hasAudio ? 1 : 0, sl.muted ? 1 : 0, sl.solo ? 1 : 0, sl.volume, sl.fxEnabled ? 1 : 0, st.timingMode, ui.pageOffset || 0].join('|')
+              ? [sl.state, sl.has_audio ? 1 : 0, sl.muted ? 1 : 0, sl.solo ? 1 : 0, sl.level != null ? sl.level : sl.volume, sl.fxEnabled ? 1 : 0, st.timingMode, ui.pageOffset || 0].join('|')
               : 'null';
             if (isDynamic || lastSlotWheelSig[i] !== sig) {
               lastSlotWheelSig[i] = sig;

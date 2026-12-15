@@ -563,7 +563,7 @@ class TestImportersAndMcpHardening(unittest.TestCase):
         with mock.patch.object(TOOLS, "no_window_kwargs", return_value=sentinel), \
                 mock.patch.object(shutil, "which", return_value="/usr/bin/ffprobe"), \
                 mock.patch.object(subprocess, "run") as m_run:
-            m_run.return_value = mock.Mock(stdout=b"2.5\n", returncode=0)
+            m_run.return_value = mock.Mock(stdout='{"format":{"duration":"2.5"},"streams":[]}', stderr="", returncode=0)
             self.assertAlmostEqual(A2A._probe_seconds(wav), 2.5)
             self.assertEqual(m_run.call_args.kwargs.get("creationflags"), 0x08000000)
 

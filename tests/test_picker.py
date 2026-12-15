@@ -74,9 +74,9 @@ class TestPickerMacOS(unittest.TestCase):
             filetypes=[("DAW projects", ("als", "band", "logicx"))],
             initial_dir="/Users/test/Music",
             allow_directories=True,
-            stdout="/Users/test/Music/GarageBand/MySong.band\n",
+            stdout="/Users/test/Music/Projects/MySong.band\n",
         )
-        self.assertEqual(res, "/Users/test/Music/GarageBand/MySong.band")
+        self.assertEqual(res, "/Users/test/Music/Projects/MySong.band")
         self.assertIn("NSOpenPanel", cmd[2])
         self.assertIn("setCanChooseFiles:true", cmd[2])
         self.assertIn("setCanChooseDirectories:true", cmd[2])

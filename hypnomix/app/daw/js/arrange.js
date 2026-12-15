@@ -424,8 +424,15 @@
 
   HX.on('theme', readColors);
   function readColors() {
-    ['--bg0', '--bg1', '--bg2', '--bg3', '--grid1', '--grid2', '--tx0', '--tx1', '--tx2', '--tx3', '--acc', '--acc-2', '--ai', '--ai-2', '--line', '--line2', '--ok', '--bad', '--warn', '--ui'].forEach((k) => (colors[k] = HX.css(k)));
-    colors.clipFont = '600 9.5px ' + (colors['--ui'] || 'sans-serif');
+    ['--bg0', '--bg1', '--bg2', '--bg3', '--grid1', '--grid2', '--tx0', '--tx1', '--tx2', '--tx3', '--acc', '--acc-2', '--ai', '--ai-2', '--line', '--line2', '--ok', '--bad', '--warn', '--ui', '--mono'].forEach((k) => (colors[k] = HX.css(k)));
+    const uiF = colors['--ui'] || 'sans-serif';
+    const monoF = colors['--mono'] || 'monospace';
+    colors.clipFont = '600 9.5px ' + uiF;
+    colors.uiFont10 = '600 10px ' + uiF;
+    colors.monoFont85 = '700 8.5px ' + monoF;
+    colors.monoFont9 = '700 9px ' + monoF;
+    colors.monoFont95 = '700 9.5px ' + monoF;
+    colors.monoFont10 = '700 10px ' + monoF;
     const th = document.documentElement.dataset.theme, emu = document.documentElement.dataset.emulator;
     /* DAW layouts keep their own dark palette in every theme, so they draw with the dark-theme inks */
     colors.light = (th === 'light' || th === 'paper' || th === 'session-classic') && (!emu || emu === 'default');
@@ -2872,8 +2879,9 @@
             const nTracks = trackIds.length || members.length;
             const pill = '▸ ' + nTracks + (nTracks === 1 ? ' track' : ' tracks');
             const tx = Math.max(x0, 0) + 4;
-            ctx.font = '700 8.5px ' + (colors['--mono'] || 'monospace');
-            const pw = Math.ceil(ctx.measureText(pill).width) + 8;
+            const pillFont = colors.monoFont85 || ('700 8.5px ' + (colors['--mono'] || 'monospace'));
+            ctx.font = pillFont;
+            const pw = Math.ceil(measureTextWidth(ctx, pillFont, pill)) + 8;
             if (sw >= pw + 8) {
               ctx.fillStyle = 'rgba(0,0,0,0.52)';
               ctx.fillRect(tx, y + 1.5, pw, head - 3);
@@ -2963,6 +2971,46 @@
     }
   }
 
+  /* Cached canvas text measurement & binary-search truncation: avoids allocating
+   * hundreds of WebCore TextMetrics wrappers per animation frame in WKWebView. */
+  const _textWidthCache = new Map();
+  const _fitLabelCache = new Map();
+  function measureTextWidth(ctx, font, text) {
+    if (!text) return 0;
+    const key = font + '\0' + text;
+    let w = _textWidthCache.get(key);
+    if (w !== undefined) return w;
+    if (_textWidthCache.size >= 2048) _textWidthCache.delete(_textWidthCache.keys().next().value);
+    if (ctx.font !== font) ctx.font = font;
+    w = ctx.measureText(text).width;
+    _textWidthCache.set(key, w);
+    return w;
+  }
+  function fitClipLabel(ctx, font, text, maxW) {
+    if (!text || maxW <= 8) return maxW > 8 ? text : '';
+    const fullW = measureTextWidth(ctx, font, text);
+    if (fullW <= maxW) return text;
+    const bucketW = Math.floor(maxW / 4) * 4;
+    const key = font + '\0' + bucketW + '\0' + text;
+    const cached = _fitLabelCache.get(key);
+    if (cached !== undefined) return cached;
+    if (_fitLabelCache.size >= 2048) _fitLabelCache.delete(_fitLabelCache.keys().next().value);
+    if (ctx.font !== font) ctx.font = font;
+    let lo = 1, hi = text.length - 1, best = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (ctx.measureText(text.slice(0, mid) + '…').width <= maxW) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    const out = best > 0 ? text.slice(0, best) + '…' : '';
+    _fitLabelCache.set(key, out);
+    return out;
+  }
+
   function drawClip(ctx, t, c, x, y, w, hgt) {
     const emu = getEmulator();
     const sel = HX.isClipSelected ? HX.isClipSelected(c.id) : S.ui.clipId === c.id;
@@ -3028,23 +3076,21 @@
       const bgL = hexLum(col);
       const autoInk = (bgL + 0.05) / 0.06 >= 1.05 / (bgL + 0.05) ? 'rgba(12,16,24,.92)' : 'rgba(255,255,255,.95)';
       ctx.fillStyle = (emu === 'logic' || emu === 'gb') ? autoInk : emu === 'ableton' ? '#111111' : autoInk;
-      ctx.font = colors.clipFont || ('600 9.5px ' + HX.css('--ui'));
+      const lblFont = colors.clipFont || ('600 9.5px ' + HX.css('--ui'));
+      ctx.font = lblFont;
       ctx.textBaseline = 'middle';
       const lblX = Math.max(x, 0) + 4;
       const maxLblW = Math.max(0, (x + w - 4) - lblX);
-      let drawLbl = clipLabel;
-      if (maxLblW > 8 && ctx.measureText(drawLbl).width > maxLblW) {
-        while (drawLbl.length > 1 && ctx.measureText(drawLbl + '…').width > maxLblW) drawLbl = drawLbl.slice(0, -1);
-        drawLbl = drawLbl.length > 1 ? drawLbl + '…' : '';
-      }
+      const drawLbl = maxLblW > 8 ? fitClipLabel(ctx, lblFont, clipLabel, maxLblW) : clipLabel;
       if (drawLbl) ctx.fillText(drawLbl, lblX, y + head / 2 + 0.5);
     }
     const fxN = (c.fx && c.fx.length) || c.fxCount || 0;
     let badgeRight = x + w - 3;
     if (fxN) {
       const badge = 'FX ' + fxN;
-      ctx.font = '700 9px ' + HX.css('--mono');
-      const bw = Math.ceil(ctx.measureText(badge).width) + 8;
+      const bFont = colors.monoFont9 || ('700 9px ' + (colors['--mono'] || 'monospace'));
+      ctx.font = bFont;
+      const bw = Math.ceil(measureTextWidth(ctx, bFont, badge)) + 8;
       const bh0 = Math.min(13, Math.max(10, head || hgt - 2));
       const bx = badgeRight - bw;
       const by0 = y + (head ? (head - bh0) / 2 : 1);
@@ -3059,8 +3105,9 @@
     }
     if (c.reversed) {
       const revBadge = '↺';
-      ctx.font = '700 10px ' + HX.css('--mono');
-      const rbw = Math.ceil(ctx.measureText(revBadge).width) + 6;
+      const rFont = colors.monoFont10 || ('700 10px ' + (colors['--mono'] || 'monospace'));
+      ctx.font = rFont;
+      const rbw = Math.ceil(measureTextWidth(ctx, rFont, revBadge)) + 6;
       const rbh = Math.min(13, Math.max(10, head || hgt - 2));
       const rbx = badgeRight - rbw;
       const rby = y + (head ? (head - rbh) / 2 : 1);
@@ -3075,8 +3122,9 @@
     }
     if (t && t.frozen) {
       const frzBadge = '❄';
-      ctx.font = '700 9.5px ' + HX.css('--mono');
-      const fbw = Math.ceil(ctx.measureText(frzBadge).width) + 6;
+      const fFont = colors.monoFont95 || ('700 9.5px ' + (colors['--mono'] || 'monospace'));
+      ctx.font = fFont;
+      const fbw = Math.ceil(measureTextWidth(ctx, fFont, frzBadge)) + 6;
       const fbh = Math.min(13, Math.max(10, head || hgt - 2));
       const fbx = badgeRight - fbw;
       const fby = y + (head ? (head - fbh) / 2 : 1);
@@ -3099,17 +3147,14 @@
     else drawWave(ctx, c, x, by, w, bh, ink, prev);
     if (emu === 'pt' && hgt >= 14 && w >= 18) {
       ctx.save();
-      ctx.font = colors.clipFont || ('600 9.5px ' + HX.css('--ui'));
+      const ptFont = colors.clipFont || ('600 9.5px ' + HX.css('--ui'));
+      ctx.font = ptFont;
       ctx.textBaseline = 'top';
       const tx = Math.max(x, 0) + 4;
       const ty = y + 2.5;
       const maxPtW = Math.max(0, w - 10);
-      let ptLbl = clipLabel;
-      if (maxPtW > 8 && ctx.measureText(ptLbl).width > maxPtW) {
-        while (ptLbl.length > 1 && ctx.measureText(ptLbl + '…').width > maxPtW) ptLbl = ptLbl.slice(0, -1);
-        ptLbl = ptLbl.length > 1 ? ptLbl + '…' : '';
-      }
-      const tw = Math.min(w - 8, Math.ceil(ctx.measureText(ptLbl).width) + 6);
+      const ptLbl = maxPtW > 8 ? fitClipLabel(ctx, ptFont, clipLabel, maxPtW) : clipLabel;
+      const tw = Math.min(w - 8, Math.ceil(measureTextWidth(ctx, ptFont, ptLbl)) + 6);
       if (tw > 8 && ptLbl) {
         ctx.fillStyle = colors.light ? 'rgba(255,255,255,.78)' : 'rgba(255,255,255,.62)';
         ctx.fillRect(tx - 2, ty - 1, tw, 12);
@@ -3285,8 +3330,9 @@
         lo = -m; hi = m;
       }
       const top = mid - Math.min(1, hi * g) * half, bot = mid - Math.max(-1, lo * g) * half;
-      ctx.fillRect(px, top, 1, Math.max(1, bot - top));
+      ctx.rect(px, top, 1, Math.max(1, bot - top));
     }
+    ctx.fill();
     ctx.globalAlpha = 1;
   }
 
@@ -3296,11 +3342,14 @@
     const z = S.ui.zoom, res = HX.PEAK_RES, P = c.peaks;
     const g = HX.dbToGain(prevGain != null ? prevGain : c.gainDb || 0);
     const mid = y + hgt / 2, half = hgt / 2 - 1;
-    const xa = Math.max(0, Math.floor(x)), xb = Math.min(lanesCv.clientWidth || 4000, Math.ceil(x + w));
+    const viewW = (lanesCv.width / (window.devicePixelRatio || 1)) || 4000;
+    const xa = Math.max(0, Math.floor(x)), xb = Math.min(viewW, Math.ceil(x + w));
     const perPx = res / z, off = Math.round((c.offs || 0) * res);  // a trimmed mock clip starts later in its audio
     ctx.fillStyle = col;
-    if (c.real) drawRealWave(ctx, c, x, w, mid, half, g, xa, xb);
-    else if (xa < xb) {
+    if (c.real) {
+      ctx.beginPath();
+      drawRealWave(ctx, c, x, w, mid, half, g, xa, xb);
+    } else if (xa < xb) {
       const span = xb - xa;
       const pks = new Float32Array(span).fill(-1), rmss = new Float32Array(span).fill(-1);
       const loopSpan = (c.loop && c.loopBaseLen > 0) ? Math.max(1, Math.round(c.loopBaseLen * res)) : P.length;
@@ -3335,17 +3384,27 @@
   }
 
   function drawNotes(ctx, c, x, y, w, hgt, col) {
-    if (!c.notes.length) return;
-    let lo = 127, hi = 0; c.notes.forEach((n) => { lo = Math.min(lo, n.pitch); hi = Math.max(hi, n.pitch); });
+    const notes = c.notes;
+    if (!notes || !notes.length) return;
+    let lo = 127, hi = 0;
+    for (let i = 0; i < notes.length; i++) {
+      const p = notes[i].pitch;
+      if (p < lo) lo = p;
+      if (p > hi) hi = p;
+    }
     const span = Math.max(12, hi - lo + 2), nh = Math.max(1.5, (hgt - 4) / span);
+    const viewW = (lanesCv.width / (window.devicePixelRatio || 1)) || 4000;
+    const zoom = S.ui.zoom;
+    const yScale = (hgt - 4) / span;
     ctx.fillStyle = col;
-    c.notes.forEach((n) => {
-      const nx = x + n.t * S.ui.zoom, nw = Math.max(1, n.len * S.ui.zoom - 1);
-      if (nx > lanesCv.clientWidth || nx + nw < 0) return;
-      const ny = y + 2 + (hi + 1 - n.pitch) * ((hgt - 4) / span);
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      const nx = x + n.t * zoom, nw = Math.max(1, n.len * zoom - 1);
+      if (nx > viewW || nx + nw < 0) continue;
+      const ny = y + 2 + (hi + 1 - n.pitch) * yScale;
       ctx.globalAlpha = 0.45 + (n.vel / 127) * 0.55;
       ctx.fillRect(nx, ny, nw, nh);
-    });
+    }
     ctx.globalAlpha = 1;
   }
 
@@ -3365,7 +3424,7 @@
       ctx.fillStyle = colors['--line']; ctx.fillRect(0, TOP_OVW, w, 1);
     }
     // sections (with optional TinyMU chord/scale annotations)
-    const uiFont = HX.css('--ui'), monoFont = HX.css('--mono');
+    const uiFont = colors['--ui'] || 'sans-serif', monoFont = colors['--mono'] || 'monospace';
     ctx.textBaseline = 'middle';
     const locs = Array.isArray(S.session.locators) ? S.session.locators : [];
     S.session.sections.forEach((s, i) => {
@@ -3383,7 +3442,8 @@
         ctx.fillText(s.name, tx, ty);
       }
       if (s.scale || s.chords) {
-        const nw = hasSameLoc ? 0 : ctx.measureText(s.name).width;
+        const secFont = '600 10px ' + uiFont;
+        const nw = hasSameLoc ? 0 : measureTextWidth(ctx, secFont, s.name);
         const tag = [s.scale, s.chords].filter(Boolean).join(' · ');
         ctx.font = '600 9px ' + monoFont;
         ctx.fillStyle = colors['--ai'] || colors['--acc'];

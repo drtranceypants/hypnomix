@@ -22,6 +22,8 @@
   /* id → position in tracks / returns: the answer is always read from the arrays themselves, so a track that was
      moved, removed or replaced is never handed out stale; when the position no longer holds that id, it is rebuilt */
   let trackIdxMap = new Map();
+  let trackMissSess = null;
+  let trackMissIds = new Set();
   const trackAt = (sess, id) => { const e = trackIdxMap.get(id); const t = e && sess[e[0]][e[1]]; return t && t.id === id ? t : undefined; };
   HX.track = (id) => {
     const sess = S.session;
@@ -29,11 +31,18 @@
     if (sess.master && sess.master.id === id) return sess.master;
     const hit = trackAt(sess, id);
     if (hit) return hit;
+    if (trackMissSess === sess && trackMissIds.has(id)) return undefined;
     trackIdxMap = new Map();
+    trackMissSess = sess;
+    trackMissIds = new Set();
     sess.tracks.forEach((t, i) => t && !trackIdxMap.has(t.id) && trackIdxMap.set(t.id, ['tracks', i]));
     sess.returns.forEach((t, i) => t && !trackIdxMap.has(t.id) && trackIdxMap.set(t.id, ['returns', i]));
-    return trackAt(sess, id);
+    const found = trackAt(sess, id);
+    if (!found) trackMissIds.add(id);
+    return found;
   };
+  HX.on('session', () => { trackMissIds.clear(); });
+  HX.on('session-light', () => { trackMissIds.clear(); });
   const cueClipCache = new Map();
   HX.cueSources = HX.cueSources || {};
   const CUE_STYLE_TO_MODE = { oneshot: 'trigger', retrigger: 'trigger', gate: 'gate', toggle: 'toggle', repeat: 'repeat' };
@@ -786,7 +795,20 @@
     if (S.ui.clipId) add(S.ui.clipId);
     return out;
   };
-  HX.isClipSelected = (id) => !!id && (id === S.ui.clipId || (S.ui.clipSel || []).includes(id));
+  let _clipSelArrRef = null, _clipSelLen = -1, _clipSelSet = new Set();
+  HX.isClipSelected = (id) => {
+    if (!id) return false;
+    if (id === S.ui.clipId) return true;
+    const arr = S.ui.clipSel;
+    if (!arr || !arr.length) return false;
+    if (arr.length <= 4) return arr.includes(id);
+    if (arr !== _clipSelArrRef || arr.length !== _clipSelLen) {
+      _clipSelArrRef = arr;
+      _clipSelLen = arr.length;
+      _clipSelSet = new Set(arr);
+    }
+    return _clipSelSet.has(id);
+  };
   HX.setSelectedClips = function (ids, focusTrackId) {
     const clean = [];
     const seen = new Set();

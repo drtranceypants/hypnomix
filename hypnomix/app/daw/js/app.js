@@ -4927,7 +4927,13 @@
             try {
               await HX.api.post('/api/setup/engine/install', {});
               HX.toast('Downloading HypnoMix Studio engine ' + st.addon.version + '…', 6000);
+              let pollBusy = false;
+              let polls = 0;
               const poll = setInterval(async () => {
+                if (!updBtn.isConnected) { clearInterval(poll); return; }
+                if (pollBusy) return;
+                pollBusy = true;
+                polls++;
                 try {
                   const s2 = await HX.api.get('/api/daw/state');
                   const j = s2 && s2.addon && s2.addon.job;
@@ -4940,8 +4946,17 @@
                     updBtn.disabled = false;
                     updBtn.textContent = 'Retry Update to ' + st.addon.version;
                     err.textContent = j.error || 'Engine update failed';
+                  } else if (!j || polls > 250) {
+                    clearInterval(poll);
+                    updBtn.disabled = false;
+                    updBtn.textContent = 'Retry Update to ' + st.addon.version;
+                    err.textContent = !j ? 'Engine update status was reset; please retry.' : 'Engine update timed out.';
                   }
-                } catch (_) {}
+                } catch (_) {
+                  if (polls > 250) { clearInterval(poll); updBtn.disabled = false; }
+                } finally {
+                  pollBusy = false;
+                }
               }, 1200);
             } catch (e) {
               updBtn.disabled = false;
@@ -5594,7 +5609,7 @@
         const codeBox = h('div', {
           style: {
             display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px',
-            padding: '12px 14px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--ac)',
+            padding: '12px 14px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--acc)',
           },
         },
           h('div', null,
@@ -5651,7 +5666,7 @@
       }
 
       if (st.has_backup && st.latest_backup) {
-        bodyEl.append(h('div', { style: { marginTop: '6px', paddingTop: '8px', borderTop: '1px solid var(--ln0)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
+        bodyEl.append(h('div', { style: { marginTop: '6px', paddingTop: '8px', borderTop: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
           h('span', { style: { fontSize: '11px', color: 'var(--tx2)' } }, 'Last hotfix: ' + (st.latest_backup.summary || st.latest_backup.id)),
           h('button.btn.sm', {
             type: 'button',

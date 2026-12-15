@@ -260,6 +260,7 @@ jobs:
           # route that loads them answers 500 and the gates fail on the setup, not on the app
           uv run --no-project --with-editable . --with playwright --with pytest pytest -q -rs \
             tests/test_daw_ui_geometry_browser.py \
+            tests/test_daw_heavy_load_stress_browser.py \
             tests/test_daw_emulator_geometry_browser.py \
             tests/test_browser_chaos_and_perf_v170.py \
             tests/test_button_corners.py \

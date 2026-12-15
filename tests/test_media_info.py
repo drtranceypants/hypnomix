@@ -57,7 +57,7 @@ class MediaInfo(unittest.TestCase):
     def test_unreadable(self):
         with mock.patch.dict(os.environ, {"PATH": str(self.ffonly)}):
             bad = Path(self.tmp.name) / "not-media.wav"
-            bad.write_text("hello")
+            bad.write_text("hello", encoding="utf-8")
             self.assertEqual(tools.media_info(bad), dict(duration=None, sample_rate=None, video=None))
 
     def test_no_ffmpeg_at_all(self):

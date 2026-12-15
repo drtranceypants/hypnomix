@@ -186,7 +186,7 @@ async function storeView() {
     <h3>ACE Music V1 Flash <small>Optional Local Generative AI · Apache-2.0 · by ACE-Music</small></h3>
     <p class="note" style="margin:0">Want an optional 100% local generative music model to use with HypnoDAW? Install the <b>ACE Music V1 Flash</b> runtime (<code>ACE-Music/ACE-Music-V1-Flash</code>) for ultra-fast local song &amp; stem generation with zero cloud or subscriptions. Never bundled by default.</p>
     <div class="acts">
-      <button type="button" class="primary" onclick="if(typeof openSetup==='function'){openSetup('extras');}else{location.hash='#setup';}">Install in Setup → Extras…</button>
+      <button type="button" class="primary" id="stAceExtras">Install in Setup → Extras…</button>
       <a class="btn" href="https://huggingface.co/ACE-Music/ACE-Music-V1-Flash" target="_blank" rel="noopener">Model Card (Hugging Face)</a>
       <a class="btn" href="https://github.com/ACE-Music/ACE-Step-1.5" target="_blank" rel="noopener">GitHub (ACE-Music)</a>
     </div>
@@ -339,6 +339,8 @@ function storeAfter() {
   }
   document.getElementById('stmine').addEventListener('change', e => { ST.mine = e.target.checked; storeDraw(); });
   document.getElementById('stmpe').addEventListener('change', e => { ST.mpe = e.target.checked; storeDraw(); });
+  const aceBtn = document.getElementById('stAceExtras');
+  if (aceBtn) aceBtn.addEventListener('click', () => { if (typeof openSetup === 'function') openSetup('extras'); else location.hash = '#setup'; });
   if (stRunning()) storeWatch();
 }
 
