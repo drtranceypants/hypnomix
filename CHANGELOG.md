@@ -14,6 +14,11 @@ Feature & supportability release adding opt-in **Remote Support** (Tier 1 read-o
   - **Tier 1 (Read-Only Diagnostics):** uploads secret-scrubbed engine state/logs, macOS CoreAudio device list, bundled backend arch check, sanitized `daw.json`, and latest crash excerpt.
   - **Tier 2 (Ed25519-Signed Hotfixes):** verifies incoming hotfixes against the bundled Ed25519 publisher public key + SHA-256 + strict package-path allowlist, requires explicit user click (**Apply Hotfix** / **Decline**), backs up originals under `~/.hypnomix/hotfix-backups/`, and provides **1-click Revert Last Hotfix**.
 
+### Fixed
+- **AI Assistant with a Google Gemini key (`chat.py`):** Gemini now defaults to `gemini-flash-latest`. Setup saves the key but not a model, and the old default (`gemini-2.5-pro`) is refused for new Google keys, so the Assistant didn't answer after Setup.
+- **Release and the Gemini Listener without Homebrew (`core/tools.py`, `critique.py`, `release.py`, `drum_kit.py`, `als2ardour.py`):** the app bundles ffmpeg but not ffprobe, so on a computer without Homebrew `hypnomix release` refused to run and the Listener failed. File length, sample rate and cover size are now read with ffprobe when it's installed, or from `ffmpeg -i` when it isn't.
+- **Automix (`automix.py`):** pointing it at a folder that doesn't exist gives a plain message instead of a crash report.
+
 ## [2.0.3] - 2026-12-13
 
 Hotfix release fixing automatic recovery out of the silent Dummy backend when selecting a real CoreAudio output (e.g. `Built-in Output` on Intel Macs).
@@ -26,7 +31,7 @@ Hotfix release fixing automatic recovery out of the silent Dummy backend when se
 Emergency hotfix release fixing macOS project file browsing (`.band`, `.als`, `.logicx`, `.rpp`, `.dawproject`, `.mid`, `.ardour`) and Intel Mac 3.5mm headphone output playback.
 
 ### Fixed
-- **macOS Browse / Open Button for GarageBand, Ableton & DAW Projects (`Hypnomix.swift`, `picker.py`, `daw.py`, `server.py`, `app.js`):** enabled `canChooseDirectories = true` alongside `canChooseFiles = true` and `treatsFilePackagesAsDirectories = false` across native `NSOpenPanel` and AppKit fallback pickers, removed broken macOS `of type` UTI / `<input accept>` filters that greyed out `.band`, `.als`, `.rpp`, `.dawproject`, and `.ardour` files, added `.band`/`.mid` to native drop handling, and routed `File → Open` on importable projects straight into `HX.importProject`.
+- **macOS Browse / Open Button for DAW Projects (`Hypnomix.swift`, `picker.py`, `daw.py`, `server.py`, `app.js`):** enabled `canChooseDirectories = true` alongside `canChooseFiles = true` and `treatsFilePackagesAsDirectories = false` across native `NSOpenPanel` and AppKit fallback pickers, removed broken macOS `of type` UTI / `<input accept>` filters that greyed out `.band`, `.als`, `.rpp`, `.dawproject`, and `.ardour` files, added `.band`/`.mid` to native drop handling, and routed `File → Open` on importable projects straight into `HX.importProject`.
 - **Intel Mac 3.5mm Headphone Output Playback (`daw_audio.py`, `daw.py`):** added a lightweight macOS default-output watcher so plugging or unplugging 3.5mm headphones automatically live-swaps CoreAudio output when Studio Output Device is `Default`, and added automatic native-sample-rate (`44.1 kHz` / `512` buffer) fallback when CoreAudio rejects `48 kHz` during engine startup or live device swaps.
 
 ## [2.0.1] - 2026-12-13
