@@ -91,7 +91,7 @@
     { id: 'look',       label: 'Look & Feel',       fullTitle: 'Look & Feel',              icon: '🎨', desc: 'Themes, accent schemes, UI zoom, keymaps, and layout' },
     { id: 'library',    label: 'Library & Files',   fullTitle: 'Library & File / Folder',  icon: '📁', desc: 'Project file collection, auto-save, undo history, and templates' },
     { id: 'engine',     label: 'CPU & Engine',      fullTitle: 'CPU & Engine',             icon: '⚡', desc: 'DSP threading, metering mode, warnings, and live diagnostics' },
-    { id: 'prefs',      label: 'Preferences',       fullTitle: 'HypnoMix Preferences',     icon: '🎚', desc: 'Loudness targets, vocal/bass balance, protected tracks & AI mix habits' },
+    { id: 'prefs',      label: 'Preferences',       fullTitle: 'HypnoDAW Preferences',     icon: '🎚', desc: 'Loudness targets, vocal/bass balance, protected tracks & AI mix habits' },
     { id: 'generative', label: 'Generative Music',  fullTitle: 'Generative Music Mode',    icon: '✦',  desc: 'Discrete opt-in AI composition view (✦ Compose view & ✦ AI Part generator) and model engines' },
   ];
 
@@ -1183,7 +1183,7 @@
         makeRow({
           tabLabel: 'Audio', sectionTitle: 'Audio Device',
           title: 'Driver Type',
-          desc: 'Audio backend used by the HypnoMix Studio engine',
+          desc: 'Audio backend used by the HypnoDAW engine',
           keywords: 'coreaudio jack portaudio dummy backend',
           control: makeSelect('stBackend', backends, a.backend, 'Driver Type', (v) => setAudioDraft('backend', v, false)),
         }),

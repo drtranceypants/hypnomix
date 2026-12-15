@@ -89,10 +89,12 @@ app="$work/Hypnomix.app"
 res="$app/Contents/Resources"
 if [ "$edition" = "daw" ]; then
   dmg="$dist/Hypnomix-$version-mac-$arch.dmg"
-  volname="HypnoMix"
+  brand="HypnoDAW"
+  volname="HypnoDAW"
 else
   dmg="$dist/Hypnomix-Standalone-$version-mac-$arch.dmg"
-  volname="HypnoMix Standalone"
+  brand="HypnoMix"
+  volname="HypnoMix"
 fi
 min_os="12.0"
 # Keep LSMinimumSystemVersion at 12.0 for ALL editions (including arm64 DAW) so existing macOS 12
@@ -150,13 +152,17 @@ iconpy="$repo/.venv/bin/python"; [ "$arch" = "$(uname -m | sed s/aarch64/arm64/)
 "$iconpy" "$repo/macapp/icon.py" "$res/Hypnomix.icns" >/dev/null 2>&1 || echo "   (no icon: continuing)"
 find "$res/python" -name '__pycache__' -type d -prune -exec rm -rf {} +
 
-mictext="HypnoMix records what Live plays (through BlackHole) for loop and diagnose, and HypnoMix Studio (if you add it) records from the audio input you choose."
+if [ "$edition" = "daw" ]; then
+  mictext="HypnoDAW records audio from the input you choose and captures loopback audio for mix checks."
+else
+  mictext="HypnoMix records what your DAW plays (through BlackHole) for loop and diagnose, and records from the audio input you choose."
+fi
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>HypnoMix</string>
-  <key>CFBundleDisplayName</key><string>HypnoMix</string>
+  <key>CFBundleName</key><string>$brand</string>
+  <key>CFBundleDisplayName</key><string>$brand</string>
   <key>CFBundleIdentifier</key><string>org.hypnomix.app</string>
   <key>CFBundleExecutable</key><string>Hypnomix</string>
   <key>CFBundleIconFile</key><string>Hypnomix</string>
@@ -166,11 +172,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>$min_os</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-  <key>NSAppleEventsUsageDescription</key><string>HypnoMix shows a file chooser so you can pick a song.</string>
-  <key>NSDesktopFolderUsageDescription</key><string>HypnoMix reads and exports audio mixes, stems, and project files stored on your Desktop when you choose them.</string>
-  <key>NSDocumentsFolderUsageDescription</key><string>HypnoMix stores scan reviews and reads project files in your Documents folder.</string>
+  <key>NSAppleEventsUsageDescription</key><string>$brand shows a file chooser so you can pick a song.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>$brand reads and exports audio mixes, stems, and project files stored on your Desktop when you choose them.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>$brand stores scan reviews and reads project files in your Documents folder.</string>
   <key>NSMicrophoneUsageDescription</key><string>$mictext</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>HypnoMix uses Apple Speech Recognition so you can talk to the AI Assistant in Voice Mode.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>$brand uses Apple Speech Recognition so you can talk to the AI Assistant in Voice Mode.</string>
 </dict></plist>
 PLIST
 

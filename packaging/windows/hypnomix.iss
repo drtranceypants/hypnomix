@@ -9,16 +9,23 @@
 #ifndef Edition
   #define Edition "standalone"
 #endif
+#if Edition == "daw"
+  #define AppBrand "HypnoDAW"
+  #define AppHomeURL "https://hypnodaw.bradfieldenterprises.org"
+#else
+  #define AppBrand "HypnoMix"
+  #define AppHomeURL "https://hypnomix.bradfieldenterprises.org"
+#endif
 
 [Setup]
 AppId={{7E3B5C1A-5A0B-4F7E-9C59-8A1F2B6D4E21}
-AppName=HypnoMix
+AppName={#AppBrand}
 AppVersion={#AppVersion}
 AppPublisher=Dr. Trance
-AppPublisherURL=https://hypnomix.bradfieldenterprises.org
+AppPublisherURL={#AppHomeURL}
 AppSupportURL=https://github.com/drtranceypants/hypnomix/issues
 DefaultDirName={localappdata}\Programs\Hypnomix
-DefaultGroupName=HypnoMix
+DefaultGroupName={#AppBrand}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 MinVersion=10.0.17763
@@ -56,13 +63,13 @@ Type: filesandordirs; Name: "{app}\engine"
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\HypnoMix"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\hypnomix.ico"
-Name: "{group}\Quit HypnoMix"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"" --stop"; WorkingDir: "{app}"; IconFilename: "{app}\hypnomix.ico"
-Name: "{userdesktop}\HypnoMix"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\hypnomix.ico"; Tasks: desktopicon
+Name: "{group}\{#AppBrand}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\hypnomix.ico"
+Name: "{group}\Quit {#AppBrand}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"" --stop"; WorkingDir: "{app}"; IconFilename: "{app}\hypnomix.ico"
+Name: "{userdesktop}\{#AppBrand}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\hypnomix.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\python\python.exe"; Parameters: "-m hypnomix.cli install"; StatusMsg: "Setting up Ableton Live…"; Flags: runhidden; Tasks: live
-Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; Description: "Open HypnoMix now"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; Description: "Open {#AppBrand} now"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"" --stop --force"; Flags: runhidden; RunOnceId: "StopServer"

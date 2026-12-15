@@ -33,10 +33,10 @@
   const hide = () => { if (card) card.hidden = true; };
 
   function draw() {
-    if (busy) return show('HypnoMix update', busy, []);
+    if (busy) return show('HypnoDAW update', busy, []);
     if (failed) return show('The update didn’t finish', failed, [['OK', () => { failed = ''; draw(); }]]);
     if (ready) {
-      return show(`HypnoMix ${U.latest} is ready`, 'Save your session first. HypnoMix closes and opens again by itself.', [
+      return show(`HypnoDAW ${U.latest} is ready`, 'Save your session first. HypnoDAW closes and opens again by itself.', [
         ['Install and restart', install, 'go'], ['Later', () => { ready = false; hide(); }]]);
     }
     const res = done || (U && U.plugins_result);
@@ -49,9 +49,9 @@
     if (U && U.newer && !U.skipped) {
       const later = ['Later', async () => { U = await HX.api.post('/api/update/settings', { skip: true }); draw(); }];
       const buttons = U.one_click ? [['Update app and plug-ins', () => updateApp(true), 'go'], ['App only', () => updateApp(false)], later] : [later];
-      return show(`HypnoMix ${U.latest} is out`, U.one_click ? `You have ${U.current}. Your songs and settings stay as they are.`
+      return show(`HypnoDAW ${U.latest} is out`, U.one_click ? `You have ${U.current}. Your songs and settings stay as they are.`
         : !U.kind ? `You have ${U.current}, run from source: git pull && uv pip install -e .`
-          : `You have ${U.current}. Get it from hypnomix.bradfieldenterprises.org/download.`, buttons);
+          : `You have ${U.current}. Get it from hypnodaw.bradfieldenterprises.org/download.`, buttons);
     }
     const old = P ? P.items.filter((i) => i.status === 'outdated') : [];
     if (old.some((i) => i.id !== 'engine') && !P.skipped) {          // an old engine alone has its own notice (app.js)
@@ -83,7 +83,7 @@
 
   async function install() {
     U = await HX.api.post('/api/update/install', {});              // refused (and said) while the session has unsaved changes
-    ready = false; busy = `Installing HypnoMix ${U.latest}…`; draw();
+    ready = false; busy = `Installing HypnoDAW ${U.latest}…`; draw();
   }
 
   async function look() {

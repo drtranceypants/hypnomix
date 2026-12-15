@@ -237,6 +237,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var testErrors: [String] = []
     var testBusy = false
 
+    /// Edition-aware product brand: "HypnoDAW" when the DAW engine is bundled (or Info.plist says HypnoDAW), else "HypnoMix".
+    lazy var appBrand: String = {
+        if let disp = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
+           disp == "HypnoDAW" || disp == "HypnoMix" {
+            return disp
+        }
+        if let res = Bundle.main.resourceURL,
+           FileManager.default.isExecutableFile(atPath: res.appendingPathComponent("engine/bin/hypnomix-engine").path) {
+            return "HypnoDAW"
+        }
+        return "HypnoMix"
+    }()
+
     func spiralIconURL() -> URL? {
         if let u = Bundle.main.url(forResource: "HypnoMixSpiral", withExtension: "icns") { return u }
         if let res = Bundle.main.resourceURL,
@@ -304,7 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         web.navigationDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.title = "HypnoMix"
+        window.title = appBrand
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
@@ -315,7 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         NSApp.dockTile.display()
-        message("Starting HypnoMix…")
+        message("Starting \(appBrand)…")
         if testDir != nil { startTestBridge() }
         isUp { up in
             if up { self.web.load(self.authorizedRequest(self.startURL)) } else { self.startServer() }
@@ -390,7 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             backing: .buffered,
             defer: false
         )
-        win.title = "HypnoMix — Session"
+        win.title = "\(appBrand) — Session"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.isReleasedWhenClosed = false
@@ -677,7 +690,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch {
-            message("Could not start HypnoMix: \(error.localizedDescription)")
+            message("Could not start \(appBrand): \(error.localizedDescription)")
             return
         }
         server = p
@@ -741,8 +754,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if up { self.web.load(self.authorizedRequest(self.startURL)); return }
             if self.tries > 60 || self.server?.isRunning == false {
                 self.message(self.bundled != nil
-                    ? "HypnoMix did not start. Quit and open it again; if it still fails, download the installer again from hypnomix.bradfieldenterprises.org."
-                    : "HypnoMix did not start. In Terminal, run: hypnomix app   and read what it says.")
+                    ? "\(appBrand) did not start. Quit and open it again; if it still fails, download the installer again from hypnodaw.bradfieldenterprises.org."
+                    : "\(appBrand) did not start. In Terminal, run: hypnomix app   and read what it says.")
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.waitForServer() }
@@ -1323,16 +1336,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func buildMenu() {
         let main = NSMenu()
 
-        // ── HypnoMix (App) Menu ──
+        // ── App Menu ──
         let app = NSMenuItem(); main.addItem(app)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About HypnoMix", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About \(appBrand)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         addMenuAction(appMenu, title: "Settings…", selector: "#btnSettings", key: ",")
         addMenuAction(appMenu, title: "AI Mix Preferences…", selector: "nav:/#prefs")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide HypnoMix", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        appMenu.addItem(withTitle: "Quit HypnoMix", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Hide \(appBrand)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Quit \(appBrand)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         app.submenu = appMenu
 
         // ── File Menu ──

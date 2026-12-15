@@ -4765,7 +4765,7 @@
       title: 'New Set…',
       cancel: null,
       body: [
-        'Create a new HypnoMix Studio session (saved in ~/Music/HypnoMix/ by default).',
+        'Create a new HypnoDAW session (saved in ~/Music/HypnoMix/ by default).',
         h('div.hx-session-hint', null, 'Session Name:'),
         nameIn,
         h('div.hx-session-hint', null, 'Folder:'),
@@ -4878,7 +4878,7 @@
       body: [
         'This page can open the playable AI EDM Demo Song (128 BPM — real synth, bass, drums & drops).',
         hasEngineApp
-          ? 'Open in the HypnoMix Studio engine for full DSP & mixing, or load the instant WebAudio offline demo.'
+          ? 'Open in the HypnoDAW engine for full DSP & mixing, or load the instant WebAudio offline demo.'
           : 'Plays real audio via WebAudio right in Studio.',
       ],
       buttons: [
@@ -4918,7 +4918,7 @@
     const connected = HX.mcp.connected;
     const r = btnC.getBoundingClientRect();
     const err = h('p.err');
-    const stEl = h('pre.eng', null, HX.api.inApp ? 'Asking the app…' : 'Opened outside the HypnoMix app: only the demo song.');
+    const stEl = h('pre.eng', null, HX.api.inApp ? 'Asking the app…' : 'Opened outside the HypnoDAW app: only the demo song.');
     const go = h('button.btn.primary', { type: 'button' }, 'Connect');
     const sess = h('input', { placeholder: 'Click to browse Finder, drop .ardour/.als, or type path…', spellcheck: 'false', 'aria-label': 'Session or project path' });
     const browseSess = h('button.btn', {
@@ -4998,9 +4998,9 @@
     const startBtn = HX.api.inApp ? ctl.firstChild : null;
     const updateRow = h('div.row.left', { hidden: true, style: { marginTop: '6px' } });
     popReturn = document.activeElement || btnC;
-    pop = h('div.connect-pop', { role: 'dialog', 'aria-label': 'The HypnoMix Studio engine', style: { top: r.bottom + 6 + 'px', left: Math.min(Math.max(8, r.left), Math.max(8, innerWidth - 328)) + 'px' } },
-      h('b', { style: { color: 'var(--tx0)' } }, 'The HypnoMix Studio engine'),
-      h('p', null, 'The app runs the engine and passes this page’s calls to it (POST /mcp). Without the engine program, it uses a HypnoMix Studio window that is already open with Preferences → Control Surfaces → MCPHttp on.'),
+    pop = h('div.connect-pop', { role: 'dialog', 'aria-label': 'The HypnoDAW engine', style: { top: r.bottom + 6 + 'px', left: Math.min(Math.max(8, r.left), Math.max(8, innerWidth - 328)) + 'px' } },
+      h('b', { style: { color: 'var(--tx0)' } }, 'The HypnoDAW engine'),
+      h('p', null, 'HypnoDAW runs its audio engine locally and passes this page’s calls to it (POST /mcp).'),
       stEl, updateRow, logEl, sessRow, ctl, outsideRow, err,
       h('div.row', null, viewLogBtn, h('button.btn', { type: 'button', onclick: () => closePop(true) }, 'Close'),
         connected ? h('button.btn', { type: 'button', onclick: showDemoInstead, 'data-info': 'Switch to the playable AI EDM Demo Song (asks first)' }, 'Show the demo song') : null,
@@ -5029,14 +5029,14 @@
         updateRow.hidden = false;
         const updBtn = h('button.btn.primary', {
           type: 'button',
-          'data-info': st.addon.message || ('Download and install HypnoMix Studio engine ' + st.addon.version),
+          'data-info': st.addon.message || ('Download and install HypnoDAW engine ' + st.addon.version),
           onclick: async () => {
             updBtn.disabled = true;
             updBtn.textContent = 'Updating to ' + st.addon.version + '…';
             err.textContent = '';
             try {
               await HX.api.post('/api/setup/engine/install', {});
-              HX.toast('Downloading HypnoMix Studio engine ' + st.addon.version + '…', 6000);
+              HX.toast('Downloading HypnoDAW engine ' + st.addon.version + '…', 6000);
               let pollBusy = false;
               let polls = 0;
               const poll = setInterval(async () => {
@@ -5203,7 +5203,7 @@
               updNow.textContent = 'Updating to ' + st.addon.version + '…';
               try {
                 await HX.api.post('/api/setup/engine/install', {});
-                HX.toast('Downloading HypnoMix Studio engine ' + st.addon.version + '…', 6000);
+                HX.toast('Downloading HypnoDAW engine ' + st.addon.version + '…', 6000);
               } catch (e) {
                 updNow.disabled = false;
                 updNow.textContent = 'Update Engine to ' + st.addon.version;
@@ -5265,7 +5265,7 @@
         engineLost(st);                       /* stopped by itself (or failed): keep the session, offer Start */
       }
       HX.emit('engine-app', st);
-    } catch (e) { if (HX.mode === 'noengine') renderNoEngine({ state: 'stopped', binary: null, error: 'The HypnoMix app did not answer: ' + e.message }); }
+    } catch (e) { if (HX.mode === 'noengine') renderNoEngine({ state: 'stopped', binary: null, error: 'HypnoDAW did not answer: ' + e.message }); }
     finally { watchEngine.inflight = false; }
   }
   setInterval(watchEngine, 3000);
