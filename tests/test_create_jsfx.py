@@ -382,14 +382,26 @@ int main(int argc, char**argv){
 
 def compile_effect(jsfx, exe):
     """Translate one effect to C and build it with the machine's C compiler; returns False when there is no compiler."""
-    cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+    cc = None
+    for cand in ("cc", "clang", "gcc"):
+        p = shutil.which(cand)
+        if not p:
+            continue
+        try:
+            probe = subprocess.run([p, "--version"], capture_output=True, text=True, encoding="utf-8", timeout=10)
+            if probe.returncode == 0:
+                cc = p
+                break
+        except (OSError, subprocess.SubprocessError):
+            continue
     if not cc:
         return False
     cpath = str(exe) + ".c"
     Path(cpath).write_text(translate(jsfx), encoding="utf-8")
     r = subprocess.run([cc, "-O1", "-w", "-o", str(exe), cpath, "-lm"], capture_output=True, text=True, encoding="utf-8")
     if r.returncode:
-        raise RuntimeError(r.stderr[:2000])
+        msg = (r.stderr or r.stdout or f"exit code {r.returncode}").strip()
+        raise RuntimeError(msg[:2000])
     return True
 
 
