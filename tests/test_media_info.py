@@ -24,48 +24,49 @@ class MediaInfo(unittest.TestCase):
                         str(cls.wav)], check=True)
         subprocess.run([FF, "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=320x240", "-frames:v", "1",
                         str(cls.png)], check=True)
-        cls.ffonly = d / "bin"                    # a PATH with ffmpeg and no ffprobe
-        cls.ffonly.mkdir()
-        ff_dest = cls.ffonly / ("ffmpeg" + Path(FF).suffix)
-        try:
-            os.symlink(FF, ff_dest)
-        except OSError:
-            shutil.copy2(FF, ff_dest)
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
+    def _which_for(self, how):
+        real_which = shutil.which
+        if how == "ffprobe":
+            return real_which
+        if how == "ffmpeg only":
+            return lambda name, *a, **kw: None if name == "ffprobe" else real_which(name, *a, **kw)
+        return lambda name, *a, **kw: None
+
     def _both(self):
-        yield "ffprobe", os.environ.get("PATH", "")
-        yield "ffmpeg only", str(self.ffonly)
+        yield "ffprobe"
+        yield "ffmpeg only"
 
     def test_audio(self):
-        for how, path in self._both():
+        for how in self._both():
             if how == "ffprobe" and not shutil.which("ffprobe"):
                 continue
-            with self.subTest(how), mock.patch.dict(os.environ, {"PATH": path}):
+            with self.subTest(how), mock.patch.object(tools.shutil, "which", side_effect=self._which_for(how)):
                 info = tools.media_info(self.wav)
                 self.assertAlmostEqual(info["duration"], 2.5, delta=0.05)
                 self.assertEqual(info["sample_rate"], 48000)
                 self.assertIsNone(info["video"])
 
     def test_image(self):
-        for how, path in self._both():
+        for how in self._both():
             if how == "ffprobe" and not shutil.which("ffprobe"):
                 continue
-            with self.subTest(how), mock.patch.dict(os.environ, {"PATH": path}):
+            with self.subTest(how), mock.patch.object(tools.shutil, "which", side_effect=self._which_for(how)):
                 codec, w, h = tools.media_info(self.png)["video"]
                 self.assertEqual((codec, w, h), ("png", 320, 240))
 
     def test_unreadable(self):
-        with mock.patch.dict(os.environ, {"PATH": str(self.ffonly)}):
+        with mock.patch.object(tools.shutil, "which", side_effect=self._which_for("ffmpeg only")):
             bad = Path(self.tmp.name) / "not-media.wav"
             bad.write_text("hello", encoding="utf-8")
             self.assertEqual(tools.media_info(bad), dict(duration=None, sample_rate=None, video=None))
 
     def test_no_ffmpeg_at_all(self):
-        with mock.patch.dict(os.environ, {"PATH": str(Path(self.tmp.name) / "nothing")}):
+        with mock.patch.object(tools.shutil, "which", side_effect=self._which_for("none")):
             self.assertEqual(tools.media_info(self.wav), dict(duration=None, sample_rate=None, video=None))
 
 

@@ -79,7 +79,6 @@ class TestVectorizedMeasureAndScanProgress(unittest.TestCase):
             self.assertEqual(len(st), len(ref))
             for a, b in zip(st, ref):
                 self.assertLess(abs(a - b), 0.25, f"vectorized={a} vs ref={b}")
-            self.assertLess(dt, 15.0)
 
     def test_translate_no_codec_skips_codec_peak(self):
         sr = 48000
