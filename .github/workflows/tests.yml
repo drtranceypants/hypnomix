@@ -147,8 +147,29 @@ jobs:
               choco install ffmpeg -y --no-progress
             fi
           else
-            if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v rubberband >/dev/null 2>&1 || ! command -v lua >/dev/null 2>&1; then
-              brew install ffmpeg rubberband lua
+            missing=""
+            for bin_pkg in "ffmpeg:ffmpeg" "rubberband:rubberband" "lua:lua"; do
+              bin="${bin_pkg%%:*}"; pkg="${bin_pkg##*:}"
+              command -v "$bin" >/dev/null 2>&1 || missing="$missing $pkg"
+            done
+            if [ -n "$missing" ]; then
+              lock="/tmp/hypnomix-brew-install.lock"
+              waited=0
+              while ! mkdir "$lock" 2>/dev/null; do
+                sleep 2; waited=$((waited + 2))
+                [ "$waited" -ge 300 ] && break
+              done
+              trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+              still=""
+              for bin_pkg in "ffmpeg:ffmpeg" "rubberband:rubberband" "lua:lua"; do
+                bin="${bin_pkg%%:*}"; pkg="${bin_pkg##*:}"
+                command -v "$bin" >/dev/null 2>&1 || still="$still $pkg"
+              done
+              if [ -n "$still" ]; then
+                brew install $still || brew link --overwrite $still
+              fi
+              rmdir "$lock" 2>/dev/null || true
+              trap - EXIT
             fi
           fi
       - name: Install hypnomix with the Assistant extra

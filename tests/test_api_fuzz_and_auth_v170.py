@@ -134,7 +134,10 @@ class AppServer:
                     c.putheader(k, v)
                 c.endheaders()
                 if body:
-                    c.send(body)
+                    try:
+                        c.send(body)
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                        pass
                 r = c.getresponse()
                 return r.status, r.read(), dict(r.getheaders())
             except OSError as e:
