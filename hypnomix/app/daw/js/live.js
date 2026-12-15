@@ -707,7 +707,7 @@
     return null;
   };
   const orderRef = {
-    get v() { return [...S.session.tracks, ...S.session.returns].map((t) => t.id); },
+    get v() { return [...((S.session && S.session.tracks) || []), ...((S.session && S.session.returns) || [])].map((t) => t.id); },
     set v(ids) {
       const ix = new Map(ids.map((id, i) => [id, i]));
       const by = (a, b) => (ix.has(a.id) ? ix.get(a.id) : 1e9) - (ix.has(b.id) ? ix.get(b.id) : 1e9);
@@ -1163,7 +1163,7 @@
   L.movedIndex = (i, from, to) => (i === from ? to : from < i && i <= to ? i - 1 : to <= i && i < from ? i + 1 : i);
   /* a move is not an undo step, but the Add / Remove steps of this chain remember a place: they follow the move, so
      ⌘Z after a reorder still takes out the plug-in that was added (it would be refused as "not at place n any more") */
-  const plugSpecs = (t, fn) => [...S.history, ...S.future].forEach((e) => e.ops.forEach((o) => {
+  const plugSpecs = (t, fn) => [...(S.history || []), ...(S.future || [])].forEach((e) => (e.ops || []).forEach((o) => {
     if (o.trackId !== t.id || o.param !== 'plugChain') return;
     [o.before, o.after].forEach((sp) => { if (sp && typeof sp.index === 'number') fn(sp); });
   }));
@@ -1230,7 +1230,7 @@
       });
       L.plugins = all;
       const B = HX.BROWSER;
-      if (!mockItems) { mockItems = Object.assign({}, B.items); mockCounts = [...B.cats, ...B.places].map((c) => c.n); }
+      if (!mockItems) { mockItems = Object.assign({}, B.items); mockCounts = [...(B.cats || []), ...(B.places || [])].map((c) => c.n); }
       /* project/user/other-app places are populated from disk, never from mock placeholders */
       MOCK_ONLY.forEach((k) => { B.items[k] = []; });
       const name = (p) => p.name;
@@ -1244,7 +1244,7 @@
       B.items.plug = all.filter((p) => !isHx(p) || isHxNative(p)).map((p) => p.name + ' (' + (p.typeLabel || p.type) + ')').sort();
       B.items.hx = [...hx, 'Scan session…', 'Vocal level check'];
       B.items.inst = mergeBuiltin(mockItems.inst, inst);
-      [...B.cats, ...B.places].forEach((c) => { if (B.items[c.id]) c.n = B.items[c.id].length; });
+      [...(B.cats || []), ...(B.places || [])].forEach((c) => { if (B.items[c.id]) c.n = B.items[c.id].length; });
       if (HX.sounds) HX.sounds.fill();          // the app's real Sounds, Drums, Clips, Samples and places (js/browser.js)
       HX.emit('browser');
     } catch (e) { HX.log('err', 'plugin_list_available · ' + e.message); }
@@ -1267,7 +1267,7 @@
   function restoreMockBrowser() {
     if (!mockItems) return;
     Object.assign(HX.BROWSER.items, mockItems);
-    [...HX.BROWSER.cats, ...HX.BROWSER.places].forEach((c, i) => (c.n = mockCounts[i]));
+    [...(HX.BROWSER.cats || []), ...(HX.BROWSER.places || [])].forEach((c, i) => (c.n = mockCounts[i]));
     mockItems = null;
     if (HX.sounds) HX.sounds.fill();            // the places stay the app's own
     HX.emit('browser');

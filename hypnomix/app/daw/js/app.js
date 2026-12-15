@@ -4884,7 +4884,7 @@
       btn('New', () => { const f = HX.splitNewPath(sess.value); return panelGuarded((before) => HX.guardedPost('/api/daw/new', f, 'Making a new session closes this one.', { before }), 'Making…')(); }, 'Make a new session: type the folder and the new name, e.g. ~/Music/HypnoMix/New Song'),
       btn('Import project…', () => { const ao = outside.checked; closePop(); HX.importProject(sess.value, ao).catch((e) => HX.toast('Could not import: ' + e.message, 8000)); return null; }, 'Import a project from another DAW (.als, .logicx, .band, .dawproject, .rpp, .mid; .ptx and .aaf with the HypnoMix Studio add-on) as a new session beside it, or beside its folder'),
       browseSess,
-      ...(HX.batchd ? HX.batchd.templateButtons(sess, act, closePop) : [])) : null;
+      ...((HX.batchd && typeof HX.batchd.templateButtons === 'function' && HX.batchd.templateButtons(sess, act, closePop)) || [])) : null;
     const startBtn = HX.api.inApp ? ctl.firstChild : null;
     const updateRow = h('div.row.left', { hidden: true, style: { marginTop: '6px' } });
     popReturn = document.activeElement || btnC;

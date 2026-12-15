@@ -507,7 +507,7 @@
   /* the mock's comp changed (a comp, an undo): the lane headers say again which takes it plays */
   HX.on('history', () => { if (!HX.mcp.connected && S.session && S.session.tracks.some(T.shown)) HX.renderArrangeHeaders && HX.renderArrangeHeaders(); });
   /* the comp changed (a comp, an edit, an undo): which parts of each take it plays */
-  HX.on('regions', (ids) => { if (HX.mcp.connected && ids) T.load([...new Set(ids)]).catch(() => {}); });
+  HX.on('regions', (ids) => { if (HX.mcp.connected && Array.isArray(ids)) T.load([...new Set(ids)]).catch(() => {}); });
 
   /* Ableton Live 12 Take Lane keyboard shortcuts: ⌥⌘U toggle take lanes, ⇧⌥⌘T insert empty lane, ↑/↓ cycle, Enter promote */
   if (typeof document !== 'undefined' && document.addEventListener) {

@@ -89,7 +89,7 @@ Tip: --ref should be the song's mix or instrumental (tuning and key for the voca
 the vocals are measured against their own average tuning, which under-corrects a flat singer.
 """
 import argparse, json, os, re, shutil, subprocess, sys, time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from hypnomix.core import atomic as AT
@@ -891,7 +891,9 @@ def g_mix(als, od, a, tempo=None, mix_path=None):
     work_mix = _prepare_scan_audio(orig_mix, od, sub="mix-source") if mix_path is None else Path(mix)
     mix_str = str(work_mix)
     findings = []
-    tools = [("measure", [mix_str, "--out", od / "raw" / "measure"]), ("qc", [mix_str]), ("translate", [mix_str])]
+    # qc already runs MP3 & AAC codec-peak encode/decode checks; pass --no-codec to translate so
+    # 2-core Intel machines do not run 8 redundant ffmpeg processes + 4 full-song 4x oversamples.
+    tools = [("measure", [mix_str, "--out", od / "raw" / "measure"]), ("qc", [mix_str]), ("translate", [mix_str, "--no-codec"])]
     fast = bool(getattr(a, "quick_mix", False))
     if fast:                            # Quick Mix & Master: the translation listen is a nice-to-have, never a fix
         tools = tools[:2]
@@ -907,10 +909,20 @@ def g_mix(als, od, a, tempo=None, mix_path=None):
             return None
         return SE.analyse(mix_str, bpm=t)
 
-    with ThreadPoolExecutor(max_workers=len(tools) + 1) as ex:     # one wait for the slowest, not the sum of four
+    _TOOL_LABELS = {"measure": "loudness & key", "qc": "release QC", "translate": "speaker translation"}
+    workers = min(len(tools) + 1, max(2, os.cpu_count() or 2))
+    results_by_idx = {}
+    t_mix0 = time.time()
+    print("  mix · starting loudness, QC & translation", flush=True)
+    with ThreadPoolExecutor(max_workers=workers) as ex:
         sec_future = ex.submit(_sections)
-        tool_futures = [ex.submit(hx, tool, *args) for tool, args in tools]
-        done = [f.result() for f in tool_futures]
+        fut_to_idx = {ex.submit(hx, tool, *args): idx for idx, (tool, args) in enumerate(tools)}
+        for fut in as_completed(fut_to_idx):
+            idx = fut_to_idx[fut]
+            tool = tools[idx][0]
+            results_by_idx[idx] = fut.result()
+            print(f"  mix · {_TOOL_LABELS.get(tool, tool)} done ({time.time() - t_mix0:.0f} s)", flush=True)
+    done = [results_by_idx[i] for i in range(len(tools))]
     for n, ((tool, _), (code, out)) in enumerate(zip(tools, done), 1):
         out = strip_warnings(out)
         save(od / "raw" / f"{tool}.txt", out)

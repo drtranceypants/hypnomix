@@ -736,7 +736,7 @@
       let j;
       try { j = await api.get('/api/job?since=' + since); } catch (e) { R.err = e.message; R.busy = ''; return draw(); }
       if (j.id !== id) { R.busy = ''; return draw(); }
-      since = j.total; R.log.push(...j.log); if (R.log.length > 400) R.log.splice(0, R.log.length - 400);
+      since = j.total; if (Array.isArray(j.log)) R.log.push(...j.log); if (R.log.length > 400) R.log.splice(0, R.log.length - 400);
       R.job = j; progress();
       if (j.status === 'running') return setTimeout(tick, 500);
       R.busy = '';
@@ -792,7 +792,9 @@
     const elapsed = (p && typeof p.elapsed === 'number') ? p.elapsed : Math.round(Math.max(0, (Date.now() - (R.scanT0 || Date.now())) / 1000));
     if (p && p.kind === 'scan' && p.total) {
       const parts = [`Scanning ${p.done}/${p.total} groups`];
-      if (Array.isArray(p.pending) && p.pending.length) {
+      if (p.substep) {
+        parts.push(String(p.substep));
+      } else if (Array.isArray(p.pending) && p.pending.length) {
         const shown = p.pending.slice(0, 3).join(', ') + (p.pending.length > 3 ? ` +${p.pending.length - 3}` : '');
         parts.push('running: ' + shown);
       }

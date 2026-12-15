@@ -18,7 +18,7 @@
     clipboard: null, // { clip, sourceTrackId, sourceClipId }
   });
 
-  HX.allTracks = () => (S.session ? [...S.session.tracks, ...S.session.returns, S.session.master].filter(Boolean) : []);
+  HX.allTracks = () => (S.session ? [...(S.session.tracks || []), ...(S.session.returns || []), S.session.master].filter(Boolean) : []);
   /* id → position in tracks / returns: the answer is always read from the arrays themselves, so a track that was
      moved, removed or replaced is never handed out stale; when the position no longer holds that id, it is rebuilt */
   let trackIdxMap = new Map();
@@ -636,7 +636,7 @@
   HX.edit = function (op, after, label) {
     const before = op.before !== undefined ? op.before : HX.getVal(op);
     const more = HX.groups && HX.groups.withMembers ? HX.groups.withMembers(op, after) : [];   // a group bus's solo / mute is its members' too
-    return HX.commit(label || describe(op, after), [Object.assign({}, op, { before, after }), ...more]);
+    return HX.commit(label || describe(op, after), [Object.assign({}, op, { before, after }), ...(Array.isArray(more) ? more : [])]);
   };
   /* solo: plain click toggles one track; Alt/Option-click solos only that track (and its group members if a group bus) */
   HX.soloTrack = function (t, exclusive) {
@@ -673,7 +673,7 @@
 
   /* put ops back to their before values (locally and in the engine) without touching history */
   HX.revert = async function (ops) {
-    for (const o of [...ops].reverse()) { HX.setLocal(o, o.before); try { await send(o, o.before); } catch (e) {} }
+    for (const o of [...(ops || [])].reverse()) { HX.setLocal(o, o.before); try { await send(o, o.before); } catch (e) {} }
   };
   /* region edits on the engine are undone by the engine (session_undo / session_redo, js/regions.js);
      everything else re-sends its "before" (or "after") value */
@@ -683,7 +683,7 @@
      back from the engine: the history never says something the engine did not do. */
   async function step(h, dir) {
     const from = dir === 'undo' ? S.history : S.future, to = dir === 'undo' ? S.future : S.history;
-    const ops = dir === 'undo' ? [...h.ops].reverse() : h.ops, key = dir === 'undo' ? 'before' : 'after', back = dir === 'undo' ? 'after' : 'before';
+    const ops = dir === 'undo' ? [...(h.ops || [])].reverse() : (h.ops || []), key = dir === 'undo' ? 'before' : 'after', back = dir === 'undo' ? 'after' : 'before';
     const done = [], bad = [];
     let why = '';
     const heldOps = ops.filter((o) => !viaEngine(o) && HX.autoHeld(o));   // disable automation on that control instead of blocking with a modal

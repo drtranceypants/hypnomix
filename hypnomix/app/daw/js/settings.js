@@ -1046,7 +1046,7 @@
         h('h4.st-card-title', null, title),
         extraRight || null
       ),
-      ...rows
+      ...(Array.isArray(rows) ? rows : [])
     );
     return card;
   }
@@ -1116,9 +1116,9 @@
     const sev = latencySeverity(lat.roundtrip_ms);
     const needRestart = isAudioRestartNeeded();
 
-    const backends = Array.from(new Set([...state.supportedBackends, ...DEFAULT_BACKENDS, a.backend].filter(Boolean)));
-    const rates = Array.from(new Set([...DEFAULT_SAMPLE_RATES, ...state.supportedSampleRates, Number(a.sample_rate)].filter((n) => n > 0))).sort((x, y) => x - y);
-    const buffers = Array.from(new Set([...DEFAULT_BUFFER_SIZES, ...state.supportedBufferSizes, Number(a.buffer_size)].filter((n) => n > 0))).sort((x, y) => x - y);
+    const backends = Array.from(new Set([...(Array.isArray(state.supportedBackends) ? state.supportedBackends : []), ...DEFAULT_BACKENDS, a.backend].filter(Boolean)));
+    const rates = Array.from(new Set([...DEFAULT_SAMPLE_RATES, ...(Array.isArray(state.supportedSampleRates) ? state.supportedSampleRates : []), Number(a.sample_rate)].filter((n) => n > 0))).sort((x, y) => x - y);
+    const buffers = Array.from(new Set([...DEFAULT_BUFFER_SIZES, ...(Array.isArray(state.supportedBufferSizes) ? state.supportedBufferSizes : []), Number(a.buffer_size)].filter((n) => n > 0))).sort((x, y) => x - y);
 
     const inputOpts = [
       { value: 'None', label: 'None (No Audio Input)' },

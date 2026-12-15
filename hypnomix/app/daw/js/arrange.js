@@ -4460,7 +4460,7 @@
       return { row, beat };
     }
     if (HX.xfade) { const xf = HX.xfade.hitAt(row, x, y, { X, B }); if (xf) return xf; }
-    const c = [...row.t.clips].reverse().find((c) => beat >= c.start && beat < c.start + c.len);
+    const c = [...(row.t.clips || [])].reverse().find((c) => beat >= c.start && beat < c.start + c.len);
     if (!c) return { row, beat };
     const z = S.ui.zoom, x0 = X(c.start), x1 = X(c.start + c.len), y0 = row.y + 1, hh = row.hgt - 2;
     const head = hh > 34 ? 18 : (hh > 22 ? 14 : 0), by = y0 + head, bh = hh - head;

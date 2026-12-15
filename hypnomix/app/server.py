@@ -1424,7 +1424,16 @@ def job_progress():
         prior = JOB.get("prior") or {}
         pending = [g for g in (groups or []) if g not in done]
         eta, last_total = scan_eta(groups, prior, elapsed) if groups else (None, None)
+        substep = None
+        substeps_done = 0
+        for line in log:
+            sm = re.match(r"^\s{2}(\w+)\s+·\s+(.+)$", line)
+            if sm:
+                substep = f"{sm.group(1)}: {sm.group(2).strip()}"
+                if "done (" in sm.group(2):
+                    substeps_done += 1
         out.update(kind="scan", done=len(done), total=len(groups) if groups is not None else None, pending=pending,
+                   substep=substep, substeps_done=substeps_done,
                    last={g: prior.get("groups", {}).get(g) for g in pending if g in (prior.get("groups") or {})},
                    eta=None if eta is None else round(eta), last_total=None if last_total is None else round(last_total),
                    over=bool(eta is not None and elapsed > (last_total or 0)))

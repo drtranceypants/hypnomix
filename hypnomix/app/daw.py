@@ -527,6 +527,7 @@ def remember(path):
         c["recent"] = cleaned
         conf_path().parent.mkdir(parents=True, exist_ok=True)
         atomic.write_json(conf_path(), c)
+        _invalidate_recent_cache()
     except OSError:
         pass
 
@@ -685,7 +686,40 @@ def _next_session_name(folder, base="Untitled"):
     return f"{clean} {int(time.time())}"
 
 
-def recent_sessions(limit=20, include_discovered_imports=None):
+def _is_broad_user_root(p):
+    """True when p is a top-level user or filesystem directory that should never be recursively crawled for .ardour files."""
+    try:
+        rp = p.expanduser().resolve(strict=False)
+    except OSError:
+        return True
+    if rp == rp.parent:
+        return True
+    try:
+        home = Path.home().resolve(strict=False)
+    except OSError:
+        return False
+    if rp == home:
+        return True
+    if rp.parent == home and rp.name.lower() in (
+        "desktop", "documents", "downloads", "music", "movies", "pictures", "library", "public", "applications",
+    ):
+        return True
+    return False
+
+
+_BUNDLE_SKIP_EXTS = (".app", ".photoslibrary", ".musiclibrary", ".logicx", ".band", ".pkg", ".framework", ".xcodeproj", ".xcworkspace")
+
+_RECENT_API_CACHE = {"key": None, "ts": 0.0, "payload": None}
+_RECENT_API_CACHE_TTL = 15.0
+
+
+def _invalidate_recent_cache():
+    _RECENT_API_CACHE["key"] = None
+    _RECENT_API_CACHE["ts"] = 0.0
+    _RECENT_API_CACHE["payload"] = None
+
+
+def recent_sessions(limit=20, include_discovered_imports=None, budget_sec=0.4):
     """Combine daw.json MRU sessions + discovered *.ardour sets under ~/Music/HypnoMix and known session folders."""
     c = _conf()
     cur_resolved = None
@@ -740,19 +774,26 @@ def recent_sessions(limit=20, include_discovered_imports=None):
     if hm_env:
         scan_roots.append(Path(hm_env).expanduser() / "sessions")
     for e in list(entries):
-        scan_roots.append(Path(e["folder"]).parent)
+        parent = Path(e["folder"]).parent
+        if not _is_broad_user_root(parent):
+            scan_roots.append(parent)
     if include_discovered_imports:
         for imp in include_discovered_imports[:20]:
             try:
-                scan_roots.append(Path(imp["folder"]))
-                scan_roots.append(Path(imp["folder"]).parent)
+                imp_dir = Path(imp["folder"])
+                if not _is_broad_user_root(imp_dir):
+                    scan_roots.append(imp_dir)
+                imp_parent = imp_dir.parent
+                if not _is_broad_user_root(imp_parent):
+                    scan_roots.append(imp_parent)
             except Exception:
                 pass
 
     scanned_dirs = set()
+    deadline = time.monotonic() + max(0.05, float(budget_sec or 0.4))
 
     def scan_ardour_dir(d, depth):
-        if depth > 2 or not d.is_dir():
+        if depth > 2 or time.monotonic() > deadline or not d.is_dir():
             return
         try:
             rd = str(d.resolve())
@@ -769,13 +810,21 @@ def recent_sessions(limit=20, include_discovered_imports=None):
         ardours = []
         subdirs = []
         for ent in kids:
+            if time.monotonic() > deadline:
+                break
             if ent.name.startswith("."):
                 continue
             kp = Path(ent.path)
+            lname = ent.name.lower()
             try:
                 if ent.is_file(follow_symlinks=False) and kp.suffix.lower() == ".ardour" and not _is_autosave_or_backup(kp):
                     ardours.append(kp)
-                elif ent.is_dir(follow_symlinks=False) and ent.name.lower() not in ("backup", "peaks", "interchange", "export", "dead", "auto_scenes"):
+                elif (
+                    ent.is_dir(follow_symlinks=False)
+                    and lname not in ("backup", "peaks", "interchange", "export", "dead", "auto_scenes")
+                    and lname not in _DISCOVER_SKIP_DIRS
+                    and not lname.endswith(_BUNDLE_SKIP_EXTS)
+                ):
                     subdirs.append(kp)
             except OSError:
                 continue
@@ -786,9 +835,13 @@ def recent_sessions(limit=20, include_discovered_imports=None):
                 primary = ardours[0]
             add_ardour(primary, opened_at=0.0)
         for sd in subdirs:
+            if time.monotonic() > deadline:
+                break
             scan_ardour_dir(sd, depth + 1)
 
     for root_dir in scan_roots:
+        if time.monotonic() > deadline:
+            break
         scan_ardour_dir(root_dir, 0)
 
     for e in entries:
@@ -823,7 +876,7 @@ def _format_12h_time(ts):
         return ""
 
 
-def autosave_and_recovery_sessions(limit=15):
+def autosave_and_recovery_sessions(limit=15, budget_sec=0.35):
     """Scan ~/Music/HypnoMix and recent session folders for crash-recovery (.pending),
     autosave (.ardour.bak), and non-primary snapshot (.ardour) files, newest first."""
     c = _conf()
@@ -851,9 +904,10 @@ def autosave_and_recovery_sessions(limit=15):
     items = []
     seen = set()
     scanned_dirs = set()
+    deadline = time.monotonic() + max(0.05, float(budget_sec or 0.35))
 
     def scan_dir(d, depth):
-        if depth > 2 or not d.is_dir():
+        if depth > 2 or time.monotonic() > deadline or not d.is_dir():
             return
         try:
             rd = str(d.resolve())
@@ -870,6 +924,8 @@ def autosave_and_recovery_sessions(limit=15):
         ardours = []
         subdirs = []
         for ent in kids:
+            if time.monotonic() > deadline:
+                break
             if ent.name.startswith("."):
                 continue
             kp = Path(ent.path)
@@ -910,7 +966,12 @@ def autosave_and_recovery_sessions(limit=15):
                             })
                     elif lname.endswith(".ardour") and not _is_autosave_or_backup(kp):
                         ardours.append((kp, float(ent.stat().st_mtime)))
-                elif ent.is_dir(follow_symlinks=False) and lname not in ("peaks", "interchange", "export", "dead", "auto_scenes"):
+                elif (
+                    ent.is_dir(follow_symlinks=False)
+                    and lname not in ("peaks", "interchange", "export", "dead", "auto_scenes")
+                    and lname not in _DISCOVER_SKIP_DIRS
+                    and not lname.endswith(_BUNDLE_SKIP_EXTS)
+                ):
                     subdirs.append(kp)
             except OSError:
                 continue
@@ -936,9 +997,13 @@ def autosave_and_recovery_sessions(limit=15):
                     "time_label": _format_12h_time(mt),
                 })
         for sd in subdirs:
+            if time.monotonic() > deadline:
+                break
             scan_dir(sd, depth + 1)
 
     for r in scan_roots:
+        if time.monotonic() > deadline:
+            break
         scan_dir(r, 0)
 
     # Sort: Crash Recovery (.pending) first, then newest mtime across autosaves & snapshots
@@ -5100,13 +5165,30 @@ def handle_get(path, q, token):
             addon = {}
         return 200, dict(st, daw_mode=STATE["daw"], available=available(), studio_supported=bool(addon.get("supported", True)), addon=addon, autosave=autosave_info())
     if path == "/api/daw/recent":
-        discovered = discover_imports()
-        return 200, {
-            "recent": recent_sessions(include_discovered_imports=discovered),
-            "autosaves": autosave_and_recovery_sessions(),
+        raw_refresh = q.get("refresh") if isinstance(q, dict) else None
+        if isinstance(raw_refresh, (list, tuple)):
+            raw_refresh = raw_refresh[0] if raw_refresh else None
+        force_refresh = str(raw_refresh or "").strip().lower() in ("1", "true", "yes")
+        cache_key = (str(default_sessions_dir()), os.environ.get("HYPNOMIX_HOME", ""), str(ENGINE.session or ""))
+        now = time.monotonic()
+        if (
+            not force_refresh
+            and _RECENT_API_CACHE["payload"] is not None
+            and _RECENT_API_CACHE["key"] == cache_key
+            and (now - _RECENT_API_CACHE["ts"]) < _RECENT_API_CACHE_TTL
+        ):
+            return 200, _RECENT_API_CACHE["payload"]
+        discovered = discover_imports(budget_sec=0.35)
+        payload = {
+            "recent": recent_sessions(include_discovered_imports=discovered, budget_sec=0.35),
+            "autosaves": autosave_and_recovery_sessions(budget_sec=0.25),
             "ableton_projects": discovered,
             "default_dir": str(default_sessions_dir()),
         }
+        _RECENT_API_CACHE["key"] = cache_key
+        _RECENT_API_CACHE["ts"] = time.monotonic()
+        _RECENT_API_CACHE["payload"] = payload
+        return 200, payload
     if path == "/api/daw/recovery":
         return 200, {"autosaves": autosave_and_recovery_sessions(), "default_dir": str(default_sessions_dir())}
     if path == "/api/daw/discover-imports":

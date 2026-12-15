@@ -2233,7 +2233,7 @@
     uiActionsBootstrapped = true;
     if (!full && st.total < R.total) { R.total = 0; return realPoll(true); }   // a new conversation (another tab reset it)
     if (full) R.items = [];
-    R.items.push(...st.items);
+    if (Array.isArray(st.items)) R.items.push(...st.items);
     if (!full && st.items.some((x) => x.kind === 'ask')) HX.emit('assistant', { what: 'card' });
     if (full) {
       lastSpokenRealId = R.items.length;
