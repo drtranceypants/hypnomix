@@ -26,7 +26,11 @@ class MediaInfo(unittest.TestCase):
                         str(cls.png)], check=True)
         cls.ffonly = d / "bin"                    # a PATH with ffmpeg and no ffprobe
         cls.ffonly.mkdir()
-        os.symlink(FF, cls.ffonly / "ffmpeg")
+        ff_dest = cls.ffonly / ("ffmpeg" + Path(FF).suffix)
+        try:
+            os.symlink(FF, ff_dest)
+        except OSError:
+            shutil.copy2(FF, ff_dest)
 
     @classmethod
     def tearDownClass(cls):

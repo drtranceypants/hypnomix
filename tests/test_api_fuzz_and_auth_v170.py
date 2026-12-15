@@ -121,22 +121,31 @@ class AppServer:
         return (self.root / "server.log").read_text(encoding="utf-8", errors="replace")[-4000:]
 
     def request(self, method, path, body=b"", headers=None, timeout=SLOW):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
-        try:
-            c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
-            h = {"Host": f"127.0.0.1:{self.port}"}
-            h.update(headers or {})
-            if body is not None and "Content-Length" not in h and "Transfer-Encoding" not in h and method == "POST":
-                h["Content-Length"] = str(len(body))
-            for k, v in h.items():
-                c.putheader(k, v)
-            c.endheaders()
-            if body:
-                c.send(body)
-            r = c.getresponse()
-            return r.status, r.read(), dict(r.getheaders())
-        finally:
-            c.close()
+        last_err = None
+        for attempt in range(6):
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+            try:
+                c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+                h = {"Host": f"127.0.0.1:{self.port}"}
+                h.update(headers or {})
+                if body is not None and "Content-Length" not in h and "Transfer-Encoding" not in h and method == "POST":
+                    h["Content-Length"] = str(len(body))
+                for k, v in h.items():
+                    c.putheader(k, v)
+                c.endheaders()
+                if body:
+                    c.send(body)
+                r = c.getresponse()
+                return r.status, r.read(), dict(r.getheaders())
+            except OSError as e:
+                if getattr(e, "winerror", None) == 10048 and attempt < 5:
+                    last_err = e
+                    time.sleep(0.05 * (attempt + 1))
+                    continue
+                raise
+            finally:
+                c.close()
+        raise last_err
 
     def get(self, path, token=False):
         return self.request("GET", path, None, {"X-Hypnomix": self.token} if token else {})
