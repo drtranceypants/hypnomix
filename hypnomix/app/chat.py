@@ -93,7 +93,7 @@ PROVIDERS = {
     "openai": dict(label="OpenAI", kind="openai", base_url="https://api.openai.com/v1", model="gpt-4o",
                    keys_at="platform.openai.com"),
     "gemini": dict(label="Google Gemini", kind="openai", base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-                   model="gemini-2.5-pro", keys_at="aistudio.google.com"),
+                   model="gemini-flash-latest", keys_at="aistudio.google.com"),
     "openrouter": dict(label="OpenRouter (many models, one key)", kind="openai", base_url="https://openrouter.ai/api/v1",
                        model="anthropic/claude-sonnet-4", keys_at="openrouter.ai"),
     "groq": dict(label="Groq", kind="openai", base_url="https://api.groq.com/openai/v1", model="llama-3.3-70b-versatile",
