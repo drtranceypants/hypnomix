@@ -521,6 +521,8 @@ def main():
                          "as a finding for review, with a trial mix to listen to")
     ap.add_argument("--only", metavar="KEYS.json", help="a JSON list of approved move keys: make only those moves")
     a = ap.parse_args()
+    if not Path(a.folder).expanduser().is_dir():
+        sys.exit(f"hypnomix automix: {a.folder} is not a folder (give the folder that holds the stems)")
     from hypnomix.workflow import intake as IK
     ik = IK.from_args(a)
     if ik and a.target == -14.0:                      # the loudness the person asked for, unless --target was given
