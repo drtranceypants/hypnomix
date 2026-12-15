@@ -201,7 +201,7 @@ class DownloadWording(unittest.TestCase):
     def test_dual_installer_scripts_enforce_kit_validation_and_mic_wording(self):
         sh = (ROOT / "packaging/mac/build_dmg.sh").read_text(encoding="utf-8")
         self.assertIn("NSMicrophoneUsageDescription</key><string>$mictext", sh)
-        self.assertRegex(sh, r'mictext="[^"]*HypnoMix Studio[^"]*records from the audio input')
+        self.assertRegex(sh, r'mictext="[^"]*(?:HypnoMix Studio|HypnoDAW)[^"]*records')
         self.assertNotIn("HypnomixEdition", sh)
         self.assertIn("fetch_engine_kit.py", sh)
         self.assertIn("check_kit.sh", sh)

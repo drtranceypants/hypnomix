@@ -754,8 +754,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if up { self.web.load(self.authorizedRequest(self.startURL)); return }
             if self.tries > 60 || self.server?.isRunning == false {
                 self.message(self.bundled != nil
-                    ? "\(appBrand) did not start. Quit and open it again; if it still fails, download the installer again from hypnodaw.bradfieldenterprises.org."
-                    : "\(appBrand) did not start. In Terminal, run: hypnomix app   and read what it says.")
+                    ? "\(self.appBrand) did not start. Quit and open it again; if it still fails, download the installer again from hypnodaw.bradfieldenterprises.org."
+                    : "\(self.appBrand) did not start. In Terminal, run: hypnomix app   and read what it says.")
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.waitForServer() }
