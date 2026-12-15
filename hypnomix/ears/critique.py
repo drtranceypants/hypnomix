@@ -129,12 +129,11 @@ def strip_thought_channel(text):
 
 
 def duration(path):
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
-    try:
-        return float(r.stdout.strip())
-    except ValueError:
+    from hypnomix.core import tools
+    d = tools.media_info(path)["duration"]
+    if d is None:
         raise ValueError(f"can't read audio from {path}")
+    return d
 
 
 _OR = {"data": None, "failed": 0.0}
