@@ -106,19 +106,12 @@ def _el_bool(el, path, default=True):
 
 
 def _probe_sr_ffprobe(path):
-    fp = shutil.which("ffprobe")
-    if not fp:
-        return None
+    from hypnomix.core import tools
     try:
-        cp = subprocess.run(
-            [fp, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate",
-             "-of", "default=nw=1:nk=1", str(path)],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
-        )
-        sr = int(float(cp.stdout.strip().splitlines()[0]))
-        return sr if 4000 <= sr <= 384000 else None
+        sr = tools.media_info(path, timeout=10)["sample_rate"]
     except Exception:
         return None
+    return sr if sr and 4000 <= sr <= 384000 else None
 
 
 def _resample_f32(mono, src_sr, dst_sr):
