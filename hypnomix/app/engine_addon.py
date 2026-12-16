@@ -302,20 +302,21 @@ def _is_rosetta():
 
 
 _ROSETTA_LOCK = threading.Lock()
-_ROSETTA_SEEN = []                  # [the probe it was asked of, its answer]: empty until the first question
+_ROSETTA_SEEN = []                  # [the probe, subprocess.run, its answer]: empty until the first question
 
 
 def _is_rosetta_cached():
     """_is_rosetta(), asked once per process: the answer cannot change while the app runs, and each question starts
     two sysctl processes (platform_key() is asked several times for every /api/daw/state the DAW view polls). The
-    answer is kept for the probe it came from, so a replaced probe (a test's) is asked again."""
+    answer is kept for the probe and subprocess.run it came from, so a test replacing either is asked again."""
     probe = _is_rosetta
+    run_fn = subprocess.run
     with _ROSETTA_LOCK:
-        if _ROSETTA_SEEN and _ROSETTA_SEEN[0] is probe:
-            return _ROSETTA_SEEN[1]
+        if len(_ROSETTA_SEEN) == 3 and _ROSETTA_SEEN[0] is probe and _ROSETTA_SEEN[1] is run_fn:
+            return _ROSETTA_SEEN[2]
     got = bool(probe())
     with _ROSETTA_LOCK:
-        _ROSETTA_SEEN[:] = [probe, got]
+        _ROSETTA_SEEN[:] = [probe, run_fn, got]
     return got
 
 
