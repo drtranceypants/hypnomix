@@ -314,24 +314,37 @@ _VALID_TIMING_ROLES = frozenset(("drums", "bass", "melodic", "vocals", "all"))
 _VALID_SCAN_MODES = frozenset(("quick", "quick_mix", "mastering"))
 
 
-def _map_song_sections(session, meta, say=None):
+def _map_song_sections(session, meta, say=None, timeout=15.0):
     """Store the song's unique sections for Auto Scenes in the scan's daw-session.json: song_sections (the unique
     scenes), arrangement_order (every section in playback order -> scene_index), song_sections_tempo /
-    _sample_rate / _version (daw_scenes.ENGINE_VERSION: an older map is not trusted). Never fails the scan."""
-    try:
-        from hypnomix.app import daw_scenes as DS
-        sc_res = DS.detect_unique_scenes(session, max_scenes=12)
-        if sc_res and sc_res.get("scenes"):
-            meta["song_sections"] = sc_res["scenes"]
-            meta["arrangement_order"] = sc_res.get("arrangement_order") or []
-            meta["song_sections_tempo"] = sc_res.get("tempo")
-            meta["song_sections_sample_rate"] = sc_res.get("sample_rate")
-            meta["song_sections_version"] = DS.ENGINE_VERSION
-            if say:
-                say(f"mapped {len(sc_res['scenes'])} unique song sections "
-                    f"({len(meta['arrangement_order'])} in arrangement order) for Auto Scenes")
-    except Exception:
-        pass
+    _sample_rate / _version (daw_scenes.ENGINE_VERSION: an older map is not trusted). Bounded by `timeout`
+    seconds so huge multi-take sessions never stall the scan on older laptops. Never fails the scan."""
+    import threading
+    box = {}
+    def _run():
+        try:
+            from hypnomix.app import daw_scenes as DS
+            box["res"] = DS.detect_unique_scenes(session, max_scenes=12)
+            box["ver"] = DS.ENGINE_VERSION
+        except Exception:
+            pass
+    t = threading.Thread(target=_run, name="hypnomix-map-sections", daemon=True)
+    t.start()
+    t.join(timeout=timeout)
+    if t.is_alive():
+        if say:
+            say("skipped Auto Scenes section map (session is large; continuing directly to mix scan)")
+        return meta
+    sc_res = box.get("res")
+    if sc_res and sc_res.get("scenes"):
+        meta["song_sections"] = sc_res["scenes"]
+        meta["arrangement_order"] = sc_res.get("arrangement_order") or []
+        meta["song_sections_tempo"] = sc_res.get("tempo")
+        meta["song_sections_sample_rate"] = sc_res.get("sample_rate")
+        meta["song_sections_version"] = box.get("ver")
+        if say:
+            say(f"mapped {len(sc_res['scenes'])} unique song sections "
+                f"({len(meta['arrangement_order'])} in arrangement order) for Auto Scenes")
     return meta
 
 
