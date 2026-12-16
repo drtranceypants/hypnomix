@@ -7511,6 +7511,10 @@ def handle_post(path, body):
         kw = {"allow_outside": body.get("allow_outside") is True}
         if "mode" in body and body.get("mode") is not None:
             kw["mode"] = str(body.get("mode"))
+        if body.get("reimport") is not True:          # already imported from this very file? offer those sessions first
+            existing = existing_imports(_text(body, "path"), _text(body, "out", required=False))
+            if existing:
+                return 200, {"existing": existing, "needs_choice": True}
         return 200, import_start(_text(body, "path"), _text(body, "out", required=False), **kw)
     if path == "/api/daw/plugins":                    # what each plug-in is, and what its own files declare (daw_plugins.py)
         if not ENGINE.connected():
@@ -8495,6 +8499,120 @@ def import_out(project):
     return import_project.default_out(project)
 
 
+IMPORT_SOURCE_FILE = "import-source.json"
+_IMPORT_REPORT_SRC = re.compile(r"^Made by `hypnomix als2ardour` from `(.+?)` \(read only", re.M)
+_SNAPSHOT_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}\.\d{2}\.\d{2}")
+IMPORT_SCAN_CAP = 400                  # entries looked at in any one folder: the search stays cheap
+
+
+def _source_key(path):
+    try:
+        return str(Path(path).expanduser().resolve())
+    except (OSError, ValueError, RuntimeError):
+        return str(path)
+
+
+def write_import_source(session_file, project):
+    """Note (import-source.json beside the session) which project file it was imported from, so a later import of the
+    same file can offer this session first. Best effort: a folder that cannot take the note is not an import failure."""
+    try:
+        (Path(session_file).parent / IMPORT_SOURCE_FILE).write_text(
+            json.dumps({"source": _source_key(project), "imported_at": time.time()}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _folder_source(folder):
+    """The project file a session folder was imported from: its note, else the report's words (als2ardour names the
+    full path there), else None."""
+    try:
+        d = json.loads((folder / IMPORT_SOURCE_FILE).read_text(encoding="utf-8"))
+        if isinstance(d, dict) and isinstance(d.get("source"), str) and d["source"]:
+            return _source_key(d["source"])
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(folder / "IMPORT-REPORT.md", "r", encoding="utf-8", errors="replace") as fh:
+            m = _IMPORT_REPORT_SRC.search(fh.read(4000))
+        if m:
+            return _source_key(m.group(1))
+    except OSError:
+        pass
+    return None
+
+
+def _folder_snapshots(folder):
+    """The session files at the top of a folder, newest first: not backups, autosaves or timestamped copies."""
+    out = []
+    try:
+        for f in folder.iterdir():
+            n = f.name
+            low = n.lower()
+            if not low.endswith(".ardour") or _is_autosave_or_backup(f) or _SNAPSHOT_STAMP.fullmatch(n[:-len(".ardour")]):
+                continue
+            if ".pending" in low or ".bak" in low or ".autosave" in low or not f.is_file():
+                continue
+            out.append({"path": str(f), "name": f.stem, "mtime": f.stat().st_mtime})
+    except OSError:
+        return []
+    return sorted(out, key=lambda x: -x["mtime"])
+
+
+def existing_imports(project, out=None):
+    """Session folders already imported from this project file -> [{folder, sessions: [{path, name, mtime}]}], the
+    one changed last first. Looks only where imports go or sessions were opened (no deep walk)."""
+    try:
+        want = _source_key(project)
+        p = Path(project).expanduser()
+        parents, folders = [], []
+        if out:
+            parents.append(Path(out).expanduser().parent)
+        try:
+            parents.append(import_out(p).parent)
+        except Exception:
+            pass
+        parents += [Path.home() / "Documents" / "HypnoMix" / "Imported", default_sessions_dir(), p.parent, p.parent.parent]
+        hm = os.environ.get("HYPNOMIX_HOME")
+        if hm:
+            parents.append(Path(hm).expanduser() / "sessions")
+        c = _conf()
+        recent = c.get("recent") if isinstance(c.get("recent"), list) else []
+        paths = [r.get("path") for r in recent if isinstance(r, dict)] + [c.get("last")]
+        for sp in paths:
+            if isinstance(sp, str) and sp.strip():
+                folders.append(Path(sp).expanduser().parent)
+                parents.append(Path(sp).expanduser().parent.parent)
+        seen, found = set(), []
+
+        def check(folder):
+            key = _source_key(folder)
+            if key in seen:
+                return
+            seen.add(key)
+            if _folder_source(folder) != want:
+                return
+            snaps = _folder_snapshots(folder)
+            if snaps:
+                found.append({"folder": str(folder), "sessions": snaps})
+        for f in folders:
+            check(f)
+        for par in parents:
+            try:
+                n = 0
+                for child in par.iterdir():
+                    n += 1
+                    if n > IMPORT_SCAN_CAP:
+                        break
+                    if not child.name.startswith(".") and child.is_dir():
+                        check(child)
+            except OSError:
+                continue
+        found.sort(key=lambda x: -x["sessions"][0]["mtime"])
+        return found
+    except Exception:
+        return []
+
+
 def import_start(project, out=None, allow_outside=False, mode="full"):
     from hypnomix.project import import_project, stem_import
     mode = stem_import.normalize_mode(mode)
@@ -8545,6 +8663,7 @@ def import_start(project, out=None, allow_outside=False, mode="full"):
             f, rep, summary = import_project.convert(
                 p, target, log=_on_log, allow_outside=allow_outside, mode=mode, progress=_on_progress,
             )
+            write_import_source(f, p)
             with IMPORT_LOCK:
                 cur = IMPORT_JOBS.get(job)
                 if cur is not None:

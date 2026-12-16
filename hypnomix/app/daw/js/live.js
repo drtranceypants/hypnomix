@@ -853,7 +853,13 @@
   }
   let expReading = false;
   L.readExport = async function () {
-    if (!L.on || !HX.mcp.connected || !HX.mcp.has('export_status') || expReading || isPollPaused()) return;
+    if (!L.on || !HX.mcp.connected || !HX.mcp.has('export_status') || expReading || isPollPaused()) {
+      /* a skipped read must not leave a finished export showing for good ("Exporting 0 %" with the buttons
+         disabled): no engine means no export, so drop it quietly; otherwise look again in a second */
+      if (L.exporting && !HX.mcp.connected) { L.exporting = null; clearTimeout(expTimer); HX.emit('exporting', null); }
+      else if (L.exporting && !expReading) { clearTimeout(expTimer); expTimer = setTimeout(() => L.readExport(), 1000); }
+      return;
+    }
     expReading = true;
     try {
       const r = await quiet('export_status');

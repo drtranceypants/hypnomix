@@ -4590,7 +4590,38 @@
     if (!path) throw new Error('type or choose the project to import');
     const name = path.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
     const modeLabel = mode === 'stems-wet' ? 'Wet Stems' : mode === 'stems-dry' ? 'Dry Stems' : 'Full Import & Rebuild';
-    const job = await HX.api.post('/api/daw/import', { path, allow_outside: ao, mode });
+    let job = await HX.api.post('/api/daw/import', { path, allow_outside: ao, mode });
+    if (job && job.needs_choice && Array.isArray(job.existing) && job.existing.length) {
+      /* already imported from this very file: offer the sessions that are there (with their fixes) before making another copy */
+      const stamp = (t) => new Date((Number(t) || 0) * 1000).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+      const picked = await new Promise((resolve) => {
+        const rows = job.existing.map((e) => {
+          const s = (e.sessions || [])[0];
+          if (!s) return null;
+          return h('div.hx-reimport-row', { style: 'display:flex;align-items:center;gap:10px;margin:6px 0' },
+            h('span', { style: 'flex:1;min-width:0;overflow-wrap:anywhere' }, h('strong', null, s.name), h('br'), h('small', null, 'Last changed ' + stamp(s.mtime))),
+            h('button.btn.primary', { type: 'button', onclick: () => { ov.remove(); resolve({ open: s.path }); } }, 'Open'));
+        }).filter(Boolean);
+        const again = h('button.btn', { type: 'button', onclick: () => { ov.remove(); resolve({ again: true }); } }, 'Import again');
+        const cancel = h('button.btn', { type: 'button', onclick: () => { ov.remove(); resolve(null); } }, 'Cancel');
+        const ov = h('div.overlay.hx-confirm', { role: 'alertdialog', 'aria-modal': 'true', 'aria-label': 'You\'ve already imported this project' },
+          h('div.confirm', null,
+            h('h3', null, 'You\'ve already imported this project'),
+            h('div.confirm-body', null,
+              h('p', null, name + ' was imported before. Open that session to carry on with your changes, or import it again to start fresh in a new folder.'),
+              ...rows),
+            h('div.row', null, cancel, again)));
+        document.body.append(ov);
+        ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') { ov.remove(); resolve(null); } });
+        cancel.focus();
+      });
+      if (!picked) return null;
+      if (picked.open) {
+        if (HX.menuSession) await HX.menuSession({ op: 'open', path: picked.open });
+        return picked.open;
+      }
+      job = await HX.api.post('/api/daw/import', { path, allow_outside: ao, mode, reimport: true });
+    }
     HX.toast('Importing ' + name + ' (' + modeLabel + ')…', 3500);
     return await _watchImportJob(job.job, name, modeLabel, mode, job);
   };
