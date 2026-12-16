@@ -1320,7 +1320,98 @@ html[data-emulator]:not([data-emulator="default"]) #browser .br-cats,
 html[data-emulator]:not([data-emulator="default"]) #browser .br-list {
   padding-bottom: 10px;
 }
-/* Wave 38: pinned Scan DAW Projects footer sits flush on that 10px padding */
-html[data-emulator]:not([data-emulator="default"]) #browser .br-cats > .br-scan-daws {
-  bottom: -10px;
+
+/* ── Single unified top menu bar in all non-default layout options ──
+   Shows View Mode tabs (Arrange/Session/Mixer/Review/DJ/Looper/Remix) and
+   essential HypnoDAW buttons (Scan, Theme, Zoom) inline in .appbar without
+   adding a second menu row. Hidden in Native HypnoDAW where .topbar shows them. */
+.emu-view-tabs,
+.emu-quick-btns {
+  display: none;
+}
+
+:root[data-emulator]:not([data-emulator="default"]) #appNav > a[href="/daw/"] {
+  display: none !important;
+}
+
+/* On compact viewports, tuck secondary File/Edit/Create/View/Options/Help menus so
+   View Mode tabs + Layout + Tools + Save/Export + Quick buttons never clip */
+@media (max-width: 1520px) {
+  :root[data-emulator]:not([data-emulator="default"]) #appNav #editMenuWrap,
+  :root[data-emulator]:not([data-emulator="default"]) #appNav #createMenuWrap,
+  :root[data-emulator]:not([data-emulator="default"]) #appNav #viewMenuWrap,
+  :root[data-emulator]:not([data-emulator="default"]) #appNav #optionsMenuWrap,
+  :root[data-emulator]:not([data-emulator="default"]) #appNav #helpMenuWrap {
+    display: none !important;
+  }
+}
+
+:root[data-emulator]:not([data-emulator="default"]) .emu-view-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  margin-left: 6px;
+  padding: 2px;
+  border-radius: 5px;
+  background: var(--bg0, #161616);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+}
+
+:root[data-emulator]:not([data-emulator="default"]) .emu-view-tabs button {
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tx1, #c8c8c8);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:root[data-emulator]:not([data-emulator="default"]) .emu-view-tabs button:hover {
+  color: var(--tx0, #fff);
+  background: var(--bg2, #2b2b2b);
+}
+
+:root[data-emulator]:not([data-emulator="default"]) .emu-view-tabs button.on {
+  background: var(--acc, #f39c12);
+  color: #141414;
+}
+
+:root[data-emulator]:not([data-emulator="default"]) .emu-quick-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  margin-left: 6px;
+}
+
+:root[data-emulator]:not([data-emulator="default"]) .emu-quick-btns .appbar-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+:root[data-emulator]:not([data-emulator="default"]) .emu-quick-btns .emu-scan-btn {
+  color: var(--acc, #f39c12);
+  font-weight: 600;
+}
+
+:root[data-emulator]:not([data-emulator="default"]) .emu-quick-btns svg {
+  display: block;
+  flex: none;
+}
+
+/* GB-style layout guards Mixer/Session views to Arrange, so hide those two tabs in GB */
+:root[data-emulator="gb"] #emuViewTabs [data-view="mixer"],
+:root[data-emulator="gb"] #emuViewTabs [data-view="session"] {
+  display: none !important;
 }

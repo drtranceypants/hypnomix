@@ -2106,7 +2106,11 @@
       window.addEventListener('pointercancel', end);
     };
 
-    root.append(h('div.br-search', null, navBackBtn, navFwdBtn, search, hotSwapBtn), cats, pop);
+    const scanFooter = h('div.br-footer', null, h('button.br-cat.br-scan-daws#btnScanDawProjects', {
+      type: 'button', onclick: () => askScanDawProjects(),
+      'data-info': 'Scan your computer for external DAW projects (.als, .logicx, .band, .ptx, .rpp, .dawproject, .flp, .bwproject, .song, .cpr, .aaf) to bring into External Projects and import into HypnoDAW',
+    }, svg('other'), 'Scan DAW Projects…'));
+    root.append(h('div.br-search', null, navBackBtn, navFwdBtn, search, hotSwapBtn), cats, scanFooter, pop);
     if (search.parentNode) search.parentNode.append(fullHBtn);
     col.append(resizer);
     if (sidecolRo) { sidecolRo.disconnect(); sidecolRo = null; }
@@ -2360,10 +2364,6 @@
         'data-info': 'Add a folder of audio files to Places',
       }, svg('folder'), 'Add folder…'));
     }
-    cats.append(h('button.br-cat.br-scan-daws#btnScanDawProjects', {
-      type: 'button', onclick: () => askScanDawProjects(),
-      'data-info': 'Scan your computer for external DAW projects (.als, .logicx, .band, .ptx, .rpp, .dawproject, .flp, .bwproject, .song, .cpr, .aaf) to bring into External Projects and import into HypnoMix Studio',
-    }, svg('other'), 'Scan DAW Projects…'));
     cats.append(h('button.br-cat.br-missing-btn#btnMissingFileMgr', {
       type: 'button', onclick: () => HX.openMissingFileManager(),
       'data-info': 'Missing File Manager · locate and relink offline audio files in this session',

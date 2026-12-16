@@ -718,7 +718,7 @@
       if (HX.arrange) HX.arrange.dirty = true;
     }
     S.ui.view = v; app.dataset.view = v;
-    HX.$$('#viewTabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+    HX.$$('#viewTabs button, #emuViewTabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
     try { localStorage.setItem('hx.view', v); } catch (e) {}
     HX.syncPanelToggles && HX.syncPanelToggles();
     if (v === 'mixer' && mixerDirty && HX.mountMixer) { mixerDirty = false; HX.mountMixer(); }
@@ -746,13 +746,38 @@
     }
     HX.setView('looper');
   };
-  HX.$$('#viewTabs button').forEach((b) => b.addEventListener('click', () => {
+  HX.$$('#viewTabs button, #emuViewTabs button').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.view === 'looper') {
       HX.openLooperView();
       return;
     }
     HX.setView(b.dataset.view);
   }));
+  (function wireEmuQuickBtns() {
+    const scanBtn = HX.$('#emuBtnScan');
+    if (scanBtn) scanBtn.addEventListener('click', () => {
+      const topScan = HX.$('#btnTopScan');
+      if (topScan) topScan.click();
+      else HX.setView('review');
+    });
+    const themeBtn = HX.$('#emuBtnTheme');
+    if (themeBtn) themeBtn.addEventListener('click', () => {
+      const t = HX.$('#btnTheme');
+      if (t) t.click();
+    });
+    const zoomBtn = HX.$('#emuBtnZoom');
+    if (zoomBtn) zoomBtn.addEventListener('click', () => {
+      const z = HX.$('#btnZoom');
+      if (z) z.click();
+    });
+    const zoomVal = HX.$('#emuZoomVal');
+    const srcZoom = HX.$('#btnZoomVal');
+    if (zoomVal && srcZoom && typeof MutationObserver === 'function') {
+      const syncZ = () => { zoomVal.textContent = srcZoom.textContent || '100%'; };
+      syncZ();
+      new MutationObserver(syncZ).observe(srcZoom, { childList: true, characterData: true, subtree: true });
+    }
+  })();
 
   /* ── theme & color scheme ── */
   if (!HX.setTheme) {

@@ -3487,7 +3487,7 @@ button { cursor: default; }
 .dev-head .seg { flex-shrink: 0; }
 .dev-head .seg button { height: clamp(20px, calc(18px * var(--chrome-scale)), 26px); padding: 0 var(--s4); font-size: clamp(10.5px, calc(11px * var(--chrome-scale)), 13px); }
 .dev-chain { flex: 1; display: flex; gap: var(--s2); padding: var(--s2) var(--s3); overflow-x: auto; overflow-y: hidden; background: var(--bg0); align-items: stretch; min-height: 0; }
-.dev { flex: 0 0 auto; display: flex; flex-direction: column; background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r2); min-width: clamp(108px, calc(118px * var(--dev-scale, 1)), 168px); max-width: min(460px, 100%); height: 100%; min-height: 0; overflow: hidden; }
+.dev { flex: 0 0 auto; display: flex; flex-direction: column; background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r2); min-width: clamp(108px, calc(118px * var(--dev-scale, 1)), 168px); max-width: min(820px, 100%); height: 100%; min-height: 0; overflow: hidden; }
 .dev.off { opacity: .55; }
 .dev.ai-touch { border-color: var(--ai); box-shadow: 0 0 0 1px var(--ai) inset; }
 .dev-t { height: clamp(24px, calc(22px * var(--chrome-scale)), 30px); flex: none; position: relative; z-index: 1; display: flex; align-items: center; gap: 5px; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--bg2); border-radius: var(--r2) var(--r2) 0 0; min-width: 0; overflow: hidden; }
@@ -3540,11 +3540,12 @@ button { cursor: default; }
   max-width: none !important;
   height: 100% !important;
 }
-.dev-b .outs { max-width: 150px; padding-left: 6px; gap: 2px 6px; font-size: 10.5px; }
+.dev-b .outs { flex: 0 0 auto; max-width: 210px; padding-left: 6px; gap: 2px 6px; font-size: 10.5px; }
 /* narrow rack: long plug-in reading names wrap onto two lines instead of being cut off */
-.dev .dev-b .outs .label { white-space: normal; overflow: visible; text-overflow: clip; max-width: 112px; line-height: 1.15; }
+.dev .dev-b .outs .label { white-space: normal; overflow: visible; text-overflow: clip; max-width: 132px; line-height: 1.15; }
 .params {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  width: max-content;
   display: grid;
   grid-auto-flow: column;
   grid-template-rows: repeat(var(--eff-rows, var(--dev-rows, 2)), minmax(0, 1fr));
@@ -3554,9 +3555,9 @@ button { cursor: default; }
   align-items: center;
   justify-items: center;
   min-height: 0;
-  min-width: 0;
   height: 100%;
-  overflow: hidden;
+  overflow-x: visible;
+  overflow-y: hidden;
 }
 .dev:not(.drum-rack-dev):not(:has(.drum-rack)) .param {
   flex: 0 0 auto;
@@ -3658,7 +3659,7 @@ button { cursor: default; }
 .hx-ctx-menu .clip-menu-swatch.on { border-color: #fff; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .45); }
 .param.ai .pv { color: var(--ai); }
 .param.ai .knob { --c: var(--ai); }
-.dev-add { flex: none; width: 112px; border: 1px dashed var(--line2); border-radius: var(--r2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; color: var(--tx2); text-align: center; padding: var(--s3) var(--s2); font-size: var(--fs-xs); line-height: 1.3; }
+.dev-add { flex: none; width: 136px; min-width: 128px; border: 1px dashed var(--line2); border-radius: var(--r2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; color: var(--tx2); text-align: center; padding: var(--s3) var(--s2); font-size: var(--fs-xs); line-height: 1.3; }
 .dev-add br { display: none; }
 .clipd { display: flex; gap: var(--s3); padding: var(--s2) var(--s3); flex: 1; background: var(--bg0); min-height: 0; overflow: hidden; align-items: stretch; }
 .clip-side {
@@ -3862,8 +3863,8 @@ button { cursor: default; }
 .br-play:hover, .br-play:focus-visible { border-color: var(--acc); color: var(--tx0); outline: none; }
 .br-place-rm { margin-left: 4px; width: 14px; height: 14px; padding: 0; border: none; background: transparent; color: var(--tx3); cursor: pointer; font-size: 12px; line-height: 1; border-radius: var(--r2); }
 .br-place-rm:hover, .br-place-rm:focus-visible { background: var(--bg3); color: var(--tx0); outline: 1px solid var(--acc); }
-.br-add-place { width: 100%; border: none; background: transparent; text-align: left; cursor: pointer; font: inherit; color: var(--tx2); }
-.br-add-place:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
+.br-add-place, .br-missing-btn { width: 100%; border: none; background: transparent; text-align: left; cursor: pointer; font: inherit; color: var(--tx2); }
+.br-add-place:focus-visible, .br-missing-btn:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
 .br-preview { flex: none; height: 30px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s4); }
 .br-prev-btn { width: 20px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: var(--r2); background: var(--bg1); color: var(--tx0); font-size: var(--fs-2xs); line-height: 1; flex: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .br-prev-btn:hover:not(:disabled), .br-prev-btn:focus-visible { border-color: var(--acc); outline: none; }
@@ -8216,16 +8217,19 @@ svg.hx-ico {
 }
 /* Wave 38: browser action rows (Scan DAW Projects / Missing Files / Add folder) match the
    category row type size (button `font: inherit` was pulling the 18.75px list font), and the
-   Scan CTA pins as an opaque footer so it is never half-clipped by the list's bottom edge. */
-.br-cats > button.br-cat {
+   Scan CTA sits in a dedicated non-overlapping flex footer below .br-cats (Safari 15.6 safe). */
+.br-footer {
+  flex: none;
+  background-color: var(--bg1);
+}
+.br-cats > button.br-cat,
+.br-footer > button.br-cat {
   font-size: clamp(11.5px, calc(12px * var(--chrome-scale)), 15px);
 }
 .br-cat.br-scan-daws {
-  position: sticky;
-  bottom: calc(-1 * var(--s3)); /* flush with the list's bottom edge, over its padding */
-  z-index: 2;
-  background: var(--bg1);
-  background: linear-gradient(color-mix(in srgb, var(--acc) 10%, transparent), color-mix(in srgb, var(--acc) 10%, transparent)), var(--bg1);
+  position: static;
+  background-color: var(--bg1);
+  background-image: linear-gradient(rgba(245, 166, 35, 0.10), rgba(245, 166, 35, 0.10));
 }
 .br-cat.br-scan-daws:hover,
 .br-cat.br-scan-daws:focus-visible {

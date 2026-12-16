@@ -570,18 +570,20 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                     page.wait_for_timeout(300)
                     res = page.evaluate("""() => {
                         const b = document.getElementById('btnScanDawProjects');
-                        const list = b && b.closest('.br-cats');
-                        if (!b || !list || !b.getBoundingClientRect().height || !list.getBoundingClientRect().height) return null;
+                        const browser = b && b.closest('#browser');
+                        const list = browser && browser.querySelector('.br-cats');
+                        if (!b || !browser || !list || !b.getBoundingClientRect().height || !list.getBoundingClientRect().height) return null;
                         list.scrollTop = 0;
-                        const br = b.getBoundingClientRect(), lr = list.getBoundingClientRect();
+                        const br = b.getBoundingClientRect(), lr = list.getBoundingClientRect(), pr = browser.getBoundingClientRect();
                         const row = [...list.querySelectorAll('.br-cat')].find(e => e !== b && e.tagName !== 'BUTTON' && e.getBoundingClientRect().height > 0);
-                        return { top: br.top, bottom: br.bottom, lt: lr.top, lb: lr.bottom,
+                        return { top: br.top, bottom: br.bottom, lt: lr.top, lb: lr.bottom, pt: pr.top, pb: pr.bottom,
                                  fs: parseFloat(getComputedStyle(b).fontSize), rowFs: row ? parseFloat(getComputedStyle(row).fontSize) : null };
                     }""")
                     if res is None:
                         continue  # browser collapsed in this layout's default workspace
-                    self.assertGreaterEqual(res["top"], res["lt"] - 0.5, f"{emu}: Scan DAW Projects clipped at top: {res}")
-                    self.assertLessEqual(res["bottom"], res["lb"] + 0.5, f"{emu}: Scan DAW Projects half-clipped at the list's bottom edge: {res}")
+                    self.assertGreaterEqual(res["top"], res["pt"] - 0.5, f"{emu}: Scan DAW Projects clipped at top: {res}")
+                    self.assertLessEqual(res["bottom"], res["pb"] + 0.5, f"{emu}: Scan DAW Projects clipped at browser bottom edge: {res}")
+                    self.assertGreaterEqual(res["top"], res["lb"] - 1.0, f"{emu}: Scan DAW Projects overlaps .br-cats rows: {res}")
                     if res["rowFs"]:
                         self.assertLessEqual(abs(res["fs"] - res["rowFs"]), 0.6, f"{emu}: Scan row must match category row type size: {res}")
             finally:

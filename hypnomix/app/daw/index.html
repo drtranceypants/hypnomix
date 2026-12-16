@@ -315,6 +315,20 @@
       <button class="appbar-link quick-save" id="btnQuickSave" type="button" disabled aria-label="Save" data-info="Save the session · ⌘S">Save</button>
       <button class="appbar-link quick-export" id="btnQuickExport" type="button" aria-haspopup="dialog" aria-label="Export Audio" data-info="Export audio mix or stems (WAV / FLAC / MP3) · ⇧⌘R">Export</button>
     </div>
+    <div class="emu-view-tabs seg" id="emuViewTabs" role="tablist" aria-label="HypnoDAW view modes" data-pin="1">
+      <button type="button" data-view="arrange" class="on" data-info="Arrangement view · ⌘1">Arrange</button>
+      <button type="button" data-view="session" data-info="Session clip grid · ⌘2">Session</button>
+      <button type="button" data-view="mixer" data-info="Mixer · ⌘3">Mixer</button>
+      <button type="button" data-view="review" data-info="HypnoMix AI Review · ⌘4">Review</button>
+      <button type="button" data-view="dj" data-info="DJ Mode · ⌘6">DJ</button>
+      <button type="button" data-view="looper" data-info="Loop Station · ⌘9">Looper</button>
+      <button type="button" data-view="remix" data-info="Remix Mode · ⌘8">Remix</button>
+    </div>
+    <div class="emu-quick-btns" id="emuQuickBtns" role="group" aria-label="HypnoDAW quick actions" data-pin="1">
+      <button class="appbar-link emu-scan-btn" id="emuBtnScan" type="button" data-info="Scan Mix with HypnoMix AI (Review mode)">✦ Scan</button>
+      <button class="appbar-link emu-icon-btn" id="emuBtnTheme" type="button" aria-label="Themes" data-info="Theme &amp; color scheme · ⇧T"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 0 11z" fill="currentColor"/><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
+      <button class="appbar-link emu-zoom-btn" id="emuBtnZoom" type="button" aria-label="UI Zoom" data-info="UI Zoom (70%–130%)"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.4 10.4L14 14M7 5v4M5 7h4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span id="emuZoomVal">100%</span></button>
+    </div>
     <span class="appbar-sep" aria-hidden="true"></span>
     <a href="/#home" data-info="Songs: scan a song, review each finding, apply what you approve">Songs</a>
     <a href="/#prefs" data-info="Preferences: how you like to work, asked once">Preferences</a>
