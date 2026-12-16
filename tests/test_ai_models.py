@@ -105,6 +105,14 @@ class ModelTests(Base):
         self.assertTrue(cwd.endswith("ace-step-1.5"))
         # acestep-api only takes source audio from its own temp folder: the Arranger writes there.
         self.assertEqual(env["TMPDIR"], str(M.work_root()))
+        self.assertEqual(env["HF_HUB_DISABLE_XET"], "1")
+
+    def test_install_fetches_the_weights_up_front(self):
+        M = self.M
+        steps = [a for a, _ in M.ModelSpec("ace-step-1.5", "x", "MIT", M.ACE_STEP_REPO, M.ACE_STEP_PIN).build_install_steps()]
+        self.assertEqual(steps[2], ["uv", "sync"])
+        self.assertEqual(steps[3], ["uv", "run", "acestep-download"])
+        self.assertEqual(steps[4], ["uv", "run", "acestep-download", "--model", "acestep-v15-base", "--skip-main"])
 
     def test_install_refuses_low_disk(self):
         M = self.M

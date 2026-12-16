@@ -43,6 +43,7 @@ DEFAULT_IDLE_STOP_MIN = 10
 ACE_STEP_PIN = "ca1e85fe9430179831e6bc6be790c332190a3866"       # ace-step/ACE-Step-1.5 HEAD, 2026-12-13
 ACE_STEP_REPO = "https://github.com/ace-step/ACE-Step-1.5"
 DEFAULT_DIT = "acestep-v15-turbo"
+BASE_DIT = "acestep-v15-base"           # Add a part (lego) runs only on this one
 LM_MODEL = "acestep-5Hz-lm-1.7B"
 INSTALLED_MARK = ".hypnomix-installed"
 
@@ -93,9 +94,22 @@ class ModelSpec:
         if self.install_steps is not None:
             return self.install_steps(self)
         d = self.install_dir()
+        # The weights are fetched here, not on the first Generate: a first start that has to download ~15 GB would run
+        # past ensure_running's time limit. "lego" (Add a part) needs the base DiT, which is not in the main download.
         return [(["git", "clone", self.repo, str(d)], d.parent),
                 (["git", "checkout", self.pin], d),
-                (["uv", "sync"], d)]
+                (["uv", "sync"], d),
+                (["uv", "run", "acestep-download"], d),
+                (["uv", "run", "acestep-download", "--model", BASE_DIT, "--skip-main"], d)]
+
+
+def _download_env():
+    """Environment for model downloads and the model server. Hugging Face's Xet transfer stalled for good partway
+    through ACE-Step's weights on a 2026-12-16 install (no progress for 30 minutes on a 5 MB/s line); plain HTTPS
+    downloads resume and ran at about 11 MB/s."""
+    env = dict(os.environ)
+    env["HF_HUB_DISABLE_XET"] = "1"
+    return env
 
 
 def work_root() -> Path:
@@ -115,7 +129,7 @@ def log_path(model_id) -> Path:
 
 def _ace_launch(spec, port, dit):
     argv = ["uv", "run", "acestep-api", "--host", "127.0.0.1", "--port", str(port), "--lm-model-path", LM_MODEL]
-    env = dict(os.environ)
+    env = _download_env()
     env["ACESTEP_CONFIG_PATH"] = dit or spec.default_dit or DEFAULT_DIT
     tmp = str(work_root())
     env["TMPDIR"] = env["TEMP"] = env["TMP"] = tmp
@@ -348,7 +362,7 @@ def _install_run(spec):
         for argv, cwd in spec.build_install_steps():
             with _S:
                 rt["log"].append("$ " + " ".join(str(a) for a in argv))
-            p = subprocess.Popen(argv, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            p = subprocess.Popen(argv, cwd=str(cwd), env=_download_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, text=True, errors="replace", **no_window_kwargs())
             for line in p.stdout:
                 line = line.rstrip()
