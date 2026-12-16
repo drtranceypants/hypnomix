@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from hypnomix.core import dsp
+from hypnomix.core import args as A, dsp
 from hypnomix.core.paths import out as out_dir
 
 
@@ -34,10 +34,13 @@ def offset(ref, other, sr, max_ms):
     o = other[a:b].mean(axis=1)
     band = dsp.butter(4, [60, 4000], "bandpass", fs=sr, output="sos")
     r, o = dsp.filt(r, band), dsp.filt(o, band)
-    m = int(max_ms / 1000 * sr)
+    if len(r) < 2 or len(o) < 2:                      # nothing to compare: no offset, never an empty search
+        return 0, 1, 0.0
     from scipy.signal import correlate
     c = correlate(o, r, "full", method="fft")
     mid = len(r) - 1
+    m = max(0, min(int(max_ms / 1000 * sr), mid, len(o) - 1))   # a file shorter than the search range: a start before
+                                                      # the array would count from its end and give a wrong offset
     seg = c[mid - m: mid + m + 1]
     k = int(np.argmax(np.abs(seg)))
     lag = k - m                                       # other is late by `lag` samples
@@ -63,7 +66,7 @@ def sum_gain(ref, other, sr):
 def main():
     ap = argparse.ArgumentParser(prog="hypnomix align", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("ref"); ap.add_argument("others", nargs="+")
-    ap.add_argument("--max-ms", type=float, default=20); ap.add_argument("--apply", action="store_true"); ap.add_argument("--out")
+    ap.add_argument("--max-ms", type=A.number(0, 1000), default=20); ap.add_argument("--apply", action="store_true"); ap.add_argument("--out")
     a = ap.parse_args()
     ref, sr = dsp.load(a.ref)
     od = out_at(a.out, "align")

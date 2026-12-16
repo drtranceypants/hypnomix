@@ -40,7 +40,7 @@ CLI:
 WARNING: setting a control that has automation (fader, send, device knob) overrides that
 automation until you re-enable it — the fader then stays put instead of following the envelope.
 """
-import json, queue, re, sys, threading, time
+import json, queue, re, sys, threading, time, unicodedata
 from pathlib import Path
 
 from pythonosc.udp_client import SimpleUDPClient
@@ -55,6 +55,46 @@ class LiveError(RuntimeError):
     pass
 
 
+class _Reply(tuple):
+    """What Live answered. Asking it for a value it does not hold (an answer cut short, or one from an older AbletonOSC
+    script) is a LiveError that names the address, not an IndexError from deep inside a command."""
+    address = ""
+
+    def __getitem__(self, i):
+        try:
+            return tuple.__getitem__(self, i)
+        except IndexError:
+            raise LiveError(f"Live's answer to {self.address} is shorter than expected ({tuple(self)!r}): run "
+                            "`hypnomix install`, then restart Live") from None
+
+
+def _whole(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+# Answers on these addresses start with the track (and the device) that was asked about.
+_ECHOED = (("/live/track/", 1), ("/live/device/", 2))
+
+
+def _answers(address, args, reply):
+    """False when `reply` names another track or device than the one asked about: a late answer to an earlier question
+    on the same address (Live was busy), which must not be read as the answer to this one."""
+    for prefix, n in _ECHOED:
+        if address.startswith(prefix):
+            return not any(_whole(a) and _whole(b) and a != b for a, b in zip(args[:n], reply[:n]))
+    return True
+
+
+def _fold(s):
+    """A name as it is compared: capitals make no difference, and neither do the two ways of storing an accented letter
+    (one character, or the letter followed by its accent, which is how a Mac writes file names)."""
+    return unicodedata.normalize("NFC", str(s)).casefold()
+
+
+def _finite(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf")
+
+
 class Live:
     def __init__(self, timeout=2.0):
         self.timeout = timeout
@@ -66,9 +106,11 @@ class Live:
         try:
             self.server = ThreadingOSCUDPServer((HOST, RECV_PORT), d)
         except OSError as e:
-            raise LiveError(f"port {RECV_PORT} busy — another live.py/client running? ({e})")
+            self._close_client()
+            raise LiveError(f"port {RECV_PORT} busy — another live.py/client running? ({e})") from None
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self._tracks = None
+        self.restore_skipped = []                    # snapshot entries restore() left alone: their track is gone
 
     # ---------- transport ----------
     def _on_reply(self, address, *args):
@@ -77,7 +119,10 @@ class Live:
             q.put(args)
 
     def send(self, address, *args):
-        self.client.send_message(address, list(args))
+        try:
+            self.client.send_message(address, list(args))
+        except OSError as e:                             # no network stack, the socket was closed under us
+            raise LiveError(f"could not send {address} to Live: {(e.strerror or str(e)).lower()}") from None
 
     def query(self, address, *args, timeout=None):
         with self._lock:
@@ -85,10 +130,16 @@ class Live:
             while not q.empty():
                 q.get_nowait()
             self.send(address, *args)
-            try:
-                return q.get(timeout=timeout or self.timeout)
-            except queue.Empty:
-                raise LiveError(f"no reply to {address} {args} — is Live open with AbletonOSC enabled?")
+            deadline = time.monotonic() + (timeout or self.timeout)
+            while True:
+                try:
+                    r = q.get(timeout=max(0.0, deadline - time.monotonic()))
+                except queue.Empty:
+                    raise LiveError(f"no reply to {address} {args} — is Live open with AbletonOSC enabled?") from None
+                if _answers(address, args, r):           # else: a late answer about another track; keep waiting
+                    reply = _Reply(r)
+                    reply.address = address
+                    return reply
 
     def ping(self):
         try:
@@ -111,18 +162,25 @@ class Live:
             return track
         if re.fullmatch(r"-?\d+", str(track)):
             return int(track)
-        t = str(track).lower()
+        t = _fold(track)
+        if not t.strip():                                # an empty shell variable: never "the only track that matches"
+            raise LiveError("no track name was given")
         tr = self.tracks()
         rets = [x for x in tr if x[0] <= -2]
-        if len(t) == 1 and t.isalpha() and ord(t) - 97 < len(rets):   # "A", "B" → returns
+        if len(t) == 1 and t.isalpha() and 0 <= ord(t) - 97 < len(rets):   # "A", "B" → returns
             return rets[ord(t) - 97][0]
-        exact = [i for i, n in tr if n.lower() == t]
+        if t == "master":                                # always the master track, also beside a track named "Master"
+            return MASTER
+        exact = [i for i, n in tr if _fold(n) == t]
+        if len(exact) > 1:                               # two tracks with one name: say so, never pick the first
+            raise LiveError(f"{len(exact)} tracks are named {track!r}: use the number instead "
+                            f"({', '.join(str(i) for i in exact)}; `hypnomix live tracks` lists them)")
         if exact:
             return exact[0]
-        pre = [(i, n) for i, n in tr if n.lower().startswith(t) or re.sub(r"^\d+-", "", n.lower()).startswith(t)]
+        pre = [(i, n) for i, n in tr if _fold(n).startswith(t) or re.sub(r"^\d+-", "", _fold(n)).startswith(t)]
         if len(pre) == 1:
             return pre[0][0]
-        sub = [(i, n) for i, n in tr if t in n.lower()]
+        sub = [(i, n) for i, n in tr if t in _fold(n)]
         if len(sub) == 1:
             return sub[0][0]
         raise LiveError(f"track {track!r} {'ambiguous: ' + str([n for _, n in pre or sub]) if (pre or sub) else 'not found'}")
@@ -157,6 +215,8 @@ class Live:
     def set_db(self, track, db):
         """Set fader to an exact dB by bisecting Live's own value→string mapping."""
         tid = self.tid(track)
+        if db != db:                                     # not a number: the search below would end at silence
+            raise LiveError("the level to set is not a number")
         lo, hi = 0.0, 1.0
         for _ in range(22):
             mid = (lo + hi) / 2
@@ -208,7 +268,8 @@ class Live:
         if isinstance(device, int) or re.fullmatch(r"\d+", str(device)):
             return int(device)
         names = self.devices(track)
-        hits = [i for i, n in enumerate(names) if str(device).lower() in n.lower()]
+        d = _fold(device)                                # the device with exactly this name before one that contains it
+        hits = [i for i, n in enumerate(names) if _fold(n) == d] or [i for i, n in enumerate(names) if d in _fold(n)]
         if not hits:
             raise LiveError(f"device {device!r} not on {self.name(self.tid(track))}: {names}")
         return hits[0]
@@ -225,8 +286,8 @@ class Live:
         if isinstance(param, int) or re.fullmatch(r"\d+", str(param)):
             return int(param)
         ps = self.params(track, device)
-        p = str(param).lower()
-        hits = [x["id"] for x in ps if x["name"].lower() == p] or [x["id"] for x in ps if p in x["name"].lower()]
+        p = _fold(param)
+        hits = [x["id"] for x in ps if _fold(x["name"]) == p] or [x["id"] for x in ps if p in _fold(x["name"])]
         if not hits:
             raise LiveError(f"param {param!r} not found; first few: {[x['name'] for x in ps[:20]]}")
         return hits[0]
@@ -248,11 +309,13 @@ class Live:
     @staticmethod
     def _num(s):
         """'1.80 kHz' -> 1800, '-2.5 dB' -> -2.5, '0.71' -> 0.71, '250 ms' -> 250."""
-        m = re.search(r"-?[\d.]+", str(s))
+        s = str(s)
+        if re.search(r"\binf\b", s.lower()):               # "-inf dB": the bottom of a level control
+            return float("-inf") if "-" in s else float("inf")
+        m = re.search(r"-?\d+(?:\.\d+)?|-?\.\d+", s)
         if not m:
             raise LiveError(f"no number in {s!r}")
         v = float(m.group())
-        s = str(s)
         if re.search(r"\dk(Hz)?\b|kHz", s):
             return v * 1000                                  # kHz -> Hz
         if re.search(r"[\d.]\s*s\b", s) and "ms" not in s:
@@ -264,17 +327,29 @@ class Live:
         Assumes the display rises with the raw value (true for EQ freq/gain/Q, times, levels)."""
         tid, did = self.tid(track), self.did(track, device)
         pid = self.pid(tid, did, param)
-        p = self.params(tid, did)[pid]
+        if target != target:                             # not a number: the search below would end at the minimum
+            raise LiveError("the value to set is not a number")
+        ps = self.params(tid, did)
+        if not 0 <= pid < len(ps):
+            raise LiveError(f"that device has {len(ps)} parameters; there is no number {pid}")
+        p = ps[pid]
         lo = p["min"] if lo is None else lo
         hi = p["max"] if hi is None else hi
-        for _ in range(iters):
-            mid = (lo + hi) / 2
-            self.send("/live/device/set/parameter/value", tid, did, pid, float(mid))
-            v = self._num(self.query("/live/device/get/parameter/value_string", tid, did, pid)[3])
-            if v < target:
-                lo = mid
-            else:
-                hi = mid
+        try:
+            for _ in range(iters):
+                mid = (lo + hi) / 2
+                self.send("/live/device/set/parameter/value", tid, did, pid, float(mid))
+                v = self._num(self.query("/live/device/get/parameter/value_string", tid, did, pid)[3])
+                if v < target:
+                    lo = mid
+                else:
+                    hi = mid
+        except BaseException:                            # Live stopped answering, or Ctrl-C: the search has left the
+            try:                                         # control at a trial value, so put back what it was
+                self.send("/live/device/set/parameter/value", tid, did, pid, float(p["value"]))
+            except (LiveError, TypeError, ValueError):
+                pass
+            raise
         self.send("/live/device/set/parameter/value", tid, did, pid, float(hi))
         return self.get_param(tid, did, pid)
 
@@ -370,15 +445,19 @@ class Live:
         self.send("/live/song/set/loop_start", float(start))
         self.send("/live/song/set/loop_length", float(bars * bpb))
         self.send("/live/song/set/loop", 1 if passes > 1 else 0)
-        self.send("/live/song/set/punch_in", 1)
-        self.send("/live/song/set/punch_out", 1)
-        self.send("/live/song/set/record_mode", 1)
-        self.play_from(max(1, bar - preroll))
-        time.sleep((preroll + bars * passes) * bpb * 60 / tempo + 0.2)
-        self.send("/live/song/set/record_mode", 0)
-        self.stop()
-        self.send("/live/song/set/punch_in", 0)
-        self.send("/live/song/set/punch_out", 0)
+        try:
+            self.send("/live/song/set/punch_in", 1)
+            self.send("/live/song/set/punch_out", 1)
+            self.send("/live/song/set/record_mode", 1)
+            self.play_from(max(1, bar - preroll))
+            time.sleep((preroll + bars * passes) * bpb * 60 / tempo + 0.2)
+        finally:                                         # also after Ctrl-C or a Live that stopped answering: never
+            for address, *v in (("/live/song/set/record_mode", 0), ("/live/song/stop_playing",),   # left recording
+                                ("/live/song/set/punch_in", 0), ("/live/song/set/punch_out", 0)):
+                try:
+                    self.send(address, *v)
+                except LiveError:
+                    pass
         return bars * passes * bpb * 60 / tempo
 
     # ---------- starting a song (teacher mode) ----------
@@ -464,6 +543,8 @@ class Live:
     def set_send_db(self, track, ret, db):
         """Set a send to an exact dB by bisecting Live's own display (needs HypnoMix's AbletonOSC patch)."""
         tid, sid = self.tid(track), self._send_id(ret)
+        if db != db:
+            raise LiveError("the level to set is not a number")
         lo, hi = 0.0, 1.0
         for _ in range(20):
             mid = (lo + hi) / 2
@@ -480,11 +561,11 @@ class Live:
         ps = self.params(track, device)
         for c in candidates:
             for p in ps:
-                if p["name"].lower() == c.lower():
+                if _fold(p["name"]) == _fold(c):
                     return p
         for c in candidates:
             for p in ps:
-                if c.lower() in p["name"].lower():
+                if _fold(c) in _fold(p["name"]):
                     return p
         return None
 
@@ -499,7 +580,8 @@ class Live:
             send_keys.append(rn if rn not in send_keys else f"{rn} [{rid}]")
         out = {}
         for tid, n in self.tracks():
-            d = {"id": tid, "db": self.get_db(tid), "volume": self.get_volume(tid)}
+            vol = self.get_volume(tid)                   # asked once: the dB is read off this same value
+            d = {"id": tid, "db": self._parse_db(self._vol_str(tid, vol)), "volume": vol}
             if tid != MASTER:
                 d["pan"] = self.get_pan(tid)
             if tid >= 0:
@@ -510,14 +592,30 @@ class Live:
     def restore(self, snap, eps=1e-4):
         """Put faders/pans/sends back — writing ONLY values that differ. Writing an automated
         control in Live overrides (disables) its automation, so untouched controls must stay untouched."""
-        n = 0
+        if not isinstance(snap, dict):
+            raise LiveError("that is not a mixer snapshot")
+        for name, d in snap.items():                     # all of it is checked before the first fader moves
+            sends = d.get("sends", {}) if isinstance(d, dict) else None
+            if not (isinstance(d, dict) and _whole(d.get("id")) and _finite(d.get("volume"))
+                    and ("pan" not in d or _finite(d["pan"]))
+                    and isinstance(sends, dict) and all(_finite(v) for v in sends.values())):
+                raise LiveError(f"the snapshot's entry for {name!r} is damaged; nothing was changed")
+        known = set(dict(self.tracks(refresh=True)))
+        n_rets = sum(1 for t in known if t <= -2)
+        self.restore_skipped = []                        # tracks deleted since the snapshot: Live never answers for
+        n = 0                                            # them, which used to stop the restore half-way
         for name, d in snap.items():
             tid = d["id"]
+            if tid not in known:
+                self.restore_skipped.append(name)
+                continue
             if abs(self.get_volume(tid) - d["volume"]) > eps:
                 self.set_volume(tid, d["volume"]); n += 1
-            if "pan" in d and abs(self.get_pan(tid) - d["pan"]) > eps:
+            if "pan" in d and tid != MASTER and abs(self.get_pan(tid) - d["pan"]) > eps:
                 self.set_pan(tid, d["pan"]); n += 1
             for k, (rn, v) in enumerate(d.get("sends", {}).items()):
+                if k >= n_rets or tid < 0:               # a return that is no longer there
+                    break
                 if abs(self.get_send(tid, k) - v) > eps:
                     self.send("/live/track/set/send", tid, k, float(v)); n += 1
         return n
@@ -526,9 +624,20 @@ class Live:
         """Same as Live's 'Re-Enable Automation' button: every overridden envelope plays again."""
         self.send("/live/song/re_enable_automation")
 
+    def _close_client(self):
+        sock = getattr(self.client, "_sock", None)       # python-osc keeps its sending socket open for good
+        try:
+            if sock is not None:
+                sock.close()
+        except OSError:
+            pass
+
     def close(self):
-        self.server.shutdown()
-        self.server.server_close()
+        try:
+            self.server.shutdown()
+            self.server.server_close()
+        finally:
+            self._close_client()
 
 
 _CLI_COMMANDS = {"status", "tracks", "db", "nudge", "send", "pan", "mute", "solo", "devices", "params", "param",
@@ -579,7 +688,7 @@ def _cli(argv):
     snap = None
     if cmd == "restore":                 # read before Live is asked: a file that is not a snapshot is said plainly
         try:
-            snap = json.loads(Path(a[0]).read_text(encoding="utf-8"))
+            snap = json.loads(Path(a[0]).read_text(encoding="utf-8-sig"))   # also one saved by Notepad (a BOM first)
         except OSError as e:
             sys.exit(f"can't read {a[0]}: {(e.strerror or str(e)).lower()}")
         except ValueError:
@@ -638,11 +747,17 @@ def _cli(argv):
             print(f"bar {t / live.beats_per_bar() + 1:>6.1f}  {n}")
     elif cmd == "snapshot":
         out = Path(a[0]) if a else __import__("hypnomix.core.paths", fromlist=["out"]).out("snapshots") / f"mix-{time.strftime('%Y%m%d-%H%M%S')}.json"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(live.snapshot(), indent=1), encoding="utf-8")
+        from hypnomix.core import atomic
+        text = json.dumps(live.snapshot(), indent=1)     # all of it first: Live going quiet half-way writes nothing
+        try:
+            atomic.write_text(out, text, backup=False)   # whole or not at all: `restore` reads this back
+        except OSError as e:
+            sys.exit(f"can't save {out}: {(e.strerror or str(e)).lower()}")
         print(f"saved {out}")
     elif cmd == "restore":
         print(f"restored ({live.restore(snap)} controls changed)")
+        if live.restore_skipped:
+            print(f"  left alone, not in this set any more: {', '.join(live.restore_skipped)}")
     elif cmd == "arm":
         if len(a) != 2 or a[1] not in ("0", "1"):
             sys.exit(f"usage: arm TRACK 0|1   (got {a!r})")

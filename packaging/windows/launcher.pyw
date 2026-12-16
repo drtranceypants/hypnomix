@@ -345,6 +345,27 @@ def start(show=True, daw=None, session=None):
             open_app_window(target_url)
         return
     STATE.mkdir(parents=True, exist_ok=True)
+    # A second click while the first start is still loading (the first start takes up to a minute): that copy is still
+    # ours and alive, so wait for it. A second server would empty its log, write its own pid over the first one's and
+    # then fail on the busy port, and this launcher would say "did not start" while the first copy comes up.
+    try:
+        earlier = PID.read_text(encoding="utf-8").strip() if PID.exists() else ""
+    except OSError:
+        earlier = ""
+    if earlier and _pid_alive(earlier):
+        for _ in range(240):
+            if up():
+                if session:
+                    open_session(session)
+                if show:
+                    open_app_window(target_url)
+                return
+            if not _pid_alive(earlier):
+                break
+            time.sleep(0.25)
+        else:
+            message(f"{BRAND} is still starting. Wait a moment and open it again.\n\nWhat it said is in\n{LOG}")
+            return
     env = dict(os.environ)
     env["PATH"] = str(HERE / "bin") + os.pathsep + env.get("PATH", "")      # the bundled ffmpeg first
     env["PYTHONDONTWRITEBYTECODE"] = "1"

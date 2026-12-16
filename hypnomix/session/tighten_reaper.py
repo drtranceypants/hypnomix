@@ -180,5 +180,9 @@ def run(a):
     rpp_edit.save(p, out)
     errs = rpp_edit.check(src, out)
     if errs:
-        _die("written project failed check:\n  " + "\n  ".join(errs), code=1)
+        try:                               # a project that failed its check is not left behind to be opened by mistake
+            out.unlink()                   # (and no longer blocks its own name on the next try)
+        except OSError:
+            pass
+        _die("written project failed check (nothing kept):\n  " + "\n  ".join(errs), code=1)
     print(f"  wrote {out} (check passed)")

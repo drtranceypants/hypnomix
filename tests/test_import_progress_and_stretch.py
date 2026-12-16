@@ -745,20 +745,37 @@ class TestStyleSheetsForABrowserWithoutColorMix(unittest.TestCase):
         self.assertEqual(js[1], (REPO / "hypnomix/app/daw/js/app.js").read_bytes())
         self.assertEqual(DW.handle_get("/daw/css/none.css", {}, "tok", headers={"User-Agent": SAFARI_15})[0], 404)
 
-    def test_the_headers_are_found_when_the_server_calls_without_them(self):
+    def test_the_server_hands_its_headers_in_and_nothing_is_read_off_the_call_stack(self):
         import http.server
+        import re
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def __init__(self, ua):                                  # no socket: only what the look-up reads
+            def __init__(self, ua):                                  # no socket: only what handle_get reads
                 self.headers = {"User-Agent": ua}
 
-            def do_GET(self):
-                return DW.handle_get("/daw/css/bundle.css", {}, "tok")      # as hypnomix/app/server.py calls it
+            def without(self):
+                return DW.handle_get("/daw/css/bundle.css", {}, "tok")
+
+            def handed_in(self):
+                return DW.handle_get("/daw/css/bundle.css", {}, "tok", headers=self.headers)
 
         with mock.patch.object(DW, "_daw_bundle", return_value=SHEET):
-            self.assertNotIn(b"color-mix(", Handler(SAFARI_15).do_GET()[1])
-            self.assertIs(Handler(CHROME_NEW).do_GET()[1], SHEET)
-            self.assertIs(DW.handle_get("/daw/css/bundle.css", {}, "tok")[1], SHEET)     # no handler above: as written
+            # no headers handed in: nothing known about the browser, so as written (never looked up from a caller)
+            self.assertIs(Handler(SAFARI_15).without()[1], SHEET)
+            self.assertNotIn(b"color-mix(", Handler(SAFARI_15).handed_in()[1])
+            self.assertIs(Handler(CHROME_NEW).handed_in()[1], SHEET)
+            self.assertIs(DW.handle_get("/daw/css/bundle.css", {}, "tok")[1], SHEET)
+        self.assertIsNone(DW._request_headers(None))
+        self.assertIsNone(DW._request_headers("not headers"))
+        h = {"User-Agent": "x"}
+        self.assertIs(DW._request_headers(h), h)
+        src = (REPO / "hypnomix/app/daw.py").read_text(encoding="utf-8")
+        self.assertNotIn("_getframe", src)
+        server = (REPO / "hypnomix/app/server.py").read_text(encoding="utf-8")
+        calls = re.findall(r"DW\.handle_get\(([^)]*)\)", server)
+        self.assertGreaterEqual(len(calls), 2)
+        for args in calls:                                           # every DAW GET passes the request's headers
+            self.assertIn("headers=self.headers", args, args)
 
     def _page(self, headers, q=None, bundle=True):
         from hypnomix.app import update as UP
@@ -787,6 +804,230 @@ class TestStyleSheetsForABrowserWithoutColorMix(unittest.TestCase):
         self.assertTrue(all('data-hx-no-color-mix="1"' in l for l in own), own)
         # the script reads as expected: if it ever changes, nothing is marked (it then fetches and finds nothing)
         self.assertIs(DW._mark_sheets_without_color_mix("<html>x</html>"), "<html>x</html>")
+
+
+BIG_SHEET = SHEET + b"".join(b".r%d{color:color-mix(in srgb,red %d%%,blue);margin:%dpx}\n" % (i, i % 100, i)
+                             for i in range(400))
+
+
+class TestServerKeepsTheDawsVaryHeader(unittest.TestCase):
+    """Caught live on v2.0.6: the DAW's style sheet says Vary: User-Agent (Safari 15 gets a different sheet); gzipping
+    it replaced that with Vary: Accept-Encoding, so a cache could hand Safari 15 the modern sheet."""
+
+    @classmethod
+    def setUpClass(cls):
+        from http.server import ThreadingHTTPServer
+        cls.td = tempfile.TemporaryDirectory()
+        cls._old_home = os.environ.get("HYPNOMIX_APP_HOME")
+        os.environ["HYPNOMIX_APP_HOME"] = cls.td.name
+        from hypnomix.app import server as S
+        cls.S = S
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), S.make_handler(0))
+        cls.port = cls.srv.server_address[1]
+        cls.srv.RequestHandlerClass = S.make_handler(cls.port)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+        cls.td.cleanup()
+        if cls._old_home is None:
+            os.environ.pop("HYPNOMIX_APP_HOME", None)
+        else:
+            os.environ["HYPNOMIX_APP_HOME"] = cls._old_home
+
+    def setUp(self):
+        with DW._NO_MIX_LOCK:
+            saved = dict(DW._NO_MIX_CACHE), list(DW._NO_MIX_LAST)
+            DW._NO_MIX_CACHE.clear()
+            DW._NO_MIX_LAST[:] = [None, None]
+
+        def back():
+            with DW._NO_MIX_LOCK:
+                DW._NO_MIX_CACHE.clear()
+                DW._NO_MIX_CACHE.update(saved[0])
+                DW._NO_MIX_LAST[:] = saved[1]
+        self.addCleanup(back)
+
+    def get(self, path, headers):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        try:
+            c.request("GET", path, headers=headers)
+            r = c.getresponse()
+            body = r.read()
+            return r.status, [(k.lower(), v) for k, v in r.getheaders()], body
+        finally:
+            c.close()
+
+    def test_merge_vary(self):
+        mv = self.S.merge_vary
+        self.assertEqual(mv("User-Agent", "Accept-Encoding"), "User-Agent, Accept-Encoding")
+        self.assertEqual(mv("User-Agent, accept-encoding", "Accept-Encoding"), "User-Agent, accept-encoding")
+        self.assertEqual(mv(None, "Accept-Encoding"), "Accept-Encoding")
+        self.assertEqual(mv("", None), "")
+        self.assertEqual(mv("*", "Accept-Encoding"), "*")
+        self.assertEqual(mv(" Origin ,  ,User-Agent", "user-agent", "Accept-Encoding"),
+                         "Origin, User-Agent, Accept-Encoding")
+
+    def test_gzipped_style_sheet_keeps_user_agent_in_one_vary_header(self):
+        import gzip
+        with mock.patch.object(DW, "_daw_bundle", return_value=BIG_SHEET):
+            for ua, want_mix in ((SAFARI_15, False), (CHROME_NEW, True)):
+                code, headers, body = self.get("/daw/css/bundle.css",
+                                               {"User-Agent": ua, "Accept-Encoding": "gzip"})
+                self.assertEqual(code, 200, ua)
+                h = dict(headers)
+                self.assertEqual(h.get("content-encoding"), "gzip", ua)
+                varies = [v for k, v in headers if k == "vary"]
+                self.assertEqual(varies, ["User-Agent, Accept-Encoding"], ua)     # one header, both names
+                self.assertEqual(b"color-mix(" in gzip.decompress(body), want_mix, ua)
+                # the browser's copy is still good: the 304 says the same Vary
+                code, headers304, _ = self.get("/daw/css/bundle.css", {"User-Agent": ua, "Accept-Encoding": "gzip",
+                                                                       "If-None-Match": h["etag"]})
+                self.assertEqual(code, 304, ua)
+                self.assertEqual([v for k, v in headers304 if k == "vary"], ["User-Agent, Accept-Encoding"], ua)
+            # not gzipped (no Accept-Encoding): the handler's User-Agent is still there, merged
+            code, headers, body = self.get("/daw/css/bundle.css", {"User-Agent": SAFARI_15})
+            self.assertEqual(code, 200)
+            self.assertNotIn("content-encoding", dict(headers))
+            self.assertEqual([v for k, v in headers if k == "vary"], ["User-Agent, Accept-Encoding"])
+            self.assertNotIn(b"color-mix(", body)
+
+
+class TestStemSeparationCancelAndTimeout(unittest.TestCase):
+    """A hung stem split (Demucs on an older Intel Mac) never blocks the user: POST .../cancel stops it at once, and a
+    safety time limit finishes it on its own. A late result never brings a stopped job back, and leaves no files."""
+
+    def setUp(self):
+        from hypnomix.app import daw_stems as DS
+        self.DS = DS
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.src = Path(self.td.name) / "song.wav"
+        sf.write(str(self.src), np.zeros((4410, 2), dtype=np.float32), 44100)
+        self.release = threading.Event()
+        self.started = threading.Event()
+        self.addCleanup(self.release.set)
+
+        def hung_model(src, dest, model="4stem"):
+            self.started.set()
+            self.release.wait(10.0)                                  # a model that hangs until told otherwise
+            out = {}
+            for name in ("Drums", "Bass", "Vocals", "Other"):
+                p = Path(dest) / f"{name}.wav"
+                sf.write(str(p), np.zeros((441, 2), dtype=np.float32), 44100)
+                out[name] = p
+            return out
+
+        import types
+        fake = types.ModuleType("hypnomix.ears.separate")
+        fake.separate_to = hung_model
+        import sys
+        patcher = mock.patch.dict(sys.modules, {"hypnomix.ears.separate": fake})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        import hypnomix.ears as ears_pkg
+        had = hasattr(ears_pkg, "separate")
+        old = getattr(ears_pkg, "separate", None)
+        ears_pkg.separate = fake
+
+        def restore():
+            if had:
+                ears_pkg.separate = old
+            else:
+                delattr(ears_pkg, "separate")
+        self.addCleanup(restore)
+
+    def _wait_finished(self, job_id, timeout=5.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = self.DS.get_job_status(job_id)
+            if st and st["status"] not in ("queued", "running"):
+                return st
+            time.sleep(0.02)
+        self.fail("job never finished")
+
+    def _stems_dirs(self):
+        root = Path(self.td.name) / "stems"
+        return [p for p in root.iterdir()] if root.is_dir() else []
+
+    def _wait_no_dirs(self, timeout=5.0):
+        end = time.time() + timeout
+        while time.time() < end and self._stems_dirs():
+            time.sleep(0.02)
+        return self._stems_dirs()
+
+    def test_cancel_route_stops_a_hung_job_at_once_and_a_late_result_leaves_nothing(self):
+        code, job = self.DS.handle_post("/api/daw/separate-stems", {"path": str(self.src), "mode": "4stem"})
+        self.assertEqual(code, 200)
+        jid = job["job_id"]
+        self.assertTrue(self.started.wait(5.0))
+        self.assertEqual(self.DS.get_job_status(jid)["status"], "running")
+        # routed through the DAW's POST handler, by both names
+        code, snap = DW.handle_post("/api/daw/separate-stems/cancel", {"job_id": jid})
+        self.assertEqual(code, 200)
+        self.assertTrue(snap["cancel_applied"])
+        self.assertEqual((snap["status"], snap["ok"], snap["cancelled"]), ("error", False, True))
+        self.assertEqual(snap["error"], self.DS.CANCELLED_MESSAGE)
+        self.assertEqual(snap["stems"], [])
+        code, again = DW.handle_post("/api/daw/stems/cancel", {"job_id": jid})       # idempotent alias
+        self.assertEqual(code, 200)
+        self.assertFalse(again["cancel_applied"])
+        self.release.set()                                           # the model finally returns
+        end = time.time() + 5.0
+        while time.time() < end and jid in self.DS._CANCEL_EVENTS:
+            time.sleep(0.02)
+        st = self.DS.get_job_status(jid)
+        self.assertEqual((st["status"], st["cancelled"], st["stems"]), ("error", True, []))
+        self.assertEqual(self._wait_no_dirs(), [])                  # its stems were removed, not left behind
+
+    def test_cancel_route_errors(self):
+        self.assertEqual(self.DS.handle_post("/api/daw/separate-stems/cancel", {})[0], 400)
+        self.assertEqual(self.DS.handle_post("/api/daw/separate-stems/cancel", {"job_id": "nope"})[0], 404)
+        self.assertEqual(self.DS.handle_post("/api/daw/stems/cancel", ["x"])[0], 400)
+        self.assertIsNone(self.DS.cancel_job("nope"))
+
+    def test_a_job_past_its_time_limit_ends_on_its_own(self):
+        job = self.DS.start_separation_job(self.src, mode="4stem", timeout_s=1.0)
+        self.assertEqual(job["timeout_s"], 1.0)
+        st = self._wait_finished(job["job_id"], timeout=5.0)
+        self.assertEqual((st["status"], st["ok"], st["timed_out"], st["cancelled"]), ("error", False, True, False))
+        self.assertIn("longer than 1 seconds", st["error"])
+        self.release.set()
+        self.assertEqual(self._wait_no_dirs(), [])
+        self.assertEqual(self.DS.get_job_status(job["job_id"])["timed_out"], True)   # never flipped back to done
+
+    def test_a_finished_job_is_not_changed_by_cancel(self):
+        self.release.set()
+        job = self.DS.start_separation_job(self.src, mode="4stem", sync=True)
+        self.assertEqual(job["status"], "done")
+        snap = self.DS.cancel_job(job["job_id"])
+        self.assertFalse(snap["cancel_applied"])
+        self.assertEqual((snap["status"], len(snap["stems"])), ("done", 4))
+        self.assertNotIn(job["job_id"], self.DS._CANCEL_EVENTS)
+
+    def test_time_limit_setting(self):
+        t = self.DS.separation_timeout_s
+        with mock.patch.dict(os.environ, {"HYPNOMIX_STEMS_TIMEOUT_S": ""}):
+            self.assertEqual(t(), self.DS.DEFAULT_TIMEOUT_S)
+        with mock.patch.dict(os.environ, {"HYPNOMIX_STEMS_TIMEOUT_S": "120"}):
+            self.assertEqual(t(), 120.0)
+        with mock.patch.dict(os.environ, {"HYPNOMIX_STEMS_TIMEOUT_S": "junk"}):
+            self.assertEqual(t(), self.DS.DEFAULT_TIMEOUT_S)
+        self.assertEqual(t(0.01), self.DS.MIN_TIMEOUT_S)
+        self.assertEqual(t(10 ** 9), self.DS.MAX_TIMEOUT_S)
+        self.assertEqual(t(float("nan")), self.DS.DEFAULT_TIMEOUT_S)
+        self.assertEqual(t(-5), self.DS.DEFAULT_TIMEOUT_S)
+
+    def test_cancel_before_the_model_starts_makes_no_folder(self):
+        ev = threading.Event()
+        ev.set()
+        res = self.DS.run_separation(self.src, mode="4stem", cancel_event=ev)
+        self.assertEqual((res["status"], res["cancelled"]), ("error", True))
+        self.assertFalse(self.started.is_set())
+        self.assertEqual(self._stems_dirs(), [])
 
 
 if __name__ == "__main__":

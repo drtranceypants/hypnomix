@@ -281,12 +281,36 @@ def texts(x, skip=("id", "more", "daws", "levels", "fx", "action", "app", "kind"
 
 
 class Naming(unittest.TestCase):
-    """The owner's naming decisions: HypnoMix in prose, `hypnomix ...` only as a command, HypnoMix Studio for the third DAW,
-    and Ardour named only in the honesty line of each HypnoMix Studio course's first step."""
+    """The owner's naming decisions: HypnoMix in prose, `hypnomix ...` only as a command, HypnoDAW for the third DAW (its wiki
+    group and its honesty line still say HypnoMix Studio: hypnomix/app/wiki.py and tests/test_repo_rules.py pin those),
+    and Ardour named only in the honesty line of each HypnoDAW course's first step."""
 
     def test_the_third_daw_is_called_hypnomix_daw(self):
-        self.assertEqual(T.DAWS, {"live": "Ableton Live", "reaper": "REAPER", "ardour": "HypnoMix Studio"})
+        from hypnomix.app import wiki
+        self.assertEqual(T.DAWS, {"live": "Ableton Live", "reaper": "REAPER", "ardour": "HypnoDAW"})
         self.assertEqual(T.WIKI_GROUP["ardour"], "DAW: HypnoMix Studio")
+        self.assertEqual(T.WIKI_GROUP["ardour"], wiki.DAW_ARDOUR)        # the wiki finds the group by this exact name: they move together
+
+    def test_what_this_file_calls_the_third_daw_is_hypnodaw(self):
+        """The headings, the titles, the link to its article and the refusal: the name teacher.py itself gives the DAW."""
+        tour, az = T.wiki_article("ardour", "tour"), T.wiki_article("ardour", "az")
+        self.assertEqual(az["title"], "The complete course: make a song from scratch in HypnoDAW")
+        self.assertIn("What HypnoDAW is, and where to get it", tour["html"])
+        self.assertIn("<b>In HypnoDAW</b>", tour["html"])
+        self.assertNotIn("<b>In HypnoMix Studio</b>", tour["html"])
+        with self.assertRaises(ValueError) as cm:
+            T.make_devices("ardour")
+        self.assertEqual(str(cm.exception), "HypnoDAW has no HypnoMix devices yet")
+
+    def test_the_short_version_note_says_scan(self):
+        """It read "HypnoMix can read and sca ... sessions": a word cut short by an earlier rename."""
+        note = "HypnoDAW gets the short version for now: HypnoMix can read and scan HypnoDAW sessions"
+        self.assertIn(note, T.wiki_article("ardour", "tour")["html"])
+        chapters = {a["id"]: a["html"] for a in T.wiki_articles("ardour")}
+        for cid in ("learn-ardour-record", "learn-ardour-hypnomix"):
+            self.assertIn(note, chapters[cid], cid)
+        for a in T.wiki_all():
+            self.assertNotIn("read and sca ", a["html"], a["id"])
 
     def test_ardour_is_named_only_in_the_honesty_line(self):
         for ch, s in all_steps():
@@ -310,7 +334,7 @@ class Naming(unittest.TestCase):
                 self.assertNotIn("HypnoMix Studio is new:", a[field], a["id"])
         self.assertIn('data-wiki="ardour"', T.wiki_article("ardour", "tour")["html"])
         self.assertIn('data-wiki="ardour"', T.wiki_article("ardour", "az")["html"])
-        self.assertEqual(T.wiki_article("ardour", "tour")["title"], "Guided tour: HypnoMix Studio")
+        self.assertEqual(T.wiki_article("ardour", "tour")["title"], "Guided tour: HypnoDAW")
         self.assertNotIn(HONESTY, T.steps("ardour", "az", honesty=False)[0]["steps"][0]["how"])
 
     def test_titles_do_not_say_the_name_twice(self):
@@ -348,7 +372,7 @@ class Naming(unittest.TestCase):
         with mock.patch("hypnomix.app.setup.load", return_value={"daw": "hypnomix", "teach_level": "az"}):
             self.assertEqual(T.choice()[0], "ardour")
             st = T.state()
-        self.assertEqual((st["daw"], st["daws"]["ardour"]), ("ardour", "HypnoMix Studio"))
+        self.assertEqual((st["daw"], st["daws"]["ardour"]), ("ardour", "HypnoDAW"))
         self.assertTrue(st["chapters"])
 
 

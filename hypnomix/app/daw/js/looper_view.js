@@ -318,6 +318,9 @@
     let unsubAudio = null;
     let unsubInput = null;
     let unsubDrum = null;
+    let unsubSynth = null;
+    let unsubApp = [];
+    let visibilityHandler = null;
     let keyHandler = null;
     let lastEventSeq = 0;
     let dockOpen = true;
@@ -952,6 +955,7 @@
       if (!mounted) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       if (!isViewActive()) return;
+      if (rafId === null && deckNeedsFrame()) wakeDeck(false);   // a loop changed without a message: draw it
       apiGet('/api/daw/push/status?since=' + lastEventSeq).then((res) => {
         if (mounted && res) syncFromPush(res);
       });
@@ -1287,16 +1291,19 @@
       g.restore();
     }
 
-    function drawStereoVu() {
+    /* Draws the input meter. `rest` draws it empty (the picture it keeps while the deck sleeps).
+       Returns true while a level or a held peak is still showing, so the caller knows to keep drawing. */
+    function drawStereoVu(rest) {
       const canvas = ui.vuCanvas;
-      if (!canvas) return;
+      if (!canvas) return false;
       const audio = engine();
-      const lv = audio && typeof audio.getInputLevels === 'function'
+      const lv = !rest && audio && typeof audio.getInputLevels === 'function'
         ? audio.getInputLevels()
         : { left: 0, right: 0, peak: 0 };
 
-      vuPeakHoldL = Math.max(lv.left, vuPeakHoldL * 0.965);
-      vuPeakHoldR = Math.max(lv.right, vuPeakHoldR * 0.965);
+      vuPeakHoldL = rest ? 0 : Math.max(lv.left, vuPeakHoldL * 0.965);
+      vuPeakHoldR = rest ? 0 : Math.max(lv.right, vuPeakHoldR * 0.965);
+      const showing = lv.left > VU_QUIET_LEVEL || lv.right > VU_QUIET_LEVEL || vuPeakHoldL > 0.04 || vuPeakHoldR > 0.04;
 
       const dpr = Math.min(2, root.devicePixelRatio || 1);
       const cssW = canvas.clientWidth || 126;
@@ -1309,7 +1316,7 @@
       }
 
       const g = canvas.getContext('2d');
-      if (!g) return;
+      if (!g) return showing;
       g.save();
       g.scale(dpr, dpr);
       g.clearRect(0, 0, cssW, cssH);
@@ -1356,39 +1363,102 @@
       }
 
       g.restore();
+      return showing;
     }
 
+    /* ── The deck's drawing loop: it runs only while something on the deck moves ──
+       A loop that is playing, recording, overdubbing, armed, counting in, muted or waiting for its bar, a wheel
+       being held to delete, a delete flash, or the input meter falling back after a hit. Otherwise it asks for
+       no animation frames at all. It is woken by: the looper engine's state, input, drum and synth messages, a
+       click, touch or key on the deck, a new deck size, the view, the browser tab or the engine screen coming
+       back, and a check every STATUS_POLL_MS for a change that arrived without a message. */
     const lastSlotWheelSig = new Array(8).fill('');
+    const VU_SETTLE_FRAMES = 20;        // frames the input meter keeps drawing after the last loop goes quiet
+    const VU_SETTLE_MAX_FRAMES = 180;   // a steady input cannot keep an idle deck drawing for longer than this
+    const VU_QUIET_LEVEL = 0.02;        // an input level under this lights no meter segment
     let vuIdleTicks = 0;
+    let vuAtRest = false;
+
+    function slotIsDynamic(sl, rt, frameNow) {
+      return !!(sl && (sl.state === 'playing' || sl.state === 'recording' || sl.state === 'overdubbing' || sl.state === 'armed' || sl.state === 'countin' || sl.state === 'muted' || sl.pending || (rt && (rt.holding || rt.clearFlashUntil > frameNow))));
+    }
+
+    function slotWheelSig(sl, st) {
+      return sl
+        ? [sl.state, sl.has_audio ? 1 : 0, sl.muted ? 1 : 0, sl.solo ? 1 : 0, sl.level != null ? sl.level : sl.volume, sl.fxEnabled ? 1 : 0, st.timingMode, ui.pageOffset || 0].join('|')
+        : 'null';
+    }
+
+    /* the deck can be seen: the Looper is the open view, the browser tab is in front and the start screen is not over it */
+    function canAnimate() {
+      if (!mounted || !isViewActive()) return false;
+      if (typeof document !== 'undefined' && document.hidden) return false;
+      return HX.mode !== 'noengine';
+    }
+
+    /* something on the deck has changed, or is moving, since the last frame that was drawn (no drawing here) */
+    function deckNeedsFrame() {
+      const audio = engine();
+      if (!audio) return false;
+      const st = audio.getState();
+      const frameNow = nowMs();
+      for (let i = 0; i < 8; i++) {
+        const sl = st.slots[i];
+        if (slotIsDynamic(sl, slotRuntime[i], frameNow) || lastSlotWheelSig[i] !== slotWheelSig(sl, st)) return true;
+      }
+      return false;
+    }
+
+    /* Start the drawing loop if it is asleep and the deck can be seen. `meter`: the input meter draws again too
+       (a pad was hit, a key was pressed), until it has fallen back. */
+    function wakeDeck(meter) {
+      if (meter) { vuIdleTicks = 0; vuAtRest = false; }
+      if (rafId !== null || typeof root.requestAnimationFrame !== 'function' || !canAnimate()) return false;
+      rafId = root.requestAnimationFrame(animationFrame);
+      return true;
+    }
+
+    /* every wheel is drawn again on the next frame (the deck was resized, so each canvas has a new size) */
+    function redrawDeck() {
+      lastSlotWheelSig.fill('');
+      wakeDeck(true);
+    }
 
     function animationFrame() {
-      if (!mounted) return;
-      if (isViewActive() && !(typeof document !== 'undefined' && document.hidden)) {
-        const audio = engine();
-        const frameNow = nowMs();
-        let anySlotActive = false;
-        if (audio) {
-          const st = audio.getState();
-          for (let i = 0; i < 8; i++) {
-            const sl = st.slots[i];
-            const rt = slotRuntime[i];
-            const isDynamic = !!(sl && (sl.state === 'playing' || sl.state === 'recording' || sl.state === 'overdubbing' || sl.state === 'armed' || sl.state === 'countin' || sl.state === 'muted' || sl.pending || (rt && (rt.holding || rt.clearFlashUntil > frameNow))));
-            if (isDynamic) anySlotActive = true;
-            const sig = sl
-              ? [sl.state, sl.has_audio ? 1 : 0, sl.muted ? 1 : 0, sl.solo ? 1 : 0, sl.level != null ? sl.level : sl.volume, sl.fxEnabled ? 1 : 0, st.timingMode, ui.pageOffset || 0].join('|')
-              : 'null';
-            if (isDynamic || lastSlotWheelSig[i] !== sig) {
-              lastSlotWheelSig[i] = sig;
-              drawSlotWheel(i, sl, frameNow, st.timingMode);
-            }
+      rafId = null;
+      if (!canAnimate()) return;         // asleep: the view, the browser tab or the engine screen coming back wakes it
+      const audio = engine();
+      const frameNow = nowMs();
+      let anySlotActive = false;
+      if (audio) {
+        const st = audio.getState();
+        for (let i = 0; i < 8; i++) {
+          const sl = st.slots[i];
+          const isDynamic = slotIsDynamic(sl, slotRuntime[i], frameNow);
+          if (isDynamic) anySlotActive = true;
+          const sig = slotWheelSig(sl, st);
+          if (isDynamic || lastSlotWheelSig[i] !== sig) {
+            lastSlotWheelSig[i] = sig;
+            drawSlotWheel(i, sl, frameNow, st.timingMode);
           }
         }
-        if (anySlotActive || vuIdleTicks < 20) {
-          vuIdleTicks = anySlotActive ? 0 : (vuIdleTicks + 1);
-          drawStereoVu();
+      }
+      let meterMoving = false;
+      if (anySlotActive) {
+        vuIdleTicks = 0;
+        vuAtRest = false;
+        drawStereoVu(false);
+      } else if (!vuAtRest) {
+        vuIdleTicks++;
+        const showing = drawStereoVu(false);
+        if (vuIdleTicks >= VU_SETTLE_FRAMES && (!showing || vuIdleTicks >= VU_SETTLE_MAX_FRAMES)) {
+          drawStereoVu(true);            // the settling frame: the meter rests empty, not frozen at its last level
+          vuAtRest = true;
+        } else {
+          meterMoving = true;
         }
       }
-      rafId = root.requestAnimationFrame(animationFrame);
+      if (anySlotActive || meterMoving) rafId = root.requestAnimationFrame(animationFrame);
     }
 
     /* ── Build Header ── */
@@ -2527,6 +2597,7 @@
     /* ── Sync DOM Controls from Engine State ── */
     function refresh() {
       if (!mounted) return;
+      wakeDeck(false);
       const audio = engine();
       if (!audio) return;
       const st = audio.getState();
@@ -2764,7 +2835,9 @@
         unsubInput = audio.on('input', () => refresh());
         unsubDrum = audio.on('drum', (hit) => {
           if (hit && hit.drumId) flashDrumPad(hit.drumId, hit.label);
+          wakeDeck(true);                 // the input meter shows the hit
         });
+        unsubSynth = audio.on('synth', () => wakeDeck(true));
         if (typeof audio.listAudioInputs === 'function') {
           audio.listAudioInputs();
         }
@@ -2801,13 +2874,35 @@
       pollPushStatus();
       pollTimer = setInterval(pollPushStatus, STATUS_POLL_MS);
 
+      /* The drawing loop sleeps while nothing on the deck moves (see animationFrame). What wakes it, besides
+         refresh() and the engine messages above: a press or key on the deck, the Looper view, the browser tab
+         or the engine screen coming back, and a new deck size. */
+      const press = () => wakeDeck(true);
+      const letGo = () => wakeDeck(false);
+      if (typeof rootEl.addEventListener === 'function') {
+        ['pointerdown', 'keydown'].forEach((ev) => rootEl.addEventListener(ev, press, true));
+        ['pointerup', 'pointercancel', 'keyup', 'input', 'change'].forEach((ev) => rootEl.addEventListener(ev, letGo, true));
+      }
+      if (typeof HX.on === 'function') {
+        unsubApp = ['view', 'mode'].map((ev) => HX.on(ev, () => wakeDeck(true)));
+      }
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        visibilityHandler = () => { if (!document.hidden) wakeDeck(true); };
+        document.addEventListener('visibilitychange', visibilityHandler);
+      }
+
+      /* a new deck: every wheel and the meter are drawn once, then the loop sleeps until something moves.
+         The first frame is asked for here whatever the view is: the app opens the view right after mounting. */
+      lastSlotWheelSig.fill('');
+      vuIdleTicks = 0;
+      vuAtRest = false;
       refresh();
-      if (typeof root.requestAnimationFrame === 'function') {
+      if (rafId === null && typeof root.requestAnimationFrame === 'function') {
         rafId = root.requestAnimationFrame(animationFrame);
       }
       fitDeck();
       if (typeof root.ResizeObserver === 'function') {
-        deckFitObserver = new root.ResizeObserver(() => fitDeck());
+        deckFitObserver = new root.ResizeObserver(() => { fitDeck(); redrawDeck(); });
         deckFitObserver.observe(rootEl);
         deckFitObserver.observe(header);
       }
@@ -2828,6 +2923,13 @@
       if (unsubAudio) { unsubAudio(); unsubAudio = null; }
       if (unsubInput) { unsubInput(); unsubInput = null; }
       if (unsubDrum) { unsubDrum(); unsubDrum = null; }
+      if (unsubSynth) { unsubSynth(); unsubSynth = null; }
+      unsubApp.forEach((off) => { if (typeof off === 'function') off(); });
+      unsubApp = [];
+      if (visibilityHandler && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', visibilityHandler);
+      }
+      visibilityHandler = null;
       if (keyHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('keydown', keyHandler);
         keyHandler = null;

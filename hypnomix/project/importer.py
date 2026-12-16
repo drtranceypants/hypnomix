@@ -271,6 +271,16 @@ def sanitize(p):
                 r[k] = lim(r.get(k) or 0.0, 0.0, max(0.0, r["length"]), 0.0)
             if r.get("envelope"):
                 r["envelope"] = [(lim(a, 0.0, 1e6, 0.0), lim(v, 0.0, 2.0, 1.0)) for a, v in r["envelope"]]
+            if r.get("warp"):                        # (source_s, timeline_s) pairs: all finite numbers, or no map
+                try:
+                    wp = [(float(a), float(b)) for a, b in r["warp"]]
+                except (TypeError, ValueError):
+                    wp = None
+                if wp is None or not all(math.isfinite(a) and math.isfinite(b) for a, b in wp):
+                    notes.append(f"region {r['name'] or 'region'!r}: its warp map holds a value that is not a number: "
+                                 f"placed at normal speed")
+                    wp = None
+                r["warp"] = wp
         for m in tr.get("midi", []):
             m["name"] = clean(m.get("name"))
             m["position"] = lim(m.get("position"), 0.0, 1e6, 0.0)
@@ -478,9 +488,25 @@ class Writer(A.Writer):
             return True
         try:
             rp = Path(x).resolve()
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):           # a link loop, a name too long, a NUL in the name
             return True
         return not any(rp == r or r in rp.parents for r in self.roots)
+
+    @staticmethod
+    def _output_loops(tr, buses):
+        """Does following the outputs from this track come back to it (bus A into bus B into bus A)? Such routes
+        would feed each other and never reach the master."""
+        seen, cur = set(), tr
+        while True:
+            nxt = buses.get(cur.get("output")) if cur.get("output") else None
+            if nxt is None or nxt is cur:
+                return False
+            if nxt is tr:
+                return True
+            if id(nxt) in seen:                               # a loop further on, which this track only feeds
+                return False
+            seen.add(id(nxt))
+            cur = nxt
 
     def key_name(self, key):
         """A track's key (what `output` and a send's `bus` hold) -> its name, for the report."""
@@ -509,7 +535,7 @@ class Writer(A.Writer):
             if out:
                 self.made["outside"].append(f"{where}: " + ", ".join(clean(x.name) for x in out))
                 continue
-            bad = [x for x in paths if x is None or not x.is_file()]
+            bad = [x for x in paths if not A._is_file(x)]        # None, not there, or a name the system refuses
             if bad:
                 self.made["missing"].append(f"{where}: " + ", ".join(clean(x.name) if x else "no file" for x in bad))
                 continue
@@ -699,7 +725,12 @@ class Writer(A.Writer):
             dest = buses.get(tr.get("output")) if tr.get("output") else None
             if dest is tr:
                 dest = None
-            if tr.get("output") and dest is None:
+            if dest is not None and self._output_loops(tr, buses):
+                tr.setdefault("notes", []).append(
+                    f"its output went to {dest['ardour_name']!r} and from there back to itself (a loop no session "
+                    f"can play): it feeds the master")
+                dest = None
+            elif tr.get("output") and dest is None:
                 tr.setdefault("notes", []).append(f"its output went to {self.key_name(tr['output'])!r}, which is not "
                                                   f"a bus here: it feeds the master")
             to = dest["ardour_name"] if dest else "Master"

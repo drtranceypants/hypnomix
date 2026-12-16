@@ -125,7 +125,13 @@ def load_stems(folder, sr=None, skipped=None, lazy=False):
         mb = _decoded_mb(files)
         lazy = mb is not None and mb >= cap
     stems = []
+    stem_count = {}
     for p in files:
+        stem_count[p.stem] = stem_count.get(p.stem, 0) + 1
+    for p in files:
+        # "Kick.wav" beside "Kick.flac": two stems with one name. Everything downstream keys a stem by its name, so the
+        # second silently replaced the first (and was mixed alone). Such files keep their extension in the name.
+        label = p.stem if stem_count[p.stem] == 1 else p.name
         try:
             y, s = dsp.load(p, sr)
         except dsp.AudioReadError as e:
@@ -140,10 +146,10 @@ def load_stems(folder, sr=None, skipped=None, lazy=False):
         if np.max(np.abs(y)) < 1e-5:
             continue
         if lazy:                                          # kept on disk: only its name, path and length are remembered
-            stems.append((p.stem, p, len(y)))
+            stems.append((label, p, len(y)))
             del y
             continue
-        stems.append((p.stem, y))
+        stems.append((label, y))
     if lazy:
         n = max((k for _, _, k in stems), default=0)
         return StemSet([(name, p) for name, p, _ in stems], sr, n), sr
@@ -248,8 +254,13 @@ def report(collisions, role_of, top=12):
 
 def chosen_cuts(findings_path, ids):
     """[finding] for the masking findings named in ids, in that order. Raises SystemExit on a wrong id."""
-    data = json.loads(Path(findings_path).read_text(encoding="utf-8", errors="replace"))
-    by = {f["id"]: f for f in data["findings"]}
+    try:
+        data = json.loads(Path(findings_path).read_text(encoding="utf-8-sig", errors="replace"))
+        by = {f["id"]: f for f in data["findings"] if isinstance(f, dict) and "id" in f}
+    except OSError as e:
+        sys.exit(f"can't read {findings_path}: {(e.strerror or str(e)).lower()}")
+    except (ValueError, LookupError, TypeError):
+        sys.exit(f"{findings_path} is not a findings file (it is cut short or not from `hypnomix masking --json`)")
     out = []
     for i in ids:
         f = by.get(i)

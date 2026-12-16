@@ -1,9 +1,9 @@
 """Guided setup: what the app shows the first time it opens (and again from the Setup button).
 
-It asks how you want to work, which DAW you use (Ableton Live, REAPER, HypnoMix Studio or something else; and
+It asks how you want to work, which DAW you use (Ableton Live, REAPER, HypnoDAW or something else; and
 whether you'd like teacher mode: hypnomix/app/teacher.py, a guided course: a tour of HypnoMix in your DAW for people who
 already engineer, or a 101 crash course for people new to audio), and sets that up. There are two installers per
-platform: HypnoMix (DAW edition, bundling the verified HypnoMix Studio engine so Studio opens immediately) and
+platform: HypnoDAW (the full desktop DAW, bundling its verified engine so the Studio tab opens immediately) and
 HypnoMix (Plugin Suite and DAW companion — pure MIT, where HypnoDAW remains an optional add-on in Setup). Choosing it shows what it is, and only the
 button "Add HypnoMix Studio" fetches it (hypnomix/app/engine_addon.py; the address and the SHA-256 come from the manifest
 shipped inside the app, never from a request). The engine is for Apple-silicon Macs, with a beta for Intel Macs and Windows (marked "beta" in the manifest and on
@@ -21,7 +21,7 @@ readable by your account alone on a Mac; on Windows the user folder's own protec
 Costs are estimates from list prices for one typical song (scan to approved fixes, about 40 assistant steps:
 ~1.2 M input tokens, most of them repeated context, and ~20 k output tokens). The guide docs/guides/09-setup-and-ai.md
 (the wiki article "Setting Up, and Choosing an AI") shows the same numbers: change both together."""
-import io, json, os, shutil, sys, threading, time
+import io, json, os, re, shutil, sys, threading, time
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -266,10 +266,18 @@ def cli_status():
                 skills=sorted(p.name for p in sk.iterdir() if (p / "SKILL.md").exists()) if sk.is_dir() else [])
 
 
+def _sh_quoted(s):
+    """A path as it is written between double quotes in the sh command: the four characters sh still reads there
+    (a backslash, a double quote, a dollar sign, a backquote) are escaped, so a folder named `Mixes $2026` or `a"b` runs
+    this app's Python instead of an empty variable's path. A path without them (nearly every one) is unchanged."""
+    return re.sub(r'([\\"$`])', r'\\\1', str(s))
+
+
 def windows_shim_text(py, bin_dir):
     """The text of the Windows command: lines end in CR LF. A command prompt reads a batch file in its own code page, so a
     folder name with letters outside ASCII (an accent, a Cyrillic or CJK name) is run under UTF-8 (code page 65001) and
     the prompt's code page is put back afterwards, exit code kept. An all-ASCII command (the usual case) changes nothing."""
+    py, bin_dir = str(py).replace("%", "%%"), str(bin_dir).replace("%", "%%") if bin_dir else bin_dir   # a % in a folder's name, not a variable
     body = [f'set "PATH={bin_dir};%PATH%"'] if bin_dir else []
     body.append(f'"{py}" -m hypnomix.cli %*')
     head = ["@echo off", "REM made by the hypnomix app's setup"]
@@ -299,7 +307,7 @@ def make_cli():
             shim.write_bytes(windows_shim_text(py, b).encode("utf-8"))      # bytes: a text-mode write would turn each CR LF into CR CR LF
         else:
             text = "#!/bin/sh\n# made by the hypnomix app's setup: runs the installed app's own hypnomix\n" + \
-                   (f'PATH="{b}:$PATH"; export PATH\n' if b else "") + f'exec "{py}" -m hypnomix.cli "$@"\n'
+                   (f'PATH="{_sh_quoted(b)}:$PATH"; export PATH\n' if b else "") + f'exec "{_sh_quoted(py)}" -m hypnomix.cli "$@"\n'
             shim.write_text(text, encoding="utf-8")
             shim.chmod(0o755)
     d = agent_dir()
@@ -315,7 +323,7 @@ def make_cli():
     (d / "CLAUDE.md").write_text(
         "# HypnoMix (installed app)\n\n"
         "This folder is for an AI agent (Claude Code, Codex, Cursor…) working with HypnoMix, a mixing and mastering\n"
-        "assistant for Ableton Live, REAPER and HypnoMix Studio. Read AGENTS.md first: the loop every job follows, the safety rules\n"
+        "assistant for Ableton Live, REAPER and HypnoDAW. Read AGENTS.md first: the loop every job follows, the safety rules\n"
         "and the command map. GUIDE.md is the user's guide.\n\n"
         f"Run HypnoMix as `hypnomix <command>` (or by its full path, `{cmd}`). Start with `hypnomix doctor`.\n"
         "Every change that writes a set needs the person's OK first; HypnoMix never overwrites the original.\n"
@@ -462,7 +470,7 @@ def setup_live():
 
 
 def engine_post(what, body):
-    """Add, cancel or remove HypnoMix Studio, on the page's click. The request carries nothing: the address and the SHA-256 are the
+    """Add, cancel or remove HypnoDAW, on the page's click. The request carries nothing: the address and the SHA-256 are the
     manifest's (shipped inside the app), and the folder is the HypnoMix home's, so a request that names any is refused."""
     from hypnomix.app import engine_addon as EA
     if body:
@@ -484,7 +492,7 @@ def handle_get(path, q):
     if path == "/api/setup/extras":
         from hypnomix import extras as X
         return 200, X.status()
-    if path == "/api/setup/engine":                   # HypnoMix Studio: what is added, what could be, the job's progress
+    if path == "/api/setup/engine":                   # HypnoDAW: what is added, what could be, the job's progress
         from hypnomix.app import engine_addon as EA
         return 200, EA.state()
     if path == "/setup.js":

@@ -39,8 +39,9 @@ Usage:
   hypnomix tidy SET.als [--names names.json] [--json OUT.json]
   hypnomix tidy SET.als --apply NEW.als [--ids retire-1,merge-2] [--mode remove|bottom] [--tweak "retire-1:keep: A, B"]
 """
-import argparse, copy, gzip, json, math, os, re, shutil, sys
+import argparse, copy, gzip, json, math, os, re, sys
 from hypnomix.core.gz import read_gz
+from hypnomix.core import atomic as ATOMIC
 from hypnomix.core import safeio as SIO
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -72,6 +73,34 @@ def span(c):
     return float(v(c, "./CurrentStart")), float(v(c, "./CurrentEnd"))
 
 
+def _spans_ok(cs):
+    """True when every clip has a start and an end that read as real numbers (a damaged clip is never moved)."""
+    try:
+        return all(math.isfinite(x) for c in cs for x in span(c))
+    except (TypeError, ValueError):
+        return False
+
+
+def _digits(s):
+    """A whole number in plain digits (str.isdigit alone also says yes to "²", which int() cannot read)."""
+    return isinstance(s, str) and s.isascii() and s.isdigit()
+
+
+def _file_key(nm):
+    """The name a track's render is filed under: two tracks with the same key are rendered to ONE file."""
+    return re.sub(r'[\\/:*?"<>|]', "-", nm or "").lower()
+
+
+def shared_names(root):
+    """File keys carried by more than one track (see _file_key)."""
+    seen, twice = set(), set()
+    tracks = root.find(".//Tracks")
+    for t in (tracks if tracks is not None else []):
+        k = _file_key(name(t))
+        (twice if k in seen else seen).add(k)
+    return twice
+
+
 def is_on(t):
     return v(t, "./DeviceChain/Mixer/Speaker/Manual") != "false"
 
@@ -86,15 +115,25 @@ def automated(t, param=None):
     return any(v(e, "./EnvelopeTarget/PointeeId") == tid for e in envs)
 
 
-def listeners(root, tid):
+def routes(root):
+    """[(track, [every value in it that names a track])]: read once, so asking who listens to each of a set's
+    many switched-off tracks does not walk the whole set again for every one of them."""
+    tracks = root.find(".//Tracks")
+    every = (list(tracks) if tracks is not None else []) + \
+        [x for x in (root.find(".//MainTrack"), root.find(".//MasterTrack")) if x is not None]
+    return [(t, [val for val in (e.get("Value") for e in t.iter()) if val and "Track." in val]) for t in every]
+
+
+def listeners(root, tid, table=None):
     """Names of other tracks that take audio or MIDI from track `tid` (sidechain, input routing)."""
-    pat = re.compile(rf"Track\.{tid}(/|$)")
+    if not tid:
+        return []
+    pat = re.compile(rf"Track\.{re.escape(tid)}(/|$)")
     out = set()
-    every = list(root.find(".//Tracks")) + [x for x in (root.find(".//MainTrack"), root.find(".//MasterTrack")) if x is not None]
-    for t in every:
+    for t, vals in (routes(root) if table is None else table):
         if t.get("Id") == tid:
             continue
-        if any(pat.search(e.get("Value") or "") for e in t.iter()):
+        if any(pat.search(val) for val in vals):
             out.add(name(t))
     return sorted(out)
 
@@ -137,14 +176,20 @@ def take_lanes(t):
 
 
 def fader_db(t):
-    return 20 * math.log10(max(1e-6, float(v(t, "./DeviceChain/Mixer/Volume/Manual") or 1)))
+    try:
+        x = float(v(t, "./DeviceChain/Mixer/Volume/Manual") or 1)
+    except ValueError:
+        x = 1.0
+    return 20 * math.log10(max(1e-6, x if math.isfinite(x) else 1.0))      # an unreadable fader counts as 0 dB
 
 
 # ---------------------------------------------------------------- 1. retire
 def retire_plan(root, keep=()):
     """([(track el, why kept or None)]) for every switched-off track."""
     out = []
-    for t in root.find(".//Tracks"):
+    tracks = root.find(".//Tracks")
+    table = routes(root)
+    for t in (tracks if tracks is not None else []):
         if t.tag not in ("AudioTrack", "MidiTrack") or is_on(t):
             continue
         why = None
@@ -153,7 +198,7 @@ def retire_plan(root, keep=()):
         elif automated(t, "Speaker"):
             why = "its on/off switch is automated, so it plays somewhere"
         else:
-            ls = listeners(root, t.get("Id"))
+            ls = listeners(root, t.get("Id"), table)
             if ls:
                 why = "listened to by " + ", ".join(ls[:4])
         out.append((t, why))
@@ -196,10 +241,11 @@ def retire(root, plan, mode="remove"):
                 idx = (last + 1) if last is not None else idx
             T.insert(idx, t)
             nm = t.find("./Name")
-            if not name(t).startswith("old: "):
+            if nm is not None and not name(t).startswith("old: "):
+                was = name(t)
                 for k in ("UserName", "EffectiveName"):
                     if nm.find(k) is not None:
-                        nm.find(k).set("Value", "old: " + name(t))
+                        nm.find(k).set("Value", "old: " + was)
         done.append(name(t))
     return done
 
@@ -251,7 +297,8 @@ def resolve(c, placed, cur, owner, silent):
         for el, edge, new, trk, s, e in cut_options(c, d, trial, owner):
             a, b = trial[el]
             rest = (b - new) if edge == "start" else (new - a)
-            if v(el, "./Loop/LoopOn") == "true" or rest < MIN_LEN or silent is None or not silent(trk, s, e):
+            if v(el, "./Loop/LoopOn") == "true" or rest < MIN_LEN or silent is None or not _markers_ok(el) \
+                    or not silent(trk, s, e):
                 continue
             trial[el] = (new, b) if edge == "start" else (a, new)
             cuts.append((el, edge, new, s, e))
@@ -262,18 +309,30 @@ def resolve(c, placed, cur, owner, silent):
     return cuts, trial
 
 
+def _markers_ok(c):
+    """True when the clip's start and end markers read as numbers (cut() moves one of them)."""
+    try:
+        return all(math.isfinite(float(v(c, p))) for p in ("./Loop/LoopStart", "./Loop/LoopEnd"))
+    except (TypeError, ValueError):
+        return False
+
+
 def merge_plan(root, labels=None, silent=None):
     """[dict(dst, src, move=[clips], stay=[clips], cuts=[...], why)] for neighbouring tracks of one instrument.
     `silent(track, from_beat, to_beat)` says whether a track plays nothing there; with it, overlapping clips are
     cut back where the overlapped part is silent (no sound is ever overwritten); without it they stay."""
     labels = labels or {}
-    tracks = [t for t in root.find(".//Tracks") if t.tag in ("AudioTrack", "MidiTrack") and is_on(t)]
+    every = root.find(".//Tracks")
+    tracks = [t for t in (every if every is not None else []) if t.tag in ("AudioTrack", "MidiTrack") and is_on(t)]
     used, out = set(), []
+    table = routes(root)
     for i, a in enumerate(tracks):
         for b in tracks[i + 1:]:
             if a.get("Id") in used or b.get("Id") in used:
                 continue
             if not same_instrument(a, b, labels) or sound_key(a) != sound_key(b):
+                continue
+            if not _spans_ok(clips(a) + clips(b)):       # a clip whose position cannot be read: both tracks stay
                 continue
             # empty the one with fewer clips into the other
             dst, src = (a, b) if len(clips(a)) >= len(clips(b)) else (b, a)
@@ -284,7 +343,7 @@ def merge_plan(root, labels=None, silent=None):
                 why = f"{name(src)} has comp take lanes"
             elif session_clips(src):
                 why = f"{name(src)} has Session clips"
-            elif listeners(root, src.get("Id")):
+            elif listeners(root, src.get("Id"), table):
                 why = f"another track listens to {name(src)}"
             elif any(c.find("./Envelopes/Envelopes/ClipEnvelope") is not None for c in clips(src)):
                 why = f"{name(src)} has clip envelopes"
@@ -331,9 +390,13 @@ def cut(c, edge, new, tempo):
     # a fade longer than the clip is left as it is: Live already plays it clamped, rewriting it changes the sound
 
 
-def silence_probe(set_path, tempo, floor_db=-55.0):
+RENDER_LIMIT_S = 1800      # one track's render: longer than this and it is not coming back
+
+
+def silence_probe(set_path, tempo, floor_db=-55.0, shared=()):
     """silent(track, a, b): renders a track (once) and says whether it stays under floor_db (RMS, 20 ms windows)
-    from beat a to beat b."""
+    from beat a to beat b. `shared`: the file keys more than one track carries (shared_names): those tracks are
+    rendered into one file, so what is heard may be the other track, and they are never called silent."""
     import subprocess
     import numpy as np
     from hypnomix.core import dsp, tmp as TMP
@@ -341,14 +404,21 @@ def silence_probe(set_path, tempo, floor_db=-55.0):
 
     def silent(t, a, b):
         nm = name(t)
+        if _file_key(nm) in shared:
+            return False                                 # cannot tell the two apart by ear: never cut
         if nm not in cache:
             if not box:
                 box.append(TMP.make("tidy", big=True))
             tmp = box[0]
-            subprocess.run([sys.executable, "-m", "hypnomix.cli", "render", str(set_path), "--tracks", nm, "--out", str(tmp)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
             f = tmp / (re.sub(r'[\\/:*?"<>|]', "-", nm) + ".wav")
-            cache[nm] = dsp.load(f) if f.exists() else None
+            try:
+                subprocess.run([sys.executable, "-m", "hypnomix.cli", "render", str(set_path), "--tracks", nm, "--out", str(tmp)],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=RENDER_LIMIT_S)
+                cache[nm] = dsp.load(f) if f.exists() else None
+            except subprocess.TimeoutExpired:
+                cache[nm] = None                         # a render that never ends: the track counts as not heard
+            except Exception:                            # a render that cannot be read back: not heard either
+                cache[nm] = None
             try:
                 f.unlink()                               # heard once and kept in memory: never more than one render on disk
             except OSError:
@@ -358,9 +428,13 @@ def silence_probe(set_path, tempo, floor_db=-55.0):
         y, sr = cache[nm]
         y = np.asarray(y, float)
         y = y if y.ndim == 1 else np.abs(y).max(axis=0 if y.shape[0] <= 2 else 1)
-        seg = y[max(0, int(a * spb * sr)):int(b * spb * sr)]
+        if not (math.isfinite(a) and math.isfinite(b)) or not np.isfinite(y).all():
+            return False
+        seg = y[max(0, int(a * spb * sr)):max(0, int(b * spb * sr))]
         if not len(seg):
-            return True
+            # nothing rendered there: past the end of the render is silence, but a stretch that starts before the
+            # song (a negative end) was never heard
+            return b > 0
         w = max(1, int(0.02 * sr))
         k = len(seg) // w
         frames = seg[:k * w].reshape(k, w) if k else seg[None, :]
@@ -379,17 +453,21 @@ def merge(root, m, tempo=120.0):
     for c, edge, new, _, _ in m.get("cuts", []):
         cut(c, edge, new, tempo)
     dl, sl = lane(m["dst"]), lane(m["src"])
-    used = {int(c.get("Id")) for c in clips(m["dst"]) if (c.get("Id") or "").isdigit()}
+    used = {int(c.get("Id")) for c in clips(m["dst"]) if _digits(c.get("Id"))}
     k = 0
     for c in m["move"]:
         sl.remove(c)
-        if c.get("Id") is None or int(c.get("Id")) in used:
+        if not _digits(c.get("Id")) or int(c.get("Id")) in used:
             c.set("Id", str(max(used | {-1}) + 1))
         used.add(int(c.get("Id")))
         if abs(m["gain_db"]) > 1e-6 and c.tag == "AudioClip":
             sv = c.find("./SampleVolume")
-            if sv is not None:
-                sv.set("Value", repr(min(MAX_CLIP_GAIN, float(sv.get("Value")) * 10 ** (m["gain_db"] / 20))))
+            try:
+                gain = float(sv.get("Value")) if sv is not None else None
+            except (TypeError, ValueError):
+                gain = None
+            if gain is not None and math.isfinite(gain):
+                sv.set("Value", repr(min(MAX_CLIP_GAIN, gain * 10 ** (m["gain_db"] / 20))))
         at = span(c)[0]
         idx = sum(1 for x in clips(m["dst"]) if span(x)[0] < at)
         dl.insert(idx, c)
@@ -450,9 +528,25 @@ def tweaks(items):
 def labels_from(names_json):
     if not names_json or not Path(names_json).exists():
         return {}
-    rows = json.loads(Path(names_json).read_text(encoding="utf-8", errors="replace")).get("tracks", [])
-    return {r["old"]: (r.get("final") or r.get("label")) for r in rows
-            if float(r.get("confidence") or 0) >= 0.5 and (r.get("final") or r.get("label"))}
+    try:
+        data = json.loads(Path(names_json).read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        # a names file cut short by a crash or a full disk: tidy goes by the track names alone, and says so
+        print(f"  {Path(names_json).name} could not be read; going by the track names alone", file=sys.stderr)
+        return {}
+    rows = data.get("tracks") if isinstance(data, dict) else None
+    out = {}
+    for r in (rows if isinstance(rows, list) else []):
+        if not isinstance(r, dict) or not isinstance(r.get("old"), str):
+            continue
+        try:
+            sure = float(r.get("confidence") or 0) >= 0.5
+        except (TypeError, ValueError):
+            sure = False
+        label = r.get("final") or r.get("label")
+        if sure and isinstance(label, str) and label:
+            out[r["old"]] = label
+    return out
 
 
 def main():
@@ -482,10 +576,20 @@ def main():
     if a.apply and not os.environ.get("HYPNOMIX_ALLOW_TMP_SET") and Path(a.apply).resolve().parent != src.resolve().parent:
         sys.exit(f"write the new set in the same folder as the original ({src.resolve().parent})")
     root = ET.fromstring(read_gz(src))
+    if root.find(".//Tracks") is None:
+        sys.exit(f"{src.name}: this set has no track list, so there is nothing to tidy")
+    orig = Path(a.archive_from) if a.archive_from else src
+    if a.apply and not orig.is_file():      # found out now, not after the plan has been worked out
+        sys.exit(f"the set to archive is not there: {orig}. Nothing was written.")
     rplan = [] if a.no_retire else retire_plan(root, tweaks(a.tweak))
-    tempo = float(v(root, ".//Tempo/Manual") or 120)
+    try:
+        tempo = float(v(root, ".//Tempo/Manual") or 120)
+    except ValueError:
+        tempo = 120.0
+    if not math.isfinite(tempo) or tempo <= 0:
+        tempo = 120.0
     from hypnomix.core import tmp as TMP
-    probe = silence_probe(src, tempo, a.silence_db)
+    probe = silence_probe(src, tempo, a.silence_db, shared=shared_names(root))
     try:
         with TMP.terminate_cleans():
             mplan = [] if a.no_merge else merge_plan(root, labels_from(a.names), probe)
@@ -497,7 +601,7 @@ def main():
     if not fs:
         print("nothing to tidy: no switched-off tracks, no instrument split over matching tracks")
     if a.json:
-        Path(a.json).write_text(json.dumps({"tool": "tidy", "set": str(src), "findings": fs}, indent=1), encoding="utf-8")
+        ATOMIC.write_text(a.json, json.dumps({"tool": "tidy", "set": str(src), "findings": fs}, indent=1), backup=False)
     if a.apply:
         want = {x.strip() for x in (a.ids or "").split(",") if x.strip()} or {f["id"] for f in fs if f.get("default") == "approve"}
         from hypnomix.session import liveversion as LV
@@ -510,10 +614,14 @@ def main():
                 merged.append(name(m["src"]))
         gone = []
         if "retire-1" in want and rplan:
-            orig = Path(a.archive_from) if a.archive_from else src
             out_dir = Path(a.apply).resolve().parent
             arch = archive_path(orig, out_dir=out_dir if out_dir != orig.resolve().parent else None)
-            shutil.copy2(orig, arch)                  # every take stays reachable
+            try:
+                # every take stays reachable. Whole or not at all: a copy cut short would look like a finished
+                # archive, and the tracks it should hold are about to be removed from the new set
+                SIO.copy_set(orig, arch, keep_prev=False)
+            except (OSError, ValueError) as e:
+                sys.exit(f"could not write the archive copy {arch.name} ({e}); nothing was changed")
             if arch.resolve().parent != orig.resolve().parent:
                 from hypnomix.session import automation as _aa, sources as _SRC
                 _tr = _aa.load(arch)

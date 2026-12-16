@@ -1039,8 +1039,29 @@
   const TEMPO_T = { id: '__tempo', name: 'Tempo', clips: [], devices: [], sends: [], color: '#888' };
   const TEMPO_MIN_BPM = 20, TEMPO_MAX_BPM = 400;
   const clampBpm = (b) => Math.round(HX.clamp(Number(b) || 120, TEMPO_MIN_BPM, TEMPO_MAX_BPM) * 100) / 100;
+  /* A drag ends three ways: the button comes up (keep the change), the pointer is cancelled, or Escape is pressed
+     (both: leave everything as it was). escCancels arms Escape for one drag and returns the function that disarms it. */
+  function escCancels(cancel) {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function' || typeof window.removeEventListener !== 'function') return () => {};
+    let live = true;
+    const onKey = (ev) => {
+      if (!live || !ev || ev.key !== 'Escape') return;
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      cancel();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => { if (!live) return; live = false; window.removeEventListener('keydown', onKey, true); };
+  }
+  /* keep the pointer on the lanes for the length of a drag; a browser that refuses (the pointer is already gone)
+     must not stop the drag being set up, which used to leave a preview on screen with nothing listening */
+  function capturePointer(el, e) {
+    if (!el || !el.setPointerCapture || !e) return;
+    try { el.setPointerCapture(e.pointerId); } catch (_) {}
+  }
   function barBeatsQ() {
-    const sig = (S && S.session && (S.session.sig || S.session.meter)) || [4, 4];
+    /* the meter the engine reports comes first: the local signature can be missing or left over from another session */
+    const sig = (S && S.session && (S.session.meter || S.session.sig)) || [4, 4];
     const num = Number(sig[0]) || 4, den = Number(sig[1]) || 4;
     return num * (4 / den);
   }
@@ -1857,7 +1878,7 @@
         const startX = e.clientX, startY = e.clientY;
         const p0 = pts0[idx];
         A.drag = { tempoLane: true, idx, ramp: rampDrag, moved: false, preview: pts0.map((p) => Object.assign({}, p)), nextBeat: HX.secToBeats(p0.time), nextBpm: rampDrag ? p0.bpmEnd : p0.bpm, time: p0.time, tooltip: '' };
-        if (lanesWrap.setPointerCapture) lanesWrap.setPointerCapture(e.pointerId);
+        capturePointer(lanesWrap, e); let offEsc = () => {};
         const mv = (ev) => {
           if (!A.drag || !A.drag.tempoLane) return;
           if (!A.drag.moved && Math.abs(ev.clientX - startX) < 2 && Math.abs(ev.clientY - startY) < 2) return;
@@ -1888,8 +1909,11 @@
           A.drag.preview = preview;
           if (HX.arrange) HX.arrange.dirty = true;
         };
+        const off = () => { lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel); offEsc(); };
+        /* a cancelled pointer or Escape: the tempo point stays where it was and the playhead does not jump */
+        const cancel = () => { off(); A.drag = null; if (HX.arrange) HX.arrange.dirty = true; };
         const up = () => {
-          lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', up);
+          off();
           const d = A.drag; A.drag = null; if (HX.arrange) HX.arrange.dirty = true;
           if (d && d.moved) {
             A.moveTempoPoint(idx, d.nextBeat, d.nextBpm, { ramp: d.ramp });
@@ -1897,7 +1921,7 @@
             HX.locate(snap ? snap(hit.beat) : hit.beat);
           }
         };
-        lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', up);
+        lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', cancel); offEsc = escCancels(cancel);
         return;
       }
       /* Click on empty space in editable Tempo lane adds a tempo breakpoint */
@@ -1975,7 +1999,7 @@
       const initCall = callFor(ordered);
       A.drag = { trackId: t.id, control, i: -1, t: stroke[0].t, v: stroke[0].v, preview: after(lane.points, initCall), moved: true, held: '', call: initCall };
       HX.arrange.dirty = true;
-      if (lanesWrap.setPointerCapture) lanesWrap.setPointerCapture(e.pointerId);
+      capturePointer(lanesWrap, e); let offEsc = () => {};
       const mv = (ev) => {
         if (!A.drag) return;
         const pt = sampleAt(ev.clientX, ev.clientY, true);
@@ -1988,11 +2012,11 @@
         HX.arrange.dirty = true;
       };
       const cancel = () => {
-        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel);
+        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel); offEsc();
         A.drag = null; HX.arrange.dirty = true; A.refreshHeaders();
       };
       const up = () => {
-        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel);
+        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel); offEsc();
         const d = A.drag; A.drag = null; HX.arrange.dirty = true;
         if (!d || !d.call) { A.refreshHeaders(); return; }
         const finalPts = stroke.length > 6 ? simplifyPoints(stroke, 0.015, info) : stroke;
@@ -2003,7 +2027,7 @@
           : 'Draw ' + nPts + ' ' + info.name + ' automation points on ' + t.name;
         A.write(t, control, finalCall, lbl, { freeRange: true });
       };
-      lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', cancel);
+      lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', cancel); offEsc = escCancels(cancel);
       return;
     }
 
@@ -2019,7 +2043,7 @@
       const pos0 = toPos(info, p0.v);
       const startY = e.clientY;
       A.drag = { trackId: t.id, control, i, t: p0.t, v: p0.v, preview: lane.points, moved: false, held: '' };
-      if (lanesWrap.setPointerCapture) lanesWrap.setPointerCapture(e.pointerId);
+      capturePointer(lanesWrap, e); let offEsc = () => {};
       const mv = (ev) => {
         if (!A.drag) return;
         if (Math.abs(ev.clientX - e.clientX) < 2 && Math.abs(ev.clientY - e.clientY) < 2 && !A.drag.moved) return;
@@ -2037,16 +2061,16 @@
       /* a cancelled pointer (the browser or the system took it mid-drag): the point stays where it was, nothing is
          written (it used to be written half-way, as if the button had been released there) */
       const cancel = () => {
-        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel);
+        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel); offEsc();
         A.drag = null; HX.arrange.dirty = true; A.refreshHeaders();
       };
       const up = () => {
-        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel);
+        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel); offEsc();
         const d = A.drag; A.drag = null; HX.arrange.dirty = true;
         if (!d || !d.moved || !d.call) { A.refreshHeaders(); return; }
         A.write(t, control, d.call, info.name + ' automation of ' + t.name + ': point to ' + fmt(info, d.v) + ' at ' + d.t.toFixed(2) + ' s', { freeRange: true });
       };
-      lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', cancel);
+      lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', cancel); offEsc = escCancels(cancel);
       return;
     }
 
@@ -2062,7 +2086,7 @@
       const style = laneCurveStyle(lane, control);
       const midT = (seg.a.t + seg.b.t) / 2;
       A.drag = { trackId: t.id, control, mode: 'bend', segIdx: seg.segIdx, t: midT, tension: startTen, preview: lane.points, moved: false };
-      if (lanesWrap.setPointerCapture) lanesWrap.setPointerCapture(e.pointerId);
+      capturePointer(lanesWrap, e); let offEsc = () => {};
       const mv = (ev) => {
         if (!A.drag) return;
         const dy = startY - ev.clientY;
@@ -2093,13 +2117,16 @@
         A.drag.preview = after(lane.points, call);
         HX.arrange.dirty = true;
       };
+      const off = () => { lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel); offEsc(); };
+      /* a cancelled pointer or Escape: the curve keeps the bend it had */
+      const cancel = () => { off(); A.drag = null; HX.arrange.dirty = true; A.refreshHeaders(); };
       const up = () => {
-        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', up);
+        off();
         const d = A.drag; A.drag = null; HX.arrange.dirty = true;
         if (d && d.moved) A.setSegmentTension(t, control, d.segIdx, d.tension);
         else A.refreshHeaders();
       };
-      lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', up);
+      lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', cancel); offEsc = escCancels(cancel);
       return;
     }
 
@@ -2114,7 +2141,7 @@
       const baseV = lineAt(lane, info, (activeRS.startSec + activeRS.endSec) / 2, control);
       const basePos = toPos(info, baseV != null ? baseV : 0);
       A.drag = { trackId: t.id, control, mode: 'range-drag', t: (activeRS.startSec + activeRS.endSec) / 2, v: baseV, delta: 0, preview: lane.points, moved: false };
-      if (lanesWrap.setPointerCapture) lanesWrap.setPointerCapture(e.pointerId);
+      capturePointer(lanesWrap, e); let offEsc = () => {};
       const mv = (ev) => {
         if (!A.drag) return;
         const dy = startY - ev.clientY;
@@ -2133,8 +2160,11 @@
           HX.arrange.dirty = true;
         }
       };
+      const off = () => { lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel); offEsc(); };
+      /* a cancelled pointer or Escape: the selected stretch keeps its level, and the selection stays */
+      const cancel = () => { off(); A.drag = null; HX.arrange.dirty = true; A.refreshHeaders(); };
       const up = () => {
-        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', up);
+        off();
         const d = A.drag; A.drag = null; HX.arrange.dirty = true;
         if (d && d.moved && Math.abs(d.delta) > 1e-6) {
           A.dragTimeRange(t, control, activeRS.startSec, activeRS.endSec, { delta: d.delta });
@@ -2144,7 +2174,7 @@
           A.refreshHeaders();
         }
       };
-      lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', up);
+      lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', cancel); offEsc = escCancels(cancel);
       return;
     }
 
@@ -2156,7 +2186,7 @@
     const startX = e.clientX, startY = e.clientY;
     const startSec = snapSecFor(e.clientX, !!(e.metaKey || e.ctrlKey));
     let gesture = null; /* 'select-range' | 'seg-drag' */
-    if (lanesWrap.setPointerCapture) lanesWrap.setPointerCapture(e.pointerId);
+    capturePointer(lanesWrap, e); let offEsc = () => {};
     const mv = (ev) => {
       const dx = Math.abs(ev.clientX - startX), dy = Math.abs(ev.clientY - startY);
       if (!gesture) {
@@ -2191,8 +2221,12 @@
         HX.arrange.dirty = true;
       }
     };
+    const rangeSel0 = A.rangeSel;
+    const off = () => { lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel); offEsc(); };
+    /* a cancelled pointer or Escape: no point is added, no segment moves, and the time selection is what it was */
+    const cancel = () => { off(); A.drag = null; if (gesture === 'select-range') A.rangeSel = rangeSel0; HX.arrange.dirty = true; A.refreshHeaders(); };
     const up = () => {
-      lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', up);
+      off();
       const d = A.drag; A.drag = null; HX.arrange.dirty = true;
       if (gesture === 'seg-drag' && d && Math.abs(d.delta) > 1e-6) {
         const whySeg = busRefusal(t.id, control);
@@ -2214,7 +2248,7 @@
         A.refreshHeaders();
       }
     };
-    lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', up);
+    lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', cancel); offEsc = escCancels(cancel);
   };
 
   A.dblclick = function (hit, e) {

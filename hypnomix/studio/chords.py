@@ -24,8 +24,8 @@ def chroma(path):
     import librosa
     import soundfile as sf
     from hypnomix.core import dsp
-    y, sr = dsp.load(path)
-    y = y.mean(1).astype("float32")
+    y, sr = dsp.load(path, dtype=np.float32)              # single precision from the start: half the memory
+    y = y.mean(1, dtype=np.float64).astype("float32")     # (averaged in double precision, as before)
     if sr != SR:
         y = librosa.resample(y, orig_sr=sr, target_sr=SR)
     ch = librosa.feature.chroma_cqt(y=y, sr=SR, hop_length=HOP)
@@ -92,15 +92,35 @@ def take_time(ch, spans, n_frames):
 def load(path):
     """Chroma from an audio file, or a .npz written by save() (already in the right time base)."""
     if str(path).endswith(".npz"):
-        return np.load(str(path))["chroma"]
+        with np.load(str(path)) as d:                     # closed again at once (on Windows an open file cannot
+            return d["chroma"]                            # be replaced or deleted)
     return chroma(path)
 
 
+def savez(path, arrays):
+    """np.savez_compressed(path, **arrays), written whole under another name and then renamed: a reader (the scan, a
+    preview, the fix after it) never finds half a file, and a crash mid-write leaves the old one. Like numpy, a name
+    without .npz gets it."""
+    import os, threading
+    from hypnomix.core import atomic
+    path = str(path)
+    if not path.endswith(".npz"):
+        path += ".npz"
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp, "wb") as fh:
+            np.savez_compressed(fh, **arrays)
+        atomic.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def save(path, ch):
-    if isinstance(ch, dict):
-        np.savez_compressed(str(path), **ch)
-    else:
-        np.savez_compressed(str(path), chroma=ch)
+    savez(path, ch if isinstance(ch, dict) else {"chroma": ch})
 
 
 def verdict(pick, other, ch, t0, t1):

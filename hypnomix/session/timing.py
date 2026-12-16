@@ -358,15 +358,20 @@ def judge(tracks, spb, notes, to_grid=False, melodic=(), bass=(), drums=()):
 
     by_slot = {}
     feel = {}
+    measured = []
     for tname, _, hits in tracks:
+        if not hits:                                       # every hit was off the grid search: nothing to measure (the
+            feel[tname] = (0.0, 0.0)                       # median of nothing was NaN and made the song's looseness NaN)
+            continue
         errs = np.array([h["grid_err"] for h in hits])
         lag = float(np.median(errs))                       # this player's usual push/lay-back
         spread = float(np.median(np.abs(errs - lag))) * 1.4826  # robust std of their timing
         feel[tname] = (lag, spread)
+        measured.append(spread)
         for h in hits:
             by_slot.setdefault(h["slot"], []).append(h)
     # how loose the song is overall: the typical player's spread
-    looseness = float(np.median([sp for _, sp in feel.values()])) if feel else 0.0
+    looseness = float(np.median(measured)) if measured else 0.0
     notes["looseness"] = looseness
     notes["feel"] = feel
 

@@ -216,19 +216,19 @@ def recommendations(srv, d, source):
         return empty
     try:
         doc = _plan(source, d)
-    except Exception:
+    except (Exception, SystemExit):
         return empty
     names = []
     try:
         from hypnomix.app import dawreview as DR
         names = DR._grid(source)[2]
-    except Exception:
+    except (Exception, SystemExit):
         pass
     if not names:                                  # a Live or REAPER song: the track names of the song itself
         try:
             from hypnomix import project as PJ
             names = [t.name for t in PJ.load(Path(source)).tracks if t.kind not in ("folder", "return", "master")]
-        except Exception:
+        except (Exception, SystemExit):
             names = []
     unchecked = {(u["track"], u["id"]) for u in load_state(d)["unchecked"]}
     tracks, master = [], None

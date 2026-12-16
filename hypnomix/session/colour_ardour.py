@@ -144,8 +144,9 @@ def _write_plugin(rt, step, ids, channels=2):
 
 
 def _max_id(root):
-    vals = [int(x.get("id")) for x in root.iter() if (x.get("id") or "").isdigit()]
-    return max(vals + [int(root.get("id-counter") or 0)])
+    vals = [int(x.get("id")) for x in root.iter() if (x.get("id") or "").isascii() and (x.get("id") or "").isdigit()]
+    top = root.get("id-counter") or "0"
+    return max(vals + [int(top) if top.isascii() and top.isdigit() else 0])
 
 
 def _playlist_of(root, route):
@@ -242,16 +243,27 @@ def _trimmed_regions(src_pl, ctx, t0, t1, ids):
 
 def render_parts(p, sr):
     """Render each heard audio track in a HypnoMix Studio session to mono float32 at `sr`."""
-    tempo = p.tempo or 120.0
+    tempo = _tempo_of(p)
     spb = 60.0 / tempo
     end = p.end()
     N = int((end + 4 * spb) * sr)
     parts, warn = {}, []
     for t in p.audio_tracks():
+        if not t.name or t.name in parts:       # two tracks with one name: the first one heard is the part (the
+            continue                            # copy is made from the first track of that name, too)
         y = p.render(t, sr=sr, length=end + 4 * spb, warn=warn)
         if y is not None and np.any(np.abs(y) > 1e-5):
             parts[t.name] = y[:N].astype(np.float32)
     return parts, warn, tempo, spb, N
+
+
+def _tempo_of(p):
+    """The session's tempo, or 120 when it holds none that can be used (0, negative, not a number)."""
+    try:
+        tempo = float(p.tempo)
+    except (TypeError, ValueError):
+        return 120.0
+    return tempo if np.isfinite(tempo) and tempo > 0 else 120.0
 
 
 def studio_preview_model(y, family, steps, tr, sr=22050):
@@ -401,7 +413,7 @@ def apply_to_session(p, props, ids_want, tweaks=None):
     root = p.native
     ctx = AE.Ctx(p)
     bpb = p.beats_per_bar or 4
-    spb = 60.0 / (p.tempo or 120.0)
+    spb = 60.0 / _tempo_of(p)
     routes = root.find("Routes")
     pls = root.find("Playlists")
     if routes is None or pls is None:
@@ -491,7 +503,14 @@ def run(src, a):
     if a.mix:
         import librosa
         import soundfile as sf
-        m, msr = sf.read(a.mix, dtype="float32", always_2d=True)
+        try:
+            m, msr = sf.read(a.mix, dtype="float32", always_2d=True)
+        except Exception as e:
+            why = str(e).strip().splitlines()[-1][:120] if str(e).strip() else type(e).__name__
+            sys.exit(f"--mix {Path(a.mix).name}: could not be read ({why})")
+        if not len(m):
+            sys.exit(f"--mix {Path(a.mix).name}: holds no audio")
+        m = np.nan_to_num(m, nan=0.0, posinf=0.0, neginf=0.0)
         mix = librosa.resample(m.mean(axis=1), orig_sr=msr, target_sr=C.SR) if msr != C.SR else m.mean(axis=1)
         mix = np.pad(mix, (0, max(0, N - len(mix))))[:N]
     else:
@@ -521,17 +540,17 @@ def run(src, a):
     if not a.no_clips and fs:
         write_pairs(od / "clips", props, fs, parts, spb, a, manifest)
         print(f"\nbefore / after clips: {od / 'clips'}")
-    (od / "COLOUR.md").write_text(
-        C.md_report(orig, how, secs, rows, same, props, fs, a,
-                    [f"Not heard: {len(warn)} problem(s) rendering the tracks" if warn else ""]),
-        encoding="utf-8",
-    )
+    from hypnomix.core import atomic
+    atomic.write_text(od / "COLOUR.md",
+                      C.md_report(orig, how, secs, rows, same, props, fs, a,
+                                  [f"Not heard: {len(warn)} problem(s) rendering the tracks" if warn else ""]),
+                      backup=False)
     doc = dict(tool="colour", set=str(orig), tempo=tempo, sections=[dict(bars=[x + 1, y], label=lab) for x, y, lab in secs],
                parts={n: dict(mean_change=i["mean_change"], static=i["static"], plays=i["plays"]) for n, i in same.items()},
                findings=fs, ab=manifest)
-    (od / "colour.json").write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
+    atomic.write_text(od / "colour.json", json.dumps(doc, indent=1, default=str), backup=False)
     if a.json:
-        Path(a.json).write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
+        atomic.write_text(a.json, json.dumps(doc, indent=1, default=str), backup=False)
     print(f"\n{len(fs)} proposal(s) → {od}")
 
     if a.plan:
@@ -547,12 +566,12 @@ def run(src, a):
         if not isinstance(info, dict):
             info = {}
         info.update(mode="ardour", mix=a.mix, colour_args=C.colour_args(a))
-        sj.write_text(json.dumps(info, indent=1), encoding="utf-8")
+        atomic.write_text(sj, json.dumps(info, indent=1), backup=False)
         if manifest:
             (Path(sd) / "ab").mkdir(exist_ok=True)
             for f in (od / "clips").glob("*.wav"):
                 shutil.copyfile(f, Path(sd) / "ab" / f.name)
-            (Path(sd) / "ab" / "ab.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+            atomic.write_text(Path(sd) / "ab" / "ab.json", json.dumps(manifest, indent=1), backup=False)
 
     if a.apply:
         out = Path(a.apply)

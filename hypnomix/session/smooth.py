@@ -82,13 +82,46 @@ def audio_tracks(root, names, include_off=False, skipped=None):
     return out
 
 
+def _probe(path):
+    """True/False if the file is there or not; None if the system will not look at the path at all
+    (a name longer than the file system allows, an embedded NUL byte, a path it cannot read)."""
+    try:
+        return path.exists()
+    except (OSError, ValueError):
+        return None
+
+
+def _unusable_stand_in(als_dir, raw):
+    """A path every caller can safely call .exists() on (it is never there) for a file path the system refuses:
+    the set's folder plus the file's own name, cut to a length any file system accepts."""
+    name = raw.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].replace("\0", "") or "missing audio"
+    short = name.encode("utf-8")[:120].decode("utf-8", "ignore") or "missing audio"
+    return Path(als_dir) / short
+
+
+def _warp_markers(c):
+    """The clip's own warp markers (not SavedWarpMarkersForStretched) as sorted (beat, second) pairs. A marker
+    missing BeatTime or SecTime, or holding something that is not a finite number, is left out."""
+    out = []
+    for w in c.findall("./WarpMarkers/WarpMarker"):
+        try:
+            b, sec = float(w.get("BeatTime")), float(w.get("SecTime"))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(b) and math.isfinite(sec):
+            out.append((b, sec))
+    return sorted(out)
+
+
 def clip_info(c, als_dir, tempo):
     fr = c.find(".//SampleRef/FileRef")
     p = fr.find("./Path").get("Value") if fr is not None and fr.find("./Path") is not None else ""
     rel = fr.find("./RelativePath").get("Value") if fr is not None and fr.find("./RelativePath") is not None else ""
-    path = Path(p) if p and Path(p).exists() else (als_dir / rel)
-    markers = sorted((float(w.get("BeatTime")), float(w.get("SecTime")))     # the clip's own markers only (not
-                     for w in c.findall("./WarpMarkers/WarpMarker"))          # SavedWarpMarkersForStretched)
+    p, rel = p or "", rel or ""
+    path = Path(p) if p and _probe(Path(p)) else (Path(als_dir) / rel)
+    if _probe(path) is None:                     # too long / NUL byte: callers would raise on path.exists()
+        path = _unusable_stand_in(als_dir, rel or p)
+    markers = _warp_markers(c)
     loop_on = val(c, "./Loop/LoopOn", lambda v: v == "true", False)
     ls, le = val(c, "./Loop/LoopStart"), val(c, "./Loop/LoopEnd")
     fades = c.find("./Fades")
@@ -132,6 +165,19 @@ def file_seconds(ci, arr_beats, tempo):
     return pos  # unwarped clips keep loop/start positions in seconds
 
 
+def _finite(*xs):
+    return all(isinstance(x, (int, float)) and math.isfinite(x) for x in xs)
+
+
+def set_tempo(root, default=120.0):
+    """The set's tempo; a missing, zero, negative or non-number tempo (damaged set) reads as 120 BPM."""
+    try:
+        t = val(root, ".//Tempo/Manual", default=None)
+    except (TypeError, ValueError):
+        t = None
+    return t if _finite(t) and 1.0 <= t <= 999.0 else default
+
+
 # ---------------------------------------------------------------- audio
 _cache = {}
 
@@ -139,8 +185,8 @@ _cache = {}
 def load_audio(path):
     if path not in _cache:
         y, sr = sf.read(str(path), always_2d=True, dtype="float32")
-        n = len(y) // int(sr * BLOCK)
-        k = int(sr * BLOCK)
+        k = max(1, int(sr * BLOCK))               # a damaged header's tiny rate would make a 0-sample block
+        n = len(y) // k
         power = (y[: n * k] ** 2).mean(axis=1).reshape(n, k).mean(axis=1)
         _cache[path] = (y, sr, power)
     return _cache[path]
@@ -316,17 +362,18 @@ def seamless(a, b, tempo):
 
 
 def analyse(root, als_dir, names, step_db, cut_db, spike_db, explicit, include_off=False):
-    tempo = float(root.find(".//Tempo/Manual").get("Value"))
+    tempo = set_tempo(root)
     issues, notes = [], {"default_fade_edges": 0, "missing": set(), "clips": 0, "regular": set(), "off": [], "onsets": {}}
     for tname, t in audio_tracks(root, names, include_off, notes["off"]):
         ev = t.find("./DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events")
         if ev is None:
             continue
         clips = [clip_info(c, als_dir, tempo) for c in ev.findall("AudioClip")]
-        clips = sorted([c for c in clips if not c["disabled"]], key=lambda c: c["start"])
+        clips = sorted([c for c in clips if not c["disabled"] and _finite(c["start"], c["end"])],
+                       key=lambda c: c["start"])  # a clip with no readable start/end is not placed: skip it
         ok = []
         for c in clips:
-            if c["path"].exists():
+            if _probe(c["path"]):
                 ok.append(c)
             else:
                 notes["missing"].add(str(c["path"]))

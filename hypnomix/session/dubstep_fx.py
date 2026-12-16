@@ -160,6 +160,22 @@ def auto_wobble_div_index(
     return max(0, min(7, int(round(curve * max_idx))))
 
 
+MIN_SR = 8000      # below this the chain's own filters (up to 3.6 kHz) do not fit under half the sample rate
+
+
+def _num(cfg: dict, key: str, lo: float, hi: float, default: float | None = None) -> float:
+    """A setting as a number inside lo..hi. A value that is missing, not a number, NaN or infinite falls back to the
+    default (np.clip leaves NaN as NaN, and the chain then failed on int(NaN) or wrote NaN into every sample)."""
+    fallback = DEFAULT_PARAMS.get(key, lo) if default is None else default
+    try:
+        val = float(cfg.get(key, fallback))
+    except (TypeError, ValueError):
+        val = float(fallback)
+    if not math.isfinite(val):
+        val = float(fallback)
+    return min(hi, max(lo, val))
+
+
 def _soft_ceiling(x: np.ndarray) -> np.ndarray:
     ax = np.abs(x)
     over = np.maximum(0.0, ax - 0.78)
@@ -206,35 +222,45 @@ def process_dubstep(
     if params:
         cfg.update(params)
 
+    try:
+        sr_ok = math.isfinite(float(sr)) and float(sr) >= MIN_SR
+    except (TypeError, ValueError):
+        sr_ok = False
+    if not sr_ok:
+        raise ValueError(f"the sample rate must be at least {MIN_SR} Hz (got {sr!r})")
     x = np.asarray(audio, dtype=np.float64)
     if x.ndim == 1:
         x = np.stack([x, x], axis=-1)
+    elif x.ndim == 2 and x.shape[1] == 1:               # one channel given as a column: mono
+        x = np.repeat(x, 2, axis=1)
+    if x.ndim != 2 or x.shape[1] != 2:
+        raise ValueError(f"mono or stereo audio only: expected (samples,) or (samples, 2), got {x.shape}")
     n = x.shape[0]
     if n == 0:
         return x.astype(np.float32)
     if not np.all(np.isfinite(x)):
         x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
 
-    mix = float(np.clip(cfg["mix"], 0.0, 1.0))
+    mix = _num(cfg, "mix", 0.0, 1.0)
     if mix < 1e-4:
         return x.astype(np.float32)
 
-    bpm = float(np.clip(cfg["bpm"], 60.0, 220.0))
-    sub_hz = float(np.clip(cfg["sub_split_hz"], 70.0, 200.0))
-    wobble = float(np.clip(cfg["wobble"], 0.0, 1.0))
-    wob_res = float(np.clip(cfg["wobble_res"], 0.0, 1.0))
-    formant = float(np.clip(cfg["formant"], 0.0, 1.0))
-    vowel = float(np.clip(cfg["vowel"], 0.0, 1.0))
-    grit = float(np.clip(cfg["grit"], 0.0, 1.0))
-    comb_amt = float(np.clip(cfg["comb"], 0.0, 1.0))
-    disp_amt = float(np.clip(cfg["disperser"], 0.0, 1.0))
-    ott_amt = float(np.clip(cfg["ott"], 0.0, 1.0))
-    pump_amt = float(np.clip(cfg["pump"], 0.0, 1.0))
-    chop_amt = float(np.clip(cfg["chop"], 0.0, 1.0))
-    dly_amt = float(np.clip(cfg["dub_delay"], 0.0, 1.0))
-    cav_amt = float(np.clip(cfg["cavern"], 0.0, 1.0))
-    wid_amt = float(np.clip(cfg["width"], 0.0, 1.0))
-    sub_wt = float(np.clip(cfg["sub_weight"], 0.0, 1.0))
+    bpm = _num(cfg, "bpm", 60.0, 220.0)
+    sub_hz = _num(cfg, "sub_split_hz", 70.0, 200.0)
+    wobble = _num(cfg, "wobble", 0.0, 1.0)
+    wob_res = _num(cfg, "wobble_res", 0.0, 1.0)
+    formant = _num(cfg, "formant", 0.0, 1.0)
+    vowel = _num(cfg, "vowel", 0.0, 1.0)
+    grit = _num(cfg, "grit", 0.0, 1.0)
+    comb_amt = _num(cfg, "comb", 0.0, 1.0)
+    disp_amt = _num(cfg, "disperser", 0.0, 1.0)
+    ott_amt = _num(cfg, "ott", 0.0, 1.0)
+    pump_amt = _num(cfg, "pump", 0.0, 1.0)
+    chop_amt = _num(cfg, "chop", 0.0, 1.0)
+    dly_amt = _num(cfg, "dub_delay", 0.0, 1.0)
+    cav_amt = _num(cfg, "cavern", 0.0, 1.0)
+    wid_amt = _num(cfg, "width", 0.0, 1.0)
+    sub_wt = _num(cfg, "sub_weight", 0.0, 1.0)
 
     # 0. LR4 Mono Sub Split
     sos_sub = signal.butter(4, sub_hz / (0.5 * sr), btype="low", output="sos")
@@ -280,13 +306,13 @@ def process_dubstep(
         proc = proc * (1.0 - grit * 0.85) + shaped * (grit * 0.85)
 
     # 2 & 3. Block-rate Rhythmic Wobble Filter (24 dB/oct, clickless) + Dual Talking Formant
-    block = max(1, int(cfg.get("block", 64)))
+    block = int(_num(cfg, "block", 1, 65536, 64))
     wobble_tau = -64.0 / (48000.0 * math.log(1.0 - 0.35))
     base_div = str(cfg.get("wobble_div", "1/8"))
     base_idx = WOBBLE_DIVISIONS.index(base_div) if base_div in WOBBLE_DIVISIONS else 4
     auto_on = bool(cfg.get("auto_pump", True))
-    auto_push = float(np.clip(cfg.get("auto_last_upbeat", 0.94), 0.0, 1.0))
-    auto_rest = float(np.clip(cfg.get("auto_rest", 0.18), 0.0, 0.85))
+    auto_push = _num(cfg, "auto_last_upbeat", 0.0, 1.0, 0.94)
+    auto_rest = _num(cfg, "auto_rest", 0.0, 0.85, 0.18)
     auto_ret = str(cfg.get("auto_return", "1&3"))
     wshape = str(cfg.get("wobble_shape", "saw_down"))
 
@@ -372,7 +398,7 @@ def process_dubstep(
 
     # 4. Metallic Comb + 4-Stage Allpass Phase Disperser
     if comb_amt > 0.01:
-        comb_hz = float(np.clip(cfg.get("comb_hz", 130.0), 45.0, 420.0))
+        comb_hz = _num(cfg, "comb_hz", 45.0, 420.0, 130.0)
         d_samp = max(16, int(round(sr / comb_hz)))
         cfb = 0.25 + comb_amt * 0.55
         # IIR comb filter: y[n] = x[n] + cfb * y[n - d]
@@ -406,7 +432,7 @@ def process_dubstep(
         def _ott_band(band: np.ndarray, target: float, up_r: float, dn_r: float, trim: float) -> np.ndarray:
             env = np.mean(np.abs(band), axis=1)
             # Smooth envelope (~35 ms)
-            win = max(8, int(sr * 0.035))
+            win = min(len(env), max(8, int(sr * 0.035)))   # never longer than the audio: "same" would return the kernel's length
             ker = np.ones(win) / win
             env_s = np.maximum(0.0008, np.convolve(env, ker, mode="same"))
             ratio = target / env_s
@@ -459,7 +485,7 @@ def process_dubstep(
         c_ph = (beats * cc) % 1.0
         open_mask = (c_ph < (0.62 - chop_amt * 0.22)).astype(np.float64)
         # 3ms smoothing so chop never clicks
-        k_sm = max(4, int(sr * 0.003))
+        k_sm = min(n, max(4, int(sr * 0.003)))      # never longer than the audio
         open_mask = np.convolve(open_mask, np.ones(k_sm) / k_sm, mode="same")
         chop_g = (1.0 - chop_amt) + chop_amt * open_mask
 
@@ -470,7 +496,7 @@ def process_dubstep(
         dd = str(cfg.get("delay_div", "3/16"))
         db = DELAY_BEATS[DELAY_DIVISIONS.index(dd)] if dd in DELAY_DIVISIONS else 0.75
         dly_samp = max(64, int(round((60.0 / bpm) * db * sr)))
-        fb = float(np.clip(cfg.get("delay_fb", 0.44), 0.0, 0.88))
+        fb = _num(cfg, "delay_fb", 0.0, 0.88, 0.44)
         sos_bp = signal.butter(2, [320.0 / (0.5 * sr), 3600.0 / (0.5 * sr)], btype="band", output="sos")
         src_d = signal.sosfilt(sos_bp, proc, axis=0) * 0.65
         dly = np.zeros_like(src_d)
@@ -500,7 +526,7 @@ def process_dubstep(
         decay = np.exp(-5.5 * t)
         ir_l = rng.standard_normal(ir_len) * decay
         ir_r = rng.standard_normal(ir_len) * decay
-        sos_lp = signal.butter(2, 4800.0 / (0.5 * sr), btype="low", output="sos")
+        sos_lp = signal.butter(2, min(0.95, 4800.0 / (0.5 * sr)), btype="low", output="sos")
         ir_l = signal.sosfilt(sos_lp, ir_l)
         ir_r = signal.sosfilt(sos_lp, ir_r)
         ir_l /= (np.linalg.norm(ir_l) + 1e-9)

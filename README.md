@@ -26,6 +26,15 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
+## What's new in v2.0.7
+
+`v2.0.7` delivers **0 WCAG AA text-contrast violations across all 4 themes**, **0.0 fps stopped idle across all 7 views**, major DSP/analysis RAM & CPU speedups, macOS ARM64 DMG `codesign` & `SIGTERM` fixes, and 200+ deep stability fixes across the DAW, importers, updater, Live Help, and CLI engines (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **0 WCAG AA Contrast Violations & Complete Safari 15.6 Support:** fixed every text-contrast and Session-Classic focus-ring violation across Dark, Light, Paper, and Session Classic, lifted `.strip .peak.clip` to `5.62:1`, restored macOS WebKit `Option+Tab` keyboard focus, unified `.toast` `z-index: 1060`, and added Safari 15.6 `@container` + solid popover fallbacks on macOS 12.7.6.
+- **True 0.0 FPS Idle & Huge RAM/CPU Wins:** eliminated Looper (`62.3 → 0 fps`) and Transport poll idle wakes, sped up `dsp.true_peak()` **9.8×** (`compare.true_peak` **30×**), streamed large XML read-backs (`+3.7 GB → +18 MB`), and wired lossless `float32` loading across `ears/`, `session/`, and `studio/` (`audio_to_midi` **`954 MB → 42 MB`**, `sections −460 MB`, `spectrogram −360 MB`).
+- **Bulletproof macOS & Windows Packaging, Updater & Live Help:** stripped AppleDouble `._*` entries before signing ARM64/Intel DMGs (`CodeResources` verified), fixed `SIGTERM` clean quit on macOS, fixed Windows double-click launch race & semver update loops, protected Live Help tokens on redirects, and added 45-minute stem-separation timeout + cancel.
+- **Cross-DAW Importer & Editing Polish:** trimmed session ranges cleanly at musical song end (keeping take-lane filler clips after the Filler marker), fixed 31 Arrange/Mixer/Piano Roll/Automation editing bugs, upgraded Review A/B & Apply All progress, added 1-click `"Switch Layout to HypnoDAW Native"` inside the theme picker, and fixed 150+ crash/hang/NaN/timeout bugs across `studio/`, `session/`, `live/`, `reaper/`, `logic/`, `engineer/`, and `store/`.
+
 ## What's new in v2.0.6
 
 `v2.0.6` is a massive speed, import-accuracy, layout-unification, and stability release across macOS 12.7.6 (Intel Monterey), Apple Silicon, and Windows 10/11 (see [CHANGELOG.md](CHANGELOG.md)):

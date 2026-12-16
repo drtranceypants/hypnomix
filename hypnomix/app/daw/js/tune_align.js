@@ -150,16 +150,22 @@
     c.timing = ed.filter((e) => e.nudge_ms).length;
     return c;
   }
-  const snap = () => JSON.stringify({ dec: st.dec, fixPitch: st.fixPitch, fixLevel: st.fixLevel, mode: st.mode, big: st.big, notes: st.data.notes });
+  /* one undo step: the choices as text, and the notes as text. The notes only change on a split or a join, so every
+     step in between holds the SAME piece of text (up to 100 steps used to hold a full copy of every note each) */
+  const snap = () => {
+    const notes = JSON.stringify(st.data.notes);
+    if (st.notesText !== notes) st.notesText = notes;
+    return { s: JSON.stringify({ dec: st.dec, fixPitch: st.fixPitch, fixLevel: st.fixLevel, mode: st.mode, big: st.big }), notes: st.notesText };
+  };
   function pushUndo() {
     st.undo.push(snap());
     if (st.undo.length > 100) st.undo.shift();
     st.redo = [];
   }
-  function restore(json) {
-    const o = JSON.parse(json);
+  function restore(step) {
+    const o = JSON.parse(step.s);
     st.dec = o.dec; st.fixPitch = o.fixPitch; st.fixLevel = o.fixLevel; st.mode = o.mode || st.mode;
-    if (o.notes) st.data.notes = o.notes;
+    if (step.notes) st.data.notes = JSON.parse(step.notes);
     st.big = !!o.big;
     if (!st.data.notes.some((x) => x.id === st.sel)) st.sel = null;
     st.sel2 = null;
@@ -225,7 +231,8 @@
       if (pc === 0 || g.rowH >= 14 || pc % 2 === 0) s.append(svg('text', { x: g.G - 6, y: Y(m) + 3.5, class: 'ta-rowlbl', 'text-anchor': 'end' }, midiName(m)));
     }
     // seconds
-    for (let t = 0; t <= st.data.duration + 0.01; t += st.data.duration > 30 ? 5 : 1) {
+    const dur = st.data.duration > 0 && isFinite(st.data.duration) ? st.data.duration : 0;   /* an empty clip: one tick at 0, never an endless ruler */
+    for (let t = 0; t <= dur + 0.01; t += dur > 30 ? 5 : 1) {
       s.append(svg('path', { d: 'M' + X(t) + ' ' + g.T + ' V' + (g.H - 22), class: 'ta-tick' }));
       s.append(svg('text', { x: X(t) + 3, y: g.H - 8, class: 'ta-tlbl' }, fmtT(t)));
     }
@@ -239,8 +246,8 @@
     // pitch curve
     let d = '', pen = false;
     const step = st.data.pitch_step || 0.02;
-    st.data.pitch_curve.forEach((v, i) => {
-      if (v == null || v < g.lo - 1 || v > g.hi + 1) { pen = false; return; }
+    (st.data.pitch_curve || []).forEach((v, i) => {
+      if (v == null || !isFinite(v) || v < g.lo - 1 || v > g.hi + 1) { pen = false; return; }
       d += (pen ? ' L' : ' M') + X(i * step).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true;
     });
     s.append(svg('path', { d: d.trim(), class: 'ta-curve' }));
@@ -418,7 +425,7 @@
   const noteById = (id) => st.data.notes.find((x) => x.id === id);
 
   function onPlotDown(e) {
-    if (e.button !== 0 || !st || !st.data) return;
+    if (e.button !== 0 || !st || !st.data || st.busy || st.drag) return;   /* not while the tuned copy is written, and one drag at a time */
     const grp = e.target.closest && e.target.closest('[data-note]');
     const n = grp && noteById(grp.dataset.note);
     if (!n || n.centre == null) return;
@@ -426,19 +433,29 @@
     const now = Date.now(), ld = st.lastDown;
     st.lastDown = { t: now, x: e.clientX, y: e.clientY, id: n.id };
     const dbl = !!(ld && ld.id === n.id && now - ld.t < 450 && Math.hypot(e.clientX - ld.x, e.clientY - ld.y) < 6);   // a double-click (no drag) splits where it lands
-    st.drag = { n, d, x0: e.clientX, y0: e.clientY, c0: d.cents || 0, m0: d.ms || 0, mode: null, cents: d.cents || 0, ms: d.ms || 0, grp, dbl, atX: e.clientX };
+    st.drag = { n, d, x0: e.clientX, y0: e.clientY, c0: d.cents || 0, m0: d.ms || 0, mode: null, cents: d.cents || 0, ms: d.ms || 0, grp, dbl, atX: e.clientX, pid: e.pointerId };
     document.addEventListener('pointermove', onDragMove);
     document.addEventListener('pointerup', onDragEnd);
     document.addEventListener('pointercancel', onDragCancel);
+    window.addEventListener('blur', onDragCancel);          /* another app or window took the pointer: no pointerup will come */
   }
   function endDragListeners() {
     document.removeEventListener('pointermove', onDragMove);
     document.removeEventListener('pointerup', onDragEnd);
     document.removeEventListener('pointercancel', onDragCancel);
+    window.removeEventListener('blur', onDragCancel);
   }
+  /* a second pointer (another finger, a pen beside the mouse) never moves or ends the first one's drag */
+  const otherPointer = (D, e) => !!(D && e && D.pid != null && e.pointerId != null && e.pointerId !== D.pid);
   function onDragMove(e) {
     const D = st && st.drag;
-    if (!D) return;
+    if (!D || otherPointer(D, e)) return;
+    if (e.pointerType === 'mouse' && e.buttons === 0) return onDragEnd(e);   /* the button came up where the page could not see it */
+    if (!D.grp.isConnected) {                 /* the plot was drawn again under the drag (a reply came back): find the note again */
+      const again = ui.plot.querySelector('[data-note="' + D.n.id + '"]');
+      if (!again) return onDragCancel();
+      D.grp = again;
+    }
     const dx = e.clientX - D.x0, dy = e.clientY - D.y0;
     if (!D.mode) {
       if (Math.hypot(dx, dy) < 4) return;
@@ -465,8 +482,9 @@
       say(n.note + ': start ' + fmtMs(D.ms) + (stopped ? ' (as far as it can go: a note needs room in front of it and keeps 30 ms)' : ''), stopped);
     }
   }
-  function onDragEnd() {
+  function onDragEnd(e) {
     const D = st && st.drag;
+    if (otherPointer(D, e)) return;
     endDragListeners();
     if (!D) return;
     st.drag = null;
@@ -490,9 +508,10 @@
     if (el && el.focus) el.focus({ preventScroll: true });
     audition(D.n);
   }
-  function onDragCancel() {
+  function onDragCancel(e) {
+    if (otherPointer(st && st.drag, e)) return;
     endDragListeners();
-    if (st) { st.drag = null; drawAll(); }
+    if (st) { const had = !!(st.drag && st.drag.mode); st.drag = null; if (st.data) drawAll(); if (had) say('The drag was cancelled: nothing changed.'); }
   }
   /* the one-note listen: only [note - 0.25 s, note + 0.25 s] is rendered, so it answers quickly */
   function audition(n) { if (!st || st.busy) return; playRange('tuned', Math.max(0, n.t0 - 0.25), n.t1 + 0.25); }
@@ -726,6 +745,10 @@
       if (resume > 0) a.currentTime = resume;
       ui.playBtn.textContent = '■ Stop'; ui.playBtn.setAttribute('aria-pressed', 'true');
       a.addEventListener('ended', () => { if (audio === a) stopPlay(); });
+      a.addEventListener('error', () => { if (audio === a) { stopPlay(); if (st === mine) say('The preview could not be played: press Play again.', true); } });
+      /* paused by the system, not by you (another app took the sound output, the window was put away): the button says
+         Play again and the session is put back, never a Stop button over silence */
+      a.addEventListener('pause', () => { if (audio === a && !a.ended) { stopPlay(); if (st === mine) say('Playback was interrupted: press Play to hear it again.'); } });
       const tick = () => {
         if (audio !== a || !st || !st.g || !st.playhead) return;
         const x = st.g.G + (base + a.currentTime) * st.g.pps;
@@ -744,6 +767,9 @@
       if (e && e.name === 'AbortError') return;          // a newer Play replaced this one
       if (st !== mine) return;
       stopPlay();
+      /* the render took longer than the click is good for, so the system would not start the sound: it is kept, and the
+         next press plays at once */
+      if (e && e.name === 'NotAllowedError') { say('The preview is ready: press Play again to hear it.'); return; }
       say(HX.cleanEngineError ? HX.cleanEngineError(e.message || e) : (e.message || String(e)), true);
     }
   }
@@ -782,16 +808,16 @@
     if (HX.editBlocked && HX.editBlocked()) { say(HX.editBlocked(), true); return; }
     stopPlay();
     busy('Writing the tuned copy…');
-    const mine = st;
+    const mine = st, clip = st.clip, here = () => st === mine;   /* the editor may be closed, or opened on another clip, before this ends */
     try {
       const span = clipSpan();
       const rep = await api('/api/daw/tune-align/apply', { path: st.path, out: tunedPath(), edits, keep_formants: st.formants, allow_bigger: st.big, preserve_vibrato: true, span_s: span || undefined });
       const out = rep.out;
       let placed = false, one = false;
-      const f = HX.findClip && HX.findClip(st.clip.id);
+      const f = HX.findClip && HX.findClip(clip.id);
       if (HX.importAudio && HX.mcp && HX.mcp.connected) {
-        busy('Adding it to your session…');
-        await HX.importAudio([out], { beat: Math.max(0, (st.clip.start || 0) - (span ? 0 : (st.clip.offs || 0))) });   // a rendered span starts where the clip starts
+        if (here()) busy('Adding it to your session…');
+        await HX.importAudio([out], { beat: Math.max(0, (clip.start || 0) - (span ? 0 : (clip.offs || 0))) });   // a rendered span starts where the clip starts
         if (f && f.clip) {
           await HX.commit('Mute ' + f.clip.name + ' (replaced by Tune & Align)', [{ trackId: f.track.id, param: 'regionMute', key: f.clip.id, before: !!f.clip.muted, after: true }]);
           one = joinLastTwo('Tune & Align ' + f.clip.name);
@@ -803,14 +829,15 @@
       const msg = placed ? 'Added “' + name + '” as a new track and muted the original. ' + (one ? '⌘Z undoes both in one step.' : '⌘Z steps back through both changes.') + verdict
         : 'Tuned copy saved next to the original (' + name + '). Connect the engine to place it in the session.' + verdict;
       HX.toast && HX.toast(msg, 6000);
-      if (st === mine) say(msg, rep.ok === false);
-      busy(null);
-      if (placed) close();
+      if (here()) { say(msg, rep.ok === false); busy(null); if (placed) close(); }
     } catch (e) {
-      if (st === mine) { busy(null); say(HX.cleanEngineError ? HX.cleanEngineError(e.message || e) : (e.message || String(e)), true); }
+      const why = HX.cleanEngineError ? HX.cleanEngineError(e.message || e) : (e.message || String(e));
+      if (here()) { busy(null); say(why, true); }
+      else if (HX.toast) HX.toast('Tune & Align could not finish “' + (clip.name || 'the clip') + '”: ' + why, 6000);   /* the editor is gone: the failure still reaches you */
     }
   }
   function busy(msg) {
+    if (!st || !ui) return;
     st.busy = !!msg;
     ui.busy.hidden = !msg;
     ui.busyMsg.textContent = msg || '';
@@ -831,7 +858,7 @@
     ui.playBtn = h('button.btn.sm#taPlay', { type: 'button', 'aria-pressed': 'false', 'data-info': 'Play the clip (Space). Switch Original and Tuned to compare', onclick: () => (audio ? stopPlay() : playRange(st.ab)) }, '▶ Play');
     ui.fixPitch = h('input', { type: 'checkbox', id: 'taFixPitch', onchange: (e) => { pushUndo(); st.fixPitch = e.target.checked; drawAll(); } });
     ui.fixLevel = h('input', { type: 'checkbox', id: 'taFixLevel', onchange: (e) => { pushUndo(); st.fixLevel = e.target.checked; drawAll(); } });
-    ui.formants = h('input', { type: 'checkbox', id: 'taFormants', checked: true, onchange: (e) => { st.formants = e.target.checked; urlCache.clear(); } });
+    ui.formants = h('input', { type: 'checkbox', id: 'taFormants', checked: true, onchange: (e) => { st.formants = e.target.checked; } });   /* previews are kept per setting (it is part of each one's key), so switching back is instant */
     ui.mixBtn = h('button.btn.sm#taMix', { type: 'button', 'aria-pressed': 'false', onclick: () => { if (!mixPossible()) return; st.mixOn = !st.mixOn; syncMix(); } }, '♫ Play with mix');
     ui.undoBtn = h('button.btn.sm', { type: 'button', 'data-info': 'Undo your last choice in this editor (⌘Z)', onclick: () => undo(false) }, '↶ Undo');
     ui.applyBtn = h('button.btn.sm.primary#taApply', { type: 'button', 'data-info': 'Write "<clip> (tuned).wav" next to the original and add it as a new track. The original is never changed', onclick: apply }, 'Apply gentle fixes');
@@ -902,6 +929,7 @@
   }
   function onKey(e) {
     if (!st || e.target.matches('input[type=text],input[type=number]')) return;
+    if (HX.modalOpen && HX.modalOpen()) return;          /* a dialog is open over the editor: its keys are its own (Esc closes it, not this) */
     const k = e.key;
     if (k === 'Escape') {
       e.preventDefault(); e.stopPropagation();
@@ -911,7 +939,18 @@
     }
     if (onMenuKey(e)) return;
     if ((e.metaKey || e.ctrlKey) && (k === 'z' || k === 'Z')) { e.preventDefault(); e.stopPropagation(); undo(e.shiftKey); return; }
-    if (e.metaKey || e.ctrlKey || !st.data) return;
+    if (e.metaKey || e.ctrlKey) return;
+    /* the editor's keys stay in the editor. Left to travel on, S also soloed the selected track, the arrows also moved
+       the track selection and the playhead, Space also started the song and Enter also went back to the start */
+    const own = e.altKey ? (k === 'ArrowLeft' || k === 'ArrowRight')
+      : (k === ' ' || k === 'Enter' || k === 'Backspace' || k === 'Delete' || k === 'ArrowUp' || k === 'ArrowDown' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 's' || k === 'S' || k === 'j' || k === 'J');
+    if (own) e.stopPropagation();
+    if (!st.data) return;
+    const inControl = e.target.matches('button,[role=button],input,select,summary,a[href]');
+    /* still writing the tuned copy, or a note is being dragged: no edit lands in between (a focused control keeps its own keys) */
+    if (st.busy || st.drag) { if (own && !inControl) e.preventDefault(); return; }
+    /* a held key cuts, joins, skips or starts playback once, not many times a second */
+    if (e.repeat && (k === 's' || k === 'S' || k === 'j' || k === 'J' || k === 'Enter' || k === ' ' || k === 'Backspace' || k === 'Delete')) { if (!inControl) e.preventDefault(); return; }
     const sn = st.data.notes.find((x) => x.id === st.sel);
     if (e.altKey && (k === 'ArrowLeft' || k === 'ArrowRight') && sn && sn.centre != null && !e.target.matches('input[type=range]')) {
       e.preventDefault(); bump(sn, 'time', k === 'ArrowRight' ? 1 : -1, e.shiftKey); return;
@@ -976,6 +1015,22 @@
     if (back && back.focus && document.contains(back)) back.focus();
   }
 
+  /* the analysis as the editor needs it. A silent, very short or damaged file can come back with a missing length, pitch
+     curve or note time: none of that reaches the drawing (NaN positions), the limits or the edits sent to the app */
+  function sanitize(data) {
+    const fin = (v) => typeof v === 'number' && isFinite(v);
+    data.notes = data.notes.filter((n) => n && fin(n.t0) && fin(n.t1) && n.t1 >= n.t0);
+    data.notes.forEach((n, i) => {
+      if (n.id == null) n.id = 'n' + i;
+      if (!fin(n.centre)) n.centre = null;                  // no pitch: drawn as a breath, never dragged or tuned
+      if (!fin(n.cents_off)) n.cents_off = 0;
+      if (n.level_even_db != null && !fin(n.level_even_db)) n.level_even_db = 0;
+    });
+    data.pitch_curve = Array.isArray(data.pitch_curve) ? data.pitch_curve : [];
+    if (!(fin(data.duration) && data.duration > 0)) data.duration = data.notes.length ? data.notes[data.notes.length - 1].t1 : 0;
+    return data;
+  }
+
   /* spec: { path, name, start, offs, id } (a clip, or just a file for the tests). Opens the panel and listens to the audio. */
   async function openFile(clip, opener) {
     if (!(HX.api && HX.api.inApp)) { HX.toast && HX.toast('Tune & Align needs the HypnoMix app: open Studio from the app.', 4500); return; }
@@ -1000,6 +1055,7 @@
       const data = await api('/api/daw/tune-align/analyze', { path, key: ci.key || undefined, chords: ci.chords || undefined, mode: 'natural' });
       if (st !== mine) return;
       if (!data || !Array.isArray(data.notes)) throw new Error('The note analysis came back empty. Try opening the clip again.');
+      sanitize(data);
       st.data = data;
       st.chords = ci.chords;
       if (ci.key) { ui.keyChip.textContent = 'Key: ' + ci.key; ui.keyChip.hidden = false; }

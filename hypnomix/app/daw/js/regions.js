@@ -885,11 +885,18 @@
     get: (op) => { const f = HX.findClip(op.key); return f && { trackId: f.track.id, start: f.clip.start }; },
     apply(op, v) {
       const f = HX.findClip(op.key); if (!f || !v) return;
+      /* A start that is not a number would leave the clip with no position (it vanishes from the timeline and the
+         engine is sent a bad sample), and a track that is gone used to stop the move half done: the start already
+         changed, the clip still on the old track, and the timeline not redrawn. Check both before changing anything. */
+      const nextStart = Number(v.start);
+      if (!Number.isFinite(nextStart)) return;
+      const toTrack = v.trackId && v.trackId !== f.track.id ? HX.track(v.trackId) : null;
+      if (v.trackId && v.trackId !== f.track.id && !toTrack) return;
       const prevTrackId = f.track.id;
       const prevStart = f.clip.start;
-      f.clip.start = Math.max(0, v.start);
+      f.clip.start = Math.max(0, nextStart);
       f.clip.pos = Math.round(f.clip.start * spb());
-      if (v.trackId !== f.track.id) { const t = HX.track(v.trackId); if (!t) return; f.track.clips.splice(f.track.clips.indexOf(f.clip), 1); t.clips.push(f.clip); }
+      if (toTrack) { f.track.clips.splice(f.track.clips.indexOf(f.clip), 1); toTrack.clips.push(f.clip); }
       if (HX.arrange) HX.arrange.dirty = true;
       if (!HX.dragging && HX.emit && (v.trackId !== prevTrackId || Math.abs(f.clip.start - prevStart) > 1e-6)) {
         const refStart = (op.before && typeof op.before.start === 'number') ? op.before.start : prevStart;
@@ -914,6 +921,9 @@
     get: (op) => { const c = findC(op.key); return c && { start: c.start, len: c.len }; },
     apply(op, v) {
       const c = findC(op.key); if (!c || !v) return;
+      /* a clip always keeps a real start and some length: a trim to nothing (or to values that are not numbers) is
+         ignored, so no clip is left on the timeline that cannot be seen, clicked or deleted */
+      if (!Number.isFinite(Number(v.start)) || !Number.isFinite(Number(v.len)) || !(v.len > 0)) return;
       const d = v.start - c.start;
       c.offS = (c.offS || 0) + d * spb();
       if (!c.real) c.offs = (c.offs || 0) + d;
@@ -1006,6 +1016,9 @@
       if (typeof v === 'number') {
         const i = t.clips.findIndex((c) => c.id === op.key); if (i < 0) return;
         const c = t.clips[i], at = v - c.start;
+        /* a split at or outside the clip's edges makes no second piece: leave the clip whole (it used to leave a
+           piece with no length, or a negative one, beside the clip) */
+        if (!Number.isFinite(at) || at <= 1e-9 || at >= c.len - 1e-9) return;
         const a = Object.assign(snap(c), { id: c.id + '.1', name: c.name + '.1', len: at, fadeOut: Math.min(c.fadeOut || 0, at / 2), lenS: Math.round(at * spb()) });
         const b = Object.assign(snap(c), { id: c.id + '.2', name: c.name + '.2', start: v, len: c.len - at, offs: (c.offs || 0) + at, offS: (c.offS || 0) + at * spb(), fadeIn: Math.min(c.fadeIn || 0, (c.len - at) / 2), pos: c.pos + Math.round(at * spb()), lenS: c.lenS - Math.round(at * spb()) });
         if (c.real) { a.fadeOut = b.fadeIn = Math.min(64 / spb(), a.len, b.len); }   // the engine gives the cut its default fades

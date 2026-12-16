@@ -237,5 +237,106 @@ class Variations(unittest.TestCase):
             self.assertEqual(len(tr[0].findall(".//ArrangerAutomation/Events/AudioClip")), 8)
 
 
+
+class SafeInput(unittest.TestCase):
+    """What reaches librosa's numba code is one contiguous float32 array with no NaN; empty and very short files give
+    a clear error (or no features) instead of a crash inside librosa."""
+
+    def test_flat_makes_strided_and_damaged_audio_contiguous_float32(self):
+        from hypnomix.session import beats as B
+        y = np.ones((1000, 2), dtype=np.float64)
+        y[10, 0], y[20, 1], y[30, 0] = np.nan, np.inf, -np.inf
+        col = B.flat(y[:, 1])                                # a strided view of one channel
+        self.assertEqual(col.dtype, np.float32)
+        self.assertTrue(col.flags["C_CONTIGUOUS"])
+        self.assertTrue(np.isfinite(col).all())
+        m = B.mono_of(y)
+        self.assertEqual((m.dtype, m.shape), (np.float32, (1000,)))
+        self.assertTrue(m.flags["C_CONTIGUOUS"] and np.isfinite(m).all())
+        self.assertEqual(B.mono_of(np.zeros((0, 2), dtype=np.float32)).shape, (0,))
+
+    def test_load_reads_nan_samples_as_silence(self):
+        from hypnomix.session import beats as B
+        with tempfile.TemporaryDirectory() as td:
+            y = np.zeros((SR, 2), dtype=np.float32)
+            y[100, 0] = np.nan
+            sf.write(str(Path(td) / "bad.wav"), y, SR, subtype="FLOAT")
+            got, sr = B.load(Path(td) / "bad.wav")
+            self.assertEqual(sr, SR)
+            self.assertTrue(np.isfinite(got).all())
+
+    def test_empty_and_very_short_files_are_refused_clearly(self):
+        from hypnomix.session import beats as B
+        with tempfile.TemporaryDirectory() as td:
+            for n, name in ((0, "empty.wav"), (500, "click.wav")):
+                sf.write(str(Path(td) / name), np.zeros((n, 1), dtype=np.float32), 44100)
+                with self.assertRaises(ValueError):
+                    B.track(Path(td) / name)
+            on, strength = B.onset_times(np.zeros(100, dtype=np.float32), 44100)
+            self.assertEqual((len(on), len(strength)), (0, 0))
+
+    def test_variation_features_of_a_short_or_damaged_file(self):
+        from hypnomix.session import variations as V
+        with tempfile.TemporaryDirectory() as td:
+            short = Path(td) / "short.wav"
+            sf.write(str(short), np.zeros((300, 1), dtype=np.float32), 44100)
+            F = V.features(short)
+            self.assertEqual(F["chroma"].shape[0], 12)
+            self.assertGreaterEqual(F["chroma"].shape[1], 1)
+            self.assertAlmostEqual(F["dur"], 300 / 44100, delta=0.01)
+            damaged = Path(td) / "damaged.wav"
+            y = (np.sin(np.arange(SR * 2) / SR * 2 * np.pi * 220) * 0.3).astype(np.float32)[:, None].repeat(2, 1)
+            y[5000:5010] = np.nan
+            sf.write(str(damaged), y, SR, subtype="FLOAT")
+            F = V.features(damaged)
+            for k in ("chroma", "env", "rms"):
+                self.assertTrue(np.isfinite(F[k]).all(), k)
+            ch, on, lv = V.window(F, 0.2, 1.8, 8)
+            self.assertTrue(np.isfinite(ch).all() and np.isfinite(on).all() and np.isfinite(lv))
+
+
+class ParallelGroupsOnWindows(unittest.TestCase):
+    """tools/fasttest.py: on Windows the parallel groups that run these tempo tests (CLI processes tracking beats with
+    librosa) each get their own numba cache folder and single-threaded numba/OpenMP/BLAS, and a longer file timeout.
+    Two access violations (0xC0000005) in numba's gufunc.py in the 2.0.6 CI came from three groups doing this at once."""
+
+    @staticmethod
+    def fasttest():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("fasttest_tempo_under_test",
+                                                      Path(__file__).resolve().parent.parent / "tools" / "fasttest.py")
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+    def test_each_group_slot_has_its_own_numba_folder_on_windows_only(self):
+        ft = self.fasttest()
+        base = Path("nb")
+        self.assertEqual(ft.group_numba_dir(base, "g2", windows=False), base)
+        self.assertEqual(ft.group_numba_dir(base, "g1", windows=True), base / "groups" / "g1")
+        self.assertNotEqual(ft.group_numba_dir(base, "g1", windows=True), ft.group_numba_dir(base, "g2", windows=True))
+        self.assertEqual(ft.group_numba_dir(base, "g2r1r", windows=True), base / "groups" / "g2")   # a re-run follows its group
+        self.assertEqual(ft.group_numba_dir(base, "serial3", windows=True), base / "groups" / "serial")
+
+    def test_windows_children_use_one_thread_unless_told_otherwise(self):
+        import os
+        from unittest import mock
+        ft = self.fasttest()
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"OMP_NUM_THREADS": "3"}):
+            for k in ("NUMBA_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+                os.environ.pop(k, None)
+            win = ft.child_env(Path(td) / "a", Path(td) / "numba" / "groups" / "g1", Path(td) / "mpl", windows=True)
+            other = ft.child_env(Path(td) / "b", Path(td) / "numba", Path(td) / "mpl", windows=False)
+        self.assertEqual(win["NUMBA_CACHE_DIR"], str(Path(td) / "numba" / "groups" / "g1"))
+        for k in ("NUMBA_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+            self.assertEqual(win[k], "1", k)
+            self.assertNotIn(k, other, k)
+        self.assertEqual(win["OMP_NUM_THREADS"], "3")          # the caller's own choice wins
+
+    def test_windows_gets_a_longer_file_timeout(self):
+        ft = self.fasttest()
+        self.assertEqual(ft.FILE_TIMEOUT, 420.0 if sys.platform == "win32" else 300.0)
+
+
 if __name__ == "__main__":
     unittest.main()

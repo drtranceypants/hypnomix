@@ -16,6 +16,7 @@ length, auto-crossfade length (used when set). Stretch markers are followed (eac
 straight (a warning says so).
 """
 import contextvars
+import math
 import os
 import re
 from pathlib import Path
@@ -30,10 +31,32 @@ ENV_NAMES = {"VOLENV2": "Volume", "VOLENV": "Volume (pre-FX)", "VOLENV3": "Trim 
 
 
 def num(x, default=0.0):
+    """A finite number from a token, else `default`: a damaged project can say "nan" or "inf" where a number goes,
+    and neither is a time, a gain or a count."""
     try:
-        return float(x)
+        v = float(x)
     except (TypeError, ValueError):
         return default
+    return v if math.isfinite(v) else default
+
+
+def _exists(p):
+    """`Path.exists()` that answers False for a path the system will not even look at (a name longer than it takes,
+    a NUL in it): a missing file, not the end of the read."""
+    try:
+        return Path(p).exists()
+    except (OSError, ValueError):
+        return False
+
+
+def _foreign(text, sep=None):
+    """Is this the full path of a file on the other kind of system? A drive letter (`C:/...`) read on a Mac or Linux,
+    or a path from the root (`/Users/...`) read on Windows: such a file is looked for by its name in the project's
+    folders, never at that place on this machine's disk. (`//server/share` on Windows is a network path, not this.)"""
+    sep = os.sep if sep is None else sep
+    if sep == "\\":
+        return text.startswith("/") and not text.startswith("//")
+    return re.match(r"^[A-Za-z]:/", text) is not None
 
 
 def resolve(path, proj_dir, record_path=""):
@@ -47,7 +70,7 @@ def resolve(path, proj_dir, record_path=""):
         text = text.replace("\\", "/")
         record_path = str(record_path or "").replace("\\", "/")
     p = Path(text)
-    foreign = os.sep != "\\" and re.match(r"^[A-Za-z]:/", text) is not None       # a Windows path on a Mac or Linux
+    foreign = _foreign(text)                    # a Windows path on a Mac or Linux, or the other way round
     # for an import, an absolute path outside the project folder is never touched (it may be a network share):
     # it is returned as it is, for the importer to decide about (TOUCH_OUTSIDE, set by hypnomix.project.import_reaper)
     elsewhere = p.is_absolute() and not _under(p, proj_dir) and not TOUCH_OUTSIDE.get()
@@ -60,15 +83,25 @@ def resolve(path, proj_dir, record_path=""):
         out = [c for c in cands if not _under(c, proj_dir)]                    # recording folder) is never touched
         cands = [c for c in cands if _under(c, proj_dir)]
         for c in cands:
-            if c.exists():
+            if _exists(c):
                 return c
         if out:
             return Path(os.path.normpath(str(out[0])))
     for c in cands:
-        if c.exists():
+        if _exists(c):
             return c
     hit = _index(proj_dir).get(p.name.lower()) if p.name else None      # one walk of the folder per project
-    return hit if hit else (p if p.is_absolute() or foreign else proj_dir / p)
+    if hit:
+        return hit
+    missing = p if p.is_absolute() or foreign else proj_dir / p
+    try:
+        refused = "\x00" in str(missing)
+        missing.exists()
+    except (OSError, ValueError):
+        refused = True
+    if refused:                         # a name the system will not look at: a missing file under a name it takes
+        return proj_dir / (re.sub(r"[\x00-\x1f]", "", p.name)[:80] or "file")
+    return missing
 
 
 TOUCH_OUTSIDE = contextvars.ContextVar("hypnomix_reaper_touch_outside", default=True)
@@ -89,13 +122,16 @@ def _index(proj_dir):
     key = str(proj_dir)
     if key not in _INDEX:
         found, n = {}, 0
-        if proj_dir.is_dir():
-            for q in proj_dir.rglob("*"):
-                n += 1
-                if n > SEARCH_LIMIT:
-                    break
-                if q.is_file():
-                    found.setdefault(q.name.lower(), q)
+        try:
+            if proj_dir.is_dir():
+                for q in proj_dir.rglob("*"):
+                    n += 1
+                    if n > SEARCH_LIMIT:
+                        break
+                    if q.is_file():
+                        found.setdefault(q.name.lower(), q)
+        except OSError:                           # a folder that cannot be listed: what was found up to it is used
+            pass
         _INDEX[key] = found
     return _INDEX[key]
 
@@ -167,7 +203,8 @@ def _takes(item, proj_dir, rec, warn, where):
         if rev and n == active:
             warn.append(f"{where}: a reversed take is rendered forwards")
         takes.append(Take(name=nm.tokens[1] if nm is not None and len(nm.tokens) > 1 else "",
-                          path=path, offset=num(lines["SOFFS"].tokens[1]) if "SOFFS" in lines else 0.0,
+                          path=path,
+                          offset=num(lines["SOFFS"].tokens[1]) if "SOFFS" in lines and len(lines["SOFFS"].tokens) > 1 else 0.0,
                           gain=gain, rate=rate if rate > 0 else 1.0, preserve_pitch=keep, section=section,
                           kind=kind, stretch=sorted(marks) or None, native=g))
     return takes, min(active, len(takes) - 1), sm_total
@@ -188,7 +225,7 @@ def _fade(item, key):
 
 def _clip(item, proj_dir, rec, warn, tname):
     item.project_dir = proj_dir                 # edits write new file paths relative to the project
-    pos, length = num(item.get("POSITION")), num(item.get("LENGTH"))
+    pos, length = num(item.get("POSITION")), max(0.0, num(item.get("LENGTH")))
     where = f"{tname} item at {pos:.2f} s"
     takes, active, sm = _takes(item, proj_dir, rec, warn, where)
     vp = item.line("VOLPAN")
@@ -208,7 +245,9 @@ def _envelope(ch):
     pts = []
     for ln in ch.lines("PT"):
         if len(ln.tokens) >= 3:
-            pts.append((num(ln.tokens[1]), num(ln.tokens[2])))
+            t, v = num(ln.tokens[1], None), num(ln.tokens[2], None)
+            if t is not None and v is not None:     # a point with no finite time or value is left out
+                pts.append((t, v))
     act = ch.line("ACT")
     on = act is None or (len(act.tokens) > 1 and act.tokens[1] == "1")
     return pts, on
@@ -256,8 +295,7 @@ def _devices(tr):
 
 def _isnum(t):
     try:
-        float(t)
-        return True
+        return math.isfinite(float(t))
     except ValueError:
         return False
 
@@ -269,11 +307,13 @@ def read(path, media_dir=None):
     _INDEX.pop(str(proj_dir), None)               # the folder may have changed since the last read
     rec = root.get("RECORD_PATH", default="") or ""
     tempo_ln = root.line("TEMPO")
-    tempo = num(tempo_ln.tokens[1], 120.0) if tempo_ln is not None else 120.0
+    said = num(tempo_ln.tokens[1], 120.0) if tempo_ln is not None and len(tempo_ln.tokens) > 1 else 120.0
+    tempo = said if 1.0 <= said <= 999.0 else 120.0  # 0, a negative or an absurd tempo divides by zero downstream
     sig = (num(tempo_ln.tokens[2], 4) if tempo_ln is not None and len(tempo_ln.tokens) > 2 else 4,
            num(tempo_ln.tokens[3], 4) if tempo_ln is not None and len(tempo_ln.tokens) > 3 else 4)
+    sig = (sig[0] if 1 <= sig[0] <= 255 else 4, sig[1] if sig[1] in (1, 2, 4, 8, 16, 32, 64) else 4)
     bpb = quarters_per_bar(*sig)                     # quarter notes per bar: 6/8 is 3
-    sr = root.get("SAMPLERATE", cast=int, default=44100) or 44100
+    sr = root.get("SAMPLERATE", cast=int, default=44100) or 44100     # kept as written: an import names an unreal one
     tmap = root.chunk("TEMPOENVEX")
     tchanges = len(tmap.lines("PT")) if tmap is not None else 0
     proj = Project(path=path, daw="reaper", tempo=tempo, beats_per_bar=bpb, sample_rate=sr,
@@ -286,7 +326,7 @@ def read(path, media_dir=None):
         ms = tr.line("MUTESOLO")
         bus = tr.line("ISBUS")
         folder = bus is not None and len(bus.tokens) > 1 and bus.tokens[1] == "1"
-        delta = int(num(bus.tokens[2])) if bus is not None and len(bus.tokens) > 2 else 0
+        delta = int(max(-1e6, min(1e6, num(bus.tokens[2])))) if bus is not None and len(bus.tokens) > 2 else 0
         clips = [_clip(it, proj_dir, rec, proj.warnings, name) for it in tr.chunks("ITEM")]
         kinds = {c.kind for c in clips}
         kind = "folder" if folder else ("midi" if kinds and kinds <= {"midi", "empty"} else "audio")
@@ -311,10 +351,10 @@ def read(path, media_dir=None):
         proj.tracks.append(t)
         if folder:
             stack.append(t)
-        elif delta < 0:
-            for _ in range(-delta):
-                if stack:
-                    stack.pop()
+        elif delta < 0:                          # closes that many folders (never more than are open)
+            del stack[max(0, len(stack) + delta):]
+    if said != tempo:
+        proj.warnings.append(f"the project gives no usable tempo ({said:g}): {tempo:g} BPM is assumed")
     if tchanges > 1:
         proj.warnings.append(f"the project has a tempo map ({tchanges} points): bar numbers assume {tempo:g} BPM")
     return proj

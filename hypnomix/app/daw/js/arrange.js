@@ -1058,7 +1058,7 @@
     if (start != null && end != null && end > start + 1e-4) {
       const span = Math.max(0.5, end - start);
       const pad = span * 0.08;
-      S.ui.zoom = HX.clamp(w / (span + pad * 2), 0.5, 120);
+      S.ui.zoom = HX.clamp(w / (span + pad * 2), TV.ZOOM_MIN, TV.ZOOM_MAX);   // the same limits as the wheel and the buttons: past them the next wheel turn jumped the zoom back
       S.ui.scrollX = Math.max(0, start - pad);
       clampScroll();
       A.dirty = true;
@@ -1075,8 +1075,8 @@
       HX.toast && HX.toast('No previous zoom state to restore');
       return false;
     }
-    S.ui.zoom = prev.zoom;
-    S.ui.scrollX = prev.scrollX;
+    S.ui.zoom = HX.clamp(Number(prev.zoom) > 0 ? Number(prev.zoom) : S.ui.zoom, TV.ZOOM_MIN, TV.ZOOM_MAX);
+    S.ui.scrollX = Number.isFinite(Number(prev.scrollX)) ? Number(prev.scrollX) : 0;
     clampScroll();
     A.dirty = true;
     HX.peaks && HX.peaks.hold && HX.peaks.hold();
@@ -1669,7 +1669,15 @@
     if (!TV.nudgeAll(dir)) return HX.toast(dir > 0 ? 'The tracks are as tall as they go' : 'The tracks are as short as they go');
     TV.save(); syncHeights(); syncFoldBtn();
   };
-  function clampScroll() { const w = lanesWrap.clientWidth || 800; S.ui.scrollX = HX.clamp(S.ui.scrollX, 0, Math.max(0, S.session.lengthBeats - w / S.ui.zoom + 8)); }
+  /* a session with no length yet (empty, still loading) or a scroll that is not a number keeps the view at the start:
+     NaN here blanked the whole timeline */
+  function clampScroll() {
+    const w = lanesWrap.clientWidth || 800;
+    const len = Number(S.session && S.session.lengthBeats);
+    const z = S.ui.zoom > 0 && isFinite(S.ui.zoom) ? S.ui.zoom : (S.ui.zoom = TV.ZOOM_MIN);
+    const sx = Number(S.ui.scrollX);
+    S.ui.scrollX = HX.clamp(isFinite(sx) ? sx : 0, 0, Math.max(0, (isFinite(len) && len > 0 ? len : 0) - w / z + 8));
+  }
   HX.scrollToBeat = function (beat) {
     const w = lanesWrap.clientWidth;
     if (X(beat) < 0 || X(beat) > w * 0.9) { S.ui.scrollX = beat - (w * 0.2) / S.ui.zoom; clampScroll(); A.dirty = true; }
@@ -3732,11 +3740,17 @@
           if (!draggingMarquee && Math.hypot(cx - startX, cy - startY) >= 4) draggingMarquee = true;
           if (draggingMarquee) updateMarquee(cx, cy, ev);
         };
-        const upM = () => {
+        const offM = () => {
           marqueeEl.hidden = true;
           lanesWrap.removeEventListener('pointermove', mvM);
           lanesWrap.removeEventListener('pointerup', upM);
-          lanesWrap.removeEventListener('pointercancel', upM);
+          lanesWrap.removeEventListener('pointercancel', cancelM);
+        };
+        /* a cancelled pointer only takes the rubber band away: it is not a click, so it neither clears the time
+           selection nor moves the playhead on the Master lane */
+        const cancelM = () => { offM(); A.dirty = true; };
+        const upM = () => {
+          offM();
           if (!draggingMarquee) {
             S.ui.timeSel = null;
             const targetBeat = Math.max(0, snap(hit.beat));
@@ -3749,7 +3763,7 @@
         };
         lanesWrap.addEventListener('pointermove', mvM);
         lanesWrap.addEventListener('pointerup', upM);
-        lanesWrap.addEventListener('pointercancel', upM);
+        lanesWrap.addEventListener('pointercancel', cancelM);
         return;
       }
       const slipChord = !!(c && c.kind === 'audio' && (e.metaKey || e.ctrlKey) && e.altKey && (zone === 'move' || zone === 'select'));
@@ -4146,7 +4160,7 @@
         finished = true;
         HX.dragging = false;
         A._rowsHold = false;
-        lanesWrap.removeEventListener('pointermove', mv);
+        if (mv) lanesWrap.removeEventListener('pointermove', mv);
         lanesWrap.removeEventListener('pointerup', upAll);
         lanesWrap.removeEventListener('pointercancel', cancelAll);
         if (hasWinEvt) {
@@ -4158,7 +4172,7 @@
       const upAll = () => {
         if (finished) return;
         detach();
-        up();
+        if (typeof up === 'function') up();              // a part of a clip with no drag of its own: a plain click
         A.dirty = true;
       };
       /* a cancelled pointer (the system took it: a gesture, an alert, the window losing it) or Escape puts the clip(s)
@@ -4181,7 +4195,7 @@
         cancelAll();
       }
       A._cancelClipDrag = cancelAll;
-      lanesWrap.addEventListener('pointermove', mv);
+      if (mv) lanesWrap.addEventListener('pointermove', mv);
       lanesWrap.addEventListener('pointerup', upAll);
       lanesWrap.addEventListener('pointercancel', cancelAll);
       if (hasWinEvt) {
@@ -4810,7 +4824,32 @@
     const f = S.ui.clipId && HX.findClip(S.ui.clipId);
     if (!f) return false;
     const c = f.clip;
-    const step = fine ? 0.05 : (S.ui.snap ? snapBeats() : 1 / 16);
+    /* a grid of whole bars steps by the bar it is in (3 beats in 3/4, 3.5 in 7/8), not always by 4 beats */
+    const gridStep = snapBeats();
+    const step = fine ? 0.05 : (S.ui.snap ? (gridStep >= 4 - 1e-9 ? (gridStep / 4) * barLenAt(dir < 0 ? Math.max(0, c.start - 1e-6) : c.start) : gridStep) : 1 / 16);
+    /* several clips selected: they all move, by the same amount (only the last one clicked used to move, which pulled
+       the group apart), and the earliest stops at the start of the song with the others stopping with it */
+    const selIds = HX.selectedClipIds ? HX.selectedClipIds() : [c.id];
+    const group = selIds.length > 1 && selIds.indexOf(c.id) >= 0 ? selIds.map((id) => HX.findClip(id)).filter(Boolean) : [];
+    if (group.length > 1) {
+      const minStart = Math.min(...group.map((g) => g.clip.start));
+      const delta = Math.max(-minStart, dir * step);
+      if (Math.abs(delta) <= 1e-9) return true;
+      const moves = group.map((g) => ({ g, before: g.clip.start, after: Math.max(0, Math.round((g.clip.start + delta) * 1e6) / 1e6) }));
+      HX.commit('Nudge ' + moves.length + ' clips' + (dir < 0 ? ' left' : ' right'), moves.map((m) => (
+        { trackId: m.g.track.id, param: 'regionMove', key: m.g.clip.id, before: { trackId: m.g.track.id, start: m.before }, after: { trackId: m.g.track.id, start: m.after } }
+      )));
+      moves.forEach((m) => emitClipMoved({
+        clipId: m.g.clip.id, trackId: m.g.track.id, fromTrackId: m.g.track.id,
+        start: m.after, beforeStart: m.before, deltaBeats: m.after - m.before,
+        len: m.g.clip.len || 0, isCopy: false,
+      }));
+      if (dir > 0) {
+        const lo = Math.min(...moves.map((m) => m.after)), hi = Math.max(...moves.map((m) => m.after + (m.g.clip.len || 0)));
+        warnMasterFade(lo, Math.max(0, hi - lo));
+      }
+      return true;
+    }
     const nextStart = Math.max(0, Math.round((c.start + dir * step) * 1e6) / 1e6);
     if (Math.abs(nextStart - c.start) <= 1e-9) return true;
     const prevStart = c.start;
@@ -5184,10 +5223,11 @@
     if (action === 'selectAll') {
       if (S.ui.view !== 'arrange' || hasTextSel()) return false;
       const allIds = [];
-      (S.session.tracks || []).forEach((tr) => (tr.clips || []).forEach((cl) => allIds.push(cl.id)));
+      ((S.session && S.session.tracks) || []).forEach((tr) => ((tr && tr.clips) || []).forEach((cl) => { if (cl) allIds.push(cl.id); }));
+      if (!allIds.length) { HX.toast('No clips to select'); return true; }     // an empty session: nothing to select, nothing thrown
       if (HX.setSelectedClips) HX.setSelectedClips(allIds);
       A.dirty = true;
-      HX.toast('Selected ' + allIds.length + ' clips');
+      HX.toast('Selected ' + allIds.length + (allIds.length === 1 ? ' clip' : ' clips'));
       return true;
     }
     if (action === 'copy') {
@@ -5561,8 +5601,57 @@
     const useSnap = opts && typeof opts.snap === 'boolean' ? opts.snap : S.ui.snap;
     if (!useSnap) return b;
     const s = opts && ('zoom' in opts || 'grid' in opts || 'triplet' in opts) ? snapBeats(opts.zoom, opts.grid, opts.triplet) : snapBeats();
-    return HX.grid ? HX.grid.snap(b, s) : Math.round(b / s) * s;      /* to the bars and beats of the tempo map */
+    return HX.grid ? meterSnap(b, s) : Math.round(b / s) * s;      /* to the bars and beats of the tempo map */
   }
+  /* Snap in the bar's own meter. The grid sizes are counted in quarter notes (1 bar = 4, 2 bars = 8 ...), which is only
+     a bar in 4/4:
+       · 2, 4 and 8 bars snap to every 2nd, 4th or 8th bar line (they used to snap to every bar line);
+       · a step shorter than a bar is counted from the start of its bar, and the next bar line is always a place to
+         snap to. Counted from the start of the song, a 1/4 grid in 7/8 (bars 3.5 quarter notes long) or a 1/2 grid in
+         3/4 never landed on most bar lines, so a clip could not be put on a downbeat;
+       · 1 bar stays the nearest bar line (HX.grid.snap). */
+  function meterSnap(vb, step) {
+    const G = HX.grid;
+    try {
+      if (G.get && G.music && G.view && step > 0 && isFinite(step) && isFinite(vb)) {
+        const tm = G.get();
+        if (tm && tm.beatToBar && tm.barToBeat) {
+          const mb = Math.max(0, G.music(vb));
+          const tidy = (x) => Math.round(x * 1e9) / 1e9;
+          const nBars = step / 4;
+          if (nBars >= 2 - 1e-9 && Math.abs(nBars - Math.round(nBars)) < 1e-9) {
+            const every = Math.round(nBars);
+            const bar = 1 + Math.round((tm.beatToBar(mb) - 1) / every) * every;
+            return Math.max(0, tidy(G.view(tm.barToBeat(Math.max(1, bar)))));
+          }
+          if (step < 4 - 1e-9) {
+            const bar = Math.max(1, Math.floor(tm.beatToBar(mb) + 1e-9));
+            const b0 = tm.barToBeat(bar), b1 = tm.barToBeat(bar + 1);
+            if (b1 > b0) {
+              const lo = Math.min(b1, b0 + Math.floor((mb - b0) / step + 1e-9) * step);
+              const hi = Math.min(b1, lo + step);
+              return Math.max(0, tidy(G.view(mb - lo <= hi - mb ? lo : hi)));
+            }
+          }
+        }
+      }
+    } catch (_) { /* a map that cannot answer: the plain snap below */ }
+    return HX.grid.snap(vb, step);
+  }
+  /* how long the bar at a beat is, in beats of the view (4 in 4/4, 3 in 3/4 and 6/8, 3.5 in 7/8) */
+  function barLenAt(vb) {
+    const G = HX.grid;
+    try {
+      if (G && G.get && G.music && G.view) {
+        const tm = G.get(), mb = Math.max(0, G.music(Math.max(0, Number(vb) || 0)));
+        const bar = Math.max(1, Math.floor(tm.beatToBar(mb) + 1e-9));
+        const len = G.view(tm.barToBeat(bar + 1)) - G.view(tm.barToBeat(bar));
+        if (len > 0 && isFinite(len)) return len;
+      }
+    } catch (_) {}
+    return 4;
+  }
+  A.barLenAt = barLenAt;
   const snap = snapBeat;
   A.snap = snapBeat;
   HX.snapBeat = snapBeat;
@@ -5616,7 +5705,7 @@
       if (e.button !== 0) return;
       const rect = topCv.getBoundingClientRect();
       const x = e.clientX - rect.left, y = e.clientY - rect.top;
-      topCv.setPointerCapture(e.pointerId);
+      if (topCv.setPointerCapture) { try { topCv.setPointerCapture(e.pointerId); } catch (_) {} }
       if (y < TOP_OVW) {
         /* Overview Bar: horizontal drag pans AND vertical drag zooms smoothly (Ableton Live parity) */
         const L = S.session.lengthBeats, w = Math.max(1, rect.width);
@@ -5626,7 +5715,7 @@
         const go = (cx, cy) => {
           const dy = cy - startY;
           if (Math.abs(dy) > 3) {
-            S.ui.zoom = HX.clamp(baseZoom * Math.pow(1.015, dy), 0.25, 120);
+            S.ui.zoom = HX.clamp(baseZoom * Math.pow(1.015, dy), TV.ZOOM_MIN, TV.ZOOM_MAX);
           }
           const targetBeat = Math.abs(dy) > 3 ? anchorBeat : (cx / w) * L;
           S.ui.scrollX = targetBeat - (w / S.ui.zoom) / 2;
@@ -5645,21 +5734,32 @@
       }
       if (e.shiftKey) { /* shift-drag sets the loop */
         const s0 = snap(B(x));
+        const loop0 = { start: S.session.loop.start, end: S.session.loop.end, on: S.session.loop.on, len: S.session.lengthBeats };
         const mv = (ev) => {
           const s1 = snap(B(ev.clientX - rect.left));
           const ls = Math.min(s0, s1);
-          /* never a loop with no length (the pointer still on the grid line it started on): one bar from there */
-          const le = Math.max(s0, s1) > ls ? Math.max(s0, s1) : ls + 4;
+          /* never a loop with no length (the pointer still on the grid line it started on): one bar from there, in
+             the meter of that bar */
+          const barScale = barLenAt(ls) / 4;               // 1 in 4/4, 0.75 in 3/4 and 6/8, 0.875 in 7/8
+          const le = Math.max(s0, s1) > ls ? Math.max(s0, s1) : ls + 4 * barScale;
           const Lp = S.session.loop;
           if (Lp.on && Lp.start === ls && Lp.end === le) return;       // the same grid step: nothing changed
           Lp.start = ls; Lp.end = le;
           if (Lp.end + 16 > S.session.lengthBeats) S.session.lengthBeats = Math.ceil((Lp.end + 16) / 4) * 4;
           Lp.on = true; A.dirty = true; emitLoopSoon();
         };
-        const endLp = () => { topCv.removeEventListener('pointermove', mv); topCv.removeEventListener('pointerup', endLp); topCv.removeEventListener('pointercancel', endLp); flushLoopEmit(); if (S.session.loop.on) HX.setLoopRange(S.session.loop.start, S.session.loop.end, true); };
+        const offLp = () => { topCv.removeEventListener('pointermove', mv); topCv.removeEventListener('pointerup', endLp); topCv.removeEventListener('pointercancel', cancelLp); };
+        const endLp = () => { offLp(); flushLoopEmit(); if (S.session.loop.on) HX.setLoopRange(S.session.loop.start, S.session.loop.end, true); };
+        /* a cancelled pointer: the loop is what it was before the drag, nothing is sent to the engine */
+        const cancelLp = () => {
+          offLp();
+          const Lp = S.session.loop;
+          Lp.start = loop0.start; Lp.end = loop0.end; Lp.on = loop0.on; S.session.lengthBeats = loop0.len;
+          A.dirty = true; emitLoopSoon(); flushLoopEmit();
+        };
         topCv.addEventListener('pointermove', mv);
         topCv.addEventListener('pointerup', endLp);
-        topCv.addEventListener('pointercancel', endLp);
+        topCv.addEventListener('pointercancel', cancelLp);
         return;
       }
       const lh = loopHit(x, y);
@@ -5705,18 +5805,29 @@
           apply(ev);
           if (!edgeTimer) edgeStep();
         };
-        const up = () => {
+        const origLen = S.session.lengthBeats;
+        const off = () => {
           clearTimeout(edgeTimer); edgeTimer = null; lastEv = null;
           topCv.removeEventListener('pointermove', mv);
           topCv.removeEventListener('pointerup', up);
-          topCv.removeEventListener('pointercancel', up);
+          topCv.removeEventListener('pointercancel', cancel);
+        };
+        const up = () => {
+          off();
           flushLoopEmit();
           if (moved && (Lp.start !== origStart || Lp.end !== origEnd)) HX.setLoopRange(Lp.start, Lp.end);
           else if (!moved) HX.locate(snap(grabBeat));
         };
+        /* a cancelled pointer puts the brace back and neither sets the loop nor moves the playhead (it used to do
+           one or the other, as if the button had been released) */
+        const cancel = () => {
+          off();
+          if (moved) { Lp.start = origStart; Lp.end = origEnd; S.session.lengthBeats = origLen; A.dirty = true; emitLoopSoon(); }
+          flushLoopEmit();
+        };
         topCv.addEventListener('pointermove', mv);
         topCv.addEventListener('pointerup', up);
-        topCv.addEventListener('pointercancel', up);
+        topCv.addEventListener('pointercancel', cancel);
         return;
       }
       if (y < TOP_OVW + TOP_SEC) {

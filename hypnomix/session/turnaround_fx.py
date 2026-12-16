@@ -16,7 +16,7 @@ Usage:
 
 Spec: docs/turnaround-design.md, section 1 (the RNG and the order of rnd() calls are part of it).
 """
-import argparse, json, math, sys
+import argparse, json, math, os, sys
 from pathlib import Path
 
 import numpy as np
@@ -973,7 +973,7 @@ def _effect(eff, hi, a, L, p, cx, rng2):
     if eff == 8:                                                            # 8 gate: on first half of each 1/16 (1/32)
         per = st if p < 0.5 else st / 2
         g = ((t % per) < per / 2).astype(float)
-        w = max(1, int(round(0.002 * sr)))
+        w = max(1, min(len(g), int(round(0.002 * sr))))                     # never longer than the segment itself
         g = np.convolve(g, np.ones(w) / w, "same")                          # 2 ms ramps
         return hi[a:a + L] * g[:, None]
     if eff == 9:                                                            # 9 crush: hold 8th (16th) sample, 8 bit, 50 % wet
@@ -1170,12 +1170,50 @@ def _apply(x2, sr, bpm, downbeat_s, windows, p):
 
 def _shape(x):
     x = np.asarray(x, dtype=np.float64)
+    if x.ndim not in (1, 2):
+        raise ValueError(f"audio must be (samples,) or (samples, channels), got shape {x.shape}")
+    if x.size and not np.isfinite(x).all():
+        # a sample that is not a number (a damaged file) would spread through every filter after it: it counts as silence
+        x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
     return (x[:, None], True) if x.ndim == 1 else (x, False)
+
+
+def _number(val, what, lo=None, hi=None, whole=False):
+    """val as a real number (a whole one when asked) inside lo..hi, or a ValueError that names the setting. Without
+    this a tempo of 0 divided by zero, and NaN reached int() several calls later with nothing to say which value it was."""
+    try:
+        num = float(val)
+        ok = not isinstance(val, (bool, str)) and math.isfinite(num) and (not whole or num == int(num))
+    except (TypeError, ValueError, OverflowError):
+        num, ok = 0.0, False
+    if ok and ((lo is not None and num < lo) or (hi is not None and num > hi)):
+        ok = False
+    if not ok:
+        span = "" if lo is None else (f" ({lo:g} or more)" if hi is None else f" (from {lo:g} to {hi:g})")
+        raise ValueError(f"{what} must be a {'whole ' if whole else ''}number{span}, got {val!r}")
+    return int(num) if whole else num
+
+
+def _checked(sr, bpm, downbeat_s, p):
+    """The time base of a render, checked once: (sr, bpm, downbeat_s)."""
+    sr, bpm = _number(sr, "the sample rate"), _number(bpm, "bpm")
+    if sr <= 0 or bpm <= 0:
+        raise ValueError(f"the sample rate and bpm must be above 0, got {sr:g} and {bpm:g}")
+    try:
+        downbeat_s = float(downbeat_s)
+    except (TypeError, ValueError):
+        downbeat_s = float("nan")
+    if not math.isfinite(downbeat_s):       # no usable downbeat: the song is taken to start on one, as the Entrancer does
+        downbeat_s = 0.0
+    p["beats_per_bar"] = _number(p["beats_per_bar"], "beats_per_bar", 1, whole=True)
+    p["cycle"] = _number(p["cycle"], "cycle", 1, whole=True)
+    return (int(sr) if sr == int(sr) else sr), bpm, downbeat_s
 
 
 def render(x, sr, bpm, downbeat_s=0.0, **params):
     """Fills for the whole file. x: (n,) or (n, 2) float; returns the same shape and length."""
     p = _params(**params)
+    sr, bpm, downbeat_s = _checked(sr, bpm, downbeat_s, p)
     x2, mono = _shape(x)
     bar = sr * 60.0 / bpm * p["beats_per_bar"]
     n_bars = int((len(x2) - downbeat_s * sr) // bar) if len(x2) > downbeat_s * sr else 0
@@ -1187,6 +1225,7 @@ def render(x, sr, bpm, downbeat_s=0.0, **params):
 def render_window(x, sr, bpm, fill_index, first_step, W, level_bump=0, downbeat_s=0.0, **params):
     """One fill only (as given by fill_windows), the rest of the file untouched."""
     p = _params(**params)
+    sr, bpm, downbeat_s = _checked(sr, bpm, downbeat_s, p)
     x2, mono = _shape(x)
     y, _ = _apply(x2, sr, bpm, downbeat_s, [(fill_index, first_step, W, level_bump)], p)
     return y[:, 0] if mono else y
@@ -1195,6 +1234,7 @@ def render_window(x, sr, bpm, fill_index, first_step, W, level_bump=0, downbeat_
 def plan(n, sr, bpm, downbeat_s=0.0, **params):
     """The fills (window + segments) render() would make for a file of n samples."""
     p = _params(**params)
+    sr, bpm, downbeat_s = _checked(sr, bpm, downbeat_s, p)
     bar = sr * 60.0 / bpm * p["beats_per_bar"]
     n_bars = int((n - downbeat_s * sr) // bar) if n > downbeat_s * sr else 0
     pat_kw = {"mode": p["mode"]}
@@ -1209,6 +1249,30 @@ def plan(n, sr, bpm, downbeat_s=0.0, **params):
         segs = pattern(p["seed"], fi, W, min(MAXLEVEL, p["level"] + bump), p["weights"], p["chance"], p["evolve"], **pat_kw)
         out.append({"fill_index": fi, "first_step": first, "W": W, "level": min(MAXLEVEL, p["level"] + bump), "segments": segs})
     return out
+
+
+def _same_file(a, b):
+    """True when two paths are one file (also through a link, or spelt in another case on a disk that ignores case)."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:                                    # one of them is not there yet: compare the names
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _write_audio(out, y, sr, subtype):
+    """Write the audio whole or not at all: to a name beside the target first, then moved over it. A run that is
+    stopped, or a full disk, leaves no half-written file under the name asked for."""
+    import soundfile as sf
+    out = Path(out)
+    part = out.with_name(f".{out.stem}.{os.getpid()}.part{out.suffix}")    # same ending: the file type goes by it
+    try:
+        sf.write(str(part), y, sr, subtype=subtype)
+        os.replace(part, out)
+    finally:
+        try:
+            part.unlink()
+        except OSError:
+            pass
 
 
 def _print_presets():
@@ -1268,21 +1332,46 @@ def main():
         ap.error("the following arguments are required: infile")
     if a.bpm is None:
         ap.error("the following arguments are required: --bpm")
-    wts = {}
-    for part in filter(None, a.weights.split(",")):
-        k, _, v = part.partition("=")
+    def weight(part, v, flag):
+        try:
+            w = float(v)
+        except ValueError:
+            w = float("nan")
+        if not (math.isfinite(w) and w >= 0):
+            ap.error("%s: %r needs a number of 0 or more after the = (0 = off)" % (flag, part.strip()))
+        return w
+
+    def effect(k, flag):
+        """An effect by name or number, or a usage error (a number that is no effect used to end in a KeyError)."""
         k = k.strip()
-        if k not in IDS and not k.isdigit():
-            ap.error("unknown effect %r (one of: %s)" % (k, ", ".join(IDS)))
-        wts[k if k in IDS else int(k)] = float(v)
+        if k in IDS:
+            return k
+        if k.isascii() and k.isdigit() and int(k) in EFFECTS:
+            return int(k)
+        ap.error("%s: unknown effect %r (one of: %s)" % (flag, k, ", ".join(IDS)))
+
+    wts = {}
+    for part in filter(None, (s.strip() for s in a.weights.split(","))):
+        k, _, v = part.partition("=")
+        wts[effect(k, "--weights")] = weight(part, v, "--weights")
     bwts = {}
-    for part in filter(None, a.bank_weights.split(",")):
+    for part in filter(None, (s.strip() for s in a.bank_weights.split(","))):
         k, _, v = part.partition("=")
         k = k.strip()
         if k not in BANKS:
             ap.error("unknown bank %r (one of: %s)" % (k, ", ".join(BANKS)))
-        bwts[k] = float(v)
-    excl = [k.strip() for k in filter(None, a.exclude.split(","))] or None
+        bwts[k] = weight(part, v, "--bank-weights")
+    excl = [effect(k, "--exclude") for k in filter(None, (s.strip() for s in a.exclude.split(",")))] or None
+    if a.lock is not None:
+        a.lock = effect(a.lock, "--lock")
+    if a.chain_delay_effect is not None:
+        a.chain_delay_effect = effect(a.chain_delay_effect, "--chain-delay-effect")
+    for flag, val, lo in (("--bpm", a.bpm, 1e-9), ("--downbeat", a.downbeat, None), ("--beats-per-bar", a.beats_per_bar, 1)):
+        if not math.isfinite(val) or (lo is not None and val < lo):
+            ap.error("%s must be a number%s" % (flag, "" if lo is None else " above 0"))
+    out = a.out or str(Path(a.infile).with_name(Path(a.infile).stem + " (turnaround).wav"))
+    if _same_file(out, a.infile):
+        ap.error("--out is the input file: give another name (the original is never written over)")
     x, sr = sf.read(a.infile, dtype="float64", always_2d=False)
     prm = dict(preset=a.preset, mode=a.mode, cycle=a.cycle, where=a.where, level=a.level, seed=a.seed,
                chance=a.chance, evolve=a.evolve, grow=False if a.no_grow else None,
@@ -1293,11 +1382,11 @@ def main():
                keep_lows=not a.no_keep_lows, keep_lows_hz=a.keep_lows_hz,
                duck_downbeat=a.duck_downbeat, mix=a.mix, humanise_ms=a.humanise_ms)
     y = render(x, sr, a.bpm, a.downbeat, **prm)
-    out = a.out or str(Path(a.infile).with_name(Path(a.infile).stem + " (turnaround).wav"))
-    sf.write(out, y, sr, subtype="PCM_24" if sf.info(a.infile).subtype != "FLOAT" else "FLOAT")
+    _write_audio(out, y, sr, "PCM_24" if sf.info(a.infile).subtype != "FLOAT" else "FLOAT")
     fills = plan(len(y), sr, a.bpm, a.downbeat, **prm)
     if a.json:
-        Path(a.json).write_text(json.dumps(fills, indent=1), encoding="utf-8")
+        from hypnomix.core import atomic
+        atomic.write_text(a.json, json.dumps(fills, indent=1), backup=False)
     for f in fills:
         print("fill %d  steps %d..%d  %s" % (f["fill_index"], f["first_step"], f["first_step"] + f["W"],
               ", ".join("%s@%d+%d" % (s["name"], s["start"], s["length"]) for s in f["segments"]) or "(none)"))

@@ -55,3 +55,16 @@ button.chip::before { width: 20px; height: 20px; }
 
 /* The Modular fader is an invisible input laid over its drawing: let it reach 2 px past each side. */
 .mr-fader-input { inset: 0 -2px; width: calc(100% + 4px); }
+
+/* WCAG 2.5.8 spacing: the automation lane's "+" (add sub-lane) and hide buttons are 20 px wide, 3 px apart (centres 23 px);
+   one more pixel puts their centres the 24 px apart that small targets need. */
+.th.auto .auto-ctl > .auto-hide { margin-left: 1px; }
+/* The DJ LFO Drift cycle buttons (4 x 2, 19 px tall, 2 px apart: centres 21 px) get 21 px and a 3 px row gap: 24 px. */
+.dj-knob-sub.drift-grid { row-gap: 3px; }
+.dj-knob-sub.drift-grid button { min-height: 21px; }
+/* Session view mixer row: Mute / Solo are 21 px wide, 2 px apart (centres 23 px); a 3 px gap makes it 24. */
+.sg-mix .sg-togs { gap: 3px; }
+
+/* The scope strip's VU / mode button in the light looks (css/hardware_craft.css draws it #0369a1 on white, but at
+   .78 opacity until hovered: 3.8:1). Full opacity is 5.9:1 (WCAG AA); hover still lights its border. */
+:root:is([data-theme="light"], [data-theme="paper"], [data-theme="session-classic"]):not([data-hw-craft="0"]) .hx-crt-strip .hx-crt-mode { opacity: 1; }

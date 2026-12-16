@@ -53,6 +53,40 @@ def is_on(d):
     return val(d, "./On/Manual", "true") == "true"
 
 
+def _num(x, default):
+    """x as a finite float, else `default` (a missing value, text that is no number, NaN, an infinity)."""
+    try:
+        f = float(x)
+    except (TypeError, ValueError):
+        return default
+    return f if math.isfinite(f) else default
+
+
+def _fader_db(volume):
+    """A linear fader value as dB; -99 for the bottom and for a value that is not a number."""
+    vol = _num(volume, 0.0)
+    return 20 * math.log10(vol) if vol > 0 else -99
+
+
+def _q_of(bw):
+    """Q from a bandwidth in octaves (0.71 when there is none; a huge bandwidth cannot overflow)."""
+    bw = _num(bw, 0.0)
+    if bw <= 0:
+        return 0.71
+    bw = min(bw, 16.0)
+    return math.sqrt(2 ** bw) / (2 ** bw - 1)
+
+
+def _key(d, name):
+    """`name`, or `name (2)`, `name (3)`... when `d` already has it: two tracks with one name both keep their row."""
+    name = "(no name)" if name is None or name == "" else str(name)
+    key, k = name, 1
+    while key in d:
+        k += 1
+        key = f"{name} ({k})"
+    return key
+
+
 def eq8(d):
     out = []
     for i in range(8):
@@ -60,8 +94,9 @@ def eq8(d):
         if b is None:
             continue
         on = val(b, "./IsOn/Manual") == "true"
-        mode = TYPES.get(int(float(val(b, "./Mode/Manual", 3))), "?")
-        f = float(val(b, "./Freq/Manual", 0)); g = float(val(b, "./Gain/Manual", 0)); q = float(val(b, "./Q/Manual", 0.71))
+        mode = TYPES.get(int(_num(val(b, "./Mode/Manual", 3), -1)), "?")     # a damaged band is shown, never a crash
+        f = _num(val(b, "./Freq/Manual", 0), 0.0); g = _num(val(b, "./Gain/Manual", 0), 0.0)
+        q = _num(val(b, "./Q/Manual", 0.71), 0.71)
         out.append((i + 1, on, mode, f, g, q))
     return out
 
@@ -72,7 +107,7 @@ HP_LOW_HZ = 40.0         # a high pass under this on a vocal or guitar does litt
 
 def low_hp_flag(name, freq, where):
     """The flag for a high pass set so low on a vocal or guitar that it does little, else None."""
-    low = name.lower()
+    low = str(name).lower()
     if freq < HP_LOW_HZ and any(w in low for w in VOCAL_GUITAR):
         return f"{name}: {where} high pass at {freq:.0f} Hz does little on this part (try 80-100 Hz, by ear)"
     return None
@@ -84,20 +119,24 @@ def audit(als):
     if _is_reaper(als):
         return audit_reaper(als)
     r = ET.fromstring(read_gz(als))
-    tracks = list(r.find(".//Tracks"))
+    tr = r.find(".//Tracks")
+    if tr is None:
+        sys.exit(f"{als}: no tracks in this file (is it a Live set?), so there is nothing to audit")
+    tracks = list(tr)
     master = r.find(".//MainTrack") if r.find(".//MainTrack") is not None else r.find(".//MasterTrack")
     flags, chains, limit_count = [], {}, 0
-    ids = {}
-    for t in tracks:
-        ids[val(t, "./LinkedTrackGroupId", "-1")] = None
     group_of = {}
     for t in tracks:
         group_of[t.get("Id")] = val(t, "./TrackGroupId", "-1")
-    name_of = {t.get("Id"): val(t, "./Name/EffectiveName") for t in tracks}
-    for t in tracks + [master]:
-        name = "Main" if t is master else val(t, "./Name/EffectiveName")
+    name_of = {}                             # track id -> its row in `chains` (two tracks may share a name)
+    for t in tracks + ([master] if master is not None else []):
+        name = _key(chains, "Main" if t is master else val(t, "./Name/EffectiveName"))
+        if t is not master:
+            name_of[t.get("Id")] = name
         mixer = t.find("./DeviceChain/Mixer")
-        vol = float(val(mixer, "./Volume/Manual", 1)); vdb = 20 * math.log10(vol) if vol > 0 else -99
+        if mixer is None:
+            mixer = ET.Element("Mixer")      # a track with no mixer saved: its chain is still listed
+        vdb = _fader_db(val(mixer, "./Volume/Manual", 1))
         muted = val(mixer, "./Speaker/Manual", "true") == "false"
         devs = t.find("./DeviceChain/DeviceChain/Devices")
         chain = []
@@ -119,22 +158,24 @@ def audit(als):
                     if bon and mode in ("LowCut12", "LowCut48") and low_hp_flag(name, f, f"EQ Eight band {i}"):
                         flags.append(low_hp_flag(name, f, f"EQ Eight band {i}"))
         chains[name] = {"type": t.tag.replace("Track", ""), "fader_db": round(vdb, 1), "muted": muted, "chain": chain,
-                        "group": name_of.get(group_of.get(t.get("Id"), "-1"))}
+                        "group_id": group_of.get(t.get("Id"), "-1"), "group": None}
         if vdb > 3:
             flags.append(f"{name}: fader at {vdb:+.1f} dB (mix down rather than up)")
         for i, h in enumerate(mixer.findall("./Sends/TrackSendHolder")):
-            s = float(val(h, "./Send/Manual", 0))
+            s = _num(val(h, "./Send/Manual", 0), 0.0)
             if s >= 0.99:
-                flags.append(f"{name}: send {chr(65 + i)} at 0 dB (full)")
+                flags.append(f"{name}: send {chr(65 + i) if i < 26 else i + 1} at 0 dB (full)")
+    for c in chains.values():                # the group's name, once every track has its row
+        c["group"] = name_of.get(c.pop("group_id"))
     # duplicated processors: same plugin on a group and on its child
     for t in tracks:
         g = group_of.get(t.get("Id"))
-        if g and g != "-1" and name_of.get(g):
+        if g and g != "-1" and name_of.get(g) and name_of.get(t.get("Id")) and g != t.get("Id"):
             gc = {c.split(" (")[0] for c in chains[name_of[g]]["chain"]}
             tc = {c.split(" (")[0] for c in chains[name_of[t.get('Id')]]["chain"]}
             dup = [x for x in gc & tc if any(k in x.lower() for k in DYNAMICS)]
             if dup:
-                flags.append(f"{name_of[t.get('Id')]} and its group {name_of[g]} both run `{dup[0]}` (double processing)")
+                flags.append(f"{name_of[t.get('Id')]} and its group {name_of[g]} both run `{sorted(dup)[0]}` (double processing)")
     return chains, flags, limit_count
 
 
@@ -148,10 +189,7 @@ def _is_ardour(path):
 
 
 def _p(d, k, default):
-    try:
-        return float(d.params.get(k, default))
-    except (TypeError, ValueError):
-        return default
+    return _num(d.params.get(k, default), default)     # a control saved as NaN reads as its default, never NaN
 
 
 def ardour_on(d):
@@ -196,7 +234,7 @@ def ace_eq_bands(d):
     out = []
     for k, mode in (("L", "LowShelf"), ("1", "Bell"), ("2", "Bell"), ("3", "Bell"), ("4", "Bell"), ("H", "HighShelf")):
         bw = _p(d, f"Bandwidth {k}", 1.0)
-        q = math.sqrt(2 ** bw) / (2 ** bw - 1) if mode == "Bell" and bw > 0 else 0.71
+        q = _q_of(bw) if mode == "Bell" else 0.71
         out.append((k, _p(d, f"Filter {k}", 1.0) > 0.5, mode, _p(d, f"Frequency {k}", 1000.0), _p(d, f"Gain {k}", 0.0), q))
     for word, mode in (("High Pass", "LowCut"), ("Low Pass", "HighCut")):
         if word in d.params:
@@ -264,11 +302,12 @@ def audit_ardour(path):
     from hypnomix import project
     p = project.load(path)
     flags, chains, limit_count = [], {}, 0
+    row = {}                                 # track object -> its row in `chains` (two tracks may share a name)
     for t in p.tracks:
         if t.kind is None:
             continue
-        name = t.name
-        vdb = 20 * math.log10(t.volume) if t.volume > 0 else -99
+        name = row[id(t)] = _key(chains, t.name)
+        vdb = _fader_db(t.volume)
         chain = []
         for d in t.devices:
             n, on = d.name, ardour_on(d)
@@ -295,16 +334,22 @@ def audit_ardour(path):
                         "group": t.parent.name if t.parent is not None else (t.group or None)}
         if vdb > 3:
             flags.append(f"{name}: fader at {vdb:+.1f} dB (mix down rather than up)")
-    for t in p.tracks:                       # the same dynamics on a group bus and on a track it carries
-        if t.parent is None or t.parent.name not in chains or t.name not in chains:
+    _doubled(p, row, chains, flags)          # the same dynamics on a group bus and on a track it carries
+    return chains, flags, limit_count
+
+
+def _doubled(p, row, chains, flags):
+    """Flag the same dynamics plug-in switched on both on a group and on a track inside it."""
+    for t in p.tracks:
+        mine, group = row.get(id(t)), row.get(id(t.parent)) if t.parent is not None else None
+        if mine is None or group is None or mine == group:
             continue
         strip = lambda c: c.split(" [")[0].split(" (")[0]
-        gc = {strip(c) for c in chains[t.parent.name]["chain"] if not c.endswith("(off)")}
-        tc = {strip(c) for c in chains[t.name]["chain"] if not c.endswith("(off)")}
+        gc = {strip(c) for c in chains[group]["chain"] if not c.endswith("(off)")}
+        tc = {strip(c) for c in chains[mine]["chain"] if not c.endswith("(off)")}
         dup = [x for x in gc & tc if any(k in x.lower() for k in DYNAMICS)]
         if dup:
-            flags.append(f"{t.name} and its group {t.parent.name} both run `{sorted(dup)[0]}` (double processing)")
-    return chains, flags, limit_count
+            flags.append(f"{mine} and its group {group} both run `{sorted(dup)[0]}` (double processing)")
 
 
 # ------------------------------------------------------------------ REAPER projects
@@ -323,9 +368,13 @@ def audit_reaper(path):
     from hypnomix.project import rpp_edit as E
     p = project.load(path)
     flags, chains, limit_count = [], {}, 0
+    row = {}                                 # track object -> its row in `chains` (two tracks may share a name)
     for t in p.tracks:
-        name = t.name
-        vdb = 20 * math.log10(t.volume) if t.volume > 0 else -99
+        row[id(t)] = _key(chains, t.name)
+        chains[row[id(t)]] = None            # the name is taken now, so a later track of the same name gets its own
+    for t in p.tracks:
+        name = row[id(t)]
+        vdb = _fader_db(t.volume)
         chain_off = (bool(t.devices) and all(not d.on for d in t.devices) and t.native is not None
                      and t.native.get("FX", cast=int, default=1) == 0)
         if chain_off:
@@ -351,8 +400,8 @@ def audit_reaper(path):
                     for i, b in enumerate(st.bands, 1):
                         if not b["on"]:
                             continue
-                        btype, f, g, bw = b["type"], b["freq"], st.gain_db(b), b["bw"]
-                        q = math.sqrt(2 ** bw) / (2 ** bw - 1) if bw > 0 else 0.71
+                        btype, f, g, bw = b["type"], _num(b["freq"], 0.0), _num(st.gain_db(b), 0.0), b["bw"]
+                        q = _q_of(bw)
                         if btype == 1 and f < 1500 and abs(g) >= 1:
                             flags.append(f"**{name}**: ReaEQ band {i} is a HIGH shelf at {f:.0f} Hz, {g:+.1f} dB. "
                                          "That tilts everything above it. Intended?")
@@ -370,28 +419,20 @@ def audit_reaper(path):
         if t.native is not None:
             for ln in t.native.lines("AUXRECV"):
                 tk = ln.tokens
-                if len(tk) < 4 or not tk[1].lstrip("-").isdigit():
+                if len(tk) < 4:
                     continue
                 if len(tk) > 5 and tk[5] == "1":
                     continue
-                src_idx = int(tk[1])
+                try:
+                    src_idx = int(tk[1])
+                    svol = float(tk[3])
+                except ValueError:           # "--5", a digit int() does not take, text for the level
+                    continue
                 if not 0 <= src_idx < len(p.tracks):
                     continue
-                try:
-                    svol = float(tk[3])
-                except ValueError:
-                    continue
                 if svol >= 0.99:
-                    flags.append(f"{p.tracks[src_idx].name}: send to {name} at 0 dB (full)")
-    for t in p.tracks:                       # the same dynamics on a folder and on a child track it carries
-        if t.parent is None or t.parent.name not in chains or t.name not in chains:
-            continue
-        strip = lambda c: c.split(" [")[0].split(" (")[0]
-        gc = {strip(c) for c in chains[t.parent.name]["chain"] if not c.endswith("(off)")}
-        tc = {strip(c) for c in chains[t.name]["chain"] if not c.endswith("(off)")}
-        dup = [x for x in gc & tc if any(k in x.lower() for k in DYNAMICS)]
-        if dup:
-            flags.append(f"{t.name} and its group {t.parent.name} both run `{sorted(dup)[0]}` (double processing)")
+                    flags.append(f"{row[id(p.tracks[src_idx])]}: send to {name} at 0 dB (full)")
+    _doubled(p, row, chains, flags)          # the same dynamics on a folder and on a child track it carries
     return chains, flags, limit_count
 
 
@@ -405,30 +446,44 @@ def bounce_vs_profile(bounce):
     for k in ["integrated_lufs", "true_peak_dbtp", "lra_lu", "crest_factor_db", "band_sub_20_60", "band_bass_60_250",
               "band_lowmid_250_500", "band_mid_500_2k", "band_highmid_2k_6k", "band_air_6k_20k", "spectral_centroid_hz",
               "side_to_mid_db", "lr_corr_below_150hz"]:
-        r = prof.get(k, {}); v = a[k]
-        f = "▲ above" if r and v > r["p75"] else "▼ below" if r and v < r["p25"] else ""
-        rows.append((k, v, r.get("p25"), r.get("p75"), f))
+        r = prof.get(k) or {}; v = a.get(k)
+        lo, hi = r.get("p25"), r.get("p75")
+        num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+        # a measure this bounce does not have (the stereo ones on a mono file, a loudness that could not be read)
+        # is shown as not measured, never compared
+        f = "" if not num(v) else "▲ above" if num(hi) and v > hi else "▼ below" if num(lo) and v < lo else ""
+        rows.append((k, v if num(v) else None, lo, hi, f))
     return rows
+
+
+def _cell(text):
+    """Text for one cell of a Markdown table: a "|" or a line break in a track name must not start a new cell."""
+    return str(text).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("set"); ap.add_argument("bounce", nargs="?"); ap.add_argument("--name")
     a = ap.parse_args()
     name = a.name or Path(a.set).stem
+    # the name becomes a file name: no folder separators or characters Windows refuses in it
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(" .") or "audit"
     chains, flags, nlim = audit(a.set)
     md = [f"# {name}: offline audit",
           f"{'Session' if _is_ardour(a.set) else 'Project' if _is_reaper(a.set) else 'Set'}: `{a.set}`", ""]
     if a.bounce:
         md += [f"## Bounce vs your profile (`{Path(a.bounce).name}`)", "| metric | song | your range | |", "|---|---|---|---|"]
         for k, v, lo, hi, f in bounce_vs_profile(a.bounce):
-            md.append(f"| {k} | {v:.2f} | {lo}…{hi} | {f} |")
+            md.append(f"| {k} | {'not measured' if v is None else format(v, '.2f')} | "
+                      f"{'' if lo is None and hi is None else f'{lo}…{hi}'} | {f} |")
         md.append("")
     md += [f"## Flags ({len(flags)}; {nlim} limiter/maximizer instances before the master)", *[f"- {x}" for x in flags], "",
            "## Chains", "| track | type | group | fader | devices |", "|---|---|---|---|---|"]
     for n, c in chains.items():
-        md.append(f"| {n}{' (muted)' if c['muted'] else ''} | {c['type']} | {c['group'] or ''} | {c['fader_db']} | {', '.join(c['chain'])} |")
+        md.append(f"| {_cell(n)}{' (muted)' if c['muted'] else ''} | {c['type']} | {_cell(c['group'] or '')} | "
+                  f"{c['fader_db']} | {_cell(', '.join(c['chain']))} |")
     out = out_dir("audit") / f"{name}.md"
-    out.write_text("\n".join(md), encoding="utf-8")
+    from hypnomix.core import atomic
+    atomic.write_text(out, "\n".join(md), backup=False)
     print(f"{name}: {len(flags)} flags, {nlim} limiters before master -> {out}")
     for x in flags[:40]:
         print("  -", x)

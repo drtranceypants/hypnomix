@@ -42,12 +42,18 @@ def spectral(x, sr, reduce_db, noise=None, sens=2.0):
     if noise is None:
         return x, None
     # soft mask: 1 well above the hiss, falls to the floor at the hiss level
-    snr = mag / (noise[:, None] * sens + 1e-12)
+    # (worked in place, the same numbers: the spectrum of a five-minute take is 400 MB, and five copies of it were
+    # alive here at once)
+    g = mag / (noise[:, None] * sens + 1e-12)   # the signal-to-hiss ratio
+    del mag
     floor = 10 ** (-reduce_db / 20)
-    g = np.clip((snr - 1) / 2, 0, 1)          # 0 at hiss*sens, 1 at 3x that
-    g = floor + (1 - floor) * g
+    g -= 1; g /= 2
+    np.clip(g, 0, 1, out=g)                     # 0 at hiss*sens, 1 at 3x that
+    g *= (1 - floor); g += floor
     g = uniform_filter(g, size=(3, 5))          # smooth across 3 bins x 5 frames -> no chirps
-    y = istft(Z * g, sr, nperseg=N_FFT, noverlap=N_FFT - HOP)[1][: len(x)]
+    Z *= g
+    del g
+    y = istft(Z, sr, nperseg=N_FFT, noverlap=N_FFT - HOP)[1][: len(x)]
     return np.pad(y, (0, len(x) - len(y))), noise
 
 
@@ -107,7 +113,7 @@ def main():
     dest.parent.mkdir(parents=True, exist_ok=True)
     noise = None
     if a.profile:
-        p, _ = dsp.load(a.profile)
+        p, _ = dsp.load(a.profile, sr)            # at the take's sample rate, so its frequency bins are the take's
         _, _, Zp = stft(p.mean(1), sr, nperseg=N_FFT, noverlap=N_FFT - HOP); noise = np.median(np.abs(Zp), axis=1)
     out = np.zeros_like(x); info = {}
     for c in range(x.shape[1]):
@@ -124,7 +130,10 @@ def main():
     if a.report:
         def q(z):
             e = 20 * np.log10(np.sqrt(np.maximum(uniform_filter1d(z.mean(1) ** 2, int(0.05 * sr)), 0)) + 1e-12)
-            e = e[e > -120]; return round(float(np.percentile(e, 10)), 1), round(float(np.percentile(e, 95)), 1)
+            e = e[e > -120]
+            if not len(e):                        # digital silence: nothing to measure
+                return None, None
+            return round(float(np.percentile(e, 10)), 1), round(float(np.percentile(e, 95)), 1)
         info.update({"in_floor_loud": q(x), "out_floor_loud": q(out)})
         print(json.dumps(info))
 

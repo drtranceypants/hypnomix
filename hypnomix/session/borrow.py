@@ -26,8 +26,9 @@ Usage:
   hypnomix borrow SET.als --mix MIX.wav [--from ORIGINAL.als …] [--names names.json] [--plan [DIR]] [--json OUT]
   hypnomix borrow SET.als --mix MIX.wav --apply NEW.als --ids borrow-1,borrow-3
 """
-import argparse, copy, gzip, hashlib, json, math, os, re, sys
+import argparse, copy, gzip, hashlib, json, math, os, re, sys, zlib
 from hypnomix.core.gz import read_gz
+from hypnomix.core import atomic as ATOMIC
 from hypnomix.core import safeio as SIO
 from hypnomix.session.check import is_pointee
 import xml.etree.ElementTree as ET
@@ -56,14 +57,28 @@ def find_originals(set_path):
     """Sets with the same song name in other folders under the projects folder (not backups)."""
     p = Path(set_path).resolve()
     name = song_name(p)
-    roots = [x for x in p.parents if x.name.lower() == "ableton projects"] or [p.parent.parent]
+    roots = [x for x in p.parents if x.name.lower() == "ableton projects"]
+    if not roots:
+        # no projects folder above the set: look beside its own project folder, but never walk a whole disk or the
+        # whole home folder for it (a set saved straight into Music or Desktop made this search run for minutes)
+        up = p.parent.parent
+        try:
+            home = Path.home().resolve()
+        except (OSError, RuntimeError):
+            home = None
+        if up == up.parent or (home is not None and (up == home or up in home.parents)):
+            return []
+        roots = [up]
     out = []
-    for f in roots[0].rglob("*.als"):
-        if "Backup" in f.parts or f.parent == p.parent or song_name(f) != name:
-            continue
-        if any(part.lower() == "claude producer" for part in f.parts):
-            continue
-        out.append(f)
+    try:
+        for f in roots[0].rglob("*.als"):
+            if "Backup" in f.parts or f.parent == p.parent or song_name(f) != name:
+                continue
+            if any(part.lower() == "claude producer" for part in f.parts):
+                continue
+            out.append(f)
+    except OSError:                         # a folder that cannot be read ends the search; what was found is kept
+        pass
     return sorted(out, key=lambda f: (len(f.stem), str(f)))
 
 
@@ -72,23 +87,36 @@ def notes_of(c):
     """[(time, key, dur, vel)] of a MIDI clip's enabled notes (clip-content beats)."""
     out = []
     for kt in c.findall(".//KeyTracks/KeyTrack"):
-        key = int(v(kt, "./MidiKey"))
+        try:
+            key = int(v(kt, "./MidiKey"))
+        except (TypeError, ValueError):     # a key lane with no readable pitch: its notes are left out
+            continue
         for ev in kt.findall("./Notes/MidiNoteEvent"):
             if ev.get("IsEnabled") == "false":
                 continue
-            out.append((float(ev.get("Time")), key, float(ev.get("Duration")), float(ev.get("Velocity", 100))))
+            try:
+                note = (float(ev.get("Time")), key, float(ev.get("Duration")), float(ev.get("Velocity", 100)))
+            except (TypeError, ValueError):
+                continue
+            if all(math.isfinite(x) for x in note):
+                out.append(note)
     return sorted(out)
 
 
 def note_hash(notes):
-    return hashlib.md5(json.dumps([(round(t, 3), k, round(d, 3)) for t, k, d, _ in notes]).encode()).hexdigest()
+    data = json.dumps([(round(t, 3), k, round(d, 3)) for t, k, d, _ in notes]).encode()
+    try:
+        return hashlib.md5(data, usedforsecurity=False).hexdigest()     # a fingerprint, not a secret (FIPS systems)
+    except TypeError:
+        return hashlib.md5(data).hexdigest()
 
 
 def used_in(root):
     """What the new set actually PLAYS: Arrangement clips on switched-on tracks (MIDI note contents, audio files).
     Clips on switched-off tracks, disabled clips and Session-view clips are still material to offer."""
     midi, audio = set(), set()
-    for t in root.find(".//Tracks"):
+    tracks = root.find(".//Tracks")
+    for t in (tracks if tracks is not None else []):
         if v(t, "./DeviceChain/Mixer/Speaker/Manual") == "false":
             continue
         for c in t.findall(MAIN_MIDI + "/MidiClip"):
@@ -137,11 +165,14 @@ def best_window(notes, content_len, tmpl, d_off, tempo):
     """The 1/2/4-bar window whose notes sit closest to the song's groove; its nudge (beats) and fit (ms)."""
     ms = 60000.0 / tempo
     best = None
+    if not notes or not math.isfinite(content_len) or content_len <= 0:
+        return None
+    last = max(t for t, _, _, _ in notes)   # no window starts after the last note (a loop marked hours long is not walked)
     for bars in (4, 2, 1):
         L = bars * BPB
         if L > content_len + 1e-6:
             continue
-        for w0 in np.arange(0.0, content_len - L + 1e-6, BPB):
+        for w0 in np.arange(0.0, min(content_len - L, last) + 1e-6, BPB):
             inside = [(t - w0, k) for t, k, _, _ in notes if w0 - 1e-6 <= t < w0 + L - 1e-6]
             if len(inside) < 3:
                 continue
@@ -174,12 +205,15 @@ def section_scales(set_path, mix, tempo):
         return []
     out = []
     for s in secs:
-        a, b = (int(x) for x in s["bars"].split("-"))
-        pcs = {(s["root"] + st) % 12 for st in K.MAJOR_STEPS}
-        if s.get("unsure") and s.get("runner_up"):
-            rn = s["runner_up"].split()[0]
-            if rn in K.NAMES:
-                pcs |= {(K.NAMES.index(rn) + st) % 12 for st in K.MAJOR_STEPS}
+        try:
+            a, b = (int(x) for x in s["bars"].split("-"))
+            pcs = {(s["root"] + st) % 12 for st in K.MAJOR_STEPS}
+            if s.get("unsure") and s.get("runner_up"):
+                rn = s["runner_up"].split()[0]
+                if rn in K.NAMES:
+                    pcs |= {(K.NAMES.index(rn) + st) % 12 for st in K.MAJOR_STEPS}
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            continue                        # a section the key reader could not name is no reason to stop
         out.append((a, b, pcs))
     return out
 
@@ -191,11 +225,13 @@ def fits(pcs_weighted, scale):
 # ---------------------------------------------------------------- proposals
 def propose(set_path, mix, originals):
     tree = load(set_path); root = tree.getroot()
-    tempo = float(root.find(".//Tempo/Manual").get("Value"))
+    tempo = _float(v(root, ".//Tempo/Manual"))
+    if tempo is None or tempo <= 0:
+        sys.exit(f"{Path(set_path).name}: this set has no readable tempo, so loops cannot be lined up with it")
     used_midi, used_audio = used_in(root)
     from hypnomix.session.motion import sections_from
-    ends = [float(v(c, "./CurrentEnd")) for c in list(root.iter("AudioClip")) + list(root.iter("MidiClip"))
-            if c.find("./CurrentEnd") is not None]
+    ends = [e for e in (_float(v(c, "./CurrentEnd")) for c in list(root.iter("AudioClip")) + list(root.iter("MidiClip")))
+            if e is not None]
     nbars = int(math.ceil(max(ends + [BPB]) / BPB))
     secs, how = sections_from(mix, tempo, nbars)
     secs = [s for s in secs if s["b"] - s["a"] >= 4]
@@ -208,8 +244,14 @@ def propose(set_path, mix, originals):
 
     cands, seen = [], set()
     for orig in originals:
-        oroot = load(orig).getroot()
-        for t in oroot.find(".//Tracks"):
+        try:
+            oroot = load(orig).getroot()
+        except (OSError, EOFError, ValueError, zlib.error, ET.ParseError) as e:
+            # one original that cannot be opened (moved, damaged, not a set) is left out; the others are still read
+            print(f"  left out {Path(orig).name}: it could not be read ({e.__class__.__name__})", file=sys.stderr)
+            continue
+        otracks = oroot.find(".//Tracks")
+        for t in (otracks if otracks is not None else []):
             if t.tag not in ("MidiTrack", "AudioTrack"):
                 continue
             tname = v(t, "./Name/EffectiveName")
@@ -220,25 +262,30 @@ def propose(set_path, mix, originals):
                     if len(ns) < 3 or h in used_midi or h in seen:
                         continue
                     seen.add(h)
-                    ls, le = float(v(c, "./Loop/LoopStart")), float(v(c, "./Loop/LoopEnd"))
+                    ls, le = _float(v(c, "./Loop/LoopStart")), _float(v(c, "./Loop/LoopEnd"))
+                    if ls is None or le is None or c.find("./CurrentStart") is None or c.find("./CurrentEnd") is None:
+                        continue            # a clip with no readable loop cannot be placed
                     ns_rel = [(tt - ls, k, d, vel) for tt, k, d, vel in ns if ls - 1e-6 <= tt < le]
                     w = best_window(ns_rel, le - ls, tmpl, d_off, tempo)
                     if w is None:
                         continue
-                    cands.append(dict(kind="midi", orig=str(orig), track=tname, clip=c.get("Id"), drums=is_drums(t),
-                                      ls=ls, win=w, name=v(c, "./Name") or tname, src=where))
+                    cands.append(dict(kind="midi", orig=str(orig), track=tname, track_id=t.get("Id"), clip=c.get("Id"),
+                                      drums=is_drums(t), ls=ls, win=w, name=v(c, "./Name") or tname, src=where))
             else:
                 for c, where in all_clips(t, "AudioClip"):
                     f = Path(v(c, "./SampleRef/FileRef/Path") or "").name
                     if not f or f in used_audio or f in seen or v(c, "./IsWarped") != "true":
                         continue
-                    L = float(v(c, "./CurrentEnd")) - float(v(c, "./CurrentStart"))
+                    c0, c1, ls = _float(v(c, "./CurrentStart")), _float(v(c, "./CurrentEnd")), _float(v(c, "./Loop/LoopStart"))
+                    if c0 is None or c1 is None or ls is None:
+                        continue
+                    L = c1 - c0
                     if not (BPB <= L <= 16 * BPB):
                         continue
                     seen.add(f)
                     bars = int(round(L / BPB))
-                    cands.append(dict(kind="audio", orig=str(orig), track=tname, clip=c.get("Id"), drums=False, src=where,
-                                      ls=float(v(c, "./Loop/LoopStart")), name=v(c, "./Name") or f,
+                    cands.append(dict(kind="audio", orig=str(orig), track=tname, track_id=t.get("Id"), clip=c.get("Id"),
+                                      drums=False, src=where, ls=ls, name=v(c, "./Name") or f,
                                       win=dict(w0=0.0, bars=bars, fit_ms=None, nudge=0.0, nudge_ms=0.0, n=0, pcs=[])))
     # place each where it fits: a repetitive section (longest first) whose scale holds its notes
     order = sorted(secs, key=lambda s: (-(s["repeat"] >= 2), -(s["b"] - s["a"])))
@@ -276,7 +323,7 @@ def findings(props, meta):
                         fix=f"add it as a layer over bars {p['a']}–{p['b'] - 1} on a new track '{p['track']} (from original)', "
                             f"switched OFF (its instrument and effects copied; turn it on to hear it){nud}. "
                             "An option, not a fix: change bars in the note (a=N b=N)",
-                        applies="set", borrow={k: p[k] for k in ("kind", "orig", "track", "clip", "ls", "a", "b", "src")} |
+                        applies="set", borrow={k: p.get(k) for k in ("kind", "orig", "track", "track_id", "clip", "ls", "a", "b", "src")} |
                         {"w0": w["w0"], "bars": w["bars"], "nudge": w["nudge"]}))
     return out
 
@@ -286,14 +333,16 @@ def import_track(root, src_track, name, returns_n):
     """A copy of a track from ANOTHER set: fresh ids, no clips, no automation, ungrouped, to Main, sends matched
     to this set's returns and turned down, switched off. Inserted before the returns."""
     tracks = root.find(".//Tracks")
+    if tracks is None:
+        raise ValueError("the set has no track list")
     new = copy.deepcopy(src_track)
-    new.set("Id", str(max(int(t.get("Id")) for t in tracks) + 1))
+    new.set("Id", str(max((int(t.get("Id")) for t in tracks if _digits(t.get("Id"))), default=-1) + 1))
     npi = root.find(".//NextPointeeId")
-    mx = max((int(e.get("Id")) for e in root.iter() if is_pointee(e.tag) and (e.get("Id") or "").isdigit()), default=-1)
-    nxt = max(int(npi.get("Value")), mx + 1)
+    mx = max((int(e.get("Id")) for e in root.iter() if is_pointee(e.tag) and _digits(e.get("Id"))), default=-1)
+    nxt = max(int(npi.get("Value")) if npi is not None and _digits(npi.get("Value")) else 0, mx + 1)
     remap = {}
     for e in new.iter():
-        if is_pointee(e.tag) and (e.get("Id") or "").isdigit():
+        if is_pointee(e.tag) and _digits(e.get("Id")):
             remap[e.get("Id")] = str(nxt); e.set("Id", str(nxt)); nxt += 1
     for e in new.iter("PointeeId"):
         if e.get("Value") in remap:
@@ -313,25 +362,40 @@ def import_track(root, src_track, name, returns_n):
     if envs is not None:
         for e in list(envs):
             envs.remove(e)
-    new.find("./TrackGroupId").set("Value", "-1")
+    _set(new, "./TrackGroupId", "-1")
     out = new.find("./DeviceChain/AudioOutputRouting")
     if out is not None:
-        out.find("./Target").set("Value", "AudioOut/Main")
+        _set(out, "./Target", "AudioOut/Main")
         for tag, val in (("UpperDisplayString", "Main"), ("LowerDisplayString", "")):
-            if out.find(f"./{tag}") is not None:
-                out.find(f"./{tag}").set("Value", val)
+            _set(out, f"./{tag}", val)
     sends = new.find("./DeviceChain/Mixer/Sends")
-    holders = sends.findall("./TrackSendHolder")
+    holders = sends.findall("./TrackSendHolder") if sends is not None else []
     while len(holders) > returns_n:
         sends.remove(holders.pop())
+    if sends is not None and not holders and returns_n:
+        # the original had no return tracks, so its track has no sends to copy: take this set's own (one per return)
+        donor = next((d for d in (t.findall("./DeviceChain/Mixer/Sends/TrackSendHolder") for t in tracks)
+                      if len(d) == returns_n), [])
+        holders = [copy.deepcopy(h) for h in donor[:1]]
+        for h in holders:
+            h_remap = {}
+            for e in h.iter():
+                if is_pointee(e.tag) and _digits(e.get("Id")):
+                    h_remap[e.get("Id")] = str(nxt); e.set("Id", str(nxt)); nxt += 1
+            for e in h.iter("PointeeId"):
+                if e.get("Value") in h_remap:
+                    e.set("Value", h_remap[e.get("Value")])
+            if h.get("Id") is not None:
+                h.set("Id", "0")
+            sends.append(h)
     while len(holders) < returns_n and holders:
         h = copy.deepcopy(holders[-1])
         if h.get("Id") is not None:
-            used_h = [int(x.get("Id")) for x in holders if (x.get("Id") or "").isdigit()]
+            used_h = [int(x.get("Id")) for x in holders if _digits(x.get("Id"))]
             h.set("Id", str(max(used_h) + 1 if used_h else len(holders)))
         h_remap = {}
         for e in h.iter():
-            if is_pointee(e.tag) and (e.get("Id") or "").isdigit():
+            if is_pointee(e.tag) and _digits(e.get("Id")):
                 h_remap[e.get("Id")] = str(nxt); e.set("Id", str(nxt)); nxt += 1
         for e in h.iter("PointeeId"):
             if e.get("Value") in h_remap:
@@ -339,37 +403,79 @@ def import_track(root, src_track, name, returns_n):
         sends.append(h); holders.append(h)
     for h in holders:
         s = h.find("./Send")
+        if s is None:
+            continue
         mn = s.find("./MidiControllerRange/Min")
-        s.find("./Manual").set("Value", mn.get("Value") if mn is not None else "0.0003162277571")
-    npi.set("Value", str(nxt))
+        _set(s, "./Manual", mn.get("Value") if mn is not None and mn.get("Value") else "0.0003162277571")
+    if npi is not None:
+        npi.set("Value", str(nxt))
     for tag in ("EffectiveName", "UserName"):
         e = new.find(f"./Name/{tag}")
         if e is not None:
             e.set("Value", name)
-    new.find("./DeviceChain/Mixer/Speaker/Manual").set("Value", "false")
+    _set(new, "./DeviceChain/Mixer/Speaker/Manual", "false")
     first_return = next((i for i, t in enumerate(tracks) if t.tag == "ReturnTrack"), len(tracks))
     tracks.insert(first_return, new)
     return new
 
 
 def place_clip(new_track, src_clip, kind, ls, w0, bars, a, b, nudge):
+    """Put a copy of the clip on the new track over bars a..b. False (nothing added) when the track has no clip
+    lane of that kind or the clip has no loop to set: a half-set clip would not open."""
+    ev = new_track.find(MAIN_MIDI if kind == "midi" else MAIN_AUDIO)
     c = copy.deepcopy(src_clip)
+    lp = c.find("./Loop")
+    if ev is None or lp is None or c.find("./CurrentStart") is None or c.find("./CurrentEnd") is None:
+        return False
     c.set("Id", "0")
     s0 = ls + w0
     L = bars * BPB
     a_b, b_b = (a - 1) * BPB + nudge, (b - 1) * BPB + nudge
     c.find("./CurrentStart").set("Value", repr(a_b)); c.find("./CurrentEnd").set("Value", repr(b_b))
     c.set("Time", repr(float(a_b)))                    # Live keeps a clip's Time equal to its start
-    lp = c.find("./Loop")
     for tag, val in (("LoopStart", s0), ("LoopEnd", s0 + L), ("StartRelative", 0.0), ("OutMarker", s0 + L),
                      ("HiddenLoopStart", s0), ("HiddenLoopEnd", s0 + L)):
-        if lp.find(f"./{tag}") is not None:
-            lp.find(f"./{tag}").set("Value", repr(float(val)))
-    lp.find("./LoopOn").set("Value", "true")
-    if c.find("./Disabled") is not None:
-        c.find("./Disabled").set("Value", "false")
-    ev = new_track.find(MAIN_MIDI if kind == "midi" else MAIN_AUDIO)
+        _set(lp, f"./{tag}", repr(float(val)))
+    _set(lp, "./LoopOn", "true")
+    _set(c, "./Disabled", "false")
     ev.append(c)
+    return True
+
+
+def _set(node, path, value):
+    """Set Value on a child when it is there (sets from other Live versions leave some of these out)."""
+    e = node.find(path)
+    if e is not None:
+        e.set("Value", value)
+
+
+def _digits(s):
+    """A whole number in plain digits (str.isdigit alone also says yes to "²", which int() cannot read)."""
+    return isinstance(s, str) and s.isascii() and s.isdigit()
+
+
+def _float(text):
+    """A finite number, or None for anything else (missing, not a number, NaN, inf)."""
+    try:
+        x = float(text)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def _source_of(oroot, b_):
+    """(track, clip) of a proposal in its original set, by the track's id (two tracks may share a name) and then
+    by name; (None, None) when either is gone."""
+    tracks = oroot.find(".//Tracks")
+    tracks = list(tracks) if tracks is not None else []
+    tag = "MidiClip" if b_["kind"] == "midi" else "AudioClip"
+    named = [t for t in tracks if v(t, "./Name/EffectiveName") == b_["track"]]
+    first = [t for t in named if b_.get("track_id") is not None and t.get("Id") == b_.get("track_id")]
+    for t in first + [t for t in named if t not in first]:
+        for c, wh in all_clips(t, tag):
+            if c.get("Id") == b_["clip"] and wh == b_["src"]:
+                return t, c
+    return None, None
 
 
 def main():
@@ -391,7 +497,8 @@ def main():
     for f in fs:
         print(f"  {f['id']:<10} {f['where']:<12} {f['track']}: {f['problem'].split(': ', 1)[-1][:110]}")
     if a.json:
-        Path(a.json).write_text(json.dumps({"tool": "borrow", "set": str(src), "findings": fs, "meta": meta}, indent=1, default=str), encoding="utf-8")
+        ATOMIC.write_text(a.json, json.dumps({"tool": "borrow", "set": str(src), "findings": fs, "meta": meta},
+                                             indent=1, default=str), backup=False)
     if a.plan:
         from hypnomix.workflow import plan as PL
         od = PL.scan_dir(a.plan if isinstance(a.plan, str) else None, src, " (borrow)")
@@ -405,7 +512,7 @@ def main():
         if not isinstance(info, dict):
             info = {}
         info.update(mode="set", mix=a.mix, borrow_from=meta["originals"])
-        sj.write_text(json.dumps(info, indent=1), encoding="utf-8")
+        ATOMIC.write_text(sj, json.dumps(info, indent=1), backup=False)    # whole or not at all: other tools read it
     if a.apply:
         if Path(a.apply).resolve() == src.resolve():
             sys.exit("refusing to overwrite the set; give a new file name")
@@ -414,36 +521,73 @@ def main():
         want = {x.strip() for x in (a.ids or "").split(",") if x.strip()}
         if not want:
             sys.exit("say which loops: --ids borrow-1,borrow-3 (none is added by default)")
+        unknown = sorted(want - {f["id"] for f in fs})
+        if unknown:                         # a mistyped id used to be passed over in silence: the set came out without it
+            sys.exit(f"no such loop: {', '.join(unknown)} (this run offers: {', '.join(f['id'] for f in fs) or 'none'}). "
+                     "Nothing was written.")
         tw = {}
         for it in a.tweak or []:
             fid, _, kv = it.partition(":")
-            tw[fid.strip()] = {k.strip(): float(x) for k, _, x in (p.partition("=") for p in kv.replace(" ", ",").split(",") if "=" in p)}
+            try:
+                tw[fid.strip()] = {k.strip(): int(float(x)) for k, _, x in
+                                   (p.partition("=") for p in kv.replace(" ", ",").split(",") if "=" in p)}
+            except (ValueError, OverflowError):
+                sys.exit(f'--tweak "{it}": the bars must be whole numbers, as in "borrow-2:a=17,b=33". Nothing was written.')
         tree = load(src); root = tree.getroot()
+        if root.find(".//Tracks") is None:
+            sys.exit(f"{src.name}: this set has no track list; nothing was written")
         returns_n = sum(1 for t in root.find(".//Tracks") if t.tag == "ReturnTrack")
-        made, done = {}, 0
+        made, spans, done, left = {}, {}, 0, []
+        originals_read = {}
         for f in fs:
             if f["id"] not in want:
                 continue
-            b_ = dict(f["borrow"]); b_.update({k: int(x) for k, x in tw.get(f["id"], {}).items() if k in ("a", "b")})
-            oroot = load(b_["orig"]).getroot()
-            st = next(t for t in oroot.find(".//Tracks") if v(t, "./Name/EffectiveName") == b_["track"])
-            sc = next(c for c, wh in all_clips(st, "MidiClip" if b_["kind"] == "midi" else "AudioClip")
-                      if c.get("Id") == b_["clip"] and wh == b_["src"])
-            key = (b_["orig"], b_["track"])
+            b_ = dict(f["borrow"]); b_.update({k: x for k, x in tw.get(f["id"], {}).items() if k in ("a", "b")})
+            if b_["a"] < 1 or b_["b"] <= b_["a"]:           # a clip that ends before it starts does not open
+                sys.exit(f"{f['id']}: bars a={b_['a']} b={b_['b']} are not a range (b must be after a, a at least 1). "
+                         "Nothing was written.")
+            if b_["orig"] not in originals_read:
+                originals_read[b_["orig"]] = load(b_["orig"]).getroot()
+            st, sc = _source_of(originals_read[b_["orig"]], b_)
+            if sc is None:
+                left.append(f["id"]); continue
+            # two loops from one original track that would overlap go on separate new tracks: one track cannot
+            # hold two clips over the same bars
+            n = 1
+            while any(b_["a"] < x1 and x0 < b_["b"] for x0, x1 in spans.get((b_["orig"], st.get("Id"), b_["track"], n), [])):
+                n += 1
+            key = (b_["orig"], st.get("Id"), b_["track"], n)
             if key not in made:
+                # every new track keeps the one name the fix step's structure check expects for this original track
                 made[key] = import_track(root, st, f"{b_['track']} (from original)", returns_n)
-            place_clip(made[key], sc, b_["kind"], b_["ls"], b_["w0"], b_["bars"], b_["a"], b_["b"], b_["nudge"])
+            if not place_clip(made[key], sc, b_["kind"], b_["ls"], b_["w0"], b_["bars"], b_["a"], b_["b"], b_["nudge"]):
+                left.append(f["id"]); continue
+            spans.setdefault(key, []).append((b_["a"], b_["b"]))
             done += 1
-        for t in made.values():   # clip ids unique per track
+        if left:
+            print(f"  not added (the clip is no longer in the original as it was scanned): {', '.join(left)}", file=sys.stderr)
+        if not done:
+            sys.exit("no loop could be added; nothing was written")
+        kept = 0
+        for t in list(made.values()):   # clip ids unique per track, clips in time order
             for path in (MAIN_AUDIO, MAIN_MIDI):
                 ev = t.find(path)
-                for i, c in enumerate(ev if ev is not None else []):
-                    c.set("Id", str(i))
+                if ev is None:
+                    continue
+                clips = sorted(ev, key=lambda c: _float(c.get("Time")) or 0.0)
+                for c in list(ev):
+                    ev.remove(c)
+                for i, c in enumerate(clips):
+                    c.set("Id", str(i)); ev.append(c)
+            if t.find(MAIN_AUDIO + "/AudioClip") is None and t.find(MAIN_MIDI + "/MidiClip") is None:
+                root.find(".//Tracks").remove(t)        # a track whose only loop could not be placed is not left behind
+            else:
+                kept += 1
         data = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
         from hypnomix.session import liveversion as LV
         LV.guard_write(root)                # refuses a set saved by a Live newer than the newest tested
         SIO.write_set(a.apply, data, source=src)
-        print(f"wrote {a.apply}: {done} loop(s) on {len(made)} new switched-off track(s)")
+        print(f"wrote {a.apply}: {done} loop(s) on {kept} new switched-off track(s)")
 
 
 if __name__ == "__main__":

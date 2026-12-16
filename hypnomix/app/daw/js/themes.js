@@ -158,11 +158,45 @@
 
   let popEl = null;
   let anchorEl = null;
+  let keepOpenOnLayoutSwitch = false;
   let zoomPopEl = null;
   let zoomAnchorEl = null;
 
+  /* DAW layout presets (Ableton, Logic, PT, GB, FL, REAPER) keep that DAW's own colors and accent, so Theme and
+     Accent picks only show in the HypnoDAW Native layout; UI Density, Zoom and Custom Colors apply in every layout. */
+  function activeLayout() {
+    const emu = (HX.emulator && typeof HX.emulator.get === 'function')
+      ? HX.emulator.get()
+      : (document.documentElement.dataset.emulator || 'default');
+    if (!emu || emu === 'default') return null;
+    const def = HX.emulator && typeof HX.emulator.getDef === 'function' ? HX.emulator.getDef(emu) : null;
+    return { id: emu, name: (def && def.name) || emu };
+  }
+
+  function syncLayoutNote() {
+    if (!popEl || typeof popEl.querySelector !== 'function') return;
+    const layout = activeLayout();
+    const note = popEl.querySelector('[data-theme-layout-note]');
+    if (note) {
+      note.hidden = !layout;
+      const txt = note.querySelector('[data-theme-layout-note-text]');
+      if (txt) {
+        txt.textContent = layout
+          ? 'Using ' + layout.name + ' layout colors. Theme and Accent picks are saved and show when Layout is HypnoDAW Native; UI Density still applies here.'
+          : '';
+      }
+    }
+    popEl.querySelectorAll('[data-theme-layout-locked]').forEach((box) => {
+      box.style.opacity = layout ? '0.6' : '';
+      box.title = layout ? 'Shows when Layout is HypnoDAW Native' : '';
+      if (layout) box.dataset.layoutLocked = layout.id;
+      else delete box.dataset.layoutLocked;
+    });
+  }
+
   function syncPopover() {
     if (!popEl) return;
+    syncLayoutNote();
     const curT = getTheme();
     const curS = getScheme();
     popEl.querySelectorAll('[data-theme-pick]').forEach((b) => {
@@ -254,6 +288,9 @@
         if (HX.S && HX.S.ui) HX.S.ui.scheme = def.scheme;
         writeStorage(SCHEME_KEY, def.scheme);
       }
+      if (HX.emulator && typeof HX.emulator.rememberThemeChoice === 'function') {
+        HX.emulator.rememberThemeChoice(next, def && def.scheme && SCHEME_IDS.has(def.scheme) ? def.scheme : null);
+      }
       if ((next === 'rainbow' || next === 'psychedelic') && typeof HX.setMeterStyle === 'function') {
         HX.setMeterStyle('rainbow');
       }
@@ -269,7 +306,10 @@
     const next = SCHEME_IDS.has(s) ? s : 'amber';
     document.documentElement.dataset.scheme = next;
     if (HX.S && HX.S.ui) HX.S.ui.scheme = next;
-    if (persist !== false) writeStorage(SCHEME_KEY, next);
+    if (persist !== false) {
+      writeStorage(SCHEME_KEY, next);
+      if (HX.emulator && typeof HX.emulator.rememberThemeChoice === 'function') HX.emulator.rememberThemeChoice(null, next);
+    }
     syncPopover();
     if (HX.emit) {
       HX.emit('scheme', next);
@@ -304,6 +344,61 @@
     el.setAttribute('aria-label', 'Theme and color scheme');
     el.hidden = true;
 
+    const note = document.createElement('div');
+    note.className = 'theme-pop-note';
+    note.dataset.themeLayoutNote = '1';
+    note.setAttribute('role', 'note');
+    note.hidden = true;
+    Object.assign(note.style, {
+      fontSize: '11.5px',
+      lineHeight: '1.4',
+      color: 'var(--tx1)',
+      background: 'var(--bg1)',
+      border: '1px solid var(--line2)',
+      borderLeft: '3px solid var(--acc)',
+      borderRadius: '6px',
+      padding: '7px 9px',
+      marginBottom: '8px',
+      maxWidth: '300px',
+      whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
+    });
+    const noteTxt = document.createElement('span');
+    noteTxt.dataset.themeLayoutNoteText = '1';
+    note.appendChild(noteTxt);
+    const noteBtn = document.createElement('button');
+    noteBtn.type = 'button';
+    noteBtn.className = 'scheme-chip';
+    noteBtn.dataset.themeUseNative = '1';
+    noteBtn.textContent = 'Switch Layout to HypnoDAW Native';
+    Object.assign(noteBtn.style, { display: 'block', marginTop: '6px', width: '100%' });
+    noteBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      keepOpenOnLayoutSwitch = true;
+      try {
+        if (HX.emulator && typeof HX.emulator.set === 'function') HX.emulator.set('default');
+      } finally {
+        keepOpenOnLayoutSwitch = false;
+      }
+      syncPopover();
+      /* The Native app bar has its own Theme button: stay open (so a theme can be picked right away) and move
+         next to that button once the app bar has reflowed. */
+      const reanchor = () => {
+        if (!popEl || popEl.hidden) return;
+        const nativeBtn = document.getElementById('btnTheme');
+        if (nativeBtn && nativeBtn.getClientRects().length && nativeBtn !== anchorEl) {
+          if (anchorEl) anchorEl.setAttribute('aria-expanded', 'false');
+          anchorEl = nativeBtn;
+          anchorEl.setAttribute('aria-expanded', 'true');
+        }
+        positionBox(popEl, anchorEl);
+      };
+      reanchor();
+      setTimeout(reanchor, 80);
+    });
+    note.appendChild(noteBtn);
+    el.appendChild(note);
+
     const tHead = document.createElement('div');
     tHead.className = 'theme-pop-h';
     tHead.textContent = 'Theme';
@@ -311,6 +406,7 @@
 
     const tList = document.createElement('div');
     tList.className = 'theme-pop-list';
+    tList.dataset.themeLayoutLocked = 'theme';
     THEMES.forEach((t) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -343,6 +439,7 @@
 
     const sGrid = document.createElement('div');
     sGrid.className = 'theme-pop-swatches';
+    sGrid.dataset.themeLayoutLocked = 'accent';
     SCHEMES.forEach((s) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -567,25 +664,71 @@
     box.style.top = top + 'px';
     box.style.right = right + 'px';
     box.style.left = '';
+    box.style.maxHeight = '';
     const br = box.getBoundingClientRect ? box.getBoundingClientRect() : null;
     if (br) {
       if (br.left < 8) {
         box.style.right = '';
         box.style.left = '8px';
+      } else if (br.right > vw - 8) {
+        box.style.right = '8px';
       }
       if (br.bottom > vh - 12) {
-        box.style.top = Math.max(8, Math.round(vh - br.height - 12)) + 'px';
+        /* Prefer staying below the button and scrolling inside the box, so it never covers the button that
+           opened it; only slide it up when there is too little room below for a usable list. */
+        const below = Math.floor(vh - top - 12);
+        if (below >= 280) {
+          box.style.maxHeight = below + 'px';
+          box.style.overflowY = 'auto';
+        } else {
+          box.style.top = Math.max(8, Math.round(vh - Math.min(br.height, vh - 20) - 12)) + 'px';
+          box.style.maxHeight = Math.max(120, vh - 20) + 'px';
+          box.style.overflowY = 'auto';
+        }
       }
+    }
+  }
+
+  /* A Theme or Zoom button stops its click from reaching the document, so close the app bar's other open
+     menus (File, Edit, Layout, Tools, Help…) here, or two menus would sit on top of each other. */
+  function closeTopMenus(anchor) {
+    /* Opened from a toolbar's More ▾ folder: close that folder (as picking any of its items does), or it stays
+       open behind the popover and the first Escape only closes the folder. positionBox then places the popover
+       under the More ▾ button. */
+    const morePop = anchor && anchor.closest ? anchor.closest('.hx-more-pop') : null;
+    if (morePop && !morePop.hidden) {
+      morePop.hidden = true;
+      const wrap = morePop.closest ? morePop.closest('.hx-more-wrap') : null;
+      const moreBtn = wrap && wrap.querySelector ? wrap.querySelector('.hx-more-btn') : null;
+      if (moreBtn) {
+        moreBtn.classList.remove('on');
+        moreBtn.setAttribute('aria-expanded', 'false');
+      }
+    }
+    if (HX.emulator && typeof HX.emulator.closeMenu === 'function') {
+      const emuPop = document.getElementById('emulatorPop');
+      if (emuPop && !emuPop.hidden) HX.emulator.closeMenu(false);
+    }
+    if (typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.top-pop:not([hidden])').forEach((p) => {
+        p.hidden = true;
+        const wrap = p.closest ? p.closest('.top-menu') : null;
+        const btn = wrap && wrap.querySelector ? wrap.querySelector('.top-menu-btn') : null;
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+      });
     }
   }
 
   function openPopover(anchor) {
     closeZoomPopover(false);
+    closeTopMenus(anchor);
     const el = ensurePopover();
+    if (anchorEl && anchorEl !== anchor) anchorEl.setAttribute('aria-expanded', 'false');
     anchorEl = anchor || document.getElementById('btnTheme');
     syncPopover();
     el.hidden = false;
     positionBox(el, anchorEl);
+    el.scrollTop = 0;   /* always open at the top, where the layout note is */
     if (anchorEl) anchorEl.setAttribute('aria-expanded', 'true');
   }
 
@@ -597,7 +740,9 @@
 
   function openZoomPopover(anchor) {
     closePopover(false);
+    closeTopMenus(anchor);
     const el = ensureZoomPopover();
+    if (zoomAnchorEl && zoomAnchorEl !== anchor) zoomAnchorEl.setAttribute('aria-expanded', 'false');
     zoomAnchorEl = anchor || document.getElementById('btnZoom');
     syncZoomPopover();
     el.hidden = false;
@@ -651,6 +796,8 @@
     }
   });
 
+  /* Capture phase: many app bar and layout control bar buttons stop their clicks from bubbling, and a click on
+     any of them must still close these popovers. */
   document.addEventListener('click', (e) => {
     if (popEl && !popEl.hidden && !popEl.contains(e.target) && !(anchorEl && anchorEl.contains(e.target))) {
       closePopover(false);
@@ -658,11 +805,32 @@
     if (zoomPopEl && !zoomPopEl.hidden && !zoomPopEl.contains(e.target) && !(zoomAnchorEl && zoomAnchorEl.contains(e.target))) {
       closeZoomPopover(false);
     }
+  }, true);
+
+  /* Keep an open popover inside the window when the window is resized */
+  let resizeQueued = false;
+  window.addEventListener('resize', () => {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    const run = () => {
+      resizeQueued = false;
+      if (popEl && !popEl.hidden) positionBox(popEl, anchorEl);
+      if (zoomPopEl && !zoomPopEl.hidden) positionBox(zoomPopEl, zoomAnchorEl);
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+    else run();
   });
 
   if (HX.on) {
     HX.on('scale', syncZoomPopover);
     HX.on('zoom', syncZoomPopover);
+    HX.on('emulator', () => {
+      syncPopover();
+      /* the layout's app bar and HypnoDAW Native's put the Theme / Zoom buttons in different places */
+      if (keepOpenOnLayoutSwitch) return;
+      if (popEl && !popEl.hidden) closePopover(false);
+      if (zoomPopEl && !zoomPopEl.hidden) closeZoomPopover(false);
+    });
   }
 
   window.addEventListener('storage', (e) => {
@@ -728,6 +896,7 @@
     openPopover,
     closePopover,
     togglePopover,
+    syncPopover,
     bindButton,
     openZoomPopover,
     closeZoomPopover,

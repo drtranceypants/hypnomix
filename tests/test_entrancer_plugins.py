@@ -340,7 +340,7 @@ class TestEntrancerWiki(unittest.TestCase):
         for header in ("title: The Entrancer", "group: Tools", "teaser:"):
             self.assertIn(header, text)
         for platform_ref in (
-            "HypnoMix Studio",
+            "HypnoDAW",
             "Ableton Live",
             "Max for Live",
             "hypnomix_entrancer.jsfx",

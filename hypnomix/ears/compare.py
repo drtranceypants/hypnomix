@@ -179,20 +179,12 @@ def to_db(p, floor_rel=1e-7):
     return 10 * np.log10(p + floor_rel * tot + 1e-20)
 
 
-def true_peak(y, sr, chunk_s=20.0, pad=2048):
-    """dBTP like `dsp.true_peak` (4x oversampling), but one stretch at a time, so a long song does not need a copy of
-    itself four times over in memory. Each stretch is read with a little extra either side and only its own part counts,
-    so the filter's edges never make a peak."""
-    from scipy.signal import resample_poly
-    if sr >= 176400:
-        return dsp.true_peak(y, sr)
-    n, c = len(y), int(chunk_s * sr)
-    best = 0.0
-    for a in range(0, n, c):
-        lo, hi = max(0, a - pad), min(n, a + c + pad)
-        up = resample_poly(y[lo:hi], 4, 1, axis=0)
-        best = max(best, float(np.max(np.abs(up[(a - lo) * 4:(min(n, a + c) - lo) * 4]))))
-    return float(20 * np.log10(max(best, 1e-12)))
+def true_peak(y, sr, chunk_s=None, pad=2048):
+    """dBTP (4x oversampling) of a whole song without a copy of itself four times over in memory: `dsp.true_peak`, which
+    screens a long song and oversamples only the stretches that can hold the peak (the same number as oversampling all
+    of it 20 s at a time, as this did itself before, in a fraction of the time). `chunk_s` given by hand asks for that
+    plain pass, that many seconds at a time."""
+    return dsp.true_peak(y, sr, chunk_s=chunk_s, pad=pad)
 
 
 class Take:

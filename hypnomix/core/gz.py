@@ -6,6 +6,9 @@ cannot fill the memory of the app or a tool.
 
     from hypnomix.core.gz import read_gz
     root = ET.fromstring(read_gz(path))        # the same bytes as gzip.open(path).read()
+
+    for chunk in iter_gz(path):                # the same bytes a megabyte at a time, with the same cap
+        ...
 """
 import gzip
 
@@ -22,13 +25,35 @@ def _size_text(n):
     return f"{n} bytes"
 
 
+def _too_big(cap):
+    return ValueError(f"this file unpacks to more than {_size_text(cap)}: it is not a project HypnoMix will open")
+
+
+def iter_gz(path, cap=CAP, chunk=CHUNK):
+    """The unpacked bytes of a gzip file, `chunk` bytes at a time, for a reader that does not need them all at once
+    (a check that the XML is well formed). The same cap and the same errors as read_gz, with one megabyte in memory."""
+    total = 0
+    with gzip.open(path, "rb") as fh:
+        while True:
+            part = fh.read(chunk)
+            if not part:
+                return
+            total += len(part)
+            if total > cap:
+                raise _too_big(cap)
+            yield part
+
+
 def read_gz(path, cap=CAP):
     """The unpacked bytes of a gzip file, read in chunks. Raises ValueError ("this file unpacks to more than N: it is
-    not a project HypnoMix will open") past `cap` bytes; a file that is not gzip raises what gzip raises (OSError).
+    not a project HypnoMix will open") past `cap` bytes. A file that is not gzip raises what gzip raises
+    (gzip.BadGzipFile, an OSError); one that stops before its end raises EOFError and one with damaged bytes
+    zlib.error, also as gzip does (cli.main and session.check tell the three apart).
 
     Memory: up to SOFT (128 MB) the chunks are kept as they come. Past that the chunks are dropped and the rest is only
     counted, so a file that unpacks past the cap is refused with a small footprint; a big but allowed file is read
-    a second time to keep it."""
+    a second time to keep it, into one block of the size just counted (a plain read() gathers pieces and joins them,
+    which needs the file twice over for a moment: 589 MB against 296 MB for a set that unpacks to 294 MB)."""
     soft = min(cap, SOFT)
     out, total = [], 0
     with gzip.open(path, "rb") as fh:
@@ -49,6 +74,9 @@ def read_gz(path, cap=CAP):
             if total > cap:
                 break
     if total > cap:
-        raise ValueError(f"this file unpacks to more than {_size_text(cap)}: it is not a project HypnoMix will open")
+        raise _too_big(cap)
     with gzip.open(path, "rb") as fh:                       # allowed and large: read it again, keeping it
-        return fh.read()
+        data = fh.read(total)
+        if fh.read(1):                                      # it grew between the two reads: count it again
+            data = None
+    return read_gz(path, cap) if data is None else data

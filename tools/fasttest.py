@@ -10,7 +10,7 @@
     python tools/fasttest.py --runner unittest    use unittest (the default is pytest when it is installed)
     python tools/fasttest.py --shard 2/3          the second of three fixed slices (CI runs one slice per job)
     python tools/fasttest.py --shuffle 1234       files dealt into groups in a random order fixed by the seed (catches order coupling)
-    python tools/fasttest.py --file-timeout 120   stop a test file that runs longer than 120 s (default 300), and go on
+    python tools/fasttest.py --file-timeout 120   stop a test file that runs longer than 120 s (default 300; 420 on Windows), and go on
 
 How it works. The test FILES are dealt into groups so that each group should take about the same time (the times are in
 tests/.durations.json; a file without one gets the median). Every group is its own child process with its OWN scratch
@@ -23,6 +23,14 @@ makes that safe: a process keeps what it compiled in memory and writes it when i
 entry another process wrote first, and numba itself writes each file through a temporary name and a rename, so a reader never
 sees half a file. The first run compiles (librosa needs 15 s or more); later runs load the result. Matplotlib's font cache
 (MPLCONFIGDIR) is kept there too: with a fresh HOME per group every child process would otherwise rebuild it (10 s or more).
+
+WINDOWS. Twice in the 2.0.6 CI a Windows child died with an access violation (exit 3221225477, 0xC0000005) inside numba's
+gufunc.py, while test_tempo.py's CLI runs tracked beats (librosa) in three parallel groups at once. On Windows each group
+therefore gets its OWN numba cache folder (one per group slot, g1, g2, ..., kept between runs; a group's re-runs and the
+serial files run one at a time and use their slot's folder), so two processes never compile into the same cache files, and
+numba, OpenMP, OpenBLAS and MKL each use one thread (unless you set NUMBA_NUM_THREADS, OMP_NUM_THREADS, ... yourself), so
+three groups do not each start a thread pool per core. Windows runners are also slower: a file may run 420 s there
+(300 s elsewhere) before --file-timeout stops it.
 
 CRASH FORENSICS. Every child runs with PYTHONFAULTHANDLER=1 (a segfault or abort prints every thread's Python stack) and
 unbuffered output. When a group's child dies before its summary (a native crash, an abort, os._exit, or a file stopped by
@@ -63,6 +71,9 @@ SERIAL = {
 }
 
 DEFAULT_BASE = "origin/main"
+WINDOWS = sys.platform == "win32"
+# Thread pools that each parallel group would otherwise size to every core (set only when not set already, on Windows).
+ONE_THREAD = ("NUMBA_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 
 
 def log(msg):
@@ -198,7 +209,17 @@ class Group:
         return out
 
 
-def child_env(scratch, numba_dir, mpl_dir):
+def group_numba_dir(numba_dir, name, windows=WINDOWS):
+    """The numba cache folder a group's children use. Shared by every group except on Windows, where each group slot
+    (g1, g2, ..., serial) has its own: a re-run group ("g2r1") runs after its group died, never beside it, so it uses
+    that group's folder, and the serial files run one at a time, so they share one."""
+    if not windows:
+        return numba_dir
+    m = re.match(r"(g\d+|serial)", name or "")
+    return numba_dir / "groups" / (m.group(1) if m else re.sub(r"[^\w-]", "_", name or "g"))
+
+
+def child_env(scratch, numba_dir, mpl_dir, windows=WINDOWS):
     env = dict(os.environ)
     for k in ("HYPNOMIX_TESTS_ROOT", "HYPNOMIX_USER_HOME", "HYPNOMIX_OUT"):
         env.pop(k, None)
@@ -212,6 +233,12 @@ def child_env(scratch, numba_dir, mpl_dir):
                # a native crash (segfault, abort) prints every thread's Python stack instead of nothing, and nothing the
                # child printed before it died is lost in a buffer: the log then names the test that was running
                PYTHONFAULTHANDLER="1", PYTHONUNBUFFERED="1")
+    if windows:
+        # several groups each compiling and running numba/OpenMP code with a thread per core is where the Windows
+        # access violations (0xC0000005 in numba's gufunc.py) came from: one thread each, unless the caller chose
+        for k in ONE_THREAD:
+            if not env.get(k):
+                env[k] = "1"
     return env
 
 
@@ -225,7 +252,9 @@ def command(runner, files):
 # what the runner prints as a test STARTS (before its result): the file a dead or hung child was running
 PYTEST_START = re.compile(r"^(tests/test_\w+\.py)::\S")
 PYTEST_DONE = re.compile(r"^=+ .*\b(?:passed|failed|error|errors|skipped|deselected|no tests ran)\b.* in [\d.]+s")
-FILE_TIMEOUT = 300.0          # --file-timeout: seconds one test file may run before the child is stopped
+# --file-timeout: seconds one test file may run before the child is stopped. Windows runners are slower: test_create_fx.py
+# took 295.9 s of the 300 there in the 2.0.6 CI while passing, so Windows gets more room.
+FILE_TIMEOUT = 420.0 if WINDOWS else 300.0
 # Files that are long by design (thousands of real requests): their own limit, never lower than --file-timeout.
 # The API fuzz takes ~85 s on a macOS runner and over 300 s on a Windows one.
 FILE_TIMEOUT_AT_LEAST = {"test_api_fuzz_and_auth_v170.py": 900.0}
@@ -324,7 +353,9 @@ def handle_death(g, runner, scratch_root, numba_dir, progress, total, done_files
 def run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_files, file_timeout=FILE_TIMEOUT, depth=0):
     scratch = scratch_root / g.name
     scratch.mkdir(parents=True, exist_ok=True)
-    env = child_env(scratch, numba_dir, numba_dir.parent / "matplotlib")
+    own_numba = group_numba_dir(numba_dir, g.name)
+    own_numba.mkdir(parents=True, exist_ok=True)
+    env = child_env(scratch, own_numba, numba_dir.parent / "matplotlib")
     g.logfile = scratch / "output.log"
     t0 = time.time()
     cur, cur_t = None, t0

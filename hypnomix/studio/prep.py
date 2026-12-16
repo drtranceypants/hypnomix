@@ -34,7 +34,7 @@ from hypnomix.core import dsp
 from hypnomix.core.paths import out as out_dir
 from hypnomix.engineer import roles
 
-ORDER = ["kick", "snare", "toms", "hats", "overheads", "drums", "bass", "guitar", "keys", "synth", "brass", "pad",
+ORDER = ["kick", "snare", "toms", "hats", "overheads", "drums", "bass", "guitar", "keys", "synth", "brass", "strings", "pad",
          "other", "fx", "backing_vocal", "lead_vocal"]
 VOCAL = {"lead_vocal", "backing_vocal"}
 DRUMS = {"kick", "snare", "toms", "hats", "overheads", "drums"}
@@ -122,6 +122,8 @@ def lpc_residual(m, order=16, block=2048):
     from scipy.linalg import solve_toeplitz
     from scipy.signal import lfilter
     e = np.zeros_like(m)
+    if len(m) < block:                          # under one analysis window (46 ms at 44.1 kHz): nothing to predict from
+        return e
     hop = block // 2
     win = np.hanning(block)
     norm = np.zeros_like(m)
@@ -185,6 +187,8 @@ def declick(y, sr, log, sensitivity=8.0):
 
 
 def deplosive(y, sr, log, cutoff=150):
+    if len(y) < 10 * max(1, int(0.02 * sr)):    # under ten 20 ms blocks nothing is ever judged a burst (and the
+        return y                                # filter below cannot run on a handful of samples)
     low = sosfiltfilt(dsp.lowpass(cutoff, sr, 2), y, axis=0)
     bl = dsp.block_rms_db(low, sr, 0.02)
     ball = dsp.block_rms_db(y, sr, 0.02)
@@ -269,9 +273,11 @@ def strip_silence(y, sr, log, hold_ms=400, pre_ms=30, post_ms=200, fade_ms=10):
 
 
 def edge_fades(y, sr, fin_ms=5, fout_ms=50):
-    a, b = int(fin_ms / 1000 * sr), int(fout_ms / 1000 * sr)
-    y[:a] *= np.linspace(0, 1, a)[:, None]
-    y[-b:] *= np.linspace(1, 0, b)[:, None]
+    a, b = min(int(fin_ms / 1000 * sr), len(y)), min(int(fout_ms / 1000 * sr), len(y))   # never longer than the clip
+    if a:
+        y[:a] *= np.linspace(0, 1, a)[:, None]
+    if b:
+        y[-b:] *= np.linspace(1, 0, b)[:, None]
     return y
 
 
@@ -330,12 +336,13 @@ def prep_stem(name, y, sr, role, opts):
         log.append("mono: left and right were identical, saved as a mono file")
     if not opts.get("keep_levels") and on("gain"):
         L = dsp.active_lufs(y, sr)
-        g = -20 - L
-        pk = dsp.sample_peak(y) + g
-        if pk > -3:
-            g -= pk + 3
-        y = y * dsp.undb(g)
-        log.append(f"gain: {g:+.1f} dB (≈ -20 LUFS while playing, peaks ≤ -3 dBFS)")
+        if L > -70.0:                          # silence has no level to set (it used to be "raised" 50 dB)
+            g = -20 - L
+            pk = dsp.sample_peak(y) + g
+            if pk > -3:
+                g -= pk + 3
+            y = y * dsp.undb(g)
+            log.append(f"gain: {g:+.1f} dB (≈ -20 LUFS while playing, peaks ≤ -3 dBFS)")
     return y, log
 
 
@@ -352,11 +359,13 @@ def prep(folder, outdir=None, **opts):
             print(f"  skipping silent {p.name}", file=sys.stderr)
             continue
         loaded.append((p.stem, y))
+    if not loaded:
+        sys.exit(f"no audio files with sound in {folder}")
     n = max(len(y) for _, y in loaded)
     od = out_at(outdir, "prep", Path(folder).resolve().name)
     od.mkdir(parents=True, exist_ok=True)
     roles_of = roles.classify_all(loaded, sr)
-    order = sorted(loaded, key=lambda t: (ORDER.index(roles_of[t[0]][0]), t[0].lower()))
+    order = sorted(loaded, key=lambda t: (ORDER.index(roles_of[t[0]][0]) if roles_of[t[0]][0] in ORDER else len(ORDER), t[0].lower()))
     report = [f"# Prep report: {Path(folder).name}", "",
               f"{len(order)} stems → {sr} Hz, 24-bit, all {n / sr:.1f} s from the same start.", ""]
     out = []
@@ -405,6 +414,8 @@ def plan(folder, plan_dir=None, **opts):
         y, sr = dsp.load(p)
         if np.max(np.abs(y)) >= 1e-5:
             loaded.append((p, y, sr))
+    if not loaded:
+        sys.exit(f"no audio files with sound in {folder}")
     roles_of = roles.classify_all([(p.stem, y) for p, y, _ in loaded], loaded[0][2])
     findings, notes = [], []
     for p, y, sr in loaded:

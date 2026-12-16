@@ -21,7 +21,8 @@ grep -q "__version__ = \"$vre\"" hypnomix/__init__.py || { say "   hypnomix/__in
 grep -q "\"version\": \"$vre\"" .claude-plugin/plugin.json || { say "   .claude-plugin/plugin.json does not say $ver"; fail=1; }
 grep -q "^## \[$vre\]" CHANGELOG.md || { say "   CHANGELOG.md has no [$ver] section"; fail=1; }
 # the newest released section of the changelog is this one (an older number above it means the new notes went to the wrong place)
-newest="$(grep -E '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md | head -1 | sed -E 's/^## \[([^]]+)\].*/\1/')"
+# (grep -m1, not grep | head: under pipefail a grep cut off by head, or no section at all, would end the script unsaid)
+newest="$(grep -m1 -E '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md | sed -E 's/^## \[([^]]+)\].*/\1/' || true)"
 [[ "$newest" == "$ver" ]] || { say "   CHANGELOG.md: the newest released section is [$newest], not [$ver]"; fail=1; }
 # the README's release notes name this version
 grep -q "^## What's new in v$vre\b" README.md || { say "   README.md has no \"## What's new in v$ver\" section"; fail=1; }
@@ -38,7 +39,7 @@ if [[ -f packaging/windows/build.ps1 ]]; then
   grep -q 'pyproject.toml' packaging/windows/build.ps1 || { say "   packaging/windows/build.ps1 no longer reads the version from pyproject.toml"; fail=1; }
 fi
 if [[ -f packaging/windows/hypnomix.iss ]]; then
-  iss="$(sed -n 's/^ *#define AppVersion "\(.*\)"/\1/p' packaging/windows/hypnomix.iss | head -1)"
+  iss="$(sed -n 's/^ *#define AppVersion "\(.*\)"/\1/p' packaging/windows/hypnomix.iss | head -1 || true)"
   [[ -z "$iss" || "$iss" == "0.0.0" || "$iss" == "$ver" ]] || { say "   packaging/windows/hypnomix.iss defaults AppVersion to $iss (build.ps1 passes the real one: keep 0.0.0)"; fail=1; }
 fi
 if (( only_versions )); then

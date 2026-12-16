@@ -11,7 +11,7 @@ Note: once unrolled, editing "the loop" in Live no longer changes every pass: ea
 
 Usage:  hypnomix unroll SET.als --track NAME [--track …] --apply NEW.als [--at BAR]   (only the clip playing at BAR)
 """
-import argparse, copy, gzip, os, sys
+import argparse, copy, gzip, math, os, sys
 from hypnomix.core.gz import read_gz
 from hypnomix.core import safeio as SIO
 import xml.etree.ElementTree as ET
@@ -30,11 +30,16 @@ def _set(el, path, val):
 
 def passes(c, tempo):
     """[(arrangement start, arrangement end, content start, content end)] for a looped clip. Content positions are
-    in the clip's own units (beats; seconds for an unwarped audio clip)."""
+    in the clip's own units (beats; seconds for an unwarped audio clip). [] for a clip whose numbers cannot be
+    unrolled (a damaged value, a start marker at or past the loop's end): a pass is never given a length of zero or
+    less, which Live would read as a broken clip."""
     cs, ce = float(v(c, "./CurrentStart")), float(v(c, "./CurrentEnd"))
     ls, le = float(v(c, "./Loop/LoopStart")), float(v(c, "./Loop/LoopEnd"))
     rel = float(v(c, "./Loop/StartRelative") or 0)
-    per = 1.0 if (c.tag == "MidiClip" or v(c, "./IsWarped") == "true") else 60.0 / tempo   # content units per beat
+    warped = c.tag == "MidiClip" or v(c, "./IsWarped") == "true"
+    if not all(math.isfinite(z) for z in (cs, ce, ls, le, rel)) or (not warped and not (tempo and tempo > 0)):
+        return []
+    per = 1.0 if warped else 60.0 / tempo                  # content units per beat
     L = le - ls
     if L <= 0:
         return [(cs, ce, ls + rel, ls + rel + (ce - cs) * per)]
@@ -42,6 +47,8 @@ def passes(c, tempo):
     while x < ce - 1e-9 and len(out) < 10000:
         avail = le - pos                                   # content left before the loop wraps
         dur = min((ce - x), avail / per)
+        if dur <= 1e-9:
+            return []
         out.append((x, x + dur, pos, pos + dur * per))
         x += dur
         pos = ls
@@ -49,8 +56,15 @@ def passes(c, tempo):
 
 
 def unroll_clip(events, c, tempo):
-    """Replace looped clip `c` (inside `events`) with its passes. Returns the new clip elements."""
-    ps = passes(c, tempo)
+    """Replace looped clip `c` (inside `events`) with its passes. Returns the new clip elements. A clip that cannot
+    be unrolled whole (damaged numbers, or more passes than can be written) is left exactly as it is: [c]."""
+    try:
+        ps = passes(c, tempo)
+        whole = bool(ps) and ps[-1][1] >= float(v(c, "./CurrentEnd")) - 1e-6
+    except (TypeError, ValueError):
+        ps, whole = [], False
+    if not whole:                                          # never write half of a clip and drop the rest of it
+        return [c]
     ids = [int(x.get("Id")) for x in events if (x.get("Id") or "").isdigit()]
     nid = max(ids + [-1]) + 1
     new = []
@@ -96,23 +110,43 @@ def main():
     if not os.environ.get("HYPNOMIX_ALLOW_TMP_SET") and Path(a.apply).resolve().parent != src.resolve().parent:
         sys.exit(f"write the new set in the same folder as the original ({src.resolve().parent})")
     root = ET.fromstring(read_gz(src))
-    tempo = float(v(root, ".//Tempo/Manual"))
+    LV.guard_write(root)                # refuses a set saved by a Live newer than the newest tested (said first)
+    try:
+        tempo = float(v(root, ".//Tempo/Manual"))
+    except (TypeError, ValueError):
+        tempo = float("nan")
+    if not math.isfinite(tempo) or tempo <= 0:
+        sys.exit(f"{src.name}: no usable tempo in this set (missing, or not a positive number); nothing was written")
+    tracks = root.find(".//Tracks")
+    if tracks is None:
+        sys.exit(f"{src.name}: no tracks in this file (is it a Live set?); nothing was written")
+    names = [v(t, "./Name/EffectiveName") for t in tracks]
+    unknown = [x for x in a.track if x not in names]
+    if unknown:                         # said, not refused: the copy is still written (other tools rely on that)
+        print(f"note: no track called {', '.join(repr(x) for x in unknown)} in {src.name}. "
+              f"Tracks: {', '.join(str(x) for x in names if x)}", file=sys.stderr)
     n = 0
-    for t in root.find(".//Tracks"):
+    for t in tracks:
         if v(t, "./Name/EffectiveName") not in a.track:
             continue
         lane, cl = looped_clips(t)
         for c in cl:
+            try:
+                c_start, c_end = float(v(c, "./CurrentStart")), float(v(c, "./CurrentEnd"))
+            except (TypeError, ValueError):
+                continue                                   # a clip with no readable position is left as it is
             if a.at is not None:
                 b = (a.at - 1) * 4
-                if not (float(v(c, "./CurrentStart")) <= b < float(v(c, "./CurrentEnd"))):
+                if not (c_start <= b < c_end):
                     continue
-            k = len(unroll_clip(lane, c, tempo))
-            print(f"{v(t, './Name/EffectiveName')}: a looped clip at bar {float(v(c, './CurrentStart')) / 4 + 1:g} -> {k} copies")
+            new = unroll_clip(lane, c, tempo)
+            if len(new) == 1 and new[0] is c:
+                print(f"{v(t, './Name/EffectiveName')}: the looped clip at bar {c_start / 4 + 1:g} was left as it is "
+                      "(its loop values cannot be unrolled safely)")
+                continue
+            print(f"{v(t, './Name/EffectiveName')}: a looped clip at bar {c_start / 4 + 1:g} -> {len(new)} copies")
             n += 1
     data = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
-    from hypnomix.session import liveversion as LV
-    LV.guard_write(root)                # refuses a set saved by a Live newer than the newest tested
     SIO.write_set(a.apply, data, source=src)
     print(f"wrote {a.apply}: {n} clip(s) unrolled (editing the loop in Live no longer changes every pass)")
 

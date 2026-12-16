@@ -111,8 +111,10 @@ if ($NativePluginsDir -and (Test-Path $NativePluginsDir -PathType Container)) {
   Write-Host "-- staging native plug-ins from $NativePluginsDir"
   $PlugDst = "$App\HypnoMix Plugins"
   $Staged = 0
+  # ._X.clap is a Mac AppleDouble sidecar (a folder copied from a Mac), not a plug-in
   $Items = Get-ChildItem -Path $NativePluginsDir -Force | Where-Object {
-    $_.Extension -in @(".clap", ".vst3", ".lv2", ".dll") -or $_.Name -in @("hypnomix-mrt3d.exe", "hypnomix-mrt3d")
+    (-not $_.Name.StartsWith("._")) -and
+    ($_.Extension -in @(".clap", ".vst3", ".lv2", ".dll") -or $_.Name -in @("hypnomix-mrt3d.exe", "hypnomix-mrt3d"))
   }
   foreach ($Item in $Items) {
     New-Item -ItemType Directory -Force -Path $PlugDst | Out-Null
@@ -129,6 +131,17 @@ if ($NativePluginsDir -and (Test-Path $NativePluginsDir -PathType Container)) {
 } elseif ($NativePluginsDir) {
   Write-Host "-- native plug-ins directory '$NativePluginsDir' not found; skipping native plug-ins staging"
 }
+
+Write-Host "-- removing Mac leftovers (._* AppleDouble, .DS_Store, __MACOSX) from the install folder"
+# Engine kits and plug-in folders packed on a Mac can carry them; on Windows they are junk files the installer would copy
+# (a "._x.dll" even looks like a library to a plug-in scan). Folders first, so nothing inside them is walked twice.
+Get-ChildItem -Path $App -Recurse -Force -Directory -Filter "__MACOSX" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+Get-ChildItem -Path $App -Recurse -Force -ErrorAction SilentlyContinue |
+  Where-Object { $_.Name.StartsWith("._") -or $_.Name -eq ".DS_Store" } |
+  Sort-Object { $_.FullName.Length } -Descending | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+$Left = @(Get-ChildItem -Path $App -Recurse -Force -ErrorAction SilentlyContinue |
+  Where-Object { $_.Name.StartsWith("._") -or $_.Name -eq ".DS_Store" -or $_.Name -eq "__MACOSX" })
+if ($Left.Count) { throw "Mac leftovers still in the install folder, e.g. $($Left[0].FullName)" }
 
 Write-Host "-- installer (Inno Setup)"
 $Iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source

@@ -10,6 +10,9 @@ Prevents regressions like:
     (document.elementFromPoint) in any view (Arrange, Session, Mixer, Review, DJ, Looper, Remix), any of the 7 layouts,
     any named size (Compact, Comfortable, Large, Extra Large), Simple or Advanced mode, at 1024x768, 1280x800 and 1440x900
   - Button text cut off anywhere on the page in those same states
+  - Any of that in the four desktop window sizes (1024x768, 1280x800, 1440x900, 1920x1080) x all 7 views x Simple and
+    Advanced x the four themes (Dark, Light, Paper, Session-Classic), or in any of the 7 layouts in a 1920x1080 window;
+    a theme, mode or window size that was asked for and did not take effect; two themes that look the same
   - A DAW layout's HypnoDAW app bar repeating a control the layout's own control bar already has (Ableton's
     Arrangement/Session, Logic/REAPER Mixer, FL Playlist/Rack/Mixer, Save/Export already in File), any view or core
     HypnoDAW button (Settings, File, Edit, Layout, Tools, Help, Scan, Theme, Zoom, Assistant) not reachable, or the bar
@@ -50,6 +53,10 @@ CHROME_VIEWPORTS = (
     (1440, 900),
 )
 GB_VIEWS = ("arrange", "review", "dj", "looper", "remix")   # GB-style has no Session or Mixer view
+# The four desktop window sizes x every view x Simple and Advanced x every theme (the desktop matrix below)
+DESKTOP_VIEWPORTS = CHROME_VIEWPORTS + ((1920, 1080),)
+ALL_THEMES = ("dark", "light", "paper", "session-classic")
+LAYOUT_MODES = ("simple", "advanced")
 # The view switches each layout's own control bar already has; the HypnoDAW app bar above it must not repeat them
 OWN_VIEW_SWITCHES = {
     "ableton": {"arrange": "#btnAblArrange", "session": "#btnAblSession"},
@@ -547,6 +554,146 @@ class DawUiFullMatrixBrowserChecks(unittest.TestCase):
             f"UI chrome matrix defects: {len(all_issues)} in {states} states across {ran_engines}; {len(uniq)} distinct:\n"
             + "\n".join(str(x) for x in list(uniq.values())[:40]),
         )
+
+    # ── Desktop matrix: 4 window sizes x 7 views x Simple and Advanced x 4 themes, every engine ──
+    _APPLIED_JS = """() => ({
+        theme: document.documentElement.dataset.theme || '',
+        mode: document.documentElement.dataset.layoutMode || (window.HX && HX.layoutMode ? HX.layoutMode.get() : ''),
+        bg: getComputedStyle(document.body).backgroundColor,
+        ink: getComputedStyle(document.body).color,
+        vw: innerWidth, vh: innerHeight,
+        tall: document.documentElement.scrollHeight,
+    })"""
+
+    def _engine_browsers(self, p):
+        """(engine name, launched browser) for every engine asked for. Chromium, and every engine in CI, must launch."""
+        strict = os.environ.get("HX_BROWSER_JOB") == "1"
+        for eng_name in _requested_engines():
+            launcher = getattr(p, eng_name, None)
+            if launcher is None:
+                self.fail(f"Unknown Playwright engine: {eng_name}")
+            try:
+                browser = launcher.launch(headless=True)
+            except Exception as exc:
+                if strict or eng_name == "chromium":
+                    raise
+                print(f"[matrix] skipping unavailable local engine {eng_name}: {exc}")
+                continue
+            try:
+                yield eng_name, browser
+            finally:
+                browser.close()
+
+    def _desktop_page(self, browser, vw: int, vh: int, page_errors: list[str]):
+        ctx = browser.new_context(viewport={"width": vw, "height": vh})
+        page = ctx.new_page()
+        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+        page.on("pageerror", lambda err: page_errors.append(str(err)))
+        page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+        page.wait_for_function("() => window.HX && HX.emulator && HX.renderDevices && HX.setScale && HX.setTheme && HX.layoutMode", timeout=15000)
+        page.wait_for_timeout(300)
+        return ctx, page
+
+    def _report(self, all_issues: list[dict], states: int, ran_engines: list[str], what: str) -> None:
+        uniq: dict[tuple, dict] = {}
+        for it in all_issues:
+            uniq.setdefault((it.get("kind"), it.get("what")), it)
+        self.assertEqual(
+            all_issues,
+            [],
+            f"{what}: {len(all_issues)} defects in {states} states across {ran_engines}; {len(uniq)} distinct:\n"
+            + "\n".join(str(x) for x in list(uniq.values())[:40]),
+        )
+
+    def test_four_desktop_sizes_every_view_both_modes_and_all_four_themes_keep_the_bars_usable(self) -> None:
+        """1024x768, 1280x800, 1440x900 and 1920x1080 x Arrange, Session, Mixer, Review, DJ, Looper and Remix x Simple and
+        Advanced x Dark, Light, Paper and Session-Classic (224 states an engine), at the default size: the window size,
+        the mode and the theme really apply, no button text is cut off, no icon collapses, every top and bottom bar
+        button is on screen, clear of its neighbors and clickable, the page never scrolls sideways or grows taller than
+        the window, and nothing throws."""
+        from playwright.sync_api import sync_playwright
+
+        all_issues: list[dict] = []
+        ran_engines: list[str] = []
+        states = 0
+        with sync_playwright() as p:
+            for eng_name, browser in self._engine_browsers(p):
+                ran_engines.append(eng_name)
+                page_errors: list[str] = []
+                looks: dict[str, set] = {t: set() for t in ALL_THEMES}
+                ctx, page = self._desktop_page(browser, *DESKTOP_VIEWPORTS[0], page_errors)
+                for vw, vh in DESKTOP_VIEWPORTS:
+                    page.set_viewport_size({"width": vw, "height": vh})
+                    page.wait_for_function("([w, h]) => innerWidth === w && innerHeight === h", arg=[vw, vh], timeout=5000)
+                    for mode in LAYOUT_MODES:
+                        for theme in ALL_THEMES:
+                            for view in VIEWS:
+                                label = f"{eng_name}|{vw}x{vh}|{theme}|default|{mode}|xlarge|{view}"
+                                res = page.evaluate(self._CHROME_AUDIT_JS, ["default", mode, "xlarge", view, theme, label, OWN_VIEW_SWITCHES, list(APPBAR_CORE_IDS)])
+                                got = page.evaluate(self._APPLIED_JS)
+                                states += 1
+                                self.assertEqual(res["view"], view, f"{label}: the view did not switch")
+                                self.assertEqual((got["theme"], got["mode"]), (theme, mode), f"{label}: the theme or the mode did not apply: {got}")
+                                self.assertEqual((got["vw"], got["vh"]), (vw, vh), f"{label}: the window size did not apply: {got}")
+                                self.assertEqual(res["band"], "100", f"{label}: the default size must use the full-size top bar")
+                                self.assertGreater(res["scanned"], 5, f"{label}: almost no labelled buttons were scanned: {res}")
+                                self.assertGreater(res["bars"], 3, f"{label}: almost no bar buttons were checked: {res}")
+                                self.assertNotEqual(got["bg"], got["ink"], f"{label}: the page text has the page's own color: {got}")
+                                if got["tall"] > vh + 2:
+                                    res["issues"].append({"label": label, "kind": "page_taller_than_window", "what": "documentElement", "sh": got["tall"], "vh": vh})
+                                looks[theme].add(got["bg"])
+                                all_issues.extend(res["issues"])
+                ctx.close()
+                # each theme has one page color, whatever the view, mode and window size, and no two themes share it
+                self.assertEqual({t: len(v) for t, v in looks.items()}, {t: 1 for t in ALL_THEMES}, f"{eng_name}: a theme's page color changed with the view, mode or size: {looks}")
+                self.assertEqual(len(set().union(*looks.values())), len(ALL_THEMES), f"{eng_name}: two themes share a page color: {looks}")
+                if page_errors:
+                    all_issues.append({"label": eng_name, "kind": "pageerror", "what": page_errors[0][:120], "errors": page_errors[:5]})
+
+        self.assertTrue(ran_engines, "No Playwright browser engine ran")
+        want = len(DESKTOP_VIEWPORTS) * len(LAYOUT_MODES) * len(ALL_THEMES) * len(VIEWS)
+        self.assertEqual(states, want * len(ran_engines), "the desktop matrix must run every state in every engine")
+        print(f"\n[matrix] desktop matrix: {states} states ({want} an engine) across {ran_engines}, {len(all_issues)} defects")
+        self._report(all_issues, states, ran_engines, "Desktop matrix (4 sizes x 7 views x 2 modes x 4 themes)")
+
+    def test_full_hd_window_keeps_every_layouts_bars_usable_in_every_view(self) -> None:
+        """1920x1080 is the usual desktop monitor and the chrome matrix above stops at 1440x900: all 7 layouts x every
+        view of the layout x Simple and Advanced, in the four themes (each layout takes the next theme, so every theme
+        is seen with a DAW layout), plus the smallest named size in every layout."""
+        from playwright.sync_api import sync_playwright
+
+        vw, vh = 1920, 1080
+        all_issues: list[dict] = []
+        ran_engines: list[str] = []
+        states = 0
+        with sync_playwright() as p:
+            for eng_name, browser in self._engine_browsers(p):
+                ran_engines.append(eng_name)
+                page_errors: list[str] = []
+                ctx, page = self._desktop_page(browser, vw, vh, page_errors)
+                for n, emu in enumerate(EMULATORS):
+                    views = GB_VIEWS if emu == "gb" else VIEWS
+                    theme = ALL_THEMES[n % len(ALL_THEMES)]
+                    todo = [(mode, "xlarge", view) for mode in LAYOUT_MODES for view in views] + [("advanced", "compact", views[0]), ("advanced", "compact", views[-1])]
+                    for mode, scale, view in todo:
+                        label = f"{eng_name}|{vw}x{vh}|{theme}|{emu}|{mode}|{scale}|{view}"
+                        res = page.evaluate(self._CHROME_AUDIT_JS, [emu, mode, scale, view, theme, label, OWN_VIEW_SWITCHES, list(APPBAR_CORE_IDS)])
+                        got = page.evaluate(self._APPLIED_JS)
+                        states += 1
+                        self.assertEqual(res["view"], view, f"{label}: the view did not switch")
+                        self.assertEqual((got["theme"], got["mode"], got["vw"], got["vh"]), (theme, mode, vw, vh), f"{label}: {got}")
+                        self.assertEqual(res["band"], {"compact": "low", "xlarge": "100"}[scale], label)
+                        self.assertGreater(res["scanned"], 5, f"{label}: almost no labelled buttons were scanned: {res}")
+                        self.assertGreater(res["bars"], 3, f"{label}: almost no bar buttons were checked: {res}")
+                        all_issues.extend(res["issues"])
+                ctx.close()
+                if page_errors:
+                    all_issues.append({"label": eng_name, "kind": "pageerror", "what": page_errors[0][:120], "errors": page_errors[:5]})
+
+        self.assertTrue(ran_engines, "No Playwright browser engine ran")
+        self.assertGreater(states, 90 * len(ran_engines), "the 1920x1080 pass ran too few states")
+        print(f"\n[matrix] 1920x1080, all layouts: {states} states across {ran_engines}, {len(all_issues)} defects")
+        self._report(all_issues, states, ran_engines, "1920x1080 (7 layouts x views x 2 modes)")
 
     def test_named_size_saved_from_an_earlier_session_reports_its_real_zoom(self) -> None:
         """A saved Large/Comfortable/Compact size (hx_ui_scale, no percentage) must boot with its real zoom

@@ -143,8 +143,16 @@ class Recorder:
                       blocksize=1024, latency="high", callback=cb)
         if extra is not None:
             kwargs["extra_settings"] = extra
-        self.stream = sd.InputStream(**kwargs)
-        self.stream.start()
+        try:
+            self.stream = sd.InputStream(**kwargs)
+            self.stream.start()
+        except BaseException:                            # the device would not open: no empty, numbered take is left
+            self.f.close()
+            try:
+                Path(out).unlink()
+            except OSError:
+                pass
+            raise
         threading.Thread(target=self._write, daemon=True).start()
 
     def _write(self):
@@ -228,13 +236,20 @@ def run_cmd(live, cmd):
     print(f"  ✓ {cmd}" + (f"  → {r}" if r is not None else ""))
 
 
+def _take_no(path):
+    """The number a take's file name starts with (0 when it has none)."""
+    m = re.match(r"\d+", Path(path).name)
+    return int(m.group()) if m else 0
+
+
 def take(live, a, folder, label):
     from hypnomix.reaper.mixer import file_label                 # no folders, nothing Windows refuses
-    n = max([int(f.name[:2]) for f in folder.glob("[0-9][0-9]-*.wav")] or [0]) + 1
+    n = max([_take_no(f) for f in folder.glob("[0-9]*-*.wav")] or [0]) + 1   # also past take 99
     wav = folder / f"{n:02d}-{file_label(label)}.wav"           # the .json keeps the label as typed
     if a.no_play:
         secs = a.secs
         rec = record(secs, wav, a.device, a.channels)
+        rec.wait()
     else:
         if live.is_playing():
             live.stop(); time.sleep(0.3)
@@ -244,16 +259,21 @@ def take(live, a, folder, label):
         pre = 1 if a.bar > 1 else 0                              # one bar of pre-roll hides the jump
         rec = record(secs + (pre * bpb + 2) * spb + 1.5, wav, a.device, a.channels)
         time.sleep(0.3)                                          # let the stream settle
-        if not getattr(live, '_warmed', False):         # first playback after a burst of edits often glitches
-            live.play_from(a.bar - pre); time.sleep(1.5); live.stop(); time.sleep(0.3); live._warmed = True
-        pos = live.play_from(a.bar - pre)
-        target = (a.bar - 1) * bpb
-        # audio starts when playback starts; the section starts this many seconds later
-        # (t_started is None when Live was already playing when asked: then the audio started with the recording)
-        head = (live.t_pos - (live.t_started or live.t_pos)) + (target - pos) * spb
-    rec.wait()
+        try:
+            if not getattr(live, '_warmed', False):     # first playback after a burst of edits often glitches
+                live.play_from(a.bar - pre); time.sleep(1.5); live.stop(); time.sleep(0.3); live._warmed = True
+            pos = live.play_from(a.bar - pre)
+            target = (a.bar - 1) * bpb
+            # audio starts when playback starts; the section starts this many seconds later
+            # (t_started is None when Live was already playing when asked: then the audio started with the recording)
+            head = (live.t_pos - (live.t_started or live.t_pos)) + (target - pos) * spb
+            rec.wait()
+        finally:                                         # also after Ctrl-C or a Live that stopped answering:
+            try:                                         # never left playing
+                live.stop()
+            except Exception:
+                pass
     if not a.no_play:
-        live.stop()
         y, sr = sf.read(str(wav), always_2d=True)
         on = np.flatnonzero(np.abs(y).max(axis=1) > 10 ** (-60 / 20))
         if not len(on):
@@ -271,8 +291,9 @@ def take(live, a, folder, label):
             meta["mix"] = live.snapshot()
         except Exception as e:                                  # snapshot is a bonus, never fatal
             meta["mix_error"] = str(e)
-    wav.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
-    return wav, m
+    from hypnomix.core import atomic
+    atomic.write_text(wav.with_suffix(".json"), json.dumps(meta, indent=1), backup=False)   # whole or not at all:
+    return wav, m                                        # the next take and `live restore` read it back
 
 
 def report(m, prev, prof, title):
@@ -329,7 +350,7 @@ def main():
     section = "live-input" if a.no_play else f"bars{a.bar:03d}-{a.bar + a.bars - 1:03d}"
     folder = out_dir("loop", section)
     prof = saved_ranges()
-    prev_json = sorted(folder.glob("*.json"))
+    prev_json = sorted(folder.glob("*.json"), key=lambda f: (_take_no(f), f.name))   # take 100 comes after take 99
     prev = None
     if prev_json:
         try:                             # a take file cut short (a crash, a full disk) is no previous take, not a crash now
@@ -347,15 +368,28 @@ def main():
         before = live.snapshot()
         wa, ma = take(live, a, folder, f"{a.label}-A")
         report(ma, prev, prof, f"A  TAKE {wa}")
-        for c in a.ab:
-            run_cmd(live, c)
-        wb, mb = take(live, a, folder, f"{a.label}-B")
-        report(mb, ma, prof, f"B  TAKE {wb}   (Δ = B − A)")
-        if a.revert:
+
+        def revert():
             live.restore(before)
             for t, d, p, v in reversed(UNDO):
                 live.set_param(t, d, p, v)
             live.reenable_automation()
+
+        try:
+            for c in a.ab:
+                run_cmd(live, c)
+            wb, mb = take(live, a, folder, f"{a.label}-B")
+        except BaseException:                            # a change that failed, a silent B take, Ctrl-C: with --revert
+            if a.revert:                                 # the mix still goes back to A
+                try:
+                    revert()
+                    print("\n  the B take did not finish; the mix was put back to A", file=sys.stderr)
+                except Exception:
+                    print("\n  ! the B take did not finish and the mix could not be put back to A", file=sys.stderr)
+            raise
+        report(mb, ma, prof, f"B  TAKE {wb}   (Δ = B − A)")
+        if a.revert:
+            revert()
             print(f"\n  mix reverted to A ({len(UNDO)} device settings restored, automation re-enabled)")
     else:
         w, m = take(live, a, folder, a.label)

@@ -199,10 +199,23 @@ def main(argv=None):
     one plain sentence and exit code 70 (HYPNOMIX_DEBUG=1 still shows the traceback); nothing is sent."""
     argv = list(sys.argv[1:] if argv is None else argv)      # taken now: _main rewrites sys.argv, and a crash record needs the real command
     try:
-        return _main(argv)
+        out = _main(argv)
+        _flush_output()
+        return out
     except SystemExit as e:
         _remember_exit(argv, e)
+        _flush_output()
         raise
+    except KeyboardInterrupt:
+        # Ctrl-C: the person stopped the command. One line and the usual exit code for it, not a traceback.
+        if os.environ.get("HYPNOMIX_DEBUG"):
+            raise
+        _remember_exit(argv, SystemExit(130), "stopped by the person (Ctrl-C)")
+        try:
+            print("\nstopped (Ctrl-C). Anything the command had already finished writing is kept.", file=sys.stderr)
+        except Exception:
+            pass
+        sys.exit(130)
     except Exception as e:
         msg = None if os.environ.get("HYPNOMIX_DEBUG") else _audio_read_message(e)
         if msg is None:
@@ -225,6 +238,27 @@ def _quiet_error(e):
     return isinstance(e, BrokenPipeError) or (isinstance(e, OSError) and e.errno == errno.EPIPE)
 
 
+def _flush_output():
+    """Send what is still waiting in stdout now. When the reader of the pipe has gone (`hypnomix scan | head -1` with a
+    short answer), the leftover is dropped here; otherwise Python finds the closed pipe as it exits and prints
+    "Exception ignored ... BrokenPipeError" with exit code 120. Never raises."""
+    out = sys.stdout
+    try:
+        if out is not None:
+            out.flush()
+    except Exception as e:
+        if not _quiet_error(e):
+            return                              # a full disk and the like: reported as before, when Python exits
+        try:
+            fd = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(fd, out.fileno())
+            finally:
+                os.close(fd)
+        except Exception:
+            pass
+
+
 def _command_of(argv):
     args = list(sys.argv[1:] if argv is None else argv)
     return (args[0] if args and args[0] in COMMANDS else "unknown"), args[1:]
@@ -233,12 +267,22 @@ def _command_of(argv):
 def _crashed(argv, e):
     """An unexpected exception in a command: a crash record on this computer, ONE plain sentence, exit code 70 (set
     HYPNOMIX_DEBUG=1 to get the traceback instead). Nothing is sent anywhere."""
-    from hypnomix.core import report
     cmd, rest = _command_of(argv)
-    info = report.write_crash("cli", cmd, exc=e, argv=rest)
-    if cmd != "report":
-        report.record_last("cli", cmd, "crashed", reason=type(e).__name__, exit_code=70)
-    print(report.crash_sentence(info), file=sys.stderr)
+    try:
+        from hypnomix.core import report
+        info = report.write_crash("cli", cmd, exc=e, argv=rest)
+        if cmd != "report":
+            report.record_last("cli", cmd, "crashed", reason=type(e).__name__, exit_code=70)
+        sentence = report.crash_sentence(info)
+    except Exception:
+        # the record could not be saved (a full or read-only disk, no home folder): still one sentence, never two
+        # tracebacks stacked on each other
+        sentence = (f"hypnomix {cmd} stopped on an unexpected error ({type(e).__name__}) and could not save a crash "
+                    "record. Run it again with HYPNOMIX_DEBUG=1 to see the details.")
+    try:
+        print(sentence, file=sys.stderr)
+    except Exception:
+        pass
     sys.exit(70)
 
 
@@ -276,7 +320,7 @@ def _audio_read_message(e):
     if name in ("AudioReadError", "MissingToolError"):      # MissingToolError: a program such as Rubber Band is not installed, and how to get it
         return str(e)
     if name == "ProjectReadError":              # a damaged or wrong .rpp / .ardour / .als: the file name, then why
-        return f"{e.name}: {e}"
+        return f"{getattr(e, 'name', None) or 'project file'}: {e}"
     if name == "LibsndfileError" and str(e).startswith("Error opening "):   # a command that opens the file itself
         path, _, why = str(e)[len("Error opening "):].partition(": ")
         clean = path.strip("'\"")
@@ -316,7 +360,7 @@ def _audio_read_message(e):
         if folder:
             return f"{fn} is a folder, not a project file; give the {_project_suffix(fn)} file itself."
         return f"no such file: {fn}; check the name and the folder, then try again."
-    if isinstance(e, OSError) and (isinstance(e, PermissionError) or e.errno in (errno.ENOSPC, errno.EROFS, errno.EDQUOT)):
+    if isinstance(e, OSError) and (isinstance(e, PermissionError) or e.errno in (errno.ENOSPC, errno.EROFS, getattr(errno, "EDQUOT", errno.ENOSPC))):
         fn = str(e.filename) if e.filename else "that place"      # whatever a command writes late: one sentence, not a traceback
         why = (e.strerror or "permission denied").lower()
         if os.path.exists(fn) and not os.access(fn, os.R_OK):
@@ -346,7 +390,7 @@ def _main(argv=None):
     mod = importlib.import_module(COMMANDS[cmd][0])
     sys.argv = [f"hypnomix {cmd}"] + rest
     if cmd in ("punch", "refs", "pitchcheck") and (not rest or rest[0] in ("-h", "--help")):
-        print(mod.__doc__.strip())          # these three take plain file arguments and have no option parser
+        print((mod.__doc__ or usage()).strip())   # these three take plain file arguments and have no option parser
         sys.exit(0 if rest else 2)
     if cmd == "live":
         try:
@@ -355,7 +399,7 @@ def _main(argv=None):
             sys.exit(str(e))
     elif cmd == "punch":
         if len(rest) < 2:
-            sys.exit(mod.__doc__)
+            sys.exit(mod.__doc__ or "hypnomix punch needs at least two arguments")
         mod.main(rest)
     elif cmd == "refs":
         bad = 0

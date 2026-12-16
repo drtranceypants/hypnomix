@@ -680,7 +680,8 @@ def warp(x, sr, o, frame_s=0.023, search_s=0.008, debt_s=0.035, detail=False):
             away[t:t + frame] = True
         prev = pos
     norm[norm < 1e-3] = 1.0
-    y = (out / norm[:, None])[:n]
+    out /= norm[:, None]                    # in place: the same numbers without a second copy of the whole part
+    y = out[:n]
     return (y, ~away[:n]) if detail else y
 
 

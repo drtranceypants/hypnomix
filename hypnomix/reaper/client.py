@@ -181,6 +181,43 @@ class Reaper:
         return reaper_running() is not False                # an older bridge, or Windows: any REAPER at all
                                                             # (unless REAPER itself is gone: it crashed mid-command)
 
+    def _reaper_gone(self, pid=0):
+        """True only when it is certain: the bridge's beat has stopped and its REAPER (process `pid` when the beat
+        file no longer names one) is not running."""
+        if self.fresh():
+            return False
+        pid = self._alive_stamp()[1] or pid
+        if pid:
+            return pid_running(pid) is False
+        return reaper_running() is False
+
+    @staticmethod
+    def _read_answer(res, cmd):
+        """The bridge's answer as a dict. A file another program holds for a moment (a scanner on Windows) is read
+        again; one that is not an answer is a ReaperError, not a crash record."""
+        raw = None
+        for attempt in range(25):
+            try:
+                raw = res.read_bytes()
+                break
+            except PermissionError:
+                time.sleep(0.02)
+            except OSError as e:
+                raise ReaperError(f"REAPER's answer to {cmd} could not be read: {(e.strerror or str(e)).lower()}") from None
+        try:
+            res.unlink()
+        except OSError:                                     # still held: `start` clears answers nobody collected
+            pass
+        if raw is None:
+            raise ReaperError(f"REAPER's answer to {cmd} could not be read: another program is holding the file")
+        try:
+            d = json.loads(raw.decode("utf-8", errors="replace"))
+        except (ValueError, RecursionError):
+            d = None
+        if not isinstance(d, dict):
+            raise ReaperError(f"REAPER's answer to {cmd} was cut short or damaged: try again")
+        return d
+
     def _busy_pid(self):
         try:
             lines = (self.dir / "busy").read_bytes().decode("utf-8", errors="replace").splitlines()
@@ -225,12 +262,17 @@ class Reaper:
         if any("\n" in str(v) for v in args.values() if v is not None):
             raise ValueError("bridge values are one line each")
         tmp, req = self.dir / f"req-{rid}.tmp", self.dir / f"req-{rid}.txt"
-        tmp.write_bytes(body.encode("utf-8"))               # a track named with an accent or a CJK letter reaches REAPER intact
-        tmp.rename(req)
+        try:
+            tmp.write_bytes(body.encode("utf-8"))           # a track named with an accent or a CJK letter reaches REAPER intact
+            tmp.rename(req)
+        except OSError as e:                                # a full disk, a bridge folder that was removed
+            tmp.unlink(missing_ok=True)
+            raise ReaperError(f"could not hand {cmd} to REAPER: {(e.strerror or str(e)).lower()}") from None
         res = self.dir / f"res-{rid}.json"
         t0 = time.time()
         timeout = max(self.timeout, LONG.get(cmd, 0.0))
         deadline, look = t0 + timeout, t0 + 0.5
+        pid0, gone_look = self._alive_stamp()[1], t0 + 2.0   # the REAPER this was handed to
         while not res.exists():
             now = time.time()
             # twice a second by the clock, and once more before giving up: another caller's command still running?
@@ -246,14 +288,21 @@ class Reaper:
                     # ours waits its turn, its own time still to come; never past the other command's own limit
                     cap = b_start + LONG.get(b[1], BUSY_GRACE) + timeout
                     deadline = max(deadline, min(time.time() + timeout, cap))
+                elif not b and now >= gone_look:
+                    # REAPER quit or crashed with this command in hand: say so now, not when a ten-minute render
+                    # limit runs out (an answer written as it closed still counts)
+                    gone_look = now + 2.0
+                    if self._reaper_gone(pid0) and not res.exists():
+                        req.unlink(missing_ok=True)
+                        raise ReaperError(f"REAPER closed before it answered {cmd}: open it and run "
+                                          "`hypnomix reaper start`")
             if time.time() > deadline:
                 req.unlink(missing_ok=True)
                 why = self.last_error(t0)
                 raise ReaperError(f"REAPER did not answer {cmd} within {time.time() - t0:.0f} s "
                                   + (f"(the bridge says: {why})" if why else "(a dialog open?)"))
             time.sleep(0.02)
-        d = json.loads(res.read_bytes().decode("utf-8", errors="replace"))
-        res.unlink()
+        d = self._read_answer(res, cmd)
         if not d.get("ok"):
             raise ReaperError(f"{cmd}: {d.get('error')}")
         return d.get("result")

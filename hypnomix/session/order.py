@@ -38,7 +38,7 @@ Usage:
   hypnomix order SET.als --names names.json [--json OUT.json]           # proposal (names.json: `hypnomix name`)
   hypnomix order SET.als --names names.json --apply NEW.als [--ids order-1,order-2]
 """
-import argparse, gzip, json, os, sys
+import argparse, gzip, json, math, os, sys
 from hypnomix.core.gz import read_gz
 from hypnomix.core import safeio as SIO
 import xml.etree.ElementTree as ET
@@ -89,6 +89,9 @@ def propose_order(tracks):
     for t in tracks:
         kids.setdefault(t["parent"], []).append(t)
     byid = {t["id"]: t for t in tracks}
+    if len(byid) != len(tracks):
+        # two tracks with one id (a damaged set): a group could then hold itself, and the walk below would never end
+        return [t["id"] for t in tracks]
 
     def unit_cat(t):
         if t["kind"] != "Group":
@@ -129,16 +132,19 @@ def load(path):
 
 def track_rows(root, names):
     """Rows for propose_order + per-track details, from the set and names.json rows (matched by name)."""
-    by_name = {r["old"]: r for r in names}
+    by_name = {r["old"]: r for r in names if isinstance(r, dict) and isinstance(r.get("old"), str)}
     rows = []
     for t in root.find(".//Tracks"):
         nm = v(t, "./Name/EffectiveName") or ""
         rec = by_name.get(nm, {})
+        try:
+            sure = float(rec.get("confidence") or 0)
+        except (TypeError, ValueError):     # a names file edited by hand: an unreadable confidence counts as a guess
+            sure = 0.0
         kind = t.tag.replace("Track", "")
         g = v(t, "./TrackGroupId")
         rows.append(dict(id=t.get("Id"), name=nm, kind=kind, parent=None if g in (None, "-1") else g,
-                         label=rec.get("final") or rec.get("label"), cat=category(rec.get("final") or rec.get("label"),
-                                                                                  float(rec.get("confidence") or 0)),
+                         label=rec.get("final") or rec.get("label"), cat=category(rec.get("final") or rec.get("label"), sure),
                          pitch=pitch_key(rec) if rec else None, el=t, on=v(t, "./DeviceChain/Mixer/Speaker/Manual") != "false"))
     return rows
 
@@ -178,7 +184,10 @@ def has_lane_clips(t):
 
 def automated_between(t, s, e):
     for ev in t.findall("./AutomationEnvelopes/Envelopes/AutomationEnvelope//Events/*"):
-        tm = float(ev.get("Time", "-1e9"))
+        try:
+            tm = float(ev.get("Time", "-1e9"))
+        except ValueError:
+            return True                     # a point whose time cannot be read: the track counts as automated (no move)
         if s <= tm <= e and tm > -1e8:
             return True
     return False
@@ -205,14 +214,25 @@ def stack_moves(root, rows, tempo, als_dir):
             for c in r["el"].findall("./DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events/AudioClip"):
                 if v(c, "./Disabled") == "true":
                     continue
-                ci = sm.clip_info(c, als_dir, tempo)
-                clips.append(dict(key=(r["id"], c.get("Id")), track=r["id"], start=float(v(c, "./CurrentStart")),
-                                  end=float(v(c, "./CurrentEnd")), el=c, ci=ci))
+                try:
+                    ci = sm.clip_info(c, als_dir, tempo)
+                    start, end = float(v(c, "./CurrentStart")), float(v(c, "./CurrentEnd"))
+                except (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError):
+                    continue                # a clip that cannot be read is left where it is
+                if not (math.isfinite(start) and math.isfinite(end)):
+                    continue
+                clips.append(dict(key=(r["id"], c.get("Id")), track=r["id"], start=start, end=end, el=c, ci=ci))
         if not clips:
             continue
         from concurrent.futures import ThreadPoolExecutor
+
+        def heard(c):
+            try:
+                return clip_pitch(c["ci"], tempo)
+            except Exception:               # an audio file that cannot be read has no pitch: its clip stays put
+                return None
         with ThreadPoolExecutor(6) as ex:
-            for c, hz in zip(clips, ex.map(lambda c: clip_pitch(c["ci"], tempo), clips)):
+            for c, hz in zip(clips, ex.map(heard, clips)):
                 c["hz"] = hz
         tr_pitch = {}
         for r in members:
@@ -269,27 +289,53 @@ def stack_moves(root, rows, tempo, als_dir):
 def move_clip(root, m):
     tracks = {t.get("Id"): t for t in root.find(".//Tracks")}
     path = "./DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"
+    if m["src"] not in tracks or m["dst"] not in tracks:
+        return False
     se, de = tracks[m["src"]].find(path), tracks[m["dst"]].find(path)
+    if se is None or de is None:
+        return False
     c = next((x for x in se.findall("AudioClip") if x.get("Id") == m["clip"]), None)
     if c is None:
         return False
-    se.remove(c)
-    used = {int(x.get("Id")) for x in de.findall("AudioClip")}
-    if int(c.get("Id")) in used:
-        c.set("Id", str(max(used) + 1))
-    fs = float(v(tracks[m["src"]], "./DeviceChain/Mixer/Volume/Manual") or 1)
-    fd = float(v(tracks[m["dst"]], "./DeviceChain/Mixer/Volume/Manual") or 1)
+
+    def number(text, default=None):
+        try:
+            x = float(text)
+        except (TypeError, ValueError):
+            return default
+        return x if math.isfinite(x) else default
+
+    # read everything the move needs BEFORE the clip leaves its track: a value that cannot be read used to stop
+    # the run with the clip already taken off one track and not yet on the other
+    fs = number(v(tracks[m["src"]], "./DeviceChain/Mixer/Volume/Manual") or 1)
+    fd = number(v(tracks[m["dst"]], "./DeviceChain/Mixer/Volume/Manual") or 1)
     sv = c.find("./SampleVolume")
+    gain = number(sv.get("Value")) if sv is not None else None
+    starts = [number(v(x, "./CurrentStart")) for x in de.findall("AudioClip")]
+    if fs is None or fd is None or (sv is not None and gain is None) or None in starts:
+        return False
+    se.remove(c)
+    used = {int(x.get("Id")) for x in de.findall("AudioClip") if _digits(x.get("Id"))}
+    if not _digits(c.get("Id")) or int(c.get("Id")) in used:
+        c.set("Id", str(max(used | {-1}) + 1))
     if sv is not None and fd > 0:
-        sv.set("Value", repr(min(63.0957, float(sv.get("Value")) * fs / fd)))   # same level in the mix
-    idx = sum(1 for x in de.findall("AudioClip") if float(v(x, "./CurrentStart")) < m["start"])
+        sv.set("Value", repr(min(63.0957, gain * fs / fd)))   # same level in the mix
+    idx = sum(1 for s in starts if s < m["start"])
     de.insert(idx, c)
     return True
+
+
+def _digits(s):
+    """A whole number in plain digits (str.isdigit alone also says yes to "²", which int() cannot read)."""
+    return isinstance(s, str) and s.isascii() and s.isdigit()
 
 
 def reorder(root, ids):
     T = root.find(".//Tracks")
     els = {t.get("Id"): t for t in T}
+    if len(els) != len(T) or sorted(map(str, ids)) != sorted(map(str, els)):
+        # two tracks with one id, or an order that leaves a track out: writing it would drop a track from the set
+        raise ValueError("the track ids of this set are not unique, so its tracks cannot be put in a new order safely")
     for t in list(T):
         T.remove(t)
     for i in ids:
@@ -309,8 +355,9 @@ def findings(rows, new_ids, stacks):
                 if r["kind"] == "Return":
                     continue
                 c = CATEGORIES[r["cat"]] if r["kind"] != "Group" else "group"
-                depth = 0; p = r["parent"]
-                while p:
+                depth = 0; p = r["parent"]; up = set()
+                while p and p not in up:        # `up`: a damaged set whose groups contain each other would never end
+                    up.add(p)
                     depth += 1; p = names[p]["parent"] if p in names else None
                 lines.append("  " * depth + f"{r['name']} ({c})")
             return "; ".join(lines)
@@ -388,7 +435,12 @@ def main():
     if not src.is_file():
         sys.exit(f"can't open the set '{src}': no such file (give the path to a saved .als)")
     tree = load(src); root = tree.getroot()
-    tempo = float(root.find(".//Tempo/Manual").get("Value"))
+    try:
+        tempo = float(root.find(".//Tempo/Manual").get("Value"))
+    except (AttributeError, TypeError, ValueError):
+        tempo = float("nan")
+    if not (math.isfinite(tempo) and tempo > 0) or root.find(".//Tracks") is None:
+        sys.exit(f"{src.name}: this set has no readable tempo or no track list, so its tracks cannot be put in order")
     rows = track_rows(root, names)
     new_ids = propose_order(rows)
     stacks = [] if a.no_clips else stack_moves(root, rows, tempo, src.parent)
@@ -398,7 +450,8 @@ def main():
     if not fs:
         print("tracks are already in working order; no vocal-stack moves")
     if a.json:
-        Path(a.json).write_text(json.dumps({"tool": "order", "set": str(src), "findings": fs}, indent=1, default=str), encoding="utf-8")
+        from hypnomix.core import atomic
+        atomic.write_text(a.json, json.dumps({"tool": "order", "set": str(src), "findings": fs}, indent=1, default=str), backup=False)
     if a.apply:
         want = {x.strip() for x in (a.ids or "").split(",") if x.strip()} or {f["id"] for f in fs}
         done = 0
@@ -409,7 +462,10 @@ def main():
                 for m in f["moves"]:
                     done += move_clip(root, m)
         if "order-1" in want and any(f["id"] == "order-1" for f in fs):
-            reorder(root, new_ids)
+            try:
+                reorder(root, new_ids)
+            except ValueError as e:
+                sys.exit(f"{src.name}: {e}; nothing was written")
         data = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
         from hypnomix.session import liveversion as LV
         LV.guard_write(root)                # refuses a set saved by a Live newer than the newest tested

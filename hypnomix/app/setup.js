@@ -1,5 +1,5 @@
 // The guided setup (hypnomix/app/setup.py): shown the first time the app opens, and from the Setup button.
-// Runs in both the standalone app (/) and as a modal overlay inside HypnoMix Studio (/daw/).
+// Runs in both the standalone app (/) and as a modal overlay inside HypnoDAW (/daw/).
 (() => {
 const IN_DAW = !!(window.HX && typeof location !== 'undefined' && location.pathname.startsWith('/daw'));
 const _$ = s => (typeof $ === 'function' ? $(s) : document.querySelector(s));
@@ -101,8 +101,8 @@ const css = `
 const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
 let U = null, step = 0, mode = '', daw = '', teach = '', prov = 'gemini', loc = 'ollama', cliPick = 'claude', key = '', model = '', listen = true, msg = null, busy = false, liveLog = '', cliDone = null;
-const DAWNAME = {live: 'Ableton Live', reaper: 'REAPER', hypnomix: 'HypnoMix Studio'};       // the DAWs the teacher courses exist for
-const STEPNAME = Object.assign({hypnomix: 'HypnoMix Studio'}, DAWNAME);
+const DAWNAME = {live: 'Ableton Live', reaper: 'REAPER', hypnomix: 'HypnoDAW'};       // the DAWs the teacher courses exist for
+const STEPNAME = Object.assign({hypnomix: 'HypnoDAW'}, DAWNAME);
 const steps = () => ['Welcome', 'How you work', 'Your DAW', 'Guided course', 'Connect', STEPNAME[daw] || 'Connect your DAW', 'Extras', 'Done'];
 const TEACHSTEP = 3, CONNECTSTEP = 4, DAWSTEP = 5, EXTRAS = 6, LAST = 7;
 function skipStep(s) { return (s === TEACHSTEP && daw === 'other') || (s === CONNECTSTEP && mode === 'app'); }
@@ -446,7 +446,7 @@ function pickDaw() {
 
 function pickTeach() {
   return `<h2>Want a guided course?</h2>
-  <p class="sub">Pick one option to continue. Teacher mode opens a guided course in the <b>Teacher</b> tab for ${_esc(DAWNAME[daw] || 'your DAW')} — no AI needed${mode === 'key' || mode === 'local' || mode === 'cli' ? '; the Assistant can explain any step in more detail' : ''}. ${daw === 'live' || daw === 'reaper' ? `HypnoMix can do the hands-on steps in ${DAWNAME[daw]} for you, asking first each time.` : daw === 'hypnomix' ? 'For HypnoMix Studio it shows you where to click, and you make each change yourself.' : 'Courses exist for Live, REAPER and HypnoMix Studio.'}</p>
+  <p class="sub">Pick one option to continue. Teacher mode opens a guided course in the <b>Teacher</b> tab for ${_esc(DAWNAME[daw] || 'your DAW')} — no AI needed${mode === 'key' || mode === 'local' || mode === 'cli' ? '; the Assistant can explain any step in more detail' : ''}. ${daw === 'live' || daw === 'reaper' ? `HypnoMix can do the hands-on steps in ${DAWNAME[daw]} for you, asking first each time.` : daw === 'hypnomix' ? 'For HypnoDAW it shows you where to click, and you make each change yourself.' : 'Courses exist for Live, REAPER and HypnoDAW.'}</p>
   <div class="modes" style="grid-template-columns:1fr 1fr">${[
     ['', 'No thanks', 'Straight to the app. You can start a course later from the Teacher tab.'],
     ['tour', 'Show me HypnoMix', `For people who already record and mix: HypnoMix with ${DAWNAME[daw] || 'your DAW'}, the devices we've built for it, the song card, A/B inside the DAW, the mastering chain.`],
@@ -473,12 +473,12 @@ function dawStep() {
     <p class="small">Next time, start it from a terminal with <code>hypnomix reaper start</code>, or from this step. See Wiki → HypnoMix in REAPER.</p>`;
   }
   if (daw === 'ardour') return `<h2>HypnoMix Studio</h2><p class="sub">Nothing to install for scanning.</p>
-    <p>HypnoMix reads HypnoMix Studio sessions (<code>.ardour</code>) and scans them: on the Songs tab, choose the session folder (or its <code>.ardour</code> file). In these pages the changes you approve are listed for you to make by hand.</p>
-    ${teach ? '<p>The Teacher tab shows you where to click in HypnoMix Studio for every step.</p>' : ''}<p class="small">See Wiki → HypnoMix Studio.</p>`;
+    <p>HypnoMix reads HypnoDAW sessions (<code>.ardour</code>) and scans them: on the Songs tab, choose the session folder (or its <code>.ardour</code> file). In these pages the changes you approve are listed for you to make by hand.</p>
+    ${teach ? '<p>The Teacher tab shows you where to click in HypnoDAW for every step.</p>' : ''}<p class="small">See Wiki → HypnoMix Studio.</p>`;
   if (daw === 'hypnomix') {
     if (U.engine && U.engine.bundled) {
       return `<h2>HypnoMix Studio</h2><p class="sub">Built right into this HypnoMix installer — ready to record, mix, and master with no extra download.</p>
-      <div class="msg ok">HypnoMix Studio is included and ready to open.</div>${msgHtml()}
+      <div class="msg ok">HypnoDAW is included and ready to open.</div>${msgHtml()}
       <p class="small">${_esc(U.engine.licence)}</p>`;
     }
     const needAdd = !!(U.engine && U.engine.available && !U.engine.busy && !(U.engine.versions && U.engine.versions.length));
@@ -507,8 +507,8 @@ function live() {
 
 function extras() {
   const X = U.extras = tidyExtras(U.extras), rows = X.extras.filter(e => !e.included), inc = X.extras.filter(e => e.included), minOs = engineMinOs();
-  return `<h2>Optional extras</h2><p class="sub">HypnoMix Studio is its own download from the project's release page, and only when you click Add. The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI${X.bundled ? ` into <code>${_esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${_esc(X.where)}</code>)`}.</p>
-  <div class="cost" style="padding:10px 12px"><b>HypnoMix Studio</b>${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px">beta</span>' : ''}${U.engine.supported === false ? '' : ` <span class="small">· ${_esc(U.engine.size_text)}${minOs ? ` · ${_esc(minOs)}` : ''} · GNU GPL</span>`}
+  return `<h2>Optional extras</h2><p class="sub">HypnoDAW is its own download from the project's release page, and only when you click Add. The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI${X.bundled ? ` into <code>${_esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${_esc(X.where)}</code>)`}.</p>
+  <div class="cost" style="padding:10px 12px"><b>HypnoDAW</b>${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px">beta</span>' : ''}${U.engine.supported === false ? '' : ` <span class="small">· ${_esc(U.engine.size_text)}${minOs ? ` · ${_esc(minOs)}` : ''} · GNU GPL</span>`}
     ${U.engine.supported === false ? engineAct(false) : `<p style="margin:4px 0">${_esc(engineWhat())}</p>${engineAct(false)}
     <p class="small" style="margin:4px 0">${_esc(U.engine.licence)}</p>`}</div>
   ${rows.map(e => `<div class="cost" style="padding:10px 12px">
@@ -524,12 +524,12 @@ function extras() {
   <p class="small">The GPL-3.0 extras are separate projects, so HypnoMix itself stays MIT: you download them from their authors, and using them is fine for any music, commercial too. Stem separation may not install on Intel Macs (PyTorch has stopped building for them). Already included: ${inc.map(e => _esc(e.title)).join(', ')}.</p>`;
 }
 
-// HypnoMix Studio: what is added, the one button that adds it (only on a click), progress, and Remove. rich: the DAW step (says the
+// HypnoDAW: what is added, the one button that adds it (only on a click), progress, and Remove. rich: the DAW step (says the
 // choice is remembered while there is nothing to add); Extras shows the state only.
 function engineAct(rich) {
   const E = U.engine = tidyEngine(U.engine), j = E.job || {}, mb = n => Math.round((Number(n) || 0) / 1e6) + ' MB';
   if (E.busy) {
-    const pct = j.size ? Math.min(100, Math.round(100 * j.got / j.size)) : 0;
+    const size = Number(j.size) || 0, pct = size > 0 ? Math.max(0, Math.min(100, Math.round(100 * (Number(j.got) || 0) / size))) : 0;
     const canCancel = j.status !== 'installing';
     const what = engCancelling
       ? 'Cancelling…'
@@ -539,9 +539,9 @@ function engineAct(rich) {
   const errText = engPollErr || (j.status === 'error' && j.error ? j.error : '');
   const err = errText ? `<div class="msg bad" style="margin:4px 0">${_esc(errText)}</div>` : '';
   if (E.bundled && !(E.versions && E.versions.length)) {
-    return `<div class="msg ok" style="margin:4px 0">HypnoMix Studio is built into this app — ready to use with no extra download.</div>${err}`;
+    return `<div class="msg ok" style="margin:4px 0">HypnoDAW is built into this app — ready to use with no extra download.</div>${err}`;
   }
-  const rm = E.versions.length ? `<button class="act" style="background:transparent;color:var(--tx0,var(--ink,#f2f5fa));border:1px solid var(--line2,var(--line,#374357))" data-engine="remove" ${E.running ? 'disabled' : ''}>Remove HypnoMix Studio</button>${E.running ? ' <span class="small">Close the DAW view first: it is running.</span>' : ''}` : '';
+  const rm = E.versions.length ? `<button class="act" style="background:transparent;color:var(--tx0,var(--ink,#f2f5fa));border:1px solid var(--line2,var(--line,#374357))" data-engine="remove" ${E.running ? 'disabled' : ''}>Remove HypnoDAW</button>${E.running ? ' <span class="small">Close the DAW view first: it is running.</span>' : ''}` : '';
   if (E.available && E.current) return `<div class="msg ok" style="margin:4px 0">${_esc(E.message)}</div>${err}${rm}`;
   if (E.available) return `<p style="margin:4px 0">${_esc(E.message)}</p>${err}<button class="act" data-engine="install">${E.needs_update ? 'Update HypnoMix Studio' : 'Add HypnoMix Studio'}</button> ${rm}`;
   if (E.supported === false) return `<p style="margin:4px 0">${_esc(E.message)}</p>${err}`;
@@ -573,7 +573,7 @@ async function refreshEngine() {
     }
     if (U.engine) U.engine = Object.assign({}, U.engine, { busy: false });
     engCancelling = false;
-    engPollErr = 'Lost connection while checking HypnoMix Studio status. Check that HypnoMix is running, then try again.';
+    engPollErr = 'Lost connection while checking HypnoDAW status. Check that HypnoMix is running, then try again.';
     if (step === EXTRAS || (step === DAWSTEP && daw === 'hypnomix')) draw();
   }
 }
@@ -615,10 +615,10 @@ function keep() {
 async function test() {
   keep(); busy = true; msg = null; draw();
   const body = mode === 'local'
-    ? (loc === 'ollama' ? { provider: 'ollama', model } : { provider: 'custom', base_url: U.local.lmstudio.base_url, key: 'lm-studio', model })
+    ? (loc === 'ollama' ? { provider: 'ollama', model } : { provider: 'custom', base_url: _obj(U.local.lmstudio).base_url, key: 'lm-studio', model })
     : mode === 'cli'
     ? { provider: 'cli', model: cliPick }
-    : { provider: prov, key, model, ...(U.providers[prov].listen ? { listen_provider: listen ? prov : '' } : {}) };
+    : { provider: prov, key, model, ...(_obj(U.providers[prov]).listen ? { listen_provider: listen ? prov : '' } : {}) };
   try {
     // An answer that is not JSON (a proxy page, a restart) is a failed test with a plain sentence, not Safari's
     // "The string did not match the expected pattern."

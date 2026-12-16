@@ -31,7 +31,7 @@ with several warp markers that bend the timing will drift between markers. Unwar
 Output is 32-bit float, so nothing clips. Write re-renders to a NEW folder: Live caches audio by file
 path and keeps playing the old audio if you overwrite a file it has loaded.
 """
-import argparse, collections, concurrent.futures, gzip, heapq, os, re, shutil, subprocess, sys, tempfile, threading, time
+import argparse, collections, concurrent.futures, gzip, heapq, math, os, re, shutil, subprocess, sys, tempfile, threading, time
 from hypnomix.core.gz import read_gz
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -322,8 +322,10 @@ def stretched(src, k, SR):
 
 def _stretched_new(src, k, SR, key):
     from hypnomix.core import dsp
-    a, sr = dsp.load(src)                  # falls back to ffmpeg for formats soundfile can't read (some .aif loops)
-    a = a.mean(1)
+    # falls back to ffmpeg for formats soundfile can't read (some .aif loops). Read as float32 (half the memory of a
+    # float64 copy of the whole file) and averaged in float64: the same mono samples for 16/24-bit and float files
+    a, sr = dsp.load(src, dtype=np.float32)
+    a = a.mean(1, dtype=np.float64)
     if abs(k - 1) >= 1e-5:
         if shutil.which("rubberband"):
             with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
@@ -332,7 +334,7 @@ def _stretched_new(src, k, SR, key):
                 sf.write(fi, a.astype(np.float32), sr, subtype="FLOAT")
                 subprocess.run(["rubberband", "-3", "-q", "-t", f"{k:.8f}", fi, fo], check=True, capture_output=True,
                                **tools.no_window_kwargs())
-                a = sf.read(fo, always_2d=True)[0].mean(1)
+                a = sf.read(fo, always_2d=True, dtype="float32")[0].mean(1, dtype=np.float64)   # a float file: exact
         else:
             import librosa
             a = librosa.effects.time_stretch(a.astype(np.float32), rate=1 / k)
@@ -514,7 +516,7 @@ def _timemap_read(srcm, SR, sec, ms, mb, cb, spb, clip_len, warn=None, name=""):
                     sf.write(fi, chunk, SR, subtype="FLOAT")
                     subprocess.run(["rubberband", "-3", "-q", "-t", f"{k:.8f}", fi, fo],
                                    check=True, capture_output=True, **tools.no_window_kwargs())
-                    st = sf.read(fo, always_2d=True)[0].mean(1)
+                    st = sf.read(fo, always_2d=True, dtype="float32")[0].mean(1, dtype=np.float64)   # a float file: exact
                     start = int(round(pad * k))
                     seg = np.pad(st, (0, max(0, start + need_out - len(st))))[start:start + need_out]
                 return x0, oy0, oy1, ext_l, ext_r, seg
@@ -661,7 +663,10 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on,
     warped = v(c, "./IsWarped") == "true"
     multi = None
     if warped:
-        m = sorted((float(w.get("SecTime")), float(w.get("BeatTime"))) for w in c.find("./WarpMarkers"))
+        wm = c.find("./WarpMarkers")
+        m = sorted((float(w.get("SecTime")), float(w.get("BeatTime"))) for w in (wm if wm is not None else ()))
+        if not m:                            # warped with no marker at all (a hand-edited or damaged set): played at the
+            m = [(0.0, 0.0)]                 # song's tempo from the file's start, instead of an IndexError for the track
         if len(m) > 2 or (WARP_TIMEMAP[0] and len(m) == 2 and not loop_on and _HAVE_RB[0]):
             multi = m                        # follow every marker (below), not one straight stretch
         (s0, b0), (s1, b1) = m[0], m[-1]
@@ -680,12 +685,18 @@ def clip_audio(c, src, spb, SR, tighten, warn, s, e, ls, le, start_rel, loop_on,
         # segment); a looped clip is rendered pass by pass and joined at the loop seams
         try:
             from hypnomix.core import dsp
-            srcy, _ = dsp.load(src, SR)
+            # read as float32 and made mono BEFORE the sample-rate change: one channel resampled instead of every one,
+            # and no float64 copy of the whole multichannel file (the mean and the resample are both linear)
+            srcy, fsr = dsp.load(src, dtype=np.float32)
+            srcm = srcy.mean(1, dtype=np.float64)
+            del srcy
+            if fsr != SR:
+                g = math.gcd(int(SR), int(fsr))
+                srcm = resample_poly(srcm, int(SR) // g, int(fsr) // g)
         except Exception as e_:
             if warn is not None:
                 warn.append(f"could not read {Path(src).name} ({type(e_).__name__}): clip left out of the render")
             return None
-        srcm = srcy.mean(1)
         ms, mb = np.array([x for x, _ in multi]), np.array([b for _, b in multi])
         eb = np.arange(clip_len) / (spb * SR)                     # beats since the clip started playing
         if actual_pre > 0:

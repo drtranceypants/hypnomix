@@ -378,26 +378,30 @@ def run_job(kind, title, steps, sdir="", watch=()):
         after = listing(watch)
         JOB["files"] = sorted(f for f, m in after.items() if before.get(f) != m)
         JOB["reason"] = "" if ok else ("Stopped by you." if JOB["stopped"] else (app_words if kind == "fix" else str)(job_reason(JOB["log"])))
-        JOB["status"] = "done" if ok else "failed"
+        return "done" if ok else "failed"
 
     def guarded():
+        import types
         from hypnomix.app import reporting as RP
+        final_status = None
         try:
-            go()
+            final_status = go()
         except (Exception, SystemExit) as e:            # a bug in the job's own thread: a crash record, and the job ends as failed
+            final_status = "failed"
             try:
                 RP.job_crash(sys.modules[__name__], kind, e)
             except Exception:
                 pass
         finally:
-            if JOB["status"] == "running":              # whatever happened, the job ends: a job left "running" would block every later one
+            if final_status is None:                    # whatever happened, the job ends: a job left "running" would block every later one
                 JOB.pop("proc", None)
                 JOB["reason"] = JOB.get("reason") or "the job stopped unexpectedly"
-                JOB["status"] = "failed"
+                final_status = "failed"
             try:
-                RP.job_ended(sys.modules[__name__])
+                RP.job_ended(types.SimpleNamespace(JOB={**JOB, "status": final_status}, LOG_LOCK=LOG_LOCK))
             except Exception:
                 pass
+            JOB["status"] = final_status
 
     threading.Thread(target=guarded, daemon=True).start()
     return JOB["id"]
@@ -2247,6 +2251,32 @@ def gzip_body(body, ctype, accept):
     return gzip.compress(bytes(body), compresslevel=5, mtime=0)
 
 
+def merge_vary(existing, *tokens):
+    """One Vary value holding every header name in `existing` (a Vary value, or None) plus `tokens`, in order and
+    without repeats (names compare case-insensitively). A style sheet that differs per browser says Vary: User-Agent;
+    gzipping it must add Accept-Encoding to that, never replace it, or a cache hands one browser's sheet to another.
+    "*" stays "*" on its own."""
+    names, seen = [], set()
+    for part in [str(existing or "")] + [str(t or "") for t in tokens]:
+        for name in part.split(","):
+            name = name.strip()
+            if not name or name.lower() in seen:
+                continue
+            if name == "*":
+                return "*"
+            seen.add(name.lower())
+            names.append(name)
+    return ", ".join(names)
+
+
+def _extra_vary(extra):
+    """The Vary value a handler put in its own extra headers, or None."""
+    for k, v in (extra or {}).items():
+        if str(k).lower() == "vary":
+            return v
+    return None
+
+
 class _ReadDeadlineWatchdog:
     """Single shared daemon watchdog replacing per-request threading.Timer OS thread creation.
 
@@ -2570,7 +2600,7 @@ def make_handler(port):
                     self.send_response(304)                  # the browser's copy is the file: no body, zero gzip
                     self.send_header("ETag", etag)
                     self.send_header("Cache-Control", "no-cache")
-                    self.send_header("Vary", "Accept-Encoding")
+                    self.send_header("Vary", merge_vary(_extra_vary(extra), "Accept-Encoding"))
                     self._nonce = nonce
                     self.end_headers()
                     return
@@ -2588,8 +2618,9 @@ def make_handler(port):
             if packed is not None:                      # a big text answer, to a browser that said it takes gzip
                 body = packed
                 self.send_header("Content-Encoding", "gzip")
-            if is_text_type(ctype):
-                self.send_header("Vary", "Accept-Encoding")
+            vary = merge_vary(_extra_vary(extra), "Accept-Encoding" if is_text_type(ctype) else None)
+            if vary:                                    # the handler's own Vary (e.g. User-Agent) kept, merged with ours
+                self.send_header("Vary", vary)
             self.send_header("Content-Length", str(len(body)))
             if etag:                                    # a page's own script, style or picture: kept, but asked about every time
                 self.send_header("ETag", etag)
@@ -2599,7 +2630,8 @@ def make_handler(port):
                 self.send_header("Cache-Control", "no-cache")
             self._nonce = nonce
             for k, v in (extra or {}).items():
-                self.send_header(k, v)
+                if str(k).lower() != "vary":            # sent once above, merged
+                    self.send_header(k, v)
             if close:                         # an early refusal: the request body was not read, so end the connection
                 self.send_header("Connection", "close")
                 self.close_connection = True
@@ -2681,12 +2713,12 @@ def make_handler(port):
                     return self.push_event_stream(q)
                 if u.path.startswith("/api/daw/hypnojam/") or u.path == "/api/daw/separate-stems/status":
                     from hypnomix.app import daw as DW
-                    r = DW.handle_get(u.path, q, TOKEN)
+                    r = DW.handle_get(u.path, q, TOKEN, headers=self.headers)
                     if r:
                         return self.send(*r)
                 if u.path == "/daw" or u.path.startswith("/daw/") or u.path.startswith("/api/daw/"):   # DAW mode (an import's status needs its random job id)
                     from hypnomix.app import daw as DW
-                    r = DW.handle_get(u.path, q, TOKEN)             # the DAW view's page comes with its own nonce
+                    r = DW.handle_get(u.path, q, TOKEN, headers=self.headers)   # the page comes with its own nonce
                     if r:
                         if u.path in ("/daw", "/daw/") and not AC.has_valid_cookie(self.headers):
                             r = list(r)
@@ -3219,7 +3251,8 @@ def make_handler(port):
                     if r:
                         return self.send(*r)
                 if (u.path.startswith("/api/daw/hypnojam/")
-                        or u.path in ("/api/daw/separate-stems", "/api/daw/render-and-measure", "/api/daw/plugins/check-new")):
+                        or u.path in ("/api/daw/separate-stems", "/api/daw/separate-stems/cancel", "/api/daw/stems/cancel",
+                                      "/api/daw/render-and-measure", "/api/daw/plugins/check-new")):
                     from hypnomix.app import daw as DW
                     r = DW.handle_post(u.path, body)
                     if r:

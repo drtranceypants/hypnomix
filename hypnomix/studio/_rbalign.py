@@ -85,18 +85,27 @@ LIMITS = {"tight": ((0.6, 1.6), (0.6, 1.6)), "gentle": ((0.85, 1.18), (0.5, 2.0)
 SING_LIMITS, GAP_LIMITS = LIMITS[MODE]
 
 
-def stretch(seg, off_frames, sr, sung=None):
+def rb_timeout(seconds):
+    """How long one Rubber Band run may take before it is stopped: twenty times the audio's own length plus two
+    minutes, never under five minutes. R3 runs faster than real time on every computer HypnoMix supports, so only a
+    run that has hung gets this far."""
+    return max(300.0, 20.0 * float(seconds) + 120.0)
+
+
+def stretch(seg, off_frames, sr, sung=None, mode=None):
     """Rubber Band one phrase with a time map (dub sample -> dub sample + offset).
     Keyframes every 2048 samples (denser maps or a "0 0" line make Rubber Band ignore the map);
-    local stretch limited to 0.6x..1.6x; the phrase keeps its exact length."""
+    local stretch limited to 0.6x..1.6x; the phrase keeps its exact length.
+    mode ("tight" / "gentle") names the stretch limits for this call; None uses the module's current ones."""
     n = len(off_frames); step = 8
     if n < 4 * step or np.abs(off_frames).max() < 1:
         return seg
+    sing_limits, gap_limits = LIMITS[mode] if mode else (SING_LIMITS, GAP_LIMITS)
     src = np.arange(step, n - step, step) * HOP; tgt = (src + off_frames[step:n - step:step] * HOP).astype(float)
     for i in range(1, len(tgt)):
         dt = src[i] - src[i - 1]
         fr = min(len(sung) - 1, src[i] // HOP) if sung is not None else None
-        lo, hi = SING_LIMITS if (sung is None or sung[fr]) else GAP_LIMITS
+        lo, hi = sing_limits if (sung is None or sung[fr]) else gap_limits
         tgt[i] = min(max(tgt[i], tgt[i - 1] + lo * dt), tgt[i - 1] + hi * dt)
     tgt = np.clip(tgt, 1, len(seg) - 1)
     keep = np.r_[True, np.diff(tgt) > 0]
@@ -105,12 +114,16 @@ def stretch(seg, off_frames, sr, sung=None):
         fi, fo, fm = [os.path.join(td, x) for x in ("in.wav", "out.wav", "map.txt")]
         sf.write(fi, seg.astype(np.float32), sr, subtype="FLOAT")
         np.savetxt(fm, np.c_[src, tgt], fmt="%d")
-        from hypnomix.core.tools import need_rubberband
-        need_rubberband("this alignment")
-        from hypnomix.core.tools import no_window_kwargs
-        subprocess.run(["rubberband", "-3", "-q", "-M", fm, "-D", f"{len(seg) / sr:.6f}", fi, fo],
-                       check=True, capture_output=True, stdin=subprocess.DEVNULL, **no_window_kwargs())
-        Y, _ = sf.read(fo)
+        from hypnomix.core.tools import need_rubberband, no_window_kwargs
+        rb = need_rubberband("this alignment")            # the program's whole path: found the same way on every system
+        try:
+            subprocess.run([rb, "-3", "-q", "-M", fm, "-D", f"{len(seg) / sr:.6f}", fi, fo],
+                           check=True, capture_output=True, stdin=subprocess.DEVNULL,
+                           timeout=rb_timeout(len(seg) / sr), **no_window_kwargs())
+        except subprocess.TimeoutExpired as e:            # run() has already stopped the program
+            raise RuntimeError(f"Rubber Band did not finish a {len(seg) / sr:.1f} s phrase in "
+                               f"{rb_timeout(len(seg) / sr) / 60:.0f} minutes, so it was stopped; try again") from e
+        Y, _ = sf.read(fo, dtype="float32")               # written as 32-bit float: read as it is, half the memory
     if seg.ndim == 1:
         Y = Y.mean(1) if Y.ndim > 1 else Y
         return np.pad(Y, (0, max(0, len(seg) - len(Y))))[: len(seg)]
@@ -118,9 +131,10 @@ def stretch(seg, off_frames, sr, sung=None):
     return np.pad(Y, ((0, max(0, len(seg) - len(Y))), (0, 0)))[: len(seg)]
 
 
-def stretch_phrases(D, off, sr, min_gap_s=0.25, gate_db=-50, audio=None):
+def stretch_phrases(D, off, sr, min_gap_s=0.25, gate_db=-50, audio=None, mode=None):
     """Cut the dub at its silent gaps (>= min_gap_s), stretch each phrase on its own and rejoin.
-    Long single-pass time maps drift by 100+ ms in Rubber Band; per-phrase processing resets every gap."""
+    Long single-pass time maps drift by 100+ ms in Rubber Band; per-phrase processing resets every gap.
+    mode: the stretch limits for this call (see stretch)."""
     rms = librosa.feature.rms(y=D, frame_length=1024, hop_length=HOP)[0]
     quiet = 20 * np.log10(rms + 1e-9) < gate_db
     cuts, run = [0], 0
@@ -135,7 +149,7 @@ def stretch_phrases(D, off, sr, min_gap_s=0.25, gate_db=-50, audio=None):
         s0, s1 = a * HOP, min(len(D), b * HOP)
         if s1 - s0 < sr // 4 or np.abs(D[s0:s1]).max() < 1e-4:
             continue
-        Y[s0:s1] = stretch(X[s0:s1], off[a:b], sr, sung=~quiet[a:b])
+        Y[s0:s1] = stretch(X[s0:s1], off[a:b], sr, sung=~quiet[a:b], mode=mode)
     return Y
 
 
@@ -146,4 +160,4 @@ def align_rb(lead, over, sr, max_ms=120, strength=1.0, mode="tight"):
     g = lead.mean(1).astype(np.float32); d = over.mean(1).astype(np.float32)
     off, both = offsets(g, d, sr, max_ms)
     off = off * strength
-    return stretch_phrases(d, off, sr, audio=over), off, both
+    return stretch_phrases(d, off, sr, audio=over, mode=mode), off, both

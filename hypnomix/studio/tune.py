@@ -130,6 +130,7 @@ def track_pitch(y, sr):
     midi = _track_pitch(y, sr)
     if f is not None:
         PITCH_STATS["misses"] += 1
+        tmp = None
         try:
             import threading
             from hypnomix.core.atomic import replace as atomic_replace
@@ -140,8 +141,12 @@ def track_pitch(y, sr):
             files = sorted((p for p in f.parent.glob("pyin-*.npy") if ".tmp." not in p.name), key=lambda p: p.stat().st_mtime)
             for old in files[: max(0, len(files) - PITCH_KEEP)]:
                 old.unlink()
-        except Exception:
-            pass                                      # a cache that cannot be written is just a cache
+        except Exception:                             # a cache that cannot be written is just a cache
+            try:
+                if tmp is not None:
+                    tmp.unlink()                      # (and its half-written file does not stay behind)
+            except OSError:
+                pass
     return midi
 
 
@@ -434,7 +439,9 @@ def from_reference(path):
 
 
 def parse_key(s):
-    parts = s.replace("♯", "#").replace("♭", "b").split()
+    parts = str(s or "").replace("♯", "#").replace("♭", "b").split()
+    if not parts:
+        sys.exit("the key is empty; use e.g. 'A minor' or 'Eb major'")
     name = parts[0].capitalize()
     flats = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
     name = flats.get(name, name)
@@ -666,7 +673,11 @@ def parse_note_answers(items):
         if nm not in NOTE_NAMES:
             sys.exit(f"--note-answer {it}: the note must be a name like C or F#")
         mm, _, ss = t.strip().rpartition(":")
-        out.append(((int(mm) * 60 if mm else 0) + float(ss), NOTE_NAMES.index(nm)))
+        try:
+            secs = (int(mm) * 60 if mm else 0) + float(ss)
+        except ValueError:
+            sys.exit(f"--note-answer {it}: the time must be seconds (75.3) or minutes:seconds (1:15.3)")
+        out.append((secs, NOTE_NAMES.index(nm)))
     return out
 
 
@@ -824,18 +835,31 @@ def curve_spans(curve, sr, merge_s=MERGE_S):
     return out
 
 
+def rb_timeout(seconds):
+    """How long one Rubber Band run may take before it is stopped: twenty times the audio's own length plus two
+    minutes, never under five minutes. R3 runs faster than real time on every computer HypnoMix supports, so only a
+    run that has hung gets this far (tune runs six at once: one stuck run used to hold the whole tune for ever)."""
+    return max(300.0, 20.0 * float(seconds) + 120.0)
+
+
 def _rubberband(x, sr, times, shifts):
     """x through Rubber Band (R3, formants kept) following a pitch map: `shifts` semitones at sample `times`."""
+    from hypnomix.core.tools import need_rubberband, no_window_kwargs
+    rb = need_rubberband("tune")                              # the program's whole path
+    limit = rb_timeout(len(x) / sr)
     with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
         seg_in, seg_out, pm = Path(td) / "in.wav", Path(td) / "out.wav", Path(td) / "pm.txt"
         sf.write(str(seg_in), x, sr, subtype="FLOAT")
         with open(pm, "w", encoding="utf-8") as f:
             for fr, sh in zip(times, shifts):
                 f.write(f"{int(fr)} {sh:.5f}\n")
-        from hypnomix.core.tools import no_window_kwargs
-        r = subprocess.run(["rubberband", "-3", "-F", "-q", "--pitchmap", str(pm), str(seg_in), str(seg_out)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           stdin=subprocess.DEVNULL, **no_window_kwargs())
+        try:
+            r = subprocess.run([rb, "-3", "-F", "-q", "--pitchmap", str(pm), str(seg_in), str(seg_out)],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               stdin=subprocess.DEVNULL, timeout=limit, **no_window_kwargs())
+        except subprocess.TimeoutExpired as e:                # run() has already stopped the program
+            raise RuntimeError(f"Rubber Band did not finish {len(x) / sr:.1f} s of audio in {limit / 60:.0f} minutes, "
+                               "so it was stopped; try again") from e
         if r.returncode != 0:
             raise RuntimeError(r.stderr[-300:])
         y, _ = sf.read(str(seg_out), dtype="float32", always_2d=True)
@@ -922,8 +946,8 @@ def render(in_path, out_path, curve, sr, n_samples, channels, keep=(), moved=Non
     from hypnomix.core.tools import need_rubberband
     need_rubberband("tune")
     from hypnomix.core import dsp
-    src = dsp.load(in_path)[0].astype(np.float32)          # the checked loader: a broken file ends in one sentence
-    peak = float(np.abs(src).max()) or 1.0
+    src = dsp.load(in_path, dtype=np.float32)[0]           # the checked loader: a broken file ends in one sentence
+    peak = float(max(src.max(), -src.min())) or 1.0        # the same number as abs().max(), without a copy of the take
     scale = 0.9 / peak                      # Rubber Band writes fixed-point: keep float overs intact
     out = src.copy()
     N = len(src)
@@ -964,9 +988,20 @@ def render(in_path, out_path, curve, sr, n_samples, channels, keep=(), moved=Non
         move_c = float(np.abs(curve[int(sa / f2s):int(sb / f2s) + 1]).max(initial=0.0)) * 100
         _, _, bias, miss = join_in(out, y, i0, sa, sb, sr, move_c, whole)
         worst, missed = max(worst, abs(bias)), missed + miss
-    info = sf.info(str(in_path))
-    sf.write(str(out_path), out if channels > 1 else out[:, 0], sr, subtype=info.subtype)
+    try:
+        subtype = sf.info(str(in_path)).subtype
+    except Exception:                       # an mp3 or m4a take: read through ffmpeg, so it has no WAV format to copy
+        subtype = "PCM_24"
+    if not sf.check_format(_container(out_path), subtype):   # a format the output file cannot hold (MPEG, Vorbis)
+        subtype = "PCM_24"
+    sf.write(str(out_path), out if channels > 1 else out[:, 0], sr, subtype=subtype)
     return (len(work), worst, missed), out
+
+
+def _container(path):
+    """soundfile's name for the kind of file `path` is, by its ending (WAV when it says nothing soundfile knows)."""
+    ext = Path(path).suffix.lower().lstrip(".")
+    return {"aif": "AIFF", "aiff": "AIFF", "flac": "FLAC", "ogg": "OGG", "w64": "W64", "caf": "CAF", "rf64": "RF64"}.get(ext, "WAV")
 
 
 def envelope(x, sr, smooth_s=0.002):
@@ -1194,8 +1229,7 @@ def main():
         from hypnomix.core.tools import need_rubberband
         need_rubberband("tune")                 # before the slow part: one plain sentence, not a traceback
     from hypnomix.core import dsp
-    y2, sr = dsp.load(a.input)
-    y2 = y2.astype("float32")
+    y2, sr = dsp.load(a.input, dtype=np.float32)        # single precision from the start: no double-size copy
     y = y2.mean(1)
     print(f"{Path(a.input).name}: {len(y) / sr:.1f} s, tracking pitch…")
     midi = track_pitch(y, sr)
@@ -1229,8 +1263,7 @@ def main():
         key, keysrc = (r, m), f"estimated from the vocal, fit {conf:.2f}; confirm with --key"
     guide = None
     if a.guide:
-        g, gsr = dsp.load(a.guide)
-        g = g.astype(np.float32)
+        g, gsr = dsp.load(a.guide, dtype=np.float32)
         if gsr != sr:
             sys.exit("the guide must have the same sample rate as the input")
         print("tracking the guide…")

@@ -29,6 +29,7 @@ a zip: project.xml plus the audio. Read here:
 """
 import math
 import zipfile
+import zlib
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
@@ -47,6 +48,9 @@ MAX_MEDIA_TOTAL = 64 << 30      # all the audio unpacked from one project, and a
 MAX_RATIO = 200                 # an entry that unpacks to more than 200x its packed size ...
 RATIO_FLOOR = 16 << 20          # ... and past 16 MB is left out (digital silence; the rest imports); and the same
 #                                 ratio over all the entries unpacked so far (many small silent files)
+# what a damaged zip member raises while it unpacks: a broken deflate stream (zlib.error), a failed CRC check
+# (BadZipFile), a stream cut short (EOFError), a method or encryption zipfile cannot read, a disk that refuses the write
+ZIP_MEMBER_ERRORS = (zlib.error, zipfile.BadZipFile, EOFError, NotImplementedError, RuntimeError, OSError)
 
 
 def _f(x, d=0.0):
@@ -54,6 +58,17 @@ def _f(x, d=0.0):
         return float(x)
     except (TypeError, ValueError):
         return d
+
+
+def _whole(x, d):
+    """A whole number from project text; `d` for none, NaN or infinity (int() raises on those)."""
+    v = _f(x, d)
+    return int(v) if v is not None and math.isfinite(v) else d
+
+
+def _tempo(v, d=120.0):
+    """A tempo in BPM, or `d` when it is not a usable one (zero, negative, NaN, infinite or past 999)."""
+    return v if isinstance(v, (int, float)) and math.isfinite(v) and 1.0 <= v <= 999.0 else d
 
 
 def _b(x, d=False):
@@ -362,8 +377,11 @@ class Reader:
             raise SystemExit(f"{self.path.name}: not a DAWproject file (no project.xml inside)") from e
         if info.file_size > MAX_XML:
             raise SystemExit(f"{self.path.name}: project.xml is too big to read ({info.file_size // 2**20} MB)")
-        with self.zip.open(info) as fh:                       # the size in the zip's header can lie: cap the read
-            raw = fh.read(MAX_XML + 1)
+        try:
+            with self.zip.open(info) as fh:                   # the size in the zip's header can lie: cap the read
+                raw = fh.read(MAX_XML + 1)
+        except ZIP_MEMBER_ERRORS as e:                        # project.xml itself is the project: nothing to import
+            raise SystemExit(f"{self.path.name}: project.xml is damaged inside the zip ({e})") from e
         if len(raw) > MAX_XML:
             raise SystemExit(f"{self.path.name}: project.xml unpacks to more than {MAX_XML >> 20} MB")
         try:                                                  # a DTD or entities are refused inside the parser
@@ -398,9 +416,14 @@ class Reader:
             return None
         if dest.exists():
             return dest
-        try:
-            info = self.zip.getinfo(name)
-        except KeyError:
+        info = None
+        for member in (name, name.replace("/", "\\")):  # a zip made on Windows can store backslash member names
+            try:
+                info = self.zip.getinfo(member)
+                break
+            except KeyError:
+                continue
+        if info is None:
             return dest                             # not in the zip: a path that is not there, named in the report
         shown = A.legal(name)[:80]
         if info.file_size > MAX_MEDIA:
@@ -441,6 +464,11 @@ class Reader:
             dest.unlink(missing_ok=True)
             self.not_carried.append(f"{shown}: inside the project but {e}; left out")
             return None
+        except ZIP_MEMBER_ERRORS as e:              # one damaged audio file: leave it out, import the rest
+            dest.unlink(missing_ok=True)
+            self.not_carried.append(f"{shown}: inside the project but damaged in the zip "
+                                    f"({type(e).__name__}: {str(e)[:120]}); left out")
+            return None
         except BaseException:
             dest.unlink(missing_ok=True)
             raise
@@ -477,8 +505,11 @@ class Reader:
         daw = f"{app.get('name')} {app.get('version') or ''}".strip() if app is not None else "DAWproject"
         tr = r.find("Transport")
         bpm = _f(tr.find("Tempo").get("value"), 120.0) if tr is not None and tr.find("Tempo") is not None else 120.0
+        bpm = _tempo(bpm, 120.0)                                 # a 0, negative or NaN tempo would divide by zero
         ts = tr.find("TimeSignature") if tr is not None else None
-        num, den = (int(_f(ts.get("numerator"), 4)), int(_f(ts.get("denominator"), 4))) if ts is not None else (4, 4)
+        num, den = (_whole(ts.get("numerator"), 4), _whole(ts.get("denominator"), 4)) if ts is not None else (4, 4)
+        num = num if 1 <= num <= 99 else 4
+        den = den if den in (1, 2, 4, 8, 16, 32, 64) else 4
         arr = r.find("Arrangement")
         pts = self.tempo_points(arr, bpm)
         self.tempo = A.Tempo(bpm, pts)
@@ -570,8 +601,9 @@ class Reader:
         if ta is None:
             return [(0.0, bpm)]
         unit = ta.get("timeUnit") or "beats"
-        raw = sorted(((_f(p.get("time")), _f(p.get("value"), bpm), p.get("interpolation") or "hold")
-                      for p in ta.findall("RealPoint")), key=lambda x: x[0])
+        raw = sorted(((_f(p.get("time")), _tempo(_f(p.get("value"), bpm), bpm), p.get("interpolation") or "hold")
+                      for p in ta.findall("RealPoint") if math.isfinite(_f(p.get("time"), math.nan))),
+                     key=lambda x: x[0])               # a point with no finite time is left out; a bad tempo holds
         if unit == "seconds":                       # seconds on a map we are making: walk it at the held tempos
             beat, out, last_t, last_v = 0.0, [], 0.0, bpm
             for t, v, i in raw:
@@ -990,9 +1022,11 @@ def _channels_smf(notes, length_beats):
 
 def zip_name(p):
     """A FileReference path inside the zip -> the zip member name, or None when it is not a plain relative zip path
-    (a drive, a backslash, a root, '.', '..' or an empty part): on Windows such a name would escape the folder."""
-    if not p or "\\" in p or ":" in p:
+    (a drive, a leading backslash, '.', '..' or an empty part): on Windows such a name would escape the folder.
+    Backslashes between parts (a project written on Windows) are read as folder separators."""
+    if not p or p.startswith("\\") or ":" in p:          # a root or a share (\\server, \\Windows) or a drive
         return None
+    p = p.replace("\\", "/")                                 # a project written on Windows: audio\take.wav
     parts = PurePosixPath(p.lstrip("/")).parts
     if not parts or any(x in ("", ".", "..") for x in parts):
         return None

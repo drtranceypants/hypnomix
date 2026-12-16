@@ -170,8 +170,11 @@ def main():
     if not tot["hits"]:
         sys.exit("no hits found to tighten (looped clips are skipped)")
     print(f"{src.name} / {a.track}: {tot['hits']} hits at {tempo:g} BPM, compared with the {a.grid}th-note grid")
-    print(f"  distance from the grid: median {np.median(b_err):.0f} ms → {np.median(a_err):.0f} ms; "
-          f"worst tenth {np.percentile(b_err, 90):.0f} ms → {np.percentile(a_err, 90):.0f} ms")
+    if b_err:                          # no hit near a slot (np.percentile of nothing raised IndexError)
+        print(f"  distance from the grid: median {np.median(b_err):.0f} ms → {np.median(a_err):.0f} ms; "
+              f"worst tenth {np.percentile(b_err, 90):.0f} ms → {np.percentile(a_err, 90):.0f} ms")
+    else:
+        print("  no hit sits near enough to a grid slot to compare")
     print(f"  {tot['moved']} hits moved {a.strength * 100:.0f}% of the way (median {np.median(moves) if moves else 0:.0f} ms, "
           f"largest {max(moves) if moves else 0:.0f} ms); {tot['kept']} left exactly as played")
     if tot["warped"]:

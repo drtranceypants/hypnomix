@@ -193,12 +193,14 @@ def analyse(path, bpm=None, vocal=None, audio=None):
         if y.ndim == 1:
             y = y[:, None]
     else:
-        y, sr = dsp.load(path)
+        # read as float32 from the start: no float64 copy of the song on the way (460 MB for ten minutes of stereo)
+        y, sr = dsp.load(path, dtype=np.float32)
     y = dsp.stereo(y)
     mono = y.mean(axis=1, dtype=np.float64)
     # the song is kept as float32 while the features are worked out (16/24-bit and float WAVs fit it exactly, so nothing
-    # is lost); each section is turned back into float64 only while it is measured
-    y = y.astype(np.float32)
+    # is lost); each section is turned back into float64 only while it is measured. A song that is float32 already is
+    # used as it is (it is only read here), not copied
+    y = y.astype(np.float32, copy=False)
     if sr != FEAT_SR:
         mono = librosa.resample(mono, orig_sr=sr, target_sr=FEAT_SR)
     mono = mono.astype(np.float32)                      # librosa's own working precision: half the STFT memory
@@ -211,8 +213,8 @@ def analyse(path, bpm=None, vocal=None, audio=None):
     edges = np.append(bars, dur)
     v = None
     if vocal:
-        v, vsr = dsp.load(vocal, sr)
-        v = dsp.stereo(v).astype(np.float32)
+        v, vsr = dsp.load(vocal, sr, dtype=np.float32)
+        v = dsp.stereo(v).astype(np.float32, copy=False)
         if len(v) < len(y):
             v = np.pad(v, ((0, len(y) - len(v)), (0, 0)))
         v = v[: len(y)]

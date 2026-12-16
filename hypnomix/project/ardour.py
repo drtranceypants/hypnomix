@@ -47,8 +47,17 @@ def is_holding_region_name(name):
     return isinstance(name, str) and name.startswith(HOLD_REGION_PREFIX)
 
 
+FILLER_MARK = "Filler (Outside Loop)"
+FILLER_SLACK = 1e-3          # seconds: the first filler region sits on a sample, so it can start a hair before its marker
+
+
 def session_end_samples(path):
-    """Session end in samples from a session file, ignoring Cut Time holding regions."""
+    """Session end in samples from a session file, ignoring Cut Time holding regions.
+
+    This is the song's end: when the session has a "Filler (Outside Loop)" marker (an imported Live set parks its
+    unused outside-loop takes after it), regions that start at or after the marker are not counted, as the
+    importer's own session range does not count them. A session with nothing before the marker ends at it. A file
+    that is not readable XML, or has no session in it, ends at 0."""
     p = Path(path).expanduser().resolve()
     if p.is_dir():
         cand = p / f"{p.name}.ardour"
@@ -57,10 +66,30 @@ def session_end_samples(path):
         if not found:
             return 0
         p = found[0]
-    root = ET.parse(p).getroot()
-    sr = int(num(root.get("sample-rate"), 48000)) or 48000
+    try:
+        root = ET.parse(p).getroot()
+    except (ET.ParseError, OSError, UnicodeDecodeError, ValueError):
+        return 0
+    sr = sample_rate(root)
     version = session_version(root)
     clock, _, _, _ = tempo_map(root, sr, version, [])
+
+    def secs(v):
+        try:
+            x = clock.pos(v)
+        except (TypeError, ValueError, ZeroDivisionError, OverflowError, AttributeError):
+            return None
+        return x if isinstance(x, (int, float)) and math.isfinite(x) else None
+
+    locs = root.find("Locations")
+    fill_s = None
+    if locs is not None:
+        for loc in locs.findall("Location"):
+            if (loc.get("name") or "").strip() == FILLER_MARK:
+                fill_s = secs(loc.get("start"))
+                if fill_s is not None:
+                    fill_s = max(0.0, fill_s)
+                break
     has_holding = False
     region_end_s = 0.0
     for pl in root.iter("Playlist"):
@@ -68,21 +97,32 @@ def session_end_samples(path):
             if is_holding_region_name(rg.get("name")):
                 has_holding = True
                 continue
-            if version >= 7000:
-                length, start = clock.cnt(rg.get("length"))
-            else:
-                start = clock.pos(rg.get("position"))
-                length = clock.pos(rg.get("length"))
+            try:
+                if version >= 7000:
+                    length, start = clock.cnt(rg.get("length"))
+                else:
+                    start = clock.pos(rg.get("position"))
+                    length = clock.pos(rg.get("length"))
+            except (TypeError, ValueError, ZeroDivisionError, OverflowError, AttributeError):
+                continue                          # a region the session does not place: it adds no length
+            if not all(isinstance(x, (int, float)) and math.isfinite(x) for x in (start, length)):
+                continue
+            if fill_s is not None and start >= fill_s - FILLER_SLACK:
+                continue                          # parked filler past the song: not the song's end
             region_end_s = max(region_end_s, max(0.0, start) + max(0.0, length))
     range_end_s = 0.0
-    if not has_holding:
-        locs = root.find("Locations")
-        if locs is not None:
-            for loc in locs.findall("Location"):
-                flags = set((loc.get("flags") or "").split(","))
-                if "IsSessionRange" in flags or loc.get("name") == "session":
-                    range_end_s = max(range_end_s, clock.pos(loc.get("end")))
+    if not has_holding and locs is not None:
+        for loc in locs.findall("Location"):
+            flags = set((loc.get("flags") or "").split(","))
+            if "IsSessionRange" in flags or loc.get("name") == "session":
+                e = secs(loc.get("end"))
+                if e is not None:
+                    if fill_s is not None and e > fill_s + FILLER_SLACK:
+                        e = fill_s                # an older import's range ran on through the parked filler
+                    range_end_s = max(range_end_s, e)
     end_s = max(region_end_s, range_end_s)
+    if fill_s is not None and region_end_s <= 0.0:
+        end_s = max(end_s, fill_s)                # nothing placed before the marker: the song ends at it
     return int(round(end_s * sr)) if end_s > 0 else 0
 
 
@@ -95,6 +135,18 @@ def num(x, default=0.0):
         return float(x)
     except (TypeError, ValueError):
         return default
+
+
+def whole(x, default=0):
+    """A whole number from session text; `default` for no number, NaN or infinity (int() would raise on those)."""
+    v = num(x, default)
+    return int(v) if math.isfinite(v) else default
+
+
+def sample_rate(root):
+    """The session's sample rate; 48 kHz when it is missing, zero, negative or not a number (a damaged session)."""
+    sr = whole(root.get("sample-rate"), 48000)
+    return sr if sr > 0 else 48000
 
 
 def session_version(root):
@@ -180,17 +232,21 @@ def tempo_map(root, sr, version, warn):
     tm = root.find("TempoMap")
     if tm is None:
         return Clock(sr), 120.0, 4, 0
-    scps = int(num(tm.get("superclocks-per-second"), 282240000)) or 282240000
+    scps = whole(tm.get("superclocks-per-second"), 282240000)
+    scps = scps if scps > 0 else 282240000
     if version >= 7000:
         raw = []
         for t in tm.iter("Tempo"):
             nt = num(t.get("note-type"), 4.0) or 4.0
+            nt = nt if math.isfinite(nt) and nt > 0 else 4.0
             qpm = num(t.get("npm"), 120.0) * 4.0 / nt
+            qpm = qpm if math.isfinite(qpm) else 120.0
             end = num(t.get("enpm"), 0.0) * 4.0 / nt
+            end = end if math.isfinite(end) else 0.0
             q = t.get("quarters", "0:0")
             b, _, k = q.partition(":")
             quarters = num(b) + num(k) / TICKS
-            secs = int(num(t.get("sclock"), 0)) / scps
+            secs = whole(t.get("sclock"), 0) / scps
             ramped = t.get("type") == "Ramped" or (end > 0 and abs(end - qpm) > 1e-6)
             cont = str(t.get("continuing") or "").strip().lower() in ("1", "yes", "true", "y")
             raw.append((quarters, secs, qpm if qpm > 0 else 120.0, end if end > 0 else qpm, ramped, num(t.get("omega"), 0.0), cont))
@@ -213,7 +269,9 @@ def tempo_map(root, sr, version, warn):
         first = tm.find("Tempo")
         nt = num(first.get("note-type"), 4.0) if first is not None else 4.0
         bpm = num(first.get("beats-per-minute"), 120.0) if first is not None else 120.0
-        tempos.append((0.0, 0.0, bpm * 4.0 / (nt or 4.0)))
+        bpm = bpm if math.isfinite(bpm) and bpm > 0 else 120.0     # a 0 or NaN tempo would divide by zero
+        nt = nt if math.isfinite(nt) and nt > 0 else 4.0
+        tempos.append((0.0, 0.0, bpm * 4.0 / nt))
         n = len(tm.findall("Tempo"))
         if n > 1:
             warn.append(f"the session has {n} tempos; music-time positions use the first ({bpm:g} BPM)")
@@ -396,8 +454,29 @@ def region(rg, clock, srcs, version, sr, warn, tname):
         bent = max(1, len(warp["anchors"]) or len(warp["beats"]))
     return Clip(name=rg.get("name", ""), start=start, length=length, takes=[take], gain=1.0, fade_in=fi,
                 fade_out=fo, fade_in_curve=fic, fade_out_curve=foc, envelope=env, muted=yes(rg.get("muted", "0")),
-                opaque=yes(rg.get("opaque", "1")), layer=int(num(rg.get("layering-index"), 0)), stretch_markers=bent,
+                opaque=yes(rg.get("opaque", "1")), layer=whole(rg.get("layering-index"), 0), stretch_markers=bent,
                 warp=warp, native=rg)
+
+
+def regions_of(pl, clock, srcs, version, sr, warn, tname):
+    """The playlist's regions (Cut Time holding copies left out). A region whose position or length is not a number
+    (a damaged session) is left out with one warning per track, and the rest are read."""
+    out, bad = [], 0
+    for rg in pl.findall("Region"):
+        if is_holding_region_name(rg.get("name")):
+            continue
+        try:
+            c = region(rg, clock, srcs, version, sr, warn, tname)
+        except (ValueError, TypeError, ZeroDivisionError, OverflowError):
+            bad += 1
+            continue
+        if not (math.isfinite(c.start) and math.isfinite(c.length)):
+            bad += 1
+            continue
+        out.append(c)
+    if bad:
+        warn.append(f"{tname}: {bad} region(s) with a position or length that is not a number were left out")
+    return out
 
 
 # ---------------------------------------------------------------- routes
@@ -550,7 +629,7 @@ def route_kind(rt):
 def route_order(rt, i):
     pi = rt.find("PresentationInfo")
     if pi is not None and pi.get("order") is not None:
-        return int(num(pi.get("order"), i))
+        return whole(pi.get("order"), i)
     m = re.search(r"editor=(\d+)", rt.get("order-keys", ""))
     return int(m.group(1)) if m else i
 
@@ -609,13 +688,17 @@ def read(path):
         if not found:
             raise SystemExit(f"{path.name}: no .ardour session file in this folder")
         path = found[0]
-    root = ET.parse(path).getroot()
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, UnicodeDecodeError) as e:
+        from hypnomix.project import ProjectReadError
+        raise ProjectReadError(path.name, "ardour") from e
     if root.tag != "Session":
         raise SystemExit(f"{path.name}: not a HypnoMix Studio session")
     version = session_version(root)
     if version < 3000:
         raise SystemExit(f"{path.name}: a session in an old format (version 2) that is not read; save it in a newer session format first")
-    sr = int(num(root.get("sample-rate"), 48000)) or 48000
+    sr = sample_rate(root)
     warn = []
     clock, bpm, bpb, tpoints = tempo_map(root, sr, version, warn)
     session_dir = path.parent
@@ -665,23 +748,12 @@ def read(path):
         clips = []
         pl = playlist_of(rt, by_id, by_name) if kind in ("audio", "midi") else None
         if pl is not None:
-            clips = [
-                region(rg, clock, srcs, version, sr, warn, name)
-                for rg in pl.findall("Region")
-                if not is_holding_region_name(rg.get("name"))
-            ]
+            clips = regions_of(pl, clock, srcs, version, sr, warn, name)
             clips.sort(key=lambda c: c.start)
         lanes = []
         if kind == "audio":
             for n, tp in take_playlists(rt, pl, pls):
-                tclips = sorted(
-                    (
-                        region(rg, clock, srcs, version, sr, warn, name)
-                        for rg in tp.findall("Region")
-                        if not is_holding_region_name(rg.get("name"))
-                    ),
-                    key=lambda c: c.start,
-                )
+                tclips = sorted(regions_of(tp, clock, srcs, version, sr, warn, name), key=lambda c: c.start)
                 lanes.append(TakeLane(name=tp.get("name", ""), number=n, clips=tclips, native=tp))
         t = Track(name=name, index=len(proj.tracks), kind=kind, clips=clips, devices=plugin_devices(rt, owners),
                   envelopes=route_automation(rt, clock), volume=fader * tgain, pan=pan, muted=muted, solo=solo,

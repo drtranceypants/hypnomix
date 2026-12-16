@@ -17,9 +17,16 @@
 
   function say(ctx, text) { ui.msg = text; if (HX.toast) HX.toast(text); if (ctx && ctx.draw) ctx.draw(); }
 
+  /* ticks clicked quickly are saved one at a time, newest last: two saves on their way at once could land in the wrong
+     order and keep the older list */
+  const saving = { on: false, next: null };
   async function save(data) {
+    if (saving.on) { saving.next = data; return; }
+    saving.on = true;
     try { await HX.api.post('/api/dawreview/recs_save', { dir: data.dir, unchecked: uncheckedOf(data.recommendations) }); }
     catch (e) { ui.msg = 'Could not keep your ticks: ' + (e && e.message ? e.message : e); }
+    saving.on = false;
+    if (saving.next) { const d = saving.next; saving.next = null; return save(d); }
   }
 
   async function applyAll(data, ctx) {
@@ -76,6 +83,7 @@
     const rec = data && data.recommendations;
     if (!rec || data.scan_mode !== 'quick_mix' || !rec.count) return null;
     ctx = ctx || {};
+    if (ui.dir !== data.dir) { if (ui.dir !== undefined) ui.msg = ''; ui.dir = data.dir; }   /* another scan: the last scan's answer ("Added 3 plug-ins") is not about this list */
     const n = checkedCount(rec), total = every(rec).length;
     const head = h('div.rv-recs-head', null,
       h('div.rv-recs-title', null, h('b', null, h('span.rv-recs-step', null, 'Next step'), 'Recommended plug-ins'),

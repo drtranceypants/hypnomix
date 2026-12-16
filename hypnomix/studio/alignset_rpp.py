@@ -114,8 +114,10 @@ def fixable(c):
         import soundfile as sf
         try:
             dur = sf.info(str(tk.path)).duration
-        except Exception:
-            dur = len(dsp.load(tk.path)[0]) / SR
+        except Exception:                                 # mp3 / m4a: its own sample rate, not the project's
+            y_, sr_ = dsp.load(tk.path, dtype=np.float32)
+            dur = len(y_) / sr_
+            del y_
         end_src = float(take_source(c, [c.length * tk.rate])[0])
         top = (tk.section[1] if tk.section else dur - 0.0)
         if end_src > top + 1e-3:
@@ -187,7 +189,9 @@ def _run(a, defaults=None):
                  f"parts {[t.name for t in parts]})")
     spb = 60.0 / p.tempo
     bpb = p.beats_per_bar
-    end = max(c.end for t in [guide] + parts for c in t.clips)
+    end = max((c.end for t in [guide] + parts for c in t.clips), default=None)
+    if end is None:
+        sys.exit("those tracks hold no items: nothing to align")
     N = int((end + 1.0) * SR)
     od = out_at(a.out, "alignset")
     warn, files = [], {}
@@ -200,8 +204,8 @@ def _run(a, defaults=None):
         files[t.name] = dsp.save(tmp / f"{t.safe_name}.wav", y[:, None], SR, 24)
     span = None
     if a.bars:
-        b0, b1 = (float(x) for x in a.bars.split("-"))
-        span = ((b0 - 1) * bpb * spb, b1 * bpb * spb)
+        from hypnomix.studio.alignset import bar_span
+        span = bar_span(a.bars, bpb, spb)
     elif a.range:
         span = AO.ranges([a.range])[0]
     prot = AO.ranges(a.protect)
@@ -339,6 +343,7 @@ def _run(a, defaults=None):
     (od / "ALIGNSET.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     result["markdown"] = "\n".join(md)
     if a.json:
-        Path(a.json).write_text(json.dumps(result, indent=1, default=str), encoding="utf-8")
+        from hypnomix.core import atomic                  # whole or not at all: the panel reads this file
+        atomic.write_text(a.json, json.dumps(result, indent=1, default=str), backup=False)
     print("\n".join(md))
     return result

@@ -63,9 +63,11 @@ def clean(y, sr, strength=0.6, do_hum=True, do_noise=True, trim=True):
             a = max(0, on[0] - int(0.05 * sr))
             b = min(len(y), on[-1] + int(0.3 * sr))
             y = y[a:b].copy()
-            f_in, f_out = int(0.005 * sr), int(0.05 * sr)
-            y[:f_in] *= np.linspace(0, 1, f_in)[:, None]
-            y[-f_out:] *= np.linspace(1, 0, f_out)[:, None]
+            f_in, f_out = min(int(0.005 * sr), len(y)), min(int(0.05 * sr), len(y))   # never longer than the clip
+            if f_in:
+                y[:f_in] *= np.linspace(0, 1, f_in)[:, None]
+            if f_out:
+                y[-f_out:] *= np.linspace(1, 0, f_out)[:, None]
             log.append(f"trimmed {a / sr:.2f} s of lead-in silence, added a 5 ms fade-in and 50 ms fade-out")
     return y, log
 

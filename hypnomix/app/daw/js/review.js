@@ -166,7 +166,17 @@
     _RP.overrideIds = {};
     _RP.dismissed = false;
   }
+  /* one draw asks about every finding several times (the counts, the rows, the groups): the answer is worked out once
+     per finding per draw and dropped when the draw ends, so a click always reads the edits as they are now */
+  let _rpMemo = null;
   function _rpMatchFinding(f) {
+    if (!_rpMemo || !f) return _rpMatchFindingNow(f);
+    if (_rpMemo.has(f)) return _rpMemo.get(f);
+    const m = _rpMatchFindingNow(f);
+    _rpMemo.set(f, m);
+    return m;
+  }
+  function _rpMatchFindingNow(f) {
     _rpLoad();
     if (!_RP.appliedAt || !_RP.edits.length || !f) return null;
     if (_RP.overrideIds[f.id]) return null;
@@ -401,6 +411,11 @@
       '.rv-group-ctls .rv-str-val { min-width: 32px; text-align: right; font-size: var(--fs-2xs); }',
       '.rv-grp-btns { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-left: auto; flex-shrink: 0; max-width: 100%; }',
       '.rv-grp-btns .btn.sm { min-height: calc(22px * min(var(--ui-scale, 1), 1.35)); height: auto; padding: 2px 8px; font-size: var(--fs-2xs); line-height: 1.2; border-radius: var(--r1); white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }',
+      '.rv-ab-status { color: var(--tx2); font-size: var(--fs-xs); }',
+      '.rv-ab-status.is-warn { color: var(--warn, var(--tx1)); }',
+      '.scanbar.rv-indet i { width: 35% !important; animation: rvIndet 1.1s ease-in-out infinite alternate; }',
+      '@keyframes rvIndet { from { margin-left: 0; } to { margin-left: 65%; } }',
+      '@media (prefers-reduced-motion: reduce) { .scanbar.rv-indet i { animation: none; width: 100% !important; opacity: 0.45; } }',
       '.rv-grp-btns .rv-grp-approve.is-approved { background: var(--bg2); background: color-mix(in srgb, var(--ok) 14%, var(--bg2)); border-color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, var(--line2)); color: var(--ok); }',
     ].join('\n');
     document.head.appendChild(st);
@@ -671,7 +686,7 @@
       HX.emit('review', { what: 'scanned' });
       draw(); select(R.cur);
       if (R.autoApply) {
-        const autoReady = list().filter((f) => !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && isGroupIncluded(groupKeyOf(f)));
+        const autoReady = list().filter((f) => !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && isGroupIncluded(groupKeyOf(f)) && decOf(f) !== 'skip' && decOf(f) !== 'change');
         if (autoReady.length) {
           HX.toast('Auto-applying ' + autoReady.length + ' fix' + (autoReady.length === 1 ? '' : 'es') + '…', 2600);
           await applyAll();
@@ -707,6 +722,7 @@
   async function loadFindings(dir) {
     const keep = R.data && list()[R.cur] && list()[R.cur].id;
     R.data = await api.get('/api/dawreview/findings?' + qs({ dir }));
+    stopAB(); R.abNote = null;   /* the pair may have been rebuilt, or its finding may be gone: never leave a preview playing with nothing on screen to stop it */
     _rpOnNewScan();
     R.applied = {}; (R.data.applied || []).forEach((id) => (R.applied[id] = true));   /* from the scan's fix-log.md */
     R.liveApplied = (R.data && R.data.live_applied) || {};
@@ -1230,6 +1246,7 @@
   function select(i) {
     const L = list(); if (!L.length) return;
     stopAB(); unflip();
+    R.abNote = null; if (R.blind) R.blind.on = null;   /* A is back in the engine: neither X nor Y is lit any more */
     R.cur = HX.clamp(i, 0, L.length - 1); R.note = false;
     const f = L[R.cur], t = trackOf(f);
     if (t) HX.select(t.id);
@@ -1503,14 +1520,17 @@
   const appliable = (f) => decOf(f) === 'approve' && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file');
   function approvedN() { return list().filter(appliable).length; }
   async function apply(opts) {
+    if (R.busy || !R.data) return;                    /* a second click (or Enter) while the first is still being sent */
     const staleOk = !opts || opts.stale_ok !== false;
     R.confirm = null; R.err = '';
+    const dir = R.data.dir;
     const ids = list().filter(appliable).map((f) => f.id);
+    R.busy = 'apply'; R.job = null; R.pctMax = 0; R.scanT0 = Date.now(); draw();   /* busy at once; the bar starts empty, not at the last job's 100% */
     try {
-      const r = await api.post('/api/dawreview/apply', { dir: R.data.dir, stale_ok: staleOk });
-      R.busy = 'apply'; draw();
+      const r = await api.post('/api/dawreview/apply', { dir, stale_ok: staleOk });
       HX.log('mcp', 'hypnomix fix --approved --out "' + r.out.split(/[\\/]/).pop() + '"');
       follow(r.job, async (ok) => {
+        if (!R.data || R.data.dir !== dir) return draw();   /* another session was opened while it ran: its findings are not these */
         const wroteSnap = R.log.some((l) => /^check\s+structure OK/.test(l));
         const wroteFilesOnly = ok && !wroteSnap && R.log.some((l) => /only the repaired copies above were written|^history:\s+v\d+/.test(l));
         if (!ok || (!wroteSnap && !wroteFilesOnly)) { R.err = (ok ? 'Nothing was written: ' : 'Apply failed: ') + (R.log.filter((l) => l.trim()).slice(-3).join(' · ') || 'see the log'); return draw(); }
@@ -1524,10 +1544,10 @@
           HX.toast('Applied ' + (ids.length || 'approved') + ' audio repair' + (ids.length === 1 ? '' : 's'), 3400);
         }
         HX.emit('review', { what: 'applied' });
-        await loadFindings(R.data.dir).catch(() => {});
+        await loadFindings(dir).catch(() => {});
         draw();
       });
-    } catch (e) { R.err = e.message; draw(); }
+    } catch (e) { R.busy = ''; R.err = e.message; draw(); }
   }
   /* Why Apply All is greyed out: '' when it has work, else one plain sentence naming what the findings are instead
      (hand fixes / info, unticked categories, protected manual edits, rejected, already applied) */
@@ -1535,13 +1555,15 @@
     if (!L || !L.length) return '';
     const fixable = (f) => f.handling === 'written' || f.handling === 'file';
     const done = (f) => !!(R.applied[f.id] || isLiveApplied(f));
-    let manual = 0, excluded = 0, prot = 0, rejected = 0, applied = 0;
+    let manual = 0, excluded = 0, prot = 0, rejected = 0, applied = 0, noted = 0, open = 0;
     L.forEach((f) => {
       if (done(f)) applied++;
       else if (!fixable(f)) manual++;
       else if (!isGroupIncluded(groupKeyOf(f))) excluded++;
       else if (_rpIsProtected(f)) prot++;
       else if (decOf(f) === 'skip') rejected++;
+      else if (decOf(f) === 'change') noted++;
+      else if (decOf(f) !== 'approve') open++;
     });
     const n = (k, one, many) => k + ' ' + (k === 1 ? one : many);
     const parts = [];
@@ -1549,26 +1571,33 @@
     if (excluded) parts.push(n(excluded, 'fix is', 'fixes are') + ' in categories you unticked');
     if (prot) parts.push(n(prot, 'fix would', 'fixes would') + ' undo your own manual edits, so it is protected');
     if (rejected) parts.push(n(rejected, 'fix was', 'fixes were') + ' rejected');
+    if (noted) parts.push(n(noted, 'fix has', 'fixes have') + ' your change note instead of an approval');
+    if (open) parts.push(n(open, 'fix is', 'fixes are') + ' not approved yet (press Approve to include ' + (open === 1 ? 'it' : 'them') + ')');
     if (applied) parts.push(n(applied, 'fix is', 'fixes are') + ' already applied');
     return 'Nothing for Apply All to do automatically' + (parts.length ? ': ' + parts.join(' · ') : '') + '.';
   }
   async function applyAll() {
-    if (R.busy || !R.data) return;
+    if (R.busy || R.deciding || !R.data) return;      /* a decision is still being saved: approving on top of it would be dropped */
     R.confirm = null; R.err = '';
     const L = list();
     const inScope = (f) => isGroupIncluded(groupKeyOf(f)) && !_rpIsProtected(f);
     let curLiveReady = L.filter((f) => inScope(f) && decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
     let curOffline = L.filter((f) => inScope(f) && appliable(f) && !canApplyLive(f));
-    const curOpenFixable = L.filter((f) => inScope(f) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && decOf(f) !== 'approve');
+    /* open = no decision yet. A fix you rejected, or sent back with a note, stays as you left it */
+    const curOpenFixable = L.filter((f) => inScope(f) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && !decOf(f));
+    let justApproved = null;
     if (!curLiveReady.length && !curOffline.length && !Object.keys(R.liveApplied || {}).length && curOpenFixable.length) {
+      justApproved = new Set(curOpenFixable.map((f) => f.id));
       await decideBatch(curOpenFixable.map((f) => f.id), 'approve', 'perItem', false);
+      if (!R.data) return;
       curLiveReady = list().filter((f) => inScope(f) && decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
       curOffline = list().filter((f) => inScope(f) && appliable(f) && !canApplyLive(f));
     }
-    const dirtyApprovedIds = curLiveReady.filter((f) => R.amounts[f.id] != null).map((f) => f.id);
+    const dirtyApprovedIds = curLiveReady.filter((f) => R.amounts[f.id] != null && !(justApproved && justApproved.has(f.id))).map((f) => f.id);   /* the ones approved a moment ago were sent with their amounts already */
     if (dirtyApprovedIds.length) {
       await decideBatch(dirtyApprovedIds, 'approve', 'perItem', false);
     }
+    if (!R.data || R.busy) return;
     R.busy = 'liveapply'; draw();
     let appliedLiveN = 0;
     try {
@@ -1635,10 +1664,17 @@
     const f = list()[R.cur];
     if (!f || !R.data) return HX.toast('Pick a finding first: there is nothing to build an A/B for yet', 2600);
     if (R.busy) return HX.toast('Wait for the current job to finish first', 2400);
-    api.post('/api/dawreview/ab', { dir: R.data.dir, id: f.id }).then((r) => {
-      R.busy = 'ab'; draw();
-      follow(r.job, async (ok) => { if (!ok) R.err = 'The A/B pair could not be built: ' + R.log.slice(-2).join(' · '); await loadFindings(R.data.dir).catch(() => {}); draw(); });
-    }).catch((e) => HX.toast(e.message, 3200));
+    const dir = R.data.dir;
+    stopAB(); R.abNote = null;
+    R.busy = 'ab'; R.job = null; R.pctMax = 0; R.scanT0 = Date.now(); draw();   /* busy at once: a double click builds one pair, and the bar starts empty */
+    api.post('/api/dawreview/ab', { dir, id: f.id }).then((r) => {
+      follow(r.job, async (ok) => {
+        if (!ok) R.err = 'The A/B pair could not be built: ' + R.log.slice(-2).join(' · ');
+        if (!R.data || R.data.dir !== dir) return draw();   /* another session was opened while it was built */
+        await loadFindings(dir).catch(() => {});
+        draw();
+      });
+    }).catch((e) => { R.busy = ''; HX.toast(e.message, 3200); draw(); });
   }
   /* pause and let go of the clips (src cleared), so a long review never keeps every A/B pair decoded in memory */
   function releaseAudio(a) {
@@ -1650,20 +1686,56 @@
     if (R.abPlay) {
       const p = R.abPlay;
       R.abPlay = null;
+      (p.off || []).forEach((un) => { try { un(); } catch (_) { /* a stand-in without removeEventListener */ } });   /* its late events mean nothing now */
       releaseAudio(p.a);
       releaseAudio(p.b);
       releaseAudio(p.c);
     }
   }
-  /* a clip that will not load or play (not built yet, deleted by a rescan, blocked by the browser) says so once */
-  function abFailed(id, why) {
-    if (!R.abPlay || R.abPlay.id !== id) return;
+  /* A/B/C of one player, and the words under the buttons: what is happening to the side you asked for */
+  const abEl = (p, s) => (s === 'C' && p.c ? p.c : (s === 'B' ? p.b : p.a));
+  function abStatus(f) {
+    const p = f && R.abPlay && R.abPlay.id === f.id ? R.abPlay : null;
+    if (!p) return (f && R.abNote && R.abNote.id === f.id) ? { text: R.abNote.text, warn: true, rebuild: !!R.abNote.rebuild } : { text: '' };
+    if (p.state === 'blocked') return { text: 'Playback was blocked: press ' + p.side + ' again to hear it', warn: true };
+    if (p.state === 'interrupted') return { text: 'Playback was interrupted: press ' + p.side + ' to carry on', warn: true };
+    if (p.state === 'paused' || abEl(p, p.side).paused) return { text: 'Paused on ' + p.side + ': press it again to carry on' };
+    return { text: p.state === 'loading' ? 'Loading ' + p.side + '…' : 'Playing ' + p.side };
+  }
+  /* the buttons and the status line follow the player without drawing the whole view again (a long list stays still) */
+  function syncAB() {
+    const f = R.data && list()[R.cur];
+    const box = f && root && typeof root.querySelector === 'function' ? root.querySelector('.rv-ab-player') : null;
+    if (!box || typeof box.querySelector !== 'function' || box.getAttribute('data-ab') !== String(f.id)) return;
+    const p = R.abPlay && R.abPlay.id === f.id ? R.abPlay : null;
+    ['A', 'B', 'C'].forEach((s) => {
+      const btn = box.querySelector('.seg button.' + s.toLowerCase());
+      if (!btn) return;
+      const on = !!(p && p.side === s && !abEl(p, s).paused);
+      btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on));
+    });
+    const st = box.querySelector('.rv-ab-status'), now = abStatus(f);
+    if (st) { st.textContent = now.text; st.classList.toggle('is-warn', !!now.warn); }
+  }
+  /* a clip that will not load or play (not built yet, deleted by a rescan) says so once, and offers to build it again.
+     `p` is the player it happened to: a late error from a pair that was already let go never stops the one playing now */
+  function abFailed(p, why) {
+    if (!p || R.abPlay !== p) return;
     stopAB();
+    R.abNote = { id: p.id, text: 'The preview could not play' + (why ? ': ' + why : ''), rebuild: true };
     HX.toast('The A/B preview could not play' + (why ? ': ' + why : '') + '. Try Build A/B again.', 3600);
     draw();
   }
+  /* the system refused to start it (no recent click it accepts, or its audio was taken away): the pair is fine, so it is
+     kept, and the same button starts it */
+  function abBlocked(p, el) {
+    if (!p || R.abPlay !== p || abEl(p, p.side) !== el) return;
+    p.state = 'blocked';
+    HX.toast('Playback was blocked: press ' + p.side + ' again to hear it', 3200);
+    syncAB();
+  }
   function playAB(f, side) {
-    const row = abRow(f);
+    const row = f ? abRow(f) : null;
     if (!f || !R.data || !row || !row.a) { HX.toast('No A/B preview yet: build it first', 2600); return; }
     if (!row.b) { HX.toast('The A/B preview is only half built: build it again', 3000); return; }
     if (side === 'C' && !row.c) side = 'B';
@@ -1673,37 +1745,56 @@
       const audA = new Audio(src(row.a));
       const audB = new Audio(src(row.b));
       const audC = row.c ? new Audio(src(row.c)) : null;
-      R.abPlay = { id: f.id, a: audA, b: audB, c: audC, side: 'A' };
-      const onEnd = () => { if (R.abPlay && R.abPlay.id === f.id) { R.abPlay = null; draw(); } };
-      const onErr = () => abFailed(f.id, 'the audio file is missing or unreadable');
-      [audA, audB, audC].forEach((a) => { if (a) { a.addEventListener('ended', onEnd); a.addEventListener('error', onErr); } });
+      const np = { id: f.id, a: audA, b: audB, c: audC, side: 'A', state: 'loading', off: [] };
+      R.abPlay = np;
+      const mine = (a) => R.abPlay === np && abEl(np, np.side) === a;
+      const onEnd = () => { if (R.abPlay === np) { stopAB(); draw(); } };
+      const onErr = () => abFailed(np, 'the audio file is missing or unreadable');
+      [audA, audB, audC].forEach((a) => {
+        if (!a) return;
+        /* the system can stop a clip by itself (another app takes the output, the window is put away, a call comes in):
+           the button and the words follow what the clip is really doing */
+        const onPlaying = () => { if (mine(a)) { np.state = 'playing'; syncAB(); } };
+        const onWaiting = () => { if (mine(a) && !a.paused) { np.state = 'loading'; syncAB(); } };
+        const onPause = () => { if (!mine(a) || !a.paused || a.ended) return; if (np.state !== 'paused' && np.state !== 'blocked') np.state = 'interrupted'; syncAB(); };
+        a.addEventListener('ended', onEnd); a.addEventListener('error', onErr);
+        a.addEventListener('playing', onPlaying); a.addEventListener('waiting', onWaiting); a.addEventListener('pause', onPause);
+        np.off.push(() => { a.removeEventListener('ended', onEnd); a.removeEventListener('error', onErr); a.removeEventListener('playing', onPlaying); a.removeEventListener('waiting', onWaiting); a.removeEventListener('pause', onPause); });
+      });
     }
+    R.abNote = null;
     const p = R.abPlay;
-    const pick = (s) => (s === 'C' && p.c ? p.c : (s === 'B' ? p.b : p.a));
-    const from = pick(p.side), to = pick(side);
-    if (from !== to && !from.paused) {
+    const from = abEl(p, p.side), to = abEl(p, side);
+    if (from !== to) {
+      /* the other side carries on from the same spot, playing or paused: the same words are compared, not the start again */
       const targetT = from.currentTime;
-      if (to.readyState >= 1) {
-        try { to.currentTime = targetT; } catch (_) {}
-      } else {
-        to.addEventListener('loadedmetadata', () => { try { to.currentTime = targetT; } catch (_) {} }, { once: true });
+      if (typeof targetT === 'number' && isFinite(targetT)) {
+        if (to.readyState >= 1) {
+          try { to.currentTime = targetT; } catch (_) {}
+        } else {
+          to.addEventListener('loadedmetadata', () => { try { to.currentTime = targetT; } catch (_) {} }, { once: true });
+        }
       }
+      p.side = side;
       from.pause();
-      startAB(f.id, to);
+      startAB(p, to);
     } else if (to.paused) {
-      startAB(f.id, to);
-    } else { to.pause(); }
+      p.side = side;
+      startAB(p, to);
+    } else { p.state = 'paused'; to.pause(); }
     p.side = side; draw();
     HX.emit('review', { what: 'ab', side });
   }
 
-  function startAB(id, el) {
+  function startAB(p, el) {
+    p.state = el.readyState >= 3 ? 'playing' : 'loading';
     let pr;
-    try { pr = el.play(); } catch (e) { return abFailed(id, e && e.message); }
+    try { pr = el.play(); } catch (e) { return abFailed(p, e && e.message); }
     if (pr && typeof pr.catch === 'function') {
       pr.catch((e) => {
         if (e && e.name === 'AbortError') return;      // paused or switched before it started: not a failure
-        abFailed(id, e && e.name === 'NotAllowedError' ? 'click A or B again to allow playback' : (e && e.message));
+        if (e && e.name === 'NotAllowedError') return abBlocked(p, el);
+        abFailed(p, e && e.message);
       });
     }
   }
@@ -1711,15 +1802,17 @@
   /* ── A/B of clip and mixer fixes on the engine (the A/B snapshot from `hypnomix abset`) ── */
   const abItem = (f) => (R.ab && R.ab.built && R.ab.items && R.ab.items[f.id]) || null;
   function buildABSession() {
-    R.err = '';
-    api.post('/api/dawreview/abset', { dir: R.data.dir }).then((r) => {
-      R.busy = 'abset'; draw();
+    if (R.busy || !R.data) return;
+    const dir = R.data.dir;
+    R.err = ''; R.busy = 'abset'; R.job = null; R.pctMax = 0; R.scanT0 = Date.now(); draw();   /* busy at once: a double click builds one session */
+    api.post('/api/dawreview/abset', { dir }).then((r) => {
       follow(r.job, async (ok) => {
         if (!ok) R.err = 'The A/B session could not be built: ' + R.log.filter((l) => l.trim()).slice(-2).join(' · ');
-        R.ab = await api.get('/api/dawreview/abstate?' + qs({ dir: R.data.dir })).catch(() => null);
+        if (!R.data || R.data.dir !== dir) return draw();   /* another session was opened while it was built */
+        R.ab = await api.get('/api/dawreview/abstate?' + qs({ dir })).catch(() => null);
         draw();
       });
-    }).catch((e) => HX.toast(e.message, 3200));
+    }).catch((e) => { R.busy = ''; HX.toast(e.message, 3200); draw(); });
   }
   async function openABSession() {
     const path = R.ab && R.ab.session; R.confirm = null; if (!path) return;
@@ -1807,7 +1900,7 @@
     const box = h('div.rv-actions'), note = (t) => h('span.tool.mono', { style: { color: 'var(--tx3)', fontSize: 'var(--fs-xs)' } }, t);
     const ab = R.ab;
     if (!ab || !ab.built || !ab.exists) {
-      add(box, h('button.btn', { disabled: !!R.busy, onclick: buildABSession, 'data-info': 'hypnomix abset: ONE new snapshot beside the original where every proposed fix can be switched A / B here, level-matched (the open session is not touched)' }, 'Build A/B session'),
+      add(box, h('button.btn.rv-ab-build', { disabled: !!R.busy, onclick: buildABSession, 'data-info': 'hypnomix abset: ONE new snapshot beside the original where every proposed fix can be switched A / B here, level-matched (the open session is not touched)' }, 'Build A/B session'),
         note('every clip and mixer fix as a switchable B, in a new snapshot'));
       return box;
     }
@@ -1934,6 +2027,10 @@
 
   function draw() { root = root || HX.$('#viewReview'); if (root && S.ui.view === 'review') render(root); }
   function render(el) {
+    _rpMemo = new Map();
+    try { return renderNow(el); } finally { _rpMemo = null; }
+  }
+  function renderNow(el) {
     ensureReviewPolishStyles();
     if (HX.hideScannerTip) HX.hideScannerTip();
     const prevListScroll = (el.querySelector && el.querySelector('.rv-list')) ? el.querySelector('.rv-list').scrollTop : 0;
@@ -1948,10 +2045,12 @@
     const offlineOnly = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && !_rpIsProtected(f) && appliable(f) && !canApplyLive(f));
     const liveAppliedCount = Object.keys(R.liveApplied || {}).length;
     const actionableApproved = liveReady.length + offlineOnly.length;
+    /* what Apply All approves by itself: fixes with no decision yet (a rejected or noted one stays as you left it) */
+    const applyAllOpen = fixableOpen.filter((f) => !decOf(f));
     const applyAllCount = actionableApproved > 0
       ? actionableApproved
-      : (fixableOpen.length > 0 && liveAppliedCount === 0
-        ? fixableOpen.length
+      : (applyAllOpen.length > 0 && liveAppliedCount === 0
+        ? applyAllOpen.length
         : (liveAppliedCount > 0 && !R.liveSnapSaved ? liveAppliedCount : 0));
     const snapCount = nApp || liveAppliedCount;
     const applyWhy = (!applyAllCount && L.length) ? applyAllWhy(L) : '';
@@ -2282,6 +2381,8 @@
     const curGroup = groups.find((g) => g.items.some((x) => x.idx === R.cur)) || null;
     if (err) det.append(err);
     if (clipWarn) det.append(clipWarn);
+    /* live apply / undo report no steps: a moving bar says it is working (the word alone looked stuck on a long list) */
+    if (R.busy === 'liveapply' || R.busy === 'liveundo') det.append(h('div.rv-confirm.rv-live-busy', { role: 'status' }, h('span', null, busyWord), h('div.scanbar.rv-indet', null, h('i', { style: { width: '35%' } }))));
     if (R.busy === 'apply' || R.busy === 'ab' || R.busy === 'abset' || R.busy === 'open') det.append(h('div.rv-confirm', null, h('span', null, busyWord + ' ', h('span.scanstage.mono', { style: { color: 'var(--tx3)' } }, (R.job && R.job.step) || '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } }))));
     if (R.st && R.st.ab_tracks && Object.keys(R.st.ab_tracks).length) {
       R.trackAbSide = R.trackAbSide || {};
@@ -2419,27 +2520,31 @@
   /* B has something to flip or play: an A/B item in the engine's session, or a before / after pair */
   const hasAB = (f) => { const it = abItem(f), row = abRow(f); return !!((it && it.kind) || (row && row.a)); };
   function abBox(f) {
-    const row = abRow(f), box = h('div.rv-actions');
+    const row = abRow(f);
     if (f.handling === 'written') return engineAB(f);
+    /* a built pair is a player: the class and the finding's id let the buttons follow the clip without a full draw */
+    const box = row && row.a ? h('div.rv-actions.rv-ab-player', { 'data-ab': String(f.id) }) : h('div.rv-actions');
+    const dim = { style: { color: 'var(--tx3)', fontSize: 'var(--fs-xs)' } };
+    const st = abStatus(f);
+    const status = h('span.rv-ab-status' + (st.warn ? '.is-warn' : ''), { role: 'status', 'aria-live': 'polite' }, st.text);
+    const again = st.rebuild ? h('button.btn.rv-ab-build', { type: 'button', disabled: !!R.busy, onclick: buildAB, 'data-info': 'Build this before / after pair again (the old files are replaced)' }, 'Build A/B again') : null;
+    const p = R.abPlay && R.abPlay.id === f.id ? R.abPlay : null;
+    const on = (s) => !!(p && p.side === s && !abEl(p, s).paused);
+    const side = (s, text) => h('button.' + s.toLowerCase() + (on(s) ? '.on' : ''), { type: 'button', 'aria-pressed': String(on(s)), onclick: () => playAB(f, s) }, text);
     if (row && row.a && row.c) {
-      const p = R.abPlay && R.abPlay.id === f.id ? R.abPlay : null;
-      const on = (s) => p && p.side === s && !(s === 'C' ? p.c : (s === 'B' ? p.b : p.a)).paused;
       add(box,
         h('div.seg', { 'data-info': 'A = dry (as sung), B = option 1, C = option 2 (level-matched, synced playback)' },
-          h('button.a' + (on('A') ? '.on' : ''), { onclick: () => playAB(f, 'A') }, row.label_a || 'A · Dry'),
-          h('button.b' + (on('B') ? '.on' : ''), { onclick: () => playAB(f, 'B') }, row.label_b || 'B · Note 1'),
-          h('button.c' + (on('C') ? '.on' : ''), { onclick: () => playAB(f, 'C') }, row.label_c || 'C · Note 2')),
-        h('span.tool.mono', { style: { color: 'var(--tx3)', fontSize: 'var(--fs-xs)' } }, row.seconds + ' s · level-matched' + (row.note ? ' · ' + row.note : '')));
+          side('A', row.label_a || 'A · Dry'), side('B', row.label_b || 'B · Note 1'), side('C', row.label_c || 'C · Note 2')),
+        h('span.tool.mono', dim, row.seconds + ' s · level-matched' + (row.note ? ' · ' + row.note : '')), status, again);
     } else if (row && row.a) {
-      const p = R.abPlay && R.abPlay.id === f.id ? R.abPlay : null, on = (s) => p && p.side === s && !(s === 'A' ? p.a : p.b).paused;
-      add(box, h('div.seg', { 'data-info': 'A = as it is, B = with the fix (level-matched) · B' }, h('button.a' + (on('A') ? '.on' : ''), { onclick: () => playAB(f, 'A') }, 'A  original'), h('button.b' + (on('B') ? '.on' : ''), { onclick: () => playAB(f, 'B') }, 'B  fixed')),
-        h('span.tool.mono', { style: { color: 'var(--tx3)', fontSize: 'var(--fs-xs)' } }, row.seconds + ' s, B matched ' + row.matched_db + ' dB' + (row.note ? ' · ' + row.note : '')));
+      add(box, h('div.seg', { 'data-info': 'A = as it is, B = with the fix (level-matched) · B' }, side('A', 'A  original'), side('B', 'B  fixed')),
+        h('span.tool.mono', dim, row.seconds + ' s, B matched ' + row.matched_db + ' dB' + (row.note ? ' · ' + row.note : '')), status, again);
     } else if (f.handling === 'question' || f.applies === 'answer' || f.tool === 'tune') {
-      add(box, h('button.btn', { disabled: !!R.busy, onclick: buildAB, 'data-info': 'Build a level-matched A/B/C preview: A = Dry (as sung), B = Note option 1, C = Note option 2' }, 'Build A/B/C Preview'),
-        row && row.note ? h('span.tool.mono', { style: { color: 'var(--tx3)', fontSize: 'var(--fs-xs)' } }, row.note) : null);
+      add(box, h('button.btn.rv-ab-build', { disabled: !!R.busy, onclick: buildAB, 'data-info': 'Build a level-matched A/B/C preview: A = Dry (as sung), B = Note option 1, C = Note option 2' }, R.busy === 'ab' ? 'Building…' : 'Build A/B/C Preview'),
+        row && row.note ? h('span.tool.mono', dim, row.note) : null);
     } else if (f.handling === 'file') {
-      add(box, h('button.btn', { disabled: !!R.busy, onclick: buildAB, 'data-info': 'hypnomix ab: a short before / after pair of this fix, level-matched' }, 'Build A/B'),
-        row && row.note ? h('span.tool.mono', { style: { color: 'var(--tx3)', fontSize: 'var(--fs-xs)' } }, row.note) : null);
+      add(box, h('button.btn.rv-ab-build', { disabled: !!R.busy, onclick: buildAB, 'data-info': 'hypnomix ab: a short before / after pair of this fix, level-matched' }, R.busy === 'ab' ? 'Building…' : 'Build A/B'),
+        row && row.note ? h('span.tool.mono', dim, row.note) : null);
     } else return h('span');
     return box;
   }
@@ -2450,9 +2555,12 @@
     if (!ev) {
       paint(cv, null, 'Reading the evidence…');
       paintSpectrum(sp, null, 'Reading the spectrum…');
-      try { ev = R.ev[f.id] = await api.get('/api/dawreview/evidence?' + qs({ dir: R.data.dir, id: f.id })); }
+      /* every draw while it loads (a key, a progress tick) used to ask the app again: now they all wait for the one reply */
+      const cache = R.ev, wait = R.evWait || (R.evWait = {}), wk = R.data.dir + '\n' + f.id;
+      if (!wait[wk]) wait[wk] = Promise.resolve(api.get('/api/dawreview/evidence?' + qs({ dir: R.data.dir, id: f.id }))).then((r) => { delete wait[wk]; return r; }, (e) => { delete wait[wk]; throw e; });
+      try { ev = await wait[wk]; if (R.ev === cache) R.ev[f.id] = ev; }
       catch (e) { ev = { curves: [], spectrum: null, note: e.message }; }
-      if (list()[R.cur] !== f) return;
+      if (!R.data || list()[R.cur] !== f) return;
     }
     requestAnimationFrame(() => { paint(cv, ev); paintSpectrum(sp, ev); });
   }
@@ -2540,15 +2648,21 @@
     if (!list().length) { if (k === 'j' || k === 'k') { e.preventDefault(); e.stopImmediatePropagation(); } return; }   // J / K are the findings' keys here: never the metronome
     const f = list()[R.cur];
     const map = { j: () => select(R.cur + 1), arrowdown: () => select(R.cur + 1), k: () => select(R.cur - 1), arrowup: () => select(R.cur - 1), y: () => decide('approve'), n: () => decide('skip'), c: () => { R.note = !R.note; draw(); },
-      b: () => { const it = abItem(f); if (it && it.kind && R.ab.open && !R.blind) return flip(f, R.want && R.want.id === f.id && R.want.side === 'B' ? 'A' : 'B');
+      b: () => { const it = abItem(f), bl = R.blind && R.blind.id === f.id ? R.blind : null;
+        if (it && it.kind && R.ab.open && !bl) return flip(f, R.want && R.want.id === f.id && R.want.side === 'B' ? 'A' : 'B');
+        if (it && it.kind && R.ab.open && bl) { bl.on = bl.on === 'X' ? 'Y' : 'X'; return flip(f, bl[bl.on]); }   /* a blind test stays blind: B swaps X and Y */
         const row = abRow(f); if (row && row.a) return playAB(f, R.abPlay && R.abPlay.side === 'A' ? 'B' : 'A');
+        /* nothing to switch yet: say which one step is missing and put it under the next key press */
+        if (it && it.kind && R.ab && !R.ab.open && !R.busy) { R.confirm = 'abopen'; draw(); return HX.toast('The A/B session is built but not open: choose Open A/B session to hear B', 3400); }
+        const mk = root && typeof root.querySelector === 'function' ? root.querySelector('.rv-ab-build') : null;
+        if (mk && !mk.disabled) { if (mk.focus) mk.focus(); return HX.toast('No A/B yet for this finding: press ' + (mk.textContent || 'Build A/B') + ' (it has the focus now, so Enter builds it)', 3600); }
         HX.toast('No A/B for this finding' + (f.handling === 'written' ? ': build and open the A/B session first' : '')); },
       p: () => { if (f.at_s != null) { HX.locate(HX.secToBeats(Math.max(0, f.at_s - 2))); HX.play(); } else HX.toast('Whole-song finding: nothing to play here'); },
       a: () => decide('approve'), s: () => decide('skip') };
     if (map[k]) { e.preventDefault(); e.stopImmediatePropagation(); map[k](); }
   }
 
-  HX.realReview = { render, scan, select, key, applyAll, applyLive, undoLive, paintSpectrum, spectrumSummary, refresh: (force) => refresh(force), leave: () => { R.moreOpen = false; stopAB(); if (R.flip || R.want) unflip().then(() => draw()); }, reset: () => { stopAB(); R.flip = null; R.blind = null; R.ab = null; R.st = null; R.data = null; R.confirm = null; R.moreOpen = false; R.err = ''; R.openGroups = {}; R.amounts = {}; R.groupAmounts = {}; R.itemOverrides = {}; R.liveApplied = {}; R.liveSnapSaved = false; } };
+  HX.realReview = { render, scan, select, key, applyAll, applyLive, undoLive, paintSpectrum, spectrumSummary, refresh: (force) => refresh(force), leave: () => { R.moreOpen = false; stopAB(); if (R.flip || R.want) unflip().then(() => draw()); }, reset: () => { stopAB(); R.abNote = null; R.evWait = {}; R.flip = null; R.blind = null; R.ab = null; R.st = null; R.data = null; R.confirm = null; R.moreOpen = false; R.err = ''; R.openGroups = {}; R.amounts = {}; R.groupAmounts = {}; R.itemOverrides = {}; R.liveApplied = {}; R.liveSnapSaved = false; } };
 })();
 
 /* Hypnomix · the review loop as a view: Scan → findings → A/B → Approve / Skip / Change →

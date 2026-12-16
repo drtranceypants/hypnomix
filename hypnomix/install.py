@@ -65,18 +65,27 @@ def backups_dir():
 def _move_old_backups(scripts, dry):
     """Earlier versions left "AbletonOSC (backup ...)" folders next to the script, where Live lists them as a second
     control surface. Move each one to backups_dir(). Returns the names found."""
-    found = sorted(p for p in scripts.glob("AbletonOSC (backup *)") if p.is_dir()) if scripts.is_dir() else []
+    try:
+        found = sorted(p for p in scripts.glob("AbletonOSC (backup *)") if p.is_dir()) if scripts.is_dir() else []
+    except OSError:
+        return []
+    done = []
     for old in found:
         if dry:
+            done.append(old.name)
             continue
-        dest = backups_dir() / old.name
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        n = 1
-        while dest.exists():
-            n += 1
-            dest = backups_dir() / f"{old.name} {n}"
-        shutil.move(str(old), str(dest))
-    return [p.name for p in found]
+        try:
+            dest = backups_dir() / old.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            n = 1
+            while dest.exists() or dest.is_symlink():
+                n += 1
+                dest = backups_dir() / f"{old.name} {n}"
+            shutil.move(str(old), str(dest))
+        except OSError:
+            continue                        # one that cannot be moved (open in another program) stays where it is
+        done.append(old.name)
+    return done
 
 
 def live_prefs_dir():
@@ -87,11 +96,16 @@ def live_prefs_dir():
         base = Path.home() / "Library/Preferences/Ableton"
     else:
         base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData/Roaming")) / "Ableton"
-    if not base.exists():
-        return None
     inner = (lambda p: p / "Preferences") if win else (lambda p: p)
-    vers = [p for p in base.iterdir() if p.name.startswith("Live ") and ((inner(p) / "Preferences.cfg").exists() or p.name.startswith("Live 1"))]
-    key = lambda p: [int(x) if x.isdigit() else 0 for x in re.findall(r"\d+|\D+", p.name.replace("Live ", ""))]
+    try:
+        if not base.is_dir():
+            return None
+        vers = [p for p in base.iterdir() if p.name.startswith("Live ") and p.is_dir()
+                and ((inner(p) / "Preferences.cfg").exists() or p.name.startswith("Live 1"))]
+    except OSError:                         # a preferences folder this account may not list
+        return None
+    key = lambda p: [int(x) if x.isascii() and x.isdigit() else 0
+                     for x in re.findall(r"\d+|\D+", p.name.replace("Live ", ""))]
     return inner(sorted(vers, key=key)[-1]) if vers else None
 
 
@@ -115,8 +129,59 @@ def _files(root):
 
 
 def _same_tree(a, b):
-    fa, fb = _files(a), _files(b)
-    return fa.keys() == fb.keys() and all(filecmp.cmp(fa[k], fb[k], shallow=False) for k in fa)
+    try:
+        fa, fb = _files(a), _files(b)
+        return fa.keys() == fb.keys() and all(filecmp.cmp(fa[k], fb[k], shallow=False) for k in fa)
+    except OSError:
+        return False                        # a file that cannot be read is not "the same": install again
+
+
+def _remove(path):
+    """Take away a folder, file or link this install made. Never raises."""
+    try:
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(str(path), ignore_errors=True)
+    except OSError:
+        pass
+
+
+def _put_script(dest, bak):
+    """Put a fresh copy of the remote script at `dest`; the copy that was there (if any) ends up at `bak`.
+
+    The new copy is made in full beside `dest` first, and only then do the old and the new swap places (two renames in
+    one folder). So a copy that fails halfway (a full disk, a folder that may not be written) leaves the working script
+    exactly as it was, instead of leaving Live with none or with half of one. Raises OSError with everything put back."""
+    scripts = dest.parent
+    scripts.mkdir(parents=True, exist_ok=True)
+    for left in list(scripts.glob(".AbletonOSC.installing-*")) + list(scripts.glob(".AbletonOSC.previous-*")):
+        if left.name.startswith(".AbletonOSC.previous-") and not (dest.exists() or dest.is_symlink()):
+            os.rename(str(left), str(dest))          # an install that was cut off between its two renames: put it back
+        else:
+            _remove(left)                            # Live lists every folder here, so nothing of ours stays behind
+    tag = f"{os.getpid()}-{int(time.time())}"
+    stage, aside = scripts / f".AbletonOSC.installing-{tag}", scripts / f".AbletonOSC.previous-{tag}"
+    had = dest.exists() or dest.is_symlink()
+    try:
+        shutil.copytree(SCRIPT_SRC, stage, ignore=shutil.ignore_patterns(*COPY_IGNORE))
+        if had:
+            os.rename(str(dest), str(aside))         # fails cleanly while Live holds a file inside it open (Windows)
+        try:
+            os.rename(str(stage), str(dest))
+        except OSError:
+            if had:
+                os.rename(str(aside), str(dest))
+            raise
+    except OSError:
+        _remove(stage)
+        raise
+    if had:
+        try:
+            bak.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(aside), str(bak))
+        except OSError as e:
+            print(f"   the previous copy could not be moved to {bak} ({e.strerror or e}); it is at {aside}")
 
 
 INSTALL_HELP = """usage: hypnomix install [--dry-run] [--plugin-params]
@@ -143,15 +208,20 @@ def install(argv):
     if dest.exists() and _same_tree(SCRIPT_SRC, dest):
         print("   already up to date")
     else:
-        if dest.exists():
-            bak = backups_dir() / f"AbletonOSC (backup {time.strftime('%Y%m%d-%H%M%S')})"
+        bak = backups_dir() / f"AbletonOSC (backup {time.strftime('%Y%m%d-%H%M%S')})"
+        n = 1
+        while bak.exists() or bak.is_symlink():      # two installs within one second must not share a backup folder
+            n += 1
+            bak = bak.with_name(f"AbletonOSC (backup {time.strftime('%Y%m%d-%H%M%S')}) {n}")
+        if dest.exists() or dest.is_symlink():       # a link whose target is gone is still in the way of the copy
             print(f"   {'would move the existing copy to' if dry else 'existing copy moved to'} {bak}")
-            if not dry:
-                bak.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(dest), str(bak))
         if not dry:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(SCRIPT_SRC, dest, ignore=shutil.ignore_patterns(*COPY_IGNORE))
+            try:
+                _put_script(dest, bak)
+            except OSError as e:
+                sys.exit(f"   could not install the remote script at {dest}: {e.strerror or e}. Nothing was changed: "
+                         "the copy that was there is still in place. If Live is open, quit it and run "
+                         "`hypnomix install` again.")
             print("   installed. Restart Live, then Settings → Link, Tempo & MIDI → Control Surface: AbletonOSC")
         else:
             print("   would install it here (--dry-run: nothing was copied). Without --dry-run: restart Live, then "
@@ -163,8 +233,14 @@ def install(argv):
             print("2. couldn't find Live's preferences folder; add this line to Options.txt yourself:", PARAM_LINE)
         else:
             opt = prefs / "Options.txt"
-            text = opt.read_bytes().decode("utf-8", "surrogateescape") if opt.exists() else ""   # bytes of the person's own lines come back unchanged (text mode would turn CRLF into LF)
-            if "PluginAutoPopulateThreshold" in text:
+            try:
+                text, enc, bom = _read_options(opt)
+            except OSError as e:
+                text = None
+                print(f"2. couldn't read {opt} ({e.strerror or e}); add this line to it yourself:", PARAM_LINE)
+            if text is None:
+                pass
+            elif "PluginAutoPopulateThreshold" in text:
                 print(f"2. {opt} already sets the plug-in parameter threshold")
             else:
                 print(f"2. {'would add' if dry else 'adding'} {PARAM_LINE} to {opt} "
@@ -172,8 +248,11 @@ def install(argv):
                 if not dry:
                     opt.parent.mkdir(parents=True, exist_ok=True)
                     eol = "\r\n" if ("\r\n" in text or (not text and os.name == "nt")) else "\n"   # the new line ends the way the person's own lines do; a new file gets the system's
-                    opt.write_bytes((text + (eol if text and not text.endswith("\n") else "") + PARAM_LINE + eol)
-                                    .encode("utf-8", "surrogateescape"))
+                    new = text + (eol if text and not text.endswith("\n") else "") + PARAM_LINE + eol
+                    try:
+                        _write_options(opt, bom + new.encode(enc, "surrogateescape" if enc == "utf-8" else "strict"))
+                    except OSError as e:
+                        print(f"   couldn't write {opt} ({e.strerror or e}); it is unchanged. Add the line yourself.")
     else:
         print("2. plug-in parameters: run `hypnomix install --plugin-params` to let HypnoMix see up to 128 parameters\n"
               "   of every plug-in without clicking Configure (adds one line to Live's Options.txt)")
@@ -183,6 +262,41 @@ def install(argv):
           "   For the Ableton MCP (building tracks, loading devices) also install its remote script:\n"
           "   https://github.com/ahujasid/ableton-mcp#installation")
     print("\n" + ("That was a dry run: nothing was changed." if dry else "Then run: hypnomix doctor"))
+
+
+def _read_options(opt):
+    """(text, encoding, byte-order mark) of Options.txt; ("", "utf-8", b"") when there is none yet. The person's own
+    lines come back byte for byte (text mode would turn CRLF into LF). A file saved as "Unicode" by an older Notepad
+    is UTF-16 with a byte-order mark: it is read and written back as that, or the added line would be unreadable
+    to Live and the "already set" check would never see the one that is there."""
+    if not opt.exists():
+        return "", "utf-8", b""
+    raw = opt.read_bytes()
+    for bom, enc in ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")):
+        if raw.startswith(bom):
+            try:
+                return raw[len(bom):].decode(enc), enc, bom
+            except UnicodeDecodeError:
+                break
+    return raw.decode("utf-8", "surrogateescape"), "utf-8", b""
+
+
+def _write_options(opt, data):
+    """Replace Options.txt in one step: the whole new file is written beside it first, so a write that stops halfway
+    (a full disk) never leaves the person's own options cut short. A link is followed, not replaced."""
+    target = Path(os.path.realpath(str(opt)))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        try:
+            shutil.copymode(str(target), str(tmp))   # keep the file's own permissions
+        except OSError:
+            pass
+        os.replace(str(tmp), str(target))
+    except OSError:
+        _remove(tmp)
+        raise
 
 
 def loopback_step():
@@ -209,8 +323,12 @@ def ffmpeg_how():
 
 
 def _port_open(port):
-    s = socket.socket(); s.settimeout(0.3)
     try:
+        s = socket.socket()
+    except OSError:                         # no sockets to be had (a locked-down sandbox): not open, as far as we know
+        return False
+    try:
+        s.settimeout(0.3)
         s.connect(("127.0.0.1", port)); return True
     except OSError:
         return False
@@ -250,10 +368,12 @@ def _live_answer():
     try:
         from hypnomix.live.osc import Live, LiveError
         l = Live(timeout=1.0)
-        if l.ping():
-            live_ok = True
-            detail = f"connected: {l.tempo():.1f} BPM, {len([t for t in l.tracks() if t[0] >= 0])} tracks"
-        l.close()
+        try:
+            if l.ping():
+                live_ok = True
+                detail = f"connected: {l.tempo():.1f} BPM, {len([t for t in l.tracks() if t[0] >= 0])} tracks"
+        finally:
+            l.close()                       # the port is given back even when Live answers with something unexpected
     except Exception as e:
         detail = f"{detail} ({e})"
     return live_ok, detail
@@ -314,8 +434,9 @@ def doctor_rows():
 
     live_ok, detail = _live_answer()
     rows.append((live_mark(live_ok, live_here), "Live via AbletonOSC", detail))
-    rows.append(("·" if not _port_open(9877) else "✓", "Ableton MCP (optional, TCP 9877)",
-                 "connected" if _port_open(9877) else "not running (only needed for building tracks/devices from Claude)"))
+    mcp_up = _port_open(9877)               # asked once: two tries could disagree and print "✓ ... not running"
+    rows.append(("·" if not mcp_up else "✓", "Ableton MCP (optional, TCP 9877)",
+                 "connected" if mcp_up else "not running (only needed for building tracks/devices from Claude)"))
 
     bh = _blackhole()
     rows.append((live_mark(bool(bh), live_here), "BlackHole (for loop/diagnose)",
@@ -326,7 +447,10 @@ def doctor_rows():
 
     prefs = live_prefs_dir()
     opt = prefs / "Options.txt" if prefs else None
-    has = bool(opt and opt.exists() and "PluginAutoPopulateThreshold" in opt.read_text(encoding="utf-8", errors="ignore"))
+    try:
+        has = bool(opt and "PluginAutoPopulateThreshold" in _read_options(opt)[0])
+    except OSError:                         # there, but not readable by this account: doctor still finishes
+        has = False
     rows.append(("✓" if has else "·", "Plug-in parameter access", "Options.txt threshold set" if has else
                  "Live shows a limited set of a big plug-in's parameters: hypnomix install --plugin-params (or click Configure)"))
 

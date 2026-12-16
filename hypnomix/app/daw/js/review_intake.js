@@ -26,6 +26,7 @@
     : (document.documentElement.dataset.layoutMode !== 'advanced'));
   const api = () => HX.api;
   const base = (p) => String(p || '').split(/[\\/]/).pop();
+  const why = (e, fallback) => (e && e.message) || fallback || 'Something went wrong: try again';   /* a failure with no words still says something */
 
   /* A new genre pre-fills loudness and brightness with what usually suits it, but only for the two the person has not
      chosen themselves this time (a suggestion, never an override). */
@@ -58,12 +59,28 @@
   /* ── small parts ── */
   function seg(label, opts, key, redraw, tip) {
     const cur = I.a[key];
+    const choose = (id) => { I.a[key] = id; I.touched[key] = true; if (key === 'pitch') I.a.pitch_amount = null; if (key === 'timing') I.a.timing_amount = null; if (key === 'loudness') I.a.lufs = null; redraw(); };
+    /* a radio group answers the arrow keys, and keeps them: left to travel on they also moved the playhead or the track
+       selection behind the questions. The new choice gets the focus back after the redraw */
+    const onArrow = (e) => {
+      const dir = (e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1 : (e.key === 'ArrowLeft' || e.key === 'ArrowUp') ? -1 : 0;
+      if (!dir || e.metaKey || e.ctrlKey || e.altKey) return;
+      e.preventDefault(); e.stopPropagation();
+      const at = opts.findIndex((o) => o[0] === I.a[key]);
+      const to = at < 0 ? (dir > 0 ? 0 : opts.length - 1) : (at + dir + opts.length) % opts.length;
+      choose(opts[to][0]);
+      if (typeof document !== 'undefined' && document.querySelectorAll) {
+        const hit = Array.from(document.querySelectorAll('.rvi-seg')).find((g) => g.getAttribute('aria-label') === label);
+        const btn = hit && hit.querySelector('.rvi-opt.on');
+        if (btn && btn.focus) btn.focus();
+      }
+    };
     return h('div.rvi-row', null,
       h('div.rvi-q', null, label),
-      h('div.rvi-seg', { role: 'radiogroup', 'aria-label': label, 'data-info': tip || label },
+      h('div.rvi-seg', { role: 'radiogroup', 'aria-label': label, 'data-info': tip || label, onkeydown: onArrow },
         opts.map(([id, text]) => h('button.rvi-opt' + (cur === id ? '.on' : ''), {
           type: 'button', role: 'radio', 'aria-checked': String(cur === id), 'data-v': id,
-          onclick: () => { I.a[key] = id; I.touched[key] = true; if (key === 'pitch') I.a.pitch_amount = null; if (key === 'timing') I.a.timing_amount = null; if (key === 'loudness') I.a.lufs = null; redraw(); },
+          onclick: () => choose(id),
         }, text))));
   }
 
@@ -105,7 +122,7 @@
           h('button.rvi-x', { type: 'button', 'aria-label': 'Remove ' + base(p), onclick: () => { refs.splice(i, 1); redraw(); } }, '×'))),
         refs.length < 5 ? h('button.btn.rvi-add', {
           type: 'button', 'data-info': 'Pick a finished song you like; the scan compares tone, dynamics and width with it (the first one is used)',
-          onclick: async () => { try { const p = await pick('audio'); if (p && refs.indexOf(p) < 0) refs.push(p); } catch (e) { I.err = e.message; } redraw(); },
+          onclick: async () => { try { const p = await pick('audio'); if (p && refs.indexOf(p) < 0 && refs.length < 5) refs.push(p); } catch (e) { I.err = why(e, 'Could not open the file picker'); } redraw(); },
         }, 'Add a reference song…') : null));
   }
 
@@ -126,7 +143,7 @@
     return h('div.rvi-row', null, h('div.rvi-q', null, 'Loudness target'),
       h('div.rvi-fields', null,
         h('input.rvi-num', { type: 'number', min: '-40', max: '-1', step: '0.5', value: String(I.a.lufs != null ? I.a.lufs : shown), 'aria-label': 'Loudness target in LUFS',
-          'data-info': 'Integrated loudness the mix check aims for (LUFS)', onchange: (e) => { const n = parseFloat(e.target.value); I.a.lufs = isFinite(n) ? n : null; } }),
+          'data-info': 'Integrated loudness the mix check aims for (LUFS)', onchange: (e) => { const n = parseFloat(e.target.value); I.a.lufs = isFinite(n) ? Math.max(-40, Math.min(-1, n)) : null; e.target.value = String(I.a.lufs != null ? I.a.lufs : shown); } }),   /* no redraw here: this runs as the focus leaves the box, and a redraw would swallow the click that took it */
         h('span.rvi-val', null, 'LUFS'),
         I.a.lufs != null ? h('button.btn.ghost.rvi-reset', { type: 'button', onclick: () => { I.a.lufs = null; redraw(); } }, 'Use my choice above') : null));
   }
@@ -136,7 +153,7 @@
     let since = 0, log = [];                     // ask only for new log lines each tick, not the whole log again
     const tick = () => {
       Promise.resolve(api().get('/api/job?since=' + since)).then((j) => {
-        if (!j || j.kind !== 'taste') { I.tasteBusy = false; return redraw(); }
+        if (!j || j.kind !== 'taste') { I.tasteBusy = false; I.tasteMsg = ''; return redraw(); }
         if (Array.isArray(j.log)) { log = log.concat(j.log).slice(-50); }
         if (typeof j.total === 'number') since = j.total;
         I.tasteMsg = j.status === 'running' ? (j.step || 'Working…') : '';
@@ -144,17 +161,18 @@
         I.tasteBusy = false;
         if (j.status !== 'done') I.err = 'Training did not finish: ' + (log.slice(-2).join(' · ') || 'see the log');
         return Promise.resolve(api().get('/api/dawreview/taste')).then((t) => { I.taste = t; I.files = []; redraw(); });
-      }).catch((e) => { I.tasteBusy = false; I.err = e.message; redraw(); });
+      }).catch((e) => { I.tasteBusy = false; I.tasteMsg = ''; I.err = why(e, 'Could not follow the training'); redraw(); });
     };
     tick();
   }
 
   function tastePanel(redraw) {
     const T = I.taste || { trained: false, traits: [] };
+    const traits = Array.isArray(T.traits) ? T.traits : [];   /* a reply without the list (an older taste file) still opens */
     const box = h('div.rvi-taste#rviTaste');
     const head = h('button.rvi-link', { type: 'button', 'aria-expanded': String(I.tasteOpen),
       'data-info': 'Teach HypnoMix your sound from projects and finished songs you like, so fixes move toward your own habits',
-      onclick: () => { I.tasteOpen = !I.tasteOpen; redraw(); } }, (I.tasteOpen ? '▾ ' : '▸ ') + 'Train on my taste' + (T.trained ? ' · ' + T.traits.filter((t) => t.kept).length + ' kept' : ''));
+      onclick: () => { I.tasteOpen = !I.tasteOpen; redraw(); } }, (I.tasteOpen ? '▾ ' : '▸ ') + 'Train on my taste' + (T.trained ? ' · ' + traits.filter((t) => t.kept).length + ' kept' : ''));
     box.append(head);
     if (!I.tasteOpen) return box;
     const body = h('div.rvi-taste-body');
@@ -164,27 +182,28 @@
     body.append(chips);
     const acts = h('div.rvi-acts');
     acts.append(h('button.btn', { type: 'button', disabled: I.tasteBusy, onclick: async () => {
-      try { const p = await pick('song'); if (p && I.files.indexOf(p) < 0) I.files.push(p); } catch (e) { I.err = e.message; } redraw(); } }, 'Add a project or song…'));
+      try { const p = await pick('song'); if (p && I.files.indexOf(p) < 0) I.files.push(p); } catch (e) { I.err = why(e, 'Could not open the file picker'); } redraw(); } }, 'Add a project or song…'));
     acts.append(h('button.btn.primary', { type: 'button', disabled: I.tasteBusy || !I.files.length, onclick: () => {
+      if (I.tasteBusy || !I.files.length) return;              /* a second click before the redraw: one training */
       I.tasteBusy = true; I.err = ''; I.tasteMsg = 'Starting…'; redraw();
       Promise.resolve(api().post('/api/dawreview/taste/train', { files: I.files.slice() })).then(() => followTaste(redraw))
-        .catch((e) => { I.tasteBusy = false; I.err = e.message; redraw(); });
+        .catch((e) => { I.tasteBusy = false; I.tasteMsg = ''; I.err = why(e, 'The training could not start'); redraw(); });
     } }, I.tasteBusy ? 'Learning…' : 'Learn my taste'));
     body.append(acts);
     if (I.tasteBusy) body.append(h('div.scanbar', null, h('i', { style: { width: '100%', opacity: '0.35' } })), h('div.rvi-help', null, I.tasteMsg));
     if (T.trained) {
       const groups = {};
-      T.traits.forEach((t) => (groups[t.group] = groups[t.group] || []).push(t));
+      traits.forEach((t) => (groups[t.group] = groups[t.group] || []).push(t));
       const list = h('div.rvi-traits', { 'aria-label': 'What I noticed about your taste' });
       Object.keys(groups).forEach((g) => {
         list.append(h('div.rvi-trait-group', null, g));
         groups[g].forEach((t) => {
-          const cb = h('input', Object.assign({ type: 'checkbox', id: 'rviT_' + t.id.replace(/[^\w-]/g, '_') }, t.kept ? { checked: '' } : {}));
+          const cb = h('input', Object.assign({ type: 'checkbox', id: 'rviT_' + String(t.id).replace(/[^\w-]/g, '_') }, t.kept ? { checked: '' } : {}));
           cb.checked = !!t.kept;
           cb.addEventListener('change', () => {
             t.kept = cb.checked;
             const k = {}; k[t.id] = cb.checked;
-            Promise.resolve(api().post('/api/dawreview/taste/keep', { kept: k })).catch((e) => { I.err = e.message; redraw(); });
+            Promise.resolve(api().post('/api/dawreview/taste/keep', { kept: k })).catch((e) => { t.kept = !t.kept; I.err = why(e, 'Could not save that switch'); redraw(); });   /* not saved: the switch goes back to what the app has */
           });
           list.append(h('label.rvi-trait', { 'for': cb.id }, cb, h('span', null, t.text), h('span.rvi-keep', null, 'keep')));
         });
@@ -192,7 +211,7 @@
       body.append(h('p.rvi-help', null, 'Read from ' + (T.sources || []).length + ' file' + ((T.sources || []).length === 1 ? '' : 's') + '. Kept habits nudge targets part-way toward yours; they never replace the defaults.'), list);
       if ((T.skipped || []).length) body.append(h('p.rvi-help', null, 'Not read: ' + T.skipped.join('; ')));
       body.append(h('button.btn.ghost', { type: 'button', onclick: () => {
-        Promise.resolve(api().post('/api/dawreview/taste/forget', {})).then((t) => { I.taste = t; redraw(); }).catch((e) => { I.err = e.message; redraw(); }); } }, 'Forget what I learned'));
+        Promise.resolve(api().post('/api/dawreview/taste/forget', {})).then((t) => { I.taste = t; redraw(); }).catch((e) => { I.err = why(e, 'Could not forget it'); redraw(); }); } }, 'Forget what I learned'));
     }
     box.append(body);
     return box;

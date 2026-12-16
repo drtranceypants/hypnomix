@@ -88,6 +88,7 @@ import math
 import plistlib
 import re
 import struct
+from xml.parsers.expat import ExpatError
 from pathlib import Path
 
 PPQ = 960
@@ -106,6 +107,9 @@ NO_ROUTE, MAIN_OUT = 0xffff, 0  # at either offset: nothing assigned, and the pr
 MAX_PASSES = 256                # passes of one looped region; more are not placed (the report says so)
 MIN_PASS = 0.05                 # a looped region shorter than this (s) is placed once, not unrolled
 CHECKED_VERSIONS = ("10.7",)    # LastSavedFrom versions this reader was checked on
+# what plistlib raises on a damaged property list: a binary one (InvalidFileException, a ValueError), a cut-short or
+# broken XML one (ExpatError, which is not a ValueError), a nesting too deep to read (RecursionError)
+PLIST_ERRORS = (OSError, plistlib.InvalidFileException, ValueError, ExpatError, RecursionError)
 
 
 class Record:
@@ -200,7 +204,7 @@ def pick_alternative(bundle):
                 want = bundle / "Alternatives" / f"{active:03d}"
                 if (want / "ProjectData").is_file():
                     return want
-    except (OSError, plistlib.InvalidFileException, ValueError):
+    except PLIST_ERRORS:
         pass
     return alts[0]
 
@@ -225,7 +229,7 @@ class Reader:
                 if isinstance(meta, dict):
                     self.meta = meta
                     break
-            except (OSError, plistlib.InvalidFileException, ValueError):
+            except PLIST_ERRORS:
                 continue
         self.not_carried, self.warn = [], []
         self.cut_seqs = 0                 # MIDI sequences holding a note line with no length line after it
@@ -989,7 +993,7 @@ class Reader:
             if not isinstance(info, dict):
                 return "version unknown"
             return str(info.get("LastSavedFrom") or "version unknown")
-        except (OSError, plistlib.InvalidFileException, ValueError):
+        except PLIST_ERRORS:
             return "version unknown"
 
 

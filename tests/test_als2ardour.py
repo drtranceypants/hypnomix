@@ -1745,3 +1745,411 @@ class WarpEdgeCases(unittest.TestCase):
         self.assertTrue(info["truncated"])
         c = ET2.fromstring(_clip(1, 0, 8, "/x.wav", ls=0, le=4, loop=True, warped=True, markers=((0, 0), (4, 2))))
         self.assertFalse(X.clip_pieces(c, X.Tempo(BPM))[1]["truncated"])
+
+
+def _take_track(td, takes=0, arranged=True, session_clip=False):
+    """An audio track with `takes` clips in a take lane (comping takes nothing plays), and optionally one clip in
+    the arrangement and one in a Session-view slot."""
+    wav = Path(td) / "vox.wav"
+    lane = "".join(_clip(500 + i, 4, 12, wav, ls=0.1 * i, le=0.1 * i + 4.0) for i in range(takes))
+    slot = (f'<ClipSlot Id="0"><ClipSlot><Value>{_clip(498, 0, 4, wav)}</Value></ClipSlot></ClipSlot>'
+            if session_clip else "")
+    return (f'<AudioTrack Id="88"><Name><EffectiveName Value="Adlibs"/></Name><Color Value="5"/>'
+            f'<TrackGroupId Value="-1"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes><DeviceChain>'
+            f'<AudioOutputRouting><Target Value="AudioOut/Main"/></AudioOutputRouting>{_mixer(880)}'
+            f'<MainSequencer><ClipSlotList>{slot}</ClipSlotList><Sample><ArrangerAutomation><Events>'
+            f'{_clip(499, 4, 12, wav) if arranged else ""}</Events></ArrangerAutomation></Sample></MainSequencer>'
+            f'<DeviceChain><Devices/></DeviceChain></DeviceChain><TakeLanes><TakeLanes><TakeLane Id="1">'
+            f'<Name Value="Take 2"/><ClipAutomation><Events>{lane}</Events></ClipAutomation></TakeLane></TakeLanes>'
+            f'</TakeLanes></AudioTrack>')
+
+
+def _session_marks(f):
+    """Of a written session, in seconds: (the session range's end, the filler marker or None, the end of the last
+    audio region, how many audio regions start at or after the marker)."""
+    from hypnomix.project import als2ardour as X
+    root = ET.parse(f).getroot()
+    locs = {loc.get("name"): loc for loc in root.findall("./Locations/Location")}
+    sess = int(locs["session"].get("end")[1:]) / X.SCPS
+    fill = locs.get("Filler (Outside Loop)")
+    fill = int(fill.get("start")[1:]) / X.SCPS if fill is not None else None
+    last, after = 0.0, 0
+    for pl in root.iter("Playlist"):
+        for r in pl.findall("Region"):
+            length, at = r.get("length").split("@")
+            if not length.startswith("a"):
+                continue
+            start = int(at[1:]) / X.SCPS
+            last = max(last, start + int(length[1:]) / X.SCPS)
+            after += fill is not None and start >= fill - 1e-3
+    return sess, fill, last, after
+
+
+class FillerKeepsTheSessionRange(unittest.TestCase):
+    """A set with hundreds of comping takes gets them all after the Filler marker. The session range (what the
+    transport, the zoom and an export follow) must still end where the song ends, not minutes later."""
+
+    def _both(self, extra, edit=None):
+        from hypnomix.project import als2ardour as X
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        als = make_set(td, extra=extra(td))
+        if edit:
+            _edit_set(als, edit)
+        plain = X.convert(als, td / "plain", log=lambda *a: None)[0]
+        filled = X.convert(als, td / "filled", log=lambda *a: None, post_loop_filler=True)[0]
+        return _session_marks(plain), _session_marks(filled)
+
+    def test_many_takes_do_not_stretch_the_session_range(self):
+        plain, filled = self._both(lambda td: _take_track(td, takes=40))
+        sess, fill, last, after = filled
+        self.assertIsNone(plain[1])
+        self.assertAlmostEqual(sess, plain[0], places=3)             # the range the set has without its takes
+        self.assertLess(sess, fill)                                  # the song ends before the filler starts
+        self.assertGreaterEqual(after, 40)                           # every take is still on the timeline
+        self.assertGreater(last, fill + 100)                         # ... minutes of them, none inside the range
+        self.assertLess(sess, 30)
+
+    def test_the_range_ends_with_the_song_even_when_the_loop_brace_ends_later(self):
+        brace = '<LiveSet><Transport><LoopOn Value="true"/><LoopStart Value="4"/><LoopLength Value="60"/></Transport>'
+        plain, filled = self._both(lambda td: _take_track(td, takes=6), lambda x: x.replace("<LiveSet>", brace, 1))
+        self.assertAlmostEqual(filled[0], plain[0], places=3)
+        self.assertGreater(filled[1], filled[0])
+        self.assertGreaterEqual(filled[3], 6)
+
+    def test_a_set_with_nothing_in_its_arrangement_keeps_its_session_clips_inside_the_range(self):
+        import re
+        empty = lambda x: re.sub(r"<ArrangerAutomation><Events>.*?</Events></ArrangerAutomation>",
+                                 "<ArrangerAutomation><Events></Events></ArrangerAutomation>", x, flags=re.S)
+        _, filled = self._both(lambda td: _take_track(td, arranged=False, session_clip=True), empty)
+        sess, fill, last, after = filled
+        self.assertGreaterEqual(after, 1)
+        self.assertGreater(last, 0)
+        self.assertGreaterEqual(sess, last - 1e-3)                   # nothing else is the song: the clips are
+
+
+class DamagedLiveSets(unittest.TestCase):
+    """Numbers and paths no Live writes, as a damaged or hand-edited set holds them: each one is one thing left out
+    or set to its default, never the whole import refused."""
+
+    def _set(self, edit, extra=""):
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        als = make_set(td, extra=extra)
+        _edit_set(als, edit)
+        return td, als
+
+    def test_a_time_signature_code_that_is_not_one_reads_as_four_four(self):
+        from hypnomix.project import als2ardour as X
+        self.assertEqual(X._live_meter(201), (4, 4))
+        self.assertEqual(X._live_meter(302), (6, 8))
+        for bad in (250000, -500, 693, float("inf"), float("nan"), 1e300, None, "x"):
+            self.assertIsNone(X._live_meter(bad), bad)
+        self.assertEqual(X._valid_meter(0, 4), (4, 4))
+        self.assertEqual(X._valid_meter(4, 0), (4, 4))
+        self.assertEqual(X._valid_meter(7, 8), (7, 8))
+        for code in (250000, -500):
+            td, als = self._set(lambda x: x.replace('<TimeSignature><Manual Value="201"/>',
+                                                    f'<TimeSignature><Manual Value="{code}"/>'))
+            f, rep, w = _convert(als, td / "S")
+            m = ET.parse(f).getroot().find(".//Meter")
+            self.assertEqual((m.get("divisions-per-bar"), m.get("note-value")), ("4", "4"), code)
+
+    def test_a_meter_change_that_is_not_a_meter_is_left_out(self):
+        from hypnomix.project import als2ardour as X
+        main = ET.fromstring(
+            '<MainTrack><AutomationEnvelopes><Envelopes>'
+            + _env(5, 700, [(0, 201), (8, 1e300), (12, -5), (14, 250000), (16, 302)])
+            + '</Envelopes></AutomationEnvelopes><DeviceChain><Mixer><TimeSignature><AutomationTarget Id="700"/>'
+              '</TimeSignature></Mixer></DeviceChain></MainTrack>')
+        self.assertEqual(X.meter_changes(main, 4, 4), [(16.0, 6, 8)])
+
+    def test_a_warp_marker_that_is_not_a_number_is_left_out(self):
+        td, als = self._set(lambda x: x.replace('SecTime="1.8"', 'SecTime="nan"'))
+        f, rep, w = _convert(als, td / "S")
+        pl = next(p for p in ET.parse(f).getroot().iter("Playlist") if p.get("name") == "Bent.1")
+        self.assertGreaterEqual(len(pl.findall("Region")), 1)
+
+    def test_a_sample_path_too_long_to_look_up_is_listed_as_missing(self):
+        td, als = self._set(lambda x: x.replace("missing.wav", "k" * 5000 + ".wav"))
+        f, rep, w = _convert(als, td / "S")
+        r = rep.read_text(encoding="utf-8")
+        self.assertIn("k" * 80, r)                                   # named, shortened
+        self.assertNotIn("k" * 200, r)
+        self.assertTrue(next(p for p in ET.parse(f).getroot().iter("Playlist")
+                             if p.get("name") == "Lead.1").findall("Region"))          # the rest of the set is carried
+
+    def test_a_clip_end_or_loop_brace_no_song_reaches_does_not_move_the_filler(self):
+        from hypnomix.project import als2ardour as X
+        brace = '<LiveSet><Transport><LoopOn Value="true"/><LoopStart Value="1e300"/><LoopLength Value="1e300"/></Transport>'
+        td, als = self._set(lambda x: x.replace('<CurrentEnd Value="18"/>', '<CurrentEnd Value="1e308"/>')
+                            .replace("<LiveSet>", brace, 1), extra="")
+        f = X.convert(als, td / "S", log=lambda *a: None, post_loop_filler=True)[0]
+        sess, fill, last, after = _session_marks(f)
+        self.assertIsNotNone(fill)
+        self.assertLess(fill, 60)                                    # after the song that is there, not at 1e308
+        self.assertLess(sess, 60)
+
+    @unittest.skipIf(__import__("os").sep == "\\", "the backslash is the folder separator there already")
+    def test_a_set_saved_on_windows_finds_its_samples_on_a_mac(self):
+        from hypnomix.project import als2ardour as X
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td).resolve()
+            (d / "Samples" / "Imported").mkdir(parents=True)
+            wav = d / "Samples" / "Imported" / "a.wav"
+            wav.write_bytes(b"RIFF")
+
+            def clip(path, rel):
+                return ET.fromstring(f'<AudioClip><SampleRef><FileRef><Path Value="{path}"/>'
+                                     f'<RelativePath Value="{rel}"/></FileRef></SampleRef></AudioClip>')
+            self.assertEqual(X.clip_source(clip("C:\\Users\\x\\Song Project\\Samples\\Imported\\a.wav",
+                                                "Samples\\Imported\\a.wav"), d), wav)
+            self.assertEqual(X.clip_source(clip(str(wav).replace("/", "\\"), ""), d), wav)
+            self.assertEqual(X.clip_source(clip("C:\\gone\\b.wav", ""), d).name, "b.wav")     # the report's name
+            self.assertIsNone(X.clip_source(clip("", ""), d))
+            self.assertFalse(X._is_file(d / ("k" * 5000)))
+            self.assertFalse(X._is_file("a\x00b"))
+            self.assertFalse(X._is_file(None))
+
+
+class DamagedSetsStillRead(unittest.TestCase):
+    """`als.read` (what scan, review and the app open a Live set with): one damaged part is a warning."""
+
+    def _read(self, edit):
+        from hypnomix.project import als
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        p = make_set(td)
+        _edit_set(p, edit)
+        return als.read(p)
+
+    def test_a_set_without_its_track_list_reads_as_an_empty_set(self):
+        import re
+        pr = self._read(lambda x: re.sub(r"<Tracks>.*</Tracks>", "", x, flags=re.S))
+        self.assertEqual(pr.tracks, [])
+
+    def test_device_on_off_automation_is_read(self):
+        env = ('<AutomationEnvelope Id="9"><EnvelopeTarget><PointeeId Value="900"/></EnvelopeTarget><Automation>'
+               '<Events><BoolEvent Id="0" Time="-63072000" Value="true"/><BoolEvent Id="1" Time="4" Value="false"/>'
+               '<BoolEvent Id="2" Time="8" Value="true"/></Events></Automation></AutomationEnvelope>')
+        head = '<TrackGroupId Value="50"/><AutomationEnvelopes><Envelopes>'
+        pr = self._read(lambda x: x.replace('<Compressor2 Id="0"><On><Manual Value="true"/></On>',
+                                            '<Compressor2 Id="0"><On><Manual Value="true"/>'
+                                            '<AutomationTarget Id="900"/></On>').replace(head, head + env, 1))
+        pts = next(v for k, v in pr.track("Lead").envelopes.items() if k.endswith("/On"))
+        self.assertEqual([v for _, v in pts][-2:], [0.0, 1.0])       # off at beat 4, on again at 8
+        self.assertFalse(any("automation could not be read" in w for w in pr.warnings), pr.warnings)
+
+    def test_a_clip_the_set_does_not_describe_readably_is_left_out_with_a_warning(self):
+        pr = self._read(lambda x: x.replace('SecTime="1.8" BeatTime="4"', 'SecTime="1.8"'))
+        self.assertEqual(pr.track("Bent").clips, [])
+        self.assertTrue(any(w.startswith("Bent: 1 clip(s)") and "left out" in w for w in pr.warnings), pr.warnings)
+        self.assertEqual(len(pr.track("Slow").clips), 1)             # the rest of the set is read
+
+    def test_an_envelope_that_names_no_parameter_is_a_warning(self):
+        pr = self._read(lambda x: x.replace('<EnvelopeTarget><PointeeId Value="122"/></EnvelopeTarget>',
+                                            '<EnvelopeTarget/>'))
+        self.assertTrue(any("Gtr" in w and "automation could not be read" in w for w in pr.warnings), pr.warnings)
+        self.assertEqual(len(pr.track("Gtr | DI").clips), 2)         # its clips are still read
+        self.assertEqual(len(pr.track("Lead").clips), 2)
+
+
+RPP = '''<REAPER_PROJECT 0.1 "7.0/macOS-arm64" 1700000000
+  RECORD_PATH "Audio" ""
+  SAMPLERATE 48000 0 0
+  TEMPO 120 4 4
+  <TRACK
+    NAME "Drums"
+    VOLPAN 1 0 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 1 1
+  >
+  <TRACK
+    NAME "Kick"
+    VOLPAN 0.5 -0.2 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 2 -1
+    <VOLENV2
+      ACT 1 -1
+      PT 0 1 0
+      PT 2 0.5 0
+    >
+    <ITEM
+      POSITION 1.5
+      LENGTH 2
+      FADEIN 1 0.01 0 1 0 0 0
+      FADEOUT 1 0.01 0 1 0 0 0
+      MUTE 0 0
+      NAME "kick"
+      VOLPAN 1 0 1 -1
+      SOFFS 0.25
+      PLAYRATE 1 1 0 -1 0 0.0025
+      <SOURCE WAVE
+        FILE "Audio/kick.wav"
+      >
+    >
+  >
+  <TRACK
+    NAME "After"
+    VOLPAN 1 0 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+>
+'''
+
+
+class DamagedReaperProjects(unittest.TestCase):
+    """`reaper.read`: a number that is not one (a hand-edited or cut-off .rpp) falls back to its default."""
+
+    def _read(self, old=None, new=None):
+        from hypnomix.project import reaper
+        td = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        (td / "Audio").mkdir()
+        sf.write(td / "Audio" / "kick.wav", np.zeros(SR, dtype=np.float32), SR)
+        text = RPP
+        if old is not None:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        (td / "Song.rpp").write_text(text, encoding="utf-8")
+        return reaper.read(td / "Song.rpp")
+
+    def test_the_project_reads_as_written(self):
+        pr = self._read()
+        self.assertEqual((pr.tempo, pr.sample_rate, pr.beats_per_bar), (120.0, 48000, 4))
+        self.assertEqual([t.name for t in pr.tracks], ["Drums", "Kick", "After"])
+        c = pr.track("Kick").clips[0]
+        self.assertEqual((c.start, c.length, Path(c.takes[c.active].path).name), (1.5, 2.0, "kick.wav"))
+
+    def test_a_tempo_no_song_has_falls_back_to_120(self):
+        for line in ("TEMPO 0 4 4", "TEMPO nan 0 0", "TEMPO -90 4 4", "TEMPO 1e300 4 4", "TEMPO"):
+            pr = self._read("TEMPO 120 4 4", line)
+            self.assertEqual(pr.tempo, 120.0, line)
+            self.assertEqual(pr.beats_per_bar, 4, line)
+        pr = self._read("TEMPO 120 4 4", "TEMPO 0 4 4")
+        self.assertTrue(any("no usable tempo" in w for w in pr.warnings), pr.warnings)
+        self.assertFalse(any("no usable tempo" in w for w in self._read().warnings))
+
+    def test_a_sample_rate_no_file_has_is_named_by_the_import_and_not_used(self):
+        from hypnomix.project import import_project
+        for line in ("SAMPLERATE 0", "SAMPLERATE nan", "SAMPLERATE fast"):
+            self.assertEqual(self._read("SAMPLERATE 48000", line).sample_rate, 44100, line)
+        pr = self._read("SAMPLERATE 48000", "SAMPLERATE -48000")
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out, ignore_errors=True)
+        f, rep, _ = import_project.convert(pr.path, out / "S", log=lambda *a: None)
+        self.assertIn("not a real one", rep.read_text(encoding="utf-8"))
+        self.assertIn('sample-rate="48000"', f.read_text(encoding="utf-8"))          # what the audio uses
+
+    def test_a_folder_depth_that_is_not_a_number_ends_quickly(self):
+        import signal
+        for line in ("ISBUS 2 nan", "ISBUS 2 -inf", "ISBUS 2 inf", "ISBUS 2 -99999999999"):
+            alarm = hasattr(signal, "SIGALRM")
+            if alarm:                                # the last one used to loop a hundred billion times
+                def late(*a):
+                    raise AssertionError(f"{line}: still reading after 20 s")
+                was = signal.signal(signal.SIGALRM, late)
+                signal.alarm(20)
+            try:
+                pr = self._read("ISBUS 2 -1", line)
+            finally:
+                if alarm:
+                    signal.alarm(0)
+                    signal.signal(signal.SIGALRM, was)
+            self.assertEqual([t.name for t in pr.tracks], ["Drums", "Kick", "After"], line)
+
+    def test_item_numbers_that_are_not_numbers(self):
+        for old, new in (("FADEIN 1 0.01", "FADEIN nan nan"), ("FADEIN 1 0.01", "FADEIN inf 0.01"),
+                         ("SOFFS 0.25", "SOFFS"), ("PT 2 0.5 0", "PT nan nan 0"), ("VOLPAN 0.5 -0.2", "VOLPAN nan inf")):
+            pr = self._read(old, new)
+            self.assertEqual(len(pr.track("Kick").clips), 1, new)
+        c = self._read("POSITION 1.5", "POSITION nan").track("Kick").clips[0]
+        self.assertTrue(math.isfinite(c.start))
+        c = self._read("LENGTH 2", "LENGTH inf").track("Kick").clips[0]
+        self.assertTrue(math.isfinite(c.length) and c.length >= 0)
+        c = self._read("LENGTH 2", "LENGTH -3").track("Kick").clips[0]
+        self.assertEqual(c.length, 0.0)
+
+    def test_a_file_path_too_long_to_look_up_is_a_missing_file(self):
+        for name in ("k" * 5000 + ".wav", "/" + "k" * 5000 + ".wav"):
+            pr = self._read('FILE "Audio/kick.wav"', f'FILE "{name}"')
+            c = pr.track("Kick").clips[0]
+            p = Path(c.takes[c.active].path)
+            self.assertLessEqual(len(p.name), 80)
+            self.assertFalse(p.exists())
+
+    def test_a_full_path_from_the_other_kind_of_system(self):
+        from hypnomix.project import reaper
+        self.assertTrue(reaper._foreign("C:/Users/x/Audio/kick.wav", sep="/"))          # a Windows project on a Mac
+        self.assertFalse(reaper._foreign("/Users/x/Audio/kick.wav", sep="/"))
+        self.assertFalse(reaper._foreign("Audio/kick.wav", sep="/"))
+        self.assertTrue(reaper._foreign("/Users/x/Audio/kick.wav", sep="\\"))           # a Mac project on Windows
+        self.assertFalse(reaper._foreign("//server/share/kick.wav", sep="\\"))          # a network path is its own
+        self.assertFalse(reaper._foreign("C:/Users/x/Audio/kick.wav", sep="\\"))
+        self.assertFalse(reaper._foreign("Audio/kick.wav", sep="\\"))
+        for full in ("C:\\\\Users\\\\x\\\\Proj\\\\Audio\\\\kick.wav", "/Volumes/Gone/Proj/Audio/kick.wav"):
+            pr = self._read('FILE "Audio/kick.wav"', f'FILE "{full}"')
+            c = pr.track("Kick").clips[0]
+            self.assertTrue(Path(c.takes[c.active].path).is_file(), full)               # found beside the project
+
+
+class SharedImportWriterGuards(unittest.TestCase):
+    """The shared writer: every import but the Live set's own goes through it."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp(prefix="hx-imp-guard-")).resolve()
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        (self.d / "in").mkdir()
+        self.wav = self.d / "in" / "a.wav"
+        sf.write(self.wav, (0.2 * np.sin(2 * np.pi * 220 * np.arange(SR * 2) / SR)).astype(np.float32), SR)
+
+    def _convert(self, tracks):
+        from hypnomix.project import importer
+        src = self.d / "in" / "song.src"
+        src.write_text("x", encoding="utf-8")
+        model = dict(name="Guard", source=src, daw="test", rate=SR, bpm=120.0, tempo=[], num=4, den=4, markers=[],
+                     not_carried=[], warnings=[], roots=[self.d / "in"], tracks=tracks)
+        return importer.convert(model, self.d / "out", log=lambda *a: None)
+
+    def _region(self, **kw):
+        return dict(dict(name="r", file=self.wav, position=0.0, start=0.0, length=1.0, gain=1.0), **kw)
+
+    def test_buses_that_feed_each_other_feed_the_master_instead(self):
+        f, rep, w = self._convert([
+            dict(name="A", kind="bus", key="a", output="b", regions=[], midi=[]),
+            dict(name="B", kind="bus", key="b", output="a", regions=[], midi=[]),
+            dict(name="Vox", kind="audio", output="a", regions=[self._region()], midi=[]),
+            dict(name="Self", kind="bus", key="s", output="s", regions=[], midi=[])])
+        r = rep.read_text(encoding="utf-8")
+        self.assertEqual(r.count("back to itself"), 2, r)            # A and B; a bus set to itself was fine before
+        routes = {x.get("name"): x for x in ET.parse(f).getroot().iter("Route")}
+        into = lambda name: {c.get("other") for io in routes[name].findall("IO") if io.get("direction") == "Input"
+                             for c in io.iter("Connection")}
+        self.assertTrue({"A/audio_out 1", "B/audio_out 1", "Self/audio_out 1"} <= into("Master"), into("Master"))
+        self.assertIn("Vox/audio_out 1", into("A"))                  # what was no loop is kept
+        self.assertFalse(any(x.startswith(("A/", "B/")) for x in into("A") | into("B")))
+
+    def test_a_chain_of_buses_that_ends_at_the_master_is_no_loop(self):
+        from hypnomix.project import importer
+        a, b, c = dict(output="b"), dict(output="c"), dict(output=None)
+        buses = dict(a=a, b=b, c=c)
+        self.assertFalse(any(importer.Writer._output_loops(t, buses) for t in (a, b, c)))
+        c["output"] = "b"                                            # b and c loop; a only feeds the loop
+        self.assertEqual([importer.Writer._output_loops(t, buses) for t in (a, b, c)], [False, True, True])
+
+    def test_a_region_whose_file_name_the_system_refuses_is_listed_as_missing(self):
+        f, rep, w = self._convert([dict(name="Vox", kind="audio", midi=[], regions=[
+            self._region(name="long", file=self.d / "in" / ("k" * 5000 + ".wav")),
+            self._region(name="nul", file=self.d / "in" / "a\x00b.wav"),
+            self._region(name="good")])])
+        self.assertEqual(w.made["regions"], 1)
+        self.assertTrue(any("long" in x for x in w.made["missing"]), w.made)
+        self.assertTrue(any("nul" in x for x in w.made["missing"] + w.made["outside"]), w.made)
+
+    def test_a_warp_map_with_a_value_that_is_not_a_number_is_placed_at_normal_speed(self):
+        f, rep, w = self._convert([dict(name="Vox", kind="audio", midi=[], regions=[
+            self._region(name="bent", warp=[(0.0, 0.0), (float("nan"), 1.0)]),
+            self._region(name="text", position=2.0, warp=[(0.0, 0.0), ("x", 1.0)])])])
+        self.assertEqual(w.made["regions"], 2)
+        self.assertEqual(rep.read_text(encoding="utf-8").count("its warp map holds a value that is not a number"), 2)

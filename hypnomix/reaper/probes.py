@@ -119,8 +119,11 @@ def read_cards(path, cards_file=None):
         out["song"] = card
     out["sig"] = signature(names)
     if cards_file and Path(cards_file).exists():
-        kept = json.loads(Path(cards_file).read_text(encoding="utf-8")).get(out["sig"], {})
-        if kept.get("chords"):
+        try:                                             # a cards file cut short only loses the saved chords
+            kept = json.loads(Path(cards_file).read_text(encoding="utf-8-sig")).get(out["sig"], {})
+        except (OSError, ValueError, AttributeError):
+            kept = {}
+        if isinstance(kept, dict) and kept.get("chords"):
             out["song"]["chords"] = kept["chords"]
     return out
 
@@ -253,8 +256,8 @@ def feed(hub, interval=0.2):
                 for m in d.get("meta") or []:
                     params = m.get("params") if isinstance(m.get("params"), dict) else {}
                     hub.on_meta(m["id"], m["name"], 1 if m["main"] else 0, sig, json.dumps(params), "")
-            except (ReaperError, OSError, ValueError, KeyError):
-                stop.wait(1.0)
+            except (ReaperError, OSError, ValueError, LookupError, TypeError, AttributeError):
+                stop.wait(1.0)                            # also an answer of the wrong shape: the relay keeps running
                 continue
             stop.wait(interval)
 

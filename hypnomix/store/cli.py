@@ -67,7 +67,10 @@ def _parser():
 def main():
     a = _parser().parse_args()
     if a.action == "check":
-        data = C.load(check=False)
+        try:
+            data = C.load(check=False)
+        except C.CatalogueError as e:                       # not JSON at all: that is the one problem to report
+            sys.exit(str(e))
         errs = C.validate(data)
         print("\n".join(errs) if errs else f"catalogue OK: {len(data['items'])} items")
         sys.exit(1 if errs else 0)
@@ -132,6 +135,10 @@ def main():
         sys.exit(f"{e}\nNothing was downloaded or installed. To install it anyway, run again with --unverified.")
     except (I.StoreError, KeyError) as e:
         sys.exit(str(e).strip('"'))
+    except C.CatalogueError as e:                           # the catalogue changed under a running command
+        sys.exit(str(e))
+    except OSError as e:                                    # a full disk, a folder that is not yours, a file in use:
+        sys.exit(f"hypnomix store {a.action} could not finish: {e}")   # one plain line, never a traceback
 
 
 def card_text(command, args):

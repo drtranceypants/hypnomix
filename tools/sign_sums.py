@@ -90,7 +90,12 @@ def main(argv=None) -> int:
     sums_path = Path(args.sums)
     if args.verify:
         sig_path = Path(args.sig) if args.sig else Path(str(sums_path) + ".sig")
-        if verify_file(sums_path, sig_path, pubkey_hex=args.pubkey):
+        try:
+            good = verify_file(sums_path, sig_path, pubkey_hex=args.pubkey)
+        except OSError as e:                    # a missing list or signature is a plain failure, not a traceback
+            print(f"error: could not read {e.filename or e}: {e.strerror or e}", file=sys.stderr)
+            return 1
+        if good:
             print("ok: signature verified")
             return 0
         print("error: signature verification failed", file=sys.stderr)
@@ -98,8 +103,17 @@ def main(argv=None) -> int:
 
     if not args.key:
         ap.error("--key is required when signing")
-    dest = sign_file(sums_path, Path(args.key), Path(args.out) if args.out else None)
+    try:
+        dest = sign_file(sums_path, Path(args.key), Path(args.out) if args.out else None)
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     print(dest)
+    # A signature made with another key than the one this app ships would be refused by every installed app (and by
+    # publish-release): said now, before it is uploaded. The key file itself is never printed.
+    if not args.pubkey and not verify_file(sums_path, dest):
+        print("warning: this signature does not verify against PUBLISHER_PUBLIC_KEY in hypnomix/app/update.py: "
+              "wrong key file? Installed apps will refuse this release.", file=sys.stderr)
     return 0
 
 

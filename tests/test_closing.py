@@ -474,8 +474,8 @@ class Reads(unittest.TestCase):
         src = (PKG / "studio" / "tune.py").read_text(encoding="utf-8")
         self.assertNotRegex(src, r"sf\.read\(str\(in_path\)")
         self.assertNotRegex(src, r"sf\.read\(a\.guide")
-        self.assertIn("dsp.load(in_path)", src)
-        self.assertIn("dsp.load(a.guide)", src)
+        self.assertRegex(src, r"dsp\.load\(in_path\b")
+        self.assertRegex(src, r"dsp\.load\(a\.guide\b")
 
     def test_no_tool_reads_a_persons_file_with_a_bare_soundfile_read(self):
         """The reads that are left are the tool's own temporary output (tune's pieces) or a rate/length look (sf.info)."""

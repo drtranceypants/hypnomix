@@ -164,10 +164,42 @@ class MacAppQuit(unittest.TestCase):
         s = self.swift()
         for word in ("applicationShouldTerminate(_ sender: NSApplication)", ".terminateLater", "api/daw/state", '"dirty"',
                      "api/daw/save", '"Save"', '"Don\'t Save"', '"Cancel"', "X-Hypnomix", "HX_TOKEN",
-                     "toApplicationShouldTerminate: true", "toApplicationShouldTerminate: false", "p.isRunning && Date() < end"):
+                     "self.replyTerminate(true)", "self.replyTerminate(false)", "NSApp.reply(toApplicationShouldTerminate: ok)",
+                     "p.isRunning && Date() < end"):
             self.assertIn(word, s)
         self.assertIn("if error == nil { stop(); return }", s)        # quits after a save only when the save was confirmed
-        self.assertRegex(s, r"quitOnTerm\.setEventHandler \{ delegate\.forceQuit = true")
+        self.assertRegex(s, r"quitOnTerm\.setEventHandler \{ delegate\.forceTerminate\(\) \}")
+
+    def body(self, s, name):
+        start = s.index(f"func {name}(")
+        nxt = s.find("\n    func ", start + 1)
+        return s[start:nxt if nxt > 0 else len(s)]
+
+    def test_sigterm_takes_down_an_open_quit_question_and_always_ends(self):
+        """2.0.6 on a macOS 12.7.6 MacBook Air: SIGTERM while "Save the session before quitting?" was up stopped the
+        server but left the app open behind the question. Now SIGTERM aborts the modal and any sheet, stops the server,
+        answers the pending quit and, if AppKit still refuses, exits."""
+        s = self.swift()
+        dismiss = self.body(s, "dismissModalUI")
+        self.assertIn("NSApp.abortModal()", dismiss)
+        self.assertIn("endSheet(sheet, returnCode: .abort)", dismiss)
+        self.assertIn("NSApp.postEvent(", dismiss)                     # wakes the modal loop so it sees the abort
+        force = self.body(s, "forceTerminate")
+        self.assertIn("forceQuit = true", force)
+        self.assertLess(force.index("dismissModalUI()"), force.index("stopServer {"))
+        self.assertIn("exit(0)", force)                                  # a hard deadline: never hangs the updater's swap
+        finish = self.body(s, "finishForcedQuit")
+        for word in ("NSApp.modalWindow != nil", "replyTerminate(true)", "NSApp.terminate(nil)", "exit(0)"):
+            self.assertIn(word, finish)
+        quit = self.body(s, "applicationShouldTerminate")
+        # an answer from a question that SIGTERM took down is never acted on (abortModal makes runModal return "Cancel")
+        self.assertRegex(quit, r"let answer = self\.askToSave\(\)\s+if self\.forceQuit \{ return \}\s+switch answer")
+        self.assertGreaterEqual(quit.count("if self.forceQuit { return }"), 5)
+        reply = self.body(s, "replyTerminate")
+        self.assertLess(reply.index("guard terminateReplyPending"), reply.index("NSApp.reply(toApplicationShouldTerminate: ok)"))
+        # stopServer answers later even when there is no server, so .terminateLater is returned before the reply
+        stop = self.body(s, "stopServer")
+        self.assertIn("guard let p = server, p.isRunning else { DispatchQueue.main.async { done() }; return }", stop)
 
     def test_the_server_is_stopped_before_the_app_goes(self):
         s = self.swift()
@@ -183,6 +215,123 @@ class MacAppQuit(unittest.TestCase):
                                 str(ROOT / "macapp" / "Hypnomix.swift"), "-framework", "Cocoa", "-framework", "WebKit"],
                                capture_output=True, text=True, timeout=300, encoding="utf-8")
             self.assertEqual(r.returncode, 0, r.stderr[-1500:])
+
+
+def _appledouble_guard():
+    """The guard block of packaging/mac/build_dmg.sh on its own (between its >>> and <<< marker lines)."""
+    sh = (ROOT / "packaging/mac/build_dmg.sh").read_text(encoding="utf-8")
+    start, end = sh.index("# >>> appledouble-guard"), sh.index("# <<< appledouble-guard")
+    return sh, sh[start:end]
+
+
+@_isolate.POSIX_ONLY
+@unittest.skipUnless(BASH, "SKIPPED: no bash here, so this test was NOT run")
+class AppleDoubleNeverSealed(unittest.TestCase):
+    """2.0.6 Hypnomix-mac-arm64.dmg: the engine archive carried AppleDouble "._*" files (._valueknob.js,
+    ._libmp3lame.0.dylib), codesign sealed them, and a copy of the app from the HFS+ disk image to an APFS disk (which
+    drops them) failed `codesign --verify --deep --strict` with "a sealed resource is missing or invalid"."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.sh, self.guard = _appledouble_guard()
+
+    def run_guard(self, script):
+        full = "set -euo pipefail\n" + self.guard + "\n" + script
+        return subprocess.run([BASH, "-c", full], capture_output=True, text=True, timeout=120, encoding="utf-8")
+
+    def make_app(self, name="Fake.app"):
+        app = Path(self.td.name) / name
+        for rel, data in (("Contents/Resources/engine/share/valueknob.js", b"knob"),
+                          ("Contents/Resources/engine/share/._valueknob.js", b"\x00\x05\x16\x07 appledouble"),
+                          ("Contents/Resources/engine/lib/._libmp3lame.0.dylib", b"\x00\x05\x16\x07 appledouble"),
+                          ("Contents/Resources/.DS_Store", b"finder"),
+                          ("Contents/Resources/engine/__MACOSX/._x", b"zip leftovers")):
+            f = app / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(data)
+        (app / "Contents/Info.plist").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+            '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>'
+            '<key>CFBundleIdentifier</key><string>org.example.fake</string>'
+            '<key>CFBundleExecutable</key><string>fake</string><key>CFBundlePackageType</key><string>APPL</string>'
+            '</dict></plist>\n', encoding="utf-8")
+        return app
+
+    def test_the_script_strips_and_checks_before_signing_and_before_the_disk_image(self):
+        sh = self.sh
+        self.assertEqual(subprocess.run([BASH, "-n", str(ROOT / "packaging/mac/build_dmg.sh")]).returncode, 0)
+        cfd = sh.index("export COPYFILE_DISABLE=1")
+        self.assertLess(cfd, sh.index("codesign --force"))
+        self.assertLess(cfd, sh.index("hdiutil create"))
+        sign = sh.index('echo "-- signing"')
+        self.assertLess(sh.index('strip_appledouble "$app"'), sign)
+        self.assertLess(sh.index('assert_no_appledouble "$app" || exit 1'), sign)
+        self.assertLess(sh.index('strip_appledouble "$app"'), sh.index('assert_no_appledouble "$app" || exit 1'))
+        verify = sh.index('codesign --verify --deep --strict "$app"')
+        self.assertLess(verify, sh.index('assert_seal_has_no_appledouble "$app" || exit 1'))
+        hd = sh.index("hdiutil create")
+        self.assertLess(sh.index('strip_appledouble "$stage"'), hd)
+        self.assertLess(sh.index('assert_no_appledouble "$stage" || exit 1'), hd)
+        self.assertLess(sh.index('stage_native_plugins "$native_plugins_dir" "$stage"'), sh.index('strip_appledouble "$stage"'))
+        self.assertIn("! -name '._*' -prune -print0", sh)                 # ._X.clap is not staged as a plug-in
+
+    def test_strip_removes_every_sidecar_and_keeps_real_files(self):
+        app = self.make_app()
+        r = self.run_guard(f'assert_no_appledouble "{app}"')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("would be sealed", r.stdout)
+        r = self.run_guard(f'strip_appledouble "{app}"; assert_no_appledouble "{app}"; echo CLEAN')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("CLEAN", r.stdout)
+        left = sorted(str(p.relative_to(app)) for p in app.rglob("*") if p.is_file())
+        self.assertEqual(left, ["Contents/Info.plist", "Contents/Resources/engine/share/valueknob.js"])
+        self.assertEqual(self.run_guard('strip_appledouble "/no/such/folder"; echo OK').stdout.strip(), "OK")
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("codesign") and Path("/usr/bin/true").exists(),
+                         "SKIPPED: needs macOS codesign, so this test was NOT run")
+    def test_a_signed_app_survives_the_copy_that_drops_sidecars(self):
+        """The real failure, end to end with an ad hoc signature: sealed sidecars + their loss = a broken seal; stripped
+        before signing = the seal holds and the post-sign check passes."""
+        def build(name):
+            app = self.make_app(name)
+            exe = app / "Contents/MacOS/fake"
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile("/usr/bin/true", exe)
+            exe.chmod(0o755)
+            return app
+
+        def sign(app):
+            r = subprocess.run(["codesign", "--force", "--sign", "-", str(app)], capture_output=True, text=True, timeout=120, encoding="utf-8")
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+        def verify(app):
+            return subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], capture_output=True, text=True,
+                                  timeout=120, encoding="utf-8")
+
+        bad = build("Bad.app")                                         # 2.0.6: signed with the sidecars inside
+        sign(bad)
+        r = self.run_guard(f'assert_seal_has_no_appledouble "{bad}"')
+        self.assertNotEqual(r.returncode, 0, "the post-sign check must catch sealed sidecars")
+        (bad / "Contents/Resources/engine/share/._valueknob.js").unlink()   # what the APFS copy does
+        self.assertNotEqual(verify(bad).returncode, 0)
+
+        good = build("Good.app")                                       # 2.0.7: stripped first
+        r = self.run_guard(f'strip_appledouble "{good}"; assert_no_appledouble "{good}"')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sign(good)
+        self.assertEqual(verify(good).returncode, 0)
+        r = self.run_guard(f'assert_seal_has_no_appledouble "{good}"; echo SEALED_CLEAN')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("SEALED_CLEAN", r.stdout)
+
+    def test_windows_installer_drops_mac_leftovers_before_inno_setup(self):
+        ps1 = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
+        self.assertIn('(-not $_.Name.StartsWith("._")) -and', ps1)             # native plug-ins: ._X.dll is not a plug-in
+        strip = ps1.index("-- removing Mac leftovers")
+        self.assertLess(ps1.index('if ($Edition -eq "daw")'), strip)   # after the engine kit is in place
+        self.assertLess(strip, ps1.index('Write-Host "-- installer (Inno Setup)"'))
+        self.assertIn('throw "Mac leftovers still in the install folder', ps1)
 
 
 class DownloadWording(unittest.TestCase):

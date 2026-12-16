@@ -13,19 +13,26 @@ import os
 import shutil
 import sys
 import threading
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from hypnomix.core import atomic
-from hypnomix.core.gz import read_gz
+from hypnomix.core.gz import CHUNK, iter_gz
 
 PREV = ".prev"
 
 
 def same_file(a, b):
+    """Do the two names mean one file? Asked of the disk first: on a Mac or Windows disk "Song.als" and "song.als" are
+    the same file, as are two hard links and two spellings of an accented name, and comparing the names alone let a
+    set be written over the one it was made from. The names are compared when one of them does not exist yet."""
+    try:
+        if os.path.samefile(a, b):
+            return True
+    except (OSError, ValueError):
+        pass
     try:
         return Path(a).resolve() == Path(b).resolve()
-    except OSError:
+    except (OSError, RuntimeError):
         return False
 
 
@@ -46,8 +53,26 @@ def _parses(tmp):
         if tmp.stat().st_size == 0:
             raise ValueError("empty file")
         return                              # a text project (REAPER .rpp): only its size is checked
-    root = ET.fromstring(read_gz(tmp) if head[:2] == b"\x1f\x8b" else tmp.read_bytes())
-    if root is None or not root.tag:
+    # Well-formed XML with a root element, read as a stream. (It used to be unpacked whole and built as a tree just to
+    # be looked at: more than a gigabyte of memory for a big set, on every save.)
+    import xml.parsers.expat
+    par = xml.parsers.expat.ParserCreate()
+    root = []
+
+    def first(name, attrs):
+        root.append(name)
+        par.StartElementHandler = None      # only the first element is of interest: the rest is parsed without calls
+
+    par.StartElementHandler = first
+    if head[:2] == b"\x1f\x8b":
+        for chunk in iter_gz(tmp):
+            par.Parse(chunk, False)
+    else:
+        with open(tmp, "rb") as f:
+            for chunk in iter(lambda: f.read(CHUNK), b""):
+                par.Parse(chunk, False)
+    par.Parse(b"", True)
+    if not root or not root[0]:
         raise ValueError("empty project")
 
 
@@ -55,7 +80,13 @@ def _keep_prev(path):
     prev = path.with_name(path.name + PREV)
     part = path.with_name(f".{prev.name}.{os.getpid()}.{threading.get_ident()}.part")
     try:
-        shutil.copy2(path, part)
+        atomic.clear(part)
+        with open(path, "rb") as r, open(part, "xb") as w:
+            shutil.copyfileobj(r, w, CHUNK)
+        try:
+            shutil.copystat(path, part)     # the date the kept copy was made stays the date of that version
+        except OSError:
+            pass
         atomic.replace(part, prev)
     finally:
         part.unlink(missing_ok=True)
@@ -66,7 +97,8 @@ def _land(path, fill, source, keep_prev):
     refuse_same(path, source)
     tmp = _tmp(path)
     try:
-        with open(tmp, "wb") as f:
+        atomic.clear(tmp)
+        with open(tmp, "xb") as f:
             fill(f)
             f.flush()
             os.fsync(f.fileno())

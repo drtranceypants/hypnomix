@@ -362,8 +362,10 @@
      region-relative bar (1 = region start) and b (1-based, in the time signature's beat unit, fractional allowed),
      l = length in beats (quarter notes), channel kept (1..16, so MPE member channels stay) */
   function notesToImportJson(notes) {
-    const sig = (S && S.session && S.session.sig) || [4, 4];
-    const num = sig[0] || 4, den = sig[1] || 4;
+    /* the meter as the engine last reported it (session.meter); session.sig is only set by a local change and is
+       missing (or stale) on a session opened in 3/4, 6/8 or 7/8 */
+    const sig = (S && S.session && (S.session.meter || S.session.sig)) || [4, 4];
+    const num = Number(sig[0]) > 0 ? Number(sig[0]) : 4, den = Number(sig[1]) > 0 ? Number(sig[1]) : 4;
     const qPerUnit = 4 / den, qPerBar = num * qPerUnit;
     const events = notes.map((n) => {
       const start = Math.max(0, n.t);
@@ -752,7 +754,10 @@
     const c = f.clip;
     const sp = selectionSpan(c);
     if (!sp) return null;
-    const scale = Math.max(0.1, Math.min(8, Number(factor) || 1));
+    /* stretched to the left from its right edge, the selection stops at the clip's start (its notes used to be pressed
+       together there) */
+    const roomF = anchorSide === 'right' && sp.span > 0 ? Math.max(0.1, sp.maxEnd / sp.span) : 8;
+    const scale = Math.max(0.1, Math.min(8, roomF, Number(factor) || 1));
     if (Math.abs(scale - 1) < 1e-5) return null;
     const before = cloneNotes(c.notes);
     const next = cloneNotes(c.notes);
@@ -816,10 +821,12 @@
     list.forEach((n) => {
       if (!n || n.len < MIN_LEN * 2) return;
       if (splitParts >= 2) {
-        const pieceLen = Math.max(MIN_LEN, n.len / splitParts);
+        /* a short note takes fewer pieces: none shorter than MIN_LEN, and together never longer than the note was */
+        const nParts = Math.max(2, Math.min(splitParts, Math.floor(n.len / MIN_LEN + 1e-9)));
+        const pieceLen = n.len / nParts;
         delIds.add(n.noteId);
         deletes.push({ noteId: n.noteId, delete: true });
-        for (let i = 0; i < splitParts; i++) {
+        for (let i = 0; i < nParts; i++) {
           added.push({
             noteId: 'chop_' + stamp + '_' + (++seq),
             t: Number((n.t + i * pieceLen).toFixed(6)),
@@ -861,12 +868,36 @@
     return commitGesture(f.track, c, 'Chop notes', before, { edits, afterNotes });
   }
 
+  /* how far a set of notes can move in pitch (semitones) or in time (beats) before the first of them reaches the edge
+     of the range: the whole set moves by that much, so the notes keep their distance from each other */
+  function groupPitchDelta(notes, delta) {
+    let lo = MAX_PITCH, hi = MIN_PITCH;
+    for (let i = 0; i < notes.length; i++) { const p = Number(notes[i].pitch) || 0; if (p < lo) lo = p; if (p > hi) hi = p; }
+    if (!notes.length) return 0;
+    return Math.max(Math.min(0, MIN_PITCH - lo), Math.min(Math.max(0, MAX_PITCH - hi), Math.round(delta) || 0));
+  }
+  function groupTimeDelta(notes, delta) {
+    let minT = Infinity;
+    for (let i = 0; i < notes.length; i++) { const t = Number(notes[i].t) || 0; if (t < minT) minT = t; }
+    if (!notes.length || !Number.isFinite(delta)) return 0;
+    return Math.max(-Math.max(0, minT), delta);
+  }
+
   function transposeSelected(delta) {
     const f = currentPair();
     if (!f || !delta) return null;
     const c = f.clip;
     const sel = selectedNotes(c);
     if (!sel.length) return null;
+    /* the selection moves as one: a chord at the top or bottom of the range (0..127) stops there together, its notes
+       are never pressed onto one pitch. An octave that does not fit is not turned into a smaller step. */
+    const room = groupPitchDelta(sel, delta);
+    if (room !== delta && Math.abs(delta) % 12 === 0) {
+      if (HX.toast) HX.toast('No room to transpose ' + (delta > 0 ? 'up' : 'down') + ' an octave');
+      return null;
+    }
+    delta = room;
+    if (!delta) return null;
     const before = cloneNotes(c.notes);
     const edits = [];
     const next = cloneNotes(c.notes);
@@ -1161,13 +1192,16 @@
     const before = cloneNotes(c.notes);
     const edits = [];
     const next = cloneNotes(c.notes);
-    const dt = snappedDelta(sel[0].t, deltaBeats, ev);
+    /* as a group: the earliest note stops at the clip's start and the others stop with it (each one clamped on its
+       own used to pile them up there), and the same at the top and bottom of the pitch range */
+    const dt = groupTimeDelta(sel, snappedDelta(sel[0].t, deltaBeats, ev));
+    const dp = deltaPitch ? groupPitchDelta(sel, deltaPitch) : 0;
     let horizontalMoved = false;
     next.forEach((n) => {
       if (!state.selected.has(n.noteId)) return;
       const oldT = n.t;
       const nt = Math.max(0, oldT + dt);
-      const np = deltaPitch ? snapPitch(n.pitch + deltaPitch) : n.pitch;
+      const np = dp ? snapPitch(n.pitch + dp) : n.pitch;
       const ed = { noteId: n.noteId };
       let changed = false;
       if (Math.abs(nt - oldT) > 1e-6) {
@@ -1426,6 +1460,19 @@
     }
     const gw = (state.gridCv && state.gridCv.clientWidth) || 600;
     return Math.max(0, (end + 4) * state.zoom - gw);
+  }
+
+  /* the zoom buttons: the beat in the middle of the grid stays there, and the view never ends up past the clip's end
+     (zooming out used to leave the scroll where it was, showing empty grid beyond the last bar) */
+  function zoomAroundCentre(factor) {
+    const gw = (state.gridCv && state.gridCv.clientWidth) || 600;
+    const z0 = state.zoom > 0 ? state.zoom : 48;
+    const mid = (gw / 2 + (Number(state.scrollX) || 0)) / z0;
+    state.zoom = Math.max(16, Math.min(240, z0 * (factor > 0 ? factor : 1)));
+    state.scrollX = mid * state.zoom - gw / 2;
+    clampScrollX();
+    state.dirty = true;
+    draw();
   }
 
   function clampScrollX() {
@@ -1854,6 +1901,22 @@
   }
 
   /* ── pointer interaction on the grid canvas ── */
+  /* Escape while a note gesture is held ends it like a cancelled pointer: the notes go back, nothing is sent. The key
+     is taken in the capture phase so the app's own Escape (close a panel, clear a selection) does not also run.
+     Returns the function that stops listening (called when the gesture ends either way). */
+  function escCancels(cancel) {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function' || typeof window.removeEventListener !== 'function') return () => {};
+    let live = true;
+    const onKey = (ev) => {
+      if (!live || !ev || ev.key !== 'Escape') return;
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      cancel();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => { if (!live) return; live = false; window.removeEventListener('keydown', onKey, true); };
+  }
+
   function bindGridPointer(cv) {
     /* Where the pointer is, for the E key (chop the note under the pointer). Only the position is kept here: the
        search for the note under it (every note of the clip, and the clip itself among every track's clips) is done
@@ -1939,13 +2002,15 @@
           let last = null;
           let stretched = false;
           const anchor = side === 'right' ? sp.maxEnd : sp.minT;
+          const roomF = side === 'right' && sp.span > 0 ? Math.max(0.1, anchor / sp.span) : 8;   // not past the clip's start
+          let offEsc = () => {};
           if (cv.setPointerCapture) try { cv.setPointerCapture(e.pointerId); } catch (_) {}
           const mvS = (ev) => {
             const mx = ev.clientX - rect.left;
             const rawB = beatOfX(mx);
             const targetB = ev.altKey ? rawB : snapBeat(rawB, ev);
             const newSpan = side === 'right' ? Math.max(MIN_LEN, anchor - targetB) : Math.max(MIN_LEN, targetB - anchor);
-            const factor = Math.max(0.1, Math.min(8, newSpan / sp.span));
+            const factor = Math.max(0.1, Math.min(8, roomF, newSpan / sp.span));
             const next = cloneNotes(before);
             next.forEach((n) => {
               if (!state.selected.has(n.noteId)) return;
@@ -1964,12 +2029,14 @@
             cv.removeEventListener('pointermove', mvS);
             cv.removeEventListener('pointerup', upS);
             cv.removeEventListener('pointercancel', cancelS);
+            offEsc();
             if (stretched) { c.notes = cloneNotes(before); state.dirty = true; draw(); }
           };
           const upS = () => {
             cv.removeEventListener('pointermove', mvS);
             cv.removeEventListener('pointerup', upS);
             cv.removeEventListener('pointercancel', cancelS);
+            offEsc();
             if (!stretched || !last) return;
             const after = cloneNotes(last);
             const edits = [];
@@ -1992,6 +2059,7 @@
           cv.addEventListener('pointermove', mvS);
           cv.addEventListener('pointerup', upS);
           cv.addEventListener('pointercancel', cancelS);
+          offEsc = escCancels(cancelS);
           return;
         }
       }
@@ -2007,15 +2075,19 @@
           const dy = Math.abs((ev.clientY - rect.top) - y);
           if (dy > 8) dragParts = Math.max(2, Math.min(8, Math.round(dy / 14) + 1));
         };
-        const upE = () => {
+        let offEsc = () => {};
+        const endE = () => {
           cv.removeEventListener('pointermove', mvE);
           cv.removeEventListener('pointerup', upE);
-          cv.removeEventListener('pointercancel', upE);
-          chopNoteAt([hit.note], splitB, dragParts);
+          cv.removeEventListener('pointercancel', endE);
+          offEsc();
         };
+        /* a cancelled pointer or Escape chops nothing (a cancel used to chop, as if the button had been released) */
+        const upE = () => { endE(); chopNoteAt([hit.note], splitB, dragParts); };
         cv.addEventListener('pointermove', mvE);
         cv.addEventListener('pointerup', upE);
-        cv.addEventListener('pointercancel', upE);
+        cv.addEventListener('pointercancel', endE);
+        offEsc = escCancels(endE);
         return;
       }
 
@@ -2036,7 +2108,9 @@
 
         /* Select mode (Draw OFF): rubber-band Marquee Box Selection! */
         if (!drawOn) {
+          const selAtDown = new Set(state.selected);
           const prevSel = e.shiftKey ? new Set(state.selected) : new Set();
+          let offEsc = () => {};
           if (!e.shiftKey) state.selected.clear();
           updateReadout(c);
           state.dirty = true;
@@ -2067,6 +2141,7 @@
             cv.removeEventListener('pointermove', mvMq);
             cv.removeEventListener('pointerup', endMq);
             cv.removeEventListener('pointercancel', endMq);
+            offEsc();
             state.marquee = null;
             state.dirty = true;
             draw();
@@ -2074,6 +2149,8 @@
           cv.addEventListener('pointermove', mvMq);
           cv.addEventListener('pointerup', endMq);
           cv.addEventListener('pointercancel', endMq);
+          /* Escape: the rubber band goes and the selection is what it was before the press */
+          offEsc = escCancels(() => { state.selected = selAtDown; updateReadout(c); endMq(); });
           return;
         }
 
@@ -2098,7 +2175,9 @@
           auditionPitch(pitch, 100);
           state.dirty = true;
         }
-        if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
+        /* a capture the browser refuses must not leave the draft note in the clip with nothing listening for its end */
+        if (cv.setPointerCapture) try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+        let offEsc = () => {};
         const mv = (ev) => {
           const mx = ev.clientX - rect.left;
           if (!drawing) {
@@ -2109,7 +2188,9 @@
             auditionPitch(pitch, 100);
           }
           const endBeat = snapBeat(beatOfX(mx), ev);
-          draft.len = Math.max(MIN_LEN, endBeat - startBeat || defLen);
+          /* dragged back past where it began, the note is drawn to the left (it used to shrink to a 1/64 sliver) */
+          if (endBeat < startBeat - 1e-9) { draft.t = endBeat; draft.len = Math.max(MIN_LEN, startBeat - endBeat); }
+          else { draft.t = startBeat; draft.len = Math.max(MIN_LEN, endBeat - startBeat || defLen); }
           state.dirty = true;
         };
         /* a cancelled pointer (the browser took it): the draft note goes away, nothing is sent */
@@ -2117,12 +2198,14 @@
           cv.removeEventListener('pointermove', mv);
           cv.removeEventListener('pointerup', up);
           cv.removeEventListener('pointercancel', cancel);
-          if (drawing) { c.notes = cloneNotes(before); state.selected.clear(); state.dirty = true; }
+          offEsc();
+          if (drawing) { c.notes = cloneNotes(before); state.selected.clear(); state.dirty = true; draw(); }
         };
         const up = () => {
           cv.removeEventListener('pointermove', mv);
           cv.removeEventListener('pointerup', up);
           cv.removeEventListener('pointercancel', cancel);
+          offEsc();
           if (!drawing) return;
           const mpeNow = c.real ? mpeForTrack(f.track.id) : null;
           draft.channel = mpeNow ? pickMemberChannel(before, draft.t, draft.len, mpeNow) : 1;
@@ -2134,6 +2217,7 @@
         cv.addEventListener('pointermove', mv);
         cv.addEventListener('pointerup', up);
         cv.addEventListener('pointercancel', cancel);
+        offEsc = escCancels(cancel);
         return;
       }
 
@@ -2152,7 +2236,9 @@
       const mode = hit.edge === 'right' ? 'resize' : (e.altKey ? 'vel' : 'move');
       let moved = false, last = null, lastAudPitch = hit.note.pitch, lastStepKey = null;
       const anchor = before.find((o) => o.noteId === hit.note.noteId) || hit.note;
-      if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
+      const selAtDown = before.filter((o) => state.selected.has(o.noteId));
+      let offEsc = () => {};
+      if (cv.setPointerCapture) try { cv.setPointerCapture(e.pointerId); } catch (_) {}
 
       const mv = (ev) => {
         const mx = ev.clientX - rect.left;
@@ -2160,8 +2246,10 @@
         if (!moved && Math.abs(mx - startX) < 3 && Math.abs(my - startY) < 3) return;
         moved = true;
         const dxBeats = (mx - startX) / state.zoom;
-        const dyPitch = -Math.round((my - startY) / ROW_H);
-        const dt = mode === 'move' ? snappedDelta(anchor.t, dxBeats, ev) : 0;
+        /* the selection moves as one: it stops when its earliest note reaches the clip's start or its highest / lowest
+           note reaches the end of the range (each note clamped on its own used to press them together there) */
+        const dyPitch = mode === 'move' ? groupPitchDelta(selAtDown, -Math.round((my - startY) / ROW_H)) : 0;
+        const dt = mode === 'move' ? groupTimeDelta(selAtDown, snappedDelta(anchor.t, dxBeats, ev)) : 0;
         const dl = mode === 'resize' ? snappedDelta(anchor.t + anchor.len, dxBeats, ev) : 0;
         /* Every note of the clip is copied for each step drawn. With snap on, most pointer moves stay inside the grid
            step and row already drawn: those copy and re-draw nothing. */
@@ -2198,12 +2286,14 @@
         cv.removeEventListener('pointermove', mv);
         cv.removeEventListener('pointerup', up);
         cv.removeEventListener('pointercancel', cancel);
-        if (moved) { c.notes = cloneNotes(before); state.dirty = true; }
+        offEsc();
+        if (moved) { c.notes = cloneNotes(before); state.dirty = true; draw(); }
       };
       const up = () => {
         cv.removeEventListener('pointermove', mv);
         cv.removeEventListener('pointerup', up);
         cv.removeEventListener('pointercancel', cancel);
+        offEsc();
         if (!moved || !last) return;
         /* from the last drawn state: a note list read back from the engine in between does not drop the gesture */
         const after = cloneNotes(last);
@@ -2231,6 +2321,7 @@
       cv.addEventListener('pointermove', mv);
       cv.addEventListener('pointerup', up);
       cv.addEventListener('pointercancel', cancel);
+      offEsc = escCancels(cancel);
     });
 
     cv.addEventListener('wheel', (e) => {
@@ -2330,6 +2421,7 @@
     }
     if (!mod && !e.altKey && !e.shiftKey && k.toLowerCase() === 'e') {
       take();
+      if (e.repeat) return;                 // a held key repeats: one chop for one press, not one every repeat
       state.eKeyDown = true;
       const f = currentPair();
       if (!f) return;
@@ -3011,14 +3103,14 @@
       'aria-label': 'Zoom out horizontally',
       title: 'Zoom out horizontally',
       'data-info': 'Zoom out Piano Roll (Shift+Scroll)',
-      onclick: () => { state.zoom = Math.max(16, state.zoom / 1.3); state.dirty = true; draw(); },
+      onclick: () => { zoomAroundCentre(1 / 1.3); },
     }, prIco([['path', { d: 'M3.5 8h9' }]]));
     const zoomInBtn = h('button.btn.sm.pr-zoom-btn', {
       type: 'button',
       'aria-label': 'Zoom in horizontally',
       title: 'Zoom in horizontally',
       'data-info': 'Zoom in Piano Roll (Shift+Scroll)',
-      onclick: () => { state.zoom = Math.min(240, state.zoom * 1.3); state.dirty = true; draw(); },
+      onclick: () => { zoomAroundCentre(1.3); },
     }, prIco([['path', { d: 'M8 3.5v9M3.5 8h9' }]]));
     const zoomFitBtn = h('button.btn.sm.pr-zoom-btn', {
       type: 'button',
@@ -3317,7 +3409,8 @@
           const y = e.clientY - rect.top;
           const isRamp = !!(e.metaKey || e.ctrlKey || e.altKey);
           const before = cloneNotes(pair.clip.notes);
-          laneDrag = { mode: active, isRamp, x0: x, y0: y, before, changed: false };
+          laneDrag = { mode: active, isRamp, x0: x, y0: y, before, changed: false, byId: new Map(before.map((n) => [n.noteId, n])) };
+          let offEsc = () => {};
           if (laneCv.setPointerCapture) try { laneCv.setPointerCapture(e.pointerId); } catch (_) {}
 
           const applyPointOrRamp = (cx, cy) => {
@@ -3331,6 +3424,14 @@
 
             const notes = pair.clip.notes || [];
             if (laneDrag.isRamp) {
+              /* each ramp is drawn from the notes as they were: a note the line no longer reaches (the drag came
+                 back) gets its own value again, it does not keep the value of a longer ramp */
+              notes.forEach((n) => {
+                const b = laneDrag.byId.get(n.noteId);
+                if (!b) return;
+                if (active === 'chance') n.probability = b.probability; else n.vel = b.vel;
+              });
+              laneDrag.changed = false;
               rampLine = { x0: laneDrag.x0, y0: laneDrag.y0, x1: cx, y1: cy };
               const b0 = beatOfX(laneDrag.x0), b1 = beatOfX(cx);
               const loB = Math.min(b0, b1), hiB = Math.max(b0, b1);
@@ -3383,6 +3484,7 @@
             laneCv.removeEventListener('pointermove', onMove);
             laneCv.removeEventListener('pointerup', onUp);
             laneCv.removeEventListener('pointercancel', onCancel);
+            offEsc();
             rampLine = null;
             if (!laneDrag) return;
             const d = laneDrag;
@@ -3412,14 +3514,17 @@
             laneCv.removeEventListener('pointermove', onMove);
             laneCv.removeEventListener('pointerup', onUp);
             laneCv.removeEventListener('pointercancel', onCancel);
+            offEsc();
             rampLine = null;
             if (laneDrag) { pair.clip.notes = cloneNotes(laneDrag.before); laneDrag = null; }
             state.dirty = true;
             draw();
+            drawChanceOrOverlay();
           };
           laneCv.addEventListener('pointermove', onMove);
           laneCv.addEventListener('pointerup', onUp);
           laneCv.addEventListener('pointercancel', onCancel);
+          offEsc = escCancels(onCancel);
         }, true);
 
         state.lanesCtl = {
@@ -3505,6 +3610,10 @@
   document.addEventListener('keyup', (e) => {
     if (e && e.key && e.key.toLowerCase() === 'e') state.eKeyDown = false;
   }, true);
+  /* E let go while another window had the keys never sends its keyup: without this every later click chopped a note */
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('blur', () => { state.eKeyDown = false; });
+  }
 
   HX.on('midiNotes', (cid) => { if (cid === state.clipId) { state.dirty = true; draw(); } });
   HX.on('select', () => {

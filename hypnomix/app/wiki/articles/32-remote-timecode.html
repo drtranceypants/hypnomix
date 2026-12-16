@@ -1,11 +1,11 @@
 <!--
 title: Remote control and timecode
-sub: hardware control surfaces (OSC, Mackie Control, Push, generic MIDI) and external sync (LTC, MTC, MMC, MIDI clock) in HypnoMix Studio
+sub: hardware control surfaces (OSC, Mackie Control, Push, generic MIDI) and external sync (LTC, MTC, MMC, MIDI clock) in HypnoDAW
 group: DAW: HypnoMix Studio
-teaser: HypnoMix Studio's engine supports hardware control surfaces and external timecode or clock sync. This page explains what each option is for in plain words, how to turn it on today in the engine's own settings, and what is not in Setup yet.
+teaser: HypnoDAW's engine supports hardware control surfaces and external timecode or clock sync. This page explains what each option is for in plain words, how to turn it on today in the engine's own settings, and what is not in Setup yet.
 -->
 <div class="prose paper">
-      <p class="lead">HypnoMix Studio's audio engine can be driven by external hardware controllers, tablet apps, and studio sync clocks. You do not need any of these to record, edit, or mix in the app, but they are there if you want physical faders or need to lock playback to video gear, drum machines, or another recorder.</p>
+      <p class="lead">HypnoDAW's audio engine can be driven by external hardware controllers, tablet apps, and studio sync clocks. You do not need any of these to record, edit, or mix in the app, but they are there if you want physical faders or need to lock playback to video gear, drum machines, or another recorder.</p>
       <p>Right now, switches for control surfaces and sync are <b>not in Setup yet</b>. The engine itself already supports them, so today they are turned on through the engine's own configuration files. Setup will show switches for them in a later version.</p>
     </div>
 
@@ -27,12 +27,12 @@ teaser: HypnoMix Studio's engine supports hardware control surfaces and external
         <li><b>Push surface:</b> <code>&lt;Protocol name="Ableton Push 2" active="1" config=""/&gt;</code> (the name must be written exactly like this; the pads are detected over USB and MIDI).</li>
         <li><b>Generic MIDI:</b> <code>&lt;Protocol name="Generic MIDI" active="1" config="&lt;device&gt;"/&gt;</code> where <code>&lt;device&gt;</code> is the name given inside one of the <code>.map</code> files in the engine's <code>midi_maps</code> folder.</li>
       </ul>
-      <p>The engine loads active surfaces automatically the next time HypnoMix Studio opens a session.</p>
+      <p>The engine loads active surfaces automatically the next time HypnoDAW opens a session.</p>
     </div>
 
     <h3 class="sub-h">2 · Timecode and clock sync</h3>
     <div class="prose paper">
-      <p>Timecode and clock sync keep two machines playing at the same place and speed. HypnoMix Studio can either <b>send</b> timing out to external gear, or <b>chase</b> (follow) timing coming in from another device.</p>
+      <p>Timecode and clock sync keep two machines playing at the same place and speed. HypnoDAW can either <b>send</b> timing out to external gear, or <b>chase</b> (follow) timing coming in from another device.</p>
       <div class="tablewrap"><table>
         <tr><th>Option</th><th>What it is for</th><th>Send or chase</th></tr>
         <tr><td><b>LTC (Linear Timecode)</b></td><td>Timecode carried as an audio signal. Used to lock to video cameras, broadcast decks, and stage playback rigs.</td><td>Send via the dedicated <code>LTC-Out</code> audio port, or chase from an audio input.</td></tr>
@@ -54,7 +54,7 @@ teaser: HypnoMix Studio's engine supports hardware control surfaces and external
       <ul>
         <li><b>Setup page switches:</b> Turning control surfaces and sync on or off, picking a sync source or frame rate, and wiring the dedicated sync ports (<code>LTC-Out</code>, MTC, MMC, MIDI Clock) are not in Setup yet. They will appear in Setup in a later version.</li>
         <li><b>Interactive MIDI Learn:</b> Binding a knob or fader by clicking a control and turning hardware is not in the app yet; Generic MIDI uses <code>.map</code> files for now.</li>
-        <li><b>Hardware checks:</b> These options are built into the engine, but have not yet been tested end to end in HypnoMix Studio with physical control surfaces or external timecode hardware.</li>
+        <li><b>Hardware checks:</b> These options are built into the engine, but have not yet been tested end to end in HypnoDAW with physical control surfaces or external timecode hardware.</li>
       </ul>
       <p>Back to <a data-wiki="setup" href="#">Choose your setup</a> or <a data-wiki="daw" href="#">DAW mode</a>.</p>
     </div>

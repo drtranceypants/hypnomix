@@ -34,7 +34,7 @@ esac
 [ -n "$archs" ] || echo "(could not read the program's architecture: trusting the name '$plat')"
 PY="${HYPNOMIX_PYTHON:-python3}"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/pyproject.toml" | head -1)"
-engine="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["engine"])' "$repo/hypnomix/app/engine_addon.json")"
+engine="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["engine"])' "$repo/hypnomix/app/engine_addon.json")"
 name="HypnoMix-engine-$engine-$plat.tar.gz"
 mkdir -p "$out"
 res="$("$PY" "$here/pack_engine.py" "$kit" "$out/$name")" || exit 1

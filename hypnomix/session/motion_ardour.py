@@ -63,7 +63,11 @@ def targets_engine(eng):
         except Exception:
             continue
         others = None
+        if not isinstance(facts, dict):
+            continue
         for c in facts.get("controls") or []:
+            if not isinstance(c, dict) or c.get("control") is None:    # an answer in a shape this tool does not know
+                continue
             name = str(c.get("parameterName") or c.get("name") or "")
             if c.get("kind") != "plugin" or not FREQ.search(name) or c.get("points") or c.get("toggled"):
                 continue
@@ -154,8 +158,13 @@ def propose(p, tg_list, mix=None, style=None):
     whose route carries a track that is not a vocal is never used: meta["skipped"] names each one and why."""
     from hypnomix.project import ardour as AR
     from hypnomix.session import motion as MO
-    tempo = float(p.tempo)
-    bpb = int(round(p.beats_per_bar or 4))
+    try:
+        tempo = float(p.tempo)
+        bpb = int(round(p.beats_per_bar or 4))
+    except (TypeError, ValueError, OverflowError):
+        tempo, bpb = float("nan"), 0
+    if not (math.isfinite(tempo) and tempo > 0) or bpb < 1:
+        raise ValueError("this session has no usable tempo or time signature")
     clock, *_ = AR.tempo_map(p.native, p.sample_rate, AR.session_version(p.native), [])
     nbars = max(1, int(math.ceil(clock.s_to_beats(p.end()) / bpb)))
     secs, how = MO.sections_from(mix, tempo, nbars)
@@ -215,7 +224,8 @@ def main(a):
     from hypnomix import project as PJ
     src = Path(a.als)
     p = PJ.load(src)
-    style = json.loads(Path(a.style).read_text(encoding="utf-8", errors="replace")) if Path(a.style).exists() else None
+    from hypnomix.session import motion as MO
+    style = MO.read_style(a.style)      # a damaged style file means the gentle defaults, not a crash
     eng = None
     if getattr(a, "engine", None) is not None:
         from hypnomix.project import ardour_groups as AG
@@ -230,7 +240,10 @@ def main(a):
             sys.exit(f"nothing written: {e}")
     else:
         tg = targets_file(p)
-    fs, meta = propose(p, tg, a.mix, style)
+    try:
+        fs, meta = propose(p, tg, a.mix, style)
+    except ValueError as e:
+        sys.exit(f"{src.name}: {e}; no moves can be offered")
     ok = [t for t in tg if not t.get("others")]
     print(f"{src.name}: {meta['tempo']:g} BPM, {len(meta['sections'])} sections ({meta['how']}); filters to move: "
           + (", ".join(f"{t['label']} on {t['track']}" for t in ok) or "none")
@@ -245,8 +258,9 @@ def main(a):
     if a.json:
         if Path(a.json).exists():
             sys.exit(f"{Path(a.json).name} already exists: choose a new name for --json (nothing is ever overwritten)")
-        Path(a.json).write_text(json.dumps({"tool": "motion", "set": str(src), "findings": fs, "meta": meta}, indent=1,
-                                           default=str), encoding="utf-8")
+        from hypnomix.core import atomic
+        atomic.write_text(a.json, json.dumps({"tool": "motion", "set": str(src), "findings": fs, "meta": meta}, indent=1,
+                                             default=str), backup=False)
     if eng is None and not a.apply:
         return 0
     want = {x.strip() for x in (a.ids or "").split(",") if x.strip()}

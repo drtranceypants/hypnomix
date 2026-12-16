@@ -95,7 +95,12 @@ def current():
 
 
 def vkey(v):
-    return tuple(int(x) for x in re.findall(r"[0-9]+", str(v).lstrip("v")))[:4]
+    """A version as numbers to compare. Trailing zeros are dropped, so "2.1", "2.1.0" and "v2.1.0.0" are the same
+    version: a release tagged v2.1.0 is never offered (and installed over and over) to an app that says 2.1."""
+    k = list(int(x) for x in re.findall(r"[0-9]+", str(v).lstrip("v")))[:4]
+    while k and k[-1] == 0:
+        k.pop()
+    return tuple(k)
 
 
 def kind():

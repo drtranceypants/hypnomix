@@ -52,7 +52,7 @@ def _pan(p):
 def find(tracks, ref):
     """The one track `ref` names: a 1-based number, or a name (exact, then ignoring case). Raises LogicError."""
     s = str(ref).strip()
-    if s.isdigit():
+    if s.isascii() and s.isdigit():                       # isdigit alone also takes characters int() refuses ("²")
         hits = [t for t in tracks if t.index == int(s) - 1]
     else:
         hits = [t for t in tracks if t.name == s] or [t for t in tracks if t.name.lower() == s.lower()]
@@ -115,7 +115,7 @@ def undo_line(track_ref, control, before):
 def _approve(a, lines):
     if a.yes:
         return True
-    if not sys.stdin.isatty():
+    if sys.stdin is None or not sys.stdin.isatty():
         if a.json:
             return False
         print("preview only, nothing written: run again with --yes once the person has approved this move")
@@ -167,10 +167,14 @@ def _file_project(lg, a):
         try:
             info = lg.read("logic://project/info")
             d = info.get("data", info) if isinstance(info, dict) else {}
-            path = d.get("filePath")
+            path = d.get("filePath") if isinstance(d, dict) else None
         except LogicError:
             path = None
-    if not path or not Path(path).expanduser().is_dir():
+    try:
+        there = isinstance(path, str) and bool(path) and Path(path).expanduser().is_dir()
+    except (OSError, RuntimeError, ValueError):
+        there = False
+    if not there:
         return None, "no saved project to compare with (never saved, or its path did not read)"
     from hypnomix.project import import_logic
     try:

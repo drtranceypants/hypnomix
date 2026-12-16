@@ -70,6 +70,8 @@ def analyse(y, sr):
     if len(m) < sr * 0.05 or not np.any(m):
         return []
     lo_hz, hi_hz = find_band(m, sr)
+    if hi_hz <= lo_hz * 1.05:                   # 8 or 11.025 kHz audio: no room above 4-5 kHz for an "s" band
+        return []
     hop = max(1, int(HOP_S * sr))
     hi_db = _env_db(_bp(m, sr, lo_hz, hi_hz), sr, hop)
     body_db = _env_db(_bp(m, sr, 1000, 4000), sr, hop)

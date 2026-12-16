@@ -1745,31 +1745,58 @@
       if (e.button !== 0 || e.target.closest('button,.chip')) return;
       e.preventDefault();
       const x0 = e.clientX;
-      let on = false, mark = null, target = -1;
+      let on = false, mark = null, target = -1, beforeEl = null;
       const peers = () => HX.$$('.strip[data-group="' + group + '"]', root);
       const move = (ev) => {
         if (!on && Math.abs(ev.clientX - x0) < 6) return;
         if (!on) { on = true; el.classList.add('dragging'); mark = h('div.mx-drop'); root.append(mark); }
         const ps = peers();
+        if (!ps.length) return;
         target = ps.length;
         for (let i = 0; i < ps.length; i++) { const b = ps[i].getBoundingClientRect(); if (ev.clientX < b.left + b.width / 2) { target = i; break; } }
+        beforeEl = ps[target] || null;                    // the strip the dragged one lands in front of (none: after the last one shown)
         const ref = ps[target] ? ps[target].getBoundingClientRect() : ps[ps.length - 1].getBoundingClientRect();
         const rr = root.getBoundingClientRect();
         mark.style.left = ((ps[target] ? ref.left : ref.right) - rr.left + root.scrollLeft - 1) + 'px';
       };
+      const off = () => {
+        removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel);
+        removeEventListener('keydown', esc, true);
+        if (on) { el.classList.remove('dragging'); if (mark) mark.remove(); }
+      };
+      /* a cancelled pointer or Escape leaves the order alone (a cancelled drag used to move the strip) */
+      const cancel = () => { off(); };
+      const esc = (ev) => { if (ev && ev.key === 'Escape' && on) { ev.preventDefault(); ev.stopImmediatePropagation(); cancel(); } };
       const up = () => {
-        removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
-        if (!on) return;
-        el.classList.remove('dragging'); mark && mark.remove();
-        const arr = S.session[group];
-        const from = arr.indexOf(t);
-        let to = target > from ? target - 1 : target;
-        if (to === from || to < 0) return;
-        const ids = arr.map((x) => x.id); ids.splice(from, 1); ids.splice(to, 0, t.id);
-        const all = group === 'tracks' ? [...ids, ...S.session.returns.map((x) => x.id)] : [...S.session.tracks.map((x) => x.id), ...ids];
+        off();
+        if (!on || target < 0) return;
+        /* The drop place is a strip on screen, not a position in the full track list. With a role filter on, or
+           groups folded, the strips shown are only some of the tracks, and counting positions among them put the
+           strip in the wrong place. So: find the track it was dropped in front of and insert before that one. */
+        const arr = S.session[group] || [];
+        if (arr.indexOf(t) < 0) return;
+        const trackOf = (node) => (node ? arr.find((x) => refs[x.id] && refs[x.id].el === node) : null);
+        const ids = arr.map((x) => x.id);
+        const rest = ids.filter((id) => id !== t.id);
+        let at;
+        if (beforeEl) {
+          const bt = trackOf(beforeEl);
+          if (!bt || bt === t) return;                    // dropped on its own place
+          at = rest.indexOf(bt.id);
+        } else {
+          const ps = peers();
+          const lt = trackOf(ps[ps.length - 1]);
+          if (!lt || lt === t) return;                    // already the last strip shown
+          at = rest.indexOf(lt.id) + 1;
+        }
+        if (at < 0) return;
+        rest.splice(at, 0, t.id);
+        if (rest.every((id, i) => id === ids[i])) return;  // the same order: no change, no undo step
+        const all = group === 'tracks' ? [...rest, ...S.session.returns.map((x) => x.id)] : [...S.session.tracks.map((x) => x.id), ...rest];
         HX.edit({ trackId: '*', param: 'order' }, all, 'Move ' + t.name);
       };
-      addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+      addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel);
+      addEventListener('keydown', esc, true);
     });
   }
 
@@ -1972,10 +1999,28 @@
               ensureRealSend(db, true);
             }
           };
-          const onUp = async () => {
+          const hadSend = !!activeSend;
+          const offSend = () => {
             removeEventListener('pointermove', onMove);
             removeEventListener('pointerup', onUp);
-            removeEventListener('pointercancel', onUp);
+            removeEventListener('pointercancel', onCancel);
+          };
+          /* a cancelled pointer does not keep the level: the knob goes back to where the drag started, and a send
+             this drag created is turned back down to off (it used to be kept, with an undo step, as if released) */
+          const onCancel = async () => {
+            offSend();
+            if (!moved) return;
+            const backDb = hadSend ? Math.round(HX.posToDb(startPos) * 10) / 10 : -193;
+            k._set(startPos);
+            setSendValText(backDb);
+            if (addingPromise) { try { await addingPromise; } catch (_) {} }
+            if (activeSend) {
+              activeSend.db = backDb;
+              HX.live({ trackId: t.id, param: 'send', key: activeSend.index }, backDb);
+            }
+          };
+          const onUp = async () => {
+            offSend();
             if (!moved) return;
             if (!activeSend && curDb > -190) await ensureRealSend(curDb, true);
             if (activeSend) {
@@ -1984,7 +2029,7 @@
           };
           addEventListener('pointermove', onMove);
           addEventListener('pointerup', onUp);
-          addEventListener('pointercancel', onUp);
+          addEventListener('pointercancel', onCancel);
         });
         k.addEventListener('dblclick', (e) => {
           e.stopPropagation();
@@ -2456,6 +2501,7 @@
     r.footName = h('div.s-foot-name', { title: footDispName, 'data-info': footDispName }, h('span.num-id', null, String(num)), h('span.s-foot-dot'), r.footNameTxt);
     const resetTrackPeak = (e) => {
       if (e && e.stopPropagation) e.stopPropagation();
+      if (!t.meter) t.meter = {};                      // a strip with no level reading yet (just added): the click still clears the readout
       t.meter.pk = -100; t.meter.pkT = 0; t.meter.pkL = -100; t.meter.pkR = -100; t.meter.pkLT = 0; t.meter.pkRT = 0; t.meter.clip = false;
       r._clipped = false;
       r._pkT = 0;

@@ -14,7 +14,19 @@ DB_TOL = 0.5          # dB: closer than this is the same fader
 PAN_TOL = 0.05        # of the -1..+1 range (about 3 steps of the DAW's 64 per side)
 
 
+def _number(v):
+    """v as a finite float, or None (a missing value, text, or a number that is not one)."""
+    if isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
 def _db(gain):
+    gain = _number(gain)
     if gain is None:
         return None
     return float("-inf") if gain <= 0 else 20 * math.log10(gain)
@@ -77,7 +89,9 @@ def _match(live, filed):
 
 
 def merge(live, project, law="measured"):
-    filed = [t for t in (project or {}).get("tracks", []) if t.get("kind") != "bus" or t.get("name")]
+    filed = (project or {}).get("tracks") if isinstance(project, dict) else None
+    filed = [t for t in (filed if isinstance(filed, list) else [])
+             if isinstance(t, dict) and (t.get("kind") != "bus" or t.get("name"))]
     pairs, only_live, left = _match(live, filed)
     rows, n = [], 0
     for t, f, how in pairs:
@@ -91,23 +105,30 @@ def merge(live, project, law="measured"):
             if not both_off and (math.isinf(t.db) != math.isinf(fdb) or abs(t.db - fdb) > DB_TOL):
                 row["disagree"].append(f"fader: live {_fmt_db(t.db)}, saved {_fmt_db(fdb)}"
                                        + (" (the live dB uses an assumed fader law)" if law != "measured" else ""))
-        if t.pan is not None and f.get("pan") is not None and abs(t.pan - f["pan"]) > PAN_TOL:
-            row["disagree"].append(f"pan: live {t.pan:+.2f}, saved {f['pan']:+.2f}")
+        fpan = _number(f.get("pan"))
+        if t.pan is not None and fpan is not None and abs(t.pan - fpan) > PAN_TOL:
+            row["disagree"].append(f"pan: live {t.pan:+.2f}, saved {fpan:+.2f}")
         if t.mute is not None and f.get("muted") is not None and bool(f["muted"]) != t.mute:
             row["disagree"].append(f"mute: live {'on' if t.mute else 'off'}, saved {'on' if f['muted'] else 'off'}")
         n += len(row["disagree"])
         rows.append(row)
     return {"tracks": rows, "only_live": [t.name for t in only_live],
-            "only_file": [f.get("name") for f in left if not internal(f.get("name"))],
-            "file_internal": [f.get("name") for f in left if internal(f.get("name"))],
+            "only_file": [_name(f) for f in left if not internal(f.get("name"))],
+            "file_internal": [_name(f) for f in left if internal(f.get("name"))],
             "disagreements": n,
             "note": "the saved file is the last save; a disagreement can be an unsaved change, automation, or a misread. "
                     "Only in the file: channel strips with no track header (aux returns, buses), listed, not compared"}
 
 
+def _name(f):
+    """A file entry's name as text (the report joins these, so an entry with no name must still be a string)."""
+    n = f.get("name")
+    return "(no name)" if n is None or n == "" else str(n)
+
+
 def compare_plugins(live_chain, file_names):
     """Disagreement lines between a live insert chain [{name}] and the names the file read listed."""
-    live_names = [p.get("name") for p in live_chain if p.get("name")]
+    live_names = [str(p.get("name")) for p in live_chain or [] if isinstance(p, dict) and p.get("name")]
     if not file_names or not live_names:
         return []
     if [n.lower() for n in live_names] == [str(n).lower() for n in file_names]:

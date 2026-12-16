@@ -96,6 +96,7 @@ class Report:
     set_path: str = None
     tempo: float = None
     tree: object = None
+    unread: list = field(default_factory=list)     # names of the given audio files that could not be checked
 
     def to_dict(self):
         return {"set": self.set_path, "tempo": self.tempo, "notes": self.notes,
@@ -342,7 +343,10 @@ def audio_checks(y, sr, label, *, is_mix=False, harmonics=True, heard=None):
 
 # ---------------------------------------------------------------- set helpers
 def tname(t):
-    return "Main" if t.tag in ("MainTrack", "MasterTrack") else t.find("./Name/EffectiveName").get("Value")
+    if t.tag in ("MainTrack", "MasterTrack"):
+        return "Main"
+    n = t.find("./Name/EffectiveName")
+    return (n.get("Value") or "") if n is not None else ""      # a damaged track with no name is still checked
 
 
 def pointees(root):
@@ -711,7 +715,11 @@ def _walk_device(d, s, add, path_stages):
 
 def mixer_db(t):
     v = t.find("./DeviceChain/Mixer/Volume/Manual")
-    return dbv(float(v.get("Value"))) if v is not None and float(v.get("Value")) > 0 else -99.0
+    try:
+        x = float(v.get("Value")) if v is not None else 0.0
+    except (TypeError, ValueError):
+        return 0.0                      # a fader that cannot be read counts as unity, not as silence
+    return dbv(x) if math.isfinite(x) and x > 0 else -99.0
 
 
 def effects_findings(root, track_info, pts, names, include_off):
@@ -726,6 +734,7 @@ def effects_findings(root, track_info, pts, names, include_off):
     live_major = ver[0] if ver else None
     findings, notes = [], []
     out_peak, stages_of = {}, {}
+    walking = set()                     # the groups being worked out right now (a group that holds itself: damaged set)
 
     def chain_of(t):
         return devices_of(t.find("./DeviceChain/DeviceChain/Devices"))
@@ -734,6 +743,9 @@ def effects_findings(root, track_info, pts, names, include_off):
         key = id(t)
         if key in out_peak:
             return out_peak[key]
+        if key in walking:
+            return None, True           # its level cannot be known: assumed, and the walk ends here
+        walking.add(key)
         nm = tname(t)
         ismain = t is main
         info = track_info.get(nm, {})
@@ -776,15 +788,19 @@ def effects_findings(root, track_info, pts, names, include_off):
 
     for t in tracks:
         run(t)
-    run(main)
+    if main is not None:
+        run(main)
     # stacked limiters/clippers along each track -> groups -> Main path
     seen = set()
     for t in tracks:
         if t.tag in ("GroupTrack", "ReturnTrack") or not sm.track_on(t):
             continue
-        st, cur = list(stages_of.get(id(t), [])), t
+        st, cur, up = list(stages_of.get(id(t), [])), t, {id(t)}
         while parent.get(cur.get("Id"), "-1") != "-1" and parent[cur.get("Id")] in by_id:
             cur = by_id[parent[cur.get("Id")]]
+            if id(cur) in up:           # groups that contain each other (a damaged set): stop going up
+                break
+            up.add(id(cur))
             st += stages_of.get(id(cur), [])
         st += stages_of.get(id(main), [])
         if len(st) >= 2 and tuple(st) not in seen:
@@ -1102,7 +1118,12 @@ def scan(als=None, audio=(), *, post=None, mix=None, tracks=None, include_off=Fa
         src = Path(als)
         tree = aa.load(src)
         root = tree.getroot()
-        tempo = float(root.find(".//Tempo/Manual").get("Value"))
+        try:
+            tempo = float(root.find(".//Tempo/Manual").get("Value"))
+        except (AttributeError, TypeError, ValueError):
+            tempo = float("nan")
+        if not (math.isfinite(tempo) and tempo > 0) or root.find(".//Tracks") is None:
+            raise ValueError(f"{src.name}: this set has no readable tempo or no track list, so it cannot be checked")
         rep.set_path, rep.tempo, rep.tree = str(src), tempo, tree
         log(f"{src.name}: {tempo:g} BPM. Checking the recordings...")
         rf, info, n1 = recording_findings(root, src.parent, tempo, tracks, include_off, harmonics, log)
@@ -1125,7 +1146,21 @@ def scan(als=None, audio=(), *, post=None, mix=None, tracks=None, include_off=Fa
             findings += mix_findings(mix, None)
     for a in audio or ():
         for f in stem_map([a]):
-            y, sr = sf.read(str(f), always_2d=True, dtype="float64")
+            try:
+                y, sr = sf.read(str(f), always_2d=True, dtype="float64")
+            except Exception as e:      # one file that will not open is said, and the others are still checked
+                why = str(e).strip().splitlines()[-1][:120] if str(e).strip() else type(e).__name__
+                notes.append(f"{f.name}: could not be read ({why}); not checked")
+                rep.unread.append(f.name)
+                continue
+            if not len(y):
+                notes.append(f"{f.name}: holds no audio; not checked")
+                rep.unread.append(f.name)
+                continue
+            if not np.isfinite(y).all():
+                notes.append(f"{f.name}: holds samples that are not numbers (a plug-in that blew up while exporting); "
+                             "they are counted as silence here, so export the file again")
+                y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
             log(f"Checking {f.name}...")
             for kind, sev, cause, fix, times, evd in audio_checks(y, sr, "file", harmonics=harmonics):
                 findings.append(Finding("file", kind, f.name, sev, cause, fix,
@@ -1137,14 +1172,21 @@ def scan(als=None, audio=(), *, post=None, mix=None, tracks=None, include_off=Fa
 
 
 def mix_findings(mix, root):
-    y, sr = sf.read(str(mix), always_2d=True, dtype="float64")
+    try:
+        y, sr = sf.read(str(mix), always_2d=True, dtype="float64")
+    except Exception as e:
+        why = str(e).strip().splitlines()[-1][:120] if str(e).strip() else type(e).__name__
+        raise ValueError(f"{Path(mix).name}: the mix could not be read ({why})")
+    if not len(y):
+        raise ValueError(f"{Path(mix).name}: the mix holds no audio")
+    y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
     out = []
     lim = None
     if root is not None:
         m = root.find(".//MainTrack")
         if m is None:
             m = root.find(".//MasterTrack")
-        devs = [d for d in devices_of(m.find("./DeviceChain/DeviceChain/Devices")) if is_on(d)]
+        devs = [d for d in devices_of(m.find("./DeviceChain/DeviceChain/Devices")) if is_on(d)] if m is not None else []
         if devs and devs[-1].tag == "Limiter":
             lim = devs[-1]
     for kind, sev, cause, fix, times, evd in audio_checks(y, sr, "mix", is_mix=True):
@@ -1233,13 +1275,17 @@ def main():
         sys.exit("--apply needs a .als")
     if not als and not a.mix and not stem_map(audio):
         sys.exit("distortion: no audio files found in the given folder")
-    rep = scan(als[0] if als else None, audio, post=a.post, mix=a.mix, tracks=a.track, include_off=a.include_off,
-               harmonics=not a.no_harmonics, min_severity=a.min_severity, log=lambda *x: print(*x, file=sys.stderr))
+    try:
+        rep = scan(als[0] if als else None, audio, post=a.post, mix=a.mix, tracks=a.track, include_off=a.include_off,
+                   harmonics=not a.no_harmonics, min_severity=a.min_severity, log=lambda *x: print(*x, file=sys.stderr))
+    except ValueError as e:
+        sys.exit(str(e))
     for n, f in enumerate(rep.findings, 1):
         f.evidence = dict(f.evidence or {}, id=f"distortion-{n}")
     print_report(rep)
     if a.json:
-        Path(a.json).write_text(json.dumps(rep.to_dict(), indent=2, default=float), encoding="utf-8")
+        from hypnomix.core import atomic
+        atomic.write_text(a.json, json.dumps(rep.to_dict(), indent=2, default=float), backup=False)
         print(f"→ {a.json}")
     if a.apply:
         if a.ids:
@@ -1256,10 +1302,12 @@ def main():
             print(f"not applied ({why}): {f.track} {c['device']} {c['shown']}")
         if not done:
             print("Nothing to apply (no parameter fixes at that severity).")
-            return
         for f, c in done:
             print(f"applied: {f.track} {c['device']} {c['shown']}")
-        print(f"{len(done)} parameter changes written to {a.apply}; the original set is untouched.")
+        if done:
+            print(f"{len(done)} parameter changes written to {a.apply}; the original set is untouched.")
+    if rep.unread:                      # the rest was still checked and reported; the exit code says a file was not
+        sys.exit(f"distortion: {len(rep.unread)} file(s) could not be checked: {', '.join(rep.unread[:6])}")
 
 
 if __name__ == "__main__":

@@ -26,7 +26,11 @@ import time
 from pathlib import Path
 
 BAK = ".bak"
-RETRIES = 6                 # Windows only: about a third of a second in all (0.01 s, doubling)
+RETRIES = 9                 # Windows only: about two and a half seconds in all (0.01 s, doubling). A virus scanner
+                            # (Windows Defender) reading a file that was just written often holds it for longer than
+                            # the third of a second this used to wait, and the save then failed for no real reason.
+_BUSY = (5, 32, 33, 1224)   # Windows error numbers for "another program has it": access denied, sharing violation,
+                            # lock violation, and "a mapped section is open" (which is not a PermissionError in Python)
 
 
 def _windows():
@@ -41,8 +45,8 @@ def replace(src, dst):
         try:
             os.replace(src, dst)
             return
-        except PermissionError as e:
-            if not _windows():
+        except OSError as e:
+            if not _windows() or not (isinstance(e, PermissionError) or getattr(e, "winerror", None) in _BUSY):
                 raise
             if n == RETRIES - 1:
                 raise PermissionError(errno.EACCES, "it is open in another program; close it and try again", str(dst)) from e
@@ -66,18 +70,24 @@ def _sync_dir(folder):
 
 
 def _drop(p):
-    try:
-        if p.exists():
-            p.unlink()
+    try:                                    # no exists() first: that follows a link, and a link to nothing would stay
+        os.unlink(p)
     except OSError:
         pass
 
 
+def clear(p):
+    """Make sure nothing is called `p` before a temporary file is made there with an exclusive open ("x"): a leftover
+    of a run that crashed, or a link someone put in the folder. The link itself goes, never what it points to, and the
+    exclusive open that follows cannot write through one (if the name could not be cleared, that open says why)."""
+    _drop(p)
+
+
 def _parses(p):
     try:
-        json.loads(Path(p).read_text(encoding="utf-8"))
+        json.loads(Path(p).read_text(encoding="utf-8-sig"))
         return True
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
 
 
@@ -88,7 +98,8 @@ def write_text(path, text, backup=True, only_if_json=False):
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = _tmp(p)
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
+        clear(tmp)
+        with open(tmp, "x", encoding="utf-8") as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
@@ -96,7 +107,9 @@ def write_text(path, text, backup=True, only_if_json=False):
             bak = p.with_name(p.name + BAK)
             btmp = _tmp(bak)
             try:
-                shutil.copyfile(p, btmp)
+                clear(btmp)
+                with open(p, "rb") as r, open(btmp, "xb") as w:
+                    shutil.copyfileobj(r, w)
                 replace(btmp, bak)
             finally:
                 _drop(btmp)
@@ -122,21 +135,24 @@ def append_text(path, text):
 def load_json(path, default=None, warn=True):
     """The parsed file; `default` if there is none. A file that cannot be read (cut off by a crash) falls back to
     its "<name>.bak" with a warning on stderr; with no usable backup the bad file is kept as "<name>.corrupt",
-    a warning says so, and `default` is returned so the tool can still run."""
+    a warning says so, and `default` is returned so the tool can still run.
+
+    Read as "utf-8-sig": a file saved by hand in Notepad or written by Windows PowerShell starts with a byte-order
+    mark, which plain UTF-8 JSON reading refuses, and a good file was then treated as a broken one."""
     p = Path(path)
     if not p.exists():
         return default
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
+        return json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError) as e:
         why = f"{p.name} could not be read ({e.__class__.__name__})"
     bak = p.with_name(p.name + BAK)
     try:
-        d = json.loads(bak.read_text(encoding="utf-8"))
+        d = json.loads(bak.read_text(encoding="utf-8-sig"))
         if warn:
             print(f"warning: {why}; using the previous copy {bak.name}", file=sys.stderr)
         return d
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         pass
     try:
         shutil.copyfile(p, p.with_name(p.name + ".corrupt"))

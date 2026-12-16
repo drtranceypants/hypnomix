@@ -24,13 +24,39 @@ RUBBERBAND_TIMEOUT = 1800   # a stretch that takes longer than 30 minutes is sto
 
 
 def load(path):
+    """(frames x channels float32, sample rate). A damaged file's NaN or infinite samples read as silence."""
     y, sr = sf.read(str(path), always_2d=True, dtype="float32")
+    if y.size and not np.isfinite(y).all():
+        y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
     return y, sr
+
+
+def flat(x):
+    """One contiguous float32 array with no NaN or infinity: what librosa's numba code is handed. A strided view (one
+    column of a multichannel file) or a float64 copy sent to numba's compiled ufuncs is where its Windows crashes were."""
+    x = np.ascontiguousarray(x, dtype=np.float32)
+    if x.size and not np.isfinite(x).all():
+        x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
+    return x
+
+
+def mono_of(y):
+    """The mean of a (frames x channels) recording's channels, as flat() gives it."""
+    y = np.asarray(y)
+    return flat(y.mean(1) if y.ndim == 2 and y.shape[1] else y.reshape(-1))
+
+
+def to_sr_b(mono, sr):
+    """mono at SR_B (the beat tracker's rate), flat()."""
+    mono = flat(mono)
+    return flat(librosa.resample(mono, orig_sr=sr, target_sr=SR_B)) if sr != SR_B and len(mono) else mono
 
 
 def onset_times(mono, sr):
     """Starts of hits (seconds) and their strength, at fine resolution."""
-    y = librosa.resample(mono, orig_sr=sr, target_sr=SR_B) if sr != SR_B else mono
+    y = to_sr_b(mono, sr)
+    if len(y) < 2048:                                     # too short to hold a hit
+        return np.zeros(0), np.zeros(0)
     env = librosa.onset.onset_strength(y=y, sr=SR_B, hop_length=HOP_FINE)
     peaks = librosa.onset.onset_detect(onset_envelope=env, sr=SR_B, hop_length=HOP_FINE, backtrack=False, units="frames")
     if not len(peaks):
@@ -47,10 +73,12 @@ def track(path, bpb=4, bpm=None, downbeat=None, mult=1.0):
     snapped (share of beats that sit on a real hit), downbeat_sure (0-1), duration.
     bpm is a hint; mult 2 doubles the beat (half-time was found), 0.5 halves it."""
     y, sr = load(path)
-    mono = y.mean(1)
+    mono = mono_of(y)
     dur = len(mono) / sr
-    yb = librosa.resample(mono, orig_sr=sr, target_sr=SR_B) if sr != SR_B else mono
-    env = librosa.onset.onset_strength(y=yb, sr=SR_B, hop_length=HOP, aggregate=np.median)
+    yb = to_sr_b(mono, sr)
+    if len(yb) < 2 * 2048:                                # under ~0.2 s: nothing to follow (and librosa would fail)
+        raise ValueError("too short to follow a beat: is this file empty?")
+    env = flat(librosa.onset.onset_strength(y=yb, sr=SR_B, hop_length=HOP, aggregate=np.median))
     if not np.any(env > 0):
         raise ValueError("no hits found: is this file silent?")
     # the tempo may wander: estimate it over time, smooth it, and let the beat tracker follow that curve
@@ -198,7 +226,7 @@ def warp_render(y, sr, pairs, crisp=True):
             if len(seg) < 64 or want < 64:
                 parts.append(np.zeros((max(0, want), y.shape[1]), dtype=np.float32))
                 continue
-            st = np.stack([librosa.effects.time_stretch(seg[:, ch], rate=len(seg) / want) for ch in range(y.shape[1])], 1)
+            st = np.stack([librosa.effects.time_stretch(flat(seg[:, ch]), rate=len(seg) / want) for ch in range(y.shape[1])], 1)
             st = np.pad(st, ((0, max(0, want - len(st))), (0, 0)))[:want]
             parts.append(st.astype(np.float32))
         out = np.concatenate(parts) if parts else y.copy()

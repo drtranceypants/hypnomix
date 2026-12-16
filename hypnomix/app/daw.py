@@ -5217,23 +5217,9 @@ def _ua_lacks_color_mix(ua):
 
 
 def _request_headers(headers=None):
-    """The request's headers: the ones handed in, else those of the HTTP request handler this call came from (the
-    server calls handle_get(path, q, token) from inside its handler, without them)."""
-    if headers is not None:
-        return headers
-    try:
-        import http.server
-        frame = sys._getframe(2)
-        for _ in range(6):
-            if frame is None:
-                break
-            owner = frame.f_locals.get("self")
-            if isinstance(owner, http.server.BaseHTTPRequestHandler) and getattr(owner, "headers", None) is not None:
-                return owner.headers
-            frame = frame.f_back
-    except Exception:
-        pass
-    return None
+    """The request's headers as handed in (the server passes handle_get(..., headers=self.headers)), else None:
+    nothing known about the browser, so the style sheet goes as written. Never looked up from the call stack."""
+    return headers if headers is not None and hasattr(headers, "get") else None
 
 
 def _query_flag(q, *names):
@@ -7731,7 +7717,7 @@ def handle_post(path, body):
         except ImportError:
             return 503, {"ok": False, "error": "HypnoJam backend is not installed"}
         return DHJ.handle_post(path, body, engine=ENGINE)
-    if path == "/api/daw/separate-stems" or path.startswith("/api/daw/separate-stems/"):
+    if path == "/api/daw/separate-stems" or path.startswith("/api/daw/separate-stems/") or path == "/api/daw/stems/cancel":
         try:
             from hypnomix.app import daw_stems as DSTM
         except ImportError:

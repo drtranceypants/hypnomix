@@ -134,6 +134,44 @@ def _f(x, default=0.0):
     return y if math.isfinite(y) else default
 
 
+METER_DENOMINATORS = (1, 2, 4, 8, 16, 32, 64)
+LIVE_METER_CODES = 99 * len(METER_DENOMINATORS)     # Live keeps a meter as (numerator - 1) + 99 * log2(denominator)
+MAX_SONG_BEATS = 1e6                # a clip or loop end past this (139 hours at 120 BPM) is a damaged number
+FILLER_START_SLACK = 1e-3           # seconds: a region is on a sample, so the first filler region can start a
+                                    # fraction of a sample before its marker; the song's own start bars earlier
+
+
+def _live_meter(code):
+    """Live's one-number time signature -> (numerator, denominator), or None for a number that is not one (a damaged
+    set: a negative code gives a fraction for a denominator, a huge one a power of two no float holds)."""
+    try:
+        code = int(code)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not 0 <= code < LIVE_METER_CODES:
+        return None
+    return code % 99 + 1, 2 ** (code // 99)
+
+
+def _valid_meter(num, den):
+    """A time signature the session can hold, else 4/4: a bar of no beats (0/4, 4/0) divides by zero wherever a bar
+    number is worked out."""
+    try:
+        n, d = int(num), int(den)
+    except (TypeError, ValueError, OverflowError):
+        return 4, 4
+    return (n, d) if 1 <= n <= 99 and d in METER_DENOMINATORS else (4, 4)
+
+
+def _is_file(p):
+    """`Path.is_file()` that answers False for a path the system will not even look at (a name longer than it takes,
+    a NUL in it): to an import that is one more missing file, not the end of the import."""
+    try:
+        return p is not None and Path(p).is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def device_label(d):
     user = _v(d, "./UserName", str, "")
     if user:
@@ -423,12 +461,13 @@ def read_set(path):
     if raw_bpm is None or not (math.isfinite(raw_bpm) and 1.0 <= raw_bpm <= 999.0):
         raw_bpm = _v(root, ".//Tempo/Manual", float, 120.0)
     bpm = _valid_bpm(raw_bpm, 120.0)
-    ts = _v(main, ".//Mixer/TimeSignature/Manual", int, None) if main is not None else None
+    ts = _live_meter(_v(main, ".//Mixer/TimeSignature/Manual", int, None)) if main is not None else None
     if ts is not None:
-        num, den = ts % 99 + 1, 2 ** (ts // 99)
+        num, den = ts
     else:
         num = _v(root, ".//TimeSignatures/RemoteableTimeSignature/Numerator", int, 4)
         den = _v(root, ".//TimeSignatures/RemoteableTimeSignature/Denominator", int, 4)
+    num, den = _valid_meter(num, den)
     tpts = []
     if main is not None and tempo_el is not None:
         tid = tempo_el.find("./AutomationTarget")
@@ -520,7 +559,9 @@ def meter_changes(main, num, den):
         if _v(env, "./EnvelopeTarget/PointeeId") != tid.get("Id"):
             continue
         for b, v in sorted(events(env), key=lambda p: p[0]):
-            m = (int(v) % 99 + 1, 2 ** (int(v) // 99))
+            m = _live_meter(v)
+            if m is None:                           # not a meter Live writes: a damaged point, left out
+                continue
             if m != cur:
                 out.append((b, m[0], m[1]))
                 cur = m
@@ -755,7 +796,9 @@ def clip_pieces(c, tempo, pre_beats=0.0):
     rel = _v(c, "./Loop/StartRelative", float, 0.0)
     loop_on = _v(c, "./Loop/LoopOn", _true, False)
     warped = _v(c, "./IsWarped", _true, False)
-    markers = sorted((float(w.get("BeatTime")), float(w.get("SecTime"))) for w in c.findall("./WarpMarkers/WarpMarker"))
+    markers = sorted(m for m in ((_f(w.get("BeatTime"), None), _f(w.get("SecTime"), None))
+                                 for w in c.findall("./WarpMarkers/WarpMarker"))
+                     if m[0] is not None and m[1] is not None)      # a damaged marker (no number, "nan") is left out
     info = dict(warped=warped, markers=len(markers), rate=1.0, kind="unwarped", drift_ms=0.0, pre_sec=0.0)
     eff_s = max(0.0, s - max(0.0, float(pre_beats or 0.0))) if s is not None else s
     actual_pre_beats = (s - eff_s) if s is not None else 0.0
@@ -830,14 +873,33 @@ def clip_fades(c, tempo, pre_sec=0.0):
 
 
 def clip_source(c, als_dir):
+    """The file an audio clip plays: where the set says it is, else where it is from the set's own folder. A set
+    saved on Windows and opened on a Mac or Linux can write its folders with backslashes: there they are folder
+    separators too (tried after the path as written, so a file whose name really holds one is still found)."""
     fr = c.find("./SampleRef/FileRef")
     p = _v(fr, "./Path", str, "")
     rel = _v(fr, "./RelativePath", str, "")
-    if p and Path(p).is_file():
-        return Path(p)
-    if rel and (als_dir / rel).is_file():
-        return als_dir / rel
-    return Path(p) if p else (als_dir / rel if rel else None)
+    cands = [Path(p)] if p else []
+    if rel:
+        cands.append(als_dir / rel)
+    if os.sep != "\\":
+        if "\\" in p and not re.match(r"^[A-Za-z]:", p):          # a drive letter is another machine's disk
+            cands.append(Path(p.replace("\\", "/")))
+        if "\\" in rel:
+            cands.append(als_dir / rel.replace("\\", "/"))
+    for cand in cands:
+        if _is_file(cand):
+            return cand
+    if not cands:
+        return None
+    missing = cands[0]                  # not found: the report names it by its file name
+    if os.sep != "\\" and "\\" in p:
+        missing = Path(p.replace("\\", "/"))
+    try:
+        missing.is_file()
+    except (OSError, ValueError):       # a path the system will not look at: named (shortened) as a missing file
+        return als_dir / (re.sub(r"[\x00-\x1f]", "", re.split(r"[\\/]", p or rel)[-1])[:80] or "file")
+    return missing
 
 
 def clip_volume_envelope(c, track):
@@ -2807,13 +2869,15 @@ class Writer:
             tr["_main_clips"] = list(tr["clips"])
             for c in tr["clips"]:
                 eb = _v(c, "./CurrentEnd", float)
-                if eb is not None and eb > arr_end:
+                if eb is not None and arr_end < eb <= MAX_SONG_BEATS:
                     arr_end = eb
         self.song["arrangement_end_beat"] = arr_end
 
         loop_on = bool(self.song.get("loop_on"))
         loop_start = float(self.song.get("loop_start") or 0.0)
         loop_end = float(self.song.get("loop_end") or 0.0)
+        if not (abs(loop_start) <= MAX_SONG_BEATS and abs(loop_end) <= MAX_SONG_BEATS):
+            loop_on, loop_start, loop_end = False, 0.0, 0.0     # a damaged loop brace: as if the set had none
         has_brace = (loop_end > loop_start) and (loop_on or loop_start > 0.0)
         brace_lo = loop_start if has_brace else 0.0
         brace_hi = loop_end if (loop_on and loop_end > loop_start) else arr_end
@@ -3525,7 +3589,7 @@ class Writer:
             tr["_main_clips"] = list(tr["clips"])
             for c in tr["clips"]:
                 eb = _v(c, "./CurrentEnd", float)
-                if eb is not None and eb > arr_end:
+                if eb is not None and arr_end < eb <= MAX_SONG_BEATS:
                     arr_end = eb
         song["arrangement_end_beat"] = arr_end
         filler_beat = self._prepare_post_loop_filler(tracks) if self.post_loop_filler else None
@@ -3913,20 +3977,27 @@ class Writer:
 
         # filler marker, session range, tempo map
         from hypnomix.project.ardour import is_holding_region_name
-        end = 0.0
+        t_fill = max(0.0, self.tempo.seconds(filler_beat)) if filler_beat is not None else None
+        end = song_end = 0.0                # of everything placed; of the song itself (what starts before the filler)
         for pl in playlists.iter("Region"):
             if is_holding_region_name(pl.get("name")):
                 continue
             L, at = pl.get("length").split("@")
             if L.startswith("a"):
-                end = max(end, (int(L[1:]) + int(at[1:])) / SCPS)
+                r_start, r_end = int(at[1:]) / SCPS, (int(L[1:]) + int(at[1:])) / SCPS
             else:
-                end = max(end, self.tempo.seconds((int(L[1:]) + int(at[1:])) / TICKS))
+                r_start = self.tempo.seconds(int(at[1:]) / TICKS)
+                r_end = self.tempo.seconds((int(L[1:]) + int(at[1:])) / TICKS)
+            end = max(end, r_end)
+            if t_fill is None or r_start < t_fill - FILLER_START_SLACK:
+                song_end = max(song_end, r_end)
         if filler_beat is not None:
-            t_fill = max(0.0, self.tempo.seconds(filler_beat))
             sub(locations, "Location", id=self.ids(), name="Filler (Outside Loop)", start=a(t_fill), end=a(t_fill),
                 flags="IsMark", locked=0, timestamp=0, cue=0)
-            end = max(end, t_fill)
+            # The session range is the song, as it would be without the filler: outside-loop material is parked after
+            # its own marker, and counting it made a 9:55 song with 460 unused takes a 63:38 session. Only a set with
+            # nothing in its arrangement (Session View clips alone) keeps what was placed inside the range.
+            end = song_end if song_end > 0 else max(end, t_fill)
         sub(locations, "Location", id=self.ids(), name="session", start="a0", end=a(max(end, 1.0)),
             flags="IsSessionRange", locked=0, timestamp=0, cue=0)
         self.tempo_map(root)

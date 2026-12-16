@@ -54,7 +54,7 @@ def parse_minos(otool_output):
 
 
 def read_archs(path):
-    r = subprocess.run(["lipo", "-archs", str(path)], capture_output=True, text=True)
+    r = subprocess.run(["lipo", "-archs", str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.stdout.split() if r.returncode == 0 else []
 
 
@@ -63,7 +63,8 @@ def read_minos(path, arch=None):
     if arch:
         cmd += ["-arch", arch]
     cmd += ["-l", str(path)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    # otool prints the file's path first: decoded as UTF-8 whatever the build machine's locale (LC_ALL=C on CI)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         return None
     return parse_minos(r.stdout)

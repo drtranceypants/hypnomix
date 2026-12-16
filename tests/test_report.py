@@ -305,9 +305,9 @@ class CliCrash(Homed):
         code, _, _ = self.run_cli(["boom"])
         self.assertEqual(code, 0)
         self.kind = KeyboardInterrupt()
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(KeyboardInterrupt):
-            cli.main(["boom"])
+        code, _, err = self.run_cli(["boom"])
+        self.assertEqual(code, 130)
+        self.assertIn("Ctrl-C", err)
         self.assertFalse((self.home / "crashes").exists())
 
     def test_a_command_that_ends_with_a_sentence_is_remembered_for_the_next_report(self):

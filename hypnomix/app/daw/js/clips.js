@@ -6045,8 +6045,18 @@
       const isRet = !!t.isReturn;
       const retLetter = isRet ? String.fromCharCode(65 + (retIdx++)) : '';
       const r = { emu };
-      const revSend = findSend(t, /reverb|hall|room|plate|verb/i, 0);
-      const dlySend = findSend(t, /delay|echo|dub|tape/i, 1);
+      /* The two send knobs never drive the same send. Each first takes the send named for it; one with no named
+         send takes another send, never the one its neighbour holds. (A track whose only send was a delay, or whose
+         second send was the reverb, had both knobs on that one send: turning either moved both.) */
+      const sendList = Array.isArray(t && t.sends) ? t.sends.filter(Boolean) : [];
+      let revSend = findSend(t, /reverb|hall|room|plate|verb/i, 0);
+      let dlySend = findSend(t, /delay|echo|dub|tape/i, 1);
+      if (revSend && revSend === dlySend) {
+        const revNamed = /reverb|hall|room|plate|verb/i.test(revSend.name || '');
+        const dlyNamed = /delay|echo|dub|tape/i.test(dlySend.name || '');
+        const other = sendList.find((x) => x !== revSend) || null;
+        if (dlyNamed && !revNamed) revSend = other; else dlySend = other;
+      }
 
       /* 3 mini knobs: Reverb send (A), Delay send (B), Pan */
       r.revK = h('div.knob.sm', {

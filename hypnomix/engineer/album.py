@@ -736,7 +736,8 @@ def render(kind, src, out_dir, db=None, tilt=None, head=None, tail=None, ceiling
         dsp.save(dest, z, sr, bits if bits in (16, 24) else 24)       # 16-bit gets the usual TPDF dither
     after = dict(lufs=dsp.lufs(z, sr), tp=dsp.true_peak(z, sr))
     steps[str(src)] = {"latest": str(dest), "done": done}
-    side.write_text(json.dumps(steps, indent=1), encoding="utf-8")
+    from hypnomix.core import atomic
+    atomic.write_text(side, json.dumps(steps, indent=1), backup=False)   # read back by the next step: whole or not at all
     print(f"{what}: {src.name} → {dest.name}\n  integrated {before['lufs']:.1f} → {after['lufs']:.1f} LUFS, "
           f"true peak {before['tp']:+.1f} → {after['tp']:+.1f} dBTP")
     return dest

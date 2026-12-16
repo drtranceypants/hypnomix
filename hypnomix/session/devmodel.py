@@ -30,9 +30,12 @@ def _man(d, name, default=None):
     if v in ("true", "false"):
         return v == "true"
     try:
-        return float(v)
+        x = float(v)
     except ValueError:
         return default
+    # "nan" and "inf" read as numbers but are not settings: one of them in a filter turns the whole preview into
+    # silence or a crash, so a damaged value counts as the device's default
+    return x if np.isfinite(x) else default
 
 
 # ---------------------------------------------------------------- EQ Eight
@@ -78,7 +81,11 @@ def eq8_bands(d):
 def eq8(y, sr, d):
     """EQ Eight on y (n, 2). Returns (y, note or None); a note starting 'no model:' means nothing was done."""
     mode = d.find("./Mode")
-    if mode is not None and int(float(mode.get("Value", "0"))) != 0:
+    try:
+        plain = mode is None or int(float(mode.get("Value", "0"))) == 0
+    except (TypeError, ValueError, OverflowError):
+        plain = False                   # a mode that cannot be read is not modelled (nothing is guessed)
+    if not plain:
         return y, f"{NO_MODEL} EQ Eight is in L/R or M/S mode (only plain stereo is modelled)"
     out = np.array(y, dtype=float, copy=True)
     for on, m, f, g, q in eq8_bands(d):

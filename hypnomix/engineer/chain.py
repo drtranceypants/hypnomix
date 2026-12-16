@@ -239,9 +239,26 @@ def verify(live, plan, ctx, bars=8, rounds=2):
 
 
 # ---------------------------------------------------------------- strips from an automix recipe
+def load_recipe(recipe):
+    """An automix recipe.json as a dict with a list of tracks, or one plain sentence and exit (a file cut short, one
+    that is not a recipe, a track with no stem name)."""
+    import json
+    p = Path(recipe)
+    try:
+        r = json.loads(p.read_text(encoding="utf-8-sig", errors="replace"))
+    except OSError as e:
+        sys.exit(f"can't read the recipe {p}: {(e.strerror or str(e)).lower()}")
+    except ValueError:
+        sys.exit(f"{p} is not a recipe (it is cut short or not JSON): make one with `hypnomix automix`")
+    tracks = r.get("tracks") if isinstance(r, dict) else None
+    if not isinstance(tracks, list) or not all(isinstance(t, dict) and isinstance(t.get("stem"), str) for t in tracks):
+        sys.exit(f"{p} is not a recipe (no list of tracks with stem names): make one with `hypnomix automix`")
+    return r
+
+
 def build_strips(live, recipe, dry=False):
-    import re, json
-    r = json.loads(Path(recipe).read_text(encoding="utf-8", errors="replace"))
+    import re
+    r = load_recipe(recipe)
     names = {re.sub(r"^\d+\s*", "", n).lower(): tid for tid, n in live.tracks() if tid >= 0} if not dry else {}
     out = []
     for t in r["tracks"]:
@@ -327,8 +344,9 @@ def main():
         snap = live.snapshot()
         from hypnomix.core.paths import out
         import json
+        from hypnomix.core import atomic
         sp = out("snapshots") / f"before-chain-{time.strftime('%Y%m%d-%H%M%S')}.json"
-        sp.write_text(json.dumps(snap, indent=1), encoding="utf-8")
+        atomic.write_text(sp, json.dumps(snap, indent=1), backup=False)   # the way back: whole or not at all
         print(f"mixer snapshot saved: {sp}", file=sys.stderr)
 
     if a.cmd == "master":

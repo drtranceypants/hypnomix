@@ -39,7 +39,7 @@ def bundled_bin(exe=None):
     Only a `bin` folder that sits beside the app's `python` folder and holds ffmpeg or rubberband counts."""
     try:
         exe = Path(exe or sys.executable).resolve()
-    except OSError:
+    except (OSError, RuntimeError):              # RuntimeError: a loop of links (Python before 3.13)
         return None
     for d in (exe.parents[2] / "bin" if len(exe.parents) > 2 else None, exe.parent.parent / "bin"):
         if d is None or not (d.parent / "python").is_dir():
@@ -84,7 +84,8 @@ def media_info(path, timeout=60):
         try:
             r = subprocess.run([fp, "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,"
                                 "sample_rate,width,height", "-of", "json", "-i", str(path)], capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=timeout, **no_window_kwargs())
+                               encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+                               **no_window_kwargs())
             d = json.loads(r.stdout or "{}")
             if not isinstance(d, dict):
                 raise ValueError("ffprobe output is not a JSON object")
@@ -98,14 +99,16 @@ def media_info(path, timeout=60):
                 if s.get("codec_type") == "video" and out["video"] is None and s.get("width"):
                     out["video"] = (s.get("codec_name"), int(s["width"]), int(s["height"]))
             return out
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
+            pass                                 # what ffprobe did say is kept; ffmpeg is asked for the rest
     ff = shutil.which("ffmpeg")
     if not ff:
         return out
     try:
-        r = subprocess.run([ff, "-hide_banner", "-i", str(path)], capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout, **no_window_kwargs())
+        # -nostdin and no stdin: ffmpeg otherwise reads the keyboard, and swallows what was piped to the command
+        r = subprocess.run([ff, "-hide_banner", "-nostdin", "-i", str(path)], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+                           **no_window_kwargs())
     except (OSError, subprocess.SubprocessError):
         return out
     err = r.stderr or ""

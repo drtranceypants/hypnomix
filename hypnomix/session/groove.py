@@ -299,8 +299,9 @@ def extract_from_audio(path, bpm, grid=DEFAULT_GRID, bars=1, bpb=BPB, name=None,
         raise FileNotFoundError(f"audio file not found: {path}")
     if bpm is None or float(bpm) <= 0:
         raise ValueError("a positive --bpm is required to extract a groove from audio")
-    y, sr = sf.read(str(path), always_2d=True)
-    mono = y.mean(axis=1).astype(np.float32)
+    y, sr = sf.read(str(path), always_2d=True, dtype="float32")   # exact for ≤24-bit/float files; half the RAM
+    mono = y.mean(axis=1, dtype=np.float64).astype(np.float32)
+    del y
     if len(mono) == 0:
         raise ValueError(f"audio file is empty: {path.name}")
     if sr != SR_O:

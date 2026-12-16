@@ -68,7 +68,9 @@ TARGET = {"lead": (3, 6), "harmony": (2, 5), "bass": (3, 6), "drums": (2, 4), "o
 
 
 def hx(*args):
-    r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *map(str, args)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    from hypnomix.core.tools import no_window_kwargs    # no console window flashing up on Windows, and nothing of
+    r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *map(str, args)], capture_output=True, text=True,   # ours
+                       encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, **no_window_kwargs())   # to read
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
@@ -656,8 +658,12 @@ def propose(set_path, names_json=None, stems=None, tracks=None, ids=None, focus=
     tempo = float(v(root, ".//Tempo/Manual"))
     labels = {}
     if names_json and Path(names_json).exists():
-        labels = {r["old"]: str(r.get("final") or r.get("label") or "") for r in json.loads(Path(names_json).read_text(encoding="utf-8", errors="replace"))["tracks"]
-                  if float(r.get("confidence") or 0) >= 0.5}
+        try:                                             # the names are a help, never a reason to stop: a names
+            rows = json.loads(Path(names_json).read_text(encoding="utf-8", errors="replace"))["tracks"]   # file cut
+            labels = {r["old"]: str(r.get("final") or r.get("label") or "") for r in rows       # short is left out
+                      if float(r.get("confidence") or 0) >= 0.5}
+        except (OSError, ValueError, LookupError, TypeError, AttributeError):
+            labels = {}
     pick = [t for t in root.find(".//Tracks") if t.tag in ("AudioTrack", "MidiTrack", "ReturnTrack")
             and v(t, "./DeviceChain/Mixer/Speaker/Manual") != "false"
             and (not tracks or v(t, "./Name/EffectiveName") in tracks)

@@ -114,10 +114,12 @@ def flatten(snap):
 def restore(r, snap):
     """Put a snapshot back in one undo step. Returns {changed, missing}."""
     path = Path(r.dir) / f"restore-{int(time.time() * 1000)}.txt"
-    with open(path, "w", encoding="utf-8", newline="\n") as fh:      # Path.write_text takes newline= only from 3.10
-        fh.write(flatten(snap))
     try:
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:      # Path.write_text takes newline= only from 3.10
+            fh.write(flatten(snap))
         return r.call("mixer_restore", file=str(path).replace("\\", "/"))
+    except OSError as e:                                 # a full disk: a cut-off list is never handed to REAPER
+        raise ReaperError(f"could not write the restore list: {(e.strerror or str(e)).lower()}") from None
     finally:
         path.unlink(missing_ok=True)
 
@@ -362,8 +364,9 @@ def take(r, start, end, folder, label, measure=None):
         meta["mix"] = snapshot(r)
     except ReaperError as e:                             # the snapshot is a bonus, never fatal
         meta["mix_error"] = str(e)
-    wav.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
-    return wav, m
+    from hypnomix.core import atomic
+    atomic.write_text(wav.with_suffix(".json"), json.dumps(meta, indent=1), backup=False)   # whole or not at all:
+    return wav, m                                        # the next take and `snapshot restore` read it back
 
 
 def level_match(wav_b, lufs_a, lufs_b):
@@ -528,7 +531,8 @@ def diagnose(r, folder, bars=8, whole=None, project=None, log=print):
     shares(res)
     out = {"project": project, "tempo": tm.get("tempo"), "loud_bars": [bar0, last], "start": start,
            "end": end, "by": kind, "units": res}
-    (folder / "diagnose.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    from hypnomix.core import atomic
+    atomic.write_text(folder / "diagnose.json", json.dumps(out, indent=1), backup=False)
     return out
 
 
@@ -566,7 +570,7 @@ def read_snapshot(path):
     if not p.is_file():
         sys.exit(f"{p}: no such file")
     try:
-        d = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        d = json.loads(p.read_text(encoding="utf-8-sig", errors="replace"))   # also one saved by Notepad (a BOM first)
     except (OSError, ValueError):
         sys.exit(f"{p}: not a readable snapshot (a .json from hypnomix reaper snapshot or loop)")
     s = _snap_of(d)

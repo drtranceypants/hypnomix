@@ -20,7 +20,8 @@
 .mx-drop, .dev-drop { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--acc); pointer-events: none; z-index: 5; }
 .dev-chain { position: relative; }
 
-.hx-swatches { position: fixed; z-index: 60; display: grid; grid-template-columns: repeat(7, 20px); gap: 4px; padding: 6px; background: var(--glass-pop, var(--bg2)); backdrop-filter: blur(10px) saturate(1.18); -webkit-backdrop-filter: blur(10px) saturate(1.18); border: 1px solid var(--line2); border-radius: var(--r2); box-shadow: var(--elev-2, var(--shadow)); }
+/* the colour and device pickers are body-level pop-ups: on the context-menu layer (1045), above the feature drawers (935-960) and the modal dialogs (1036-1040), under the app tooltip (1050) */
+.hx-swatches { position: fixed; z-index: 1045; display: grid; grid-template-columns: repeat(7, 20px); gap: 4px; padding: 6px; background: var(--glass-pop, var(--bg2)); backdrop-filter: blur(10px) saturate(1.18); -webkit-backdrop-filter: blur(10px) saturate(1.18); border: 1px solid var(--line2); border-radius: var(--r2); box-shadow: var(--elev-2, var(--shadow)); }
 .hx-swatches:not([hidden]) { animation: hxPopIn 140ms var(--ease) both; }
 .hx-swatches button { width: 20px; height: 20px; border-radius: 3px; border: 1px solid rgba(0,0,0,.25); padding: 0; cursor: pointer; }
 .hx-swatches button.on, .hx-swatches button:hover { outline: 2px solid var(--tx0); outline-offset: 1px; }
@@ -55,7 +56,7 @@
 .dev-add.live b { display: block; font-size: 18px; color: var(--acc); font-weight: 500; }
 .dev-add.live:hover { border-color: var(--acc); color: var(--tx1); }
 
-.hx-pick { position: fixed; z-index: 60; width: 290px; max-height: 340px; display: flex; flex-direction: column; background: var(--glass-pop, var(--bg2)); backdrop-filter: blur(10px) saturate(1.18); -webkit-backdrop-filter: blur(10px) saturate(1.18); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--elev-2, var(--shadow)); padding: var(--s3); gap: var(--s3); }
+.hx-pick { position: fixed; z-index: 1045; width: 290px; max-height: 340px; display: flex; flex-direction: column; background: var(--glass-pop, var(--bg2)); backdrop-filter: blur(10px) saturate(1.18); -webkit-backdrop-filter: blur(10px) saturate(1.18); border: 1px solid var(--line2); border-radius: var(--r3); box-shadow: var(--elev-2, var(--shadow)); padding: var(--s3); gap: var(--s3); }
 .hx-pick:not([hidden]) { animation: hxPopIn 140ms var(--ease) both; }
 .hx-pick input { height: 22px; background: var(--bg0); border: 1px solid var(--line2); border-radius: var(--r2); padding: 0 var(--s4); color: var(--tx0); outline: none; }
 .hx-pick .pick-list { overflow: auto; flex: 1; }

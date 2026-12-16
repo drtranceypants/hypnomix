@@ -22,6 +22,17 @@ what the desktop app's window uses):
   * every top-bar menu opens with all its commands on screen and closes on Escape, at zoom 100 and 130 (the
     Assistant menu, whose list of AI programs arrives after it opens, is measured again once the list is in).
 
+The desktop sweep (every engine): 1024x768, 1280x800, 1440x900 and 1920x1080 x Simple and Advanced x Dark, Light,
+Paper and Session-Classic x all 7 views in one page (224 states an engine), each view opened by its tab when the tab is
+shown: no page error, console.error or HTTP 5xx in any state, every mode and theme really applies, no view tab is
+covered, and a second sweep adds no page elements, listeners or timers to what the first left.
+
+The frame loop (HX.frameLoop.stats(), every engine): the app draws nothing while nothing moves. With the song stopped
+there is a whole second with the loop asleep and no frame drawn; Play wakes it and frames are drawn; after Stop it
+goes back to sleep (0 frames a second) within FRAME_SETTLE_LIMIT_S; Stop and Play five times leave one loop, not
+several, and no listeners, timers or page elements behind; and no view keeps asking for animation frames while
+stopped (KNOWN_IDLE_ANIMATION lists the views that do today, with the measured numbers, for Wave 6).
+
 StartScreenAssistantLiveHelpAndImport (same server, same engines) covers what a person meets around a session:
 
   * the start screen's three large buttons are real buttons ("Import Project" was an unstyled <div>), and a pop-up
@@ -35,7 +46,8 @@ StartScreenAssistantLiveHelpAndImport (same server, same engines) covers what a 
 
 The speed check clicks through the views 20 times in a row and reports the 95th-percentile and median switch time
 (click to the next painted frame), the long tasks (over 50 ms) the browser saw, how many page elements, listeners and
-timers were added, and how many animation frames a second the idle page asks for. Time limits are far above the
+timers were added, and how many animation frames a second the idle page asks for (the frame loop sleeps when nothing
+moves, so far fewer than the screen's 60). Time limits are far above the
 measured numbers (Chromium median 30 ms, WebKit median 110 to 290 ms on a busy computer), so a slow CI computer does
 not make it flaky; the leak limits are tight, because the measured growth is zero. The numbers are printed every run.
 
@@ -63,7 +75,24 @@ MEDIAN_LIMIT_MS = 1000       # measured medians: Chromium 27 to 44 ms, WebKit 11
 NODE_GROWTH_LIMIT = 150      # page elements added by a run of view switches; measured +0 (about 7,700 elements)
 LISTENER_GROWTH_LIMIT = 3    # window/document/body listeners added; measured +0 (243 before and after)
 TIMER_GROWTH_LIMIT = 1       # setInterval timers left running; measured +0 (8 before and after)
-IDLE_FRAMES_LIMIT = 100      # Chromium asks for 60 frames a second when idle (one loop); 120 would be a second loop
+IDLE_FRAMES_LIMIT = 30       # the idle page asks for 0 to 4 frames a second (measured); 60 is a loop that never sleeps
+
+# The desktop sweep: every window size x layout mode x theme x view, in one page an engine
+DESKTOP_SIZES = ((1024, 768), (1280, 800), (1440, 900), (1920, 1080))
+LAYOUT_MODES = ("simple", "advanced")
+ALL_THEMES = ("dark", "light", "paper", "session-classic")
+
+# The frame loop (js/transport.js, HX.frameLoop): asleep while nothing moves. Measured 2026-12-16, both engines:
+# asleep within a second of the page settling; after Play then Stop it keeps drawing for 9.8 to 11.6 s before it
+# sleeps; while stopped a status check every 3 s wakes it for about 7 frames (2 to 2.5 frames a second on average).
+FRAME_SETTLE_LIMIT_S = 25        # Stop to a whole second asleep with no frame drawn; measured 9.8 to 11.6 s
+FRAME_QUIET_LIMIT_S = 20         # the stopped page to its first whole second asleep; measured under 1 s
+IDLE_LOOP_FRAMES_LIMIT = 12      # frames a second the stopped page may draw on average; measured 2 to 2.5, a stuck loop draws 60
+PLAY_FRAMES_MIN = 8              # frames a second while playing: the loop really runs; measured 60 (Chromium), 30 (WebKit)
+PLAY_FRAMES_MAX = 90             # one loop on a 60 Hz screen draws 60; 120 is two loops stacked by Play, Stop, Play
+VIEW_IDLE_RAF_LIMIT = 20         # animation frames a second a stopped view may ask for; measured 0 to 4
+# All views now sleep at 0 fps while stopped (Looper idle rAF fixed in release/2.0.7).
+KNOWN_IDLE_ANIMATION = {}
 REQUIRED = os.environ.get("HX_BROWSER_JOB") == "1"
 
 # (layout mode, theme, zoom %): six starts in which every mode meets every theme and zoom, and every theme every zoom.
@@ -205,6 +234,78 @@ async () => {
 }
 """
 
+# Put the page in one layout mode and theme and open one view: by a click on its tab when the tab can be seen (first
+# checking that nothing covers it), else with HX.setView. Resolves once the view has changed and a frame is painted.
+SWEEP_JS = """
+async ([mode, theme, view]) => {
+  if (HX.layoutMode.get() !== mode) HX.layoutMode.set(mode);
+  if ((document.documentElement.dataset.theme || 'dark') !== theme) HX.setTheme(theme);
+  await new Promise(r => requestAnimationFrame(r));
+  const app = document.getElementById('app');
+  const b = document.querySelector('#viewTabs button[data-view="' + view + '"]');
+  const r = b ? b.getBoundingClientRect() : null;
+  const shown = !!b && !b.hidden && r.width > 0 && r.height > 0 && getComputedStyle(b).visibility !== 'hidden'
+    && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+  let covered = '';
+  if (shown) {
+    const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!(e && (e === b || b.contains(e)))) covered = e ? e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') : 'nothing';
+  }
+  const t0 = performance.now();
+  if (shown && !covered) b.click(); else HX.setView(view);
+  for (let i = 0; i < 200 && app.dataset.view !== view; i++) await new Promise(r => setTimeout(r, 5));
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  return { view: app.dataset.view, mode: document.documentElement.dataset.layoutMode,
+           theme: document.documentElement.dataset.theme || 'dark', bg: getComputedStyle(document.body).backgroundColor,
+           byTab: shown && !covered, covered, ms: performance.now() - t0, size: [innerWidth, innerHeight],
+           wide: document.documentElement.scrollWidth - innerWidth };
+}
+"""
+
+# Wait for a whole second in which the frame loop is asleep, draws no frame, and nothing else on the page asks for an
+# animation frame either (at most 2, for a tooltip or a caret) (at most `ms`). `after`: milliseconds until that second
+# began; `raf`: animation frames the whole page asked for during it.
+QUIET_JS = """
+async (ms) => {
+  const C = window.__hxCount, t0 = performance.now();
+  let frames = HX.frameLoop.stats().frames, since = t0, raf0 = C.raf;
+  while (performance.now() - t0 < ms) {
+    await new Promise((r) => setTimeout(r, 100));
+    const s = HX.frameLoop.stats(), now = performance.now();
+    if (s.running || HX.frameLoop.running() || s.frames !== frames || C.raf - raf0 > 2) { frames = s.frames; since = now; raf0 = C.raf; continue; }
+    if (now - since >= 1000) return { ok: true, after: Math.round(since - t0), raf: C.raf - raf0, stats: s, playing: !!HX.T.playing };
+  }
+  return { ok: false, after: Math.round(ms), raf: C.raf - raf0, stats: HX.frameLoop.stats(), playing: !!HX.T.playing };
+}
+"""
+
+# Over `ms`: frames the frame loop drew and animation frames the whole page asked for, each as a rate a second.
+FRAME_RATE_JS = """
+async (ms) => {
+  const C = window.__hxCount, s0 = HX.frameLoop.stats(), r0 = C.raf, t0 = performance.now();
+  await new Promise((r) => setTimeout(r, ms));
+  const s1 = HX.frameLoop.stats(), sec = (performance.now() - t0) / 1000;
+  return { loop: Math.round((s1.frames - s0.frames) / sec * 10) / 10, raf: Math.round((C.raf - r0) / sec * 10) / 10,
+           wakes: s1.wakes - s0.wakes, sleeps: s1.sleeps - s0.sleeps, running: !!HX.frameLoop.running(), playing: !!HX.T.playing };
+}
+"""
+
+# Why a click on the start screen's demo button could not land: what is on top of the button, and where things are.
+START_SCREEN_JS = """
+() => {
+  const D = (e) => e ? e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\\s+/).slice(0, 3).join('.') : '') : 'nothing';
+  const R = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); };
+  const ne = document.getElementById('noEngine');
+  const b = ne && Array.from(ne.querySelectorAll('button')).find((x) => /demo song/i.test(x.textContent || ''));
+  if (!b) return { button: 'not found', noEngine: ne ? R(ne) : 'missing', mode: document.getElementById('app').dataset.mode };
+  const r = b.getBoundingClientRect();
+  return { button: R(b), window: [innerWidth, innerHeight], noEngine: R(ne), mode: document.getElementById('app').dataset.mode,
+           onTop: document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).slice(0, 6).map(D),
+           sheets: document.styleSheets.length, bodyDisplay: getComputedStyle(document.body).display,
+           pointerEvents: getComputedStyle(b).pointerEvents };
+}
+"""
+
 # The top-bar menu buttons a person can see.
 MENUS_JS = """
 () => Array.from(document.querySelectorAll('.top-menu-btn[aria-controls]')).filter((b) => {
@@ -321,7 +422,12 @@ class BrowserChaosAndPerf(unittest.TestCase):
         # purpose: app.js setMode). Take the way a person would: the demo song.
         self.assertTrue(page.evaluate("document.getElementById('viewTabs').inert"),
                         "with no engine the view tabs should be inert behind the no-engine screen")
-        page.locator("#noEngine button", has_text="demo song").first.click()
+        try:
+            page.locator("#noEngine button", has_text="demo song").first.click(timeout=15000)
+        except Exception as e:
+            # say what was in the way: a person could not have clicked the button either
+            self.fail(f"{engine} {width}x{height}: the start screen's demo song button could not be clicked: "
+                      f"{str(e).splitlines()[0][:200]}; the page: {json.dumps(page.evaluate(START_SCREEN_JS))}")
         page.wait_for_function("() => document.getElementById('app').dataset.mode === 'demo'", timeout=15000)
         page.wait_for_timeout(1000)
         return page, events
@@ -436,7 +542,7 @@ class BrowserChaosAndPerf(unittest.TestCase):
         self.assertLess(median(times), MEDIAN_LIMIT_MS, f"view switching is slow: {[round(t) for t in times]}")
         self.assertEqual(self.leaks(before, after), [], f"after {SWITCHES} view switches")
         self.assertLessEqual(idle, IDLE_FRAMES_LIMIT,
-                             f"the idle page asks for {idle} animation frames a second: more than one frame loop is running")
+                             f"the idle page asks for {idle} animation frames a second: a frame loop is not going to sleep")
 
     def test_modes_themes_and_zoom_in_every_engine(self):
         """Simple/Advanced x Dark/Light x zoom 70/100/130 in each engine: the page starts as saved and view switching leaks nothing."""
@@ -468,6 +574,158 @@ class BrowserChaosAndPerf(unittest.TestCase):
                       f"{after['listeners']}; timers {before['timers']} -> {after['timers']}")
                 page.context.close()
             print(f"\n{name}: median view switch across {len(MATRIX)} starts {median(medians):.0f} ms")
+        self.assertIn("chromium", ran, "Chromium did not run")
+        self.assertTrue(self.srv.alive(), "the app server stopped:\n" + self.srv.log_text())
+        self.assertEqual(problems, [], "\n".join(problems[:60]))
+
+    def test_four_sizes_both_modes_four_themes_and_every_view_run_clean_and_leak_nothing(self):
+        """1024x768, 1280x800, 1440x900, 1920x1080 x Simple, Advanced x Dark, Light, Paper, Session-Classic x 7 views in
+        one page an engine: zero page errors, console errors and HTTP 5xx, every state applies, no tab is covered, and
+        a second sweep leaves no more page elements, listeners or timers than the first."""
+        problems, ran = [], []
+
+        def sweep(page, events, name, record):
+            looks, clicked, slow = {t: set() for t in ALL_THEMES}, 0, []
+            for width, height in DESKTOP_SIZES:
+                page.set_viewport_size({"width": width, "height": height})
+                page.wait_for_function("([w, h]) => innerWidth === w && innerHeight === h", arg=[width, height], timeout=5000)
+                for mode in LAYOUT_MODES:
+                    for theme in ALL_THEMES:
+                        for view in VIEWS:
+                            where = f"{name} {width}x{height} {mode} {theme} {view}"
+                            got = page.evaluate(SWEEP_JS, [mode, theme, view])
+                            clicked += got["byTab"]
+                            looks[got["theme"]].add(got["bg"])
+                            if not record:
+                                continue
+                            if (got["view"], got["mode"], got["theme"]) != (view, mode, theme):
+                                problems.append(f"{where}: the page is in {got['mode']} {got['theme']} {got['view']}")
+                            if got["covered"]:
+                                problems.append(f"{where}: the {view} tab is covered by {got['covered']}")
+                            if got["wide"] > 2:
+                                problems.append(f"{where}: the page scrolls sideways by {got['wide']} px")
+                            if got["ms"] >= P95_LIMIT_MS:
+                                slow.append(f"{where}: {got['ms']:.0f} ms")
+                            problems.extend(f"{where}: {e}" for e in events)
+                            events.clear()
+            return looks, clicked, slow
+
+        for name, _browser in self.engines():
+            ran.append(name)
+            page, events = self.open_app(*DESKTOP_SIZES[0], engine=name, cfg={"layout": "advanced", "theme": "dark", "zoom": 100})
+            home = ["advanced", "dark", "arrange"]
+            # the first sweep builds every view once in every mode and theme (lazy modules, first builds)
+            sweep(page, events, name, record=False)
+            page.set_viewport_size({"width": DESKTOP_SIZES[0][0], "height": DESKTOP_SIZES[0][1]})
+            page.evaluate(SWEEP_JS, home)
+            page.wait_for_timeout(800)
+            warm = list(events)
+            events.clear()
+            before = page.evaluate(STATE_JS)
+            looks, clicked, slow = sweep(page, events, name, record=True)
+            page.set_viewport_size({"width": DESKTOP_SIZES[0][0], "height": DESKTOP_SIZES[0][1]})
+            page.evaluate(SWEEP_JS, home)
+            page.wait_for_timeout(800)
+            after = page.evaluate(STATE_JS)
+            states = len(DESKTOP_SIZES) * len(LAYOUT_MODES) * len(ALL_THEMES) * len(VIEWS)
+            print(f"\n{name}: {states} states twice ({clicked} of {states} views opened by a click on the tab); page elements "
+                  f"{before['nodes']} -> {after['nodes']} ({after['nodes'] - before['nodes']:+d}); listeners {before['listeners']} -> "
+                  f"{after['listeners']}; timers {before['timers']} -> {after['timers']}; JS heap {after['heap']} MB; "
+                  f"errors in the first sweep {len(warm)}, in the second {sum(1 for x in problems if x.startswith(name))}")
+            problems += [f"{name}, first sweep: {e}" for e in warm]
+            problems += [f"{name}: {leak}" for leak in self.leaks(before, after)]
+            problems += [f"{name}: slow view switch: {x}" for x in slow]
+            if any(len(v) != 1 for v in looks.values()) or len(set().union(*looks.values())) != len(ALL_THEMES):
+                problems.append(f"{name}: each theme should have one page color of its own: {looks}")
+            if clicked < states // 2:
+                problems.append(f"{name}: only {clicked} of {states} views could be opened by their tab")
+            page.context.close()
+        self.assertIn("chromium", ran, "Chromium did not run")
+        self.assertTrue(self.srv.alive(), "the app server stopped:\n" + self.srv.log_text())
+        self.assertEqual(problems, [], "\n".join(problems[:60]))
+
+    def test_frame_loop_sleeps_when_stopped_wakes_to_play_and_settles_at_zero_frames(self):
+        """HX.frameLoop.stats(): 0 frames a second while nothing moves, frames while playing, 0 again after Stop."""
+        problems, ran = [], []
+        for name, _browser in self.engines():
+            ran.append(name)
+            page, events = self.open_app(1280, 800, engine=name, cfg={"layout": "advanced", "theme": "dark", "zoom": 100})
+            self.assertTrue(page.evaluate("() => !!(HX.frameLoop && HX.frameLoop.stats && HX.frameLoop.running && HX.play && HX.stop)"),
+                            f"{name}: HX.frameLoop.stats(), HX.play or HX.stop is missing")
+            page.evaluate("HX.setView('arrange')")
+
+            # 1. stopped: a whole second with the loop asleep and no animation frame asked for by anything
+            quiet = page.evaluate(QUIET_JS, FRAME_QUIET_LIMIT_S * 1000)
+            if not quiet["ok"]:
+                problems.append(f"{name}: the stopped page never had a second without an animation frame in {FRAME_QUIET_LIMIT_S} s: {quiet}")
+            idle = page.evaluate(FRAME_RATE_JS, 6000)
+            if idle["loop"] > IDLE_LOOP_FRAMES_LIMIT or idle["playing"]:
+                problems.append(f"{name}: the stopped page draws {idle['loop']} frames a second (limit {IDLE_LOOP_FRAMES_LIMIT}): {idle}")
+
+            # 2. no view keeps asking for animation frames while the song is stopped
+            rates = {}
+            for view in VIEWS:
+                got = page.evaluate(SWEEP_JS, ["advanced", "dark", view])
+                if got["view"] != view:
+                    problems.append(f"{name}: the {view} view did not open: {got}")
+                page.wait_for_timeout(1200)                      # the view's opening animation and first drawing
+                rate = page.evaluate(FRAME_RATE_JS, 1500)
+                rates[view] = rate
+                busy = rate["raf"] > VIEW_IDLE_RAF_LIMIT or rate["loop"] > VIEW_IDLE_RAF_LIMIT
+                if view in KNOWN_IDLE_ANIMATION:
+                    print(f"\n[wave6] {name} {view}: " + (f"still open, {rate['raf']} animation frames a second while stopped: {KNOWN_IDLE_ANIMATION[view]}"
+                                                           if busy else f"idle at {rate['raf']} a second: fixed, remove it from KNOWN_IDLE_ANIMATION"))
+                elif busy:
+                    problems.append(f"{name}: the {view} view asks for {rate['raf']} animation frames a second with the song stopped"
+                                    f" (frame loop {rate['loop']}; limit {VIEW_IDLE_RAF_LIMIT}): {rate}")
+            page.evaluate(SWEEP_JS, ["advanced", "dark", "arrange"])
+            page.wait_for_timeout(1500)
+            left = page.evaluate(FRAME_RATE_JS, 1500)
+            if left["raf"] > VIEW_IDLE_RAF_LIMIT:
+                problems.append(f"{name}: back in Arrange the page still asks for {left['raf']} animation frames a second: a view left its loop running")
+            before = page.evaluate(STATE_JS)
+
+            # 3. playing: the loop is awake and draws
+            page.evaluate("HX.play()")
+            try:
+                page.wait_for_function("() => HX.T.playing && HX.frameLoop.running()", timeout=5000)
+            except Exception:
+                problems.append(f"{name}: after HX.play() the song is not playing or the frame loop did not wake: "
+                                f"{page.evaluate('({ playing: !!HX.T.playing, stats: HX.frameLoop.stats() })')}")
+            play = page.evaluate(FRAME_RATE_JS, 1500)
+            if not (PLAY_FRAMES_MIN <= play["loop"] <= PLAY_FRAMES_MAX):
+                problems.append(f"{name}: while playing the frame loop draws {play['loop']} frames a second: {play}")
+
+            # 4. Stop, then Play and Stop five times quickly, then Play: one loop, not one more for every Play
+            for _ in range(5):
+                page.evaluate("HX.stop()")
+                page.wait_for_timeout(60)
+                page.evaluate("HX.play()")
+                page.wait_for_timeout(120)
+            page.wait_for_function("() => HX.T.playing && HX.frameLoop.running()", timeout=5000)
+            again = page.evaluate(FRAME_RATE_JS, 1500)
+            if not (PLAY_FRAMES_MIN <= again["loop"] <= PLAY_FRAMES_MAX) or again["loop"] > 1.5 * max(play["loop"], PLAY_FRAMES_MIN):
+                problems.append(f"{name}: after five quick Stop/Play the frame loop draws {again['loop']} frames a second, {play['loop']} before"
+                                f" (a second loop was started?): {again}")
+
+            # 5. Stop: back to 0 frames a second, it stays stopped, and nothing is left behind
+            page.evaluate("HX.stop()")
+            page.wait_for_function("() => !HX.T.playing", timeout=5000)
+            settle = page.evaluate(QUIET_JS, FRAME_SETTLE_LIMIT_S * 1000)
+            stats = settle["stats"]
+            if not settle["ok"] or settle["playing"]:
+                problems.append(f"{name}: {FRAME_SETTLE_LIMIT_S} s after Stop the frame loop is still drawing: {settle}")
+            elif stats["running"] or stats["wakes"] != stats["sleeps"]:
+                problems.append(f"{name}: asleep, the frame loop should have gone to sleep as often as it woke: {stats}")
+            after = page.evaluate(STATE_JS)
+            problems += [f"{name}, after Play and Stop: {leak}" for leak in self.leaks(before, after)]
+            problems += [f"{name}: {e}" for e in events]
+            print(f"\n{name} frame loop: first quiet second after {quiet['after']} ms; stopped {idle['loop']} frames/s ({idle['wakes']} wakes in 6 s); "
+                  f"animation frames asked for a second while stopped, by view: " + ", ".join(f"{v} {r['raf']}" for v, r in rates.items())
+                  + f"; back in Arrange {left['raf']}; playing {play['loop']} frames/s, {again['loop']} after five quick Stop/Play; asleep "
+                  f"{settle['after'] / 1000:.1f} s after Stop; wakes {stats['wakes']} = sleeps {stats['sleeps']}; page elements "
+                  f"{before['nodes']} -> {after['nodes']}, listeners {before['listeners']} -> {after['listeners']}, timers {before['timers']} -> {after['timers']}")
+            page.context.close()
         self.assertIn("chromium", ran, "Chromium did not run")
         self.assertTrue(self.srv.alive(), "the app server stopped:\n" + self.srv.log_text())
         self.assertEqual(problems, [], "\n".join(problems[:60]))

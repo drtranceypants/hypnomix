@@ -58,7 +58,8 @@ itself uses stock effects only.
 
 Close the set in Live before --apply. `hypnomix check` runs on the result, and the set is not opened in Live here.
 """
-import argparse, copy, gzip, json, os, re, sys, warnings
+import argparse, copy, gzip, json, math, os, re, sys, warnings, zlib
+from hypnomix.core import atomic as ATOMIC
 from hypnomix.core.gz import read_gz
 from hypnomix.session.check import is_pointee
 import xml.etree.ElementTree as ET
@@ -391,7 +392,29 @@ def find_library(arg=None):
             return None                      # a folder that was named but holds no library: say so, don't guess
     hits = glob.glob(f"/Applications/Ableton Live*/Contents/App-Resources/{LIB_SUB}") + \
         glob.glob(f"C:/ProgramData/Ableton/Live*/Resources/{LIB_SUB}")
-    return Path(sorted(hits)[-1]) if hits else None
+    return Path(_newest_live(hits)) if hits else None
+
+
+def _newest_live(paths):
+    """The path of the newest Live among several installs. By the version NUMBER in the name: sorted as text,
+    "Live 9" comes after "Live 12", and the chains were built from a library two versions old."""
+    def key(p):
+        m = re.search(r"Live\s*(\d+)(?:\.(\d+))?", str(p))
+        return (int(m.group(1)) if m else -1, int(m.group(2) or 0) if m else 0, str(p))
+    return max(paths, key=key)
+
+
+def _whole(s):
+    """int(s) for a whole number in plain digits, else None (str.isdigit alone also accepts "²")."""
+    return int(s) if isinstance(s, str) and s.isascii() and s.isdigit() else None
+
+
+def _next_pointee(root):
+    """The next free id for a device target in the set: past NextPointeeId AND past every id in use (a set whose
+    counter is behind its own ids would otherwise be given an id twice, and Live refuses to open it)."""
+    npi = root.find(".//NextPointeeId")
+    mx = max((int(e.get("Id")) for e in root.iter() if is_pointee(e.tag) and _whole(e.get("Id")) is not None), default=-1)
+    return npi, max(_whole(npi.get("Value")) or 0 if npi is not None else 0, mx + 1)
 
 
 def load_preset(lib, rel, kind="effect"):
@@ -399,9 +422,12 @@ def load_preset(lib, rel, kind="effect"):
         return None
     base = Path(lib).parent / "Instruments" if kind == "instrument" else Path(lib)
     f = base / (rel + ".adv")
-    if not f.exists():
-        return None
-    return ET.fromstring(read_gz(f))[0]
+    try:
+        if not f.exists():
+            return None
+        return ET.fromstring(read_gz(f))[0]
+    except (OSError, EOFError, ValueError, IndexError, zlib.error, ET.ParseError):
+        return None                          # a preset that cannot be read counts as not there (the caller says so)
 
 
 def template_for(step, lib, root):
@@ -419,19 +445,18 @@ def template_for(step, lib, root):
 def build_device(root, step, tpl, dev_id, label):
     """A new device element from the template: fresh ids, the recipe's values, named so it can be found."""
     d = copy.deepcopy(tpl)
-    npi = root.find(".//NextPointeeId")
-    mx = max((int(e.get("Id")) for e in root.iter() if is_pointee(e.tag) and (e.get("Id") or "").isdigit()), default=-1)
-    nid = max(int(npi.get("Value")), mx + 1)
+    npi, nid = _next_pointee(root)
     remap = {}
     for e in d.iter():
-        if is_pointee(e.tag) and (e.get("Id") or "").isdigit():
+        if is_pointee(e.tag) and _whole(e.get("Id")) is not None:
             remap[e.get("Id")] = str(nid)
             e.set("Id", str(nid))
             nid += 1
     for e in d.iter("PointeeId"):
         if e.get("Value") in remap:
             e.set("Value", remap[e.get("Value")])
-    npi.set("Value", str(nid))
+    if npi is not None:
+        npi.set("Value", str(nid))
     d.set("Id", str(dev_id))
     missing = []
     for k, val in step["set"].items():
@@ -458,7 +483,7 @@ def add_chain(root, track, steps, lib, label):
     devs = track.find("./DeviceChain/DeviceChain/Devices")
     if devs is None:
         return False, ["the track has no device chain to add to"]
-    ids = [int(d.get("Id")) for d in devs if (d.get("Id") or "").isdigit()]
+    ids = [int(d.get("Id")) for d in devs if _whole(d.get("Id")) is not None]
     nxt = (max(ids) + 1) if ids else 0
     notes, built = [], []
     for st in steps:
@@ -504,7 +529,7 @@ def _find_default_live_set(lib=None):
         return None
     hits = glob.glob("/Applications/Ableton Live*/Contents/App-Resources/Builtin/Templates/DefaultLiveSet.als") + \
         glob.glob("C:/ProgramData/Ableton/Live*/Resources/Builtin/Templates/DefaultLiveSet.als")
-    return Path(sorted(hits)[-1]) if hits else None
+    return Path(_newest_live(hits)) if hits else None
 
 
 def _midi_track_template(root, lib=None):
@@ -515,7 +540,10 @@ def _midi_track_template(root, lib=None):
     dls = _find_default_live_set(lib)
     if dls is None:
         return None
-    tpl_root = ET.fromstring(read_gz(dls))
+    try:
+        tpl_root = ET.fromstring(read_gz(dls))
+    except (OSError, EOFError, ValueError, zlib.error, ET.ParseError):
+        return None                          # Live's own template cannot be read: the caller says no template was found
     mt = tpl_root.find(".//Tracks/MidiTrack")
     return copy.deepcopy(mt) if mt is not None else None
 
@@ -552,18 +580,18 @@ def _midi_clip_template(root, lib=None):
 
 def _reid_subtree(elem, root):
     """Assign fresh Target/Pointee IDs from root's NextPointeeId and remap internal PointeeId references."""
-    npi = root.find(".//NextPointeeId")
-    nxt = int(npi.get("Value"))
+    npi, nxt = _next_pointee(root)
     remap = {}
     for e in elem.iter():
-        if (e.tag.endswith("Target") or e.tag == "Pointee") and (e.get("Id") or "").isdigit():
+        if (e.tag.endswith("Target") or e.tag == "Pointee" or is_pointee(e.tag)) and _whole(e.get("Id")) is not None:
             remap[e.get("Id")] = str(nxt)
             e.set("Id", str(nxt))
             nxt += 1
     for e in elem.iter("PointeeId"):
         if e.get("Value") in remap:
             e.set("Value", remap[e.get("Value")])
-    npi.set("Value", str(nxt))
+    if npi is not None:
+        npi.set("Value", str(nxt))
 
 
 def new_midi_track(root, parent, name, db_under, lib=None):
@@ -573,7 +601,7 @@ def new_midi_track(root, parent, name, db_under, lib=None):
     if mt is None:
         return None, None
     tracks = root.find(".//Tracks")
-    mt.set("Id", str(max(int(t.get("Id")) for t in tracks) + 1))
+    mt.set("Id", str(max((int(t.get("Id")) for t in tracks if _whole(t.get("Id")) is not None), default=-1) + 1))
 
     # Strip existing clips, take lanes, automation envelopes, and devices from the template track
     for path in (
@@ -741,21 +769,33 @@ def midi_clip_xml(notes, tempo, a_beat, b_beat, name, template):
 
 
 # ---------------------------------------------------------------- proposals
+class Parts(dict):
+    """{part name: its audio}, plus `.tracks` {part name: the very track that was heard}. Two tracks may carry one
+    name (an old take switched off beside the new one): the proposal is written onto the track in `.tracks`, not
+    onto the first track that happens to have the name."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.tracks = {}
+
+
 def render_parts(root, src, tempo, only=()):
     from hypnomix.session import render as R, beats as B
     spb = 60.0 / tempo
     end, _ = R.song_end(root)
     N = int((end + 4) * spb * SR)
-    parts, warn = {}, []
-    for t in root.find(".//Tracks"):
+    parts, warn = Parts(), []
+    tracks = root.find(".//Tracks")
+    for t in (tracks if tracks is not None else []):
         if t.tag != "AudioTrack" or R.v(t, "./DeviceChain/Mixer/Speaker/Manual") == "false":
             continue
         name = R.v(t, "./Name/EffectiveName")
-        if not B.clips_of(t):
+        if not name or name in parts or not B.clips_of(t):   # a second track of the same name: the first one heard stands
             continue
         y = R.render_track(t, str(src), spb, N, SR, None, 0, warn)
         if y is not None and np.any(np.abs(y) > 1e-5):
             parts[name] = y.astype(np.float32)
+            parts.tracks[name] = t
     return parts, warn, spb, N
 
 
@@ -767,13 +807,16 @@ def render_parts_rpp(proj):
     end = proj.end()
     length = end + 4 * spb
     N = int(length * SR)
-    parts, warn = {}, []
+    parts, warn = Parts(), []
     for t in proj.audio_tracks():
+        if not t.name or t.name in parts:               # a second track of the same name: the first one heard stands
+            continue
         y = proj.render(t, sr=SR, length=length, warn=warn)
         if y is not None and len(y):
             y = np.pad(y, (0, max(0, N - len(y))))[:N]
             if np.any(np.abs(y) > 1e-5):
                 parts[t.name] = y.astype(np.float32)
+                parts.tracks[t.name] = t
     return parts, warn, spb, N
 
 
@@ -925,7 +968,14 @@ def apply_to_set(root, src, props, fs, ids, tempo, lib, tweaks=None, parts=None,
     for p, f in zip(props, fs):
         if p["id"] not in ids:
             continue
-        t = next(x for x in root.find(".//Tracks") if x.tag == "AudioTrack" and x.find("./Name/EffectiveName").get("Value") == p["part"])
+        t = getattr(parts, "tracks", {}).get(p["part"])
+        if t is None:                        # no record of the track that was heard: the first audio track of that name
+            t = next((x for x in root.find(".//Tracks") if x.tag == "AudioTrack"
+                      and x.find("./Name/EffectiveName") is not None
+                      and x.find("./Name/EffectiveName").get("Value") == p["part"]), None)
+        if t is None:
+            notes.append(f"{p['id']}: no audio track called {p['part']!r}: skipped")
+            continue
         amount = (tweaks or {}).get(p["id"], {}).get("amount", p["amount"])
         steps = recipe(p["family"], p["traits"], p["role"], amount, p["octave"])
         name = track_name(p)
@@ -1028,8 +1078,10 @@ def rpp_window_items(orig_chunk, t0, t1):
     return out
 
 
-def apply_to_rpp(proj, props, ids, tweaks=None):
-    """Add each chosen colour proposal as a new muted track with REAPER stock JSFX right after its parent."""
+def apply_to_rpp(proj, props, ids, tweaks=None, heard=None):
+    """Add each chosen colour proposal as a new muted track with REAPER stock JSFX right after its parent.
+    `heard`: {part name: the track that was measured} (render_parts_rpp's `.tracks`), for projects where two tracks
+    share a name."""
     from hypnomix.project import rpp, rpp_edit as E
     spb = 60.0 / proj.tempo
     bpb = proj.beats_per_bar
@@ -1037,7 +1089,7 @@ def apply_to_rpp(proj, props, ids, tweaks=None):
     for p in props:
         if p["id"] not in ids:
             continue
-        orig = next((t for t in proj.tracks if t.name == p["part"]), None)
+        orig = (heard or {}).get(p["part"]) or next((t for t in proj.tracks if t.name == p["part"]), None)
         if orig is None:
             notes.append(f"{p['id']}: no track called {p['part']!r}: skipped")
             continue
@@ -1090,6 +1142,10 @@ def parse_tweaks(items, ids):
     return out
 
 
+def _usable_tempo(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x > 0
+
+
 def main():
     ap = argparse.ArgumentParser(prog="hypnomix colour", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("als")
@@ -1115,6 +1171,10 @@ def main():
     a = ap.parse_args()
     if not 0 <= a.amount <= 1:
         sys.exit("--amount is between 0 and 1")
+    if a.block is not None and a.block < 0:
+        sys.exit("--block is a number of bars, 1 or more")      # a negative step cut the song into no sections at all
+    if a.static != a.static:
+        sys.exit("--static is a number of dB")
     from hypnomix.session import automation as aa, beats as B
     from hypnomix.core.paths import out_at
     from hypnomix.workflow import prefs as PF
@@ -1139,6 +1199,8 @@ def main():
             print(f"could not read REAPER project {src.name}: {e}", file=sys.stderr)
             sys.exit(2)
         tempo = proj.tempo
+        if not _usable_tempo(tempo) or not _usable_tempo(proj.beats_per_bar):
+            sys.exit(f"{src.name}: this project has no readable tempo or time signature, so its bars cannot be measured")
         if proj.tempo_changes:
             print("this project has tempo automation: colour needs a constant tempo (bars are measured on the grid)",
                   file=sys.stderr)
@@ -1147,7 +1209,12 @@ def main():
     else:
         tree = aa.load(src)
         root = tree.getroot()
-        tempo = B.set_tempo(root)
+        try:
+            tempo = B.set_tempo(root)
+        except (AttributeError, TypeError, ValueError):
+            tempo = None
+        if not _usable_tempo(tempo):
+            sys.exit(f"{src.name}: this set has no readable tempo, so its bars cannot be measured")
         if B.tempo_points(root):
             sys.exit("this set has tempo automation: colour needs a constant tempo (bars are measured on the grid)")
         parts, warn, spb, N = render_parts(root, src, tempo)
@@ -1193,13 +1260,13 @@ def main():
     if not a.no_clips and fs:
         write_pairs(od / "clips", props, fs, parts, spb, a, manifest)
         print(f"\nbefore / after clips: {od / 'clips'}")
-    (od / "COLOUR.md").write_text(md_report(src, how, secs, rows, same, props, fs, a, [f"Not heard: {len(warn)} problem(s) rendering the tracks" if warn else ""]), encoding="utf-8")
+    ATOMIC.write_text(od / "COLOUR.md", md_report(src, how, secs, rows, same, props, fs, a, [f"Not heard: {len(warn)} problem(s) rendering the tracks" if warn else ""]), backup=False)
     doc = dict(tool="colour", set=str(src), tempo=tempo, sections=[dict(bars=[x + 1, y], label=lab) for x, y, lab in secs],
                parts={n: dict(mean_change=i["mean_change"], static=i["static"], plays=i["plays"]) for n, i in same.items()},
                findings=fs, ab=manifest)
-    (od / "colour.json").write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
+    ATOMIC.write_text(od / "colour.json", json.dumps(doc, indent=1, default=str), backup=False)
     if a.json:
-        Path(a.json).write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
+        ATOMIC.write_text(a.json, json.dumps(doc, indent=1, default=str), backup=False)
     print(f"\n{len(fs)} proposal(s) → {od}")
 
     if a.plan:
@@ -1215,13 +1282,13 @@ def main():
         if not isinstance(info, dict):
             info = {}
         info.update(mode="set", mix=a.mix, colour_args=colour_args(a))
-        sj.write_text(json.dumps(info, indent=1), encoding="utf-8")
+        ATOMIC.write_text(sj, json.dumps(info, indent=1), backup=False)   # whole or not at all: the fix step reads it
         if manifest:
             (Path(sd) / "ab").mkdir(exist_ok=True)
             import shutil
             for f in (od / "clips").glob("*.wav"):
                 shutil.copyfile(f, Path(sd) / "ab" / f.name)
-            (Path(sd) / "ab" / "ab.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+            ATOMIC.write_text(Path(sd) / "ab" / "ab.json", json.dumps(manifest, indent=1), backup=False)
 
     if a.apply:
         out = Path(a.apply)
@@ -1238,7 +1305,7 @@ def main():
             if RPP.same_file(out, src):
                 sys.exit("refusing to overwrite the original project; give a new file name")
             out = RPP.free_name(out)
-            added, notes = apply_to_rpp(proj, props, want, tw)
+            added, notes = apply_to_rpp(proj, props, want, tw, heard=getattr(parts, "tracks", None))
             for n in notes:
                 print("  " + n)
             if not added:

@@ -122,7 +122,7 @@ class TurnaroundJSFXTests(unittest.TestCase):
             "Max for Live",
             "hypnomix_turnaround.jsfx",
             "hypnomix reaper probes install",
-            "HypnoMix Studio",
+            "HypnoDAW",
             "hypnomix turnaround",
             "Built-in presets",
             "--preset",

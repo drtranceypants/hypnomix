@@ -323,7 +323,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=str, default=None, help="Write tempo map JSON to file")
     args = ap.parse_args(argv)
 
-    report = follow_file(args.audio, min_bpm=args.min_bpm, max_bpm=args.max_bpm, smooth=args.smooth)
+    try:
+        report = follow_file(args.audio, min_bpm=args.min_bpm, max_bpm=args.max_bpm, smooth=args.smooth)
+    except ValueError as e:                 # --min-bpm 0, --max-bpm under --min-bpm: one sentence, not a traceback
+        ap.error(str(e))
 
     if args.out:
         out_path = Path(args.out)

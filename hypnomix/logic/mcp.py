@@ -48,6 +48,7 @@ class Stdio:
         self._id = 0
         self._answers = queue.Queue()
         self._stderr = []
+        self._threads = []
 
     # ------------------------------------------------------------ lifecycle
     def open(self):
@@ -60,20 +61,32 @@ class Stdio:
                                          **tools.no_window_kwargs())
         except OSError as e:
             raise McpError(f"could not start {self.argv[0]}: {e}") from None
-        threading.Thread(target=self._pump, daemon=True).start()
-        threading.Thread(target=self._drain, daemon=True).start()
-        self.info = self.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": CLIENT},
-                                 timeout=self.start_timeout)
-        self.notify("notifications/initialized")
+        # A fresh queue and log for each start: a server opened again must not read the end mark its predecessor left.
+        self._answers, self._stderr = queue.Queue(), []
+        self._threads = [(threading.Thread(target=self._pump, args=(self.proc, self._answers), daemon=True),
+                          self.proc.stdout),
+                         (threading.Thread(target=self._drain, args=(self.proc, self._stderr), daemon=True),
+                          self.proc.stderr)]
+        for t, _ in self._threads:
+            t.start()
+        try:
+            self.info = self.request("initialize",
+                                     {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": CLIENT},
+                                     timeout=self.start_timeout)
+            self.notify("notifications/initialized")
+        except BaseException:
+            self.close()                                    # a server that would not start is never left running
+            raise
         return self
 
     def close(self):
         p, self.proc = self.proc, None
         if not p:
             return
+        threads, self._threads = self._threads, []
         try:
             p.stdin.close()
-        except OSError:
+        except (OSError, ValueError):
             pass
         try:
             p.wait(timeout=3)
@@ -97,11 +110,19 @@ class Stdio:
                     p.kill()
                 except OSError:
                     pass
-                p.wait()
-        for f in (p.stdout, p.stderr):
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+        for t, f in threads:
+            # The reader holds the pipe's lock while it waits for a line, so closing under it could block for good
+            # when something the server started still holds the pipe. Close only once the reader has finished.
+            t.join(1.0)
+            if t.is_alive():
+                continue
             try:
                 f.close()
-            except OSError:
+            except (OSError, ValueError):
                 pass
 
     def __enter__(self):
@@ -114,25 +135,32 @@ class Stdio:
         return "\n".join(self._stderr[-n:])
 
     # ------------------------------------------------------------ wire
-    def _pump(self):
-        p = self.proc
-        for line in iter(p.stdout.readline, b""):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                msg = json.loads(line.decode("utf-8", "replace"))
-            except ValueError:
-                continue                                    # not JSON-RPC (a log line on stdout): ignored
-            if isinstance(msg, dict) and "id" in msg and ("result" in msg or "error" in msg):
-                self._answers.put(msg)
-        self._answers.put(None)                             # the server ended
+    @staticmethod
+    def _pump(p, answers):
+        try:
+            for line in iter(p.stdout.readline, b""):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line.decode("utf-8", "replace"))
+                except (ValueError, RecursionError):
+                    continue                                # not JSON-RPC (a log line on stdout): ignored
+                if isinstance(msg, dict) and "id" in msg and ("result" in msg or "error" in msg):
+                    answers.put(msg)
+        except (OSError, ValueError):
+            pass                                            # the pipe was closed under the reader
+        finally:
+            answers.put(None)                               # the server ended
 
-    def _drain(self):
-        p = self.proc
-        for line in iter(p.stderr.readline, b""):
-            self._stderr.append(line.decode("utf-8", "replace").rstrip())
-            del self._stderr[:-50]
+    @staticmethod
+    def _drain(p, log):
+        try:
+            for line in iter(p.stderr.readline, b""):
+                log.append(line.decode("utf-8", "replace").rstrip())
+                del log[:-50]
+        except (OSError, ValueError):
+            pass
 
     def _send(self, msg):
         if not self.proc:
@@ -166,9 +194,11 @@ class Stdio:
             if msg.get("id") != rid:
                 continue                                    # an answer to an earlier call that timed out
             if "error" in msg:
-                e = msg["error"] or {}
-                raise McpError(f"{method}: {e.get('message') or e}")
-            return msg.get("result") or {}
+                e = msg["error"]
+                said = (e.get("message") if isinstance(e, dict) else None) or e or "the server reported an error"
+                raise McpError(f"{method}: {said}")
+            res = msg.get("result")
+            return res if isinstance(res, dict) else {}
 
     # ------------------------------------------------------------ MCP
     def call(self, tool, arguments, timeout=None):
@@ -179,8 +209,9 @@ class Stdio:
     def read(self, uri, timeout=None):
         """resources/read -> the resource's JSON (a dict or list)."""
         res = self.request("resources/read", {"uri": uri}, timeout=timeout)
-        for c in res.get("contents") or []:
-            if "text" in c:
+        contents = res.get("contents")
+        for c in contents if isinstance(contents, list) else []:
+            if isinstance(c, dict) and isinstance(c.get("text"), str):
                 return _json(c["text"])
         raise McpError(f"{uri}: no text in the answer")
 
@@ -188,7 +219,7 @@ class Stdio:
 def _json(text):
     try:
         return json.loads(text)
-    except ValueError:
+    except (ValueError, TypeError, RecursionError):
         return {"text": text}
 
 
@@ -197,8 +228,9 @@ def content_json(res, error_flag=False):
         out = dict(res["structuredContent"])
     else:
         out = None
-        for c in res.get("content") or []:
-            if c.get("type") == "text":
+        content = res.get("content")
+        for c in content if isinstance(content, list) else []:
+            if isinstance(c, dict) and c.get("type") == "text":
                 out = _json(c.get("text", ""))
                 break
         if out is None:

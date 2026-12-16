@@ -438,7 +438,8 @@
      the arrangement marking itself dirty, or HX.wakeFrame(). */
   const frameFns = [];
   const FRAME_IDLE_TAIL = 6;          // frames drawn after the last change, so every dirty view paints its final picture
-  const METER_REST_DB = -99;          // a meter at or below this has nothing left to show
+  const METER_REST_DB = -99;          // a meter bar at or below this has nothing left to show
+  const PEAK_REST_DB = -70;           // a held peak under this is not drawn (HX.drawMeter) and reads -∞ in every peak box
   let lastT = performance.now();
   let mainRafId = null;
   let idleFrames = 0;
@@ -449,9 +450,12 @@
     if (typeof document !== 'undefined' && document.hidden) return true;
     return HX.mode === 'noengine';
   }
+  /* The bars rest when they are too short to draw. A held peak rests as soon as it is under the line where the app
+     stops showing it: it used to keep the loop drawing for about two more seconds after Stop (the hold, then the
+     fall from -70 to -99) with nothing on screen changing. */
   function meterAtRest(m) {
     if (!m) return true;
-    return !(m.l > METER_REST_DB || m.r > METER_REST_DB || m.pk > METER_REST_DB || m.pkL > METER_REST_DB || m.pkR > METER_REST_DB);
+    return !(m.l > METER_REST_DB || m.r > METER_REST_DB || m.pk >= PEAK_REST_DB || m.pkL >= PEAK_REST_DB || m.pkR >= PEAK_REST_DB);
   }
   /* every meter has fallen back (and no reverb tail is still ringing in the simulated returns) */
   function metersSettled() {
@@ -558,10 +562,25 @@
     else { idleFrames = 0; frameStats.sleeps++; }
   }
   if (hasRaf()) mainRafId = requestAnimationFrame(frame);
+  /* A status check that repeats on a timer says the same thing nearly every time (the app asks the engine how it
+     is every 3 seconds, playing or not). It wakes the loop only when what it reports has changed: before, each
+     check drew about 7 frames on a stopped page for nothing. */
+  const STATUS_EVENTS = { 'engine-app': true };
+  const lastStatus = {};
+  function statusChanged(ev, data) {
+    let sig;
+    try { sig = JSON.stringify(data); } catch (_) { return true; }      // cannot be compared: treat it as news
+    if (sig === undefined) sig = String(data);
+    if (lastStatus[ev] === sig) return false;
+    lastStatus[ev] = sig;
+    return true;
+  }
   if (typeof HX.on === 'function') {
-    /* every app event can change what a view shows; the engine's meter stream wakes it only when it carries sound */
+    /* every app event can change what a view shows; the engine's meter stream wakes it only when it carries sound,
+       and a repeating status check only when it has news */
     HX.on('*', (ev, data) => {
       if (ev === 'meter-frame') { if (mainRafId == null && liveSignal(data)) wakeFrame(); return; }
+      if (STATUS_EVENTS[ev] === true && !statusChanged(ev, data)) return;
       wakeFrame();
     });
   }
@@ -673,6 +692,10 @@
     if (pk >= m.pk || now - m.pkT > PEAK_HOLD) { m.pk = pk > m.pk ? pk : Math.max(pk, m.pk - PEAK_FALL * dt); if (pk >= m.pk) m.pkT = now; }
     if (l >= m.pkL || now - m.pkLT > PEAK_HOLD) { m.pkL = l > m.pkL ? l : Math.max(l, m.pkL - PEAK_FALL * dt); if (l >= m.pkL) m.pkLT = now; }
     if (r >= m.pkR || now - m.pkRT > PEAK_HOLD) { m.pkR = r > m.pkR ? r : Math.max(r, m.pkR - PEAK_FALL * dt); if (r >= m.pkR) m.pkRT = now; }
+    /* a held peak that has fallen under the line where it is shown goes straight to rest (see meterAtRest) */
+    if (m.pk < PEAK_REST_DB && pk < PEAK_REST_DB) m.pk = Math.max(pk, -100);
+    if (m.pkL < PEAK_REST_DB && l < PEAK_REST_DB) m.pkL = Math.max(l, -100);
+    if (m.pkR < PEAK_REST_DB && r < PEAK_REST_DB) m.pkR = Math.max(r, -100);
     if (pk > 0) { m.clip = true; m.clipT = now; }
   }
   function panLR(db, pan) {

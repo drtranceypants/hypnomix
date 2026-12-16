@@ -39,7 +39,9 @@ def _momentary(y, sr, meter, win, hop):
     return np.where(v >= -70.0, v, np.nan)
 
 
-def stats(y, sr, ref_lufs=None):
+def stats(y, sr, ref_lufs=None, own=False):
+    """own=True: the caller hands `y` over and does not read it again, so a float64 take is brought to the reference
+    level in place instead of in a second copy of the whole take (460 MB for ten minutes of stereo). Same numbers."""
     y = np.asarray(y, dtype=np.float64)
     if y.ndim == 1:
         y = y[:, None]
@@ -48,7 +50,10 @@ def stats(y, sr, ref_lufs=None):
     # used as the reference level nor turned up to one (an infinite gain made every number NaN)
     L = float(meter.integrated_loudness(y)) if len(y) >= int(0.4 * sr) else float("-inf")
     if ref_lufs is not None and np.isfinite(ref_lufs) and np.isfinite(L):
-        y = y * 10 ** ((ref_lufs - L) / 20)
+        if own and y.flags.writeable:
+            y *= 10 ** ((ref_lufs - L) / 20)
+        else:
+            y = y * 10 ** ((ref_lufs - L) / 20)
     m = y.mean(axis=1)
     # drum hits: onsets in the low band (kick/snare body), 30–8000 Hz broadband peak
     low = sosfilt(butter(4, [40, 250], "bandpass", fs=sr, output="sos"), m)
@@ -93,8 +98,9 @@ def main(files):
     ref = None
     rows = []
     for f in files:
-        y, sr = dsp.load(f)
-        s = stats(y, sr, ref)
+        y, sr = dsp.load(f)                 # float64: stats works in it from its first line
+        s = stats(y, sr, ref, own=True)
+        del y                               # or the next take is read while this one is still held
         if ref is None and np.isfinite(s["lufs"]):
             ref = s["lufs"]
         rows.append((f, s))

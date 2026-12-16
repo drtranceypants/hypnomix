@@ -135,10 +135,13 @@ def main():
         sr = sr or s
         data.append((Path(f).stem, y))
     n = max(len(y) for _, y in data)
-    data = [(k, np.pad(y, ((0, n - len(y)), (0, 0)))) for k, y in data]
+    # a take already as long as the longest is used as it is (padding it made a second copy of every take)
+    data = [(k, y if len(y) == n else np.pad(y, ((0, n - len(y)), (0, 0)))) for k, y in data]
     print(f"analysing {len(data)} takes …", file=sys.stderr)
     mets = [take_metrics(y, sr, a.bpm, a.start_beat, not a.no_pitch) for _, y in data]
 
+    if a.section_bars < 1 or a.beats_per_bar < 1:
+        sys.exit("--section-bars and --beats-per-bar must be 1 or more")
     sec = (a.section_bars * a.beats_per_bar * 60 / a.bpm) if a.bpm else 10.0
     edges = np.arange(0, n / sr, sec)
     comp, overall = [], np.zeros(len(data))

@@ -54,7 +54,29 @@ def load_root(path):
 
 def track_name(t):
     n = t.find("./Name/EffectiveName")
-    return n.get("Value") if n is not None else t.tag
+    return (n.get("Value") if n is not None else None) or t.tag     # always text: the messages join these
+
+
+_WHOLE_RE = re.compile(r"-?[0-9]+\Z")
+
+
+def _whole(text, signed=False):
+    """The whole number `text` spells in plain digits (with a minus sign when `signed`), else None. Stricter than
+    str.isdigit(), which also says yes to characters int() refuses ("²"), and then the check itself would crash on
+    the damaged value it is here to report."""
+    text = text or ""
+    if not _WHOLE_RE.match(text) or (text.startswith("-") and not signed):
+        return None
+    return int(text)
+
+
+def _real(text):
+    """The finite number `text` spells, else None (missing, not a number, NaN, an infinity)."""
+    try:
+        f = float(text)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
 
 
 def all_tracks(root):
@@ -77,12 +99,12 @@ def check(path, against=None, renamed=None, reordered=False, added=(), removed=(
 
     # ---- pointee ids
     npi = root.find(".//NextPointeeId")
-    next_id = int(npi.get("Value")) if npi is not None and (npi.get("Value") or "").isdigit() else None
+    next_id = _whole(npi.get("Value")) if npi is not None else None
     facts["next_pointee_id"] = next_id
     seen, dup = {}, set()
     for e in root.iter():
-        if is_pointee(e.tag) and (e.get("Id") or "").isdigit():
-            i = int(e.get("Id"))
+        i = _whole(e.get("Id")) if is_pointee(e.tag) else None
+        if i is not None:
             if i in seen:
                 dup.add(i)
             seen[i] = e.tag
@@ -114,14 +136,17 @@ def check(path, against=None, renamed=None, reordered=False, added=(), removed=(
     for env in root.iter("AutomationEnvelope"):
         n_env += 1
         pid = env.find("./EnvelopeTarget/PointeeId")
-        if pid is None or not (pid.get("Value") or "").lstrip("-").isdigit():
+        if pid is None or _whole(pid.get("Value"), signed=True) is None:
             err.append("an automation envelope has no target id")
             continue
-        if int(pid.get("Value")) not in seen:
+        if _whole(pid.get("Value"), signed=True) not in seen:
             err.append(f"an automation envelope points at id {pid.get('Value')}, which no control has")
         ev = env.find("./Automation/Events")
-        times = [float(x.get("Time")) for x in ev if x.get("Time") is not None] if ev is not None else []
+        raw_times = [x.get("Time") for x in ev if x.get("Time") is not None] if ev is not None else []
+        times = [t for t in (_real(x) for x in raw_times) if t is not None]
         vals = [x.get("Value") for x in ev if x.get("Value") is not None] if ev is not None else []
+        if len(times) != len(raw_times):
+            err.append(f"an automation point has a time that is not a number (target id {pid.get('Value')})")
         if any(t < -63072000.0 - 1e-6 or t > 1e7 for t in times):
             err.append(f"an automation point has a time Live refuses (before the envelope's start point or far past "
                        f"the song; Live: \"First automation event has invalid time\") (target id {pid.get('Value')})")
@@ -147,19 +172,26 @@ def check(path, against=None, renamed=None, reordered=False, added=(), removed=(
         for c in t.findall(".//ArrangerAutomation/Events/AudioClip"):
             n_clips += 1
             g = lambda p: (c.find(p).get("Value") if c.find(p) is not None else None)
-            try:
-                s, e = float(g("./CurrentStart")), float(g("./CurrentEnd"))
-            except (TypeError, ValueError):
-                err.append(f"{name}: a clip has no start or end")
+            s, e = _real(g("./CurrentStart")), _real(g("./CurrentEnd"))
+            if s is None or e is None:              # missing, text, or NaN / an infinity (which float() accepts)
+                err.append(f"{name}: a clip has no start or end (or one that is not a number)")
                 continue
             at = f"{name} @ beat {s:g}"
             tm = c.get("Time")
-            if tm is not None and abs(float(tm) - s) > 1e-6:
-                warn.append(f"{at}: the clip's Time ({float(tm):g}) is not its start; Live keeps them equal")
+            if tm is not None:
+                tmv = _real(tm)
+                if tmv is None:
+                    err.append(f"{at}: the clip's Time ({tm}) is not a number")
+                elif abs(tmv - s) > 1e-6:
+                    warn.append(f"{at}: the clip's Time ({tmv:g}) is not its start; Live keeps them equal")
             if e <= s:
                 err.append(f"{at}: clip ends before it starts")
             spans.append((s, e))
-            wm = [(float(w.get("SecTime")), float(w.get("BeatTime"))) for w in c.findall("./WarpMarkers/WarpMarker")]  # the clip's own markers only
+            wm_raw = c.findall("./WarpMarkers/WarpMarker")                      # the clip's own markers only
+            wm = [(_real(w.get("SecTime")), _real(w.get("BeatTime"))) for w in wm_raw]
+            if any(a is None or b is None for a, b in wm):
+                err.append(f"{at}: a warp marker has a time that is not a number")
+                wm = [(a, b) for a, b in wm if a is not None and b is not None]
             if g("./IsWarped") == "true":
                 if len(wm) < 2:
                     err.append(f"{at}: warped clip with fewer than two warp markers")
@@ -168,13 +200,15 @@ def check(path, against=None, renamed=None, reordered=False, added=(), removed=(
             for lab, p in (("fade in", "./Fades/FadeInLength"), ("fade out", "./Fades/FadeOutLength")):
                 fv = g(p)
                 if fv is not None:
-                    fv = float(fv)
-                    if fv < 0:
+                    fv = _real(fv)
+                    if fv is None:
+                        err.append(f"{at}: {lab} is not a number")
+                    elif fv < 0:
                         err.append(f"{at}: negative {lab}")
                     elif fv > (e - s) + 1e-6:
                         warn.append(f"{at}: {lab} is longer than the clip")
             sv = g("./SampleVolume")
-            if sv is not None and not (0 <= float(sv) < 1000):
+            if sv is not None and not (0 <= (_real(sv) if _real(sv) is not None else -1.0) < 1000):
                 err.append(f"{at}: clip gain {sv} is out of range")
         spans.sort()
         for (s0, e0), (s1, e1) in zip(spans, spans[1:]):
@@ -187,7 +221,7 @@ def check(path, against=None, renamed=None, reordered=False, added=(), removed=(
     # ---- audio files
     try:
         from hypnomix.session import refs
-        _, missing, _ = refs.check(str(path))
+        _, missing, _ = refs.check(str(path), root=root)       # the set is already parsed: no second read of it
         n = sum(len(v) for v in missing.values())
         if n:
             warn.append(f"{n} audio files are not found from this location (Live will ask you to locate them)")
@@ -241,7 +275,8 @@ def check(path, against=None, renamed=None, reordered=False, added=(), removed=(
                 if (sorted(a) != sorted(b)) if reordered else (a != b):
                     err.append(f"the track list changed ({len(a)} → {len(b)} tracks, or their order or names)")
             n0 = r0.find(".//NextPointeeId")
-            if n0 is not None and next_id is not None and next_id < int(n0.get("Value")):
+            old_next = _whole(n0.get("Value"), signed=True) if n0 is not None else None
+            if old_next is not None and next_id is not None and next_id < old_next:
                 err.append("NextPointeeId went down")
             cnt = lambda t: len(t.findall(".//ArrangerAutomation/Events/AudioClip"))
             old = {t.get("Id") or track_name(t): cnt(t) for t in all_tracks(r0)}
@@ -267,7 +302,9 @@ def main():
         A.live_set_only(a.against, "check")
     err, warn, facts = check(a.als, a.against, allow_removed=a.allow_removed)
     if a.json:
-        Path(a.json).write_text(json.dumps(dict(set=str(a.als), ok=not err, errors=err, warnings=warn, facts=facts), indent=1), encoding="utf-8")
+        from hypnomix.core import atomic
+        atomic.write_text(a.json, json.dumps(dict(set=str(a.als), ok=not err, errors=err, warnings=warn, facts=facts), indent=1),
+                          backup=False)     # whole or not at all: other tools read this to decide whether to go on
     name = Path(a.als).name
     print(f"{name}: {facts.get('creator') or '?'}; {facts.get('tracks', 0)} tracks, {facts.get('audio_clips', 0)} "
           f"audio clips, {facts.get('envelopes', 0)} automation envelopes, {facts.get('targets', 0)} targets")

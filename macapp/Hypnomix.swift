@@ -260,6 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var tries = 0
     var quitting = false       // a quit is under way (the question asked, the server being stopped)
     var forceQuit = false      // SIGTERM: the updater's helper (it refused while the session was unsaved), a logout, `kill`
+    var terminateReplyPending = false   // applicationShouldTerminate answered .terminateLater and AppKit waits for the reply
     var testDir: String?
     var testTimer: Timer?
     var testErrors: [String] = []
@@ -848,33 +849,99 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // So: ask the server (GET /api/daw/state "dirty"); if it is, offer Save / Don't Save / Cancel; then stop the server
     // and WAIT for it to exit (it stops the engine first, up to about 15 s) before the app itself quits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let stop = { self.stopServer { NSApp.reply(toApplicationShouldTerminate: true) } }
-        if quitting {
-            if forceQuit { stop(); return .terminateLater }
-            return .terminateCancel
+        let stop = { self.stopServer { self.replyTerminate(true) } }
+        let cancel = { self.replyTerminate(false) }
+        if forceQuit {                                                         // SIGTERM: no question, stop the server and go
+            guard let p = server, p.isRunning, !terminateReplyPending else { return terminateReplyPending ? .terminateCancel : .terminateNow }
+            quitting = true; terminateReplyPending = true
+            stop(); return .terminateLater
         }
+        if quitting { return .terminateCancel }
         guard let p = server, p.isRunning else { return .terminateNow }        // a server this app did not start is left running
         quitting = true
-        if forceQuit { stop(); return .terminateLater }
+        terminateReplyPending = true
         // HypnoMix Studio is an add-on, so the engine can be running in any window of this app: ask the server every time.
         // A test build that carries the engine (dawMode) also asks when the server does not answer; an ordinary window does not nag.
+        // Every step re-checks forceQuit: a SIGTERM that lands while a question is on screen takes the quit over (forceTerminate).
         serverIsDirty { dirty in
+            if self.forceQuit { return }
             if dirty == nil {                                                  // no answer is not "nothing unsaved"
-                if !self.dawMode || self.askQuitUnchecked() { stop() } else { self.quitting = false; NSApp.reply(toApplicationShouldTerminate: false) }
+                let go = !self.dawMode || self.askQuitUnchecked()
+                if self.forceQuit { return }
+                if go { stop() } else { cancel() }
                 return
             }
             if dirty == false { stop(); return }
-            switch self.askToSave() {
+            let answer = self.askToSave()
+            if self.forceQuit { return }
+            switch answer {
             case .save:
                 self.saveSession { error in
+                    if self.forceQuit { return }
                     if error == nil { stop(); return }
-                    if self.askQuitAnyway(error ?? "") { stop() } else { self.quitting = false; NSApp.reply(toApplicationShouldTerminate: false) }
+                    let go = self.askQuitAnyway(error ?? "")
+                    if self.forceQuit { return }
+                    if go { stop() } else { cancel() }
                 }
             case .discard: stop()
-            case .cancel: self.quitting = false; NSApp.reply(toApplicationShouldTerminate: false)
+            case .cancel: cancel()
             }
         }
         return .terminateLater
+    }
+
+    /// Answers a pending .terminateLater once (AppKit ignores or misreads a second answer); false ends the quit attempt.
+    func replyTerminate(_ ok: Bool) {
+        if !ok { quitting = false }
+        guard terminateReplyPending else { return }
+        terminateReplyPending = false
+        NSApp.reply(toApplicationShouldTerminate: ok)
+    }
+
+    /// Closes whatever holds the app in a modal loop: an NSAlert or open panel run with runModal (the quit question
+    /// "Save / Don't Save / Cancel" among them) and any sheet on any window. AppKit will not quit while one is up.
+    func dismissModalUI() {
+        if NSApp.modalWindow != nil {
+            NSApp.abortModal()
+            // the modal loop only notices the abort when it next wakes: give it an event to wake for
+            if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                             windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+                NSApp.postEvent(wake, atStart: true)
+            }
+        }
+        for w in NSApp.windows {
+            var guardCount = 0
+            while let sheet = w.attachedSheet, guardCount < 8 {
+                w.endSheet(sheet, returnCode: .abort)
+                guardCount += 1
+            }
+        }
+    }
+
+    /// SIGTERM (the updater's helper, a logout, `kill`): quit now, whatever is on screen. An earlier ⌘Q may still be
+    /// showing "Save the session before quitting?": that question is taken down (no answer is taken from it), the server
+    /// is stopped (it stops the engine), and the app ends. Without this the app stayed open behind the question after
+    /// its server had gone, and the updater could not swap the app.
+    func forceTerminate() {
+        if forceQuit { return }                // a second SIGTERM: the first is already ending the app (the deadline below holds)
+        forceQuit = true
+        quitting = true
+        DispatchQueue.global().asyncAfter(deadline: .now() + 35) { exit(0) }   // stopServer kills the server at 25 s; never hang past this
+        dismissModalUI()
+        voice?.stop(deliver: false)
+        stopServer { self.finishForcedQuit(attempt: 0) }
+    }
+
+    func finishForcedQuit(attempt: Int) {
+        if NSApp.modalWindow != nil || NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
+            dismissModalUI()                   // still unwinding: try again shortly
+            if attempt < 20 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.finishForcedQuit(attempt: attempt + 1) }
+                return
+            }
+        }
+        if terminateReplyPending { replyTerminate(true) } else { NSApp.terminate(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { exit(0) }       // AppKit refused (a modal it would not leave): end anyway
     }
 
     // ---- documents from Finder (double-click, Open With), the Dock icon and `open -a Hypnomix.app song.ardour`.
@@ -914,7 +981,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Ends the server this app started and calls `done` on the main queue once it has exited (after 25 s it is killed).
     func stopServer(_ done: @escaping () -> Void) {
-        guard let p = server, p.isRunning else { done(); return }
+        // always answered later on the main queue: applicationShouldTerminate must return .terminateLater before the reply
+        guard let p = server, p.isRunning else { DispatchQueue.main.async { done() }; return }
         p.terminate()
         DispatchQueue.global().async {
             let end = Date().addingTimeInterval(25)
@@ -1583,7 +1651,7 @@ app.delegate = delegate
 // SIGTERM (the updater's helper, a logout, `kill`) quits like ⌘Q: the server is told to stop, and it stops the engine
 signal(SIGTERM, SIG_IGN)
 let quitOnTerm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-quitOnTerm.setEventHandler { delegate.forceQuit = true; NSApp.terminate(nil) }   // no question here: the updater refuses while unsaved
+quitOnTerm.setEventHandler { delegate.forceTerminate() }   // no question here (the updater refuses while unsaved); takes down any open question
 quitOnTerm.resume()
 app.setActivationPolicy(.regular)
 app.run()

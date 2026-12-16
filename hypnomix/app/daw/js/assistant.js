@@ -275,6 +275,7 @@
     const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, workingPill, talkCtaBtn, expandBtn, speakBtn, floatBtn, menuBtn, minBtn);
     root.append(headEl);
     body = h('div.as-body');
+    if (body.addEventListener) body.addEventListener('scroll', noteScroll, { passive: true });
     root.append(body);
     pal = h('div.palette', { hidden: true });
     input = h('input', {
@@ -1001,12 +1002,34 @@
   function me(text) { msgs.push({ role: 'me', html: HX.esc(text) }); }
   let greeting = null, announced = '';   /* the demo greeting (dropped once the engine is connected) and the session name last announced */
   function ai(html, chips, reads) { msgs.push({ role: 'ai', html, chips, reads }); }
+  /* The conversation follows new replies only while you are at the bottom of it. Scrolled up to read something, it
+     stays where you are (a reply in progress used to pull it back down several times a second) and a small button
+     offers the way back. Your own message, and a change of tab, always go to the newest line. */
+  let stick = true, shownTab = null, toLatest = false;
+  const NEAR_BOTTOM = 48;
+  function noteScroll() {
+    if (!body || !(body.clientHeight > 0)) return;          /* hidden (minimized): its scroll place means nothing */
+    stick = body.scrollHeight - body.scrollTop - body.clientHeight < NEAR_BOTTOM;
+    if (stick) { const j = body.querySelector && body.querySelector('.as-jump-latest'); if (j) j.remove(); }
+  }
+  function settleScroll(was, follow) {
+    if (follow) { stick = true; body.scrollTop = body.scrollHeight; return; }
+    body.append(h('button.btn.sm.as-jump-latest', { type: 'button', 'aria-label': 'Jump to the latest message',
+      style: { position: 'sticky', bottom: '4px', display: 'block', margin: '6px auto 0', zIndex: '2' },
+      onclick: () => { toLatest = true; renderBody(); } }, '↓ Latest'));
+    body.scrollTop = was;
+  }
   function renderBody() {
     if (!body) return;
+    const was = +body.scrollTop || 0;
+    const follow = toLatest || stick || shownTab !== tab;
+    const sameTab = shownTab === tab;
+    toLatest = false; shownTab = tab;
     body.innerHTML = '';
-    if (tab === 'chat' && R.on) { renderReal(); body.scrollTop = body.scrollHeight; return; }
+    if (tab === 'chat' && R.on) { renderReal(); settleScroll(was, follow); return; }
     if (tab === 'history') {
       if (HX.renderHistory) HX.renderHistory(body);
+      if (sameTab && was > 0) body.scrollTop = was;         /* a new undo step does not send the list back to its top */
       return;
     }
     if (tab === 'log') {
@@ -1019,7 +1042,7 @@
       if (quickAi.connectedMsg) body.append(buildQuickAiSuccessBanner());
       msgs.forEach((m) => body.append(m.card ? cardEl(m.card) : msgEl(m)));
     }
-    body.scrollTop = body.scrollHeight;
+    settleScroll(was, follow);
   }
   function msgEl(m) {
     const el = h('div.msg.' + m.role, { html: m.html });
@@ -1164,7 +1187,11 @@
     HX.emit('assistant', { what: 'hear' });
   }
   async function approve(c) {
-    if (c.state !== 'pending') return;
+    if (c.state !== 'pending' || c._answering) return;   /* Esc and a click a moment apart: the first one wins */
+    c._answering = true;
+    try { await approveNow(c); } finally { c._answering = false; }
+  }
+  async function approveNow(c) {
     if (c.audition) await stopAudition(c, 'approved');   /* back to the real before-state first: a "snapshot first" holds it, the commit sends the new values */
     c.state = 'done';
     if (c.snapFirst && c.ops.length) {
@@ -1175,21 +1202,30 @@
         HX.emit('snapshots');
       } catch (e) { HX.toast('Snapshot failed, nothing applied: ' + e.message, 3600); c.state = 'pending'; renderBody(); return; }
     }
-    if (c.action) { c.result = (await c.action()) || 'Done'; }
-    else {
-      const top = S.history[S.history.length - 1];
-      await HX.commit('Assistant: ' + c.title, c.ops.map((o) => Object.assign({}, o)), 'assistant');
-      const now = S.history[S.history.length - 1];
-      c.hist = now !== top ? now : null;                 /* a commit that pushed nothing leaves nothing to undo (never the user's earlier edit) */
-      if (!c.hist) c.result = 'Nothing changed';
+    try {
+      if (c.action) { c.result = (await c.action()) || 'Done'; }
+      else {
+        const top = S.history[S.history.length - 1];
+        await HX.commit('Assistant: ' + c.title, c.ops.map((o) => Object.assign({}, o)), 'assistant');
+        const now = S.history[S.history.length - 1];
+        c.hist = now !== top ? now : null;                 /* a commit that pushed nothing leaves nothing to undo (never the user's earlier edit) */
+        if (!c.hist) c.result = 'Nothing changed';
+      }
+    } catch (e) {
+      /* it used to read "done" with nothing changed and no way to try again */
+      c.state = 'pending';
+      HX.toast('That change could not be applied: ' + (e && e.message ? e.message : e) + '. The card is still open: try again, or Cancel.', 4600);
+      HX.emit('preview'); renderBody();
+      return;
     }
     HX.emit('preview'); renderBody();
     HX.emit('assistant', { what: 'answered', how: 'approved' });
     if (c.after) setTimeout(() => { ai(c.after); renderBody(); }, 350);
   }
   async function cancel(c) {
-    if (c.state !== 'pending') return;
-    if (c.audition) await stopAudition(c, 'cancelled');
+    if (c.state !== 'pending' || c._answering) return;
+    c._answering = true;
+    try { if (c.audition) await stopAudition(c, 'cancelled'); } finally { c._answering = false; }
     c.state = 'cancelled'; HX.emit('preview'); renderBody();
     HX.emit('assistant', { what: 'answered', how: 'cancelled' });
   }
@@ -1361,7 +1397,7 @@
         borderRadius: '8px',
         padding: '8px 10px',
       },
-    }, h('b', { style: { color: '#56b986' } }, '✓ '), quickAi.connectedMsg);
+    }, h('b', null, '✓ '), quickAi.connectedMsg);   /* the tick takes the text color: the fixed green was under 3:1 on the light themes */
   }
   function buildQuickAiCard() {
     const keyInput = h('input#asQuickGeminiKey', {
@@ -1420,15 +1456,17 @@
     card.append(
       h('div.card-h', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '0', borderBottom: 'none' } },
         h('b', null, 'Turn on Free AI (Google Gemini)'),
+        /* A solid badge in the theme's own text and panel colors. It was a fixed green on a tint of itself:
+           4.19:1 in Dark, 1.71 in Light, 1.35 in Paper and 1.03 in Session-Classic (WCAG asks 4.5:1). */
         h('span', {
           style: {
             fontSize: '10px',
             fontWeight: '600',
             padding: '2px 7px',
             borderRadius: '99px',
-            background: 'rgba(86,185,134,0.18)',
-            border: '1px solid rgba(86,185,134,0.5)',
-            color: '#56b986',
+            background: 'var(--bg2, #232a36)',
+            border: '1px solid var(--tx1, #d2dae6)',
+            color: 'var(--tx0, #f2eee6)',
             whiteSpace: 'nowrap',
           },
         }, 'Free · No card')),
@@ -1458,7 +1496,9 @@
       h('div#asQuickGeminiErr', {
         role: 'alert',
         hidden: !quickAi.error,
-        style: { color: '#e05a54', fontSize: '11px', lineHeight: '1.35' },
+        /* the message in the text color, marked as an error by the red bar: the fixed red text was 3.31:1 in
+           Light, 2.58 in Paper and 1.94 in Session-Classic */
+        style: { color: 'var(--tx0, #f2eee6)', borderLeft: '3px solid var(--bad, #e05a54)', paddingLeft: '7px', fontSize: '11px', lineHeight: '1.35' },
       }, quickAi.error || '')
     );
 
@@ -2206,8 +2246,15 @@
   async function realPoll(full) {
     if (!HX.api.inApp) return;
     let st;
-    try { st = await HX.api.get('/api/chat/state?since=' + (full ? 0 : (R.total || 0))); } catch (e) { return; }
+    const asked = full ? 0 : (R.total || 0);
+    try { st = await HX.api.get('/api/chat/state?since=' + asked); } catch (e) { return; }
     if (!st || typeof st !== 'object') return;       // an empty or odd reply (the app restarting): try again next tick
+    /* two polls can be on their way at once (the steady one, and the one right after a send or an answer). The one that
+       asked from an older place would add the same messages a second time: it is dropped, the next tick reads on */
+    if (!full && asked !== (R.total || 0)) return;
+    /* your message is still on its way to the app: a reply that left before it arrived says "not busy", which is not
+       "finished" */
+    const stBusy = !!st.busy || !!R.sending;
     const p = readyProvider(st), on = !!p;
     const prevUnconf = quickAi.unconfigured;
     quickAi.checked = true;
@@ -2252,10 +2299,11 @@
     /* a card that was drawn earlier keeps its place: how it ended (approved and done, failed, cancelled) comes from the app */
     if (st.asks) R.items.forEach((x) => { const a = x.id && st.asks[x.id]; if (a) Object.assign(x, a); });
     /* a card answered, or the turn finished: read every item again (a card's state is updated in place) */
-    if (!full && ((R.busy && !st.busy) || ((R.pending && R.pending.id) || null) !== ((st.pending && st.pending.id) || null))) return realPoll(true);
-    const changed = full || (st.items && st.items.length) || on !== R.on || prevUnconf !== quickAi.unconfigured || !!st.busy !== !!R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending);
-    const finished = R.busy && !st.busy;
-    R.total = +st.total || 0; R.busy = !!st.busy; R.pending = st.pending; R.label = p ? p.label + ' · ' + p.model : '';
+    if (!full && ((R.busy && !stBusy) || ((R.pending && R.pending.id) || null) !== ((st.pending && st.pending.id) || null))) return realPoll(true);
+    const changed = full || (st.items && st.items.length) || on !== R.on || prevUnconf !== quickAi.unconfigured || stBusy !== !!R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending);
+    const finished = R.busy && !stBusy;
+    R.total = +st.total || 0; R.busy = stBusy; R.pending = st.pending; R.label = p ? p.label + ' · ' + p.model : '';
+    if (!R.busy) R.stopping = false;
     if (awaitingReplyPopup && st.items && st.items.some((x) => x.kind === 'assistant' || x.kind === 'ask')) {
       awaitingReplyPopup = false;
       if (HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
@@ -2296,7 +2344,26 @@
     if (R.items.length && !R.busy && !R.pending) {
       body.append(h('div.chips.as-quick-prompts', { style: { marginTop: '6px' } }, promptChips.map((c) => h('button.chip-btn', { onclick: () => HX.assistantAsk(c) }, c))));
     }
-    if (R.busy && !R.pending) body.append(h('div.msg.ai', { html: '<span class="typing"><i></i><i></i><i></i></span>' }));
+    if (R.busy && !R.pending) {
+      const working = h('div.msg.ai', { html: '<span class="typing"><i></i><i></i><i></i></span>' });
+      working.append(h('button.btn.sm.as-stop', { type: 'button', disabled: !!R.stopping, style: { marginLeft: '10px', verticalAlign: 'middle' },
+        'aria-label': 'Stop the Assistant', 'data-info': 'Stop this reply. What it has already said stays, and nothing more is changed',
+        onclick: stopReply }, R.stopping ? 'Stopping…' : '■ Stop'));
+      body.append(working);
+    }
+  }
+  /* Stop: the app gives up the reply in progress (POST /api/chat/stop). One click is one request; if it does not take,
+     the button comes back so it can be pressed again */
+  async function stopReply() {
+    if (R.stopping || !R.busy) return;
+    R.stopping = true; renderBody();
+    try { await HX.api.post('/api/chat/stop', {}); }
+    catch (e) { R.stopping = false; HX.toast('Could not stop the Assistant: ' + (e && e.message ? e.message : e), 3600); renderBody(); return; }
+    awaitingReplyPopup = false; R.sending = false;
+    if (workingPill) workingPill.hidden = true;
+    HX.toast('Stopping the Assistant…', 1800);
+    setTimeout(() => { if (R.stopping) { R.stopping = false; if (tab === 'chat') renderBody(); } }, 8000);
+    realPoll(false);
   }
   /* One card of the real Assistant: what it will do in plain words, what it changes (before → after), the exact call under a
      disclosure, what undo can do for it, and the real outcome once answered (approved and done, failed, cancelled...). */
@@ -2383,20 +2450,26 @@
   }
   HX.refreshFromEngine = refreshFromEngine;
 
-  HX.assistantAsk = function (text) {
+  HX.assistantAsk = function (text, opts) {
     if (!text.trim()) return;
+    const typed = !!(opts && opts.typed);                    // from the Assistant's own box: put back there if it cannot be sent
     HX.emit('assistant', { what: 'asked' });                 // the guided tours listen for these (what: asked, card, hear, answered)
     if (R.on) {
       uiActionsBootstrapped = true;
       if (HX.$('#app').classList.contains('dock-min')) HX.toggleDock();
       setTab('chat');
-      if (R.busy) { HX.toast('The Assistant is still working on the last message'); return; }
+      if (R.busy) { HX.toast('The Assistant is still working on the last message: wait for it, or press Stop', 3200); return false; }
       awaitingReplyPopup = true;
-      R.busy = true;
+      R.busy = true; R.sending = true; R.stopping = false;
       if (workingPill && HX.$('#app') && HX.$('#app').classList.contains('as-solo-compact')) workingPill.hidden = false;
+      toLatest = true;                                       // your own message is always in view
       renderBody();
-      HX.api.post('/api/chat/send', { text, view: S.ui && S.ui.view }).then(() => realPoll(false)).catch((e) => { awaitingReplyPopup = false; R.busy = false; if (workingPill) workingPill.hidden = true; HX.toast(e.message, 3600); renderBody(); });
-      return;
+      HX.api.post('/api/chat/send', { text, view: S.ui && S.ui.view }).then(() => { R.sending = false; return realPoll(false); }).catch((e) => {
+        R.sending = false; awaitingReplyPopup = false; R.busy = false; if (workingPill) workingPill.hidden = true;
+        if (typed && input && !input.value) input.value = text;   /* not sent: the words are back in the box, not lost */
+        HX.toast((e && e.message ? e.message : 'The message could not be sent') + (typed ? ' · your message is back in the box' : ''), 3600); renderBody();
+      });
+      return true;
     }
     if (HX.$('#app').classList.contains('dock-min')) HX.toggleDock();
     setTab('chat');
@@ -2404,12 +2477,13 @@
     if (workingPill && HX.$('#app') && HX.$('#app').classList.contains('as-solo-compact')) workingPill.hidden = false;
     me(text);
     const typing = { role: 'ai', html: '', typing: true };
+    toLatest = true;
     msgs.push(typing); renderBody();
     setTimeout(() => {
-      msgs.splice(msgs.indexOf(typing), 1);
+      const ti = msgs.indexOf(typing); if (ti >= 0) msgs.splice(ti, 1);   /* gone already (the session was read again): never the newest message instead */
       let r;
       try { r = brain(text); } catch (e) { r = { say: 'That scripted reply was written for the mock session’s tracks (Lead Vocal, Harmony 1/2, …), which this session does not have. Track-named requests work anywhere: try “turn the ' + HX.esc((S.session.tracks[0] || S.session.master).name.toLowerCase()) + ' down 2 dB”.' }; }
-      readFirst(r.reads).then(() => {
+      readFirst(r.reads).catch(() => {}).then(() => {       /* a read that failed still gets its answer (the working mark never stays up) */
         ai(r.say, r.chips, r.reads);
         const shown = r.card ? propose(r.card) : false;
         if (r.card && !shown) ai('Already there: nothing to change.');
@@ -2517,8 +2591,9 @@
     const it = palItems[palIdx];
     const text = input.value;
     input.value = ''; palOpen = false; pal.hidden = true;
-    if (!it) { if (text.trim()) HX.assistantAsk(text); return; }
-    if (it.type === 'ask') HX.assistantAsk(it.text);
+    /* refused (the last message is still being answered): what you typed stays in the box */
+    if (!it) { if (text.trim() && HX.assistantAsk(text, { typed: true }) === false) input.value = text; return; }
+    if (it.type === 'ask') { if (HX.assistantAsk(it.text, { typed: true }) === false) input.value = text; }
     else { it.c.run(); HX.info('Ran: ' + it.c.n); input.blur(); }
   }
   function bindInput() {
@@ -2570,8 +2645,18 @@
   /* Esc cancels the newest pending card when focus is not in a text field. Enter approves nothing from here: a card is
      approved by clicking its Approve button, or by Enter while that button has the focus (the button's own behaviour,
      with a held key ignored): never by an Enter that was meant for something else. */
+  /* the conversation is on screen: the Assistant is not minimized, hidden for this view or folded to its title bar, and
+     the Chat tab is the one showing */
+  function chatShown() {
+    if (tab !== 'chat') return false;
+    try {
+      if (body && typeof body.getClientRects === 'function') return body.getClientRects().length > 0 && body.clientHeight > 0;
+    } catch (e) { /* a stand-in without layout */ }
+    return true;
+  }
   HX.cardKey = function (key) {
     if (key !== 'Escape') return false;
+    if (!chatShown()) return false;                         /* Esc never declines a change you cannot see (minimized, History or Log showing) */
     if (R.on && R.pending) { const it = R.items.find((x) => x.id === R.pending.id); if (it) { realAnswer(it, false); return true; } }
     const c = lastPending(); if (!c) return false;
     cancel(c); return true;

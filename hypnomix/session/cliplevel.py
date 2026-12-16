@@ -85,7 +85,7 @@ def _levels(set_path, root, spb, lead, harm, rd, under, max_raise, lead_margin):
             med[n] = float(np.median(ok)) if len(ok) else None
     ranked = sorted([n for n in med if med[n]], key=lambda n: med[n])
     lower = ranked[: max(1, len(ranked) // 2)]
-    lead_audio = dsp.load(rd / f"{safe(lead)}.wav")[0] if lead and (rd / f"{safe(lead)}.wav").exists() else None
+    lead_audio = dsp.load(rd / f"{safe(lead)}.wav", dtype=np.float32)[0] if lead and (rd / f"{safe(lead)}.wav").exists() else None
     fader = lambda t: 20 * math.log10(max(1e-6, float(v(t, "./DeviceChain/Mixer/Volume/Manual"))))
     out = []
     for n in lower:
@@ -93,7 +93,7 @@ def _levels(set_path, root, spb, lead, harm, rd, under, max_raise, lead_margin):
         f = rd / f"{safe(n)}.wav"
         if t is None or not f.exists():
             continue
-        y, sr = dsp.load(f)
+        y, sr = dsp.load(f, dtype=np.float32)          # exact for ≤24-bit/float renders; half the RAM
         clips = []
         for c in t.findall(LANE):
             if v(c, "./Disabled") == "true":
@@ -102,7 +102,7 @@ def _levels(set_path, root, spb, lead, harm, rd, under, max_raise, lead_margin):
             seg = y[int(a * spb * sr):int(b * spb * sr)]
             if len(seg) < sr:
                 continue
-            lvl = dsp.active_lufs(seg, sr)
+            lvl = dsp.active_lufs(seg.astype(np.float64), sr)
             if lvl <= -60:
                 continue
             clips.append(dict(el=c, a=a, b=b, level=lvl + fader(t)))
@@ -118,7 +118,7 @@ def _levels(set_path, root, spb, lead, harm, rd, under, max_raise, lead_margin):
             note = ""
             if lead_audio is not None:
                 ls = lead_audio[int(cl["a"] * spb * sr):int(cl["b"] * spb * sr)]
-                ll = dsp.active_lufs(ls, sr) if len(ls) >= sr else -70.0
+                ll = dsp.active_lufs(ls.astype(np.float64), sr) if len(ls) >= sr else -70.0
                 if ll > -60:
                     ll += fader(tracks[lead]) if lead in tracks else 0.0
                     room = (ll - lead_margin) - cl["level"]

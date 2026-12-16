@@ -24,7 +24,9 @@ NO_SIGNAL_DB = -90.0          # a peak at or below this is no signal at all (sam
 def hum(y, sr):
     """Strength of mains hum: energy at 50 or 60 Hz and harmonics vs the neighbouring bins, dB."""
     m = y.mean(axis=1)
-    n = min(len(m), sr * 8)
+    n = int(min(len(m), sr * 8))
+    if n < 2:                                   # nothing recorded: no hum to measure
+        return (0.0, None)
     S = np.abs(np.fft.rfft(m[:n] * np.hanning(n))) ** 2
     f = np.fft.rfftfreq(n, 1 / sr)
     best = (0.0, None)
@@ -140,8 +142,8 @@ def main():
         return watch(a.device, a.channel)
     y, sr = dsp.load(a.file) if a.file else record(a.device, a.channel, a.secs)
     r = analyse(y, sr)
-    print(f"\npeak {r['peak']:.1f} dBFS · loud parts {r['loud']:.0f} dBFS · noise floor {r['floor']:.0f} dBFS · "
-          f"hum {r['hum'][0]:.0f} dB @ {r['hum'][1]} Hz")
+    hum_txt = f"hum {r['hum'][0]:.0f} dB @ {r['hum'][1]} Hz" if r["hum"][1] else "no mains hum"
+    print(f"\npeak {r['peak']:.1f} dBFS · loud parts {r['loud']:.0f} dBFS · noise floor {r['floor']:.0f} dBFS · {hum_txt}")
     for x in r["advice"]:
         print(f"  • {x}")
 

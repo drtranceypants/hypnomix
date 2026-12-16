@@ -171,7 +171,8 @@ def wsola_warp(x, sr, offset_s, frame=1024, hop=256, search=128):
         norm[t:t + frame] += win
         prev_in = pos
     norm[norm < 1e-3] = 1
-    return (out / norm[:, None])[:n]
+    out /= norm[:, None]                    # in place: the same numbers without a second copy of the whole part
+    return out[:n]
 
 
 def trim_tails(lead, over, sr, fade_ms=40):
@@ -272,8 +273,10 @@ def align(lead_path, over_path, strength=1.0, max_ms=150, trim=False, level=None
     lead, sr = dsp.load(lead_path)
     over, _ = dsp.load(over_path, sr)
     n = max(len(lead), len(over))
-    lead = np.pad(lead, ((0, n - len(lead)), (0, 0)))
-    over = np.pad(over, ((0, n - len(over)), (0, 0)))
+    if len(lead) < n:                       # only the shorter one is padded (padding the other made a copy of it)
+        lead = np.pad(lead, ((0, n - len(lead)), (0, 0)))
+    if len(over) < n:
+        over = np.pad(over, ((0, n - len(over)), (0, 0)))
     before = residual_ms(lead, over, sr, max_ms)
     import shutil
     notes = []
@@ -299,7 +302,7 @@ def align(lead_path, over_path, strength=1.0, max_ms=150, trim=False, level=None
         dub_t = t_frames + off * FR_S
         grid = np.arange(len(over) // RB.HOP + 1) * RB.HOP / sr
         off_rb = np.interp(grid, dub_t, -off * FR_S) * sr / RB.HOP
-        cand = RB.stretch_phrases(over.mean(1).astype(np.float32), off_rb, sr, audio=over)
+        cand = RB.stretch_phrases(over.mean(1).astype(np.float32), off_rb, sr, audio=over, mode=mode)
         candidates.append((f"Rubber Band engine, {mode}", cand))
     if engine in ("wsola", "auto") or not candidates:
         fn = lambda t: float(np.interp(t / sr, t_frames, off * FR_S))
@@ -466,6 +469,8 @@ def groove_offset_curve(y, sr, bpm, groove, amount=0.5, max_ms=60.0):
     n_frames = int(len(y) / sr / FR_S) + 1
     if amount <= 0.0 or n_frames <= 1:
         return np.zeros(n_frames)
+    if not bpm or float(bpm) <= 0:
+        raise ValueError("the groove needs the song's tempo: pass bpm (beats per minute, above 0)")
     spb = 60.0 / float(bpm)
     mono = (y.mean(axis=1) if y.ndim > 1 else y).astype(np.float32)
     if sr != GR.SR_O:
@@ -487,7 +492,8 @@ def groove_offset_curve(y, sr, bpm, groove, amount=0.5, max_ms=60.0):
         anchor_t.append(t_s + amount * delta_s)
         anchor_off.append(-amount * delta_s / FR_S)
     t_grid = np.arange(n_frames) * FR_S
-    off = np.interp(t_grid, anchor_t, anchor_off)
+    order = np.argsort(anchor_t, kind="stable")       # two close hits can swap places once moved: interp needs them in order
+    off = np.interp(t_grid, np.asarray(anchor_t)[order], np.asarray(anchor_off)[order])
     off = uniform_filter1d(off, 3, mode="nearest")
     return off
 
@@ -578,7 +584,16 @@ def stack_align(paths, outdir=None, strength=0.1, grid=0.3, bpm=None, max_ms=60.
     od = out_at(outdir, "vocalign")
     rows, worst = [], []
     fix_over = info["fix_over_s"]
-    mix = lambda src, skip: np.sum([src[q].mean(1) for q in paths if q != skip], axis=0)[:, None]
+    def mix(src, skip):                     # the other parts summed one at a time (the same sum as stacking them all
+        tot = None                          # first, without holding every part's mono copy at once)
+        for q in paths:
+            if q != skip:
+                m = src[q].mean(1)
+                if tot is None:
+                    tot = m
+                else:
+                    tot += m
+        return tot[:, None]
     for p_ in paths:
         o, out = plans[p_], outs[p_]
         mine = [r for r in rows_ if r["part"] == p_ and r["kind"] == "on"]
@@ -719,12 +734,15 @@ def per_part(items, name):
     """--formant 0.3 --formant "Double L.wav=0.5" -> the value for one part (by file name or stem), else the global one."""
     val, glob = None, 0.0
     for it in items or ():
-        if "=" in it:
-            k, v = it.rsplit("=", 1)
-            if k.strip() in (name, Path(name).stem):
-                val = float(v)
-        else:
-            glob = float(it)
+        try:
+            if "=" in it:
+                k, v = it.rsplit("=", 1)
+                if k.strip() in (name, Path(name).stem):
+                    val = float(v)
+            else:
+                glob = float(it)
+        except ValueError:
+            sys.exit(f"{it!r}: the amount must be a number of semitones (0.3, or \"Part.wav=0.5\" for one part)")
     return glob if val is None else val
 
 
@@ -845,7 +863,11 @@ def pitch_and_formant(a, od, outs):
             sys.exit("refusing to match pitch without checking the chord under each note: pass --chords INSTRUMENTAL.wav "
                      "(the song without vocals) or --ref MIX.wav, or --no-chord-check")
     franges = AO.ranges(a.formant_at)
-    guide, gsr = dsp.load(outs.get(a.lead) or a.lead)     # in stack mode the guide may have been nudged too
+    guide_path = outs.get(a.lead) or a.lead               # in stack mode the guide may have been nudged too
+    if want_pitch:
+        guide, gsr = dsp.load(guide_path)
+    else:                                                 # formant / transpose only: just its sample rate is needed
+        guide, gsr = None, dsp.load(guide_path, dtype=np.float32)[1]
     if want_pitch:
         md += [f"Pitch: notes more than {a.pitch_tolerance:g} cents off the guide (or off their interval to it) moved "
                f"{a.pitch:.0%} of the way, never more than {a.pitch_max:g} cents"
@@ -866,16 +888,20 @@ def pitch_and_formant(a, od, outs):
             by, med = PM.summary(notes)
             tmp = od / f".{Path(part).stem}.pitch.wav"
             inp = tmp.with_suffix(".in.wav")
-            sf.write(str(inp), y, sr, subtype="FLOAT")        # exactly the audio that was analysed
-            res = PM.apply(inp, tmp, curve, notes, sr, len(y), y.shape[1])
+            try:
+                sf.write(str(inp), y, sr, subtype="FLOAT")    # exactly the audio that was analysed
+                res = PM.apply(inp, tmp, curve, notes, sr, len(y), y.shape[1])
+            finally:                                          # the work files never stay in the output folder,
+                for t in (tmp, inp):                          # even when the pitch step stops with an error
+                    try:
+                        t.unlink()
+                    except OSError:
+                        pass
             if res is not None:
                 y = res if res.ndim > 1 else res[:, None]
                 stage.append(f"pitch {a.pitch:g}")
             asks = [r for r in notes if r["action"] == "ask"]
             rows.append((Path(part).name, by, med, asks))
-            for t in (tmp, tmp.with_suffix(".in.wav")):
-                if t.exists():
-                    t.unlink()
         f, tr = per_part(a.formant, Path(part).name), per_part(a.transpose, Path(part).name)
         if abs(f) > 1e-4 or abs(tr) > 1e-4:
             before = y

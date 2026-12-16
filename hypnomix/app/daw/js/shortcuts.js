@@ -8,6 +8,31 @@
   const IS_MAC = typeof navigator === 'undefined'
     ? true
     : !/Win|Linux|X11/i.test((navigator.platform || '') + ' ' + (navigator.userAgent || ''));
+  /* Safari and the desktop app's window (WebKit on a Mac): Option+Tab is the browser's own key for moving the
+     focus to every button and link (plain Tab skips them there unless a system setting is changed). The app must
+     never take that key, or no button can be reached from the keyboard. Chrome, Edge and Firefox are not WebKit
+     here: their Tab already reaches every control, and ⌥Tab stays a view shortcut in them. */
+  const OPTION_TAB_MOVES_FOCUS = IS_MAC && typeof navigator !== 'undefined'
+    && /AppleWebKit/i.test(navigator.userAgent || '')
+    && !/Chrome|Chromium|CriOS|Edg|OPR|FxiOS|Android/i.test(navigator.userAgent || '');
+  HX.optionTabMovesFocus = () => OPTION_TAB_MOVES_FOCUS;
+  const isOptionTab = (e) => !!(e && e.key === 'Tab' && e.altKey && !e.metaKey && !e.ctrlKey);
+  if (OPTION_TAB_MOVES_FOCUS && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    /* The page's key handler (js/app.js) also switches the view on Tab, with or without Option, when the focus is
+       on the arrangement itself (HX.tabTogglesView). While Option+Tab is the key being handled, that answer is
+       "no", so the press goes to the browser and the focus moves. The answer goes back to normal as soon as
+       that one key press has been handled. */
+    let optionTabDown = false;
+    const optionTabDone = () => { optionTabDown = false; };
+    window.addEventListener('keydown', (e) => {
+      optionTabDown = isOptionTab(e);
+      if (optionTabDown) setTimeout(optionTabDone, 0);
+    }, true);
+    const tabToggles = HX.tabTogglesView;
+    if (typeof tabToggles === 'function') {
+      HX.tabTogglesView = (el, popOpen) => (optionTabDown ? false : tabToggles(el, popOpen));
+    }
+  }
 
   function prettyKey(s) {
     if (IS_MAC || !s) return s;
@@ -414,6 +439,7 @@
   };
 
   HX.matchAction = function (e, action) {
+    if (OPTION_TAB_MOVES_FOCUS && isOptionTab(e)) return false;   // WebKit's focus key: no shortcut may take it
     const km = HX.keymaps[activeKeymap] || HX.keymaps[DEFAULT_KEYMAP];
     const spec = customBinds[action] || (km && km.actions && km.actions[action]);
     if (!spec || !Array.isArray(spec.binds)) return false;
@@ -658,6 +684,11 @@
           item.keys = ks.join('  ');
           item.binds = bs;
         }
+      }
+      /* where Option+Tab belongs to the browser, the shortcut list does not offer it */
+      if (OPTION_TAB_MOVES_FOCUS && Array.isArray(item.binds) && item.binds.includes('Alt+Tab') && item.binds.length > 1) {
+        item.binds = item.binds.filter((b) => b !== 'Alt+Tab');
+        item.keys = String(item.keys || '').replace(/\s*\(⌥Tab\)/, '').replace(/\s*⌥Tab/, '').trim() || item.keys;
       }
     });
   }

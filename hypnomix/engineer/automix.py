@@ -26,7 +26,7 @@ is overwritten: an --out folder that already holds an earlier automix (any name)
 """
 from hypnomix.core.paths import out_at
 from hypnomix.core import args as A
-import argparse, json, sys, time
+import argparse, json, re, sys, time
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -39,6 +39,15 @@ from hypnomix.engineer import master as mastering
 
 DRUM_ROLES = {"kick", "snare", "hats", "toms", "overheads", "drums"}
 ANCHOR_LUFS = -20.0             # where the most important part sits before the master
+TOP_OF_BAND = 0.45              # a filter is only placed below this share of the sample rate (Nyquist is 0.5)
+DEESS_HZ = 6500                 # the de-esser's band starts here: a file must carry it (sample rate above ~14.5 kHz)
+
+
+def file_name(s):
+    """A song name as one file or folder name: no slashes and nothing Windows refuses (: * ? " < > |), no trailing dot
+    or space. "Live: 7/8?" must not become a folder inside a folder, or a file Windows cannot make."""
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-", str(s)).strip().strip(".").strip()
+    return s or "song"
 
 
 # ---------------------------------------------------------------- analysis helpers
@@ -134,6 +143,9 @@ def eq_for(role, f, P, segs, sr):
         eq.add("highshelf", 9000, 1.5, why="a little sheen on cymbals")
     if role == "pad":
         eq.add("bell", 2500, -2.0, 0.8, why="pads fill the 2–3 kHz range the vocal needs; tuck them under it")
+    # a 16 kHz (or 8 kHz) recording has no 9-10 kHz to shelve: a band placed at or past Nyquist is an unstable filter
+    # that overflows to infinity and takes the whole mix with it. Such a band is left out.
+    eq.bands = [b for b in eq.bands if b["freq"] < TOP_OF_BAND * sr]
     return eq
 
 
@@ -153,7 +165,8 @@ def process_stem(name, y, sr, role, log, allow=None):
         for b in eq.bands:
             steps.append(("EQ", b))
     comp = None
-    if p["comp"] and ok("comp"):
+    long_enough = len(y) >= mastering.MIN_DYNAMICS             # a few samples give a compressor nothing to follow
+    if p["comp"] and ok("comp") and long_enough:
         ratio, gr, att, rel = p["comp"]
         th = dsp.threshold_for_gr(y, sr, gr, ratio, att, rel)
         y, g = dsp.compress(y, sr, th, ratio, att, rel, 6)
@@ -161,7 +174,7 @@ def process_stem(name, y, sr, role, log, allow=None):
         avg = float(-np.mean(g[play])) if play.any() else 0
         comp = dict(threshold=round(th, 1), ratio=ratio, attack=att, release=rel, avg_gr=round(avg, 1), max_gr=round(float(-g.min()), 1))
         steps.append(("Compressor", dict(**comp, why=_comp_why(role, ratio, att))))
-    if role in ("lead_vocal", "backing_vocal") and ok("deess"):
+    if role in ("lead_vocal", "backing_vocal") and ok("deess") and long_enough and TOP_OF_BAND * sr > DEESS_HZ:
         sc = dsp.filt(y, dsp.butter(4, [5000, min(10000, sr * 0.45)], "bandpass", fs=sr, output="sos"))
         lvl = dsp.db(np.max(np.abs(sc), axis=1))
         th = float(np.percentile(lvl[lvl > lvl.max() - 40], 97)) - 4
@@ -251,6 +264,7 @@ def automix(folder, name=None, target=-14.0, reference=None, do_master=True, ste
     intake = intake or {}
     t0 = time.time()
     ok = lambda key: allow is None or key in allow
+    name = file_name(name) if name else name               # it names a folder and three files
     if not outdir:                              # the default place: a new numbered folder, never over an earlier run
         from hypnomix.core import paths as _paths
         name = name or Path(folder).resolve().name
@@ -268,7 +282,7 @@ def automix(folder, name=None, target=-14.0, reference=None, do_master=True, ste
         folder, _, _ = prep(folder, pod)
     stems, sr = masking.load_stems(folder)
     if not stems:
-        sys.exit(f"no audio files in {folder}")
+        sys.exit(f"no audio files with sound in {folder}")
     name = name or Path(folder).resolve().name
     od = out_at(outdir, "automix", name)
     od.mkdir(parents=True, exist_ok=True)
@@ -282,9 +296,11 @@ def automix(folder, name=None, target=-14.0, reference=None, do_master=True, ste
     anchor_level = roles.preset(anchor_role)["level"]
 
     processed = {}
-    for n, y in stems:
+    for i, (n, y) in enumerate(stems):
         print(f"  {n:<28} {role_of[n]:<14} (by {how[n]})", file=sys.stderr)
         processed[n] = process_stem(n, y, sr, role_of[n], log, allow)
+        stems[i] = None                                  # the raw stem is not needed again: let go of it now, so the
+    del stems, y                                         # folder is never in memory twice (2.5 GB for 24 long stems)
 
     # level: loudness while playing, against the role balance
     for n, y in processed.items():
@@ -301,7 +317,8 @@ def automix(folder, name=None, target=-14.0, reference=None, do_master=True, ste
     for n in pans:                                       # the person's own pan habits, half-way, never past their range
         pans[n] = float(np.clip(pans[n] * pan_nudge(intake, role_of[n]), -1.0, 1.0))
     placed = {}
-    for n, y in processed.items():
+    for n in list(processed):
+        y = processed.pop(n)                             # placed takes its place: never both copies of every stem
         mono = is_mono(y)
         z = y[:, :1] if mono and y.shape[1] > 1 else y
         z = dsp.pan(z, pans[n]) if mono else dsp.stereo(z)
@@ -309,6 +326,7 @@ def automix(folder, name=None, target=-14.0, reference=None, do_master=True, ste
             z = dsp.mono_below(z, sr, 150)
         placed[n] = z
         log[n]["pan"] = round(pans[n], 2) if mono else "stereo (kept)"
+    del y, z
 
     # masking: carve the less important part of the worst fights
     collisions, _ = masking.analyse(list(placed.items()), sr, role_of)
@@ -317,7 +335,8 @@ def automix(folder, name=None, target=-14.0, reference=None, do_master=True, ste
     for c in collisions:
         key = (c["give"], c["band"])
         if key in done or len(fixed) >= 5 or c["band"] == 0 or role_of[c["give"]] == "lead_vocal" \
-                or sum(1 for x in fixed if x["give"] == c["give"]) >= 2 or not ok(f"mask:{c['give']}:{c['band']}"):
+                or sum(1 for x in fixed if x["give"] == c["give"]) >= 2 or not ok(f"mask:{c['give']}:{c['band']}") \
+                or c["center"] >= TOP_OF_BAND * sr:
             continue
         done.add(key)
         cut = -2.0 if c["frac"] < 0.5 else -3.0
@@ -331,7 +350,7 @@ def automix(folder, name=None, target=-14.0, reference=None, do_master=True, ste
     # drum bus glue
     drum_names = [n for n in placed if role_of[n] in DRUM_ROLES]
     bus_note = None
-    if len(drum_names) >= 2 and ok("drumbus"):
+    if len(drum_names) >= 2 and ok("drumbus") and len(next(iter(placed.values()))) >= mastering.MIN_DYNAMICS:
         bus = sum(placed[n] for n in drum_names)
         th = dsp.threshold_for_gr(bus, sr, 2.0, 2.0, 30, 100)
         bus2, g = dsp.compress(bus, sr, th, 2.0, 30, 100, 6)
@@ -342,7 +361,7 @@ def automix(folder, name=None, target=-14.0, reference=None, do_master=True, ste
                         avg_gr=round(float(-np.mean(g)), 1))
 
     # reverb sends into one plate
-    ir = dsp.reverb_ir(sr, decay_s=1.8, predelay_ms=25, damp_hz=7000)
+    ir = dsp.reverb_ir(sr, decay_s=1.8, predelay_ms=25, damp_hz=min(7000, TOP_OF_BAND * sr))
     send_sum = np.zeros((len(next(iter(placed.values()))), 2))
     for n, z in placed.items():
         s = roles.preset(role_of[n])["reverb"] if ok(f"reverb:{n}") else None
@@ -379,7 +398,8 @@ def automix(folder, name=None, target=-14.0, reference=None, do_master=True, ste
 
     notes = mix_notes(name, role_of, how, log, pans, fixed, bus_note, master_info, files, time.time() - t0)
     (od / "MIX NOTES.md").write_text(notes, encoding="utf-8")
-    (od / "recipe.json").write_text(json.dumps(recipe(name, sr, role_of, log, bus_note), indent=1), encoding="utf-8")
+    from hypnomix.core import atomic                     # `hypnomix chain strips` reads this back: whole or not at all
+    atomic.write_text(od / "recipe.json", json.dumps(recipe(name, sr, role_of, log, bus_note), indent=1), backup=False)
     return od, notes, dict(log=log, role_of=role_of, bus=bus_note, pans=pans)
 
 
@@ -540,7 +560,16 @@ def main():
                 "approved moves are mixed into fixed/automix/ (no master: `hypnomix master --plan` is its own review)"]
         PL.write(sd, "automix", a.folder, plan_findings(a.folder, info), note, time.time() - t0)
         return
-    allow = set(json.loads(Path(a.only).read_text(encoding="utf-8", errors="replace"))) if a.only else None
+    allow = None
+    if a.only:
+        try:
+            keys = json.loads(Path(a.only).expanduser().read_text(encoding="utf-8-sig", errors="replace"))
+        except (OSError, ValueError) as e:
+            sys.exit(f"hypnomix automix: --only {a.only} could not be read as a JSON list of move keys ({e})")
+        if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+            sys.exit(f"hypnomix automix: --only {a.only} must hold a JSON list of move keys, such as "
+                     '["eq:Lead Vocal", "level:Kick"]')
+        allow = set(keys)
     if a.out and _holds_automix(Path(a.out).expanduser()):
         print(f"{a.out} already holds an earlier automix and nothing is overwritten: choose another folder with --out, "
               "or leave --out off to get a new numbered folder.", file=sys.stderr)

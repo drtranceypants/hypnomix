@@ -51,8 +51,20 @@ def num(x):
         return str(x)
 
 
+def _f(x):
+    """A finite number, or None (missing, damaged, nan, inf)."""
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
 def where(beat, bpb):
-    beat = max(0.0, float(beat))
+    beat = _f(beat)
+    if beat is None:
+        return "?"                      # a position that cannot be read: the change is still listed
+    beat = max(0.0, beat)
     return f"{int(beat // bpb) + 1}.{int(beat % bpb) + 1}.{int(round((beat % 1) * 100)):02d}"
 
 
@@ -104,13 +116,15 @@ def envelope_points(t):
         ev = env.find("./Automation/Events")
         pts = []
         for e in (ev if ev is not None else []):
-            if e.get("Value") is None or e.get("Time") is None or float(e.get("Time")) < -1e6:
+            tm = _f(e.get("Time"))
+            if e.get("Value") is None or tm is None or tm < -1e6:
                 continue
-            try:
-                val = round(float(e.get("Value")), 6)
-            except ValueError:
+            val = _f(e.get("Value"))
+            if val is None:             # a switch or a list entry ("true"), or a damaged value: kept as text
                 val, vol_like = e.get("Value"), False
-            pts.append((round(float(e.get("Time")), 4), val))
+            else:
+                val = round(val, 6)
+            pts.append((round(tm, 4), val))
         out[lab] = (pts, vol_like)
     return out
 
@@ -127,8 +141,10 @@ def diff(old, new, show_all=False):
     tempo_a, tempo_b = gv(ra, ".//Tempo/Manual"), gv(rb, ".//Tempo/Manual")
     if tempo_a != tempo_b:
         add("(song)", "tempo", num(tempo_a), num(tempo_b))
-    spb = 60.0 / float(tempo_b or 120)
+    tempo = _f(tempo_b)
+    spb = 60.0 / (tempo if tempo and tempo > 0 else 120.0)     # an unreadable tempo: times are shown at 120 BPM
 
+    ms = lambda x: f"{_f(x) * spb * 1000:.0f} ms" if _f(x) is not None else str(x)
     A = {t.get("Id") or aa.tname(t): t for t in aa.tracks(ra) if t is not None}
     B = {t.get("Id") or aa.tname(t): t for t in aa.tracks(rb) if t is not None}
     oa = [k for k in A if k in B]; ob = [k for k in B if k in A]
@@ -187,7 +203,7 @@ def diff(old, new, show_all=False):
                 try:
                     if abs(float(pa[prm]) - float(pb[prm])) < 1e-9:       # 4 and 4.0 are the same value
                         continue
-                except ValueError:
+                except (TypeError, ValueError):
                     pass
                 plain = all(x.lstrip("-").replace(".", "", 1).replace("e-", "", 1).isdigit() or x in ("true", "false")
                             for x in (pa[prm], pb[prm]))
@@ -210,8 +226,8 @@ def diff(old, new, show_all=False):
             for lab, path, f in (("clip start", "./CurrentStart", lambda x: where(x, bpb)),
                                  ("clip end", "./CurrentEnd", lambda x: where(x, bpb)),
                                  ("clip gain", "./SampleVolume", fmt_db),
-                                 ("fade in", "./Fades/FadeInLength", lambda x: f"{float(x) * spb * 1000:.0f} ms"),
-                                 ("fade out", "./Fades/FadeOutLength", lambda x: f"{float(x) * spb * 1000:.0f} ms"),
+                                 ("fade in", "./Fades/FadeInLength", ms),
+                                 ("fade out", "./Fades/FadeOutLength", ms),
                                  ("clip switched off", "./Disabled", str), ("warp", "./IsWarped", str),
                                  ("loop", "./Loop/LoopOn", str)):
                 a_, b_ = gv(o, path), gv(c, path)
@@ -222,8 +238,8 @@ def diff(old, new, show_all=False):
                 if not same and a_ is not None and b_ is not None:
                     add(name, f"{lab} ({label})", f(a_), f(b_), w)
             if c.tag == "MidiClip":                          # notes moved (timing fixes on MIDI)
-                n0 = [float(e.get("Time")) for e in o.iter("MidiNoteEvent")]
-                n1 = [float(e.get("Time")) for e in c.iter("MidiNoteEvent")]
+                n0 = [_f(e.get("Time")) or 0.0 for e in o.iter("MidiNoteEvent")]
+                n1 = [_f(e.get("Time")) or 0.0 for e in c.iter("MidiNoteEvent")]
                 moved = [b_ - a_ for a_, b_ in zip(n0, n1) if abs(b_ - a_) > 1e-9]
                 if moved or len(n0) != len(n1):
                     add(name, f"notes moved ({label})", f"{len(n0)} notes",
@@ -233,8 +249,8 @@ def diff(old, new, show_all=False):
             w1 = [(w_.get("SecTime"), w_.get("BeatTime")) for w_ in c.findall("./WarpMarkers/WarpMarker")]
             if w0 != w1:
                 shift = ""
-                if len(w0) == len(w1):
-                    mv = max(abs(float(a_[0]) - float(b_[0])) for a_, b_ in zip(w0, w1)) * 1000
+                if len(w0) == len(w1) and w0:
+                    mv = max(abs((_f(a_[0]) or 0.0) - (_f(b_[0]) or 0.0)) for a_, b_ in zip(w0, w1)) * 1000
                     shift = f", largest move {mv:.0f} ms"
                 add(name, f"warp markers ({label})", f"{len(w0)} markers", f"{len(w1)} markers{shift}", w)
         # automation
@@ -254,8 +270,9 @@ def diff(old, new, show_all=False):
             lo, hi = changed[0], changed[-1]
             new_only = [p for p in pts if p not in set(old_pts)]
             extra = ""
-            if vol_like and new_only:
-                lowest = min(v for _, v in new_only)
+            levels = [v for _, v in new_only if isinstance(v, float)]
+            if vol_like and levels:
+                lowest = min(levels)
                 extra = f", lowest new point {fmt_db(lowest)}"
             add(name, f"automation changed: {lab}", f"{len(old_pts)} points",
                 f"{len(pts)} points{extra}", f"{where(lo, bpb)}–{where(hi, bpb)}")
@@ -292,17 +309,26 @@ def main():
         refusal = f"{Path(a.new).name}: not a project HypnoMix can read (use a .als, .rpp or .ardour)"
     elif ka != kb:
         kinds = {"live": "a Live set", "reaper": "a REAPER project", "ardour": "a HypnoMix Studio session"}
-        refusal = f"cannot compare {kinds[ka]} with {kinds[kb]}: give two of the same kind"
+        refusal = f"cannot compare {kinds.get(ka, 'a ' + str(ka) + ' project')} with {kinds.get(kb, 'a ' + str(kb) + ' project')}: give two of the same kind"
     if refusal:                                     # one sentence, exit code 2, like any other refused input
         print(refusal, file=sys.stderr)
         sys.exit(2)
-    if ka == "live":
-        rows = diff(a.old, a.new, a.all)
-    else:
-        from hypnomix.session import diff_project as DP
-        rows = DP.diff(a.old, a.new, a.all)
+    import gzip, zlib
+    import xml.etree.ElementTree as ET
+    try:
+        if ka == "live":
+            rows = diff(a.old, a.new, a.all)
+        else:
+            from hypnomix.session import diff_project as DP
+            rows = DP.diff(a.old, a.new, a.all)
+    # a damaged file (a missing one, a folder or one that may not be read keeps the command line's own message)
+    except (gzip.BadGzipFile, EOFError, zlib.error, ET.ParseError, UnicodeError) as e:
+        print(f"cannot compare: one of the two projects could not be read ({str(e) or type(e).__name__})", file=sys.stderr)
+        sys.exit(2)
     if a.json:
-        Path(a.json).write_text(json.dumps(dict(old=str(a.old), new=str(a.new), changes=rows), indent=1), encoding="utf-8")
+        from hypnomix.core import atomic
+        atomic.write_text(a.json, json.dumps(dict(old=str(a.old), new=str(a.new), changes=rows), indent=1, default=str),
+                          backup=False)
     print(f"{Path(a.old).name} → {Path(a.new).name}: {len(rows)} change(s)\n")
     print(text(rows))
 

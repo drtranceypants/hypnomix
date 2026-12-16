@@ -39,10 +39,22 @@ from hypnomix.core.paths import out as out_dir
 from hypnomix.engineer import stages
 
 
+UNMEASURABLE_LUFS = -70.0            # what dsp.lufs answers for silence, for under 0.4 s, and below the meter's gate
+MIN_DYNAMICS = 64                    # samples: shorter than this there is nothing for a compressor to follow
+
+
 def loudness_to_target(y, sr, target, ceiling, iters=5, pre=None):
     """Find the input gain so that after the limiter the song measures `target` LUFS.
     pre(x, ceiling) -> x runs between the gain and the limiter (the clipper of the punch / loud modes)."""
-    g = target - dsp.lufs(y, sr)
+    have = dsp.lufs(y, sr)
+    if have <= UNMEASURABLE_LUFS:
+        # nothing to aim with: the mix is silent, quieter than the loudness meter reads (-70 LUFS) or shorter than the
+        # 0.4 s it needs. Chasing the target from there adds 50 dB and more on every pass, which turns the dither or
+        # noise floor of a silent bounce into full-level hiss and squashes a short one-shot flat against the ceiling.
+        # So no gain is added: only the ceiling is kept.
+        out, gr = dsp.limit(y, sr, ceiling)
+        return out, gr, 0.0, dsp.lufs(out, sr)
+    g = target - have
     best = None
     for _ in range(iters):
         x = y * dsp.undb(g)
@@ -76,7 +88,7 @@ def top_and_tail(y, sr, log):
         return y
     a = max(0, on[0] - int(0.05 * sr))
     y = y[a:].copy()
-    fi = int(0.003 * sr)
+    fi = min(int(0.003 * sr), len(y))                       # a file shorter than the fade fades over what there is
     y[:fi] *= np.linspace(0, 1, fi)[:, None]
     note = f"trimmed {a / sr:.2f} s of silence, 3 ms fade-in"
     env = np.max(np.abs(y), axis=1)
@@ -89,9 +101,10 @@ def top_and_tail(y, sr, log):
         y[-fo:] *= np.linspace(1, 0, fo)[:, None]
     tail = dsp.db(np.max(np.abs(y[-int(0.05 * sr):])))
     if tail > -45:
-        fo = int(min(1.5, len(y) / sr / 10) * sr)
-        y[-fo:] *= (np.linspace(1, 0, fo) ** 2)[:, None]
-        note += f", {fo / sr:.1f} s fade-out (the file ended while music was still playing)"
+        fo = min(int(min(1.5, len(y) / sr / 10) * sr), len(y))
+        if fo > 0:                                          # y[-0:] is the whole file, not its last nothing
+            y[-fo:] *= (np.linspace(1, 0, fo) ** 2)[:, None]
+            note += f", {fo / sr:.1f} s fade-out (the file ended while music was still playing)"
     log.append(("Top and tail", note, "No clicks at the start or end, and no dead air before the song begins in a playlist."))
     return y
 
@@ -217,7 +230,7 @@ def master(y, sr, target=-14.0, ceiling=-1.0, reference=None, match=0.6, glue_gr
                     "Only the moments where the 2-6 kHz range builds up against the bands around it are turned down, "
                     "so the song keeps its brightness and loses the bite that tires ears on loud playback."))
 
-    if glue_gr > 0:
+    if glue_gr > 0 and len(y) >= MIN_DYNAMICS:
         th = dsp.threshold_for_gr(y, sr, glue_gr, 1.5, 30, 150, 6, detector="rms")
         y, g = dsp.compress(y, sr, th, 1.5, 30, 150, 6, detector="rms")
         st["glue"] = dict(threshold_db=th, ratio=1.5, attack_ms=30, release_ms=150, target_gr_db=glue_gr)
@@ -278,6 +291,9 @@ def master(y, sr, target=-14.0, ceiling=-1.0, reference=None, match=0.6, glue_gr
     stat = {"clipped": 0}
     knee = o["clip_knee"]
     clip_at = ceiling + clip_eff
+    unmeasured = pre_l <= UNMEASURABLE_LUFS      # silent, or too short or too quiet for the loudness meter
+    if unmeasured:
+        target = pre_l                         # no loudness move (see loudness_to_target): the notes must not claim one
     out, gr, g, L = _limit(y, sr, target, ceiling, mode, clip_at, stat, knee)
     # codec-safe: encode test copies; if AAC/MP3 decoding overshoots, lower the ceiling and limit again.
     # Never more than 3 dB below the chosen ceiling, and a step that makes the encodes worse is undone.
@@ -309,7 +325,9 @@ def master(y, sr, target=-14.0, ceiling=-1.0, reference=None, match=0.6, glue_gr
     avg_gr = float(-np.mean(gr[act])) if act.any() else 0.0      # how hard it works when it works
     pct = float(np.mean(act) * 100)
     log.append(("Limiter", f"input {g:+.1f} dB, true-peak ceiling {used_ceiling} dBTP, look-ahead 5 ms, release 80 ms; "
-                           f"limiting {pct:.0f}% of the time, avg {avg_gr:.1f} dB when it does, max {-gr.min():.1f} dB",
+                           f"limiting {pct:.0f}% of the time, avg {avg_gr:.1f} dB when it does, max {-gr.min():.1f} dB"
+                           + ("; the mix is silent, or too short or too quiet for its loudness to be measured, so no "
+                              "gain was added: only the ceiling is kept" if unmeasured else ""),
                 "The limiter sets the final loudness. Watch the average reduction: under ~2 dB is transparent, 3–6 dB "
                 "starts to flatten drums, above that the mix needs to be louder before mastering."))
     if used_ceiling != ceiling or (first_worst is not None and first_worst > -0.3):
@@ -546,9 +564,11 @@ def main():
     text = notes(name, before, after, log, a.target, files)
     (od / f"{name} ({'master notes' if k == 1 else f'master {k} notes'}).md").write_text(text, encoding="utf-8")
     after_j = dict(after, settings={k: v for k, v in after["settings"].items() if k != "eq_curve"})
-    (od / f"{name} ({tag}).json").write_text(json.dumps(dict(before=before, after=after_j, opts=opts,
-                                                              chain=[dict(step=s, setting=t, why=w) for s, t, w in log]),
-                                                         indent=1, default=str), encoding="utf-8")
+    from hypnomix.core import atomic                     # other commands read this back: whole or not at all
+    atomic.write_text(od / f"{name} ({tag}).json",
+                      json.dumps(dict(before=before, after=after_j, opts=opts,
+                                      chain=[dict(step=s, setting=t, why=w) for s, t, w in log]), indent=1, default=str),
+                      backup=False)
     print(text)
 
 

@@ -101,7 +101,14 @@ def load(path=None, check=True):
     """The catalogue as a dict. It is validated first (ids and names must be safe as path parts, downloads https
     only), because the installer uses them to build folders and file names. check=False is for `store check`, which
     lists the problems itself."""
-    data = json.loads(Path(path or HERE).read_text(encoding="utf-8"))
+    src = Path(path or HERE)
+    try:
+        data = json.loads(src.read_text(encoding="utf-8-sig"))      # utf-8-sig: a BOM from a Windows editor is fine
+    except OSError as e:
+        raise CatalogueError(f"the store's catalogue could not be read ({src.name}: {e}), so nothing was used from it")
+    except ValueError as e:                                          # cut off, hand-edited wrongly, or not UTF-8
+        raise CatalogueError(f"the store's catalogue is damaged ({src.name}: {e}), so nothing was used from it. "
+                             "Reinstalling HypnoMix puts a good one back.")
     if check:
         errs = validate(data)
         if errs:
@@ -112,6 +119,12 @@ def load(path=None, check=True):
 
 def items(path=None):
     return load(path)["items"]
+
+
+def _hashable(v):
+    """True for a value that can be looked up in a set or dict (a list or object from a wrong catalogue cannot, and
+    must be reported as a problem, not crash the check)."""
+    return isinstance(v, (str, int, float, bool, type(None)))
 
 
 def first_party(path=None):
@@ -201,6 +214,11 @@ def validate(data):
         if not isinstance(it["id"], str) or not re.match(r"^[a-z0-9][a-z0-9-]*$", it["id"]):
             errs.append(f"{where}: id must be a string of lower-case letters, digits and dashes")
             continue
+        for k in ("vendor", "about", "kind", "licence", "method"):   # looked up and joined as text everywhere
+            if not isinstance(it[k], str) or not it[k].strip():
+                errs.append(f"{where}: {k} must be a non-empty line of text")
+        if errs and errs[-1].startswith(f"{where}: ") and errs[-1].endswith("must be a non-empty line of text"):
+            continue
         if not isinstance(it["name"], str) or not safe_part(it["name"]) or it["name"].startswith((".", "~")):
             errs.append(f"{where}: name must be usable as a folder name (not empty, not starting with . or ~, no / \\ : or control characters)")
         if "size" in it and not _SIZE.match(str(it["size"]).strip()):
@@ -214,7 +232,8 @@ def validate(data):
             errs.append(f"{where}: mpe must be true (leave it out when the maker does not document MPE)")
         if it.get("mpe") is True and not isinstance(it.get("mpe_note"), str):
             errs.append(f"{where}: an item with mpe true needs an mpe_note (what the maker documents, and how it is switched on)")
-        if "mpe_level" in it and (it.get("mpe") is not True or it["mpe_level"] not in MPE_LEVELS):
+        if "mpe_level" in it and (it.get("mpe") is not True or not _hashable(it["mpe_level"])
+                                  or it["mpe_level"] not in MPE_LEVELS):
             errs.append(f"{where}: mpe_level is partial or tool, and only for items with mpe true")
         if "mpe_note" in it and it.get("mpe") is not True:
             errs.append(f"{where}: mpe_note is only for items with mpe true")
@@ -255,6 +274,13 @@ def validate(data):
             errs.append(f"{where}: content kinds (and only they) install as method 'content'")
         s = it["source"]
         t = s.get("type")
+        for k in ("repo", "tag", "asset", "url", "sha256", "note"):  # used as text to build addresses and patterns
+            if k in s and not isinstance(s[k], str):
+                errs.append(f"{where}: source {k} must be text")
+        if "version" in s and (isinstance(s["version"], bool) or not isinstance(s["version"], (str, int, float))):
+            errs.append(f"{where}: source version must be text")
+        if errs and errs[-1].startswith(f"{where}: source ") and errs[-1].endswith("must be text"):
+            continue
         if t == "github":
             if not re.match(r"^[\w.-]+/[\w.-]+$", str(s.get("repo", ""))) or ".." in str(s.get("repo", "")):
                 errs.append(f"{where}: github source needs repo 'owner/name'")
@@ -301,19 +327,21 @@ def _validate_first_party(fp, item_ids):
         if not isinstance(it, dict):
             continue
         where = "first party " + str(it.get("id") or f"item {n}")
-        if it.get("id") in item_ids:
+        if _hashable(it.get("id")) and it.get("id") in item_ids:
             errs.append(f"{where}: id also used in items")
         if it.get("vendor") != FIRST_PARTY_VENDOR:
             errs.append(f"{where}: vendor must be {FIRST_PARTY_VENDOR}")
         if it.get("licence") != "MIT":
             errs.append(f"{where}: licence must be MIT (HypnoMix's own)")
-        if (it.get("source") or {}).get("type") != "page" or it.get("method") != "page":
+        src = it.get("source")
+        if not isinstance(src, dict) or src.get("type") != "page" or it.get("method") != "page":
             errs.append(f"{where}: first-party plug-ins come with HypnoMix: source type and method must be page")
         if not str(it.get("note", "")).strip():
             errs.append(f"{where}: needs a note saying it is installed with HypnoMix")
         if it.get("plugin_type") not in PLUGIN_TYPES:
             errs.append(f"{where}: needs a plugin_type, one of {PLUGIN_TYPES}")
-        if not set(it.get("formats") or ()) >= {"CLAP", "VST3", "AU"}:
+        fmts = it.get("formats")
+        if not isinstance(fmts, list) or not {f for f in fmts if isinstance(f, str)} >= {"CLAP", "VST3", "AU"}:
             errs.append(f"{where}: formats must include CLAP, VST3 and AU")
     return errs
 

@@ -529,5 +529,57 @@ class TeacherQA(unittest.TestCase):
             self.assertNotIn("the HypnoMix Studio", txt, rel)
 
 
+class BadRequestsAndOddPaths(unittest.TestCase):
+    """Lane 9 audit: a request's own values are refused in plain words, and the `hypnomix` command survives an odd folder name."""
+
+    def level_step(self):
+        return next(s["id"] for ch in T.CHAPTERS for s in ch["steps"] if ((s.get("action") or {}).get("live") or {}).get("kind") == "level")
+
+    def test_arguments_that_are_not_an_object_are_no_arguments(self):
+        """`args` sent as a list was dict([...]): a TypeError, so a 500 with Python's own words."""
+        with mock.patch.object(T, "level", return_value={"done": "ok"}) as lv:
+            for args in ([1, 2], "x", 7, None, {}):
+                self.assertEqual(T.run("live", self.level_step(), "level", args), {"done": "ok"}, args)
+            self.assertEqual([c.args for c in lv.call_args_list], [(1,)] * 5)
+            self.assertEqual(T.run("live", self.level_step(), "level", {"input": "3"}), {"done": "ok"})
+            self.assertEqual(lv.call_args.args, (3,))
+
+    def test_the_level_check_refuses_an_input_that_is_not_a_number(self):
+        with mock.patch.object(T, "level") as lv:
+            for bad in ("", "abc", None, [2], "nan", 0, 65):
+                with self.assertRaises(ValueError) as cm:
+                    T.run("live", self.level_step(), "level", {"input": bad})
+                self.assertRegex(str(cm.exception), r"^input should be (a number|between 1 and 64)$", bad)
+            lv.assert_not_called()
+
+    def test_the_sh_command_escapes_what_sh_reads_inside_double_quotes(self):
+        self.assertEqual(SU._sh_quoted("/Applications/Hypnomix.app/Contents/Resources/python/bin/python3"),
+                         "/Applications/Hypnomix.app/Contents/Resources/python/bin/python3")       # the usual path: as it was
+        self.assertEqual(SU._sh_quoted('/Volumes/Mixes $2026/it`s "new"\\x/python'), '/Volumes/Mixes \\$2026/it\\`s \\"new\\"\\\\x/python')
+        import shutil, subprocess, sys
+        sh = shutil.which("sh")
+        if not sh or sys.platform == "win32":
+            self.skipTest("the sh command is the Mac and Linux one")
+        with tempfile.TemporaryDirectory() as td:
+            odd = Path(td) / 'Mixes $HOME `echo x` "q"'
+            odd.mkdir()
+            exe = odd / "python"
+            exe.write_text('#!/bin/sh\necho ran "$@"\n', encoding="utf-8")
+            exe.chmod(0o755)
+            shim = Path(td) / "hypnomix"
+            with mock.patch.object(SU, "shim_path", return_value=shim), mock.patch.object(SU, "agent_dir", return_value=Path(td) / "AI agent"), \
+                    mock.patch.object(SU, "_bin_dir", return_value=odd), mock.patch.object(SU.sys, "executable", str(exe)):
+                SU.make_cli()
+            r = subprocess.run([sh, str(shim), "doctor"], capture_output=True, text=True, encoding="utf-8", timeout=20)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, "ran -m hypnomix.cli doctor"), r.stderr)
+
+    def test_the_windows_command_keeps_a_percent_sign_in_a_folder_name(self):
+        text = SU.windows_shim_text(r"C:\Users\Ann\100% mixes\python.exe", r"C:\Users\Ann\100% mixes\bin")
+        self.assertIn('"C:\\Users\\Ann\\100%% mixes\\python.exe" -m hypnomix.cli %*\r\n', text)
+        self.assertIn('set "PATH=C:\\Users\\Ann\\100%% mixes\\bin;%PATH%"\r\n', text)
+        plain = SU.windows_shim_text(r"C:\Users\Ann\python.exe", None)
+        self.assertEqual(plain, "@echo off\r\nREM made by the hypnomix app's setup\r\n\"C:\\Users\\Ann\\python.exe\" -m hypnomix.cli %*\r\n")
+
+
 if __name__ == "__main__":
     unittest.main()

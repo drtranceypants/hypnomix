@@ -60,7 +60,7 @@ def analyse(y, sr):
     y = np.asarray(y, dtype=np.float64)
     m = y if y.ndim == 1 else y.mean(axis=1)
     hop = int(0.01 * sr)
-    if len(m) < hop * 20 or not np.any(m):
+    if hop < 1 or len(m) < hop * 20 or not np.any(m):
         return []
     lv, per, air = _features(m, sr, hop)
     top = np.percentile(lv, 95)

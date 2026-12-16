@@ -159,7 +159,7 @@ details.recslist{background:var(--card);border:1px solid var(--line);border-radi
 </style></head><body>
 <a class="skiplink" href="#main">Skip to the page</a>
 <header><span class="brand"><svg viewBox="0 0 32 32" class="brand-mark" aria-hidden="true"><path d="M16.0 10.2L16.9 10.2L17.9 10.4L18.8 10.6L19.7 11.0L20.4 11.8L21.1 12.4L21.9 13.2L22.2 14.1L22.2 15.2L22.7 16.2L22.8 17.3L22.2 18.2L21.8 19.2L21.6 20.4" fill="none" stroke="#8e3f3f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M21.6 20.4L20.8 21.2L19.7 21.6L18.9 22.5L18.0 23.3L16.7 23.1L15.6 23.1L14.4 23.5L13.2 23.2L12.3 22.3L11.1 21.8L9.9 21.3L9.4 20.1L9.0 18.9L8.1 17.9" fill="none" stroke="#d0837d" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.1 17.9L7.7 16.6L8.2 15.3L8.2 14.1L8.1 12.6L8.9 11.5L9.9 10.6L10.5 9.3L11.5 8.3L13.0 8.1L14.2 7.7L15.6 6.9L17.0 7.0L18.3 7.7L19.8 7.8" fill="none" stroke="#c99a3a" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.8 7.8L21.3 8.1L22.2 9.4L23.1 10.5L24.4 11.4L25.1 12.8L25.1 14.4L25.5 15.8L25.9 17.4L25.3 18.9L24.5 20.2L24.2 21.9L23.3 23.2L21.8 23.9L20.5 24.9" fill="none" stroke="#5f8f92" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M20.5 24.9L19.2 26.0L17.6 26.2L15.9 26.0L14.2 26.4L12.5 26.3L11.1 25.2L9.7 24.3L8.0 23.6L7.0 22.2L6.4 20.5L5.4 19.1L4.7 17.4L5.0 15.6L5.3 13.9" fill="none" stroke="#6f93ab" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.3 13.9L5.2 12.0L5.9 10.3L7.3 9.0L8.3 7.5L9.5 6.0L11.3 5.3L13.1 4.9L14.9 4.0L16.8 3.8L18.6 4.5L20.5 4.9L22.5 5.3L24.0 6.6L25.1 8.2" fill="none" stroke="#b07aa1" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M25.1 8.2L26.7 9.5L27.8 11.2L28.0 13.2L28.4 15.2L28.9 17.2L28.5 19.2L27.5 21.0L26.9 23.0L25.9 24.9L24.1 26.1L22.4 27.2L20.7 28.6L18.7 29.3L16.5 29.1" fill="none" stroke="#8e3f3f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 29.1L14.4 29.3L12.2 29.3L10.2 28.3L8.4 27.1L6.4 26.1L4.8 24.5L3.8 22.5L2.8 20.5L2.0 18.4L1.8 16.2L2.0 13.9L2.3 11.6L3.1 9.5L4.3 7.5" fill="none" stroke="#d0837d" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16" cy="16" r="4.6" fill="#3b2f2b"/><circle cx="16" cy="16" r="3.5" fill="#433733" stroke="#5c504b" stroke-width="0.9"/><circle cx="16" cy="16" r="1.7" fill="#2b221f"/><path d="M15.1 15.6A1.0 1.0 0 0 1 15.8 15.0" fill="none" stroke="#f2eee6" stroke-width="0.8" stroke-linecap="round"/></svg>HypnoMix</span>
-<nav aria-label="Main"><button class="tab" data-daw hidden title="DAW: HypnoMix Studio (Arrangement, Session, Mixer, Review) on the HypnoMix Studio engine">Studio</button><button class="tab" data-view="home">Songs</button><button class="tab" data-view="create" title="Workshop: make new parts, textures and effects from your own song">Workshop</button><button class="tab" data-view="prefs">Preferences</button>
+<nav aria-label="Main"><button class="tab" data-daw hidden title="DAW: HypnoDAW (Arrangement, Session, Mixer, Review) on the HypnoDAW engine">Studio</button><button class="tab" data-view="home">Songs</button><button class="tab" data-view="create" title="Workshop: make new parts, textures and effects from your own song">Workshop</button><button class="tab" data-view="prefs">Preferences</button>
 <button class="tab" data-view="chat">Assistant</button><button class="tab" data-view="wiki">Wiki</button><button class="tab" data-view="teach" title="Teacher: make a song from scratch, step by step, in your DAW">Teacher</button><button class="tab" data-view="live">Live</button><button class="tab" data-view="tools">Tools</button><button class="tab" data-view="job" id="jobtab" hidden>Activity</button><button class="tab" data-setup title="How you work with HypnoMix: AI provider, keys, your DAW, teacher mode">Setup</button></nav>
 <button type="button" id="btnTheme" aria-label="Theme and color scheme" aria-haspopup="dialog" aria-expanded="false" title="Theme &amp; color scheme">Theme</button>
 <span class="live" id="live" role="status"></span></header>
@@ -317,7 +317,7 @@ function updateStudioBanner(st) {
   }
   host.hidden = false;
   const busy = ad.busy;
-  host.innerHTML = `<div class="prefs"><span><b>HypnoMix Studio</b> (built-in DAW add-on${ad.size_text ? ' · ' + esc(ad.size_text) : ''}${ad.beta ? ' · beta' : ''}) is ready to add.${busy ? ' Downloading now — see Setup for progress.' : ' Click to download and unlock the Studio tab.'}</span> <button type="button" data-setup="1">${busy ? 'View progress…' : 'Add HypnoMix Studio…'}</button></div>`;
+  host.innerHTML = `<div class="prefs"><span><b>HypnoDAW</b> (built-in DAW add-on${ad.size_text ? ' · ' + esc(ad.size_text) : ''}${ad.beta ? ' · beta' : ''}) is ready to add.${busy ? ' Downloading now — see Setup for progress.' : ' Click to download and unlock the Studio tab.'}</span> <button type="button" data-setup="1">${busy ? 'View progress…' : 'Add HypnoDAW…'}</button></div>`;
 }
 async function dawTab() {
   try {
@@ -376,7 +376,7 @@ async function refresh() {
     S.cmdRev = S.state.commands_rev;
     get('/api/commands').then(r => { S.commands = r.commands || []; if (S.view === 'tools') render(); }).catch(() => { S.cmdRev = ''; });
   }
-  // the Live pill is for a person who uses Live: a REAPER or HypnoMix Studio song on screen (or that DAW chosen in Setup) never sees "Live device not connected"
+  // the Live pill is for a person who uses Live: a REAPER or HypnoDAW song on screen (or that DAW chosen in Setup) never sees "Live device not connected"
   const rk = S.view === 'review' && S.review ? S.review.kind : '', noLive = rk ? (rk === 'rpp' || rk === 'ardour') : ['reaper', 'ardour', 'other'].includes(S.state.daw);
   const lv = $('#live'), lt = S.state.live ? '<b aria-hidden="true">●</b> Live device connected' : noLive ? '' : 'Live device not connected';
   if (lv.dataset.t !== lt) { lv.dataset.t = lt; lv.innerHTML = lt; lv.hidden = !lt; }            // only when it changes: a screen reader is not told every second
@@ -385,7 +385,7 @@ async function refresh() {
 }
 
 // ---------------------------------------------------------------- home
-const KIND_WORD = {als:'Live set', rpp:'REAPER project', ardour:'HypnoMix Studio session', folder:'folder of recordings', file:'audio file'};
+const KIND_WORD = {als:'Live set', rpp:'REAPER project', ardour:'HypnoDAW session', folder:'folder of recordings', file:'audio file'};
 const AUDIO_FILE_RE = /\.(wav|wave|bwf|aif|aiff|aifc|flac|mp3|ogg|oga|caf|w64|rf64|m4a|m4b|m4p|aac|opus|wma|alac|mp4|mov|webm|amr|ac3|wv|ape|mpc|mka)$/i;
 function songCard(s) {
   const tags = [];
@@ -408,7 +408,7 @@ function homeView() {
   ${st.unanswered ? `<div class="prefs">${st.unanswered} preference question(s) not answered yet. <button data-view="prefs">Answer them</button> so the review starts from how you work.</div>` : ''}
   <div class="card firstpass-drop" id="firstpass">
     <div class="drop-banner" aria-hidden="true">Drop any audio file, DAW project, or folder here</div>
-    <div class="row"><label>Song</label><span class="path">${esc(f.source) || 'a Live set (.als), REAPER project (.rpp), HypnoMix Studio session (.ardour), a folder of stems, or any audio file (.wav, .m4a, .mp3, .flac, .aiff, .aac, .ogg, .opus, etc.)'}</span>
+    <div class="row"><label>Song</label><span class="path">${esc(f.source) || 'a Live set (.als), REAPER project (.rpp), HypnoDAW session (.ardour), a folder of stems, or any audio file (.wav, .m4a, .mp3, .flac, .aiff, .aac, .ogg, .opus, etc.)'}</span>
       ${ch ? '<button data-pick="source:song">Choose project…</button><button data-pick="source:audio">Choose audio file…</button><button data-pick="source:folder">Choose folder…</button>' : ''}</div>
     <div class="row"><label for="src">Path</label><input type="text" id="src" placeholder="paste a path, or drop any audio file or project onto this card" value="${esc(f.source)}"></div>
     <div class="row"><label for="mixp">Bounce of the mix <span class="note">(optional)</span></label><input type="text" id="mixp" data-form="mix" placeholder="paste its path: adds loudness, release checks and the key" value="${esc(f.mix)}">${ch ? '<button data-pick="mix:audio">Choose…</button>' : ''}${f.mix ? '<button data-clear="mix">Clear</button>' : ''}</div>
@@ -421,7 +421,7 @@ function homeView() {
       const isLive = /\.als$/i.test(src), isReaper = /\.rpp$/i.test(src);
       const isStudio = /\.ardour$/i.test(src) || (Boolean(src) && !/\.[a-z0-9]{2,5}$/i.test(src));
       if (!isLive && !isReaper && !isStudio) return '';
-      const lbl = isReaper ? 'REAPER plug-ins' : isLive ? 'Live devices' : 'HypnoMix Studio plug-ins';
+      const lbl = isReaper ? 'REAPER plug-ins' : isLive ? 'Live devices' : 'HypnoDAW plug-ins';
       const note = isReaper ? 'project with the HypnoMix plug-ins (a probe on every track, HypnoMix Main on the master)'
         : isLive ? 'set with the HypnoMix devices on every track (probes, the review device, HypnomixMain on Main)'
         : 'session with the HypnoMix default plug-ins on every track and Main (ACE EQ, ACE Compressor, HypnoMix Limiter)';
@@ -704,7 +704,7 @@ window.addEventListener('storage', e => {
     _syncThemePop();
   }
 });
-const OPTION_WORDS = {live: 'Ableton Live', reaper: 'REAPER', ardour: 'HypnoMix Studio', other: 'Another DAW'};      // the stored words for the DAW question, as people say them
+const OPTION_WORDS = {live: 'Ableton Live', reaper: 'REAPER', ardour: 'HypnoDAW', other: 'Another DAW'};      // the stored words for the DAW question, as people say them
 const optWord = (key, o) => key === 'tools.daw' && OPTION_WORDS[o] ? OPTION_WORDS[o] : String(o);
 const plainText = s => String(s == null ? '' : s).replace(' (live = Ableton Live, reaper = REAPER, ardour = HypnoMix Studio, other)', '').replace(' (they see it in `hypnomix prefs`)', ' (they can read your answers)').replace(' (the review page\'s own explanations are switched with review.teach)', ' (the review page has its own on / off for its explanations)').replace('`fix` refuses them by default', 'fixing refuses them by default').replace('`hypnomix plugins --save` fills it in', 'the plugins tool in Tools can fill it in');
 async function prefsView() {
@@ -720,9 +720,9 @@ async function prefsView() {
       : `<input type="text" id="${id}" data-pref="${esc(q.key)}" value="${esc(v)}"${q.hint ? ` placeholder="${esc(q.hint)}"` : ''} aria-describedby="${id}-why">`;
     return `<div class="row" style="align-items:flex-start"><label for="${id}" style="min-width:100%;color:var(--ink)">${esc(plainText(q.ask))}</label>${field}<p class="note" id="${id}-why" style="min-width:100%;margin:0">${esc(plainText(q.why))}</p></div>`;
   }).join('')}
-  <div class="row"><label for="pf-theme" style="min-width:100%;color:var(--ink)">Theme</label><select id="pf-theme"><option value="">Follow this computer</option>${THEMES.map(x => `<option value="${x.id}" ${themePref() === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
-  <div class="row"><label for="pf-scheme" style="min-width:100%;color:var(--ink)">Accent color scheme</label><select id="pf-scheme">${SCHEMES.map(x => `<option value="${x.id}" ${schemePref() === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies cleanly to any theme, here and in HypnoMix Studio.</p></div>
-  <div class="row"><label for="pf-scale" style="min-width:100%;color:var(--ink)">UI zoom</label><select id="pf-scale">${UI_ZOOMS.map(z => `<option value="${z.pct}" ${zoomPref() === z.pct ? 'selected' : ''}>${esc(z.name)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoMix Studio. Kept in this browser only.</p></div>
+  <div class="row"><label for="pf-theme" style="min-width:100%;color:var(--ink)">Theme</label><select id="pf-theme"><option value="">Follow this computer</option>${THEMES.map(x => `<option value="${x.id}" ${themePref() === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoDAW. Kept in this browser only.</p></div>
+  <div class="row"><label for="pf-scheme" style="min-width:100%;color:var(--ink)">Accent color scheme</label><select id="pf-scheme">${SCHEMES.map(x => `<option value="${x.id}" ${schemePref() === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies cleanly to any theme, here and in HypnoDAW.</p></div>
+  <div class="row"><label for="pf-scale" style="min-width:100%;color:var(--ink)">UI zoom</label><select id="pf-scale">${UI_ZOOMS.map(z => `<option value="${z.pct}" ${zoomPref() === z.pct ? 'selected' : ''}>${esc(z.name)}</option>`).join('')}</select><p class="note" style="min-width:100%;margin:0">Applies at once, here and in HypnoDAW. Kept in this browser only.</p></div>
   <div class="row"><button class="primary" id="saveprefs">Save</button><span class="note" id="saved" role="status"></span></div></div>`;
 }
 

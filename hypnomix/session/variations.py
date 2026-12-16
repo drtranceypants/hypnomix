@@ -158,12 +158,16 @@ def features(path):
     """Per-file: mono audio at 22.05 kHz, chroma and onset strength (frames), loudness per frame."""
     if path not in _feat:
         y, sr = B.load(path)
-        m = librosa.resample(y.mean(1), orig_sr=sr, target_sr=B.SR_B) if sr != B.SR_B else y.mean(1)
+        m = B.to_sr_b(B.mono_of(y), sr)                  # contiguous float32, no NaN: what librosa's numba code expects
+        dur = len(m) / B.SR_B
+        if len(m) < 2048:                                 # a very short (or empty) file: pad so every feature has a frame
+            m = np.pad(m, (0, 2048 - len(m)))
         hop = 512
         chroma = librosa.feature.chroma_cqt(y=m, sr=B.SR_B, hop_length=hop) if len(m) > 4096 else np.zeros((12, 1))
         env = librosa.onset.onset_strength(y=m, sr=B.SR_B, hop_length=hop)
         rms = librosa.feature.rms(y=m, frame_length=2048, hop_length=hop)[0]
-        _feat[path] = dict(dur=len(m) / B.SR_B, chroma=chroma, env=env, rms=rms, fps=B.SR_B / hop)
+        chroma = np.nan_to_num(chroma) if chroma.size else np.zeros((12, 1))
+        _feat[path] = dict(dur=dur, chroma=chroma, env=np.nan_to_num(env), rms=np.nan_to_num(rms), fps=B.SR_B / hop)
     return _feat[path]
 
 

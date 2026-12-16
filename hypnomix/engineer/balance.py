@@ -33,7 +33,7 @@ Usage:
                                                           with its fader move baked in, plus a trial mix)
     hypnomix balance STEMS_DIR --render [--out DIR]       render every proposed move at once, into new files
 """
-import argparse, json, sys, time
+import argparse, json, math, sys, time
 from pathlib import Path
 
 import numpy as np
@@ -50,7 +50,7 @@ def measure(folder):
     """-> (stems [(name, y)], sr, rows {name: dict(role, how, lufs)})."""
     stems, sr = masking.load_stems_saying(folder, lazy=True)       # a big folder stays on disk, one stem in memory at a time
     if not stems:
-        raise SystemExit(f"no audio files in {folder}")
+        raise SystemExit(f"no audio files with sound in {folder}")     # silent bounces are files too: say which it is
     cls = roles.classify_all(stems, sr)
     rows = {n: dict(role=cls[n][0], how=cls[n][1], lufs=round(float(dsp.active_lufs(y, sr)), 1)) for n, y in stems}
     return stems, sr, rows
@@ -286,7 +286,16 @@ def main(argv=None):
     if a.render or a.only or a.plan:
         check_out(a.plan if isinstance(a.plan, str) else a.out)  # an unwritable folder ends here, not after the render
     if a.only:
-        gains = json.loads(Path(a.only).read_text(encoding="utf-8", errors="replace"))
+        try:                                             # a plan cut short or typed by hand: one sentence
+            gains = json.loads(Path(a.only).read_text(encoding="utf-8-sig", errors="replace"))
+        except OSError as e:
+            sys.exit(f"can't read --only {a.only}: {(e.strerror or str(e)).lower()}")
+        except ValueError:
+            gains = None
+        if not (isinstance(gains, dict) and gains and all(
+                isinstance(k, str) and isinstance(g, (int, float)) and not isinstance(g, bool) and math.isfinite(g)
+                for k, g in gains.items())):
+            sys.exit(f'--only {a.only}: expected JSON like {{"Lead Vocal": -1.5, "Bass": 1.0}} (stem name: dB)')
         od = out_at(a.out, "balance", folder.resolve().name)
         files = render(folder, gains, od)
         print(f"{len(files) - 1} moved stem(s) written to {od}")

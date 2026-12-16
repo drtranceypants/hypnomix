@@ -21,9 +21,12 @@ def render(path, outdir):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from hypnomix.core import dsp
-    data, sr = dsp.load(path)                 # the checked loader: a broken file ends in one sentence
-    mono = data.mean(axis=1).astype(np.float32)
-    data = data.astype(np.float32)            # half the memory while the plots are made (16/24-bit audio fits it exactly)
+    # the checked loader (a broken file ends in one sentence), read as float32 from the start: half the memory while
+    # the plots are made and no float64 copy of the song on the way (16/24-bit audio fits float32 exactly)
+    data, sr = dsp.load(path, dtype=np.float32)
+    mono = np.empty(len(data), dtype=np.float32)
+    for i in range(0, len(data), 1 << 20):    # the mono sum in float64 a stretch at a time: the same samples as before
+        mono[i:i + (1 << 20)] = data[i:i + (1 << 20)].mean(axis=1, dtype=np.float64)
     y = librosa.resample(mono, orig_sr=sr, target_sr=22050); sr2 = 22050
 
     fig, ax = plt.subplots(3, 1, figsize=(16, 11), gridspec_kw={"height_ratios": [3, 1, 1.4]})

@@ -181,7 +181,10 @@ def run_one(python, env, label, argv, ok_codes, home, timeout, cwd):
                            stdin=subprocess.DEVNULL, cwd=str(cwd))      # cwd: commands write ./hypnomix-out
         code, out = r.returncode, (r.stdout or "") + "\n" + (r.stderr or "")
     except subprocess.TimeoutExpired as e:
-        code, out = "timeout", "%s\n%s" % (e.stdout or "", e.stderr or "")
+        # on a timeout the output caught so far comes back as bytes even with text=True: decode it, so the tail and the
+        # traceback check read lines, not a b'...' repr
+        txt = lambda v: v.decode("utf-8", "replace") if isinstance(v, bytes) else (v or "")
+        code, out = "timeout", "%s\n%s" % (txt(e.stdout), txt(e.stderr))
     dt = time.time() - t0
     why = None
     if "Traceback (most recent call last)" in out:
@@ -202,7 +205,8 @@ def main(argv=None):
     ap.add_argument("--require-rubberband", action="store_true",
                     help="fail (instead of skip) a command that stops because Rubber Band is not installed")
     a = ap.parse_args(argv)
-    python = os.path.abspath(a.python) if os.sep in a.python else a.python   # the commands run in a temp folder
+    # the commands run in a temp folder: a path (with \\ or, on Windows, /) is made absolute; a bare name stays on PATH
+    python = os.path.abspath(a.python) if (os.sep in a.python or (os.altsep and os.altsep in a.python)) else a.python
     tmp = Path(tempfile.mkdtemp(prefix="hypnomix-smoke-"))
     home = tmp / "hm"
     env = dict(os.environ)

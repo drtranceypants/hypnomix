@@ -246,9 +246,18 @@ def __getattr__(name):                       # `voices.CACHE` / `voices.STYLE` s
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+HX_TIMEOUT = 3600        # seconds one `hypnomix name` / `hypnomix render` of a finished song may take
+
+
 def _hx(*args):
     import subprocess, sys as _s
-    r = subprocess.run([_s.executable, "-m", "hypnomix.cli", *map(str, args)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    from hypnomix.core.tools import no_window_kwargs
+    try:                                         # no keyboard input, no console window on Windows, never left for ever
+        r = subprocess.run([_s.executable, "-m", "hypnomix.cli", *map(str, args)], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=HX_TIMEOUT,
+                           **no_window_kwargs())
+    except subprocess.TimeoutExpired:            # run() has already stopped it
+        return 124, f"hypnomix {args[0] if args else ''} did not finish in {HX_TIMEOUT // 60} minutes, so it was stopped"
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
@@ -465,10 +474,16 @@ def write_volume(set_path, out_path, gains, win_s, tempo, ramp_s=0.25):
     return changed
 
 
+def _workers(n):
+    """Worker processes for n stems: one each, up to 8, and never more than the computer has cores (each holds a whole
+    stem in memory; more workers than cores only made a small computer swap)."""
+    return max(1, min(8, int(n), os.cpu_count() or 1))
+
+
 def balance(a):
     from hypnomix.core import dsp                # bound before the branches below import it again
     win_s = a.window or ((60.0 / a.bpm) * a.bar_beats if a.bpm else 2.0)
-    with ProcessPoolExecutor(min(8, len(a.stems))) as ex:
+    with ProcessPoolExecutor(_workers(len(a.stems))) as ex:
         res = list(ex.map(measure, a.stems, [win_s] * len(a.stems)))
     names = [r[0] for r in res]
     nwin = max(len(r[1]) for r in res)
@@ -488,11 +503,16 @@ def balance(a):
     if not a.anchor:
         question(names, levels, pitches, win_s)
         return
+    picked = []                                  # the shared lead rule's answer, worked out once
+
+    def shared_lead():
+        if not picked:
+            from hypnomix.engineer.roles import pick_lead
+            picked.append(pick_lead([(n, dsp.load(p, 22050)[0]) for n, p in zip(names, a.stems)], 22050))
+        return picked[0]
     anchor = a.anchor
     if anchor == "lead":
-        from hypnomix.core import dsp
-        from hypnomix.engineer.roles import pick_lead
-        anchor = pick_lead([(n, dsp.load(p, 22050)[0]) for n, p in zip(names, a.stems)], 22050)
+        anchor = shared_lead()
         print(f"lead (shared rule): {anchor}")
     elif anchor not in ("lowest", "highest") and anchor not in names:
         raise SystemExit(f"--anchor {anchor!r}: not one of the parts ({', '.join(names)}), lead, lowest or highest")
@@ -501,9 +521,7 @@ def balance(a):
         raise SystemExit(f"--lead {a.lead!r}: not one of the parts ({', '.join(names)})")
     lead = a.lead
     if lead is None:
-        from hypnomix.core import dsp
-        from hypnomix.engineer.roles import pick_lead
-        lead = pick_lead([(n, dsp.load(p, 22050)[0]) for n, p in zip(names, a.stems)], 22050)
+        lead = shared_lead()                     # (with --anchor lead every stem used to be read and scored twice)
     print(f"lead: {lead} (never turned down" + (f"; every other part kept at least {a.lead_margin:g} dB under it where "
                                                  f"both sing)" if a.lead_margin > 0 else ")"))
     if a.root_step is not None:
@@ -526,12 +544,12 @@ def balance(a):
         env = np.pad(env, (0, max(0, L - len(env))), constant_values=1.0)
         k = int(0.25 * sr)
         env = uniform_filter1d(env, max(1, k), mode="nearest")[:L]          # 250 ms ramps, O(n)
-        y, _ = dsp.load(path)
-        sf.write(str(od / f"{n} (balanced).wav"), (y * env[:len(y), None]).astype(np.float32), sr, subtype="FLOAT")
+        y, _ = dsp.load(path, dtype=np.float32)  # written as 32-bit float: read as that (the gain is still applied
+        sf.write(str(od / f"{n} (balanced).wav"), (y * env[:len(y), None]).astype(np.float32), sr, subtype="FLOAT")   # in double precision)
     settings = dict(anchor=anchor, reduce=a.reduce, above_db=a.above_db, below_db=a.below_db, spread=a.spread,
                     max_cut=a.max_cut, tolerance=a.tolerance, lead=lead, lead_margin=a.lead_margin,
                     root_step=a.root_step, upper_step=a.upper_step, window_s=win_s)
-    json.dump(dict(settings=settings, summary=summary, windows=rows), open(str(od / "balance.json"), "w", encoding="utf-8"), indent=1)
+    (od / "balance.json").write_text(json.dumps(dict(settings=settings, summary=summary, windows=rows), indent=1), encoding="utf-8")
     fixed = sum(1 for r in rows if any(p["cut"] < -0.05 for p in r["parts"]))
     same = sum(1 for r in rows if r.get("harmonies_same_level"))
     if same:
@@ -544,7 +562,7 @@ def balance(a):
     print(f"spacing {'as heard (after each chain)' if a.set else 'as measured'}: before {fmt(b4)}; after {fmt(af)}"
           + (f" (targets: {a.root_step:g} / {a.upper_step if a.upper_step is not None else a.root_step:g})" if a.root_step else ""))
     settings["achieved"] = dict(before=b4, after=af)
-    json.dump(dict(settings=settings, summary=summary, windows=rows), open(str(od / "balance.json"), "w", encoding="utf-8"), indent=1)
+    (od / "balance.json").write_text(json.dumps(dict(settings=settings, summary=summary, windows=rows), indent=1), encoding="utf-8")
     if a.apply_set:
         import gzip, xml.etree.ElementTree as ET
         tempo = float(ET.fromstring(read_gz(a.set)).find(".//Tempo/Manual").get("Value"))
@@ -663,7 +681,7 @@ def main():
                   f"that edge (no step asked for)")
         balance(a)
         return
-    with ProcessPoolExecutor(min(8, len(a.stems))) as ex:
+    with ProcessPoolExecutor(_workers(len(a.stems))) as ex:
         res = list(ex.map(phrases_of, a.stems, [a.min_gap] * len(a.stems), [a.min_len] * len(a.stems)))
     sr = res[0][2]; L = max(r[3] for r in res)
     P = [dict(p, src=name) for name, ph, _, _ in res for p in ph if p["hz"]]
@@ -704,7 +722,8 @@ def main():
             if labels[i] == labels[i - 1]: continue
             c = cuts[i]; s0, s1 = max(0, c - f), min(L, c + f); r = np.linspace(0, 1, s1 - s0)
             w[:, s0:s1] = 0; w[labels[i - 1], s0:s1] = 1 - r; w[labels[i], s0:s1] = r
-        voices += w[:, :, None] * y[None]
+        for v in range(nv):                      # one voice at a time: the same numbers, without a double-precision
+            voices[v] += w[v][:, None] * y       # copy of every voice at once
     od = out_at(a.out, "voices", os.path.basename(os.path.dirname(os.path.abspath(a.stems[0]))) or "stems")
     for v in range(nv):
         sf.write(str(od / f"Voice {v + 1}.wav"), voices[v], sr, subtype="FLOAT")
@@ -716,7 +735,7 @@ def main():
     err = np.abs(voices.sum(0) - tot).max()
     rep = [{"start": p["start"], "end": p["end"], "src": p["src"], "note": librosa.hz_to_note(p["hz"]),
             "voice": p["voice"] + 1, "sings_with": len(p["with"])} for p in P]
-    json.dump({"voices": nv, "phrases": rep, "max_sum_error": float(err)}, open(str(od / "voices.json"), "w", encoding="utf-8"), indent=1)
+    (od / "voices.json").write_text(json.dumps({"voices": nv, "phrases": rep, "max_sum_error": float(err)}, indent=1), encoding="utf-8")
     print(f"{len(P)} phrases -> {nv} voices; voices sum to the original within {20 * np.log10(err + 1e-12):.0f} dBFS")
     for v in range(nv):
         ps = [p for p in P if p["voice"] == v]

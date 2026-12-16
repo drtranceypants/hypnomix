@@ -5,6 +5,7 @@ new file of the same length (Samples/Tuned/…), and in a NEW set the comp clips
 it. The comp itself stays as it was: every clip's position, edges, fades, warp markers, gain and envelopes are
 untouched, so the vocal still plays the person's own comp natively in Live. No rendered copy of the track is made.
 """
+import math
 import os
 from pathlib import Path
 
@@ -14,7 +15,9 @@ LANE = "./DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"
 
 
 def find_track(root, name):
-    return next((t for t in root.find(".//Tracks") if t.tag == "AudioTrack" and v(t, "./Name/EffectiveName") == name), None)
+    tracks = root.find(".//Tracks")
+    return next((t for t in (tracks if tracks is not None else ())
+                 if t.tag == "AudioTrack" and v(t, "./Name/EffectiveName") == name), None)
 
 
 def track_sources(root, name, als):
@@ -25,7 +28,14 @@ def track_sources(root, name, als):
     for c in (list(lane) if lane is not None else []):
         if c.tag != "AudioClip" or v(c, "./Disabled") == "true":
             continue
-        out.setdefault(Path(clip_source(c, als, None)).resolve(), []).append(c)
+        src = clip_source(c, als, None)
+        if not src:
+            continue                        # a clip with no file behind it has no take to process
+        try:
+            key = Path(src).resolve()
+        except (OSError, RuntimeError):     # a link that loops, a name the system refuses
+            key = Path(src).absolute()
+        out.setdefault(key, []).append(c)
     return out
 
 
@@ -93,13 +103,30 @@ def song_spans(clip, tempo, step_s=0.25):
     """[(song_t0, song_t1, src_t0, src_t1)] in seconds: where this arrangement clip plays which part of its take.
     Warped clips follow their warp markers (cut into `step_s` pieces); unwarped clips map one to one."""
     import numpy as np
-    bps = tempo / 60.0
-    f = lambda path, d=0.0: float(v(clip, path) or d)
-    cs, ce, ls, sr_ = f("./CurrentStart"), f("./CurrentEnd"), f("./Loop/LoopStart"), f("./Loop/StartRelative")
+    try:
+        bps = float(tempo) / 60.0
+        f = lambda path, d=0.0: float(v(clip, path) or d)
+        cs, ce, ls, sr_ = f("./CurrentStart"), f("./CurrentEnd"), f("./Loop/LoopStart"), f("./Loop/StartRelative")
+    except (TypeError, ValueError):
+        return []
+    # A damaged clip (a position that is not a number) or a set with no usable tempo has no place in the song: no
+    # spans, rather than a division by zero or a loop that never ends.
+    if not all(math.isfinite(z) for z in (bps, cs, ce, ls, sr_)) or bps <= 0:
+        return []
+    if not (step_s and step_s > 0):
+        step_s = 0.25
     if v(clip, "./IsWarped") != "true":
         r0 = ls + sr_
         return [(cs / bps, ce / bps, r0, r0 + (ce - cs) / bps)]
-    wm = sorted((float(m.get("BeatTime")), float(m.get("SecTime"))) for m in clip.findall("./WarpMarkers/WarpMarker"))
+    wm = {}
+    for m in clip.findall("./WarpMarkers/WarpMarker"):
+        try:
+            b, s = float(m.get("BeatTime")), float(m.get("SecTime"))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(b) and math.isfinite(s):
+            wm.setdefault(b, s)                         # two markers on one beat: the first one stands
+    wm = sorted(wm.items())
     if len(wm) < 2:
         r0 = (ls + sr_) / bps
         return [(cs / bps, ce / bps, r0, r0 + (ce - cs) / bps)]
@@ -108,9 +135,9 @@ def song_spans(clip, tempo, step_s=0.25):
     def src(beat_in_clip):
         b = ls + sr_ + beat_in_clip
         if b < mb[0]:
-            return ms[0] + (b - mb[0]) * (ms[1] - ms[0]) / (mb[1] - mb[0])
+            return float(ms[0] + (b - mb[0]) * (ms[1] - ms[0]) / (mb[1] - mb[0]))
         if b > mb[-1]:
-            return ms[-1] + (b - mb[-1]) * (ms[-1] - ms[-2]) / (mb[-1] - mb[-2])
+            return float(ms[-1] + (b - mb[-1]) * (ms[-1] - ms[-2]) / (mb[-1] - mb[-2]))
         return float(np.interp(b, mb, ms))
     out, t = [], cs / bps
     while t < ce / bps - 1e-6:

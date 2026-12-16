@@ -243,13 +243,26 @@ def _vlq(data, i):
 def read_midi(path):
     """Minimal .mid reader: returns (notes in beats as (pitch, start, dur, vel), ppq, first tempo us/beat)."""
     data = Path(path).read_bytes()
-    if data[:4] != b"MThd":
+    if data[:4] != b"MThd" or len(data) < 14:
         raise ValueError("not a MIDI file")
     ppq = struct.unpack(">H", data[12:14])[0]
     if ppq & 0x8000:
         raise ValueError("SMPTE time division is not supported")
+    if not ppq:                         # every note time is ticks / ppq
+        raise ValueError("the MIDI file gives 0 ticks per beat")
     i = 8 + struct.unpack(">I", data[4:8])[0]
-    notes, tempo = [], None
+    notes = []
+    try:
+        tempo = _read_tracks(data, i, ppq, notes)
+    except IndexError:                  # a track that says it is longer than the file: cut off while copying
+        raise ValueError("the MIDI file is cut off (a track ends before its stated length)") from None
+    notes.sort(key=lambda n: (n[1], n[0]))
+    return notes, ppq, tempo or 500000
+
+
+def _read_tracks(data, i, ppq, notes):
+    """Every track's notes appended to `notes`; returns the first set-tempo (us per beat) or None."""
+    tempo = None
     while i + 8 <= len(data):
         if data[i:i + 4] != b"MTrk":
             break
@@ -286,8 +299,7 @@ def read_midi(path):
                     t0, vel = on[key].pop(0)
                     notes.append((a, t0 / ppq, (t - t0) / ppq, vel))
         i = end
-    notes.sort(key=lambda n: (n[1], n[0]))
-    return notes, ppq, tempo or 500000
+    return tempo
 
 
 def _put_vlq(v):
@@ -338,9 +350,10 @@ def main(argv=None):
             write_midi(a.out, r["notes"], ppq, tempo)
             print("wrote", a.out)
         return 0
-    if not a.bpm:
-        ap.error("--bpm is required for audio")
-    y, sr = sf.read(str(f), always_2d=True)
+    if not a.bpm or not a.bpm > 0:
+        ap.error("--bpm is required for audio (a tempo above 0)")
+    # float32: half the memory of float64, and exact for 16/24-bit and float32 files (the cut is written as float32)
+    y, sr = sf.read(str(f), always_2d=True, dtype="float32")
     bar_s = a.bpb * 60.0 / a.bpm
     start_s = a.downbeat + (a.bar - 1) * bar_s
     end_s = start_s + a.bars * bar_s

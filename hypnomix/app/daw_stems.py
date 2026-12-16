@@ -4,10 +4,18 @@ Provides HTTP handlers for ``POST /api/daw/separate-stems`` and
 ``GET /api/daw/separate-stems/status?job_id=...`` so an audio clip on the
 timeline can be split into non-destructive WAV stems (4-stem, 6-stem, or
 Vocals/Instrumental) without ever modifying or overwriting the source audio.
+
+A running split can be stopped with ``POST /api/daw/separate-stems/cancel``
+(also ``POST /api/daw/stems/cancel``) and ``{"job_id": ...}``, and every split
+has a safety time limit (``HYPNOMIX_STEMS_TIMEOUT_S``, default 45 minutes), so
+a model that hangs (an older Intel Mac, a stuck download) never leaves the user
+waiting forever. The job is finished as an error at once; the model's thread is
+told to stop and removes whatever it wrote when it next gets a say.
 """
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import secrets
 import shutil
@@ -92,8 +100,40 @@ AUDIO_EXTENSIONS: frozenset[str] = frozenset({
 MAX_PATH_LEN = 4096
 MAX_JOBS = 64
 
+# Safety time limit for one split (seconds). Demucs on an older Intel Mac takes
+# a few minutes per song; 45 minutes means something is stuck.
+DEFAULT_TIMEOUT_S = 45 * 60.0
+MIN_TIMEOUT_S = 1.0
+MAX_TIMEOUT_S = 6 * 3600.0
+CANCELLED_MESSAGE = "Stem separation was cancelled."
+
 _JOBS: dict[str, dict[str, Any]] = {}
 _JOBS_LOCK = threading.Lock()
+# job id -> the stop signal its worker checks between steps (never in a snapshot)
+_CANCEL_EVENTS: dict[str, threading.Event] = {}
+
+
+def separation_timeout_s(raw: Any = None) -> float:
+    """The time limit for one split: `raw` if given, else HYPNOMIX_STEMS_TIMEOUT_S, else the default; clamped."""
+    if raw is None:
+        raw = os.environ.get("HYPNOMIX_STEMS_TIMEOUT_S")
+    try:
+        val = float(raw) if raw not in (None, "") else DEFAULT_TIMEOUT_S
+    except (TypeError, ValueError):
+        val = DEFAULT_TIMEOUT_S
+    if val != val or val <= 0:  # NaN or nonsense: the default
+        val = DEFAULT_TIMEOUT_S
+    return max(MIN_TIMEOUT_S, min(MAX_TIMEOUT_S, val))
+
+
+def _timeout_message(timeout_s: float) -> str:
+    if timeout_s >= 60:
+        mins = int(round(timeout_s / 60.0))
+        span = f"{mins} minute{'s' if mins != 1 else ''}"
+    else:
+        span = f"{int(round(timeout_s))} seconds"
+    return (f"Stem separation took longer than {span} and was stopped. "
+            "Try a shorter clip or the Vocals / Instrumental mode.")
 
 
 class PathValidationError(ValueError):
@@ -488,11 +528,15 @@ def run_separation(
     output_base: str | Path | None = None,
     clip_name: str | None = None,
     progress_cb: Callable[[float, str], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Synchronously run AI stem separation into a new non-destructive folder.
 
     Never raises for missing ML extras or runtime model failures; instead returns
     a clean dict with ``status == "error"`` and a plain-English ``error`` message.
+    When `cancel_event` is set (the user cancelled, or the time limit ran out)
+    the run stops at its next step, removes the folder it made and returns a
+    ``cancelled`` error.
     """
     if mode not in STEM_MODES:
         raise ValueError(f"unsupported stem mode {mode!r}; expected one of {tuple(STEM_MODES)}")
@@ -517,6 +561,29 @@ def run_separation(
 
     model_used = STEM_MODES[mode]["model"]
     fallback_used = False
+
+    def _stopped() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
+    def _cancelled(progress: float, created: bool) -> dict[str, Any]:
+        if created:
+            _cleanup_failed_dir(out_dir, True)
+        return {
+            "ok": False,
+            "status": "error",
+            "progress": progress,
+            "mode": mode,
+            "model": model_used,
+            "source_path": str(resolved_src),
+            "output_dir": str(out_dir),
+            "stems": [],
+            "error": CANCELLED_MESSAGE,
+            "missing_ml": False,
+            "cancelled": True,
+        }
+
+    if _stopped():
+        return _cancelled(0.0, False)
     _report(0.15, "running")
 
     try:
@@ -535,6 +602,8 @@ def run_separation(
             "missing_ml": True,
         }
 
+    if _stopped():
+        return _cancelled(0.15, False)
     # Only a folder this call created may be removed again after a failure.
     created_here = not out_dir.exists()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -561,6 +630,8 @@ def run_separation(
             "missing_ml": True,
         }
     except Exception as exc:
+        if _stopped():
+            return _cancelled(0.3, created_here)
         # 2-stem fallback for vocals mode if bs_roformer is unavailable.
         if mode == "vocals":
             try:
@@ -628,6 +699,10 @@ def run_separation(
                 "missing_ml": False,
             }
 
+    if _stopped():
+        # The model came back after the job was cancelled or timed out: its
+        # stems are not wanted, so nothing is left behind.
+        return _cancelled(0.85, created_here)
     _report(0.85, "running")
     stems = _package_stems(raw_out, mode=mode, clip_label=clip_label)
     if not stems:
@@ -721,6 +796,7 @@ def _prune_old_jobs_locked() -> None:
     finished.sort()
     for _, jid in finished[: max(0, len(_JOBS) - MAX_JOBS)]:
         _JOBS.pop(jid, None)
+        _CANCEL_EVENTS.pop(jid, None)
 
 
 def start_separation_job(
@@ -730,8 +806,14 @@ def start_separation_job(
     output_base: str | Path | None = None,
     clip_name: str | None = None,
     sync: bool = False,
+    timeout_s: float | None = None,
 ) -> dict[str, Any]:
-    """Create and run (async background thread or sync) a stem separation job."""
+    """Create and run (async background thread or sync) a stem separation job.
+
+    The job can be stopped with :func:`cancel_job`; past its time limit
+    (`timeout_s`, see :func:`separation_timeout_s`) it is finished as an error
+    on its own, so a hung model never blocks the user.
+    """
     if mode not in STEM_MODES:
         raise PathValidationError(f"unsupported mode {mode!r}; expected one of {', '.join(STEM_MODES)}")
 
@@ -739,6 +821,8 @@ def start_separation_job(
     resolved_src = resolve_audio_path(src_path, session_dir=sdir)
     job_id = secrets.token_hex(8)
     now = time.time()
+    limit_s = separation_timeout_s(timeout_s)
+    cancel_event = threading.Event()
 
     job_record: dict[str, Any] = {
         "ok": True,
@@ -754,10 +838,22 @@ def start_separation_job(
         "missing_ml": False,
         "started_at": now,
         "finished_at": None,
+        "cancelled": False,
+        "timed_out": False,
+        "timeout_s": limit_s,
     }
     with _JOBS_LOCK:
         _JOBS[job_id] = job_record
+        _CANCEL_EVENTS[job_id] = cancel_event
         _prune_old_jobs_locked()
+
+    def _expire() -> None:
+        # The safety limit: finish the job as an error now and tell the model's
+        # thread to stop (it removes its files when it next gets a say).
+        _stop_job(job_record, cancel_event, timed_out=True)
+
+    watchdog = threading.Timer(limit_s, _expire)
+    watchdog.daemon = True
 
     def _progress(val: float, state: str) -> None:
         # Progress reports never finish a job. Only the worker below marks it
@@ -779,10 +875,13 @@ def start_separation_job(
 
     def _worker() -> None:
         with _JOBS_LOCK:
-            cur = _JOBS.get(job_id)
-            if cur is not None:
-                cur["status"] = "running"
-                cur["progress"] = max(float(cur.get("progress") or 0.0), 0.1)
+            if job_record.get("status") == "queued":
+                job_record["status"] = "running"
+                job_record["progress"] = max(float(job_record.get("progress") or 0.0), 0.1)
+        try:
+            watchdog.start()
+        except RuntimeError:
+            pass  # no thread for the timer: the job still runs, only without the limit
         try:
             res = run_separation(
                 resolved_src,
@@ -791,6 +890,7 @@ def start_separation_job(
                 output_base=output_base,
                 clip_name=clip_name,
                 progress_cb=_progress,
+                cancel_event=cancel_event,
             )
             res = dict(res) if isinstance(res, dict) else {}
             stems = [dict(s) for s in (res.get("stems") or []) if isinstance(s, dict)]
@@ -806,17 +906,25 @@ def start_separation_job(
                 res["error"] = res.get("error") or "Stem separation stopped before it finished."
             with _JOBS_LOCK:
                 # One locked update: the stem list and the final status land
-                # together.
-                job_record.update(res)
-                job_record["job_id"] = job_id
-                job_record["finished_at"] = time.time()
+                # together. A job already cancelled or timed out keeps that
+                # answer: a late result never brings it back.
+                if not (job_record.get("cancelled") or job_record.get("timed_out")):
+                    job_record.update(res)
+                    job_record["job_id"] = job_id
+                    job_record["finished_at"] = time.time()
         except (Exception, SystemExit) as exc:
             with _JOBS_LOCK:
-                job_record["ok"] = False
-                job_record["status"] = "error"
-                job_record["stems"] = []
-                job_record["error"] = f"Stem separation error: {exc}"
-                job_record["finished_at"] = time.time()
+                if not (job_record.get("cancelled") or job_record.get("timed_out")):
+                    job_record["ok"] = False
+                    job_record["status"] = "error"
+                    job_record["stems"] = []
+                    job_record["error"] = f"Stem separation error: {exc}"
+                    job_record["finished_at"] = time.time()
+        finally:
+            watchdog.cancel()
+            with _JOBS_LOCK:
+                if _CANCEL_EVENTS.get(job_id) is cancel_event:
+                    _CANCEL_EVENTS.pop(job_id, None)
 
     # Snapshots read job_record directly: it stays valid even if the job has
     # already been dropped from the recent-jobs list.
@@ -836,8 +944,45 @@ def start_separation_job(
             job_record["status"] = "error"
             job_record["error"] = f"Stem separation could not start: {exc}"
             job_record["finished_at"] = time.time()
+            _CANCEL_EVENTS.pop(job_id, None)
     with _JOBS_LOCK:
         return _job_snapshot(job_record)
+
+
+def _stop_job(job: dict[str, Any], event: threading.Event | None, *, timed_out: bool = False) -> bool:
+    """Finish a queued/running job as a cancelled (or timed-out) error and signal its worker. True if it was
+    still going; a job already done or failed is left as it is."""
+    with _JOBS_LOCK:
+        if job.get("status") not in ("queued", "running"):
+            return False
+        job["ok"] = False
+        job["status"] = "error"
+        job["stems"] = []
+        job["finished_at"] = time.time()
+        if timed_out:
+            job["timed_out"] = True
+            job["error"] = _timeout_message(float(job.get("timeout_s") or DEFAULT_TIMEOUT_S))
+        else:
+            job["cancelled"] = True
+            job["error"] = CANCELLED_MESSAGE
+    if event is not None:
+        event.set()
+    return True
+
+
+def cancel_job(job_id: str) -> dict[str, Any] | None:
+    """Stop a stem separation job. Returns its snapshot (with ``cancel_applied`` telling whether it was still
+    going), or None for an unknown job. Safe to call more than once."""
+    with _JOBS_LOCK:
+        job = _JOBS.get(job_id)
+        event = _CANCEL_EVENTS.get(job_id)
+    if job is None:
+        return None
+    applied = _stop_job(job, event)
+    with _JOBS_LOCK:
+        snap = _job_snapshot(job)
+    snap["cancel_applied"] = applied
+    return snap
 
 
 def get_job_status(job_id: str) -> dict[str, Any] | None:
@@ -896,14 +1041,25 @@ def handle_post(
     body: dict[str, Any] | None,
     engine: Any = None,
 ) -> tuple[int, dict[str, Any]] | None:
-    """Handle ``POST /api/daw/separate-stems``."""
+    """Handle ``POST /api/daw/separate-stems`` and ``POST /api/daw/separate-stems/cancel``
+    (alias ``/api/daw/stems/cancel``)."""
     clean_path = urlsplit(str(path or "")).path
-    if clean_path != "/api/daw/separate-stems":
+    if clean_path not in ("/api/daw/separate-stems", "/api/daw/separate-stems/cancel", "/api/daw/stems/cancel"):
         return None
 
     if body is not None and not isinstance(body, dict):
         return 400, {"ok": False, "error": "request body must be a JSON object"}
     payload = body or {}
+
+    if clean_path != "/api/daw/separate-stems":
+        raw_id = payload.get("job_id") or payload.get("job") or _extract_query_param(path, None, "job_id")
+        job_id = str(raw_id).strip() if isinstance(raw_id, (str, int)) else ""
+        if not job_id:
+            return 400, {"ok": False, "error": "missing required field 'job_id'"}
+        snap = cancel_job(job_id)
+        if snap is None:
+            return 404, {"ok": False, "error": f"unknown stem separation job: {job_id}"}
+        return 200, snap
 
     mode_raw = payload.get("mode")
     mode = "4stem" if mode_raw in (None, "") else str(mode_raw).strip().lower()

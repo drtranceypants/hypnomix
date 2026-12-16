@@ -1,7 +1,7 @@
 """Small, dependency-light DSP toolkit used by the engineer and studio tools.
 
-Everything works on float64 arrays shaped (samples, channels). No GPL code: filters are RBJ
-cookbook biquads, dynamics are feed-forward designs written here, loudness is pyloudnorm (MIT).
+Everything works on float64 arrays shaped (samples, channels); load and the meters also take float32. No GPL code:
+filters are RBJ cookbook biquads, dynamics are feed-forward designs written here, loudness is pyloudnorm (MIT).
 """
 from __future__ import annotations
 
@@ -56,6 +56,13 @@ MAX_CHANNELS = 5                       # the loudness meter (ITU-R BS.1770 weigh
 
 def broken_samples(y):
     """(how many samples are NaN or infinite, the frame of the first one or None). Cheap when there are none."""
+    y = np.asarray(y)
+    if y.dtype.kind == "f" and y.size:
+        # one pass and no copy: a NaN or an infinity anywhere makes the sum NaN or infinite. (A sum that only
+        # overflows is settled by the full look below.)
+        with np.errstate(over="ignore", invalid="ignore"):
+            if np.isfinite(y.sum()):
+                return 0, None
     if np.isfinite(y).all():
         return 0, None
     bad = ~np.isfinite(y)
@@ -65,16 +72,39 @@ def broken_samples(y):
 FFMPEG_TIMEOUT = 1800                # a decode that takes longer than 30 minutes is stopped
 
 
-def load(path, sr=None):
+def _float_dtype(dtype):
+    dt = np.dtype(dtype)
+    if dt not in (np.dtype(np.float64), np.dtype(np.float32)):
+        raise ValueError(f"audio is read as float64 or float32, not {dt.name}")
+    return dt
+
+
+def load(path, sr=None, dtype=np.float64):
     """Read audio as float64 (n, ch). Resamples to `sr` if given. Falls back to ffmpeg for mp3/m4a.
 
+    dtype=np.float32 reads (and resamples) in single precision from the start: half the memory, and no float64 copy of
+    the whole file on the way (460 MB for a ten-minute stereo song). The default stays float64.
+
     A file HypnoMix cannot measure ends in an AudioReadError with one plain sentence (the commands print it, exit 2):
-    no audio in it, more than five channels, or NaN / infinite samples (a plug-in that blew up while exporting).
-    A tool that must REPORT such a file instead of refusing it (scan, preflight) reads it with read() and looks itself."""
-    y, file_sr = read(path)
+    no audio in it, more than five channels, no sample rate, or NaN / infinite samples (a plug-in that blew up while
+    exporting). A tool that must REPORT such a file instead of refusing it (scan, preflight) reads it with read() and
+    looks itself."""
+    dt = _float_dtype(dtype)
+    if sr is not None:
+        try:
+            whole = sr >= 0 and int(sr) == sr
+        except (TypeError, ValueError, OverflowError):          # NaN, infinity, not a number at all
+            whole = False
+        if not whole:
+            raise ValueError(f"sample rate must be a whole number of Hz, not {sr!r}")
+        sr = int(sr)
+    y, file_sr = read(path) if dt == np.float64 else read(path, dtype=dt)
+    file_sr = int(file_sr)
     path = Path(path)
-    if not len(y):
+    if not len(y) or not y.shape[1]:
         raise AudioReadError(f"can't read '{path}' as audio: it has no audio in it (zero length); export it again")
+    if file_sr <= 0:
+        raise AudioReadError(f"can't read '{path}' as audio: it does not say what its sample rate is; export it again")
     if y.shape[1] > MAX_CHANNELS:
         raise AudioReadError(f"can't read '{path}' as audio: it has {y.shape[1]} channels and HypnoMix reads up to "
                              f"{MAX_CHANNELS}; export it as stereo or mono")
@@ -85,14 +115,18 @@ def load(path, sr=None):
                              f"(NaN or infinite, the first at {int(t // 60)}:{t % 60:05.2f}); export it again "
                              "from your DAW")
     if sr and sr != file_sr:
-        g = math.gcd(int(sr), int(file_sr))
+        g = math.gcd(sr, file_sr)
         y = _sig().resample_poly(y, sr // g, file_sr // g, axis=0)
+        if y.dtype != dt:
+            y = y.astype(dt)
         file_sr = sr
     return y, int(file_sr)
 
 
-def read(path):
-    """The file as it is, float64 (n, ch) and its sample rate, with no checks on what is inside (see load)."""
+def read(path, dtype=np.float64):
+    """The file as it is, float64 (n, ch) (float32 when asked) and its sample rate, with no checks on what is inside
+    (see load)."""
+    dt = _float_dtype(dtype).name
     path = Path(path)
     if not path.exists():
         raise AudioReadError(f"can't read '{path}' as audio: no such file")
@@ -109,7 +143,9 @@ def read(path):
             ) from e
         raise AudioReadError(f"can't read '{path}' as audio: {(e.strerror or str(e)).lower()}") from e
     try:
-        y, file_sr = sf.read(str(path), always_2d=True, dtype="float64")
+        y, file_sr = sf.read(str(path), always_2d=True, dtype=dt)
+    except MemoryError as e:
+        raise AudioReadError(f"can't read '{path}' as audio: it is too long to fit in this computer's memory") from e
     except Exception as first:
         import shutil, subprocess, tempfile
         if shutil.which("ffmpeg") is None:
@@ -126,12 +162,18 @@ def read(path):
             tmp = Path(td) / "x.wav"
             try:
                 from hypnomix.core import tools
-                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-c:a", "pcm_f32le", str(tmp)],
-                               check=True, capture_output=True, timeout=FFMPEG_TIMEOUT, **tools.no_window_kwargs())
-                y, file_sr = sf.read(str(tmp), always_2d=True, dtype="float64")
+                # -nostdin and no stdin at all: ffmpeg otherwise reads the keyboard (and swallows what was piped to
+                # the command that called this)
+                subprocess.run(["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", str(path), "-c:a", "pcm_f32le",
+                                str(tmp)], check=True, capture_output=True, stdin=subprocess.DEVNULL,
+                               timeout=FFMPEG_TIMEOUT, **tools.no_window_kwargs())
+                y, file_sr = sf.read(str(tmp), always_2d=True, dtype=dt)
             except subprocess.TimeoutExpired as e:
                 raise AudioReadError(f"can't read '{path}' as audio: decoding it took longer than "
                                      f"{FFMPEG_TIMEOUT // 60} minutes, so it was stopped") from e
+            except MemoryError as e:
+                raise AudioReadError(f"can't read '{path}' as audio: it is too long to fit in this computer's "
+                                     "memory") from e
             except Exception as e:
                 raise AudioReadError(f"can't read '{path}' as audio: not an audio file HypnoMix can decode") from e
     return y, int(file_sr)
@@ -210,25 +252,160 @@ def lufs(y, sr):
     return float(v) if np.isfinite(v) else -70.0
 
 
-def true_peak(y, sr, chunk_s=20.0, pad=2048):
-    """dBTP via 4x oversampling (ITU-R BS.1770 style), one stretch of `chunk_s` seconds at a time, so a long song does
-    not need a copy of itself four times over in memory (3.3 GB for one master before). Each stretch is read with `pad`
-    samples of extra either side and only its own part counts, so the filter's edges never make a peak: the answer is
-    the whole-file one (the 4x filter reaches ten samples)."""
-    if sr >= 176400 or len(y) <= int(chunk_s * sr) + 2 * pad:
-        up = _sig().resample_poly(y, 4, 1, axis=0) if sr < 176400 else y
-        return float(db(np.max(np.abs(up))))
-    n, c = len(y), int(chunk_s * sr)
+_TP_N = 4096                         # frame length of the quick pass (samples)
+_TP_PAD = 16                         # frame overlap either side; must cover the 4x filter's reach (ten samples)
+_TP_BATCH = 32                       # channel-frames per FFT call: about half a megabyte, so the work stays in the cache
+_TP_TOL = 1e-4                       # frames within 0.0009 dB of the quick pass's best are measured exactly
+_TP_CAP = 16                         # ... up to this many, loudest first
+_TP_KERNEL = []                      # [(spectra of the four phases, phase-0 gain, bound)] or [None], made on first use
+
+
+def _abs_max(y):
+    """max(|y|) without building |y| (a second copy of a whole song). NaN anywhere gives NaN, like np.max(np.abs(y))."""
+    if y.dtype.kind != "f":
+        return np.max(np.abs(y))
+    return np.maximum(y.max(), -y.min())
+
+
+def _tp_kernel():
+    """What resample_poly(x, 4, 1) does, measured from the function itself (one impulse through it) so the quick pass
+    in true_peak follows whatever filter this scipy uses. None when that filter reaches further than the frame overlap."""
+    if not _TP_KERNEL:
+        half = 64
+        imp = np.zeros(2 * half)
+        imp[half] = 1.0
+        r = np.asarray(_sig().resample_poly(imp, 4, 1), dtype=np.float64).reshape(2 * half, 4)   # r[half + d, p]
+        reach = np.flatnonzero(np.abs(r).max(axis=1) > 0)
+        if not len(reach) or max(half - reach[0], reach[-1] - half) > _TP_PAD or not np.isfinite(r).all():
+            _TP_KERNEL.append(None)
+        else:
+            c = np.zeros((4, _TP_N))
+            d = np.arange(-_TP_PAD, _TP_PAD + 1)
+            c[:, d % _TP_N] = r[half + d].T                   # out[4k + p] = sum over d of x[k - d] * c[p, d]
+            import scipy.fft
+            _TP_KERNEL.append((scipy.fft.rfft(c, axis=1).astype(np.complex64), float(r[half, 0]),
+                               float(np.abs(r).sum(axis=0).max()) * (1 + 1e-9)))
+    return _TP_KERNEL[0]
+
+
+def _tp_exact(y, a, b, pad):
+    """The largest 4x-oversampled |value| that belongs to samples a..b of y: resample_poly on that stretch with `pad`
+    samples of extra either side, so every sum has the same terms as the whole-file one."""
+    lo, hi = max(0, a - pad), min(len(y), b + pad)
+    up = _sig().resample_poly(y[lo:hi], 4, 1, axis=0)[(a - lo) * 4:(b - lo) * 4]
+    return float(_abs_max(up)) if up.size else 0.0
+
+
+def _tp_fast(y, pad):
+    """The 4x-oversampled peak (linear) of a long finite float buffer without oversampling all of it, or None when the
+    buffer is not one this can do (NaN or infinite samples, an unusual scale): the caller then oversamples everything.
+
+    1. The sample peak of every stretch (one pass, no copy). The filter cannot lift a stretch above its own peak
+       times a fixed factor (the sum of the filter's absolute taps, about 2.24), so a stretch that far below the
+       loudest sample is never looked at: the quiet parts of a song cost nothing.
+    2. The rest gets a quick 4x pass in single precision (FFT, a frame at a time, loudest first), good to about
+       0.000001 dB. It only has to say WHERE the peak is.
+    3. The few frames within 0.0009 dB of the quick pass's best are oversampled exactly as before (resample_poly,
+       double precision), and that is the number returned: the same bits as oversampling the whole file. If more than
+       sixteen frames tie that closely (a steady test tone) the loudest sixteen are measured, and the answer is then
+       within the quick pass's 0.000001 dB of the whole-file one."""
+    kern = _tp_kernel()
+    if kern is None:
+        return None
+    K, c0, bound = kern
+    import scipy.fft
+    N, ov = _TP_N, _TP_PAD
+    hop = N - 2 * ov
+    y2 = y[:, None] if y.ndim == 1 else y
+    n, ch = y2.shape
+    F = (n - N) // hop + 1                                  # frame f reads samples f*hop .. f*hop+N and answers for
+    bp = np.empty(F + 1)                                    # f*hop+ov .. f*hop+N-ov; bp[f] is the peak of block f
+    slab = max(1, (1 << 18) // (hop * ch))
+    for f in range(0, F, slab):
+        g = min(F, f + slab)
+        r = y2[f * hop:g * hop].reshape(g - f, hop * ch)
+        bp[f:g] = np.maximum(r.max(axis=1), -r.min(axis=1))
+    bp[F] = _abs_max(y2[F * hop:])
+    pk = float(bp.max())
+    if pk == 0.0:
+        return 0.0
+    if not 1e-200 < pk < 1e200:                             # NaN, infinite, or a scale single precision cannot hold
+        return None
+    inv = 1.0 / pk
+    nb = np.maximum(bp[:-1], bp[1:]) * inv                  # the loudest sample frame f can see (peak = 1.0)
+    # the two ends, which no frame answers for, exactly
+    best = max(_tp_exact(y, 0, ov, pad), _tp_exact(y, (F - 1) * hop + N - ov, n, pad))
+    top = best * inv
+    floor = c0 * (1 - 1e-9)                                 # the loudest sample itself comes out at c0 (about 1.0006)
+    order = np.argsort(-nb, kind="stable")
+    win = np.lib.stride_tricks.sliding_window_view(y2, N, axis=0)[::hop]         # (F, ch, N), no copy
+    B = max(1, _TP_BATCH // ch)
+    buf = np.empty((B, ch, N), dtype=np.float32)
+    approx = np.zeros(F)
+    i = 0
+    while i < F:
+        idx = order[i:i + B]
+        if bound * nb[idx[0]] < max(floor, top * (1 - _TP_TOL)):
+            break                                           # nothing left can reach the best so far
+        idx = np.sort(idx)
+        m = len(idx)
+        np.multiply(win[idx], inv, out=buf[:m], casting="unsafe")
+        v = buf[:m, :, ov:N - ov]
+        a = c0 * np.maximum(v.max(axis=(1, 2)), -v.min(axis=(1, 2))).astype(np.float64)
+        X = scipy.fft.rfft(buf[:m], axis=-1)
+        for p in (1, 2, 3):
+            u = scipy.fft.irfft(X * K[p], n=N, axis=-1)[:, :, ov:N - ov]
+            np.maximum(a, u.max(axis=(1, 2)), out=a)
+            np.maximum(a, -u.min(axis=(1, 2)), out=a)
+        approx[idx] = a
+        top = max(top, float(a.max()))
+        i += m
+    cand = np.flatnonzero(approx >= top * (1 - _TP_TOL))
+    if len(cand) > _TP_CAP:
+        cand = cand[np.argsort(-approx[cand], kind="stable")[:_TP_CAP]]
+    for f in cand.tolist():
+        best = max(best, _tp_exact(y, f * hop + ov, f * hop + N - ov, pad))
+    return best
+
+
+def true_peak(y, sr, chunk_s=None, pad=2048):
+    """dBTP via 4x oversampling (ITU-R BS.1770 style). The answer is the whole-file one (resample_poly over all of it)
+    without the cost: a ten-minute song used to need a 4x copy of itself (3.3 GB) or, in 20 s stretches, five to
+    eight seconds.
+
+    Up to 20 s the buffer is oversampled in one pass, as before. A longer one is screened first and only the frames
+    that can hold the peak are oversampled (see _tp_fast), each with `pad` samples of extra either side so the filter's
+    edges never make a peak (the 4x filter reaches ten samples). `chunk_s` given by hand asks for the plain pass
+    instead: everything oversampled, that many seconds at a time; a buffer the screen cannot take (NaN or infinite
+    samples in it) gets the same, 20 s at a time.
+
+    Silence and an empty buffer give the floor, -240.0; a NaN or infinite sample anywhere gives NaN (in a long buffer
+    the stretch that held it used to be left out without a word)."""
+    y = np.asarray(y)
+    if not y.size:
+        return float(db(0.0))
+    if sr >= 176400:
+        return float(db(_abs_max(y)))
+    n, c = len(y), max(1, int((20.0 if chunk_s is None else chunk_s) * sr))
+    if n <= c + 2 * pad:
+        return float(db(_abs_max(_sig().resample_poly(y, 4, 1, axis=0))))
+    if chunk_s is None and y.ndim in (1, 2) and y.dtype in (np.float64, np.float32) and n >= 4 * _TP_N:
+        lin = _tp_fast(y, max(int(pad), 4 * _TP_PAD))
+        if lin is not None:
+            return float(db(lin))
     best = 0.0
     for a in range(0, n, c):
         lo, hi = max(0, a - pad), min(n, a + c + pad)
         up = _sig().resample_poly(y[lo:hi], 4, 1, axis=0)
-        best = max(best, float(np.max(np.abs(up[(a - lo) * 4:(min(n, a + c) - lo) * 4]))))
+        v = float(_abs_max(up[(a - lo) * 4:(min(n, a + c) - lo) * 4]))
+        if v != v:
+            return float("nan")                             # max() would drop a NaN
+        best = max(best, v)
     return float(db(best))
 
 
 def sample_peak(y):
-    return float(db(np.max(np.abs(y))))
+    return float(db(_abs_max(np.asarray(y))))
 
 
 def rms_db(y):

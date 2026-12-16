@@ -112,8 +112,10 @@ def volume_curve(x, name, n, sr):
         return np.ones(n, dtype=np.float32)
     if env is None:
         return np.full(n, fader, dtype=np.float32)
-    bps = _tempo(x) / 60
+    bps = (_tempo(x) or 120.0) / 60
     pts = [(max(b, 0.0) / bps, v) for b, v in _points(env)]
+    if not pts:                                   # an automation envelope with no points: the fader holds
+        return np.full(n, fader, dtype=np.float32)
     ts = np.arange(n, dtype=np.float64) / sr
     return np.interp(ts, [p[0] for p in pts], [p[1] for p in pts]).astype(np.float32)
 
@@ -174,6 +176,8 @@ def median_pitch(y, sr):
     import librosa
     if sr != 22050:
         y = librosa.resample(y, orig_sr=sr, target_sr=22050)
+    if len(y) < 2048 or not np.isfinite(y).all():  # too short (or damaged) to measure a pitch
+        return float("nan")
     f0 = librosa.yin(y, fmin=70, fmax=1000, sr=22050, frame_length=2048, hop_length=1024)
     rms = librosa.feature.rms(y=y, frame_length=2048, hop_length=1024)[0][:len(f0)]
     ok = rms > max(1e-4, np.percentile(rms, 90) * 0.1)
@@ -571,7 +575,10 @@ def main(argv=None):
     x = read_gz(a.als).decode()
     sig, sr = {}, None
     for t in tracks:
-        y, sr = _load(folder / f"{t}.wav")
+        y, t_sr = _load(folder / f"{t}.wav")
+        if sr is not None and t_sr != sr:
+            sys.exit(f"{t}.wav is {t_sr} Hz but the other parts are {sr} Hz: export every part at one sample rate")
+        sr = t_sr
         if a.renders:
             c = volume_curve(x, t, len(y), sr)
             if c is not None:

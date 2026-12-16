@@ -811,7 +811,19 @@ def _params(**kw):
     bad = set(kw) - set(p)
     if bad:
         raise TypeError("unknown parameter: " + ", ".join(sorted(bad)))
+    defaults = dict(p)
     p.update(kw)
+    for k, dflt in defaults.items():
+        # a setting that is not a real number (NaN from a damaged automation lane, inf from a divide) falls back to
+        # its default: left in, it passed every clip() untouched and came out as NaN in every sample of the render
+        if isinstance(dflt, bool) or not isinstance(dflt, (int, float)) or isinstance(p[k], (str, bool)) or p[k] is None:
+            continue
+        try:
+            arr = np.asarray(p[k], dtype=np.float64)
+        except (TypeError, ValueError):
+            raise ValueError(f"{k} must be a number, got {p[k]!r}") from None
+        if not np.isfinite(arr).all():
+            p[k] = float(dflt) if arr.ndim == 0 else np.nan_to_num(arr, nan=float(dflt), posinf=float(dflt), neginf=float(dflt))
     if "trance" not in kw and (p["preset"] not in (None, "clean_flat") or p["sections"]):
         p["trance"] = 0.5
     if p["delay_mode"] not in DELAY_MODES:
@@ -882,8 +894,15 @@ def render(x, sr, bpm, downbeat_s=0.0, **params):
     n = len(x2)
     if n == 0:
         return x.copy()
+    try:
+        sr_ok = math.isfinite(float(sr))
+    except (TypeError, ValueError):
+        sr_ok = False
+    if not sr_ok:                           # int(NaN) and int(inf) raise with nothing to say which value it was
+        raise ValueError(f"the sample rate must be a number, got {sr!r}")
     sr = max(1, int(sr))
-    bpm = max(1.0, float(bpm))
+    bpm = float(bpm)
+    bpm = max(1.0, bpm) if math.isfinite(bpm) else 120.0
     downbeat_s = 0.0 if not math.isfinite(float(downbeat_s)) else float(downbeat_s)
     c = lambda name, hi=None, lo=0.0, **k: _ctl(p[name], n, sr, lo, hi, **k)
     tr = c("trance", 1.0)
@@ -1040,7 +1059,22 @@ def main():
     ap.add_argument("--mix", type=float, default=1.0)
     ap.add_argument("--out")
     a = ap.parse_args(sys.argv[1:])
-    sections = json.loads(Path(a.sections_json).read_text(encoding="utf-8")) if a.sections_json else None
+    if not (math.isfinite(a.bpm) and a.bpm > 0):
+        ap.error("--bpm must be a number above 0")
+    if not math.isfinite(a.downbeat):
+        ap.error("--downbeat must be a number of seconds")
+    sections = None
+    if a.sections_json:
+        try:
+            sections = json.loads(Path(a.sections_json).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            ap.error(f"--sections-json: {a.sections_json} could not be read as JSON ({e})")
+        if not isinstance(sections, list) or not all(isinstance(s, dict) for s in sections):
+            ap.error("--sections-json: the file must hold a list like [{\"name\": ..., \"start_bar\": ..., \"end_bar\": ...}]")
+    from hypnomix.session.turnaround_fx import _same_file, _write_audio
+    out = a.out or str(Path(a.infile).with_name(Path(a.infile).stem + " (entrancer).wav"))
+    if _same_file(out, a.infile):
+        ap.error("--out is the input file: give another name (the original is never written over)")
     x, sr = sf.read(a.infile, dtype="float64", always_2d=False)
     y = render(
         x, sr, a.bpm, a.downbeat,
@@ -1058,8 +1092,7 @@ def main():
         keep_lows=not a.no_keep_lows, keep_lows_hz=a.keep_lows_hz,
         mix=a.mix, preset=a.preset, sections=sections,
     )
-    out = a.out or str(Path(a.infile).with_name(Path(a.infile).stem + " (entrancer).wav"))
-    sf.write(out, y, sr, subtype="PCM_24" if sf.info(a.infile).subtype != "FLOAT" else "FLOAT")
+    _write_audio(out, y, sr, "PCM_24" if sf.info(a.infile).subtype != "FLOAT" else "FLOAT")
     print("wrote", out)
     return 0
 

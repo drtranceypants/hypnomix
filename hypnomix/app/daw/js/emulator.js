@@ -517,6 +517,16 @@
     }
   }
 
+  /* Theme and Accent picks made while a layout preset is on are not visible (the preset keeps its DAW's own
+     colors), so they are what HypnoDAW Native must show when the user switches back: replace the theme / accent
+     saved when the preset was turned on. Called by themes.js for every pick the user makes. */
+  function rememberThemeChoice(theme, scheme) {
+    if (isDefault()) return false;
+    if (theme) writeStorage(PREV_THEME_KEY, theme);
+    if (scheme) writeStorage(PREV_SCHEME_KEY, scheme);
+    return true;
+  }
+
   function currentLayoutMode() {
     if (HX.layoutMode && typeof HX.layoutMode.get === 'function') {
       try { return HX.layoutMode.get(); } catch (_) {}
@@ -3859,6 +3869,7 @@
     getToolState,
     setToolState,
     workspaceFor,
+    rememberThemeChoice,
     ownViewSwitches,
     syncAppbar,
     ensureToolbar,

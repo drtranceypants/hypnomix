@@ -62,7 +62,7 @@ class MainApp(unittest.TestCase):
         self.assertIn("' --target ' + tg.trim()", self.UI)
 
     def test_preferences_show_names_not_ids(self):
-        self.assertIn("ardour: 'HypnoMix Studio'", self.UI)
+        self.assertIn("ardour: 'HypnoDAW'", self.UI)
         self.assertIn("reaper: 'REAPER'", self.UI)
         self.assertIn("live: 'Ableton Live'", self.UI)
         self.assertIn("esc(plainText(q.ask))", self.UI)
@@ -81,6 +81,8 @@ class Terms(unittest.TestCase):
             self.assertNotIn("first engine (0.1.0)", t, p.name)
             self.assertNotIn("HypnoMix Studio (beta)", t, p.name)
             self.assertNotIn("HypnoMix Studio</b> (beta)", t, p.name)
+            self.assertNotIn("HypnoDAW (beta)", t, p.name)
+            self.assertNotIn("HypnoDAW</b> (beta)", t, p.name)
         for p in (APP / "wiki" / "articles").glob("*.html"):
             title = re.search(r"^title:.*$", read(p), re.M)
             self.assertFalse(title and "(beta)" in title.group(0), p.name)
@@ -88,6 +90,22 @@ class Terms(unittest.TestCase):
     def test_not_the_hypnomix_studio_before_a_stop(self):
         for p in (APP / "teacher.js", APP / "ui.py", JS / "tours.js", APP / "wiki" / "articles" / "18-daw-tour.html"):
             self.assertNotRegex(read(p), r"the HypnoMix Studio(?=[<'\"`,.:;)\n])", p.name)
+            self.assertNotRegex(read(p), r"the HypnoDAW(?=[<'\"`,.:;)\n])", p.name)
+
+    def test_setup_says_hypnodaw_except_where_other_tests_hold_the_old_name(self):
+        """Setup's own sentences say HypnoDAW. The old name is left only in the labels other test files hold word for word
+        (the step's heading, the Add / Update button and the sentence that points at it, the pointer to the wiki article of
+        that title): this count may only go down."""
+        js = read(APP / "setup.js")
+        for said in ("hypnomix: 'HypnoDAW'}", "Remove HypnoDAW</button>", "HypnoDAW is included and ready to open.",
+                     "HypnoDAW is built into this app", "<b>HypnoDAW</b>${U.engine.beta", "HypnoDAW is its own download",
+                     "Lost connection while checking HypnoDAW status.", "Courses exist for Live, REAPER and HypnoDAW."):
+            self.assertIn(said, js)
+        self.assertLessEqual(js.count("HypnoMix Studio"), 7)
+        self.assertNotIn("Remove HypnoMix Studio", js)
+        py = read(APP / "setup.py")
+        self.assertIn("REAPER and HypnoDAW. Read AGENTS.md first", py)          # the agent folder's CLAUDE.md
+        self.assertLessEqual(py.count("HypnoMix Studio"), 2)                     # the DAW card's title, and the button's name in the docstring
 
 
 if __name__ == "__main__":

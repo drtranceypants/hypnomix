@@ -50,6 +50,8 @@ def take(src, track, which):
         sys.exit(f"no audio regions on {t.name!r}")
     if len(clips) > 1 and which is None:
         sys.exit(f"{t.name!r} has {len(clips)} regions: say which with --clip N (1 = first)")
+    if which and not 1 <= which <= len(clips):       # --clip 5 of 2 raised IndexError; --clip -1 took the last one
+        sys.exit(f"{t.name!r} has {len(clips)} region(s): --clip 1 to {len(clips)}")
     c = clips[(which or 1) - 1]
     if not Path(c.take.path).exists():
         sys.exit(f"audio file not found: {c.take.path}")

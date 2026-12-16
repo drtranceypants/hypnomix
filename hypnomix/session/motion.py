@@ -37,9 +37,10 @@ Fine controls per move (in --tweak, or the review note): bars=N (length), depth=
 range; for sends: dB=N), every=N (throws: one per N bars), track=NAME (move it to another track that has the
 same kind of control).
 """
-import argparse, gzip, json, math, os, re, sys
+import argparse, gzip, json, math, os, re, sys, zlib
 from hypnomix.core.gz import read_gz
 from hypnomix.core import safeio as SIO
+from hypnomix.core import atomic as ATOMIC
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -63,19 +64,36 @@ def dev_name(d):
     return v(d, "./UserName") or d.tag
 
 
+def _num(text):
+    """A finite number from a set's text, or None (missing, damaged, nan, inf)."""
+    try:
+        x = float(text)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
 def param_range(p):
     mr = p.find("./MidiControllerRange")
     if mr is None:
         return 0.0, 1.0
-    a, b = float(v(mr, "./Min")), float(v(mr, "./Max"))
+    a, b = _num(v(mr, "./Min")), _num(v(mr, "./Max"))
+    if a is None or b is None:
+        return 0.0, 1.0
     return min(a, b), max(a, b)
 
 
 def target(track, label, p, kind, scale):
+    """One movable control, or None when it cannot be read (no automation id, or a value that is not a number):
+    such a control is not offered, and nothing is written to it."""
+    if p is None:
+        return None
     lo, hi = param_range(p)
     at = p.find("./AutomationTarget")
-    return dict(track=track, label=label, el=p, pid=at.get("Id"), kind=kind, scale=scale, lo=lo, hi=hi,
-                base=float(v(p, "./Manual")))
+    base = _num(v(p, "./Manual"))
+    if at is None or not at.get("Id") or base is None:
+        return None
+    return dict(track=track, label=label, el=p, pid=at.get("Id"), kind=kind, scale=scale, lo=lo, hi=hi, base=base)
 
 
 def track_targets(t, returns):
@@ -106,7 +124,7 @@ def track_targets(t, returns):
                     out.append(target(name, f"{dev_name(d)} / {nm}", m, "filter", "lin"))
                 elif REVERB_MACRO.search(nm) and "dj" in dev_name(d).lower():
                     out.append(target(name, f"{dev_name(d)} / {nm}", m, "reverb-macro", "lin"))
-    return out
+    return [tg for tg in out if tg is not None]
 
 
 def set_targets(root):
@@ -114,7 +132,8 @@ def set_targets(root):
     for t in root.find(".//Tracks"):
         if t.tag != "ReturnTrack":
             continue
-        tags = " ".join(dev_name(d) + " " + d.tag for d in t.find("./DeviceChain/DeviceChain/Devices"))
+        devs = t.find("./DeviceChain/DeviceChain/Devices")
+        tags = " ".join(dev_name(d) + " " + d.tag for d in (devs if devs is not None else []))
         tags += " " + (v(t, "./Name/EffectiveName") or "")
         kinds = [k for k, devs in (("delay", DELAY_DEV), ("reverb", REVERB_DEV)) if any(x in tags for x in devs)]
         returns.append(dict(name=v(t, "./Name/EffectiveName"), kind="+".join(kinds) or None, el=t))
@@ -127,8 +146,9 @@ def set_targets(root):
         if r["kind"] and "reverb" in r["kind"]:
             vol = r["el"].find("./DeviceChain/Mixer/Volume")
             tg = target(r["name"], f"{r['name']} / return level", vol, "reverb-return", "send")
-            out[r["name"]] = dict(el=r["el"], on=True, targets=[tg], is_return=True)
-    for t in tracks + [main]:
+            if tg is not None:
+                out[r["name"]] = dict(el=r["el"], on=True, targets=[tg], is_return=True)
+    for t in tracks + ([main] if main is not None else []):
         nm = "Main" if t is main else v(t, "./Name/EffectiveName")
         out[nm] = dict(el=t, on=v(t, "./DeviceChain/Mixer/Speaker/Manual") != "false",
                        targets=track_targets(t, returns if t is not main else []))
@@ -139,7 +159,10 @@ def automated_span(root, t_el, pid):
     """Beats (lo, hi) of existing automation on this control, or None."""
     for env in t_el.findall("./AutomationEnvelopes/Envelopes/AutomationEnvelope"):
         if v(env, "./EnvelopeTarget/PointeeId") == pid:
-            ts = [float(e.get("Time")) for e in env.findall(".//Events/*") if float(e.get("Time", "-1e9")) > -1e6]
+            ts = [_num(e.get("Time")) for e in env.findall(".//Events/*")]
+            if None in ts:
+                return (-math.inf, math.inf)    # a point with no readable time: the whole lane counts as yours
+            ts = [x for x in ts if x > -1e6]
             return (min(ts), max(ts)) if ts else None
     return None
 
@@ -154,7 +177,9 @@ def activity(t_el, tempo, nbars):
     for c in [c for path in MAIN_LANE for c in t_el.findall(path)]:
         if c.find("./CurrentStart") is None or v(c, "./Disabled") == "true":
             continue
-        a, b = float(v(c, "./CurrentStart")), float(v(c, "./CurrentEnd"))
+        a, b = _num(v(c, "./CurrentStart")), _num(v(c, "./CurrentEnd"))
+        if a is None or b is None:
+            continue
         on[max(1, int(a // BPB) + 1):min(nbars + 1, int(math.ceil(b / BPB)) + 1)] = True
     return on
 
@@ -221,7 +246,7 @@ def points(move, tg, a, b, p):
             prev = nxt
         return out + [(b - eps, prev), (b, base)]
     if move == "throw":
-        out, every = [], int(p.get("every", 8)) * BPB
+        out, every = [], max(1, int(p.get("every", 8))) * BPB     # 0 bars between throws would never reach the end
         t = a + every
         while t <= b + 1e-6:
             hi = send_db(tg, base, p["dB"])
@@ -271,7 +296,7 @@ def gate_points(tg, a, b, p):
     pat = GATES.get(str(p.get("pattern", "16ths")), GATES["16ths"])
     low = tg["base"] * 10 ** (-abs(p.get("dB", 24.0)) / 20)
     eps, step = 1 / 64, BPB / 16
-    s0 = b - p.get("bars", 1) * BPB
+    s0 = b - min(64.0, max(0.0, p.get("bars", 1))) * BPB      # (a mistyped huge number would chop for hours)
     out, prev, t = [(s0, tg["base"])], tg["base"], s0
     k = 0
     while t < b - 1e-9:
@@ -316,19 +341,32 @@ def stutter(t_el, b, p):
     if t_el.tag == "AudioTrack" and t_el.findall(".//TakeLanes//AudioClip"):
         return "comped from take lanes (would lose the takes): do it by hand"
     parent, tag = lane(t_el)
-    beats = float(p.get("beats", 2.0))
+    if parent is None:
+        return "this track has no clip lane"
+    # the roll is 1/8 notes up to the last beat, then four 1/16s: a length that is not a whole number of 1/8s (or is
+    # under one beat) used to leave a silent hole before the 1/16s, or put clips on top of each other
+    beats = max(1.0, round(float(p.get("beats", 2.0)) * 2) / 2)
     t0 = b - beats
-    c = next((x for x in parent.findall(tag) if v(x, "./Disabled") != "true"
-              and float(v(x, "./CurrentStart")) <= t0 + 1e-6 and float(v(x, "./CurrentEnd")) >= b - 1e-6), None)
+
+    def spans(x):
+        s, e = _num(v(x, "./CurrentStart")), _num(v(x, "./CurrentEnd"))
+        return s is not None and e is not None and s <= t0 + 1e-6 and e >= b - 1e-6
+    c = next((x for x in parent.findall(tag) if v(x, "./Disabled") != "true" and spans(x)), None)
     if c is None:
         return "no single clip plays through those beats"
     if tag == "AudioClip" and v(c, "./IsWarped") != "true":
         return "the clip isn't warped (its slices wouldn't stay in time)"
     cs, ce = float(v(c, "./CurrentStart")), float(v(c, "./CurrentEnd"))
-    src = content_at(c, t0)
-    plan = [(t0 + k * 0.5, 0.5) for k in range(int(beats - 1) * 2)] + [(b - 1 + k * 0.25, 0.25) for k in range(4)]
-    ids = [int(x.get("Id")) for x in parent.findall(tag)]
-    nid = max(ids) + 1
+    try:
+        src = content_at(c, t0)
+        end_at = content_at(c, b)
+    except (TypeError, ValueError):
+        return "the clip's loop values cannot be read"
+    if not (math.isfinite(src) and math.isfinite(end_at)) or c.find("./Loop/LoopOn") is None:
+        return "the clip's loop values cannot be read"
+    plan = [(t0 + k * 0.5, 0.5) for k in range(int(round((beats - 1) * 2)))] + [(b - 1 + k * 0.25, 0.25) for k in range(4)]
+    ids = [int(x.get("Id")) for x in parent.findall(tag) if (x.get("Id") or "").isascii() and (x.get("Id") or "").isdigit()]
+    nid = max(ids + [-1]) + 1
     pieces = []
     if t0 - cs > 1e-6:
         head = copy.deepcopy(c); head.find("./CurrentEnd").set("Value", repr(t0)); pieces.append(head)
@@ -427,10 +465,17 @@ def classify_envelope(pts, lo, hi, song_beats):
 def learn(paths):
     found = []
     for path in paths:
-        root = ET.fromstring(read_gz(path))
-        song = max([float(v(c, "./CurrentEnd")) for t in root.find(".//Tracks") for path in MAIN_LANE
-                    for c in t.findall(path) if v(t, "./DeviceChain/Mixer/Speaker/Manual") != "false"
-                    and v(c, "./Disabled") != "true"] + [1.0])
+        try:
+            root = ET.fromstring(read_gz(path))
+        except (OSError, EOFError, ValueError, zlib.error, ET.ParseError) as e:
+            sys.exit(f"{Path(path).name}: this example could not be read ({str(e) or type(e).__name__}); "
+                     "nothing was learned and the style file was not changed")
+        if root.find(".//Tracks") is None:
+            sys.exit(f"{Path(path).name}: no tracks in this file (is it a Live set?); nothing was learned")
+        ends = [_num(v(c, "./CurrentEnd")) for t in root.find(".//Tracks") for lane_ in MAIN_LANE
+                for c in t.findall(lane_) if v(t, "./DeviceChain/Mixer/Speaker/Manual") != "false"
+                and v(c, "./Disabled") != "true"]
+        song = max([x for x in ends if x is not None] + [1.0])
         tg_all, _ = set_targets(root)
         for nm, info in tg_all.items():
             by_pid = {tg["pid"]: tg for tg in info["targets"]}
@@ -438,7 +483,7 @@ def learn(paths):
                 tg = by_pid.get(v(env, "./EnvelopeTarget/PointeeId"))
                 if tg is None:
                     continue
-                pts = [(float(e.get("Time")), float(e.get("Value"))) for e in env.findall(".//Events/FloatEvent")]
+                pts = _points(env)
                 for seg in segments(pts, tg["lo"], tg["hi"]):
                     c = classify_envelope(seg, tg["lo"], tg["hi"], song)
                     if c:
@@ -447,12 +492,14 @@ def learn(paths):
         for t in root.find(".//Tracks"):           # the reverb / delay returns' own level (a section swell)
             if t.tag != "ReturnTrack":
                 continue
-            vol = t.find("./DeviceChain/Mixer/Volume")
-            pid = vol.find("./AutomationTarget").get("Id")
+            at = t.find("./DeviceChain/Mixer/Volume/AutomationTarget")
+            if at is None:
+                continue
+            pid = at.get("Id")
             for env in t.findall("./AutomationEnvelopes/Envelopes/AutomationEnvelope"):
                 if v(env, "./EnvelopeTarget/PointeeId") != pid:
                     continue
-                pts = [(float(e.get("Time")), float(e.get("Value"))) for e in env.findall(".//Events/FloatEvent")]
+                pts = _points(env)
                 for seg in segments(pts, 0.0, 2.0):
                     c = classify_envelope(seg, 0.0, 2.0, song)
                     if c:
@@ -468,15 +515,39 @@ def learn(paths):
     return style
 
 
+def _points(env):
+    """[(beat, value)] of an automation lane; points that cannot be read are left out."""
+    pts = [(_num(e.get("Time")), _num(e.get("Value"))) for e in env.findall(".//Events/FloatEvent")]
+    return [(t, x) for t, x in pts if t is not None and x is not None]
+
+
 def params_for(move, style):
     p = dict(DEFAULTS[move])
     m = (style or {}).get("moves", {}).get(move)
-    if m:
-        if move in ("riser", "dip", "outro"):
-            p["bars"] = int(min(16, max(2, round(m["bars"])))) if move != "outro" else int(max(4, round(m["bars"])))
-        if move in ("riser", "dip", "drift"):
-            p["depth"] = float(min(0.9, max(0.1, m["depth"])))
+    if isinstance(m, dict):
+        bars, depth = _num(m.get("bars")), _num(m.get("depth"))     # (a style file edited by hand: bad values = defaults)
+        if move in ("riser", "dip", "outro") and bars is not None:
+            p["bars"] = int(min(16, max(2, round(bars)))) if move != "outro" else int(min(256, max(4, round(bars))))
+        if move in ("riser", "dip", "drift") and depth is not None:
+            p["depth"] = float(min(0.9, max(0.1, depth)))
     return p
+
+
+def read_style(path):
+    """The learned style, or None when there is none yet or the file cannot be used (said once on stderr)."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    try:
+        st = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError) as e:
+        print(f"note: the style file {path} could not be read ({str(e) or type(e).__name__}); using the gentle "
+              "defaults. `hypnomix motion --learn SONG.als` writes it again.", file=sys.stderr)
+        return None
+    if not isinstance(st, dict) or not isinstance(st.get("moves", {}), dict):
+        print(f"note: the style file {path} is not a style file; using the gentle defaults.", file=sys.stderr)
+        return None
+    return st
 
 
 # ---------------------------------------------------------------- sections
@@ -497,10 +568,11 @@ def sections_from(mix, tempo, nbars):
 
 # ---------------------------------------------------------------- proposals
 def propose(root, mix=None, style=None, labels=None):
-    tempo = float(root.find(".//Tempo/Manual").get("Value"))
-    ends = [float(v(c, "./CurrentEnd")) for c in list(root.iter("AudioClip")) + list(root.iter("MidiClip"))
-            if c.find("./CurrentEnd") is not None]
-    nbars = int(math.ceil(max(ends + [BPB]) / BPB))
+    tempo = _num(v(root, ".//Tempo/Manual"))
+    if tempo is None or tempo <= 0 or root.find(".//Tracks") is None:
+        raise ValueError("this set has no readable tempo or no track list")
+    ends = [_num(v(c, "./CurrentEnd")) for c in list(root.iter("AudioClip")) + list(root.iter("MidiClip"))]
+    nbars = int(math.ceil(max([x for x in ends if x is not None] + [BPB]) / BPB))
     secs, how = sections_from(mix, tempo, nbars)
     T, returns = set_targets(root)
     act = {nm: (np.ones(nbars + 2, bool) if info.get("is_return") else activity(info["el"], tempo, nbars))
@@ -569,6 +641,8 @@ def propose(root, mix=None, style=None, labels=None):
     roles = {nm: role_of(nm, info, labels) for nm, info in T.items() if nm != "Main" and not info.get("is_return")}
     def vol_free(nm, a_b, b_b):
         tg = volume_target(nm, T[nm])
+        if tg is None:
+            return None
         span = automated_span(root, T[nm]["el"], tg["pid"])
         return tg if span is None or span[1] < a_b - BPB or span[0] > b_b + BPB else None
 
@@ -672,7 +746,8 @@ def findings(moves, meta):
 
 # ---------------------------------------------------------------- writing
 def next_id(root):
-    return max(int(e.get("Id")) for e in root.iter() if (e.get("Id") or "").isdigit()) + 1
+    return max([int(e.get("Id")) for e in root.iter() if (e.get("Id") or "").isascii() and (e.get("Id") or "").isdigit()]
+               + [-1]) + 1
 
 
 def write_move(root, T, mv):
@@ -683,6 +758,8 @@ def write_move(root, T, mv):
         return stutter(info["el"], (mv["b"] - 1) * BPB, mv["p"])
     if mv["move"] in ("gate", "dropout"):
         tg = volume_target(mv["track"], info)
+        if tg is None:
+            return f"{mv['track']}: its volume control cannot be read"
         mv = dict(mv, pid=tg["pid"])
         info = dict(info, targets=info["targets"] + [tg])
     tg = next((x for x in info.get("targets", []) if x["pid"] == mv["pid"]), None)
@@ -690,24 +767,36 @@ def write_move(root, T, mv):
         return f"{mv['track']}: control {mv['label']} not found"
     a, b = (mv["a"] - 1) * BPB, (mv["b"] - 1) * BPB
     pts = points(mv["move"], tg, a, b, mv["p"])
+    if not pts or not all(math.isfinite(t) and math.isfinite(x) for t, x in pts):
+        return f"{mv['track']}: {tg['label']}: these settings give no usable automation points"
     lo_b, hi_b = min(t for t, _ in pts), max(t for t, _ in pts)
     span = automated_span(root, info["el"], tg["pid"])
     if span and not (span[1] < lo_b - BPB or span[0] > hi_b + BPB):
         return f"{mv['track']}: {tg['label']} already has your automation there; left alone"
     parent = info["el"].find("./AutomationEnvelopes/Envelopes")
+    if parent is None:
+        return f"{mv['track']}: this track has no automation list"
     env = next((e for e in parent.findall("./AutomationEnvelope") if v(e, "./EnvelopeTarget/PointeeId") == tg["pid"]), None)
+    nid = next_id(root)                 # read once: walking the whole set again for every point is slow in a big set
     if env is None:
-        env = ET.SubElement(parent, "AutomationEnvelope", Id=str(len(parent)))
+        # one past the highest id in this list (the count repeats an id when an earlier lane was deleted, and Live
+        # does not open a set whose list holds the same id twice)
+        own = [int(e.get("Id")) for e in parent if (e.get("Id") or "").isascii() and (e.get("Id") or "").isdigit()]
+        env = ET.SubElement(parent, "AutomationEnvelope", Id=str(max(own + [-1]) + 1))
         et = ET.SubElement(env, "EnvelopeTarget"); ET.SubElement(et, "PointeeId", Value=tg["pid"])
         au = ET.SubElement(env, "Automation"); ET.SubElement(au, "Events")
         ET.SubElement(au, "AutomationTransformViewState")
-        ET.SubElement(env.find("./Automation/Events"), "FloatEvent", Id=str(next_id(root)), Time="-63072000",
+        ET.SubElement(env.find("./Automation/Events"), "FloatEvent", Id=str(nid), Time="-63072000",
                       Value=repr(tg["base"]))
+        nid += 1
     ev = env.find("./Automation/Events")
+    if ev is None:
+        return f"{mv['track']}: {tg['label']}: its automation lane cannot be read"
     for t, x in pts:
         x = float(min(tg["hi"], max(tg["lo"], x)))
-        new = ET.Element("FloatEvent", Id=str(next_id(root)), Time=repr(float(t)), Value=repr(x))
-        idx = sum(1 for e in ev if float(e.get("Time")) <= t)
+        new = ET.Element("FloatEvent", Id=str(nid), Time=repr(float(t)), Value=repr(x))
+        nid += 1
+        idx = sum(1 for e in ev if (_num(e.get("Time")) or 0.0) <= t)
         ev.insert(idx, new)
     return None
 
@@ -737,7 +826,7 @@ def main(argv=None):
     if a.learn:
         st = learn(a.learn)
         Path(a.style).parent.mkdir(parents=True, exist_ok=True)
-        Path(a.style).write_text(json.dumps(st, indent=1), encoding="utf-8")
+        ATOMIC.write_text(a.style, json.dumps(st, indent=1), backup=False)   # whole or not at all
         print(f"learned {len(st['examples'])} moves from {len(a.learn)} set(s) → {a.style}")
         for mv, m in st["moves"].items():
             print(f"  {WORDS.get(mv, mv):<20} {m['count']:2d}×, typically {m['bars']:g} bars, depth {m['depth']:.0%}"
@@ -754,13 +843,29 @@ def main(argv=None):
             sys.exit(rc)                      # (the command line ignores what main returns)
         return rc
     src = Path(a.als)
-    style = json.loads(Path(a.style).read_text(encoding="utf-8", errors="replace")) if Path(a.style).exists() else None
+    style = read_style(a.style)
     root = ET.fromstring(read_gz(src))
     labels = None
     if a.names and Path(a.names).exists():
-        labels = {r["old"]: (r.get("final") or r.get("label") or "") for r in json.loads(Path(a.names).read_text(encoding="utf-8", errors="replace"))["tracks"]
-                  if float(r.get("confidence") or 0) >= 0.5}
-    moves, meta = propose(root, a.mix, style, labels)
+        try:
+            rows = json.loads(Path(a.names).read_text(encoding="utf-8", errors="replace"))["tracks"]
+            labels = {r["old"]: (r.get("final") or r.get("label") or "") for r in rows
+                      if isinstance(r, dict) and isinstance(r.get("old"), str) and (_num(r.get("confidence")) or 0) >= 0.5}
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            sys.exit(f"{a.names}: this names file could not be read ({str(e) or type(e).__name__}); "
+                     "run `hypnomix name` again, or leave --names out")
+    tw = parse_tweaks(a.tweak)          # checked before anything is written
+    for fid, kv in tw.items():
+        for k, val in kv.items():
+            if k in ("track", "pattern"):
+                continue
+            x = _num(val)
+            if x is None or (k in ("bars", "every", "beats") and x <= 0):
+                sys.exit(f'--tweak {fid}: {k}={val} is not a usable number; nothing was written')
+    try:
+        moves, meta = propose(root, a.mix, style, labels)
+    except ValueError as e:
+        sys.exit(f"{src.name}: {e}; no moves can be offered")
     fs = findings(moves, meta)
     print(f"{src.name}: {meta['tempo']:g} BPM, {len(meta['sections'])} sections ({meta['how']}); returns used: "
           + (", ".join(f"{r['name']} ({r['kind']})" for r in meta["returns"]) or "none")
@@ -770,14 +875,16 @@ def main(argv=None):
     if not fs:
         print("  no moves to offer (no filters, reverb or delay sends to move, or no repetitive sections)")
     if a.json:
-        Path(a.json).write_text(json.dumps({"tool": "motion", "set": str(src), "findings": fs, "meta":
-                                            {k: meta[k] for k in ("tempo", "sections", "how", "learned")}}, indent=1, default=str), encoding="utf-8")
+        ATOMIC.write_text(a.json, json.dumps({"tool": "motion", "set": str(src), "findings": fs, "meta":
+                                              {k: meta[k] for k in ("tempo", "sections", "how", "learned")}}, indent=1, default=str),
+                          backup=False)
     if a.plan:
         from hypnomix.workflow import plan as PL
         od = PL.scan_dir(a.plan if isinstance(a.plan, str) else None, src, " (motion)")
         if a.names and Path(a.names).exists():                    # fix re-checks with the same track roles
             (Path(od) / "raw" / "names").mkdir(parents=True, exist_ok=True)
-            (Path(od) / "raw" / "names" / "names.json").write_text(Path(a.names).read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
+            ATOMIC.write_text(Path(od) / "raw" / "names" / "names.json",
+                              Path(a.names).read_text(encoding="utf-8", errors="replace"), backup=False)
         PL.write(od, "motion", src, fs, [f"motion: sections {meta['how']}"] +
                  ([] if meta["learned"] else ["motion: nothing learned yet (`hypnomix motion --learn SONG.als`)"]) +
                  ["motion: every move is an OPTION (none is applied by default); fine controls go in the decision note, "
@@ -790,7 +897,7 @@ def main(argv=None):
         if not isinstance(info, dict):
             info = {}
         info.update(mode="set", mix=a.mix, motion_style=a.style)
-        sj.write_text(json.dumps(info, indent=1), encoding="utf-8")
+        ATOMIC.write_text(sj, json.dumps(info, indent=1), backup=False)
     if a.apply:
         if Path(a.apply).resolve() == src.resolve():
             sys.exit("refusing to overwrite the set; give a new file name")
@@ -799,7 +906,6 @@ def main(argv=None):
         want = {x.strip() for x in (a.ids or "").split(",") if x.strip()}
         if not want:
             sys.exit("say which moves: --ids motion-2,motion-5 (every move is an option; none is applied by default)")
-        tw = parse_tweaks(a.tweak)
         T, _ = set_targets(root)
         done, skipped = 0, []
         for f in fs:
@@ -809,7 +915,7 @@ def main(argv=None):
             for k, val in tw.get(f["id"], {}).items():
                 if k == "track":
                     alt = next((tg for tg in T.get(val, {}).get("targets", []) if tg["kind"] in
-                                {x["kind"] for x in T[mv["track"]]["targets"] if x["pid"] == mv["pid"]}), None)
+                                {x["kind"] for x in T.get(mv["track"], {}).get("targets", []) if x["pid"] == mv["pid"]}), None)
                     if alt is None:
                         skipped.append(f"{f['id']}: {val} has no control of that kind"); continue
                     mv.update(track=val, pid=alt["pid"], label=alt["label"])

@@ -101,16 +101,21 @@ def _latest_engine_crash_excerpt() -> dict[str, Any] | None:
                     candidates.append(p)
         except OSError:
             continue
-    if not candidates:
+    dated: list[tuple[float, Path]] = []
+    for p in candidates:
+        try:                                # a report the system rotates away between the listing and here is skipped
+            dated.append((p.stat().st_mtime, p))
+        except OSError:
+            continue
+    if not dated:
         return None
-    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    newest = candidates[0]
+    mtime, newest = max(dated, key=lambda t: t[0])
     try:
         raw = newest.read_text(encoding="utf-8", errors="replace")
         lines = raw.splitlines()[:60]
         return {
             "file": newest.name,
-            "mtime": dt.datetime.fromtimestamp(newest.stat().st_mtime, tz=dt.timezone.utc).isoformat(),
+            "mtime": dt.datetime.fromtimestamp(mtime, tz=dt.timezone.utc).isoformat(),
             "excerpt": sanitize_value("\n".join(lines)[:8000]),
         }
     except OSError:
@@ -505,6 +510,39 @@ def revert_last_hotfix(
 
 # ---------------------------------------------------------------- Live Support Session Manager
 
+# Relay answers that mean this session is over for good (closed by the helper, expired, or its code or host token no
+# longer accepted): the session is cleared locally instead of being retried every few seconds for the rest of the day.
+_SESSION_GONE = ("(401)", "(403)", "(404)", "(410)")
+
+
+def _session_gone(e: BaseException) -> bool:
+    return any(c in str(e) for c in _SESSION_GONE)
+
+
+_HTTP_HINTS = {
+    401: "the support session's key was not accepted",
+    403: "the support session was refused (it ended, or its code is no longer valid)",
+    404: "the support session was not found (it may have expired)",
+    410: "the support session has ended",
+    413: "what was sent was too large for the support relay",
+    429: "the support relay is busy; try again in a minute",
+}
+
+
+class _SameHostRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirect is followed only to the same scheme and host: the session's host token (a request header) is never
+    sent on to another server."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        from urllib.parse import urljoin, urlsplit
+        a, b = urlsplit(req.full_url), urlsplit(urljoin(req.full_url, newurl))
+        if (a.scheme, (a.hostname or "").lower(), a.port) != (b.scheme, (b.hostname or "").lower(), b.port):
+            raise urllib.error.HTTPError(req.full_url, code, "the support relay redirected to another server, so it was not followed",
+                                         headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameHostRedirects())
+
 
 class SupportSession:
     """Manages an active opt-in Remote Support session on the user's machine."""
@@ -622,9 +660,10 @@ class SupportSession:
             self._http("POST", f"/api/support/logs?code={code}", {"events": batch}, headers=hdrs)
             return len(batch)
         except RuntimeError as e:
-            if "(403)" in str(e) or "(404)" in str(e):
+            if _session_gone(e):
                 with self._lock:
-                    self._clear_local()
+                    if self.code == code:
+                        self._clear_local()
             return 0
         except Exception:
             return 0
@@ -663,7 +702,7 @@ class SupportSession:
             except RuntimeError as e:
                 # the relay ended the session (closed by the helper, expired there, or a stale code after a restart):
                 # stop here instead of calling it every few seconds for the rest of the day
-                if "(403)" in str(e) or "(404)" in str(e):
+                if _session_gone(e):
                     with self._lock:
                         if self.code == code:
                             self._clear_local()
@@ -682,18 +721,25 @@ class SupportSession:
             hdrs["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                return json.loads(resp.read().decode("utf-8") or "{}")
+            with _OPENER.open(req, timeout=15) as resp:
+                out = json.loads(resp.read(8 << 20).decode("utf-8") or "{}")
         except urllib.error.HTTPError as e:
-            raw = ""
+            raw, msg = "", ""
             try:
-                raw = e.read().decode("utf-8", errors="replace")
-                msg = json.loads(raw).get("error") or raw
+                raw = (e.read(64 << 10) if e.fp is not None else b"").decode("utf-8", errors="replace")
+                j = json.loads(raw)
+                msg = str(j.get("error") or "") if isinstance(j, dict) else ""
             except Exception:
-                msg = raw or str(e)
-            raise RuntimeError(f"Support relay error ({e.code}): {msg}") from e
+                msg = ""
+            if not msg:                    # an HTML error page (a proxy, Cloudflare) is not shown whole
+                msg = (_HTTP_HINTS.get(e.code) or (str(e.reason or e) if 300 <= e.code < 400 else None)
+                       or ("the support relay had a problem" if e.code >= 500 else (raw.strip() or str(e.reason or e))))
+            raise RuntimeError(f"Support relay error ({e.code}): {msg[:300]}") from e
         except Exception as e:
             raise RuntimeError(f"Could not reach support relay: {e}") from e
+        if not isinstance(out, dict):
+            raise RuntimeError("Support relay error: the relay sent an answer this app cannot read")
+        return out
 
     def _auth_headers(self) -> dict[str, str]:
         return {"X-Support-Code": self.code, "X-Support-Host-Token": self.host_token}
@@ -715,6 +761,8 @@ class SupportSession:
             "arch": platform.machine(),
             "mode": req_mode,
         })
+        if not res.get("code") or not res.get("host_token"):
+            raise RuntimeError("Support relay error: the relay did not give a session code; try again in a minute")
         with self._lock:
             self.active = True
             self.code = str(res["code"])
@@ -738,7 +786,18 @@ class SupportSession:
             hdrs = self._auth_headers()
             code = self.code
         diag = collect_diagnostics(engine=engine, full=full)
-        self._http("POST", f"/api/support/diagnostics?code={code}", diag, headers=hdrs)
+        try:
+            self._http("POST", f"/api/support/diagnostics?code={code}", diag, headers=hdrs)
+        except RuntimeError as e:
+            if "(413)" not in str(e):
+                raise
+            for k in ("system_profiler_audio", "engine_backends", "latest_crash", "daw_json"):
+                diag.pop(k, None)
+            eng = diag.get("engine")
+            if isinstance(eng, dict) and isinstance(eng.get("log_tail"), list):
+                eng["log_tail"] = eng["log_tail"][-30:]
+            diag["trimmed"] = True
+            self._http("POST", f"/api/support/diagnostics?code={code}", diag, headers=hdrs)
         return self.status()
 
     def poll(self) -> dict[str, Any]:
@@ -755,7 +814,7 @@ class SupportSession:
         except RuntimeError as e:
             with self._lock:
                 self.last_error = str(e)
-                if "(403)" in str(e) or "(404)" in str(e):
+                if _session_gone(e) and self.code == code:
                     self._clear_local()
             return self.status()
 

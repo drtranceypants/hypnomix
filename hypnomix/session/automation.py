@@ -26,8 +26,11 @@ def load(p):
     global BPB
     t = ET.ElementTree(ET.fromstring(read_gz(p)))
     n = t.getroot().find(".//TimeSignatures/RemoteableTimeSignature/Numerator")
-    if n is not None:
-        BPB = int(n.get("Value"))
+    try:
+        num = int(float(n.get("Value"))) if n is not None and n.get("Value") is not None else BPB
+    except (TypeError, ValueError, OverflowError):   # a damaged numerator ("", "nan", "inf"): keep 4/4
+        num = 4
+    BPB = num if 1 <= num <= 99 else 4             # 0 would divide by zero in bar(); nonsense meters read as 4/4
     return t
 
 
@@ -43,29 +46,37 @@ def save(tree, src, out):
 
 
 def tracks(root):
-    ts = list(root.find(".//Tracks"))
+    tl = root.find(".//Tracks")
+    ts = list(tl) if tl is not None else []        # a damaged set with no track list: just the main track (if any)
     m = root.find(".//MainTrack")
     if m is None:
         m = root.find(".//MasterTrack")
-    return ts + [m]
+    return ts + ([m] if m is not None else [])
 
 
 def tname(t):
     n = t.find("./Name/EffectiveName")
-    return "Main" if t.tag in ("MainTrack", "MasterTrack") else n.get("Value")
+    if t.tag in ("MainTrack", "MasterTrack"):
+        return "Main"
+    return (n.get("Value") if n is not None else None) or ""
 
 
 def targets(t):
     """map AutomationTarget id -> (label, param element, is_volume_like)"""
     out = {}
     mx = t.find("./DeviceChain/Mixer")
+    if mx is None:                                 # a damaged track with no mixer: no mixer targets
+        mx = ET.Element("Mixer")
     for p, lab in (("Volume", "Volume"), ("Pan", "Pan")):
         e = mx.find(f"./{p}")
         if e is not None and e.find("./AutomationTarget") is not None:
             out[e.find("./AutomationTarget").get("Id")] = (lab, e, p == "Volume")
     for i, h in enumerate(mx.findall("./Sends/TrackSendHolder")):
         e = h.find("./Send")
-        out[e.find("./AutomationTarget").get("Id")] = (f"Send {chr(65 + i)}", e, True)
+        at = e.find("./AutomationTarget") if e is not None else None
+        if at is None or at.get("Id") is None:     # a send the set does not describe: nothing to automate
+            continue
+        out[at.get("Id")] = (f"Send {chr(65 + i)}", e, True)
     devs = t.find("./DeviceChain/DeviceChain/Devices")
     if devs is not None:
         for d in devs.iter():
@@ -85,7 +96,10 @@ def envelopes(t):
     if env_parent is None:
         return res, tg
     for env in env_parent:
-        pid = env.find("./EnvelopeTarget/PointeeId").get("Value")
+        pe = env.find("./EnvelopeTarget/PointeeId")
+        pid = pe.get("Value") if pe is not None else None
+        if pid is None:                            # an envelope that names no target (damaged set): skip it
+            continue
         if pid in tg:
             res.append((tg[pid][0], env, tg[pid]))
     return res, tg
@@ -99,7 +113,17 @@ beats = lambda b: (b - 1) * BPB
 
 def events(env):
     ev = env.find("./Automation/Events")
-    return ev, [(float(e.get("Time")), float(e.get("Value")), e) for e in ev if e.get("Value") is not None]
+    if ev is None:                                 # an envelope with no event list: no points
+        return ET.Element("Events"), []
+    pts = []
+    for e in ev:
+        try:
+            t, v = float(e.get("Time")), float(e.get("Value"))
+        except (TypeError, ValueError):            # no Value (enum/bool events) or a damaged number: not a point
+            continue
+        if math.isfinite(t) and math.isfinite(v):
+            pts.append((t, v, e))
+    return ev, pts
 
 
 def find_track(root, name):
@@ -124,7 +148,7 @@ def value_at(pts, b):
 
 
 def next_id(root):
-    return max(int(e.get("Id")) for e in root.iter() if e.get("Id", "").isdigit()) + 1
+    return max((int(e.get("Id")) for e in root.iter() if e.get("Id", "").isdigit()), default=0) + 1
 
 
 def get_or_create_env(root, t, target):
@@ -189,6 +213,8 @@ def cmd_list(a):
         for lab, env, (l, prm, vl) in envs:
             _, pts = events(env)
             pts = [p for p in pts if p[0] > -1e6] or pts
+            if not pts:                            # an envelope with no readable points: nothing to list
+                continue
             vals = [db(v) if vl else v for _, v, _ in pts]
             unit = " dB" if vl else ""
             print(f"{tname(t)[:28]:<29}{lab[:34]:<35}{len(pts):>4} pts  bars {bar(max(0, pts[0][0])):6.1f}–{bar(pts[-1][0]):6.1f}"

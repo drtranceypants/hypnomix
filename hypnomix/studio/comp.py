@@ -158,9 +158,14 @@ def _render_take_audio(take, start_beat, end_beat, tempo, sr=None):
     spb = 60.0 / tempo
     dur_s = (end_beat - start_beat) * spb
     buf = None
+    last = None                                  # (file, rate asked for, audio, its rate)
     for ci in take["clips"]:
-        y, s = dsp.load(ci["path"], sr)
+        if last is not None and last[:2] == (ci["path"], sr):
+            y, s = last[2], last[3]              # clips cut from one recording: its file is read once, not once a clip
+        else:
+            y, s = dsp.load(ci["path"], sr)
         sr = sr or s
+        last = (ci["path"], sr, y, s)
         if buf is None:
             buf = np.zeros((max(1, int(round(dur_s * sr))), y.shape[1]), dtype=np.float32)
         b0 = max(start_beat, ci["start"])

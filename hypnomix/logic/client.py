@@ -83,8 +83,14 @@ def raw_to_db(raw):
 
 
 def db_to_raw(db):
-    """dB -> the nearest raw step the fader can land on (clamped to 0..233)."""
-    if db is None or db == float("-inf") or db < FADER_LAW[0][1] - 2.5:
+    """dB -> the nearest raw step the fader can land on (clamped to 0..233). ValueError for a level that is not a
+    number: it must never be read as the top of the fader."""
+    if db is None:
+        return 0
+    db = float(db)
+    if math.isnan(db):
+        raise ValueError("the level is not a number")
+    if db == float("-inf") or db < FADER_LAW[0][1] - 2.5:
         return 0
     if db >= FADER_LAW[-1][1]:
         return RAW_MAX
@@ -97,6 +103,8 @@ def position_to_db(pos):
     try:
         pos = float(pos)
     except (TypeError, ValueError):
+        return None
+    if not math.isfinite(pos):
         return None
     return raw_to_db(position_to_raw(pos))
 
@@ -124,7 +132,10 @@ def pan_unit(value):
 
 
 def unit_to_pan_value(p):
-    p = max(-1.0, min(1.0, float(p)))
+    p = float(p)
+    if math.isnan(p):
+        raise ValueError("the pan is not a number")       # never read as hard right
+    p = max(-1.0, min(1.0, p))
     return int(round(p * 64)) if p < 0 else int(round(p * 63))
 
 
@@ -163,8 +174,14 @@ def server_path(explicit=None):
     cands = [explicit, os.environ.get("HYPNOMIX_LOGIC_MCP"),
              str(Path(paths.HOME) / "logic-mcp" / SERVER_NAME), shutil.which(SERVER_NAME)]
     for c in cands:
-        if c and Path(c).expanduser().is_file() and os.access(str(Path(c).expanduser()), os.X_OK):
-            return str(Path(c).expanduser())
+        if not c:
+            continue
+        try:
+            p = Path(c).expanduser()
+            if p.is_file() and os.access(str(p), os.X_OK):
+                return str(p)
+        except (OSError, RuntimeError, ValueError):       # no home folder to expand to, or a path the system refuses
+            continue
     return None
 
 
@@ -182,7 +199,7 @@ def app_running():
     """True when the DAW is running, False when not, None when this computer cannot tell (macOS only: lsappinfo)."""
     try:
         r = subprocess.run(["lsappinfo", "info", "-only", "pid", "-app", APP_BUNDLE], capture_output=True, text=True,
-                           encoding="utf-8", timeout=5)
+                           encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
@@ -193,11 +210,13 @@ def app_running():
 def frontmost_bundle():
     """The bundle id of the app in front, or None when this computer cannot tell (lsappinfo)."""
     try:
-        r = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, encoding="utf-8", timeout=5)
+        r = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=5)
         asn = r.stdout.strip()
         if r.returncode != 0 or not asn:
             return None
-        r = subprocess.run(["lsappinfo", "info", "-only", "bundleid", asn], capture_output=True, text=True, encoding="utf-8", timeout=5)
+        r = subprocess.run(["lsappinfo", "info", "-only", "bundleid", asn], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     out = r.stdout.strip()
@@ -290,10 +309,27 @@ def _num(v):
     return f if math.isfinite(f) else None
 
 
+def _index(row):
+    """The row's 0-based number, from `id` then `index`; -1 (which names no track) when neither is a whole number."""
+    for k in ("id", "index"):
+        v = row.get(k)
+        if isinstance(v, bool) or v is None:
+            continue
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(f) and f == int(f) and f >= 0:
+            return int(f)
+    return -1 if ("id" in row or "index" in row) else 0
+
+
 def track_of(row):
     pos = _num(row.get("volume"))
-    t = Track(index=int(row.get("id", row.get("index", 0))), name=str(row.get("name", "")),
-              kind=str(row.get("type", "unknown")), position=pos, db=position_to_db(pos) if pos is not None else None,
+    name, kind = row.get("name"), row.get("type")
+    t = Track(index=_index(row), name="" if name is None else str(name),
+              kind="unknown" if kind is None else str(kind), position=pos,
+              db=position_to_db(pos) if pos is not None else None,
               mute=_bool(row.get("isMuted")), solo=_bool(row.get("isSoloed")),
               ref=row.get("track_ref") or row.get("target_ref"))
     pc = _num(row.get("pan"))
@@ -378,7 +414,9 @@ class Logic:
     # ------------------------------------------------------------ reads
     def status(self):
         """What is running and what is missing. Never raises for a server-side refusal: each part says what it saw."""
-        out = {"app_running": app_running(), "server": (self.mcp.info.get("serverInfo") if self.mcp else None) or {}}
+        info = getattr(self.mcp, "info", None) if self.mcp else None
+        srv = info.get("serverInfo") if isinstance(info, dict) else None
+        out = {"app_running": app_running(), "server": srv if isinstance(srv, dict) else {}}
         try:
             perms = self.call("logic_system", "permissions")
         except LogicError as e:
@@ -396,6 +434,7 @@ class Logic:
         try:
             info = self.read("logic://project/info")
             d = info.get("data", info) if isinstance(info, dict) else {}
+            d = d if isinstance(d, dict) else {}
             out["project"] = {"name": d.get("name"), "path": d.get("filePath"), "tempo": d.get("tempo"),
                               "sample_rate": d.get("sampleRate"), "tracks": d.get("trackCount"),
                               "source": info.get("source") if isinstance(info, dict) else None}
@@ -475,7 +514,10 @@ class Logic:
         asked again (up to AFTER_WAIT seconds; 15-20 s in practice), and None comes back if no fresh read arrives."""
         end = time.monotonic() + self.AFTER_WAIT
         while True:
-            doc = self.read("logic://tracks")
+            try:
+                doc = self.read("logic://tracks")
+            except LogicError:
+                return None                 # the write was already sent: say "not confirmed", never lose its report
             age = _num(doc.get("cache_age_sec")) if isinstance(doc, dict) else None
             if age is not None and age <= time.monotonic() - since:
                 break
@@ -487,7 +529,10 @@ class Logic:
         return same[0] if len(same) == 1 else None
 
     def write_volume(self, t, db):
-        step = db_to_raw(db)
+        try:
+            step = db_to_raw(db)
+        except (TypeError, ValueError):
+            raise LogicError(f"{t.name}: {db!r} is not a level in dB; nothing written") from None
         pos = round(raw_to_position(step), 6)
         since = time.monotonic()
         out = self.call("logic_mixer", "set_volume", {**self._target(t), "value": pos})
@@ -500,7 +545,10 @@ class Logic:
         return w
 
     def write_pan(self, t, pan):
-        v = unit_to_pan_value(pan)
+        try:
+            v = unit_to_pan_value(pan)
+        except (TypeError, ValueError):
+            raise LogicError(f"{t.name}: {pan!r} is not a pan from -1 to +1; nothing written") from None
         since = time.monotonic()
         out = self.call("logic_mixer", "set_pan", {**self._target(t), "value": round(pan_value_to_contract(v), 6)})
         w = Write("pan", t.name, t.pan, pan_unit(v), envelope_state(out),
@@ -535,7 +583,8 @@ def missing_permissions(perms):
     if not isinstance(perms, dict) or perms.get("error"):
         return []
     keys = list(PERMISSIONS)
-    app = next((k for k in perms if k.startswith("automation_") and k != "automation_system_events"), None)
+    app = next((k for k in perms if isinstance(k, str) and k.startswith("automation_")
+                and k != "automation_system_events"), None)
     if app:                                     # the DAW's own automation key (named after the app)
         keys.insert(1, (app, "Automation: the DAW"))
     return [(label, str(perms.get(k))) for k, label in keys if k in perms and perms.get(k) != "granted"]

@@ -275,8 +275,17 @@ def splice_protected(orig, out, mask, sr, fade_s=0.01):
     if not mask.any():
         return out
     from scipy.ndimage import uniform_filter1d
-    hard = np.repeat(mask.astype(float), int(round(FR_S * sr)))[:len(orig)]
-    hard = np.pad(hard, (0, max(0, len(orig) - len(hard))))
+    per = FR_S * sr                                   # samples per 10 ms frame
+    if abs(per - round(per)) < 1e-9:
+        hard = np.repeat(mask.astype(float), int(round(per)))[:len(orig)]
+        hard = np.pad(hard, (0, max(0, len(orig) - len(hard))))
+    else:
+        # 22.05 or 11.025 kHz: 220.5 samples a frame. Rounding that to 220 moved the protected range 2.3 ms earlier
+        # for every second of the take (a quarter of a second after 100 s); each sample asks its own frame instead
+        idx = (np.arange(len(orig)) / per).astype(np.int64)
+        ok = idx < len(mask)
+        hard = np.zeros(len(orig))
+        hard[ok] = mask[idx[ok]]
     m = np.maximum(hard, np.clip(uniform_filter1d(hard, max(1, int(2 * fade_s * sr)), mode="nearest") * 2, 0, 1))
     return out * (1 - m[:, None]) + orig * m[:, None]
 

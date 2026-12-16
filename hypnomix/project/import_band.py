@@ -31,6 +31,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 import soundfile as sf
@@ -569,7 +570,7 @@ class BandBinaryReader(import_logic.Reader):
                     val = info.get("LastSavedFrom") or info.get("Version") or info.get("BundleVersion")
                     if val:
                         return str(val)
-            except (OSError, plistlib.InvalidFileException, ValueError):
+            except import_logic.PLIST_ERRORS:
                 continue
         if isinstance(self.meta, dict):
             val = self.meta.get("LastSavedFrom") or self.meta.get("Version")
@@ -723,7 +724,7 @@ def _load_meta_plist(bundle_root):
                 data = plistlib.loads(cand.read_bytes())
                 if isinstance(data, dict):
                     return data
-            except (OSError, plistlib.InvalidFileException, ValueError):
+            except import_logic.PLIST_ERRORS:
                 continue
     return {}
 
@@ -851,7 +852,7 @@ class BandXmlReader:
                 return gz.read_gz(self.pd_path, cap=MAX_XML_BYTES), True
             except ValueError as e:
                 raise SystemExit(f"{self.source.name}: projectData exceeds size limit ({e})") from e
-            except (OSError, EOFError) as e:
+            except (OSError, EOFError, zlib.error) as e:       # a damaged gzip stream raises zlib.error too
                 return None, f"compressed projectData could not be decompressed ({e})"
         size = self.pd_path.stat().st_size
         if size > MAX_XML_BYTES:
@@ -1326,6 +1327,11 @@ def _zip_safe_parts(member_name):
     return parts
 
 
+# what a damaged zip member raises while it unpacks: a broken deflate stream (zlib.error), a failed CRC check
+# (BadZipFile), a stream cut short (EOFError), a method or encryption zipfile cannot read
+ZIP_MEMBER_ERRORS = (zlib.error, zipfile.BadZipFile, EOFError, NotImplementedError, RuntimeError)
+
+
 def is_zip_band(path):
     """True when regular zip file `path` holds a .band package (`Alternatives/*/ProjectData` or `projectData`)."""
     p = Path(path)
@@ -1370,6 +1376,7 @@ def _unpack_zip_band(zip_path, media_dir):
         free = MAX_ZIP_TOTAL
     total_budget = min(MAX_ZIP_TOTAL, int(free * 0.4))
     unpacked, packed, entries = 0, 0, 0
+    damaged = []
     max_entries = 2000
     try:
         with zipfile.ZipFile(zip_path) as z:
@@ -1398,15 +1405,21 @@ def _unpack_zip_band(zip_path, media_dir):
                     raise SystemExit(f"{zip_path.name}: archive unpacks past the disk space limit")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 written = 0
-                with z.open(info) as src, open(target, "wb") as out:
-                    while True:
-                        blk = src.read(1 << 20)
-                        if not blk:
-                            break
-                        written += len(blk)
-                        if written > info.file_size or written > MAX_ZIP_FILE or unpacked + written > total_budget:
-                            raise SystemExit(f"{zip_path.name}: archive member {parts[-1]!r} unpacked past its declared size")
-                        out.write(blk)
+                try:
+                    with z.open(info) as src, open(target, "wb") as out:
+                        while True:
+                            blk = src.read(1 << 20)
+                            if not blk:
+                                break
+                            written += len(blk)
+                            if written > info.file_size or written > MAX_ZIP_FILE or unpacked + written > total_budget:
+                                raise SystemExit(f"{zip_path.name}: archive member {parts[-1]!r} unpacked past its "
+                                                 f"declared size")
+                            out.write(blk)
+                except ZIP_MEMBER_ERRORS as e:                # one damaged member: left out (and said), the rest unpack
+                    target.unlink(missing_ok=True)
+                    damaged.append(f"{'/'.join(parts)} is damaged inside the zip ({type(e).__name__}); left out")
+                    continue
                 unpacked += written
                 packed += info.compress_size
                 if unpacked > ZIP_RATIO_FLOOR and unpacked > MAX_ZIP_RATIO * max(1, packed):
@@ -1422,7 +1435,7 @@ def _unpack_zip_band(zip_path, media_dir):
 
     top = [p for p in dest_root.iterdir() if p.name != "__MACOSX"]
     bundle_dir = top[0] if (len(top) == 1 and top[0].is_dir()) else dest_root
-    return bundle_dir, media_dir, owned
+    return bundle_dir, media_dir, owned, damaged
 
 
 # ---------------------------------------------------------------- Entry point & variant dispatch
@@ -1450,11 +1463,19 @@ def read(path, media_dir=None):
     src = Path(path).expanduser().resolve()
     song_name = _bundle_stem(src)
     owned_zip_dir = None
+    damaged = []
+
+    def finish(model):
+        if owned_zip_dir is not None:
+            model["media_dir"] = str(owned_zip_dir)
+        if damaged and isinstance(model, dict):       # members of a zipped .band that would not unpack
+            model.setdefault("not_carried", []).extend(damaged)
+        return model
 
     if src.is_file():
         if not zipfile.is_zipfile(src):
             raise SystemExit(f"{src.name}: a .band project is a folder (package) or zipped .band archive")
-        bundle_dir, media_dir, owned_zip_dir = _unpack_zip_band(src, media_dir)
+        bundle_dir, media_dir, owned_zip_dir, damaged = _unpack_zip_band(src, media_dir)
     elif src.is_dir():
         bundle_dir = src
     else:
@@ -1477,16 +1498,12 @@ def read(path, media_dir=None):
                         bundle_dir, project_data=pd, meta_path=alt / "MetaData.plist",
                         media_dir=media_dir, source=src, song_name=song_name,
                     ).read()
-                    if owned_zip_dir is not None:
-                        model["media_dir"] = str(owned_zip_dir)
-                    return model
+                    return finish(model)
                 if head[:2] == b"\x1f\x8b" or head.lstrip().startswith(b"<"):
                     model = BandXmlReader(
                         bundle_dir, pd, media_dir=media_dir, source=src, song_name=song_name
                     ).read()
-                    if owned_zip_dir is not None:
-                        model["media_dir"] = str(owned_zip_dir)
-                    return model
+                    return finish(model)
                 raise SystemExit(
                     f"{src.name}: Alternatives/{alt.name}/ProjectData is damaged or in an unsupported format"
                 )
@@ -1500,16 +1517,12 @@ def read(path, media_dir=None):
                     bundle_dir, project_data=root_pd, meta_path=bundle_dir / "MetaData.plist",
                     media_dir=media_dir, source=src, song_name=song_name,
                 ).read()
-                if owned_zip_dir is not None:
-                    model["media_dir"] = str(owned_zip_dir)
-                return model
+                return finish(model)
             if head[:2] == b"\x1f\x8b" or head.lstrip().startswith(b"<"):
                 model = BandXmlReader(
                     bundle_dir, root_pd, media_dir=media_dir, source=src, song_name=song_name
                 ).read()
-                if owned_zip_dir is not None:
-                    model["media_dir"] = str(owned_zip_dir)
-                return model
+                return finish(model)
             # Corrupted non-binary / non-XML projectData: fall back only if valid Output/ or Media/ audio exists.
             meta = _load_meta_plist(bundle_dir)
             model = _fallback_media_model(
@@ -1518,9 +1531,7 @@ def read(path, media_dir=None):
                 bpm=_float(meta.get("BeatsPerMinute"), 120.0),
                 key=meta.get("SongKey"),
             )
-            if owned_zip_dir is not None:
-                model["media_dir"] = str(owned_zip_dir)
-            return model
+            return finish(model)
 
         # Neither Alternatives/*/ProjectData nor root projectData found.
         raise SystemExit(

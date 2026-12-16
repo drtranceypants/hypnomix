@@ -75,10 +75,11 @@
     busy = 'Downloading the new version…'; draw();
     U = await HX.api.post('/api/update/download', {});
     const t0 = Date.now();
-    while (['downloading', 'verifying'].includes((U.job || {}).status)) {
+    while (['downloading', 'verifying'].includes(((U || {}).job || {}).status)) {
       if (Date.now() - t0 > 30 * 60e3) throw new Error('the download is taking too long; try again later');
       await sleep(1000);
-      U = await HX.api.get('/api/update/state');
+      // one missed answer (a busy server, a 15 s timeout) is asked again: the download goes on in the background
+      try { const s = await HX.api.get('/api/update/state'); if (s && typeof s === 'object') U = s; } catch (e) { /* ask again */ }
     }
     busy = '';
     if ((U.job || {}).status !== 'ready') throw new Error((U.job || {}).error || 'the download did not finish');
@@ -102,7 +103,8 @@
         const s = await HX.api.get('/api/update/state');
         if (s && (s.current === target || (s.error && !s.current))) { location.reload(); return; }
       } catch (e) {
-        if (e && /\b(401|403)\b/.test(String(e.message || e))) { location.reload(); return; }
+        // HX.api puts the HTTP status on .status; the message is the server's own words and rarely names the number
+        if (e && (e.status === 401 || e.status === 403 || /\b(401|403)\b/.test(String(e.message || e)))) { location.reload(); return; }
       }
       if (Date.now() - t0 < 10 * 60e3) { setTimeout(tick, 2000); return; }
       busy = '';

@@ -34,7 +34,7 @@ or a new snapshot in the session's folder (--apply NEW.ardour). In HypnoMix Stud
 tempo changes (audio that follows the tempo map is not built yet): the bar grid and MIDI breathe, the recorded audio
 does not, so a session with audio needs --grid-only to write it.
 """
-import argparse, re, sys
+import argparse, math, os, re, sys
 from pathlib import Path
 
 import numpy as np
@@ -50,10 +50,14 @@ WORDS = {"chorus": 1.2, "hook": 1.2, "drop": 1.5, "refrain": 1.0, "solo": 0.8, "
 def from_text(text, bpb):
     out = []
     for part in text.split(","):
-        m = re.fullmatch(r"\s*(\d+)\s*-\s*(\d+)\s*:\s*([+-]?\d+(?:\.\d+)?)\s*%?\s*", part)
+        if not part.strip():
+            continue                            # a comma at the end, or two in a row, is not a section
+        m = re.fullmatch(r"\s*([0-9]+)\s*-\s*([0-9]+)\s*:\s*([+-]?[0-9]+(?:\.[0-9]+)?)\s*%?\s*", part)
         if not m:
             sys.exit(f"could not read {part.strip()!r}: write sections like \"17-32:+1.5, 49-64:-1\"")
         a, b, p = int(m[1]), int(m[2]), float(m[3])
+        if a < 1:
+            sys.exit(f"{part.strip()!r}: bars are counted from 1")
         if b < a:
             sys.exit(f"{part.strip()!r}: the end bar is before the start bar")
         out.append(((a - 1) * bpb, b * bpb, p, f"bars {a}-{b}"))
@@ -61,8 +65,17 @@ def from_text(text, bpb):
 
 
 def from_locators(root, end):
-    locs = sorted((float(l.find("./Time").get("Value")), (l.find("./Name").get("Value") or "")) for l in root.iter("Locator")
-                  if l.find("./Time") is not None and l.find("./Name") is not None)
+    locs = []
+    for l in root.iter("Locator"):
+        if l.find("./Time") is None or l.find("./Name") is None:
+            continue
+        try:
+            t = float(l.find("./Time").get("Value"))
+        except (TypeError, ValueError):
+            continue                            # a locator with no readable place marks no section
+        if math.isfinite(t):
+            locs.append((t, l.find("./Name").get("Value") or ""))
+    locs.sort()
     out = []
     for (t0, name), (t1, _) in zip(locs, locs[1:] + [(end, "")]):
         hit = [v for w, v in WORDS.items() if w in name.lower()]
@@ -74,8 +87,10 @@ def from_locators(root, end):
 def from_mix(mix, tempo, bpb):
     from hypnomix.ears import sections
     r = sections.analyse(mix, bpm=tempo)
-    secs = r["sections"]
-    if len(secs) < 2:
+    # a section whose loudness could not be measured (silence) says nothing about push or relax: left out, so its
+    # "minus infinity" never turns into a tempo that is not a number
+    secs = [s for s in r["sections"] if isinstance(s.get("lufs"), (int, float)) and math.isfinite(s["lufs"])]
+    if len(secs) < 2 or not (tempo and tempo > 0):
         return []
     med = float(np.median([s["lufs"] for s in secs]))
     spb = 60.0 / tempo
@@ -105,15 +120,22 @@ def build_points(secs, tempo, end, glide, ritard, bpb):
         if merged and abs(merged[-1][1] - p) < 1e-9:
             continue
         merged.append((b, p))
+    if not merged:
+        raise ValueError("no section lies inside the song, so there is no tempo change to write")
     pts = [(0.0, tempo * (1 + merged[0][1] / 100))]
     for (b_prev, p_prev), (b, p) in zip(merged, merged[1:]):
-        g = min(glide, (b - b_prev) / 2)
+        g = max(0.0, min(glide, (b - b_prev) / 2))     # never negative: the glide ends at the section, not after it
         pts.append((b - g, tempo * (1 + p_prev / 100)))
         pts.append((b, tempo * (1 + p / 100)))
     if ritard:
         last = pts[-1][1]
-        pts.append((end - bpb, last))
-        pts.append((end, last * (1 - ritard / 100)))
+        # the slow-down starts a bar before the end, or at the last tempo change when that falls inside the final bar:
+        # tempo points must never run backwards in time
+        rb = max(end - bpb, pts[-1][0])
+        if rb < end - 1e-9:
+            pts.append((rb, last))
+        if end > pts[-1][0] + 1e-9:
+            pts.append((end, last * (1 - ritard / 100)))
     return pts
 
 
@@ -132,6 +154,13 @@ def main(argv=None):
                          "and MIDI breathe)")
     from hypnomix.session import liveversion as LV; LV.add_force_flag(ap)
     a = ap.parse_args(argv)
+    for flag, val in (("--amount", a.amount), ("--glide", a.glide), ("--ritard", a.ritard)):
+        if not math.isfinite(val):                       # "nan" and "inf" parse as numbers and would be written as tempo
+            ap.error(f"{flag} must be a number")
+    if a.glide < 0:
+        ap.error("--glide is a length in beats: 0 or more")
+    if not -50.0 <= a.ritard <= 50.0:
+        ap.error("--ritard is a percentage of the tempo, between -50 and 50")
     if a.preview and Path(a.preview).exists():           # before anything is read or rendered
         sys.exit(f"{Path(a.preview).name} already exists: choose a new name for --preview (nothing is ever overwritten)")
     from hypnomix.session import tempo_ardour as TA
@@ -145,12 +174,23 @@ def main(argv=None):
     tree = aa.load(src); root = tree.getroot()
     bpb = aa.BPB
     tempo = B.set_tempo(root)
+    if not (isinstance(tempo, (int, float)) and math.isfinite(tempo) and tempo > 0):
+        sys.exit(f"{src.name}: no usable tempo in this set (missing, or not a positive number); nothing was written")
     if B.tempo_points(root) and not a.replace_tempo:
         sys.exit("this set already has tempo automation: add --replace-tempo to replace it")
-    ends = [float(c.find("./CurrentEnd").get("Value")) for t in root.find(".//Tracks") for c in t.iter()
-            if c.tag in ("AudioClip", "MidiClip") and c.find("./CurrentEnd") is not None and c.get("Time") is not None]
-    arr = [float(c.find("./CurrentEnd").get("Value")) for c in root.findall(".//ArrangerAutomation/Events/*")
-           if c.find("./CurrentEnd") is not None]
+    tracks = root.find(".//Tracks")
+    tracks = list(tracks) if tracks is not None else []
+
+    def _end(c):
+        e = c.find("./CurrentEnd")
+        try:
+            f = float(e.get("Value")) if e is not None else None
+        except (TypeError, ValueError):
+            return None
+        return f if f is not None and math.isfinite(f) else None    # a damaged clip does not set the song's length
+    ends = [_end(c) for t in tracks for c in t.iter()
+            if c.tag in ("AudioClip", "MidiClip") and c.get("Time") is not None and _end(c) is not None]
+    arr = [_end(c) for c in root.findall(".//ArrangerAutomation/Events/*") if _end(c) is not None]
     end = max(arr or ends or [0.0])
     if end <= 0:
         sys.exit("no clips in the Arrangement")
@@ -164,6 +204,8 @@ def main(argv=None):
     if not secs:
         sys.exit("no sections to work from: give --sections \"17-32:+1.5, ...\", name locators in the set, or pass --mix")
     secs = [(b0, min(b1, end), round(float(np.clip(p * a.amount, LO, HI)), 2), n) for b0, b1, p, n in secs if b0 < end]
+    if not secs:
+        sys.exit(f"every section starts after the song's end (bar {end / bpb:.0f}): nothing to write")
     try:
         pts = build_points(secs, tempo, end, a.glide, a.ritard, bpb)
     except Exception as e:
@@ -180,11 +222,12 @@ def main(argv=None):
           f"{'shorter' if new_len < old_len else 'longer'} ({old_len:.1f} → {new_len:.1f} s)")
 
     unwarped = []
-    for t in root.find(".//Tracks"):
+    for t in tracks:
         if t.tag != "AudioTrack":
             continue
-        name = t.find("./Name/EffectiveName").get("Value")
-        n = [c for c in B.clips_of(t) if c.find("./IsWarped").get("Value") != "true"]
+        nm = t.find("./Name/EffectiveName")
+        name = (nm.get("Value") if nm is not None else None) or "(no name)"
+        n = [c for c in B.clips_of(t) if c.find("./IsWarped") is None or c.find("./IsWarped").get("Value") != "true"]
         if n:
             unwarped.append((name, n))
     n_un = sum(len(n) for _, n in unwarped)
@@ -199,7 +242,17 @@ def main(argv=None):
         grid = np.arange(0, min(end, len(y) / sr * tempo / 60.0) + 1e-9, 0.5)
         pairs = list(zip(grid * 60.0 / tempo, B.beat_seconds(pts, tempo, grid)))
         out = B.warp_render(y, sr, pairs, crisp=False)
-        sf.write(a.preview, out, sr, subtype="PCM_24")
+        prev = Path(a.preview)
+        part = prev.with_name(f"{prev.stem}.part{prev.suffix}")     # whole or not at all: no half-written preview
+        try:
+            sf.write(str(part), out, sr, subtype="PCM_24")
+            os.replace(part, prev)
+        except BaseException:
+            try:
+                part.unlink()
+            except OSError:
+                pass
+            raise
         print(f"\npreview → {a.preview}\n  (the bounce bent along the new tempo; it assumes the bounce starts at bar 1)")
     if not a.apply:
         print("\nnothing written: add --apply \"NEW.als\".")

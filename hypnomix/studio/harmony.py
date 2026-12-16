@@ -112,17 +112,17 @@ def take_time(fr, spans, n_frames):
 
 
 def save(path, fr):
-    np.savez_compressed(str(path), **fr)
+    CH.savez(path, fr)                          # written whole, then renamed
 
 
 def load(path):
     """Harmony frames from a .npz written by save(); None when the file holds only a plain chord check (chroma)."""
     if not str(path).endswith(".npz"):
         return None
-    d = np.load(str(path))
-    if "key_mask" not in d.files:
-        return None
-    return {k: d[k] for k in d.files}
+    with np.load(str(path)) as d:               # closed again at once (Windows cannot replace an open file)
+        if "key_mask" not in d.files:
+            return None
+        return {k: d[k] for k in d.files}
 
 
 def at(fr, t0, t1, hop_s=CH.HOP_S):

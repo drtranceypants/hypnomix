@@ -664,6 +664,40 @@ class Files(unittest.TestCase):
         self.assertIn("larger", wiki._LIVE["error"] or "")
 
 
+class LiveSafeguards(unittest.TestCase):
+    """The three `hypnomix live` safeguards (hypnomix/live/osc.py: tid() and restore()) are in the wiki where the commands are shown."""
+
+    def text(self, name):
+        html = (wiki.HERE / "articles" / name).read_text(encoding="utf-8")
+        return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+    def test_the_recipe_for_the_open_set_says_all_three(self):
+        t = self.text("21-use.html")
+        recipe = t[t.index("5 · Hands on your open set"):t.index("6 · Recording a part")]
+        for said in ("hypnomix live snapshot", "hypnomix live restore", "hypnomix live tracks",
+                     "Two tracks with the same name:", "gives their numbers, and changes nothing",
+                     "master is always the Master track", 'also named "Master"',
+                     "A restore carries on past a deleted track:", "the tracks it left alone are listed at the end",
+                     "remembers each track by its position in the set"):
+            self.assertIn(said, recipe)
+
+    def test_the_faq_answer_about_a_live_set_says_them_too(self):
+        t = self.text("28-faq.html")
+        answer = t[t.index("Will it mess up my Live set?"):]
+        answer = answer[:answer.index("protected.") + 400]
+        for said in ("never guesses which track you meant", "asks for the track's number", "always means the Master track",
+                     "skips a track you have deleted since and puts the rest back"):
+            self.assertIn(said, answer)
+
+    def test_what_the_wiki_says_is_what_the_code_does(self):
+        """Held to the source of hypnomix/live/osc.py, so the article and the command cannot drift apart unnoticed."""
+        src = (Path(__file__).resolve().parents[1] / "hypnomix" / "live" / "osc.py").read_text(encoding="utf-8")
+        self.assertIn("tracks are named {track!r}: use the number instead", src)
+        self.assertRegex(src, r'if t == "master":[^\n]*\n\s+return MASTER')
+        self.assertIn("left alone, not in this set any more", src)
+        self.assertIn("self.restore_skipped.append(name)", src)
+
+
 class WikiQA(unittest.TestCase):
     def test_m5_mastering_lesson7_link_uses_data_wiki(self):
         """m5: lesson 7 link in 13-l12.html uses data-wiki="l7", not href="#l7"."""

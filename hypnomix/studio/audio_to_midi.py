@@ -35,6 +35,10 @@ def _to_mono_float(samples: Any) -> np.ndarray:
     arr = np.asarray(samples, dtype=np.float64)
     if arr.size == 0:
         return np.empty(0, dtype=np.float64)
+    if not np.isfinite(arr).all():
+        # NaN or infinite samples (a plug-in that blew up while exporting): counted as silence, so they neither
+        # hide every onset nor turn every note into nonsense
+        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
     if arr.ndim == 2:
         # Handle both (n_samples, n_channels) and (n_channels, n_samples)
         if arr.shape[0] <= 8 and arr.shape[1] > arr.shape[0]:
@@ -53,6 +57,9 @@ def _velocity_from_peak(segment: np.ndarray, global_peak: float) -> int:
     seg_peak = float(np.max(np.abs(segment)))
     ratio = min(1.0, max(0.0, seg_peak / global_peak))
     return int(round(32 + ratio * 95))
+
+
+_ONSET_BLOCK = 2048    # frames of onset analysis held in memory at once
 
 
 def _detect_onsets(
@@ -75,18 +82,25 @@ def _detect_onsets(
     if n_frames <= 1:
         return [0.0]
 
-    # Build framed matrix without copies via stride_tricks or simple indexing
-    idx = np.arange(win)[None, :] + (np.arange(n_frames) * hop)[:, None]
-    frames = mono[idx] * window[None, :]
-    spec = np.abs(np.fft.rfft(frames, axis=1))
-    # Log-compressed spectral flux (half-wave rectified)
-    log_spec = np.log1p(spec * 10.0)
+    # Log-compressed spectral flux (half-wave rectified) and the RMS of every frame, worked out _ONSET_BLOCK frames
+    # at a time. The numbers are the same as for all frames at once; a five-minute clip then needed about 1 GB for
+    # the framed copies and their spectra, and now needs a few tens of MB.
     flux = np.zeros(n_frames, dtype=np.float64)
-    diff = log_spec[1:] - log_spec[:-1]
-    flux[1:] = np.sum(np.maximum(diff, 0.0), axis=1)
+    rms = np.empty(n_frames, dtype=np.float64)
+    offs = np.arange(win)[None, :]
+    prev = None                                 # the log spectrum of the last frame of the block before
+    for b0 in range(0, n_frames, _ONSET_BLOCK):
+        b1 = min(n_frames, b0 + _ONSET_BLOCK)
+        frames = mono[offs + (np.arange(b0, b1) * hop)[:, None]] * window[None, :]
+        log_spec = np.log1p(np.abs(np.fft.rfft(frames, axis=1)) * 10.0)
+        rms[b0:b1] = np.sqrt(np.mean(frames ** 2, axis=1))
+        if prev is not None:
+            flux[b0] = np.sum(np.maximum(log_spec[0] - prev, 0.0))
+        flux[b0 + 1:b1] = np.sum(np.maximum(log_spec[1:] - log_spec[:-1], 0.0), axis=1)
+        prev = log_spec[-1].copy()
+        del frames, log_spec
 
     # Also check initial frame energy for an onset right at t=0
-    rms = np.sqrt(np.mean(frames ** 2, axis=1))
     rms_max = float(np.max(rms)) if rms.size else 0.0
     if rms_max < 1e-6:
         return []

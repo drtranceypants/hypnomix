@@ -21,12 +21,18 @@ from hypnomix.studio import tune as T
 
 def _rb(x, sr, semis, keep_formant):
     from hypnomix.core.tools import need_rubberband, no_window_kwargs
-    need_rubberband("a formant or transpose change")
+    rb = need_rubberband("a formant or transpose change")     # the program's whole path
     with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
         fi, fo = Path(td) / "i.wav", Path(td) / "o.wav"
         sf.write(str(fi), x, sr, subtype="FLOAT")
-        cmd = ["rubberband", "-3", "-q", "-p", f"{semis:.5f}"] + (["-F"] if keep_formant else []) + [str(fi), str(fo)]
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **no_window_kwargs())
+        cmd = [rb, "-3", "-q", "-p", f"{semis:.5f}"] + (["-F"] if keep_formant else []) + [str(fi), str(fo)]
+        limit = T.rb_timeout(len(x) / sr)
+        try:                                                  # no keyboard input, and never left running for ever
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               stdin=subprocess.DEVNULL, timeout=limit, **no_window_kwargs())
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError(f"Rubber Band did not finish {len(x) / sr:.0f} s of audio in {limit / 60:.0f} minutes, "
+                               "so it was stopped; try again") from e
         if r.returncode != 0:
             raise RuntimeError(r.stderr[-300:])
         y, _ = sf.read(str(fo), dtype="float32", always_2d=True)
@@ -39,6 +45,8 @@ def shift(y, sr, formant=0.0, transpose=0.0, ranges=None):
         return y
     orig = y
     y = np.asarray(y, np.float32)
+    if y.size == 0:                                       # nothing to shift (an empty clip)
+        return orig
     peak = float(np.abs(y).max()) or 1.0
     s = 0.9 / peak
     x = y * s

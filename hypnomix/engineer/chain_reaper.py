@@ -224,9 +224,9 @@ def verify(r, plan, ctx, bars=8, rounds=3):
 
 # ---------------------------------------------------------------- strips
 def build_strips(r, recipe, dry=False):
-    import json
     import re
-    rec = json.loads(Path(recipe).read_text(encoding="utf-8", errors="replace"))
+    from hypnomix.engineer.chain import load_recipe
+    rec = load_recipe(recipe)                            # a damaged recipe is one sentence, not a crash record
     tracks = {} if dry else {re.sub(r"^\d+\s*", "", t["name"]).lower(): t["index"] for t in r.tracks()}
     out = []
     for t in rec["tracks"]:

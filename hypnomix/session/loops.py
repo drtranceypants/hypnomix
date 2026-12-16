@@ -60,6 +60,8 @@ def bar_patterns(mono, sr, beats, down, bpb):
         pats.append(np.array(v))
         seg = mono[int(a * sr): int(b * sr)]
         level.append(10 * np.log10(np.mean(seg ** 2) + 1e-12))
+    if not pats:                      # under one full bar: no pattern (np.linalg.norm(axis=1) of a flat empty array raised)
+        return np.zeros((0, 3 * STEPS)), np.array(level), lines
     P = np.array(pats)
     P = P / (np.linalg.norm(P, axis=1, keepdims=True) + 1e-9)
     return P, np.array(level), lines

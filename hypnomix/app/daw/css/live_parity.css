@@ -74,18 +74,54 @@ html[data-theme="high-contrast"] [tabindex]:focus-visible {
   white-space: nowrap !important;
   border: 0 !important;
 }
-.hx-sr-grid button:focus {
-  position: fixed !important;
+/* The clip with the keyboard focus shows as a chip in the bottom left corner of the Arrange view itself.
+   It used to be pinned to the window (left 10px, bottom 48px), which put it where the Assistant is docked, and the
+   list's own clip rectangle hid it wherever it was: the focus could not be seen for a whole row of Tab stops.
+   Now the list opens while the focus is in it, every clip but the focused one stays hidden, and the chip is placed
+   inside the view (#main clips at its edges), so the docked Assistant, the device panel and the top bar are never
+   over it. The ring is the text color between two bands of the panel color: at least 3:1 in every theme, whatever
+   clip color is behind the chip. */
+.hx-sr-grid:focus-within {
   left: 10px !important;
-  bottom: 48px !important;
+  bottom: 14px !important;
+  margin: 0 !important;
+  overflow: visible !important;
+  clip: auto !important;
+  z-index: 2000 !important;
+  pointer-events: none !important;
+}
+.hx-sr-grid:focus-within .hx-sr-row > :not(:focus) {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+.hx-sr-grid button:focus {
+  position: absolute !important;
+  left: 0 !important;
+  bottom: 0 !important;
   width: auto !important;
   height: auto !important;
+  max-width: min(420px, 60vw) !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
   clip: auto !important;
   padding: 6px 10px !important;
   background: var(--bg1, #14171d) !important;
   color: var(--tx0, #ffffff) !important;
   border: 2px solid var(--acc, #f5a623) !important;
   border-radius: 6px !important;
+  outline: 2px solid var(--tx0, #ffffff) !important;
+  outline-offset: 1px !important;
+  box-shadow: 0 0 0 5px var(--bg1, #14171d), 0 6px 16px rgba(0, 0, 0, 0.45) !important;
+  pointer-events: auto !important;
   z-index: 2000 !important;
 }
 

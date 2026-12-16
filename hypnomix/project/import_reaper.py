@@ -23,10 +23,19 @@ RAMP_STEP = 0.25                  # seconds: a tempo ramp is written as constant
 
 
 def num(x, d=0.0):
+    """A number from project text; `d` for none, and for NaN or infinity (int() raises on those, and a position or
+    level that is not finite has no place on a timeline)."""
     try:
-        return float(x)
+        v = float(x)
     except (TypeError, ValueError):
         return d
+    return v if math.isfinite(v) else d
+
+
+def _tempo(v, d=120.0):
+    """A tempo in BPM, or `d` when it is not a usable one (zero, negative, NaN, infinite or past 999: a zero tempo
+    would divide by zero in the tempo map)."""
+    return v if isinstance(v, (int, float)) and math.isfinite(v) and 1.0 <= v <= 999.0 else d
 
 
 def markers(root):
@@ -64,7 +73,7 @@ def tempo_map(root, bpm):
     for ln in (ch.lines("PT") if ch is not None else []):
         tk = ln.tokens
         if len(tk) >= 3:
-            pts.append((num(tk[1]), num(tk[2], bpm), int(num(tk[3])) if len(tk) > 3 else 0,
+            pts.append((num(tk[1]), _tempo(num(tk[2], bpm), bpm), int(num(tk[3])) if len(tk) > 3 else 0,
                         len(tk) > 4 and num(tk[4]) > 0))
     pts.sort(key=lambda x: x[0])
     if not pts:
@@ -103,10 +112,12 @@ def source_seconds(path):
 
 def _secs_to_beats(tempo, t):
     """Convert seconds `t` to beats through an A.Tempo map."""
-    if t <= 0:
-        return 0.0
+    if not (isinstance(t, (int, float)) and math.isfinite(t)) or t <= 0:
+        return 0.0                                   # NaN or infinity would never end the search below
     lo, hi = 0.0, max(1.0, t * 8.0)
-    while tempo.seconds(hi) < t:
+    for _ in range(64):
+        if tempo.seconds(hi) >= t:
+            break
         hi *= 2.0
     for _ in range(60):
         mid = (lo + hi) / 2.0
@@ -298,8 +309,11 @@ def read(path):
     not_carried = [w for w in getattr(p, "warnings", []) if not w.startswith("the project has a tempo map")]
     from hypnomix.project.importer import Budget
     budget = Budget(path.name)
-    pts, sig_changes, ramps = tempo_map(root, p.tempo)
-    tempo = A.Tempo(p.tempo, pts)
+    bpm = _tempo(p.tempo, 120.0)                     # a 0 or NaN project tempo would divide by zero
+    if bpm != p.tempo:
+        not_carried.append(f"the project's tempo ({p.tempo!r}) is not a usable tempo: {bpm:g} BPM is used")
+    pts, sig_changes, ramps = tempo_map(root, bpm)
+    tempo = A.Tempo(bpm, pts)
     tracks, by, by_index = [], {}, {}
     curved, other_takes, cc_total, pb_total, shaped_env = 0, 0, 0, 0, 0
     for t in p.tracks:
@@ -436,7 +450,10 @@ def read(path):
                            f"less (each at the tempo in its middle)")
     if sig_changes:
         not_carried.append(f"{sig_changes} time signature change(s) in the tempo map (the first one is used)")
-    den = int(p.meter[1])                            # the reader keeps the real meter (beats_per_bar is quarters)
+    den = int(num(p.meter[1], 4))                    # the reader keeps the real meter (beats_per_bar is quarters)
+    den = den if den in (1, 2, 4, 8, 16, 32, 64) else 4
+    nume = int(num(p.meter[0], 4))
+    nume = nume if 1 <= nume <= 99 else 4
     mv = root.line("MASTER_VOLUME")
     head = root.tokens[1:3] if len(root.tokens) > 2 else []
     saved = f" (saved by version {head[1]})" if len(head) > 1 and head[1] else ""
@@ -448,8 +465,9 @@ def read(path):
             master_fx.append(label.split(":", 1)[1].strip() if ":" in label else Path(label).stem)
     if master_fx:
         not_carried.append("the master's plug-ins: " + ", ".join(master_fx))
-    model = dict(name=path.stem, source=path, daw=f".rpp project{saved}", rate=p.sample_rate, bpm=p.tempo, tempo=[],
-                 tempo_points=pts, num=p.meter[0], den=den, markers=markers(root), tracks=tracks,
+    rate = p.sample_rate if isinstance(p.sample_rate, (int, float)) and math.isfinite(p.sample_rate) else None
+    model = dict(name=path.stem, source=path, daw=f".rpp project{saved}", rate=rate, bpm=bpm, tempo=[],
+                 tempo_points=pts, num=nume, den=den, markers=markers(root), tracks=tracks,
                  not_carried=not_carried, warnings=[])
     if mv is not None and len(mv.tokens) > 1:
         model["master_volume"] = num(mv.tokens[1], 1.0)

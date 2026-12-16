@@ -3520,9 +3520,10 @@ footer.status #togAssistant {
   border-top: 1px solid var(--line);
 }
 
-/* Keep toasts visible above every Studio modal (#settingsOverlay, #appOverlay, .dev-win-ov, .sv-modal-backdrop) */
+/* Keep toasts visible above every Studio modal (#settingsOverlay, #appOverlay, .dev-win-ov, .sv-modal-backdrop),
+   the modal dialogs (1036-1040), clip/colour menus (1045) and the app tooltip (1050): same layer as app.css .toast */
 .toast {
-  z-index: 1000 !important;
+  z-index: 1060 !important;
 }
 
 /* Whenever bottom toolbar (Devices/Clip + AI Chat) is fully minimized, collapse row 4 to 0px so #main expands flush to status bar */

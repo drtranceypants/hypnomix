@@ -36,7 +36,7 @@ an earlier report is never overwritten; an --out folder that already holds one i
 
 Measured, not heard: a file the check calls silent may be an empty track on purpose. Say so and skip it.
 """
-import argparse, collections, hashlib, json, os, re, sys, unicodedata, warnings
+import argparse, collections, hashlib, json, math, os, re, sys, unicodedata, warnings
 from pathlib import Path
 
 import numpy as np
@@ -44,6 +44,7 @@ import numpy as np
 warnings.filterwarnings("ignore")
 from hypnomix.core import dsp  # noqa: E402
 from hypnomix.core.paths import out_at, check_out  # noqa: E402
+from hypnomix.core import atomic as ATOMIC  # noqa: E402
 
 LOSSY_EXT = {".mp3", ".aac", ".m4a", ".ogg", ".oga", ".opus", ".wma", ".mp2"}
 PCM_BITS = {"PCM_U8": 8, "PCM_S8": 8, "PCM_16": 16, "PCM_24": 24, "PCM_32": 32, "FLOAT": "32 float", "DOUBLE": "64 float"}
@@ -241,7 +242,15 @@ def safe_name(name):
 def folder_files(path, recursive=False):
     p = Path(path)
     it = p.rglob("*") if recursive else p.iterdir()
-    return sorted(x for x in it if x.is_file() and x.suffix.lower() in dsp.AUDIO_EXT and not x.name.startswith("."))
+    found = []
+    try:
+        for x in it:
+            if x.is_file() and x.suffix.lower() in dsp.AUDIO_EXT and not x.name.startswith("."):
+                found.append(x)
+    except OSError as e:                # a folder inside that may not be opened: check what could be listed, and say so
+        print(f"note: part of {p} could not be listed ({e.strerror or type(e).__name__}); the files found so far are checked",
+              file=sys.stderr)
+    return sorted(found)
 
 
 def project_sources(path):
@@ -586,6 +595,9 @@ def main(argv=None):
     ap.add_argument("--out", help="where PREFLIGHT.md goes (default hypnomix-out/preflight/<source name>, a numbered folder when "
                     "that holds a report already; an --out folder that holds one is refused; with --plan, the scan folder)")
     a = ap.parse_args(argv)
+    for flag, val in (("--length-tolerance", a.length_tolerance), ("--max-lag", a.max_lag)):
+        if not math.isfinite(val) or val < 0 or val > 3600:
+            ap.error(f"{flag} must be a number of seconds from 0 to 3600")
     check_out(a.plan if isinstance(a.plan, str) else a.out)       # an unwritable folder ends here, not after the reading
     od = None if a.plan else report_dir(a.out, a.source)          # so does a folder that already holds a report
     files, findings, notes, kind = analyse(a.source, a.recursive, a.length_tolerance, a.max_lag)
@@ -595,7 +607,7 @@ def main(argv=None):
         from hypnomix.workflow import plan as P
         od = P.scan_dir(a.plan if isinstance(a.plan, str) else a.out, src, " preflight")
         od.mkdir(parents=True, exist_ok=True)
-        (od / "PREFLIGHT.md").write_text(text, encoding="utf-8")
+        ATOMIC.write_text(od / "PREFLIGHT.md", text, backup=False)
         notes2 = notes + [f"preflight: {len(files)} file(s) read. Findings that `prep` can repair are planned as prep steps; "
                           "the others are things to do yourself. Full report: PREFLIGHT.md"]
         for f in findings:
@@ -604,9 +616,10 @@ def main(argv=None):
         print(text)
         return
     od = out_at(str(od), "preflight")
-    (od / "PREFLIGHT.md").write_text(text, encoding="utf-8")
-    (od / "preflight.json").write_text(json.dumps(dict(source=str(src), kind=kind, files=files, findings=findings, notes=notes),
-                                                 indent=1, default=str), encoding="utf-8")
+    # the data first, the report last: report_dir takes PREFLIGHT.md as the sign of a finished report in a folder
+    ATOMIC.write_text(od / "preflight.json", json.dumps(dict(source=str(src), kind=kind, files=files, findings=findings, notes=notes),
+                                                        indent=1, default=str), backup=False)
+    ATOMIC.write_text(od / "PREFLIGHT.md", text, backup=False)
     print(text)
     print(f"report: {od / 'PREFLIGHT.md'}")
     if findings:

@@ -2006,6 +2006,8 @@ def main(argv=None):
     ap.add_argument("--json", nargs="?", const="-", metavar="OUT.json",
                     help="print JSON summary to stdout (or write to OUT.json) for Studio panel / agent")
     a = ap.parse_args(argv)
+    if a.bpb < 1:
+        ap.error("--bpb must be 1 or more")             # 0 made every bar zero seconds long (division by zero)
     if a.takes:
         return main_takes(a)
     if not a.stems:

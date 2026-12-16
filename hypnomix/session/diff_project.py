@@ -136,7 +136,10 @@ def _same_val(a, b, tol=1e-6):
 
 
 def _round_pts(pts):
-    return [(round(float(t), 4), round(float(v), 6)) for t, v in pts]
+    # a value that is not a finite number is kept as text: nan is never equal to itself, so a project compared with
+    # its own copy would list that automation as changed (a time that is not finite counts as the start)
+    r = lambda x, n: round(float(x), n) if math.isfinite(float(x)) else str(float(x))
+    return [(round(float(t), 4) if math.isfinite(float(t)) else 0.0, r(v, 6)) for t, v in pts]
 
 
 def diff(old, new, show_all=False):

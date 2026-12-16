@@ -84,6 +84,8 @@ def one_clip(root, track, which):
         sys.exit(f"no audio clips in the Arrangement on {track!r}")
     if len(clips) > 1 and which is None:
         sys.exit(f"{track!r} has {len(clips)} clips: say which with --clip N (1 = first)")
+    if which and not 1 <= which <= len(clips):       # --clip 5 of 2 raised IndexError; --clip -1 took the last one
+        sys.exit(f"{track!r} has {len(clips)} clip(s): --clip 1 to {len(clips)}")
     c = clips[(which or 1) - 1]
     return t, c, clips
 
@@ -115,6 +117,8 @@ def main(argv=None):
                          "session open; one undo step; save in HypnoMix Studio to keep it)")
     from hypnomix.session import liveversion as LV; LV.add_force_flag(ap)
     a = ap.parse_args(argv)
+    if a.bpb < 1:
+        ap.error("--bpb must be 1 or more")
     src = Path(a.source)
     mult = 2.0 if a.double else 0.5 if a.half else 1.0
     is_set = src.suffix.lower() == ".als"

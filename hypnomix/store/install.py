@@ -52,6 +52,12 @@ from pathlib import Path
 from hypnomix.core import tools
 from hypnomix.store import catalogue as C
 
+try:                                    # a Python built without liblzma still imports the store
+    from lzma import LZMAError as _LZMAError
+except ImportError:                     # pragma: no cover
+    class _LZMAError(Exception):
+        pass
+
 PLUGIN_DIRS = {".vst3": "VST3", ".component": "Components", ".clap": "CLAP", ".lv2": "LV2", ".vst": "VST", ".dll": "VST"}
 FORMAT_OF = {".vst3": "VST3", ".component": "AU", ".clap": "CLAP", ".lv2": "LV2", ".vst": "VST", ".dll": "VST"}
 KIND_DIRS = {"drum kit": "Drum Kits", "sample pack": "Sample Packs", "sfz instrument": "SFZ Instruments"}
@@ -74,12 +80,22 @@ SPACE_MARGIN = 512 * 10 ** 6
 UNPACK_BASE_S = 900                     # an unpack or copy may always take this long ...
 UNPACK_SLOW_BYTES_S = 2 * 10 ** 6       # ... plus one more second for every this many bytes (a slow, busy disk)
 UNPACK_MAX_S = 2 * 3600                 # ... but never more than this
+MAX_LINK_BYTES = 4096                   # a link entry's target is a short path, never megabytes of "data"
+MAX_API_BYTES = 8 * 10 ** 6             # a GitHub release answer is a few hundred KB at most
+MAX_LISTING_BYTES = 64 * 10 ** 6        # the text an archive listing may print (MAX_ENTRIES names fit many times over)
 _clock = time.monotonic                 # the unpack watchdog's clock and sleep (a test swaps them for a fake clock)
 _sleep = time.sleep
 
 
 class StoreError(Exception):
     pass
+
+
+# what a broken, cut-off, encrypted or unsupported archive raises while it is read or unpacked: all of it becomes one
+# plain StoreError. A damaged .tar.xz raises lzma's own error (not an OSError), an encrypted zip a RuntimeError, and a
+# zip packed with a method this Python lacks a NotImplementedError.
+_UNPACK_ERRORS = (tarfile.TarError, zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, zlib.error, _LZMAError,
+                  RuntimeError, NotImplementedError, UnicodeError, OSError)
 
 
 class NotVerified(StoreError):
@@ -207,7 +223,7 @@ def target_for_content(item):
 
 
 def _real(p):
-    return os.path.realpath(str(p))
+    return os.path.normcase(os.path.realpath(str(p)))      # normcase: Windows names differ in case and are one folder
 
 
 def _inside_targets(p):
@@ -296,14 +312,25 @@ def _github(path):
         h["Authorization"] = "Bearer " + tok
     try:
         with _open("https://api.github.com" + path, h) as r:
-            return json.loads(r.read())
+            raw = r.read(MAX_API_BYTES + 1)
     except urllib.error.HTTPError as e:
-        if e.code == 403 and e.headers.get("X-RateLimit-Remaining") == "0":
+        if e.code in (403, 429) and (e.headers or {}).get("X-RateLimit-Remaining") == "0":
             raise StoreError("GitHub's limit of 60 look-ups an hour is used up; try again later "
                              "(or set GITHUB_TOKEN for a higher limit)")
         raise StoreError(f"GitHub said {e.code} for {path}")
     except urllib.error.URLError as e:
         raise StoreError(f"could not reach GitHub: {e.reason}")
+    except (OSError, http.client.HTTPException) as e:      # a timeout or a dropped connection while the answer is read
+        raise StoreError(f"could not reach GitHub: {e}")
+    if len(raw) > MAX_API_BYTES:
+        raise StoreError(f"GitHub's answer for {path} is far larger than a release listing; refused")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError:                                     # cut off, or a proxy's HTML page instead of JSON
+        raise StoreError(f"GitHub's answer for {path} could not be read (it is not JSON); try again later")
+    if not isinstance(data, dict):
+        raise StoreError(f"GitHub's answer for {path} is not a release; try again later")
+    return data
 
 
 _resolved = {}
@@ -327,21 +354,25 @@ def resolve(item, fresh=False):
         return hit[1]
     rel = _github(f"/repos/{s['repo']}/releases/" + (f"tags/{urllib.parse.quote(s['tag'])}" if s.get("tag") else "latest"))
     pat = re.compile(s["asset"])
-    assets = [a for a in rel.get("assets", []) if pat.search(a["name"])]
+    listed = rel.get("assets")
+    assets = [a for a in (listed if isinstance(listed, list) else [])      # an odd answer never crashes the look-up
+              if isinstance(a, dict) and isinstance(a.get("name"), str) and isinstance(a.get("browser_download_url"), str)
+              and pat.search(a["name"])]
     if not assets:
         raise StoreError(f"{item['name']}: no download in {s['repo']} release {rel.get('tag_name')} matches "
                          f"{s['asset']} (the publisher may have renamed it; the catalogue needs updating)")
     a = assets[0]
     if not C.safe_part(a["name"]):
         raise StoreError(f"{item['name']}: the release file's name {a['name']!r} is not a plain file name; refused")
-    dig = a.get("digest") or ""
+    dig = a.get("digest") if isinstance(a.get("digest"), str) else ""
     published = dig.split(":", 1)[1].lower() if dig.startswith("sha256:") else None
     pinned = s.get("sha256")
     if pinned and published and published != pinned.lower():
         raise StoreError(f"{item['name']}: GitHub's fingerprint for {a['name']} is not the one pinned in the catalogue "
                          "(the release was changed); nothing was downloaded")
     out = {"version": a["name"] if s.get("tag") else rel.get("tag_name", ""), "url": a["browser_download_url"],
-           "filename": a["name"], "size": a.get("size"), "size_hint": hint,
+           "filename": a["name"], "size_hint": hint,
+           "size": a["size"] if isinstance(a.get("size"), int) and not isinstance(a.get("size"), bool) and a["size"] > 0 else None,
            "published": a.get("updated_at") or rel.get("published_at", ""),
            "sha256": pinned or published, "release": rel.get("html_url")}
     _resolved[key] = (time.time(), out)
@@ -386,7 +417,10 @@ def free_bytes(path):
     p = Path(path)
     while not p.exists() and p != p.parent:
         p = p.parent
-    return shutil.disk_usage(str(p)).free
+    try:
+        return shutil.disk_usage(str(p)).free
+    except OSError as e:                                   # a drive that is not there (an unplugged disk, a bad drive letter)
+        raise StoreError(f"could not read how much space is free on the disk that holds {path}: {e}")
 
 
 def check_space(need, *where):
@@ -411,13 +445,13 @@ def download(url, dest, sha256=None, size=None, progress=None, max_bytes=None, d
     max_bytes: refuse a download bigger than this (default DEFAULT_MAX_DOWNLOAD); deadline: a time.monotonic() value
     after which it stops; cancel: a function that returns True to stop."""
     dest = Path(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
     cap = max_bytes or DEFAULT_MAX_DOWNLOAD
     deadline = deadline or time.monotonic() + INSTALL_DEADLINE_S
     h = hashlib.sha256()
     got = 0
     try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
         with _open(url, timeout=60) as r, open(part, "wb") as f:
             if urllib.parse.urlparse(r.geturl()).scheme != "https":
                 raise StoreError("the download ended on a non-HTTPS address")
@@ -451,8 +485,10 @@ def download(url, dest, sha256=None, size=None, progress=None, max_bytes=None, d
     except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
         raise StoreError(f"download failed: {getattr(e, 'reason', e)}")
     finally:
-        if part.exists():
-            part.unlink()
+        try:                                               # the unfinished file never outlives a failed download, and a
+            part.unlink()                                  # file that cannot be removed (held open by a scanner on
+        except OSError:                                    # Windows) never hides the real reason
+            pass
 
 
 # ---------------------------------------------------------------- unpacking (nothing is ever run)
@@ -553,10 +589,31 @@ def unpack(src, dest, budget=None):
     budget = budget or Budget(src.stat().st_size)
     try:
         _unpack(src, dest, budget)
-    except (tarfile.TarError, zipfile.BadZipFile, EOFError, zlib.error, OSError) as e:
+    except _UNPACK_ERRORS as e:
         raise StoreError(f"could not unpack {src.name}: {e}")
     _check_links(dest)
     return dest
+
+
+def _zip_link_target(z, info):
+    """The target a zip's link entry holds. It is a short path: an entry marked as a link that claims megabytes is
+    refused before any of it is read (reading it would unpack all of it into memory)."""
+    if info.file_size > MAX_LINK_BYTES:
+        raise StoreError(f"refused: the archive has a link that is not a link ({info.filename})")
+    return z.read(info).decode("utf-8", "replace")
+
+
+def _extract_zip(z, infos, dest, budget):
+    """Unpack a zip in Python, one entry at a time (so Cancel and the time limit can stop it), keeping the permission
+    bits. The owner can always read and write what was unpacked: a read-only entry would otherwise be a file that
+    Windows refuses to move, replace or delete (the work folder, and later the uninstall, would be stuck with it)."""
+    tick = budget.watch()
+    for i in infos:
+        tick()
+        out = z.extract(i, dest)
+        mode = (i.external_attr >> 16) & 0o777
+        if mode and not i.is_dir() and not os.path.islink(out):
+            os.chmod(out, mode | 0o600)
 
 
 def _unpack(src, dest, budget):
@@ -568,18 +625,12 @@ def _unpack(src, dest, budget):
             for i in infos:
                 if not _safe_name(i.filename):
                     raise StoreError(f"refused: the archive has an unsafe path {i.filename!r}")
-                if stat.S_ISLNK(i.external_attr >> 16) and not _safe_link(i.filename, z.read(i).decode("utf-8", "replace")):
+                if stat.S_ISLNK(i.external_attr >> 16) and not _safe_link(i.filename, _zip_link_target(z, i)):
                     raise StoreError(f"refused: the archive has a link pointing outside it ({i.filename})")
             if sys.platform == "darwin" and shutil.which("ditto"):
                 _run_limited(["ditto", "-x", "-k", str(src), str(dest)], "unzipping", dest, budget)   # keeps links and permissions
             else:
-                tick = budget.watch()
-                for i in infos:
-                    tick()
-                    out = z.extract(i, dest)
-                    mode = (i.external_attr >> 16) & 0o777
-                    if mode and not i.is_dir():
-                        os.chmod(out, mode)
+                _extract_zip(z, infos, dest, budget)
     elif kind in (".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2"):
         with tarfile.open(src) as t:
             members = t.getmembers()
@@ -618,7 +669,7 @@ def _unpack(src, dest, budget):
         rc, listing = _run_watched([tar, "-tf", str(src)], "listing the archive", None, budget)      # watched: Cancel works here too
         if rc:
             raise StoreError(f"listing the archive failed: {listing.strip()[-400:]}")
-        names = listing.splitlines()
+        names = [n for n in listing.splitlines() if n]
         budget.add(0, len(names))
         bad = [n for n in names if not _safe_name(n)]
         if bad:
@@ -696,6 +747,8 @@ def _run_watched(cmd, what, watch, budget, timeout=None):
                 budget.check()
                 if _clock() - start > limit:
                     raise _too_slow(what.capitalize(), limit, max(budget.archive_bytes, budget.bytes))
+                if watch is None and os.fstat(out.fileno()).st_size > MAX_LISTING_BYTES:
+                    raise StoreError(f"refused: {what} printed far more than an archive of {MAX_ENTRIES} files can")
                 if watch is not None and _clock() - last_look >= 1.0:       # look at what has been written about once a second
                     last_look = _clock()
                     n, c = _tree_size(watch)
@@ -707,7 +760,9 @@ def _run_watched(cmd, what, watch, budget, timeout=None):
             p.wait()
             raise
         out.seek(0)
-        text = out.read()
+        text = out.read(MAX_LISTING_BYTES + 1)                # a fast command can pass the cap before the first look
+        if watch is None and len(text) > MAX_LISTING_BYTES:
+            raise StoreError(f"refused: {what} printed far more than an archive of {MAX_ENTRIES} files can")
     if watch is not None:
         n, c = _tree_size(watch)                              # a fast unpack ends before the first look
         if n > budget.max_bytes or c > budget.max_entries:
@@ -734,7 +789,7 @@ def _dmg_copy(src, dest, budget=None):
             rc, msg = _run_watched(["hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", str(mnt), str(src)],
                                    "opening the disk image", None, budget, timeout=max(300, budget.limit_s()))
         except BaseException:
-            subprocess.run(["hdiutil", "detach", "-force", str(mnt)], capture_output=True, timeout=120)   # a stopped attach
+            _detach(mnt, force=True)                           # a stopped attach
             raise
         if rc:
             msg = msg.strip()
@@ -750,17 +805,26 @@ def _dmg_copy(src, dest, budget=None):
                     continue
                 if p.is_dir():
                     _copy_tree(p, dest / p.name, budget)
-                else:
+                elif p.is_file():                             # never a pipe or a device: opening one waits for ever
                     _copy_file(p, dest / p.name, budget)
         finally:
-            d = subprocess.run(["hdiutil", "detach", str(mnt)], capture_output=True, timeout=120)
-            if d.returncode:
-                subprocess.run(["hdiutil", "detach", "-force", str(mnt)], capture_output=True, timeout=120)
+            if not _detach(mnt):
+                _detach(mnt, force=True)
     finally:
         try:
             mnt.rmdir()
         except OSError:
             pass
+
+
+def _detach(mnt, force=False):
+    """Detach a mounted disk image -> True when hdiutil said it did. Never raises: this runs while another error is
+    already on its way out, and a detach that hangs or cannot start must not replace that error."""
+    cmd = ["hdiutil", "detach"] + (["-force"] if force else []) + [str(mnt)]
+    try:
+        return subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=120).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _copy_file(a, b, budget):
@@ -855,6 +919,22 @@ def _say(progress, phase, a=0, b=0):
         progress(phase, a, b)
 
 
+def _sha256_file(path, deadline=None, cancel=None):
+    """The sha256 of a file, read a piece at a time: a multi-gigabyte sample pack is never held in memory whole."""
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            while True:
+                _stop_check(deadline, cancel)
+                chunk = f.read(1 << 20)
+                if not chunk:
+                    break
+                h.update(chunk)
+    except OSError as e:
+        raise StoreError(f"could not read {Path(path).name}: {e}")
+    return h.hexdigest()
+
+
 def install(item, confirm_overwrite=False, progress=None, archive=None, info=None, open_pkg=None,
             confirm_unverified=False, cancel=None):
     """Install (or update) one catalogue item -> the manifest entry.
@@ -891,7 +971,7 @@ def install(item, confirm_overwrite=False, progress=None, archive=None, info=Non
                                deadline=deadline, cancel=cancel)
             else:
                 archive = Path(archive)
-                sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+                sha = _sha256_file(archive, deadline, cancel)
                 if info.get("sha256") and sha != info["sha256"].lower():
                     raise StoreError("sha256 does not match: nothing was installed")
             _stop_check(deadline, cancel)
@@ -958,14 +1038,17 @@ def _place(pairs, item_id, confirm_overwrite):
         raise NeedsConfirm(clash)
     need = sum(_tree_size(src)[0] if src.is_dir() else src.stat().st_size for src, _ in pairs)
     check_space(need + SPACE_MARGIN // 2, *{t.parent for _, t in pairs})
-    trash = state_dir() / "trash" / time.strftime("%Y%m%d-%H%M%S")
-    done, moved = [], []
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    trash, n = state_dir() / "trash" / stamp, 1
+    while trash.exists():                                        # two replaces within one second never share a folder
+        n += 1                                                   # (a move onto an existing folder lands INSIDE it)
+        trash = state_dir() / "trash" / f"{stamp}-{n}"
+    done, moved, tmp = [], [], None
     try:
         for src, tgt in pairs:
             tgt.parent.mkdir(parents=True, exist_ok=True)
             tmp = tgt.with_name(".hypnomix-new-" + tgt.name)
-            if tmp.exists():
-                shutil.rmtree(tmp) if tmp.is_dir() else tmp.unlink()
+            _discard(tmp)
             _copy_tree(src, tmp) if src.is_dir() else shutil.copy2(src, tmp)
             if tgt.exists() or tgt.is_symlink():
                 trash.mkdir(parents=True, exist_ok=True)
@@ -973,22 +1056,71 @@ def _place(pairs, item_id, confirm_overwrite):
                 shutil.move(str(tgt), str(old))
                 moved.append((old, tgt))
             os.replace(tmp, tgt)
+            tmp = None
             done.append(tgt)
-    except Exception:
+    except BaseException as first:                               # Ctrl-C included: all or nothing
+        if tmp is not None:                                      # a half-made copy is never left in a plug-in folder,
+            _discard(tmp)                                        # where a host would list it as a (broken) plug-in
         for t in done:
-            shutil.rmtree(t, ignore_errors=True) if t.is_dir() else t.unlink()
+            _discard(t)
+        stuck = []
         for old, tgt in moved:
-            shutil.move(str(old), str(tgt))
+            try:
+                if not (tgt.exists() or tgt.is_symlink()):
+                    shutil.move(str(old), str(tgt))
+            except OSError:
+                stuck.append(str(old))
+        if stuck and isinstance(first, Exception):               # say where the old copies are, and why it failed
+            raise StoreError(f"the install failed ({first}), and the copies it had moved aside could not be put back: "
+                             "they are safe in " + ", ".join(stuck)) from first
+        if isinstance(first, OSError):                           # a full disk, a file in use, a folder that is not yours
+            raise StoreError(f"could not copy into {pairs[len(done)][1].parent if len(done) < len(pairs) else 'place'}: "
+                             f"{first}. Nothing was installed.") from first
         raise
     # the item's own old copies are not kept; anything else that was in the way stays in the trash folder
     for old, tgt in moved:
         if owner_of(tgt, m) == item_id:
-            shutil.rmtree(old, ignore_errors=True) if old.is_dir() else old.unlink()
+            _discard(old)
     kept = [str(old) for old, tgt in moved if old.exists()]
     old_paths = set(m["items"].get(item_id, {}).get("paths", []))
     for p in old_paths - {str(t) for t in done}:                 # an update dropped a bundle: remove the old one
         _remove(Path(p))
     return [str(t) for t in done], kept
+
+
+def _writable_then(func, path, _exc):
+    """shutil.rmtree's error hook: Windows refuses to delete a read-only file, so clear that and try once more."""
+    try:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        func(path)
+    except OSError:
+        pass
+
+
+def _rmtree(p):
+    """Remove a folder, read-only files included -> True when it is gone."""
+    if sys.version_info >= (3, 12):                        # onexc is 3.12+, and onerror warns from there on
+        shutil.rmtree(p, onexc=_writable_then)
+    else:
+        shutil.rmtree(p, onerror=_writable_then)
+    return not os.path.lexists(p)
+
+
+def _discard(p):
+    """Remove a file, link or folder the store itself just made, if it is there. Never raises: it tidies up after
+    something else, and must not replace that something's error."""
+    p = Path(p)
+    try:
+        if p.is_symlink() or p.is_file():
+            try:
+                p.unlink()
+            except PermissionError:                        # read-only on Windows
+                os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+                p.unlink()
+        elif p.is_dir():
+            _rmtree(p)
+    except OSError:
+        pass
 
 
 PKG_EXT = (".pkg", ".mpkg", ".exe", ".msi")
@@ -1027,8 +1159,7 @@ def _keep_installer(item, pkg, open_pkg, work=None):
         raise StoreError(f"{pkg.name} is named like an installer package but is not one (it does not start the way an "
                          "installer package does), so it was refused and nothing was kept")
     keep = state_dir() / "installers" / item["id"] / pkg.name
-    if keep.exists():
-        shutil.rmtree(keep) if keep.is_dir() else keep.unlink()
+    _discard(keep)
     keep.parent.mkdir(parents=True, exist_ok=True)
     if pkg.is_dir():
         _copy_tree(pkg, keep)
@@ -1059,16 +1190,16 @@ def _install_plugins(item, archive, work, confirm_overwrite, open_pkg, progress,
         budget = budget or Budget(Path(archive).stat().st_size)
         sfx_dest = work / "unpacked"
         sfx_dest.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(archive) as z:
-            infos = z.infolist()
-            budget.add(sum(i.file_size for i in infos), len(infos))
-            for i in infos:
-                if not _safe_name(i.filename):
-                    raise StoreError(f"refused: the archive has an unsafe path {i.filename!r}")
-            tick = budget.watch()
-            for i in infos:
-                tick()
-                z.extract(i, sfx_dest)
+        try:
+            with zipfile.ZipFile(archive) as z:
+                infos = z.infolist()
+                budget.add(sum(i.file_size for i in infos), len(infos))
+                for i in infos:
+                    if not _safe_name(i.filename):
+                        raise StoreError(f"refused: the archive has an unsafe path {i.filename!r}")
+                _extract_zip(z, infos, sfx_dest, budget)
+        except _UNPACK_ERRORS as e:                        # cut off, encrypted, or packed in a way this Python cannot read
+            raise StoreError(f"could not unpack {Path(archive).name}: {e}")
         _check_links(sfx_dest)
         found = find(sfx_dest)
         if found["bundles"]:
@@ -1157,10 +1288,17 @@ def _remove(p):
     p = Path(os.path.abspath(str(p)))
     if not _inside_targets(p):
         raise StoreError(f"refused to remove {p}: it is not something the store installs, or it is outside the store's folders")
-    if p.is_symlink() or p.is_file():
-        p.unlink()
-    elif p.is_dir():
-        shutil.rmtree(p)
+    try:
+        if p.is_symlink() or p.is_file():
+            try:
+                p.unlink()
+            except PermissionError:                        # a read-only file on Windows: clear that and try once more
+                os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+                p.unlink()
+        elif p.is_dir() and not _rmtree(p):
+            raise OSError("some files could not be deleted")
+    except OSError as e:                                   # in use by a DAW that has it loaded, or not yours to delete
+        raise StoreError(f"could not remove {p}: {e}. Close any music program that is using it and try again.")
 
 
 def uninstall(item_id):
@@ -1176,11 +1314,17 @@ def uninstall(item_id):
                 raise StoreError(f"refused to remove {p}: it is not something the store installs, or it is outside the "
                                  "store's folders. Nothing was removed.")
         gone = []
-        for p in todo:
-            if p.exists() or p.is_symlink():
-                _remove(p)
-                if str(p) in e.get("paths", []):
-                    gone.append(str(p))
+        try:
+            for p in todo:
+                if p.exists() or p.is_symlink():
+                    _remove(p)
+                    if str(p) in e.get("paths", []):
+                        gone.append(str(p))
+        except StoreError:                                   # one could not be removed (a DAW has it loaded): the manifest
+            if gone:                                         # keeps the item and forgets only what is really gone, so
+                e["paths"] = [x for x in e.get("paths", []) if x not in gone]   # status stays true and a second try works
+                _save_manifest(m)
+            raise
         del m["items"][item_id]
         _save_manifest(m)
         return gone

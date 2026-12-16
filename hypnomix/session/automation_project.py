@@ -42,22 +42,36 @@ def _is_vol_like(label):
     return low in VOL_LABELS or low.startswith("send ")
 
 
+def _grid(p):
+    """(tempo, beats per bar) of the project, both usable; else one plain line (a project saved with no tempo, or a
+    damaged one, would otherwise divide by zero or put the change at a time that is not a number)."""
+    tempo, bpb = getattr(p, "tempo", None), getattr(p, "beats_per_bar", None)
+    ok = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x > 0
+    if not ok(tempo) or not ok(bpb):
+        _fail("this project has no usable tempo or time signature, so bars cannot be placed in it; nothing was written.")
+    return tempo, bpb
+
+
 def _bar_to_s(p, bar_num):
-    return (float(bar_num) - 1.0) * p.beats_per_bar * 60.0 / p.tempo
+    tempo, bpb = _grid(p)
+    return (float(bar_num) - 1.0) * bpb * 60.0 / tempo
 
 
 def _s_to_bar(p, sec):
-    return float(sec) * p.tempo / (60.0 * p.beats_per_bar) + 1.0
+    try:
+        return float(sec) * p.tempo / (60.0 * p.beats_per_bar) + 1.0
+    except (TypeError, ValueError, ZeroDivisionError):
+        return float("nan")                 # list and show still print the points of a project with no usable grid
 
 
 def _beats_to_s(p, beats):
-    return float(beats) * 60.0 / p.tempo
+    return float(beats) * 60.0 / _grid(p)[0]
 
 
 def _find_track(p, name):
     low = name.lower()
-    hits = [t for t in p.tracks if t.name.lower() == low] or \
-           [t for t in p.tracks if t.name.lower().startswith(low)]
+    hits = [t for t in p.tracks if (t.name or "").lower() == low] or \
+           [t for t in p.tracks if (t.name or "").lower().startswith(low)]
     if len(hits) != 1:
         _fail(f"track {name!r}: {'ambiguous' if hits else 'not found'}; tracks: {[t.name for t in p.tracks]}")
     return hits[0]
@@ -87,7 +101,7 @@ def _reaper_facts(p, track):
         for ln in (x.native.lines("AUXRECV") if x.native is not None else []):
             try:
                 src = by_index.get(int(float(ln.tokens[1])))
-            except (IndexError, ValueError):
+            except (IndexError, ValueError, OverflowError):     # OverflowError: "inf" is a float, never a whole number
                 src = None
             if src is not None and src is not x:
                 out.append(src)
@@ -122,6 +136,8 @@ def _check_bus(p, track, kind):
 
 def _check_level_delta(delta_db, is_trim=False):
     lim = RULES.TRIM_DB if is_trim else RULES.LINE_DB
+    if not math.isfinite(delta_db):         # NaN is "not above the limit" to a plain comparison, and would be written
+        _fail(RULES.sentence([f"a move must be a number of dB within {lim:g} dB; nothing was written"]))
     if abs(delta_db) > lim + 1e-6:
         who = "a trim" if is_trim else "a line"
         _fail(RULES.sentence([f"a move of {delta_db:+.1f} dB exceeds the {lim:g} dB limit ({who} stays within {lim:g} dB)"]))
@@ -131,7 +147,7 @@ def _shape(ln):
     """A PT line's shape: 0 linear, 1 square, 2 slow start/end, 3 fast start, 4 fast end, 5 bezier."""
     try:
         return int(float(ln.tokens[3])) if len(ln.tokens) > 3 else 0
-    except ValueError:
+    except (ValueError, OverflowError):
         return 0
 
 
@@ -295,7 +311,7 @@ def _s_curve_offset(pts, delta, t0, t1, ramp_s, vol_like=True, fader=False, step
 def cmd_list(a):
     p = PJ.load(a.set)
     for t in p.tracks:
-        if a.track and not t.name.lower().startswith(a.track.lower()):
+        if a.track and not (t.name or "").lower().startswith(a.track.lower()):
             continue
         for lab, pts in t.envelopes.items():
             if not pts:
@@ -303,7 +319,7 @@ def cmd_list(a):
             vl = _is_vol_like(lab)
             vals = [_db(v) if vl else v for _, v in pts]
             unit = " dB" if vl else ""
-            print(f"{t.name[:28]:<29}{lab[:34]:<35}{len(pts):>4} pts  bars {_s_to_bar(p, pts[0][0]):6.1f}–"
+            print(f"{(t.name or '')[:28]:<29}{lab[:34]:<35}{len(pts):>4} pts  bars {_s_to_bar(p, pts[0][0]):6.1f}–"
                   f"{_s_to_bar(p, pts[-1][0]):6.1f}  {min(vals):7.1f}…{max(vals):6.1f}{unit}")
 
 
@@ -436,4 +452,11 @@ def cmd_dip(a):
 
 
 def dispatch(a):
+    # "nan" and "inf" parse as numbers, pass every "is it within the limit" comparison, and would then be written
+    # into the project as a level or a time: refused here, before the project is read
+    for attr, word in (("db", "the dB value"), ("frm", "--from"), ("to", "--to"), ("bar1", "BAR1"), ("bar2", "BAR2"),
+                       ("ramp", "--ramp")):
+        val = getattr(a, attr, None)
+        if isinstance(val, float) and not math.isfinite(val):
+            _fail(f"{word} must be a number; nothing was written.")
     {"list": cmd_list, "show": cmd_show, "offset": cmd_offset, "dip": cmd_dip}[a.cmd](a)

@@ -151,8 +151,9 @@ def _k_weighted_loudness(data, sr, meter, win, hop, chunk=1 << 20):
 def measure(path):
     import librosa
     from hypnomix.core import dsp
-    data, sr = dsp.load(path)                       # raises AudioReadError with a plain message
-    data = data.astype(np.float32)                  # half the memory of the float64 read; every figure keeps its digits
+    # read as float32 from the start: half the memory, and no float64 copy of the song on the way (460 MB for ten
+    # minutes of stereo); every figure keeps its digits. Raises AudioReadError with a plain message
+    data, sr = dsp.load(path, dtype=np.float32)
     out = {"file": str(path), "sr": sr, "channels": data.shape[1],
            "duration_s": round(len(data) / sr, 2)}
     notes = []

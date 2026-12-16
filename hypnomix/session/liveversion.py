@@ -23,7 +23,7 @@ For tools that write sets:
 and for tools that read them:
     LV.warn_read(path_or_root)            # one warning line (once per set version per run), never refuses
 """
-import argparse, gzip, os, re, sys
+import argparse, gzip, os, re, sys, zlib
 
 TESTED_MAJORS = (11, 12)                # the Live versions hypnomix has been tested with (README, docs/LIVE.md)
 NEWEST_TESTED = max(TESTED_MAJORS)
@@ -63,7 +63,7 @@ def read_header(path):
     try:
         with gzip.open(path) as fh:
             head = fh.read(8192).decode("utf-8", "replace")
-    except (OSError, EOFError, ValueError):
+    except (OSError, EOFError, ValueError, zlib.error):     # zlib.error: a gzip file with damaged bytes inside
         return None
     m = re.search(r"<Ableton\b[^>]*>", head)
     if not m:
@@ -74,7 +74,10 @@ def read_header(path):
 
 def header_of_text(text):
     """The Live version from the first part of a set held as text (an unparsed .als body); None when it cannot be read."""
-    m = re.search(r"<Ableton\b[^>]*>", (text or "")[:8192])
+    head = (text or "")[:8192]
+    if isinstance(head, (bytes, bytearray)):                # a set held as bytes reads the same way
+        head = bytes(head).decode("utf-8", "replace")
+    m = re.search(r"<Ableton\b[^>]*>", head)
     if not m:
         return None
     attr = lambda k: (re.search(rf'\b{k}="([^"]*)"', m.group(0)) or [None, None])[1]

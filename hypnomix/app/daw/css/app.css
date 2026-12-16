@@ -107,13 +107,13 @@
   --tx0: #111111;
   --tx1: #1c1c1c;
   --tx2: #333333;
-  --tx3: #4a4a4a;
+  --tx3: #383838;   /* was #4a4a4a: 3.60:1 on --bg0; #383838 is 4.7:1 there (WCAG AA) */
   --acc: #ff9d1c;
   --acc-dim: #cc7400;
   --acc-bg: rgba(255,157,28,.28);
   --acc-2: rgba(255,157,28,.28);
   --acc-ink: #111111;
-  --focus: #ff8c00;
+  --focus: #4d2a00;  /* dark amber-brown ring: 5.2:1 on --bg0 #a5a5a5, 9:1 on --bg3 (the orange #ff8c00 was 1.1-1.5:1, WCAG 1.4.11) */
   --btn-blue: #2f8ee5;
   --btn-blue-hi: #4ca4f5;
   --btn-blue-ink: #ffffff;
@@ -162,8 +162,8 @@
   --grid1: rgba(255,255,255,.06);
   --grid2: rgba(255,255,255,.14);
   --tx0: #f6f6f6;
-  --tx1: #e0e0e0;
-  --tx2: #bdbdbd;
+  --tx1: #ececec;   /* 5.57:1 on --bg2 #5d5d5d (WCAG AA) */
+  --tx2: #d9d9d9;   /* 4.66:1 on --bg2; #bdbdbd gave 3.5:1 */
   --tx3: #a2a2a2;
   --acc: #ff9e1b;
   --acc-dim: #db7f06;
@@ -228,7 +228,7 @@
   --acc-2: rgba(37,99,235,.13);
   --acc-ink: #ffffff;
   --focus: #1d4ed8;
-  --ai: #6366f1;
+  --ai: #4f46e5;   /* white --ai-ink: 6.3:1 (#6366f1 was 4.47:1) */
   --ai-2: rgba(99,102,241,.11);
   --ai-ink: #ffffff;
   --ok: #16a34a;
@@ -239,7 +239,7 @@
   --m-mid: #d97706;
   --m-hi: #dc2626;
   --shadow: 0 1px 2px rgba(15,23,42,.06), 0 8px 24px rgba(15,23,42,.10);
-  --clip-tx: rgba(15,23,42,.88);
+  --clip-tx: #0f172a;   /* full ink: Light clips are the bare clip colour, where .88 ink fell to 4.34:1 on darker clips */
   --wave-a: .76;
   --hl-top: rgba(255,255,255,.88);
   --hl-edge: rgba(255,255,255,.55);
@@ -674,7 +674,7 @@
 :root[data-scheme="rose"]    { --acc: #f07b94; --acc-dim: #c45870; --acc-bg: rgba(240,123,148,.16); --acc-2: rgba(240,123,148,.16); --acc-ink: #240c12; --focus: #f79fb2; }
 :root[data-scheme="cobalt"]  { --acc: #6fa3f5; --acc-dim: #4c7cc8; --acc-bg: rgba(111,163,245,.16); --acc-2: rgba(111,163,245,.16); --acc-ink: #0b1629; --focus: #96bdf9; }
 
-:root[data-theme="session-classic"][data-scheme="amber"] { --acc: #ff9d1c; --acc-dim: #d47a00; --acc-bg: rgba(255,157,28,.24); --acc-2: rgba(255,157,28,.24); --acc-ink: #111111; --focus: #ff8c00; }
+:root[data-theme="session-classic"][data-scheme="amber"] { --acc: #ff9d1c; --acc-dim: #d47a00; --acc-bg: rgba(255,157,28,.24); --acc-2: rgba(255,157,28,.24); --acc-ink: #111111; --focus: #4d2a00; }
 :root[data-theme="session-mid-dark"][data-scheme="amber"] { --acc: #ff9e1b; --acc-dim: #db7f06; --acc-bg: rgba(255,158,27,.22); --acc-2: rgba(255,158,27,.22); --acc-ink: #121212; --focus: #ffb64d; }
 :root[data-theme="session-classic"] .topbar,
 :root[data-theme="session-classic"] .appbar,
@@ -789,7 +789,8 @@
   border-color: #ffe600;
 }
 
-:root[data-theme="light"][data-scheme="amber"]   { --acc: #b86e00; --acc-dim: #8a5100; --acc-bg: rgba(217,119,6,.14); --acc-2: rgba(217,119,6,.14); --acc-ink: #ffffff; --focus: #b86e00; }
+/* Light + Amber: #965a00 carries white --acc-ink at 5.59:1 (WCAG AA); #b86e00 gave 3.99:1 on every .on button. Dark themes and the emulator skins keep their own amber. */
+:root[data-theme="light"][data-scheme="amber"]   { --acc: #965a00; --acc-dim: #734500; --acc-bg: rgba(217,119,6,.14); --acc-2: rgba(217,119,6,.14); --acc-ink: #ffffff; --focus: #8a5100; }
 :root[data-theme="paper"][data-scheme="amber"]   { --acc: #7e2d0c; --acc-dim: #662308; --acc-bg: rgba(126,45,12,.15);  --acc-2: rgba(126,45,12,.15);  --acc-ink: #fff8f2; --focus: #662308; }
 :root[data-theme="session-classic"][data-scheme="cyan"],
 :root[data-theme="light"][data-scheme="cyan"],
@@ -806,6 +807,11 @@
 :root[data-theme="session-classic"][data-scheme="cobalt"],
 :root[data-theme="light"][data-scheme="cobalt"],
 :root[data-theme="paper"][data-scheme="cobalt"]  { --acc: #1d4ed8; --acc-dim: #1e40af; --acc-bg: rgba(29,78,216,.15);  --acc-2: rgba(29,78,216,.15);  --acc-ink: #ffffff; --focus: #1e40af; }
+/* Session-Classic focus ring (WCAG 1.4.11, 3:1): its grays run from #a5a5a5 (--bg0) to #e8e8e8, where an orange or mid-tone
+   ring vanishes (1.1-2.9:1). Every scheme rings in its dark text ink (--hx-acc-tx, css/hit_targets.css: 4.5:1+ on --bg0), and
+   every focus outline, whatever colour its own rule names (most say var(--acc)), takes that ring colour. */
+:root[data-theme="session-classic"][data-scheme] { --focus: var(--hx-acc-tx, #4d2a00); }
+:root[data-theme="session-classic"] :focus-visible { outline-color: var(--focus, #4d2a00) !important; }
 
 /* Unified macOS titlebar: .appbar sits inline next to the native red/yellow/green window buttons and matches the theme */
 html[data-mac-app="1"] {
@@ -1290,6 +1296,8 @@ button { cursor: default; }
 .btn:disabled { opacity: .4; pointer-events: none; }
 .btn kbd, .kbd { font: 500 var(--fs-xs)/1 var(--mono); padding: 2px 4px; border-radius: 3px; background: rgba(0,0,0,.18); color: inherit; opacity: .8; }
 [data-theme="light"] .btn kbd, [data-theme="light"] .kbd { background: rgba(0,0,0,.08); }
+/* Session-Classic: the .18 black tint and .8 opacity put #1c1c1c on #878787 (3.6:1); a light tint and full ink is 5:1+ */
+[data-theme="session-classic"] .btn kbd, [data-theme="session-classic"] .kbd { background: rgba(0,0,0,.08); color: var(--tx0); opacity: 1; }
 .tog {
   width: 18px; height: 16px;
   border-radius: var(--r1); border: 1px solid var(--line2); background: var(--bg3);
@@ -2617,7 +2625,7 @@ button { cursor: default; }
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 .dj-delay-side-src button:hover { border-color: #60a5fa; color: var(--tx0); background: var(--bg3); }
-.dj-delay-side-src button.on { background: #3b82f6; color: #ffffff; border-color: #60a5fa; font-weight: 700; }
+.dj-delay-side-src button.on { background: #1d4ed8; color: #ffffff; border-color: #60a5fa; font-weight: 700; }
 @container (max-width: 156px) {
   .dj-knob-dial-row.has-side { flex-direction: column; gap: 4px; }
   .dj-delay-side-src { width: 100%; flex-direction: row; gap: 2px; }
@@ -2666,7 +2674,7 @@ button { cursor: default; }
 .dj-knob-sub button { font-size: 10.5px; font-weight: 600; min-height: 21px; padding: 2px 3px; line-height: 1.15; border-radius: 5px; border: 1px solid var(--line2); background: var(--bg1); color: var(--tx1); cursor: pointer; text-align: center; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; transition: background 120ms ease, border-color 120ms ease, color 120ms ease; }
 .dj-knob-sub button:hover { border-color: #60a5fa; color: var(--tx0); background: var(--bg3); }
 .dj-knob-sub.delay-grid button { font-size: 10.5px; padding: 2px 2px; }
-.dj-knob-sub button.on { background: #3b82f6; color: #ffffff; border-color: #60a5fa; font-weight: 700; }
+.dj-knob-sub button.on { background: #1d4ed8; color: #ffffff; border-color: #60a5fa; font-weight: 700; }
 .dj-knob-sub.dj-pump-opts button.dj-pump-tog.on { background: var(--acc); color: var(--acc-ink, #140d02); border-color: var(--acc); font-weight: 700; }
 
 /* Ableton-style DJ Macro Mapping & Knob Editor */
@@ -3257,8 +3265,8 @@ button { cursor: default; }
 .strip .eq-col .label { font-size: clamp(10.5px, calc(10.5px * var(--ui-scale)), 12px); letter-spacing: .03em; }
 .strip .eq-col .val { font: 500 clamp(10.5px, calc(10.5px * var(--ui-scale)), 12px)/1 var(--mono); color: var(--tx2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .strip .sendrow { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-width: 0; }
-.strip .sendrow.unassigned { opacity: .62; }
-.strip .sendrow.unassigned:hover { opacity: 1; }
+.strip .sendrow.unassigned > .knob { opacity: .62; }   /* only the knob dims: the label and Pre/Post text at .62 was 3.0-3.6:1 */
+.strip .sendrow.unassigned:hover > .knob { opacity: 1; }
 .strip .sendrow .label { font-size: var(--fs-2xs); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .strip .sendrow .send-lbl .sl-tiny,
 .strip .sendrow .send-lbl .sl-full { display: none; }
@@ -3317,7 +3325,11 @@ button { cursor: default; }
 .strip .s-foot-master-bot .xf-bar { width: 100%; min-width: 0; }
 .strip .s-foot .val { width: 100%; min-width: 0; height: 20px; line-height: 18px; font-size: clamp(10.5px, var(--fs-xs), 13px); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .strip .peak { font: 600 clamp(10.5px, var(--fs-xs), 13px)/16px var(--mono); text-align: center; background: var(--m-bg); color: var(--m-lo); border-radius: var(--r1); height: 18px; padding: 1px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.strip .peak.clip { background: var(--m-hi); color: #fff; }
+.strip .peak.clip { background: var(--m-hi); background: var(--peak-clip-bg, #c62828); color: var(--peak-clip-tx, #fff); font-weight: 700; box-shadow: 0 0 0 1px var(--m-hi), inset 0 1px 2px rgba(0, 0, 0, .40); }
+/* Clip badge: white on the theme meter reds (--m-hi) read only 2.8-3.9:1 (Dark #e85a48 3.51, Mid-Dark #ff453a 3.41, Analog/Amber #e04f3e 3.92);
+   a fixed deep red reads 5.62:1 with white in every theme, and the 1px --m-hi ring keeps each theme's bright clip red around it. */
+/* Light: the meter blue (--m-lo #0284c7) is a fill colour, 3.15:1 as text on the pale well (--m-bg #dce2ec); this ink reads 5.81:1 */
+:root[data-theme="light"]:not([data-emulator]:not([data-emulator="default"])) .strip .peak:not(.clip) { color: #075985; }
 .strip .num-id { font: 600 clamp(10.5px, var(--fs-xs), 13px)/1.25 var(--mono); text-align: center; color: var(--tx3); }
 .strip .mon-pills { height: 20px; align-items: center; overflow: hidden; }
 .strip .mon-pill { flex: 1 1 0; font-size: clamp(10.5px, calc(10.5px * var(--chrome-scale)), 11px); padding: 1px 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -3438,7 +3450,10 @@ button { cursor: default; }
 .view-mixer.mx-short .strip .s-foot-name { height: 17px; }
 .view-mixer.mx-short .strip .s-foot .val,
 .view-mixer.mx-short .strip .s-readouts .val { height: 17px; min-height: 17px; line-height: 15px; }
-.view-mixer.mx-short .strip .peak { height: 16px; min-height: 16px; line-height: 14px; }
+/* the peak-hold readout is a button: its box stays 18 px tall, and the negative margin gives the extra back, so the row, the foot and the fader (0 dB line) keep their place.
+   It sits one layer up, so the invisible 24 px hit pads of the M / S buttons under it (.tog::after) no longer take the bottom of its box. */
+.strip .peak { position: relative; z-index: 1; }
+.view-mixer.mx-short .strip .peak { height: 18px; min-height: 18px; line-height: 16px; margin-top: -1px; margin-bottom: -1px; }
 .view-mixer.mx-short .strip .s-foot-btns .tog,
 .view-mixer.mx-short .strip .s-foot-xf .tog,
 .view-mixer.mx-short .strip .s-foot .row { height: 17px; }
@@ -3466,7 +3481,7 @@ button { cursor: default; }
 .view-mixer.mx-ultra-short .strip .s-foot-name { height: 15px; }
 .view-mixer.mx-ultra-short .strip .s-foot .val,
 .view-mixer.mx-ultra-short .strip .s-readouts .val { height: 16px; min-height: 16px; line-height: 14px; }
-.view-mixer.mx-ultra-short .strip .peak { height: 15px; min-height: 15px; line-height: 13px; }
+.view-mixer.mx-ultra-short .strip .peak { height: 18px; min-height: 18px; line-height: 16px; margin-top: -1.5px; margin-bottom: -1.5px; }
 .view-mixer.mx-ultra-short .strip .s-foot-btns .tog,
 .view-mixer.mx-ultra-short .strip .s-foot-xf .tog,
 .view-mixer.mx-ultra-short .strip .s-foot .row { height: 15px; }
@@ -3820,7 +3835,8 @@ button { cursor: default; }
 .norm-note { font-size: var(--fs-s); color: var(--tx2); }
 .norm-vocal { font-size: var(--fs-s); color: var(--acc); }
 .norm-err { font-size: var(--fs-s); color: var(--bad); }
-.clip-menu { position: fixed; z-index: 60; min-width: 150px; background: var(--bg1); border: 1px solid var(--line2); border-radius: var(--r2); box-shadow: var(--shadow); padding: var(--s1); display: flex; flex-direction: column; gap: 2px; }
+/* layer: feature drawers 935-960 < pop-ups 990-995 < HypnoJam 1030 < modal dialogs 1036-1040 < context menus 1045 < the app tooltip 1050 < toasts 1060 */
+.clip-menu { position: fixed; z-index: 1045; min-width: 150px; background: var(--bg1); border: 1px solid var(--line2); border-radius: var(--r2); box-shadow: var(--shadow); padding: var(--s1); display: flex; flex-direction: column; gap: 2px; }
 .clip-menu-item { display: block; width: 100%; text-align: left; padding: var(--s2) var(--s4); border: 0; border-radius: var(--r1); background: transparent; color: var(--tx0); font: inherit; cursor: pointer; }
 .clip-menu-item:hover, .clip-menu-item:focus-visible { background: var(--bg2); outline: 2px solid var(--acc); outline-offset: -2px; }
 .clip-fx { flex: 1 1 clamp(220px, calc(210px * var(--ui-scale)), 320px); min-width: clamp(210px, calc(200px * var(--ui-scale)), 300px); display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--s4); background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r2); overflow-y: auto; min-height: 0; }
@@ -4240,14 +4256,16 @@ footer.status, .status { display: flex; align-items: center; gap: var(--s3); pad
   .exp-field select, .exp-field input[type="text"], .exp-field input[type="number"] { max-width: 100%; min-width: 0; }
   .exp-field input[type="text"] { min-width: 0; width: 100%; }
 }
-.toast { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); background: var(--bg3); color: var(--tx0); border: 1px solid var(--line2); border-radius: var(--r3); padding: var(--s3) var(--s5); box-shadow: var(--shadow); z-index: 60; font-weight: 500; pointer-events: none; max-width: min(520px, calc(100vw - 32px)); }
+.toast { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); background: var(--bg3); color: var(--tx0); border: 1px solid var(--line2); border-radius: var(--r3); padding: var(--s3) var(--s5); box-shadow: var(--shadow); z-index: 1060; font-weight: 500; pointer-events: none; max-width: min(520px, calc(100vw - 32px)); }
+/* Toast layer 1060: above popovers (990-995), modal dialogs (1036-1040), clip/colour menus (1045) and the app tooltip (1050). settings.css repeats it with !important */
+body .toast { z-index: 1060 !important; }
 .toast[hidden] { display: none !important; }
 .toast.has-action { pointer-events: auto; display: inline-flex; align-items: center; gap: 10px; }
 .toast.subtle { bottom: 36px; background: var(--bg2); background: color-mix(in srgb, var(--bg2) 92%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: var(--tx1); border: 1px solid var(--line2); border: 1px solid color-mix(in srgb, var(--line2) 80%, transparent); border-radius: 999px; padding: 5px 12px; font-size: var(--fs-xs); font-weight: 500; box-shadow: 0 4px 16px rgba(0, 0, 0, .28); }
 body:has(#midiMapBanner:not([hidden]), #keyMapBanner:not([hidden])) .toast,
 body.midi-map-mode .toast,
-body.key-map-mode .toast { bottom: 120px; z-index: 960; }
-body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + var(--top-h, 62px) + 14px); bottom: auto; z-index: 960; }
+body.key-map-mode .toast { bottom: 120px; z-index: 1060; }
+body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + var(--top-h, 62px) + 14px); bottom: auto; z-index: 1060; }
 @media (max-width: 720px) {
   body:has(#midiMapBanner:not([hidden]), #keyMapBanner:not([hidden])) .toast,
   body.midi-map-mode .toast,
@@ -4490,7 +4508,7 @@ body:has(#hxMappingPanel:not([hidden])) .toast { top: calc(var(--app-h, 28px) + 
   .view-mixer .strip .s-foot-name { height: 17px; }
   .view-mixer .strip .s-foot .val,
   .view-mixer .strip .s-readouts .val { height: 17px; min-height: 17px; line-height: 15px; }
-  .view-mixer .strip .peak { height: 16px; min-height: 16px; line-height: 14px; }
+  .view-mixer .strip .peak { height: 18px; min-height: 18px; line-height: 16px; margin-top: -1px; margin-bottom: -1px; }
   .view-mixer .strip .s-foot-btns .tog,
   .view-mixer .strip .s-foot-xf .tog,
   .view-mixer .strip .s-foot .row { height: 17px; }
@@ -5113,7 +5131,7 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 /* DJ Mode: the engine's Keep Lows, Fill, and + Custom toggles in panel headers */
 .dj-keeplows { white-space: nowrap; min-height: 26px; font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line2); background: var(--bg2); color: var(--tx0); cursor: pointer; text-transform: none; letter-spacing: .02em; display: inline-flex; align-items: center; justify-content: center; transition: background 120ms ease, border-color 120ms ease, color 120ms ease; }
 .dj-keeplows:hover { background: var(--bg3); border-color: #60a5fa; color: var(--tx0); }
-.dj-keeplows.on { background: #3b82f6; color: #ffffff; border-color: #60a5fa; font-weight: 700; }
+.dj-keeplows.on { background: #1d4ed8; color: #ffffff; border-color: #60a5fa; font-weight: 700; }
 
 /* ───────────── Arranger toolbar button + docked slide-out side panel ───────────── */
 .arr-tools .arr-arranger-btn { margin-left: auto; }
@@ -6700,6 +6718,11 @@ html .app.as-floating > .assistant .as-float-resize {
   background: color-mix(in srgb, #6fa3f5 25%, var(--bg1));
   color: #9bc2ff;
 }
+/* the pale blue is made for dark panels (1.1-1.4:1 on the light ones): a dark ink there, a paler one on the mid-grey */
+[data-theme="light"] .rv-local-cnt,
+[data-theme="paper"] .rv-local-cnt,
+[data-theme="session-classic"] .rv-local-cnt { color: #1e3a8a; }
+[data-theme="session-mid-dark"] .rv-local-cnt { color: #e6f0ff; }
 .rv-local-menu {
   position: fixed;
   top: 0;
@@ -7144,7 +7167,7 @@ html .app.as-floating > .assistant .as-float-resize {
   font-weight: 550;
 }
 .dj-bar-slider-pill .dj-pill-val {
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));   /* light looks: the dark accent ink (orange on Session-Classic #cfcfcf was 1.34:1) */
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   font-size: 10.5px;
@@ -9197,6 +9220,8 @@ footer.status .ptog.gen-pill.on {
 :root[data-emulator="default"] .appbar > #assistantMenuWrap .appbar-link[aria-expanded="true"] {
   opacity: 1;
 }
+:root[data-theme="session-classic"][data-emulator="default"] .appbar > a:not(.on),
+:root[data-theme="session-classic"][data-emulator="default"] .appbar > #assistantMenuWrap .appbar-link { opacity: 1; }   /* #333 at .78 on #a5a5a5 was 3.48:1 */
 :root[data-emulator="default"] .appbar a.on {
   background: var(--bg2);
   border-color: var(--line2);
@@ -9913,4 +9938,104 @@ footer.status .ptog.gen-pill.on {
 #viewLooper .lp-ctl-row > .lp-ctl-btn { padding-left: 1px; padding-right: 1px; }
 @container lp-card (min-width: 167px) {   /* the card's inner width: six labels need 166px */
   #viewLooper .lp-ctl-row { grid-template-columns: repeat(6, minmax(min-content, 1fr)); }
+}
+
+/* ── Safari 15.6 (macOS 12 WKWebView) has no @container: fallbacks for the 26 @container rules in this file ──
+   Already covered by the viewport fallback near the DJ view block: dj (640/820/440px), dj-knobs-panel (2040/1120/720/560px),
+   .devices max-height 210px. Enhancement-only rules (the base layout is whole without them): strip min-width 156px
+   (long send labels), lp-card min-width 167px (label-width columns), Session mix max-height 120px (the base fits a 92px mix row).
+   Covered here:
+   - mixer strips 148/124/96/84/72px: the Mixer sets .mx-compact on its root when strips are under 86px, so that class
+     stands in for the strip width; the 68px rule (hides the monitor pills) is left out so no control is lost at 86px.
+     Strips 86px and wider keep the base layout, which fits from 78px (fader grid 20px + 24px + 14px, padding and gaps).
+   - Session mix cells 96/68px, DJ knob cards 280/240/175/156px, Assistant header 280/245px: no class stands in for
+     their width, so their rows shrink, wrap or ellipsize on their own instead of being pushed out of the card. */
+@supports not (container-type: inline-size) {
+  /* = @container (max-width: 148px) */
+  .view-mixer.mx-compact .strip .sendrow .sv-u { display: none; }
+  /* = @container (max-width: 124px) */
+  .view-mixer.mx-compact .strip .send-pos { padding: 1px 2px; font-size: 10.5px; }
+  .view-mixer.mx-compact .strip .scale { display: none; }
+  .view-mixer.mx-compact .strip .fader-wrap { grid-template-columns: 22px minmax(12px, 1fr); padding: var(--s2) 4px; gap: 5px; }
+  .view-mixer.mx-compact .strip .fader-scale { left: 4px; right: auto; width: 22px; opacity: .55; }
+  .view-mixer.mx-compact .strip .s-foot-btns .tog,
+  .view-mixer.mx-compact .strip .s-foot-xf .tog { height: 18px; font-size: 10.5px; }
+  /* = @container (max-width: 96px) */
+  .view-mixer.mx-compact .strip .s-name { padding: 0 3px; gap: 3px; }
+  .view-mixer.mx-compact .strip .s-name .chip { width: 7px; height: 7px; }
+  .view-mixer.mx-compact .strip .mx-grp-fold { height: 16px; padding: 0 3px; margin-right: 0; font-size: 10.5px; }
+  .view-mixer.mx-compact .strip .s-ins { padding: 4px 3px; gap: 2px; }
+  .view-mixer.mx-compact .strip .ins { padding: 0 4px; gap: 3px; font-size: 10.5px; }
+  .view-mixer.mx-compact .strip .ins i { width: 5px; height: 5px; }
+  .view-mixer.mx-compact .strip .ins .ins-lbl { text-overflow: ellipsis; -webkit-mask-image: none; mask-image: none; }
+  .view-mixer.mx-compact .strip .ins-pg-btn { min-width: 13px; font-size: 10.5px; }
+  .view-mixer.mx-compact .strip .ins-pg-ind { font-size: 10.5px; }
+  .view-mixer.mx-compact .strip .sendrow .send-lbl .sl-short,
+  .view-mixer.mx-compact .strip .sendrow .send-lbl .sl-full { display: none; }
+  .view-mixer.mx-compact .strip .sendrow .send-lbl .sl-tiny { display: inline; }
+  .view-mixer.mx-compact .strip .s-sec { padding: 4px 4px; gap: 2px; }
+  .view-mixer.mx-compact .strip .s-sends .knob.sm { width: 16px; height: 16px; }
+  .view-mixer.mx-compact .strip .sendrow { gap: 2px; }
+  .view-mixer.mx-compact .strip .sendrow.send-bot { justify-content: flex-end; margin-top: -1px; }
+  .view-mixer.mx-compact .strip .sendrow .sv { font-size: 10.5px; line-height: 1.1; }
+  .view-mixer.mx-compact .strip .send-pos { display: none; }
+  .view-mixer.mx-compact .strip .fader-wrap { grid-template-columns: 18px minmax(12px, 1fr); padding: 4px 4px; gap: 4px; }
+  .view-mixer.mx-compact .strip .fader .cap { width: 16px; margin-left: -8px; height: 20px; margin-top: 0; }
+  .view-mixer.mx-compact .strip .fader-scale { left: 4px; width: 18px; }
+  .view-mixer.mx-compact .strip .s-foot { padding: 3px 3px; gap: 2px; }
+  .view-mixer.mx-compact .strip .s-foot-name { width: calc(100% + 6px); margin: 0 -3px; padding: 0 2px; gap: 2px; }
+  .view-mixer.mx-compact .strip .s-foot-name .s-foot-dot,
+  .view-mixer.mx-compact .strip .s-foot-name .num-id { display: none; }
+  .view-mixer.mx-compact .strip .s-foot-btns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
+  .view-mixer.mx-compact .strip .s-foot-btns .tog,
+  .view-mixer.mx-compact .strip .s-foot-xf .tog { height: 17px; font-size: 10.5px; }
+  .view-mixer.mx-compact .strip .s-readouts { gap: 2px; }
+  .view-mixer.mx-compact .strip .s-readouts .peak,
+  .view-mixer.mx-compact .strip .s-readouts .val { font-size: 10.5px; padding: 1px 1px; }
+  .view-mixer.mx-compact .strip .mon-pills { gap: 0; padding: 1px; }
+  .view-mixer.mx-compact .strip .mon-pill { min-width: 0; padding: 0 1px; font-size: 10.5px; letter-spacing: -0.03em; }
+  .view-mixer.mx-compact .strip .mon-pill.mon-in { flex: 0.8 1 0; }
+  .view-mixer.mx-compact .strip .mon-pill.mon-auto { flex: 1.45 1 0; }
+  .view-mixer.mx-compact .strip .mon-pill.mon-off { flex: 1 1 0; }
+  /* = @container (max-width: 84px) */
+  .view-mixer.mx-compact .strip .io-lbl { display: none; }
+  .view-mixer.mx-compact .strip[data-group-role="bus"] .s-name .chip,
+  .view-mixer.mx-compact .strip[data-group-role="bus"] .s-name > span { display: none; }
+  /* = @container (max-width: 72px) */
+  .view-mixer.mx-compact .strip .fader-wrap { grid-template-columns: 16px minmax(10px, 1fr); padding: 4px 3px; gap: 3px; }
+  .view-mixer.mx-compact .strip .fader .cap { width: 14px; margin-left: -7px; height: 18px; margin-top: 0; }
+  .view-mixer.mx-compact .strip .fader-scale { left: 3px; width: 16px; }
+  .view-mixer.mx-compact .strip .s-foot-btns .tog,
+  .view-mixer.mx-compact .strip .s-foot-xf .tog { height: 16px; font-size: 10.5px; }
+  .view-mixer.mx-compact .strip .s-foot-name { gap: 2px; padding: 0 1px; }
+  /* = Session mix cells (@container 96px / 68px): the knob column gives way before the fader, labels ellipsize */
+  .sg-mix .sg-knobs { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+  .sg-mix .sg-kitem { max-width: 100%; }
+  .sg-mix .sg-kitem .sg-klbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* = DJ knob cards (@container 175px / 156px): button rows wrap to fit the card; the side buttons drop under the dial */
+  .dj-knob-sub.dj-dist-modes,
+  .dj-knob-sub.dj-pump-rate { grid-template-columns: repeat(auto-fit, minmax(min(48px, 100%), 1fr)); }
+  .dj-knob-sub.delay-divs { grid-template-columns: repeat(auto-fit, minmax(min(36px, 100%), 1fr)); }
+  .dj-knob-sub.delay-modes { display: flex; flex-wrap: wrap; }
+  .dj-knob-sub.delay-modes button { flex: 1 1 auto; }
+  .dj-knob-dial-row.has-side { flex-wrap: wrap; justify-content: center; row-gap: 4px; }
+  .dj-knob-dial-row.has-side .dj-delay-side-src { flex: 1 1 72px; }
+  /* = Assistant header (@container 280px / 245px): the mode tag ellipsizes so the minimize button stays in view */
+  .as-head .as-mode { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* = Glass menus and pop-ups (not a container rule): --glass-pop is 84-95% opaque and leans on the backdrop blur; wherever
+     macOS 12 WKWebView draws no blur, menu text sits over the clips behind it. Safari 15 gets the solid --bg2 surface. */
+  .top-pop,
+  .layout-pop,
+  .theme-pop,
+  .zoom-pop,
+  .connect-pop,
+  .grid-pop,
+  .hx-more-pop,
+  .hx-ctx-menu,
+  .clip-menu,
+  .br-popout,
+  .ctl-pop,
+  .dj-edit-pop,
+  .rv-more-menu,
+  .rv-local-menu { background: var(--bg2); }
 }

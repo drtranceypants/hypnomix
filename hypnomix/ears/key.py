@@ -71,9 +71,13 @@ def _load_mono(path, sr):
     import math
     from scipy.signal import resample_poly
     from hypnomix.core import dsp
-    y, file_sr = dsp.load(path)                     # the checks first, then mono, THEN the rate change: resampling the
-    m = y.mean(axis=1)                              # mono sum (the same filter as dsp.load's) is half the work and
-    del y                                           # memory of resampling every channel and mixing afterwards
+    # the checks first, then mono, THEN the rate change: resampling the mono sum (the same filter as dsp.load's) is half
+    # the work and memory of resampling every channel and mixing afterwards. The file is read as float32 (no float64
+    # copy of every channel: 460 MB for ten minutes of stereo) and summed in float64, so 16/24-bit and float32 audio
+    # gives the same mono samples as before
+    y, file_sr = dsp.load(path, dtype=np.float32)
+    m = y.mean(axis=1, dtype=np.float64)
+    del y
     if sr and int(sr) != int(file_sr):
         g = math.gcd(int(sr), int(file_sr))
         m = resample_poly(m, int(sr) // g, int(file_sr) // g)

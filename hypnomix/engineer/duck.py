@@ -71,7 +71,9 @@ def ace_duck_params(c):
 
 
 def hx(*args):
-    r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *map(str, args)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    from hypnomix.core.tools import no_window_kwargs    # no console window flashing up on Windows, and nothing of
+    r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *map(str, args)], capture_output=True, text=True,   # ours
+                       encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, **no_window_kwargs())   # to read
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
@@ -157,6 +159,19 @@ def fit(trig, act, c, target):
     return c, SC.phrase_measure(SC.heard(SC.gain_reduction(lvl, c), c), act)
 
 
+def _name_rows(path):
+    """The tracks of a names.json, or one plain sentence and exit when it is cut short or not a names file."""
+    try:
+        rows = json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))["tracks"]
+    except OSError as e:
+        sys.exit(f"can't read the track names ({Path(path).name}): {(e.strerror or str(e)).lower()}")
+    except (ValueError, LookupError, TypeError):
+        rows = None
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and "old" in r for r in rows):
+        sys.exit(f"{Path(path).name} is not a list of track names (it is cut short?): run `hypnomix name` again")
+    return rows
+
+
 def propose(set_path, names_json=None, renders=None, depth=3.0):
     set_path = Path(set_path)
     root = ET.fromstring(read_gz(set_path))
@@ -164,9 +179,9 @@ def propose(set_path, names_json=None, renders=None, depth=3.0):
         from hypnomix.core import tmp as TMP
         with TMP.workdir("work", big=False) as nd:           # names.json is read here and the folder removed
             hx("name", set_path, "--out", nd)
-            rows = json.loads((nd / "names.json").read_text(encoding="utf-8", errors="replace"))["tracks"]
+            rows = _name_rows(nd / "names.json")
     else:
-        rows = json.loads(Path(names_json).read_text(encoding="utf-8", errors="replace"))["tracks"]
+        rows = _name_rows(names_json)
     vocals = [r["old"] for r in rows if r.get("kind") == "Audio" and r.get("on", True)
               and float(r.get("confidence") or 0) >= 0.5 and VOCAL.match(str(r.get("final") or r.get("label") or ""))]
     lead = next((r["old"] for r in rows if str(r.get("final") or r.get("label") or "").startswith("Lead Vocal")), None)

@@ -29,6 +29,7 @@ the project first (alignset reads the saved .rpp). In the panel:
 
 Stop with Ctrl-C or by closing the panel.
 """
+import http.client
 import json
 import sys
 import time
@@ -52,8 +53,14 @@ def app_url():
 def app(path, body=None, timeout=5):
     req = urllib.request.Request(app_url() + path, data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Content-Type": "application/json"})
-    with loopback.urlopen(req, timeout=timeout) as r:      # this computer only: never through a proxy variable
-        return json.loads(r.read())
+    try:
+        with loopback.urlopen(req, timeout=timeout) as r:  # this computer only: never through a proxy variable
+            d = json.loads(r.read())
+    except (http.client.HTTPException, ValueError) as e:   # cut short as the app closed, or not an answer of ours:
+        raise OSError(f"the HypnoMix app's answer could not be read ({e})") from None   # as "not answering" to callers
+    if d is not None and not isinstance(d, dict):
+        raise OSError("the HypnoMix app's answer could not be read (another program on its port?)")
+    return d
 
 
 def mmss(t):
@@ -269,6 +276,7 @@ def main(argv=None):
     p = Panel(r)
     r.call("panel_open", mode="align")
     print("The HypnoMix Align panel is open in REAPER. Ctrl-C (or close the panel) to stop.")
+    stopped = ""
     try:
         while True:
             for e in (r.call("panel_events") or {}).get("events") or []:
@@ -276,19 +284,24 @@ def main(argv=None):
                     raise KeyboardInterrupt
                 try:
                     p.on(e)
-                except (ReaperError, OSError, ValueError) as err:
+                except (ReaperError, OSError, ValueError, LookupError) as err:
                     p.flash(str(err))
             p.poll()
             p.show()
             time.sleep(0.15)
     except KeyboardInterrupt:
         pass
+    except ReaperError as e:                             # REAPER was closed, or a dialog holds it
+        stopped = f"REAPER stopped answering ({e})"
     finally:
         try:
             r.call("panel_close")
         except ReaperError:
             pass
-        print("panel closed")
+        if not stopped:
+            print("panel closed")
+    if stopped:
+        sys.exit(stopped)
 
 
 if __name__ == "__main__":

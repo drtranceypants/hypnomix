@@ -130,7 +130,8 @@ def write_markers(ci, pairs):
 
 def shape(y, sr, t0, t1, points=360):
     """Loudness (dB, -60..0 relative to the clip's own peak) at `points` steps across [t0, t1): what the device draws."""
-    y = (y.mean(1) if y.ndim > 1 else y)[max(0, int(t0 * sr)):int(t1 * sr)]
+    y = y[max(0, int(t0 * sr)):int(t1 * sr)]             # the span first: only that much is ever averaged
+    y = y.mean(1, dtype=np.float64) if y.ndim > 1 else np.asarray(y, np.float64)   # measured in double precision
     if not len(y):
         return [-60.0] * points
     edges = np.linspace(0, len(y), points + 1).astype(int)
@@ -139,16 +140,27 @@ def shape(y, sr, t0, t1, points=360):
     return [round(float(x), 1) for x in np.clip(d, -60, 0)]
 
 
+def bar_span(text, bpb, spb):
+    """--bars 9-16 -> (start s, end s). Anything else ends in one sentence."""
+    try:
+        b0, b1 = (float(x) for x in str(text).split("-"))
+    except ValueError:
+        sys.exit(f"--bars {text}: give the first and last bar, like --bars 9-16")
+    if b0 < 1 or b1 < b0:
+        sys.exit(f"--bars {text}: bars count from 1, and the last bar cannot come before the first")
+    return ((b0 - 1) * bpb * spb, b1 * bpb * spb)
+
+
 def energy(names, files, outs, span):
     """For the device: each track's loudness shape before and after over the aligned span."""
     t0, t1 = span
     t1 = min(t1, t0 + 600)
     rows = []
     for n in names:
-        y, sr = dsp.load(files[n])
+        y, sr = dsp.load(files[n], dtype=np.float32)      # 24-bit renders: single precision holds them exactly
         after = outs.get(str(files[n]))
         rows.append(dict(name=n, before=shape(y, sr, t0, t1),
-                         after=shape(dsp.load(after, sr)[0], sr, t0, t1) if after else None))
+                         after=shape(dsp.load(after, sr, dtype=np.float32)[0], sr, t0, t1) if after else None))
     return dict(t0=t0, t1=t1, tracks=rows)
 
 
@@ -222,8 +234,10 @@ def _main():
     parts = [p for p in dict.fromkeys(pick(n) for n in a.parts) if p and p != guide]
     if not guide or not parts:
         sys.exit(f"need a guide track and at least one other part (found guide {guide!r}, parts {parts})")
-    end_b = max(float(c.find("./CurrentEnd").get("Value")) for n in [guide] + parts
-                for c in tracks[n].findall(".//ArrangerAutomation/Events/AudioClip"))
+    end_b = max((float(c.find("./CurrentEnd").get("Value")) for n in [guide] + parts
+                 for c in tracks[n].findall(".//ArrangerAutomation/Events/AudioClip")), default=None)
+    if end_b is None:
+        sys.exit("those tracks hold no audio clips in the arrangement: nothing to align")
     N = int((end_b * spb + 1.0) * SR)
     od = out_at(a.out, "alignset")
     warn = []
@@ -237,8 +251,7 @@ def _main():
     # only inside --bars / --range: everything outside is protected
     span = None
     if a.bars:
-        b0, b1 = (float(x) for x in a.bars.split("-"))
-        span = ((b0 - 1) * bpb * spb, b1 * bpb * spb)
+        span = bar_span(a.bars, bpb, spb)
     elif a.range:
         span = AO.ranges([a.range])[0]
     prot = AO.ranges(a.protect)
@@ -353,7 +366,8 @@ def _main():
     (od / "ALIGNSET.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     result["markdown"] = "\n".join(md)
     if a.json:
-        Path(a.json).write_text(json.dumps(result, indent=1, default=str), encoding="utf-8")
+        from hypnomix.core import atomic                  # whole or not at all: the device reads this file
+        atomic.write_text(a.json, json.dumps(result, indent=1, default=str), backup=False)
     print("\n".join(md))
 
 

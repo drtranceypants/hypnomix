@@ -19,7 +19,9 @@ In an A/B project (`hypnomix abset SCAN_DIR` on a REAPER scan, opened in REAPER 
 
 Moving to another finding puts the last one back to A. Stop with Ctrl-C or by closing the panel.
 """
+import http.client
 import json
+import math
 import random
 import sys
 import time
@@ -29,6 +31,7 @@ from hypnomix.core import loopback
 from hypnomix.reaper.client import Reaper, ReaperError
 
 DEFAULT_PORT = 8791
+APP_WAIT_S = 30.0                       # the app may restart (an update): the panel waits this long for it
 APP = None                              # "http://127.0.0.1:<port>", set when the panel starts (see app_url)
 
 
@@ -51,8 +54,14 @@ def app_url():
 def app(path, body=None, timeout=5):
     req = urllib.request.Request(app_url() + path, data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Content-Type": "application/json"})
-    with loopback.urlopen(req, timeout=timeout) as r:      # this computer only: never through a proxy variable
-        return json.loads(r.read())
+    try:
+        with loopback.urlopen(req, timeout=timeout) as r:  # this computer only: never through a proxy variable
+            d = json.loads(r.read())
+    except (http.client.HTTPException, ValueError) as e:   # cut short as the app closed, or not an answer of ours:
+        raise OSError(f"the HypnoMix app's answer could not be read ({e})") from None   # as "not answering" to callers
+    if d is not None and not isinstance(d, dict):
+        raise OSError("the HypnoMix app's answer could not be read (another program on its port?)")
+    return d
 
 
 class Panel:
@@ -112,7 +121,7 @@ class Panel:
             st = dict(status="", head=c.get("text", "Open a review in the HypnoMix app."), problem="", fix="", ab="0",
                       decision="", sev="", track="", where="", scalable="0", amount="100")
         else:
-            st = dict(status=f"{c['n']} of {c['of']}  ·  {c.get('left', 0)} open  ·  {c.get('song', '')}",
+            st = dict(status=f"{c.get('n', '?')} of {c.get('of', '?')}  ·  {c.get('left', 0)} open  ·  {c.get('song', '')}",
                       head=f"[{c.get('severity')}] {c.get('track')}  {c.get('where') or ''}",
                       sev=c.get("severity") or "", track=c.get("track") or "", where=c.get("where") or "",
                       problem=c.get("problem", ""), fix="fix: " + (c.get("fix") or ""), decision=c.get("decision", ""),
@@ -155,10 +164,13 @@ class Panel:
         if self.main_fx < 0:
             return
         try:
-            g = app("/api/probe/cmd?id=0&name=Main&main=1").get("gain_db", 0.0)
-        except OSError:
+            g = float(app("/api/probe/cmd?id=0&name=Main&main=1").get("gain_db", 0.0))
+        except (OSError, ValueError, TypeError, AttributeError):
             return
-        self.r.set_norm("master", self.main_fx, "match gain dB (set by hypnomix during A/B)", (float(g) + 12) / 24)
+        if not math.isfinite(g):                         # never a setting REAPER cannot hold
+            return
+        self.r.set_norm("master", self.main_fx, "match gain dB (set by hypnomix during A/B)",
+                        min(1.0, max(0.0, (g + 12) / 24)))
 
 
 def main(argv=None):
@@ -179,10 +191,24 @@ def main(argv=None):
     p.tempo = float(r.ping().get("tempo") or 120.0)
     r.call("panel_open")
     seq, last_gain = -1, 0.0
+    app_down, stopped = None, ""
     print("The HypnoMix Review panel is open in REAPER. Ctrl-C (or close the panel) to stop.")
     try:
         while True:
-            d = app(f"/api/live/poll?since={seq}")
+            try:
+                d = app(f"/api/live/poll?since={seq}") or {}
+            except OSError:                              # the app is restarting or was closed: wait, then stop plainly
+                if app_down is None:
+                    app_down = time.time()
+                    p.flash("The HypnoMix app is not answering: start it (`hypnomix app`)")
+                if time.time() - app_down > APP_WAIT_S:
+                    stopped = "the HypnoMix app stopped answering: start it (`hypnomix app`) and open the panel again"
+                    break
+                if "closed" in ((r.call("panel_events") or {}).get("events") or []):
+                    break
+                time.sleep(0.5)
+                continue
+            app_down = None
             seq = d.get("seq", seq)
             p.cur = d.get("current")
             cmd = d.get("cmd")
@@ -191,11 +217,15 @@ def main(argv=None):
                 r.call("jump", track=cmd.get("track"), start=cmd["start"] * spb if cmd.get("start") is not None else None,
                        end=cmd["end"] * spb if cmd.get("end") is not None else None)
             p.follow()
-            ev = r.call("panel_events")
+            ev = r.call("panel_events") or {}
             for e in ev.get("events") or []:
                 if e == "closed":
                     raise KeyboardInterrupt
-                p.on(e)
+                try:
+                    p.on(e)
+                except (OSError, ValueError, LookupError) as err:   # the app did not answer this click: say so in
+                    p.flash(f"The HypnoMix app did not answer ({err})"[:300])   # the panel, which stays open
+                    continue
                 if e in ("prev", "next", "next_open") and p.cur and p.cur.get("jump"):
                     j = p.cur["jump"]
                     spb = 60.0 / p.tempo
@@ -209,11 +239,16 @@ def main(argv=None):
             time.sleep(0.15)
     except KeyboardInterrupt:
         pass
+    except ReaperError as e:                             # REAPER was closed, or a dialog holds it
+        stopped = f"REAPER stopped answering ({e})"
     finally:
         p.cur = None
-        p.follow()                                       # leave the project on A
         try:
+            p.follow()                                   # leave the project on A
             r.call("panel_close")
         except ReaperError:
             pass
-        print("panel closed; the project is back on A")
+        if not stopped:
+            print("panel closed; the project is back on A")
+    if stopped:
+        sys.exit(stopped)

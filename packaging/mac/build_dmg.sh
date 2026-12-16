@@ -50,6 +50,37 @@ while [ $# -gt 0 ]; do
 done
 case "$edition" in daw|standalone) ;; *) echo "unknown --edition $edition (daw or standalone)"; exit 1 ;; esac
 
+# >>> appledouble-guard (tests/test_dawfix_packaging.py runs this block on its own)
+# AppleDouble "._name" sidecars, Finder's .DS_Store and __MACOSX folders must never be sealed into the signature: copying
+# the app from the HFS+ disk image to an APFS disk drops the "._" files, and `codesign --verify --deep --strict` then fails
+# with "a sealed resource is missing or invalid" (seen on 2.0.6: engine archives packed on a Mac carried ._valueknob.js,
+# ._libmp3lame.0.dylib and more). COPYFILE_DISABLE keeps cp, tar, ditto and hdiutil from writing new ones.
+export COPYFILE_DISABLE=1 COPY_EXTENDED_ATTRIBUTES_DISABLE=1
+strip_appledouble() {
+  local dir="$1"
+  [ -d "$dir" ] || return 0
+  find "$dir" \( -name '._*' -o -name '.DS_Store' -o -name '__MACOSX' \) -prune -exec rm -rf {} +
+}
+assert_no_appledouble() {
+  local dir="$1" n first
+  n="$(find "$dir" \( -name '._*' -o -name '.DS_Store' -o -name '__MACOSX' \) -print | wc -l | tr -d ' ')"
+  if [ "$n" != "0" ]; then
+    first="$(find "$dir" \( -name '._*' -o -name '.DS_Store' -o -name '__MACOSX' \) -print -quit)"
+    echo "$n AppleDouble/.DS_Store file(s) left in $dir, e.g. $first: they would be sealed into the signature"
+    return 1
+  fi
+}
+assert_seal_has_no_appledouble() {
+  local app="$1" hits
+  hits="$(find "$app" -path '*/_CodeSignature/CodeResources' -type f -exec grep -HE '(>|/)\._|\.DS_Store<|__MACOSX' {} + || true)"
+  if [ -n "$hits" ]; then
+    echo "the signature seals AppleDouble/.DS_Store files (an APFS copy would fail codesign --verify):"
+    printf '%s\n' "${hits:0:2000}"
+    return 1
+  fi
+}
+# <<< appledouble-guard
+
 stage_native_plugins() {
   local src_dir="$1" dst_stage="$2"
   [ -n "$src_dir" ] && [ -d "$src_dir" ] || return 0
@@ -67,7 +98,7 @@ stage_native_plugins() {
       chmod +x "$plug_dst/$base"
     fi
     count=$((count + 1))
-  done < <(find "$src_dir" -maxdepth 3 \( -name '*.clap' -o -name '*.vst3' -o -name '*.component' -o -name 'hypnomix-mrt3d' \) -prune -print0)
+  done < <(find "$src_dir" -maxdepth 3 \( -name '*.clap' -o -name '*.vst3' -o -name '*.component' -o -name 'hypnomix-mrt3d' \) ! -name '._*' -prune -print0)   # ._X.clap is an AppleDouble sidecar, not a plug-in
   if [ "$count" -gt 0 ]; then
     echo "   staged $count native plug-in artifact(s) into HypnoMix Plugins/"
   fi
@@ -206,6 +237,11 @@ else
   python3 "$here/check_minos.py" --max-minos 12.7 --arch "$arch" "$app"
 fi
 
+echo "-- removing AppleDouble (._*), .DS_Store and __MACOSX files before signing"
+strip_appledouble "$app"
+xattr -cr "$app" 2>/dev/null || true      # resource forks and Finder info are "detritus" codesign refuses; provenance stays (it can't go)
+assert_no_appledouble "$app" || exit 1
+
 echo "-- signing"
 # every Mach-O inside (Python, its packages and ffmpeg), innermost first, then the app; with a Developer ID under the hardened runtime, otherwise ad hoc
 machos() {
@@ -226,6 +262,7 @@ else
   echo "   ad hoc: $n Mach-O files, then the app (set HYPNOMIX_SIGN_ID to sign with a Developer ID)"
 fi
 codesign --verify --deep --strict "$app"
+assert_seal_has_no_appledouble "$app" || exit 1
 
 if [ -n "$appout" ]; then
   mkdir -p "$appout"
@@ -244,6 +281,8 @@ ln -s /Applications "$stage/Applications"
 if [ -n "$native_plugins_dir" ]; then
   stage_native_plugins "$native_plugins_dir" "$stage"
 fi
+strip_appledouble "$stage"               # the staged plug-ins too; the app itself was checked before signing
+assert_no_appledouble "$stage" || exit 1
 rm -f "$dmg"
 # ULFO (Apple LZFSE, supported since macOS 10.11; well below our macOS 12 minimum): ~3x faster and smaller than UDZO zlib-9
 hdiutil create -quiet -volname "$volname" -srcfolder "$stage" -fs HFS+ -format ULFO "$dmg"

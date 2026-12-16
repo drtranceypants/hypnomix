@@ -17,7 +17,7 @@ Usage:
   hypnomix name SET.als --undo       # put the previous names back
 Options: --all (also rename tracks you named yourself), --names JSON (fix any guesses, e.g. '{"7-Group":"Synths"}')
 """
-import argparse, gzip, json, os, re, sys, xml.etree.ElementTree as ET
+import argparse, gzip, json, math, os, re, sys, xml.etree.ElementTree as ET
 from hypnomix.core.gz import read_gz
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -32,11 +32,24 @@ SR = 44100
 
 def set_info(als):
     r = ET.fromstring(read_gz(als))
-    tempo = float(v(r, ".//Tempo/Manual"))
+    try:
+        tempo = float(v(r, ".//Tempo/Manual"))
+    except (TypeError, ValueError):
+        tempo = float("nan")
+    if not (math.isfinite(tempo) and tempo > 0) or r.find(".//Tracks") is None:
+        # ValueError, not an exit: this also runs inside the worker processes, where an exit would end the whole run
+        raise ValueError(f"{Path(als).name}: this set has no readable tempo or no track list, so its tracks cannot be heard")
     from hypnomix.session.render import song_end
     end, strays = song_end(r)                       # not a stray clip far past the song
     if end <= 0:
-        ends = [float(v(c, "./CurrentEnd")) for c in list(r.iter("AudioClip")) + list(r.iter("MidiClip"))]
+        ends = []
+        for c in list(r.iter("AudioClip")) + list(r.iter("MidiClip")):
+            try:
+                e = float(v(c, "./CurrentEnd"))
+            except (TypeError, ValueError):
+                continue                            # a clip with no readable end does not set the song's length
+            if math.isfinite(e):
+                ends.append(e)
         end = max(ends or [0])
     return r, tempo, end
 
@@ -411,6 +424,14 @@ def propose(rows, parent, fix=None, rename_all=False):
     return rows
 
 
+def _close(live):
+    """Close the connection to Live when it can be closed (its port is then free for the next command)."""
+    try:
+        live.close()
+    except Exception:
+        pass
+
+
 def main():
     ap = argparse.ArgumentParser(prog="hypnomix name", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     from hypnomix.session import liveversion as LV; LV.add_force_flag(ap)
@@ -421,16 +442,40 @@ def main():
                     "computer's cores; 1 = one after the other)")
     a = ap.parse_args()
     out = str(out_at(a.out, "names", Path(a.set).stem) / "names.json")
+    fix = {}
+    if a.names:
+        try:
+            fix = json.loads(a.names)
+        except ValueError:
+            fix = None
+        if not isinstance(fix, dict):
+            ap.error('--names takes your own names as JSON, e.g. --names \'{"1-Audio": "Lead Vocal"}\'')
     if a.undo:
         from hypnomix.live.osc import Live
-        rep = json.load(open(out, encoding="utf-8")); l = Live(); cur = dict((n, t) for t, n in l.tracks())
-        for r in rep["tracks"]:
-            if r.get("applied") and r["new"] in cur: l.send("/live/track/set/name", cur[r["new"]], r["old"])
-        print("restored", sum(1 for r in rep["tracks"] if r.get("applied"))); return
-    r, tempo, end = set_info(a.set)
+        try:
+            with open(out, encoding="utf-8") as fh:
+                rep = json.load(fh)
+            done = [r for r in rep["tracks"] if isinstance(r, dict) and r.get("applied")
+                    and isinstance(r.get("new"), str) and isinstance(r.get("old"), str)]
+        except (OSError, ValueError, KeyError, TypeError):
+            sys.exit(f"no readable report of a rename to undo at {out}; nothing was changed")
+        l = Live()
+        try:
+            cur = dict((n, t) for t, n in l.tracks())
+            back = 0
+            for r in done:
+                if r["new"] in cur:
+                    l.send("/live/track/set/name", cur[r["new"]], r["old"]); back += 1
+        finally:
+            _close(l)
+        print("restored", back); return     # the tracks really renamed back (it used to count every row of the report)
+    try:
+        r, tempo, end = set_info(a.set)
+    except ValueError as e:
+        sys.exit(str(e))
     spb = 60 / tempo; N = int((end + 8) * spb * SR); warn = []
     tracks = list(r.find(".//Tracks"))
-    name = {t.get("Id"): v(t, "./Name/EffectiveName") for t in tracks}
+    name = {t.get("Id"): v(t, "./Name/EffectiveName") or "" for t in tracks}
     parent = {t.get("Id"): v(t, "./TrackGroupId") for t in tracks}
     rows = {}
     jobs = a.jobs if a.jobs > 0 else max(1, min(4, os.cpu_count() or 1))
@@ -464,7 +509,7 @@ def main():
                 lab, conf, why = rec["text_clue"], max(conf, 0.7), f"text clue ({why})"
         rec.update(label=lab, confidence=round(conf, 2), reason=why)
         rows[tid] = rec
-    propose(rows, parent, json.loads(a.names) if a.names else {}, a.all)
+    propose(rows, parent, fix, a.all)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     print(f"{'track':<34}{'->':<4}{'new name':<20}{'conf':>5}  reason")
     for rec in rows.values():
@@ -473,14 +518,21 @@ def main():
     if unsure: print("\nplease name these (low confidence):", ", ".join(unsure))
     if a.apply:
         from hypnomix.live.osc import Live
-        l = Live(); cur = [(t, n) for t, n in l.tracks() if t >= 0]
-        byname = defaultdict(list)
-        for t, n in cur: byname[n].append(t)
-        for rec in rows.values():
-            if rec["new"] != rec["old"] and len(byname.get(rec["old"], [])) == 1:
-                l.send("/live/track/set/name", byname[rec["old"]][0], rec["new"]); rec["applied"] = True
+        l = Live()
+        try:
+            cur = [(t, n) for t, n in l.tracks() if t >= 0]
+            byname = defaultdict(list)
+            for t, n in cur: byname[n].append(t)
+            for rec in rows.values():
+                if rec["new"] != rec["old"] and len(byname.get(rec["old"], [])) == 1:
+                    l.send("/live/track/set/name", byname[rec["old"]][0], rec["new"]); rec["applied"] = True
+        finally:
+            _close(l)
         print("renamed", sum(1 for r in rows.values() if r.get("applied")), "tracks in Live (undo: --undo)")
-    json.dump({"set": a.set, "tracks": list(rows.values())}, open(out, "w", encoding="utf-8"), indent=1, default=float)
+    # whole or not at all: tidy, order and the fix step read this file (it was written in place, through a file
+    # handle that was never closed)
+    from hypnomix.core.atomic import write_text
+    write_text(out, json.dumps({"set": a.set, "tracks": list(rows.values())}, indent=1, default=float), backup=False)
     print("report:", out)
 
 
