@@ -240,7 +240,7 @@ class ApiAndCliModeTest(unittest.TestCase):
                 ("stems-wet", "api_wet", "Stems Only — Wet / Effected"),
                 (None, "api_full", "Import report:"),
             ):
-                payload = {"path": str(self.als), "out": str(self.d / out_name)}
+                payload = {"path": str(self.als), "out": str(self.d / out_name), "reimport": True}  # same set three times
                 if mode is not None:
                     payload["mode"] = mode
                 code, res = daw.handle_post("/api/daw/import", payload)
