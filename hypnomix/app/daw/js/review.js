@@ -2475,7 +2475,21 @@
     if (clipWarn) det.append(clipWarn);
     /* live apply / undo report no steps: a moving bar says it is working (the word alone looked stuck on a long list) */
     if (R.busy === 'liveapply' || R.busy === 'liveundo') det.append(h('div.rv-confirm.rv-live-busy', { role: 'status' }, h('span', null, busyWord), h('div.scanbar.rv-indet', null, h('i', { style: { width: '35%' } }))));
-    if (R.busy === 'apply' || R.busy === 'ab' || R.busy === 'abset' || R.busy === 'open') det.append(h('div.rv-confirm', null, h('span', null, busyWord + ' ', h('span.scanstage.mono', { style: { color: 'var(--tx3)' } }, (R.job && R.job.step) || '')), h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } }))));
+    if (R.busy === 'apply' || R.busy === 'ab' || R.busy === 'abset' || R.busy === 'open') {
+      const canStop = R.busy !== 'open';
+      const tailLines = (R.log || []).filter((l) => l && l.trim()).slice(-2).join('\n');
+      det.append(h('div.rv-confirm', { style: { flexWrap: 'wrap', gap: '6px 10px' } },
+        h('span', null, busyWord + ' ', h('span.scanstage.mono', { style: { color: 'var(--tx3)' } }, scanStageText())),
+        h('div.scanbar', null, h('i', { style: { width: pct().toFixed(0) + '%' } })),
+        canStop ? h('button.btn', {
+          type: 'button',
+          style: { marginLeft: 'auto', fontSize: '11px', padding: '2px 8px' },
+          onclick: () => api.post('/api/stop', {}).then(() => HX.toast('Stopping…', 1800)).catch(() => {}),
+        }, 'Cancel') : null,
+        h('pre.rv-log.mono', {
+          style: { flexBasis: '100%', textAlign: 'left', fontSize: '10.5px', color: 'var(--tx3)', whiteSpace: 'pre-wrap', margin: '2px 0 0', maxHeight: '3.2em', overflow: 'hidden' },
+        }, tailLines)));
+    }
     if (R.st && R.st.ab_tracks && Object.keys(R.st.ab_tracks).length) {
       R.trackAbSide = R.trackAbSide || {};
       const tNames = Object.keys(R.st.ab_tracks);

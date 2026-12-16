@@ -804,6 +804,31 @@ class ApplyStaleAndLiveSnapshot(unittest.TestCase):
         self.assertTrue(any(l.startswith("check      structure OK") for l in log), log)
         self.assertEqual(DR.applied_ids((d / "fix-log.md").read_text(encoding="utf-8")), ["clips-1", "clips-2"])
 
+    def test_apply_skips_already_applied_offline_ids_from_fix_log(self):
+        import os
+        d = self._make_scan()
+        want_out = self.sess.parent / "Song (HypnoMix).ardour"
+        fl = d / "fix-log.md"
+        fl.write_text("## fix run 2026-12-16 14:00\n\n- clips-1: wrote fade\n", encoding="utf-8")
+        fj_mtime = (d / "findings.json").stat().st_mtime
+        os.utime(fl, (fj_mtime + 2.0, fj_mtime + 2.0))
+
+        # 1. Without live-applied: only unapplied clips-2 is passed to fix, never re-running clips-1
+        DR.handle_post(SV, "/api/dawreview/apply", {"dir": str(d), "stale_ok": True})
+        self.assertEqual(self.runs[-1][1][0][1], ["fix", str(d), "--approve", "clips-2", "--out", str(want_out), "--stale-ok"])
+
+        # 2. With clips-2 live-applied and clips-1 already in fix-log: takes fast live-snapshot callable (no CLI re-run)
+        (d / "live-applied.json").write_text(json.dumps({"clips-2": {"strength": 65, "summary": "applied"}}), encoding="utf-8")
+        DR.handle_post(SV, "/api/dawreview/apply", {"dir": str(d), "stale_ok": True})
+        self.assertTrue(callable(self.runs[-1][1][0][1]))
+
+        # 3. When all approved fixes are already in fix-log and no live-applied: raises clear message
+        (d / "live-applied.json").unlink()
+        fl.write_text("## fix run 2026-12-16 14:00\n\n- clips-1: wrote fade\n- clips-2: wrote fade\n", encoding="utf-8")
+        os.utime(fl, (fj_mtime + 3.0, fj_mtime + 3.0))
+        with self.assertRaisesRegex(ValueError, "already applied"):
+            DR.handle_post(SV, "/api/dawreview/apply", {"dir": str(d), "stale_ok": True})
+
     def test_review_and_groove_drummer_ui_wiring(self):
         root = Path(__file__).resolve().parent.parent
         rev_js = (root / "hypnomix" / "app" / "daw" / "js" / "review.js").read_text(encoding="utf-8")

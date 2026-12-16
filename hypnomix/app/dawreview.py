@@ -1532,6 +1532,10 @@ def handle_post(srv, path, body):
                     O.save_decisions(d, dec_s)
 
         include_tune_align = bool(body.get("include_tune_align"))
+        fl_path, fi_path = d / "fix-log.md", d / "findings.json"
+        already_applied = set()
+        if fl_path.is_file() and (not fi_path.is_file() or fl_path.stat().st_mtime >= fi_path.stat().st_mtime):
+            already_applied = set(applied_ids(fl_path.read_text(encoding="utf-8", errors="replace")))
         live_state = load_live_applied(d)
         if live_state:
             dec = O.load_decisions(d)
@@ -1556,7 +1560,7 @@ def handle_post(srv, path, body):
                 if hk in ("written", "file"):
                     if fid in live_ids:
                         approved_live_ids.append(fid)
-                    else:
+                    elif fid not in already_applied:
                         remaining_ids.append(fid)
 
             if approved_live_ids or not remaining_ids:
@@ -1637,10 +1641,10 @@ def handle_post(srv, path, body):
                             [("Writing a new snapshot", _write_live_snapshot, True)], d, [source.parent])
                 return 200, {"job": srv.JOB["id"], "out": str(out)}
 
-        if not include_tune_align:
+        if not include_tune_align or already_applied:
             dec = O.load_decisions(d)
             names = _grid(source)[2] if source.is_file() else None
-            mix_ids, skipped_ta = [], []
+            mix_ids, skipped_ta, skipped_applied = [], [], []
             for f in (meta.get("findings") or []):
                 fid = str(f.get("id") or "")
                 if not fid:
@@ -1653,14 +1657,19 @@ def handle_post(srv, path, body):
                 )
                 if not is_app:
                     continue
-                if is_tune_align_finding(f):
+                if not include_tune_align and is_tune_align_finding(f):
                     skipped_ta.append(fid)
+                    continue
+                if fid in already_applied:
+                    skipped_applied.append(fid)
                     continue
                 if handling(f, names=names)[0] in ("written", "file"):
                     mix_ids.append(fid)
-            if skipped_ta:
+            if skipped_ta or skipped_applied:
                 if not mix_ids:
-                    raise ValueError("Pitch & timing fixes run per track in Tune & Align — open the track in Tune & Align instead of Apply All")
+                    if skipped_ta and not skipped_applied:
+                        raise ValueError("Pitch & timing fixes run per track in Tune & Align — open the track in Tune & Align instead of Apply All")
+                    raise ValueError("All approved fixes are already applied in the current snapshot.")
                 argv = ["fix", str(d), "--approve", ",".join(mix_ids), "--out", str(out)]
             else:
                 argv = ["fix", str(d), "--approved", "--out", str(out)]
