@@ -198,10 +198,31 @@ def _export_mix_args(engine, mix, session=None):
                 break
     if session is not None:
         try:
+            import xml.etree.ElementTree as ET
             from hypnomix.project import ardour
             sp = Path(session)
-            if sp.is_file() and ardour.HOLD_REGION_PREFIX in sp.read_text(encoding="utf-8", errors="replace"):
-                end_samples = ardour.session_end_samples(sp)
+            if sp.is_file():
+                raw_xml = sp.read_text(encoding="utf-8", errors="replace")
+                end_samples = 0
+                if ardour.HOLD_REGION_PREFIX in raw_xml:
+                    end_samples = ardour.session_end_samples(sp)
+                elif "Filler (Outside Loop)" in raw_xml:
+                    # Do not bounce unreferenced/post-loop filler parked past the song end marker
+                    root = ET.fromstring(raw_xml)
+                    sr = int(root.attrib.get("sample-rate") or 44100)
+                    for loc in root.findall("./Locations/Location"):
+                        if (loc.attrib.get("name") or "").strip() == "Filler (Outside Loop)":
+                            st_val = str(loc.attrib.get("start") or "")
+                            if st_val.startswith("a"):
+                                end_samples = int(round((int(st_val[1:]) / 282240000.0) * sr))
+                            elif st_val.startswith("b"):
+                                # Use ardour.read's tempo map for exact sample position of beat ticks
+                                proj = ardour.read(sp)
+                                bpm = float(getattr(proj, "tempo", 120.0) or 120.0)
+                                end_samples = int(round((int(st_val[1:]) / 1920.0) * (60.0 / bpm) * sr))
+                            elif st_val.isdigit():
+                                end_samples = int(st_val)
+                            break
                 if end_samples > 0 and (not props or "end_samples" in props):
                     if not props or "start_samples" in props:
                         args["start_samples"] = 0
@@ -348,12 +369,27 @@ def start_scan(srv, save=True, only=None, options=None, scan_mode=None, intake=N
         d.mkdir(parents=True, exist_ok=True)
         r = _tool(engine, "session_export_mix", _export_mix_args(engine, mix, session=session), timeout=30)
         jid, t0 = r.get("jobId"), time.time()
-        while r.get("state") == "running":
-            if time.time() - t0 > 1800:
-                raise RuntimeError("the bounce took longer than 30 minutes")
-            time.sleep(1.0)
-            r = _tool(engine, "export_status", {"job_id": jid})
-            job["step"] = f"Bouncing the mix · {round(100 * float(r.get('progress') or 0))}%"
+        poll_errs = 0
+        try:
+            while r.get("state") == "running":
+                if time.time() - t0 > 1800:
+                    raise RuntimeError("the bounce took longer than 30 minutes")
+                time.sleep(1.5)
+                try:
+                    r = _tool(engine, "export_status", {"job_id": jid}, timeout=20)
+                    poll_errs = 0
+                except Exception as pe:
+                    poll_errs += 1
+                    if poll_errs >= 6:
+                        raise pe
+                    continue
+                job["step"] = f"Bouncing the mix · {round(100 * float(r.get('progress') or 0))}%"
+        except Exception:
+            try:
+                _tool(engine, "export_cancel", {"job_id": jid}, timeout=5)
+            except Exception:
+                pass
+            raise
         if r.get("state") != "done" or not mix.exists():
             raise RuntimeError(f"the bounce failed: {r.get('error') or r.get('state')}")
         if seen.get("edits") is not None and getattr(engine, "_edits", None) != seen["edits"]:
