@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HypnoJam — Live AI Bandmate</title>
+<style>
+:root {
+  --bg0: #090b12;
+  --bg1: #111524;
+  --bg2: #192036;
+  --line: rgba(255, 255, 255, 0.1);
+  --tx0: #f8fafc;
+  --tx1: #cbd5e1;
+  --tx2: #94a3b8;
+  --acc: #38bdf8;
+  --mag: #c084fc;
+  --ok: #22c55e;
+  --warn: #f59e0b;
+}
+* { box-sizing: border-box; -webkit-user-select: none; user-select: none; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+  background: radial-gradient(circle at 20% 0%, #1c1836 0%, var(--bg0) 70%);
+  color: var(--tx0);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+}
+.shell { display: flex; flex-direction: column; height: 100%; padding: 10px 14px 12px; gap: 10px; }
+.top {
+  display: flex; align-items: center; gap: 10px; padding: 7px 12px;
+  border-radius: 8px; background: rgba(17, 21, 36, 0.9); border: 1px solid var(--line);
+}
+.brand {
+  font-weight: 800; font-size: 14px; letter-spacing: 0.06em;
+  background: linear-gradient(90deg, #38bdf8, #c084fc);
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+}
+.status-pill {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700;
+  padding: 3px 9px; border-radius: 99px; background: var(--bg2); border: 1px solid var(--line);
+}
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+@keyframes hjPulse { 0%, 100% { box-shadow: 0 0 6px var(--ok); opacity: 1; } 50% { box-shadow: 0 0 14px var(--ok); opacity: 0.72; } }
+.status-pill.is-live .status-dot { background: var(--ok); animation: hjPulse 1.8s ease-in-out infinite; }
+.save-bar {
+  display: flex; align-items: center; gap: 6px; padding: 5px 10px;
+  border-radius: 7px; background: rgba(17, 21, 36, 0.96); border: 1px solid var(--acc);
+}
+.save-bar[hidden] { display: none !important; }
+.save-bar input {
+  flex: 1 1 auto; height: 24px; border-radius: 4px; border: 1px solid var(--line);
+  background: var(--bg0); color: var(--tx0); padding: 0 8px; font-size: 11.5px;
+  -webkit-user-select: text; user-select: text;
+}
+.spacer { flex: 1 1 auto; }
+select, button {
+  height: 26px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--bg2); color: var(--tx0); font-size: 11.5px; font-weight: 600;
+  padding: 0 8px; cursor: pointer;
+}
+button:hover, select:hover { border-color: var(--acc); }
+button.on { background: var(--acc); border-color: var(--acc); color: #05131c; }
+
+.roles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.role-btn { height: 30px; font-size: 11.5px; }
+
+.main-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 10px; flex: 1 1 auto; min-height: 0; }
+.card {
+  display: flex; flex-direction: column; gap: 7px; padding: 10px 12px;
+  border-radius: 9px; background: rgba(17, 21, 36, 0.85); border: 1px solid var(--line);
+}
+.card-h { font-size: 10.5px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--tx2); }
+.ctl { display: grid; grid-template-columns: 96px 1fr 48px; align-items: center; gap: 8px; font-size: 11.5px; color: var(--tx1); }
+.ctl input[type="range"] { width: 100%; accent-color: var(--acc); }
+.ctl .val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; text-align: right; color: var(--acc); }
+.row-inline { display: flex; gap: 8px; align-items: center; }
+.row-inline select { flex: 1 1 0; }
+.foot {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 10.5px; color: var(--tx2); padding: 4px 10px;
+  border-radius: 6px; background: rgba(17, 21, 36, 0.78); border: 1px solid var(--line);
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <span class="brand">HYPNOJAM · MRT3</span>
+    <span class="status-pill" id="daemonPill"><i class="status-dot"></i><span id="daemonTxt">Connecting…</span></span>
+    <span class="spacer"></span>
+    <button id="hjUndoBtn" type="button" title="Undo (Cmd+Z)" disabled>↶</button>
+    <button id="hjRedoBtn" type="button" title="Redo (Shift+Cmd+Z)" disabled>↷</button>
+    <button id="hjAbBtn" type="button" title="Toggle A/B Compare">A</button>
+    <button id="hjSaveBtn" type="button" title="Save User Preset">+Save</button>
+    <select id="styleSel" aria-label="Style Preset" style="max-width:195px"></select>
+  </header>
+
+  <div class="save-bar" id="hjSaveBar" hidden>
+    <input id="hjSaveInput" type="text" placeholder="Preset name (e.g. Late Night Bass)…" maxlength="40" />
+    <button id="hjSaveConfirm" type="button" class="on">Save</button>
+    <button id="hjSaveCancel" type="button">Cancel</button>
+  </div>
+
+  <div class="roles" id="rolesGrid"></div>
+
+  <main class="main-grid">
+    <section class="card">
+      <div class="card-h">Mix &amp; Routing</div>
+      <div class="row-inline">
+        <select id="inSrcSel" aria-label="Input Source">
+          <option value="0">Input: Main In</option>
+          <option value="1">Input: Sidechain (Zero Feedback)</option>
+        </select>
+        <select id="transSel" aria-label="Transport Mode">
+          <option value="0">Free Jam</option>
+          <option value="1">Follow Transport</option>
+        </select>
+      </div>
+      <div id="mixSliders"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-h">AI Bandmate Conditioning</div>
+      <div id="aiSliders"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>Magenta RealTime 3 · Lock-Free Shared Memory Audio Bridge</span>
+    <span>Local Apple Silicon MLX · Zero Cloud Upload</span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  const ROLES = ['Auto', 'Bass', 'Drums', 'Other', 'Bass + Drums', 'Bass + Other', 'Drums + Other', 'Full Band'];
+  const STYLES = [
+    'Custom (Web UI)',
+    'Deep Analog Synth Bass',
+    'Crisp Acoustic Drum Kit Groove',
+    'Warm Rhodes Electric Piano Chords',
+    'Funky Slap Electric Bass',
+    'Lo-Fi Boom Bap Hip Hop Drums',
+    'Lush Atmospheric Ambient Synth Pads',
+    'Hypnotic Acid 303 Bassline',
+    'Walking Jazz Upright Double Bass',
+    'Driving Melodic Techno Percussion',
+    'Soulful Clean Electric Guitar Comping',
+  ];
+  const state = new Float32Array([1, 1, 1, 0, 0, 0, 0, 3.6, 0.6, 1.4, 1.0, 60, 0]);
+  const abSlots = [new Float32Array(state), new Float32Array(state)];
+  let abIdx = 0;
+  const undoStack = [new Float32Array(state)];
+  let undoIdx = 0;
+  let userEdited = false;
+  const sliders = [];
+
+  function syncUndoBtns() {
+    const u = document.getElementById('hjUndoBtn'), r = document.getElementById('hjRedoBtn');
+    if (u) u.disabled = undoIdx <= 0;
+    if (r) r.disabled = undoIdx >= undoStack.length - 1;
+  }
+  function pushUndo() {
+    userEdited = true;
+    const prev = undoStack[undoIdx];
+    let same = prev && prev.length === state.length;
+    if (same) { for (let i = 0; i < state.length; i++) if (Math.abs(prev[i] - state[i]) > 1e-4) { same = false; break; } }
+    if (same) return;
+    undoStack.splice(undoIdx + 1);
+    undoStack.push(new Float32Array(state));
+    if (undoStack.length > 33) undoStack.shift();
+    undoIdx = undoStack.length - 1;
+    syncUndoBtns();
+  }
+  function applySnap(snap) {
+    for (let i = 0; i < Math.min(13, snap.length); i++) send(i, snap[i]);
+    syncUI();
+    syncUndoBtns();
+  }
+  function doUndo() { if (undoIdx > 0) { undoIdx--; applySnap(undoStack[undoIdx]); } }
+  function doRedo() { if (undoIdx < undoStack.length - 1) { undoIdx++; applySnap(undoStack[undoIdx]); } }
+
+  function send(id, val) {
+    state[id] = val;
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hypnojam) {
+      window.webkit.messageHandlers.hypnojam.postMessage({ type: 'set', id: id, value: val });
+    }
+  }
+
+  function addSlider(parent, id, label, min, max, step, fmt) {
+    const row = document.createElement('div'); row.className = 'ctl';
+    const lbl = document.createElement('span'); lbl.textContent = label;
+    const inp = document.createElement('input');
+    inp.type = 'range'; inp.min = String(min); inp.max = String(max); inp.step = String(step); inp.value = String(state[id]);
+    const val = document.createElement('span'); val.className = 'val'; val.textContent = fmt(state[id]);
+    inp.oninput = () => { const v = Number(inp.value); val.textContent = fmt(v); send(id, v); };
+    inp.onchange = () => { pushUndo(); };
+    row.appendChild(lbl); row.appendChild(inp); row.appendChild(val);
+    parent.appendChild(row);
+    sliders.push({ id, inp, val, fmt });
+  }
+
+  const USER_PRESET_KEY = 'hj.userPresets.v1';
+  function loadUserPresets() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(USER_PRESET_KEY) || '[]');
+      return Array.isArray(raw) ? raw.filter((p) => p && typeof p.name === 'string' && Array.isArray(p.values)) : [];
+    } catch (_) { return []; }
+  }
+  let activeUserPresetName = null;
+  function saveUserPresets(list) {
+    try { localStorage.setItem(USER_PRESET_KEY, JSON.stringify(list.slice(0, 32))); return true; }
+    catch (_) { return false; }
+  }
+
+  const styleSel = document.getElementById('styleSel');
+  function rebuildStyleSelect() {
+    styleSel.replaceChildren();
+    const factoryGrp = document.createElement('optgroup');
+    factoryGrp.label = 'Factory Styles';
+    STYLES.forEach((s, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = s; factoryGrp.appendChild(o); });
+    styleSel.appendChild(factoryGrp);
+    const ups = loadUserPresets();
+    if (ups.length) {
+      const userGrp = document.createElement('optgroup');
+      userGrp.label = 'User Presets';
+      ups.forEach((p) => {
+        const o = document.createElement('option');
+        o.value = 'user:' + p.name;
+        o.textContent = '★ ' + p.name;
+        userGrp.appendChild(o);
+      });
+      styleSel.appendChild(userGrp);
+    }
+    if (activeUserPresetName && Array.from(styleSel.options).some((o) => o.value === 'user:' + activeUserPresetName)) {
+      styleSel.value = 'user:' + activeUserPresetName;
+    } else {
+      styleSel.value = String(Math.round(state[1]));
+    }
+  }
+  rebuildStyleSelect();
+  styleSel.onchange = () => {
+    const val = styleSel.value;
+    if (val.startsWith('user:')) {
+      const name = val.slice(5);
+      const p = loadUserPresets().find((x) => x.name === name);
+      if (p && Array.isArray(p.values)) {
+        activeUserPresetName = name;
+        applySnap(p.values);
+        pushUndo();
+      }
+      return;
+    }
+    activeUserPresetName = null;
+    send(1, Number(val));
+    pushUndo();
+  };
+
+  const saveBar = document.getElementById('hjSaveBar');
+  const saveInput = document.getElementById('hjSaveInput');
+  document.getElementById('hjSaveBtn').addEventListener('click', () => {
+    saveBar.hidden = !saveBar.hidden;
+    if (!saveBar.hidden) { saveInput.value = ''; saveInput.focus(); }
+  });
+  document.getElementById('hjSaveCancel').addEventListener('click', () => { saveBar.hidden = true; });
+  function commitUserPreset() {
+    const name = String(saveInput.value || '').trim();
+    if (!name) return;
+    const list = loadUserPresets().filter((p) => p.name.toLowerCase() !== name.toLowerCase());
+    list.unshift({ name, values: Array.from(state) });
+    const ok = saveUserPresets(list);
+    saveBar.hidden = true;
+    if (!ok) {
+      const txt = document.getElementById('daemonTxt');
+      if (txt) txt.textContent = 'Preset save blocked by host storage';
+      return;
+    }
+    activeUserPresetName = name;
+    rebuildStyleSelect();
+    styleSel.value = 'user:' + name;
+  }
+  document.getElementById('hjSaveConfirm').addEventListener('click', commitUserPreset);
+  saveInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); commitUserPreset(); }
+    else if (e.key === 'Escape') { e.preventDefault(); saveBar.hidden = true; }
+  });
+
+  const rolesGrid = document.getElementById('rolesGrid');
+  const roleBtns = ROLES.map((r, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'role-btn'; b.textContent = r;
+    b.onclick = () => { send(0, i); syncUI(); pushUndo(); };
+    rolesGrid.appendChild(b);
+    return b;
+  });
+
+  const inSrc = document.getElementById('inSrcSel');
+  inSrc.onchange = () => { send(4, Number(inSrc.value)); pushUndo(); };
+  const transSel = document.getElementById('transSel');
+  transSel.onchange = () => { send(12, Number(transSel.value)); pushUndo(); };
+
+  const mixWrap = document.getElementById('mixSliders');
+  addSlider(mixWrap, 2, 'Wet Mix', 0, 1, 0.01, (v) => Math.round(v * 100) + '%');
+  addSlider(mixWrap, 3, 'Dry Mix', 0, 1, 0.01, (v) => Math.round(v * 100) + '%');
+  addSlider(mixWrap, 5, 'Input Gain', -24, 12, 0.5, (v) => (v >= 0 ? '+' : '') + v.toFixed(1) + ' dB');
+  addSlider(mixWrap, 11, 'Sync Offset', -80, 200, 5, (v) => Math.round(v) + ' ms');
+
+  const aiWrap = document.getElementById('aiSliders');
+  addSlider(aiWrap, 7, 'Role Strength', -1, 6, 0.1, (v) => v.toFixed(1));
+  addSlider(aiWrap, 8, 'Audio Follow', 0, 4, 0.05, (v) => v.toFixed(2));
+  addSlider(aiWrap, 9, 'Style Strength', 0, 4, 0.1, (v) => v.toFixed(1));
+  addSlider(aiWrap, 6, 'Mirror Style', 0, 1, 0.01, (v) => Math.round(v * 100) + '%');
+  addSlider(aiWrap, 10, 'Creativity', 0.5, 1.5, 0.02, (v) => v.toFixed(2));
+
+  function syncUI() {
+    const rIdx = Math.round(state[0]);
+    roleBtns.forEach((b, i) => b.classList.toggle('on', i === rIdx));
+    if (activeUserPresetName && Array.from(styleSel.options).some((o) => o.value === 'user:' + activeUserPresetName)) {
+      styleSel.value = 'user:' + activeUserPresetName;
+    } else {
+      styleSel.value = String(Math.round(state[1]));
+    }
+    inSrc.value = String(Math.round(state[4]));
+    transSel.value = String(Math.round(state[12]));
+    sliders.forEach(({ id, inp, val, fmt }) => {
+      inp.value = String(state[id]);
+      val.textContent = fmt(state[id]);
+    });
+  }
+
+  window.__hjApplyState = (arr, alive) => {
+    if (Array.isArray(arr)) {
+      for (let i = 0; i < Math.min(13, arr.length); i++) state[i] = Number(arr[i]) || 0;
+      if (!userEdited && undoStack.length <= 1) {
+        undoStack[0] = new Float32Array(state);
+        abSlots[0].set(state);
+        abSlots[1].set(state);
+        undoIdx = 0;
+        syncUndoBtns();
+      }
+      syncUI();
+    }
+    const pill = document.getElementById('daemonPill');
+    const txt = document.getElementById('daemonTxt');
+    pill.classList.toggle('is-live', !!alive);
+    txt.textContent = alive ? 'MRT3 Daemon Live' : 'Daemon Offline';
+  };
+
+  document.getElementById('hjUndoBtn').addEventListener('click', doUndo);
+  document.getElementById('hjRedoBtn').addEventListener('click', doRedo);
+  const hjAbBtn = document.getElementById('hjAbBtn');
+  hjAbBtn.addEventListener('click', () => {
+    abSlots[abIdx].set(state);
+    abIdx = 1 - abIdx;
+    hjAbBtn.textContent = abIdx === 0 ? 'A' : 'B';
+    applySnap(abSlots[abIdx]);
+    pushUndo();
+  });
+  document.addEventListener('keydown', (e) => {
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && ae.type !== 'range') return;
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 'z' || e.key === 'Z')) {
+      if (e.shiftKey && undoIdx < undoStack.length - 1) { e.preventDefault(); doRedo(); }
+      else if (!e.shiftKey && undoIdx > 0) { e.preventDefault(); doUndo(); }
+    }
+  });
+
+  syncUI();
+  syncUndoBtns();
+})();
+</script>
+</body>
+</html>

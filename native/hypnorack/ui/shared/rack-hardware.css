@@ -1,0 +1,629 @@
+/*
+ * HypnoRack Hardware + Wood Rack + Futuristic AI Design System
+ * Hand-rubbed walnut/mahogany rack cheeks, brushed anodized metal faceplates,
+ * backlit analog VU meters, glowing 12AX7 vacuum tubes & holographic AI OLEDs.
+ */
+:root {
+  --wood-1: #2a170c;
+  --wood-2: #4a2815;
+  --wood-3: #63371d;
+  --wood-4: #381d0f;
+  --wood-hi: #7c4928;
+  --chassis-top: #262930;
+  --chassis-mid: #1a1d22;
+  --chassis-bot: #111317;
+  --panel-bg: linear-gradient(180deg, rgba(255,255,255,0.035) 0%, rgba(0,0,0,0.22) 100%);
+  --panel-border: rgba(255, 224, 178, 0.12);
+  --silk: #d9cbb8;
+  --silk-dim: #8c8276;
+  --accent: #38e8ff;
+  --accent-2: #f4b956;
+  --accent-glow: rgba(56, 232, 255, 0.45);
+  --warm-glow: rgba(255, 166, 62, 0.55);
+  --danger: #ff4b5c;
+  --good: #32e88c;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+/* Theme variants per hardware unit */
+body.theme-master {
+  --wood-1: #24130a; --wood-2: #4a2714; --wood-3: #6a3b1f; --wood-4: #31190c; --wood-hi: #874f2c;
+  --chassis-top: #252831; --chassis-mid: #171a21; --chassis-bot: #0f1116;
+  --accent: #38e8ff; --accent-2: #f4be5e; --accent-glow: rgba(56, 232, 255, 0.45);
+}
+body.theme-channel {
+  --wood-1: #2d140c; --wood-2: #582517; --wood-3: #753421; --wood-4: #3b190f; --wood-hi: #94462d;
+  --chassis-top: #272d34; --chassis-mid: #1b2026; --chassis-bot: #12151a;
+  --accent: #2ef2a4; --accent-2: #ff9d3b; --accent-glow: rgba(46, 242, 164, 0.42);
+}
+body.theme-vocal {
+  --wood-1: #321d0d; --wood-2: #633b19; --wood-3: #835125; --wood-4: #442710; --wood-hi: #a36a35;
+  --chassis-top: #2c2623; --chassis-mid: #1e1917; --chassis-bot: #14100f;
+  --accent: #c57dff; --accent-2: #ffb95c; --accent-glow: rgba(197, 125, 255, 0.45);
+}
+body.theme-balance {
+  --wood-1: #21130b; --wood-2: #462614; --wood-3: #5e341c; --wood-4: #2d180c; --wood-hi: #7a4628;
+  --chassis-top: #22262e; --chassis-mid: #16191f; --chassis-bot: #0e1014;
+  --accent: #52d6ff; --accent-2: #44f2a1; --accent-glow: rgba(82, 214, 255, 0.45);
+}
+
+* { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  background: #0a0908; color: var(--silk);
+  font-family: var(--font-ui); overflow: hidden;
+}
+
+/* ---- Outer Wood Rack Frame ---- */
+.rack-shell {
+  display: flex; width: 100%; height: 100%;
+  background: #0c0b0a;
+  box-shadow: inset 0 0 24px rgba(0,0,0,0.9);
+}
+
+.wood-cheek {
+  width: 34px; flex-shrink: 0; position: relative;
+  background:
+    repeating-linear-gradient(90deg,
+      rgba(255,255,255,0.03) 0px, rgba(0,0,0,0.12) 2px,
+      rgba(255,210,160,0.02) 5px, rgba(0,0,0,0.18) 9px),
+    linear-gradient(90deg,
+      var(--wood-1) 0%, var(--wood-3) 26%, var(--wood-hi) 42%,
+      var(--wood-2) 66%, var(--wood-4) 88%, var(--wood-1) 100%);
+  box-shadow: inset 1px 0 0 rgba(255,215,170,0.22), inset -2px 0 8px rgba(0,0,0,0.75);
+}
+.wood-cheek.right {
+  box-shadow: inset -1px 0 0 rgba(255,215,170,0.22), inset 2px 0 8px rgba(0,0,0,0.75);
+}
+/* Subtle wood grain knots / sheen */
+.wood-cheek::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(255,220,180,0.12) 0%, transparent 18%, rgba(0,0,0,0.22) 82%, rgba(0,0,0,0.45) 100%);
+  pointer-events: none;
+}
+
+/* ---- Rack Mounting Ears ---- */
+.rack-ear {
+  width: 22px; flex-shrink: 0;
+  background: linear-gradient(90deg, #101216 0%, #232730 50%, #14171c 100%);
+  border-left: 1px solid rgba(255,255,255,0.06);
+  border-right: 1px solid rgba(0,0,0,0.85);
+  display: flex; flex-direction: column; justify-content: space-between;
+  align-items: center; padding: 20px 0;
+}
+.rack-screw {
+  width: 12px; height: 12px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #6d7482 0%, #2b2f38 55%, #111318 100%);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.9), inset 0 1px 1px rgba(255,255,255,0.28);
+  position: relative;
+}
+.rack-screw::before, .rack-screw::after {
+  content: ""; position: absolute; left: 50%; top: 50%;
+  background: rgba(0,0,0,0.75); transform: translate(-50%, -50%) rotate(35deg);
+}
+.rack-screw::before { width: 7px; height: 1.5px; }
+.rack-screw::after  { width: 1.5px; height: 7px; }
+
+/* ---- Main Brushed Metal Faceplate ---- */
+.faceplate {
+  flex: 1; display: flex; flex-direction: column; min-width: 0;
+  background:
+    repeating-linear-gradient(0deg,
+      rgba(255,255,255,0.014) 0px, rgba(255,255,255,0.014) 1px,
+      transparent 1px, transparent 3px),
+    linear-gradient(180deg, var(--chassis-top) 0%, var(--chassis-mid) 45%, var(--chassis-bot) 100%);
+  padding: 10px 14px 12px; gap: 10px;
+  position: relative;
+  box-shadow: inset 0 1px 0 rgba(255,240,210,0.12), inset 0 -2px 12px rgba(0,0,0,0.8);
+}
+
+/* ---- Top Engraved Brass / Steel Header Bar ---- */
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 10px; border-radius: 6px;
+  background: linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(255,255,255,0.02) 100%);
+  border: 1px solid rgba(255, 224, 178, 0.14);
+  box-shadow: inset 0 1px 3px rgba(0,0,0,0.7);
+  gap: 6px;
+}
+.brand-plate {
+  display: flex; align-items: baseline; gap: 10px;
+}
+.brand-name {
+  font-size: 18px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase;
+  background: linear-gradient(180deg, #fff3dc 0%, #e0b878 58%, #9b7338 100%);
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,0.85));
+}
+.brand-sub {
+  font-size: 10px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--silk-dim); white-space: nowrap;
+}
+.brand-badge {
+  font-size: 9px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: 3px; white-space: nowrap;
+  color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.topbar-controls {
+  display: flex; align-items: center; gap: 5px; flex-shrink: 1; min-width: 0;
+}
+
+/* ---- Futuristic AI Assistant Button ---- */
+.brand-sub { display: none; }
+.ai-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 10px; border-radius: 999px; cursor: pointer;
+  white-space: nowrap; flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, var(--accent) 65%, white 15%);
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--accent) 24%, #09121a) 0%,
+    color-mix(in srgb, var(--accent) 8%, #070b10) 100%);
+  color: #f4fdff; font-size: 10px; font-weight: 700; letter-spacing: 0.09em;
+  text-transform: uppercase;
+  box-shadow: 0 0 14px var(--accent-glow), inset 0 1px 0 rgba(255,255,255,0.28);
+  transition: transform 0.12s ease, box-shadow 0.2s ease;
+}
+.ai-btn:hover { transform: translateY(-1px); box-shadow: 0 0 22px var(--accent-glow), inset 0 1px 0 rgba(255,255,255,0.4); }
+.ai-btn:active { transform: translateY(0); }
+.ai-btn.listening {
+  animation: aiPulse 0.85s ease-in-out infinite alternate;
+  border-color: #ffffff;
+}
+@keyframes aiPulse {
+  from { box-shadow: 0 0 10px var(--accent-glow); }
+  to   { box-shadow: 0 0 28px var(--accent), 0 0 8px #ffffff; }
+}
+.ai-orb {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, var(--accent) 60%, transparent 100%);
+  box-shadow: 0 0 8px var(--accent);
+}
+
+/* ---- Hardware Pushbuttons & Selectors ---- */
+.hw-btn {
+  padding: 4px 7px; border-radius: 4px; cursor: pointer;
+  white-space: nowrap; flex-shrink: 0;
+  background: linear-gradient(180deg, #323741 0%, #1d2027 100%);
+  border: 1px solid rgba(255,255,255,0.14);
+  color: var(--silk); font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase;
+  box-shadow: 0 2px 3px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.16);
+}
+.hw-btn:hover { border-color: rgba(255,224,178,0.35); }
+.hw-btn.active {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent-2) 35%, #2b2217) 0%, #1a140d 100%);
+  border-color: var(--accent-2); color: #fff4df;
+  box-shadow: 0 0 10px rgba(244, 190, 94, 0.35), inset 0 1px 0 rgba(255,255,255,0.25);
+}
+.hw-btn.bypass-on {
+  background: linear-gradient(180deg, #5e1d24 0%, #2e0d11 100%);
+  border-color: var(--danger); color: #ffd9dd;
+  box-shadow: 0 0 10px rgba(255, 75, 92, 0.45);
+}
+
+.hw-select {
+  background: #12151b; color: var(--silk);
+  border: 1px solid rgba(255,224,178,0.2); border-radius: 4px;
+  padding: 4px 6px; font-size: 10px; font-weight: 600; outline: none; max-width: 146px;
+  box-shadow: inset 0 1px 3px rgba(0,0,0,0.8);
+}
+
+/* ---- Hardware Preset Browser ---- */
+.preset-bar {
+  display: inline-flex; align-items: center; gap: 3px;
+  background: #0d1015; padding: 2px 4px; border-radius: 5px;
+  border: 1px solid rgba(255, 224, 178, 0.22);
+  box-shadow: inset 0 1px 4px rgba(0,0,0,0.85);
+}
+.preset-step {
+  width: 22px; height: 22px; border-radius: 3px; cursor: pointer;
+  background: linear-gradient(180deg, #2b303a 0%, #171a20 100%);
+  border: 1px solid rgba(255,255,255,0.12);
+  color: var(--accent-2); font-size: 10px; font-weight: 800;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.preset-step:hover { border-color: var(--accent-2); color: #fff; }
+.preset-select {
+  background: transparent; color: #f6e7cb; border: none; outline: none;
+  font-size: 10.5px; font-weight: 700; padding: 2px 4px; min-width: 112px; max-width: 148px;
+  font-family: var(--font-ui); cursor: pointer;
+}
+.preset-select option, .preset-select optgroup {
+  background: #12151c; color: #efe3cf;
+}
+
+/* ---- Live-Listen Assistant Holo Bar (inside OLED) ---- */
+.listen-dock {
+  position: absolute; left: 10px; right: 10px; bottom: 8px;
+  display: none; flex-direction: column; gap: 6px;
+  padding: 8px 12px; border-radius: 7px; z-index: 6;
+  background: rgba(6, 12, 20, 0.92);
+  border: 1px solid color-mix(in srgb, var(--accent) 65%, white 10%);
+  box-shadow: 0 0 24px rgba(0,0,0,0.85), 0 0 16px var(--accent-glow);
+  backdrop-filter: blur(8px);
+}
+.listen-dock.open { display: flex; }
+.listen-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.listen-title {
+  font-size: 10px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--accent); display: flex; align-items: center; gap: 7px;
+}
+.listen-actions { display: flex; align-items: center; gap: 6px; }
+.listen-mode-btn {
+  padding: 4px 10px; border-radius: 4px; cursor: pointer;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, #0a121b);
+  color: #f3fcff;
+}
+.listen-mode-btn:hover { background: color-mix(in srgb, var(--accent) 30%, #0a121b); }
+.listen-mode-btn.full {
+  border-color: color-mix(in srgb, var(--accent-2) 70%, transparent);
+  background: color-mix(in srgb, var(--accent-2) 18%, #18130a);
+  color: #fff4df;
+}
+.listen-mode-btn.apply {
+  border-color: var(--good); background: rgba(50, 232, 140, 0.2); color: #eafff4;
+}
+.listen-mode-btn.cancel {
+  border-color: rgba(255,255,255,0.2); background: rgba(255,255,255,0.06); color: var(--silk-dim);
+}
+.listen-progress-wrap {
+  display: none; align-items: center; gap: 10px;
+}
+.listen-progress-wrap.active { display: flex; }
+.listen-bar {
+  flex: 1; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.08); overflow: hidden;
+}
+.listen-bar-fill {
+  height: 100%; width: 0%;
+  background: linear-gradient(90deg, var(--accent-2), var(--accent));
+  transition: width 0.08s linear;
+}
+.listen-meta {
+  font-family: var(--font-mono); font-size: 10px; color: var(--silk); white-space: nowrap;
+}
+
+/* ---- Upper Deck: Analog VU + Futuristic Holo OLED + Vacuum Tube ---- */
+.upper-deck {
+  display: grid; grid-template-columns: 190px 1fr 190px;
+  gap: 12px; height: 224px; flex-shrink: 0; overflow: hidden;
+}
+
+.analog-bay {
+  display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border); border-radius: 6px;
+  padding: 8px;
+  box-shadow: inset 0 2px 6px rgba(0,0,0,0.65);
+}
+
+/* ---- Backlit Vintage Analog VU Meter ---- */
+.vu-meter {
+  flex: 1; position: relative; border-radius: 5px; overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 88%, #ffdfa2 0%, #e7b865 52%, #9a6c2a 100%);
+  border: 2px solid #0e0f12;
+  box-shadow:
+    inset 0 2px 10px rgba(0,0,0,0.55),
+    inset 0 0 22px rgba(255, 196, 92, 0.55),
+    0 1px 0 rgba(255,255,255,0.12);
+}
+.vu-meter svg { width: 100%; height: 100%; display: block; }
+.vu-label {
+  position: absolute; bottom: 5px; left: 0; right: 0; text-align: center;
+  font-size: 9px; font-weight: 800; letter-spacing: 0.16em; color: #3a230b;
+  text-transform: uppercase; pointer-events: none;
+}
+.vu-glass {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(155deg, rgba(255,255,255,0.22) 0%, transparent 38%, rgba(0,0,0,0.16) 100%);
+}
+
+/* ---- Glowing Vacuum Tube Porthole ---- */
+.tube-bay {
+  height: 76px; display: flex; align-items: center; gap: 10px;
+  padding: 6px 10px; border-radius: 5px;
+  background: linear-gradient(180deg, #0d0e11 0%, #17181d 100%);
+  border: 1px solid rgba(255,224,178,0.12);
+  box-shadow: inset 0 2px 6px rgba(0,0,0,0.85);
+}
+.tube-porthole {
+  width: 56px; height: 56px; border-radius: 50%; flex-shrink: 0; position: relative;
+  background: radial-gradient(circle at 50% 54%, #2a180a 0%, #090706 75%);
+  border: 3px solid #3c342b;
+  box-shadow: inset 0 2px 10px rgba(0,0,0,0.95), 0 0 0 1px #000;
+  overflow: hidden;
+}
+.tube-glow {
+  position: absolute; inset: 4px; border-radius: 50%;
+  background: radial-gradient(circle at 50% 55%,
+    rgba(255, 240, 190, 0.95) 0%,
+    rgba(255, 145, 38, 0.85) 36%,
+    rgba(204, 62, 12, 0.35) 68%,
+    transparent 100%);
+  opacity: 0.45;
+  transition: opacity 0.08s linear;
+}
+.tube-cage {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 7px, rgba(0,0,0,0.55) 7px 9px),
+    radial-gradient(circle at 32% 28%, rgba(255,255,255,0.22) 0%, transparent 45%);
+}
+.tube-meta {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+}
+.tube-title { font-size: 10px; font-weight: 800; letter-spacing: 0.12em; color: var(--accent-2); }
+.tube-sub   { font-size: 9px; color: var(--silk-dim); letter-spacing: 0.06em; }
+.tube-read  { font-family: var(--font-mono); font-size: 11px; color: #fff; margin-top: 2px; }
+
+/* ---- Central Futuristic OLED Holographic Glass Display ---- */
+.oled-frame {
+  position: relative; border-radius: 8px; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 0%, #101925 0%, #06090e 65%, #040609 100%);
+  border: 2px solid #090b0f;
+  box-shadow:
+    inset 0 0 28px rgba(0,0,0,0.92),
+    inset 0 0 1px 1px color-mix(in srgb, var(--accent) 26%, transparent),
+    0 1px 0 rgba(255,255,255,0.1);
+  display: flex; flex-direction: column;
+}
+.oled-hud {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 9px; font-family: var(--font-mono); font-size: 9.5px;
+  background: linear-gradient(180deg, rgba(255,255,255,0.04) 0%, transparent 100%);
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  z-index: 2; gap: 6px;
+}
+.hud-group { display: flex; align-items: center; gap: 8px; }
+.hud-stat { display: flex; align-items: baseline; gap: 3px; white-space: nowrap; }
+.hud-k { color: var(--silk-dim); font-size: 8.5px; letter-spacing: 0.06em; }
+.hud-v { color: var(--accent); font-weight: 700; font-size: 10px; }
+.hud-v.warm { color: var(--accent-2); }
+.hud-v.good { color: var(--good); }
+
+.oled-canvas-wrap { flex: 1; position: relative; min-height: 0; }
+.oled-canvas { width: 100%; height: 100%; display: block; }
+
+.ai-banner {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  padding: 10px 20px; border-radius: 999px;
+  background: rgba(6, 12, 20, 0.88);
+  border: 1px solid var(--accent);
+  box-shadow: 0 0 30px var(--accent-glow);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: #fff;
+  display: none; align-items: center; gap: 10px; z-index: 4;
+}
+.ai-banner.show { display: flex; }
+
+/* ---- Lower Rack Modules Grid ---- */
+.modules-grid {
+  flex: 1; display: grid; gap: 10px; min-height: 0;
+}
+.mod-panel {
+  display: flex; flex-direction: column;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border); border-radius: 6px;
+  padding: 8px 10px 10px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.05), 0 2px 6px rgba(0,0,0,0.45);
+  min-height: 0;
+  transition: opacity 0.18s ease, filter 0.18s ease;
+}
+.mod-panel.mod-off .knobs-row,
+.mod-panel.mod-off .mode-pills {
+  opacity: 0.42;
+  filter: saturate(0.35);
+}
+.mod-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  height: 24px; min-height: 24px;
+  padding-bottom: 5px; margin-bottom: 6px;
+  border-bottom: 1px solid rgba(255,224,178,0.1);
+}
+.mod-title {
+  font-size: 9.5px; font-weight: 800; letter-spacing: 0.13em; text-transform: uppercase;
+  color: var(--accent-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mod-led {
+  width: 22px; height: 12px; border-radius: 999px; cursor: pointer;
+  border: 1px solid rgba(255,255,255,0.2);
+  background: #14161b; position: relative; transition: background 0.15s;
+}
+.mod-led::after {
+  content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%;
+  top: 1px; left: 2px; background: #5a606d; transition: transform 0.15s, background 0.15s;
+}
+.mod-led.on {
+  background: color-mix(in srgb, var(--accent) 28%, #0c141a);
+  border-color: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
+}
+.mod-led.on::after {
+  transform: translateX(9px); background: var(--accent);
+}
+
+.knobs-row {
+  flex: 1; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-around;
+  gap: 10px 6px; align-content: flex-start; padding-top: 6px;
+}
+
+/* ---- Machined Rotary Hardware Knob ---- */
+.knob-wrap {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  width: 66px;
+}
+.knob-wrap.lg { width: 84px; }
+.knob-dial {
+  width: 50px; height: 50px; position: relative; cursor: ns-resize;
+}
+.knob-wrap.lg .knob-dial { width: 66px; height: 66px; }
+.knob-svg { width: 100%; height: 100%; overflow: visible; }
+.knob-cap {
+  position: absolute; left: 50%; top: 50%; width: 70%; height: 70%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background:
+    repeating-conic-gradient(from 0deg, rgba(255,255,255,0.06) 0deg 6deg, rgba(0,0,0,0.12) 6deg 12deg),
+    radial-gradient(circle at 32% 28%, #676e7c 0%, #2a2d34 48%, #101217 100%);
+  border: 1.5px solid rgba(255,235,205,0.26);
+  box-shadow: 0 4px 8px rgba(0,0,0,0.82), inset 0 1px 2px rgba(255,255,255,0.34);
+  pointer-events: none;
+}
+.knob-cap.gold {
+  background:
+    repeating-conic-gradient(from 0deg, rgba(255,255,255,0.08) 0deg 8deg, rgba(0,0,0,0.10) 8deg 16deg),
+    radial-gradient(circle at 32% 28%, #ffe5ae 0%, #bf8b3e 48%, #473012 100%);
+  border-color: rgba(255,244,210,0.5);
+}
+.knob-cap.bakelite {
+  background:
+    repeating-conic-gradient(from 0deg, rgba(255,255,255,0.04) 0deg 10deg, rgba(0,0,0,0.16) 10deg 20deg),
+    radial-gradient(circle at 32% 28%, #423c37 0%, #191614 55%, #080706 100%);
+  border-color: rgba(255,215,170,0.28);
+}
+.knob-pointer {
+  position: absolute; left: 50%; top: 10%; width: 2.5px; height: 36%;
+  margin-left: -1.25px; border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
+}
+.knob-cap.gold .knob-pointer { background: #1c1206; box-shadow: none; }
+.knob-label {
+  font-size: 9px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--silk); text-align: center; line-height: 1.1;
+}
+.knob-val {
+  font-family: var(--font-mono); font-size: 9.5px; color: var(--accent);
+  text-align: center; min-height: 12px;
+}
+
+/* ---- Mode Pills ---- */
+.mode-pills {
+  display: flex; gap: 4px; width: 100%; justify-content: center; margin-top: 2px;
+}
+.mode-pill {
+  flex: 1; padding: 3px 4px; border-radius: 3px; cursor: pointer;
+  background: #14171d; border: 1px solid rgba(255,255,255,0.1);
+  color: var(--silk-dim); font-size: 8.5px; font-weight: 700; text-align: center;
+  letter-spacing: 0.06em; text-transform: uppercase;
+}
+.mode-pill.active {
+  background: color-mix(in srgb, var(--accent) 22%, #0e161d);
+  border-color: var(--accent); color: #fff;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* ---- Stereo / GR Horizontal Bar ---- */
+.mini-bar-row {
+  display: flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 9px;
+}
+.mini-bar-track {
+  flex: 1; height: 6px; border-radius: 3px; background: #0c0e12;
+  border: 1px solid rgba(255,255,255,0.08); overflow: hidden; position: relative;
+}
+.mini-bar-fill {
+  height: 100%; width: 50%; background: linear-gradient(90deg, var(--accent-2), var(--accent));
+  transition: width 0.06s linear;
+}
+.mini-bar-fill.s1 { background: linear-gradient(90deg, #ff9d3b, #ff5e4d); }
+.mini-bar-fill.s2 { background: linear-gradient(90deg, var(--accent), #44f2a1); }
+
+/* ---- Pro Topbar Utility Group (A/B, Undo/Redo, Clip LED) ---- */
+.ab-group {
+  display: inline-flex; align-items: center; gap: 3px;
+}
+.hw-btn.mini {
+  padding: 5px 7px; font-size: 9.5px; letter-spacing: 0.04em;
+}
+.hw-btn.mini:disabled { opacity: 0.35; cursor: default; }
+.clip-led {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 6px; border-radius: 3px; cursor: pointer;
+  font-family: var(--font-mono); font-size: 9px; font-weight: 800;
+  color: var(--silk-dim); background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.1);
+}
+.clip-led .dot {
+  width: 6px; height: 6px; border-radius: 50%; background: #363c46;
+}
+.clip-led.clipped {
+  color: #ffd6da; border-color: var(--danger);
+  background: rgba(255, 75, 92, 0.22);
+  box-shadow: 0 0 10px rgba(255, 75, 92, 0.55);
+}
+.clip-led.clipped .dot {
+  background: var(--danger); box-shadow: 0 0 6px var(--danger);
+}
+
+/* ---- Bypass OLED Badge ---- */
+.bypass-badge {
+  position: absolute; right: 10px; top: 8px; z-index: 5;
+  padding: 3px 9px; border-radius: 4px; display: none;
+  font-family: var(--font-mono); font-size: 9.5px; font-weight: 800; letter-spacing: 0.14em;
+  background: rgba(94, 29, 36, 0.88); color: #ffd9dd;
+  border: 1px solid var(--danger); box-shadow: 0 0 12px rgba(255, 75, 92, 0.45);
+  pointer-events: none;
+}
+.bypass-badge.show { display: block; }
+
+/* ---- Post-Listen AI Results & Intensity Macro Strip ---- */
+.listen-results {
+  display: none; align-items: center; justify-content: space-between; gap: 10px;
+  padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.08);
+}
+.listen-results.active { display: flex; flex-wrap: wrap; }
+.ai-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ai-badge {
+  font-family: var(--font-mono); font-size: 9px; font-weight: 700;
+  padding: 2px 6px; border-radius: 3px;
+  background: rgba(255,255,255,0.06); color: var(--silk);
+  border: 1px solid rgba(255,255,255,0.12);
+}
+.ai-intensity-wrap {
+  display: flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 9.5px;
+}
+.ai-intensity-slider {
+  width: 96px; accent-color: var(--accent); cursor: pointer;
+}
+
+/* ---- Illuminated Hardware Pushbutton Toggles (e.g. HypnoBalance Mono / Dim) ---- */
+.hw-toggle-row {
+  display: flex; gap: 8px; width: 100%; align-items: center; justify-content: center; flex: 1;
+}
+.hw-toggle-btn {
+  flex: 1; padding: 10px 8px; border-radius: 5px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+  background: linear-gradient(180deg, #272c35 0%, #15181e 100%);
+  border: 1px solid rgba(255,255,255,0.14); color: var(--silk-dim);
+  font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.14);
+}
+.hw-toggle-btn .t-led {
+  width: 18px; height: 4px; border-radius: 2px; background: #2d333d;
+}
+.hw-toggle-btn.active {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 26%, #18222c) 0%, #0d141b 100%);
+  border-color: var(--accent); color: #ffffff;
+  box-shadow: 0 0 14px var(--accent-glow), inset 0 1px 0 rgba(255,255,255,0.28);
+}
+.hw-toggle-btn.active .t-led {
+  background: var(--accent); box-shadow: 0 0 8px var(--accent);
+}
+
+/* ---- Dual-Cathode Tube Filament Enhancement ---- */
+.tube-porthole::before {
+  content: ""; position: absolute; left: 50%; top: 18%; width: 14px; height: 64%;
+  transform: translateX(-50%); border-radius: 6px; pointer-events: none;
+  background: linear-gradient(90deg,
+    rgba(255, 225, 160, 0.75) 0%, rgba(255, 130, 30, 0.25) 28%,
+    transparent 45%, transparent 55%,
+    rgba(255, 130, 30, 0.25) 72%, rgba(255, 225, 160, 0.75) 100%);
+  filter: blur(0.6px); z-index: 1;
+}

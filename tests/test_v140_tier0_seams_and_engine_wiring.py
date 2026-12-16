@@ -910,7 +910,7 @@ eval(fs.readFileSync({json.dumps(str(JS_DIR / 'templates.js'))}, 'utf8'));
         ps1 = (REPO / "packaging" / "windows" / "build.ps1").read_text(encoding="utf-8")
         self.assertIn("$NativePluginsDir", ps1)
         self.assertIn("HYPNOMIX_NATIVE_PLUGINS_DIR", ps1)
-        self.assertIn("HypnoMix Plugins", ps1)
+        self.assertIn("$App\\plugins", ps1)           # the plug-ins go inside the app, not in a loose folder
 
         yml = (REPO / ".github" / "workflows" / "installers.yml").read_text(encoding="utf-8")
         # PowerShell named-parameter splatting must use a hashtable (@{ ... }), never a positional array (@("-Edition", ...)).

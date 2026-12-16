@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HypnoVocal — AI Vocal Suite</title>
+<link rel="stylesheet" href="../shared/rack-hardware.css">
+</head>
+<body class="theme-vocal">
+<div class="rack-shell">
+  <div class="wood-cheek left"></div>
+  <div class="rack-ear"><div class="rack-screw"></div><div class="rack-screw"></div></div>
+
+  <div class="faceplate">
+    <div class="topbar">
+      <div class="brand-plate">
+        <span class="brand-name">HypnoVocal</span>
+        <span class="brand-sub">AI Vocal Suite</span>
+      </div>
+      <div class="topbar-controls">
+        <div class="preset-bar" title="HypnoVocal Factory Presets">
+          <button id="preset-prev" class="preset-step" type="button">◀</button>
+          <select id="preset-select" class="preset-select"></select>
+          <button id="preset-next" class="preset-step" type="button">▶</button>
+        </div>
+        <select id="ai-target-select" class="hw-select" title="Vocal Listen Style"></select>
+        <button id="ai-assist-btn" class="ai-btn"><span class="ai-orb"></span>Vocal Listen</button>
+        <button id="reset-btn" class="hw-btn">Init</button>
+        <button id="bypass-btn" class="hw-btn">Bypass</button>
+      </div>
+    </div>
+
+    <div class="upper-deck">
+      <div class="analog-bay">
+        <div id="vu-left-slot" style="flex:1;display:flex;"></div>
+        <div class="tube-bay">
+          <div class="tube-porthole">
+            <div id="tube-glow" class="tube-glow"></div>
+            <div class="tube-cage"></div>
+          </div>
+          <div class="tube-meta">
+            <span class="tube-title">12AX7 TRIODE</span>
+            <span class="tube-sub">VOCAL PREAMP</span>
+            <span id="tube-read" class="tube-read">54% WARMTH</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="oled-frame">
+        <div class="oled-hud">
+          <div class="hud-group">
+            <div class="hud-stat"><span class="hud-k">VOCAL</span><span id="hud-lufs" class="hud-v">-15.8 LUFS</span></div>
+            <div class="hud-stat"><span class="hud-k">PEAK</span><span id="hud-peak" class="hud-v warm">-4.1 dBTP</span></div>
+            <div class="hud-stat"><span class="hud-k">WIDTH</span><span id="hud-corr" class="hud-v good">+0.88</span></div>
+          </div>
+          <div class="hud-group">
+            <div class="hud-stat"><span class="hud-k">COMP+DE-ESS</span><span id="hud-gr" class="hud-v warm">-3.8 dB</span></div>
+          </div>
+        </div>
+        <div class="oled-canvas-wrap">
+          <canvas id="oled-canvas" class="oled-canvas"></canvas>
+          <div id="ai-banner" class="ai-banner"><span class="ai-orb"></span>VOCAL LISTEN TUNING EQ, DE-ESS &amp; TUBE STAGE…</div>
+        </div>
+      </div>
+
+      <div class="analog-bay">
+        <div id="vu-right-slot" style="flex:1;display:flex;"></div>
+        <div class="tube-bay" style="flex-direction:column;justify-content:center;align-items:stretch;gap:4px;">
+          <div class="mini-bar-row"><span class="hud-k">AUTO-LEVEL</span><span id="voc-al-val" style="color:var(--accent)">45%</span></div>
+          <div class="mini-bar-track"><div id="voc-al-bar" class="mini-bar-fill" style="width:45%"></div></div>
+          <div class="mini-bar-row"><span id="voc-ds-lbl" class="hud-k">DE-ESS 6.5k</span><span id="voc-ds-val" style="color:var(--accent-2)">0.0 dB</span></div>
+          <div class="mini-bar-track"><div id="voc-ds-bar" class="mini-bar-fill s1" style="width:0%"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="modules-grid" class="modules-grid"></div>
+  </div>
+
+  <div class="rack-ear"><div class="rack-screw"></div><div class="rack-screw"></div></div>
+  <div class="wood-cheek right"></div>
+</div>
+
+<script src="../shared/rack-hardware.js"></script>
+<script>
+HypnoRack.boot({
+  vuLeftLabel: 'VOCAL OUT VU',
+  vuRightLabel: 'OPTO / FET GR',
+  vuRightIsGR: true,
+  hudCorrIsWidth: true,
+  aiTargetParamId: 3,
+  aiTargets: ['Modern Pop Lead', 'Rap / Trap Crisp', 'Rock / Gritty', 'Ethereal / R&B', 'Broadcast / Podcast'],
+  presets: [
+    {
+      category: 'Lead Vocals',
+      items: [
+        { name: 'Default Vocal Strip', values: {} },
+        { name: 'Modern Pop Lead Gloss', values: { 3:0, 4:95, 7:-16, 8:58, 10:6500, 11:-24, 12:55, 14:0.5, 15:-2.6, 16:2.4, 17:3.4, 19:48, 20:-16, 21:4.0, 22:24, 23:0, 25:42, 26:22, 27:22, 28:1.6, 29:16, 30:280, 31:28 } },
+        { name: 'Rap / Trap Crisp Front', values: { 3:1, 4:100, 7:-14, 8:64, 10:7200, 11:-25, 12:60, 14:1.2, 15:-3.2, 16:3.2, 17:2.4, 19:55, 20:-20, 21:6.0, 22:32, 23:0, 25:35, 26:14, 27:10, 28:1.1, 29:14, 30:210, 31:24 } },
+        { name: 'R&B Silky Tube Warmth', values: { 3:3, 4:85, 7:-16, 8:52, 10:6200, 11:-23, 12:50, 14:1.4, 15:-2.0, 16:1.6, 17:3.8, 19:44, 20:-15, 21:3.5, 22:36, 23:0, 25:48, 26:26, 27:28, 28:2.2, 29:18, 30:320, 31:34 } },
+        { name: 'Rock / Alt Gritty Push', values: { 3:2, 4:105, 7:-15, 8:60, 10:6000, 11:-22, 12:48, 14:1.8, 15:-2.4, 16:3.6, 17:2.0, 19:46, 20:-21, 21:6.5, 22:54, 23:3, 25:38, 26:18, 27:18, 28:1.5, 29:14, 30:180, 31:26 } },
+        { name: 'EDM Festival Hook', values: { 3:0, 4:115, 7:-14, 8:68, 10:7000, 11:-26, 12:62, 14:0.0, 15:-3.4, 16:3.0, 17:4.2, 19:56, 20:-19, 21:5.5, 22:30, 23:3, 25:65, 26:34, 27:32, 28:2.6, 29:24, 30:240, 31:38 } }
+      ]
+    },
+    {
+      category: 'Creative & Space',
+      items: [
+        { name: 'Ethereal Dream Plate', values: { 3:3, 4:100, 7:-17, 8:45, 10:6500, 11:-23, 12:50, 14:0.4, 15:-2.2, 16:1.4, 17:4.0, 19:38, 20:-16, 21:3.2, 22:26, 23:0, 25:72, 26:42, 27:48, 28:3.6, 29:30, 30:360, 31:52 } },
+        { name: 'Wide Stereo Doubler', values: { 3:0, 4:95, 7:-16, 8:50, 10:6500, 11:-22, 12:45, 14:0.6, 15:-2.0, 16:2.0, 17:2.8, 19:42, 20:-16, 21:4.0, 22:22, 23:1, 25:85, 26:52, 27:14, 28:1.4, 29:10, 30:220, 31:22 } },
+        { name: 'Slapback Vintage Tape', values: { 3:2, 4:90, 7:-16, 8:48, 10:6000, 11:-22, 12:42, 14:1.4, 15:-1.8, 16:2.2, 17:1.4, 19:45, 20:-17, 21:4.5, 22:42, 23:1, 25:20, 26:8, 27:10, 28:1.0, 29:32, 30:115, 31:18 } },
+        { name: 'Intimate Whisper Air', values: { 3:3, 4:80, 7:-18, 8:55, 10:7400, 11:-26, 12:58, 14:1.6, 15:-1.8, 16:1.2, 17:4.6, 19:52, 20:-15, 21:3.0, 22:28, 23:0, 25:30, 26:12, 27:18, 28:1.8, 29:8, 30:280, 31:20 } }
+      ]
+    },
+    {
+      category: 'Clean, Tube & Spoken',
+      items: [
+        { name: 'Podcast / Broadcast Pro', values: { 3:4, 4:72, 5:-46, 7:-14, 8:66, 10:6500, 11:-25, 12:58, 14:2.4, 15:-3.2, 16:2.6, 17:1.4, 19:62, 20:-16, 21:4.0, 22:14, 23:0, 24:0, 26:0, 27:0, 29:0 } },
+        { name: 'Dialogue Clean De-Ess', values: { 3:4, 4:80, 5:-48, 7:-16, 8:58, 10:6800, 11:-28, 12:72, 14:1.2, 15:-2.8, 16:2.0, 17:0.8, 19:45, 20:-15, 21:3.0, 22:8, 23:2, 24:0, 26:0, 27:0, 29:0 } },
+        { name: 'Warm 12AX7 Tube Preamp', values: { 3:3, 4:75, 7:-16, 8:35, 10:6500, 11:-20, 12:30, 14:1.8, 15:-1.0, 16:1.0, 17:1.8, 19:42, 20:-14, 21:2.8, 22:58, 23:0, 24:0, 26:0, 27:8, 28:1.2, 29:0 } },
+        { name: 'Backing Vocal Tuck', values: { 3:0, 4:140, 7:-19, 8:55, 10:6200, 11:-26, 12:62, 14:-1.8, 15:-2.8, 16:-0.8, 17:2.2, 19:50, 20:-18, 21:5.0, 22:20, 23:1, 25:78, 26:48, 27:36, 28:2.4, 29:20, 30:300, 31:35 } }
+      ]
+    }
+  ],
+  defaults: [
+    0, 0, 0, 0,
+    85, -80,
+    1, -16, 45,
+    1, 6500, -22, 45,
+    1, 0, -1.5, 1.5, 2.0,
+    1, 38, -16, 4.0,
+    22, 0,
+    1, 35, 18,
+    16, 1.6, 12, 280, 32
+  ],
+  gridCols: '1.2fr 1.15fr 0.95fr 1.15fr 1.15fr',
+  eqDbSpan: 11,
+  eqYScale: 0.38,
+  eqNodes: [
+    { id: 14, hz: 180,   min: -8,  max: 8, def: 0,    label: 'Body' },
+    { id: 15, hz: 380,   min: -10, max: 6, def: -1.5, label: 'De-Mud' },
+    { id: 16, hz: 3200,  min: -8,  max: 8, def: 1.5,  label: 'Pres' },
+    { id: 17, hz: 10000, min: -8,  max: 8, def: 2.0,  label: 'Air' }
+  ],
+  modules: [
+    {
+      title: 'Auto-Level & De-Ess',
+      powerId: 6,
+      knobs: [
+        { id: 7,  label: 'Target',   min: -28,  max: -6,    def: -16,  unit: 'dB', style: 'gold' },
+        { id: 8,  label: 'Rider',    min: 0,    max: 100,   def: 45,   unit: '%' },
+        { id: 10, label: 'Sib Hz',   min: 3500, max: 10000, def: 6500, unit: 'Hz' },
+        { id: 11, label: 'DS Thresh',min: -40,  max: 0,     def: -22,  unit: 'dB', dec: 0 },
+        { id: 12, label: 'De-Ess',   min: 0,    max: 100,   def: 45,   unit: '%' },
+        { id: 5,  label: 'Gate Th',  min: -80,  max: -20,   def: -80,  unit: 'dB', dec: 0 }
+      ],
+      modes: { id: 9, labels: ['De-Ess Off', 'De-Ess On'] }
+    },
+    {
+      title: 'Vocal EQ · Silk Air',
+      powerId: 13,
+      knobs: [
+        { id: 4,  label: 'HPF',      min: 40,  max: 240, def: 85,   unit: 'Hz' },
+        { id: 14, label: 'Body 180', min: -8,  max: 8,   def: 0,    unit: 'dB', style: 'bakelite' },
+        { id: 15, label: 'De-Mud',   min: -10, max: 6,   def: -1.5, unit: 'dB', style: 'bakelite' },
+        { id: 16, label: 'Pres 3.2k',min: -8,  max: 8,   def: 1.5,  unit: 'dB', style: 'bakelite' },
+        { id: 17, label: 'Silk Air', min: -8,  max: 8,   def: 2.0,  unit: 'dB', style: 'gold' }
+      ]
+    },
+    {
+      title: 'Optical + FET Serial',
+      powerId: 18,
+      knobs: [
+        { id: 19, label: 'Opto', min: 0,   max: 100, def: 38,  unit: '%', style: 'gold', lg: true },
+        { id: 20, label: 'FET Th',    min: -36, max: 0,   def: -16, unit: 'dB' },
+        { id: 21, label: 'FET Rat',   min: 1.5, max: 12,  def: 4.0, unit: ':1', dec: 1 }
+      ]
+    },
+    {
+      title: '12AX7 Tube & Dim',
+      powerId: 24,
+      knobs: [
+        { id: 1,  label: 'Preamp',    min: -18, max: 18,  def: 0,  unit: 'dB' },
+        { id: 22, label: 'Tube Drv',  min: 0,   max: 100, def: 22, unit: '%', style: 'gold' },
+        { id: 25, label: 'Doubler W', min: 0,   max: 100, def: 35, unit: '%' },
+        { id: 26, label: 'Dim Mix',   min: 0,   max: 100, def: 18, unit: '%' },
+        { id: 2,  label: 'Out Gain',  min: -18, max: 18,  def: 0,  unit: 'dB' }
+      ],
+      modes: { id: 23, labels: ['12AX7', 'Tape', 'Warm', 'Crisp'] }
+    },
+    {
+      title: 'Plate Reverb & Delay',
+      knobs: [
+        { id: 27, label: 'Plate Mix', min: 0,   max: 100, def: 16,  unit: '%' },
+        { id: 28, label: 'Decay',     min: 0.3, max: 4.5, def: 1.6, unit: 's', dec: 1 },
+        { id: 29, label: 'Delay Mix', min: 0,   max: 100, def: 12,  unit: '%' },
+        { id: 30, label: 'Time',      min: 60,  max: 650, def: 280, unit: 'ms' },
+        { id: 31, label: 'Feedback',  min: 0,   max: 80,  def: 32,  unit: '%' }
+      ]
+    }
+  ],
+  onTick(st, tick) {
+    const alOn = st[6] > 0.5;
+    const alPct = alOn ? Math.round(st[8] || 0) : 0;
+    const dsOn = st[9] > 0.5;
+    const dsGr = Math.abs(tick.grM || 0);
+    const sibKhz = ((st[10] || 6500) / 1000).toFixed(1);
+    const elAlV = document.getElementById('voc-al-val');
+    const elAlB = document.getElementById('voc-al-bar');
+    const elDsL = document.getElementById('voc-ds-lbl');
+    const elDsV = document.getElementById('voc-ds-val');
+    const elDsB = document.getElementById('voc-ds-bar');
+    if (elAlV) elAlV.textContent = alOn ? `${alPct}%` : 'BYP';
+    if (elAlB) elAlB.style.width = `${alPct}%`;
+    if (elDsL) elDsL.textContent = `DE-ESS ${sibKhz}k`;
+    if (elDsV) elDsV.textContent = dsOn ? `-${dsGr.toFixed(1)} dB` : 'BYP';
+    if (elDsB) elDsB.style.width = `${Math.min(100, (dsGr / 14) * 100).toFixed(1)}%`;
+  },
+  demoAiPreset(st, cur) {
+    const s = cur.slice();
+    const eq = [[0.5,-2.5,2.4,3.2],[1.2,-3.0,3.2,2.2],[1.6,-2.2,3.5,1.8],[0.8,-2.0,1.4,3.8],[2.2,-3.2,2.5,1.2]];
+    const opt = [48, 55, 45, 38, 62];
+    const sat = [24, 32, 52, 28, 14];
+    const rev = [22, 12, 18, 38, 0];
+    const dly = [16, 14, 12, 26, 0];
+    const dim = [22, 15, 18, 36, 0];
+    s[4] = (st === 4 ? 70 : 95); s[8] = 58; s[12] = 55;
+    s[14] = eq[st][0]; s[15] = eq[st][1]; s[16] = eq[st][2]; s[17] = eq[st][3];
+    s[19] = opt[st]; s[22] = sat[st]; s[26] = dim[st]; s[27] = rev[st]; s[29] = dly[st];
+    return s;
+  },
+  drawOverlay(ctx, W, H, st, tick, accent, accent2, phase, helpers) {
+    /* Draw interactive Vocal EQ curve + exact log-Hz Sibilance De-Esser window */
+    const freqToX = helpers.freqToX;
+    const sibX = freqToX(st[10] || 6500, W);
+    const dsActive = st[0] <= 0.5 && st[9] > 0.5;
+    const eqActive = st[0] <= 0.5 && st[13] > 0.5;
+    const dsGr = Math.abs(tick.grM || 0);
+    ctx.save();
+    if (dsActive) {
+      ctx.fillStyle = `rgba(255, 185, 92, ${(0.10 + Math.min(0.24, dsGr * 0.02)).toFixed(2)})`;
+      ctx.fillRect(sibX - 24, 0, 48, H);
+      ctx.strokeStyle = 'rgba(255, 185, 92, 0.55)';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(sibX, 0); ctx.lineTo(sibX, H); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    const nodes = [
+      { id: 14, hz: 180,   g: st[14] },
+      { id: 15, hz: 380,   g: st[15] },
+      { id: 16, hz: 3200,  g: st[16] },
+      { id: 17, hz: 10000, g: st[17] }
+    ];
+    const pts = nodes.map(n => [freqToX(n.hz, W) / W, n.g, n.id]);
+    const hpfX = freqToX(st[4] || 85, W);
+    ctx.globalAlpha = eqActive ? 1.0 : 0.28;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 4) {
+      const u = x / W;
+      let db = 0;
+      if (x < hpfX) db -= Math.pow((hpfX - x) / Math.max(12, hpfX), 1.6) * 14;
+      pts.forEach(([px, g]) => {
+        const d = (u - px) / 0.13;
+        db += g * Math.exp(-d * d);
+      });
+      const y = H * 0.5 - (db / 11) * (H * 0.38);
+      if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = accent2;
+    ctx.lineWidth = 2.2;
+    ctx.shadowColor = accent2;
+    ctx.shadowBlur = eqActive ? 10 : 0;
+    ctx.stroke();
+
+    const actId = (helpers.draggedNode || helpers.hoveredNode || {}).id;
+    pts.forEach(([px, g, id]) => {
+      const x = px * W;
+      const y = H * 0.5 - (g / 11) * (H * 0.38);
+      const isHot = id === actId;
+      ctx.beginPath(); ctx.arc(x, y, isHot ? 6.5 : 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = isHot ? accent2 : '#0c0a12'; ctx.fill();
+      ctx.strokeStyle = isHot ? '#ffffff' : accent2; ctx.lineWidth = 2; ctx.stroke();
+    });
+    ctx.restore();
+  }
+});
+</script>
+</body>
+</html>

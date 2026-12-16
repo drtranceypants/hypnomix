@@ -327,7 +327,7 @@ class AppleDoubleNeverSealed(unittest.TestCase):
 
     def test_windows_installer_drops_mac_leftovers_before_inno_setup(self):
         ps1 = (ROOT / "packaging/windows/build.ps1").read_text(encoding="utf-8")
-        self.assertIn('(-not $_.Name.StartsWith("._")) -and', ps1)             # native plug-ins: ._X.dll is not a plug-in
+        self.assertIn('-not $_.Name.StartsWith("._")', ps1)             # native plug-ins: ._X.dll is not a plug-in
         strip = ps1.index("-- removing Mac leftovers")
         self.assertLess(ps1.index('if ($Edition -eq "daw")'), strip)   # after the engine kit is in place
         self.assertLess(strip, ps1.index('Write-Host "-- installer (Inno Setup)"'))

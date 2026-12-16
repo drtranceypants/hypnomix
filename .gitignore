@@ -12,3 +12,7 @@ macapp/dist/
 # installer builds (packaging/)
 packaging/build/
 packaging/dist/
+
+# native plug-in builds (tools/build_native_plugins.*)
+/build/
+native/**/build*/

@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Hypnotizer</title>
+<style>
+:root {
+  --bg0: #0a0c12;
+  --bg1: #121622;
+  --bg2: #1a2030;
+  --line: rgba(255, 255, 255, 0.09);
+  --tx0: #f8fafc;
+  --tx1: #cbd5e1;
+  --tx2: #94a3b8;
+  --acc: #f59e0b;
+  --cyan: #38bdf8;
+  --rose: #f43f5e;
+  --ok: #22c55e;
+}
+* { box-sizing: border-box; -webkit-user-select: none; user-select: none; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+  background: radial-gradient(circle at 50% 0%, #192033 0%, var(--bg0) 75%);
+  color: var(--tx0);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+}
+.shell {
+  display: flex; flex-direction: column; height: 100%; padding: 10px 14px 12px; gap: 10px;
+}
+.top {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: 8px;
+  background: rgba(18, 22, 34, 0.88); border: 1px solid var(--line);
+}
+.brand {
+  display: inline-flex; align-items: center; gap: 7px; font-weight: 800; font-size: 13.5px; letter-spacing: 0.06em;
+  background: linear-gradient(90deg, #fbbf24, #f43f5e, #38bdf8);
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+}
+.brand-dot {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: radial-gradient(circle, #fde68a, #f59e0b);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.75);
+}
+.spacer { flex: 1 1 auto; }
+select, button {
+  height: 26px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--bg2); color: var(--tx0); font-size: 11.5px; font-weight: 600;
+  padding: 0 8px; cursor: pointer;
+}
+button:hover, select:hover { border-color: var(--acc); }
+button.on {
+  background: var(--acc); border-color: var(--acc); color: #120c02;
+}
+button.auto-on {
+  background: linear-gradient(90deg, #f59e0b, #f43f5e); border-color: #fbbf24; color: #090b10;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
+}
+.knobs {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; flex: 1 1 auto; align-items: stretch;
+}
+.strip {
+  display: grid; grid-template-rows: 22px 1fr 22px 62px; justify-items: center; align-items: center;
+  padding: 10px 6px 8px; border-radius: 9px;
+  background: linear-gradient(180deg, rgba(26, 32, 48, 0.85), rgba(14, 18, 28, 0.92));
+  border: 1px solid var(--line);
+}
+.strip-hdr {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 0 4px; align-self: start;
+}
+.strip-name { font-size: 11px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--tx1); }
+.auto-led {
+  width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 9px; font-weight: 800;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.auto-led.on { background: var(--cyan); border-color: var(--cyan); color: #06131c; }
+.knob-wrap {
+  position: relative; width: 82px; height: 82px; cursor: ns-resize;
+  display: flex; align-items: center; justify-content: center;
+}
+.knob-svg { width: 82px; height: 82px; }
+.knob-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px; font-weight: 700; color: var(--acc);
+}
+.sub {
+  width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 5px;
+}
+.sub-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 10px; color: var(--tx2);
+}
+.sub-row input[type="range"] { width: 62px; accent-color: var(--acc); }
+.sub-row select { height: 21px; font-size: 10px; padding: 0 4px; width: 100%; }
+.foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 10px; border-radius: 7px; background: rgba(18, 22, 34, 0.82); border: 1px solid var(--line);
+  font-size: 11px; color: var(--tx2);
+}
+.dub-bar {
+  display: flex; align-items: center; gap: 7px; flex-wrap: nowrap;
+  padding: 5px 10px; border-radius: 7px;
+  background: linear-gradient(90deg, rgba(244,63,94,0.12), rgba(56,189,248,0.10));
+  border: 1px solid rgba(244,63,94,0.28);
+  font-size: 10px; color: var(--tx1);
+}
+.dub-bar-lbl { font-weight: 800; letter-spacing: 0.08em; color: var(--rose); white-space: nowrap; }
+.dub-bar select { height: 22px; font-size: 10px; padding: 0 5px; }
+.dub-mini { display: inline-flex; align-items: center; gap: 4px; color: var(--tx2); white-space: nowrap; }
+.dub-mini input[type="range"] { width: 52px; accent-color: var(--rose); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <span class="brand-dot"></span>
+    <span class="brand">THE HYPNOTIZER</span>
+    <select id="presetSel" aria-label="Factory Presets"></select>
+    <button id="undoBtn" type="button" title="Undo (Cmd+Z)" disabled>↶</button>
+    <button id="redoBtn" type="button" title="Redo (Shift+Cmd+Z)" disabled>↷</button>
+    <button id="abBtn" type="button" title="Toggle A/B Compare">A</button>
+    <button id="resetBtn" type="button" title="Reset all knobs to Dry">Dry</button>
+    <span class="spacer"></span>
+    <select id="dubTargetSel" aria-label="Dub Target">
+      <option value="0">Target: Full Mix</option>
+      <option value="1">Target: Bass + Drums</option>
+      <option value="2">Target: Bass Only</option>
+      <option value="3">Target: No Vocals</option>
+    </select>
+    <button id="autoBtn" type="button">AUTO MODE</button>
+  </header>
+
+  <main class="knobs" id="knobsGrid"></main>
+
+  <section class="dub-bar" aria-label="DJ Dubstep Mode FX">
+    <span class="dub-bar-lbl">DUBSTEP FX</span>
+    <select id="dubStyleSel" title="Dubstep Audio Style">
+      <option value="0">Classic LP</option>
+      <option value="1">Vowel Yoi</option>
+      <option value="2">Riddim Comb</option>
+      <option value="3">Tearout Shift</option>
+      <option value="4">Neuro Notch</option>
+      <option value="5">Colour Chord</option>
+    </select>
+    <select id="dubShapeSel" title="Wobble Curve">
+      <option value="0">Sine</option>
+      <option value="1">Sharkfin</option>
+      <option value="2">Yoi Scoop</option>
+      <option value="3">Riddim Pluck</option>
+      <option value="4">Tearout Gun</option>
+      <option value="5">Saw Down</option>
+    </select>
+    <select id="dubFeelSel" title="Feel Lock">
+      <option value="0">Straight</option>
+      <option value="1">Triplet</option>
+      <option value="2">Dotted</option>
+      <option value="3">All</option>
+    </select>
+    <select id="dubDivSel" title="Wobble Rate">
+      <option value="0">1/1</option>
+      <option value="1">1/2</option>
+      <option value="2">1/4</option>
+      <option value="3">1/8</option>
+      <option value="4">1/16</option>
+    </select>
+    <label class="dub-mini">Disp<input id="dubDispRng" type="range" min="0" max="1" step="0.01" value="0"></label>
+    <label class="dub-mini">OTT<input id="dubOttRng" type="range" min="0" max="1" step="0.01" value="0"></label>
+    <label class="dub-mini">Metal<input id="dubMetalRng" type="range" min="0" max="1" step="0.01" value="0"></label>
+    <label class="dub-mini">Yoi<input id="dubCrushRng" type="range" min="0" max="1" step="0.01" value="0"></label>
+  </section>
+
+  <footer class="foot">
+    <span>6-Knob DJ FX Console · Drag vertically (Shift = fine) · Double-click to reset</span>
+    <span id="statusTxt">Hypno Suite · Native</span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  const P = {
+    PITCH: 0, DRIVE: 1, DRIVE_TONE: 2, DRIVE_CHORUS: 3, DRIVE_MIX: 4,
+    FILTER: 5, FILTER_MODE: 6, FILTER_RES: 7, FILTER_MIX: 8,
+    K4_MODE: 9, K4_AMOUNT: 10,
+    STUT_SYNC: 11, STUT_DIV: 12, STUT_TRIP: 13, STUT_MIX: 14,
+    DUB_DIV: 15, DUB_SUB: 16, DUB_GRIT: 17, DUB_RES: 18, DUB_MIX: 19,
+    PUMP_DIV: 24, PUMP_MIX: 25,
+    ECHO_DIV: 26, ECHO_FREE_MS: 27, ECHO_FB: 28, ECHO_MIX: 29,
+    WASH_DECAY: 30, WASH_SHIMMER: 31, WASH_MIX: 32,
+    AUTO_ON: 33, AUTO_FILTER: 34, AUTO_WASH: 35, AUTO_ECHO: 36, AUTO_KNOB4: 37, AUTO_DRIVE: 38,
+    DUB_TARGET: 39,
+    DUB_STYLE: 40, DUB_SHAPE: 41, DUB_FEEL: 42, DUB_DISP: 43, DUB_OTT: 44, DUB_METAL: 45, DUB_CRUSH: 46
+  };
+  const NUM_P = 47;
+
+  const DEFS = new Float32Array(NUM_P);
+  DEFS[P.DRIVE_TONE] = 0.6; DEFS[P.FILTER_MIX] = 1.0; DEFS[P.K4_AMOUNT] = 0.5;
+  DEFS[P.STUT_DIV] = 1; DEFS[P.DUB_DIV] = 2; DEFS[P.DUB_SUB] = 0.5; DEFS[P.DUB_GRIT] = 0.3;
+  DEFS[P.DUB_RES] = 0.4; DEFS[P.DUB_MIX] = 0.5; DEFS[P.PUMP_DIV] = 1; DEFS[P.ECHO_DIV] = 2;
+  DEFS[P.ECHO_FB] = 0.45; DEFS[P.WASH_DECAY] = 0.5;
+  DEFS[P.AUTO_FILTER] = 1; DEFS[P.AUTO_WASH] = 1; DEFS[P.AUTO_ECHO] = 1; DEFS[P.AUTO_KNOB4] = 1; DEFS[P.AUTO_DRIVE] = 1;
+
+  const state = new Float32Array(DEFS);
+  const abSlots = [new Float32Array(DEFS), new Float32Array(DEFS)];
+  let abIdx = 0;
+
+  /* 32-step Undo / Redo with userEdited baseline guard */
+  const undoStack = [{ snap: new Float32Array(DEFS), preset: '0' }];
+  let undoIdx = 0;
+  let userEdited = false;
+  function syncUndoBtns() {
+    const u = document.getElementById('undoBtn');
+    const r = document.getElementById('redoBtn');
+    if (u) u.disabled = undoIdx <= 0;
+    if (r) r.disabled = undoIdx >= undoStack.length - 1;
+  }
+  function pushUndo() {
+    userEdited = true;
+    const prev = undoStack[undoIdx] && undoStack[undoIdx].snap;
+    let same = prev && prev.length === state.length;
+    if (same) { for (let i = 0; i < state.length; i++) if (Math.abs(prev[i] - state[i]) > 1e-4) { same = false; break; } }
+    if (same) return;
+    undoStack.splice(undoIdx + 1);
+    const pSel = document.getElementById('presetSel');
+    undoStack.push({ snap: new Float32Array(state), preset: pSel ? pSel.value : '0' });
+    if (undoStack.length > 33) undoStack.shift();
+    undoIdx = undoStack.length - 1;
+    syncUndoBtns();
+  }
+  function applyUndoEntry(entry) {
+    if (!entry) return;
+    const snap = entry.snap;
+    for (let i = 0; i < Math.min(NUM_P, snap.length); i++) sendParam(i, snap[i]);
+    const pSel = document.getElementById('presetSel');
+    if (pSel && entry.preset != null) pSel.value = entry.preset;
+    syncUI();
+    syncUndoBtns();
+  }
+  function doUndo() { if (undoIdx > 0) { undoIdx--; applyUndoEntry(undoStack[undoIdx]); } }
+  function doRedo() { if (undoIdx < undoStack.length - 1) { undoIdx++; applyUndoEntry(undoStack[undoIdx]); } }
+
+  const PRESETS = [
+    { name: 'Init / Clean Bypass', vals: {} },
+    { name: 'Festival Washout', vals: { [P.FILTER]: 0.45, [P.FILTER_RES]: 0.35, [P.WASH_DECAY]: 0.85, [P.WASH_SHIMMER]: 0.55, [P.WASH_MIX]: 0.65, [P.ECHO_MIX]: 0.35, [P.ECHO_FB]: 0.6 } },
+    { name: 'Riddim Wobble', vals: { [P.K4_MODE]: 1, [P.K4_AMOUNT]: 0.82, [P.DUB_DIV]: 3, [P.DUB_SUB]: 0.72, [P.DUB_GRIT]: 0.55, [P.DUB_MIX]: 0.8, [P.DUB_TARGET]: 1 } },
+    { name: 'Dubstep: Vowel Yoi Talkbox', vals: { [P.K4_MODE]: 1, [P.K4_AMOUNT]: 0.88, [P.DUB_STYLE]: 1, [P.DUB_SHAPE]: 2, [P.DUB_DIV]: 3, [P.DUB_GRIT]: 0.62, [P.DUB_RES]: 0.72, [P.DUB_DISP]: 0.52, [P.DUB_OTT]: 0.68, [P.DUB_CRUSH]: 0.38, [P.DUB_MIX]: 0.9 } },
+    { name: 'Dubstep: Trench Riddim Comb', vals: { [P.K4_MODE]: 1, [P.K4_AMOUNT]: 0.90, [P.DUB_STYLE]: 2, [P.DUB_SHAPE]: 3, [P.DUB_DIV]: 2, [P.DUB_GRIT]: 0.58, [P.DUB_RES]: 0.78, [P.DUB_DISP]: 0.35, [P.DUB_OTT]: 0.72, [P.DUB_METAL]: 0.35, [P.DUB_MIX]: 0.92 } },
+    { name: 'Dubstep: Tearout Freq Shred', vals: { [P.K4_MODE]: 1, [P.K4_AMOUNT]: 0.94, [P.DUB_STYLE]: 3, [P.DUB_SHAPE]: 4, [P.DUB_DIV]: 3, [P.DUB_GRIT]: 0.82, [P.DUB_RES]: 0.68, [P.DUB_DISP]: 0.65, [P.DUB_OTT]: 0.85, [P.DUB_METAL]: 0.72, [P.DUB_MIX]: 0.95 } },
+    { name: 'Dubstep: Colour Bass Flip', vals: { [P.K4_MODE]: 1, [P.K4_AMOUNT]: 0.80, [P.DUB_STYLE]: 5, [P.DUB_SHAPE]: 1, [P.DUB_DIV]: 2, [P.DUB_GRIT]: 0.38, [P.DUB_RES]: 0.65, [P.DUB_DISP]: 0.45, [P.DUB_OTT]: 0.78, [P.DUB_MIX]: 0.88 } },
+    { name: 'Club Sidechain Pump', vals: { [P.K4_MODE]: 2, [P.K4_AMOUNT]: 0.78, [P.PUMP_DIV]: 1, [P.PUMP_MIX]: 0.85 } },
+    { name: 'Tape Dub Echo', vals: { [P.ECHO_DIV]: 1, [P.ECHO_FB]: 0.72, [P.ECHO_MIX]: 0.55, [P.DRIVE]: 0.25, [P.DRIVE_MIX]: 0.3 } },
+    { name: 'Acid Filter Sweep', vals: { [P.FILTER]: -0.35, [P.FILTER_MODE]: 0, [P.FILTER_RES]: 0.78, [P.FILTER_MIX]: 1.0, [P.DRIVE]: 0.4, [P.DRIVE_MIX]: 0.45 } },
+    { name: '1/16 Stutter Drop', vals: { [P.K4_MODE]: 0, [P.K4_AMOUNT]: 0.85, [P.STUT_SYNC]: 1, [P.STUT_DIV]: 3, [P.STUT_MIX]: 0.9 } },
+    { name: 'Hypnotic Pitch Dive (-5st)', vals: { [P.PITCH]: -5, [P.WASH_DECAY]: 0.7, [P.WASH_MIX]: 0.38 } },
+    { name: 'Analog Warmth', vals: { [P.DRIVE]: 0.32, [P.DRIVE_TONE]: 0.45, [P.DRIVE_CHORUS]: 0.25, [P.DRIVE_MIX]: 0.5 } },
+    { name: 'Half-Time Build', vals: { [P.FILTER]: 0.52, [P.WASH_DECAY]: 0.75, [P.WASH_MIX]: 0.5, [P.K4_MODE]: 0, [P.STUT_SYNC]: 1, [P.STUT_DIV]: 2, [P.STUT_MIX]: 0.5 } },
+    { name: 'Auto DJ Cruise', vals: { [P.AUTO_ON]: 1, [P.FILTER_RES]: 0.35, [P.WASH_DECAY]: 0.65, [P.ECHO_FB]: 0.52, [P.DRIVE_MIX]: 0.35 } },
+    { name: 'Nuclear Drop', vals: { [P.DRIVE]: 0.65, [P.DRIVE_MIX]: 0.6, [P.K4_MODE]: 1, [P.K4_AMOUNT]: 0.9, [P.DUB_DIV]: 4, [P.DUB_GRIT]: 0.7, [P.DUB_MIX]: 0.85, [P.WASH_MIX]: 0.25 } },
+  ];
+
+  function sendParam(id, val) {
+    state[id] = val;
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hypnotizer) {
+      window.webkit.messageHandlers.hypnotizer.postMessage({ type: 'set', id: id, value: val });
+    }
+  }
+
+  function applySnapshot(arr) {
+    for (let i = 0; i < NUM_P; i++) sendParam(i, arr[i]);
+    syncUI();
+  }
+
+  const STRIPS = [
+    { id: P.PITCH, name: 'Key Shift', min: -12, max: 12, step: 1, color: '#a78bfa', fmt: (v) => (v > 0 ? '+' : '') + Math.round(v) + ' st' },
+    { id: P.DRIVE, name: 'Drive', min: 0, max: 1, step: 0.01, color: '#f97316', autoId: P.AUTO_DRIVE, mixId: P.DRIVE_MIX, fmt: (v) => Math.round(v * 100) + '%' },
+    { id: P.FILTER, name: 'Filter', min: -1, max: 1, step: 0.01, color: '#38bdf8', autoId: P.AUTO_FILTER, modeId: P.FILTER_MODE, modes: ['Dual LP/HP', 'Band-Pass', 'Notch'], mixId: P.FILTER_RES, mixLbl: 'Res', fmt: (v) => (Math.abs(v) < 0.03 ? 'Center' : (v < 0 ? 'LP ' : 'HP ') + Math.round(Math.abs(v) * 100) + '%') },
+    { id: P.K4_AMOUNT, name: 'Rhythm', min: 0, max: 1, step: 0.01, color: '#f43f5e', autoId: P.AUTO_KNOB4, modeId: P.K4_MODE, modes: ['Stutter', 'Dubstep', 'Pump'], mixId: P.DUB_MIX, mixLbl: 'Mix', fmt: (v) => Math.round(v * 100) + '%' },
+    { id: P.ECHO_MIX, name: 'Echo', min: 0, max: 1, step: 0.01, color: '#10b981', autoId: P.AUTO_ECHO, modeId: P.ECHO_DIV, modes: ['1/4', '3/16', '1/8', '1/16'], mixId: P.ECHO_FB, mixLbl: 'Fdbk', fmt: (v) => Math.round(v * 100) + '%' },
+    { id: P.WASH_MIX, name: 'Wash', min: 0, max: 1, step: 0.01, color: '#eab308', autoId: P.AUTO_WASH, mixId: P.WASH_DECAY, mixLbl: 'Decay', fmt: (v) => Math.round(v * 100) + '%' },
+  ];
+
+  const uiRefs = [];
+
+  function arcPath(cx, cy, r, a0, a1) {
+    const rad = (d) => (d - 90) * Math.PI / 180;
+    const x0 = cx + r * Math.cos(rad(a0)), y0 = cy + r * Math.sin(rad(a0));
+    const x1 = cx + r * Math.cos(rad(a1)), y1 = cy + r * Math.sin(rad(a1));
+    const large = Math.abs(a1 - a0) > 180 ? 1 : 0;
+    return `M ${x0.toFixed(1)} ${y0.toFixed(1)} A ${r} ${r} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+  }
+
+  function build() {
+    const presetSel = document.getElementById('presetSel');
+    PRESETS.forEach((pr, idx) => {
+      const o = document.createElement('option');
+      o.value = String(idx); o.textContent = pr.name;
+      presetSel.appendChild(o);
+    });
+    presetSel.onchange = () => {
+      const pr = PRESETS[Number(presetSel.value)];
+      if (!pr) return;
+      const next = new Float32Array(DEFS);
+      Object.entries(pr.vals).forEach(([k, v]) => { next[Number(k)] = v; });
+      applySnapshot(next);
+      pushUndo();
+    };
+
+    document.getElementById('resetBtn').onclick = () => { presetSel.value = '0'; applySnapshot(DEFS); pushUndo(); };
+    const abBtn = document.getElementById('abBtn');
+    abBtn.onclick = () => {
+      abSlots[abIdx].set(state);
+      abIdx = 1 - abIdx;
+      abBtn.textContent = abIdx === 0 ? 'A' : 'B';
+      abBtn.classList.toggle('on', abIdx === 1);
+      applySnapshot(abSlots[abIdx]);
+      pushUndo();
+    };
+
+    const dubTarget = document.getElementById('dubTargetSel');
+    dubTarget.onchange = () => { sendParam(P.DUB_TARGET, Number(dubTarget.value)); pushUndo(); };
+    const bindDubSel = (id, pid) => {
+      const el = document.getElementById(id);
+      if (el) el.onchange = () => { sendParam(P.K4_MODE, 1); sendParam(pid, Number(el.value)); syncUI(); pushUndo(); };
+    };
+    const bindDubRng = (id, pid) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.oninput = () => { sendParam(P.K4_MODE, 1); sendParam(pid, Number(el.value)); syncUI(); };
+        el.onchange = () => pushUndo();
+      }
+    };
+    bindDubSel('dubStyleSel', P.DUB_STYLE);
+    bindDubSel('dubShapeSel', P.DUB_SHAPE);
+    bindDubSel('dubFeelSel', P.DUB_FEEL);
+    bindDubSel('dubDivSel', P.DUB_DIV);
+    bindDubRng('dubDispRng', P.DUB_DISP);
+    bindDubRng('dubOttRng', P.DUB_OTT);
+    bindDubRng('dubMetalRng', P.DUB_METAL);
+    bindDubRng('dubCrushRng', P.DUB_CRUSH);
+
+    const autoBtn = document.getElementById('autoBtn');
+    autoBtn.onclick = () => {
+      const next = state[P.AUTO_ON] > 0.5 ? 0 : 1;
+      sendParam(P.AUTO_ON, next);
+      syncUI();
+      pushUndo();
+    };
+
+    const grid = document.getElementById('knobsGrid');
+    STRIPS.forEach((s) => {
+      const card = document.createElement('div');
+      card.className = 'strip';
+      const hdr = document.createElement('div');
+      hdr.className = 'strip-hdr';
+      const nm = document.createElement('span');
+      nm.className = 'strip-name'; nm.textContent = s.name;
+      hdr.appendChild(nm);
+      let autoLed = null;
+      if (s.autoId != null) {
+        autoLed = document.createElement('button');
+        autoLed.type = 'button'; autoLed.className = 'auto-led'; autoLed.textContent = 'A';
+        autoLed.title = 'Include ' + s.name + ' in Auto Mode';
+        autoLed.onclick = () => { sendParam(s.autoId, state[s.autoId] > 0.5 ? 0 : 1); syncUI(); pushUndo(); };
+        hdr.appendChild(autoLed);
+      }
+      card.appendChild(hdr);
+
+      const kw = document.createElement('div');
+      kw.className = 'knob-wrap';
+      kw.innerHTML = `<svg class="knob-svg" viewBox="0 0 82 82">
+        <path d="${arcPath(41, 41, 32, -135, 135)}" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="5.5" stroke-linecap="round"/>
+        <path class="k-arc" d="" fill="none" stroke="${s.color}" stroke-width="5.5" stroke-linecap="round"/>
+        <circle cx="41" cy="41" r="24" fill="#181e2d" stroke="rgba(255,255,255,0.15)" stroke-width="1.5"/>
+        <line class="k-ptr" x1="41" y1="41" x2="41" y2="21" stroke="${s.color}" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>`;
+      const arcEl = kw.querySelector('.k-arc');
+      const ptrEl = kw.querySelector('.k-ptr');
+
+      kw.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        kw.setPointerCapture(e.pointerId);
+        const startY = e.clientY;
+        const startVal = state[s.id];
+        const move = (ev) => {
+          const sens = ev.shiftKey ? 450 : 150;
+          const delta = ((startY - ev.clientY) / sens) * (s.max - s.min);
+          let nv = Math.max(s.min, Math.min(s.max, startVal + delta));
+          if (s.step >= 1) nv = Math.round(nv);
+          sendParam(s.id, nv);
+          if (s.id === P.DRIVE && nv > 0.01 && state[P.DRIVE_MIX] < 0.05) sendParam(P.DRIVE_MIX, 0.7);
+          syncUI();
+        };
+        const up = () => {
+          kw.removeEventListener('pointermove', move);
+          kw.removeEventListener('pointerup', up);
+          kw.removeEventListener('pointercancel', up);
+          pushUndo();
+        };
+        kw.addEventListener('pointermove', move);
+        kw.addEventListener('pointerup', up);
+        kw.addEventListener('pointercancel', up);
+      });
+      kw.addEventListener('dblclick', () => { sendParam(s.id, DEFS[s.id]); syncUI(); pushUndo(); });
+      card.appendChild(kw);
+
+      const valEl = document.createElement('div');
+      valEl.className = 'knob-val';
+      card.appendChild(valEl);
+
+      const sub = document.createElement('div');
+      sub.className = 'sub';
+      let modeSel = null;
+      if (s.modeId != null) {
+        modeSel = document.createElement('select');
+        s.modes.forEach((m, mi) => {
+          const opt = document.createElement('option');
+          opt.value = String(mi); opt.textContent = m;
+          modeSel.appendChild(opt);
+        });
+        modeSel.onchange = () => { sendParam(s.modeId, Number(modeSel.value)); syncUI(); pushUndo(); };
+        const row = document.createElement('div'); row.className = 'sub-row'; row.appendChild(modeSel);
+        sub.appendChild(row);
+      }
+      let mixInp = null;
+      if (s.mixId != null) {
+        const row = document.createElement('div'); row.className = 'sub-row';
+        const lbl = document.createElement('span'); lbl.textContent = s.mixLbl || 'Mix';
+        mixInp = document.createElement('input');
+        mixInp.type = 'range'; mixInp.min = '0'; mixInp.max = s.mixId === P.ECHO_FB ? '0.95' : '1'; mixInp.step = '0.01';
+        mixInp.oninput = () => { sendParam(s.mixId, Number(mixInp.value)); };
+        mixInp.onchange = () => { pushUndo(); };
+        row.appendChild(lbl); row.appendChild(mixInp);
+        sub.appendChild(row);
+      }
+      card.appendChild(sub);
+      grid.appendChild(card);
+      uiRefs.push({ s, arcEl, ptrEl, valEl, autoLed, modeSel, mixInp });
+    });
+  }
+
+  function syncUI() {
+    document.getElementById('dubTargetSel').value = String(Math.round(state[P.DUB_TARGET]));
+    const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v); };
+    setV('dubStyleSel', Math.round(state[P.DUB_STYLE]));
+    setV('dubShapeSel', Math.round(state[P.DUB_SHAPE]));
+    setV('dubFeelSel', Math.round(state[P.DUB_FEEL]));
+    setV('dubDivSel', Math.round(state[P.DUB_DIV]));
+    setV('dubDispRng', state[P.DUB_DISP]);
+    setV('dubOttRng', state[P.DUB_OTT]);
+    setV('dubMetalRng', state[P.DUB_METAL]);
+    setV('dubCrushRng', state[P.DUB_CRUSH]);
+    const autoBtn = document.getElementById('autoBtn');
+    autoBtn.classList.toggle('auto-on', state[P.AUTO_ON] > 0.5);
+    uiRefs.forEach(({ s, arcEl, ptrEl, valEl, autoLed, modeSel, mixInp }) => {
+      const v = state[s.id];
+      const norm = Math.max(0, Math.min(1, (v - s.min) / (s.max - s.min)));
+      const deg = -135 + norm * 270;
+      const startDeg = s.min < 0 ? 0 : -135;
+      arcEl.setAttribute('d', Math.abs(deg - startDeg) < 1 ? '' : arcPath(41, 41, 32, Math.min(startDeg, deg), Math.max(startDeg, deg)));
+      ptrEl.setAttribute('transform', `rotate(${deg.toFixed(1)} 41 41)`);
+      valEl.textContent = s.fmt(v);
+      if (autoLed) autoLed.classList.toggle('on', state[s.autoId] > 0.5);
+      if (modeSel) modeSel.value = String(Math.round(state[s.modeId]));
+      if (mixInp) mixInp.value = String(state[s.mixId]);
+    });
+  }
+
+  window.__hxApplyState = (arr) => {
+    if (!Array.isArray(arr)) return;
+    for (let i = 0; i < Math.min(NUM_P, arr.length); i++) state[i] = Number(arr[i]) || 0;
+    if (!userEdited && undoStack.length <= 1) {
+      const pSel = document.getElementById('presetSel');
+      undoStack[0] = { snap: new Float32Array(state), preset: pSel ? pSel.value : '0' };
+      undoIdx = 0;
+      syncUndoBtns();
+    }
+    syncUI();
+  };
+
+  document.getElementById('undoBtn').addEventListener('click', doUndo);
+  document.getElementById('redoBtn').addEventListener('click', doRedo);
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 'z' || e.key === 'Z')) {
+      if (e.shiftKey && undoIdx < undoStack.length - 1) { e.preventDefault(); doRedo(); }
+      else if (!e.shiftKey && undoIdx > 0) { e.preventDefault(); doUndo(); }
+    }
+  });
+
+  build();
+  syncUI();
+  syncUndoBtns();
+})();
+</script>
+</body>
+</html>

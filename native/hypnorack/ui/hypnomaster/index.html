@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HypnoMaster — AI Mastering Console</title>
+<link rel="stylesheet" href="../shared/rack-hardware.css">
+</head>
+<body class="theme-master">
+<div class="rack-shell">
+  <div class="wood-cheek left"></div>
+  <div class="rack-ear"><div class="rack-screw"></div><div class="rack-screw"></div></div>
+
+  <div class="faceplate">
+    <div class="topbar">
+      <div class="brand-plate">
+        <span class="brand-name">HypnoMaster</span>
+        <span class="brand-sub">AI Mastering Console</span>
+      </div>
+      <div class="topbar-controls">
+        <div class="preset-bar" title="HypnoMaster Factory Presets">
+          <button id="preset-prev" class="preset-step" type="button">◀</button>
+          <select id="preset-select" class="preset-select"></select>
+          <button id="preset-next" class="preset-step" type="button">▶</button>
+        </div>
+        <select id="ai-target-select" class="hw-select" title="Master Listen Target Genre"></select>
+        <button id="ai-assist-btn" class="ai-btn"><span class="ai-orb"></span>Master Listen</button>
+        <button id="reset-btn" class="hw-btn">Init</button>
+        <button id="bypass-btn" class="hw-btn">Bypass</button>
+      </div>
+    </div>
+
+    <div class="upper-deck">
+      <div class="analog-bay">
+        <div id="vu-left-slot" style="flex:1;display:flex;"></div>
+        <div class="tube-bay">
+          <div class="tube-porthole">
+            <div id="tube-glow" class="tube-glow"></div>
+            <div class="tube-cage"></div>
+          </div>
+          <div class="tube-meta">
+            <span class="tube-title">KT88 MASTER</span>
+            <span class="tube-sub">ANALOG STAGE</span>
+            <span id="tube-read" class="tube-read">42% WARMTH</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="oled-frame">
+        <div class="oled-hud">
+          <div class="hud-group">
+            <div class="hud-stat"><span class="hud-k">SHORT</span><span id="hud-lufs" class="hud-v">-9.4 LUFS</span></div>
+            <div class="hud-stat"><span class="hud-k">PEAK</span><span id="hud-peak" class="hud-v warm">-1.0 dBTP</span></div>
+            <div class="hud-stat"><span class="hud-k">CORR</span><span id="hud-corr" class="hud-v good">+0.86</span></div>
+          </div>
+          <div class="hud-group">
+            <div class="hud-stat"><span class="hud-k">TOTAL GR</span><span id="hud-gr" class="hud-v warm">-2.4 dB</span></div>
+          </div>
+        </div>
+        <div class="oled-canvas-wrap">
+          <canvas id="oled-canvas" class="oled-canvas"></canvas>
+          <div id="ai-banner" class="ai-banner"><span class="ai-orb"></span>MASTER LISTEN ANALYZING SPECTRUM &amp; LUFS…</div>
+        </div>
+      </div>
+
+      <div class="analog-bay">
+        <div id="vu-right-slot" style="flex:1;display:flex;"></div>
+        <div class="tube-bay" style="flex-direction:column;justify-content:center;align-items:stretch;gap:4px;">
+          <div class="mini-bar-row"><span class="hud-k">S1 SHAVE</span><span id="s1-gr-val" style="color:var(--accent-2)">0.0 dB</span></div>
+          <div class="mini-bar-track"><div id="s1-gr-bar" class="mini-bar-fill s1" style="width:0%"></div></div>
+          <div class="mini-bar-row"><span class="hud-k">S2 LIMIT</span><span id="s2-gr-val" style="color:var(--accent)">0.0 dB</span></div>
+          <div class="mini-bar-track"><div id="s2-gr-bar" class="mini-bar-fill s2" style="width:0%"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="modules-grid" class="modules-grid"></div>
+  </div>
+
+  <div class="rack-ear"><div class="rack-screw"></div><div class="rack-screw"></div></div>
+  <div class="wood-cheek right"></div>
+</div>
+
+<script src="../shared/rack-hardware.js"></script>
+<script>
+HypnoRack.boot({
+  vuLeftLabel: 'MASTER OUT VU',
+  vuRightLabel: 'MAXIMIZER GR',
+  vuRightIsGR: true,
+  aiTargetParamId: 3,
+  aiTargets: ['EDM / Dubstep (-7.5 LUFS)', 'Pop / Radio (-9.0 LUFS)', 'Hip-Hop / Trap (-8.5 LUFS)', 'Warm Analog (-12 LUFS)', 'Acoustic (-13.5 LUFS)', 'Club Loud (-6.5 LUFS)'],
+  presets: [
+    {
+      category: 'Loud & Club Mastering',
+      items: [
+        { name: 'Default Init Master', values: {} },
+        { name: 'EDM / Dubstep Club (-7.5)', values: { 3:0, 5:2.4, 6:-1.4, 7:0.2, 8:1.2, 9:2.0, 10:2.2, 11:45, 12:35, 14:28, 15:3, 16:40, 18:-15, 19:2.6, 24:60, 25:114, 26:130, 27:115, 29:-8.0, 2:-0.5, 31:2 } },
+        { name: 'Festival Sub-Heavy (-6.5)', values: { 3:5, 5:3.2, 6:-1.8, 7:0.0, 8:1.0, 9:2.4, 10:2.6, 11:58, 12:42, 14:34, 15:3, 16:45, 18:-16, 19:3.0, 24:48, 25:116, 26:136, 27:125, 29:-9.5, 2:-0.4, 31:3, 32:2, 33:25 } },
+        { name: 'Dual-Stage 4x Loud Master (-6.5)', values: { 3:5, 5:2.6, 6:-1.5, 7:0.2, 8:1.4, 9:2.2, 10:2.2, 11:46, 12:36, 14:26, 15:3, 16:38, 18:-15, 19:2.6, 24:54, 25:114, 26:130, 27:115, 29:-8.5, 2:-0.5, 31:2, 32:2, 33:30 } },
+        { name: 'Bass Music Wide & Punchy', values: { 3:0, 5:2.8, 6:-1.6, 7:0.4, 8:1.5, 9:1.8, 10:3.0, 11:50, 12:30, 14:32, 15:0, 16:42, 18:-14, 19:2.8, 24:55, 25:122, 26:142, 27:120, 29:-7.5, 2:-0.6, 31:2 } },
+        { name: 'Drum & Bass Crisp Limiter', values: { 3:5, 5:2.0, 6:-1.2, 7:0.6, 8:1.8, 9:2.6, 10:2.0, 11:40, 12:38, 14:26, 15:3, 16:36, 18:-15, 19:2.5, 24:50, 25:110, 26:128, 27:110, 29:-8.5, 2:-0.5, 31:3, 32:2, 33:25 } }
+      ]
+    },
+    {
+      category: 'Modern Streaming',
+      items: [
+        { name: 'Modern Pop Radio (-9 LUFS)', values: { 3:1, 5:1.0, 6:-0.8, 7:0.4, 8:1.6, 9:2.2, 10:2.0, 11:20, 12:35, 14:22, 15:1, 16:38, 18:-15, 19:2.2, 24:75, 25:110, 26:124, 27:85, 29:-6.2, 2:-1.0, 31:1 } },
+        { name: 'Hip-Hop / Trap Heavy 808', values: { 3:2, 5:3.0, 6:-1.6, 7:-0.2, 8:1.0, 9:1.4, 10:1.6, 11:52, 12:32, 14:30, 15:0, 16:40, 18:-16, 19:2.8, 24:52, 25:108, 26:122, 27:115, 29:-7.2, 2:-0.8, 31:2 } },
+        { name: 'R&B Silky Gloss', values: { 3:1, 5:1.6, 6:-0.6, 7:0.2, 8:1.0, 9:2.6, 10:2.4, 11:24, 12:28, 14:28, 15:0, 16:42, 18:-14, 19:2.0, 24:72, 25:112, 26:128, 27:80, 29:-5.5, 2:-1.0, 31:0 } },
+        { name: 'Modern Rock Wall', values: { 3:1, 5:1.2, 6:-1.0, 7:1.2, 8:1.8, 9:1.4, 10:1.5, 11:22, 12:36, 14:35, 15:1, 16:45, 18:-16, 19:2.6, 24:80, 25:112, 26:118, 27:90, 29:-6.8, 2:-0.8, 31:2 } }
+      ]
+    },
+    {
+      category: 'Analog & Warmth',
+      items: [
+        { name: 'Vintage KT88 Tube Glue', values: { 3:3, 5:1.6, 6:0.6, 7:0.2, 8:-0.4, 9:1.0, 10:1.2, 11:18, 12:20, 14:46, 15:0, 16:52, 18:-14, 19:1.9, 24:85, 25:106, 26:114, 27:70, 29:-3.8, 2:-1.0, 31:0 } },
+        { name: 'Analog Tape Console', values: { 3:3, 5:1.4, 6:0.4, 7:0.0, 8:-0.2, 9:0.8, 10:0.8, 11:16, 12:18, 14:42, 15:1, 16:55, 18:-13, 19:1.8, 24:88, 25:104, 26:110, 27:65, 29:-4.0, 2:-1.0, 31:0 } },
+        { name: 'Lo-Fi Warm Vinyl Master', values: { 3:3, 5:2.0, 6:1.0, 7:0.4, 8:-1.4, 9:-1.8, 10:0.4, 11:12, 12:15, 14:55, 15:2, 16:60, 18:-16, 19:2.4, 24:75, 25:108, 26:104, 27:90, 29:-4.5, 2:-1.0, 31:0 } },
+        { name: 'Acoustic & Organic (-13.5)', values: { 3:4, 5:0.2, 6:-0.4, 7:0.3, 8:0.6, 9:1.4, 10:1.0, 11:8, 12:18, 14:16, 15:1, 16:28, 18:-12, 19:1.5, 24:92, 25:104, 26:108, 27:55, 29:-2.5, 2:-1.0, 31:0 } }
+      ]
+    },
+    {
+      category: 'Surgical & Utility',
+      items: [
+        { name: 'All-Purpose Clean Polish', values: { 3:1, 5:0.8, 6:-0.8, 7:0.2, 8:0.8, 9:1.2, 10:1.2, 11:15, 12:30, 14:15, 15:1, 16:30, 18:-14, 19:2.0, 24:80, 25:106, 26:116, 27:85, 29:-4.5, 2:-1.0, 31:1 } },
+        { name: 'De-Mud & Open Air', values: { 3:1, 5:0.4, 6:-2.6, 7:0.4, 8:1.4, 9:2.8, 10:2.2, 11:20, 12:45, 14:18, 15:3, 16:30, 18:-14, 19:2.0, 24:75, 25:108, 26:124, 27:95, 29:-4.0, 2:-1.0, 31:1 } },
+        { name: 'Mid/Side Width Enhancer', values: { 3:1, 5:0.0, 6:0.0, 7:0.0, 8:0.4, 9:1.2, 10:3.8, 11:0, 12:0, 13:0, 17:0, 23:1, 24:55, 25:124, 26:152, 27:110, 28:1, 29:-2.0, 2:-1.0, 31:1 } },
+        { name: 'Transparent True-Peak Limiter', values: { 4:0, 11:0, 12:0, 13:0, 17:0, 23:0, 28:1, 29:-5.0, 2:-1.0, 30:55, 31:1 } }
+      ]
+    }
+  ],
+  defaults: [
+    0, 0, -1.0, 0,
+    1, 0, 0, 0, 0, 0, 0,
+    0, 0,
+    1, 18, 0, 35,
+    1, -14, 2.2, 18, 140, 55,
+    1, 85, 105, 115, 90,
+    1, -4.0, 60, 1,
+    0, 0,
+    0
+  ],
+  gridCols: '1.30fr 1fr 1fr 0.95fr 1.35fr',
+  eqDbSpan: 10,
+  eqYScale: 0.38,
+  eqNodes: [
+    { id: 5, hz: 65,    min: -8, max: 8, def: 0, label: 'Low' },
+    { id: 6, hz: 250,   min: -8, max: 8, def: 0, label: 'LoMid' },
+    { id: 7, hz: 1200,  min: -8, max: 8, def: 0, label: 'Mid' },
+    { id: 8, hz: 4500,  min: -8, max: 8, def: 0, label: 'Pres' },
+    { id: 9, hz: 11000, min: -8, max: 8, def: 0, label: 'Air' }
+  ],
+  modules: [
+    {
+      title: 'Mastering EQ · M/S',
+      powerId: 4,
+      knobs: [
+        { id: 5,  label: 'Low 65Hz',  min: -8, max: 8, def: 0, unit: 'dB', style: 'bakelite' },
+        { id: 6,  label: 'LoMid 250', min: -8, max: 8, def: 0, unit: 'dB', style: 'bakelite' },
+        { id: 7,  label: 'Mid 1.2k',  min: -8, max: 8, def: 0, unit: 'dB', style: 'bakelite' },
+        { id: 8,  label: 'Pres 4.5k', min: -8, max: 8, def: 0, unit: 'dB', style: 'bakelite' },
+        { id: 9,  label: 'Air 11k',   min: -8, max: 8, def: 0, unit: 'dB', style: 'gold' },
+        { id: 10, label: 'Side Air',  min: -4, max: 6, def: 0, unit: 'dB' }
+      ],
+      modes: { id: 34, labels: ['Digital', 'Analog Curve'] }
+    },
+    {
+      title: 'Low Focus & Exciter',
+      powerId: 13,
+      knobs: [
+        { id: 11, label: 'Low Focus',  min: 0, max: 100, def: 0,  unit: '%' },
+        { id: 12, label: 'Stabilizer', min: 0, max: 100, def: 0,  unit: '%', style: 'gold' },
+        { id: 14, label: 'Exc Drive',  min: 0, max: 100, def: 18, unit: '%' },
+        { id: 16, label: 'Exc Mix',    min: 0, max: 100, def: 35, unit: '%' }
+      ],
+      modes: { id: 15, labels: ['Tube', 'Tape', 'Warm', 'Crisp'] }
+    },
+    {
+      title: '4-Band Dynamics',
+      powerId: 17,
+      knobs: [
+        { id: 18, label: 'Thresh',  min: -36, max: 0,   def: -14, unit: 'dB' },
+        { id: 19, label: 'Ratio',   min: 1,   max: 8,   def: 2.2, unit: ':1', dec: 1 },
+        { id: 20, label: 'Attack',  min: 1,   max: 80,  def: 18,  unit: 'ms' },
+        { id: 21, label: 'Release', min: 25,  max: 500, def: 140, unit: 'ms' },
+        { id: 22, label: 'Mix',     min: 0,   max: 100, def: 55,  unit: '%' }
+      ]
+    },
+    {
+      title: 'Stereo Imager',
+      powerId: 23,
+      knobs: [
+        { id: 24, label: 'Low W',    min: 0,  max: 150, def: 85,  unit: '%' },
+        { id: 25, label: 'Mid W',    min: 0,  max: 180, def: 105, unit: '%' },
+        { id: 26, label: 'High W',   min: 0,  max: 200, def: 115, unit: '%' },
+        { id: 27, label: 'Mono Hz',  min: 20, max: 220, def: 90,  unit: 'Hz' }
+      ]
+    },
+    {
+      title: 'Dual-Stage Maximizer',
+      powerId: 28,
+      knobs: [
+        { id: 29, label: 'Threshold',  min: -20, max: 0,   def: -4.0, unit: 'dB', style: 'gold', lg: true },
+        { id: 33, label: 'Peak Shave', min: 0,   max: 100, def: 0,    unit: '%',  style: 'gold' },
+        { id: 2,  label: 'Ceiling',    min: -6,  max: 0,   def: -1.0, unit: 'dB', dec: 1 },
+        { id: 30, label: 'Release',    min: 10,  max: 250, def: 60,   unit: 'ms' },
+        { id: 1,  label: 'In Trim',    min: -12, max: 12,  def: 0,    unit: 'dB' }
+      ],
+      modes:  { id: 31, labels: ['Analog', 'Bal', 'Modern', 'Crisp'] },
+      modes2: { id: 32, labels: ['Pre: Off', '4x Soft Clip', '4x Fast Trans'] }
+    }
+  ],
+  onTick(st, tick) {
+    const s1 = Math.abs(tick.grS1 || 0);
+    const s2 = Math.abs(tick.grS2 !== undefined ? tick.grS2 : (tick.grM || 0));
+    const elS1V = document.getElementById('s1-gr-val');
+    const elS1B = document.getElementById('s1-gr-bar');
+    const elS2V = document.getElementById('s2-gr-val');
+    const elS2B = document.getElementById('s2-gr-bar');
+    if (elS1V) elS1V.textContent = (st[32] > 0.5 && st[33] > 0.5) ? `-${s1.toFixed(1)} dB` : 'BYP';
+    if (elS1B) elS1B.style.width = `${Math.min(100, (s1 / 8) * 100).toFixed(1)}%`;
+    if (elS2V) elS2V.textContent = st[28] > 0.5 ? `-${s2.toFixed(1)} dB` : 'BYP';
+    if (elS2B) elS2B.style.width = `${Math.min(100, (s2 / 12) * 100).toFixed(1)}%`;
+  },
+  demoAiPreset(g, cur) {
+    const s = cur.slice();
+    const list = [
+      [2.2,-1.2,0.0,1.0,1.8,2.0, 42,35, 28,3,40, -15,2.5, 65,112,128,110, -7.5,-0.5,1],
+      [1.0,-0.8,0.4,1.5,2.0,2.2, 18,35, 26,1,40, -15,2.2, 75,110,125,85,  -6.0,-1.0,1],
+      [2.8,-1.5,-0.2,0.8,1.2,1.6,45,35, 30,0,42, -16,2.8, 55,108,122,115, -7.0,-0.8,2],
+      [1.4,0.5,0.2,-0.5,0.8,1.0, 15,25, 42,0,45, -14,1.8, 85,105,112,70,  -3.5,-1.0,0],
+      [0.2,-0.4,0.3,0.6,1.4,1.0, 10,20, 16,1,30, -14,1.6, 90,104,110,65,  -3.0,-1.0,0],
+      [2.6,-1.6,0.2,1.2,2.2,2.4, 48,40, 34,3,45, -16,3.0, 50,115,134,120, -9.5,-0.4,3]
+    ];
+    const presets = list[g] || list[0];
+    s[4]=1; s[13]=1; s[17]=1; s[23]=1; s[28]=1;
+    s[5]=presets[0]; s[6]=presets[1]; s[7]=presets[2]; s[8]=presets[3]; s[9]=presets[4]; s[10]=presets[5];
+    s[11]=presets[6]; s[12]=presets[7]; s[14]=presets[8]; s[15]=presets[9]; s[16]=presets[10];
+    s[18]=presets[11]; s[19]=presets[12]; s[24]=presets[13]; s[25]=presets[14]; s[26]=presets[15]; s[27]=presets[16];
+    s[29]=presets[17]; s[2]=presets[18]; s[31]=presets[19];
+    return s;
+  },
+  drawOverlay(ctx, W, H, st, tick, accent, accent2, phase, helpers) {
+    /* Draw glowing interactive Mastering EQ Curve at exact log-Hz positions */
+    const active = st[0] <= 0.5 && st[4] > 0.5;
+    const freqToX = helpers.freqToX;
+    const nodes = [
+      { id: 5, hz: 65,    g: st[5] },
+      { id: 6, hz: 250,   g: st[6] },
+      { id: 7, hz: 1200,  g: st[7] },
+      { id: 8, hz: 4500,  g: st[8] },
+      { id: 9, hz: 11000, g: st[9] }
+    ];
+    const pts = nodes.map(n => [freqToX(n.hz, W) / W, n.g, n.id]);
+    ctx.save();
+    ctx.globalAlpha = active ? 1.0 : 0.28;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 4) {
+      const u = x / W;
+      let db = 0;
+      pts.forEach(([px, g]) => {
+        const d = (u - px) / 0.13;
+        db += g * Math.exp(-d * d);
+      });
+      const y = H * 0.5 - (db / 10) * (H * 0.38);
+      if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = accent2;
+    ctx.lineWidth = 2.2;
+    ctx.shadowColor = accent2;
+    ctx.shadowBlur = active ? 10 : 0;
+    ctx.stroke();
+
+    /* Draw draggable EQ band nodes */
+    const actId = (helpers.draggedNode || helpers.hoveredNode || {}).id;
+    pts.forEach(([px, g, id]) => {
+      const x = px * W;
+      const y = H * 0.5 - (g / 10) * (H * 0.38);
+      const isHot = id === actId;
+      ctx.beginPath();
+      ctx.arc(x, y, isHot ? 6.5 : 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = isHot ? accent2 : '#090c12';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = isHot ? '#ffffff' : accent2;
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+});
+</script>
+</body>
+</html>

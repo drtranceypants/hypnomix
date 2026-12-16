@@ -488,6 +488,8 @@ The engine's source is public at https://github.com/drtranceypants/hypnomix-daw.
 
 **The easy way: download an installer.** Every installer carries its own Python, ffmpeg and Rubber Band (the official GPL program, run on its own; its licence and source are in the app's `licenses/rubberband` folder and attached to every release), so there is nothing else to set up.
 
+**HypnoMix's own plug-ins come inside the app.** HypnoBass, HypnoBoard, HypnoHarmony, HypnoJam, HypnoMaster, HypnoChannel, HypnoVocal, HypnoBalance and The Hypnotizer (CLAP, VST3 and, on a Mac, Audio Unit; source in [`native/`](native/)) are inside every installer. The first time the app opens after Setup it asks **Install the HypnoMix plug-ins (recommended)**: **Install all**, **Install chosen** or **Not now** (the same list is in Setup, Extras). They are copied into your own plug-in folders, so no password is needed, and anything with the same name is saved to `~/.hypnomix/plugin-backups/` first. Restart your music program afterwards so it finds them. HypnoJam's AI engine and model (about 25 GB) is not in the installer: it is an optional download in the same list. To build them yourself: `tools/build_native_plugins.sh` (Mac) or `tools\build_native_plugins.ps1` (Windows).
+
 | platform | **HypnoDAW** (Full Free Desktop DAW) | **HypnoMix** (Plugin Suite & DAW Companion, pure MIT) |
 |---|---|---|
 | Mac with Apple silicon (M1 and later) | [Hypnomix-mac-arm64.dmg](https://github.com/drtranceypants/hypnomix/releases/latest/download/Hypnomix-mac-arm64.dmg) (macOS 13+) | [Hypnomix-Standalone-mac-arm64.dmg](https://github.com/drtranceypants/hypnomix/releases/latest/download/Hypnomix-Standalone-mac-arm64.dmg) (macOS 12+) |

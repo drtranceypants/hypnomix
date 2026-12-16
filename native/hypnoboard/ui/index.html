@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HypnoBoard</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="pedals.css">
+</head>
+<body>
+<!-- Shared gradients for knobs, plugs and footswitches (referenced via url(#id) from CSS). -->
+<svg class="hb-defs" width="2" height="2" aria-hidden="true" focusable="false">
+  <defs>
+    <radialGradient id="hbChrome" cx="38%" cy="32%" r="75%">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.35" stop-color="#d7dbe2"/>
+      <stop offset="0.7" stop-color="#7d838d"/><stop offset="1" stop-color="#3a3e45"/>
+    </radialGradient>
+    <linearGradient id="hbAlu" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4f6f8"/><stop offset="0.45" stop-color="#b9bec6"/>
+      <stop offset="0.55" stop-color="#d9dde2"/><stop offset="1" stop-color="#7b8089"/>
+    </linearGradient>
+    <radialGradient id="hbAluTop" cx="40%" cy="35%" r="80%">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.6" stop-color="#c9ced5"/><stop offset="1" stop-color="#9aa0a8"/>
+    </radialGradient>
+    <radialGradient id="hbKnobBlack" cx="38%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#4a4d53"/><stop offset="0.5" stop-color="#1c1d20"/><stop offset="1" stop-color="#050506"/>
+    </radialGradient>
+    <radialGradient id="hbKnobSilver" cx="38%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.5" stop-color="#b8bcc3"/><stop offset="1" stop-color="#5d6168"/>
+    </radialGradient>
+    <radialGradient id="hbCream" cx="38%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#fffbe9"/><stop offset="0.6" stop-color="#eadfb8"/><stop offset="1" stop-color="#a99a6c"/>
+    </radialGradient>
+    <radialGradient id="hbGold" cx="38%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#fff3c0"/><stop offset="0.45" stop-color="#e3b44a"/><stop offset="1" stop-color="#7a5413"/>
+    </radialGradient>
+    <radialGradient id="hbAnod" cx="38%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#5d6672"/><stop offset="0.5" stop-color="#262b33"/><stop offset="1" stop-color="#0c0e12"/>
+    </radialGradient>
+    <radialGradient id="hbBarrel" cx="38%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#b58457"/><stop offset="0.55" stop-color="#6e4122"/><stop offset="1" stop-color="#341b0b"/>
+    </radialGradient>
+    <radialGradient id="hbIvory" cx="38%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#fffdf4"/><stop offset="0.55" stop-color="#f1e8cf"/><stop offset="1" stop-color="#b9ab84"/>
+    </radialGradient>
+    <radialGradient id="hbBakelite" cx="38%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#9a5a2e"/><stop offset="0.5" stop-color="#5a2e14"/><stop offset="1" stop-color="#2a1206"/>
+    </radialGradient>
+    <radialGradient id="hbCone" cx="42%" cy="38%" r="70%">
+      <stop offset="0" stop-color="#3a3c40"/><stop offset="0.55" stop-color="#1c1d20"/><stop offset="1" stop-color="#0a0a0b"/>
+    </radialGradient>
+    <linearGradient id="hbPlugMetal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f3f5f8"/><stop offset="0.4" stop-color="#a7adb6"/>
+      <stop offset="0.6" stop-color="#d7dbe1"/><stop offset="1" stop-color="#5b6068"/>
+    </linearGradient>
+    <linearGradient id="hbPlugGold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff0b8"/><stop offset="0.45" stop-color="#c99a32"/><stop offset="1" stop-color="#6e4c10"/>
+    </linearGradient>
+    <filter id="hbCableShadow" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur stdDeviation="2.2"/>
+    </filter>
+  </defs>
+</svg>
+
+<div class="hb-app" id="hbApp">
+  <header class="hb-rail" id="hbRail">
+    <div class="hb-badge" title="HypnoBoard — free pedalboard">
+      <svg class="hb-logo" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+        <circle cx="10" cy="10" r="9" fill="none" stroke="url(#hbGold)" stroke-width="1.6"/>
+        <path d="M10 10 m0 -1.2 a1.2 1.2 0 1 1 -1.2 1.2 a2.6 2.6 0 0 1 2.6 -2.6 a4 4 0 0 1 4 4 a5.4 5.4 0 0 1 -5.4 5.4 a6.8 6.8 0 0 1 -6.8 -6.8" fill="none" stroke="#c77dff" stroke-width="1.4" stroke-linecap="round"/>
+      </svg>
+      <span class="hb-badge-text">Hypno<b>Board</b></span>
+    </div>
+
+    <div class="hb-group hb-preset" role="group" aria-label="Board preset">
+      <button class="hb-btn hb-icon-btn" id="hbPresetPrev" aria-label="Previous board preset" aria-keyshortcuts="[" title="Previous preset ( [ )">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M6.5 1.5 3 5l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button class="hb-btn hb-preset-name" id="hbPresetBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="hbPresetBrowser" aria-keyshortcuts="Meta+K Control+K /" title="Browse board presets">
+        <span id="hbPresetName">Hypno Classic Rig</span>
+        <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button class="hb-btn hb-icon-btn" id="hbPresetNext" aria-label="Next board preset" aria-keyshortcuts="]" title="Next preset ( ] )">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 1.5 7 5 3.5 8.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+
+    <div class="hb-seg hb-ab" id="hbAB" role="radiogroup" aria-label="A/B rig compare">
+      <button class="hb-seg-btn" type="button" role="radio" data-ab="A" aria-checked="true" title="Rig A. Click to switch, Shift-click to store the current board in A">A</button>
+      <button class="hb-seg-btn" type="button" role="radio" data-ab="B" aria-checked="false" title="Rig B. Click to switch, Shift-click to store the current board in B">B</button>
+    </div>
+
+    <div class="hb-seg hb-undo-seg" id="hbUndoSeg" role="group" aria-label="Board Undo and Redo">
+      <button class="hb-seg-btn" type="button" id="hbUndoBtn" disabled aria-label="Undo board change" title="Undo board change (⌘Z)">↶</button>
+      <button class="hb-seg-btn" type="button" id="hbRedoBtn" disabled aria-label="Redo board change" title="Redo board change (⇧⌘Z)">↷</button>
+    </div>
+
+    <label class="hb-pickup" id="hbPickup" title="Guitar / pickup input voicing">
+      <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><rect x="2" y="4.2" width="10" height="5.6" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4.6" cy="7" r=".85" fill="currentColor"/><circle cx="7" cy="7" r=".85" fill="currentColor"/><circle cx="9.4" cy="7" r=".85" fill="currentColor"/></svg>
+      <select id="hbPickupSelect" aria-label="Pickup input voicing"></select>
+    </label>
+
+    <button class="hb-btn hb-vault-btn" id="hbVaultBtn" aria-expanded="false" aria-controls="hbVault" title="Open the Pedal Vault">
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span class="hb-l-long">Add Pedal</span><span class="hb-l-short">Pedal</span>
+      <span class="hb-count" id="hbCount">0/12</span>
+    </button>
+
+    <button class="hb-pill hb-latency" id="hbLatency" title="Live mode: zero added latency. Click for Studio HQ oversampling.">
+      <i class="hb-dot"></i><span id="hbLatencyText">0.0 ms LIVE</span>
+    </button>
+
+    <div class="hb-group hb-io" aria-label="Input and output meters">
+      <div class="hb-meter" id="hbMeterIn" title="Input level">
+        <span class="hb-meter-label">IN</span>
+        <span class="hb-meter-bars"><i class="hb-bar"><b></b></i><i class="hb-bar"><b></b></i></span>
+      </div>
+      <button class="hb-tuner" id="hbTuner" type="button" aria-expanded="false" aria-controls="hbTunerPop" aria-label="Chromatic tuner" title="Chromatic tuner. Click for the large tuner and mute">
+        <span class="hb-tuner-note" id="hbTunerNote">--</span>
+        <span class="hb-tuner-scale"><i class="hb-tuner-needle" id="hbTunerNeedle"></i></span>
+        <span class="hb-tuner-cents" id="hbTunerCents">&nbsp;</span>
+      </button>
+      <div class="hb-meter" id="hbMeterOut" title="Output level">
+        <span class="hb-meter-label">OUT</span>
+        <span class="hb-meter-bars"><i class="hb-bar"><b></b></i><i class="hb-bar"><b></b></i></span>
+      </div>
+    </div>
+
+    <div class="hb-seg" id="hbFlow" role="radiogroup" aria-label="Signal flow">
+      <button class="hb-seg-btn" role="radio" data-flow="serial" aria-checked="true" title="Row 1 feeds Row 2">
+        <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1 3h11M12 3c1.5 0 1.5 6 0 6H2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span class="hb-l-long">2-Row Serial</span><span class="hb-l-short">Serial</span>
+      </button>
+      <button class="hb-seg-btn" role="radio" data-flow="parallel" aria-checked="false" title="Row 1 and Row 2 run side by side, then blend">
+        <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1 6h2M3 6c1 0 1-3 2-3h4c1 0 1 3 2 3M3 6c1 0 1 3 2 3h4c1 0 1-3 2-3M11 6h2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span class="hb-l-long">Parallel Split</span><span class="hb-l-short">Parallel</span>
+      </button>
+    </div>
+
+    <button class="hb-btn hb-bypass-all" id="hbBypassAll" aria-pressed="false" title="Bypass every pedal">
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v4.5M3.2 3a4.2 4.2 0 1 0 5.6 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span>Bypass All</span>
+    </button>
+
+    <div class="hb-group hb-master" aria-label="Master">
+      <div class="hb-rknob" id="hbMix" data-key="mix" role="slider" tabindex="0" aria-label="Master mix" aria-valuemin="0" aria-valuemax="100">
+        <svg width="22" height="22" viewBox="0 0 40 40" aria-hidden="true">
+          <circle class="r-track" cx="20" cy="20" r="16"/>
+          <path class="r-arc" d=""/>
+          <circle class="r-body" cx="20" cy="20" r="11"/>
+          <line class="r-ptr" x1="20" y1="20" x2="20" y2="10"/>
+        </svg>
+        <span class="hb-rknob-text"><em>MIX</em><b id="hbMixVal">100%</b></span>
+      </div>
+      <div class="hb-rknob" id="hbLevel" data-key="level" role="slider" tabindex="0" aria-label="Master level" aria-valuemin="-24" aria-valuemax="12">
+        <svg width="22" height="22" viewBox="0 0 40 40" aria-hidden="true">
+          <circle class="r-track" cx="20" cy="20" r="16"/>
+          <path class="r-arc" d=""/>
+          <circle class="r-body" cx="20" cy="20" r="11"/>
+          <line class="r-ptr" x1="20" y1="20" x2="20" y2="10"/>
+        </svg>
+        <span class="hb-rknob-text"><em>LEVEL</em><b id="hbLevelVal">0.0 dB</b></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="hb-stage" id="hbStage">
+    <div class="hb-wrap" id="hbWrap">
+      <aside class="hb-cheek hb-cheek-l" aria-label="Input jacks">
+        <div class="hb-jackbay" id="hbJackInA"><i class="hb-jack-hole"></i><span>IN</span></div>
+        <div class="hb-jackbay" id="hbJackInB"><i class="hb-jack-hole"></i><span>IN B</span></div>
+      </aside>
+      <section class="hb-deck" id="hbDeck" aria-label="Pedalboard">
+        <div class="hb-row" data-row="0" id="hbRow0" aria-label="Row 1"></div>
+        <div class="hb-gutter" aria-hidden="true"></div>
+        <div class="hb-row" data-row="1" id="hbRow1" aria-label="Row 2"></div>
+        <div class="hb-power" aria-label="Isolated power supply">
+          <span class="hb-power-label">ISO-12 POWER</span>
+          <span class="hb-power-leds" id="hbPowerLeds"></span>
+          <span class="hb-power-label hb-power-v">9V · 12V · 18V</span>
+        </div>
+      </section>
+      <aside class="hb-cheek hb-cheek-r" aria-label="Output jacks">
+        <div class="hb-jackbay" id="hbJackOutA"><i class="hb-jack-hole"></i><span>OUT A</span></div>
+        <div class="hb-jackbay" id="hbJackOutB"><i class="hb-jack-hole"></i><span>OUT</span></div>
+      </aside>
+      <svg class="hb-cables" id="hbCables" width="10" height="10" aria-hidden="true"></svg>
+    </div>
+
+    <div class="hb-vault" id="hbVault" role="dialog" aria-label="Pedal Vault" aria-hidden="true">
+      <div class="hb-vault-head">
+        <span class="hb-vault-title">Pedal Vault</span>
+        <label class="hb-vault-search">
+          <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><circle cx="5" cy="5" r="3.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m7.8 7.8 2.8 2.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <input id="hbVaultSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Search blocks" aria-label="Search the Pedal Vault">
+        </label>
+        <div class="hb-chips" id="hbVaultCats" role="tablist" aria-label="Pedal categories"></div>
+        <div class="hb-seg hb-seg-sm" id="hbVaultRow" role="radiogroup" aria-label="Add to row">
+          <button class="hb-seg-btn" role="radio" data-row="0" aria-checked="true">Row 1</button>
+          <button class="hb-seg-btn" role="radio" data-row="1" aria-checked="false">Row 2</button>
+        </div>
+        <button class="hb-btn hb-icon-btn" id="hbVaultClose" aria-label="Close Pedal Vault">
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2 2 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="hb-vault-strip" id="hbVaultStrip"></div>
+    </div>
+  </main>
+
+  <div class="hb-browser" id="hbPresetBrowser" role="dialog" aria-label="Preset Browser" hidden>
+    <div class="hb-pb-head">
+      <label class="hb-pb-search">
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="5" cy="5" r="3.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m7.8 7.8 2.8 2.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <input id="hbPresetSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Search presets, amps, pedals, pickups" aria-label="Search presets">
+      </label>
+      <button class="hb-btn hb-pb-favbtn" id="hbPbFav" type="button" aria-pressed="false" title="Show only your favorite presets">
+        <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 .9l1.55 3.2 3.5.48-2.55 2.44.62 3.48L6 8.85 2.88 10.5l.62-3.48L.95 4.58l3.5-.48z" fill="currentColor"/></svg>
+        <span>Favorites</span><b id="hbPbFavN">0</b>
+      </button>
+      <span class="hb-pb-count" id="hbPbCount"></span>
+      <button class="hb-btn hb-icon-btn" id="hbPbClose" type="button" aria-label="Close Preset Browser">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2 2 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="hb-pb-tabs" id="hbPbTabs" role="tablist" aria-label="Preset categories"></div>
+    <div class="hb-pb-list" id="hbPbList" role="listbox" aria-label="Board presets"></div>
+    <div class="hb-pb-json" id="hbPbJson" hidden>
+      <textarea id="hbPbJsonText" spellcheck="false" autocomplete="off" aria-label="Board JSON" placeholder="Paste board JSON here, then press Load"></textarea>
+      <div class="hb-pb-json-acts">
+        <button class="hb-btn hb-pb-act" id="hbPbCopy" type="button" title="Copy the JSON to the clipboard">Copy</button>
+        <button class="hb-btn hb-pb-act" id="hbPbFile" type="button" title="Open a board .json file">Open File</button>
+        <button class="hb-btn hb-pb-act hb-pb-primary" id="hbPbLoadJson" type="button" title="Load this JSON onto the board and keep it as a User preset">Load</button>
+      </div>
+    </div>
+    <div class="hb-pb-foot" id="hbPbFoot">
+      <button class="hb-btn hb-pb-act hb-pb-inspire" id="hbInspire" type="button" title="Inspire Me: build a fresh, musical rig (pickup, drive, amp, modulation, delay / reverb)">
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3.9" cy="3.9" r="1" fill="currentColor"/><circle cx="8.1" cy="3.9" r="1" fill="currentColor"/><circle cx="6" cy="6" r="1" fill="currentColor"/><circle cx="3.9" cy="8.1" r="1" fill="currentColor"/><circle cx="8.1" cy="8.1" r="1" fill="currentColor"/></svg>
+        <span>Inspire Me</span>
+      </button>
+      <label class="hb-pb-save">
+        <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1.5h6.6L10.5 3.4v7.1H2z M4 1.5v3h4v-3 M3.8 10.5V7.2h4.4v3.3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
+        <input id="hbUserName" type="text" maxlength="40" spellcheck="false" autocomplete="off" placeholder="Name this board" aria-label="User preset name">
+      </label>
+      <button class="hb-btn hb-pb-act hb-pb-primary" id="hbUserSave" type="button" title="Save the board, pickup and amp / cab settings as a User preset">Save</button>
+      <button class="hb-btn hb-pb-act" id="hbPbExport" type="button" title="Copy this board as JSON">Export</button>
+      <button class="hb-btn hb-pb-act" id="hbPbImport" type="button" aria-expanded="false" aria-controls="hbPbJson" title="Paste or open board JSON">Import</button>
+    </div>
+    <div class="hb-pb-looks" id="hbPbLooks">
+      <span class="hb-decksw" id="hbDeckSw" role="radiogroup" aria-label="Pedalboard deck finish"><span class="hb-decksw-l">Deck</span></span>
+      <span class="hb-decksw hb-cablesw" id="hbCableSw" role="radiogroup" aria-label="Patch cable style"><span class="hb-decksw-l">Cables</span></span>
+      <span class="hb-looks-name" id="hbLooksName" aria-live="polite"></span>
+    </div>
+  </div>
+  <div class="hb-tunerpop" id="hbTunerPop" role="dialog" aria-label="Tuner" hidden>
+    <span class="hb-tp-note"><b id="hbTpNote">--</b><sub id="hbTpOct"></sub></span>
+    <span class="hb-tp-meter">
+      <span class="hb-tp-scale"><i class="hb-tp-needle" id="hbTpNeedle"></i></span>
+      <span class="hb-tp-read"><span id="hbTpCents">-- &#162;</span><span id="hbTpHz">-- Hz</span></span>
+    </span>
+    <button class="hb-btn hb-tp-mute" id="hbTpMute" type="button" aria-pressed="false" title="Mute the output while you tune">
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 4.5h2l3-2.5v8l-3-2.5h-2z" fill="currentColor"/><path d="m8.2 4.4 3 3.2m0-3.2-3 3.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+      <span>Mute</span>
+    </button>
+  </div>
+  <input type="file" id="hbFileInput" hidden tabindex="-1" aria-hidden="true">
+  <div class="hb-modshop" id="hbModShop" role="dialog" aria-modal="false" aria-labelledby="hbMsTitle" hidden></div>
+  <div class="hb-tip" id="hbTip" hidden></div>
+  <div class="hb-toast" id="hbToast" role="status" aria-live="polite"></div>
+</div>
+
+<script src="dsp-catalog.js"></script>
+<script src="catalog.js"></script>
+<script src="bridge.js"></script>
+<script src="pedal-render.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

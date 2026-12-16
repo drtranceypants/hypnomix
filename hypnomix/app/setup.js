@@ -98,7 +98,7 @@ const css = `
 #su-banner .su-b-skip:hover{background:var(--bg3,#242b38);color:var(--tx0,var(--ink,#f2f5fa))}
 #su-banner :focus-visible{outline:2px solid var(--focus,#fbbf24);outline-offset:2px}
 @media (max-width: 540px){#su{padding:10px 8px}#su .box{width:100%;max-width:calc(100vw - 16px);max-height:94vh}#su .su-head{padding:12px 14px 10px}#su .su-body{padding:14px}#su .nav{padding:10px 14px;flex-wrap:wrap}#su .modes{grid-template-columns:1fr!important}#su-banner{right:12px;left:12px;width:auto;bottom:48px}}`;
-const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+const st = document.createElement('style'); st.textContent = css + css.replace(/#su(?![-\w])/g, '#su-plug'); document.head.appendChild(st);   // the plug-in question looks like the setup dialog
 
 let U = null, step = 0, mode = '', daw = '', teach = '', prov = 'gemini', loc = 'ollama', cliPick = 'claude', key = '', model = '', listen = true, msg = null, busy = false, liveLog = '', cliDone = null;
 const DAWNAME = {live: 'Ableton Live', reaper: 'REAPER', hypnomix: 'HypnoDAW'};       // the DAWs the teacher courses exist for
@@ -257,7 +257,8 @@ async function open(force, atStep) {
     HX.setupPending = true;
   }
   try { U = tidyState(await _get('/api/setup/state')); } catch (e) { clearDawPending('error'); if (force) throw e; return; }
-  if (U.done && !force) { clearDawPending('already-done'); return; }
+  try { PL.data = tidyPlugins(await _get('/api/setup/plugins')); } catch (_) { PL.data = tidyPlugins(null); }   // an older server has none: nothing is shown
+  if (U.done && !force) { clearDawPending('already-done'); pluginPrompt(); return; }
   // 'ardour' was saved by 0.3.0's Setup: the same DAW as 'hypnomix'
   mode = U.mode || ''; daw = U.daw === 'ardour' ? 'hypnomix' : (U.daw || '');
   if (IN_DAW && !daw && U.engine && (U.engine.available || (U.engine.versions && U.engine.versions.length))) {
@@ -507,7 +508,7 @@ function live() {
 
 function extras() {
   const X = U.extras = tidyExtras(U.extras), rows = X.extras.filter(e => !e.included), inc = X.extras.filter(e => e.included), minOs = engineMinOs();
-  return `<h2>Optional extras</h2><p class="sub">HypnoDAW is its own download from the project's release page, and only when you click Add. The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI${X.bundled ? ` into <code>${_esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${_esc(X.where)}</code>)`}.</p>
+  return `${pluginsPanel(false)}<h2>Optional extras</h2><p class="sub">HypnoDAW is its own download from the project's release page, and only when you click Add. The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI${X.bundled ? ` into <code>${_esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${_esc(X.where)}</code>)`}.</p>
   <div class="cost" style="padding:10px 12px"><b>HypnoDAW</b>${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px">beta</span>' : ''}${U.engine.supported === false ? '' : ` <span class="small">· ${_esc(U.engine.size_text)}${minOs ? ` · ${_esc(minOs)}` : ''} · GNU GPL</span>`}
     ${U.engine.supported === false ? engineAct(false) : `<p style="margin:4px 0">${_esc(engineWhat())}</p>${engineAct(false)}
     <p class="small" style="margin:4px 0">${_esc(U.engine.licence)}</p>`}</div>
@@ -713,6 +714,86 @@ document.addEventListener('keydown', e => {
   if (activeStudioDialog()) { yieldToStudioDialog(); return; }
   if (e.key === 'Escape') { e.preventDefault(); finish('skip'); }
   else if (e.key === 'Tab') trap(e);
+});
+
+// ---- HypnoMix's own plug-ins (HypnoBass, HypnoMaster, ...): carried inside the app, copied into your plug-in folders only on a click.
+// The first-run question (once, after Setup is done) and the same list on Setup -> Extras. Big add-ons are a separate, unticked download.
+const PL = { data: null, sel: null, res: null, busy: false, err: '', timer: null, dismissed: false };
+function tidyPlugins(p) {
+  p = _obj(p); p.plugins = _arr(p.plugins).filter(x => x && x.id); p.optional = _arr(p.optional).filter(x => x && x.id);
+  p.where = _obj(p.where); p.job = _obj(p.job); return p;
+}
+const plSel = () => { const d = PL.data; if (!PL.sel) PL.sel = new Set(d.plugins.filter(x => x.status === 'new' || x.status === 'outdated').map(x => x.id)); return PL.sel; };
+const plMb = n => (Number(n) / 1e9).toFixed(1) + ' GB';
+function optionalHtml(o) {
+  const j = PL.data.job || {}, mine = j.id === o.id, running = mine && (j.status === 'downloading' || j.status === 'verifying');
+  let act;
+  if (o.installed) act = '<span class="small">Downloaded.</span>';
+  else if (!o.published) act = `<span class="small">${_esc(o.message)}</span>`;
+  else if (running) { const pct = j.size ? Math.min(100, Math.floor(100 * j.got / j.size)) : 0;
+    act = `<div class="small">${j.status === 'verifying' ? 'Checking the download…' : 'Downloading ' + plMb(j.got) + ' of ' + plMb(j.size)}</div><div class="bar"><i style="width:${pct}%"></i></div><button type="button" class="ghost" data-pl="cancel">Cancel</button> <span class="small">Cancel keeps what is downloaded, and Download carries on from there.</span>`; }
+  else act = `<button type="button" class="act" data-pl="download" data-id="${_esc(o.id)}">Download (${_esc(plMb(o.size))})</button>${mine && j.status === 'error' ? `<div class="msg bad" style="margin:4px 0">${_esc(j.error)}</div>` : ''}`;
+  return `<div class="cost" style="padding:10px 12px"><b>Optional download (${_esc(o.size_text)})</b>: ${_esc(o.name)}
+    <p style="margin:4px 0">${_esc(o.description)}</p>${act}</div>`;
+}
+function pluginsPanel(prompt) {
+  const d = PL.data; if (!d || !d.available) return '';
+  const sel = plSel(), rows = d.plugins.map(x => {
+    const state = x.status === 'current' ? `Installed (version ${_esc(x.installed_version)})` : x.status === 'outdated' ? `Update ${_esc(x.installed_version)} to ${_esc(x.version)}` : x.status === 'newer' ? `A newer one (${_esc(x.installed_version)}) is already installed` : `Version ${_esc(x.version)}`;
+    return `<label style="display:block;margin:6px 0"><input type="checkbox" data-pl="pick" data-id="${_esc(x.id)}" ${sel.has(x.id) ? 'checked' : ''} ${x.status === 'current' || x.status === 'newer' ? 'disabled' : ''}> <b>${_esc(x.name)}</b> <span class="small">· ${state}</span><br><span class="small">${_esc(x.description)}</span></label>`;
+  }).join('');
+  const r = PL.res, where = Object.values(d.where).map(w => `<code>${_esc(w)}</code>`).join(', ');
+  return `<h2>${prompt ? 'Install the HypnoMix plug-ins (recommended)' : 'HypnoMix plug-ins'}</h2>
+  <p class="sub">HypnoMix comes with its own plug-ins for your music program. They are copied into your own plug-in folders (${where}), so no password is needed. Anything with the same name that is already there is saved first, never deleted, in <code>~/.hypnomix/plugin-backups</code>.</p>
+  <div class="cost" style="padding:10px 12px">${rows}
+    <div style="margin-top:8px"><button type="button" class="act" data-pl="all" ${PL.busy ? 'disabled' : ''}>Install all</button>
+    <button type="button" class="ghost" data-pl="chosen" ${PL.busy || !sel.size ? 'disabled' : ''}>Install chosen (${sel.size})</button>
+    ${prompt ? '<button type="button" class="ghost" data-pl="later">Not now</button>' : ''}</div>
+    ${PL.err ? `<div class="msg bad" style="margin:6px 0">${_esc(PL.err)}</div>` : ''}
+    ${r ? `<div class="msg ${r.failed.length ? 'bad' : 'ok'}" style="margin:6px 0">${r.installed.length ? 'Installed ' + _esc(r.installed.join(', ')) + '. ' : ''}${_esc(r.note || '')}${r.failed.map(f => ` ${_esc(f.name)} did not install: ${_esc(f.error)}.`).join('')}</div>` : ''}</div>
+  ${d.optional.map(optionalHtml).join('')}`;
+}
+function plRedraw() {
+  const p = document.getElementById('su-plug');
+  if (p) p.querySelector('.su-plug-body').innerHTML = pluginsPanel(true);
+  else if (document.getElementById('su')) draw();
+  clearTimeout(PL.timer); const j = (PL.data && PL.data.job) || {};
+  if (j.status === 'downloading' || j.status === 'verifying') PL.timer = setTimeout(plRefresh, 1000);
+}
+async function plRefresh() { try { PL.data = tidyPlugins(await _get('/api/setup/plugins')); } catch (_) {} plRedraw(); }
+function plClose() { const p = document.getElementById('su-plug'); if (p) p.remove(); }
+function pluginPrompt() {
+  const d = PL.data;
+  if (!d || !d.prompt_due || PL.dismissed || document.getElementById('su-plug') || document.getElementById('su')) return;
+  if (IN_DAW && typeof activeStudioDialog === 'function' && activeStudioDialog()) return;
+  const p = document.createElement('div'); p.id = 'su-plug'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-modal', 'true');
+  p.innerHTML = '<div class="box"><div class="su-body" style="overflow:auto"><div class="su-plug-body"></div></div></div>';
+  document.body.appendChild(p); plRedraw();
+}
+async function plInstall(ids) {
+  PL.busy = true; PL.err = ''; plRedraw();
+  try {
+    const r = await _post('/api/setup/plugins/install', ids ? { ids } : {});
+    PL.res = { installed: _arr(r.installed), failed: _arr(r.failed), note: r.note || '' }; PL.data = tidyPlugins(r.state); PL.sel = null;
+    if (r.installed && r.installed.length) _post('/api/daw/plugins/check-new', {}).catch(() => {});     // HypnoDAW's own plug-in rescan, when its engine is running
+  } catch (err) { PL.err = (err && err.message) || String(err); }
+  PL.busy = false; plRedraw();
+}
+document.addEventListener('change', e => {
+  const c = e.target && e.target.closest ? e.target.closest('input[data-pl="pick"]') : null; if (!c) return;
+  const s = plSel(); c.checked ? s.add(c.dataset.id) : s.delete(c.dataset.id); plRedraw();
+});
+document.addEventListener('click', async e => {
+  const b = e.target && e.target.closest ? e.target.closest('button[data-pl]') : null; if (!b || b.disabled) return;
+  const a = b.dataset.pl;
+  if (a === 'all') return plInstall(PL.data.plugins.filter(x => x.status === 'new' || x.status === 'outdated').map(x => x.id));
+  if (a === 'chosen') return plInstall([...plSel()]);
+  if (a === 'later') { PL.dismissed = true; plClose(); _post('/api/setup/plugins/dismiss', {}).catch(() => {}); return; }
+  if (a === 'download' || a === 'cancel') {
+    try { PL.data = tidyPlugins(await _post(a === 'download' ? '/api/setup/plugins/download' : '/api/setup/plugins/cancel', a === 'download' ? { id: b.dataset.id } : {})); PL.err = ''; }
+    catch (err) { PL.err = (err && err.message) || String(err); }
+    plRedraw();
+  }
 });
 track(open(false), false);
 })();
