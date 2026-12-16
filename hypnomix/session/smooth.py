@@ -85,6 +85,9 @@ def audio_tracks(root, names, include_off=False, skipped=None):
 def _probe(path):
     """True/False if the file is there or not; None if the system will not look at the path at all
     (a name longer than the file system allows, an embedded NUL byte, a path it cannot read)."""
+    s = str(path)
+    if "\x00" in s or len(s) > 1000 or any(len(part.encode("utf-8")) > 255 for part in path.parts):
+        return None
     try:
         return path.exists()
     except (OSError, ValueError):

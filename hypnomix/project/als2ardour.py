@@ -895,9 +895,14 @@ def clip_source(c, als_dir):
     missing = cands[0]                  # not found: the report names it by its file name
     if os.sep != "\\" and "\\" in p:
         missing = Path(p.replace("\\", "/"))
+    refused = ("\x00" in str(missing) or len(str(missing)) > 1000
+               or any(len(part.encode("utf-8")) > 255 for part in missing.parts))
     try:
-        missing.is_file()
+        if not refused:
+            missing.is_file()
     except (OSError, ValueError):       # a path the system will not look at: named (shortened) as a missing file
+        refused = True
+    if refused:
         return als_dir / (re.sub(r"[\x00-\x1f]", "", re.split(r"[\\/]", p or rel)[-1])[:80] or "file")
     return missing
 

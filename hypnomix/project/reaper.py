@@ -95,8 +95,10 @@ def resolve(path, proj_dir, record_path=""):
         return hit
     missing = p if p.is_absolute() or foreign else proj_dir / p
     try:
-        refused = "\x00" in str(missing)
-        missing.exists()
+        refused = ("\x00" in str(missing) or len(str(missing)) > 1000
+                   or any(len(part.encode("utf-8")) > 255 for part in missing.parts))
+        if not refused:
+            missing.exists()
     except (OSError, ValueError):
         refused = True
     if refused:                         # a name the system will not look at: a missing file under a name it takes
