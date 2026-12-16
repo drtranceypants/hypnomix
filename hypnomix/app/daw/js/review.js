@@ -4275,7 +4275,7 @@
 
   HX.on('findings', () => { mockReviewDirty = true; const b = HX.$('#reviewBadge'); if (b) b.textContent = S.findings.filter((f) => f.status === 'open').length || ''; });
   HX.on('view', (v) => {
-    if (real()) { if (v === 'review') RR.refresh(); else RR.leave(); return; }
+    if (real()) { if (v === 'review') RR.refresh(true); else RR.leave(); return; }
     if (v !== 'review' && S.findings[cur]) leave(S.findings[cur]);
     if (v === 'review' && (mockReviewDirty || !root || !root.childElementCount)) render();
   });

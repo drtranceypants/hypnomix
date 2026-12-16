@@ -2252,7 +2252,7 @@
     if (st.asks) R.items.forEach((x) => { const a = x.id && st.asks[x.id]; if (a) Object.assign(x, a); });
     /* a card answered, or the turn finished: read every item again (a card's state is updated in place) */
     if (!full && ((R.busy && !st.busy) || ((R.pending && R.pending.id) || null) !== ((st.pending && st.pending.id) || null))) return realPoll(true);
-    const changed = full || st.items.length || on !== R.on || prevUnconf !== quickAi.unconfigured || st.busy !== R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending);
+    const changed = full || (st.items && st.items.length) || on !== R.on || prevUnconf !== quickAi.unconfigured || st.busy !== R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending);
     const finished = R.busy && !st.busy;
     R.total = st.total; R.busy = st.busy; R.pending = st.pending; R.label = p ? p.label + ' · ' + p.model : '';
     if (awaitingReplyPopup && st.items && st.items.some((x) => x.kind === 'assistant' || x.kind === 'ask')) {
