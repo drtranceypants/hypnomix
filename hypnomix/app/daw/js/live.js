@@ -54,6 +54,19 @@
   const DOWN_STATES = new Set(['starting', 'stopped', 'failed', 'crashed', 'exited']);
   const LOST_FAILS = 3;
   let gen = 0, timer = null, inFlight = false, soon = false, fails = 0, lost = false, pauseTries = 0, deferredInit = false, liveDeferred = false, hydratedGen = 0, ensureRms = true, lastTick = 0, ticks = [];
+  let refreshGen = 0, devGen = 0;
+  function scheduleRefresh(delay) {
+    clearTimeout(refreshTimer);
+    if (!L.on) return;
+    const rg = ++refreshGen;
+    refreshTimer = setTimeout(() => refreshLoop(rg), delay);
+  }
+  function scheduleDev(delay) {
+    clearTimeout(devTimer);
+    if (!L.on) return;
+    const dg = ++devGen;
+    devTimer = setTimeout(() => devLoop(dg), delay);
+  }
   function isOffline() {
     return typeof navigator !== 'undefined' && navigator.onLine === false;
   }
@@ -82,7 +95,7 @@
   }
   function stopCore(notify) {
     const wasOn = L.on;
-    L.on = false; gen++; hydratedGen = 0; fails = 0; lost = false; deferredInit = false; liveDeferred = false; pauseTries = 0; T.trim = 0; T.speed = 1; clearTimeout(timer); clearTimeout(refreshTimer); clearTimeout(devTimer);
+    L.on = false; gen++; refreshGen++; devGen++; inFlight = false; hydratedGen = 0; fails = 0; lost = false; deferredInit = false; liveDeferred = false; pauseTries = 0; T.trim = 0; T.speed = 1; clearTimeout(timer); clearTimeout(refreshTimer); clearTimeout(devTimer);
     closeStream(); L.master = null; showLoudness(null);
     L.metersLive = false; L.plugins = null; L.plugsReady = null; restoreMockBrowser();
     clearTimeout(expTimer); if (L.exporting) { L.exporting = null; HX.emit('exporting', null); }
@@ -106,8 +119,8 @@
       L.openStream();
     }
     tick(gen);
-    refreshTimer = setTimeout(refreshLoop, isPollPaused() ? 5000 : REFRESH_MS);
-    devTimer = setTimeout(devLoop, isPollPaused() ? 5000 : DEV_STOP_MS);
+    scheduleRefresh(isPollPaused() ? 5000 : REFRESH_MS);
+    scheduleDev(isPollPaused() ? 5000 : DEV_STOP_MS);
     emitLive();
   };
   L.stop = function () {
@@ -123,6 +136,7 @@
     if (g !== gen || !HX.mcp.connected) return;
     if (isPollPaused()) {
       const delay = Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4)));
+      clearTimeout(timer);
       timer = setTimeout(() => tick(g), delay);
       return;
     }
@@ -135,6 +149,7 @@
         fails = 0;
         if (!isEngineStarting()) { lost = false; HX.emit('engine', 'ok'); }
       }
+      clearTimeout(timer);
       timer = setTimeout(() => tick(g), 500);
       return;
     }
@@ -169,13 +184,14 @@
           HX.toast('The engine stopped answering. Still trying…', 4000);
         }
       }
-    } finally { inFlight = false; }
+    } finally { if (g === gen) inFlight = false; }
     if (g !== gen) return;
     const now = performance.now();
     ticks.push(now); while (ticks.length && now - ticks[0] > 2000) ticks.shift();
     L.rateHz = ticks.length / 2;
     let every = isPollPaused() ? Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4))) : document.hidden ? HIDDEN_MS : fails ? 1000 : T.playing ? PLAY_MS : STOP_MS;   // a hidden tab asks rarely
     if (streamOpen()) every = Math.max(every, 500);
+    clearTimeout(timer);
     timer = setTimeout(() => tick(g), soon ? 0 : Math.max(0, every - (now - t0)));
   }
 
@@ -352,7 +368,7 @@
       T.playing = rolling;
       T.trim = 0; clk.s = null;
       if (rolling) { T.anchorBeat = beat; T.anchorT = now; }
-      else { T.stopBeat = beat; if (L.on) { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshLoop, 450); } }
+      else { T.stopBeat = beat; if (L.on) scheduleRefresh(450); }
       HX.emit('transport');
       return;
     }
@@ -564,16 +580,19 @@
 
   /* the light refresh: other clients, the Assistant */
   let refreshTimer = null, refreshing = false;
-  async function refreshLoop() {
-    if (!L.on) return;
+  async function refreshLoop(rg) {
+    if (!L.on || rg !== refreshGen) return;
     if (!document.hidden && !isPollPaused() && !(T.playing && !T.rec && streamFresh())) {   // nobody is looking, engine is starting/paused, or streaming playback is running: don't hammer main-thread AU XPC
       await L.refresh().catch(() => {});
-      if (!L.exporting) await L.readExport();
+      if (L.on && rg === refreshGen && !L.exporting) await L.readExport();
     }
-    if (L.on) refreshTimer = setTimeout(refreshLoop, isPollPaused() ? 5000 : T.playing ? REFRESH_MS * 3 : REFRESH_MS);
+    if (L.on && rg === refreshGen) {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => refreshLoop(rg), isPollPaused() ? 5000 : T.playing ? REFRESH_MS * 3 : REFRESH_MS);
+    }
   }
   /* the tab is shown again: look at once, not up to 3 s later */
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && L.on && !isPollPaused()) { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshLoop, 50); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && L.on && !isPollPaused()) scheduleRefresh(50); });
   /* up to SLICE of a list, round and round (cursor kept per list name); `always` ids are in every round */
   const cursors = {};
   function slice(name, list, always) {
@@ -688,7 +707,7 @@
     return null;
   };
   const orderRef = {
-    get v() { return [...S.session.tracks, ...S.session.returns].map((t) => t.id); },
+    get v() { return [...((S.session && S.session.tracks) || []), ...((S.session && S.session.returns) || [])].map((t) => t.id); },
     set v(ids) {
       const ix = new Map(ids.map((id, i) => [id, i]));
       const by = (a, b) => (ix.has(a.id) ? ix.get(a.id) : 1e9) - (ix.has(b.id) ? ix.get(b.id) : 1e9);
@@ -991,17 +1010,20 @@
     if (outs) HX.emit('device-outs', { trackId: t.id, di });
   }
   let devTimer = null;
-  async function devLoop() {
-    if (!L.on) return;
+  async function devLoop(dg) {
+    if (!L.on || dg !== devGen) return;
     const t = HX.track(S.ui.trackId);
     if (t && t.real && S.ui.bottom === 'devices' && !HX.dragging && !document.hidden && !isPollPaused() && !(T.playing && streamFresh())) {
       for (const d of t.devices) {
-        if (!d.loaded || !L.on || isPollPaused()) continue;
+        if (!d.loaded || !L.on || dg !== devGen || isPollPaused()) continue;
         if (HX.isExternalPlugin && HX.isExternalPlugin(d) && !d._showRawParams) continue;
         try { applyDescription(t, d, await quiet('plugin_get_description', { id: t.id, pluginIndex: d.index })); } catch (e) {}
       }
     }
-    if (L.on) devTimer = setTimeout(devLoop, isPollPaused() ? 5000 : DEV_STOP_MS);
+    if (L.on && dg === devGen) {
+      clearTimeout(devTimer);
+      devTimer = setTimeout(() => devLoop(dg), isPollPaused() ? 5000 : DEV_STOP_MS);
+    }
   }
 
   /* the device chain's structure: re-read it from the engine after an add, remove or move */
@@ -1141,7 +1163,7 @@
   L.movedIndex = (i, from, to) => (i === from ? to : from < i && i <= to ? i - 1 : to <= i && i < from ? i + 1 : i);
   /* a move is not an undo step, but the Add / Remove steps of this chain remember a place: they follow the move, so
      ⌘Z after a reorder still takes out the plug-in that was added (it would be refused as "not at place n any more") */
-  const plugSpecs = (t, fn) => [...S.history, ...S.future].forEach((e) => e.ops.forEach((o) => {
+  const plugSpecs = (t, fn) => [...(S.history || []), ...(S.future || [])].forEach((e) => (e.ops || []).forEach((o) => {
     if (o.trackId !== t.id || o.param !== 'plugChain') return;
     [o.before, o.after].forEach((sp) => { if (sp && typeof sp.index === 'number') fn(sp); });
   }));
@@ -1208,7 +1230,7 @@
       });
       L.plugins = all;
       const B = HX.BROWSER;
-      if (!mockItems) { mockItems = Object.assign({}, B.items); mockCounts = [...B.cats, ...B.places].map((c) => c.n); }
+      if (!mockItems) { mockItems = Object.assign({}, B.items); mockCounts = [...(B.cats || []), ...(B.places || [])].map((c) => c.n); }
       /* project/user/other-app places are populated from disk, never from mock placeholders */
       MOCK_ONLY.forEach((k) => { B.items[k] = []; });
       const name = (p) => p.name;
@@ -1222,7 +1244,7 @@
       B.items.plug = all.filter((p) => !isHx(p) || isHxNative(p)).map((p) => p.name + ' (' + (p.typeLabel || p.type) + ')').sort();
       B.items.hx = [...hx, 'Scan session…', 'Vocal level check'];
       B.items.inst = mergeBuiltin(mockItems.inst, inst);
-      [...B.cats, ...B.places].forEach((c) => { if (B.items[c.id]) c.n = B.items[c.id].length; });
+      [...(B.cats || []), ...(B.places || [])].forEach((c) => { if (B.items[c.id]) c.n = B.items[c.id].length; });
       if (HX.sounds) HX.sounds.fill();          // the app's real Sounds, Drums, Clips, Samples and places (js/browser.js)
       HX.emit('browser');
     } catch (e) { HX.log('err', 'plugin_list_available · ' + e.message); }
@@ -1245,7 +1267,7 @@
   function restoreMockBrowser() {
     if (!mockItems) return;
     Object.assign(HX.BROWSER.items, mockItems);
-    [...HX.BROWSER.cats, ...HX.BROWSER.places].forEach((c, i) => (c.n = mockCounts[i]));
+    [...(HX.BROWSER.cats || []), ...(HX.BROWSER.places || [])].forEach((c, i) => (c.n = mockCounts[i]));
     mockItems = null;
     if (HX.sounds) HX.sounds.fill();            // the places stay the app's own
     HX.emit('browser');

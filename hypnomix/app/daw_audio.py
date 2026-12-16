@@ -149,7 +149,7 @@ def _build_default_settings(platform: str | None = None) -> dict[str, Any]:
             "ports": {},
         },
         "plugins": {
-            "use_au": True,
+            "use_au": (sys.platform == "darwin" if platform is None else str(platform) == "darwin"),
             "use_vst3": True,
             "use_vst2": False,
             "use_lv2": True,
@@ -1152,6 +1152,25 @@ def ensure_coreaudio_output_bridge(device_name: str) -> str | None:
         return None
 
 
+def device_native_sample_rate(
+    device_name: str,
+    devices: list[dict[str, Any]] | None = None,
+) -> int | None:
+    """Return a macOS CoreAudio output device's current nominal sample rate if supported, else None."""
+    want = _clean_device_name(device_name, "")
+    if not want or want.lower() in ("default", "none"):
+        return None
+    dev_list = list_system_audio_devices(refresh=True) if devices is None else list(devices)
+    for d in dev_list:
+        if not isinstance(d, dict):
+            continue
+        if str(d.get("name", "")).strip().lower() == want.lower() and (_coerce_int(d.get("outputs")) or 0) > 0:
+            sr = _coerce_int(d.get("sample_rate"))
+            if sr in SUPPORTED_SAMPLE_RATES:
+                return sr
+    return None
+
+
 def resolve_device_compatibility(
     audio: dict[str, Any],
     devices: list[dict[str, Any]] | None = None,
@@ -1310,6 +1329,14 @@ def get_engine_param_capabilities(engine_tools: list[str] | set[str] | None = No
 # ---------------------------------------------------------------- HTTP endpoint state
 
 
+def _strip_bridge_prefix(name: str) -> str:
+    """Strip 'HypnoMix Out (<device>)' wrapper back to the underlying hardware device name."""
+    s = str(name or "").strip()
+    if s.startswith("HypnoMix Out (") and s.endswith(")"):
+        return s[len("HypnoMix Out ("):-1].strip()
+    return s
+
+
 def get_audio_state(
     engine: Any = None,
     refresh_devices: bool = False,
@@ -1331,6 +1358,7 @@ def get_audio_state(
     )
 
     restart_required = False
+    active_output_device = ""
     if engine is not None and getattr(engine, "state", None) == "running":
         active_backend = _clean_str(getattr(engine, "backend", ""), max_len=64) or ""
         if not has_explicit_backend and active_backend and active_backend.lower() in _KNOWN_BACKENDS_BY_LOWER:
@@ -1338,8 +1366,11 @@ def get_audio_state(
         desired_backend = audio.get("backend") or ""
         if active_backend and desired_backend and active_backend.lower() != desired_backend.lower():
             restart_required = True
+        raw_active = _clean_str(getattr(engine, "_active_output_device", ""), max_len=256) or ""
+        if raw_active:
+            active_output_device = _strip_bridge_prefix(raw_active)
 
-    return {
+    res = {
         "devices": devices,
         "settings": settings,
         "latency": latency,
@@ -1349,3 +1380,6 @@ def get_audio_state(
         "supported_buffer_sizes": list(SUPPORTED_BUFFER_SIZES),
         "restart_required": restart_required,
     }
+    if active_output_device:
+        res["active_output_device"] = active_output_device
+    return res

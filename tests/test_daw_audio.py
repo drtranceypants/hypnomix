@@ -802,6 +802,95 @@ class TestDawPyAudioWiring(unittest.TestCase):
         self.assertEqual(adj["input_device"], "None")
         self.assertEqual(len(notes), 3)
 
+    def test_device_native_sample_rate_and_live_swap_fallback_for_35mm_output(self) -> None:
+        import threading
+        from hypnomix.app import daw as DW
+
+        intel_devs = [
+            {"name": "External Headphones", "inputs": 0, "outputs": 2, "sample_rate": 44100, "transport": "Built-in", "default_output": True},
+        ]
+        self.assertEqual(daw_audio.device_native_sample_rate("External Headphones", devices=intel_devs), 44100)
+        self.assertIsNone(daw_audio.device_native_sample_rate("Default", devices=intel_devs))
+
+        calls = []
+
+        class FlakySrEngine:
+            mode = "engine"
+            state = "running"
+            notice = ""
+            lock = threading.Lock()
+            _device_fallback_tried = False
+            _override_output_device = None
+            _override_input_device = None
+            _override_sample_rate = None
+            _sample_rate_fallback_tried = False
+            _active_output_device = ""
+
+            def connected(self):
+                return True
+
+            def tools(self):
+                return [{"name": "audio_set_device"}, {"name": "audio_get_device"}]
+
+            def call(self, method, params, timeout=10):
+                name = params["name"]
+                args = params["arguments"]
+                if name == "audio_get_device":
+                    return {"isError": False, "content": [{"type": "text", "text": json.dumps({"inputDevice": "None", "inputDevices": ["None"]})}]}
+                calls.append(dict(args))
+                if len(calls) == 1:
+                    return {"isError": True, "content": [{"type": "text", "text": "Failed to set SampleRate, Playback Device"}]}
+                return {"isError": False, "content": [{"type": "text", "text": json.dumps({"ok": True})}]}
+
+        eng = FlakySrEngine()
+        with (
+            mock.patch.object(DW, "ENGINE", eng),
+            mock.patch.object(DW.sys, "platform", "darwin"),
+            mock.patch.object(daw_audio, "ensure_coreaudio_output_bridge", return_value=None),
+            mock.patch.object(daw_audio, "device_native_sample_rate", return_value=44100),
+        ):
+            swapped, err, missing = DW.audio_live_swap({
+                "output_device": "External Headphones",
+                "input_device": "None",
+                "sample_rate": 48000,
+                "buffer_size": 256,
+            })
+        self.assertTrue(swapped)
+        self.assertEqual(err, "")
+        self.assertFalse(missing)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["sample_rate"], 48000)
+        self.assertEqual(calls[1]["sample_rate"], 44100)
+        self.assertEqual(calls[1]["buffer_size"], 512)
+        self.assertEqual(eng._active_output_device, "External Headphones")
+
+    def test_dummy_fallback_engine_refuses_live_swap_for_real_coreaudio_device(self) -> None:
+        from hypnomix.app import daw as DW
+
+        class DummyRunningEngine:
+            mode = "engine"
+            state = "running"
+            dummy = True
+            backend = daw_audio.DUMMY_BACKEND
+
+            def connected(self):
+                return True
+
+            def tools(self):
+                return [{"name": "audio_set_device"}]
+
+        with mock.patch.object(DW, "ENGINE", DummyRunningEngine()):
+            swapped, err, missing = DW.audio_live_swap({
+                "backend": "CoreAudio",
+                "output_device": "Built-in Output",
+                "input_device": "None",
+                "sample_rate": 44100,
+                "buffer_size": 512,
+            })
+        self.assertFalse(swapped)
+        self.assertTrue(missing)
+        self.assertIn("Dummy", err)
+
 
 if __name__ == "__main__":
     unittest.main()

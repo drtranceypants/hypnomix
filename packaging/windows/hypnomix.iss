@@ -21,6 +21,7 @@ DefaultDirName={localappdata}\Programs\Hypnomix
 DefaultGroupName=HypnoMix
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+MinVersion=10.0.17763
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutDir}
@@ -31,7 +32,8 @@ LicenseFile={#SourceDir}\LICENSE.txt
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=no
+CloseApplications=force
+RestartApplications=no
 #ifdef SIGN
 SignTool=signtool
 SignedUninstaller=yes

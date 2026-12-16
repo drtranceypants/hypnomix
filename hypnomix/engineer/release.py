@@ -25,7 +25,7 @@ A package written with a cover that fails those checks still gets written, and s
 RELEASE.md and in release.json (cover_warnings).
 
 Never: modify the master or the cover, write over an existing folder, process the audio of the 24-bit file.
-Needs ffmpeg (already required) and ffprobe.
+Needs ffmpeg (already required); ffprobe is used when installed.
 
 Usage:
     hypnomix release MASTER.wav --title T --artist A [--album ALBUM] [--track N] [--year 2026] [--genre G]
@@ -150,17 +150,9 @@ def meta_problems(meta):
 
 # ---------------------------------------------------------------- the cover
 def probe_image(path):
-    """(codec, width, height) of an image file by ffprobe, or None if it can't be read as an image."""
-    try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                            "stream=codec_name,width,height", "-of", "json", "-i", str(path)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
-        s = json.loads(r.stdout or "{}").get("streams") or []
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    if not s or not s[0].get("width"):
-        return None
-    return s[0].get("codec_name"), int(s[0]["width"]), int(s[0]["height"])
+    """(codec, width, height) of an image file (ffprobe, or ffmpeg when ffprobe is not installed), or None."""
+    from hypnomix.core import tools
+    return tools.media_info(path)["video"]
 
 
 def cover_checks(path):
@@ -543,7 +535,7 @@ def main():
     ap.add_argument("--check", action="store_true", help="read-only: run the checks and print what would be written")
     a = ap.parse_args()
     paths.check_out(a.out)                    # an unwritable --out ends here, not after the encoding
-    for tool in ("ffmpeg", "ffprobe"):
+    for tool in ("ffmpeg",):                  # ffprobe is optional: tools.media_info() reads `ffmpeg -i` without it
         if shutil.which(tool) is None:
             sys.exit(f"hypnomix release: {tool} is not installed, and the MP3 and AAC files and the cover check need it "
                      "(run `hypnomix doctor`; on a Mac: brew install ffmpeg)")

@@ -13,6 +13,10 @@
 #   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD   for notarisation (an app-specific password)
 name: installers
 
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: false
+
 on:
   workflow_dispatch:
   push:
@@ -100,10 +104,11 @@ jobs:
             echo "::error::Crash smoke: no bundled python3 at $py (did the app layout change? update this path)"
             exit 1
           fi
-          if ! "$py" -c "import hypnomix" 2>/dev/null; then
-            echo "::warning::Crash smoke SKIPPED: the bundled Python cannot be run on this runner (an Intel build on Apple silicon without Rosetta?)"
+          if [ "$ARCH" != "$(uname -m)" ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "::warning::Crash smoke SKIPPED: cross-arch $ARCH build on $(uname -m) without Rosetta"
             exit 0
           fi
+          "$py" -c "import hypnomix" || { echo "::error::Crash smoke FAILED: bundled Python could not import hypnomix"; exit 1; }
           # the app's own Rubber Band (Resources/bin) must be the one it finds, with its GPL text beside it
           "$py" -c "from hypnomix.core import tools; p = tools.rubberband_path(); print('rubberband:', p); assert p and '/Contents/Resources/bin/' in p"
           test -f "$(dirname "$py")/../../licenses/rubberband/COPYING" || { echo "::error::Rubber Band's GPL text is missing"; exit 1; }
@@ -186,6 +191,8 @@ jobs:
           if (-not (Test-Path "$env:RUNNER_TEMP\hx\licenses\rubberband\COPYING.txt")) { throw "Rubber Band's GPL text is missing" }
           & "$env:RUNNER_TEMP\hx\python\python.exe" -c "import hypnomix, sys; p = hypnomix.__file__; print(p); sys.exit(0 if 'hx' in p else 1)"
           if ($LASTEXITCODE) { throw "hypnomix was imported from somewhere other than the install folder" }
+          python "$env:GITHUB_WORKSPACE\tools\smoke_cli.py" --quick --python "$env:RUNNER_TEMP\hx\python\python.exe" --require-rubberband
+          if ($LASTEXITCODE) { throw "Windows CLI crash smoke test failed" }
           $tokPath = "$env:USERPROFILE\.hypnomix\app-token"
           $hdrs = @{}
           Start-Process "$env:RUNNER_TEMP\hx\python\pythonw.exe" -ArgumentList "`"$env:RUNNER_TEMP\hx\launcher.pyw`""
@@ -336,7 +343,13 @@ jobs:
           # a draft: nobody gets it (the download page and the app's updater follow the latest published release)
           # until SHA256SUMS.txt is signed offline (tools/sign_sums.py), SHA256SUMS.txt.sig is uploaded, and
           # publish-release.yml verifies the publisher signature and publishes the draft.
-          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+          if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' >/tmp/is_draft 2>/dev/null; then
+            if [ "$(cat /tmp/is_draft)" != "true" ]; then
+              echo "::error::Refusing to overwrite already-published release $GITHUB_REF_NAME (would invalidate SHA256SUMS.txt.sig). Cut a new version tag instead."
+              exit 1
+            fi
+          else
             gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft --title "HypnoMix $GITHUB_REF_NAME" \
               --notes "Installers: Mac (Apple silicon & Intel) and Windows. See the README's Install section."
+          fi
           gh release upload "$GITHUB_REF_NAME" dist/*.dmg dist/*.exe dist/SHA256SUMS.txt dist/rubberband-*.tar.bz2 -R "$GITHUB_REPOSITORY" --clobber

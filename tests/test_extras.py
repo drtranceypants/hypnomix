@@ -35,7 +35,7 @@ class Extras(unittest.TestCase):
 
     def test_status_lists_every_extra(self):
         ids = {e["id"] for e in X.status()["extras"]}
-        self.assertEqual(ids, {"reference", "plugins", "ml", "assistant", "critique"})
+        self.assertEqual(ids, {"reference", "plugins", "ml", "ace_flash", "assistant", "critique"})
 
     def test_qa103_the_python_folder_is_shown_from_home(self):
         home = Path(tempfile.mkdtemp())

@@ -139,7 +139,7 @@ def codec_preview(path, outdir, normalise_to=-14.0, n=1):
     return res
 
 
-def analyse(path, render=False, outdir=None, n=1):
+def analyse(path, render=False, outdir=None, n=1, include_codec=True):
     y, sr = dsp.load(path)
     y = dsp.stereo(y)
     if not len(y) or float(np.max(np.abs(y))) < 1e-9:
@@ -199,15 +199,16 @@ def analyse(path, render=False, outdir=None, n=1):
         notes.append(f"At {L:.1f} LUFS every major platform turns this down by {abs(-14 - L):.0f} dB or more: the extra "
                      "loudness bought with limiting is thrown away, and only the squashed dynamics remain.")
 
-    for codec in ("mp3", "aac"):
-        p = codec_peak(path, codec)
-        if p is None:
-            rows.append((f"{codec.upper()} encode", "encoder not available in ffmpeg", "SKIP"))
-            continue
-        rows.append((f"{codec.upper()} encode peak", f"{p:+.2f} dBTP", "OK" if p < -0.1 else "FAIL"))
-        if p >= -0.1:
-            notes.append(f"After {codec.upper()} encoding the peaks reach {p:+.2f} dBTP and will clip on playback: master "
-                         "with a lower true-peak ceiling (-1.5 or -2 dBTP).")
+    if include_codec:
+        for codec in ("mp3", "aac"):
+            p = codec_peak(path, codec)
+            if p is None:
+                rows.append((f"{codec.upper()} encode", "encoder not available in ffmpeg", "SKIP"))
+                continue
+            rows.append((f"{codec.upper()} encode peak", f"{p:+.2f} dBTP", "OK" if p < -0.1 else "FAIL"))
+            if p >= -0.1:
+                notes.append(f"After {codec.upper()} encoding the peaks reach {p:+.2f} dBTP and will clip on playback: master "
+                             "with a lower true-peak ceiling (-1.5 or -2 dBTP).")
 
     if render:
         od = out_at(outdir, "translate", Path(path).stem)
@@ -221,9 +222,10 @@ def main():
     ap = argparse.ArgumentParser(prog="hypnomix translate", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file"); ap.add_argument("--render", action="store_true"); ap.add_argument("--out")
     ap.add_argument("--preview", action="store_true", help="write decoded MP3 / AAC / as-Spotify-plays-it WAVs")
+    ap.add_argument("--no-codec", action="store_true", help="skip MP3/AAC encode peak checks (e.g. when qc already ran them)")
     a = ap.parse_args()
     n = next_run(a.file, a.out, a.render, a.preview)          # an earlier run's report and WAVs are never replaced
-    r = analyse(a.file, a.render, a.out, n)
+    r = analyse(a.file, a.render, a.out, n, include_codec=not a.no_codec)
     if r.get("silent"):
         text = (f"# Translation check: {Path(a.file).name}\n\nThis file is silent (every sample is zero), so there is "
                 f"nothing to check. Bounce or export it again.\n")

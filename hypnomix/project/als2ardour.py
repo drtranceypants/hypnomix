@@ -1056,19 +1056,9 @@ FFMPEG_TIMEOUT = 1800                # a conversion that takes longer than 30 mi
 
 
 def _probe_seconds(path):
-    """The length of a file libsndfile cannot open (mp3, m4a ...), from ffprobe when it is there, or None."""
-    import shutil
-    import subprocess
-    exe = shutil.which("ffprobe")
-    if exe is None:
-        return None
-    try:
-        cp = subprocess.run([exe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1",
-                             str(path)], capture_output=True, timeout=30, **tools.no_window_kwargs())
-        v = float(cp.stdout.decode("ascii", "replace").strip() or "nan")
-        return v if math.isfinite(v) else None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+    """The length of a file libsndfile cannot open (mp3, m4a ...), from ffprobe or ffmpeg when there, or None."""
+    v = tools.media_info(path, timeout=30)["duration"]
+    return v if v is not None and math.isfinite(v) else None
 
 
 _WIN_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL"} | {f"{p}{n}" for p in ("COM", "LPT") for n in range(1, 10)})
@@ -1106,7 +1096,7 @@ class Sources:
         else:
             secs, fr, ch = _probe_seconds(path), None, 2
         if secs is None and not streamed:
-            return "its length cannot be read before decoding it (ffprobe is not installed)"
+            return "its length cannot be read before decoding it (ffmpeg could not read it)"
         if secs is not None and secs > MAX_FILE_SECONDS:
             return f"it is {secs / 3600:.1f} hours long; files that must be converted are taken up to " \
                    f"{MAX_FILE_SECONDS // 3600} hours"

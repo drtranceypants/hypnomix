@@ -2147,13 +2147,13 @@ button { cursor: default; }
 .dj-limit-dot.min:hover .dj-limit-vis,
 .dj-limit-dot.min.dragging .dj-limit-vis {
   fill: #60a5fa;
-  r: 5.5;
+  r: 5.5px;
 }
 .dj-limit-dot.max.active .dj-limit-vis,
 .dj-limit-dot.max:hover .dj-limit-vis,
 .dj-limit-dot.max.dragging .dj-limit-vis {
   fill: #f5a623;
-  r: 5.5;
+  r: 5.5px;
 }
 .dj-knob-speed {
   width: 100%;
@@ -3542,7 +3542,7 @@ button { cursor: default; }
 }
 .dev-b .outs { max-width: 150px; padding-left: 6px; gap: 2px 6px; font-size: 10.5px; }
 /* narrow rack: long plug-in reading names wrap onto two lines instead of being cut off */
-.dev.dev-b .outs .label { white-space: normal; overflow: visible; text-overflow: clip; max-width: 112px; line-height: 1.15; }
+.dev .dev-b .outs .label { white-space: normal; overflow: visible; text-overflow: clip; max-width: 112px; line-height: 1.15; }
 .params {
   flex: 0 1 auto;
   display: grid;
@@ -3626,7 +3626,7 @@ button { cursor: default; }
   min-width: 210px; max-width: min(340px, calc(100vw - 16px)); padding: 5px;
   background: var(--bg2); border: 1px solid var(--line2); border-radius: 9px;
   box-shadow: var(--shadow), 0 4px 20px rgba(0, 0, 0, .45);
-  display: flex; flex-direction: column; gap: 1px; z-index: 150;
+  display: flex; flex-direction: column; gap: 1px; z-index: 980;
   overflow-x: hidden;
   max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain;   /* a long clip menu in a short window scrolls */
 }
@@ -4145,7 +4145,7 @@ footer.status, .status { display: flex; align-items: center; gap: var(--s3); pad
 .status .info { display: none !important; }
 .status .mon-ctls { order: 2; margin-left: auto; flex: 0 0 auto; }
 .hx-tooltip {
-  position: fixed; z-index: 260; pointer-events: none;
+  position: fixed; z-index: 1050; pointer-events: none;
   max-width: min(340px, calc(100vw - 24px));
   padding: 5px 9px; border-radius: 6px;
   background: var(--bg2);
@@ -4967,7 +4967,7 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 .clip-env-ref { stroke: var(--line2); stroke-width: 1; stroke-dasharray: 3 2; }
 .clip-env-line { stroke: var(--acc); stroke-width: 1.8; }
 .clip-env-pt { fill: var(--acc); stroke: var(--bg0); stroke-width: 1.5; cursor: grab; }
-.clip-env-pt:hover { r: 5.5; }
+.clip-env-pt:hover { r: 5.5px; }
 .clip-env-readout { font-size: var(--fs-xs); color: var(--tx2); }
 /* Track delay (D), track-colour-to-clips action, and inline scene header editing */
 .mx-toggles { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s2); align-items: center; flex: none; }

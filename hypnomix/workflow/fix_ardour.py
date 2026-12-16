@@ -326,6 +326,13 @@ def tune_takes(p, f, key, scan, sd, dec, log, failed, backups=None, answers=None
         failed.append(f"{f['id']}: audio track '{f.get('track')}' is no longer in the session")
         return 0
 
+    from hypnomix.app import daw_tune_align as _DTA
+    bus_warn = _DTA.mixed_vocal_bus_warning(tr.name)
+    if bus_warn:
+        failed.append(f"{f['id']}: skipped '{tr.name}': {bus_warn}")
+        print(f"tune       REFUSED  {tr.name}: mixed vocal + harmony bus")
+        return 0
+
     sd_p = Path(sd) if sd else None
     key_json = (sd_p / "raw" / "key.json") if sd_p is not None else None
     eff_key = (key or "").strip()

@@ -67,6 +67,22 @@ class TestPickerMacOS(unittest.TestCase):
         with self.assertRaises(P.PickUnavailable):
             self._run(P.open_file, "Pick", rc=1, stderr="execution error: no GUI (-1713)")
 
+    def test_open_file_allow_directories_uses_nsopenpanel_for_packages_and_projects(self):
+        res, (cmd, _) = self._run(
+            P.open_file,
+            "Import DAW Project",
+            filetypes=[("DAW projects", ("als", "band", "logicx"))],
+            initial_dir="/Users/test/Music",
+            allow_directories=True,
+            stdout="/Users/test/Music/Projects/MySong.band\n",
+        )
+        self.assertEqual(res, "/Users/test/Music/Projects/MySong.band")
+        self.assertIn("NSOpenPanel", cmd[2])
+        self.assertIn("setCanChooseFiles:true", cmd[2])
+        self.assertIn("setCanChooseDirectories:true", cmd[2])
+        self.assertIn("setTreatsFilePackagesAsDirectories:false", cmd[2])
+        self.assertEqual(cmd[4:], ["Import DAW Project", "/Users/test/Music"])
+
 
 class TestPickerWindows(unittest.TestCase):
     def _run(self, fn, *args, rc=0, stdout="", stderr="", **kwargs):

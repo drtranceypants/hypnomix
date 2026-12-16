@@ -84,8 +84,9 @@ jobs:
   unittest:
     needs: already-tested
     if: needs.already-tested.outputs.done != 'true'
-    # Mac jobs run on GitHub's Apple-silicon macos-15 (less congested than macos-latest / macos-26).
-    runs-on: ${{ matrix.os }}
+    # Mac jobs run on our self-hosted MAC_RUNNER (imac-1/imac-2) on pushes/schedules when configured,
+    # falling back to GitHub's macos-15 on pull requests or when MAC_RUNNER is unset.
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || ((github.event_name != 'pull_request' && vars.MAC_RUNNER) || 'macos-15') }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -146,8 +147,29 @@ jobs:
               choco install ffmpeg -y --no-progress
             fi
           else
-            if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v rubberband >/dev/null 2>&1 || ! command -v lua >/dev/null 2>&1; then
-              brew install ffmpeg rubberband lua
+            missing=""
+            for bin_pkg in "ffmpeg:ffmpeg" "rubberband:rubberband" "lua:lua"; do
+              bin="${bin_pkg%%:*}"; pkg="${bin_pkg##*:}"
+              command -v "$bin" >/dev/null 2>&1 || missing="$missing $pkg"
+            done
+            if [ -n "$missing" ]; then
+              lock="/tmp/hypnomix-brew-install.lock"
+              waited=0
+              while ! mkdir "$lock" 2>/dev/null; do
+                sleep 2; waited=$((waited + 2))
+                [ "$waited" -ge 300 ] && break
+              done
+              trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+              still=""
+              for bin_pkg in "ffmpeg:ffmpeg" "rubberband:rubberband" "lua:lua"; do
+                bin="${bin_pkg%%:*}"; pkg="${bin_pkg##*:}"
+                command -v "$bin" >/dev/null 2>&1 || still="$still $pkg"
+              done
+              if [ -n "$still" ]; then
+                brew install $still || brew link --overwrite $still
+              fi
+              rmdir "$lock" 2>/dev/null || true
+              trap - EXIT
             fi
           fi
       - name: Install hypnomix with the Assistant extra
@@ -260,6 +282,7 @@ jobs:
           # route that loads them answers 500 and the gates fail on the setup, not on the app
           uv run --no-project --with-editable . --with playwright --with pytest pytest -q -rs \
             tests/test_daw_ui_geometry_browser.py \
+            tests/test_daw_heavy_load_stress_browser.py \
             tests/test_daw_emulator_geometry_browser.py \
             tests/test_browser_chaos_and_perf_v170.py \
             tests/test_button_corners.py \

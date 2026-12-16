@@ -527,8 +527,9 @@ class AppFlow(unittest.TestCase):
             self.assertEqual(S.pick("song"), "/x/Song.rpp")
             argv, _ = calls[-1]
             self.assertEqual(argv[0], "osascript")
-            for ext in ("als", "rpp", "ardour"):
-                self.assertIn(ext, argv[4:])
+            # macOS uses NSOpenPanel with files+directories enabled (no `of type` filter) so .band/.logicx packages aren't greyed out
+            self.assertIn("NSOpenPanel", argv[2])
+            self.assertIn("Choose a song", argv[4])
             S.pick("folder")
             self.assertIn("choose folder", calls[-1][0][2])
             self.rc, self.out, self.err = 1, "", "execution error: User canceled. (-128)"

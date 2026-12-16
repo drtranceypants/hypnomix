@@ -268,6 +268,10 @@ _MISSING_DEV_RE = re.compile(
     r'no\s+(output|input)\s+device\s+named\s+"([^"]+)"\s*\(available:\s*([^)]+)\)',
     re.I,
 )
+_SAMPLE_RATE_ERR_RE = re.compile(
+    r"sample\s*rate|failed to set samplerate|cannot set sample rate|buffer\s*frame\s*size",
+    re.I,
+)
 _VIRTUAL_DEV_RE = re.compile(r"loopback|virtual|aggregate|multi-output|2ch|16ch|64ch", re.I)
 _PREF_OUT_RE = re.compile(r"speaker|headphone|built-?in|internal|line\s*out|external", re.I)
 
@@ -332,13 +336,13 @@ def _replace_device_arg(argv, flag, value):
     return out
 
 
-def default_output():
+def default_output(refresh=False):
     """The Mac's default output device (System Settings → Sound → Output), or "" when it can't be read.
     Uses fast native CoreAudio ctypes (~5 ms) with ``system_profiler`` fallback so engine startup never stalls."""
     if sys.platform != "darwin":
         return ""
     try:
-        for dev in daw_audio.list_system_audio_devices():
+        for dev in daw_audio.list_system_audio_devices(refresh=refresh):
             if dev.get("default_output") and dev.get("name"):
                 return str(dev["name"])
     except Exception:
@@ -523,6 +527,7 @@ def remember(path):
         c["recent"] = cleaned
         conf_path().parent.mkdir(parents=True, exist_ok=True)
         atomic.write_json(conf_path(), c)
+        _invalidate_recent_cache()
     except OSError:
         pass
 
@@ -681,7 +686,40 @@ def _next_session_name(folder, base="Untitled"):
     return f"{clean} {int(time.time())}"
 
 
-def recent_sessions(limit=20, include_discovered_imports=None):
+def _is_broad_user_root(p):
+    """True when p is a top-level user or filesystem directory that should never be recursively crawled for .ardour files."""
+    try:
+        rp = p.expanduser().resolve(strict=False)
+    except OSError:
+        return True
+    if rp == rp.parent:
+        return True
+    try:
+        home = Path.home().resolve(strict=False)
+    except OSError:
+        return False
+    if rp == home:
+        return True
+    if rp.parent == home and rp.name.lower() in (
+        "desktop", "documents", "downloads", "music", "movies", "pictures", "library", "public", "applications",
+    ):
+        return True
+    return False
+
+
+_BUNDLE_SKIP_EXTS = (".app", ".photoslibrary", ".musiclibrary", ".logicx", ".band", ".pkg", ".framework", ".xcodeproj", ".xcworkspace")
+
+_RECENT_API_CACHE = {"key": None, "ts": 0.0, "payload": None}
+_RECENT_API_CACHE_TTL = 15.0
+
+
+def _invalidate_recent_cache():
+    _RECENT_API_CACHE["key"] = None
+    _RECENT_API_CACHE["ts"] = 0.0
+    _RECENT_API_CACHE["payload"] = None
+
+
+def recent_sessions(limit=20, include_discovered_imports=None, budget_sec=0.4):
     """Combine daw.json MRU sessions + discovered *.ardour sets under ~/Music/HypnoMix and known session folders."""
     c = _conf()
     cur_resolved = None
@@ -736,19 +774,26 @@ def recent_sessions(limit=20, include_discovered_imports=None):
     if hm_env:
         scan_roots.append(Path(hm_env).expanduser() / "sessions")
     for e in list(entries):
-        scan_roots.append(Path(e["folder"]).parent)
+        parent = Path(e["folder"]).parent
+        if not _is_broad_user_root(parent):
+            scan_roots.append(parent)
     if include_discovered_imports:
         for imp in include_discovered_imports[:20]:
             try:
-                scan_roots.append(Path(imp["folder"]))
-                scan_roots.append(Path(imp["folder"]).parent)
+                imp_dir = Path(imp["folder"])
+                if not _is_broad_user_root(imp_dir):
+                    scan_roots.append(imp_dir)
+                imp_parent = imp_dir.parent
+                if not _is_broad_user_root(imp_parent):
+                    scan_roots.append(imp_parent)
             except Exception:
                 pass
 
     scanned_dirs = set()
+    deadline = time.monotonic() + max(0.05, float(budget_sec or 0.4))
 
     def scan_ardour_dir(d, depth):
-        if depth > 2 or not d.is_dir():
+        if depth > 2 or time.monotonic() > deadline or not d.is_dir():
             return
         try:
             rd = str(d.resolve())
@@ -765,13 +810,21 @@ def recent_sessions(limit=20, include_discovered_imports=None):
         ardours = []
         subdirs = []
         for ent in kids:
+            if time.monotonic() > deadline:
+                break
             if ent.name.startswith("."):
                 continue
             kp = Path(ent.path)
+            lname = ent.name.lower()
             try:
                 if ent.is_file(follow_symlinks=False) and kp.suffix.lower() == ".ardour" and not _is_autosave_or_backup(kp):
                     ardours.append(kp)
-                elif ent.is_dir(follow_symlinks=False) and ent.name.lower() not in ("backup", "peaks", "interchange", "export", "dead", "auto_scenes"):
+                elif (
+                    ent.is_dir(follow_symlinks=False)
+                    and lname not in ("backup", "peaks", "interchange", "export", "dead", "auto_scenes")
+                    and lname not in _DISCOVER_SKIP_DIRS
+                    and not lname.endswith(_BUNDLE_SKIP_EXTS)
+                ):
                     subdirs.append(kp)
             except OSError:
                 continue
@@ -782,9 +835,13 @@ def recent_sessions(limit=20, include_discovered_imports=None):
                 primary = ardours[0]
             add_ardour(primary, opened_at=0.0)
         for sd in subdirs:
+            if time.monotonic() > deadline:
+                break
             scan_ardour_dir(sd, depth + 1)
 
     for root_dir in scan_roots:
+        if time.monotonic() > deadline:
+            break
         scan_ardour_dir(root_dir, 0)
 
     for e in entries:
@@ -819,7 +876,7 @@ def _format_12h_time(ts):
         return ""
 
 
-def autosave_and_recovery_sessions(limit=15):
+def autosave_and_recovery_sessions(limit=15, budget_sec=0.35):
     """Scan ~/Music/HypnoMix and recent session folders for crash-recovery (.pending),
     autosave (.ardour.bak), and non-primary snapshot (.ardour) files, newest first."""
     c = _conf()
@@ -847,9 +904,10 @@ def autosave_and_recovery_sessions(limit=15):
     items = []
     seen = set()
     scanned_dirs = set()
+    deadline = time.monotonic() + max(0.05, float(budget_sec or 0.35))
 
     def scan_dir(d, depth):
-        if depth > 2 or not d.is_dir():
+        if depth > 2 or time.monotonic() > deadline or not d.is_dir():
             return
         try:
             rd = str(d.resolve())
@@ -866,6 +924,8 @@ def autosave_and_recovery_sessions(limit=15):
         ardours = []
         subdirs = []
         for ent in kids:
+            if time.monotonic() > deadline:
+                break
             if ent.name.startswith("."):
                 continue
             kp = Path(ent.path)
@@ -906,7 +966,12 @@ def autosave_and_recovery_sessions(limit=15):
                             })
                     elif lname.endswith(".ardour") and not _is_autosave_or_backup(kp):
                         ardours.append((kp, float(ent.stat().st_mtime)))
-                elif ent.is_dir(follow_symlinks=False) and lname not in ("peaks", "interchange", "export", "dead", "auto_scenes"):
+                elif (
+                    ent.is_dir(follow_symlinks=False)
+                    and lname not in ("peaks", "interchange", "export", "dead", "auto_scenes")
+                    and lname not in _DISCOVER_SKIP_DIRS
+                    and not lname.endswith(_BUNDLE_SKIP_EXTS)
+                ):
                     subdirs.append(kp)
             except OSError:
                 continue
@@ -932,9 +997,13 @@ def autosave_and_recovery_sessions(limit=15):
                     "time_label": _format_12h_time(mt),
                 })
         for sd in subdirs:
+            if time.monotonic() > deadline:
+                break
             scan_dir(sd, depth + 1)
 
     for r in scan_roots:
+        if time.monotonic() > deadline:
+            break
         scan_dir(r, 0)
 
     # Sort: Crash Recovery (.pending) first, then newest mtime across autosaves & snapshots
@@ -1453,11 +1522,11 @@ def pick_path(mode="open", initial_dir=None):
             title = "Choose Export Output Folder" if mode == "export_folder" else "Choose Folder"
             chosen = picker.open_folder(title, initial_dir=init_dir)
         elif mode == "import":
-            chosen = picker.open_file("Import DAW Project (.als, .logicx, .band, .dawproject, .rpp, .mid, .ptx, .aaf)", filetypes=None, initial_dir=str(Path("~/Music").expanduser()))
+            chosen = picker.open_file("Import DAW Project (.als, .logicx, .band, .dawproject, .rpp, .mid, .ptx, .aaf)", filetypes=None, initial_dir=str(Path("~/Music").expanduser()), allow_directories=True)
         elif mode == "audio":
             chosen = picker.open_file("Select Audio File", filetypes=None, initial_dir=str(Path("~/Music").expanduser()))
         else:
-            chosen = picker.open_file("Open HypnoMix Studio Session (.ardour)", filetypes=None, initial_dir=init_dir)
+            chosen = picker.open_file("Open Session or Project (.ardour, .als, .band, .logicx, .rpp, .dawproject, .mid)", filetypes=None, initial_dir=init_dir, allow_directories=True)
     except picker.PickUnavailable as e:
         return {"ok": False, "path": "", "unavailable": str(e)}
     path_out = str(chosen or "").strip()
@@ -3208,6 +3277,9 @@ class Engine:
             self._device_fallback_tried = False
             self._override_output_device = None
             self._override_input_device = None
+            self._override_sample_rate = None
+            self._sample_rate_fallback_tried = False
+            self._active_output_device = ""
         try:
             with self._transition():
                 spawned = self._spawn(session, new, _restart_gen)
@@ -3308,8 +3380,11 @@ class Engine:
                     argv = _replace_device_arg(argv, "--output-device", self._override_output_device)
                 if getattr(self, "_override_input_device", None):
                     argv = _replace_device_arg(argv, "--input-device", self._override_input_device)
+                if getattr(self, "_override_sample_rate", None):
+                    argv = _replace_device_arg(argv, "-r", str(self._override_sample_rate))
                 if sys.platform == "darwin":
                     eff_out = _extract_opt_value(argv, "--output-device")
+                    self._active_output_device = str(eff_out or "").strip()
                     if eff_out and eff_out.strip().lower() not in ("default", "none"):
                         # Fast pre-spawn check (~5 ms): if a saved Bluetooth/external output is currently offline,
                         # fall back to the Mac's default output immediately instead of waiting 30+ s for the engine
@@ -3329,6 +3404,7 @@ class Engine:
                                     self._say(f'(Pre-spawn check: "{eff_out}" is offline — using "{fb_out}")')
                                     self.notice = f'"{eff_out}" is not connected — automatically switched audio output to "{fb_out}".'
                                     eff_out = fb_out
+                                    self._active_output_device = eff_out
                                     argv = _replace_device_arg(argv, "--output-device", eff_out)
                         bridge = daw_audio.ensure_coreaudio_output_bridge(eff_out)
                         if bridge:
@@ -3344,9 +3420,12 @@ class Engine:
                 argv += ["--", str(sp.parent), sp.stem]
             self._say("$ " + " ".join(shlex.quote(a) for a in argv))
             try:
-                # App's Lua copy deliberately wins over the copy CI bundled in the kit (app and Lua ship together).
-                from hypnomix.ardour import sync_studio_scripts
-                sync_studio_scripts(b, ignore_errors=True)
+                # Sync Lua scripts into mutable engine kits, but never mutate a signed macOS .app/Contents/ bundle at runtime.
+                _b_parts = Path(b).resolve().parts
+                _in_signed_app = any(p.endswith(".app") for p in _b_parts) and "Contents" in _b_parts
+                if not _in_signed_app:
+                    from hypnomix.ardour import sync_studio_scripts
+                    sync_studio_scripts(b, ignore_errors=True)
             except Exception:
                 pass
             try:
@@ -3517,6 +3596,14 @@ class Engine:
         try:
             if os.name == "nt":
                 if sig == getattr(signal, "SIGKILL", 9):
+                    try:
+                        from hypnomix.core import tools as _tools
+                        subprocess.run(
+                            ["taskkill", "/T", "/F", "/PID", str(p.pid)],
+                            capture_output=True, timeout=5, **_tools.no_window_kwargs(),
+                        )
+                    except Exception:
+                        pass
                     p.kill()
                 else:
                     ctrl_break = getattr(signal, "CTRL_BREAK_EVENT", None)
@@ -3547,6 +3634,9 @@ class Engine:
             self._device_fallback_tried = False        # not the one an earlier missing-device fallback picked
             self._override_output_device = None
             self._override_input_device = None
+            self._override_sample_rate = None
+            self._sample_rate_fallback_tried = False
+            self._active_output_device = ""
             sess = last_session() if (self.session is None and self.new is None) else None
             spawned = self._spawn(session=sess)
         return self._await(spawned, True)
@@ -3860,6 +3950,7 @@ class Engine:
                     threading.Thread(target=self.restore_click, daemon=True).start()
                     threading.Thread(target=self.restore_record_format, daemon=True).start()
                     self._schedule_macos_au_scan(gen)
+                    self._start_macos_output_watcher(gen)
         except Exception as ex:                        # whatever happens to the pipe, the exit below is still handled
             self._say(f"(reading the engine's output stopped: {ex})")
             try:
@@ -3921,6 +4012,25 @@ class Engine:
                     parsed_dev = None
             if parsed_dev:
                 pass
+            elif (
+                sys.platform == "darwin"
+                and self._failed
+                and self.state == "starting"
+                and not self.dummy
+                and not getattr(self, "_sample_rate_fallback_tried", False)
+                and _SAMPLE_RATE_ERR_RE.search(self._failed)
+            ):
+                eff_out = str(getattr(self, "_active_output_device", "") or default_output(refresh=True) or "").strip()
+                native_sr = daw_audio.device_native_sample_rate(eff_out) or 44100
+                self._sample_rate_fallback_tried = True
+                self._override_sample_rate = native_sr
+                self.notice = (
+                    f'"{eff_out or "Audio output"}" rejected the configured sample rate, so HypnoMix '
+                    f'automatically switched to {native_sr / 1000:g} kHz.'
+                )
+                self._say(f'(sample rate rejected by "{eff_out}": retrying at {native_sr} Hz)')
+                self._failed = ""
+                fallback = True
             elif (self._failed and self.state == "starting" and not self.dummy and NO_AUDIO.search(self._failed)
                     and not chose_backend(extra_args())):
                 # no audio device would start (none plugged in, or it is busy): once more on the Dummy backend
@@ -4334,6 +4444,59 @@ class Engine:
                 t.cancel()
             except Exception:
                 pass
+
+    def _start_macos_output_watcher(self, gen, interval_sec=2.5):
+        """Follow macOS System Settings -> Sound -> Output changes (e.g. plugging/unplugging 3.5mm
+        headphones) when Output Device is 'Default', AND auto-reconnect/fall back when a saved
+        Bluetooth/external output device connects or disconnects."""
+        if sys.platform != "darwin" or self.dummy:
+            return
+
+        def _watch():
+            while True:
+                time.sleep(interval_sec)
+                with self.lock:
+                    if gen != self._gen or self._stopping or self.state != "running" or self.dummy or self.mode != "engine":
+                        return
+                    cur_active = str(getattr(self, "_active_output_device", "") or "").strip()
+                try:
+                    audio_cfg = daw_audio.load_studio_settings().get("audio", {})
+                    saved_out = str(audio_cfg.get("output_device") or "Default").strip()
+                    if saved_out.lower() == "default":
+                        sys_out = str(default_output(refresh=True) or "").strip()
+                        if not sys_out or sys_out.lower() == cur_active.lower():
+                            continue
+                        swapped, err, missing = audio_live_swap({**audio_cfg, "output_device": "Default"})
+                        if swapped:
+                            self._say(f'(macOS default output changed: "{cur_active}" → "{sys_out}")')
+                        elif err and not missing:
+                            self._say(f'(macOS default output change to "{sys_out}" failed: {err})')
+                    elif saved_out.lower() != "none":
+                        raw_ca = daw_audio._ca_list_raw_devices()
+                        if not raw_ca:
+                            continue
+                        saved_online = any(
+                            d.get("out_streams", 0) > 0 and str(d.get("name") or "").strip().lower() == saved_out.lower()
+                            for d in raw_ca
+                        )
+                        if saved_online and cur_active.lower() != saved_out.lower():
+                            swapped, err, missing = audio_live_swap(audio_cfg)
+                            if swapped:
+                                self._say(f'(Bluetooth/external output reconnected: "{cur_active}" → "{saved_out}")')
+                            elif err and not missing:
+                                self._say(f'(Bluetooth/external output reconnect to "{saved_out}" failed: {err})')
+                        elif not saved_online and cur_active.lower() == saved_out.lower():
+                            fb_out = str(default_output(refresh=True) or "").strip()
+                            if fb_out and fb_out.lower() != cur_active.lower():
+                                swapped, err, missing = audio_live_swap({**audio_cfg, "output_device": fb_out})
+                                if swapped:
+                                    with self.lock:
+                                        self.notice = f'"{saved_out}" disconnected — automatically switched audio output to "{fb_out}".'
+                                    self._say(f'(Output "{saved_out}" disconnected → "{fb_out}")')
+                except Exception:
+                    pass
+
+        threading.Thread(target=_watch, daemon=True, name="hx-macos-out-watch").start()
 
     def _schedule_macos_au_scan(self, gen, delay_sec=None):
         """Defer background AU/VST3/LV2 plug-in scan until after the session is live and idle,
@@ -5002,13 +5165,30 @@ def handle_get(path, q, token):
             addon = {}
         return 200, dict(st, daw_mode=STATE["daw"], available=available(), studio_supported=bool(addon.get("supported", True)), addon=addon, autosave=autosave_info())
     if path == "/api/daw/recent":
-        discovered = discover_imports()
-        return 200, {
-            "recent": recent_sessions(include_discovered_imports=discovered),
-            "autosaves": autosave_and_recovery_sessions(),
+        raw_refresh = q.get("refresh") if isinstance(q, dict) else None
+        if isinstance(raw_refresh, (list, tuple)):
+            raw_refresh = raw_refresh[0] if raw_refresh else None
+        force_refresh = str(raw_refresh or "").strip().lower() in ("1", "true", "yes")
+        cache_key = (str(default_sessions_dir()), os.environ.get("HYPNOMIX_HOME", ""), str(ENGINE.session or ""))
+        now = time.monotonic()
+        if (
+            not force_refresh
+            and _RECENT_API_CACHE["payload"] is not None
+            and _RECENT_API_CACHE["key"] == cache_key
+            and (now - _RECENT_API_CACHE["ts"]) < _RECENT_API_CACHE_TTL
+        ):
+            return 200, _RECENT_API_CACHE["payload"]
+        discovered = discover_imports(budget_sec=0.35)
+        payload = {
+            "recent": recent_sessions(include_discovered_imports=discovered, budget_sec=0.35),
+            "autosaves": autosave_and_recovery_sessions(budget_sec=0.25),
             "ableton_projects": discovered,
             "default_dir": str(default_sessions_dir()),
         }
+        _RECENT_API_CACHE["key"] = cache_key
+        _RECENT_API_CACHE["ts"] = time.monotonic()
+        _RECENT_API_CACHE["payload"] = payload
+        return 200, payload
     if path == "/api/daw/recovery":
         return 200, {"autosaves": autosave_and_recovery_sessions(), "default_dir": str(default_sessions_dir())}
     if path == "/api/daw/discover-imports":
@@ -5027,6 +5207,9 @@ def handle_get(path, q, token):
             raw_refresh = raw_refresh[0] if raw_refresh else None
         refresh = str(raw_refresh or "").strip().lower() in ("1", "true", "yes")
         return 200, daw_audio.get_audio_state(ENGINE, refresh_devices=refresh)
+    if path == "/api/daw/support":
+        from hypnomix.app import remote_support as RS
+        return 200, RS.SESSION.status()
     if path == "/api/daw/generate/status":
         from hypnomix.app import daw_generate as DG
         from hypnomix.app import daw_remix as DR
@@ -6727,13 +6910,22 @@ def audio_live_swap(audio_cfg):
     (the caller restarts instead, or says so)."""
     if not (ENGINE.mode == "engine" and ENGINE.state == "running" and ENGINE.connected()):
         return False, "", True
+    cfg = audio_cfg if isinstance(audio_cfg, dict) else {}
+    want_backend = str(cfg.get("backend") or "").strip().lower()
+    active_backend = str(getattr(ENGINE, "backend", "") or "").strip().lower()
+    is_dummy_running = bool(getattr(ENGINE, "dummy", False)) or active_backend == daw_audio.DUMMY_BACKEND.lower()
+    want_dummy = want_backend == daw_audio.DUMMY_BACKEND.lower()
+    if is_dummy_running and not want_dummy:
+        # The engine fell back to the silent Dummy backend (which only lists fake test generators like
+        # "Silence" and "Sine Wave"), so live-swapping to a real device like "Built-in Output" cannot
+        # succeed — the engine must restart onto CoreAudio / the chosen real backend.
+        return False, "the engine is running on the silent Dummy backend and must restart to use real audio hardware", True
     try:
         names = {t.get("name") for t in (ENGINE.tools() or []) if isinstance(t, dict)}
     except Exception:
         names = set()
     if AUDIO_SWAP_TOOL not in names:
         return False, "", True
-    cfg = audio_cfg if isinstance(audio_cfg, dict) else {}
     args = {}
     out_dev = str(cfg.get("output_device") or "").strip()
     if out_dev.lower() in ("", "default"):
@@ -6778,12 +6970,44 @@ def audio_live_swap(audio_cfg):
         txt = _tool_text(res)
         if _NO_TOOL.search(txt or ""):
             return False, "", True
-        return False, txt or "the engine refused the audio device", False
+        if sys.platform == "darwin" and out_dev:
+            raw_target = daw_audio._strip_bridge_prefix(out_dev) if hasattr(daw_audio, "_strip_bridge_prefix") else out_dev
+            retry_args = None
+            if _SAMPLE_RATE_ERR_RE.search(txt or ""):
+                native_sr = daw_audio.device_native_sample_rate(raw_target) or 44100
+                retry_args = dict(args)
+                retry_args["sample_rate"] = int(native_sr)
+                retry_args["buffer_size"] = max(int(retry_args.get("buffer_size") or 256), 512)
+            elif out_dev.startswith("HypnoMix Out ("):
+                # Newly created CoreAudio Bluetooth aggregate bridges can take ~250 ms to propagate
+                # to the running engine's HAL device list; wait briefly and retry once.
+                time.sleep(0.35)
+                native_sr = daw_audio.device_native_sample_rate(raw_target) or 44100
+                retry_args = dict(args)
+                if not retry_args.get("sample_rate") or int(retry_args["sample_rate"]) != int(native_sr):
+                    retry_args["sample_rate"] = int(native_sr)
+                retry_args["buffer_size"] = max(int(retry_args.get("buffer_size") or 256), 512)
+            if retry_args is not None:
+                try:
+                    res2 = ENGINE.call("tools/call", {"name": AUDIO_SWAP_TOOL, "arguments": retry_args}, timeout=25) or {}
+                    if not res2.get("isError"):
+                        res = res2
+                        txt = ""
+                    else:
+                        txt = _tool_text(res2) or txt
+                except Exception:
+                    pass
+        if res.get("isError"):
+            return False, txt or "the engine refused the audio device", False
     with ENGINE.lock:
         ENGINE._device_fallback_tried = False          # the chosen device is the one in use now: no fallback override
         ENGINE._override_output_device = None
         ENGINE._override_input_device = None
-        if ENGINE.notice and "automatically switched" in ENGINE.notice:
+        ENGINE._override_sample_rate = None
+        ENGINE._sample_rate_fallback_tried = False
+        if out_dev:
+            ENGINE._active_output_device = daw_audio._strip_bridge_prefix(out_dev) if hasattr(daw_audio, "_strip_bridge_prefix") else out_dev
+        if ENGINE.notice and ("automatically switched" in ENGINE.notice or "not connected" in ENGINE.notice):
             ENGINE.notice = ""
     return True, "", False
 
@@ -7106,6 +7330,28 @@ def handle_post(path, body):
         raise ValueError("action must be \"add\" or \"remove\"")
     if path == "/api/daw/external-projects":
         return external_projects_handle(body)
+    if path == "/api/daw/support":
+        from hypnomix.app import remote_support as RS
+        act = str((body or {}).get("action") or "status").strip().lower()
+        try:
+            if act == "open":
+                return 200, getattr(RS.SESSION, "open")(engine=ENGINE)
+            if act == "refresh":
+                return 200, RS.SESSION.refresh_diagnostics(engine=ENGINE)
+            if act == "poll":
+                return 200, RS.SESSION.poll()
+            if act == "apply":
+                return 200, RS.SESSION.approve_and_apply()
+            if act == "decline":
+                return 200, RS.SESSION.decline()
+            if act == "revert":
+                res = RS.revert_last_hotfix()
+                return 200, {**RS.SESSION.status(), **res}
+            if act == "close":
+                return 200, RS.SESSION.close()
+            return 200, RS.SESSION.status()
+        except Exception as e:
+            return 400, {"ok": False, "error": str(e), **RS.SESSION.status()}
     if path == "/api/daw/audio":
         if not isinstance(body, dict):
             raise ValueError("body must be a JSON object")
@@ -7123,12 +7369,27 @@ def handle_post(path, body):
         if isinstance(rec_patch, dict) and any(k in rec_patch for k in ("file_type", "bit_depth", "create_fades")) \
                 and body.get("restart") is not True and ENGINE.state == "running":
             record_format = ENGINE.restore_record_format(saved if isinstance(saved, dict) else None)
-        if body.get("live_swap") is True and isinstance(patch.get("audio"), dict):
+        want_live_swap = body.get("live_swap") is True
+        if not want_live_swap and isinstance(patch.get("audio"), dict) and ENGINE.state == "running" and body.get("restart") is not True:
+            # If the running engine fell back to a different device (e.g. Bluetooth was offline at boot)
+            # and the user clicks Save after connecting it, always attempt the live swap.
+            cur_saved_audio = daw_audio.load_studio_settings().get("audio", {})
+            want_out = str(cur_saved_audio.get("output_device") or "Default").strip()
+            active_out = str(getattr(ENGINE, "_active_output_device", "") or "").strip()
+            if want_out.lower() not in ("", "default", "none") and active_out and want_out.lower() != active_out.lower():
+                want_live_swap = True
+        if want_live_swap and isinstance(patch.get("audio"), dict):
             swapped_live, engine_error, missing = audio_live_swap(daw_audio.load_studio_settings().get("audio", {}))
             if missing and body.get("restart") is not True:
-                engine_error = ((engine_error + ": use Apply & Restart Engine") if engine_error else
-                                ("this engine cannot switch the audio device while it runs (it has no audio_set_device): "
-                                 "use Apply & Restart Engine"))
+                # If the engine fell back to the silent Dummy backend and there are no unsaved edits,
+                # automatically restart onto the real audio backend instead of leaving the user stuck in Dummy.
+                if bool(getattr(ENGINE, "dummy", False)) and not ENGINE.unsaved():
+                    body = dict(body, restart=True)
+                    engine_error = ""
+                else:
+                    engine_error = ((engine_error + ": use Apply & Restart Engine") if engine_error else
+                                    ("this engine cannot switch the audio device while it runs (it has no audio_set_device): "
+                                     "use Apply & Restart Engine"))
             elif missing:
                 engine_error = ""                      # the restart asked for makes the change
             elif not missing:
@@ -7951,11 +8212,24 @@ def external_projects_handle(body):
                     if audio_folder is not None and audio_folder != p and audio_folder.is_dir():
                         _copy_project_audio_capped(audio_folder, dest_dir, p, budget)
             else:
-                os.symlink(str(p), str(dest_target))
-                if audio_folder is not None and audio_folder != p and audio_folder.is_dir():
-                    proj_link = dest_dir / "Project Folder"
-                    if not proj_link.exists() and not proj_link.is_symlink():
-                        os.symlink(str(audio_folder), str(proj_link))
+                try:
+                    os.symlink(str(p), str(dest_target), target_is_directory=p.is_dir())
+                    if audio_folder is not None and audio_folder != p and audio_folder.is_dir():
+                        proj_link = dest_dir / "Project Folder"
+                        if not proj_link.exists() and not proj_link.is_symlink():
+                            os.symlink(str(audio_folder), str(proj_link), target_is_directory=True)
+                except OSError:
+                    # Windows without Developer Mode / admin privileges cannot create symlinks: fall back to copy
+                    if dest_target.is_symlink():
+                        dest_target.unlink(missing_ok=True)
+                    mode = "copy"
+                    budget = {"remaining": EXTERNAL_COPY_CAP_BYTES}
+                    if p.is_dir():
+                        _copy_package_capped(p, dest_target, budget)
+                    else:
+                        _copy_or_link_file(p, dest_target, budget)
+                        if audio_folder is not None and audio_folder != p and audio_folder.is_dir():
+                            _copy_project_audio_capped(audio_folder, dest_dir, p, budget)
 
             target_or_source = str(p) if (mode == "link" and openable) else str(dest_target)
             entry = {

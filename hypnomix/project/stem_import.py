@@ -465,12 +465,9 @@ def _render_via_engine(
         ardour_file.stem,
     ]
     kw = dict(
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         stdin=subprocess.DEVNULL,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         env=daw.engine_env(),
         cwd=str(ardour_file.parent),
         **tools.no_window_kwargs(),
@@ -482,8 +479,7 @@ def _render_via_engine(
         ready = False
         while time.monotonic() < deadline:
             if proc.poll() is not None:
-                err_out = proc.stderr.read() if proc.stderr else ""
-                log(f"stem_import: headless engine exited early ({proc.returncode}): {err_out[:240]}")
+                log(f"stem_import: headless engine exited early ({proc.returncode})")
                 return None
             try:
                 _mcp_call(url, "initialize", {

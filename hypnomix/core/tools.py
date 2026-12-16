@@ -66,6 +66,61 @@ def rubberband_path():
     return shutil.which("rubberband")
 
 
+_DUR = r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)"
+_SR = r"Stream #\S+.*?Audio:.*?(\d{4,6}) Hz"
+_VID = r"Stream #\S+.*?Video:\s*([A-Za-z0-9_]+).*?\b(\d{2,6})x(\d{2,6})\b"
+
+
+def media_info(path, timeout=60):
+    """{duration, sample_rate, video: (codec, width, height)} of a media file; a key is None when it can't be read.
+
+    Uses ffprobe when it is installed, otherwise reads what `ffmpeg -i` prints: the installed app bundles ffmpeg
+    only (imageio-ffmpeg has no ffprobe), so a computer without Homebrew's ffmpeg has no ffprobe at all."""
+    import json
+    import re
+    out = dict(duration=None, sample_rate=None, video=None)
+    fp = shutil.which("ffprobe")
+    if fp:
+        try:
+            r = subprocess.run([fp, "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,"
+                                "sample_rate,width,height", "-of", "json", "-i", str(path)], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=timeout, **no_window_kwargs())
+            d = json.loads(r.stdout or "{}")
+            if not isinstance(d, dict):
+                raise ValueError("ffprobe output is not a JSON object")
+            try:
+                out["duration"] = float((d.get("format") or {}).get("duration"))
+            except (TypeError, ValueError):
+                pass
+            for s in d.get("streams") or []:
+                if s.get("codec_type") == "audio" and out["sample_rate"] is None and s.get("sample_rate"):
+                    out["sample_rate"] = int(float(s["sample_rate"]))
+                if s.get("codec_type") == "video" and out["video"] is None and s.get("width"):
+                    out["video"] = (s.get("codec_name"), int(s["width"]), int(s["height"]))
+            return out
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        return out
+    try:
+        r = subprocess.run([ff, "-hide_banner", "-i", str(path)], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout, **no_window_kwargs())
+    except (OSError, subprocess.SubprocessError):
+        return out
+    err = r.stderr or ""
+    m = re.search(_DUR, err)
+    if m:
+        out["duration"] = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    m = re.search(_SR, err)
+    if m:
+        out["sample_rate"] = int(m.group(1))
+    m = re.search(_VID, err)
+    if m:
+        out["video"] = (m.group(1), int(m.group(2)), int(m.group(3)))
+    return out
+
+
 def need_rubberband(what="this"):
     """The path of the `rubberband` program. Missing: MissingToolError with one sentence that says how to get it."""
     p = rubberband_path()

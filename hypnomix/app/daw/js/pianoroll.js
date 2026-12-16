@@ -3298,7 +3298,8 @@
               const b0 = beatOfX(laneDrag.x0), b1 = beatOfX(cx);
               const loB = Math.min(b0, b1), hiB = Math.max(b0, b1);
               const v0 = valOf(laneDrag.y0), v1 = valOf(cy);
-              const span = Math.max(1e-6, b1 - b0);
+              const delta = b1 - b0;
+              const span = Math.abs(delta) < 1e-6 ? 1e-6 : delta;
               const hasSel = state.selected.size > 0;
               notes.forEach((n) => {
                 if (hasSel && !state.selected.has(n.noteId)) return;

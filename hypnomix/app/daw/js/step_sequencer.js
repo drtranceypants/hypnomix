@@ -441,17 +441,26 @@
       }
     }
 
-    // Demo / offline session: push into target MIDI track clips
+    // Demo / offline session: push into target MIDI track clips using canonical Piano Roll note schema
     if (!Array.isArray(target.clips)) target.clips = [];
     const clipId = 'seq_' + Date.now();
+    const prNotes = notes.map((n, idx) => ({
+      noteId: clipId + '_n' + idx,
+      t: Number(n.start) || 0,
+      len: Math.max(0.05, Number(n.duration) || 0.25),
+      pitch: Number(n.pitch) || 36,
+      vel: Math.max(1, Math.min(127, Math.round(Number(n.velocity) || 100))),
+      channel: 1,
+      probability: Math.max(0, Math.min(100, Math.round((n.chance != null ? Number(n.chance) : 1) * 100))),
+    }));
     target.clips.push({
       id: clipId,
-      name: clipName + ' (' + notes.length + 'n)',
+      name: clipName + ' (' + prNotes.length + 'n)',
       start: startBeat,
       len: lenBeats,
       kind: 'midi',
       color: '#f59e0b',
-      notes,
+      notes: prNotes,
     });
     if (HX.emit) HX.emit('session');
     if (HX.toast) HX.toast('Printed ' + notes.length + ' MIDI notes to ' + target.name, 2600);

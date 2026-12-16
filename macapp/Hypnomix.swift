@@ -307,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.title = "HypnoMix"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentView = web
         window.center()
@@ -505,7 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             panel.title = "Choose Project to Import (.als, .logicx, .band, .dawproject, .rpp, .mid)"
             panel.prompt = "Import"
             panel.canChooseFiles = true
-            panel.canChooseDirectories = false
+            panel.canChooseDirectories = true
             panel.treatsFilePackagesAsDirectories = false
         case "folder", "export_folder":
             panel.title = mode == "export_folder" ? "Choose Export Output Folder" : "Choose Folder"
@@ -518,18 +519,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             panel.prompt = "Choose"
             panel.canChooseFiles = true
             panel.canChooseDirectories = false
+            panel.treatsFilePackagesAsDirectories = false
         default:
-            panel.title = "Open Live Set / Session"
+            panel.title = "Open Session or Project (.ardour, .als, .band, .logicx, .rpp, .dawproject, .mid)"
             panel.prompt = "Open"
             panel.canChooseFiles = true
             panel.canChooseDirectories = true
+            panel.treatsFilePackagesAsDirectories = false
         }
         let finish: (NSApplication.ModalResponse) -> Void = { resp in
             let idJson = Self.jsonValue(reqId)
             let pathJson = (resp == .OK ? panel.url?.path : nil).map { Self.jsonValue($0) } ?? "null"
             self.web.evaluateJavaScript("window.HX && HX._onNativePickResult && HX._onNativePickResult(\(idJson), \(pathJson))")
         }
-        if let win = self.window {
+        if let win = NSApp.keyWindow ?? self.window {
             panel.beginSheetModal(for: win, completionHandler: finish)
         } else {
             NSApp.activate(ignoringOtherApps: true)
@@ -545,7 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if (ok as? Bool) == true { return }
             guard let first = paths.first else { return }
             let ext = URL(fileURLWithPath: first).pathExtension.lowercased()
-            let importExts: Set<String> = ["als", "logicx", "dawproject", "rpp", "ptx", "aaf"]
+            let importExts: Set<String> = ["als", "logicx", "band", "dawproject", "rpp", "mid", "midi", "ptx", "ptf", "pts", "aaf"]
             if ext == "ardour" || ext.isEmpty {
                 self.sendSession(["op": "open", "path": first])
             } else if importExts.contains(ext) {
@@ -786,10 +789,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // So: ask the server (GET /api/daw/state "dirty"); if it is, offer Save / Don't Save / Cancel; then stop the server
     // and WAIT for it to exit (it stops the engine first, up to about 15 s) before the app itself quits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if quitting { return .terminateLater }
+        let stop = { self.stopServer { NSApp.reply(toApplicationShouldTerminate: true) } }
+        if quitting {
+            if forceQuit { stop(); return .terminateLater }
+            return .terminateCancel
+        }
         guard let p = server, p.isRunning else { return .terminateNow }        // a server this app did not start is left running
         quitting = true
-        let stop = { self.stopServer { NSApp.reply(toApplicationShouldTerminate: true) } }
         if forceQuit { stop(); return .terminateLater }
         // HypnoMix Studio is an add-on, so the engine can be running in any window of this app: ask the server every time.
         // A test build that carries the engine (dawMode) also asks when the server does not answer; an ordinary window does not nag.
@@ -814,6 +820,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationWillTerminate(_ note: Notification) { voice?.stop(deliver: false); server?.terminate() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { window?.makeKeyAndOrderFront(nil) }
+        return true
+    }
 
     /// Ends the server this app started and calls `done` on the main queue once it has exited (after 25 s it is killed).
     func stopServer(_ done: @escaping () -> Void) {
@@ -1166,24 +1176,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func openSession() {
         let panel = NSOpenPanel()
         panel.title = "Open Session"
-        panel.message = "Choose a session: its .ardour file, or its folder."
+        panel.message = "Choose a session (.ardour or folder) or a project to import (.als, .band, .logicx, .rpp, .dawproject, .mid)."
         panel.prompt = "Open"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
+        panel.treatsFilePackagesAsDirectories = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         sendSession(["op": "open", "path": url.path])
     }
 
     // File → Import Project…: a project from another DAW becomes a NEW session beside it (the DAW view runs the
-    // import through POST /api/daw/import and offers to open the result). A .logicx project is a package: allowed whole.
+    // import through POST /api/daw/import and offers to open the result). A .logicx/.band project is a package: allowed whole.
     @objc func importProject() {
         let panel = NSOpenPanel()
         panel.title = "Import Project"
-        panel.message = "Choose a project from another DAW: a .als set, a .logicx project, a .dawproject file or a .rpp project (a .ptx session or an .aaf export with the HypnoMix Studio add-on). It is only read."
+        panel.message = "Choose a project from another DAW: a .als set, a .band project package, a .logicx project, a .dawproject file, a .rpp project, or a .mid file (.ptx/.aaf with the HypnoMix Studio add-on). It is only read."
         panel.prompt = "Import"
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.treatsFilePackagesAsDirectories = false
         panel.allowsMultipleSelection = false
         let outside = NSButton(checkboxWithTitle: "Also copy audio from outside the project", target: nil, action: nil)
@@ -1460,6 +1471,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         addMenuAction(helpMenu, title: "Keyboard Shortcuts", selector: "#btnHelpShortcuts")
         addMenuAction(helpMenu, title: "Load EDM Demo Song (AI Banger)", selector: "#btnHelpEdmDemo")
         addMenuAction(helpMenu, title: "Restart Audio Engine", selector: "#btnHelpRestartEngine")
+        addMenuAction(helpMenu, title: "Remote Support…", selector: "#btnHelpRemoteSupport")
         helpMenu.addItem(.separator())
         addMenuAction(helpMenu, title: "Production Wiki", selector: "#btnHelpWiki")
         addMenuAction(helpMenu, title: "Step-by-Step Teacher", selector: "#btnHelpTeacher")

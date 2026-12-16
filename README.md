@@ -26,7 +26,28 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
-## What's new in v2.0.0
+## What's new in v2.0.5
+
+`v2.0.5` is a major cross-OS reliability, performance, and compatibility release across macOS 12.7.6 (Intel Monterey), Apple Silicon, and Windows 10/11 (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **Locked 60 FPS on large 80-track / 400-clip sessions:** eliminated per-frame `measureText` / `getComputedStyle` thrashing in Arrangement, batched Mixer `ResizeObserver` name fitting, and stopped duplicate engine poll loops on reconnect.
+- **Reliable native plug-in windows:** raised `plugin_editor_open` timeout to 20 s with state recovery, and added real-engine plugin-editor soak testing + 80-track Playwright stress gates in CI.
+- **macOS 12.7.6 Monterey & Apple Silicon polish:** fixed main-window close/reopen and double-quit handling, Safari 15.6 CSS compatibility, `MACOSX_DEPLOYMENT_TARGET=12.0` wheel resolution, and pre-signed Lua script bundling.
+- **Windows 10/11 hardening:** PID image verification before `taskkill`, Windows Defender auto-update rename retries, process-tree cleanup, symlink fallbacks, `MinVersion=10.0.17763`, and Windows CLI crash smoke testing in CI.
+- **Bug fixes across Review, Settings, Stems, Piano Roll, Step Sequencer, Looper & Remote Support:** fixed Cue Volume dB scaling, Review live apply/undo, headless stem-import pipe deadlock, Step Sequencer printed MIDI visibility, and atomic Remote Support hotfix rollback.
+
+## What's new in v2.0.4
+
+`v2.0.4` rolls up four fix releases on top of `v2.0.0` (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **AI Assistant works with a fresh Google Gemini key:** the Assistant now uses `gemini-flash-latest`. Google no longer offers the old default model to new keys.
+- **Release files and the Gemini Listener work without Homebrew:** they used to need `ffprobe`, which the app doesn't include. They now use the app's own ffmpeg.
+- **Sound on Intel Macs:** plugging or unplugging headphones switches the output by itself, the app falls back to the Mac's own sample rate when 48 kHz is refused, and choosing Built-in Output brings Studio back from a silent output.
+- **Open projects from the Browse button:** project files (`.band`, `.als`, `.rpp`, `.dawproject`, `.mid` and `.ardour`) can be picked again on a Mac.
+- **No more freezes when turning on HypnoMaster and the other Hypno plug-ins** during playback or Master Listen.
+- **Remote Support (Help → Remote Support…):** an opt-in 15-minute session with a one-time code. It can share a read-only diagnostic report, and it can apply a signed fix only after you click Apply, with one-click Revert.
+
+## Earlier: what's new in v2.0.0
 
 - **Song Remixer (`Remix` · `⌘8`):** full two-mode remix studio with **Live Looping / Performance Mode** (instant Session View scenes + up to 64-pad Push 3 Sampler kit + 1-click jump bar to Session, 32-Track Looper, and DJ Mode) and **Studio / Deep Arrangement Mode** (Fast / Medium / Slow tiers + optional Extreme End-to-End Mix & Master, Step-1 Song Cleanup & Audit, Non-Destructive Editable Tracks + real MIDI companion instruments, 8 Selective Structure-Aware DJ & Transition FX that snap dry on drops, Custom Vibe Direction + Reference Track steering, post-reverb 240 Hz HPF, and Remix A/B compare).
 - **Universal Right-Click "✦ Ask AI About Selection…" & Context Menus Everywhere:** right-click any clip, multi-clip selection, highlighted timeline section, Piano Roll grid, track header, mixer channel strip, Session View scene/track/Return, Device Rack, or topbar control to send context-rich edits straight to the AI Assistant or trigger pertinent studio tools in one click.

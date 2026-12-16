@@ -32,19 +32,65 @@
   const msgs = []; // { role, html | card }
   const cards = [];
 
-  /* ── what's pending, for violet highlights elsewhere ── */
-  const pendingOps = () => cards.filter((c) => c.state === 'pending').flatMap((c) => c.ops);
+  /* ── what's pending, for violet highlights elsewhere (zero-alloc fast path when idle) ── */
+  function hasPendingCard() {
+    for (let i = 0; i < cards.length; i++) {
+      if (cards[i].state === 'pending') return true;
+    }
+    return false;
+  }
+  const pendingOps = () => {
+    if (!hasPendingCard()) return [];
+    const out = [];
+    for (let i = 0; i < cards.length; i++) {
+      if (cards[i].state === 'pending' && cards[i].ops) {
+        for (let j = 0; j < cards[i].ops.length; j++) out.push(cards[i].ops[j]);
+      }
+    }
+    return out;
+  };
   HX.preview = {
-    touches(tid, k) { const m = { vol: 'fader', pan: 'pan', send: 'send' }[k]; return pendingOps().some((o) => o.trackId === tid && o.param === m); },
-    touchesDevice(tid, di) { return pendingOps().some((o) => o.trackId === tid && ((o.param === 'devParam' && o.key[0] === di) || (o.param === 'devOn' && o.key === di))); },
-    touchesParam(tid, di, pi) { return pendingOps().some((o) => o.trackId === tid && o.param === 'devParam' && o.key[0] === di && o.key[1] === pi); },
+    touches(tid, k) {
+      if (!hasPendingCard()) return false;
+      const m = { vol: 'fader', pan: 'pan', send: 'send' }[k];
+      for (let i = 0; i < cards.length; i++) {
+        if (cards[i].state !== 'pending') continue;
+        const ops = cards[i].ops;
+        for (let j = 0; j < ops.length; j++) if (ops[j].trackId === tid && ops[j].param === m) return true;
+      }
+      return false;
+    },
+    touchesDevice(tid, di) {
+      if (!hasPendingCard()) return false;
+      return pendingOps().some((o) => o.trackId === tid && ((o.param === 'devParam' && o.key[0] === di) || (o.param === 'devOn' && o.key === di)));
+    },
+    touchesParam(tid, di, pi) {
+      if (!hasPendingCard()) return false;
+      return pendingOps().some((o) => o.trackId === tid && o.param === 'devParam' && o.key[0] === di && o.key[1] === pi);
+    },
     /* the value a pending change would set, or null (the mixer draws a dashed mark there) */
-    target(tid, param) { const o = pendingOps().find((o) => o.trackId === tid && o.param === param); return o ? o.after : null; },
+    target(tid, param) {
+      if (!hasPendingCard()) return null;
+      for (let i = 0; i < cards.length; i++) {
+        if (cards[i].state !== 'pending') continue;
+        const ops = cards[i].ops;
+        for (let j = 0; j < ops.length; j++) if (ops[j].trackId === tid && ops[j].param === param) return ops[j].after;
+      }
+      return null;
+    },
     clipGain(cid) {
-      const o = pendingOps().find((o) => o.param === 'clipGain' && o.key === cid);
-      if (!o) return null;
-      const hit = HX.findClip(cid);
-      return hit && hit.clip ? hit.clip.gainDb : null;
+      if (!hasPendingCard()) return null;
+      for (let i = 0; i < cards.length; i++) {
+        if (cards[i].state !== 'pending') continue;
+        const ops = cards[i].ops;
+        for (let j = 0; j < ops.length; j++) {
+          if (ops[j].param === 'clipGain' && ops[j].key === cid) {
+            const hit = HX.findClip(cid);
+            return hit && hit.clip ? hit.clip.gainDb : null;
+          }
+        }
+      }
+      return null;
     },
   };
 
@@ -2187,7 +2233,7 @@
     uiActionsBootstrapped = true;
     if (!full && st.total < R.total) { R.total = 0; return realPoll(true); }   // a new conversation (another tab reset it)
     if (full) R.items = [];
-    R.items.push(...st.items);
+    if (Array.isArray(st.items)) R.items.push(...st.items);
     if (!full && st.items.some((x) => x.kind === 'ask')) HX.emit('assistant', { what: 'card' });
     if (full) {
       lastSpokenRealId = R.items.length;

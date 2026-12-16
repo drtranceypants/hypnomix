@@ -12,7 +12,7 @@
 #settingsOverlay {
   position: fixed;
   inset: 0;
-  z-index: 120;
+  z-index: 970;
   display: grid;
   place-items: center;
   padding: clamp(8px, 2vh, 20px) clamp(8px, 2vw, 20px);
