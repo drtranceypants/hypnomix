@@ -34,6 +34,8 @@ from hypnomix.session.check import is_pointee
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+AB_FIX_TIMEOUT_S = 1800          # one finding's B copy: minutes at most, even on an older Mac
+
 SKIP_TOOLS = {"name", "order", "tidy", "refs", "unroll", "intent", "audit"}       # not something you hear
 TRACK_TAGS = ("AudioTrack", "MidiTrack", "GroupTrack", "ReturnTrack")
 
@@ -359,14 +361,18 @@ def fixed_copy(sd, fid, orig, extra=(), suffix=".als"):
     out_name = f".{orig.stem} (ab-{fid}-{int(time.time() * 1000) % 10 ** 8}){suffix}"
     staged = tmp / "fixed" / out_name
     keep = None
+    why = None
     try:
         cmd = [sys.executable, "-m", "hypnomix.cli", "fix", str(tmp), "--approve", fid, "--out", out_name,
                "--stale-ok", "--no-verify", "--allow-protected"] + list(extra)
         # AB_SCRATCH: the throwaway B copy keeps the original's media paths (no repoint), so it is compared with the
         # original track for track and only what the fix changed becomes a B
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(Path(__file__).resolve().parents[2]),
-                           env=dict(os.environ, HYPNOMIX_AB_SCRATCH="1"))
-        if r.returncode == 0 and staged.exists():
+        try:                                   # a hung fix never stalls the whole A/B build
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(Path(__file__).resolve().parents[2]),
+                               env=dict(os.environ, HYPNOMIX_AB_SCRATCH="1"), timeout=AB_FIX_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            r, why = None, f"building this fix took longer than {AB_FIX_TIMEOUT_S // 60} minutes and was stopped"
+        if r is not None and r.returncode == 0 and staged.exists():
             fd, keep_path = tempfile.mkstemp(prefix=f"ab-{fid}-", suffix=suffix)
             os.close(fd)
             keep = Path(keep_path)
@@ -374,7 +380,7 @@ def fixed_copy(sd, fid, orig, extra=(), suffix=".als"):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if keep is None or not keep.exists():
-        return None, [fail_reason(r.stdout, r.stderr)]
+        return None, [why or fail_reason(r.stdout, r.stderr)]
     return keep, []
 
 

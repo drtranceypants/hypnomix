@@ -2626,6 +2626,7 @@ button { cursor: default; }
 .dj-knob input[type="range"] { width: 100%; height: 20px; accent-color: var(--acc); cursor: pointer; }
 .dj-knob-opts { width: 100%; display: flex; flex-direction: column; gap: 3px; margin-top: auto; flex-shrink: 0; }
 .dj-knob-sub { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; margin-top: 0; }
+.dj-knob-sub[aria-label="Resonance character"] { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); }   /* Smooth | Warm | Acid: the longest label gets the widest cell, so "Smooth" is whole at 80% zoom */
 .dj-knob-sub.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dj-knob-sub.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .dj-knob-sub.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -3879,7 +3880,7 @@ button { cursor: default; }
 .br-item[role="button"]:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
 .br-cat:focus-visible { outline: 1px solid var(--acc); outline-offset: -1px; }
 .br-note { padding: var(--s3) var(--s5); color: var(--tx3); font-size: var(--fs-xs); line-height: 1.45; white-space: normal; }
-.br-note code { display: block; margin-top: var(--s2); font-family: var(--mono); color: var(--tx2); word-break: break-all; user-select: all; }
+.br-note code { display: block; margin-top: var(--s2); font-family: var(--mono); color: var(--tx2); word-break: break-all; -webkit-user-select: all; user-select: all; }
 .br-note .btn { display: block; margin-top: var(--s3); }
 .br-item.subcat { color: var(--tx3); font-weight: 600; font-size: var(--fs-xs); padding-left: var(--s6); height: 19px; }
 .br-item.plugin-bad { color: var(--tx3); opacity: .55; cursor: not-allowed; }
@@ -5357,48 +5358,50 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 .hx-import-outside input[type="checkbox"] { accent-color: var(--acc); margin: 0; flex: none; }
 .hx-import-actions { margin-top: var(--s2); }
 
-/* ── Progressive topbar-left fit across 90%–130% zoom so Tools ▾ and #topMasterMeter never touch #viewTabs ── */
+/* ── Progressive topbar-left fit across 90%–130% zoom so Tools ▾ and #topMasterMeter never touch #viewTabs ──
+   Keyed on data-zoom-band (the nearest 10% step, set next to data-ui-zoom), not the exact percentage: the named
+   sizes (Large = 87%, Comfortable = 77%) and any in-between value from Settings get the same fit as the step beside them. */
 .topbar-left .cpu-bar { width: 22px; }
 .topbar-left .connect { padding: 0 7px; gap: 4px; }
-html[data-ui-zoom="90"] .topbar-left .cpu-label,
-html[data-ui-zoom="100"] .topbar-left .cpu-label,
-html[data-ui-zoom="110"] .topbar-left .cpu-label,
-html[data-ui-zoom="120"] .topbar-left .cpu-label,
-html[data-ui-zoom="130"] .topbar-left .cpu-label,
-html[data-ui-zoom="90"] .topbar-left .cpu-disk:not(.overload),
-html[data-ui-zoom="100"] .topbar-left .cpu-disk:not(.overload),
-html[data-ui-zoom="110"] .topbar-left .cpu-disk:not(.overload),
-html[data-ui-zoom="120"] .topbar-left .cpu-disk:not(.overload),
-html[data-ui-zoom="130"] .topbar-left .cpu-disk:not(.overload) { display: none; }
-html[data-ui-zoom="90"] #app .topbar .topbar-left > .brand,
-html[data-ui-zoom="100"] #app .topbar .topbar-left > .brand,
-html[data-ui-zoom="110"] #app .topbar .topbar-left > .brand,
-html[data-ui-zoom="120"] #app .topbar .topbar-left > .brand,
-html[data-ui-zoom="130"] #app .topbar .topbar-left > .brand { display: none; }
-html[data-ui-zoom="110"] .topbar-left .connect.on #connectLabel,
-html[data-ui-zoom="120"] .topbar-left .connect.on #connectLabel,
-html[data-ui-zoom="130"] .topbar-left .connect.on #connectLabel { display: none; }
-html[data-ui-zoom="100"] .topbar-left,
-html[data-ui-zoom="110"] .topbar-left,
-html[data-ui-zoom="120"] .topbar-left,
-html[data-ui-zoom="130"] .topbar-left { gap: 4px; }
-html[data-ui-zoom="110"] .topbar-left .cpu-bar,
-html[data-ui-zoom="120"] .topbar-left .cpu-bar,
-html[data-ui-zoom="130"] .topbar-left .cpu-bar { display: none; }
-html[data-ui-zoom="110"] .topbar-left .top-master-meter,
-html[data-ui-zoom="120"] .topbar-left .top-master-meter,
-html[data-ui-zoom="130"] .topbar-left .top-master-meter { padding: 0 5px; gap: 3px; }
-html[data-ui-zoom="110"] .topbar-left .top-master-meter .tmm-bars,
-html[data-ui-zoom="120"] .topbar-left .top-master-meter .tmm-bars,
-html[data-ui-zoom="130"] .topbar-left .top-master-meter .tmm-bars { width: 14px; }
-html[data-ui-zoom="120"] .topbar-left .top-master-meter .tmm-val,
-html[data-ui-zoom="130"] .topbar-left .top-master-meter .tmm-val { font-size: min(var(--fs-xs), 15px); }
-html[data-ui-zoom="110"] .topbar-row1 > #viewTabs button,
-html[data-ui-zoom="120"] .topbar-row1 > #viewTabs button,
-html[data-ui-zoom="130"] .topbar-row1 > #viewTabs button { padding: 0 7px; font-size: min(var(--fs-s), 17px); }
-html[data-ui-zoom="110"] .topbar-left .hx-more-btn,
-html[data-ui-zoom="120"] .topbar-left .hx-more-btn,
-html[data-ui-zoom="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: min(var(--fs-xs), 15px); }
+html[data-zoom-band="90"] .topbar-left .cpu-label,
+html[data-zoom-band="100"] .topbar-left .cpu-label,
+html[data-zoom-band="110"] .topbar-left .cpu-label,
+html[data-zoom-band="120"] .topbar-left .cpu-label,
+html[data-zoom-band="130"] .topbar-left .cpu-label,
+html[data-zoom-band="90"] .topbar-left .cpu-disk:not(.overload),
+html[data-zoom-band="100"] .topbar-left .cpu-disk:not(.overload),
+html[data-zoom-band="110"] .topbar-left .cpu-disk:not(.overload),
+html[data-zoom-band="120"] .topbar-left .cpu-disk:not(.overload),
+html[data-zoom-band="130"] .topbar-left .cpu-disk:not(.overload) { display: none; }
+html[data-zoom-band="90"] #app .topbar .topbar-left > .brand,
+html[data-zoom-band="100"] #app .topbar .topbar-left > .brand,
+html[data-zoom-band="110"] #app .topbar .topbar-left > .brand,
+html[data-zoom-band="120"] #app .topbar .topbar-left > .brand,
+html[data-zoom-band="130"] #app .topbar .topbar-left > .brand { display: none; }
+html[data-zoom-band="110"] .topbar-left .connect.on #connectLabel,
+html[data-zoom-band="120"] .topbar-left .connect.on #connectLabel,
+html[data-zoom-band="130"] .topbar-left .connect.on #connectLabel { display: none; }
+html[data-zoom-band="100"] .topbar-left,
+html[data-zoom-band="110"] .topbar-left,
+html[data-zoom-band="120"] .topbar-left,
+html[data-zoom-band="130"] .topbar-left { gap: 4px; }
+html[data-zoom-band="110"] .topbar-left .cpu-bar,
+html[data-zoom-band="120"] .topbar-left .cpu-bar,
+html[data-zoom-band="130"] .topbar-left .cpu-bar { display: none; }
+html[data-zoom-band="110"] .topbar-left .top-master-meter,
+html[data-zoom-band="120"] .topbar-left .top-master-meter,
+html[data-zoom-band="130"] .topbar-left .top-master-meter { padding: 0 5px; gap: 3px; }
+html[data-zoom-band="110"] .topbar-left .top-master-meter .tmm-bars,
+html[data-zoom-band="120"] .topbar-left .top-master-meter .tmm-bars,
+html[data-zoom-band="130"] .topbar-left .top-master-meter .tmm-bars { width: 14px; }
+html[data-zoom-band="120"] .topbar-left .top-master-meter .tmm-val,
+html[data-zoom-band="130"] .topbar-left .top-master-meter .tmm-val { font-size: min(var(--fs-xs), 15px); }
+html[data-zoom-band="110"] .topbar-row1 > #viewTabs button,
+html[data-zoom-band="120"] .topbar-row1 > #viewTabs button,
+html[data-zoom-band="130"] .topbar-row1 > #viewTabs button { padding: 0 7px; font-size: min(var(--fs-s), 17px); }
+html[data-zoom-band="110"] .topbar-left .hx-more-btn,
+html[data-zoom-band="120"] .topbar-left .hx-more-btn,
+html[data-zoom-band="130"] .topbar-left .hx-more-btn { padding: 0 6px; font-size: min(var(--fs-xs), 15px); }
 
 /* ───────────── Top app bar clean Settings menu item, Topbar Library/Tools/Capture MIDI, & Arrange 3-Row Track Headers ───────────── */
 #appNav #btnSettings.settings-btn {
@@ -9840,4 +9843,23 @@ footer.status .ptog.gen-pill.on {
 @keyframes hxImportSweep {
   0%   { transform: translateX(-110%); }
   100% { transform: translateX(310%); }
+}
+
+/* ── Master strip monitor row (Solo | Mono | Dim) ──
+   Three equal thirds cut "Mono" short when the strip sat at its minimum width (Mixer at 1024px wide).
+   Each button now takes the width of its own label, and the strip's minimum leaves room for all three. */
+.view-mixer.mx-fit .strip.master { min-width: 96px; }
+.view-mixer.fixed-w .strip.master { min-width: 96px; }
+.strip.master .cue-mon-row { gap: 1px; }
+.strip.master .cue-mon-row > .cue-mode-btn,
+.strip.master .cue-mon-row > .cue-mon-btn { flex: 1 1 auto; padding-left: 1px; padding-right: 1px; }
+
+/* ── Looper loop cards: Undo | Mute | Solo | Rev | speed | Clr ──
+   Six equal columns cut "Undo" and "Mute" short on a narrow card (Logic layout at 1280px wide with the Library and
+   Inspector both open). On a card with room for all six labels, each column is now at least as wide as its own label
+   and the rest of the width is still shared equally, so wide cards look the same as before.
+   (Safari 15 has no container queries and keeps the six equal columns.) */
+#viewLooper .lp-ctl-row > .lp-ctl-btn { padding-left: 1px; padding-right: 1px; }
+@container lp-card (min-width: 167px) {   /* the card's inner width: six labels need 166px */
+  #viewLooper .lp-ctl-row { grid-template-columns: repeat(6, minmax(min-content, 1fr)); }
 }

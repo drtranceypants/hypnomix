@@ -746,7 +746,7 @@ class Writer(A.Writer):
             kind = tr["kind"]
             if kind in ("audio", "midi"):
                 tr["playlist_id"] = self.ids()
-            rt = self.route(routes, tr, kind, order, out_of.get(tr["ardour_name"]))
+            rt = tr["route_el"] = self.route(routes, tr, kind, order, out_of.get(tr["ardour_name"]))
             if kind != "midi" or tr.get("_inst") or tr.get("_default_kit"):
                 _insert_plugins(rt, [x for x in tr.get("plugins", []) if isinstance(x, dict)], self.ids, channels=2)
             elif any(isinstance(x, dict) for x in tr.get("plugins", [])):
@@ -767,6 +767,8 @@ class Writer(A.Writer):
                 else:
                     tr["made"] = self._midi(tr, pl, sources_el, midi_dir)
                     self.made["midi"] += tr["made"]
+
+        self._propagate_solo(tracks, out_of)                 # a soloed track keeps the bus it feeds audible
 
         for gname, members in groups.items():
             A.sub(groups_el, "RouteGroup", id=self.ids(), rgba=0, used_to_share_gain=0, name=group_names[gname],

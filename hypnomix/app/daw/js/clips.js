@@ -18,6 +18,7 @@
   const COL = 118, SCN = 176;
   const MAX_SCENES = 64, MAX_SCENE_IDX = 63;
   HX.MAX_SCENES = MAX_SCENES;
+  let mixMeterGen = 1;   // goes up when the Session mixer bar is resized: its meters are measured again (per-frame loop)
   let root, sgBar, scrollBox, grid, mix, strip, propsPanel, propsHost = null, devObs = null, devObservedEl = null, dockPending = false, qbarEl = null, slotEls = {}, slotMeta = {}, colHeadEls = {}, statusRefs = {}, sceneEls = {}, navEls = {}, mixRefs = {}, engine = false;
   let playingSlotKeys = [], playingStatusTids = [];
   const slotPlayState = {};
@@ -4643,6 +4644,7 @@
     if (typeof ResizeObserver === 'function') {
       let sesRoRaf = 0;
       const sesRO = new ResizeObserver(() => {
+        mixMeterGen++;                    // the mixer bar may be taller or shorter now: its meters are measured again
         if (sesRoRaf) return;
         if (typeof requestAnimationFrame === 'function') {
           sesRoRaf = requestAnimationFrame(() => { sesRoRaf = 0; HX.fitSession({ auto: true }); });
@@ -6579,32 +6581,46 @@
 
   const mctx = new WeakMap();
   const SES_SILENT_METER = Object.freeze({ l: -100, r: -100, pk: -100, pkL: -100, pkR: -100, clip: false });
+  /* Per frame, nothing is allocated: the meter list and the per-slot playback info live in arrays and a map that are
+     re-used (they used to be made anew sixty times a second, an object per track), and a meter scrolled out of view
+     is not drawn. */
+  const _sesCv = [], _sesW = [], _sesH = [], _sesM = [];
+  const _sesInfo = new Map();
   HX.onFrame((beat) => {
     if (typeof document !== 'undefined' && document.hidden) return;
     const djPeekSession = S.ui.view === 'dj' && HX.djState && HX.djState.peek === 'session';
     if ((S.ui.view !== 'session' && !djPeekSession) || !grid) return;
     // Batch layout reads BEFORE style mutations so Session view never triggers 60fps synchronous reflow
-    const meterJobs = [];
+    let mCount = 0;
     for (const id in mixRefs) {
       const cv = mixRefs[id].meter, t = HX.track(id);
       if (!t || !cv) continue;
-      const mw = cv._mwCached || (cv._mwCached = Math.max(6, Math.round(cv.clientWidth || 7)));
-      const mh = cv._mhCached || (cv._mhCached = Math.max(22, Math.round(cv.clientHeight || 64)));
-      meterJobs.push({ cv, mw, mh, m: t.mute ? SES_SILENT_METER : t.meter });
+      if (HX.isVisible && !HX.isVisible(cv)) continue; // scrolled out of view: nothing to draw
+      /* the size is measured once and again only after the mixer bar was resized (the meters are as tall as the bar:
+         a size kept from before a resize drew them stretched) */
+      if (cv._mGen !== mixMeterGen || !cv._mwCached) {
+        cv._mGen = mixMeterGen;
+        cv._mwCached = Math.max(6, Math.round(cv.clientWidth || 7));
+        cv._mhCached = Math.max(22, Math.round(cv.clientHeight || 64));
+      }
+      _sesCv[mCount] = cv; _sesW[mCount] = cv._mwCached; _sesH[mCount] = cv._mhCached;
+      _sesM[mCount] = t.mute ? SES_SILENT_METER : t.meter;
+      mCount++;
     }
     /* O(active) per-frame updates: compute each active slot's info ONCE per frame and update both .prog and .tstat (zero DOM queries or rebuilds) */
     const frameNow = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
-    const frameInfoCache = {};
+    const hasPlaying = playingSlotKeys.length > 0 || playingStatusTids.length > 0;
+    if (hasPlaying) _sesInfo.clear();
     for (let pi = 0; pi < playingSlotKeys.length; pi++) {
       const item = playingSlotKeys[pi];
       const meta = slotMeta[item.key];
       if (!meta || !meta.prog) continue;
       const srcKey = item.srcTid + ':' + item.row;
-      let info = frameInfoCache[srcKey];
-      if (info === undefined) {
+      let info = _sesInfo.get(srcKey);
+      if (info === undefined && !_sesInfo.has(srcKey)) {
         const s = engine ? C().slot(item.srcTid, item.row) : null;
         info = slotPlaybackInfo(item.srcTid, item.row, s, beat, frameNow, item.pMeta);
-        frameInfoCache[srcKey] = info;
+        _sesInfo.set(srcKey, info);
       }
       const nextW = (info && info.fraction != null) ? (info.fraction * 100).toFixed(2) + '%' : '0';
       if (meta.prog._pw !== nextW) { meta.prog._pw = nextW; meta.prog.style.width = nextW; }
@@ -6614,16 +6630,16 @@
       const ref = statusRefs[item.tid];
       if (!ref) continue;
       const srcKey = item.srcTid + ':' + item.row;
-      let info = frameInfoCache[srcKey];
-      if (info === undefined) {
+      let info = _sesInfo.get(srcKey);
+      if (info === undefined && !_sesInfo.has(srcKey)) {
         const s = engine ? C().slot(item.srcTid, item.row) : null;
         info = slotPlaybackInfo(item.srcTid, item.row, s, beat, frameNow, item.pMeta);
-        frameInfoCache[srcKey] = info;
+        _sesInfo.set(srcKey, info);
       }
       paintStatusRef(ref, info);
     }
-    for (let i = 0; i < meterJobs.length; i++) {
-      const { cv, mw, mh, m } = meterJobs[i];
+    for (let i = 0; i < mCount; i++) {
+      const cv = _sesCv[i], mw = _sesW[i], mh = _sesH[i];
       let c = mctx.get(cv);
       if (!c || cv._mw !== mw || cv._mh !== mh) {
         cv.style.width = ''; cv.style.height = '';
@@ -6632,7 +6648,8 @@
         cv._mw = mw; cv._mh = mh;
         mctx.set(cv, c); HX.watchVisible(cv); cv._ep = -1;
       }
-      HX.drawMeterIfChanged(cv, c, mw, mh, m, { noTicks: true });
+      HX.drawMeterIfChanged(cv, c, mw, mh, _sesM[i], { noTicks: true });
     }
+    for (let i = mCount; i < _sesCv.length; i++) { _sesCv[i] = null; _sesM[i] = null; }
   });
 })();

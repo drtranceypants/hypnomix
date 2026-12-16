@@ -248,9 +248,13 @@ def undo_item(sd, h, fid, extra_args=()):
     if v.get("key"):
         args += ["--key", v["key"]]
     args += list(extra_args)
-    r = subprocess.run(args, text=True, encoding="utf-8", errors="replace", capture_output=True)
-    sys.stdout.write(r.stdout)
-    sys.stderr.write(r.stderr)
+    try:
+        r = subprocess.run(args, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=7200)
+    except subprocess.TimeoutExpired:
+        sys.stderr.write(f"Rebuilding v{v['n']} without {fid} took longer than 2 hours and was stopped.\n")
+        return 1, dest
+    sys.stdout.write(r.stdout or "")
+    sys.stderr.write(r.stderr or "")
     h2 = load(sd)
     if h2["versions"] and h2["versions"][-1].get("output") == str(dest):
         h2["versions"][-1]["kind"] = "undo-item"

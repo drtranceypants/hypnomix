@@ -919,7 +919,8 @@
       c.start = v.start; c.len = v.len;
       c.pos = Math.round(v.start * spb());
       c.lenS = Math.round(v.len * spb());
-      c.fadeIn = Math.min(c.fadeIn, c.len / 2); c.fadeOut = Math.min(c.fadeOut, c.len / 2);
+      /* a clip made without fade lengths (a placeholder, a recording in progress) has none: 0, never NaN */
+      c.fadeIn = Math.min(c.fadeIn || 0, c.len / 2); c.fadeOut = Math.min(c.fadeOut || 0, c.len / 2);
       if (HX.arrange) HX.arrange.dirty = true;
     },
     call: (op, v) => ({ tool: 'region_resize_samples', args: { regionId: op.key, startSample: b2s(v.start), endSample: b2s(v.start + v.len) } }),
@@ -1004,8 +1005,8 @@
       if (typeof v === 'number') {
         const i = t.clips.findIndex((c) => c.id === op.key); if (i < 0) return;
         const c = t.clips[i], at = v - c.start;
-        const a = Object.assign(snap(c), { id: c.id + '.1', name: c.name + '.1', len: at, fadeOut: Math.min(c.fadeOut, at / 2), lenS: Math.round(at * spb()) });
-        const b = Object.assign(snap(c), { id: c.id + '.2', name: c.name + '.2', start: v, len: c.len - at, offs: (c.offs || 0) + at, offS: (c.offS || 0) + at * spb(), fadeIn: Math.min(c.fadeIn, (c.len - at) / 2), pos: c.pos + Math.round(at * spb()), lenS: c.lenS - Math.round(at * spb()) });
+        const a = Object.assign(snap(c), { id: c.id + '.1', name: c.name + '.1', len: at, fadeOut: Math.min(c.fadeOut || 0, at / 2), lenS: Math.round(at * spb()) });
+        const b = Object.assign(snap(c), { id: c.id + '.2', name: c.name + '.2', start: v, len: c.len - at, offs: (c.offs || 0) + at, offS: (c.offS || 0) + at * spb(), fadeIn: Math.min(c.fadeIn || 0, (c.len - at) / 2), pos: c.pos + Math.round(at * spb()), lenS: c.lenS - Math.round(at * spb()) });
         if (c.real) { a.fadeOut = b.fadeIn = Math.min(64 / spb(), a.len, b.len); }   // the engine gives the cut its default fades
         if (c.peaks && c.real) { const k = Math.round(at * (c.pres || HX.PEAK_RES)); a.peaks = c.peaks.subarray(0, k); b.peaks = c.peaks.subarray(k); b.offS = 0; a.temp = b.temp = true; } // until the engine's two regions are read
         t.clips.splice(i, 1, a, b);

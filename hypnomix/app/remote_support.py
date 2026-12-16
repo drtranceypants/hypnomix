@@ -117,8 +117,15 @@ def _latest_engine_crash_excerpt() -> dict[str, Any] | None:
         return None
 
 
-def collect_diagnostics(engine: Any = None) -> dict[str, Any]:
-    """Collect a Tier 1 read-only diagnostics bundle (strictly sanitized)."""
+# A 24-hour Live Help session sends diagnostics every 15 s. The slow, system-wide parts (system_profiler, a fresh
+# Core Audio device scan) run only on a full collection: when the session opens, on a manual refresh or bug report,
+# and every FULL_DIAG_EVERY seconds from the background stream, so a day-long session does not keep the CPU busy.
+STREAM_DIAG_EVERY = 15.0
+FULL_DIAG_EVERY = 600.0
+
+
+def collect_diagnostics(engine: Any = None, full: bool = True) -> dict[str, Any]:
+    """Collect a Tier 1 read-only diagnostics bundle (strictly sanitized). full=False skips the slow system scans."""
     from hypnomix.app import daw_audio
 
     diag: dict[str, Any] = {
@@ -129,9 +136,12 @@ def collect_diagnostics(engine: Any = None) -> dict[str, Any]:
         "arch": platform.machine(),
         "os_version": platform.platform(),
         "python_version": sys.version.split()[0],
+        "full": bool(full),
     }
 
-    if sys.platform == "darwin":
+    if not full:
+        pass
+    elif sys.platform == "darwin":
         diag["sw_vers"] = _safe_run(["sw_vers"], timeout=4.0)
         diag["audio_devices"] = daw_audio.list_system_audio_devices(refresh=True)
         diag["system_profiler_audio"] = _safe_run(["/usr/sbin/system_profiler", "SPAudioDataType"], timeout=10.0)[:16000]
@@ -514,6 +524,7 @@ class SupportSession:
         self._engine: Any = None
         self._event_queue: list[dict[str, str]] = []
         self._stream_thread: threading.Thread | None = None
+        self._stream_code = ""
         self._restored = False
 
     @staticmethod
@@ -537,11 +548,20 @@ class SupportSession:
                 "expires_at": self.expires_at,
                 "mode": self.mode,
             })
-            atomic.write_text(p, data, backup=False)
+            # the host token is a secret: the file is made owner-only before anything is written into it
+            tmp = p.with_name(p.name + ".tmp")
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             try:
-                os.chmod(p, 0o600)
-            except OSError:
-                pass
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(data)
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, p)
+            except Exception:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
         except Exception:
             pass
 
@@ -610,19 +630,23 @@ class SupportSession:
             return 0
 
     def _ensure_streamer(self) -> None:
-        if self._stream_thread is not None and self._stream_thread.is_alive():
+        # a streamer left from a replaced session stops by itself (its code no longer matches): start one for this code
+        if self._stream_thread is not None and self._stream_thread.is_alive() and self._stream_code == self.code:
             return
-        t = threading.Thread(target=self._stream_loop, name="hypnomix-support-stream", daemon=True)
+        self._stream_code = self.code
+        t = threading.Thread(target=self._stream_loop, args=(self.code,), name="hypnomix-support-stream", daemon=True)
         self._stream_thread = t
         t.start()
 
-    def _stream_loop(self) -> None:
-        last_diag = 0.0
+    def _stream_loop(self, code: str = "") -> None:
+        last_diag = time.time()            # open() / restore just ran (or will run) a full collection
+        last_full = time.time()
+        code = code or self.code
         while True:
             time.sleep(5.0)
             with self._lock:
-                if not self.active or not self.code:
-                    return
+                if not self.active or not self.code or self.code != code:
+                    return                 # closed, or a new session has its own streamer
                 if time.time() > self.expires_at:
                     self._clear_local()
                     return
@@ -630,9 +654,20 @@ class SupportSession:
             try:
                 self.flush_events()
                 now = time.time()
-                if now - last_diag >= 15.0:
+                if now - last_diag >= STREAM_DIAG_EVERY:
                     last_diag = now
-                    self.refresh_diagnostics(engine=eng)
+                    full = now - last_full >= FULL_DIAG_EVERY
+                    if full:
+                        last_full = now
+                    self.refresh_diagnostics(engine=eng, full=full)
+            except RuntimeError as e:
+                # the relay ended the session (closed by the helper, expired there, or a stale code after a restart):
+                # stop here instead of calling it every few seconds for the rest of the day
+                if "(403)" in str(e) or "(404)" in str(e):
+                    with self._lock:
+                        if self.code == code:
+                            self._clear_local()
+                    return
             except Exception:
                 pass
 
@@ -667,12 +702,20 @@ class SupportSession:
         req_mode = "24h" if str(mode or "").strip().lower() in ("24h", "24", "live", "extended") else "15m"
         with self._lock:
             self._engine = engine
-            res = self._http("POST", "/api/support/open", {
-                "app_version": _update.current(),
-                "platform": sys.platform,
-                "arch": platform.machine(),
-                "mode": req_mode,
-            })
+            old = (self._auth_headers(), self.code) if self.active and self.code else None
+        if old:                            # a new code replaces the old one: end the old one on the relay too
+            try:
+                self._http("POST", f"/api/support/close?code={old[1]}", {}, headers=old[0])
+            except Exception:
+                pass
+        # the relay call runs without the lock, so status() and the stream never wait up to 15 s behind it
+        res = self._http("POST", "/api/support/open", {
+            "app_version": _update.current(),
+            "platform": sys.platform,
+            "arch": platform.machine(),
+            "mode": req_mode,
+        })
+        with self._lock:
             self.active = True
             self.code = str(res["code"])
             self.display_code = str(res.get("display_code") or self.code)
@@ -688,13 +731,13 @@ class SupportSession:
         self.refresh_diagnostics(engine=engine)
         return self.status()
 
-    def refresh_diagnostics(self, engine: Any = None) -> dict[str, Any]:
+    def refresh_diagnostics(self, engine: Any = None, full: bool = True) -> dict[str, Any]:
         with self._lock:
             if not self.active or not self.code:
                 raise RuntimeError("No active support session")
             hdrs = self._auth_headers()
             code = self.code
-        diag = collect_diagnostics(engine=engine)
+        diag = collect_diagnostics(engine=engine, full=full)
         self._http("POST", f"/api/support/diagnostics?code={code}", diag, headers=hdrs)
         return self.status()
 

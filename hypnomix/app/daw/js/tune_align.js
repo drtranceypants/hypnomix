@@ -106,7 +106,7 @@
     return raw.replace(/_/g, ' ');
   }
   function initDecisions() {
-    const frac = MODES.find((m) => m.id === st.mode).frac;
+    const frac = (MODES.find((m) => m.id === st.mode) || MODES[1]).frac;
     st.dec = {};
     st.data.notes.forEach((n) => {
       const d = { skip: false, cents: 0, db: n.level_even_db || 0, ms: 0 };
@@ -173,21 +173,24 @@
     drawAll();
   }
   function setDec(n, patch) {
+    if (!n) return;
     pushUndo();
-    Object.assign(st.dec[n.id], patch);
+    st.dec[n.id] = Object.assign(st.dec[n.id] || { skip: false, cents: 0, db: 0, ms: 0 }, patch);
     drawAll();
   }
 
   /* ── drawing ── */
   function plotGeom() {
-    const notes = st.data.notes.filter((n) => n.centre != null);
-    const cs = notes.map((n) => n.centre);
-    let lo = cs.length ? Math.floor(Math.min(...cs)) - 2 : 57, hi = cs.length ? Math.ceil(Math.max(...cs)) + 2 : 72;
+    /* a loop, not Math.min(...): a long take has thousands of notes; a NaN pitch or missing length never makes a NaN-wide plot */
+    let lo = Infinity, hi = -Infinity;
+    for (const n of st.data.notes) { const c = n.centre; if (c != null && isFinite(c)) { if (c < lo) lo = c; if (c > hi) hi = c; } }
+    if (lo === Infinity) { lo = 57; hi = 72; } else { lo = Math.floor(lo) - 2; hi = Math.ceil(hi) + 2; }
     if (hi - lo < 9) { const m = Math.round((hi + lo) / 2); lo = m - 5; hi = m + 5; }
+    const dur = isFinite(+st.data.duration) && +st.data.duration > 0 ? +st.data.duration : 1;
     const wrapW = ui.plot.clientWidth || 700;
-    const pps = clamp((wrapW - 56) / Math.max(1, st.data.duration), 60, 320);
+    const pps = clamp((wrapW - 56) / Math.max(1, dur), 60, 320);
     const rowH = clamp(Math.floor(190 / (hi - lo)), 11, 22);
-    return { lo, hi, pps, rowH, G: 44, T: 22, W: Math.round(44 + st.data.duration * pps + 12), H: 22 + (hi - lo) * rowH + 22 };
+    return { lo, hi, pps, rowH, G: 44, T: 22, W: Math.round(44 + dur * pps + 12), H: 22 + (hi - lo) * rowH + 22 };
   }
   function drawAll() {
     if (!st || !st.data) return;
@@ -531,7 +534,10 @@
     if (ia > ib) { const t = a; a = b; b = t; }
     if (b.t0 - a.t1 > LIM.joinGapS) { say('These two notes are ' + Math.round((b.t0 - a.t1) * 1000) + ' ms apart (a breath or a rest): joining would bridge it. Join only notes that touch or nearly touch.', true); return; }
     pushUndo();
-    const la = a.t1 - a.t0, lb = b.t1 - b.t0, da = st.dec[a.id], db = st.dec[b.id];
+    const none = { skip: false, cents: 0, db: 0, ms: 0 };
+    let la = Math.max(0, a.t1 - a.t0), lb = Math.max(0, b.t1 - b.t0);
+    if (!(la + lb > 0)) { la = 1; lb = 1; }               // two zero-length notes: weigh them equally, never divide by 0
+    const da = st.dec[a.id] || none, db = st.dec[b.id] || none;
     const keep = (RANK[b.action] > RANK[a.action]) ? b : a;
     const centre = (a.centre * la + b.centre * lb) / (la + lb);
     const j = Object.assign({}, JSON.parse(JSON.stringify(keep)), { id: a.id, t0: a.t0, t1: b.t1, centre: r4(centre) });
@@ -721,7 +727,7 @@
       ui.playBtn.textContent = '■ Stop'; ui.playBtn.setAttribute('aria-pressed', 'true');
       a.addEventListener('ended', () => { if (audio === a) stopPlay(); });
       const tick = () => {
-        if (audio !== a || !st) return;
+        if (audio !== a || !st || !st.g || !st.playhead) return;
         const x = st.g.G + (base + a.currentTime) * st.g.pps;
         st.playhead.setAttribute('transform', 'translate(' + x + ' 0)');
         st.playhead.setAttribute('visibility', 'visible');
@@ -993,6 +999,7 @@
       const ci = await chordInfo(clip, 1e9);
       const data = await api('/api/daw/tune-align/analyze', { path, key: ci.key || undefined, chords: ci.chords || undefined, mode: 'natural' });
       if (st !== mine) return;
+      if (!data || !Array.isArray(data.notes)) throw new Error('The note analysis came back empty. Try opening the clip again.');
       st.data = data;
       st.chords = ci.chords;
       if (ci.key) { ui.keyChip.textContent = 'Key: ' + ci.key; ui.keyChip.hidden = false; }

@@ -178,13 +178,34 @@ def install(argv):
         print("2. plug-in parameters: run `hypnomix install --plugin-params` to let HypnoMix see up to 128 parameters\n"
               "   of every plug-in without clicking Configure (adds one line to Live's Options.txt)")
 
-    print("3. Recording what Live plays (for `hypnomix loop` and `diagnose`): install BlackHole 2ch\n"
-          "   (brew install blackhole-2ch), then in Audio MIDI Setup create a Multi-Output Device = your speakers +\n"
-          "   BlackHole 2ch (speakers as clock source) and choose it as Live's audio output.")
+    print(loopback_step())
     print("4. Claude Code: open this repo in Claude Code; the skills in skills/ and .mcp.json load automatically.\n"
           "   For the Ableton MCP (building tracks, loading devices) also install its remote script:\n"
           "   https://github.com/ahujasid/ableton-mcp#installation")
     print("\n" + ("That was a dry run: nothing was changed." if dry else "Then run: hypnomix doctor"))
+
+
+def loopback_step():
+    """Step 3 of `hypnomix install`, for this operating system: how HypnoMix records what Live plays."""
+    if platform.system() == "Windows":
+        return ("3. Recording what Live plays (for `hypnomix loop` and `diagnose`): nothing to install on Windows.\n"
+                "   HypnoMix records the WASAPI loopback of your default output, so keep Live playing through it\n"
+                "   (Live: Settings → Audio → Driver Type: Windows Audio or ASIO with the same device).")
+    if platform.system() != "Darwin":
+        return ("3. Recording what Live plays (for `hypnomix loop` and `diagnose`): route Live's output to a loopback\n"
+                "   input (for example a PulseAudio/PipeWire monitor source) and pass it with --device.")
+    return ("3. Recording what Live plays (for `hypnomix loop` and `diagnose`): install BlackHole 2ch\n"
+            "   (brew install blackhole-2ch), then in Audio MIDI Setup create a Multi-Output Device = your speakers +\n"
+            "   BlackHole 2ch (speakers as clock source) and choose it as Live's audio output.")
+
+
+def ffmpeg_how():
+    """How to get ffmpeg on this operating system (the installed app carries its own)."""
+    if platform.system() == "Darwin":
+        return "brew install ffmpeg"
+    if platform.system() == "Windows":
+        return "reinstall HypnoMix (the installer carries ffmpeg), or from source: winget install ffmpeg"
+    return "sudo apt install ffmpeg (or your package manager)"
 
 
 def _port_open(port):
@@ -239,9 +260,14 @@ def _live_answer():
 
 
 def _blackhole():
+    """The loopback inputs `hypnomix loop` can record from: BlackHole on a Mac, the WASAPI "[Loopback]" inputs on
+    Windows (hypnomix/live/loop.py pick_loopback_device), where BlackHole does not exist."""
     try:
         import sounddevice as sd
-        return [d["name"] for d in sd.query_devices() if "blackhole" in d["name"].lower()]
+        devices = list(sd.query_devices())
+        if platform.system() == "Windows":
+            return [d["name"] for d in devices if "[loopback]" in d["name"].lower() and d.get("max_input_channels", 0) > 0]
+        return [d["name"] for d in devices if "blackhole" in d["name"].lower()]
     except Exception:
         return []
 
@@ -275,7 +301,7 @@ def doctor_rows():
         except Exception:
             missing.append(m)
     rows.append((ok(not missing), "Python packages", "all present" if not missing else f"missing: {', '.join(missing)}"))
-    rows.append((ok(bool(shutil.which("ffmpeg"))), "ffmpeg", shutil.which("ffmpeg") or "not found: brew install ffmpeg"))
+    rows.append((ok(bool(shutil.which("ffmpeg"))), "ffmpeg", shutil.which("ffmpeg") or f"not found: {ffmpeg_how()}"))
 
     dest = remote_scripts_dir() / "AbletonOSC"
     try:
@@ -293,7 +319,9 @@ def doctor_rows():
 
     bh = _blackhole()
     rows.append((live_mark(bool(bh), live_here), "BlackHole (for loop/diagnose)",
-                 bh[0] if bh else "not found: brew install blackhole-2ch, then restart CoreAudio"
+                 bh[0] if bh else (("no WASAPI loopback input found (it comes with Windows audio; check the output device "
+                                    "in Sound settings)") if platform.system() == "Windows"
+                                   else "not found: brew install blackhole-2ch, then restart CoreAudio")
                  + ("" if live_here else " (only for recording what an open Live plays)")))
 
     prefs = live_prefs_dir()

@@ -116,6 +116,57 @@ class Logic(unittest.TestCase):
                         (DAW / "index.html").read_text(encoding="utf-8").index("js/review.js"))
 
 
+APPLY_WHY_NODE = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const start = src.indexOf('  function applyAllWhy(L) {');
+const end = src.indexOf('\n  }\n', start) + 4;
+const R = { applied: { w4: true }, excludedGroups: { 'eq|cut': true } };
+const live = { w5: true }, prot = { w3: true }, dec = { w6: 'skip' };
+const isLiveApplied = (f) => !!live[f.id];
+const isGroupIncluded = (gk) => !R.excludedGroups[gk];
+const groupKeyOf = (f) => f.group_key;
+const _rpIsProtected = (f) => !!prot[f.id];
+const decOf = (f) => dec[f.id] || '';
+eval(src.slice(start, end));
+const F = (id, handling, gk) => ({ id, handling, group_key: gk || 'clips|cut' });
+const out = {
+  none: applyAllWhy([]),
+  manualOnly: applyAllWhy([F('m1', 'manual'), F('m2', 'info'), F('m3', 'question')]),
+  mixed: applyAllWhy([F('m1', 'manual'), F('w2', 'written', 'eq|cut'), F('w3', 'written'), F('w4', 'file'), F('w5', 'written'), F('w6', 'written')]),
+};
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "needs Node")
+class ApplyAllWhy(unittest.TestCase):
+    """A greyed-out Apply All always says why: hand fixes / info, unticked categories, protected edits, rejected, done."""
+
+    def test_reasons_are_counted_and_named(self):
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "w.js"
+            f.write_text(APPLY_WHY_NODE, encoding="utf-8")
+            r = subprocess.run(["node", str(f), str(DAW / "js" / "review.js")], capture_output=True, text=True,
+                               encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        o = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(o["none"], "")
+        self.assertIn("3 findings are a hand fix or info only", o["manualOnly"])
+        self.assertTrue(o["manualOnly"].startswith("Nothing for Apply All to do automatically"))
+        for part in ("1 finding is a hand fix or info only", "1 fix is in categories you unticked",
+                     "1 fix would undo your own manual edits", "1 fix was rejected", "2 fixes are already applied"):
+            self.assertIn(part, o["mixed"])
+
+    def test_the_reason_is_shown_and_ab_errors_are_not_swallowed(self):
+        review = (DAW / "js" / "review.js").read_text(encoding="utf-8")
+        self.assertIn("div.rv-apply-why#rvApplyWhy", review)            # a visible line, not only a tooltip
+        self.assertIn("'data-info': applyWhy ||", review)
+        self.assertNotIn("pr.catch(() => {})", review)                 # A/B play() failures reach the person
+        self.assertIn("function abFailed(", review)
+        self.assertIn("addEventListener('error', onErr)", review)
+
+
 def _playwright_available():
     try:
         import playwright.sync_api  # noqa: F401

@@ -1299,12 +1299,22 @@
       }
     }
 
+    /* Wake the context whenever it is not running. Safari parks it as "interrupted" (not "suspended") after
+       another app, a headset change or a sleep took the sound device, and a check for "suspended" alone left the
+       Looper silent until the page was reloaded. resume() answers with a promise: a refusal (no user gesture yet)
+       is swallowed here instead of surfacing as an unhandled rejection. */
+    function wakeContext() {
+      if (!ctx || typeof ctx.state !== 'string' || ctx.state === 'running' || ctx.state === 'closed' || typeof ctx.resume !== 'function') return;
+      try {
+        const p = ctx.resume();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+    }
+
     function ensureContext() {
       if (disposed) return null;
       if (ctx) {
-        if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-          try { ctx.resume(); } catch (_) {}
-        }
+        wakeContext();
         connectExternalEngines();
         return ctx;
       }
@@ -1717,9 +1727,7 @@
           stopRecWatchdog();
           return;
         }
-        if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-          try { ctx.resume(); } catch (_) {}
-        }
+        wakeContext();
         let anyRec = false;
         const sr = getSampleRate();
         for (let si = 0; si < slots.length; si++) {
@@ -3809,11 +3817,7 @@
     }
 
       if (typeof root.addEventListener === 'function') {
-        const unlockAudio = () => {
-          if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-            try { ctx.resume(); } catch (_) {}
-          }
-        };
+        const unlockAudio = () => wakeContext();
         try {
           root.addEventListener('pointerdown', unlockAudio, { passive: true });
           root.addEventListener('keydown', unlockAudio, { passive: true });

@@ -123,8 +123,9 @@ class TestRemixModeBrowser(unittest.TestCase):
             page.wait_for_selector("#tabRemix", timeout=10000)
 
             # Open Remix Mode in Advanced mode at 1440x900
-            page.evaluate("() => { if (HX.layoutMode && HX.layoutMode.set) HX.layoutMode.set('advanced'); else document.documentElement.dataset.layoutMode = 'advanced'; }")
+            page.evaluate("() => { document.querySelectorAll('dialog[open]').forEach(d => { try { d.close(); } catch (_) {} }); if (HX.layoutMode && HX.layoutMode.set) HX.layoutMode.set('advanced'); else document.documentElement.dataset.layoutMode = 'advanced'; }")
             page.wait_for_timeout(200)
+            page.evaluate("() => { document.querySelectorAll('dialog[open]').forEach(d => { try { d.close(); } catch (_) {} }); }")
             page.click("#tabRemix")
             page.wait_for_selector("#hxRemixModeRoot", timeout=8000)
 
@@ -260,6 +261,107 @@ class TestRemixModeBrowser(unittest.TestCase):
             self.assertEqual(page_errors, [], f"Uncaught page errors: {page_errors}")
             ctx.close()
             browser.close()
+
+
+class TestRemixModeSourceAndFocus(unittest.TestCase):
+    """Midnight ratchet wave 1 (lane 6): Remix Mode fixes that need no browser.
+
+    - its API calls carry the header the app server reads (X-Hypnomix), not a name nothing checks
+    - a scan that could not run says so and never reports a made-up key as the song's
+    - Scan and Preview refuse to start while another job is running (a second job cleared `busy` under the first)
+    - the full redraw after every option change puts keyboard focus back on the control that had it
+    """
+
+    JS = DAW_DIR / "js" / "remix_mode.js"
+
+    def setUp(self):
+        self.js = self.JS.read_text(encoding="utf-8")
+
+    def test_api_calls_use_the_header_the_server_checks(self):
+        access = (ROOT / "hypnomix" / "app" / "access.py").read_text(encoding="utf-8")
+        self.assertIn('headers.get("X-Hypnomix")', access)
+        self.assertIn("headers['X-Hypnomix'] = window.HX_TOKEN", self.js)
+        self.assertNotIn("headers['X-HX-Token']", self.js)
+
+    def test_a_failed_scan_never_invents_a_key(self):
+        scan = self.js[self.js.index("async function scanSong()"):self.js.index("async function previewPlanOnly()")]
+        self.assertNotIn("root: 'A#'", scan)
+        self.assertNotIn("scale: 'minor',", scan)
+        self.assertIn("estimated = true", scan)
+        self.assertIn("Audio scan unavailable", scan)
+
+    def test_scan_and_preview_do_not_start_over_a_running_job(self):
+        for name in ("scanSong", "previewPlanOnly", "generateAndAddRemix"):
+            body = self.js[self.js.index(f"async function {name}()"):]
+            first_lines = body.split("\n", 3)[1]
+            self.assertIn("if (state.busy) return;", first_lines, name)
+
+    def test_redraw_keeps_keyboard_focus(self):
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node required")
+        self.assertRegex(self.js, r"const keepFocus = focusPathIn\(state\.host\);\s*state\.host\.replaceChildren\(shell\);\s*restoreFocusIn\(state\.host, keepFocus\);")
+        start = self.js.index("  function focusPathIn(host) {")
+        end = self.js.index("  function mount(host) {")
+        script = r"""
+var focused = null;
+function N(tag, id, type) { this.tagName = tag; this.id = id || ''; this.type = type || ''; this.children = []; this.parentNode = null; this.disabled = false; }
+N.prototype.add = function () { for (var i = 0; i < arguments.length; i++) { arguments[i].parentNode = this; this.children.push(arguments[i]); } return this; };
+N.prototype.contains = function (n) { for (; n; n = n.parentNode) if (n === this) return true; return false; };
+N.prototype.focus = function () { focused = this; };
+N.prototype.querySelector = function (sel) {
+  var id = sel.slice(1), hit = null;
+  (function walk(n) { n.children.forEach(function (c) { if (!hit && c.id === id) hit = c; if (!hit) walk(c); }); })(this);
+  return hit;
+};
+N.prototype.replaceChildren = function () { var self = this; this.children = []; Array.prototype.forEach.call(arguments, function (c) { self.add(c); }); focused = null; };
+var document = { get activeElement() { return focused; } };
+function build(withExtraRow) {
+  var named = new N('INPUT', 'rmxNamed', 'checkbox');
+  var plain = new N('INPUT', '', 'checkbox');
+  var other = new N('BUTTON', '', 'button');
+  var row = new N('DIV').add(new N('SPAN'), plain, other);
+  var shell = new N('DIV', 'shell');
+  if (withExtraRow) shell.add(new N('P'));
+  shell.add(new N('DIV').add(named), row);
+  return { shell: shell, named: named, plain: plain, other: other };
+}
+""" + self.js[start:end] + r"""
+var host = new N('SECTION', 'host');
+var a = build(false); host.replaceChildren(a.shell);
+
+// 1. a control with an id is found again by its id, even when the tree around it changed
+a.named.focus();
+var keep = focusPathIn(host); var b = build(true); host.replaceChildren(b.shell); restoreFocusIn(host, keep);
+var byId = focused === b.named;
+
+// 2. a control without an id is found again by its place in the tree
+host.replaceChildren((a = build(false)).shell); a.plain.focus();
+keep = focusPathIn(host); b = build(false); host.replaceChildren(b.shell); restoreFocusIn(host, keep);
+var byPath = focused === b.plain;
+
+// 3. when that place now holds a different kind of control, focus is left alone (never a wrong control)
+host.replaceChildren((a = build(false)).shell); a.plain.focus();
+keep = focusPathIn(host); b = build(true); host.replaceChildren(b.shell); restoreFocusIn(host, keep);
+var wrongKind = focused;
+
+// 4. focus outside the view is not touched; a disabled control is not focused
+var outside = new N('BUTTON', 'elsewhere'); outside.focus();
+var none = focusPathIn(host);
+host.replaceChildren((a = build(false)).shell); a.named.focus();
+keep = focusPathIn(host); b = build(false); b.named.disabled = true; host.replaceChildren(b.shell); restoreFocusIn(host, keep);
+console.log(JSON.stringify({ byId: byId, byPath: byPath, wrongKind: wrongKind === null, none: none === null, disabled: focused === null }));
+"""
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t.js"
+            f.write_text(script, encoding="utf-8")
+            r = subprocess.run([node, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(out, {"byId": True, "byPath": True, "wrongKind": True, "none": True, "disabled": True})
 
 
 if __name__ == "__main__":

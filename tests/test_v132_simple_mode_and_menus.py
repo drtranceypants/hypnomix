@@ -9,14 +9,20 @@ Verifies:
   default panel collapse without fighting explicit user/AI panel opens, coexistence with
   emulator.js, all 14 Tools menu actions, Escape/outside-click dismissal, and Alt+Shift+S
   shortcut guards (modalOpen, noEngineScreen, editable target).
+- The same on the real app (its own server, the demo song) in every engine asked for with
+  HX_UI_ENGINES (Chromium, plus WebKit on a Mac): Simple by default, Alt+Shift+S and the
+  button switch modes and save the choice, a reload keeps it, the shortcut does nothing on
+  the no-engine screen or while typing, and all 14 Tools commands are on screen.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -798,7 +804,19 @@ f.src = SRC; document.body.appendChild(f);
         with tempfile.TemporaryDirectory() as td:
             page = Path(td) / "simple_mode_check.html"
             page.write_text(harness, encoding="utf-8")
-            proc = subprocess.run(
+            try:
+                proc = self._run_headless_chrome(chrome, td, page)
+            except subprocess.TimeoutExpired:
+                # the same case as no measurement below; the Playwright test at the end of this file covers it too
+                self.skipTest("headless Chrome did not finish in 90 s (a very busy computer)")
+        m = re.search(r'<pre id="OUT">([^<]*)</pre>', proc.stdout)
+        if not m:
+            self.skipTest("headless Chrome gave no measurement")
+        self._assert_real_browser_measurement(json.loads(m.group(1)))
+
+    @staticmethod
+    def _run_headless_chrome(chrome: str, td: str, page: Path):
+        return subprocess.run(
                 [
                     chrome,
                     "--headless=new",
@@ -819,10 +837,8 @@ f.src = SRC; document.body.appendChild(f);
                 encoding="utf-8",
                 timeout=90,
             )
-        m = re.search(r'<pre id="OUT">([^<]*)</pre>', proc.stdout)
-        if not m:
-            self.skipTest("headless Chrome gave no measurement")
-        out = json.loads(m.group(1))
+
+    def _assert_real_browser_measurement(self, out: dict) -> None:
         s = out["simple"]
         self.assertEqual(s["datasetMode"], "simple")
         self.assertTrue(s["browserMin"])
@@ -847,6 +863,192 @@ f.src = SRC; document.body.appendChild(f);
         self.assertNotEqual(a["cpuDisp"], "none")
         self.assertNotEqual(a["llDisp"], "none")
         self.assertNotEqual(a["countInDisp"], "none")
+
+
+REQUIRED_BROWSER = os.environ.get("HX_BROWSER_JOB") == "1"
+
+
+def _requested_engines() -> list[str]:
+    """The engines to run: HX_UI_ENGINES, else Chromium, plus WebKit on a Mac (as tests/test_ui_matrix_all_devices_browser.py)."""
+    env = os.environ.get("HX_UI_ENGINES", "").strip()
+    if env:
+        return [e.strip().lower() for e in env.split(",") if e.strip()]
+    return ["chromium", "webkit"] if sys.platform == "darwin" else ["chromium"]
+
+
+def _playwright():
+    """Playwright's sync_playwright, pointed at the browsers under the person's real home (tests/_isolate moves HOME); None when not installed."""
+    if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+        home = Path(os.environ.get("HX_TESTS_REAL_HOME") or Path.home())
+        for c in (home / "Library" / "Caches" / "ms-playwright", home / ".cache" / "ms-playwright",
+                  Path(os.environ.get("LOCALAPPDATA", str(home))) / "ms-playwright"):
+            if c.is_dir():
+                os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(c)
+                break
+    try:
+        from playwright.sync_api import sync_playwright
+        return sync_playwright
+    except Exception:
+        return None
+
+
+# What Simple and Advanced mode look like on the page: the mode, what was saved, the button, and which controls show.
+_MODE_SNAPSHOT_JS = """() => {
+  const d = document, app = d.getElementById('app');
+  const shown = (id) => { const el = d.getElementById(id); return !!el && getComputedStyle(el).display !== 'none'; };
+  const b = d.getElementById('btnSimpleMode');
+  return {
+    mode: d.documentElement.dataset.layoutMode,
+    saved: localStorage.getItem('hx_layout_mode'),
+    appMode: app.dataset.mode,
+    browserMin: app.classList.contains('browser-min'),
+    bottomMin: app.classList.contains('bottom-min'),
+    button: b.textContent.trim(),
+    pressed: b.getAttribute('aria-pressed'),
+    advancedOnly: ['cpuMeter', 'btnLowLatency', 'topCountIn', 'globalQuant', 'btnMidiMap'].filter(shown),
+    always: ['btnSimpleMode', 'btnPlay', 'btnRec', 'tempoField'].filter(shown),
+  };
+}"""
+
+# The open Tools menu: every command, whether it is on screen, and whether a click in its middle would reach it.
+_TOOLS_MENU_JS = """() => {
+  const p = document.getElementById('toolsPop');
+  return { hidden: p.hidden, commands: Array.from(p.querySelectorAll('[data-tool-action]')).map((b) => {
+    const r = b.getBoundingClientRect();
+    const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { action: b.dataset.toolAction,
+             onScreen: r.height > 0 && r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth,
+             reachable: !!e && (e === b || b.contains(e)) };
+  }) };
+}"""
+
+_ADVANCED_ONLY = ["cpuMeter", "btnLowLatency", "topCountIn", "globalQuant", "btnMidiMap"]
+_ALWAYS = ["btnSimpleMode", "btnPlay", "btnRec", "tempoField"]
+
+
+@unittest.skipUnless(_playwright() is not None or REQUIRED_BROWSER, "Playwright is not installed (pip install playwright)")
+class TestSimpleModeRealAppEveryEngine(unittest.TestCase):
+    """Simple/Advanced mode and the Tools menu on the real app, in Chromium and (on a Mac) WebKit."""
+
+    def _open(self, page, base: str) -> None:
+        """Load the app and wait for its no-engine screen (no engine runs under the test server)."""
+        page.goto(base + "/daw/", wait_until="load")
+        page.wait_for_function("() => window.HX && HX.setView && document.getElementById('btnSimpleMode')", timeout=30000)
+        page.locator("#noEngine button", has_text="demo song").first.wait_for(state="visible", timeout=20000)
+        page.wait_for_timeout(800)
+
+    def _assert_simple(self, s: dict, where: str) -> None:
+        self.assertEqual(s["mode"], "simple", where)
+        self.assertTrue(s["browserMin"] and s["bottomMin"], f"{where}: Simple mode should fold the Library and the bottom panel")
+        self.assertEqual(s["advancedOnly"], [], f"{where}: Simple mode shows Advanced-only controls")
+        self.assertEqual(s["always"], _ALWAYS, f"{where}: Simple mode hides a control it must keep")
+        self.assertEqual((s["button"], s["pressed"]), ("Simple", "true"), where)
+
+    def _assert_advanced(self, s: dict, where: str) -> None:
+        self.assertEqual(s["mode"], "advanced", where)
+        self.assertFalse(s["browserMin"] or s["bottomMin"], f"{where}: Advanced mode should open the Library and the bottom panel")
+        self.assertEqual(s["advancedOnly"], _ADVANCED_ONLY, f"{where}: Advanced mode hides one of its controls")
+        self.assertEqual(s["always"], _ALWAYS, where)
+        self.assertEqual((s["button"], s["pressed"]), ("Advanced", "false"), where)
+
+    def test_simple_advanced_toggle_shortcut_reload_and_tools_menu(self) -> None:
+        sync_playwright = _playwright()
+        self.assertIsNotNone(sync_playwright, "HX_BROWSER_JOB=1 but Playwright cannot be imported")
+        from tests.test_api_fuzz_and_auth_v170 import AppServer
+
+        ran = []
+        srv = AppServer()
+        try:
+            with sync_playwright() as p:
+                for name in _requested_engines():
+                    try:
+                        browser = getattr(p, name).launch(headless=True)
+                    except Exception as exc:
+                        if REQUIRED_BROWSER:
+                            raise
+                        print(f"[simple mode] {name} is not installed here, so it is not checked: {str(exc).splitlines()[0]}")
+                        continue
+                    try:
+                        self._check_engine(name, browser, srv.base)
+                    finally:
+                        browser.close()
+                    ran.append(name)
+            self.assertTrue(srv.alive(), "the app server stopped:\n" + srv.log_text())
+        finally:
+            srv.close()
+        if not ran:
+            self.skipTest("no Playwright browser is installed (playwright install chromium)")
+
+    def _check_engine(self, name: str, browser, base: str) -> None:
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(f"page error: {str(e)[:300]}"))
+        page.on("console", lambda m: errors.append(f"console.error: {m.text[:300]}") if m.type == "error" else None)
+        page.add_init_script(
+            "try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}"
+        )
+        snap = lambda: page.evaluate(_MODE_SNAPSHOT_JS)  # noqa: E731
+
+        # A first start: Simple, with nothing saved yet. On the no-engine screen the shortcut must do nothing.
+        self._open(page, base)
+        s = snap()
+        self.assertEqual(s["appMode"], "noengine", name)
+        self.assertIsNone(s["saved"], f"{name}: a first start should not have saved a layout mode yet")
+        self._assert_simple(s, f"{name} first start")
+        page.keyboard.press("Alt+Shift+S")
+        page.wait_for_timeout(250)
+        self.assertEqual(snap()["mode"], "simple", f"{name}: Alt+Shift+S changed the mode behind the no-engine screen")
+
+        # In the demo song the shortcut switches to Advanced and saves it.
+        page.locator("#noEngine button", has_text="demo song").first.click()
+        page.wait_for_function("() => document.getElementById('app').dataset.mode === 'demo'", timeout=15000)
+        page.wait_for_timeout(500)
+        self._assert_simple(snap(), f"{name} demo song")
+        page.keyboard.press("Alt+Shift+S")
+        page.wait_for_timeout(300)
+        s = snap()
+        self._assert_advanced(s, f"{name} after Alt+Shift+S")
+        self.assertEqual(s["saved"], "advanced", f"{name}: Advanced mode was not saved")
+
+        # While typing in a text box the shortcut belongs to the text box.
+        page.evaluate("() => { const i = document.createElement('input'); i.id = 'hxTypingProbe'; document.body.appendChild(i); i.focus(); }")
+        page.keyboard.press("Alt+Shift+S")
+        page.wait_for_timeout(250)
+        self.assertEqual(snap()["mode"], "advanced", f"{name}: Alt+Shift+S switched modes while typing in a text box")
+        page.evaluate("() => document.getElementById('hxTypingProbe').remove()")
+
+        # A reload keeps Advanced, from the first paint (before the demo song is opened).
+        self._open(page, base)
+        self._assert_advanced(snap(), f"{name} after a reload")
+        page.locator("#noEngine button", has_text="demo song").first.click()
+        page.wait_for_function("() => document.getElementById('app').dataset.mode === 'demo'", timeout=15000)
+        page.wait_for_timeout(500)
+
+        # The button goes back to Simple and saves that.
+        page.locator("#btnSimpleMode").click()
+        page.wait_for_timeout(300)
+        s = snap()
+        self._assert_simple(s, f"{name} after the Simple/Advanced button")
+        self.assertEqual(s["saved"], "simple", f"{name}: Simple mode was not saved")
+
+        # The Tools menu: all 14 commands, each on screen and not under anything, and Escape closes it.
+        page.locator("#btnToolsMenu").click()
+        page.wait_for_function("() => !document.getElementById('toolsPop').hidden", timeout=3000)
+        page.wait_for_timeout(150)
+        tools = page.evaluate(_TOOLS_MENU_JS)
+        self.assertEqual(sorted(c["action"] for c in tools["commands"]), sorted(EXPECTED_TOOL_ACTIONS), name)
+        off = [c["action"] for c in tools["commands"] if not c["onScreen"]]
+        covered = [c["action"] for c in tools["commands"] if c["onScreen"] and not c["reachable"]]
+        self.assertEqual(off, [], f"{name}: Tools commands off screen in a 1440x900 window")
+        self.assertEqual(covered, [], f"{name}: Tools commands under another element")
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => document.getElementById('toolsPop').hidden", timeout=2000)
+        self.assertEqual(page.get_attribute("#btnToolsMenu", "aria-expanded"), "false",
+                         f"{name}: the Tools menu closed but its button still says it is open")
+
+        ctx.close()
+        self.assertEqual(errors, [], f"{name}: " + "\n".join(errors[:20]))
 
 
 if __name__ == "__main__":

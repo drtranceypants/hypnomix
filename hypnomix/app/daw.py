@@ -486,6 +486,16 @@ def last_session():
         return None
 
 
+def _opened_at(raw):
+    """A recent-list time from daw.json as seconds, 0.0 when it is missing or not a number: a hand-edited or damaged
+    file must neither stop a session opening nor take the Start screen down."""
+    try:
+        v = float(raw or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return v if math.isfinite(v) and v > 0 else 0.0
+
+
 def remember(path):
     """Keep the open session in daw.json ("last" and MRU "recent"), so the next start of the app opens it again."""
     from hypnomix.core import atomic
@@ -519,7 +529,7 @@ def remember(path):
             cleaned.append({
                 "path": item["path"],
                 "name": str(item.get("name") or ip.stem),
-                "opened_at": float(item.get("opened_at") or 0.0),
+                "opened_at": _opened_at(item.get("opened_at")),
             })
             if len(cleaned) >= RECENT_MAX:
                 break
@@ -757,11 +767,11 @@ def recent_sessions(limit=20, include_discovered_imports=None, budget_sec=0.4):
 
     recent_raw = c.get("recent") if isinstance(c.get("recent"), list) else []
     for item in recent_raw:
-        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not item["path"].strip():
             continue
         p_obj = Path(item["path"]).expanduser()
         if p_obj.is_file():
-            add_ardour(p_obj, opened_at=float(item.get("opened_at") or 0.0))
+            add_ardour(p_obj, opened_at=_opened_at(item.get("opened_at")))
 
     last_raw = c.get("last")
     if isinstance(last_raw, str) and last_raw:
@@ -831,7 +841,7 @@ def recent_sessions(limit=20, include_discovered_imports=None, budget_sec=0.4):
         if ardours:
             primary = next((a for a in ardours if a.stem == d.name), None)
             if primary is None:
-                ardours.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0.0, reverse=True)
+                ardours.sort(key=lambda p: _stat_mtime_ns_safe(p), reverse=True)   # a file removed meanwhile sorts last
                 primary = ardours[0]
             add_ardour(primary, opened_at=0.0)
         for sd in subdirs:
@@ -8312,16 +8322,20 @@ def import_start(project, out=None, allow_outside=False, mode="full"):
                 p, target, log=_on_log, allow_outside=allow_outside, mode=mode, progress=_on_progress,
             )
             with IMPORT_LOCK:
-                IMPORT_JOBS[job].update(state="done", session=str(f), report=str(rep), summary=summary, error=None,
-                                        stage="done", detail="Import complete")
+                cur = IMPORT_JOBS.get(job)
+                if cur is not None:
+                    cur.update(state="done", session=str(f), report=str(rep), summary=summary, error=None,
+                               stage="done", detail="Import complete")
         except SystemExit as e:
             with IMPORT_LOCK:
-                if IMPORT_JOBS[job]["state"] == "running":
-                    IMPORT_JOBS[job].update(state="failed", error=str(e), stage="failed")
+                cur = IMPORT_JOBS.get(job)                 # a job given up on and dropped from the list since
+                if cur and cur["state"] == "running":
+                    cur.update(state="failed", error=str(e), stage="failed")
         except Exception as e:                             # never leave the job "running" for ever
             with IMPORT_LOCK:
-                if IMPORT_JOBS[job]["state"] == "running":
-                    IMPORT_JOBS[job].update(state="failed", error=f"{type(e).__name__}: {e}", stage="failed")
+                cur = IMPORT_JOBS.get(job)
+                if cur and cur["state"] == "running":
+                    cur.update(state="failed", error=f"{type(e).__name__}: {e}", stage="failed")
     threading.Thread(target=run, name="hypnomix-import", daemon=True).start()
     return dict(job=job, state="running", name=p.name, out=str(target), mode=mode,
                 stage="starting", step=0, total=0, detail=f"Starting import of {p.name}…", elapsed_s=0)

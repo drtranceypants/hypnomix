@@ -687,20 +687,77 @@
     return HX.modularCables || null;
   }
 
+  /* The panel shows musician units (%, ms, short names) while the sound engine stores 0..1 amounts, seconds and its
+     own names. Every read and write goes through this table, so a 28 % Mix is 0.28 in the engine (not 1.0, fully
+     wet) and a 320 ms delay is 0.32 s (not the 1.2 s maximum). A control with no engine twin keeps its value here. */
+  const PCT = { k: 0.01 };
+  const ENGINE_PARAMS = {
+    seq: { swing: PCT, gateLen: PCT },
+    vco: {
+      pw: PCT, sub: { id: 'subLevel', k: 0.01 }, detune: { k: 0.6 }, fmAmt: { id: 'fmDepth', k: 0.01 },
+      waveform: { id: 'wave', map: { saw: 'sawtooth', square: 'square', tri: 'triangle', sine: 'sine' } },
+    },
+    lfo: {
+      depth: PCT,
+      shape: { id: 'wave', map: { sine: 'sine', tri: 'triangle', saw: 'sawtooth', square: 'square', sh: 'sh' } },
+    },
+    adsr: { sustain: PCT },
+    vcf: { resonance: { id: 'res', k: 0.01 }, drive: PCT, envAmt: { id: 'cvAmt', k: 0.01 } },
+    drums: { kickPitch: { id: 'kickTune' }, snareSnappy: { id: 'snareSnap', k: 0.01 }, level: PCT },
+    delay: { time: { k: 0.001 }, feedback: PCT, tone: { id: 'damp' }, mod: { id: 'wow', k: 0.01 }, mix: PCT },
+    reverb: { size: { lin: [10, 100, 0.2, 4.5] }, preDelay: { id: 'predelay', k: 0.001 }, mix: PCT },
+    mixer: { drive: PCT, level: { id: 'master', k: 0.01 } },
+    crt: { persistence: PCT },
+  };
+  const panelOnlyValues = new Map();
+
+  function engineParamFor(modId, paramId) {
+    const m = ENGINE_PARAMS[modId] && ENGINE_PARAMS[modId][paramId];
+    return m || null;
+  }
+
+  function panelToEngine(m, v) {
+    if (!m) return v;
+    if (m.map) return Object.prototype.hasOwnProperty.call(m.map, v) ? m.map[v] : v;
+    const n = Number(v);
+    if (!Number.isFinite(n)) return v;
+    if (m.lin) { const [a, b, c, d] = m.lin; return c + (n - a) * (d - c) / (b - a); }
+    if (m.k) return n * m.k;
+    return n;
+  }
+
+  function engineToPanel(m, v) {
+    if (!m) return v;
+    if (m.map) {
+      for (const key of Object.keys(m.map)) if (m.map[key] === v) return key;
+      return v;
+    }
+    const n = Number(v);
+    if (!Number.isFinite(n)) return v;
+    if (m.lin) { const [a, b, c, d] = m.lin; return a + (n - c) * (b - a) / (d - c); }
+    if (m.k) return Math.round((n / m.k) * 1e6) / 1e6;
+    return n;
+  }
+
   function safeGetParam(modId, paramId, fallback) {
     const audio = getAudio();
+    const m = engineParamFor(modId, paramId);
     if (audio && typeof audio.getParam === 'function') {
-      const v = audio.getParam(modId, paramId);
-      if (v !== undefined && v !== null) return v;
+      const v = audio.getParam(modId, (m && m.id) || paramId);
+      if (v !== undefined && v !== null) return engineToPanel(m, v);
     }
-    return fallback;
+    const key = modId + '.' + paramId;
+    return panelOnlyValues.has(key) ? panelOnlyValues.get(key) : fallback;
   }
 
   function safeSetParam(modId, paramId, value, pushHist) {
     const audio = getAudio();
+    const m = engineParamFor(modId, paramId);
+    let stored;
     if (audio && typeof audio.setParam === 'function') {
-      audio.setParam(modId, paramId, value);
+      stored = audio.setParam(modId, (m && m.id) || paramId, panelToEngine(m, value));
     }
+    if (stored === undefined) panelOnlyValues.set(modId + '.' + paramId, value);
     if (pushHist && !isApplyingHistory) pushHistorySnapshot();
   }
 
@@ -1210,7 +1267,8 @@
       ? audio.getTelemetryFast()
       : (audio && typeof audio.getTelemetry === 'function' ? audio.getTelemetry() : null)) || {};
     const gain = Number(safeGetParam('crt', 'gain', 1.0)) || 1.0;
-    const persistence = clamp(Number(safeGetParam('crt', 'persistence', 45)) || 45, 0, 95) / 100;
+    const persistRaw = Number(safeGetParam('crt', 'persistence', 45));
+    const persistence = clamp(Number.isFinite(persistRaw) ? persistRaw : 45, 0, 95) / 100;
     const alpha = Math.max(0.28, 1 - persistence * 0.65);
 
     ctx.fillStyle = `rgba(4, 17, 9, ${alpha.toFixed(2)})`;
@@ -3215,6 +3273,8 @@
   HX.modularRack = {
     mount,
     unmount,
+    getParam: safeGetParam,
+    setParam: (modId, paramId, value) => safeSetParam(modId, paramId, value, false),
     isMounted,
     getHistory,
     undo,

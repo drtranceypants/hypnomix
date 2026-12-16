@@ -6,6 +6,10 @@ Prevents regressions like:
   - Device cards (e.g. Hypnomix Limiter with visualizer + knobs + Gain Reduction readout) crushing .params or clipping .outs
   - Squished .dev-add ("Add a plug-in") targets
   - Clipped topbar/appbar/status-bar buttons or collapsed 0x0 SVGs across devices, OS engines, themes, layouts, and zooms
+  - Top bar, app bar or layout control bar buttons pushed off the right edge, laid over each other, or not clickable
+    (document.elementFromPoint) in any view (Arrange, Session, Mixer, Review, DJ, Looper, Remix), any of the 7 layouts,
+    any named size (Compact, Comfortable, Large, Extra Large), Simple or Advanced mode, at 1024x768, 1280x800 and 1440x900
+  - Button text cut off anywhere on the page in those same states
 
 Controlled via env vars:
   - HX_UI_ENGINES: comma-separated Playwright engines to run (default: "chromium,webkit" if webkit is installed, else "chromium";
@@ -32,6 +36,16 @@ VIEWPORTS = (
     (1920, 1080),  # 1080p desktop / Windows monitor
 )
 ZOOM_SCALES = (0.85, 1.0, 1.15, 1.25)
+
+# Every view x layout x named size (HX.setScale) x mode: the chrome matrix below.
+VIEWS = ("arrange", "session", "mixer", "review", "dj", "looper", "remix")
+NAMED_SCALES = ("compact", "comfortable", "large", "xlarge")
+CHROME_VIEWPORTS = (
+    (1024, 768),   # small laptop / the narrowest supported desktop window
+    (1280, 800),
+    (1440, 900),
+)
+GB_VIEWS = ("arrange", "review", "dj", "looper", "remix")   # GB-style has no Session or Mixer view
 
 
 def _playwright_available() -> bool:
@@ -303,6 +317,207 @@ class DawUiFullMatrixBrowserChecks(unittest.TestCase):
             [],
             f"UI geometry matrix defects ({len(all_issues)} across {ran_engines}):\n" + "\n".join(str(x) for x in all_issues[:20]),
         )
+
+    # ── Chrome matrix: every view x layout x named size x mode x viewport, both engines ──
+    _CHROME_AUDIT_JS = r"""async ([emu, mode, scale, view, theme, label]) => {
+        HX.emulator.set(emu, { silent: true });
+        if (HX.layoutMode) HX.layoutMode.set(mode);
+        if (HX.setTheme) HX.setTheme(theme);
+        HX.setScale(scale);
+        HX.setView(view);
+        if (HX.reflowToolbars) HX.reflowToolbars();
+        document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove());
+        // two frames: the bars' ResizeObserver reflow lands on the next frame
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        if (HX.reflowToolbars) HX.reflowToolbars();
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+        const vw = innerWidth, vh = innerHeight;
+        const visChain = (el) => {
+            for (let n = el; n && n !== document.body; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === 'none' || cs.visibility === 'hidden' || n.hidden || parseFloat(cs.opacity) === 0) return false;
+                if (n.getAttribute && n.getAttribute('aria-hidden') === 'true') return false;
+            }
+            return true;
+        };
+        const closed = (el) => !!el.closest('.top-pop:not(.open), .pop:not(.open), [role="menu"]:not(.open), dialog:not([open]), .modal:not(.open)');
+        const name = (el) => {
+            if (el.id) return '#' + el.id;
+            const cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className || '').trim().split(/\s+/).filter(Boolean).slice(0, 3).join('.');
+            let anc = '';
+            for (let p = el.parentElement, i = 0; p && i < 6; i++, p = p.parentElement) { if (p.id) { anc = '#' + p.id + ' '; break; } }
+            return anc + el.tagName.toLowerCase() + (cls ? '.' + cls : '');
+        };
+        const issues = [];
+        const add = (kind, what, extra) => issues.push(Object.assign({ label, kind, what }, extra || {}));
+
+        // 1. every visible button on the page: real text clipping and collapsed icons
+        let scanned = 0;
+        for (const b of document.querySelectorAll('button, [role="tab"]')) {
+            if (closed(b) || !visChain(b)) continue;
+            const r = b.getBoundingClientRect();
+            if (r.width < 0.5 || r.height < 0.5 || r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) continue;
+            const txt = (b.textContent || '').trim();
+            if (txt) scanned++;
+            if (txt && b.scrollWidth > b.clientWidth + 2) {
+                // scrollWidth also counts the invisible hit-target overlay of a small toggle (hit_targets.css ::after),
+                // so confirm with the laid-out content itself: it must leave the button's own box to count as cut off
+                const rg = document.createRange();
+                rg.selectNodeContents(b);
+                const tr = rg.getBoundingClientRect();
+                const il = r.left + b.clientLeft, ir = il + b.clientWidth;
+                const spill = Math.max(tr.right - ir, il - tr.left);
+                if (spill > 1.5) add('button_text_clipped', name(b) + ' "' + txt.slice(0, 20) + '"', { sw: b.scrollWidth, cw: b.clientWidth, spill: Math.round(spill * 10) / 10 });
+            }
+            for (const svg of b.querySelectorAll('svg')) {
+                if (!visChain(svg)) continue;
+                const sr = svg.getBoundingClientRect();
+                if (sr.width < 4 || sr.height < 4) add('zero_svg', name(b), { w: Math.round(sr.width), h: Math.round(sr.height) });
+            }
+        }
+
+        // 2. the bars at the top and bottom of the window: on screen, not on top of each other, clickable
+        const seen = new Set();
+        const barBtns = [];
+        for (const sel of ['.topbar', '.appbar', '#emulatorToolbar', '#panelToggles']) {
+            for (const bar of document.querySelectorAll(sel)) {
+                if (!visChain(bar)) continue;
+                for (const b of bar.querySelectorAll('button, select, [role="tab"]')) {
+                    if (seen.has(b) || closed(b) || !visChain(b)) continue;
+                    const r = b.getBoundingClientRect();
+                    if (r.width < 0.5 || r.height < 0.5) continue;
+                    seen.add(b);
+                    barBtns.push([b, r, sel]);
+                }
+            }
+        }
+        for (const [b, r, sel] of barBtns) {
+            const id = name(b);
+            if (r.right > vw + 1 || r.left < -1) { add('bar_button_offscreen', id, { bar: sel, left: Math.round(r.left), right: Math.round(r.right), vw }); continue; }
+            if (r.bottom > vh + 1 || r.top < -1) { add('bar_button_offscreen_y', id, { bar: sel, top: Math.round(r.top), bottom: Math.round(r.bottom), vh }); continue; }
+            if (b.disabled || getComputedStyle(b).pointerEvents === 'none') continue;
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            if (!hit || !(hit === b || b.contains(hit))) add('bar_button_not_clickable', id, { bar: sel, by: hit ? name(hit) : 'nothing' });
+        }
+        for (let i = 0; i < barBtns.length; i++) {
+            const [a, ar] = barBtns[i];
+            for (let j = i + 1; j < barBtns.length; j++) {
+                const [b, br] = barBtns[j];
+                if (a.contains(b) || b.contains(a)) continue;
+                const ox = Math.min(ar.right, br.right) - Math.max(ar.left, br.left);
+                const oy = Math.min(ar.bottom, br.bottom) - Math.max(ar.top, br.top);
+                if (ox > 3 && oy > 3) add('bar_buttons_overlap', name(a) + ' x ' + name(b), { ox: Math.round(ox), oy: Math.round(oy) });
+            }
+        }
+
+        // 3. the page itself never scrolls sideways
+        if (document.documentElement.scrollWidth > vw + 2) add('page_overflows_sideways', 'documentElement', { sw: document.documentElement.scrollWidth, vw });
+
+        return { issues, scanned, bars: barBtns.length, view: HX.S.ui.view, band: document.documentElement.dataset.zoomBand || '' };
+    }"""
+
+    def _chrome_states(self, vw: int):
+        """(layout, mode, named size, view, theme) for one viewport. Advanced mode covers every view; Simple mode and the
+        light theme repeat the views whose top bar differs (geometry does not depend on the theme's colors)."""
+        for emu in EMULATORS:
+            views = GB_VIEWS if emu == "gb" else VIEWS
+            for scale in NAMED_SCALES:
+                for view in views:
+                    yield emu, "advanced", scale, view, "dark"
+                yield emu, "simple", scale, "arrange", "dark"
+                yield emu, "simple", scale, "review", "dark"
+            if vw == 1280:
+                for view in views:
+                    yield emu, "advanced", "xlarge", view, "light"
+                yield emu, "simple", "large", "arrange", "light"
+
+    def test_every_view_layout_named_size_and_mode_keeps_the_bars_on_screen_and_clickable(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        engines = _requested_engines()
+        strict = os.environ.get("HX_BROWSER_JOB") == "1"
+        all_issues: list[dict] = []
+        ran_engines: list[str] = []
+        states = 0
+        seen_views: set[str] = set()
+
+        with sync_playwright() as p:
+            for eng_name in engines:
+                launcher = getattr(p, eng_name, None)
+                if launcher is None:
+                    self.fail(f"Unknown Playwright engine: {eng_name}")
+                try:
+                    browser = launcher.launch(headless=True)
+                except Exception as exc:
+                    if strict or eng_name == "chromium":
+                        raise
+                    print(f"[matrix] skipping unavailable local engine {eng_name}: {exc}")
+                    continue
+                ran_engines.append(eng_name)
+                try:
+                    for vw, vh in CHROME_VIEWPORTS:
+                        ctx = browser.new_context(viewport={"width": vw, "height": vh})
+                        page = ctx.new_page()
+                        page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                        page_errors: list[str] = []
+                        page.on("pageerror", lambda err: page_errors.append(str(err)))
+                        page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                        page.wait_for_function("() => window.HX && HX.emulator && HX.renderDevices && HX.setScale", timeout=15000)
+                        page.wait_for_timeout(300)
+                        for emu, mode, scale, view, theme in self._chrome_states(vw):
+                            label = f"{eng_name}|{vw}x{vh}|{theme}|{emu}|{mode}|{scale}|{view}"
+                            res = page.evaluate(self._CHROME_AUDIT_JS, [emu, mode, scale, view, theme, label])
+                            states += 1
+                            self.assertEqual(res["view"], view, f"{label}: the view did not switch")
+                            self.assertGreater(res["scanned"], 5, f"{label}: almost no labelled buttons were scanned: {res}")
+                            self.assertGreater(res["bars"], 3, f"{label}: almost no bar buttons were checked: {res}")
+                            # Large is 87%: it must get the same top bar fit as the 90% step, not fall between the steps
+                            self.assertEqual(res["band"], {"compact": "low", "comfortable": "low", "large": "90", "xlarge": "100"}[scale], label)
+                            seen_views.add(view)
+                            all_issues.extend(res["issues"])
+                        if page_errors:
+                            all_issues.append({"label": f"{eng_name}|{vw}x{vh}", "kind": "pageerror", "errors": page_errors[:5]})
+                        ctx.close()
+                finally:
+                    browser.close()
+
+        self.assertTrue(ran_engines, "No Playwright browser engine ran")
+        self.assertEqual(seen_views, set(VIEWS), "every view must be covered")
+        self.assertGreater(states, 500 * len(ran_engines), "the chrome matrix ran too few states")
+        uniq: dict[tuple, dict] = {}
+        for it in all_issues:
+            uniq.setdefault((it.get("kind"), it.get("what")), it)
+        self.assertEqual(
+            all_issues,
+            [],
+            f"UI chrome matrix defects: {len(all_issues)} in {states} states across {ran_engines}; {len(uniq)} distinct:\n"
+            + "\n".join(str(x) for x in list(uniq.values())[:40]),
+        )
+
+    def test_named_size_saved_from_an_earlier_session_reports_its_real_zoom(self) -> None:
+        """A saved Large/Comfortable/Compact size (hx_ui_scale, no percentage) must boot with its real zoom
+        (87/77/70%), not 100%, and with the matching top bar fit band."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            try:
+                for scale, pct, band in (("large", "87", "90"), ("comfortable", "77", "low"), ("compact", "70", "low"), ("xlarge", "100", "100")):
+                    ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+                    page = ctx.new_page()
+                    page.add_init_script(
+                        "try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done');"
+                        f" localStorage.setItem('hx_ui_scale', '{scale}'); localStorage.removeItem('hx.uiZoom'); }} catch (e) {{}}"
+                    )
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && HX.getUiZoomPct", timeout=15000)
+                    got = page.evaluate("() => ({ zoom: document.documentElement.dataset.uiZoom, band: document.documentElement.dataset.zoomBand, scale: document.documentElement.dataset.scale, pct: String(HX.getUiZoomPct()), readout: (document.getElementById('btnZoomVal') || {}).textContent || '' })")
+                    self.assertEqual((got["scale"], got["zoom"], got["band"], got["pct"]), (scale, pct, band, pct), f"{scale}: {got}")
+                    self.assertEqual(got["readout"], pct + "%", f"{scale}: zoom readout {got}")
+                    ctx.close()
+            finally:
+                browser.close()
 
 
 if __name__ == "__main__":

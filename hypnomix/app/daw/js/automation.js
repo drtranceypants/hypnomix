@@ -2012,13 +2012,19 @@
         Object.assign(A.drag, { t: c.t, v: c.v, preview: c.points, held: c.held, call: c.call });
         HX.arrange.dirty = true;
       };
+      /* a cancelled pointer (the browser or the system took it mid-drag): the point stays where it was, nothing is
+         written (it used to be written half-way, as if the button had been released there) */
+      const cancel = () => {
+        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel);
+        A.drag = null; HX.arrange.dirty = true; A.refreshHeaders();
+      };
       const up = () => {
-        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', up);
+        lanesWrap.removeEventListener('pointermove', mv); lanesWrap.removeEventListener('pointerup', up); lanesWrap.removeEventListener('pointercancel', cancel);
         const d = A.drag; A.drag = null; HX.arrange.dirty = true;
         if (!d || !d.moved || !d.call) { A.refreshHeaders(); return; }
         A.write(t, control, d.call, info.name + ' automation of ' + t.name + ': point to ' + fmt(info, d.v) + ' at ' + d.t.toFixed(2) + ' s', { freeRange: true });
       };
-      lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', up);
+      lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', cancel);
       return;
     }
 

@@ -2836,6 +2836,8 @@
       userPresetStore = JSON.parse(localStorage.getItem(USER_PRESETS_LS_KEY) || '{}') || {};
     }
   } catch (_) { userPresetStore = {}; }
+  /* a damaged copy (a list, a number) would swallow every preset saved after it: start from an empty store instead */
+  if (!userPresetStore || typeof userPresetStore !== 'object' || Array.isArray(userPresetStore)) userPresetStore = {};
 
   function persistUserPresetLocal() {
     try {
@@ -2897,11 +2899,13 @@
     const title = String(rawTitle || '').trim().slice(0, 120);
     if (!title) throw new Error('Enter a preset title first');
     await ensureDeviceParamsLoaded(t, d);
+    /* a value the engine has not sent is left out, not saved as 0 (a 0 Hz cutoff or a muted level on load) */
     const params = (d.params || []).map((p, pi) => {
-      const rec = { n: String(p.n || ''), pi, v: Number(p.v) || 0 };
+      if (!p || p.v == null || p.v === '' || !Number.isFinite(Number(p.v))) return null;
+      const rec = { n: String(p.n || ''), pi, v: Number(p.v) };
       if (p.realIndex != null) rec.realIndex = Number(p.realIndex);
       return rec;
-    });
+    }).filter(Boolean);
     const dkey = devicePresetKey(d);
     let savedRec = null;
     if (HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
@@ -2990,8 +2994,12 @@
     values.forEach(([pi, v]) => {
       const p = d.params && d.params[pi];
       if (!p) return;
-      const val = HX.clamp(v, p.min, p.max);
-      if (Math.abs((p.v || 0) - val) <= 1e-9) return;
+      /* a parameter whose range has not arrived yet keeps the saved value instead of clamping it to NaN */
+      const lo = Number.isFinite(p.min) ? p.min : -Infinity;
+      const hi = Number.isFinite(p.max) ? p.max : Infinity;
+      const val = HX.clamp(Number(v), lo, hi);
+      if (!Number.isFinite(val)) return;
+      if (Math.abs((Number(p.v) || 0) - val) <= 1e-9) return;
       const op = Object.assign({ trackId: t.id, param: 'devParam', key: [di, pi], realIndex: p.realIndex }, d.real ? { pluginIndex: d.index } : null);
       if (HX.edit) HX.edit(op, val, label); else p.v = val;
       changed++;
@@ -3010,13 +3018,13 @@
       if (!saved || !Number.isFinite(Number(saved.v))) return;
       let pi = -1;
       if (saved.realIndex != null && saved.n) {
-        pi = ps.findIndex((q, idx) => !used.has(idx) && q.realIndex === saved.realIndex && q.n === saved.n);
+        pi = ps.findIndex((q, idx) => q && !used.has(idx) && q.realIndex === saved.realIndex && q.n === saved.n);
       }
       if (pi < 0 && saved.n) {
-        pi = ps.findIndex((q, idx) => !used.has(idx) && q.n === saved.n);
+        pi = ps.findIndex((q, idx) => q && !used.has(idx) && q.n === saved.n);
       }
       if (pi < 0 && saved.realIndex != null) {
-        pi = ps.findIndex((q, idx) => !used.has(idx) && q.realIndex === saved.realIndex);
+        pi = ps.findIndex((q, idx) => q && !used.has(idx) && q.realIndex === saved.realIndex);
       }
       if (pi < 0 && saved.pi != null && ps[saved.pi] && !used.has(saved.pi)) {
         pi = saved.pi;

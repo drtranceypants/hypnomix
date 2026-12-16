@@ -269,6 +269,8 @@ local DLY_BEATS = { 0.5, 0.75, 1.0, 0.3333333 }
 local VOW_F1 = { 300.0, 730.0, 530.0, 270.0 }
 local VOW_F2 = { 870.0, 1090.0, 1840.0, 2290.0 }
 
+-- Ring sizes are for 48 kHz; dsp_init scales them with the session rate so the throw delay keeps a full
+-- second, the comb reaches 40 Hz and the cavern keeps its length at 88.2, 96 and 192 kHz too.
 local COMB_MAX = 2048
 local DLY_MAX  = 48000
 local FDN_MAX  = 4096
@@ -453,11 +455,16 @@ function dsp_init(rate)
 	KSR.lim2_att   = sra(0.45)
 	KSR.lim2_rel   = sra(0.0005)
 	Y.dec = floor(srate / 1500.0 + 0.5)
+	local rs = math.ceil(srate / 48000.0 - 1e-9); if rs < 1 then rs = 1 end
+	COMB_MAX = 2048 * rs
+	DLY_MAX  = 48000 * rs
+	FDN_MAX  = 4096 * rs
 	fdn_l1 = floor(srate * 0.0279)
 	fdn_l2 = floor(srate * 0.0373)
 	if fdn_l1 >= FDN_MAX then fdn_l1 = FDN_MAX - 8 end
 	if fdn_l2 >= FDN_MAX then fdn_l2 = FDN_MAX - 8 end
-	if not cmem then cmem = ARDOUR.DSP.DspShm(SHM_SIZE) end
+	local need = COMB_MAX + DLY_MAX * 2 + FDN_MAX * 2
+	if not cmem or need ~= SHM_SIZE then SHM_SIZE = need; cmem = ARDOUR.DSP.DspShm(SHM_SIZE) end
 	cmem:clear()
 	local o = 0
 	comb_b = cmem:to_float(o):array(); o = o + COMB_MAX

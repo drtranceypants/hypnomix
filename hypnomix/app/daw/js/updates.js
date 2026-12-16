@@ -41,9 +41,11 @@
     }
     const res = done || (U && U.plugins_result);
     if (res) {
-      const text = [res.updated.length ? `Updated: ${res.updated.join(', ')}.` : 'Nothing needed updating.',
-        ...res.failed.map((f) => `${f.name}: ${f.error}`),
-        res.restart.length ? `Close and reopen ${res.restart.join(' and ')} to load the new versions.` : ''].filter(Boolean).join(' ');
+      const list = (v) => (Array.isArray(v) ? v : []);          // an older server (or an error answer) can leave a list out
+      const updated = list(res.updated), failedList = list(res.failed), restart = list(res.restart);
+      const text = [updated.length ? `Updated: ${updated.join(', ')}.` : 'Nothing needed updating.',
+        ...failedList.map((f) => `${(f && f.name) || 'A plug-in'}: ${(f && f.error) || 'failed'}`),
+        restart.length ? `Close and reopen ${restart.join(' and ')} to load the new versions.` : ''].filter(Boolean).join(' ');
       return show('Plug-ins', text, [['OK', async () => { done = null; U = await HX.api.post('/api/update/settings', { seen_result: true }); draw(); }]]);
     }
     if (U && U.newer && !U.skipped) {
@@ -53,7 +55,7 @@
         : !U.kind ? `You have ${U.current}, run from source: git pull && uv pip install -e .`
           : `You have ${U.current}. Get it from hypnodaw.bradfieldenterprises.org/download.`, buttons);
     }
-    const old = P ? P.items.filter((i) => i.status === 'outdated') : [];
+    const old = P && Array.isArray(P.items) ? P.items.filter((i) => i.status === 'outdated') : [];
     if (old.some((i) => i.id !== 'engine') && !P.skipped) {          // an old engine alone has its own notice (app.js)
       return show(old.length === 1 ? 'A HypnoMix plug-in is out of date' : `${old.length} HypnoMix plug-ins are out of date`,
         `${old.map((i) => i.name).join(', ')}. The old files are kept in your HypnoMix backups folder.`,
@@ -72,7 +74,9 @@
     if (plugins) await HX.api.post('/api/update/settings', { plugins_after: true });
     busy = 'Downloading the new version…'; draw();
     U = await HX.api.post('/api/update/download', {});
+    const t0 = Date.now();
     while (['downloading', 'verifying'].includes((U.job || {}).status)) {
+      if (Date.now() - t0 > 30 * 60e3) throw new Error('the download is taking too long; try again later');
       await sleep(1000);
       U = await HX.api.get('/api/update/state');
     }
@@ -82,8 +86,30 @@
   }
 
   async function install() {
+    const target = U && U.latest;
     U = await HX.api.post('/api/update/install', {});              // refused (and said) while the session has unsaved changes
-    ready = false; busy = `Installing HypnoDAW ${U.latest}…`; draw();
+    ready = false; busy = `Installing HypnoDAW ${U.latest || target}…`; draw();
+    waitForNewVersion(target || U.latest);
+  }
+
+  // The server stops during the install. When the new version answers, reload (on Windows this is a browser window
+  // that nobody else reloads); a server that does not come back in 10 minutes is said plainly instead of a card that
+  // says "Installing…" forever. The new server makes a new session, so an access-code refusal also reloads.
+  function waitForNewVersion(target) {
+    const t0 = Date.now();
+    const tick = async () => {
+      try {
+        const s = await HX.api.get('/api/update/state');
+        if (s && (s.current === target || (s.error && !s.current))) { location.reload(); return; }
+      } catch (e) {
+        if (e && /\b(401|403)\b/.test(String(e.message || e))) { location.reload(); return; }
+      }
+      if (Date.now() - t0 < 10 * 60e3) { setTimeout(tick, 2000); return; }
+      busy = '';
+      failed = 'The update is taking long. If HypnoDAW doesn’t come back, open it again from Applications or the Start menu.';
+      draw();
+    };
+    setTimeout(tick, 4000);
   }
 
   async function look() {

@@ -12,11 +12,15 @@
 
   function loadKeptOff() {
     const s = new Set();
+    /* two sources, read apart: a damaged browser copy must not lose the choices kept in the app's settings */
     try {
       if (typeof localStorage !== 'undefined') {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) JSON.parse(raw).forEach((k) => s.add(String(k)));
+        const arr = raw ? JSON.parse(raw) : null;
+        if (Array.isArray(arr)) arr.forEach((k) => { if (k != null) s.add(String(k)); });
       }
+    } catch (e) {}
+    try {
       if (HX && HX.prefs && typeof HX.prefs.get === 'function') {
         const saved = HX.prefs.get('pluginHealthKeptOff', null);
         if (Array.isArray(saved)) saved.forEach((k) => s.add(String(k)));
@@ -390,6 +394,7 @@
       return Promise.reject(new Error('Tool unavailable: ' + name));
     },
     describeIssue(item) {
+      item = item || {};
       const name = friendlyName(item);
       const st = item.kind || item.status || 'failed';
       let what = name + ' could not be loaded.';

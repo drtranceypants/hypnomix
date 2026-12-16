@@ -1,0 +1,27 @@
+  <key>CFBundleDocumentTypes</key><array>
+    <dict>
+      <key>CFBundleTypeName</key><string>DAW Session</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Default</string>
+      <key>CFBundleTypeExtensions</key><array><string>ardour</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Project from Another DAW</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>CFBundleTypeExtensions</key><array><string>als</string><string>dawproject</string><string>rpp</string><string>ptx</string><string>aaf</string><string>mid</string><string>midi</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Project Package from Another DAW</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSTypeIsPackage</key><true/>
+      <key>CFBundleTypeExtensions</key><array><string>logicx</string><string>band</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Audio File</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>public.audio</string></array>
+    </dict>
+  </array>

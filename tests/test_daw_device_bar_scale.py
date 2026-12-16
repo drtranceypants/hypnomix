@@ -393,5 +393,104 @@ function measure(d) {
         self.assertGreater(tall_comp["visuals"][0]["h"], norm_comp["visuals"][0]["h"])
 
 
+class ModularRackPanelUnits(unittest.TestCase):
+    """The Modular Rack panel shows %, ms and its own short names; the sound engine keeps 0..1 amounts, seconds and its
+    own names. Without the bridge a 28 % Mix was clamped to 1.0 (fully wet), a 320 ms delay to 1.2 s, and Res, Sub, Env
+    and the wave switches changed nothing."""
+
+    def test_panel_values_reach_the_engine_in_its_units_and_read_back(self):
+        import shutil
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is required")
+        script = """
+global.window = global; global.HX = { on() {}, off() {}, emit() {} };
+require(process.argv[1]); require(process.argv[2]);
+const r = HX.modularRack, a = HX.modularAudio;
+const set = [['delay', 'mix', 28], ['delay', 'time', 320], ['delay', 'feedback', 42], ['vcf', 'resonance', 32],
+  ['vcf', 'envAmt', -50], ['vco', 'sub', 35], ['vco', 'waveform', 'tri'], ['lfo', 'shape', 'saw'], ['lfo', 'depth', 65],
+  ['adsr', 'sustain', 65], ['reverb', 'size', 55], ['reverb', 'preDelay', 18], ['mixer', 'level', 82],
+  ['crt', 'persistence', 45], ['drums', 'kickPitch', 60], ['seq', 'octave', 1]];
+set.forEach(([m, p, v]) => r.setParam(m, p, v));
+const engine = {
+  delayMix: a.getParam('delay', 'mix'), delayTime: a.getParam('delay', 'time'), fb: a.getParam('delay', 'feedback'),
+  res: a.getParam('vcf', 'res'), cv: a.getParam('vcf', 'cvAmt'), sub: a.getParam('vco', 'subLevel'),
+  vcoWave: a.getParam('vco', 'wave'), lfoWave: a.getParam('lfo', 'wave'), depth: a.getParam('lfo', 'depth'),
+  sustain: a.getParam('adsr', 'sustain'), size: a.getParam('reverb', 'size'), pre: a.getParam('reverb', 'predelay'),
+  master: a.getParam('mixer', 'master'), persist: a.getParam('crt', 'persistence'), kick: a.getParam('drums', 'kickTune'),
+};
+const panel = set.map(([m, p]) => r.getParam(m, p, null));
+console.log(JSON.stringify({ engine, panel }));
+"""
+        r = subprocess.run([node, "-e", script, str(DAW / "js" / "modular_audio.js"), str(DAW / "js" / "modular_rack.js")],
+                           capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        e = out["engine"]
+        self.assertAlmostEqual(e["delayMix"], 0.28)
+        self.assertAlmostEqual(e["delayTime"], 0.32)
+        self.assertAlmostEqual(e["fb"], 0.42)
+        self.assertAlmostEqual(e["res"], 0.32)
+        self.assertAlmostEqual(e["cv"], -0.5)
+        self.assertAlmostEqual(e["sub"], 0.35)
+        self.assertEqual(e["vcoWave"], "triangle")
+        self.assertEqual(e["lfoWave"], "sawtooth")
+        self.assertAlmostEqual(e["depth"], 0.65)
+        self.assertAlmostEqual(e["sustain"], 0.65)
+        self.assertAlmostEqual(e["size"], 0.2 + 45 * 4.3 / 90)
+        self.assertAlmostEqual(e["pre"], 0.018)
+        self.assertAlmostEqual(e["master"], 0.82)
+        self.assertAlmostEqual(e["persist"], 0.45)
+        self.assertEqual(e["kick"], 60)
+        # every knob reads back what was set (the panel-only Octave keeps its value instead of snapping to 0)
+        self.assertEqual(out["panel"], [28, 320, 42, 32, -50, 35, "tri", "saw", 65, 65, 55, 18, 82, 45, 60, 1])
+
+
+class DevicePresetsPartialState(unittest.TestCase):
+    """Saving a preset while some values have not arrived leaves them out (not 0), and loading one onto parameters
+    with no range yet, or with holes in the list, never writes NaN or throws."""
+
+    def test_save_skips_missing_values_and_apply_never_writes_nan(self):
+        r = run_js(
+            self,
+            r"""
+var requestAnimationFrame = function (fn) { return 1; };
+var devEl = document.createElement('div'); devEl.id = 'devices'; devEl.dataset = {};
+HX.$ = function (s) { return s === '#devices' ? devEl : null; };
+HX.$$ = function (s, root) { return (root || devEl).querySelectorAll(s); };
+HX.clamp = function (v, a, b) { return Math.max(a, Math.min(b, v)); };
+HX.prefs = { get: function (k, d) { return d; }, set: function () {} };
+HX.liveEngine = {};
+HX.mcp = { connected: false, tools: [], has: function () { return false; } };
+HX.api = { inApp: false };
+HX.toast = function () {};
+"""
+            + "\n" + read("js/store.js") + "\n" + read("js/mock.js") + "\n" + read("js/devices.js") + "\n" + TRACKS
+            + r"""
+var tr = HX.track('a');
+var d = { id: 'd1', name: 'Filter', kind: 'filter', on: true, params: [
+  { n: 'Cutoff', v: 1200, min: 20, max: 20000 }, { n: 'Res', v: null, min: 0, max: 1 }, null, { n: 'Mix', v: 'x' }] };
+tr.devices = [d];
+HX.edit = null;
+(async function () {
+  var saved = await HX.devicePresets.save(tr, d, 'Partial');
+  var names = saved && saved.params ? saved.params.map(function (p) { return p.n; }) : null;
+  var d2 = { id: 'd2', name: 'Filter', kind: 'filter', on: true, params: [null, { n: 'Cutoff', v: 500 }, { n: 'Res', v: 0.2 }] };
+  tr.devices = [d2];
+  var threw = null, n = -1;
+  try { n = await HX.devicePresets.apply(tr, d2, { title: 'P', params: [{ n: 'Cutoff', v: 900 }, { n: 'Res', v: 0.7, realIndex: 3 }] }); }
+  catch (e) { threw = e.message; }
+  console.log(JSON.stringify({ names: names, threw: threw, n: n, cutoff: d2.params[1].v, res: d2.params[2].v }));
+})();
+""",
+            [],
+        )
+        self.assertEqual(r["names"], ["Cutoff"])
+        self.assertIsNone(r["threw"])
+        self.assertEqual(r["n"], 2)
+        self.assertEqual(r["cutoff"], 900)
+        self.assertEqual(r["res"], 0.7)
+
+
 if __name__ == "__main__":
     unittest.main()

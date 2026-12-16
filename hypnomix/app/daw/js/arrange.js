@@ -1505,13 +1505,18 @@
     r.foldBtn.title = (folded ? 'Expand ' : 'Minimize ') + t.name + ' track';
     r.foldBtn.setAttribute('data-folded', String(folded));
   }
+  /* Called for every header on each selection, preview and parameter change: the badge is re-built only when what it
+     shows changed (it used to be emptied and made again every time, for every track). */
   function syncLatencyBadge(r, t) {
     if (!r || !r.latSlot || !t) return;
+    const badge = (HX.lowLatency && typeof HX.lowLatency.trackBadge === 'function') ? HX.lowLatency.trackBadge(t) : null;
+    const tip = badge ? (badge.title || (badge.getAttribute && badge.getAttribute('title')) || '') : '';
+    const cls = badge ? (badge.className || (badge.getAttribute && badge.getAttribute('class')) || '') : '';
+    const sig = badge ? ((badge.textContent || '') + '|' + tip + '|' + cls) : '';
+    if (r._latSig === sig) return;
+    r._latSig = sig;
     r.latSlot.innerHTML = '';
-    if (HX.lowLatency && typeof HX.lowLatency.trackBadge === 'function') {
-      const badge = HX.lowLatency.trackBadge(t);
-      if (badge) r.latSlot.append(badge);
-    }
+    if (badge) r.latSlot.append(badge);
   }
   if (!HX.resolveSessionExportPath) {
     const isAbsExportPath = (p) => /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/])/.test(String(p || '').trim());
@@ -2157,58 +2162,123 @@
     A.dirty = true;
   }
   A.syncHeights = syncHeights;
+  /* A header is synced for every track on each selection, AI preview and cue change, and for its own track on every
+     step of a fader or clip drag: each write below happens only when the value changed, so an unchanged header costs
+     a few comparisons and no DOM work. */
+  const setTxt = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
+  const setAttr = (el, k, v) => {
+    if (!el || !el.setAttribute) return;
+    if (!el.getAttribute || el.getAttribute(k) !== v) el.setAttribute(k, v);
+  };
+  /* A group whose own Solo is off while a track inside it is soloed: the group is still heard (its soloed tracks play
+     through it), so its Solo button shows an outline. Without it a folded group gave no sign of why the rest of the
+     song went silent. */
+  function groupSoloInside(t) {
+    if (!t || t.solo || !HX.groups || typeof HX.groups.ofBus !== 'function') return false;
+    const g = HX.groups.ofBus(t);
+    if (!g) return false;
+    const seen = new Set([t.id]);
+    const walk = (grp) => {
+      const ms = (grp && grp.members) || [];
+      for (let i = 0; i < ms.length; i++) {
+        const m = HX.track(ms[i].trackId);
+        if (!m || seen.has(m.id)) continue;
+        seen.add(m.id);
+        if (m.solo) return true;
+        const sub = HX.groups.ofBus(m);
+        if (sub && walk(sub)) return true;
+      }
+      return false;
+    };
+    return walk(g);
+  }
+  A.groupSoloInside = groupSoloInside;
+  function syncSoloButton(r, t) {
+    if (!r || !r.s) return;
+    const on = !!t.solo, inside = !on && groupSoloInside(t);
+    r.s.classList.toggle('on', on);
+    r.s.classList.toggle('solo-inside', inside);
+    setAttr(r.s, 'aria-pressed', inside ? 'mixed' : String(on));
+    if (r.s._soloInside !== inside) {
+      r.s._soloInside = inside;
+      if (r.s.style) {
+        r.s.style.boxShadow = inside ? 'inset 0 0 0 2px #5aa8ff' : '';
+        r.s.style.color = inside ? '#5aa8ff' : '';
+      }
+      if (inside) { r.s._soloTitle = r.s.getAttribute ? r.s.getAttribute('title') : null; setAttr(r.s, 'title', 'A track inside this group is soloed'); }
+      else if (r.s._soloTitle) setAttr(r.s, 'title', r.s._soloTitle);
+      else if (r.s.removeAttribute) r.s.removeAttribute('title');
+    }
+  }
+  /* the group headers above a track whose Solo changed */
+  function syncSoloAncestors(t) {
+    if (!t || !HX.groups || typeof HX.groups.ancestors !== 'function') return;
+    const anc = HX.groups.ancestors(t);
+    for (let i = 0; i < anc.length; i++) {
+      const bus = anc[i] && anc[i].busId ? HX.track(anc[i].busId) : null;
+      if (bus && hdrRefs[bus.id]) syncSoloButton(hdrRefs[bus.id], bus);
+    }
+  }
   function syncHeader(t) {
     const r = hdrRefs[t.id]; if (!r) return;
     const dispName = (t.isMaster && r.emu === 'ableton') ? 'Main' : t.name;
     r.el.classList.toggle('sel', HX.isTrackSelected(t.id));
     r.el.classList.toggle('frozen', !!t.frozen);
-    if (r.nameEl && r.nameEl.textContent !== dispName) r.nameEl.textContent = dispName;
-    if (r.freezeBadge) r.freezeBadge.hidden = !t.frozen;
-    r.el.setAttribute('aria-label', dispName);
+    setTxt(r.nameEl, dispName);
+    if (r.freezeBadge && r.freezeBadge.hidden !== !t.frozen) r.freezeBadge.hidden = !t.frozen;
+    setAttr(r.el, 'aria-label', dispName);
     const dbTxt = HX.fmtDb(t.faderDb);
-    r.vol.textContent = dbTxt;
-    if (r.ablVol) r.ablVol.textContent = dbTxt;
+    setTxt(r.vol, dbTxt);
+    setTxt(r.ablVol, dbTxt);
     if (r.inlineVol && document.activeElement !== r.inlineVol) {
-      r.inlineVol.value = String(HX.dbToPos ? HX.dbToPos(t.faderDb) : 0.75);
+      const pos = String(HX.dbToPos ? HX.dbToPos(t.faderDb) : 0.75);
+      if (r.inlineVol.value !== pos) r.inlineVol.value = pos;
     }
     HX.markHeld(r.vol, { trackId: t.id, param: 'fader' }); HX.markHeld(r.pan, { trackId: t.id, param: 'pan' });
     if (r.send) HX.markHeld(r.send, { trackId: t.id, param: 'send', key: t.sends[0].index });
-    if (r.pan) r.pan.textContent = HX.fmtPan(t.pan);
+    if (r.pan) setTxt(r.pan, HX.fmtPan(t.pan));
     if (r.miniPan) {
       const p = Number(t.pan) || 0;
-      r.miniPan.title = 'Pan: ' + HX.fmtPan(p);
-      r.miniPan.setAttribute('aria-valuenow', String(p));
-      if (r.miniPanNeedle) r.miniPanNeedle.style.transform = 'rotate(' + Math.round(p * 135) + 'deg)';
+      if (r.miniPan._p !== p) {
+        r.miniPan._p = p;
+        r.miniPan.title = 'Pan: ' + HX.fmtPan(p);
+        r.miniPan.setAttribute('aria-valuenow', String(p));
+        if (r.miniPanNeedle) r.miniPanNeedle.style.transform = 'rotate(' + Math.round(p * 135) + 'deg)';
+      }
     }
-    if (r.send) r.send.textContent = HX.fmtDb(t.sends[0].db);
+    if (r.send) setTxt(r.send, HX.fmtDb(t.sends[0].db));
     if (r.m) {
       r.m.classList.toggle('on', !!t.mute);
-      r.m.setAttribute('aria-pressed', String(!!t.mute));
+      setAttr(r.m, 'aria-pressed', String(!!t.mute));
       if (r.emu === 'ableton') {
         r.m.classList.toggle('emu-act-on', !t.mute);
         r.m.classList.toggle('off', !!t.mute);
-        r.m.setAttribute('data-active', String(!t.mute));
+        setAttr(r.m, 'data-active', String(!t.mute));
       }
     }
-    r.s && (r.s.classList.toggle('on', t.solo), r.s.setAttribute('aria-pressed', String(!!t.solo)));
-    r.r && (r.r.classList.toggle('on', t.arm), r.r.setAttribute('aria-pressed', String(!!t.arm)));
+    syncSoloButton(r, t);
+    r.r && (r.r.classList.toggle('on', !!t.arm), setAttr(r.r, 'aria-pressed', String(!!t.arm)));
     if (r.inpMon) {
       const monIn = String(t.monitor || '').toLowerCase();
       const on = monIn === 'input' || monIn === 'in';
       r.inpMon.classList.toggle('on', on);
-      r.inpMon.setAttribute('aria-pressed', String(on));
+      setAttr(r.inpMon, 'aria-pressed', String(on));
     }
     if (r.bta) {
       const overridden = !!(HX.cues && typeof HX.cues.isTrackOverridden === 'function' && HX.cues.isTrackOverridden(t.id));
-      r.bta.hidden = !overridden;
+      if (r.bta.hidden !== !overridden) r.bta.hidden = !overridden;
       r.bta.classList.toggle('on', overridden);
-      r.bta.setAttribute('aria-pressed', String(overridden));
-      r.bta.setAttribute('aria-label', 'Back to Arrangement · ' + t.name);
-      r.bta.title = 'Back to Arrangement (' + t.name + ')';
+      setAttr(r.bta, 'aria-pressed', String(overridden));
+      setAttr(r.bta, 'aria-label', 'Back to Arrangement · ' + t.name);
+      const btaTitle = 'Back to Arrangement (' + t.name + ')';
+      if (r.bta.title !== btaTitle) r.bta.title = btaTitle;
     }
     if (r.monBtn && typeof r.monBtn._sync === 'function') r.monBtn._sync(t);
     syncLatencyBadge(r, t);
-    ['vol', 'pan', 'send'].forEach((k) => r[k] && r[k].classList.toggle('ai', !!(HX.preview && HX.preview.touches(t.id, k))));
+    const pv = HX.preview;
+    if (r.vol) r.vol.classList.toggle('ai', !!(pv && pv.touches(t.id, 'vol')));
+    if (r.pan) r.pan.classList.toggle('ai', !!(pv && pv.touches(t.id, 'pan')));
+    if (r.send) r.send.classList.toggle('ai', !!(pv && pv.touches(t.id, 'send')));
   }
   HX.renameSelectedTrack = function () {
     const why = HX.editBlocked && HX.editBlocked();
@@ -2254,6 +2324,7 @@
     if (!op || op.param === 'devParam') return;
     const t = HX.track(op.trackId);
     if (t) syncHeader(t);
+    if (t && op.param === 'solo') syncSoloAncestors(t);   // a group header shows that a track inside it is soloed
     if (op.param === 'name') { HX.emit('session-light'); HX.emit('select'); A.dirty = true; }
     if (/^(clip|mute|solo|fader|frozen)/.test(op.param)) A.dirty = true;
   });
@@ -3576,6 +3647,7 @@
         if (lanesWrap.setPointerCapture) { try { lanesWrap.setPointerCapture(e.pointerId); } catch (_) {} }
         const startX = x, startY = y;
         let draggingMarquee = false;
+        let lastPickSig = null;            // the selection as last sent: a move that picks the same clips sends nothing
         const updateMarquee = (cx, cy, ev) => {
           const x0 = Math.max(0, Math.min(startX, cx)), x1 = Math.max(0, Math.max(startX, cx));
           const y0 = Math.max(0, Math.min(startY, cy)), y1 = Math.max(0, Math.max(startY, cy));
@@ -3586,20 +3658,28 @@
           marqueeEl.style.height = Math.max(1, y1 - y0) + 'px';
           const b0 = Math.max(0, sn(B(x0), ev)), b1 = Math.max(0, sn(B(x1), ev));
           const picked = baseIds.slice();
+          const pickedSet = new Set(picked);
           const trackIds = [];
+          const trackSet = new Set();
           let firstTrack = row.t.id;
           rows().forEach((r) => {
             if (r.lane || r.autoLane || r.tempoLane || !r.t || !r.t.clips || r.t.isMaster || r.t.isReturn) return;
             if (r.y + r.hgt < y0 || r.y > y1) return;
-            if (!trackIds.includes(r.t.id)) trackIds.push(r.t.id);
+            if (!trackSet.has(r.t.id)) { trackSet.add(r.t.id); trackIds.push(r.t.id); }
             r.t.clips.forEach((cl) => {
               if (cl.start + cl.len > b0 && cl.start < b1) {
-                if (!picked.includes(cl.id)) picked.push(cl.id);
+                if (!pickedSet.has(cl.id)) { pickedSet.add(cl.id); picked.push(cl.id); }
                 if (!firstTrack) firstTrack = r.t.id;
               }
             });
           });
-          if (HX.setSelectedClips) HX.setSelectedClips(picked, firstTrack);
+          /* 'select' re-syncs every track header, every mixer strip and the Session grid: it is sent only when the
+             rubber band picks a different set of clips, not on every pointer move */
+          const pickSig = firstTrack + '\u0001' + picked.join('\u0001');
+          if (pickSig !== lastPickSig) {
+            lastPickSig = pickSig;
+            if (HX.setSelectedClips) HX.setSelectedClips(picked, firstTrack);
+          }
           S.ui.timeSel = b1 > b0 + 1e-6 ? { start: b0, end: b1, trackIds: trackIds.length ? trackIds : [row.t.id] } : null;
           A.dirty = true;
           HX.info(picked.length ? ('Selected ' + (b1 - b0).toFixed(2).replace(/\.00$/, '') + ' beats · ⌘C copy · ⌘X cut · ⌘D duplicate · ⌘E split · ⌘L loop · ⌫ delete') : 'Drag across clips to select');
@@ -3694,6 +3774,7 @@
           const anchorEntry = group.find((g) => g.c.id === c.id) || group[0];
           const grabOff = hit.beat - anchorEntry.beforeStart;
           const sameSourceTrack = new Set(group.map((g) => g.beforeTrackId)).size === 1;
+          let lastDelta = NaN, lastTargetTrackId;      // the step as last applied
           mv = (ev) => {
             if (Math.abs(ev.clientX - e.clientX) > 3 || Math.abs(ev.clientY - e.clientY) > 6) {
               moved = true;
@@ -3709,6 +3790,9 @@
               const r = rows().find((rowItem) => { const yy = ev.clientY - curRect.top; return yy >= rowItem.y && yy < rowItem.y + rowItem.hgt; });
               if (r && !r.tempoLane && r.t && canHold(r.t, anchorEntry.c)) targetTrackId = r.t.id;
             }
+            /* with snap on, most pointer moves land on the grid step already applied: nothing to move or re-draw */
+            if (delta === lastDelta && targetTrackId === lastTargetTrackId) return;
+            lastDelta = delta; lastTargetTrackId = targetTrackId;
             group.forEach((g) => {
               const to = targetTrackId || g.from.id;
               HX.setLocal({ trackId: g.from.id, param: 'regionMove', key: g.c.id }, { trackId: to, start: Math.max(0, g.beforeStart + delta) });
@@ -3758,7 +3842,9 @@
           const r = rows().find((rowItem) => { const yy = ev.clientY - curRect.top; return yy >= rowItem.y && yy < rowItem.y + rowItem.hgt; });
           const cur = HX.findClip(c.id); if (!cur) return;
           const to = r && !r.tempoLane && r.t && canHold(r.t, c) ? r.t.id : cur.track.id;
-          HX.setLocal(op, { trackId: to, start: Math.max(0, sn(B(ev.clientX - curRect.left) - grabOff, ev)) });
+          const ns = Math.max(0, sn(B(ev.clientX - curRect.left) - grabOff, ev));
+          if (to === cur.track.id && ns === cur.clip.start) return;   // already there (the same grid step): nothing to move or re-draw
+          HX.setLocal(op, { trackId: to, start: ns });
         };
         up = () => {
           lanesWrap.style.cursor = '';
@@ -3817,6 +3903,7 @@
             moved = true;
             if (zone === 'trimL') {
               const ns = HX.clamp(sn(bx(ev), ev), Math.max(0, srcStart), end - minLen);
+              if (ns === c.start && c.len === end - ns) return;        // the same grid step: already applied
               const dStart = ns - before.start;
               HX.setLocal(op, { start: ns, len: end - ns });
               linkedSibs.forEach((s) => {
@@ -3826,6 +3913,7 @@
               });
             } else {
               const ne = HX.clamp(sn(bx(ev), ev), c.start + minLen, srcEnd);
+              if (c.len === ne - c.start) return;                      // the same grid step: already applied
               const dEnd = ne - end;
               HX.setLocal(op, { start: c.start, len: ne - c.start });
               if (c.loop && c.loopBaseLen > 0) c.loopRepeats = Math.max(1, Math.ceil(c.len / c.loopBaseLen));
@@ -3920,6 +4008,7 @@
         const startX = x, startY = y;
         const anchorBeat = Math.max(0, sn(hit.beat, e));
         let draggingSel = false;
+        let lastSelSig = null;             // the clips as last selected: the same set is not sent again
         mv = (ev) => {
           const cx = ev.clientX - rect.left, cy = ev.clientY - rect.top;
           if (!draggingSel && Math.hypot(cx - startX, cy - startY) >= 4) draggingSel = true;
@@ -3929,19 +4018,24 @@
           const b0 = Math.min(anchorBeat, curBeat), b1 = Math.max(anchorBeat, curBeat);
           const y0 = Math.min(startY, cy), y1 = Math.max(startY, cy);
           const trackIds = [];
+          const trackSet = new Set();
           const picked = [];
+          const pickedSet = new Set();
           rows().forEach((r) => {
             if (r.lane || r.autoLane || r.tempoLane || !r.t || !r.t.clips || r.t.isMaster || r.t.isReturn) return;
             if (r.y + r.hgt < y0 || r.y > y1) return;
-            if (!trackIds.includes(r.t.id)) trackIds.push(r.t.id);
+            if (!trackSet.has(r.t.id)) { trackSet.add(r.t.id); trackIds.push(r.t.id); }
             r.t.clips.forEach((cl) => {
-              if (cl.start + cl.len > b0 + 1e-6 && cl.start < b1 - 1e-6 && !picked.includes(cl.id)) picked.push(cl.id);
+              if (cl.start + cl.len > b0 + 1e-6 && cl.start < b1 - 1e-6 && !pickedSet.has(cl.id)) { pickedSet.add(cl.id); picked.push(cl.id); }
             });
           });
           if (!trackIds.length) trackIds.push(row.t.id);
           if (b1 > b0 + 1e-6) {
             S.ui.timeSel = { start: b0, end: b1, trackIds };
-            if (HX.setSelectedClips && picked.length) HX.setSelectedClips(picked, trackIds[0]);
+            if (HX.setSelectedClips && picked.length) {
+              const selSig = trackIds[0] + '\u0001' + picked.join('\u0001');
+              if (selSig !== lastSelSig) { lastSelSig = selSig; HX.setSelectedClips(picked, trackIds[0]); }
+            }
             const beatsStr = (b1 - b0).toFixed(2).replace(/\.00$/, '');
             HX.info('Selected ' + beatsStr + ' beats (' + HX.bbtStr(b0) + ' – ' + HX.bbtStr(b1) + ') · ⌘C copy · ⌘X cut · ⌘D duplicate · ⌘E split · ⌘L loop · ⌫ delete');
           } else {
@@ -5380,6 +5474,20 @@
   A.loopHit = loopHit;
 
   function bindTop() {
+    /* Dragging the loop brace: the transport bar and the other views (about twenty listeners) hear about it once per
+       frame, not once per pointer move; the last position is always sent when the drag ends. */
+    let loopEmitRaf = 0;
+    const emitLoopSoon = () => {
+      if (typeof requestAnimationFrame !== 'function') { HX.emit('transport'); return; }
+      if (loopEmitRaf) return;
+      loopEmitRaf = requestAnimationFrame(() => { loopEmitRaf = 0; HX.emit('transport'); });
+    };
+    const flushLoopEmit = () => {
+      if (!loopEmitRaf) return;
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(loopEmitRaf);
+      loopEmitRaf = 0;
+      HX.emit('transport');
+    };
     topCv.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       const rect = topCv.getBoundingClientRect();
@@ -5430,8 +5538,18 @@
       }
       if (e.shiftKey) { /* shift-drag sets the loop */
         const s0 = snap(B(x));
-        const mv = (ev) => { const s1 = snap(B(ev.clientX - rect.left)); S.session.loop.start = Math.min(s0, s1); S.session.loop.end = Math.max(s0, s1) || s0 + 4; if (S.session.loop.end + 16 > S.session.lengthBeats) S.session.lengthBeats = Math.ceil((S.session.loop.end + 16) / 4) * 4; S.session.loop.on = true; A.dirty = true; HX.emit('transport'); };
-        const endLp = () => { topCv.removeEventListener('pointermove', mv); topCv.removeEventListener('pointerup', endLp); topCv.removeEventListener('pointercancel', endLp); if (S.session.loop.on) HX.setLoopRange(S.session.loop.start, S.session.loop.end, true); };
+        const mv = (ev) => {
+          const s1 = snap(B(ev.clientX - rect.left));
+          const ls = Math.min(s0, s1);
+          /* never a loop with no length (the pointer still on the grid line it started on): one bar from there */
+          const le = Math.max(s0, s1) > ls ? Math.max(s0, s1) : ls + 4;
+          const Lp = S.session.loop;
+          if (Lp.on && Lp.start === ls && Lp.end === le) return;       // the same grid step: nothing changed
+          Lp.start = ls; Lp.end = le;
+          if (Lp.end + 16 > S.session.lengthBeats) S.session.lengthBeats = Math.ceil((Lp.end + 16) / 4) * 4;
+          Lp.on = true; A.dirty = true; emitLoopSoon();
+        };
+        const endLp = () => { topCv.removeEventListener('pointermove', mv); topCv.removeEventListener('pointerup', endLp); topCv.removeEventListener('pointercancel', endLp); flushLoopEmit(); if (S.session.loop.on) HX.setLoopRange(S.session.loop.start, S.session.loop.end, true); };
         topCv.addEventListener('pointermove', mv);
         topCv.addEventListener('pointerup', endLp);
         topCv.addEventListener('pointercancel', endLp);
@@ -5459,7 +5577,7 @@
             Lp.start = ns; Lp.end = ns + len;
             grow(Lp.end);
           }
-          moved = true; A.dirty = true; HX.emit('transport');
+          moved = true; A.dirty = true; emitLoopSoon();
         };
         const edgeStep = () => {
           edgeTimer = null;
@@ -5485,6 +5603,7 @@
           topCv.removeEventListener('pointermove', mv);
           topCv.removeEventListener('pointerup', up);
           topCv.removeEventListener('pointercancel', up);
+          flushLoopEmit();
           if (moved && (Lp.start !== origStart || Lp.end !== origEnd)) HX.setLoopRange(Lp.start, Lp.end);
           else if (!moved) HX.locate(snap(grabBeat));
         };

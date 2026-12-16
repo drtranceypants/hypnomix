@@ -178,7 +178,9 @@
     if (!T.playing) return T.stopBeat;
     let b = T.anchorBeat + ((performance.now() - T.anchorT) / 1000) * (S.session.tempo / 60) * (T.speed || 1) * (1 + (T.trim || 0)); // speed, trim: live.js follows the engine's clock
     const L = S.session.loop;
-    if (L.on && T.anchorBeat < L.end && b >= L.end) {
+    /* a loop with no length (both ends on one grid line, or a range read back end-before-start) is not wrapped:
+       the remainder of a division by zero is NaN, and the playhead never came back from it */
+    if (L.on && L.end - L.start > 1e-6 && T.anchorBeat < L.end && b >= L.end) {
       b = L.start + ((b - L.start) % (L.end - L.start));
       T.anchorBeat = b; T.anchorT = performance.now();
       if (!HX.mcp.connected && HX.cues && typeof HX.cues.onLoopWrap === 'function') HX.cues.onLoopWrap(L.start, L.end);

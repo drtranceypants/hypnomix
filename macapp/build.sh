@@ -27,6 +27,7 @@ if "$py" "$here/icon.py" "$out/Contents/Resources/HypnoMixSpiral.icns"; then
 else
   echo "(no icon: continuing)"
 fi
+doctypes="$(cat "$repo/packaging/mac/document-types.xml")"   # the same document types as the installer's app
 cat > "$out/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -48,6 +49,7 @@ cat > "$out/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key><string>HypnoMix uses your microphone for AI Assistant Voice Mode and recording in HypnoMix Studio.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>HypnoMix uses Apple Speech Recognition so you can talk to the AI Assistant in Voice Mode.</string>
   <key>HypnomixPython</key><string>$py</string>
+$doctypes
 </dict></plist>
 PLIST
 if [ -n "$kit" ]; then

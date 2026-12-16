@@ -811,6 +811,7 @@ def clip_pieces(c, tempo, pre_beats=0.0):
         need -= take
         pos = ls if loop_on else pos + take
     info["looped"] = len(pieces) > 1
+    info["truncated"] = need > 1e-9 and guard >= 10000      # a tiny loop over a long clip: the rest is not placed
     return pieces, info
 
 
@@ -1664,6 +1665,58 @@ class Writer:
                 DK.attach_silent_label(rt, tr["_default_kit_fallback"])
         return rt
 
+    @staticmethod
+    def _propagate_solo(tracks, out_of):
+        """Write the solo counts the engine keeps between routes. The engine only works these out when solo is pressed,
+        never when a session loads, so a set saved with a track soloed inside a group would load with the group bus
+        silenced by that solo (and the Master with it). A soloed route counts once on every route it feeds (its group
+        buses and the returns its sends reach) and once on every route that feeds it (the tracks inside a soloed
+        group), as the engine itself would have saved them."""
+        soloed = [tr for tr in tracks if tr.get("solo") and tr.get("route_el") is not None]
+        if not soloed:
+            return
+        by_name = {tr["ardour_name"]: tr for tr in tracks if tr.get("route_el") is not None}
+        feeds = {}
+        for tr in by_name.values():
+            outs = set()
+            to = out_of.get(tr["ardour_name"])
+            if to in by_name:
+                outs.add(to)
+            for s in tr.get("aux") or []:
+                if s.get("target_name") in by_name:
+                    outs.add(s["target_name"])
+            outs.discard(tr["ardour_name"])
+            feeds[tr["ardour_name"]] = outs
+        fed_by = {n: set() for n in by_name}
+        for n, outs in feeds.items():
+            for o in outs:
+                fed_by[o].add(n)
+
+        def reach(start, graph):
+            seen, todo = set(), list(graph.get(start, ()))
+            while todo:
+                n = todo.pop()
+                if n in seen or n == start:
+                    continue
+                seen.add(n)
+                todo.extend(graph.get(n, ()))
+            return seen
+
+        up = {n: 0 for n in by_name}
+        down = {n: 0 for n in by_name}
+        for tr in soloed:
+            for n in reach(tr["ardour_name"], feeds):
+                up[n] += 1
+            for n in reach(tr["ardour_name"], fed_by):
+                down[n] += 1
+        for n, tr in by_name.items():
+            if not (up[n] or down[n]):
+                continue
+            ctl = tr["route_el"].find("./Controllable[@name='solo']")
+            if ctl is not None:
+                ctl.set("soloed-by-upstream", str(up[n]))
+                ctl.set("soloed-by-downstream", str(down[n]))
+
     def send(self, rt, s):
         p = sub(rt, "Processor", id=self.ids(), name=s["target_name"], active=1, user_latency=0, use_user_latency=0,
                 own_input=1, own_output=1, type="intsend", role="Aux", bitslot=s["bitslot"], selfdestruct=0,
@@ -1713,6 +1766,15 @@ class Writer:
             )
             pieces, info = clip_pieces(c, self.tempo, pre_beats=pre_beats)
             rate = info["rate"]
+            if not (math.isfinite(rate) and rate > 0):      # markers that stand still or run backwards over the clip
+                self.report["notes"].append(f"{where}: its warp markers do not move forward through the audio here: "
+                                            f"placed at normal speed")
+                rate = info["rate"] = 1.0
+                info["kind"] = "straight"
+            if info.get("truncated") and pieces:
+                placed = sum(pc[1] for pc in pieces)
+                self.report["notes"].append(f"{where}: its loop is very short, so only its first {len(pieces)} passes "
+                                            f"({placed:.1f} s) are placed; the rest of the clip is left out")
             straight = abs(rate - 1.0) <= 1e-6
             self.sound_changes(c, where, info, straight)
             try:
@@ -3575,6 +3637,7 @@ class Writer:
                     pass
 
         self._wire_sidechains([master] + tracks, start_slot=slot)
+        self._propagate_solo(active_tracks, out_of)
 
         group_folded = {}
         for tr in tracks:

@@ -18,6 +18,9 @@ PY = HERE / "python" / "python.exe"
 STATE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Hypnomix"
 PID = STATE / "server.pid"
 LOG = STATE / "server.log"
+# the DAW installer carries the engine in the install folder (hypnomix.iss {app}\engine): its windows say HypnoDAW;
+# the plug-in suite's installer says HypnoMix. Folder and file names stay "Hypnomix" in both (upgrades find them).
+BRAND = "HypnoDAW" if (HERE / "engine" / "bin" / "hypnomix-engine.exe").is_file() else "HypnoMix"
 
 
 def _token():
@@ -73,12 +76,12 @@ def open_app_window(url):
 
 def message(text):
     import ctypes
-    ctypes.windll.user32.MessageBoxW(None, text, "HypnoMix", 0x40)
+    ctypes.windll.user32.MessageBoxW(None, text, BRAND, 0x40)
 
 
 def _ask_yes_no_cancel(text):
     import ctypes
-    return ctypes.windll.user32.MessageBoxW(None, text, "HypnoMix", 0x03 | 0x30)
+    return ctypes.windll.user32.MessageBoxW(None, text, BRAND, 0x03 | 0x30)
 
 
 def _pid_is_ours(pid):
@@ -133,15 +136,24 @@ def _pid_alive(pid_str):
 
 
 def _daw_dirty():
+    """True / False as the server says; None when it could not be asked (busy, timed out): no answer is not
+    "nothing unsaved" (the Mac app asks the same way, macapp/Hypnomix.swift serverIsDirty)."""
     try:
         req = urllib.request.Request(URL + "api/daw/state", headers=_auth_headers())
-        with urllib.request.urlopen(req, timeout=2) as r:
+        with urllib.request.urlopen(req, timeout=3) as r:
             if r.status != 200:
-                return False
+                return None
             data = json.loads(r.read().decode("utf-8") or "{}")
-            return bool(data.get("dirty"))
+            return data["dirty"] if isinstance(data.get("dirty"), bool) else None
+    except urllib.error.HTTPError as e:
+        return False if e.code == 404 else None          # an app without the DAW part has no session to lose
     except Exception:
-        return False
+        return None
+
+
+def _ask_yes_no(text):
+    import ctypes
+    return ctypes.windll.user32.MessageBoxW(None, text, BRAND, 0x04 | 0x30 | 0x100) == 6   # MB_YESNO, warning, "No" first
 
 
 def _save_daw():
@@ -157,7 +169,11 @@ def _save_daw():
 
 def stop(interactive=True):
     server_up = up()
-    if server_up and interactive and _daw_dirty():
+    dirty = _daw_dirty() if server_up and interactive else False
+    if dirty is None and not _ask_yes_no("Could not check for unsaved changes.\n\nThe session did not answer. If it has "
+                                         "changes that are not saved, quitting now loses them.\n\nQuit anyway?"):
+        return
+    if dirty:
         choice = _ask_yes_no_cancel(
             "Save the session before quitting?\n\n"
             "It has changes that are not saved. If you don't save, they are lost."
@@ -168,7 +184,7 @@ def stop(interactive=True):
             try:
                 _save_daw()
             except Exception as e:
-                message(f"Could not save the session: {e}\n\nHypnoMix was not closed.")
+                message(f"Could not save the session: {e}\n\n{BRAND} was not closed.")
                 return
 
     if server_up:
@@ -257,7 +273,7 @@ def start(show=True, daw=None):
         if p.poll() is not None:
             break
         time.sleep(0.25)
-    message(f"HypnoMix did not start. What it said is in\n{LOG}\n\nIf another program uses port {PORT}, close it and try again.")
+    message(f"{BRAND} did not start. What it said is in\n{LOG}\n\nIf another program uses port {PORT}, close it and try again.")
 
 
 if __name__ == "__main__":

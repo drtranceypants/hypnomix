@@ -8,6 +8,21 @@ import WebKit
 let port = Int(ProcessInfo.processInfo.environment["HYPNOMIX_PORT"] ?? "") ?? 8791   // a test copy can run beside the real one
 let home = URL(string: "http://127.0.0.1:\(port)/")!
 
+/// The name macOS shows for this app in its privacy lists (CFBundleName: "HypnoDAW" or "HypnoMix").
+func bundleBrand() -> String {
+    if let n = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String, !n.isEmpty { return n }
+    return "HypnoMix"
+}
+
+/// Where a privacy switch lives, worded for this macOS: System Settings → Privacy & Security on macOS 13 and later,
+/// System Preferences → Security & Privacy → Privacy on macOS 12 Monterey (still supported).
+func privacyPanePath(_ item: String) -> String {
+    if ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 13, minorVersion: 0, patchVersion: 0)) {
+        return "System Settings → Privacy & Security → \(item)"
+    }
+    return "System Preferences → Security & Privacy → Privacy → \(item)"
+}
+
 final class DropWebView: WKWebView {
     var onNativeDrop: (([String]) -> Void)?
     static let dropExts: Set<String> = [
@@ -38,17 +53,30 @@ final class DropWebView: WKWebView {
         registerForDraggedTypes([.fileURL])
     }
     required init?(coder: NSCoder) { super.init(coder: coder) }
+    /// Audio drops are taken natively only in the DAW view (set in didFinish); on the other pages they reach the
+    /// page's own drop zones. Sessions and projects are always taken natively.
+    var interceptAudio = true
+    static let projectExts: Set<String> = ["ardour", "als", "logicx", "band", "dawproject", "rpp", "ptx", "aaf", "mid", "midi"]
     private func droppedURLs(_ sender: NSDraggingInfo) -> [URL] {
         (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
     }
+    private func interceptedPaths(_ sender: NSDraggingInfo) -> [String] {
+        let paths = Self.supportedPaths(droppedURLs(sender))
+        if interceptAudio { return paths }
+        let hasProject = paths.contains { p in
+            let ext = URL(fileURLWithPath: p).pathExtension.lowercased()
+            return ext.isEmpty || Self.projectExts.contains(ext)
+        }
+        return hasProject ? paths : []
+    }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        Self.supportedPaths(droppedURLs(sender)).isEmpty ? super.draggingEntered(sender) : .copy
+        interceptedPaths(sender).isEmpty ? super.draggingEntered(sender) : .copy
     }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        Self.supportedPaths(droppedURLs(sender)).isEmpty ? super.draggingUpdated(sender) : .copy
+        interceptedPaths(sender).isEmpty ? super.draggingUpdated(sender) : .copy
     }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let paths = Self.supportedPaths(droppedURLs(sender))
+        let paths = interceptedPaths(sender)
         if !paths.isEmpty {
             onNativeDrop?(paths)
             return true
@@ -95,7 +123,7 @@ final class NativeVoiceController {
                 guard let self = self, self.currentSessionId == sid else { return }
                 guard status == .authorized else {
                     self.currentSessionId = 0
-                    self.emitEvent(["type": "error", "error": "Speech Recognition permission was denied. Allow HypnoMix in System Settings → Privacy & Security → Speech Recognition."], sessionId: sid)
+                    self.emitEvent(["type": "error", "error": "Speech Recognition permission was denied. Allow \(bundleBrand()) in \(privacyPanePath("Speech Recognition"))."], sessionId: sid)
                     return
                 }
                 AVCaptureDevice.requestAccess(for: .audio) { granted in
@@ -103,7 +131,7 @@ final class NativeVoiceController {
                         guard self.currentSessionId == sid else { return }
                         guard granted else {
                             self.currentSessionId = 0
-                            self.emitEvent(["type": "error", "error": "Microphone permission was denied. Allow HypnoMix in System Settings → Privacy & Security → Microphone."], sessionId: sid)
+                            self.emitEvent(["type": "error", "error": "Microphone permission was denied. Allow \(bundleBrand()) in \(privacyPanePath("Microphone"))."], sessionId: sid)
                             return
                         }
                         self.beginCapture(locale: locale, sessionId: sid)
@@ -236,6 +264,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var testTimer: Timer?
     var testErrors: [String] = []
     var testBusy = false
+    var pendingOpenPaths: [String] = []   // documents macOS handed over before the page was up (a cold start from Finder)
+    var appPageLoaded = false             // the app's own page has finished loading at least once
+    var openRedirects = 0                 // DAW-view loads made to hand files over (capped, so a redirect never loops)
 
     /// Edition-aware product brand: "HypnoDAW" when the DAW engine is bundled (or Info.plist says HypnoDAW), else "HypnoMix".
     lazy var appBrand: String = {
@@ -558,14 +589,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
               let data = try? JSONSerialization.data(withJSONObject: paths),
               let pathsJson = String(data: data, encoding: .utf8) else { return }
         web.evaluateJavaScript("window.HX && HX.onNativeFileDrop ? (HX.onNativeFileDrop(\(pathsJson)), true) : false") { ok, _ in
-            if (ok as? Bool) == true { return }
+            if (ok as? Bool) == true { self.openRedirects = 0; return }
             guard let first = paths.first else { return }
+            let onDaw = self.web.url?.host == "127.0.0.1" && self.web.url?.path.hasPrefix("/daw") == true
+            if !self.engineThere {
+                let name = URL(fileURLWithPath: first).lastPathComponent
+                self.alert("Opening \(name) needs the DAW. Add HypnoMix Studio from Setup (Help → Guided Setup Wizard…), then open it again.")
+                return
+            }
+            if !onDaw && self.openRedirects < 2 {             // the DAW view takes the files once it has loaded (didFinish)
+                self.openRedirects += 1
+                self.pendingOpenPaths = paths + self.pendingOpenPaths
+                self.web.load(self.authorizedRequest(home.appendingPathComponent("daw/")))
+                return
+            }
+            self.openRedirects = 0
             let ext = URL(fileURLWithPath: first).pathExtension.lowercased()
             let importExts: Set<String> = ["als", "logicx", "band", "dawproject", "rpp", "mid", "midi", "ptx", "ptf", "pts", "aaf"]
             if ext == "ardour" || ext.isEmpty {
                 self.sendSession(["op": "open", "path": first])
             } else if importExts.contains(ext) {
                 self.sendSession(["op": "import", "path": first, "allow_outside": "0"])
+            } else {
+                self.alert("The DAW view is not ready yet: drop the file again in a moment.")
             }
         }
     }
@@ -754,7 +800,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if up { self.web.load(self.authorizedRequest(self.startURL)); return }
             if self.tries > 60 || self.server?.isRunning == false {
                 self.message(self.bundled != nil
-                    ? "\(self.appBrand) did not start. Quit and open it again; if it still fails, download the installer again from hypnodaw.bradfieldenterprises.org."
+                    ? "\(self.appBrand) did not start. Quit and open it again; if it still fails, download the installer again from \(self.appBrand == "HypnoDAW" ? "hypnodaw" : "hypnomix").bradfieldenterprises.org."
                     : "\(self.appBrand) did not start. In Terminal, run: hypnomix app   and read what it says.")
                 return
             }
@@ -829,6 +875,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
         return .terminateLater
+    }
+
+    // ---- documents from Finder (double-click, Open With), the Dock icon and `open -a Hypnomix.app song.ardour`.
+    // Without this handler macOS answers "The document could not be opened". The Info.plist names the types
+    // (CFBundleDocumentTypes, written by packaging/mac/build_dmg.sh and macapp/build.sh). On a cold start macOS hands
+    // the files over before applicationDidFinishLaunching, so they wait in pendingOpenPaths until the page is up.
+    func application(_ sender: NSApplication, open urls: [URL]) {
+        let fileURLs = urls.filter { $0.isFileURL }
+        let paths = DropWebView.supportedPaths(fileURLs)
+        let refused = fileURLs.filter { !paths.contains($0.path) }.map { $0.lastPathComponent }
+        if !refused.isEmpty {
+            DispatchQueue.main.async {
+                self.alert("\(self.appBrand) can't open \(refused.joined(separator: ", ")). It opens sessions (.ardour), projects from other DAWs, MIDI and audio files.")
+            }
+        }
+        guard !paths.isEmpty else { return }
+        pendingOpenPaths.append(contentsOf: paths)
+        flushOpenPaths()
+    }
+
+    /// Hand the waiting documents to the page once it is up (the same path as a drop on the window).
+    func flushOpenPaths() {
+        guard appPageLoaded, web != nil, !quitting, !pendingOpenPaths.isEmpty else { return }
+        let paths = pendingOpenPaths
+        pendingOpenPaths.removeAll()
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        handleNativeDrop(paths)
     }
 
     func applicationWillTerminate(_ note: Notification) { voice?.stop(deliver: false); server?.terminate() }
@@ -1232,6 +1306,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func webView(_ w: WKWebView, didFinish nav: WKNavigation!) {
+        (w as? DropWebView)?.interceptAudio = w.url?.host != "127.0.0.1" || w.url?.path.hasPrefix("/daw") == true
+        if w === web, w.url?.host == "127.0.0.1" {
+            appPageLoaded = true
+            if !pendingOpenPaths.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.flushOpenPaths() }   // its scripts set HX up first
+            }
+        }
         if let req = pendingSession, w.url?.path.hasPrefix("/daw") == true {
             pendingSession = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.callMenu(req) }   // its scripts set HX up first

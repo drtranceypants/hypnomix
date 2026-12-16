@@ -648,5 +648,98 @@ console.log(JSON.stringify({
         self.assertGreater(out["litLedsA"], 0)
 
 
+DJ_JS_PATH = DAW / "js" / "dj.js"
+
+
+class DjPadHotkeysAndScrub(unittest.TestCase):
+    """Midnight ratchet wave 1 (lane 6): DJ Mode's pad hotkeys 1..8 and the Track Player scrub bar.
+
+    - a pad engaged from the keyboard is released by the key that engaged it, whatever Shift did in between
+      (letting go of '1' with Shift down reports '!' and used to leave the pad stuck on)
+    - the hotkeys follow the physical number row, so they work on layouts with the digits behind Shift (AZERTY)
+    - a dialog over the deck keeps its own keys
+    - a cancelled scrub drag removes its move listener (it used to keep relocating the playhead for ever)
+    """
+
+    def _hotkey_block(self):
+        js = DJ_JS_PATH.read_text(encoding="utf-8")
+        start = js.index("const padKeysDown = new Map();")
+        end = js.index("window.addEventListener('blur', () => padKeysDown.clear());", start)
+        return js[start:end] + "window.addEventListener('blur', () => padKeysDown.clear());"
+
+    def _run(self, body):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node required")
+        script = r"""
+var listeners = {};
+var window = { addEventListener: function (ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); } };
+var fire = function (ev, e) { e.preventDefault = function () { e.prevented = true; }; (listeners[ev] || []).forEach(function (fn) { fn(e); }); return e; };
+var PADS = [1, 2, 3, 4, 5, 6, 7, 8].map(function (n) { return { id: 'pad' + n, key: String(n) }; });
+var PAD_BY_KEY = new Map(PADS.map(function (p) { return [p.key, p]; }));
+var state = { activePads: {}, midiLearn: false };
+var modal = false, inDj = true;
+var HX = { modalOpen: function () { return modal; } };
+var inDjView = function () { return inDj; };
+var log = [];
+var engagePad = function (id) { state.activePads[id] = true; log.push('+' + id); };
+var releasePad = function (id) { delete state.activePads[id]; log.push('-' + id); };
+""" + self._hotkey_block() + "\n" + body
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t.js"
+            f.write_text(script, encoding="utf-8")
+            r = subprocess.run([node, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_shift_between_key_down_and_key_up_does_not_leave_a_pad_stuck(self):
+        out = self._run(r"""
+fire('keydown', { key: '1', code: 'Digit1' });
+var heldAfterDown = Object.keys(state.activePads);
+fire('keyup', { key: '!', code: 'Digit1', shiftKey: true });       // Shift went down while the pad key was held
+console.log(JSON.stringify({ heldAfterDown: heldAfterDown, heldAfterUp: Object.keys(state.activePads), log: log }));
+""")
+        self.assertEqual(out["heldAfterDown"], ["pad1"])
+        self.assertEqual(out["heldAfterUp"], [], "the pad must be released by the physical key that engaged it")
+        self.assertEqual(out["log"], ["+pad1", "-pad1"])
+
+    def test_number_row_works_on_a_layout_with_digits_behind_shift(self):
+        out = self._run(r"""
+fire('keydown', { key: '&', code: 'Digit1' });                     // AZERTY: the unshifted 1 key types &
+var down = Object.keys(state.activePads);
+fire('keyup', { key: '&', code: 'Digit1' });
+fire('keydown', { key: '7', code: 'Numpad7' });                    // the number pad still works by its character
+var pad7 = Object.keys(state.activePads);
+fire('keyup', { key: '7', code: 'Numpad7' });
+console.log(JSON.stringify({ down: down, pad7: pad7, left: Object.keys(state.activePads) }));
+""")
+        self.assertEqual(out["down"], ["pad1"])
+        self.assertEqual(out["pad7"], ["pad7"])
+        self.assertEqual(out["left"], [])
+
+    def test_a_dialog_text_field_other_view_or_modifier_keeps_the_pads_quiet(self):
+        out = self._run(r"""
+modal = true; fire('keydown', { key: '2', code: 'Digit2' }); modal = false;
+fire('keydown', { key: '2', code: 'Digit2', target: { tagName: 'INPUT' } });
+fire('keydown', { key: '2', code: 'Digit2', metaKey: true });
+fire('keydown', { key: '@', code: 'Digit2', shiftKey: true });
+fire('keydown', { key: '2', code: 'Digit2', repeat: true });
+inDj = false; fire('keydown', { key: '2', code: 'Digit2' }); inDj = true;
+var quiet = log.slice();
+var e = fire('keydown', { key: '2', code: 'Digit2' });
+console.log(JSON.stringify({ quiet: quiet, log: log, prevented: !!e.prevented }));
+""")
+        self.assertEqual(out["quiet"], [])
+        self.assertEqual(out["log"], ["+pad2"])
+        self.assertTrue(out["prevented"])
+
+    def test_scrub_drag_cleans_up_on_cancel_and_blur(self):
+        js = DJ_JS_PATH.read_text(encoding="utf-8")
+        block = js[js.index("scrub.addEventListener('pointerdown'"):js.index("const tabBar = h('div.dj-tp-tabs'")]
+        for ev in ("pointermove", "pointerup", "pointercancel", "blur"):
+            self.assertIn(f"window.addEventListener('{ev}'", block)
+            self.assertIn(f"window.removeEventListener('{ev}'", block)
+
+
 if __name__ == "__main__":
     unittest.main()

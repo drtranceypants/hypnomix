@@ -1688,3 +1688,60 @@ class CrossfadePreRollAndEqualPowerFades(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SoloInsideGroups(unittest.TestCase):
+    """A track soloed inside a group: the engine works out solo between routes only when solo is pressed, never on load,
+    so the session must carry the counts, or the group bus (and with it the Master) loads silenced by the solo."""
+
+    def _solo_attrs(self, solo_target):
+        with tempfile.TemporaryDirectory() as td:
+            als = make_set(td)
+            _edit_set(als, lambda x: x.replace(f'<AutomationTarget Id="{solo_target + 2}"/></Speaker><SoloSink Value="false"/>',
+                                               f'<AutomationTarget Id="{solo_target + 2}"/></Speaker><SoloSink Value="true"/>'))
+            sess = _convert(als, Path(td) / "out")[0]
+            root = ET.parse(sess).getroot()
+            out = {}
+            for rt in root.iter("Route"):
+                c = rt.find("./Controllable[@name='solo']")
+                out[rt.get("name")] = (c.get("self-solo"), c.get("soloed-by-upstream"), c.get("soloed-by-downstream"))
+            return out
+
+    def test_a_soloed_track_keeps_its_group_bus_and_its_return_audible(self):
+        s = self._solo_attrs(100)                    # Lead, inside the Vox group, with a send to the Verb return
+        self.assertEqual(s["Lead"][0], "1")
+        self.assertEqual(s["Vox"], ("0", "1", "0"))  # the group bus is fed by the soloed track
+        self.assertEqual(s["Verb"], ("0", "1", "0")) # the return its send reaches
+        self.assertEqual(s["Bent"], ("0", "0", "0")) # everything else stays silenced by the solo, as in Live
+        self.assertEqual(s["Master"][1:], ("0", "0"))
+
+    def test_a_soloed_group_keeps_the_tracks_inside_it_audible(self):
+        s = self._solo_attrs(200)                    # the Vox group itself
+        self.assertEqual(s["Vox"][0], "1")
+        self.assertEqual(s["Lead"], ("0", "0", "1"))
+        self.assertEqual(s["Bent"], ("0", "0", "0"))
+
+
+class WarpEdgeCases(unittest.TestCase):
+    def test_markers_that_stand_still_place_the_clip_at_normal_speed_with_a_note(self):
+        with tempfile.TemporaryDirectory() as td:
+            als = make_set(td)
+            flat = _audio_track(70, "Flat", _clip(90, 0, 4, Path(td) / "vox.wav", warped=True,
+                                                    markers=((0, 1.0), (4, 1.0)), le=4), 400, out="AudioOut/Main")
+            _edit_set(als, lambda x: x.replace("<MidiTrack Id=\"14\">", flat + "<MidiTrack Id=\"14\">", 1))
+            f, rep, w = _convert(als, Path(td) / "out")
+            self.assertTrue(any("Flat" in n and "do not move forward" in n for n in w.report["notes"]), w.report["notes"])
+            self.assertFalse(any("vox.wav" in x and "could not read" in x for x in w.song["warnings"]))
+            root = ET.parse(f).getroot()
+            pl = next(p for p in root.iter("Playlist") if p.get("name") == "Flat.1")
+            self.assertEqual(len(pl.findall("Region")), 1)
+
+    def test_a_tiny_loop_over_a_long_clip_says_what_it_left_out(self):
+        import xml.etree.ElementTree as ET2
+        from hypnomix.project import als2ardour as X
+        c = ET2.fromstring(_clip(1, 0, 4000, "/x.wav", ls=0, le=0.01, loop=True, warped=True, markers=((0, 0), (4, 2))))
+        pieces, info = X.clip_pieces(c, X.Tempo(BPM))
+        self.assertEqual(len(pieces), 10000)
+        self.assertTrue(info["truncated"])
+        c = ET2.fromstring(_clip(1, 0, 8, "/x.wav", ls=0, le=4, loop=True, warped=True, markers=((0, 0), (4, 2))))
+        self.assertFalse(X.clip_pieces(c, X.Tempo(BPM))[1]["truncated"])

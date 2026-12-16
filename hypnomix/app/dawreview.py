@@ -48,7 +48,10 @@ def _session_media_index(source):
     if not source:
         return {}, {}
     p = Path(source)
-    key = (str(p), p.stat().st_mtime if p.exists() else 0)
+    try:
+        key = (str(p), p.stat().st_mtime)
+    except OSError:
+        key = (str(p), 0)
     if key in _MEDIA_IDX:
         return _MEDIA_IDX[key]
     by_track, by_file = {}, {}
@@ -72,7 +75,7 @@ def _session_media_index(source):
                 for k in (ap.name.lower(), ap.stem.lower(), re.sub(r"%[LR]$|-[LR]$", "", ap.stem, flags=re.IGNORECASE).lower()):
                     if k and (k not in by_file or st < by_file[k][1]):
                         by_file[k] = (ap, st, tname)
-    except Exception:
+    except (Exception, SystemExit):     # the reader stops with SystemExit on a session it cannot read
         pass
     try:
         inter = p.parent / "interchange"
@@ -83,6 +86,10 @@ def _session_media_index(source):
                         by_file.setdefault(k, (af, 0.0, None))
     except Exception:
         pass
+    for old in [k for k in _MEDIA_IDX if k[0] == key[0]]:   # one entry per session: every save made a new one
+        _MEDIA_IDX.pop(old, None)
+    while len(_MEDIA_IDX) >= 8:
+        _MEDIA_IDX.pop(next(iter(_MEDIA_IDX)), None)
     _MEDIA_IDX[key] = (by_track, by_file)
     return by_track, by_file
 
@@ -212,22 +219,17 @@ def _export_mix_args(engine, mix, session=None):
                     sr = int(root.attrib.get("sample-rate") or 44100)
                     for loc in root.findall("./Locations/Location"):
                         if (loc.attrib.get("name") or "").strip() == "Filler (Outside Loop)":
-                            st_val = str(loc.attrib.get("start") or "")
-                            if st_val.startswith("a"):
-                                end_samples = int(round((int(st_val[1:]) / 282240000.0) * sr))
-                            elif st_val.startswith("b"):
-                                # Use ardour.read's tempo map for exact sample position of beat ticks
-                                proj = ardour.read(sp)
-                                bpm = float(getattr(proj, "tempo", 120.0) or 120.0)
-                                end_samples = int(round((int(st_val[1:]) / 1920.0) * (60.0 / bpm) * sr))
-                            elif st_val.isdigit():
-                                end_samples = int(st_val)
+                            st_val = str(loc.attrib.get("start") or "").strip()
+                            # the session's own tempo map: a beat-time marker after a tempo change lands where
+                            # the engine puts it, and the session's own superclock rate is used for audio time
+                            clock = ardour.tempo_map(root, sr, ardour.session_version(root), [])[0]
+                            end_samples = max(0, int(round(clock.pos(st_val) * sr)))
                             break
                 if end_samples > 0 and (not props or "end_samples" in props):
                     if not props or "start_samples" in props:
                         args["start_samples"] = 0
                     args["end_samples"] = end_samples
-        except Exception:
+        except (Exception, SystemExit):     # the range is only a refinement: the bounce goes on without it
             pass
     return args
 
@@ -283,6 +285,42 @@ def bounce_clip_warning(mix, analysis):
         return ("warning: the mix clips (runs of full-scale samples); levels and true-peak findings were measured "
                 "on a clipped copy; lower the master or a bus and scan again")
     return ""
+
+
+SILENT_DBFS = -90.0
+
+
+def _bounce_peak_dbfs(mix):
+    """The bounced file's sample peak in dBFS (-inf for digital silence), or None when it cannot be read."""
+    try:
+        import numpy as np
+        import soundfile as sf
+        peak = 0.0
+        with sf.SoundFile(str(mix)) as fh:
+            if fh.frames <= 0:
+                return float("-inf")
+            for blk in fh.blocks(blocksize=65536, dtype="float32", always_2d=True):
+                if len(blk):
+                    peak = max(peak, float(np.max(np.abs(blk))))
+        return 20.0 * math.log10(peak) if peak > 0 else float("-inf")
+    except Exception:
+        return None
+
+
+def bounce_silence_warning(mix, analysis):
+    """Plain warning line when the bounce is silent (or as good as: under -90 dBFS), else ''. A silent bounce makes
+    every mix finding meaningless, and the usual causes are in the session, not the scan. Read from the file when it
+    can be read; otherwise from the engine's own true-peak figure."""
+    peak = _bounce_peak_dbfs(mix)
+    if peak is None:
+        tp = (analysis or {}).get("truePeakDb")
+        if not isinstance(tp, (int, float)) or not (tp <= SILENT_DBFS):
+            return ""
+    elif peak > SILENT_DBFS:
+        return ""
+    return ("warning: the bounce is silent, so the mix findings mean nothing; check the Master is not muted or turned "
+            "all the way down, that no track is soloed by mistake (a solo silences every other track), that the "
+            "tracks' audio files are found, and that the song has audio inside the session range, then scan again")
 
 
 def _mix_duration_str(mix):
@@ -380,11 +418,17 @@ def start_scan(srv, save=True, only=None, options=None, scan_mode=None, intake=N
     def bounce():
         seen.setdefault("edits", getattr(engine, "_edits", None))
         d.mkdir(parents=True, exist_ok=True)
+        t_start = time.time()
         r = _tool(engine, "session_export_mix", _export_mix_args(engine, mix, session=session), timeout=30)
         jid, t0 = r.get("jobId"), time.time()
         poll_errs = 0
         try:
             while r.get("state") == "running":
+                if job.get("stopped"):
+                    raise RuntimeError("the bounce was stopped")
+                if not jid:
+                    raise RuntimeError("the engine started the bounce but gave no job to follow: restart the engine "
+                                       "and scan again")
                 if time.time() - t0 > 1800:
                     raise RuntimeError("the bounce took longer than 30 minutes")
                 time.sleep(1.5)
@@ -405,6 +449,13 @@ def start_scan(srv, save=True, only=None, options=None, scan_mode=None, intake=N
             raise
         if r.get("state") != "done" or not mix.exists():
             raise RuntimeError(f"the bounce failed: {r.get('error') or r.get('state')}")
+        try:                            # a mix left from an earlier scan is not this bounce (2 s: FAT/exFAT time steps)
+            stale = mix.stat().st_mtime < t_start - 2.0
+        except OSError:
+            stale = False
+        if stale:
+            raise RuntimeError("the bounce failed: the engine said it finished but wrote no new mix file "
+                               "(is the disk full or the scan folder read-only?)")
         if seen.get("edits") is not None and getattr(engine, "_edits", None) != seen["edits"]:
             mix.unlink()
             raise RuntimeError("the session was changed while the mix was bounced, so the scan would not match it: "
@@ -417,6 +468,9 @@ def start_scan(srv, save=True, only=None, options=None, scan_mode=None, intake=N
         clip_warn = bounce_clip_warning(mix, a)
         if clip_warn:
             say(clip_warn)
+        silent_warn = bounce_silence_warning(mix, a)
+        if silent_warn:
+            say(silent_warn)
         from hypnomix.core import atomic
         meta = dict(session=str(session), mix=str(mix), when=time.time(), scan_mode=resolved_mode)
         if only_clean:
@@ -427,6 +481,9 @@ def start_scan(srv, save=True, only=None, options=None, scan_mode=None, intake=N
         if clip_warn:
             meta["clip_warning"] = clip_warn
             meta["bounce_clipped"] = "clipped copy" in clip_warn
+        if silent_warn:
+            meta["silent_warning"] = silent_warn
+            meta["bounce_silent"] = True
         atomic.write_json(d / "daw-session.json", meta)
 
     from hypnomix.workflow import scan_project as _SP
@@ -500,13 +557,20 @@ def start_scan(srv, save=True, only=None, options=None, scan_mode=None, intake=N
 def _grid(source):
     """(tempo, beats per bar, track names) of a session, cached by its mtime."""
     p = Path(source)
-    key = (str(p), p.stat().st_mtime if p.exists() else 0)
+    try:
+        key = (str(p), p.stat().st_mtime)
+    except OSError:
+        key = (str(p), 0)
     if key not in _GRID:
+        for old in [k for k in _GRID if k[0] == key[0]]:    # one entry per session: every save made a new one
+            _GRID.pop(old, None)
+        while len(_GRID) >= 8:
+            _GRID.pop(next(iter(_GRID)), None)
         try:
             from hypnomix import project as PJ
             pr = PJ.load(p)
             _GRID[key] = (pr.tempo or 120.0, pr.beats_per_bar or 4, [t.name for t in pr.tracks])
-        except Exception:
+        except (Exception, SystemExit):     # the reader stops with SystemExit on a session it cannot read
             _GRID[key] = (120.0, 4, [])
     return _GRID[key]
 
@@ -763,7 +827,8 @@ def findings(srv, d):
     fl = d / "fix-log.md"                          # only runs after this scan count (a rescan starts afresh)
     log = fl.read_text(encoding="utf-8") if fl.exists() and fl.stat().st_mtime >= (d / "findings.json").stat().st_mtime else ""
     p.update(tempo=tempo, bpb=bpb, mix=meta.get("mix", ""), scanned=meta.get("when"), applied=applied_ids(log),
-             clip_warning=clip_warn, live_applied=live_applied_summary(load_live_applied(d)),
+             clip_warning=clip_warn or meta.get("silent_warning") or "",   # the page's one warning line shows either
+             silent_warning=meta.get("silent_warning") or "", live_applied=live_applied_summary(load_live_applied(d)),
              scan_mode=meta.get("scan_mode") or ("mastering" if meta.get("mix") else "quick"))
     if p["scan_mode"] == "quick_mix":        # the plug-ins worth adding, each with a tick (hypnomix/app/dawrecs.py)
         from hypnomix.app import dawrecs
@@ -1699,7 +1764,7 @@ def _xml_envelope_points(session_path, rid, sr):
             for cl in tr.clips:
                 if cl.native is not None and str(cl.native.get("id") or "") == str(rid):
                     return [[int(round(float(t) * sr)), float(v)] for t, v in (cl.envelope or [])]
-    except Exception:
+    except (Exception, SystemExit):
         pass
     return []
 

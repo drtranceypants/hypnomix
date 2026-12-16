@@ -197,5 +197,40 @@ class StudioSpaceChecks(unittest.TestCase):
             self.assertTrue(any("Bass" in n and "bass or kick" in n.lower() for n in notes), notes)
 
 
+class LuaDspSampleRate(unittest.TestCase):
+    """The Dubstep throw delay keeps its tempo time at 88.2/96 kHz: its ring was a fixed 48000 samples, so at 96 kHz a
+    1-beat delay at 70 BPM (0.857 s) was cut to 0.5 s."""
+
+    def _echo_onset(self, sr):
+        import numpy as np
+        from tests.test_swarm133_lua_dsp import DUBSTEP_LUA, LUA5, LUAJIT, _run_plugin
+        if not (LUAJIT or LUA5):
+            self.skipTest("lua is required")
+        t = np.arange(int(sr * 1.4)) / sr
+        x = np.zeros((len(t), 2))
+        burst = t < 0.15
+        x[burst, 0] = x[burst, 1] = 0.5 * np.sin(2 * np.pi * 55 * t[burst]) * np.hanning(burst.sum())
+        # 0-based ports: 11 Dub Throw Delay, 23 Delay Division (2 = 1 beat), 24 Feedback, 25 Host BPM
+        y, _ = _run_plugin(DUBSTEP_LUA, x, sr=sr, bpm=70.0, params="11=1 23=2 24=0 25=70")
+        env = np.abs(y).max(axis=1)
+        self.assertTrue(np.isfinite(env).all())
+        quiet = int(sr * 0.4)              # the dry burst and its tail are gone by 0.4 s
+        hits = np.nonzero(env[quiet:] > 10 ** (-60 / 20))[0]
+        self.assertTrue(len(hits), f"no echo at {sr} Hz")
+        return (quiet + hits[0]) / sr
+
+    def test_dubstep_throw_delay_time_is_the_same_at_48_and_96_khz(self):
+        beat = 60.0 / 70.0
+        at48 = self._echo_onset(48000)
+        at96 = self._echo_onset(96000)
+        self.assertAlmostEqual(at48, beat, delta=0.05)
+        self.assertAlmostEqual(at96, beat, delta=0.05)
+
+    def test_reaper_entrancer_comb_buffers_grow_with_the_rate(self):
+        src = (Path(__file__).resolve().parent.parent / "hypnomix" / "reaper" / "jsfx" / "hypnomix_entrancer.jsfx").read_text(encoding="utf-8")
+        self.assertIn("COMB_MAX = max(16384, ceil(srate * 0.08));", src)
+        self.assertNotRegex(src, r"(?m)^COMB_MAX = 16384;")
+
+
 if __name__ == "__main__":
     unittest.main()

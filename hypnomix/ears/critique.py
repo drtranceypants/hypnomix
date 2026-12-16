@@ -337,6 +337,28 @@ def context(scan=None, measure=None, profile=None):
     return "\n\n".join(parts)
 
 
+FFMPEG_PREP_TIMEOUT_S = 600
+
+
+def _ffmpeg_prep(args):
+    """Convert the song for listening; a missing, failing or hung ffmpeg is one clear error (ValueError: main prints it as-is), never a hang."""
+    try:
+        from hypnomix.core import tools as _tools
+        nw = _tools.no_window_kwargs()
+    except Exception:
+        nw = {}
+    try:
+        r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=FFMPEG_PREP_TIMEOUT_S, **nw)
+    except FileNotFoundError:
+        raise ValueError("ffmpeg is needed to prepare the song for listening, and it was not found") from None
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"preparing the song for listening took longer than {FFMPEG_PREP_TIMEOUT_S // 60} minutes "
+                           "and was stopped") from None
+    if r.returncode != 0:
+        raise ValueError("ffmpeg could not read the song: " + ((r.stderr or "").strip()[-300:] or f"exit {r.returncode}"))
+
+
 def _listen_local_cli(path, prompt, model, seconds_limit=None):
     """Run local Gemma 4 E4B (or configured GGUF) via llama-mtmd-cli on Apple Silicon Metal / CPU."""
     cli = shutil.which("llama-mtmd-cli")
@@ -348,8 +370,7 @@ def _listen_local_cli(path, prompt, model, seconds_limit=None):
         wav = Path(td) / "listen.wav"
         pf = Path(td) / "prompt.txt"
         cut = ["-t", str(seconds_limit)] if seconds_limit else []
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000",
-                        *cut, str(wav)], check=True)
+        _ffmpeg_prep(["-i", str(path), "-vn", "-ac", "1", "-ar", "16000", *cut, str(wav)])
         pf.write_text(prompt, encoding="utf-8")
         r = subprocess.run(
             [cli, "--jinja", "-m", model_path, "--mmproj", mmproj_path, "--audio", str(wav),
@@ -389,8 +410,7 @@ def listen(path, question="", notes="", provider=None, model=None, seconds_limit
     with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
         mp3 = Path(td) / "listen.mp3"
         cut = ["-t", str(seconds_limit)] if seconds_limit else []
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "22050",
-                        "-b:a", "64k", *cut, str(mp3)], check=True)
+        _ffmpeg_prep(["-i", str(path), "-vn", "-ac", "1", "-ar", "22050", "-b:a", "64k", *cut, str(mp3)])
         data = base64.b64encode(mp3.read_bytes()).decode()
     client = openai.OpenAI(api_key=key, base_url=base, max_retries=2, timeout=600)
     extra = {"max_tokens": LOCAL_MAX_TOKENS} if provider == "local" else {}

@@ -21,6 +21,8 @@ from pathlib import Path
 
 from hypnomix.core.paths import out_at
 
+SCAN_TIMEOUT_S = 3600
+
 WATCH_SUFFIXES = (".als", ".rpp", ".ardour")
 
 
@@ -46,12 +48,20 @@ def scan_once(als, od, full=False, log=print):
     if (Path(od) / "findings.json").exists():
         args += ["--since", str(od)]
     t0 = time.time()
-    r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:                                 # a hung scan never freezes the watcher: it gives up and tries on the next save
+        r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=SCAN_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        secs = time.time() - t0
+        log(f"scan stopped after {SCAN_TIMEOUT_S // 60} minutes without finishing (timed out); it will run again on the next save")
+        return 124, [], secs
     secs = time.time() - t0
     new = []
     fj = Path(od) / "findings.json"
     if r.returncode == 0 and fj.exists():
-        new = [f for f in json.loads(fj.read_text(encoding="utf-8"))["findings"] if f.get("new")]
+        try:
+            new = [f for f in json.loads(fj.read_text(encoding="utf-8")).get("findings", []) if f.get("new")]
+        except (OSError, ValueError) as e:
+            log(f"the scan's findings could not be read ({e})")
     elif r.returncode != 0:
         log(f"scan failed ({r.returncode}): {(r.stdout + r.stderr).strip()[-400:]}")
     return r.returncode, new, secs

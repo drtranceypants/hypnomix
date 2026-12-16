@@ -544,6 +544,15 @@ BANDS8 = [("sub", 20, 60), ("bass", 60, 150), ("low-mid", 150, 400), ("mid", 400
           ("presence", 2500, 5000), ("brilliance", 5000, 10000), ("air", 10000, 20000)]
 
 
+def _no_window():
+    """No console window flashing up for each ffmpeg call on Windows ({} elsewhere)."""
+    try:
+        from hypnomix.core import tools as _tools
+        return _tools.no_window_kwargs()
+    except Exception:
+        return {}
+
+
 def load_audio(path, max_s):
     import soundfile as sf
     try:
@@ -551,8 +560,11 @@ def load_audio(path, max_s):
         y, sr = sf.read(str(path), frames=int(min(info.frames, max_s * info.samplerate)), always_2d=True, dtype="float32")
         return y, sr
     except Exception:
-        r = subprocess.run(["ffmpeg", "-v", "error", "-t", str(max_s), "-i", str(path), "-f", "f32le", "-ac", "2",
-                            "-ar", "44100", "-"], capture_output=True, timeout=120)
+        try:                             # no ffmpeg or a hung decode reads as "could not decode", like a bad file
+            r = subprocess.run(["ffmpeg", "-v", "error", "-t", str(max_s), "-i", str(path), "-f", "f32le", "-ac", "2",
+                                "-ar", "44100", "-"], capture_output=True, timeout=120, **_no_window())
+        except (OSError, subprocess.TimeoutExpired):
+            raise RuntimeError("could not decode") from None
         if r.returncode or not r.stdout:
             raise RuntimeError("could not decode")
         return np.frombuffer(r.stdout, dtype=np.float32).reshape(-1, 2), 44100

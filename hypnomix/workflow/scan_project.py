@@ -260,10 +260,18 @@ class Renders:
         out = self.dir.parent / "renders-mix.wav"
         if out.exists() or not self.files:
             return out if out.exists() else None
-        acc = None
+        # the sum's length from the headers first: one buffer, never regrown (np.pad) track by track, and one
+        # temporary per channel (gain and pan folded into one number), which keeps a long song's peak RAM down
+        try:
+            n0 = max(sf.info(str(path)).frames for path in self.files.values())
+        except Exception:
+            n0 = 0
+        acc = np.zeros((n0, 2), np.float32) if n0 else None
         for name, path in self.files.items():
             t = self.p.track(name)
             y, _ = sf.read(str(path), dtype="float32")
+            if y.ndim > 1:                    # renders are mono; a stereo file is folded down, never broadcast wrongly
+                y = y.mean(axis=1, dtype=np.float32)
             g = t.volume * (-1 if t.polarity else 1)
             par = t.parent
             while par is not None:
@@ -273,8 +281,9 @@ class Renders:
             l, r = math.cos((pan + 1) * math.pi / 4) * math.sqrt(2), math.sin((pan + 1) * math.pi / 4) * math.sqrt(2)
             if acc is None or len(acc) < len(y):
                 acc = np.pad(acc, ((0, len(y) - len(acc)), (0, 0))) if acc is not None else np.zeros((len(y), 2), np.float32)
-            acc[: len(y), 0] += y * g * l
-            acc[: len(y), 1] += y * g * r
+            acc[: len(y), 0] += y * np.float32(g * l)
+            acc[: len(y), 1] += y * np.float32(g * r)
+            del y
         peak = float(np.abs(acc).max()) if acc is not None else 0
         if peak > 0.98:                       # a rough mix for analysis only: keep it from clipping
             acc *= 0.98 / peak
@@ -615,7 +624,8 @@ def g_clips(p, R, od, a, vocals=()):
         # spikes: 10 ms levels of the track as heard (clip gains and fades), inside its items only
         blk = int(0.01 * SR)
         nb = len(y) // blk
-        lv = 10 * np.log10((y[: nb * blk].astype(np.float64) ** 2).reshape(nb, blk).mean(axis=1) + 1e-12)
+        # squares in float32, summed in float64: no full-length float64 copies of the track (2x its size each)
+        lv = 10 * np.log10(np.square(y[: nb * blk].reshape(nb, blk)).mean(axis=1, dtype=np.float64) + 1e-12)
         inside = np.zeros(nb, bool)
         for c in clips:
             inside[int(c.start / 0.01):int(c.end / 0.01) + 1] = True

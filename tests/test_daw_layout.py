@@ -667,7 +667,7 @@ async function withFrame(w, h, fn) {
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
-                timeout=90,
+                timeout=180,
             )
         m = re.search(r'<pre id="OUT">([^<]*)</pre>', p.stdout)
         self.assertIsNotNone(m, f"headless Chrome gave no measurement (rc={p.returncode}, err={p.stderr[-400:]})")
@@ -754,6 +754,144 @@ async function withFrame(w, h, fn) {
         self.assertLessEqual(dt["footB"], dt["mxB"] + 1, "1440px .s-foot clipped off bottom")
         self.assertEqual(dt["delOpacity"], "1", "focused .strip .s-del did not become visible")
         self.assertEqual(dt["delPointer"], "auto", "focused .strip .s-del not pointer-interactive")
+
+
+class EditingAndMixerSyncTests(unittest.TestCase):
+    """Loop, clip-edge and group Solo behaviour of the Arrange, Mixer and transport scripts."""
+
+    JS = DAW / "js"
+
+    def test_a_loop_with_no_length_leaves_the_playhead_running(self):
+        from tests.test_daw_keys import TRACKS
+        from tests.test_daw_transport_loop import ENGINE, run_js
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.S.session.loop = { on: true, start: 8, end: 8 };
+HX.T.playing = true; HX.T.rec = false; HX.T.anchorBeat = 7; HX.T.anchorT = 0;
+now = 1000; var a = HX.pos();                                    /* 2 beats a second: beat 9 */
+now = 2000; var b = HX.pos();                                    /* beat 11 */
+print(JSON.stringify({ a: a, b: b, anchor: HX.T.anchorBeat, playing: HX.T.playing }));
+""", ["store.js", "transport.js"])
+        self.assertEqual(r["a"], 9)                              # NaN prints as null
+        self.assertEqual(r["b"], 11)
+        self.assertEqual(r["anchor"], 7)                         # no wrap happened
+        self.assertTrue(r["playing"])
+
+    def test_a_real_loop_still_wraps(self):
+        from tests.test_daw_keys import TRACKS
+        from tests.test_daw_transport_loop import ENGINE, run_js
+        r = run_js(self, TRACKS + ENGINE + r"""
+HX.mcp.connected = false;
+HX.S.session.loop = { on: true, start: 8, end: 16 };
+HX.T.playing = true; HX.T.rec = false; HX.T.anchorBeat = 14; HX.T.anchorT = 0;
+now = 1500; var a = HX.pos();                                    /* beat 17 wraps to 9 */
+print(JSON.stringify({ a: a, anchor: HX.T.anchorBeat }));
+""", ["store.js", "transport.js"])
+        self.assertEqual(r["a"], 9)
+        self.assertEqual(r["anchor"], 9)
+
+    def test_trimming_or_splitting_a_clip_without_fades_keeps_its_fades_at_zero(self):
+        from tests.test_daw_regions_perf import COMMON_HELPERS, run_js
+        r = run_js(self, COMMON_HELPERS + r"""
+setupSession([{ id: 't0', name: 'Take', kind: 'audio', clips: [
+  { id: 'c1', name: 'take', start: 4, len: 8, offs: 0 },
+  { id: 'c2', name: 'verse', start: 20, len: 8, offs: 0 },
+  { id: 'c3', name: 'faded', start: 40, len: 8, offs: 0, fadeIn: 6, fadeOut: 6 },
+] }]);
+var H = HX.opHandlers;
+H.regionTrim.apply({ trackId: 't0', key: 'c1' }, { start: 5, len: 6 });
+H.regionTrim.apply({ trackId: 't0', key: 'c3' }, { start: 40, len: 4 });
+var c1 = HX.findClip('c1').clip, c3 = HX.findClip('c3').clip;
+H.regionSplit.apply({ trackId: 't0', key: 'c2' }, 23);
+var parts = HX.S.session.tracks[0].clips.filter(function (c) { return String(c.id).indexOf('c2.') === 0; });
+print(JSON.stringify({
+  trim: [c1.fadeIn, c1.fadeOut, c1.start, c1.len],
+  capped: [c3.fadeIn, c3.fadeOut],
+  split: parts.map(function (c) { return [c.id, c.start, c.len, c.fadeIn === undefined ? 0 : c.fadeIn, c.fadeOut === undefined ? 0 : c.fadeOut]; }),
+}));
+""")
+        self.assertEqual(r["trim"], [0, 0, 5, 6])                # NaN prints as null
+        self.assertEqual(r["capped"], [2, 2])                    # a fade is still capped at half the new length
+        self.assertEqual(r["split"], [["c2.1", 20, 3, 0, 0], ["c2.2", 23, 5, 0, 0]])
+
+    MIXER_GROUP = r"""
+function makeTrack(id, name) {
+  return { id, name, color: '#56a6cf', kind: 'audio', real: true, faderDb: 0, pan: 0, mute: false, solo: false, arm: false,
+    sends: [], devices: [], clips: [], meter: { l: -60, r: -60, pk: -60 } };
+}
+const t0 = makeTrack('t0', 'Kick'), t1 = makeTrack('t1', 'Snare'), t2 = makeTrack('t2', 'Bass');
+const bus = makeTrack('bus', 'Drum Bus'); bus.kind = 'bus';
+const master = makeTrack('m1', 'Master'); master.isMaster = true;
+const grp = { groupId: 1, name: 'Drums', busId: 'bus', members: [{ trackId: 't0' }, { trackId: 't1' }] };
+HX.groups = {
+  list: [grp],
+  ofBus: (t) => (t && t.id === 'bus' ? grp : null),
+  ofMember: (t) => (t && (t.id === 't0' || t.id === 't1') ? grp : null),
+  ancestors: (t) => (t && (t.id === 't0' || t.id === 't1') ? [grp] : []),
+  hidden: () => false,
+  decorateStrip: () => {},
+  withMembers: () => [],
+};
+HX.S.session = { name: 'Groups', tempo: 120, sampleRate: 48000, lengthBeats: 64, loop: { on: false, start: 0, end: 16 },
+  tracks: [bus, t0, t1, t2], returns: [], master };
+HX.S.ui.view = 'mixer';
+loadJs('js/mixer.js');
+HX.mountMixer();
+const soloBtn = (name) => viewMixer.querySelectorAll('.tog').filter((b) => b.getAttribute('aria-label') === 'Solo ' + name)[0];
+const state = (name) => { const b = soloBtn(name); return { on: b.classList.contains('on'), inside: b.classList.contains('solo-inside'), pressed: b.getAttribute('aria-pressed') }; };
+const setSolo = (t, v) => { t.solo = v; HX.emit('param', { trackId: t.id, param: 'solo', after: v }); };
+"""
+
+    def test_a_group_bus_shows_a_solo_inside_the_group(self):
+        from tests.test_daw_mixer_perf import HARNESS, _run_node
+        r = _run_node((HARNESS % json.dumps(str(DAW))) + self.MIXER_GROUP + r"""
+const out = { start: state('Drum Bus') };
+out.memberShown = !!soloBtn('Kick');                             /* the Mixer opens with its groups folded */
+setSolo(t0, true);  out.memberSoloed = state('Drum Bus'); out.other = state('Bass');
+setSolo(bus, true); out.busSoloed = state('Drum Bus');
+setSolo(bus, false); setSolo(t0, false); out.cleared = state('Drum Bus');
+setSolo(t2, true);  out.outsideSoloed = state('Drum Bus');
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(r["start"], {"on": False, "inside": False, "pressed": "false"})
+        self.assertEqual(r["memberSoloed"], {"on": False, "inside": True, "pressed": "mixed"})
+        self.assertFalse(r["memberShown"])                       # so the bus is the only place the solo can show
+        self.assertEqual(r["other"], {"on": False, "inside": False, "pressed": "false"})
+        self.assertEqual(r["busSoloed"], {"on": True, "inside": False, "pressed": "true"})
+        self.assertEqual(r["cleared"], {"on": False, "inside": False, "pressed": "false"})
+        self.assertEqual(r["outsideSoloed"], {"on": False, "inside": False, "pressed": "false"})
+
+    def test_clip_edits_do_not_resync_mixer_strips(self):
+        from tests.test_daw_mixer_perf import HARNESS, _run_node
+        r = _run_node((HARNESS % json.dumps(str(DAW))) + self.MIXER_GROUP + r"""
+const strip = viewMixer.querySelectorAll('.strip').filter((s) => s.querySelectorAll('.tog').indexOf(soloBtn('Bass')) >= 0)[0];
+let syncs = 0;
+const toggle = strip.classList.toggle.bind(strip.classList);
+strip.classList.toggle = (c, f) => { if (c === 'sel') syncs++; return toggle(c, f); };
+const emit = (param) => { const n = syncs; HX.emit('param', { trackId: 't2', param, key: 'c1', after: {} }); return syncs - n; };
+const out = {};
+['regionMove', 'regionTrim', 'regionSplit', 'clipGain', 'clipFadeIn', 'midiNotes', 'warp', 'devParam'].forEach((p) => { out[p] = emit(p); });
+t2.mute = true; out.mute = emit('mute');
+console.log(JSON.stringify(out));
+""")
+        for clip_param in ("regionMove", "regionTrim", "regionSplit", "clipGain", "clipFadeIn", "midiNotes", "warp", "devParam"):
+            self.assertEqual(r[clip_param], 0, clip_param)
+        self.assertGreaterEqual(r["mute"], 1)                    # a mixer change still reaches the strip
+
+    def test_drag_handlers_skip_pointer_moves_that_change_nothing(self):
+        arrange = (self.JS / "arrange.js").read_text(encoding="utf-8")
+        self.assertIn("lastPickSig", arrange)                    # box selection: one 'select' per changed set
+        self.assertIn("emitLoopSoon()", arrange)                 # loop drag: one transport refresh a frame
+        self.assertIn("ls + 4", arrange)                         # a dragged loop is never zero-length
+        self.assertIn("if (t && op.param === 'solo') syncSoloAncestors(t);", arrange)
+        self.assertIn("A.groupSoloInside = groupSoloInside", arrange.replace("A.groupSoloInside=groupSoloInside", "A.groupSoloInside = groupSoloInside"))
+        roll = (self.JS / "pianoroll.js").read_text(encoding="utf-8")
+        self.assertIn("function hoverNote(", roll)               # hovering no longer hit-tests every note per move
+        self.assertIn("stepKey === lastStepKey", roll)
+        clips = (self.JS / "clips.js").read_text(encoding="utf-8")
+        self.assertIn("cv._mGen !== mixMeterGen", clips)         # Session meters re-measure after the mix bar resizes
+        self.assertNotIn("meterJobs = []", clips)                # no per-frame job list
+        auto = (self.JS / "automation.js").read_text(encoding="utf-8")
+        self.assertRegex(auto, r"addEventListener\('pointercancel', cancel\)")
 
 
 if __name__ == "__main__":

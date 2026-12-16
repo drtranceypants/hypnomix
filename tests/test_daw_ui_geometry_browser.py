@@ -7,6 +7,8 @@ Catches visual regressions that Node DOM mocks and CSS regexes cannot detect:
   4. Stacking-context clipping of opened More/dropdown popovers (e.g. .rv-bar covering .topbar popovers),
      verified with real document.elementFromPoint() hit-testing on every visible popover item.
   5. Compact #btnSimpleMode sizing and direct visibility of #btnTheme on #topbarRight at 1280x800 & 1440x900.
+  6. Safari 15.6 (macOS 12): the solid fallback lines written before color-mix() really apply on a browser that does
+     not know the function (simulated by serving the page with the function renamed).
 
 Static CSS/JS invariants always run unconditionally. Real-Chrome Playwright geometry assertions run
 automatically whenever Playwright + Chrome are installed (without needing the native audio engine).
@@ -15,6 +17,9 @@ from __future__ import annotations
 
 import functools
 import http.server
+import json
+import shutil
+import subprocess
 import threading
 import unittest
 from pathlib import Path
@@ -143,6 +148,55 @@ class DawUiGeometryStaticInvariants(unittest.TestCase):
             res = daw.heal_hypnomix_plugin_signatures(dirs=[Path(td)])
             self.assertIsInstance(res, list)
             self.assertEqual(res, [])
+
+    def test_color_mix_fallback_shim_is_in_the_page_head_before_the_app_scripts(self) -> None:
+        """A color-mix() declaration that also holds var() is not dropped by Safari 15 when the sheet is read: it beats
+        the fallback line, then fails. The head script takes those declarations out on such a browser."""
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        shim = html.find("window.HX_stripColorMix = strip;")
+        self.assertGreater(shim, 0, "index.html must carry the color-mix() fallback shim")
+        self.assertLess(html.rfind('<link rel="stylesheet"', 0, html.find("</head>")), shim, "the shim must run after every stylesheet link")
+        self.assertLess(shim, html.find('<script src="js/util.js">'), "the shim must run before the app scripts")
+        self.assertIn("CSS.supports('color', FN + 'in srgb, red, blue)')", html, "browsers that know color-mix() must leave the shim at once")
+        self.assertIn("if (has && !force) return;", html)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_color_mix_fallback_shim_strips_every_stylesheet_cleanly(self) -> None:
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        start = html.find("/* Safari 15 (macOS 12) has no color-mix().")
+        self.assertGreater(start, 0)
+        code = html[start:html.find("</script>", start)]
+        js = (
+            "const fs = require('fs'), path = require('path');\n"
+            "const win = { CSS: { supports: () => true } };\n"
+            "const strip = new Function('window', 'document', 'location', 'CSS', process.argv[1] + '; return window.HX_stripColorMix;')"
+            "(win, {}, { search: '' }, win.CSS);\n"
+            "const dir = process.argv[2]; const out = { files: 0, removed: 0, bad: [] };\n"
+            "const cnt = (s, ch) => s.split(ch).length - 1;\n"
+            "for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.css'))) {\n"
+            "  const css = fs.readFileSync(path.join(dir, f), 'utf8');\n"
+            "  const res = strip(css);\n"
+            "  if (!css.includes('color-mix(')) { if (res !== css) out.bad.push(f + ': changed a sheet with no color-mix()'); continue; }\n"
+            "  out.files++;\n"
+            "  const nc = css.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '');\n"
+            "  out.removed += (nc.match(/color-mix\\(/g) || []).length;\n"
+            "  if ((res.replace(/@supports[^{]*\\{/g, '').match(/color-mix\\(/g) || []).length) out.bad.push(f + ': color-mix() left behind');\n"
+            "  if (cnt(res, '{') !== cnt(nc, '{') || cnt(res, '}') !== cnt(nc, '}')) out.bad.push(f + ': braces no longer balance');\n"
+            "}\n"
+            "const t = strip('.a{color:red;color:color-mix(in srgb,var(--x) 20%,red)}.b{background:url(\"data:x;y}z\");border:1px solid red;border-color:color-mix(in srgb,red,blue) !important}@supports (color: color-mix(in srgb, red, blue)){.c{top:0}}');\n"
+            "out.sample = t;\n"
+            "console.log(JSON.stringify(out));\n"
+        )
+        proc = subprocess.run(["node", "-e", js, code, str(DAW_DIR / "css")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["bad"], [], out)
+        self.assertGreater(out["files"], 5, out)
+        self.assertGreater(out["removed"], 100, out)
+        self.assertEqual(
+            out["sample"],
+            '.a{color:red;}.b{background:url("data:x;y}z");border:1px solid red;}@supports (color: color-mix(in srgb, red, blue)){.c{top:0}}',
+        )
 
 
 @unittest.skipUnless(_playwright_available(), "playwright not installed in this Python environment")
@@ -1170,6 +1224,130 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                     self.assertFalse(tour_m["overlapsStatus"], f"{tv_w}x{tv_h}: .tour-offer overlaps .status: {tour_m}")
             finally:
                 browser.close()
+
+    # ── Safari 15.6 (macOS 12): fallback lines must apply on a browser without color-mix() ──
+    _PAINT_SNAPSHOT_JS = r"""() => {
+        const out = {};
+        const vis = (el) => {
+            const r = el.getBoundingClientRect();
+            if (r.width < 1 || r.height < 1) return false;
+            for (let n = el; n && n !== document.body; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+            }
+            return true;
+        };
+        for (const el of document.querySelectorAll('body *')) {
+            if (!vis(el)) continue;
+            const cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className).trim().split(/\s+/).slice(0, 3).join('.');
+            const k = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + '.' + cls;
+            if (out[k]) continue;
+            const cs = getComputedStyle(el);
+            const clear = cs.backgroundColor === 'transparent' || /,\s*0\)$|\/\s*0\)$/.test(cs.backgroundColor);
+            out[k] = { bg: !clear, border: parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none' };
+        }
+        return out;
+    }"""
+
+    def test_fallback_lines_apply_on_a_browser_without_color_mix(self) -> None:
+        """Serve the page with color-mix() renamed to a function no browser knows: exactly what Safari 15.6 sees.
+        Without the head shim, every declaration that mixes var() into it wins over its fallback and then fails
+        (measured: 109 kinds of visible element lost their background and 40 their border). With it, none may."""
+        from playwright.sync_api import sync_playwright
+
+        unknown = b"color-nomix("
+
+        class _NoColorMix(http.server.SimpleHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                path = Path(self.translate_path(self.path.split("?")[0]))
+                if path.suffix in (".css", ".js", ".html") and path.is_file():
+                    data = path.read_bytes().replace(b"color-mix(", unknown)
+                    ctype = {".css": "text/css", ".js": "application/javascript", ".html": "text/html"}[path.suffix]
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype + "; charset=utf-8")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                super().do_GET()
+
+        sim = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_NoColorMix, directory=str(DAW_DIR)))
+        threading.Thread(target=sim.serve_forever, daemon=True).start()
+        try:
+            with sync_playwright() as p:
+                launched = []
+                for eng_name in ("chromium", "webkit"):
+                    try:
+                        browser = getattr(p, eng_name).launch(headless=True)
+                    except Exception:
+                        if eng_name == "chromium":
+                            raise
+                        continue   # WebKit is optional on a machine without it
+                    launched.append(eng_name)
+                    try:
+                        snaps = {}
+                        for kind, port in (("real", self.port), ("sim", sim.server_address[1])):
+                            ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+                            page = ctx.new_page()
+                            page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                            page.goto(f"http://127.0.0.1:{port}/index.html", wait_until="load", timeout=20000)
+                            page.wait_for_function("() => window.HX && HX.emulator && HX.renderDevices", timeout=15000)
+                            snaps[kind] = {}
+                            for view in ("arrange", "mixer"):
+                                page.evaluate("(v) => { if (HX.layoutMode) HX.layoutMode.set('advanced'); HX.setView(v); document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove()); }", view)
+                                page.wait_for_timeout(450)
+                                snaps[kind][view] = page.evaluate(self._PAINT_SNAPSHOT_JS)
+                            if kind == "sim":
+                                state = page.evaluate(
+                                    """(fn) => {
+                                        const left = [];
+                                        const walk = (rules, from) => {
+                                            for (const r of rules) {
+                                                if (r.cssRules && r.cssRules.length) walk(r.cssRules, from);
+                                                else if (r.style && r.cssText.indexOf(fn) >= 0) left.push(from + ': ' + r.cssText.slice(0, 90));
+                                            }
+                                        };
+                                        for (const sh of document.styleSheets) {
+                                            if (sh.disabled) continue;
+                                            let rules = null;
+                                            try { rules = sh.cssRules; } catch (e) { continue; }
+                                            walk(rules, (sh.ownerNode && (sh.ownerNode.getAttribute('data-hx-from') || sh.ownerNode.getAttribute('href') || sh.ownerNode.id)) || 'style');
+                                        }
+                                        return { flag: document.documentElement.getAttribute('data-no-color-mix'), left, replaced: document.querySelectorAll('style[data-hx-from]').length };
+                                    }""",
+                                    unknown.decode(),
+                                )
+                                self.assertEqual(state["flag"], "1", f"{eng_name}: the shim must switch on when the function is unknown")
+                                self.assertGreater(state["replaced"], 5, f"{eng_name}: stylesheets re-read without the unknown function: {state}")
+                                self.assertEqual(state["left"], [], f"{eng_name}: rules still carry the unknown function")
+                            else:
+                                self.assertIsNone(page.evaluate("() => document.documentElement.getAttribute('data-no-color-mix')"), f"{eng_name}: a browser with color-mix() must not run the shim")
+                            ctx.close()
+                        lost = []
+                        compared = 0
+                        for view, real in snaps["real"].items():
+                            for key, was in real.items():
+                                now = snaps["sim"][view].get(key)
+                                if not now:
+                                    continue
+                                compared += 1
+                                if was["bg"] and not now["bg"]:
+                                    lost.append(f"{view}: {key} lost its background")
+                                if was["border"] and not now["border"]:
+                                    lost.append(f"{view}: {key} lost its border")
+                        self.assertGreater(compared, 300, f"{eng_name}: too few elements compared")
+                        self.assertEqual(lost, [], f"{eng_name}: {len(lost)} elements fall to nothing without color-mix():\n  " + "\n  ".join(lost[:25]))
+                    finally:
+                        browser.close()
+                self.assertIn("chromium", launched)
+        finally:
+            sim.shutdown()
+            sim.server_close()
 
 
 if __name__ == "__main__":

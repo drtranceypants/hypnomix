@@ -2501,15 +2501,56 @@
     return null;
   }
 
+  /* true for a group bus that is not soloed itself while a track inside it (nested groups too) is */
+  function groupSoloInside(t) {
+    if (!t || t.solo || !HX.groups || typeof HX.groups.ofBus !== 'function') return false;
+    const g = HX.groups.ofBus(t);
+    if (!g) return false;
+    const seen = new Set([t.id]);
+    const walk = (grp) => {
+      const ms = (grp && grp.members) || [];
+      for (let i = 0; i < ms.length; i++) {
+        const m = HX.track(ms[i].trackId);
+        if (!m || seen.has(m.id)) continue;
+        seen.add(m.id);
+        if (m.solo) return true;
+        const sub = HX.groups.ofBus(m);
+        if (sub && walk(sub)) return true;
+      }
+      return false;
+    };
+    return walk(g);
+  }
+  /* the strips of the groups a track is in: their Solo buttons show a solo inside them */
+  function syncGroupBusesOf(t) {
+    if (!t || !HX.groups || typeof HX.groups.ancestors !== 'function') return;
+    const anc = HX.groups.ancestors(t);
+    for (let i = 0; i < anc.length; i++) {
+      const bus = anc[i] && anc[i].busId ? HX.track(anc[i].busId) : null;
+      if (bus && refs[bus.id]) sync(bus);
+    }
+  }
+  /* a selection, an AI preview or a cue change: every strip is brought up to date (each write inside sync happens
+     only where the value changed, so an unchanged strip costs comparisons and no DOM work) */
+  function syncAllStrips() {
+    if (!S.session) return;
+    HX.allTracks().forEach(sync);
+  }
   function sync(t) {
     const r = refs[t.id]; if (!r) return;
     r.el.classList.toggle('sel', HX.isTrackSelected(t.id));
-    r.el.style.setProperty('--c', t.color);
+    /* the colour is written only when it changed: this runs for every strip on each selection, and for a group bus
+       it used to re-write the colour of every member strip as well (a loop inside the loop) */
+    if (r._c !== t.color) { r._c = t.color; r.el.style.setProperty('--c', t.color); }
     if (r.el.getAttribute && r.el.getAttribute('data-group-role') === 'bus' && t.color) {
-      r.el.style.setProperty('--grp-c', t.color);
-      if (r.groupKey) {
-        for (const id in refs) {
-          if (refs[id].groupKey === r.groupKey && refs[id].el !== r.el) refs[id].el.style.setProperty('--grp-c', t.color);
+      const grpSig = t.color + '|' + (r.groupKey || '');   // r is made anew with its strip, so a re-built Mixer writes again
+      if (r._grpSig !== grpSig) {
+        r._grpSig = grpSig;
+        r.el.style.setProperty('--grp-c', t.color);
+        if (r.groupKey) {
+          for (const id in refs) {
+            if (refs[id].groupKey === r.groupKey && refs[id].el !== r.el) refs[id].el.style.setProperty('--grp-c', t.color);
+          }
         }
       }
     }
@@ -2518,7 +2559,7 @@
     if (r.cap.style.top !== nextCapTop) r.cap.style.top = nextCapTop;
     const g = HX.preview && HX.preview.target(t.id, 'fader');
     r.ghost.classList.toggle('on', g != null);
-    if (g != null) r.ghost.style.top = capTop(HX.dbToPos(g));
+    if (g != null) { const ghostTop = capTop(HX.dbToPos(g)); if (r.ghost.style.top !== ghostTop) r.ghost.style.top = ghostTop; }
     const dispName = (t.isMaster && r.emu === 'ableton') ? 'Main' : (t.isMaster && r.emu === 'logic') ? 'Stereo Out' : (t.name || '');
     if (r.nameSpan) { setStripName(r.nameSpan, dispName); setAttrIfChanged(r.nameSpan, 'title', dispName); }
     if (r.footNameTxt) setStripName(r.footNameTxt, dispName);
@@ -2549,7 +2590,8 @@
       setAttrIfChanged(x.k, 'aria-valuenow', String(Number.isFinite(s.db) ? s.db : -193));
       setAttrIfChanged(x.k, 'aria-valuetext', s.db <= -192 ? '-∞ dB' : (HX.fmtDb(s.db) + ' dB'));
       if (x.setSendValText) x.setSendValText(s.db); else setTextIfChanged(x.v, s.db <= -192 ? '-∞' : (HX.fmtDb(s.db) + ' dB'));
-      x.k.style.setProperty('--c', HX.preview && HX.preview.touches(t.id, 'send') ? 'var(--ai)' : 'var(--acc)');
+      const sendC = HX.preview && HX.preview.touches(t.id, 'send') ? 'var(--ai)' : 'var(--acc)';
+      if (x._c !== sendC) { x._c = sendC; x.k.style.setProperty('--c', sendC); }
       if (x.pos) {
         const post = s.postFader !== false;
         setTextIfChanged(x.pos, post ? 'Post' : 'Pre');
@@ -2592,20 +2634,32 @@
     }
     if (r.s) {
       const isCueMode = !!(HX.cueMon && typeof HX.cueMon.getState === 'function' && HX.cueMon.getState().soloMode === 'cue');
+      /* a group whose own Solo is off while a track inside it is soloed: it is still heard, and says so with an
+         outline (with the groups folded, which is how the Mixer opens, nothing else showed where the solo was) */
+      const soloInside = !t.solo && groupSoloInside(t);
       r.s.classList.toggle('on', !!t.solo);
+      r.s.classList.toggle('solo-inside', soloInside);
       r.s.classList.toggle('cue-mode', isCueMode);
-      setAttrIfChanged(r.s, 'aria-pressed', String(!!t.solo));
+      setAttrIfChanged(r.s, 'aria-pressed', soloInside ? 'mixed' : String(!!t.solo));
+      if (r._soloInside !== soloInside) {
+        r._soloInside = soloInside;
+        if (r.s.style) {
+          r.s.style.boxShadow = soloInside ? 'inset 0 0 0 2px #5aa8ff' : '';
+          r.s.style.color = soloInside ? '#5aa8ff' : '';
+        }
+      }
       /* Guard textContent writes: unconditionally rewriting textContent during strip pointerdown detaches the child
          Text node before mouseup and causes WebKit / WKWebView to drop the button's click event. */
       if (r.emu !== 'gb') setTextIfChanged(r.s, isCueMode ? '🎧' : 'S');
       const soloTip = isCueMode
         ? 'Headphone Cue / PFL preview · click to audition in headphones · Alt-click for exclusive cue'
-        : 'Solo · Alt-click for exclusive solo';
+        : soloInside ? 'A track inside this group is soloed · click to solo the whole group'
+          : 'Solo · Alt-click for exclusive solo';
       setAttrIfChanged(r.s, 'data-info', soloTip);
       setAttrIfChanged(r.s, 'title', soloTip);
       setAttrIfChanged(r.s, 'aria-label', (isCueMode ? 'Headphone Cue ' : 'Solo ') + t.name);
     }
-    r.r && (r.r.classList.toggle('on', t.arm), setAttrIfChanged(r.r, 'aria-pressed', String(!!t.arm)));
+    r.r && (r.r.classList.toggle('on', !!t.arm), setAttrIfChanged(r.r, 'aria-pressed', String(!!t.arm)));   // !!: toggle(name, undefined) flips the class on every call
     if (r.inpMon) {
       const monIn = String(t.monitor || '').toLowerCase();
       const on = monIn === 'input' || monIn === 'in';
@@ -2649,9 +2703,13 @@
     }
   }
 
+  /* what a clip drag, a note edit or a plug-in knob sends on every pointer move: nothing a strip shows */
+  const STRIP_BLIND_PARAM = /^(region|clip[A-Z]|midi|warp|devParam$)/;
   HX.on('param', (op) => {
     if (!op) return;
+    if (typeof op.param === 'string' && STRIP_BLIND_PARAM.test(op.param)) return;
     if (op.param === 'solo' || op.param === 'mute') syncClearSolo();
+    if (op.param === 'solo') syncGroupBusesOf(HX.track(op.trackId));
     if (op.param === 'devOn') {
       const t = HX.track(op.trackId);
       const r = t && refs[t.id];
@@ -2694,8 +2752,8 @@
     }
     const t = HX.track(op.trackId); t && sync(t);
   });
-  HX.on('select', () => HX.allTracks().forEach(sync));
-  HX.on('preview', () => HX.allTracks().forEach(sync));
+  HX.on('select', syncAllStrips);
+  HX.on('preview', syncAllStrips);
   HX.on('session', () => {
     hasAutoScrolled = false;
     mxGroupsOnly = true;
@@ -2713,10 +2771,7 @@
   HX.on('stream-out', () => { for (const id in refs) { const t = HX.track(id); if (t && refs[id].streamUpdate) refs[id].streamUpdate(t); } });
   HX.on('io-routing-vis', () => { root && render(); });
   HX.on('io-routing', () => { root && render(); });
-  HX.on('cue-monitor', () => {
-    if (!S.session) return;
-    HX.allTracks().forEach(sync);
-  });
+  HX.on('cue-monitor', syncAllStrips);
   HX.on('bottom', () => {
     for (const id in refs) { refs[id]._mw = 0; refs[id]._mh = 0; }
     raf(syncStripGrid);

@@ -608,11 +608,41 @@
 
   /* ── hearing one: one way for every row. The app sends at most a few seconds, already turned down; it is played
      here once, quieter still, and one stop control ends it ── */
-  let actx = null, playingSrc = null, audSeq = 0;
+  let actx = null, playingSrc = null, audSeq = 0, actxIdle = 0, actxSleeping = false;
+  /* The preview's sound context is made and woken inside the click itself. Safari (and the app's own window on
+     macOS 12) only starts audio from a user gesture: woken after the download instead, the context stayed asleep,
+     resume() never settled, and the row sat on ■ for ever with no sound and no message. Safari also parks a
+     context as "interrupted" (not "suspended") after another app or a sleep took the sound device. */
+  function wakePreviewContext() {
+    clearTimeout(actxIdle); actxIdle = 0;
+    if (!actx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) throw new Error('this window cannot play audio');
+      try { actx = new AC({ latencyHint: 'interactive' }); } catch (_) { actx = new AC(); }
+    }
+    if ((actx.state !== 'running' || actxSleeping) && actx.state !== 'closed' && actx.resume) {
+      try { const p = actx.resume(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+    }
+    return actx;
+  }
+  /* a running context keeps the sound device and its render thread awake in silence: rest it once nothing plays */
+  function restPreviewContext() {
+    clearTimeout(actxIdle);
+    actxIdle = setTimeout(() => {
+      actxIdle = 0;
+      if (playingSrc || previewing || !actx || actx.state !== 'running' || !actx.suspend) return;
+      try {
+        actxSleeping = true;
+        const p = actx.suspend(), woke = () => { actxSleeping = false; };
+        if (p && p.then) p.then(woke, woke); else woke();
+      } catch (_) { actxSleeping = false; }
+    }, 4000);
+  }
   function stopPreview() {
     audSeq++;
     if (playingSrc) { try { playingSrc.onended = null; playingSrc.stop(); } catch (e) {} }
     playingSrc = null; previewing = null;
+    if (actx) restPreviewContext();
     updatePreviewUI();
   }
   async function playPreview(it) {
@@ -622,17 +652,15 @@
     const my = audSeq;
     previewing = it; updatePreviewUI();
     try {
+      wakePreviewContext();                 // inside the click, before anything is awaited
       const r = await fetch('/api/daw/sounds/preview', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': window.HX_TOKEN || '' }, body: JSON.stringify({ id: it.id, bpm: S.session.tempo, warped: previewWarped }) });
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || r.statusText); }
       const raw = await r.arrayBuffer();
       if (my !== audSeq) return;
-      if (!actx) {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        try { actx = new AC({ latencyHint: 'interactive' }); } catch (_) { actx = new AC(); }
-      }
-      if (actx.state === 'suspended') await actx.resume();
+      wakePreviewContext();
       const buf = await actx.decodeAudioData(raw);
       if (my !== audSeq) return;
+      wakePreviewContext();                 // a quick stop-then-play may have let it doze while this one decoded
       const src = actx.createBufferSource(), g = actx.createGain();
       g.gain.value = PREVIEW_GAIN; src.buffer = buf; src.connect(g); g.connect(actx.destination);
       src.onended = () => { if (playingSrc === src) stopPreview(); };
@@ -2858,7 +2886,7 @@
       const colDots = BT.getCollections(key).map((col) => h('i.br-row-col-dot', { title: col.name + ' Collection', style: { background: col.color } }));
       const playBtn = snd ? h('button.br-play', {
         type: 'button', tabIndex: -1, 'aria-label': 'Preview ' + it.name, 'data-id': it.id,
-        onclick: (e) => { e.stopPropagation(); select(row, key); playPreview(it); },
+        onclick: (e) => { e.stopPropagation(); select(row, key, true); playPreview(it); },
         ondblclick: (e) => e.stopPropagation(),
       }, previewing && previewing.id === it.id ? '■' : '▶') : null;
       const simBtn = snd ? h('button.br-sim-btn', {
@@ -2895,7 +2923,7 @@
             else activate(k, it);
           } else if (snd && e.key === ' ') {
             e.preventDefault(); e.stopPropagation();
-            select(row, key);
+            select(row, key, true);
             playPreview(it);
           }
         } : undefined,
@@ -2929,7 +2957,7 @@
       });
       row.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        select(row, key);
+        select(row, key, true);                 /* a right-click picks the row for its menu: it does not start a sound */
         openItemTagMenu(e.clientX, e.clientY, it, key);
       });
       row.addEventListener('dblclick', () => (it.plugin ? insertPlugin(null, it.plugin) : activate(k, it)));
@@ -2949,14 +2977,18 @@
     }
     if (!query && !similarState && SN.data) footNote();
   }
-  function select(row, key) {
+  /* `quiet` is for a caller that plays or stops the preview itself (the row's ▶ button, Space) or wants none (the
+     right-click menu). playPreview() is a toggle, so with Auto-Preview on (the default) the ▶ button used to start
+     the sound here and stop it again in the same click: it played nothing, and ■ restarted the sound instead of
+     stopping it. Auto-preview itself only ever starts a sound: clicking the row that is playing leaves it playing. */
+  function select(row, key, quiet) {
     selItem = key;
     HX.$$('.br-item', list).forEach((r) => r.classList.remove('sel'));
     row.classList.add('sel');
     updatePreviewUI();
-    if (HX.isBrowserAutoPreview && HX.isBrowserAutoPreview()) {
+    if (!quiet && HX.isBrowserAutoPreview && HX.isBrowserAutoPreview()) {
       const sel = selected();
-      if (sel && sel.id) playPreview(sel);
+      if (sel && sel.id && !(previewing && previewing.id === sel.id)) playPreview(sel);
     }
   }
 

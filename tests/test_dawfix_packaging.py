@@ -1,7 +1,7 @@
 """Packaging for the DAW: the engine kit checks (licence, source notice, builder's path) in the shell script and in the
 add-on's Python twin, the quit and first-launch wiring of the Mac app, the plain wording about HypnoMix Studio as an add-on
 (one app, one installer, the DAW added from Setup), and the pages' claims."""
-import getpass, os, re, shutil, subprocess, sys, tempfile, unittest
+import getpass, os, re, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -280,3 +280,230 @@ class DownloadWording(unittest.TestCase):
         self.assertIn("U.no_download", js)
         self.assertIn("has no installer for this computer yet", js)
         self.assertNotIn("no_full_download", js)
+
+
+# ---------------------------------------------------------------- Wave 1 lane 7: shells, installers, updater, Live Help
+
+def _load_windows_launcher():
+    import importlib.machinery, importlib.util
+    p = ROOT / "packaging" / "windows" / "launcher.pyw"
+    loader = importlib.machinery.SourceFileLoader("win_launcher_lane7", str(p))
+    spec = importlib.util.spec_from_loader("win_launcher_lane7", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+class MacAppOpensDocuments(unittest.TestCase):
+    """`open -a Hypnomix.app song.ardour` (and a Finder double-click) failed with "The document could not be opened":
+    the app had no application(_:open:) and its Info.plist named no document types."""
+
+    def swift(self):
+        return (ROOT / "macapp" / "Hypnomix.swift").read_text(encoding="utf-8")
+
+    def test_the_app_delegate_takes_documents_and_waits_for_the_page(self):
+        s = self.swift()
+        self.assertIn("func application(_ sender: NSApplication, open urls: [URL])", s)
+        start = s.index("func application(_ sender: NSApplication, open urls: [URL])")
+        body = s[start:s.index("func applicationWillTerminate", start)]
+        self.assertIn("DropWebView.supportedPaths", body)             # the same types as a drop on the window
+        self.assertIn("pendingOpenPaths.append", body)               # a cold start hands them over before the page is up
+        self.assertIn("guard appPageLoaded, web != nil", body)
+        did = s[s.index("func webView(_ w: WKWebView, didFinish nav: WKNavigation!)"):]
+        did = did[:did.index("\n    }\n")]
+        self.assertIn("appPageLoaded = true", did)
+        self.assertIn("flushOpenPaths()", did)
+
+    def test_both_info_plists_declare_the_document_types(self):
+        import plistlib
+        frag = (ROOT / "packaging/mac/document-types.xml").read_text(encoding="utf-8")
+        doc = plistlib.loads(('<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' + frag + "</dict></plist>").encode())
+        types = doc["CFBundleDocumentTypes"]
+        exts = {e: t for t in types for e in t.get("CFBundleTypeExtensions", [])}
+        for e in ("ardour", "als", "dawproject", "rpp", "mid", "logicx", "band"):
+            self.assertIn(e, exts, e)
+        self.assertTrue(exts["logicx"].get("LSTypeIsPackage"))         # a Logic project is a folder package
+        self.assertEqual(exts["als"]["LSHandlerRank"], "Alternate")     # never takes .als away from Ableton Live
+        for f, ref in (("packaging/mac/build_dmg.sh", '"$here/document-types.xml"'),
+                       ("macapp/build.sh", '"$repo/packaging/mac/document-types.xml"')):
+            sh = (ROOT / f).read_text(encoding="utf-8")
+            self.assertIn(ref, sh, f)
+            heredoc = sh[sh.index("<<PLIST"):sh.index("\nPLIST\n")]
+            self.assertIn("$doctypes", heredoc, f)
+            self.assertLess(sh.index("doctypes="), sh.index("<<PLIST"), f)
+
+    def test_audio_drops_reach_the_page_outside_the_daw_view(self):
+        s = self.swift()
+        self.assertIn("var interceptAudio = true", s)
+        self.assertIn('(w as? DropWebView)?.interceptAudio = w.url?.host != "127.0.0.1" || w.url?.path.hasPrefix("/daw") == true', s)
+
+    def test_monterey_permission_hints_and_edition_download_site(self):
+        s = self.swift()
+        self.assertIn("System Preferences → Security & Privacy → Privacy", s)   # macOS 12 has no "System Settings"
+        self.assertIn("majorVersion: 13", s)
+        self.assertNotIn("Allow HypnoMix in System Settings", s)
+        self.assertIn('self.appBrand == "HypnoDAW" ? "hypnodaw" : "hypnomix"', s)
+
+    def test_swift_typechecks_for_intel_monterey_too(self):
+        swiftc = shutil.which("swiftc")
+        if not swiftc or os.uname().sysname != "Darwin":
+            self.skipTest("no Swift compiler")
+        with tempfile.TemporaryDirectory() as td:
+            r = subprocess.run([swiftc, "-typecheck", "-target", "x86_64-apple-macos12", "-module-cache-path", td,
+                                str(ROOT / "macapp" / "Hypnomix.swift"), "-framework", "Cocoa", "-framework", "WebKit"],
+                               capture_output=True, text=True, timeout=600, encoding="utf-8")
+            self.assertEqual(r.returncode, 0, r.stderr[-1500:])
+
+
+@unittest.skipUnless(shutil.which("node"), "SKIPPED: no node here, so this test was NOT run")
+class StudioUpdateCard(unittest.TestCase):
+    """hypnomix/app/daw/js/updates.js: a plug-in result without its lists does not break the card, and after
+    "Install and restart" the view waits for the new version (and reloads) instead of saying "Installing…" forever."""
+
+    def run_node(self, script):
+        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stderr[-1500:])
+        return r.stdout.strip().splitlines()[-1]
+
+    HARNESS = r"""
+      const fs = require('fs'), vm = require('vm');
+      const nodes = [];
+      const mk = (tag) => { const n = { tag, children: [], hidden: false, textContent: '', listeners: {}, setAttribute() {},
+        appendChild(c) { this.children.push(c); }, replaceChildren(...c) { this.children = c; },
+        addEventListener(ev, fn) { this.listeners[ev] = fn; } }; nodes.push(n); return n; };
+      global.document = { createElement: mk, head: mk('head'), body: mk('body') };
+      global.location = { reloaded: 0, reload() { this.reloaded++; } };
+      const timers = [];
+      global.setTimeout = (fn, ms) => { timers.push(fn); return timers.length; };
+      global.setInterval = () => 0;
+      global.window = { HX: { api: { inApp: true, get: async (u) => GET(u), post: async (u, b) => POST(u, b) } } };
+      const src = fs.readFileSync(__FILE__, 'utf8');
+      const text = () => JSON.stringify(nodes.filter((n) => n.tag === 'span' || n.tag === 'b').map((n) => n.textContent));
+    """.replace("__FILE__", repr(str(ROOT / "hypnomix/app/daw/js/updates.js")))
+
+    def test_a_plugin_result_without_lists_still_draws(self):
+        out = self.run_node(self.HARNESS + r"""
+          let GET = async (u) => u === '/api/update/state' ? { current: '1', plugins_result: { updated: ['X'] } } : { items: null };
+          let POST = async () => ({});
+          vm.runInThisContext(src);
+          setImmediate(() => setImmediate(() => console.log(text())));
+        """)
+        self.assertIn("Updated: X.", out)
+
+    def test_install_waits_for_the_new_version_then_reloads(self):
+        out = self.run_node(self.HARNESS + r"""
+          let state = { current: '1.0.0', latest: '2.0.0', newer: true, one_click: true, kind: 'mac', job: { status: 'ready' } };
+          let GET = async (u) => u === '/api/update/state' ? state : { items: [] };
+          let POST = async (u) => (u === '/api/update/download' ? state : u === '/api/update/install' ? { ...state, job: { status: 'installing' } } : state);
+          vm.runInThisContext(src);
+          (async () => {
+            await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
+            const btn = (label) => nodes.find((n) => n.tag === 'button' && n.textContent === label);
+            await btn('App only').listeners.click(); await new Promise((r) => setImmediate(r));
+            await btn('Install and restart').listeners.click(); await new Promise((r) => setImmediate(r));
+            const before = location.reloaded;
+            state = { ...state, current: '2.0.0' };                    // the new server answers
+            while (timers.length) { const fn = timers.shift(); await fn(); }
+            console.log(JSON.stringify({ before, after: location.reloaded }));
+          })();
+        """)
+        self.assertEqual(out, '{"before":0,"after":1}')
+
+
+class LiveHelpSession(unittest.TestCase):
+    """hypnomix/app/remote_support.py: a 24-hour session stays light, stops when the relay ends it, keeps its token
+    file owner-only, and never holds its lock across a network call."""
+
+    def setUp(self):
+        from hypnomix.app import remote_support as RS
+        self.RS = RS
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        p = mock.patch.object(RS.SupportSession, "_session_file", staticmethod(lambda: Path(self.td.name) / "support_session.json"))
+        p.start(); self.addCleanup(p.stop)
+
+    def test_light_diagnostics_skip_the_slow_system_scans(self):
+        with mock.patch.object(self.RS, "_safe_run", side_effect=AssertionError("ran a system command")) as run:
+            diag = self.RS.collect_diagnostics(engine=None, full=False)
+        self.assertFalse(diag["full"])
+        run.assert_not_called()
+
+    def test_the_stream_stops_when_the_relay_ends_the_session(self):
+        S = self.RS.SupportSession(relay_url="https://relay.invalid")
+        S.active, S.code, S.host_token, S.expires_at, S.mode = True, "C1", "T", time.time() + 3600, "24h"
+        calls = []
+        def refresh(engine=None, full=True):
+            calls.append(full)
+            raise RuntimeError("Support relay error (404): no such session")
+        with mock.patch.object(self.RS.time, "sleep"), mock.patch.object(S, "flush_events", return_value=0), \
+                mock.patch.object(S, "refresh_diagnostics", side_effect=refresh), \
+                mock.patch.object(self.RS, "STREAM_DIAG_EVERY", -1.0):
+            S._stream_loop("C1")                                   # returns instead of looping all day
+        self.assertEqual(calls, [False])                           # the periodic refresh is the light one
+        self.assertFalse(S.active)
+
+    def test_the_saved_session_is_owner_only(self):
+        if os.name == "nt":
+            self.skipTest("POSIX modes")
+        S = self.RS.SupportSession(relay_url="https://relay.invalid")
+        S.active, S.code, S.host_token, S.expires_at, S.mode = True, "C1", "secret", time.time() + 3600, "24h"
+        S._save_persisted()
+        p = Path(self.td.name) / "support_session.json"
+        self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(p.with_name(p.name + ".tmp").exists())
+
+    def test_open_calls_the_relay_without_holding_the_lock_and_closes_the_old_code(self):
+        S = self.RS.SupportSession(relay_url="https://relay.invalid")
+        S.active, S.code, S.host_token, S.expires_at = True, "OLD", "T0", time.time() + 600
+        seen = []
+        def http(method, path, body=None, headers=None):
+            seen.append((path.split("?")[0], S._lock._is_owned()))
+            return {"code": "NEW", "host_token": "T1", "expires_in": 86400, "mode": "24h"} if path == "/api/support/open" else {}
+        with mock.patch.object(S, "_http", side_effect=http), mock.patch.object(S, "refresh_diagnostics"), \
+                mock.patch.object(S, "_ensure_streamer"):
+            st = S.open(mode="24h")
+        self.assertEqual([p for p, _ in seen], ["/api/support/close", "/api/support/open"])
+        self.assertEqual([owned for _, owned in seen], [False, False])
+        self.assertEqual((st["code"], st["mode"]), ("NEW", "24h"))
+
+
+class DoctorOnWindows(unittest.TestCase):
+    """hypnomix/install.py: on Windows, loop/diagnose records the WASAPI loopback, so doctor and install never tell
+    a Windows user to `brew install` BlackHole or ffmpeg."""
+
+    def test_windows_loopback_and_hints(self):
+        from hypnomix import install as I
+        fake_sd = mock.MagicMock()
+        fake_sd.query_devices.return_value = [{"name": "Speakers (Realtek) [Loopback]", "max_input_channels": 2},
+                                              {"name": "Microphone", "max_input_channels": 1}]
+        with mock.patch.object(I.platform, "system", return_value="Windows"), mock.patch.dict(sys.modules, {"sounddevice": fake_sd}):
+            self.assertEqual(I._blackhole(), ["Speakers (Realtek) [Loopback]"])
+            self.assertNotIn("brew", I.loopback_step())
+            self.assertIn("WASAPI loopback", I.loopback_step())
+            self.assertNotIn("brew", I.ffmpeg_how())
+        with mock.patch.object(I.platform, "system", return_value="Darwin"):
+            self.assertIn("brew install blackhole-2ch", I.loopback_step())
+            self.assertEqual(I.ffmpeg_how(), "brew install ffmpeg")
+
+
+class WindowsLauncher(unittest.TestCase):
+    """packaging/windows/launcher.pyw: the edition's own name on its dialogs, and no answer from the server about
+    unsaved changes is asked about, not taken as "nothing unsaved"."""
+
+    def test_brand_follows_the_bundled_engine(self):
+        mod = _load_windows_launcher()
+        self.assertEqual(mod.BRAND, "HypnoDAW" if (mod.HERE / "engine" / "bin" / "hypnomix-engine.exe").is_file() else "HypnoMix")
+        src = (ROOT / "packaging/windows/launcher.pyw").read_text(encoding="utf-8")
+        self.assertNotIn('MessageBoxW(None, text, "HypnoMix"', src)
+
+    def test_quit_asks_when_the_session_does_not_answer(self):
+        mod = _load_windows_launcher()
+        asked = []
+        with mock.patch.object(mod, "up", return_value=True), mock.patch.object(mod, "_daw_dirty", return_value=None), \
+                mock.patch.object(mod, "_ask_yes_no", side_effect=lambda t: asked.append(t) or False), \
+                mock.patch.object(mod.urllib.request, "urlopen", side_effect=AssertionError("shut the server down")):
+            mod.stop(interactive=True)                             # "No": nothing is stopped
+        self.assertEqual(len(asked), 1)
+        self.assertIn("Could not check for unsaved changes", asked[0])
+        with mock.patch.object(mod.urllib.request, "urlopen", side_effect=OSError("refused")):
+            self.assertIsNone(mod._daw_dirty())

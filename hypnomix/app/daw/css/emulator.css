@@ -1415,3 +1415,24 @@ html[data-emulator]:not([data-emulator="default"]) #browser .br-list {
 :root[data-emulator="gb"] #emuViewTabs [data-view="session"] {
   display: none !important;
 }
+
+/* ── Narrow windows (1024–1240px wide): every layout's control bar and the single app bar stay fully on screen ──
+   The control bar scrolls sideways with its scrollbar hidden, so anything past the right edge looked missing
+   (PT-style lost Stop/Play/Record at 1024px). Drop the least-used readouts first, then tighten spacing.
+   The ID in each selector keeps these ahead of the per-layout stylesheets that load after this file. */
+@media (max-width: 1240px) {
+  /* PT-style: the Start/End/Length boxes repeat what the main counter and the selection already show */
+  :root[data-emulator="pt"] #emulatorToolbar.emu-toolbar .emu-bar-pt .emu-pt-sel-boxes { display: none; }
+  /* Logic-style: the master volume slider is also on the Master strip */
+  :root[data-emulator="logic"] #emulatorToolbar.emu-toolbar .emu-bar-logic .emu-vol-wrap { display: none; }
+}
+@media (max-width: 1100px) {
+  :root[data-emulator]:not([data-emulator="default"]) #emulatorToolbar.emu-toolbar { padding-left: 6px; padding-right: 6px; }
+  :root[data-emulator]:not([data-emulator="default"]) #emulatorToolbar.emu-toolbar .emu-bar-section { gap: 2px; }
+  :root[data-emulator="pt"] #emulatorToolbar.emu-toolbar .emu-bar-pt > .emu-sep { display: none; }
+  /* single app bar: View tabs and quick buttons keep their labels, with less air between them */
+  :root[data-emulator]:not([data-emulator="default"]) #appNav .emu-view-tabs { margin-left: 3px; gap: 1px; }
+  :root[data-emulator]:not([data-emulator="default"]) #appNav .emu-view-tabs button { padding: 0 4px; }
+  :root[data-emulator]:not([data-emulator="default"]) #appNav .emu-quick-btns { margin-left: 3px; gap: 2px; }
+  :root[data-emulator]:not([data-emulator="default"]) #appNav .emu-quick-btns .appbar-link { padding: 0 5px; }
+}

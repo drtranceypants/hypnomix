@@ -108,7 +108,21 @@
     if (c.bass && pcOf(c.bass) >= 0) out.unshift(36 + pcOf(c.bass));
     return out;
   }
-  let audCtx = null;
+  let audCtx = null, audIdle = 0, audSleeping = false;
+  /* a running AudioContext keeps the sound device and its render thread awake even in silence, so the preview
+     context is put to sleep a moment after the last chord rings out and woken for the next one */
+  function restAudition() {
+    clearTimeout(audIdle);
+    audIdle = setTimeout(() => {
+      audIdle = 0;
+      if (!(audCtx && audCtx.state === 'running' && audCtx.suspend)) return;
+      try {
+        audSleeping = true;
+        const p = audCtx.suspend(), woke = () => { audSleeping = false; };
+        if (p && p.then) p.then(woke, woke); else woke();
+      } catch (e) { audSleeping = false; }
+    }, 2500);
+  }
   function audition(c) {
     if (!c) return;
     const notes = chordMidi(c);
@@ -121,7 +135,9 @@
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       if (!audCtx) audCtx = new AC();
-      if (audCtx.state === 'suspended' && audCtx.resume) audCtx.resume().catch(() => {});
+      /* Safari reports "interrupted" (not "suspended") after another app or a sleep took the sound device */
+      if ((audCtx.state !== 'running' || audSleeping) && audCtx.state !== 'closed' && audCtx.resume) { const p = audCtx.resume(); if (p && p.catch) p.catch(() => {}); }
+      restAudition();
       const now = audCtx.currentTime, amp = 0.25 / notes.length;       // all notes together peak near -12 dBFS
       notes.forEach((n) => {
         const f = 440 * Math.pow(2, (n - 69) / 12);
@@ -175,6 +191,7 @@
   /* what is saved is a snapshot taken when the edit was made, so a session switch can never write one song's chords into another */
   function scheduleSave() {
     clearTimeout(CT.saveTimer);
+    CT.editGen = (CT.editGen || 0) + 1;
     CT.pending = { dir: CT.dir || sessionDirSync(), chords: clone(CT.chords), key: CT.key, bpm: tempo(), genre: CT.genre };
     CT.saveTimer = setTimeout(save, 600);
   }
@@ -201,8 +218,10 @@
     if (!dir || dir === CT.lastLoaded) return;
     await flush();                          // the song we are leaving keeps its last edit
     CT.lastLoaded = dir; CT.dir = dir;
+    const gen = CT.editGen || 0;
     try {
       const d = await api('POST', '/api/daw/chord-track/get', { session: dir });
+      if (CT.lastLoaded !== dir || (CT.editGen || 0) !== gen) return;    // another song was opened or edited while this one was being read
       CT.chords = sorted(((d && d.chords) || []).map(fix));
       CT.key = (d && d.key) || null; CT.genre = (d && d.genre) || null; CT.sel = null;
       if (CT.key) shareKey(CT.key, true);
@@ -210,6 +229,7 @@
       rerender();
       if (HX.emit) HX.emit('chords');
     } catch (e) {
+      if (CT.lastLoaded === dir) CT.lastLoaded = '';      // not read: showing the lane again, or reopening the song, tries once more
       HX.toast && HX.toast('Could not read the saved Chord Track: ' + plain(e), 4200);
     }
   }
@@ -338,12 +358,12 @@
       lanesWrap.style.cursor = zone === 'M' ? 'grabbing' : 'ew-resize';
       touch();
     };
-    const up = () => {
+    const up = (ev) => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       const d = CT.drag; CT.drag = null; lanesWrap.style.cursor = '';
-      if (d && d.moved && d.preview) {
+      if (d && d.moved && d.preview && !(ev && ev.type === 'pointercancel')) {
         const label = zone === 'M' ? 'Move chord ' + c.label : 'Resize chord ' + c.label;
         edit(label, d.preview);
       }
@@ -433,7 +453,13 @@
     el._prev = document.activeElement;
     el._down = (ev) => { if (!el.contains(ev.target)) closePop(); };
     el._key = (ev) => {
-      if (ev.key === 'Escape' || (ev.key === 'Enter' && ev.target.tagName !== 'SELECT')) { ev.preventDefault(); ev.stopPropagation(); closePop(); }
+      if (ev.key === 'Escape' || (ev.key === 'Enter' && ev.target.tagName !== 'SELECT')) { ev.preventDefault(); ev.stopPropagation(); closePop(); return; }
+      /* a plain key pressed on one of the picker's buttons belongs to the picker: Delete or a letter there used to
+         run the Arrangement's shortcut on the clip behind it. ⌘/Ctrl shortcuts (Undo) still reach the app. */
+      if (el.contains(ev.target) && !ev.metaKey && !ev.ctrlKey && ev.key !== 'Tab') {
+        if (ev.key === 'Backspace' && !typesText(ev.target)) ev.preventDefault();
+        ev.stopPropagation();
+      }
     };
     pop = el;
     placePop(el, x, y);
@@ -466,7 +492,7 @@
     if ((HX.modalOpen && HX.modalOpen()) || (HX.noEngineScreen && HX.noEngineScreen())) return;
     const t = e.target, tag = t && t.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
-    if (pop) return;
+    if (pop || dlg) return;
     let handled = false;
     if ((e.key === 'Delete' || e.key === 'Backspace') && !e.metaKey && !e.ctrlKey && !e.altKey) handled = removeSelected();
     else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key === 'd' || e.key === 'D')) handled = duplicateSelected();
@@ -597,13 +623,7 @@
       h('label.ct-row', { 'data-info': 'Moves each note by a few thousandths of a second and a few velocity steps, so it does not sound machine-made' }, h('span', null, 'Humanise'), h('span.ct-check', null, humIn, h('span', null, 'Gentle timing and velocity variation'))),
       hint,
       h('div.ct-pop-actions', null, h('button.btn.sm', { type: 'button', onclick: closeDlg }, 'Cancel'), go)));
-    el.addEventListener('pointerdown', (ev) => { if (ev.target === el) closeDlg(); });
-    el._prev = document.activeElement;
-    el._key = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeDlg(); } };
-    dlg = el;
-    document.body.append(el);
-    document.addEventListener('keydown', el._key, true);
-    voicingSel.focus();
+    showDlg(el, voicingSel);
   }
 
   async function sendToMidi(opts) {
@@ -641,10 +661,44 @@
     const prev = dlg._prev; dlg.remove(); dlg = null;
     try { prev && prev.focus && prev.focus(); } catch (e) {}
   }
+  /* The lane's dialogs are modal: Escape closes, Tab stays inside, and no key reaches the page behind. Without
+     this the app's own shortcuts still ran under the dialog whenever a button in it had focus (Delete removed the
+     selected clip or chord, letters switched tools). */
+  /* Backspace outside a text field goes back a page in Safari's engine (the Mac app's window): the app's own
+     shortcut used to swallow it, so a dialog that keeps keys from the page behind has to swallow it too. */
+  const typesText = (n) => !!(n && (n.isContentEditable || /^(TEXTAREA|SELECT)$/i.test(n.tagName || '')
+    || (/^INPUT$/i.test(n.tagName || '') && !/^(button|checkbox|radio|range|submit|reset|file|color)$/i.test(n.type || ''))));
+  function showDlg(el, first) {
+    closeDlg();
+    el.addEventListener('pointerdown', (ev) => { if (ev.target === el) closeDlg(); });
+    el._prev = document.activeElement;
+    el._key = (ev) => {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeDlg(); return; }
+      if (ev.key === 'Tab') {
+        const stops = Array.from(el.querySelectorAll('button, select, input, [tabindex]')).filter((n) => !n.disabled && !n.hidden && n.tabIndex >= 0 && n.getClientRects().length);
+        /* the dialog moves focus itself: Safari's engine skips buttons on Tab, so left to the browser the next
+           stop after the last list was a control on the page behind, and Cancel could not be reached at all */
+        if (stops.length) {
+          const i0 = stops.indexOf(document.activeElement), n = stops.length;
+          ev.preventDefault();
+          stops[ev.shiftKey ? (i0 <= 0 ? n - 1 : i0 - 1) : (i0 < 0 || i0 === n - 1 ? 0 : i0 + 1)].focus();
+        }
+      }
+      if (ev.key === 'Backspace' && !typesText(ev.target)) ev.preventDefault();
+      ev.stopPropagation();
+    };
+    dlg = el;
+    document.body.append(el);
+    document.addEventListener('keydown', el._key, true);
+    if (first && first.focus) first.focus();
+  }
+  let genreOpening = false;
   async function openGenreDialog() {
+    if (genreOpening) return;            // the list is still loading from the first click
     closeDlg(); closePop();
     let genres;
-    try { genres = await genreList(); } catch (e) { HX.toast && HX.toast('Could not load the genre list: ' + plain(e), 4200); return; }
+    genreOpening = true;
+    try { genres = await genreList(); } catch (e) { HX.toast && HX.toast('Could not load the genre list: ' + plain(e), 4200); return; } finally { genreOpening = false; }
     if (!genres.length) { HX.toast && HX.toast('No genre starters are available.', 3200); return; }
     const k = songKey();
     const genreSel = select(genres.map((g) => [g.id, g.name]), CT.genre && genres.some((g) => g.id === CT.genre) ? CT.genre : genres[0].id, 'Genre');
@@ -694,13 +748,7 @@
       h('label.ct-row', null, h('span', null, 'Play the loop'), repSel),
       hint,
       h('div.ct-pop-actions', null, h('button.btn.sm', { type: 'button', onclick: closeDlg }, 'Cancel'), go)));
-    el.addEventListener('pointerdown', (ev) => { if (ev.target === el) closeDlg(); });
-    el._prev = document.activeElement;
-    el._key = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeDlg(); } };
-    dlg = el;
-    document.body.append(el);
-    document.addEventListener('keydown', el._key, true);
-    genreSel.focus();
+    showDlg(el, genreSel);
   }
 
   function openTransposeDialog() {
@@ -724,13 +772,7 @@
       h('p.ct-sub', null, 'Moves every chord up or down together, keeping their lengths. You can undo it.'),
       h('label.ct-row', null, h('span', null, 'Move'), sel),
       h('div.ct-pop-actions', null, h('button.btn.sm', { type: 'button', onclick: closeDlg }, 'Cancel'), go)));
-    el.addEventListener('pointerdown', (ev) => { if (ev.target === el) closeDlg(); });
-    el._prev = document.activeElement;
-    el._key = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeDlg(); } };
-    dlg = el;
-    document.body.append(el);
-    document.addEventListener('keydown', el._key, true);
-    sel.focus();
+    showDlg(el, sel);
   }
 
   /* ── show / hide ── */

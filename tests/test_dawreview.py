@@ -525,6 +525,189 @@ class BounceHeadroomAndLog(unittest.TestCase):
         self.assertIn("mix 3:58, rendered in 41 s", bounce_lines[0])
 
 
+class BounceSilenceStopAndStale(unittest.TestCase):
+    """A silent bounce warns (and says why it may be silent), a stopped job cancels the engine's export, and a mix left
+    from an earlier scan is never taken for a bounce the engine did not write."""
+    setUp, tearDown = BounceHeadroomAndLog.setUp, BounceHeadroomAndLog.tearDown
+    _make_engine = BounceHeadroomAndLog._make_engine
+
+    def test_silent_bounce_warns_in_log_meta_and_payload(self):
+        import numpy as np
+        eng = self._make_engine(analysis={"truePeakDb": -200.0, "integratedLufs": -200.0}, elapsed=5,
+                                wav_samples=np.zeros((4800, 2), dtype=np.float32))
+        with mock.patch.object(DR, "_engine", lambda: eng), \
+             mock.patch("hypnomix.ears.measure.ffmpeg_ebur128", return_value={}):
+            r = DR.handle_post(SV, "/api/dawreview/scan", {})[1]
+            SV.JOB["log"] = log = []
+            self.runs[-1][1][0][1]()
+        warn = [l for l in log if "the bounce is silent" in l]
+        self.assertEqual(len(warn), 1, log)
+        self.assertIn("soloed", warn[0])
+        d = Path(r["dir"])
+        meta = json.loads((d / "daw-session.json").read_text(encoding="utf-8"))
+        self.assertTrue(meta["bounce_silent"])
+        fs = [dict(id="mix-peak", tool="measure", kind="true-peak", severity="high", track="mix", where="",
+                   applies="manual", problem="true peak", fix="lower ceiling")]
+        (d / "findings.json").write_text(json.dumps(dict(set=str(self.sess), notes=[], findings=fs)), encoding="utf-8")
+        payload = DR.findings(SV, d)
+        self.assertIn("the bounce is silent", payload["clip_warning"])
+        self.assertIn("the bounce is silent", payload["silent_warning"])
+        self.assertFalse(payload["findings"][0].get("clipped_bounce"))      # silence is not clipping
+
+    def test_quiet_but_real_audio_is_not_called_silent(self):
+        import numpy as np
+        y = np.zeros((4800, 2), dtype=np.float32)
+        y[::50, 0] = 0.001                                                   # -60 dBFS
+        self.assertEqual(DR.bounce_silence_warning(self._wav(y), {"truePeakDb": -60.0}), "")
+
+    def test_unreadable_bounce_falls_back_to_the_engines_figure(self):
+        bogus = self.home / "bogus.wav"
+        bogus.write_bytes(b"RIFF")
+        self.assertEqual(DR.bounce_silence_warning(bogus, {"truePeakDb": -1.0}), "")
+        self.assertEqual(DR.bounce_silence_warning(bogus, {}), "")
+        self.assertIn("silent", DR.bounce_silence_warning(bogus, {"truePeakDb": float("-inf")}))
+
+    def _wav(self, y):
+        import soundfile as sf
+        p = self.home / "q.wav"
+        sf.write(str(p), y, 48000, subtype="FLOAT")
+        return p
+
+    def _running_engine(self, write=True):
+        sess = str(self.sess)
+        eng = types.SimpleNamespace(session=sess, _edits=0, calls=[], connected=lambda: True, tools=lambda ttl=30.0: [])
+
+        def call(method, params=None, timeout=8.0):
+            name, args = params["name"], params.get("arguments", {})
+            eng.calls.append(name)
+            if name == "session_list_snapshots":
+                return {"structuredContent": dict(dirty=False, snapshots=[dict(name="Song", file=sess, current=True)])}
+            if name == "session_export_mix":
+                if write:
+                    Path(args["path"]).write_bytes(b"RIFF")
+                return {"structuredContent": dict(jobId="exp-1", state="running", progress=0.1)}
+            if name == "export_status":
+                return {"structuredContent": dict(jobId="exp-1", state="running", progress=0.5)}
+            if name == "export_cancel":
+                return {"structuredContent": {}}
+            raise AssertionError(name)
+
+        eng.call = call
+        return eng
+
+    def test_stop_cancels_the_engines_export(self):
+        eng = self._running_engine()
+        with mock.patch.object(DR, "_engine", lambda: eng):
+            DR.handle_post(SV, "/api/dawreview/scan", {})
+            SV.JOB["log"] = []
+            SV.JOB["stopped"] = False
+
+            def sleep(_s):
+                SV.JOB["stopped"] = True                 # the person presses Stop while the engine bounces
+            try:
+                with mock.patch.object(DR.time, "sleep", sleep):
+                    with self.assertRaises(RuntimeError) as cm:
+                        self.runs[-1][1][0][1]()
+            finally:
+                SV.JOB["stopped"] = False
+        self.assertIn("stopped", str(cm.exception))
+        self.assertIn("export_cancel", eng.calls)
+        self.assertLess(eng.calls.count("export_status"), 3)
+
+    def test_a_mix_from_an_earlier_scan_is_not_taken_for_this_bounce(self):
+        import os
+        eng = self._make_engine(analysis={"truePeakDb": -1.0})
+        real_call = eng.call
+
+        def call(method, params=None, timeout=8.0):              # the engine says done but writes nothing
+            if params["name"] == "session_export_mix":
+                return {"structuredContent": dict(jobId="exp-1", state="done", progress=1, elapsedSeconds=1, analysis={})}
+            return real_call(method, params, timeout)
+        eng.call = call
+        with mock.patch.object(DR, "_engine", lambda: eng):
+            r = DR.handle_post(SV, "/api/dawreview/scan", {})[1]
+            old = Path(r["dir"]) / DR.MIX_NAME
+            old.parent.mkdir(parents=True, exist_ok=True)
+            old.write_bytes(b"RIFF")
+            os.utime(old, (1_000_000, 1_000_000))
+            SV.JOB["log"] = []
+            with self.assertRaises(RuntimeError) as cm:
+                self.runs[-1][1][0][1]()
+        self.assertIn("wrote no new mix file", str(cm.exception))
+        self.assertTrue(old.exists())                            # never deleted: only not trusted
+
+
+class MediaIndexStaysSmall(unittest.TestCase):
+    def test_each_save_replaces_the_sessions_entry_instead_of_adding_one(self):
+        import os
+        with tempfile.TemporaryDirectory() as td:
+            sess = Path(td) / "Song.ardour"
+            sess.write_text("<Session/>", encoding="utf-8")
+            saved = dict(DR._MEDIA_IDX)
+            DR._MEDIA_IDX.clear()
+            try:
+                for i in range(5):                          # five saves of one session
+                    os.utime(sess, (1_000_000 + i, 1_000_000 + i))
+                    DR._session_media_index(str(sess))
+                self.assertEqual(len(DR._MEDIA_IDX), 1)
+                for i in range(12):                         # many sessions: bounded
+                    DR._session_media_index(str(Path(td) / f"gone {i}.ardour"))
+                self.assertLessEqual(len(DR._MEDIA_IDX), 8)
+                self.assertEqual(DR._lookup_media(str(sess), "Vocals"), (None, None, None))   # unreadable: no crash
+            finally:
+                DR._MEDIA_IDX.clear()
+                DR._MEDIA_IDX.update(saved)
+
+
+class BounceRangeAndUnreadableSessions(unittest.TestCase):
+    """The bounce stops at the post-loop filler marker where the engine puts it (through the session's tempo map), and
+    a session the reader refuses (it stops with SystemExit) never takes a scan step or a page request down."""
+
+    def _session(self, td, filler):
+        sc = 282240000
+        sess = Path(td) / "Song.ardour"
+        sess.write_text(
+            f'<Session version="7003" sample-rate="48000"><TempoMap superclocks-per-second="{sc}"><Tempos>'
+            f'<Tempo npm="60" note-type="4" quarters="0:0" sclock="0"/>'
+            f'<Tempo npm="120" note-type="4" quarters="4:0" sclock="{4 * sc}"/></Tempos></TempoMap>'
+            f'<Locations><Location name="Filler (Outside Loop)" start="{filler}" end="{filler}" flags="IsMark"/>'
+            f'</Locations></Session>', encoding="utf-8")
+        return sess
+
+    def test_a_beat_time_filler_marker_follows_the_tempo_map(self):
+        eng = types.SimpleNamespace(tools=lambda: [])
+        with tempfile.TemporaryDirectory() as td:
+            sess = self._session(td, "b11520")                # 6 quarters: 4 at 60 BPM, then 2 at 120 BPM = 5 s
+            args = DR._export_mix_args(eng, Path(td) / "mix.wav", session=sess)
+        self.assertEqual(args["end_samples"], 5 * 48000)
+        self.assertEqual(args["start_samples"], 0)
+
+    def test_an_audio_time_filler_marker_is_exact(self):
+        eng = types.SimpleNamespace(tools=lambda: [])
+        with tempfile.TemporaryDirectory() as td:
+            sess = self._session(td, f"a{3 * 282240000}")
+            args = DR._export_mix_args(eng, Path(td) / "mix.wav", session=sess)
+        self.assertEqual(args["end_samples"], 3 * 48000)
+
+    def test_a_session_the_reader_refuses_never_escapes_as_systemexit(self):
+        def refuse(*a, **k):
+            raise SystemExit("Song.ardour: not a HypnoMix Studio session")
+        eng = types.SimpleNamespace(tools=lambda: [])
+        with tempfile.TemporaryDirectory() as td:
+            sess = self._session(td, "b11520")
+            saved = dict(DR._GRID)
+            DR._GRID.clear()
+            try:
+                with mock.patch("hypnomix.project.ardour.tempo_map", refuse), \
+                     mock.patch("hypnomix.project.load", refuse, create=True):
+                    self.assertEqual(DR._export_mix_args(eng, Path(td) / "m.wav", session=sess), {"path": str(Path(td) / "m.wav")})
+                    self.assertEqual(DR._grid(str(sess)), (120.0, 4, []))
+                    self.assertEqual(DR._xml_envelope_points(str(sess), "1", 48000), [])
+            finally:
+                DR._GRID.clear()
+                DR._GRID.update(saved)
+
+
 class ApplyStaleAndLiveSnapshot(unittest.TestCase):
     """Snapshot saving with --stale-ok, live-applied deduplication, one-click Apply All, and global strength override."""
 

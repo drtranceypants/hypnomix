@@ -378,6 +378,7 @@
     st.id = 'hxReviewCardPolish';
     st.textContent = [
       '.rv-bar .rv-apply-all { font-weight: 600; padding: 0 10px; }',
+      '.rv-apply-why { margin: 2px 12px 0; font-size: var(--fs-xs); color: var(--tx3); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
       '.rv-global-strength-wrap { display: inline-flex; align-items: center; gap: 5px; padding: 0 6px 0 2px; border: 1px solid var(--line2); border-radius: var(--r1); background: var(--bg2); height: 22px; flex-shrink: 0; }',
       '.rv-global-strength-wrap .rv-global-str { border: 0; background: transparent; }',
       '.rv-global-slider { width: 68px; accent-color: var(--ai); cursor: pointer; margin: 0; height: 14px; }',
@@ -735,8 +736,8 @@
     const tick = async () => {
       let j;
       try { j = await api.get('/api/job?since=' + since); } catch (e) { R.err = e.message; R.busy = ''; return draw(); }
-      if (j.id !== id) { R.busy = ''; return draw(); }
-      since = j.total; if (Array.isArray(j.log)) R.log.push(...j.log); if (R.log.length > 400) R.log.splice(0, R.log.length - 400);
+      if (!j || j.id !== id) { R.busy = ''; return draw(); }
+      since = j.total || 0; if (Array.isArray(j.log)) R.log.push(...j.log); if (R.log.length > 400) R.log.splice(0, R.log.length - 400);
       R.job = j; progress();
       if (j.status === 'running') return setTimeout(tick, 500);
       R.busy = '';
@@ -782,7 +783,11 @@
       R.pctMax = Math.max(R.pctMax || 0, raw);
       return R.pctMax;
     }
-    return j.status === 'running' ? 50 : 100;
+    if (j.status !== 'running') return 100;
+    /* apply / A/B builds report no counts: ease toward 90% with time (never backwards, never a jump to 50) */
+    const el = Math.max(0, (Date.now() - (R.scanT0 || Date.now())) / 1000);
+    R.pctMax = Math.max(R.pctMax || 0, 4 + 86 * (1 - Math.exp(-el / 25)));
+    return R.pctMax;
   }
   function scanStageText() {
     const j = R.job;
@@ -1523,6 +1528,29 @@
       });
     } catch (e) { R.err = e.message; draw(); }
   }
+  /* Why Apply All is greyed out: '' when it has work, else one plain sentence naming what the findings are instead
+     (hand fixes / info, unticked categories, protected manual edits, rejected, already applied) */
+  function applyAllWhy(L) {
+    if (!L || !L.length) return '';
+    const fixable = (f) => f.handling === 'written' || f.handling === 'file';
+    const done = (f) => !!(R.applied[f.id] || isLiveApplied(f));
+    let manual = 0, excluded = 0, prot = 0, rejected = 0, applied = 0;
+    L.forEach((f) => {
+      if (done(f)) applied++;
+      else if (!fixable(f)) manual++;
+      else if (!isGroupIncluded(groupKeyOf(f))) excluded++;
+      else if (_rpIsProtected(f)) prot++;
+      else if (decOf(f) === 'skip') rejected++;
+    });
+    const n = (k, one, many) => k + ' ' + (k === 1 ? one : many);
+    const parts = [];
+    if (manual) parts.push(n(manual, 'finding is', 'findings are') + ' a hand fix or info only');
+    if (excluded) parts.push(n(excluded, 'fix is', 'fixes are') + ' in categories you unticked');
+    if (prot) parts.push(n(prot, 'fix would', 'fixes would') + ' undo your own manual edits, so it is protected');
+    if (rejected) parts.push(n(rejected, 'fix was', 'fixes were') + ' rejected');
+    if (applied) parts.push(n(applied, 'fix is', 'fixes are') + ' already applied');
+    return 'Nothing for Apply All to do automatically' + (parts.length ? ': ' + parts.join(' · ') : '') + '.';
+  }
   async function applyAll() {
     if (R.busy || !R.data) return;
     R.confirm = null; R.err = '';
@@ -1604,21 +1632,40 @@
   const abRow = (f) => (R.data && R.data.ab && R.data.ab[f.id]) || null;
   function buildAB() {
     const f = list()[R.cur];
+    if (!f || !R.data) return HX.toast('Pick a finding first: there is nothing to build an A/B for yet', 2600);
+    if (R.busy) return HX.toast('Wait for the current job to finish first', 2400);
     api.post('/api/dawreview/ab', { dir: R.data.dir, id: f.id }).then((r) => {
       R.busy = 'ab'; draw();
       follow(r.job, async (ok) => { if (!ok) R.err = 'The A/B pair could not be built: ' + R.log.slice(-2).join(' · '); await loadFindings(R.data.dir).catch(() => {}); draw(); });
     }).catch((e) => HX.toast(e.message, 3200));
   }
+  /* pause and let go of the clips (src cleared), so a long review never keeps every A/B pair decoded in memory */
+  function releaseAudio(a) {
+    if (!a) return;
+    try { a.pause(); } catch (_) { /* already gone */ }
+    try { a.removeAttribute('src'); a.load(); } catch (_) { /* not a media element in tests */ }
+  }
   function stopAB() {
     if (R.abPlay) {
-      R.abPlay.a.pause();
-      R.abPlay.b.pause();
-      if (R.abPlay.c) R.abPlay.c.pause();
+      const p = R.abPlay;
       R.abPlay = null;
+      releaseAudio(p.a);
+      releaseAudio(p.b);
+      releaseAudio(p.c);
     }
   }
+  /* a clip that will not load or play (not built yet, deleted by a rescan, blocked by the browser) says so once */
+  function abFailed(id, why) {
+    if (!R.abPlay || R.abPlay.id !== id) return;
+    stopAB();
+    HX.toast('The A/B preview could not play' + (why ? ': ' + why : '') + '. Try Build A/B again.', 3600);
+    draw();
+  }
   function playAB(f, side) {
-    const row = abRow(f); if (!row || !row.a) return;
+    const row = abRow(f);
+    if (!f || !R.data || !row || !row.a) { HX.toast('No A/B preview yet: build it first', 2600); return; }
+    if (!row.b) { HX.toast('The A/B preview is only half built: build it again', 3000); return; }
+    if (side === 'C' && !row.c) side = 'B';
     if (!R.abPlay || R.abPlay.id !== f.id) {
       stopAB();
       const src = (n) => '/audio?' + qs({ dir: R.data.dir, f: n });
@@ -1626,10 +1673,9 @@
       const audB = new Audio(src(row.b));
       const audC = row.c ? new Audio(src(row.c)) : null;
       R.abPlay = { id: f.id, a: audA, b: audB, c: audC, side: 'A' };
-      const onEnd = () => { R.abPlay = null; draw(); };
-      audA.addEventListener('ended', onEnd);
-      audB.addEventListener('ended', onEnd);
-      if (audC) audC.addEventListener('ended', onEnd);
+      const onEnd = () => { if (R.abPlay && R.abPlay.id === f.id) { R.abPlay = null; draw(); } };
+      const onErr = () => abFailed(f.id, 'the audio file is missing or unreadable');
+      [audA, audB, audC].forEach((a) => { if (a) { a.addEventListener('ended', onEnd); a.addEventListener('error', onErr); } });
     }
     const p = R.abPlay;
     const pick = (s) => (s === 'C' && p.c ? p.c : (s === 'B' ? p.b : p.a));
@@ -1642,12 +1688,23 @@
         to.addEventListener('loadedmetadata', () => { try { to.currentTime = targetT; } catch (_) {} }, { once: true });
       }
       from.pause();
-      const pr = to.play(); if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+      startAB(f.id, to);
     } else if (to.paused) {
-      const pr = to.play(); if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+      startAB(f.id, to);
     } else { to.pause(); }
     p.side = side; draw();
     HX.emit('review', { what: 'ab', side });
+  }
+
+  function startAB(id, el) {
+    let pr;
+    try { pr = el.play(); } catch (e) { return abFailed(id, e && e.message); }
+    if (pr && typeof pr.catch === 'function') {
+      pr.catch((e) => {
+        if (e && e.name === 'AbortError') return;      // paused or switched before it started: not a failure
+        abFailed(id, e && e.name === 'NotAllowedError' ? 'click A or B again to allow playback' : (e && e.message));
+      });
+    }
   }
 
   /* ── A/B of clip and mixer fixes on the engine (the A/B snapshot from `hypnomix abset`) ── */
@@ -1896,6 +1953,7 @@
         ? fixableOpen.length
         : (liveAppliedCount > 0 && !R.liveSnapSaved ? liveAppliedCount : 0));
     const snapCount = nApp || liveAppliedCount;
+    const applyWhy = (!applyAllCount && L.length) ? applyAllWhy(L) : '';
     const nOpen = count('open'), nApproved = count('approved'), nChanged = count('changed'), nSkipped = count('skipped'), nApplied = count('applied');
     const busyWord = { scan: 'Scanning…', apply: 'Writing the snapshot…', open: 'Opening the snapshot…', ab: 'Building A/B…', abset: 'Building the A/B session…', liveapply: 'Applying live…', liveundo: 'Undoing live…' }[R.busy];
     const moreMenu = h('div.rv-more-menu' + (R.moreOpen ? '.open' : ''), { role: 'menu', 'aria-label': 'More review actions', hidden: !R.moreOpen },
@@ -1982,10 +2040,11 @@
           h('span.rv-global-str-val.mono#rvGlobalStrengthVal', null, R.globalAmount + '%')) : null,
         L.length ? h('button.btn.rv-approve-all#rvApproveAll', { type: 'button', disabled: !fixableOpen.length || !!R.busy, onclick: () => decideBatch(fixableOpen.map((f) => f.id), 'approve', 'perItem', false), 'data-info': 'Approve all ' + fixableOpen.length + ' fixable items (respecting per-clip & per-group strength overrides)' }, 'Approve (' + fixableOpen.length + ')') : null,
         L.length ? h('button.btn.rv-reject-all#rvRejectAll', { type: 'button', disabled: !rejectableOpen.length || !!R.busy, onclick: () => decideBatch(rejectableOpen.map((f) => f.id), 'skip', undefined, false), 'data-info': 'Reject / skip remaining open items' }, 'Reject') : null,
-        h('button.btn.primary.rv-apply-all#rvApplyAll', { type: 'button', disabled: !applyAllCount || !!R.busy, onclick: () => applyAll(), 'data-info': 'Apply All (' + applyAllCount + ') — one click: apply approved fixes live, save session & create snapshot' }, 'Apply All (' + applyAllCount + ')'),
+        h('button.btn.primary.rv-apply-all#rvApplyAll', { type: 'button', disabled: !applyAllCount || !!R.busy, onclick: () => applyAll(), title: applyWhy || null, 'aria-describedby': applyWhy ? 'rvApplyWhy' : null, 'data-info': applyWhy || ('Apply All (' + applyAllCount + ') — one click: apply approved fixes live, save session & create snapshot') }, 'Apply All (' + applyAllCount + ')'),
         (R.data && R.data.scan_mode === 'quick') ? h('button.btn.ai.rv-master-scan-btn', { type: 'button', disabled: !!R.busy, onclick: () => scan(false, 'quick_mix'), 'data-info': 'Jump straight to mixing & mastering fixes (LUFS, true peak, EQ, compression) without re-running slow repair checks' }, '🎚 Quick Mix & Master') : null,
         h('button.btn.rv-scan-btn', { type: 'button', disabled: !!R.busy, onclick: () => scan(), 'data-info': 'Choose Quick Mix & Master (fast mix/master fixes), Initial / Quick Scan (no mix bounce), or Full Mastering Scan' }, R.data ? 'Rescan' : 'Scan'),
         h('div.rv-more-wrap', null, moreBtn, moreMenu))));
+    if (applyWhy && !R.busy) el.append(h('div.rv-apply-why#rvApplyWhy', { role: 'note', title: applyWhy }, applyWhy));
     if (HX.buildListenerBar) el.append(HX.buildListenerBar(() => render(el)));
 
     const err = R.err ? h('div.rv-confirm', { style: { borderColor: 'var(--bad)', background: 'transparent' } }, h('span', null, R.err), h('button.btn.ghost', { onclick: () => { R.err = ''; draw(); } }, 'Dismiss')) : null;

@@ -2227,9 +2227,18 @@
         e.preventDefault();
         scrubAt(e.clientX);
         const mv = (ev) => scrubAt(ev.clientX);
-        const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+        /* a cancelled touch or pen (or the window losing focus mid-drag) ends the scrub too: otherwise the move
+           listener stays on the window and every later pointer move keeps relocating the playhead */
+        const up = () => {
+          window.removeEventListener('pointermove', mv);
+          window.removeEventListener('pointerup', up);
+          window.removeEventListener('pointercancel', up);
+          window.removeEventListener('blur', up);
+        };
         window.addEventListener('pointermove', mv);
         window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', up);
+        window.addEventListener('blur', up);
       });
 
       const tabBar = h('div.dj-tp-tabs', { role: 'tablist', 'aria-label': 'DJ Track Player and Browser tabs' });
@@ -5747,22 +5756,40 @@
         syncDjBarResponsive();
       }
     });
+    /* Pad hotkeys 1..8 follow the physical number-row key (e.code), so they also work on layouts where the digits
+       sit behind Shift (AZERTY), and each key remembers the pad it engaged: pressing or letting go of Shift while
+       a pad key is down changes e.key ('1' becomes '!'), which used to leave the pad stuck on. */
+    const padKeysDown = new Map();
+    const padKeyId = (e) => (e && (e.code || e.key)) || '';
+    const padForKeyEvent = (e) => {
+      if (!e || e.shiftKey) return null;
+      const byKey = PAD_BY_KEY.get(e.key);
+      if (byKey) return byKey;
+      const m = /^Digit([1-8])$/.exec(e.code || '');
+      return m ? (PAD_BY_KEY.get(m[1]) || null) : null;
+    };
     window.addEventListener('keydown', (e) => {
       if (!inDjView() || state.midiLearn || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (HX.modalOpen && HX.modalOpen()) return;      /* a dialog over the deck keeps its own keys */
       const tgt = e.target;
       if (tgt && (tgt.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/i.test(tgt.tagName || ''))) return;
-      const pad = PAD_BY_KEY.get(e.key);
+      const pad = padForKeyEvent(e);
       if (!pad) return;
       e.preventDefault();
+      padKeysDown.set(padKeyId(e), pad.id);
       engagePad(pad.id);
     });
     window.addEventListener('keyup', (e) => {
-      const pad = PAD_BY_KEY.get(e.key);
-      if (pad && state.activePads && state.activePads[pad.id]) {
+      const kid = padKeyId(e);
+      let padId = padKeysDown.get(kid);
+      padKeysDown.delete(kid);
+      if (!padId) { const pad = PAD_BY_KEY.get(e.key); padId = pad && pad.id; }
+      if (padId && state.activePads && state.activePads[padId]) {
         e.preventDefault();
-        releasePad(pad.id);
+        releasePad(padId);
       }
     });
+    window.addEventListener('blur', () => padKeysDown.clear());
   }
 
   document.addEventListener('DOMContentLoaded', () => {

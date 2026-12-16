@@ -2195,7 +2195,7 @@
       : 'Scripted demo replies' + (R.why ? ' (' + R.why + ')' : '') + '. The edits they propose are real ops.';
   }
   function readyProvider(st) {
-    const s = st && st.settings, p = s && s.providers.find((x) => x.id === s.provider);
+    const s = st && st.settings, p = s && Array.isArray(s.providers) ? s.providers.find((x) => x && x.id === s.provider) : null;
     if (!p) return null;
     if (p.id === 'cli') {
       const clis = Array.isArray(st.clis) ? st.clis : (Array.isArray(s.clis) ? s.clis : []);
@@ -2206,7 +2206,8 @@
   async function realPoll(full) {
     if (!HX.api.inApp) return;
     let st;
-    try { st = await HX.api.get('/api/chat/state?since=' + (full ? 0 : R.total)); } catch (e) { return; }
+    try { st = await HX.api.get('/api/chat/state?since=' + (full ? 0 : (R.total || 0))); } catch (e) { return; }
+    if (!st || typeof st !== 'object') return;       // an empty or odd reply (the app restarting): try again next tick
     const p = readyProvider(st), on = !!p;
     const prevUnconf = quickAi.unconfigured;
     quickAi.checked = true;
@@ -2252,9 +2253,9 @@
     if (st.asks) R.items.forEach((x) => { const a = x.id && st.asks[x.id]; if (a) Object.assign(x, a); });
     /* a card answered, or the turn finished: read every item again (a card's state is updated in place) */
     if (!full && ((R.busy && !st.busy) || ((R.pending && R.pending.id) || null) !== ((st.pending && st.pending.id) || null))) return realPoll(true);
-    const changed = full || (st.items && st.items.length) || on !== R.on || prevUnconf !== quickAi.unconfigured || st.busy !== R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending);
+    const changed = full || (st.items && st.items.length) || on !== R.on || prevUnconf !== quickAi.unconfigured || !!st.busy !== !!R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending);
     const finished = R.busy && !st.busy;
-    R.total = st.total; R.busy = st.busy; R.pending = st.pending; R.label = p ? p.label + ' · ' + p.model : '';
+    R.total = +st.total || 0; R.busy = !!st.busy; R.pending = st.pending; R.label = p ? p.label + ' · ' + p.model : '';
     if (awaitingReplyPopup && st.items && st.items.some((x) => x.kind === 'assistant' || x.kind === 'ask')) {
       awaitingReplyPopup = false;
       if (HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
@@ -2271,7 +2272,8 @@
     if (changed && tab === 'chat') renderBody();
   }
   /* fast only while the Assistant works or waits for you; slow when idle (another tab may still write to it) */
-  (function loop() { setTimeout(() => realPoll(false).finally(loop), R.busy || R.pending ? 700 : 2500); })();
+  /* poll fast only while a reply or card is in flight; slower while the window is hidden (less CPU on older Macs) */
+  (function loop() { setTimeout(() => realPoll(false).catch(() => {}).finally(loop), R.busy || R.pending ? 700 : ((typeof document !== 'undefined' && document.hidden) ? 6000 : 2500)); })();
   setTimeout(() => realPoll(true), 500);
   function md(t) {
     let x = HX.esc(t);

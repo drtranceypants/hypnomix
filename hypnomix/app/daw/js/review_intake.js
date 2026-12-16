@@ -44,6 +44,7 @@
     if (I.loaded || I.loading) return;
     I.loading = true;
     Promise.resolve(api().get('/api/dawreview/intake')).then((r) => {
+      r = r || {};                                               // an empty reply: start from blank answers
       I.a = Object.assign({}, r.answers || {});
       I.guess = r.genre_guess || ''; I.why = r.genre_why || ''; I.genres = r.genres || []; I.taste = r.taste || null;
       I.session = r.session || '';
@@ -132,13 +133,16 @@
 
   /* ── Train on my taste ── */
   function followTaste(redraw) {
+    let since = 0, log = [];                     // ask only for new log lines each tick, not the whole log again
     const tick = () => {
-      Promise.resolve(api().get('/api/job?since=0')).then((j) => {
-        if (j.kind !== 'taste') { I.tasteBusy = false; return redraw(); }
+      Promise.resolve(api().get('/api/job?since=' + since)).then((j) => {
+        if (!j || j.kind !== 'taste') { I.tasteBusy = false; return redraw(); }
+        if (Array.isArray(j.log)) { log = log.concat(j.log).slice(-50); }
+        if (typeof j.total === 'number') since = j.total;
         I.tasteMsg = j.status === 'running' ? (j.step || 'Working…') : '';
         if (j.status === 'running') { redraw(); return setTimeout(tick, 700); }
         I.tasteBusy = false;
-        if (j.status !== 'done') I.err = 'Training did not finish: ' + ((j.log || []).slice(-2).join(' · ') || 'see the log');
+        if (j.status !== 'done') I.err = 'Training did not finish: ' + (log.slice(-2).join(' · ') || 'see the log');
         return Promise.resolve(api().get('/api/dawreview/taste')).then((t) => { I.taste = t; I.files = []; redraw(); });
       }).catch((e) => { I.tasteBusy = false; I.err = e.message; redraw(); });
     };

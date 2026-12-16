@@ -810,6 +810,12 @@
     const el = HX.$('#btnZoomVal');
     if (el) el.textContent = pct + '%';
   };
+  /* The top bar's fit rules (app.css, data-zoom-band) key on the nearest 10% step, so a named size
+     (Large = 87%) or an in-between value from Settings fits like the step beside it. */
+  const syncZoomBand = (pct) => {
+    const p = Number(pct) || 100;
+    document.documentElement.dataset.zoomBand = p >= 125 ? '130' : p >= 115 ? '120' : p >= 105 ? '110' : p >= 95 ? '100' : p >= 85 ? '90' : 'low';
+  };
   const pctToCssScale = (pct) => Math.round(1.5 * (pct / 100) * 1000) / 1000;
   const cssScaleToPct = (val) => Math.round(Math.max(70, Math.min(130, (Number(val) / 1.5) * 100)));
   HX.getUiScaleValue = function () {
@@ -842,6 +848,7 @@
     const docEl = document.documentElement;
     docEl.style.setProperty('--ui-scale', String(cssScale));
     docEl.dataset.uiZoom = String(clampedPct);
+    syncZoomBand(clampedPct);
     if (clampedPct === 100) {
       docEl.dataset.scale = 'xlarge';
       delete docEl.dataset.customScale;
@@ -881,6 +888,7 @@
     document.documentElement.style.removeProperty('--ui-scale');
     const pct = entry ? cssScaleToPct(entry.val) : 100;
     document.documentElement.dataset.uiZoom = String(pct);
+    syncZoomBand(pct);
     S.ui.scale = s;
     try { localStorage.setItem('hx_ui_scale', s); localStorage.removeItem('hx_ui_zoom'); localStorage.removeItem('hx.uiZoom'); } catch (e) {}
     if (HX.prefs && typeof HX.prefs.set === 'function') {
@@ -907,6 +915,7 @@
       const cssScale = pctToCssScale(pct);
       document.documentElement.style.setProperty('--ui-scale', String(cssScale));
       document.documentElement.dataset.uiZoom = String(pct);
+      syncZoomBand(pct);
       if (pct === 100) {
         document.documentElement.dataset.scale = 'xlarge';
         delete document.documentElement.dataset.customScale;
@@ -923,11 +932,16 @@
       delete document.documentElement.dataset.customScale;
       document.documentElement.style.removeProperty('--ui-scale');
       S.ui.scale = s;
-      const pct = HX.getUiZoomPct();
+      /* the percentage comes from the named size itself: data-ui-zoom still holds this window's previous value here */
+      const entry = UI_SCALES.find((x) => x.key === s);
+      const pct = cssScaleToPct(entry ? entry.val : 1.5);
+      document.documentElement.dataset.uiZoom = String(pct);
+      syncZoomBand(pct);
       syncZoomBtnReadout(pct);
       if (HX.arrange) HX.arrange.dirty = true;
       HX.emit('scale', s);
       HX.emit('zoom', pct);
+      if (HX.reflowToolbars) HX.reflowToolbars();
     } else if (ev.key === 'hx_ui_zoom') {
       const zn = ev.newValue != null ? parseFloat(ev.newValue) : NaN;
       if (Number.isFinite(zn) && zn >= 0.80 && zn <= 2.0) {

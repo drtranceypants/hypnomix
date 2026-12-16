@@ -157,6 +157,8 @@ if [ "$edition" = "daw" ]; then
 else
   mictext="HypnoMix records what your DAW plays (through BlackHole) for loop and diagnose, and records from the audio input you choose."
 fi
+# the document types macOS hands to application(_:open:) (Finder double-click, Open With, `open -a Hypnomix.app x.ardour`)
+doctypes="$(cat "$here/document-types.xml")"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -177,6 +179,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSDocumentsFolderUsageDescription</key><string>$brand stores scan reviews and reads project files in your Documents folder.</string>
   <key>NSMicrophoneUsageDescription</key><string>$mictext</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>$brand uses Apple Speech Recognition so you can talk to the AI Assistant in Voice Mode.</string>
+$doctypes
 </dict></plist>
 PLIST
 

@@ -708,7 +708,7 @@
         } else if (options.restart) {
           state.serverRestartRequired = false;
         }
-        if (options.restart || patch.audio) {
+        if ((options.restart || patch.audio) && !res.engine_error) {   /* a device the engine refused is not applied */
           if (options.restart || !isAudioRestartNeeded()) {
             state.appliedAudio = clone(state.settings.audio);
           }
@@ -758,8 +758,10 @@
         { restart: needRestart, live_swap: needLiveSwap }
       );
       if (res !== null) {
-        state.appliedAudio = clone(state.settings.audio);
-        state.serverRestartRequired = false;
+        /* Only what the engine took counts as applied: after a device error the Apply bar stays so it can be tried
+           again (or the engine restarted), and the server's own restart_required answer is kept, not overwritten. */
+        if (!res.engine_error) state.appliedAudio = clone(state.settings.audio);
+        state.serverRestartRequired = typeof res.restart_required === 'boolean' ? res.restart_required : !!res.engine_error && state.serverRestartRequired;
         const adj = Array.isArray(res.adjustments) && res.adjustments.length
           ? ' (' + res.adjustments.join('; ') + ')' : '';
         if (res.engine_error) {

@@ -27,12 +27,12 @@
     if (ui.busy || !checkedCount(rec)) return;
     ui.busy = 'apply'; ui.msg = ''; if (ctx.draw) ctx.draw();
     try {
-      const r = await HX.api.post('/api/dawreview/recs_apply', { dir: data.dir, unchecked: uncheckedOf(rec) });
+      const r = (await HX.api.post('/api/dawreview/recs_apply', { dir: data.dir, unchecked: uncheckedOf(rec) })) || {};   // an empty reply reads as nothing added
       const n = (r.added || []).length, k = (r.skipped || []).length;
       rec.applied = n > 0;
       ui.busy = '';
-      say(ctx, n ? 'Added ' + plural(n, 'plug-in') + (k ? ' (' + k + ' left out: ' + (r.skipped[0].reason || '') + ')' : '') + (r.snapshot ? ', after saving a backup snapshot' : '')
-        : (k ? 'Nothing was added: ' + (r.skipped[0].reason || '') : 'Nothing is ticked'));
+      say(ctx, n ? 'Added ' + plural(n, 'plug-in') + (k ? ' (' + k + ' left out: ' + ((r.skipped[0] && r.skipped[0].reason) || '') + ')' : '') + (r.snapshot ? ', after saving a backup snapshot' : '')
+        : (k ? 'Nothing was added: ' + ((r.skipped[0] && r.skipped[0].reason) || '') : 'Nothing is ticked'));
     } catch (e) { ui.busy = ''; say(ctx, 'Could not add the plug-ins: ' + (e && e.message ? e.message : e)); }
   }
 
@@ -40,7 +40,7 @@
     if (ui.busy) return;
     ui.busy = 'undo'; ui.msg = ''; if (ctx.draw) ctx.draw();
     try {
-      const r = await HX.api.post('/api/dawreview/recs_undo', { dir: data.dir });
+      const r = (await HX.api.post('/api/dawreview/recs_undo', { dir: data.dir })) || {};
       data.recommendations.applied = !!(r.errors && r.errors.length);
       ui.busy = '';
       say(ctx, r.errors && r.errors.length ? 'Some plug-ins could not be taken away: ' + r.errors[0] : 'Took away ' + plural(r.undone || 0, 'plug-in'));

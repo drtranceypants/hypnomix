@@ -139,5 +139,103 @@ class VariableTempoWarpClipTests(unittest.TestCase):
         self.assertFalse(info["tempo_follow"])
 
 
+class TestImportedSoloKeepsItsBusAudible(unittest.TestCase):
+    """A REAPER/Logic/DAWproject import with a track soloed into a bus: the bus must carry the solo it is fed, or it
+    loads silenced by that solo and the Master plays nothing."""
+
+    def test_soloed_track_counts_on_the_bus_it_feeds(self):
+        import xml.etree.ElementTree as ET
+        from hypnomix.project import importer as I
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "src").mkdir()
+            proj = dict(daw="reaper", source=str(Path(td) / "src" / "S.rpp"), name="S", bpm=120.0, tracks=[
+                dict(name="Drums", kind="bus", key="B1"),
+                dict(name="Kick", kind="audio", output="B1", solo=True, regions=[]),
+                dict(name="Snare", kind="audio", output="B1", regions=[]),
+                dict(name="Pad", kind="audio", regions=[]),
+            ])
+            f, _rep, _w = I.convert(proj, Path(td) / "out", 48000, log=lambda *a: None)
+            got = {}
+            for rt in ET.parse(f).getroot().iter("Route"):
+                c = rt.find("./Controllable[@name='solo']")
+                got[rt.get("name")] = (c.get("self-solo"), c.get("soloed-by-upstream"), c.get("soloed-by-downstream"))
+        self.assertEqual(got["Kick"][0], "1")
+        self.assertEqual(got["Drums"], ("0", "1", "0"))
+        self.assertEqual(got["Snare"], ("0", "0", "0"))
+        self.assertEqual(got["Pad"], ("0", "0", "0"))
+
+
+class TestDamagedRecentListAndDroppedImportJob(unittest.TestCase):
+    """daw.json with a recent entry whose time is not a number must not take the Start screen down or stop a session
+    opening; an import thread whose job was dropped from the list meanwhile ends quietly."""
+
+    def test_recent_sessions_and_remember_survive_a_bad_opened_at(self):
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            a = td / "A" / "A.ardour"
+            b = td / "B" / "B.ardour"
+            for f in (a, b):
+                f.parent.mkdir()
+                f.write_text("<Session/>", encoding="utf-8")
+            (td / "home").mkdir()
+            (td / "home" / "daw.json").write_text(json.dumps({"recent": [
+                {"path": str(a), "opened_at": "yesterday"}, {"path": str(b), "opened_at": [1]}, {"path": ""}]}),
+                encoding="utf-8")
+            with mock.patch.dict(os.environ, {"HYPNOMIX_HOME": str(td / "home")}), \
+                 mock.patch.object(DW, "default_sessions_dir", lambda: td / "none"), \
+                 mock.patch.object(DW.ENGINE, "session", None):
+                got = DW.recent_sessions(limit=10, budget_sec=0.2)
+                self.assertEqual({e["name"] for e in got}, {"A", "B"})
+                DW.remember(a)                              # opening a session rewrites the list
+                saved = json.loads((td / "home" / "daw.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved["last"], str(a))
+                self.assertTrue(all(isinstance(e["opened_at"], float) for e in saved["recent"]))
+        self.assertEqual(DW._opened_at(float("nan")), 0.0)
+        self.assertEqual(DW._opened_at("1700000000.5"), 1700000000.5)
+
+    def test_an_import_thread_whose_job_was_dropped_ends_quietly(self):
+        from hypnomix.project import import_project
+        started = []
+        with tempfile.TemporaryDirectory() as td:
+            als = Path(td) / "Song.als"
+            als.write_bytes(b"")
+
+            def convert(*a, **kw):
+                with DW.IMPORT_LOCK:
+                    DW.IMPORT_JOBS.clear()                   # given up on, then pushed out by newer imports
+                started.append(True)
+                return als, als, {}
+            seen = []
+            with mock.patch.object(import_project, "kind_of", lambda p: "als"), \
+                 mock.patch.object(import_project, "convert", convert), \
+                 mock.patch.object(DW.threading, "Thread",
+                                   lambda target, **kw: types_ns(start=lambda: _run(target, seen))):
+                with DW.IMPORT_LOCK:
+                    saved = dict(DW.IMPORT_JOBS)
+                    DW.IMPORT_JOBS.clear()
+                try:
+                    DW.import_start(als, out=Path(td) / "out")
+                finally:
+                    with DW.IMPORT_LOCK:
+                        DW.IMPORT_JOBS.clear()
+                        DW.IMPORT_JOBS.update(saved)
+        self.assertEqual(started, [True])
+        self.assertEqual(seen, [None])                      # the thread's work ended without an exception
+
+
+def types_ns(**kw):
+    import types
+    return types.SimpleNamespace(**kw)
+
+
+def _run(target, seen):
+    try:
+        target()
+        seen.append(None)
+    except Exception as e:                                  # what a thread would have printed and lost
+        seen.append(e)
+
+
 if __name__ == "__main__":
     unittest.main()

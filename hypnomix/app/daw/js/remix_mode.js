@@ -480,8 +480,10 @@
 
   function getAuthHeaders() {
     const headers = { 'Content-Type': 'application/json' };
+    /* the app server checks X-Hypnomix (hypnomix/app/access.py); the old X-HX-Token name was never read, so these
+       calls only got through while the page's session cookie was still valid */
     if (window.HX_TOKEN && window.HX_TOKEN !== '__TOKEN__') {
-      headers['X-HX-Token'] = window.HX_TOKEN;
+      headers['X-Hypnomix'] = window.HX_TOKEN;
     }
     return headers;
   }
@@ -826,6 +828,7 @@
   }
 
   async function scanSong() {
+    if (state.busy) return;          /* one job at a time: a second one would clear `busy` under the first and re-enable Generate mid-run */
     state.busy = true;
     state.busyText = 'Scanning song tempo, chords & vocal harmonies…';
     state.notice = '';
@@ -833,6 +836,7 @@
     try {
       const sources = await collectAllSessionAudioSources();
       let res = null;
+      let estimated = false;
       try {
         res = await apiPost('/api/daw/remix/analyze', {
           bpm: sources.bpm,
@@ -844,24 +848,29 @@
           substyle: state.prefs.substyle,
         });
       } catch (_) {
+        /* the scan could not run (offline page, or the app refused it): plan from what the session itself says.
+           No key is made up here: an invented one used to be reported as if the song had been listened to. */
+        estimated = true;
         res = {
           ok: true,
           blueprint: {
             bpm: sources.bpm,
             target_bpm: sources.bpm,
-            root: 'A#',
-            scale: 'minor',
+            root: '',
+            scale: '',
             bars: computeSongBars(),
             sections: buildLocalFallbackRemix(1, state.nextVersion).sections,
+            estimated: true,
           },
         };
       }
-      state.analysis = res && res.blueprint ? res.blueprint : res;
+      state.analysis = (res && res.blueprint ? res.blueprint : res) || {};
       const vCount = sources.vocal_paths.length || countVocalAndHarmonyTracks();
       const keyStr = state.analysis.root
         ? (state.analysis.root + ' ' + (state.analysis.scale || 'minor'))
-        : ((getSession().key && String(getSession().key)) || 'Session Key');
-      state.notice = 'Scanned session: ' + Math.round(state.analysis.bpm || sources.bpm) + ' BPM · '
+        : ((getSession().key && String(getSession().key)) || 'key not set');
+      state.notice = (estimated ? 'Audio scan unavailable, using the session\'s own settings: ' : 'Scanned session: ')
+        + Math.round(state.analysis.bpm || sources.bpm) + ' BPM · '
         + keyStr + ' · '
         + (state.analysis.bars || computeSongBars()) + ' bars'
         + (vCount > 0 ? (' · ' + vCount + ' vocal & harmony track' + (vCount === 1 ? '' : 's') + ' protected.') : '.');
@@ -877,6 +886,7 @@
   }
 
   async function previewPlanOnly() {
+    if (state.busy) return;
     state.busy = true;
     state.busyText = 'Building remix blueprint…';
     state.notice = '';
@@ -2216,7 +2226,45 @@
           renderTimelineCard(),
           renderHistoryCard())));
 
+    const keepFocus = focusPathIn(state.host);
     state.host.replaceChildren(shell);
+    restoreFocusIn(state.host, keepFocus);
+  }
+
+  /* Every option change redraws the whole view, which used to drop keyboard focus onto the page: after ticking a
+     box with Space the next Tab started again from the top. The focused control is found again by its id, or by
+     its place in the tree when it has none, and focus goes back to it without scrolling. */
+  function focusPathIn(host) {
+    const ae = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!host || !ae || ae === host || typeof host.contains !== 'function' || !host.contains(ae)) return null;
+    const path = [];
+    for (let n = ae; n && n !== host; n = n.parentNode) {
+      const p = n.parentNode;
+      if (!p || !p.children) return null;
+      path.unshift(Array.prototype.indexOf.call(p.children, n));
+    }
+    const rec = { id: ae.id || '', tag: ae.tagName, type: ae.type || '', path };
+    try {
+      if (typeof ae.selectionStart === 'number') { rec.selStart = ae.selectionStart; rec.selEnd = ae.selectionEnd; }
+    } catch (_) {}
+    return rec;
+  }
+
+  function restoreFocusIn(host, rec) {
+    if (!host || !rec) return;
+    let el = rec.id && typeof host.querySelector === 'function'
+      ? host.querySelector('#' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(rec.id) : rec.id))
+      : null;
+    if (!el) {
+      el = host;
+      for (let i = 0; i < rec.path.length && el; i++) el = el.children ? el.children[rec.path[i]] : null;
+      if (el && (el === host || el.tagName !== rec.tag || (el.type || '') !== rec.type)) el = null;
+    }
+    if (!el || el.disabled || typeof el.focus !== 'function') return;
+    try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (__) {} }
+    try {
+      if (typeof rec.selStart === 'number' && typeof el.setSelectionRange === 'function') el.setSelectionRange(rec.selStart, rec.selEnd);
+    } catch (_) {}
   }
 
   function mount(host) {

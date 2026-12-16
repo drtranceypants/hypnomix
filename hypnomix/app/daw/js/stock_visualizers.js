@@ -2696,12 +2696,18 @@
     const mkPi = findParamIdx(device, /^(Makeup|Make-?up|Gain)$/i);
     const ceilPi = findParamIdx(device, /^Ceiling$/i);
 
+    /* a value the engine has not sent yet (missing, null or text) reads as the default, never NaN in the curve */
+    const numAt = (pi, dflt) => {
+      const p = pi >= 0 && device.params ? device.params[pi] : null;
+      const v = p ? Number(p.v) : NaN;
+      return Number.isFinite(v) ? v : dflt;
+    };
     function readCompParams() {
-      const thr = thrPi >= 0 ? device.params[thrPi].v : (isLimiter ? -1 : -18);
-      const ratio = ratioPi >= 0 ? Math.max(1, device.params[ratioPi].v) : (isLimiter ? 40 : 3);
-      const knee = kneePi >= 0 ? Math.max(0, device.params[kneePi].v) : (isLimiter ? 0.5 : 4);
-      const makeup = mkPi >= 0 ? device.params[mkPi].v : 0;
-      const ceiling = ceilPi >= 0 ? device.params[ceilPi].v : undefined;
+      const thr = numAt(thrPi, isLimiter ? -1 : -18);
+      const ratio = Math.max(1, numAt(ratioPi, isLimiter ? 40 : 3));
+      const knee = Math.max(0, numAt(kneePi, isLimiter ? 0.5 : 4));
+      const makeup = numAt(mkPi, 0);
+      const ceiling = ceilPi >= 0 ? numAt(ceilPi, -1) : undefined;
       const isExpander = compState.detect === 'Exp';
       return {
         threshold: isLimiter && ceilPi >= 0 && mkPi >= 0 ? clamp(ceiling - makeup, -48, 0) : thr,
@@ -2844,7 +2850,7 @@
       hudEl.hidden = true;
       if (thrPi >= 0) {
         commitParamEdit(track, device, thrPi, dragBeforeThr, device.params[thrPi].v,
-          device.name + ' Threshold ' + device.params[thrPi].v.toFixed(1) + ' dB', opts);
+          device.name + ' Threshold ' + numAt(thrPi, -18).toFixed(1) + ' dB', opts);
       }
     }
 
@@ -4280,7 +4286,11 @@
      Grow with its own (HX.turnaround.PRESET_SETTINGS), so the strip follows the preset too. */
   const TA_BARS = 16;
   function turnaroundWindows(device, fromBar, bars) {
-    const pv = (n, dflt) => { const p = (device.params || []).find((q) => q.n === n); return p ? p.v : dflt; };
+    const pv = (n, dflt) => {
+      const p = (device.params || []).find((q) => q && q.n === n);
+      const v = p ? Number(p.v) : NaN;
+      return Number.isFinite(v) ? v : dflt;
+    };
     const pre = HX.turnaround && HX.turnaround.PRESET_SETTINGS && HX.turnaround.PRESET_SETTINGS[Math.round(pv('Preset', 0))];
     const phrase = Math.max(1, Math.round(pre ? pre.phrase : pv('Phrase', 4)));
     const where = Math.max(1, Math.round(pre ? pre.where : pv('Where', 8)));
@@ -4780,9 +4790,10 @@
       if (!ps.length) return { avg: 0.45, spread: 0.25 };
       let sum = 0;
       ps.forEach((p) => {
-        const lo = Number.isFinite(p.min) ? p.min : 0;
-        const hi = Number.isFinite(p.max) ? p.max : 1;
-        sum += hi > lo ? clamp((Number(p.v) - lo) / (hi - lo), 0, 1) : 0.5;
+        const lo = p && Number.isFinite(p.min) ? p.min : 0;
+        const hi = p && Number.isFinite(p.max) ? p.max : 1;
+        const u = p && hi > lo ? (Number(p.v) - lo) / (hi - lo) : NaN;
+        sum += Number.isFinite(u) ? clamp(u, 0, 1) : 0.5;
       });
       const avg = sum / ps.length;
       const dsp = device._dsp || {};
@@ -5481,7 +5492,8 @@
       track,
       device,
       draw: impl.draw,
-      sync: () => { if (!destroyed && impl.sync) impl.sync(); },
+      /* one device with half-sent state must not stop the redraw of the rest of the chain */
+      sync: () => { if (!destroyed && impl.sync) { try { impl.sync(); } catch (e) { if (HX.log) HX.log('warn', 'visualizer ' + kind + ': ' + (e && e.message)); } } },
       destroy: () => {
         if (destroyed) return;
         destroyed = true;

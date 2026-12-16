@@ -1823,18 +1823,29 @@
     state.dirty = false;
   }
 
+  /* the note under the pointer now (the view may have scrolled or zoomed since the pointer last moved) */
+  function hoverNote(c) {
+    const xy = state._hoverXY;
+    if (!xy || !c) { state.hoverNoteId = null; return null; }
+    state.hoverBeat = beatOfX(xy[0]);
+    state.hoverPitch = pitchOfY(xy[1]);
+    const hit = hitTestNote(c, xy[0], xy[1]);
+    state.hoverNoteId = hit ? hit.note.noteId : null;
+    return hit ? hit.note : null;
+  }
+
   /* ── pointer interaction on the grid canvas ── */
   function bindGridPointer(cv) {
+    /* Where the pointer is, for the E key (chop the note under the pointer). Only the position is kept here: the
+       search for the note under it (every note of the clip, and the clip itself among every track's clips) is done
+       when E is pressed (hoverNote), not on every pointer move, and so also not during every step of a note drag. */
     cv.addEventListener('pointermove', (e) => {
-      const f = currentPair();
-      if (!f) return;
       const rect = cv.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
       state.hoverBeat = beatOfX(x);
       state.hoverPitch = pitchOfY(y);
-      const hit = hitTestNote(f.clip, x, y);
-      state.hoverNoteId = hit ? hit.note.noteId : null;
+      state._hoverXY = [x, y];
     });
 
     cv.addEventListener('contextmenu', (e) => {
@@ -2120,7 +2131,7 @@
       const before = cloneNotes(c.notes);
       const startX = x, startY = y;
       const mode = hit.edge === 'right' ? 'resize' : (e.altKey ? 'vel' : 'move');
-      let moved = false, last = null, lastAudPitch = hit.note.pitch;
+      let moved = false, last = null, lastAudPitch = hit.note.pitch, lastStepKey = null;
       const anchor = before.find((o) => o.noteId === hit.note.noteId) || hit.note;
       if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
 
@@ -2131,9 +2142,14 @@
         moved = true;
         const dxBeats = (mx - startX) / state.zoom;
         const dyPitch = -Math.round((my - startY) / ROW_H);
-        const next = cloneNotes(before);
         const dt = mode === 'move' ? snappedDelta(anchor.t, dxBeats, ev) : 0;
         const dl = mode === 'resize' ? snappedDelta(anchor.t + anchor.len, dxBeats, ev) : 0;
+        /* Every note of the clip is copied for each step drawn. With snap on, most pointer moves stay inside the grid
+           step and row already drawn: those copy and re-draw nothing. */
+        const stepKey = mode === 'move' ? (dt + '|' + dyPitch) : mode === 'resize' ? String(dl) : String(Math.round(-(my - startY)));
+        if (stepKey === lastStepKey && last && c.notes === last) return;
+        lastStepKey = stepKey;
+        const next = cloneNotes(before);
         next.forEach((n) => {
           if (!state.selected.has(n.noteId)) return;
           if (mode === 'move') {
@@ -2296,7 +2312,7 @@
       state.eKeyDown = true;
       const f = currentPair();
       if (!f) return;
-      const hovered = state.hoverNoteId && (f.clip.notes || []).find((n) => n.noteId === state.hoverNoteId);
+      const hovered = hoverNote(f.clip);
       if (hovered) {
         const sb = state.hoverBeat != null ? snapBeat(state.hoverBeat, e) : (hovered.t + hovered.len / 2);
         chopNoteAt([hovered], sb);
@@ -3438,15 +3454,29 @@
   }
 
   if (HX.onFrame) {
+    /* The open clip is searched for among every track's clips once and kept while it is still on its track (the
+       search used to run sixty times a second), and the playhead's style is written only when it moved. */
+    let framePair = null;
+    const framePairNow = () => {
+      const id = state.clipId || (S && S.ui && S.ui.clipId);
+      if (!id) { framePair = null; return null; }
+      const fp = framePair;
+      if (fp && fp.clip.id === id && fp.clip.kind === 'midi' && fp.track.clips && fp.track.clips.indexOf(fp.clip) >= 0) return fp;
+      framePair = currentPair();
+      return framePair;
+    };
     HX.onFrame((beat) => {
       if (!state.root || !state.root.isConnected) return;
       if (state.dirty) draw();
-      const f = currentPair();
-      if (f && state.playhead) {
+      const ph = state.playhead;
+      if (!ph) return;
+      const f = framePairNow();
+      if (f) {
         const rel = beat - f.clip.start;
-        const x = xOfBeat(rel);
-        state.playhead.style.transform = 'translateX(' + Math.round(x) + 'px)';
-        state.playhead.style.opacity = (rel >= 0 && rel <= f.clip.len) ? '1' : '0';
+        const tx = 'translateX(' + Math.round(xOfBeat(rel)) + 'px)';
+        const op = (rel >= 0 && rel <= f.clip.len) ? '1' : '0';
+        if (ph._tx !== tx) { ph._tx = tx; ph.style.transform = tx; }
+        if (ph._op !== op) { ph._op = op; ph.style.opacity = op; }
       }
     });
   }
