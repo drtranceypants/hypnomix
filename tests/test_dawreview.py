@@ -50,9 +50,13 @@ class Where(unittest.TestCase):
             self.assertEqual(DR.out_for(Path(td) / "Song (hypnomix).ardour").name, "Song (HypnoMix 2).ardour")
 
     def test_applied_ids_from_the_fix_log(self):
-        log = ("## fix run 2026-11-26 04:08\n\napproved: clips-1, order-1\n\n- clips-1: Other 1-2 s: gain dip\n"
-               "### skipped (not applied)\n\n- order-1 (all tracks) : by hand\n")
-        self.assertEqual(DR.applied_ids(log), ["clips-1"])
+        log = ("## fix run 2026-11-26 04:08\n\napproved: clips-1, rec-6, tune-GinaVox, order-1, tune-Gvox\n\n- clips-1: Other 1-2 s: gain dip\n"
+               "### tune GinaVox, take a.wav: written a (tuned).wav\n\n```\ntune ok\n```\n- tune-GinaVox: GinaVox: tuned a.wav\n"
+               "### rec-6 GinaVox 0020.wav: written to /tmp/fixed\n\n```\ndeess: ok\n```\n"
+               "- snapshot Song (HypnoMix).ardour: wired 1 repaired audio source(s)\n"
+               "### skipped (not applied)\n\n- order-1 (all tracks) : by hand\n"
+               "### FAILED (not done)\n\n- tune-Gvox: no sung notes found\n")
+        self.assertEqual(DR.applied_ids(log), ["clips-1", "rec-6", "tune-GinaVox"])
 
 
 class FakeEngine:

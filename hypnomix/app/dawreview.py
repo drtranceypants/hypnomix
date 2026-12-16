@@ -711,16 +711,28 @@ def handling(f, ardour=True, names=None):
 
 
 def applied_ids(log):
-    """Finding ids a fix run wrote, from fix-log.md: the "- ID: ..." lines before a run's first ### section."""
-    out, head = set(), False
+    """Finding ids a fix run wrote, from fix-log.md: the "- ID: ..." lines outside skipped/failed/code
+    sections, plus audio-repair sections headed "### ID <file>: written to ..."."""
+    out, in_run, skip_sec, in_code = set(), False, False, False
     for line in (log or "").splitlines():
+        s = line.strip()
+        if s.startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
         if line.startswith("## fix run"):
-            head = True
+            in_run, skip_sec = True, False
         elif line.startswith("###"):
-            head = False
-        elif head:
-            m = re.match(r"- ([\w.-]+): ", line)
-            if m:
+            low = line.lower()
+            skip_sec = any(k in low for k in ("skipped", "not applied", "failed", "left as performed"))
+            if in_run and not skip_sec:
+                m = re.match(r"^### ([\w.:-]+)\s+.*:\s+written\b", line)
+                if m and m.group(1).lower() != "tune":
+                    out.add(m.group(1))
+        elif in_run and not skip_sec:
+            m = re.match(r"- ([\w.:-]+): ", line)
+            if m and m.group(1).lower() != "snapshot":
                 out.add(m.group(1))
     return sorted(out)
 
@@ -756,6 +768,11 @@ def _carry_live_review_to_snapshot(srv, src_dir, out_session):
             raw = atomic.load_json(src_dir / fn, None, warn=False)
             if isinstance(raw, dict):
                 atomic.write_json(dst_dir / fn, dict(raw, **{key: str(out_session)}))
+        # Copy fix-log.md AFTER writing findings.json so its mtime >= findings.json's mtime
+        # (only when the source fix-log itself is current for the source scan).
+        src_fl, src_fi = src_dir / "fix-log.md", src_dir / "findings.json"
+        if src_fl.is_file() and (not src_fi.is_file() or src_fl.stat().st_mtime >= src_fi.stat().st_mtime):
+            shutil.copyfile(src_fl, dst_dir / "fix-log.md")
     except Exception:
         pass
 
@@ -1587,7 +1604,10 @@ def handle_post(srv, path, body):
 
                     if approved_live_ids:
                         _flush_live_session()
-                    steps = [("Writing a new snapshot", argv, True)]
+                    # When live fixes are also being saved, step 1 stays optional so a partial-failure
+                    # exit code (e.g. 1 skipped tune take after wiring 26 repaired recordings) still runs
+                    # _ensure_snapshot_written to carry live-applied review state into the new snapshot.
+                    steps = [("Writing a new snapshot", argv, not approved_live_ids)]
                     if approved_live_ids:
                         steps.append(("Finalizing snapshot", _ensure_snapshot_written, True))
                     srv.run_job("fix", f"Applying approved fixes: {source.name}", steps, d, [source.parent])

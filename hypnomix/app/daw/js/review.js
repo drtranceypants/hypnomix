@@ -1519,6 +1519,27 @@
   /* what Apply acts on: approved fixes it can write (region and mixer edits) or make (repaired recordings) */
   const appliable = (f) => decOf(f) === 'approve' && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file');
   function approvedN() { return list().filter(appliable).length; }
+  function parseFailedItems(lines) {
+    const items = [], failedIds = new Set();
+    let inFail = false;
+    (lines || []).forEach((raw) => {
+      const s = String(raw || '').trim();
+      if (/^FAILED \(not done\):?$/i.test(s)) { inFail = true; return; }
+      if (inFail) {
+        if (s.startsWith('- ')) {
+          const item = s.slice(2).trim();
+          if (item) {
+            items.push(item);
+            const m = item.match(/^([\w.:-]+):\s/);
+            if (m) failedIds.add(m[1]);
+          }
+        } else if (s) {
+          inFail = false;
+        }
+      }
+    });
+    return { items, failedIds };
+  }
   async function apply(opts) {
     if (R.busy || !R.data) return;                    /* a second click (or Enter) while the first is still being sent */
     const staleOk = !opts || opts.stale_ok !== false;
@@ -1532,16 +1553,26 @@
       follow(r.job, async (ok) => {
         if (!R.data || R.data.dir !== dir) return draw();   /* another session was opened while it ran: its findings are not these */
         const wroteSnap = R.log.some((l) => /^check\s+structure OK/.test(l));
-        const wroteFilesOnly = ok && !wroteSnap && R.log.some((l) => /only the repaired copies above were written|^history:\s+v\d+/.test(l));
-        if (!ok || (!wroteSnap && !wroteFilesOnly)) { R.err = (ok ? 'Nothing was written: ' : 'Apply failed: ') + (R.log.filter((l) => l.trim()).slice(-3).join(' · ') || 'see the log'); return draw(); }
-        ids.forEach((id) => (R.applied[id] = true));
+        const wroteFilesOnly = !wroteSnap && R.log.some((l) => /only the repaired copies above were written|^history:\s+v\d+/.test(l));
+        const { items: failedItems, failedIds } = parseFailedItems(R.log);
+        if (!wroteSnap && !wroteFilesOnly) {
+          const reason = failedItems.join(' · ') || (R.job && R.job.reason) || R.log.filter((l) => l.trim()).slice(-3).join(' · ') || 'see the log';
+          R.err = (ok ? 'Nothing was written: ' : 'Apply failed: ') + reason;
+          return draw();
+        }
+        ids.forEach((id) => { if (!failedIds.has(id)) R.applied[id] = true; });
         R.liveSnapSaved = true;
+        const snapName = r.out.split(/[\\/]/).pop().replace(/\.ardour$/, '');
         if (wroteSnap) {
           R.lastOut = r.out; R.confirm = 'open';
           if (HX.refreshSnapshots) HX.refreshSnapshots().catch(() => {});   // the new snapshot file is in the folder: the Snapshots list says so
-          HX.toast('Saved snapshot ' + r.out.split(/[\\/]/).pop().replace(/\.ardour$/, ''), 3400);
+          HX.toast('Saved snapshot ' + snapName + (failedItems.length ? ' (' + failedItems.length + ' skipped)' : ''), 4000);
         } else {
-          HX.toast('Applied ' + (ids.length || 'approved') + ' audio repair' + (ids.length === 1 ? '' : 's'), 3400);
+          const okCount = ids.filter((id) => !failedIds.has(id)).length;
+          HX.toast('Applied ' + (okCount || 'approved') + ' audio repair' + (okCount === 1 ? '' : 's') + (failedItems.length ? ' (' + failedItems.length + ' skipped)' : ''), 4000);
+        }
+        if (failedItems.length) {
+          R.err = 'Snapshot saved, but ' + failedItems.length + ' fix' + (failedItems.length === 1 ? '' : 'es') + ' could not be applied: ' + failedItems.join(' · ');
         }
         HX.emit('review', { what: 'applied' });
         await loadFindings(dir).catch(() => {});

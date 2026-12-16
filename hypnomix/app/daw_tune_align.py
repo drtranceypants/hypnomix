@@ -302,7 +302,7 @@ def _body_std_cents(body):
 
 
 _MIXED_VOCAL_BUS_RE = __import__("re").compile(
-    r"(?:vocal\s*bus|vox[\s_-]*bus|vocals?[\s_&+-]+harmon(?:y|ies)|vox[\s_-]*harm|lead[\s_&+-]+harmon(?:y|ies)|full[\s_-]*vocals?[\s_-]*harmon(?:y|ies))",
+    r"(?:vocal\s*bus|vox[\s_-]*bus|vocals?[\s_&+-]+harmon(?:y|ies)|vox[\s_-]*[+&][\s_-]*harm|vox[\s_-]+harmon(?:y|ies)[\s_-]*(?:bus|mix|stem|full)|(?:all|full)[\s_-]*vox[\s_-]*harm|lead[\s_&+-]+harmon(?:y|ies)|full[\s_-]*vocals?[\s_-]*harmon(?:y|ies))",
     __import__("re").I,
 )
 

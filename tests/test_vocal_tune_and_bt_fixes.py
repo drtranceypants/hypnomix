@@ -36,6 +36,8 @@ class TestVocalTuneAndBtFixes(unittest.TestCase):
         self.assertIsNotNone(DTA.mixed_vocal_bus_warning("V2_15_Lead_Harmony_Vocals_b25.wav"))
         self.assertIsNone(DTA.mixed_vocal_bus_warning("01 Lead Vocal (Clean)"))
         self.assertIsNone(DTA.mixed_vocal_bus_warning("Demo ref Lead Vocal CLEAN.wav"))
+        self.assertIsNone(DTA.mixed_vocal_bus_warning("Gvoxharmony"))
+        self.assertIsNone(DTA.mixed_vocal_bus_warning("Vox Harmony 1"))
 
     def test_slide_std_guard_treats_wide_glides_as_alone(self):
         body = np.linspace(50.0, 53.5, 40)
