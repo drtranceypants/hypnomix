@@ -94,10 +94,13 @@ class Recommendations(Base):
         for p in every:
             self.assertLessEqual(len(p["why"]), 152)
 
-    def test_other_scan_modes_carry_no_checklist(self):
-        (self.d / "daw-session.json").write_text(json.dumps(dict(session=str(self.sess), when=1, scan_mode="mastering")),
-                                                 encoding="utf-8")
-        self.assertNotIn("recommendations", DR.handle_get(SV, "/api/dawreview/findings", {"dir": str(self.d)})[1])
+    def test_a_full_review_carries_the_checklist_too(self):
+        for mode in ("mastering", "quick"):
+            (self.d / "daw-session.json").write_text(json.dumps(dict(session=str(self.sess), when=1, scan_mode=mode)),
+                                                     encoding="utf-8")
+            r = DR.handle_get(SV, "/api/dawreview/findings", {"dir": str(self.d)})[1]
+            self.assertEqual(r["scan_mode"], mode)
+            self.assertGreater(r["recommendations"]["count"], 0)
 
     def test_a_plug_in_already_on_the_track_is_not_offered(self):
         text = self.sess.read_text(encoding="utf-8")
@@ -132,11 +135,278 @@ class Recommendations(Base):
         for job, e in RC.CATALOGUE.items():
             self.assertRegex(e["pid"], r"^lv2:urn:(hypnomix|ardour):")
             self.assertIn(job, RC.ORDER)
+        for job, e in RC.NATIVE.items():
+            self.assertIn(job, RC.ORDER)
+            self.assertNotIn("pid", e)                      # a native plug-in's id comes from the engine, not from here
 
     def test_an_unreadable_session_gives_an_empty_list_not_an_error(self):
         self.sess.write_text("not xml", encoding="utf-8")
         r = RC.recommendations(SV, self.d, str(self.sess))
         self.assertEqual((r["tracks"], r["master"], r["count"]), ([], None, 0))
+
+
+NATIVE_LIST = [dict(pluginId="vst3:aaa", uniqueId="aaa", type="vst3", name="HypnoChannel"),
+               dict(pluginId="clap:com.hypnomix.channel", uniqueId="com.hypnomix.channel", type="clap", name="HypnoChannel"),
+               dict(pluginId="clap:com.hypnomix.vocal", uniqueId="com.hypnomix.vocal", type="clap", name="HypnoVocal"),
+               dict(pluginId="clap:com.hypnomix.master", uniqueId="com.hypnomix.master", type="clap", name="HypnoMaster")]
+
+
+EXTRA_LIST = [dict(pluginId="lv2:urn:hypnomix:eq8", uniqueId="urn:hypnomix:eq8", type="lv2", name="HypnoMix EQ Eight"),
+              dict(pluginId="lv2:urn:hypnomix:drumbuss", uniqueId="urn:hypnomix:drumbuss", type="lv2", name="HypnoMix Drum Buss"),
+              dict(pluginId="lv2:urn:hypnomix:multiband", uniqueId="urn:hypnomix:multiband", type="lv2", name="HypnoMix Multiband"),
+              dict(pluginId="clap:com.hypnomix.balance", uniqueId="com.hypnomix.balance", type="clap", name="HypnoBalance"),
+              dict(pluginId="clap:com.hypnomix.harmony", uniqueId="com.hypnomix.harmony", type="clap", name="HypnoHarmony"),
+              # instruments and creative effects: installed, but never offered
+              dict(pluginId="clap:com.hypnomix.bass", uniqueId="com.hypnomix.bass", type="clap", name="HypnoBass"),
+              dict(pluginId="clap:com.hypnomix.jam", uniqueId="com.hypnomix.jam", type="clap", name="HypnoJam"),
+              dict(pluginId="clap:com.hypnomix.board", uniqueId="com.hypnomix.board", type="clap", name="HypnoBoard"),
+              dict(pluginId="clap:com.hypnomix.hypnotizer", uniqueId="com.hypnomix.hypnotizer", type="clap", name="The Hypnotizer"),
+              dict(pluginId="lv2:urn:hypnomix:vocoder", uniqueId="urn:hypnomix:vocoder", type="lv2", name="HypnoMix Vocoder"),
+              dict(pluginId="lv2:urn:hypnomix:shifter", uniqueId="urn:hypnomix:shifter", type="lv2", name="HypnoMix Shifter")]
+CREATIVE = {"hypnobass", "hypnojam", "hypnoboard", "hypnotizer", "hypnomix-vocoder", "hypnomix-shifter"}
+
+
+def with_natives(eng, plugs=NATIVE_LIST):
+    """The fake engine now lists these plug-ins as installed; adding one by id puts its id in the chain."""
+    real = eng.call
+
+    def call(method, params=None, timeout=8.0):
+        if params["name"] == "plugin_list_available":
+            eng.calls.append(("plugin_list_available", params.get("arguments", {})))
+            return {"structuredContent": dict(plugins=list(plugs))}
+        return real(method, params, timeout)
+    eng.call = call
+
+
+def all_plugins(r):
+    return {c["track"]: {p["id"]: p for p in c["plugins"]} for c in r["tracks"] + ([r["master"]] if r["master"] else [])}
+
+
+class NativePlugins(Base):
+    def test_nothing_native_is_offered_when_the_engine_does_not_list_it(self):
+        with_natives(self.eng, [])
+        every = {i for c in all_plugins(self.recs()).values() for i in c}
+        self.assertFalse({"hypnochannel", "hypnovocal", "hypnomaster"} & every)
+
+    def test_only_the_installed_ones_are_offered(self):
+        with_natives(self.eng, [NATIVE_LIST[2]])               # just HypnoVocal
+        r = all_plugins(self.recs())
+        self.assertIn("hypnovocal", r["Harm"])
+        self.assertNotIn("hypnochannel", r["Keys"] if "Keys" in r else {})
+        self.assertNotIn("hypnomaster", r["Main"])
+
+    def test_strip_on_instruments_vocal_on_vocals_and_the_stock_ones_it_replaces_are_left_out(self):
+        with_natives(self.eng)
+        r = all_plugins(self.recs())
+        self.assertEqual(set(r["Bass"]), {"hypnochannel", "hypnomix-saturator"})     # the stock compressor is not stacked on top
+        self.assertEqual(set(r["Drums"]), {"hypnochannel", "hypnomix-saturator"})    # a track with no other need still gets the strip
+        self.assertFalse(r["Drums"]["hypnomix-saturator"]["checked"])                # the drum saturator starts unticked
+        self.assertEqual(set(r["Harm"]), {"hypnovocal"})       # no stock compressor / de-esser either
+        self.assertTrue(r["Bass"]["hypnochannel"]["checked"] and r["Harm"]["hypnovocal"]["checked"])
+        self.assertIn("hypnomaster", r["Main"])
+        order = [p["job"] for p in self.recs()["master"]["plugins"]]
+        self.assertEqual(order[-1], "limiter")                  # the ceiling stays last
+        self.assertLess(order.index("master"), order.index("limiter"))
+
+    def test_hypnomaster_is_unticked_by_default_and_a_tick_is_kept(self):
+        with_natives(self.eng)
+        hm = all_plugins(self.recs())["Main"]["hypnomaster"]
+        self.assertFalse(hm["checked"])
+        self.assertIs(hm["default"], False)
+        self.assertIn("Optional", hm["why"])
+        self.post("recs_save", unchecked=[], ticked=[dict(track="Main", id="hypnomaster")])
+        self.assertTrue(all_plugins(self.recs())["Main"]["hypnomaster"]["checked"])
+        self.post("recs_save", unchecked=[dict(track="Bass", id="hypnochannel")])     # no `ticked`: the kept tick stays
+        self.assertTrue(all_plugins(self.recs())["Main"]["hypnomaster"]["checked"])
+        self.post("recs_save", unchecked=[], ticked=[])
+        self.assertFalse(all_plugins(self.recs())["Main"]["hypnomaster"]["checked"])
+
+    def test_apply_adds_the_engines_id_and_leaves_an_unticked_hypnomaster_out(self):
+        with_natives(self.eng)
+        out = self.post("recs_apply")
+        ids = {(a["track"], a["id"]) for a in out["added"]}
+        self.assertIn(("Bass", "hypnochannel"), ids)
+        self.assertIn(("Harm", "hypnovocal"), ids)
+        self.assertNotIn(("Main", "hypnomaster"), ids)
+        self.assertEqual(self.eng.plugins["t-bass"], [("com.hypnomix.channel",) * 2, ("urn:hypnomix:saturator",) * 2])   # the CLAP, not the VST3
+        self.assertEqual(self.eng.plugins["t-harm"], [("com.hypnomix.vocal",) * 2])
+        self.assertEqual([n for n, _ in self.eng.plugins["t-master"]], ["urn:hypnomix:limiter"])
+
+    def test_a_ticked_hypnomaster_goes_in_instead_of_the_stock_limiter(self):
+        with_natives(self.eng)
+        self.post("recs_apply", unchecked=[], ticked=[dict(track="Main", id="hypnomaster")])
+        self.assertEqual([n for n, _ in self.eng.plugins["t-master"]], ["com.hypnomix.master"])      # one limiter stage only
+
+    def test_with_no_engine_the_installed_bundles_decide(self):
+        self.eng.connected = lambda: False
+        r = RC.native_installed(self.eng)
+        self.assertEqual(r, {})
+        (self.home / "Library" / "Audio" / "Plug-Ins" / "CLAP").mkdir(parents=True)
+        (self.home / "Library" / "Audio" / "Plug-Ins" / "CLAP" / "HypnoChannel.clap").mkdir()
+        self.assertEqual(RC.native_installed(self.eng), {"HypnoChannel": ""})
+        self.assertIn("hypnochannel", all_plugins(self.recs())["Bass"])           # offered, id found at Apply time
+        self.assertNotIn("hypnovocal", all_plugins(self.recs())["Harm"])
+
+    def test_a_native_with_no_engine_id_is_left_out_by_apply_not_guessed(self):
+        (self.home / "Library" / "Audio" / "Plug-Ins" / "CLAP").mkdir(parents=True)
+        (self.home / "Library" / "Audio" / "Plug-Ins" / "CLAP" / "HypnoChannel.clap").mkdir()
+        out = self.post("recs_apply")                          # the engine lists nothing, the bundle is on disk
+        self.assertTrue(any(s["id"] == "hypnochannel" and "not installed in the engine" in s["reason"] for s in out["skipped"]))
+        self.assertFalse([n for n, _ in self.eng.plugins["t-bass"] if "channel" in n.lower()])
+
+    def test_undo_takes_the_native_ones_away_too(self):
+        with_natives(self.eng)
+        self.post("recs_apply")
+        self.post("recs_undo")
+        self.assertEqual(sum(len(v) for v in self.eng.plugins.values()), 0)
+
+
+class RoleChains(Base):
+    """The in-house chain of each role (ROLE_CHAINS), installed ones only, stock ones as the fallback."""
+
+    def chain(self, track):
+        return [p["id"] for p in all_plugins(self.recs()).get(track, {}).values()]
+
+    def test_the_chain_per_role_in_signal_order(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)
+        r = all_plugins(self.recs())
+        self.assertEqual(list(r["Harm"]), ["hypnovocal"])                                 # harmony part: no HypnoHarmony (lead only)
+        self.assertEqual(list(r["Drums"]), ["hypnochannel", "hypnomix-saturator", "hypnomix-drumbuss"])   # kick/snare/drum bus get the buss
+        self.assertEqual(list(r["Bass"]), ["hypnochannel", "hypnomix-saturator"])       # multiband only with a low-end finding
+        self.assertEqual(list(r["Keys"]), ["hypnochannel", "hypnomix-saturator"])                              # HypnoChannel present: no EQ Eight
+        self.assertEqual(list(r["Main"])[0], "hypnobalance")                             # the meter first, the ceiling last
+        self.assertEqual(list(r["Main"])[-1], "hypnomix-limiter")
+        self.assertLess(list(r["Main"]).index("hypnomix-multiband"), list(r["Main"]).index("hypnomaster"))
+        for tr in r.values():
+            for p in tr.values():
+                self.assertTrue(p["why"].strip())                                         # every one says why
+
+    def test_a_low_end_finding_adds_the_multiband_on_bass_and_a_tonal_one_ticks_it_on_main(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)
+        self.assertFalse(all_plugins(self.recs())["Main"]["hypnomix-multiband"]["checked"])
+        (self.d / "findings.json").write_text(json.dumps({"set": str(self.sess), "notes": [], "findings": [
+            dict(id="1", track="Bass", tool="qc", problem="Muddy low end builds up"),
+            dict(id="2", track="Main", tool="qc", problem="The tonal balance tilts bright")]}), encoding="utf-8")
+        r = all_plugins(self.recs())
+        self.assertIn("hypnomix-multiband", r["Bass"])
+        self.assertTrue(r["Bass"]["hypnomix-multiband"]["checked"])
+        self.assertTrue(r["Main"]["hypnomix-multiband"]["checked"])
+
+    def test_hypnoharmony_is_for_a_lead_vocal_and_never_ticked(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)
+        text = self.sess.read_text(encoding="utf-8").replace('name="Keys"', 'name="Lead Vox"', 1)
+        self.sess.write_text(text, encoding="utf-8")
+        r = all_plugins(self.recs())
+        self.assertEqual(list(r["Lead Vox"]), ["hypnovocal", "hypnoharmony"])
+        self.assertFalse(r["Lead Vox"]["hypnoharmony"]["checked"])
+        self.assertNotIn("hypnoharmony", r["Harm"])
+        step = next(x for x in RC.ROLE_CHAINS["vocal"] if x["job"] == "harmony")
+        self.assertEqual((step["only"], step["on"]), ("lead vocal", False))
+
+    def test_no_double_limiter_on_main(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)
+        m = all_plugins(self.recs())["Main"]
+        self.assertTrue(m["hypnomix-limiter"]["checked"] and not m["hypnomaster"]["checked"])
+        self.post("recs_save", unchecked=[], ticked=[dict(track="Main", id="hypnomaster")])
+        m = all_plugins(self.recs())["Main"]
+        self.assertTrue(m["hypnomaster"]["checked"])
+        self.assertFalse(m["hypnomix-limiter"]["checked"])
+        self.assertIn("only one limiter", m["hypnomix-limiter"]["why"])
+        self.assertEqual(sum(1 for p in m.values() if p["checked"] and p["job"] in ("limiter", "master")), 1)
+
+    def test_creative_plug_ins_and_instruments_are_never_offered(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)
+        every = {i for c in all_plugins(self.recs()).values() for i in c}
+        self.assertFalse(CREATIVE & every)
+        offered = [p for c in all_plugins(self.recs()).values() for p in c.values()]
+        creative_jobs = [p for p in offered if p["job"] == "harmony"]
+        self.assertTrue(all(not p["checked"] for p in creative_jobs))
+
+    def test_stock_eq_and_compressor_are_the_fallback_when_nothing_in_house_is_installed(self):
+        with_natives(self.eng, [])
+        r = all_plugins(self.recs())
+        self.assertIn("studio-compressor", r["Bass"])
+        self.assertIn("studio-compressor", r["Harm"])
+        self.assertIn("hypnomix-deesser", r["Harm"])
+        self.assertNotIn("hypnochannel", r["Bass"])
+
+    def test_the_in_house_eq_replaces_the_stock_one_when_there_is_no_strip(self):
+        with_natives(self.eng, [EXTRA_LIST[0]])                     # only EQ Eight installed
+        (self.d / "findings.json").write_text(json.dumps({"set": str(self.sess), "notes": [], "findings": [
+            dict(id="x-2", tool="devices", kind="rumble", track="Keys", severity="medium", problem="rumble below 40 Hz",
+                 fix="", applies="info")]}), encoding="utf-8")
+        r = all_plugins(self.recs())
+        self.assertIn("hypnomix-eq8", r["Keys"])
+        self.assertNotIn("studio-eq", r["Keys"])
+
+    def test_apply_adds_the_in_house_lv2_by_the_engines_own_id(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)
+        self.post("recs_apply")
+        self.assertIn(("urn:hypnomix:drumbuss",) * 2, self.eng.plugins["t-drums"])
+        self.assertEqual([n for n, _ in self.eng.plugins["t-drums"]][0], "com.hypnomix.channel")
+
+
+class ABTwins(Base):
+    """A track marked as the original (A) copy of an A/B pair never gets a recommendation or a plug-in."""
+
+    def mark_bass_as_twin(self):
+        text = self.sess.read_text(encoding="utf-8")
+        text = text.replace('<Route version="7003" id="400" name="Bass"', '<Route version="7003" id="400" name="Bass" hypnomix-ab="A" hypnomix-ab-of="999"', 1)
+        self.sess.write_text(text, encoding="utf-8")
+
+    def test_twins_get_no_card(self):
+        with_natives(self.eng)
+        self.assertIn("Bass", all_plugins(self.recs()))
+        self.mark_bass_as_twin()
+        r = all_plugins(self.recs())
+        self.assertNotIn("Bass", r)
+        self.assertIn("Harm", r)
+
+    def test_apply_never_adds_to_a_twin_even_if_the_page_sends_a_stale_list(self):
+        with_natives(self.eng)
+        self.mark_bass_as_twin()
+        out = self.post("recs_apply")
+        self.assertEqual(self.eng.plugins["t-bass"], [])
+        self.assertTrue(self.eng.plugins["t-harm"])
+        self.assertFalse([a for a in out["added"] if a["track"] == "Bass"])
+
+    def test_the_pairs_file_marks_twins_too(self):
+        from hypnomix.project import ardour_ab as AB
+        AB.pairs_path(self.sess).write_text(json.dumps({"pairs": [dict(b_id="1", b_name="Keys", a_id="2", a_name="Bass")]}), encoding="utf-8")
+        self.assertEqual(RC.ab_twins(self.sess), {"bass"})
+        self.assertNotIn("Bass", all_plugins(self.recs()))
+
+    def test_a_stale_card_for_an_a_copy_is_skipped_by_name_in_the_engine(self):
+        """Even with no marker file: "<track> (A)" next to "<track>" in the engine is a twin."""
+        with_natives(self.eng)
+        real = self.eng.call
+
+        def call(method, params=None, timeout=8.0):
+            r = real(method, params, timeout)
+            if params["name"] == "tracks_list":
+                r["structuredContent"]["tracks"].append(dict(id="t-bass-a", name="Bass (A)"))
+                self.eng.plugins["t-bass-a"] = []
+            return r
+        self.eng.call = call
+        self.post("recs_apply")
+        self.assertEqual(self.eng.plugins["t-bass-a"], [])
+
+
+class ApplyAllJoinsRecs(Base):
+    def test_the_review_page_runs_the_recs_from_apply_all(self):
+        js = (Path(DR.__file__).parent / "daw" / "js" / "review.js").read_text(encoding="utf-8")
+        i = js.index("async function applyAll()")
+        body = js[i:js.index("async function openSnap", i)]
+        self.assertIn("HX.reviewRecs.applyQuiet(R.data)", body)
+        self.assertLess(body.index("apply_live"), body.index("applyQuiet"))      # after the fixes, before the snapshot is saved
+        self.assertLess(body.index("applyQuiet"), body.index("quickSnapshot"))
+
+    def test_the_server_side_of_it_is_the_same_apply_with_a_backup_snapshot_and_undo(self):
+        with_natives(self.eng)
+        out = self.post("recs_apply", unchecked=[], ticked=[])
+        self.assertTrue(out["snapshot"] and out["applied"])
+        self.assertEqual([n for n, _ in self.eng.calls if n == "session_quick_snapshot"], ["session_quick_snapshot"])
+        self.assertGreater(self.post("recs_undo")["undone"], 0)
 
 
 class Persistence(Base):
@@ -159,9 +429,10 @@ class ApplyAndUndo(Base):
     def test_apply_adds_only_the_ticked_ones_in_signal_order_after_a_snapshot(self):
         self.post("recs_save", unchecked=[dict(track="Harm", id="hypnomix-deesser")])
         out = self.post("recs_apply")
-        self.assertEqual(self.eng.calls[0][0], "session_quick_snapshot")
+        calls = [c for c in self.eng.calls if c[0] != "plugin_list_available"]      # a read of what is installed comes first
+        self.assertEqual(calls[0][0], "session_quick_snapshot")
         self.assertIs(out["snapshot"], True)
-        self.assertEqual(self.eng.calls[0][1].get("switchToSnapshot"), False)
+        self.assertEqual(calls[0][1].get("switchToSnapshot"), False)
         added = {(a["track"], a["id"]) for a in out["added"]}
         self.assertIn(("Harm", "studio-compressor"), added)
         self.assertNotIn(("Harm", "hypnomix-deesser"), added)
@@ -217,7 +488,7 @@ class ApplyAndUndo(Base):
         every = [dict(track=c["track"], id=p["id"]) for c in self.recs()["tracks"] + [self.recs()["master"]] for p in c["plugins"]]
         out = self.post("recs_apply", unchecked=every)
         self.assertEqual(out["added"], [])
-        self.assertEqual([n for n, _ in self.eng.calls if n.startswith("plugin_")], [])
+        self.assertEqual([n for n, _ in self.eng.calls if n.startswith("plugin_") and n != "plugin_list_available"], [])
         self.assertFalse((self.d / "recs-applied.json").exists())
 
     def test_an_engine_that_is_off_is_a_plain_error(self):

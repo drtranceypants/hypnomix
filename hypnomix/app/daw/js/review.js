@@ -1666,6 +1666,7 @@
       curLiveReady = list().filter((f) => inScope(f) && decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
       curOffline = list().filter((f) => inScope(f) && appliable(f) && !canApplyLive(f));
     }
+    const recsN = HX.reviewRecs ? HX.reviewRecs.pending(R.data) : 0;
     const dirtyApprovedIds = curLiveReady.filter((f) => R.amounts[f.id] != null && !(justApproved && justApproved.has(f.id))).map((f) => f.id);   /* the ones approved a moment ago were sent with their amounts already */
     if (dirtyApprovedIds.length) {
       await decideBatch(dirtyApprovedIds, 'approve', 'perItem', false);
@@ -1685,6 +1686,14 @@
           refreshEngineAfterLive(tracks);
         }
         markers();
+      }
+      let recsAdded = 0;                 /* the ticked Recommended plug-ins go in with the fixes (own snapshot + Undo in the card) */
+      if (recsN && HX.reviewRecs) {
+        try {
+          const rr = await HX.reviewRecs.applyQuiet(R.data);
+          recsAdded = (rr.added || []).length;
+          if ((rr.skipped || []).length) R.err = (R.err ? R.err + ' · ' : '') + rr.skipped.length + ' plug-in' + (rr.skipped.length === 1 ? '' : 's') + ' left out: ' + (rr.skipped[0].reason || '');
+        } catch (e) { R.err = 'Could not add the recommended plug-ins: ' + e.message; }
       }
       const remOffline = list().filter((f) => inScope(f) && appliable(f));
       const protectedApprovedOffline = list().filter((f) => _rpIsProtected(f) && appliable(f));
@@ -1710,7 +1719,7 @@
       R.liveSnapSaved = true;
       if (HX.refreshSnapshots) await HX.refreshSnapshots().catch(() => {});
       const totalDone = appliedLiveN || Object.keys(R.liveApplied || {}).length;
-      HX.toast('Applied ' + totalDone + ' fix' + (totalDone === 1 ? '' : 'es') + ' & saved snapshot', 3400);
+      HX.toast('Applied ' + totalDone + ' fix' + (totalDone === 1 ? '' : 'es') + (recsAdded ? ' and ' + recsAdded + ' plug-in' + (recsAdded === 1 ? '' : 's') : '') + ' & saved snapshot', 3400);
       HX.emit('review', { what: 'applied', live: true });
     } catch (e) {
       R.err = e.message;
@@ -2120,11 +2129,12 @@
     const actionableApproved = liveReady.length + offlineOnly.length;
     /* what Apply All approves by itself: fixes with no decision yet (a rejected or noted one stays as you left it) */
     const applyAllOpen = fixableOpen.filter((f) => !decOf(f));
-    const applyAllCount = actionableApproved > 0
+    const recsPending = HX.reviewRecs ? HX.reviewRecs.pending(R.data) : 0;    /* the ticked Recommended plug-ins: Apply All adds them too */
+    const applyAllCount = recsPending + (actionableApproved > 0
       ? actionableApproved
       : (applyAllOpen.length > 0 && liveAppliedCount === 0
         ? applyAllOpen.length
-        : (liveAppliedCount > 0 && !R.liveSnapSaved ? liveAppliedCount : 0));
+        : (liveAppliedCount > 0 && !R.liveSnapSaved ? liveAppliedCount : 0)));
     const snapCount = nApp || liveAppliedCount;
     const applyWhy = (!applyAllCount && L.length) ? applyAllWhy(L) : '';
     const nOpen = count('open'), nApproved = count('approved'), nChanged = count('changed'), nSkipped = count('skipped'), nApplied = count('applied');

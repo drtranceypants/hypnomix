@@ -11,6 +11,12 @@ clear before Apply puts the rest into the open HypnoMix Studio session (hypnomix
                                     (recs-applied.json) so one click takes all of them away again
   undo(srv, body)                   removes what the last Apply added
 
+The HypnoMix plug-ins built from native/ (HypnoChannel on instruments, HypnoVocal on vocals, HypnoMaster on Main) are
+offered too, but only when the engine lists them as installed (or, with no engine running, when their bundle is in
+the Plug-Ins folders). Where the Hypno strip is offered the stock EQ/compressor/de-esser for that track are not
+(no stacking). HypnoMaster starts unticked. A track carrying the A/B twin marker (hypnomix-ab="A") never gets
+anything: only the fixed (B) tracks do.
+
 Only HypnoMix's own plug-ins and the ones HypnoMix Studio ships with are offered: the advice comes from
 hypnomix/session/plugrecs.py (what each track's role and the scan call for, minus what a switched-on device on the
 track already does), and each open job is answered with the in-house plug-in that does it. Nothing here touches the
@@ -20,7 +26,7 @@ import re
 import time
 from pathlib import Path
 
-STATE_FILE = "recs-state.json"            # {"unchecked": [{"track": ..., "id": ...}]}
+STATE_FILE = "recs-state.json"            # {"unchecked": [{"track": ..., "id": ...}], "ticked": [...] (the ones that start cleared)}
 APPLIED_FILE = "recs-applied.json"        # what the last Apply added, with the steps that undo it
 
 # job -> the in-house plug-in that answers it. `pid` is the id the engine adds it by; `match` finds one already on a
@@ -42,7 +48,56 @@ CATALOGUE = {
 # What the engine ships was checked in its LV2 sources (hx-saturator, hx-utility, hx-deess, hx-limiter, hx-multiband,
 # hx-filter, hx-chorus, hx-reverb, ...). There is no insertable de-hiss, smooth or Entrancer there (those are tools or
 # a Live device), so a hiss finding stays advice in the report and is not offered as a ticked plug-in.
-ORDER = ("eq", "saturator", "compressor", "deess", "utility", "limiter")          # the signal flow: tone, level, S sounds, then the ceiling
+# The in-house plug-ins that are offered only when installed (engine id from the engine's own list). `bundle` is the
+# file name of a plug-in built from native/ (native/plugins.json) or, for the engine's own LV2 ones, the `uid`.
+# `covers` are the stock jobs it already does (left out of that track's card); `default_on` False: the tick starts cleared.
+# Never offered at all (instruments or creative effects): HypnoBass, HypnoJam, HypnoBoard, The Hypnotizer, synths,
+# samplers, looper, vocoder, shifter, tuner.
+NATIVE = {
+    "strip": dict(id="hypnochannel", name="HypnoChannel", bundle="HypnoChannel", match=("hypnochannel",),
+                  covers=("eq", "compressor"), default_on=True),
+    "vocal": dict(id="hypnovocal", name="HypnoVocal", bundle="HypnoVocal", match=("hypnovocal",),
+                  covers=("eq", "compressor", "deess"), default_on=True),
+    "harmony": dict(id="hypnoharmony", name="HypnoHarmony", bundle="HypnoHarmony", match=("hypnoharmony",),
+                    covers=(), default_on=False),
+    "meter": dict(id="hypnobalance", name="HypnoBalance", bundle="HypnoBalance", match=("hypnobalance",),
+                  covers=(), default_on=True),
+    "master": dict(id="hypnomaster", name="HypnoMaster", bundle="HypnoMaster", match=("hypnomaster",),
+                   covers=(), default_on=False),
+    "eq8": dict(id="hypnomix-eq8", name="HypnoMix EQ Eight", bundle="urn:hypnomix:eq8", uid="urn:hypnomix:eq8",
+                match=("eq eight", "hypnomix eq8", "urn:hypnomix:eq8"), covers=("eq",), default_on=True),
+    "drumbuss": dict(id="hypnomix-drumbuss", name="HypnoMix Drum Buss", bundle="urn:hypnomix:drumbuss", uid="urn:hypnomix:drumbuss",
+                     match=("drum buss", "drumbuss"), covers=(), default_on=True),
+    "multiband": dict(id="hypnomix-multiband", name="HypnoMix Multiband", bundle="urn:hypnomix:multiband", uid="urn:hypnomix:multiband",
+                      match=("hypnomix multiband", "hx-multiband", "urn:hypnomix:multiband"), covers=(), default_on=True),
+}
+ORDER = ("meter", "strip", "vocal", "eq8", "eq", "saturator", "compressor", "deess", "drumbuss", "multiband", "utility",
+         "harmony", "master", "limiter")      # the signal flow: meter, strip, tone, level, S sounds, then the ceiling last
+LOW_END = re.compile(r"low.?end|\bbass\b|\bsub\b|mud|boom|rumble|\bboxy\b|\blows?\b", re.I)
+TONAL = re.compile(r"tonal|balance|tilt|muddy|harsh|bright|dull|thin|boomy|too much (low|high|bass)|\bEQ\b|spectr", re.I)
+DRUM_BUS = re.compile(r"\b(kick|snare|drums?|drum bus|bus|group)\b", re.I)
+# role -> the in-house chain, in the order the plug-ins go on the track. Steps are plain data:
+#   job     what to add (a NATIVE key, or a stock-catalogue job such as the in-house saturator)
+#   on      False: the tick starts cleared            tick_if: a finding on the track that turns the tick on
+#   only    a role (or "lead vocal") the step is for  name: a track-name pattern the step is for
+#   finding: offered only when a finding on the track matches            unless: skip when this job is already there
+#   fallback: used when `job` is not installed
+ROLE_CHAINS = {
+    "vocal": [dict(job="vocal", fallback="strip"), dict(job="harmony", only="lead vocal", on=False)],
+    "drums": [dict(job="strip"), dict(job="drumbuss", name=DRUM_BUS), dict(job="saturator", on=False)],
+    "bass": [dict(job="strip"), dict(job="saturator"), dict(job="multiband", finding=LOW_END)],
+    "other": [dict(job="strip"), dict(job="eq8", unless="strip"), dict(job="saturator", on=False)],
+    "master": [dict(job="meter"), dict(job="multiband", on=False, tick_if=TONAL), dict(job="master", on=False)],
+}
+MAIN_WHY_NOTE = " Not added while HypnoMaster is ticked: it has its own limiter, so only one limiter stage runs."
+
+
+def entry_of(job):
+    return CATALOGUE.get(job) or NATIVE[job]
+
+
+def _group(role):
+    return "vocal" if role in VOCAL else role if role in ("drums", "bass") else "other"
 VOCAL = ("lead vocal", "harmony")
 JOB_WHY = {
     "eq": "A gentle EQ is there to shape the tone; it starts flat, so nothing changes until you move it.",
@@ -51,6 +106,14 @@ JOB_WHY = {
     "limiter": "A limiter keeps the loudest peaks under the ceiling.",
     "saturator": "The scan found this thin or dull: a touch of soft saturation adds warmth and body.",
     "utility": "The scan found a stereo or phase problem: this keeps the lows centred and checks the width.",
+    "strip": "HypnoChannel is HypnoMix's own channel strip (filter, gate, EQ and compressor in one), used here instead of a separate EQ and compressor.",
+    "vocal": "HypnoVocal is HypnoMix's own vocal plug-in (level rider, de-esser, EQ and polish in one), used here instead of a separate EQ, compressor and de-esser.",
+    "meter": "HypnoBalance is a meter: it shows the balance of lows, mids and highs on the whole mix and changes nothing you hear.",
+    "harmony": "Optional and creative: HypnoHarmony adds harmony vocals around this part. It is never ticked for you.",
+    "eq8": "HypnoMix's own 8-band EQ shapes the tone; it starts flat, so nothing changes until you move it.",
+    "drumbuss": "A drum bus processor glues the drums together with a little punch and weight.",
+    "multiband": "A multiband compressor evens out the lows, mids and highs separately.",
+    "master": "Optional: HypnoMaster adds mastering EQ, low-end focus, an exciter and a limiter. It is left unticked while an update to it is on the way; the limiter above already guards the peaks.",
 }
 # Findings that call for a plug-in the shared plan does not name: (job, pattern over the finding's text)
 EXTRA_NEEDS = [
@@ -87,6 +150,11 @@ def settings_text(job, role):
         "limiter": "ceiling -1 dB, true peak on",
         "saturator": "soft curve, 3 dB drive, 35% mix",
         "utility": "bass kept centred below 120 Hz",
+        "eq8": "starts flat", "drumbuss": "loads at its default settings", "multiband": "loads at its default settings",
+        "meter": "analysis only, changes nothing", "harmony": "loads at its default settings",
+        "strip": "loads at its default settings",
+        "vocal": "loads at its default settings",
+        "master": "loads at its default settings",
     }.get(job, "")
 
 
@@ -118,15 +186,24 @@ def _norm_unchecked(items):
 def load_state(d):
     from hypnomix.core import atomic
     st = atomic.load_json(Path(d) / STATE_FILE, {}, warn=False)
-    return {"unchecked": _norm_unchecked((st or {}).get("unchecked") if isinstance(st, dict) else [])}
+    st = st if isinstance(st, dict) else {}
+    return {"unchecked": _norm_unchecked(st.get("unchecked")), "ticked": _norm_unchecked(st.get("ticked"))}
 
 
-def save_unchecked(d, items):
-    """Keep the cleared ticks of this scan folder (the whole list each time: the page sends what it shows)."""
+def save_unchecked(d, items, ticked=None):
+    """Keep the cleared ticks of this scan folder (the whole list each time: the page sends what it shows), and the
+    ticks the person set on the plug-ins that start cleared (`ticked`; left as they were when not given)."""
     from hypnomix.core import atomic
     clean = _norm_unchecked(items)
-    atomic.write_json(Path(d) / STATE_FILE, {"unchecked": clean, "saved": time.time()})
+    keep = _norm_unchecked(ticked) if ticked is not None else load_state(d)["ticked"]
+    atomic.write_json(Path(d) / STATE_FILE, {"unchecked": clean, "ticked": keep, "saved": time.time()})
     return clean
+
+
+def _is_checked(ticks, track, pid, default_on=True):
+    """The tick of one plug-in: on unless cleared, or (for a plug-in that starts cleared) off unless ticked."""
+    unchecked, ticked = ticks
+    return (track, pid) not in unchecked if default_on else (track, pid) in ticked
 
 
 def _plan(source, d):
@@ -139,7 +216,7 @@ def _plan(source, d):
                    keep_open=True)
 
 
-def _card(row, is_main, names, unchecked):
+def _card(row, is_main, names, ticks):
     """One track's (or Main's) card from a plugrecs row, or None when no in-house plug-in is left to offer."""
     role = row.get("role") or ""
     track = row["track"]
@@ -147,7 +224,7 @@ def _card(row, is_main, names, unchecked):
     plugins = []
     jobs = {r["job"]: r for r in (row.get("open_jobs") or row.get("recs") or []) if isinstance(r, dict)}
     for job in ORDER:
-        if job not in jobs:
+        if job not in jobs or job not in CATALOGUE:
             continue
         entry = CATALOGUE[job]
         if job == "limiter" and not is_main:
@@ -162,7 +239,7 @@ def _card(row, is_main, names, unchecked):
         elif job == "compressor" and "neutral setting" in why:
             why = JOB_WHY["compressor"]
         plugins.append(dict(id=entry["id"], job=job, name=entry["name"], why=_one_line(why),
-                            settings=settings_text(job, role), checked=(track, entry["id"]) not in unchecked))
+                            settings=settings_text(job, role), checked=_is_checked(ticks, track, entry["id"])))
     if not plugins:
         return None
     eng = None
@@ -172,7 +249,7 @@ def _card(row, is_main, names, unchecked):
     return dict(track="Main" if is_main else track, engine_track="Master" if is_main else eng, role=role, plugins=plugins)
 
 
-def _extra_cards(d, doc_rows, names, unchecked, cards):
+def _extra_cards(d, doc_rows, names, ticks, cards):
     """Add what the findings call for beyond the shared plan: saturator (thin or dull) and utility (phase or width).
     `cards` maps a lower-case track name to its card; a track with no card yet gets one."""
     from hypnomix.session import plugrecs as PR
@@ -202,8 +279,178 @@ def _extra_cards(d, doc_rows, names, unchecked, cards):
             continue
         why = JOB_WHY[job] + (" (" + _one_line(problem, 70) + ")" if problem else "")
         card["plugins"].append(dict(id=entry["id"], job=job, name=entry["name"], why=_one_line(why, 200),
-                                    settings=settings_text(job, card["role"]), checked=(card["track"], entry["id"]) not in unchecked))
+                                    settings=settings_text(job, card["role"]), checked=_is_checked(ticks, card["track"], entry["id"])))
         card["plugins"].sort(key=lambda p: ORDER.index(p["job"]))
+
+
+# ---------------------------------------------------------------- the HypnoMix plug-ins built from native/
+_FMT_RANK = {"clap": 0, "vst3": 1}          # the engine adds a CLAP first, then a VST3, then anything else
+
+
+def native_installed(engine=None):
+    """{bundle (or LV2 uid): engine pluginId or ""} of the in-house plug-ins that are really installed.
+    With the engine running its own list decides (the id is the one it gave, "<format>:<unique id>"). With no engine
+    (or one that cannot answer) the bundle files in the Plug-Ins folders decide for the CLAP/VST3 ones, with an empty
+    id; the engine's own LV2 plug-ins cannot be told apart without it and are then not offered."""
+    by_name = {e["bundle"].lower(): e["bundle"] for e in NATIVE.values() if "uid" not in e}
+    by_uid = {e["uid"]: e["bundle"] for e in NATIVE.values() if "uid" in e}
+    try:
+        from hypnomix.app import dawreview as DR
+        eng = engine if engine is not None else DR._engine()
+        if eng.connected():
+            res = DR._tool(eng, "plugin_list_available", {"search": "Hypno"}, timeout=20) or {}
+            plugs = res.get("plugins") if isinstance(res, dict) else None
+            if isinstance(plugs, list):
+                best = {}
+                for p in plugs:
+                    if not isinstance(p, dict):
+                        continue
+                    nm = re.sub(r"\s*\((?:lv2|lua|vst3?|au|audiounit|ladspa|clap)\)\s*$", "", str(p.get("name") or ""), flags=re.I).strip().lower()
+                    pid = str(p.get("pluginId") or "")
+                    if not pid and p.get("type") and p.get("uniqueId"):
+                        pid = "%s:%s" % (str(p["type"]).lower(), p["uniqueId"])
+                    uid = str(p.get("uniqueId") or "")
+                    key = by_uid.get(uid) or (by_uid.get(pid.split(":", 1)[1]) if ":" in pid else None) \
+                        or (by_uid.get(pid[4:]) if pid.startswith("lv2:") else None) or by_name.get(nm)
+                    if not key or not pid:
+                        continue
+                    rank = _FMT_RANK.get(pid.split(":", 1)[0].lower(), 9)
+                    if key not in best or rank < best[key][0]:
+                        best[key] = (rank, pid)
+                return {k: v[1] for k, v in best.items()}
+    except Exception:
+        pass
+    out = {}
+    roots = [Path.home() / "Library" / "Audio" / "Plug-Ins", Path("/Library/Audio/Plug-Ins")]
+    for e in NATIVE.values():
+        if "uid" in e:
+            continue
+        for root in roots:
+            if any((root / sub / (e["bundle"] + ext)).exists() for sub, ext in (("CLAP", ".clap"), ("VST3", ".vst3"))):
+                out[e["bundle"]] = ""
+                break
+    return out
+
+
+def ab_twins(*sessions):
+    """Lower-case names of the A/B twin tracks ("<track> (A)", marked hypnomix-ab="A") of these session files: the
+    original copies that must never be changed. Read from the marker in the session and from the pairs file."""
+    out = set()
+    for s in sessions:
+        if not s:
+            continue
+        p = Path(str(s))
+        if p.suffix.lower() != ".ardour" or not p.exists():
+            continue
+        try:
+            import xml.etree.ElementTree as ET
+            for r in ET.parse(p).getroot().iter("Route"):
+                if r.get("hypnomix-ab") == "A" and r.get("name"):
+                    out.add(r.get("name").lower())
+        except Exception:
+            pass
+        try:
+            from hypnomix.app import dawreview as DR
+            out |= {str(x["a_name"]).lower() for x in DR.ab_pairs(p)["pairs"]}
+        except Exception:
+            pass
+    return out
+
+
+def _finding_text(d):
+    """{lower-case track name ("main" for Main): the words of its findings} from the scan folder."""
+    from hypnomix.session import plugrecs as PR
+    out = {}
+    for f in PR.read_findings(d):
+        t = str(f.get("track") or "").strip().lower()
+        t = "main" if t in MAIN_NAMES else t
+        out[t] = out.get(t, "") + " " + " ".join(str(f.get(k) or "") for k in ("tool", "kind", "problem"))
+    return out
+
+
+def _chain_for(group, track, role, text, installed, have):
+    """The steps of ROLE_CHAINS[group] that apply to this track: [(job, entry, default_on)] (installed ones only)."""
+    out = []
+    for step in ROLE_CHAINS[group]:
+        job = step["job"]
+        if step.get("only") and step["only"] != role:
+            continue
+        if step.get("name") and not step["name"].search(track):
+            continue
+        if step.get("finding") and not step["finding"].search(text):
+            continue
+        if step.get("unless") and (step["unless"] in have or any(j == step["unless"] for j, _, _ in out)):
+            continue
+        entry = entry_of(job)
+        if job in NATIVE and entry["bundle"] not in installed:
+            fb = step.get("fallback")
+            if not fb or NATIVE[fb]["bundle"] not in installed:
+                continue
+            job, entry = fb, NATIVE[fb]
+        on = step.get("on", True)
+        if step.get("tick_if"):
+            on = bool(step["tick_if"].search(text))
+        out.append((job, entry, on))
+    return out
+
+
+def _native_cards(source, d, names, twins, ticks, cards, installed):
+    """Add the in-house chain of each track's role (HypnoChannel / HypnoVocal / drum bus / multiband / ..., HypnoBalance and
+    HypnoMaster on Main), each only when installed. Where an in-house plug-in does a stock job (EQ, compressor, de-esser)
+    the stock one is taken off that card: the stock EQ and compressor stay as the fallback when nothing in-house is installed."""
+    from hypnomix import project as PJ
+    from hypnomix.session import plugrecs as PR
+    low = {n.lower(): n for n in names}
+    roles = PR.read_roles(d)
+    texts = _finding_text(d)
+    try:
+        proj = PJ.load(Path(source))
+    except (Exception, SystemExit):
+        return
+    rows = [(t.name, [str(getattr(x, "name", "")) for x in t.devices], False)
+            for t in proj.tracks if t.kind in ("audio", "midi") and t.on and getattr(t, "active", True)]
+    main = next((t for t in proj.tracks if t.kind == "master"), None)
+    rows.append(("Main", [str(getattr(x, "name", "")) for x in main.devices] if main is not None else [], True))
+    for track, devices, is_main in rows:
+        if not is_main and (track.lower() in twins or track.lower() not in low):
+            continue
+        role = "master" if is_main else PR.role_of(track, roles.get(track))
+        group = "master" if is_main else _group(role)
+        card = cards.get(track.lower())
+        have = {p["job"] for p in card["plugins"]} if card else set()
+        chain = [c for c in _chain_for(group, track, role, texts.get(track.lower(), ""), installed, have)
+                 if not _device_has(devices, c[1])]
+        if not chain:
+            continue
+        if card is None:
+            card = dict(track=track, engine_track="Master" if is_main else low[track.lower()], role=role, plugins=[])
+            cards[track.lower()] = card
+        for job, entry, on in chain:
+            if any(p["id"] == entry["id"] for p in card["plugins"]):
+                continue
+            card["plugins"] = [p for p in card["plugins"] if p["job"] not in entry.get("covers", ())]
+            if job == "saturator" and any(p["job"] == "saturator" for p in card["plugins"]):
+                continue
+            card["plugins"].append(dict(id=entry["id"], job=job, name=entry["name"], why=_one_line(JOB_WHY[job], 200),
+                                        settings=settings_text(job, role), default=on,
+                                        checked=_is_checked(ticks, card["track"], entry["id"], on)))
+        card["plugins"].sort(key=lambda p: ORDER.index(p["job"]))
+    if "urn:hypnomix:eq8" in installed:             # the in-house EQ stands in for the stock one wherever a card still has it
+        for card in cards.values():
+            if card["track"] != "Main" and any(p["job"] == "eq" for p in card["plugins"]) \
+                    and not any(p["job"] in ("strip", "vocal", "eq8") for p in card["plugins"]):
+                e = NATIVE["eq8"]
+                card["plugins"] = [p for p in card["plugins"] if p["job"] != "eq"] + [dict(
+                    id=e["id"], job="eq8", name=e["name"], why=_one_line(JOB_WHY["eq8"], 200), settings=settings_text("eq8", card["role"]),
+                    default=True, checked=_is_checked(ticks, card["track"], e["id"]))]
+                card["plugins"].sort(key=lambda p: ORDER.index(p["job"]))
+    main_card = cards.get("main")                    # one limiter stage on Main: HypnoMaster has its own
+    if main_card:
+        ms = [p for p in main_card["plugins"] if p["job"] == "master" and p["checked"]]
+        for p in main_card["plugins"]:
+            if ms and p["job"] == "limiter" and p["checked"]:
+                p["checked"] = False
+                p["why"] = _one_line(p["why"] + MAIN_WHY_NOTE, 260)
 
 
 def recommendations(srv, d, source):
@@ -230,11 +477,13 @@ def recommendations(srv, d, source):
             names = [t.name for t in PJ.load(Path(source)).tracks if t.kind not in ("folder", "return", "master")]
         except (Exception, SystemExit):
             names = []
-    unchecked = {(u["track"], u["id"]) for u in load_state(d)["unchecked"]}
+    st = load_state(d)
+    ticks = ({(u["track"], u["id"]) for u in st["unchecked"]}, {(u["track"], u["id"]) for u in st["ticked"]})
+    twins = ab_twins(source)
     tracks, master = [], None
     for row in doc.get("tracks") or []:
         is_main = row.get("kind") == "master"
-        card = _card(row, is_main, names, unchecked)
+        card = _card(row, is_main, names, ticks)
         if card is None:
             continue
         if is_main:
@@ -243,7 +492,15 @@ def recommendations(srv, d, source):
             tracks.append(card)
     cards = {c["track"].lower(): c for c in tracks + ([master] if master else [])}
     try:
-        _extra_cards(d, doc.get("tracks") or [], names, unchecked, cards)
+        _extra_cards(d, doc.get("tracks") or [], names, ticks, cards)
+    except Exception:
+        pass
+    for k in [k for k in cards if k in twins]:         # the original (A) copies of an A/B pair are never touched
+        cards.pop(k)
+    try:
+        installed = native_installed()
+        if installed:
+            _native_cards(source, d, names, twins, ticks, cards, installed)
     except Exception:
         pass
     master = cards.get("main")
@@ -322,7 +579,7 @@ def apply(srv, body):
     if "unchecked" in body:
         if not isinstance(body["unchecked"], list):
             raise ValueError("unchecked must be a list of {track, id}")
-        save_unchecked(d, body["unchecked"])
+        save_unchecked(d, body["unchecked"], body.get("ticked") if isinstance(body.get("ticked"), list) else None)
     if load_applied(d):
         raise ValueError("these plug-ins were already added: take them away first (Undo), then apply again")
     engine = DR._engine()
@@ -342,25 +599,43 @@ def apply(srv, body):
     except RuntimeError:
         snap = False
     tracks = (DR._tool(engine, "tracks_list", {"includeHidden": False}) or {}).get("tracks") or []
+    twins = ab_twins(source)
+    try:
+        twins |= ab_twins(DR.open_session()[0])
+    except Exception:
+        pass
+    every = {str(t.get("name", "")).lower() for t in tracks}
+    pids = None
     added, skipped, undo_ops, items = [], [], [], []
     for card in cards:
         tr = _find_track(tracks, card)
         picks = [p for p in card["plugins"] if p["checked"]]
         if not picks:
             continue
+        nm = str((tr or {}).get("name", "")).lower()
+        if tr is not None and not tr.get("isMaster") and (nm in twins or (nm.endswith(" (a)") and nm[:-4] in every)):
+            skipped += [dict(track=card["track"], id=p["id"], reason="this is the original (A) copy of an A/B pair") for p in picks]
+            continue
         if tr is None:
             skipped += [dict(track=card["track"], id=p["id"], reason="the track is not in the open session") for p in picks]
             continue
         tid = str(tr["id"])
         for p in picks:                     # ORDER is already the signal flow: EQ, compressor, de-esser, limiter
-            entry = CATALOGUE[p["job"]]
+            entry = entry_of(p["job"])
             try:
                 info = DR._tool(engine, "track_get_info", {"id": tid}) or {}
                 have = [str(x.get("name", "")) + " " + str(x.get("uniqueId", "")) for x in info.get("plugins") or []]
                 if _device_has(have, entry):
                     skipped.append(dict(track=card["track"], id=p["id"], reason="already on the track"))
                     continue
-                res = DR._tool(engine, "plugin_add_by_plugin_id", {"id": tid, "pluginId": entry["pid"]}, timeout=30) or {}
+                pid = entry.get("pid")
+                if pid is None:                 # a native plug-in: the engine's own id for it, from its list
+                    if pids is None:
+                        pids = native_installed(engine)
+                    pid = pids.get(entry["bundle"])
+                    if not pid:
+                        raise RuntimeError("%s is not installed in the engine" % entry["name"])
+                res = DR._tool(engine, "plugin_add_by_plugin_id", {"id": tid, "pluginId": pid}, timeout=30) or {}
                 pix = res.get("pluginIndex") if isinstance(res, dict) else None
                 if isinstance(pix, bool) or not isinstance(pix, int):
                     info2 = DR._tool(engine, "track_get_info", {"id": tid}) or {}

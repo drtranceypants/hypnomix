@@ -17,7 +17,7 @@
                                band in Hz (`band`, null when the finding names no frequencies)
   POST /api/dawreview/decide   {dir, id, decision: approve|skip|change|clear, note, amount}: the same decisions.json
                                as `hypnomix fix --decide` and the Songs review
-  POST /api/dawreview/recs_save|recs_apply|recs_undo   Quick Mix & Master's plug-in checklist (hypnomix/app/dawrecs.py)
+  POST /api/dawreview/recs_save|recs_apply|recs_undo   the Recommended plug-ins checklist (every scan mode) (hypnomix/app/dawrecs.py)
   POST /api/dawreview/apply    {dir}: `hypnomix fix SCAN --approved --out "<snapshot> (HypnoMix).ardour"` in the
                                session folder (a new snapshot; the original is never written)
   POST /api/dawreview/abset    {dir}: `hypnomix abset SCAN --out "<snapshot> (A-B).ardour"` (workflow/abset_ardour.py): one
@@ -866,9 +866,8 @@ def findings(srv, d):
              clip_warning=clip_warn or meta.get("silent_warning") or "",   # the page's one warning line shows either
              silent_warning=meta.get("silent_warning") or "", live_applied=live_applied_summary(load_live_applied(d)),
              scan_mode=meta.get("scan_mode") or ("mastering" if meta.get("mix") else "quick"))
-    if p["scan_mode"] == "quick_mix":        # the plug-ins worth adding, each with a tick (hypnomix/app/dawrecs.py)
-        from hypnomix.app import dawrecs
-        p["recommendations"] = dawrecs.recommendations(srv, d, p.get("source") or meta.get("session") or "")
+    from hypnomix.app import dawrecs         # the plug-ins worth adding, each with a tick, in every scan mode
+    p["recommendations"] = dawrecs.recommendations(srv, d, p.get("source") or meta.get("session") or "")
     if intake.get("answers"):
         p["intake"] = dict(answers=intake["answers"], simple=bool(intake.get("simple")), strength=intake.get("strength"),
                            notes=intake.get("notes", []))
@@ -1397,7 +1396,8 @@ def handle_post(srv, path, body):
         items = body.get("unchecked")
         if not isinstance(items, list):
             raise ValueError("unchecked must be a list of {track, id}")
-        return 200, {"ok": True, "unchecked": dawrecs.save_unchecked(d, items)}
+        ticked = body.get("ticked")
+        return 200, {"ok": True, "unchecked": dawrecs.save_unchecked(d, items, ticked if isinstance(ticked, list) else None)}
     if path == "/api/dawreview/recs_apply":                 # add the ticked plug-ins to the open session
         from hypnomix.app import dawrecs
         return 200, dawrecs.apply(srv, body)

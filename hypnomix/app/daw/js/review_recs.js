@@ -1,8 +1,10 @@
-/* Hypnomix · Review: the plug-in checklist of a Quick Mix & Master scan.
+/* Hypnomix · Review: the "Recommended plug-ins" checklist (every scan mode).
    After the scan the server (hypnomix/app/dawrecs.py) says which of HypnoMix's own plug-ins each track and Main could
    use, each with a plain reason. They are all ticked; clear the ones you do not want, then Apply adds the ticked ones
    to the open session (one backup snapshot first; Undo takes them all away again). The cleared ticks are kept per
    scan (POST /api/dawreview/recs_save), so a reload shows the list as it was left.
+   A plug-in that starts cleared (HypnoMaster, `default: false`) is kept as "ticked" when the person ticks it.
+   Review's Apply All adds the ticked ones too (HX.reviewRecs.pending / applyQuiet).
    review.js only calls HX.reviewRecs.card(data, { draw }) and appends what it returns. */
 (function () {
   'use strict';
@@ -13,6 +15,9 @@
   const every = (rec) => cards(rec).reduce((a, c) => a.concat((c.plugins || []).map((p) => ({ card: c, p }))), []);
   const checkedCount = (rec) => every(rec).filter((x) => x.p.checked).length;
   const uncheckedOf = (rec) => every(rec).filter((x) => !x.p.checked).map((x) => ({ track: x.card.track, id: x.p.id }));
+  const tickedOf = (rec) => every(rec).filter((x) => x.p.default === false && x.p.checked).map((x) => ({ track: x.card.track, id: x.p.id }));
+  /* how many ticked plug-ins Apply All would still add (none once they are in the session) */
+  const pending = (data) => { const rec = data && data.recommendations; return rec && !rec.applied ? checkedCount(rec) : 0; };
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
   function say(ctx, text) { ui.msg = text; if (HX.toast) HX.toast(text); if (ctx && ctx.draw) ctx.draw(); }
@@ -23,7 +28,7 @@
   async function save(data) {
     if (saving.on) { saving.next = data; return; }
     saving.on = true;
-    try { await HX.api.post('/api/dawreview/recs_save', { dir: data.dir, unchecked: uncheckedOf(data.recommendations) }); }
+    try { await HX.api.post('/api/dawreview/recs_save', { dir: data.dir, unchecked: uncheckedOf(data.recommendations), ticked: tickedOf(data.recommendations) }); }
     catch (e) { ui.msg = 'Could not keep your ticks: ' + (e && e.message ? e.message : e); }
     saving.on = false;
     if (saving.next) { const d = saving.next; saving.next = null; return save(d); }
@@ -34,13 +39,22 @@
     if (ui.busy || !checkedCount(rec)) return;
     ui.busy = 'apply'; ui.msg = ''; if (ctx.draw) ctx.draw();
     try {
-      const r = (await HX.api.post('/api/dawreview/recs_apply', { dir: data.dir, unchecked: uncheckedOf(rec) })) || {};   // an empty reply reads as nothing added
+      const r = (await HX.api.post('/api/dawreview/recs_apply', { dir: data.dir, unchecked: uncheckedOf(rec), ticked: tickedOf(rec) })) || {};   // an empty reply reads as nothing added
       const n = (r.added || []).length, k = (r.skipped || []).length;
       rec.applied = n > 0;
       ui.busy = '';
       say(ctx, n ? 'Added ' + plural(n, 'plug-in') + (k ? ' (' + k + ' left out: ' + ((r.skipped[0] && r.skipped[0].reason) || '') + ')' : '') + (r.snapshot ? ', after saving a backup snapshot' : '')
         : (k ? 'Nothing was added: ' + ((r.skipped[0] && r.skipped[0].reason) || '') : 'Nothing is ticked'));
     } catch (e) { ui.busy = ''; say(ctx, 'Could not add the plug-ins: ' + (e && e.message ? e.message : e)); }
+  }
+
+  /* Review's Apply All: the same call without the card's own messages; returns what was added and left out */
+  async function applyQuiet(data) {
+    const rec = data && data.recommendations;
+    if (!pending(data)) return { added: [], skipped: [] };
+    const r = (await HX.api.post('/api/dawreview/recs_apply', { dir: data.dir, unchecked: uncheckedOf(rec), ticked: tickedOf(rec) })) || {};
+    if ((r.added || []).length) rec.applied = true;
+    return r;
   }
 
   async function undoAll(data, ctx) {
@@ -81,13 +95,13 @@
   /* the section review.js puts under the summary: null when this scan has no checklist or nothing to add */
   function card(data, ctx) {
     const rec = data && data.recommendations;
-    if (!rec || data.scan_mode !== 'quick_mix' || !rec.count) return null;
+    if (!rec || !rec.count) return null;
     ctx = ctx || {};
     if (ui.dir !== data.dir) { if (ui.dir !== undefined) ui.msg = ''; ui.dir = data.dir; }   /* another scan: the last scan's answer ("Added 3 plug-ins") is not about this list */
     const n = checkedCount(rec), total = every(rec).length;
     const head = h('div.rv-recs-head', null,
       h('div.rv-recs-title', null, h('b', null, h('span.rv-recs-step', null, 'Next step'), 'Recommended plug-ins'),
-        h('span.rv-recs-sub', null, n + ' of ' + total + ' ticked. Untick any you do not want; nothing is added until you press Apply.')),
+        h('span.rv-recs-sub', null, n + ' of ' + total + ' ticked. Untick any you do not want; nothing is added until you press Apply (or Apply All).')),
       h('div.rv-recs-acts', null,
         h('button.btn.ghost.rv-recs-all', { type: 'button', disabled: !!ui.busy || !!rec.applied, onclick: () => tickAll(data, ctx, n < total) },
           n < total ? 'Tick all' : 'Untick all'),
@@ -103,5 +117,5 @@
     return h('div.rv-recs#rvRecs', null, head, ui.msg ? h('p.rv-recs-msg', { role: 'status' }, ui.msg) : null, body);
   }
 
-  HX.reviewRecs = { card, checkedCount, uncheckedOf, ui };
+  HX.reviewRecs = { card, checkedCount, uncheckedOf, tickedOf, pending, applyQuiet, ui };
 })();

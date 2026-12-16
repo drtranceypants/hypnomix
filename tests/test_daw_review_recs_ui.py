@@ -60,7 +60,8 @@ out.masterLast = find(c, (e) => e.cls.includes('rv-recs-card')).pop().cls.includ
 out.boxes = find(c, (e) => e.tag === 'input').length;
 out.allChecked = find(c, (e) => e.tag === 'input').every((e) => e.props.checked === true);
 out.applyLabel = text(find(c, (e) => e.cls.includes('rv-recs-apply'))[0]);
-out.noCardForOtherModes = [R.card({ dir: 'd', scan_mode: 'mastering', recommendations: data.recommendations }, ctx), R.card({ dir: 'd', scan_mode: 'quick_mix', recommendations: { tracks: [], master: null, count: 0 } }, ctx)].every((x) => x === null);
+out.cardInEveryMode = R.card({ dir: 'd', scan_mode: 'mastering', recommendations: data.recommendations }, ctx) !== null;
+out.noCardWhenEmpty = R.card({ dir: 'd', scan_mode: 'quick_mix', recommendations: { tracks: [], master: null, count: 0 } }, ctx) === null;
 (async () => {
   const boxes = find(c, (e) => e.tag === 'input');
   boxes[1].props.onchange({ target: { checked: false } });            // clear the de-esser
@@ -99,9 +100,9 @@ class Logic(unittest.TestCase):
         self.assertEqual(o["boxes"], 4)
         self.assertTrue(o["allChecked"])                                  # everything ticked by default
         self.assertIn("Apply 4 plug-ins", o["applyLabel"])
-        self.assertTrue(o["noCardForOtherModes"])
+        self.assertTrue(o["cardInEveryMode"] and o["noCardWhenEmpty"])
         self.assertEqual(o["afterUntick"], 3)
-        self.assertEqual(o["saved"], {"dir": "/scan/x", "unchecked": [{"track": "Lead Vox", "id": "hypnomix-deesser"}]})
+        self.assertEqual(o["saved"], {"dir": "/scan/x", "unchecked": [{"track": "Lead Vox", "id": "hypnomix-deesser"}], "ticked": []})
         self.assertIn("Apply 3 plug-ins", o["applyLabel2"])
         self.assertEqual(o["applyBody"]["unchecked"], [{"track": "Lead Vox", "id": "hypnomix-deesser"}])
         self.assertTrue(o["applied"])
@@ -111,9 +112,42 @@ class Logic(unittest.TestCase):
 
     def test_review_calls_it_in_both_places_and_loads_the_file(self):
         review = (DAW / "js" / "review.js").read_text(encoding="utf-8")
-        self.assertEqual(review.count("HX.reviewRecs"), 4)
+        self.assertEqual(review.count("HX.reviewRecs.card("), 2)
+        self.assertIn("HX.reviewRecs.applyQuiet(R.data)", review)          # Apply All adds the ticked plug-ins
+        self.assertIn("HX.reviewRecs.pending(R.data)", review)
         self.assertLess((DAW / "index.html").read_text(encoding="utf-8").index("js/review_recs.js"),
                         (DAW / "index.html").read_text(encoding="utf-8").index("js/review.js"))
+
+    def test_a_plug_in_that_starts_cleared_is_sent_as_ticked_and_apply_all_uses_pending(self):
+        node = NODE.split("const data =")[0] + r"""
+const data = { dir: '/scan/x', scan_mode: 'mastering', recommendations: { count: 2, applied: false, tracks: [], master: { track: 'Main', engine_track: 'Master', role: 'master', plugins: [
+  { id: 'hypnomix-limiter', job: 'limiter', name: 'L', why: 'w', settings: '', checked: true },
+  { id: 'hypnomaster', job: 'master', name: 'HypnoMaster', why: 'w', settings: '', checked: false, default: false }] } } };
+const out = {};
+(async () => {
+  out.before = R.pending(data);
+  out.ticked0 = R.tickedOf(data.recommendations);
+  data.recommendations.master.plugins[1].checked = true;
+  out.ticked1 = R.tickedOf(data.recommendations);
+  reply['/api/dawreview/recs_apply'] = { added: [{}, {}], skipped: [] };
+  const r = await R.applyQuiet(data);
+  out.body = posts[posts.length - 1][1];
+  out.added = r.added.length;
+  out.after = R.pending(data);
+  out.again = (await R.applyQuiet(data)).added.length;
+  console.log(JSON.stringify(out));
+})();
+"""
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t2.js"
+            f.write_text(node, encoding="utf-8")
+            r = subprocess.run(["node", str(f), str(JS), "{}"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        o = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual((o["before"], o["ticked0"]), (1, []))
+        self.assertEqual(o["ticked1"], [{"track": "Main", "id": "hypnomaster"}])
+        self.assertEqual(o["body"]["ticked"], o["ticked1"])
+        self.assertEqual((o["added"], o["after"], o["again"]), (2, 0, 0))      # once added, Apply All adds nothing more
 
 
 APPLY_WHY_NODE = r"""
