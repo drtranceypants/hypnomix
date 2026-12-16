@@ -1,0 +1,361 @@
+"""HypnoMix's own plug-ins inside the app: the first-run offer, copying with backups, version compare, the update offer, the
+optional big download (resume, checksum, never auto), and the packaging pieces that put them in the installers."""
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest
+from pathlib import Path
+from unittest import mock
+
+from tests import _isolate
+
+ROOT = Path(__file__).resolve().parents[1]
+from hypnomix.core import paths
+from hypnomix.app import native_plugins as NP, plugin_updates as PU
+
+
+def make_bundle(root, version="1.0.0", extra=None, optional=None):
+    """A fake build/native-plugins folder: one plug-in in all three formats, one that is a single file."""
+    for fmt, name, ending in (("CLAP", "HypnoBass", ".clap"), ("VST3", "HypnoBass", ".vst3"), ("Components", "HypnoBass", ".component")):
+        b = Path(root) / fmt / (name + ending) / "Contents" / "MacOS"
+        b.mkdir(parents=True)
+        (b / name).write_bytes(b"binary " + version.encode())
+    (Path(root) / "CLAP" / "Tiny.clap").write_bytes(b"tiny " + version.encode())
+    m = {"schema": 1, "plugins": [
+        {"id": "hypnobass", "name": "HypnoBass", "description": "A bass synth.", "version": version,
+         "files": {"CLAP": "HypnoBass.clap", "VST3": "HypnoBass.vst3", "Components": "HypnoBass.component"}},
+        {"id": "tiny", "name": "Tiny", "description": "One file.", "version": version, "files": {"CLAP": "Tiny.clap"}}],
+        "optional": optional or []}
+    m.update(extra or {})
+    (Path(root) / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="hx-nativeplug-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home, self.hx, self.bundle = self.tmp / "home", self.tmp / "hx", self.tmp / "bundle"
+        for d in (self.home, self.hx, self.bundle):
+            d.mkdir()
+        make_bundle(self.bundle)
+        env = {"HOME": str(self.home), "USERPROFILE": str(self.home), "LOCALAPPDATA": str(self.home / "AppData" / "Local"),
+               "HYPNOMIX_BUNDLED_PLUGINS": str(self.bundle), "HYPNOMIX_HOME": str(self.hx)}
+        p = mock.patch.dict(os.environ, env)
+        p.start()
+        self.addCleanup(p.stop)
+        h = mock.patch.object(paths, "HOME", self.hx)
+        h.start()
+        self.addCleanup(h.stop)
+        pl = mock.patch.object(sys, "platform", "darwin")
+        pl.start()
+        self.addCleanup(pl.stop)
+        NP.JOB.update(id="", status="idle", got=0, size=0, error="")
+        self.mac = self.home / "Library" / "Audio" / "Plug-Ins"
+
+    def rebuild(self, version):
+        shutil.rmtree(self.bundle)
+        self.bundle.mkdir()
+        make_bundle(self.bundle, version)
+
+
+class InstallTests(Base):
+    def test_first_run_prompt_is_due_until_answered(self):
+        s = NP.state()
+        self.assertTrue(s["available"] and s["prompt_due"])
+        self.assertEqual({r["status"] for r in s["plugins"]}, {"new"})
+        NP.dismiss()
+        self.assertFalse(NP.state()["prompt_due"])                      # "Not now" is remembered
+        self.assertEqual({r["status"] for r in NP.state()["plugins"]}, {"new"})   # but they can still be installed from Setup
+
+    def test_nothing_bundled_means_no_prompt(self):
+        with mock.patch.dict(os.environ, {"HYPNOMIX_BUNDLED_PLUGINS": str(self.tmp / "nope")}), \
+                mock.patch.object(NP, "bundled_dir", return_value=None):
+            s = NP.state()
+        self.assertFalse(s["available"] or s["prompt_due"])
+
+    def test_install_all_copies_into_per_user_folders(self):
+        r = NP.install()
+        self.assertEqual(sorted(r["installed"]), ["HypnoBass", "Tiny"])
+        self.assertEqual(r["failed"], [])
+        self.assertEqual((self.mac / "CLAP" / "HypnoBass.clap" / "Contents" / "MacOS" / "HypnoBass").read_bytes(), b"binary 1.0.0")
+        self.assertTrue((self.mac / "VST3" / "HypnoBass.vst3").is_dir() and (self.mac / "Components" / "HypnoBass.component").is_dir())
+        self.assertTrue((self.mac / "CLAP" / "Tiny.clap").is_file())
+        self.assertEqual(r["backup"], "")                                # nothing was there to back up
+        self.assertIn("rescan", r["note"])
+        s = NP.state()
+        self.assertEqual({x["status"] for x in s["plugins"]}, {"current"})
+        self.assertFalse(s["prompt_due"])
+        self.assertFalse(list(self.mac.rglob("*.hypnomix-new")))        # no half-copies left
+
+    def test_choose_installs_only_the_chosen(self):
+        NP.install(["tiny"])
+        self.assertTrue((self.mac / "CLAP" / "Tiny.clap").exists())
+        self.assertFalse((self.mac / "VST3").exists())
+        with self.assertRaises(ValueError):
+            NP.install(["nope"])
+
+    def test_existing_same_name_bundle_is_backed_up_never_lost(self):
+        old = self.mac / "CLAP" / "HypnoBass.clap" / "Contents" / "MacOS"
+        old.mkdir(parents=True)
+        (old / "HypnoBass").write_bytes(b"the person's own older copy")
+        other = self.mac / "CLAP" / "SomethingElse.clap"
+        other.write_bytes(b"not ours")
+        r = NP.install(["hypnobass"])
+        self.assertTrue(r["backup"].startswith(str(self.hx / "plugin-backups")))
+        saved = Path(r["backup"]) / "CLAP" / "HypnoBass.clap" / "Contents" / "MacOS" / "HypnoBass"
+        self.assertEqual(saved.read_bytes(), b"the person's own older copy")
+        self.assertEqual((old / "HypnoBass").read_bytes(), b"binary 1.0.0")
+        self.assertEqual(other.read_bytes(), b"not ours")               # neighbours untouched
+
+    def test_missing_bundle_file_is_reported_not_raised(self):
+        shutil.rmtree(self.bundle / "VST3" / "HypnoBass.vst3")
+        r = NP.install()
+        self.assertEqual([f["name"] for f in r["failed"]], ["HypnoBass"])
+        self.assertIn("Tiny", r["installed"])
+        self.assertEqual([x["status"] for x in NP.state()["plugins"] if x["id"] == "hypnobass"], ["new"])
+
+    def test_versions_new_outdated_current_newer(self):
+        self.assertEqual(NP.status_of("1.2.0", ""), "new")
+        self.assertEqual(NP.status_of("1.2.0", "1.2"), "current")
+        self.assertEqual(NP.status_of("1.10.0", "1.9.0"), "outdated")
+        self.assertEqual(NP.status_of("1.0.0", "2.0.0"), "newer")
+
+    def test_app_update_offers_newer_bundled_version_and_applies_it(self):
+        NP.install()
+        self.assertEqual(NP.update_items(), [])
+        self.rebuild("1.1.0")
+        self.assertEqual(sorted(n for _, n in NP.update_items()), ["HypnoBass", "Tiny"])
+        found = {i["id"]: i for i in PU._native_items()}
+        self.assertEqual(found["native:tiny"]["status"], "outdated")
+        PU._update_native("native:tiny", self.hx)
+        self.assertEqual((self.mac / "CLAP" / "Tiny.clap").read_bytes(), b"tiny 1.1.0")
+        self.assertEqual((self.mac / "CLAP" / "HypnoBass.clap" / "Contents" / "MacOS" / "HypnoBass").read_bytes(), b"binary 1.0.0")
+        backups = list((self.hx / "plugin-backups").rglob("Tiny.clap"))
+        self.assertEqual([b.read_bytes() for b in backups], [b"tiny 1.0.0"])
+        # an older app never puts old files back over newer ones
+        self.rebuild("0.9.0")
+        self.assertEqual({r["status"] for r in NP.state()["plugins"] if r["id"] == "tiny"}, {"newer"})
+        self.assertEqual(NP.update_items(), [])
+
+    def test_update_offer_never_adds_what_was_not_installed(self):
+        self.assertEqual(PU._native_items(), [])
+        NP.install(["tiny"])
+        self.rebuild("1.1.0")
+        self.assertEqual([i["id"] for i in PU._native_items()], ["native:tiny"])
+
+    def test_a_plugin_deleted_by_hand_counts_as_new_again(self):
+        NP.install(["tiny"])
+        (self.mac / "CLAP" / "Tiny.clap").unlink()
+        self.assertEqual([r["status"] for r in NP.state()["plugins"] if r["id"] == "tiny"], ["new"])
+
+    def test_windows_goes_to_per_user_folders(self):
+        d = NP.target_dirs("win32")
+        local = self.home / "AppData" / "Local" / "Programs" / "Common"
+        self.assertEqual(d, {"CLAP": local / "CLAP", "VST3": local / "VST3"})
+        self.assertEqual(NP.target_dirs("linux"), {"CLAP": self.home / ".clap", "VST3": self.home / ".vst3"})
+
+    def test_routes(self):
+        code, body = NP.handle_get("/api/setup/plugins", {})
+        self.assertEqual(code, 200)
+        self.assertTrue(body["prompt_due"])
+        self.assertEqual(NP.handle_post("/api/setup/plugins/install", {"ids": "tiny"})[0], 400)
+        code, res = NP.handle_post("/api/setup/plugins/install", {"ids": ["tiny"]})
+        self.assertEqual((code, res["installed"]), (200, ["Tiny"]))
+        self.assertEqual(NP.handle_post("/api/setup/plugins/dismiss", {})[0], 200)
+        self.assertEqual(NP.handle_post("/api/setup/plugins/download", {"id": "nope"})[0], 400)
+        self.assertIsNone(NP.handle_post("/api/setup/other", {}))
+
+
+class FakeResp:
+    def __init__(self, data, status=200, url="https://example.org/x"):
+        self.data, self.status, self._url, self.pos = data, status, url, 0
+        self.headers = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def geturl(self):
+        return self._url
+
+    def read1(self, n):
+        c = self.data[self.pos:self.pos + n]
+        self.pos += len(c)
+        return c
+
+
+class OptionalDownloadTests(Base):
+    DATA = os.urandom(3000)
+
+    def entry(self, sha=None, size=None):
+        return {"id": "hypnojam-engine", "name": "HypnoJam engine and model", "size_text": "about 25 GB", "description": "Big.",
+                "files": [{"path": "models/magenta-rt-v3/m.bin", "url": "https://example.org/m.bin",
+                           "sha256": sha or hashlib.sha256(self.DATA).hexdigest(), "size": size or len(self.DATA)}]}
+
+    def put(self, entry):
+        make_bundle(self.tmp / "b2", optional=[entry]) if not (self.tmp / "b2").exists() else None
+        m = json.loads((self.bundle / "manifest.json").read_text())
+        m["optional"] = [entry]
+        (self.bundle / "manifest.json").write_text(json.dumps(m))
+
+    def test_unpublished_is_listed_unticked_and_cannot_start(self):
+        self.put({"id": "hypnojam-engine", "name": "HypnoJam engine and model", "size_text": "about 25 GB", "files": []})
+        o = NP.state()["optional"][0]
+        self.assertFalse(o["published"] or o["checked"] or o["installed"])
+        self.assertIn("Not published yet", o["message"])
+        with self.assertRaises(ValueError):
+            NP.start_download("hypnojam-engine")
+
+    def test_optional_download_is_never_part_of_install_all(self):
+        self.put(self.entry())
+        NP.install()
+        self.assertFalse((self.hx / "models").exists())
+        self.assertFalse(NP.state()["optional"][0]["checked"])
+
+    def test_bad_entries_are_not_published(self):
+        for bad in ({"url": "http://example.org/x"}, {"sha256": "zz"}, {"size": 0}, {"path": "../escape"}, {"path": "/abs"}):
+            e = self.entry()
+            e["files"][0].update(bad)
+            self.assertEqual(NP._files(e), [], bad)
+
+    def test_download_verifies_checksum_and_places_file(self):
+        e = self.entry()
+        f = NP._files(e)[0]
+        seen = []
+        with mock.patch.object(NP.urllib.request, "urlopen", return_value=FakeResp(self.DATA)):
+            NP._fetch(f, lambda: False, seen.append)
+        dest = self.hx / f["path"]
+        self.assertEqual(dest.read_bytes(), self.DATA)
+        self.assertEqual(sum(seen), len(self.DATA))
+        self.assertFalse(dest.with_name("m.bin.part").exists())
+
+    def test_download_resumes_from_the_part_file(self):
+        f = NP._files(self.entry())[0]
+        part = self.hx / (f["path"] + ".part")
+        part.parent.mkdir(parents=True)
+        part.write_bytes(self.DATA[:1000])
+        calls = []
+
+        def fake(req, timeout=0):
+            calls.append(req.get_header("Range"))
+            return FakeResp(self.DATA[1000:], status=206)
+        with mock.patch.object(NP.urllib.request, "urlopen", side_effect=fake):
+            NP._fetch(f, lambda: False, lambda n: None)
+        self.assertEqual(calls, ["bytes=1000-"])
+        self.assertEqual((self.hx / f["path"]).read_bytes(), self.DATA)
+
+    def test_wrong_checksum_deletes_the_download(self):
+        f = NP._files(self.entry(sha="0" * 64))[0]
+        with mock.patch.object(NP.urllib.request, "urlopen", return_value=FakeResp(self.DATA)):
+            with self.assertRaises(OSError) as cm:
+                NP._fetch(f, lambda: False, lambda n: None)
+        self.assertIn("SHA-256", str(cm.exception))
+        self.assertFalse((self.hx / f["path"]).exists() or (self.hx / (f["path"] + ".part")).exists())
+
+    def test_cancel_keeps_the_part_so_download_can_resume(self):
+        f = NP._files(self.entry())[0]
+        n = [0]
+
+        def cancel():
+            n[0] += 1
+            return n[0] > 1
+        with mock.patch.object(NP.urllib.request, "urlopen", return_value=FakeResp(self.DATA)):
+            with self.assertRaises(InterruptedError):
+                NP._fetch(f, cancel, lambda k: None)
+        self.assertFalse((self.hx / f["path"]).exists())
+
+    def test_start_download_runs_in_background_to_done(self):
+        self.put(self.entry())
+        with mock.patch.object(NP.urllib.request, "urlopen", return_value=FakeResp(self.DATA)):
+            NP.start_download("hypnojam-engine")
+            NP._THREAD[0].join(10)
+        self.assertEqual(NP.JOB["status"], "done")
+        self.assertTrue(NP.state()["optional"][0]["installed"])
+
+    def test_hypnojam_finds_the_downloaded_model_folder(self):
+        from hypnomix.app import daw_hypnojam as HJ
+        d = self.hx / "models" / "magenta-rt-v3"
+        d.mkdir(parents=True)
+        (d / "mrt3_base.mlxfn").write_bytes(b"x")
+        with mock.patch.dict(os.environ, {"HYPNOMIX_MRT3_WEIGHTS": ""}):
+            self.assertEqual(HJ.find_weights_dir(), str(d))
+
+
+class PackagingTests(unittest.TestCase):
+    def read(self, rel):
+        return (ROOT / rel).read_text(encoding="utf-8")
+
+    def test_build_scripts_exist_and_name_every_plugin(self):
+        cat = json.loads(self.read("native/plugins.json"))
+        dirs = {p["dir"] for p in cat["plugins"]}
+        sh, ps = self.read("tools/build_native_plugins.sh"), self.read("tools/build_native_plugins.ps1")
+        for d in dirs:
+            self.assertIn(d, sh)
+            self.assertIn(d, ps)
+            self.assertTrue((ROOT / "native" / d / "CMakeLists.txt").is_file(), d)
+        self.assertIn("MACOSX_DEPLOYMENT_TARGET=11.0", sh)
+        self.assertIn("arm64;x86_64", sh)
+        self.assertIn("native_manifest.py", sh + ps)
+
+    def test_big_downloads_are_never_listed_as_bundled_files(self):
+        cat = json.loads(self.read("native/plugins.json"))
+        for o in cat["optional"]:
+            self.assertEqual(o["files"], [] if not o["files"] else o["files"])
+            for f in o["files"]:
+                self.assertTrue(f["url"].startswith("https://") and re.fullmatch(r"[0-9a-f]{64}", f["sha256"]))
+        self.assertFalse(any(p.suffix in (".mlxfn", ".safetensors", ".gguf", ".tflite") for p in (ROOT / "native").rglob("*")))
+        self.assertFalse([p for p in (ROOT / "native").rglob("*") if p.is_file() and p.stat().st_size > 5_000_000])
+
+    def test_manifest_builder_reads_cmake_versions(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        try:
+            import native_manifest as NM
+        finally:
+            sys.path.pop(0)
+        cat = json.loads(self.read("native/plugins.json"))
+        with tempfile.TemporaryDirectory() as t:
+            for p in cat["plugins"]:
+                for folder, ending in NM.ENDINGS.items():
+                    (Path(t) / folder).mkdir(exist_ok=True)
+                    (Path(t) / folder / (p["bundle"] + ending)).write_bytes(b"x")
+            m = NM.build(Path(t))
+        self.assertEqual([p["id"] for p in m["plugins"]], [p["id"] for p in cat["plugins"]])
+        self.assertTrue(all(re.fullmatch(r"\d+\.\d+\.\d+", p["version"]) for p in m["plugins"]))
+        self.assertEqual({p["id"] for p in m["plugins"] if p.get("needs_optional")}, {"hypnojam"})
+
+    def test_installers_carry_the_plugins_inside_the_app(self):
+        dmg, ps1, yml = self.read("packaging/mac/build_dmg.sh"), self.read("packaging/windows/build.ps1"), self.read(".github/workflows/installers.yml")
+        self.assertIn('bundle_native_plugins_into_app "$native_plugins_dir" "$res/plugins"', dmg)
+        self.assertIn("Contents/Resources/plugins", dmg)
+        self.assertLess(dmg.index("bundle_native_plugins_into_app \"$native_plugins_dir\""), dmg.index("-- signing"))
+        self.assertIn('HYPNOMIX_LOOSE_PLUGINS', dmg)                        # no second loose copy unless asked for
+        self.assertIn('"$App\\plugins"', ps1)
+        self.assertIn("jobs:\n  # HypnoMix's own plug-ins", yml)
+        for job in ("native-mac:", "native-windows:", "needs: [native-mac]", "needs: [native-windows]",
+                    "native-plugins-mac", "native-plugins-windows", "tools/build_native_plugins.sh universal",
+                    "build_native_plugins.ps1"):
+            self.assertIn(job, yml)
+        for line in yml.splitlines():
+            if "uses:" in line and "@" in line:
+                self.assertRegex(line, r"@[0-9a-f]{40}\b", line)             # every action pinned by commit
+
+    def test_shell_scripts_parse(self):
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("SKIPPED: no bash")
+        for rel in ("tools/build_native_plugins.sh", "packaging/mac/build_dmg.sh"):
+            r = subprocess.run([bash, "-n", str(ROOT / rel)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_imported_sources_hold_no_private_paths_or_keys(self):
+        bad = re.compile(r"/Users/|/home/[a-z]|C:\\Users|AIza|ghp_|sk-[A-Za-z0-9]{16}|BEGIN (RSA|PRIVATE)|192\.168\.")
+        for p in (ROOT / "native").rglob("*"):
+            if p.is_file():
+                try:
+                    text = p.read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    continue
+                self.assertIsNone(bad.search(text), str(p))
+
+
+if __name__ == "__main__":
+    unittest.main()

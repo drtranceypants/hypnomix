@@ -223,6 +223,7 @@ def find_weights_dir() -> str | None:
     if env_weights:
         candidates.append(_env_path(env_weights))
     candidates.append(Path.home() / "Documents" / "Magenta" / "magenta-rt-v3")
+    candidates.append(_hypnomix_home() / "models" / "magenta-rt-v3")        # where the optional HypnoJam download puts it
 
     for cand in candidates:
         if _weights_dir_valid(cand):

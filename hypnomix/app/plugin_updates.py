@@ -179,13 +179,28 @@ def _update_engine(run_dir):
     EA.start_install()                                      # a download: it goes on in the background (Setup shows it)
 
 
+# ---------------------------------------------------------------- HypnoMix's own plug-ins (HypnoBass, HypnoMaster, ...)
+def _native_items():
+    """Only the ones installed from this app earlier; a newer bundled version makes one outdated. Never adds new ones."""
+    from hypnomix.app import native_plugins as NP
+    return [dict(id="native:" + r["id"], name=r["name"], restart="your music program", status=r["status"], error="")
+            for r in NP.state()["plugins"] if r["status"] in ("outdated", "newer", "current") and r["installed_version"]]
+
+
+def _update_native(id_, run_dir):
+    from hypnomix.app import native_plugins as NP
+    res = NP.install([id_.split(":", 1)[1]])                # keeps its own backup of the old copy in ~/.hypnomix/plugin-backups
+    if res["failed"]:
+        raise RuntimeError(res["failed"][0]["error"])
+
+
 # ---------------------------------------------------------------- all of them
 def items(fresh=False):
     """[{id, name, restart, status: current | outdated | newer | unknown, error}] for what is installed here."""
     if not fresh and _cache["items"] is not None and time.time() - _cache["at"] < CACHE_S:
         return [dict(i) for i in _cache["items"]]
     out = []
-    for find in (_device_items, _reaper_items, _osc_items, _engine_items):
+    for find in (_device_items, _reaper_items, _osc_items, _engine_items, _native_items):
         try:
             out += find()
         except Exception as e:                              # one part that can't be looked at never hides the others
@@ -234,6 +249,8 @@ def update_all():
                     _update_osc(run_dir)
                 elif it["id"] == "engine":
                     _update_engine(run_dir)
+                elif it["id"].startswith("native:"):
+                    _update_native(it["id"], run_dir)
                 else:
                     _update_device(it["id"], run_dir)
             except Exception as e:

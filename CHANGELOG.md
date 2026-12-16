@@ -5,6 +5,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **HypnoMix's own plug-ins now come inside the installers.** The sources (HypnoBass, HypnoBoard, HypnoHarmony, HypnoJam, HypnoMaster, HypnoChannel, HypnoVocal, HypnoBalance, The Hypnotizer) moved into `native/` and are built in CI (`tools/build_native_plugins.sh` and `.ps1`; universal Mac builds for macOS 11 or newer, CLAP and VST3 on Windows) and put inside the app (`Contents/Resources/plugins`, `{app}\plugins`). The first time the app opens after Setup it asks **Install the HypnoMix plug-ins (recommended)** with Install all, Install chosen or Not now; the same list is in Setup, Extras. Installing copies into your own plug-in folders, saves any same-name plug-in to `~/.hypnomix/plugin-backups/` first, and a newer app offers the update with the other plug-in updates. HypnoJam's AI engine and model (about 25 GB) is never bundled: it is an optional, unticked download with progress, Cancel, resume and a SHA-256 check. THIRD_PARTY.md credits the CLAP SDK, clap-wrapper, the VST3 SDK and the Audio Unit SDK.
+
 ## [2.0.8] - 2026-12-16
 
 Workflow & reliability release separating Pitch Tuning and Timing Alignment out of Review **Apply All** into the dedicated per-track **Tune & Align** workflow, fixing partial-success snapshot handling and applied-state tracking, and auto-selecting a free local port on macOS if port 8791 is held by another program.

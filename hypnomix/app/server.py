@@ -2822,6 +2822,11 @@ def make_handler(port):
                     r = UP.handle_get(u.path, q)
                     if r:
                         return self.send(*r)
+                if u.path == "/api/setup/plugins":        # HypnoMix's own plug-ins: what the app carries, what is installed
+                    from hypnomix.app import native_plugins as NP
+                    r = NP.handle_get(u.path, q)
+                    if r:
+                        return self.send(*r)
                 if u.path in ("/setup.js", "/api/setup/state", "/api/setup/extras", "/api/setup/engine"):    # the guided setup (first run, the Setup button)
                     from hypnomix.app import setup as SU
                     r = SU.handle_get(u.path, q)
@@ -3230,6 +3235,11 @@ def make_handler(port):
                 if u.path.startswith("/api/teach/"):       # the Teacher tab: progress, and hands-on steps (with an OK)
                     from hypnomix.app import teacher as TE
                     r = TE.handle_post(u.path, body)
+                    if r:
+                        return self.send(*r)
+                if u.path.startswith("/api/setup/plugins/"):     # install HypnoMix's own plug-ins; the optional big download
+                    from hypnomix.app import native_plugins as NP
+                    r = NP.handle_post(u.path, body)
                     if r:
                         return self.send(*r)
                 if u.path.startswith("/api/setup/"):       # the guided setup: save a key and test it, Live, the command
