@@ -99,13 +99,23 @@ class ModelTests(Base):
         M = self.M
         argv, cwd, env = M.REGISTRY.get("ace-step-1.5", M.ModelSpec("ace-step-1.5", "x", "MIT", M.ACE_STEP_REPO, M.ACE_STEP_PIN)) \
             .build_launch(4321, None)
-        self.assertEqual(argv[:3], ["uv", "run", "acestep-api"])
+        self.assertEqual(argv[:3], ["uv", "run", "acestep-api"])          # no .venv yet: the uv fallback
         self.assertIn("4321", argv)
         self.assertEqual(env["ACESTEP_CONFIG_PATH"], "acestep-v15-turbo")
         self.assertTrue(cwd.endswith("ace-step-1.5"))
         # acestep-api only takes source audio from its own temp folder: the Arranger writes there.
         self.assertEqual(env["TMPDIR"], str(M.work_root()))
         self.assertEqual(env["HF_HUB_DISABLE_XET"], "1")
+
+    def test_launch_uses_the_installed_environment(self):
+        M = self.M
+        spec = M.ModelSpec("ace-step-1.5", "x", "MIT", M.ACE_STEP_REPO, M.ACE_STEP_PIN)
+        exe = spec.install_dir() / ".venv" / "bin" / "acestep-api"
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_text("#!/bin/sh\n")
+        argv, _, _ = spec.build_launch(4321, None)
+        self.assertEqual(argv[0], str(exe))
+        self.assertNotIn("uv", argv[:2])
 
     def test_install_fetches_the_weights_up_front(self):
         M = self.M

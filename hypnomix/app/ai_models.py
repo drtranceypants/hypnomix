@@ -127,8 +127,21 @@ def log_path(model_id) -> Path:
     return d / f"{model_id}.log"
 
 
+def _venv_bin(spec, name):
+    d = spec.install_dir() / ".venv"
+    for p in (d / "bin" / name, d / "Scripts" / (name + ".exe")):
+        if p.is_file():
+            return p
+    return None
+
+
 def _ace_launch(spec, port, dit):
-    argv = ["uv", "run", "acestep-api", "--host", "127.0.0.1", "--port", str(port), "--lm-model-path", LM_MODEL]
+    # Start the server straight from the environment Install made. "uv run" re-checks the project's dependencies on
+    # every start and goes online to do it (git sources on GitHub), which stalls a start with no network or an empty
+    # uv cache; it stays only as the fallback for an install without a .venv.
+    exe = _venv_bin(spec, "acestep-api")
+    head = [str(exe)] if exe else ["uv", "run", "acestep-api"]
+    argv = head + ["--host", "127.0.0.1", "--port", str(port), "--lm-model-path", LM_MODEL]
     env = _download_env()
     env["ACESTEP_CONFIG_PATH"] = dit or spec.default_dit or DEFAULT_DIT
     tmp = str(work_root())
