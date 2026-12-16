@@ -5485,6 +5485,8 @@ def handle_get(path, q, token, headers=None):
             return DHJ.handle_get(path, q, engine=ENGINE)
         except TypeError:
             return DHJ.handle_get(path, q)
+    if path.startswith("/api/daw/ai/"):
+        return _ai_get(path, q)
     if path == "/api/daw/separate-stems" or path == "/api/daw/separate-stems/status" or path.startswith("/api/daw/separate-stems/"):
         try:
             from hypnomix.app import daw_stems as DSTM
@@ -7721,6 +7723,8 @@ def handle_post(path, body):
         except ImportError:
             return 503, {"ok": False, "error": "HypnoJam backend is not installed"}
         return DHJ.handle_post(path, body, engine=ENGINE)
+    if path.startswith("/api/daw/ai/"):
+        return _ai_post(path, body)
     if path == "/api/daw/separate-stems" or path.startswith("/api/daw/separate-stems/") or path == "/api/daw/stems/cancel":
         try:
             from hypnomix.app import daw_stems as DSTM
@@ -7733,6 +7737,105 @@ def handle_post(path, body):
     if path == "/api/daw/plugins/check-new":
         return check_new_plugins_post(body)
     return None
+
+
+_AI_REGISTERED = []
+
+
+def _ai_register_once():
+    if not _AI_REGISTERED:
+        from hypnomix.app import ai_arranger as AIA
+        AIA.register()
+        _AI_REGISTERED.append(True)
+
+
+def _ai_get(path, q):
+    """AI Arranger reads: the model list and the job queue (ai_models.py). Refused in REAPER like the other generative tools."""
+    from hypnomix.app import daw_remix as DR
+    allowed, active_daw = DR.is_generative_allowed(_generative_daw_param(q))
+    if not allowed:
+        return 403, {"ok": False, "error": _REAPER_GENERATIVE_ERROR, "disabled_for_daw": active_daw or "reaper"}
+    try:
+        from hypnomix.app import ai_models as AIM
+    except ImportError:
+        return 503, {"ok": False, "error": "The AI Arranger is not installed"}
+    if path == "/api/daw/ai/lyria/key":
+        from hypnomix.app import ai_lyria
+        return 200, ai_lyria.key_status()
+    if path == "/api/daw/ai/models":
+        return 200, AIM.status()
+    if path == "/api/daw/ai/jobs":
+        _ai_register_once()          # runs jobs that were waiting when the app last closed
+        return 200, {"jobs": AIM.jobs()}
+    if path.startswith("/api/daw/ai/jobs/") and path.count("/") == 5:
+        j = AIM.job(path.rsplit("/", 1)[1])
+        return (200, j) if j else (404, {"ok": False, "error": "no such job"})
+    return None
+
+
+def _ai_post(path, body):
+    """AI Arranger writes: install or stop a model, submit or cancel a job. A ValueError from the modules is the person's
+    mistake (400 with its message); nothing runs unless the person pressed Generate."""
+    payload = body if isinstance(body, dict) else {}
+    blocked = _generative_reaper_gate(payload)
+    if blocked is not None:
+        return blocked
+    try:
+        from hypnomix.app import ai_models as AIM
+    except ImportError:
+        return 503, {"ok": False, "error": "The AI Arranger is not installed"}
+    try:
+        if path == "/api/daw/ai/lyria/key":
+            from hypnomix.app import ai_lyria
+            return 200, ai_lyria.set_key(payload.get("key"))
+        if path == "/api/daw/ai/lyria/key/delete":
+            from hypnomix.app import ai_lyria
+            return 200, ai_lyria.clear_key()
+        if path == "/api/daw/ai/models/install":
+            return 200, AIM.install(_text(payload, "model", required=False) or "ace-step-1.5")
+        if path == "/api/daw/ai/models/stop":
+            return 200, AIM.stop(_text(payload, "model", required=False))
+        if path == "/api/daw/ai/jobs":
+            kind = payload.get("kind")
+            if kind not in ("add_part", "redo_section"):
+                raise ValueError('"kind" must be "add_part" or "redo_section"')
+            params = payload.get("params")
+            if not isinstance(params, dict):
+                raise ValueError('this request needs "params" (an object)')
+            if _ai_params_hold_secret(params):
+                raise ValueError("API keys are stored once in the AI Arranger, not sent with a job.")
+            _ai_register_once()
+            return 202, AIM.submit(kind, params)
+        if path.startswith("/api/daw/ai/jobs/") and path.endswith("/cancel") and path.count("/") == 6:
+            return 200, AIM.cancel(path.split("/")[5])
+    except ValueError as e:
+        return 400, {"ok": False, "error": str(e)}
+    return None
+
+
+_AI_SECRET_FIELDS = ("api_key", "apiKey", "gemini_key", "gemini_api_key", "token")
+
+
+def _ai_params_hold_secret(params) -> bool:
+    """True when job params carry an API key, so it never lands in the job file. "key" itself is the song's musical
+    key ("C major"), so it is refused only when it holds the saved Gemini key or something shaped like a Google key."""
+    if any(f in params for f in _AI_SECRET_FIELDS):
+        return True
+    try:
+        from hypnomix.app import ai_lyria
+        saved = ai_lyria.get_key()
+    except Exception:
+        saved = None
+
+    def bad(v):
+        if isinstance(v, str):
+            return (saved and saved in v) or v.strip().startswith("AIza")
+        if isinstance(v, dict):
+            return any(bad(x) for x in v.values())
+        if isinstance(v, (list, tuple)):
+            return any(bad(x) for x in v)
+        return False
+    return bad(params)
 
 
 _REAPER_GENERATIVE_ERROR = (

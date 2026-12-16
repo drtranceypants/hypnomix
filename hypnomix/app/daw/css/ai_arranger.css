@@ -1,0 +1,35 @@
+/* HypnoMix Studio · AI Arranger panel (js/ai_arranger.js) and its top-bar chip. Calm, theme-token colours; no moving background. */
+#aiaPanel {
+  position: fixed; top: 44px; right: 0; bottom: 0; width: min(440px, 100vw); z-index: 70; display: flex; flex-direction: column;
+  background: var(--bg1); color: var(--tx1); border-left: 1px solid var(--line2); box-shadow: -10px 0 30px rgba(0, 0, 0, .3);
+  font: 12px/1.4 var(--ui, system-ui, sans-serif);
+}
+#aiaPanel[hidden] { display: none; }
+#aiaPanel .aia-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--bg2); border-bottom: 1px solid var(--line); }
+#aiaPanel .aia-title { font-weight: 700; font-size: 14px; color: var(--tx0); }
+#aiaPanel .aia-body { flex: 1 1 auto; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+#aiaPanel .aia-body[hidden], #aiaPanel [hidden] { display: none; }
+#aiaPanel .aia-tabs { display: flex; gap: 4px; }
+#aiaPanel .aia-tab, #aiaPanel .aia-chip { padding: 3px 10px; border-radius: 12px; border: 1px solid var(--line2); background: var(--bg3); color: var(--tx1); cursor: pointer; }
+#aiaPanel .aia-tab.on, #aiaPanel .aia-chip.on { border-color: var(--acc); color: var(--tx0); background: var(--bg2); font-weight: 600; }
+#aiaPanel .aia-chips, #aiaPanel .aia-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+#aiaPanel .aia-field { display: flex; flex-direction: column; gap: 3px; }
+#aiaPanel .aia-lab { color: var(--tx2); font-weight: 600; margin-right: 6px; }
+#aiaPanel .aia-text, #aiaPanel .aia-select { width: 100%; box-sizing: border-box; background: var(--bg3); color: var(--tx0); border: 1px solid var(--line2); border-radius: 4px; padding: 4px 6px; font: inherit; }
+#aiaPanel .aia-check { display: flex; align-items: center; gap: 4px; }
+#aiaPanel .aia-dim { color: var(--tx2); margin: 0; }
+#aiaPanel .aia-warn { color: var(--bad); margin: 0; }
+#aiaPanel .aia-sub { font-weight: 700; color: var(--tx0); border-top: 1px solid var(--line); padding-top: 8px; }
+#aiaPanel .aia-card, #aiaPanel .aia-job { border: 1px solid var(--line2); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; background: var(--bg2); }
+#aiaPanel .aia-jobs { display: flex; flex-direction: column; gap: 8px; }
+#aiaPanel .aia-job-h { display: flex; justify-content: space-between; }
+#aiaPanel .aia-tag { font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line2); color: var(--tx2); }
+#aiaPanel .aia-state { color: var(--tx2); }
+#aiaPanel .aia-bar { height: 6px; border-radius: 3px; background: var(--bg3); overflow: hidden; }
+#aiaPanel .aia-bar i { display: block; height: 100%; background: var(--acc); }
+#aiaPanel .aia-var { display: flex; gap: 4px; align-items: center; }
+#aiaPanel .aia-var-n { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#aiaPanel .aia-log { margin: 0; max-height: 120px; overflow: auto; background: var(--bg3); padding: 6px; border-radius: 4px; white-space: pre-wrap; }
+.ai-chip { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line2); background: var(--bg3); color: var(--tx1); font-size: 11px; white-space: nowrap; }
+.ai-chip[hidden], .ai-chip [hidden] { display: none; }
+.ai-chip-x { font: inherit; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg2); color: var(--tx0); cursor: pointer; }
