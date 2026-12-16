@@ -23,6 +23,7 @@
 #aiaPanel .aia-card, #aiaPanel .aia-job { border: 1px solid var(--line2); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; background: var(--bg2); }
 #aiaPanel .aia-jobs { display: flex; flex-direction: column; gap: 8px; }
 #aiaPanel .aia-job-h { display: flex; justify-content: space-between; }
+#aiaPanel .aia-tag { font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line2); color: var(--tx2); }
 #aiaPanel .aia-state { color: var(--tx2); }
 #aiaPanel .aia-bar { height: 6px; border-radius: 3px; background: var(--bg3); overflow: hidden; }
 #aiaPanel .aia-bar i { display: block; height: 100%; background: var(--acc); }

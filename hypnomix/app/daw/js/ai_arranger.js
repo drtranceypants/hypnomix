@@ -31,7 +31,14 @@
   const st = {
     open: false, mode: 'add', part: 'bass', desc: {}, lyrics: '', count: 2, ticked: null, redoTrack: null, redoDesc: '',
     models: null, jobs: [], otherActive: 0, error: '', busy: false, allowed: true, probed: false,
+    engine: 'ace-step', lyriaKey: null, keyError: '',
   };
+  const ENGINE_LS = 'hx.aiArranger.engine';
+  try { if (window.localStorage.getItem(ENGINE_LS) === 'lyria-4') st.engine = 'lyria-4'; } catch (e) { /* storage off: ACE-Step */ }
+  const isLyria = () => st.engine === 'lyria-4';
+  const LYRIA_PRICE = 0.1, LYRIA_MAX_S = 300, LYRIA_MIN_S = 3;
+  const money = (x) => '$' + (Math.round((Number(x) || 0) * 100) / 100).toFixed(2);
+  const lyriaCost = () => st.count * (st.mode === 'redo' ? 1 : 2) * LYRIA_PRICE;
   const landing = new Set();
   let root = null, ui = null, jobTimer = null, chipTimer = null, chipEl = null;
 
@@ -179,9 +186,11 @@
       const clips = (t.clips || []).filter((c) => c.kind === 'audio' && clipPath(c) && overlapS(c, lp) > 0);
       if (!clips.length) return { why: resolving ? 'Reading the clips on your tracks…' : 'That track has no audio inside the loop range.' };
       clips.sort((a, b) => overlapS(b, lp) - overlapS(a, lp));
+      const w = isLyria() ? lyriaLenWhy(lp) : '';
+      if (w) return { why: w };
       return { kind: 'redo_section', params: { caption: (st.redoDesc || '').trim() || t.name, count: st.count,
         start_s: lp.start_s, end_s: lp.end_s, source: clipSource(clips[0]), track_name: t.name,
-        session_dir: sessionDir() || null, seed: null }, srcTrackId: t.id, region: lp };
+        session_dir: sessionDir() || null, seed: null, engine: st.engine }, srcTrackId: t.id, region: lp };
     }
     const tracks = tickedTracks();
     const r = region(tracks);
@@ -191,11 +200,19 @@
     }));
     if (!sources.length && resolving) return { why: 'Reading the clips on your tracks…' };
     if (!sources.length) return { why: 'Tick at least one audio track that has audio in this range, so the model has something to listen to.' };
+    const lw = isLyria() ? lyriaLenWhy(r) : '';
+    if (lw) return { why: lw };
     if (!(r.end_s - r.start_s > 0.5)) return { why: 'The range is too short.' };
     const p = partById(st.part);
     return { kind: 'add_part', params: { part: p.id, caption: (st.desc[p.id] || '').trim() || p.label.toLowerCase(),
       lyrics: p.lyrics ? ((st.lyrics || '').trim() || null) : null, count: st.count, bpm: tempo(), key: songKey(),
-      start_s: r.start_s, end_s: r.end_s, sources, session_dir: sessionDir() || null, seed: null }, region: r };
+      start_s: r.start_s, end_s: r.end_s, sources, session_dir: sessionDir() || null, seed: null, engine: st.engine }, region: r };
+  }
+  function lyriaLenWhy(r) {
+    const d = r.end_s - r.start_s;
+    if (d > LYRIA_MAX_S) return 'Lyria 4 can work on up to 5 minutes at a time. Set a loop range of 5 minutes or less.';
+    if (d < LYRIA_MIN_S) return 'Lyria 4 needs at least 3 seconds of audio.';
+    return '';
   }
 
   /* ── the tracks the variants live on: one reversible step for adding or removing a set of them ── */
@@ -493,7 +510,31 @@
       jobTimer = setInterval(async () => { await loadJobs(); await loadModels(); render(); if (!anyActive() && !installing()) schedule(); }, 1500);
     }
   }
-  async function refresh() { await loadModels(); await loadJobs(); render(); schedule(); }
+  async function loadLyriaKey() {
+    try { st.lyriaKey = await HX.api.get('/api/daw/ai/lyria/key'); } catch (e) { st.lyriaKey = { set: false, hint: null }; }
+  }
+  async function setEngine(id) {
+    st.engine = id; st.error = ''; st.keyError = '';
+    try { window.localStorage.setItem(ENGINE_LS, id); } catch (e) { /* the choice just is not remembered */ }
+    render();
+    if (isLyria() && inApp()) { await loadLyriaKey(); render(); }
+  }
+  async function saveKey(input) {
+    const key = String(input.value || '').trim();
+    if (!key) { st.keyError = 'Paste your Gemini API key first.'; render(); return; }
+    st.keyError = '';
+    try {
+      await HX.api.post('/api/daw/ai/lyria/key', { key: key });
+      input.value = '';
+      await loadLyriaKey();
+    } catch (e) { input.value = ''; st.keyError = (e && e.body && e.body.error) || (e && e.message) || 'Could not save the key.'; }
+    render();
+  }
+  async function removeKey() {
+    try { await HX.api.post('/api/daw/ai/lyria/key/delete', {}); } catch (e) { st.keyError = (e && e.message) || ''; }
+    await loadLyriaKey(); render();
+  }
+  async function refresh() { await loadModels(); if (isLyria()) await loadLyriaKey(); await loadJobs(); render(); schedule(); }
 
   async function generate() {
     await resolveSources();
@@ -570,6 +611,7 @@
 
   function renderInstall() {
     ui.install.innerHTML = '';
+    if (isLyria()) { ui.install.hidden = true; return; }
     const ms = (st.models && st.models.models) || [];
     const m = ms.find((x) => x.state === 'not_installed' || x.state === 'installing') || null;
     ui.install.hidden = !m;
@@ -585,8 +627,33 @@
         : h('button.btn.primary', { type: 'button', 'data-act': 'install', onclick: () => installModel(m.id || 'ace-step-1.5') }, 'Install')));
   }
 
-  function renderForm() {
+  function renderLyriaKey(f) {
+    const k = st.lyriaKey;
+    if (k && k.set) {
+      f.append(h('div.aia-card', { 'data-role': 'lyria-key-saved' },
+        h('p', { text: 'Gemini key saved (' + (k.hint || '') + ')' }),
+        h('button.btn.sm', { type: 'button', 'data-act': 'lyria-remove', onclick: removeKey }, 'Remove')));
+    } else {
+      const input = h('input.aia-text', { type: 'password', 'data-role': 'lyria-key', autocomplete: 'off', placeholder: 'Paste your Gemini API key' });
+      f.append(h('div.aia-card', { 'data-role': 'lyria-key-card' },
+        h('div.aia-card-h', { text: 'Your Gemini key' }),
+        h('p', { text: "Lyria 4 runs on Google's servers and is billed to your Google account: about $0.10 per request. There is no free tier." }),
+        h('p.aia-dim', null, 'Get a key at ', h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'aistudio.google.com/apikey')),
+        input,
+        h('button.btn.primary', { type: 'button', 'data-act': 'lyria-save', onclick: () => saveKey(input) }, 'Save'),
+        st.keyError ? h('p.aia-warn', { 'data-role': 'key-error', text: st.keyError }) : null));
+    }
+    f.append(h('p.aia-dim', { text: 'Lyria 4 only accepts instrumental audio. Untick vocal tracks, or make an instrumental first with Tools \u2192 AI Stem Separation.' }));
+    f.append(h('p.aia-dim', { text: 'Your audio is sent to Google. Google adds an inaudible SynthID watermark to what it makes.' }));
+  }
+
+  function renderForm(engineOnly) {
     const f = ui.form; f.innerHTML = '';
+    f.append(h('div.aia-row', { 'data-role': 'engine' }, h('span.aia-lab', { text: 'Engine' }),
+      h('button.aia-chip' + (!isLyria() ? '.on' : ''), { type: 'button', 'data-act': 'engine-ace', onclick: () => setEngine('ace-step') }, 'On this Mac (free)'),
+      h('button.aia-chip' + (isLyria() ? '.on' : ''), { type: 'button', 'data-act': 'engine-lyria', onclick: () => setEngine('lyria-4') }, 'Google Lyria 4 (your key)')));
+    if (engineOnly) return;                              /* ACE-Step not installed: only the engine row, next to the install card */
+    if (isLyria()) renderLyriaKey(f);
     const tabs = h('div.aia-tabs', { role: 'tablist' },
       h('button.aia-tab' + (st.mode === 'add' ? '.on' : ''), { type: 'button', role: 'tab', 'data-act': 'tab-add', onclick: () => { st.mode = 'add'; st.error = ''; renderForm(); } }, 'Add a part'),
       h('button.aia-tab' + (st.mode === 'redo' ? '.on' : ''), { type: 'button', role: 'tab', 'data-act': 'tab-redo', onclick: () => { st.mode = 'redo'; st.error = ''; renderForm(); } }, 'Redo a section'));
@@ -599,10 +666,10 @@
       f.append(h('div.aia-chips', { role: 'group', 'aria-label': 'Instrument' }, PARTS.map((x) =>
         h('button.aia-chip' + (x.id === st.part ? '.on' : ''), { type: 'button', 'data-act': 'part-' + x.id, onclick: () => { st.part = x.id; renderForm(); } }, x.label))));
       f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Describe the part' }),
-        h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: ' + p.hint, oninput: (e) => { st.desc[p.id] = e.target.value; } })));
+        h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: ' + p.hint, text: st.desc[p.id] || '', oninput: (e) => { st.desc[p.id] = e.target.value; } })));
       if (p.lyrics) {
         f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Lyrics (optional)' }),
-          h('textarea.aia-text', { rows: '3', 'data-role': 'lyrics', placeholder: 'Type the words to sing, or leave empty for a wordless part', oninput: (e) => { st.lyrics = e.target.value; } })));
+          h('textarea.aia-text', { rows: '3', 'data-role': 'lyrics', placeholder: 'Type the words to sing, or leave empty for a wordless part', text: st.lyrics || '', oninput: (e) => { st.lyrics = e.target.value; } })));
       }
       const tr = audioTracks();
       f.append(h('div.aia-field', null, h('span.aia-lab', { text: 'The model hears' }),
@@ -617,16 +684,18 @@
         tr.map((t) => h('option', { value: t.id, selected: t.id === st.redoTrack }, t.name)));
       f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Track to redo' }), sel));
       f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Describe the new version' }),
-        h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: same notes, but warmer and a little looser', oninput: (e) => { st.redoDesc = e.target.value; } })));
+        h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: same notes, but warmer and a little looser', text: st.redoDesc || '', oninput: (e) => { st.redoDesc = e.target.value; } })));
       if (!loopRange()) f.append(h('p.aia-warn', { 'data-role': 'noloop', text: 'There is no loop range. Set one around the section you want redone, then press Generate.' }));
     }
     f.append(counts);
     const r = st.mode === 'redo' ? loopRange() : region(tickedTracks());
     f.append(h('p.aia-dim', { 'data-role': 'region', text: r && st.mode === 'redo' ? regionText(r) : (st.mode === 'redo' ? 'Needs a loop range' : regionText(r)) }));
     f.append(h('p.aia-dim', { text: 'Every variant is a new file on a new track. Nothing is written over your audio.' }));
-    const go = h('button.btn.primary', { type: 'button', 'data-act': 'generate', disabled: st.busy || !inApp() || undefined, onclick: generate }, st.busy ? 'Starting…' : 'Generate');
+    const go = h('button.btn.primary', { type: 'button', 'data-act': 'generate', disabled: st.busy || !inApp() || (isLyria() && !(st.lyriaKey && st.lyriaKey.set)) || undefined, onclick: generate },
+      st.busy ? 'Starting…' : (isLyria() ? 'Generate (about ' + money(lyriaCost()) + ')' : 'Generate'));
     f.append(go);
     if (reqNow && reqNow.why && st.mode === 'redo' && loopRange()) f.append(h('p.aia-warn', { text: reqNow.why }));
+    else if (reqNow && reqNow.why && isLyria() && /^Lyria 4/.test(reqNow.why)) f.append(h('p.aia-warn', { 'data-role': 'lyria-why', text: reqNow.why }));
     if (st.error) f.append(h('p.aia-warn', { 'data-role': 'error', text: st.error }));
   }
 
@@ -637,7 +706,8 @@
     st.jobs.forEach((j) => {
       const card = h('div.aia-job', { 'data-job': j.id, 'data-state': j.state });
       const active = JOB_ACTIVE[j.state];
-      card.append(h('div.aia-job-h', null, h('b', { text: jobTitle(j) }), h('span.aia-state', { text: STATE_TEXT[j.state] || j.state })));
+      card.append(h('div.aia-job-h', null, h('b', { text: jobTitle(j) }),
+        (j.params && j.params.engine === 'lyria-4') ? h('span.aia-tag', { 'data-role': 'engine-tag', text: 'Lyria 4' }) : null, h('span.aia-state', { text: STATE_TEXT[j.state] || j.state })));
       if (active) {
         const pct = progressPct(j);
         card.append(h('div.aia-bar', { role: 'progressbar', 'aria-valuenow': String(pct), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('i', { style: { width: pct + '%' } })));
@@ -646,6 +716,11 @@
       }
       if (j.state === 'failed') card.append(h('p.aia-warn', { text: j.error || 'The job did not finish.' }));
       if (j.state === 'done') {
+        const cost = j.result && j.result.cost_usd;
+        if (typeof cost === 'number') {
+          const n = Number(j.result.requests) || 0;
+          card.append(h('p.aia-dim', { 'data-role': 'cost', text: 'Cost: about ' + money(cost) + (n ? ' (' + n + (n === 1 ? ' request)' : ' requests)') : '') }));
+        }
         const note = droppedNote(j.result);
         if (note) card.append(h('p.aia-dim', { 'data-role': 'dropped', text: note }));
         const rec = readLanded()[j.id];
@@ -672,9 +747,11 @@
     renderInstall();
     if (inApp()) resolveSources();
     const m = activeModel();
-    const noModel = !!(st.models && (st.models.models || []).some((x) => x.state === 'not_installed'));
-    ui.form.hidden = noModel;
-    if (noModel) ui.form.innerHTML = ''; else renderForm();
+    const noModel = !isLyria() && !!(st.models && (st.models.models || []).some((x) => x.state === 'not_installed'));
+    /* the job poll re-renders every 1.5 s: never rebuild the form under someone who is typing in it */
+    const ae = typeof document !== 'undefined' ? document.activeElement : null;
+    const typing = !!(ae && ui.form.contains && ui.form.contains(ae) && /^(TEXTAREA|INPUT)$/.test(String(ae.tagName || '')));
+    if (!typing) renderForm(noModel);
     renderJobs();
   }
 
