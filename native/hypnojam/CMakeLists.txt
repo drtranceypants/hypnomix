@@ -20,6 +20,8 @@ set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES TRUE CACHE BOOL "Fetch VST3/AUv2 SDKs" FO
 include(FetchContent)
 FetchContent_Declare(clap GIT_REPOSITORY https://github.com/free-audio/clap.git GIT_TAG 1.2.11)
 FetchContent_Declare(clap-wrapper GIT_REPOSITORY https://github.com/free-audio/clap-wrapper.git GIT_TAG v0.11.0)
+# VST3 SDK 3.8 (MIT), pinned in one shared place
+include("${CMAKE_CURRENT_SOURCE_DIR}/../tools/hypnomix_vst3_sdk.cmake")
 FetchContent_MakeAvailable(clap clap-wrapper)
 # AU parameter defaults: clap-wrapper publishes min/0 instead of the CLAP default (P0-1)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../tools/patch_clap_wrapper_au_defaults.cmake")

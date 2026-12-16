@@ -179,7 +179,7 @@ static const hb_pedal_def hb_pedal_defs[HB_NUM_PEDALS_PLUS1] = {
   {"soldano_100", "SLO-100 Hot-Rod", "Inspired by the Soldano SLO-100 Super Lead Overdrive and Friedman BE-100 amps", "amp",
    5, {"Gain", "Bass", "Mid", "Treble", "Master"}, {0.55f, 0.5f, 0.6f, 0.55f, 0.5f},
    4, {"Overdrive Lead", "Crunch", "Clean Glass", "Brown BE Mod"}, 0, 1, 0, amp_need, amp_init, slo_process, 0, 1, 3},
-  {"hiwatt_100", "Hi-Wattage DR103", "Inspired by the Hiwatt DR103 Custom 100 head played by Gilmour and Townshend", "amp",
+  {"hiwatt_100", "Hi-Wattage DR103", "Inspired by the Hiwatt DR103 Custom 100 head played by classic rock players", "amp",
    5, {"Volume", "Bass", "Mid", "Treble", "Presence"}, {0.45f, 0.5f, 0.55f, 0.55f, 0.5f},
    4, {"Clean Headroom", "Linked Channels", "Cranked Stadium", "Bass Stack"}, 0, 1, 0, amp_need, amp_init, hiwatt_process, 0, 1, 2},
   {"tube_driver", "Butler Tube Drive", "Inspired by the BK Butler Tube Driver 12AX7 starved-plate overdrive", "drive",

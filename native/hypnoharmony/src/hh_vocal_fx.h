@@ -353,7 +353,7 @@ static inline void hh_fx_process_sample(
   float dry_l = ll * lead_g + hl * harm_g;
   float dry_r = lr * lead_g + hr * harm_g;
 
-  /* 2b. Optional April Base Tape & Preamp Grit (1st-order ADAA + unity small-signal gain;
+  /* 2b. Optional Tape & Preamp Grit (1st-order ADAA + unity small-signal gain;
    * bypassed at 0% so existing presets are 100% bit-identical) */
   float grit = fx->sm_grit;
   if (grit > 0.001f) {

@@ -400,7 +400,7 @@ static inline void hh_process_block(
   float vl_amt = hh_clampf(d->p[HH_P_VOICE_LEADING], 0.0f, 1.0f);
   int vl_bucket = (int)(vl_amt * 20.0f + 0.5f);
   float prism_tgt = hh_clampf(d->p[HH_P_PRISM_SNAP], 0.0f, 1.0f);
-  float prism_glide = 1.0f - expf(-1.0f / (0.0008f * sr)); /* ~0.8 ms crisp Messina retune */
+  float prism_glide = 1.0f - expf(-1.0f / (0.0008f * sr)); /* ~0.8 ms crisp vocal retune */
 
   /* Seed the auto-key with the user's Key/Scale (on load and whenever the user changes it) */
   {
@@ -429,7 +429,7 @@ static inline void hh_process_block(
     float prism_snap = d->sm_prism;
     float ps_inv = 1.0f - prism_snap;
     float prism_hum_scale = ps_inv * ps_inv;       /* quadratic: <1% drift at 0.92 snap */
-    float prism_dly_scale = 1.0f - 0.90f * prism_snap; /* fuses voices into one Messina wall */
+    float prism_dly_scale = 1.0f - 0.90f * prism_snap; /* fuses voices into one harmonized wall */
 
     /* Push sidechain into chord detector (if provided) */
     if (sc_l) {

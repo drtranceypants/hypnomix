@@ -22,7 +22,7 @@ typedef struct {
   float rev_mix, rev_size, rev_harm, dly_mix, dly_ms, dly_fb;
   /* 4 voices: {on, interval, level, pan, gender, delay_ms, human} */
   float v[4][7];
-  /* Optional Messina/Prismizer & April Base tape character (defaults to 0.0f if omitted) */
+  /* Optional harmonizer and tape character (defaults to 0.0f if omitted) */
   float prism_snap;
   float tape_grit;
 } hh_preset_def;
@@ -153,7 +153,7 @@ static const hh_preset_def hh_presets[] = {
   },
   {
     "Cabin Falsetto Stack", "Vocoder & Live MIDI",
-    "Organic, warm, slightly gritty Prismizer/Messina live MIDI vocal stack",
+    "Organic, warm, slightly gritty Harmonizer/harmonizer live MIDI vocal stack",
     HH_MODE_VOCODER_MIDI, 0, HH_SCALE_MAJOR, 0.85f, 0.88f, 22.0f,
     0.55f, 6.1f, 11.0f, 6.8f, 5.0f, 0.75f, 0.14f, 0.35f, 0.08f, 190.0f,
     0.45f, 0.5f, 1.10f, -0.25f, 0.45f, 0.30f, 0.68f, 0.60f, 0.14f, 290.0f, 0.25f,
@@ -739,8 +739,8 @@ static const hh_preset_def hh_presets[] = {
 
   /* ==================== 7. BON IVER / MESSINA & APRIL BASE SUITE ==================== */
   {
-    "Messina 715 Live Choir", "Vocoder & Live MIDI",
-    "715 CRΣΣKS style live MIDI Prismizer: fused hard-locked 4-voice choir with warm tape grit",
+    "Live Choir", "Vocoder & Live MIDI",
+    "Live MIDI harmonizer: fused hard-locked 4-voice choir with warm tape grit",
     HH_MODE_VOCODER_MIDI, 0, HH_SCALE_MAJOR, 0.42f, 1.08f, 5.0f,
     0.06f, 0.5f, 0.2f, 0.5f, 5.2f, 0.72f, 0.00f, 0.05f, 0.08f, 190.0f,
     0.45f, 1.2f, 1.20f, -0.18f, 0.22f, 0.26f, 0.68f, 0.60f, 0.08f, 280.0f, 0.18f,
@@ -751,8 +751,8 @@ static const hh_preset_def hh_presets[] = {
     0.94f, 0.38f
   },
   {
-    "Messina Auto-Prismizer (Band Follow)", "Auto Chord Follow",
-    "Automatic Messina/Prismizer vocal chords locked to guitar, piano or bass sidechain — no keyboard needed",
+    "Auto Harmonizer (Band Follow)", "Auto Chord Follow",
+    "Automatic harmonizer vocal chords locked to guitar, piano or bass sidechain — no keyboard needed",
     HH_MODE_AUTO_SIDECHAIN, 10, HH_SCALE_MINOR, 0.56f, 0.98f, 8.0f,
     0.08f, 0.8f, 0.3f, 1.0f, 5.2f, 0.76f, 0.00f, 0.08f, 0.0f, 160.0f,
     0.40f, 1.2f, 1.22f, -0.16f, 0.30f, 0.26f, 0.70f, 0.65f, 0.10f, 283.0f, 0.22f,
@@ -775,8 +775,8 @@ static const hh_preset_def hh_presets[] = {
     0.96f, 0.24f
   },
   {
-    "33 GOD Prismizer Cathedral", "Vocoder & Live MIDI",
-    "Towering MIDI Prismizer vocal wall with warm formant carrier and cavernous hall tail",
+    "Harmonizer Cathedral", "Vocoder & Live MIDI",
+    "Towering MIDI Harmonizer vocal wall with warm formant carrier and cavernous hall tail",
     HH_MODE_VOCODER_MIDI, 0, HH_SCALE_MAJOR, 0.48f, 1.04f, 6.0f,
     0.08f, 0.8f, 0.3f, 1.0f, 5.0f, 0.74f, 0.00f, 0.08f, 0.16f, 240.0f,
     0.44f, 1.4f, 1.34f, -0.14f, 0.28f, 0.42f, 0.88f, 0.82f, 0.16f, 360.0f, 0.32f,
@@ -787,8 +787,8 @@ static const hh_preset_def hh_presets[] = {
     0.92f, 0.42f
   },
   {
-    "22 Over Soon Fragile Tape", "Auto Chord Follow",
-    "Intimate close-mic falsetto harmonies warmed through saturated April Base tape",
+    "Fragile Tape Choir", "Auto Chord Follow",
+    "Intimate close-mic falsetto harmonies warmed through saturated tape",
     HH_MODE_AUTO_SIDECHAIN, 0, HH_SCALE_MAJOR, 0.96f, 0.70f, 26.0f,
     0.48f, 4.5f, 9.0f, 5.2f, 4.9f, 0.84f, 0.12f, 0.35f, 0.0f, 160.0f,
     0.34f, 0.2f, 1.05f, -0.42f, 0.52f, 0.26f, 0.64f, 0.60f, 0.14f, 310.0f, 0.28f,
@@ -799,7 +799,7 @@ static const hh_preset_def hh_presets[] = {
     0.48f, 0.48f
   },
   {
-    "29 Strafford Reel Choir", "Auto Chord Follow",
+    "Reel Choir", "Auto Chord Follow",
     "Warm, slightly broken reel-to-reel folk choir with saturated preamp bloom",
     HH_MODE_AUTO_SIDECHAIN, 0, HH_SCALE_MAJOR, 0.95f, 0.76f, 32.0f,
     0.58f, 5.5f, 12.0f, 6.4f, 4.8f, 0.82f, 0.16f, 0.45f, 0.0f, 170.0f,
@@ -811,8 +811,8 @@ static const hh_preset_def hh_presets[] = {
     0.35f, 0.62f
   },
   {
-    "iMi Fractured Vocoder Stack", "Vocoder & Live MIDI",
-    "Gritty overdriven vocoder-Prismizer hybrid for chopped and distorted electronic hooks",
+    "Fractured Vocoder Stack", "Vocoder & Live MIDI",
+    "Gritty overdriven vocoder-Harmonizer hybrid for chopped and distorted electronic hooks",
     HH_MODE_VOCODER_MIDI, 0, HH_SCALE_MAJOR, 0.76f, 0.96f, 6.0f,
     0.12f, 1.0f, 3.0f, 1.5f, 5.5f, 0.58f, 0.12f, 0.08f, 0.42f, 120.0f,
     0.55f, 1.8f, 1.28f, 0.05f, 0.32f, 0.22f, 0.58f, 0.48f, 0.16f, 240.0f, 0.28f,
@@ -823,7 +823,7 @@ static const hh_preset_def hh_presets[] = {
     0.96f, 0.72f
   },
   {
-    "8 (circle) Brass-Choir Pad", "Cinematic & Ambient",
+    "Brass-Choir Pad", "Cinematic & Ambient",
     "Deep velvety 4-part MIDI chord pad with sub-octave brass warmth and expansive hall",
     HH_MODE_MIDI_CHORD, 0, HH_SCALE_MAJOR, 0.90f, 0.88f, 20.0f,
     0.32f, 3.0f, 8.0f, 4.0f, 4.8f, 0.82f, 0.18f, 0.30f, 0.0f, 220.0f,

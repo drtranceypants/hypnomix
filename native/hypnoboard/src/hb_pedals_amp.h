@@ -308,7 +308,7 @@ static const hb_amp_model hb_amp_models[19] = {
   /* Hi-Wattage DR103 (Hiwatt DR103 homage): Volume, Bass, Mid, Treble, Presence.
      Huge, stiff clean headroom (Partridge transformers: almost no sag), firm low end, articulate upper mids.
      Linked Channels: Normal + Brilliant jumpered. Cranked Stadium: the power section pushed hard (the
-     Townshend / Gilmour stadium roar). Bass Stack: low coupling corner and a clean low end for bass guitar. */
+     classic rock stadium roar). Bass Stack: low coupling corner and a clean low end for bass guitar. */
   {{AK_GAIN, AK_BASS, AK_MID, AK_TREBLE, AK_PRESENCE}, {
     {70.0f, 3.0f, 0.6f, 10.0f, 2.5f, 1, HB_SH_TANH, 12000.0f, 30.0f, 100.0f, 600.0f, 2800.0f, 0.0f, 8.0f, 0.6f, 1.8f, 0.1f, 3800.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, HW_OUT0},
     {75.0f, 6.0f, 1.0f, 30.0f, 1.6f, 2, HB_SH_TANH, 10000.0f, 40.0f, 100.0f, 700.0f, 2600.0f, 1.0f, 8.0f, 0.9f, 1.4f, 0.15f, 3800.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, HW_OUT1},
@@ -371,7 +371,7 @@ static const hb_amp_model hb_amp_models[19] = {
     {90.0f, 4.0f, 2.5f, 80.0f, 1.1f, 2, HB_SH_ASYM, 7500.0f, 70.0f, 100.0f, 700.0f, 2600.0f, 1.0f, 7.0f, 1.3f, 1.0f, 0.45f, 3600.0f, 1.5f, 0.0f, 0.0f, 0.0f, 0.0f, UB_OUT2},
     {70.0f, 6.0f, 0.6f, 8.0f, 2.2f, 1, HB_SH_TANH, 11000.0f, 28.0f, 110.0f, 550.0f, 2800.0f, -2.0f, 6.0f, 0.55f, 1.5f, 0.15f, 4800.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, UB_OUT3}}},
   /* Flip-Top B-15 (Ampeg B-15 Portaflex homage): Volume, Bass, Treble, Sag, Master.
-     The Jamerson Motown amp: a warm preamp into a saggy 6L6 pair and a 15" speaker (the cab does the darkness;
+     The Motown bass amp: a warm preamp into a saggy 6L6 pair and a 15" speaker (the cab does the darkness;
      the preamp stays open so Cab Bypass still has a top end). '64 Motown: just into breakup, round. Warm Finger:
      cleaner, more low end kept (clean blend). Flatwound Thump: darker mids, looser bass. Driven Tube: Volume up,
      the rectifier sagging. */

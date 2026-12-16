@@ -1270,7 +1270,7 @@ window.HB.DSP = {
   "hiwatt_100": {
    "index": 44,
    "name": "Hi-Wattage DR103",
-   "homage": "Inspired by the Hiwatt DR103 Custom 100 head played by Gilmour and Townshend",
+   "homage": "Inspired by the Hiwatt DR103 Custom 100 head played by classic rock players",
    "category": "amp",
    "knobs": [
     "Volume",
@@ -3892,7 +3892,7 @@ window.HB.DSP = {
   ],
   "hiwatt_100": [
    {
-    "name": "Gilmour Clean Headroom",
+    "name": "Spacious Clean Headroom",
     "engine": 0,
     "k": [
      0.45,
@@ -4217,7 +4217,7 @@ window.HB.DSP = {
   ],
   "peavey_5150": [
    {
-    "name": "Eruption Red Channel",
+    "name": "Tap Lead Red Channel",
     "engine": 2,
     "k": [
      0.6,
@@ -4824,7 +4824,7 @@ window.HB.DSP = {
   ],
   "ampeg_b15": [
    {
-    "name": "Motown Jamerson",
+    "name": "Motown Walking Line",
     "engine": 0,
     "k": [
      0.45,
@@ -4938,7 +4938,7 @@ window.HB.DSP = {
   ],
   "treble_boost": [
    {
-    "name": "Clapton Beano",
+    "name": "Beano Boost",
     "engine": 0,
     "k": [
      0.55,
@@ -5221,7 +5221,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "Texas Flood Tube Push",
+   "name": "Texas Tube Push",
    "category": "Classic Rock & Blues",
    "flow": "serial",
    "pickup": 1,
@@ -5273,7 +5273,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "Electric Ladyland Fuzz Vibe",
+   "name": "Psychedelic Fuzz Vibe",
    "category": "Classic Rock & Blues",
    "flow": "serial",
    "pickup": 1,
@@ -5338,7 +5338,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "Comfortably Wall Lead",
+   "name": "Wall Lead",
    "category": "Classic Rock & Blues",
    "flow": "serial",
    "pickup": 1,
@@ -8254,7 +8254,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "Fuzz Face Woodstock Anthem",
+   "name": "Fuzz Face Festival Anthem",
    "category": "Classic Rock & Blues",
    "flow": "serial",
    "pickup": 1,
@@ -11733,7 +11733,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "Who's Next Stadium Stack",
+   "name": "Arena Stadium Stack",
    "category": "Classic Rock & Blues",
    "flow": "serial",
    "pickup": 1,
@@ -11911,7 +11911,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "Brown Sound Eruption",
+   "name": "Brown Sound Tap Lead",
    "category": "Classic Rock & Blues",
    "flow": "serial",
    "pickup": 1,
@@ -13539,7 +13539,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "Eruption Brown Sound",
+   "name": "Tap Lead Brown Sound",
    "category": "Classic Rock & Blues",
    "flow": "serial",
    "pickup": 4,
@@ -17006,7 +17006,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "715 Messina Pre-Grit",
+   "name": "Vocal Pre-Grit",
    "category": "Vocal / Synth / DJ",
    "flow": "serial",
    "pickup": 0,
@@ -17073,7 +17073,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "10 dEAThbREasT Broken Tape",
+   "name": "Broken Tape Choir",
    "category": "Vocal / Synth / DJ",
    "flow": "serial",
    "pickup": 0,
@@ -17139,7 +17139,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "22 Over Soon Varispeed Lo-Fi",
+   "name": "Varispeed Lo-Fi Choir",
    "category": "Ambient & Shoegaze",
    "flow": "serial",
    "pickup": 1,
@@ -17207,7 +17207,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "33 GOD Eventide Cavern",
+   "name": "Deep Cavern Echo",
    "category": "Ambient & Shoegaze",
    "flow": "serial",
    "pickup": 0,
@@ -17273,7 +17273,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "29 Strafford Warm Tape Folk",
+   "name": "Warm Tape Folk",
    "category": "Clean & Boutique",
    "flow": "serial",
    "pickup": 1,
@@ -17339,7 +17339,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "iMi Granular Micro-Glitch",
+   "name": "Granular Micro-Glitch",
    "category": "Vocal / Synth / DJ",
    "flow": "serial",
    "pickup": 0,
@@ -17407,7 +17407,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "8 (circle) Sub-Octave Cathedral",
+   "name": "Sub-Octave Cathedral",
    "category": "Ambient & Shoegaze",
    "flow": "serial",
    "pickup": 1,
@@ -17473,7 +17473,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "April Base Drum Redline",
+   "name": "Tape Drum Redline",
    "category": "Vocal / Synth / DJ",
    "flow": "serial",
    "pickup": 0,
@@ -17540,7 +17540,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "Eau Claire Eurorack Drift",
+   "name": "Eurorack Drift",
    "category": "Ambient & Shoegaze",
    "flow": "serial",
    "pickup": 1,
@@ -17607,7 +17607,7 @@ window.HB.DSP = {
    ]
   },
   {
-   "name": "For Emma Cabin Acoustic",
+   "name": "Cabin Acoustic",
    "category": "Clean & Boutique",
    "flow": "serial",
    "pickup": 1,

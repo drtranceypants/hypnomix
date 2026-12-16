@@ -134,7 +134,7 @@ enum {
   /* Arranger (60..) — appended so saved HHM2 sessions keep their ids */
   HH_P_VOICE_LEADING = 60, /* 0..1 chord modes: hold common tones, move by the smallest step */
   HH_P_HOLD,               /* 0/1 freeze the current harmony notes (pad) while the lead moves on */
-  HH_P_PRISM_SNAP,         /* 0..1 Messina/Prismizer hard pitch quantization & vibrato lock */
+  HH_P_PRISM_SNAP,         /* 0..1 harmonizer hard pitch quantization & vibrato lock */
   HH_P_TAPE_GRIT,          /* 0..1 warm analog tape / preamp saturation on vocal stack */
 
   HH_NUM_PARAMS = 64
@@ -225,7 +225,7 @@ static const hh_param_desc hh_param_table[HH_NUM_PARAMS] = {
   {HH_P_V4_DELAY,         "Voice 4 Timing",    "ms", 0.0f,  40.0f,  26.0f, 0},
   {HH_P_V4_HUMAN,         "Voice 4 Human",     "%",  0.0f,   1.0f,   0.95f,0},
 
-  /* Arranger & Prismizer/Tape Character */
+  /* Arranger & Harmonizer/Tape Character */
   {HH_P_VOICE_LEADING,    "Voice Leading",     "%",  0.0f,   1.0f,   0.60f,0},
   {HH_P_HOLD,             "Harmony Hold",      "",   0.0f,   1.0f,   0.0f, 1},
   {HH_P_PRISM_SNAP,       "Prism Snap",        "%",  0.0f,   1.0f,   0.0f, 0},

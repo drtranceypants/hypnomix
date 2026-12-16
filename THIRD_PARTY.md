@@ -44,10 +44,10 @@ downloads these at the pinned versions while building; none of their source is s
   (free-audio), MIT licence. It wraps a CLAP plug-in as VST3 and Audio Unit, and fetches the two SDKs below at the versions it pins.
   `native/tools/patch_clap_wrapper_au_defaults.cmake` and `native/the-hypnotizer-daw/cmake/patch_clap_wrapper_clump_race.cmake`
   patch two bugs in it at configure time (each patch is explained in its file).
-- [VST3 SDK](https://github.com/steinbergmedia/vst3sdk) v3.7.6_build_18 by Steinberg Media Technologies GmbH, used by the VST3
-  builds. It is licensed under the Steinberg VST3 licence or, alternatively, GPL-3.0 (its `LICENSE.txt`). "VST" is a trademark
-  of Steinberg Media Technologies GmbH. Which of the two licences covers the shipped VST3 builds is the
-  maintainer's choice and has to be settled before a release that ships them.
+- [VST3 SDK](https://github.com/steinbergmedia/vst3sdk) v3.8.0_build_66 by Steinberg Media Technologies GmbH, used by the VST3
+  builds. From version 3.8 it is licensed under the MIT licence (its `LICENSE.txt`). It is fetched with its submodules at
+  build time, pinned in one place (`native/tools/hypnomix_vst3_sdk.cmake`). "VST" is a trademark of Steinberg Media
+  Technologies GmbH.
 - [AudioUnitSDK](https://github.com/apple/AudioUnitSDK) 1.1.0 by Apple Inc., Apache-2.0 licence, used by the Audio Unit
   builds on macOS.
 - HypnoJam's separate AI engine (`native/hypnojam/daemon`) would use Google's Magenta RealTime model, TensorFlow Lite, MLX,

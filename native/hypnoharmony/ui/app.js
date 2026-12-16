@@ -120,7 +120,7 @@
     [P.REVERB_SIZE]: 'Size of the reverb space, from small room to large hall.',
     [P.REVERB_HARM_SEND]: 'Extra reverb on the harmonies only, to sit them behind the lead.',
     [P.DELAY_MIX]: 'Amount of echo (delay) on the vocal.',
-    [P.PRISM_SNAP]: 'Locks harmonies tightly to exact chord pitches for a glassy Messina/Prismizer choir.',
+    [P.PRISM_SNAP]: 'Locks harmonies tightly to exact chord pitches for a glassy harmonizer choir.',
     [P.TAPE_GRIT]: 'Adds warm analog tape saturation and subtle preamp crunch to the vocal stack.',
     [P.DELAY_MS]: 'Time between echoes.',
     [P.DELAY_FB]: 'How many times the echo repeats.',
