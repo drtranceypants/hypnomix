@@ -5,6 +5,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **Stuck "Exporting 0 %" note fixed (`live.js`):** if the export check was skipped while polling was paused (or the engine went away), the transport stayed disabled with "Exporting" showing after the export had finished; it now checks again a second later, and clears at once when no engine is connected.
+
 - Importing a project you already imported now offers to open the earlier session (with its fixes) instead of silently making another numbered copy; Import again is still one click. New imports write `import-source.json`; older Live imports are recognised from `IMPORT-REPORT.md`.
 
 ## [2.0.8] - 2026-12-16
