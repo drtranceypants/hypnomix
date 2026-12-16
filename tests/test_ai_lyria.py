@@ -172,11 +172,17 @@ class AddPartTests(Env):
         self.L.INLINE_MAX_BYTES = 1000
         self.A.add_part(self.job(self.add_params(count=2), "j2"), self.prog())
         ups = [e for e in self.fake.log if e.get("upload")]
-        self.assertEqual(len(ups), 4)
+        self.assertEqual(len(ups), 2)          # one upload (start + finalize) for both variants
         self.assertEqual(ups[1]["command"], "upload, finalize")
         big = [e["body"]["input"][1] for e in self.fake.log if e["path"] == "/v1beta/interactions" and
                isinstance(e["body"]["input"], list)]
         self.assertTrue(all("uri" in b and "data" not in b for b in big))
+
+    def test_vocal_part_sends_the_lyrics(self):
+        self.A.add_part(self.job(self.add_params(part="vocals", lyrics="hold on to me", count=2), "jv"), self.prog())
+        first = [e["body"]["input"][0]["text"] for e in self.fake.log if e["path"] == "/v1beta/interactions" and
+                 isinstance(e["body"]["input"], list)]
+        self.assertTrue(first and all("Sing these lyrics: hold on to me" in t for t in first))
 
     def test_validation(self):
         for kw in ({"part": "kazoo"}, {"count": 9}, {"end_s": 1.0}, {"end_s": 400.0, "start_s": 0.0}, {"sources": []}):

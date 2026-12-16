@@ -170,9 +170,14 @@ class _Session:
         return uri
 
     def audio_block(self, wav: bytes) -> dict:
-        if len(wav) <= INLINE_MAX_BYTES:
-            return {"type": "audio", "mime_type": "audio/wav", "data": base64.b64encode(wav).decode()}
-        return {"type": "audio", "mime_type": "audio/wav", "uri": self.upload(wav)}
+        """The context audio as an input part. Built once per job: every variant sends the same audio, so a large file
+        is uploaded to the Files API only once."""
+        if getattr(self, "_block", None) is None:
+            if len(wav) <= INLINE_MAX_BYTES:
+                self._block = {"type": "audio", "mime_type": "audio/wav", "data": base64.b64encode(wav).decode()}
+            else:
+                self._block = {"type": "audio", "mime_type": "audio/wav", "uri": self.upload(wav)}
+        return self._block
 
     def interact(self, body, job_id, ai):
         """One request. Returns (interaction id, audio bytes) or (None, None) when cancelled."""
@@ -351,6 +356,9 @@ def add_part(job, progress):
         tail += ", the key (%s)" % p["key"]
     text1 = ("Add a %s part to this instrumental: %s.%s and every existing instrument exactly as they are; only add "
              "the %s." % (low, str(p.get("caption") or "").strip().rstrip("."), tail, low))
+    if part in ("vocals", "backing_vocals"):
+        words = str(p.get("lyrics") or "").strip()
+        text1 += (" Sing these lyrics: " + words) if words else " Sing without words."
     text2 = "Isolate the %s: return only the %s stem, with every other instrument removed." % (low, low)
 
     kept, dropped = [], []
