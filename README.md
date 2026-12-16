@@ -28,11 +28,12 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 
 ## What's new in v2.0.8
 
-`v2.0.8` fixes Review **Apply All** partial-success handling, applied-fix persistence across snapshots, and isolated harmony-track tuning (see [CHANGELOG.md](CHANGELOG.md)):
+`v2.0.8` separates Pitch Tuning and Timing Alignment into the dedicated per-track **Tune & Align** workflow, hardens Review **Apply All** partial-success and applied-state tracking, and prevents macOS startup conflicts when port 8791 is busy (see [CHANGELOG.md](CHANGELOG.md)):
 
-- **Clean Partial-Success Apply All (`review.js`, `dawreview.py`):** when Apply All writes a valid snapshot while 1–2 unpitched takes cannot be tuned, HypnoDAW now keeps the saved snapshot, offers **Open snapshot**, marks all succeeded fixes applied, and lists only the exact skipped items instead of dumping raw CLI output.
-- **Audio Repairs & Tuned Vocals Stay Marked Applied (`dawreview.py`):** `applied_ids()` now parses audio repair and vocal-tuning entries from `fix-log.md`, and opening the new snapshot preserves that applied state so **Apply All** counts stay accurate.
-- **Isolated Harmony Track Tuning (`daw_tune_align.py`):** isolated harmony tracks like `Gvoxharmony` are no longer blocked by the mixed vocal+harmony bus safeguard.
+- **Pitch & Timing Separated from Review Apply All (`dawreview.py`, `review.js`):** **Apply All** now runs Mix, Cleanup & Audio Repair fixes only — never batch-tuning or time-warping takes. Pitch and timing cards in Review open straight into **Tune & Align** per track with a 1-click **Open in Tune & Align…** button.
+- **Balanced Start Screen, Project Loading Screen & Large-Session Playback Relief (`live.css`, `app.js`, `live.js`):** fixed the Start screen 3-button layout, added an immediate animated loading screen while opening/creating projects, and scaled HTTP meter/state polling on `24+`-track sessions to prevent WebKit/engine CPU spikes during playback.
+- **macOS Auto-Fallback Port (`macapp/Hypnomix.swift`):** if another app holds port 8791, HypnoDAW automatically picks the next free local port instead of failing to start.
+- **Clean Partial-Success Apply All & Persistent Applied State (`review.js`, `dawreview.py`, `daw_tune_align.py`):** partial-success snapshots still offer **Open snapshot** and mark all succeeded fixes applied, `applied_ids()` tracks audio repairs and tuned vocals across snapshots, and isolated harmony tracks like `Gvoxharmony` are no longer blocked from tuning.
 
 ## What's new in v2.0.7
 

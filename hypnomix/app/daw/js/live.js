@@ -201,7 +201,10 @@
     const now = performance.now();
     ticks.push(now); while (ticks.length && now - ticks[0] > 2000) ticks.shift();
     L.rateHz = ticks.length / 2;
-    let every = isPollPaused() ? Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4))) : document.hidden ? HIDDEN_MS : (fails || late) ? 1000 : T.playing ? PLAY_MS : STOP_MS;   // a hidden tab asks rarely
+    const routeCount = (S.session && Array.isArray(S.session.tracks)) ? S.session.tracks.length : 0;
+    const playCadence = routeCount >= 48 ? 100 : routeCount >= 24 ? 66 : PLAY_MS;
+    const stopCadence = routeCount >= 24 ? 500 : STOP_MS;
+    let every = isPollPaused() ? Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4))) : document.hidden ? HIDDEN_MS : (fails || late) ? 1000 : T.playing ? playCadence : stopCadence;   // a hidden tab asks rarely; large sessions pace HTTP polls to prevent audio/WebKit CPU spikes
     if (streamOpen()) every = Math.max(every, 500);
     clearTimeout(timer);
     /* the engine answers on one thread: when an answer takes longer than the poll's period, the next poll used to
@@ -603,7 +606,9 @@
     }
     if (L.on && rg === refreshGen) {
       clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => refreshLoop(rg), isPollPaused() ? 5000 : T.playing ? REFRESH_MS * 3 : REFRESH_MS);
+      const routeCount = (S.session && Array.isArray(S.session.tracks)) ? S.session.tracks.length : 0;
+      const playMult = routeCount >= 24 ? 6 : 3;
+      refreshTimer = setTimeout(() => refreshLoop(rg), isPollPaused() ? 5000 : T.playing ? REFRESH_MS * playMult : REFRESH_MS);
     }
   }
   /* the tab is shown again: look at once, not up to 3 s later */

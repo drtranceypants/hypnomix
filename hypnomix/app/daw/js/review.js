@@ -491,7 +491,46 @@
     }
     draw();
   }
-  const canApproveItem = (f) => !['blocked', 'question', 'info'].includes(f.handling);
+  const isTuneAlignItem = (f) => !!(f && (
+    f.separate_workflow === 'tune_align' ||
+    f.tool === 'tune' || f.tool === 'vocalign' || f.tool === 'timing' ||
+    (f.edit && (f.edit.op === 'timing' || f.edit.op === 'tune'))
+  ));
+  function openFindingInTuneAlign(f, opener) {
+    if (!f) return;
+    const t = trackOf(f);
+    if (!t) {
+      HX.toast && HX.toast('Could not find track “' + (f.engine_track || f.track || '') + '” in the open session.', 3600);
+      return;
+    }
+    const audioClips = (t.clips || []).filter((c) => c && c.kind === 'audio');
+    let clip = null;
+    if (audioClips.length) {
+      const targetBeat = f.at_s != null && HX.secToBeats ? HX.secToBeats(f.at_s) : null;
+      const unmuted = audioClips.filter((c) => !c.muted);
+      const pool = unmuted.length ? unmuted : audioClips;
+      if (targetBeat != null && Number.isFinite(targetBeat)) {
+        clip = pool.find((c) => targetBeat >= (c.start || 0) && targetBeat <= (c.start || 0) + (c.length || 0))
+          || pool.slice().sort((a, b) => Math.abs((a.start || 0) - targetBeat) - Math.abs((b.start || 0) - targetBeat))[0];
+      } else {
+        clip = pool[0];
+      }
+    }
+    if (HX.setView) HX.setView('arrange');
+    if (S && S.ui) {
+      S.ui.trackId = t.id;
+      if (clip) S.ui.clipId = clip.id;
+    }
+    if (f.at_s != null && HX.secToBeats && HX.locate) {
+      try { HX.locate(HX.secToBeats(Math.max(0, f.at_s - 1))); } catch (_) {}
+    }
+    if (clip && HX.tuneAlign && HX.tuneAlign.open) {
+      HX.tuneAlign.open(t, clip, opener);
+    } else {
+      HX.toast && HX.toast('Opened ' + t.name + ' in Arrange — select an audio clip and click Tune… to open Tune & Align.', 4200);
+    }
+  }
+  const canApproveItem = (f) => !isTuneAlignItem(f) && !['blocked', 'question', 'info'].includes(f.handling);
   const isScalableItem = (f) => f.scalable !== false && canApproveItem(f) && !(f.edit && f.edit.op === 'mpe-discrete');
   const groupKeyOf = (f) => f.group_key || ((f.tool || 'other') + ':' + (f.kind || f.tool || 'item'));
   const GROUP_TITLES = {
@@ -592,7 +631,7 @@
       else if (st === 'approved' || st === 'changed') g.approvedCount++;
       else if (st === 'skipped') g.skippedCount++;
       if (canApproveItem(f) && !R.applied[f.id]) g.approvableItems.push(item);
-      if ((f.handling === 'written' || f.handling === 'file') && !R.applied[f.id]) {
+      if (!isTuneAlignItem(f) && (f.handling === 'written' || f.handling === 'file') && !R.applied[f.id]) {
         if (!g.fixableItems) g.fixableItems = [];
         g.fixableItems.push(item);
       }
@@ -686,7 +725,7 @@
       HX.emit('review', { what: 'scanned' });
       draw(); select(R.cur);
       if (R.autoApply) {
-        const autoReady = list().filter((f) => !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && isGroupIncluded(groupKeyOf(f)) && decOf(f) !== 'skip' && decOf(f) !== 'change');
+        const autoReady = list().filter((f) => !isTuneAlignItem(f) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && isGroupIncluded(groupKeyOf(f)) && decOf(f) !== 'skip' && decOf(f) !== 'change');
         if (autoReady.length) {
           HX.toast('Auto-applying ' + autoReady.length + ' fix' + (autoReady.length === 1 ? '' : 'es') + '…', 2600);
           await applyAll();
@@ -1263,6 +1302,7 @@
   /* ── decisions: approve / skip / change, saved at once (clicking the same one again clears it) ── */
   async function decide(decision, note, explicitAmount) {
     const f = list()[R.cur]; if (!f || R.busy || R.deciding) return;   /* one decision at a time: fast keys never act twice on one finding */
+    if (decision === 'approve' && isTuneAlignItem(f)) return HX.toast('Pitch & timing fixes open per track in Tune & Align — excluded from Apply All.', 3400);
     if (decision === 'approve' && (f.handling === 'blocked' || f.handling === 'question' || f.handling === 'info')) return HX.toast(f.handling_text, 3200);
     const same = decOf(f) === decision && note === undefined;
     R.deciding = true;
@@ -1445,7 +1485,7 @@
   }
 
   /* ── live in-place apply & undo (zero engine restart) ── */
-  const canApplyLive = (f) => f.handling === 'written' && f.tool !== 'tune' && !R.applied[f.id];
+  const canApplyLive = (f) => !isTuneAlignItem(f) && f.handling === 'written' && f.tool !== 'tune' && !R.applied[f.id];
   const isLiveDirty = (f) => { const ls = liveStrengthOf(f); return ls != null && Math.round(amountOf(f)) !== ls; };
   function refreshEngineAfterLive(trackNames) {
     if (HX.liveEngine && HX.liveEngine.refresh) HX.liveEngine.refresh().catch(() => {});
@@ -1517,7 +1557,7 @@
 
   /* ── apply: one new snapshot beside the original, then (after a click) open it in the engine ── */
   /* what Apply acts on: approved fixes it can write (region and mixer edits) or make (repaired recordings) */
-  const appliable = (f) => decOf(f) === 'approve' && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file');
+  const appliable = (f) => !isTuneAlignItem(f) && decOf(f) === 'approve' && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file');
   function approvedN() { return list().filter(appliable).length; }
   function parseFailedItems(lines) {
     const items = [], failedIds = new Set();
@@ -1584,11 +1624,12 @@
      (hand fixes / info, unticked categories, protected manual edits, rejected, already applied) */
   function applyAllWhy(L) {
     if (!L || !L.length) return '';
-    const fixable = (f) => f.handling === 'written' || f.handling === 'file';
+    const fixable = (f) => !isTuneAlignItem(f) && (f.handling === 'written' || f.handling === 'file');
     const done = (f) => !!(R.applied[f.id] || isLiveApplied(f));
-    let manual = 0, excluded = 0, prot = 0, rejected = 0, applied = 0, noted = 0, open = 0;
+    let manual = 0, tuneAlign = 0, excluded = 0, prot = 0, rejected = 0, applied = 0, noted = 0, open = 0;
     L.forEach((f) => {
       if (done(f)) applied++;
+      else if (isTuneAlignItem(f)) tuneAlign++;
       else if (!fixable(f)) manual++;
       else if (!isGroupIncluded(groupKeyOf(f))) excluded++;
       else if (_rpIsProtected(f)) prot++;
@@ -1598,6 +1639,7 @@
     });
     const n = (k, one, many) => k + ' ' + (k === 1 ? one : many);
     const parts = [];
+    if (tuneAlign) parts.push(n(tuneAlign, 'pitch/timing item is', 'pitch/timing items are') + ' handled per track in Tune & Align');
     if (manual) parts.push(n(manual, 'finding is', 'findings are') + ' a hand fix or info only');
     if (excluded) parts.push(n(excluded, 'fix is', 'fixes are') + ' in categories you unticked');
     if (prot) parts.push(n(prot, 'fix would', 'fixes would') + ' undo your own manual edits, so it is protected');
@@ -1615,7 +1657,7 @@
     let curLiveReady = L.filter((f) => inScope(f) && decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
     let curOffline = L.filter((f) => inScope(f) && appliable(f) && !canApplyLive(f));
     /* open = no decision yet. A fix you rejected, or sent back with a note, stays as you left it */
-    const curOpenFixable = L.filter((f) => inScope(f) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && !decOf(f));
+    const curOpenFixable = L.filter((f) => !isTuneAlignItem(f) && inScope(f) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && !decOf(f));
     let justApproved = null;
     if (!curLiveReady.length && !curOffline.length && !Object.keys(R.liveApplied || {}).length && curOpenFixable.length) {
       justApproved = new Set(curOpenFixable.map((f) => f.id));
@@ -2070,7 +2112,7 @@
     root = el; el.innerHTML = '';
     const L = list(), nApp = approvedN();
     const groups = L.length ? buildGroups(L) : [];
-    const fixableOpen = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && !_rpIsProtected(f) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && decOf(f) !== 'approve');
+    const fixableOpen = L.filter((f) => !isTuneAlignItem(f) && isGroupIncluded(groupKeyOf(f)) && !_rpIsProtected(f) && !R.applied[f.id] && !isLiveApplied(f) && (f.handling === 'written' || f.handling === 'file') && decOf(f) !== 'approve');
     const rejectableOpen = L.filter((f) => !R.applied[f.id] && !isLiveApplied(f) && decOf(f) !== 'skip');
     const liveReady = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && !_rpIsProtected(f) && decOf(f) === 'approve' && canApplyLive(f) && (!isLiveApplied(f) || isLiveDirty(f)));
     const offlineOnly = L.filter((f) => isGroupIncluded(groupKeyOf(f)) && !_rpIsProtected(f) && appliable(f) && !canApplyLive(f));
@@ -2309,7 +2351,9 @@
         const allSkipped = g.items.every((x) => decOf(x.f) === 'skip');
         const liveInGroup = g.items.filter((x) => isLiveApplied(x.f));
         const liveFixableInGroup = g.fixableItems.filter((x) => canApplyLive(x.f) && (!isLiveApplied(x.f) || isLiveDirty(x.f)));
-        const handlingTag = g.approvableItems.some((x) => canApplyLive(x.f)) ? 'Live fix'
+        const isTuneAlignGroup = g.items.length > 0 && g.items.every((x) => isTuneAlignItem(x.f));
+        const handlingTag = isTuneAlignGroup ? 'Tune & Align'
+          : g.approvableItems.some((x) => canApplyLive(x.f)) ? 'Live fix'
           : g.approvableItems.some((x) => x.f.handling === 'written') ? 'Snapshot fix'
           : g.approvableItems.some((x) => x.f.handling === 'file') ? 'Audio file fix' : 'Info / Manual';
         const parts = [];
@@ -2359,7 +2403,24 @@
         let ctls = null;
         const canApplyGrp = g.fixableItems.length > 0 && (liveFixableInGroup.length > 0 || !liveInGroup.length);
         const grpHasItemOverride = g.items.some(({ f }) => !!R.itemOverrides[f.id]);
-        if (g.approvableItems.length > 0 || g.total > 1 || liveInGroup.length > 0) {
+        if (isTuneAlignGroup) {
+          const firstItem = g.items.find((x) => statusOf(x.f) === 'open') || g.items[0];
+          const btns = h('div.rv-grp-btns', null,
+            h('button.btn.sm.ai.rv-grp-tunealign', {
+              type: 'button', disabled: !!R.busy,
+              'data-info': 'Open this track in Tune & Align (pitch & timing are edited per track, never batch-applied by Apply All)',
+              onclick: (e) => { e.stopPropagation(); if (firstItem) openFindingInTuneAlign(firstItem.f, e.currentTarget); },
+            }, 'Tune & Align…'),
+            h('button.btn.sm.ghost.rv-grp-skip', {
+              type: 'button', disabled: !!R.busy,
+              onclick: (e) => {
+                e.stopPropagation();
+                const ids = g.items.filter((x) => !R.applied[x.f.id]).map((x) => x.f.id);
+                decideBatch(ids, allSkipped ? 'clear' : 'skip', undefined, false);
+              },
+            }, allSkipped ? 'Skipped' : 'Skip'));
+          ctls = h('div.rv-group-ctls', null, btns);
+        } else if (g.approvableItems.length > 0 || g.total > 1 || liveInGroup.length > 0) {
           const btns = h('div.rv-grp-btns', null,
             g.approvableItems.length > 0 ? h('button.btn.sm.rv-grp-approve' + (allApproved ? '.is-approved' : '.primary'), {
               type: 'button', disabled: !!R.busy,
@@ -2469,14 +2530,16 @@
     const fLive = isLiveApplied(f);
     const fDirty = isLiveDirty(f);
     const fCanLive = canApplyLive(f);
+    const fTuneAlign = isTuneAlignItem(f);
     const rvMainActs = h('div.rv-actions.rv-main', null,
       h('button.btn', { disabled: f.at_s == null, onclick: () => { const b = HX.secToBeats(Math.max(0, f.at_s - 2)); HX.locate(b); HX.play(); }, 'data-info': f.at_s == null ? 'Whole-song finding: no single spot to play' : 'Play from two seconds before · P' }, '▶  Play here ', h('kbd', null, 'P')),
       h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
+      fTuneAlign ? h('button.btn.primary#rvOpenTuneAlign', { type: 'button', disabled: !!R.busy, onclick: (e) => openFindingInTuneAlign(f, e.currentTarget), 'data-info': 'Review and edit pitch or timing per clip in Tune & Align (never run by Apply All)' }, 'Open in Tune & Align…') : null,
       fLive ? h('span.pill.applied.rv-live-badge', { style: { color: 'var(--ok)', borderColor: 'var(--ok)' } }, '✓ Applied (' + liveStrengthOf(f) + '%)') : null,
       (fLive && fDirty) ? h('button.btn.primary.rv-live-update', { disabled: !!R.busy, onclick: () => applyLive([f.id], amountOf(f)), 'data-info': 'Re-apply this fix live at the updated strength without restarting' }, '↻ Update Live') : null,
       fLive ? h('button.btn.rv-live-undo', { disabled: !!R.busy, onclick: () => undoLive([f.id], false), 'data-info': 'Undo this live fix immediately without restarting the engine' }, '↩ Undo') : null,
       (!fLive && fCanLive) ? h('button.btn.ai.rv-live-apply', { disabled: !!R.busy, onclick: () => applyLive([f.id], amountOf(f)), 'data-info': 'Apply this fix directly into the running engine without restarting' }, 'Apply Live') : null,
-      h('button.btn.primary', { disabled: !canApprove || !!R.busy, onclick: () => decide('approve'), 'data-info': canApprove ? 'Approve this fix (click again to undo)' : f.handling_text }, 'Approve ', h('kbd', null, 'Y')),
+      !fTuneAlign ? h('button.btn.primary', { disabled: !canApprove || !!R.busy, onclick: () => decide('approve'), 'data-info': canApprove ? 'Approve this fix (click again to undo)' : f.handling_text }, 'Approve ', h('kbd', null, 'Y')) : null,
       h('button.btn', { disabled: !!R.busy, onclick: () => decide('skip') }, 'Skip ', h('kbd', null, 'N')),
       h('button.btn' + (R.note ? '.ai' : ''), { disabled: !!R.busy, onclick: () => { R.note = !R.note; draw(); } }, 'Change ', h('kbd', null, 'C')));
     det.append(rvMainActs);

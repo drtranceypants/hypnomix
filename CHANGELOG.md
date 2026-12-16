@@ -7,11 +7,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [2.0.8] - 2026-12-16
 
-Focused hotfix release for Review **Apply All** partial-success snapshot handling, applied-fix tracking across snapshots, and isolated harmony vocal tuning.
+Workflow & reliability release separating Pitch Tuning and Timing Alignment out of Review **Apply All** into the dedicated per-track **Tune & Align** workflow, fixing partial-success snapshot handling and applied-state tracking, and auto-selecting a free local port on macOS if port 8791 is held by another program.
+
+### Changed
+- **Pitch Tuning & Timing Alignment Separated from Review Apply All (`dawreview.py`, `review.js`):**
+  - **Apply All** now applies **Mix, Cleanup & Audio Repair** fixes only (levels, EQ/masking, dynamics, de-ess, breaths, de-hiss, fades/clicks, vocal level rides) and never batch-tunes or time-warps takes.
+  - Pitch (`tune`) and timing (`timing`, `vocalign`) findings remain visible in Review as diagnostic cards with a direct **Open in Tune & Align…** button that jumps straight to the track/clip in **Tune & Align** for deliberate per-track editing and auditioning.
+  - Backend `POST /api/dawreview/apply` enforces the same safeguard by default so previously approved pitch/timing items are never silently batch-applied.
 
 ### Fixed
-- **Review Apply All Partial-Success Snapshot Handling (`review.js`, `dawreview.py`):** when a multi-fix Apply All repairs audio and writes a structure-checked snapshot (`check structure OK`) while 1–2 optional/unpitched items cannot run, HypnoDAW now still offers **Open snapshot**, marks every succeeded fix as applied, runs `_carry_live_review_to_snapshot`, and displays only the exact skipped item reasons cleanly instead of showing a misleading `Apply failed` CLI log tail.
-- **Persistent Applied State for Audio Repairs & Tuned Vocals (`dawreview.py`):** fixed `applied_ids()` stopping at the first `###` heading in `fix-log.md` so all `### rec-* ...: written` audio repairs and `- tune-*:` vocal-tuning entries stay marked applied across reloads; updated `_carry_live_review_to_snapshot()` to copy `fix-log.md` after writing `findings.json` so applied fixes carry over cleanly when opening the new snapshot.
+- **Start Screen 3-Column Hero Layout & Project Loading Screen (`live.css`, `app.js`):** fixed the landing screen hero row wrapping `New Project` into a stretched full-width second row (now a balanced 3-column grid with accent styling on `Import Project`); added an immediate animated **Opening project…** loading screen with stage text whenever opening, creating, or restoring a session so heavy sessions never appear frozen while loading.
+- **Large-Session Playback CPU & Glitch Relief (`live.js`):** paced fallback HTTP meter/refresh polling on large sessions (`24+` tracks: `66–100 ms` playing / `500 ms` stopped, and `18 s` background state refreshes while playing) so 40 Hz HTTP polling never saturates the engine or WebKit during playback.
+- **macOS Startup Auto-Fallback When Port 8791 Is Busy (`macapp/Hypnomix.swift`):** if another unrelated process (such as a local dev server) is listening on `127.0.0.1:8791`, HypnoDAW now automatically picks the next free loopback port (`8792–8815`) instead of showing `"HypnoDAW did not start"`.
+- **Review Apply All Partial-Success Snapshot Handling (`review.js`, `dawreview.py`):** when a multi-fix Apply All repairs audio and writes a structure-checked snapshot (`check structure OK`) while 1–2 items cannot run, HypnoDAW now still offers **Open snapshot**, marks every succeeded fix as applied, runs `_carry_live_review_to_snapshot`, and displays only the exact skipped item reasons cleanly instead of showing raw CLI stdout.
+- **Persistent Applied State for Audio Repairs & Tuned Vocals (`dawreview.py`):** fixed `applied_ids()` stopping at the first `###` heading in `fix-log.md` so all `### rec-* ...: written` audio repairs and `- tune-*:` entries stay marked applied across reloads; updated `_carry_live_review_to_snapshot()` to copy `fix-log.md` after writing `findings.json` so applied fixes carry over cleanly when opening the new snapshot.
 - **Isolated Harmony Track Tuning (`daw_tune_align.py`):** narrowed `_MIXED_VOCAL_BUS_RE` so isolated harmony tracks such as `Gvoxharmony` or `Vox Harmony 1` are no longer falsely rejected as mixed lead+harmony buses.
 
 ## [2.0.7] - 2026-12-16

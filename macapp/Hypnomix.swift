@@ -2,11 +2,32 @@
 // Build: ./build.sh   (needs the Swift compiler from Xcode's command line tools)
 import AVFoundation
 import Cocoa
+import Darwin
 import Speech
 import WebKit
 
-let port = Int(ProcessInfo.processInfo.environment["HYPNOMIX_PORT"] ?? "") ?? 8791   // a test copy can run beside the real one
-let home = URL(string: "http://127.0.0.1:\(port)/")!
+let explicitPort = Int(ProcessInfo.processInfo.environment["HYPNOMIX_PORT"] ?? "")
+var port = explicitPort ?? 8791   // a test copy can run beside the real one; falls back if another app holds 8791
+var home: URL { URL(string: "http://127.0.0.1:\(port)/")! }
+
+/// True when nothing is listening on 127.0.0.1:candidate (SO_REUSEADDR intentionally left off).
+func isLocalPortFree(_ candidate: Int) -> Bool {
+    guard candidate > 0 && candidate <= 65535 else { return false }
+    let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return true }
+    defer { Darwin.close(fd) }
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = in_port_t(candidate).bigEndian
+    addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+    let rc = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+            Darwin.bind(fd, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    return rc == 0
+}
 
 /// The name macOS shows for this app in its privacy lists (CFBundleName: "HypnoDAW" or "HypnoMix").
 func bundleBrand() -> String {
@@ -730,6 +751,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func startServer() {
         guard let py = pythonPath() else { askForFolder(); return }
+        // If another unrelated app (e.g. a local dev server) already holds 8791 and isUp() returned false,
+        // automatically pick the next free loopback port instead of failing startup.
+        if explicitPort == nil && !isLocalPortFree(port) {
+            for candidate in (port + 1)...(port + 24) {
+                if isLocalPortFree(candidate) {
+                    port = candidate
+                    break
+                }
+            }
+        }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: py)
         p.arguments = ["-m", "hypnomix.cli", "app", "--no-open", "--port", "\(port)"] + (dawMode ? ["--daw"] : [])

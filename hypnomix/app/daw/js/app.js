@@ -4603,6 +4603,29 @@
       });
     }
   }
+  /* Immediate loading screen while opening, creating, or restoring a project so the Start screen never looks frozen */
+  let projLoadEl = null;
+  HX.showProjectLoading = function (titleText, detailText) {
+    if (!projLoadEl) {
+      projLoadEl = h('div.hx-proj-loading#hxProjLoading', { role: 'status', 'aria-live': 'polite', 'aria-busy': 'true' },
+        h('div.hx-proj-loading-card', null,
+          h('div.hx-proj-loading-head', null,
+            h('span.hx-proj-loading-spin', { 'aria-hidden': 'true' }),
+            h('h3.hx-proj-loading-title#hxProjLoadTitle', null, '')),
+          h('p.hx-proj-loading-sub#hxProjLoadSub', null, ''),
+          h('div.hx-proj-loading-track', { 'aria-hidden': 'true' }, h('div.hx-proj-loading-bar'))));
+      document.body.append(projLoadEl);
+    }
+    const tEl = projLoadEl.querySelector('#hxProjLoadTitle');
+    const sEl = projLoadEl.querySelector('#hxProjLoadSub');
+    if (tEl) tEl.textContent = titleText || 'Opening project…';
+    if (sEl) sEl.textContent = detailText || 'Starting the audio engine and loading tracks…';
+    projLoadEl.hidden = false;
+  };
+  HX.hideProjectLoading = function () {
+    if (projLoadEl) projLoadEl.hidden = true;
+  };
+
   /* the Mac app's File → New Session… / Open Session… / Import Project… (Hypnomix.swift calls this with what its file panel chose) */
   HX.menuSession = async function (req) {
     if (req && req.op === 'import') {
@@ -4616,9 +4639,13 @@
     if (!HX.api.inApp || !req || (req.op !== 'open' && req.op !== 'new' && req.op !== 'recover')) return;
     const isNew = req.op === 'new';
     const isRecover = req.op === 'recover';
+    const labelName = isNew
+      ? String(req.name || 'New Project')
+      : String(req.path || '').split(/[\\/]/).filter(Boolean).pop().replace(/\.ardour$/i, '') || 'project';
     const what = isNew
       ? 'make the new session ' + req.name
-      : (isRecover ? 'restore ' : 'open ') + String(req.path || '').split('/').filter(Boolean).pop();
+      : (isRecover ? 'restore ' : 'open ') + labelName;
+    const loadHeading = isNew ? ('Creating “' + labelName + '”…') : (isRecover ? ('Restoring “' + labelName + '”…') : ('Opening “' + labelName + '”…'));
     const endpoint = isNew ? '/api/daw/new' : (isRecover ? '/api/daw/recovery-restore' : '/api/daw/open');
     const payload = isNew
       ? { folder: req.folder, name: req.name }
@@ -4626,9 +4653,14 @@
     try {
       const st = await HX.guardedPost(endpoint, payload,
         'To ' + what + ', the engine closes ' + S.session.name + '.',
-        { before: () => { watchEngine.busy = true; HX.mcp._starting = true; setConn('busy', isNew ? 'Making…' : (isRecover ? 'Restoring…' : 'Opening…')); } });
+        { before: () => {
+          watchEngine.busy = true; HX.mcp._starting = true;
+          setConn('busy', isNew ? 'Making…' : (isRecover ? 'Restoring…' : 'Opening…'));
+          HX.showProjectLoading(loadHeading, 'Starting audio engine and reading session tracks…');
+        } });
       if (st == null) return;                     // cancelled: nothing was touched
       if (!st.connected) throw new Error(st.error || ('the engine is ' + st.state));
+      HX.showProjectLoading(loadHeading, 'Loading tracks, clips, and waveforms…');
       HX.mcp.disconnect();
       HX.engineLost = false; HX.userMock = false; HX.mcp._starting = false;
       await connectNow();
@@ -4640,7 +4672,7 @@
       else if (HX.mcp.connected) { HX.mcp.disconnect(); setConn('err', 'Start'); HX.engineLost = true; }
       else setConn(null, idleLabel());
       HX.toast('Could not ' + what + ': ' + e.message, 6000); HX.log('err', 'session · ' + e.message);
-    } finally { watchEngine.busy = false; HX.mcp._starting = false; }
+    } finally { watchEngine.busy = false; HX.mcp._starting = false; HX.hideProjectLoading(); }
   };
   /* One-click New Project: immediately creates a uniquely named Untitled session and opens it in Studio */
   HX.startQuickNewProject = async function (opts) {
@@ -4657,10 +4689,12 @@
           setConn('busy', 'Creating project…');
           watchEngine.busy = true;
           HX.mcp._starting = true;
+          HX.showProjectLoading('Creating new project…', 'Starting audio engine and initializing tracks…');
         },
       });
       if (now == null) return false;
       if (!now.connected) throw new Error(now.error || ('the engine is ' + now.state));
+      HX.showProjectLoading('Opening new project…', 'Loading workspace…');
       HX.mcp.disconnect();
       HX.engineLost = false; HX.userMock = false; HX.mcp._starting = false;
       await connectNow();
@@ -4679,6 +4713,7 @@
       HX.startQuickNewProject._busy = false;
       watchEngine.busy = false;
       HX.mcp._starting = false;
+      HX.hideProjectLoading();
       setTimeout(() => watchEngine(), 300);
     }
   };

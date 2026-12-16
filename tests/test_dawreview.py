@@ -58,6 +58,17 @@ class Where(unittest.TestCase):
                "### FAILED (not done)\n\n- tune-Gvox: no sung notes found\n")
         self.assertEqual(DR.applied_ids(log), ["clips-1", "rec-6", "tune-GinaVox"])
 
+    def test_tune_align_separated_from_apply_all(self):
+        self.assertTrue(DR.is_tune_align_finding({"tool": "tune", "applies": "audio"}))
+        self.assertTrue(DR.is_tune_align_finding({"tool": "vocalign", "kind": "vocal-timing"}))
+        self.assertTrue(DR.is_tune_align_finding({"tool": "timing", "kind": "beat"}))
+        self.assertTrue(DR.is_tune_align_finding({"tool": "clips", "edit": {"op": "timing"}}))
+        self.assertFalse(DR.is_tune_align_finding({"tool": "deess", "applies": "audio"}))
+        self.assertFalse(DR.is_tune_align_finding({"tool": "breaths", "applies": "audio"}))
+        self.assertFalse(DR.is_tune_align_finding({"tool": "masking", "applies": "set"}))
+        self.assertFalse(DR.is_tune_align_finding({"tool": "clips", "edit": {"op": "dip"}}))
+        self.assertFalse(DR.is_tune_align_finding({"tool": "vocallevel", "applies": "set"}))
+
 
 class FakeEngine:
     def __init__(self, session):

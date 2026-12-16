@@ -689,6 +689,20 @@ def can_write_vocallevel(f, names=None):
     return True
 
 
+SEPARATE_WORKFLOW_TOOLS = frozenset({"tune", "vocalign", "timing"})
+
+
+def is_tune_align_finding(f):
+    """True for pitch tuning & timing alignment findings, which run per track in Tune & Align rather than batch Apply All."""
+    if not isinstance(f, dict):
+        return False
+    tool = str(f.get("tool") or "").strip().lower()
+    if tool in SEPARATE_WORKFLOW_TOOLS:
+        return True
+    op = str(((f.get("edit") or {}) if isinstance(f.get("edit"), dict) else {}).get("op") or "").strip().lower()
+    return op in ("timing", "tune")
+
+
 def handling(f, ardour=True, names=None):
     """What Apply does with a finding: (kind, words)."""
     a = f.get("applies")
@@ -830,6 +844,9 @@ def findings(srv, d):
             if not f["engine_track"] and _mt:
                 f["engine_track"] = _mt
         f["handling"], f["handling_text"] = handling(f, names=names)
+        if is_tune_align_finding(f):
+            f["separate_workflow"] = "tune_align"
+            f["handling_text"] = "Pitch & timing edit — excluded from Apply All; open per track in Tune & Align"
         f["group_key"], f["group_title"] = group_info(f)
         f["scalable"] = bool(
             (f["handling"] == "written" and O.scalable(f)[0] and (f.get("edit") or {}).get("op") != "mpe-discrete")
@@ -1514,6 +1531,7 @@ def handle_post(srv, path, body):
                 if changed_s:
                     O.save_decisions(d, dec_s)
 
+        include_tune_align = bool(body.get("include_tune_align"))
         live_state = load_live_applied(d)
         if live_state:
             dec = O.load_decisions(d)
@@ -1523,6 +1541,8 @@ def handle_post(srv, path, body):
             for f in (meta.get("findings") or []):
                 fid = str(f.get("id") or "")
                 if not fid:
+                    continue
+                if not include_tune_align and is_tune_align_finding(f):
                     continue
                 d_val = O.decision_of(dec, fid)
                 is_app = d_val == "approve" or (
@@ -1617,7 +1637,35 @@ def handle_post(srv, path, body):
                             [("Writing a new snapshot", _write_live_snapshot, True)], d, [source.parent])
                 return 200, {"job": srv.JOB["id"], "out": str(out)}
 
-        argv = ["fix", str(d), "--approved", "--out", str(out)]
+        if not include_tune_align:
+            dec = O.load_decisions(d)
+            names = _grid(source)[2] if source.is_file() else None
+            mix_ids, skipped_ta = [], []
+            for f in (meta.get("findings") or []):
+                fid = str(f.get("id") or "")
+                if not fid:
+                    continue
+                d_val = O.decision_of(dec, fid)
+                is_app = d_val == "approve" or (
+                    d_val not in ("skip", "change")
+                    and f.get("default") == "approve"
+                    and f.get("applies") not in ("info", "answer")
+                )
+                if not is_app:
+                    continue
+                if is_tune_align_finding(f):
+                    skipped_ta.append(fid)
+                    continue
+                if handling(f, names=names)[0] in ("written", "file"):
+                    mix_ids.append(fid)
+            if skipped_ta:
+                if not mix_ids:
+                    raise ValueError("Pitch & timing fixes run per track in Tune & Align — open the track in Tune & Align instead of Apply All")
+                argv = ["fix", str(d), "--approve", ",".join(mix_ids), "--out", str(out)]
+            else:
+                argv = ["fix", str(d), "--approved", "--out", str(out)]
+        else:
+            argv = ["fix", str(d), "--approved", "--out", str(out)]
         if stale_ok:
             argv.append("--stale-ok")
         srv.run_job("fix", f"Applying approved fixes: {source.name}", [("Writing a new snapshot", argv, True)], d, [source.parent])
