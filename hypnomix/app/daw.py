@@ -7245,6 +7245,9 @@ def _ai_get(path, q):
         from hypnomix.app import ai_models as AIM
     except ImportError:
         return 503, {"ok": False, "error": "The AI Arranger is not installed"}
+    if path == "/api/daw/ai/lyria/key":
+        from hypnomix.app import ai_lyria
+        return 200, ai_lyria.key_status()
     if path == "/api/daw/ai/models":
         return 200, AIM.status()
     if path == "/api/daw/ai/jobs":
@@ -7268,6 +7271,12 @@ def _ai_post(path, body):
     except ImportError:
         return 503, {"ok": False, "error": "The AI Arranger is not installed"}
     try:
+        if path == "/api/daw/ai/lyria/key":
+            from hypnomix.app import ai_lyria
+            return 200, ai_lyria.set_key(payload.get("key"))
+        if path == "/api/daw/ai/lyria/key/delete":
+            from hypnomix.app import ai_lyria
+            return 200, ai_lyria.clear_key()
         if path == "/api/daw/ai/models/install":
             return 200, AIM.install(_text(payload, "model", required=False) or "ace-step-1.5")
         if path == "/api/daw/ai/models/stop":
@@ -7279,6 +7288,8 @@ def _ai_post(path, body):
             params = payload.get("params")
             if not isinstance(params, dict):
                 raise ValueError('this request needs "params" (an object)')
+            if "key" in params or "api_key" in params:
+                raise ValueError("API keys are stored once in the AI Arranger, not sent with a job.")
             _ai_register_once()
             return 202, AIM.submit(kind, params)
         if path.startswith("/api/daw/ai/jobs/") and path.endswith("/cancel") and path.count("/") == 6:

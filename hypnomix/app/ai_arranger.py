@@ -336,8 +336,21 @@ def _new_seed(rng):
 
 # ---------------------------------------------------------------- runners
 
+def _engine(p):
+    e = p.get("engine")
+    if e in (None, "ace-step"):
+        return None
+    if e == "lyria-4":
+        from hypnomix.app import ai_lyria
+        return ai_lyria
+    _fail("Unknown AI engine.")
+
+
 def _add_part(job, progress):
     p = dict(job.get("params") or {})
+    eng = _engine(p)
+    if eng:
+        return eng.add_part(job, progress)
     part = p.get("part")
     if part not in PART_CLASSES:
         _fail("Pick one of the instruments: %s." % ", ".join(PART_LABELS[c] for c in PART_CLASSES))
@@ -431,6 +444,9 @@ def _add_part(job, progress):
 
 def _redo_section(job, progress):
     p = dict(job.get("params") or {})
+    eng = _engine(p)
+    if eng:
+        return eng.redo_section(job, progress)
     count = _check_count(p)
     start_s, end_s = _check_region(p)
     src = p.get("source")
