@@ -488,7 +488,19 @@
     const A = HX.arrange;
     if (!A || typeof A !== 'object' || dirtyTrapped === A) return;
     const d = Object.getOwnPropertyDescriptor(A, 'dirty');
-    if (d && (d.get || d.set || d.configurable === false)) { dirtyTrapped = A; return; }
+    if (d && d.configurable === false) { dirtyTrapped = A; return; }
+    if (d && (d.get || d.set)) {
+      const prevGet = d.get, prevSet = d.set;
+      try {
+        Object.defineProperty(A, 'dirty', {
+          configurable: true, enumerable: true,
+          get() { return prevGet ? prevGet.call(this) : false; },
+          set(x) { if (prevSet) prevSet.call(this, x); if (x) wakeFrame(); },
+        });
+      } catch (_) {}
+      dirtyTrapped = A;
+      return;
+    }
     let v = d ? d.value : false;
     try {
       Object.defineProperty(A, 'dirty', {

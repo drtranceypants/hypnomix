@@ -43,7 +43,7 @@
     configurable: true,
     enumerable: true,
     get() { return arrDirty; },
-    set(v) { arrDirty = v; if (v && !A._rowsHold) rowsGen++; },
+    set(v) { arrDirty = v; if (v && !A._rowsHold) rowsGen++; if (v && typeof HX.wakeFrame === 'function') HX.wakeFrame(); },
   });
   function getEmulator() {
     return (HX.emulator && typeof HX.emulator.get === 'function')
