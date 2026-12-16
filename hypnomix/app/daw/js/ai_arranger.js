@@ -666,10 +666,10 @@
       f.append(h('div.aia-chips', { role: 'group', 'aria-label': 'Instrument' }, PARTS.map((x) =>
         h('button.aia-chip' + (x.id === st.part ? '.on' : ''), { type: 'button', 'data-act': 'part-' + x.id, onclick: () => { st.part = x.id; renderForm(); } }, x.label))));
       f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Describe the part' }),
-        h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: ' + p.hint, oninput: (e) => { st.desc[p.id] = e.target.value; } })));
+        h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: ' + p.hint, text: st.desc[p.id] || '', oninput: (e) => { st.desc[p.id] = e.target.value; } })));
       if (p.lyrics) {
         f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Lyrics (optional)' }),
-          h('textarea.aia-text', { rows: '3', 'data-role': 'lyrics', placeholder: 'Type the words to sing, or leave empty for a wordless part', oninput: (e) => { st.lyrics = e.target.value; } })));
+          h('textarea.aia-text', { rows: '3', 'data-role': 'lyrics', placeholder: 'Type the words to sing, or leave empty for a wordless part', text: st.lyrics || '', oninput: (e) => { st.lyrics = e.target.value; } })));
       }
       const tr = audioTracks();
       f.append(h('div.aia-field', null, h('span.aia-lab', { text: 'The model hears' }),
@@ -684,7 +684,7 @@
         tr.map((t) => h('option', { value: t.id, selected: t.id === st.redoTrack }, t.name)));
       f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Track to redo' }), sel));
       f.append(h('label.aia-field', null, h('span.aia-lab', { text: 'Describe the new version' }),
-        h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: same notes, but warmer and a little looser', oninput: (e) => { st.redoDesc = e.target.value; } })));
+        h('textarea.aia-text', { rows: '2', 'data-role': 'desc', placeholder: 'For example: same notes, but warmer and a little looser', text: st.redoDesc || '', oninput: (e) => { st.redoDesc = e.target.value; } })));
       if (!loopRange()) f.append(h('p.aia-warn', { 'data-role': 'noloop', text: 'There is no loop range. Set one around the section you want redone, then press Generate.' }));
     }
     f.append(counts);
@@ -748,7 +748,10 @@
     if (inApp()) resolveSources();
     const m = activeModel();
     const noModel = !isLyria() && !!(st.models && (st.models.models || []).some((x) => x.state === 'not_installed'));
-    renderForm(noModel);
+    /* the job poll re-renders every 1.5 s: never rebuild the form under someone who is typing in it */
+    const ae = typeof document !== 'undefined' ? document.activeElement : null;
+    const typing = !!(ae && ui.form.contains && ui.form.contains(ae) && /^(TEXTAREA|INPUT)$/.test(String(ae.tagName || '')));
+    if (!typing) renderForm(noModel);
     renderJobs();
   }
 
