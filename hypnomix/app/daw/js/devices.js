@@ -411,6 +411,7 @@
     watched,
     tapState,
     isRolling: () => liveRolling,
+    lfoAnimRunning: () => lfoRaf != null,      /* the modulator cards are asking for animation frames right now */
     onMeterFrame,
     syncWatches,
     fetchResponse,
@@ -607,6 +608,7 @@
             for (let i = 0; i < lfoCvs.length; i++) {
               if (lfoCvs[i]._lfo) drawLfoCanvas(lfoCvs[i], lfoCvs[i]._lfo, Date.now() / 1000);
             }
+            if (lfoCvs.length) startLfoAnim();      /* opened or resized during playback: move again */
           }
           if (S.ui.bottom === 'clip' && chain._redrawClip) chain._redrawClip();
         });
@@ -1050,20 +1052,64 @@
       });
     }
   }
+  /* The modulator cards only move while someone can see them AND something is moving: playback, a drag, a
+     just-made edit, or sound on a track an Envelope Follower listens to. Stopped, folded away, behind the Start
+     screen or in a hidden window they hold a still picture and ask for no frames at all. */
+  const LFO_WAKE_MS = 400;
+  let lfoWakeUntil = 0;
+  function lfoNowMs() {
+    return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  }
+  function lfoVisible() {
+    if (!chain || S.ui.bottom !== 'devices') return false;
+    if (typeof document !== 'undefined' && document.hidden) return false;
+    if (HX.mode === 'noengine') return false;       /* the Start screen covers the app */
+    return isDevicesVisible();
+  }
+  function lfoEnvLive(cvs) {
+    for (let i = 0; i < cvs.length; i++) {
+      const mod = cvs[i]._lfo, tr = cvs[i]._lfoTrack;
+      if (!mod || mod.mode !== 'env' || mod.enabled === false || !tr || !tr.meter || tr.mute) continue;
+      const m = tr.meter;
+      if ((Number.isFinite(m.l) && m.l > -66) || (Number.isFinite(m.r) && m.r > -66)) return true;
+    }
+    return false;
+  }
+  function lfoMoving(cvs) {
+    if ((HX.T && HX.T.playing) || liveRolling || HX.dragging) return true;
+    if (lfoNowMs() < lfoWakeUntil) return true;
+    return lfoEnvLive(cvs);
+  }
   function startLfoAnim() {
     if (lfoRaf != null || typeof requestAnimationFrame !== 'function') return;
+    if (!lfoVisible()) return;
     const tick = (now) => {
       lfoRaf = null;
-      if (!chain || S.ui.bottom !== 'devices' || (typeof document !== 'undefined' && document.hidden)) return;
+      if (!lfoVisible()) return;
       const cvs = chain.querySelectorAll ? chain.querySelectorAll('canvas.lfo-cv') : [];
       if (!cvs.length) return;
       const tSec = (now || Date.now()) / 1000;
       for (let i = 0; i < cvs.length; i++) {
         if (cvs[i]._lfo) drawLfoCanvas(cvs[i], cvs[i]._lfo, tSec, cvs[i]._lfoTrack);
       }
-      lfoRaf = requestAnimationFrame(tick);
+      if (lfoMoving(cvs)) lfoRaf = requestAnimationFrame(tick);     /* else: this frame stays as the still picture */
     };
     lfoRaf = requestAnimationFrame(tick);
+  }
+  /* something just changed (play, stop, a parameter, the panel opening): animate again, for a moment if stopped */
+  function wakeLfoAnim() {
+    if (!chain || !chain.querySelectorAll) return;
+    lfoWakeUntil = lfoNowMs() + LFO_WAKE_MS;
+    startLfoAnim();
+  }
+  if (HX.on) {
+    ['transport', 'play', 'param', 'bottom', 'view', 'mode'].forEach((ev) => HX.on(ev, wakeLfoAnim));
+    /* sound arriving on a followed track while stopped: the engine's meter stream says so */
+    HX.on('meter-frame', () => {
+      if (lfoRaf != null || !chain || !chain.querySelectorAll || !lfoVisible()) return;
+      const cvs = chain.querySelectorAll('canvas.lfo-cv');
+      if (cvs.length && lfoEnvLive(cvs)) startLfoAnim();
+    });
   }
   function lfoCard(t, mod) {
     const el = h('div.dev.dev-lfo' + (mod.enabled ? '' : '.off'), { 'data-lfo': mod.id, 'data-mod-mode': mod.mode || 'lfo', 'data-cat': 'mod' });

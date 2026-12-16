@@ -720,8 +720,8 @@
       const cleaned = o.pitches.split(/[\s,;]+/).map((s) => parseInt(s, 10)).filter((p) => isFinite(p)).map((p) => clamp(p, MIN_PITCH, MAX_PITCH));
       if (cleaned.length) pitchList = cleaned;
     }
-    const lengthBeats = o.lengthBeats != null ? Math.max(MIN_LEN, Number(o.lengthBeats)) : null;
-    const stepLen = o.stepLen != null
+    const lengthBeats = o.lengthBeats != null && Number.isFinite(Number(o.lengthBeats)) ? Math.max(MIN_LEN, Number(o.lengthBeats)) : null;   /* NaN-proof */
+    const stepLen = o.stepLen != null && Number.isFinite(Number(o.stepLen))
       ? Math.max(MIN_LEN, Number(o.stepLen))
       : (lengthBeats != null ? Math.max(MIN_LEN, lengthBeats / steps) : 0.25);
     const start = Math.max(0, Number(o.start) || 0);
@@ -849,7 +849,7 @@
     const maxPitch = clamp(Math.round(Number(o.maxPitch != null ? o.maxPitch : 72)), minPitch, MAX_PITCH);
     const lengthBeats = Math.max(0.25, Number(o.lengthBeats) || 4);
     const steps = clamp(Math.round(Number(o.steps) || 16), 2, 64);
-    const stepLen = o.stepLen != null ? Math.max(MIN_LEN, Number(o.stepLen)) : Math.max(MIN_LEN, lengthBeats / steps);
+    const stepLen = o.stepLen != null && Number.isFinite(Number(o.stepLen)) ? Math.max(MIN_LEN, Number(o.stepLen)) : Math.max(MIN_LEN, lengthBeats / steps);
     const start = Math.max(0, Number(o.start) || 0);
     const tie = !!o.tie;
     const jitter = clamp(Number(o.jitter || 0), 0, 1);
@@ -972,7 +972,7 @@
     const scale = SCALES[scaleId] || SCALES.major;
     const ivs = scale.intervals;
     const baseMidi = clamp(octave * 12 + root, 24, 84);
-    const chordLen = o.chordLen != null ? Math.max(MIN_LEN, Number(o.chordLen)) : (lengthBeats / Math.max(1, degrees.length));
+    const chordLen = o.chordLen != null && Number.isFinite(Number(o.chordLen)) ? Math.max(MIN_LEN, Number(o.chordLen)) : (lengthBeats / Math.max(1, degrees.length));   /* NaN chordLen sent NaN note starts */
     const added = [];
     let prevCenter = null;
 

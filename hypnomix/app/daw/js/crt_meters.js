@@ -749,22 +749,78 @@
     drawScanlines(ctx, w, h);
   }
 
-  /* ── Shared Single requestAnimationFrame Loop (auto-pruning & idle-pausing) ── */
+  /* ── Shared Single requestAnimationFrame Loop (auto-pruning & idle-pausing) ──
+     The loop only runs while a meter can be seen AND something is moving. It stops at once when the window is
+     hidden, the Start screen covers the app, or every meter is folded away / in another view; and it stops a few
+     frames after playback ends and the needles have fallen back to rest. Play, a parameter edit, a resize, the
+     panel opening or audio arriving on a track starts it again. */
   const mounted = new Set();
   let rafHandle = null;
   let lastFrameMs = 0;
   let idleFrames = 0;
+  let halfRate = false;          /* a slow machine draws every other frame (30 a second) */
+  let skipDraw = false;          /* ... and this is the frame to leave out */
+  let avgDrawMs = 0;
+  let appWatch = null;
+  const IDLE_TAIL_FRAMES = 8;    /* frames drawn after the last movement, so the resting picture is the final one */
+  const SLOW_DRAW_MS = 5;        /* average cost of one pass over the meters above which the rate is halved */
+  const FAST_DRAW_MS = 2.5;      /* ... and below which it goes back to every frame */
+
+  function nowMs() {
+    return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  }
+
+  /* nobody can see any meter: the window is hidden, or the Start screen is up */
+  function loopSuspended() {
+    if (typeof document !== 'undefined' && document.hidden) return true;
+    return HX.mode === 'noengine';
+  }
+
+  function instVisible(inst) {
+    const elx = inst && inst.el;
+    if (!elx) return false;
+    const connected = elx.isConnected !== undefined ? !!elx.isConnected : !!elx.parentNode;
+    return connected && elx.clientWidth !== 0;     /* 0 wide: its panel is folded, or another view is showing */
+  }
+
+  /* a track one of the visible meters shows has sound on it right now */
+  function anyLiveSignal() {
+    for (const inst of mounted) {
+      const tr = inst && inst.track;
+      if (!tr || tr.mute) continue;
+      const m = lookupTrackMeter(tr);
+      if (!m) continue;
+      const l = Number(m.l), r = Number(m.r);
+      if ((Number.isFinite(l) && l > -66) || (Number.isFinite(r) && r > -66)) {
+        if (instVisible(inst)) return true;
+      }
+    }
+    return false;
+  }
 
   function wakeCrtLoop() {
     idleFrames = 0;
     ensureRaf();
   }
 
+  /* the panel folding or opening, a view change and the Start screen closing all change #app: look again then */
+  function watchApp() {
+    if (appWatch || typeof MutationObserver === 'undefined' || typeof document === 'undefined' || !document.getElementById) return;
+    const app = document.getElementById('app');
+    if (!app) return;
+    appWatch = new MutationObserver(wakeCrtLoop);
+    appWatch.observe(app, { attributes: true, attributeFilter: ['class', 'data-mode', 'data-view'] });
+  }
+
   if (typeof HX.on === 'function') {
-    ['transport', 'play', 'param', 'devices', 'select', 'theme', 'emulator', 'session'].forEach((ev) => {
+    ['transport', 'play', 'param', 'devices', 'select', 'theme', 'emulator', 'session', 'bottom', 'view', 'mode'].forEach((ev) => {
       HX.on(ev, wakeCrtLoop);
     });
     HX.on('theme', syncCrtPalette);
+    /* sound arriving while stopped (a live input, a played note): the engine's meter stream says so */
+    HX.on('meter-frame', () => {
+      if (rafHandle == null && mounted.size > 0 && !loopSuspended() && anyLiveSignal()) wakeCrtLoop();
+    });
   }
   if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.documentElement) {
     new MutationObserver(() => { if (syncCrtPalette()) wakeCrtLoop(); })
@@ -772,20 +828,42 @@
   }
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && mounted.size > 0) wakeCrtLoop();
+      if (document.hidden) {
+        if (rafHandle != null && typeof cancelAnimationFrame === 'function') {
+          try { cancelAnimationFrame(rafHandle); } catch (_) {}
+          rafHandle = null;
+          lastFrameMs = 0;
+        }
+      } else if (mounted.size > 0) {
+        wakeCrtLoop();
+      }
     });
+  }
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('resize', () => { if (mounted.size > 0) wakeCrtLoop(); }, { passive: true });
   }
 
   function rafTick(now) {
     rafHandle = null;
     syncCrtPalette();
-    const tNow = Number.isFinite(now) ? now : (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+    const tNow = Number.isFinite(now) ? now : nowMs();
+    if (loopSuspended()) {
+      lastFrameMs = 0;
+      return;
+    }
+    /* a slow machine: this frame only keeps the loop going, the next one draws (with the time of both) */
+    if (skipDraw && lastFrameMs) {
+      skipDraw = false;
+      if (typeof requestAnimationFrame === 'function') rafHandle = requestAnimationFrame(rafTick);
+      return;
+    }
     const dt = lastFrameMs ? clamp((tNow - lastFrameMs) / 1000, 0.001, 0.1) : 1 / 60;
     lastFrameMs = tNow;
 
-    const hidden = typeof document !== 'undefined' && !!document.hidden;
-    const playing = !!(HX.T && HX.T.playing);
-    let anyActive = playing;
+    const playing = isTransportPlaying();
+    let anyVisible = false;
+    let anyMoving = false;
+    const t0 = nowMs();
 
     for (const inst of Array.from(mounted)) {
       if (!inst || !inst.el) {
@@ -803,36 +881,43 @@
         continue;
       }
       inst._detachedAt = 0;
-      if (hidden || inst.el.clientWidth === 0) continue;
-      if (inst._st && (inst._st.clip || inst._st.vuL > 0.01 || inst._st.vuR > 0.01)) {
-        anyActive = true;
-      }
+      if (inst.el.clientWidth === 0) continue;
+      anyVisible = true;
       try {
         inst.draw(tNow, dt);
       } catch (_) {
         /* keep shared loop alive for remaining widgets */
       }
+      if (typeof inst.moving === 'function' && inst.moving()) anyMoving = true;
     }
 
-    if (hidden) {
+    /* nothing on screen (panel folded, another view): stop here; opening it again wakes the loop */
+    if (!anyVisible) {
       lastFrameMs = 0;
       return;
     }
-    if (anyActive) {
+    if (playing || anyMoving) {
       idleFrames = 0;
     } else {
       idleFrames++;
     }
-    if (mounted.size > 0 && idleFrames < 48 && typeof requestAnimationFrame === 'function') {
+    if (mounted.size > 0 && idleFrames < IDLE_TAIL_FRAMES && typeof requestAnimationFrame === 'function') {
+      avgDrawMs += (Math.max(0, nowMs() - t0) - avgDrawMs) * 0.1;
+      if (avgDrawMs > SLOW_DRAW_MS) halfRate = true;
+      else if (avgDrawMs < FAST_DRAW_MS) halfRate = false;
+      skipDraw = halfRate;
       rafHandle = requestAnimationFrame(rafTick);
     } else {
       lastFrameMs = 0;
+      skipDraw = false;
     }
   }
 
   function ensureRaf() {
     idleFrames = 0;
     if (rafHandle != null || mounted.size === 0) return;
+    if (loopSuspended()) return;          /* showing the window or leaving the Start screen calls again */
+    watchApp();
     if (typeof requestAnimationFrame === 'function') {
       rafHandle = requestAnimationFrame(rafTick);
     }
@@ -905,6 +990,7 @@
       if (!ctx) return;
 
       const sig = readSignal(track, device, state.seed, tNow * 0.001);
+      state.sigActive = !!sig.active;
       updateBallistics(state, sig, stepDt, tNow);
 
       if (isStrip || state.mode === 'vu') {
@@ -925,6 +1011,12 @@
     function sync() {
       if (destroyed) return;
       draw(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(), 1 / 60);
+      if (rafHandle == null && mounted.has(inst)) ensureRaf();     /* a resize or redraw while asleep: look again */
+    }
+
+    /* still showing something that changes: sound on the track, or needles and peak marks falling back to rest */
+    function moving() {
+      return !!(state.sigActive || state.clip || state.vuL > 0.01 || state.vuR > 0.01 || state.peakHold > 0.02);
     }
 
     function setMode(nextMode) {
@@ -963,6 +1055,7 @@
       device,
       draw,
       sync,
+      moving,
       destroy: () => {
         if (destroyed) return;
         destroyed = true;
@@ -1062,6 +1155,9 @@
     isEnabled,
     setEnabled,
     activeCount: () => mounted.size,
+    loopRunning: () => rafHandle != null,      /* the shared animation loop is scheduled right now */
+    halfRate: () => halfRate,
+    wake: () => wakeCrtLoop(),
     MODES,
   };
 })();

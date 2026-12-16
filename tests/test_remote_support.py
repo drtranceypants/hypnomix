@@ -1,10 +1,15 @@
 import base64
+import inspect
 import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
+from tests import _isolate  # noqa: F401  (keeps the run away from the person's own folders)
 from hypnomix.app import _ed25519, remote_support as RS
 
 
@@ -82,6 +87,190 @@ class TestRemoteSupport(unittest.TestCase):
         self.assertEqual(diag["engine"]["backend"], "None (Dummy)")
         self.assertTrue(diag["engine"]["dummy"])
         self.assertEqual(diag["engine"]["log_tail"], ["line1", "line2"])
+
+
+class TestLiveHelpResumesAtStartup(unittest.TestCase):
+    """A 24-hour Live Help session that is still in date streams again as soon as the app starts, not only once the
+    Live Help panel is opened."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.home = Path(self._td.name)
+        p = mock.patch.object(RS.paths, "HOME", self.home)
+        p.start()
+        self.addCleanup(p.stop)
+        self.session = RS.SupportSession(relay_url="http://127.0.0.1:9")
+        q = mock.patch.object(RS, "SESSION", self.session)
+        q.start()
+        self.addCleanup(q.stop)
+        self.started = []
+        r = mock.patch.object(RS.SupportSession, "_ensure_streamer", lambda me: self.started.append(me.code))
+        r.start()
+        self.addCleanup(r.stop)
+        from hypnomix.app import daw as DW
+        self.DW = DW
+
+    def save(self, **kw):
+        d = dict(code="ABC123", display_code="ABC-123", host_token="tok", expires_at=time.time() + 3600, mode="24h")
+        d.update(kw)
+        (self.home / "support_session.json").write_text(json.dumps(d), encoding="utf-8")
+
+    def resume(self):
+        t = self.DW.resume_live_help_in_background()
+        self.assertTrue(t.daemon)                      # never keeps the app from quitting
+        t.join(5)
+        self.assertFalse(t.is_alive())
+
+    def test_a_valid_session_resumes_and_streams_at_once(self):
+        self.save()
+        self.resume()
+        self.assertTrue(self.session.active)
+        self.assertEqual(self.session.code, "ABC123")
+        self.assertEqual(self.session.mode, "24h")
+        self.assertIs(self.session._engine, self.DW.ENGINE)
+        self.assertEqual(self.started, ["ABC123"])
+
+    def test_an_expired_session_is_dropped(self):
+        self.save(expires_at=time.time() - 10)
+        self.resume()
+        self.assertFalse(self.session.active)
+        self.assertFalse((self.home / "support_session.json").exists())
+        self.assertEqual(self.started, [])
+
+    def test_a_cut_off_session_file_never_stops_the_start(self):
+        (self.home / "support_session.json").write_text('{"code": "AB', encoding="utf-8")
+        self.resume()
+        self.assertFalse(self.session.active)
+        self.assertEqual(self.started, [])
+
+    def test_no_session_file_is_a_quiet_no(self):
+        self.resume()
+        self.assertFalse(self.session.active)
+
+    def test_the_resume_is_started_from_the_app_start(self):
+        from hypnomix.app import server as S
+        self.assertIn("resume_live_help_in_background()", inspect.getsource(S.main))
+
+
+class TestJobsNeverStayRunning(unittest.TestCase):
+    """A step that calls sys.exit ends its job as failed: a job stuck "running" would block every later scan, export
+    and apply until the app is restarted."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        p = mock.patch.dict(os.environ, {"HYPNOMIX_HOME": str(Path(self._td.name) / "home"),
+                                         "HYPNOMIX_APP_HOME": str(Path(self._td.name) / "work")})
+        p.start()
+        self.addCleanup(p.stop)
+        from hypnomix.app import server as S
+        self.S = S
+
+    def wait(self):
+        for _ in range(200):
+            if self.S.JOB["status"] != "running":
+                return
+            time.sleep(0.02)
+        self.fail("the job is still running")
+
+    def test_a_sys_exit_in_a_step_fails_the_job_and_frees_the_slot(self):
+        def bye():
+            raise SystemExit("cannot go on")
+        self.S.run_job("tool", "exits", [("leaving", bye, True), ("never", lambda: self.fail("ran after a failed step"), True)])
+        self.wait()
+        self.assertEqual(self.S.JOB["status"], "failed")
+        self.assertTrue(any("leaving: could not be done" in x for x in self.S.JOB["log"]))
+        self.assertTrue(self.S.JOB["reason"])
+        self.S.run_job("tool", "next one", [("fine", lambda: None, True)])          # the next job is not refused
+        self.wait()
+        self.assertEqual(self.S.JOB["status"], "done")
+
+    def test_a_sys_exit_in_an_optional_step_lets_the_job_go_on(self):
+        ran = []
+        self.S.run_job("tool", "optional exit", [("maybe", lambda: (_ for _ in ()).throw(SystemExit(3)), False),
+                                                ("after", lambda: ran.append(1), True)])
+        self.wait()
+        self.assertEqual(self.S.JOB["status"], "done")
+        self.assertEqual(ran, [1])
+        self.assertTrue(any("maybe: could not be done (exit code 3)" in x for x in self.S.JOB["log"]))
+
+    def test_a_sys_exit_outside_the_steps_still_ends_the_job(self):
+        calls = {"n": 0}
+        real = self.S.listing
+
+        def exits_second_time(dirs):
+            calls["n"] += 1
+            if calls["n"] > 1:
+                raise SystemExit(2)
+            return real(dirs)
+        with mock.patch.object(self.S, "listing", exits_second_time):
+            self.S.run_job("tool", "listing exits", [("ok", lambda: None, True)])
+            self.wait()
+        self.assertEqual(self.S.JOB["status"], "failed")
+        self.assertNotIn("proc", self.S.JOB)
+
+
+class TestAppSavesSurviveBrokenFiles(unittest.TestCase):
+    """cards.json, blind.json and ab_live.json that were cut off never break the review page or later saves."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.work = Path(self._td.name) / "work"
+        self.work.mkdir()
+        p = mock.patch.dict(os.environ, {"HYPNOMIX_APP_HOME": str(self.work)})
+        p.start()
+        self.addCleanup(p.stop)
+        from hypnomix.app import server as S
+        self.S = S
+        q = mock.patch.object(S, "cards_file", lambda: self.work / "cards.json")
+        q.start()
+        self.addCleanup(q.stop)
+
+    def test_a_cut_off_cards_file_is_read_as_empty_and_saved_over(self):
+        (self.work / "cards.json").write_text('{"sig": {"chords": [', encoding="utf-8")
+        self.assertEqual(self.S.card_load("sig"), {})
+        c = self.S.card_save("sig", chords=["C", "G"])
+        self.assertEqual(c["chords"], ["C", "G"])
+        self.assertEqual(self.S.card_load("sig")["chords"], ["C", "G"])
+
+    def test_a_card_that_is_not_an_object_is_replaced(self):
+        (self.work / "cards.json").write_text(json.dumps({"sig": "junk"}), encoding="utf-8")
+        self.assertEqual(self.S.card_load("sig"), {})
+        self.assertEqual(self.S.card_save("sig", params={"a": 1})["params"], {"a": 1})
+
+    def test_concurrent_card_saves_lose_nothing(self):
+        import threading
+        ts = [threading.Thread(target=self.S.card_save, args=(f"s{i}",), kwargs=dict(chords=[i])) for i in range(16)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(10)
+        saved = json.loads((self.work / "cards.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(saved), sorted(f"s{i}" for i in range(16)))
+
+    def test_a_cut_off_blind_file_starts_a_fresh_list(self):
+        d = self.work / "song"
+        d.mkdir()
+        (d / "blind.json").write_text("[{", encoding="utf-8")
+        out = self.S.blind_record(d, {"id": "f1", "chose": "B"})
+        self.assertEqual(out, {"n": 1, "b": 1})
+
+    def test_a_cut_off_ab_live_file_means_no_ab(self):
+        d = self.work / "song2"
+        d.mkdir()
+        (d / "ab_live.json").write_text('{"items": ', encoding="utf-8")
+        self.assertIsNone(self.S.ab_spec(d))
+        self.assertIsNone(self.S.ab_spec(d, "f1"))
+        (d / "ab_live.json").write_text(json.dumps({"set": "x.als", "items": {"f1": "junk"}}), encoding="utf-8")
+        self.assertIsNone(self.S.ab_spec(d, "f1"))
+
+    def test_command_help_that_hangs_is_given_up_and_not_cached(self):
+        import subprocess
+        with mock.patch.object(self.S.subprocess, "run", side_effect=subprocess.TimeoutExpired("x", 1)):
+            self.assertEqual(self.S.command_help("zz-not-a-command"), "")
+        self.assertNotIn("zz-not-a-command", self.S._HELP)
 
 
 if __name__ == "__main__":

@@ -6188,8 +6188,22 @@
       }
     }
     if (r.s) {
+      /* a group whose own Solo is off while a track inside it is soloed is still heard: its Solo button says so with an
+         outline, as in the Mixer and Arrange (with the group folded, nothing else showed where the solo was) */
+      const inside = !t.solo && groupSoloInside(t);
       r.s.classList.toggle('on', !!t.solo);
-      r.s.setAttribute('aria-pressed', String(!!t.solo));
+      r.s.classList.toggle('solo-inside', inside);
+      r.s.setAttribute('aria-pressed', inside ? 'mixed' : String(!!t.solo));
+      if (r._soloInside !== inside) {
+        r._soloInside = inside;
+        if (r.s.style) {
+          r.s.style.boxShadow = inside ? 'inset 0 0 0 2px #5aa8ff' : '';
+          r.s.style.color = inside ? '#5aa8ff' : '';
+        }
+        const tip = inside ? 'A track inside this group is soloed · click to solo the whole group' : 'Solo · Alt-click for exclusive solo';
+        r.s.setAttribute('data-info', tip);
+        r.s.setAttribute('title', tip);
+      }
     }
     if (r.r) {
       r.r.classList.toggle('on', !!t.arm);
@@ -6530,10 +6544,37 @@
     if (!isSessionVisible()) { sessionDirty = true; return; }
     scheduleDockProps();
   });
+  /* true for a group bus that is not soloed itself while a track inside it (nested groups too) is */
+  function groupSoloInside(t) {
+    if (!t || t.solo || !HX.groups || typeof HX.groups.ofBus !== 'function') return false;
+    const g = HX.groups.ofBus(t);
+    if (!g) return false;
+    const seen = new Set([t.id]);
+    const walk = (grp) => {
+      const ms = (grp && grp.members) || [];
+      for (let i = 0; i < ms.length; i++) {
+        const m = HX.track(ms[i].trackId);
+        if (!m || seen.has(m.id)) continue;
+        seen.add(m.id);
+        if (m.solo) return true;
+        const sub = HX.groups.ofBus(m);
+        if (sub && walk(sub)) return true;
+      }
+      return false;
+    };
+    return walk(g);
+  }
   HX.on('param', (op) => {
     const t = HX.track(op.trackId);
     if (!t) return;
     sync(t);
+    if (op.param === 'solo' && HX.groups && typeof HX.groups.ancestors === 'function') {
+      const anc = HX.groups.ancestors(t) || [];
+      for (let i = 0; i < anc.length; i++) {
+        const bus = anc[i] && anc[i].busId ? HX.track(anc[i].busId) : null;
+        if (bus && mixRefs[bus.id]) sync(bus);
+      }
+    }
     if (op.param === 'arm' && grid) {
       for (const k in slotMeta) {
         const m = slotMeta[k];

@@ -19,7 +19,7 @@ Tone: the average spectrum is compared with the reference after removing loudnes
 smoothed to half-octaves and capped (±4 dB), which covers proximity effect and on/off-axis changes.
 """
 from hypnomix.core.paths import out_at
-import argparse, gzip, sys
+import argparse, gzip, re, sys
 from hypnomix.core.gz import read_gz
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -30,6 +30,46 @@ from hypnomix.core import dsp
 from hypnomix.core.paths import out as out_dir
 
 SHOW_HZ = [(80, "80 Hz"), (250, "250 Hz"), (800, "800 Hz"), (2500, "2.5 kHz"), (6000, "6 kHz"), (12000, "12 kHz")]
+
+
+def file_name(label):
+    """A clip's label as a file name every system takes: a clip called `Vox: take 3?` cannot be written on Windows
+    as it stands (\\ / : * ? " < > | are refused there), and a name ending in a dot or a space loses it."""
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-", str(label)).rstrip(". ") or "clip"
+
+
+def unique_labels(paths):
+    """One label per file, in order: the file's name without its ending, and where two files share that name (the same
+    take name in two folders, `day1/vox.wav day2/vox.wav`, or `vox.wav` beside `vox.aif`) the folder or the ending is
+    added, then a number. Each matched copy is written under its label, so two files must never share one: the second
+    copy used to overwrite the first, without a word."""
+    paths = [Path(f) for f in paths]
+    stems = [f.stem for f in paths]
+    labels = []
+    for f, stem in zip(paths, stems):
+        label = stem
+        if stems.count(stem) > 1:
+            label = f"{stem} ({f.parent.name})" if f.parent.name else stem
+            if sum(1 for g in paths if g.stem == stem and g.parent.name == f.parent.name) > 1:
+                label = f"{stem} ({f.suffix.lstrip('.') or 'file'})"
+        base, k = label, 2
+        while label.lower() in (x.lower() for x in labels):
+            label, k = f"{base} {k}", k + 1
+        labels.append(label)
+    return labels
+
+
+def clip_number(ref, count):
+    """--ref in Live / project mode: a clip number from 1 to `count` -> its index; None when --ref was not given."""
+    if not ref:
+        return None
+    try:
+        n = int(str(ref).strip())
+    except ValueError:
+        sys.exit(f"--ref takes a clip number here (1 = the first clip, up to {count}); got {ref!r}")
+    if not 1 <= n <= count:
+        sys.exit(f"--ref {n}: this track has clips 1 to {count}")
+    return n - 1
 
 
 def tone_curve(y, ref, sr, amount):
@@ -245,7 +285,7 @@ def main():
         if not items:
             sys.exit(f"no audio clips on {t.name}")
         clips = [(label, seg) for _, label, seg, _ in items]
-        ref = int(a.ref) - 1 if a.ref else None
+        ref = clip_number(a.ref, len(clips))
         rows, ref = analyse(clips, sr, ref, a.tone)
         md = [f"# Clip match: {t.name} ({len(rows)} clips)", "", *table(rows)]
         if a.apply is not None:
@@ -259,7 +299,7 @@ def main():
                 z = y * dsp.undb(r["gain"])
                 if r["fir"] is not None:
                     z = dsp.apply_fir(z, r["fir"])
-                dsp.save(od / f"{label.replace('/', '-')} (matched).wav", z, sr, 24)
+                dsp.save(od / f"{file_name(label)} (matched).wav", z, sr, 24)
     elif a.als:
         if not a.track:
             sys.exit("--als needs --track")
@@ -271,9 +311,9 @@ def main():
         for c in cl:
             y, s = dsp.load(c["path"], sr)
             sr = sr or s
-            seg = y[max(0, int(c["s0"] * sr)): int(c["s1"] * sr)] * c["gain_lin"]
+            seg = y[max(0, int(c["s0"] * sr)): max(0, int(c["s1"] * sr))] * c["gain_lin"]   # (a negative end would count from the END of the file)
             clips.append((f"{len(clips) + 1}. {c['name']} @ bar {c['start'] / 4 + 1:.0f}", seg))
-        ref = int(a.ref) - 1 if a.ref else None
+        ref = clip_number(a.ref, len(clips))
         rows, ref = analyse(clips, sr, ref, a.tone)
         md = [f"# Clip match: {tname} ({len(rows)} clips)", "", *table(rows)]
         if a.apply:
@@ -299,16 +339,16 @@ def main():
                 z = y * dsp.undb(r["gain"])
                 if r["fir"] is not None:
                     z = dsp.apply_fir(z, r["fir"])
-                dsp.save(od / f"{label.replace('/', '-')} (matched).wav", z, sr, 24)
+                dsp.save(od / f"{file_name(label)} (matched).wav", z, sr, 24)
     else:
         if len(a.files) < 2:
             sys.exit("give two or more clips (or --als SET.als --track NAME)")
         sr = None
         clips = []
-        for f in a.files:
+        for f, label in zip(a.files, unique_labels(a.files)):
             y, s = dsp.load(f, sr)
             sr = sr or s
-            clips.append((Path(f).stem, y))
+            clips.append((label, y))
         ref = next((i for i, f in enumerate(a.files) if a.ref and Path(f).name == Path(a.ref).name), None)
         rows, ref = analyse(clips, sr, ref, a.tone)
         for r, (label, y) in zip(rows, clips):

@@ -8,11 +8,17 @@ Verifies:
      full-height Arrange, Assistant collapsed in non-default emulators).
   3. Core plug-and-play target-DAW hotkeys act on the real UI panes (Ableton Tab,
      Logic I/Y/B/X/E, PT-style Cmd+=/F2/F4, FL F5/F6/F7/F9/L, REAPER Cmd+M/Cmd+Alt+X).
+  4. One unified single-row HypnoDAW app bar above all 6 layouts (Chromium and WebKit, 1024x768 to 1440x900):
+     nothing the layout's own control bar already has is repeated, every view switches with one click, Create /
+     View / Options open from the More folder, and nothing is clipped or laid over anything else.
+  5. Switching HypnoDAW Native -> a layout preset leaves the exact same panels as reloading with that preset saved,
+     in Simple and Advanced Mode.
 """
 from __future__ import annotations
 
 import functools
 import http.server
+import os
 import threading
 import unittest
 from pathlib import Path
@@ -20,6 +26,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
 EMULATORS = ("default", "ableton", "logic", "pt", "gb", "fl", "reaper")
+LAYOUTS = EMULATORS[1:]
+ALL_VIEWS = ("arrange", "session", "mixer", "review", "dj", "looper", "remix")
+GB_VIEWS = ("arrange", "review", "dj", "looper", "remix")   # GB-style has no Session or Mixer view
+# The view switches each layout's own control bar already has: the HypnoDAW app bar above it must not repeat them
+OWN_VIEW_SWITCHES = {
+    "ableton": {"arrange": "#btnAblArrange", "session": "#btnAblSession"},
+    "logic": {"mixer": "#btnLogicMixer"},
+    "pt": {},
+    "gb": {},
+    "fl": {"arrange": "#btnFlPlaylist", "session": "#btnFlRack", "mixer": "#btnFlMixer"},
+    "reaper": {"mixer": "#btnRprMixer"},
+}
+APPBAR_CORE_IDS = (
+    "btnSettings", "btnFileMenu", "btnEditMenu", "btnEmulatorMenu", "btnToolsMenu", "btnHelpMenu",
+    "emuBtnScan", "emuBtnTheme", "emuBtnZoom", "btnAssistantMenu",
+)
+APPBAR_VIEWPORTS = ((1024, 768), (1280, 800), (1440, 900))
+
+
+def _ui_engines() -> list[str]:
+    env = os.environ.get("HX_UI_ENGINES", "").strip()
+    return [e.strip() for e in env.split(",") if e.strip()] if env else ["chromium", "webkit"]
 
 
 def _playwright_available() -> bool:
@@ -664,6 +692,220 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+
+    # ── One unified HypnoDAW app bar above every layout ──
+    _APPBAR_AUDIT_JS = r"""([emu, OWN, CORE]) => {
+        const vw = innerWidth;
+        const shown = (el) => {
+            if (!el) return false;
+            for (let n = el; n && n !== document.body; n = n.parentElement) {
+                const cs = getComputedStyle(n);
+                if (cs.display === 'none' || cs.visibility === 'hidden' || n.hidden) return false;
+            }
+            const r = el.getBoundingClientRect();
+            return r.width > 0.5 && r.height > 0.5;
+        };
+        const nm = (el) => el.id ? '#' + el.id : (el.tagName.toLowerCase() + '.' + String(el.className || '').split(' ')[0] + ' "' + (el.textContent || '').trim().slice(0, 14) + '"');
+        const issues = [];
+        const nav = document.getElementById('appNav');
+        const tb = document.getElementById('emulatorToolbar');
+        const nr = nav.getBoundingClientRect();
+        if (!shown(tb)) issues.push('layout control bar hidden');
+        else if (tb.getBoundingClientRect().top < nr.bottom - 1) issues.push('layout control bar is not below the app bar');
+        const views = emu === 'gb' ? ['arrange', 'review', 'dj', 'looper', 'remix'] : ['arrange', 'session', 'mixer', 'review', 'dj', 'looper', 'remix'];
+        const reach = {};
+        for (const v of views) {
+            const tab = document.querySelector('#emuViewTabs button[data-view="' + v + '"]');
+            const ownSel = (OWN[emu] || {})[v];
+            const ownBtn = ownSel ? document.querySelector(ownSel) : null;
+            const got = [];
+            if (shown(tab)) got.push('tab');
+            if (shown(ownBtn)) got.push(ownSel);
+            if (got.length !== 1) issues.push(v + ' reachable ' + got.length + 'x: ' + got.join(', '));
+            reach[v] = got[0] === 'tab' ? '#emuViewTabs button[data-view="' + v + '"]' : (got[0] || null);
+        }
+        for (const id of CORE) {
+            const b = document.getElementById(id);
+            if (!shown(b) || b.closest('.hx-more-pop')) { issues.push(id + ' not on the app bar'); continue; }
+            const r = b.getBoundingClientRect();
+            if (r.left < -1 || r.right > vw + 1) issues.push(id + ' off screen');
+            if (b.scrollWidth > b.clientWidth + 2) issues.push(id + ' text clipped');
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            if (!hit || !(hit === b || b.contains(hit))) issues.push(id + ' covered by ' + (hit ? nm(hit) : 'nothing'));
+        }
+        for (const id of ['btnQuickSave', 'btnQuickExport']) if (shown(document.getElementById(id))) issues.push(id + ' repeats File menu');
+        // every visible control on both bars: on one row, on screen, never laid over another
+        const ctrls = [];
+        for (const bar of [nav, tb]) {
+            for (const b of bar.querySelectorAll('button, a, select, input')) {
+                if (b.closest('.hx-more-pop, .top-pop') || !shown(b)) continue;
+                ctrls.push([b, b.getBoundingClientRect(), bar === nav]);
+            }
+        }
+        for (const [b, r, onNav] of ctrls) {
+            if (r.left < -1 || r.right > vw + 1) issues.push(nm(b) + ' off screen');
+            if (onNav && (r.top < nr.top - 1 || r.bottom > nr.bottom + 1)) issues.push(nm(b) + ' wraps off the app bar row');
+        }
+        for (let i = 0; i < ctrls.length; i++) {
+            for (let j = i + 1; j < ctrls.length; j++) {
+                const [a, ar] = ctrls[i]; const [b, br] = ctrls[j];
+                if (a.contains(b) || b.contains(a)) continue;
+                const ox = Math.min(ar.right, br.right) - Math.max(ar.left, br.left);
+                const oy = Math.min(ar.bottom, br.bottom) - Math.max(ar.top, br.top);
+                if (ox > 2 && oy > 2) issues.push(nm(a) + ' overlaps ' + nm(b));
+            }
+        }
+        if (nav.scrollWidth > nav.clientWidth + 1) issues.push('app bar scrolls sideways');
+        return { issues, reach, h: Math.round(nr.height) };
+    }"""
+
+    def _launch(self, p, engine: str):
+        launcher = getattr(p, engine)
+        try:
+            return launcher.launch(headless=True)
+        except Exception as exc:
+            if engine == "chromium" or os.environ.get("HX_BROWSER_JOB") == "1":
+                raise
+            print(f"[emulator-appbar] skipping unavailable local engine {engine}: {exc}")
+            return None
+
+    @staticmethod
+    def _boot(page, port: int) -> None:
+        page.goto(f"http://127.0.0.1:{port}/index.html", wait_until="load", timeout=20000)
+        page.wait_for_function("() => window.HX && HX.emulator && HX.layoutMode && HX.setView", timeout=15000)
+        page.wait_for_timeout(250)
+
+    def test_unified_appbar_above_every_layout_no_duplicates_and_every_view_one_click(self) -> None:
+        from playwright.sync_api import sync_playwright
+
+        ran = []
+        with sync_playwright() as p:
+            for engine in _ui_engines():
+                browser = self._launch(p, engine)
+                if browser is None:
+                    continue
+                ran.append(engine)
+                try:
+                    for vw, vh in APPBAR_VIEWPORTS:
+                        ctx = browser.new_context(viewport={"width": vw, "height": vh})
+                        ctx.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                        page = ctx.new_page()
+                        errors: list[str] = []
+                        page.on("pageerror", lambda e: errors.append(str(e)))
+                        self._boot(page, self.port)
+                        for mode in ("advanced", "simple"):
+                            for emu in LAYOUTS:
+                                label = f"{engine}|{vw}x{vh}|{mode}|{emu}"
+                                page.evaluate("([e, m]) => { HX.layoutMode.set(m, { silent: true }); HX.emulator.set(e, { silent: true }); HX.setView('arrange'); document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(x => x.remove()); }", [emu, mode])
+                                page.wait_for_timeout(120)
+                                res = page.evaluate(self._APPBAR_AUDIT_JS, [emu, OWN_VIEW_SWITCHES, list(APPBAR_CORE_IDS)])
+                                self.assertEqual(res["issues"], [], f"{label}: app bar defects {res}")
+                                self.assertLessEqual(res["h"], 48, f"{label}: app bar is not a single row: {res}")
+                                if mode == "simple":
+                                    continue
+                                # every view switches with one click on its single control
+                                for view in (GB_VIEWS if emu == "gb" else ALL_VIEWS):
+                                    sel = res["reach"][view]
+                                    start = "review" if view == "arrange" else "arrange"
+                                    page.evaluate("(v) => HX.setView(v)", start)
+                                    page.wait_for_timeout(40)
+                                    page.click(sel, timeout=3000)
+                                    page.wait_for_timeout(60)
+                                    got = page.evaluate("() => HX.S.ui.view")
+                                    self.assertEqual(got, view, f"{label}: {sel} must switch to {view}")
+                                page.evaluate("() => HX.setView('arrange')")
+                                # Create / View / Options open from the app bar's More folder, on screen
+                                if vw == 1024:
+                                    for wrap_id, btn_id, pop_id in (("createMenuWrap", "btnCreateMenu", "createPop"), ("viewMenuWrap", "btnViewMenu", "viewPop"), ("optionsMenuWrap", "btnOptionsMenu", "optionsPop")):
+                                        page.click("#appNav .hx-more-btn", timeout=3000)
+                                        page.wait_for_timeout(60)
+                                        self.assertTrue(page.evaluate("(id) => !!document.getElementById(id).closest('#appNav .hx-more-pop')", wrap_id), f"{label}: {wrap_id} must be in More")
+                                        page.click(f"#{btn_id}", timeout=3000)
+                                        page.wait_for_timeout(80)
+                                        pop = page.evaluate("""(id) => { const p = document.getElementById(id); const r = p.getBoundingClientRect();
+                                            return { open: !p.hidden && r.width > 20 && r.height > 20, onScreen: r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 0 && r.bottom <= innerHeight + 1 }; }""", pop_id)
+                                        self.assertEqual(pop, {"open": True, "onScreen": True}, f"{label}: More -> {btn_id} must open {pop_id} on screen")
+                                        page.keyboard.press("Escape")
+                                        page.evaluate("() => document.body.click()")
+                                        page.wait_for_timeout(40)
+                        # back in HypnoDAW Native, the menus return next to File / Edit and the layout-only bar parts go away
+                        page.evaluate("() => { HX.emulator.set('default', { silent: true }); HX.layoutMode.set('advanced', { silent: true }); }")
+                        page.wait_for_timeout(120)
+                        native = page.evaluate("""() => ({
+                            menusHome: ['createMenuWrap', 'viewMenuWrap', 'optionsMenuWrap'].every(id => document.getElementById(id).parentElement.id === 'appbarActions'),
+                            order: Array.from(document.getElementById('appbarActions').children).map(c => c.id).filter(Boolean).slice(0, 9).join(','),
+                            tabsShown: getComputedStyle(document.getElementById('emuViewTabs')).display !== 'none',
+                            owned: document.querySelectorAll('#emuViewTabs [data-emu-owned]').length,
+                            pinned: document.getElementById('assistantMenuWrap').dataset.pin || '',
+                        })""")
+                        self.assertEqual(native["menusHome"], True, f"{engine}|{vw}: Native must get its menus back: {native}")
+                        self.assertEqual(native["order"], "btnSettings,fileMenuWrap,editMenuWrap,createMenuWrap,viewMenuWrap,emulatorMenuWrap,toolsMenuWrap,optionsMenuWrap,helpMenuWrap", f"{engine}|{vw}: Native menu order {native}")
+                        self.assertFalse(native["tabsShown"], f"{engine}|{vw}: layout view tabs must hide in Native")
+                        self.assertEqual((native["owned"], native["pinned"]), (0, ""), f"{engine}|{vw}: {native}")
+                        self.assertEqual(errors, [], f"{engine}|{vw}x{vh}: page errors {errors[:3]}")
+                        ctx.close()
+                finally:
+                    browser.close()
+        self.assertIn("chromium", ran)
+
+    def test_switching_to_a_layout_preset_matches_reloading_with_it_saved(self) -> None:
+        """Native -> preset must leave the exact same panels as a reload with that preset saved (Simple and Advanced)."""
+        from playwright.sync_api import sync_playwright
+
+        panels_js = """() => {
+            const a = document.getElementById('app');
+            return { library: !a.classList.contains('browser-min'), devices: !a.classList.contains('bottom-min'),
+                     assistant: !a.classList.contains('dock-min'), logicInspector: a.classList.contains('logic-inspector-open'),
+                     emulator: HX.emulator.get(), mode: HX.layoutMode.get() };
+        }"""
+        ran = []
+        with sync_playwright() as p:
+            for engine in _ui_engines():
+                browser = self._launch(p, engine)
+                if browser is None:
+                    continue
+                ran.append(engine)
+                try:
+                    for mode in ("simple", "advanced"):
+                        for emu in LAYOUTS:
+                            label = f"{engine}|{mode}|{emu}"
+                            ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+                            ctx.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); localStorage.setItem('hx.view', 'arrange'); } catch (e) {}")
+                            page = ctx.new_page()
+                            self._boot(page, self.port)
+                            page.evaluate("(m) => { HX.emulator.set('default', { silent: true }); HX.layoutMode.set(m, { silent: true, forcePanels: true }); }", mode)
+                            page.wait_for_timeout(100)
+                            page.evaluate("(e) => HX.emulator.set(e, { silent: true })", emu)
+                            page.wait_for_timeout(200)
+                            switched = page.evaluate(panels_js)
+                            self._boot(page, self.port)
+                            page.wait_for_timeout(200)
+                            reloaded = page.evaluate(panels_js)
+                            self.assertEqual(switched, reloaded, f"{label}: switching vs reloading left different panels")
+                            self.assertEqual((reloaded["emulator"], reloaded["mode"]), (emu, mode), label)
+                            if mode == "simple":
+                                self.assertEqual((reloaded["library"], reloaded["devices"], reloaded["assistant"]), (False, False, True),
+                                                 f"{label}: Simple Mode keeps Library + Devices folded and the Assistant open: {reloaded}")
+                            else:
+                                self.assertFalse(reloaded["assistant"], f"{label}: Advanced layouts start with the Assistant folded: {reloaded}")
+                            self.assertEqual(reloaded["logicInspector"], emu == "logic", f"{label}: {reloaded}")
+                            # Simple -> Advanced with the preset on opens the preset's own panels, as a reload in Advanced does
+                            if mode == "simple":
+                                page.evaluate("() => HX.layoutMode.set('advanced', { silent: true })")
+                                page.wait_for_timeout(120)
+                                to_adv = page.evaluate(panels_js)
+                                self._boot(page, self.port)
+                                page.wait_for_timeout(200)
+                                adv_reload = page.evaluate(panels_js)
+                                self.assertEqual(
+                                    {k: to_adv[k] for k in ("library", "devices", "assistant")},
+                                    {k: adv_reload[k] for k in ("library", "devices", "assistant")},
+                                    f"{label}: Simple -> Advanced vs reload in Advanced",
+                                )
+                            ctx.close()
+                finally:
+                    browser.close()
+        self.assertIn("chromium", ran)
 
 if __name__ == "__main__":
     unittest.main()

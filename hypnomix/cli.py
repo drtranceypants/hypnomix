@@ -296,6 +296,15 @@ def _audio_read_message(e):
     if name == "BadGzipFile":                   # a Live-set command was given a file that is not a gzipped Live set
         return ("can't read that file as a Live set (.als): it is not a gzip file. This command reads Live sets only; "
                 "for a REAPER project or a HypnoMix Studio session use `hypnomix scan` on it.")
+    if (isinstance(e, EOFError) or (name == "error" and type(e).__module__ == "zlib")) and _raised_in_gzip(e):
+        # a Live set that stops before its end or has damaged bytes in it (a copy that was interrupted, a cloud folder
+        # still syncing): the person's file, not a bug in HypnoMix
+        return ("can't read that Live set (.als): the file is cut short or damaged, so it cannot be unpacked. "
+                "Copy it again from where it came from (a set still syncing from a cloud folder looks like this), "
+                "or use a backup copy (Live keeps them in the project's Backup folder).")
+    if name == "ParseError" and type(e).__module__.startswith("xml."):   # it unpacks, but what is inside is not whole
+        return (f"can't read that project file: what is inside it is damaged or cut short ({e}). "
+                "Use a backup copy (Live keeps them in the project's Backup folder), then try again.")
     folder = isinstance(e, IsADirectoryError) or (isinstance(e, PermissionError) and os.path.isdir(str(e.filename or "")))   # Windows opens a folder with "permission denied"
     if (folder or isinstance(e, FileNotFoundError)) and _raised_in_gzip(e):    # a Live-set command, a typo or a folder
         fn = str(e.filename or "that path")

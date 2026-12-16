@@ -20,6 +20,7 @@ HOP = 128             # ~6 ms: beat tracking
 HOP_FINE = 32         # ~1.5 ms: placing a beat on the start of its hit
 SNAP = 0.045          # a beat is moved onto a hit this close to it
 START = -63072000     # the time Live gives the first point of every envelope
+RUBBERBAND_TIMEOUT = 1800   # a stretch that takes longer than 30 minutes is stopped (the plain stretch is used instead)
 
 
 def load(path):
@@ -179,11 +180,16 @@ def warp_render(y, sr, pairs, crisp=True):
             cmd = ["rubberband", "-3", "-q", "-D", f"{dst_end:.6f}", "--timemap", fm]
             if crisp:
                 cmd += ["--centre-focus"]
-            r = subprocess.run(cmd + [fi, fo], capture_output=True)
-            if r.returncode != 0:                         # an older rubberband without that option
-                r = subprocess.run(["rubberband", "-q", "-D", f"{dst_end:.6f}", "--timemap", fm, fi, fo], capture_output=True)
-            if r.returncode == 0:
-                out = sf.read(fo, always_2d=True, dtype="float32")[0]
+            from hypnomix.core.tools import no_window_kwargs
+            kw = dict(stdin=subprocess.DEVNULL, capture_output=True, timeout=RUBBERBAND_TIMEOUT, **no_window_kwargs())
+            try:                                          # (no console window on Windows; a run that hangs is stopped)
+                r = subprocess.run(cmd + [fi, fo], **kw)
+                if r.returncode != 0:                     # an older rubberband without that option
+                    r = subprocess.run(["rubberband", "-q", "-D", f"{dst_end:.6f}", "--timemap", fm, fi, fo], **kw)
+                if r.returncode == 0:
+                    out = sf.read(fo, always_2d=True, dtype="float32")[0]
+            except (OSError, subprocess.TimeoutExpired):  # it went away or never finished: the plain stretch below
+                out = None
     if out is None:
         parts = []
         for (a, b), (c, d) in zip(clean[:-1], clean[1:]):

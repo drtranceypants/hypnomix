@@ -38,6 +38,23 @@ def _norm_vec(v):
     return v / n if n > 1e-12 else np.zeros_like(v)
 
 
+def _positive(x):
+    """`x` as a float when it is a finite number above zero, else None (a tempo of 0, a NaN bar length, a sample rate
+    that was never read: nothing to divide by, so the caller answers "nothing found" instead of crashing)."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) and v > 0 else None
+
+
+def _finite_audio(m):
+    """`m` with NaN and infinite samples (a damaged float file) set to silence; unchanged, and not copied, when clean."""
+    if m.size and not np.isfinite(m).all():
+        return np.nan_to_num(m, nan=0.0, posinf=0.0, neginf=0.0)
+    return m
+
+
 def _resample_feat(mono, sr):
     """Mono float32 resample to SR_FEAT for bar features, onsets, and pitch frames (no-op when already SR_FEAT)."""
     m = np.asarray(mono, dtype=np.float32)
@@ -82,14 +99,23 @@ def _bar_timbre_fft(seg, sr):
 def bar_features_audio(mono, sr, bpm, downbeat, bpb, nbars=None):
     """Compute per-bar chroma + MFCC combined feature matrix `F` (nbars, 24), `energies_db`, and
     bar self-similarity matrix `S` (nbars, nbars)."""
+    empty = (np.zeros((0, 24), dtype=np.float64), np.zeros(0, dtype=np.float64), np.zeros((0, 0), dtype=np.float64))
     m = np.asarray(mono, dtype=np.float32)
     if m.ndim > 1:
         m = m.mean(axis=1)
-    bar_s = 60.0 / float(bpm) * float(bpb)
+    bpm_f, bpb_f, sr_f = _positive(bpm), _positive(bpb), _positive(sr)
+    try:
+        downbeat = float(downbeat)
+    except (TypeError, ValueError):
+        downbeat = float("nan")
+    if bpm_f is None or bpb_f is None or sr_f is None or not math.isfinite(downbeat):
+        return empty                                       # no tempo, no bar length or no sample rate: no bars to measure
+    m = _finite_audio(m)
+    bar_s = 60.0 / bpm_f * bpb_f
     if nbars is None:
-        nbars = max(0, int((len(m) / sr - float(downbeat)) // bar_s))
+        nbars = max(0, int((len(m) / sr_f - downbeat) // bar_s))
     if nbars <= 0:
-        return np.zeros((0, 24), dtype=np.float64), np.zeros(0, dtype=np.float64), np.zeros((0, 0), dtype=np.float64)
+        return empty
 
     # Resample once to SR_FEAT for fast chroma + MFCC computation (sharing one STFT)
     try:
@@ -115,8 +141,9 @@ def bar_features_audio(mono, sr, bpm, downbeat, bpb, nbars=None):
     for i in range(nbars):
         t0 = float(downbeat) + i * bar_s
         t1 = t0 + bar_s
-        s0, s1 = max(0, int(round(t0 * sr))), min(len(m), int(round(t1 * sr)))
-        seg = m[s0:s1]
+        s0 = max(0, int(round(t0 * sr)))
+        s1 = max(s0, min(len(m), int(round(t1 * sr))))    # a bar before the audio starts is empty (a negative end would
+        seg = m[s0:s1]                                    # count from the END of the song and take nearly all of it)
         r = float(np.sqrt(np.mean(np.square(seg, dtype=np.float64)))) if len(seg) else 0.0
         energies.append(20.0 * math.log10(r + 1e-6))
 
@@ -147,22 +174,36 @@ def bar_features_midi(notes, bpb, nbars, start_beat=0.0):
         return np.zeros((0, 16), dtype=np.float64), np.zeros(0, dtype=np.float64), np.zeros((0, 0), dtype=np.float64)
     feats = []
     energies = []
+    # The notes as columns, read once: each bar then picks its notes with one comparison over the whole column, instead
+    # of a Python loop over every note for every bar (minutes on a long MIDI take). np.bincount adds the weights in note
+    # order, so every sum is the one the loop made.
+    rows = [tuple(n[:4]) for n in notes]
+    cols = np.asarray(rows, dtype=np.float64).reshape(len(rows), 4) if rows else np.zeros((0, 4), dtype=np.float64)
+    P, S, D, V = cols[:, 0], cols[:, 1], cols[:, 2], cols[:, 3]
+    ends = S + D
+    held = S + np.maximum(D, 0.05)
+    weight_v = np.maximum(V, 1.0) / 127.0
+    with np.errstate(invalid="ignore"):
+        pc = np.nan_to_num(P, nan=0.0, posinf=0.0, neginf=0.0).astype(np.int64) % 12
+    ri_all = np.where(P < 48, 0, np.where(P < 60, 1, np.where(P < 72, 2, 3)))
+    one = np.zeros(len(rows), dtype=np.int64)
     for i in range(nbars):
         b0 = float(start_beat) + i * float(bpb)
         b1 = b0 + float(bpb)
-        ch = np.zeros(12, dtype=np.float64)
-        reg = np.zeros(4, dtype=np.float64)
-        energy = 0.0
-        for n in notes:
-            p, s, d, v = n[:4]
-            if s + d <= b0 + 1e-9 or s >= b1 - 1e-9:
-                continue
-            ov = min(b1, s + max(d, 0.05)) - max(b0, s)
-            w = max(ov, 0.05) * (max(float(v), 1.0) / 127.0)
-            ch[int(p) % 12] += w
-            ri = 0 if p < 48 else (1 if p < 60 else (2 if p < 72 else 3))
-            reg[ri] += w
-            energy += w
+        sel = ~((ends <= b0 + 1e-9) | (S >= b1 - 1e-9))
+        if sel.any():
+            s_in = S[sel]
+            ov = np.minimum(b1, held[sel]) - np.maximum(b0, s_in)
+            w = np.maximum(ov, 0.05) * weight_v[sel]
+            ch = np.bincount(pc[sel], weights=w, minlength=12).astype(np.float64)
+            reg = np.bincount(ri_all[sel], weights=w, minlength=4).astype(np.float64)
+            energy = float(np.bincount(one[: len(w)], weights=w, minlength=1)[0])
+        else:
+            ch = np.zeros(12, dtype=np.float64)
+            reg = np.zeros(4, dtype=np.float64)
+            energy = 0.0
+        if not math.isfinite(energy) or energy < 0:
+            energy = 0.0                                  # a note with a NaN time or velocity adds nothing
         energies.append(20.0 * math.log10(energy / max(float(bpb), 1.0) + 1e-4))
         vec = _norm_vec(np.concatenate([0.75 * _norm_vec(ch), 0.25 * _norm_vec(reg)]))
         feats.append(vec)
@@ -412,6 +453,10 @@ def audio_onsets_beats(mono, sr, downbeat, spb):
     m = np.asarray(mono, dtype=np.float32)
     if m.ndim > 1:
         m = (m[:, 0] + m[:, 1]) * np.float32(0.5) if m.shape[1] == 2 else m.mean(axis=1)
+    spb_f = _positive(spb)
+    if spb_f is None or _positive(sr) is None:
+        return np.zeros(0, dtype=np.float64)                # no tempo: there are no beat positions to give
+    m = _finite_audio(m)
     if len(m) < 256 or float(np.sqrt(np.dot(m, m) / len(m))) < 1e-4:
         return np.zeros(0, dtype=np.float64)
     try:
@@ -429,7 +474,7 @@ def audio_onsets_beats(mono, sr, downbeat, spb):
         secs = frames * (HOP_ONSET / float(SR_FEAT))
     except Exception:
         return np.zeros(0, dtype=np.float64)
-    return (secs - float(downbeat)) / float(spb)
+    return (secs - float(downbeat)) / spb_f
 
 
 def groove_template(beat_positions, bpb=4):

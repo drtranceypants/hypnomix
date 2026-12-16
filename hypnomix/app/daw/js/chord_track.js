@@ -260,6 +260,7 @@
     ctx.font = font; ctx.textBaseline = 'middle';
     const list = CT.drag && CT.drag.preview ? CT.drag.preview : CT.chords;
     const pos = HX.pos ? HX.pos() : -1;
+    if (!CT.drag) markUnder(pos, true);
     if (!list.length) {
       ctx.fillStyle = colors['--tx3'];
       ctx.fillText('Double-click to add a chord, or use the ⋯ menu to start from a genre', 10, r.y + r.hgt / 2);
@@ -781,6 +782,7 @@
     try { localStorage.setItem(SHOWN_KEY, CT.shown ? '1' : '0'); } catch (e) {}
     if (CT.shown) load();
     rerender();
+    syncPoll();
     return CT.shown;
   }
 
@@ -817,16 +819,38 @@
     return 'Chord Track · double-click to add or change a chord · drag to move · drag an edge to resize · ⌫ deletes · ⌘D duplicates · right-click for more';
   }
 
-  /* a chord under the playhead lights up */
-  setInterval(() => {
-    if (typeof document !== 'undefined' && document.hidden) return;
-    if (!CT.shown || !CT.chords.length) return;
-    const p = HX.pos ? HX.pos() : -1, c = chordAt(p), id = c ? c.id : null;
-    if (id !== CT.under) {
-      CT.under = id; touch();
-      if (CT.subEl && CT.subEl.isConnected) CT.subEl.textContent = c ? 'now: ' + c.label : CT.subBase;
-    }
-  }, 250);
+  /* a chord under the playhead lights up.
+     The 4 Hz check runs only while the song is playing with the lane on screen (Arrangement showing, tab in
+     front). Stopped, the playhead moves only through a 'transport' event (locate, scrub, stop) or a repaint of the
+     lane, and both mark the chord once, so an idle page or another view runs no timer at all. */
+  let pollTimer = 0;
+  function laneOnScreen() {
+    if (!CT.shown || !CT.chords.length) return false;
+    if (typeof document !== 'undefined' && document.hidden) return false;
+    const ui = (S && S.ui) || {};
+    return ui.view === 'arrange' || (ui.view === 'dj' && !!HX.djState && HX.djState.peek === 'arrange');
+  }
+  function markUnder(pos, painting) {
+    const p = pos == null ? (HX.pos ? HX.pos() : -1) : pos;
+    const c = CT.chords.length ? chordAt(p) : null, id = c ? c.id : null;
+    if (id !== CT.under) { CT.under = id; if (!painting) touch(); }
+    const want = c ? 'now: ' + c.label : CT.subBase;
+    if (CT.subEl && CT.subEl.isConnected && want != null && CT.subEl.textContent !== want) CT.subEl.textContent = want;
+  }
+  function pollTick() {
+    if (!laneOnScreen() || !(HX.T && HX.T.playing)) { syncPoll(); return; }
+    markUnder();
+  }
+  function syncPoll() {
+    const on = laneOnScreen();
+    if (on) markUnder();
+    const want = on && !!(HX.T && HX.T.playing);
+    if (want && !pollTimer) pollTimer = setInterval(pollTick, 250);
+    else if (!want && pollTimer) { clearInterval(pollTimer); pollTimer = 0; }
+    return !!pollTimer;
+  }
+  if (HX.on) ['transport', 'view', 'dj-peek', 'chords'].forEach((ev) => HX.on(ev, syncPoll));
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', syncPoll);
 
   /* chord tones for the Piano Roll's chord follow: [{start, end, root, label, pcs}] and the key's scale pitch classes */
   const IV = { maj: [0, 4, 7], min: [0, 3, 7], '7': [0, 4, 7, 10], maj7: [0, 4, 7, 11], m7: [0, 3, 7, 10], sus2: [0, 2, 7], sus4: [0, 5, 7], dim: [0, 3, 6], aug: [0, 4, 8], add9: [0, 4, 7, 2], '5': [0, 7], dim7: [0, 3, 6, 9], m7b5: [0, 3, 6, 10] };
@@ -853,6 +877,7 @@
     toggle: () => setShown(!CT.shown),
     show: (on) => setShown(on),
     isShown: () => CT.shown,
+    pollActive: () => !!pollTimer,          // true only while playing with the lane on screen
     get chords() { return clone(CT.chords); },
     get selected() { return CT.sel; },
     laneHeight: LANE_H,

@@ -23,7 +23,7 @@ import numpy as np
 import soundfile as sf
 
 from hypnomix.ears.measure import measure                     # noqa: E402
-from hypnomix.session.profile import audio_metrics, profile_ranges  # noqa: E402
+from hypnomix.session.profile import audio_metrics, saved_ranges  # noqa: E402
 from hypnomix.core.paths import out as out_dir                       # noqa: E402
 
 SHOW = [("integrated_lufs", "LUFS", 1), ("true_peak_dbtp", "true peak", 1), ("crest_factor_db", "crest", 1),
@@ -112,14 +112,25 @@ def pick_loopback_device(sd=None, device=None, channels=2, platform=None):
     _refuse("No loopback capture device is configured on this platform; pass --device with a loopback input.")
 
 
+# How long the recorder waits for the next block of audio before it ends the take. A capture device sends blocks many
+# times a second while it runs, so a long gap means it stopped (unplugged, asleep, the computer's audio restarted).
+# Before the first block the wait is longer: a Windows loopback input sends nothing until something plays.
+START_WAIT_S = 30.0
+STALL_S = 10.0
+
+
 class Recorder:
     """Records a loopback capture straight to a float WAV via PortAudio (BlackHole on Mac, WASAPI loopback on Windows).
-    (ffmpeg's avfoundation input dropped ~2 buffers/s at 44.1 kHz, which faked +1 dB true-peak overs.)"""
+    (ffmpeg's avfoundation input dropped ~2 buffers/s at 44.1 kHz, which faked +1 dB true-peak overs.)
+
+    A capture device that stops sending audio (unplugged, the computer's audio restarted) or a disk that fills up ends
+    the take with what was recorded: wait() says so and returns, it never waits forever."""
     def __init__(self, secs, out, device=None, channels=2):
         import queue as _q, threading
         import sounddevice as sd
         dev, self.sr, extra = pick_loopback_device(sd, device=device, channels=channels)
         self.n_total, self.n, self.q, self.overflows = int(secs * self.sr), 0, _q.Queue(), 0
+        self.stalled, self.error = False, None
         self.f = sf.SoundFile(str(out), "w", self.sr, channels, subtype="FLOAT")
         self.done = threading.Event()
 
@@ -137,13 +148,32 @@ class Recorder:
         threading.Thread(target=self._write, daemon=True).start()
 
     def _write(self):
-        while self.n < self.n_total:
-            blk = self.q.get()[: self.n_total - self.n]
-            self.f.write(blk); self.n += len(blk)
-        self.stream.stop(); self.stream.close(); self.f.close(); self.done.set()
+        import queue as _q
+        try:
+            while self.n < self.n_total:
+                try:
+                    blk = self.q.get(timeout=STALL_S if self.n else START_WAIT_S)[: self.n_total - self.n]
+                except _q.Empty:
+                    self.stalled = True
+                    break
+                self.f.write(blk); self.n += len(blk)
+        except Exception as e:                           # the disk filled up, the file went away: the take ends here
+            self.error = e
+        finally:
+            for close in (self.stream.stop, self.stream.close, self.f.close):
+                try:
+                    close()
+                except Exception:
+                    pass
+            self.done.set()
 
     def wait(self):
         self.done.wait()
+        if self.error is not None:
+            print(f"  ! recording stopped early ({self.error}): the take is {self.n / self.sr:.1f} s long", file=sys.stderr)
+        elif self.stalled:
+            print(f"  ! the capture device stopped sending audio: the take is {self.n / self.sr:.1f} s long, not "
+                  f"{self.n_total / self.sr:.1f} s", file=sys.stderr)
         if self.overflows:
             print(f"  ! {self.overflows} input overflows while recording — take may have gaps", file=sys.stderr)
 
@@ -168,11 +198,13 @@ UNDO = []   # (track, device, param, raw value before the change) for --revert
 
 def run_cmd(live, cmd):
     """Apply a live.py CLI-style command, e.g. 'db Lead -2', 'send Lead A 0.3', 'param Master Glue Threshold 0.4'."""
-    a = shlex.split(cmd)
+    try:
+        a = shlex.split(cmd)
+    except ValueError as e:                              # an unclosed quote
+        sys.exit(f"change {cmd!r}: {e}")
+    if not a:
+        sys.exit("an empty change was given (use db/nudge/send/pan/mute/solo/param/paramd)")
     op, args = a[0], a[1:]
-    if op in ("param", "paramd"):
-        t, d, p = args[:3]
-        UNDO.append((t, d, p, live.get_param(t, d, p)[0]))
     f = {"db": lambda t, v: live.set_db(t, float(v)), "nudge": lambda t, v: live.nudge_db(t, float(v)),
          "send": lambda t, r, v: live.set_send(t, r, float(v)), "pan": lambda t, v: live.set_pan(t, float(v)),
          "mute": lambda t, v: live.mute(t, int(v)), "solo": lambda t, v: live.solo(t, int(v)),
@@ -183,6 +215,15 @@ def run_cmd(live, cmd):
     need = {"db": 2, "nudge": 2, "send": 3, "pan": 2, "mute": 2, "solo": 2, "param": 4, "paramd": 4}[op]
     if len(args) != need or (op in ("mute", "solo") and args[1] not in ("0", "1")):
         sys.exit(f"change {cmd!r}: expected {op} with {need} arguments (mute/solo: TRACK 0|1); refusing to guess")
+    try:
+        value = float(args[-1])
+    except ValueError:
+        value = float("nan")
+    if value != value or value in (float("inf"), float("-inf")):
+        sys.exit(f"change {cmd!r}: {args[-1]!r} is not a number; refusing to guess")
+    if op in ("param", "paramd"):                        # after the checks: what --revert puts back
+        t, d, p = args[:3]
+        UNDO.append((t, d, p, live.get_param(t, d, p)[0]))
     r = f(*args)
     print(f"  ✓ {cmd}" + (f"  → {r}" if r is not None else ""))
 
@@ -208,7 +249,8 @@ def take(live, a, folder, label):
         pos = live.play_from(a.bar - pre)
         target = (a.bar - 1) * bpb
         # audio starts when playback starts; the section starts this many seconds later
-        head = (live.t_pos - live.t_started) + (target - pos) * spb
+        # (t_started is None when Live was already playing when asked: then the audio started with the recording)
+        head = (live.t_pos - (live.t_started or live.t_pos)) + (target - pos) * spb
     rec.wait()
     if not a.no_play:
         live.stop()
@@ -216,7 +258,7 @@ def take(live, a, folder, label):
         on = np.flatnonzero(np.abs(y).max(axis=1) > 10 ** (-60 / 20))
         if not len(on):
             sys.exit(f"{wav} is silent: is Live's output set to the Multi-Output Device?")
-        i0 = on[0] + int(round(head * sr))
+        i0 = max(0, on[0] + int(round(head * sr)))               # never a negative index: that would cut from the END of the file
         y = y[i0:i0 + int(round(secs * sr))]
         sf.write(str(wav), y, sr, subtype="FLOAT")
         dur = len(y) / sr
@@ -269,6 +311,12 @@ def main():
         ap.print_help()
         sys.exit(2)
     a = ap.parse_args()
+    if a.bar < 1 or a.bars < 1:
+        sys.exit("--bar and --bars start at 1")
+    if a.no_play and not a.secs > 0:
+        sys.exit("--secs must be more than 0")
+    if a.channels < 1:
+        sys.exit("--channels must be 1 or more")
 
     if a.ab and a.no_play:
         sys.exit("--ab needs Live (drop --no-play)")
@@ -280,9 +328,16 @@ def main():
             sys.exit("Live isn't answering (AbletonOSC). Run: hypnomix doctor")
     section = "live-input" if a.no_play else f"bars{a.bar:03d}-{a.bar + a.bars - 1:03d}"
     folder = out_dir("loop", section)
-    prof = profile_ranges()
+    prof = saved_ranges()
     prev_json = sorted(folder.glob("*.json"))
-    prev = json.loads(prev_json[-1].read_text(encoding="utf-8"))["metrics"] if prev_json else None
+    prev = None
+    if prev_json:
+        try:                             # a take file cut short (a crash, a full disk) is no previous take, not a crash now
+            prev = json.loads(prev_json[-1].read_text(encoding="utf-8")).get("metrics")
+        except (OSError, ValueError, AttributeError):
+            prev = None
+        if not isinstance(prev, dict):
+            prev = None
 
     for c in a.set:
         run_cmd(live, c)

@@ -4,6 +4,8 @@
     pythonw launcher.pyw --daw    start it in DAW mode and open http://127.0.0.1:8791/daw/
     pythonw launcher.pyw --stop   stop it (the "Quit HypnoMix" entry, and the uninstaller)
     pythonw launcher.pyw --quiet  start it without opening a window (after an update: the open tab reloads itself)
+    pythonw launcher.pyw SONG.ardour   start it in DAW mode and open that session (a double-click on the file in
+                                       Explorer: the installer names this launcher as the program for .ardour files)
 
 The server runs with python.exe in a hidden console, so the programs it calls (ffmpeg) share that console
 instead of flashing windows of their own. Its pid is kept in %LOCALAPPDATA%\\Hypnomix\\server.pid."""
@@ -21,6 +23,8 @@ LOG = STATE / "server.log"
 # the DAW installer carries the engine in the install folder (hypnomix.iss {app}\engine): its windows say HypnoDAW;
 # the plug-in suite's installer says HypnoMix. Folder and file names stay "Hypnomix" in both (upgrades find them).
 BRAND = "HypnoDAW" if (HERE / "engine" / "bin" / "hypnomix-engine.exe").is_file() else "HypnoMix"
+SESSION_EXT = ".ardour"                                 # a session file: hypnomix.iss registers it to this launcher ("%1")
+OPEN_TIMEOUT = 300                                      # the engine may take minutes to load a big session before it answers
 
 
 def _token():
@@ -216,6 +220,90 @@ def stop(interactive=True):
         PID.unlink(missing_ok=True)
 
 
+def session_arg(argv):
+    """The session file named on the command line, as an absolute path, or None. Explorer passes it as "%1" (a
+    double-click on a .ardour file, "Open with", a file dropped on the shortcut). Options (--daw, --quiet, --stop,
+    /VERYSILENT) are not files; the first argument that names a .ardour file wins."""
+    for a in list(argv)[1:]:
+        a = str(a).strip().strip('"').strip()
+        if not a or a.startswith("--") or not a.lower().endswith(SESSION_EXT):
+            continue
+        return os.path.abspath(os.path.expanduser(a))
+    return None
+
+
+def _json_body(raw):
+    try:
+        data = json.loads((raw or b"").decode("utf-8", "replace") or "{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _open_request(path, **choice):
+    """POST /api/daw/open {path}: (HTTP status, the answer). The answer to a refusal is {"error": why}."""
+    headers = _auth_headers({"Content-Type": "application/json", "Origin": ORIGIN})
+    body = json.dumps(dict({"path": path}, **choice)).encode("utf-8")
+    req = urllib.request.Request(URL + "api/daw/open", data=body, method="POST", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=OPEN_TIMEOUT) as r:
+            return r.status, _json_body(r.read())
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, _json_body(e.read())
+        finally:
+            e.close()
+
+
+def _same_file(a, b):
+    try:
+        return os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))
+    except (OSError, ValueError):
+        return False
+
+
+def _session_already_open(path):
+    """True when the running engine already has this session open (a second double-click on the same file): the
+    window is shown again and nothing is loaded again, so no unsaved work is asked about or lost."""
+    try:
+        req = urllib.request.Request(URL + "api/daw/state", headers=_auth_headers())
+        with urllib.request.urlopen(req, timeout=3) as r:
+            data = _json_body(r.read())
+    except Exception:
+        return False
+    return data.get("state") == "running" and bool(data.get("session")) and _same_file(data["session"], path)
+
+
+def open_session(path):
+    """Open a session file in the running app (the Mac app does this in application(_:open:)). True when the session is
+    open. When the session that is open has changes that are not saved, the person is asked first (save, don't save,
+    cancel); a file that cannot be opened is said in a dialog, with the reason the app gave."""
+    name = os.path.basename(path)
+    if not os.path.isfile(path):
+        message(f"{BRAND} can't open {name}: the file is not there.\n\n{path}")
+        return False
+    if _session_already_open(path):
+        return True
+    try:
+        code, data = _open_request(path)
+        if code == 409 and data.get("error") == "unsaved":
+            choice = _ask_yes_no_cancel(f"Save the session that is open before opening {name}?\n\n"
+                                        "It has changes that are not saved. If you don't save, they are lost.")
+            if choice not in (6, 7):                     # IDYES, IDNO; anything else (Cancel, the dialog closed) opens nothing
+                return False
+            code, data = _open_request(path, **({"save": True} if choice == 6 else {"discard": True}))
+    except Exception as e:
+        message(f"{BRAND} could not open {name}: {e}")
+        return False
+    if code != 200:
+        message(f"{BRAND} could not open {name}: {data.get('error') or f'the app answered HTTP {code}'}")
+        return False
+    if data.get("state") == "failed" or (data.get("state") == "stopped" and data.get("error")):
+        message(f"{BRAND} could not open {name}: {data.get('error') or 'the engine did not start'}")
+        return False
+    return True
+
+
 def _engine_installed():
     env_eng = os.environ.get("HYPNOMIX_ENGINE", "").strip()
     if env_eng and Path(env_eng).is_file():
@@ -232,7 +320,16 @@ def _engine_installed():
     return False
 
 
-def start(show=True, daw=None):
+def start(show=True, daw=None, session=None):
+    """Start the app (if it is not running) and open its window. `session`: a .ardour file to open once the app is up
+    (always in DAW mode); without the engine there is nothing to open it with, and that is said."""
+    if session:
+        if _engine_installed():
+            daw = True
+        else:
+            message(f"Opening {os.path.basename(session)} needs the HypnoDAW engine, and this install does not have it.\n\n"
+                    "Install HypnoDAW from hypnodaw.bradfieldenterprises.org, then open the file again.")
+            session = None
     if daw is None:
         if os.environ.get("HYPNOMIX_DAW") == "0":
             daw = False
@@ -242,6 +339,8 @@ def start(show=True, daw=None):
             daw = _engine_installed()
     target_url = URL + ("daw/" if daw else "")
     if up():
+        if session:
+            open_session(session)
         if show:
             open_app_window(target_url)
         return
@@ -267,6 +366,8 @@ def start(show=True, daw=None):
     PID.write_text(str(p.pid), encoding="utf-8")
     for _ in range(240):                                 # the first start compiles a little: up to a minute
         if up():
+            if session:
+                open_session(session)
             if show:
                 open_app_window(target_url)
             return
@@ -281,4 +382,4 @@ if __name__ == "__main__":
         stop(interactive="--force" not in sys.argv and "/VERYSILENT" not in sys.argv)
     else:
         daw_arg = True if "--daw" in sys.argv else (False if "--no-daw" in sys.argv else None)
-        start(show="--quiet" not in sys.argv, daw=daw_arg)
+        start(show="--quiet" not in sys.argv, daw=daw_arg, session=session_arg(sys.argv))

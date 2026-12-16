@@ -51,7 +51,9 @@
       if (full == null) continue;
       const w = el.clientWidth;
       if (!w) {
-        if (el.textContent !== full) plans.push([el, full]);
+        /* hidden (the Mixer view is closed): keep the fitted text and refit when it is shown at a new width; resetting
+           every name to full here and re-shortening it on reveal rewrote 80+ names on each view switch */
+        el._roW = -1;
         continue;
       }
       if (!nameCtx || typeof getComputedStyle !== 'function') continue;
@@ -81,11 +83,19 @@
     if (el.dataset.full === full) return;
     el.dataset.full = full;
     el.textContent = full;
+    el._roW = -1;                                              // a new name always refits
     if (!nameRO && typeof ResizeObserver !== 'undefined') {
       nameRO = new ResizeObserver((entries) => {
         const targets = [];
-        for (let i = 0; i < entries.length; i++) targets.push(entries[i].target);
-        fitNamesBatch(targets);
+        for (let i = 0; i < entries.length; i++) {
+          const en = entries[i], el = en.target;
+          const cw = en.contentRect ? en.contentRect.width : -2;
+          if (!cw) continue;                                   // hidden: nothing to fit until it is shown again
+          if (el._roW === cw) continue;                        // shown again at the width it was fitted for
+          el._roW = cw;
+          targets.push(el);
+        }
+        if (targets.length) fitNamesBatch(targets);
       });
     }
     if (nameRO) { if (!el._nameObserved) { nameRO.observe(el); el._nameObserved = true; } fitName(el); }
@@ -141,6 +151,11 @@
   const INS_DEFAULT_SLOTS = 4;
   const raf = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : fn());
   let root, refs = {}, showDelay = false, showCpu = !!(HX.prefs && HX.prefs.get && HX.prefs.get('mxShowCpu', false)), insPages = {}, hasAutoScrolled = false, currentInsSlots = INS_DEFAULT_SLOTS, mxRO = null;
+  /* The strip grid (section heights + fader baselines) only needs re-measuring when the strips, their contents or the
+     window changed since the last visible measure. Opening the Mixer view with nothing changed reuses it as it is:
+     re-measuring 80 strips forced two extra full layouts on every switch (≈220 ms Chromium, ≈990 ms WebKit). */
+  let gridDirty = true, gridWin = '', roW = -1, roH = -1;
+  const winSig = () => (typeof window !== 'undefined' && typeof window.innerWidth === 'number' ? window.innerWidth + 'x' + window.innerHeight : '');
   /* Mixer defaults to showing grouped tracks (group buses collapsed) rather than every child member strip */
   let mxGroupsOnly = true;
   if (S && S.ui) {
@@ -209,6 +224,7 @@
 
   function fillInserts(ins, t, maxSlots) {
     if (!ins || !t) return;
+    gridDirty = true;
     ins.innerHTML = '';
     const show = () => {
       HX.select(t.id);
@@ -356,7 +372,15 @@
       }
     }
     for (const id in refs) { refs[id]._mw = 0; refs[id]._mh = 0; }
+    /* measured while hidden (zero heights): the next reveal must measure again */
+    gridDirty = !(mh > 60);
+    gridWin = winSig();
     if (!userScrolledMx && mx && (mx.scrollTop || 0) !== 0) mx.scrollTop = 0;
+  }
+  /* the Mixer view was shown: re-measure only what changed while it was hidden */
+  function syncStripGridIfStale() {
+    if (gridDirty || gridWin !== winSig()) { syncStripGrid(); return true; }
+    return false;
   }
 
   HX.mountMixer = function () { root = HX.$('#viewMixer'); bindClearSolo(); render(); };
@@ -1112,24 +1136,29 @@
     }
     syncClearSolo();
   }
+  /* One pass over the tracks for both flags (it used to walk every track twice and rewrite five buttons on each solo or
+     mute), and a button is only touched when its state really changes. */
+  const SOLO_BTN_SEL = ['#btnClearSolo', '#mxClearSolo', '#sesClearSolo'];
+  const MUTE_BTN_SEL = ['#mxUnmuteAll', '#sesUnmuteAll'];
+  function setPressedBtn(b, on) {
+    if (!b || b._hxOn === on) return;
+    b._hxOn = on;
+    b.classList.toggle('on', on);
+    b.disabled = !on;
+    b.setAttribute('aria-pressed', String(on));
+  }
   function syncClearSolo() {
     if (!S.session) return;
-    const anySolo = HX.allTracks().some((t) => !t.isMaster && t.solo);
-    const anyMute = HX.allTracks().some((t) => !t.isMaster && t.mute);
-    ['#btnClearSolo', '#mxClearSolo', '#sesClearSolo'].forEach((sel) => {
-      const b = HX.$(sel);
-      if (!b) return;
-      b.classList.toggle('on', anySolo);
-      b.disabled = !anySolo;
-      b.setAttribute('aria-pressed', String(anySolo));
-    });
-    ['#mxUnmuteAll', '#sesUnmuteAll'].forEach((sel) => {
-      const b = HX.$(sel);
-      if (!b) return;
-      b.classList.toggle('on', anyMute);
-      b.disabled = !anyMute;
-      b.setAttribute('aria-pressed', String(anyMute));
-    });
+    let anySolo = false, anyMute = false;
+    const all = HX.allTracks();
+    for (let i = 0; i < all.length && !(anySolo && anyMute); i++) {
+      const t = all[i];
+      if (!t || t.isMaster) continue;
+      if (t.solo) anySolo = true;
+      if (t.mute) anyMute = true;
+    }
+    for (let i = 0; i < SOLO_BTN_SEL.length; i++) setPressedBtn(HX.$(SOLO_BTN_SEL[i]), anySolo);
+    for (let i = 0; i < MUTE_BTN_SEL.length; i++) setPressedBtn(HX.$(MUTE_BTN_SEL[i]), anyMute);
   }
   HX.syncMuteSoloButtons = syncClearSolo;
 
@@ -1137,6 +1166,7 @@
   function render() {
     if (!root) return;
     mixerEmuDirty = false;
+    gridDirty = true; roW = -1; roH = -1;
     const prevMx = root.querySelector('.mx');
     const sx = prevMx ? prevMx.scrollLeft : root.scrollLeft;
     const sy = prevMx ? prevMx.scrollTop : null;
@@ -1272,9 +1302,10 @@
       const w = first ? Math.round(first.getBoundingClientRect().width) : 0;
       if (w >= 40) {
         const clamped = Math.max(mw, Math.min(320, w));
-        widthSlider.value = String(clamped);
-        widthVal.textContent = fmtStripScale(w);
-        root.classList.toggle('mx-compact', w < 86);
+        if (widthSlider.value !== String(clamped)) widthSlider.value = String(clamped);
+        const lbl = fmtStripScale(w);
+        if (widthVal.textContent !== lbl) widthVal.textContent = lbl;
+        if (root.classList.contains('mx-compact') !== (w < 86)) root.classList.toggle('mx-compact', w < 86);
       }
     };
     const reclampStripWidth = () => {
@@ -1575,7 +1606,14 @@
     if (mxRO) { mxRO.disconnect(); mxRO = null; }
     if (typeof ResizeObserver !== 'undefined') {
       let mxRoPending = false;
-      mxRO = new ResizeObserver(() => {
+      mxRO = new ResizeObserver((entries) => {
+        const cr = entries && entries[0] && entries[0].contentRect;
+        if (cr) {
+          if (!cr.width || !cr.height) return;                 // hidden: measured again when shown
+          const same = cr.width === roW && cr.height === roH;
+          roW = cr.width; roH = cr.height;
+          if (same && !gridDirty) return;                      // shown again at the same size: the grid still fits
+        }
         if (mxRoPending) return;
         mxRoPending = true;
         raf(() => {
@@ -1645,7 +1683,7 @@
       userScrolledMx = false;
       /* The scroll reset reads scrollTop, which forces a full layout of the newly shown view; it runs in the same
          frame's callback (before paint) instead, right after the strip grid is measured. */
-      raf(() => { syncStripGrid(); scrollToFaders(true); if (root && root._syncFitWidth) root._syncFitWidth(); hasAutoScrolled = true; });
+      raf(() => { syncStripGridIfStale(); scrollToFaders(true); if (root && root._syncFitWidth) root._syncFitWidth(); hasAutoScrolled = true; });
     }
   });
   HX.on('theme', () => { if (S.ui.view === 'mixer') raf(syncStripGrid); });
@@ -2061,6 +2099,7 @@
                 pan: 0,
                 mute: false,
                 solo: false,
+                arm: false,
                 devices: [{ id: 'dev_' + key, name: spec.pluginName, enabled: true, params: [] }],
                 sends: [],
                 clips: [],
@@ -2705,9 +2744,12 @@
 
   /* what a clip drag, a note edit or a plug-in knob sends on every pointer move: nothing a strip shows */
   const STRIP_BLIND_PARAM = /^(region|clip[A-Z]|midi|warp|devParam$)/;
+  /* changes that never move a strip section's height or its fader baseline: the rest re-measure the grid on next view */
+  const GRID_NEUTRAL_PARAM = /^(fader|vol|pan|panL|panR|panWidth|panMode|mute|solo|arm|send|sendPos|crossfader|crossfaderCurve|color)$/;
   HX.on('param', (op) => {
     if (!op) return;
     if (typeof op.param === 'string' && STRIP_BLIND_PARAM.test(op.param)) return;
+    if (!GRID_NEUTRAL_PARAM.test(String(op.param))) gridDirty = true;
     if (op.param === 'solo' || op.param === 'mute') syncClearSolo();
     if (op.param === 'solo') syncGroupBusesOf(HX.track(op.trackId));
     if (op.param === 'devOn') {
@@ -2771,7 +2813,7 @@
   HX.on('stream-out', () => { for (const id in refs) { const t = HX.track(id); if (t && refs[id].streamUpdate) refs[id].streamUpdate(t); } });
   HX.on('io-routing-vis', () => { root && render(); });
   HX.on('io-routing', () => { root && render(); });
-  HX.on('cue-monitor', syncAllStrips);
+  HX.on('cue-monitor', () => { gridDirty = true; syncAllStrips(); });
   HX.on('bottom', () => {
     for (const id in refs) { refs[id]._mw = 0; refs[id]._mh = 0; }
     raf(syncStripGrid);

@@ -396,9 +396,9 @@ def audit_reaper(path):
 
 
 def bounce_vs_profile(bounce):
-    from hypnomix.session.profile import audio_metrics, profile_ranges
+    from hypnomix.session.profile import audio_metrics, saved_ranges
     from hypnomix.ears.measure import measure
-    a = audio_metrics(measure(bounce)); prof = profile_ranges()
+    a = audio_metrics(measure(bounce)); prof = saved_ranges()
     if not prof:
         print("no profile yet (`hypnomix profile build …`): showing the numbers without your ranges", file=sys.stderr)
     rows = []

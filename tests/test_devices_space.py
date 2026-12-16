@@ -1,6 +1,12 @@
 """Space checks in `devices`: delay times against the song's tempo, and reverb low cuts (plus bass/kick notes),
-across Live (.als), REAPER (.rpp) and HypnoMix Studio (.ardour). Small synthetic fixtures, no DAW needed."""
+across Live (.als), REAPER (.rpp) and HypnoMix Studio (.ardour). Small synthetic fixtures, no DAW needed.
+
+Also the Modular Rack's own space effects: the reverb's Decay knob (how long the tail takes to fall 60 dB) and the
+delay's Ping-Pong switch (repeats bounce left-right, or stay on their side), run against a stand-in sound card."""
 import gzip
+import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -230,6 +236,107 @@ class LuaDspSampleRate(unittest.TestCase):
         src = (Path(__file__).resolve().parent.parent / "hypnomix" / "reaper" / "jsfx" / "hypnomix_entrancer.jsfx").read_text(encoding="utf-8")
         self.assertIn("COMB_MAX = max(16384, ceil(srate * 0.08));", src)
         self.assertNotRegex(src, r"(?m)^COMB_MAX = 16384;")
+
+
+MODULAR_AUDIO_JS = Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw" / "js" / "modular_audio.js"
+
+# The Modular Rack engine against a stand-in sound card: every node records what it is connected to, and the reverb's
+# impulse is real numbers that can be measured. Prints one line of JSON.
+MODULAR_SPACE_JS = r"""global.window = global; global.HX = { on() {}, off() {}, emit() {} };
+/* a sound card stand-in: every node records what it is connected to, every parameter remembers its last value */
+const param = () => ({ value: 0, setValueAtTime(v) { this.value = v; }, setTargetAtTime(v) { this.value = v; }, linearRampToValueAtTime(v) { this.value = v; },
+  exponentialRampToValueAtTime(v) { this.value = v; }, cancelScheduledValues() {}, cancelAndHoldAtTime() {} });
+let seq = 0;
+const node = (kind, args) => new Proxy({ kind, args, id: seq++, outs: [], fftSize: 2048, frequencyBinCount: 1024,
+  connect(d) { this.outs.push(d); return d; }, disconnect(d) { this.outs = d ? this.outs.filter((x) => x !== d) : []; },
+  start() {}, stop() {}, getByteFrequencyData() {}, getByteTimeDomainData() {}, getFloatTimeDomainData() {}, getFloatFrequencyData() {} },
+  { get(t, k) { if (k in t || typeof k !== 'string' || k === 'then') return t[k]; t[k] = param(); return t[k]; } });
+const made = [];
+const buffer = (ch, len, sr) => { const d = []; for (let i = 0; i < ch; i++) d.push(new Float32Array(len)); return { length: len, sampleRate: sr, numberOfChannels: ch, getChannelData: (c) => d[c] }; };
+global.AudioContext = function () {
+  const base = { sampleRate: 48000, currentTime: 0, state: 'running', destination: node('Destination'), resume: () => Promise.resolve(), suspend: () => Promise.resolve(),
+    close: () => Promise.resolve(), createBuffer: buffer, createPeriodicWave: () => ({}), addEventListener() {} };
+  return new Proxy(base, { get(t, k) { if (k in t) return t[k]; if (typeof k === 'string' && k.indexOf('create') === 0) return (...a) => { const n = node(k.slice(6), a); made.push(n); return n; }; return undefined; } });
+};
+require(process.argv[1]);
+const a = HX.modularAudio;
+a.init(); a.startAudio();
+const lines = made.filter((n) => n.kind === 'Delay' && n.args[0] === 2);
+const [dl, dr] = lines;
+/* the feedback gain of a side: fed by that side's damping filter, and its only output is a delay line */
+const fbOf = (line) => line.outs[0].outs.find((n) => n.kind === 'Gain' && n.outs.length === 1 && lines.indexOf(n.outs[0]) >= 0);
+const fbL = fbOf(dl), fbR = fbOf(dr);
+const where = () => [fbL.outs.map((n) => (n === dl ? 'L' : n === dr ? 'R' : '?')).join(''), fbR.outs.map((n) => (n === dl ? 'L' : n === dr ? 'R' : '?')).join('')];
+const out = { nodes: made.length, lines: lines.length, on: where() };
+a.setParam('delay', 'pingPong', false); out.off = where();
+a.setParam('delay', 'feedback', 0.5); out.offAfterOtherEdit = where();
+a.setParam('delay', 'pingPong', true); out.onAgain = where();
+const conv = made.find((n) => n.kind === 'Convolver');
+a.setParam('reverb', 'decay', 3); out.irLen3 = conv.buffer.length;
+a.setParam('reverb', 'decay', 0.84); out.irLen084 = conv.buffer.length;
+const fake = { sampleRate: 48000, createBuffer: buffer };
+const rms = (d, from, n) => { let s = 0; for (let i = from; i < from + n; i++) s += d[i] * d[i]; return Math.sqrt(s / n); };
+const db = (x) => 20 * Math.log10(Math.max(x, 1e-12));
+const fall = (decay) => { const d = a.makeReverbIR(fake, 1.8, 6400, 0, decay).getChannelData(0); const w = 2400; return db(rms(d, Math.round(decay * 48000) - w / 2, w)) - db(rms(d, 0, w)); };
+out.fallAtDecay = [1, 2, 4].map((x) => Math.round(fall(x) * 10) / 10);
+const long = a.makeReverbIR(fake, 1.8, 6400, 0, 12); out.longLen = long.length / 48000; out.longEnd = Math.abs(long.getChannelData(0)[long.length - 1]);
+out.longBeforeFade = db(rms(long.getChannelData(0), 48000 * 5, 2400)) - db(rms(long.getChannelData(0), 0, 2400));
+const small = a.makeReverbIR(fake, 0.9, 6400, 0, 2), big = a.makeReverbIR(fake, 3.6, 6400, 0, 2);
+out.sizeKeepsLength = small.length === big.length;
+const old = a.makeReverbIR(fake, 2.0, 6400, 0.2); out.oldLen = old.length / 48000;
+out.derive = [a.reverbDecayForSize(2), a.reverbDecayForSize(4.5)];
+a.loadState({ modules: { reverb: { size: 2, mix: 0.3 } } }); out.oldPatchDecay = a.getParam('reverb', 'decay');
+a.loadState({ modules: { reverb: { size: 2, decay: 5 } } }); out.newPatchDecay = a.getParam('reverb', 'decay');
+console.log(JSON.stringify(out));
+process.exit(0);
+"""
+
+
+class ModularRackSpace(unittest.TestCase):
+    """Decay and Ping-Pong held a value on the panel and changed nothing: the tail's length came from Size alone, and
+    the repeats always bounced."""
+
+    @classmethod
+    def setUpClass(cls):
+        node = shutil.which("node")
+        if not node:
+            raise unittest.SkipTest("node is required")
+        r = subprocess.run([node, "-e", MODULAR_SPACE_JS, str(MODULAR_AUDIO_JS)],
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+        if r.returncode != 0:
+            raise AssertionError(r.stdout + r.stderr)
+        cls.out = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_ping_pong_switches_where_each_side_sends_its_repeats(self):
+        o = self.out
+        self.assertEqual(o["lines"], 2)
+        self.assertEqual(o["on"], ["R", "L"])                    # on (as before): left's repeats go right, right's go left
+        self.assertEqual(o["off"], ["L", "R"])                   # off: each side feeds itself, one connection each
+        self.assertEqual(o["offAfterOtherEdit"], ["L", "R"])     # another delay knob does not flip it back
+        self.assertEqual(o["onAgain"], ["R", "L"])
+
+    def test_reverb_decay_is_the_time_the_tail_takes_to_fall_60_db(self):
+        o = self.out
+        for fall in o["fallAtDecay"]:                            # Decay 1 s, 2 s and 4 s: measured at exactly that time
+            self.assertTrue(-64 <= fall <= -56, o["fallAtDecay"])
+        # the knob reaches the running reverb: a new impulse, as long as the tail needs (Decay / 0.84)
+        self.assertEqual(o["irLen3"], round(48000 * 3 / 0.84))
+        self.assertEqual(o["irLen084"], 48000)
+        # Size is the room (how far apart the first echoes are), no longer the tail's length
+        self.assertTrue(o["sizeKeepsLength"])
+
+    def test_a_very_long_decay_is_capped_and_faded_not_cut(self):
+        o = self.out
+        self.assertEqual(o["longLen"], 6)                        # never more than 6 s of impulse to run
+        self.assertLess(o["longEnd"], 1e-6)                      # and it ends in silence, not in a click
+        self.assertGreater(o["longBeforeFade"], -30)             # while still clearly sounding 5 s in
+
+    def test_patches_saved_before_decay_existed_keep_their_tail(self):
+        o = self.out
+        self.assertEqual(o["oldLen"], 2)                         # no Decay given: the impulse is Size long, as it was
+        self.assertEqual(o["derive"], [1.68, 3.78])
+        self.assertEqual(o["oldPatchDecay"], 1.68)               # an old patch with Size 2 s loads with that same tail
+        self.assertEqual(o["newPatchDecay"], 5)                  # a patch that has a Decay keeps it
 
 
 if __name__ == "__main__":

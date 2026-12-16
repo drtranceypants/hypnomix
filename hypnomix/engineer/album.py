@@ -670,8 +670,16 @@ def render(kind, src, out_dir, db=None, tilt=None, head=None, tail=None, ceiling
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     side = out_dir / ".album-steps.json"
-    steps = json.loads(side.read_text(encoding="utf-8")) if side.exists() else {}
-    st = steps.get(str(src), {"latest": str(src), "done": []})
+    try:                                 # the step list cut short (a crash, a full disk) starts again from the song itself
+        steps = json.loads(side.read_text(encoding="utf-8")) if side.exists() else {}
+    except (OSError, ValueError):
+        steps = {}
+    if not isinstance(steps, dict):
+        steps = {}
+    st = steps.get(str(src))
+    if not (isinstance(st, dict) and isinstance(st.get("latest"), str) and isinstance(st.get("done"), list)
+            and Path(st["latest"]).is_file()):         # (or its latest copy was deleted since)
+        st = {"latest": str(src), "done": []}
     if kind in st["done"]:
         print(f"{kind}: already applied to {src.name} in this folder: {st['latest']}")
         return Path(st["latest"])

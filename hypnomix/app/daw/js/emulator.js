@@ -101,6 +101,24 @@
   const EMULATOR_MAP = Object.create(null);
   EMULATORS.forEach((def) => { EMULATOR_MAP[def.id] = def; });
 
+  /* ── One unified HypnoDAW app bar above every layout's own control bar ──
+     Each layout's own control bar already switches some HypnoDAW views (Ableton's Arrangement / Session
+     View buttons, Logic's and REAPER's Mixer, FL's Playlist / Channel Rack / Mixer windows). The HypnoDAW
+     view tab for a view the layout's bar already switches is hidden, so the two bars never repeat a
+     control; it comes back if that layout button is ever off screen. */
+  const EMU_OWN_VIEW_SWITCHES = {
+    ableton: { arrange: '#btnAblArrange', session: '#btnAblSession' },
+    logic:   { mixer: '#btnLogicMixer' },
+    pt:      {},
+    gb:      {},
+    fl:      { arrange: '#btnFlPlaylist', session: '#btnFlRack', mixer: '#btnFlMixer' },
+    reaper:  { mixer: '#btnRprMixer' },
+  };
+  /* Menus that live in the app bar's More ▾ folder while a layout is on, so the bar stays on one row
+     next to that layout's control bar. File, Edit, Layout, Tools and Help stay on the bar itself. */
+  const APPBAR_FOLDED_MENUS = ['createMenuWrap', 'viewMenuWrap', 'optionsMenuWrap'];
+  const appbarFoldMarkers = Object.create(null);
+
   const PT_MODES = [
     { id: 'shuffle', label: 'SHUFFLE', key: 'F1' },
     { id: 'slip',    label: 'SLIP',    key: 'F2' },
@@ -499,11 +517,35 @@
     }
   }
 
+  function currentLayoutMode() {
+    if (HX.layoutMode && typeof HX.layoutMode.get === 'function') {
+      try { return HX.layoutMode.get(); } catch (_) {}
+    }
+    const docEl = getDocEl();
+    return (docEl && docEl.dataset && docEl.dataset.layoutMode) || 'advanced';
+  }
+
+  /* The panels a layout preset opens. Switching to a preset and reloading with that preset saved both use
+     this, so they always leave the exact same panels. Simple Mode wins over the preset: Library and the
+     Devices rack stay folded and the Assistant stays open, exactly as Simple Mode itself boots. */
+  function workspaceFor(emuId, layoutMode) {
+    const base = DEFAULT_WORKSPACES[emuId];
+    if (!base) return null;
+    const ws = Object.assign({}, base);
+    if ((layoutMode || currentLayoutMode()) === 'simple') {
+      ws.browserOpen = false;
+      ws.bottomOpen = false;
+      ws.dockOpen = true;
+    }
+    return ws;
+  }
+
   function applyWorkspaceDefaults(emuId) {
-    const cfg = DEFAULT_WORKSPACES[emuId];
+    const cfg = workspaceFor(emuId);
     if (!cfg) return;
     const appEl = query('#app');
-    if (appEl && appEl.classList) {
+    const curView = HX.S && HX.S.ui ? HX.S.ui.view : '';
+    if (appEl && appEl.classList && curView !== 'modular' && curView !== 'controller') {   /* full-screen views keep their own panels */
       appEl.classList.toggle('browser-min', !cfg.browserOpen);
       appEl.classList.toggle('bottom-min', !cfg.bottomOpen);
       appEl.classList.toggle('dock-min', !cfg.dockOpen);
@@ -3288,6 +3330,136 @@
 
     ensureToolbar();
     syncToolbarState();
+    syncAppbar();
+  }
+
+  function isFullyOnScreen(el) {
+    if (!el || el.hidden || typeof el.getClientRects !== 'function' || !el.getClientRects().length) return false;
+    if (typeof getComputedStyle === 'function' && getComputedStyle(el).visibility === 'hidden') return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return false;
+    const vw = typeof rootWin.innerWidth === 'number' && rootWin.innerWidth > 0 ? rootWin.innerWidth : Infinity;
+    return r.left >= -1 && r.right <= vw + 1;
+  }
+
+  /* The views a layout's own control bar switches (and that are on screen right now), e.g. { arrange: '#btnAblArrange' } */
+  function ownViewSwitches(id) {
+    const emu = validId(id != null ? id : get());
+    const map = emu === 'default' ? {} : (EMU_OWN_VIEW_SWITCHES[emu] || {});
+    const out = {};
+    Object.keys(map).forEach((view) => {
+      if (isFullyOnScreen(query(map[view]))) out[view] = map[view];
+    });
+    return out;
+  }
+
+  /* HypnoDAW view tabs: hide the ones the layout's own control bar already has */
+  function syncAppbarViewTabs() {
+    const tabs = query('#emuViewTabs');
+    if (!tabs || typeof tabs.querySelectorAll !== 'function') return;
+    const cur = get();
+    const own = ownViewSwitches(cur);
+    tabs.querySelectorAll('button[data-view]').forEach((b) => {
+      if (!b.dataset) return;
+      if (own[b.dataset.view]) b.dataset.emuOwned = cur;
+      else delete b.dataset.emuOwned;
+    });
+  }
+
+  /* Create / View / Options go into the app bar's More ▾ folder while a layout is on, and back next to
+     File and Edit in HypnoDAW Native. Assistant ▾ stays on the bar in every layout. */
+  function syncAppbarFolders() {
+    if (typeof document === 'undefined' || !document || typeof document.createComment !== 'function') return;
+    const nav = query('#appNav');
+    if (!nav || typeof nav.appendChild !== 'function') return;
+    const emuOn = get() !== 'default';
+    let changed = false;
+    APPBAR_FOLDED_MENUS.forEach((id) => {
+      const wrap = query('#' + id);
+      if (!wrap || !wrap.dataset) return;
+      const marker = appbarFoldMarkers[id];
+      if (emuOn && !marker) {
+        const parent = wrap.parentNode;
+        if (!parent || typeof parent.insertBefore !== 'function') return;
+        const m = document.createComment('hx-folded:' + id);
+        parent.insertBefore(m, wrap);
+        appbarFoldMarkers[id] = m;
+        wrap.dataset.hxMore = '1';
+        wrap.classList.add('emu-folded-menu');
+        bindFoldedMenuClamp(wrap);
+        nav.appendChild(wrap);
+        changed = true;
+      } else if (!emuOn && marker) {
+        delete wrap.dataset.hxMore;
+        wrap.classList.remove('emu-folded-menu');
+        if (marker.parentNode) {
+          marker.parentNode.insertBefore(wrap, marker);
+          marker.parentNode.removeChild(marker);
+        }
+        delete appbarFoldMarkers[id];
+        changed = true;
+      }
+    });
+    const asst = query('#assistantMenuWrap');
+    if (asst && asst.dataset) {
+      const pinned = asst.dataset.pin === '1';
+      if (emuOn && !pinned) { asst.dataset.pin = '1'; changed = true; }
+      else if (!emuOn && pinned) { delete asst.dataset.pin; changed = true; }
+    }
+    if (changed && nav._hxOverflow && typeof nav._hxOverflow.reflow === 'function') {
+      try { nav._hxOverflow.reflow(); } catch (_) {}
+    }
+  }
+
+  /* A menu opened from the More ▾ folder is placed before its items finish filling in (they can make it
+     wider), so pull it back inside the window once it has its final size. */
+  function clampOpenPop(pop) {
+    if (!pop || pop.hidden || typeof pop.getBoundingClientRect !== 'function') return;
+    const vw = rootWin.innerWidth || 0;
+    const vh = rootWin.innerHeight || 0;
+    if (!vw || !vh) return;
+    const r = pop.getBoundingClientRect();
+    if (r.right > vw - 8 || r.left < 8) {
+      pop.style.left = Math.max(8, Math.round(vw - r.width - 8)) + 'px';
+      pop.style.right = 'auto';
+    }
+    if (r.bottom > vh - 8) {
+      pop.style.maxHeight = Math.max(120, Math.floor(vh - Math.max(8, r.top) - 8)) + 'px';
+      pop.style.overflowY = 'auto';
+    }
+  }
+
+  function bindFoldedMenuClamp(wrap) {
+    if (!wrap || wrap._hxFoldClamp || typeof wrap.querySelector !== 'function') return;
+    const btn = wrap.querySelector('.top-menu-btn');
+    const popId = btn && btn.getAttribute ? btn.getAttribute('aria-controls') : '';
+    if (!btn || !popId || typeof btn.addEventListener !== 'function') return;
+    wrap._hxFoldClamp = true;
+    const raf = typeof rootWin.requestAnimationFrame === 'function' ? rootWin.requestAnimationFrame.bind(rootWin) : (fn) => setTimeout(fn, 0);
+    btn.addEventListener('click', () => {
+      if (!wrap.classList.contains('emu-folded-menu')) return;
+      raf(() => clampOpenPop(query('#' + popId)));
+    });
+  }
+
+  let appbarResyncQueued = false;
+  function queueAppbarResync() {
+    if (appbarResyncQueued) return;
+    appbarResyncQueued = true;
+    const run = () => { appbarResyncQueued = false; syncAppbarViewTabs(); };
+    if (typeof rootWin.requestAnimationFrame === 'function') rootWin.requestAnimationFrame(run);
+    else setTimeout(run, 0);
+  }
+
+  let appbarToolbarRO = null;
+  function syncAppbar() {
+    syncAppbarFolders();
+    syncAppbarViewTabs();
+    /* the layout's control bar can drop buttons when its size changes (named sizes, window width) */
+    if (!appbarToolbarRO && toolbarEl && typeof rootWin.ResizeObserver === 'function') {
+      appbarToolbarRO = new rootWin.ResizeObserver(queueAppbarResync);
+      appbarToolbarRO.observe(toolbarEl);
+    }
   }
 
   function getToolState() {
@@ -3656,6 +3828,8 @@
     }
     installGbViewGuard();
     bindEvents();
+    /* Reloading with a saved layout preset opens the same panels as switching to it (workspaceFor) */
+    if (cur !== 'default') applyWorkspaceDefaults(cur);
     syncUI();
     if (cur !== 'default') {
       const def = getDef(cur);
@@ -3684,6 +3858,9 @@
     closeMenu,
     getToolState,
     setToolState,
+    workspaceFor,
+    ownViewSwitches,
+    syncAppbar,
     ensureToolbar,
     ensureMenuItems,
     syncUI,

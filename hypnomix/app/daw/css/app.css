@@ -959,7 +959,7 @@ button { cursor: default; }
 .app.top-min { --top-h: 0px; grid-template-rows: var(--app-h) 0px minmax(0, 1fr) var(--bottom-h) max(30px, var(--status-h)) !important; }
 .app.top-min .topbar { display: none; }
 .app.dock-min { --dock-w: 0px; grid-template-areas: "appbar appbar" "top top" "side main" "side dev" "status status"; }
-.app.dock-min .assistant { display: none; }
+.app.dock-min .assistant { display: none !important; }   /* minimized always wins, whatever window mode the Assistant is in */
 .app:not(.dock-min) #btnShowDock { display: none; }
 .app.browser-min.dock-min { --browser-w: 0px; grid-template-columns: 0px minmax(0, 1fr) !important; }
 .app.browser-min:not(.dock-min) { grid-template-areas: "appbar appbar" "top top" "side main" "side dev" "status status"; }
@@ -1309,6 +1309,10 @@ button { cursor: default; }
 .tog:hover { color: var(--tx0); }
 .tog.m.on { background: var(--warn); border-color: var(--warn); color: #1c1600; }
 .tog.s.on { background: #5aa8ff; border-color: #5aa8ff; color: #04121f; }
+/* a group whose own Solo is off while a track inside it is soloed: outlined in the Solo colour, not filled */
+.tog.s.solo-inside:not(.on) { box-shadow: inset 0 0 0 2px #5aa8ff; border-color: #5aa8ff; color: #5aa8ff; }
+[data-theme="light"] .tog.s.solo-inside:not(.on),
+[data-theme="paper"] .tog.s.solo-inside:not(.on) { box-shadow: inset 0 0 0 2px #1769c4; border-color: #1769c4; color: #1769c4; }
 .tog.r.on { background: var(--bad); border-color: var(--bad); color: #fff; }
 .tog.frz.on { background: #64d2ff; border-color: #64d2ff; color: #041824; }
 .tog.xf-a.on { background: var(--acc); border-color: var(--acc); color: #121212; }
@@ -2019,7 +2023,7 @@ button { cursor: default; }
 [data-theme="light"] #panelToggles .ptog.ai-pill .ai-spark,
 [data-theme="paper"] #panelToggles .ptog.ai-pill .ai-spark { color: #4c22c8; }
 
-.app.ai-float .assistant {
+.app.ai-float:not(.dock-min) .assistant {
   display: flex !important; position: fixed; right: 10px; bottom: calc(var(--status-h) + 8px);
   width: min(380px, calc(100vw - 24px)); height: min(480px, calc(100vh - 110px));
   z-index: 64; border-radius: 12px; border: 1px solid var(--ai); box-shadow: var(--shadow);
@@ -6139,6 +6143,11 @@ html .app.as-floating:not(.dock-min) > .assistant {
   max-width: none;
   background: var(--bg1);
 }
+/* On the start screen (no session yet) the Assistant is locked like the rest of the page, so a pop-up Assistant
+   window left open last time stays out of the way: it used to sit on top of the start buttons with a minimize
+   button that could not be clicked. It comes back as soon as a session or the demo song opens. */
+html #app[data-mode="noengine"].as-floating > .assistant,
+html #app[data-mode="noengine"].ai-float .assistant { display: none !important; }
 html .app.as-floating .sidecol > .browser {
   flex: 1 1 auto;
   max-height: none;
@@ -9777,7 +9786,9 @@ footer.status .ptog.gen-pill.on {
    dozens of transitions starting together on a newly shown view cost 60–70 ms frames. */
 .view-switching *, .view-switching *::before, .view-switching *::after { transition: none !important; }
 
-/* Persistent live Import Progress card (bottom-right, above status bar) */
+/* Persistent live Import Progress card (bottom-right, above status bar).
+   The setup card (#su-banner, right 16px / bottom 42px) uses the same corner: app.js sets this card's `bottom` to
+   sit just above it while it is shown, and max-height keeps the lifted card inside a short window. */
 .hx-import-prog {
   position: fixed;
   right: 16px;
@@ -9785,6 +9796,8 @@ footer.status .ptog.gen-pill.on {
   z-index: 920;
   width: 340px;
   max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 16px);
+  box-sizing: border-box;
   padding: 11px 14px 12px;
   border-radius: 10px;
   background: var(--bg2);
@@ -9797,6 +9810,10 @@ footer.status .ptog.gen-pill.on {
   font-size: var(--fs-s);
 }
 .hx-import-prog[hidden] { display: none; }
+/* a progress check did not get through: the bar dims until the next one answers */
+.hx-import-prog.is-waiting { border-color: var(--warn); }
+.hx-import-prog.is-waiting .hx-import-prog-fill { opacity: .55; }
+.hx-import-prog.is-waiting .hx-import-prog-detail { color: var(--warn); }
 .hx-import-prog-head {
   display: flex;
   align-items: center;
@@ -9843,6 +9860,40 @@ footer.status .ptog.gen-pill.on {
 @keyframes hxImportSweep {
   0%   { transform: translateX(-110%); }
   100% { transform: translateX(310%); }
+}
+
+/* ── "Live Help" pill: shown for as long as logs are being sent to support (app.js); click opens Live Help ──
+   In the status bar it is one more status item. The start screen covers the status bar, so there the same button
+   sits in the bottom left corner (.is-floating), above the start screen and below every dialog. */
+.hx-livehelp-pill {
+  order: 4;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(20px * min(var(--ui-scale, 1), 1.42));
+  padding: 0 9px;
+  border-radius: 99px;
+  border: 1px solid var(--ok);
+  background: var(--bg2);
+  color: var(--tx0);
+  font: 600 var(--fs-2xs, 11px)/1 var(--ui);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hx-livehelp-pill:hover { background: var(--bg3); }
+.hx-livehelp-pill:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.hx-livehelp-pill .hx-livehelp-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.hx-livehelp-pill.is-floating {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 45;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
 }
 
 /* ── Master strip monitor row (Solo | Mono | Dim) ──

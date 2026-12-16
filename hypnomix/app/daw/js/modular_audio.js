@@ -89,6 +89,8 @@
         { id: 'gateLen', label: 'Gate Len', type: 'float', min: 0.1, max: 0.95, step: 0.01, default: 0.55 },
         { id: 'root', label: 'Root', type: 'int', min: 0, max: 11, step: 1, default: 0 },
         { id: 'scale', label: 'Scale', type: 'enum', options: ['minor', 'major', 'dorian', 'phrygian', 'pent_minor', 'chromatic'], default: 'minor' },
+        /* transposes every step the sequencer plays, in whole octaves (played keys are not moved) */
+        { id: 'octave', label: 'Octave', type: 'int', min: -2, max: 2, step: 1, default: 0, unit: 'oct' },
       ],
       jacks: [
         { id: 'clock_in', label: 'CLK IN', dir: 'in', type: 'gate' },
@@ -226,6 +228,8 @@
         { id: 'wow', label: 'Wow', type: 'float', min: 0, max: 1, step: 0.01, default: 0.18 },
         { id: 'damp', label: 'Damp', type: 'float', min: 800, max: 16000, step: 50, default: 5200, unit: 'Hz' },
         { id: 'mix', label: 'Mix', type: 'float', min: 0, max: 1, step: 0.01, default: 0.28 },
+        /* on: each side's repeats feed the other side (echoes bounce left-right); off: a plain stereo delay */
+        { id: 'pingPong', label: 'Ping-Pong', type: 'bool', default: true },
       ],
       jacks: [
         { id: 'in_l', label: 'IN L', dir: 'in', type: 'audio' },
@@ -248,6 +252,8 @@
         { id: 'damp', label: 'Damp', type: 'float', min: 1200, max: 16000, step: 50, default: 6400, unit: 'Hz' },
         { id: 'mod', label: 'Mod', type: 'float', min: 0, max: 1, step: 0.01, default: 0.25 },
         { id: 'mix', label: 'Mix', type: 'float', min: 0, max: 1, step: 0.01, default: 0.26 },
+        /* how long the tail takes to fall 60 dB (RT60). Size is the room: how far apart its first echoes are. */
+        { id: 'decay', label: 'Decay', type: 'float', min: 0.2, max: 12, step: 0.05, default: 1.5, unit: 's' },
       ],
       jacks: [
         { id: 'in_l', label: 'IN L', dir: 'in', type: 'audio' },
@@ -776,21 +782,46 @@
     return curve;
   }
 
-  function makeReverbIR(audioCtx, sizeSec, dampHz, modAmt) {
+  /* The reverb's two times. Decay is how long the tail takes to fall 60 dB; the tail's envelope reaches that point
+     REVERB_TAIL_SHAPE of the way through, so the impulse is Decay / 0.84 long. Size is the room: it spaces the first
+     echoes (1.8 s is the room this module has always had). A patch saved before Decay existed had one knob for both,
+     and its tail was 0.84 x Size long: reverbDecayForSize gives it that same tail back. The impulse is never longer
+     than REVERB_MAX_IR_SEC (a longer one costs too much to run); a tail that is still sounding there is faded out. */
+  const REVERB_TAIL_SHAPE = 0.84;
+  const REVERB_MAX_IR_SEC = 6;
+  const REVERB_REF_SIZE = 1.8;
+
+  function reverbDecayForSize(sizeSec) {
+    return Math.round(clamp(sizeSec, 0.2, 4.5) * REVERB_TAIL_SHAPE * 100) / 100;
+  }
+
+  function makeReverbIR(audioCtx, sizeSec, dampHz, modAmt, decaySec) {
     const sr = audioCtx.sampleRate || 48000;
-    const len = Math.max(256, Math.min(sr * 6, Math.floor(sr * clamp(sizeSec, 0.2, 4.5))));
+    const size = clamp(sizeSec, 0.2, 4.5);
+    const decay = Number.isFinite(Number(decaySec)) ? clamp(Number(decaySec), 0.2, 12) : size * REVERB_TAIL_SHAPE;
+    const fullLen = Math.max(256, Math.round(sr * decay / REVERB_TAIL_SHAPE));
+    const len = Math.min(sr * REVERB_MAX_IR_SEC, fullLen);
+    const fadeLen = len < fullLen ? Math.floor(sr * 0.5) : 0;
     const buf = audioCtx.createBuffer(2, len, sr);
     const rnd = mulberry32(0x5a17c0de ^ Math.round(sizeSec * 1000) ^ Math.round(dampHz));
     const dampRatio = clamp((dampHz - 1200) / (16000 - 1200), 0, 1);
     const hfCoeff = 0.2 + 0.72 * dampRatio;
+    const room = size / REVERB_REF_SIZE;
+    const earlyEnd = sr * 0.045 * room;
+    const tapEvery = [Math.max(8, Math.round(197 * room)), Math.max(9, Math.round(223 * room))];
 
     for (let ch = 0; ch < 2; ch++) {
       const data = buf.getChannelData(ch);
+      const tap = tapEvery[ch];
       let lp = 0;
       for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const env = Math.pow(1 - t, 2.2) * Math.exp(-3.4 * t);
-        const earlyBoost = i < sr * 0.045 && (i % (ch === 0 ? 197 : 223) === 0) ? 1.35 : 1.0;
+        const t = i / fullLen;
+        let env = Math.pow(1 - t, 2.2) * Math.exp(-3.4 * t);
+        if (fadeLen && i >= len - fadeLen) {
+          const u = (len - i) / fadeLen;
+          env *= u * u;
+        }
+        const earlyBoost = i < earlyEnd && (i % tap === 0) ? 1.35 : 1.0;
         const modWobble = 1 + modAmt * 0.12 * Math.sin(i * 0.004 + ch * 1.3);
         const raw = (rnd() * 2 - 1) * env * earlyBoost * modWobble;
         lp = lp + hfCoeff * (raw - lp);
@@ -868,10 +899,24 @@
     nodes.vcf24OutGain.gain.setTargetAtTime(is24 ? 1 : 0, now, 0.01);
   }
 
+  /* Ping-Pong on: each side's repeats feed the other side, so echoes bounce left-right. Off: each side feeds itself,
+     a plain stereo delay. Either way the loop runs through a delay line, so there is never a zero-delay cycle. */
+  function routeDelayFeedback(pingPong) {
+    if (!nodes) return;
+    const want = pingPong ? 'cross' : 'straight';
+    if ((nodes.delayFbRoute || 'cross') === want) return;
+    try { nodes.delayFbL.disconnect(); } catch (_) {}
+    try { nodes.delayFbR.disconnect(); } catch (_) {}
+    nodes.delayFbL.connect(pingPong ? nodes.delayR : nodes.delayL);
+    nodes.delayFbR.connect(pingPong ? nodes.delayL : nodes.delayR);
+    nodes.delayFbRoute = want;
+  }
+
   function updateDelayGraph() {
     if (!ctx || !nodes) return;
     const d = state.modules.delay;
     const now = ctx.currentTime;
+    routeDelayFeedback(d.pingPong !== false);
     const bpm = getEffectiveBpm();
     const divBeats = DELAY_DIV_BEATS[d.syncDiv] || 0.75;
     const t = d.sync ? clamp((60 / bpm) * divBeats, 0.04, 1.2) : clamp(d.time, 0.04, 1.2);
@@ -903,7 +948,7 @@
     nodes.reverbWetGain.gain.setTargetAtTime(mix, now, 0.02);
     if (rebuildIR) {
       try {
-        nodes.reverbConvolver.buffer = makeReverbIR(ctx, r.size, r.damp, r.mod);
+        nodes.reverbConvolver.buffer = makeReverbIR(ctx, r.size, r.damp, r.mod, r.decay);
       } catch (_) {}
     }
   }
@@ -1580,7 +1625,7 @@
     const step = state.steps[currentStep];
     if (step) {
       if (step.gate) {
-        applyVcoPitch(step.note, step.slide);
+        applyVcoPitch(step.note + 12 * Math.round(clamp(Number(state.modules.seq.octave) || 0, -2, 2)), step.slide);
         triggerAdsrGate(true, step.accent);
         const bpm = getEffectiveBpm();
         const stepBeats = SEQ_RATE_BEATS[state.modules.seq.rate] || 0.25;
@@ -1799,6 +1844,10 @@
               nextModules[mod.id][p.id] = coerceParamValue(p, incoming[p.id]);
             }
           });
+          /* a patch from before the reverb had a Decay knob: its tail followed Size, so it keeps that tail */
+          if (mod.id === 'reverb' && incoming.decay === undefined && incoming.size !== undefined) {
+            nextModules.reverb.decay = reverbDecayForSize(nextModules.reverb.size);
+          }
         }
       });
     }
@@ -1920,7 +1969,7 @@
       } else if (modId === 'delay') {
         updateDelayGraph();
       } else if (modId === 'reverb') {
-        updateReverbGraph(paramId === 'size' || paramId === 'damp' || paramId === 'mod');
+        updateReverbGraph(paramId === 'size' || paramId === 'decay' || paramId === 'damp' || paramId === 'mod');
       } else if (modId === 'mixer') {
         updateMixerGraph();
       } else if (modId === 'crt') {
@@ -2479,6 +2528,9 @@
     getTelemetry,
     getTelemetryFast,
     getSignalLevels,
+    /* pure helpers, exported so the reverb's impulse can be measured without a sound card */
+    makeReverbIR,
+    reverbDecayForSize,
     on,
     off,
   };

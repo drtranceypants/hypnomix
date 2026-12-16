@@ -563,6 +563,90 @@ console.log(JSON.stringify({
         self.assertEqual(r["scrollWritesWhenPositive"], 1)
         self.assertEqual(r["scrollTopAfterReset"], 0)
 
+    VIEW_SWITCH = r"""
+function mk(id, name) {
+  return { id, name, color: '#56a6cf', kind: 'audio', faderDb: 0, pan: 0, mute: false, solo: false, arm: false,
+    sends: [], devices: [{ id: 'd' + id, name: 'EQ', on: true }], clips: [], meter: { l: -60, r: -60, pk: -60 } };
+}
+const tracks = [];
+for (let i = 0; i < 12; i++) tracks.push(mk('t' + i, 'Track ' + i));
+HX.S.session = { name: 'Switch', tempo: 120, sampleRate: 48000, lengthBeats: 64, loop: { on: false, start: 0, end: 16 },
+  tracks, returns: [], master: Object.assign(mk('m1', 'Master'), { isMaster: true }) };
+HX.S.ui.view = 'mixer';
+loadJs('js/mixer.js');
+HX.mountMixer();
+const stripsNow = () => viewMixer.querySelectorAll('.strip');
+const show = (v) => { HX.S.ui.view = v; HX.emit('view', v); };
+/* one trip to Arrange and back, recording what the Mixer measures and writes on the way in */
+const trip = (whileHidden) => {
+  show('arrange');
+  if (whileHidden) whileHidden();
+  gridOps.length = 0; trackGridReads = true;
+  show('mixer');
+  trackGridReads = false;
+  return gridOps.slice();
+};
+"""
+
+    def test_mixer_view_switch_reuses_strips_and_skips_unchanged_grid(self):
+        """80-track Mixer switch: 240 ms Chromium / 850-990 ms WebKit, mostly two forced full re-measures of an unchanged
+        strip grid on every reveal. Reveals with nothing changed must reuse the strips and measure nothing."""
+        r = _run_node((HARNESS % json.dumps(str(ROOT))) + self.VIEW_SWITCH + r"""
+const before = stripsNow();
+const out = {};
+out.clean1 = trip();
+out.clean2 = trip();
+const after = stripsNow();
+out.sameStrips = before.length === after.length && before.every((s, i) => s === after[i]);
+out.count = after.length;
+out.fader = trip(() => { tracks[0].faderDb = -6; HX.emit('param', { trackId: 't0', param: 'fader' }); });
+out.solo = trip(() => { tracks[1].solo = true; HX.emit('param', { trackId: 't1', param: 'solo' }); });
+out.rename = trip(() => { tracks[2].name = 'A much longer track name'; HX.emit('param', { trackId: 't2', param: 'name' }); });
+out.afterRename = trip();
+out.resize = trip(() => { ctx.innerWidth = 900; });
+out.afterResize = trip();
+out.devOn = trip(() => { tracks[3].devices[0].on = false; HX.emit('param', { trackId: 't3', param: 'devOn' }); });
+out.stripsKept = stripsNow().every((s, i) => s === after[i]);
+console.log(JSON.stringify(out));
+""")
+        self.assertTrue(r["sameStrips"], "switching to the Mixer rebuilt the strips")
+        self.assertTrue(r["stripsKept"], "a param change while hidden rebuilt the strips")
+        self.assertEqual(r["count"], 13)
+        for key in ("clean1", "clean2", "fader", "solo", "afterRename", "afterResize"):
+            self.assertEqual(r[key], [], f"{key}: an unchanged strip grid was re-measured on reveal: {r[key]}")
+        for key in ("rename", "resize", "devOn"):
+            self.assertIn("read:mh", r[key], f"{key}: a change made while hidden was not re-measured on reveal")
+
+    def test_clear_solo_buttons_walk_once_and_write_only_on_change(self):
+        r = _run_node((HARNESS % json.dumps(str(ROOT))) + self.VIEW_SWITCH + r"""
+const btn = viewMixer.querySelector('#mxClearSolo');
+let writes = 0, walks = 0;
+const sa = btn.setAttribute.bind(btn);
+btn.setAttribute = (k, v) => { if (k === 'aria-pressed') writes++; return sa(k, v); };
+const all = HX.allTracks;
+HX.allTracks = () => { walks++; return all(); };
+const solo = (i, v) => { tracks[i].solo = v; HX.syncMuteSoloButtons(); };
+const out = {};
+walks = 0; solo(0, true); out.walksPerSync = walks;
+writes = 0;
+solo(1, true); solo(2, true); solo(2, false); solo(1, false);
+out.sameState = writes;
+solo(0, false); out.toOff = writes; out.offPressed = btn.getAttribute('aria-pressed'); out.disabled = btn.disabled;
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(r["walksPerSync"], 1, "Clear Solo / Unmute All walked the track list more than once")
+        self.assertEqual(r["sameState"], 0, "Clear Solo was rewritten although any-solo stayed on")
+        self.assertEqual(r["toOff"], 1)
+        self.assertEqual(r["offPressed"], "false")
+        self.assertTrue(r["disabled"])
+
+    def test_new_tracks_from_the_mixer_start_disarmed(self):
+        src = (ROOT / "js" / "mixer.js").read_text(encoding="utf-8")
+        frozen = src[src.index("const frozenTrack = {"):]
+        self.assertIn("arm: false", frozen[:frozen.index("clips: [")])
+        ret = src[src.index("isReturn: true,\n                faderDb: -3.0"):]
+        self.assertIn("arm: false", ret[:ret.index("devices:")])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -179,7 +179,14 @@ def kill_tree(p, wait=3.0):
         return
     if os.name == "nt":
         from hypnomix.core import tools
-        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, **tools.no_window_kwargs())
+        try:                                                   # a hung taskkill never holds Stop (or the app's quit) forever
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, stdin=subprocess.DEVNULL,
+                           timeout=15, **tools.no_window_kwargs())
+        except (OSError, subprocess.SubprocessError):
+            try:
+                p.kill()
+            except OSError:
+                pass
         return
     try:
         os.killpg(p.pid, signal.SIGTERM)                       # the group was started by popen_job: its id is the child's
@@ -326,8 +333,9 @@ def run_job(kind, title, steps, sdir="", watch=()):
                 try:
                     more = act()
                     queue[0:0] = more or []
-                except Exception as e:                  # a step of our own that could not be done
-                    JOB["log"].append(f"{label}: could not be done ({e})")
+                except (Exception, SystemExit) as e:    # a step of our own that could not be done (a sys.exit in it too: never a job stuck "running")
+                    why = f"exit code {e.code}" if isinstance(e, SystemExit) else e
+                    JOB["log"].append(f"{label}: could not be done ({why})")
                     if must:
                         ok = False
                         break
@@ -376,10 +384,20 @@ def run_job(kind, title, steps, sdir="", watch=()):
         from hypnomix.app import reporting as RP
         try:
             go()
-        except Exception as e:                          # a bug in the job's own thread: a crash record, and the job ends as failed
-            RP.job_crash(sys.modules[__name__], kind, e)
+        except (Exception, SystemExit) as e:            # a bug in the job's own thread: a crash record, and the job ends as failed
+            try:
+                RP.job_crash(sys.modules[__name__], kind, e)
+            except Exception:
+                pass
         finally:
-            RP.job_ended(sys.modules[__name__])
+            if JOB["status"] == "running":              # whatever happened, the job ends: a job left "running" would block every later one
+                JOB.pop("proc", None)
+                JOB["reason"] = JOB.get("reason") or "the job stopped unexpectedly"
+                JOB["status"] = "failed"
+            try:
+                RP.job_ended(sys.modules[__name__])
+            except Exception:
+                pass
 
     threading.Thread(target=guarded, daemon=True).start()
     return JOB["id"]
@@ -564,6 +582,7 @@ def scans():
 
 _HELP = {}
 _HELP_LOCK = threading.Lock()
+HELP_TIMEOUT = 60                # seconds a `hypnomix CMD -h` may take (a cold start on an old laptop is well under this)
 FAVICON_SVG = b'<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M32.0 20.6L34.1 20.7L36.1 21.1L38.1 21.7L39.9 23.0L41.3 24.6L43.0 26.1L43.9 28.1L44.0 30.4L44.8 32.6L44.7 34.9L43.4 36.9L42.9 39.2L41.9 41.4L39.6 42.4" fill="none" stroke="#8e3f3f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M39.6 42.4L37.8 44.0L35.8 45.7L33.2 45.3L30.8 45.5L28.1 46.1L25.9 44.6L23.9 43.2L21.2 42.3L19.8 40.1L19.0 37.5L17.2 35.4L16.7 32.7L17.6 30.1L17.3 27.2" fill="none" stroke="#d0837d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M17.3 27.2L18.0 24.5L20.3 22.7L21.7 20.2L23.6 17.9L26.6 17.5L29.2 16.4L32.0 15.2L34.9 16.2L37.6 17.0L40.8 17.2L43.0 19.4L44.8 21.8L47.4 23.7L48.5 26.6" fill="none" stroke="#c99a3a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M48.5 26.6L48.5 29.8L49.7 32.8L49.5 36.0L47.7 38.7L47.0 41.9L45.4 44.8L42.4 46.3L39.9 48.3L37.1 50.3L33.6 50.1L30.4 50.3L26.8 50.7L23.8 49.0L21.1 47.0" fill="none" stroke="#5f8f92" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M21.1 47.0L17.7 45.7L15.8 42.7L14.6 39.4L12.5 36.5L11.9 32.9L12.9 29.4L12.7 25.7L13.8 22.2L16.5 19.7L18.5 16.6L21.1 13.8L24.9 13.0L28.3 11.7L32.0 10.4" fill="none" stroke="#6f93ab" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M32.0 10.4L35.7 11.4L39.3 12.5L43.3 13.1L46.2 15.8L48.5 18.8L51.7 21.4L53.1 25.1L53.3 29.1L54.5 33.0L54.2 37.1L52.2 40.6L51.0 44.5L48.9 48.1L45.2 50.2" fill="none" stroke="#b07aa1" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M45.2 50.2L42.0 52.7L38.3 55.0L34.1 54.9L29.9 55.1L25.5 55.4L21.7 53.3L18.2 50.9L14.2 49.0L11.7 45.4L10.2 41.3L7.8 37.5L7.1 33.1L8.1 28.8L8.2 24.3" fill="none" stroke="#8e3f3f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.2 24.3L9.6 20.0L12.7 16.6L15.4 13.0L18.7 9.8L23.1 8.3L27.4 6.9L32.0 5.8L36.6 6.6L41.1 7.7L45.6 9.3L49.4 12.1L52.7 15.5L55.5 19.3L57.5 23.7" fill="none" stroke="#d0837d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="32" r="9.1" fill="#3b2f2b"/><circle cx="32" cy="32" r="6.9" fill="#433733" stroke="#5c504b" stroke-width="1.3"/><circle cx="32" cy="32" r="3.3" fill="#2b221f"/><path d="M30.3 31.3A2.0 2.0 0 0 1 31.6 30.1" fill="none" stroke="#f2eee6" stroke-width="1.0" stroke-linecap="round"/></svg>'
 
 
@@ -574,8 +593,12 @@ def command_help(cmd):
     if cached is not None:
         return cached
     from hypnomix.core import tools
-    r = subprocess.run([sys.executable, "-m", "hypnomix.cli", cmd, "-h"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=cli_env(), **tools.no_window_kwargs())
-    text = (r.stdout + r.stderr)[-12000:]
+    try:                                     # a command that hangs on import never holds a page (or the warm-up thread) forever
+        r = subprocess.run([sys.executable, "-m", "hypnomix.cli", cmd, "-h"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env=cli_env(), stdin=subprocess.DEVNULL, timeout=HELP_TIMEOUT, **tools.no_window_kwargs())
+    except (OSError, subprocess.SubprocessError):
+        return ""                            # not cached: the next look tries again
+    text = ((r.stdout or "") + (r.stderr or ""))[-12000:]
     with _HELP_LOCK:
         _HELP[cmd] = text
     return text
@@ -1537,13 +1560,16 @@ def ab_spec(d, fid=None):
     f = Path(d) / "ab_live.json"
     if not f.exists():
         return None
-    spec = json.loads(f.read_text(encoding="utf-8"))
+    spec = read_json(f, None)                          # a cut-off ab_live.json: no A/B, never a review page that will not open
+    if not isinstance(spec, dict):
+        return None
     if fid is None:
         return spec
-    it = spec.get("items", {}).get(fid)
-    if not it or not it.get("parts"):
+    items = spec.get("items")
+    it = items.get(fid) if isinstance(items, dict) else None
+    if not isinstance(it, dict) or not it.get("parts"):
         return None
-    return dict(set=Path(spec["set"]).name, parts=it["parts"])
+    return dict(set=Path(str(spec.get("set") or "")).name, parts=it["parts"])
 
 
 def ab_set_state(fid, state, match=None):
@@ -1574,14 +1600,22 @@ def ab_gain():
     return (diff if AB["state"] == "B" and AB["match"] else 0.0), round(diff, 2)
 
 
+_SAVES_LOCK = threading.Lock()           # blind.json and cards.json are read, changed and written whole: one request at a time
+
+
 def blind_record(d, body):
+    from hypnomix.core import atomic
     f = Path(d) / "blind.json"
-    rows = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
-    rows.append(dict(id=body["id"], chose=body["chose"], x=body.get("x", ""), at=time.strftime("%Y-%m-%d %H:%M"),
-                     listens=body.get("listens", 0)))
-    f.write_text(json.dumps(rows, indent=1), encoding="utf-8")
-    mine = [r for r in rows if r["id"] == body["id"]]
-    return dict(n=len(mine), b=sum(1 for r in mine if r["chose"] == "B"))
+    with _SAVES_LOCK:
+        rows = read_json(f, []) if f.exists() else []
+        if not isinstance(rows, list):                 # a broken file never blocks every later choice
+            rows = []
+        rows = [r for r in rows if isinstance(r, dict)]
+        rows.append(dict(id=body["id"], chose=body["chose"], x=body.get("x", ""), at=time.strftime("%Y-%m-%d %H:%M"),
+                         listens=body.get("listens", 0)))
+        atomic.write_json(f, rows, indent=1)
+    mine = [r for r in rows if r.get("id") == body["id"]]
+    return dict(n=len(mine), b=sum(1 for r in mine if r.get("chose") == "B"))
 
 
 def cards_file():
@@ -1589,16 +1623,29 @@ def cards_file():
 
 
 def card_save(sig, chords=None, params=None):
+    from hypnomix.core import atomic
     f = cards_file()
-    allc = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
-    c = allc.setdefault(sig, {})
-    if chords is not None:
-        c["chords"] = chords
-    if params:
-        c["params"] = params
-    c["updated"] = time.strftime("%Y-%m-%d %H:%M")
-    f.write_text(json.dumps(allc, indent=1), encoding="utf-8")
+    with _SAVES_LOCK:
+        allc = read_json(f, {}) if f.exists() else {}
+        if not isinstance(allc, dict):
+            allc = {}
+        c = allc.get(sig)
+        if not isinstance(c, dict):
+            c = allc[sig] = {}
+        if chords is not None:
+            c["chords"] = chords
+        if params:
+            c["params"] = params
+        c["updated"] = time.strftime("%Y-%m-%d %H:%M")
+        atomic.write_json(f, allc, indent=1)
     return c
+
+
+def card_load(sig):
+    """The saved card for a song signature ({} when there is none, or the file is cut off)."""
+    allc = read_json(cards_file(), {})
+    c = allc.get(sig) if isinstance(allc, dict) else None
+    return c if isinstance(c, dict) else {}
 
 
 MASTER = {"path": "", "song": ""}
@@ -1749,7 +1796,7 @@ def reveal(path):
         return False, f"that is not there any more: {t}"
     try:
         if sys.platform == "darwin":
-            ok = subprocess.run(["open", "-R", str(t)], capture_output=True).returncode == 0
+            ok = subprocess.run(["open", "-R", str(t)], capture_output=True, stdin=subprocess.DEVNULL, timeout=30).returncode == 0
         elif is_windows():
             subprocess.Popen(explorer_command(t))      # explorer's own exit code is not meaningful
             ok = True
@@ -1759,7 +1806,7 @@ def reveal(path):
                 return False, f"there is no file manager to open here (xdg-open is not installed). It is in: {t if t.is_dir() else t.parent}"
             subprocess.Popen([opener, str(t if t.is_dir() else t.parent)])    # the folder, never the file itself (that would run it)
             ok = True
-    except OSError as e:
+    except (OSError, subprocess.SubprocessError) as e:
         return False, f"the file manager could not be opened ({e}). It is in: {t if t.is_dir() else t.parent}"
     return ok, "" if ok else f"the file manager did not open. It is in: {t if t.is_dir() else t.parent}"
 
@@ -2778,8 +2825,7 @@ def make_handler(port):
                     g, diff = ab_gain() if q.get("main") == "1" else (0.0, None)
                     return self.send(200, dict(gain_db=round(g, 2), ab_diff=diff))
                 if u.path == "/api/probe/card":
-                    f = cards_file()
-                    return self.send(200, (json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}).get(q.get("sig", ""), {}))
+                    return self.send(200, card_load(q.get("sig", "")))
                 if u.path == "/api/probe/song":            # what the devices say right now (song card + track roles)
                     return self.send(200, PROBE["hub"].song_card() if PROBE["hub"] else {})
                 if u.path == "/audio":
@@ -3488,6 +3534,7 @@ def main():
         a.daw = True
     if a.daw or a.session:
         DW.start_for_app(a.session)
+    DW.resume_live_help_in_background()       # a 24-hour Live Help session still in date streams its logs again from boot
     url = f"http://127.0.0.1:{a.port}/" + ("daw/" if a.daw or a.session else "")
     print(f"HypnoMix app: {url}   (this computer only; Ctrl-C to stop)\nsongs are kept in {work()}", flush=True)
     if AC.ask_code_enabled():

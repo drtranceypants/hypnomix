@@ -179,11 +179,24 @@ def cover_checks(path):
 def decode_to_float(path, td):
     """Decode any audio file (mp3, m4a, flac, wav) to a float WAV in `td` and load it: what a player plays."""
     dec = Path(td) / "decoded.wav"
-    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-vn", "-c:a", "pcm_f32le", str(dec)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    r = _ffmpeg(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-vn", "-c:a", "pcm_f32le", str(dec)])
     if r.returncode or not dec.exists():
         raise ReleaseError(f"could not decode {Path(path).name} again: {r.stderr.strip()[-200:]}")
     return dsp.load(dec)
+
+
+def _ffmpeg(cmd):
+    """Run an ffmpeg command and hand back its result. ffmpeg gets no input of ours to read (it would wait on a
+    terminal, or eat lines piped to this command), no console window of its own on Windows, and a time limit; a missing
+    ffmpeg or one that never finishes is a ReleaseError in one sentence, not a traceback or a wait without end."""
+    from hypnomix.core.tools import no_window_kwargs
+    try:
+        return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=dsp.FFMPEG_TIMEOUT, **no_window_kwargs())
+    except FileNotFoundError:
+        raise ReleaseError("ffmpeg was not found: `hypnomix doctor` says how to get it") from None
+    except subprocess.TimeoutExpired:
+        raise ReleaseError(f"ffmpeg did not finish within {dsp.FFMPEG_TIMEOUT // 60} minutes, so it was stopped") from None
 
 
 def measure(path, decoded=False):
@@ -337,7 +350,7 @@ def encode(master, dest, fmt, meta, sr):
     if fmt in ("mp3", "aac") and sr > 48000:
         cmd += ["-ar", "44100"]
     cmd += tag_args(meta, fmt) + [str(dest)]
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    r = _ffmpeg(cmd)
     if r.returncode or not Path(dest).exists():
         raise ReleaseError(f"ffmpeg could not write {Path(dest).name}: {r.stderr.strip()[-300:]}")
 

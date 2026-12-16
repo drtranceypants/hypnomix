@@ -431,6 +431,474 @@ class ChordTrackBrowser(unittest.TestCase):
         self.assertEqual(page.evaluate("HX.chordTrack.chords.length"), before)
         self.assertEqual(events, [])
 
+    def test_playhead_poll_runs_only_while_playing_with_the_lane_on_screen(self):
+        """Midnight ratchet wave 2 (lane 6): the lane's 250 ms playhead check ran for the whole life of the page.
+        It now runs only while the song plays and the lane is on screen; while stopped, a move of the playhead
+        still names the chord under it straight away."""
+        page, events = self.open_app(sess=self.fresh("poll"))
+        self.show_lane(page)
+        self.assertFalse(page.evaluate("() => HX.chordTrack.pollActive()"), "no chords yet: nothing to follow")
+        self.start_genre(page)
+        self.assertFalse(page.evaluate("() => HX.chordTrack.pollActive()"), "stopped: the timer must be off")
+
+        # stopped: moving the playhead names the chord under it without any timer
+        second = page.evaluate("() => { const c = HX.chordTrack.chords[1]; HX.locate(c.start_beat + 0.25); return c.label; }")
+        page.wait_for_timeout(120)
+        self.assertEqual(page.locator(".th.chord").inner_text().count("now: " + second), 1, page.locator(".th.chord").inner_text())
+        self.assertFalse(page.evaluate("() => HX.chordTrack.pollActive()"))
+
+        # count the timer's wake-ups from here on
+        page.evaluate("""() => { window.__ctTicks = 0; const real = HX.pos;
+          HX.pos = function () { const e = new Error().stack || ''; if (/pollTick/.test(e)) window.__ctTicks++; return real.apply(this, arguments); }; }""")
+        page.wait_for_timeout(900)
+        self.assertEqual(page.evaluate("() => window.__ctTicks"), 0, "the timer woke up while the song was stopped")
+
+        page.evaluate("() => { HX.locate(0); HX.T.playing = true; HX.T.anchorBeat = 0; HX.T.anchorT = performance.now(); HX.emit('transport'); }")
+        self.assertTrue(page.evaluate("() => HX.chordTrack.pollActive()"), "playing in Arrange: the timer runs")
+        page.wait_for_timeout(700)
+        self.assertGreaterEqual(page.evaluate("() => window.__ctTicks"), 2)
+
+        # another view: the lane is not on screen, so the timer stops although the song still plays
+        page.evaluate("() => HX.setView('mixer')")
+        self.assertFalse(page.evaluate("() => HX.chordTrack.pollActive()"), "Mixer view: the timer must stop")
+        before = page.evaluate("() => window.__ctTicks")
+        page.wait_for_timeout(700)
+        self.assertEqual(page.evaluate("() => window.__ctTicks"), before)
+        page.evaluate("() => HX.setView('arrange')")
+        self.assertTrue(page.evaluate("() => HX.chordTrack.pollActive()"), "back in Arrange while playing")
+
+        # hiding the lane, and stopping, both switch it off
+        page.evaluate("() => HX.chordTrack.show(false)")
+        self.assertFalse(page.evaluate("() => HX.chordTrack.pollActive()"), "lane hidden")
+        page.evaluate("() => HX.chordTrack.show(true)")
+        self.assertTrue(page.evaluate("() => HX.chordTrack.pollActive()"))
+        page.evaluate("() => { HX.T.stopBeat = HX.pos(); HX.T.playing = false; HX.emit('transport'); }")
+        self.assertFalse(page.evaluate("() => HX.chordTrack.pollActive()"), "stopped again")
+        self.assertEqual(events, [])
+
+
+# ───────────────────────── Midnight ratchet wave 2 (lane 6): Looper deck + creative tools ─────────────────────────
+
+LOOPER_MEASURE_JS = """() => {
+  const grid = document.querySelector('#viewLooper .lp-grid');
+  if (!grid) return { err: 'no deck' };
+  const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length;
+  const cards = [...grid.querySelectorAll('.lp-card')];
+  const cut = [], out = [];
+  cards.forEach((card, ci) => {
+    const cr = card.getBoundingClientRect();
+    card.querySelectorAll('.lp-ctl-btn').forEach((b) => {
+      const r = b.getBoundingClientRect();
+      if (b.scrollWidth > b.clientWidth + 0.5 || r.left < cr.left - 0.5 || r.right > cr.right + 0.5)
+        cut.push('loop ' + (ci + 1) + ' ' + b.textContent.trim() + ' ' + Math.round(r.width) + 'px');
+    });
+    card.querySelectorAll('.lp-card-head *').forEach((e) => {
+      const r = e.getBoundingClientRect();
+      if (r.width && (r.right > cr.right + 0.5 || r.left < cr.left - 0.5)) out.push('loop ' + (ci + 1) + ' ' + e.className);
+    });
+  });
+  const labels = [...cards[0].querySelectorAll('.lp-ctl-btn')].map((b) => b.textContent.trim());
+  return { win: innerWidth, deck: Math.round(grid.getBoundingClientRect().width), cols, cards: cards.length,
+    card: Math.round(cards[0].getBoundingClientRect().width), cut, out, labels, fit: grid.classList.contains('lp-fit'),
+    library: document.getElementById('togBrowser').getAttribute('aria-pressed') === 'true',
+    inspector: document.getElementById('app').classList.contains('logic-inspector-open') };
+}"""
+
+# What Safari 15.6 (macOS 12) does with the stylesheets: it drops every @container rule and applies the
+# `@supports not (container-type: inline-size)` blocks instead. Done here by hand so any engine can show it.
+AS_SAFARI_15_JS = r"""() => {
+  let dropped = 0, lifted = 0;
+  const walk = (owner) => {
+    let rules; try { rules = owner.cssRules; } catch (e) { return; }
+    for (let i = rules.length - 1; i >= 0; i--) {
+      const r = rules[i], kind = r.constructor.name;
+      if (kind === 'CSSContainerRule') { owner.deleteRule(i); dropped++; continue; }
+      if (kind === 'CSSSupportsRule' && /not\s*\(\s*container-type/.test(r.conditionText)) {
+        const inner = [...r.cssRules].map((x) => x.cssText);
+        owner.deleteRule(i);
+        inner.forEach((t, k) => { try { owner.insertRule(t, i + k); lifted++; } catch (e) {} });
+        continue;
+      }
+      if (r.cssRules && kind !== 'CSSStyleRule') walk(r);
+    }
+  };
+  for (const sh of document.styleSheets) walk(sh);
+  return { dropped, lifted };
+}"""
+
+
+class _CreativeToolsBase(unittest.TestCase):
+    ENGINE = "chromium"
+
+    @classmethod
+    def setUpClass(cls):
+        if not HAVE_PW:
+            raise AssertionError("Playwright cannot be imported")
+        from tests.test_api_fuzz_and_auth_v170 import AppServer
+        cls.srv = AppServer()
+        cls.pw = sync_playwright().start()
+        cls.browser = None
+        tries = ({}, {"channel": "chrome"}) if cls.ENGINE == "chromium" else ({},)
+        for how in tries:
+            try:
+                cls.browser = getattr(cls.pw, cls.ENGINE).launch(headless=True, **how)
+                break
+            except Exception:
+                pass
+        if cls.browser is None:
+            cls.pw.stop()
+            cls.srv.close()
+            raise unittest.SkipTest(f"no {cls.ENGINE} could start")
+        cls.sess = cls.srv.root / "user" / ("tools-session-" + cls.ENGINE)
+        cls.sess.mkdir(parents=True, exist_ok=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            cls.browser.close()
+            cls.pw.stop()
+        finally:
+            cls.srv.close()
+
+    open_app = ChordTrackBrowser.open_app
+
+    def looper_problems(self, widths=(700, 900, 1025, 1100, 1180, 1260, 1280, 1366, 1440, 1920), safari15=False):
+        """Every window width x (plain layout, Logic layout with the Inspector open) x (Library as it is, Library
+        forced open): the deck never has more than four columns, and no Undo / Mute / Solo / Rev / speed / Clr
+        button is cut or pushed out of its card."""
+        page, events = self.open_app(width=1280, height=800)
+        page.evaluate("() => { if (HX.layoutMode && HX.layoutMode.set) HX.layoutMode.set('advanced'); }")
+        problems, seen = [], {}
+        for layout in ("default", "logic"):
+            page.evaluate("(e) => HX.setEmulator(e)", layout)
+            page.wait_for_timeout(250)
+            page.evaluate("() => HX.setView('looper')")
+            page.wait_for_selector("#viewLooper .lp-grid .lp-card", timeout=8000)
+            if layout == "logic":
+                page.evaluate("() => { if (!document.getElementById('app').classList.contains('logic-inspector-open')) HX.emulator.toggleLogicInspector(); }")
+            if safari15:
+                page.evaluate(AS_SAFARI_15_JS)
+            for width in widths:
+                for force_library in (False, True):
+                    page.set_viewport_size({"width": width, "height": 800})
+                    page.wait_for_timeout(120)
+                    if force_library:
+                        page.evaluate("() => { const b = document.getElementById('togBrowser'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); }")
+                    page.wait_for_timeout(260)
+                    m = page.evaluate(LOOPER_MEASURE_JS)
+                    where = f"{self.ENGINE} {layout} {width}px library={'on' if m.get('library') else 'off'} (deck {m.get('deck')}px, {m.get('cols')} columns, card {m.get('card')}px)"
+                    if m.get("err"):
+                        problems.append(f"{where}: {m['err']}")
+                        continue
+                    seen[(layout, width, force_library)] = m
+                    if m["cards"] != 8 or len(m["labels"]) != 6:
+                        problems.append(f"{where}: expected 8 loops with 6 buttons each, got {m['cards']} / {m['labels']}")
+                    if not 1 <= m["cols"] <= 4:
+                        problems.append(f"{where}: the deck must have 1 to 4 columns")
+                    if m["cut"]:
+                        problems.append(f"{where}: buttons cut short: {m['cut'][:4]}")
+                    if m["out"]:
+                        problems.append(f"{where}: card header pushed past the card: {sorted(set(m['out']))[:4]}")
+                    # a card keeps room for its six buttons unless the whole deck is narrower than one card
+                    if m["card"] < min(220, m["deck"]) - 1:
+                        problems.append(f"{where}: card narrower than its 220px minimum")
+        self.assertEqual(events, [])
+        return problems, seen
+
+
+@unittest.skipUnless(HAVE_PW or REQUIRED, "Playwright is not installed")
+class LooperDeckAndCreativeToolsBrowser(_CreativeToolsBase):
+    """Midnight ratchet wave 2 (lane 6).
+
+    Looper: the deck stayed at four columns down to a 1025px window, so with the Library and the Inspector open
+    the cards were squeezed until Undo and Mute were cut short; the fix that existed used container queries,
+    which Safari 15.6 does not have. The column count now follows the deck's own width (plain grid sizing) and
+    the button row wraps instead of cutting.
+    Chord Pads, Step Sequencer, Arranger, Groove Drummer: keyboard focus survives a redraw, Escape and Close
+    behave, and results that arrive late (a scan for a closed song, a preview that was cancelled) are dropped.
+    """
+
+    def test_looper_deck_never_cuts_its_buttons_at_any_width(self):
+        problems, seen = self.looper_problems()
+        self.assertEqual(problems, [], "\n".join(problems))
+        # a wide deck keeps the two rows of four; the 13-inch laptop layout (1280 wide, Library open) keeps them too
+        self.assertEqual(seen[("default", 1920, True)]["cols"], 4)
+        self.assertEqual(seen[("default", 1280, True)]["cols"], 4)
+        self.assertTrue(seen[("default", 1280, True)]["library"])
+        # the reported case: Library + Inspector open on a 1025-1260px window used to keep four squeezed columns
+        for width in (1025, 1100, 1180, 1260):
+            m = seen[("logic", width, True)]
+            self.assertTrue(m["inspector"], m)
+            if width >= 1180:               # narrower windows fold the Library away by themselves
+                self.assertTrue(m["library"], m)
+            self.assertLess(m["cols"], 4, f"{width}px with Library + Inspector: deck {m['deck']}px cannot hold four cards")
+            self.assertGreaterEqual(m["card"], 220, m)
+
+    def test_looper_deck_without_container_queries_like_safari_15(self):
+        problems, seen = self.looper_problems(widths=(1025, 1180, 1260, 1280, 1366, 1440, 1560), safari15=True)
+        self.assertEqual(problems, [], "\n".join(problems))
+        self.assertEqual(seen[("default", 1280, True)]["cols"], 4)
+
+    def test_looper_button_row_wraps_instead_of_cutting_in_a_very_narrow_card(self):
+        page, events = self.open_app(width=1280, height=800)
+        page.evaluate("() => HX.setView('looper')")
+        page.wait_for_selector("#viewLooper .lp-grid .lp-card", timeout=8000)
+        out = page.evaluate("""() => {
+          const card = document.querySelector('#viewLooper .lp-card'); const row = card.querySelector('.lp-ctl-row');
+          const res = {};
+          for (const w of [400, 150, 110]) {
+            row.style.width = w + 'px';
+            const rr = row.getBoundingClientRect(), btns = [...row.querySelectorAll('.lp-ctl-btn')];
+            res[w] = { lines: new Set(btns.map((b) => Math.round(b.getBoundingClientRect().top))).size,
+              cut: btns.filter((b) => b.scrollWidth > b.clientWidth + 0.5).length,
+              out: btns.filter((b) => { const r = b.getBoundingClientRect(); return r.right > rr.right + 0.5 || r.left < rr.left - 0.5; }).length,
+              widths: btns.map((b) => Math.round(b.getBoundingClientRect().width)) };
+          }
+          row.style.width = '';
+          return res;
+        }""")
+        self.assertEqual(out["400"]["lines"], 1)
+        self.assertLessEqual(max(out["400"]["widths"]) - min(out["400"]["widths"]), 1, "a roomy row shares its width equally")
+        for width in ("150", "110"):
+            self.assertGreater(out[width]["lines"], 1, f"{width}px row must wrap: {out[width]}")
+            self.assertEqual((out[width]["cut"], out[width]["out"]), (0, 0), out[width])
+        self.assertEqual(events, [])
+
+    def test_chord_pads_focus_escape_and_key_names(self):
+        page, events = self.open_app()
+        # the song's key, however it is spelled, lands on the right pads
+        names = page.evaluate("""() => {
+          const out = {};
+          for (const key of ['B♭ minor', 'f# minor', 'Cb', 'E#', 'a']) {
+            HX.chordPads.close(); HX.S.session.key = key; HX.S.session.scale = ''; HX.emit('song-key');
+            HX.chordPads.open();
+            const r = document.getElementById('hxCpRootSel'), sc = document.getElementById('hxCpScaleSel');
+            out[key] = r.options[r.selectedIndex].textContent.trim() + '|' + sc.value;
+          }
+          HX.chordPads.close();
+          return out;
+        }""")
+        self.assertEqual(names, {"B♭ minor": "Bb|minor", "f# minor": "F#|minor", "Cb": "B|major", "E#": "F|major", "a": "A|major"})
+
+        page.evaluate("() => { const b = document.getElementById('btnViewMenu'); b.focus(); HX.chordPads.open(); }")
+        page.wait_for_selector("#hxChordPads .hx-cp-pad", timeout=4000)
+        self.assertTrue(page.evaluate("() => document.activeElement.classList.contains('hx-cp-close')"), "opening moves focus into the drawer")
+
+        # a redraw (every pad press redraws the drawer) keeps focus on the same control; Tab makes it real
+        # keyboard focus, which is when the app leaves Enter and Space to the focused control
+        page.locator("#hxChordPads .hx-cp-pad").nth(1).focus()
+        page.keyboard.press("Tab")
+        self.assertEqual(page.evaluate("() => [...document.querySelectorAll('#hxChordPads .hx-cp-pad')].indexOf(document.activeElement)"), 2)
+        chips = page.locator("#hxChordPads .hx-cp-chip").count()
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(150)
+        self.assertEqual(page.locator("#hxChordPads .hx-cp-chip").count(), chips + 1, "Enter on a pad adds its chord")
+        self.assertEqual(page.evaluate("() => [...document.querySelectorAll('#hxChordPads .hx-cp-pad')].indexOf(document.activeElement)"), 2)
+        page.locator("#hxCpRootSel").focus()
+        page.evaluate("() => { const s = document.getElementById('hxCpRootSel'); s.selectedIndex = (s.selectedIndex + 2) % s.options.length; s.dispatchEvent(new Event('change', { bubbles: true })); }")
+        page.wait_for_timeout(150)
+        self.assertEqual(page.evaluate("() => document.activeElement && document.activeElement.id"), "hxCpRootSel")
+
+        # Escape closes the drawer even while one of its menus has focus, and focus goes back where it was
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(200)
+        self.assertFalse(page.evaluate("() => HX.chordPads.isOpen()"), "Escape with a drawer menu focused must close the drawer")
+        self.assertEqual(page.evaluate("() => document.activeElement && document.activeElement.id"), "btnViewMenu")
+        self.assertEqual(events, [])
+
+    def test_step_sequencer_keeps_focus_and_reads_the_time_signature(self):
+        page, events = self.open_app()
+        page.evaluate("() => HX.stepSequencer.open()")
+        page.wait_for_selector(".hx-seq-drawer .hx-seq-pad", timeout=4000)
+        # Tab onto the step: real keyboard focus is when the app leaves Enter and Space to the focused control
+        page.locator('.hx-seq-drawer .hx-seq-pad[data-r="1"][data-s="4"]').focus()
+        page.keyboard.press("Tab")
+        self.assertEqual(page.evaluate("() => [document.activeElement.dataset.r, document.activeElement.dataset.s]"), ["1", "5"])
+        was_on = page.evaluate("() => !!HX.stepSequencer.getState().rows[1].cells[5].on")
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(150)
+        self.assertNotEqual(page.evaluate("() => !!HX.stepSequencer.getState().rows[1].cells[5].on"), was_on, "Enter toggles the step")
+        self.assertEqual(page.evaluate("() => document.activeElement && [document.activeElement.dataset.r, document.activeElement.dataset.s]"), ["1", "5"],
+                         "the redraw after a step change must leave keyboard focus on that step")
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(150)
+        self.assertEqual(page.evaluate("() => !!HX.stepSequencer.getState().rows[1].cells[5].on"), was_on, "a second Enter reaches the same step")
+
+        meters = page.evaluate("""() => {
+          const out = {};
+          for (const m of [[4, 4], [3, 4], [6, 8], [7, 8], [12, 8], [0, 0], null]) {
+            HX.S.session.meter = m; const r = HX.stepSequencer.sessionMeter(); out[JSON.stringify(m)] = [r.num, r.den, r.bpb, r.perQuarter];
+          }
+          HX.S.session.meter = [4, 4];
+          return out;
+        }""")
+        self.assertEqual(meters, {"[4,4]": [4, 4, 4, 1], "[3,4]": [3, 4, 3, 1], "[6,8]": [6, 8, 3, 2], "[7,8]": [7, 8, 3.5, 2],
+                                  "[12,8]": [12, 8, 6, 2], "[0,0]": [4, 4, 4, 1], "null": [4, 4, 4, 1]})
+
+        # a pattern runs (nothing throws) while the sound device is asleep, and stops cleanly
+        page.locator(".hx-seq-drawer .hx-seq-btn", has_text="Play").first.click()
+        page.wait_for_timeout(600)
+        self.assertTrue(page.evaluate("() => HX.stepSequencer.getState().playing"))
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(200)
+        page.evaluate("() => HX.stepSequencer.close()")
+        self.assertFalse(page.evaluate("() => HX.stepSequencer.getState().playing"), "closing the drawer stops the pattern")
+        self.assertEqual(events, [])
+
+    def test_arranger_time_signature_stale_scan_and_stopped_audition(self):
+        page, events = self.open_app()
+        bpb = page.evaluate("""() => {
+          const out = {};
+          for (const m of [[4, 4], [3, 4], [6, 8], [7, 8], [12, 8], [2, 2], [5, 4], [0, 4], null]) { HX.S.session.meter = m; out[JSON.stringify(m)] = HX.arranger.sessionBpb(); }
+          HX.S.session.meter = [4, 4];
+          return out;
+        }""")
+        self.assertEqual(bpb, {"[4,4]": 4, "[3,4]": 3, "[6,8]": 3, "[7,8]": 7, "[12,8]": 6, "[2,2]": 4, "[5,4]": 5, "[0,4]": 4, "null": 4})
+
+        # the scan sends the song's real bar length
+        sent = []
+
+        def slow(route):
+            sent.append(route.request.post_data_json)
+            page.wait_for_timeout(500)
+            route.continue_()
+
+        page.route("**/api/daw/arranger", slow)
+        page.evaluate("() => { HX.S.session.meter = [6, 8]; HX.arranger.open(); window.__scan = HX.arranger.scan().then((d) => (d ? 'shown' : 'dropped'), () => 'failed'); }")
+        page.wait_for_timeout(150)
+        self.assertTrue(page.evaluate("() => HX.arranger.state.scanning"))
+        # another song is opened while the scan is out: its answer must not be shown or left "scanning"
+        page.evaluate("() => HX.emit('session')")
+        self.assertEqual(page.evaluate("() => window.__scan"), "dropped")
+        self.assertEqual(page.evaluate("() => [HX.arranger.state.scanning, HX.arranger.state.result]"), [False, None])
+        self.assertEqual(sent[0]["bpb"], 3, "6/8 is three quarter-note beats a bar")
+        page.unroute("**/api/daw/arranger")
+
+        # an audition that is stopped from the transport puts the song's loop back and clears the lit button
+        page.evaluate("() => { HX.S.session.meter = [4, 4]; }")
+        got = page.evaluate("""async () => {
+          await HX.arranger.scan({ forceMock: true });
+          const res = HX.arranger.state.result; const pick = (res.tracks || []).flatMap((t) => t.picks || [])[0];
+          const L = HX.S.session.loop; L.on = false; L.start = 2; L.end = 10;
+          const realPlay = HX.play, realStop = HX.stop;
+          HX.play = (b) => { HX.T.playing = true; HX.T.anchorBeat = b || 0; HX.T.anchorT = performance.now(); HX.emit('transport'); };
+          HX.stop = () => { HX.T.stopBeat = 0; HX.T.playing = false; HX.emit('transport'); };
+          HX.arranger.toggleAudition(pick);
+          const during = { id: HX.arranger.state.auditionId === pick.id, on: L.on, start: L.start };
+          HX.stop();                                   // Space / the Stop button, not the panel's own button
+          const after = { id: HX.arranger.state.auditionId, on: L.on, start: L.start, end: L.end,
+            lit: document.querySelectorAll('.arrg-aud.on').length };
+          // playback that never starts must not leave the audition lit either
+          HX.play = () => {};
+          HX.arranger.toggleAudition(pick);
+          const refused = { id: HX.arranger.state.auditionId, on: L.on, start: L.start, end: L.end };
+          HX.play = realPlay; HX.stop = realStop;
+          return { pickStart: pick.startBeat, during, after, refused };
+        }""")
+        self.assertTrue(got["during"]["id"] and got["during"]["on"], got)
+        self.assertEqual(got["during"]["start"], got["pickStart"], got)
+        self.assertEqual(got["after"], {"id": None, "on": False, "start": 2, "end": 10, "lit": 0}, got)
+        self.assertEqual(got["refused"], {"id": None, "on": False, "start": 2, "end": 10}, got)
+        self.assertEqual(events, [])
+
+    def test_groove_drummer_preview_cannot_double_up_and_the_dialog_keeps_focus(self):
+        page, events = self.open_app()
+        calls = []
+
+        def slow(route):
+            calls.append(1)
+            page.wait_for_timeout(450)
+            route.fulfill(status=200, content_type="application/json", body='{"ok": false}')
+
+        page.route("**/api/daw/groove_drummer/generate", slow)
+        page.evaluate("""() => {
+          window.__hits = 0;
+          for (const AC of [window.AudioContext, window.webkitAudioContext]) {
+            if (!AC || AC.prototype.__counted) continue;
+            AC.prototype.__counted = true;
+            const real = AC.prototype.createGain;
+            AC.prototype.createGain = function () { window.__hits++; return real.apply(this, arguments); };
+          }
+          document.getElementById('btnViewMenu').focus();
+          HX.grooveDrummer.open();
+        }""")
+        page.wait_for_selector("#grooveDrummerOverlay .gd-modal", timeout=4000)
+        self.assertTrue(page.evaluate("() => document.getElementById('grooveDrummerOverlay').contains(document.activeElement)"),
+                        "opening the dialog moves keyboard focus into it")
+        preview = page.locator("#grooveDrummerOverlay .gd-btn", has_text="Preview")
+
+        # 1. two quick clicks: the second cancels the first while it is still loading; nothing plays
+        preview.first.click()
+        self.assertTrue(page.evaluate("() => HX.grooveDrummer.state.auditionPending"))
+        self.assertIn("Cancel", preview.first.inner_text())
+        preview.first.click()
+        page.wait_for_timeout(900)
+        self.assertEqual(page.evaluate("() => [HX.grooveDrummer.state.auditioning, HX.grooveDrummer.state.auditionPending, window.__hits]"), [False, False, 0])
+
+        # 2. closing the dialog while the pattern loads: the preview never starts behind the closed dialog
+        preview.first.click()
+        page.wait_for_timeout(80)
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(900)
+        self.assertEqual(page.evaluate("() => [HX.grooveDrummer.state.open, HX.grooveDrummer.state.auditioning, window.__hits]"), [False, False, 0])
+        self.assertEqual(page.evaluate("() => document.activeElement && document.activeElement.id"), "btnViewMenu", "closing hands focus back")
+
+        # 3. one click: it plays, and Stop ends it
+        page.evaluate("() => HX.grooveDrummer.open()")
+        preview.first.click()
+        page.wait_for_function("() => HX.grooveDrummer.state.auditioning", timeout=5000)
+        self.assertGreater(page.evaluate("() => window.__hits"), 4, "the preview schedules its drum hits")
+        self.assertIn("Stop", preview.first.inner_text())
+        preview.first.click()
+        self.assertFalse(page.evaluate("() => HX.grooveDrummer.state.auditioning"))
+        self.assertEqual(len(calls), 3)
+
+        # 4. a redraw keeps keyboard focus and the scroll position of the dialog's body
+        page.set_viewport_size({"width": 1100, "height": 560})
+        page.evaluate("() => HX.emit('session-light')")     # lay the dialog out afresh at this window size
+        page.wait_for_timeout(200)
+        kept = page.evaluate("""() => {
+          const ov = document.getElementById('grooveDrummerOverlay');
+          const body = ov.querySelector('.gd-body'); body.scrollTop = 9999;
+          const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+          return frame().then(async () => {
+            const btn = ov.querySelector('#gdSyncBpmBtn'); btn.focus({ preventScroll: true });
+            const scrolled = body.scrollTop;                                                 // where the user had scrolled to
+            btn.click();                                                                     // redraws the whole dialog
+            const again = ov.querySelector('.gd-body');
+            const res = { scrolled, focus: document.activeElement && document.activeElement.id, same: again === body };
+            await frame(); res.after = ov.querySelector('.gd-body').scrollTop;
+            HX.emit('session-light');                                                        // so does any change to the song
+            res.focusSession = document.activeElement && document.activeElement.id;
+            await frame(); res.afterSession = ov.querySelector('.gd-body').scrollTop;
+            return res;
+          });
+        }""")
+        self.assertFalse(kept["same"], "the dialog is rebuilt on a change (that is what loses focus and scroll)")
+        self.assertGreater(kept["scrolled"], 0, kept)
+        self.assertEqual((kept["after"], kept["afterSession"]), (kept["scrolled"], kept["scrolled"]), kept)
+        self.assertEqual((kept["focus"], kept["focusSession"]), ("gdSyncBpmBtn", "gdSyncBpmBtn"), kept)
+        page.evaluate("() => HX.grooveDrummer.close()")
+        self.assertEqual(events, [])
+
+
+@unittest.skipUnless(HAVE_PW or REQUIRED, "Playwright is not installed")
+class LooperDeckWebKit(_CreativeToolsBase):
+    """The same Looper deck checks in WebKit (Safari's engine), with and without container queries."""
+
+    ENGINE = "webkit"
+
+    def test_looper_deck_never_cuts_its_buttons_at_any_width(self):
+        problems, seen = self.looper_problems(widths=(900, 1025, 1100, 1180, 1260, 1280, 1366, 1440))
+        self.assertEqual(problems, [], "\n".join(problems))
+        self.assertEqual(seen[("default", 1280, True)]["cols"], 4)
+        for width in (1025, 1100, 1180, 1260):
+            self.assertLess(seen[("logic", width, True)]["cols"], 4)
+
+    def test_looper_deck_without_container_queries_like_safari_15(self):
+        problems, seen = self.looper_problems(widths=(1025, 1180, 1260, 1280, 1366, 1560), safari15=True)
+        self.assertEqual(problems, [], "\n".join(problems))
+
 
 if __name__ == "__main__":
     unittest.main()

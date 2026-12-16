@@ -58,27 +58,55 @@
   const baseFaders = new Map(); // groupId -> Map(trackId -> baseFaderDb)
   const preVcaMutes = new Map(); // groupId -> Map(trackId -> boolean)
 
-  function applyVcaLevel(group, nextVcaDb) {
+  const dragBefore = new Map(); // groupId -> Map(trackId -> faderDb before the slider drag began)
+
+  /* a fader already below -60 dB (the engine reads -inf as -193) stays where it is relative to the VCA: never raised to -60 */
+  function clampFader(base, offset) {
+    const lo = Math.min(-60, base);
+    return Math.max(lo, Math.min(12, +(base + offset).toFixed(2)));
+  }
+
+  /* opts.live: a slider drag — move the faders live (no undo entry, throttled engine sends) and remember where they
+     started; without it: one undoable commit for every assigned track (before = where the drag began) */
+  function applyVcaLevel(group, nextVcaDb, opts) {
     if (!group || !Number.isFinite(nextVcaDb)) return 0;
+    const live = !!(opts && opts.live) && typeof HX.live === 'function';
     const tracks = nonMasterTracks();
     const idSet = new Set(group.trackIds);
     if (!baseFaders.has(group.id)) baseFaders.set(group.id, new Map());
     const bases = baseFaders.get(group.id);
+    let starts = dragBefore.get(group.id);
+    if (live && !starts) { starts = new Map(); dragBefore.set(group.id, starts); }
+    const ops = [];
     let moved = 0;
     tracks.forEach((tr) => {
       if (!idSet.has(tr.id)) return;
       const curDb = Number.isFinite(tr.faderDb) ? tr.faderDb : 0;
       if (!bases.has(tr.id)) bases.set(tr.id, curDb - group.db);
-      const base = bases.get(tr.id);
-      const target = Math.max(-60, Math.min(12, +(base + nextVcaDb).toFixed(2)));
-      if (typeof HX.edit === 'function') {
-        HX.edit({ trackId: tr.id, param: 'fader' }, target, `${group.name} (${tr.name})`);
+      const target = clampFader(bases.get(tr.id), nextVcaDb);
+      const op = { trackId: tr.id, param: 'fader' };
+      if (live) {
+        if (!starts.has(tr.id)) starts.set(tr.id, curDb);
+        HX.live(op, target);
       } else {
-        tr.faderDb = target;
+        const before = starts && starts.has(tr.id) ? starts.get(tr.id) : curDb;
+        ops.push(Object.assign(op, { before, after: target, name: tr.name }));
       }
       moved++;
     });
     group.db = nextVcaDb;
+    if (live) return moved;
+    dragBefore.delete(group.id);
+    if (ops.length) {
+      const label = `${group.name} ${nextVcaDb >= 0 ? '+' : ''}${nextVcaDb.toFixed(1)} dB`;
+      if (typeof HX.commit === 'function') {
+        HX.commit(label, ops.map(({ name, ...o }) => o), 'you');
+      } else if (typeof HX.edit === 'function') {
+        ops.forEach((o) => HX.edit({ trackId: o.trackId, param: 'fader', before: o.before }, o.after, `${group.name} (${o.name})`));
+      } else {
+        ops.forEach((o) => { const tr = tracks.find((x) => x.id === o.trackId); if (tr) tr.faderDb = o.after; });
+      }
+    }
     if (Math.abs(nextVcaDb) < 1e-4) baseFaders.delete(group.id);
     persistState();
     return moved;
@@ -138,15 +166,18 @@
   function gainStageTrimAll(trimDb) {
     const delta = Number(trimDb) || -6;
     const tracks = nonMasterTracks();
-    tracks.forEach((tr) => {
+    /* one undo step for the whole trim, and a fader at -inf stays at -inf (it was clamped UP to -60 dB before) */
+    const ops = tracks.map((tr) => {
       const cur = Number.isFinite(tr.faderDb) ? tr.faderDb : 0;
-      const next = Math.max(-60, Math.min(12, +(cur + delta).toFixed(2)));
-      if (typeof HX.edit === 'function') {
-        HX.edit({ trackId: tr.id, param: 'fader' }, next, `Gain-stage ${tr.name} ${delta} dB`);
-      } else {
-        tr.faderDb = next;
-      }
+      return { trackId: tr.id, param: 'fader', before: cur, after: clampFader(cur, delta), name: tr.name };
     });
+    if (typeof HX.commit === 'function') {
+      HX.commit(`Gain-stage ${tracks.length} tracks ${delta > 0 ? '+' : ''}${delta} dB`, ops.map(({ name, ...o }) => o), 'you');
+    } else if (typeof HX.edit === 'function') {
+      ops.forEach((o) => HX.edit({ trackId: o.trackId, param: 'fader' }, o.after, `Gain-stage ${o.name} ${delta} dB`));
+    } else {
+      ops.forEach((o) => { const tr = tracks.find((x) => x.id === o.trackId); if (tr) tr.faderDb = o.after; });
+    }
     if (HX.toast) HX.toast(`Gain-staged ${tracks.length} tracks by ${delta > 0 ? '+' : ''}${delta} dB`, 2000);
   }
 
@@ -183,8 +214,9 @@
         oninput: (e) => {
           const next = Number(e.target.value) || 0;
           dbLbl.textContent = (next >= 0 ? '+' : '') + next.toFixed(1) + ' dB';
-          applyVcaLevel(g, next);
+          applyVcaLevel(g, next, { live: true });   /* live while dragging: no undo entry per pixel */
         },
+        onchange: (e) => applyVcaLevel(g, Number(e.target.value) || 0),   /* release: one undoable step */
       });
       const trkList = h('div.hx-vca-tracks', null,
         ...tracks.map((tr) => {
@@ -198,6 +230,8 @@
               } else {
                 g.trackIds = g.trackIds.filter((id) => id !== tr.id);
               }
+              if (baseFaders.has(g.id)) baseFaders.get(g.id).delete(tr.id);
+              persistState();   /* open() restores from storage: an unsaved tick was lost on the next open */
             },
           });
           return h('label.hx-vca-trk-chk', null, chk, h('span', null, tr.name || tr.id));

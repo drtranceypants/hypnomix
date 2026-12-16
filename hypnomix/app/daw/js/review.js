@@ -696,7 +696,7 @@
       if (j && j.status === 'running' && j.kind === 'scan' && mine) {
         R.busy = 'scan'; R.job = j; R.loading = false;
         draw();
-        follow(j.id, finishScan(j.dir));
+        follow(j.id, finishScan(j.dir), j);   /* resume from the log this poll already pulled, not since=0 again */
         return;
       }
       if (R.st.scanned) await loadFindings(R.st.dir); else { R.data = null; markers(); }
@@ -728,9 +728,10 @@
   }
 
   /* ── the app's job runner: poll /api/job (twice a second while it runs, never faster) ── */
-  async function follow(id, onDone) {
-    let since = 0;
-    R.log = [];
+  async function follow(id, onDone, resume) {
+    /* resume: the job reply a page reload already fetched — keep its log and carry on from its offset */
+    let since = resume && resume.id === id ? (resume.total || 0) : 0;
+    R.log = resume && resume.id === id && Array.isArray(resume.log) ? resume.log.slice(-400) : [];
     R.pctMax = 0;
     R.scanT0 = Date.now();
     const tick = async () => {
@@ -2048,7 +2049,15 @@
     if (HX.buildListenerBar) el.append(HX.buildListenerBar(() => render(el)));
 
     const err = R.err ? h('div.rv-confirm', { style: { borderColor: 'var(--bad)', background: 'transparent' } }, h('span', null, R.err), h('button.btn.ghost', { onclick: () => { R.err = ''; draw(); } }, 'Dismiss')) : null;
-    const clipWarn = R.data && R.data.clip_warning ? h('div.rv-confirm', { style: { borderColor: 'var(--warn)', background: 'transparent' } }, h('span', { style: { color: 'var(--warn)' } }, R.data.clip_warning)) : null;
+    /* the server folds the silent-bounce line into clip_warning when there is no clipping line: show it once, in its own banner */
+    const silentMsg = R.data && R.data.silent_warning ? String(R.data.silent_warning) : '';
+    const clipMsg = R.data && R.data.clip_warning && R.data.clip_warning !== silentMsg ? R.data.clip_warning : '';
+    const clipWarn0 = clipMsg ? h('div.rv-confirm', { style: { borderColor: 'var(--warn)', background: 'transparent' } }, h('span', { style: { color: 'var(--warn)' } }, clipMsg)) : null;
+    const silentWarn = silentMsg ? h('div.rv-confirm.rv-silent-warn', { role: 'alert', style: { borderColor: 'var(--bad)', background: 'transparent', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' } },
+      h('strong', { style: { color: 'var(--bad)' } }, 'The mix bounce is silent — the mix findings below can’t be trusted'),
+      h('span', { style: { color: 'var(--tx2)' } }, silentMsg.replace(/^warning:\s*/i, '')),
+      h('span', { style: { color: 'var(--tx2)' } }, 'Check before you scan again: no track is soloed by mistake · the Master track is not muted or turned all the way down · no Audio Unit plug-in on the Master is waiting to be authorized (an unlicensed plug-in can output silence).')) : null;
+    const clipWarn = (silentWarn || clipWarn0) ? h('div.rv-warns', null, silentWarn, clipWarn0) : null;
     if (R.busy === 'scan' || (!L.length && (R.confirm === 'scan' || !R.data))) {
       const box = h('div.rv-empty.hx-empty', { style: { maxWidth: '460px' } });
       const firstModelId = (HX.getSelectedListenerModels && HX.getSelectedListenerModels()[0]) || undefined;

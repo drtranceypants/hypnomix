@@ -567,6 +567,28 @@
   }
 
   /* ── Cue Volume, Mute, Output Pair, Headphone Mix, Metronome, Dim ── */
+  /* a drag fires many volume changes: one engine call in flight, the latest value next (un-awaited parallel calls could
+     land out of order and leave the bus at an earlier level); a refusal is shown, not only logged */
+  let cueGainChain = null, cueGainNext = null, cueWarnAt = 0;
+  function warnCue(what, e) {
+    const msg = (e && e.message) || String(e || 'no reply');
+    if (HX.log) HX.log('err', what + ' · ' + msg);
+    if (HX.toast && Date.now() - cueWarnAt > 5000) { cueWarnAt = Date.now(); HX.toast('Headphone cue ' + what + ' not set: ' + msg, 3200); }
+  }
+  function sendCueGainLatest(busId, db) {
+    cueGainNext = [busId, db];
+    if (cueGainChain) return cueGainChain;
+    cueGainChain = (async () => {
+      while (cueGainNext) {
+        const [id, v] = cueGainNext;
+        cueGainNext = null;
+        try { await applyCueBusGain(id, v); } catch (e) { warnCue('volume', e); }
+      }
+      cueGainChain = null;
+    })();
+    return cueGainChain;
+  }
+
   async function setCueVolume(db) {
     const n = Number(db);
     if (!isFinite(n)) return state.cueVolumeDb;
@@ -577,9 +599,7 @@
     const bus = findCueBus();
     const targetId = (bus && bus.id) || cueBusId;
     if (targetId) {
-      await applyCueBusGain(targetId, clamped).catch((e) => {
-        if (HX.log) HX.log('err', 'cue volume · ' + e.message);
-      });
+      await sendCueGainLatest(targetId, clamped);
     } else if (HX.log && !(HX.mcp && HX.mcp.connected)) {
       HX.log('mock', 'cue_set_volume ' + JSON.stringify({ db: clamped }));
     }
@@ -594,9 +614,7 @@
     const bus = findCueBus();
     const targetId = (bus && bus.id) || cueBusId;
     if (targetId) {
-      await applyCueBusMute(targetId, state.cueMute).catch((e) => {
-        if (HX.log) HX.log('err', 'cue mute · ' + e.message);
-      });
+      await applyCueBusMute(targetId, state.cueMute).catch((e) => warnCue('mute', e));
     } else if (HX.log && !(HX.mcp && HX.mcp.connected)) {
       HX.log('mock', 'cue_set_mute ' + JSON.stringify({ mute: state.cueMute }));
     }
@@ -892,7 +910,7 @@
       '.cue-sec{padding:3px 5px;border-bottom:1px solid var(--line,#2c2e34);display:flex;flex-direction:column;gap:2px;min-width:0;box-sizing:border-box;font-size:10px;}',
       '.cue-sec *{box-sizing:border-box;min-width:0;}',
       '.cue-row{display:flex;align-items:center;gap:2px;width:100%;min-width:0;}',
-      '.cue-mode-btn,.cue-click-btn,.cue-mute-btn{appearance:none;border:1px solid var(--line2,#3b3e46);background:var(--bg2,#1f2126);color:var(--tx1,#c7cbd4);border-radius:4px;cursor:pointer;font:inherit;line-height:1.1;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.cue-mode-btn,.cue-click-btn,.cue-mute-btn{appearance:none;border:1px solid var(--line2,#3b3e46);background:var(--bg2,#1f2126);color:var(--tx1,#c7cbd4);border-radius:4px;cursor:pointer;font:inherit;line-height:1.1;min-height:18px;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.cue-mode-btn{flex:1 1 0;min-width:0;font-weight:600;text-align:center;}',
       '.cue-mode-btn.on{background:var(--bg3,#262930);background:color-mix(in srgb,var(--acc,#3b82f6) 22%,var(--bg3,#262930));color:var(--tx0,#f4f6fb);border-color:var(--acc,#3b82f6);}',
       '.cue-out-sel{width:100%;font:inherit;background:var(--bg1,#17191d);color:var(--tx0,#f4f6fb);border:1px solid var(--line2,#3b3e46);border-radius:4px;padding:1px 3px;min-width:0;overflow:hidden;text-overflow:ellipsis;}',
@@ -904,7 +922,7 @@
       '.cue-click-btn{width:100%;text-align:center;font-size:9.5px;}',
       '.cue-click-btn.is-cue,.cue-click-btn.is-both{border-color:var(--acc,#3b82f6);border-color:color-mix(in srgb,var(--acc,#3b82f6) 55%,var(--line2,#3b3e46));color:var(--tx0,#f4f6fb);}',
       '.cue-mon-row{display:flex;align-items:center;gap:2px;width:100%;}',
-      '.cue-mon-btn{flex:1 1 0;min-width:0;appearance:none;border:1px solid var(--line2,#3b3e46);background:var(--bg2,#1f2126);color:var(--tx1,#c7cbd4);border-radius:4px;cursor:pointer;font:inherit;font-weight:600;line-height:1.1;padding:1px 3px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+      '.cue-mon-btn{flex:1 1 0;min-width:0;min-height:18px;appearance:none;border:1px solid var(--line2,#3b3e46);background:var(--bg2,#1f2126);color:var(--tx1,#c7cbd4);border-radius:4px;cursor:pointer;font:inherit;font-weight:600;line-height:1.1;padding:1px 3px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.cue-mon-btn.on{background:var(--bg3,#262930);background:color-mix(in srgb,var(--acc,#3b82f6) 24%,var(--bg3,#262930));color:var(--tx0,#f4f6fb);border-color:var(--acc,#3b82f6);}',
       '.cue-mon-btn.cue-dim-btn.on{background:var(--bg3,#262930);background:color-mix(in srgb,var(--warn,#f59e0b) 24%,var(--bg3,#262930));color:var(--warn,#f59e0b);border-color:var(--warn,#f59e0b);}',
       '.cue-note{font-size:9px;color:var(--tx2,#8e94a0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',

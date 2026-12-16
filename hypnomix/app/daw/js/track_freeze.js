@@ -9,6 +9,13 @@
   const h = HX.h;
 
   let drawer = null;
+  const busy = new Set();
+
+  function failed(tr, wasFrozen, e) {
+    const msg = (e && e.message) || String(e || 'unknown error');
+    if (HX.log) HX.log('err', (wasFrozen ? 'unfreeze ' : 'freeze ') + tr.id + ' · ' + msg);
+    if (HX.toast) HX.toast((wasFrozen ? 'Unfreeze' : 'Freeze') + ' failed for ' + (tr.name || tr.id) + ': ' + msg, 4000);
+  }
 
   function freezableTracks() {
     const S = HX.S || {};
@@ -20,14 +27,32 @@
   function toggleTrackFreeze(trackId) {
     const tr = freezableTracks().find((t) => t.id === trackId);
     if (!tr) return false;
-    if (typeof HX.toggleFreeze === 'function') {
-      HX.toggleFreeze(tr);
-    } else if (typeof HX.edit === 'function') {
-      const next = !tr.frozen;
-      HX.edit({ trackId: tr.id, param: 'frozen' }, next, (next ? 'Freeze ' : 'Unfreeze ') + tr.name);
-    } else {
-      tr.frozen = !tr.frozen;
-      if (HX.emit) HX.emit('session');
+    if (busy.has(tr.id) || tr._midiFreezing) return false;   /* a MIDI freeze bounces for up to a minute: one at a time per track */
+    const wasFrozen = !!tr.frozen;
+    let r;
+    try {
+      if (typeof HX.toggleFreeze === 'function') {
+        r = HX.toggleFreeze(tr);
+      } else if (typeof HX.edit === 'function') {
+        const next = !tr.frozen;
+        r = HX.edit({ trackId: tr.id, param: 'frozen' }, next, (next ? 'Freeze ' : 'Unfreeze ') + tr.name);
+      } else {
+        tr.frozen = !tr.frozen;
+        if (HX.emit) HX.emit('session');
+      }
+    } catch (e) {
+      failed(tr, wasFrozen, e);
+      return false;
+    }
+    /* the MIDI path is async (it bounces the track): show it as working, and say so if it fails, instead of a stale button */
+    if (r && typeof r.then === 'function') {
+      const slow = tr.kind === 'midi';   /* an audio freeze is one quick undoable edit (its refusal toasts in HX.commit) */
+      if (slow) busy.add(tr.id);
+      Promise.resolve(r).catch((e) => failed(tr, wasFrozen, e)).finally(() => {
+        if (!slow) return;
+        busy.delete(tr.id);
+        if (drawer && !drawer.hidden) render();
+      });
     }
     if (drawer && !drawer.hidden) render();
     return true;
@@ -67,6 +92,7 @@
     );
 
     const rows = tracks.map((tr) => {
+      const working = busy.has(tr.id) || !!tr._midiFreezing;
       const devCount = Array.isArray(tr.devices) ? tr.devices.length : 0;
       return h('div.hx-frz-row' + (tr.frozen ? '.is-frozen' : ''), { 'data-frz-track': tr.id },
         h('span.hx-frz-name', null, (tr.frozen ? '❄ ' : '') + (tr.name || tr.id)),
@@ -74,8 +100,10 @@
         h('button.hx-frz-btn' + (tr.frozen ? '.is-frozen' : ''), {
           type: 'button',
           'data-frz-toggle': tr.id,
+          disabled: working,
+          'aria-busy': working ? 'true' : null,
           onclick: () => toggleTrackFreeze(tr.id),
-        }, tr.frozen ? 'Unfreeze' : '❄ Freeze'),
+        }, working ? (tr.frozen ? 'Unfreezing…' : 'Freezing…') : (tr.frozen ? 'Unfreeze' : '❄ Freeze')),
       );
     });
 

@@ -50,7 +50,10 @@
 
   /* tiny element builder: h('div.cls#id', {attrs}, children...) */
   HX.h = function (sel, attrs, ...kids) {
-    const m = sel.match(/^([a-z0-9]+)?((?:[.#][\w-]+)*)$/i);
+    let m = sel.match(/^([a-z0-9]+)?((?:[.#][\w-]+)*)$/i);
+    /* 'button.btn.primary big' (a space where a dot was meant) used to match nothing and give a bare <div>:
+       read the space as a dot. Only tried when the selector did not match, so the usual path costs nothing more. */
+    if (!m && /\s/.test(sel)) m = sel.trim().replace(/\s+/g, '.').match(/^([a-z0-9]+)?((?:[.#][\w-]+)*)$/i);
     const el = document.createElement((m && m[1]) || 'div');
     if (m && m[2]) m[2].replace(/([.#])([\w-]+)/g, (_, t, n) => { if (t === '.') el.classList.add(n); else el.id = n; });
     if (attrs) for (const k in attrs) {
@@ -249,7 +252,10 @@
   HX.endAuditions = (why) => Promise.all(endHooks.map((fn) => Promise.resolve().then(() => fn(why)).catch(() => {}))).then(() => undefined);
 
   /* a dialog, the shortcuts list, a clip menu, the colour swatches or a popover is open: the page's keys (play, mute, delete a clip…) do nothing */
-  HX.modalOpen = () => !!document.querySelector('#su, .hx-confirm, .connect-pop, .clip-menu, .hx-swatches, .hx-more-pop:not([hidden]), .rv-wiki-ov:not([hidden]), .dev-win-ov, .cr-part-ov, .sv-modal-backdrop, #helpOverlay:not([hidden]), #exportOverlay:not([hidden]), #settingsOverlay:not([hidden]), #appOverlay:not([hidden]), #grooveDrummerOverlay:not([hidden]), #cmdPaletteOverlay:not([hidden]), #hxPromptDialogOverlay:not([hidden]), #hxRangeSecOverlay:not([hidden]), #hxAskAiSelectionModal');
+  const MODAL_SEL_NO_PICKER = '#su, .hx-confirm, .connect-pop, .clip-menu, .hx-swatches, .hx-more-pop:not([hidden]), .rv-wiki-ov:not([hidden]), .dev-win-ov, .cr-part-ov, .sv-modal-backdrop, #helpOverlay:not([hidden]), #exportOverlay:not([hidden]), #settingsOverlay:not([hidden]), #appOverlay:not([hidden]), .hx-open-ov:not([hidden]), .ct-dlg-back:not([hidden]), #grooveDrummerOverlay:not([hidden]), #cmdPaletteOverlay:not([hidden]), #hxPromptDialogOverlay:not([hidden]), #hxRangeSecOverlay:not([hidden]), #hxAskAiSelectionModal';
+  HX.modalOpen = () => !!document.querySelector(MODAL_SEL_NO_PICKER + ', .ct-pop:not([hidden])');
+  /* the Chord Track's chord picker is open and nothing else is (app.js lets Undo / Redo through for it) */
+  HX.onlyChordPickerOpen = () => !!document.querySelector('.ct-pop:not([hidden])') && !document.querySelector(MODAL_SEL_NO_PICKER);
 
   /* ── Universal single-row button toolbar with right-end "More ▾" overflow folder ──
      Enforces single-row layout (never jumps to a 2nd row): any trailing controls that would

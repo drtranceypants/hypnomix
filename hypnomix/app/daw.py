@@ -4876,6 +4876,23 @@ def _start_pause_worker(fn):
     threading.Thread(target=fn, name="hypnomix-pause-for-m4l", daemon=True).start()
 
 
+def _resume_live_help():
+    """Resume a still-valid 24-hour Live Help session (its saved code and expiry), so its logs stream again at once."""
+    try:
+        from hypnomix.app import remote_support as RS
+        RS.SESSION.restore_if_active(engine=ENGINE)
+        return bool(RS.SESSION.active)
+    except Exception:                 # a bad saved session never stops the app from starting
+        return False
+
+
+def resume_live_help_in_background():
+    """Start the Live Help resume on a daemon thread: the app's start never waits on the session file or the network."""
+    t = threading.Thread(target=_resume_live_help, name="hypnomix-support-resume", daemon=True)
+    t.start()
+    return t
+
+
 def _pause_save_problem(eng):
     """Save the open session before a pause -> "" when it was saved, else why not. Uses the normal save timeout and
     reads the reply: an HTTP error, a JSON-RPC error or a tool isError all count as not saved."""

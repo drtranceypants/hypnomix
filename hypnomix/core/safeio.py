@@ -12,6 +12,7 @@ import gzip
 import os
 import shutil
 import sys
+import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -34,7 +35,8 @@ def refuse_same(path, source):
 
 
 def _tmp(path):
-    return path.with_name(f".{path.name}.{os.getpid()}.part")
+    # the thread too: two threads of one program (the app) writing the same set never share a temporary file
+    return path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.part")
 
 
 def _parses(tmp):
@@ -51,7 +53,7 @@ def _parses(tmp):
 
 def _keep_prev(path):
     prev = path.with_name(path.name + PREV)
-    part = path.with_name(f".{prev.name}.{os.getpid()}.part")
+    part = path.with_name(f".{prev.name}.{os.getpid()}.{threading.get_ident()}.part")
     try:
         shutil.copy2(path, part)
         atomic.replace(part, prev)

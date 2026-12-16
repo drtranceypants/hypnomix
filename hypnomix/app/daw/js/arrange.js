@@ -33,7 +33,18 @@
     A.dirty = true;
     return showOverview;
   };
-  const A = (HX.arrange = { dirty: true });
+  const A = (HX.arrange = {});
+  /* Every change to what the lanes show asks for a redraw by setting HX.arrange.dirty (here and in takes.js,
+     automation.js, groups.js, chord_track.js …), so a set is also the signal that the row layout may have changed:
+     it bumps rowsGen, which retires the cached rows(). A clip drag holds the layout (A._rowsHold) while it runs, since
+     moving or trimming a clip never changes a row. */
+  let arrDirty = true, rowsGen = 0;
+  Object.defineProperty(A, 'dirty', {
+    configurable: true,
+    enumerable: true,
+    get() { return arrDirty; },
+    set(v) { arrDirty = v; if (v && !A._rowsHold) rowsGen++; },
+  });
   function getEmulator() {
     return (HX.emulator && typeof HX.emulator.get === 'function')
       ? HX.emulator.get()
@@ -473,7 +484,38 @@
     }
     return Math.max(t.height, effMin);
   };
+  /* rows() is asked for on every hover move, drag move and redraw; it is rebuilt only when the layout can have changed:
+     a redraw request or any app event (rowsGen), another session or track count, or a track height, fold or the UI
+     scale, emulator or filter (rowsSig, read without building anything). */
+  let rowsCache = null, rowsCacheGen = -1, rowsCacheSig = NaN, rowsCacheSess = null;
+  if (HX.on) HX.on('*', (ev) => { if (ev === 'session' || !A._rowsHold) rowsGen++; });
+  const rowsSig = () => {
+    const sess = S.session;
+    let h = (sess.tracks.length * 31 + (sess.returns || []).length) | 0;
+    const ts = sess.tracks;
+    for (let i = 0; i < ts.length; i++) { const t = ts[i]; h = (h * 33 + ((t && t.height) | 0) + (t && t.miniMuted ? 7 : 0)) | 0; }
+    const rs = sess.returns || [];
+    for (let i = 0; i < rs.length; i++) { const t = rs[i]; h = (h * 33 + ((t && t.height) | 0)) | 0; }
+    const m = sess.master;
+    h = (h * 33 + ((m && m.height) | 0)) | 0;
+    const sc = HX.getUiScaleValue ? HX.getUiScaleValue() : 1;
+    h = (h * 33 + Math.round(sc * 1000)) | 0;
+    h = (h * 33 + (S.ui && S.ui.view === 'dj' ? 1 : 0)) | 0;
+    const emu = getEmulator(), f = (S.ui && S.ui.trackFilter) || '';
+    for (let i = 0; i < emu.length; i++) h = (h * 33 + emu.charCodeAt(i)) | 0;
+    for (let i = 0; i < f.length; i++) h = (h * 33 + f.charCodeAt(i)) | 0;
+    return h;
+  };
   const rows = () => {
+    const sig = rowsSig();
+    if (rowsCache && rowsCacheGen === rowsGen && rowsCacheSess === S.session && rowsCacheSig === sig) return rowsCache;
+    const out = buildRows();
+    rowsCache = out; rowsCacheGen = rowsGen; rowsCacheSess = S.session; rowsCacheSig = sig;
+    return out;
+  };
+  A.rows = rows;
+  A.invalidateRows = () => { rowsGen++; };
+  const buildRows = () => {
     const out = []; let y = 0;
     const lanes = (t) => { if (HX.auto) HX.auto.rows(t, y).forEach((r) => { out.push(r); y += r.hgt; }); };   // automation lanes (js/automation.js)
     if (HX.auto) HX.auto.tempoRows().forEach((r) => { out.push(r); y += r.hgt; });                          // the tempo track
@@ -3724,7 +3766,7 @@
       if (lanesWrap.setPointerCapture) { try { lanesWrap.setPointerCapture(e.pointerId); } catch (_) {} }
       const sn = (b, ev) => HX.snapBeat(b, ev);                  // hold ⌘ (or ⌥) while dragging, or turn Snap off: no snapping
       const bx = (ev) => B(ev.clientX - rect.left);
-      let moved = false, mv, up;
+      let moved = false, mv, up, revert = null;   // revert: puts the clip(s) back as they were (pointercancel, Escape)
       if (slipChord) {
         /* Ableton Live 12 ⌘⌥-Drag Interactive Canvas Slip Editing (shifts audio inside clip via region_slip) */
         const sr = (S.session && S.session.sampleRate) || 48000;
@@ -3748,6 +3790,7 @@
           A.dirty = true;
           HX.info('Slip ' + c.name + ' · ' + (deltaBeats >= 0 ? '+' : '') + deltaBeats.toFixed(2) + ' beats');
         };
+        revert = () => { c.slipSamples = origSlip; c.offs = origOffs; c.offS = origOffS; };
         up = () => {
           lanesWrap.style.cursor = '';
           if (!moved || curDeltaSamples === 0) return;
@@ -3798,6 +3841,9 @@
               HX.setLocal({ trackId: g.from.id, param: 'regionMove', key: g.c.id }, { trackId: to, start: Math.max(0, g.beforeStart + delta) });
             });
           };
+          revert = () => group.forEach((g) => {
+            HX.setLocal({ trackId: g.beforeTrackId, param: 'regionMove', key: g.c.id }, { trackId: g.beforeTrackId, start: g.beforeStart });
+          });
           up = () => {
             lanesWrap.style.cursor = '';
             if (!moved) { HX.select(row.t.id, c.id); S.ui.insertBeat = Math.max(0, snap(hit.beat)); A.dirty = true; return; }
@@ -3846,6 +3892,7 @@
           if (to === cur.track.id && ns === cur.clip.start) return;   // already there (the same grid step): nothing to move or re-draw
           HX.setLocal(op, { trackId: to, start: ns });
         };
+        revert = () => HX.setLocal(op, { trackId: before.trackId, start: before.start });
         up = () => {
           lanesWrap.style.cursor = '';
           const cur = HX.findClip(c.id);
@@ -3880,6 +3927,7 @@
             HX.info('Time-stretch ' + c.name + ' · ' + Math.round(factor * 100) + '% (' + newLen.toFixed(2) + ' beats)');
             A.dirty = true;
           };
+          revert = () => HX.setLocal(op, { start: before.start, len: before.len, origLen, stretchFactor: before.stretchFactor, warped: before.warped });
           up = () => {
             if (moved && (Math.abs(c.start - before.start) > 1e-6 || Math.abs(c.len - before.len) > 1e-6)) {
               const factor = Math.round((c.len / Math.max(minLen, origLen)) * 1000) / 1000;
@@ -3892,6 +3940,24 @@
             }
           };
         } else {
+          /* the left edge never goes before the start of the clip's audio file: the engine refuses a region that would
+             (a mock clip knows its own offset; a real audio clip's comes from the engine, read now if it is not known,
+             and until it is the edge may shorten the clip but not reach further left) */
+          const loopy = !!c.loop;
+          const realAudio = !!(c.real && c.kind === 'audio' && !loopy);
+          const W = HX.warp;
+          let offReading = false;
+          if (zone === 'trimL' && realAudio && W && W.sourceOffset && W.sourceOffset(c) == null && W.readSourceOffset
+              && HX.mcp && HX.mcp.has && HX.mcp.has('take_list')) {
+            offReading = true;
+            Promise.resolve(W.readSourceOffset(c)).catch(() => {}).then(() => { offReading = false; });
+          }
+          const srcStartNow = () => {
+            if (!realAudio) return 0;
+            const off = W && W.sourceOffset ? W.sourceOffset(c) : 0;
+            if (off == null) return offReading ? before.start : 0;
+            return Math.max(0, before.start - (HX.secToBeats ? HX.secToBeats(off) : off * ((S.session && S.session.tempo) || 120) / 60));
+          };
           const srcStart = c.real ? 0 : c.start - (c.offs || 0);                     // a mock clip cannot reach before its audio
           const srcEnd = (c.loop || c.real || !c.peaks) ? Infinity : c.start - (c.offs || 0) + c.peaks.length / HX.PEAK_RES;
           const op = { trackId: row.t.id, param: 'regionTrim', key: c.id };
@@ -3902,7 +3968,8 @@
           mv = (ev) => {
             moved = true;
             if (zone === 'trimL') {
-              const ns = HX.clamp(sn(bx(ev), ev), Math.max(0, srcStart), end - minLen);
+              const floorB = c.real ? srcStartNow() : srcStart;
+              const ns = HX.clamp(sn(bx(ev), ev), Math.min(Math.max(0, floorB), end - minLen), end - minLen);
               if (ns === c.start && c.len === end - ns) return;        // the same grid step: already applied
               const dStart = ns - before.start;
               HX.setLocal(op, { start: ns, len: end - ns });
@@ -3922,6 +3989,10 @@
                 HX.setLocal({ trackId: s.track.id, param: 'regionTrim', key: s.clip.id }, { start: s.before.start, len: sne - s.before.start });
               });
             }
+          };
+          revert = () => {
+            HX.setLocal(op, { start: before.start, len: before.len });
+            linkedSibs.forEach((s) => HX.setLocal({ trackId: s.track.id, param: 'regionTrim', key: s.clip.id }, { start: s.before.start, len: s.before.len }));
           };
           up = () => {
             if (moved && (c.start !== before.start || c.len !== before.len)) {
@@ -3961,6 +4032,10 @@
           HX.info((zone === 'fadeIn' ? 'Fade in ' : 'Fade out ') + c.name + ' · ' + A.fades.formatMs(ms));
           A.dirty = true;
         };
+        revert = () => {
+          HX.setLocal(op, before);
+          linkedSibs.forEach((s) => HX.setLocal({ trackId: s.track.id, param: 'regionFades', key: s.clip.id }, s.before));
+        };
         up = () => {
           fadeDrag = null;
           A.dirty = true;
@@ -3995,6 +4070,7 @@
           HX.info((isIn ? 'Fade-in curve ' : 'Fade-out curve ') + c.name + ' · ' + A.fades.shapeLabel(sh));
           A.dirty = true;
         };
+        revert = () => HX.setLocal(op, before);
         up = () => {
           fadeDrag = null;
           A.dirty = true;
@@ -4043,6 +4119,8 @@
           }
           A.dirty = true;
         };
+        const prevTimeSel = S.ui.timeSel;
+        revert = () => { S.ui.timeSel = prevTimeSel || null; };
         up = () => {
           if (!draggingSel) {
             S.ui.timeSel = null;
@@ -4058,29 +4136,58 @@
           const db = before - (ev.clientY - e.clientY) * (ev.shiftKey ? 0.05 : 0.25);   // 4 px a dB, shift = fine
           HX.live(op, Math.round(HX.clamp(db, -24, 12) * 10) / 10);
         };
+        revert = () => HX.live(op, before);
         up = () => { if (moved && c.gainDb !== before) HX.commit(c.name + ' clip gain ' + HX.fmtDb(c.gainDb, true) + ' dB', [Object.assign({}, op, { before, after: c.gainDb })]); };
       }
       let finished = false;
       const hasWinEvt = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
-      const upAll = () => {
-        if (finished) return;
+      A._rowsHold = true;                                 // moving, trimming or fading a clip never changes a row
+      const detach = () => {
         finished = true;
         HX.dragging = false;
+        A._rowsHold = false;
         lanesWrap.removeEventListener('pointermove', mv);
         lanesWrap.removeEventListener('pointerup', upAll);
-        lanesWrap.removeEventListener('pointercancel', upAll);
+        lanesWrap.removeEventListener('pointercancel', cancelAll);
         if (hasWinEvt) {
           window.removeEventListener('pointerup', upAll);
-          window.removeEventListener('pointercancel', upAll);
+          window.removeEventListener('pointercancel', cancelAll);
+          window.removeEventListener('keydown', escKey, true);
         }
-        up();
       };
+      const upAll = () => {
+        if (finished) return;
+        detach();
+        up();
+        A.dirty = true;
+      };
+      /* a cancelled pointer (the system took it: a gesture, an alert, the window losing it) or Escape puts the clip(s)
+         back where they were and commits nothing; before, a cancel committed the half-finished drag */
+      const cancelAll = () => {
+        if (finished) return;
+        finished = true;
+        /* put back while HX.dragging is still set: listeners of a finished move ('clip-moved') never saw this drag */
+        if (moved && revert) { try { revert(); } catch (err) { HX.log && HX.log('err', 'drag cancel · ' + (err && err.message)); } }
+        detach();
+        fadeDrag = null;
+        lanesWrap.style.cursor = '';
+        A.dirty = true;
+        if (moved) HX.info('Drag cancelled · nothing changed');
+      };
+      function escKey(ev) {
+        if (ev.key !== 'Escape') return;
+        ev.preventDefault();
+        if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+        cancelAll();
+      }
+      A._cancelClipDrag = cancelAll;
       lanesWrap.addEventListener('pointermove', mv);
       lanesWrap.addEventListener('pointerup', upAll);
-      lanesWrap.addEventListener('pointercancel', upAll);
+      lanesWrap.addEventListener('pointercancel', cancelAll);
       if (hasWinEvt) {
         window.addEventListener('pointerup', upAll);
-        window.addEventListener('pointercancel', upAll);
+        window.addEventListener('pointercancel', cancelAll);
+        window.addEventListener('keydown', escKey, true);
       }
     });
     lanesWrap.addEventListener('dblclick', (e) => {

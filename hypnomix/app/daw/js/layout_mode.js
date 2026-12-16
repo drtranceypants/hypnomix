@@ -105,9 +105,15 @@
         HX.browserPopout.close();
       }
     } else {
-      const prefBrowserMin = !!(HX.prefs && typeof HX.prefs.get === 'function' && HX.prefs.get('browserMin', false) === true);
-      const prefBottomMin = !!(HX.prefs && typeof HX.prefs.get === 'function' && HX.prefs.get('bottomMin', false) === true);
-      const prefDockMin = !!(HX.prefs && typeof HX.prefs.get === 'function' && HX.prefs.get('dockMin', false) === true);
+      /* With a DAW layout preset on, Advanced Mode opens that preset's panels, the same ones a reload with the
+         preset saved opens (HX.emulator.workspaceFor); HypnoDAW Native keeps the panels the user left. */
+      const emu = HX.emulator && typeof HX.emulator.get === 'function' ? HX.emulator.get() : 'default';
+      const emuWs = emu !== 'default' && typeof HX.emulator.workspaceFor === 'function'
+        ? HX.emulator.workspaceFor(emu, 'advanced')
+        : null;
+      const prefBrowserMin = emuWs ? !emuWs.browserOpen : !!(HX.prefs && typeof HX.prefs.get === 'function' && HX.prefs.get('browserMin', false) === true);
+      const prefBottomMin = emuWs ? !emuWs.bottomOpen : !!(HX.prefs && typeof HX.prefs.get === 'function' && HX.prefs.get('bottomMin', false) === true);
+      const prefDockMin = emuWs ? !emuWs.dockOpen : !!(HX.prefs && typeof HX.prefs.get === 'function' && HX.prefs.get('dockMin', false) === true);
       if (!isFullScreenView) {
         app.classList.toggle('browser-min', prefBrowserMin);
         if (curView !== 'review' && curView !== 'looper' && curView !== 'dj' && curView !== 'record') {

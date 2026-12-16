@@ -908,10 +908,43 @@
   };
   S.ui.scale = document.documentElement.dataset.scale || 'xlarge';
   syncZoomBtnReadout(HX.getUiZoomPct());
+  /* another window picked a named size (Compact … Extra Large): this window takes it too */
+  const applyNamedScaleFromOtherWindow = (name) => {
+    const s = UI_SCALES.some((x) => x.key === name) ? name : 'xlarge';
+    document.documentElement.dataset.scale = s;
+    delete document.documentElement.dataset.customScale;
+    document.documentElement.style.removeProperty('--ui-scale');
+    S.ui.scale = s;
+    /* the percentage comes from the named size itself: data-ui-zoom still holds this window's previous value here */
+    const entry = UI_SCALES.find((x) => x.key === s);
+    const pct = cssScaleToPct(entry ? entry.val : 1.5);
+    document.documentElement.dataset.uiZoom = String(pct);
+    syncZoomBand(pct);
+    syncZoomBtnReadout(pct);
+    if (HX.arrange) HX.arrange.dirty = true;
+    HX.emit('scale', s);
+    HX.emit('zoom', pct);
+    if (HX.reflowToolbars) HX.reflowToolbars();
+  };
+  const savedZoomPct = () => {
+    try {
+      const z = parseFloat(localStorage.getItem('hx.uiZoom') || '');
+      if (Number.isFinite(z) && z >= 70 && z <= 130) return Math.round(z);
+    } catch (e) {}
+    return null;
+  };
   window.addEventListener('storage', (ev) => {
     if (ev.key === 'hx.uiZoom') {
       const raw = ev.newValue != null ? parseFloat(ev.newValue) : NaN;
-      const pct = (Number.isFinite(raw) && raw >= 70 && raw <= 130) ? Math.round(raw) : 100;
+      if (!(Number.isFinite(raw) && raw >= 70 && raw <= 130)) {
+        /* the percentage was removed: the other window chose a named size (HX.setScale). Reading that as 100% put
+           this window back on Extra Large whatever was chosen. */
+        let named = null;
+        try { named = localStorage.getItem('hx_ui_scale'); } catch (e) {}
+        applyNamedScaleFromOtherWindow(named);
+        return;
+      }
+      const pct = Math.round(raw);
       const cssScale = pctToCssScale(pct);
       document.documentElement.style.setProperty('--ui-scale', String(cssScale));
       document.documentElement.dataset.uiZoom = String(pct);
@@ -927,31 +960,27 @@
       HX.emit('scale', cssScale);
       HX.emit('zoom', pct);
     } else if (ev.key === 'hx_ui_scale') {
-      const s = UI_SCALES.some((x) => x.key === ev.newValue) ? ev.newValue : 'xlarge';
-      document.documentElement.dataset.scale = s;
-      delete document.documentElement.dataset.customScale;
-      document.documentElement.style.removeProperty('--ui-scale');
-      S.ui.scale = s;
-      /* the percentage comes from the named size itself: data-ui-zoom still holds this window's previous value here */
-      const entry = UI_SCALES.find((x) => x.key === s);
-      const pct = cssScaleToPct(entry ? entry.val : 1.5);
-      document.documentElement.dataset.uiZoom = String(pct);
-      syncZoomBand(pct);
-      syncZoomBtnReadout(pct);
-      if (HX.arrange) HX.arrange.dirty = true;
-      HX.emit('scale', s);
-      HX.emit('zoom', pct);
-      if (HX.reflowToolbars) HX.reflowToolbars();
+      /* setting a percentage of exactly 100 also writes 'xlarge' here: the percentage stays in charge */
+      if (savedZoomPct() == null) applyNamedScaleFromOtherWindow(ev.newValue);
     } else if (ev.key === 'hx_ui_zoom') {
+      /* The old size key. Every size change in another window also removes it (HX.setUiZoomPct, HX.setScale), and
+         that removal used to clear --ui-scale here: the size the 'hx.uiZoom' message had just set was lost and this
+         window fell back to the default. While a percentage is saved it is in charge (as at start, index.html);
+         the old key only counts without one. */
+      if (savedZoomPct() != null) return;
       const zn = ev.newValue != null ? parseFloat(ev.newValue) : NaN;
       if (Number.isFinite(zn) && zn >= 0.80 && zn <= 2.0) {
         document.documentElement.style.setProperty('--ui-scale', String(zn));
         document.documentElement.dataset.customScale = '1';
+        document.documentElement.dataset.uiZoom = String(cssScaleToPct(zn));
       } else {
-        delete document.documentElement.dataset.customScale;
-        document.documentElement.style.removeProperty('--ui-scale');
+        let named = null;
+        try { named = localStorage.getItem('hx_ui_scale'); } catch (e) {}
+        applyNamedScaleFromOtherWindow(named);
+        return;
       }
       const pct = HX.getUiZoomPct();
+      syncZoomBand(pct);
       syncZoomBtnReadout(pct);
       if (HX.arrange) HX.arrange.dirty = true;
       HX.emit('scale', HX.getUiScaleValue());
@@ -2665,15 +2694,21 @@
             }, HX.h('span', null, '⚙ Configure API Keys…')));
         };
 
+        /* The menu is placed when it opens, while it only says "Loading…". The list that arrives is wider, and
+           the menu used to grow past the right edge of the window: place it again every time its content changes. */
+        const asMenuEntry = topMenus.find((m) => m.pop === asPop);
+        const refitAsMenu = () => { if (asMenuEntry && !asPop.hidden) positionTopMenu(asMenuEntry); };
         asMenuBtn.addEventListener('click', async () => {
           if (asPop.hidden) return;
           asPop.replaceChildren(HX.h('div.top-pop-h', null, 'Loading LLMs…'));
+          refitAsMenu();
           try {
             const d = await fetchJson('/api/chat/state');
             renderAsMenu(d && d.settings ? d.settings : d);
           } catch (err) {
             asPop.replaceChildren(HX.h('div.top-pop-h', null, 'Could not load LLMs'));
           }
+          refitAsMenu();
         });
       }
     }
@@ -3675,7 +3710,12 @@
     const r = popReturn; popReturn = null;
     if (restoreFocus && r && r.isConnected) r.focus();
   }
-  const mkBtn = (label, cls, fn) => h('button.btn' + (cls ? '.' + cls : ''), { type: 'button', onclick: fn }, label);
+  /* `cls`: one or more extra classes, written 'a.b' or 'a b' (spaces become dots, so the element builder always
+     gets a selector it can read and the result is always a real <button class="btn …">) */
+  const mkBtn = (label, cls, fn) => {
+    const extra = String(cls || '').split(/[\s.]+/).filter(Boolean).join('.');
+    return h('button.btn' + (extra ? '.' + extra : ''), { type: 'button', onclick: fn }, label);
+  };
   /* the notice banner. A notice that only says what already happened goes by itself (an output or input device that
      was missing and swapped for another: 4.5 s; "your unsaved work was kept and is back": 6 s; the pointer over it holds
      it); one that warns of lost work, or offers a choice (Restore / Discard), stays until it is answered or dismissed */
@@ -3968,7 +4008,7 @@
       /* Simple, uncluttered Studio start screen: immediate New Project or Open Existing Session popup */
       title.textContent = 'HypnoDAW';
       body.textContent = 'Import a project from another DAW, open an existing session, or start a new project.';
-      const importBtn = mkBtn('Import Project (.als / DAW)', 'primary noeng-hero-btn', () => {
+      const importBtn = mkBtn('Import Project (.als / DAW)', 'primary.noeng-hero-btn', () => {
         HX.importProject('', false).catch((e) => HX.toast('Could not import: ' + e.message, 8000));
       });
       importBtn.id = 'btnIntroImport';
@@ -4348,19 +4388,38 @@
       metaEl = h('span.hx-import-prog-meta');
       detailEl = h('div.hx-import-prog-detail');
       fillEl = h('div.hx-import-prog-fill');
-      box = h('div.hx-import-prog', { id: 'hxImportBar', role: 'status', 'aria-live': 'polite' },
+      /* the card is the progress bar a screen reader reads ("Importing My Song, 42%"); the detail line under the
+         title is its own polite status, so each new step is spoken once instead of every percent */
+      detailEl.setAttribute('role', 'status');
+      detailEl.setAttribute('aria-live', 'polite');
+      box = h('div.hx-import-prog', { id: 'hxImportBar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '1', 'aria-label': 'Importing project' },
         h('div.hx-import-prog-head', null, titleEl, metaEl),
         detailEl,
-        h('div.hx-import-prog-track', null, fillEl));
+        h('div.hx-import-prog-track', { 'aria-hidden': 'true' }, fillEl));
       document.body.append(box);
       return box;
+    };
+    /* the "Welcome / setup" card (#su-banner, setup.js) lives in the same corner: the progress card sits above it
+       instead of on top of it, and comes back down when that card is closed */
+    const avoidBanner = () => {
+      if (!box) return;
+      const b = document.getElementById('su-banner');
+      const r = b && !b.hidden && b.getBoundingClientRect ? b.getBoundingClientRect() : null;
+      const lift = r && r.width > 0 && r.height > 0 ? Math.max(0, Math.round((window.innerHeight || 0) - r.top + 10)) : 0;
+      const want = lift > 0 ? lift + 'px' : '';
+      if (box.style.bottom !== want) box.style.bottom = want;
     };
     const renderBar = () => {
       if (!box || !active) return;
       const shown = Math.max(1, Math.min(99, Math.floor(dispPct)));
       fillEl.classList.remove('is-indet');
       fillEl.style.width = Math.max(1, Math.min(99, dispPct)).toFixed(2) + '%';
-      metaEl.textContent = shown + '% · ' + fmtSec(lastElapsed);
+      const meta = shown + '% · ' + fmtSec(lastElapsed);
+      if (metaEl.textContent !== meta) metaEl.textContent = meta;
+      if (box.getAttribute('aria-valuenow') !== String(shown)) {
+        box.setAttribute('aria-valuenow', String(shown));
+        box.setAttribute('aria-valuetext', shown + ' percent');
+      }
     };
     const startSmooth = () => {
       if (smoothTimer) return;
@@ -4397,28 +4456,63 @@
           ceilPct = Math.max(ceilPct, 18);
         }
         lastElapsed = st && st.elapsed_s != null ? Number(st.elapsed_s) : lastElapsed;
-        titleEl.textContent = 'Importing ' + (name || (st && st.name) || 'project');
-        detailEl.textContent = (st && st.detail) ? st.detail : ((modeLabel || 'Converting') + '… (original file is only read)');
+        const title = 'Importing ' + (name || (st && st.name) || 'project');
+        if (titleEl.textContent !== title) { titleEl.textContent = title; box.setAttribute('aria-label', title); }
+        const detail = (st && st.detail) ? st.detail : ((modeLabel || 'Converting') + '… (original file is only read)');
+        if (detailEl.textContent !== detail) detailEl.textContent = detail;
+        box.classList.remove('is-waiting');
+        avoidBanner();
         renderBar();
+      },
+      /* a progress check did not get through (the app was busy, a 502): the bar stays and says so */
+      waiting(attempt, max) {
+        if (!box || !active) return;
+        box.classList.add('is-waiting');
+        const msg = 'Still importing… checking progress again (' + attempt + ' of ' + max + ')';
+        if (detailEl.textContent !== msg) detailEl.textContent = msg;
+        avoidBanner();
       },
       hide() {
         active = false;
         if (smoothTimer) { clearInterval(smoothTimer); smoothTimer = null; }
-        if (box) box.hidden = true;
+        if (box) { box.hidden = true; box.classList.remove('is-waiting'); }
       },
     };
   })();
 
   let _activeImportWatch = null;
+  /* One failed progress check (the app busy for a moment, an HTTP 502) used to hide the bar and report "Could not
+     import" while the import went on. Up to this many checks in a row may fail before giving up; each is tried
+     again after a slightly longer wait (1 s, 1.5 s, 2 s, 2.5 s, 3 s), and one good answer starts the count again. */
+  const IMPORT_POLL_MAX_ERRORS = 5;
+  HX._importPollMs = 1000;      /* tests shorten this */
   async function _watchImportJob(jobId, name, modeLabel, mode, initialSt) {
     if (_activeImportWatch) return _activeImportWatch;
     const run = (async () => {
       let st = initialSt || { state: 'running' };
       importProg.update(name, modeLabel, st);
       try {
+        let errors = 0;
         for (let i = 0; st.state === 'running' && i < 7200; i++) {
-          await new Promise((ok) => setTimeout(ok, 1000));
-          st = await HX.api.get('/api/daw/import?job=' + encodeURIComponent(jobId));
+          const base = Math.max(10, Number(HX._importPollMs) || 1000);
+          await new Promise((ok) => setTimeout(ok, base * (1 + 0.5 * Math.min(errors, 4))));
+          let next;
+          try {
+            next = await HX.api.get('/api/daw/import?job=' + encodeURIComponent(jobId));
+            if (!next || typeof next !== 'object' || typeof next.state !== 'string') throw new Error('the app did not say how the import is going');
+          } catch (err) {
+            /* a plain refusal (the job is unknown, the request is wrong) will not get better by asking again */
+            const code = err && Number(err.status);
+            if (code >= 400 && code < 500 && code !== 408 && code !== 429) throw err;
+            errors += 1;
+            if (errors > IMPORT_POLL_MAX_ERRORS) {
+              throw new Error('lost contact with the import after ' + errors + ' tries (' + (err && err.message ? err.message : err) + '). It may still be running: look in File → Import again in a moment.');
+            }
+            importProg.waiting(errors, IMPORT_POLL_MAX_ERRORS);
+            continue;
+          }
+          errors = 0;
+          st = next;
           if (st.state === 'running') importProg.update(name || st.name, modeLabel, st);
         }
       } finally {
@@ -5394,7 +5488,10 @@
       return;
     }
     if (HX.noEngineScreen()) return;
-    if (HX.modalOpen()) {
+    /* the chord picker is a small pop-over, not a dialog: Undo and Redo still reach the app while it is the only
+       thing open (chord_track.js keeps every other key to itself) */
+    const undoInChordPicker = mod && !e.altKey && e.key.toLowerCase() === 'z' && HX.onlyChordPickerOpen && HX.onlyChordPickerOpen();
+    if (HX.modalOpen() && !undoInChordPicker) {
       const openOverlay = (id) => {
         const el = typeof document.querySelector === 'function' ? document.querySelector('#' + id + ':not([hidden])') : HX.$('#' + id);
         return (el && !el.hidden) ? el : null;
@@ -5615,6 +5712,10 @@
     if (typeof orig === 'function') {
       HX[fnName] = function () {
         const res = orig.apply(this, arguments);
+        /* minimizing also ends the small pop-up placement (.ai-float), whose rule used to keep the Assistant on
+           screen after its minimize button was clicked. A floating window (.as-floating) keeps its place for when
+           the Assistant is shown again; the stylesheet hides it while minimized. */
+        if (fnName === 'toggleDock' && app.classList.contains('dock-min')) app.classList.remove('ai-float');
         if (HX.autoFitActiveView) HX.autoFitActiveView();
         return res;
       };
@@ -5717,16 +5818,100 @@
   /* the page starts on nothing: inside the app it looks for the engine (and says so if there is none); opened on its own
      (not served by the app) there is only the demo song, and it is labelled */
   /* Remote Support (Tier 1 Read-Only Diagnostics + Tier 2 Ed25519-Signed Hotfix Approval) */
+  /* One dialog at a time, and one small "Live Help" pill that stays on screen for as long as logs are being sent
+     to support, so nobody forgets a 24-hour session is on after closing the dialog. Clicking the pill opens the
+     dialog again. The pill sits in the status bar; on the start screen, which covers the status bar, it moves to
+     the bottom left corner. */
+  const support = { dlg: null, pill: null, last: null, watch: 0 };
+  const supportTimeLeft = (sec) => {
+    const s = Math.max(0, Number(sec) || 0);
+    if (s >= 3600) {
+      const hrs = Math.floor(s / 3600);
+      const mins = Math.floor((s % 3600) / 60);
+      return hrs + 'h ' + mins + 'm left';
+    }
+    return Math.max(1, Math.ceil(s / 60)) + 'm left';
+  };
+  const setTextIfNew = (el, txt) => { if (el.textContent !== txt) el.textContent = txt; };
+  function placeSupportPill() {
+    const pill = support.pill;
+    if (!pill) return;
+    const foot = HX.$('footer.status');
+    if (HX.mode === 'noengine' || !foot) {
+      if (pill.parentNode !== document.body) document.body.append(pill);
+      pill.classList.add('is-floating');
+    } else {
+      if (pill.parentNode !== foot) {
+        const before = HX.$('#engineStatus');
+        foot.insertBefore(pill, before && before.parentNode === foot ? before : null);
+      }
+      pill.classList.remove('is-floating');
+    }
+  }
+  function syncSupportPill() {
+    if (!window._hxSupportActive) {
+      if (support.pill) support.pill.hidden = true;
+      return;
+    }
+    if (!support.pill) {
+      support.pill = h('button.hx-livehelp-pill', {
+        id: 'hxLiveHelpPill', type: 'button',
+        onclick: () => HX.openRemoteSupportDialog(),
+      }, h('span.hx-livehelp-dot', { 'aria-hidden': 'true' }), h('span.hx-livehelp-txt', null, 'Live Help'));
+    }
+    placeSupportPill();
+    support.pill.hidden = false;
+    const st = support.last || {};
+    const left = Number(st.expires_in) > 0 ? ' (' + supportTimeLeft(st.expires_in) + ')' : '';
+    const tip = 'Live Help is on: logs and errors are being sent to support' + left + ' · click to open Live Help';
+    if (support.pill.getAttribute('title') !== tip) {
+      support.pill.setAttribute('title', tip);
+      support.pill.setAttribute('aria-label', tip);
+      support.pill.setAttribute('data-info', tip);
+    }
+  }
+  /* with the dialog closed nothing else asks the app whether the session is still on: look once a minute (or just
+     after it is due to end), so the pill goes away when a session runs out */
+  function scheduleSupportWatch() {
+    if (support.watch) { clearTimeout(support.watch); support.watch = 0; }
+    if (!window._hxSupportActive || support.dlg) return;
+    const left = support.last && Number(support.last.expires_in) > 0 ? Number(support.last.expires_in) : 60;
+    support.watch = setTimeout(() => {
+      support.watch = 0;
+      HX.api.get('/api/daw/support').then(setSupportState).catch(() => scheduleSupportWatch());
+    }, Math.min(60000, Math.max(5000, left * 1000 + 1500)));
+  }
+  function setSupportState(st) {
+    if (!st || typeof st.active !== 'boolean') return;
+    window._hxSupportActive = st.active;
+    support.last = st;
+    syncSupportPill();
+    scheduleSupportWatch();
+  }
+  HX.on('mode', placeSupportPill);
+
   HX.openRemoteSupportDialog = function () {
     if (!HX.api || !HX.api.inApp) {
       HX.toast('Remote Support requires the HypnoDAW desktop app.', 4000);
-      return;
+      return null;
     }
-    const ov = h('div.overlay.hx-open-ov', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Remote Support' });
-    const bodyEl = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '8px' } });
-    const statusEl = h('div', { style: { fontSize: '12px', color: 'var(--tx1)' } });
+    /* already open (the Help menu and the Live Help pill both lead here): bring that one forward, never a second
+       dialog with a second 4-second check behind it */
+    if (support.dlg) {
+      if (support.dlg.ov.isConnected) { support.dlg.focus(); return support.dlg.ov; }
+      support.dlg.close();
+    }
+    const ov = h('div.overlay.hx-open-ov.hx-support-ov', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Remote Support' });
+    const statusEl = h('div.hx-support-status', { role: 'status', 'aria-live': 'polite', style: { fontSize: '12px', color: 'var(--tx1)' } });
+    const prevFocus = document.activeElement;
     let pollTimer = null;
     let closed = false;
+    let polling = false;
+    let actionErr = '';
+    let curCode = '';
+    let hotfixSig = null;
+    let backupSig = null;
+    let wasActive = null;
 
     const close = () => {
       if (closed) return;
@@ -5734,149 +5919,199 @@
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       ov.remove();
       document.removeEventListener('keydown', onKey, true);
+      if (support.dlg && support.dlg.ov === ov) support.dlg = null;
+      scheduleSupportWatch();
+      try { if (prevFocus && prevFocus.isConnected && prevFocus.focus) prevFocus.focus(); } catch (e) {}
     };
-    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'Tab') trapTab(dlg, e);
+    };
 
-    const callSupport = async (action, extra) => {
+    /* `quiet`: the 4-second check, which must not clear a message about something the person just did */
+    const callSupport = async (action, extra, quiet) => {
+      if (!quiet) actionErr = '';
       try {
         const res = await HX.api.post('/api/daw/support', { action, ...(extra || {}) });
-        if (res && typeof res.active === 'boolean') window._hxSupportActive = res.active;
         render(res);
         return res;
       } catch (e) {
-        statusEl.textContent = 'Error: ' + (e && e.message ? e.message : e);
+        const msg = 'Error: ' + (e && e.message ? e.message : e);
+        if (!quiet) actionErr = msg;
+        if (!closed) setTextIfNew(statusEl, msg);
+        if (e && e.body && typeof e.body.active === 'boolean') setSupportState(e.body);
         return null;
       }
     };
+    const poll = async () => {
+      if (closed || polling || document.hidden) return;
+      polling = true;
+      try { await callSupport('poll', null, true); } finally { polling = false; }
+    };
 
-    const fmtLeft = (sec) => {
-      const s = Math.max(0, Number(sec) || 0);
-      if (s >= 3600) {
-        const hrs = Math.floor(s / 3600);
-        const mins = Math.floor((s % 3600) / 60);
-        return hrs + 'h ' + mins + 'm left';
+    /* Every part of the dialog is built once and then only updated. The 4-second check used to rebuild all of it,
+       which threw away a half-typed bug note and took the cursor out of the box. */
+    const codeLabel = h('div', { style: { fontSize: '11px', color: 'var(--tx2)', textTransform: 'uppercase', letterSpacing: '0.08em' } });
+    const codeVal = h('div', { style: { fontSize: '22px', fontWeight: '700', fontFamily: 'var(--mono)', letterSpacing: '0.08em', color: 'var(--tx0)' } });
+    const codeBox = h('div', {
+      style: {
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px',
+        padding: '12px 14px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--acc)',
+      },
+    },
+      h('div', null, codeLabel, codeVal),
+      h('button.btn.sm', {
+        type: 'button',
+        onclick: () => {
+          try { navigator.clipboard.writeText(curCode); HX.toast('Copied support code', 1800); } catch (e) {}
+        },
+      }, 'Copy'));
+    const hotfixSlot = h('div');
+    const hintEl = h('div', { style: { fontSize: '12px', color: 'var(--tx2)' } });
+
+    let sending = false;
+    const sendBug = async () => {
+      const note = String(bugInput.value || '').trim();
+      if (!note || sending) return;
+      sending = true;
+      sendBtn.disabled = true;
+      const res = await callSupport('bug', { message: note });
+      sending = false;
+      sendBtn.disabled = false;
+      if (closed) return;
+      if (res) {
+        /* only the note that was sent is cleared: anything typed while it was on its way stays */
+        if (String(bugInput.value || '').trim() === note) bugInput.value = '';
+        HX.toast('Bug note sent to support', 2500);
       }
-      return Math.max(1, Math.ceil(s / 60)) + 'm left';
+      /* not sent: the note stays in the box and the reason is under the dialog */
+    };
+    const bugInput = h('input.hx-support-note', {
+      type: 'text', placeholder: 'Describe a bug to stream directly with logs…',
+      'aria-label': 'Bug note for support (Enter sends it)', autocomplete: 'off', spellcheck: 'true',
+      style: { flex: '1', minWidth: '0' },
+      onkeydown: (e) => {
+        if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          sendBug();
+        }
+      },
+    });
+    const sendBtn = h('button.btn.sm.hx-support-send', { type: 'button', onclick: sendBug }, 'Send Bug Note');
+    const activeBox = h('div.hx-support-active', { hidden: true, style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+      codeBox, hotfixSlot, hintEl,
+      h('div.row', null, bugInput, sendBtn),
+      h('div.row', null,
+        h('button.btn.sm', { type: 'button', onclick: () => callSupport('refresh') }, 'Refresh Diagnostics'),
+        h('button.btn.sm', { type: 'button', onclick: () => callSupport('poll') }, 'Check Hotfix'),
+        h('button.btn.sm', { type: 'button', onclick: () => callSupport('close') }, 'Disconnect & Wipe')));
+    const start24 = h('button.btn.primary', { type: 'button', onclick: () => callSupport('open', { mode: '24h' }) }, 'Start 24-Hr Live Help');
+    const startBox = h('div.hx-support-start', { hidden: true, style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+      h('div', { style: { fontSize: '12px', color: 'var(--tx1)', lineHeight: '1.45' } },
+        'Share a support code so Dr. Trance can livestream secret-scrubbed logs, import progress & bug reports and optionally send an Ed25519-signed hotfix that only applies when you click Approve.'),
+      h('div.row', null,
+        start24,
+        h('button.btn', { type: 'button', onclick: () => callSupport('open', { mode: '15m' }) }, 'Start 15-Min Session')));
+    const backupSlot = h('div');
+    const bodyEl = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '8px' } }, activeBox, startBox, backupSlot);
+
+    const hotfixCard = (pf) => {
+      const fileNames = (pf.files || []).map((f) => f.path).join(', ');
+      return h('div', {
+        style: { padding: '12px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid #2ef2a4' },
+      },
+        h('div', { style: { fontWeight: '600', color: '#2ef2a4', marginBottom: '4px' } }, 'Verified Signed Hotfix Ready'),
+        h('div', { style: { fontSize: '13px', color: 'var(--tx0)', marginBottom: '6px' } }, pf.summary || 'Support hotfix'),
+        h('div', { style: { fontSize: '11px', fontFamily: 'var(--mono)', color: 'var(--tx2)', marginBottom: '10px' } }, 'Files: ' + fileNames),
+        h('div.row', null,
+          h('button.btn.primary.sm', {
+            type: 'button',
+            onclick: async () => {
+              const applied = await callSupport('apply');
+              if (applied && applied.ok) {
+                HX.toast('Hotfix applied! Quit (⌘Q) and reopen HypnoDAW to load it.', 8000);
+              }
+            },
+          }, 'Apply Hotfix'),
+          h('button.btn.sm', { type: 'button', onclick: () => callSupport('decline') }, 'Decline')));
     };
 
     const render = (st) => {
-      if (closed || !st) return;
-      window._hxSupportActive = !!st.active;
-      bodyEl.replaceChildren();
-      statusEl.textContent = st.error ? ('Note: ' + st.error) : '';
+      if (!st) return;
+      setSupportState(st);
+      if (closed) return;
+      const active = !!st.active;
+      setTextIfNew(statusEl, actionErr || (st.error ? ('Note: ' + st.error) : ''));
+      activeBox.hidden = !active;
+      startBox.hidden = active;
 
-      if (st.active) {
-        const modeTag = st.mode === '24h' ? '24h Live Help · ' : '';
-        const codeBox = h('div', {
-          style: {
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px',
-            padding: '12px 14px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--acc)',
-          },
-        },
-          h('div', null,
-            h('div', { style: { fontSize: '11px', color: 'var(--tx2)', textTransform: 'uppercase', letterSpacing: '0.08em' } }, modeTag + 'Support Code (' + fmtLeft(st.expires_in) + ')'),
-            h('div', { style: { fontSize: '22px', fontWeight: '700', fontFamily: 'var(--mono)', letterSpacing: '0.08em', color: 'var(--tx0)' } }, st.display_code || st.code)),
-          h('button.btn.sm', {
-            type: 'button',
-            onclick: () => {
-              try { navigator.clipboard.writeText(st.display_code || st.code); HX.toast('Copied support code', 1800); } catch (e) {}
-            },
-          }, 'Copy'));
-        bodyEl.append(codeBox);
-
-        if (st.pending_hotfix) {
-          const pf = st.pending_hotfix;
-          const fileNames = (pf.files || []).map((f) => f.path).join(', ');
-          const patchCard = h('div', {
-            style: { padding: '12px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid #2ef2a4' },
-          },
-            h('div', { style: { fontWeight: '600', color: '#2ef2a4', marginBottom: '4px' } }, 'Verified Signed Hotfix Ready'),
-            h('div', { style: { fontSize: '13px', color: 'var(--tx0)', marginBottom: '6px' } }, pf.summary || 'Support hotfix'),
-            h('div', { style: { fontSize: '11px', fontFamily: 'var(--mono)', color: 'var(--tx2)', marginBottom: '10px' } }, 'Files: ' + fileNames),
-            h('div.row', null,
-              h('button.btn.primary.sm', {
-                type: 'button',
-                onclick: async () => {
-                  const applied = await callSupport('apply');
-                  if (applied && applied.ok) {
-                    HX.toast('Hotfix applied! Quit (⌘Q) and reopen HypnoDAW to load it.', 8000);
-                  }
-                },
-              }, 'Apply Hotfix'),
-              h('button.btn.sm', { type: 'button', onclick: () => callSupport('decline') }, 'Decline')));
-          bodyEl.append(patchCard);
-        } else {
-          bodyEl.append(h('div', { style: { fontSize: '12px', color: 'var(--tx2)' } },
-            st.mode === '24h'
-              ? '24-hour Live Help active: auto-streaming sanitized logs, import progress & UI errors (persists across restarts until you Disconnect).'
-              : 'Diagnostics & live logs streaming (read-only). Checking for verified hotfixes every 4s…'));
+      if (active) {
+        curCode = String(st.display_code || st.code || '');
+        setTextIfNew(codeLabel, (st.mode === '24h' ? '24h Live Help · ' : '') + 'Support Code (' + supportTimeLeft(st.expires_in) + ')');
+        setTextIfNew(codeVal, curCode);
+        const pf = st.pending_hotfix || null;
+        const sig = pf ? JSON.stringify([pf.summary || '', (pf.files || []).map((f) => f.path)]) : '';
+        if (sig !== hotfixSig) {      /* the Apply / Decline card is rebuilt only when the hotfix on offer changes */
+          hotfixSig = sig;
+          hotfixSlot.replaceChildren(...(pf ? [hotfixCard(pf)] : []));
         }
-
-        const bugInput = h('input', {
-          type: 'text', placeholder: 'Describe a bug to stream directly with logs…',
-          style: { flex: '1', minWidth: '0' },
-        });
-        bodyEl.append(h('div.row', null,
-          bugInput,
-          h('button.btn.sm', {
-            type: 'button',
-            onclick: async () => {
-              const note = String(bugInput.value || '').trim();
-              if (!note) return;
-              bugInput.value = '';
-              await callSupport('bug', { message: note });
-              HX.toast('Bug report streamed to support', 2500);
-            },
-          }, 'Send Bug Note')));
-
-        bodyEl.append(h('div.row', null,
-          h('button.btn.sm', { type: 'button', onclick: () => callSupport('refresh') }, 'Refresh Diagnostics'),
-          h('button.btn.sm', { type: 'button', onclick: () => callSupport('poll') }, 'Check Hotfix'),
-          h('button.btn.sm', { type: 'button', onclick: () => callSupport('close') }, 'Disconnect & Wipe')));
-
-        if (!pollTimer) {
-          pollTimer = setInterval(() => { if (!closed) callSupport('poll'); }, 4000);
-        }
+        hintEl.hidden = !!pf;
+        setTextIfNew(hintEl, st.mode === '24h'
+          ? '24-hour Live Help active: auto-streaming sanitized logs, import progress & UI errors (persists across restarts until you Disconnect).'
+          : 'Diagnostics & live logs streaming (read-only). Checking for verified hotfixes every 4s…');
+        if (!pollTimer) pollTimer = setInterval(poll, 4000);
       } else {
         if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-        bodyEl.append(
-          h('div', { style: { fontSize: '12px', color: 'var(--tx1)', lineHeight: '1.45' } },
-            'Share a support code so Dr. Trance can livestream secret-scrubbed logs, import progress & bug reports and optionally send an Ed25519-signed hotfix that only applies when you click Approve.'),
-          h('div.row', null,
-            h('button.btn.primary', { type: 'button', onclick: () => callSupport('open', { mode: '24h' }) }, 'Start 24-Hr Live Help'),
-            h('button.btn', { type: 'button', onclick: () => callSupport('open', { mode: '15m' }) }, 'Start 15-Min Session')));
+        if (hotfixSig) { hotfixSig = null; hotfixSlot.replaceChildren(); }
       }
 
-      if (st.has_backup && st.latest_backup) {
-        bodyEl.append(h('div', { style: { marginTop: '6px', paddingTop: '8px', borderTop: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
-          h('span', { style: { fontSize: '11px', color: 'var(--tx2)' } }, 'Last hotfix: ' + (st.latest_backup.summary || st.latest_backup.id)),
+      const bk = st.has_backup && st.latest_backup ? st.latest_backup : null;
+      const bsig = bk ? String(bk.summary || bk.id || '') : '';
+      if (bsig !== backupSig) {
+        backupSig = bsig;
+        backupSlot.replaceChildren(...(bk ? [h('div', { style: { marginTop: '6px', paddingTop: '8px', borderTop: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
+          h('span', { style: { fontSize: '11px', color: 'var(--tx2)' } }, 'Last hotfix: ' + bsig),
           h('button.btn.sm', {
             type: 'button',
             onclick: async () => {
               const rev = await callSupport('revert');
               if (rev && rev.ok) HX.toast('Reverted last hotfix. Quit (⌘Q) and reopen HypnoDAW.', 7000);
             },
-          }, 'Revert Last Hotfix')));
+          }, 'Revert Last Hotfix'))] : []));
+      }
+
+      /* starting or ending a session hides the buttons that were in use: keep the keyboard inside the dialog */
+      if (wasActive !== active) {
+        const a = document.activeElement;
+        /* the button just pressed (Start…, Disconnect) is inside the half that is now hidden: the browser is about
+           to drop its focus to the page, so that counts as "not in the dialog" */
+        const inDlg = !!a && dlg.contains(a) && !(active ? startBox : activeBox).contains(a);
+        if (wasActive === null ? (a === closeBtn) : !inDlg) (active ? bugInput : start24).focus();
+        wasActive = active;
       }
     };
 
+    const closeBtn = h('button.btn', { type: 'button', onclick: close }, 'Close');
     const dlg = h('div.confirm.hx-open-dlg', null,
       h('h3', null, 'Remote Support'),
       bodyEl,
       statusEl,
-      h('div.row.hx-open-foot', null, h('button.btn', { type: 'button', onclick: close }, 'Close')));
+      h('div.row.hx-open-foot', null, closeBtn));
     ov.append(dlg);
     ov.addEventListener('pointerdown', (e) => { if (e.target === ov) close(); });
     document.body.append(ov);
     document.addEventListener('keydown', onKey, true);
-    HX.api.get('/api/daw/support').then(render).catch((e) => { statusEl.textContent = String(e && e.message || e); });
+    support.dlg = { ov, close, focus: () => { const a = document.activeElement; if (!(a && dlg.contains(a))) (wasActive ? bugInput : closeBtn).focus(); } };
+    if (support.watch) { clearTimeout(support.watch); support.watch = 0; }
+    closeBtn.focus();
+    HX.api.get('/api/daw/support').then(render).catch((e) => { setTextIfNew(statusEl, String(e && e.message || e)); });
+    return ov;
   };
 
   /* Auto-resume 24h Live Help session across restarts & stream uncaught browser errors while active */
   if (HX.api && HX.api.inApp) {
-    HX.api.get('/api/daw/support').then((st) => {
-      if (st && st.active) window._hxSupportActive = true;
-    }).catch(() => {});
+    HX.api.get('/api/daw/support').then(setSupportState).catch(() => {});
     const sendUiErr = (source, msg) => {
       if (!window._hxSupportActive) return;
       HX.api.post('/api/daw/support', { action: 'event', level: 'error', source, message: String(msg || '').slice(0, 800) }).catch(() => {});

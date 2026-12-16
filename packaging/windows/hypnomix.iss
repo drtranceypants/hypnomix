@@ -41,6 +41,10 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=force
 RestartApplications=no
+#if Edition == "daw"
+; the [Registry] section below names HypnoDAW as the program for .ardour sessions: Explorer is told to look again
+ChangesAssociations=yes
+#endif
 #ifdef SIGN
 SignTool=signtool
 SignedUninstaller=yes
@@ -66,6 +70,20 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Name: "{group}\{#AppBrand}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\hypnomix.ico"
 Name: "{group}\Quit {#AppBrand}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"" --stop"; WorkingDir: "{app}"; IconFilename: "{app}\hypnomix.ico"
 Name: "{userdesktop}\{#AppBrand}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\launcher.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\hypnomix.ico"; Tasks: desktopicon
+
+[Registry]
+; HypnoDAW opens its sessions (.ardour) from Explorer: a double-click, "Open with" and a file dropped on the shortcut all
+; start launcher.pyw with the file's path ("%1"), which opens that session (the Mac app does the same in
+; application(_:open:)). Per-user keys (HKCU\Software\Classes), because the installer never asks for administrator
+; rights (PrivilegesRequired=lowest). The plug-in suite's installer has no engine, so it registers nothing.
+#if Edition == "daw"
+Root: HKCU; Subkey: "Software\Classes\.ardour"; ValueType: string; ValueName: ""; ValueData: "HypnoDAW.Session"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.ardour\OpenWithProgids"; ValueType: string; ValueName: "HypnoDAW.Session"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\HypnoDAW.Session"; ValueType: string; ValueName: ""; ValueData: "HypnoDAW Session"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\HypnoDAW.Session\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\hypnomix.ico,0"
+Root: HKCU; Subkey: "Software\Classes\HypnoDAW.Session\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "HypnoDAW"
+Root: HKCU; Subkey: "Software\Classes\HypnoDAW.Session\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\python\pythonw.exe"" ""{app}\launcher.pyw"" ""%1"""
+#endif
 
 [Run]
 Filename: "{app}\python\python.exe"; Parameters: "-m hypnomix.cli install"; StatusMsg: "Setting up Ableton Live…"; Flags: runhidden; Tasks: live

@@ -1334,15 +1334,32 @@ html[data-emulator]:not([data-emulator="default"]) #browser .br-list {
   display: none !important;
 }
 
-/* On compact viewports, tuck secondary File/Edit/Create/View/Options/Help menus so
-   View Mode tabs + Layout + Tools + Save/Export + Quick buttons never clip */
-@media (max-width: 1520px) {
-  :root[data-emulator]:not([data-emulator="default"]) #appNav #editMenuWrap,
-  :root[data-emulator]:not([data-emulator="default"]) #appNav #createMenuWrap,
-  :root[data-emulator]:not([data-emulator="default"]) #appNav #viewMenuWrap,
-  :root[data-emulator]:not([data-emulator="default"]) #appNav #optionsMenuWrap,
-  :root[data-emulator]:not([data-emulator="default"]) #appNav #helpMenuWrap {
-    display: none !important;
+/* One clean row above every layout's own control bar, at every window size:
+   Settings · File ▾ · Edit ▾ · Layout ▾ · Tools ▾ · Help ▾ | the views the layout's own bar does not
+   already switch | ✦ Scan · Theme · Zoom | Assistant ▾ … More ▾ (Create, View, Options and the HypnoMix
+   pages). emulator.js moves Create / View / Options into the More ▾ folder; until it has, they stay hidden. */
+:root[data-emulator]:not([data-emulator="default"]) #appbarActions > #createMenuWrap,
+:root[data-emulator]:not([data-emulator="default"]) #appbarActions > #viewMenuWrap,
+:root[data-emulator]:not([data-emulator="default"]) #appbarActions > #optionsMenuWrap {
+  display: none !important;
+}
+/* Save and Export are already in File ▾ (and on ⌘S / ⇧⌘R): no second copy on the bar */
+:root[data-emulator]:not([data-emulator="default"]) #appbarActions > .appbar-sep,
+:root[data-emulator]:not([data-emulator="default"]) #appbarActions > #btnQuickSave,
+:root[data-emulator]:not([data-emulator="default"]) #appbarActions > #btnQuickExport {
+  display: none !important;
+}
+/* A view the layout's own control bar already switches (emulator.js marks it) */
+:root[data-emulator]:not([data-emulator="default"]) #emuViewTabs button[data-emu-owned] {
+  display: none !important;
+}
+/* Narrow windows: the HypnoDAW logo stays, its word mark makes room for the menus */
+@media (max-width: 1100px) {
+  :root[data-emulator]:not([data-emulator="default"]) #appNav .appbar-brand {
+    font-size: 0;
+    gap: 0;
+    letter-spacing: 0;
+    margin-right: 4px;
   }
 }
 
@@ -1370,6 +1387,17 @@ html[data-emulator]:not([data-emulator="default"]) #browser .br-list {
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+}
+
+:root[data-emulator]:not([data-emulator="default"]) .emu-view-tabs button,
+:root[data-emulator]:not([data-emulator="default"]) .emu-quick-btns .appbar-link {
+  transition: background-color .12s ease, color .12s ease;
+}
+
+:root[data-emulator]:not([data-emulator="default"]) .emu-view-tabs button:focus-visible,
+:root[data-emulator]:not([data-emulator="default"]) .emu-quick-btns .appbar-link:focus-visible {
+  outline: 2px solid var(--acc, #f39c12);
+  outline-offset: -2px;
 }
 
 :root[data-emulator]:not([data-emulator="default"]) .emu-view-tabs button:hover {

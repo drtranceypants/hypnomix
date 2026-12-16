@@ -567,25 +567,23 @@
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-/* ── 6. 8-Slot Loop Deck Grid (2 Rows × 4 Columns) ── */
+/* ── 6. 8-Slot Loop Deck Grid (2 Rows × 4 Columns when there is room) ──
+   The column count follows the deck's own width, not the window's: with the Library and
+   Inspector open the deck is far narrower than the window, and four columns squeezed the
+   cards until Undo and Mute were cut short. Each card now keeps at least 220px, so the deck
+   steps down to 3, 2, then 1 column as it narrows, and never goes past 4 on a wide screen
+   (a card is never narrower than a quarter of the deck). 220px still gives four columns on a
+   1280px-wide laptop with the Library open, so both rows of loops keep fitting the screen
+   there. Plain grid sizing, so it behaves the same in Safari 15 (macOS 12), current Safari
+   and Chromium — no container queries.
+   The 30px is the three gaps between four columns; the half pixel keeps four quarter-width
+   columns from rounding up past the deck's width and dropping to three. */
 .lp-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(max(min(220px, 100%), calc((100% - 30px) / 4 - 0.5px)), 1fr));
   grid-auto-rows: minmax(205px, auto);
   gap: 10px;
   flex: 0 0 auto;
-}
-
-@media (max-width: 1024px) {
-  .lp-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 560px) {
-  .lp-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* ── 7. Individual Anodized Loop Channel Card ── */
@@ -834,14 +832,16 @@
   .lp-slot-name { letter-spacing: 0.04em; }
   .lp-pad-badge { padding: 1.5px 4px; }
 }
-/* Very narrow cards (1280px with Library open): the layer count already shows in the wheel hub ("4B · L0") */
+/* Very narrow cards: the layer count already shows in the wheel hub ("4B · L0") */
 .lp-grid > .lp-card { container-type: inline-size; container-name: lp-card; }
 @container lp-card (max-width: 245px) {
   .lp-card-badges .lp-layer-badge { display: none; }
 }
-/* Safari 15 has no container queries: hide the layer badge on narrow windows instead (the hub still shows it) */
+/* Safari 15 has no container queries: hide the layer badge by window width instead (the hub still shows it).
+   Up to 1600px wide a four-column deck with the Library and Inspector both open still has cards this narrow,
+   and with the badge left in, the state pill was pushed out past the card's edge. */
 @supports not (container-type: inline-size) {
-  @media (max-width: 1360px) {
+  @media (max-width: 1600px) {
     .lp-card-badges .lp-layer-badge { display: none; }
   }
 }
@@ -954,11 +954,23 @@
   border-color: rgba(248, 162, 42, 0.72);
 }
 
-/* ── 10. Per-Slot Performance Controls (Undo / Mute / Solo / Rev / Speed / Clr) ── */
+/* ── 10. Per-Slot Performance Controls (Undo / Mute / Solo / Rev / Speed / Clr) ──
+   Six equal columns cut "Undo" and "Mute" short on a narrow card. The row is now a wrapping
+   flex row: every button is at least as wide as its own label, spare width is still shared
+   equally (a roomy card looks the same as before), and if a card is ever too narrow for all
+   six the last buttons move to a second line instead of being cut. No container queries, so
+   Safari 15 gets the same result. */
 .lp-ctl-row {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 3px;
+  min-width: 0;
+}
+
+.lp-ctl-row > .lp-ctl-btn {
+  flex: 1 1 0;
+  min-width: -webkit-max-content;
+  min-width: max-content;
 }
 
 .lp-ctl-btn {

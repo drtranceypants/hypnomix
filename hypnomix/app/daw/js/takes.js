@@ -268,6 +268,13 @@
 
   T.info = (hit) => hit.row.take.name + ' · drag across it to comp that range onto ' + hit.row.t.name + ' (⌘ = no snap) · one undo step';
 
+  /* the shortest comp: room for both crossfades, in beats (a tempo not read yet counts as 120: never NaN, so a click
+     is never taken for a zero-length comp) */
+  const minCompBeats = () => {
+    const bpm = Number(S.session && S.session.tempo);
+    return ((2 * XFADE_MS) / 1000) * ((Number.isFinite(bpm) && bpm > 0 ? bpm : 120) / 60);
+  };
+
   /* drag across a take lane → comp [b0, b1) */
   T.pointerDown = function (e, hit, g) {
     const { rect, B, snap, lanesWrap } = g;
@@ -284,7 +291,7 @@
       const d = T.drag; T.drag = null; HX.arrange.dirty = true;
       if (!d) return;
       const a = Math.min(d.b0, d.b1), b = Math.max(d.b0, d.b1);
-      if (b - a < (2 * XFADE_MS) / 1000 / (60 / S.session.tempo)) return HX.locate(a);   // a click: the playhead
+      if (b - a < minCompBeats()) return HX.locate(a);   // a click: the playhead
       T.comp(t, k, a, b);
     };
     lanesWrap.addEventListener('pointermove', mv); lanesWrap.addEventListener('pointerup', up); lanesWrap.addEventListener('pointercancel', up);
@@ -303,7 +310,7 @@
     const yes = await HX.dialog({ title: 'Comp from take ' + k.n, body, cancel: false, buttons: [{ label: 'Cancel', value: false, focus: true }, { label: 'Comp', value: true, kind: 'primary' }] });
     if (!yes) return null;
     const a = (parseFloat(from.value) - 1) * 4, b = (parseFloat(to.value) - 1) * 4;
-    if (!isFinite(a) || !isFinite(b) || a < 0 || b - a < (2 * XFADE_MS) / 1000 / (60 / S.session.tempo)) { HX.toast('Not comped: give a start bar and a later end bar', 3600); return null; }
+    if (!isFinite(a) || !isFinite(b) || a < 0 || b - a < minCompBeats()) { HX.toast('Not comped: give a start bar and a later end bar', 3600); return null; }
     return T.comp(t, k, a, b);
   };
 
@@ -427,6 +434,7 @@
       const t = HX.track(id); if (!t || !t.real || (t.kind !== 'audio' && t.kind !== 'midi') || t.isReturn || t.isMaster) continue;
       let r;
       try { r = await HX.mcp.call('take_list', { track_id: id, include_regions: true }, { quiet: true }); } catch (e) { continue; }
+      if (!r || typeof r !== 'object') continue;   /* an empty reply: keep what we had (r.comp threw and stopped every later track) */
       const old = T.data[id];
       const comp = (r.comp && r.comp.regions) || [];
       const takes = (r.takes || []).map((p) => {

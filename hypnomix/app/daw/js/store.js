@@ -158,11 +158,58 @@
     };
     return { track: t, clip: proxy };
   }
+  /* clip id → [list, track index, clip index]. Like the track map above, an answer is always read back from the session's
+     own arrays and checked by id, so a clip that was moved, split, re-ordered or deleted (or a track that went away) can
+     never be handed out stale: a position that no longer holds that id falls back to one plain scan, and a scan that
+     finds the clip somewhere else rebuilds the map. Hovering and dragging (HX.findClip on every pointer move) used to
+     walk every clip of every track and copy the track list each time. */
+  let clipIdxMap = new Map();
+  let clipIdxSess = null;
+  const CLIP_LISTS = ['tracks', 'returns'];
+  const trackOfList = (sess, li, ti) => (li === 2 ? sess.master : (sess[CLIP_LISTS[li]] || [])[ti]);
+  const clipAt = (sess, e, id) => {
+    const t = trackOfList(sess, e[0], e[1]);
+    const c = t && Array.isArray(t.clips) ? t.clips[e[2]] : null;
+    return c && c.id === id ? { track: t, clip: c } : null;
+  };
+  function rebuildClipIdx(sess) {
+    clipIdxMap = new Map();
+    clipIdxSess = sess;
+    const add = (t, li, ti) => {
+      const cs = t && t.clips;
+      if (!Array.isArray(cs)) return;
+      for (let ci = 0; ci < cs.length; ci++) { const c = cs[ci]; if (c && !clipIdxMap.has(c.id)) clipIdxMap.set(c.id, [li, ti, ci]); }
+    };
+    for (let li = 0; li < 2; li++) { const arr = sess[CLIP_LISTS[li]] || []; for (let ti = 0; ti < arr.length; ti++) add(arr[ti], li, ti); }
+    add(sess.master, 2, 0);
+  }
+  function scanClip(sess, clipId) {
+    for (let li = 0; li < 3; li++) {
+      const arr = li === 2 ? [sess.master] : (sess[CLIP_LISTS[li]] || []);
+      for (let ti = 0; ti < arr.length; ti++) {
+        const t = arr[ti], cs = t && t.clips;
+        if (!Array.isArray(cs)) continue;
+        for (let ci = 0; ci < cs.length; ci++) if (cs[ci] && cs[ci].id === clipId) return { track: t, clip: cs[ci] };
+      }
+    }
+    return null;
+  }
   HX.findClip = (clipId) => {
     if (typeof clipId === 'string' && clipId.startsWith('cue:')) return findCueClip(clipId);
-    for (const t of HX.allTracks()) { const c = (t.clips || []).find((c) => c.id === clipId); if (c) return { track: t, clip: c }; }
+    const sess = S.session;
+    if (sess) {
+      if (clipIdxSess === sess) {
+        const e = clipIdxMap.get(clipId);
+        const hit = e && clipAt(sess, e, clipId);
+        if (hit) return hit;
+      }
+      const found = scanClip(sess, clipId);                  // a miss is never trusted: the map may simply be behind
+      if (found) { rebuildClipIdx(sess); return found; }
+    }
     return (HX.takes && HX.takes.findClip(clipId)) || null;   // a region on a take lane (js/takes.js)
   };
+  HX.findClip._invalidate = () => { clipIdxSess = null; };
+  HX.on('session', () => { clipIdxSess = null; });
   HX.trackByName = (name) => HX.allTracks().find((t) => t.name.toLowerCase() === String(name).toLowerCase());
   HX.beatsToSec = (b) => (b * 60) / S.session.tempo;
   HX.secToBeats = (s) => (s * S.session.tempo) / 60;

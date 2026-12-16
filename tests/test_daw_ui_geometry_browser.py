@@ -149,6 +149,38 @@ class DawUiGeometryStaticInvariants(unittest.TestCase):
             self.assertIsInstance(res, list)
             self.assertEqual(res, [])
 
+    def test_wave2_lane1_start_screen_minimize_and_modal_rules(self) -> None:
+        """Source guards for the start-screen button, the Assistant's minimize rules, the solo outline and the
+        dialogs that block page shortcuts. The real-browser checks below and in
+        tests/test_browser_chaos_and_perf_v170.py prove the behaviour; these catch a revert on a machine without a browser."""
+        import re
+        app_js = (DAW_DIR / "js" / "app.js").read_text(encoding="utf-8")
+        util_js = (DAW_DIR / "js" / "util.js").read_text(encoding="utf-8")
+        css = APP_CSS.read_text(encoding="utf-8")
+        # no mkBtn call passes two classes with a space in one string again, and mkBtn itself turns spaces into dots
+        calls = re.findall(r"mkBtn\(\s*'(?:[^'\\]|\\.)*'\s*,\s*'([^']*)'", app_js)
+        self.assertGreater(len(calls), 8, "mkBtn calls not found: has the start screen moved?")
+        self.assertEqual([c for c in calls if re.search(r"\s", c)], [], "a mkBtn class list written with a space")
+        self.assertIn("'primary.noeng-hero-btn'", app_js)
+        mk = app_js[app_js.index("const mkBtn = "):app_js.index("const mkBtn = ") + 400]
+        self.assertIn(r".split(/[\s.]+/)", mk)
+        # minimized wins over both window modes of the Assistant
+        self.assertIn(".app.dock-min .assistant { display: none !important; }", css)
+        self.assertIn(".app.ai-float:not(.dock-min) .assistant {", css)
+        self.assertNotIn(".app.ai-float .assistant {", css)
+        self.assertIn('html #app[data-mode="noengine"].as-floating > .assistant', css)
+        self.assertIn("app.classList.remove('ai-float')", app_js[app_js.index("['toggleBottom', 'toggleDock'"):app_js.index("['toggleBottom', 'toggleDock'") + 900])
+        # a group with a soloed track inside it has a real rule, not only an inline style
+        self.assertRegex(css, r"\.tog\.s\.solo-inside:not\(\.on\)\s*\{[^}]*box-shadow:\s*inset 0 0 0 2px")
+        # Remote Support / Open Existing Session and the Chord Track's dialogs block the page's shortcuts
+        modal = util_js[util_js.index("const MODAL_SEL_NO_PICKER"):util_js.index("HX.onlyChordPickerOpen")]
+        for sel in (".hx-open-ov:not([hidden])", ".ct-dlg-back:not([hidden])", ".ct-pop:not([hidden])"):
+            self.assertIn(sel, modal)
+        # the import bar keeps going through failed progress checks, and is a progress bar to a screen reader
+        self.assertIn("IMPORT_POLL_MAX_ERRORS = 5", app_js)
+        self.assertIn("role: 'progressbar'", app_js)
+        self.assertIn("'aria-valuenow'", app_js)
+
     def test_color_mix_fallback_shim_is_in_the_page_head_before_the_app_scripts(self) -> None:
         """A color-mix() declaration that also holds var() is not dropped by Safari 15 when the sheet is read: it beats
         the fallback line, then fails. The head script takes those declarations out on such a browser."""
@@ -1248,6 +1280,166 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
         }
         return out;
     }"""
+
+    def test_wave2_lane1_builder_minimize_solo_outline_modals_and_zoom_sync(self) -> None:
+        """Chromium and WebKit on the page itself (the demo song):
+        the element builder reads a space as a dot; the Assistant's minimize button hides it docked, floating and
+        with the small pop-up placement (.ai-float) on at load; a group's "solo inside" outline comes from the
+        stylesheet; an open Remote Support / Chord Track dialog blocks page shortcuts; a size change made in one
+        window reaches another window without being cleared by the old size key."""
+        from playwright.sync_api import sync_playwright
+
+        seed = "try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}"
+        assistant_js = """() => {
+            const el = document.getElementById('assistant');
+            const cs = getComputedStyle(el), r = el.getBoundingClientRect();
+            return { display: cs.display, w: Math.round(r.width), h: Math.round(r.height), cls: document.getElementById('app').className };
+        }"""
+        with sync_playwright() as p:
+            launched = []
+            for eng_name in ("chromium", "webkit"):
+                try:
+                    browser = getattr(p, eng_name).launch(headless=True)
+                except Exception:
+                    if eng_name == "chromium":
+                        raise
+                    continue   # WebKit is optional on a machine without it
+                launched.append(eng_name)
+                try:
+                    # 1. minimize, in each window mode the Assistant can start in
+                    for mode in ("docked", "floating", "ai-float"):
+                        where = f"{eng_name} {mode}"
+                        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+                        page = ctx.new_page()
+                        extra = ""
+                        if mode == "floating":
+                            extra = "try { localStorage.setItem('hx.pref.asFloating', 'true'); } catch (e) {}"
+                        elif mode == "ai-float":
+                            extra = "document.addEventListener('DOMContentLoaded', () => document.getElementById('app').classList.add('ai-float'));"
+                        page.add_init_script(seed + extra)
+                        page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                        page.wait_for_function("() => window.HX && HX.toggleDock && document.getElementById('asMinBtn')", timeout=15000)
+                        page.wait_for_timeout(700)
+                        page.evaluate("() => document.querySelectorAll('.tour-offer, .tour-nudge, .toast').forEach(e => e.remove())")
+                        before = page.evaluate(assistant_js)
+                        self.assertEqual(before["display"], "flex", f"{where}: the Assistant should start shown: {before}")
+                        self.assertGreater(before["w"] * before["h"], 10000, f"{where}: {before}")
+                        if mode == "floating":
+                            self.assertIn("as-floating", before["cls"].split(), where)
+                        if mode == "ai-float":
+                            self.assertIn("ai-float", before["cls"].split(), where)
+                        page.locator("#asMinBtn").click(timeout=5000)      # a real click: fails if something covers the button
+                        page.wait_for_timeout(250)
+                        after = page.evaluate(assistant_js)
+                        self.assertEqual(after["display"], "none", f"{where}: the minimize button left the Assistant on screen: {after}")
+                        self.assertEqual((after["w"], after["h"]), (0, 0), where)
+                        self.assertIn("dock-min", after["cls"].split(), where)
+                        self.assertNotIn("ai-float", after["cls"].split(), f"{where}: minimizing must end the pop-up placement")
+                        # and it comes back
+                        page.evaluate("() => HX.toggleDock()")
+                        page.wait_for_timeout(250)
+                        back = page.evaluate(assistant_js)
+                        self.assertEqual(back["display"], "flex", f"{where}: the Assistant did not come back: {back}")
+                        self.assertGreater(back["w"] * back["h"], 10000, f"{where}: {back}")
+                        if mode == "floating":
+                            self.assertIn("as-floating", back["cls"].split(), f"{where}: a floating window should come back floating")
+                        ctx.close()
+
+                    ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+                    page = ctx.new_page()
+                    page.add_init_script(seed)
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && HX.setUiZoomPct && HX.modalOpen && document.getElementById('assistant')", timeout=15000)
+                    page.wait_for_timeout(400)
+
+                    # 2. the element builder: a space where a dot was meant still gives the element and its classes
+                    built = page.evaluate("""() => {
+                        const a = HX.h('button.btn.primary noeng-hero-btn', { type: 'button' }, 'x');
+                        const b = HX.h('button.btn.primary.noeng-hero-btn', { type: 'button' }, 'x');
+                        const c = HX.h('span.one  two#three');
+                        return { a: [a.tagName, Array.from(a.classList)], b: [b.tagName, Array.from(b.classList)], c: [c.tagName, Array.from(c.classList), c.id] };
+                    }""")
+                    self.assertEqual(built["a"], ["BUTTON", ["btn", "primary", "noeng-hero-btn"]], eng_name)
+                    self.assertEqual(built["a"], built["b"], eng_name)
+                    self.assertEqual(built["c"], ["SPAN", ["one", "two"], "three"], eng_name)
+
+                    # 3. "a track inside this group is soloed": outlined by the stylesheet, in both themes
+                    for theme in ("dark", "light"):
+                        solo = page.evaluate("""(theme) => {
+                            if (theme === 'light') document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
+                            const row = document.createElement('div');
+                            row.style.cssText = 'position:fixed;left:300px;top:300px';
+                            const plain = HX.h('button.tog.s', { type: 'button' }, 'S');
+                            const inside = HX.h('button.tog.s.solo-inside', { type: 'button' }, 'S');
+                            const on = HX.h('button.tog.s.on.solo-inside', { type: 'button' }, 'S');
+                            row.append(plain, inside, on); document.body.append(row);
+                            const g = (el) => { const cs = getComputedStyle(el); return { shadow: cs.boxShadow, color: cs.color, bg: cs.backgroundColor }; };
+                            const out = { plain: g(plain), inside: g(inside), on: g(on) };
+                            row.remove();
+                            delete document.documentElement.dataset.theme;
+                            return out;
+                        }""", theme)
+                        where = f"{eng_name} {theme}"
+                        self.assertIn("inset", solo["inside"]["shadow"], f"{where}: no outline on a group with a soloed track inside: {solo}")
+                        self.assertNotEqual(solo["inside"]["color"], solo["plain"]["color"], f"{where}: {solo}")
+                        self.assertEqual(solo["inside"]["bg"], solo["plain"]["bg"], f"{where}: the outline must not fill the button like Solo on")
+                        self.assertNotIn("inset", solo["on"]["shadow"], f"{where}: a group whose own Solo is on keeps the filled look only")
+
+                    # 4. dialogs that must block the page's shortcuts
+                    modal = page.evaluate("""() => {
+                        const out = { idle: HX.modalOpen() };
+                        for (const sel of ['div.overlay.hx-open-ov', 'div.ct-dlg-back', 'div.ct-pop']) {
+                            const el = HX.h(sel); document.body.append(el);
+                            out[sel] = [HX.modalOpen(), HX.onlyChordPickerOpen()];
+                            el.hidden = true;
+                            out[sel + ' hidden'] = HX.modalOpen();
+                            el.remove();
+                        }
+                        out.after = HX.modalOpen();
+                        return out;
+                    }""")
+                    self.assertEqual(modal["idle"], False, f"{eng_name}: {modal}")
+                    self.assertEqual(modal["div.overlay.hx-open-ov"], [True, False], f"{eng_name}: {modal}")
+                    self.assertEqual(modal["div.ct-dlg-back"], [True, False], f"{eng_name}: {modal}")
+                    self.assertEqual(modal["div.ct-pop"], [True, True], f"{eng_name}: {modal}")
+                    for sel in ("div.overlay.hx-open-ov", "div.ct-dlg-back", "div.ct-pop"):
+                        self.assertEqual(modal[sel + " hidden"], False, f"{eng_name}: a hidden {sel} must not block the keys")
+                    self.assertEqual(modal["after"], False, f"{eng_name}: {modal}")
+
+                    # 5. two windows: a size set in one arrives in the other and is not cleared by the old size key
+                    other = ctx.new_page()
+                    other.add_init_script(seed)
+                    other.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    other.wait_for_function("() => window.HX && HX.setUiZoomPct && HX.setScale", timeout=15000)
+                    read = """() => ({ scale: document.documentElement.style.getPropertyValue('--ui-scale').trim(),
+                                       computed: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')),
+                                       zoom: document.documentElement.dataset.uiZoom, named: document.documentElement.dataset.scale })"""
+                    # the old key is present, as in a profile saved by an early version; then the size changes
+                    other.evaluate("() => { localStorage.setItem('hx_ui_zoom', '1.2'); }")
+                    page.wait_for_timeout(250)
+                    other.evaluate("() => HX.setUiZoomPct(120)")       # writes hx.uiZoom=120 and removes hx_ui_zoom
+                    page.wait_for_function("() => document.documentElement.dataset.uiZoom === '120'", timeout=4000)
+                    page.wait_for_timeout(300)                          # every storage message has arrived
+                    got = page.evaluate(read)
+                    self.assertEqual(got["scale"], "1.8", f"{eng_name}: removing the old size key cleared the size set by the other window: {got}")
+                    self.assertAlmostEqual(got["computed"], 1.8, places=3, msg=f"{eng_name}: {got}")
+                    # a named size chosen in the other window is taken too (it was read as 100% before)
+                    other.evaluate("() => HX.setScale('large')")
+                    page.wait_for_function("() => document.documentElement.dataset.scale === 'large'", timeout=4000)
+                    page.wait_for_timeout(300)
+                    got = page.evaluate(read)
+                    self.assertEqual((got["named"], got["scale"]), ("large", ""), f"{eng_name}: {got}")
+                    self.assertAlmostEqual(got["computed"], 1.3, places=3, msg=f"{eng_name}: {got}")
+                    self.assertEqual(got["zoom"], "87", f"{eng_name}: {got}")
+                    other.evaluate("() => HX.setUiZoomPct(100)")
+                    page.wait_for_function("() => document.documentElement.dataset.uiZoom === '100'", timeout=4000)
+                    page.wait_for_timeout(300)
+                    got = page.evaluate(read)
+                    self.assertAlmostEqual(got["computed"], 1.5, places=3, msg=f"{eng_name}: {got}")
+                    ctx.close()
+                finally:
+                    browser.close()
+            self.assertIn("chromium", launched)
 
     def test_fallback_lines_apply_on_a_browser_without_color_mix(self) -> None:
         """Serve the page with color-mix() renamed to a function no browser knows: exactly what Safari 15.6 sees.

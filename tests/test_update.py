@@ -1,5 +1,5 @@
 """The updater trusts nothing in the release it reads: names, addresses, redirects and the staged file are all checked."""
-import hashlib, json, os, shutil, signal, stat, subprocess, sys, tempfile, threading, time, unittest
+import hashlib, inspect, json, os, shutil, signal, stat, subprocess, sys, tempfile, threading, time, unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
@@ -798,6 +798,113 @@ class HelperWaitsForTheEngine(unittest.TestCase):
     def test_with_nothing_to_wait_for_it_does_not_wait(self):
         took, _ = self.run_block(30)
         self.assertLess(took, 2)
+
+
+class TestStoreAndCoreReliability(unittest.TestCase):
+    """The store unpacks .7z on Windows with its built-in tar.exe, runs its tools without console windows or endless
+    waits, and a broken manifest never crashes it; the core's set writer keeps threads apart."""
+
+    def setUp(self):
+        from hypnomix.store import install as I
+        self.I = I
+
+    def test_7z_uses_windows_builtin_tar_before_a_gnu_tar_on_path(self):
+        with tempfile.TemporaryDirectory() as td:
+            sys32 = Path(td) / "System32"
+            sys32.mkdir()
+            (sys32 / "tar.exe").write_bytes(b"")
+            with mock.patch.object(self.I.os, "name", "nt"), mock.patch.object(self.I.sys, "platform", "win32"), \
+                    mock.patch.dict(os.environ, {"SystemRoot": td}), \
+                    mock.patch.object(self.I.shutil, "which", lambda n: r"C:\Git\usr\bin\tar.exe" if n == "tar" else None):
+                self.assertEqual(self.I._sevenzip_tar(), os.path.join(td, "System32", "tar.exe"))
+
+    def test_7z_falls_back_to_tar_on_path_on_windows(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(self.I.os, "name", "nt"), mock.patch.object(self.I.sys, "platform", "win32"), \
+                    mock.patch.dict(os.environ, {"SystemRoot": td}), \
+                    mock.patch.object(self.I.shutil, "which", lambda n: r"C:\tools\tar.exe" if n == "tar" else None):
+                self.assertEqual(self.I._sevenzip_tar(), r"C:\tools\tar.exe")
+
+    def test_7z_tar_on_mac_and_bsdtar_first(self):
+        with mock.patch.object(self.I.sys, "platform", "darwin"), mock.patch.object(self.I.shutil, "which", lambda n: None):
+            self.assertEqual(self.I._sevenzip_tar(), "/usr/bin/tar")
+        with mock.patch.object(self.I.shutil, "which", lambda n: "/opt/bsdtar" if n == "bsdtar" else None):
+            self.assertEqual(self.I._sevenzip_tar(), "/opt/bsdtar")
+        with mock.patch.object(self.I.sys, "platform", "linux"), mock.patch.object(self.I.os, "name", "posix"), \
+                mock.patch.object(self.I.shutil, "which", lambda n: "/usr/bin/tar" if n == "tar" else None):
+            self.assertIsNone(self.I._sevenzip_tar())          # GNU tar cannot read .7z: say so instead of a confusing failure
+
+    def test_7z_unpack_names_windows_tar_when_none_is_found(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "a.7z"
+            src.write_bytes(b"7z")
+            with mock.patch.object(self.I, "_sevenzip_tar", lambda: None):
+                with self.assertRaises(self.I.StoreError) as cm:
+                    self.I._unpack(src, Path(td) / "out", self.I.Budget(src.stat().st_size))
+            self.assertIn("tar.exe", str(cm.exception))
+
+    def test_a_real_7z_unpacks_with_the_found_tar(self):
+        tar = self.I._sevenzip_tar()
+        if not tar:
+            self.skipTest("no tar that reads .7z on this computer")
+        with tempfile.TemporaryDirectory() as td:
+            srcdir = Path(td) / "pack"
+            (srcdir / "Kit").mkdir(parents=True)
+            (srcdir / "Kit" / "kick.txt").write_text("boom", encoding="utf-8")
+            arc = Path(td) / "kit.7z"
+            r = subprocess.run([tar, "--format", "7zip", "-cf", str(arc), "-C", str(srcdir), "Kit"], capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=60)
+            if r.returncode or not arc.is_file():
+                self.skipTest("this tar cannot write .7z for the test")
+            out = self.I.unpack(arc, Path(td) / "out")
+            self.assertEqual((out / "Kit" / "kick.txt").read_text(encoding="utf-8"), "boom")
+
+    def test_store_commands_run_without_a_console_window(self):
+        seen = []
+
+        def fake_popen(cmd, **kw):
+            seen.append(kw)
+            raise OSError("stop here")
+        with mock.patch.object(self.I.tools, "no_window_kwargs", lambda: {"creationflags": 0x08000000}), \
+                mock.patch.object(self.I.subprocess, "Popen", fake_popen):
+            with self.assertRaises(OSError):
+                self.I._run_watched(["tar", "-tf", "x.7z"], "listing", None, self.I.Budget(1))
+        self.assertEqual(seen[0].get("creationflags"), 0x08000000)
+        with mock.patch.object(self.I.tools, "no_window_kwargs", lambda: {"creationflags": 0x08000000}), \
+                mock.patch.object(self.I.subprocess, "run", side_effect=lambda cmd, **kw: seen.append(kw) or
+                                  subprocess.CompletedProcess(cmd, 0, "", "")):
+            self.I._run(["tar", "--version"], "checking")
+        self.assertEqual(seen[-1].get("creationflags"), 0x08000000)
+
+    def test_mac_store_helpers_never_wait_forever(self):
+        with mock.patch.object(self.I.sys, "platform", "darwin"), mock.patch.object(self.I.shutil, "which", lambda n: "/usr/bin/" + n), \
+                mock.patch.object(self.I.subprocess, "run", side_effect=subprocess.TimeoutExpired("xattr", 1)):
+            self.assertFalse(self.I._quarantine(Path("/nowhere")))
+            self.assertFalse(self.I._is_quarantined(Path("/nowhere")))
+
+    def test_a_broken_manifest_entry_never_crashes_status_or_owner_lookups(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"HYPNOMIX_HOME": td}), \
+                mock.patch.object(self.I, "root", lambda: None):
+            mp = self.I.manifest_path()
+            mp.parent.mkdir(parents=True, exist_ok=True)
+            mp.write_text(json.dumps({"items": {"bad": "junk", "odd": {"paths": "notalist"},
+                                                "ok": {"paths": ["/x/y", 5, None], "installer": 7}}}), encoding="utf-8")
+            m = self.I.manifest()
+            self.assertNotIn("bad", m["items"])
+            self.assertEqual(m["items"]["odd"]["paths"], [])
+            self.assertEqual(m["items"]["ok"]["paths"], ["/x/y"])
+            self.assertNotIn("installer", m["items"]["ok"])
+            self.assertEqual(self.I.owner_of("/x/y"), "ok")
+            self.assertIsNone(self.I.owner_of("/nope"))
+
+    def test_the_set_writer_temp_name_is_per_thread(self):
+        from hypnomix.core import safeio
+        names = []
+        t = threading.Thread(target=lambda: names.append(safeio._tmp(Path("/a/b.als"))))
+        t.start()
+        t.join()
+        names.append(safeio._tmp(Path("/a/b.als")))
+        self.assertNotEqual(names[0], names[1])
 
 
 if __name__ == "__main__":

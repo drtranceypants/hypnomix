@@ -50,24 +50,37 @@ def codec_peak(path, codec):
     with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
         enc = Path(td) / ("x.mp3" if codec == "mp3" else "x.m4a")
         args = ["-b:a", "320k", "-c:a", "libmp3lame"] if codec == "mp3" else ["-b:a", "256k", "-c:a", "aac"]
-        r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), *args, str(enc)], capture_output=True)
-        if r.returncode:
+        if not _ffmpeg(["-i", str(path), *args, str(enc)]):
             return None
         dec = Path(td) / "d.wav"
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(enc), "-c:a", "pcm_f32le", str(dec)], check=True)
+        if not _ffmpeg(["-i", str(enc), "-c:a", "pcm_f32le", str(dec)]) or not dec.exists():
+            return None
         y, sr = dsp.load(dec)
         return dsp.true_peak(y, sr)
+
+
+def _ffmpeg(args):
+    """Run ffmpeg quietly; True when it worked. It gets no input of ours to read (it would wait on a terminal, or eat
+    the lines piped to this command), no console window of its own on Windows, and a time limit: an encode or decode
+    that fails, hangs or finds no ffmpeg is "this codec could not be checked", never a traceback or a wait without end."""
+    from hypnomix.core.tools import no_window_kwargs
+    try:
+        r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args], stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=dsp.FFMPEG_TIMEOUT, **no_window_kwargs())
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
 
 
 def _decode(path, codec, td):
     """Encode with ffmpeg and decode back to float audio (None if the encoder is missing)."""
     enc = Path(td) / ("x.mp3" if codec == "mp3" else "x.m4a")
     args = ["-b:a", "320k", "-c:a", "libmp3lame"] if codec == "mp3" else ["-b:a", "256k", "-c:a", "aac"]
-    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), *args, str(enc)], capture_output=True)
-    if r.returncode:
+    if not _ffmpeg(["-i", str(path), *args, str(enc)]):
         return None
     dec = Path(td) / f"{codec}.wav"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(enc), "-c:a", "pcm_f32le", str(dec)], check=True)
+    if not _ffmpeg(["-i", str(enc), "-c:a", "pcm_f32le", str(dec)]) or not dec.exists():
+        return None
     return dsp.load(dec)[0]
 
 

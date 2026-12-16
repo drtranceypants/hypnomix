@@ -240,8 +240,8 @@ console.log(JSON.stringify({ first: 'a', delStopped: del.stopped, delPrevented: 
     def test_chord_track_load_ignores_a_late_answer_and_can_retry(self):
         js = read("js/chord_track.js")
         load = js[js.index("async function load() {"):js.index("/* ── geometry ── */")]
-        self.assertIn("if (CT.lastLoaded !== dir) return;", load)
-        self.assertLess(load.index("if (CT.lastLoaded !== dir) return;"), load.index("CT.chords = sorted("))
+        self.assertIn("if (CT.lastLoaded !== dir", load)
+        self.assertLess(load.index("if (CT.lastLoaded !== dir"), load.index("CT.chords = sorted("))
         self.assertIn("if (CT.lastLoaded === dir) CT.lastLoaded = '';", load)
         self.assertIn("ev.type === 'pointercancel'", js)          # a cancelled drag is dropped, not committed
 

@@ -44,6 +44,17 @@ def profile_ranges(path=PROFILE):
     return {k: v for k, v in json.loads(p.read_text(encoding="utf-8"))["audio"].items() if isinstance(v, dict)}
 
 
+def saved_ranges(path=PROFILE):
+    """`profile_ranges`, for the commands that only show the ranges beside their own numbers (`loop`, `audit`): a
+    profile that is cut short or is no longer a profile is said once and treated as none, so the command still runs."""
+    try:
+        return profile_ranges(path)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        print("your profile could not be read, so your own ranges are left out "
+              "(`hypnomix profile build ...` makes a new one)", file=sys.stderr)
+        return {}
+
+
 def build(files, sets=(), name="mine", out=PROFILE):
     from hypnomix.ears.measure import measure
     rows = {}

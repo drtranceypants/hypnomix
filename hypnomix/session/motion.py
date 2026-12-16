@@ -783,7 +783,12 @@ def main(argv=None):
                  ["motion: every move is an OPTION (none is applied by default); fine controls go in the decision note, "
                   "e.g. --decide motion-3=approve --note \"bars=6 depth=0.3\""])
         sj = Path(od) / "scan.json"
-        info = json.loads(sj.read_text(encoding="utf-8")) if sj.exists() else {}
+        try:                             # a scan.json cut short (a crash, a full disk) is written again, not a crash here
+            info = json.loads(sj.read_text(encoding="utf-8")) if sj.exists() else {}
+        except (OSError, ValueError):
+            info = {}
+        if not isinstance(info, dict):
+            info = {}
         info.update(mode="set", mix=a.mix, motion_style=a.style)
         sj.write_text(json.dumps(info, indent=1), encoding="utf-8")
     if a.apply:

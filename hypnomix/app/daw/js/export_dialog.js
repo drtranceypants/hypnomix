@@ -120,9 +120,10 @@
     return o;
   }
 
-  function clearTimers() {
-    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
-    if (demoTimer) { clearTimeout(demoTimer); demoTimer = null; }
+  function clearTimers(keepJob) {
+    /* keepJob: an export is running and only the dialog closes — its poll / demo timer must still fire */
+    if (!keepJob && pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    if (!keepJob && demoTimer) { clearTimeout(demoTimer); demoTimer = null; }
     if (unsubExport) { unsubExport(); unsubExport = null; }
   }
 
@@ -342,6 +343,10 @@
     if (!els) return;
     els.exportBtn.disabled = running;
     els.exportBtn.textContent = running ? 'Exporting…' : 'Export';
+    if (els.closeBtn) {
+      els.closeBtn.textContent = running ? 'Hide' : 'Cancel';
+      els.closeBtn.title = running ? 'Hide this window: the export keeps running and a message says when it is done' : '';
+    }
     [els.renderedTrack, els.startBar, els.lengthBars, els.sampleRate, els.bitDepth, els.dither, els.normalize, els.lufsTarget, els.truePeak, els.convertMono, els.realtime, els.includeMasterChain, els.tailSeconds, els.format, els.folder, els.folderBrowse, els.name, els.metaTitle, els.metaArtist, els.metaAlbum, els.metaBpm, els.metaKey, els.metaIsrc, els.projectFormat, els.projectExportBtn].forEach((el) => {
       if (el) el.disabled = running;
     });
@@ -461,8 +466,11 @@
 
       if (jobId && HX.mcp.has && HX.mcp.has('export_status')) {
         await new Promise((resolve, reject) => {
+          /* keeps polling when the dialog is hidden mid-export: resolving early finalized (transcoded / loudness-
+             matched) a WAV the engine was still writing and said "Export finished"; and close() clearing this timer
+             left the export hanging forever */
           const poll = async () => {
-            if (!api.isOpen()) { resolve(); return; }
+            pollTimer = null;
             try {
               const st = await HX.mcp.call('export_status', { job_id: jobId }, { quiet: true });
               const job = (st && st.jobs && st.jobs.find((j) => j.jobId === jobId || j.job_id === jobId)) || st || {};
@@ -598,8 +606,7 @@
   function close() {
     const o = HX.$('#exportOverlay');
     if (!o || o.hidden) return;
-    clearTimers();
-    running = false;
+    clearTimers(running);   /* a running export finishes in the background (runExport's finally clears `running`) */
     backdropDown = false;
     o.onclick = null;
     o.hidden = true;
@@ -950,6 +957,11 @@
         const pct = Math.round((st.progress || 0) * 100);
         setProgress(Math.max(5, pct), 'Exporting… ' + pct + '%');
       });
+    }
+
+    if (running) {   /* reopened while an earlier export still runs: show it busy, not a second Export button */
+      setBusy(true);
+      setProgress(5, 'An export is still running…');
     }
 
     try { renderedTrack.focus(); } catch (e) {}

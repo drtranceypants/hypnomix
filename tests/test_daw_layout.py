@@ -894,5 +894,276 @@ console.log(JSON.stringify(out));
         self.assertRegex(auto, r"addEventListener\('pointercancel', cancel\)")
 
 
+
+def _js_function_source(src: str, head: str) -> str:
+    """The text of one function or arrow from a page script, from `head` to its matching closing brace."""
+    i = src.index(head)
+    j = src.index("{", i)
+    depth = 0
+    for k in range(j, len(src)):
+        ch = src[k]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                end = k + 1
+                if src[end:end + 1] == ";":
+                    end += 1
+                return src[i:end]
+    raise AssertionError("unbalanced braces after " + head)
+
+
+class Wave2ArrangeStoreAndEditingTests(unittest.TestCase):
+    """Midnight Ratchet wave 2, lane 5: clip lookup, Arrange drag cancel and trim floor, piano-roll scroll bound,
+    automation stroke order, region fade guard and the Session view's group solo outline."""
+
+    JS = DAW / "js"
+
+    def _node(self, script: str) -> dict:
+        if not NODE:
+            self.skipTest("node is not on PATH")
+        res = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+        return json.loads(res.stdout.strip().splitlines()[-1])
+
+    def test_find_clip_uses_a_map_that_never_goes_stale(self):
+        from tests.test_daw_mixer_perf import HARNESS
+        r = self._node((HARNESS % json.dumps(str(DAW))) + r"""
+const tracks = [];
+for (let i = 0; i < 80; i++) {
+  const clips = [];
+  for (let j = 0; j < 5; j++) clips.push({ id: 'c' + i + '_' + j, start: j * 8, len: 4, kind: 'audio' });
+  tracks.push({ id: 't' + i, name: 'T' + i, clips });
+}
+const ret = { id: 'r0', name: 'Rev', isReturn: true, clips: [{ id: 'rc', start: 0, len: 4 }] };
+HX.S.session = { tracks, returns: [ret], master: { id: 'm', isMaster: true, clips: [] } };
+const out = {};
+const tr = (f) => (f ? f.track.id : null);
+out.first = tr(HX.findClip('c79_4'));
+let walks = 0; const all = HX.allTracks; HX.allTracks = () => { walks++; return all(); };
+for (let k = 0; k < 2000; k++) HX.findClip('c' + (k % 80) + '_' + (k % 5));
+out.walks = walks; HX.allTracks = all;
+out.ret = tr(HX.findClip('rc'));
+const moved = tracks[3].clips.splice(1, 1)[0]; tracks[7].clips.push(moved);       /* moved to another track */
+out.moved = tr(HX.findClip('c3_1'));
+out.shifted = HX.findClip('c3_2').clip === tracks[3].clips[1];                 /* its neighbour slid down a place */
+tracks[5].clips[0].id = 'c5_0.1';                                             /* renamed by a split */
+out.oldId = HX.findClip('c5_0'); out.newId = tr(HX.findClip('c5_0.1'));
+tracks.splice(10, 1);                                                         /* a track removed */
+out.gone = HX.findClip('c10_0');
+out.after = tr(HX.findClip('c11_0'));
+tracks[0].clips = tracks[0].clips.filter((c) => c.id !== 'c0_0');             /* the clip list replaced */
+out.deleted = HX.findClip('c0_0'); out.kept = tr(HX.findClip('c0_1'));
+tracks[20].clips.push({ id: 'fresh', start: 99, len: 1 });                    /* added without any event */
+out.fresh = tr(HX.findClip('fresh'));
+HX.S.session = { tracks: [{ id: 'x', clips: [{ id: 'c1_1', start: 0, len: 1 }] }], returns: [], master: null };
+out.newSession = tr(HX.findClip('c1_1'));
+out.missing = HX.findClip('nope');
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(r["first"], "t79")
+        self.assertEqual(r["walks"], 0, "a clip lookup still walks every track")
+        self.assertEqual(r["ret"], "r0")
+        self.assertEqual(r["moved"], "t7")
+        self.assertTrue(r["shifted"])
+        self.assertIsNone(r["oldId"])
+        self.assertEqual(r["newId"], "t5")
+        self.assertIsNone(r["gone"])
+        self.assertEqual(r["after"], "t11")
+        self.assertIsNone(r["deleted"])
+        self.assertEqual(r["kept"], "t0")
+        self.assertEqual(r["fresh"], "t21")                     # index 20 after t10 went away
+        self.assertEqual(r["newSession"], "x")
+        self.assertIsNone(r["missing"])
+
+    def test_piano_roll_wheel_stops_after_the_clip(self):
+        from tests.test_daw_pianoroll import HARNESS as PR, _run_node as pr_node
+        r = pr_node(PR + r"""
+(async () => {
+  await HX.loadClipNotes(clip);
+  const container = makeEl('div');
+  HX.pianoRoll.mount(container, track, clip);
+  const st = HX.pianoRoll.state, cv = st.gridCv;
+  const wheel = (o) => cv.dispatchEvent(Object.assign({ type: 'wheel', deltaX: 0, deltaY: 0, clientX: 50, clientY: 50, preventDefault() {} }, o));
+  for (let i = 0; i < 400; i++) wheel({ deltaX: 500 });
+  const far = st.scrollX;
+  const end = Math.max(clip.len, ...clip.notes.map((n) => n.t + n.len));
+  const bound = Math.max(0, (end + 4) * st.zoom - cv.clientWidth);
+  for (let i = 0; i < 50; i++) wheel({ deltaX: -500 });
+  const back = st.scrollX;
+  for (let i = 0; i < 40; i++) wheel({ deltaY: -400, ctrlKey: true, clientX: 390 });
+  console.log(JSON.stringify({ far, bound, back, zoomed: st.scrollX, zoomBound: Math.max(0, (end + 4) * st.zoom - cv.clientWidth) }));
+})();
+""")
+        self.assertGreater(r["bound"], 0)
+        self.assertAlmostEqual(r["far"], r["bound"], places=6)        # 200,000 px of wheel stops one bar past the end
+        self.assertEqual(r["back"], 0)
+        self.assertLessEqual(r["zoomed"], r["zoomBound"] + 1e-6)
+
+    def test_automation_draw_keeps_the_stroke_in_order_without_resorting(self):
+        auto = (self.JS / "automation.js").read_text(encoding="utf-8")
+        draw = auto[auto.index("/* 1. Draw Mode (B) freehand stroke"):auto.index("const i = nearest(t, control, x, y")]
+        mv = _js_function_source(draw, "const mv = (ev) =>")
+        self.assertNotIn("sort(", mv)
+        self.assertNotIn("buildCall(", mv)                          # the sorting builder runs once, on release
+        add = _js_function_source(draw, "const addOrdered = (p) =>")
+        r = self._node(r"""
+const MIN_GAP = 0.01;
+let ordered = [];
+%s
+function ref(raw) {                                            /* the old way: sort the whole stroke, then thin it */
+  const pts = raw.slice().sort((a, b) => a.t - b.t), d = [];
+  for (const p of pts) { if (!d.length || p.t - d[d.length - 1].t >= MIN_GAP) d.push(p); else d[d.length - 1] = p; }
+  return d;
+}
+let seed = 7; const rnd = () => ((seed = (seed * 16807) %% 2147483647) / 2147483647);
+const out = { forward: true, backward: true, sorted: true, spaced: true };
+for (const dir of [1, -1]) {
+  ordered = []; const raw = []; let t = 5;
+  for (let i = 0; i < 500; i++) {
+    t += dir * (0.002 + rnd() * 0.02); const p = { t, v: rnd() };
+    if (raw.length && Math.abs(p.t - raw[raw.length - 1].t) < MIN_GAP) raw[raw.length - 1] = p; else raw.push(p);   /* as the move handler keeps it */
+    addOrdered(p);
+  }
+  const a = JSON.stringify(ordered), b = JSON.stringify(ref(raw));
+  if (a !== b) out[dir > 0 ? 'forward' : 'backward'] = false;
+}
+ordered = [];
+for (let i = 0; i < 800; i++) addOrdered({ t: rnd() * 4, v: rnd() });          /* zig-zag */
+for (let i = 1; i < ordered.length; i++) {
+  if (ordered[i].t < ordered[i - 1].t) out.sorted = false;
+  if (ordered[i].t - ordered[i - 1].t < MIN_GAP - 1e-12) out.spaced = false;
+}
+out.n = ordered.length;
+console.log(JSON.stringify(out));
+""" % add)
+        self.assertTrue(r["forward"], "a left-to-right stroke differs from the sorted stroke")
+        self.assertTrue(r["backward"], "a right-to-left stroke differs from the sorted stroke")
+        self.assertTrue(r["sorted"])
+        self.assertTrue(r["spaced"])
+        self.assertGreater(r["n"], 100)
+
+    def test_region_split_fades_never_become_nan(self):
+        regions = (self.JS / "regions.js").read_text(encoding="utf-8")
+        self.assertIn("n.fadeIn = Math.min(Number(a.fadeIn) || 0, Number(n.len) || 0)", regions)
+        self.assertIn("n.fadeOut = Math.min(Number(b.fadeOut) || 0, Number(n.len) || 0)", regions)
+        self.assertNotRegex(regions, r"Math\.min\(a\.fadeIn, n\.len\)|Math\.min\(b\.fadeOut, n\.len\)")
+
+    def test_session_mini_mixer_shows_a_solo_inside_a_group(self):
+        clips = (self.JS / "clips.js").read_text(encoding="utf-8")
+        sync = _js_function_source(clips, "function sync(t) {")
+        self.assertIn("groupSoloInside(t)", sync)
+        self.assertIn("classList.toggle('solo-inside', inside)", sync)
+        self.assertIn("inside ? 'mixed'", sync)
+        handler = clips[clips.index("HX.on('param', (op) => {\n    const t = HX.track(op.trackId);"):]
+        handler = handler[:handler.index("\n  });") + 6]
+        self.assertIn("HX.groups.ancestors(t)", handler)               # a member's solo repaints its group buses
+        gsi = _js_function_source(clips, "function groupSoloInside(t) {")
+        r = self._node(r"""
+const T = { bus: { id: 'bus' }, sub: { id: 'sub' }, a: { id: 'a' }, b: { id: 'b' }, x: { id: 'x' } };
+const G = { bus: { members: [{ trackId: 'a' }, { trackId: 'sub' }] }, sub: { members: [{ trackId: 'b' }] } };
+const HX = { track: (id) => T[id], groups: { ofBus: (t) => G[t.id] || null } };
+%s
+const out = { none: groupSoloInside(T.bus) };
+T.b.solo = true; out.nested = groupSoloInside(T.bus); out.subToo = groupSoloInside(T.sub);
+T.bus.solo = true; out.busItself = groupSoloInside(T.bus);
+T.bus.solo = false; T.b.solo = false; T.x.solo = true; out.outside = groupSoloInside(T.bus);
+out.notBus = groupSoloInside(T.a);
+console.log(JSON.stringify(out));
+""" % gsi)
+        self.assertEqual(r, {"none": False, "nested": True, "subToo": True, "busItself": False, "outside": False, "notBus": False})
+
+    def test_arrange_clip_drag_cancel_trim_floor_and_rows_cache_in_real_browser(self):
+        import tempfile
+        chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        if not Path(chrome).is_file():
+            self.skipTest("Google Chrome is not installed")
+        src = (DAW / "index.html").resolve().as_uri()
+        harness = r"""<!doctype html><meta charset="utf-8"><body style="margin:0"><script>
+var SRC = __SRC__;
+function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
+function done(o) { var p = document.createElement('pre'); p.id = 'OUT'; p.textContent = JSON.stringify(o); document.body.appendChild(p); }
+var f = document.createElement('iframe');
+f.style.cssText = 'display:block;border:0;width:1440px;height:900px';
+f.onload = function () { setTimeout(async function () {
+  try {
+    var w = f.contentWindow, d = f.contentDocument, HX = w.HX, out = {};
+    for (var i = 0; i < 40 && !(HX && HX.S && HX.S.session && HX.S.session.tracks && HX.S.session.tracks.length); i++) { await wait(100); HX = w.HX; }
+    HX.setView('arrange'); await wait(200);
+    var lw = d.querySelector('.arr-lanes'), rr = lw.getBoundingClientRect(), S = HX.S, A = HX.arrange, pick = null;
+    var R = A.rows();
+    out.rowsCached = A.rows() === R;
+    S.session.tracks[0].height = (S.session.tracks[0].height || 60) + 10;
+    out.rowsAfterHeight = A.rows() !== R;
+    S.session.tracks[0].height -= 10;
+    R = A.rows(); A.dirty = true; out.rowsAfterDirty = A.rows() !== R;
+    R = A.rows();
+    for (var r of R) {
+      if (!r.t || r.lane || r.autoLane || r.tempoLane || r.chordLane || r.t.isMaster || r.t.isReturn || r.hgt < 30) continue;
+      var c = (r.t.clips || []).find(function (c) { var x = (c.start - S.ui.scrollX) * S.ui.zoom; return c.kind === 'audio' && x > 120 && x < rr.width - 300 && c.len * S.ui.zoom > 60; });
+      if (c) { pick = { c: c, r: r }; break; }
+    }
+    if (!pick) { done({ err: 'no clip on screen' }); return; }
+    var c = pick.c, x0 = rr.left + (c.start - S.ui.scrollX) * S.ui.zoom, xm = x0 + c.len * S.ui.zoom / 2;
+    var yTop = rr.top + pick.r.y + 6, yBody = yTop + 20;
+    var ev = function (type, x, y, extra) { var e = new w.PointerEvent(type, Object.assign({ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: 1, pointerId: 1, isPrimary: true }, extra || {})); return e; };
+    var state = function () { var fc = HX.findClip(c.id); return { tid: fc.track.id, start: fc.clip.start, len: fc.clip.len, hist: S.history.length, dragging: !!HX.dragging }; };
+    var drag = function (x, y, dx) { lw.dispatchEvent(ev('pointerdown', x, y)); for (var k = 1; k <= 8; k++) lw.dispatchEvent(ev('pointermove', x + dx * k / 8, y)); };
+    var start0 = c.start, hist0 = S.history.length;
+    out.before = state();
+    drag(xm, yTop, 160); out.escMid = state();
+    w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    out.escAfter = state();
+    w.dispatchEvent(ev('pointerup', xm + 160, yTop)); out.escUp = state();
+    drag(xm, yTop, 120); out.cancelMid = state();
+    w.dispatchEvent(ev('pointercancel', xm + 120, yTop)); out.cancelAfter = state();
+    drag(xm, yTop, 120); lw.dispatchEvent(ev('pointerup', xm + 120, yTop)); out.committed = state();
+    await HX.undo(); await wait(50); out.undone = state();
+    /* a real audio clip whose audio starts 0.5 s before it: the left edge stops there (the engine refuses earlier) */
+    var warp = HX.warp; c.real = true;
+    HX.warp = Object.assign({}, warp, { sourceOffset: function () { return 0.5; } });
+    drag(x0 + 1, yBody, -600); out.trimReal = state(); out.floor = start0 - HX.secToBeats(0.5);
+    w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    w.dispatchEvent(ev('pointerup', x0 - 600, yBody));
+    out.trimRealAfter = state();
+    HX.warp = warp; c.real = false;
+    out.hist0 = hist0; out.start0 = start0;
+    done(out);
+  } catch (e) { done({ err: String(e && e.stack || e) }); }
+}, 900); };
+f.src = SRC; document.body.appendChild(f);
+</script></body>""".replace("__SRC__", json.dumps(src))
+        with tempfile.TemporaryDirectory() as t:
+            page = Path(t) / "harness.html"
+            page.write_text(harness, encoding="utf-8")
+            p = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+                                "--use-mock-keychain", "--password-store=basic",
+                                "--user-data-dir=" + str(Path(t) / "prof"), "--window-size=1600,1000",
+                                "--virtual-time-budget=8000", "--allow-file-access-from-files", "--dump-dom", page.as_uri()],
+                               capture_output=True, text=True, encoding="utf-8", timeout=120)
+        m = re.search(r'<pre id="OUT">([^<]*)</pre>', p.stdout)
+        if not m:
+            self.skipTest("headless Chrome gave no measurement")
+        out = json.loads(m.group(1).replace("&quot;", '"').replace("&amp;", "&"))
+        self.assertNotIn("err", out, out.get("err"))
+        self.assertTrue(out["rowsCached"], "rows() was rebuilt with nothing changed")
+        self.assertTrue(out["rowsAfterHeight"], "a track height change did not rebuild rows()")
+        self.assertTrue(out["rowsAfterDirty"], "a redraw request did not rebuild rows()")
+        s0 = out["start0"]
+        self.assertNotEqual(out["escMid"]["start"], s0, "the test drag did not move the clip")
+        self.assertTrue(out["escMid"]["dragging"])
+        for k in ("escAfter", "escUp", "cancelAfter"):
+            self.assertEqual(out[k]["start"], s0, f"{k}: a cancelled drag left the clip moved")
+            self.assertEqual(out[k]["hist"], out["hist0"], f"{k}: a cancelled drag was committed")
+            self.assertFalse(out[k]["dragging"])
+        self.assertNotEqual(out["cancelMid"]["start"], s0)
+        self.assertNotEqual(out["committed"]["start"], s0, "a finished drag no longer moves the clip")
+        self.assertEqual(out["committed"]["hist"], out["hist0"] + 1)
+        self.assertEqual(out["undone"]["start"], s0)
+        self.assertAlmostEqual(out["trimReal"]["start"], out["floor"], places=6)   # not further left than its audio
+        self.assertEqual(out["trimRealAfter"]["start"], s0)
+
+
 if __name__ == "__main__":
     unittest.main()

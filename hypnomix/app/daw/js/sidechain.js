@@ -46,14 +46,16 @@
   /* storeOwned: the store sends it through liveEngine.send (hooked below), not as a region op */
   HX.opHandlers.sidechain = {
     storeOwned: true,
+    /* the value carries its tap: a tap-only change (same source) is a real change, and undo puts the old tap back */
     get: (op) => {
       const e = SC.info.get(key(op.trackId, op.key));
-      return sourceOf(e);
+      const src = sourceOf(e);
+      return src ? { source: src, tap: tapOf(e) } : '';
     },
     apply: (op, v) => {
       const k = key(op.trackId, op.key), e = SC.info.get(k);
       const parsed = parseSidechainVal(v);
-      const tap = (op && op.tap) || parsed.tap || tapOf(e) || 'pre_fader';
+      const tap = (v && typeof v === 'object' && v.tap) || (op && op.tap) || tapOf(e) || 'pre_fader';
       if (e) SC.info.set(k, Object.assign({}, e, { sources: parsed.source ? [{ trackId: parsed.source, name: (HX.track(parsed.source) || {}).name || parsed.source, kind: 'send', tap }] : [] }));
       if (HX.renderDevices) HX.renderDevices();
     },
@@ -65,7 +67,7 @@
     const parsed = parseSidechainVal(op.after);
     const args = { track_id: op.trackId, plugin_index: op.key, source_track_id: parsed.source || 'none' };
     if (op.tap || (op.after && typeof op.after === 'object' && op.after.tap)) {
-      args.tap = op.tap || parsed.tap;
+      args.tap = (op.after && typeof op.after === 'object' && op.after.tap) || op.tap;
     }
     return { tool: 'plugin_set_sidechain', args };
   };
@@ -77,7 +79,7 @@
       if (op.param !== 'sidechain') return prev.apply(this, arguments);
       const t = HX.track(op.trackId);
       const parsed = parseSidechainVal(value);
-      const tap = (op && op.tap) || (value && typeof value === 'object' && value.tap) || null;
+      const tap = (value && typeof value === 'object' && value.tap) || (op && op.tap) || null;   /* the value's own tap first: undo sends the old one */
       const args = { track_id: op.trackId, plugin_index: op.key, source_track_id: parsed.source || 'none' };
       if (tap && parsed.source) args.tap = tap;
       if (!HX.mcp.connected || !t || !t.real) { HX.log('mock', 'plugin_set_sidechain ' + JSON.stringify(args)); return Promise.resolve(); }
@@ -115,7 +117,7 @@
     const min = typeof p.min === 'number' ? p.min : 0;
     const max = typeof p.max === 'number' ? p.max : 1;
     const cur = typeof p.v === 'number' ? p.v : min;
-    const step = (max - min) > 50 ? 1 : (max - min) / 100;
+    const step = (max - min) > 50 ? 1 : Math.max(1e-4, (max - min) / 100);   /* min === max: never step="0" */
     const valSpan = h('span.sc-param-val', null, Math.round(cur * 10) / 10 + (p.unit || unitFallback || ''));
     const inp = h('input.sc-param-rng', {
       type: 'range',
@@ -171,7 +173,7 @@
     const commitSc = () => {
       const v = sel.value, src = HX.track(v), tap = tapSel.value || 'pre_fader';
       tapSel.disabled = !v;
-      HX.edit({ trackId: t.id, param: 'sidechain', key: d.index, tap }, v, d.name + ' on ' + t.name + ' keyed from ' + (src ? src.name + ' (' + tap + ')' : 'nothing'));
+      HX.edit({ trackId: t.id, param: 'sidechain', key: d.index, tap }, v ? { source: v, tap } : '', d.name + ' on ' + t.name + ' keyed from ' + (src ? src.name + ' (' + tap + ')' : 'nothing'));
     };
     sel.addEventListener('change', commitSc);
     tapSel.addEventListener('change', () => { if (sel.value) commitSc(); });

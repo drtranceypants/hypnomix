@@ -832,8 +832,10 @@ def _rubberband(x, sr, times, shifts):
         with open(pm, "w", encoding="utf-8") as f:
             for fr, sh in zip(times, shifts):
                 f.write(f"{int(fr)} {sh:.5f}\n")
+        from hypnomix.core.tools import no_window_kwargs
         r = subprocess.run(["rubberband", "-3", "-F", "-q", "--pitchmap", str(pm), str(seg_in), str(seg_out)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           stdin=subprocess.DEVNULL, **no_window_kwargs())
         if r.returncode != 0:
             raise RuntimeError(r.stderr[-300:])
         y, _ = sf.read(str(seg_out), dtype="float32", always_2d=True)

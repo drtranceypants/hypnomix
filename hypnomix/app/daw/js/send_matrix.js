@@ -194,7 +194,12 @@
           const isPost = s.postFader !== false;
           const dbLbl = h('span.hx-sm-db' + (curDb > -30 ? '.hot' : ''), null, fmtDb(curDb));
           let startDb = curDb;
-          const finishDrag = () => { state.dragging = false; };
+          /* one-shot: drop BOTH window listeners whichever fires (a { once } pair leaves the other behind on every drag) */
+          const finishDrag = () => {
+            state.dragging = false;
+            window.removeEventListener('pointerup', finishDrag);
+            window.removeEventListener('pointercancel', finishDrag);
+          };
           const rng = h('input.hx-sm-rng', {
             type: 'range',
             min: '-60',
@@ -206,8 +211,8 @@
             onpointerdown: () => {
               state.dragging = true;
               startDb = Number.isFinite(Number(s.db)) ? Number(s.db) : -60;
-              window.addEventListener('pointerup', finishDrag, { once: true });
-              window.addEventListener('pointercancel', finishDrag, { once: true });
+              window.addEventListener('pointerup', finishDrag);
+              window.addEventListener('pointercancel', finishDrag);
             },
             oninput: (e) => {
               const v = Number(e.target.value);

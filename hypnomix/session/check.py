@@ -19,7 +19,7 @@ It cannot prove Live will open the set: only Live can. It catches the ways a scr
 It reads Live sets (.als) only. Given a REAPER project or a HypnoMix Studio session it says so in one sentence: `fix` reads
 those back itself after writing them and lists any problem in fix-log.md.
 """
-import argparse, gzip, json, math, os, re, sys
+import argparse, gzip, json, math, os, re, sys, zlib
 from hypnomix.core.gz import read_gz
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -44,6 +44,8 @@ def load_root(path):
         return None, f"not a gzip file ({e})"
     except ValueError as e:                       # unpacks past the size cap
         return None, str(e)
+    except (EOFError, zlib.error) as e:           # a set that stops before its end, or with damaged bytes in it: the very
+        return None, f"the file is cut short or damaged and cannot be unpacked ({e})"   # file this check exists to catch
     try:
         return ET.fromstring(raw), None
     except ET.ParseError as e:

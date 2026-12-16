@@ -161,28 +161,50 @@
   let timer = null;
   let nextStepTime = 0;
 
-  function ensureAudio() {
-    if (audioCtx) {
-      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-      return audioCtx;
+  /* Safari reports "interrupted" (not "suspended") after a phone call, another app or a sleep took the sound
+     device, and only a resume() brings it back. A closed context can never play again, so it is replaced. */
+  function wakeAudio(ctx) {
+    if (ctx && ctx.state !== 'running' && ctx.state !== 'closed' && typeof ctx.resume === 'function') {
+      try { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
     }
-    if (window.__hxSharedAudioCtx) {
+    return ctx;
+  }
+  function ensureAudio() {
+    if (audioCtx && audioCtx.state === 'closed') audioCtx = null;
+    if (audioCtx) return wakeAudio(audioCtx);
+    if (window.__hxSharedAudioCtx && window.__hxSharedAudioCtx.state !== 'closed') {
       audioCtx = window.__hxSharedAudioCtx;
-      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-      return audioCtx;
+      return wakeAudio(audioCtx);
     }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return null;
-    audioCtx = new Ctx();
+    try { audioCtx = new Ctx(); } catch (_) { audioCtx = null; return null; }
     window.__hxSharedAudioCtx = audioCtx;
-    return audioCtx;
+    noiseCache = {};
+    return wakeAudio(audioCtx);
+  }
+
+  /* one buffer of noise per drum length, made once: a new buffer for every hat was thousands of samples of
+     fresh memory sixteen times a bar */
+  let noiseCache = {};
+  function noiseBuffer(ctx, dur) {
+    const key = ctx.sampleRate + ':' + dur;
+    let buf = noiseCache[key];
+    if (buf) return buf;
+    const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    noiseCache[key] = buf;
+    return buf;
   }
 
   function triggerDrum(kind, vel, time) {
     const ctx = ensureAudio();
     if (!ctx) return;
-    const t = Math.max(ctx.currentTime, time || ctx.currentTime);
-    const gainVal = Math.max(0.05, Math.min(1.0, (vel || 100) / 127));
+    const t = Math.max(ctx.currentTime, Number.isFinite(time) ? time : ctx.currentTime);
+    const v = Number(vel);
+    const gainVal = Math.max(0.05, Math.min(1.0, (Number.isFinite(v) && v > 0 ? v : 100) / 127));
 
     if (kind === 'kick' || kind === 'sub') {
       const osc = ctx.createOscillator();
@@ -226,12 +248,8 @@
     }
     // Noise-based percussion: snare, clap, chat, ohat
     const dur = kind === 'ohat' ? 0.26 : kind === 'snare' ? 0.15 : kind === 'clap' ? 0.12 : 0.055;
-    const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     const src = ctx.createBufferSource();
-    src.buffer = buf;
+    src.buffer = noiseBuffer(ctx, dur);
     const flt = ctx.createBiquadFilter();
     flt.type = (kind === 'chat' || kind === 'ohat') ? 'highpass' : 'bandpass';
     flt.frequency.value = kind === 'snare' ? 1800 : kind === 'clap' ? 1400 : 7500;
@@ -292,10 +310,13 @@
     const isOdd = (state.tick % 2) === 1;
     const swingDelay = isOdd ? (state.swing / 100) * (sixteenth * 0.5) : 0;
     const baseTime = ctx ? ctx.currentTime + 0.015 + swingDelay : 0;
+    /* while the sound device is away (context suspended or "interrupted") its clock stands still: every hit
+       scheduled meanwhile would land on the same instant and play as one loud burst when it came back */
+    const audible = !!ctx && ctx.state === 'running';
 
     state.rows.forEach((row) => {
-      if (row.muted || (anySolo && !row.solo)) return;
-      const idx = state.tick % row.steps;
+      if (!audible || row.muted || (anySolo && !row.solo)) return;
+      const idx = state.tick % Math.max(1, row.steps | 0);
       const cell = row.cells[idx];
       if (!cell || !cell.on) return;
       if (cell.prob < 100 && Math.random() * 100 > cell.prob) return;
@@ -306,7 +327,13 @@
     });
 
     updatePlayheadHighlight();
-    timer = setTimeout(stepPlayback, Math.max(30, Math.round(sixteenth * 1000)));
+    /* each step is timed from where the last one should have been, not from when its timer happened to fire,
+       so rounding and late timers do not add up into the pattern slowly dragging behind the song's tempo */
+    const stepMs = sixteenth * 1000;
+    const nowMs = performance.now();
+    nextStepTime += stepMs;
+    if (!(nextStepTime > nowMs - 250)) nextStepTime = nowMs + stepMs;        // far behind (a sleeping tab): start afresh
+    timer = setTimeout(stepPlayback, Math.max(4, Math.round(nextStepTime - nowMs)));
   }
 
   function startPlay() {
@@ -314,6 +341,7 @@
     ensureAudio();
     state.playing = true;
     state.tick = -1;
+    nextStepTime = performance.now();
     stepPlayback();
     if (drawer && !drawer.hidden) render();
   }
@@ -331,7 +359,7 @@
     drawer.querySelectorAll('.hx-seq-pad.is-now').forEach((el) => el.classList.remove('is-now'));
     if (!state.playing || state.tick < 0) return;
     state.rows.forEach((row, ri) => {
-      const si = state.tick % row.steps;
+      const si = state.tick % Math.max(1, row.steps | 0);
       const el = drawer.querySelector(`.hx-seq-pad[data-r="${ri}"][data-s="${si}"]`);
       if (el) el.classList.add('is-now');
     });
@@ -364,6 +392,17 @@
     return notes;
   }
 
+  /* the session's time signature: [3, 4] is three quarter-note beats a bar, [6, 8] is six eighths (3 quarter
+     beats). bpb = quarter-note beats in a bar; perQuarter = the signature's own beats in one quarter note. */
+  function sessionMeter() {
+    const sess = (HX.S && HX.S.session) || {};
+    const m = [sess.meter, sess.sig, sess.timeSig].find((x) => Array.isArray(x) && x.length >= 2);
+    let num = m ? Number(m[0]) : 4, den = m ? Number(m[1]) : 4;
+    if (!(Number.isFinite(num) && num > 0)) num = 4;
+    if (!(Number.isFinite(den) && den > 0)) den = 4;
+    return { num, den, bpb: Math.max(0.25, (num * 4) / den), perQuarter: den / 4 };
+  }
+
   async function printToMidiClip() {
     const notes = buildMidiNotes();
     if (!notes.length) {
@@ -372,7 +411,7 @@
     }
     const lenBeats = Math.max(1, state.bars) * 4;
     const S = HX.S || {};
-    const tracks = (HX.allTracks ? HX.allTracks() : (S.tracks || [])).filter((t) => t && !t.isMaster);
+    const tracks = (HX.allTracks ? HX.allTracks() : ((S.session && S.session.tracks) || S.tracks || [])).filter((t) => t && !t.isMaster);
     let target = tracks.find((t) => t.id === (S.ui && S.ui.trackId) && (t.kind === 'midi' || t.type === 'midi'))
       || tracks.find((t) => t.kind === 'midi' || t.type === 'midi');
     if (!target) {
@@ -392,15 +431,19 @@
       && hasTool('midi_note_import_json_into_region')) {
       try {
         const sr = Number(S.session && S.session.sampleRate) || 48000;
-        const bpm = currentBpm();
+        /* the timeline's beats run at the session's own tempo, whatever it is (currentBpm() is the preview's
+           clamped tempo and would put a 30 or 300 BPM song's clip in the wrong place) */
+        const rawTempo = Number(S.session && (S.session.tempo || S.session.bpm));
+        const bpm = Number.isFinite(rawTempo) && rawTempo > 0 ? rawTempo : currentBpm();
         const startSample = Math.round((startBeat * 60 / bpm) * sr);
         const endSample = startSample + Math.max(1, Math.round((lenBeats * 60 / bpm) * sr));
-        const bpb = Number((S.session && S.session.meter && S.session.meter.num) || 4);
-        const startBar = Math.floor(startBeat / bpb) + 1;
-        const startBeatInBar = (startBeat % bpb) + 1;
+        const mt = sessionMeter();
+        const bpb = mt.bpb;
+        const startBar = Math.floor(startBeat / bpb + 1e-9) + 1;
+        const startBeatInBar = Math.max(0, startBeat - (startBar - 1) * bpb) * mt.perQuarter + 1;
         const endTotal = startBeat + lenBeats;
-        const endBar = Math.floor(endTotal / bpb) + 1;
-        const endBeatInBar = (endTotal % bpb) + 1;
+        const endBar = Math.floor(endTotal / bpb + 1e-9) + 1;
+        const endBeatInBar = Math.max(0, endTotal - (endBar - 1) * bpb) * mt.perQuarter + 1;
         const reg = hasTool('midi_region_add_samples')
           ? await HX.mcp.call('midi_region_add_samples', {
               trackId: String(target.id),
@@ -481,8 +524,10 @@
 
   function render() {
     const d = ensureDrawer();
-    const selRow = state.rows[state.selected.rowIdx] || state.rows[0];
-    const selIdx = Math.min(selRow.steps - 1, Math.max(0, state.selected.stepIdx));
+    if (!state.rows[state.selected.rowIdx]) state.selected.rowIdx = 0;
+    const selRow = state.rows[state.selected.rowIdx];
+    const selIdx = Math.min(selRow.steps - 1, Math.max(0, state.selected.stepIdx | 0));
+    state.selected.stepIdx = selIdx;        // a row made shorter keeps a real step selected (and shown selected)
     const selCell = selRow.cells[selIdx];
 
     const presetSel = h('select', {
@@ -657,7 +702,34 @@
       h('span.hx-seq-hint', null, 'Click step to toggle · Right-click to cycle 2×/3×/4× ratchet · Esc to close'),
     );
 
+    /* the drawer is rebuilt on every change: keyboard focus goes back to the same control (a step by its row and
+       number, anything else by its id or its place), or each Space/Enter on a step would drop focus to the page */
+    const FOCUSABLE = 'button, select, input';
+    const ae = document.activeElement;
+    let keep = null;
+    if (ae && ae !== d && d.contains(ae)) {
+      keep = {
+        id: ae.id || '',
+        r: ae.getAttribute('data-r'),
+        s: ae.getAttribute('data-s'),
+        tag: ae.tagName,
+        at: Array.prototype.indexOf.call(d.querySelectorAll(FOCUSABLE), ae),
+      };
+    }
     d.replaceChildren(head, h('div.hx-seq-body', null, ...rowEls), foot);
+    if (keep) {
+      let target = null;
+      if (keep.id) target = d.querySelector('#' + keep.id);
+      else if (keep.r != null && keep.s != null) {
+        const row = state.rows[Number(keep.r)];
+        const si = row ? Math.min(Number(keep.s), row.steps - 1) : 0;
+        target = d.querySelector('.hx-seq-pad[data-r="' + Number(keep.r) + '"][data-s="' + si + '"]');
+      } else if (keep.at >= 0) {
+        const cand = d.querySelectorAll(FOCUSABLE)[keep.at];
+        if (cand && cand.tagName === keep.tag) target = cand;
+      }
+      if (target && typeof target.focus === 'function') { try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); } }
+    }
     updatePlayheadHighlight();
   }
 
@@ -712,10 +784,13 @@
     }
   });
 
-  document.addEventListener('DOMContentLoaded', () => {
+  function wireToggle() {
     const btn = document.getElementById('togStepSeq');
-    if (btn) btn.addEventListener('click', toggle);
-  });
+    if (btn && !btn.dataset.seqWired) { btn.dataset.seqWired = '1'; btn.addEventListener('click', toggle); }
+  }
+  /* a script loaded after the page finished parsing never hears DOMContentLoaded */
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireToggle);
+  else wireToggle();
 
   HX.stepSequencer = {
     open,
@@ -727,6 +802,7 @@
     printToMidiClip,
     buildMidiNotes,
     euclideanSteps,
+    sessionMeter,
     getState: () => state,
   };
 })();

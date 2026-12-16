@@ -57,6 +57,8 @@
   let activeVoices = [];
   let suspendTimer = null;
   let seqTimer = null;
+  let audioSleeping = false;   // a suspend() is on its way: the context still reads "running" until it lands
+  let returnFocusEl = null;
 
   function noteNamesFor(root, scale) {
     const useFlats = scale === 'minor' ? FLAT_MINOR_ROOTS.has(root) : FLAT_MAJOR_ROOTS.has(root);
@@ -67,14 +69,15 @@
     if (!force && state.userPickedKey) return;
     const sess = HX.S && HX.S.session;
     if (!sess) return;
-    const rawKey = String(sess.key || '').trim();
+    const rawKey = String(sess.key || '').trim().replace(/\u266F/g, '#').replace(/\u266D/g, 'b');
     const rawScale = String(sess.scale || '').toLowerCase();
     if (rawKey) {
-      const m = rawKey.match(/^([A-G])([#b]?)\s*(major|maj|minor|min|m\b)?/i);
+      const m = rawKey.match(/^([A-Ga-g])([#b]?)\s*(major|maj|minor|min|m\b)?/i);
       if (m) {
-        const base = m[1].toUpperCase() + (m[2] || '');
+        const base = m[1].toUpperCase() + (m[2] || '').toLowerCase();
         let idx = SHARP_NOTES.indexOf(base);
         if (idx < 0) idx = FLAT_NOTES.indexOf(base);
+        if (idx < 0) idx = ({ Cb: 11, 'B#': 0, Fb: 4, 'E#': 5 })[base];   // spelled the rare way, the same pitch
         if (idx >= 0) state.root = idx;
         const qual = String(m[3] || '').toLowerCase();
         if (qual === 'minor' || qual === 'min' || qual === 'm') state.scale = 'minor';
@@ -133,10 +136,22 @@
       if (!AC) return null;
       audioCtx = new AC();
     }
-    if (audioCtx.state === 'suspended') {
-      try { audioCtx.resume(); } catch (_) {}
+    /* Safari reports "interrupted" (not "suspended") after a phone call, another app or a sleep took the sound
+       device; a suspend() of ours that has not landed yet still reads "running". Wake the context in every case. */
+    if ((audioCtx.state !== 'running' || audioSleeping) && audioCtx.state !== 'closed' && audioCtx.resume) {
+      audioSleeping = false;
+      try { const p = audioCtx.resume(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
     }
     return audioCtx;
+  }
+
+  function restAudio() {
+    if (!(audioCtx && audioCtx.state === 'running' && audioCtx.suspend)) return;
+    try {
+      audioSleeping = true;
+      const p = audioCtx.suspend(), landed = () => { audioSleeping = false; };
+      if (p && p.then) p.then(landed, landed); else landed();
+    } catch (_) { audioSleeping = false; }
   }
 
   function stopActiveVoices() {
@@ -178,9 +193,8 @@
 
     suspendTimer = setTimeout(() => {
       stopActiveVoices();
-      if (audioCtx && audioCtx.state === 'running' && !state.playingSeq) {
-        try { audioCtx.suspend(); } catch (_) {}
-      }
+      suspendTimer = null;
+      if (!state.playingSeq) restAudio();
     }, Math.round((dur + 0.35) * 1000));
   }
 
@@ -189,17 +203,19 @@
     state.playingSeq = false;
     state.activePad = -1;
     stopActiveVoices();
-    if (audioCtx && audioCtx.state === 'running') {
-      try { audioCtx.suspend(); } catch (_) {}
-    }
+    if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = null; }
+    restAudio();
   }
 
   function playProgression() {
     if (state.playingSeq) { stopProgressionPlay(); render(); return; }
     if (!state.progression.length) return;
     const pads = buildPadChords();
-    const bpm = Number((HX.S && HX.S.session && HX.S.session.tempo) || 120);
-    const stepMs = Math.max(350, Math.round((60000 / Math.max(40, bpm)) * 2 * state.barsPerChord));
+    const rawBpm = Number(HX.S && HX.S.session && HX.S.session.tempo);
+    const bpm = Number.isFinite(rawBpm) && rawBpm > 0 ? rawBpm : 120;          // never NaN: a NaN delay fires at once
+    const bars = Number.isFinite(Number(state.barsPerChord)) && Number(state.barsPerChord) > 0 ? Number(state.barsPerChord) : 1;
+    /* a quick audition at half the bar's length (two beats a chord in 4/4, a beat and a half in 3/4) */
+    const stepMs = Math.max(350, Math.round((60000 / Math.max(40, bpm)) * (beatsPerBar() / 2) * bars));
     state.playingSeq = true;
     let idx = 0;
 
@@ -385,13 +401,40 @@
         h('button.hx-cp-btn', { type: 'button', onclick: () => { stopProgressionPlay(); state.progression = []; render(); } }, 'Clear')),
       h('button.hx-cp-btn.prim#hxCpInsertBtn', { type: 'button', onclick: insertProgressionToTrack }, 'Insert to MIDI Track'));
 
+    /* the drawer is rebuilt on every change: keep keyboard focus on the control it was on (by id, else by its
+       place among the drawer's controls), or Tab would start again from the top of the page after each press */
+    const FOCUSABLE = 'button, select';
+    const ae = document.activeElement;
+    let keepId = '', keepAt = -1, keepTag = '';
+    if (ae && ae !== el && el.contains(ae)) {
+      keepId = ae.id || '';
+      keepTag = ae.tagName;
+      keepAt = Array.prototype.indexOf.call(el.querySelectorAll(FOCUSABLE), ae);
+    }
     el.replaceChildren(head, controls, grid, progBox, actions);
+    if (keepId || keepAt >= 0) {
+      const list = el.querySelectorAll(FOCUSABLE);
+      let target = keepId ? el.querySelector('#' + keepId) : null;
+      if (!target && keepAt >= 0 && list.length) {
+        target = list[Math.min(keepAt, list.length - 1)];
+        if (target && target.tagName !== keepTag) target = el.querySelector('.hx-cp-close');
+      }
+      if (target && typeof target.focus === 'function') { try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); } }
+    }
   }
 
   function open() {
     syncFromSessionKey();
+    const was = state.open;
     state.open = true;
     render();
+    /* a dialog takes keyboard focus when it opens and hands it back when it closes */
+    if (!was && drawerEl) {
+      const ae = document.activeElement;
+      returnFocusEl = ae && ae !== document.body && !drawerEl.contains(ae) ? ae : null;
+      const first = drawerEl.querySelector('.hx-cp-close');
+      if (first) { try { first.focus({ preventScroll: true }); } catch (_) { first.focus(); } }
+    }
     return true;
   }
 
@@ -399,7 +442,11 @@
     stopProgressionPlay();
     if (!state.open) return;
     state.open = false;
+    const hadFocus = !!(drawerEl && document.activeElement && drawerEl.contains(document.activeElement));
     if (drawerEl) drawerEl.hidden = true;
+    const back = returnFocusEl;
+    returnFocusEl = null;
+    if (hadFocus && back && back.isConnected && typeof back.focus === 'function') { try { back.focus({ preventScroll: true }); } catch (_) {} }
   }
 
   function toggle() {
@@ -425,7 +472,8 @@
       toggle();
       return;
     }
-    if (e.key === 'Escape' && state.open && !typing) {
+    /* Escape closes the drawer from any of its own controls too (a focused Key or Voicing menu counts as "typing") */
+    if (e.key === 'Escape' && state.open && (!typing || (drawerEl && drawerEl.contains(e.target)))) {
       e.preventDefault();
       e.stopImmediatePropagation();
       close();

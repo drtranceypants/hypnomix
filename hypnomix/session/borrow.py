@@ -398,7 +398,12 @@ def main():
         PL.write(od, "borrow", src, fs, [f"borrow: originals {', '.join(meta['originals'])}",
                                          "borrow: every loop is an OPTION on a new switched-off track"])
         sj = Path(od) / "scan.json"
-        info = json.loads(sj.read_text(encoding="utf-8")) if sj.exists() else {}
+        try:                             # a scan.json cut short (a crash, a full disk) is written again, not a crash here
+            info = json.loads(sj.read_text(encoding="utf-8")) if sj.exists() else {}
+        except (OSError, ValueError):
+            info = {}
+        if not isinstance(info, dict):
+            info = {}
         info.update(mode="set", mix=a.mix, borrow_from=meta["originals"])
         sj.write_text(json.dumps(info, indent=1), encoding="utf-8")
     if a.apply:

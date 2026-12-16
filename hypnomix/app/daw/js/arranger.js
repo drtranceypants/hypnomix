@@ -30,12 +30,21 @@
     width: PANEL_DEFAULT,
   };
 
+  let auditionStarting = false, scanGen = 0;
   let panel = null, bodyEl = null, footSummary = null, sendBtn = null, scanBtn = null, progWrap = null, progFill = null, progLbl = null;
 
   /* ── helpers ── */
+  /* Quarter-note beats in one bar (the timeline and the take scan both count quarter notes): 4 in 4/4, 3 in 3/4
+     and in 6/8, 6 in 12/8. The scan takes whole numbers only, so a bar that is not a whole number of beats
+     (7/8 = 3.5) is counted in the shortest run of bars that is (two bars of 7/8 = 7 beats): still on bar lines. */
   function sessionBpb() {
     const m = S.session && S.session.meter;
-    return (Array.isArray(m) && m[0] > 0) ? m[0] : 4;
+    if (!(Array.isArray(m) && Number(m[0]) > 0)) return 4;
+    const num = Number(m[0]), den = Number(m[1]) > 0 ? Number(m[1]) : 4;
+    let q = (num * 4) / den;
+    for (let k = 0; k < 4 && Math.abs(q - Math.round(q)) > 1e-9; k++) q *= 2;
+    q = Math.round(q);
+    return q >= 1 && q <= 16 ? q : (num >= 1 && num <= 16 ? Math.round(num) : 4);
   }
 
   function candidateTracks() {
@@ -120,6 +129,8 @@
   }
 
   function clampPanelWidth(w) {
+    if (!Number.isFinite(Number(w))) w = PANEL_DEFAULT;      // a saved width that is not a number would size the panel "NaNpx"
+    w = Number(w);
     const sc = (HX.getUiScaleValue && HX.getUiScaleValue()) || 1;
     const panelMin = Math.round(PANEL_MIN * Math.min(1.25, Math.max(1, sc)));
     const maxW = Math.max(panelMin, Math.min(PANEL_MAX, hostWidth() - MAIN_MIN));
@@ -375,12 +386,25 @@
       S.session.loop.on = true;
     }
     state.auditionId = pick.id;
-    if (HX.setLoopRange) HX.setLoopRange(start, end, true);
-    if (HX.locate) HX.locate(start);
-    if (HX.play) HX.play(start);
-    if (HX.arrange) HX.arrange.dirty = true;
-    HX.emit('transport');
+    auditionStarting = true;
+    try {
+      if (HX.setLoopRange) HX.setLoopRange(start, end, true);
+      if (HX.locate) HX.locate(start);
+      if (HX.play) HX.play(start);
+      if (HX.arrange) HX.arrange.dirty = true;
+      HX.emit('transport');
+    } finally {
+      auditionStarting = false;
+    }
+    /* playback did not start (an export is running, the engine refused): do not leave the ■ lit and the loop moved */
+    if (HX.play && HX.T && !HX.T.playing) { stopAudition(true); return; }
     syncAuditionButtons();
+  }
+
+  /* Space, the Stop button or the song's end stop an audition like any other playback: put the song's own loop
+     back and clear the lit button, or the loop stayed on the auditioned bars until the panel was closed */
+  function onTransportForAudition() {
+    if (state.auditionId && !auditionStarting && HX.T && !HX.T.playing) stopAudition(true);
   }
 
   function syncAuditionButtons() {
@@ -433,6 +457,7 @@
 
     state.scanError = null;
     state.scanning = true;
+    const gen = ++scanGen;
     if (scanBtn) {
       scanBtn.disabled = true;
       scanBtn.textContent = 'Scanning…';
@@ -469,6 +494,7 @@
             throw err;
           }
         } catch (e) {
+          if (gen !== scanGen) return null;
           if (liveEngine) {
             const errMsg = (e && e.message) ? String(e.message) : 'Studio Arranger request failed';
             state.scanError = errMsg;
@@ -489,6 +515,9 @@
         setProgress(65, 'Detecting song parts & scoring loops…', true);
         data = mockScan(Object.assign({}, o, { bars: useBars, perTrack, rows }));
       }
+      /* another song was opened (or a newer scan started) while this one was out: its loops belong to tracks
+         that are no longer on screen, so they are not shown and can never be sent into the new song */
+      if (gen !== scanGen) return null;
       state.result = data;
       state.checkedPickIds = new Set();
       const picks = allPicks();
@@ -510,10 +539,12 @@
       HX.emit('arranger-scan', data);
       return data;
     } finally {
-      state.scanning = false;
-      if (scanBtn) {
-        scanBtn.disabled = !state.selectedTrackIds.size;
-        scanBtn.textContent = 'Scan takes';
+      if (gen === scanGen) {
+        state.scanning = false;
+        if (scanBtn) {
+          scanBtn.disabled = !state.selectedTrackIds.size;
+          scanBtn.textContent = 'Scan takes';
+        }
       }
     }
   }
@@ -645,11 +676,16 @@
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
         window.removeEventListener('pointercancel', up);
+        window.removeEventListener('blur', up);
+        try { if (resizer.releasePointerCapture && e.pointerId != null) resizer.releasePointerCapture(e.pointerId); } catch (_) {}
         HX.prefs && HX.prefs.set && HX.prefs.set('arrangerW', state.width);
       };
+      /* captured, the release is heard even when the pointer left the window; a lost window ends the drag too */
+      try { if (resizer.setPointerCapture && e.pointerId != null) resizer.setPointerCapture(e.pointerId); } catch (_) {}
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
       window.addEventListener('pointercancel', up);
+      window.addEventListener('blur', up);
     };
 
     panel = h('aside.arrg-panel#arrangerPanel', {
@@ -713,9 +749,45 @@
     sendBtn.disabled = !picks.length;
   }
 
+  /* the control that has keyboard focus, described so it can be found again after the list is rebuilt */
+  function focusKeyIn(root) {
+    const ae = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!ae || !root || !root.contains || ae === root || !root.contains(ae) || !ae.getAttribute) return null;
+    const FOC = 'button, input, select';
+    const list = root.querySelectorAll ? root.querySelectorAll(FOC) : [];
+    return {
+      id: ae.id || '',
+      tag: ae.tagName,
+      pick: ae.getAttribute('data-pick-id'),
+      bars: ae.getAttribute('data-bars'),
+      value: ae.tagName === 'INPUT' && ae.type === 'checkbox' ? ae.value : null,
+      label: ae.getAttribute('aria-label'),
+      at: Array.prototype.indexOf.call(list, ae),
+    };
+  }
+  function restoreFocusIn(root, k) {
+    if (!k || !root || !root.querySelectorAll) return;
+    const all = Array.prototype.slice.call(root.querySelectorAll('button, input, select')).filter((el) => el.tagName === k.tag);
+    let target = null;
+    if (k.id) target = all.find((el) => el.id === k.id);
+    if (!target && k.pick != null) target = all.find((el) => el.getAttribute('data-pick-id') === k.pick);
+    if (!target && k.bars != null) target = all.find((el) => el.getAttribute('data-bars') === k.bars);
+    if (!target && k.label) target = all.find((el) => el.getAttribute('aria-label') === k.label);
+    if (!target && k.value != null && k.value !== 'on') target = all.find((el) => el.type === 'checkbox' && el.value === k.value);
+    if (!target && k.at >= 0) {
+      const cand = root.querySelectorAll('button, input, select')[k.at];
+      if (cand && cand.tagName === k.tag) target = cand;
+    }
+    if (target && !target.disabled && typeof target.focus === 'function') { try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); } }
+  }
+
   function renderPanel() {
     ensurePanel();
     syncTrackSelection(false);
+    /* the list is rebuilt on every tick of a box: without these the panel jumped back to its top and the
+       keyboard lost its place each time */
+    const keepScroll = bodyEl.scrollTop || 0;
+    const keepFocus = focusKeyIn(bodyEl);
     bodyEl.innerHTML = '';
 
     /* 1. Tracks picker */
@@ -849,7 +921,7 @@
         }
         const partNames = [...byPart.keys()].sort((a, b) => partOrderIndex(a) - partOrderIndex(b) || a.localeCompare(b));
         partNames.forEach((part) => {
-          const list = byPart.get(part).sort((a, b) => a.rank - b.rank || (b.score - a.score));
+          const list = byPart.get(part).sort((a, b) => (Number(a.rank) || 0) - (Number(b.rank) || 0) || ((Number(b.score) || 0) - (Number(a.score) || 0)));
           const allOn = list.every((p) => state.checkedPickIds.has(p.id));
           const grpCb = h('input', { type: 'checkbox', 'aria-label': 'Select all ' + part + ' loops' });
           grpCb.checked = allOn;
@@ -897,6 +969,8 @@
       }
     }
     bodyEl.append(resSec);
+    if (keepScroll) bodyEl.scrollTop = keepScroll;
+    restoreFocusIn(bodyEl, keepFocus);
     updateFooter();
   }
 
@@ -959,12 +1033,15 @@
     open, close, toggle,
     addRow, scan, mockScan, sendToSession, runAndSend,
     toggleAudition, stopAudition,
-    partFamily, isLongTakeTrack, defaultTrackIds, buildSceneRows,
+    partFamily, isLongTakeTrack, defaultTrackIds, buildSceneRows, sessionBpb,
     mountButton: addToolbarButton,
   };
 
+  HX.on('transport', onTransportForAudition);
   HX.on('session', () => {
     stopAudition(false);
+    scanGen += 1;                 // a scan still out belongs to the song that was just closed
+    state.scanning = false;
     state.result = null;
     state.scanError = null;
     state.checkedPickIds = new Set();

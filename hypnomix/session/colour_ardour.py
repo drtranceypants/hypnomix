@@ -540,7 +540,12 @@ def run(src, a):
         PL.write(sd, "colour", orig, fs, ["colour: every proposal is an OPTION on a new switched-off track",
                                           f"colour: sections from {how}"])
         sj = Path(sd) / "scan.json"
-        info = json.loads(sj.read_text(encoding="utf-8")) if sj.exists() else {}
+        try:                             # a scan.json cut short (a crash, a full disk) is written again, not a crash here
+            info = json.loads(sj.read_text(encoding="utf-8")) if sj.exists() else {}
+        except (OSError, ValueError):
+            info = {}
+        if not isinstance(info, dict):
+            info = {}
         info.update(mode="ardour", mix=a.mix, colour_args=C.colour_args(a))
         sj.write_text(json.dumps(info, indent=1), encoding="utf-8")
         if manifest:

@@ -1414,6 +1414,25 @@
     state.scrollY = Math.max(0, Math.min(maxScrollY(), state.scrollY));
   }
 
+  /* how far right the grid scrolls: to one bar past the clip's end (or its last note, if a note runs past it) at the
+     right edge, never on into empty grid for ever */
+  function maxScrollX() {
+    const f = currentPair();
+    const c = f && f.clip;
+    let end = (c && c.len > 0) ? c.len : 4;
+    const ns = c && c.notes;
+    if (Array.isArray(ns)) {
+      for (let i = 0; i < ns.length; i++) { const n = ns[i]; const e = n ? (Number(n.t) || 0) + (Number(n.len) || 0) : 0; if (e > end) end = e; }
+    }
+    const gw = (state.gridCv && state.gridCv.clientWidth) || 600;
+    return Math.max(0, (end + 4) * state.zoom - gw);
+  }
+
+  function clampScrollX() {
+    const v = Number(state.scrollX);
+    state.scrollX = Math.max(0, Math.min(maxScrollX(), Number.isFinite(v) ? v : 0));
+  }
+
   /* change the rows (fold, key, scale) but keep the pitch in the middle of the view in the middle, so folding never
      leaves the notes off screen */
   function relayoutRows(change) {
@@ -2223,8 +2242,10 @@
         const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
         state.zoom = Math.max(16, Math.min(240, state.zoom * Math.exp(-delta * 0.004)));
         state.scrollX = Math.max(0, beatAtCursor * state.zoom - px);
+        clampScrollX();
       } else {
-        state.scrollX = Math.max(0, state.scrollX + e.deltaX);
+        state.scrollX = state.scrollX + e.deltaX;
+        clampScrollX();
         state.scrollY = state.scrollY + e.deltaY;
         clampScrollY();
       }

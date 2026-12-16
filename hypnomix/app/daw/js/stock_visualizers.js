@@ -1085,25 +1085,84 @@
     return (device && device._svEq && Number.isFinite(device._svEq.outputDb)) ? device._svEq.outputDb : 0;
   }
 
-  /* ── 5. Shared requestAnimationFrame Scheduler (idle-pausing when stopped & settled) ── */
+  /* ── 5. Shared requestAnimationFrame Scheduler (idle-pausing when stopped & settled) ──
+     One loop for every mounted visualizer, and it only runs while one can be seen AND something is moving. It stops
+     at once when the window is hidden, the Start screen covers the app, or every visualizer is folded away / in
+     another view; and it stops shortly after playback ends, once the curves have fallen back to rest. Play, a
+     parameter edit, the pointer over a visualizer, a resize, the panel opening or sound arriving on a track starts
+     it again. */
   const mounted = new Set();
   let rafHandle = null;
   let lastFrameMs = 0;
   let svIdleFrames = 0;
+  let svHalfRate = false;        /* a slow machine draws every other frame (30 a second) */
+  let svSkipDraw = false;        /* ... and this is the frame to leave out */
+  let svAvgDrawMs = 0;
+  let svAppWatch = null;
+  const SV_IDLE_TAIL_FRAMES = 48;   /* about 0.8 s: long enough for spectra and gain-reduction traces to fall to rest */
+  const SV_SLOW_DRAW_MS = 6;        /* average cost of one pass over the visualizers above which the rate is halved */
+  const SV_FAST_DRAW_MS = 3;        /* ... and below which it goes back to every frame */
+
+  function svNowMs() {
+    return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  }
+
+  /* nobody can see any visualizer: the window is hidden, or the Start screen is up */
+  function svLoopSuspended() {
+    if (typeof document !== 'undefined' && document.hidden) return true;
+    return HX.mode === 'noengine';
+  }
+
+  /* its panel is open and showing (0 wide: the panel is folded, or another view is up). One scrolled out of sight
+     inside an open panel still counts, so scrolling it back needs no wake-up: it is only not drawn. */
+  function svInstVisible(inst) {
+    if (!inst || !inst.el || !inst.el.isConnected) return false;
+    return inst.el.clientWidth !== 0;
+  }
+
+  /* a track one of the visible visualizers shows has sound on it right now (a live input while stopped counts) */
+  function svAnyLiveSignal() {
+    for (const inst of mounted) {
+      if (!inst.track || !inst.track.meter) continue;
+      if (readTrackLevel(inst.track).active && svInstVisible(inst)) return true;
+    }
+    return false;
+  }
 
   function wakeVisLoop() {
     svIdleFrames = 0;
     ensureRaf();
   }
 
+  /* the panel folding or opening, a view change and the Start screen closing all change #app: look again then */
+  function svWatchApp() {
+    if (svAppWatch || typeof MutationObserver === 'undefined' || typeof document === 'undefined' || !document.getElementById) return;
+    const app = document.getElementById('app');
+    if (!app) return;
+    svAppWatch = new MutationObserver(wakeVisLoop);
+    svAppWatch.observe(app, { attributes: true, attributeFilter: ['class', 'data-mode', 'data-view'] });
+  }
+
   if (typeof HX.on === 'function') {
-    ['transport', 'play', 'param', 'devices', 'select', 'theme', 'emulator', 'session', 'bottom'].forEach((ev) => {
+    ['transport', 'play', 'param', 'devices', 'select', 'theme', 'emulator', 'session', 'bottom', 'view', 'mode'].forEach((ev) => {
       HX.on(ev, wakeVisLoop);
+    });
+    /* sound arriving while stopped (a live input, a played note): the engine's meter stream says so */
+    HX.on('meter-frame', () => {
+      if (rafHandle == null && mounted.size > 0 && !svLoopSuspended() && svAnyLiveSignal()) wakeVisLoop();
     });
   }
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && mounted.size > 0) wakeVisLoop();
+      if (document.hidden) {
+        if (rafHandle != null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafHandle);
+          rafHandle = null;
+          lastFrameMs = 0;
+        }
+      } else if (mounted.size > 0) {
+        wakeVisLoop();
+      }
     });
     const wakeOnVisPointer = (e) => {
       if (mounted.size === 0 || rafHandle != null) return;
@@ -1112,6 +1171,9 @@
     };
     document.addEventListener('pointerdown', wakeOnVisPointer, true);
     document.addEventListener('pointermove', wakeOnVisPointer, { passive: true });
+  }
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('resize', () => { if (mounted.size > 0) wakeVisLoop(); }, { passive: true });
   }
 
   function syncDeviceVisualizers(device, exceptRoot) {
@@ -1125,43 +1187,69 @@
 
   function rafTick(now) {
     rafHandle = null;
+    if (svLoopSuspended()) {
+      lastFrameMs = 0;
+      return;
+    }
+    /* a slow machine: this frame only keeps the loop going, the next one draws (with the time of both) */
+    if (svSkipDraw && lastFrameMs) {
+      svSkipDraw = false;
+      if (typeof requestAnimationFrame === 'function') rafHandle = requestAnimationFrame(rafTick);
+      return;
+    }
     const dt = lastFrameMs ? clamp((now - lastFrameMs) / 1000, 0.001, 0.1) : 1 / 60;
     lastFrameMs = now;
 
-    const hidden = typeof document !== 'undefined' && document.hidden;
     const playing = !!(HX.T && HX.T.playing) || !!HX.dragging;
+    let anyVisible = false;
+    let anyLive = false;
+    const t0 = svNowMs();
 
     for (const inst of Array.from(mounted)) {
       if (!inst.el || !inst.el.isConnected) {
         inst.destroy();
         continue;
       }
-      if (hidden) continue;
+      if (!svInstVisible(inst)) continue;
+      anyVisible = true;
+      if (inst._stale) {                 /* its parameters changed while nobody could see it */
+        inst._stale = false;
+        if (inst.sync) inst.sync();
+      }
       if (typeof HX.isVisible === 'function' && inst.canvas && !HX.isVisible(inst.canvas)) continue;
       try {
         inst.draw(now, dt);
       } catch (e) {
         /* keep loop alive for other visualizers */
       }
+      if (!playing && !anyLive && inst.track && inst.track.meter && readTrackLevel(inst.track).active) anyLive = true;
     }
 
-    if (hidden) {
+    /* nothing on screen (panel folded, another view): stop here; opening it again wakes the loop */
+    if (!anyVisible) {
       lastFrameMs = 0;
       return;
     }
-    if (playing) svIdleFrames = 0;
+    if (playing || anyLive) svIdleFrames = 0;
     else svIdleFrames++;
 
-    if (mounted.size > 0 && svIdleFrames < 48 && typeof requestAnimationFrame === 'function') {
+    if (mounted.size > 0 && svIdleFrames < SV_IDLE_TAIL_FRAMES && typeof requestAnimationFrame === 'function') {
+      svAvgDrawMs += (Math.max(0, svNowMs() - t0) - svAvgDrawMs) * 0.1;
+      if (svAvgDrawMs > SV_SLOW_DRAW_MS) svHalfRate = true;
+      else if (svAvgDrawMs < SV_FAST_DRAW_MS) svHalfRate = false;
+      svSkipDraw = svHalfRate;
       rafHandle = requestAnimationFrame(rafTick);
     } else {
       lastFrameMs = 0;
+      svSkipDraw = false;
     }
   }
 
   function ensureRaf() {
     svIdleFrames = 0;
     if (rafHandle != null || mounted.size === 0) return;
+    if (svLoopSuspended()) return;        /* showing the window or leaving the Start screen calls again */
+    svWatchApp();
     if (typeof requestAnimationFrame === 'function') {
       rafHandle = requestAnimationFrame(rafTick);
     }
@@ -1175,14 +1263,20 @@
     }
   }
 
-  /* Coalesce external parameter-change redraws to once per animation frame for the matching track */
+  /* Coalesce external parameter-change redraws to once per animation frame for the matching track. A visualizer
+     nobody can see (panel folded, Start screen up, window hidden) is not redrawn: it is marked stale, and the loop
+     brings it up to date the first time it is seen again. Automation playing under a folded panel sent a parameter
+     change every frame, and every one of them redrew every hidden visualizer. */
   let paramSyncRaf = 0;
   const dirtyParamInsts = new Set();
   if (typeof HX.on === 'function') {
     HX.on('param', (op) => {
+      const suspended = svLoopSuspended();
       for (const inst of mounted) {
         if (op && op.trackId && inst.track && inst.track.id && inst.track.id !== op.trackId) continue;
-        if (inst.sync) dirtyParamInsts.add(inst);
+        if (!inst.sync) continue;
+        if (suspended || !svInstVisible(inst)) inst._stale = true;
+        else dirtyParamInsts.add(inst);
       }
       if (!dirtyParamInsts.size) return;
       if (typeof requestAnimationFrame === 'function') {
@@ -1191,8 +1285,11 @@
             paramSyncRaf = 0;
             const list = Array.from(dirtyParamInsts);
             dirtyParamInsts.clear();
+            const hiddenNow = svLoopSuspended();
             for (const inst of list) {
-              if (inst.el && inst.el.isConnected && inst.sync) inst.sync();
+              if (!inst.sync) continue;
+              if (hiddenNow || !svInstVisible(inst)) inst._stale = true;
+              else inst.sync();
             }
           });
         }
@@ -5510,10 +5607,16 @@
     try { impl.draw(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(), 1 / 60); } catch (e) {}
     ensureRaf();
 
-    return { el: root, kind, destroy: inst.destroy, sync: inst.sync };
+    /* a redraw asked for from outside (the panel was resized or opened): draw now, and look again whether to animate */
+    const syncAndWake = () => { inst._stale = false; inst.sync(); if (!destroyed && rafHandle == null) ensureRaf(); };
+    return { el: root, kind, destroy: inst.destroy, sync: syncAndWake };
   }
 
   HX.stockVis = {
+    activeCount: () => mounted.size,
+    loopRunning: () => rafHandle != null,      /* the shared animation loop is scheduled right now */
+    halfRate: () => svHalfRate,
+    wake: () => wakeVisLoop(),
     classify,
     classifyForPopup,
     turnaroundWindows,

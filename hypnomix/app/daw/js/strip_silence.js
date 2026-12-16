@@ -23,7 +23,8 @@
   let activePeaks = null;
 
   function dbToLin(db) {
-    return Math.pow(10, (Number(db) || -34) / 20);
+    const n = Number(db);
+    return Math.pow(10, (Number.isFinite(n) ? n : -34) / 20);   /* 0 dB is a real threshold, not "missing" */
   }
 
   /**
@@ -209,6 +210,44 @@
     const bpm = (HX.S && HX.S.session && (HX.S.session.tempo || HX.S.session.bpm)) || 120;
     const secToBeats = (sec) => (sec * bpm) / 60;
     const baseStart = Number(activeClip.start) || 0;
+    /* a clip the engine owns: cut the gaps out through the Arrangement's undoable range carve (the same engine steps as
+       Delete Selection), right to left so the original region keeps its id for every cut. Splicing only the page's copy
+       would show a cut the engine never made (gone on the next session read, and not in the export). */
+    if (activeClip.real && HX.mcp && HX.mcp.connected) {
+      if (typeof HX.deleteTimeSelection !== 'function') {
+        if (HX.toast) HX.toast('Strip Silence needs the Arrangement editor loaded to cut an engine clip', 3200);
+        return { ok: false, keptCount: 0, reason: 'no_carve' };
+      }
+      if (typeof HX.editBlocked === 'function' && HX.editBlocked()) {
+        if (HX.toast) HX.toast(HX.editBlocked(), 3600);
+        return { ok: false, keptCount: 0, reason: 'blocked' };
+      }
+      const lenBeats = Number(activeClip.len) || secToBeats(dur);
+      const gaps = [];
+      let at = 0;
+      for (const sp of res.kept) {
+        const a = secToBeats(sp.startSec), b = secToBeats(sp.endSec);
+        if (a - at > 1e-4) gaps.push([at, a]);
+        at = Math.max(at, b);
+      }
+      if (lenBeats - at > 1e-4) gaps.push([at, lenBeats]);
+      const S = HX.S || {};
+      const ui = S.ui || (S.ui = {});
+      const prevSel = ui.timeSel;
+      let cut = 0;
+      try {
+        for (let gi = gaps.length - 1; gi >= 0; gi--) {
+          ui.timeSel = { start: baseStart + gaps[gi][0], end: baseStart + gaps[gi][1], trackIds: [activeTrack.id] };
+          if (HX.deleteTimeSelection() !== false) cut++;
+        }
+      } finally {
+        ui.timeSel = prevSel && cut === 0 ? prevSel : null;
+        if (HX.arrange) HX.arrange.dirty = true;
+      }
+      if (HX.toast) HX.toast(cut ? `Strip Silence: cut ${cut} silent gap${cut === 1 ? '' : 's'} (${res.removedSec.toFixed(2)}s) — ⌘Z undoes each cut` : 'Strip Silence: nothing to cut', 3000);
+      close();
+      return { ok: cut > 0, keptCount: res.kept.length, removedSec: res.removedSec, cuts: cut };
+    }
     const baseOffs = Number(activeClip.offs) || 0;
     const fadeBeats = +secToBeats(opts.fadeMs / 1000).toFixed(4);
     const newClips = res.kept.map((sp, idx) => Object.assign({}, activeClip, {

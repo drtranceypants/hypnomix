@@ -10,6 +10,10 @@ Prevents regressions like:
     (document.elementFromPoint) in any view (Arrange, Session, Mixer, Review, DJ, Looper, Remix), any of the 7 layouts,
     any named size (Compact, Comfortable, Large, Extra Large), Simple or Advanced mode, at 1024x768, 1280x800 and 1440x900
   - Button text cut off anywhere on the page in those same states
+  - A DAW layout's HypnoDAW app bar repeating a control the layout's own control bar already has (Ableton's
+    Arrangement/Session, Logic/REAPER Mixer, FL Playlist/Rack/Mixer, Save/Export already in File), any view or core
+    HypnoDAW button (Settings, File, Edit, Layout, Tools, Help, Scan, Theme, Zoom, Assistant) not reachable, or the bar
+    wrapping onto a second row
 
 Controlled via env vars:
   - HX_UI_ENGINES: comma-separated Playwright engines to run (default: "chromium,webkit" if webkit is installed, else "chromium";
@@ -46,6 +50,19 @@ CHROME_VIEWPORTS = (
     (1440, 900),
 )
 GB_VIEWS = ("arrange", "review", "dj", "looper", "remix")   # GB-style has no Session or Mixer view
+# The view switches each layout's own control bar already has; the HypnoDAW app bar above it must not repeat them
+OWN_VIEW_SWITCHES = {
+    "ableton": {"arrange": "#btnAblArrange", "session": "#btnAblSession"},
+    "logic": {"mixer": "#btnLogicMixer"},
+    "pt": {},
+    "gb": {},
+    "fl": {"arrange": "#btnFlPlaylist", "session": "#btnFlRack", "mixer": "#btnFlMixer"},
+    "reaper": {"mixer": "#btnRprMixer"},
+}
+APPBAR_CORE_IDS = (
+    "btnSettings", "btnFileMenu", "btnEditMenu", "btnEmulatorMenu", "btnToolsMenu", "btnHelpMenu",
+    "emuBtnScan", "emuBtnTheme", "emuBtnZoom", "btnAssistantMenu",
+)
 
 
 def _playwright_available() -> bool:
@@ -93,7 +110,7 @@ class DawUiFullMatrixBrowserChecks(unittest.TestCase):
 
     def _audit_page(self, page, label: str) -> list[dict]:
         return page.evaluate(
-            """(label) => {
+            """([label, OWN_VIEW_SWITCHES]) => {
                 const vis = el => {
                     if (!el || el.hidden) return false;
                     const cs = getComputedStyle(el);
@@ -191,44 +208,47 @@ class DawUiFullMatrixBrowserChecks(unittest.TestCase):
                     }
                 }
 
-                // 4. All non-default layout options must show View Mode tabs & core HypnoDAW buttons in the single .appbar
+                // 4. All non-default layout options show one unified HypnoDAW .appbar: every view reachable exactly once
+                //    (a HypnoDAW tab or the layout's own control bar switch, never both) and the core HypnoDAW buttons on it
                 if (curEmu !== 'default') {
                     const emuTabs = document.getElementById('emuViewTabs');
                     const emuBtns = document.getElementById('emuQuickBtns');
+                    const own = (OWN_VIEW_SWITCHES[curEmu] || {});
                     if (!emuTabs || !vis(emuTabs)) {
                         issues.push({ label, kind: 'missing_emu_view_tabs', curEmu });
                     } else {
-                        const requiredViews = curEmu === 'gb' ? ['arrange', 'review'] : ['arrange', 'session', 'mixer', 'review'];
+                        const requiredViews = curEmu === 'gb' ? ['arrange', 'review', 'dj', 'looper', 'remix'] : ['arrange', 'session', 'mixer', 'review', 'dj', 'looper', 'remix'];
                         for (const v of requiredViews) {
                             const b = emuTabs.querySelector(`button[data-view="${v}"]`);
-                            if (!b || !vis(b)) {
-                                issues.push({ label, kind: 'missing_emu_view_tab', curEmu, view: v });
-                            } else {
-                                const br = b.getBoundingClientRect();
-                                if (br.right > vw + 2) issues.push({ label, kind: 'emu_view_tab_offscreen', curEmu, view: v, right: Math.round(br.right), vw });
-                                if (b.scrollWidth > b.clientWidth + 2) issues.push({ label, kind: 'emu_view_tab_clipped', curEmu, view: v, sw: b.scrollWidth, cw: b.clientWidth });
+                            const ownBtn = own[v] ? document.querySelector(own[v]) : null;
+                            const controls = [b, ownBtn].filter((x) => x && vis(x));
+                            if (controls.length === 0) issues.push({ label, kind: 'emu_view_unreachable', curEmu, view: v });
+                            if (controls.length > 1) issues.push({ label, kind: 'emu_view_duplicated', curEmu, view: v });
+                            for (const c of controls) {
+                                const br = c.getBoundingClientRect();
+                                if (br.right > vw + 2 || br.left < -2) issues.push({ label, kind: 'emu_view_control_offscreen', curEmu, view: v, right: Math.round(br.right), vw });
+                                if (c.scrollWidth > c.clientWidth + 2) issues.push({ label, kind: 'emu_view_control_clipped', curEmu, view: v, sw: c.scrollWidth, cw: c.clientWidth });
                             }
                         }
                     }
                     if (!emuBtns || !vis(emuBtns)) {
                         issues.push({ label, kind: 'missing_emu_quick_btns', curEmu });
-                    } else {
-                        for (const id of ['emuBtnScan', 'emuBtnTheme', 'emuBtnZoom']) {
-                            const b = document.getElementById(id);
-                            if (!b || !vis(b)) {
-                                issues.push({ label, kind: 'missing_emu_quick_btn', curEmu, id });
-                            } else {
-                                const br = b.getBoundingClientRect();
-                                if (br.right > vw + 2) issues.push({ label, kind: 'emu_quick_btn_offscreen', curEmu, id, right: Math.round(br.right), vw });
-                                if (b.scrollWidth > b.clientWidth + 2) issues.push({ label, kind: 'emu_quick_btn_clipped', curEmu, id, sw: b.scrollWidth, cw: b.clientWidth });
-                            }
+                    }
+                    for (const id of ['emuBtnScan', 'emuBtnTheme', 'emuBtnZoom', 'btnSettings', 'btnFileMenu', 'btnEditMenu', 'btnEmulatorMenu', 'btnToolsMenu', 'btnHelpMenu', 'btnAssistantMenu']) {
+                        const b = document.getElementById(id);
+                        if (!b || !vis(b) || b.closest('.hx-more-pop')) {
+                            issues.push({ label, kind: 'missing_appbar_btn', curEmu, id });
+                        } else {
+                            const br = b.getBoundingClientRect();
+                            if (br.right > vw + 2) issues.push({ label, kind: 'appbar_btn_offscreen', curEmu, id, right: Math.round(br.right), vw });
+                            if (b.scrollWidth > b.clientWidth + 2) issues.push({ label, kind: 'appbar_btn_clipped', curEmu, id, sw: b.scrollWidth, cw: b.clientWidth });
                         }
                     }
                 }
 
                 return issues;
             }""",
-            label,
+            [label, OWN_VIEW_SWITCHES],
         )
 
     def test_ui_geometry_matrix_engines_layouts_themes_viewports_and_zooms(self) -> None:
@@ -319,7 +339,7 @@ class DawUiFullMatrixBrowserChecks(unittest.TestCase):
         )
 
     # ── Chrome matrix: every view x layout x named size x mode x viewport, both engines ──
-    _CHROME_AUDIT_JS = r"""async ([emu, mode, scale, view, theme, label]) => {
+    _CHROME_AUDIT_JS = r"""async ([emu, mode, scale, view, theme, label, OWN, CORE]) => {
         HX.emulator.set(emu, { silent: true });
         if (HX.layoutMode) HX.layoutMode.set(mode);
         if (HX.setTheme) HX.setTheme(theme);
@@ -414,6 +434,39 @@ class DawUiFullMatrixBrowserChecks(unittest.TestCase):
         // 3. the page itself never scrolls sideways
         if (document.documentElement.scrollWidth > vw + 2) add('page_overflows_sideways', 'documentElement', { sw: document.documentElement.scrollWidth, vw });
 
+        // 4. a DAW layout: one single-row HypnoDAW app bar above it that repeats nothing the layout's own control bar has,
+        //    every view reachable exactly once, and the core HypnoDAW buttons on the bar itself (not folded away)
+        if (emu !== 'default') {
+            const shown = (el) => !!el && visChain(el) && el.getBoundingClientRect().width > 0.5;
+            const own = OWN[emu] || {};
+            const views = emu === 'gb' ? ['arrange', 'review', 'dj', 'looper', 'remix'] : ['arrange', 'session', 'mixer', 'review', 'dj', 'looper', 'remix'];
+            for (const v of views) {
+                const tab = document.querySelector('#emuViewTabs button[data-view="' + v + '"]');
+                const ownBtn = own[v] ? document.querySelector(own[v]) : null;
+                const n = [tab, ownBtn].filter(shown).length;
+                if (n !== 1) add(n ? 'view_switch_duplicated' : 'view_unreachable', v, { emu });
+            }
+            for (const id of CORE) {
+                const b = document.getElementById(id);
+                if (!shown(b) || b.closest('.hx-more-pop')) add('appbar_core_button_missing', id, { emu });
+            }
+            for (const id of ['createMenuWrap', 'viewMenuWrap', 'optionsMenuWrap']) {
+                const w = document.getElementById(id);
+                if (!w || !w.closest('#appNav .hx-more-pop')) add('appbar_menu_not_in_more_folder', id, { emu });
+            }
+            for (const id of ['btnQuickSave', 'btnQuickExport']) {
+                if (shown(document.getElementById(id))) add('appbar_repeats_file_menu', id, { emu });
+            }
+            const nav = document.getElementById('appNav');
+            const nr = nav.getBoundingClientRect();
+            if (nr.height > 48) add('appbar_too_tall', '#appNav', { h: Math.round(nr.height) });
+            for (const b of nav.querySelectorAll('button, a')) {
+                if (b.closest('.hx-more-pop, .top-pop') || !shown(b)) continue;
+                const r = b.getBoundingClientRect();
+                if (r.top < nr.top - 1 || r.bottom > nr.bottom + 1) add('appbar_not_single_row', name(b), { top: Math.round(r.top), bottom: Math.round(r.bottom), barTop: Math.round(nr.top), barBottom: Math.round(nr.bottom) });
+            }
+        }
+
         return { issues, scanned, bars: barBtns.length, view: HX.S.ui.view, band: document.documentElement.dataset.zoomBand || '' };
     }"""
 
@@ -467,7 +520,7 @@ class DawUiFullMatrixBrowserChecks(unittest.TestCase):
                         page.wait_for_timeout(300)
                         for emu, mode, scale, view, theme in self._chrome_states(vw):
                             label = f"{eng_name}|{vw}x{vh}|{theme}|{emu}|{mode}|{scale}|{view}"
-                            res = page.evaluate(self._CHROME_AUDIT_JS, [emu, mode, scale, view, theme, label])
+                            res = page.evaluate(self._CHROME_AUDIT_JS, [emu, mode, scale, view, theme, label, OWN_VIEW_SWITCHES, list(APPBAR_CORE_IDS)])
                             states += 1
                             self.assertEqual(res["view"], view, f"{label}: the view did not switch")
                             self.assertGreater(res["scanned"], 5, f"{label}: almost no labelled buttons were scanned: {res}")

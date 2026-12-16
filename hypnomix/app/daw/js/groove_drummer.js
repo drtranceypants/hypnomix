@@ -116,12 +116,15 @@
     sliced_kit: null,
     previewSong: null,
     auditioning: false,
+    auditionPending: false,
     busy: false,
     statusMsg: '',
     errorMsg: '',
   };
 
   let overlayEl = null;
+  let returnFocusEl = null;
+  let animateOpen = false;
   let audioCtx = null;
   let noiseBuffer = null;
   let auditionTimers = [];
@@ -166,6 +169,7 @@
       .gd-overlay { position: fixed; inset: 0; z-index: 240; background: rgba(8,8,10,0.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: hxFadeIn 140ms cubic-bezier(.2,.8,.2,1); display: flex; align-items: center; justify-content: center; padding: 18px; }
       .gd-overlay[hidden] { display: none !important; }
       .gd-modal { width: min(1220px, 96vw); max-height: 92vh; overflow: hidden; background: var(--bg1, #1b1918); color: var(--tx0, #f4f0e8); border: 1px solid var(--line2, rgba(255,255,255,0.15)); border-radius: 14px; box-shadow: var(--elev-3, 0 24px 64px rgba(0,0,0,.62)); animation: hxModalIn 140ms cubic-bezier(.2,.8,.2,1); padding: 0; display: flex; flex-direction: column; gap: 0; font-size: 14px; line-height: 1.4; }
+      .gd-modal:focus { outline: none; }
       @keyframes hxFadeIn { from { opacity: 0; } to { opacity: 1; } }
       @keyframes hxModalIn { from { opacity: 0; transform: translateY(6px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
       @media (prefers-reduced-motion: reduce) {
@@ -345,9 +349,18 @@
     if (typeof window === 'undefined') return null;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
-    if (!audioCtx) audioCtx = new AC();
-    if (audioCtx.state === 'suspended') {
-      try { audioCtx.resume(); } catch (_) {}
+    // A closed context can never play again: start a fresh one.
+    if (audioCtx && audioCtx.state === 'closed') { audioCtx = null; noiseBuffer = null; }
+    if (!audioCtx) {
+      try { audioCtx = new AC(); } catch (_) { audioCtx = null; return null; }
+    }
+    // Safari parks the context as "interrupted" (phone call, lid close, another
+    // app taking the output), not only "suspended": wake it from either.
+    if (audioCtx.state !== 'running') {
+      try {
+        const p = audioCtx.resume();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
     }
     if (!noiseBuffer || noiseBuffer.sampleRate !== audioCtx.sampleRate) {
       const len = Math.floor(audioCtx.sampleRate * 1.4);
@@ -358,7 +371,12 @@
     return audioCtx;
   }
 
+  // Every start/stop of the preview bumps this, so a preview that was still
+  // waiting on the server when Stop, a second click or Close arrived never plays.
+  let auditionGen = 0;
+
   function stopAudition() {
+    auditionGen++;
     auditionTimers.forEach((t) => clearTimeout(t));
     auditionTimers = [];
     activeNodes.forEach((n) => {
@@ -366,14 +384,18 @@
     });
     activeNodes = [];
     activeOpenHatGain = null;
-    if (state.auditioning) {
+    if (state.auditioning || state.auditionPending) {
       state.auditioning = false;
+      state.auditionPending = false;
       renderModal();
     }
   }
 
   function scheduleStudioHit(ctx, dest, pitch, when, vel) {
-    const v = clamp((vel || 96) / 127, 0.12, 1.0);
+    // A pushed-early (humanized) first hit can land before "now"; Web Audio
+    // rejects negative times outright, so never schedule in the past.
+    when = Math.max(ctx.currentTime || 0, Number.isFinite(+when) ? +when : 0);
+    const v = clamp((Number.isFinite(+vel) && +vel > 0 ? +vel : 96) / 127, 0.12, 1.0);
     if (pitch === 35 || pitch === 36) {
       const osc = ctx.createOscillator(), g = ctx.createGain();
       osc.type = 'sine';
@@ -449,12 +471,15 @@
   }
 
   async function previewGrooveAndTurnaround() {
-    if (state.auditioning) {
+    if (state.auditioning || state.auditionPending) {
       stopAudition();
       return;
     }
     const ctx = ensureAudioCtx();
     if (!ctx) return;
+    const gen = ++auditionGen;
+    state.auditionPending = true;
+    renderModal();
 
     let song = null;
     try {
@@ -485,6 +510,9 @@
       const d = await res.json().catch(() => null);
       if (d && d.ok && d.song) song = d.song;
     } catch (_) {}
+    // Stopped, restarted or closed while the pattern was loading: stay silent.
+    if (gen !== auditionGen || !state.open) return;
+    state.auditionPending = false;
     if (!song) song = clientFallbackSong();
     state.previewSong = song;
 
@@ -493,16 +521,18 @@
     master.connect(ctx.destination);
     activeNodes.push(master);
 
-    const spb = 60 / (song.bpm || effectiveBpm());
+    const songBpm = Number(song.bpm);
+    const spb = 60 / (Number.isFinite(songBpm) && songBpm > 0 ? songBpm : effectiveBpm());
     const t0 = ctx.currentTime + 0.05;
     const maxPreviewBeats = 17.0;
     (song.clips || []).forEach((clip) => {
-      const cOff = clip.start_beat || 0;
+      const cOff = Number(clip.start_beat) || 0;
       if (cOff >= maxPreviewBeats) return;
       (clip.notes || []).forEach((n) => {
-        const beat = cOff + (n.start_time || 0);
+        const beat = cOff + (Number(n.start_time) || 0);
         if (beat <= maxPreviewBeats) {
-          scheduleStudioHit(ctx, master, n.pitch, t0 + beat * spb, n.velocity);
+          // One bad note must not cut the rest of the preview short.
+          try { scheduleStudioHit(ctx, master, n.pitch, t0 + beat * spb, n.velocity); } catch (_) {}
         }
       });
     });
@@ -1337,8 +1367,43 @@
     );
   }
 
+  const FOCUSABLE = 'button, select, input, textarea, [tabindex]';
+
+  // The dialog is rebuilt on every change. Remember which control had keyboard
+  // focus and how far the body was scrolled so neither is lost in the rebuild.
+  function rememberModalView() {
+    const view = { scroll: 0, focus: null };
+    if (!overlayEl || typeof document === 'undefined') return view;
+    const body = overlayEl.querySelector('.gd-body');
+    if (body) view.scroll = body.scrollTop;
+    const a = document.activeElement;
+    if (a && a !== overlayEl && overlayEl.contains(a)) {
+      const all = Array.from(overlayEl.querySelectorAll(FOCUSABLE));
+      view.focus = { id: a.id || '', idx: all.indexOf(a), tag: a.tagName, cls: a.className || '' };
+    }
+    return view;
+  }
+
+  function restoreModalView(view) {
+    if (!overlayEl || !view) return;
+    const body = overlayEl.querySelector('.gd-body');
+    if (body && view.scroll) body.scrollTop = view.scroll;
+    const f = view.focus;
+    if (!f) return;
+    let target = f.id ? overlayEl.querySelector('#' + (window.CSS && CSS.escape ? CSS.escape(f.id) : f.id)) : null;
+    if (!target && f.idx >= 0) {
+      const cand = overlayEl.querySelectorAll(FOCUSABLE)[f.idx];
+      if (cand && cand.tagName === f.tag) target = cand;
+    }
+    if (!target) target = overlayEl.querySelector('.gd-modal');
+    if (target && typeof target.focus === 'function') {
+      try { target.focus({ preventScroll: true }); } catch (_) { try { target.focus(); } catch (_e) {} }
+    }
+  }
+
   function renderModal() {
     if (!overlayEl || !state.open) return;
+    const kept = rememberModalView();
     overlayEl.innerHTML = '';
 
     const xyCanvas = el('canvas', { className: 'gd-xy-canvas', 'aria-label': 'Complexity and Energy X-Y Pad' });
@@ -1593,7 +1658,7 @@
       )
     );
 
-    const modal = el('div', { className: 'gd-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'HypnoMix Groove Drummer' },
+    const modal = el('div', { className: 'gd-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'HypnoMix Groove Drummer', tabindex: -1 },
       el('div', { className: 'gd-hdr gd-head' },
         el('div', null,
           el('h2', null, '🥁 HypnoMix Groove Drummer · Virtual Session Drummer'),
@@ -1650,7 +1715,7 @@
           el('button', {
             type: 'button', className: 'gd-btn',
             onClick: previewGrooveAndTurnaround,
-          }, state.auditioning ? '⏹ Stop Preview' : '▶ Preview Groove & Turnaround'),
+          }, state.auditioning ? '⏹ Stop Preview' : (state.auditionPending ? '⏹ Cancel Preview' : '▶ Preview Groove & Turnaround')),
           state.statusMsg ? el('span', { className: 'gd-status' }, state.statusMsg) : null,
           state.errorMsg ? el('span', { className: 'gd-err' }, state.errorMsg) : null
         ),
@@ -1663,10 +1728,19 @@
       )
     );
 
+    // Only the first paint after opening eases in; later rebuilds (every chip,
+    // seed or session change) must not replay the entrance and flash the dialog.
+    if (!animateOpen) modal.style.animation = 'none';
+    animateOpen = false;
     overlayEl.appendChild(modal);
+    restoreModalView(kept);
     requestAnimationFrame(() => {
       paintXYPad(xyCanvas);
       paintRollPreview(rollCanvas);
+      // The canvases only take their full height once painted, so the body can
+      // now scroll as far as it did before the rebuild: put it back exactly.
+      const body = modal.isConnected ? modal.querySelector('.gd-body') : null;
+      if (body && kept.scroll && body.scrollTop !== kept.scroll) body.scrollTop = kept.scroll;
     });
   }
 
@@ -1699,7 +1773,13 @@
       });
       document.body.appendChild(overlayEl);
     }
+    const wasOpen = state.open;
+    if (!wasOpen && typeof document !== 'undefined') {
+      const a = document.activeElement;
+      returnFocusEl = a && a !== document.body && !(overlayEl && overlayEl.contains(a)) ? a : null;
+    }
     state.open = true;
+    if (!wasOpen) animateOpen = true;
     if (overlayEl) overlayEl.hidden = false;
     if (opts && opts.seedFromSelection) {
       captureSelectedStudioClip();
@@ -1707,13 +1787,24 @@
       ensureLiveRegionsLoaded().then(() => { if (state.open) renderModal(); }).catch(() => {});
       renderModal();
     }
+    // Keyboard and screen-reader users start inside the dialog, not behind it.
+    if (!wasOpen && overlayEl && typeof document !== 'undefined' && !overlayEl.contains(document.activeElement)) {
+      const m = overlayEl.querySelector('.gd-modal');
+      if (m) { try { m.focus({ preventScroll: true }); } catch (_) { try { m.focus(); } catch (_e) {} } }
+    }
     loadPresetsOnce();
   }
 
   function closeModal() {
     stopAudition();
+    const hadFocus = !!overlayEl && typeof document !== 'undefined' && overlayEl.contains(document.activeElement);
     state.open = false;
     if (overlayEl) overlayEl.hidden = true;
+    const back = returnFocusEl;
+    returnFocusEl = null;
+    if (hadFocus && back && back.isConnected && typeof back.focus === 'function') {
+      try { back.focus({ preventScroll: true }); } catch (_) { try { back.focus(); } catch (_e) {} }
+    }
   }
 
   /* ── Auto-mount Toolbar Buttons Below #transport (.arr-tools & .sg-bar) + Create Menu Entry ── */

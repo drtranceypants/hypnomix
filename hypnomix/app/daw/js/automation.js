@@ -1928,13 +1928,24 @@
         return { t: tt, v: vv };
       };
       const stroke = [sampleAt(e.clientX, e.clientY, true)];
-      const buildCall = (ptsSrc) => {
-        const pts = ptsSrc.slice().sort((a, b) => a.t - b.t);
-        const dedup = [];
-        for (const p of pts) {
-          if (!dedup.length || p.t - dedup[dedup.length - 1].t >= MIN_GAP) dedup.push(p);
-          else dedup[dedup.length - 1] = p;
+      /* the preview's points in time order, kept that way as each pointer move adds one (a stroke drawn left to right
+         appends; one drawn back or zig-zagging inserts in place): the whole stroke is sorted once, on release, not on
+         every move */
+      const ordered = [];
+      const addOrdered = (p) => {
+        const n = ordered.length;
+        if (!n || p.t >= ordered[n - 1].t) {
+          if (n && p.t - ordered[n - 1].t < MIN_GAP) ordered[n - 1] = p; else ordered.push(p);
+          return;
         }
+        let lo = 0, hi = n;                                   // first point later than p
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (ordered[mid].t <= p.t) lo = mid + 1; else hi = mid; }
+        let from = lo, to = lo;                               // neighbours closer than MIN_GAP give way to p
+        while (from > 0 && p.t - ordered[from - 1].t < MIN_GAP) from--;
+        while (to < n && ordered[to].t - p.t < MIN_GAP) to++;
+        ordered.splice(from, to - from, p);
+      };
+      const callFor = (dedup) => {
         const lo = dedup[0].t, hi = dedup[dedup.length - 1].t;
         const style = laneCurveStyle(lane, control);
         return {
@@ -1951,7 +1962,17 @@
           },
         };
       };
-      const initCall = buildCall(stroke);
+      const buildCall = (ptsSrc) => {                        // a whole list at once (the simplified stroke, on release)
+        const pts = ptsSrc.slice().sort((a, b) => a.t - b.t);
+        const dedup = [];
+        for (const p of pts) {
+          if (!dedup.length || p.t - dedup[dedup.length - 1].t >= MIN_GAP) dedup.push(p);
+          else dedup[dedup.length - 1] = p;
+        }
+        return callFor(dedup);
+      };
+      addOrdered(stroke[0]);
+      const initCall = callFor(ordered);
       A.drag = { trackId: t.id, control, i: -1, t: stroke[0].t, v: stroke[0].v, preview: after(lane.points, initCall), moved: true, held: '', call: initCall };
       HX.arrange.dirty = true;
       if (lanesWrap.setPointerCapture) lanesWrap.setPointerCapture(e.pointerId);
@@ -1961,7 +1982,8 @@
         const prev = stroke[stroke.length - 1];
         if (Math.abs(pt.t - prev.t) < MIN_GAP) stroke[stroke.length - 1] = pt;
         else stroke.push(pt);
-        const call = buildCall(stroke);
+        addOrdered(pt);
+        const call = callFor(ordered);
         Object.assign(A.drag, { t: pt.t, v: pt.v, preview: after(lane.points, call), call });
         HX.arrange.dirty = true;
       };

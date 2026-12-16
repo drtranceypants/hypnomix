@@ -107,8 +107,9 @@ def stretch(seg, off_frames, sr, sung=None):
         np.savetxt(fm, np.c_[src, tgt], fmt="%d")
         from hypnomix.core.tools import need_rubberband
         need_rubberband("this alignment")
+        from hypnomix.core.tools import no_window_kwargs
         subprocess.run(["rubberband", "-3", "-q", "-M", fm, "-D", f"{len(seg) / sr:.6f}", fi, fo],
-                       check=True, capture_output=True)
+                       check=True, capture_output=True, stdin=subprocess.DEVNULL, **no_window_kwargs())
         Y, _ = sf.read(fo)
     if seg.ndim == 1:
         Y = Y.mean(1) if Y.ndim > 1 else Y

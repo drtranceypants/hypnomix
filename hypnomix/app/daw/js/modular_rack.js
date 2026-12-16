@@ -689,10 +689,13 @@
 
   /* The panel shows musician units (%, ms, short names) while the sound engine stores 0..1 amounts, seconds and its
      own names. Every read and write goes through this table, so a 28 % Mix is 0.28 in the engine (not 1.0, fully
-     wet) and a 320 ms delay is 0.32 s (not the 1.2 s maximum). A control with no engine twin keeps its value here. */
+     wet) and a 320 ms delay is 0.32 s (not the 1.2 s maximum). A control with no engine twin keeps its value here.
+     SAME marks a control the engine takes under the same name and in the same unit: the sequencer's Octave (whole
+     octaves), the reverb's Decay (seconds) and the delay's Ping-Pong (on / off). */
   const PCT = { k: 0.01 };
+  const SAME = {};
   const ENGINE_PARAMS = {
-    seq: { swing: PCT, gateLen: PCT },
+    seq: { swing: PCT, gateLen: PCT, octave: SAME },
     vco: {
       pw: PCT, sub: { id: 'subLevel', k: 0.01 }, detune: { k: 0.6 }, fmAmt: { id: 'fmDepth', k: 0.01 },
       waveform: { id: 'wave', map: { saw: 'sawtooth', square: 'square', tri: 'triangle', sine: 'sine' } },
@@ -704,8 +707,8 @@
     adsr: { sustain: PCT },
     vcf: { resonance: { id: 'res', k: 0.01 }, drive: PCT, envAmt: { id: 'cvAmt', k: 0.01 } },
     drums: { kickPitch: { id: 'kickTune' }, snareSnappy: { id: 'snareSnap', k: 0.01 }, level: PCT },
-    delay: { time: { k: 0.001 }, feedback: PCT, tone: { id: 'damp' }, mod: { id: 'wow', k: 0.01 }, mix: PCT },
-    reverb: { size: { lin: [10, 100, 0.2, 4.5] }, preDelay: { id: 'predelay', k: 0.001 }, mix: PCT },
+    delay: { time: { k: 0.001 }, feedback: PCT, tone: { id: 'damp' }, mod: { id: 'wow', k: 0.01 }, mix: PCT, pingPong: SAME },
+    reverb: { size: { lin: [10, 100, 0.2, 4.5] }, decay: SAME, preDelay: { id: 'predelay', k: 0.001 }, mix: PCT },
     mixer: { drive: PCT, level: { id: 'master', k: 0.01 } },
     crt: { persistence: PCT },
   };
@@ -719,6 +722,7 @@
   function panelToEngine(m, v) {
     if (!m) return v;
     if (m.map) return Object.prototype.hasOwnProperty.call(m.map, v) ? m.map[v] : v;
+    if (typeof v === 'boolean') return v;          /* an on / off switch is not a number to scale */
     const n = Number(v);
     if (!Number.isFinite(n)) return v;
     if (m.lin) { const [a, b, c, d] = m.lin; return c + (n - a) * (d - c) / (b - a); }
@@ -732,6 +736,7 @@
       for (const key of Object.keys(m.map)) if (m.map[key] === v) return key;
       return v;
     }
+    if (typeof v === 'boolean') return v;
     const n = Number(v);
     if (!Number.isFinite(n)) return v;
     if (m.lin) { const [a, b, c, d] = m.lin; return a + (n - c) * (b - a) / (d - c); }

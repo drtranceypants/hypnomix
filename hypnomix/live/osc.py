@@ -145,7 +145,10 @@ class Live:
         s = str(s)
         if "inf" in s.lower():
             return float("-inf")
-        return float(re.search(r"-?[\d.]+", s).group())
+        m = re.search(r"-?\d+(?:\.\d+)?|-?\.\d+", s)
+        if not m:
+            raise LiveError(f"Live answered with a level that has no number in it: {s!r}")
+        return float(m.group())
 
     def get_db(self, track):
         tid = self.tid(track)
@@ -487,15 +490,21 @@ class Live:
 
     # ---------- snapshots ----------
     def snapshot(self):
+        """{track name: {id, db, volume, pan, sends}}. Two tracks with the same name are both kept: the first keeps
+        the plain name, each later one is listed as "Name [id]" (restore() goes by "id", so every fader comes back).
+        Sends are keyed by return name the same way, in return order (restore() goes by that order)."""
         rets = [x for x in self.tracks(refresh=True) if x[0] <= -2]
+        send_keys = []
+        for rid, rn in rets:
+            send_keys.append(rn if rn not in send_keys else f"{rn} [{rid}]")
         out = {}
         for tid, n in self.tracks():
             d = {"id": tid, "db": self.get_db(tid), "volume": self.get_volume(tid)}
             if tid != MASTER:
                 d["pan"] = self.get_pan(tid)
             if tid >= 0:
-                d["sends"] = {rn: self.get_send(tid, k) for k, (_, rn) in enumerate(rets)}
-            out[n] = d
+                d["sends"] = {send_keys[k]: self.get_send(tid, k) for k in range(len(rets))}
+            out[n if n not in out else f"{n} [{tid}]"] = d
         return out
 
     def restore(self, snap, eps=1e-4):
@@ -525,6 +534,38 @@ class Live:
 _CLI_COMMANDS = {"status", "tracks", "db", "nudge", "send", "pan", "mute", "solo", "devices", "params", "param",
                  "paramd", "play", "stop", "cues", "snapshot", "restore", "arm", "inputs", "input", "monitor",
                  "record", "reenable"}
+# command -> (fewest arguments, how to call it, positions that must be numbers): checked before Live is asked anything,
+# so a forgotten argument or a typed word where a number goes is one plain line, not a crash record
+_CLI_ARGS = {
+    "db": (1, "db TRACK [DB]", (1,)), "nudge": (2, "nudge TRACK DB", (1,)), "send": (2, "send TRACK RETURN [0..1]", (2,)),
+    "pan": (1, "pan TRACK [-1..1]", (1,)), "devices": (1, "devices TRACK", ()), "params": (2, "params TRACK DEVICE", ()),
+    "param": (3, "param TRACK DEVICE PARAM [VALUE]", (3,)), "paramd": (4, "paramd TRACK DEVICE PARAM VALUE", (3,)),
+    "play": (1, "play BAR [BARS]", (0, 1)), "restore": (1, "restore SNAPSHOT.json", ()), "inputs": (1, "inputs TRACK", ()),
+    "input": (1, "input TRACK [TYPE] [CHANNEL]", ()), "monitor": (2, "monitor TRACK in|auto|off", ()),
+    "record": (2, "record BAR BARS [PASSES]", (0, 1, 2)),
+}
+_CLI_WHOLE = {"play", "record"}          # their numbers are whole bars and passes
+
+
+def _cli_check(cmd, a):
+    """Exit with one plain usage line when `cmd` was given too few arguments or a word where a number goes."""
+    if cmd not in _CLI_ARGS:
+        return
+    need, how, numbers = _CLI_ARGS[cmd]
+    if len(a) < need:
+        sys.exit(f"usage: hypnomix live {how}   (got {a!r})")
+    for i in numbers:
+        if i < len(a):
+            try:
+                v = int(a[i]) if cmd in _CLI_WHOLE else float(a[i])
+            except ValueError:
+                sys.exit(f"usage: hypnomix live {how}   ({a[i]!r} is not a {'whole ' if cmd in _CLI_WHOLE else ''}number)")
+            if v != v or v in (float("inf"), float("-inf")):
+                sys.exit(f"usage: hypnomix live {how}   ({a[i]!r} is not a number Live can take)")
+            if cmd in _CLI_WHOLE and v < 1:
+                sys.exit(f"usage: hypnomix live {how}   (bars and passes start at 1; got {a[i]!r})")
+    if cmd == "monitor" and a[1] not in ("in", "auto", "off"):
+        sys.exit(f"usage: hypnomix live {how}   (got {a[1]!r})")
 
 
 def _cli(argv):
@@ -533,7 +574,21 @@ def _cli(argv):
     if argv[0] not in _CLI_COMMANDS:   # a typo or a flag: say so before asking Live anything (it used to print help and exit 0)
         what = "option" if argv[0].startswith("-") else "command"
         sys.exit(f"Unknown {what}: {argv[0]} (run `hypnomix live --help` to see commands).")
-    live, cmd, a = Live(), argv[0], argv[1:]
+    cmd, a = argv[0], argv[1:]
+    _cli_check(cmd, a)
+    snap = None
+    if cmd == "restore":                 # read before Live is asked: a file that is not a snapshot is said plainly
+        try:
+            snap = json.loads(Path(a[0]).read_text(encoding="utf-8"))
+        except OSError as e:
+            sys.exit(f"can't read {a[0]}: {(e.strerror or str(e)).lower()}")
+        except ValueError:
+            snap = None
+        if isinstance(snap, dict) and isinstance(snap.get("mix"), dict) and "metrics" in snap:
+            snap = snap["mix"]           # a take's .json from `hypnomix loop`: its mixer snapshot is under "mix"
+        if not isinstance(snap, dict) or not all(isinstance(d, dict) and "id" in d and "volume" in d for d in snap.values()):
+            sys.exit(f"{a[0]} is not a mixer snapshot (make one with `hypnomix live snapshot`).")
+    live = Live()
     if not live.ping():
         sys.exit("Live isn't answering on port 11000. Open Live, then Settings > Link, Tempo & MIDI > "
                  "Control Surface: AbletonOSC (restart Live once after installing the script).")
@@ -587,7 +642,7 @@ def _cli(argv):
         out.write_text(json.dumps(live.snapshot(), indent=1), encoding="utf-8")
         print(f"saved {out}")
     elif cmd == "restore":
-        print(f"restored ({live.restore(json.loads(Path(a[0]).read_text(encoding='utf-8')))} controls changed)")
+        print(f"restored ({live.restore(snap)} controls changed)")
     elif cmd == "arm":
         if len(a) != 2 or a[1] not in ("0", "1"):
             sys.exit(f"usage: arm TRACK 0|1   (got {a!r})")

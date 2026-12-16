@@ -49,6 +49,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
+from hypnomix.core import tools
 from hypnomix.store import catalogue as C
 
 PLUGIN_DIRS = {".vst3": "VST3", ".component": "Components", ".clap": "CLAP", ".lv2": "LV2", ".vst": "VST", ".dll": "VST"}
@@ -229,7 +230,20 @@ def _inside_targets(p):
 def manifest():
     from hypnomix.core import atomic
     m = atomic.load_json(manifest_path(), None, warn=False)          # a cut-off manifest falls back to its backup
-    return m if isinstance(m, dict) and isinstance(m.get("items"), dict) else {"items": {}}
+    if not (isinstance(m, dict) and isinstance(m.get("items"), dict)):
+        return {"items": {}}
+    for iid in list(m["items"]):                                     # a hand-edited or half-merged entry never crashes
+        e = m["items"][iid]                                          # status, uninstall or the next install
+        if not isinstance(e, dict):
+            del m["items"][iid]
+            continue
+        if not isinstance(e.get("paths", []), list):
+            e["paths"] = []
+        else:
+            e["paths"] = [x for x in e.get("paths", []) if isinstance(x, str) and x]
+        if e.get("installer") is not None and not isinstance(e.get("installer"), str):
+            e.pop("installer", None)
+    return m
 
 
 def _save_manifest(m):
@@ -598,9 +612,9 @@ def _unpack(src, dest, budget):
                     m.mode &= 0o777
                     t.extract(m, dest)
     elif kind == ".7z":
-        tar = shutil.which("bsdtar") or ("/usr/bin/tar" if sys.platform == "darwin" else None)
+        tar = _sevenzip_tar()
         if not tar:
-            raise StoreError("unpacking .7z needs bsdtar (built into macOS)")
+            raise StoreError("unpacking .7z needs bsdtar (built into macOS) or tar.exe (built into Windows 10 and 11)")
         rc, listing = _run_watched([tar, "-tf", str(src)], "listing the archive", None, budget)      # watched: Cancel works here too
         if rc:
             raise StoreError(f"listing the archive failed: {listing.strip()[-400:]}")
@@ -617,6 +631,24 @@ def _unpack(src, dest, budget):
         _dmg_copy(src, dest, budget)
     else:
         raise StoreError(f"don't know how to unpack {src.name}")
+
+
+def _sevenzip_tar():
+    """A tar that can read .7z (libarchive's bsdtar) -> its path, or None. macOS ships it as /usr/bin/tar, Windows 10 and
+    11 as System32\\tar.exe; a GNU tar (Linux, Git for Windows) cannot read .7z, so on Windows the System32 copy comes
+    before whatever `tar` is first on PATH."""
+    found = shutil.which("bsdtar")
+    if found:
+        return found
+    if sys.platform == "darwin":
+        return "/usr/bin/tar"
+    if os.name == "nt":
+        sysroot = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
+        builtin = os.path.join(sysroot, "System32", "tar.exe")
+        if os.path.isfile(builtin):
+            return builtin
+        return shutil.which("tar")
+    return None
 
 
 def _check_links(dest):
@@ -637,7 +669,8 @@ def _check_links(dest):
 def _run(cmd, what, timeout=900, stdin=subprocess.DEVNULL, nbytes=0):
     """A short command (a listing, a copy without a budget). Its limit is `timeout`; pass one that fits the size."""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, stdin=stdin)
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, stdin=stdin,
+                           **tools.no_window_kwargs())
     except subprocess.TimeoutExpired:
         raise _too_slow(what.capitalize(), timeout, nbytes)
     if r.returncode:
@@ -655,7 +688,8 @@ def _run_watched(cmd, what, watch, budget, timeout=None):
     limit = timeout if timeout is not None else budget.limit_s()
     start = last_look = _clock()
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as out:
-        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                             **tools.no_window_kwargs())     # tar.exe on Windows: no console window flashes up
         try:
             while p.poll() is None:
                 _sleep(0.2)
@@ -797,7 +831,11 @@ def archs(bundle):
     cands += sorted(bundle.glob("*.dylib")) + sorted(bundle.glob("*.so"))
     for c in cands:
         if c.is_file() and not c.is_symlink():
-            r = subprocess.run(["lipo", "-archs", str(c)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            try:
+                r = subprocess.run(["lipo", "-archs", str(c)], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                   stdin=subprocess.DEVNULL, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                continue
             if r.returncode == 0:
                 return r.stdout.split()
     return []
@@ -1074,16 +1112,22 @@ def _quarantine(p):
     if sys.platform != "darwin" or not shutil.which("xattr"):
         return False
     flag = "0081;%x;hypnomix;" % int(time.time())
-    return subprocess.run(["xattr", "-r", "-w", "com.apple.quarantine", flag, str(p)], capture_output=True,
-                          stdin=subprocess.DEVNULL).returncode == 0
+    try:
+        return subprocess.run(["xattr", "-r", "-w", "com.apple.quarantine", flag, str(p)], capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=120).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _is_quarantined(p):
     """True when the file carries the "downloaded from the internet" flag."""
     if sys.platform != "darwin" or not shutil.which("xattr"):
         return False
-    return subprocess.run(["xattr", "-p", "com.apple.quarantine", str(p)], capture_output=True,
-                          stdin=subprocess.DEVNULL).returncode == 0
+    try:
+        return subprocess.run(["xattr", "-p", "com.apple.quarantine", str(p)], capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _open_pkg(pkg):
@@ -1092,7 +1136,11 @@ def _open_pkg(pkg):
         return False
     if not _is_quarantined(pkg) and not _quarantine(pkg):      # an unmarked package is not handed to the Installer
         return False
-    return subprocess.run(["open", "-b", "com.apple.installer", str(pkg)], capture_output=True).returncode == 0
+    try:
+        return subprocess.run(["open", "-b", "com.apple.installer", str(pkg)], capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _install_content(item, archive, work, confirm_overwrite, budget=None):

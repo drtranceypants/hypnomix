@@ -833,8 +833,9 @@
         if (!n.fadesKnown && n.kind === 'audio') {      // a split: the left part keeps the fade-in, the right the fade-out
           const a = gone.find((c) => c.pos === n.pos), b = gone.find((c) => c.pos + c.lenS === n.pos + n.lenS);
           if (a || b) {
-            if (a) { n.fadeIn = Math.min(a.fadeIn, n.len); if (a.fadeInShape && !n.fadeInShape) n.fadeInShape = a.fadeInShape; }
-            if (b) { n.fadeOut = Math.min(b.fadeOut, n.len); if (b.fadeOutShape && !n.fadeOutShape) n.fadeOutShape = b.fadeOutShape; }
+            /* a region that came without fade lengths gives 0, never NaN (the same guard as a trim's) */
+            if (a) { n.fadeIn = Math.min(Number(a.fadeIn) || 0, Number(n.len) || 0); if (a.fadeInShape && !n.fadeInShape) n.fadeInShape = a.fadeInShape; }
+            if (b) { n.fadeOut = Math.min(Number(b.fadeOut) || 0, Number(n.len) || 0); if (b.fadeOutShape && !n.fadeOutShape) n.fadeOutShape = b.fadeOutShape; }
             n.fadesKnown = true; rememberFades(n);
           }
         } else if (n.fadeInShape || n.fadeOutShape) {

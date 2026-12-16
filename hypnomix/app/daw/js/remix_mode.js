@@ -463,7 +463,7 @@
       }
     } else {
       const targetBar = nextMode === 'A' ? 1 : item.startBar;
-      const targetBeat = Math.max(0, (Number(targetBar) - 1) * 4);
+      const targetBeat = Math.max(0, sessionBarToBeat(targetBar));
       if (typeof HX.locate === 'function') {
         HX.locate(targetBeat);
       } else if (HX.S && HX.S.transport) {
@@ -516,13 +516,79 @@
     return Array.isArray(sess.tracks) ? sess.tracks : [];
   }
 
+  /* Bars and beats. Timeline positions are quarter-note beats, and a bar of the song is as long as its time
+     signature says: 4 beats in 4/4, 3 in 3/4 and 6/8, 3.5 in 7/8. The remix engine itself always writes 4-beat
+     bars (REMIX_BAR_BEATS), so a remix section's length is bars x 4 beats whatever the song's signature is. */
+  const REMIX_BAR_BEATS = 4;
+  function sessionMeter() {
+    const sess = getSession();
+    const m = [sess.meter, sess.sig, sess.timeSig].find((x) => Array.isArray(x) && x.length >= 2);
+    const num = m ? Number(m[0]) : 4, den = m ? Number(m[1]) : 4;
+    return [Number.isFinite(num) && num > 0 ? num : 4, Number.isFinite(den) && den > 0 ? den : 4];
+  }
+  function beatsPerBar() {
+    const m = sessionMeter();
+    return Math.max(0.25, (m[0] * 4) / m[1]);
+  }
+  /* the tempo grid follows the engine's tempo and meter map (a song may change signature part-way through) */
+  function tempoGrid() {
+    const G = HX.grid;
+    if (!G || typeof G.get !== 'function' || typeof G.view !== 'function' || typeof G.music !== 'function') return null;
+    try { const tm = G.get(); return tm && typeof tm.barToBeat === 'function' && typeof tm.beatToBar === 'function' ? { G, tm } : null; } catch (_) { return null; }
+  }
+  /* the beat where a bar of the song starts (bar 1 = beat 0) */
+  function sessionBarToBeat(bar) {
+    const b = Math.max(1, Number(bar) || 1);
+    const g = tempoGrid();
+    if (g) {
+      try {
+        const v = g.G.view(g.tm.barToBeat(b));
+        if (Number.isFinite(v) && v >= 0) return Math.round(v * 1e6) / 1e6;
+      } catch (_) {}
+    }
+    return (b - 1) * beatsPerBar();
+  }
+  /* bar and beat-in-bar (both from 1) at a timeline beat; the beat counts the signature's note (eighths in 6/8) */
+  function sessionBeatToBBT(beat) {
+    const vb = Math.max(0, Number(beat) || 0), EPS = 1e-6;
+    const g = tempoGrid();
+    if (g && typeof g.tm.meterAtBar === 'function') {
+      try {
+        const mb = Math.max(0, g.G.music(vb)) + EPS;
+        const bar = Math.max(1, Math.floor(g.tm.beatToBar(mb) + EPS));
+        const m = g.tm.meterAtBar(bar);
+        const divQ = m && m.divQ > 0 ? m.divQ : 1;
+        const inBar = Math.max(0, mb - EPS - g.tm.barToBeat(bar));
+        const bt = Math.round((inBar / divQ + 1) * 1000) / 1000;
+        if (Number.isFinite(bar) && Number.isFinite(bt)) return { bar, beat: Math.max(1, bt) };
+      } catch (_) {}
+    }
+    const bpb = beatsPerBar(), den = sessionMeter()[1];
+    const bar = Math.floor(vb / bpb + EPS) + 1;
+    const inBar = Math.max(0, vb - (bar - 1) * bpb);
+    return { bar, beat: Math.max(1, Math.round((inBar * (den / 4) + 1) * 1000) / 1000) };
+  }
+  /* how many whole bars of the song it takes to hold this many beats */
+  function sessionBarsForBeats(beats) {
+    const n = Math.max(0, Number(beats) || 0);
+    if (n <= 0) return 0;
+    const at = sessionBeatToBBT(n);
+    return at.beat > 1.0005 ? at.bar : at.bar - 1;
+  }
+  /* the last bar of the song a remix of this many (4-beat) bars reaches when it starts at startBar */
+  function remixEndBar(startBar, remixBars) {
+    const endBeat = sessionBarToBeat(startBar) + Math.max(1, Number(remixBars) || 1) * REMIX_BAR_BEATS;
+    return Math.max(Number(startBar) || 1, sessionBarsForBeats(endBeat));
+  }
+
   function isGeneratedTrack(tr) {
     if (!tr) return false;
     if (tr.generatedRemixVersion) return true;
     return /^R\d+\s*[·\-]/i.test(String(tr.name || ''));
   }
 
-  function computeSongBars() {
+  /* the end of the original song (not counting remix tracks), in beats */
+  function computeSongEndBeat() {
     const tracks = getSessionTracks();
     let maxBeat = 0;
     for (let i = 0; i < tracks.length; i++) {
@@ -536,8 +602,17 @@
         if (end > maxBeat) maxBeat = end;
       }
     }
-    const bars = Math.ceil(maxBeat / 4);
+    return maxBeat;
+  }
+  /* the song's length in the remix engine's 4-beat bars: what a remix needs to run as long as the song */
+  function computeSongBars() {
+    const bars = Math.ceil(computeSongEndBeat() / REMIX_BAR_BEATS);
     return Math.max(16, bars || 32);
+  }
+  /* the song's length in its own bars (a 96-beat song is 32 bars of 3/4), for what the page shows */
+  function computeSongSessionBars() {
+    const end = computeSongEndBeat();
+    return end > 0 ? Math.max(1, sessionBarsForBeats(end)) : computeSongBars();
   }
 
   function computeNextAppendStartBar() {
@@ -555,7 +630,7 @@
       }
     }
     if (maxBeat <= 0) return 1;
-    const endBar = Math.ceil(maxBeat / 4);
+    const endBar = sessionBarsForBeats(maxBeat);
     // Snap to next clean 4-bar boundary and leave a 4-bar breathing gap
     const snapped = Math.ceil(endBar / 4) * 4;
     return snapped + 5;
@@ -691,8 +766,8 @@
         start_bar: cur,
         end_bar: eb,
         bars: eb - cur + 1,
-        start_beat: (cur - 1) * 4,
-        end_beat: eb * 4,
+        start_beat: (cur - 1) * REMIX_BAR_BEATS,
+        end_beat: eb * REMIX_BAR_BEATS,
         energy: sp.energy,
       });
       cur = eb + 1;
@@ -921,8 +996,8 @@
     if (!Array.isArray(sess.tracks)) sess.tracks = [];
     if (!Array.isArray(sess.markers)) sess.markers = [];
 
-    const startBeat = (startBar - 1) * 4;
-    const totalBeats = Math.max(16, (Number(remix.bars) || 32) * 4);
+    const startBeat = sessionBarToBeat(startBar);
+    const totalBeats = Math.max(16, (Number(remix.bars) || 32) * REMIX_BAR_BEATS);
     const prefix = 'R' + version + ' · ';
     const activeItems = (stemsOrTracks || []).filter((t) => t && !t.muted_by_default);
     const createdTrackIds = [];
@@ -934,8 +1009,8 @@
         ? remix.sections.map((sec, si) => ({
             id: tid + '_c' + si,
             name: prefix + (sec.name || ('Part ' + (si + 1))),
-            start: startBeat + ((Number(sec.start_bar) || 1) - 1) * 4,
-            len: Math.max(4, (Number(sec.bars) || 4) * 4),
+            start: startBeat + ((Number(sec.start_bar) || 1) - 1) * REMIX_BAR_BEATS,
+            len: Math.max(4, (Number(sec.bars) || 4) * REMIX_BAR_BEATS),
             color: item.color || '#d4845a',
             generated: true,
             sourcePath: item.path || '',
@@ -974,12 +1049,12 @@
     const secs = Array.isArray(remix.sections) ? remix.sections : [];
     for (let s = 0; s < secs.length; s++) {
       const sec = secs[s];
-      const absBar = startBar + (Number(sec.start_bar) || 1) - 1;
+      const secBeat = startBeat + ((Number(sec.start_bar) || 1) - 1) * REMIX_BAR_BEATS;
       sess.markers.push({
         id: 'rmx_m_' + version + '_' + s,
         name: prefix + (sec.name || ('Section ' + (s + 1))),
-        bar: absBar,
-        beat: (absBar - 1) * 4,
+        bar: sessionBeatToBBT(secBeat).bar,
+        beat: secBeat,
         isSection: true,
       });
     }
@@ -1024,8 +1099,9 @@
     const sr = Number(sess.sampleRate || sess.sr) || 48000;
     // Always place clips using the live session's actual tempo so bar positions align with markers
     const bpm = Number(sess.tempo || remix.target_bpm) || 120;
-    const barSec = (4 * 60) / Math.max(40, bpm);
-    const posSamples = Math.round((startBar - 1) * barSec * sr);
+    /* startBar is a bar of the song, so its place on the timeline follows the song's time signature */
+    const startBeat = sessionBarToBeat(startBar);
+    const posSamples = Math.round(((startBeat * 60) / (Number(sess.tempo) > 0 ? Number(sess.tempo) : Math.max(40, bpm))) * sr);
     const prefix = 'R' + version + ' · ';
 
     const stems = (Array.isArray(renderRes && renderRes.stems) ? renderRes.stems : [])
@@ -1061,9 +1137,8 @@
 
     // 1) Non-destructive clip copy for open live sessions (keeps every vocal harmony & band track individually editable with zero shared-bus bleed)
     const toolsList = Array.isArray(M && M.tools) ? M.tools : [];
-    const sessMeter = Array.isArray(sess.meter) ? sess.meter : [4, 4];
-    const bpb = Math.max(1, (Number(sessMeter[0]) || 4) * 4 / Math.max(1, Number(sessMeter[1]) || 4));
-    const origSongEndBeat = computeSongBars() * bpb;
+    const sessMeter = sessionMeter();
+    const origSongEndBeat = Math.max(sessionBarToBeat(computeSongSessionBars() + 1), computeSongEndBeat());
     if (
       state.prefs.preserve_editable_tracks &&
       state.prefs.placement_mode === 'append_after' &&
@@ -1082,9 +1157,10 @@
           const clStart = Number(cl.start) || 0;
           // Only copy original song clips (never re-copy clips from earlier Remix #1/#2 variations!)
           if (clStart >= origSongEndBeat - 0.01) continue;
-          const origBar = Math.max(1, Math.floor(clStart / bpb) + 1);
-          const origBeat = Math.max(1, Math.round(((clStart % bpb) + 1) * 100) / 100);
-          const destBar = startBar + origBar - 1;
+          /* the same distance after the remix's first bar as the clip sits after bar 1 */
+          const dest = sessionBeatToBBT(startBeat + clStart);
+          const destBar = dest.bar;
+          const origBeat = Math.max(1, Math.round(dest.beat * 100) / 100);
           try {
             await M.call('region_copy_to_bbt', {
               regionId: String(cl.id),
@@ -1137,17 +1213,17 @@
             try { await M.call('plugins_add', { track: mTid, plugin: plugUri }); } catch (_) {}
           }
           const events = [];
-          let maxEvBar = startBar + remixBars;
+          let maxEvBar = remixEndBar(startBar, remixBars) + 1;
           mt.notes.forEach((n) => {
             const stB = Number(n.start != null ? n.start : (n.t || 0));
             const durB = Math.max(0.125, Number(n.dur != null ? n.dur : (n.len || 0.5)));
             const pitch = Math.max(0, Math.min(127, Math.round(Number(n.pitch) || 48)));
             const vel = Math.max(1, Math.min(127, Math.round(Number(n.vel) || 96)));
-            const onBar = startBar + Math.floor(stB / bpb);
-            const onBeat = (stB % bpb) + 1;
+            const on = sessionBeatToBBT(startBeat + stB);
+            const onBar = on.bar, onBeat = on.beat;
             const offB = stB + durB;
-            const offBar = startBar + Math.floor(offB / bpb);
-            const offBeat = (offB % bpb) + 1;
+            const off = sessionBeatToBBT(startBeat + offB);
+            const offBar = off.bar, offBeat = off.beat;
             if (offBar + 1 > maxEvBar) maxEvBar = offBar + 1;
             events.push({ type: 'note_on', channel: 1, note: pitch, velocity: vel, bar: onBar, beat: onBeat, tick: 0 });
             events.push({ type: 'note_off', channel: 1, note: pitch, velocity: 0, bar: offBar, beat: offBeat, tick: 0 });
@@ -1230,13 +1306,13 @@
       const secs = Array.isArray(remix.sections) ? remix.sections : [];
       for (let s = 0; s < secs.length; s++) {
         const sec = secs[s];
-        const absBar = startBar + (Number(sec.start_bar) || 1) - 1;
+        const at = sessionBeatToBBT(startBeat + ((Number(sec.start_bar) || 1) - 1) * REMIX_BAR_BEATS);
         try {
           await M.call('markers_add', {
             name: prefix + (sec.name || ('Section ' + (s + 1))),
             type: 'section',
-            bar: absBar,
-            beat: 1,
+            bar: at.bar,
+            beat: at.beat,
           });
         } catch (_) {}
       }
@@ -1272,7 +1348,7 @@
               file: cl.path,
               props: {
                 name: sc.name || (prefix + 'Scene ' + (si + 1)),
-                beats: Math.max(4, (Number(cl.bars) || 4) * 4),
+                beats: Math.max(4, (Number(cl.bars) || 4) * REMIX_BAR_BEATS),
                 tempo: bpm,
               },
             });
@@ -1411,7 +1487,7 @@
         resultCounts.padsAdded = state.prefs.generate_sample_pads ? 16 : 0;
       }
 
-      const endBar = startBar + Math.max(1, Number(remix.bars) || 32) - 1;
+      const endBar = remixEndBar(startBar, Number(remix.bars) || 32);
       const gObj = state.genres[state.prefs.genre] || { label: state.prefs.genre };
       state.history.unshift({
         version,
@@ -1450,7 +1526,7 @@
   }
 
   function jumpToBarInArrange(bar) {
-    const targetBeat = Math.max(0, (Number(bar) - 1) * 4);
+    const targetBeat = Math.max(0, sessionBarToBeat(bar));
     if (typeof HX.locate === 'function') {
       HX.locate(targetBeat);
     } else if (HX.S && HX.S.transport) {
@@ -1472,7 +1548,7 @@
     return h('div.rmx-card#rmxBlueprintCard', null,
       h('div.rmx-card-head', null,
         h('h3.rmx-card-title', null, 'Arrangement Blueprint'),
-        h('span.rmx-meta-pill', null, 'Bars ' + startBar + '–' + (startBar + totalBars - 1) + ' (' + totalBars + ' bars)')),
+        h('span.rmx-meta-pill', null, 'Bars ' + startBar + '–' + remixEndBar(startBar, totalBars) + ' (' + totalBars + ' bars)')),
       h('p.rmx-card-sub', null,
         state.prefs.structure_mode === 'keep_structure'
           ? 'Play-Along Mode: keeps your original song intact & layers companion tracks with strategic drop-outs at turnarounds, risers, and breakdowns.'
@@ -1544,7 +1620,7 @@
     if (!state.host || !state.mounted) return;
     const sess = getSession();
     const bpm = Math.round(Number(sess.tempo) || 120);
-    const songBars = computeSongBars();
+    const songBars = computeSongSessionBars();
     const nextStartBar = computeNextAppendStartBar();
     const vocalTrackCount = countVocalAndHarmonyTracks();
     const genreObj = state.genres[state.prefs.genre] || FALLBACK_GENRES.sample_flip;
@@ -2290,5 +2366,12 @@
     previewPlanOnly,
     computeNextAppendStartBar,
     defaultPrefs,
+    beatsPerBar,
+    sessionBarToBeat,
+    sessionBeatToBBT,
+    remixEndBar,
+    jumpToBarInArrange,
+    toggleRemixAB,
+    appendMockArrangementAndScenes,
   };
 })();
