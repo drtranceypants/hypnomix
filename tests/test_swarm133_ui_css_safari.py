@@ -264,7 +264,7 @@ class TestResponsiveLayoutAndModals(unittest.TestCase):
         m = re.search(r"\.noeng-box\s*\{([^}]*)\}", live_css)
         self.assertIsNotNone(m)
         self.assertIn("width: 100%", m.group(1))
-        self.assertIn("min(560px, calc(100vw - 24px))", m.group(1))
+        self.assertIn("min(660px, calc(100vw - 24px))", m.group(1))
         self.assertIn("box-sizing: border-box", m.group(1))
 
         tpl_js = (JS_DIR / "templates.js").read_text(encoding="utf-8")

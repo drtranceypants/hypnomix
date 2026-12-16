@@ -119,6 +119,8 @@ class Logic(unittest.TestCase):
 APPLY_WHY_NODE = r"""
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
+const taStart = src.indexOf('  const isTuneAlignItem =');
+const taEnd = src.indexOf('));', taStart) + 3;
 const start = src.indexOf('  function applyAllWhy(L) {');
 const end = src.indexOf('\n  }\n', start) + 4;
 const R = { applied: { w4: true }, excludedGroups: { 'eq|cut': true } };
@@ -128,12 +130,13 @@ const isGroupIncluded = (gk) => !R.excludedGroups[gk];
 const groupKeyOf = (f) => f.group_key;
 const _rpIsProtected = (f) => !!prot[f.id];
 const decOf = (f) => dec[f.id] || '';
-eval(src.slice(start, end));
-const F = (id, handling, gk) => ({ id, handling, group_key: gk || 'clips|cut' });
+eval(src.slice(taStart, taEnd) + '\n' + src.slice(start, end));
+const F = (id, handling, gk, extra) => Object.assign({ id, handling, group_key: gk || 'clips|cut' }, extra || {});
 const out = {
   none: applyAllWhy([]),
   manualOnly: applyAllWhy([F('m1', 'manual'), F('m2', 'info'), F('m3', 'question')]),
-  mixed: applyAllWhy([F('m1', 'manual'), F('w2', 'written', 'eq|cut'), F('w3', 'written'), F('w4', 'file'), F('w5', 'written'), F('w6', 'written')]),
+  tuneOnly: applyAllWhy([F('t1', 'file', 'tune|pitch', { tool: 'tune' }), F('t2', 'written', 'timing|beat', { tool: 'timing' })]),
+  mixed: applyAllWhy([F('m1', 'manual'), F('t1', 'file', 'tune|pitch', { tool: 'tune' }), F('w2', 'written', 'eq|cut'), F('w3', 'written'), F('w4', 'file'), F('w5', 'written'), F('w6', 'written')]),
 };
 console.log(JSON.stringify(out));
 """
@@ -141,7 +144,7 @@ console.log(JSON.stringify(out));
 
 @unittest.skipUnless(shutil.which("node"), "needs Node")
 class ApplyAllWhy(unittest.TestCase):
-    """A greyed-out Apply All always says why: hand fixes / info, unticked categories, protected edits, rejected, done."""
+    """A greyed-out Apply All always says why: hand fixes / info, tune & align, unticked categories, protected edits, rejected, done."""
 
     def test_reasons_are_counted_and_named(self):
         with tempfile.TemporaryDirectory() as td:
@@ -154,7 +157,9 @@ class ApplyAllWhy(unittest.TestCase):
         self.assertEqual(o["none"], "")
         self.assertIn("3 findings are a hand fix or info only", o["manualOnly"])
         self.assertTrue(o["manualOnly"].startswith("Nothing for Apply All to do automatically"))
-        for part in ("1 finding is a hand fix or info only", "1 fix is in categories you unticked",
+        self.assertIn("2 pitch/timing items are handled per track in Tune & Align", o["tuneOnly"])
+        for part in ("1 pitch/timing item is handled per track in Tune & Align",
+                     "1 finding is a hand fix or info only", "1 fix is in categories you unticked",
                      "1 fix would undo your own manual edits", "1 fix was rejected", "2 fixes are already applied"):
             self.assertIn(part, o["mixed"])
 
