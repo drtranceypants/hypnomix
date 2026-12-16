@@ -28,6 +28,7 @@
         the nearest end), a velocity outside 1-127 (clamped), a start before beat 0 (put at tick 0, so a part humanised
         a few ms early on the first downbeat loses that offset). Run.write_mid prints them as notes in the report.
 """
+import math
 import os
 import struct
 import tempfile
@@ -36,13 +37,16 @@ from pathlib import Path
 from hypnomix.create import CreateError
 from hypnomix.create.notes import Note, Part, deoverlap, sort_notes
 
+VLQ_MAX = 0x0FFFFFFF
+PPQ_MAX = 0x7FFF                 # the header's division: the top bit set means SMPTE frames, so ppq is 1 to 32767
 ROLE_WORDS = (("drum", "drums"), ("kick", "drums"), ("bass", "bass"), ("pad", "pad"), ("piano", "keys"), ("key", "keys"),
               ("pluck", "pluck"), ("lead", "lead"), ("vocal", "voice"), ("voice", "voice"), ("choir", "voice"))
 
 
 def vlq(n):
-    """A variable-length quantity (7 bits per byte, high bit set on all but the last)."""
-    n = int(n)
+    """A variable-length quantity (7 bits per byte, high bit set on all but the last). The format holds 0 to 0x0FFFFFFF (four
+    bytes): a negative number (which would never stop shifting) is 0 and a larger one is the largest."""
+    n = min(VLQ_MAX, max(0, int(n)))
     out = [n & 0x7F]
     n >>= 7
     while n:
@@ -61,7 +65,7 @@ def _chunk(tag, body):
 
 def _track_bytes(events):
     """events: list of (tick, order, bytes). Returns an MTrk chunk."""
-    events = sorted(events, key=lambda e: (e[0], e[1]))
+    events = sorted(((max(0, int(t)), o, d) for t, o, d in events), key=lambda e: (e[0], e[1]))   # nothing before tick 0
     body, last = bytearray(), 0
     for tick, _, data in events:
         body += vlq(tick - last) + data
@@ -78,6 +82,8 @@ def _sig_bytes(num, den):
     dd = {1: 0, 2: 1, 4: 2, 8: 3, 16: 4, 32: 5}.get(int(den))
     if dd is None:
         raise CreateError(f"a time signature over {den} cannot be written (use 2, 4, 8, 16 or 32)")
+    if not 1 <= int(num) <= 255:
+        raise CreateError(f"a time signature of {num} beats cannot be written (use 1 to 255)")
     return _meta(0x58, bytes([int(num), dd, 24, 8]))
 
 
@@ -92,6 +98,8 @@ def _part_events(part, ppq):
     notes = deoverlap(part.notes, "same_pitch", 1.0 / ppq)
     evs, spans = [], {}
     for n in sort_notes(notes):
+        if not (math.isfinite(float(n.start_beat)) and math.isfinite(float(n.end))):   # a broken note has no place in time
+            continue
         on = max(0, int(round(n.start_beat * ppq)))
         off = max(on + 1, int(round(n.end * ppq)))
         key = (n.pitch, channel_of(part, n))
@@ -104,8 +112,8 @@ def _part_events(part, ppq):
     out = []
     for on, off, n in evs:
         ch = channel_of(part, n)
-        pitch = min(127, max(0, n.pitch))
-        vel = min(127, max(1, n.vel))
+        pitch = min(127, max(0, int(round(n.pitch))))
+        vel = min(127, max(1, int(round(n.vel))))
         out.append((off, 0, bytes([0x80 | ch, pitch, 0])))
         out.append((on, 1, bytes([0x90 | ch, pitch, vel])))
     return out
@@ -113,6 +121,9 @@ def _part_events(part, ppq):
 
 def smf_bytes(parts, timemap, ppq=480, meter=(4, 4), markers=None, name=None, end_beat=None):
     parts = list(parts)
+    ppq = int(ppq)
+    if not 1 <= ppq <= PPQ_MAX:
+        raise CreateError(f"a MIDI file can't count {ppq} ticks per beat (use 1 to {PPQ_MAX}; 480 is usual)")
     ends = [p.span()[1] for p in parts if p.notes]
     end = float(end_beat) if end_beat is not None else (max(ends) if ends else 4.0)
     cond = []
@@ -131,10 +142,14 @@ def smf_bytes(parts, timemap, ppq=480, meter=(4, 4), markers=None, name=None, en
                     raise CreateError(f"a bar of {seen:g} beats cannot be written as a time signature over {den}")
                 cond.append((int(round(timemap.bar_beat(bar) * ppq)), 1, _sig_bytes(int(round(n2)), den)))
     for beat, bpm in timemap.tempo_events(end):
+        if not (bpm > 0 and math.isfinite(bpm)):                   # no tempo of zero (or NaN) can be written
+            continue
         us = int(round(60_000_000 / bpm))
         us = min(0xFFFFFF, max(1, us))
         cond.append((int(round(beat * ppq)), 2, _meta(0x51, struct.pack(">I", us)[1:])))
     for beat, text in markers or ():
+        if not math.isfinite(float(beat)):
+            continue
         cond.append((int(round(beat * ppq)), 3, _meta(0x06, _text(text))))
     tracks = [_track_bytes(cond)]
     for p in parts:
@@ -225,9 +240,10 @@ def _parse_track(data, i, end):
             payload = data[j:j + n]
             i = j + n
             if kind == 0x51 and len(payload) == 3:
-                ev.append((tick, "tempo", int.from_bytes(payload, "big")))
+                ev.append((tick, "tempo", int.from_bytes(payload, "big")))   # a tempo of 0 is damage: read_smf says so
             elif kind == 0x58 and len(payload) >= 2:
-                ev.append((tick, "sig", (payload[0], 2 ** payload[1])))
+                if payload[0] >= 1 and payload[1] <= 6:           # 0 beats or a denominator past 64 is damage: skip it
+                    ev.append((tick, "sig", (payload[0], 2 ** payload[1])))
             elif kind == 0x03:
                 ev.append((tick, "name", payload.decode("utf-8", "replace")))
             elif kind == 0x06:
@@ -355,9 +371,12 @@ def _read_bytes(p, data):
             while k < len(sigs) and sigs[k][0] / ppq <= beat + 1e-6:
                 cur = sigs[k][1][0] * 4.0 / sigs[k][1][1]
                 k += 1
+            if cur <= 0:                                              # never loop forever on a bar of no length
+                break
             lst.append(cur)
             beat += cur
-        tm.beats_per_bar = lst
+        if lst:
+            tm.beats_per_bar = lst
     tm.markers = markers
     if fmt == 2:
         tm.notes.append("a format 2 MIDI file was read as format 1")

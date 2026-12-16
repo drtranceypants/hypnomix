@@ -19,6 +19,7 @@
   const SILENCE_DB = -47.9;
   const HIT_R = 9;
   const MEMO_KEY = 'hx.envelope';
+  const MEMO_MAX = 400;
 
   const memo = (() => {
     try { return JSON.parse(localStorage.getItem(MEMO_KEY) || '{}'); } catch (e) { return {}; }
@@ -35,17 +36,25 @@
     return sessionName() + '|' + clipId;
   }
   function clipDurSec(c) {
-    if (c && typeof c.lenS === 'number' && HX.S && HX.S.session && HX.S.session.sampleRate) {
-      return Math.max(0.01, c.lenS / HX.S.session.sampleRate);
+    /* Math.max(0.01, NaN) is NaN: a clip with a bad length or a session with no usable
+       sample rate/tempo used to put NaN into every point's time and the engine call */
+    const fin = (v) => Number.isFinite(v) && v > 0;
+    const sr = HX.S && HX.S.session && Number(HX.S.session.sampleRate);
+    if (c && typeof c.lenS === 'number' && fin(c.lenS) && fin(sr)) {
+      return Math.max(0.01, c.lenS / sr);
     }
-    if (HX.beatsToSec && c && typeof c.len === 'number') {
-      return Math.max(0.01, HX.beatsToSec(c.len));
+    if (HX.beatsToSec && c && typeof c.len === 'number' && fin(c.len)) {
+      const sec = Number(HX.beatsToSec(c.len));
+      if (fin(sec)) return Math.max(0.01, sec);
     }
-    const bpm = (HX.S && HX.S.session && HX.S.session.tempo) || 120;
-    return Math.max(0.01, ((c && c.len) || 4) * 60 / bpm);
+    const bpmRaw = Number(HX.S && HX.S.session && HX.S.session.tempo);
+    const bpm = fin(bpmRaw) ? bpmRaw : 120;
+    const lenB = c && fin(Number(c.len)) ? Number(c.len) : 4;
+    return Math.max(0.01, lenB * 60 / bpm);
   }
   function sampleRate() {
-    return (HX.S && HX.S.session && HX.S.session.sampleRate) || 48000;
+    const sr = Number(HX.S && HX.S.session && HX.S.session.sampleRate);
+    return Number.isFinite(sr) && sr > 0 ? sr : 48000;
   }
   function tempoBpm() {
     return (HX.S && HX.S.session && HX.S.session.tempo) || 120;
@@ -190,7 +199,7 @@
     const sr = sampleRate();
     return dense.map((p) => [
       Math.max(0, Math.round(p.t * sr)),
-      p.db <= SILENCE_DB ? 0 : Math.round(HX.dbToGain(p.db) * 1000000) / 1000000,
+      p.db <= SILENCE_DB ? 0 : Math.round((typeof HX.dbToGain === 'function' ? HX.dbToGain(p.db) : Math.pow(10, p.db / 20)) * 1000000) / 1000000,
     ]);
   }
 
@@ -224,8 +233,12 @@
     if (!c || !c.id) return;
     const k = memoKey(c.id);
     const orig = originals[k] || (memo[k] && memo[k].orig) || null;
+    delete memo[k];   /* re-insert so the most recent edit is last (oldest are trimmed first) */
     memo[k] = { points: clonePts(c.envelope || []), shape: c.envelopeShape || 's_curve' };
     if (orig) memo[k].orig = clonePts(orig);
+    /* this copy keeps every clip of every session ever edited: cap it so localStorage does not fill up */
+    const keys = Object.keys(memo);
+    for (let i = 0; i < keys.length - MEMO_MAX; i++) delete memo[keys[i]];
     try { localStorage.setItem(MEMO_KEY, JSON.stringify(memo)); } catch (e) {}
   }
 
@@ -268,7 +281,15 @@
       after: { points: clonePts(next), shape: sh, enginePoints: toEnginePoints(next, sh) },
     };
     if (HX.commit) {
-      HX.commit(label || ('Clip envelope ' + c.name), [op]);
+      const fail = (e) => {
+        if (HX.log) HX.log('err', 'envelope commit · ' + ((e && e.message) || e));
+        if (HX.toast) HX.toast('Clip envelope change failed: ' + ((e && e.message) || e), 3200);
+      };
+      /* called synchronously so the engine call goes out in the same gesture; only its rejection is caught */
+      try {
+        const r = HX.commit(label || ('Clip envelope ' + c.name), [op]);
+        if (r && typeof r.catch === 'function') r.catch(fail);
+      } catch (e) { fail(e); }
     }
     return op;
   }
@@ -696,13 +717,17 @@
       redraw();
     };
     cv.addEventListener('pointerup', finishDrag);
-    cv.addEventListener('pointercancel', () => {
+    const cancelDrag = () => {
       if (!drag) return;
       c.envelope = clonePts(drag.before);
       drag = null;
       syncBar();
       redraw();
-    });
+    };
+    cv.addEventListener('pointercancel', cancelDrag);
+    /* capture lost with no pointerup (window blur, canvas re-parented): the drag used to stay live and
+       the next plain mouse move kept dragging the point */
+    cv.addEventListener('lostpointercapture', cancelDrag);
 
     cv.addEventListener('dblclick', (e) => {
       const rect = cv.getBoundingClientRect();

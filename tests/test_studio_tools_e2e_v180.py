@@ -1,13 +1,14 @@
 """Permanent Real-Browser E2E Gate for v1.8.0 Studio Tools (Chord Pads, Tap Tempo,
-Send Matrix, Session Diagnostics, Track Organizer, and Modular Rack Plug-in Dock)."""
+Send Matrix, Session Diagnostics, Track Organizer, and Modular Rack Plug-in Dock).
+
+Runs once per engine in HX_UI_ENGINES (default: Chromium, plus WebKit on a Mac) and fails on any uncaught page
+error, console.error or HTTP 5xx; every studio-tool drawer opened by the run must be closed (HX.modalOpen() false)
+and Escape must close the Chord Pads and Send Matrix drawers."""
 from __future__ import annotations
 
-import functools
 import os
 import sys
-import threading
 import unittest
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,9 +46,25 @@ except Exception:
     sync_playwright = None
 
 
-class _QuietHandler(SimpleHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
+def _ui_engines() -> list[str]:
+    """HX_UI_ENGINES (e.g. "chromium,webkit"), else Chromium plus WebKit on a Mac."""
+    env = os.environ.get("HX_UI_ENGINES", "").strip()
+    if env:
+        return [e.strip() for e in env.split(",") if e.strip()]
+    return ["chromium", "webkit"] if sys.platform == "darwin" else ["chromium"]
+
+
+def _launch(pw, engine: str):
+    """Start one engine headless; Chromium falls back to the installed Chrome. None when it cannot start."""
+    bt = getattr(pw, engine, None)
+    if bt is None:
+        raise AssertionError(f"HX_UI_ENGINES names an engine Playwright does not have: {engine}")
+    for how in (({}, {"channel": "chrome"}) if engine == "chromium" else ({},)):
+        try:
+            return bt.launch(headless=True, **how)
+        except Exception:
+            pass
+    return None
 
 
 @unittest.skipUnless(HAVE_PW or REQUIRED, "Playwright not installed")
@@ -61,17 +78,9 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
         cls.url = cls.srv.base + "/daw/"
 
         cls.pw = sync_playwright().start()
-        try:
-            cls.browser = cls.pw.chromium.launch()
-        except Exception:
-            cls.browser = cls.pw.chromium.launch(channel="chrome")
 
     @classmethod
     def tearDownClass(cls) -> None:
-        try:
-            cls.browser.close()
-        except Exception:
-            pass
         try:
             cls.pw.stop()
         except Exception:
@@ -82,22 +91,46 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
             pass
 
     def test_v180_studio_tools_functional_contracts(self) -> None:
-        ctx = self.browser.new_context(viewport={"width": 1440, "height": 900})
+        ran = 0
+        for engine in _ui_engines():
+            with self.subTest(engine=engine):
+                browser = _launch(self.pw, engine)
+                if browser is None:
+                    if REQUIRED or os.environ.get("HX_UI_ENGINES"):
+                        self.fail(f"{engine} could not start")
+                    self.skipTest(f"{engine} could not start")
+                try:
+                    self._run_tools(browser, engine)
+                    ran += 1
+                finally:
+                    browser.close()
+        self.assertGreater(ran, 0, "No browser engine ran the studio-tools E2E")
+
+    def _run_tools(self, browser, engine: str) -> None:
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
         page = ctx.new_page()
         errors: list[str] = []
-        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.on("pageerror", lambda err: errors.append(f"pageerror: {err}"))
+        page.on("console", lambda m: m.type == "error" and errors.append(f"console.error: {m.text}"))
+        page.on("response", lambda r: r.status >= 500 and errors.append(f"HTTP {r.status}: {r.url}"))
+        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
         try:
             page.goto(self.url, wait_until="load")
             page.wait_for_function(
                 "() => !!(window.HX && typeof HX.h === 'function' && HX.chordPads && HX.tapMetro && HX.sendMatrix && HX.sessionDiag && HX.modularPlugin)",
                 timeout=20000,
             )
-            page.wait_for_timeout(400)
-            if page.locator("#noEngine button", has_text="demo song").count() > 0:
-                page.locator("#noEngine button", has_text="demo song").first.click()
-                page.wait_for_function("() => document.getElementById('app').dataset.mode === 'demo'", timeout=15000)
-            page.wait_for_function("() => !!(HX.S && HX.S.session)", timeout=15000)
-            page.wait_for_timeout(300)
+            demo = page.locator("#noEngine button", has_text="demo song").first
+            demo.wait_for(state="visible", timeout=15000)
+            demo.click()
+            page.wait_for_function("() => document.getElementById('app').dataset.mode === 'demo' && !!(HX.S && HX.S.session)", timeout=15000)
+
+            # 0. Escape closes the Chord Pads and Send Matrix drawers (keyboard path, not just .close())
+            for api, sel in (("chordPads", "#hxChordPads"), ("sendMatrix", "#hxSendMatrix")):
+                page.evaluate(f"HX.{api}.open()")
+                page.wait_for_selector(f"{sel}:not([hidden])", state="visible", timeout=3000)
+                page.keyboard.press("Escape")
+                page.wait_for_selector(sel, state="hidden", timeout=3000)
 
             # 1. Chord Pads: Insert to MIDI Track produces valid {t, len, pitch, vel} notes
             cp_res = page.evaluate("""() => {
@@ -180,23 +213,24 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
             self.assertTrue(sd_res["hasRet"], f"Session Diagnostics missing RET badge: {sd_res}")
 
             # 6. Modular Rack standard plug-in: Full -> Half -> Full -> Close with zero errors
+            # The dock animates `top` (modular_plugin.css: 140 ms); wait until the position holds for 4 frames
+            # instead of a fixed sleep, which raced the transition under load (WebKit read 82 px mid-slide).
             mod_res = page.evaluate("""async () => {
+              const settle = async (el) => { let last = NaN, same = 0; const t0 = performance.now(); while (performance.now() - t0 < 2500) { await new Promise(r => requestAnimationFrame(r)); const y = Math.round(el.getBoundingClientRect().top); if (y === last) { if (++same >= 4) return y; } else { same = 0; last = y; } } return last; };
+              const vm = document.getElementById('viewModular');
               HX.modularPlugin.open({ mode: 'full' });
-              await new Promise(r => setTimeout(r, 200));
-              const fullTop = Math.round(document.getElementById('viewModular').getBoundingClientRect().top);
+              const fullTop = await settle(vm);
               document.getElementById('btnModularHalfToggle').click();
-              await new Promise(r => setTimeout(r, 220));
-              const halfTop = Math.round(document.getElementById('viewModular').getBoundingClientRect().top);
+              const halfTop = await settle(vm);
               document.getElementById('btnModularHalfToggle').click();
-              await new Promise(r => setTimeout(r, 220));
-              const backFullTop = Math.round(document.getElementById('viewModular').getBoundingClientRect().top);
+              const backFullTop = await settle(vm);
               HX.modularPlugin.close();
-              return { fullTop, halfTop, backFullTop, hidden: document.getElementById('viewModular').hidden };
+              return { fullTop, halfTop, backFullTop, hidden: vm.hidden };
             }""")
-            self.assertLessEqual(mod_res["fullTop"], 72)
-            self.assertGreaterEqual(mod_res["halfTop"], 400)
-            self.assertLessEqual(mod_res["backFullTop"], 72)
-            self.assertTrue(mod_res["hidden"])
+            self.assertLessEqual(mod_res["fullTop"], 72, f"[{engine}] Modular full-screen top too low: {mod_res}")
+            self.assertGreaterEqual(mod_res["halfTop"], 400, f"[{engine}] Modular half dock not in lower half: {mod_res}")
+            self.assertLessEqual(mod_res["backFullTop"], 72, f"[{engine}] Modular did not return to full-screen: {mod_res}")
+            self.assertTrue(mod_res["hidden"], f"[{engine}] Modular plug-in did not close: {mod_res}")
 
             # 7. Universal Right-Click Ask AI About Selection modal (section + device scopes)
             aai_res = page.evaluate("""() => {
@@ -348,7 +382,9 @@ class StudioToolsE2Ev180Test(unittest.TestCase):
             self.assertLess(role_res["voxStrips"], role_res["allStrips"])
             self.assertEqual(role_res["restoredStrips"], role_res["allStrips"])
 
-            self.assertEqual(errors, [], f"Console/page errors during v1.8.0 studio tools E2E: {errors}")
+            page.evaluate("HX.setView('arrange')")
+            self.assertFalse(page.evaluate("HX.modalOpen()"), f"[{engine}] a studio-tool modal was left open")
+            self.assertEqual(errors, [], f"[{engine}] Console/page errors during v1.8.0 studio tools E2E: {errors}")
         finally:
             ctx.close()
 

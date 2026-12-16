@@ -40,10 +40,19 @@ const T = {st: null, daw: '', level: '', at: '', pending: null, result: {}, busy
 
 const tmd = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
 const tsteps = () => (T.st ? T.st.chapters.flatMap((c, ci) => c.steps.map(s => ({...s, chapter: c, ci}))) : []);
+// The lesson reads these everywhere: an answer missing one (an older server, a partial reply) must not blank the tab.
+function teachTidy(st) {
+  if (!st || typeof st !== 'object') throw new Error('HypnoMix sent an answer this page cannot read.');
+  st.chapters = (Array.isArray(st.chapters) ? st.chapters : []).filter(c => c && typeof c === 'object');
+  st.chapters.forEach(c => { c.steps = (Array.isArray(c.steps) ? c.steps : []).filter(x => x && x.id); });
+  if (!Array.isArray(st.done)) st.done = [];
+  if (!st.daws || typeof st.daws !== 'object') st.daws = {};
+  return st;
+}
 
 async function teachLoad(daw) {
-  T.st = await get('/api/teach/state?daw=' + encodeURIComponent(daw || '') + '&level=' + encodeURIComponent(T.level || ''));
-  T.daw = T.st.daw; T.level = T.st.level;
+  T.st = teachTidy(await get('/api/teach/state?daw=' + encodeURIComponent(daw || '') + '&level=' + encodeURIComponent(T.level || '')));
+  T.daw = T.st.daw || ''; T.level = T.st.level || '';
   const all = tsteps();
   if (!all.find(s => s.id === T.at)) T.at = T.st.at && all.find(s => s.id === T.st.at) ? T.st.at : (all.find(s => !T.st.done.includes(s.id)) || all[0] || {}).id || '';
   return T.st;
@@ -53,13 +62,15 @@ async function teachView() {
   await teachLoad(T.daw);
   const st = T.st;
   const dawTour = await dawTourCard();
-  const pick =`<div class="daws">${Object.entries(st.daws).map(([k, v]) => `<button data-tdaw="${k}" class="${k === T.daw ? 'sel' : ''}">${esc(v)}</button>`).join('')}</div>`;
+  const pick =`<div class="daws">${Object.entries(st.daws).map(([k, v]) => `<button data-tdaw="${esc(k)}" class="${k === T.daw ? 'sel' : ''}">${esc(v)}</button>`).join('')}</div>`;
   const lv = `<div class="daws">${[['tour', 'Tour: ' + (T.daw === 'ardour' ? st.daws.ardour : 'HypnoMix in ' + (st.daws[T.daw] || 'your DAW')), 'for people who already record and mix'], ['101', '101 crash course', 'for people new to audio: the basics first, then the tour'], ['az', 'The complete course, A to Z', 'everything from what sound is to releasing a song: gear, recording, editing, mixing, mastering, cheat sheets']].map(([k, v, d]) => `<button data-tlevel="${k}" class="${k === T.level && !T.view ? 'sel' : ''}" title="${d}">${esc(v)}</button>`).join('')}<button data-tgloss="1" class="${T.view === 'glossary' ? 'sel' : ''}" title="Every word the lessons teach, A to Z">Glossary</button></div>`;
   if (!T.daw) return `<h1>Teacher</h1><p class="sub">A step-by-step course for people who have never used a DAW: from an empty song to a mastered one.</p>
     <div class="card"><p style="margin-top:0">Which DAW will you use? The lessons, and the Wiki, follow your choice.</p>${pick}
     <p class="note">Ableton Live and REAPER get the same depth, and HypnoMix Studio the short version (its engine add-on can be added on Apple-silicon Macs, is not available on Intel Macs or Windows yet, and nothing written for Studio has been judged by ear).</p></div>${dawTour}`;
   if (T.view === 'glossary') return glossaryView(pick, lv);
   const all = tsteps(), i = Math.max(0, all.findIndex(s => s.id === T.at)), s = all[i];
+  if (!s) return `<div class="teach"><aside>${pick}${lv}${dawTour}</aside><div class="lesson"><h1>Teacher</h1>
+    <p class="note">This course has no steps to show right now. Pick another course on the left, or reload the page.</p></div></div>`;
   const nav = st.chapters.map((c, ci) => `<h4>${ci + 1} · ${esc(c.title)}</h4>` + c.steps.map(x =>
     `<a href="#" data-tstep="${esc(x.id)}"${x.id === s.id ? ' aria-current="step"' : ''} class="${x.id === s.id ? 'on' : ''} ${st.done.includes(x.id) ? 'done' : ''}"><i aria-hidden="true">${st.done.includes(x.id) ? '✓' : '○'}</i>${st.done.includes(x.id) ? '<span class="sr">done: </span>' : ''}${esc(x.title)}</a>`).join('')).join('');
   const ai = st.mode === 'key' || st.mode === 'local' || st.mode === 'cli';
@@ -85,7 +96,7 @@ async function dawTourCard() {
 }
 
 function lessonHTML(s, i, n) {
-  const daw = T.st.daws[T.daw];
+  const daw = T.st.daws[T.daw] || 'your DAW';
   const r = T.result[s.id];
   let h = `<div class="no">Chapter ${s.ci + 1} · ${esc(s.chapter.title)} · step ${i + 1} of ${n}</div><h1>${esc(s.title)}</h1>`;
   h += (s.say || []).map(p => `<p>${tmd(p)}</p>`).join('');
@@ -106,7 +117,7 @@ function lessonHTML(s, i, n) {
 }
 
 function hearHTML(x) {
-  return `<div class="hear"><b>Hear it:</b> ${esc(x.title)}<p style="margin:4px 0">${esc(x.listen)}</p><div class="pl">${x.variants.map(v =>
+  return `<div class="hear"><b>Hear it:</b> ${esc(x.title)}<p style="margin:4px 0">${esc(x.listen)}</p><div class="pl">${(x.variants || []).map(v =>
     `<button data-thear="${esc(x.demo)}|${esc(v.v)}" title="Play">▶ ${esc(v.label)}</button>`).join('')}</div></div>`;
 }
 
@@ -114,7 +125,7 @@ function quizHTML(s) {
   const got = T.quiz[s.id] || {};
   return s.quiz.map((q, qi) => {
     const c = got[qi];
-    return `<div class="quiz"><b>Check yourself:</b> ${tmd(q.q)}<div class="opts">${q.options.map((o, oi) =>
+    return `<div class="quiz"><b>Check yourself:</b> ${tmd(q.q)}<div class="opts">${(q.options || []).map((o, oi) =>
       `<button data-tquiz="${esc(s.id)}:${qi}:${oi}" class="${c === oi ? (oi === q.answer ? 'right' : 'wrong') : ''}">${esc(o)}</button>`).join('')}</div>
       ${c === undefined ? '' : `<p class="${c === q.answer ? 'ok' : 'bad'}" style="margin:4px 0">${c === q.answer ? 'Right.' : 'Not quite: try another.'} ${c === q.answer ? tmd(q.why) : ''}</p>`}</div>`;
   }).join('');
@@ -136,7 +147,8 @@ function glossaryView(pick, lv) {
 
 function glossaryList() {
   const q = T.glq.trim().toLowerCase();
-  const terms = (T.gl || []).filter(g => !q || g.term.toLowerCase().includes(q) || g.entries.some(e => e.meaning.toLowerCase().includes(q)));
+  const terms = (T.gl || []).filter(g => g && typeof g.term === 'string' && Array.isArray(g.entries))
+    .filter(g => !q || g.term.toLowerCase().includes(q) || g.entries.some(e => String((e && e.meaning) || '').toLowerCase().includes(q)));
   if (!terms.length) return `<p class="note">${T.gl ? 'No word matches.' : 'Loading…'}</p>`;
   let letter = '', h = '';
   terms.forEach(g => {
@@ -160,14 +172,19 @@ async function teachJump(id) {
 }
 
 function teachPlay(b) {
-  const [demo, v] = b.dataset.thear.split('|');
+  const at = b.dataset.thear.lastIndexOf('|'), demo = b.dataset.thear.slice(0, at), v = b.dataset.thear.slice(at + 1);
   if (!T.audio) T.audio = new Audio();
   const a = T.audio, url = `/api/teach/hear?demo=${encodeURIComponent(demo)}&v=${encodeURIComponent(v)}`;
   document.querySelectorAll('[data-thear].on').forEach(x => x.classList.remove('on'));
   if (!a.paused && a.dataset.url === url) { a.pause(); return; }
-  a.pause(); a.dataset.url = url; a.src = url; a.onended = () => b.classList.remove('on'); a.onpause = () => b.classList.remove('on');
-  b.classList.add('on'); a.play().catch(() => b.classList.remove('on'));
+  // The old sound's "pause" arrives after the new one has started: it only clears the button when nothing is playing.
+  const off = () => { if (a.paused || a.ended) b.classList.remove('on'); };
+  a.pause(); a.dataset.url = url; a.src = url; a.onended = off; a.onpause = off;
+  b.classList.add('on');
+  const pr = a.play(); if (pr && pr.catch) pr.catch(() => b.classList.remove('on'));
 }
+// A demo keeps playing after the person leaves the tab, with no button to stop it: stop it there.
+setInterval(() => { if (T.audio && !T.audio.paused && (S.view !== 'teach' || document.hidden)) T.audio.pause(); }, 1000);
 
 function fill(text, s) {
   return esc(text).replace(/\{(\w+)\}/g, (_, k) => `<b>${esc(fieldVal(s, k))}</b>`);
@@ -197,19 +214,21 @@ function resultHTML(r) {
 }
 
 // The lesson is drawn again after most clicks: the control that had the keyboard gets it back (a pending "Do it" gets it when its button is new).
+// Only the newest redraw is drawn: two in the air (the glossary's "Loading…" and its list) can answer out of order.
 function teachRedraw() {
-  const y = window.scrollY, m = $('#main'), fk = focusKey(m);
-  teachView().then(h => {
-    if (S.view !== 'teach') return;
+  const y = window.scrollY, m = $('#main'), fk = focusKey(m), mine = T.drawSeq = (T.drawSeq || 0) + 1;
+  if (!m) return Promise.resolve();
+  return teachView().then(h => {
+    if (S.view !== 'teach' || mine !== T.drawSeq) return;
     m.innerHTML = h; window.scrollTo(0, y);
     if (!restoreFocus(m, fk) && fk && T.pending) { const d = m.querySelector('[data-tdo]'); if (d) d.focus({preventScroll: true}); }
-  });
+  }).catch(err => { if (S.view === 'teach' && typeof showMsg === 'function') showMsg((err && err.message) || String(err), errKind(err)); });
 }
 // After the person moves to another step the keyboard goes to its title, so the next Tab starts in the lesson and a screen reader says where it is.
 function teachFocus() { const h = document.querySelector('.lesson h1'); if (h) { h.tabIndex = -1; h.focus({preventScroll: true}); } }
 function teachScroll() { const h = document.querySelector('.lesson h1'); if (h && h.scrollIntoView) h.scrollIntoView({block: 'start'}); }
 
-async function teachMark(id, done, at) { T.st = await post('/api/teach/mark', {daw: T.daw, step: id, done, at, level: T.level}); }
+async function teachMark(id, done, at) { T.st = teachTidy(await post('/api/teach/mark', {daw: T.daw, step: id, done, at, level: T.level})); }
 
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-tgloss],[data-tjump],[data-thear],[data-tquiz],[data-tlevel],[data-tdaw],[data-tstep],[data-tgo],[data-tnext],[data-task],[data-task-do],[data-tdo],[data-tcancel],[data-tstop],#tmode');
@@ -218,10 +237,14 @@ document.addEventListener('click', async e => {
   if (b.tagName === 'A') e.preventDefault();                 // these links are real links (the keyboard reaches them); they go nowhere by themselves
   try {
     if (ds.thear) return teachPlay(b);
-    if (ds.tgloss) { T.view = 'glossary'; T.gl = null; T.glq = ''; teachRedraw(); const r = await get('/api/teach/glossary?daw=' + encodeURIComponent(T.daw || '')); T.gl = r.terms; return teachRedraw(); }
-    if (ds.tjump) return teachJump(ds.tjump);
+    if (ds.tgloss) { T.view = 'glossary'; T.gl = null; T.glq = ''; teachRedraw();
+      try { const r = await get('/api/teach/glossary?daw=' + encodeURIComponent(T.daw || '')); T.gl = r && Array.isArray(r.terms) ? r.terms : []; }
+      catch (err) { T.gl = []; teachRedraw(); throw err; }            // never "Loading…" for good
+      return teachRedraw(); }
+    if (ds.tjump) return await teachJump(ds.tjump);
     if (ds.tquiz) {
       const [sid, qi, oi] = ds.tquiz.split(':'), s = tsteps().find(x => x.id === sid);
+      if (!s || !Array.isArray(s.quiz)) return teachRedraw();          // the course changed under the click
       (T.quiz[sid] = T.quiz[sid] || {})[+qi] = +oi;
       const done = s.quiz.every((q, k) => T.quiz[sid][k] === q.answer);
       if (done && !T.st.done.includes(sid)) await teachMark(sid, true, T.at);
@@ -229,18 +252,20 @@ document.addEventListener('click', async e => {
     }
     if (ds.tdaw) { T.view = ''; T.daw = ds.tdaw; T.at = ''; T.pending = null; T.result = {}; await post('/api/setup/daw', {daw: ds.tdaw}); return teachRedraw(); }
     if (ds.tlevel) { T.view = ''; T.level = ds.tlevel; T.at = ''; T.pending = null; if (T.st && T.st.teach) await post('/api/setup/daw', {teach_level: ds.tlevel}); await teachMark('', true, undefined); return teachRedraw(); }
-    if (b.id === 'tmode') { await post('/api/setup/daw', {teach_level: b.checked ? T.level : ''}); return; }
+    if (b.id === 'tmode') { try { await post('/api/setup/daw', {teach_level: b.checked ? T.level : ''}); } catch (err) { b.checked = !b.checked; throw err; } return; }
     if (ds.tstep) { T.at = ds.tstep; T.pending = null; await teachMark('', true, T.at); await render(); teachScroll(); teachFocus(); return; }
     const all = tsteps(), i = all.findIndex(s => s.id === T.at);
+    if (!all.length) return teachRedraw();
     if (ds.tgo) { T.at = all[Math.max(0, i - 1)].id; T.pending = null; await teachMark('', true, T.at); await render(); teachScroll(); teachFocus(); return; }
     if (ds.tnext) { const nx = all[Math.min(all.length - 1, i + 1)].id; await teachMark(ds.tnext, true, nx); T.at = nx; T.pending = null; await render(); teachScroll(); teachFocus(); return; }
     if (ds.task) {
-      const s = all[i];
+      const s = all[i]; if (!s) return;
       if (typeof C !== 'undefined') C.draft = `I'm on the Teacher tab in ${T.st.daws[T.daw]}, at "${s.title}" (${s.chapter.title}). Explain this step to me simply, then tell me exactly what to click.`;
       return go('chat');
     }
     if (ds.taskDo) {
       const s = all.find(x => x.id === ds.taskDo), args = {};
+      if (!s || !s.action) return teachRedraw();
       (s.action.fields || []).forEach(f => { args[f.id] = fieldVal(s, f.id); });
       T.pending = {step: s.id, args, will: fill(s.action.will, s)};
       return teachRedraw();
@@ -248,15 +273,23 @@ document.addEventListener('click', async e => {
     if (ds.tcancel) { T.pending = null; return teachRedraw(); }
     if (ds.tdo || ds.tstop) {
       const s = all.find(x => x.id === (ds.tdo || ds.tstop));
+      if (T.busy || !s || !s.action) return;                     // a second click while the first works asks nothing
+      if (!ds.tstop && !(T.pending && T.pending.step === s.id)) return teachRedraw();
       const kind = ds.tstop ? 'stop' : s.action.kind, args = ds.tstop ? {} : T.pending.args;
       T.busy = true; teachRedraw();
       try { T.result[s.id] = await post('/api/teach/do', {ok: true, daw: T.daw, step: s.id, kind, args}); }
-      catch (err) { T.result[s.id] = {error: err.message}; }
+      catch (err) { T.result[s.id] = {error: (err && err.message) || String(err)}; }
       T.busy = false; T.pending = null;
-      if (kind === 'record') setTimeout(function poll() { teachLoad(T.daw).then(() => { if (S.view === 'teach') teachRedraw(); if (T.st.recording.busy) setTimeout(poll, 1500); }); }, 1500);
+      // While it records, ask every 1.5 s (a missed answer is asked again, up to 20 in a row); one chain at a time.
+      if (kind === 'record' && !T.recPoll) {
+        let misses = 0;
+        const poll = () => teachLoad(T.daw).then(() => { misses = 0; if (S.view === 'teach') teachRedraw(); return !!(T.st.recording && T.st.recording.busy); }, () => ++misses < 20)
+          .then(more => { T.recPoll = more ? setTimeout(poll, 1500) : null; });
+        T.recPoll = setTimeout(poll, 1500);
+      }
       return teachRedraw();
     }
-  } catch (err) { alert(err.message); }
+  } catch (err) { alert((err && err.message) || String(err)); }
 });
 
 document.addEventListener('input', e => {

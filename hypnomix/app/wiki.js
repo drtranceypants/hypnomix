@@ -127,8 +127,17 @@ function wikiClean(html) {
 
 // The list is small (titles, groups, a short summary); an article is fetched when opened and kept for the visit,
 // and a search is asked of the server, so the Wiki tab never downloads every article's text.
+// The list is read in many places: an answer missing a part (an older server, a cut-off reply) must not blank the tab.
+function wikiTidy(ix) {
+  if (!ix || typeof ix !== 'object') throw new Error('HypnoMix sent an answer this page cannot read.');
+  if (!ix.about || typeof ix.about !== 'object') ix.about = {};
+  if (!Array.isArray(ix.about.unpublished)) ix.about.unpublished = [];
+  ix.articles = (Array.isArray(ix.articles) ? ix.articles : []).filter(a => a && typeof a === 'object' && a.id != null)
+    .map(a => Object.assign(a, {id: String(a.id), title: String(a.title == null ? a.id : a.title), sub: String(a.sub || ''), group: String(a.group || '')}));
+  return ix;
+}
 async function wikiLoad() {
-  W.index = await get('/api/wiki/index');
+  W.index = wikiTidy(await get('/api/wiki/index'));
   const key = (W.index.about.source || '') + '|' + (W.index.about.updated || '');
   if (key !== W.cacheKey) { W.cache = {}; W.cacheKey = key; W.hits = null; W.hitsFor = ''; }     // a newer copy of the articles: forget the kept ones
   return W.index;
@@ -183,7 +192,7 @@ function wikiSearch() {
     try {
       const r = await get('/api/wiki/search?q=' + encodeURIComponent(q));
       if (n !== W.st) return;
-      W.hits = {}; r.hits.forEach(h => { W.hits[h.id] = h.hit; }); W.hitsFor = q;
+      W.hits = {}; (r && Array.isArray(r.hits) ? r.hits : []).forEach(h => { if (h && h.id != null) W.hits[h.id] = h.hit || ''; }); W.hitsFor = q;
       const l = $('#wlist'); if (l && S.view === 'wiki') l.innerHTML = wikiList();
     } catch (e) { /* the title matches stay */ }
   }, 150);
@@ -224,7 +233,7 @@ async function wikiView() {
       ${a.sub ? `<p class="sub">${esc(a.sub)}</p>` : ''}${wikiClean(a.html)}
       <div class="next">${prev ? `<button data-wart="${esc(prev.id)}">← ${esc(prev.title)}</button>` : '<span></span>'}
         ${next ? `<button data-wart="${esc(next.id)}">${esc(next.title)} →</button>` : ''}</div>
-      <div class="foot"><span>On the website: ${/^https:\/\//.test(a.url) ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.url)}</a>` : esc(a.url)}</span></div>
+      <div class="foot"><span>On the website: ${/^https:\/\//.test(a.url || '') ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.url)}</a>` : esc(a.url)}</span></div>
       ${wikiAbout()}</article></div>`;
 }
 
@@ -253,6 +262,24 @@ function wikiCopyText(pre) {
   return out.replace(/^\s*\$\s?/gm, '');
 }
 
+// Copy a command: the clipboard where the page may use it, else the old way (a page opened over the network has no
+// navigator.clipboard), and the button says when neither worked.
+function wikiCopy(text, b) {
+  const said = t => { b.textContent = t; setTimeout(() => { b.textContent = 'copy'; }, 1200); };
+  const old = () => {
+    let ok = false;
+    try {
+      const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+      document.body.appendChild(ta); ta.select(); try { ta.setSelectionRange(0, text.length); } catch (e) {}
+      try { ok = document.execCommand('copy'); } finally { ta.remove(); }
+    } catch (e) { ok = false; }
+    b.focus({preventScroll: true});
+    said(ok ? 'copied' : 'select it and copy');
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => said('copied'), old);
+  else old();
+}
+
 function wikiAfter() {
   wikiVideos();
   clearTimeout(W.recheck);
@@ -261,11 +288,8 @@ function wikiAfter() {
     if (S.view === 'wiki' && (!ae || ae.id !== 'wq')) render(); }, 2500);
   document.querySelectorAll('.wa .term pre').forEach(pre => {
     const b = document.createElement('button'); b.className = 'wcopy'; b.textContent = 'copy';
-    b.onclick = () => {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(wikiCopyText(pre)).then(() => { b.textContent = 'copied'; setTimeout(() => b.textContent = 'copy', 1200); }).catch(() => {});
-      }
-    };
+    b.type = 'button';
+    b.addEventListener('click', () => wikiCopy(wikiCopyText(pre), b));
     pre.parentNode.insertBefore(b, pre);
   });
 }
@@ -282,7 +306,8 @@ function wikiOpen(id, fromHistory) {
   }
   if (S.view !== 'wiki') { go('wiki'); return; }
   W.keep = true;
-  render().then(() => { W.keep = false; window.scrollTo(0, 0); const h = document.querySelector('.wa h1'); if (h) { h.tabIndex = -1; h.focus({preventScroll: true}); } });   // the keyboard follows to the article
+  render().then(() => { W.keep = false; window.scrollTo(0, 0); const h = document.querySelector('.wa h1'); if (h) { h.tabIndex = -1; h.focus({preventScroll: true}); } })   // the keyboard follows to the article
+    .catch(err => { W.keep = false; if (typeof showMsg === 'function') showMsg((err && err.message) || String(err), errKind(err)); });
 }
 
 function wikiFromHash() {
@@ -314,12 +339,16 @@ document.addEventListener('click', async e => {
     else if (t.id === 'wpub') {
       const m = prompt('What changed? (a few words for the history)', ''); if (m === null) return;
       t.disabled = true; t.textContent = 'Publishing…';
-      const r = await post('/api/wiki/publish', {message: m}); W.cache = {}; alert(r.done || 'Published.'); render();
+      const r = await post('/api/wiki/publish', {message: m}); W.cache = {}; showMsg((r && r.done) || 'Published.', 'ok'); render();
     }
-  } catch (err) { alert(err.message); render(); }
+  } catch (err) { alert((err && err.message) || String(err)); render(); }
 });
 document.addEventListener('change', async e => {
-  if (e.target.id === 'wlive') { await post('/api/wiki/settings', {live: e.target.checked}); render(); }
+  if (e.target.id !== 'wlive') return;
+  const box = e.target;
+  try { await post('/api/wiki/settings', {live: box.checked}); }
+  catch (err) { box.checked = !box.checked; alert((err && err.message) || String(err)); return; }   // the box shows what is saved
+  render();
 });
 window.addEventListener('focus', () => { const ae = document.activeElement; if (S.view === 'wiki' && (!ae || ae.id !== 'wq')) render(); });
 document.addEventListener('input', e => {
@@ -329,7 +358,8 @@ document.addEventListener('input', e => {
   wikiSearch();
 });
 document.addEventListener('keydown', e => {
-  if (e.target && e.target.id === 'wq' && e.key === 'Enter') { const rows = wikiMatches(), first = wikiBest(rows)[0] || rows[0]; if (first) wikiOpen(first.a.id); return; }
+  // an Enter that ends an IME word (Japanese, Chinese input) only ends the word
+  if (e.target && e.target.id === 'wq' && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { const rows = wikiMatches(), first = wikiBest(rows)[0] || rows[0]; if (first) wikiOpen(first.a.id); return; }
   if (e._hxZoomDone) return;
   const mod = e.metaKey || e.ctrlKey;
   if (!mod || e.altKey) return;

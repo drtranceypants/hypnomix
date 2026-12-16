@@ -66,7 +66,10 @@ const ST_FMT_ORDER = ['LV2', 'VST3', 'AU', 'CLAP', 'VST', 'AAX', 'SFZ', 'SF2', '
   (document.head || document.documentElement).appendChild(st);
 })();
 
-const stRunning = () => ST.data && Object.values(ST.data.jobs || {}).some(j => !j.ended);
+const stRunning = () => !!ST.data && Object.values(ST.data.jobs || {}).some(j => j && !j.ended);
+// Only web links become links: a catalogue entry cannot put a script address behind a button.
+const stWeb = u => /^https?:\/\//i.test(String(u || '')) ? String(u) : '';
+const stFileName = u => { const last = String(u || '').split('/').pop(); try { return decodeURIComponent(last); } catch (e) { return last; } };
 const stVerify = {pinned: 'Checked against a fingerprint (sha256) kept in the catalogue.',
   github: 'Checked against the fingerprint (sha256) GitHub publishes for the file. If GitHub gives none, the store says so and asks before installing.',
   none: 'NOT VERIFIED: the publisher gives no fingerprint (sha256) for this download, so the store cannot check it. It asks you to confirm before installing.'};
@@ -91,11 +94,11 @@ const stTypeList = D => {
 // Does an item pass the search and the filters? anyType: leave the plug-in type out (the type pills count what each type would show).
 function stMatch(it, D, anyType) {
   const words = ST.q.toLowerCase().split(/\s+/).filter(Boolean), ptype = stPluginType(it);
-  const hay = [it.name, it.vendor, it.about, it.kind, ptype, it.formats.join(' '), it.licence, (it.tags || []).join(' ')].join(' ').toLowerCase();
+  const hay = [it.name, it.vendor, it.about, it.kind, ptype, (it.formats || []).join(' '), it.licence, (it.tags || []).join(' ')].join(' ').toLowerCase();
   if (words.some(w => !hay.includes(w))) return false;
   if (!anyType && ST.ptype && ptype !== ST.ptype) return false;
   if (ST.kind && it.kind !== ST.kind) return false;
-  if (ST.fmt && !it.formats.includes(ST.fmt)) return false;
+  if (ST.fmt && !(it.formats || []).includes(ST.fmt)) return false;
   if (ST.lic === 'open' && !it.open_source || ST.lic === 'freeware' && it.open_source) return false;
   if (ST.lic && !['open', 'freeware'].includes(ST.lic) && it.licence !== ST.lic) return false;
   if (ST.mine && !((D.status || {})[it.id] || {}).installed) return false;
@@ -122,7 +125,7 @@ function stSortItems(list, D) {
     if (mode === 'format') return (stFmtRank(a) - stFmtRank(b)) || ((b.formats || []).length - (a.formats || []).length) || (stRating(b) - stRating(a)) || a.name.localeCompare(b.name);
     if (mode === 'name') return a.name.localeCompare(b.name, undefined, {sensitivity: 'base'});
     if (mode === 'installed') {
-      const ia = (D.status[a.id] || {}).installed ? 1 : 0, ib = (D.status[b.id] || {}).installed ? 1 : 0;
+      const ia = ((D.status || {})[a.id] || {}).installed ? 1 : 0, ib = ((D.status || {})[b.id] || {}).installed ? 1 : 0;
       return (ib - ia) || (stRating(b) - stRating(a)) || (stPop(b) - stPop(a)) || a.name.localeCompare(b.name);
     }
     return (stRating(b) - stRating(a)) || (stPop(b) - stPop(a)) || ((b.reviews || 0) - (a.reviews || 0)) || a.name.localeCompare(b.name);
@@ -144,8 +147,23 @@ function stStarsHtml(it) {
     + `<span class="st-score">${score.toFixed(1)}</span><span class="st-pop-badge ${tierCls}">${esc(tier)}</span>${yours}</div>`;
 }
 
+// The page reads the catalogue in many places; one odd entry (no formats, no source) must not blank the whole tab.
+function stTidy(D) {
+  if (!D || typeof D !== 'object') throw new Error('HypnoMix sent an answer this page cannot read.');
+  const obj = v => (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+  D.items = (Array.isArray(D.items) ? D.items : []).filter(it => it && typeof it === 'object' && it.id != null);
+  for (const it of D.items) {
+    if (!Array.isArray(it.formats)) it.formats = [];
+    it.source = obj(it.source);
+    it.name = String(it.name == null ? it.id : it.name);
+  }
+  for (const k of ['kinds', 'formats', 'licences']) D[k] = (Array.isArray(D[k]) ? D[k] : []).filter(v => typeof v === 'string' && v);
+  D.status = obj(D.status); D.jobs = obj(D.jobs); D.targets = obj(D.targets);
+  return D;
+}
+
 async function storeLoad() {
-  ST.data = await get('/api/store/state');
+  ST.data = stTidy(await get('/api/store/state'));
   ST.pollFails = 0; ST.pollErr = ''; ST.updateErr = '';
   return ST.data;
 }
@@ -193,7 +211,7 @@ async function storeView() {
   </div>
   <p class="note">The Store works on macOS only for now. Plug-ins go into <code>${esc(D.targets.plugins)}</code>, sounds into <code>${esc(D.targets.library)}</code>. SFZ instruments and drum kits play in <b>sfizz</b> (in this store). <a href="#" data-wiki="store">How the store works</a></p>
   <div id="stlist">${storeList()}</div>
-  <h2>Not in the store, and why</h2><ul class="note">${(D.left_out || []).map(x => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul>
+  <h2>Not in the store, and why</h2><ul class="note">${(Array.isArray(D.left_out) ? D.left_out : []).filter(x => x && typeof x === 'object').map(x => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul>
   <p class="note">Catalogue ${esc(D.version)}. Licences are the publishers'; read them on their pages before releasing music made with sample content (CC-BY asks for a credit).</p></div>`;
 }
 
@@ -227,13 +245,14 @@ function storeList() {
 }
 
 function storeCard(it) {
-  const D = ST.data, s = D.status[it.id] || {}, j = (D.jobs || {})[it.id], u = ST.updates[it.id] || {};
+  const D = ST.data, s = (D.status || {})[it.id] || {}, j = (D.jobs || {})[it.id], u = (ST.updates || {})[it.id] || {};
+  const source = it.source || {}, formats = it.formats || [], home = stWeb(it.homepage), srcUrl = stWeb(source.url);
   const busy = j && !j.ended, any = stRunning();
   const arm = it.macos_arm64 === true ? 'Apple Silicon native' : it.macos_arm64 === false ? 'Intel only (Rosetta)' : 'Apple Silicon: not checked';
-  const measured = s.archs && Object.values(s.archs).length ? [...new Set(Object.values(s.archs).flat())].join(' + ') : '';
-  const src = it.source.type === 'github' ? `<a href="https://github.com/${esc(it.source.repo)}/releases" target="_blank" rel="noopener">GitHub releases: ${esc(it.source.repo)}</a>`
-    : it.source.type === 'url' ? `<a href="${esc(it.source.url)}" target="_blank" rel="noopener">${esc(decodeURIComponent(it.source.url.split('/').pop()))}</a> (version ${esc(it.source.version)})`
-    : `the publisher's page (${esc(it.source.note || '')})`;
+  const measured = s.archs && typeof s.archs === 'object' && Object.values(s.archs).length ? [...new Set(Object.values(s.archs).flat().filter(x => typeof x === 'string'))].join(' + ') : '';
+  const src = source.type === 'github' ? `<a href="https://github.com/${esc(source.repo)}/releases" target="_blank" rel="noopener">GitHub releases: ${esc(source.repo)}</a>`
+    : source.type === 'url' ? `${srcUrl ? `<a href="${esc(srcUrl)}" target="_blank" rel="noopener">${esc(stFileName(srcUrl))}</a>` : esc(source.url || '')} (version ${esc(source.version)})`
+    : `the publisher's page (${esc(source.note || '')})`;
   let state = '';
   if (busy) {
     const pct = j.total ? Math.round(100 * j.got / j.total) : 0;
@@ -248,13 +267,14 @@ function storeCard(it) {
       + (j.unverified ? `<div class="acts"><button data-stinst="${esc(it.id)}" data-unverified="1">Install anyway (not verified)</button><button data-stforget="${esc(it.id)}">Don't install</button></div>` : '');
   } else if (j && j.result) {
     const r = j.result, e = r.entry;
-    if (j.action === 'uninstall') state = `<div class="msg good">Removed ${r.removed.length} item(s).</div>`;
+    const made = e && Array.isArray(e.paths) ? e.paths.length : 0;
+    if (j.action === 'uninstall') state = `<div class="msg good">Removed ${(r.removed || []).length} item(s).</div>`;
     else if (e && e.method === 'pkg') state = `<div class="msg">${esc(e.note)}</div>`;
-    else if (e) state = `<div class="msg good">Installed ${e.paths.length} ${it.method === 'content' ? 'folder' : 'plug-in'}${e.paths.length === 1 ? '' : 's'}${e.sha256_checked ? ', sha256 checked' : ', NOT verified (you confirmed)'}.${e.replaced_kept_in && e.replaced_kept_in.length ? ' What was there before is in the store\'s trash folder.' : ''}</div>`
+    else if (e) state = `<div class="msg good">Installed ${made} ${it.method === 'content' ? 'folder' : 'plug-in'}${made === 1 ? '' : 's'}${e.sha256_checked ? ', sha256 checked' : ', NOT verified (you confirmed)'}.${e.replaced_kept_in && e.replaced_kept_in.length ? ' What was there before is in the store\'s trash folder.' : ''}</div>`
       + (r.rescan ? `<div class="msg">${esc(r.rescan.message)}</div>` : '');
   }
   const acts = [];
-  if (it.method === 'page') acts.push(`<a class="btn" href="${esc(it.homepage)}" target="_blank" rel="noopener">Get it from ${esc(it.vendor)}</a>`);
+  if (it.method === 'page') acts.push(home ? `<a class="btn" href="${esc(home)}" target="_blank" rel="noopener">Get it from ${esc(it.vendor)}</a>` : `<span class="note">Get it from ${esc(it.vendor)}</span>`);
   else if (!s.installed) acts.push(`<button class="primary" data-stinst="${esc(it.id)}" ${any ? 'disabled' : ''}>Install</button>`);
   else {
     if (u.update) acts.push(`<button class="primary" data-stinst="${esc(it.id)}" ${any ? 'disabled' : ''}>Update to ${esc(u.latest)}</button>`);
@@ -270,18 +290,18 @@ function storeCard(it) {
     ${it.note ? `<dt>Note</dt><dd>${esc(it.note)}</dd>` : ''}
     <dt>Check</dt><dd>${esc(stVerify[it.verification] || '')}</dd>
     ${it.method === 'pkg' ? '<dt>Installer</dt><dd>A package from the publisher: you read and run it yourself in Apple\'s Installer. It installs outside your home folder and asks for your password.</dd>' : ''}
-    <dt>Formats</dt><dd>${esc(it.formats.join(', '))}</dd><dt>Mac</dt><dd>${esc(arm)}${measured ? ` · installed binary: ${esc(measured)}` : ''}</dd>
-    <dt>Home</dt><dd><a href="${esc(it.homepage)}" target="_blank" rel="noopener">${esc(it.homepage)}</a></dd><dt>Source</dt><dd>${src}</dd>
+    <dt>Formats</dt><dd>${esc(formats.join(', '))}</dd><dt>Mac</dt><dd>${esc(arm)}${measured ? ` · installed binary: ${esc(measured)}` : ''}</dd>
+    <dt>Home</dt><dd>${home ? `<a href="${esc(home)}" target="_blank" rel="noopener">${esc(home)}</a>` : esc(it.homepage || '')}</dd><dt>Source</dt><dd>${src}</dd>
     ${it.size ? `<dt>Size</dt><dd>about ${esc(it.size)}</dd>` : ''}
-    ${s.installed && s.paths && s.paths.length ? `<dt>Installed</dt><dd>${s.paths.map(p => `<code>${esc(p)}</code> <a href="#" data-streveal="${esc(p)}">show</a>`).join('<br>')}</dd>` : ''}
-    ${s.missing && s.missing.length ? `<dt>Missing</dt><dd>${s.missing.map(p => `<code>${esc(p)}</code>`).join('<br>')} (removed outside the store)</dd>` : ''}
+    ${s.installed && Array.isArray(s.paths) && s.paths.length ? `<dt>Installed</dt><dd>${s.paths.map(p => `<code>${esc(p)}</code> <a href="#" data-streveal="${esc(p)}">show</a>`).join('<br>')}</dd>` : ''}
+    ${Array.isArray(s.missing) && s.missing.length ? `<dt>Missing</dt><dd>${s.missing.map(p => `<code>${esc(p)}</code>`).join('<br>')} (removed outside the store)</dd>` : ''}
     ${s.installer_missing ? '<dt>Installer</dt><dd>The kept installer was cleared to save disk space. Install the item again to get it back.</dd>' : ''}
-    ${s.sfz_count ? `<dt>SFZ files</dt><dd>${s.sfz_count}: load one in sfizz</dd>` : ''}
+    ${s.sfz_count ? `<dt>SFZ files</dt><dd>${esc(s.sfz_count)}: load one in sfizz</dd>` : ''}
     ${u.error ? `<dt>Updates</dt><dd>${esc(u.error)}</dd>` : u.latest ? `<dt>Newest</dt><dd>${esc(u.latest)}</dd>` : ''}</dl>` : '';
   return `<div class="it${s.installed ? ' inst' : ''}" id="st-${esc(it.id)}"><h3>${esc(it.name)} <small>${esc(it.vendor)}</small></h3>
     ${stStarsHtml(it)}
     <div class="tags"><span class="tag ptype">${esc(stPluginType(it))}</span><span class="tag">${esc(it.kind)}</span><span class="tag ${it.open_source ? 'oss' : 'free'}">${it.open_source ? 'open source' : 'freeware'}${String(it.licence || '').toLowerCase() === (it.open_source ? 'open source' : 'freeware') ? '' : ' · ' + esc(it.licence)}</span>
-      <span class="tag">${esc(it.formats.join(' · '))}</span>${it.mpe ? (it.mpe_level === 'tool' ? '<span class="tag mpe" title="Not an instrument: a tool that works with MPE. Open Details to see what it does.">MPE tool</span>' : it.mpe_level === 'partial' ? '<span class="tag mpe partial" title="The maker only hints at MPE, or you build the MPE part yourself. Open Details to see what is known.">MPE (partial)</span>' : '<span class="tag mpe" title="The maker documents MPE (per-note pitch bend, pressure and slide). Open Details to see how it is switched on.">MPE</span>') : ''}${it.note ? '<span class="tag note" title="Read the note in Details before installing">note</span>' : ''}${it.verification === 'none' ? '<span class="tag free" title="No fingerprint to check this download against">not verified</span>' : ''}${inst}</div>
+      <span class="tag">${esc(formats.join(' · '))}</span>${it.mpe ? (it.mpe_level === 'tool' ? '<span class="tag mpe" title="Not an instrument: a tool that works with MPE. Open Details to see what it does.">MPE tool</span>' : it.mpe_level === 'partial' ? '<span class="tag mpe partial" title="The maker only hints at MPE, or you build the MPE part yourself. Open Details to see what is known.">MPE (partial)</span>' : '<span class="tag mpe" title="The maker documents MPE (per-note pitch bend, pressure and slide). Open Details to see how it is switched on.">MPE</span>') : ''}${it.note ? '<span class="tag note" title="Read the note in Details before installing">note</span>' : ''}${it.verification === 'none' ? '<span class="tag free" title="No fingerprint to check this download against">not verified</span>' : ''}${inst}</div>
     <div>${esc(it.about)}</div>${more}${state}<div class="acts">${acts.join('')}</div></div>`;
 }
 
@@ -298,12 +318,26 @@ function storeDraw() {
   if (sel && sel.value !== ST.ptype) sel.value = ST.ptype;
 }
 
-async function storePoll() {
+// One poll at a time, on one timer. Each Install, Cancel or Uninstall click used to start another
+// chain beside the running one (the waiting timer was forgotten, not stopped), so the page asked
+// several times at once and the progress bar jumped back and forth.
+function storePoll() {
+  clearTimeout(ST.timer);
   ST.timer = null;
-  if (S.view !== 'store') return;
+  if (S.view !== 'store') return Promise.resolve();
+  if (!ST.polling) {
+    const done = () => { ST.polling = null; };
+    ST.polling = storePollOnce();
+    ST.polling.then(done, done);
+  }
+  return ST.polling;
+}
+
+async function storePollOnce() {
   try {
-    const r = await get('/api/store/jobs');
-    if (ST.data) { ST.data.jobs = r.jobs; ST.data.status = r.status; }
+    const r = await get('/api/store/jobs', 15000);     // a stalled request counts as a failed one
+    if (!r || typeof r.jobs !== 'object' || !r.jobs) throw new Error('HypnoMix sent an answer this page cannot read.');
+    if (ST.data) { ST.data.jobs = r.jobs; if (r.status && typeof r.status === 'object') ST.data.status = r.status; }
     ST.pollFails = 0;
     ST.pollErr = '';
   } catch (e) {
@@ -325,9 +359,10 @@ async function storePoll() {
     }
   }
   storeDraw();
-  ST.timer = stRunning() ? setTimeout(storePoll, 700) : null;
+  clearTimeout(ST.timer);
+  ST.timer = (S.view === 'store' && stRunning()) ? setTimeout(storePoll, 700) : null;
 }
-function storeWatch() { if (!ST.timer) ST.timer = setTimeout(storePoll, 300); }
+function storeWatch() { if (!ST.timer && !ST.polling) ST.timer = setTimeout(storePoll, 300); }
 
 function storeAfter() {
   const q = document.getElementById('stq');
@@ -363,22 +398,32 @@ document.addEventListener('click', async e => {
       if (d.replace && !confirm('Replace what is already there? The old copies are moved to the store\'s trash folder, not deleted now; Disk care clears that trash after 60 days.')) return;
       if (d.unverified && !confirm('NOT VERIFIED.\n\nThis download has no fingerprint from its publisher to be checked against, so HypnoMix cannot tell whether the file is the one the publisher released. If it is an installer package, it will run with administrator rights once you click through Apple\'s Installer.\n\nInstall it anyway?')) return;
       ST.pollFails = 0; ST.pollErr = '';
-      await post('/api/store/install', {id: d.stinst, replace: !!d.replace, unverified: !!d.unverified}); await storePoll(); storeWatch();
-    } else if (d.stcancel) { ST.pollFails = 0; ST.pollErr = ''; await post('/api/store/cancel', {id: d.stcancel}); await storePoll();
+      b.disabled = true;      // until the card redraws with the job: a double-click must not ask twice
+      try { await post('/api/store/install', {id: d.stinst, replace: !!d.replace, unverified: !!d.unverified}); }
+      catch (err) { b.disabled = false; throw err; }
+      await storePoll(); storeWatch();
+    } else if (d.stcancel) { ST.pollFails = 0; ST.pollErr = ''; b.disabled = true;
+      try { await post('/api/store/cancel', {id: d.stcancel}); } catch (err) { b.disabled = false; throw err; }
+      await storePoll(); storeWatch();
     } else if (d.stun) {
-      const s = ST.data.status[d.stun] || {};
+      const s = ((ST.data && ST.data.status) || {})[d.stun] || {};
       const msg = s.method === 'pkg' ? 'Forget this item? The kept installer is deleted. What the publisher\'s installer put on your Mac stays: remove that with their instructions.'
-        : `Uninstall? This removes exactly what the store installed:\n\n${(s.paths || []).join('\n')}`;
+        : `Uninstall? This removes exactly what the store installed:\n\n${(Array.isArray(s.paths) ? s.paths : []).join('\n')}`;
       if (!confirm(msg)) return;
       ST.pollFails = 0; ST.pollErr = '';
-      await post('/api/store/uninstall', {id: d.stun}); await storePoll(); storeWatch();
-    } else if (d.stpkg) { const r = await post('/api/store/open-installer', {id: d.stpkg}); if (!r.opened) alert('Could not open it here: find it in the Details.'); }
+      b.disabled = true;
+      try { await post('/api/store/uninstall', {id: d.stun}); } catch (err) { b.disabled = false; throw err; }
+      await storePoll(); storeWatch();
+    } else if (d.stpkg) { b.disabled = true;
+      let r; try { r = await post('/api/store/open-installer', {id: d.stpkg}); } finally { b.disabled = false; }
+      if (!r || !r.opened) alert('Could not open it here: find it in the Details.'); }
     else if (d.streveal) await post('/api/store/reveal', {path: d.streveal});
-    else if (d.stforget) { await post('/api/store/forget', {id: d.stforget}); delete ST.data.jobs[d.stforget]; storeDraw(); }
+    else if (d.stforget) { await post('/api/store/forget', {id: d.stforget}); if (ST.data && ST.data.jobs) delete ST.data.jobs[d.stforget]; storeDraw(); }
     else if (b.id === 'stupd') {
       ST.checking = true; b.disabled = true; b.textContent = 'Checking…';
       try {
-        ST.updates = await get('/api/store/updates');
+        const upd = await get('/api/store/updates');
+        ST.updates = (upd && typeof upd === 'object') ? upd : {};
         const vals = Object.values(ST.updates || {});
         const n = vals.filter(u => u && u.update).length;
         const errs = vals.filter(u => u && u.error);
@@ -401,7 +446,7 @@ document.addEventListener('click', async e => {
       } finally { ST.checking = false; b.disabled = false; }
       storeDraw();
     }
-  } catch (err) { alert(err.message); }
+  } catch (err) { alert((err && err.message) || String(err)); }
 });
 
 // the Store tab sits after Tools (added here, so the page's nav line stays as it is)

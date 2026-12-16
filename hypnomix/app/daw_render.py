@@ -37,6 +37,7 @@ except Exception:  # pragma: no cover - optional accelerator
 
 DEFAULT_SR = 48000
 DEFAULT_HOST_LUFS = -16.0
+HOST_MAX_SEC = 900.0           # the most of the host song read (from the remix's start) to measure and unmask against
 PEAK_CEILING_DBFS = -1.5
 BASS_MONO_CROSSOVER_HZ = 120.0
 PHASE_ALIGN_MAX_SHIFT_MS = 6.0
@@ -65,6 +66,65 @@ _STEM_FILENAMES: dict[str, str] = {
 
 def _midi_to_hz(midi_pitch: float) -> float:
     return 440.0 * (2.0 ** ((float(midi_pitch) - 69.0) / 12.0))
+
+
+def _num(v: Any, default: Any) -> Any:
+    """`v` as a finite float; `default` when it is missing or is not a usable number."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return f if math.isfinite(f) else default
+
+
+_MAX_NOTE_BEAT = 1.0e6            # far past any song: a start or length beyond it is a mistake in the plan
+
+
+def _clean_notes(notes: Any) -> list[dict[str, Any]]:
+    """The notes a synth can place: dicts only, with a finite start at or after beat 0 and plain numbers for pitch,
+    velocity and length (an unusable one is left out, so the synth's own default applies). A remix plan is written
+    by a language model or sent by the page: one bad value must leave out that note, never stop the render (a
+    negative start used to index from the end of the song, or fail the whole stem)."""
+    out: list[dict[str, Any]] = []
+    for n in notes if isinstance(notes, (list, tuple)) else ():
+        if not isinstance(n, dict):
+            continue
+        start = _num(n.get("start", 0.0), None)
+        if start is None or start < 0.0 or start > _MAX_NOTE_BEAT:
+            continue
+        c = dict(n)
+        c["start"] = start
+        for k in ("pitch", "vel"):
+            if k in c:
+                v = _num(c[k], None)
+                if v is None:
+                    del c[k]
+                else:
+                    c[k] = int(max(0.0, min(127.0, v)))
+        if "dur" in c:
+            v = _num(c["dur"], None)
+            if v is None:
+                del c["dur"]
+            else:
+                c["dur"] = max(-_MAX_NOTE_BEAT, min(_MAX_NOTE_BEAT, v))
+        out.append(c)
+    return out
+
+
+def _kick_beats(drum_notes: Any) -> list[float]:
+    """The beats the kick drum plays on (General MIDI keys 35 and 36): what the bass and pad duck under."""
+    return [n["start"] for n in _clean_notes(drum_notes) if n.get("pitch", 0) in (35, 36)]
+
+
+def _drop_cut_samples(sections: Any, bpm: float, sr: int) -> list[int]:
+    """The sample each drop section starts on (the pad is cut there), skipping a drop at the very start."""
+    out: list[int] = []
+    for sec in sections if isinstance(sections, (list, tuple)) else ():
+        if isinstance(sec, dict) and sec.get("role") == "drop":
+            beat = _num(sec.get("start_beat", 0.0), 0.0)
+            if 0.0 < beat <= _MAX_NOTE_BEAT:
+                out.append(int(round(beat * 60.0 * sr / bpm)))
+    return out
 
 
 def _safe_slug(name: str) -> str:
@@ -392,6 +452,7 @@ def _synth_dubstep_drums(
     rng: np.random.Generator,
 ) -> np.ndarray:
     """Punchy sub-kick (145->42 Hz), layered 195 Hz snare + plate tail, crisp HPF hats."""
+    notes = _clean_notes(notes)
     out = np.zeros((n_samples, 2), dtype=np.float64)
     beat_to_samp = 60.0 * sr / bpm
     nyq = 0.5 * sr
@@ -503,6 +564,7 @@ def _synth_mono_sub_bass(
     kick_beats: list[float],
 ) -> np.ndarray:
     """Pure click-free mono sine + 8% 2nd harmonic warmth, smooth pitch glide, 110 Hz LPF, sidechain."""
+    notes = _clean_notes(notes)
     if not notes or n_samples <= 0:
         return np.zeros((n_samples, 2), dtype=np.float64)
 
@@ -571,6 +633,7 @@ def _synth_wobble_bass(
     automation: dict[str, Any],
 ) -> np.ndarray:
     """5-voice detuned stereo Reese (-12,-5,0,+5,+12 cents), 110 Hz HPF, sweeping LPF, tanh warmth."""
+    notes = _clean_notes(notes)
     out = np.zeros((n_samples, 2), dtype=np.float64)
     if not notes or n_samples <= 0:
         return out
@@ -659,6 +722,7 @@ def _synth_atmospheric_pad(
     drop_cut_samples: list[int],
 ) -> np.ndarray:
     """7-voice lush detuned stereo pad, 180 ms att / 550 ms rel, 180-1800 Hz, chorus, shimmer FDN."""
+    notes = _clean_notes(notes)
     out = np.zeros((n_samples, 2), dtype=np.float64)
     if not notes or n_samples <= 0:
         return out
@@ -774,6 +838,9 @@ def _synth_risers_fx(
     rng: np.random.Generator,
 ) -> np.ndarray:
     """Smooth bandpass-swept white-noise uplifter + soft pitched swell + Drop Beat 1 sub-drop impact."""
+    notes = _clean_notes(notes)
+    sections = [sec for sec in sections if isinstance(sec, dict)] if isinstance(sections, (list, tuple)) else []
+    automation = automation if isinstance(automation, dict) else {}
     out = np.zeros((n_samples, 2), dtype=np.float64)
     if n_samples <= 0:
         return out
@@ -856,7 +923,7 @@ def _synth_risers_fx(
     # Ensure every drop section has a clean impact even if notes were omitted
     for sec in sections:
         if sec.get("role") == "drop":
-            st = int(round(float(sec.get("start_beat", 0.0)) * beat_to_samp))
+            st = int(round(min(_MAX_NOTE_BEAT, max(-1.0, _num(sec.get("start_beat", 0.0), -1.0))) * beat_to_samp))
             if 0 <= st < n_samples and not any(abs(st - ds) < sr // 4 for ds in drop_starts_added):
                 imp_len = min(n_samples - st, int(1.4 * sr))
                 t = np.arange(imp_len, dtype=np.float64) / sr
@@ -928,7 +995,7 @@ def _normalize_host_sources(
     for item in items:
         if isinstance(item, dict):
             raw_p = item.get("path") or item.get("filePath") or item.get("sourcePath") or item.get("source")
-            start_sec = float(item.get("start_sec") or 0.0)
+            start_sec = _num(item.get("start_sec") or 0.0, 0.0)
         elif isinstance(item, (str, Path)):
             raw_p = str(item)
             start_sec = 0.0
@@ -936,10 +1003,13 @@ def _normalize_host_sources(
             continue
         if not raw_p:
             continue
-        p = Path(str(raw_p)).expanduser()
-        if not p.is_file():
+        try:
+            p = Path(str(raw_p)).expanduser()
+            if not p.is_file():
+                continue
+            key = f"{p.resolve()}|{start_sec:.3f}"
+        except (OSError, RuntimeError, ValueError):   # "~nobody/...", a name too long for the disk, a broken link loop
             continue
-        key = f"{p.resolve()}|{start_sec:.3f}"
         if key in seen:
             continue
         seen.add(key)
@@ -958,13 +1028,31 @@ def _load_and_sum_host_audio(
     if not sources:
         return None, DEFAULT_HOST_LUFS
 
-    raw_sum = np.zeros((max(target_len, sr), 2), dtype=np.float64)
+    # Only the span that can matter is read: from where the remix starts, up to HOST_MAX_SEC (the song's loudness is
+    # measured over that much). Read as float32 and summed in float64. Before, every source was read whole in float64
+    # and the sum buffer was regrown (copied) per source: several long songs could take gigabytes on an 8 GB Mac.
+    base_len = max(target_len, sr)
+    limit = max(base_len, int(HOST_MAX_SEC * sr))
+    raw_sum = np.zeros((base_len, 2), dtype=np.float64)
     max_written = 0
     loaded_any = False
 
     for src in sources[:12]:
+        i0 = int(round(src["start_sec"] * sr))
+        if i0 >= base_len:                            # it starts after the remix ends: nothing of it is heard, and
+            continue                                  # a far-off start would only grow the buffer until memory runs out
         try:
-            data, file_sr = sf.read(str(src["path"]), dtype="float64", always_2d=True)
+            with sf.SoundFile(str(src["path"])) as fh:
+                file_sr = int(fh.samplerate)
+                frames = int(fh.frames)
+                if file_sr <= 0 or frames <= 0:
+                    continue
+                skip = int(round(-i0 * file_sr / sr)) if i0 < 0 else 0     # a source that starts before the remix
+                if skip >= frames:
+                    continue
+                want = int(math.ceil((limit - max(i0, 0)) * file_sr / sr)) + 16
+                fh.seek(skip)
+                data = fh.read(min(frames - skip, want), dtype="float32", always_2d=True)
         except Exception:
             continue
         if data.size == 0:
@@ -973,18 +1061,24 @@ def _load_and_sum_host_audio(
             stereo = np.repeat(data, 2, axis=1)
         else:
             stereo = data[:, :2]
+        if not np.isfinite(stereo).all():             # a damaged file: NaN/Inf would poison the whole sum
+            stereo = np.nan_to_num(stereo, nan=0.0, posinf=0.0, neginf=0.0)
         if int(file_sr) != int(sr):
             g = math.gcd(int(sr), int(file_sr))
             up = int(sr) // g
             down = int(file_sr) // g
             stereo = signal.resample_poly(stereo, up, down, axis=0)
 
-        i0 = int(round(src["start_sec"] * sr))
-        end = i0 + stereo.shape[0]
+        i0 = max(i0, 0)
+        n = min(stereo.shape[0], limit - i0)
+        if n <= 0:
+            continue
+        end = i0 + n
         if end > raw_sum.shape[0]:
-            grow = np.zeros((end - raw_sum.shape[0], 2), dtype=np.float64)
-            raw_sum = np.vstack([raw_sum, grow])
-        raw_sum[i0:end] += stereo
+            grown = np.zeros((end, 2), dtype=np.float64)
+            grown[: raw_sum.shape[0]] = raw_sum
+            raw_sum = grown
+        raw_sum[i0:end] += stereo[:n]
         max_written = max(max_written, end)
         loaded_any = True
 
@@ -1328,11 +1422,12 @@ def render_remix_stems(
     against the host song, and write clean WAV files to `out_dir`.
     """
     bp = remix.get("blueprint") if isinstance(remix.get("blueprint"), dict) else {}
-    bpm = float(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 140.0)
+    bpm = _num(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 140.0, 140.0)
     bpm = max(40.0, min(240.0, bpm))
-    bars = int(remix.get("bars") or bp.get("bars") or 16)
+    bars = int(_num(remix.get("bars") or bp.get("bars") or 16, 16))
     bars = max(1, min(256, bars))
     sections = remix.get("sections") or bp.get("sections") or []
+    sections = [sec for sec in sections if isinstance(sec, dict)] if isinstance(sections, list) else []
     automation = remix.get("automation") if isinstance(remix.get("automation"), dict) else {}
     tracks = remix.get("tracks") if isinstance(remix.get("tracks"), list) else []
 
@@ -1350,13 +1445,8 @@ def render_remix_stems(
 
     # Extract kick beats & Drop Beat 1 sample indices
     drum_notes = (tracks_by_role.get("drums") or {}).get("notes") or []
-    kick_beats = [float(n["start"]) for n in drum_notes if int(n.get("pitch", 0)) in (35, 36)]
-    beat_to_samp = 60.0 * sr / bpm
-    drop_cut_samples = [
-        int(round(float(sec["start_beat"]) * beat_to_samp))
-        for sec in sections
-        if isinstance(sec, dict) and sec.get("role") == "drop" and float(sec.get("start_beat", 0.0)) > 0.0
-    ]
+    kick_beats = _kick_beats(drum_notes)
+    drop_cut_samples = _drop_cut_samples(sections, bpm, sr)
 
     rng = np.random.default_rng(424242)
 

@@ -5,20 +5,21 @@
   const HX = window.HX, S = HX.S;
 
   function joinSnapPath(folder, name) {
-    if (!folder) return '';
+    if (!folder || typeof folder !== 'string') return '';
     const clean = folder.replace(/[\\/]+$/, '');
     const sep = (clean.includes('\\') || /^[A-Za-z]:/.test(clean)) ? '\\' : '/';
     return clean + sep + name + '.ardour';
   }
 
   function normSnap(raw, folder) {
+    if (!raw || (typeof raw !== 'string' && typeof raw !== 'object')) return null;   /* a null or odd entry in the engine's list */
     if (typeof raw === 'string') {
       const name = raw.replace(/\.ardour$/i, '');
       return { name, file: joinSnapPath(folder, name), current: false, when: '' };
     }
-    const file = raw.file || raw.path || '';
+    const file = typeof (raw.file || raw.path) === 'string' ? (raw.file || raw.path) : '';
     const base = file ? file.split(/[\\/]/).pop().replace(/\.ardour$/i, '') : '';
-    const name = raw.name || base || 'Snapshot';
+    const name = (typeof raw.name === 'string' && raw.name) || base || 'Snapshot';
     const current = !!(raw.open || raw.current);
     const when = raw.when || (current ? 'current' : '');
     return {
@@ -35,15 +36,18 @@
       HX.emit('snapshots');
       return S.session.snapshots || [];
     }
+    const sess = S.session;
     const r = await HX.mcp.listSnapshots();
-    const folder = (r && typeof r.folder === 'string') ? r.folder : (S.session.folder || '');
-    S.session.folder = folder;
-    const list = (r && Array.isArray(r.snapshots)) ? r.snapshots.map((s) => normSnap(s, folder)) : [];
+    /* another session opened (or this one closed) while the engine answered: its list is not this session's */
+    if (S.session !== sess || !S.session) return (S.session && S.session.snapshots) || [];
+    const folder = (r && typeof r.folder === 'string') ? r.folder : (typeof sess.folder === 'string' ? sess.folder : '');
+    sess.folder = folder;
+    const list = (r && Array.isArray(r.snapshots)) ? r.snapshots.map((s) => normSnap(s, folder)).filter(Boolean) : [];
     if (list.length && !list.some((s) => s.current) && S.session.name) {
       const cur = list.find((s) => s.name === S.session.name);
       if (cur) { cur.current = true; if (!cur.when) cur.when = 'current'; }
     }
-    S.session.snapshots = list;
+    sess.snapshots = list;
     HX.emit('snapshots');
     return list;
   };
@@ -57,8 +61,9 @@
         HX.toast('Saved a new snapshot');
         return true;
       } catch (e) {
-        HX.toast('Could not save snapshot: ' + e.message, 5000);
-        HX.log('err', 'snapshot · ' + e.message);
+        const msg = (e && e.message) || String(e);
+        HX.toast('Could not save snapshot: ' + msg, 5000);
+        HX.log('err', 'snapshot · ' + msg);
         return false;
       }
     }
@@ -69,12 +74,19 @@
     return true;
   };
 
+  /* one switch at a time: a second click while the first is asking or reopening would open two sessions */
+  let switching = false;
   HX.switchSnapshot = async function (snap) {
     if (!S.session || !snap) return false;
     if (snap.current) {
       HX.toast('Already on ' + snap.name);
       return false;
     }
+    if (switching) return false;
+    switching = true;
+    try { return await switchTo(snap); } finally { switching = false; }
+  };
+  async function switchTo(snap) {
     if (HX.mcp.connected && HX.api && HX.api.inApp) {
       const path = snap.file || joinSnapPath(S.session.folder, snap.name);
       if (!path) {
@@ -102,18 +114,21 @@
         return true;
       } catch (e) {
         HX.reopening = false;
-        HX.toast('Could not open snapshot: ' + e.message, 6000);
-        HX.log('err', 'snapshot open · ' + e.message);
+        const msg = (e && e.message) || String(e);
+        HX.toast('Could not open snapshot: ' + msg, 6000);
+        HX.log('err', 'snapshot open · ' + msg);
         return false;
       }
     }
     /* demo or offline mode */
+    const sess = S.session;
     if (HX.hasUnsaved && HX.hasUnsaved()) {
-      const g = await HX.askUnsaved('Switching to snapshot “' + snap.name + '” closes ' + S.session.name + '.');
-      if (g === null) return false;
+      const g = await HX.askUnsaved('Switching to snapshot “' + snap.name + '” closes ' + sess.name + '.');
+      if (!g) return false;
       if (g.save && HX.saveSession && !(await HX.saveSession())) return false;
       if (g.discard) HX.dirty = false;
     }
+    if (S.session !== sess || !S.session) return false;   /* the session changed while the question was open */
     (S.session.snapshots || []).forEach((s) => {
       s.current = (s.name === snap.name);
       if (s.current) s.when = 'current';
@@ -125,5 +140,5 @@
     HX.emit('session');
     HX.toast('Switched to ' + snap.name + (HX.mcp.connected ? '' : ' (demo)'));
     return true;
-  };
+  }
 })();

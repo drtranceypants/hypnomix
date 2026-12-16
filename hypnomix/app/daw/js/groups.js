@@ -12,6 +12,11 @@
   const FOLD_STORE_KEY = 'hx.groups.folded';
   let sig = '', timer = null, busy = false;
   let userToggled = new Set();
+  /* readGen counts session changes: a group list asked for before one must not be laid onto the next session.
+     readAgain: a read asked for while one was running runs once that one ends, instead of being dropped. */
+  let readGen = 0, readAgain = false;
+  /* an engine error is not always an Error object: never show "undefined" */
+  const errMsg = (e) => String((e && e.message) || e || 'unknown error');
 
   function sessionFoldKey() {
     return (S.session && (S.session.path || S.session.name)) || 'default';
@@ -22,9 +27,9 @@
       return JSON.parse(localStorage.getItem(FOLD_STORE_KEY) || '{}') || {};
     } catch (_) { return {}; }
   }
-  function readSavedFold(g) {
+  function readSavedFold(g, loaded) {
     if (!g) return undefined;
-    const store = loadFoldStore();
+    const store = loaded || loadFoldStore();
     const perSess = store[sessionFoldKey()];
     if (!perSess || typeof perSess !== 'object') return undefined;
     if (g.groupId && perSess[g.groupId] !== undefined) return !!perSess[g.groupId];
@@ -95,10 +100,10 @@
     return out;
   };
   G.hidden = (t) => G.ancestors(t).some((g) => !!(g && g.folded && g.busId));
-  G.available = () => !!(HX.mcp.connected && HX.mcp.has('group_list') && HX.mcp.has('group_create'));
+  G.available = () => !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.has === 'function' && HX.mcp.has('group_list') && HX.mcp.has('group_create'));
   /* a track folded away is never the selected one: move selection to the topmost visible ancestor group header */
   G.keepVisible = function () {
-    const t = HX.track(S.ui.trackId);
+    const t = S.ui ? HX.track(S.ui.trackId) : null;
     if (!t || !G.hidden(t)) return;
     const ancs = G.ancestors(t);
     let pick = null;
@@ -113,16 +118,20 @@
   function apply(groups) {
     G.list = groups; G.byBus = new Map(); G.byMember = new Map();
     for (const g of groups) {
+      if (!g) continue;
       if (g.busId) G.byBus.set(g.busId, g);
-      for (const m of g.members || []) G.byMember.set(m.trackId, g);
+      for (const m of g.members || []) if (m && m.trackId) G.byMember.set(m.trackId, g);
     }
     const s = S.session; if (!s) return;
+    /* a session read without these lists (a new or template session) must not stop the groups being shown */
+    if (!Array.isArray(s.tracks)) s.tracks = [];
+    if (!Array.isArray(s.returns)) s.returns = [];
     for (const t of HX.allTracks()) { if (t.isGroup && !G.byBus.has(t.id)) { t.isGroup = false; if (t.kind === 'bus') { s.tracks = s.tracks.filter((x) => x !== t); s.returns.push(t); t.isReturn = true; } } }
     /* Move every group bus out of s.returns into s.tracks first */
     for (const g of groups) {
-      if (!g.busId) continue;
-      const memberIds = new Set((g.members || []).map((m) => m.trackId));
-      const i = s.returns.findIndex((t) => t.id === g.busId);
+      if (!g || !g.busId) continue;
+      const memberIds = new Set((g.members || []).filter(Boolean).map((m) => m.trackId));
+      const i = s.returns.findIndex((t) => t && t.id === g.busId);
       if (i >= 0) {
         const [b] = s.returns.splice(i, 1);
         const j = s.tracks.findIndex((t) => memberIds.has(t.id));
@@ -172,11 +181,15 @@
   const signature = (groups) => JSON.stringify(groups.map((g) => [g.groupId, g.name, g.busId, g.folded, !!g.gain, !!g.relative, !!g.mute, !!g.solo, (g.members || []).map((m) => m.trackId)]));
 
   G.read = async function () {
-    if (!G.available() || !S.session || busy) return false;
+    if (!G.available() || !S.session) return false;
+    if (busy) { readAgain = true; return false; }
     busy = true;
+    const gen = readGen;
     try {
       const r = await HX.liveEngine.quiet('group_list');
-      const groups = ((r && r.groups) || []).map(G.norm);
+      if (gen !== readGen) { readAgain = true; return false; }   /* the session changed while the engine answered */
+      const groups = ((r && Array.isArray(r.groups) && r.groups) || []).filter((g) => g && typeof g === 'object').map(G.norm);
+      const foldStore = loadFoldStore();   /* read the saved folds once per read, not once per group */
       /* Read per-group initial fold state from engine metadata (groupFolded), honoring saved user
          localStorage preferences and explicit in-session toggles, defaulting to folded otherwise. */
       const metaFolded = HX.liveEngine && HX.liveEngine.meta && HX.liveEngine.meta.groupFolded;
@@ -187,7 +200,7 @@
           if (prev) g.folded = !!prev.folded;
           continue;
         }
-        const saved = readSavedFold(g);
+        const saved = readSavedFold(g, foldStore);
         if (saved !== undefined) {
           g.folded = !!saved;
         } else if (metaFolded && typeof metaFolded === 'object') {
@@ -206,7 +219,10 @@
       G.keepVisible();
       HX.emit('session-light'); if (HX.arrange) HX.arrange.dirty = true;
       return true;
-    } catch (e) { return false; } finally { busy = false; }
+    } catch (e) { return false; } finally {
+      busy = false;
+      if (readAgain) { readAgain = false; setTimeout(() => { G.read(); }, 0); }
+    }
   };
   function poll() {
     clearTimeout(timer);
@@ -215,7 +231,7 @@
       if (HX.mcp.connected) poll();
     }, POLL_MS);
   }
-  HX.on('session', () => { sig = ''; userToggled = new Set(); G.list = []; G.byBus = new Map(); G.byMember = new Map(); if (G.available()) { G.read(); poll(); } addTool(); });
+  HX.on('session', () => { readGen++; sig = ''; userToggled = new Set(); G.list = []; G.byBus = new Map(); G.byMember = new Map(); if (G.available()) { G.read(); poll(); } addTool(); });
   HX.on('live', () => { if (G.available()) { G.read(); poll(); } else clearTimeout(timer); addTool(); });
 
   /* ── fold / unfold: the route group's hidden flag, so it is saved with the session ── */
@@ -230,7 +246,7 @@
     try {
       const r = await HX.mcp.call('group_set', { group_id: g.groupId, folded: !!folded });
       if (r && r.group && typeof r.group.folded === 'boolean') g.folded = r.group.folded;
-    } catch (e) { g.folded = was; saveFoldPref(g, !!was); HX.toast('Fold: ' + e.message, 3600); }
+    } catch (e) { g.folded = was; saveFoldPref(g, !!was); HX.toast('Fold: ' + ((e && e.message) || e), 3600); }
     sig = ''; HX.emit('session-light'); if (HX.arrange) HX.arrange.dirty = true;
     return true;
   };
@@ -306,7 +322,7 @@
       if (rg && rg[flag] !== undefined) g[flag] = !!rg[flag];
     } catch (e) {
       g[flag] = was;
-      HX.toast('Group ' + flag + ': ' + e.message, 3600);
+      HX.toast('Group ' + flag + ': ' + errMsg(e), 3600);
       return false;
     }
     sig = '';
@@ -333,7 +349,7 @@
     try {
       await HX.mcp.call('group_add', { group_id: g.groupId, track_ids: [trackId] });
     } catch (e) {
-      HX.toast('Could not add track: ' + e.message, 4200);
+      HX.toast('Could not add track: ' + errMsg(e), 4200);
       return false;
     }
     const tr = HX.track(trackId);
@@ -375,7 +391,7 @@
     try {
       await HX.mcp.call('group_remove', { group_id: g.groupId, track_ids: [trackId], confirm: true });
     } catch (e) {
-      HX.toast('Could not remove track: ' + e.message, 4200);
+      HX.toast('Could not remove track: ' + errMsg(e), 4200);
       return false;
     }
     HX.toast('Removed ' + label + ' from ' + g.name);
@@ -452,6 +468,10 @@
     pop.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') G.closeMenu(true); });
     menuPop = pop; menuAnchor = anchor || null;
     document.body.append(pop);
+    /* near the bottom of the window the options open upwards, so "Ungroup…" is never off screen */
+    const pr = pop.getBoundingClientRect();
+    const vh = window.innerHeight || 600;
+    if (pr.height && pr.bottom > vh - 8) pop.style.top = Math.max(8, vh - 8 - pr.height) + 'px';
     const first = pop.querySelector('input');
     if (first && first.focus) first.focus();
     return pop;
@@ -477,7 +497,17 @@
         const arrFold = nameRow.querySelector('.arr-fold-btn');
         if (arrFold) arrFold.replaceWith(tog);
         else nameRow.prepend(tog);
-        nameRow.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); G.openMenu(g, tog); });
+        /* a header decorated again keeps one listener, which opens the group (and its fold button) as they are now */
+        nameRow._hxGrpTog = tog;
+        if (!nameRow._hxGroupMenu) {
+          nameRow._hxGroupMenu = true;
+          nameRow.addEventListener('contextmenu', (e) => {
+            const cur = G.byBus.get(t.id);
+            if (!cur) return;
+            e.preventDefault(); e.stopPropagation();
+            G.openMenu(cur, nameRow._hxGrpTog || nameRow);
+          });
+        }
       } else {
         (nameEl.querySelector('b') || nameEl).prepend(tog);
       }
@@ -503,11 +533,16 @@
       const n = el.querySelector('.s-name');
       if (n) {
         n.dataset.info = 'Group ' + g.name + ' · Right-click group button for options & Delete / Ungroup';
-        n.addEventListener('contextmenu', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          G.openMenu(g, n.querySelector('.mx-grp-fold') || n);
-        });
+        if (!n._hxGroupMenu) {   /* a strip that is decorated again keeps one listener, and opens the group as it is now */
+          n._hxGroupMenu = true;
+          n.addEventListener('contextmenu', (e) => {
+            const cur = G.byBus.get(t.id);
+            if (!cur) return;
+            e.preventDefault();
+            e.stopPropagation();
+            G.openMenu(cur, n.querySelector('.mx-grp-fold') || n);
+          });
+        }
       }
       return;
     }
@@ -535,6 +570,7 @@
   G.create = async function (preselect) {
     if (!G.available()) return HX.toast('Groups need the engine (Start, top right)');
     if (HX.editBlocked()) return HX.toast(HX.editBlocked(), 3600);
+    if (!S.session || !Array.isArray(S.session.tracks)) return HX.toast('Open a session to group tracks');
     /* Allow Audio tracks, MIDI tracks, AND existing top-level group buses (for Nested Groups) */
     const cand = S.session.tracks.filter((t) => t && t.real && !t.isMaster && !G.ofMember(t));
     if (cand.length < 1) return HX.toast('Every track is already in a group');
@@ -604,7 +640,7 @@
         if (found) liveGroupId = found.groupId;
       }
     }
-    catch (e) { HX.toast('Grouped as ' + made + ', but the view could not read the session again: ' + e.message + ' (it tries again in a few seconds)', 5200); }
+    catch (e) { HX.toast('Grouped as ' + made + ', but the view could not read the session again: ' + errMsg(e) + ' (it tries again in a few seconds)', 5200); }
     if (liveGroupId) {
       recordGroupUndo(
         'Group ' + made,
@@ -631,16 +667,16 @@
     const bus = HX.track(g.busId);
     const work = bus && bus.devices && bus.devices.length;
     const prevName = g.name;
-    const prevMemberIds = (g.members || []).map((m) => m.trackId).filter(Boolean);
+    const prevMemberIds = (g.members || []).map((m) => m && m.trackId).filter(Boolean);
     const yes = await HX.confirm('Ungroup “' + g.name + '”?', 'Its ' + prevMemberIds.length + ' track(s) go to the master again and the group bus is removed'
       + (work ? ', with its ' + bus.devices.length + ' plug-in(s)' : '') + '. Undo will re-create the group.', 'Ungroup');
     if (!yes) return;
     try { await HX.mcp.call('group_delete', { group_id: g.groupId, confirm: true }); }
-    catch (e) { return HX.toast('Not ungrouped: ' + e.message, 4200); }
+    catch (e) { return HX.toast('Not ungrouped: ' + errMsg(e), 4200); }
     HX.toast('Ungrouped ' + g.name);
     apply(G.list.filter((x) => x !== g)); sig = '';   // the tracks are free at once: Group… does not wait for the next read
     try { await HX.loadFromEngine(); }
-    catch (e) { HX.toast('Ungrouped ' + g.name + ', but the view could not read the session again: ' + e.message + ' (it tries again in a few seconds)', 5200); }
+    catch (e) { HX.toast('Ungrouped ' + g.name + ', but the view could not read the session again: ' + errMsg(e) + ' (it tries again in a few seconds)', 5200); }
     if (prevMemberIds.length) {
       let restoredGroupId = null;
       recordGroupUndo(
@@ -667,16 +703,17 @@
     if (HX.modalOpen() || (HX.noEngineScreen && HX.noEngineScreen()) || e.repeat) return;   // dead behind a dialog and on the no-engine screen
     if (e.target && e.target.closest && e.target.closest('input,textarea,select,[contenteditable]')) return;
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g') {
+    const key = String(e.key || '').toLowerCase();   /* some keydown events (autofill, dead keys) carry no key */
+    if (mod && e.shiftKey && !e.altKey && key === 'g') {
       e.preventDefault();
       if (!G.available()) return HX.toast('Groups need the engine (Start, top right)');
-      const selT = HX.track && HX.track(S.ui.trackId);
+      const selT = HX.track && S.ui && HX.track(S.ui.trackId);
       const g = selT && ((G.ofBus && G.ofBus(selT)) || (G.ofMember && G.ofMember(selT)));
       if (!g) return HX.toast('Select a group bus or member track to ungroup');
       G.ungroup(g);
       return;
     }
-    const matchGroup = HX.matchAction ? HX.matchAction(e, 'group') : (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g');
+    const matchGroup = HX.matchAction ? HX.matchAction(e, 'group') : (mod && !e.shiftKey && !e.altKey && key === 'g');
     if (matchGroup) {
       e.preventDefault();
       if (!G.available()) return HX.toast('Groups need the engine (Start, top right)');

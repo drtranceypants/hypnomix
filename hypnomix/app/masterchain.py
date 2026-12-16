@@ -36,7 +36,7 @@ and you add only what the song needs):
   6 Limiter (Limiter)          ceiling from the song card (true peak where Live offers it), gain 0 dB until you press
                                Match target, lookahead and release from the card's character
 """
-import json, re, sys
+import json, os, re, sys, threading
 from pathlib import Path
 
 RACK = "HypnoMix Master"                 # older sets hold "Hypnomix Master": every lookup ignores case
@@ -138,7 +138,13 @@ def load(name):
     f = home() / f"{_slug(name)}.json"
     if not f.exists():
         raise KeyError(name)
-    return json.loads(f.read_text(encoding="utf-8"))
+    try:
+        chain = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):            # cut off by a crash, or edited by hand: say so instead of a traceback
+        chain = None
+    if not isinstance(chain, dict) or not isinstance(chain.get("devices"), list):
+        raise ValueError(f"the saved template {name!r} could not be read (its file is damaged): save it again or delete it")
+    return chain
 
 
 def save(name, chain):
@@ -151,10 +157,16 @@ def save(name, chain):
     d = home()
     d.mkdir(parents=True, exist_ok=True)
     f = d / f"{name}.json"
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(chain, indent=1), encoding="utf-8")
+    # whole or not at all, through a temporary file of its own (two saves of one name at once never share one, and a
+    # failed write leaves no stray file behind)
+    tmp = f.with_name(f".{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     from hypnomix.core.atomic import replace as atomic_replace
-    atomic_replace(tmp, f)
+    try:
+        tmp.write_text(json.dumps(chain, indent=1), encoding="utf-8")
+        atomic_replace(tmp, f)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
     return {"name": name, "file": str(f), "devices": count(chain["devices"]), "skipped": chain.get("skipped", [])}
 
 
@@ -200,6 +212,8 @@ def handle_get(path, q):
             return 200, load(q.get("name", STOCK_NAME))
         except KeyError:
             return 404, {"error": "no such template"}
+        except ValueError as e:
+            return 422, {"error": str(e)}
     return None
 
 
@@ -788,6 +802,8 @@ def main(argv):
             print(describe(load(a.name)))
         except KeyError:
             sys.exit(f"no template called {a.name!r}: `hypnomix probe chains` lists them")
+        except ValueError as e:
+            sys.exit(str(e))
     else:
         print("deleted" if delete(a.name) else f"no saved template called {a.name!r}")
 

@@ -73,7 +73,13 @@
     const playing = !!T.playing;
 
     /* Read real engine master loudness & L/R peak telemetry from live.js (S.session.master._loud & ._mt) */
-    const master = (S.session && S.session.master) || (HX.allTracks ? HX.allTracks() : (S.tracks || [])).find((t) => t && t.isMaster);
+    let master = S.session && S.session.master;
+    if (!master) {
+      /* no session yet (or an engine answer without one): look for a master track, never fail on a missing list */
+      let all = null;
+      try { all = typeof HX.allTracks === 'function' ? HX.allTracks() : S.tracks; } catch (_) { all = null; }
+      master = Array.isArray(all) ? (all.find((t) => t && t.isMaster) || null) : null;
+    }
     const loud = (master && master._loud) || (HX.liveEngine && HX.liveEngine.master) || null;
     const mt = (master && master._mt) || null;
     const hasEngine = !!(HX.mcp && HX.mcp.connected && loud);
@@ -333,15 +339,31 @@
   }
 
   function wakeRaf() {
-    if (state.open && !rafId) {
+    if (state.open && !rafId && !analyzerSuspended()) {
       state.idleFrames = 0;
       rafId = requestAnimationFrame(tick);
     }
   }
 
+  /* nobody can see the drawer: the window is hidden or the Start screen (#noEngine) covers the app */
+  function analyzerSuspended() {
+    if (typeof document !== 'undefined' && document.hidden) return true;
+    return HX.mode === 'noengine';
+  }
+
+  /* a meter frame worth drawing: the transport rolls, or the master carries sound (a live input while stopped) */
+  function masterHasSignal(m) {
+    if ((HX.T && HX.T.playing) || (m && m.rolling)) return true;
+    const master = HX.S && HX.S.session && HX.S.session.master;
+    const loud = (master && master._loud) || (HX.liveEngine && HX.liveEngine.master) || null;
+    const mt = master && master._mt;
+    if (loud && ((Number.isFinite(loud.m) && loud.m > -58.5) || (Number.isFinite(loud.s) && loud.s > -58.5))) return true;
+    return !!(mt && ((Number.isFinite(mt.l) && mt.l > -80) || (Number.isFinite(mt.r) && mt.r > -80)));
+  }
+
   function tick() {
     if (!state.open) { rafId = 0; return; }
-    if (document.hidden) { rafId = 0; return; }
+    if (analyzerSuspended()) { rafId = 0; return; }
     syncThemeColors();
     const playing = !!(HX.T && HX.T.playing);
     if (!state.frozen) {
@@ -459,8 +481,10 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && state.open) wakeRaf(); });
   if (typeof HX.on === 'function') {
     HX.on('transport', () => wakeRaf());
-    HX.on('meter-frame', () => { if (state.open && !rafId && !state.frozen) wakeRaf(); });
+    /* the engine streams meter frames all the time, silent ones too: only sound (or a rolling transport) wakes it */
+    HX.on('meter-frame', (m) => { if (state.open && !rafId && !state.frozen && masterHasSignal(m)) wakeRaf(); });
     HX.on('theme', () => { if (state.open) wakeRaf(); });
+    HX.on('mode', () => { if (state.open) wakeRaf(); });
   }
 
   function open() {
@@ -470,7 +494,8 @@
     cachedWidths.spec = 0; cachedWidths.gonio = 0; cachedWidths.hist = 0;
     drawer.hidden = false;
     if (rafId) cancelAnimationFrame(rafId);
-    rafId = requestAnimationFrame(tick);
+    rafId = 0;
+    if (!analyzerSuspended()) rafId = requestAnimationFrame(tick);
   }
 
   function close() {

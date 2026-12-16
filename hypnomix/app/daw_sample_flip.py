@@ -14,6 +14,7 @@ Pure numpy / scipy / soundfile DSP primitives for HypnoDAW Remix Mode:
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -111,13 +112,70 @@ TECHNIQUE_CATALOG: list[dict[str, Any]] = [
 TECHNIQUE_IDS: frozenset[str] = frozenset(t["id"] for t in TECHNIQUE_CATALOG)
 
 
+def _safe_int(raw: Any, default: int) -> int:
+    """`raw` as a whole number; `default` for None, text, NaN or infinity."""
+    if raw is None or isinstance(raw, bool):
+        return int(default)
+    try:
+        val = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+    if not math.isfinite(val) or abs(val) > 1e9:
+        return int(default)
+    return int(val)
+
+
+def _safe_float(raw: Any, default: float) -> float:
+    """`raw` as a finite number; `default` for None, text, NaN or infinity."""
+    if raw is None or isinstance(raw, bool):
+        return float(default)
+    try:
+        val = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+    return val if math.isfinite(val) else float(default)
+
+
+def _safe_bpm(raw: Any, default: float = 120.0) -> float:
+    """A tempo in 40-240 BPM: zero, NaN or infinity would divide by zero or make bars of no length."""
+    val = _safe_float(raw, default)
+    if val <= 0:
+        val = default
+    return max(40.0, min(240.0, val))
+
+
+def _safe_file_stem(raw: Any, default: str) -> str:
+    """Text made safe to use inside a file name on macOS and Windows.
+
+    Stem ids and roles can come from a session or a request: path separators,
+    "..", and characters Windows refuses (: * ? " < > |) are all replaced.
+    """
+    text = re.sub(r"[^A-Za-z0-9_-]+", "_", str(raw or "")).strip("_-")[:48]
+    return text or default
+
+
 def _to_stereo_f64(audio: np.ndarray) -> np.ndarray:
     arr = np.asarray(audio, dtype=np.float64)
+    if arr.ndim == 0:
+        return np.zeros((0, 2), dtype=np.float64)
     if arr.ndim == 1:
-        return np.stack([arr, arr], axis=1)
-    if arr.shape[1] == 1:
-        return np.repeat(arr, 2, axis=1)
-    return arr[:, :2].copy()
+        out = np.stack([arr, arr], axis=1)
+    elif arr.ndim > 2:
+        out = arr.reshape(arr.shape[0], -1)[:, :2].copy()
+        if out.shape[1] == 1:
+            out = np.repeat(out, 2, axis=1)
+    elif arr.shape[1] == 0:
+        return np.zeros((arr.shape[0], 2), dtype=np.float64)
+    elif arr.shape[1] == 1:
+        out = np.repeat(arr, 2, axis=1)
+    else:
+        out = arr[:, :2].copy()
+    # A float file can hold NaN or infinite samples; one of them would turn a
+    # whole filtered or normalised stem silent. The sum is non-finite exactly
+    # when such a sample is present, so clean audio pays for one pass only.
+    if out.size and not math.isfinite(float(out.sum())):
+        out = np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0)
+    return out
 
 
 def fade_edges(x: np.ndarray, sr: int, fade_in_ms: float = 8.0, fade_out_ms: float = 12.0) -> np.ndarray:
@@ -329,6 +387,9 @@ def chop_melodic_stem(
     bar_s = 4.0 * beat_s
     bar_n = max(256, int(round(bar_s * sr)))
     total_n = max(bar_n, int(round(bars * bar_s * sr)))
+    if len(y) == 0:
+        # Nothing to chop: silence of the right length, not a shape error.
+        return np.zeros((total_n, 2), dtype=np.float64)
 
     # Tile/pad source to cover `total_n` cleanly
     if len(y) < total_n:
@@ -488,9 +549,11 @@ def make_vocal_chops(
         {"role": "buildup", "start_bar": max(5, bars // 2 - 3), "end_bar": max(8, bars // 2)},
     ]
     for sec in sec_list:
+        if not isinstance(sec, dict):
+            continue
         role = str(sec.get("role") or sec.get("name") or "").lower()
-        sb = max(1, int(sec.get("start_bar", 1)))
-        eb = min(bars, int(sec.get("end_bar", sb + 3)))
+        sb = max(1, _safe_int(sec.get("start_bar"), 1))
+        eb = min(bars, _safe_int(sec.get("end_bar"), sb + 3))
         base_beat = (sb - 1) * 4.0
         span_bars = eb - sb + 1
         if "build" in role and ratchet_buildups and span_bars >= 2:
@@ -724,7 +787,7 @@ def extract_sample_pad_slices(
                 seg = seg * min(0.92 / pk, 2.0)
             pad_idx = len(pads_out)
             midi_note = 36 + pad_idx  # GM C1 (36) .. D#2 (51) matches drum_rack.js 16-pad grid
-            pad_path = pads_dir / f"pad_{pad_idx + 1:02d}_{role}.wav"
+            pad_path = pads_dir / f"pad_{pad_idx + 1:02d}_{_safe_file_stem(role, 'other')}.wav"
             sf.write(str(pad_path), seg.astype(np.float32), int(fsr), subtype="PCM_24")
             pads_out.append({
                 "pad_index": pad_idx,
@@ -765,6 +828,9 @@ def analyze_reference_track(ref_path: str | Path, sr: int = DEFAULT_SR) -> dict[
         return {"ok": False, "error": "Reference track contains no audio", "path": str(p)}
 
     mono = np.mean(y.astype(np.float64), axis=1)
+    if not math.isfinite(float(mono.sum())):
+        # NaN/infinite samples would put NaN into the profile (not valid JSON).
+        mono = np.nan_to_num(mono, nan=0.0, posinf=0.0, neginf=0.0)
     rms = float(np.sqrt(np.mean(mono * mono)) + 1e-12)
     peak = float(np.max(np.abs(mono)) + 1e-12)
     rms_db = round(20.0 * math.log10(rms), 2)
@@ -839,10 +905,21 @@ def _load_audio_resampled(path: str | Path, sr: int, target_len: int) -> np.ndar
     from scipy.signal import resample_poly
 
     p = Path(path)
-    if not p.is_file():
-        return None
     try:
-        y, file_sr = sf.read(str(p), dtype="float32", always_2d=True)
+        if not p.is_file():
+            return None
+    except OSError:
+        return None
+    target_len = max(1, int(target_len))
+    try:
+        # Only the first `target_len` output samples are used, so only that
+        # much of the file is read and resampled (plus a margin for the
+        # resampling filter), not a whole multi-minute stem.
+        info_sr = int(sf.info(str(p)).samplerate or 0)
+        need = -1
+        if info_sr > 0:
+            need = int(math.ceil(target_len * info_sr / float(sr))) + 4096
+        y, file_sr = sf.read(str(p), frames=need, dtype="float32", always_2d=True)
     except Exception:
         return None
     if y.size == 0:
@@ -889,7 +966,7 @@ def apply_staged_intro_outro(
     n = len(buf)
     if n == 0 or bars < 8 or bpm <= 0:
         return buf
-    bar_samps = max(1, int(round((4.0 * 60.0 / float(bpm)) * sr)))
+    bar_samps = max(1, int(round((4.0 * 60.0 / _safe_bpm(bpm)) * sr)))
     r = str(role or "").lower()
     if r in ("reverse_pad", "strings_swells"):
         in_start_b, in_len_b, out_margin_b, out_len_b = 0, 2, 0, 2
@@ -933,7 +1010,7 @@ def apply_sparse_micro_gate(
     n = len(buf)
     if n == 0 or bars < 8 or bpm <= 0:
         return buf
-    bar_samps = max(1, int(round((4.0 * 60.0 / float(bpm)) * sr)))
+    bar_samps = max(1, int(round((4.0 * 60.0 / _safe_bpm(bpm)) * sr)))
     ramp = max(16, min(bar_samps // 8, int(round(0.025 * sr))))
     env = np.zeros(n, dtype=np.float64)
     for b in range(bars):
@@ -980,10 +1057,18 @@ def render_sample_flip_stems(
     if speed not in ("fast", "medium", "slow"):
         speed = "medium"
     ref_prof = reference_profile if isinstance(reference_profile, dict) and reference_profile.get("ok") else None
+    remix = remix if isinstance(remix, dict) else {}
     bp = remix.get("blueprint") if isinstance(remix.get("blueprint"), dict) else {}
-    bpm = max(40.0, min(240.0, float(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 120.0)))
-    bars = max(4, min(256, int(remix.get("bars") or bp.get("bars") or 16)))
+    bpm_raw = next(
+        (v for v in (_safe_float(remix.get("target_bpm"), 0.0), _safe_float(bp.get("target_bpm"), 0.0),
+                     _safe_float(bp.get("bpm"), 0.0)) if v > 0),
+        120.0,
+    )
+    bpm = max(40.0, min(240.0, bpm_raw))
+    bars = max(4, min(256, _safe_int(remix.get("bars"), 0) or _safe_int(bp.get("bars"), 0) or 16))
     sections = remix.get("sections") or bp.get("sections") or []
+    if not isinstance(sections, list):
+        sections = []
     bar_s = 4.0 * 60.0 / bpm
     n_samples = max(int(round(bars * bar_s * sr)), sr)
 
@@ -1038,9 +1123,10 @@ def render_sample_flip_stems(
 
     pump_pat = "boom-bap" if "sidechain_pump" in tech_set else "none"
     add_flutter = "tape_flutter" in tech_set
-    reverb_wet_eff = float(ref_prof.get("suggested_reverb_wet", 0.24)) if ref_prof else 0.24
+    reverb_wet_eff = _safe_float(ref_prof.get("suggested_reverb_wet"), 0.24) if ref_prof else 0.24
+    reverb_wet_eff = max(0.0, min(1.0, reverb_wet_eff))
     reverb_rt60 = 1.6 if speed == "fast" else (2.4 if speed == "slow" else 2.0)
-    eff_loop_bars = max(2, min(16, int(loop_length_bars or (4 if speed == "fast" else 8))))
+    eff_loop_bars = max(2, min(16, _safe_int(loop_length_bars, 0) or (4 if speed == "fast" else 8)))
 
     def _emit(stem_id: str, name: str, role: str, fname: str, audio: np.ndarray) -> dict[str, Any]:
         import soundfile as sf
@@ -1154,7 +1240,7 @@ def slice_stems_to_scenes(
         return []
     scenes_root = Path(out_dir) / "scenes"
     scenes_root.mkdir(parents=True, exist_ok=True)
-    bar_s = 4.0 * 60.0 / max(40.0, float(bpm))
+    bar_s = 4.0 * 60.0 / _safe_bpm(bpm)
 
     # Load each stem once to avoid repeated disk reads
     loaded: list[tuple[dict[str, Any], np.ndarray]] = []
@@ -1172,10 +1258,18 @@ def slice_stems_to_scenes(
     if not loaded:
         return []
 
+    # A section may run a little past the audio (it is padded with silence),
+    # but a huge or corrupt end bar must not allocate gigabytes of silence.
+    bar_samps = max(1.0, bar_s * sr)
+    max_audio_bars = int(math.ceil(max(len(a) for _, a in loaded) / bar_samps))
+
     scenes_out: list[dict[str, Any]] = []
     for idx, sec in enumerate(sections, start=1):
-        sb = max(1, int(sec.get("start_bar", 1)))
-        eb = max(sb, int(sec.get("end_bar", sb + 3)))
+        if not isinstance(sec, dict):
+            continue
+        sb = max(1, _safe_int(sec.get("start_bar"), 1))
+        eb = max(sb, _safe_int(sec.get("end_bar"), sb + 3))
+        eb = min(eb, max(sb, max_audio_bars + 64))
         n_bars = eb - sb + 1
         s0 = int(round((sb - 1) * bar_s * sr))
         n_samp = max(256, int(round(n_bars * bar_s * sr)))
@@ -1185,6 +1279,7 @@ def slice_stems_to_scenes(
         sec_dir.mkdir(parents=True, exist_ok=True)
 
         clips: list[dict[str, Any]] = []
+        used_names: set[str] = set()
         for st, audio in loaded:
             if s0 >= len(audio):
                 continue
@@ -1196,7 +1291,16 @@ def slice_stems_to_scenes(
             if float(np.max(np.abs(seg))) < 1e-4:
                 continue
             seg_faded = fade_edges(seg, sr, 5.0, 8.0).astype(np.float32)
-            clip_path = sec_dir / f"{st.get('id') or 'stem'}.wav"
+            # Safe, unique file name: two stems sharing an id must not
+            # overwrite each other's clip.
+            base_name = _safe_file_stem(st.get("id"), "stem")
+            clip_name = base_name
+            dup = 2
+            while clip_name.lower() in used_names:
+                clip_name = f"{base_name}_{dup}"
+                dup += 1
+            used_names.add(clip_name.lower())
+            clip_path = sec_dir / f"{clip_name}.wav"
             sf.write(str(clip_path), seg_faded, sr, subtype="PCM_24")
             clips.append({
                 "stem_id": st.get("id"),
@@ -1239,7 +1343,7 @@ def apply_selective_structure_fx(
 
     from scipy.signal import butter, sosfilt
 
-    bpm_c = max(40.0, min(240.0, float(bpm or 120.0)))
+    bpm_c = _safe_bpm(bpm)
     bar_samps = int(round((4.0 * 60.0 / bpm_c) * sr))
     beat_samps = max(1, int(round((60.0 / bpm_c) * sr)))
     role_l = str(stem_role or "").strip().lower()
@@ -1258,8 +1362,10 @@ def apply_selective_structure_fx(
         if role_l in sub_safe_roles and fx_id in ("washout_riser", "shimmer_breakdown", "dub_delay_throws"):
             continue
 
-        sb = max(1, int(ev.get("start_bar") or 1))
-        eb = max(sb, int(ev.get("end_bar") or sb))
+        # One event with a bad bar number is skipped on its own; it must not
+        # abort every other effect on this stem.
+        sb = max(1, _safe_int(ev.get("start_bar"), 1))
+        eb = max(sb, _safe_int(ev.get("end_bar"), sb))
         s0 = (sb - 1) * bar_samps
         s1 = min(n_total, eb * bar_samps)
         win_n = s1 - s0
@@ -1267,7 +1373,7 @@ def apply_selective_structure_fx(
             continue
 
         seg = out[s0:s1].copy()
-        wet_peak = max(0.05, min(0.95, float(ev.get("peak_wet", 0.55))))
+        wet_peak = max(0.05, min(0.95, _safe_float(ev.get("peak_wet"), 0.55)))
         t_norm = np.linspace(0.0, 1.0, win_n, dtype=np.float64)
 
         if fx_id == "washout_riser":

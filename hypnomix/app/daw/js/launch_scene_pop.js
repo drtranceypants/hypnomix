@@ -4,7 +4,7 @@
   const HX = window.HX || (window.HX = {}), L = HX.launch;
   if (!L || !L._internal) return;
   const I = L._internal;
-  let scenePopoverEl = null, scenePopoverKeyHandler = null, scenePopoverOutHandler = null, scenePopoverAnchorEl = null;
+  let scenePopoverEl = null, scenePopoverKeyHandler = null, scenePopoverOutHandler = null, scenePopoverAnchorEl = null, scenePopoverWinHandler = null;
 
   L.closeSceneFollowPopover = function (restoreFocus) {
     if (scenePopoverKeyHandler && typeof document !== 'undefined' && document && typeof document.removeEventListener === 'function') {
@@ -13,8 +13,13 @@
     if (scenePopoverOutHandler && typeof document !== 'undefined' && document && typeof document.removeEventListener === 'function') {
       document.removeEventListener('pointerdown', scenePopoverOutHandler, true);
     }
+    if (scenePopoverWinHandler && typeof window !== 'undefined' && window && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('resize', scenePopoverWinHandler);
+      window.removeEventListener('blur', scenePopoverWinHandler);
+    }
     scenePopoverKeyHandler = null;
     scenePopoverOutHandler = null;
+    scenePopoverWinHandler = null;
     const anchor = scenePopoverAnchorEl;
     scenePopoverAnchorEl = null;
     if (scenePopoverEl && typeof scenePopoverEl.remove === 'function') scenePopoverEl.remove();
@@ -120,8 +125,9 @@
       const bpmVal = parseFloat(bpmInp.value);
       const mMatch = String(meterInp.value || '').trim().match(/^(\d{1,2})\s*\/\s*(1|2|4|8|16)$/);
       const bpm = isFinite(bpmVal) && bpmVal >= 20 && bpmVal <= 999 ? bpmVal : null;
-      const num = mMatch ? parseInt(mMatch[1], 10) : null;
-      const den = mMatch ? parseInt(mMatch[2], 10) : null;
+      const num0 = mMatch ? parseInt(mMatch[1], 10) : null;
+      const num = num0 != null && num0 >= 1 ? num0 : null;   // "0/4" matched the pattern and stored a zero-beat meter
+      const den = num != null ? parseInt(mMatch[2], 10) : null;
       if (scObj) {
         if (bpm != null) scObj.tempo = bpm;
         if (num != null && den != null) scObj.meter = [num, den];
@@ -171,6 +177,17 @@
     if (typeof doc.addEventListener === 'function') {
       doc.addEventListener('keydown', scenePopoverKeyHandler, true);
       doc.addEventListener('pointerdown', scenePopoverOutHandler, true);
+    }
+    /* The popover is placed once from the anchor's rect: a window resize left it floating over the wrong scene,
+       and leaving the app (window blur) left it open with its capture listeners still armed. */
+    scenePopoverWinHandler = (ev) => {
+      // blur also fires when focus moves into an <iframe>/devtools; only close for real window blur/resizes
+      if (ev && ev.type === 'blur' && ev.target && typeof window !== 'undefined' && ev.target !== window) return;
+      L.closeSceneFollowPopover(false);
+    };
+    if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', scenePopoverWinHandler);
+      window.addEventListener('blur', scenePopoverWinHandler);
     }
     if (typeof doc.body.appendChild === 'function') doc.body.appendChild(pop);
     else if (typeof doc.body.append === 'function') doc.body.append(pop);

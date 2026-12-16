@@ -42,7 +42,7 @@
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--acc-bg, rgba(245, 166, 35, 0.16));
-  color: var(--acc, #f5a623);
+  color: var(--hx-acc-tx, var(--acc, #f5a623));
 }
 .hx-st-close {
   background: var(--bg3, #242b38);
@@ -82,7 +82,7 @@
 }
 .hx-st-btn:hover { background: var(--bg4, #2d3646); border-color: var(--acc, #f5a623); }
 .hx-st-btn.active {
-  background: var(--acc, #f5a623);
+  background: var(--hx-acc-fill, var(--acc, #f5a623));
   color: var(--acc-ink, #140d02);
   border-color: var(--acc, #f5a623);
 }

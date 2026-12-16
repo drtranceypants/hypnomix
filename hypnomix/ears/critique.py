@@ -372,11 +372,19 @@ def _listen_local_cli(path, prompt, model, seconds_limit=None):
         cut = ["-t", str(seconds_limit)] if seconds_limit else []
         _ffmpeg_prep(["-i", str(path), "-vn", "-ac", "1", "-ar", "16000", *cut, str(wav)])
         pf.write_text(prompt, encoding="utf-8")
-        r = subprocess.run(
-            [cli, "--jinja", "-m", model_path, "--mmproj", mmproj_path, "--audio", str(wav),
-             "-c", str(LOCAL_CTX_SIZE), "-n", str(LOCAL_MAX_TOKENS), "--temp", "0.2", "-f", str(pf)],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
-        )
+        from hypnomix.core import tools as _tools
+        try:
+            r = subprocess.run(
+                [cli, "--jinja", "-m", model_path, "--mmproj", mmproj_path, "--audio", str(wav),
+                 "-c", str(LOCAL_CTX_SIZE), "-n", str(LOCAL_MAX_TOKENS), "--temp", "0.2", "-f", str(pf)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
+                **_tools.no_window_kwargs(),             # no console window on Windows
+            )
+        except subprocess.TimeoutExpired:
+            raise ValueError("the local listening model took more than 15 minutes and was stopped; "
+                             "try a shorter section (--seconds) or a smaller model") from None
+        except OSError as e:
+            raise ValueError(f"llama-mtmd-cli could not be started: {e}") from None
         if r.returncode != 0:
             raise ValueError(f"llama-mtmd-cli failed (rc={r.returncode}): {(r.stderr or '')[-300:]}")
     text = strip_thought_channel(r.stdout)
@@ -421,6 +429,8 @@ def listen(path, question="", notes="", provider=None, model=None, seconds_limit
     usage = dict(provider=provider, model=model,
                  input=getattr(u, "prompt_tokens", 0) or 0, output=getattr(u, "completion_tokens", 0) or 0,
                  cost=0.0 if provider == "local" else getattr(u, "cost", None))
+    if not getattr(r, "choices", None):                  # a proxy or a refused request can answer with no choices
+        raise ValueError(f"{provider} {model} sent back no answer; try again or pick another listener")
     text = strip_thought_channel(r.choices[0].message.content or "") if provider == "local" else (r.choices[0].message.content or "").strip()
     if not text:
         raise ValueError(f"{LISTENERS[provider]['label']} sent back no notes (does {model} take audio?)")

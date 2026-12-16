@@ -363,7 +363,7 @@ def main():
         sys.exit(f"no Live User Library at {user_library_words()}: say where to write with --out FOLDER")
     try:
         od = build(out, a.template)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, ValueError) as e:   # ValueError: the template is not a blank Max device (read_amxd)
         sys.exit(str(e))
     print(f"wrote {od / 'Hypnomix Align.amxd'}\n      {od / 'hypnomix_align.js'}   (keep the two together)")
     print("In Live: drag Hypnomix Align onto any track, start the HypnoMix app, save your set, Choose set.")

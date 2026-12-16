@@ -18,6 +18,8 @@
     barsCounted: 0,
     lastBeat: -1,
     activePct: 100,
+    capturedSession: null,
+    lastApplied: null,   // the tempo the trainer last set; null when it has not touched this session's tempo
   };
 
   let drawer = null;
@@ -25,6 +27,7 @@
   let statusTxt = null, curTxt = null, barFill = null, runBtn = null;
   let pctBtns = [];
   let pollId = 0;
+  let applyInFlight = 0;
 
   function currentSessionBpm() {
     const S = HX.S || {};
@@ -32,22 +35,62 @@
     return (Number.isFinite(b) && b >= 20 && b <= 300) ? b : 120;
   }
 
+  const keyLabel = (k) => (typeof HX.prettyKey === 'function' ? HX.prettyKey(k) : k);
+
+  /* Returns false when the value is not a real tempo (never send NaN to the engine). */
   function applyBpm(bpm) {
-    const clamped = Math.max(20, Math.min(300, Math.round(bpm * 10) / 10));
-    if (HX.tempo && typeof HX.tempo.setBpm === 'function') HX.tempo.setBpm(clamped);
-    else if (HX.S && HX.S.session) {
-      HX.S.session.tempo = clamped;
-      if (HX.emit) HX.emit('session');
-    }
+    const n = Number(bpm);
+    if (!Number.isFinite(n)) return false;
+    const clamped = Math.max(20, Math.min(300, Math.round(n * 10) / 10));
+    state.lastApplied = clamped;
+    try {
+      if (HX.tempo && typeof HX.tempo.setBpm === 'function') {
+        const done = HX.tempo.setBpm(clamped);
+        if (done && typeof done.then === 'function') {
+          /* the engine answers a moment later: until then the old tempo on screen is not a change made by hand */
+          applyInFlight++;
+          const settle = () => { applyInFlight = Math.max(0, applyInFlight - 1); };
+          done.then(settle, settle);
+        }
+      } else if (HX.S && HX.S.session) {
+        HX.S.session.tempo = clamped;
+        if (HX.emit) HX.emit('session');
+      }
+    } catch (_) {}
     syncDisplay();
+    return true;
+  }
+
+  /* The trainer changes the session tempo itself, so it has to remember the song's own tempo to come back to.
+     Take a new reading when the session is another one, and when the tempo is no longer the one the trainer
+     last set (the tempo was changed by hand since): Restore and 100% must never bring back an old tempo. */
+  function captureSongBpm() {
+    if (state.running) return;
+    const tag = sessionTag();
+    const cur = currentSessionBpm();
+    const movedByHand = applyInFlight > 0 ? false : (state.lastApplied == null
+      ? Math.abs(cur - state.songBpm) > 0.05
+      : Math.abs(cur - state.lastApplied) > 0.05);
+    if (state.capturedSession === tag && !movedByHand) return;
+    state.capturedSession = tag;
+    state.lastApplied = null;
+    state.songBpm = cur;
+    state.targetBpm = cur;
+    state.startBpm = Math.max(20, Math.min(cur, Math.max(40, Math.round(cur * 0.75))));
+    state.activePct = 100;
+    if (startInp) startInp.value = String(state.startBpm);
+    if (targetInp) targetInp.value = String(state.targetBpm);
   }
 
   function setPracticePct(pct) {
+    const p = Number(pct);
+    if (!Number.isFinite(p) || p <= 0) return;
     stopRamp();
-    state.activePct = pct;
-    const next = Math.max(20, Math.round(state.songBpm * (pct / 100) * 10) / 10);
+    captureSongBpm();
+    state.activePct = p;
+    const next = Math.max(20, Math.min(300, Math.round(state.songBpm * (p / 100) * 10) / 10));
     applyBpm(next);
-    if (HX.toast) HX.toast('Practice speed: ' + pct + '% (' + next + ' BPM)', 1600);
+    if (HX.toast) HX.toast('Practice speed: ' + p + '% (' + next + ' BPM)', 1600);
   }
 
   function syncDisplay() {
@@ -105,6 +148,8 @@
   }
 
   function startRamp() {
+    state.running = false;
+    captureSongBpm();
     state.startBpm = Math.max(20, Math.min(280, Number(startInp && startInp.value) || Math.round(state.songBpm * 0.75)));
     state.targetBpm = Math.max(state.startBpm, Math.min(300, Number(targetInp && targetInp.value) || state.songBpm));
     state.stepBpm = Math.max(1, Math.min(20, Number(stepInp && stepInp.value) || 4));
@@ -126,6 +171,7 @@
 
   function restoreSongBpm() {
     stopRamp();
+    captureSongBpm();
     state.activePct = 100;
     applyBpm(state.songBpm);
     if (HX.toast) HX.toast('Restored song tempo: ' + state.songBpm.toFixed(1) + ' BPM', 1800);
@@ -151,7 +197,7 @@
 
     drawer = h('aside.hx-st-drawer#hxSpeedTrainerDrawer', { role: 'region', 'aria-label': 'BPM Speed Trainer', hidden: true },
       h('div.hx-st-head', null,
-        h('div.hx-st-title', null, 'BPM Speed Trainer & Practice Loop', h('span.hx-st-badge', null, '⌥⇧B')),
+        h('div.hx-st-title', null, 'BPM Speed Trainer & Practice Loop', h('span.hx-st-badge', null, keyLabel('⌥⇧B'))),
         h('button.hx-st-close#hxStClose', { type: 'button', 'aria-label': 'Close Speed Trainer', onclick: close }, '×'),
       ),
       h('div.hx-st-body', null,
@@ -180,14 +226,7 @@
   }
 
   function open() {
-    const tag = sessionTag();
-    if (!state.running && state.capturedSession !== tag) {
-      state.capturedSession = tag;
-      state.songBpm = currentSessionBpm();
-      state.targetBpm = state.songBpm;
-      state.startBpm = Math.max(40, Math.round(state.songBpm * 0.75));
-      state.activePct = 100;
-    }
+    captureSongBpm();
     buildDrawer();
     if (!state.running && startInp && targetInp) {
       startInp.value = String(state.startBpm);

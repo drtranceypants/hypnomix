@@ -17,13 +17,28 @@ const C = {items: [], total: 0, busy: false, pending: null, settings: null, open
   document.head.appendChild(st);
 })();
 
-async function chatPoll(full) {
-  const r = await get('/api/chat/state?since=' + (full ? 0 : C.total));
+// One request at a time. Two requests in the air asked for the same "since" and both added the same
+// new messages, so a reply showed twice (and was read aloud twice). A call made while one is running
+// waits for it, then asks again with the count that request left behind.
+C.polls = 0; C.pollChain = Promise.resolve();
+function chatPoll(full) {
+  C.polls++;
+  const done = () => { C.polls--; };
+  const run = C.pollChain.then(() => chatPollOnce(full));
+  C.pollChain = run.then(done, done);
+  return run;
+}
+
+async function chatPollOnce(full) {
+  const r = await get('/api/chat/state?since=' + (full ? 0 : C.total), 20000);   // a stalled request gives up, so the next can ask
+  if (!r || typeof r !== 'object') return;
+  if (!Array.isArray(r.items)) r.items = [];
+  if (typeof r.total !== 'number') r.total = full ? r.items.length : C.total + r.items.length;
   const changed = full || r.items.length || r.busy !== C.busy || JSON.stringify(r.pending) !== JSON.stringify(C.pending)
     || JSON.stringify(r.settings) !== JSON.stringify(C.settings) || JSON.stringify(r.usage) !== JSON.stringify(C.usage);
   if (full || r.total < C.total) C.items = [];
   if (!r.busy) C.stopping = false;
-  if (!full && r.items && r.items.length && window.HXVoice && window.HXVoice.isSpeakEnabled()) {
+  if (!full && r.items.length && window.HXVoice && window.HXVoice.isSpeakEnabled()) {
     const fresh = r.items.filter(x => x.kind === 'assistant' || x.kind === 'ask');
     if (fresh.length) {
       const last = fresh[fresh.length - 1];
@@ -36,8 +51,8 @@ async function chatPoll(full) {
   C.items.push(...r.items); C.total = r.total; C.busy = r.busy; C.pending = r.pending; C.settings = r.settings; C.usage = r.usage;
   // a card drawn earlier keeps its place: how it ended (approved and done, failed, cancelled, expired) comes from the server
   if (r.asks) C.items.forEach(x => { const a = x.id && r.asks[x.id]; if (a) Object.assign(x, a); });
-  const sig = JSON.stringify(r.asks || {}); if (sig !== C.asksSig) { C.asksSig = sig; if (!full && S.view === 'chat') chatDraw(); }
-  if (S.view === 'chat' && changed) chatDraw();    // only when something changed: typing is never interrupted
+  const sig = JSON.stringify(r.asks || {}), asked = sig !== C.asksSig; C.asksSig = sig;
+  if (S.view === 'chat' && (changed || asked)) chatDraw(true);    // only when something changed, and what is being typed is kept
 }
 
 function chatItem(it) {
@@ -99,14 +114,14 @@ function chatMd(t) {
 }
 
 function chatSettings() {
-  const st = C.settings; if (!st) return '';
+  const st = C.settings; if (!st || !Array.isArray(st.providers) || !st.providers.length) return '';
   const pid = C.draftProv || st.provider;
   const p = st.providers.find(x => x.id === pid) || st.providers[0];
-  const opts = st.providers.map(x => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('');
+  const opts = st.providers.map(x => `<option value="${esc(x.id)}" ${x.id === p.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('');
   const needsBase = p.id === 'custom' || p.id === 'ollama';
   const isCli = p.id === 'cli';
-  const clis = st.clis || [];
-  const dm = p.default_model || '', models = (dm ? [dm] : []).concat(C.models.filter(m => m !== dm));
+  const clis = (Array.isArray(st.clis) ? st.clis : []).filter(c => c && typeof c === 'object');
+  const dm = p.default_model || '', models = (dm ? [dm] : []).concat((C.models || []).filter(m => m !== dm));
   const cliOpts = clis.map(c => `<option value="${esc(c.id)}" ${c.id === p.model ? 'selected' : ''}>${esc(c.name)} (${esc(c.executable)}) — ${c.available ? 'detected' : 'not found'}</option>`).join('');
   const curCli = clis.find(c => c.id === p.model);
   return `<div class="card"><div class="row"><label for="cprov">AI provider</label><select id="cprov">${opts}</select></div>
@@ -121,7 +136,7 @@ function chatSettings() {
       : `<div class="row"><label for="cmodel">Model</label><input type="text" id="cmodel" list="cmodels" value="${esc(p.model)}" placeholder="choose with List models">
       <datalist id="cmodels">${models.map(m => `<option value="${esc(m)}"${m === dm ? ' label="' + esc(m) + ' (suggested)"' : ''}>`).join('')}</datalist><button id="clist">List models</button></div>
     ${dm ? `<div class="row note">${p.model === dm ? esc(dm) + ' is the suggested default model.' : 'Suggested default: <b>' + esc(dm) + '</b>.'} You can overwrite it, use List models, or type any model name.</div>` : ''}`}
-    <div class="row"><label for="cbudget">Ask me before one message uses more than</label><input type="number" id="cbudget" min="50000" step="50000" value="${st.budget_tokens}" style="width:9em"> <span>input tokens</span></div>
+    <div class="row"><label for="cbudget">Ask me before one message uses more than</label><input type="number" id="cbudget" min="50000" step="50000" value="${esc(st.budget_tokens == null ? '' : st.budget_tokens)}" style="width:9em"> <span>input tokens</span></div>
     <div class="row note">Each step re-reads the conversation, so a long message adds up. Past this it stops and asks "keep going?" (default ${(st.budget_default || 400000).toLocaleString('en-US')}).</div>
     ${C.notice ? `<div class="row note"><b>${esc(C.notice)}</b></div>` : ''}
     <div class="row"><button class="primary" id="csave">Save</button> <span class="note" id="csaved"></span></div></div>`;
@@ -130,13 +145,15 @@ function chatSettings() {
 // The Listener: a second model, with its own key, that hears a bounce for notes by ear. The chat model above can be
 // anything; the listener is a Google model (directly, or through OpenRouter). Off until chosen; each listen asks first.
 function chatListen() {
-  const L = C.settings && C.settings.listen; if (!L) return '';
+  const L = C.settings && C.settings.listen; if (!L || !Array.isArray(L.options)) return '';
   const cur = L.options.find(o => o.id === L.provider);
+  if (cur && !Array.isArray(cur.picks)) cur.picks = [];
+  if (cur && typeof cur.key_hint !== 'string') cur.key_hint = '';
   if (!C.lopen && (!cur || cur.has_key)) return `<p class="note">Listener: ${cur ? esc(cur.label) + ' · ' + esc(cur.model)
     : 'off (your audio stays on this computer)'} <button id="clopen">${cur ? 'Listener settings' : 'Set up a listener'}</button></p>`;
   const opts = [`<option value="" ${cur ? '' : 'selected'}>Off (audio stays on this computer)</option>`]
-    .concat(L.options.map(o => `<option value="${o.id}" ${cur && cur.id === o.id ? 'selected' : ''}>${esc(o.label)}</option>`)).join('');
-  const models = cur ? [...cur.picks.map(x => x.id), ...C.lmodels.filter(m => !cur.picks.some(x => x.id === m))] : [];
+    .concat(L.options.map(o => `<option value="${esc(o.id)}" ${cur && cur.id === o.id ? 'selected' : ''}>${esc(o.label)}</option>`)).join('');
+  const models = cur ? [...cur.picks.map(x => x.id), ...(C.lmodels || []).filter(m => !cur.picks.some(x => x.id === m))] : [];
   return `<div class="card"><h3 style="margin-top:0">Listener: a Google model that hears your songs</h3>
     <p class="note">The assistant above talks and runs HypnoMix; the listener only listens. Use the model that is best at each.</p>
     <div class="row"><label for="clisten">Service</label><select id="clisten">${opts}</select></div>
@@ -155,15 +172,16 @@ function chatListen() {
 
 function chatCost() {
   const u = C.usage; if (!u || !u.calls) return '';
+  const num = v => Number(v) || 0;
   const k = n => n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
-  const read = u.input + u.cache_write + u.cache_read;
-  const cost = u.cost_text || '';    // worded by the server (chat.py cost_text): by the provider this conversation is with, listening apart
-  return `<p class="note" id="ccost">This conversation: ${u.calls} call${u.calls === 1 ? '' : 's'} · ${k(read)} tokens read`
-    + (u.cache_read ? ` (${k(u.cache_read)} from cache, cheaper)` : '') + ` · ${k(u.output)} written · ${cost}</p>`;
+  const calls = num(u.calls), read = num(u.input) + num(u.cache_write) + num(u.cache_read);
+  const cost = esc(u.cost_text || '');    // worded by the server (chat.py cost_text): by the provider this conversation is with, listening apart
+  return `<p class="note" id="ccost">This conversation: ${calls} call${calls === 1 ? '' : 's'} · ${k(read)} tokens read`
+    + (num(u.cache_read) ? ` (${k(num(u.cache_read))} from cache, cheaper)` : '') + ` · ${k(num(u.output))} written · ${cost}</p>`;
 }
 
 function chatView() {
-  const st = C.settings, p = st && (st.providers.find(x => x.id === st.provider));
+  const st = C.settings, p = st && ((st.providers || []).find(x => x.id === st.provider));
   const ready = p && (p.no_key || p.key_hint) && p.model;
   return `<h1>Assistant</h1>
   <p class="sub">Talk about your song and let an AI run HypnoMix for you. Bring a key from the AI service you like.
@@ -184,12 +202,23 @@ function chatView() {
 
 function chatDraw() {
   if (S.view !== 'chat') return;      // a late reply must not draw over another tab
+  const keep = arguments[0] === true;   // a redraw the page made on its own (new reply, status change), not one the person asked for
   const t = $('#ctext'); if (t) C.draft = t.value;
   const focus = document.activeElement && document.activeElement.id;
   const m = $('#main'); if (!m) return;
+  // On the page's own redraw, a key or model name being typed in the settings stays, and so does the caret.
+  const typed = {}, caret = {};
+  if (keep) ['ckey', 'cmodel', 'cbase', 'cbudget', 'clkey', 'clmodel'].forEach(id => { const el = $('#' + id); if (el) typed[id] = el.value; });
+  const fe = focus && $('#' + focus);
+  if (fe) { try { if (typeof fe.selectionStart === 'number') { caret.a = fe.selectionStart; caret.b = fe.selectionEnd; caret.top = fe.scrollTop; } } catch (e) {} }
   m.innerHTML = chatView();
+  Object.keys(typed).forEach(id => { const el = $('#' + id); if (el && el.value !== typed[id]) el.value = typed[id]; });
   const log = $('#chatlog'); if (log) log.scrollTop = log.scrollHeight;
-  if (focus && $('#' + focus)) $('#' + focus).focus();
+  const now = focus && $('#' + focus);
+  if (now) {
+    now.focus();
+    if (caret.a != null) { try { now.setSelectionRange(Math.min(caret.a, now.value.length), Math.min(caret.b, now.value.length)); now.scrollTop = caret.top; } catch (e) {} }
+  }
 }
 
 async function chatSaveListener() {
@@ -216,7 +245,7 @@ document.addEventListener('click', async e => {
   try {
     if (b.id === 'clsave' || b.id === 'cllist') { await chatSaveListener();
       if (b.id === 'clsave') { C.lopen = false; chatDraw(); }
-      else { const r = await post('/api/chat/listen-models', {}); C.lmodels = r.models || []; chatDraw(); } }
+      else { const r = await post('/api/chat/listen-models', {}); C.lmodels = Array.isArray(r && r.models) ? r.models.filter(m => typeof m === 'string') : []; chatDraw(); } }
     else if (b.id === 'clopen') { C.lopen = true; chatDraw(); }
     else if (b.id === 'clforget') { C.settings = await post('/api/chat/settings', {listen_provider: $('#clisten').value, listen_forget: true}); chatDraw(); }
     else if (b.id === 'csave') { await chatSaveSettings(); C.open = !!C.notice; chatDraw(); }
@@ -224,7 +253,9 @@ document.addEventListener('click', async e => {
     else if (b.id === 'cforget') { C.settings = await post('/api/chat/settings', {provider: $('#cprov').value, forget: true}); chatDraw(); }
     else if (b.id === 'clist') { await chatSaveSettings(); const r = await post('/api/chat/models', {provider: $('#cprov').value}); C.models = r.models || []; chatDraw();
       const s = $('#csaved'); if (s) s.textContent = C.models.length + ' models: pick one in the Model box'; }
-    else if (b.id === 'creset') { await post('/api/chat/reset', {}); C.draft = ''; await chatPoll(true); }
+    else if (b.id === 'creset') { b.disabled = true;
+      try { await post('/api/chat/reset', {}); } catch (err) { b.disabled = false; throw err; }
+      C.draft = ''; await chatPoll(true); }
     else if (b.id === 'csend') { const t = $('#ctext').value.trim(); if (!t) return; C.draft = ''; $('#ctext').value = '';
       try { await post('/api/chat/send', {text: t}); } catch (err) { C.draft = t; if ($('#ctext')) $('#ctext').value = t; throw err; }
       await chatPoll(); }
@@ -254,7 +285,7 @@ document.addEventListener('click', async e => {
           C.listening = false;
           const clean = joinDraft((txt || '').trim()).trim();
           if (!clean) { chatDraw(); return; }
-          const st = C.settings, p = st && st.providers.find(x => x.id === st.provider);
+          const st = C.settings, p = st && (st.providers || []).find(x => x.id === st.provider);
           const canSend = p && (p.no_key || p.key_hint) && p.model && !C.busy;
           if (!canSend) { C.draft = clean; chatDraw(); return; }
           C.draft = '';
@@ -274,11 +305,18 @@ document.addEventListener('click', async e => {
       try { await post('/api/chat/answer', {id: b.dataset.chatok, ok: true, digest: b.dataset.digest || (C.pending && C.pending.id === b.dataset.chatok ? C.pending.digest : undefined) || undefined}); }
       catch (err) { b.disabled = false; chatDraw(); throw err; }
       await chatPoll(); }
-    else if (b.dataset.chatchoice) { await post('/api/chat/answer', {id: b.dataset.chatchoice, ok: true, choice: b.dataset.value}); await chatPoll(); }
-    else if (b.dataset.cagain) { if (!C.busy) { await post('/api/chat/send', {text: b.dataset.cagain}); await chatPoll(); } }
-    else if (b.dataset.chatno) { await post('/api/chat/answer', {id: b.dataset.chatno, ok: false}); await chatPoll(); }
-    else if (b.dataset.cpick) { const r = await post('/api/pick', {kind: b.dataset.cpick}); if (r.path) {
-      const t = $('#ctext'); t.value = (t.value + ' "' + r.path + '"').trim(); C.draft = t.value; t.focus(); } }
+    else if (b.dataset.chatchoice || b.dataset.chatno) {     // one click, one answer: a double-click must not answer twice
+      const card = b.closest('.ask'), all = card ? [...card.querySelectorAll('button')] : [b];
+      all.forEach(x => { x.disabled = true; });
+      try { await post('/api/chat/answer', b.dataset.chatchoice ? {id: b.dataset.chatchoice, ok: true, choice: b.dataset.value} : {id: b.dataset.chatno, ok: false}); }
+      catch (err) { all.forEach(x => { x.disabled = false; }); throw err; }
+      await chatPoll(); }
+    else if (b.dataset.cagain) { if (!C.busy) { b.disabled = true;
+      try { await post('/api/chat/send', {text: b.dataset.cagain}); } catch (err) { b.disabled = false; throw err; }
+      await chatPoll(); } }
+    else if (b.dataset.cpick) { b.disabled = true;      // one file chooser at a time
+      let r; try { r = await post('/api/pick', {kind: b.dataset.cpick}); } finally { b.disabled = false; }
+      const t = $('#ctext'); if (r && r.path && t) { t.value = (t.value + ' "' + r.path + '"').trim(); C.draft = t.value; t.focus(); } }
   } catch (err) { (typeof showMsg === 'function' ? showMsg : alert)((err && err.message) || String(err)); }
 });
 document.addEventListener('change', e => { if (S.view === 'chat' && e.target.id === 'clisten') {
@@ -289,5 +327,5 @@ document.addEventListener('change', e => { if (S.view === 'chat' && e.target.id 
   C.draftProv = e.target.value; C.models = []; C.open = true; chatDraw(); } });
 document.addEventListener('keydown', e => { if (S.view === 'chat' && e.target.id === 'ctext' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
   e.preventDefault(); const s = $('#csend'); if (s && !s.disabled) s.click(); } });
-setInterval(() => { if (!document.hidden && (S.view === 'chat' || C.busy)) chatPoll().catch(() => {}); }, 1000);   // a hidden tab asks nothing (the page's own poll does the same)
+setInterval(() => { if (!document.hidden && !C.polls && (S.view === 'chat' || C.busy)) chatPoll().catch(() => {}); }, 1000);   // a hidden tab asks nothing (the page's own poll does the same)
 chatPoll(true).catch(() => {});

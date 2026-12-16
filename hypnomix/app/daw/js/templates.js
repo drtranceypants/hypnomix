@@ -176,12 +176,29 @@
     },
   ];
 
+  /* a tempo and a time signature a session can take: 20-999 BPM, a whole number of beats over 1/2/4/8/16 */
+  const goodTempo = (v) => { const n = Number(v); return Number.isFinite(n) && n >= 20 && n <= 999 ? n : null; };
+  const goodSig = (sig) => (Array.isArray(sig) && sig.length >= 2 && Number.isInteger(sig[0]) && sig[0] >= 1 && sig[0] <= 99 && [1, 2, 4, 8, 16].includes(sig[1]) ? [sig[0], sig[1]] : null);
+
   function loadDefault() {
     try {
       const raw = localStorage.getItem(DEFAULT_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
-      return (parsed && typeof parsed === 'object') ? parsed : null;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      /* a stored default edited by hand or from an older build: a name to show, tracks that are objects with a name
+         (a null track threw while the list was drawn), a usable tempo and meter */
+      const tracks = Array.isArray(parsed.tracks)
+        ? parsed.tracks.filter((t) => t && typeof t === 'object').map((t) => Object.assign({}, t, { name: typeof t.name === 'string' && t.name ? t.name : 'Track' }))
+        : (parsed.engineTemplate ? null : []);
+      return Object.assign({}, parsed, {
+        id: 'default',
+        name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name : 'Default Template',
+        description: typeof parsed.description === 'string' ? parsed.description : '',
+        tempo: goodTempo(parsed.tempo) || 120,
+        timeSig: goodSig(parsed.timeSig) || [4, 4],
+        tracks,
+      });
     } catch (e) {
       return null;
     }
@@ -210,10 +227,11 @@
         faderDb: Number.isFinite(t.faderDb) ? t.faderDb : 0,
         pan: Number.isFinite(t.pan) ? t.pan : 0,
         ioRouting: t.ioRouting ? Object.assign({}, t.ioRouting) : null,
-        devices: Array.isArray(t.devices) ? t.devices.map((d) => ({ name: d.name, uri: d.uri, on: d.on !== false })) : [],
-        sends: Array.isArray(t.sends) ? t.sends.map((s) => ({ name: s.name, db: s.db, postFader: s.postFader !== false })) : [],
+        devices: Array.isArray(t.devices) ? t.devices.filter(Boolean).map((d) => ({ name: d.name, uri: d.uri, on: d.on !== false })) : [],
+        sends: Array.isArray(t.sends) ? t.sends.filter(Boolean).map((s) => ({ name: s.name, db: s.db, postFader: s.postFader !== false })) : [],
       }));
-    const sig = Array.isArray(sess.sig) ? sess.sig : (Array.isArray(sess.timeSig) ? sess.timeSig : [4, 4]);
+    /* the session's meter is what the grid draws (js/tempogrid.js): a 3/4 session saved as 4/4 before */
+    const sig = goodSig(sess.meter) || goodSig(sess.sig) || goodSig(sess.timeSig) || [4, 4];
     const useEngine = hasEngineTool('session_save_template');
     const tpl = {
       id: 'default',
@@ -223,7 +241,7 @@
       description: useEngine
         ? 'Full engine default template (' + tracks.length + ' tracks, devices, routing & sends).'
         : 'Saved default template (' + tracks.length + ' tracks).',
-      tempo: Number(sess.tempo) || 120,
+      tempo: goodTempo(sess.tempo) || 120,
       timeSig: sig.slice(0, 2),
       tracks,
       savedAt: new Date().toISOString(),
@@ -244,13 +262,15 @@
   function applyTemplateLocal(tpl) {
     const S = HX.S || {};
     if (!S.session) S.session = {};
-    S.session.name = tpl.name + ' Session';
-    if (tpl.tempo) S.session.tempo = tpl.tempo;
-    if (Array.isArray(tpl.timeSig) && tpl.timeSig.length === 2) {
-      S.session.timeSig = tpl.timeSig.slice(0, 2);
-      S.session.sig = tpl.timeSig.slice(0, 2);
+    S.session.name = (tpl.name || 'Template') + ' Session';
+    if (goodTempo(tpl.tempo)) S.session.tempo = goodTempo(tpl.tempo);   /* a tempo of 0 or NaN would break every bar line */
+    const sig = goodSig(tpl.timeSig);
+    if (sig) {
+      S.session.timeSig = sig.slice();
+      S.session.sig = sig.slice();
+      S.session.meter = sig.slice();                     /* what the grid and the bar ruler read */
     }
-    const built = (tpl.tracks || []).map((t, idx) => ({
+    const built = (tpl.tracks || []).filter((t) => t && typeof t === 'object').map((t, idx) => ({
       id: 'tpl-' + tpl.id + '-' + (idx + 1),
       name: t.name,
       kind: t.kind || 'audio',
@@ -297,7 +317,7 @@
         if (HX.toast) HX.toast('Created session from template: ' + tpl.name, 3500);
         return res;
       } catch (e) {
-        if (HX.toast) HX.toast('Could not create from template: ' + e.message, 5000);
+        if (HX.toast) HX.toast('Could not create from template: ' + ((e && e.message) || e), 5000);
         return false;
       }
     }
@@ -322,8 +342,9 @@
         if (HX.toast) HX.toast(formatCollectSummary(res, false), 5000);
         return res;
       } catch (e) {
-        if (HX.toast) HX.toast('Collect All and Save failed: ' + e.message, 6000);
-        return { ok: false, error: e.message, copied: [], already_local: [], missing: [] };
+        const msg = (e && e.message) || String(e);
+        if (HX.toast) HX.toast('Collect All and Save failed: ' + msg, 6000);
+        return { ok: false, error: msg, copied: [], already_local: [], missing: [] };
       }
     }
     const tracks = (HX.S && HX.S.session && Array.isArray(HX.S.session.tracks))
@@ -353,10 +374,14 @@
     modalEl = null;
     const back = prevFocusEl;
     prevFocusEl = null;
-    try { if (back && typeof back.focus === 'function') back.focus(); } catch (e) {}
+    try { if (back && typeof back.focus === 'function' && (!document.contains || document.contains(back))) back.focus({ preventScroll: true }); } catch (e) {}
   }
 
+  /* the engine's list is asked for once per opening: the redraw it causes must not ask again (each answer redrew the
+     dialog, and each redraw asked the engine again, for as long as the dialog stayed open) */
+  let refreshedThisOpen = false;
   function openModal() {
+    if (!modalEl) refreshedThisOpen = false;
     if (!modalEl && typeof document !== 'undefined') prevFocusEl = document.activeElement || null;
     if (modalEl && modalEl.parentNode) modalEl.parentNode.removeChild(modalEl);
     modalEl = null;
@@ -393,11 +418,14 @@
     const savedDef = loadDefault();
     const engItems = engineTemplatesCache.filter((et) => !(savedDef && savedDef.engineName && et.engineName === savedDef.engineName));
     const items = (savedDef ? [savedDef] : []).concat(engItems, STARTERS);
-    if (hasEngineTool('session_list_templates') && !openModal._refreshing) {
+    if (hasEngineTool('session_list_templates') && !openModal._refreshing && !refreshedThisOpen) {
       openModal._refreshing = true;
+      refreshedThisOpen = true;
+      const shownBefore = engineTemplatesCache.map((t) => t.engineName).join('\n');
       listEngineTemplates().then((loaded) => {
         openModal._refreshing = false;
-        if (modalEl && loaded && loaded.length) openModal();
+        /* redrawn only when the list changed: a redraw moves the keyboard back to the first row */
+        if (modalEl && loaded && loaded.map((t) => t.engineName).join('\n') !== shownBefore) openModal();
       }).catch(() => { openModal._refreshing = false; });
     }
 
@@ -516,8 +544,12 @@
 
   if (typeof document !== 'undefined') {
     document.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape' && modalEl) closeModal();
-    });
+      if (ev.key !== 'Escape' || !modalEl) return;
+      /* the dialog takes its Escape: the panels and the transport under it (which listen on the page too) keep theirs */
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      closeModal();
+    }, true);
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', wireButtons);
     } else {

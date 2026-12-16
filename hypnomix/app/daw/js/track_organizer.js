@@ -60,7 +60,15 @@
       return;
     }
     if (typeof HX.commit === 'function') {
-      const ok = await HX.commit('Auto-color tracks (' + (PALETTES[state.palette] || PALETTES.studio).label + ')', ops, 'you');
+      let ok;
+      try {
+        ok = await HX.commit('Auto-color tracks (' + (PALETTES[state.palette] || PALETTES.studio).label + ')', ops, 'you');
+      } catch (e) {
+        /* an engine refusal used to reject unhandled with no message, leaving the drawer stale */
+        if (HX.toast) HX.toast('Auto-color failed: ' + ((e && e.message) || e), 3200);
+        render();
+        return;
+      }
       if (ok === false) return;
     } else if (typeof HX.edit === 'function') {
       ops.forEach((op) => HX.edit({ trackId: op.trackId, param: 'color' }, op.after));
@@ -88,7 +96,14 @@
       return;
     }
     if (typeof HX.commit === 'function') {
-      const ok = await HX.commit(label, ops, 'you');
+      let ok;
+      try {
+        ok = await HX.commit(label, ops, 'you');
+      } catch (e) {
+        if (HX.toast) HX.toast(label + ' failed: ' + ((e && e.message) || e), 3200);
+        render();
+        return;
+      }
       if (ok === false) return;
     } else if (typeof HX.edit === 'function') {
       ops.forEach((op) => HX.edit({ trackId: op.trackId, param }, false));
@@ -163,7 +178,14 @@
   }
 
   if (typeof HX.on === 'function') {
-    const safeRender = () => { if (state.open) render(); };
+    /* 'param' fires on every fader tick: one rebuild per frame instead of one per event */
+    let renderQueued = false;
+    const safeRender = () => {
+      if (!state.open || renderQueued) return;
+      renderQueued = true;
+      const run = () => { renderQueued = false; if (state.open) render(); };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run); else setTimeout(run, 16);
+    };
     HX.on('session', safeRender);
     HX.on('session-light', safeRender);
     HX.on('param', safeRender);

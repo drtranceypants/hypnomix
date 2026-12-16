@@ -35,7 +35,8 @@
     return m;
   })();
   const sessKey = () => (S.session && S.session.name) || '';
-  const tracks = () => (S.session ? [...S.session.tracks, ...S.session.returns, S.session.master].filter(Boolean) : []);
+  /* a session still being built (no returns list yet) has no heights to set there, never a throw */
+  const tracks = () => (S.session ? [...(S.session.tracks || []), ...(S.session.returns || []), S.session.master].filter(Boolean) : []);
   TV.tracks = tracks;
   TV.save = function () {
     const m = dict();
@@ -80,12 +81,17 @@
 
   /* ── zoom in time ── */
   /* zoom by a factor and keep the beat under anchorX (px from the left edge of the lanes) where it is */
+  const fin = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
   TV.zoomAt = function (zoom, scrollX, factor, anchorX) {
-    const beat = anchorX / zoom + scrollX;
-    const z = clamp(zoom * factor, TV.ZOOM_MIN, TV.ZOOM_MAX);
-    return { zoom: z, scrollX: beat - anchorX / z };
+    /* a zoom of 0 or a factor/anchor that is not a number (a wheel event with no delta) would make the view NaN or
+       Infinity and blank the timeline: the zoom stays put */
+    const z0 = fin(zoom, 0) > 0 ? zoom : TV.ZOOM_MIN;
+    const ax = fin(anchorX, 0), sx = fin(scrollX, 0), f = fin(factor, 1) > 0 ? fin(factor, 1) : 1;
+    const beat = ax / z0 + sx;
+    const z = clamp(z0 * f, TV.ZOOM_MIN, TV.ZOOM_MAX);
+    return { zoom: z, scrollX: beat - ax / z };
   };
-  TV.fit = (width, lengthBeats) => clamp((width - 8) / Math.max(1, lengthBeats), TV.ZOOM_MIN, TV.ZOOM_MAX);
+  TV.fit = (width, lengthBeats) => clamp((fin(width, 0) - 8) / Math.max(1, fin(lengthBeats, 1)), TV.ZOOM_MIN, TV.ZOOM_MAX);
   /* where the buttons and the + / − keys zoom around: the playhead when it is in view, else the middle */
   TV.anchor = function (playheadX, width) { return playheadX >= 0 && playheadX <= width ? playheadX : width / 2; };
 

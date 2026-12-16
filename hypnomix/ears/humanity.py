@@ -153,11 +153,13 @@ def mix(x, y, sr, radio=False):
     ok = radio or not d or abs(worst) <= BUDGET["crest_db"]
     where = f" (section {int(np.argmax(np.abs(d))) + 1} of {len(d)})" if d else ""
     words = (f"crest factor changed {worst:+.1f} dB at most{where}; "
-             + ("Radio polish allows it" if radio else f"needs within {BUDGET['crest_db']} dB"))
+             + ("Radio polish allows it" if radio else f"needs within {BUDGET['crest_db']} dB")) if d else \
+        "crest factor not checked: the mix is too short to split into sections"   # was "+nan dB at most"
     items = [_item("crest factor", worst, ok, words)]
     if np.isfinite(lx) and np.isfinite(ly):
         items.append(_item("loudness range", ly - lx, True, f"loudness range {lx:.1f} dB before, {ly:.1f} dB after (for information)"))
-    return items, dict(crest_change_db=[round(v, 2) for v in d], lra_before=lx, lra_after=ly)
+    fin = lambda v: v if np.isfinite(v) else None       # too short for a loudness range: null, not NaN
+    return items, dict(crest_change_db=[round(v, 2) for v in d], lra_before=fin(lx), lra_after=fin(ly))
 
 
 # ---------------------------------------------------------------- the whole check
@@ -193,6 +195,21 @@ def text(res):
     return "\n".join(lines)
 
 
+def _json_safe(o):
+    """NaN/inf become null: json.dumps would write the bare word NaN, which no JSON reader (or the app) accepts."""
+    if isinstance(o, dict):
+        return {k: _json_safe(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_json_safe(v) for v in o]
+    if isinstance(o, (float, np.floating)):
+        return float(o) if np.isfinite(o) else None
+    if isinstance(o, np.integer):
+        return int(o)
+    if isinstance(o, np.bool_):
+        return bool(o)
+    return o
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="hypnomix humanity", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -207,7 +224,7 @@ def main(argv=None):
         res = check_files(a.before, a.after, a.kind, a.bpm, a.polish.strip().lower().startswith("radio"))
     except ValueError as e:
         sys.exit(str(e))
-    print(json.dumps(res, indent=1, default=float) if a.json else text(res))
+    print(json.dumps(_json_safe(res), indent=1, default=float) if a.json else text(res))
     sys.exit(0 if res["ok"] else 1)
 
 

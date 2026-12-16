@@ -123,7 +123,7 @@
 
   function clonePoints(pts) {
     return Array.isArray(pts)
-      ? pts.map((p) => ({ beat: Number(p.beat) || 0, value: Number(p.value) || 0 }))
+      ? pts.filter((p) => p && typeof p === 'object').map((p) => ({ beat: Number(p.beat) || 0, value: Number(p.value) || 0 }))
       : [];
   }
 
@@ -132,7 +132,9 @@
     const out = {
       linked: env.linked !== false,
       lengthBeats: clamp(Number(env.lengthBeats) || 4, MIN_LEN, MAX_LEN),
-      points: clonePoints(env.points),
+      /* sorted: the editor draws handles from sorted points, so move/delete by index must use the same order
+         (an imported envelope stored out of order used to drag or delete the wrong point) */
+      points: sortPoints(env.points),
     };
     if (env.shape === 's_curve' || env.shape === 'linear') out.shape = env.shape;
     return out;
@@ -676,7 +678,10 @@
       'data-info': 'Independent envelope loop length in beats (when Unlinked)',
       onchange: (e) => {
         const cur = ensure(clip, activeTarget);
-        const next = setLengthBeats(cur, parseFloat(e.target.value));
+        const want = parseFloat(e.target.value);
+        /* a cleared field used to collapse the loop to the minimum and squash every point into it */
+        if (!Number.isFinite(want) || want <= 0) { renderEditor(); return; }
+        const next = setLengthBeats(cur, want);
         commit(track, clip, activeTarget, next, 'Set clip envelope length · ' + clip.name);
         renderEditor();
       },
@@ -954,18 +959,20 @@
             const moved = dragState.moved;
             const finalEnv = dragState.preview;
             dragState = null;
-            if (moved) {
-              suppressNextClick = true;
-              setTimeout(() => { suppressNextClick = false; }, 0);
-              commit(track, clip, activeTarget, finalEnv, 'Move clip envelope point · ' + clip.name);
-            }
+            /* a plain click (no move) must not rebuild the handles: replacing the dot under the cursor
+               broke double-click-to-delete and let the click land on the canvas as a new point */
+            if (!moved) return;
+            suppressNextClick = true;
+            setTimeout(() => { suppressNextClick = false; }, 0);
+            commit(track, clip, activeTarget, finalEnv, 'Move clip envelope point · ' + clip.name);
             renderEditor();
           };
           const onCancel = () => {
             cleanup();
             if (!dragState) return;
+            const moved = dragState.moved;
             dragState = null;
-            renderEditor();
+            if (moved) renderEditor();   /* drop the preview, back to the committed envelope */
           };
           activeDragCleanup = cleanup;
           window.addEventListener('pointermove', onMove);

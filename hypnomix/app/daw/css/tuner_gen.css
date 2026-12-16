@@ -44,7 +44,7 @@
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--acc-bg, rgba(245, 166, 35, 0.16));
-  color: var(--acc, #f5a623);
+  color: var(--hx-acc-tx, var(--acc, #f5a623));
 }
 .hx-tuner-close {
   background: var(--bg3, #242b38);
@@ -98,7 +98,7 @@
   text-align: center;
   color: var(--tx0, #f2f5fa);
 }
-.hx-tuner-note.in-tune { color: #22c55e; }
+.hx-tuner-note.in-tune { color: var(--hx-ok-tx, #22c55e); }
 .hx-tuner-meta {
   display: flex;
   flex-direction: column;
@@ -112,7 +112,7 @@
   font-size: 13px;
   color: var(--tx0, #f2f5fa);
 }
-.hx-tuner-cents.in-tune { color: #22c55e; }
+.hx-tuner-cents.in-tune { color: var(--hx-ok-tx, #22c55e); }
 
 .hx-tuner-row {
   display: flex;
@@ -133,14 +133,14 @@
 }
 .hx-tuner-btn:hover { background: var(--bg4, #2d3646); border-color: var(--acc, #f5a623); }
 .hx-tuner-btn.active {
-  background: var(--acc, #f5a623);
+  background: var(--hx-acc-fill, var(--acc, #f5a623));
   color: var(--acc-ink, #140d02);
   border-color: var(--acc, #f5a623);
 }
 .hx-tuner-btn.danger.active {
-  background: var(--bad, #e2705f);
+  background: #b42318;
   color: #fff;
-  border-color: var(--bad, #e2705f);
+  border-color: #912018;
 }
 .hx-tuner-select {
   padding: 4px 8px;

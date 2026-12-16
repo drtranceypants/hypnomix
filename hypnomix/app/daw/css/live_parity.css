@@ -491,6 +491,7 @@ body.key-map-mode .locator-flag,
 .br-hotswap-btn.on {
   background: var(--acc, #f5a623);
   color: #111111;
+  color: var(--acc-ink, #111111);   /* light themes use a deep accent (Light #1d4ed8, Paper #7e2d0c): #111 read under 3:1 */
   font-weight: 700;
 }
 .br-hotswap-bar {
@@ -732,4 +733,26 @@ body.key-map-mode .locator-flag,
 [data-theme="session-classic"] .hx-load-native-btn:hover {
   background: rgba(3, 105, 161, 0.14) !important;
   color: #0c4a6e !important;
+}
+/* The Modular Rack toolbar stays dark hardware in every theme: keep the bright inks there, including on hover
+   (the light-theme hover above is later in the file and turned the label dark-on-dark). */
+[data-theme="light"] .mr-toolbar .hx-engine-badge.is-webaudio,
+[data-theme="paper"] .mr-toolbar .hx-engine-badge.is-webaudio,
+[data-theme="session-classic"] .mr-toolbar .hx-engine-badge.is-webaudio {
+  background: rgba(245, 166, 35, 0.18);
+  color: #fbbf24;
+  border-color: rgba(245, 166, 35, 0.45);
+}
+[data-theme="light"] .mr-toolbar .hx-engine-badge.is-bridge,
+[data-theme="paper"] .mr-toolbar .hx-engine-badge.is-bridge,
+[data-theme="session-classic"] .mr-toolbar .hx-engine-badge.is-bridge {
+  background: rgba(52, 211, 153, 0.18);
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.45);
+}
+[data-theme="light"] .mr-toolbar .hx-load-native-btn:hover,
+[data-theme="paper"] .mr-toolbar .hx-load-native-btn:hover,
+[data-theme="session-classic"] .mr-toolbar .hx-load-native-btn:hover {
+  background: rgba(56, 189, 248, 0.18) !important;
+  color: #ffffff !important;
 }

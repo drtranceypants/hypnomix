@@ -759,7 +759,35 @@
       } catch (_) {}
     }
 
+    /* Turning a drum-editor knob calls setPadParam on every tick. Writing storage each time is a
+       synchronous disk hit while the pads are being played, so save once the knob comes to rest. */
+    let persistTimer = null;
+    function flushPersistOverrides() {
+      if (persistTimer == null) return;
+      clearTimeout(persistTimer);
+      persistTimer = null;
+      persistOverridesToStorage();
+    }
+    function schedulePersistOverrides() {
+      if (typeof setTimeout !== 'function') {
+        persistOverridesToStorage();
+        return;
+      }
+      if (persistTimer != null) return;
+      persistTimer = setTimeout(() => {
+        persistTimer = null;
+        persistOverridesToStorage();
+      }, 250);
+      if (persistTimer && typeof persistTimer.unref === 'function') {
+        try { persistTimer.unref(); } catch (_) {}
+      }
+    }
+
     function persistOverridesToStorage() {
+      if (persistTimer != null) {
+        clearTimeout(persistTimer);
+        persistTimer = null;
+      }
       try {
         if (!root.localStorage || typeof root.localStorage.setItem !== 'function') return;
         const plain = {};
@@ -878,39 +906,52 @@
       return typeof AC === 'function';
     }
 
+    /* Safari parks a context as "interrupted" (a call, the lid, another app taking the output), not
+       "suspended", and resume() answers with a promise whose rejection a try/catch never sees. */
+    function wakeContext(c) {
+      if (!c || typeof c.resume !== 'function') return;
+      if (typeof c.state !== 'string' || c.state === 'running' || c.state === 'closed') return;
+      try {
+        const p = c.resume();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+    }
+
+    function isClosedContext(c) {
+      return !!c && c.state === 'closed';
+    }
+
+    /* A frozen clock (suspended / interrupted / closed) piles every hit onto one instant */
+    function isContextRunning(c) {
+      return !!c && (typeof c.state !== 'string' || c.state === 'running');
+    }
+
     function ensureContext(opts) {
       if (disposed) return null;
       if (opts && opts.audioCtx) {
         const externalCtx = opts.audioCtx;
-        if (externalCtx.state === 'suspended' && typeof externalCtx.resume === 'function') {
-          try { externalCtx.resume(); } catch (_) {}
-        }
+        wakeContext(externalCtx);
         return externalCtx;
       }
       if (opts && opts.destination && opts.destination.context) {
         const destCtx = opts.destination.context;
-        if (destCtx.state === 'suspended' && typeof destCtx.resume === 'function') {
-          try { destCtx.resume(); } catch (_) {}
-        }
+        wakeContext(destCtx);
         return destCtx;
       }
+      /* A closed context never plays again: forget it so this hit can use a live one */
+      if (isClosedContext(connectedAudioCtx)) connectedAudioCtx = null;
+      if (isClosedContext(ownAudioCtx)) ownAudioCtx = null;
       if (connectedAudioCtx) {
-        if (connectedAudioCtx.state === 'suspended' && typeof connectedAudioCtx.resume === 'function') {
-          try { connectedAudioCtx.resume(); } catch (_) {}
-        }
+        wakeContext(connectedAudioCtx);
         return connectedAudioCtx;
       }
-      if (defaultDestination && defaultDestination.context) {
+      if (defaultDestination && defaultDestination.context && !isClosedContext(defaultDestination.context)) {
         const defCtx = defaultDestination.context;
-        if (defCtx.state === 'suspended' && typeof defCtx.resume === 'function') {
-          try { defCtx.resume(); } catch (_) {}
-        }
+        wakeContext(defCtx);
         return defCtx;
       }
       if (ownAudioCtx) {
-        if (ownAudioCtx.state === 'suspended' && typeof ownAudioCtx.resume === 'function') {
-          try { ownAudioCtx.resume(); } catch (_) {}
-        }
+        wakeContext(ownAudioCtx);
         return ownAudioCtx;
       }
       const AC = root.AudioContext || root.webkitAudioContext;
@@ -2665,6 +2706,10 @@
 
       if (nowMs() - voice.buzzStartMs > MAX_BUZZ_DURATION_MS) {
         stopBuzzTimer(voice);
+        if (padStates[voice.id]) {
+          padStates[voice.id].buzzActive = false;
+          padStates[voice.id].buzzRateHz = 0;
+        }
         return;
       }
 
@@ -2690,7 +2735,10 @@
         const alt = (voice.buzzCount % 2 === 0) ? 1.0 : 0.84;
         const buzzVel = clamp(voice.velocity * (0.44 + voice.pressureZ * 0.44) * alt, 0.08, 0.96);
 
-        if (voice.ctx && voice.destination) {
+        /* While the context is not running its clock stands still: every stroke built now would land
+           on the same instant and fire as one loud burst when audio comes back. Keep the roll's
+           timing going, but only build strokes that can actually be heard. */
+        if (voice.ctx && voice.destination && isContextRunning(voice.ctx)) {
           const res = getContextResources(voice.ctx);
           const curParams = getPadParams(voice.id);
           const strokeVoice = {
@@ -2963,6 +3011,9 @@
         return getPadParams(pad.id);
       }
 
+      /* a knob that reports NaN must not snap the parameter to its minimum */
+      if (value == null || !Number.isFinite(Number(value))) return getPadParams(pad.id);
+
       let clamped = clamp(value, spec.min, spec.max);
       if (paramKey === 'choke') clamped = Math.round(clamped);
 
@@ -2976,7 +3027,7 @@
       } else {
         padOverrides[pad.id][paramKey] = clamped;
       }
-      persistOverridesToStorage();
+      schedulePersistOverrides();
 
       const merged = getPadParams(pad.id);
       const voice = activeVoices.get(pad.id);
@@ -3441,11 +3492,59 @@
       };
     }
 
+    /* ── Lost-release protection ──
+       A pad released while the window is not looking (app switch, tab hidden, page going away) never
+       delivers its pointer-up: a sustained 808 or a buzz roll would carry on. Let every pad go, and
+       make sure knob edits still waiting to be saved reach storage before the page leaves. */
+    const lifecycleUnbinders = [];
+    function bindLifecycle(target, type, fn) {
+      if (!target || typeof target.addEventListener !== 'function') return;
+      try {
+        target.addEventListener(type, fn);
+        lifecycleUnbinders.push(() => {
+          try { target.removeEventListener(type, fn); } catch (_) {}
+        });
+      } catch (_) {}
+    }
+    function releaseHeldPads() {
+      if (disposed || !activeVoices.size) return;
+      releaseAll();
+    }
+    function wakeKnownContexts() {
+      if (disposed) return;
+      wakeContext(connectedAudioCtx);
+      if (ownAudioCtx && ownAudioCtx !== connectedAudioCtx) wakeContext(ownAudioCtx);
+    }
+    (function installLifecycleGuards() {
+      const doc = typeof document !== 'undefined' ? document : null;
+      bindLifecycle(root, 'blur', releaseHeldPads);
+      bindLifecycle(root, 'focus', wakeKnownContexts);
+      bindLifecycle(root, 'pagehide', () => {
+        flushPersistOverrides();
+        if (!disposed && activeVoices.size) stopAll();
+      });
+      bindLifecycle(doc, 'visibilitychange', () => {
+        if (!doc) return;
+        if (doc.hidden || doc.visibilityState === 'hidden') {
+          flushPersistOverrides();
+          releaseHeldPads();
+        } else {
+          wakeKnownContexts();
+        }
+      });
+    })();
+
     function dispose() {
       disposed = true;
+      flushPersistOverrides();
       stopAll();
-      if (ownAudioCtx && typeof ownAudioCtx.close === 'function') {
-        try { ownAudioCtx.close(); } catch (_) {}
+      for (let i = 0; i < lifecycleUnbinders.length; i++) lifecycleUnbinders[i]();
+      lifecycleUnbinders.length = 0;
+      if (ownAudioCtx && typeof ownAudioCtx.close === 'function' && ownAudioCtx.state !== 'closed') {
+        try {
+          const closing = ownAudioCtx.close();
+          if (closing && typeof closing.catch === 'function') closing.catch(() => {});
+        } catch (_) {}
       }
       ownAudioCtx = null;
       connectedAudioCtx = null;

@@ -41,6 +41,7 @@ are and refuses hot envelopes, which is unit-tested only); not run on a real son
 """
 import json
 import sys
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -63,12 +64,21 @@ def find_track(p, name, prefix=False):
         next((t for t in p.tracks if t.safe_name == name), None)
     if exact is not None:
         return exact
-    low = name.lower()
-    same = [t for t in p.tracks if t.name.lower() == low] or [t for t in p.tracks if t.safe_name.lower() == low]
+    # the same letters written two ways ("é" as one character or as "e" plus an accent: macOS file names use the
+    # second) are the same name
+    nfc = lambda x: unicodedata.normalize("NFC", str(x))
+    name = nfc(name)
+    exact = next((t for t in p.tracks if nfc(t.name) == name), None) or \
+        next((t for t in p.tracks if nfc(t.safe_name) == name), None)
+    if exact is not None:
+        return exact
+    low = name.casefold()
+    same = [t for t in p.tracks if nfc(t.name).casefold() == low] or \
+        [t for t in p.tracks if nfc(t.safe_name).casefold() == low]
     if same:
         return same[0]
     if prefix:
-        begins = [t for t in p.tracks if t.name.lower().startswith(low)]
+        begins = [t for t in p.tracks if nfc(t.name).casefold().startswith(low)]
         if len(begins) == 1:
             return begins[0]
     return None

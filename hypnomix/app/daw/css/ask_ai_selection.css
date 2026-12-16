@@ -5,7 +5,7 @@
 .hx-aai-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1210;
+  z-index: 1040;   /* layer: feature drawers 935-960 < popovers 990-995 < HypnoJam 1030 < modal dialogs 1036-1040 < the app tooltip (1050) */
   background: rgba(8, 10, 14, 0.56);
   display: flex;
   align-items: center;
@@ -45,7 +45,7 @@
   font-weight: 700;
   padding: 2px 7px;
   border-radius: 5px;
-  background: var(--acc, #e6a640);
+  background: var(--hx-acc-fill, var(--acc, #e6a640));
   color: var(--acc-ink, #140d02);
   white-space: nowrap;
   flex-shrink: 0;

@@ -32,13 +32,15 @@
     s_curve: 'S-Curve',
   };
 
+  const MAX_CYCLES = 512;
   function generate(shape, startBeat, endBeat, minVal, maxVal, cycles) {
     const s = Number(startBeat);
     const e = Number(endBeat);
     if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return [];
     const lo = Number.isFinite(Number(minVal)) ? Number(minVal) : 0;
     const hi = Number.isFinite(Number(maxVal)) ? Number(maxVal) : 1;
-    const cyc = Math.max(0.25, Number.isFinite(Number(cycles)) && Number(cycles) > 0 ? Number(cycles) : 1);
+    /* capped: a typo like 10000 cycles used to build ~10^5 points per loop and freeze the UI */
+    const cyc = Math.min(MAX_CYCLES, Math.max(0.25, Number.isFinite(Number(cycles)) && Number(cycles) > 0 ? Number(cycles) : 1));
     const span = e - s;
     const kind = SHAPE_IDS.includes(shape) ? shape : 'sine';
     const pts = [];
@@ -79,7 +81,7 @@
 
     if (kind === 'duck_pump') {
       /* Quarter-note sidechain pump: sharp dip at each beat, smooth recovery to hi */
-      const nCyc = Math.max(1, Math.round(span >= 1 ? span : cyc));
+      const nCyc = Math.min(MAX_CYCLES, Math.max(1, Math.round(span >= 1 ? span : cyc)));
       const cSpan = span / nCyc;
       const stepsPer = 8;
       for (let c = 0; c < nCyc; c++) {
@@ -184,17 +186,17 @@
     }
     if (S.ui && S.ui.clipId && sess && Array.isArray(sess.tracks)) {
       for (let i = 0; i < sess.tracks.length; i++) {
-        const clips = sess.tracks[i].clips || [];
+        const clips = (sess.tracks[i] && sess.tracks[i].clips) || [];
         for (let j = 0; j < clips.length; j++) {
-          if (clips[j].id === S.ui.clipId && (clips[j].length > 0 || clips[j].len > 0)) {
+          if (clips[j] && clips[j].id === S.ui.clipId && (clips[j].length > 0 || clips[j].len > 0)) {
             const len = clips[j].length || clips[j].len;
             return { startBeat: clips[j].start, endBeat: clips[j].start + len };
           }
         }
       }
     }
-    const pos = typeof HX.pos === 'function' ? HX.pos() : 0;
-    const startBeat = Math.max(0, Math.floor(pos / 4) * 4);
+    const pos = typeof HX.pos === 'function' ? Number(HX.pos()) : 0;
+    const startBeat = Number.isFinite(pos) ? Math.max(0, Math.floor(pos / 4) * 4) : 0;
     return { startBeat, endBeat: startBeat + 16 };
   }
 
@@ -304,9 +306,11 @@
 
   function normShaperPoints(pts) {
     if (!Array.isArray(pts) || pts.length < 2) return defaultShaperPoints();
-    const out = pts.map((p) => ({
-      x: round4(clamp(Number(p && p.x), 0, 1)),
-      y: round4(clamp(Number(p && p.y), 0, 1)),
+    /* clamp() passes NaN through, so a hand-edited or corrupt point broke the sort and the curve */
+    const fin = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+    const out = pts.map((p, i) => ({
+      x: round4(clamp(fin(p && p.x, i / (pts.length - 1)), 0, 1)),
+      y: round4(clamp(fin(p && p.y, 0.5), 0, 1)),
     })).sort((a, b) => a.x - b.x);
     out[0].x = 0;
     out[out.length - 1].x = 1;
@@ -384,6 +388,7 @@
       const inp = clamp(Math.pow(clamp(rawIn * gain, 0, 1), 1.5 - sens), 0, 1);
       const dt = Number.isFinite(Number(o.dtSec)) && Number(o.dtSec) > 0 ? Number(o.dtSec) : null;
       let env = inp;
+      if (dt != null && typeof lfo._envState === 'number' && !Number.isFinite(lfo._envState)) lfo._envState = 0;
       if (dt != null && typeof lfo._envState === 'number') {
         const atk = Math.max(1, Number(lfo.attackMs) || 15) / 1000;
         const rel = Math.max(1, Number(lfo.releaseMs) || 120) / 1000;
@@ -402,13 +407,16 @@
 
     if (lfo.mode === 'shaper') {
       const raw01 = evalShaper(lfo.points, ph);
-      return clamp(offset + (raw01 - 0.5) * depth, 0, 1);
+      const v = offset + (raw01 - 0.5) * depth;
+      return Number.isFinite(v) ? clamp(v, 0, 1) : offset;
     }
 
     const raw = evalWaveform(lfo.shape || 'sine', ph);
     const smooth = clamp(Number.isFinite(Number(lfo.smooth)) ? Number(lfo.smooth) : 0, 0, 1);
     const shaped = smooth > 0 ? raw * (1 - smooth * 0.35) : raw;
-    return clamp(offset + shaped * 0.5 * depth, 0, 1);
+    const v = offset + shaped * 0.5 * depth;
+    /* a bad tempo (NaN BPM) made the phase NaN, and NaN went straight to the engine */
+    return Number.isFinite(v) ? clamp(v, 0, 1) : offset;
   }
 
   function samplePreview(lfo, count, timeOffsetSec, bpm, track) {
@@ -638,6 +646,9 @@
         return mod;
       }).catch((err) => {
         HX.log && HX.log('err', 'mod_add · ' + ((err && err.message) || err));
+        /* used to fail silently: the LFO showed in the list but never moved anything */
+        if (HX.toast) HX.toast('The engine could not add this LFO: ' + ((err && err.message) || err), 3600);
+        mod.engineError = (err && err.message) || String(err);
         return mod;
       }).finally(() => {
         mod._creatingPromise = null;

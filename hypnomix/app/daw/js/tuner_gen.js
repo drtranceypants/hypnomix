@@ -51,26 +51,52 @@
   let micPending = false;
   let micToken = 0;
   let analyser = null;
+  let analyserSink = null;
   let timeBuf = null;
+  let lastDetectAt = 0;
   let genOsc = null;
   let genNoise = null;
   let genGain = null;
   let waveSel = null;
 
   function getAudioCtx() {
-    if (HX._sharedAudioCtx && HX._sharedAudioCtx.state !== 'closed') {
-      if (HX._sharedAudioCtx.state === 'suspended') HX._sharedAudioCtx.resume().catch(() => {});
-      return HX._sharedAudioCtx;
+    const cur = HX._sharedAudioCtx;
+    if (cur && cur.state !== 'closed') {
+      /* 'suspended' after idle, and Safari's 'interrupted' after a phone call or another app took the audio */
+      if (cur.state !== 'running') {
+        try { const p = cur.resume(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (_) {}
+      }
+      return cur;
     }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return null;
-    HX._sharedAudioCtx = new Ctx();
+    try { HX._sharedAudioCtx = new Ctx(); } catch (_) { return null; }
     return HX._sharedAudioCtx;
+  }
+
+  /* The analyser belongs to one audio context. When the shared context was closed and made again, the old
+     analyser cannot be connected to the new one (it throws), so make a new analyser for the new context.
+     A silent path to the output keeps the analyser running in Safari while only the microphone feeds it. */
+  function ensureAnalyser(ctx) {
+    if (analyser && analyser.context === ctx) return analyser;
+    if (analyser) { try { analyser.disconnect(); } catch (_) {} }
+    if (analyserSink) { try { analyserSink.disconnect(); } catch (_) {} analyserSink = null; }
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = ctx.sampleRate > 64000 ? 8192 : 4096;
+    timeBuf = new Float32Array(analyser.fftSize);
+    try {
+      analyserSink = ctx.createGain();
+      analyserSink.gain.value = 0;
+      analyser.connect(analyserSink);
+      analyserSink.connect(ctx.destination);
+    } catch (_) { analyserSink = null; }
+    return analyser;
   }
 
   function freqToNoteInfo(hz, a4) {
     if (!Number.isFinite(hz) || hz < 28 || hz > 4200) return null;
-    const midiFloat = 69 + 12 * Math.log2(hz / (a4 || 440));
+    const ref = Number(a4);
+    const midiFloat = 69 + 12 * Math.log2(hz / ((Number.isFinite(ref) && ref > 0) ? ref : 440));
     const midi = Math.round(midiFloat);
     const cents = Math.round((midiFloat - midi) * 100);
     const name = NOTE_NAMES[((midi % 12) + 12) % 12];
@@ -153,10 +179,10 @@
   function stopGen() {
     state.genActive = false;
     state.selfTestActive = false;
-    const ctx = HX._sharedAudioCtx;
     const oldOsc = genOsc;
     const oldNoise = genNoise;
     const oldGain = genGain;
+    const ctx = (oldGain && oldGain.context) || HX._sharedAudioCtx;
     genOsc = null;
     genNoise = null;
     genGain = null;
@@ -218,12 +244,8 @@
       setStatus('Web Audio unavailable in this browser');
       return;
     }
-    if (!analyser) {
-      analyser = ctx.createAnalyser();
-      analyser.fftSize = ctx.sampleRate > 64000 ? 8192 : 4096;
-      timeBuf = new Float32Array(analyser.fftSize);
-    }
-    const db = Math.max(-36, Math.min(-6, state.genDb));
+    ensureAnalyser(ctx);
+    const db = Math.max(-36, Math.min(-6, Number.isFinite(state.genDb) ? state.genDb : -18));
     const lin = Math.pow(10, db / 20);
     genGain = ctx.createGain();
     genGain.gain.setValueAtTime(0.00001, ctx.currentTime);
@@ -234,7 +256,8 @@
     const wave = (opts && opts.wave) || state.genWave;
     state.genWave = wave;
     if (waveSel && waveSel.value !== wave) waveSel.value = wave;
-    const freq = (opts && opts.freq) || state.genFreq;
+    const rawFreq = Number((opts && opts.freq) || state.genFreq);
+    const freq = Number.isFinite(rawFreq) && rawFreq > 0 ? Math.min(rawFreq, ctx.sampleRate / 2 - 1) : 440;
     if (wave === 'sine') {
       genOsc = ctx.createOscillator();
       genOsc.type = 'sine';
@@ -282,20 +305,46 @@
         return;
       }
       micStream = stream;
-      if (!analyser) {
-        analyser = ctx.createAnalyser();
-        analyser.fftSize = ctx.sampleRate > 64000 ? 8192 : 4096;
-        timeBuf = new Float32Array(analyser.fftSize);
+      /* the shared context may have been closed and made again while the permission prompt was up */
+      const liveCtx = getAudioCtx();
+      if (!liveCtx) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        micStream = null;
+        setStatus('Web Audio unavailable');
+        return;
       }
-      micSource = ctx.createMediaStreamSource(micStream);
+      ensureAnalyser(liveCtx);
+      micSource = liveCtx.createMediaStreamSource(micStream);
       micSource.connect(analyser);
+      /* unplugging the microphone or taking the permission away ends the track: stop listening cleanly */
+      try {
+        stream.getTracks().forEach((t) => {
+          t.addEventListener('ended', () => {
+            if (micStream !== stream) return;
+            stopMic();
+            setStatus('Microphone disconnected — press Listen (Mic) to try again');
+          });
+        });
+      } catch (_) {}
       state.micActive = true;
       ensureRaf();
       if (micBtn) micBtn.classList.add('active');
       setStatus('Listening to microphone input…');
     } catch (err) {
+      if (myTok !== micToken) return;   // stopped or closed while waiting: nothing to report
       micPending = false;
-      setStatus('Mic permission denied — use Test A4 or Reference Strings');
+      if (micSource) { try { micSource.disconnect(); } catch (_) {} micSource = null; }
+      if (micStream) { try { micStream.getTracks().forEach((t) => t.stop()); } catch (_) {} micStream = null; }
+      const name = err && err.name;
+      if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
+        setStatus('No microphone found — use Test A4 or Reference Strings');
+      } else if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+        setStatus('Microphone is busy in another app — use Test A4 or Reference Strings');
+      } else if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
+        setStatus('Mic permission denied — use Test A4 or Reference Strings');
+      } else {
+        setStatus('Could not start the microphone — use Test A4 or Reference Strings');
+      }
     }
   }
 
@@ -393,9 +442,17 @@
   function tick() {
     if (!state.open) { rafId = 0; return; }
     if (document.hidden) { rafId = 0; return; }
-    if ((state.micActive || state.genActive) && analyser && timeBuf && HX._sharedAudioCtx) {
+    const nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    const listening = (state.micActive || state.genActive) && analyser && timeBuf;
+    /* pitch detection is the heavy part: about 30 readings a second is as smooth to the eye as one per frame */
+    if (listening && nowMs - lastDetectAt < 30) {
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+    if (listening) {
+      lastDetectAt = nowMs;
       analyser.getFloatTimeDomainData(timeBuf);
-      const hz = detectPitch(timeBuf, HX._sharedAudioCtx.sampleRate);
+      const hz = detectPitch(timeBuf, analyser.context.sampleRate);
       if (hz > 0) {
         const info = freqToNoteInfo(hz, state.a4Hz);
         if (info) {
@@ -436,7 +493,10 @@
     }
   }
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && state.open) ensureRaf();
+    if (document.hidden || !state.open) return;
+    /* coming back to the tab: wake the audio if the browser put it to sleep while a tone or the mic was on */
+    if (state.micActive || state.genActive) getAudioCtx();
+    ensureRaf();
   });
 
   function renderStrings() {
@@ -547,7 +607,7 @@
 
     drawer = h('aside.hx-tuner-drawer#hxTunerDrawer', { role: 'region', 'aria-label': 'Chromatic Tuner and Signal Generator', hidden: true },
       h('div.hx-tuner-head', null,
-        h('div.hx-tuner-title', null, 'Chromatic Tuner & Signal Generator', h('span.hx-tuner-badge', null, '⌥⇧U')),
+        h('div.hx-tuner-title', null, 'Chromatic Tuner & Signal Generator', h('span.hx-tuner-badge', null, typeof HX.prettyKey === 'function' ? HX.prettyKey('⌥⇧U') : '⌥⇧U')),
         h('button.hx-tuner-close#hxTunerClose', { type: 'button', 'aria-label': 'Close Tuner', onclick: close }, '×'),
       ),
       h('div.hx-tuner-body', null,

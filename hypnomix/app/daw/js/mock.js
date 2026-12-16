@@ -930,8 +930,12 @@
           const pts = Array.isArray(args.points) ? args.points : [];
           if (!pts.length) return Promise.reject(new Error('points must not be empty'));
           for (const p of pts) {
-            if (typeof p.bpm !== 'number' || !isFinite(p.bpm) || p.bpm < 20 || p.bpm > 999) {
+            if (!p || typeof p.bpm !== 'number' || !isFinite(p.bpm) || p.bpm < 20 || p.bpm > 999) {
               return Promise.reject(new Error('bpm must be between 20 and 999'));
+            }
+            /* a ramp's end tempo is checked like its start: NaN or 0 would reach the map as a ramp to nowhere */
+            if (p.bpm_end !== undefined && p.bpm_end !== null && (typeof p.bpm_end !== 'number' || !isFinite(p.bpm_end) || p.bpm_end < 20 || p.bpm_end > 999)) {
+              return Promise.reject(new Error('bpm_end must be between 20 and 999'));
             }
           }
           const norm = (p) => ({
@@ -1074,7 +1078,9 @@
         mockScan.current = MOCK_PLUGINS[0] ? MOCK_PLUGINS[0].name : '';
         mockScan.timer = setInterval(() => {
           mockScan.scanned = Math.min(mockScan.total, mockScan.scanned + 2);
-          mockScan.current = MOCK_PLUGINS[Math.min(mockScan.scanned, MOCK_PLUGINS.length - 1)].name;
+          /* no plug-ins at all: index -1 is no plug-in, and a throw here would keep the timer running for ever */
+          const curPlug = MOCK_PLUGINS[Math.min(mockScan.scanned, MOCK_PLUGINS.length - 1)];
+          mockScan.current = curPlug ? curPlug.name : '';
           if (mockScan.scanned >= mockScan.total) {
             mockScan.scanning = false;
             mockScan.current = '';
@@ -1491,6 +1497,15 @@
     const SCHEDULE_AHEAD_SEC = 0.12;
     const LOOKAHEAD_MS = 25;
 
+    /* Safari (WKWebView) parks a context as "interrupted" (another app took the audio, the lid closed) as well as
+       "suspended": both wait for resume(). An old webkitAudioContext's resume() may return nothing, not a promise */
+    const asleep = (c) => !!c && (c.state === 'suspended' || c.state === 'interrupted');
+    const wake = (c) => {
+      if (!asleep(c) || typeof c.resume !== 'function') return;
+      try { const p = c.resume(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (_) { /* not allowed yet: the next gesture tries again */ }
+    };
+    /* a tempo the demo can play: a number in 40-240, else the practice song's own */
+    const demoBpm = (v) => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.max(40, Math.min(240, v)) : 128);
     const dbToGain = (db) => (!isFinite(db) || db <= -190 ? 0 : Math.pow(10, Math.max(-96, Math.min(24, db)) / 20));
     const midiToHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
@@ -1526,12 +1541,13 @@
     }
 
     function ensureAudioGraph() {
+      if (ctx && ctx.state === 'closed') ctx = null;   /* a closed context makes no new nodes: build a fresh graph */
       if (ctx) {
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        wake(ctx);
         return ctx;
       }
-      ctx = new AC();
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      try { ctx = new AC(); } catch (_) { ctx = null; return null; }   /* too many contexts, or audio blocked */
+      wake(ctx);
       noiseBuf = makeNoiseBuffer(ctx);
       softClipCurve = makeSoftClipCurve(4);
 
@@ -1898,7 +1914,7 @@
     function scheduleStep(stepIdx, when) {
       const sess = HX.S && HX.S.session;
       if (!sess || !Array.isArray(sess.tracks)) return;
-      const bpm = Math.max(40, Math.min(240, sess.tempo || 128));
+      const bpm = demoBpm(sess.tempo);
       const secPerBeat = 60 / bpm;
       const secPer16 = secPerBeat / 4;
       syncMasterDsp(sess, secPerBeat);
@@ -2005,9 +2021,10 @@
       }
       const sess = HX.S && HX.S.session;
       if (!sess) return;
-      const bpm = Math.max(40, Math.min(240, sess.tempo || 128));
+      const bpm = demoBpm(sess.tempo);
       const secPer16 = 60 / bpm / 4;
-      const curBeat = typeof HX.pos === 'function' ? HX.pos() : 0;
+      const pos = typeof HX.pos === 'function' ? Number(HX.pos()) : 0;
+      const curBeat = isFinite(pos) ? Math.max(0, pos) : 0;   /* a playhead that is not known yet would schedule step NaN */
 
       /* Re-anchor on locate jumps or loop wraps */
       if (lastBeatSeen < 0 || Math.abs(curBeat - lastBeatSeen) > 1.5 || nextStepTime < ctx.currentTime - 0.15) {
@@ -2046,7 +2063,7 @@
     }
 
     function unlockOnGesture() {
-      if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+      wake(ctx);
       if (HX.T && HX.T.playing && !(HX.mcp && HX.mcp.connected) && !running) startAudio();
     }
 

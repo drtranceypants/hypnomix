@@ -62,11 +62,21 @@
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   }
 
+  /* one link_get_state at a time (a slow engine answered later than the 2 s poll, and reads piled up), and a read
+     that was asked before a change went out never writes the old state back over it (the Link button flicked off
+     and on again) */
+  let linkReading = null, linkWrites = 0, popOpening = false;
+  async function linkWrite(fn) {
+    linkWrites++;
+    try { return await fn(); } finally { linkWrites++; }
+  }
+
   function startPoll() {
     stopPoll();
     if (!(HX.mcp && HX.mcp.connected) || !S.canLink() || !state.linkEnabled) return;
     pollTimer = setInterval(() => {
       if (!(HX.mcp && HX.mcp.connected) || !state.linkEnabled) { stopPoll(); return; }
+      if (typeof document !== 'undefined' && document.hidden) return;   // nobody is looking: the peer count waits
       S.refresh().catch(() => {});
     }, 2000);
     if (pollTimer && typeof pollTimer.unref === 'function') pollTimer.unref();
@@ -107,9 +117,14 @@
 
     async refresh() {
       if (!S.canLink()) return null;
-      const res = await callTool('link_get_state', {}, { quiet: true });
-      S.applyLinkState(res);
-      return res;
+      if (linkReading) return linkReading;
+      const seq = linkWrites;
+      const reading = (linkReading = (async () => {
+        const res = await callTool('link_get_state', {}, { quiet: true });
+        if (seq === linkWrites) S.applyLinkState(res);
+        return res;
+      })());
+      try { return await reading; } finally { if (linkReading === reading) linkReading = null; }
     },
 
     async refreshPorts() {
@@ -133,7 +148,7 @@
     async setLinkEnabled(enabled) {
       if (!S.canLink() || !hasTool('link_set_enabled')) return null;
       const next = !!enabled;
-      const res = await callTool('link_set_enabled', { enabled: next });
+      const res = await linkWrite(() => callTool('link_set_enabled', { enabled: next }));
       state.linkEnabled = next;
       if (!next) state.peers = 0;
       S.applyLinkState(res);
@@ -144,7 +159,7 @@
     async setStartStopSync(enabled) {
       if (!S.canStartStopSync()) return null;
       const next = !!enabled;
-      const res = await callTool('link_set_start_stop_sync', { enabled: next });
+      const res = await linkWrite(() => callTool('link_set_start_stop_sync', { enabled: next }));
       state.startStopSync = next;
       S.applyLinkState(res);
       return res;
@@ -154,7 +169,7 @@
       if (!S.canLinkTempo()) return null;
       const v = Number(bpm);
       if (!isFinite(v) || v < 20 || v > 999) return null;
-      const res = await callTool('link_set_tempo', { bpm: Math.round(v * 100) / 100 });
+      const res = await linkWrite(() => callTool('link_set_tempo', { bpm: Math.round(v * 100) / 100 }));
       S.applyLinkState(res);
       return res;
     },
@@ -218,8 +233,13 @@
     async openPopover() {
       if (syncPop) { closePopover(); return; }
       if (!S.canSyncPopover()) return;
-      await S.refreshPorts().catch(() => {});
-      if (S.canLink()) await S.refresh().catch(() => {});
+      if (popOpening) return;          // a second click while the ports are read: it used to build a second popover that nothing could close
+      popOpening = true;
+      try {
+        await S.refreshPorts().catch(() => {});
+        if (S.canLink()) await S.refresh().catch(() => {});
+      } finally { popOpening = false; }
+      if (syncPop) closePopover();
 
       const anchor = syncBtn || linkBtn;
       const r = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { bottom: 40, left: 260 };

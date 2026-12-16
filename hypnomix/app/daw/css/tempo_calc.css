@@ -42,7 +42,7 @@
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--acc-bg, rgba(245, 166, 35, 0.16));
-  color: var(--acc, #f5a623);
+  color: var(--hx-acc-tx, var(--acc, #f5a623));
 }
 .hx-tc-close {
   background: var(--bg3, #242b38);
@@ -185,5 +185,5 @@
 }
 .hx-tc-stretch-out {
   font-weight: 700;
-  color: var(--acc, #f5a623);
+  color: var(--hx-acc-tx, var(--acc, #f5a623));
 }

@@ -41,6 +41,19 @@
     return Math.max(lo, Math.min(hi, v));
   }
 
+  // A real number, or `def` when the value is missing, empty or not finite
+  // (clamp() alone lets NaN through).
+  function num(v, def) {
+    if (v == null || v === '') return def;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : def;
+  }
+
+  // Passing notes one tool run may add, per gap and in total.
+  const MAX_STEPS_PER_GAP = 512;
+  const MAX_ADDED_NOTES = 20000;
+  let genSeq = 0;
+
   function laneSpec(laneId) {
     return LANE_MAP[laneId] || LANE_MAP.velocity;
   }
@@ -49,7 +62,7 @@
   function cloneMpe(mpe) {
     if (!mpe || typeof mpe !== 'object') return { bend: [], slide: [], pressure: [] };
     const cp = (arr) => Array.isArray(arr)
-      ? arr.map((pt) => ({ t: clamp(Number(pt.t) || 0, 0, 1), v: Number(pt.v) || 0 }))
+      ? arr.filter((pt) => pt && typeof pt === 'object').map((pt) => ({ t: clamp(num(pt.t, 0), 0, 1), v: num(pt.v, 0) }))
       : [];
     const out = {
       bend: cp(mpe.bend),
@@ -83,8 +96,8 @@
   function setLanePoint(note, laneId, t, v, eps) {
     if (!note || isPerNoteScalarLane(laneId) || !LANE_MAP[laneId]) return null;
     const spec = LANE_MAP[laneId];
-    const nt = clamp(Number(t) || 0, 0, 1);
-    const nv = clamp(Number(v), spec.min, spec.max);
+    const nt = clamp(num(t, 0), 0, 1);
+    const nv = clamp(num(v, spec.def), spec.min, spec.max);
     const pts = getLanePoints(note, laneId);
     const tol = typeof eps === 'number' ? eps : 0.02;
     let found = null;
@@ -122,14 +135,14 @@
   function sampleLane(note, laneId, t) {
     const spec = laneSpec(laneId);
     if (laneId === 'velocity') {
-      return clamp(note && note.vel != null ? Number(note.vel) : spec.def, spec.min, spec.max);
+      return clamp(num(note && note.vel, spec.def), spec.min, spec.max);
     }
     if (laneId === 'release_vel') {
-      return clamp(note && note.releaseVelocity != null ? Number(note.releaseVelocity) : spec.def, spec.min, spec.max);
+      return clamp(num(note && note.releaseVelocity, spec.def), spec.min, spec.max);
     }
     const pts = note && note.mpe && Array.isArray(note.mpe[laneId]) ? note.mpe[laneId] : [];
     if (!pts.length) return spec.def;
-    const nt = clamp(Number(t) || 0, 0, 1);
+    const nt = clamp(num(t, 0), 0, 1);
     if (pts.length === 1 || nt <= pts[0].t) return pts[0].v;
     if (nt >= pts[pts.length - 1].t) return pts[pts.length - 1].v;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -180,7 +193,7 @@
     const t0 = Math.max(0, Number(note.t) || 0), len = Math.max(MIN_LEN, Number(note.len) || MIN_LEN);
     const args = {
       region_id: String(regionId),
-      channel: clamp(Math.round(typeof note.channel === 'number' ? note.channel : 1), 1, 16),
+      channel: clamp(Math.round(num(note.channel, 1)), 1, 16),
       kind: k.kind,
       points: (pts || []).map((p) => ({ beat: Math.round((t0 + clamp(Number(p.t) || 0, 0, 1) * len) * 1e6) / 1e6, value: toEngineValue(laneId, p.v, bendRange) })),
       mode: 'replace-range',
@@ -337,8 +350,8 @@
 
   /* ── Velocity Deviation (±velRange) ── */
   function resolveVelocity(note, rng) {
-    const base = clamp(Math.round(note && note.vel != null ? Number(note.vel) : 100), 1, 127);
-    const range = clamp(Math.round(note && note.velRange != null ? Number(note.velRange) : 0), 0, 127);
+    const base = clamp(Math.round(num(note && note.vel, 100)), 1, 127);
+    const range = clamp(Math.round(num(note && note.velRange, 0)), 0, 127);
     if (!range) return base;
     const r = typeof rng === 'function' ? rng() : Math.random();
     const delta = Math.round((r * 2 - 1) * range);
@@ -346,13 +359,16 @@
   }
 
   function cloneNoteFull(n) {
+    // Good values pass through untouched; a missing or non-numeric start,
+    // length, pitch or velocity gets a safe one so the note tools below never
+    // do their maths on NaN (and never loop on a pitch outside 0-127).
     const out = {
       noteId: n.noteId != null ? String(n.noteId) : '',
-      t: n.t,
-      len: n.len,
-      pitch: n.pitch,
-      vel: n.vel,
-      channel: typeof n.channel === 'number' ? n.channel : 1,
+      t: num(n.t, 0),
+      len: num(n.len, 0.25),
+      pitch: clamp(Math.round(num(n.pitch, 60)), MIN_PITCH, MAX_PITCH),
+      vel: n.vel == null ? n.vel : clamp(num(n.vel, 100), 0, 127),
+      channel: typeof n.channel === 'number' && Number.isFinite(n.channel) ? n.channel : 1,
     };
     if (typeof n.probability === 'number' && !isNaN(n.probability)) {
       out.probability = clamp(Math.round(n.probability), 0, 100);
@@ -393,7 +409,7 @@
     const o = opts || {};
     const list = (notes || []).map(cloneNoteFull);
     const idxs = targetIndices(list, o.selectedIds);
-    const v = clamp(Math.round(Number(value != null ? value : 64)), 0, 127);
+    const v = clamp(Math.round(num(value, 64)), 0, 127);
     const edits = [];
     for (let i = 0; i < idxs.length; i++) {
       const n = list[idxs[i]];
@@ -446,11 +462,11 @@
     const o = opts || {};
     const list = (notes || []).map(cloneNoteFull);
     const idxs = targetIndices(list, o.selectedIds);
-    const offsetBeats = Math.max(MIN_LEN, Number(o.offsetBeats != null ? o.offsetBeats : 0.0625));
-    const lenBeats = Math.max(MIN_LEN, Number(o.lenBeats != null ? o.lenBeats : offsetBeats));
-    const pitchOffset = Math.round(Number(o.pitchOffset != null ? o.pitchOffset : 0));
-    const velScale = clamp(Number(o.velScale != null ? o.velScale : 0.65), 0.1, 1.5);
-    const hits = clamp(Math.round(Number(o.flamHits != null ? o.flamHits : 1)), 1, 4);
+    const offsetBeats = Math.max(MIN_LEN, num(o.offsetBeats, 0.0625));
+    const lenBeats = Math.max(MIN_LEN, num(o.lenBeats, offsetBeats));
+    const pitchOffset = Math.round(num(o.pitchOffset, 0));
+    const velScale = clamp(num(o.velScale, 0.65), 0.1, 1.5);
+    const hits = clamp(Math.round(num(o.flamHits, 1)), 1, 4);
     const useScale = !!o.useScale;
     const trill = !!o.trill;
     const sc = useScale ? _resolveScale() : null;
@@ -468,7 +484,7 @@
         const graceVel = clamp(Math.round((src.vel != null ? src.vel : 100) * velScale * ramp), 1, 127);
         const graceLen = Math.max(MIN_LEN, Math.min(lenBeats, Math.max(MIN_LEN, offsetBeats)));
         added.push({
-          noteId: 'orn_' + Date.now() + '_' + i + '_' + hIdx,
+          noteId: 'orn_' + Date.now() + '_' + (++genSeq) + '_' + i + '_' + hIdx,
           t: graceT,
           len: graceLen,
           pitch: gracePitch,
@@ -486,19 +502,24 @@
     const list = (notes || []).map(cloneNoteFull);
     const idxs = targetIndices(list, o.selectedIds);
     const mode = String(o.mode || 'stretch').toLowerCase();
-    const factor = clamp(Number(o.factor != null ? o.factor : 1.5), 0.05, 16);
-    const targetLen = Math.max(MIN_LEN, Number(o.targetBeats != null ? o.targetBeats : 0.5));
-    const deltaBeats = Number(o.offsetBeats != null ? o.offsetBeats : 0);
-    const variation = clamp(Number(o.variation != null ? o.variation : 0), 0, 1);
+    const factor = clamp(num(o.factor, 1.5), 0.05, 16);
+    const targetLen = Math.max(MIN_LEN, num(o.targetBeats, 0.5));
+    const deltaBeats = num(o.offsetBeats, 0);
+    const variation = clamp(num(o.variation, 0), 0, 1);
     const sorted = idxs.slice().sort((a, b) => list[a].t - list[b].t || list[a].pitch - list[b].pitch);
     const edits = [];
+    // Legato: `sorted` is in time order, so the next later start only ever
+    // moves forward: one pass instead of a fresh scan (and copy) per note.
+    let nextPos = 0;
     for (let si = 0; si < sorted.length; si++) {
       const n = list[sorted[si]];
       let newLen = n.len;
       if (mode === 'tenuto') {
         newLen = targetLen;
       } else if (mode === 'legato') {
-        const nextIdx = sorted.slice(si + 1).find((j) => list[j].t > n.t + 1e-6);
+        if (nextPos <= si) nextPos = si + 1;
+        while (nextPos < sorted.length && !(list[sorted[nextPos]].t > n.t + 1e-6)) nextPos++;
+        const nextIdx = nextPos < sorted.length ? sorted[nextPos] : null;
         newLen = nextIdx != null ? Math.max(MIN_LEN, list[nextIdx].t - n.t) : n.len;
       } else if (mode === 'offset') {
         newLen = Math.max(MIN_LEN, n.len + deltaBeats);
@@ -522,11 +543,11 @@
     const o = opts || {};
     const list = (notes || []).map(cloneNoteFull);
     const idxs = targetIndices(list, o.selectedIds);
-    const maxGap = o.maxGapBeats != null ? Math.max(0, Number(o.maxGapBeats)) : Infinity;
+    const maxGap = o.maxGapBeats != null ? Math.max(0, num(o.maxGapBeats, Infinity)) : Infinity;
     const samePitchOnly = !!o.samePitchOnly;
     const passingNotes = !!o.passingNotes;
-    const rate = Math.max(MIN_LEN, Number(o.rate != null ? o.rate : 0.25));
-    const density = clamp(Number(o.density != null ? o.density : 1), 0.1, 1);
+    const rate = Math.max(MIN_LEN, num(o.rate, 0.25));
+    const density = clamp(num(o.density, 1), 0.1, 1);
     const sc = (o.useScale !== false) ? _resolveScale() : null;
     const sorted = idxs.slice().sort((a, b) => list[a].t - list[b].t || list[a].pitch - list[b].pitch);
     const edits = [];
@@ -547,15 +568,15 @@
       if (gap > 1e-9 && gap <= maxGap) {
         if (passingNotes) {
           if (gap >= rate * 0.99) {
-            const steps = Math.max(1, Math.floor(gap / rate));
-            for (let k = 0; k < steps; k++) {
+            const steps = Math.max(1, Math.min(MAX_STEPS_PER_GAP, Math.floor(gap / rate)));
+            for (let k = 0; k < steps && added.length < MAX_ADDED_NOTES; k++) {
               if (density < 1 && ((k + i) % Math.max(1, Math.round(1 / density))) !== 0) continue;
               const frac = (k + 1) / (steps + 1);
               const rawPitch = Math.round(cur.pitch + (next.pitch - cur.pitch) * frac);
               const pitch = sc ? _snapToScale(rawPitch, sc) : clamp(rawPitch, MIN_PITCH, MAX_PITCH);
               const vel = clamp(Math.round(((cur.vel || 96) + (next.vel || 96)) * 0.45), 1, 127);
               added.push({
-                noteId: 'conn_' + Date.now() + '_' + i + '_' + k,
+                noteId: 'conn_' + Date.now() + '_' + (++genSeq) + '_' + i + '_' + k,
                 t: Number((gapStart + k * rate).toFixed(6)),
                 len: Math.max(MIN_LEN, Math.min(rate * 0.95, next.t - (gapStart + k * rate))),
                 pitch,
@@ -584,7 +605,7 @@
     const idxs = targetIndices(list, o.selectedIds);
     const useScale = o.useScale !== false;
     const sc = useScale ? _resolveScale() : null;
-    const rate = Math.max(MIN_LEN, Number(o.rate != null ? o.rate : 0.125));
+    const rate = Math.max(MIN_LEN, num(o.rate, 0.125));
     const sorted = idxs.slice().sort((a, b) => list[a].t - list[b].t || list[a].pitch - list[b].pitch);
     const added = [];
     for (let i = 0; i < sorted.length - 1; i++) {
@@ -595,8 +616,12 @@
       const dir = b.pitch > a.pitch ? 1 : -1;
       const pitches = [];
       let p = a.pitch;
-      while (p !== b.pitch && pitches.length < 48) {
-        p = useScale ? _stepInScale(p, dir, sc) : clamp(p + dir, MIN_PITCH, MAX_PITCH);
+      // The step count is bounded as well as the pitch list, so a step that
+      // cannot move (top or bottom of the keyboard) can never spin forever.
+      for (let guard = 0; guard < 256 && p !== b.pitch && pitches.length < 48; guard++) {
+        const stepped = useScale ? _stepInScale(p, dir, sc) : clamp(p + dir, MIN_PITCH, MAX_PITCH);
+        if (!Number.isFinite(stepped) || stepped === p) break;
+        p = stepped;
         if ((dir > 0 && p >= b.pitch) || (dir < 0 && p <= b.pitch)) break;
         if (!pitches.length || pitches[pitches.length - 1] !== p) pitches.push(p);
       }
@@ -607,7 +632,7 @@
         const t = Number((a.t + frac * spanBeats).toFixed(6));
         const vel = clamp(Math.round((a.vel || 90) + ((b.vel || 90) - (a.vel || 90)) * frac), 1, 127);
         added.push({
-          noteId: 'gliss_' + Date.now() + '_' + i + '_' + k,
+          noteId: 'gliss_' + Date.now() + '_' + (++genSeq) + '_' + i + '_' + k,
           t,
           len: Math.max(MIN_LEN, stepDur * 0.95),
           pitch: pitches[k],
@@ -654,8 +679,11 @@
 
     /* Subtle vertical bar/beat grid lines synced to data.xOfBeat */
     if (data && typeof data.xOfBeat === 'function') {
+      // Bar length in quarter-note beats: 6/8 is 3 beats long, not 6.
       const sig = (HX.S && HX.S.session && (HX.S.session.meter || HX.S.session.sig)) || [4, 4];
-      const bpb = Math.max(1, Number(sig[0]) || 4);
+      const sigNum = Math.max(1, Number(sig[0]) || 4);
+      const sigDen = Math.max(1, Number(sig[1]) || 4);
+      const bpb = Math.max(0.25, (sigNum * 4) / sigDen);
       const pxPerBeat = Math.abs(data.xOfBeat(1) - data.xOfBeat(0)) || data.zoom || 48;
       const step = pxPerBeat >= 28 ? 1 : (pxPerBeat >= 12 ? 2 : bpb);
       const b0 = typeof data.beatOfX === 'function' ? Math.floor(data.beatOfX(0)) : 0;
@@ -667,7 +695,7 @@
       for (let b = startBeat; b <= b1 && count < 512; b += step, count++) {
         const bx = Math.round(data.xOfBeat(b));
         if (bx < 0 || bx > w) continue;
-        const isBar = (b % bpb) === 0;
+        const isBar = Math.abs(b / bpb - Math.round(b / bpb)) < 1e-6;
         ctx.fillStyle = isBar ? grid2 : grid1;
         ctx.globalAlpha = isBar ? (isLight ? 0.55 : 0.6) : (isLight ? 0.28 : 0.32);
         ctx.fillRect(bx, 0, 1, ch);
@@ -878,8 +906,12 @@
         drawLane();
       });
 
+      // The breakpoint drag in progress, if any (ended before a new one starts).
+      let endActiveDrag = null;
+
       cv.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 || !o.getContextData) return;
+        if (endActiveDrag) endActiveDrag();
         const data = o.getContextData();
         if (!data || !data.clip) return;
         const rect = cv.getBoundingClientRect();
@@ -944,32 +976,41 @@
         let dragged = false;
         let finished = false;
         const onMove = (ev) => {
+          // The button came up without a pointerup reaching the lane (released
+          // outside the window, capture lost): end the drag instead of letting
+          // plain hovering keep moving the point.
+          if (ev.pointerType === 'mouse' && ev.buttons === 0) { finish(); return; }
           const r = cv.getBoundingClientRect();
           const mx = ev.clientX - r.left;
           const my = ev.clientY - r.top;
           const mb = data.beatOfX(mx);
           const mv = Math.round(valFromY(my) * 10) / 10;
-          activePt.t = clamp((mb - targetNote.t) / Math.max(MIN_LEN, targetNote.len), 0, 1);
+          const nextT = (mb - targetNote.t) / Math.max(MIN_LEN, targetNote.len);
+          if (!Number.isFinite(nextT) || !Number.isFinite(mv)) return;
+          activePt.t = clamp(nextT, 0, 1);
           activePt.v = clamp(mv, spec.min, spec.max);
           getLanePoints(targetNote, laneId).sort((a, b) => a.t - b.t);
           dragged = true;
           drawLane();
         };
-        const finish = () => {
-          if (finished) return;
-          finished = true;
+        const unbind = () => {
           cv.removeEventListener('pointermove', onMove);
           cv.removeEventListener('pointerup', finish);
           cv.removeEventListener('pointercancel', cancel);
+          cv.removeEventListener('lostpointercapture', finish);
+          if (endActiveDrag === finish) endActiveDrag = null;
+        };
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          unbind();
           if (o.onMpeChange) o.onMpeChange(targetNote, laneId, beforePts);
           drawLane();
         };
         const cancel = () => {
           if (finished) return;
           finished = true;
-          cv.removeEventListener('pointermove', onMove);
-          cv.removeEventListener('pointerup', finish);
-          cv.removeEventListener('pointercancel', cancel);
+          unbind();
           const mpe = ensureNoteMpe(targetNote);
           mpe[laneId] = beforePts.map((p) => ({ t: p.t, v: p.v }));
           drawLane();
@@ -978,6 +1019,8 @@
         cv.addEventListener('pointermove', onMove);
         cv.addEventListener('pointerup', finish);
         cv.addEventListener('pointercancel', cancel);
+        cv.addEventListener('lostpointercapture', finish);
+        endActiveDrag = finish;
         /* If a synthetic single pointerdown is fired without pointerup in headless tests, still keep point created; real browser commits on pointerup */
         if (!hitBp && !dragged && e && e._instantCommit) finish();
       });

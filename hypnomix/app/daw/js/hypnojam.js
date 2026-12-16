@@ -198,8 +198,10 @@
       cache: 'no-store',
       headers: authHeaders(false),
     }).then(function (res) {
-      return res.json().then(function (data) {
-        return { status: res.status, ok: res.ok, data: data };
+      // A proxy/500 HTML page is not JSON: keep the status/ok flags instead of dropping the whole
+      // response to null, so callers can still show the failure.
+      return res.json().catch(function () { return null; }).then(function (data) {
+        return { status: res.status, ok: res.ok, data: data && typeof data === 'object' ? data : {} };
       });
     }).catch(function () {
       return null;
@@ -216,8 +218,10 @@
       headers: authHeaders(true),
       body: JSON.stringify(payload || {}),
     }).then(function (res) {
-      return res.json().then(function (data) {
-        return { status: res.status, ok: res.ok, data: data };
+      // A proxy/500 HTML page is not JSON: keep the status/ok flags instead of dropping the whole
+      // response to null, so callers can still show the failure.
+      return res.json().catch(function () { return null; }).then(function (data) {
+        return { status: res.status, ok: res.ok, data: data && typeof data === 'object' ? data : {} };
       });
     }).catch(function () {
       return null;
@@ -770,7 +774,10 @@
     document.addEventListener('keydown', onGlobalKeyDown, true);
   }
 
+  var pollInFlight = false;
+
   function stopPolling() {
+    pollInFlight = false;
     if (pollTimer != null) {
       if (typeof clearInterval === 'function') clearInterval(pollTimer);
       pollTimer = null;
@@ -781,7 +788,14 @@
     stopPolling();
     if (typeof setInterval !== 'function' || typeof fetch !== 'function') return;
     pollTimer = setInterval(function () {
-      if (state.open && !(typeof document !== 'undefined' && document.hidden)) refresh();
+      // Skip a tick while the previous poll is still in flight: a slow engine (>2 s) otherwise piles
+      // up overlapping status requests whose late replies overwrite newer state.
+      if (pollInFlight) return;
+      if (state.open && !(typeof document !== 'undefined' && document.hidden)) {
+        pollInFlight = true;
+        var done = function () { pollInFlight = false; };
+        refresh().then(done, done);
+      }
     }, 2000);
     if (pollTimer && typeof pollTimer.unref === 'function') {
       pollTimer.unref();
@@ -955,8 +969,14 @@
 
   function resetGroove() {
     return apiPost('/api/daw/hypnojam/reset', {}).then(function (res) {
+      // An HTTP error (engine down, 500) must not toast success or report ok:true.
+      if (res && !res.ok) {
+        var errMsg = (res.data && res.data.error) || ('HTTP ' + res.status);
+        if (HX.toast) HX.toast('HypnoJam reset failed: ' + errMsg);
+        return { ok: false, reset: false, error: errMsg };
+      }
       if (HX.toast) HX.toast('HypnoJam groove context reset');
-      return res && res.data ? res.data : { ok: true, reset: true };
+      return res && res.data && Object.keys(res.data).length ? res.data : { ok: true, reset: true };
     });
   }
 

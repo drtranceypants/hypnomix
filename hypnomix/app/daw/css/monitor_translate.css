@@ -20,7 +20,7 @@
 }
 .hx-mt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hx-mt-title { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.hx-mt-ico { color: var(--acc); font-size: 15px; }
+.hx-mt-ico { color: var(--hx-acc-tx, var(--acc)); font-size: 15px; }
 .hx-mt-kbd {
   font-family: var(--mono);
   font-size: 11px;

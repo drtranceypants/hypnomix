@@ -54,11 +54,13 @@ import json, os, re, shutil, subprocess, sys, threading, time
 from datetime import datetime
 from pathlib import Path
 
-from hypnomix.core.paths import write_private
+from hypnomix.core import atomic
+from hypnomix.core.paths import private_dir
 
 DAY = 86400
 GB = 1e9
 LOCK = threading.Lock()
+STATE_LOCK = threading.RLock()            # every read-change-write of diskcare.json: the hourly look and a click
 AUDIO = {".wav", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".ogg", ".npy", ".mov", ".mp4"}
 LOOSE = {".wav", ".aif", ".aiff"}
 PROTECT = re.compile(r"final|master", re.I)
@@ -90,13 +92,62 @@ def holding():
 
 def load():
     try:
-        return json.loads(state_file().read_text(encoding="utf-8"))
+        d = json.loads(state_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return d if isinstance(d, dict) else {}                      # a file that holds something else reads as no settings
 
 
 def save(s):
-    write_private(state_file(), json.dumps(s, indent=1))         # mode 0600, in the 0700 HypnoMix folder
+    """Mode 0600, in the 0700 HypnoMix folder, and whole or not at all (a temporary file swapped in): a write that a
+    crash cut off, or that the hourly look read half way, would otherwise read as "no settings" and the next save
+    would write that back, forgetting the watched folders."""
+    f = state_file()
+    with STATE_LOCK:
+        private_dir(f.parent)
+        atomic.write_text(f, json.dumps(s, indent=1), backup=False)
+        try:
+            os.chmod(f, 0o600)
+        except OSError:
+            pass
+
+
+def _num(v):
+    """A saved time or size as a number, 0 when it is not one (a file edited by hand)."""
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _fsize(p):
+    """A file's own size, 0 when it cannot be read (it went away since it was listed, or it is a link to nothing):
+    one such file must never stop the whole plan."""
+    try:
+        return os.lstat(p).st_size
+    except OSError:
+        return 0
+
+
+def _mtime(p):
+    try:
+        return os.lstat(p).st_mtime
+    except OSError:
+        return 0.0
+
+
+def _free_name(folder, name, tag=""):
+    """A path in `folder` for `name` that nothing occupies: the name itself, else "name (tag)", "name (tag 2)", ..."""
+    dest = Path(folder) / name
+    if not (dest.exists() or dest.is_symlink()):
+        return dest
+    stem, suf = os.path.splitext(name)
+    for n in range(1, 10000):
+        label = (tag if n == 1 else f"{tag} {n}").strip() if tag else str(n + 1)
+        dest = Path(folder) / f"{stem} ({label}){suf}"
+        if not (dest.exists() or dest.is_symlink()):
+            return dest
+    raise OSError(f"no free name for {name} in {folder}")
 
 
 def _same(a, b):
@@ -111,12 +162,15 @@ def check_watch(x):
     existing folder inside your home folder, and not one that holds everything. Returns the real path; raises
     ValueError saying why not, and what to do instead."""
     x = str(x).strip()
-    p = Path(x).expanduser()
-    if not p.is_absolute():
-        raise ValueError(f"'{x}' isn't a full folder path. Give the whole path, like ~/Music/Projects.")
-    if not p.is_dir():
-        raise ValueError(f"'{x}' isn't a folder that exists. Check the spelling, or leave it out.")
-    p, home = p.resolve(), user_home().resolve()
+    try:                                     # "~someone" with no such account, a NUL, a loop of links: refused in words
+        p = Path(x).expanduser()
+        if not p.is_absolute():
+            raise ValueError(f"'{x}' isn't a full folder path. Give the whole path, like ~/Music/Projects.")
+        if not p.is_dir():
+            raise ValueError(f"'{x}' isn't a folder that exists. Check the spelling, or leave it out.")
+        p, home = p.resolve(), user_home().resolve()
+    except RuntimeError as e:
+        raise ValueError(f"'{x}' can't be read as a folder ({e}). Give the whole path, like ~/Music/Projects.") from None
     if p.parent == p:
         raise ValueError("The top of the disk can't be watched: Disk care deletes old audio inside watched folders. "
                          "Pick the folder your projects are in, for example a folder inside Music.")
@@ -138,6 +192,11 @@ def check_watch(x):
 
 
 def settings(body):
+    with STATE_LOCK:
+        return _settings(body)
+
+
+def _settings(body):
     s = load()
     watch = None
     if "watch" in body:                                          # checked first: a refused folder changes nothing
@@ -294,6 +353,8 @@ def project_refs(blocked):
         cache = json.loads(cf.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         cache = {}
+    if not isinstance(cache, dict):                              # only a cache: anything unexpected is read again
+        cache = {}
     fresh, names = {}, set()
     roots = [user_home() / n for n in ("Music", "Documents", "Desktop")] + read_only()
     for root in roots:
@@ -313,7 +374,8 @@ def project_refs(blocked):
                     continue
                 key = f"{st.st_size}:{st.st_mtime}"
                 hit = cache.get(p)
-                if hit and hit[0] == key:
+                if (isinstance(hit, list) and len(hit) == 2 and hit[0] == key and isinstance(hit[1], list)
+                        and all(isinstance(x, str) for x in hit[1])):
                     refs = hit[1]
                 else:
                     try:
@@ -330,12 +392,11 @@ def project_refs(blocked):
                         continue
                     refs = sorted({os.path.basename(m.group(1).decode("utf-8", "replace").replace("\\", "/")).lower()
                                    for m in REF_PAT[ext].finditer(data)
-                                   if os.path.splitext(m.group(1))[1].lower().decode() in AUDIO})
+                                   if os.path.splitext(m.group(1))[1].lower().decode("utf-8", "replace") in AUDIO})
                 fresh[p] = [key, refs]
                 names.update(refs)
     try:
-        cf.parent.mkdir(parents=True, exist_ok=True)
-        cf.write_text(json.dumps(fresh), encoding="utf-8")
+        atomic.write_text(cf, json.dumps(fresh), backup=False)    # whole or not at all: a preview and the hourly look both write it
     except OSError:
         pass
     return names
@@ -419,9 +480,10 @@ def clear_old(paths=None, job_running=lambda: False):
             count += 1
             freed += offered[x]["bytes"]
     if count:
-        s = load()
-        s["cleared_old"] = dict(when=time.time(), count=count, freed=freed)
-        save(s)
+        with STATE_LOCK:
+            s = load()
+            s["cleared_old"] = dict(when=time.time(), count=count, freed=freed)
+            save(s)
     return dict(view(), cleared=dict(count=count, bytes=freed))
 
 
@@ -467,7 +529,7 @@ def plan(lvl=None):
             for f in files:
                 p = d / f
                 if p.suffix.lower() in AUDIO and not used(p):
-                    items.append(("scans", "delete", p, p.stat().st_size))
+                    items.append(("scans", "delete", p, _fsize(p)))
 
     # hypnomix-out audio
     for od in out_folders(blocked):
@@ -475,15 +537,15 @@ def plan(lvl=None):
             for f in files:
                 p = d / f
                 if p.suffix.lower() in AUDIO and idle_days(p) > sage and not used(p):
-                    items.append(("out", "delete", p, p.stat().st_size))
+                    items.append(("out", "delete", p, _fsize(p)))
 
     # bounces: older than 30 days, newest 5 stay
     bd = app_home() / "bounces"
     if bd.is_dir():
-        bs = sorted((p for p in listdir(bd, blocked) if p.suffix.lower() in AUDIO), key=lambda p: -p.stat().st_mtime)
+        bs = sorted((p for p in listdir(bd, blocked) if p.suffix.lower() in AUDIO), key=lambda p: -_mtime(p))
         for p in bs[5:]:
             if idle_days(p) > (14 if low else 30) and not used(p):
-                items.append(("bounces", "delete", p, p.stat().st_size))
+                items.append(("bounces", "delete", p, _fsize(p)))
 
     # the Store's leftovers (quietly, like the caches): the age is the folder's own (when the item was put there), because
     # a kept installer or a moved plug-in keeps its old file times
@@ -514,13 +576,13 @@ def plan(lvl=None):
             for p in listdir(d, blocked):
                 if (p.is_file() and p.suffix.lower() in LOOSE and not PROTECT.search(p.name)
                         and idle_days(p) > (14 if low else 30) and not used(p)):
-                    items.append(("wavs", "hold", p, p.stat().st_size))
+                    items.append(("wavs", "hold", p, _fsize(p)))
 
     # the holding area's batches past their 14 days
     keep = 0 if lvl == "critical" else 3 if low else 14
     if holding().is_dir():
         for b in listdir(holding(), blocked):
-            if b.is_dir() and (time.time() - b.stat().st_mtime) / DAY > keep:
+            if b.is_dir() and (time.time() - _mtime(b)) / DAY > keep:
                 items.append(("holding", "delete", b, size(b)))
 
     now = time.time()
@@ -558,9 +620,12 @@ def run(reason="by hand", job_running=lambda: False):
             try:
                 if action == "hold":
                     batch.mkdir(parents=True, exist_ok=True)
-                    dest = batch / p.name
+                    # never onto a file already held: "take.wav" on the Desktop and in Downloads are two recordings
+                    dest = _free_name(batch, p.name)
                     shutil.move(str(p), str(dest))
                     manifest.append({"from": str(p), "to": str(dest)})
+                    # written after every file, so a clean that is cut short can still be put back with Restore
+                    atomic.write_text(batch / "manifest.json", json.dumps(manifest, indent=1), backup=False)
                 elif p.is_dir():
                     shutil.rmtree(p)
                     freed += n
@@ -570,38 +635,71 @@ def run(reason="by hand", job_running=lambda: False):
                 done += 1
             except OSError:
                 pass
-        if manifest:
-            (batch / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
         free1, _ = space()
-        s = load()
-        s["last"] = dict(when=time.time(), reason=reason, level=lvl, freed=freed, held=sum(i[3] for i in items if i[1] == "hold"),
-                         count=done, free_before=free0, free_after=free1, rules=summary(items), blocked=blocked)
-        s["last_full"] = time.time()
-        save(s)
+        with STATE_LOCK:
+            s = load()
+            s["last"] = dict(when=time.time(), reason=reason, level=lvl, freed=freed, held=sum(i[3] for i in items if i[1] == "hold"),
+                             count=done, free_before=free0, free_after=free1, rules=summary(items), blocked=blocked)
+            s["last_full"] = time.time()
+            save(s)
         lvl1 = level(free1, total)
         if reason != "by hand" and should_notify(s, freed, lvl1):
             notify(f"Freed {freed / GB:.1f} GB. {free1 / GB:.0f} GB free." if lvl1 == "ok"
                    else f"Freed {freed / GB:.1f} GB, but only {free1 / GB:.0f} GB is free." if freed > GB
                    else f"Only {free1 / GB:.0f} GB is free: nothing of HypnoMix's was old enough to clear.")
-            s["notified"] = dict(when=time.time(), level=lvl1)
-            save(s)
+            with STATE_LOCK:
+                s = load()
+                s["notified"] = dict(when=time.time(), level=lvl1)
+                save(s)
         return view()
     finally:
         RUNNING["busy"] = False
 
 
 def restore():
-    """Put the newest holding batch back where its files came from."""
+    """Put the newest holding batch back where its files came from. A file whose old place is taken (a new file of that
+    name was made since) goes back beside it as "name (restored)": it is never dropped. A file that cannot be put back
+    (its folder is read-only, a drive is away) stays in the batch, still listed, so Restore can be tried again."""
     bs = sorted(b for b in holding().iterdir() if (b / "manifest.json").exists()) if holding().is_dir() else []
     back = 0
-    if bs:
-        b = bs[-1]
-        for m in json.loads((b / "manifest.json").read_text(encoding="utf-8")):
-            src, dst = Path(m["to"]), Path(m["from"])
-            if src.exists() and not dst.exists():
-                shutil.move(str(src), str(dst))
+    for b in reversed(bs):                                       # the newest batch whose list can be read
+        try:
+            man = json.loads((b / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(man, list):
+            continue
+        left = []
+        for m in man:
+            try:
+                src, dst = Path(m["to"]), Path(m["from"])
+            except (KeyError, TypeError):
+                continue
+            if os.path.abspath(src.parent) != os.path.abspath(b) or not src.exists():
+                continue                                         # only this batch's own files, and only those still here
+            try:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(_free_name(dst.parent, dst.name, "restored")))
                 back += 1
-        shutil.rmtree(b, ignore_errors=True)
+            except OSError:
+                left.append(m)
+        try:
+            others = [x for x in b.iterdir() if x.name != "manifest.json"]
+        except OSError:
+            others = [b]
+        if not others:
+            shutil.rmtree(b, ignore_errors=True)
+        elif left:
+            try:
+                atomic.write_text(b / "manifest.json", json.dumps(left, indent=1), backup=False)
+            except OSError:
+                pass
+        else:                                                    # files nobody listed: kept until the batch's days end
+            try:
+                (b / "manifest.json").unlink()
+            except OSError:
+                pass
+        break
     v = view()
     v["restored"] = back
     return v
@@ -618,14 +716,20 @@ def should_notify(s, freed, lvl):
     if lvl == "ok":
         return False
     last = s.get("notified") if isinstance(s.get("notified"), dict) else {}
-    if RANK.get(lvl, 0) > RANK.get(last.get("level"), 0):
+    was = last.get("level")
+    if RANK.get(lvl, 0) > RANK.get(was if isinstance(was, str) else "", 0):
         return True
-    return time.time() - float(last.get("when") or 0) > DAY
+    return time.time() - _num(last.get("when")) > DAY
 
 
 def notify(msg):
     if sys.platform == "darwin":
-        subprocess.run(["osascript", "-e", f'display notification "{msg}" with title "HypnoMix"'], capture_output=True)
+        text = str(msg).replace("\\", "\\\\").replace('"', '\\"')
+        try:                                                     # a notice only: it never holds the clean (or fails it)
+            subprocess.run(["osascript", "-e", f'display notification "{text}" with title "HypnoMix"'],
+                           capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def view():
@@ -671,7 +775,7 @@ def due():
     s = load()
     if not s.get("auto", True):
         return False
-    return level() != "ok" or time.time() - s.get("last_full", 0) > 7 * DAY
+    return level() != "ok" or time.time() - _num(s.get("last_full")) > 7 * DAY
 
 
 def start_in_background(job_running=lambda: False, first=120, every=3600):

@@ -36,6 +36,9 @@ in_pin:right input
 out_pin:left output
 out_pin:right output
 
+// up to 32M slots: the sample-rate-sized buffers still fit at 352.8/384 kHz and above (the default 8M runs out there)
+options:maxmem=33554432
+
 @init
 // Buffers are sized from the sample rate so that reverse and rearrange (which read back one bar plus up to 8 sixteenth
 // steps) work down to TA_MIN_BPM at any rate: 12 s holds 4/4 at 40 BPM (6 s bar + 3 s). Below that tempo, or in a longer
@@ -211,6 +214,8 @@ posst = cur_beat * 4;
 // --- keep lows: 2-pole Butterworth LP at 150 Hz; effects act on hi = x - lo
 in_l = spl0;
 in_r = spl1;
+// a NaN, Inf or runaway sample from upstream counts as silence, so it never gets into the feedback buffers
+!(abs(in_l) < 1000000) ? (in_l = 0); !(abs(in_r) < 1000000) ? (in_r = 0);
 lol = lp_b0 * in_l + lp_b1 * lx1 + lp_b0 * lx2 - lp_a1 * ly1 - lp_a2 * ly2;
 lx2 = lx1; lx1 = in_l; ly2 = ly1; ly1 = lol;
 lor = lp_b0 * in_r + lp_b1 * rx1 + lp_b0 * rx2 - lp_a1 * ry1 - lp_a2 * ry2;

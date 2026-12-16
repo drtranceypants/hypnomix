@@ -761,14 +761,22 @@
       else HX.setView('review');
     });
     const themeBtn = HX.$('#emuBtnTheme');
-    if (themeBtn) themeBtn.addEventListener('click', () => {
-      const t = HX.$('#btnTheme');
-      if (t) t.click();
+    if (themeBtn) themeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (HX.themes && typeof HX.themes.togglePopover === 'function') HX.themes.togglePopover(themeBtn);
+      else {
+        const t = HX.$('#btnTheme');
+        if (t) t.click();
+      }
     });
     const zoomBtn = HX.$('#emuBtnZoom');
-    if (zoomBtn) zoomBtn.addEventListener('click', () => {
-      const z = HX.$('#btnZoom');
-      if (z) z.click();
+    if (zoomBtn) zoomBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (HX.themes && typeof HX.themes.toggleZoomPopover === 'function') HX.themes.toggleZoomPopover(zoomBtn);
+      else {
+        const z = HX.$('#btnZoom');
+        if (z) z.click();
+      }
     });
     const zoomVal = HX.$('#emuZoomVal');
     const srcZoom = HX.$('#btnZoomVal');
@@ -1104,12 +1112,34 @@
   const repositionOpenTopMenus = () => {
     topMenus.forEach((m) => { if (m && m.pop && !m.pop.hidden) positionTopMenu(m); });
   };
+  /* Menus fill in after they open (File ▾ recent sets, View ▾ checks, Assistant ▾ LLM list, Song Key ▾ tuning
+     rows from other modules). Placing them only once, before that, let wider content spill past the right edge
+     of the window: watch each menu's content and place it again (once per frame) whenever it changes while open. */
+  const refitTopMenuSoon = (m) => {
+    if (!m || !m.pop || m.pop.hidden || m._refitRaf) return;
+    const run = () => { m._refitRaf = 0; if (!m.pop.hidden) positionTopMenu(m); };
+    if (typeof requestAnimationFrame === 'function') m._refitRaf = requestAnimationFrame(run);
+    else run();
+  };
+  const watchTopMenuContent = (m) => {
+    if (!m || !m.pop || m._contentObs || typeof MutationObserver !== 'function') return;
+    m._contentObs = new MutationObserver(() => refitTopMenuSoon(m));
+    m._contentObs.observe(m.pop, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
+  };
   const openTopMenu = (m) => {
     closeAllTopMenus(m.pop);
     m.pop.hidden = false;
     m.btn.setAttribute('aria-expanded', 'true');
+    watchTopMenuContent(m);
     positionTopMenu(m);
-    if (m.onOpen) m.onOpen();
+    if (m.pop.hidden || !m.onOpen) return;
+    let res = null;
+    try { res = m.onOpen(); } catch (e) { if (typeof console !== 'undefined') console.warn('top menu onOpen failed', e); }
+    /* Re-clamp right after synchronous population, then again once async population (e.g. File ▾ recents) settles. */
+    if (!m.pop.hidden) positionTopMenu(m);
+    if (res && typeof res.then === 'function') {
+      res.then(() => refitTopMenuSoon(m), () => refitTopMenuSoon(m));
+    }
   };
   topMenus.forEach((m) => {
     m.wrap = m.btn.closest('.top-menu');

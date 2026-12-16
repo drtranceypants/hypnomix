@@ -87,7 +87,7 @@ def preview(S, src):
 
 
 def crash_row(r):
-    return dict(id=r["id"], when=r.get("when", ""), where=r.get("where", ""), command=r.get("command", ""),
+    return dict(id=r.get("id", ""), when=r.get("when", ""), where=r.get("where", ""), command=r.get("command", ""),
                 exception=r.get("exception", ""), message=r.get("message", ""), state=r.get("state", "new"),
                 earlier=_earlier(r))
 
@@ -95,7 +95,7 @@ def crash_row(r):
 def _earlier(r):
     try:
         t = calendar.timegm(time.strptime(r.get("when", ""), "%Y-%m-%dT%H:%M:%SZ"))
-    except (ValueError, OverflowError):
+    except (ValueError, TypeError, OverflowError):       # TypeError: a record whose "when" is not text (edited by hand)
         return False
     return t < STARTED - 1
 
@@ -104,12 +104,16 @@ def folder_view():
     d = R.crash_dir()
     n = size = 0
     try:
-        for p in d.iterdir():
-            if p.is_file():
-                n += 1
-                size += p.stat().st_size
+        listed = list(d.iterdir())
     except OSError:
-        pass
+        listed = []
+    for p in listed:
+        try:                                      # a record removed while it is counted never hides the rest
+            if p.is_file():
+                size += p.stat().st_size
+                n += 1
+        except OSError:
+            pass
     return dict(folder=R.home_short(str(d)), files=n, bytes=size, keeps=R.KEEP)
 
 
@@ -202,8 +206,9 @@ def own_bug(exc):
     if last is None:
         return False
     import hypnomix
-    pkg = os.path.dirname(os.path.abspath(hypnomix.__file__))
-    f = os.path.abspath(last.tb_frame.f_code.co_filename)
+    # normcase: on Windows the same folder can be spelt with other capitals (c:\ and C:\) in a traceback
+    pkg = os.path.normcase(os.path.dirname(os.path.abspath(hypnomix.__file__)))
+    f = os.path.normcase(os.path.abspath(last.tb_frame.f_code.co_filename))
     return f.startswith(pkg + os.sep) and os.path.basename(f) not in ("server.py", "reporting.py")
 
 

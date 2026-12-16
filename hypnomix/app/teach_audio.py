@@ -11,6 +11,7 @@ Route: GET /api/teach/hear?demo=ID&v=a  → a WAV. Renders are cached in ~/.hypn
 import io
 import math
 import os
+import threading
 import wave
 from functools import lru_cache
 from pathlib import Path
@@ -668,26 +669,53 @@ def wav(demo, variant):
         raise KeyError(variant)
     d = cache_dir()
     f = d / f"{demo}-{variant}-v{VERSION}.wav"
+    b = _cached(f)
+    if b is not None:
+        return b
+    with _RENDER_LOCK:                              # two clicks on one example render it once, not twice at the same time
+        b = _cached(f)
+        if b is not None:
+            return b
+        ys = render_all(demo)
+        out = None
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            d = None
+        for k, v in ys.items():
+            b = to_wav(v)
+            if k == variant:
+                out = b
+            if d is not None:
+                _write_whole(d / f"{demo}-{k}-v{VERSION}.wav", b)
+        return out
+
+
+_RENDER_LOCK = threading.Lock()
+
+
+def _cached(f):
+    """A cached example's bytes, or None when there is none or it is not a whole WAV (cut off by a crash or a full
+    disk): that one is made again instead of being played as silence for as long as the cache keeps it."""
     try:
-        return f.read_bytes()
+        b = f.read_bytes()
     except OSError:
-        pass
-    ys = render_all(demo)
-    out = None
+        return None
+    return b if len(b) > 44 and b[:4] == b"RIFF" and b[8:12] == b"WAVE" else None
+
+
+def _write_whole(f, b):
+    """The file appears whole or not at all (a temporary file swapped in), so a request that reads the cache while
+    another one is still writing it never plays half an example."""
+    tmp = f.with_name(f".{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
-        d.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(b)
+        os.replace(tmp, f)
     except OSError:
-        d = None
-    for k, v in ys.items():
-        b = to_wav(v)
-        if k == variant:
-            out = b
-        if d is not None:
-            try:
-                (d / f"{demo}-{k}-v{VERSION}.wav").write_bytes(b)
-            except OSError:
-                pass
-    return out
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
 
 
 def catalog(demo, listen=None):

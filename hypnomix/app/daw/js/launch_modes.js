@@ -108,8 +108,11 @@
   function repeatIntervalMs(trackId, slot) {
     const effQ = L.getEffectiveQuantize(trackId, slot);
     const meter = (S.session && (S.session.meter || S.session.timeSig)) || [4, 4];
-    const bpb = Math.max(1, (meter[0] || 4) * (4 / (meter[1] || 4)));
-    const bpm = (S.session && S.session.tempo > 0) ? S.session.tempo : 120;
+    const num = Number(meter[0]), den = Number(meter[1]);
+    // A malformed meter (string "6/8", 0, NaN) made bpb NaN and the repeat interval fall back silently;
+    // non-4/4 meters are in quarter-note beats (6/8 → 3, 7/8 → 3.5).
+    const bpb = Math.max(1, (Number.isFinite(num) && num > 0 ? num : 4) * (4 / (Number.isFinite(den) && den > 0 ? den : 4)));
+    const bpm = (S.session && Number.isFinite(Number(S.session.tempo)) && S.session.tempo > 0) ? Number(S.session.tempo) : 120;
     return Math.max(60, Math.round((L.quantizeToBeats(effQ === 'none' ? 'sixteenth' : effQ, bpb) * 60000) / bpm));
   }
 
@@ -304,6 +307,15 @@
   L.releaseAllHeldSlots = function () {
     const entries = Array.from(heldSlots.values());
     for (let i = 0; i < entries.length; i++) L.triggerSlotUp(entries[i].trackId, entries[i].slot, { source: entries[i].source });
+  };
+
+  /* Pointer-only release: a pointercancel / lostpointercapture anywhere (e.g. finishing a fader drag) used to
+     release EVERY held slot, cutting off Gate/Repeat clips held from the keyboard, Key Map or MIDI. */
+  L.releaseHeldPointerSlots = function () {
+    const entries = Array.from(heldSlots.values());
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].source === 'mouse') L.triggerSlotUp(entries[i].trackId, entries[i].slot, { source: entries[i].source });
+    }
   };
 
   /* ── Pointer-identity click suppression (no 1.5 s timer — fixes F-04) ── */
@@ -556,11 +568,11 @@
   /* Global release listeners (fixes F-03: Mouse, Keyboard, Key Map & MIDI all release on focus/visibility loss) */
   if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
     window.addEventListener('blur', L.releaseAllHeldSlots, true);
-    window.addEventListener('pointercancel', L.releaseAllHeldSlots, true);
+    window.addEventListener('pointercancel', L.releaseHeldPointerSlots, true);
   }
   if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', () => { if (document.hidden) L.releaseAllHeldSlots(); });
-    document.addEventListener('lostpointercapture', L.releaseAllHeldSlots, true);
+    document.addEventListener('lostpointercapture', L.releaseHeldPointerSlots, true);
     document.addEventListener('keydown', L.handleGlobalKeyDown, true);
     document.addEventListener('keyup', L.handleGlobalKeyUp, true);
     document.addEventListener('pointerdown', handleSessionPointerDown, true);
@@ -569,6 +581,14 @@
   if (typeof HX.on === 'function') {
     HX.on('session', () => { L.releaseAllHeldSlots(); hydrateModeState(); });
     HX.on('live', hydrateModeState);
+    /* Transport stopped (playing → stopped): a held Repeat clip's interval kept re-firing launches, and each
+       engine launch calls ensureTransportRolling, so pressing Stop while holding a pad restarted playback. */
+    let wasPlaying = !!(HX.T && HX.T.playing);
+    HX.on('transport', () => {
+      const playing = !!(HX.T && HX.T.playing) || !!(HX.cues && HX.cues.rolling);
+      if (wasPlaying && !playing && heldSlots.size) L.releaseAllHeldSlots();
+      wasPlaying = playing;
+    });
     HX.on('cues-structure', () => { if (typeof queueMicrotask === 'function') queueMicrotask(() => L.enhanceCueProps()); else L.enhanceCueProps(); });
     HX.on('select', () => { if (typeof queueMicrotask === 'function') queueMicrotask(() => L.enhanceCueProps()); else L.enhanceCueProps(); });
   }

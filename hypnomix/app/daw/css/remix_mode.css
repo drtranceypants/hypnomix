@@ -64,7 +64,7 @@
   padding: 3px 9px;
   border-radius: 6px;
   background: var(--acc-bg);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   border: 1px solid var(--acc);
   white-space: nowrap;
 }
@@ -100,7 +100,7 @@
 }
 
 .rmx-meta-pill.ok {
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   border-color: var(--acc);
   background: var(--acc-bg);
 }
@@ -198,7 +198,7 @@
 .rmx-chip[aria-pressed="true"] {
   background: var(--acc-bg);
   border-color: var(--acc);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
 }
 
 .rmx-row-2 {
@@ -227,7 +227,7 @@
 .rmx-label-val {
   font-family: var(--mono);
   font-size: 11px;
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
 }
 
 .rmx-select {
@@ -372,8 +372,8 @@
 }
 
 .rmx-seg-btn.on {
-  background: var(--acc);
-  color: var(--bg0);
+  background: var(--hx-acc-fill, var(--acc));
+  color: var(--acc-ink, var(--bg0));
   border-color: var(--acc);
 }
 
@@ -440,8 +440,8 @@
   padding: 9px 14px;
   border-radius: 8px;
   border: 1px solid var(--acc);
-  background: var(--acc);
-  color: var(--bg0);
+  background: var(--hx-acc-fill, var(--acc));
+  color: var(--acc-ink, var(--bg0));
   font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;
@@ -648,7 +648,7 @@
 }
 
 .rmx-speed-btn.on .rmx-speed-name {
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
 }
 
 .rmx-speed-eta {
@@ -664,7 +664,7 @@
 
 .rmx-speed-btn.on .rmx-speed-eta {
   border-color: var(--acc);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
 }
 
 .rmx-speed-desc {
@@ -791,7 +791,7 @@
   text-overflow: ellipsis;
 }
 .rmx-track-name.generic {
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
 }
 .rmx-role-badge {
   font-size: 10.5px;
@@ -819,7 +819,7 @@
   cursor: pointer;
 }
 .rmx-ab-btn.on {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   border-color: var(--acc);
   color: var(--acc-ink, #140d02);
   font-weight: 700;

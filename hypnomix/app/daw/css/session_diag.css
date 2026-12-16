@@ -20,7 +20,7 @@
 }
 .hx-sd-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hx-sd-title { display: flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; }
-.hx-sd-ico { color: var(--acc); font-size: 14px; }
+.hx-sd-ico { color: var(--hx-acc-tx, var(--acc)); font-size: 14px; }
 .hx-sd-kbd {
   font-family: var(--mono);
   font-size: 11px;
@@ -42,8 +42,8 @@
 }
 .hx-sd-k { font-size: 10.5px; color: var(--tx2); text-transform: uppercase; letter-spacing: 0.04em; }
 .hx-sd-v { font-family: var(--mono); font-size: 13px; color: var(--tx0); }
-.hx-sd-v.ok { color: var(--ok); }
-.hx-sd-v.warn { color: var(--warn); }
+.hx-sd-v.ok { color: var(--hx-ok-tx, var(--ok)); }
+.hx-sd-v.warn { color: var(--hx-warn-tx, var(--warn)); }
 .hx-sd-actions {
   display: flex;
   align-items: center;
@@ -90,8 +90,8 @@
 .hx-sd-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .hx-sd-kind { font-family: var(--mono); font-size: 10.5px; color: var(--tx2); background: var(--bg3); padding: 1px 5px; border-radius: 4px; }
 .hx-sd-stat { font-family: var(--mono); font-size: 11px; color: var(--tx2); min-width: 48px; text-align: right; }
-.hx-sd-lat { font-family: var(--mono); font-size: 11px; color: var(--ok); min-width: 52px; text-align: right; }
-.hx-sd-lat.warn { color: var(--warn); font-weight: 700; }
+.hx-sd-lat { font-family: var(--mono); font-size: 11px; color: var(--hx-ok-tx, var(--ok)); min-width: 52px; text-align: right; }
+.hx-sd-lat.warn { color: var(--hx-warn-tx, var(--warn)); font-weight: 700; }
 .hx-sd-flag {
   font-family: var(--mono);
   font-size: 10.5px;
@@ -101,6 +101,6 @@
   background: var(--bg3);
   color: var(--tx1);
 }
-.hx-sd-flag.solo { color: var(--warn); }
-.hx-sd-flag.mute { color: var(--bad); }
-.hx-sd-flag.frz { color: var(--acc); }
+.hx-sd-flag.solo { color: var(--hx-warn-tx, var(--warn)); }
+.hx-sd-flag.mute { color: var(--hx-bad-tx, var(--bad)); }
+.hx-sd-flag.frz { color: var(--hx-acc-tx, var(--acc)); }

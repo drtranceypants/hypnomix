@@ -45,17 +45,30 @@
     return 'off';
   }
 
+  // A number from an engine reply or a dialog field, or null when it is
+  // missing, empty or not a real number.
+  function numOrNull(v) {
+    if (v == null || v === '' || typeof v === 'boolean') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  // Whole number held inside lo..hi, or null when there is no usable value.
+  function wholeIn(v, lo, hi) {
+    const n = numOrNull(v);
+    return n == null ? null : Math.max(lo, Math.min(hi, Math.round(n)));
+  }
+
   function normReadback(st) {
     const z = normZone(st);
-    const members = st && st.members != null ? Number(st.members) : null;
     const mb = st && (st.member_bend_range != null ? st.member_bend_range : st.memberBendRange);
     const gb = st && (st.global_bend_range != null ? st.global_bend_range : st.globalBendRange);
     return {
       zone: z,
       on: z !== 'off',
-      members: members,
-      member_bend_range: mb != null ? Number(mb) : null,
-      global_bend_range: gb != null ? Number(gb) : null,
+      members: st ? numOrNull(st.members) : null,
+      member_bend_range: numOrNull(mb),
+      global_bend_range: numOrNull(gb),
     };
   }
 
@@ -87,20 +100,50 @@
     }
   };
 
-  M.readAll = async function () {
+  // One sweep at a time. 'session' and 'live' events can arrive in bursts;
+  // a request that lands during a sweep runs once more after it, instead of
+  // starting a parallel read of every MIDI track.
+  let readAllJob = null;
+  let readAllAgain = false;
+  M.readAll = function () {
+    if (readAllJob) { readAllAgain = true; return readAllJob; }
+    readAllJob = (async () => {
+      try {
+        do {
+          readAllAgain = false;
+          await readAllNow();
+        } while (readAllAgain);
+      } finally {
+        readAllJob = null;
+        readAllAgain = false;
+      }
+    })();
+    return readAllJob;
+  };
+
+  async function readAllNow() {
     if (!M.available()) { M.state = {}; return; }
     const tracks = (S.session && S.session.tracks ? S.session.tracks : []).filter((t) => !t.isMaster && !t.isReturn && t.kind === 'midi');
     await Promise.all(tracks.map((t) => M.readTrack(t)));
+    // Forget tracks that are no longer in the session.
+    const live = new Set(tracks.map((t) => String(t.id)));
+    Object.keys(M.state).forEach((id) => { if (!live.has(String(id))) delete M.state[id]; });
     if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
-  };
+  }
 
   M.apply = async function (trackId, req) {
+    req = req || {};
     const zone = req.zone;
     const payload = { track_id: String(trackId), zone: zone };
     if (zone !== 'off') {
-      if (req.members != null && req.members !== '') payload.members = Number(req.members);
-      if (req.member_bend_range != null && req.member_bend_range !== '') payload.member_bend_range = Number(req.member_bend_range);
-      if (req.global_bend_range != null && req.global_bend_range !== '') payload.global_bend_range = Number(req.global_bend_range);
+      // MPE allows 1-15 member channels and bend ranges of 0-96 semitones;
+      // an empty or non-numeric field is left out so the engine keeps its own.
+      const members = wholeIn(req.members, 1, 15);
+      const memberBend = wholeIn(req.member_bend_range, 0, 96);
+      const globalBend = wholeIn(req.global_bend_range, 0, 96);
+      if (members != null) payload.members = members;
+      if (memberBend != null) payload.member_bend_range = memberBend;
+      if (globalBend != null) payload.global_bend_range = globalBend;
       if (req.clear_channel_filter === true) payload.clear_channel_filter = true;
     }
     try {
@@ -142,8 +185,12 @@
     return b;
   };
 
+  let closeOpenDialog = null;
+
   M.open = function (t) {
     if (!M.available() || !t) return null;
+    // Only one MPE dialog at a time.
+    if (closeOpenDialog) closeOpenDialog();
     M.loadPresets();
     const cur = M.state[t.id] || { zone: 'off', members: 15, member_bend_range: 48, global_bend_range: 2 };
     let zone = cur.zone || 'off';
@@ -204,9 +251,18 @@
     });
 
     zoneSel.onchange = () => { zone = zoneSel.value; chosenPreset = zone === 'off' ? 'off' : ''; syncFields(); };
-    memIn.oninput = () => { members = Number(memIn.value); chosenPreset = ''; syncFields(); };
-    mbIn.oninput = () => { memberBend = Number(mbIn.value); chosenPreset = ''; syncFields(); };
-    gbIn.oninput = () => { globalBend = Number(gbIn.value); chosenPreset = ''; syncFields(); };
+    // While typing, keep what the user typed (an empty field stays empty);
+    // the value is tidied into range when the field is left.
+    const markCustom = () => {
+      chosenPreset = '';
+      presetBtns.forEach((b) => b.classList.toggle('sel', b.dataset.preset === chosenPreset));
+    };
+    memIn.oninput = () => { members = memIn.value === '' ? '' : Number(memIn.value); markCustom(); };
+    mbIn.oninput = () => { memberBend = mbIn.value === '' ? '' : Number(mbIn.value); markCustom(); };
+    gbIn.oninput = () => { globalBend = gbIn.value === '' ? '' : Number(gbIn.value); markCustom(); };
+    memIn.onchange = () => { const v = wholeIn(members, 1, 15); members = v == null ? 15 : v; syncFields(); };
+    mbIn.onchange = () => { const v = wholeIn(memberBend, 0, 96); memberBend = v == null ? 48 : v; syncFields(); };
+    gbIn.onchange = () => { const v = wholeIn(globalBend, 0, 96); globalBend = v == null ? 2 : v; syncFields(); };
 
     const fields = h('div.mpe-fields', null,
       h('label', null, 'Zone', zoneSel),
@@ -215,6 +271,7 @@
       h('label', null, 'Global bend (0-96)', gbIn));
 
     function close() {
+      if (closeOpenDialog === close) closeOpenDialog = null;
       document.removeEventListener('keydown', onKey, true);
       ov.remove();
       if (prevFocus && prevFocus.focus) try { prevFocus.focus(); } catch (e) {}
@@ -233,10 +290,20 @@
       };
     }
 
+    let submitting = false;
     async function submit(clearFilter) {
+      if (submitting) return;
+      submitting = true;
       refusalBox.hidden = true;
       clearBtn.hidden = true;
-      const res = await M.apply(t.id, currentReq(clearFilter));
+      let res;
+      try {
+        res = await M.apply(t.id, currentReq(clearFilter));
+      } catch (e) {
+        res = { ok: false, channelFilter: false, error: (e && e.message) || 'could not set MPE' };
+      } finally {
+        submitting = false;
+      }
       if (res.ok) {
         close();
         return;
@@ -258,6 +325,7 @@
     syncFields();
     document.body.append(ov);
     document.addEventListener('keydown', onKey, true);
+    closeOpenDialog = close;
     applyBtn.focus();
     return ov;
   };

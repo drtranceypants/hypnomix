@@ -430,12 +430,22 @@ def _build_track(instrument: str, bars: int, root_pc: int, ivs: list[int], prog:
 
 
 def _detect_local_model(name: str, pkg: str) -> bool:
-    base = Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix").expanduser() / "models"
+    base = Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix")
+    try:
+        base = base.expanduser()
+    except RuntimeError:
+        pass  # "~name" for a user this computer does not have: use the path as written
+    base = base / "models"
     names = [name] if isinstance(name, str) else list(name)
     for n in names:
         models_dir = base / n
-        if models_dir.exists() and any(models_dir.iterdir()):
-            return True
+        try:
+            # A plain file with the model's name, or a folder that cannot be
+            # read, means "not installed": it must not crash the status check.
+            if models_dir.is_dir() and any(models_dir.iterdir()):
+                return True
+        except OSError:
+            continue
     try:
         return importlib.util.find_spec(pkg) is not None
     except Exception:

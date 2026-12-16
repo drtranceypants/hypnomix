@@ -88,12 +88,12 @@
 
 .hx-gs-pill.hot {
   border-color: var(--bad, #ef4444);
-  color: var(--bad, #ef4444);
+  color: var(--hx-bad-tx, var(--bad, #ef4444));
 }
 
 .hx-gs-pill.ok {
   border-color: var(--ok, #22c55e);
-  color: var(--ok, #22c55e);
+  color: var(--hx-ok-tx, var(--ok, #22c55e));
 }
 
 .hx-gs-targets {
@@ -114,7 +114,7 @@
 }
 
 .hx-gs-tbtn.on {
-  background: var(--acc, #e6a640);
+  background: var(--hx-acc-fill, var(--acc, #e6a640));
   border-color: var(--acc, #e6a640);
   color: var(--acc-ink, #140d02);
 }

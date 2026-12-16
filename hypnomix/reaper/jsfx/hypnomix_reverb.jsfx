@@ -255,6 +255,8 @@ first ? (
 
 @sample
 xl = spl0; xr = spl1;
+// a NaN, Inf or runaway sample from upstream counts as silence, so it never gets into the feedback buffers
+!(abs(xl) < 1000000) ? (xl = 0); !(abs(xr) < 1000000) ? (xr = 0);
 // the pre-delay (it glides when the slider moves)
 pdl[pwi] = xl; pdr[pwi] = xr;
 pdd = (pd_tgt - pd_cur) * lcf;

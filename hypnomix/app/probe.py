@@ -661,8 +661,12 @@ def read_cards(set_path, cards_file=None):
     out["signature"] = signature(names)
     cf = Path(cards_file) if cards_file else Path(os.environ.get("HYPNOMIX_APP_HOME", "~/Documents/Hypnomix")).expanduser() / "cards.json"
     if cf.exists():
-        card = json.loads(cf.read_text(encoding="utf-8")).get(out["signature"], {})
-        if card.get("chords"):
+        try:                                # the cards file is a convenience: one that can't be read never stops the set being read
+            cards = json.loads(cf.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cards = {}
+        card = cards.get(out["signature"], {}) if isinstance(cards, dict) else {}
+        if isinstance(card, dict) and card.get("chords"):
             out["song"]["chords"] = card["chords"]
     s = out["song"]
     if s.get("key") and s["key"] != "not set":
@@ -699,7 +703,9 @@ class Hub:
     def on_meta(self, tid, name, main, sig, params, chords=""):
         try:
             pr = json.loads(params) if params else {}
-        except ValueError:
+        except (ValueError, TypeError):
+            pr = {}
+        if not isinstance(pr, dict):      # song_card() and status() read it as a dict
             pr = {}
         with self.lock:
             self.meta[int(tid)] = dict(name=str(name), main=bool(main), sig=str(sig), params=pr, chords=str(chords), at=time.time())
@@ -733,8 +739,17 @@ class Hub:
         from pythonosc.dispatcher import Dispatcher
         from pythonosc.osc_server import ThreadingOSCUDPServer
         d = Dispatcher()
-        d.map("/hm/probe", lambda addr, *a: self.on_block(*a))
-        d.map("/hm/meta", lambda addr, *a: self.on_meta(*a))
+        def guarded(fn):
+            # Anything on this computer can send to the port: a packet with too few values or the wrong kind is
+            # dropped, not printed as a traceback from the receiving thread for every packet.
+            def handler(addr, *a):
+                try:
+                    fn(*a)
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            return handler
+        d.map("/hm/probe", guarded(self.on_block))
+        d.map("/hm/meta", guarded(self.on_meta))
         try:
             self.server = ThreadingOSCUDPServer(("127.0.0.1", port), d)
         except OSError as e:
@@ -753,7 +768,7 @@ class Hub:
         out = []
         with self.lock:
             for tid, t in self.tracks.items():
-                bl = [b for b in t["blocks"] if now - b[0] < window_s]
+                bl = _recent(t["blocks"], now - window_s)
                 last = t["blocks"][-1][0] if t["blocks"] else 0
                 row = dict(id=tid, name=t["name"], main=t["main"], live=now - last < 1.5, seen=round(now - last, 1),
                            card=self.meta.get(tid, {}).get("params", {}))
@@ -776,11 +791,27 @@ class Hub:
             cap, self.capture = self.capture, None
         if cap is None:
             raise RuntimeError("not recording")
-        cap.update(ended=time.time(), song=song, card=self.song_card())
-        out_dir = Path(out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        f = out_dir / f"capture-{time.strftime('%Y%m%d-%H%M%S')}{('-' + safe(cap['label'])) if cap['label'] else ''}.json"
-        f.write_text(json.dumps(cap), encoding="utf-8")
+        try:
+            cap.update(ended=time.time(), song=song, card=self.song_card())
+            out_dir = Path(out_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            f = out_dir / f"capture-{time.strftime('%Y%m%d-%H%M%S')}{('-' + safe(cap['label'])) if cap['label'] else ''}.json"
+            tmp = f.with_name(f".{f.name}.{os.getpid()}.tmp")
+            try:                              # whole or not at all: a full disk never leaves a cut-off capture behind
+                tmp.write_text(json.dumps(cap), encoding="utf-8")
+                os.replace(tmp, f)
+            finally:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+        except Exception:
+            # The take could not be written (a full disk, a folder that is gone): it is kept as the recording in
+            # progress, so the person can free space and press Stop again instead of losing what was played.
+            with self.lock:
+                if self.capture is None:
+                    self.capture = cap
+            raise
         return f
 
     def last_main(self, since):
@@ -788,8 +819,21 @@ class Hub:
         with self.lock:
             for t in self.tracks.values():
                 if t["main"]:
-                    return [b for b in t["blocks"] if b[0] >= since and b[2]]
+                    return [b for b in _recent(t["blocks"], since, inclusive=True) if b[2]]
         return []
+
+
+def _recent(blocks, since, inclusive=False):
+    """The blocks newer than wall-clock `since`, oldest first, read from the newest end: an hour of blocks is kept per
+    track (36,000 of them), and the page asks for the last three seconds of every track, every second, under the Hub's
+    lock. Walking the whole hour each time held the probes' own packets up."""
+    out = []
+    for b in reversed(blocks):
+        if b[0] < since or (b[0] == since and not inclusive):
+            break
+        out.append(b)
+    out.reverse()
+    return out
 
 
 def safe(s):

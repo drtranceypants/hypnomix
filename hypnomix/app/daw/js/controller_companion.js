@@ -1284,12 +1284,23 @@
     }
   }
 
+  /* MIDI inputs that already have our listener. The browser reports every plug, unplug and port open as a
+     "state change", and the input objects stay the same ones: without this, each report added one more
+     listener to every input, so one knob turn was handled many times over (values jumped, toggles flipped back). */
+  const webMidiBoundInputs = (typeof WeakSet === 'function') ? new WeakSet() : null;
+  let webMidiRefusedAt = 0;
+
   function attachWebMidiListener() {
     if (st.webMidiBound) return;
+    /* no Web MIDI here (Safari, the Mac app's window): hardware is reached through the app instead */
     if (typeof navigator === 'undefined' || typeof navigator.requestMIDIAccess !== 'function') return;
+    /* access was refused a moment ago: do not ask again on every redraw, but allow another try later */
+    if (webMidiRefusedAt && (Date.now() - webMidiRefusedAt) < 60000) return;
     st.webMidiBound = true;
+    const refused = () => { st.webMidiBound = false; webMidiRefusedAt = Date.now(); };
     try {
       navigator.requestMIDIAccess({ sysex: false }).then((access) => {
+        webMidiRefusedAt = 0;
         const bindInputs = () => {
           const found = [];
           access.inputs.forEach((input) => {
@@ -1298,13 +1309,20 @@
             const kind = low.includes('port 3') ? 'ext_port' : (low.includes('push') ? 'push' : 'external');
             found.push({ name, connected: input.state !== 'disconnected', kind });
             if (kind === 'external' || kind === 'ext_port') {
+              if (webMidiBoundInputs) {
+                if (webMidiBoundInputs.has(input)) return;
+                webMidiBoundInputs.add(input);
+              } else {
+                if (input.__hxCcBound) return;
+                try { input.__hxCcBound = true; } catch (_) {}
+              }
               input.addEventListener('midimessage', (evt) => {
                 const d = evt && evt.data;
                 if (!d || d.length < 3) return;
                 const status = d[0] & 0xf0;
                 const ch = d[0] & 0x0f;
                 if (status === 0xb0) {
-                  handleIncomingExternalCc(d[1], ch, d[2], name);
+                  try { handleIncomingExternalCc(d[1], ch, d[2], name); } catch (_) {}
                 }
               });
             }
@@ -1319,9 +1337,60 @@
           }
         };
         bindInputs();
-        access.onstatechange = bindInputs;
-      }).catch(() => {});
-    } catch (_) {}
+        access.onstatechange = () => {
+          try { bindInputs(); } catch (_) {}
+          /* something was plugged in or unplugged: look for a controller now instead of at the next check */
+          checkHardwarePresence(true);
+        };
+      }).catch(refused);
+    } catch (_) {
+      refused();
+    }
+  }
+
+  /* ── Hardware presence check (the Controllers button, with no control surface on screen) ──
+     With a controller connected the app is asked every few seconds, to notice an unplug. With none, the
+     checks spread out (and stop altogether outside the desktop app, where no hardware can be reached), so an
+     idle song sends next to nothing. Coming back to the window, opening the menu or a MIDI plug/unplug
+     checks at once. */
+  let presenceInFlight = false;
+  let presenceSkip = 0;
+  let presenceMisses = 0;
+
+  function inDesktopApp() {
+    return !!(root.HX_TOKEN && !/^__/.test(root.HX_TOKEN));
+  }
+
+  function checkHardwarePresence(now) {
+    if (now) { presenceSkip = 0; }
+    if (presenceInFlight) return;
+    presenceInFlight = true;
+    apiGet('/api/daw/push/status?since=0').then((res) => {
+      presenceInFlight = false;
+      if (res) { try { ingestStatus(res); } catch (_) {} }
+      /* a controller has (re)appeared: wake the display bridge, which stops all its timers while none is connected */
+      if (res && res.display && res.display.connected && HX.push3 && typeof HX.push3.ingestStatus === 'function'
+        && typeof HX.push3.isLoopRunning === 'function' && !HX.push3.isLoopRunning()) {
+        try { HX.push3.ingestStatus(res); } catch (_) {}
+      }
+      if (res && st.hardwareConnected) {
+        presenceMisses = 0;
+        presenceSkip = 0;
+      } else {
+        /* nothing connected: every 8 s, then every 16 s; the app did not answer: out to about a minute */
+        presenceMisses = Math.min(presenceMisses + 1, res ? 2 : 4);
+        presenceSkip = (1 << presenceMisses) - 1;
+      }
+    }, () => { presenceInFlight = false; });
+  }
+
+  function presencePollTick() {
+    if (st.mounted) return;
+    if (HX.push3 && typeof HX.push3.isOpen === 'function' && HX.push3.isOpen()) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!inDesktopApp()) return;
+    if (presenceSkip > 0) { presenceSkip--; return; }
+    checkHardwarePresence(false);
   }
 
   /* ── External Knob Box Target Resolution & Parameter Editing ── */
@@ -5263,19 +5332,22 @@
     const domIntervalMs = (st.mode === 'visualizer' || st.mode === 'looper') ? 66 : 140;
     if (now - lastSurfaceDomTickMs >= domIntervalMs) {
       lastSurfaceDomTickMs = now;
-      syncFromPush3Bridge();
-      const ctrl = CONTROLLERS[st.selectedController] || CONTROLLERS.push3;
-      if (ctrl.layout === 'push') {
-        if (!st.attachedCanvas || st.attachedCanvas !== ui.canvasEl) {
-          renderCanvasNow();
+      /* one failed redraw must not stop the surface for good: skip this frame and draw the next one */
+      try {
+        syncFromPush3Bridge();
+        const ctrl = CONTROLLERS[st.selectedController] || CONTROLLERS.push3;
+        if (ctrl.layout === 'push') {
+          if (!st.attachedCanvas || st.attachedCanvas !== ui.canvasEl) {
+            renderCanvasNow();
+          }
+          renderPadMatrix();
+          syncPhysicalButtonLeds();
+          if (st.mode === 'looper') syncQuickLooperUI();
+        } else if (st.extLastFlashMs && (Date.now() - st.extLastFlashMs) > 950) {
+          st.extLastFlashMs = 0;
+          syncExternalLearnPanelUI();
         }
-        renderPadMatrix();
-        syncPhysicalButtonLeds();
-        if (st.mode === 'looper') syncQuickLooperUI();
-      } else if (st.extLastFlashMs && (Date.now() - st.extLastFlashMs) > 950) {
-        st.extLastFlashMs = 0;
-        syncExternalLearnPanelUI();
-      }
+      } catch (_) {}
     }
 
     if (typeof root.requestAnimationFrame === 'function') {
@@ -5283,6 +5355,7 @@
     }
   }
 
+  let surfacePollInFlight = false;
   function startSurfaceLoops() {
     if (st.rafId == null && typeof root.requestAnimationFrame === 'function') {
       st.rafId = root.requestAnimationFrame(animationTick);
@@ -5301,9 +5374,13 @@
           syncConnectionBadgeUI();
           return;
         }
+        /* a slow answer must not pile up requests: wait for the last one before asking again */
+        if (surfacePollInFlight) return;
+        surfacePollInFlight = true;
         apiGet('/api/daw/push/status?since=' + st.eventSeq).then((res) => {
+          surfacePollInFlight = false;
           if (res) ingestStatus(res);
-        });
+        }, () => { surfacePollInFlight = false; });
       }, SURFACE_POLL_MS);
     }
   }
@@ -5903,6 +5980,10 @@
     if (typeof root.removeEventListener === 'function' && menu.onResize) {
       root.removeEventListener('resize', menu.onResize);
     }
+    if (typeof root.removeEventListener === 'function' && menu.onWinFocus) {
+      root.removeEventListener('focus', menu.onWinFocus);
+    }
+    menu.onWinFocus = null;
     if (menu.unsubPushStatus) {
       try { menu.unsubPushStatus(); } catch (_) {}
       menu.unsubPushStatus = null;
@@ -6005,15 +6086,15 @@
       if (res) ingestStatus(res);
     });
     if (!st.menuPollTimer) {
-      st.menuPollTimer = setInterval(() => {
-        if (st.mounted) return;
-        if (HX.push3 && typeof HX.push3.isOpen === 'function' && HX.push3.isOpen()) return;
-        if (typeof document !== 'undefined' && document.hidden) return;
-        apiGet('/api/daw/push/status?since=0').then((res) => {
-          if (res) ingestStatus(res);
-        });
-      }, MENU_POLL_MS);
+      st.menuPollTimer = setInterval(presencePollTick, MENU_POLL_MS);
     }
+    /* back at the window (a controller may have been plugged in meanwhile): look right away */
+    menu.onWinFocus = () => {
+      if (st.mounted || !inDesktopApp()) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      checkHardwarePresence(true);
+    };
+    if (typeof root.addEventListener === 'function') root.addEventListener('focus', menu.onWinFocus);
 
     return {
       open: openMenu,

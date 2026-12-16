@@ -19,25 +19,39 @@ BANDS = [("sub", 20, 60), ("bass", 60, 250), ("lowmid", 250, 500), ("mid", 500, 
 def analyse(path, hz):
     from hypnomix.core import dsp
     y, sr = dsp.load(path)
-    mono = y.mean(axis=1)
-    peak = float(np.max(np.abs(y))) if len(y) else 0.0
+    n_in = len(y)
+    peak = float(max(y.max(), -y.min())) if len(y) else 0.0     # no song-length |y| copy
     if peak < 1e-6:
         return None  # silent stem
     try:
         import pyloudnorm as pyln
-        lufs = pyln.Meter(sr).integrated_loudness(y)
+        from hypnomix.ears.measure import _k_weighted_loudness
+        meter = pyln.Meter(sr)
+        if len(y) < meter.block_size * sr:
+            raise ValueError("shorter than one 400 ms loudness block")
+        # same gating as pyloudnorm, filtered a stretch at a time: 20+ long stems no longer need GBs each
+        lufs = float(_k_weighted_loudness(y, sr, meter, len(y), len(y))[0])
     except Exception:
         lufs = float("-inf")
-    n = 8192; hop = n
-    frames = np.lib.stride_tricks.sliding_window_view(mono, n)[::hop] * np.hanning(n) if len(mono) >= n else np.zeros((1, n))
-    spec = (np.abs(np.fft.rfft(frames, axis=1)) ** 2).sum(axis=0)
+    mono = y.mean(axis=1)
+    del y
+    n = 8192
+    if len(mono) < n:                                  # a short stem (a hit, a one-shot) is measured, not zeroed
+        mono = np.pad(mono, (0, n - len(mono)))
+    win = np.hanning(n)
+    nfr = (len(mono) - n) // n + 1
+    spec = np.zeros(n // 2 + 1)
+    rms_blocks = np.empty(nfr)
+    for i in range(0, nfr, 256):                       # 256 frames at a time: ~16 MB, not two copies of the stem
+        fr = mono[i * n:(min(nfr, i + 256)) * n].reshape(-1, n) * win
+        rms_blocks[i:i + len(fr)] = np.sqrt(np.square(fr).mean(axis=1))
+        spec += (np.abs(np.fft.rfft(fr, axis=1)) ** 2).sum(axis=0)
     f = np.fft.rfftfreq(n, 1 / sr)
     bands = {name: float(spec[(f >= lo) & (f < hi)].sum()) for name, lo, hi in BANDS}
     at_hz = float(spec[(f >= hz * 0.985) & (f <= hz * 1.015)].sum()) if hz else None
-    rms_blocks = np.sqrt((frames ** 2).mean(axis=1))
     active = float((rms_blocks > 10 ** (-50 / 20)).mean())
     return {"name": path.stem, "lufs": lufs, "peak_db": 20 * np.log10(peak), "active": active,
-            "bands": bands, "at_hz": at_hz, "sr": sr, "seconds": len(y) / sr}
+            "bands": bands, "at_hz": at_hz, "sr": sr, "seconds": n_in / sr}
 
 
 def main():
@@ -46,6 +60,8 @@ def main():
     ap.add_argument("--out"); ap.add_argument("--include-groups", action="store_true",
                                                help="Live also renders group tracks; they are skipped by default to avoid double counting")
     a = ap.parse_args()
+    if not Path(a.folder).is_dir():
+        sys.exit(f"hypnomix stems: no folder at {a.folder}")
     files = sorted(p for p in Path(a.folder).iterdir() if p.suffix.lower() in (".wav", ".aif", ".aiff"))
     from hypnomix.core import dsp
 
@@ -66,7 +82,8 @@ def main():
              "|---|---|---|---|" + "---|" * len(BANDS)]
     for r in sorted(rows, key=lambda r: -r["lufs"] if np.isfinite(r["lufs"]) else 99):
         shares = " | ".join(f"{100 * r['bands'][b] / tot[b]:.0f}" if not skip(r) else "–" for b, _, _ in BANDS)
-        lines.append(f"| {r['name']} | {r['lufs']:.1f} | {r['peak_db']:.1f} | {100 * r['active']:.0f}% | {shares} |")
+        lufs = f"{r['lufs']:.1f}" if np.isfinite(r["lufs"]) else "n/a"
+        lines.append(f"| {r['name']} | {lufs} | {r['peak_db']:.1f} | {100 * r['active']:.0f}% | {shares} |")
     if a.hz:
         tot_hz = sum(r["at_hz"] for r in use) or 1
         lines += ["", f"## Who owns {a.hz:g} Hz (±1.5%)", "", "| Stem | share |", "|---|---|"]

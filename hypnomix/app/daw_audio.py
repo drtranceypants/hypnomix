@@ -87,6 +87,7 @@ _TRANSPORT_LABELS = {
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 _DEVICE_CACHE_LOCK = threading.Lock()
+_DEVICE_ENUM_LOCK = threading.Lock()          # one enumeration at a time: callers arriving together share its answer
 _DEVICE_CACHE_AT: float = 0.0
 _DEVICE_CACHE_DATA: list[dict[str, Any]] | None = None
 
@@ -216,7 +217,12 @@ def _clean_device_name(value: Any, fallback: str) -> str:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:                         # a whole number too large for a float (JSON allows 1e999 digits)
+        return False
 
 
 def _coerce_int(value: Any) -> int | None:
@@ -243,7 +249,10 @@ def _coerce_float(value: Any) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        f = float(value)
+        try:
+            f = float(value)
+        except OverflowError:                     # an integer past float range: not a usable setting
+            return None
         return f if math.isfinite(f) else None
     if isinstance(value, str):
         s = value.strip()
@@ -726,33 +735,44 @@ def list_system_audio_devices(refresh: bool = False) -> list[dict[str, Any]]:
     if sys.platform != "darwin":
         return []
 
-    now = time.monotonic()
-    if not refresh:
+    def cached() -> list[dict[str, Any]] | None:
         with _DEVICE_CACHE_LOCK:
-            if _DEVICE_CACHE_DATA is not None and (now - _DEVICE_CACHE_AT) < DEVICE_CACHE_TTL:
+            if _DEVICE_CACHE_DATA is not None and (time.monotonic() - _DEVICE_CACHE_AT) < DEVICE_CACHE_TTL:
                 return [dict(d) for d in _DEVICE_CACHE_DATA]
+        return None
 
-    devices = _list_coreaudio_devices_fast() if subprocess.run is _REAL_SUBPROCESS_RUN else None
-    if devices is None:
-        try:
-            res = subprocess.run(
-                ["/usr/sbin/system_profiler", "SPAudioDataType", "-json"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=15,
-                stdin=subprocess.DEVNULL,
-            )
-            if res.returncode != 0:
-                return []
-            devices = _parse_system_profiler_audio(res.stdout)
-        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
-            return []
+    if not refresh:
+        hit = cached()
+        if hit is not None:
+            return hit
 
-    with _DEVICE_CACHE_LOCK:
-        _DEVICE_CACHE_AT = time.monotonic()
-        _DEVICE_CACHE_DATA = [dict(d) for d in devices]
+    # The fallback below can take seconds (up to its 15 s limit on a busy or older Mac). Callers that arrive while
+    # one enumeration runs wait for it and share its answer, and a failed one is remembered as "no devices" for the
+    # same few seconds: before, every caller started its own process, and a failure was asked again on every call.
+    with _DEVICE_ENUM_LOCK:
+        if not refresh:
+            hit = cached()
+            if hit is not None:
+                return hit
+        devices = _list_coreaudio_devices_fast() if subprocess.run is _REAL_SUBPROCESS_RUN else None
+        if devices is None:
+            try:
+                res = subprocess.run(
+                    ["/usr/sbin/system_profiler", "SPAudioDataType", "-json"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=15,
+                    stdin=subprocess.DEVNULL,
+                )
+                devices = _parse_system_profiler_audio(res.stdout) if res.returncode == 0 else []
+            except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+                devices = []
+
+        with _DEVICE_CACHE_LOCK:
+            _DEVICE_CACHE_AT = time.monotonic()
+            _DEVICE_CACHE_DATA = [dict(d) for d in devices]
 
     return [dict(d) for d in devices]
 
@@ -1079,6 +1099,7 @@ def ensure_coreaudio_output_bridge(device_name: str) -> str | None:
         except Exception:
             pass
 
+    to_release: list[Any] = []
     try:
         cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
         cf.CFStringCreateWithCString.restype = ctypes.c_void_p
@@ -1095,8 +1116,6 @@ def ensure_coreaudio_output_bridge(device_name: str) -> str | None:
         k_key_cb = ctypes.c_void_p.in_dll(cf, "kCFTypeDictionaryKeyCallBacks")
         k_val_cb = ctypes.c_void_p.in_dll(cf, "kCFTypeDictionaryValueCallBacks")
         k_arr_cb = ctypes.c_void_p.in_dll(cf, "kCFTypeArrayCallBacks")
-
-        to_release: list[Any] = []
 
         def _cfstr(s: str):
             p = cf.CFStringCreateWithCString(None, s.encode("utf-8"), 0x08000100)
@@ -1139,9 +1158,6 @@ def ensure_coreaudio_output_bridge(device_name: str) -> str | None:
         ca.AudioHardwareCreateAggregateDevice.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
         ca.AudioHardwareCreateAggregateDevice.restype = ctypes.c_int32
         err = ca.AudioHardwareCreateAggregateDevice(desc, ctypes.byref(agg_id))
-        for obj in reversed(to_release):
-            if obj:
-                cf.CFRelease(obj)
         if err != 0 or not agg_id.value:
             return None
         with _BRIDGE_LOCK:
@@ -1150,6 +1166,13 @@ def ensure_coreaudio_output_bridge(device_name: str) -> str | None:
         return bridge_name
     except Exception:
         return None
+    finally:                                              # also when a step above failed part-way (they used to leak)
+        for obj in reversed(to_release):
+            try:
+                if obj:
+                    cf.CFRelease(obj)
+            except Exception:
+                pass
 
 
 def device_native_sample_rate(

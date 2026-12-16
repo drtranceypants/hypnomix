@@ -13,24 +13,31 @@ When not yet installed, it reports exact local setup commands without crashing o
 from __future__ import annotations
 
 import datetime
+import math
 import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-import soundfile as sf
-
-from hypnomix.app import daw_render
 from hypnomix.core import tools
+
+# numpy, soundfile, scipy and daw_render (which pulls in pyloudnorm and
+# scipy.signal) are imported inside render_local_ai_audio_stem, and only once
+# a model has actually produced audio. Importing this module, and asking which
+# models are installed, stays instant.
 
 MODELS_ROOT = Path.home() / ".hypnomix" / "models"
 
+# Same value as daw_render.DEFAULT_SR, repeated here so the default needs no import.
+_DEFAULT_SR = 48000
+
+_VENV_PYTHON = ("Scripts", "python.exe") if sys.platform == "win32" else ("bin", "python")
+
 _ML_PYTHONS: tuple[str, ...] = (
     sys.executable,
-    str(Path.home() / "hypnomix/.venv-ml/bin/python"),
-    str(Path.home() / "hypnomix/.venv/bin/python"),
+    str(Path.home().joinpath("hypnomix", ".venv-ml", *_VENV_PYTHON)),
+    str(Path.home().joinpath("hypnomix", ".venv", *_VENV_PYTHON)),
 )
 
 LOCAL_AI_MODELS: list[dict[str, Any]] = [
@@ -103,16 +110,30 @@ def get_local_ai_audio_status() -> dict[str, Any]:
     """Inspect installed local AI audio packages & model weights on this machine."""
     models_out: list[dict[str, Any]] = []
     any_ready = False
+    # Several models share a package (two use transformers): ask each Python
+    # about each package once per status call, not once per model.
+    probed: dict[tuple[str, str], bool] = {}
+
+    def _has(py: str, pkg: str) -> bool:
+        key = (py, pkg)
+        if key not in probed:
+            probed[key] = _python_has_module(py, pkg)
+        return probed[key]
+
     for spec in LOCAL_AI_MODELS:
         found_py = None
-        for py in _ML_PYTHONS:
-            if _python_has_module(py, spec["pkg"]):
+        for py in dict.fromkeys(_ML_PYTHONS):
+            if _has(py, spec["pkg"]):
                 found_py = py
                 break
         weights_dir = None
         for d in spec["model_dirs"]:
             cand = MODELS_ROOT / d
-            if cand.is_dir():
+            try:
+                is_dir = cand.is_dir()
+            except OSError:
+                is_dir = False
+            if is_dir:
                 weights_dir = str(cand)
                 break
         ready = bool(found_py)
@@ -138,12 +159,54 @@ def get_local_ai_audio_status() -> dict[str, Any]:
     }
 
 
+def _first_number(*values: Any, default: float) -> float:
+    """First value that is a real, finite, positive number; else `default`."""
+    for raw in values:
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            val = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(val) and val > 0:
+            return val
+    return float(default)
+
+
+def _stderr_tail(raw: Any, limit: int = 400) -> str:
+    """Last non-empty lines of a child process's error output, as short text."""
+    if isinstance(raw, bytes):
+        text = raw.decode("utf-8", errors="replace")
+    else:
+        text = str(raw or "")
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return " | ".join(lines[-3:])[-limit:]
+
+
+def _finite_or_none(raw: Any, ndigits: int = 2) -> float | None:
+    """A level for the JSON reply: rounded, or None when silent (-inf) or NaN."""
+    try:
+        val = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return round(val, ndigits) if math.isfinite(val) else None
+
+
+def _remove_if_empty(path: Path) -> None:
+    try:
+        if path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
+    except OSError:
+        pass
+
+
 def build_conditioning_prompt(remix: dict[str, Any]) -> str:
     """Build a musically grounded conditioning prompt from the analyzed song blueprint."""
+    remix = remix if isinstance(remix, dict) else {}
     bp = remix.get("blueprint") if isinstance(remix.get("blueprint"), dict) else {}
     genre = str(remix.get("genre") or "dubstep")
     substyle = str(remix.get("substyle") or "melodic_chill").replace("_", " ")
-    bpm = round(float(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 140.0), 1)
+    bpm = round(_first_number(remix.get("target_bpm"), bp.get("target_bpm"), bp.get("bpm"), default=140.0), 1)
     root = str(bp.get("root") or "Bb")
     scale = str(bp.get("scale") or "Minor")
     chords = [str(c) for c in (bp.get("chords") or [])[:4] if c and c != "N.C."]
@@ -160,9 +223,16 @@ def render_local_ai_audio_stem(
     host_audio_path: str | None = None,
     model_id: str = "musicgen_melody",
     out_dir: str | None = None,
-    sr: int = daw_render.DEFAULT_SR,
+    sr: int | None = None,
 ) -> dict[str, Any]:
     """Run local audio-conditioned AI generation when installed, else return setup status cleanly."""
+    remix = remix if isinstance(remix, dict) else {}
+    try:
+        sr = int(sr) if sr else _DEFAULT_SR
+    except (TypeError, ValueError, OverflowError):
+        sr = _DEFAULT_SR
+    if sr < 8000 or sr > 384000:
+        sr = _DEFAULT_SR
     status = get_local_ai_audio_status()
     prompt = build_conditioning_prompt(remix)
     chosen = next((m for m in status["models"] if m["id"] == model_id and m["installed"]), None)
@@ -185,18 +255,46 @@ def render_local_ai_audio_stem(
 
     # Execute local MusicGen-Melody via HuggingFace transformers if selected
     py_exe = str(chosen["python"])
+    if chosen["id"] != "musicgen_melody":
+        # Nothing is generated for this model yet, so no output folder is made.
+        return {
+            "ok": False,
+            "experimental": True,
+            "model": chosen["id"],
+            "prompt": prompt,
+            "message": f"{chosen['name']} CLI bridge ready; download weights into {MODELS_ROOT} to run offline.",
+        }
+
     if out_dir:
-        stem_dir = Path(str(out_dir)).expanduser()
+        stem_dir = Path(str(out_dir))
+        try:
+            stem_dir = stem_dir.expanduser()
+        except RuntimeError:
+            pass  # "~name" for a user this computer does not have: use the path as written
     else:
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         stem_dir = Path.home() / "Documents" / "HypnoMix" / "remix_stems" / f"ai_local_{chosen['id']}_{ts}"
-    stem_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        stem_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        return {
+            "ok": False,
+            "experimental": True,
+            "model": chosen["id"],
+            "prompt": prompt,
+            "error": f"Could not create the output folder {stem_dir}: {e}",
+        }
     raw_wav = stem_dir / "01_local_ai_raw.wav"
     final_wav = stem_dir / "01_local_ai_accompaniment.wav"
+    # A raw file left by an earlier run must never be mistaken for this run's output.
+    try:
+        raw_wav.unlink()
+    except OSError:
+        pass
 
     bp = remix.get("blueprint") if isinstance(remix.get("blueprint"), dict) else {}
-    bpm = max(40.0, min(240.0, float(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 140.0)))
-    bars = max(4, min(32, int(remix.get("bars") or bp.get("bars") or 16)))
+    bpm = max(40.0, min(240.0, _first_number(remix.get("target_bpm"), bp.get("target_bpm"), bp.get("bpm"), default=140.0)))
+    bars = max(4, min(32, int(_first_number(remix.get("bars"), bp.get("bars"), default=16))))
     dur_sec = min(30.0, float(bars * 4) * 60.0 / bpm)
 
     if chosen["id"] == "musicgen_melody":
@@ -223,9 +321,35 @@ def render_local_ai_audio_stem(
             "audio = vals[0, 0].cpu().numpy()\n"
             f"sf.write({str(raw_wav)!r}, audio, model.config.audio_encoder.sampling_rate)\n"
         )
+        run_timeout = 300
         try:
-            subprocess.run([py_exe, "-c", code], check=True, timeout=300, capture_output=True, **tools.no_window_kwargs())
+            subprocess.run([py_exe, "-c", code], check=True, timeout=run_timeout, capture_output=True, **tools.no_window_kwargs())
+        except subprocess.TimeoutExpired:
+            _remove_if_empty(stem_dir)
+            return {
+                "ok": False,
+                "experimental": True,
+                "model": chosen["id"],
+                "prompt": prompt,
+                "error": (
+                    f"Local AI model run took longer than {run_timeout // 60} minutes and was stopped. "
+                    "The first run also downloads the model, so it can take a few tries."
+                ),
+            }
+        except subprocess.CalledProcessError as e:
+            # str(e) would repeat the whole generation script: report the
+            # model's own last error lines instead.
+            _remove_if_empty(stem_dir)
+            detail = _stderr_tail(e.stderr) or f"exit code {e.returncode}"
+            return {
+                "ok": False,
+                "experimental": True,
+                "model": chosen["id"],
+                "prompt": prompt,
+                "error": f"Local AI model run failed: {detail}",
+            }
         except Exception as e:
+            _remove_if_empty(stem_dir)
             return {
                 "ok": False,
                 "experimental": True,
@@ -233,39 +357,62 @@ def render_local_ai_audio_stem(
                 "prompt": prompt,
                 "error": f"Local AI model run failed: {e}",
             }
-    else:
-        return {
-            "ok": False,
-            "experimental": True,
-            "model": chosen["id"],
-            "prompt": prompt,
-            "message": f"{chosen['name']} CLI bridge ready; download weights into {MODELS_ROOT} to run offline.",
-        }
 
     if not raw_wav.exists():
+        _remove_if_empty(stem_dir)
         return {"ok": False, "experimental": True, "error": "Local AI model produced no audio file."}
 
+    # Audio exists: only now load the heavy audio libraries.
+    try:
+        import numpy as np
+        import soundfile as sf
+
+        from hypnomix.app import daw_render
+    except ImportError as e:
+        return {"ok": False, "experimental": True, "model": chosen["id"], "prompt": prompt,
+                "error": f"Audio libraries needed to finish the AI stem are missing: {e}"}
+
     # Finish AI output with our LUFS auto-blending, STFT vocal unmasking & <120 Hz M/S Bass-Mono!
-    y, in_sr = sf.read(str(raw_wav), dtype="float64", always_2d=True)
+    try:
+        y, in_sr = sf.read(str(raw_wav), dtype="float64", always_2d=True)
+    except Exception as e:
+        return {"ok": False, "experimental": True, "model": chosen["id"], "prompt": prompt,
+                "error": f"Local AI model wrote an audio file that could not be read: {e}"}
+    in_sr = int(in_sr or 0)
+    if y.shape[0] == 0 or in_sr <= 0:
+        return {"ok": False, "experimental": True, "model": chosen["id"], "prompt": prompt,
+                "error": "Local AI model produced an empty audio file."}
+    y = np.nan_to_num(y[:, :2], nan=0.0, posinf=0.0, neginf=0.0)
     if y.shape[1] == 1:
         y = np.repeat(y, 2, axis=1)
     if in_sr != sr:
         from scipy import signal
 
-        y = signal.resample(y, max(1, int(round(y.shape[0] * sr / in_sr))), axis=0)
+        g = math.gcd(int(sr), in_sr)
+        y = signal.resample_poly(y, int(sr) // g, in_sr // g, axis=0)
 
-    host_audio, host_lufs = daw_render._load_and_sum_host_audio(
-        host_audio_path=host_audio_path,
-        sr=sr,
-        target_len=y.shape[0],
-    )
-    blended = daw_render.auto_blend_stems(
-        raw_stems={"pad": y},
-        host_audio=host_audio,
-        host_lufs=host_lufs,
-        sr=sr,
-    )["pad"]
-    sf.write(str(final_wav), blended["audio"].astype(np.float32), sr, subtype="PCM_24")
+    try:
+        host_audio, host_lufs = daw_render._load_and_sum_host_audio(
+            host_audio_paths=None,
+            host_audio_path=host_audio_path,
+            sr=sr,
+            target_len=y.shape[0],
+        )
+        blended = daw_render.auto_blend_stems(
+            raw_stems={"pad": y},
+            host_audio=host_audio,
+            host_lufs=host_lufs,
+            sr=sr,
+        )["pad"]
+        out_audio = np.nan_to_num(np.asarray(blended["audio"], dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+        sf.write(str(final_wav), out_audio, sr, subtype="PCM_24")
+    except Exception as e:
+        return {"ok": False, "experimental": True, "model": chosen["id"], "prompt": prompt,
+                "stem_dir": str(stem_dir),
+                "error": f"The AI audio was made but could not be blended and saved: {e}"}
+    # A silent host song measures -inf LUFS: report that as None, never as an
+    # infinite number (not valid JSON).
+    host_lufs_out = _finite_or_none(host_lufs)
 
     return {
         "ok": True,
@@ -273,15 +420,15 @@ def render_local_ai_audio_stem(
         "render_engine": f"local_ai:{chosen['id']}",
         "prompt": prompt,
         "stem_dir": str(stem_dir),
-        "host_lufs": round(float(host_lufs), 2),
+        "host_lufs": host_lufs_out,
         "bass_mono_hz": daw_render.BASS_MONO_CROSSOVER_HZ,
         "stems": [{
             "id": "local_ai_accompaniment",
             "name": f"AI Audio ({chosen['name']})",
             "role": "pad",
             "path": str(final_wav),
-            "lufs": blended["lufs"],
-            "target_lufs": blended["target_lufs"],
-            "peak_dbfs": blended["peak_dbfs"],
+            "lufs": _finite_or_none(blended.get("lufs")),
+            "target_lufs": _finite_or_none(blended.get("target_lufs")),
+            "peak_dbfs": _finite_or_none(blended.get("peak_dbfs")),
         }],
     }

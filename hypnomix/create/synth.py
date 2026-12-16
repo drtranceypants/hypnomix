@@ -84,14 +84,18 @@ def _cached(key, make):
 
 def _resample(x, sr):
     """x was made at 44.1 kHz (mono or stereo, float): bring it to sr."""
+    sr = int(round(sr))                                    # 48000.0 from a file header must resample like 48000
     if sr == SR0:
         return np.asarray(x, np.float32)
     from scipy.signal import resample_poly
-    g = math.gcd(int(sr), SR0)
+    g = math.gcd(sr, SR0)
     return resample_poly(np.asarray(x, np.float64), sr // g, SR0 // g, axis=0).astype(np.float32)
 
 
 def _env(n, attack, release, sr):
+    n = int(n)
+    if n <= 0:                                             # nothing to shape (a zero-length note at a very low rate)
+        return np.zeros(0)
     a, r = max(1, int(attack * sr)), max(1, int(release * sr))
     e = np.ones(n)
     a, r = min(a, n // 2 or 1), min(r, n // 2 or 1)
@@ -251,6 +255,8 @@ def _add(out, x, i0, g):
 def _guard_whole(mix, sr, ceiling_db):
     """Turn the whole buffer down (one gain; nothing limited or clipped) if its true peak passes the ceiling."""
     from hypnomix.create import audio
+    if len(mix) and not np.all(np.isfinite(mix)):          # a NaN gain or level must never reach the file as NaN samples
+        np.nan_to_num(mix, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
     top = float(np.max(np.abs(mix))) if len(mix) else 0.0
     if top > 0.5:
         for _ in range(3):
@@ -348,6 +354,8 @@ def mix_over(song, sketch, sr, sketch_db=-6.0):
     mono; the result has the song's length and channel layout (stereo)."""
     from hypnomix.core import dsp
     from hypnomix.create import audio
+    if len(song) == 0:                                     # no song audio: nothing to play the sketch under
+        return np.zeros((0, 2), np.float32)
     s = dsp.stereo(np.asarray(song, np.float64).reshape(len(song), -1))
     k = audio.fit(audio.as_stereo(np.asarray(sketch, np.float64)), len(s))
     k, _ = audio.loudness_match(k, s, sr)

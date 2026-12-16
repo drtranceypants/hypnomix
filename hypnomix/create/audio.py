@@ -185,7 +185,7 @@ def as_mono(y):
 def fit(y, n):
     """Exactly n samples: trimmed, or padded with silence."""
     y = _2d(y)
-    n = int(n)
+    n = max(0, int(n))                                  # a negative length means no samples, never "all but the last few"
     if len(y) >= n:
         return y[:n]
     return np.concatenate([y, np.zeros((n - len(y), y.shape[1]), y.dtype)])
@@ -261,7 +261,7 @@ def place(buffer, segment, position_samples, fade_in=0, fade_out=0, gain=1.0):
 def _rms_gain_db(y, ref):
     ry = float(np.sqrt(np.mean(np.asarray(y, np.float64) ** 2)))
     rr = float(np.sqrt(np.mean(np.asarray(ref, np.float64) ** 2)))
-    if ry < 1e-9 or rr < 1e-9:
+    if not (ry >= 1e-9 and rr >= 1e-9) or not (math.isfinite(ry) and math.isfinite(rr)):   # silent, empty or NaN: leave it
         return 0.0
     return 20 * math.log10(rr / ry)
 
@@ -276,6 +276,8 @@ def loudness_match(y, ref, sr=44100, max_gain_db=24.0):
             g = 0.0 if ly <= -69.0 else _rms_gain_db(y2, r2)
         else:
             g = lr - ly
+    if not math.isfinite(g):                               # NaN in either signal: no gain rather than a NaN take
+        g = 0.0
     g = float(np.clip(g, -max_gain_db, max_gain_db))
     out = (y2 * (10 ** (g / 20.0))).astype(np.asarray(y).dtype if np.asarray(y).dtype.kind == "f" else np.float32)
     return (out.reshape(np.asarray(y).shape) if np.asarray(y).ndim == 1 else out), g
@@ -285,6 +287,8 @@ def true_peak_db(y, sr):
     """dBTP with 8x oversampling, worked in blocks (a block carries context on both sides so edges are not invented)."""
     from scipy.signal import resample_poly
     y2 = np.asarray(_2d(y), np.float64)
+    if y2.size and not np.all(np.isfinite(y2)):            # NaN/Inf would make the measurement NaN; read what is finite
+        y2 = np.nan_to_num(y2, nan=0.0, posinf=0.0, neginf=0.0)
     if not len(y2) or not np.any(y2):
         return -120.0
     top = float(np.max(np.abs(y2)))
@@ -368,16 +372,25 @@ def _rb_run(y, sr, args):
     with tempfile.TemporaryDirectory(prefix="hypnomix-create-") as td:
         fi, fo = Path(td) / "i.wav", Path(td) / "o.wav"
         sf.write(str(fi), np.asarray(y, np.float32), int(sr), subtype="FLOAT")
-        r = subprocess.run([rb, "-3", "-q"] + args + [str(fi), str(fo)], capture_output=True, text=True, encoding="utf-8")
-        if r.returncode != 0:                                  # an older Rubber Band without -3
-            r = subprocess.run([rb, "-q"] + args + [str(fi), str(fo)], capture_output=True, text=True, encoding="utf-8")
-        if r.returncode != 0:
+        # a stuck Rubber Band must not hang the command: allow generously for a slow machine, then use the built-in fallback
+        limit = 120.0 + 20.0 * len(y) / float(max(1, int(sr)))
+        try:
+            r = subprocess.run([rb, "-3", "-q"] + args + [str(fi), str(fo)], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=limit)
+            if r.returncode != 0:                              # an older Rubber Band without -3
+                r = subprocess.run([rb, "-q"] + args + [str(fi), str(fo)], capture_output=True, text=True, encoding="utf-8",
+                                   errors="replace", timeout=limit)
+        except (subprocess.TimeoutExpired, OSError):
+            return None
+        if r.returncode != 0 or not fo.is_file():
             return None
         return sf.read(str(fo), dtype="float32", always_2d=True)[0]
 
 
 def stretch_to(y, sr, seconds):
     y2 = _2d(y)
+    if not math.isfinite(float(seconds)) or not sr or sr <= 0:
+        raise CreateError(f"can't stretch audio to {seconds} seconds at {sr} Hz")
     n = max(1, int(round(float(seconds) * sr)))
     dtype = np.asarray(y).dtype if np.asarray(y).dtype.kind == "f" else np.float32
     if len(y2) == n:
@@ -471,6 +484,8 @@ def onset_slices(y, sr, min_ms=50.0, snap_ms=3.0):
 # ---------------------------------------------------------------- feedback loops
 def soft_limit(x, thresh=0.8, ceiling=1.0):
     x = np.asarray(x)
+    if x.dtype.kind == "f" and x.size and not np.all(np.isfinite(x)):   # NaN/Inf would pass straight through: silence them
+        x = np.nan_to_num(x, nan=0.0, posinf=ceiling, neginf=-ceiling)
     a = np.abs(x)
     over = a > thresh
     if not over.any():
@@ -505,12 +520,15 @@ def frac_read(buf, pos):
 
 def feedback_loop(x, sr, delay_s, feedback, loop_sos=None, cross=0.0, mod=None, length=None, max_tail_s=30.0):
     from scipy.signal import sosfilt
-    x = np.asarray(_2d(x), np.float64)
+    x = np.nan_to_num(np.asarray(_2d(x), np.float64), nan=0.0, posinf=0.0, neginf=0.0)
     n, ch = x.shape
     d = np.broadcast_to(np.atleast_1d(np.asarray(delay_s, np.float64)), (ch,)).copy() * sr
+    if not np.all(np.isfinite(d)):
+        raise CreateError("the delay time is not a number: give it in seconds or as a note value")
     if d.min() < MIN_DELAY:
         raise CreateError(f"a delay of {d.min() / sr * 1000:.2f} ms is too short for a feedback loop here (the shortest is "
                           f"{MIN_DELAY / sr * 1000:.2f} ms)")
+    feedback = float(feedback) if math.isfinite(float(feedback)) else 0.0     # NaN feedback would fill the loop with NaN
     g = float(min(max(feedback, 0.0), GAIN_CAP))
     info = {"feedback_used": g, "capped": bool(feedback > GAIN_CAP), "block": 0}
     if length is None:
@@ -523,7 +541,7 @@ def feedback_loop(x, sr, delay_s, feedback, loop_sos=None, cross=0.0, mod=None, 
     length = int(length)
     depth = 0.0
     if mod is not None:
-        mod = np.asarray(mod, np.float64)
+        mod = np.nan_to_num(np.asarray(mod, np.float64), nan=0.0, posinf=0.0, neginf=0.0)
         mod = mod.reshape(len(mod), -1)
         mod = np.pad(mod, ((0, max(0, length - len(mod))), (0, 0)))[:length]
         depth = float(np.max(np.abs(mod)))
@@ -559,7 +577,7 @@ def feedback_loop(x, sr, delay_s, feedback, loop_sos=None, cross=0.0, mod=None, 
 
 
 def allpass_loop(x, delay_samples, g):
-    x = np.asarray(_2d(x), np.float64)
+    x = np.nan_to_num(np.asarray(_2d(x), np.float64), nan=0.0, posinf=0.0, neginf=0.0)
     D = int(delay_samples)
     if D < 2:
         raise CreateError("an all-pass delay needs at least 2 samples")

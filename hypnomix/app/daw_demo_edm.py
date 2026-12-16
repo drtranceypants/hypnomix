@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import os
 import shutil
+import threading
 import types
 import uuid
 import xml.etree.ElementTree as ET
@@ -515,8 +516,8 @@ def _build_session(sess_dir: Path) -> Path:
         },
     ]
 
-    tmp = sess_dir.parent / f".{DEMO_NAME}.tmp-{os.getpid()}"
-    shutil.rmtree(tmp, ignore_errors=True)
+    # its own build folder (two builds in one app shared ".<name>.tmp-<pid>": one deleted the other's mid-write)
+    tmp = sess_dir.parent / f".{DEMO_NAME}.tmp-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     tmp.mkdir(parents=True, exist_ok=True)
     try:
         audio_dir = tmp / "interchange" / DEMO_NAME / "audiofiles"
@@ -634,18 +635,29 @@ def _build_session(sess_dir: Path) -> Path:
         AR.read(ardour_tmp)
         (tmp / ".edm-demo-version").write_text(DEMO_VERSION + "\n", encoding="utf-8")
 
-        shutil.rmtree(sess_dir, ignore_errors=True)
+        # the old copy is moved aside, not deleted, until the new one is in place: a move that fails puts it back
         sess_dir.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(tmp), str(sess_dir))
+        old = sess_dir.parent / f".{DEMO_NAME}.old-{uuid.uuid4().hex[:8]}"
+        had_old = sess_dir.exists()
+        if had_old:
+            os.replace(sess_dir, old)
+        try:
+            shutil.move(str(tmp), str(sess_dir))
+        except BaseException:
+            if had_old and not sess_dir.exists():
+                os.replace(old, sess_dir)
+            raise
+        if had_old:
+            shutil.rmtree(old, ignore_errors=True)
         return sess_dir / f"{DEMO_NAME}.ardour"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def ensure_edm_demo_session(out_root: Path | str | None = None) -> Path:
-    """Return path to cached `Midnight_Pulse_EDM.ardour`, generating it on first run."""
-    root = Path(out_root).expanduser() if out_root else _default_demo_root()
-    sess_dir = root / DEMO_NAME
+_BUILD_LOCK = threading.Lock()          # one build at a time: a second request waits, then finds the first one's session
+
+
+def _cached(sess_dir: Path) -> Path | None:
     ardour_file = sess_dir / f"{DEMO_NAME}.ardour"
     marker = sess_dir / ".edm-demo-version"
     audio_dir = sess_dir / "interchange" / DEMO_NAME / "audiofiles"
@@ -655,4 +667,16 @@ def ensure_edm_demo_session(out_root: Path | str | None = None) -> Path:
                 return ardour_file
         except OSError:
             pass
-    return _build_session(sess_dir)
+    return None
+
+
+def ensure_edm_demo_session(out_root: Path | str | None = None) -> Path:
+    """Return path to cached `Midnight_Pulse_EDM.ardour`, generating it on first run."""
+    root = Path(out_root).expanduser() if out_root else _default_demo_root()
+    sess_dir = root / DEMO_NAME
+    hit = _cached(sess_dir)
+    if hit is not None:
+        return hit
+    with _BUILD_LOCK:
+        hit = _cached(sess_dir)               # built by another request while this one waited
+        return hit if hit is not None else _build_session(sess_dir)

@@ -74,6 +74,33 @@ TIME_PAD_S = 0.15         # the quiet lead-in in front of a nudged note that is 
 FLAT_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
 
 
+RUBBERBAND_TIMEOUT_S = 600  # one clip through Rubber Band: far past any real render, but a hung run never holds the request
+
+
+def _real(v, what):
+    """`v` as a finite float; ValueError (a plain sentence) for text, True / False, NaN or infinity. A NaN cents or
+    level value passed every budget check (NaN > 25 is False) and rendered the whole clip as NaN."""
+    if isinstance(v, bool):
+        raise ValueError(f"{what} must be a number")
+    try:
+        f = float(v)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{what} must be a number") from None
+    if not math.isfinite(f):
+        raise ValueError(f"{what} must be a real number")
+    return f
+
+
+def _rubberband(args):
+    """Run the rubberband program (no console window on Windows, never longer than RUBBERBAND_TIMEOUT_S)."""
+    from hypnomix.core.tools import no_window_kwargs
+    try:
+        return subprocess.run(["rubberband", *args], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=RUBBERBAND_TIMEOUT_S, **no_window_kwargs())
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"Rubber Band did not finish in {RUBBERBAND_TIMEOUT_S // 60} minutes") from None
+
+
 # ------------------------------------------------------------------ reading
 def _load(path):
     from hypnomix.core import dsp
@@ -504,9 +531,9 @@ def validate_edits(edits, duration=None):
     prev_t0 = None
     for e in edits or ():
         try:
-            t0, t1 = float(e["t0"]), float(e["t1"])
+            t0, t1 = _real(e["t0"], "a start"), _real(e["t1"], "an end")
         except (KeyError, TypeError, ValueError):
-            raise ValueError("every edit needs a start and an end in seconds")
+            raise ValueError("every edit needs a start and an end in seconds") from None
         if t1 <= t0:
             raise ValueError(f"edit at {t0:.3f} s: it ends before it starts")
         if t1 - t0 < MIN_NOTE_S - 1e-9:
@@ -517,13 +544,13 @@ def validate_edits(edits, duration=None):
             raise ValueError(f"edit at {t0:.3f} s is out of order: list the notes from first to last")
         if prev_end is not None and t0 < prev_end - 0.001:
             raise ValueError(f"edit at {t0:.3f} s overlaps the note before it")
-        ms = float(e.get("nudge_ms", 0.0) or 0.0)
+        ms = _real(e.get("nudge_ms", 0.0) or 0.0, f"the nudge at {t0:.3f} s")
         if abs(ms) > MAX_NUDGE_MS + 1e-9:
             raise ValueError(f"edit at {t0:.3f} s moves the start {ms:.0f} ms; the most is {MAX_NUDGE_MS:.0f} ms")
         if ms:
             if t0 + ms / 1000.0 < -1e-9:
                 raise ValueError(f"edit at {t0:.3f} s: that nudge would start the note before the clip does")
-            nudge_plan(t0, t1, ms, max(prev_end or 0.0, float(e.get("guard_t", 0.0) or 0.0)))
+            nudge_plan(t0, t1, ms, max(prev_end or 0.0, _guard(e)))
         prev_t0, prev_end = t0, t1
     return True
 
@@ -534,11 +561,11 @@ def merge_touching(edits):
     out = []
     for e in edits or ():
         t0, t1, shift, gain = _edit_values(e)
-        ms = float(e.get("nudge_ms", 0.0) or 0.0)
+        ms = _real(e.get("nudge_ms", 0.0) or 0.0, "a nudge")
         if abs(ms) < MIN_NUDGE_MS:
             ms = 0.0
         cur = dict(t0=t0, t1=t1, shift_cents=shift, gain_db=gain, nudge_ms=ms,
-                   guard=max(out[-1]["t1"] if out else 0.0, float(e.get("guard_t", 0.0) or 0.0)))
+                   guard=max(out[-1]["t1"] if out else 0.0, _guard(e)))
         if out:
             p = out[-1]
             if abs(p["t1"] - t0) < 0.001 and p["shift_cents"] == shift and p["gain_db"] == gain and p["nudge_ms"] == 0.0 and ms == 0.0:
@@ -548,10 +575,22 @@ def merge_touching(edits):
     return out
 
 
+def _guard(e):
+    """Where a nudged note's lead-in must stop (the end of the note before), 0 when not given or not a real number."""
+    try:
+        return max(0.0, _real(e.get("guard_t", 0.0) or 0.0, "guard_t"))
+    except ValueError:
+        return 0.0
+
+
 def _edit_values(e):
-    shift = float(e.get("shift_cents", e.get("suggested_cents", 0.0)) or 0.0)
-    gain = float(e.get("gain_db", e.get("level_even_db", 0.0)) or 0.0)
-    return float(e["t0"]), float(e["t1"]), shift, gain
+    if not isinstance(e, dict):
+        raise ValueError("every edit must be an object with a start and an end in seconds")
+    if "t0" not in e or "t1" not in e:
+        raise ValueError("every edit needs a start and an end in seconds")
+    shift = _real(e.get("shift_cents", e.get("suggested_cents", 0.0)) or 0.0, "a pitch move (cents)")
+    gain = _real(e.get("gain_db", e.get("level_even_db", 0.0)) or 0.0, "a level change (dB)")
+    return _real(e["t0"], "a start"), _real(e["t1"], "an end"), shift, gain
 
 
 def _envelope(n, sr, i0, i1, ramp_s):
@@ -582,8 +621,7 @@ def _shift_rubberband(y, sr, curve_c):
         with open(pm, "w", encoding="utf-8") as f:
             for i in idx:
                 f.write(f"{i} {curve_c[i] / 100.0:.5f}\n")
-        r = subprocess.run(["rubberband", "-3", "-F", "-q", "--pitchmap", str(pm), str(fi), str(fo)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        r = _rubberband(["-3", "-F", "-q", "--pitchmap", str(pm), str(fi), str(fo)])
         if r.returncode != 0:
             raise RuntimeError(r.stderr[-300:])
         out, _ = sf.read(str(fo), dtype="float64", always_2d=True)
@@ -657,8 +695,7 @@ def _warp_segment(y, sr, a, b, onset, d):
                 with open(tm, "w", encoding="utf-8") as f:
                     for x, yv in ref:
                         f.write(f"{x} {yv}\n")
-                r = subprocess.run(["rubberband", "-3", "-F", "-q", "--timemap", str(tm), str(fi), str(fo)],
-                                   capture_output=True, text=True, encoding="utf-8", errors="replace")
+                r = _rubberband(["-3", "-F", "-q", "--timemap", str(tm), str(fi), str(fo)])
                 if r.returncode == 0:
                     o, _ = sf.read(str(fo), dtype="float64", always_2d=True)
                     if len(o) < n:
@@ -765,7 +802,8 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
             vals.append((e["t0"], e["t1"], e["shift_cents"], e["gain_db"], e["nudge_ms"], e["guard"]))
     cut_l = cut_r = False
     if span is not None:
-        a, b = max(0, int(float(span[0]) * sr)), min(len(y), int(float(span[1]) * sr))
+        s0, s1 = _real(span[0], "the start of the part to render"), _real(span[1], "the end of the part to render")
+        a, b = max(0, int(max(0.0, s0) * sr)), min(len(y), int(min(s1, len(y) / sr + 1.0) * sr))
         if b - a < 1:
             raise ValueError("the part to render is empty")
         cut_l, cut_r = a > 0, b < len(y)
@@ -826,13 +864,19 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
     import soundfile as sf
     from hypnomix.core.atomic import replace as atomic_replace
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.stem}.{os.getpid()}.tmp.wav")
-    sf.write(str(tmp), out, sr, subtype="FLOAT")
-    atomic_replace(tmp, dst)
+    tmp = dst.with_name(f".{dst.stem}.{os.getpid()}.{threading.get_ident()}.tmp.wav")
+    try:                                                     # a write that fails (disk full) leaves no stray .tmp.wav
+        sf.write(str(tmp), out, sr, subtype="FLOAT")
+        atomic_replace(tmp, dst)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
     vib_min_req = VIBRATO_KEEP_MIN_BIG if (allow_bigger and any(abs(s) > MAX_SHIFT_C for _, _, s, _ in pitch_edits)) else VIBRATO_KEEP_MIN
     report = {"out": str(dst), "engine": ("rubberband" if use_rb else "vocoder") if pitch_edits else ("timing" if timing else "gain"),
               "formants_kept": bool(use_rb) if pitch_edits else True, "edits_applied": len(vals), "nudged": len(timing), "nudge_dropped": dropped,
-              "span": None if span is None else [float(span[0]), float(span[1])],
+              "span": None if span is None else [s0, s1],
               "clicks": _clicks(y_orig, out, sr, edges), "notes": [], "vibrato_kept_min": None,
               "budget": {"max_shift_cents": cap, "max_nudge_ms": MAX_NUDGE_MS, "level_max_db": LEVEL_MAX_DB,
                          "vibrato_keep_min": vib_min_req}}
@@ -923,21 +967,25 @@ def preview(wav_path, edits, t0=None, t1=None, **kw):
 
 
 def _render_preview(wav_path, edits, t0=None, t1=None, **kw):
+    a0 = max(0.0, _real(t0 or 0.0, "t0"))
+    b0 = _real(t1, "t1") if t1 is not None else 1e9
     _sweep_previews()
     td = Path(tempfile.mkdtemp(prefix="hypnomix-tunealign-preview-"))
     out = td / "preview.wav"
-    if t0 is None and t1 is None:
-        return apply_note_edits(wav_path, out, edits, verify=False, **kw)
-    a0 = max(0.0, float(t0 or 0.0))
-    b0 = float(t1) if t1 is not None else 1e9
-    pa = max(0.0, a0 - PREVIEW_PAD_S)
-    rep = apply_note_edits(wav_path, out, edits, verify=False, span=(pa, b0 + PREVIEW_PAD_S), **kw)
-    import soundfile as sf
-    y, sr = sf.read(str(out), always_2d=True)
-    a = int(round((a0 - pa) * sr))
-    b = min(len(y), int(round((b0 - pa) * sr))) if t1 is not None else len(y)
-    sf.write(str(out), y[a:b], sr, subtype="FLOAT")
-    return rep
+    try:
+        if t0 is None and t1 is None:
+            return apply_note_edits(wav_path, out, edits, verify=False, **kw)
+        pa = max(0.0, a0 - PREVIEW_PAD_S)
+        rep = apply_note_edits(wav_path, out, edits, verify=False, span=(pa, b0 + PREVIEW_PAD_S), **kw)
+        import soundfile as sf
+        y, sr = sf.read(str(out), always_2d=True)
+        a = int(round((a0 - pa) * sr))
+        b = min(len(y), int(round((b0 - pa) * sr))) if t1 is not None else len(y)
+        sf.write(str(out), y[a:b], sr, subtype="FLOAT")
+        return rep
+    except BaseException:                    # a failed listen leaves no folder behind (the sweep only runs hourly)
+        shutil.rmtree(td, ignore_errors=True)
+        raise
 
 
 # ------------------------------------------------------------------ align to a guide
@@ -950,17 +998,27 @@ def guide_onsets(wav_path):
     return [round(float(t), 4) for t in on]
 
 
+def _finite_or_none(v):
+    try:
+        return _real(v, "a time")
+    except ValueError:
+        return None
+
+
 def align_suggestions(notes, guide, offset_s=0.0, near_s=ALIGN_NEAR_S, fraction=ALIGN_FRACTION):
     """Pull each note's start part of the way toward the nearest guide onset. notes: [{id, t0}] (seconds in the
     clip's file); guide: onset times in the guide's file; offset_s: add to a guide time to get clip-file time.
     Only onsets within 60 ms are pulled, halfway (never snapped onto the guide), at most 80 ms: nothing is
     quantised and a guide far away is ignored. -> [{id, nudge_ms, guide_t, diff_ms}]"""
-    g = np.asarray(sorted(float(t) + float(offset_s) for t in guide or ()), float)
+    off = _real(offset_s or 0.0, "offset_s")
+    g = np.asarray(sorted(t + off for t in (_finite_or_none(x) for x in guide or ()) if t is not None), float)
     out = []
     if not len(g):
         return out
     for nt in notes or ():
-        t0 = float(nt["t0"])
+        t0 = _finite_or_none(nt.get("t0")) if isinstance(nt, dict) else None
+        if t0 is None:                       # a note with no usable start is left alone, never an error
+            continue
         i = int(np.argmin(np.abs(g - t0)))
         diff = float(g[i] - t0)
         if abs(diff) > near_s or abs(diff) < 0.004:
@@ -996,7 +1054,9 @@ def _route_align(body):
     guide = body.get("guide_onsets")
     if guide is None:
         guide = guide_onsets(body["guide"])
-    sug = align_suggestions(body.get("notes") or [], guide, float(body.get("offset_s", 0.0) or 0.0))
+    if not isinstance(guide, (list, tuple)):
+        raise ValueError("guide_onsets must be a list of times in seconds")
+    sug = align_suggestions(body.get("notes") or [], guide, body.get("offset_s", 0.0) or 0.0)
     return {"suggestions": sug, "guide_onsets": len(guide), "near_ms": ALIGN_NEAR_S * 1000, "fraction": ALIGN_FRACTION}
 
 

@@ -25,12 +25,14 @@ import shutil
 from pathlib import Path
 
 from hypnomix import project as PJ
+from hypnomix.core import atomic as AT
 from hypnomix.project import rpp_edit as E
 
 
 def _kv(dec, f):
-    note = ((dec.get(f["id"]) or {}).get("note") or "")
-    return dict(x.split("=", 1) for x in note.replace(",", " ").split() if "=" in x)
+    d = dec.get(f["id"])            # an older decisions file holds the bare word ("approve"): no note, no settings
+    note = (d.get("note") if isinstance(d, dict) else "") or ""
+    return dict(x.split("=", 1) for x in str(note).replace(",", " ").split() if "=" in x)
 
 
 def apply_edits(p, items, dec, log, failed, skipped):
@@ -49,150 +51,167 @@ def apply_edits(p, items, dec, log, failed, skipped):
         items = [f for f in items if (f.get("edit") or {}).get("op") != "timing"]
     rank = {"sidechain": 0, "reacomp": 0, "edges": 0, "fade": 0, "cut": 1, "dip": 1, "stack": 2, "order": 3, "rename": 4,
             "colour": 5}                # colour copies last: after the reorder (which lists every scanned track) and renames
-    for f in sorted(items, key=lambda f: (rank.get(f.get("edit", {}).get("op"), 1), f["id"])):
-        ed = f.get("edit")
-        if not ed:
-            skipped.append((f, "no project edit recorded for this finding (manual)"))
-            continue
-        kv = _kv(dec, f)
-        if ed["op"] == "reacomp":            # a ReaComp on its own track (devices): four floats, the amount scales them
-            from hypnomix.workflow import devices_project as DP
-            from hypnomix.workflow import oversight as O
-            try:
-                log.append(DP.apply(p, f, ed, O.amount_of(dec.get(f["id"])) / 100.0))
-                done.append(f["id"])
-            except ValueError as e:
-                skipped.append((f, str(e)))
-            continue
-        if ed["op"] == "sidechain":
-            from hypnomix.workflow import sidechain_project as SCP
-            try:
-                log.append(SCP.apply(p, f, ed))
-                done.append(f["id"])
-            except ValueError as e:
-                skipped.append((f, str(e)))
-            continue
-        if ed["op"] == "masking":            # a bell cut on the track that gives way: a ReaEQ band, the amount scales the dB
-            from hypnomix.workflow import oversight as O
-            share = max(O.amount_of(dec.get(f["id"])), 1) / 100.0
-            tr = next((t for t in p.tracks if t.name == f["track"]), None)
-            if tr is None or tr.kind != "audio":
-                skipped.append((f, f"no audio track called '{f['track']}' in this project (renamed since the scan?)"))
-                continue
-            eq = f["eq"]
-            msg, why = E.add_reaeq_cut(tr, eq["freq"], eq["gain_db"] * share, eq["q"])
-            if msg:
-                log.append(f"- {f['id']}: {msg}" + (f" ({share * 100:.0f}% of the proposed cut)" if share < 1 else ""))
-                done.append(f["id"])
-            else:
-                skipped.append((f, why))
-            continue
-        if ed["op"] == "colour":
-            from hypnomix.session import colour as CO
-            prop = dict(ed, id=f["id"], part=getattr(p, "renamed", {}).get(ed["part"], ed["part"]))
-            tw = {}
-            if "amount" in kv:
-                try:
-                    am = float(kv["amount"])
-                except ValueError:
-                    am = None
-                if am is None or not 0.0 <= am <= 1.0:
-                    skipped.append((f, f"amount={kv['amount']} is not a number from 0 to 1"))
-                    continue
-                tw[f["id"]] = {"amount": am}
-            added, notes = CO.apply_to_rpp(p, [prop], {f["id"]}, tw)
-            if added:
-                p.added_tracks = list(getattr(p, "added_tracks", ())) + added
-                log += [f"- {n}" for n in notes]
-                done.append(f["id"])
-            else:
-                skipped.append((f, "; ".join(notes) or "colour track not added"))
-            continue
-        if ed["op"] == "stack":
-            n_ok = 0
-            for m in ed["moves"]:
-                hit = E.locate(p, m["item"])
-                dst = orig[m["dst"]] if m["dst"] < len(orig) else None
-                if hit is None or dst is None:
-                    skipped.append((f, f"an item at {m['item']['start']:.3f} s is no longer where the scan found it"))
-                    continue
-                E.move_item(hit[0], hit[1], dst, m.get("gain_db", 0.0))
-                p.moved = getattr(p, "moved", set()) | {m["item"].get("guid")}
-                log.append(f"- {f['id']}: item at {hit[1].start:.3f} s {hit[0].name} → {dst.name}"
-                           + (f" (item volume {m['gain_db']:+.1f} dB: same level in the mix)" if abs(m.get("gain_db", 0)) > 0.05 else ""))
-                n_ok += 1
-            if n_ok:
-                done.append(f["id"])
-            continue
-        if ed["op"] == "edges":
-            from hypnomix.workflow import edges_project as EP
-            ms = float(_kv(dec, f).get("fade-ms", 10))
-            log.append(f"- {f['id']}: {f['kind']} on {f['track']}")
-            log += EP.apply_edges(p, f, ms)
-            done.append(f["id"])
-            continue
-        if ed["op"] in ("order", "rename"):
-            try:
-                if ed["op"] == "order":
-                    E.reorder(p, ed["order"])
-                    log.append(f"- {f['id']}: tracks reordered: " + ", ".join(t.name for t in p.tracks))
-                else:
-                    t = orig[ed["index"]] if ed["index"] < len(orig) else None
-                    if t is None or t.name != f["old"]:
-                        skipped.append((f, f"track '{f['old']}' is not where the scan found it (renamed since?)"))
-                        continue
-                    from hypnomix.workflow import oversight as O
-                    is_question = f.get("kind") == "track-name-question" or not (f.get("new") or "").strip()
-                    note = O.name_note(dec.get(f["id"])) if is_question else ""  # commentary on concrete renames is never a track name
-                    new = note if note and "=" not in note else f["new"]
-                    if f.get("kind") == "track-name-question" and not note:
-                        log.append(f"- {f['id']}: approved without a name from the person; using the guess {new!r}")
-                    E.rename(t, new)
-                    p.renamed = {**getattr(p, "renamed", {}), f["old"]: new}
-                    log.append(f"- {f['id']}: {f['old']} → {new}")
-                done.append(f["id"])
-            except ValueError as e:
-                failed.append(f"{f['id']}: {e}")
-            continue
-        hit = E.locate(p, ed["item"]) if "item" in ed else None
-        tr = hit[0] if hit else (p.track(f["track"]) if ed["op"] == "dip" else None)
-        if tr is None or tr.name != f["track"]:
-            tr = next((t for t in p.tracks if t.name == f["track"]), None)
-        if tr is None or (ed["op"] in ("fade", "cut") and hit is None):
-            skipped.append((f, "its item or track is no longer in the project (changed since the scan?)"))
-            continue
+    for f in sorted(items, key=lambda f: (rank.get((f.get("edit") or {}).get("op"), 1), f["id"])):
+        n_log = len(log)
         try:
-            amount = float(kv.get("amount", ed.get("amount", 0.5)))
-            if ed["op"] == "fade":
-                ch = E.fade(hit[1], ed["which"], float(kv.get("fade-ms", ed["seconds"] * 1000)) / 1000)
-                log.append(f"- {f['id']}: {tr.name} @ {hit[1].start:.3f} s: fade {ed['which']} "
-                           + ("set" if ch else "already long enough, left as it was"))
-            elif ed["op"] == "cut":
-                prev = E.locate(p, ed["prev"]) if ed.get("prev") else None
-                fs = float(kv.get("fade-ms", ed.get("fade", 0.005) * 1000)) / 1000
-                if prev:
-                    E.fade(prev[1], "out", fs)
-                E.fade(hit[1], "in", fs)
-                if kv.get("method") == "item":
-                    E.item_volume(hit[1], -ed["size"] * amount)
-                    log.append(f"- {f['id']}: {tr.name} @ {ed['t']:.3f} s: item volume {-ed['size'] * amount:+.1f} dB, "
-                               f"{fs * 1000:.0f} ms fades at the cut")
-                else:
-                    ease_s = float(kv.get("ease-ms", ed.get("ease", 0.3) * 1000)) / 1000
-                    E.ease(tr, ed["t"], ed["size"], amount, ease_s)
-                    log.append(f"- {f['id']}: {tr.name} @ {ed['t']:.3f} s: ease of {-ed['size'] * amount:+.1f} dB back "
-                               f"to normal over {ease_s * 1000:.0f} ms, {fs * 1000:.0f} ms fades at the cut")
-            elif ed["op"] == "dip":
-                db = float(ed["db"]) * (amount / 0.5)
-                E.dip(tr, ed["t0"], ed["t1"], db, ed.get("ramp", 0.02))
-                log.append(f"- {f['id']}: {tr.name} {ed['t0']:.3f}-{ed['t1']:.3f} s: volume dip {-db:.1f} dB")
-            else:
-                skipped.append((f, f"unknown edit {ed['op']}"))
+            _apply_one(p, f, dec, orig, log, failed, skipped, done)
+        except (KeyError, TypeError, IndexError, AttributeError) as e:
+            # this finding's saved edit is incomplete (an older or hand-edited scan): said for this one, the rest go on
+            failed.append(f"{f['id']}: its saved edit could not be read ({e.__class__.__name__}: {e}): not written"
+                          + ("" if len(log) == n_log else " in full; check this one by ear in the new project")
+                          + ". Scan again to refresh it")
+    return done
+
+
+def _apply_one(p, f, dec, orig, log, failed, skipped, done):
+    """One approved finding's edit on the loaded project p (see apply_edits)."""
+    ed = f.get("edit")
+    if not ed:
+        skipped.append((f, "no project edit recorded for this finding (manual)"))
+        return
+    kv = _kv(dec, f)
+    if ed["op"] == "reacomp":            # a ReaComp on its own track (devices): four floats, the amount scales them
+        from hypnomix.workflow import devices_project as DP
+        from hypnomix.workflow import oversight as O
+        try:
+            log.append(DP.apply(p, f, ed, O.amount_of(dec.get(f["id"])) / 100.0))
+            done.append(f["id"])
+        except ValueError as e:
+            skipped.append((f, str(e)))
+        return
+    if ed["op"] == "sidechain":
+        from hypnomix.workflow import sidechain_project as SCP
+        try:
+            log.append(SCP.apply(p, f, ed))
+            done.append(f["id"])
+        except ValueError as e:
+            skipped.append((f, str(e)))
+        return
+    if ed["op"] == "masking":            # a bell cut on the track that gives way: a ReaEQ band, the amount scales the dB
+        from hypnomix.workflow import oversight as O
+        share = max(O.amount_of(dec.get(f["id"])), 1) / 100.0
+        # the audio track of that name: a folder (or MIDI) track that shares the name is never taken for it
+        tr = next((t for t in p.tracks if t.name == f["track"] and t.kind == "audio"), None)
+        if tr is None:
+            skipped.append((f, f"no audio track called '{f['track']}' in this project (renamed since the scan?)"))
+            return
+        eq = f["eq"]
+        msg, why = E.add_reaeq_cut(tr, eq["freq"], eq["gain_db"] * share, eq["q"])
+        if msg:
+            log.append(f"- {f['id']}: {msg}" + (f" ({share * 100:.0f}% of the proposed cut)" if share < 1 else ""))
+            done.append(f["id"])
+        else:
+            skipped.append((f, why))
+        return
+    if ed["op"] == "colour":
+        from hypnomix.session import colour as CO
+        prop = dict(ed, id=f["id"], part=getattr(p, "renamed", {}).get(ed["part"], ed["part"]))
+        tw = {}
+        if "amount" in kv:
+            try:
+                am = float(kv["amount"])
+            except ValueError:
+                am = None
+            if am is None or not 0.0 <= am <= 1.0:
+                skipped.append((f, f"amount={kv['amount']} is not a number from 0 to 1"))
+                return
+            tw[f["id"]] = {"amount": am}
+        added, notes = CO.apply_to_rpp(p, [prop], {f["id"]}, tw)
+        if added:
+            p.added_tracks = list(getattr(p, "added_tracks", ())) + added
+            log += [f"- {n}" for n in notes]
+            done.append(f["id"])
+        else:
+            skipped.append((f, "; ".join(notes) or "colour track not added"))
+        return
+    if ed["op"] == "stack":
+        n_ok = 0
+        for m in ed["moves"]:
+            hit = E.locate(p, m["item"])
+            dst = orig[m["dst"]] if m["dst"] < len(orig) else None
+            if hit is None or dst is None:
+                skipped.append((f, f"an item at {m['item']['start']:.3f} s is no longer where the scan found it"))
                 continue
+            E.move_item(hit[0], hit[1], dst, m.get("gain_db", 0.0))
+            p.moved = getattr(p, "moved", set()) | {m["item"].get("guid")}
+            log.append(f"- {f['id']}: item at {hit[1].start:.3f} s {hit[0].name} → {dst.name}"
+                       + (f" (item volume {m['gain_db']:+.1f} dB: same level in the mix)" if abs(m.get("gain_db", 0)) > 0.05 else ""))
+            n_ok += 1
+        if n_ok:
+            done.append(f["id"])
+        return
+    if ed["op"] == "edges":
+        from hypnomix.workflow import edges_project as EP
+        try:
+            ms = float(kv.get("fade-ms", 10))
+        except ValueError:
+            skipped.append((f, f"fade-ms={kv['fade-ms']} is not a number"))
+            return
+        log.append(f"- {f['id']}: {f['kind']} on {f['track']}")
+        log += EP.apply_edges(p, f, ms)
+        done.append(f["id"])
+        return
+    if ed["op"] in ("order", "rename"):
+        try:
+            if ed["op"] == "order":
+                E.reorder(p, ed["order"])
+                log.append(f"- {f['id']}: tracks reordered: " + ", ".join(t.name for t in p.tracks))
+            else:
+                t = orig[ed["index"]] if ed["index"] < len(orig) else None
+                if t is None or t.name != f["old"]:
+                    skipped.append((f, f"track '{f['old']}' is not where the scan found it (renamed since?)"))
+                    return
+                from hypnomix.workflow import oversight as O
+                is_question = f.get("kind") == "track-name-question" or not (f.get("new") or "").strip()
+                note = O.name_note(dec.get(f["id"])) if is_question else ""  # commentary on concrete renames is never a track name
+                new = note if note and "=" not in note else f["new"]
+                if f.get("kind") == "track-name-question" and not note:
+                    log.append(f"- {f['id']}: approved without a name from the person; using the guess {new!r}")
+                E.rename(t, new)
+                p.renamed = {**getattr(p, "renamed", {}), f["old"]: new}
+                log.append(f"- {f['id']}: {f['old']} → {new}")
             done.append(f["id"])
         except ValueError as e:
             failed.append(f"{f['id']}: {e}")
-    return done
+        return
+    hit = E.locate(p, ed["item"]) if "item" in ed else None
+    tr = hit[0] if hit else (p.track(f["track"]) if ed["op"] == "dip" else None)
+    if tr is None or tr.name != f["track"]:
+        tr = next((t for t in p.tracks if t.name == f["track"]), None)
+    if tr is None or (ed["op"] in ("fade", "cut") and hit is None):
+        skipped.append((f, "its item or track is no longer in the project (changed since the scan?)"))
+        return
+    try:
+        amount = float(kv.get("amount", ed.get("amount", 0.5)))
+        if ed["op"] == "fade":
+            ch = E.fade(hit[1], ed["which"], float(kv.get("fade-ms", ed["seconds"] * 1000)) / 1000)
+            log.append(f"- {f['id']}: {tr.name} @ {hit[1].start:.3f} s: fade {ed['which']} "
+                       + ("set" if ch else "already long enough, left as it was"))
+        elif ed["op"] == "cut":
+            prev = E.locate(p, ed["prev"]) if ed.get("prev") else None
+            fs = float(kv.get("fade-ms", ed.get("fade", 0.005) * 1000)) / 1000
+            if prev:
+                E.fade(prev[1], "out", fs)
+            E.fade(hit[1], "in", fs)
+            if kv.get("method") == "item":
+                E.item_volume(hit[1], -ed["size"] * amount)
+                log.append(f"- {f['id']}: {tr.name} @ {ed['t']:.3f} s: item volume {-ed['size'] * amount:+.1f} dB, "
+                           f"{fs * 1000:.0f} ms fades at the cut")
+            else:
+                ease_s = float(kv.get("ease-ms", ed.get("ease", 0.3) * 1000)) / 1000
+                E.ease(tr, ed["t"], ed["size"], amount, ease_s)
+                log.append(f"- {f['id']}: {tr.name} @ {ed['t']:.3f} s: ease of {-ed['size'] * amount:+.1f} dB back "
+                           f"to normal over {ease_s * 1000:.0f} ms, {fs * 1000:.0f} ms fades at the cut")
+        elif ed["op"] == "dip":
+            db = float(ed["db"]) * (amount / 0.5)
+            E.dip(tr, ed["t0"], ed["t1"], db, ed.get("ramp", 0.02))
+            log.append(f"- {f['id']}: {tr.name} {ed['t0']:.3f}-{ed['t1']:.3f} s: volume dip {-db:.1f} dB")
+        else:
+            skipped.append((f, f"unknown edit {ed['op']}"))
+            return
+        done.append(f["id"])
+    except ValueError as e:
+        failed.append(f"{f['id']}: {e}")
 
 
 def tune_takes(p, f, key, scan, sd, log, failed, out_dir=None):
@@ -200,7 +219,9 @@ def tune_takes(p, f, key, scan, sd, log, failed, out_dir=None):
     import soundfile as sf
     from hypnomix.studio import chords as CHD
     from hypnomix.workflow.fix import hx, safe_name
-    tr = next((t for t in p.tracks if t.name == f["track"]), None)
+    # of tracks that share the name, the one that plays audio (a folder of the same name holds no takes)
+    named = [t for t in p.tracks if t.name == f["track"]]
+    tr = next((t for t in named if any(c.kind == "audio" for c in t.clips)), named[0] if named else None)
     if tr is None:
         failed.append(f"{f['id']}: track {f['track']} is no longer in the project")
         return 0
@@ -237,7 +258,12 @@ def tune_takes(p, f, key, scan, sd, log, failed, out_dir=None):
         sec0 = lambda c: (c.take.section[0] if c.take.section else 0.0)
         spans = [(c.start, c.end, sec0(c) + c.take.offset, sec0(c) + c.take.offset + c.length * c.take.rate) for c in clips]
         npz = tdir / f"{safe_name(take.stem)} (chords{'' if k == 1 else f' {k}'}).npz"      # follows the tuned file's number
-        CHD.save(npz, CHD.take_time(song_ch, spans, int(sf.info(str(take)).duration / CHD.HOP_S) + 1))
+        try:
+            take_len = sf.info(str(take)).duration
+        except Exception as e:      # an empty or damaged take: said for this take, the other takes still go on
+            failed.append(f"{f['id']}: take {take.name} could not be opened ({e.__class__.__name__}): not tuned")
+            continue
+        CHD.save(npz, CHD.take_time(song_ch, spans, int(take_len / CHD.HOP_S) + 1))
         code, txt = hx("tune", take, dest, "--key", key, "--chords", npz, *(["--ref", scan["ref"]] if scan.get("ref") else []))
         ok = code == 0 and dest.exists()
         if ok:      # the humanity budget: shrink once, else leave the take as performed
@@ -294,7 +320,7 @@ def run(sd, scan, src, out, set_items, tune_items, dec, key, verify=True):
     if errs:
         from hypnomix.project import rpp
         bad = rpp.free_name(out.with_name(out.stem + " (BROKEN, do not open).rpp"))     # never over an earlier one
-        out.rename(bad)
+        AT.replace(out, bad)
         failed += [f"structure check: {e}" for e in errs]
         log += ["### structure check: FAILED", ""] + [f"- {e}" for e in errs] + [""]
         print(f"check      FAILED: the written project is not sound. Renamed to {bad.name}; keep using the original.")
@@ -320,7 +346,10 @@ def verify_clips(out, sd, items, renamed=None):
     (vd / "raw").mkdir(parents=True)
     p = PJ.load(out)
     a = argparse.Namespace(jobs=4)
-    R = SP.Renders(p, vd).build(4)
+    # only the tracks the approved fixes are on are rendered again: the other tracks' level checks say nothing about
+    # these fixes, and rendering a whole project a second time is the slow part on a small machine
+    mine = {(renamed or {}).get(f["track"], f["track"]) for f in items}
+    R = SP.Renders(p, vd).build(SP.render_jobs(4), only=mine)
     import numpy as np
     import soundfile as sf
     for name, path in R.files.items():          # renders are raw clips: put the volume envelope on, as heard
@@ -329,8 +358,12 @@ def verify_clips(out, sd, items, renamed=None):
         if env:
             from hypnomix.project.model import envelope_at
             y, sr = sf.read(str(path), dtype="float32")
-            y = y * envelope_at(env, np.arange(len(y)) / sr, "Volume" in getattr(tr_, "fader_envelopes", ()))
-            sf.write(str(path), y.astype(np.float32), sr, subtype="FLOAT")
+            fader = "Volume" in getattr(tr_, "fader_envelopes", ())
+            for i in range(0, len(y), 1 << 20):         # a block at a time: no full-length float64 time axis
+                j = min(len(y), i + (1 << 20))
+                y[i:j] = y[i:j] * envelope_at(env, np.arange(i, j) / sr, fader)
+            SP.Renders._put(path, y)
+            del y
     vox = {(renamed or {}).get(f["track"], f["track"]) for f in items if f.get("tool") == "edges"}
     now, _ = SP.g_clips(p, R, vd, a, sorted(vox))
     left = {(f["track"], f["kind"], f["where"]): f for f in now}
@@ -346,7 +379,8 @@ def verify_clips(out, sd, items, renamed=None):
             + (f"; smaller but still measured: {', '.join(sizes)} (a gentle fix by design: listen there, and approve "
                "again with a note like `amount=0.8` for more)" if still else ""))
     print("verify     " + line[2:])
-    (Path(sd) / "raw" / "verify.json").write_text(json.dumps({"still": still, "found": now}, indent=1, default=str), encoding="utf-8")
+    AT.write_text(Path(sd) / "raw" / "verify.json",
+                  json.dumps({"still": still, "found": now, "tracks": sorted(mine)}, indent=1, default=str), backup=False)
     return ["### verify (the new project, measured again)", "", line, ""]
 
 

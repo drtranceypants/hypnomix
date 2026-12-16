@@ -22,6 +22,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -110,6 +112,37 @@ def find_plugin_path(key: str) -> str | None:
     return None
 
 
+_PB_PROBE_OK_S = 600.0        # an interpreter that has pedalboard is asked again after ten minutes
+_PB_PROBE_FAIL_S = 60.0       # one that does not (or did not answer in time) after one
+_PB_PROBE: dict[str, tuple[float, bool]] = {}
+_PB_PROBE_LOCK = threading.Lock()
+
+
+def _python_has_pedalboard(py: str) -> bool:
+    """Whether the interpreter `py` can `import pedalboard`. Asked by starting it, so the answer is kept for a
+    while: the remix status route asks on every poll, and each start costs up to four seconds."""
+    with _PB_PROBE_LOCK:                              # held across the start: callers arriving together ask once
+        hit = _PB_PROBE.get(py)
+        if hit and time.monotonic() < hit[0]:
+            return hit[1]
+        ok = False
+        try:
+            r = subprocess.run(
+                [py, "-c", "import pedalboard"],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=4,
+                **tools.no_window_kwargs(),
+            )
+            ok = r.returncode == 0
+        except Exception:
+            ok = False
+        if len(_PB_PROBE) > 64:
+            _PB_PROBE.clear()
+        _PB_PROBE[py] = (time.monotonic() + (_PB_PROBE_OK_S if ok else _PB_PROBE_FAIL_S), ok)
+        return ok
+
+
 def find_pedalboard_python() -> str | None:
     """Return a Python executable that can `import pedalboard`, or None."""
     try:
@@ -121,18 +154,51 @@ def find_pedalboard_python() -> str | None:
     for py in _PEDALBOARD_PYTHONS:
         if not py or py == sys.executable or not os.path.exists(py):
             continue
-        try:
-            r = subprocess.run(
-                [py, "-c", "import pedalboard"],
-                capture_output=True,
-                timeout=4,
-                **tools.no_window_kwargs(),
-            )
-            if r.returncode == 0:
-                return py
-        except Exception:
-            continue
+        if _python_has_pedalboard(py):
+            return py
     return None
+
+
+_EQ2_INDEX_S = 120.0          # the preset folders are walked at most once in two minutes
+_EQ2_MAX_FILES = 20000
+_EQ2_INDEX: dict[str, Any] = {"roots": None, "until": 0.0, "items": []}
+_EQ2_LOCK = threading.Lock()
+
+
+def _equator2_preset_index() -> list[dict[str, Any]]:
+    """Every installed `.equatorpreset` as {name, path, uuid, tags_raw, description}, read once for all roles (the
+    status route and a render each ask for two roles) and kept for `_EQ2_INDEX_S`. Only a file's head is read."""
+    roots = tuple(str(r) for r in _EQUATOR2_PRESET_ROOTS)
+    with _EQ2_LOCK:
+        if _EQ2_INDEX["roots"] == roots and time.monotonic() < _EQ2_INDEX["until"]:
+            return _EQ2_INDEX["items"]
+        items: list[dict[str, Any]] = []
+        for root in _EQUATOR2_PRESET_ROOTS:
+            try:
+                if not root.is_dir():
+                    continue
+                for f in root.rglob("*.equatorpreset"):
+                    if len(items) >= _EQ2_MAX_FILES:
+                        break
+                    try:
+                        with open(f, "rb") as fh:
+                            head = fh.read(4096).decode("utf-8", errors="ignore")[:700]
+                    except OSError:
+                        continue
+                    m_tags = re.search(r'tags="([^"]+)"', head)
+                    m_desc = re.search(r'description="([^"]*)"', head)
+                    m_uuid = re.search(r'uuid="([^"]+)"', head)
+                    items.append({
+                        "name": f.stem,
+                        "path": str(f),
+                        "uuid": m_uuid.group(1) if m_uuid else "",
+                        "tags_raw": m_tags.group(1) if m_tags else "",
+                        "description": (m_desc.group(1).strip() if m_desc else "")[:140],
+                    })
+            except OSError:                           # a folder that went away or may not be read mid-walk
+                continue
+        _EQ2_INDEX.update(roots=roots, until=time.monotonic() + _EQ2_INDEX_S, items=items)
+        return items
 
 
 def scan_equator2_presets(role: str = "pad", limit: int = 8) -> list[dict[str, Any]]:
@@ -147,28 +213,18 @@ def scan_equator2_presets(role: str = "pad", limit: int = 8) -> list[dict[str, A
     wanted = role_tags.get(role, role_tags["pad"])
     scored: list[tuple[int, dict[str, Any]]] = []
 
-    for root in _EQUATOR2_PRESET_ROOTS:
-        if not root.is_dir():
-            continue
-        for f in root.rglob("*.equatorpreset"):
-            try:
-                head = f.read_text(encoding="utf-8", errors="ignore")[:700]
-                m_tags = re.search(r'tags="([^"]+)"', head)
-                m_desc = re.search(r'description="([^"]*)"', head)
-                m_uuid = re.search(r'uuid="([^"]+)"', head)
-                tags_raw = m_tags.group(1) if m_tags else ""
-                low = (f.stem + " " + tags_raw).lower()
-                score = sum(2 if w in tags_raw.lower() else (1 if w in low else 0) for w in wanted)
-                if score > 0:
-                    scored.append((score, {
-                        "name": f.stem,
-                        "path": str(f),
-                        "uuid": m_uuid.group(1) if m_uuid else "",
-                        "tags": [t.strip() for t in tags_raw.split(",") if t.strip()][:6],
-                        "description": (m_desc.group(1).strip() if m_desc else "")[:140],
-                    }))
-            except Exception:
-                continue
+    for it in _equator2_preset_index():
+        tags_raw = it["tags_raw"]
+        low = (it["name"] + " " + tags_raw).lower()
+        score = sum(2 if w in tags_raw.lower() else (1 if w in low else 0) for w in wanted)
+        if score > 0:
+            scored.append((score, {
+                "name": it["name"],
+                "path": it["path"],
+                "uuid": it["uuid"],
+                "tags": [t.strip() for t in tags_raw.split(",") if t.strip()][:6],
+                "description": it["description"],
+            }))
 
     scored.sort(key=lambda x: (-x[0], x[1]["name"]))
     return [item for _, item in scored[:limit]]
@@ -184,13 +240,16 @@ def _notes_to_midi_events(
     for n in notes or []:
         if not isinstance(n, dict):
             continue
-        pitch = int(np.clip(int(n.get("pitch", 60)), 12, 115))
-        vel_raw = n.get("vel") if n.get("vel") is not None else n.get("velocity", 88)
-        vel = int(np.clip(int(vel_raw), 1, 127))
-        dur_beats = n.get("dur") if n.get("dur") is not None else n.get("duration", 1.0)
-        t0 = max(0.0, float(n.get("start", 0.0)) * beat_sec)
-        t1 = min(dur_sec - 0.01, t0 + max(0.06, float(dur_beats) * beat_sec))
-        if t0 >= dur_sec - 0.02:
+        try:                                          # one note with an unusable number is left out, not the stem
+            pitch = int(np.clip(int(n.get("pitch", 60)), 12, 115))
+            vel_raw = n.get("vel") if n.get("vel") is not None else n.get("velocity", 88)
+            vel = int(np.clip(int(vel_raw), 1, 127))
+            dur_beats = n.get("dur") if n.get("dur") is not None else n.get("duration", 1.0)
+            t0 = max(0.0, float(n.get("start", 0.0)) * beat_sec)
+            t1 = min(dur_sec - 0.01, t0 + max(0.06, float(dur_beats) * beat_sec))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not (t0 < dur_sec - 0.02) or t1 != t1:     # past the end, or not a number
             continue
         events.append((bytes([0x90, pitch, vel]), t0))
         events.append((bytes([0x80, pitch, 0]), max(t0 + 0.03, t1)))
@@ -773,6 +832,7 @@ def _render_vst_role_inprocess(
     """Render one MIDI role through Vital / OB-Xd / Surge XT in-process via `pedalboard`."""
     import pedalboard
 
+    notes = [n for n in (notes or []) if isinstance(n, dict)]
     if not notes:
         return np.zeros((int(round(dur_sec * sr)), 2), dtype=np.float64), "empty"
 
@@ -900,7 +960,10 @@ def _render_vst_role_inprocess(
         gap_samp = int(0.035 * sr)
         fade_samp = int(0.005 * sr)
         for nt in notes:
-            i0 = int(float(nt.get("start") or 0.0) * beat_s * sr)
+            try:
+                i0 = int(float(nt.get("start") or 0.0) * beat_s * sr)
+            except (TypeError, ValueError, OverflowError):
+                continue
             if i0 > gap_samp + fade_samp and i0 < n_w:
                 g0 = i0 - gap_samp
                 stereo[g0 - fade_samp : g0] *= np.linspace(1.0, 0.0, fade_samp)[:, None]
@@ -940,6 +1003,8 @@ def _render_via_subprocess_worker(
     tmp_dir: Path,
 ) -> dict[str, tuple[Path, str]]:
     """Invoke a short-lived Python worker that has `pedalboard` installed to render VST3 WAVs."""
+    from hypnomix.app import daw_render
+
     payload_path = tmp_dir / "vst_job.json"
     out_manifest = tmp_dir / "vst_out.json"
     tracks_by_role = {
@@ -948,7 +1013,7 @@ def _render_via_subprocess_worker(
         if isinstance(t, dict)
     }
     bp = remix.get("blueprint") if isinstance(remix.get("blueprint"), dict) else {}
-    bpm = float(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 140.0)
+    bpm = max(40.0, min(240.0, daw_render._num(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 140.0, 140.0)))
     genre_id = str(remix.get("genre") or "dubstep").lower()
     payload_path.write_text(json.dumps({
         "bpm": bpm,
@@ -970,18 +1035,25 @@ def _render_via_subprocess_worker(
         f"job = json.loads(Path({str(payload_path)!r}).read_text(encoding='utf-8'))\n"
         "res = {}\n"
         "for role, notes in job['roles'].items():\n"
-        "    st, eng = V._render_vst_role_inprocess(role, notes, job['bpm'], job['dur_sec'], job['sr'], genre=job.get('genre', 'dubstep'))\n"
-        "    if st is not None:\n"
-        "        p = Path(job['out_dir']) / f'vst_{role}.wav'\n"
-        "        sf.write(str(p), st.astype('float32'), job['sr'], subtype='PCM_24')\n"
-        "        res[role] = {'path': str(p), 'engine': eng}\n"
+        "    try:\n"  # one plug-in that will not load: the other parts still render (the built-in synth plays this one)
+        "        st, eng = V._render_vst_role_inprocess(role, notes, job['bpm'], job['dur_sec'], job['sr'], genre=job.get('genre', 'dubstep'))\n"
+        "        if st is not None:\n"
+        "            p = Path(job['out_dir']) / f'vst_{role}.wav'\n"
+        "            sf.write(str(p), st.astype('float32'), job['sr'], subtype='PCM_24')\n"
+        "            res[role] = {'path': str(p), 'engine': eng}\n"
+        "    except Exception:\n"
+        "        continue\n"
         f"Path({str(out_manifest)!r}).write_text(json.dumps(res), encoding='utf-8')\n"
     )
-    subprocess.run([pb_python, "-c", worker_code], check=True, timeout=240, capture_output=True, **tools.no_window_kwargs())
+    subprocess.run([pb_python, "-c", worker_code], check=True, timeout=240, capture_output=True,
+                   stdin=subprocess.DEVNULL, **tools.no_window_kwargs())
     if not out_manifest.exists():
         return {}
     raw = json.loads(out_manifest.read_text(encoding="utf-8"))
-    return {r: (Path(v["path"]), str(v["engine"])) for r, v in raw.items() if Path(v["path"]).exists()}
+    if not isinstance(raw, dict):
+        return {}
+    return {r: (Path(v["path"]), str(v.get("engine") or "vst3"))
+            for r, v in raw.items() if isinstance(v, dict) and v.get("path") and Path(v["path"]).exists()}
 
 
 def render_vst_blended_stems(
@@ -1012,9 +1084,10 @@ def render_vst_blended_stems(
         return res
 
     bp = remix.get("blueprint") if isinstance(remix.get("blueprint"), dict) else {}
-    bpm = max(40.0, min(240.0, float(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 140.0)))
-    bars = max(1, min(384, int(remix.get("bars") or bp.get("bars") or 16)))
+    bpm = max(40.0, min(240.0, daw_render._num(remix.get("target_bpm") or bp.get("target_bpm") or bp.get("bpm") or 140.0, 140.0)))
+    bars = max(1, min(384, int(daw_render._num(remix.get("bars") or bp.get("bars") or 16, 16))))
     sections = remix.get("sections") or bp.get("sections") or []
+    sections = [sec for sec in sections if isinstance(sec, dict)] if isinstance(sections, list) else []
     automation = remix.get("automation") if isinstance(remix.get("automation"), dict) else {}
     tracks = remix.get("tracks") if isinstance(remix.get("tracks"), list) else []
     tracks_by_role = {str(t.get("role") or ""): t for t in tracks if isinstance(t, dict)}
@@ -1031,10 +1104,13 @@ def render_vst_blended_stems(
     if pb_python == sys.executable:
         for role in vst_roles:
             notes = (tracks_by_role.get(role) or {}).get("notes") or []
-            st, eng = _render_vst_role_inprocess(
-                role, notes, bpm=bpm, dur_sec=dur_sec, sr=sr, genre=str(remix.get("genre") or "dubstep").lower()
-            )
-            if st is not None:
+            try:
+                st, eng = _render_vst_role_inprocess(
+                    role, notes, bpm=bpm, dur_sec=dur_sec, sr=sr, genre=str(remix.get("genre") or "dubstep").lower()
+                )
+            except Exception:                         # a plug-in that will not load or render: the built-in synth plays this part
+                st, eng = None, ""
+            if st is not None and getattr(st, "ndim", 0) == 2 and st.shape[1] == 2:
                 # Fit exact sample length
                 if st.shape[0] >= n_samples:
                     raw_stems[role] = st[:n_samples]
@@ -1043,22 +1119,31 @@ def render_vst_blended_stems(
                 engines_used[role] = eng
     else:
         with tempfile.TemporaryDirectory(prefix="hypnomix-vst-") as td:
-            rendered = _render_via_subprocess_worker(pb_python, remix, vst_roles, dur_sec, sr, Path(td))
+            try:
+                rendered = _render_via_subprocess_worker(pb_python, remix, vst_roles, dur_sec, sr, Path(td))
+            except (subprocess.SubprocessError, OSError, ValueError, TypeError):
+                rendered = {}                         # the helper crashed or ran out of time: the built-in synths play these parts
             for role, (wpath, eng) in rendered.items():
-                data, _ = sf.read(str(wpath), dtype="float64", always_2d=True)
+                try:
+                    data, _ = sf.read(str(wpath), dtype="float64", always_2d=True)
+                except (RuntimeError, OSError, ValueError):
+                    continue
                 if data.shape[1] == 1:
                     data = np.repeat(data, 2, axis=1)
+                data = data[:, :2]
                 if data.shape[0] >= n_samples:
                     raw_stems[role] = data[:n_samples]
                 else:
                     raw_stems[role] = np.vstack([data, np.zeros((n_samples - data.shape[0], 2), dtype=np.float64)])
                 engines_used[role] = eng
 
+    vst_rendered = sorted(raw_stems)                  # the parts a real plug-in played (none: the result says so)
+
     # Synthesize grid-locked dubstep drums, pure mono sine sub-bass, and FX
     rng = np.random.default_rng(424242)
     drum_tr = tracks_by_role.get("drums") or {}
     drum_notes = drum_tr.get("notes") or []
-    kick_beats = [float(n["start"]) for n in drum_notes if int(n.get("pitch", 0)) in (35, 36)]
+    kick_beats = daw_render._kick_beats(drum_notes)
 
     if drum_tr.get("muted_by_default"):
         raw_stems["drums"] = np.zeros((n_samples, 2), dtype=np.float64)
@@ -1119,9 +1204,23 @@ def render_vst_blended_stems(
     )
     engines_used["fx"] = "dsp_fx"
 
-    # Fill any role that didn't render via VST3 with DSP fallback
+    # Fill any role that didn't render via VST3 with the built-in DSP synth for that part (never a silent stem)
     for role in ("sub_bass", "wobble_bass", "pad"):
-        if role not in raw_stems:
+        if role in raw_stems:
+            continue
+        role_notes = (tracks_by_role.get(role) or {}).get("notes") or []
+        try:
+            if role == "wobble_bass":
+                raw_stems[role] = daw_render._synth_wobble_bass(
+                    notes=role_notes, n_samples=n_samples, sr=sr, bpm=bpm, automation=automation)
+            elif role == "pad":
+                raw_stems[role] = daw_render._synth_atmospheric_pad(
+                    notes=role_notes, n_samples=n_samples, sr=sr, bpm=bpm, automation=automation,
+                    drop_cut_samples=daw_render._drop_cut_samples(sections, bpm, sr))
+            else:
+                raise ValueError(role)
+            engines_used[role] = "dsp_fallback"
+        except Exception:
             raw_stems[role] = np.zeros((n_samples, 2), dtype=np.float64)
             engines_used[role] = "empty_fallback"
 
@@ -1146,13 +1245,19 @@ def render_vst_blended_stems(
         if base_root.is_dir():
             # Keep disk tidy: prune old auto-generated stem runs beyond the 2 most recent. Only this renderer's own
             # folders (vst_*): the other render modes' runs and anything a person put here are left alone.
-            old_dirs = sorted([d for d in base_root.iterdir() if d.is_dir() and d.name.startswith("vst_")], key=lambda p: p.stat().st_mtime, reverse=True)
-            for old in old_dirs[2:]:
-                try:
-                    import shutil
+            try:                                      # tidying is a courtesy: it never costs a finished render
+                import shutil
+
+                def _age(d):
+                    try:
+                        return d.stat().st_mtime
+                    except OSError:
+                        return 0.0
+                old_dirs = sorted([d for d in base_root.iterdir() if d.is_dir() and d.name.startswith("vst_")], key=_age, reverse=True)
+                for old in old_dirs[2:]:
                     shutil.rmtree(old, ignore_errors=True)
-                except Exception:
-                    pass
+            except OSError:
+                pass
         slug = daw_render._safe_slug(str(remix.get("substyle") or remix.get("genre") or "dubstep"))
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         stem_dir = base_root / f"vst_{slug}_{ts}"
@@ -1189,7 +1294,7 @@ def render_vst_blended_stems(
 
     return {
         "ok": True,
-        "render_engine": "vst3_pedalboard",
+        "render_engine": "vst3_pedalboard" if vst_rendered else "dsp_fallback",
         "engines_used": engines_used,
         "stem_dir": str(stem_dir),
         "host_lufs": round(float(host_lufs), 2),

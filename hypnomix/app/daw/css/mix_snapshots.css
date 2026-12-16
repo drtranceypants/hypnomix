@@ -30,7 +30,7 @@
   gap: 8px;
   font-size: 13px;
 }
-.hx-ms-icon { color: var(--acc); font-size: 14px; }
+.hx-ms-icon { color: var(--hx-acc-tx, var(--acc)); font-size: 14px; }
 .hx-ms-kbd {
   font-family: var(--mono);
   font-size: 11px;
@@ -104,7 +104,7 @@
   flex-shrink: 0;
 }
 .hx-ms-card.active .hx-ms-badge {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   color: var(--acc-ink, #111);
 }
 .hx-ms-name {

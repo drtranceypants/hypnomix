@@ -144,7 +144,11 @@ def _param_value(v, key):
     if isinstance(v, bool):
         return v
     if isinstance(v, (int, float)):
-        if not math.isfinite(float(v)):
+        try:
+            finite = math.isfinite(float(v))
+        except OverflowError:                              # a whole number too large for any control (JSON allows it)
+            finite = False
+        if not finite:
             raise ValueError(f"parameter {key!r} is not a finite number")
         return v
     if isinstance(v, str):
@@ -232,18 +236,25 @@ def _read(p):
         data = json.loads(p.read_text(encoding="utf-8"))
         cid = _check_id(p.stem)
         chain = _clean(data)
-    except (OSError, ValueError, UnicodeDecodeError):
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError, OverflowError, TypeError, AttributeError):
         return None                                        # a damaged or foreign file is skipped, never fatal
-    chain.update(id=cid, builtin=False, saved_at=data.get("saved_at") if isinstance(data.get("saved_at"), (int, float)) else None)
+    saved_at = data.get("saved_at") if isinstance(data, dict) else None
+    if isinstance(saved_at, bool) or not isinstance(saved_at, (int, float)) or not -1e15 < saved_at < 1e15:
+        saved_at = None                                    # (also NaN: it would not survive the trip to the page)
+    chain.update(id=cid, builtin=False, saved_at=saved_at)
     return chain
 
 
 def _user_chains():
     d = chains_dir()
-    if not d.is_dir():
+    try:
+        if not d.is_dir():
+            return []
+        files = sorted(d.glob("user-*.json"))
+    except OSError:                                        # the folder cannot be listed: the built-in chains still show
         return []
     out = []
-    for p in sorted(d.glob("user-*.json")):
+    for p in files:
         c = _read(p)
         if c:
             out.append(c)
@@ -323,6 +334,8 @@ def export_chains(ids=None):
         fac = {c["id"]: c for c in _factory()}
         picked = []
         for i in ids[:MAX_IMPORT * 5]:
+            if not isinstance(i, str):                     # a number or an object in the list: not an id (was a 500)
+                continue
             c = users.get(i) or fac.get(i)
             if c:
                 picked.append(c)
@@ -338,7 +351,7 @@ def import_chains(bundle):
         raise ValueError("that is not a HypnoMix FX chain bundle")
     try:
         version = int(bundle.get("version") or BUNDLE_VERSION)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):         # OverflowError: a version of 1e999 (JSON reads it as inf)
         raise ValueError("that bundle's version cannot be read") from None
     if version > BUNDLE_VERSION:
         raise ValueError("that bundle was made by a newer HypnoMix: update to import it")

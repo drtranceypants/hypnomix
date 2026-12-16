@@ -67,7 +67,9 @@
   let noiseBuf = null;
   let extractSeq = 0;
 
-  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  /* NaN-safe: Math.max/min propagate NaN, so a NaN note (bad MIDI/descriptor) used to key a pad config under
+     NaN and send note: NaN to the engine. Non-finite values fall back to the low bound. */
+  function clamp(v, lo, hi) { return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : lo; }
 
   function midiNoteLabel(pitch) {
     const p = clamp(Math.round(pitch), 0, 127);
@@ -478,11 +480,18 @@
     if (typeof window === 'undefined') return null;
     const Ctor = window.AudioContext || window.webkitAudioContext;
     if (!Ctor) return null;
+    // A closed context can never play again: drop it and build a fresh one.
+    if (audioCtx && audioCtx.state === 'closed') audioCtx = null;
     if (!audioCtx) {
       try { audioCtx = new Ctor(); } catch (err) { return null; }
     }
-    if (audioCtx && audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
-      audioCtx.resume().catch(() => {});
+    // Safari/iOS (15.6) reports 'interrupted' after a call, Siri or another app grabs audio; it needs
+    // resume() just like 'suspended' or pad previews stay silent until reload.
+    if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
+      try {
+        const pr = audioCtx.resume();
+        if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+      } catch (_) {}
     }
     return audioCtx;
   }
@@ -617,8 +626,9 @@
   }
 
   function previewPad(trackId, note, velocity, trackObj, padName) {
-    const clampedNote = Math.max(0, Math.min(127, Math.round(note)));
-    const vel = Math.max(1, Math.min(127, Math.round(velocity == null ? DEFAULT_VELOCITY : velocity)));
+    if (!Number.isFinite(Number(note))) return Promise.resolve(null);   // missing pad / bad descriptor: nothing to play
+    const clampedNote = clamp(Math.round(Number(note)), 0, 127);
+    const vel = clamp(Math.round(velocity == null ? DEFAULT_VELOCITY : Number(velocity)), 1, 127) || DEFAULT_VELOCITY;
     const args = {
       track_id: String(trackId),
       note: clampedNote,
@@ -649,8 +659,9 @@
   }
 
   function triggerPad(t, note, velocity, padEl, padName) {
-    if (!t) return Promise.resolve(null);
-    const vel = Math.max(1, Math.min(127, Math.round(velocity == null ? DEFAULT_VELOCITY : velocity)));
+    if (!t || !Number.isFinite(Number(note))) return Promise.resolve(null);
+    const velRaw = Math.round(velocity == null ? DEFAULT_VELOCITY : Number(velocity));
+    const vel = Number.isFinite(velRaw) ? Math.max(1, Math.min(127, velRaw)) : DEFAULT_VELOCITY;
     chokePeers(t, note, padEl);
     if (padEl) {
       padEl.classList.add('hit');

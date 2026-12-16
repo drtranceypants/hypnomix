@@ -534,7 +534,7 @@ def run(sd, scan, src, out, set_items, dec, verify=True, tune_items=None, key=No
     errs = E.check(src, out, timing=has_timing, backups=bool(backups), added_tracks=added_tracks, tuned=has_tuned)
     if errs:
         bad = out.with_name(out.stem + " (BROKEN, do not open).ardour")
-        out.rename(bad)
+        AT.replace(out, bad)
         failed += [f"structure check: {e}" for e in errs]
         log += ["### structure check: FAILED", ""] + [f"- {e}" for e in errs] + [""]
         print(f"check      FAILED: the written session is not sound. Renamed to {bad.name}; keep using the original.")

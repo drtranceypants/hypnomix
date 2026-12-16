@@ -14,6 +14,7 @@ class AbletonOSCHandler(Component):
         self.init_api()
         self.listener_functions = {}
         self.listener_objects = {}
+        self.listener_removers = {}     # hypnomix patch: how to take off a listener that is not a plain property's
         self.class_identifier = None
 
     def init_api(self):
@@ -115,7 +116,19 @@ class AbletonOSCHandler(Component):
         """
         Clears all listener functions, to prevent listeners continuing to report after a reload.
         """
-        for listener_key in list(self.listener_functions.keys())[:]:
-            target = self.listener_objects[listener_key]
+        # hypnomix patch: a mixer or device-parameter listener has no entry in listener_objects (it used to raise
+        # KeyError here, which left a reload with no handlers at all); each is taken off by its own remover, and
+        # one that fails never keeps the rest
+        removers = getattr(self, "listener_removers", {})
+        for listener_key in list(self.listener_functions.keys()):
             prop, params = listener_key
-            self._stop_listen(target, prop, params)
+            try:
+                if listener_key in removers:
+                    removers[listener_key]()
+                elif listener_key in self.listener_objects:
+                    self._stop_listen(self.listener_objects[listener_key], prop, params)
+            except Exception as e:
+                self.logger.info("Exception whilst clearing listener (likely benign): %s" % e)
+            self.listener_functions.pop(listener_key, None)
+            self.listener_objects.pop(listener_key, None)
+            removers.pop(listener_key, None)

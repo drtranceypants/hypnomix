@@ -32,7 +32,7 @@ AS_MIN = np.array([0.220, 0.006, 0.104, 0.123, 0.019, 0.103, 0.012, 0.214, 0.062
 def key_scores(pc):
     """Correlation of a 12-bin pitch-class vector with every key (24), averaged over two profile sets."""
     pc = np.asarray(pc, float)
-    if pc.sum() <= 0: return np.zeros(24)
+    if not np.all(np.isfinite(pc)) or pc.sum() <= 0 or np.ptp(pc) <= 1e-12 * pc.sum(): return np.zeros(24)
     out = np.zeros(24)
     for maj, mnr in ((KK_MAJ, KK_MIN), (AS_MAJ, AS_MIN)):
         for t in range(12):
@@ -68,9 +68,16 @@ def midi_evidence(als):
 
 def _load_mono(path, sr):
     """Mono float audio at `sr`; a file that cannot be read stops with the shared plain message (no traceback)."""
+    import math
+    from scipy.signal import resample_poly
     from hypnomix.core import dsp
-    y, _ = dsp.load(path, sr)
-    return y.mean(axis=1).astype(np.float32)
+    y, file_sr = dsp.load(path)                     # the checks first, then mono, THEN the rate change: resampling the
+    m = y.mean(axis=1)                              # mono sum (the same filter as dsp.load's) is half the work and
+    del y                                           # memory of resampling every channel and mixing afterwards
+    if sr and int(sr) != int(file_sr):
+        g = math.gcd(int(sr), int(file_sr))
+        m = resample_poly(m, int(sr) // g, int(file_sr) // g)
+    return m.astype(np.float32)
 
 
 def _median31(S, axis, w=31):
@@ -145,16 +152,13 @@ def audio_evidence(path, sr=22050):
     y = _load_mono(path, sr)
     h = harmonic(y, margin=3)
     C = np.abs(librosa.cqt(h, sr=sr, hop_length=2048, fmin=librosa.note_to_hz("C1"), n_bins=84, bins_per_octave=12))
-    pc = np.zeros(12); bass = np.zeros(12)
-    for b in range(84):
-        pc[b % 12] += C[b].sum()
-        if b < 24: bass[b % 12] += C[b].sum()                                      # C1..B2
+    rows = C.sum(axis=1).astype(np.float64).reshape(7, 12)                       # 7 octaves x 12 pitch classes
+    pc = rows.sum(axis=0); bass = rows[:2].sum(axis=0)                             # bass: C1..B2
     # final chord: last 8 s that still has sound
     e = C.sum(0); live = np.flatnonzero(e > e.max() * 0.05)
     end = live[-1] if len(live) else C.shape[1] - 1
-    w = int(8 * sr / 2048); fin = C[:, max(0, end - w):end + 1].sum(1)
-    final = np.zeros(12)
-    for b in range(84): final[b % 12] += fin[b]
+    w = int(8 * sr / 2048); fin = C[:, max(0, end - w):end + 1].sum(1).astype(np.float64)
+    final = fin.reshape(7, 12).sum(axis=0)
     return pc, bass, final
 
 
@@ -206,7 +210,9 @@ def main():
     if a.sections:
         secs, tempo = section_map(a.set, a.audio, bars=a.bars, hop_bars=max(1, a.bars // 2), bpm=a.bpm)
         res["sections"] = secs; res["tempo"] = tempo; res["questions"] = questions(secs); print_sections(secs)
-    if a.json: json.dump(res, open(a.json, "w", encoding="utf-8"), indent=1)
+    if a.json:
+        with open(a.json, "w", encoding="utf-8") as fh:     # closed at once (Windows keeps an open file locked)
+            json.dump(res, fh, indent=1)
 
 
 
@@ -274,22 +280,24 @@ def section_map(als=None, audio=None, bars=8, hop_bars=4, bpm=None, sure_cov=0.8
                          "tracks and no --audio was given; give --audio MIX.wav (or the instrumental, or the vocals)")
     sets = scale_sets(); rows = []
     nbars = int(np.ceil(dur / bar_s))
+    if notes:                                          # every note once as arrays: the windows below are array sums
+        N = np.asarray([(s, e, k, w) for s, e, k, w in notes], dtype=float)
+        n_ss, n_ee, n_k, n_w = N[:, 0] * 60 / tempo, N[:, 1] * 60 / tempo, N[:, 2].astype(int), N[:, 3]
+        n_pc, n_low = n_k % 12, n_k < 52
     for b0 in range(0, max(1, nbars - bars + hop_bars), hop_bars):
         t0, t1 = b0 * bar_s, min(dur, (b0 + bars) * bar_s)
         pc, bass = np.zeros(12), np.zeros(12)
-        for s, e, k, w in notes:
-            ss, ee = s * 60 / tempo, e * 60 / tempo
-            ov = max(0, min(ee, t1) - max(ss, t0))
-            if ov > 0:
-                pc[k % 12] += 1.2 * ov * w
-                if k < 52: bass[k % 12] += ov * w
+        if notes:
+            ov = np.maximum(0.0, np.minimum(n_ee, t1) - np.maximum(n_ss, t0))
+            on = ov > 0
+            np.add.at(pc, n_pc[on], 1.2 * ov[on] * n_w[on])
+            lb = on & n_low
+            np.add.at(bass, n_pc[lb], ov[lb] * n_w[lb])
         if C is not None:
             seg = C[:, int(t0 / fr_s):int(t1 / fr_s)]
             if seg.size:
-                pa = np.zeros(12); ba = np.zeros(12)
-                for i in range(84):
-                    pa[i % 12] += seg[i].sum()
-                    if i < 24: ba[i % 12] += seg[i].sum()
+                rws = seg.sum(axis=1).astype(np.float64).reshape(7, 12)
+                pa = rws.sum(axis=0); ba = rws[:2].sum(axis=0)
                 if pa.sum() > 0: pc += pa / pa.sum() * max(1.0, pc.sum())
                 if ba.sum() > 0: bass += ba / ba.sum() * max(1.0, bass.sum())
         if pc.sum() <= 0: continue
@@ -350,6 +358,9 @@ def questions(secs):
 
 
 def print_sections(secs):
+    if not secs:
+        print("\nsection map: no bar window held any notes or pitched sound, so there is no scale to map")
+        return
     main = max(set(s["scale"] for s in secs), key=lambda k: sum(1 for s in secs if s["scale"] == k))
     print(f"\nsection map (scale = the note set that fits; any key sharing it is compatible). Main scale: {main}")
     for s in secs:

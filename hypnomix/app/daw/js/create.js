@@ -75,6 +75,7 @@
   let partModalPrevFocus = null;
   let partModalKeyHandler = null;
   let modalRenderHook = null;
+  let sendSeq = 0;
 
   function formatCreateError(err) {
     const raw = (err && typeof err === 'object' && err.message != null) ? String(err.message) : String(err || '');
@@ -132,12 +133,15 @@
   }
 
   function ensureAudioCtx() {
+    if (audioCtx && audioCtx.state === 'closed') audioCtx = null;   /* a closed context never plays again */
     if (!audioCtx && typeof window !== 'undefined') {
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) audioCtx = new AC();
+      if (AC) { try { audioCtx = new AC(); } catch (_) { audioCtx = null; } }
     }
-    if (audioCtx && audioCtx.state === 'suspended') {
-      try { audioCtx.resume(); } catch (_) {}
+    /* Safari reports "interrupted" (not "suspended") after a call or sleep took the sound device: resume both,
+       and never leave the resume() promise's rejection unhandled */
+    if (audioCtx && audioCtx.state !== 'running' && typeof audioCtx.resume === 'function') {
+      try { const p = audioCtx.resume(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
     }
     return audioCtx;
   }
@@ -222,17 +226,26 @@
     master.connect(ctx.destination);
     activeNodes.push(master);
 
-    const secPerBeat = 60 / (take.bpm || 96);
-    const previewBeats = Math.min(take.bars * 4, 32); // audition up to 8 bars cleanly
+    /* a take with no (or a broken) tempo or length must not reach the audio clock as NaN: an AudioParam
+       given a non-finite time throws, and the audition would stop half-scheduled */
+    const takeBpm = Number(take.bpm);
+    const secPerBeat = 60 / (Number.isFinite(takeBpm) && takeBpm > 0 ? takeBpm : 96);
+    const takeBars = Number(take.bars);
+    const previewBeats = Math.min((Number.isFinite(takeBars) && takeBars > 0 ? takeBars : 4) * 4, 32); // audition up to 8 bars cleanly
     const t0 = ctx.currentTime + 0.05;
-    (take.tracks || []).forEach((tr) => {
-      if (state.mutedStems[tr.instrument]) return;
-      (tr.notes || []).forEach((n) => {
-        if (n.start >= previewBeats) return;
-        const when = t0 + n.start * secPerBeat;
-        const durSec = Math.max(0.06, Math.min(n.dur, previewBeats - n.start) * secPerBeat);
-        if (tr.instrument === 'drums') scheduleDrumHit(ctx, master, n.pitch, when, n.vel);
-        else scheduleTone(ctx, master, tr.instrument, n.pitch, when, durSec, n.vel);
+    (Array.isArray(take.tracks) ? take.tracks : []).forEach((tr) => {
+      if (!tr || state.mutedStems[tr.instrument]) return;
+      (Array.isArray(tr.notes) ? tr.notes : []).forEach((n) => {
+        if (!n) return;
+        const st = Number(n.start), dur = Number(n.dur), pitch = Number(n.pitch);
+        if (!Number.isFinite(st) || !Number.isFinite(pitch) || st < 0 || st >= previewBeats) return;
+        const vel = Math.max(1, Math.min(127, Number.isFinite(Number(n.vel)) ? Number(n.vel) : 100));
+        const when = t0 + st * secPerBeat;
+        const durSec = Math.max(0.06, Math.min(Number.isFinite(dur) && dur > 0 ? dur : 0.25, previewBeats - st) * secPerBeat);
+        try {
+          if (tr.instrument === 'drums') scheduleDrumHit(ctx, master, pitch, when, vel);
+          else scheduleTone(ctx, master, tr.instrument, pitch, when, durSec, vel);
+        } catch (_) {}
       });
     });
 
@@ -264,6 +277,8 @@
   }
 
   async function runGenerate(opts) {
+    /* one request at a time: a second Cmd+Enter while composing would race, and the slower answer would win */
+    if (state.busy) return null;
     stopAudition();
     const o = opts || {};
     const mode = o.mode || state.mode;
@@ -296,7 +311,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
-      state.takes = data.takes || [];
+      state.takes = Array.isArray(data.takes) ? data.takes.filter((t) => t && typeof t === 'object') : [];
       state.activeTakeIdx = 0;
       state.mutedStems = {};
       state.note = data.note || '';
@@ -337,26 +352,31 @@
   }
 
   function sendTakeToArrange(take, startBeatOverride, alsoAddScene) {
-    if (!take || !take.tracks || !take.tracks.length || !S.session) return 0;
+    if (!take || !Array.isArray(take.tracks) || !take.tracks.length || !S.session) return 0;
     stopAudition();
-    const tracks = S.session.tracks || (S.session.tracks = []);
-    const startBeat = Number.isFinite(startBeatOverride)
-      ? Math.max(0, startBeatOverride)
-      : (S.transport && S.transport.loop ? (S.transport.loopStart || 0) : Math.floor(((S.transport && S.transport.pos) || 0) / 4) * 4);
-    const clipLen = (take.bars || 4) * 4;
+    if (!Array.isArray(S.session.tracks)) S.session.tracks = [];
+    const tracks = S.session.tracks;
+    const rawStart = Number.isFinite(startBeatOverride)
+      ? startBeatOverride
+      : (S.transport && S.transport.loop ? Number(S.transport.loopStart) : Math.floor((Number(S.transport && S.transport.pos) || 0) / 4) * 4);
+    const startBeat = Number.isFinite(rawStart) ? Math.max(0, rawStart) : 0;
+    const takeBars = Number(take.bars);
+    const clipLen = (Number.isFinite(takeBars) && takeBars > 0 ? takeBars : 4) * 4;
+    const takeBpm = Number(take.bpm);
     const prevTempo = S.session.tempo;
     const prevKey = HX.getSongKey ? HX.getSongKey() : null;
     const addedTracks = [];
     const addedScene = alsoAddScene ? { name: 'AI · ' + take.root + ' ' + take.scale, tempo: take.bpm } : null;
 
-    const activeTracks = take.tracks.filter((tr) => !state.mutedStems[tr.instrument]);
+    const activeTracks = take.tracks.filter((tr) => tr && typeof tr === 'object' && !state.mutedStems[tr.instrument]);
     if (!activeTracks.length) { HX.toast && HX.toast('Unmute at least one stem first', 1800); return 0; }
 
     const sceneIdx = (S.session.scenes && S.session.scenes.length) || 0;
+    const stamp = Date.now() + '_' + (++sendSeq);   /* two sends in one millisecond still get their own ids */
     activeTracks.forEach((tr, idx) => {
-      const tid = 'ai_' + Date.now() + '_' + idx;
-      const cid = 'aic_' + Date.now() + '_' + idx;
-      const notes = (tr.notes || []).map((n, ni) => ({
+      const tid = 'ai_' + stamp + '_' + idx;
+      const cid = 'aic_' + stamp + '_' + idx;
+      const notes = (Array.isArray(tr.notes) ? tr.notes : []).filter((n) => n && typeof n === 'object').map((n, ni) => ({
         id: cid + '_n' + ni,
         pitch: n.pitch,
         start: n.start,
@@ -398,12 +418,14 @@
     const doApply = () => {
       addedTracks.forEach((t) => tracks.push(t));
       if (addedScene && S.session.scenes) S.session.scenes.push(addedScene);
-      if (!state.syncProject && take.bpm) {
-        S.session.tempo = take.bpm;
-        const tEl = HX.$('#tempo');
-        if (tEl) tEl.textContent = S.session.tempo.toFixed(2);
+      if (!state.syncProject && Number.isFinite(takeBpm) && takeBpm > 0) {
+        S.session.tempo = takeBpm;
+        const tEl = HX.$ && HX.$('#tempo');
+        if (tEl) tEl.textContent = takeBpm.toFixed(2);
       }
-      if (S.session.lengthBeats < startBeat + clipLen + 16) S.session.lengthBeats = startBeat + clipLen + 16;
+      /* a session with no length yet (undefined < n is false) still grows to hold the new clips */
+      const curLen = Number(S.session.lengthBeats);
+      if (!(Number.isFinite(curLen) && curLen >= startBeat + clipLen + 16)) S.session.lengthBeats = startBeat + clipLen + 16;
       if (HX.setSongKey && !state.syncProject) {
         const rIdx = ROOTS.indexOf(take.root);
         const sId = SCALE_NAME_TO_ID[take.scale] || 'minor';
@@ -427,8 +449,8 @@
         if (si >= 0) S.session.scenes.splice(si, 1);
       }
       S.session.tempo = prevTempo;
-      const tEl = HX.$('#tempo');
-      if (tEl && Number.isFinite(prevTempo)) tEl.textContent = prevTempo.toFixed(2);
+      const tEl = HX.$ && HX.$('#tempo');
+      if (tEl && Number.isFinite(Number(prevTempo))) tEl.textContent = Number(prevTempo).toFixed(2);
       if (prevKey && HX.setSongKey && !state.syncProject) HX.setSongKey(prevKey.root, prevKey.scaleId);
       if (HX.renderArrangeHeaders) HX.renderArrangeHeaders();
       if (HX.mountMixer) HX.mountMixer();
@@ -439,7 +461,7 @@
 
     doApply();
     if (S.history) {
-      S.history.push({ label: 'Compose: ' + take.label + ' (' + addedTracks.length + ' track' + (addedTracks.length === 1 ? '' : 's') + ')', undo: doUndo, redo: doApply });
+      S.history.push({ label: 'Compose: ' + (take.label || 'AI take') + ' (' + addedTracks.length + ' track' + (addedTracks.length === 1 ? '' : 's') + ')', undo: doUndo, redo: doApply });
       S.future = [];
       if (HX.syncUndoRedo) HX.syncUndoRedo();
       HX.emit('history');
@@ -495,9 +517,14 @@
   /* ── Main Compose View Render ── */
   function render() {
     if (!rootEl) return;
+    /* the view is rebuilt on session changes too: someone typing a prompt keeps the focus and the caret */
+    const ae = document.activeElement;
+    const keepPrompt = ae && ae.id === 'crPrompt' && rootEl.contains(ae)
+      ? { a: ae.selectionStart, b: ae.selectionEnd, top: ae.scrollTop }
+      : null;
     rootEl.innerHTML = '';
 
-    const engines = (state.status && state.status.engines) || [
+    const engines = (state.status && Array.isArray(state.status.engines) && state.status.engines.length && state.status.engines) || [
       { id: 'midi', name: 'MIDI + Studio Synth', ready: true, tag: 'instant · editable', desc: 'Editable MIDI locked to BPM, key & scale.' },
       { id: 'ace-step', name: 'ACE-Step (Local Audio)', ready: false, tag: 'optional local weights', desc: 'Open-weight local audio generator.' },
       { id: 'musicgen', name: 'MusicGen-Melody (Local Audio)', ready: false, tag: 'optional local weights', desc: 'Rhythm & melody-conditioned local audio.' },
@@ -636,7 +663,7 @@
         ...(take.chords || []).slice(0, 8).map((c, idx) => h('span.cr-chord', null, (idx + 1) + ': ' + c)));
 
       const stemList = h('div.cr-stems', null,
-        (take.tracks || []).map((tr) => {
+        (Array.isArray(take.tracks) ? take.tracks : []).filter(Boolean).map((tr) => {
           const muted = !!state.mutedStems[tr.instrument];
           return h('button.cr-stem' + (muted ? '.muted' : '.on'), {
             type: 'button',
@@ -644,7 +671,7 @@
             onclick: () => { state.mutedStems[tr.instrument] = !muted; render(); },
           },
             h('b', null, tr.name),
-            h('small', null, tr.plugin + ' · ' + (tr.notes || []).length + ' notes' + (muted ? ' (muted)' : '')));
+            h('small', null, (tr.plugin || 'Synth') + ' · ' + (Array.isArray(tr.notes) ? tr.notes.length : 0) + ' notes' + (muted ? ' (muted)' : '')));
         }));
 
       const rollCv = h('canvas.cr-roll');
@@ -672,6 +699,13 @@
     }
 
     rootEl.append(header, controlsCard, notice || '', resultsEl);
+    if (keepPrompt) {
+      const pr = rootEl.querySelector('#crPrompt');
+      if (pr) {
+        try { pr.focus({ preventScroll: true }); } catch (_) { pr.focus(); }
+        try { if (keepPrompt.a != null) pr.setSelectionRange(keepPrompt.a, keepPrompt.b); pr.scrollTop = keepPrompt.top; } catch (_) {}
+      }
+    }
   }
 
   /* ── Compact In-Place "+ AI Part" Modal from Arrange Toolbar ── */
@@ -685,7 +719,7 @@
     if (partModalEl) { partModalEl.remove(); partModalEl = null; }
     const back = partModalPrevFocus;
     partModalPrevFocus = null;
-    try { if (back && typeof back.focus === 'function') back.focus(); } catch (_) {}
+    try { if (back && back.isConnected !== false && typeof back.focus === 'function') back.focus(); } catch (_) {}
   }
   HX.closeAiPartModal = closeAiPartModal;
 
@@ -746,7 +780,9 @@
             mode: 'part', instrument: pickInst, style: pickStyle, bars: pickBars,
             prompt: pickPrompt, bpm, root: k.root, scale: k.scale, engine: 'midi',
           });
-          if (data && data.takes && data.takes[0]) localTake = data.takes[0];
+          /* the dialog was closed (or opened afresh) while composing: do not refill a dialog nobody sees */
+          if (modalRenderHook !== renderModal) return;
+          if (data && Array.isArray(data.takes) && data.takes[0]) localTake = data.takes[0];
           renderModal();
         },
       }, state.busy ? 'Generating…' : '✦ Generate Part');
@@ -793,6 +829,17 @@
         if (typeof e.preventDefault === 'function') e.preventDefault();
         if (typeof e.stopPropagation === 'function') e.stopPropagation();
         closeAiPartModal();
+        return;
+      }
+      /* Tab stays inside the dialog (aria-modal): it never walks into the page behind the overlay */
+      if (e && e.key === 'Tab' && partModalEl && typeof modal.querySelectorAll === 'function') {
+        const f = Array.prototype.filter.call(modal.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])'), (el) => !el.disabled);
+        if (!f.length) return;
+        const first = f[0], last = f[f.length - 1];
+        const ae = document.activeElement;
+        if (!modal.contains(ae)) { e.preventDefault(); first.focus(); }
+        else if (e.shiftKey && ae === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && ae === last) { e.preventDefault(); first.focus(); }
       }
     };
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -803,17 +850,21 @@
     try { if (initialFocusEl && typeof initialFocusEl.focus === 'function') initialFocusEl.focus(); else if (typeof modal.focus === 'function') modal.focus(); } catch (_) {}
   };
 
+  let mounted = false;
   HX.mountCreate = function () {
     rootEl = HX.$('#viewCreate');
     if (!rootEl) return;
+    /* mounting again (a view reload) must not add a second set of listeners */
+    if (mounted) { render(); return; }
+    mounted = true;
     if (HX.onEnd) HX.onEnd(() => stopAudition(false));
     if (typeof window !== 'undefined') window.addEventListener('pagehide', () => stopAudition(true));
     HX.on('view', (v) => {
       if (v === 'create') { loadStatus(); render(); }
       else stopAudition();
     });
-    HX.on('song-key', () => { if (S.ui.view === 'create') render(); });
-    HX.on('session', () => { if (S.ui.view === 'create') render(); });
+    HX.on('song-key', () => { if (S.ui && S.ui.view === 'create') render(); });
+    HX.on('session', () => { if (S.ui && S.ui.view === 'create') render(); });
     render();
   };
 })();

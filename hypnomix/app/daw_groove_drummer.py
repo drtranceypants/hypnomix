@@ -28,23 +28,79 @@ FLUIDSYNTH_URI = "urn:ardour:a-fluidsynth"
 
 VALID_SEED_MODES = frozenset({"none", "selected_clip", "midi_clip", "audio_clip"})
 VALID_KIT_MODES = frozenset({"sliced_from_audio", "new_kit", "current_kit"})
+MAX_SMF_BYTES = 16 * 1024 * 1024     # a seed .mid is a few KB; anything larger is not read into memory
+
+
+def _opt_float(value: Any, lo: float | None = None, hi: float | None = None) -> float | None:
+    """A number the page sent, or None when it is missing, empty, not a number, NaN or infinity (the generator then
+    uses the style's own value). Kept inside [lo, hi] when given."""
+    if value is None or isinstance(value, bool) or value == "":
+        return None
+    try:
+        f = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(f):
+        return None
+    if lo is not None:
+        f = max(lo, f)
+    if hi is not None:
+        f = min(hi, f)
+    return f
+
+
+def _opt_bpm(value: Any) -> float | None:
+    f = _opt_float(value)
+    return max(20.0, min(400.0, f)) if f is not None and f > 0 else None
+
+
+def _opt_secs(start: Any, end: Any) -> tuple[float | None, float | None]:
+    """(start_sec, end_sec) of a selection: never negative, and an end that is not after the start means "to the end"."""
+    a, b = _opt_float(start, 0.0), _opt_float(end, 0.0)
+    if b is not None and b <= (a or 0.0):
+        b = None
+    return a, b
+
+
+def _home_root() -> Path:
+    home = os.environ.get("HYPNOMIX_HOME", "").strip()
+    return Path(home).expanduser() if home else Path("~/.hypnomix").expanduser()
+
+
+def _safe_output_dir(raw: Any, session: str | Path | None) -> Path:
+    """A kit folder named by the caller: only inside the open session's folder or HypnoMix's own folder (a path
+    with `..` or one that points elsewhere is refused, so slicing never writes WAVs into an arbitrary folder)."""
+    try:
+        want = Path(str(raw)).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError("the kit folder could not be used") from None
+    for root in (_session_folder(session), _home_root()):
+        if root is None:
+            continue
+        try:
+            want.relative_to(root.resolve())
+            return want
+        except (OSError, ValueError):
+            continue
+    raise ValueError("the kit folder must be inside the session folder")
 
 
 def _session_folder(session: str | Path | None = None) -> Path | None:
     if not session:
         return None
-    p = Path(str(session)).expanduser()
-    sdir = p.parent if (p.suffix.lower() == ".ardour" or p.is_file()) else p
-    return sdir if sdir.is_dir() else None
+    try:
+        p = Path(str(session)).expanduser()
+        sdir = p.parent if (p.suffix.lower() == ".ardour" or p.is_file()) else p
+        return sdir if sdir.is_dir() else None
+    except (OSError, RuntimeError, ValueError):     # a ~name that is no user, or a path the system will not take
+        return None
 
 
 def _samples_root_dir(session: str | Path | None = None) -> Path:
     sdir = _session_folder(session)
     if sdir is not None:
         return sdir / "Samples"
-    home = os.environ.get("HYPNOMIX_HOME", "").strip()
-    root = Path(home).expanduser() if home else Path("~/.hypnomix").expanduser()
-    return root / "sounds" / "Samples"
+    return _home_root() / "sounds" / "Samples"
 
 
 def _preset_kit_dir(kit_preset: str, session: str | Path | None = None) -> Path:
@@ -52,9 +108,7 @@ def _preset_kit_dir(kit_preset: str, session: str | Path | None = None) -> Path:
     sdir = _session_folder(session)
     if sdir is not None:
         return sdir / "Samples" / f"GrooveDrummer_Kit_{pid}"
-    home = os.environ.get("HYPNOMIX_HOME", "").strip()
-    root = Path(home).expanduser() if home else Path("~/.hypnomix").expanduser()
-    return root / "sounds" / "groove_drummer_kits" / pid
+    return _home_root() / "sounds" / "groove_drummer_kits" / pid
 
 
 def _sliced_kit_dir(source_name: str, session: str | Path | None = None) -> Path:
@@ -74,7 +128,9 @@ def ensure_groove_drummer_kit(kit_id_or_char: str = "studio_acoustic", session: 
 # ---------------------------------------------------------------------------
 def _read_vlq(data: bytes, pos: int) -> tuple[int, int]:
     val = 0
-    while pos < len(data):
+    for _ in range(4):                       # a variable-length number is at most 4 bytes; a damaged file could
+        if pos >= len(data):                 # otherwise chain continuation bytes into one enormous number
+            break
         b = data[pos]
         pos += 1
         val = (val << 7) | (b & 0x7F)
@@ -85,6 +141,8 @@ def _read_vlq(data: bytes, pos: int) -> tuple[int, int]:
 
 def _parse_smf_notes(path: Path) -> tuple[list[dict[str, Any]], float, float]:
     """Lightweight Standard MIDI File (.mid) reader returning `(notes, max_beat, bpm)`."""
+    if path.stat().st_size > MAX_SMF_BYTES:
+        raise ValueError("that MIDI file is too large to read as a drum seed")
     raw = path.read_bytes()
     if len(raw) < 18 or raw[:4] != b"MThd":
         raise ValueError("not a valid Standard MIDI File (.mid)")
@@ -126,7 +184,7 @@ def _parse_smf_notes(path: Path) -> tuple[list[dict[str, Any]], float, float]:
                 p += mlen
                 if mtype == 0x51 and len(mdata) == 3:
                     usec = int.from_bytes(mdata, "big")
-                    if usec > 0:
+                    if usec > 0 and 20.0 <= 60_000_000.0 / usec <= 400.0:     # a tempo no song has is not believed
                         bpm = round(60_000_000.0 / usec, 2)
                 continue
             if st in (0xF0, 0xF7):
@@ -169,7 +227,7 @@ def write_song_midi_files(song: dict[str, Any], out_dir: Path) -> dict[str, Any]
     section_files = []
     for clip in song.get("clips", []):
         idx = int(clip["index"]) + 1
-        slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(clip["name"])).strip("_") or f"Section_{idx}"
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(clip["name"])).strip("_")[:48] or f"Section_{idx}"
         fpath = GD.write_clip_smf(midi_dir / f"{idx:02d}_{slug}.mid", clip)
         section_files.append({"index": clip["index"], "name": clip["name"], "path": str(fpath)})
     full_path = GD.write_song_smf(midi_dir / "00_Full_Arrangement.mid", song)
@@ -259,16 +317,19 @@ def apply_song_to_engine(
                 args_tm["instrument"] = want_inst
             ok, res = _engine_call(eng, "track_add_midi", args_tm)
             if ok:
-                track_id = str(res.get("track_id") or res.get("id") or (res.get("track") or {}).get("id") or "")
+                trk = res.get("track") if isinstance(res.get("track"), dict) else {}
+                track_id = str(res.get("track_id") or res.get("id") or trk.get("id") or "")
                 proc_id = res.get("processor_id") or res.get("processorId")
         if not track_id and "tracks_add" in avail_tools:
             ok, res = _engine_call(eng, "tracks_add", {"type": "midi", "count": 1, "name": track_name})
             if ok:
-                routes = (res.get("created") or {}).get("routes") or []
+                created = res.get("created") if isinstance(res.get("created"), dict) else {}
+                routes = created.get("routes") if isinstance(created.get("routes"), list) else []
+                ids = res.get("ids") if isinstance(res.get("ids"), list) else []
                 track_id = str(
                     res.get("id")
-                    or (res.get("ids") or [None])[0]
-                    or (routes[0].get("id") if routes else "")
+                    or (ids[0] if ids else None)
+                    or (routes[0].get("id") if routes and isinstance(routes[0], dict) else "")
                     or ""
                 )
         if track_id and "route_set_output_auto" in avail_tools:
@@ -391,8 +452,11 @@ def apply_song_to_engine(
             if ok_m:
                 markers_created += 1
 
-    return {
-        "applied": True,
+    # "applied" is what the page reads to say the drums are in the session: with clips to place and none placed
+    # (the engine has no import tool, or every import failed) it is not, and the page then builds them itself.
+    placed = regions_created > 0 or not song.get("clips")
+    out = {
+        "applied": placed,
         "track_id": track_id,
         "track_name": track_name,
         "kit_mode": kit_mode,
@@ -401,6 +465,9 @@ def apply_song_to_engine(
         "markers_created": markers_created,
         "notes": notes_log,
     }
+    if not placed:
+        out["reason"] = "the engine did not take the drum clips"
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -434,10 +501,9 @@ def handle_post(path: str, body: dict[str, Any] | None, session: str | Path | No
 
     if path in ("/api/daw/groove_drummer/analyze_seed", "/api/daw/groove_drummer/slice_audio_kit"):
         try:
-            bpm_raw = body.get("bpm")
-            bpm_val = float(bpm_raw) if bpm_raw not in (None, "", 0, "0") else None
-            loop_bars_raw = body.get("loop_bars")
-            loop_bars_val = int(loop_bars_raw) if loop_bars_raw not in (None, "", 0, "0") else None
+            bpm_val = _opt_bpm(body.get("bpm"))
+            loop_bars_f = _opt_float(body.get("loop_bars"), 0.0, 64.0)
+            loop_bars_val = int(loop_bars_f) if loop_bars_f and loop_bars_f >= 1 else None
             name_val = str(body.get("name") or "").strip() or None
             want_slice = (
                 path == "/api/daw/groove_drummer/slice_audio_kit"
@@ -447,7 +513,7 @@ def handle_post(path: str, body: dict[str, Any] | None, session: str | Path | No
             fallback_kit = GD.resolve_kit_preset_id(body.get("kit_preset"))
 
             if isinstance(body.get("midi_notes"), list) and path != "/api/daw/groove_drummer/slice_audio_kit":
-                len_b = float(body["length_beats"]) if body.get("length_beats") else None
+                len_b = _opt_float(body.get("length_beats"), 0.0, 4096.0) or None
                 dna = GD.analyze_midi_seed(
                     body["midi_notes"],
                     length_beats=len_b,
@@ -465,6 +531,8 @@ def handle_post(path: str, body: dict[str, Any] | None, session: str | Path | No
 
             if fp.suffix.lower() in (".mid", ".midi"):
                 notes, max_b, smf_bpm = _parse_smf_notes(fp)
+                if not notes:
+                    return 400, {"ok": False, "error": f"no notes were found in {fp.name}"}
                 dna = GD.analyze_midi_seed(
                     notes,
                     length_beats=max_b,
@@ -473,8 +541,7 @@ def handle_post(path: str, body: dict[str, Any] | None, session: str | Path | No
                 )
                 return 200, {"ok": True, "seed_dna": dna, "sliced_kit": None}
 
-            start_sec = float(body["start_sec"]) if body.get("start_sec") is not None else None
-            end_sec = float(body["end_sec"]) if body.get("end_sec") is not None else None
+            start_sec, end_sec = _opt_secs(body.get("start_sec"), body.get("end_sec"))
             dna = GD.analyze_audio_seed(
                 fp,
                 bpm=bpm_val,
@@ -486,7 +553,7 @@ def handle_post(path: str, body: dict[str, Any] | None, session: str | Path | No
             sliced_kit = None
             if want_slice:
                 out_dir = (
-                    Path(str(body["output_dir"])).expanduser()
+                    _safe_output_dir(body["output_dir"], session)
                     if body.get("output_dir")
                     else _sliced_kit_dir(name_val or fp.stem, session=session)
                 )
@@ -514,7 +581,9 @@ def handle_post(path: str, body: dict[str, Any] | None, session: str | Path | No
                 kit_mode = "new_kit"
 
             style_id = str(body.get("style") or "indie_pocket")
-            style_spec = GD.STYLES.get(style_id, GD.STYLES["indie_pocket"])
+            if style_id not in GD.STYLES:
+                style_id = "indie_pocket"
+            style_spec = GD.STYLES[style_id]
             kit_preset = GD.resolve_kit_preset_id(body.get("kit_preset") or style_spec["kit_character"])
 
             # Resolve seed_dna if caller passed midi_notes or audio_path directly with seed_mode != "none"
@@ -526,15 +595,20 @@ def handle_post(path: str, body: dict[str, Any] | None, session: str | Path | No
                 if cand_fp.is_file():
                     audio_fp = cand_fp
 
-            start_sec = float(body["start_sec"]) if body.get("start_sec") is not None else None
-            end_sec = float(body["end_sec"]) if body.get("end_sec") is not None else None
-            bpm_in = float(body["bpm"]) if body.get("bpm") not in (None, "", 0, "0") else None
+            start_sec, end_sec = _opt_secs(body.get("start_sec"), body.get("end_sec"))
+            bpm_in = _opt_bpm(body.get("bpm"))
+            target_track = str(body.get("target_track_id") or "").strip()
+            apply_live = bool(body.get("apply_to_engine", False))
+            if kit_mode == "current_kit" and apply_live and not target_track:
+                # "keep the current track's kit" with no track chosen made a new track with no instrument at all
+                # (silent drums, reported as loaded): give that new track the style's kit instead
+                kit_mode = "new_kit"
 
             if seed_mode == "none":
                 seed_dna = None
             elif seed_dna is None:
                 if isinstance(body.get("midi_notes"), list) and body["midi_notes"]:
-                    len_b = float(body["length_beats"]) if body.get("length_beats") else None
+                    len_b = _opt_float(body.get("length_beats"), 0.0, 4096.0) or None
                     seed_dna = GD.analyze_midi_seed(
                         body["midi_notes"],
                         length_beats=len_b,
@@ -559,20 +633,23 @@ def handle_post(path: str, body: dict[str, Any] | None, session: str | Path | No
                             name=str(body.get("seed_name") or audio_fp.stem),
                         )
 
+            seed_f = _opt_float(body.get("seed"), -2.0 ** 31, 2.0 ** 31)
+            seed_val = 42 if seed_f is None else int(seed_f)
+            variation = _opt_float(body.get("variation"), 0.0, 1.0)
             song = GD.generate_song(
                 style=style_id,
                 bpm=bpm_in,
                 arrangement=str(body.get("arrangement") or "full_song"),
                 sections=body.get("sections") if isinstance(body.get("sections"), list) else None,
-                complexity=float(body["complexity"]) if body.get("complexity") is not None else None,
-                energy=float(body["energy"]) if body.get("energy") is not None else None,
-                swing=float(body["swing"]) if body.get("swing") is not None else None,
-                pocket_ms=float(body["pocket_ms"]) if body.get("pocket_ms") is not None else None,
-                humanize=float(body["humanize"]) if body.get("humanize") is not None else None,
-                fill_amount=float(body["fill_amount"]) if body.get("fill_amount") is not None else None,
-                seed=int(body.get("seed", 42)),
+                complexity=_opt_float(body.get("complexity")),
+                energy=_opt_float(body.get("energy")),
+                swing=_opt_float(body.get("swing")),
+                pocket_ms=_opt_float(body.get("pocket_ms")),
+                humanize=_opt_float(body.get("humanize")),
+                fill_amount=_opt_float(body.get("fill_amount")),
+                seed=seed_val,
                 seed_dna=seed_dna,
-                variation=float(body.get("variation", 0.45)),
+                variation=0.45 if variation is None else variation,
             )
 
             # Build or slice the requested Drum Kit according to kit_mode!
@@ -609,12 +686,12 @@ def handle_post(path: str, body: dict[str, Any] | None, session: str | Path | No
             midi_info = write_song_midi_files(song, midi_out_root)
 
             engine_result = {"applied": False}
-            if bool(body.get("apply_to_engine", False)):
+            if apply_live:
                 engine_result = apply_song_to_engine(
                     song,
                     kit_info,
                     kit_mode=kit_mode,
-                    target_track_id=str(body.get("target_track_id") or "") or None,
+                    target_track_id=target_track or None,
                     sync_tempo=bool(body.get("sync_tempo", False)),
                 )
 

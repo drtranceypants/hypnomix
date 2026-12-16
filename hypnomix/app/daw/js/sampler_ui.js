@@ -178,8 +178,7 @@
 
   async function writeZones(t, d, zones) {
     if (!d) return false;
-    const clean = (Array.isArray(zones) ? zones : []).slice(0, MAX_ZONES).map(createDefaultZone);
-    d.zones = clean;
+    const clean = (Array.isArray(zones) ? zones : []).slice(0, MAX_ZONES).filter((z) => z && typeof z === 'object').map(createDefaultZone);
     const serialized = serializeZones(clean);
     if (engineDev(t, d)) {
       if (!canSetProperty()) {
@@ -199,6 +198,9 @@
         return false;
       }
     }
+    /* only after the engine accepted it: setting d.zones first left the editor showing zones the engine
+       never got when the write failed (or the engine was too old) */
+    d.zones = clean;
     if (HX.log) HX.log(engineDev(t, d) ? 'mcp' : 'mock', 'sampler_zones · ' + d.name + ' · ' + clean.length + ' zones');
     const fn = mounted.get(d);
     if (fn) fn();
@@ -721,8 +723,9 @@
         row.addEventListener('drop', async (e) => {
           if (e.preventDefault) e.preventDefault();
           if (e.stopPropagation) e.stopPropagation();
+          if (HX.editBlocked && HX.editBlocked()) { toast(HX.editBlocked(), 3200); return; }   // same guard as the panel drop
           let p = '';
-          try { p = await droppedPath(e.dataTransfer); } catch (_) {}
+          try { p = await droppedPath(e.dataTransfer); } catch (err) { toast('Not loaded: ' + ((err && err.message) || err), 4200); return; }
           if (p) {
             await updateZone(t, d, idx, { path: p });
             renderZones();
@@ -804,7 +807,9 @@
       const r = cv.getBoundingClientRect ? cv.getBoundingClientRect() : { left: 0, width: W };
       return clamp((e.clientX - r.left) / (r.width || W), 0, 1);
     };
+    let endDragWin = null;
     cv.addEventListener('pointerdown', (e) => {
+      if (e && typeof e.button === 'number' && e.button !== 0) return;   // right-click must not grab a marker
       const L = layout(d), x = xOf(e), r = cv.getBoundingClientRect ? cv.getBoundingClientRect() : { width: W };
       const px = (r.width || W) / W;
       const dS = Math.abs(x - L.start) * W * px, dE = Math.abs(x - L.end) * W * px;
@@ -816,6 +821,14 @@
       if (cv.setPointerCapture && e.pointerId !== undefined) { try { cv.setPointerCapture(e.pointerId); } catch (_) {} }
       drag = { which, f, op: opFor(t, d, f.pi), before: f.p.v, last: f.p.v };
       HX.dragging = true;
+      /* If the panel re-renders mid-drag the canvas is detached and never sees pointerup, which left
+         HX.dragging stuck true app-wide; a one-shot window listener always ends the drag. */
+      if (typeof window !== 'undefined' && window.addEventListener && !endDragWin) {
+        endDragWin = () => release();
+        window.addEventListener('pointerup', endDragWin, true);
+        window.addEventListener('pointercancel', endDragWin, true);
+        window.addEventListener('blur', endDragWin, true);
+      }
     });
     cv.addEventListener('pointermove', (e) => {
       if (!drag) return;
@@ -827,6 +840,12 @@
       redraw();
     });
     const release = () => {
+      if (endDragWin && typeof window !== 'undefined' && window.removeEventListener) {
+        window.removeEventListener('pointerup', endDragWin, true);
+        window.removeEventListener('pointercancel', endDragWin, true);
+        window.removeEventListener('blur', endDragWin, true);
+        endDragWin = null;
+      }
       if (!drag) return;
       const g = drag; drag = null; HX.dragging = false;
       if (g.last !== g.before && HX.commit) HX.commit(t.name + ' · ' + d.name + ' ' + g.which.toLowerCase() + ' ' + g.last.toFixed(3), [Object.assign({}, g.op, { before: g.before, after: g.last })]);
@@ -834,6 +853,7 @@
     };
     cv.addEventListener('pointerup', release);
     cv.addEventListener('pointercancel', release);
+    cv.addEventListener('lostpointercapture', release);
 
     loadBtn.addEventListener('click', async () => {
       if (HX.editBlocked && HX.editBlocked()) { toast(HX.editBlocked(), 3200); return; }

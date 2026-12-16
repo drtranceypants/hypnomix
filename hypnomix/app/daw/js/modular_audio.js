@@ -935,7 +935,75 @@
     nodes.delayWetGainR.gain.setTargetAtTime(mix, now, 0.02);
   }
 
-  function updateReverbGraph(rebuildIR) {
+  /* Size, Decay, Damp and Mod each rebuild the whole impulse (up to 6 s x 2 channels of filtered noise, tens of
+     milliseconds on an older Intel Mac). Dragging one of those knobs used to rebuild it on every pointer move, and the
+     drag stuttered. While a pointer is held (or a wheel turned a moment ago) the rebuild now waits until the knob has
+     rested REVERB_IR_DEBOUNCE_MS (trailing); letting go builds it at once. A call from code (a preset, a loaded patch,
+     MIDI, the first build, the tests) still builds at once. The same settings are never built twice. */
+  const REVERB_IR_DEBOUNCE_MS = 50;
+  const REVERB_WHEEL_GESTURE_MS = 150;
+  let reverbIrTimer = null;
+  let reverbGestureHeld = false;
+  let reverbWheelUntil = 0;
+  const reverbIrStats = { builds: 0, deferred: 0, skipped: 0 };
+
+  function reverbIrKey(r) {
+    return [ctx && ctx.sampleRate, r.size, r.damp, r.mod, r.decay].join('|');
+  }
+
+  function buildReverbIRNow() {
+    if (reverbIrTimer != null) { clearTimeout(reverbIrTimer); reverbIrTimer = null; }
+    if (!ctx || !nodes || !nodes.reverbConvolver) return false;
+    const r = state.modules.reverb;
+    const key = reverbIrKey(r);
+    if (nodes.reverbIrKey === key && nodes.reverbConvolver.buffer) { reverbIrStats.skipped++; return false; }
+    try {
+      nodes.reverbConvolver.buffer = makeReverbIR(ctx, r.size, r.damp, r.mod, r.decay);
+      nodes.reverbIrKey = key;
+      reverbIrStats.builds++;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function reverbGestureActive() {
+    return reverbGestureHeld || nowMs() < reverbWheelUntil;
+  }
+
+  /* the first impulse of a graph is always built at once (a convolver with no buffer is silent) */
+  function scheduleReverbIR(immediate) {
+    const hasIR = !!(nodes && nodes.reverbConvolver && nodes.reverbConvolver.buffer);
+    if (immediate || !hasIR || !reverbGestureActive() || typeof setTimeout !== 'function') {
+      buildReverbIRNow();
+      return;
+    }
+    if (reverbIrTimer != null) clearTimeout(reverbIrTimer);
+    reverbIrStats.deferred++;
+    reverbIrTimer = setTimeout(() => { reverbIrTimer = null; buildReverbIRNow(); }, REVERB_IR_DEBOUNCE_MS);
+  }
+
+  /* a pending rebuild (a knob let go) is built now */
+  function flushReverbIR() {
+    if (reverbIrTimer == null) return false;
+    return buildReverbIRNow();
+  }
+
+  if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+    const held = () => { reverbGestureHeld = true; };
+    const released = () => { reverbGestureHeld = false; flushReverbIR(); };
+    try {
+      document.addEventListener('pointerdown', held, { capture: true, passive: true });
+      document.addEventListener('pointerup', released, { capture: true, passive: true });
+      document.addEventListener('pointercancel', released, { capture: true, passive: true });
+      document.addEventListener('wheel', () => { reverbWheelUntil = nowMs() + REVERB_WHEEL_GESTURE_MS; }, { capture: true, passive: true });
+    } catch (_) {}
+  }
+  if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
+    try { window.addEventListener('blur', () => { reverbGestureHeld = false; flushReverbIR(); }); } catch (_) {}
+  }
+
+  function updateReverbGraph(rebuildIR, immediate) {
     if (!ctx || !nodes) return;
     const r = state.modules.reverb;
     const now = ctx.currentTime;
@@ -946,11 +1014,7 @@
     nodes.reverbDryGain.gain.setTargetAtTime(dryGain, now, 0.02);
     nodes.reverbDryGainR.gain.setTargetAtTime(dryGain, now, 0.02);
     nodes.reverbWetGain.gain.setTargetAtTime(mix, now, 0.02);
-    if (rebuildIR) {
-      try {
-        nodes.reverbConvolver.buffer = makeReverbIR(ctx, r.size, r.damp, r.mod, r.decay);
-      } catch (_) {}
-    }
+    if (rebuildIR) scheduleReverbIR(immediate);
   }
 
   function updateMixerGraph() {
@@ -1904,7 +1968,7 @@
       updateVcfGraph();
       updateLfoGraph();
       updateDelayGraph();
-      updateReverbGraph(true);
+      updateReverbGraph(true, true);
       updateMixerGraph();
       updateCrtGraph();
       rebuildCableConnections();
@@ -2179,7 +2243,7 @@
       updateVcfGraph();
       updateLfoGraph();
       updateDelayGraph();
-      updateReverbGraph(true);
+      updateReverbGraph(true, true);
       updateMixerGraph();
       updateCrtGraph();
       rebuildCableConnections();
@@ -2399,6 +2463,7 @@
     if (ctx && typeof ctx.close === 'function') {
       try { ctx.close().catch(() => {}); } catch (_) {}
     }
+    if (reverbIrTimer != null) { clearTimeout(reverbIrTimer); reverbIrTimer = null; }
     ctx = null;
     nodes = null;
     scopeLive = null;
@@ -2531,6 +2596,8 @@
     /* pure helpers, exported so the reverb's impulse can be measured without a sound card */
     makeReverbIR,
     reverbDecayForSize,
+    flushReverbIR,
+    reverbIrStats: () => Object.assign({ pending: reverbIrTimer != null }, reverbIrStats),
     on,
     off,
   };

@@ -20,7 +20,7 @@
 }
 .hx-eqg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hx-eqg-title { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.hx-eqg-ico { color: var(--acc); font-size: 15px; font-weight: 700; }
+.hx-eqg-ico { color: var(--hx-acc-tx, var(--acc)); font-size: 15px; font-weight: 700; }
 .hx-eqg-kbd {
   font-family: var(--mono);
   font-size: 11px;
@@ -74,7 +74,7 @@
 .hx-eqg-range {
   font-family: var(--mono);
   font-size: 11px;
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   background: var(--bg3);
   border-radius: 4px;
   padding: 1px 6px;
@@ -83,5 +83,5 @@
 }
 .hx-eqg-name { font-size: 12px; color: var(--tx0); flex: 1; }
 .hx-eqg-band-notes { display: flex; flex-direction: column; gap: 2px; font-size: 11px; line-height: 1.35; }
-.hx-eqg-boost { color: var(--ok); }
+.hx-eqg-boost { color: var(--hx-ok-tx, var(--ok)); }
 .hx-eqg-cut { color: var(--tx2); }

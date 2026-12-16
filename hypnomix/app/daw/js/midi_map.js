@@ -611,12 +611,18 @@
     });
   }
 
+  /* Bumped whenever the learn poll stops or restarts, so an answer that was still on its way for an
+     earlier learn can tell it is out of date and leave the current one alone. */
+  let engineLearnGen = 0;
+  let engineLearnPollBusy = false;
+
   function stopEngineLearnPoll() {
     if (engineLearnPollTimer) {
       clearInterval(engineLearnPollTimer);
       engineLearnPollTimer = null;
     }
     engineLearnActive = false;
+    engineLearnGen += 1;
   }
 
   async function syncEngineMidiMappings() {
@@ -649,7 +655,17 @@
         stopEngineLearnPoll();
         return;
       }
-      const snap = await syncEngineMidiMappings();
+      /* the engine can take longer than one 250 ms tick to answer: never stack a second request on it */
+      if (engineLearnPollBusy) return;
+      const gen = engineLearnGen;
+      engineLearnPollBusy = true;
+      let snap;
+      try {
+        snap = await syncEngineMidiMappings();
+      } finally {
+        engineLearnPollBusy = false;
+      }
+      if (gen !== engineLearnGen || !snap) return;   /* cancelled or re-armed while the engine was answering */
       if (!snap.learning) {
         stopEngineLearnPoll();
         if (snap.newlyLearned) {
@@ -679,8 +695,14 @@
   const ccButtonPressed = new Map();
   /* Recent CC samples for endless-encoder auto-detection: `${ch}:${num}` -> [{ val, t }] */
   const recentCcHistory = new Map();
-  /* Held MIDI notes for captureMidi.recordNote fallback: `${ch}:${note}` -> { pitch, vel, ch, startMs } */
+  /* Hardware notes currently down on a Track port: `${portId}|${ch}:${note}` -> { portId, pitch, vel, ch, startMs }.
+     Kept for every note (not only the captureMidi.recordNote fallback) so each one can be given its
+     note-off when its port goes away or stops feeding tracks. */
   const heldMidiNotes = new Map();
+  /* Momentary and clip-launch controls currently held down on a Remote port:
+     `${portId}|${type}|${ch}:${num}` -> { portId, type, ch, num } */
+  const heldRemoteControls = new Map();
+  const MAX_HELD_MIDI_NOTES = 256;
 
   let lastLedFlashAt = -Infinity;
   let ledTimer = null;
@@ -795,6 +817,8 @@
     savePortConfigs();
     if (!direction || direction === 'input' || direction === 'in' || direction === 'inputs') {
       attachInputs();
+      /* switching Remote off under a held momentary / clip control must not leave it hanging either */
+      if (!value) releaseLostPorts();
     }
     const snapshot = getPorts();
     emit('midi-ports', snapshot);
@@ -820,6 +844,8 @@
           attachInputs();
           midiAccess.onstatechange = () => {
             attachInputs();
+            /* a controller unplugged with keys or pads down never sends their note-offs */
+            releaseLostPorts();
             emit('midi-ports', getPorts());
           };
           const snapshot = getPorts();
@@ -1511,34 +1537,87 @@
     return list;
   }
 
-  function routeTrackNote(note, velocity, ch, on) {
+  function routeTrackNote(note, velocity, ch, on, portId) {
     const cap = HX.captureMidi;
     const now = nowFn();
-    const noteKey = ch + ':' + note;
+    const pid = portId != null ? String(portId) : null;
+    const noteKey = (pid != null ? pid : '') + '|' + ch + ':' + note;
     if (on) {
-      if (cap && typeof cap.noteOn === 'function') {
-        cap.noteOn(note, velocity, ch);
-      } else if (cap && typeof cap.recordNote === 'function') {
-        heldMidiNotes.set(noteKey, { pitch: note, vel: velocity, ch, startMs: now });
+      heldMidiNotes.delete(noteKey);   /* re-inserting keeps the map in oldest-first order */
+      heldMidiNotes.set(noteKey, { portId: pid, pitch: note, vel: velocity, ch, startMs: now });
+      if (cap && typeof cap.noteOn === 'function') cap.noteOn(note, velocity, ch);
+      if (heldMidiNotes.size > MAX_HELD_MIDI_NOTES) {
+        /* far more keys "down" than any player has fingers: the oldest lost its note-off somewhere */
+        const oldest = heldMidiNotes.values().next().value;
+        if (oldest) routeTrackNote(oldest.pitch, 0, oldest.ch, false, oldest.portId);
       }
     } else {
+      const held = heldMidiNotes.get(noteKey);
+      heldMidiNotes.delete(noteKey);
       if (cap && typeof cap.noteOff === 'function') {
         cap.noteOff(note, ch);
-      } else if (cap && typeof cap.recordNote === 'function') {
-        const held = heldMidiNotes.get(noteKey);
-        if (held) {
-          heldMidiNotes.delete(noteKey);
-          cap.recordNote({
-            pitch: held.pitch,
-            vel: held.vel,
-            ch: held.ch,
-            startMs: held.startMs,
-            endMs: Math.max(now, held.startMs + 30),
-          });
-        }
+      } else if (held && cap && typeof cap.recordNote === 'function') {
+        cap.recordNote({
+          pitch: held.pitch,
+          vel: held.vel,
+          ch: held.ch,
+          startMs: held.startMs,
+          endMs: Math.max(now, held.startMs + 30),
+        });
       }
     }
     emit('midi-note', { note, velocity, ch, on });
+  }
+
+  function holdsWhilePressed(b) {
+    return !!b && (b.mode === 'momentary' || b.targetKind === 'clip');
+  }
+
+  /* Let go of every held note / held control the callback claims: (portId, 'track' | 'remote') -> boolean */
+  function releaseHeldInputs(shouldRelease) {
+    let released = 0;
+    for (const [key, held] of Array.from(heldMidiNotes.entries())) {
+      if (!shouldRelease(held.portId, 'track')) continue;
+      try {
+        routeTrackNote(held.pitch, 0, held.ch, false, held.portId);
+      } catch (_) {
+        heldMidiNotes.delete(key);
+      }
+      released += 1;
+    }
+    for (const [key, held] of Array.from(heldRemoteControls.entries())) {
+      if (!shouldRelease(held.portId, 'remote')) continue;
+      heldRemoteControls.delete(key);
+      const matches = midiBindings.filter((b) => b.type === held.type && b.ch === held.ch && b.num === held.num && holdsWhilePressed(b));
+      for (let i = 0; i < matches.length; i++) {
+        try {
+          dispatchBindingValue(matches[i], held.type, 0, held.type === 'note' ? { isNoteOff: true } : undefined);
+        } catch (_) {}
+      }
+      released += 1;
+    }
+    return released;
+  }
+
+  /* Give back what is held on ports that were unplugged, and the momentary / clip controls of a port
+     that no longer does remote control. (Notes of a port whose Track switch is turned off while it is
+     still plugged in keep their state: its listener can come back and deliver the real note-off.) */
+  function releaseLostPorts() {
+    if (!heldMidiNotes.size && !heldRemoteControls.size) return 0;
+    const portsKnown = !!(midiAccess && midiAccess.inputs);
+    const live = new Set();
+    if (portsKnown) {
+      for (const input of midiAccess.inputs.values()) {
+        if (input && input.state !== 'disconnected') live.add(String(input.id));
+      }
+    }
+    return releaseHeldInputs((portId, role) => {
+      if (portId == null) return false;   /* fed in without a port: nothing to lose */
+      if (portsKnown && !live.has(portId)) return true;
+      if (role !== 'remote') return false;
+      const cfg = portConfigs[portId];
+      return !!cfg && !cfg.remote;
+    });
   }
 
   function handleMidiMessage(ev, portInfo) {
@@ -1566,7 +1645,7 @@
 
     /* Track note routing (Note On / Note Off on ports with track: true) */
     if (cfg.track && (isNoteOn || isNoteOff)) {
-      routeTrackNote(d1, d2, ch, isNoteOn);
+      routeTrackNote(d1, d2, ch, isNoteOn, portId);
     }
 
     /* Remote mapping learn & dispatch (only on ports with remote: true) */
@@ -1603,6 +1682,11 @@
       /* Direct CC matches (7-bit, relative, toggle/momentary, and 14-bit MSB 0..31) */
       const directMatches = midiBindings.filter((b) => b.type === 'cc' && b.ch === ch && b.num === d1);
       if (directMatches.length) {
+        if (portId != null && directMatches.some(holdsWhilePressed)) {
+          const holdKey = portId + '|cc|' + ch + ':' + d1;
+          if (d2 >= 64) heldRemoteControls.set(holdKey, { portId, type: 'cc', ch, num: d1 });
+          else heldRemoteControls.delete(holdKey);
+        }
         if (d1 >= 0 && d1 <= 31) {
           const k14 = ch + ':' + d1;
           /* MIDI 1.0 14-bit: receiving MSB resets LSB to 0 until paired LSB arrives */
@@ -1642,6 +1726,11 @@
     } else if (isNoteOn || isNoteOff) {
       const matches = midiBindings.filter((b) => b.type === 'note' && b.ch === ch && b.num === d1);
       if (matches.length) {
+        if (portId != null) {
+          const holdKey = portId + '|note|' + ch + ':' + d1;
+          if (isNoteOn && matches.some(holdsWhilePressed)) heldRemoteControls.set(holdKey, { portId, type: 'note', ch, num: d1 });
+          else if (isNoteOff) heldRemoteControls.delete(holdKey);
+        }
         const results = [];
         for (let i = 0; i < matches.length; i++) {
           const b = matches[i];

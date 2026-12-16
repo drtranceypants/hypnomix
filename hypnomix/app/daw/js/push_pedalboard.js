@@ -5329,6 +5329,26 @@
     const mode = String(st.mode || 'pedalboard').toLowerCase();
     const pbView = String((st.pedalboard && st.pedalboard.view) || 'single').toLowerCase().trim();
 
+    /* A screen that fails part-way leaves its shift-and-squash (and any clipping) switched on. The same canvas
+       is drawn again many times a second, so every later frame would be shifted and squashed once more and
+       the saved states would pile up. On a failure, put the canvas back to a clean state and report it. */
+    try {
+      renderFrame(ctx, st, mode, pbView);
+    } catch (err) {
+      try { canvas.width = W; } catch (_) {}   // setting the size clears every drawing setting
+      if (!renderFailureLogged) {
+        renderFailureLogged = true;
+        if (HX && typeof HX.log === 'function') {
+          try { HX.log('warn', 'push display · ' + mode + ' screen failed to draw: ' + ((err && err.message) || err)); } catch (_) {}
+        }
+      }
+      return false;
+    }
+    return true;
+  }
+
+  let renderFailureLogged = false;
+  function renderFrame(ctx, st, mode, pbView) {
     if (st.synth && st.synth.scale_menu_open) {
       renderScaleSelector(ctx, st);
     } else if (st.drum_editor && st.drum_editor.active) {
@@ -5362,7 +5382,6 @@
 
     // Always draw permanent 19px top knob-name strip across y=0..19
     drawTopEncoderStrip(ctx, st);
-    return true;
   }
 
   /* Pre-allocated double-buffered BGR565 output (avoids 307 KB GC churn per frame) */
@@ -5374,7 +5393,10 @@
   function packCanvasToBgr565(canvas) {
     const ctx = canvas && canvas.getContext && canvas.getContext('2d', { willReadFrequently: true, alpha: false });
     if (!ctx) return null;
-    const img = ctx.getImageData(0, 0, W, H);
+    let img = null;
+    /* reading the pixels can be refused (a blocked or zero-size canvas): skip this frame, keep the loop alive */
+    try { img = ctx.getImageData(0, 0, W, H); } catch (_) { return null; }
+    if (!img || !img.data || img.data.length < W * H * 4) return null;
     const rgbaData = img.data;
     _bgr565Flip ^= 1;
     const out = _bgr565Pair[_bgr565Flip];

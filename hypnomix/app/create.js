@@ -66,20 +66,42 @@ function crLeave() {
 const crCard = () => ((CR.st && CR.st.cards) || []).find(c => c.id === CR.card) || null;
 const crMode = () => { const c = crCard(); return c ? (c.modes.find(m => m.id === CR.mode) || c.modes.find(m => m.available) || c.modes[0]) : null; };
 
+// The tab reads these parts of the state everywhere: one missing (an older server, a cut-off answer) must not blank it.
+const crArr = v => (Array.isArray(v) ? v : []);
+const crObj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+function crTidy(r) {
+  if (!r || typeof r !== 'object') throw new Error('HypnoMix sent an answer this page cannot read.');
+  r.job = crObj(r.job); if (!r.job.status) r.job.status = 'idle';
+  r.songs = crArr(r.songs).filter(x => x && x.slug);
+  r.cards = crArr(r.cards).filter(c => c && c.id);
+  r.cards.forEach(c => { c.modes = crArr(c.modes).filter(m => m && m.id); });
+  if (r.song && typeof r.song === 'object') {
+    const g = r.song;
+    g.kept = crArr(g.kept); g.makes = crArr(g.makes).filter(m => m && typeof m === 'object'); g.takes = crObj(g.takes);
+    g.kept = g.kept.filter(id => g.takes[id]);                       // a kept take whose record is gone is not drawn (it was a crash)
+    Object.values(g.takes).forEach(t => { if (t && typeof t === 'object') t.files = crArr(t.files); });
+  } else r.song = null;
+  return r;
+}
+
 async function crLoad() {
   const r = await get('/api/create/state' + (CR.slug ? '?song=' + crEnc(CR.slug) : ''));
-  if (r.error) {
+  if (r && r.error) {
     if (CR.slug) { CR.slug = ''; LS.set('hx.create.song', ''); return crLoad(); }
     throw new Error(r.error);
   }
-  CR.st = r;
-  return r;
+  CR.st = crTidy(r);
+  return CR.st;
 }
 
 async function crParams(mode) {
   if (!mode || !mode.available || CR.par[mode.cmd]) return;
-  const r = await get('/api/create/params?cmd=' + crEnc(mode.cmd));
-  CR.par[mode.cmd] = r.error ? {error: r.error, params: [], presets: [], help: ''} : r;
+  const r = crObj(await get('/api/create/params?cmd=' + crEnc(mode.cmd)));
+  if (r.error) { CR.par[mode.cmd] = {error: r.error, params: [], presets: [], help: ''}; return; }
+  r.params = crArr(r.params).filter(p => p && p.name); r.presets = crArr(r.presets).filter(x => x && x.name);
+  r.recipes = crArr(r.recipes).filter(x => x && x.name).map(x => Object.assign(x, {input: crObj(x.input), knobs: crArr(x.knobs), steps: crArr(x.steps)}));
+  r.presets.forEach(x => { x.values = crObj(x.values); });
+  CR.par[mode.cmd] = r;
 }
 
 async function createView() {
@@ -151,9 +173,13 @@ function crTick() {
 
 async function crPoll() {
   if (S.view !== 'create') return;
+  if (CR.polling) return;                     // one ask at a time: a redraw that sets a new timer while one is out does not ask twice
+  if (document.hidden) return crTick();       // a hidden tab asks nothing; it asks again when it is shown
+  CR.polling = true;
   try {
-    const r = await get('/api/create/state' + (CR.slug ? '?song=' + crEnc(CR.slug) : ''));
-    if (r.error) return crTick();
+    const r = await get('/api/create/state' + (CR.slug ? '?song=' + crEnc(CR.slug) : ''), 20000);
+    if (r && r.error) return crTick();
+    crTidy(r);
     const was = CR.running, wasOther = CR.other;
     CR.st = r;
     CR.running = r.job.status === 'running' && r.job.kind === 'create';
@@ -175,6 +201,7 @@ async function crPoll() {
     }
     const el = $('#cr-job'); if (el) el.innerHTML = crJob();
   } catch (e) { /* the next tick tries again */ }
+  finally { CR.polling = false; }
   crTick();
 }
 
@@ -239,7 +266,11 @@ function crTogether(song) {
 }
 
 function crSheet(song, sh) {
-  const c = sh.chart, q = sh.questions || {words: [], chords: [], more: 0};
+  const c = sh.chart, q = Object.assign({words: [], chords: [], more: 0}, sh.questions);
+  if (!c || !Array.isArray(c.bars)) return `<div class="banner bad"><b>The lead sheet could not be shown.</b> Its chart is missing: read the song again, or reload the page.</div>`;
+  c.meter = crArr(c.meter).length === 2 ? c.meter : [4, 4]; c.key_changes = crArr(c.key_changes); c.sections = crArr(c.sections);
+  c.bars.forEach(b => { b.chords = crArr(b.chords); });
+  q.words = crArr(q.words); q.chords = crArr(q.chords); q.chords.forEach(x => { x.alts = crArr(x.alts); });
   const head = `${c.meter[0]}/${c.meter[1]} · ${esc(c.tempo)} · ${esc(c.key)}${c.key_changes.length ? ' (then ' + c.key_changes.map(k => esc(k.key) + ' at bar ' + k.bar).join(', ') + ')' : ''} · ${c.n_bars} bars`;
   const bySec = [];
   c.bars.forEach(b => { const last = bySec[bySec.length - 1]; if (last && last.id === b.section) last.bars.push(b); else bySec.push({id: b.section, bars: [b]}); });
@@ -364,9 +395,9 @@ function crRecipe(song, sh, mode, pp) {
   const need = r.input.kind === 'none' ? null : r.input.required ? 'audio' : 'optional';
   const sets = CR.sets[r.name] || {};
   const src = crSourceHTML(song, mode, need);
-  const knobs = r.knobs.map(k => `<div class="prm${sets[k.name] ? ' on' : ''}"><label for="crk-${esc(k.name)}">${esc(k.name)}</label><div class="ctl"><input type="text" id="crk-${esc(k.name)}" data-cr-in="set:${esc(k.name)}" value="${esc(sets[k.name] || '')}" placeholder="its own starting value"></div><div class="hint">${esc(k.help)}</div></div>`).join('');
+  const knobs = crArr(r.knobs).map(k => `<div class="prm${sets[k.name] ? ' on' : ''}"><label for="crk-${esc(k.name)}">${esc(k.name)}</label><div class="ctl"><input type="text" id="crk-${esc(k.name)}" data-cr-in="set:${esc(k.name)}" value="${esc(sets[k.name] || '')}" placeholder="its own starting value"></div><div class="hint">${esc(k.help)}</div></div>`).join('');
   return `${chips}<p style="margin:6px 0"><b>${esc(r.title)}.</b> ${esc(r.description)}</p>
-    <p class="note">The steps: ${r.steps.map(x => esc(x.id) + ' (' + esc(x.tool) + ')').join(', ')}. ${r.input.kind === 'none' ? 'It needs no recording.' : 'It works on ' + esc(r.input.text) + (r.input.required ? '' : ' (optional)') + '.'}</p>
+    <p class="note">The steps: ${crArr(r.steps).map(x => esc(x.id) + ' (' + esc(x.tool) + ')').join(', ')}. ${r.input.kind === 'none' ? 'It needs no recording.' : 'It works on ' + esc(r.input.text) + (r.input.required ? '' : ' (optional)') + '.'}</p>
     ${src}${knobs ? `<details><summary>Settings (${r.knobs.length}): leave empty to keep the recipe's own</summary>${knobs}</details>` : ''}
     ${crNoSource(src) ? '' : crMakeRow(sh)}`;
 }
@@ -433,8 +464,9 @@ function crGroupTakes() {
 
 function crInfo(t) {
   const bits = [`seed ${t.seed}`];
-  const mid = t.files.find(f => f.kind === 'mid'); if (mid && mid.detail && mid.detail.notes != null) bits.push(mid.detail.notes + ' notes');
-  const wav = t.files.find(f => f.kind === 'wav'); if (wav && wav.detail && wav.detail.seconds != null) bits.push(Number(wav.detail.seconds).toFixed(1) + ' s');
+  const files = crArr(t.files);
+  const mid = files.find(f => f && f.kind === 'mid'); if (mid && mid.detail && mid.detail.notes != null) bits.push(mid.detail.notes + ' notes');
+  const wav = files.find(f => f && f.kind === 'wav'); if (wav && wav.detail && wav.detail.seconds != null) bits.push(Number(wav.detail.seconds).toFixed(1) + ' s');
   if (t.lock && t.lock.length) bits.push('bars kept: ' + t.lock.join(','));
   return bits.join(' · ');
 }
@@ -487,7 +519,7 @@ function crLand(song) {
   const src = song.source || '', cur = !!(L.current && L.report && (L.to || 'files') === CR.landTo);
   const where = /\.(als|rpp)$/i.test(src) ? 'session' : /\.ardour$/i.test(src) ? 'ardour' : song.kind === 'new' ? 'new' : '';
   const dirOf = p => String(p).replace(/[\/\\][^\/\\]*$/, '');
-  const names = song.kept.map(id => esc(song.takes[id].label || song.takes[id].title)).join(', ');
+  const names = song.kept.map(id => esc((song.takes[id] || {}).label || (song.takes[id] || {}).title || id)).join(', ');
   let body = '';
   if (!ready) body = '<p class="note">hypnomix land is not part of this build yet, so the kept parts cannot be placed from here. Their files are in this song\'s folder, each take as MIDI or WAV.</p>';
   else {
@@ -541,7 +573,8 @@ function crPlay(id, kind) {
   const what = {with: 'song + part', part: 'part alone', click: 'with a click'}[kind] || kind;
   a.pause(); a.src = url; CR.now = {url, id, kind, label: id === 'together' ? `${t.label}: ${what}` : `${t.label || t.title}, take ${t.n}: ${what}`};
   const nowEl = $('#cr-now'); if (nowEl) nowEl.textContent = CR.now.label;
-  a.play().catch(e => showMsg('The sound could not be played: ' + e.message));
+  // Safari rejects play() with AbortError when the next take is clicked before this one starts: not a fault to show
+  const pr = a.play(); if (pr && pr.catch) pr.catch(e => { if (!(e && e.name === 'AbortError') && CR.now && CR.now.url === url) showMsg('The sound could not be played: ' + ((e && e.message) || e)); });
   crPlayState();
 }
 setInterval(() => { if (S.view !== 'create' && CR.audio && !CR.audio.paused) CR.audio.pause(); }, 1000);
@@ -568,18 +601,31 @@ async function crMake() {
 }
 
 const CR_KEEPS_PLACE = ['card', 'mode', 'preset', 'recipe', 'reset', 'use', 'approve', 'setkey', 'setsec'];   // a choice that is still on the page afterwards (not play or keep: space plays after those)
+// What asks the app to change something: one at a time, so a double-click (or k pressed twice) keeps, lands or reads once.
+const CR_ONCE = ['newsong', 'readsong', 'pick', 'answer', 'setkey', 'setsec', 'reread', 'tidy', 'together', 'keep', 'reroll', 'barok', 'choose', 'approve', 'land'];
 async function crAct(b) {
   const i = b.dataset.cr.indexOf(':'), act = b.dataset.cr.slice(0, i), arg = b.dataset.cr.slice(i + 1);
+  if (CR_ONCE.includes(act)) {
+    if (CR.acting) return;
+    CR.acting = true;
+    try { return await crActNow(b, act, arg); } finally { CR.acting = false; }
+  }
+  return crActNow(b, act, arg);
+}
+async function crActNow(b, act, arg) {
   const song = CR.st && CR.st.song;
+  const needSong = ['answer', 'setkey', 'setsec', 'reread', 'tidy', 'together', 'keep', 'reroll', 'bar', 'barok', 'choose', 'approve', 'land'];
+  if (!song && needSong.includes(act)) return render();          // the song went away under the click: draw what is there now
   if (CR_KEEPS_PLACE.includes(act)) CR.focus = crWhere(b);         // these draw the page again: the keyboard goes back to the same control
   if (b.blur && act !== 'sel') b.blur();                           // so the space bar plays, it does not press this button again
   try {
     if (act === 'sel') { crSelect(arg); return; }
     if (act === 'open') { crLeave(); CR.slug = arg; LS.set('hx.create.song', arg); return render(); }
     if (act === 'back') { crLeave(); CR.slug = ''; LS.set('hx.create.song', ''); return render(); }
-    if (act === 'newsong') { const r = await post('/api/create/sheet', Object.assign({op: 'new'}, CR.form)); crLeave(); CR.slug = r.song; LS.set('hx.create.song', r.song); return render(); }
+    if (act === 'newsong') { const r = await post('/api/create/sheet', Object.assign({op: 'new'}, CR.form)); if (!r || !r.song) throw new Error('HypnoMix did not say which song it made: reload the page.'); crLeave(); CR.slug = r.song; LS.set('hx.create.song', r.song); return render(); }
     if (act === 'readsong') {
       const r = await post('/api/create/sheet', Object.assign({op: 'read'}, CR.read));
+      if (!r || !r.song) throw new Error('HypnoMix did not say which song it read: reload the page.');
       crLeave(); CR.slug = r.song; LS.set('hx.create.song', r.song); CR.watch = true; return render();
     }
     if (act === 'pick') {
@@ -595,15 +641,17 @@ async function crAct(b) {
     if (act === 'setsec') { await post('/api/create/sheet', {op: 'set', what: 'section', song: song.slug, bars: CR.fix.sb, text: CR.fix.sn}); CR.fix.sb = CR.fix.sn = ''; return render(); }
     if (act === 'reread') {
       const r = await post('/api/create/sheet', Object.assign({op: 'read', source: song.source, mix: song.mix, name: song.name + ' (read again)'}, CR.again));
+      if (!r || !r.song) throw new Error('HypnoMix did not say which song it read: reload the page.');
       crLeave(); CR.slug = r.song; LS.set('hx.create.song', r.song); CR.watch = true; return render();
     }
     if (act === 'tidy') {
       if (!confirm('Delete the sound of every take you did not keep, and what unfinished makes left? Kept takes, notes and reports stay. This cannot be undone.')) return;
       const r = await post('/api/create/tidy', {song: song.slug});
       const bits = [r.takes ? `the sound of ${r.takes} take${r.takes === 1 ? '' : 's'} you did not keep` : '', r.runs ? `${r.runs} unfinished make${r.runs === 1 ? '' : 's'}` : ''].filter(Boolean);
-      showMsg(bits.length ? `Cleared ${bits.join(' and ')}: ${r.freed_mb} MB freed.` : 'Nothing to clear: every take is kept or already cleared.', 'ok'); return render();
+      showMsg(bits.length ? `Cleared ${bits.join(' and ')}: ${Number(r.freed_mb) || 0} MB freed.` : 'Nothing to clear: every take is kept or already cleared.', 'ok'); return render();
     }
     if (act === 'recipe') { CR.recipe = arg; return render(); }
+    if ((act === 'preset' || act === 'reset') && !crMode()) return render();
     if (act === 'preset') { const m = crMode(); CR.preset[m.cmd] = CR.preset[m.cmd] === arg ? '' : arg; return render(); }
     if (act === 'reset') { const m = crMode(); if (CR.vals[m.cmd]) delete CR.vals[m.cmd][arg]; return render(); }
     if (act === 'make') { if (b.disabled) return; b.disabled = true; try { return await crMake(); } finally { b.disabled = crBusy(); } }   // one click: a second one must not start a second make
@@ -622,13 +670,13 @@ async function crAct(b) {
       await post('/api/create/reroll', {song: song.slug, take: arg, lock, draft: CR.draft});
       CR.watch = true; return render();
     }
-    if (act === 'bar') { const bar = song.sheet.chart.bars[+arg - 1]; CR.editBar = +arg; CR.barText = bar.chords.filter(c => !c.none).map(c => c.label).join(' ') || 'N.C.'; await render(); const el = $('#cr-bar-text'); if (el) { el.focus(); el.select(); } return; }
+    if (act === 'bar') { const bar = (((song.sheet || {}).chart || {}).bars || [])[+arg - 1]; if (!bar) return render(); CR.editBar = +arg; CR.barText = crArr(bar.chords).filter(c => !c.none).map(c => c.label).join(' ') || 'N.C.'; await render(); const el = $('#cr-bar-text'); if (el) { el.focus(); el.select(); } return; }
     if (act === 'barno') { CR.editBar = 0; return render(); }
     if (act === 'barok') { await post('/api/create/sheet', {op: 'edit', song: song.slug, bar: +arg, text: CR.barText}); CR.editBar = 0; return render(); }
     if (act === 'choose') { const [bar, tw, label] = arg.split('|'); await post('/api/create/sheet', {op: 'choose', song: song.slug, bar: +bar, tw: +tw, label}); return render(); }
     if (act === 'approve') { await post('/api/create/sheet', {op: 'approve', song: song.slug, approved: arg === '1'}); return render(); }
     if (act === 'land') { await post('/api/create/land', {song: song.slug, ok: arg === 'write', to: CR.landTo}); CR.watch = true; return render(); }
-  } catch (err) { showMsg(err.message); }
+  } catch (err) { showMsg((err && err.message) || String(err), errKind(err)); }
 }
 
 document.addEventListener('click', e => {

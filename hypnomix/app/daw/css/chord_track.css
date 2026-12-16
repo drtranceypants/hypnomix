@@ -15,8 +15,8 @@
   box-shadow: var(--shadow), 0 6px 24px rgba(0, 0, 0, .45); padding: 12px 14px;
   font-size: var(--fs-s);
 }
-.ct-pop { position: fixed; z-index: 600; width: 300px; max-width: calc(100vw - 16px); box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; }
-.ct-pop-name { font-size: 22px; font-weight: 600; letter-spacing: .01em; color: var(--acc); text-align: center; padding: 2px 0 4px; }
+.ct-pop { position: fixed; z-index: 995;   /* above the feature drawers (935-960), like the app pop-ups */ width: 300px; max-width: calc(100vw - 16px); box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; }
+.ct-pop-name { font-size: 22px; font-weight: 600; letter-spacing: .01em; color: var(--hx-acc-tx, var(--acc)); text-align: center; padding: 2px 0 4px; }
 .ct-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--tx1); }
 .ct-row > span:first-child { white-space: nowrap; }
 .ct-sel {
@@ -29,7 +29,7 @@
 .ct-pop-actions .ct-del { margin-right: auto; }
 
 .ct-dlg-back {
-  position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 610; display: flex; align-items: center; justify-content: center;
+  position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 1036; display: flex; align-items: center; justify-content: center;
   background: rgba(0, 0, 0, .45);
 }
 .ct-dlg { width: min(420px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; }

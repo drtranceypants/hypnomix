@@ -40,7 +40,7 @@
 }
 .hx-vca-btn:hover { border-color: var(--acc); }
 .hx-vca-btn.on {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   border-color: var(--acc);
   color: var(--acc-ink, #121212);
 }
@@ -70,10 +70,13 @@
 .hx-vca-db {
   font-size: 11px;
   font-family: var(--mono, monospace);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
 }
 .hx-vca-slider {
   width: 100%;
+  height: 18px;
+  margin-top: 1px;
+  margin-bottom: 1px;
   accent-color: var(--vca-col, var(--acc));
 }
 .hx-vca-tracks {

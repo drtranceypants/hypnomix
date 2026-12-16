@@ -50,20 +50,53 @@ _QUALITY_DEFS: tuple[tuple[str, tuple[int, ...], tuple[float, ...], float], ...]
 )
 
 
+MAX_BARS = 1024      # the most bars one analysis lays out (a request for more is cut to this, never a huge allocation)
+
+
 def _clamp(val: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, float(val)))
+    f = float(val)
+    if f != f:           # NaN compares false with everything: max/min would hand back `hi`
+        return lo
+    return max(lo, min(hi, f))
+
+
+def _valid_bpm(bpm: Any) -> float | None:
+    """A tempo hint that can be used (a finite number above 0), else None."""
+    if bpm is None or isinstance(bpm, bool):
+        return None
+    try:
+        f = float(bpm)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return f if math.isfinite(f) and f > 0.0 else None
+
+
+def _valid_bars(bars: Any) -> int | None:
+    """A bar count that can be used (a finite number), cut to MAX_BARS, else None (the audio's own length is used)."""
+    if bars is None or isinstance(bars, bool):
+        return None
+    try:
+        f = float(bars)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return int(max(-1.0, min(float(MAX_BARS), f))) if math.isfinite(f) else None
 
 
 def _to_mono(y: np.ndarray) -> np.ndarray:
     arr = np.asarray(y, dtype=np.float32)
-    if arr.ndim == 0:
+    if arr.ndim == 0 or arr.size == 0:
         return np.zeros(0, dtype=np.float32)
+    while arr.ndim > 2:                      # anything deeper than (channels, samples): fold the extra axes away
+        arr = np.mean(arr, axis=-1, dtype=np.float32)
     if arr.ndim > 1:
         # Handle both (channels, samples) and (samples, channels)
         if arr.shape[0] <= 8 and arr.shape[1] > arr.shape[0]:
             arr = np.mean(arr, axis=0, dtype=np.float32)
         else:
             arr = np.mean(arr, axis=-1, dtype=np.float32)
+    # A float file can hold NaN or infinity (a plug-in that blew up, a damaged render): librosa refuses the whole
+    # buffer for one such sample, so they are read as silence.
+    arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
     return np.ascontiguousarray(arr, dtype=np.float32)
 
 
@@ -158,8 +191,9 @@ def extract_beat_grid(
     combined with onset-strength + low-frequency energy downbeat phase estimation (phase 0..3).
     """
     y_mono = _to_mono(y)
+    bpm_hint = _valid_bpm(bpm_hint)          # None for 0, a negative number, NaN, infinity or text
     if y_mono.size == 0 or sr <= 0:
-        fallback_bpm = _clamp(float(bpm_hint), 40.0, 240.0) if (bpm_hint and bpm_hint > 0) else 120.0
+        fallback_bpm = _clamp(bpm_hint, 40.0, 240.0) if bpm_hint else 120.0
         return {
             "bpm": round(fallback_bpm, 2),
             "downbeat_offset_sec": 0.0,
@@ -355,7 +389,7 @@ def extract_bassline(
     ``torchcrepe`` (if installed) or ``librosa.pyin`` with RMS gating, and aggregates
     median confident pitch per half-bar (2 beats) anchored to ``downbeat_offset_sec``.
     """
-    n_bars = max(1, int(bars))
+    n_bars = max(1, _valid_bars(bars) or 1)
     n_half_bars = n_bars * 2
     y_mono = _to_mono(y_bass)
 
@@ -363,9 +397,9 @@ def extract_bassline(
         anchor_sec = float(beat_times[0]) if beat_times else 0.0
     else:
         anchor_sec = float(downbeat_offset_sec)
-    anchor_sec = max(0.0, anchor_sec)
+    anchor_sec = max(0.0, anchor_sec) if math.isfinite(anchor_sec) else 0.0
 
-    safe_bpm = _clamp(float(bpm), 40.0, 240.0) if bpm and bpm > 0 else 120.0
+    safe_bpm = _clamp(_valid_bpm(bpm) or 120.0, 40.0, 240.0)
     half_bar_sec = 2.0 * 60.0 / safe_bpm
 
     if y_mono.size == 0 or sr <= 0 or float(np.max(np.abs(y_mono))) < 1e-6:
@@ -396,12 +430,20 @@ def extract_bassline(
         f0, voiced_flag, voiced_prob = crepe_res
         method = "torchcrepe"
     else:
+        # pyin needs a frame that holds a full period of the lowest pitch: 2048 samples is enough up to about
+        # 61 kHz, and above that (88.2 / 96 kHz audio) it refused to run at all
+        pyin_frame = 2048
+        while pyin_frame - 1 < float(sr) / 30.0:
+            pyin_frame *= 2
+        if y_lp.size < pyin_frame:
+            y_lp = np.pad(y_lp, (0, pyin_frame - y_lp.size), mode="constant")
         f0, voiced_flag, voiced_prob = librosa.pyin(
             y_lp,
             fmin=30.0,
-            fmax=220.0,
+            fmax=min(220.0, 0.45 * float(sr)),
             sr=sr,
             hop_length=hop,
+            frame_length=pyin_frame,
         )
         f0 = np.asarray(f0, dtype=np.float64)
         voiced_flag = np.asarray(voiced_flag, dtype=bool)
@@ -522,6 +564,8 @@ def _build_chord_templates() -> list[tuple[int, str, np.ndarray, float, list[int
 
 def _estimate_global_key(chroma: np.ndarray, rms: np.ndarray) -> tuple[int, str, str, list[int]]:
     """Estimate global key and scale via RMS-weighted Krumhansl-Schmuckler correlation."""
+    if chroma.shape[1] == 0:                 # no frames at all: the mean of nothing is NaN (and a warning)
+        chroma, rms = np.zeros((12, 1), dtype=np.float64), np.zeros(1, dtype=np.float64)
     weights = np.maximum(rms, 0.0)
     if float(np.sum(weights)) > 1e-6:
         global_chroma = np.average(chroma, axis=1, weights=weights)
@@ -547,7 +591,7 @@ def _estimate_global_key(chroma: np.ndarray, rms: np.ndarray) -> tuple[int, str,
                     best_scale = sname
 
     root_name = ROOT_NAMES[best_root]
-    ivs = list(SCALES[best_scale])
+    ivs = list(SCALES.get(best_scale) or ([0, 2, 4, 5, 7, 9, 11] if best_scale == "Major" else [0, 2, 3, 5, 7, 8, 10]))
     return best_root, root_name, best_scale, ivs
 
 
@@ -617,6 +661,13 @@ def analyze_harmony_subbar(
     strict_key_lock: bool = True,
 ) -> dict[str, Any]:
     """Run full V4 beat-aligned half-bar harmonic analysis and direct bassline extraction."""
+    try:
+        sr = int(sr)
+    except (TypeError, ValueError, OverflowError):
+        sr = 0
+    if sr <= 0:
+        raise ValueError("the sample rate must be above 0")
+    bpm, bars = _valid_bpm(bpm), _valid_bars(bars)
     y_harm_mono = _to_mono(y_harm)
     y_bass_mono = _to_mono(y_bass) if y_bass is not None else None
 

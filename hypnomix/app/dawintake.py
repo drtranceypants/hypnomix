@@ -20,8 +20,10 @@ Train on my taste: Ableton sets go through `hypnomix.workflow.library.read_set` 
 short list of plain-language traits, each with a keep switch, saved under HYPNOMIX_HOME/review-taste.json. A kept trait
 is an ANCHOR: a target moves half-way toward the person's own number (never past 2 LU / 2 dB from the default).
 """
+import math
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -72,9 +74,41 @@ def song_key(session):
     return re.sub(r"[^A-Za-z0-9._ -]+", "_", Path(str(session)).stem).strip()[:80] or "song"
 
 
+_LOCK = threading.Lock()         # one read-change-write of a saved file at a time (two requests must not lose an answer)
+
+
+def _num(v):
+    """A real, finite number (not True / False, not NaN or infinity)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _user_path(text):
+    """The path a person gave, with ~ opened; a ~name that is not a user of this computer is a ValueError."""
+    try:
+        return Path(text).expanduser()
+    except (RuntimeError, ValueError):
+        raise ValueError(f"{text} is not there") from None
+
+
 def _store():
     s = atomic.load_json(store_path(), {}, warn=False)
-    return s if isinstance(s, dict) else {}
+    if not isinstance(s, dict):
+        return {}
+    for k in ("songs", "recent"):       # a hand-edited or cut-off file: a part of the wrong shape counts as empty
+        if k in s and not isinstance(s[k], dict):
+            s[k] = {}
+    return s
+
+
+def _recent_vals(recent, field):
+    """The recent answers saved for a field: only the ones that are still allowed values."""
+    vals = recent.get(field) if isinstance(recent, dict) else None
+    if not isinstance(vals, list):
+        return []
+    if field == "work_with_me":
+        return [v for v in vals if isinstance(v, bool)]
+    allowed = ENUMS.get(field, ())
+    return [v for v in vals if isinstance(v, str) and v in allowed]
 
 
 # ---------------------------------------------------------------- answers
@@ -100,7 +134,7 @@ def clean(raw):
             raise ValueError("references must be a list of up to 5 audio files")
         good = []
         for r in refs:
-            p = Path(r).expanduser()
+            p = _user_path(r)
             if p.suffix.lower() not in AUDIO_EXT:
                 raise ValueError(f"{p.name} is not an audio file the scan can compare with")
             if not p.is_file():
@@ -129,8 +163,7 @@ def remembered():
     recent = _store().get("recent", {})
     d = dict(DEFAULTS)
     for k in REMEMBERED:
-        vals = recent.get(k) if isinstance(recent.get(k), list) else []
-        d[k] = _mode(vals, d[k])
+        d[k] = _mode(_recent_vals(recent, k), d[k])
     return d
 
 
@@ -146,7 +179,7 @@ GENRE_DEFAULTS = [      # (words in the genre, loudness, brightness): only pre-f
 
 def genre_suggestion(genre):
     """{loudness, brightness} that usually suit this genre ({} when the genre is not recognised)."""
-    g = (genre or "").lower()
+    g = genre.lower() if isinstance(genre, str) else ""
     for pat, loud, bright in GENRE_DEFAULTS:
         if re.search(pat, g):
             return dict(loudness=loud, brightness=bright)
@@ -155,8 +188,8 @@ def genre_suggestion(genre):
 
 def _habit(field, strong=3):
     """The person's own most common recent answer for a field when it is clearly a habit (3 of the last 5), else None."""
-    vals = _store().get("recent", {}).get(field)
-    if not isinstance(vals, list) or not vals:
+    vals = _recent_vals(_store().get("recent", {}), field)
+    if not vals:
         return None
     best = _mode(vals, None)
     return best if vals.count(best) >= strong else None
@@ -167,16 +200,23 @@ def prefilled(session, guess=""):
     (unless the person has a clear habit of their own), over the remembered defaults."""
     a = remembered()
     mine = _store().get("songs", {}).get(song_key(session))
-    sug = genre_suggestion((mine or {}).get("genre") or guess)
+    if not isinstance(mine, dict):
+        mine = None
+    own_genre = mine.get("genre") if mine else None
+    sug = genre_suggestion((own_genre if isinstance(own_genre, str) else "") or guess)
     for k, v in sug.items():
-        if _habit(k) is None and not (isinstance(mine, dict) and k in mine):
+        if _habit(k) is None and not (mine is not None and k in mine):
             a[k] = v
-    if isinstance(mine, dict):
-        try:
-            a.update(clean(mine))
-        except ValueError:
-            pass                                    # a reference that has moved: keep the rest
-        a["references"] = [r for r in (mine.get("references") or []) if isinstance(r, str) and Path(r).is_file()]
+    if mine is not None:
+        for k, v in mine.items():                   # field by field: one saved answer that is no longer allowed
+            if k == "references":                   # (or a reference that has moved) must not drop the rest
+                continue
+            try:
+                a.update(clean({k: v}))
+            except ValueError:
+                pass
+        refs = mine.get("references")
+        a["references"] = [r for r in (refs if isinstance(refs, list) else []) if isinstance(r, str) and Path(r).is_file()]
     return a
 
 
@@ -202,14 +242,15 @@ def resolve(answers, simple=False):
 def save(session, answers, simple=False):
     """Remember the answers for this song and for the next one. Returns the full set."""
     full = resolve(answers, simple)
-    s = _store()
-    s.setdefault("songs", {})[song_key(session)] = dict(full, saved=time.time())
-    recent = s.setdefault("recent", {})
     given = clean(answers)
-    for k in REMEMBERED:
-        if k in given:                      # only what the person answered (Simple mode's presets are not answers)
-            recent[k] = (recent.get(k) if isinstance(recent.get(k), list) else [])[-(RECENT - 1):] + [full[k]]
-    atomic.write_json(store_path(), s)
+    with _LOCK:
+        s = _store()
+        s.setdefault("songs", {})[song_key(session)] = dict(full, saved=time.time())
+        recent = s.setdefault("recent", {})
+        for k in REMEMBERED:
+            if k in given:                  # only what the person answered (Simple mode's presets are not answers)
+                recent[k] = _recent_vals(recent, k)[-(RECENT - 1):] + [full[k]]
+        atomic.write_json(store_path(), s)
     return full
 
 
@@ -248,15 +289,19 @@ def anchors():
     t = atomic.load_json(taste_path(), {}, warn=False)
     if not isinstance(t, dict):
         return {}
-    out, kept = {}, t.get("kept", {})
-    for tr in t.get("traits", []):
-        if not (kept.get(tr.get("id"), True) and tr.get("key") and tr.get("value") is not None):
-            continue
-        v = dict(median=tr["value"], lo=tr.get("lo", tr["value"]), hi=tr.get("hi", tr["value"]))
+    out, kept = {}, _kept(t)
+    for tr in _traits(t):
+        key, val = tr.get("key"), tr.get("value")
+        if not (kept.get(tr["id"], True) and isinstance(key, str) and key and _num(val)):
+            continue                                  # a target only ever moves toward a real number
+        v = dict(median=val, lo=tr["lo"] if _num(tr.get("lo")) else val, hi=tr["hi"] if _num(tr.get("hi")) else val)
         if isinstance(tr.get("sub"), str):
-            out.setdefault(tr["key"], {})[tr["sub"]] = v
+            slot = out.get(key)
+            if not isinstance(slot, dict) or "median" in slot:
+                slot = out[key] = {}
+            slot[tr["sub"]] = v
         else:
-            out[tr["key"]] = v
+            out[key] = v
     return out
 
 
@@ -279,8 +324,9 @@ def derive(a):
         prefs["taste"]["timing_amount"] = a["timing_amount"] if a.get("timing_amount") is not None else TIMING_AMOUNT
     an = anchors()
     lufs = a["lufs"] if a.get("lufs") is not None else LOUDNESS[a["loudness"]]
-    if isinstance(an.get("lufs"), dict):
-        lufs = toward(lufs, an["lufs"]["median"], lo=an["lufs"]["lo"], hi=an["lufs"]["hi"])
+    own = an.get("lufs")
+    if isinstance(own, dict) and _num(own.get("median")):
+        lufs = toward(lufs, own["median"], lo=own.get("lo"), hi=own.get("hi"))
     notes = [VOCAL_WORDS[a["vocal"]], BRIGHT_WORDS[a["brightness"]]] + ([a["genre"]] if a.get("genre") else [])
     return dict(prefs=prefs, targets={"lufs": lufs}, strength=pre[1], notes=notes, anchors=an)
 
@@ -318,13 +364,13 @@ def prefs_for(d):
 def scan_targets(od):
     """The loudness target this scan was asked for ({} when it has none); read by the mix check."""
     t = read_intake(od).get("targets")
-    return {k: float(v) for k, v in t.items() if isinstance(v, (int, float))} if isinstance(t, dict) else {}
+    return {k: float(v) for k, v in t.items() if _num(v)} if isinstance(t, dict) else {}
 
 
 def scan_args(a, need_mix):
     """Extra `hypnomix scan` arguments for these answers (existing options only)."""
     argv = []
-    refs = [r for r in a.get("references", []) if Path(r).is_file()]
+    refs = [r for r in (a.get("references") or []) if isinstance(r, str) and Path(r).is_file()]
     if refs and need_mix:
         argv += ["--like", refs[0]]
     return argv
@@ -384,7 +430,8 @@ def traits_from(prof, audio):
 
     def med(k):
         v = a.get(k)
-        return v["median"] if isinstance(v, dict) else None
+        m = v.get("median") if isinstance(v, dict) else None
+        return m if _num(m) else None                 # a silent song measures as -infinity or NaN: no trait from that
 
     def iqr(k):
         v = a.get(k)
@@ -481,30 +528,44 @@ def train_state():
     return t if isinstance(t, dict) else {}
 
 
+def _traits(t):
+    """The saved traits that are whole (an object with a text id); a hand-edited or cut-off file gives fewer, not a crash."""
+    tr = t.get("traits") if isinstance(t, dict) else None
+    return [x for x in (tr if isinstance(tr, list) else []) if isinstance(x, dict) and isinstance(x.get("id"), str)]
+
+
+def _kept(t):
+    k = t.get("kept") if isinstance(t, dict) else None
+    return k if isinstance(k, dict) else {}
+
+
 def taste_view():
     t = train_state()
-    kept = t.get("kept", {})
-    return dict(trained=bool(t.get("traits")), when=t.get("when"), sources=t.get("sources", []), skipped=t.get("skipped", []),
-                traits=[dict(id=x["id"], group=x["group"], text=x["text"], kept=bool(kept.get(x["id"], True)))
-                        for x in t.get("traits", [])])
+    kept, traits = _kept(t), _traits(t)
+    lst = lambda v: v if isinstance(v, list) else []
+    return dict(trained=bool(traits), when=t.get("when"), sources=lst(t.get("sources")), skipped=lst(t.get("skipped")),
+                traits=[dict(id=x["id"], group=str(x.get("group") or ""), text=str(x.get("text") or ""),
+                             kept=bool(kept.get(x["id"], True))) for x in traits])
 
 
 def set_kept(kept):
     if not isinstance(kept, dict) or not all(isinstance(k, str) and isinstance(v, bool) for k, v in kept.items()):
         raise ValueError("kept must map a trait id to true or false")
-    t = train_state()
-    if not t.get("traits"):
-        raise ValueError("train on your taste first")
-    ids = {x["id"] for x in t["traits"]}
-    t.setdefault("kept", {}).update({k: v for k, v in kept.items() if k in ids})
-    atomic.write_json(taste_path(), t)
+    with _LOCK:
+        t = train_state()
+        ids = {x["id"] for x in _traits(t)}
+        if not ids:
+            raise ValueError("train on your taste first")
+        t["kept"] = dict(_kept(t), **{k: v for k, v in kept.items() if k in ids})
+        atomic.write_json(taste_path(), t)
     return taste_view()
 
 
 def forget_taste():
-    p = taste_path()
-    if p.exists():
-        p.unlink()
+    try:
+        taste_path().unlink()
+    except FileNotFoundError:
+        pass
 
 
 def clean_taste_files(files):
@@ -512,7 +573,7 @@ def clean_taste_files(files):
         raise ValueError("files must be a list of 1 to 40 project files or songs")
     sets, audio = [], []
     for f in files:
-        p = Path(f).expanduser()
+        p = _user_path(f)
         if not p.is_file() and not (p.suffix.lower() == ".ardour" and p.exists()):
             raise ValueError(f"{p.name} is not there")
         ext = p.suffix.lower()
@@ -566,14 +627,16 @@ def start_training(srv, files):
         from hypnomix.session import profile as PR
         from hypnomix.workflow import taste as T
         prof = T.across(songs) if songs else None
-        audio_prof = {k: PR.stats([r[k] for r in rows.values()]) for k in next(iter(rows.values()))} if rows else None
+        keys = list(dict.fromkeys(k for r in rows.values() for k in r))      # every measure, whichever song has it
+        audio_prof = {k: PR.stats([r[k] for r in rows.values() if _num(r.get(k))]) for k in keys} if rows else None
         traits = traits_from(prof, audio_prof)
         if not traits:
             raise RuntimeError("nothing could be read from those files" + (": " + "; ".join(skipped) if skipped else ""))
-        old = train_state().get("kept", {})
-        atomic.write_json(taste_path(), dict(
-            when=time.time(), sources=[p.name for p in sets + audio], skipped=skipped, traits=traits,
-            kept={t["id"]: bool(old.get(t["id"], True)) for t in traits}))
+        with _LOCK:                                   # a keep switch flipped while this ran is not lost
+            old = _kept(train_state())
+            atomic.write_json(taste_path(), dict(
+                when=time.time(), sources=[p.name for p in sets + audio], skipped=skipped, traits=traits,
+                kept={t["id"]: bool(old.get(t["id"], True)) for t in traits}))
         srv.JOB["log"].append(f"found {len(traits)} traits of your taste")
     steps = ([(f"Reading {p.name}", read_set(p), False) for p in sets]
              + [(f"Measuring {p.name}", measure(p), False) for p in audio]

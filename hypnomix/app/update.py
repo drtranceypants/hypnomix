@@ -72,6 +72,7 @@ PUBLISHER_PUBLIC_KEY = "e37d3e01a0eb966b91c631f5d7c5812b6060290cdcda13248eeddfc5
 RELEASES = f"/{REPO}/releases/"
 DAY = 24 * 3600
 LOCK = threading.Lock()
+STATE_LOCK = threading.RLock()            # every read-change-write of update.json: the hourly check, a click, the plug-ins
 JOB = {"status": "idle", "got": 0, "size": 0, "file": "", "error": ""}
 
 
@@ -158,7 +159,36 @@ def _assets(s):
 
 
 def save(d):
-    paths.write_private(STATE, json.dumps(d, indent=1))
+    """Whole or not at all (a temporary file swapped in), so a crash or a second writer never leaves a cut-off file
+    that would read as "no settings": mode 0600, in the 0700 HypnoMix folder."""
+    from hypnomix.core import atomic
+    with STATE_LOCK:
+        paths.private_dir(STATE.parent)
+        atomic.write_text(STATE, json.dumps(d, indent=1), backup=False)
+        try:
+            os.chmod(STATE, 0o600)
+        except OSError:
+            pass
+
+
+def change(fn):
+    """Read update.json, let fn change it, and write it back, as one step: a click on Later or a settings change is
+    never lost to a check that was asking GitHub at the same moment. -> the state as written."""
+    with STATE_LOCK:
+        s = load()
+        fn(s)
+        save(s)
+        return s
+
+
+def _checked(s):
+    """When the last check was, as a number: 0 for a value that is not one (an edited file), or one in the future
+    (the clock was wrong that day), so the daily check can never switch itself off."""
+    try:
+        t = float(s.get("checked") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return t if 0 <= t <= time.time() else 0.0
 
 
 # ---------------------------------------------------------------- which addresses are trusted
@@ -228,9 +258,17 @@ def _open(url, role, headers, timeout):
     return r
 
 
+GET_MAX = 8 << 20                       # bytes: a release's details or its checksum list is a few KB
+
+
 def _get(url, timeout=20, role="api"):
+    """A small answer (the release's details, the checksum list and its signature), at most GET_MAX bytes: an address
+    that sends without end never fills the app's memory."""
     with _open(url, role, {"Accept": "application/vnd.github+json", "User-Agent": "hypnomix-app"}, timeout) as r:
-        return r.read()
+        b = r.read(GET_MAX + 1)
+    if len(b) > GET_MAX:
+        raise RuntimeError("the answer from GitHub was far larger than expected, so it was ignored")
+    return b
 
 
 def good_tag(t):
@@ -265,28 +303,33 @@ def _clean_assets(rel):
 
 def check(force=False):
     s = load()
-    if not force and (not s.get("auto", True) or time.time() - s.get("checked", 0) < DAY):
+    if not force and (not s.get("auto", True) or time.time() - _checked(s) < DAY):
         return view()
-    if force:
-        s.pop("skip", None)                                     # asked by hand: show it again even after "Later"
+    # GitHub is asked first, with nothing held; what it said is then put into the state as it is NOW, so a click
+    # made while the request was on its way (Later, the daily check switched off) is kept.
+    new = {}
     try:
         rel = json.loads(_get(API))
         tag = rel.get("tag_name", "")
         if not good_tag(tag) or rel.get("draft") or rel.get("prerelease"):
-            s.update(checked=time.time(), error="the newest release has a name HypnoMix doesn't recognise, so it was ignored",
-                     latest="", assets={})
-            save(s)
-            return view()
-        try:
-            page = str(check_url(rel.get("html_url", ""), "asset").geturl()) if rel.get("html_url") else ""
-        except RuntimeError:
-            page = ""                                           # shown as a link: only ever a real release page
-        s.update(checked=time.time(), error="", latest=tag.lstrip("v"), page=page,
-                 notes=(rel.get("body") or "").split("\n## Security scan")[0].strip()[:4000],
-                 published=rel.get("published_at", ""), assets=_clean_assets(rel))
+            new.update(error="the newest release has a name HypnoMix doesn't recognise, so it was ignored",
+                       latest="", assets={})
+        else:
+            try:
+                page = str(check_url(rel.get("html_url", ""), "asset").geturl()) if rel.get("html_url") else ""
+            except RuntimeError:
+                page = ""                                       # shown as a link: only ever a real release page
+            new.update(error="", latest=tag.lstrip("v"), page=page,
+                       notes=(rel.get("body") or "").split("\n## Security scan")[0].strip()[:4000],
+                       published=rel.get("published_at", ""), assets=_clean_assets(rel))
     except Exception as e:
-        s.update(checked=time.time(), error=f"couldn't reach GitHub ({type(e).__name__})")
-    save(s)
+        new = dict(error=f"couldn't reach GitHub ({type(e).__name__})")
+
+    def put(s):
+        if force:
+            s.pop("skip", None)                                 # asked by hand: show it again even after "Later"
+        s.update(new, checked=time.time())
+    change(put)
     return view()
 
 
@@ -308,23 +351,23 @@ def view():
     return dict(current=cur, latest=latest, newer=newer, skipped=s.get("skip") == latest, auto=bool(s.get("auto", True)),
                 kind=kind(), no_download=no_download,
                 one_click=bool(newer and a), size=size if isinstance(size, int) else 0, page=page,
-                notes=str(s.get("notes", "")), published=str(s.get("published", "")), checked=s.get("checked", 0),
+                notes=str(s.get("notes", "")), published=str(s.get("published", "")), checked=_checked(s),
                 plugins_after=bool(s.get("plugins_after")), plugins_result=s.get("plugins_result"),
                 error=str(s.get("error", "")), job=dict(JOB))
 
 
 def settings(body):
-    s = load()
-    if "auto" in body:
-        s["auto"] = bool(body["auto"])
-    if body.get("skip"):
-        s["skip"] = s.get("latest", "")
-        s.pop("plugins_after", None)
-    if body.get("plugins_after"):                               # "Update app and plug-ins": the new version does the rest
-        s["plugins_after"] = s.get("latest", "")
-    if body.get("seen_result"):
-        s.pop("plugins_result", None)
-    save(s)
+    def put(s):
+        if "auto" in body:
+            s["auto"] = bool(body["auto"])
+        if body.get("skip"):
+            s["skip"] = s.get("latest", "")
+            s.pop("plugins_after", None)
+        if body.get("plugins_after"):                           # "Update app and plug-ins": the new version does the rest
+            s["plugins_after"] = s.get("latest", "")
+        if body.get("seen_result"):
+            s.pop("plugins_result", None)
+    change(put)
     return view()
 
 
@@ -333,7 +376,10 @@ def prune():
     cur = vkey(current())
     for f in DIR.glob("*-Hypnomix-*"):
         if vkey(f.name.split("-Hypnomix-")[0]) <= cur:
-            f.unlink(missing_ok=True)
+            try:
+                f.unlink(missing_ok=True)
+            except OSError:                                     # one file that is held open never keeps the others
+                pass
 
 
 def apply_pending():
@@ -343,10 +389,11 @@ def apply_pending():
         return None
     from hypnomix.app import plugin_updates as PU
     res = PU.update_all()
-    s = load()
-    s.pop("plugins_after", None)
-    s["plugins_result"] = {k: res[k] for k in ("updated", "failed", "restart")}
-    save(s)
+
+    def put(s):
+        s.pop("plugins_after", None)
+        s["plugins_result"] = {k: res[k] for k in ("updated", "failed", "restart")}
+    change(put)
     return res
 
 
@@ -418,8 +465,12 @@ def _sha(path):
     return h.hexdigest()
 
 
+DOWNLOAD_MAX = 2 << 30                  # bytes: no installer is near 2 GB; a download past that is stopped
+
+
 def _download():
     s, name = load(), asset_name()
+    part = None
     try:
         latest = s.get("latest", "")
         if not good_tag(latest) or name not in ASSETS or name != os.path.basename(name):
@@ -443,7 +494,7 @@ def _download():
             dest.unlink(missing_ok=True)
             part.unlink(missing_ok=True)
             raise RuntimeError("the release's checksum list failed the publisher signature check, so the update was refused and any download was deleted")
-        sums = sums_bytes.decode()
+        sums = sums_bytes.decode("utf-8", "replace")
         want = next((ln.split()[0] for ln in sums.splitlines() if ln.split()[-1:] == [name]), "")
         if not re.fullmatch(r"[0-9a-f]{64}", want):
             raise RuntimeError("the release has no checksum for this file")
@@ -453,12 +504,16 @@ def _download():
             return
         with _open(a["url"], "asset", {"User-Agent": "hypnomix-app"}, 60) as r, open(part, "wb") as f:
             JOB["size"] = int(r.headers.get("Content-Length") or a.get("size") or 0)
+            # the release says how big the installer is: far past that (or past DOWNLOAD_MAX) is not that installer
+            limit = min(DOWNLOAD_MAX, int(a.get("size") or 0) + (64 << 20)) if a.get("size") else DOWNLOAD_MAX
             while True:
                 b = r.read(1 << 20)
                 if not b:
                     break
                 f.write(b)
                 JOB["got"] += len(b)
+                if JOB["got"] > limit:
+                    raise RuntimeError("the download was much larger than the release said, so it was stopped and deleted")
         JOB["status"] = "verifying"
         got = _sha(part)
         if got != want:
@@ -481,6 +536,11 @@ def _download():
                 old.unlink(missing_ok=True)
         JOB.update(status="ready", file=str(dest), sha=want)
     except Exception as e:
+        if part is not None:                                    # a cut-off download (offline, full disk) is not kept
+            try:
+                part.unlink(missing_ok=True)
+            except OSError:
+                pass
         JOB.update(status="error", error=str(e) if isinstance(e, RuntimeError) else f"download failed: {e}")
 
 
@@ -665,10 +725,17 @@ def install(path=None):
         app = app_root()
         if not os.access(app.parent, os.W_OK):
             raise ValueError(f"can't write to {app.parent}: download the new version from the website instead")
-        parent = subprocess.run(["ps", "-p", str(os.getppid()), "-o", "comm="], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
+        try:
+            parent = subprocess.run(["ps", "-p", str(os.getppid()), "-o", "comm="], capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=10).stdout.strip()
+        except (OSError, subprocess.SubprocessError):          # the parent can't be named: only this server is stopped
+            parent = ""
         app_pid = str(os.getppid()) if parent.endswith("/Hypnomix") or parent == "Hypnomix" else ""   # only the app's window
-        subprocess.Popen(["/bin/bash", str(helper), str(app), str(f), app_pid, str(os.getpid()), engine_pid(), str(log), want, ver],
-                         start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            subprocess.Popen(["/bin/bash", str(helper), str(app), str(f), app_pid, str(os.getpid()), engine_pid(), str(log), want, ver],
+                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            raise RuntimeError(f"couldn't start the updater ({e.strerror or e}): download the new version from the website instead")
     else:
         helper = DIR / "update-helper.ps1"
         paths.write_private(helper, WIN_HELPER, 0o600, encoding="utf-8")
@@ -680,8 +747,15 @@ def install(path=None):
         # started through WMI so it isn't a child of this server: the setup stops the server's whole process tree
         ps = ("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=" +
               "'" + cmd.replace("'", "''") + "'}; exit $r.ReturnValue")
-        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=120, stdin=subprocess.DEVNULL,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("couldn't start the updater: Windows did not answer in two minutes. Try again, or run the "
+                               f"downloaded installer yourself: {f}")
+        except OSError as e:
+            raise RuntimeError(f"couldn't start the updater ({e.strerror or e}). Run the downloaded installer yourself: {f}")
         if r.returncode:
             raise RuntimeError(f"couldn't start the updater ({r.returncode}): {r.stderr.strip()[:300]}")
     JOB["status"] = "installing"

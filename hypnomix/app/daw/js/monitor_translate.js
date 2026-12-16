@@ -50,6 +50,7 @@
   };
 
   let drawerEl = null;
+  let pinkCache = null;
   let audioCtx = null;
   let srcNode = null;
   let gainNode = null;
@@ -94,10 +95,14 @@
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return;
       if (!audioCtx || audioCtx.state === 'closed') audioCtx = new Ctx();
-      if (audioCtx.state === 'suspended') audioCtx.resume();
+      /* resume() rejects when the browser blocks audio: that used to be an unhandled rejection */
+      if (audioCtx.state === 'suspended') Promise.resolve(audioCtx.resume()).catch(() => {});
       const sr = audioCtx.sampleRate || 48000;
       const len = sr * 2;
-      const buf = audioCtx.createBuffer(1, len, sr);
+      /* the 2 s noise loop is the same every time: build it once per audio context, not on every click */
+      let buf = pinkCache && pinkCache.ctx === audioCtx ? pinkCache.buf : null;
+      if (!buf) {
+      buf = audioCtx.createBuffer(1, len, sr);
       const ch = buf.getChannelData(0);
       let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
       for (let i = 0; i < len; i++) {
@@ -115,6 +120,8 @@
       for (let i = 0; i < xf; i++) {
         const t = i / xf;
         ch[i] = ch[i] * t + ch[len - xf + i] * (1 - t);
+      }
+      pinkCache = { ctx: audioCtx, buf };
       }
       const src = audioCtx.createBufferSource();
       src.buffer = buf;
@@ -212,6 +219,13 @@
     return drawerEl;
   }
 
+  /* the cue monitor talks to the engine: a refusal used to reject unhandled and the button kept the wrong state */
+  function cueCall(fn, what) {
+    Promise.resolve().then(fn).catch((e) => {
+      if (HX.toast) HX.toast(what + ' could not be changed: ' + ((e && e.message) || e), 3000);
+    }).then(() => { if (state.open) render(); });
+  }
+
   function render() {
     const el = ensureDrawer();
     el.hidden = !state.open;
@@ -227,7 +241,7 @@
         id: 'hxMtMonoBtn',
         'aria-pressed': String(!!cm.mono),
         onclick: () => {
-          if (HX.cueMon && typeof HX.cueMon.setMono === 'function') HX.cueMon.setMono(!cm.mono);
+          if (HX.cueMon && typeof HX.cueMon.setMono === 'function') cueCall(() => HX.cueMon.setMono(!cm.mono), 'Mono');
           render();
         },
       }, cm.mono ? 'MONO: ON' : 'MONO: OFF'),
@@ -236,7 +250,7 @@
         [-12, -18, -24].map((db) => h('button.hx-mt-chip' + (cm.dimDb === db ? '.on' : ''), {
           type: 'button',
           onclick: () => {
-            if (HX.cueMon && typeof HX.cueMon.setDimDb === 'function') HX.cueMon.setDimDb(db);
+            if (HX.cueMon && typeof HX.cueMon.setDimDb === 'function') cueCall(() => HX.cueMon.setDimDb(db), 'Dim');
             render();
           },
         }, db + ' dB'))),
@@ -253,7 +267,7 @@
         onclick: () => {
           state.profileId = p.id;
           if (HX.cueMon && typeof HX.cueMon.setMono === 'function' && p.mono !== cm.mono) {
-            HX.cueMon.setMono(p.mono);
+            cueCall(() => HX.cueMon.setMono(p.mono), 'Mono');
           }
           if (state.auditioning) { stopAudition(); toggleAudition(); return; }
           render();
@@ -276,6 +290,9 @@
 
     drawCurve(cv, prof);
   }
+
+  /* Mono/Dim can also change from the cue monitor itself (or settle later): keep this panel in step */
+  if (typeof HX.on === 'function') HX.on('cue-monitor', () => { if (state.open) render(); });
 
   function open() { state.open = true; render(); }
   function close() { stopAudition(); state.open = false; render(); }

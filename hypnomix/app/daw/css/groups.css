@@ -4,7 +4,7 @@
 .th.th-member { padding-left: 18px; }
 .th.th-member .chip { opacity: .85; }
 .grp-fold { background: none; border: 0; color: var(--tx1); cursor: pointer; font: inherit; padding: 0 4px 0 0; line-height: 1; }
-.grp-fold:hover { color: var(--acc); }
+.grp-fold:hover { color: var(--hx-acc-tx, var(--acc)); }
 .grp-x { position: static; flex-shrink: 0; white-space: nowrap; background: none; border: 1px solid var(--line); border-radius: 3px;
   color: var(--tx2); font-size: var(--fs-2xs); line-height: 1.2; padding: 0 5px; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .th.th-group { position: relative; }
@@ -18,7 +18,7 @@
 .strip.strip-group .s-name:hover .grp-menu.in-strip,
 .strip.is-group .s-name:hover .grp-menu.in-strip { margin-right: 18px; }
 .grp-menu.in-strip:hover, .grp-menu.in-strip:focus-visible { opacity: 1; color: var(--tx0); border-color: var(--acc); }
-.grp-pop { position: fixed; z-index: 90; min-width: 210px; background: var(--glass-pop, var(--bg2));
+.grp-pop { position: fixed; z-index: 995; min-width: 210px; background: var(--glass-pop, var(--bg2));
   backdrop-filter: blur(10px) saturate(1.18); -webkit-backdrop-filter: blur(10px) saturate(1.18);
   border: 1px solid var(--line2); border-radius: 6px;
   box-shadow: var(--elev-2, var(--shadow)); animation: hxPopIn 140ms cubic-bezier(.2,.8,.2,1);
@@ -28,11 +28,11 @@
 .grp-pop-chk { display: flex; align-items: center; gap: 4px; cursor: pointer; }
 .grp-pop-mems { display: grid; gap: 3px; max-height: 140px; overflow: auto; }
 .grp-pop-mem { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.grp-pop-rm, .grp-pop-add, .grp-pop-un { background: none; border: 1px solid var(--line); border-radius: 3px; color: var(--tx1); font-size: var(--fs-2xs); padding: 2px 6px; cursor: pointer; }
+.grp-pop-rm, .grp-pop-add, .grp-pop-un { min-height: 20px; background: none; border: 1px solid var(--line); border-radius: 3px; color: var(--tx1); font-size: var(--fs-2xs); padding: 2px 6px; cursor: pointer; }
 .grp-pop-rm:hover, .grp-pop-add:hover, .grp-pop-un:hover,
 .grp-pop-rm:focus-visible, .grp-pop-add:focus-visible, .grp-pop-un:focus-visible { border-color: var(--acc); color: var(--tx0); }
 .grp-pop-addrow { display: flex; gap: 4px; }
-.grp-pop-sel { flex: 1; min-width: 0; background: var(--bg1); color: var(--tx0); border: 1px solid var(--line); border-radius: 3px; font: inherit; }
+.grp-pop-sel { flex: 1; min-width: 0; min-height: 20px; background: var(--bg1); color: var(--tx0); border: 1px solid var(--line); border-radius: 3px; font: inherit; }
 .grp-pop-empty { color: var(--tx3); }
 .strip.strip-group { box-shadow: inset 0 3px 0 var(--grp-c, var(--acc)); }
 /* a group bus strip: the accent bar on top and "group" in its name's hover info (no label over a narrow strip's name) */
@@ -42,24 +42,19 @@
 .strip[data-group-role="bus"] .s-name {
   border-top-color: var(--grp-c, var(--acc));
   background: var(--bg1);
-  background: color-mix(in srgb, var(--grp-c, var(--acc)) 14%, var(--bg1));
 }
 .strip.sel[data-group-role="bus"] .s-name {
   background: var(--bg2);
-  background: color-mix(in srgb, var(--grp-c, var(--acc)) 18%, var(--bg2));
 }
 .strip[data-group-role="bus"] .mx-grp-fold {
   background: rgba(128, 128, 128, 0.16);
-  background: color-mix(in srgb, var(--grp-c, var(--acc)) 20%, transparent);
   border: 1px solid var(--grp-c, var(--acc));
-  border: 1px solid color-mix(in srgb, var(--grp-c, var(--acc)) 46%, transparent);
   color: var(--tx0);
   border-radius: 3px;
 }
 .strip[data-group-role="child"] {
   box-shadow: inset 0 2px 0 var(--grp-c, var(--acc));
   background: var(--bg1);
-  background: color-mix(in srgb, var(--grp-c, var(--acc)) 4%, var(--bg1));
 }
 .strip[data-group-role="child"]::after {
   content: "";
@@ -86,11 +81,22 @@
 .strip[data-group-role="child"] .s-name {
   border-top: 2px solid var(--grp-c, var(--acc));
   background: var(--bg1);
-  background: color-mix(in srgb, var(--grp-c, var(--acc)) 6%, var(--bg1));
 }
 .strip.sel[data-group-role="child"] .s-name {
   background: var(--bg2);
-  background: color-mix(in srgb, var(--grp-c, var(--acc)) 9%, var(--bg2));
+}
+/* Safari 15.6 / macOS 12 WKWebView: color-mix() with var() is kept at parse time and dropped at computed time,
+   which would wipe the solid fallback above to transparent; only browsers that support color-mix() get the tints. */
+@supports (background: color-mix(in srgb, #000 50%, #fff)) {
+  .strip[data-group-role="bus"] .s-name { background: var(--bg1); background: color-mix(in srgb, var(--grp-c, var(--acc)) 14%, var(--bg1)); }
+  .strip.sel[data-group-role="bus"] .s-name { background: var(--bg2); background: color-mix(in srgb, var(--grp-c, var(--acc)) 18%, var(--bg2)); }
+  .strip[data-group-role="bus"] .mx-grp-fold {
+    background: rgba(128, 128, 128, 0.16); background: color-mix(in srgb, var(--grp-c, var(--acc)) 20%, transparent);
+    border: 1px solid var(--grp-c, var(--acc)); border: 1px solid color-mix(in srgb, var(--grp-c, var(--acc)) 46%, transparent);
+  }
+  .strip[data-group-role="child"] { background: var(--bg1); background: color-mix(in srgb, var(--grp-c, var(--acc)) 4%, var(--bg1)); }
+  .strip[data-group-role="child"] .s-name { background: var(--bg1); background: color-mix(in srgb, var(--grp-c, var(--acc)) 6%, var(--bg1)); }
+  .strip.sel[data-group-role="child"] .s-name { background: var(--bg2); background: color-mix(in srgb, var(--grp-c, var(--acc)) 9%, var(--bg2)); }
 }
 .sg .col-h.col-group { box-shadow: inset 0 3px 0 var(--acc); font-weight: 650; }
 .sg .col-h.col-member { box-shadow: inset 0 2px 0 var(--line2); }
@@ -101,7 +107,7 @@
 .sc-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11px; }
 .sc-row select { max-width: 140px; background: var(--bg2); color: var(--tx0); border: 1px solid var(--line); border-radius: 3px; font: inherit; }
 .sc-sw { color: var(--tx3); }
-.sc-sw.on { color: var(--acc); }
+.sc-sw.on { color: var(--hx-acc-tx, var(--acc)); }
 @container (max-width: 96px) {
   .strip .grp-menu.in-strip { padding: 0 2px; font-size: 10.5px; }
   .strip.strip-group:hover .grp-menu.in-strip,

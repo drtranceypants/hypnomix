@@ -34,7 +34,7 @@ belongs to which finding, for every snapshot built from this scan (a numbered re
 back before it is kept: the new snapshot must read as the same session (same tracks, regions, gains, fades and faders
 as the original); else it is kept as "(BROKEN, do not open)" (numbered when that name is taken).
 """
-import copy, json, math, os, re, time
+import copy, json, math, os, re, shutil, time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -122,8 +122,8 @@ def _claim(src, dst):
         fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o644)
     except FileExistsError:
         return False
-    with os.fdopen(fd, "wb") as w:
-        w.write(Path(src).read_bytes())
+    with os.fdopen(fd, "wb") as w, open(src, "rb") as r:
+        shutil.copyfileobj(r, w, 1 << 20)       # a megabyte at a time: a long take is never held in memory whole
         w.flush()
         os.fsync(w.fileno())
     return True

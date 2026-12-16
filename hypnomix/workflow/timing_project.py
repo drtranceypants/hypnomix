@@ -144,7 +144,8 @@ def analyse(p, tracks, to_grid=False, melodic=(), bass=(), drums=()):
              "all_onsets": {}, "skipped_missing": 0}   # all_onsets: every onset per item, quiet ones too (the anchors of a nudge)
     out = []
     for name in tracks:
-        t = next((x for x in p.tracks if x.name == name), None)
+        named = [x for x in p.tracks if x.name == name]     # same-named tracks: the one with audio items
+        t = next((x for x in named if any(c.kind == "audio" for c in x.clips)), named[0] if named else None)
         if t is None or not t.on:
             continue
         hits = []
@@ -155,7 +156,12 @@ def analyse(p, tracks, to_grid=False, melodic=(), bass=(), drums=()):
                 notes["missing"].add(str(c.path))
                 notes["skipped_missing"] += 1
                 continue
-            found = item_onsets(c)
+            try:
+                found = item_onsets(c)
+            except Exception:                          # a damaged or empty file: left out like a lost one, the rest go on
+                notes["missing"].add(str(c.path))
+                notes["skipped_missing"] += 1
+                continue
             notes["all_onsets"][id(c)] = sorted(h["src"] for h in found)
             for h in found:
                 h.update(beat=h["t"] / spb, sec=h["src"], clip=c, track=name)

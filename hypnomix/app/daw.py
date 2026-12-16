@@ -5069,14 +5069,228 @@ def _rewrite_html_for_bundles(html):
     return out
 
 
-def page(token, nonce):
+# ---- style sheets for a browser without color-mix() (Safari 15.6, the WebKit of macOS 12)
+# The page's own script (HX_stripColorMix in index.html) reads every style sheet a second time on such a browser and
+# takes the color-mix() declarations out, so the solid fallback lines before them apply: about a third of a second
+# of script on an older Mac for the 1.3 MB bundle, on every load, after a first paint without those backgrounds.
+# Here the same is done once per sheet content, and that browser is handed the result directly. The page's script
+# stays as it is: it finds no color-mix() left in these sheets and leaves them alone, and still mends the <style>
+# tags the panels add later.
+_COLOR_MIX_FN = "color-mix("
+_COLOR_MIX_ESCAPED = "color-mi\\78("     # the same CSS function name, spelled with an escape (\78 is "x")
+_CSS_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
+_CSS_MARK_RE = re.compile(r"""[\\"'(){};]""")
+_NO_MIX_LOCK = threading.Lock()
+_NO_MIX_CACHE = {}                  # sha256 of a sheet's bytes -> the sheet without color-mix()
+_NO_MIX_CACHE_MAX = 64
+_NO_MIX_LAST = [None, None]         # the last sheet asked for (the bundle is one bytes object while unchanged)
+_UA_IOS_RE = re.compile(r"\b(?:iPhone OS|CPU OS) (\d+)_(\d+)")
+_UA_CHROME_RE = re.compile(r"\b(?:Chrome|Chromium)/(\d+)")
+_UA_FIREFOX_RE = re.compile(r"\bFirefox/(\d+)")
+_UA_SAFARI_VERSION_RE = re.compile(r"\bVersion/(\d+)(?:\.(\d+))?")
+_UA_MAC_RE = re.compile(r"\bMac OS X (\d+)[_.](\d+)")
+_COLOR_MIX_SINCE_WEBKIT = (16, 2)   # Safari 16.2 (and iOS 16.2)
+_COLOR_MIX_SINCE_MACOS = (13, 1)    # the macOS whose own WebKit is Safari 16.2's
+_COLOR_MIX_SINCE_CHROME = 111
+_COLOR_MIX_SINCE_FIREFOX = 113
+
+
+def _strip_color_mix(css):
+    """A style sheet's text without its color-mix() declarations: the same steps as HX_stripColorMix in index.html
+    (comments out, then every declaration that holds color-mix( is dropped; strings, brackets and nested blocks are
+    stepped over, and a block's opening line, an @supports test included, is kept as written). A sheet without
+    color-mix( comes back untouched."""
+    if _COLOR_MIX_FN not in css:
+        return css
+    css = _CSS_COMMENT_RE.sub("", css)
+    out, start, depth, quote, skip = [], 0, 0, "", -1
+    for m in _CSS_MARK_RE.finditer(css):
+        i = m.start()
+        if i == skip:                               # the character a backslash escapes inside a string
+            continue
+        c = css[i]
+        if quote:
+            if c == "\\":
+                skip = i + 1
+            elif c == quote:
+                quote = ""
+            continue
+        if c == "\\":
+            continue
+        if c == '"' or c == "'":
+            quote = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            if depth:
+                depth -= 1
+        elif depth:
+            continue
+        elif c == "{":
+            out.append(css[start:i + 1])
+            start = i + 1
+        else:                                       # ";" or "}": one declaration ends here
+            decl = css[start:i]
+            if _COLOR_MIX_FN not in decl:
+                out.append(decl)
+                out.append(c)
+            elif c == "}":
+                out.append(c)
+            start = i + 1
+    out.append(css[start:])
+    return "".join(out)
+
+
+def _css_without_color_mix(data):
+    """A style sheet's bytes for a browser without color-mix(): _strip_color_mix() once per content (kept by its
+    hash), and the name in what is left (an @supports test) spelled with a CSS escape. The test means the same to
+    every browser, and the page's own script then finds no "color-mix(" in the sheet and does not redo the work."""
+    if not isinstance(data, (bytes, bytearray)) or b"color-mix(" not in data:
+        return data
+    with _NO_MIX_LOCK:
+        if _NO_MIX_LAST[0] is data:
+            return _NO_MIX_LAST[1]
+    key = hashlib.sha256(data).digest()
+    with _NO_MIX_LOCK:
+        got = _NO_MIX_CACHE.get(key)
+    if got is None:
+        try:
+            text = bytes(data).decode("utf-8")
+        except UnicodeDecodeError:
+            return data
+        got = _strip_color_mix(text).replace(_COLOR_MIX_FN, _COLOR_MIX_ESCAPED).encode("utf-8")
+    with _NO_MIX_LOCK:
+        if key not in _NO_MIX_CACHE and len(_NO_MIX_CACHE) >= _NO_MIX_CACHE_MAX:
+            _NO_MIX_CACHE.clear()
+        _NO_MIX_CACHE[key] = got
+        _NO_MIX_LAST[:] = [data, got]
+    return got
+
+
+_LOCAL_MACOS = []
+
+
+def _local_macos_version():
+    """(major, minor) of this computer's macOS, or None on another system (looked up once)."""
+    if not _LOCAL_MACOS:
+        ver = None
+        if sys.platform == "darwin":
+            try:
+                import platform
+                parts = (platform.mac_ver()[0] or "").split(".")
+                ver = (int(parts[0]), int(parts[1]) if len(parts) > 1 else 0)
+            except (ValueError, IndexError, OSError):
+                ver = None
+        _LOCAL_MACOS.append(ver)
+    return _LOCAL_MACOS[0]
+
+
+def _ua_lacks_color_mix(ua):
+    """Does this User-Agent name a browser without CSS color-mix()? (Safari and WebKit before 16.2, Chrome before
+    111, Firefox before 113.) The app's own window on a Mac is a WebKit view whose User-Agent has no Version/ and
+    always says "Mac OS X 10_15_7": for that one the macOS of this computer decides, since the window runs here."""
+    ua = str(ua or "")
+    if not ua:
+        return False
+    m = _UA_IOS_RE.search(ua)
+    if m:                                           # every iPhone and iPad browser is the system's WebKit
+        return (int(m.group(1)), int(m.group(2))) < _COLOR_MIX_SINCE_WEBKIT
+    m = _UA_CHROME_RE.search(ua)
+    if m:
+        return int(m.group(1)) < _COLOR_MIX_SINCE_CHROME
+    m = _UA_FIREFOX_RE.search(ua)
+    if m:
+        return int(m.group(1)) < _COLOR_MIX_SINCE_FIREFOX
+    if "AppleWebKit/" not in ua:
+        return False
+    m = _UA_SAFARI_VERSION_RE.search(ua)
+    if m:
+        return (int(m.group(1)), int(m.group(2) or 0)) < _COLOR_MIX_SINCE_WEBKIT
+    m = _UA_MAC_RE.search(ua)
+    if not m:
+        return False
+    named = (int(m.group(1)), int(m.group(2)))
+    if named != (10, 15):                           # a real version (10_15 is what every newer macOS reports)
+        return named < _COLOR_MIX_SINCE_MACOS
+    local = _local_macos_version()
+    return local is not None and local < _COLOR_MIX_SINCE_MACOS
+
+
+def _request_headers(headers=None):
+    """The request's headers: the ones handed in, else those of the HTTP request handler this call came from (the
+    server calls handle_get(path, q, token) from inside its handler, without them)."""
+    if headers is not None:
+        return headers
+    try:
+        import http.server
+        frame = sys._getframe(2)
+        for _ in range(6):
+            if frame is None:
+                break
+            owner = frame.f_locals.get("self")
+            if isinstance(owner, http.server.BaseHTTPRequestHandler) and getattr(owner, "headers", None) is not None:
+                return owner.headers
+            frame = frame.f_back
+    except Exception:
+        pass
+    return None
+
+
+def _query_flag(q, *names):
+    for name in names:
+        raw = q.get(name) if isinstance(q, dict) else None
+        if isinstance(raw, (list, tuple)):
+            raw = raw[0] if raw else None
+        if str(raw or "").strip().lower() in ("1", "true", "yes"):
+            return True
+    return False
+
+
+def _wants_no_color_mix(q, headers=None):
+    """Is this style sheet for a browser without color-mix()? Asked for outright (?noColorMix=1, or the page opened
+    with ?hxNoColorMix=1), or told by the User-Agent."""
+    if _query_flag(q, "noColorMix", "hxNoColorMix"):
+        return True
+    headers = _request_headers(headers)
+    if headers is None:
+        return False
+    try:
+        if re.search(r"[?&]hxNoColorMix=1(?:&|#|$)", str(headers.get("Referer") or "")):
+            return True
+        return _ua_lacks_color_mix(headers.get("User-Agent"))
+    except Exception:
+        return False
+
+
+# The page's own script fetches every <link> style sheet a second time on a browser without color-mix(). A sheet this
+# server already hands that browser without color-mix() is marked, and the script is told to leave marked ones alone:
+# no second 1.3 MB download, no third of a second of script, and no first paint without those backgrounds.
+_NO_MIX_LINK_RE = re.compile(r'<link(\s+rel="stylesheet"\s+href="css/[^"]+")')
+_NO_MIX_FIXLINK_OLD = "if (link.__hxNoMix || !link.href"
+_NO_MIX_FIXLINK_NEW = "if (link.__hxNoMix || link.hasAttribute('data-hx-no-color-mix') || !link.href"
+
+
+def _mark_sheets_without_color_mix(html):
+    """The page for a browser without color-mix(): its own style sheets (css/..., the bundle too) marked as already
+    without it, and the page's script told to skip marked sheets. If that script no longer reads as expected, the page
+    is left as it was (the script then fetches the sheets again, finds nothing to take out, and leaves them)."""
+    if _NO_MIX_FIXLINK_OLD not in html:
+        return html
+    html = html.replace(_NO_MIX_FIXLINK_OLD, _NO_MIX_FIXLINK_NEW, 1)
+    return _NO_MIX_LINK_RE.sub(r'<link data-hx-no-color-mix="1"\1', html)
+
+
+def page(token, nonce, no_color_mix=False):
     """The DAW view's page: the token in, and the nonce on each of its inline scripts (the CSP lets nothing else
-    inline run; its other scripts are files of this folder)."""
+    inline run; its other scripts are files of this folder). `no_color_mix`: for a browser this server hands its
+    style sheets without color-mix() (see _wants_no_color_mix)."""
     from hypnomix.app import update as UP
     html = (ROOT / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", token).replace("__VERSION__", UP.current())
     html = html.replace("<script>", f'<script nonce="{nonce}">')
     if os.environ.get("HYPNOMIX_NO_BUNDLE") != "1":
         html = _rewrite_html_for_bundles(html)
+    if no_color_mix:
+        html = _mark_sheets_without_color_mix(html)
     if _personal("personal.css"):
         html = html.replace("</head>", '<link rel="stylesheet" href="personal/personal.css">\n</head>', 1)
     if _personal("personal.js"):
@@ -5101,6 +5315,7 @@ _STATIC_CACHE_LOCK = threading.Lock()
 _STATIC_CACHE = {}   # str(resolved_path) -> (mtime_ns, size, raw_bytes)
 _STATIC_CACHE_MAX = 256
 _STATIC_HEADERS = {"Cache-Control": "no-cache"}
+_CSS_HEADERS = {"Cache-Control": "no-cache", "Vary": "User-Agent"}    # a style sheet's bytes depend on the browser
 _ROOT_RESOLVED = None
 
 
@@ -5159,23 +5374,29 @@ def save():
 
 
 # ---------------------------------------------------------------- the server's routes
-def handle_get(path, q, token):
+def handle_get(path, q, token, headers=None):
     if path in ("/daw", "/daw/index.html"):           # the page's assets are relative to /daw/: always go there
         return 302, b"", TYPES[".html"], {"Location": "/daw/"}
     if path == "/daw/":
         nonce = secrets.token_urlsafe(16)
-        return 200, page(token, nonce), TYPES[".html"], None, nonce
+        return 200, page(token, nonce, no_color_mix=_wants_no_color_mix(q, headers)), TYPES[".html"], None, nonce
     if path.startswith("/daw/personal/"):
         f = _personal(path[len("/daw/personal/"):])
         return (200, f.read_bytes(), TYPES[f.suffix]) if f else (404, {"error": "not found"})
     if path == "/daw/css/bundle.css":
         data = _daw_bundle("css")
-        return (200, data, TYPES[".css"], _STATIC_HEADERS) if data is not None else (404, {"error": "not found"})
+        if data is not None and _wants_no_color_mix(q, headers):
+            data = _css_without_color_mix(data)             # Safari 15.6 (macOS 12): ready-made, nothing to redo there
+        return (200, data, TYPES[".css"], _CSS_HEADERS) if data is not None else (404, {"error": "not found"})
     if path == "/daw/js/bundle.js":
         data = _daw_bundle("js")
         return (200, data, TYPES[".js"], _STATIC_HEADERS) if data is not None else (404, {"error": "not found"})
     if path.startswith("/daw/"):
-        return static(path[len("/daw/"):]) or (404, {"error": "not found"})
+        got = static(path[len("/daw/"):])
+        if got and path.endswith(".css") and got[0] == 200:
+            data = _css_without_color_mix(got[1]) if _wants_no_color_mix(q, headers) else got[1]
+            got = (got[0], data, got[2], _CSS_HEADERS) + tuple(got[4:])
+        return got or (404, {"error": "not found"})
     if path == "/api/daw/pad-flavors":
         from hypnomix.create import pad_sampler as PS
         return 200, {"ok": True, "flavors": PS.list_pad_flavors()}

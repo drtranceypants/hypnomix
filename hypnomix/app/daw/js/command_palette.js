@@ -38,6 +38,19 @@
     } catch (_) {}
   }
 
+  /* shortcut labels are written with Mac symbols: on Windows and Linux show Ctrl / Alt / Shift instead */
+  function keyLabel(keys) {
+    try { return typeof HX.prettyKey === 'function' ? HX.prettyKey(keys) : keys; } catch (_) { return keys; }
+  }
+
+  function commandFailed(e) {
+    if (HX.toast) HX.toast('Command error: ' + (e && e.message ? e.message : e), 2600);
+  }
+
+  function isComposing(e) {
+    return !!(e && (e.isComposing || e.keyCode === 229));
+  }
+
   function clickSel(sel) {
     if (typeof document === 'undefined' || !document.querySelector) return false;
     const el = document.querySelector(sel);
@@ -536,7 +549,7 @@
         h('span.cmdp-main', null,
           h('span.cmdp-title', null, it.title),
           it.subtitle ? h('span.cmdp-sub', null, it.subtitle) : null),
-        it.keys ? h('kbd.cmdp-kbd', null, it.keys) : null);
+        it.keys ? h('kbd.cmdp-kbd', null, keyLabel(it.keys)) : null);
       listEl.append(row);
     });
   }
@@ -561,10 +574,14 @@
     close(false);
     pushRecent(it.id);
     try {
-      if (typeof it.run === 'function') it.run();
+      if (typeof it.run === 'function') {
+        const out = it.run();
+        /* many commands finish later (save, export, add track): a late failure must be shown too */
+        if (out && typeof out.then === 'function' && typeof out.catch === 'function') out.catch(commandFailed);
+      }
       return true;
     } catch (e) {
-      if (HX.toast) HX.toast('Command error: ' + (e && e.message ? e.message : e), 2600);
+      commandFailed(e);
       return false;
     }
   }
@@ -612,6 +629,8 @@
         e.preventDefault(); e.stopPropagation();
         setActive(activeIdx - 1, true);
       } else if (e.key === 'Enter') {
+        /* Enter that only confirms a word in a Japanese/Chinese/Korean input method must not run a command */
+        if (isComposing(e)) return;
         e.preventDefault(); e.stopPropagation();
         if (curItems[activeIdx]) executeItem(curItems[activeIdx]);
       } else if (e.key === 'Tab') {
@@ -630,7 +649,11 @@
   function open(initialQuery) {
     ensureOverlay();
     if (!overlay) return false;
-    prevFocus = typeof document !== 'undefined' ? document.activeElement : null;
+    /* opened again while already open: keep the place to go back to (not the palette's own search box) */
+    if (overlay.hidden || !prevFocus) {
+      const act = typeof document !== 'undefined' ? document.activeElement : null;
+      prevFocus = (act && !(overlay.contains && overlay.contains(act))) ? act : null;
+    }
     if (inputEl) inputEl.value = initialQuery != null ? String(initialQuery) : '';
     curItems = search(inputEl ? inputEl.value : '');
     activeIdx = 0;
@@ -644,10 +667,17 @@
 
   function close(restoreFocus) {
     if (!overlay || overlay.hidden) return false;
+    /* A hidden search box must not keep the keyboard focus: some browsers (Safari 15) leave it there, and
+       then every app shortcut acts as if a text field were still in use. */
+    const act = typeof document !== 'undefined' ? document.activeElement : null;
+    const hadFocus = !!(act && overlay.contains && overlay.contains(act));
     overlay.hidden = true;
+    if (hadFocus && typeof act.blur === 'function') {
+      try { act.blur(); } catch (_) {}
+    }
     const back = prevFocus;
     prevFocus = null;
-    if (restoreFocus !== false && back && typeof back.focus === 'function') {
+    if (restoreFocus !== false && back && back.isConnected !== false && typeof back.focus === 'function') {
       try { back.focus(); } catch (_) {}
     }
     return true;
@@ -680,6 +710,25 @@
           try { inputEl.focus(); } catch (_) {}
         }
         setActive(activeIdx + (e.shiftKey ? -1 : 1), true);
+      } else if (overlay && overlay.contains && !overlay.contains(e.target)) {
+        /* A click on the list's scroll bar or an empty part of the palette takes the focus off the search
+           box. Bring it back, so typing, the arrows and Enter keep working in the palette and never reach
+           the song behind it. */
+        if (inputEl && typeof inputEl.focus === 'function') {
+          try { inputEl.focus(); } catch (_) {}
+        }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setActive(activeIdx + (e.key === 'ArrowDown' ? 1 : -1), true);
+        } else if (e.key === 'Enter') {
+          if (isComposing(e)) return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (curItems[activeIdx]) executeItem(curItems[activeIdx]);
+        } else if (!e.metaKey && !e.ctrlKey) {
+          e.stopImmediatePropagation();
+        }
       }
     }, true);
     const bindMenuTrigger = () => {

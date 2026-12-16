@@ -373,7 +373,7 @@
     state.rows.forEach((row) => {
       if (row.muted || (anySolo && !row.solo)) return;
       for (let t = 0; t < totalSteps; t++) {
-        const cell = row.cells[t % row.steps];
+        const cell = row.cells[t % Math.max(1, row.steps | 0)];
         if (!cell || !cell.on) continue;
         const swingBeat = (t % 2 === 1) ? (state.swing / 100) * (stepBeats * 0.5) : 0;
         const ratch = Math.max(1, Math.min(4, cell.ratchet | 0));
@@ -403,7 +403,14 @@
     return { num, den, bpb: Math.max(0.25, (num * 4) / den), perQuarter: den / 4 };
   }
 
+  /* a second click while the engine is still making the region would print the pattern twice */
+  let printing = false;
   async function printToMidiClip() {
+    if (printing) return { ok: false, count: 0, reason: 'busy' };
+    printing = true;
+    try { return await printToMidiClipNow(); } finally { printing = false; }
+  }
+  async function printToMidiClipNow() {
     const notes = buildMidiNotes();
     if (!notes.length) {
       if (HX.toast) HX.toast('Toggle at least one step before printing to MIDI', 2200);
@@ -763,7 +770,8 @@
   loadPreset('house');
 
   function hasHigherModalOpen() {
-    return !!document.querySelector('.overlay:not([hidden]), .hx-ss-overlay:not([hidden]), #cmdPalette:not([hidden])');
+    /* the Command Palette is #cmdPaletteOverlay (there is no #cmdPalette element) */
+    return !!document.querySelector('.overlay:not([hidden]), .hx-ss-overlay:not([hidden]), #cmdPaletteOverlay:not([hidden])');
   }
 
   document.addEventListener('keydown', (e) => {
@@ -779,6 +787,7 @@
     if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyQ') {
       const t = e.target;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '')) return;
+      if (hasHigherModalOpen()) return;   /* never open or close the sequencer behind the Command Palette or a dialog */
       e.preventDefault();
       toggle();
     }

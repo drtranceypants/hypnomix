@@ -135,9 +135,34 @@ def hx(*args, timeout=3600):
     return code, out
 
 
+SCAN_T0 = None          # when this scan started (main): a tool's JSON older than that is an earlier scan's, never read
+
+
+def ready(j, fresh=True):
+    """True when the tool's JSON `j` is there and whole. A file cut off by a tool that was stopped (or killed for
+    memory) is kept as "<name>.corrupt" and counts as missing, so that check is reported as failed and the rest of the
+    scan still runs. With `fresh`, a file left by an earlier scan of the same folder (the tool failed this time and
+    wrote nothing) counts as missing too: its findings would describe the set as it was then."""
+    j = Path(j)
+    try:
+        st = j.stat()
+    except OSError:
+        return False
+    if fresh and SCAN_T0 is not None and st.st_mtime < SCAN_T0 - 2:    # 2 s: coarse file-system clocks
+        return False
+    try:
+        json.loads(j.read_text(encoding="utf-8"))
+        return True
+    except (OSError, ValueError):
+        try:
+            AT.replace(j, j.with_name(j.name + ".corrupt"))
+        except OSError:
+            pass
+        return False
+
+
 def save(path, text):
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(text, encoding="utf-8")
+    AT.write_text(Path(path), text, backup=False)      # a stopped scan never leaves half a tool's output
 
 
 def strip_warnings(text):
@@ -208,7 +233,7 @@ def roles(als, od, jobs=None):
     if not path.exists():
         code, out = hx("name", als, "--out", od / "raw" / "names", *(["--jobs", jobs] if jobs else []))
         save(od / "raw" / "names.txt", strip_warnings(out))
-        if code != 0 or not path.exists():
+        if code != 0 or not ready(path, fresh=False):
             return {}
     rows = json.loads(path.read_text(encoding="utf-8")).get("tracks", [])
     return {r["old"]: dict(label=str(r.get("final") or r.get("label") or ""), kind=r.get("kind", ""),
@@ -243,7 +268,7 @@ def g_names(als, od, a):
     path = od / "raw" / "names" / "names.json"
     if not path.exists():
         roles(als, od)
-    if not path.exists():
+    if not ready(path, fresh=False):
         return [], ["names: failed (`hypnomix name` did not finish), so no track names are proposed and the "
                     "other checks lack track roles. Full output: raw/names.txt"]
     rows = json.loads(path.read_text(encoding="utf-8")).get("tracks", [])
@@ -269,7 +294,7 @@ def g_names(als, od, a):
         j = od / "raw" / "order.json"
         code, txt = hx("order", als, "--names", path, "--json", j)
         save(od / "raw" / "order.txt", strip_warnings(txt))
-        if j.exists():
+        if ready(j):
             out += json.loads(j.read_text(encoding="utf-8"))["findings"]
             notes.append("order: track order and vocal stacks are ON by default (skip the order items to opt out, or "
                          "`hypnomix prefs set cleanup.order=off` for every song)")
@@ -283,7 +308,7 @@ def g_names(als, od, a):
         extra = (["--no-retire"] if off("cleanup.retire") else []) + (["--no-merge"] if off("cleanup.consolidate") else [])
         code, txt = hx("tidy", als, "--names", path, "--json", j, *extra)
         save(od / "raw" / "tidy.txt", strip_warnings(txt))
-        if j.exists():
+        if ready(j):
             out += json.loads(j.read_text(encoding="utf-8"))["findings"]
             notes.append("tidy: retiring switched-off tracks (after an archive copy) and merging one instrument's "
                          "matching tracks are ON by default (skip retire-1 / merge-N to opt out, or `hypnomix prefs set "
@@ -304,7 +329,7 @@ def g_devices(als, od, a):
         args += ["--names", od / "raw" / "names" / "names.json"]
     code, out = hx(*args)
     save(od / "raw" / "devices.txt", strip_warnings(out))
-    if not j.exists():
+    if not ready(j):
         return [], [check_failed(od, "devices", out, "so no device settings were judged", "devices-error.txt")]
     d = json.loads(j.read_text(encoding="utf-8"))
     return d["findings"], [f"devices: {len(d['findings'])} Live device(s) checked; third-party plug-ins are skipped"] + \
@@ -326,7 +351,7 @@ def g_clips(als, od, a):
     j = od / "raw" / "smooth.json"
     code, out = hx("smooth", als, "--json", j)
     save(od / "raw" / "smooth.txt", strip_warnings(out))
-    if not j.exists():
+    if not ready(j):
         return [], [check_failed(od, "clips (smooth)", out, "so clicks and level jumps at cuts were not checked",
                                  "smooth-error.txt")]
     d = json.loads(j.read_text(encoding="utf-8"))
@@ -339,7 +364,7 @@ def g_clips(als, od, a):
     code, txt = hx("edges", als, "--json", je, *(["--names", nj] if nj.exists() else []))
     save(od / "raw" / "edges.txt", strip_warnings(txt))
     found = list(d["findings"])
-    if je.exists():
+    if ready(je):
         ef = json.loads(je.read_text(encoding="utf-8"))["findings"]
         found += ef
         rec = sum(1 for f in ef if f.get("recommended"))
@@ -401,7 +426,7 @@ def g_timing(als, od, a, role):
             args += ["--vocal", t]
     code, out = hx(*args)
     save(od / "raw" / "timing.txt", strip_warnings(out))
-    if not j.exists():
+    if not ready(j):
         return [], [check_failed(od, "timing", out, "so no timing nudges are proposed", "timing-error.txt")]
     d = json.loads(j.read_text(encoding="utf-8"))
     if pref_wants("timing") == "off":        # "off = never propose": nothing is proposed, and the person is told why
@@ -480,7 +505,7 @@ def g_vocals(als, od, a, role):
     tuning_off, off_notes = pref_wants("tune") == "off", 0
     with ThreadPoolExecutor(max_workers=a.jobs) as ex:
         for t, j, out in ex.map(one, files.items()):
-            if not j.exists():
+            if not ready(j):
                 notes.append(check_failed(od, f"tuning check on {t}", out, "so that vocal has no pitch findings",
                                           f"tune-{files[t].stem}-error.txt"))
                 continue
@@ -517,7 +542,7 @@ def g_vocals(als, od, a, role):
             args += ["--names", od / "raw" / "names" / "names.json"]
         code, out = hx(*args)
         save(od / "raw" / "cliplevel.txt", strip_warnings(out))
-        if j.exists():
+        if ready(j):
             findings += json.loads(j.read_text(encoding="utf-8"))["findings"]
         else:
             notes.append(check_failed(od, "clip levels of lower harmonies", out,
@@ -532,7 +557,7 @@ def g_vocals(als, od, a, role):
             args += ["--order", od / "raw" / "order.json"]
         code, out = hx(*args)
         save(od / "raw" / "vocallevel.txt", strip_warnings(out))
-        if j.exists():
+        if ready(j):
             findings += json.loads(j.read_text(encoding="utf-8"))["findings"]
             notes.append("vocal levels: measured from renders x faders x automation (compressors not modelled); "
                          "before the final export re-run `hypnomix vocallevel SET --heard DIR` on solo exports")
@@ -546,7 +571,7 @@ def g_vocals(als, od, a, role):
             args += ["--names", od / "raw" / "names" / "names.json"]
         code, out = hx(*args)
         save(od / "raw" / "duck.txt", strip_warnings(out))
-        if j.exists():
+        if ready(j):
             findings += json.loads(j.read_text(encoding="utf-8"))["findings"]
         else:
             notes.append(check_failed(od, "vocal reverb/delay ducking", out, "so ducking was not checked",
@@ -624,7 +649,7 @@ def key_map(als, od, a, vocals=None):
         args += ["--audio", audio]
     code, out = hx(*args)
     save(od / "raw" / "key.txt", strip_warnings(out))
-    if not j.exists():
+    if not ready(j):
         return None, {"findings": [], "notes": [check_failed(od, "key map", out, "so vocal tuning uses one key for the "
                                                               "whole song", "key-error.txt")]}
     d = json.loads(j.read_text(encoding="utf-8"))
@@ -747,7 +772,7 @@ def retune(od, key):
             args += ["--chords", info["backing"]]
         code, out = hx(*args)
         save(od / "raw" / f"tune-{p.stem}.txt", strip_warnings(out))
-        if not j.exists():
+        if not ready(j):
             failed.append(t)
             continue
         d = json.loads(j.read_text(encoding="utf-8"))
@@ -821,7 +846,7 @@ def g_effects(als, od, a):
         args += ["--mix", a.mix]
     code, out = hx(*args)
     save(od / "raw" / "distortion.txt", strip_warnings(out))
-    if j.exists():
+    if ready(j):
         d = json.loads(j.read_text(encoding="utf-8"))
         for f in d.get("findings", []):
             fid = (f.get("evidence") or {}).get("id")
@@ -2401,6 +2426,8 @@ def scan_folder(custom, als, name=None):
 
 
 def main():
+    global SCAN_T0
+    SCAN_T0 = time.time()
     ap = argparse.ArgumentParser(prog="hypnomix scan", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("als", nargs="?", metavar="SET.als|SONG.rpp|SONG.ardour|AUDIO|FOLDER")

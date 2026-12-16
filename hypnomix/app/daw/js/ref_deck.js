@@ -35,18 +35,43 @@
   let rafId = 0;
   let startOffset = 0;
   let startedAt = 0;
+  let scopeBins = null;
+  let prevFocus = null;
+
+  /* 'suspended' after idle, and Safari's 'interrupted' after a call or another app took the audio output */
+  function wakeAudio(ctx) {
+    if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+    try { const p = ctx.resume(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (_) {}
+  }
 
   function ensureAudio() {
+    if (audioCtx && audioCtx.state === 'closed') {
+      /* the shared context was closed elsewhere: its nodes are dead, so start again on a new one */
+      stopSource();
+      if (window.__hxSharedAudioCtx === audioCtx) window.__hxSharedAudioCtx = null;
+      audioCtx = null;
+      gainNode = null;
+      analyser = null;
+      scopeBins = null;
+    }
     if (audioCtx) {
-      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      wakeAudio(audioCtx);
       return audioCtx;
     }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return null;
-    audioCtx = window.__hxSharedAudioCtx || new Ctx();
+    const shared = window.__hxSharedAudioCtx;
+    try {
+      audioCtx = (shared && shared.state !== 'closed') ? shared : new Ctx();
+    } catch (_) {
+      audioCtx = null;
+      return null;
+    }
     window.__hxSharedAudioCtx = audioCtx;
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    wakeAudio(audioCtx);
     gainNode = audioCtx.createGain();
+    /* start silent: the level fades up to the matched gain, never a full-level burst of the unmatched file */
+    gainNode.gain.value = 0;
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 1024;
     analyser.smoothingTimeConstant = 0.78;
@@ -88,8 +113,22 @@
     if (!gainNode || !audioCtx) return;
     const slot = state.slots[state.activeSlot];
     const db = state.mode === 'ref' ? computedGainDb(slot) : -96;
-    const lin = db <= -90 ? 0.0 : Math.pow(10, db / 20);
-    gainNode.gain.setTargetAtTime(lin, audioCtx.currentTime, 0.015);
+    const lin = (db <= -90 || !Number.isFinite(db)) ? 0.0 : Math.pow(10, db / 20);
+    try { gainNode.gain.setTargetAtTime(lin, audioCtx.currentTime, 0.015); } catch (_) {}
+  }
+
+  /* where the reference is right now, in seconds from its start (it loops) */
+  function playheadSec() {
+    const slot = state.slots[state.activeSlot];
+    if (!state.playing || !audioCtx || !slot || !(slot.duration > 0)) return startOffset;
+    const t = (startOffset + (audioCtx.currentTime - startedAt)) % slot.duration;
+    return Number.isFinite(t) && t >= 0 ? t : 0;
+  }
+
+  /* Stop keeps the place, so Play carries on from there instead of jumping back */
+  function pausePlayback() {
+    startOffset = playheadSec();
+    stopSource();
   }
 
   function stopSource() {
@@ -115,7 +154,8 @@
     srcNode.buffer = slot.buffer;
     srcNode.loop = true;
     srcNode.connect(gainNode);
-    startOffset = Math.max(0, Math.min(slot.duration - 0.05, Number(offsetSec) || 0));
+    const dur = Number.isFinite(slot.duration) ? slot.duration : 0;
+    startOffset = Math.max(0, Math.min(dur - 0.05, Number(offsetSec) || 0));
     startedAt = ctx.currentTime;
     srcNode.start(0, startOffset);
     state.playing = true;
@@ -146,27 +186,40 @@
       }
     }
     const slot = state.slots[state.activeSlot];
+    const wasPlaying = state.playing;
     slot.name = 'Pink Noise (-3 dB/oct Ref)';
     slot.buffer = buf;
     slot.duration = buf.duration;
     slot.estLufs = estimateBufferLufs(buf);
+    slot.cues = [0, 0.25, 0.5, 0.75];
     if (HX.toast) HX.toast('Loaded Pink Noise tonal calibration (' + slot.estLufs + ' LUFS)', 2000);
-    if (drawer && !drawer.hidden) render();
+    /* the old audio in this slot was still the one playing: switch to what was just loaded */
+    if (wasPlaying) playSlot(0);
+    else { startOffset = 0; if (drawer && !drawer.hidden) render(); }
   }
 
   async function loadFileIntoSlot(file, slotIdx) {
     if (!file) return;
     const ctx = ensureAudio();
     if (!ctx) return;
+    const idx = slotIdx != null ? slotIdx : state.activeSlot;
     const ab = await file.arrayBuffer();
     const buf = await ctx.decodeAudioData(ab);
-    const slot = state.slots[slotIdx != null ? slotIdx : state.activeSlot];
-    slot.name = file.name.replace(/\.[^.]+$/, '');
+    if (!buf || !(buf.duration > 0)) throw new Error('the file holds no audio');
+    const slot = state.slots[idx];
+    if (!slot) return;
+    slot.name = String(file.name || 'Reference').replace(/\.[^.]+$/, '');
     slot.buffer = buf;
     slot.duration = buf.duration;
     slot.estLufs = estimateBufferLufs(buf);
+    slot.cues = [0, 0.25, 0.5, 0.75];
     if (HX.toast) HX.toast('Loaded reference: ' + slot.name + ' (' + slot.estLufs + ' LUFS)', 2200);
-    if (drawer && !drawer.hidden) render();
+    /* the old audio in this slot was still the one playing: switch to what was just loaded */
+    if (idx === state.activeSlot && state.playing) playSlot(0);
+    else {
+      if (idx === state.activeSlot) startOffset = 0;
+      if (drawer && !drawer.hidden) render();
+    }
   }
 
   let prevMasterMuted = null;
@@ -225,6 +278,9 @@
         prevMasterMuted = null;
         prevMasterSessionKey = null;
         state.mode = 'mix';
+        /* back to the mix for real: silence the reference and show A as the active side */
+        applyGain();
+        if (drawer && !drawer.hidden) render();
       }
     });
   }
@@ -273,7 +329,8 @@
     }
 
     if (analyser && state.playing) {
-      const bins = new Uint8Array(analyser.frequencyBinCount);
+      if (!scopeBins || scopeBins.length !== analyser.frequencyBinCount) scopeBins = new Uint8Array(analyser.frequencyBinCount);
+      const bins = scopeBins;
       analyser.getByteFrequencyData(bins);
       ctx2d.beginPath();
       ctx2d.moveTo(0, ht);
@@ -348,7 +405,7 @@
         id: 'hxRefModeRef', type: 'button', onclick: () => setMode('ref'),
       }, 'B · Reference' + (slot.name ? ' (' + slot.name.slice(0, 14) + ')' : '')),
       h('button.hx-ref-btn' + (state.playing ? '.on' : ''), {
-        id: 'hxRefPlayBtn', type: 'button', onclick: () => (state.playing ? (stopSource(), render()) : playSlot(startOffset)),
+        id: 'hxRefPlayBtn', type: 'button', onclick: () => (state.playing ? (pausePlayback(), render()) : playSlot(startOffset)),
       }, state.playing ? '■ Stop' : '▶ Play Ref'),
     );
 
@@ -394,15 +451,18 @@
       h('span', null, 'Cues:'),
       ...CUE_NAMES.map((lbl, ci) => h('button.hx-ref-btn', {
         type: 'button',
+        'data-ref-cue': String(ci),
         title: 'Jump to ' + lbl + ' (Shift+click to store current position)',
         onclick: (e) => {
           if (!slot.buffer) return;
+          if (!(slot.duration > 0)) return;
           if (e.shiftKey && state.playing && audioCtx) {
-            const elapsed = (startOffset + (audioCtx.currentTime - startedAt)) % Math.max(0.1, slot.duration);
-            slot.cues[ci] = elapsed / slot.duration;
+            const elapsed = playheadSec();
+            slot.cues[ci] = Math.max(0, Math.min(1, elapsed / slot.duration));
             if (HX.toast) HX.toast('Saved ' + lbl + ' cue at ' + elapsed.toFixed(1) + 's', 1500);
           } else {
-            playSlot(slot.cues[ci] * slot.duration);
+            const frac = Number(slot.cues[ci]);
+            playSlot((Number.isFinite(frac) ? frac : 0) * slot.duration);
           }
         },
       }, lbl)),
@@ -415,21 +475,50 @@
         'Trim', trimRange, h('span', { id: 'hxRefTrimVal' }, (state.trimDb >= 0 ? '+' : '') + state.trimDb.toFixed(1) + ' dB')),
     );
 
+    /* the drawer is rebuilt on every change: put the keyboard focus back on the same control */
+    const act = document.activeElement;
+    let focusSel = '';
+    if (act && d.contains(act)) {
+      if (act.id) focusSel = '#' + act.id;
+      else if (act.dataset && act.dataset.refSlot != null) focusSel = '[data-ref-slot="' + act.dataset.refSlot + '"]';
+      else if (act.dataset && act.dataset.refCue != null) focusSel = '[data-ref-cue="' + act.dataset.refCue + '"]';
+    }
     d.replaceChildren(head, h('div.hx-ref-body', null, abBar, slotsEl, scopeWrap, controlsRow, cuesEl));
+    if (focusSel) {
+      const again = d.querySelector(focusSel);
+      if (again && typeof again.focus === 'function') { try { again.focus({ preventScroll: true }); } catch (_) {} }
+    }
     scheduleScope();
   }
 
   function open() {
     const d = ensureDrawer();
+    if (d.hidden) {
+      const a = document.activeElement;
+      prevFocus = (a && a !== document.body && !d.contains(a)) ? a : null;
+    }
     d.hidden = false;
     render();
   }
 
   function close() {
-    stopSource();
+    pausePlayback();
     state.mode = 'mix';
     syncMixMuteForAB(false);
-    if (drawer) drawer.hidden = true;
+    applyGain();
+    if (drawer) {
+      /* a hidden drawer must not keep the keyboard focus: app shortcuts would act as if a field were in use */
+      const a = document.activeElement;
+      const hadFocus = !!(a && drawer.contains(a));
+      drawer.hidden = true;
+      if (hadFocus) {
+        try { a.blur(); } catch (_) {}
+        if (prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') {
+          try { prevFocus.focus({ preventScroll: true }); } catch (_) {}
+        }
+      }
+    }
+    prevFocus = null;
   }
 
   function toggle() {
@@ -438,7 +527,7 @@
   }
 
   function hasHigherModalOpen() {
-    return !!document.querySelector('.overlay:not([hidden]), .hx-ss-overlay:not([hidden]), #cmdPalette:not([hidden])');
+    return !!document.querySelector('.overlay:not([hidden]), .hx-ss-overlay:not([hidden]), #cmdPaletteOverlay:not([hidden])');
   }
 
   document.addEventListener('keydown', (e) => {
@@ -453,16 +542,22 @@
     }
     if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyR') {
       const t = e.target;
-      if (t && /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '')) return;
+      if (t && (/^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '') || t.isContentEditable)) return;
       e.preventDefault();
       toggle();
     }
   });
 
-  document.addEventListener('DOMContentLoaded', () => {
+  function wireMenu() {
     const optBtn = document.getElementById('btnOptRefDeck');
-    if (optBtn) optBtn.addEventListener('click', toggle);
-  });
+    if (optBtn && !optBtn.dataset.hxRefWired) {
+      optBtn.dataset.hxRefWired = '1';
+      optBtn.addEventListener('click', toggle);
+    }
+  }
+  /* when this file loads after the page is ready, DOMContentLoaded has already gone by */
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireMenu);
+  else wireMenu();
 
   HX.refDeck = {
     open,

@@ -118,13 +118,13 @@ def _repoint_moved_file(als_path, src):
     from hypnomix.session import automation as _aa, sources as _SRC
     _tr = _aa.load(als_path)
     if _SRC.repoint_moved_als(_tr, src.parent, als_path.parent):
-        import gzip as _gz
         import xml.etree.ElementTree as _ET
         from hypnomix.session import liveversion as _LV
         _LV.guard_write(_tr.getroot())
         data = b'<?xml version="1.0" encoding="UTF-8"?>\n' + _ET.tostring(_tr.getroot(), encoding="utf-8")
-        with _gz.open(als_path, "wb") as fh:
-            fh.write(data)
+        # whole or not at all: a crash or a full disk here must not leave half a set under the name just written
+        from hypnomix.core import safeio as _SIO
+        _SIO.write_set(als_path, data, keep_prev=False)
     return True
 
 
@@ -143,7 +143,34 @@ def fingerprint(f):
 
 
 def load_decisions(sd):
-    return AT.load_json(Path(sd) / "decisions.json", {})
+    """decisions.json as {id: entry}, every entry a dict. A file from an older version keeps a decision as a plain word
+    ("approve"): it is read as {"decision": "approve"}, so a note or an amount can be looked up on it like on any
+    other. A file that holds something else than decisions (cut off and replaced by hand, a list) reads as none."""
+    dec = AT.load_json(Path(sd) / "decisions.json", {})
+    if not isinstance(dec, dict):
+        return {}
+    return {k: (v if isinstance(v, dict) else {"decision": v}) for k, v in dec.items() if v is not None}
+
+
+def raw_json(path, default=None):
+    """A helper file a tool wrote (raw/timing.json, a re-check): parsed, or `default` when it is missing, cut off or not
+    JSON. These files are measurements that can be made again, so a broken one never stops a run that is writing."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def drop_files(paths):
+    """Remove this run's temporary step sets, and the ".prev" copy the set writer keeps when a step file of the same name
+    was left behind by a run that was stopped. A file that cannot be removed (open in another program on Windows)
+    is left, and the others still go."""
+    for t in paths:
+        for q in (Path(t), Path(t).with_name(Path(t).name + ".prev")):
+            try:
+                q.unlink()
+            except OSError:
+                pass
 
 
 def save_decisions(sd, dec):
@@ -223,6 +250,45 @@ def move_new(tmp, folder):
     return made
 
 
+def blend_audio(dry_p, wet_p, share, block=1 << 18):
+    """Mix `share` of the repaired file `wet_p` with the rest of the recording `dry_p`, in place of `wet_p`.
+
+    Read and written a block at a time (a long stem is never held in memory twice over), into a temporary file that
+    replaces `wet_p` only when it is complete. A repair can come back a few samples longer or shorter: the part both
+    files have is blended and the rest of the repaired file is kept as it is. Returns None when it was blended, else
+    one plain reason (different sample rates or channel counts, or a file that cannot be read): the caller says so
+    instead of quietly keeping the full-strength repair."""
+    import numpy as np
+    import soundfile as sf
+    dry_p, wet_p = Path(dry_p), Path(wet_p)
+    tmp = wet_p.with_name(f".{wet_p.stem}.{os.getpid()}.blend{wet_p.suffix}")
+    try:
+        with sf.SoundFile(str(dry_p)) as dry, sf.SoundFile(str(wet_p)) as wet:
+            if dry.samplerate != wet.samplerate:
+                return f"the repaired file is {wet.samplerate} Hz and the recording {dry.samplerate} Hz"
+            if dry.channels != wet.channels:
+                return f"the repaired file has {wet.channels} channel(s) and the recording {dry.channels}"
+            with sf.SoundFile(str(tmp), "w", samplerate=wet.samplerate, channels=wet.channels, subtype=wet.subtype,
+                              format=wet.format) as out:
+                while True:
+                    w = wet.read(block, dtype="float32", always_2d=True)
+                    if not len(w):
+                        break
+                    d = dry.read(len(w), dtype="float32", always_2d=True)
+                    if len(d):
+                        w[: len(d)] = d * np.float32(1.0 - share) + w[: len(d)] * np.float32(share)
+                    out.write(w)
+        AT.replace(tmp, wet_p)
+        return None
+    except Exception as e:
+        return f"the two files could not be mixed ({e.__class__.__name__}: {e})"
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
 def where_beats(where):
     """'13.3.09' (bar.beat.fraction, as the timing check prints it) -> beats from the start, or None."""
     m = re.match(r"^(\d+)\.(\d+)\.(\d+)$", str(where or ""))
@@ -279,7 +345,7 @@ def recheck(tool, als, sd, scan, timing_tracks, tag, focus=None):
         for t in timing_tracks:
             args += ["--track", t]
         tj = sd / "raw" / "timing.json"
-        tjd_ = json.loads(tj.read_text(encoding="utf-8")) if tj.exists() else {}
+        tjd_ = raw_json(tj, {}) or {}
         for t in tjd_.get("melodic", []):
             args += ["--melodic", t]
         for t in tjd_.get("bass", []):
@@ -302,9 +368,10 @@ def recheck(tool, als, sd, scan, timing_tracks, tag, focus=None):
     if tool == "colour":
         args += colour_args(scan)
     hx(*args)
-    if not j.exists():
+    doc = raw_json(j)                 # missing, or cut off (the tool was stopped while writing): no re-check
+    if not isinstance(doc, dict):
         return None
-    rows = json.loads(j.read_text(encoding="utf-8")).get("findings", [])
+    rows = doc.get("findings") or []
     if tool == "distortion":
         rows = [dict(id=(r.get("evidence") or {}).get("id"), tool="distortion", kind=r.get("kind"),
                      track=r.get("track"), where=r.get("where", ""), device=r.get("device", "")) for r in rows]
@@ -377,7 +444,7 @@ def apply_args(tool, cur, nxt, ids, items, sd, scan, dec, src, timing_tracks, ti
             args += [flag, t]
         if any(f.get("unroll") for f in items):     # approved looped-clip items: unroll, then nudge
             args += ["--unroll-loops"]
-        tjd_ = json.loads((sd / "raw" / "timing.json").read_text(encoding="utf-8")) if (sd / "raw" / "timing.json").exists() else {}
+        tjd_ = raw_json(sd / "raw" / "timing.json", {}) or {}
         if tjd_.get("clips"):                       # the scan also looked at whole clips: same options, so the ids match
             args += ["--clips"] + [x for t in tjd_.get("vocals", []) for x in ("--vocal", t)]
     if tool == "distortion" and scan.get("mix"):
@@ -607,17 +674,24 @@ def main():
                     "--decide say what would be recorded, with --approve / --approved print what would be written")
     ap.add_argument("--as", dest="by", metavar="NAME", help="who is deciding (default: prefs review.name)")
     a = ap.parse_args()
+    try:        # each step's line as it finishes, not all at the end, when the app (a pipe) reads this
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError, OSError):
+        pass
     from hypnomix.workflow import humanity_gate as _HG0
     _HG0.FORCE_OFF, _HG0.LEFT_OUT[:] = bool(a.no_humanity), []
     sd = Path(a.scan_dir)
     data = AT.load_json(sd / "findings.json")
-    if not data or "findings" not in data:
+    if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
         sys.exit(f"no findings.json in {sd}: run `hypnomix scan` first")
     scan = AT.load_json(sd / "scan.json", {})
-    findings = data["findings"]
+    if not isinstance(scan, dict):
+        scan = {}
+    # a hand-edited or older findings.json: a row that is not a finding with an id is left out, never a crash
+    findings = [f for f in data["findings"] if isinstance(f, dict) and f.get("id")]
     dec = load_decisions(sd)
     by_key = {f["id"]: f for f in findings}
-    by_key.update({str(f["n"]): f for f in findings})
+    by_key.update({str(f["n"]): f for f in findings if f.get("n") is not None and str(f["n"]) not in by_key})
 
     if a.show:
         if a.show not in by_key:
@@ -902,7 +976,7 @@ def main():
     already_repointed = False
     if set_items:
         tj = sd / "raw" / "timing.json"
-        tjd = json.loads(tj.read_text(encoding="utf-8")) if tj.exists() else {}
+        tjd = raw_json(tj, {}) or {}
         timing_tracks, timing_melodic = tjd.get("tracks", []), tjd.get("melodic", [])
         timing_low = [("--bass", t) for t in tjd.get("bass", [])] + [("--drums", t) for t in tjd.get("drums", [])]
         cur, step, temps, applied_tools = src, 0, [], []
@@ -1022,9 +1096,7 @@ def main():
                 SIO.copy_set(cur, out, source=src)
                 print(f"wrote {out}")
         finally:
-            for t in temps:
-                if t.exists():
-                    t.unlink()
+            drop_files(temps)
 
         if out:  # structure first: a broken set must never be opened
             from hypnomix.session import check as C, diff as D
@@ -1107,7 +1179,7 @@ def main():
                     errs, _, _ = C.check(target, src)
                     if errs:
                         bad = target.with_name(target.stem + " (BROKEN, do not open).als")
-                        target.rename(bad)
+                        AT.replace(target, bad)
                         failed += [f"structure check after harmony balance: {e}" for e in errs]
                         print(f"check      FAILED after harmony balance: renamed to {bad.name}; keep using the original.")
                         ok = False
@@ -1155,7 +1227,7 @@ def main():
                                  added=added_tracks(set_items))
             if errs:
                 bad = Path(target).with_name(Path(target).stem + " (BROKEN, do not open).als")
-                Path(target).rename(bad)
+                AT.replace(Path(target), bad)
                 failed += [f"structure check after renaming: {e}" for e in errs]
                 print(f"check      FAILED after renaming: renamed to {bad.name}; keep using the original.")
             else:
@@ -1279,19 +1351,16 @@ def main():
                 audio_made = [m for m in made if m.suffix.lower() in (".wav", ".flac", ".aif", ".aiff", ".ogg")]
                 share = O.amount_of(dec.get(f["id"])) / 100.0
                 if is_single_source_run and audio_made and 0.0 < share < 0.999:
-                    try:
-                        import numpy as _np, soundfile as _sf
-                        dry_p = Path(run_args[1])
-                        wet_p = audio_made[-1]
-                        if dry_p.is_file() and wet_p.is_file():
-                            dry, dsr = _sf.read(str(dry_p), dtype="float32", always_2d=True)
-                            wet, wsr = _sf.read(str(wet_p), dtype="float32", always_2d=True)
-                            if dsr == wsr and dry.shape == wet.shape:
-                                blended = dry * (1.0 - share) + wet * share
-                                _sf.write(str(wet_p), blended, wsr, subtype=_sf.info(str(wet_p)).subtype)
-                                log.append(f"strength: blended {int(round(share * 100))}% wet / {int(round((1.0 - share) * 100))}% dry")
-                    except Exception:
-                        pass
+                    dry_p, wet_p = Path(run_args[1]), audio_made[-1]
+                    why_not = blend_audio(dry_p, wet_p, share) if dry_p.is_file() and wet_p.is_file() \
+                        else "the recording it was made from is not there any more"
+                    if why_not is None:
+                        log.append(f"strength: blended {int(round(share * 100))}% wet / {int(round((1.0 - share) * 100))}% dry")
+                    else:       # never quietly at full strength: the person asked for less
+                        note_ = (f"{f['id']}: approved at {int(round(share * 100))}% but written at full strength "
+                                 f"({why_not}): listen before you use it")
+                        log.append(f"strength: NOT blended. {note_}")
+                        print(f"{f['tool']:<11} note  {note_}")
                 log.append("files: " + ", ".join(m.name for m in made))
                 log.append("")
                 if is_single_source_run and orig_in_key and audio_made:
@@ -1389,7 +1458,12 @@ def main():
                 dest = tdir / f"{safe_name(take.stem)} (tuned {k}).wav"
             import soundfile as _sf
             spans = [sp for c_ in clips for sp in SRC.song_spans(c_, tempo)]
-            take_ch = CHD.take_time(song_ch, spans, int(_sf.info(str(take)).duration / CHD.HOP_S) + 1)
+            try:
+                take_len = _sf.info(str(take)).duration
+            except Exception as e:      # an empty or damaged take: said for this take, the other takes still go on
+                failed.append(f"{f['id']}: take {take.name} could not be opened ({short_line(str(e), 120)}): not tuned")
+                continue
+            take_ch = CHD.take_time(song_ch, spans, int(take_len / CHD.HOP_S) + 1)
             sfx = "" if k == 1 else f" {k}"                  # the side files follow the tuned file's number: none is overwritten
             chord_npz = tdir / f"{safe_name(take.stem)} (chords{sfx}).npz"
             CHD.save(chord_npz, take_ch)
@@ -1442,13 +1516,16 @@ def main():
                 done_files = 0
         if done_files:
             tmp = Path(target).with_name(Path(target).stem + " (tune step).als")
-            with _gz.open(tmp, "wb") as fh:
-                fh.write(b'<?xml version="1.0" encoding="UTF-8"?>\n' + _ET.tostring(root_t, encoding="utf-8"))
-            shutil.move(str(tmp), str(target))
+            try:
+                with _gz.open(tmp, "wb") as fh:
+                    fh.write(b'<?xml version="1.0" encoding="UTF-8"?>\n' + _ET.tostring(root_t, encoding="utf-8"))
+                AT.replace(tmp, target)
+            finally:
+                drop_files([tmp])
             errs, _, _ = C.check(target, src, allow_removed=True)
             if errs:
                 bad = Path(target).with_name(Path(target).stem + " (BROKEN, do not open).als")
-                Path(target).rename(bad)
+                AT.replace(Path(target), bad)
                 failed += [f"structure check after tuning: {e}" for e in errs]
                 print(f"check      FAILED after tuning: renamed to {bad.name}; keep using the original.")
             else:
@@ -1513,7 +1590,7 @@ def main():
                 src_errs = [str(exc)]
             if src_errs:
                 bad_ard = target_ard.with_name(target_ard.stem + " (BROKEN, do not open).ardour")
-                target_ard.rename(bad_ard)
+                AT.replace(target_ard, bad_ard)
                 failed += [f"structure check after wiring repaired audio: {e}" for e in src_errs]
                 print(f"check      FAILED after wiring repaired audio: renamed to {bad_ard.name}; keep using the original.")
             else:

@@ -226,7 +226,10 @@ def reviewer(name=None):
 
 def load_decisions(sd):
     from hypnomix.core import atomic
-    return atomic.load_json(Path(sd) / "decisions.json", {})       # a cut-off file falls back to decisions.json.bak
+    dec = atomic.load_json(Path(sd) / "decisions.json", {})        # a cut-off file falls back to decisions.json.bak
+    if not isinstance(dec, dict):           # a list or a bare word (replaced by hand, another program): no decisions
+        return {}
+    return {k: v for k, v in dec.items() if v is not None}
 
 
 def load_findings_doc(sd):
@@ -551,8 +554,19 @@ def batch_suggestions(batch, prefs=None, role_of=None):
 
 # ---------------------------------------------------------------- notes and collaborators
 def load_notes(sd):
-    p = Path(sd) / NOTES_FILE
-    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    """review-notes.json as {id: [note, ...]}. A cut-off file falls back to its .bak (core/atomic.py); anything that is
+    not notes reads as none, so the review page and fix still open."""
+    from hypnomix.core import atomic
+    notes = atomic.load_json(Path(sd) / NOTES_FILE, {})
+    if not isinstance(notes, dict):
+        return {}
+    return {k: [r for r in v if isinstance(r, dict)] for k, v in notes.items() if isinstance(v, list)}
+
+
+def save_notes(sd, notes):
+    """review-notes.json written whole or not at all (the last good copy kept as .bak)."""
+    from hypnomix.core import atomic
+    atomic.write_json(Path(sd) / NOTES_FILE, notes)
 
 
 def parse_stamp(s):
@@ -580,7 +594,7 @@ def add_note(sd, fid, text, at=None, by=None):
     row = {"by": reviewer(by), "at": now(), "text": str(text)[:1000]}
     row.update(parse_stamp(at))
     notes.setdefault(fid, []).append(row)
-    (Path(sd) / NOTES_FILE).write_text(json.dumps(notes, indent=1), encoding="utf-8")
+    save_notes(sd, notes)
     return row
 
 
@@ -597,7 +611,8 @@ def export(sd, path, by=None):
                decisions={k: dict(v, by=v.get("by") or by) if isinstance(v, dict) else {"decision": v, "by": by}
                           for k, v in dec.items()},
                notes=load_notes(sd), findings={f["id"]: fingerprint(f) for f in data["findings"]})
-    Path(path).expanduser().write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    from hypnomix.core import atomic
+    atomic.write_text(Path(path).expanduser(), json.dumps(doc, indent=1), backup=False)
     return doc
 
 
@@ -612,6 +627,15 @@ def decisions_locked(fn):
     return wrapper
 
 
+def decisions_lock_for(sd):
+    """The scan folder's one lock (core/atomic.py decisions_lock), for a `with` around a read-then-write."""
+    from hypnomix.core import atomic
+    return atomic.decisions_lock(sd)
+
+
+add_note = decisions_locked(add_note)       # two reviewers noting at once: neither note is lost (the lock nests)
+
+
 @decisions_locked
 def merge(sd, path):
     """Merge a collaborator's exported review. Returns dict(adopted, same, conflicts, notes, unknown).
@@ -621,8 +645,11 @@ def merge(sd, path):
     data = load_findings_doc(sd)
     by_fp = {tuple(fingerprint(f)): f["id"] for f in data["findings"]}
     ids = {f["id"] for f in data["findings"]}
-    doc = json.loads(Path(path).expanduser().read_text(encoding="utf-8", errors="replace"))
-    if doc.get("format") != "hypnomix-review":
+    try:
+        doc = json.loads(Path(path).expanduser().read_text(encoding="utf-8", errors="replace"))
+    except ValueError as e:         # cut off in a download or a copy: said plainly, nothing merged
+        raise ValueError(f"{Path(path).name} is not a complete review export ({e.__class__.__name__}): ask for it again")
+    if not isinstance(doc, dict) or doc.get("format") != "hypnomix-review":
         raise ValueError("not a HypnoMix review export (review DIR --export FILE makes one)")
     their_fp = {k: tuple(v) for k, v in (doc.get("findings") or {}).items()}
     dec = load_decisions(sd)
@@ -669,7 +696,7 @@ def merge(sd, path):
             if r not in have:
                 have.append(r)
                 res["notes"] += 1
-    (sd / NOTES_FILE).write_text(json.dumps(notes, indent=1), encoding="utf-8")
+    save_notes(sd, notes)
     return res
 
 

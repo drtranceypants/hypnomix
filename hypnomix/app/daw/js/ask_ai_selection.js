@@ -75,12 +75,12 @@
       const sb = beatToBar(ctx.startBeat);
       const eb = Math.max(sb, Math.ceil(ctx.endBeat / beatsPerBar()));
       title = ctx.sectionName
-        ? ('Ask AI · ' + ctx.sectionName + ' (Bars ' + sb + '–' + eb + ')')
+        ? ('Ask AI · ' + safeLabel(ctx.sectionName) + ' (Bars ' + sb + '–' + eb + ')')
         : ('Ask AI · Bars ' + sb + '–' + eb);
       badges.push('Bars ' + sb + '–' + eb);
       if (ctx.track && ctx.track.name) {
-        badges.push('Track: ' + ctx.track.name);
-        lines.push('Target: Track "' + ctx.track.name + '" (id ' + ctx.track.id + ') during Bars ' + sb + '–' + eb + ' (beats ' + ctx.startBeat.toFixed(2) + '–' + ctx.endBeat.toFixed(2) + ').');
+        badges.push('Track: ' + safeLabel(ctx.track.name));
+        lines.push('Target: Track "' + safeLabel(ctx.track.name) + '" (id ' + safeLabel(ctx.track.id) + ') during Bars ' + sb + '–' + eb + ' (beats ' + ctx.startBeat.toFixed(2) + '–' + ctx.endBeat.toFixed(2) + ').');
       } else {
         const tCount = Array.isArray(sess.tracks) ? sess.tracks.length : 0;
         badges.push(tCount > 0 ? ('All ' + tCount + ' tracks') : 'Full Song');
@@ -90,7 +90,8 @@
       const uniqueTracks = [];
       let minB = Infinity;
       let maxB = -Infinity;
-      ctx.clips.forEach((item) => {
+      const items = ctx.clips.filter((x) => x && typeof x === 'object');   /* a stale selection can hold empty slots */
+      items.forEach((item) => {
         if (item.track && item.track.name && !uniqueTracks.includes(item.track.name)) {
           uniqueTracks.push(item.track.name);
         }
@@ -107,7 +108,7 @@
       badges.push(ctx.clips.length + ' clips');
       badges.push(uniqueTracks.length + ' track' + (uniqueTracks.length === 1 ? '' : 's'));
       badges.push('Bars ' + sb + '–' + eb);
-      const clipNames = ctx.clips.slice(0, 6).map((x) => '"' + (x.clip && x.clip.name || 'Clip') + '" on ' + (x.track && x.track.name || 'Track')).join(', ');
+      const clipNames = items.slice(0, 6).map((x) => '"' + safeLabel(x.clip && x.clip.name || 'Clip') + '" on ' + safeLabel(x.track && x.track.name || 'Track')).join(', ');
       lines.push('Target: ' + ctx.clips.length + ' selected clips (' + clipNames + (ctx.clips.length > 6 ? ', …' : '') + ') spanning Bars ' + sb + '–' + eb + '.');
     } else if (ctx && ctx.kind === 'clip' && ctx.clip) {
       const c = ctx.clip;
@@ -118,7 +119,7 @@
       badges.push(c.kind === 'midi' ? 'MIDI Clip' : 'Audio Clip');
       if (tr.name) badges.push(tr.name);
       badges.push('Bars ' + sb + '–' + eb);
-      lines.push('Target: ' + (c.kind === 'midi' ? 'MIDI' : 'Audio') + ' clip "' + (c.name || c.id) + '" (id ' + c.id + ') on track "' + (tr.name || tr.id || '') + '" at Bars ' + sb + '–' + eb + '.');
+      lines.push('Target: ' + (c.kind === 'midi' ? 'MIDI' : 'Audio') + ' clip "' + safeLabel(c.name || c.id) + '" (id ' + safeLabel(c.id) + ') on track "' + safeLabel(tr.name || tr.id || '') + '" at Bars ' + sb + '–' + eb + '.');
     } else if (ctx && ctx.kind === 'device' && ctx.device) {
       const d = ctx.device;
       const tr = ctx.track || {};
@@ -126,13 +127,13 @@
       badges.push('Plug-in / Device');
       if (d.name) badges.push(d.name);
       if (tr.name) badges.push(tr.name);
-      lines.push('Target: Device "' + (d.name || 'Plug-in') + '" on track "' + (tr.name || tr.id || '') + '".');
+      lines.push('Target: Device "' + safeLabel(d.name || 'Plug-in') + '" on track "' + safeLabel(tr.name || tr.id || '') + '".');
     } else if (ctx && ctx.kind === 'track' && ctx.track) {
       const tr = ctx.track;
       title = 'Ask AI · Track "' + (tr.name || 'Track') + '"';
       badges.push(tr.isMaster ? 'Master Bus' : tr.isReturn ? 'Return Bus' : (tr.kind === 'midi' ? 'MIDI Track' : 'Audio Track'));
       badges.push(tr.name || 'Track');
-      lines.push('Target: Track "' + (tr.name || tr.id) + '" (id ' + tr.id + ', kind ' + (tr.kind || 'audio') + ').');
+      lines.push('Target: Track "' + safeLabel(tr.name || tr.id) + '" (id ' + safeLabel(tr.id) + ', kind ' + safeLabel(tr.kind || 'audio') + ').');
     } else {
       title = 'Ask AI · Current Song';
       badges.push('Full Song');
@@ -187,9 +188,10 @@
       activeBackdrop.remove();
       activeBackdrop = null;
     }
-    if (prevFocus && typeof prevFocus.focus === 'function') {
-      try { prevFocus.focus(); } catch (_) {}
-      prevFocus = null;
+    const back = prevFocus;
+    prevFocus = null;
+    if (back && back.isConnected !== false && typeof back.focus === 'function') {
+      try { back.focus(); } catch (_) {}
     }
   }
 
@@ -270,27 +272,42 @@
         h('span.hx-aai-hint', null, 'Enter to run · Shift+Enter for newline · runs in the bottom AI Assistant'),
         h('div.hx-aai-acts', null, cancelBtn, sendBtn)));
 
+    /* Tab stays inside the dialog (aria-modal): it never walks into the page behind the backdrop */
+    card.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      const f = Array.prototype.filter.call(card.querySelectorAll('button, textarea, input, select, [tabindex]:not([tabindex="-1"])'), (el) => !el.disabled);
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+
+    /* only a click that starts AND ends on the backdrop closes: selecting text in the box and letting go
+       outside the card makes a click on the backdrop too, and would throw away what was typed */
+    let downOnBackdrop = false;
     const backdrop = h('div.hx-aai-backdrop#hxAskAiSelectionModal', {
-      onclick: () => closeModal(),
+      onpointerdown: (e) => { downOnBackdrop = e.target === backdrop; },
+      onclick: (e) => { if (e.target === backdrop && downOnBackdrop) closeModal(); downOnBackdrop = false; },
     }, card);
 
     activeBackdrop = backdrop;
     document.body.append(backdrop);
     requestAnimationFrame(() => {
+      if (activeBackdrop !== backdrop) return;   /* closed (or replaced) before the next frame */
       try { textarea.focus(); } catch (_) {}
     });
   }
 
-  document.addEventListener('keydown', (e) => {
-    if (!activeBackdrop) return;
-    if (HX.noEngineScreen && HX.noEngineScreen()) return;
-    if (HX.modalOpen && !HX.modalOpen()) return;
+  function onAskAiEscape(e) {
+    /* our own dialog is open: Escape closes it wherever the focus is (also once the engine has gone away) */
+    if (!activeBackdrop || !activeBackdrop.isConnected) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
       closeModal();
     }
-  });
+  }
+  document.addEventListener('keydown', onAskAiEscape);
 
   HX.askAIForSelection = openAskAiSelection;
   HX.closeAskAISelection = closeModal;

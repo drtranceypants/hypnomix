@@ -40,7 +40,21 @@ class OSCServer:
 
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._socket.setblocking(0)
-        self._socket.bind(self._local_addr)
+        self._closed = False
+        try:
+            # hypnomix patch: on Windows a reply sent to a port nobody listens on any more comes back as a
+            # "connection reset" on the NEXT recvfrom. With listeners still firing at a client that has gone,
+            # those resets would be all the server ever reads. Ask Windows not to report them at all.
+            if hasattr(socket, "SIO_UDP_CONNRESET"):
+                self._socket.ioctl(socket.SIO_UDP_CONNRESET, False)
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            self._socket.bind(self._local_addr)
+        except Exception:
+            self._closed = True
+            self._socket.close()                  # hypnomix patch: a port that is taken leaves no open socket behind
+            raise
         self._callbacks = {}
         self._current_reply = None      # hypnomix patch: reply address of the request being answered right now
         self._clock = time.monotonic
@@ -79,6 +93,8 @@ class OSCServer:
             remote_addr: The remote address to send to, as a 2-tuple (hostname, port).
                          If None, uses the default remote address.
         """
+        if getattr(self, "_closed", False):       # hypnomix patch: a listener firing after disconnect has nowhere to send
+            return
         msg_builder = OscMessageBuilder(address)
         for param in params:
             msg_builder.add_arg(param)
@@ -90,6 +106,11 @@ class OSCServer:
             self._socket.sendto(msg.dgram, remote_addr)
         except BuildError:
             self.logger.error("AbletonOSC: OSC build error: %s" % (traceback.format_exc()))
+        except OSError as e:
+            # hypnomix patch: a reply that cannot be sent (too long for one datagram, no buffer space, the
+            # network gone) must not travel into the handler or into Live's listener dispatcher. It is not
+            # logged as an error either: the error log is itself relayed over this socket.
+            self.logger.warning("AbletonOSC: could not send %s (%s)" % (address, e))
 
     def process_message(self, message, remote_addr):
         if "start_listen" in message.address:
@@ -159,49 +180,59 @@ class OSCServer:
         """
         Synchronously process all data queued on the OSC socket.
         """
-        try:
-            started, handled = self._clock(), 0
-            while handled < MAX_DATAGRAMS_PER_TICK and self._clock() - started < MAX_SECONDS_PER_TICK:
-                #--------------------------------------------------------------------------------
-                # Loop until no more data is available.
-                #--------------------------------------------------------------------------------
+        if getattr(self, "_closed", False):
+            return
+        started, handled = self._clock(), 0
+        while handled < MAX_DATAGRAMS_PER_TICK and self._clock() - started < MAX_SECONDS_PER_TICK:
+            #--------------------------------------------------------------------------------
+            # Loop until no more data is available.
+            # hypnomix patch: each datagram is read and handled on its own, so one bad request
+            # (or one Windows "connection reset") never holds back the requests queued behind it.
+            #--------------------------------------------------------------------------------
+            try:
                 data, remote_addr = self._socket.recvfrom(65536)
-                handled += 1
-                #--------------------------------------------------------------------------------
-                # hypnomix patch: anything sent while this request is handled (answers, errors, the first
-                # value of a listener) goes to the sender of this request. The default address for
-                # later listener updates is only changed by a start_listen request (process_message).
-                #--------------------------------------------------------------------------------
-                self._current_reply = (remote_addr[0], OSC_RESPONSE_PORT)
-                try:
-                    self.parse_bundle(data, remote_addr)
-                finally:
-                    self._current_reply = None
-
-        except socket.error as e:
-            if e.errno == errno.ECONNRESET:
-                #--------------------------------------------------------------------------------
-                # This benign error seems to occur on startup on Windows
-                #--------------------------------------------------------------------------------
-                self.logger.warning("AbletonOSC: Non-fatal socket error: %s" % (traceback.format_exc()))
-            elif e.errno == errno.EAGAIN or e.errno == errno.EWOULDBLOCK:
-                #--------------------------------------------------------------------------------
-                # Another benign networking error, throw when no data is received
-                # on a call to recvfrom() on a non-blocking socket
-                #--------------------------------------------------------------------------------
-                pass
-            else:
+            except socket.error as e:
+                code = getattr(e, "errno", None)
+                if code == errno.ECONNRESET or getattr(e, "winerror", None) == 10054:
+                    #--------------------------------------------------------------------------------
+                    # Benign on Windows: an earlier reply went to a port that is closed. It is one
+                    # queued notice, not the end of the data: count it and read on.
+                    #--------------------------------------------------------------------------------
+                    handled += 1
+                    self.logger.debug("AbletonOSC: Non-fatal socket error: %s" % e)
+                    continue
+                if code in (errno.EAGAIN, errno.EWOULDBLOCK) or isinstance(e, BlockingIOError):
+                    #--------------------------------------------------------------------------------
+                    # No more data on the non-blocking socket.
+                    #--------------------------------------------------------------------------------
+                    break
                 #--------------------------------------------------------------------------------
                 # Something more serious has happened
                 #--------------------------------------------------------------------------------
-                self.logger.error("AbletonOSC: Socket error: %s" % (traceback.format_exc()))
-
-        except Exception as e:
-            self.logger.error("AbletonOSC: Error handling OSC message: %s" % e)
-            self.logger.warning("AbletonOSC: %s" % traceback.format_exc())
+                self.logger.warning("AbletonOSC: Socket error: %s" % (traceback.format_exc()))
+                break
+            handled += 1
+            #--------------------------------------------------------------------------------
+            # hypnomix patch: anything sent while this request is handled (answers, errors, the first
+            # value of a listener) goes to the sender of this request. The default address for
+            # later listener updates is only changed by a start_listen request (process_message).
+            #--------------------------------------------------------------------------------
+            try:
+                self._current_reply = (remote_addr[0], OSC_RESPONSE_PORT)
+                self.parse_bundle(data, remote_addr)
+            except Exception as e:
+                # logged while the reply address is still this sender's, so /live/error reaches who asked
+                self.logger.error("AbletonOSC: Error handling OSC message: %s" % e)
+                self.logger.warning("AbletonOSC: %s" % traceback.format_exc())
+            finally:
+                self._current_reply = None
 
     def shutdown(self) -> None:
         """
         Shutdown the server network sockets.
         """
-        self._socket.close()
+        self._closed = True                       # hypnomix patch: a tick or a listener after this is a no-op
+        try:
+            self._socket.close()
+        except OSError:
+            pass

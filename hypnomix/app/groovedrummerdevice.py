@@ -1785,7 +1785,10 @@ def main() -> None:
     if not args.out and not lib.is_dir():
         sys.exit(f"no Live User Library at {user_library_words()}: say where to write with --out FOLDER")
 
-    od = build(out, args.template)
+    try:
+        od = build(out, args.template)
+    except (OSError, ValueError) as e:      # ValueError: the template is not a blank Max device (read_amxd)
+        sys.exit(str(e))
     print(f"wrote {od / AMXD_FILE}\n      {od / JS_FILE}   (keep the two together)")
     print(f"In Live: drag {DEVICE_NAME} from MIDI Effects -> Max MIDI Effect onto a MIDI track.")
 

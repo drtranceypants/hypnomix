@@ -122,6 +122,6 @@ def tilted_target_file(i, target):
     from hypnomix.ears import tonal
     t = tonal.tilt_target(tonal.load_target(target), db)
     out = Path(i["_dir"]) / "raw" / f"tonal-target (tilt {db:+g}).json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(t, indent=1), encoding="utf-8")
+    from hypnomix.core import atomic as AT  # a master run may read it while another writes it
+    AT.write_text(out, json.dumps(t, indent=1), backup=False)
     return str(out)

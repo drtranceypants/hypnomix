@@ -37,6 +37,8 @@ import argparse, csv, gzip, json, re, struct, sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from hypnomix.core import atomic as AT
+
 DAWS = ("live", "reaper", "ardour", "generic")
 PREF_DAW = {"ableton": "live", "reaper": "reaper", "ardour": "ardour"}
 NAME = {"live": "Live", "reaper": "REAPER", "ardour": "HypnoMix Studio", "generic": "your DAW"}
@@ -405,7 +407,7 @@ def write_als(src, rows, names, tempo, out_dir=None):
     if errs:
         from hypnomix.project import rpp
         bad = rpp.free_name(out.with_name(out.stem + " (BROKEN, do not open).als"))     # never over an earlier one
-        out.rename(bad)
+        AT.replace(out, bad)
         raise SystemExit("the set with locators failed the structure check, so it was kept as "
                          f"{bad.name}: {'; '.join(errs)}")
     return out
@@ -437,7 +439,7 @@ def write_rpp(src, rows, names, out_dir=None):
     errs = E.check(src, out)
     if errs:
         bad = rpp.free_name(out.with_name(out.stem + " (BROKEN, do not open).rpp"))     # never over an earlier one
-        out.rename(bad)
+        AT.replace(out, bad)
         raise SystemExit(f"the project with markers failed its check, so it was kept as {bad.name}: {'; '.join(errs)}")
     return out
 

@@ -715,12 +715,16 @@
     const isReal = d ? !!d.real : !!entry.real;
     const pluginIndex = d && typeof d.index === 'number' ? d.index : entry.pluginIndex;
 
+    let ok = true;
     if (mcpConnected() && isReal) {
       try {
         await callPluginSetEnabled(entry.trackId, pluginIndex, entry.prevEnabled);
       } catch (e) {
-        if (HX.log) HX.log('err', 'low-latency restore ' + (entry.name || 'plugin') + ' · ' + e.message);
+        ok = false;
+        if (HX.log) HX.log('err', 'low-latency restore ' + (entry.name || 'plugin') + ' · ' + ((e && e.message) || e));
       }
+    } else if (isReal && !mcpConnected()) {
+      ok = false;   /* the engine went away: the plug-in may still be bypassed there */
     }
 
     if (d) {
@@ -728,7 +732,7 @@
       delete d._llBypassed;
     }
     state.bypassed.delete(bKey);
-    return true;
+    return ok;
   }
 
   /* ── Track Freeze / Unfreeze (eliminates Ardour bypass-delay PDC completely: e.g. 265 -> 0 smp) ── */
@@ -1030,7 +1034,22 @@
   }
 
   /* ── Main Enable / Disable / Toggle ── */
-  async function setEnabled(on, opts) {
+  /* Enable/disable runs are serialized: a quick double click (or the Record tab + the LL button) used to start a
+     restore pass while the bypass pass was still awaiting the engine, leaving plug-ins bypassed with the mode OFF.
+     An idle call still starts synchronously, so state.enabled flips before the first engine round trip. */
+  let llChain = null;
+  function enqueueLL(fn) {
+    const p = llChain ? llChain.then(fn, fn) : fn();
+    const tail = Promise.resolve(p).then(() => {}, () => {});
+    llChain = tail;
+    tail.then(() => { if (llChain === tail) llChain = null; });
+    return p;
+  }
+  function setEnabled(on, opts) {
+    return enqueueLL(() => setEnabledNow(on, opts));
+  }
+
+  async function setEnabledNow(on, opts) {
     const targetOn = !!on;
     const silent = !!(opts && opts.silent);
 
@@ -1118,10 +1137,13 @@
     persist();
 
     let restoredCount = 0;
+    const failedNames = [];
     for (let i = 0; i < entries.length; i++) {
       const [bKey, entry] = entries[i];
-      await restoreEntry(bKey, entry);
-      restoredCount++;
+      let ok = false;
+      try { ok = await restoreEntry(bKey, entry); } catch (e) { state.bypassed.delete(bKey); }
+      if (ok) restoredCount++;
+      else failedNames.push(entry.name || 'plug-in');
     }
     state.bypassed.clear();
 
@@ -1147,15 +1169,21 @@
         ? ' & unfroze ' + unfrozenCount + ' track' + (unfrozenCount === 1 ? '' : 's')
         : '';
       HX.toast(
-        'Low-Latency Mode OFF · restored ' + restoredCount + ' plug-in' + (restoredCount === 1 ? '' : 's') + freezePart,
-        2400
+        'Low-Latency Mode OFF · restored ' + restoredCount + ' plug-in' + (restoredCount === 1 ? '' : 's') + freezePart +
+        (failedNames.length
+          ? ' · could not re-enable ' + failedNames.length + ' (' + failedNames.slice(0, 3).join(', ') +
+            (failedNames.length > 3 ? '…' : '') + '): turn them back on in the device chain'
+          : ''),
+        failedNames.length ? 5000 : 2400
       );
     }
+    summary.restoreFailed = failedNames.length;
     return summary;
   }
 
   function toggle() {
-    return setEnabled(!state.enabled);
+    /* read the state when the run starts, not when it is queued: two quick clicks end where they began */
+    return enqueueLL(() => setEnabledNow(!state.enabled));
   }
 
   /* ── Re-evaluate active bypasses after settings change while ON ── */
@@ -1317,7 +1345,13 @@
       if (HX.toast) HX.toast('Start the Studio engine first to swap heavy plugins', 2600);
       return 0;
     }
-    const avail = await HX.mcp.call('plugin_list_available', {});
+    let avail = null;
+    try {
+      avail = await HX.mcp.call('plugin_list_available', {});
+    } catch (e) {
+      if (HX.toast) HX.toast('Could not list plug-ins to swap: ' + ((e && e.message) || e), 3600);
+      return 0;
+    }
     const list = (avail && avail.plugins) || (Array.isArray(avail) ? avail : []);
     const findRep = (name) => list.find((p) => p && ((p.displayName || p.name) === name || p.name === name));
     const tracks = allTracks().filter((t) => t && !t.isMaster);
@@ -1334,14 +1368,17 @@
         const pIdx = typeof d.index === 'number' ? d.index : di;
         const rep = findRep(rule.replacement);
         if (!rep) continue;
+        let disabled = false;
         try {
           await callPluginSetEnabled(t.id, pIdx, false);
+          disabled = true;
           setDeviceEnabledLocal(d, false);
           let added = null;
           try {
             added = await HX.mcp.call('plugin_add_by_plugin_id', { id: t.id, pluginId: rep.pluginId || rep.id });
-          } catch (_) {
-            if (rep.uniqueId) added = await HX.mcp.call('plugin_add_by_unique_id', { id: t.id, uniqueId: rep.uniqueId, type: rep.type || 'lv2' });
+          } catch (e1) {
+            if (!rep.uniqueId) throw e1;
+            added = await HX.mcp.call('plugin_add_by_unique_id', { id: t.id, uniqueId: rep.uniqueId, type: rep.type || 'lv2' });
           }
           const repIdx = added && typeof added.pluginIndex === 'number' ? added.pluginIndex : null;
           state.swappedByLL.push({
@@ -1355,7 +1392,14 @@
           });
           swapped++;
           if (HX.liveEngine && HX.liveEngine.readBack) HX.liveEngine.readBack(t.id, 0);
-        } catch (_) {}
+        } catch (e) {
+          /* the replacement did not load: put the original back on instead of leaving the track without it */
+          if (disabled) {
+            try { await callPluginSetEnabled(t.id, pIdx, true); } catch (_) {}
+            setDeviceEnabledLocal(d, true);
+          }
+          if (HX.log) HX.log('err', 'low-latency swap ' + dName + ' · ' + ((e && e.message) || e));
+        }
       }
     }
     if (HX.emit) { HX.emit('devices'); HX.emit('session-light'); }
@@ -1371,22 +1415,30 @@
     if (!state.swappedByLL.length) return 0;
     let restored = 0;
     const entries = state.swappedByLL.slice().reverse();
+    const failed = [];
     state.swappedByLL = [];
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i];
+      if (!mcpConnected()) { failed.push(e); continue; }
       try {
-        if (e.repIndex != null && mcpConnected()) {
+        if (e.repIndex != null) {
           await HX.mcp.call('plugin_remove', { id: e.trackId, pluginIndex: e.repIndex });
+          e.repIndex = null;   /* removed: a retry only needs to re-enable the original */
         }
-        if (mcpConnected()) {
-          await callPluginSetEnabled(e.trackId, e.origIndex, true);
-        }
+        await callPluginSetEnabled(e.trackId, e.origIndex, true);
         restored++;
         if (HX.liveEngine && HX.liveEngine.readBack) HX.liveEngine.readBack(e.trackId, 0);
-      } catch (_) {}
+      } catch (err) {
+        failed.push(e);
+        if (HX.log) HX.log('err', 'low-latency restore swap ' + e.origName + ' · ' + ((err && err.message) || err));
+      }
     }
+    state.swappedByLL = failed.reverse();
     if (HX.emit) { HX.emit('devices'); HX.emit('session-light'); }
-    if (HX.toast) HX.toast(`Restored ${restored} original plugin${restored === 1 ? '' : 's'}`, 3000);
+    if (HX.toast) {
+      HX.toast(`Restored ${restored} original plugin${restored === 1 ? '' : 's'}` +
+        (failed.length ? ` · ${failed.length} could not be restored (Restore Heavy FX retries them)` : ''), failed.length ? 4200 : 3000);
+    }
     return restored;
   }
 

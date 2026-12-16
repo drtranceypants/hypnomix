@@ -2246,7 +2246,7 @@ def main():
         sys.exit(f"no Live User Library at {user_library_words()}: say where to write with --out FOLDER")
     try:
         od = build(out, a.template)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, ValueError) as e:   # ValueError: the template is not a blank Max device (read_amxd)
         sys.exit(str(e))
     # Remove any bare duplicate HypnoMix Entrancer.amxd outside the subfolder so sidecar .js is always found
     if not a.out and out.parent.is_dir():

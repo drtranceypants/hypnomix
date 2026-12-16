@@ -68,23 +68,30 @@
       return { ok: false, done: 0, total: at.steps, error: why };
     }
     jumping = true;
-    try { return await run(at.dir, at.steps); } finally { jumping = false; }
+    try { return await run(at.dir, at.steps, item); } finally { jumping = false; }
   };
-  async function run(dir, total) {
-    let done = 0;
-    for (let i = 0; i < total; i++) {
+  async function run(dir, total, item) {
+    let done = 0, left = total;
+    const stopped = (why) => {
+      const msg = 'Stopped after ' + done + ' of ' + total + ' ' + dir + (total === 1 ? '' : 's') + ': ' + why;
+      HX.toast(msg, 4200);
+      HX.log('err', 'history · ' + msg);
+      return { ok: false, done, total, error: msg };
+    };
+    while (left > 0) {
       const stack = dir === 'undo' ? S.history : S.future;
       const beforeLen = stack.length;
       if (!beforeLen) break;
-      await (dir === 'undo' ? HX.undo() : HX.redo());
+      /* an undo that throws (the engine went away mid-jump) ends the jump with a message, not an unhandled rejection */
+      try { await (dir === 'undo' ? HX.undo() : HX.redo()); }
+      catch (e) { return stopped('step failed' + (e && e.message ? ' (' + e.message + ')' : '')); }
       const afterLen = (dir === 'undo' ? S.history : S.future).length;
-      if (afterLen >= beforeLen) {
-        const msg = 'Stopped after ' + done + ' of ' + total + ' ' + dir + (total === 1 ? '' : 's') + ': step failed';
-        HX.toast(msg, 4200);
-        HX.log('err', 'history · ' + msg);
-        return { ok: false, done, total, error: msg };
-      }
-      done++;
+      if (afterLen >= beforeLen) return stopped('step failed');
+      done++; left--;
+      /* one step can take more than one entry off the stack (undoing a plug-in drops the steps that pointed at it):
+         the distance to the chosen step is measured again, so the jump stops AT it and never runs past it */
+      const now = item ? stepsNow(item) : null;
+      if (now) left = now.dir === dir ? Math.min(left, now.steps) : 0;
     }
     return { ok: true, done, total };
   }

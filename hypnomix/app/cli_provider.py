@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import collections
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -186,6 +188,32 @@ def resolve_cli(cli_id: str, env: dict[str, str] | None = None,
     return None
 
 
+def _child_env(exe: str, env: dict[str, str] | None = None, home: Path | None = None,
+               platform: str | None = None) -> dict[str, str]:
+    """The environment the CLI runs in: the caller's, with the CLI's own folder and the usual user/system bin folders
+    added to PATH when they are missing. An app opened from the Finder or the Start menu has only the system's short
+    PATH, and a CLI installed with npm or Homebrew is a script that then cannot find its own `node`."""
+    out = dict(os.environ if env is None else env)
+    windows = _is_windows(platform)
+    sep = ";" if windows else os.pathsep
+    key = next((k for k in out if k.upper() == "PATH"), "PATH") if windows else "PATH"
+    have = [p for p in str(out.get(key, "")).split(sep) if p]
+    seen = {(p.lower() if windows else p) for p in have}
+    extra: list[str] = []
+    for d in [Path(exe).parent, *_extra_bin_dirs(home=home, env=out, platform=platform)]:
+        try:
+            ok = d.is_dir()
+        except OSError:
+            ok = False
+        s = str(d)
+        if ok and (s.lower() if windows else s) not in seen:
+            seen.add(s.lower() if windows else s)
+            extra.append(s)
+    if extra:
+        out[key] = sep.join(have + extra)             # appended: what the person's own PATH names first still wins
+    return out
+
+
 def detect_clis(env: dict[str, str] | None = None,
                 home: Path | None = None,
                 platform: str | None = None) -> list[dict[str, object]]:
@@ -233,8 +261,33 @@ def build_argv(cli_id: str, executable: str, prompt: str, system_prompt: str = "
     raise ValueError(f"unknown CLI: {cli_id}")
 
 
+STDERR_LINES = 400                       # lines of a CLI's stderr kept for its error message
+
+
+def _signal_tree(proc: subprocess.Popen, sig: int) -> None:
+    """Signal the CLI and everything it started. On macOS/Linux the CLI runs in a process group of its own
+    (``start_new_session``): most of these commands are small wrapper scripts, and stopping only the wrapper
+    leaves the real program running with the output pipe still open."""
+    if os.name != "nt" and getattr(proc, "_hx_own_group", False):
+        try:
+            os.killpg(proc.pid, sig)
+            return
+        except (OSError, AttributeError):
+            pass                                    # the group is already gone, or was never made: the one process then
+    if sig == getattr(signal, "SIGKILL", None):
+        proc.kill()
+    else:
+        proc.terminate()
+
+
 def _terminate_process(proc: subprocess.Popen) -> None:
     if proc.poll() is not None:
+        # Stopped or timed out after the wrapper itself ended: what it started may still hold the output pipe open.
+        if os.name != "nt" and getattr(proc, "_hx_own_group", False):
+            try:
+                os.killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+            except (OSError, AttributeError):
+                pass
         return
     if os.name == "nt":
         from hypnomix.core import tools
@@ -250,7 +303,7 @@ def _terminate_process(proc: subprocess.Popen) -> None:
         except Exception:
             pass
     try:
-        proc.terminate()
+        _signal_tree(proc, signal.SIGTERM)
     except OSError:
         return
     deadline = time.monotonic() + 1.5
@@ -258,7 +311,7 @@ def _terminate_process(proc: subprocess.Popen) -> None:
         time.sleep(0.05)
     if proc.poll() is None:
         try:
-            proc.kill()
+            _signal_tree(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
         except OSError:
             pass
     try:
@@ -275,6 +328,23 @@ def _prepare_windows_invocation(
     multiline = any("\n" in a or "\r" in a for a in argv[1:])
     if not (too_long or multiline):
         return argv, None, None
+    return _stdin_invocation(cli_id, exe, prompt, system_prompt)
+
+
+# The most one command line may carry on macOS/Linux before the prompt goes through stdin instead. Linux refuses a
+# single argument over 128 KiB and macOS a whole command line (with the environment) over about 1 MiB, so a long
+# conversation would otherwise end in "Argument list too long".
+POSIX_ARGV_BYTES = 96 * 1024
+
+
+def _argv_bytes(argv: list[str]) -> int:
+    return sum(len(a.encode("utf-8", "replace")) + 1 for a in argv)
+
+
+def _stdin_invocation(
+    cli_id: str, exe: str, prompt: str, system_prompt: str
+) -> tuple[list[str], str | None, Path | None]:
+    """The same request with the prompt on stdin (and Claude's system prompt in a private temporary file)."""
     if cli_id == "claude":
         new_argv = [exe, "-p"]
         tmp_path: Path | None = None
@@ -328,10 +398,13 @@ def run_cli(
         argv, stdin_text, tmp_sys_path = _prepare_windows_invocation(
             cli_id, exe, prompt, system_prompt, argv
         )
-    proc_env = dict(os.environ if env is None else env)
+    elif _argv_bytes(argv) > POSIX_ARGV_BYTES:
+        argv, stdin_text, tmp_sys_path = _stdin_invocation(cli_id, exe, prompt, system_prompt)
+    proc_env = _child_env(exe, env=env, home=home, platform=platform)
     if cli_id == "gemini":
         proc_env.setdefault("GEMINI_CLI_TRUST_WORKSPACE", "true")
 
+    own_group = os.name != "nt"
     try:
         from hypnomix.core import tools
         proc = subprocess.Popen(
@@ -345,26 +418,45 @@ def run_cli(
             bufsize=1,
             shell=False,
             env=proc_env,
+            start_new_session=own_group,
             **tools.no_window_kwargs(),
         )
-    except BaseException:
+    except BaseException as e:
         if tmp_sys_path is not None:
             try:
                 tmp_sys_path.unlink(missing_ok=True)
             except OSError:
                 pass
+        if isinstance(e, (OSError, ValueError)):      # not runnable (a broken install, a script with no interpreter)
+            why = getattr(e, "strerror", None) or str(e)
+            raise CLIError(f"{spec['name']} could not be started ({why}). Reinstall it or pick another CLI in settings.") from e
         raise
+    try:
+        proc._hx_own_group = own_group              # read by _signal_tree: this process leads a group of its own
+    except Exception:
+        pass
     if stdin_text is not None and proc.stdin is not None:
-        try:
-            proc.stdin.write(stdin_text)
-            proc.stdin.close()
-        except OSError:
-            pass
+        # On a thread of its own: a CLI that never reads its input (or reads it slowly) must not hold this turn
+        # past its timeout or its Stop button. The pipe is always closed, so the CLI sees the end of the prompt.
+        def _feed(stream=proc.stdin, text=stdin_text) -> None:
+            try:
+                stream.write(text)
+            except (OSError, ValueError):
+                pass
+            finally:
+                try:
+                    stream.close()
+                except (OSError, ValueError):
+                    pass
+
+        threading.Thread(target=_feed, daemon=True, name="hypnomix-cli-stdin").start()
     if on_process is not None:
         on_process(proc)
 
     stdout_chunks: list[str] = []
-    stderr_chunks: list[str] = []
+    # only the end of stderr is ever shown (300 characters, or an auth check): a CLI that logs without end must not
+    # fill the app's memory during a long turn
+    stderr_chunks: "collections.deque[str]" = collections.deque(maxlen=STDERR_LINES)
     deadline = time.monotonic() + max(0.1, float(timeout))
     q: queue.Queue[tuple[str, str | None]] = queue.Queue()
 
@@ -439,8 +531,11 @@ def run_cli(
             on_process(None)
         if proc.poll() is None:
             _terminate_process(proc)
-        for s in (proc.stdout, proc.stderr):
-            if s is not None:
+        for t, s in ((t_out, proc.stdout), (t_err, proc.stderr)):
+            t.join(timeout=1.0)
+            # A reader still inside readline() holds the stream's own lock, and close() would wait on it for as long
+            # as some leftover program keeps the pipe open. It is a daemon thread: it is left to end with the pipe.
+            if s is not None and not t.is_alive():
                 try:
                     s.close()
                 except Exception:

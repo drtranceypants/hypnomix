@@ -37,7 +37,7 @@
   white-space: nowrap;
 }
 
-.hx-cp-ico { color: var(--acc); font-size: 14px; }
+.hx-cp-ico { color: var(--hx-acc-tx, var(--acc)); font-size: 14px; }
 
 .hx-cp-kbd {
   font-family: var(--mono);
@@ -202,7 +202,7 @@
 .hx-cp-btn:hover { border-color: var(--acc); }
 
 .hx-cp-btn.prim {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   border-color: var(--acc);
   color: var(--acc-ink, #140d02);
   font-weight: 700;

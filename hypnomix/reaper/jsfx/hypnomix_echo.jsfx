@@ -38,6 +38,9 @@ in_pin:right input
 out_pin:left output
 out_pin:right output
 
+// up to 32M slots: the sample-rate-sized buffers still fit at 352.8/384 kHz and above (the default 8M runs out there)
+options:maxmem=33554432
+
 @init
 twopi = 2 * $pi;
 maxd = floor(5.25 * srate);              // the longest delay, in samples (5 seconds plus room for the wobble)
@@ -142,6 +145,8 @@ first ? ( d_cur = d_tgt; dgs = dry_t; wgs = wet_t; first = 0; );
 
 @sample
 xl = spl0; xr = spl1;
+// a NaN, Inf or runaway sample from upstream counts as silence, so it never gets into the feedback buffers
+!(abs(xl) < 1000000) ? (xl = 0); !(abs(xr) < 1000000) ? (xr = 0);
 // the delay time glides to its target (at most a quarter of the speed of the sound going in: a 25 percent pitch change)
 dd = (d_tgt - d_cur) * dcf;
 dd > 0.25 ? (dd = 0.25);

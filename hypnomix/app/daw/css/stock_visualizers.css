@@ -139,7 +139,7 @@
   background: var(--bg3);
 }
 .sv-seg-btn.on {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   color: var(--acc-ink);
 }
 
@@ -173,7 +173,7 @@
   outline-offset: 1px;
 }
 .sv-pill.on {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   border-color: var(--acc);
   color: var(--acc-ink);
 }
@@ -264,7 +264,7 @@
 .sv-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 220;
+  z-index: 1036;   /* a modal: above the feature drawers (935-960) and their pop-ups */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -521,8 +521,8 @@
 }
 .sv-band-dot {
   appearance: none;
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   border: 1.5px solid var(--sv-dot, var(--acc));
   background: var(--sv-dot, var(--acc));
@@ -782,7 +782,7 @@
   padding: 0 6px;
 }
 .devices[data-density="skinny"] .dev-head .seg button {
-  height: 16px;
+  height: 18px;
   padding: 0 6px;
   font-size: 10.5px;
 }

@@ -42,7 +42,7 @@
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--acc-bg, rgba(245, 166, 35, 0.16));
-  color: var(--acc, #f5a623);
+  color: var(--hx-acc-tx, var(--acc, #f5a623));
 }
 .hx-cw-close {
   background: var(--bg3, #242b38);
@@ -108,7 +108,7 @@
   font-weight: 700;
   padding: 2px 7px;
   border-radius: 5px;
-  background: var(--acc, #f5a623);
+  background: var(--hx-acc-fill, var(--acc, #f5a623));
   color: var(--acc-ink, #140d02);
 }
 .hx-cw-matches {

@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import re
 import secrets
+import shutil
 import threading
 import time
 import wave
@@ -17,7 +18,8 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
-import numpy as np
+# numpy is imported inside the WAV helpers below: only the vocals fallback
+# mixes stems, so importing this module (and polling job status) stays light.
 
 # Canonical stem modes, roles, model identifiers, and UI labels.
 STEM_MODES: dict[str, dict[str, Any]] = {
@@ -110,6 +112,15 @@ def _has_traversal(raw: str) -> bool:
     return any(part == ".." for part in parts)
 
 
+def _expand(raw: str, field: str) -> Path:
+    """`raw` as a Path with `~` expanded; "~name" for a user this computer
+    does not have is a bad request (400), not a server error."""
+    try:
+        return Path(raw).expanduser()
+    except RuntimeError as exc:
+        raise PathValidationError(f"invalid {field}: {exc}") from None
+
+
 def _is_within(child: Path, parent: Path) -> bool:
     """Python 3.9+ safe containment check after resolving symlinks."""
     try:
@@ -165,7 +176,7 @@ def _normalize_session_dir(session_dir: str | Path | None = None, engine: Any = 
         return None
     if _has_traversal(raw_str):
         raise PathValidationError("invalid session_dir: directory traversal ('..') is not allowed")
-    p = Path(raw_str).expanduser()
+    p = _expand(raw_str, "session_dir")
     if p.is_file():
         p = p.parent
     return p
@@ -198,7 +209,7 @@ def resolve_audio_path(
         raise PathValidationError("invalid path: directory traversal ('..') is not allowed")
 
     sdir = _normalize_session_dir(session_dir=session_dir, engine=engine)
-    expanded = Path(raw_str).expanduser()
+    expanded = _expand(raw_str, "path")
 
     if expanded.is_absolute():
         if not expanded.exists():
@@ -268,7 +279,7 @@ def _infer_output_base(
         if ob_str:
             if _has_traversal(ob_str):
                 raise PathValidationError("invalid output_base: directory traversal ('..') is not allowed")
-            return Path(ob_str).expanduser().resolve()
+            return _expand(ob_str, "output_base").resolve()
 
     if session_dir is not None and session_dir.is_dir():
         return session_dir.resolve()
@@ -341,11 +352,26 @@ def ml_available() -> bool:
 
 def _read_wav_float(path: Path) -> tuple[np.ndarray, int, int, int]:
     """Read PCM WAV as float64 array shaped (frames, channels) in [-1, 1]."""
-    with wave.open(str(path), "rb") as wf:
-        nch = wf.getnchannels()
-        sw = wf.getsampwidth()
-        sr = wf.getframerate()
-        raw = wf.readframes(wf.getnframes())
+    import numpy as np
+
+    try:
+        with wave.open(str(path), "rb") as wf:
+            nch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            sr = wf.getframerate()
+            raw = wf.readframes(wf.getnframes())
+    except (wave.Error, EOFError):
+        # Separation models often write 32-bit float WAVs, which the wave
+        # module cannot read; soundfile (installed with the ML extra) can.
+        import soundfile as sf
+
+        data, sr = sf.read(str(path), dtype="float64", always_2d=True)
+        data = np.nan_to_num(data, nan=0.0, posinf=0.0, neginf=0.0)
+        return data, int(sr), int(data.shape[1]), 4
+    nch = max(1, int(nch))
+    frame_bytes = max(1, sw) * nch
+    if len(raw) % frame_bytes:
+        raw = raw[: len(raw) - (len(raw) % frame_bytes)]  # truncated file: drop the partial frame
     if sw == 1:
         arr = (np.frombuffer(raw, dtype=np.uint8).astype(np.float64) - 128.0) / 128.0
     elif sw == 2:
@@ -372,7 +398,9 @@ def _read_wav_float(path: Path) -> tuple[np.ndarray, int, int, int]:
 
 def _write_wav_float(path: Path, data: np.ndarray, sr: int, sw: int = 2) -> None:
     """Write float64 array shaped (frames, channels) to PCM WAV (16-bit default)."""
-    arr = np.clip(data, -1.0, 1.0)
+    import numpy as np
+
+    arr = np.clip(np.nan_to_num(np.asarray(data, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0), -1.0, 1.0)
     if arr.ndim == 1:
         arr = arr.reshape(-1, 1)
     nch = arr.shape[1]
@@ -391,6 +419,8 @@ def _write_wav_float(path: Path, data: np.ndarray, sr: int, sw: int = 2) -> None
 
 def _mix_wav_stems(wav_paths: list[Path], dest: Path) -> Path:
     """Sum multiple WAV stems sample-accurately into a single instrumental WAV."""
+    import numpy as np
+
     arrays: list[np.ndarray] = []
     sr_ref = 44100
     nch_ref = 1
@@ -400,7 +430,9 @@ def _mix_wav_stems(wav_paths: list[Path], dest: Path) -> Path:
         if idx == 0:
             sr_ref, nch_ref, sw_ref = sr, nch, sw
         if arr.shape[1] < nch_ref:
-            arr = np.repeat(arr, nch_ref, axis=1)
+            # Pad with copies of the first channel up to the reference count
+            # (np.repeat would give 2 x 2 = 4 channels for a stereo stem).
+            arr = np.concatenate([arr] + [arr[:, :1]] * (nch_ref - arr.shape[1]), axis=1)
         elif arr.shape[1] > nch_ref:
             arr = arr[:, :nch_ref]
         arrays.append(arr)
@@ -503,6 +535,8 @@ def run_separation(
             "missing_ml": True,
         }
 
+    # Only a folder this call created may be removed again after a failure.
+    created_here = not out_dir.exists()
     out_dir.mkdir(parents=True, exist_ok=True)
     _report(0.3, "running")
 
@@ -510,7 +544,7 @@ def run_separation(
     try:
         raw_out = ears_separate.separate_to(str(resolved_src), str(out_dir), model=mode)
     except ImportError as exc:
-        _cleanup_empty_dir(out_dir)
+        _cleanup_failed_dir(out_dir, created_here)
         hint_msg = str(exc).strip() or _ml_install_hint()
         if "install" not in hint_msg.lower() and "extra" not in hint_msg.lower():
             hint_msg = f"{hint_msg}. {_ml_install_hint()}"
@@ -531,7 +565,11 @@ def run_separation(
         if mode == "vocals":
             try:
                 _report(0.45, "running")
-                four_out = ears_separate.separate_to(str(resolved_src), str(out_dir), model="4stem")
+                if created_here:
+                    # Files half-written by the model that just failed must not
+                    # sit next to the fallback's stems in this run's folder.
+                    _clear_dir_files(out_dir)
+                four_out =ears_separate.separate_to(str(resolved_src), str(out_dir), model="4stem")
                 norm_map = {_normalize_role(k): Path(v) for k, v in (four_out or {}).items() if Path(v).is_file()}
                 vocal_wav = norm_map.get("vocals")
                 inst_wav = norm_map.get("instrumental")
@@ -548,7 +586,7 @@ def run_separation(
                 model_used = "htdemucs_2stem_fallback"
                 fallback_used = True
             except ImportError as fb_imp:
-                _cleanup_empty_dir(out_dir)
+                _cleanup_failed_dir(out_dir, created_here)
                 return {
                     "ok": False,
                     "status": "error",
@@ -562,7 +600,7 @@ def run_separation(
                     "missing_ml": True,
                 }
             except Exception as fb_exc:
-                _cleanup_empty_dir(out_dir)
+                _cleanup_failed_dir(out_dir, created_here)
                 return {
                     "ok": False,
                     "status": "error",
@@ -576,7 +614,7 @@ def run_separation(
                     "missing_ml": False,
                 }
         else:
-            _cleanup_empty_dir(out_dir)
+            _cleanup_failed_dir(out_dir, created_here)
             return {
                 "ok": False,
                 "status": "error",
@@ -593,7 +631,7 @@ def run_separation(
     _report(0.85, "running")
     stems = _package_stems(raw_out, mode=mode, clip_label=clip_label)
     if not stems:
-        _cleanup_empty_dir(out_dir)
+        _cleanup_failed_dir(out_dir, created_here)
         return {
             "ok": False,
             "status": "error",
@@ -607,7 +645,9 @@ def run_separation(
             "missing_ml": False,
         }
 
-    _report(1.0, "done")
+    # The finished result is returned below; the caller attaches the stem list
+    # and the "done" status together, so no "done" is reported from here.
+    _report(0.95, "running")
     result: dict[str, Any] = {
         "ok": True,
         "status": "done",
@@ -631,6 +671,37 @@ def _cleanup_empty_dir(path: Path) -> None:
             path.rmdir()
     except OSError:
         pass
+
+
+def _clear_dir_files(path: Path) -> None:
+    """Delete the plain files directly inside `path` (never folders or links)."""
+    try:
+        entries = list(path.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            if entry.is_file() and not entry.is_symlink():
+                entry.unlink()
+        except OSError:
+            pass
+
+
+def _cleanup_failed_dir(path: Path, created_here: bool) -> None:
+    """Remove what a failed separation left behind.
+
+    A folder this run created holds only its own partial files, so the whole
+    folder goes (half-written stems can be hundreds of MB). A folder that
+    already existed is only removed when it is empty.
+    """
+    if created_here:
+        try:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass
+        return
+    _cleanup_empty_dir(path)
 
 
 def _job_snapshot(job: dict[str, Any]) -> dict[str, Any]:
@@ -689,11 +760,22 @@ def start_separation_job(
         _prune_old_jobs_locked()
 
     def _progress(val: float, state: str) -> None:
+        # Progress reports never finish a job. Only the worker below marks it
+        # "done" or "error", in the same locked step that attaches the stem
+        # list, so a client polling the status can never read "done" with no
+        # stems.
+        try:
+            frac = float(val)
+        except (TypeError, ValueError):
+            return
+        if frac != frac:  # NaN
+            return
+        frac = max(0.0, min(0.99, frac))
         with _JOBS_LOCK:
             cur = _JOBS.get(job_id)
             if cur is not None and cur.get("status") not in ("done", "error"):
-                cur["progress"] = val
-                cur["status"] = state
+                cur["progress"] = max(float(cur.get("progress") or 0.0), frac)
+                cur["status"] = "running"
 
     def _worker() -> None:
         with _JOBS_LOCK:
@@ -710,30 +792,52 @@ def start_separation_job(
                 clip_name=clip_name,
                 progress_cb=_progress,
             )
+            res = dict(res) if isinstance(res, dict) else {}
+            stems = [dict(s) for s in (res.get("stems") or []) if isinstance(s, dict)]
+            res["stems"] = stems
+            if res.get("status") == "done" and not stems:
+                # Never publish a finished job that has nothing to import.
+                res["ok"] = False
+                res["status"] = "error"
+                res["error"] = res.get("error") or "Stem separation finished without writing any WAV files."
+            elif res.get("status") not in ("done", "error"):
+                res["ok"] = False
+                res["status"] = "error"
+                res["error"] = res.get("error") or "Stem separation stopped before it finished."
             with _JOBS_LOCK:
-                cur = _JOBS.get(job_id)
-                if cur is not None:
-                    cur.update(res)
-                    cur["job_id"] = job_id
-                    cur["finished_at"] = time.time()
+                # One locked update: the stem list and the final status land
+                # together.
+                job_record.update(res)
+                job_record["job_id"] = job_id
+                job_record["finished_at"] = time.time()
         except (Exception, SystemExit) as exc:
             with _JOBS_LOCK:
-                cur = _JOBS.get(job_id)
-                if cur is not None:
-                    cur["ok"] = False
-                    cur["status"] = "error"
-                    cur["error"] = f"Stem separation error: {exc}"
-                    cur["finished_at"] = time.time()
+                job_record["ok"] = False
+                job_record["status"] = "error"
+                job_record["stems"] = []
+                job_record["error"] = f"Stem separation error: {exc}"
+                job_record["finished_at"] = time.time()
 
+    # Snapshots read job_record directly: it stays valid even if the job has
+    # already been dropped from the recent-jobs list.
     if sync:
         _worker()
         with _JOBS_LOCK:
-            return _job_snapshot(_JOBS[job_id])
+            return _job_snapshot(job_record)
 
     t = threading.Thread(target=_worker, name=f"hypnomix-stems-{job_id[:8]}", daemon=True)
-    t.start()
+    try:
+        t.start()
+    except RuntimeError as exc:
+        # The system refused a new thread: fail this job instead of leaving
+        # it "queued" forever.
+        with _JOBS_LOCK:
+            job_record["ok"] = False
+            job_record["status"] = "error"
+            job_record["error"] = f"Stem separation could not start: {exc}"
+            job_record["finished_at"] = time.time()
     with _JOBS_LOCK:
-        return _job_snapshot(_JOBS[job_id])
+        return _job_snapshot(job_record)
 
 
 def get_job_status(job_id: str) -> dict[str, Any] | None:

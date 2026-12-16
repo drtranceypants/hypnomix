@@ -30,6 +30,12 @@
     return Math.round(clamp(v, lo, hi));
   }
 
+  /* typeof NaN === 'number': an emptied min/max box (parseFloat('') → NaN) slipped through every
+     `typeof x === 'number'` check below and stored/sent NaN macro ranges. */
+  function finiteOr(v, d) {
+    return typeof v === 'number' && Number.isFinite(v) ? v : d;
+  }
+
   function hasTool(name) {
     return !!(HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has(name));
   }
@@ -592,6 +598,10 @@
     const r = ensure(t);
     const c = findChain(t, chainId);
     if (!c || !patch) return null;
+    /* An emptied Lo/Hi box sends parseInt('') = NaN: clamp() turned that into the lower bound, so clearing
+       "Hi" silently collapsed the zone to a single value. Ignore non-numeric edits instead. */
+    patch = Object.assign({}, patch);
+    Object.keys(patch).forEach((key) => { if (patch[key] != null && !Number.isFinite(Number(patch[key]))) delete patch[key]; });
     const fields = {};
     if (patch.chainLo != null) { c.chainLo = clampInt(patch.chainLo, 0, 127); if (c.chainHi < c.chainLo) c.chainHi = c.chainLo; fields.chain_lo = c.chainLo; fields.chain_hi = c.chainHi; }
     if (patch.chainHi != null) { c.chainHi = clampInt(patch.chainHi, c.chainLo, 127); fields.chain_lo = c.chainLo; fields.chain_hi = c.chainHi; }
@@ -775,10 +785,11 @@
       const dev = devs.find((d, idx) => (d.real ? d.index === m.pluginIndex : idx === m.pluginIndex)) || devs[m.pluginIndex];
       const par = dev && dev.params && dev.params[m.parameterIndex];
       if (!par) return;
-      const lo = typeof m.min === 'number' ? m.min : (typeof par.min === 'number' ? par.min : 0);
-      const hi = typeof m.max === 'number' ? m.max : (typeof par.max === 'number' ? par.max : 1);
+      const lo = finiteOr(m.min, finiteOr(par.min, 0));
+      const hi = finiteOr(m.max, finiteOr(par.max, 1));
       const v = evalMacroCurve(knob.value, m.invert ? hi : lo, m.invert ? lo : hi, m.curve || 'linear');
-      par.v = clamp(v, Math.min(par.min != null ? par.min : lo, par.max != null ? par.max : hi), Math.max(par.min != null ? par.min : lo, par.max != null ? par.max : hi));
+      const pMin = finiteOr(par.min, lo), pMax = finiteOr(par.max, hi);
+      par.v = clamp(v, Math.min(pMin, pMax), Math.max(pMin, pMax));
     });
   }
 
@@ -797,22 +808,27 @@
         const list = Array.isArray(res) ? res : (res && (res.macros || res.items)) || [];
         if (Array.isArray(list)) {
           list.forEach((item, i) => {
-            const idx = item && typeof item.macro_index === 'number' ? item.macro_index
-              : (item && typeof item.index === 'number' ? item.index : i);
-            if (idx < 0 || idx >= MAX_MACROS) return;
+            if (!item || typeof item !== 'object') return;
+            const rawIdx = typeof item.macro_index === 'number' ? item.macro_index
+              : (typeof item.index === 'number' ? item.index : i);
+            const idx = Math.floor(rawIdx);
+            if (!Number.isFinite(idx) || idx < 0 || idx >= MAX_MACROS) return;
             const k = m.knobs[idx];
+            if (!k) return;
             if (item.name) k.name = String(item.name);
             if (typeof item.value === 'number') k.value = clamp(item.value, 0, 1);
             if (Array.isArray(item.mappings)) {
-              k.mappings = item.mappings.map((mp) => ({
+              k.mappings = item.mappings.filter((mp) => mp && typeof mp === 'object').map((mp) => ({
                 mappingId: String(mp.mapping_id || mp.id || ('map_' + idx + '_' + mp.plugin_index + '_' + mp.parameter_index)),
                 pluginIndex: Number(mp.plugin_index != null ? mp.plugin_index : mp.pluginIndex) || 0,
                 parameterIndex: Number(mp.parameter_index != null ? mp.parameter_index : mp.parameterIndex) || 0,
                 label: mp.label || mp.parameter_name || ('Dev ' + (mp.plugin_index != null ? mp.plugin_index : 0) + ' · P' + (mp.parameter_index != null ? mp.parameter_index : 0)),
-                min: typeof mp.min === 'number' ? mp.min : 0,
-                max: typeof mp.max === 'number' ? mp.max : 1,
+                /* the engine stores an inverted range as min > max; locally min ≤ max + invert (as mapMacro does),
+                   otherwise applyLocalMacroMappings flips it a second time and the knob runs the wrong way */
+                min: Math.min(finiteOr(mp.min, 0), finiteOr(mp.max, 1)),
+                max: Math.max(finiteOr(mp.min, 0), finiteOr(mp.max, 1)),
                 curve: CURVE_MODES.includes(mp.curve) ? mp.curve : 'linear',
-                invert: typeof mp.min === 'number' && typeof mp.max === 'number' && mp.min > mp.max,
+                invert: finiteOr(mp.min, 0) > finiteOr(mp.max, 1),
               }));
             }
           });
@@ -906,11 +922,12 @@
     if (!m || !spec) return Promise.resolve(null);
     const idx = clampInt(index, 0, MAX_MACROS - 1);
     const k = m.knobs[idx];
+    if (!k) return Promise.resolve(null);
     const pluginIndex = Math.max(0, Math.round(Number(spec.pluginIndex != null ? spec.pluginIndex : spec.plugin_index) || 0));
     const parameterIndex = Math.max(0, Math.round(Number(spec.parameterIndex != null ? spec.parameterIndex : spec.parameter_index) || 0));
     const invert = !!spec.invert;
-    const rawMin = typeof spec.min === 'number' ? spec.min : 0;
-    const rawMax = typeof spec.max === 'number' ? spec.max : 1;
+    const rawMin = finiteOr(spec.min, 0);
+    const rawMax = finiteOr(spec.max, 1);
     const sendMin = invert ? Math.max(rawMin, rawMax) : Math.min(rawMin, rawMax);
     const sendMax = invert ? Math.min(rawMin, rawMax) : Math.max(rawMin, rawMax);
     const curve = CURVE_MODES.includes(spec.curve) ? spec.curve : 'linear';
@@ -1141,14 +1158,15 @@
     t.devices.forEach((d, di) => {
       const pIdx = d && d.real && typeof d.index === 'number' ? d.index : di;
       (d && Array.isArray(d.params) ? d.params : []).forEach((p, pi) => {
+        if (!p || typeof p !== 'object') return;
         const paramIdx = typeof p.realIndex === 'number' ? p.realIndex : (typeof p.index === 'number' ? p.index : pi);
         out.push({
           key: pIdx + ':' + paramIdx,
           pluginIndex: pIdx,
           parameterIndex: paramIdx,
           label: (d.name || ('Device ' + (di + 1))) + ' · ' + (p.n || p.name || ('Param ' + (pi + 1))),
-          min: typeof p.min === 'number' ? p.min : 0,
-          max: typeof p.max === 'number' ? p.max : 1,
+          min: finiteOr(p.min, 0),
+          max: finiteOr(p.max, 1),
         });
       });
     });
@@ -1523,6 +1541,7 @@
         );
         bar.addEventListener('pointerdown', (ev) => {
           if (!bar.getBoundingClientRect) return;
+          if (ev.button != null && ev.button !== 0) return;   // right-click / ctrl-click must not start a zone drag
           ev.preventDefault();
           const rect = bar.getBoundingClientRect();
           if (!rect.width) return;
@@ -1531,6 +1550,7 @@
           const initHi = clampInt(hiVal, 0, 127);
           const clickVal = Math.round(((ev.clientX - rect.left) / rect.width) * 127);
           const mode = Math.abs(clickVal - initLo) <= 6 ? 'lo' : (Math.abs(clickVal - initHi) <= 6 || ev.shiftKey ? 'hi' : 'move');
+          let lastLo = initLo, lastHi = initHi;
           const onMove = (me) => {
             const delta = Math.round(((me.clientX - startX) / rect.width) * 127);
             let nLo = initLo, nHi = initHi;
@@ -1541,16 +1561,20 @@
               nLo = clampInt(initLo + delta, 0, 127 - span);
               nHi = nLo + span;
             }
+            if (nLo === lastLo && nHi === lastHi) return;   // every pixel of movement used to re-send the zone to the engine and re-render
+            lastLo = nLo; lastHi = nHi;
             onCommitRange(nLo, nHi);
           };
           const onUp = () => {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
             window.removeEventListener('pointercancel', onUp);
+            window.removeEventListener('blur', onUp);
           };
           window.addEventListener('pointermove', onMove);
           window.addEventListener('pointerup', onUp);
           window.addEventListener('pointercancel', onUp);
+          window.addEventListener('blur', onUp);   // releasing the button outside the window (⌘-Tab mid-drag) never sends pointerup
         });
         return bar;
       };

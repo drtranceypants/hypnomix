@@ -685,7 +685,8 @@ def describe(info, klass=None):
         return "instrument", "kind"
     if info.get("isAnalyzer"):
         return "analyser", "kind"
-    io = info.get("nInputs") or {}
+    io = info.get("nInputs")
+    io = io if isinstance(io, dict) else {}
     if info.get("needsMidiInput") and not io.get("audio"):
         return "MIDI effect", "kind"
     if info.get("isUtility"):
@@ -1218,6 +1219,7 @@ _cache = {"key": None, "value": None}
 def catalogue(plugins, engine=None, dirs=None):
     """plugin_list_available's plug-ins -> {"what": {pluginId: {what, from[, mpe]}}, "meta": {uniqueId: meta}}."""
     lv2 = {}
+    plugins = [p for p in plugins if isinstance(p, dict)] if isinstance(plugins, (list, tuple)) else []   # the engine's answer, not trusted
     if any(str(p.get("typeLabel") or p.get("type") or "").lower() == "lv2" for p in plugins):
         for d in (dirs if dirs is not None else lv2_dirs(engine)):
             try:
@@ -1272,8 +1274,10 @@ def catalogue(plugins, engine=None, dirs=None):
 
 def for_engine(engine_call, engine=None):
     """Ask the engine for its plug-ins and describe them (kept until the list changes)."""
-    r = engine_call("tools/call", {"name": "plugin_list_available", "arguments": {}}) or {}
-    plugins = (r.get("structuredContent") or {}).get("plugins") or []
+    r = engine_call("tools/call", {"name": "plugin_list_available", "arguments": {}})
+    sc = r.get("structuredContent") if isinstance(r, dict) else None
+    plugins = sc.get("plugins") if isinstance(sc, dict) else None
+    plugins = [p for p in plugins if isinstance(p, dict)] if isinstance(plugins, list) else []
     key = (str(engine), tuple(sorted(str(p.get("pluginId")) for p in plugins)))
     with _lock:
         if _cache["key"] == key:

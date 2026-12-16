@@ -30,7 +30,7 @@ const btn = document.createElement('button');
 btn.id = 'rpbtn'; btn.type = 'button'; btn.textContent = 'Report a problem';
 btn.title = 'Write a report of a problem on this computer, look at exactly what it says, and send it yourself if you want to';
 const anchor = document.getElementById('dc') || document.getElementById('live');
-if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(btn, anchor); else document.querySelector('header').appendChild(btn);
+if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(btn, anchor); else (document.querySelector('header') || document.body).appendChild(btn);
 
 // ---------------------------------------------------------------- the dialog
 const R = {what: '', expected: '', names: false, log: true, crash: true, scan: true, kind: 'bug', crash_id: '', text: '', digest: '', parts: {}, seq: 0, timer: null};
@@ -72,8 +72,8 @@ async function refresh() {
     } catch (e) { if (!withDir && mine === R.seq) say('The app did not answer, so the report could not be shown.', false); }
   }
   if (!r || mine !== R.seq) return;
-  R.text = r.text; R.digest = r.digest; R.parts = r.parts || {};
-  const pre = document.getElementById('rp-pre'); if (pre) pre.textContent = r.text;
+  R.text = typeof r.text === 'string' ? r.text : ''; R.digest = r.digest || ''; R.parts = (r.parts && typeof r.parts === 'object') ? r.parts : {};
+  const pre = document.getElementById('rp-pre'); if (pre) pre.textContent = R.text;
   for (const k of ['log', 'crash', 'scan']) {
     const c = document.getElementById('rp-' + k), has = !!R.parts[k];
     if (c) { c.disabled = !has; const s = document.getElementById('rp-' + k + '-n'); if (s) s.textContent = has ? '' : ' (nothing of this kind on this computer)'; }
@@ -130,18 +130,25 @@ window.openReport = openDialog;
 if (location.hash === '#report') { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the address stays */ } setTimeout(() => openDialog({}), 0); }   // the DAW view's link
 
 async function copyText(t) {
+  if (!t) return false;                                      // nothing to copy (the report could not be made): never say "Copied"
   try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(t); return true; } } catch (e) { /* blocked: the next way */ }
+  // Safari 15 turns writeText down after an await; the old way still works there while the click is fresh.
+  const was = document.activeElement;
   try {
     const host = document.querySelector('#rp .box') || document.body;
     const ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
-    host.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok;
+    host.appendChild(ta); ta.select(); try { ta.setSelectionRange(0, t.length); } catch (e) { /* select() was enough */ }
+    let ok = false; try { ok = document.execCommand('copy'); } finally { ta.remove(); }
+    return !!ok;
   } catch (e) { return false; }
+  finally { if (was && was.focus && document.contains(was)) was.focus({preventScroll: true}); }   // the keyboard stays on the button that was pressed
 }
-const changed = r => { R.text = r.json.text; R.digest = r.json.digest; R.parts = r.json.parts || R.parts;
+const changed = r => { R.text = typeof r.json.text === 'string' ? r.json.text : R.text; R.digest = r.json.digest || R.digest; R.parts = r.json.parts || R.parts;
   const pre = document.getElementById('rp-pre'); if (pre) pre.textContent = R.text;
   say('The report changed while you were looking at it (a job moved on), so nothing was done. It is shown again above: read it, then click once more.', false); };
 
 async function doCopy() {
+  if (!R.text) return say('There is no report to copy yet: wait for it to show above, or close and try again.', false);
   if (await copyText(R.text)) say('Copied. Paste it wherever you want to send it.', true);
   else say('Your browser would not let HypnoMix copy. Click in the report above, select all, and copy it yourself.', false);
 }
@@ -162,8 +169,9 @@ async function doOpen() {
   const how = copied ? 'The report is copied. ' : 'The report could NOT be copied here: click in it above, select all, and copy it yourself. ';
   if (r.json.opened) say(how + "The project's issue page is open in your browser: paste it there.", copied);
   else {
-    const a = document.createElement('a'); a.href = r.json.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'the issue page';
-    say(how + 'A browser could not be opened from here: open ', copied); document.getElementById('rp-note').append(a, ' yourself and paste it there.');
+    const url = /^https:\/\//i.test(String(r.json.url || '')) ? String(r.json.url) : 'https://github.com/drtranceypants/hypnomix/issues/new';   // only a web address goes behind the link
+    const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'the issue page';
+    say(how + 'A browser could not be opened from here: open ', copied); const n = document.getElementById('rp-note'); if (n) n.append(a, ' yourself and paste it there.');
   }
 }
 
@@ -180,10 +188,14 @@ document.addEventListener('click', e => {
   const t = e.target.closest('button'); const inDlg = e.target.closest('#rp');
   if (inDlg) {
     if (!t) return;
-    if (t.id === 'rp-close') closeDialog();
-    else if (t.id === 'rp-copy') doCopy();
-    else if (t.id === 'rp-save') doSave().catch(err => say(err.message, false));
-    else if (t.id === 'rp-open') doOpen().catch(err => say(err.message, false));
+    if (t.id === 'rp-close') return closeDialog();
+    const act = t.id === 'rp-copy' ? doCopy : t.id === 'rp-save' ? doSave : t.id === 'rp-open' ? doOpen : null;
+    if (!act || R.acting) return;                            // one at a time: a double-click saves one file, opens one page
+    R.acting = true; t.disabled = true;
+    let run; try { run = Promise.resolve(act()); } catch (err) { run = Promise.reject(err); }   // called straight from the click: Safari allows the copy only then
+    run
+      .catch(err => say((err && err.message) || 'The app did not answer.', false))
+      .then(() => { R.acting = false; t.disabled = false; });
     return;
   }
   if (e.target.closest('#rpbtn')) return openDialog({});
@@ -211,7 +223,7 @@ document.addEventListener('keydown', e => {
 
 // ---------------------------------------------------------------- the quiet banner: a crash record was saved on this computer
 const ban = document.createElement('div'); ban.id = 'crashban'; ban.setAttribute('role', 'status');
-document.querySelector('header').after(ban);
+const head = document.querySelector('header'); if (head) head.after(ban); else document.body.prepend(ban);
 const shown = {};                                           // id -> the record, for this page's life; a reload does not show them again
 let open_ = '';
 function drawBan() {
@@ -241,14 +253,17 @@ ban.addEventListener('click', e => {
     const m = document.getElementById('main'); if (m && m.focus) m.focus({preventScroll: true});
   }
 });
+let polling = false;
 async function pollCrashes() {
-  if (document.hidden) return;
+  if (document.hidden || polling) return;                  // one ask at a time (the timer, a page error and the tab coming back can all ask)
+  polling = true;
   try {
-    const r = await get('/api/crashes');
-    const fresh = (r.records || []).filter(x => x.state === 'new' && !shown[x.id]);
+    const r = await get('/api/crashes', 15000);
+    const fresh = (r && Array.isArray(r.records) ? r.records : []).filter(x => x && x.id && x.state === 'new' && !shown[x.id]);
     for (const x of fresh) { shown[x.id] = x; post('/api/crashes/dismiss', {id: x.id, offered: true}).catch(() => {}); }   // shown once: a reload does not offer it again
     if (fresh.length) drawBan();
   } catch (e) { /* the app is not answering: nothing to say about that here */ }
+  finally { polling = false; }
 }
 pollCrashes(); setInterval(pollCrashes, 6000);
 document.addEventListener('visibilitychange', pollCrashes);

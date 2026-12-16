@@ -19,39 +19,53 @@ const css = `
 const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
 const box = document.createElement('div'); box.id = 'upd';
-document.querySelector('header').after(box);
+const head = document.querySelector('header');
+if (head) head.after(box); else document.body.prepend(box);      // a page without the usual header still gets the banner
 const ver = document.createElement('button'); ver.id = 'hxver'; ver.title = 'Check for updates';
-const live = document.getElementById('live'); live.parentNode.insertBefore(ver, live);
+const live = document.getElementById('live');
+if (live && live.parentNode) live.parentNode.insertBefore(ver, live); else (head || document.body).appendChild(ver);
 
 const pbox = document.createElement('div'); pbox.id = 'updplug';
 box.after(pbox);
 
 let U = null, P = null, notes = false, poll = null, installing = false, busy = false;
-const mb = n => (n / 1e6).toFixed(0) + ' MB';
+const mb = n => (Number(n) / 1e6 || 0).toFixed(0) + ' MB';
+const arr = v => (Array.isArray(v) ? v : []);
+// An answer that is not an object (an empty reply, a proxy page) is dropped: the last good state stays on screen.
+const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const tidyPlugins = v => { v = obj(v); if (v) { v.items = arr(v.items).filter(i => i && typeof i === 'object'); v.outdated = arr(v.outdated); } return v; };
 
 async function load(force) {
-  try { U = force ? await post('/api/update/check', {}) : await get('/api/update/state'); } catch (e) { return; }
-  ver.textContent = 'v' + U.current;
+  let r;
+  try { r = obj(force ? await post('/api/update/check', {}) : await get('/api/update/state', 20000)); } catch (e) { return; }
+  if (!r) return;
+  U = r;
+  ver.textContent = U.current ? 'v' + U.current : 'Updates';
   draw();
 }
 
 async function loadPlugins() {
-  try { P = await get('/api/update/plugins'); } catch (e) { return; }
+  let r;
+  try { r = tidyPlugins(await get('/api/update/plugins', 30000)); } catch (e) { return; }
+  if (!r) return;
+  P = r;
   drawPlugins();
 }
 
-const names = list => list.map(esc).join(', ');
-const reopen = apps => apps && apps.length ? ` Close and reopen ${names(apps).replace(', ', ' and ')} to load the new versions.` : '';
+const names = list => arr(list).map(x => esc(String(x))).join(', ');
+// "A, B and C": the last comma becomes "and" (the first one did before, so three apps read "A and B, C")
+const reopen = apps => arr(apps).length ? ` Close and reopen ${names(apps).replace(/, ([^,]*)$/, ' and $1')} to load the new versions.` : '';
 
 function drawPlugins() {
-  const done = U && U.plugins_result;                          // "Update app and plug-ins" finished on this start
-  const old = P ? P.items.filter(i => i.status === 'outdated') : [];
+  const done = U && obj(U.plugins_result);                     // "Update app and plug-ins" finished on this start
+  const old = P ? arr(P.items).filter(i => i.status === 'outdated') : [];
   const ask = old.length && !P.skipped && !(U && U.newer && !U.skipped && U.one_click);     // with an app update, its button does both
   pbox.classList.toggle('on', !!(done || ask || busy));
   if (busy) pbox.innerHTML = `<div class="row"><b>Updating your plug-ins…</b></div>`;
   else if (done) {
-    const bad = done.failed.map(f => `<div class="small err">${esc(f.name)}: ${esc(f.error)}</div>`).join('');
-    pbox.innerHTML = `<div class="row"><b>${done.updated.length ? `Updated: ${names(done.updated)}.` : done.failed.length ? 'Some plug-ins could not be updated.' : 'Your plug-ins are up to date.'}</b>
+    const failed = arr(done.failed), updated = arr(done.updated);
+    const bad = failed.map(f => `<div class="small err">${esc((f && f.name) || '')}: ${esc((f && f.error) || '')}</div>`).join('');
+    pbox.innerHTML = `<div class="row"><b>${updated.length ? `Updated: ${names(updated)}.` : failed.length ? 'Some plug-ins could not be updated.' : 'Your plug-ins are up to date.'}</b>
       <span class="small">${reopen(done.restart)}</span><button class="later" data-upd="seen">OK</button></div>${bad}`;
   } else if (ask) {
     pbox.innerHTML = `<div class="row"><b>${old.length === 1 ? 'A HypnoMix plug-in is' : `${old.length} HypnoMix plug-ins are`} out of date</b>
@@ -63,8 +77,9 @@ function drawPlugins() {
 async function updatePlugins() {
   busy = true; drawPlugins();
   try {
-    const r = await post('/api/update/plugins', {});
-    P = r; U = { ...U, plugins_result: { updated: r.updated, failed: r.failed, restart: r.restart } };
+    const r = tidyPlugins(await post('/api/update/plugins', {})) || {};
+    if (r.items) P = r;
+    U = Object.assign({}, U, { plugins_result: { updated: arr(r.updated), failed: arr(r.failed), restart: arr(r.restart) } });
   } finally { busy = false; drawPlugins(); }
 }
 
@@ -99,13 +114,17 @@ function draw() {
     ${notes && U.notes ? `<pre>${esc(U.notes)}</pre>` : ''}`;
 }
 
+// One ask at a time: the next is set only after this one answers, so a slow answer never stacks requests.
 function watch(ms) {
-  clearInterval(poll);
-  poll = setInterval(async () => {
-    try { U = await get('/api/update/state'); } catch (e) { return; }
-    draw();
-    if (!['downloading', 'verifying'].includes((U.job || {}).status)) clearInterval(poll);
-  }, ms);
+  clearTimeout(poll);
+  const tick = async () => {
+    let r = null;
+    try { r = obj(await get('/api/update/state', 15000)); } catch (e) { /* a missed answer: ask again */ }
+    if (r) { U = r; draw(); }
+    if (!r || ['downloading', 'verifying'].includes((U.job || {}).status)) poll = setTimeout(tick, ms);
+    else poll = null;
+  };
+  poll = setTimeout(tick, ms);
 }
 
 function waitForNewVersion(target) {
@@ -114,7 +133,8 @@ function waitForNewVersion(target) {
   const tick = async () => {
     // the new server makes a new session: with access.ask_code on it refuses this tab's old one (403), so reload too
     // and let it show the unlock page
-    try { const s = await get('/api/update/state'); if (s.current === target || (s.error && !s.current)) return location.reload(); } catch (e) {}
+    try { const s = obj(await get('/api/update/state', 5000)); if (s && (s.current === target || (s.error && !s.current))) return location.reload(); }
+    catch (e) { if (e && e.status === 403) return location.reload(); }
     if (Date.now() - t0 < 10 * 60e3) setTimeout(tick, 2000);
     else { installing = false; box.innerHTML = `<div class="small err">The update is taking long. If HypnoMix doesn't come back, open it again from the Start menu or Applications.</div>`; }
   };
@@ -128,9 +148,9 @@ function popup() {
   const when = U && U.checked ? new Date(U.checked * 1000).toLocaleString() : 'never';
   p.innerHTML = `<b>HypnoMix ${esc(U ? U.current : '')}</b>
     <div class="small" style="color:var(--mute);margin-top:4px">${U && U.error ? esc(U.error) : U && U.newer ? `${esc(U.latest)} is available.` : 'Up to date.'} Last checked: ${esc(when)}.</div>
-    ${P && P.items.length ? `<div style="margin-top:10px"><b>Plug-ins</b>${P.items.map(i => `<div class="small" style="color:var(--mute)">${esc(i.name)}: ${
-      { current: 'up to date', outdated: 'out of date', newer: 'from a newer HypnoMix', unknown: 'could not be checked' }[i.status]}</div>`).join('')}
-      ${P.outdated.length ? '<button data-upd="plugins" style="border:0;border-radius:8px;padding:6px 12px;margin-top:6px;background:var(--accent);color:var(--accent-ink);cursor:pointer">Update plug-ins</button>' : ''}</div>` : ''}
+    ${P && arr(P.items).length ? `<div style="margin-top:10px"><b>Plug-ins</b>${arr(P.items).map(i => `<div class="small" style="color:var(--mute)">${esc(i.name)}: ${
+      { current: 'up to date', outdated: 'out of date', newer: 'from a newer HypnoMix', unknown: 'could not be checked' }[i.status] || 'could not be checked'}</div>`).join('')}
+      ${arr(P.outdated).length || arr(P.items).some(i => i.status === 'outdated') ? '<button data-upd="plugins" style="border:0;border-radius:8px;padding:6px 12px;margin-top:6px;background:var(--accent);color:var(--accent-ink);cursor:pointer">Update plug-ins</button>' : ''}</div>` : ''}
     <label><input type="checkbox" id="updauto" ${U && U.auto ? 'checked' : ''}> Check once a day</label>
     <div style="margin-top:10px;display:flex;gap:8px"><button class="go" id="updnow" style="border:0;border-radius:8px;padding:6px 12px;background:var(--accent);color:var(--accent-ink);cursor:pointer">Check now</button></div>`;
   p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Updates'); p.tabIndex = -1;
@@ -138,19 +158,20 @@ function popup() {
   p.focus({preventScroll: true});                       // the keyboard goes into the popup; Escape closes it and gives the keyboard back
   p.querySelector('#updauto').addEventListener('change', async e => {
     const prev = !!(U && U.auto);
-    try { U = await post('/api/update/settings', { auto: e.target.checked }); }
+    try { const r = obj(await post('/api/update/settings', { auto: e.target.checked })); if (r) U = r; else e.target.checked = prev; }
     catch (err) { e.target.checked = prev; }
   });
   p.querySelector('#updnow').addEventListener('click', async () => {
     const btnNow = p.querySelector('#updnow');
-    btnNow.textContent = 'Checking…';
+    if (btnNow.disabled) return;
+    btnNow.disabled = true; btnNow.textContent = 'Checking…';      // a double-click asks once
     try {
       await load(true);
       await loadPlugins();
       draw();
-      p.remove(); popup();
-    } catch (e) {
-      btnNow.textContent = 'Check now';
+      if (p.isConnected) { p.remove(); popup(); }               // closed while checking: it stays closed
+    } finally {
+      btnNow.disabled = false; btnNow.textContent = 'Check now';
     }
   });
 }
@@ -161,25 +182,33 @@ document.addEventListener('click', async e => {
   if (!e.target.closest('#updpop') && e.target !== ver) { const p = document.getElementById('updpop'); if (p) p.remove(); }
   const b = e.target.closest('[data-upd]'); if (!b) return;
   const a = b.dataset.upd;
+  if (a !== 'notes' && b.disabled) return;
+  const keep = v => obj(v) || U;                                 // an empty answer keeps the state we had
   try {
     if (a === 'notes') { notes = !notes; return draw(); }
-    if (a === 'skip') { U = await post('/api/update/settings', { skip: true }); return draw(); }
+    b.disabled = true;                                           // one click, one request (the redraw puts fresh buttons in)
+    if (a === 'skip') { U = keep(await post('/api/update/settings', { skip: true })); return draw(); }
     if (a === 'getall') await post('/api/update/settings', { plugins_after: true });
-    if (a === 'get' || a === 'getall') { U = await post('/api/update/download', {}); draw(); return watch(700); }
+    if (a === 'get' || a === 'getall') { U = keep(await post('/api/update/download', {})); draw(); return watch(700); }
     if (a === 'plugins') return await updatePlugins();
-    if (a === 'plugskip') { P = await post('/api/update/plugins', { skip: true }); return drawPlugins(); }
-    if (a === 'seen') { U = await post('/api/update/settings', { seen_result: true }); return drawPlugins(); }
+    if (a === 'plugskip') { P = tidyPlugins(await post('/api/update/plugins', { skip: true })) || P; return drawPlugins(); }
+    if (a === 'seen') { U = keep(await post('/api/update/settings', { seen_result: true })); return drawPlugins(); }
     if (a === 'install') {
-      if (!confirm(`Install HypnoMix ${U.latest} now? HypnoMix closes and opens again; a job that is running stops. Your songs and settings stay as they are.`)) return;
+      if (!U || !confirm(`Install HypnoMix ${U.latest} now? HypnoMix closes and opens again; a job that is running stops. Your songs and settings stay as they are.`)) return;
       const target = U.latest;
-      U = await post('/api/update/install', {}); installing = true; draw(); waitForNewVersion(target);
+      U = keep(await post('/api/update/install', {})); installing = true; draw(); waitForNewVersion(target);
     }
-  } catch (err) { box.insertAdjacentHTML('beforeend', `<div class="small err">${esc(err.message)}</div>`); }
+  } catch (err) {
+    const text = (err && err.message) || String(err);
+    // The banner may be hidden (a plug-in action, or no app update): then the page's message line says it.
+    if (box.classList.contains('on')) box.insertAdjacentHTML('beforeend', `<div class="small err">${esc(text)}</div>`);
+    else alert(text);
+  } finally { if (b.isConnected) b.disabled = false; }
 });
 
 load(false);
 setTimeout(() => load(false), 15000);   // the daily check runs in the background at start: show its answer
 loadPlugins();
 setTimeout(loadPlugins, 15000);
-setInterval(() => { if (!installing && !busy) load(false).then(loadPlugins); }, 60 * 60e3);   // an app left open still hears
+setInterval(() => { if (!installing && !busy && !document.hidden) load(false).then(loadPlugins); }, 60 * 60e3);   // an app left open still hears
 })();

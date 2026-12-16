@@ -37,7 +37,7 @@
   white-space: nowrap;
 }
 
-.hx-tm-ico { color: var(--acc); font-size: 14px; }
+.hx-tm-ico { color: var(--hx-acc-tx, var(--acc)); font-size: 14px; }
 
 .hx-tm-kbd {
   font-family: var(--mono);
@@ -80,7 +80,7 @@
   font-family: var(--mono);
   font-size: 28px;
   font-weight: 800;
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   line-height: 1.1;
 }
 
@@ -151,7 +151,7 @@
 .hx-tm-btn:hover { border-color: var(--acc); }
 
 .hx-tm-btn.prim {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   border-color: var(--acc);
   color: var(--acc-ink, #140d02);
   font-weight: 700;

@@ -1208,12 +1208,14 @@ function dsp_runmap(bufs, in_map, out_map, n_samples, offset)
 			elseif bl < -0.91 then local ov = -bl - 0.91; bl = -(0.91 + 0.06 * (ov / (0.06 + ov))) end
 			if br > 0.91 then local ov = br - 0.91; br = 0.91 + 0.06 * (ov / (0.06 + ov))
 			elseif br < -0.91 then local ov = -br - 0.91; br = -(0.91 + 0.06 * (ov / (0.06 + ov))) end
+			-- checked BEFORE the output DC blocker: a NaN stored in its state would stick for good, and clamp() turns a NaN
+			-- into its low bound, so a check after it would let a constant -0.98 (full-scale DC) through instead of silence
+			if bl ~= bl or abs(bl) > 1.0e6 then bl = 0.0 end
+			if br ~= br or abs(br) > 1.0e6 then br = 0.0 end
 			do
 				local odl = bl - st[131] + dc_out_r * st[132]; st[131] = bl; st[132] = odl; bl = clamp(odl, -0.98, 0.98)
 				local odr = br - st[133] + dc_out_r * st[134]; st[133] = br; st[134] = odr; br = clamp(odr, -0.98, 0.98)
 			end
-			if bl ~= bl or abs(bl) > 1.0e6 then bl = 0.0 end
-			if br ~= br or abs(br) > 1.0e6 then br = 0.0 end
 			out_l[s], out_r[s] = bl, br
 		end
 

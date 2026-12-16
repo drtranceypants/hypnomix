@@ -97,15 +97,31 @@ def settings():
         return {}
 
 
+def _write_whole(path, data):
+    """Put `data` (text or bytes) at `path` whole or not at all. The temporary file has its own name per call: two
+    requests saving at once used to share one "<name>.tmp", so one of them failed or left a half-written file."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data.encode("utf-8") if isinstance(data, str) else data)
+        from hypnomix.core import atomic
+        atomic.replace(tmp, path)                             # retries while Windows has the old file open
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    return path
+
+
 def set_setting(key, value):
     if key != "other_apps":
         raise ValueError("unknown setting")
     d = settings()
     d[key] = bool(value)
-    home().mkdir(parents=True, exist_ok=True)
-    tmp = _settings_file().with_suffix(".tmp")
-    tmp.write_text(json.dumps(d), encoding="utf-8")
-    os.replace(tmp, _settings_file())
+    _write_whole(_settings_file(), json.dumps(d))
     _WALKS.clear()
     return d
 
@@ -227,16 +243,18 @@ def pack_info(folder):
         f = folder / "pack.json"
         if f.is_file() and f.stat().st_size <= 65536:
             d = json.loads(f.read_text(encoding="utf-8"))
-            for k in info:
-                if isinstance(d.get(k), str):
-                    info[k] = d[k][:300]
-    except (OSError, ValueError):
+            if isinstance(d, dict):                           # a list or a bare string is not a pack description
+                for k in info:
+                    if isinstance(d.get(k), str):
+                        info[k] = d[k][:300]
+    except (OSError, ValueError, RecursionError):
         pass
     return info
 
 
 # ---------------------------------------------------------------- folders: a capped walk
 _WALKS = {}
+WALKS_MAX = 64                 # folders whose file list is remembered at once
 
 
 def walk(folder, fresh=False):
@@ -261,9 +279,11 @@ def walk(folder, fresh=False):
             cut = True
             break
         for e in entries:
-            if e.name.startswith(".") or e.is_symlink():
+            if e.name.startswith("."):
                 continue
             try:
+                if e.is_symlink():
+                    continue
                 if e.is_dir(follow_symlinks=False):
                     if depth < MAX_DEPTH and e.name not in ("peaks", "analysis", "dead", "plugins", "midifiles", "Ableton Project Info", "Backup", "Session File Backups"):
                         subs.append((Path(e.path), depth + 1))
@@ -275,6 +295,12 @@ def walk(folder, fresh=False):
             except OSError:
                 continue
         stack.extend(reversed(subs))
+    if len(_WALKS) >= WALKS_MAX and key not in _WALKS:        # every session opened adds a folder: drop the stale ones
+        now = time.time()
+        for k in [k for k, v in list(_WALKS.items()) if now - v[0] >= CACHE_S]:
+            _WALKS.pop(k, None)
+        if len(_WALKS) >= WALKS_MAX:
+            _WALKS.clear()
     _WALKS[key] = (time.time(), found, cut)
     return found, cut
 
@@ -304,15 +330,21 @@ def classify(rel, loops_root=False):
 
 def resolve(item_id, session=None):
     """A file item's id ("file:<root>:<relative path>") -> its path, only inside one of roots(). ValueError otherwise."""
-    m = re.fullmatch(r"file:([^|]{1,90})\|(.{1,1000})", item_id or "", re.S)
+    if not isinstance(item_id, str):                          # a number or an object from the page: not an id (was a 500)
+        raise ValueError("unknown sound")
+    m = re.fullmatch(r"file:([^|]{1,90})\|(.{1,1000})", item_id, re.S)
     if not m:
         raise ValueError("unknown sound")
     root = roots(session).get(m.group(1))
     if not root or "\x00" in m.group(2):
         raise ValueError("unknown sound")
-    base = root[1].resolve()
-    f = (base / m.group(2)).resolve()
-    if base not in f.parents or not f.is_file() or f.suffix.lower() not in AUDIO:
+    try:
+        base = root[1].resolve()
+        f = (base / m.group(2)).resolve()
+        ok = base in f.parents and f.is_file() and f.suffix.lower() in AUDIO
+    except (OSError, RuntimeError, ValueError):               # a link loop, a name too long for the disk
+        ok = False
+    if not ok:
         raise ValueError("that file is not there any more")
     return f
 
@@ -479,8 +511,8 @@ def _check_tempo(bpm):
 def _bars(bars, bpm, default):
     try:
         bars = int(bars) if bars is not None else default
-    except (TypeError, ValueError):
-        raise ValueError("bars must be a whole number")
+    except (TypeError, ValueError, OverflowError):            # OverflowError: Infinity from the page
+        raise ValueError("bars must be a whole number") from None
     if not (1 <= bars <= MAX_BARS):
         raise ValueError("bars must be between 1 and %d" % MAX_BARS)
     while bars > 1 and bars * 4 * 60.0 / bpm > MAX_RENDER_S:
@@ -923,8 +955,9 @@ def _meta(path):
     from hypnomix.app import daw as DW
     if len(_META) > 20000:
         _META.clear()
-    _META[key] = (stamp, DW._audio_meta(path))
-    return _META[key][1]
+    got = DW._audio_meta(path)
+    _META[key] = (stamp, got)
+    return got
 
 
 def catalogue(session=None):
@@ -1095,7 +1128,7 @@ def _stretch_preview_audio(y, rate, ratio):
                 sf.write(str(src_wav), np.asarray(y, dtype=np.float32), int(rate), subtype="PCM_16")
                 subprocess.run(
                     [rb, "-q", "-t", "%.8f" % ratio, str(src_wav), str(dst_wav)],
-                    check=True, capture_output=True, timeout=15,
+                    check=True, capture_output=True, timeout=15, stdin=subprocess.DEVNULL, **tools.no_window_kwargs(),
                 )
                 stretched, _ = sf.read(str(dst_wav), dtype="float32", always_2d=True)
                 if stretched.size:
@@ -1171,12 +1204,16 @@ def peaks(path, width=600):
     raw = str(path or "")
     if not raw or "\x00" in raw or len(raw) > 4096:
         raise ValueError("no file given")
-    f = Path(raw).expanduser()
-    if not f.is_absolute() or not f.is_file() or f.suffix.lower() not in AUDIO:
+    try:
+        f = Path(raw).expanduser()
+        ok = f.is_absolute() and f.is_file() and f.suffix.lower() in AUDIO
+    except (OSError, RuntimeError, ValueError):               # "~nobody/...", a name too long for the disk
+        ok = False
+    if not ok:
         raise ValueError("that is not an audio file")
     try:
         width = int(width)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         width = 600
     width = max(PEAKS_WIDTH[0], min(PEAKS_WIDTH[1], width))
     try:
@@ -1227,7 +1264,7 @@ def place(item_id, bpm=120.0, bars=None, session=None, rate=None):
         y, name, is_loop = render(item_id, bpm, bars)
         try:
             rate = int(rate) if rate else SR
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):        # OverflowError: Infinity (Python's JSON reader allows it)
             rate = SR
         if rate != SR and rate in RATES:
             from math import ceil, gcd
@@ -1267,7 +1304,8 @@ def place(item_id, bpm=120.0, bars=None, session=None, rate=None):
         return dict(path=str(src), name=src.stem, note="Placed at its own tempo (%g bpm): not stretched to %g because %s." % (own, bpm, why))
     out = _out_folder() / (_safe_name(BPM_IN_NAME.sub("", src.stem)) + " %gbpm.wav" % bpm)
     try:
-        subprocess.run([rb, "-q", "-t", "%.8f" % ratio, str(src), str(out)], check=True, capture_output=True, timeout=120)
+        subprocess.run([rb, "-q", "-t", "%.8f" % ratio, str(src), str(out)], check=True, capture_output=True, timeout=120,
+                       stdin=subprocess.DEVNULL, **tools.no_window_kwargs())
     except (subprocess.SubprocessError, OSError):
         shutil.rmtree(out.parent, ignore_errors=True)
         return dict(path=str(src), name=src.stem, note="Placed at its own tempo (%g bpm): stretching it failed." % own)
@@ -1343,10 +1381,7 @@ def kit_file(item_id=None):
                 y = np.asarray(hit(kit, vid), dtype=np.float32)
                 y = y.mean(axis=1) if y.ndim > 1 else y
                 voices.append((vid, y * LEVEL.get(vid, 0.7), KIT_KEYS[vid], PAN.get(vid, 0.0)))
-        f.parent.mkdir(parents=True, exist_ok=True)
-        tmp = f.with_suffix(".tmp")
-        tmp.write_bytes(_sf2(name, voices))
-        os.replace(tmp, f)
+        _write_whole(f, _sf2(name, voices))
     return dict(path=str(f), name=name, kit=kit, instrument=dict(KIT_PLAYER))
 
 
@@ -1378,10 +1413,8 @@ def _save_fp_cache(entries):
         if len(entries) > 6000:
             keys = list(entries.keys())[-5000:]
             entries = {k: entries[k] for k in keys}
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"version": FINGERPRINT_VERSION, "entries": entries}), encoding="utf-8")
-        os.replace(tmp, p)
-    except OSError:
+        _write_whole(p, json.dumps({"version": FINGERPRINT_VERSION, "entries": entries}))
+    except (OSError, TypeError, ValueError):
         pass
 
 
@@ -1461,7 +1494,10 @@ def _fingerprint_for_item(item_id, session=None, cache=None):
         cache[item_id] = {"stamp": "gen", "vec": vec}
         return vec, True
     src = resolve(item_id, session)
-    st = src.stat()
+    try:
+        st = src.stat()
+    except OSError:
+        raise ValueError("that sound's file is not there any more") from None
     stamp = [st.st_size, st.st_mtime_ns]
     hit_c = cache.get(item_id)
     if hit_c and hit_c.get("stamp") == stamp and isinstance(hit_c.get("vec"), list):
@@ -1489,8 +1525,12 @@ def similar_sounds(item_id, limit=12, session=None, path=None):
     dirty = False
     target_id = str(item_id or "").strip()
     if path and not target_id:
-        p = Path(str(path)).expanduser()
-        if not p.is_absolute() or not p.is_file() or p.suffix.lower() not in AUDIO:
+        try:
+            p = Path(str(path)).expanduser()
+            ok = p.is_absolute() and p.is_file() and p.suffix.lower() in AUDIO
+        except (OSError, RuntimeError, ValueError):
+            ok = False
+        if not ok:
             raise ValueError("that is not an audio file")
         y, rate = _read_head(p, 4.0)
         target_vec = compute_audio_fingerprint(y, rate)
@@ -1535,7 +1575,10 @@ def similar_sounds(item_id, limit=12, session=None, path=None):
         _save_fp_cache(cache)
 
     scored.sort(key=lambda x: (-x["similarity"], x.get("name", "")))
-    lim = max(1, min(40, int(limit or 12)))
+    try:
+        lim = max(1, min(40, int(limit or 12)))
+    except (TypeError, ValueError, OverflowError):
+        lim = 12
     return dict(ok=True, target=dict(id=target_id, name=target_name), items=scored[:lim])
 
 
@@ -1553,7 +1596,15 @@ def project_tracks(project_path):
     raw = str(project_path or "").strip()
     if not raw or "\x00" in raw or len(raw) > 4096:
         raise ValueError("no project path given")
-    p = Path(raw).expanduser()
+    try:
+        return _project_tracks(Path(raw).expanduser())
+    except ET.ParseError:
+        raise ValueError("this project file is damaged and its tracks cannot be listed") from None
+    except (OSError, RuntimeError) as e:                      # it went away, may not be read, or "~nobody/..."
+        raise ValueError(f"this project file could not be read ({type(e).__name__})") from None
+
+
+def _project_tracks(p):
     if p.is_dir():
         cands = list(p.glob("*.ardour")) + list(p.glob("*.als"))
         if not cands:
@@ -1702,9 +1753,7 @@ def save_browser_tags(data):
         "collections": data.get("collections", {c["id"]: [] for c in DEFAULT_COLLECTIONS}),
         "custom_tags": data.get("custom_tags", []),
     }
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(clean, indent=2), encoding="utf-8")
-    os.replace(tmp, p)
+    _write_whole(p, json.dumps(clean, indent=2))
     return load_browser_tags()
 
 
@@ -1773,11 +1822,14 @@ def scan_missing_files(session=None, sources=None):
     audio_dirs = []
     if sess_dir:
         ic = sess_dir / "interchange"
-        if ic.is_dir():
-            for child in ic.iterdir():
-                af = child / "audiofiles"
-                if af.is_dir():
-                    audio_dirs.append(af)
+        try:
+            if ic.is_dir():
+                for child in ic.iterdir():
+                    af = child / "audiofiles"
+                    if af.is_dir():
+                        audio_dirs.append(af)
+        except OSError:
+            pass
         audio_dirs.append(sess_dir)
 
     def check_one(name, origin, size_bytes=None, source_id=None):
@@ -1792,15 +1844,18 @@ def scan_missing_files(session=None, sources=None):
             return
         seen.add(dedupe)
         found = False
-        if clean_orig:
-            op = Path(clean_orig).expanduser()
-            if op.is_file():
-                found = True
-        if not found:
-            for d in audio_dirs:
-                if (d / clean_name).is_file():
+        try:
+            if clean_orig:
+                op = Path(clean_orig).expanduser()
+                if op.is_file():
                     found = True
-                    break
+            if not found:
+                for d in audio_dirs:
+                    if (d / clean_name).is_file():
+                        found = True
+                        break
+        except (OSError, RuntimeError, ValueError):           # a name the disk cannot even look up: it is missing
+            found = False
         if not found:
             missing.append(dict(
                 id=source_id or clean_name,
@@ -1913,19 +1968,34 @@ def relink_missing_files(session, relinks):
     audio_dir = None
     if sess_dir:
         ic = sess_dir / "interchange"
-        if ic.is_dir():
-            for child in ic.iterdir():
-                af = child / "audiofiles"
-                if af.is_dir():
-                    audio_dir = af
-                    break
+        try:
+            if ic.is_dir():
+                for child in sorted(ic.iterdir()):
+                    af = child / "audiofiles"
+                    if af.is_dir():
+                        audio_dir = af
+                        break
+        except OSError:
+            audio_dir = None
 
     relinked, failed = [], []
     for item in relinks:
+        if not isinstance(item, dict):
+            failed.append({"name": "", "error": "not a relink entry"})
+            continue
         mname = str(item.get("missing_name") or item.get("name") or "").strip()
-        mpath = Path(str(item.get("matched_path") or "")).expanduser()
-        if not mname or not mpath.is_file():
+        try:
+            mpath = Path(str(item.get("matched_path") or "")).expanduser()
+            there = bool(mname) and mpath.is_file()
+        except (OSError, RuntimeError, ValueError):
+            there = False
+        if not there:
             failed.append({"name": mname, "error": "matched file not found"})
+            continue
+        # the copy lands in the session's own audio folder under the missing file's name: a name with folders in it
+        # ("../../somewhere/x.wav") would have written outside the session
+        if mname in (".", "..") or "/" in mname or "\\" in mname or "\x00" in mname or Path(mname).name != mname:
+            failed.append({"name": mname, "error": "that is not a file name"})
             continue
         if audio_dir:
             dest = audio_dir / mname
@@ -1980,9 +2050,7 @@ def save_user_preset(body):
         "saved_at": int(time.time()),
     }
     f = d / (pid + ".json")
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(entry, indent=2), encoding="utf-8")
-    os.replace(tmp, f)
+    _write_whole(f, json.dumps(entry, indent=2))
     return entry
 
 

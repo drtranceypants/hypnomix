@@ -85,7 +85,7 @@ def _about(daw):
 def steps(daw, level=DEFAULT_LEVEL, honesty=True):
     """The chapters of one course (LEVELS) with only this DAW's steps, each step's 'how', settings and action
     resolved for it. `honesty=False` leaves out the honesty line (the wiki says it in its HypnoMix Studio article only)."""
-    if level not in LEVELS:
+    if not _known(level, LEVELS):
         level = DEFAULT_LEVEL
     valid_ids = {s["id"] for ch in CHAPTERS for s in ch["steps"] if daw in s.get("daws", ALL)}
     out = []
@@ -382,7 +382,14 @@ def run(daw, sid, kind, args):
 def _cli(*args):
     import subprocess
     import sys
-    r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    from hypnomix.core import tools
+    try:
+        r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *args], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=300, stdin=subprocess.DEVNULL, **tools.no_window_kwargs())
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"hypnomix {' '.join(args)} did not finish in 5 minutes, so it was stopped. Try the step again.")
+    except OSError as e:
+        raise RuntimeError(f"hypnomix {' '.join(args)} could not be started: {e.strerror or e}")
     if r.returncode:
         raise RuntimeError(f"hypnomix {' '.join(args)} failed: {(r.stderr or r.stdout).strip()[-400:]}")
     return r.stdout
@@ -586,16 +593,41 @@ def _bus_reaper(r, fx):
 
 
 # ---------------------------------------------------------------- state
+PROGRESS_LOCK = threading.RLock()          # every read-change-write of teacher.json (two tabs, a quick double click)
+
+
 def load_progress():
+    """The saved progress, in the shape the rest of this file reads: a dict, each DAW's entry a dict with a list of
+    step ids. Anything else in the file (cut off, edited by hand) reads as "nothing done yet" for that part only."""
     try:
-        return json.loads(progress_file().read_text(encoding="utf-8"))
+        p = json.loads(progress_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if not isinstance(p, dict):
+        return {}
+    for daw in DAWS:
+        q = p.get(daw)
+        if q is None:
+            continue
+        if not isinstance(q, dict):
+            del p[daw]
+            continue
+        q["done"] = [x for x in (q.get("done") if isinstance(q.get("done"), list) else []) if isinstance(x, str)]
+        if "at" in q and not isinstance(q["at"], str):
+            del q["at"]
+    return p
 
 
 def save_progress(p):
-    progress_file().parent.mkdir(parents=True, exist_ok=True)
-    progress_file().write_text(json.dumps(p, indent=1), encoding="utf-8")
+    """Whole or not at all (a temporary file swapped in): a write a crash cut off would lose the whole course's place."""
+    from hypnomix.core import atomic
+    atomic.write_text(progress_file(), json.dumps(p, indent=1), backup=False)
+
+
+def _known(v, table):
+    """v when it is text and one of table's keys, else None: a list or a number (a hand-edited file, a bad request) is
+    not a key, and testing it with `in` against a dict would raise TypeError instead of meaning "not one of them"."""
+    return v if isinstance(v, str) and v in table else None
 
 
 def choice():
@@ -604,16 +636,18 @@ def choice():
     s = SU.load()
     lv = s.get("teach_level") or ("101" if s.get("teach") else "")
     daw = s.get("daw", "")
+    daw = daw if isinstance(daw, str) else ""
     daw = "ardour" if daw == "hypnomix" else daw      # Setup calls the third DAW "hypnomix"; its lessons keep the key "ardour"
-    return daw, (lv if lv in LEVELS else DEFAULT_LEVEL) if lv else "", s.get("mode", "")
+    mode = s.get("mode", "")
+    return daw, (_known(lv, LEVELS) or DEFAULT_LEVEL) if lv else "", mode if isinstance(mode, str) else ""
 
 
 def state(daw=None, level=None):
     d, lv, mode = choice()
-    daw = daw if daw in DAWS else d if d in DAWS else ""
+    daw = _known(daw, DAWS) or _known(d, DAWS) or ""
     p = load_progress()
-    saved_lv = p.get("level") if p.get("level") in LEVELS else ""
-    level = level if level in LEVELS else lv or saved_lv or "101"
+    saved_lv = _known(p.get("level"), LEVELS) or ""
+    level = _known(level, LEVELS) or lv or saved_lv or "101"
     return dict(daw=daw, daws=DAWS, level=level, levels=LEVELS, teach=bool(lv), mode=mode,
                 chapters=steps(daw, level) if daw else [],
                 done=sorted(p.get(daw, {}).get("done", [])) if daw else [], at=p.get(daw, {}).get("at", "") if daw else "",
@@ -621,17 +655,18 @@ def state(daw=None, level=None):
 
 
 def mark(daw, sid, done=True, at=None, level=None):
-    p = load_progress()
-    q = p.setdefault(daw, {"done": []})
-    s = set(q.get("done", []))
-    if sid:
-        (s.add if done else s.discard)(sid)
-    q["done"] = sorted(s)
-    if at is not None:
-        q["at"] = at
-    if level in LEVELS:
-        p["level"] = level
-    save_progress(p)
+    with PROGRESS_LOCK:
+        p = load_progress()
+        q = p.setdefault(daw, {"done": []})
+        s = set(q.get("done", []))
+        if sid:
+            (s.add if done else s.discard)(sid)
+        q["done"] = sorted(s)
+        if at is not None:
+            q["at"] = str(at)[:120]
+        if _known(level, LEVELS):
+            p["level"] = level
+        save_progress(p)
     return state(daw, level)
 
 
@@ -657,9 +692,10 @@ def tour_state():
 
 def tour_save(body):
     t = tour_clean(body)
-    p = load_progress()
-    p["dawtour"] = t
-    save_progress(p)
+    with PROGRESS_LOCK:
+        p = load_progress()
+        p["dawtour"] = t
+        save_progress(p)
     return t
 
 

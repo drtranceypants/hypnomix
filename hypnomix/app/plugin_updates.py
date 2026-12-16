@@ -96,11 +96,18 @@ def _device_items():
     return out
 
 
+_BACKED = set()                           # (run folder, source folder) already copied: each source once per run
+
+
 def _backup(folder, run_dir):
-    """Copy `folder` into this run's backup folder, once."""
-    dest = run_dir / folder.name
-    if folder.is_dir() and not dest.exists():
-        shutil.copytree(folder, dest, ignore=shutil.ignore_patterns("__pycache__"))
+    """Copy `folder` into this run's backup folder, once. "Once" is per source folder, not per name: on a disk that
+    ignores case (the usual Mac and Windows disk) REAPER's effects folder and Live's device folder
+    (one name, two spellings) land on the same backup name, and the second one is added to it instead of being skipped unsaved."""
+    key = (str(run_dir), str(folder))
+    if key in _BACKED or not folder.is_dir():
+        return
+    shutil.copytree(folder, run_dir / folder.name, ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
+    _BACKED.add(key)
 
 
 def _update_device(id_, run_dir):
@@ -111,8 +118,14 @@ def _update_device(id_, run_dir):
         _backup(folder, run_dir)
         for f in files:
             part = folder / (f.name + ".new")
-            shutil.copyfile(f, part)
-            os.replace(part, folder / f.name)
+            try:
+                shutil.copyfile(f, part)
+                os.replace(part, folder / f.name)
+            finally:
+                try:                                            # a copy that failed half way leaves nothing in the Library
+                    part.unlink()
+                except OSError:
+                    pass
 
 
 # ---------------------------------------------------------------- REAPER effects
@@ -199,9 +212,7 @@ def skip():
     from hypnomix.app import update as UP
     with LOCK:
         found = items()
-    s = UP.load()
-    s["plugins_skip"] = _skip_key(found)
-    UP.save(s)
+    UP.change(lambda s: s.__setitem__("plugins_skip", _skip_key(found)))
     return state()
 
 
@@ -233,7 +244,13 @@ def update_all():
             if it["restart"] and it["restart"] not in restart:
                 restart.append(it["restart"])
         if updated:
-            paths.write_private(_stamps_file(), json.dumps(stamps, indent=1))
+            from hypnomix.core import atomic
+            paths.private_dir(_stamps_file().parent)
+            atomic.write_text(_stamps_file(), json.dumps(stamps, indent=1), backup=False)   # whole or not at all
+            try:
+                os.chmod(_stamps_file(), 0o600)
+            except OSError:
+                pass
         found = items(fresh=True)
     return dict(updated=updated, failed=failed, restart=restart, items=found,
                 outdated=[i["id"] for i in found if i["status"] == "outdated"], skipped=False)

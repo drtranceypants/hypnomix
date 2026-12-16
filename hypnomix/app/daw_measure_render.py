@@ -634,12 +634,16 @@ def render_and_measure(body: dict[str, Any] | None, engine: Any = None) -> tuple
         return 400, {"ok": False, "error": str(e)}
 
     if wav_path:
-        p = Path(wav_path).expanduser()
-        if not p.is_file():
+        try:                                          # "~nobody/x.wav" or a name too long for the disk: not found
+            p = Path(wav_path).expanduser()
+            found = p.is_file()
+        except (OSError, RuntimeError, ValueError, TypeError):
+            found = False
+        if not found:
             return 404, {"ok": False, "error": f"Audio file not found: {wav_path}"}
         try:
             metrics = measure_wav_file(p, start_sec=start_s, end_sec=end_s)
-        except (ValueError, dsp.AudioReadError, OSError) as e:
+        except (ValueError, dsp.AudioReadError, OSError, RuntimeError) as e:    # RuntimeError: a damaged audio file
             return 400, {"ok": False, "error": str(e)}
         return 200, {
             "ok": True,
@@ -664,12 +668,15 @@ def render_and_measure(body: dict[str, Any] | None, engine: Any = None) -> tuple
     bpb = 4.0
     try:
         info = _engine_tool(engine, "session_get_info", {}, timeout=10.0)
-        if isinstance(info.get("sampleRate"), (int, float)) and info["sampleRate"] >= 8000:
+        # the engine's answer is checked like the page's: an "inf" tempo used to make every bar zero seconds long
+        def _ok(v, lo, hi):
+            return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and lo <= v <= hi
+        if _ok(info.get("sampleRate"), 8000, 384000):
             sr = int(info["sampleRate"])
-        if isinstance(info.get("tempoBpm"), (int, float)) and info["tempoBpm"] > 0:
+        if _ok(info.get("tempoBpm"), 1.0, 999.0):
             bpm = float(info["tempoBpm"])
         ts = info.get("timeSignature")
-        if isinstance(ts, dict) and isinstance(ts.get("numerator"), (int, float)) and ts["numerator"] > 0:
+        if isinstance(ts, dict) and _ok(ts.get("numerator"), 1, 64):
             bpb = float(ts["numerator"])
     except Exception:
         pass
@@ -707,7 +714,7 @@ def render_and_measure(body: dict[str, Any] | None, engine: Any = None) -> tuple
                 metrics = measure_wav_file(out_wav, start_sec=start_s, end_sec=end_s)
             else:
                 metrics = measure_wav_file(out_wav, start_sec=0.0, end_sec=end_s - start_s)
-        except (ValueError, dsp.AudioReadError, OSError) as e:
+        except (ValueError, dsp.AudioReadError, OSError, RuntimeError) as e:    # RuntimeError: a damaged bounce
             return 400, {"ok": False, "error": str(e)}
 
         return 200, {

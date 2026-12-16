@@ -15,11 +15,16 @@
   function ensure() {
     if (!S.session) return [];
     if (!Array.isArray(S.session.locators)) S.session.locators = [];
+    /* a session file with an empty slot or a locator without a usable beat would crash every sort and draw */
+    if (S.session.locators.some((l) => !l || typeof l !== 'object' || !Number.isFinite(Number(l.beat)))) {
+      S.session.locators = S.session.locators.filter((l) => l && typeof l === 'object');
+      S.session.locators.forEach((l) => { const b = Number(l.beat); l.beat = Number.isFinite(b) ? Math.max(0, b) : 0; });
+    }
     return S.session.locators;
   }
 
   function sortLocators(list) {
-    list.sort((a, b) => (a.beat - b.beat) || String(a.id).localeCompare(String(b.id)));
+    list.sort((a, b) => ((Number(a.beat) || 0) - (Number(b.beat) || 0)) || String(a.id).localeCompare(String(b.id)));
     return list;
   }
 
@@ -32,12 +37,18 @@
   }
 
   function beatToBarBeat(totalBeat) {
+    /* totalBeat counts quarter notes; the bar/beat the engine wants counts the signature's own beats
+       (6/8: a bar is 3 quarter notes long and holds 6 eighth-note beats) */
     const sig = (S.session && (S.session.sig || S.session.meter || S.session.timeSig)) || [4, 4];
-    const bpb = (Array.isArray(sig) && Number(sig[0]) > 0) ? Number(sig[0]) : 4;
+    let num = Array.isArray(sig) ? Number(sig[0]) : 4;
+    let den = Array.isArray(sig) ? Number(sig[1]) : 4;
+    if (!(Number.isFinite(num) && num > 0)) num = 4;
+    if (!(Number.isFinite(den) && den > 0)) den = 4;
+    const bpbQ = (num * 4) / den;
     const b = Math.max(0, Number(totalBeat) || 0);
-    let bar = Math.floor(b / bpb) + 1;
-    let beat = Math.round(((b - (bar - 1) * bpb) + 1) * 10000) / 10000;
-    if (beat >= bpb + 1) { bar += 1; beat = 1; }
+    let bar = Math.floor(b / bpbQ + 1e-9) + 1;
+    let beat = Math.round((Math.max(0, b - (bar - 1) * bpbQ) * (den / 4) + 1) * 10000) / 10000;
+    if (beat >= num + 1) { bar += 1; beat = 1; }
     if (beat < 1) beat = 1;
     return { bar, beat };
   }
@@ -220,20 +231,20 @@
         if (idx >= 0) list[idx] = copy;
         else list.push(copy);
         sortLocators(list);
-        if (Array.isArray(op._removedSections) && op._removedSections.length) {
+        if (S.session && Array.isArray(op._removedSections) && op._removedSections.length) {
           if (!Array.isArray(S.session.sections)) S.session.sections = [];
           for (const sec of op._removedSections) {
             if (!S.session.sections.some((x) => x.name === sec.name && Math.abs(x.start - sec.start) <= 1e-4)) {
               S.session.sections.push(Object.assign({}, sec));
             }
           }
-          S.session.sections.sort((a, b) => a.start - b.start);
+          S.session.sections.sort((a, b) => (Number(a && a.start) || 0) - (Number(b && b.start) || 0));
         }
       } else {
         const removedLoc = idx >= 0 ? list[idx] : (op.before || { id: op.key });
         if (idx >= 0) list.splice(idx, 1);
         if (S.session && Array.isArray(S.session.sections) && removedLoc) {
-          const goneSecs = S.session.sections.filter((sec) => matchesSectionForLocator(sec, removedLoc));
+          const goneSecs = S.session.sections.filter((sec) => sec && matchesSectionForLocator(sec, removedLoc));
           if (goneSecs.length) {
             op._removedSections = goneSecs.map((sec) => Object.assign({}, sec));
             S.session.sections = S.session.sections.filter((sec) => !matchesSectionForLocator(sec, removedLoc));
@@ -253,7 +264,7 @@
     const prev = locMenu._prev;
     locMenu.remove();
     locMenu = null;
-    if (prev && prev.focus) prev.focus();
+    if (prev && prev.isConnected !== false && prev.focus) { try { prev.focus(); } catch (_) {} }
   }
 
   function openMenu(loc, x, y) {
@@ -267,7 +278,8 @@
         const ans = typeof HX.promptDialog === 'function'
           ? await HX.promptDialog({ title: 'Rename Locator', label: 'Locator name:', value: loc.name, confirmLabel: 'Rename' })
           : (typeof prompt === 'function' ? prompt('Rename locator:', loc.name) : null);
-        if (ans != null && ans.trim() && ans.trim() !== loc.name) L.rename(loc.id, ans.trim());
+        const nm = ans != null ? String(ans).trim() : '';
+        if (nm && nm !== loc.name) L.rename(loc.id, nm);
       } },
       { label: 'Delete', run: () => L.remove(loc.id) },
     ];
@@ -379,7 +391,9 @@
       if (idx < 0 || !S.session) return null;
       const start = list[idx].beat;
       const next = list[idx + 1];
-      const fallbackEnd = Math.max(start + 4, (S.session.lengthBeats || (start + 16)));
+      /* a missing or broken song length must not make a NaN loop */
+      const songLen = Number(S.session.lengthBeats);
+      const fallbackEnd = Math.max(start + 4, Number.isFinite(songLen) && songLen > 0 ? songLen : start + 16);
       const end = next && next.beat > start + EPS ? next.beat : fallbackEnd;
       if (end <= start + EPS) return null;
       if (!S.session.loop) S.session.loop = { on: true, start, end };
@@ -405,7 +419,7 @@
       const w = container.clientWidth || 1600;
       for (const loc of list) {
         const r = flagRect(loc, X, topOvw);
-        if (r.x < -120 || r.x > w + 20) continue;
+        if (!Number.isFinite(r.x) || r.x < -120 || r.x > w + 20) continue;
         const btn = h('button.locator-flag', {
           type: 'button',
           'data-locator-id': loc.id,
@@ -450,7 +464,7 @@
       ctx.textBaseline = 'middle';
       for (const loc of list) {
         const x = Math.round(X(loc.beat)) + 0.5;
-        if (x < -110 || x > w + 12) continue;
+        if (!Number.isFinite(x) || x < -110 || x > w + 12) continue;
         const y0 = topOvw + 2;
         const yMid = y0 + FLAG_H / 2;
         // Ableton-style triangular locator flag pointing right

@@ -98,11 +98,22 @@
   }
 
   function playChord(midiNotes) {
+    if (!Array.isArray(midiNotes) || !midiNotes.length) return;
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
-    if (!HX._sharedAudioCtx || HX._sharedAudioCtx.state === 'closed') HX._sharedAudioCtx = new Ctx();
+    if (!HX._sharedAudioCtx || HX._sharedAudioCtx.state === 'closed') {
+      /* share the page's one context when there is one: older Safari allows only a few at a time */
+      const shared = window.__hxSharedAudioCtx;
+      if (shared && shared.state !== 'closed') HX._sharedAudioCtx = shared;
+      else {
+        try { HX._sharedAudioCtx = new Ctx(); } catch (_) { HX._sharedAudioCtx = null; return; }
+      }
+    }
     const ctx = HX._sharedAudioCtx;
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    /* Safari says "interrupted" (not "suspended") after a call or sleep took the sound device: resume both */
+    if (ctx.state !== 'running' && typeof ctx.resume === 'function') {
+      try { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+    }
     const now = ctx.currentTime;
     const master = ctx.createGain();
     master.gain.setValueAtTime(0.0001, now);
@@ -110,6 +121,7 @@
     master.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
     master.connect(ctx.destination);
     midiNotes.forEach((m) => {
+      if (!Number.isFinite(Number(m))) return;
       const osc = ctx.createOscillator();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(440 * Math.pow(2, (m - 69) / 12), now);
@@ -270,16 +282,25 @@
     return drawer;
   }
 
+  let returnFocus = null;
   function open() {
+    if (!h) return;   /* HX.h not loaded: there is nothing to build the panel with */
     buildDrawer();
     renderWheel();
+    if (!state.open) returnFocus = document.activeElement;
     state.open = true;
     drawer.hidden = false;
   }
 
   function close() {
     state.open = false;
-    if (drawer) drawer.hidden = true;
+    if (!drawer) return;
+    const hadFocus = drawer.contains(document.activeElement);
+    drawer.hidden = true;
+    /* the focus was in the hidden panel: give it back to where it came from, not to the page body */
+    const back = returnFocus;
+    returnFocus = null;
+    if (hadFocus && back && back.isConnected && typeof back.focus === 'function') { try { back.focus(); } catch (_) {} }
   }
 
   function toggle() {

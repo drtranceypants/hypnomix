@@ -93,8 +93,9 @@
   border-color: var(--ok, #22c55e);
   color: #062111;
 }
+:root[data-theme="paper"] .hx-seq-btn.is-play { color: #ffffff; }   /* paper --ok is a dark olive: white ink reads 5.9:1 */
 .hx-seq-btn.is-primary {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   border-color: var(--acc);
   color: var(--acc-ink, #121212);
 }
@@ -152,7 +153,7 @@
   cursor: pointer;
 }
 .hx-seq-mini.on {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   border-color: var(--acc);
   color: var(--acc-ink, #121212);
 }

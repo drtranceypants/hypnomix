@@ -47,7 +47,7 @@
   border-radius: 4px;
   background: var(--bg3);
   border: 1px solid var(--line2);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
 }
 .hx-ss-spacer { flex: 1 1 auto; }
 
@@ -132,7 +132,7 @@
   cursor: pointer;
 }
 .hx-ss-btn.is-primary {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   border-color: var(--acc);
   color: var(--acc-ink, #121212);
 }

@@ -124,11 +124,13 @@
   };
 
   R.freeDiskSeconds = function (freeBytes, armedCount, sampleRate) {
-    if (freeBytes == null || freeBytes < 0) return null;
+    const free = Number(freeBytes);
+    if (freeBytes == null || !Number.isFinite(free) || free < 0) return null;
     const ch = Math.max(1, armedCount || 1);
-    const sr = sampleRate || (S.session && S.session.sampleRate) || 48000;
+    const srIn = Number(sampleRate || (S.session && S.session.sampleRate));
+    const sr = Number.isFinite(srIn) && srIn > 0 ? srIn : 48000;
     const bytesPerSec = ch * sr * 4; // takes are 32-bit float WAV (4 bytes per sample) until the engine applies Bit Depth
-    return Math.floor(freeBytes / bytesPerSec);
+    return Math.floor(free / bytesPerSec);
   };
 
   R.fmtDuration = function (sec) {
@@ -145,7 +147,7 @@
     if (!HX.api || !HX.api.inApp) return;
     try {
       const d = await HX.api.get('/api/diskcare/state');
-      if (d && typeof d.free === 'number') R.diskFreeBytes = d.free;
+      if (d && typeof d.free === 'number' && Number.isFinite(d.free)) R.diskFreeBytes = d.free;
     } catch (e) {}
   }
 
@@ -192,14 +194,21 @@
     return res;
   };
 
+  /* a track with no meter yet (just created, engine not polled) reads as silence instead of throwing */
+  const meterOf = (t) => {
+    const m = (t && t.meter) || {};
+    const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : -120);
+    return { pk: num(m.pk), l: num(m.l), r: num(m.r), clip: !!m.clip };
+  };
   R.checkTrackLevel = function (trackId, overrideStats) {
     const t = HX.track(trackId);
     if (!t) return '';
+    const m = meterOf(t);
     const stats = overrideStats || {
-      peak: Math.max(t.meter.pk, t.meter.l, t.meter.r),
-      clips: t.meter.clip ? 1 : 0,
-      floor: Math.min(t.meter.l, t.meter.r, -65),
-      loud: Math.max(t.meter.l, t.meter.r),
+      peak: Math.max(m.pk, m.l, m.r),
+      clips: m.clip ? 1 : 0,
+      floor: Math.min(m.l, m.r, -65),
+      loud: Math.max(m.l, m.r),
     };
     const msg = R.soundcheckAdvice(stats);
     R.advice[trackId] = msg;
@@ -247,15 +256,26 @@
       HX.locate && HX.locate(0);
       HX.play && HX.play(0);
     } else {
-      if (T.playing && HX.stop) await HX.stop();
+      if (T.playing && HX.stop) { try { await HX.stop(); } catch (e) {} }
+      /* restore every track it can, then always leave the mode: a failure (engine gone) must not keep the
+         button stuck on; the toast names the tracks whose monitoring still needs a look */
+      const failed = [];
       for (const id of Object.keys(R.vscSaved)) {
         const prev = R.vscSaved[id];
-        await callTool('track_set_monitoring', { track_id: id, mode: prev });
         const t = HX.track(id);
+        try {
+          await callTool('track_set_monitoring', { track_id: id, mode: prev });
+        } catch (e) {
+          failed.push((t && t.name) || id);
+        }
         if (t) t.monitor = prev;
       }
       R.vscSaved = {};
       R.vscOn = false;
+      if (failed.length && HX.toast) {
+        HX.toast('Virtual soundcheck off, but monitoring could not be restored on ' + failed.join(', ') +
+          ': check those tracks\u2019 monitoring in the Mixer.', 5000);
+      }
     }
     render();
     return R.vscOn;
@@ -444,7 +464,8 @@
     } else {
       armedTracks.forEach((t) => {
         const cv = h('canvas.rec-meter');
-        const pk = h('div.rec-pk', null, t.meter.pk < -70 ? '-∞' : t.meter.pk.toFixed(1));
+        const mPk = meterOf(t).pk;
+        const pk = h('div.rec-pk', null, mPk < -70 ? '-∞' : mPk.toFixed(1));
         const clipped = !!R.clipLatch[t.id];
         const clipBtn = h('button.rec-clip' + (clipped ? '.on' : ''), {
           type: 'button', 'aria-label': 'Clear clip on ' + t.name,
@@ -509,7 +530,14 @@
       render();
     }
   });
-  HX.on('session', () => root && render());
+  HX.on('session', () => {
+    const ids = new Set(((S.session && S.session.tracks) || []).filter(Boolean).map((t) => String(t.id)));
+    const keep = (obj) => { Object.keys(obj).forEach((k) => { if (!ids.has(k)) delete obj[k]; }); };
+    keep(R.clipLatch); keep(R.advice); keep(R.checking);
+    if (R.vscOn && Object.keys(R.vscSaved).some((id) => !ids.has(id))) { R.vscOn = false; R.vscSaved = {}; }
+    if (R.wasRecording && !(T.playing && T.rec)) { R.wasRecording = false; R.recStartMs = 0; }
+    if (root) render();
+  });
   HX.on('param', (op) => { if (root && (op.param === 'arm' || op.param === 'monitor')) render(); });
   HX.on('cue-monitor', () => { if (root) render(); });
   HX.on('low-latency', () => { if (root) render(); });
@@ -520,10 +548,11 @@
     updateClock(beat, now);
     for (const id in bridgeRefs) {
       const r = bridgeRefs[id], t = HX.track(id);
-      if (!t) continue;
-      if (t.meter.clip || t.meter.pk > -0.1) R.clipLatch[id] = true;
+      if (!t || !t.meter) continue;
+      const m = meterOf(t);
+      if (m.clip || m.pk > -0.1) R.clipLatch[id] = true;
       r.clipBtn.classList.toggle('on', !!R.clipLatch[id]);
-      const pk = t.meter.pk;
+      const pk = m.pk;
       const txt = pk < -70 ? '-∞' : (pk > 0 ? '+' : '') + pk.toFixed(1);
       if (r.pk.textContent !== txt) r.pk.textContent = txt;
       const cv = r.cv, w = cv.clientWidth, hh = cv.clientHeight;

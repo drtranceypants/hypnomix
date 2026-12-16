@@ -382,6 +382,7 @@
     trackOverridesOpen: false,
     abCompare: null,
     userToggledMixMaster: false,
+    remixCopies: [],   // { trackId, start, len } of every original clip an earlier pass copied to its remix's first bar
   };
 
   const TRACK_OVERRIDE_OPTIONS = [
@@ -587,9 +588,96 @@
     return /^R\d+\s*[·\-]/i.test(String(tr.name || ''));
   }
 
-  /* the end of the original song (not counting remix tracks), in beats */
+  /* ── what earlier Remix Mode passes left on the song's own tracks ──
+     "Keep original tracks editable" copies the song's clips onto their own tracks at the remix's first bar. Read
+     back from the engine a copy looks like any other clip (no flag, and its track keeps its name), so it is told
+     apart by where it sits: exactly as far after an earlier remix's first bar as a clip of the same length sits
+     after bar 1 on the same track. An earlier remix's first bar is known from this page's own list, and after a
+     reload from the "R2 · …" section markers and tracks that every remix adds. */
+  const REMIX_NAME_RX = /^R(\d+)\s*[·\-]/i;
+  const COPY_TOL = 0.06;   // beats: a copy is placed by bar and beat to 1/100 of a beat
+  function remixVersionOf(name) {
+    const m = REMIX_NAME_RX.exec(String(name || ''));
+    return m ? Number(m[1]) : 0;
+  }
+  /* the highest remix number the session already holds (its tracks and markers), so numbers go on after a reload */
+  function highestRemixVersionInSession() {
+    const sess = getSession();
+    let top = 0;
+    getSessionTracks().forEach((tr) => { if (tr) top = Math.max(top, Number(tr.generatedRemixVersion) || 0, remixVersionOf(tr.name)); });
+    [sess.markers, sess.sections, sess.locators].forEach((list) => {
+      if (Array.isArray(list)) list.forEach((mk) => { if (mk) top = Math.max(top, remixVersionOf(mk.name)); });
+    });
+    return top;
+  }
+  /* the beats where earlier remixes start (never beat 0: a remix laid over bar 1 copies nothing), earliest first */
+  function previousRemixStartBeats() {
+    const sess = getSession();
+    const out = [];
+    const add = (b) => {
+      const v = Number(b);
+      if (Number.isFinite(v) && v > COPY_TOL && !out.some((x) => Math.abs(x - v) <= COPY_TOL)) out.push(v);
+    };
+    (state.history || []).forEach((it) => {
+      if (it && it.placementMode === 'append_after' && Number(it.startBar) > 1) add(sessionBarToBeat(it.startBar));
+    });
+    const first = new Map();   // 'm2' / 't2' → the earliest marker / clip of Remix #2
+    const seen = (key, beat) => {
+      const v = Number(beat);
+      if (Number.isFinite(v) && (!first.has(key) || v < first.get(key))) first.set(key, v);
+    };
+    [sess.markers, sess.sections, sess.locators].forEach((list) => {
+      if (!Array.isArray(list)) return;
+      list.forEach((mk) => {
+        const ver = mk ? remixVersionOf(mk.name) : 0;
+        if (ver) seen('m' + ver, mk.beat != null ? mk.beat : mk.start);
+      });
+    });
+    getSessionTracks().forEach((tr) => {
+      if (!tr || !isGeneratedTrack(tr)) return;
+      const ver = Number(tr.generatedRemixVersion) || remixVersionOf(tr.name);
+      (Array.isArray(tr.clips) ? tr.clips : []).forEach((cl) => { if (cl) seen('t' + ver, Number(cl.start) || 0); });
+    });
+    first.forEach(add);
+    return out.sort((a, b) => a - b);
+  }
+  const clipSourceOf = (cl) => String((cl && (cl.sourcePath || cl.filePath || cl.source)) || '').trim();
+  /* → (track, clip) => true when the clip is a copy an earlier remix pass placed (or a generated clip) */
+  function remixCopyTest() {
+    const starts = previousRemixStartBeats();
+    const placed = Array.isArray(state.remixCopies) ? state.remixCopies : [];
+    return function (tr, cl) {
+      if (!cl) return false;
+      if (cl.generated || cl.remixCopy) return true;
+      const at = Number(cl.start) || 0, len = Number(cl.len) || 0;
+      const tid = tr && tr.id != null ? String(tr.id) : '';
+      for (let i = 0; i < placed.length; i++) {
+        const pc = placed[i];
+        if (pc.trackId === tid && Math.abs(pc.start - at) <= COPY_TOL && Math.abs(pc.len - len) <= COPY_TOL) return true;
+      }
+      if (!starts.length || at < starts[0] - COPY_TOL) return false;
+      const src = clipSourceOf(cl);
+      const clips = Array.isArray(tr && tr.clips) ? tr.clips : [];
+      for (let si = 0; si < starts.length; si++) {
+        const want = at - starts[si];
+        if (want < -COPY_TOL) break;
+        for (let oi = 0; oi < clips.length; oi++) {
+          const o = clips[oi];
+          if (!o || o === cl || o.generated) continue;
+          if (Math.abs((Number(o.start) || 0) - want) > COPY_TOL || Math.abs((Number(o.len) || 0) - len) > COPY_TOL) continue;
+          const os = clipSourceOf(o);
+          if (src && os && src !== os) continue;
+          return true;
+        }
+      }
+      return false;
+    };
+  }
+
+  /* the end of the original song (not counting remix tracks, nor the copies earlier remixes placed), in beats */
   function computeSongEndBeat() {
     const tracks = getSessionTracks();
+    const isCopy = remixCopyTest();
     let maxBeat = 0;
     for (let i = 0; i < tracks.length; i++) {
       const tr = tracks[i];
@@ -597,7 +685,7 @@
       const clips = Array.isArray(tr.clips) ? tr.clips : [];
       for (let c = 0; c < clips.length; c++) {
         const cl = clips[c];
-        if (!cl || cl.generated) continue;
+        if (!cl || isCopy(tr, cl)) continue;
         const end = (Number(cl.start) || 0) + (Number(cl.len) || 0);
         if (end > maxBeat) maxBeat = end;
       }
@@ -668,25 +756,27 @@
     const seen = new Set();
     const locked = new Set(state.prefs.untouched_track_ids.map(String));
     const canQuery = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
+    const isCopy = remixCopyTest();
     let regionQueries = 0;
 
     for (let ti = 0; ti < tracks.length; ti++) {
       const tr = tracks[ti];
       if (!tr || tr.isMaster || tr.isReturn || tr.mute) continue;
       if (locked.has(String(tr.id))) continue;
-      const tType = String(tr.type || '').toLowerCase();
+      const tType = String(tr.type || tr.kind || '').toLowerCase();   // a track read from the engine says its kind
       if (tType === 'midi' || tType === 'bus' || tType === 'master' || tType === 'return') continue;
       const name = String(tr.name || '');
-      if (/^R\d+\s*[·\-]/i.test(name)) continue;
+      if (isGeneratedTrack(tr)) continue;
 
       const isVocal = VOCAL_RX.test(name);
       const isDrum = !isVocal && DRUM_RX.test(name);
       const bucket = isVocal ? vocal_paths : (isDrum ? drum_paths : harmonic_paths);
       const clips = Array.isArray(tr.clips) ? tr.clips : [];
 
-      for (let ci = 0; ci < clips.length && ci < 2; ci++) {
-        const cl = clips[ci];
-        if (!cl || cl.generated) continue;
+      /* the song's own first two clips of the track: a copy an earlier remix placed is not a source again */
+      const own = clips.filter((cl) => cl && !isCopy(tr, cl));
+      for (let ci = 0; ci < own.length && ci < 2; ci++) {
+        const cl = own[ci];
         let path = String(cl.sourcePath || cl.filePath || cl.source || '').trim();
         if ((!path || !/[\\/]/.test(path)) && canQuery && cl.id != null && regionQueries < 28) {
           regionQueries += 1;
@@ -1146,14 +1236,26 @@
       M && typeof M.call === 'function' &&
       toolsList.includes('region_copy_to_bbt')
     ) {
-      const origTracks = getSessionTracks().filter((tr) => tr && !tr.isMaster && !tr.isReturn && !tr.mute && !/^R\d+\s*[·\-]/i.test(String(tr.name || '')));
+      const origTracks = getSessionTracks().filter((tr) => tr && !tr.isMaster && !tr.isReturn && !tr.mute && !isGeneratedTrack(tr));
+      const isCopy = remixCopyTest();
+      /* decided for every clip before the first copy is made: the copies of this pass must not change the answer */
+      const toCopy = [];
+      for (let ti = 0; ti < origTracks.length; ti++) {
+        const clips = Array.isArray(origTracks[ti].clips) ? origTracks[ti].clips : [];
+        for (let ci = 0; ci < clips.length; ci++) {
+          const cl = clips[ci];
+          if (!cl || !cl.id || cl.muted || isCopy(origTracks[ti], cl)) continue;
+          toCopy.push(cl);
+        }
+      }
+      const copySet = new Set(toCopy);
       let copiedCount = 0;
       for (let ti = 0; ti < origTracks.length; ti++) {
         const tr = origTracks[ti];
         const clips = Array.isArray(tr.clips) ? tr.clips : [];
         for (let ci = 0; ci < clips.length; ci++) {
           const cl = clips[ci];
-          if (!cl || !cl.id || cl.muted || cl.generated) continue;
+          if (!copySet.has(cl)) continue;
           const clStart = Number(cl.start) || 0;
           // Only copy original song clips (never re-copy clips from earlier Remix #1/#2 variations!)
           if (clStart >= origSongEndBeat - 0.01) continue;
@@ -1169,6 +1271,7 @@
               beat: origBeat,
             });
             copiedCount += 1;
+            state.remixCopies.push({ trackId: String(tr.id), start: startBeat + clStart, len: Number(cl.len) || 0 });
           } catch (_) {}
         }
       }
@@ -1402,7 +1505,9 @@
 
   async function generateAndAddRemix() {
     if (state.busy) return;
-    const version = state.nextVersion;
+    /* a reloaded page starts counting at 1 again: go on after the remixes the session already holds, so two
+       remixes never share "R1 · …" names (tracks are found by name, and markers say where each remix starts) */
+    const version = Math.max(Number(state.nextVersion) || 1, highestRemixVersionInSession() + 1);
     const startBar = state.prefs.placement_mode === 'append_after' ? computeNextAppendStartBar() : 1;
     state.busy = true;
     state.busyText = 'Generating Remix #' + version + ' (keeping all vocal harmonies intact)…';
@@ -1619,6 +1724,7 @@
   function render() {
     if (!state.host || !state.mounted) return;
     const sess = getSession();
+    state.nextVersion = Math.max(Number(state.nextVersion) || 1, highestRemixVersionInSession() + 1);   // the button names the number the next remix gets
     const bpm = Math.round(Number(sess.tempo) || 120);
     const songBars = computeSongSessionBars();
     const nextStartBar = computeNextAppendStartBar();

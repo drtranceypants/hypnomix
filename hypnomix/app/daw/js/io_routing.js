@@ -279,7 +279,7 @@
       const addBus = (b, prefix) => {
         if (!b || b.id === (t && t.id) || b.isMaster || seen.has(b.id)) return;
         seen.add(b.id);
-        opts.push({ value: 'bus:' + b.id, label: (prefix ? prefix + ' ' : '') + b.name });
+        opts.push({ value: 'bus:' + b.id, label: (prefix ? prefix + ' ' : '') + (b.name || b.id) });
       };
       // Group buses (if HX.groups is present)
       if (HX.groups) {
@@ -455,34 +455,45 @@
     const connected = !!(HX.mcp && HX.mcp.connected && t.real);
 
     if (nextTo !== prevTo) {
+      /* a refused connect/disconnect used to be swallowed: the strip then showed a route the engine never made */
+      let routeErr = null;
+      const noteRouteErr = (tool) => (e) => {
+        if (!routeErr) routeErr = (e && e.message) || String(e || tool + ' failed');
+        if (HX.log) HX.log('err', 'io_routing ' + tool + ' · ' + ((e && e.message) || e));
+      };
       if (nextTo === 'sends-only') {
         const oldPorts = targetPortsFor(prevTo) || targetPortsFor('master');
-        if (connected && HX.mcp.has('route_disconnect_output')) {
+        if (connected && hasTool('route_disconnect_output')) {
           for (let ch = 0; ch < 2; ch++) {
             await HX.mcp.call('route_disconnect_output', {
               route_id: t.id,
               channel: ch,
               port: oldPorts[ch],
-            }).catch(() => {});
+            }).catch(noteRouteErr('route_disconnect_output'));
           }
+        } else if (connected && t.real) {
+          routeErr = 'this engine has no route_disconnect_output';
         } else if (HX.log) {
           HX.log('mock', 'route_disconnect_output ' + JSON.stringify({ route_id: t.id, target: 'sends-only' }));
         }
       } else {
         const ports = targetPortsFor(nextTo);
-        if (ports && connected && HX.mcp.has('route_connect_output')) {
+        if (ports && connected && hasTool('route_connect_output')) {
           for (let ch = 0; ch < 2; ch++) {
             await HX.mcp.call('route_connect_output', {
               route_id: t.id,
               channel: ch,
               port: ports[ch],
               exclusive: true,
-            }).catch(() => {});
+            }).catch(noteRouteErr('route_connect_output'));
           }
+        } else if (ports && connected && t.real) {
+          routeErr = 'this engine has no route_connect_output';
         } else if (HX.log) {
           HX.log('mock', 'route_connect_output ' + JSON.stringify({ route_id: t.id, target: nextTo, ports }));
         }
       }
+      if (routeErr && HX.toast) HX.toast('Audio To routing failed for ' + (t.name || t.id) + ': ' + routeErr, 3600);
     }
 
     const prevFrom = (before && before.audioFrom) || 'default';
@@ -901,7 +912,14 @@
     const after = Object.assign({}, before, nextPatch);
     if (JSON.stringify(before) === JSON.stringify(after)) return Promise.resolve();
     const desc = label || (t.name + ' I/O routing');
-    return HX.commit(desc, [{ trackId: t.id, param: 'ioRouting', before, after }]);
+    return Promise.resolve()
+      .then(() => HX.commit(desc, [{ trackId: t.id, param: 'ioRouting', before, after }]))
+      .catch((e) => {
+        if (HX.log) HX.log('err', 'io_routing ' + desc + ' · ' + ((e && e.message) || e));
+        if (HX.toast) HX.toast('Routing change failed: ' + ((e && e.message) || e), 3600);
+        HX.emit('io-routing', t);   /* redraw so the selects show the routing the track really has */
+        return false;
+      });
   };
 
   /* ── UI helpers for Mixer view ── */

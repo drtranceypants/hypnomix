@@ -28,11 +28,10 @@ Usage:
     --out       the report folder (default hypnomix-out/compare/<old> vs <new>; refuses if it holds a report)
     --bpm       the song's tempo, if the section finder gets it wrong (see `hypnomix sections`)
 """
-import argparse, json, sys, tempfile, warnings
+import argparse, json, sys, warnings
 from pathlib import Path
 
 import numpy as np
-import soundfile as sf
 
 from hypnomix.core import dsp, paths
 from hypnomix.ears import match
@@ -243,10 +242,9 @@ def sections_of(y, sr, bpm):
     note = None
     try:
         from hypnomix.ears import sections as S
-        with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
-            p = Path(td) / "a.wav"
-            sf.write(str(p), y.astype(np.float32), sr, subtype="FLOAT")
-            r = S.analyse(p, bpm)
+        # the aligned song is handed over in memory: writing it to a temporary WAV and reading it back cost a full-song
+        # write, a full-song read and a float64 copy (float32 here is what that WAV held, so the result is the same)
+        r = S.analyse("aligned.wav", bpm, audio=(y.astype(np.float32), sr))
         secs = [dict(start=s["start"], end=s["end"], label=s["label"], role=s.get("role", ""), repeat=s["repeat"])
                 for s in r["sections"] if s["end"] - s["start"] >= 1.0]
         if len(secs) >= 2:

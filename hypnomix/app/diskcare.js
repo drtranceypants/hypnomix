@@ -18,49 +18,61 @@ const css = `
 const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
 const btn = document.createElement('button'); btn.id = 'dc'; btn.title = 'Disk care: clears old renders and caches';
-const live = document.getElementById('live'); live.parentNode.insertBefore(btn, live);
+const head = document.querySelector('header');
+const live = document.getElementById('live');
+if (live && live.parentNode) live.parentNode.insertBefore(btn, live); else (head || document.body).appendChild(btn);
 const ban = document.createElement('div'); ban.id = 'dcban';
-document.querySelector('header').after(ban);
+if (head) head.after(ban); else document.body.prepend(ban);
 
 const RULE = { cache: 'Render cache', temp: "HypnoMix's own temporary folders (hypnomix-render-…) left by a stopped command", scans: 'Audio in old scans (A/B clips, renders)', out: 'Audio in hypnomix-out',
   crashes: 'Crash records beyond the newest 20',
   bounces: 'Old master bounces', store: 'Store leftovers (old downloads, kept installers, replaced plug-ins)', wavs: 'Old WAVs on Desktop / Downloads (moved to holding)', holding: 'Holding area, past 14 days' };
-const gb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(0) + ' MB';
-let D = null, P = null, later = false;
+const gb = v => { const n = Number(v) || 0; return n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(0) + ' MB'; };
+const arr = v => (Array.isArray(v) ? v : []);
+const num = v => Number(v) || 0;
+let D = null, P = null, later = false, loading = null;
 
-async function load() {
-  try { D = await get('/api/diskcare/state'); } catch (e) { return; }
-  draw();
+// An answer that is not an object (an empty reply, a proxy page) leaves the last good state on screen.
+const state = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+function load() {
+  if (loading) return loading;                     // one ask at a time
+  loading = (async () => {
+    try { const r = state(await get('/api/diskcare/state', 30000)); if (r) { D = r; draw(); } } catch (e) { /* next time */ }
+  })();
+  loading.then(() => { loading = null; });
+  return loading;
 }
 
 function draw() {
   if (!D) return;
-  btn.textContent = gb(D.free) + ' free';
-  btn.classList.toggle('low', D.level !== 'ok');
-  const show = D.level !== 'ok' && !later;
+  // "low" only when the server says so: a state with no level (an older server, a partial answer) is not an alarm
+  const low = typeof D.level === 'string' && D.level !== 'ok';
+  btn.textContent = D.free != null ? gb(D.free) + ' free' : 'Disk care';
+  btn.classList.toggle('low', low);
+  const show = low && !later;
   ban.classList.toggle('on', show);
   if (show) {
     const L = D.last;
     ban.innerHTML = `<b>The disk is nearly full: ${gb(D.free)} free.</b>
-      <span class="small">${L && Date.now() / 1000 - L.when < 3600 ? `HypnoMix just freed ${gb(L.freed)}.` : 'HypnoMix can clear its old renders and caches.'}</span>
+      <span class="small">${L && num(L.when) && Date.now() / 1000 - num(L.when) < 3600 ? `HypnoMix just freed ${gb(L.freed)}.` : 'HypnoMix can clear its old renders and caches.'}</span>
       <button class="go" data-dc="pop">See what can go</button><button class="alt" data-dc="later" style="background:transparent;border:1px solid var(--line);color:var(--mute)">Later</button>`;
   }
 }
 
 function planHtml(rules) {
   if (!rules || !rules.length) return '<div class="small" style="margin-top:8px">Nothing to clear right now.</div>';
-  return '<ul>' + rules.map(r => `<li><b>${esc(RULE[r.rule] || r.rule)}</b>: ${gb(r.bytes)}, ${r.count} item${r.count === 1 ? '' : 's'}
-    <div class="small">${r.top.slice(0, 3).map(t => `<code>${esc(t.path)}</code>`).join('<br>')}</div></li>`).join('') + '</ul>';
+  return '<ul>' + rules.filter(r => r && typeof r === 'object').map(r => `<li><b>${esc(RULE[r.rule] || r.rule || '')}</b>: ${gb(r.bytes)}, ${num(r.count)} item${num(r.count) === 1 ? '' : 's'}
+    <div class="small">${arr(r.top).slice(0, 3).map(t => `<code>${esc((t && t.path) || '')}</code>`).join('<br>')}</div></li>`).join('') + '</ul>';
 }
 
 // Older versions left their renders in the temp folder under random names. They can't be proven to be ours, so they are
 // listed here and removed only by this click.
 function leftHtml() {
   const L = D && D.leftovers;
-  if (!L || !L.count) return '';
-  return `<div id="dcold" style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"><b>Older versions left ${L.count} temporary folder${L.count === 1 ? '' : 's'}</b>: ${gb(L.bytes)}.
+  if (!L || !num(L.count) || !arr(L.paths).length) return '';      // nothing the click could clear: no button
+  return `<div id="dcold" style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"><b>Older versions left ${num(L.count)} temporary folder${L.count === 1 ? '' : 's'}</b>: ${gb(L.bytes)}.
     <div class="small">They hold only WAV files (or a small track-name list) and are a day or more old, so they look like renders HypnoMix made (devices, duck, cliplevel, tidy), but nothing proves it, so they are never removed on their own.</div>
-    <ul>${L.items.slice(0, 5).map(d => `<li><code>${esc(d.path)}</code> ${gb(d.bytes)}<div class="small">${d.wavs ? `${d.wavs} WAV file${d.wavs === 1 ? '' : 's'}: ${d.sample.map(esc).join(', ')}` : 'only a track-name list'}</div></li>`).join('')}</ul>
+    <ul>${arr(L.items).slice(0, 5).map(d => `<li><code>${esc((d && d.path) || '')}</code> ${gb(d && d.bytes)}<div class="small">${d && d.wavs ? `${num(d.wavs)} WAV file${d.wavs === 1 ? '' : 's'}: ${arr(d.sample).map(x => esc(String(x))).join(', ')}` : 'only a track-name list'}</div></li>`).join('')}</ul>
     ${L.count > 5 ? `<div class="small">…and ${L.count - 5} more.</div>` : ''}
     <div class="row"><button class="alt" id="dcoldgo">Clear ${L.count === 1 ? 'it' : 'them'} (${gb(L.bytes)})</button></div></div>`;
 }
@@ -68,7 +80,7 @@ function leftHtml() {
 function popup() {
   let p = document.getElementById('dcpop');
   if (p) { p.remove(); return; }
-  if (!D) { load(); return; }                     // still loading (the button is empty for a moment): nothing to show yet
+  if (!D) { load().then(() => { if (D && !document.getElementById('dcpop')) popup(); }); return; }   // still loading: open once it has come
   p = document.createElement('div'); p.id = 'dcpop';
   const L = D && D.last;
   p.innerHTML = `<b>Disk care</b>
@@ -76,7 +88,7 @@ function popup() {
     <label><input type="checkbox" id="dcauto" ${D.auto ? 'checked' : ''}> <span>Clean automatically: weekly, and straight away when the disk is nearly full</span></label>
     <label><input type="checkbox" id="dcwavs" ${D.wavs ? 'checked' : ''}> <span>Also old WAVs on the Desktop and in Downloads (30+ days, not used by a project, not named final or master). They're moved to a holding folder for 14 days first.</span></label>
     <div class="small" style="margin-top:10px">Also look for HypnoMix scans and hypnomix-out folders in (one folder per line):</div>
-    <textarea id="dcwatch" placeholder="~/Music/Projects">${esc((D.watch || []).join('\n'))}</textarea>
+    <textarea id="dcwatch" placeholder="~/Music/Projects">${esc(arr(D.watch).join('\n'))}</textarea>
     <div class="row"><button class="go" id="dcprev">Preview</button><button class="alt" id="dcrun">Clean now</button>
     ${D.holding && D.holding.batches ? `<button class="alt" id="dcback">Restore moved WAVs (${gb(D.holding.bytes)})</button>` : ''}<button class="alt" id="dcclose">Close</button></div>
     <div id="dcplan">${P ? planHtml(P.plan) : ''}</div>
@@ -88,52 +100,59 @@ function popup() {
   p.focus({preventScroll: true});                       // the keyboard goes into the popup; Escape or Close gives it back to the button
   p.querySelector('#dcclose').addEventListener('click', () => { p.remove(); btn.focus(); });
   const save = async body => {
-    try { D = await post('/api/diskcare/settings', body); draw(); }
-    catch (e) { alert(e.message); p.remove(); popup(); }       // a folder that can't be watched: say why, show the saved list
+    try { D = state(await post('/api/diskcare/settings', body)) || D; draw(); }
+    catch (e) { alert((e && e.message) || String(e)); if (p.isConnected) { p.remove(); popup(); } }   // a folder that can't be watched: say why, show the saved list
   };
+  // One action at a time: Clean now, Restore and Clear stay off until the answer comes (a double-click asked twice).
+  const acts = () => [...p.querySelectorAll('#dcprev,#dcrun,#dcback,#dcoldgo')];
+  const hold = on => acts().forEach(x => { x.disabled = on; });
+  const reopen = () => { if (p.isConnected) { p.remove(); popup(); } };
   p.querySelector('#dcauto').addEventListener('change', e => save({ auto: e.target.checked }));
   p.querySelector('#dcwavs').addEventListener('change', e => save({ wavs: e.target.checked }));
   p.querySelector('#dcwatch').addEventListener('change', e => save({ watch: e.target.value }));
   p.querySelector('#dcprev').addEventListener('click', async () => {
     const planEl = p.querySelector('#dcplan');
     planEl.innerHTML = '<div class="small" style="margin-top:8px">Looking…</div>';
+    hold(true);
     try {
-      P = await post('/api/diskcare/preview', {});
-      planEl.innerHTML = planHtml(P.plan) + (P.blocked && P.blocked.length
-        ? `<div class="small" style="margin-top:6px">Couldn't read: ${P.blocked.map(esc).join(', ')}. Allow HypnoMix in System Settings → Privacy &amp; Security → Files and Folders.</div>` : '');
+      P = state(await post('/api/diskcare/preview', {})) || {};
+      planEl.innerHTML = planHtml(arr(P.plan)) + (arr(P.blocked).length
+        ? `<div class="small" style="margin-top:6px">Couldn't read: ${arr(P.blocked).map(x => esc(String(x))).join(', ')}. Allow HypnoMix in System Settings (System Preferences on older macOS) → Privacy &amp; Security → Files and Folders.</div>` : '');
     } catch (e) {
-      planEl.innerHTML = `<div class="small" style="margin-top:8px;color:var(--hi)">${esc(e.message || 'Could not preview disk care.')}</div>`;
-    }
+      planEl.innerHTML = `<div class="small" style="margin-top:8px;color:var(--hi)">${esc((e && e.message) || 'Could not preview disk care.')}</div>`;
+    } finally { hold(false); }
   });
   p.querySelector('#dcrun').addEventListener('click', async () => {
     if (!confirm('Clear the old renders and caches now? Moved WAVs can be restored for 14 days; the rest is deleted.')) return;
     const btnRun = p.querySelector('#dcrun');
-    btnRun.textContent = 'Cleaning…';
+    btnRun.textContent = 'Cleaning…'; hold(true);
     try {
-      D = await post('/api/diskcare/run', {}); P = null; draw(); p.remove(); popup();
+      D = state(await post('/api/diskcare/run', {})) || D; P = null; draw(); reopen();
     } catch (e) {
-      btnRun.textContent = 'Clean now';
-      alert(e.message || 'Could not clean disk care.');
+      btnRun.textContent = 'Clean now'; hold(false);
+      alert((e && e.message) || 'Could not clean disk care.');
     }
   });
   const old = p.querySelector('#dcoldgo');
   if (old) old.addEventListener('click', async () => {
     const L = D.leftovers;
-    if (!confirm(`Delete these ${L.count} temporary folder${L.count === 1 ? '' : 's'} (${gb(L.bytes)})? They hold only WAV files or a track-name list, and cannot be restored.`)) return;
-    old.textContent = 'Clearing…';
+    if (!L || !confirm(`Delete these ${L.count} temporary folder${L.count === 1 ? '' : 's'} (${gb(L.bytes)})? They hold only WAV files or a track-name list, and cannot be restored.`)) return;
+    old.textContent = 'Clearing…'; hold(true);
     try {
-      D = await post('/api/diskcare/clear-old', { paths: L.paths }); draw(); p.remove(); popup();
+      D = state(await post('/api/diskcare/clear-old', { paths: arr(L.paths) })) || D; draw(); reopen();
     } catch (e) {
-      old.textContent = `Clear ${L.count === 1 ? 'it' : 'them'} (${gb(L.bytes)})`;
-      alert(e.message || 'Could not clear temporary folders.');
+      old.textContent = `Clear ${L.count === 1 ? 'it' : 'them'} (${gb(L.bytes)})`; hold(false);
+      alert((e && e.message) || 'Could not clear temporary folders.');
     }
   });
   const back = p.querySelector('#dcback');
   if (back) back.addEventListener('click', async () => {
+    hold(true);
     try {
-      D = await post('/api/diskcare/restore', {}); draw(); p.remove(); popup();
+      D = state(await post('/api/diskcare/restore', {})) || D; draw(); reopen();
     } catch (e) {
-      alert(e.message || 'Could not restore moved WAVs.');
+      hold(false);
+      alert((e && e.message) || 'Could not restore moved WAVs.');
     }
   });
 }
@@ -148,5 +167,6 @@ document.addEventListener('click', e => {
 });
 
 load();
-setInterval(load, 10 * 60e3);
+setInterval(() => { if (!document.hidden) load(); }, 10 * 60e3);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && D) load(); });   // back from a hidden tab: fresh numbers
 })();

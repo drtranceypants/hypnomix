@@ -344,6 +344,8 @@ def habit(prefs, f):
 def learn(scan_dir, path=None):
     sd = Path(scan_dir)
     dec = atomic.load_json(sd / "decisions.json", {}) or {}        # a cut-off file falls back to decisions.json.bak
+    if not isinstance(dec, dict):           # a list or a bare word: not decisions
+        dec = {}
     if not dec:
         if not (sd / "decisions.json").exists():
             sys.exit(f"no decisions.json in {sd}: record decisions with `hypnomix fix {sd} --decide ID=approve|skip|change`")
@@ -351,7 +353,9 @@ def learn(scan_dir, path=None):
             sys.exit(f"decisions.json in {sd} could not be read (the broken file is kept as decisions.json.corrupt); "
                      "nothing was counted")
         sys.exit(f"no decisions recorded yet in {sd}: nothing was counted")
-    findings = {f["id"]: f for f in (atomic.load_json(sd / "findings.json", {}) or {}).get("findings", [])}
+    fdoc = atomic.load_json(sd / "findings.json", {}) or {}
+    findings = {f["id"]: f for f in (fdoc.get("findings", []) if isinstance(fdoc, dict) else [])
+                if isinstance(f, dict) and "id" in f}
     prefs = load(path)
     seen = prefs.setdefault("learned_from", [])
     tag = str(sd.resolve())

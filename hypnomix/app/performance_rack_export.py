@@ -23,6 +23,21 @@ from pathlib import Path
 
 from hypnomix.app import entrancerdevice as ED
 
+
+def _write_whole(path, data):
+    """Bytes to `path` whole or not at all (a temporary file swapped in): Live never finds a cut-off rack or device."""
+    import os
+    from hypnomix.core.atomic import replace
+    p = Path(path)
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        replace(tmp, p)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return p
+
 RACK_NAME = "HypnoMix Performance Rack"
 RACK_FILE = f"{RACK_NAME}.adg"
 ENTRANCER_RACK_NAME = "HypnoMix Entrancer Rack"
@@ -903,10 +918,10 @@ def install_performance_rack(user_lib_dir=None, amxd_template=None):
     sub_dir.mkdir(parents=True, exist_ok=True)
 
     adg_path = adg_dir / RACK_FILE
-    adg_path.write_bytes(build_performance_rack_adg(RACK_NAME))
+    _write_whole(adg_path, build_performance_rack_adg(RACK_NAME))
 
     entrancer_adg_path = adg_dir / ENTRANCER_RACK_FILE
-    entrancer_adg_path.write_bytes(build_performance_rack_adg(ENTRANCER_RACK_NAME))
+    _write_whole(entrancer_adg_path, build_performance_rack_adg(ENTRANCER_RACK_NAME))
 
     # Remove any bare duplicate HypnoMix Entrancer.amxd outside its subfolder so sidecar .js is always found
     bare_amxd = m4l_dir / ED.DEVICE_FILE
@@ -918,7 +933,7 @@ def install_performance_rack(user_lib_dir=None, amxd_template=None):
 
     amxd_bytes = ED.build_amxd_bytes(amxd_template)
     amxd_path = sub_dir / ED.DEVICE_FILE
-    amxd_path.write_bytes(amxd_bytes)
+    _write_whole(amxd_path, amxd_bytes)
 
     js_path = sub_dir / ED.CHAIN_JS_FILE
     js_path.write_text(ED.chain_script(), encoding="utf-8")

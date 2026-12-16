@@ -101,11 +101,12 @@ def lpc_envelope(x, sr, order=18, fmax=5000.0, n=64):
     rms = np.sqrt((fr ** 2).mean(1))
     out = []
     w = np.linspace(0, fmax, n) / 16000 * 2 * np.pi
+    dither = 1e-9 * np.random.default_rng(0).standard_normal(fl)   # the same values every frame: made once, not per frame
     for f_, r in zip(fr, rms):
-        if r < rms.max() * 0.1:
+        if r <= 0 or r < rms.max() * 0.1:
             out.append(np.full(n, np.nan))
             continue
-        a = librosa.lpc(f_.astype(np.float64) + 1e-9 * np.random.default_rng(0).standard_normal(fl), order=order)
+        a = librosa.lpc(f_.astype(np.float64) + dither, order=order)
         _, h = freqz([1.0], a, worN=w)
         e = 20 * np.log10(np.abs(h) + 1e-12)
         out.append(e - e.mean())                                  # the shape, not the level
@@ -214,6 +215,21 @@ def line(res, what="moved notes"):
             f"{res['worst_hf_burst_db']:.1f} dB")
 
 
+def _json_safe(o):
+    """NaN/inf become null: json.dumps would write the bare word NaN, which no JSON reader (or the app) accepts."""
+    if isinstance(o, dict):
+        return {k: _json_safe(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_json_safe(v) for v in o]
+    if isinstance(o, (float, np.floating)):
+        return float(o) if np.isfinite(o) else None
+    if isinstance(o, np.integer):
+        return int(o)
+    if isinstance(o, np.bool_):
+        return bool(o)
+    return o
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="hypnomix naturalness", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -241,7 +257,8 @@ def main(argv=None):
     res = compare(x, y, sr, notes, mx, my)
     print(line(res, "moved notes (of %d)" % len(notes)))
     if a.json:
-        open(a.json, "w", encoding="utf-8").write(json.dumps(res, indent=1))
+        with open(a.json, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(_json_safe(res), indent=1))
 
 
 if __name__ == "__main__":

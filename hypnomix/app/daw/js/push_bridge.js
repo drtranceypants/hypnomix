@@ -3624,6 +3624,7 @@
   function tickLoop() {
     if (!shouldLoopRun()) {
       rafId = null;
+      stopLoop();   // nothing to draw and no controller: no timers or event stream left running either
       return;
     }
     const now = performance.now ? performance.now() : Date.now();
@@ -3642,13 +3643,16 @@
     }
     st.lastBgRenderMs = now;
     st.phase += 0.08;
-    tickLooperHoldAnimations();
-    const activeCanvas = getActiveCanvas();
-    if (activeCanvas && HX.pushPedalboard) {
-      const renderState = buildRenderState();
-      HX.pushPedalboard.render(activeCanvas, renderState);
-      maybePushToHardware(renderState, false);
-    }
+    /* one failed frame must not freeze the controller's display for good: skip it and draw the next one */
+    try {
+      tickLooperHoldAnimations();
+      const activeCanvas = getActiveCanvas();
+      if (activeCanvas && HX.pushPedalboard) {
+        const renderState = buildRenderState();
+        HX.pushPedalboard.render(activeCanvas, renderState);
+        maybePushToHardware(renderState, false);
+      }
+    } catch (_) {}
     rafId = requestAnimationFrame(tickLoop);
   }
 
@@ -3823,10 +3827,20 @@
       }, 24);
     }
     if (!pollTimer) {
+      let statusInFlight = false;
       pollTimer = setInterval(async () => {
         if (typeof document !== 'undefined' && document.hidden) return;
-        const res = await apiGet('/api/daw/push/status?since=' + st.eventSeq);
-        if (res) ingestServerStatus(res);
+        /* a slow answer must not pile up requests: wait for the last one before asking again */
+        if (statusInFlight) return;
+        statusInFlight = true;
+        try {
+          const res = await apiGet('/api/daw/push/status?since=' + st.eventSeq);
+          if (res) ingestServerStatus(res);
+        } catch (_) {
+          /* a bad reply is skipped: the next check runs as usual */
+        } finally {
+          statusInFlight = false;
+        }
       }, 750);
     }
   }
@@ -4300,7 +4314,7 @@
       onclick: async () => {
         const res = await apiPost('/api/daw/push/probe', { smoke_test: true });
         if (res && res.display) {
-          st.hardwareConnected = !!res.display.connected;
+          setHardwareConnected(res.display.connected);
           st.hardwareModel = res.display.model || 'Virtual 960×160 Mirror';
           const det = normalizeControllers(res);
           if (det.length) {
@@ -4737,6 +4751,10 @@
     const was = st.hardwareConnected;
     st.hardwareConnected = !!on;
     if (st.hardwareConnected && !was && modeNeedsSend) sendModeSoon();
+    /* The controller went away and nothing on screen shows its display: stop the event stream and both status
+       timers. They used to keep asking the app several times a second for as long as the song stayed open.
+       The Controllers button keeps a slow lookout and wakes this up again when a controller comes back. */
+    if (was && !st.hardwareConnected && !shouldLoopRun()) stopLoop();
   }
 
   function syncView(viewName) {
@@ -4794,6 +4812,8 @@
     isOpen: () => Boolean(st.open || attachedCanvasEl || isCompanionOpen()),
     isStreaming: () => Boolean(attachedCanvasEl || st.open || st.hardwareConnected),
     setHardwareConnectedForTest: setHardwareConnected,   /* tests: pretend a controller is (not) connected */
+    ingestStatus: ingestServerStatus,   /* a status reply fetched elsewhere (the Controllers button's lookout) */
+    isLoopRunning: () => !!(pollTimer || eventsTimer || sseSource),
     attachCanvas,
     detachCanvas,
     setMode,
@@ -4838,7 +4858,7 @@
     probe: (smokeTest) => apiPost('/api/daw/push/probe', { smoke_test: !!smokeTest }).then((res) => {
       if (res) {
         if (res.display) {
-          st.hardwareConnected = !!res.display.connected;
+          setHardwareConnected(res.display.connected);
           st.hardwareModel = res.display.model || 'Virtual 960×160 Mirror';
           syncHeaderBadge();
           if (st.hardwareConnected) startLoop();

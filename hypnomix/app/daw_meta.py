@@ -6,10 +6,12 @@ The engine's tools give the tempo (session_get_info) but not the time signature 
 It is the *saved* state: a colour set since the last save is known to the page that set it, not to this file.
 Read only; cached by the file's modification time.
 """
+import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 _CACHE = {}
+_CACHE_MAX = 32                                    # sessions remembered: one is open at a time
 
 
 def _colour(v):
@@ -33,25 +35,30 @@ def read(path):
     mt = p.stat().st_mtime
     hit = _CACHE.get(str(p))
     if hit and hit[0] == mt:
-        return hit[1]
+        return dict(hit[1], colors=dict(hit[1]["colors"]))    # a copy: the cached answer is shared between requests
     root = ET.parse(p).getroot()
     out = {"session": str(p), "saved": mt, "tempo": None, "meter": None, "colors": {}}
     t = root.find(".//TempoMap//Tempo")
     if t is not None:
         try:
-            out["tempo"] = float(t.get("npm") or t.get("note-types-per-minute") or 0) or None
+            bpm = float(t.get("npm") or t.get("note-types-per-minute") or 0)
+            out["tempo"] = bpm if math.isfinite(bpm) and bpm > 0 else None    # "inf"/"nan" would break the page's JSON
         except ValueError:
             pass
     m = root.find(".//TempoMap//Meter")
     if m is not None:
         try:
-            out["meter"] = [int(float(m.get("divisions-per-bar"))), int(float(m.get("note-value")))]
-        except (TypeError, ValueError):
+            beats, note = int(float(m.get("divisions-per-bar"))), int(float(m.get("note-value")))
+            if 1 <= beats <= 64 and 1 <= note <= 64:          # 0 or a negative from a damaged file: no meter
+                out["meter"] = [beats, note]
+        except (TypeError, ValueError, OverflowError):     # OverflowError: "inf" in a damaged file
             pass
     for r in root.iter("Route"):
         pi = r.find("PresentationInfo")
         c = _colour(pi.get("color")) if pi is not None else None
         if c and r.get("id"):
             out["colors"][r.get("id")] = c
+    if len(_CACHE) >= _CACHE_MAX and str(p) not in _CACHE:
+        _CACHE.clear()
     _CACHE[str(p)] = (mt, out)
-    return out
+    return dict(out, colors=dict(out["colors"]))

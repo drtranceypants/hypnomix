@@ -1056,8 +1056,9 @@ local srate = 48000.0
 local cmem = nil
 local cmem_size = 0
 
+-- a NaN (a broken automation point, a bad upstream sample) lands on the low bound instead of passing through
 local function clamp(x, lo, hi)
-	if x < lo then return lo elseif x > hi then return hi else return x end
+	if x ~= x or x < lo then return lo elseif x > hi then return hi else return x end
 end
 
 local function tanh_a(x)
@@ -1372,6 +1373,8 @@ local function reset_audio()
 	O.pk, O.lg, O.init = 0.0, 1.0, false
 	E.env = 0.0
 	DL.m0, DL.dm, R.m0, R.dm, M.m0, M.dm, D.m0, D.dm, C.m0, C.dm = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+	-- the loudness-match sums restart too: a reset part way through a control block must not carry a bad sum over
+	S.sum_d, S.sum_w = 0.0, 0.0
 	S.nanflag = false
 end
 
@@ -2159,6 +2162,8 @@ local function f_delay(l, r)
 		de = d * (1.0 + (ty == 1 and 0.0025 or 0.0008) * sin(DL.wph))
 	end
 	local n, w = DL.n, DL.w
+	-- the wobble rides on top of a time that may already sit at the end of the line (long divisions at slow tempos)
+	if de > n - 4.0 then de = n - 4.0 end
 	local ol, orr = rdf(DL.bl, n, w, de), rdf(DL.br, n, w, de)
 	-- loop filters: one-pole high-pass and low-pass
 	local s1l = DL.s1l + DL.alp * (ol - DL.s1l) + DNRM
@@ -2442,6 +2447,9 @@ local function run_sub(m, first, i0, il, ir, ol, or_)
 	local rel = O.rel
 	for s = first, first + m - 1 do
 		local xl, xr = il[s], ir[s]
+		-- a NaN, Inf or runaway sample from upstream counts as silence, so it never reaches the filters and delay lines
+		if not (xl > -1.0e6 and xl < 1.0e6) then xl = 0.0 end
+		if not (xr > -1.0e6 and xr < 1.0e6) then xr = 0.0 end
 		local lo, hl, hr = 0.0, xl, xr
 		if keep then lo, hl, hr = split_bands(xl, xr) end
 		local wl, wr = hl, hr
@@ -2538,6 +2546,11 @@ function dsp_init(rate)
 	TS.fa = 1.0 / (0.005 * srate)
 end
 
+local function num(v, d)
+	if v == nil or v ~= v then return d end
+	return v
+end
+
 local function read_params(ctrl)
 	P.genre = clamp(floor((ctrl[1] or 0) + 0.5), 0, max(NG - 1, 0)) + 1
 	P.prog = clamp(floor((ctrl[2] or 1) + 0.5), 0, 7)
@@ -2547,11 +2560,11 @@ local function read_params(ctrl)
 	P.tch = clamp(ctrl[6] or 0.5, 0.0, 1.0)
 	P.wet = clamp(ctrl[7] or 1.0, 0.0, 1.0)
 	P.keep = (ctrl[8] or 1) >= 0.5
-	P.split = ctrl[9] or 110.0
+	P.split = num(ctrl[9], 110.0)
 	P.bpm = clamp(ctrl[10] or 120.0, 20.0, 999.0)
 	for i = 1, 12 do P.trim[i] = clamp(ctrl[10 + i] or 0.0, -1.0, 1.0) end
 	P.ceil = clamp(ctrl[23] or -1.0, -6.0, 0.0)
-	P.c_thr, P.c_ts, P.c_snap = ctrl[24] or 0, ctrl[25] or 0, ctrl[26] or 0
+	P.c_thr, P.c_ts, P.c_snap = num(ctrl[24], 0), num(ctrl[25], 0), num(ctrl[26], 0)
 end
 
 function dsp_runmap(bufs, in_map, out_map, n_samples, offset)

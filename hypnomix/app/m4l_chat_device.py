@@ -1065,7 +1065,7 @@ def main(argv=None):
         sys.exit(f"no Live User Library at {user_library_words()}: say where to write with --out FOLDER")
     try:
         od = build(out, a.template, port=a.port)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, ValueError) as e:   # ValueError: the template is not a blank Max device (read_amxd)
         sys.exit(str(e))
     if not a.out and max_fx_dir.is_dir():
         for stray_name in (AMXD_NAME, JS_NAME):

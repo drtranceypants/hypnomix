@@ -66,8 +66,19 @@ def base_dir():
     return Path.home() / ".hypnomix" / "extras" / f"py{sys.version_info[0]}{sys.version_info[1]}"
 
 
+def _user_scheme():
+    """The install scheme pip's --user uses. sysconfig.get_preferred_scheme is Python 3.10+: on 3.9 pick it as site does."""
+    if hasattr(sysconfig, "get_preferred_scheme"):
+        return sysconfig.get_preferred_scheme("user")
+    if os.name == "nt":
+        return "nt_user"
+    if sys.platform == "darwin" and sysconfig.get_config_var("PYTHONFRAMEWORK"):
+        return "osx_framework_user"
+    return "posix_user"
+
+
 def site_dir(base=None):
-    scheme = sysconfig.get_preferred_scheme("user")
+    scheme = _user_scheme()
     return Path(sysconfig.get_path("purelib", scheme, vars={"userbase": str(base or base_dir())}))
 
 
@@ -139,7 +150,10 @@ def _env():
     env.pop("PYTHONNOUSERSITE", None)
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     if not has_pip() and not bundled():                     # a uv venv has no pip: uv installs into it instead
-        return env, [shutil.which("uv"), "pip", "install", "--python", sys.executable]
+        uv = shutil.which("uv")
+        if not uv:
+            raise ValueError("No pip or uv to install with. In a terminal, in the HypnoMix folder: uv pip install -e \".[extra]\"")
+        return env, [uv, "pip", "install", "--python", sys.executable]
     cmd = [_python(), "-m", "pip", "install", "--prefer-binary", "--progress-bar", "off", "--no-warn-script-location"]
     if bundled():
         base = base_dir()
@@ -179,6 +193,15 @@ def _show(cmd):
     return "$ " + " ".join(c if " " not in c else f'"{c}"' for c in cmd) + "\n"
 
 
+INSTALL_TIMEOUT = 90 * 60      # seconds one pip step may take (`ml` downloads about 1 GB); a stuck one is stopped
+LOG_KEEP = 200_000             # characters of pip's output kept per extra (the page shows the last 6000)
+
+
+def _log(job, text):
+    with _lock:
+        job["log"] = (job["log"] + text)[-LOG_KEEP:]
+
+
 def _run(name, cmds, env):
     job = _jobs[name]
     kw = dict(creationflags=0x08000000) if sys.platform == "win32" else {}       # CREATE_NO_WINDOW
@@ -186,28 +209,41 @@ def _run(name, cmds, env):
     try:
         for i, cmd in enumerate(cmds):
             if i:
-                with _lock:
-                    job["log"] += _show(cmd)
+                _log(job, _show(cmd))
             p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1, **kw)
-            for line in p.stdout:
-                with _lock:
-                    job["log"] += line
-            p.wait()
+            timed_out = threading.Event()
+
+            def _stop(p=p, timed_out=timed_out):
+                timed_out.set()
+                p.kill()
+            watchdog = threading.Timer(INSTALL_TIMEOUT, _stop)
+            watchdog.daemon = True
+            watchdog.start()
+            try:
+                for line in p.stdout:
+                    _log(job, line)
+                p.wait()
+            finally:
+                watchdog.cancel()
+                if p.poll() is None:                # an error while reading: never leave pip running on its own
+                    p.kill()
+                    p.wait()
+                p.stdout.close()
+            if timed_out.is_set():
+                _log(job, f"\nStopped: this step took longer than {INSTALL_TIMEOUT // 60} minutes. Check the internet connection, then try again.\n")
             if p.returncode != 0:
                 ok = False
                 break
     except Exception as e:
         ok = False
-        with _lock:
-            job["log"] += f"\n{e}\n"
+        _log(job, f"\n{e}\n")
     if ok:
         add_to_path()
         import importlib
         importlib.invalidate_caches()
         ok = installed(name)
         if not ok:
-            with _lock:
-                job["log"] += "\npip finished, but the extra still can't be imported. Quit and reopen the app, then check again.\n"
+            _log(job, "\npip finished, but the extra still can't be imported. Quit and reopen the app, then check again.\n")
     with _lock:
         job.update(running=False, ok=ok, ended=time.time())
 
@@ -220,11 +256,21 @@ def install(name):
     if not can_install():
         raise ValueError("This copy of the app has no pip to install extras with. Download the newest installer from "
                          "hypnomix.bradfieldenterprises.org/download/ and install it over this one.")
-    with _lock:
+    with _lock:                                  # check and claim in one step: two quick clicks start one pip, not two
         if _jobs.get(name, {}).get("running"):
-            return status()
-    cmds, env = commands(name)
+            busy = True
+        else:
+            busy = False
+            _jobs[name] = dict(running=True, ok=None, started=time.time(), log="")
+    if busy:
+        return status()
+    try:
+        cmds, env = commands(name)
+    except BaseException:
+        with _lock:
+            _jobs.pop(name, None)
+        raise
     with _lock:
-        _jobs[name] = dict(running=True, ok=None, started=time.time(), log=_show(cmds[0]))
+        _jobs[name]["log"] = _show(cmds[0])
     threading.Thread(target=_run, args=(name, cmds, env), daemon=True).start()
     return status()

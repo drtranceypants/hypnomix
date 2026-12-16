@@ -1249,7 +1249,7 @@ def _build_selective_fx_plan(
     events: list[dict[str, Any]] = []
 
     is_zero_based = any(
-        isinstance(s, dict) and s.get("start_bar") is not None and int(s.get("start_bar")) == 0
+        isinstance(s, dict) and s.get("start_bar") is not None and _soft_int(s.get("start_bar"), 1) == 0
         for s in sections
     )
 
@@ -1258,8 +1258,11 @@ def _build_selective_fx_plan(
             continue
         role = str(sec.get("role") or "groove").strip().lower()
         name = str(sec.get("name") or sec.get("label") or role.title()).strip()
-        raw_sb = int(sec.get("start_bar") if sec.get("start_bar") is not None else (0 if is_zero_based else 1))
-        raw_eb = int(sec.get("end_bar") if sec.get("end_bar") is not None else (raw_sb + max(1, int(sec.get("bars") or 4)) - (0 if is_zero_based else 1)))
+        raw_sb = _soft_int(sec.get("start_bar"), 0 if is_zero_based else 1)
+        raw_eb = _soft_int(
+            sec.get("end_bar"),
+            raw_sb + max(1, _soft_int(sec.get("bars"), 4) or 4) - (0 if is_zero_based else 1),
+        )
         if is_zero_based:
             sb = max(1, raw_sb + 1)
             eb = max(sb, raw_eb)
@@ -1524,8 +1527,24 @@ _AI_MODEL_SPECS: list[dict[str, Any]] = [
 ]
 
 
+def _expand_path(raw: Any) -> Path | None:
+    """`raw` as a Path with `~` expanded; None when empty.
+
+    "~name" for a user this computer does not have stays as written instead of
+    raising RuntimeError (which would fail the whole request).
+    """
+    text = str(raw or "").strip()
+    if not text or "\x00" in text:
+        return None
+    p = Path(text)
+    try:
+        return p.expanduser()
+    except RuntimeError:
+        return p
+
+
 def _hypnomix_home() -> Path:
-    return Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix").expanduser()
+    return _expand_path(os.environ.get("HYPNOMIX_HOME")) or (Path.home() / ".hypnomix")
 
 
 def _safe_entries(directory: Path) -> list[Path]:
@@ -1975,6 +1994,50 @@ def _parse_finite_float(raw: Any, field: str) -> float:
     return v
 
 
+def _soft_float(raw: Any, default: float) -> float:
+    """`raw` as a finite number, or `default` for None, text, lists, NaN and infinity.
+
+    For optional settings and data passed back from the browser, where a bad
+    value should fall back to the default instead of failing the request.
+    """
+    if raw is None or isinstance(raw, bool):
+        return float(default)
+    try:
+        v = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+    return v if math.isfinite(v) else float(default)
+
+
+def _soft_int(raw: Any, default: int) -> int:
+    """`raw` as a whole number (|n| <= 1,000,000), or `default` when it is not one."""
+    v = _soft_float(raw, float("nan"))
+    if not math.isfinite(v) or abs(v) > 1_000_000:
+        return int(default)
+    return int(v)
+
+
+def _remix_bpm(remix: Any) -> float:
+    """The remix tempo (40-240 BPM) from a remix dict or its blueprint; 120 when neither has a usable one."""
+    remix = remix if isinstance(remix, dict) else {}
+    bp = remix.get("blueprint") if isinstance(remix.get("blueprint"), dict) else {}
+    for raw in (remix.get("target_bpm"), bp.get("target_bpm")):
+        v = _soft_float(raw, 0.0)
+        if v > 0:
+            return max(40.0, min(240.0, v))
+    return 120.0
+
+
+def _soft_pcs(raw: Any) -> list[int]:
+    """Pitch classes 0-11 from a list of note numbers, skipping anything that is not a number."""
+    out: list[int] = []
+    for t in raw if isinstance(raw, (list, tuple)) else []:
+        v = _soft_int(t, -1)
+        if v >= 0:
+            out.append(v % 12)
+    return out
+
+
 def _parse_finite_int(raw: Any, field: str) -> int:
     v = _parse_finite_float(raw, field)
     try:
@@ -2143,7 +2206,7 @@ def _map_ears_sections(ears_secs: list[dict[str, Any]], total_bars: int) -> list
     mapped: list[dict[str, Any]] = []
     cur = 0
     for i, seg in enumerate(ears_secs):
-        bcount = max(1, int(seg.get("bars") or 4))
+        bcount = max(1, _soft_int(seg.get("bars"), 4) or 4)
         role_hint = str(seg.get("role") or "").lower()
         if i == 0:
             role = "intro"
@@ -2262,23 +2325,23 @@ def _normalize_bar_chords(raw: Any, bars: int) -> list[dict[str, Any]] | None:
         q = str(item.get("quality") or "maj").strip().lower()
         if q not in ("maj", "min", "sus2", "sus4", "5", "rest"):
             q = "min" if "m" in q and "maj" not in q else "maj"
-        r_pc = int(item.get("root_pc", 0)) % 12
+        r_pc = _soft_int(item.get("root_pc"), 0) % 12
         raw_tones = item.get("tones")
         if q == "rest":
             tones: list[int] = []
         elif isinstance(raw_tones, list) and raw_tones:
-            tones = [int(t) % 12 for t in raw_tones]
+            tones = _soft_pcs(raw_tones) or _tones_from_quality(r_pc, q if q in ("maj", "min", "sus2", "sus4", "5") else ("min" if q == "m7" else "maj"))
         else:
             tones = _tones_from_quality(r_pc, q)
         label = str(item.get("label") or _chord_label_from_quality(r_pc, q))
         out.append({
-            "bar": int(item.get("bar", idx)),
+            "bar": _soft_int(item.get("bar"), idx),
             "root_pc": r_pc,
             "quality": q,
             "label": label,
             "tones": tones,
-            "energy": round(float(item.get("energy", 0.0 if q == "rest" else 0.7)), 4),
-            "confidence": round(float(item.get("confidence", 1.0)), 4),
+            "energy": round(_soft_float(item.get("energy"), 0.0 if q == "rest" else 0.7), 4),
+            "confidence": round(_soft_float(item.get("confidence"), 1.0), 4),
         })
     if not out:
         return None
@@ -2305,13 +2368,13 @@ def _half_bar_chords_from_bar_chords(bar_chords: list[dict[str, Any]], bars: int
                 "half": half_idx,
                 "start_beat": round(float(h * 2.0), 4),
                 "dur_beats": 2.0,
-                "root_pc": int(src.get("root_pc", 0)) % 12,
+                "root_pc": _soft_int(src.get("root_pc"), 0) % 12,
                 "quality": str(src.get("quality") or "maj").strip().lower(),
                 "label": str(src.get("label") or ""),
                 "tones": list(src.get("tones") or []),
                 "bass_pc": src.get("bass_pc"),
-                "energy": round(float(src.get("energy", bc.get("energy", 0.6))), 4),
-                "confidence": round(float(src.get("confidence", 1.0)), 4),
+                "energy": round(_soft_float(src.get("energy"), _soft_float(bc.get("energy"), 0.6)), 4),
+                "confidence": round(_soft_float(src.get("confidence"), 1.0), 4),
             })
     return out
 
@@ -2328,12 +2391,12 @@ def _normalize_half_bar_chords(raw: Any, bars: int) -> list[dict[str, Any]] | No
         q = str(item.get("quality") or "maj").strip().lower()
         if q not in valid_q:
             q = "min" if "m" in q and "maj" not in q else "maj"
-        r_pc = int(item.get("root_pc", 0)) % 12
+        r_pc = _soft_int(item.get("root_pc"), 0) % 12
         raw_tones = item.get("tones")
         if q == "rest":
             tones: list[int] = []
         elif isinstance(raw_tones, list) and raw_tones:
-            tones = [int(t) % 12 for t in raw_tones]
+            tones = _soft_pcs(raw_tones) or _tones_from_quality(r_pc, q if q in ("maj", "min", "sus2", "sus4", "5") else ("min" if q == "m7" else "maj"))
         else:
             q_base = "min" if q == "m7" else ("maj" if q == "maj7" else q)
             tones = _tones_from_quality(r_pc, q_base)
@@ -2342,20 +2405,20 @@ def _normalize_half_bar_chords(raw: Any, bars: int) -> list[dict[str, Any]] | No
             elif q == "maj7":
                 tones.append((r_pc + 11) % 12)
         label = str(item.get("label") or _chord_label_from_quality(r_pc, q if q not in ("m7", "maj7") else ("min" if q == "m7" else "maj")))
-        h_idx = int(item.get("half_bar", idx))
+        h_idx = _soft_int(item.get("half_bar"), idx)
         out.append({
             "half_bar": h_idx,
-            "bar": int(item.get("bar", h_idx // 2)),
-            "half": int(item.get("half", h_idx % 2)),
-            "start_beat": round(float(item.get("start_beat", h_idx * 2.0)), 4),
-            "dur_beats": round(float(item.get("dur_beats", 2.0)), 4),
+            "bar": _soft_int(item.get("bar"), h_idx // 2),
+            "half": _soft_int(item.get("half"), h_idx % 2),
+            "start_beat": round(_soft_float(item.get("start_beat"), h_idx * 2.0), 4),
+            "dur_beats": round(_soft_float(item.get("dur_beats"), 2.0), 4),
             "root_pc": r_pc,
             "quality": q,
             "label": label,
             "tones": tones,
             "bass_pc": item.get("bass_pc"),
-            "energy": round(float(item.get("energy", 0.0 if q == "rest" else 0.7)), 4),
-            "confidence": round(float(item.get("confidence", 1.0)), 4),
+            "energy": round(_soft_float(item.get("energy"), 0.0 if q == "rest" else 0.7), 4),
+            "confidence": round(_soft_float(item.get("confidence"), 1.0), 4),
         })
     if not out:
         return None
@@ -2391,7 +2454,7 @@ def _normalize_audio_sources(raw: Any) -> list[dict[str, Any]]:
                 or ""
             ).strip()
             try:
-                start_sec = max(0.0, float(item.get("start_sec") or 0.0))
+                start_sec = max(0.0, _soft_float(item.get("start_sec"), 0.0))
             except (TypeError, ValueError):
                 start_sec = 0.0
             name = str(item.get("name") or (Path(p_str).stem if p_str else ""))
@@ -2399,8 +2462,14 @@ def _normalize_audio_sources(raw: Any) -> list[dict[str, Any]]:
             continue
         if not p_str:
             continue
-        p = Path(p_str).expanduser()
-        if p.exists() and p.is_file():
+        p = _expand_path(p_str)
+        if p is None:
+            continue
+        try:
+            is_file = p.is_file()
+        except OSError:
+            is_file = False
+        if is_file:
             out.append({"path": p, "start_sec": start_sec, "name": name})
     return out
 
@@ -2426,12 +2495,19 @@ def _extract_ardour_tiled_sources(session_dir: str | Path) -> tuple[list[dict[st
     guitar loops tiled 18x across a 4-minute song) are placed at every real timeline offset.
     Returns `(harmonic_sources, drum_sources)`.
     """
-    sdir = Path(str(session_dir)).expanduser()
-    if not sdir.is_dir():
+    sdir = _expand_path(session_dir)
+    if sdir is None or not sdir.is_dir():
         return [], []
+
+    def _mtime(p: Path) -> float:
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return 0.0  # deleted between the listing and now (Ardour rewrites its autosave)
+
     candidates = sorted(
         list(sdir.glob("*.autosave.ardour")) + list(sdir.glob("*.ardour")),
-        key=lambda p: p.stat().st_mtime,
+        key=_mtime,
         reverse=True,
     )
     if not candidates:
@@ -2451,7 +2527,9 @@ def _extract_ardour_tiled_sources(session_dir: str | Path) -> tuple[list[dict[st
         sid = src.attrib.get("id")
         sname = src.attrib.get("name")
         if sid and sname:
-            cand = audio_dir / sname
+            # Only the file name: a source name holding a path must not reach
+            # outside the session's audio folder.
+            cand = audio_dir / Path(sname).name
             if cand.exists():
                 src_map[sid] = cand
 
@@ -2519,6 +2597,10 @@ def _extract_ardour_tiled_sources(session_dir: str | Path) -> tuple[list[dict[st
     return harm[:96], drum_sources[:32]
 
 
+# Latest start (and longest offset) honoured for one audio source: 3 hours.
+_MAX_SOURCE_START_SEC = 3.0 * 3600.0
+
+
 def _load_and_sum_audio(
     sources: list[dict[str, Any]],
     sr: int = 22050,
@@ -2534,8 +2616,12 @@ def _load_and_sum_audio(
     tracks_data: list[tuple[int, Any]] = []
     max_end = 0
     for src in sources[:max_tracks]:
+        if not isinstance(src, dict) or not src.get("path"):
+            continue
         p = str(src["path"])
-        start_sec = float(src.get("start_sec") or 0.0)
+        # Finite and at most 3 hours: an infinite or huge start would make
+        # int() fail or allocate gigabytes of silence for the mix.
+        start_sec = max(0.0, min(_MAX_SOURCE_START_SEC, _soft_float(src.get("start_sec"), 0.0)))
         length_sec = src.get("length_sec")
         y = file_cache.get(p)
         if y is None:
@@ -2558,23 +2644,25 @@ def _load_and_sum_audio(
                     continue
             if y is None or y.size == 0:
                 continue
+            if not math.isfinite(float(np.sum(y))):
+                y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
             if orig_sr != sr:
                 import librosa
 
                 y = librosa.resample(y, orig_sr=orig_sr, target_sr=sr).astype(np.float32, copy=False)
             file_cache[p] = y
-        seg = y
-        src_off_sec = float(src.get("src_offset_sec") or 0.0)
-        s0 = max(0, int(round(src_off_sec * sr)))
-        if s0 < y.shape[0]:
-            seg = y[s0:]
+        src_off_sec = max(0.0, min(_MAX_SOURCE_START_SEC, _soft_float(src.get("src_offset_sec"), 0.0)))
+        s0 = int(round(src_off_sec * sr))
+        if s0 >= y.shape[0]:
+            continue  # the region starts past the end of its file: nothing to play
+        seg = y[s0:]
         if length_sec is not None:
-            try:
-                max_n = max(1, int(round(float(length_sec) * sr)))
-                seg = seg[:max_n]
-            except (TypeError, ValueError):
-                pass
-        w = float(src.get("weight") or 1.0)
+            len_val = _soft_float(length_sec, 0.0)
+            if len_val > 0:
+                seg = seg[: max(1, int(round(min(len_val, _MAX_SOURCE_START_SEC) * sr)))]
+        if seg.size == 0:
+            continue
+        w = _soft_float(src.get("weight"), 1.0)
         if w != 1.0:
             seg = seg * w
         offset = max(0, int(round(start_sec * sr)))
@@ -3051,7 +3139,7 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
     _, _, _, sub = _resolve_genre_substyle(body.get("genre"), body.get("substyle"))
 
     audio_raw = body.get("audio_path") or body.get("path")
-    audio_path = Path(str(audio_raw)).expanduser() if audio_raw else None
+    audio_path = _expand_path(audio_raw) if audio_raw else None
     harmonic_sources = _normalize_audio_sources(body.get("harmonic_paths"))
     drum_sources = _normalize_audio_sources(body.get("drum_paths"))
 
@@ -3068,8 +3156,8 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
     # Automatic session-directory fallback: prefer Bass, Piano/Keys, and Guitar WAVs first;
     # if none are labelled as such, fall back to any non-vocal, non-drum WAVs.
     if not harmonic_sources and not audio_path and session_dir_raw:
-        sdir = Path(session_dir_raw).expanduser()
-        if sdir.is_dir():
+        sdir = _expand_path(session_dir_raw)
+        if sdir is not None and sdir.is_dir():
             wavs = sorted(sdir.glob("interchange/*/audiofiles/*.wav")) + sorted(sdir.glob("audiofiles/*.wav"))
             harm_primary: list[dict[str, Any]] = []
             harm_fallback: list[dict[str, Any]] = []
@@ -3197,18 +3285,18 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
     harm_midi = body.get("harmonic_midi_notes")
     if bar_chords is None and isinstance(harm_midi, list) and harm_midi:
         try:
-            max_beat = max(float(n.get("start", 0.0)) + float(n.get("dur", 0.5)) for n in harm_midi if isinstance(n, dict))
+            max_beat = max(_soft_float(n.get("start"), 0.0) + _soft_float(n.get("dur"), 0.5) for n in harm_midi if isinstance(n, dict))
             midi_bars = max(bars, min(256, int(math.ceil(max_beat / 4.0)))) if not cap_bars else bars
             pc_totals = [0.0] * 12
             per_bar_chroma: list[list[float]] = [[0.0] * 12 for _ in range(midi_bars)]
             for n in harm_midi:
                 if not isinstance(n, dict):
                     continue
-                st = max(0.0, float(n.get("start", 0.0)))
-                dur = max(0.0625, float(n.get("dur", 0.5)))
-                vel = max(1.0, float(n.get("vel", 96.0))) / 127.0
-                pc = int(n.get("pitch", 60)) % 12
-                w = dur * vel * (1.4 if int(n.get("pitch", 60)) < 52 else 1.0)  # bass notes anchor root
+                st = max(0.0, _soft_float(n.get("start"), 0.0))
+                dur = max(0.0625, _soft_float(n.get("dur"), 0.5))
+                vel = max(1.0, _soft_float(n.get("vel"), 96.0)) / 127.0
+                pc = _soft_int(n.get("pitch"), 60) % 12
+                w = dur * vel * (1.4 if _soft_int(n.get("pitch"), 60) < 52 else 1.0)  # bass notes anchor root
                 b_idx = int(st // 4.0)
                 if 0 <= b_idx < midi_bars:
                     per_bar_chroma[b_idx][pc] += w
@@ -3274,12 +3362,12 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
         for n in drum_midi:
             if not isinstance(n, dict):
                 continue
-            st = max(0.0, float(n.get("start", 0.0)))
-            b_idx = int(st // 4.0)
+            st = max(0.0, _soft_float(n.get("start"), 0.0))
+            b_idx = int(st // 4.0) if st < 4.0e6 else -1
             if not (0 <= b_idx < bars):
                 continue
             off = round(st % 4.0, 4)
-            p = int(n.get("pitch", 0))
+            p = _soft_int(n.get("pitch"), 0)
             if p in (35, 36):
                 per_bar[b_idx]["kicks"].append(off)
                 k_cnt += 1
@@ -3885,7 +3973,7 @@ def _gen_mono_sub_bass(
             q1 = str(hb1.get("quality") or "").lower()
             p0_check = _hb_pitch(hb0, b0_direct)
             p1_check = _hb_pitch(hb1, b1_direct)
-            if (q0 != q1) or (int(hb0.get("root_pc", 0)) % 12 != int(hb1.get("root_pc", 0)) % 12) or (p0_check != p1_check):
+            if (q0 != q1) or (_soft_int(hb0.get("root_pc"), 0) % 12 != _soft_int(hb1.get("root_pc"), 0) % 12) or (p0_check != p1_check):
                 has_half_diff = True
         elif b0_direct is not None or b1_direct is not None:
             if b0_direct != b1_direct:
@@ -3946,7 +4034,7 @@ def _wobble_pitches_from_chord(bc: dict[str, Any]) -> tuple[int, int, int, int]:
     c_root = int(bc["root_pc"]) % 12
     q = str(bc.get("quality") or "maj").strip().lower()
     q_base = "min" if q == "m7" else ("maj" if q == "maj7" else q)
-    c_tones = [int(t) % 12 for t in (bc.get("tones") or [])] or _tones_from_quality(c_root, q_base)
+    c_tones = _soft_pcs(bc.get("tones")) or _tones_from_quality(c_root, q_base)
     base_p = 48 + c_root
     while base_p < 48:
         base_p += 12
@@ -4002,7 +4090,7 @@ def _gen_wobble_bass(
             hb0 is not None
             and hb1 is not None
             and (
-                (int(hb0.get("root_pc", 0)) % 12 != int(hb1.get("root_pc", 0)) % 12)
+                (_soft_int(hb0.get("root_pc"), 0) % 12 != _soft_int(hb1.get("root_pc"), 0) % 12)
                 or (str(hb0.get("quality") or "").lower() != str(hb1.get("quality") or "").lower())
             )
         )
@@ -4250,7 +4338,7 @@ def _open_spread_voicing_from_bar_chord(
     c_root = int(bc["root_pc"]) % 12
     q = str(bc.get("quality") or "maj").strip().lower()
     q_base = "min" if q == "m7" else ("maj" if q == "maj7" else q)
-    tones = [int(t) % 12 for t in (bc.get("tones") or [])] or _tones_from_quality(c_root, q_base)
+    tones = _soft_pcs(bc.get("tones")) or _tones_from_quality(c_root, q_base)
 
     low_root = 48 + c_root
     while low_root < 45:
@@ -4354,7 +4442,7 @@ def _gen_atmospheric_pad(
             hb0 is not None
             and hb1 is not None
             and (
-                (int(hb0.get("root_pc", 0)) % 12 != int(hb1.get("root_pc", 0)) % 12)
+                (_soft_int(hb0.get("root_pc"), 0) % 12 != _soft_int(hb1.get("root_pc"), 0) % 12)
                 or (str(hb0.get("quality") or "").lower() != str(hb1.get("quality") or "").lower())
             )
         )
@@ -5050,8 +5138,10 @@ def _apply_structure_and_length(
 
     if structure_mode == "keep_structure":
         # Proportionally scale existing section spans to target_bars while honoring section order
-        src = sections if sections else [{"name": "Main", "role": "drop", "bars": base_bars, "energy": 0.8}]
-        total_src = max(1, sum(max(1, int(s.get("bars") or 4)) for s in src))
+        src = [s for s in (sections or []) if isinstance(s, dict)] or [
+            {"name": "Main", "role": "drop", "bars": base_bars, "energy": 0.8}
+        ]
+        total_src = max(1, sum(max(1, _soft_int(s.get("bars"), 4) or 4) for s in src))
         specs: list[tuple[str, str, int, float]] = []
         used = 0
         for idx, s in enumerate(src):
@@ -5059,7 +5149,7 @@ def _apply_structure_and_length(
             if rem_secs == 0:
                 nb = max(1, target_bars - used)
             else:
-                share = max(1, int(s.get("bars") or 4)) / total_src
+                share = max(1, _soft_int(s.get("bars"), 4) or 4) / total_src
                 nb = max(2, int(round((target_bars * share) / 2.0)) * 2)
                 nb = min(nb, max(1, target_bars - used - rem_secs * 2))
             used += nb
@@ -5067,7 +5157,7 @@ def _apply_structure_and_length(
                 str(s.get("name") or f"Section {idx + 1}"),
                 str(s.get("role") or "groove"),
                 nb,
-                float(s.get("energy") or 0.72),
+                _soft_float(s.get("energy"), 0.72) or 0.72,
             ))
         return _finalize(specs), target_bars
 
@@ -5132,8 +5222,10 @@ def _build_play_along_dropout_plan(
         return []
     windows: list[dict[str, Any]] = []
     for idx, sec in enumerate(sections):
-        sb = max(1, int(sec.get("start_bar") or 1))
-        eb = max(sb, int(sec.get("end_bar") or sb))
+        if not isinstance(sec, dict):
+            continue
+        sb = max(1, _soft_int(sec.get("start_bar"), 1) or 1)
+        eb = max(sb, _soft_int(sec.get("end_bar"), sb) or sb)
         n_bars = eb - sb + 1
         role = str(sec.get("role") or "groove").lower()
         name = str(sec.get("name") or f"Section {idx + 1}")
@@ -5305,8 +5397,8 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     placement_mode = str(body.get("placement_mode") or "append_after").strip().lower()
     if placement_mode not in PLACEMENT_MODES:
         placement_mode = "append_after"
-    start_bar = max(1, int(body.get("start_bar") or 1))
-    remix_version = max(1, int(body.get("remix_version") or 1))
+    start_bar = max(1, _soft_int(body.get("start_bar"), 1))
+    remix_version = max(1, _soft_int(body.get("remix_version"), 1))
     add_to_session_scenes = bool(body.get("add_to_session_scenes", True))
 
     if "conform_tempo" in body and body["conform_tempo"] is not None:
@@ -5877,7 +5969,7 @@ def _safe_slug(name: str) -> str:
 def _unique_output_path(requested: str | Path | None, song_name: str, source_als: str | None = None) -> Path:
     """Resolve a new `.als` output path, never overwriting an existing file."""
     if requested:
-        p = Path(str(requested)).expanduser()
+        p = _expand_path(requested) or Path(str(requested))
         if p.suffix.lower() != ".als":
             p = p.with_suffix(".als")
     else:
@@ -5886,7 +5978,8 @@ def _unique_output_path(requested: str | Path | None, song_name: str, source_als
         p = base_dir / f"{slug}_dubstep_remix.als"
 
     p.parent.mkdir(parents=True, exist_ok=True)
-    src_resolved = Path(source_als).expanduser().resolve() if source_als else None
+    src_p = _expand_path(source_als) if source_als else None
+    src_resolved = src_p.resolve() if src_p is not None else None
 
     if not p.exists() and (src_resolved is None or p.resolve() != src_resolved):
         return p
@@ -6162,8 +6255,22 @@ def export_ableton_als(body: dict[str, Any] | None = None) -> dict[str, Any]:
     from hypnomix.session import liveversion as LV
     LV.guard_write(root)                          # refuses a set saved by a Live newer than the newest tested
     xml_bytes = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
-    with gzip.open(out_path, "wb") as gz:
-        gz.write(xml_bytes)
+    # Write next to the target and rename into place: a crash or a full disk
+    # mid-write must never leave a half-written set that Live cannot open.
+    from hypnomix.core.atomic import replace as atomic_replace
+
+    out_path = Path(out_path)
+    tmp_path = out_path.with_name(f".{out_path.name}.{os.getpid()}.tmp")
+    try:
+        with gzip.open(tmp_path, "wb") as gz:
+            gz.write(xml_bytes)
+        atomic_replace(tmp_path, out_path)
+    finally:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
 
     return {
         "ok": True,
@@ -6226,8 +6333,8 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
     host_audio_path = body.get("host_audio_path") or body.get("audio_path")
     session_dir_raw = str(body.get("session_dir") or "").strip()
     if not host_audio_paths and not host_audio_path and session_dir_raw:
-        sdir = Path(session_dir_raw).expanduser()
-        if sdir.is_dir():
+        sdir = _expand_path(session_dir_raw)
+        if sdir is not None and sdir.is_dir():
             wavs = sorted(sdir.glob("interchange/*/audiofiles/*.wav")) + sorted(sdir.glob("audiofiles/*.wav"))
             for wf in wavs:
                 wl = wf.name.lower()
@@ -6333,16 +6440,18 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 if isinstance(body.get("instrument_actions"), dict)
                 else remix.get("instrument_actions")
             )
-            var_amt = float(
+            var_amt = _soft_float(
                 body.get("variation_amount")
                 if body.get("variation_amount") is not None
-                else remix.get("variation_amount", 0.60)
+                else remix.get("variation_amount", 0.60),
+                0.60,
             )
             if var_amt > 1.0:
-                var_amt = max(0.0, min(1.0, var_amt / 100.0))
+                var_amt = var_amt / 100.0
+            var_amt = max(0.0, min(1.0, var_amt))
 
             speed_eff = str(body.get("speed_mode") or remix.get("speed_mode") or "medium").strip().lower()
-            loop_bars_eff = int(body.get("loop_length_bars") or remix.get("loop_length_bars") or 8)
+            loop_bars_eff = _soft_int(body.get("loop_length_bars"), 0) or _soft_int(remix.get("loop_length_bars"), 0) or 8
             match_fx_eff = bool(
                 body.get("match_original_levels_fx")
                 if "match_original_levels_fx" in body
@@ -6445,7 +6554,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             import soundfile as sf
             from hypnomix.app import daw_sample_flip as DSF
 
-            bpm_fx = float(remix.get("target_bpm") or (remix.get("blueprint") or {}).get("target_bpm") or 120.0)
+            bpm_fx = _remix_bpm(remix)
             for st in stems_list:
                 if st.get("selective_fx_applied"):
                     continue
@@ -6494,8 +6603,8 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
         try:
             from hypnomix.app import daw_sample_flip as DSF
 
-            rv = max(1, int(body.get("remix_version") or remix.get("remix_version") or 1))
-            bpm_eff = float(remix.get("target_bpm") or (remix.get("blueprint") or {}).get("target_bpm") or 120.0)
+            rv = max(1, _soft_int(body.get("remix_version"), 0) or _soft_int(remix.get("remix_version"), 0) or 1)
+            bpm_eff = _remix_bpm(remix)
             secs_eff = remix.get("sections") or (remix.get("blueprint") or {}).get("sections") or []
             active_stems_for_scenes = [s for s in stems_list if not s.get("muted_by_default")]
             res["scenes"] = DSF.slice_stems_to_scenes(
@@ -6521,9 +6630,9 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
         try:
             from hypnomix.app import daw_sample_flip as DSF
 
-            rv = max(1, int(body.get("remix_version") or remix.get("remix_version") or 1))
-            bpm_eff = float(remix.get("target_bpm") or (remix.get("blueprint") or {}).get("target_bpm") or 120.0)
-            pad_cap = int(body.get("sampler_pad_count") or remix.get("sampler_pad_count") or 16)
+            rv = max(1, _soft_int(body.get("remix_version"), 0) or _soft_int(remix.get("remix_version"), 0) or 1)
+            bpm_eff = _remix_bpm(remix)
+            pad_cap = max(1, min(128, _soft_int(body.get("sampler_pad_count"), 0) or _soft_int(remix.get("sampler_pad_count"), 0) or 16))
             active_stems_for_pads = [s for s in stems_list if not s.get("muted_by_default")]
             res["sample_pads"] = DSF.extract_sample_pad_slices(
                 stems=active_stems_for_pads,
@@ -6592,14 +6701,14 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
         res["match_original_levels_fx"] = bool(
             body.get("match_original_levels_fx", remix.get("match_original_levels_fx", True))
         )
-        res["loop_length_bars"] = int(body.get("loop_length_bars") or remix.get("loop_length_bars") or 8)
+        res["loop_length_bars"] = _soft_int(body.get("loop_length_bars"), 0) or _soft_int(remix.get("loop_length_bars"), 0) or 8
         res["keep_vocal_harmonies"] = bool(
             body.get("keep_vocal_harmonies", remix.get("keep_vocal_harmonies", True))
         )
         res["placement_mode"] = str(
             body.get("placement_mode") or remix.get("placement_mode") or "append_after"
         )
-        res["remix_version"] = max(1, int(body.get("remix_version") or remix.get("remix_version") or 1))
+        res["remix_version"] = max(1, _soft_int(body.get("remix_version"), 0) or _soft_int(remix.get("remix_version"), 0) or 1)
         if remix.get("dropout_plan") is not None:
             res["dropout_plan"] = remix.get("dropout_plan")
         if remix.get("reference_profile") is not None:

@@ -356,13 +356,11 @@ def slices_syllables(x, sr, min_ms):
         f, rms = f[:m], rms[:m]
         tf = librosa.times_like(f, sr=sr2, hop_length=hop2)
         voiced = rms > 0.1 * max(float(rms.max()), 1e-9)
-        ff = f.copy()
         last = float(np.median(f[voiced])) if voiced.any() else 200.0
-        for i in range(m):                                  # silence makes no pitch step: hold the last voiced pitch
-            if voiced[i]:
-                last = float(f[i])
-            else:
-                ff[i] = last
+        # silence makes no pitch step: hold the last voiced pitch (a vectorised forward fill, no per-frame Python loop)
+        held = np.where(voiced, np.arange(m), -1)
+        np.maximum.accumulate(held, out=held)
+        ff = np.where(held >= 0, f[np.maximum(held, 0)], last)
         for t in _f0_steps(ff, tf):
             i = int(np.searchsorted(tf, t))
             if voiced[max(0, i - 8)] and voiced[min(m - 1, i + 7)]:

@@ -98,8 +98,12 @@ def song(set_path, labels=None, require_lead=True, root=None):
         nj = cache_dir() / "names" / cache_key(set_path) / "names.json"
         if not nj.exists():
             return dict(song=set_path.stem, skipped="not studied yet: run `hypnomix voices --learn` on it first")
-        labels = {r["old"]: (str(r.get("final") or r.get("label") or ""), float(r.get("confidence") or 0))
-                  for r in json.loads(nj.read_text(encoding="utf-8"))["tracks"]}
+        try:
+            labels = {r["old"]: (str(r.get("final") or r.get("label") or ""), float(r.get("confidence") or 0))
+                      for r in json.loads(nj.read_text(encoding="utf-8"))["tracks"]}
+        except (OSError, ValueError, KeyError, TypeError):     # a cut-off cache entry: this song is left out, said so
+            return dict(song=set_path.stem, skipped="its saved track names could not be read: run `hypnomix voices "
+                                                    "--learn` on it again")
     if root is None:
         root = ET.fromstring(read_gz(set_path))
     tempo = float(v(root, ".//Tempo/Manual"))

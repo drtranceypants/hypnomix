@@ -37,12 +37,23 @@
     if (typeof s.clickGainDb === 'number' && isFinite(s.clickGainDb) && s.clickGainDb !== T.clickGainDb) { T.clickGainDb = s.clickGainDb; changed = true; }
     if (typeof s.clickRecordOnly === 'boolean' && s.clickRecordOnly !== T.clickRecordOnly) { T.clickRecordOnly = s.clickRecordOnly; changed = true; }
     if (typeof s.clickEmphasis === 'boolean' && s.clickEmphasis !== T.clickEmphasis) { T.clickEmphasis = s.clickEmphasis; changed = true; }
-    if (typeof s.countInBars === 'number' && s.countInBars !== T.countInBars) { T.countInBars = s.countInBars; changed = true; }
+    if (typeof s.countInBars === 'number' && isFinite(s.countInBars) && s.countInBars >= 0 && s.countInBars !== T.countInBars) { T.countInBars = s.countInBars; changed = true; }
     B.syncTransport();
     if (changed && HX.emit) HX.emit('transport');
   };
 
+  /* a click or count-in setting the engine refused (or never answered) goes back to what it was: with the meter poll
+     on, nothing else reads these back, so the button used to stay lit over a click that is off. Only a value this
+     call set is put back, so a newer change made meanwhile is kept. */
+  function putBack(before, set) {
+    let any = false;
+    Object.keys(set).forEach((k) => { if (T[k] === set[k] && T[k] !== before[k]) { T[k] = before[k]; any = true; } });
+    if (any) { if (HX.emit) HX.emit('transport'); B.syncTransport(); }
+    return any;
+  }
+
   B.setClick = async function (patch) {
+    const before = { metro: T.metro, clickGainDb: T.clickGainDb, clickRecordOnly: T.clickRecordOnly, clickEmphasis: T.clickEmphasis };
     const args = {};
     if (typeof patch.enabled === 'boolean') { args.enabled = patch.enabled; T.metro = patch.enabled; }
     if (typeof patch.gain_db === 'number' && isFinite(patch.gain_db)) {
@@ -56,7 +67,10 @@
     B.syncTransport();
     if (HX.mcp.connected) {
       if (!B.canClick()) return null;
-      const r = await HX.mcp.call('transport_set_click', args);
+      const set = { metro: T.metro, clickGainDb: T.clickGainDb, clickRecordOnly: T.clickRecordOnly, clickEmphasis: T.clickEmphasis };
+      let r;
+      try { r = await HX.mcp.call('transport_set_click', args); }
+      catch (e) { putBack(before, set); throw e; }
       B.applyTransportState(r);
       return r;
     }
@@ -67,12 +81,18 @@
   B.setCountIn = async function (bars) {
     const n = Number(bars);
     if (![0, 1, 2, 4].includes(n)) return null;
+    const before = { countInBars: T.countInBars };
     T.countInBars = n;
     try { localStorage.setItem('hx_count_in', String(n)); } catch (_) {}
     B.syncTransport();
     if (HX.mcp.connected) {
       if (!B.canCountIn()) return null;
-      const r = await HX.mcp.call('transport_set_count_in', { bars: n });
+      let r;
+      try { r = await HX.mcp.call('transport_set_count_in', { bars: n }); }
+      catch (e) {
+        if (putBack(before, { countInBars: n })) { try { localStorage.setItem('hx_count_in', String(T.countInBars)); } catch (_) {} }
+        throw e;
+      }
       B.applyTransportState(r);
       return r;
     }
@@ -189,6 +209,7 @@
     };
     const op = { trackId: t.id, param: 'midiNoteAdd', key: c.id, before: null, after: note };
     await HX.commit('Add note ' + noteName(note.pitch) + ' to ' + (c.name || 'clip'), [op]);
+    if (op.failed) return null;       // the engine refused it: no note was added, so none is reported or played
     if (HX.arrange) HX.arrange.dirty = true;
     if (B.canPreviewNote()) B.previewNote(t.id, note.pitch, note.vel, 250, note.ch).catch(() => {});
     return H.midiNoteAdd.call(op, note).args;
@@ -316,7 +337,12 @@
     closeRegMenu();
     if (!t || !c) return null;
     const items = [];
-    const add = (label, fn, info) => items.push(h('button.btn.ghost', { type: 'button', 'data-info': info, onclick: () => { closeRegMenu(); fn(); } }, label));
+    const add = (label, fn, info) => items.push(h('button.btn.ghost', { type: 'button', 'data-info': info, onclick: () => {
+      closeRegMenu();
+      /* an item whose edit fails says so (it used to be an unhandled rejection: nothing on screen) */
+      try { const p = fn(); if (p && typeof p.catch === 'function') p.catch((err) => { if (HX.toast) HX.toast(err && err.message ? err.message : String(err), 3600); }); }
+      catch (err) { if (HX.toast) HX.toast(err && err.message ? err.message : String(err), 3600); }
+    } }, label));
     add(c.muted ? 'Unmute region' : 'Mute region', () => HX.commit((c.muted ? 'Unmute ' : 'Mute ') + c.name, [{ trackId: t.id, param: 'regionMute', key: c.id, before: !!c.muted, after: !c.muted }]), 'Mute or unmute this region · 0');
     if (c.kind === 'audio' && B.canReverse()) {
       add('Reverse region', () => B.reverseRegion(t, c), 'Replace this audio region with a reversed copy in one undo step');

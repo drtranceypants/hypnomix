@@ -32,7 +32,7 @@
     missing: false,
   };
   TRIMS.forEach(t => { state[t.id] = 0; });
-  const link = { targets: [], bypassedOthers: [], syncing: false };
+  const link = { targets: [], bypassedOthers: [], syncing: false, sessionKey: null, bpm: null, warnedBus: null };
   let _root = null;
   let _onSwitch = null;
 
@@ -44,6 +44,8 @@
   function genreIndex() { return Math.max(0, list().findIndex(g => g && g.id === state.genreId)); }
   function bpm() { return clamp(+((sess() && (sess().tempo || sess().bpm)) || 120) || 120, 40, 240); }
   function progIdx() { return state.programs[state.genreId] != null ? state.programs[state.genreId] : 1; }
+  /* which session the linked track / plug-in positions belong to */
+  function sessionKey() { const s = sess(); return s ? String(s.path || s.name || '') : ''; }
 
   function busTracks(busId) {
     const s = sess();
@@ -77,7 +79,9 @@
 
   async function setPort(port, value) {
     if (!state.connected || !mcpAlive()) return;
-    for (const t of link.targets) {
+    if (!Number.isFinite(+value)) return;   /* never send NaN to a plug-in parameter */
+    if (port === 9) link.bpm = +value;
+    for (const t of link.targets.slice()) {
       try {
         await HX.mcp.call('plugin_set_parameter_by_index_value', { id: t.trackId, pluginIndex: t.pluginIndex, parameterIndex: port, value });
       } catch (_) {}
@@ -107,12 +111,20 @@
     }
   }
 
-  async function attachToEngine() {
-    if (!state.enabled || link.syncing || !mcpAlive()) { if (!mcpAlive()) state.connected = false; render(); return; }
+  /* one pass of linking; false when it did not run at all (off, already linking, or no engine) */
+  async function attachOnce() {
+    if (!state.enabled || link.syncing || !mcpAlive()) { if (!mcpAlive()) state.connected = false; render(); return false; }
     link.syncing = true;
+    link.sessionKey = sessionKey();
     try {
       const targetsList = busTracks(state.bus);
-      if (!targetsList.length) { state.connected = false; return; }
+      if (!targetsList.length) {
+        state.connected = false;
+        /* said once per bus: the engine's live updates retry this and must not repeat the message */
+        if (HX.toast && link.warnedBus !== state.bus) HX.toast('No track to link on this Target Bus yet: pick another bus or add a matching track.', 2800);
+        link.warnedBus = state.bus;
+        return true;
+      }
       const avail = await HX.mcp.call('plugin_list_available', {});
       const plugins = (avail && avail.plugins) || (Array.isArray(avail) ? avail : []);
       const found = plugins.find(p => p && (p.name === PLUGIN_NAME || p.displayName === PLUGIN_NAME));
@@ -120,9 +132,10 @@
         state.connected = false;
         state.missing = true;
         if (HX.toast) HX.toast('HypnoMix Genre FX is not installed in this engine yet.', 3200);
-        return;
+        return true;
       }
       state.missing = false;
+      link.warnedBus = null;
       const attached = [];
       for (const tr of targetsList) {
         const info = await HX.mcp.call('track_get_info', { id: tr.id });
@@ -167,11 +180,20 @@
         if (HX.emit) { HX.emit('devices', tr.id); HX.emit('session-light'); }
         attached.push({ trackId: tr.id, pluginIndex: pIdx, name: tr.name || state.bus });
       }
-      if (attached.length) {
+      if (!state.enabled) {
+        /* turned OFF while the plug-in was being inserted: leave it bypassed, as the OFF button promises */
+        link.targets = attached;
+        state.connected = false;
+        await bypassGenrePlugins();
+        await restoreBypassedOthers();
+      } else if (attached.length) {
         link.targets = attached;
         state.connected = true;
         await pushAll();
         if (HX.toast) HX.toast('Genre FX ON: ' + attached[0].name, 2000);
+      } else {
+        link.targets = [];
+        state.connected = false;
       }
     } catch (_) {
       state.connected = false;
@@ -179,6 +201,65 @@
       link.syncing = false;
       render();
     }
+    return true;
+  }
+
+  async function attachToEngine() {
+    const busAtStart = state.bus;
+    const ran = await attachOnce();
+    /* the Target Bus changed while the plug-in was being inserted (the bus menu's own link attempt was turned
+       away because this one was running): move to the bus that is chosen now. Also after an early stop. */
+    if (ran && state.enabled && state.bus !== busAtStart && mcpAlive()) {
+      await bypassGenrePlugins();
+      await restoreBypassedOthers();
+      state.connected = false;
+      await attachToEngine();
+    }
+  }
+
+  /* After the session changes: another session unlinks (its track and plug-in positions are not ours); the same
+     session re-reads where the plug-in sits (plug-ins added or removed above it move it) and follows the tempo. */
+  let resyncTimer = null;
+  async function resync() {
+    resyncTimer = null;
+    if (!state.enabled || !state.connected || link.syncing || !mcpAlive()) return;
+    link.syncing = true;
+    let lost = false;
+    try {
+      for (const t of link.targets) {
+        const info = await HX.mcp.call('track_get_info', { id: t.trackId }, { quiet: true });
+        const here = ((info && info.plugins) || []).filter(x => x && (x.displayName || x.name) === PLUGIN_NAME && typeof x.index === 'number');
+        if (!here.length) { lost = true; break; }
+        if (!here.some(x => x.index === t.pluginIndex)) t.pluginIndex = here[here.length - 1].index;
+      }
+    } catch (_) {
+      lost = true;
+    } finally {
+      link.syncing = false;
+    }
+    if (lost) {
+      link.targets = [];
+      state.connected = false;
+      render();
+      return;
+    }
+    const b = bpm();
+    if (b !== link.bpm) setPort(9, b);
+  }
+  function onSession() {
+    if (!link.targets.length && !link.bypassedOthers.length) return;
+    if (link.sessionKey != null && sessionKey() !== link.sessionKey) {
+      link.targets = [];
+      link.bypassedOthers = [];
+      link.sessionKey = null;
+      link.bpm = null;
+      state.connected = false;
+      if (resyncTimer) { clearTimeout(resyncTimer); resyncTimer = null; }
+      render();
+      return;
+    }
+    if (!state.connected || resyncTimer) return;
+    resyncTimer = setTimeout(resync, 250);
   }
 
   async function setEnabled(on) {
@@ -198,7 +279,7 @@
 
   function knob(k, big) {
     const h = HX.h;
-    const val = clamp(+state[k.id], k.min, k.max);
+    const val = clamp(Number.isFinite(+state[k.id]) ? +state[k.id] : k.def, k.min, k.max);
     const norm = (val - k.min) / (k.max - k.min);
     const valEl = h('span.gen-knob-val', null, fmt(k, val));
     const ring = h('div.dub-dial-ring', { style: { '--deg': (-135 + norm * 270) + 'deg', '--norm': String(norm), '--min-n': '0', '--max-n': '1' } }, h('div.dub-dial-needle', null));
@@ -208,7 +289,8 @@
       title: k.label + ' · drag vertically · double-click to reset' + (k.min < 0 ? ' to 0' : ''),
     }, ring);
     const apply = (next) => {
-      const nv = clamp(+next.toFixed(2), k.min, k.max);
+      if (!Number.isFinite(+next)) next = k.def;
+      const nv = clamp(+(+next).toFixed(2), k.min, k.max);
       state[k.id] = nv;
       const n = (nv - k.min) / (k.max - k.min);
       ring.style.setProperty('--deg', (-135 + n * 270) + 'deg');
@@ -220,18 +302,26 @@
     dial.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
-      const startY = e.clientY, startVal = +state[k.id];
+      const startY = e.clientY, startVal = Number.isFinite(+state[k.id]) ? +state[k.id] : k.def;
       const range = k.max - k.min;
       const move = (ev) => apply(startVal + (startY - ev.clientY) * (ev.shiftKey ? 0.0018 : 0.0055) * range);
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+      /* a cancelled drag (touch taken over, window loses focus) ends too, or the knob keeps following the pointer */
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        window.removeEventListener('blur', up);
+      };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+      window.addEventListener('blur', up);
     });
     dial.addEventListener('dblclick', (e) => { e.stopPropagation(); apply(k.def); });
     dial.addEventListener('keydown', (e) => {
       const step = (k.max - k.min) / 50;
-      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); apply(+state[k.id] + step); }
-      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); apply(+state[k.id] - step); }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); apply(+state[k.id] + step); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); apply(+state[k.id] - step); }
       else if (e.key === 'Home' || e.key === 'Delete') { e.preventDefault(); apply(k.def); }
     });
     return h('div.gen-knob' + (big ? '.big' : ''), null, h('span.gen-knob-lbl', null, k.label), dial, valEl);
@@ -327,8 +417,7 @@
       const g = genre();
       if (g && g.bus && (first || !state.bus)) state.bus = g.bus;
       if (!state.bus) state.bus = 'master';
-      if (state.connected) setPort(0, genreIndex());
-      if (state.connected) pushAll();
+      if (state.connected) pushAll();   /* pushAll sends the genre (port 0) too */
     }
     if (!state.bus) state.bus = (genre() && genre().bus) || 'master';
     render();
@@ -336,7 +425,12 @@
   }
 
   if (typeof HX.on === 'function') {
-    HX.on('live', () => { if (HX.djRackMode === 'genre' && state.enabled && mcpAlive() && !state.connected) attachToEngine(); });
+    HX.on('live', () => {
+      /* engine gone: the link is not live any more (a restarted engine has no record of our plug-in positions) */
+      if (!mcpAlive() && state.connected) { state.connected = false; link.targets = []; link.bypassedOthers = []; link.sessionKey = null; render(); }
+      if (HX.djRackMode === 'genre' && state.enabled && mcpAlive() && !state.connected) attachToEngine();
+    });
+    HX.on('session', onSession);
   }
 
   HX.genres = { state, renderInto, attachToEngine, render, setEnabled, portValues };

@@ -46,7 +46,7 @@ footer.status .ptog.gen-pill:hover,
 #panelToggles .ptog.gen-pill .gen-spark,
 footer.status .ptog.gen-pill .gen-spark,
 .ptog.gen-pill .gen-spark {
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   font-size: var(--fs-xs);
   line-height: 1;
 }
@@ -55,7 +55,7 @@ footer.status .ptog.gen-pill .gen-spark,
 footer.status .ptog.gen-pill.on,
 .ptog.gen-pill.on {
   background: var(--bg2);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   border-color: var(--acc);
 }
 
@@ -80,7 +80,7 @@ footer.status .ptog.gen-pill.on,
   letter-spacing: 0.01em;
 }
 .gs-title-spark {
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   font-size: var(--fs-s);
 }
 .gs-daw-pill {
@@ -142,7 +142,7 @@ footer.status .ptog.gen-pill.on,
 }
 .gs-tab.on {
   background: var(--acc-bg);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   border-color: var(--acc-dim);
 }
 
@@ -205,7 +205,7 @@ footer.status .ptog.gen-pill.on,
 .gs-val {
   font-family: var(--mono);
   font-size: var(--fs-2xs);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   font-weight: 600;
 }
 
@@ -275,7 +275,7 @@ footer.status .ptog.gen-pill.on,
 }
 .gs-seg-btn.on {
   background: var(--acc-bg);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   border-color: var(--acc-dim);
   font-weight: 600;
 }
@@ -374,7 +374,7 @@ footer.status .ptog.gen-pill.on,
   cursor: not-allowed;
 }
 .gs-btn.primary {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   color: var(--acc-ink);
   border-color: var(--acc-dim);
 }
@@ -390,9 +390,7 @@ footer.status .ptog.gen-pill.on,
 /* Quick Presets, 2-Click Essentials & One-Click Auto-Remix */
 .gs-card.gs-quick-card {
   border-color: var(--acc);
-  border-color: color-mix(in srgb, var(--acc) 35%, var(--line));
   background: linear-gradient(180deg, var(--bg2) 0%, var(--bg2) 100%);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--acc) 6%, var(--bg2)) 0%, var(--bg2) 100%);
 }
 .gs-preset-grid {
   display: flex;
@@ -423,7 +421,7 @@ footer.status .ptog.gen-pill.on,
 }
 .gs-preset-pill.on {
   background: var(--acc-bg);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   border-color: var(--acc-dim);
   font-weight: 600;
 }
@@ -438,7 +436,7 @@ footer.status .ptog.gen-pill.on,
   font-weight: 700;
 }
 .gs-preset-del:hover {
-  color: var(--bad, #e5534b);
+  color: var(--hx-bad-tx, var(--bad, #e5534b));
   background: var(--bg0);
 }
 .gs-preset-save-row {
@@ -457,11 +455,9 @@ footer.status .ptog.gen-pill.on,
   font-weight: 700;
   letter-spacing: 0.01em;
   background: linear-gradient(135deg, var(--acc) 0%, var(--acc) 100%);
-  background: linear-gradient(135deg, var(--acc) 0%, color-mix(in srgb, var(--ai) 45%, var(--acc)) 100%);
   color: var(--acc-ink);
   border-color: var(--acc-dim);
   box-shadow: 0 2px 8px rgba(245, 166, 35, 0.22);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--acc) 22%, transparent);
 }
 .gs-btn.gs-btn-oneclick:hover:not(:disabled) {
   filter: brightness(1.08);
@@ -503,7 +499,7 @@ footer.status .ptog.gen-pill.on,
 }
 .gs-btn.playing {
   background: var(--acc-bg);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   border-color: var(--acc);
 }
 
@@ -525,7 +521,7 @@ footer.status .ptog.gen-pill.on,
 .gs-chip.drop {
   background: var(--acc-bg);
   border-color: var(--acc-dim);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   font-weight: 600;
 }
 .gs-chip.buildup {
@@ -577,19 +573,17 @@ footer.status .ptog.gen-pill.on,
 .gs-banner.ok {
   border-color: var(--ok);
   background: var(--bg2);
-  background: color-mix(in srgb, var(--ok) 12%, var(--bg2));
   color: var(--tx0);
 }
 .gs-banner.err {
   border-color: var(--bad);
   background: var(--bg2);
-  background: color-mix(in srgb, var(--bad) 14%, var(--bg2));
   color: var(--tx0);
 }
 .gs-path {
   font-family: var(--mono);
   font-size: var(--fs-2xs);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   display: block;
   margin-top: 3px;
   -webkit-user-select: text;
@@ -623,13 +617,12 @@ footer.status .ptog.gen-pill.on,
 }
 .gs-badge.ready {
   border-color: var(--ok);
-  color: var(--ok);
+  color: var(--hx-ok-tx, var(--ok));
 }
 .gs-badge.scanned {
   border-color: var(--ok);
   background: var(--bg2);
-  background: color-mix(in srgb, var(--ok) 14%, var(--bg2));
-  color: var(--ok);
+  color: var(--hx-ok-tx, var(--ok));
   font-weight: 600;
 }
 .gs-chord-preview {
@@ -654,14 +647,13 @@ footer.status .ptog.gen-pill.on,
 .gs-badge.licensed {
   border-color: var(--acc-dim);
   background: var(--acc-bg);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   font-weight: 600;
 }
 .gs-badge.free {
   border-color: var(--ok);
   background: var(--bg2);
-  background: color-mix(in srgb, var(--ok) 12%, var(--bg2));
-  color: var(--ok);
+  color: var(--hx-ok-tx, var(--ok));
   font-weight: 600;
 }
 .gs-badge.stock {
@@ -719,7 +711,7 @@ footer.status .ptog.gen-pill.on,
 .gs-dl-link {
   font-size: var(--fs-2xs);
   font-weight: 600;
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   text-decoration: none;
   white-space: nowrap;
 }
@@ -747,7 +739,7 @@ footer.status .ptog.gen-pill.on,
   background: transparent;
   border: 1px solid var(--line2);
   border-radius: var(--r1);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   font-family: var(--ui);
   font-size: var(--fs-2xs);
   font-weight: 600;
@@ -759,4 +751,21 @@ footer.status .ptog.gen-pill.on,
 .gs-link-btn:hover {
   background: var(--acc-bg);
   border-color: var(--acc-dim);
+}
+
+/* Safari 15.6 / macOS 12 WKWebView: a color-mix() with var() survives parsing and is dropped at computed time, which
+   would wipe the solid fallback in the base rule (transparent card/banner); only browsers with color-mix() get the tints. */
+@supports (background: color-mix(in srgb, #000 50%, #fff)) {
+  .gs-card.gs-quick-card {
+    border-color: var(--acc); border-color: color-mix(in srgb, var(--acc) 35%, var(--line));
+    background: var(--bg2); background: linear-gradient(180deg, color-mix(in srgb, var(--acc) 6%, var(--bg2)) 0%, var(--bg2) 100%);
+  }
+  .gs-btn.gs-btn-oneclick {
+    background: var(--acc); background: linear-gradient(135deg, var(--acc) 0%, color-mix(in srgb, var(--ai) 45%, var(--acc)) 100%);
+    box-shadow: 0 2px 8px rgba(245, 166, 35, 0.22); box-shadow: 0 2px 8px color-mix(in srgb, var(--acc) 22%, transparent);
+  }
+  .gs-banner.ok { background: var(--bg2); background: color-mix(in srgb, var(--ok) 12%, var(--bg2)); }
+  .gs-banner.err { background: var(--bg2); background: color-mix(in srgb, var(--bad) 14%, var(--bg2)); }
+  .gs-badge.scanned { background: var(--bg2); background: color-mix(in srgb, var(--ok) 14%, var(--bg2)); }
+  .gs-badge.free { background: var(--bg2); background: color-mix(in srgb, var(--ok) 12%, var(--bg2)); }
 }

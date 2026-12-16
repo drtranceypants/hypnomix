@@ -62,8 +62,13 @@
     .filter((t) => t && !t.isMaster && !t.isReturn);
 
   function spb() {
-    const sr = (S.session && (S.session.sampleRate || S.session.sr)) || 48000;
-    const bpm = (S.session && (S.session.tempo || S.session.bpm)) || 120;
+    /* a tempo or sample rate that is zero, negative or not a number would send every region to sample 0 (or make
+       every length "too short to keep"): the session's usual values stand in */
+    const ok = (v) => typeof v === 'number' && v > 0 && Number.isFinite(v);
+    const rawSr = S.session && (S.session.sampleRate || S.session.sr);
+    const rawBpm = S.session && (S.session.tempo || S.session.bpm);
+    const sr = ok(rawSr) ? rawSr : 48000;
+    const bpm = ok(rawBpm) ? rawBpm : 120;
     return (60 / bpm) * sr;
   }
   function sampleEps() {
@@ -774,32 +779,42 @@
     },
   };
 
+  /* a range as the edits need it: finite, forwards (a range given end-first is the same span), never before the
+     session's start, and longer than a sample or two. Anything else is no range (null) */
+  function normRange(r) {
+    if (!r || !Number.isFinite(r.start) || !Number.isFinite(r.end)) return null;
+    const start = Math.max(0, Math.min(r.start, r.end)), end = Math.max(r.start, r.end);
+    if (!(end > start + sampleEps())) return null;
+    return (start === r.start && end === r.end) ? r : Object.assign({}, r, { start, end });
+  }
+
   function getRange() {
-    const bEps = sampleEps();
     const ts = S.ui && S.ui.timeSel;
-    if (ts && Number.isFinite(ts.start) && Number.isFinite(ts.end) && ts.end > ts.start + bEps) {
+    const sel = normRange(ts);
+    if (sel) {
       return {
-        start: ts.start,
-        end: ts.end,
+        start: sel.start,
+        end: sel.end,
         source: 'marquee',
         trackIds: Array.isArray(ts.trackIds) ? ts.trackIds.slice() : null,
       };
     }
     const lp = S.session && S.session.loop;
-    if (lp && lp.on && lp.end > lp.start + bEps) {
-      return { start: lp.start, end: lp.end, source: 'loop' };
+    const loop = lp && lp.on ? normRange(lp) : null;
+    if (loop) {
+      return { start: loop.start, end: loop.end, source: 'loop' };
     }
     const f = S.ui && S.ui.clipId && HX.findClip && HX.findClip(S.ui.clipId);
-    if (f && f.clip && f.clip.len > bEps) {
-      return { start: f.clip.start, end: f.clip.start + f.clip.len, source: 'clip' };
+    const clip = f && f.clip ? normRange({ start: f.clip.start, end: f.clip.start + f.clip.len }) : null;
+    if (clip) {
+      return { start: clip.start, end: clip.end, source: 'clip' };
     }
     return null;
   }
 
   function requireRange(custom) {
-    const bEps = sampleEps();
-    const r = custom || getRange();
-    if (!r || !(r.end > r.start + bEps)) {
+    const r = normRange(custom || getRange());
+    if (!r) {
       if (HX.toast) HX.toast('Select a time range, turn on Loop, or select a clip to define a time range');
       return null;
     }
@@ -973,8 +988,8 @@
 
   function rippleShiftAfter(atBeat, deltaBeats, opts) {
     const bEps = sampleEps();
-    if (!(Math.abs(deltaBeats) > bEps)) return false;
-    const at = Math.max(0, Number(atBeat) || 0);
+    if (!Number.isFinite(deltaBeats) || !(Math.abs(deltaBeats) > bEps)) return false;
+    const at = Math.max(0, Number.isFinite(Number(atBeat)) ? Number(atBeat) : 0);
     const before = snapshotTracks();
     const next = deltaBeats > 0
       ? rippleInsertGap(before.tracks, at, deltaBeats)
@@ -1116,15 +1131,17 @@
         return false;
       }
       const r = getRange();
-      const at = typeof atBeat === 'number'
+      const here = HX.pos ? Number(HX.pos()) : 0;
+      /* a position that is not a number (NaN from a caller, a playhead not yet known) would put every pasted clip at NaN */
+      const at = Number.isFinite(atBeat)
         ? Math.max(0, atBeat)
-        : (r ? r.start : Math.max(0, HX.pos ? HX.pos() : 0));
+        : (r ? r.start : Math.max(0, Number.isFinite(here) ? here : 0));
       const before = snapshotTracks();
       const dur = clipboardVal.dur;
       const next = rippleInsertGap(before.tracks, at, dur);
       const markers = rippleShiftMarkers(before, at, dur);
       for (const id of Object.keys(next)) {
-        const clips = clipboardVal.tracks[id] || [];
+        const clips = (clipboardVal.tracks && clipboardVal.tracks[id]) || [];
         for (const c of clips) {
           next[id].push(shiftClip(c, at, true));
         }
@@ -1242,8 +1259,24 @@
     });
   };
   document.addEventListener('pointerdown', (e) => {
-    if (pop && !pop.contains(e.target) && e.target !== HX.$('#timeBtn')) closeMenu();
+    if (!pop || pop.contains(e.target)) return;
+    const btn = HX.$('#timeBtn');
+    if (btn && (e.target === btn || (btn.contains && btn.contains(e.target)))) return;   /* the button (or its icon) closes it itself: closing here too would reopen it */
+    closeMenu();
   });
+  /* Escape closes the menu wherever the keyboard is (a click on its Ripple label can leave the focus outside it), and a
+     resized or left window closes it: it is placed once, under the button, and would float away from it */
+  document.addEventListener('keydown', (e) => {
+    if (!pop || e.key !== 'Escape') return;
+    e.preventDefault(); e.stopPropagation();
+    const btn = HX.$('#timeBtn');
+    closeMenu();
+    if (btn && btn.focus) { try { btn.focus({ preventScroll: true }); } catch (_) { /* gone */ } }
+  }, true);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', () => { if (pop) closeMenu(); });
+    window.addEventListener('blur', () => { if (pop) closeMenu(); });
+  }
 
   /* ── Keyboard shortcuts (Arrangement view) ── */
   const typingNow = () => {

@@ -52,7 +52,7 @@
 }
 .hx-sec-btn:hover { border-color: var(--acc); }
 .hx-sec-btn.is-primary {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   border-color: var(--acc);
   color: var(--acc-ink, #121212);
 }
@@ -85,6 +85,8 @@
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: var(--sec-bg, #1e293b);
+  /* a 25% dark layer over the section colour: white names stay >= 4.5:1 on the light section colours (amber, teal, orange) */
+  background: linear-gradient(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.25)) var(--sec-bg, #1e293b);
   color: #ffffff;
   cursor: pointer;
   text-align: left;

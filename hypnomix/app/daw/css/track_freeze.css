@@ -42,8 +42,8 @@
 }
 .hx-frz-btn:hover { border-color: var(--acc); }
 .hx-frz-btn.is-frozen {
-  background: #0284c7;
-  border-color: #0369a1;
+  background: #0369a1;
+  border-color: #075985;
   color: #ffffff;
 }
 

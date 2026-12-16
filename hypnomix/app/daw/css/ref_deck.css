@@ -43,7 +43,7 @@
   border-radius: 4px;
   background: var(--bg3);
   border: 1px solid var(--line2);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
 }
 .hx-ref-spacer { flex: 1 1 auto; }
 
@@ -71,13 +71,13 @@
   cursor: pointer;
 }
 .hx-ref-ab-btn.is-active {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   border-color: var(--acc);
   color: var(--acc-ink, #121212);
 }
 .hx-ref-ab-btn.is-ref.is-active {
-  background: #0ea5e9;
-  border-color: #0284c7;
+  background: #0369a1;
+  border-color: #075985;
   color: #ffffff;
 }
 
@@ -179,7 +179,7 @@
 }
 .hx-ref-btn:hover { border-color: var(--acc); }
 .hx-ref-btn.on {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   border-color: var(--acc);
   color: var(--acc-ink, #121212);
 }

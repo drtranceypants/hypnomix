@@ -206,5 +206,6 @@ def build(sd, ids=None, out=None, extra=()):
     spec = dict(set=str(out), original=str(orig), daw="reaper", built=time.strftime("%Y-%m-%d %H:%M"), items=items)
     if redirected:
         spec["redirected"] = redirected
-    (sd / "ab_live.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
+    from hypnomix.core import atomic as _AT      # the app reads it while the next build may be writing: whole or not at all
+    _AT.write_json(Path(sd) / "ab_live.json", spec)
     return out, spec

@@ -66,11 +66,16 @@
 
   function parseScl(text) {
     if (typeof text !== 'string') return null;
-    const rawLines = text.split(/\r?\n/);
+    const rawLines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
     const lines = [];
+    let haveDesc = false;
     for (let i = 0; i < rawLines.length; i++) {
       const line = rawLines[i].trim();
-      if (!line || line.startsWith('!')) continue;
+      if (line.startsWith('!')) continue;
+      /* Scala: the first line that is not a comment is the description, and it may be blank. Skipping a blank one
+         read the note count from it and the first pitch as the count */
+      if (!haveDesc) { haveDesc = true; lines.push(line); continue; }
+      if (!line) continue;
       lines.push(line);
     }
     if (lines.length < 2) return null;
@@ -104,11 +109,18 @@
       const raw = readStorage(STORAGE_CUSTOM);
       if (!raw) return null;
       const obj = JSON.parse(raw);
-      return (obj && Array.isArray(obj.cents) && obj.cents.length) ? obj : null;
+      if (!obj || typeof obj !== 'object' || !Array.isArray(obj.cents)) return null;
+      /* a stored scale edited by hand or cut short: only finite, positive steps (a NaN step makes every pitch NaN) */
+      const cents = obj.cents.map(Number).filter((v) => Number.isFinite(v) && v > 0).slice(0, 128);
+      if (!cents.length) return null;
+      const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : '';
+      const description = typeof obj.description === 'string' ? obj.description : '';
+      return { name: name || description || 'Custom (.scl)', description, cents };
     } catch (_) { return null; }
   })();
 
-  if (activeId !== 'custom' && !PRESETS.some((p) => p.id === activeId)) {
+  /* "custom" with no custom scale stored (cleared, or unreadable) is the standard tuning */
+  if ((activeId === 'custom' && !customScl) || (activeId !== 'custom' && !PRESETS.some((p) => p.id === activeId))) {
     activeId = '12-tet';
   }
 
@@ -126,7 +138,8 @@
     const sc = getActiveScale();
     const steps = sc.cents;
     const n = steps.length;
-    const period = steps[n - 1] || 1200;
+    if (!n) return 440;
+    const period = steps[n - 1] > 0 ? steps[n - 1] : 1200;
     const rootMidi = Number.isFinite(Number(refNote)) ? Number(refNote) : 60; /* C4 reference */
     const diff = note - rootMidi;
     const oct = Math.floor(diff / n);
@@ -139,9 +152,11 @@
   }
 
   function noteCentsOffset(midiNote) {
+    if (!Number.isFinite(Number(midiNote))) return 0;   /* no note: no offset, never NaN */
     const hz = midiToHz(midiNote);
     const stdHz = 440 * Math.pow(2, (Number(midiNote) - 69) / 12);
-    return Math.round(1200 * Math.log2(hz / stdHz) * 10) / 10;
+    const c = 1200 * Math.log2(hz / stdHz);
+    return Number.isFinite(c) ? Math.round(c * 10) / 10 : 0;
   }
 
   function setSystem(id) {
@@ -164,6 +179,8 @@
   }
 
   function setReferenceA4(hz) {
+    /* an emptied field is no pitch (Number('') is 0, which clamped to 400 Hz): the reference stays */
+    if (hz === null || hz === undefined || (typeof hz === 'string' && !hz.trim())) { syncUi(); return refA4; }
     const n = Math.max(400, Math.min(480, Math.round(Number(hz) * 10) / 10));
     if (!Number.isFinite(n)) return refA4;
     refA4 = n;
@@ -280,13 +297,14 @@
         if (!f || typeof FileReader === 'undefined') return;
         const fr = new FileReader();
         fr.onload = () => {
-          const loaded = loadScl(String(fr.result || ''), f.name.replace(/\.scl$/i, ''));
+          const loaded = loadScl(String(fr.result || ''), String(f.name || '').replace(/\.scl$/i, ''));
           if (loaded) {
             if (HX.toast) HX.toast('Loaded tuning: ' + loaded.name + ' (' + loaded.cents.length + ' notes)');
           } else if (HX.toast) {
             HX.toast('Could not parse .scl file');
           }
         };
+        fr.onerror = () => { if (HX.toast) HX.toast('Could not read that .scl file'); };
         fr.readAsText(f);
       });
       fileInp.click();

@@ -322,7 +322,8 @@
     }
     return S.scenes && S.scenes[idx] && S.scenes[idx].name ? String(S.scenes[idx].name) : '';
   }
-  function beatsPerBar() { const m = (S.session && (S.session.meter || S.session.timeSig)) || [4, 4]; return Math.max(1, (m[0] || 4) * (4 / (m[1] || 4))); }
+  /* quarter-note beats per bar (6/8 → 3); a malformed meter (string, 0, NaN) used to yield NaN and push every follow due beat to NaN */
+  function beatsPerBar() { const m = (S.session && (S.session.meter || S.session.timeSig)) || [4, 4], num = Number(m && m[0]), den = Number(m && m[1]); return Math.max(1, (Number.isFinite(num) && num > 0 ? num : 4) * (4 / (Number.isFinite(den) && den > 0 ? den : 4))); }
   function actualTransportBeat() {
     if (HX.cues && typeof HX.cues.available === 'function' && HX.cues.available() && HX.cues.sample > 0) {
       const sec = HX.cues.sample / (HX.cues.sr || (S.session && S.session.sampleRate) || 48000);

@@ -8,6 +8,7 @@ import importlib
 import traceback
 import logging
 import os
+import tempfile
 
 logger = logging.getLogger("abletonosc")
 
@@ -19,19 +20,30 @@ class Manager(ControlSurface):
 
         self.handlers = []
         self.midi_mappings = {}
+        # hypnomix patch: these exist whatever happens below, so disconnect() never trips over a half-built script
+        self.osc_server = None
+        self.log_file_handler = None
+        self.live_osc_error_handler = None
+        self._stopped = False
 
         try:
             self.osc_server = abletonosc.OSCServer()
-            self.schedule_message(0, self.tick)
-
-            self.start_logging()
-            self.init_api()
-
-            self.show_message("AbletonOSC: Listening for OSC on port %d" % abletonosc.OSC_LISTEN_PORT)
-            logger.info("Started AbletonOSC on address %s" % str(self.osc_server._local_addr))
         except OSError as msg:
             self.show_message("AbletonOSC: Couldn't bind to port %d (%s)" % (abletonosc.OSC_LISTEN_PORT, msg))
             logger.info("Couldn't bind to port %d (%s)" % (abletonosc.OSC_LISTEN_PORT, msg))
+            return
+
+        self.schedule_message(0, self.tick)
+        # hypnomix patch: a log file that cannot be opened (a read-only folder, a full disk) is not a port that
+        # is taken: the script goes on without the file instead of answering nothing at all
+        try:
+            self.start_logging()
+        except Exception as msg:
+            logger.warning("AbletonOSC: no log file (%s)" % msg)
+        self.init_api()
+
+        self.show_message("AbletonOSC: Listening for OSC on port %d" % abletonosc.OSC_LISTEN_PORT)
+        logger.info("Started AbletonOSC on address %s" % str(self.osc_server._local_addr))
 
 
     def start_logging(self):
@@ -40,15 +52,28 @@ class Manager(ControlSurface):
         and relay error messages via OSC.
         """
         module_path = os.path.dirname(os.path.realpath(__file__))
-        log_dir = os.path.join(module_path, "logs")
-        if not os.path.exists(log_dir):
-            os.mkdir(log_dir, 0o755)
-        log_path = os.path.join(log_dir, "abletonosc.log")
-        self.log_file_handler = logging.FileHandler(log_path)
-        self.log_file_handler.setLevel(self.log_level.upper())
-        formatter = logging.Formatter('(%(asctime)s) [%(levelname)s] %(message)s')
-        self.log_file_handler.setFormatter(formatter)
-        logger.addHandler(self.log_file_handler)
+        self.log_file_handler = None
+        # hypnomix patch: beside the script as before, or in the temporary folder when that place cannot be
+        # written. The file is UTF-8 (a track name is logged as it is) and is kept to a few megabytes: at
+        # "info" every request writes a line, and a scan makes thousands.
+        for log_dir in (os.path.join(module_path, "logs"), os.path.join(tempfile.gettempdir(), "abletonosc-logs")):
+            try:
+                os.makedirs(log_dir, 0o755, exist_ok=True)
+                log_path = os.path.join(log_dir, "abletonosc.log")
+                try:
+                    from logging.handlers import RotatingFileHandler
+                    self.log_file_handler = RotatingFileHandler(log_path, maxBytes=2 * 1024 * 1024, backupCount=1,
+                                                                encoding="utf-8")
+                except ImportError:
+                    self.log_file_handler = logging.FileHandler(log_path, encoding="utf-8")
+                break
+            except OSError:
+                continue
+        if self.log_file_handler is not None:
+            self.log_file_handler.setLevel(self.log_level.upper())
+            formatter = logging.Formatter('(%(asctime)s) [%(levelname)s] %(message)s')
+            self.log_file_handler.setFormatter(formatter)
+            logger.addHandler(self.log_file_handler)
 
         class LiveOSCErrorLogHandler(logging.StreamHandler):
             def emit(handler, record):
@@ -66,8 +91,18 @@ class Manager(ControlSurface):
         logger.addHandler(self.live_osc_error_handler)
 
     def stop_logging(self):
-        logger.removeHandler(self.log_file_handler)
-        logger.removeHandler(self.live_osc_error_handler)
+        # hypnomix patch: only what was set up is taken down, and the log file is closed (left open, Windows
+        # keeps it locked and the next update of the script's folder fails)
+        for name in ("log_file_handler", "live_osc_error_handler"):
+            handler = getattr(self, name, None)
+            if handler is None:
+                continue
+            logger.removeHandler(handler)
+            try:
+                handler.close()
+            except Exception:
+                pass
+            setattr(self, name, None)
 
     def init_api(self):
         def test_callback(params):
@@ -81,7 +116,8 @@ class Manager(ControlSurface):
             log_level = params[0]
             assert log_level in ("debug", "info", "warning", "error", "critical")
             self.log_level = log_level
-            self.log_file_handler.setLevel(self.log_level.upper())
+            if self.log_file_handler is not None:
+                self.log_file_handler.setLevel(self.log_level.upper())
         def show_message_callback(params):
             self.show_message(params[0])
 
@@ -105,9 +141,13 @@ class Manager(ControlSurface):
             ]
 
     def clear_api(self):
-        self.osc_server.clear_handlers()
+        if self.osc_server is not None:
+            self.osc_server.clear_handlers()
         for handler in self.handlers:
-            handler.clear_api()
+            try:
+                handler.clear_api()
+            except Exception:                     # hypnomix patch: one handler's stale listener never keeps the rest
+                logger.warning("AbletonOSC: error clearing a handler: %s" % traceback.format_exc())
 
     def tick(self):
         """
@@ -117,6 +157,8 @@ class Manager(ControlSurface):
         processes such as the OSC server to perform operations.
         """
         # hypnomix patch: whatever happens, the next tick is scheduled, so one error never stops the script
+        if getattr(self, "_stopped", False):      # ...but not after disconnect: the socket is closed, Live is letting go
+            return
         try:
             logger.debug("Tick...")
             self.osc_server.process()
@@ -150,10 +192,27 @@ class Manager(ControlSurface):
         logger.info("Reloaded code")
 
     def disconnect(self):
-        self.show_message("Disconnecting...")
-        logger.info("Disconnecting...")
-        self.stop_logging()
-        self.osc_server.shutdown()
+        # hypnomix patch: every step on its own, and Live's own disconnect always runs (a script that could not
+        # bind its port has no server and no log to take down)
+        self._stopped = True
+        try:
+            self.show_message("Disconnecting...")
+            logger.info("Disconnecting...")
+        except Exception:
+            pass
+        try:
+            self.clear_api()                      # listeners left on Live's objects would fire into a closed socket
+        except Exception:
+            pass
+        try:
+            self.stop_logging()
+        except Exception:
+            pass
+        try:
+            if self.osc_server is not None:
+                self.osc_server.shutdown()
+        except Exception:
+            pass
         super().disconnect()
 
     def build_midi_map(self, midi_map_handle):

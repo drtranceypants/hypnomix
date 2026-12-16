@@ -741,5 +741,382 @@ console.log(JSON.stringify({ quiet: quiet, log: log, prevented: !!e.prevented })
             self.assertIn(f"window.removeEventListener('{ev}'", block)
 
 
+
+# ── Midnight ratchet wave 3 (lane 1): no animation loop runs while nothing can move ──────────────────────────────
+
+
+class DjConsoleSleepsOutOfView(unittest.TestCase):
+    """A deck left playing used to spin its platter sixty times a second behind the Arrangement, behind a hidden
+    window and behind the Start screen. The loop now stops there and picks up again when the console is back."""
+
+    def test_loop_stops_out_of_view_hidden_or_on_start_screen_and_wakes_on_return(self):
+        out = run_node_vm(self, r"""
+HX.S.ui = { view: 'dj' };
+var docL = {};
+document.hidden = false;
+document.addEventListener = function (ev, fn) { (docL[ev] = docL[ev] || []).push(fn); };
+document.removeEventListener = function (ev, fn) { docL[ev] = (docL[ev] || []).filter(function (f) { return f !== fn; }); };
+var t = 1000;
+var stepAll = function () { var q = Array.from(_rafQueue.entries()); _rafQueue.clear(); t += 16; q.forEach(function (e) { e[1](t); }); return q.length; };
+var viewDj = document.createElement('div');
+HX.djHardware.mount(viewDj);
+HX.djHardware.togglePlay('A');
+var r = {};
+r.playingQueued = _rafQueue.size;
+stepAll(); r.stillRunningInDj = _rafQueue.size;
+
+HX.S.ui.view = 'arrange';
+stepAll(); r.queuedInArrange = _rafQueue.size;
+var angle = HX.djHardware.getState().A.angleDeg;
+HX.S.ui.view = 'dj'; HX.emit('view', 'dj');
+r.wokeOnView = _rafQueue.size;
+stepAll(); r.spinsAgain = HX.djHardware.getState().A.angleDeg > angle;
+
+document.hidden = true;
+(docL.visibilitychange || []).forEach(function (f) { f(); });
+r.queuedHidden = _rafQueue.size;
+document.hidden = false;
+(docL.visibilitychange || []).forEach(function (f) { f(); });
+r.wokeVisible = _rafQueue.size;
+
+HX.mode = 'noengine';
+stepAll(); r.queuedStartScreen = _rafQueue.size;
+HX.mode = 'demo'; HX.emit('mode', 'demo');
+r.wokeOnMode = _rafQueue.size;
+
+HX.djHardware.destroy();
+r.viewSubsLeft = (_subs.view || []).length;
+r.modeSubsLeft = (_subs.mode || []).length;
+r.visibilityLeft = (docL.visibilitychange || []).length;
+HX.djHardware.mount(viewDj);
+HX.djHardware.mount(viewDj);
+r.viewSubsAfterRemount = (_subs.view || []).length;
+r.visibilityAfterRemount = (docL.visibilitychange || []).length;
+console.log(JSON.stringify(r));
+""")
+        self.assertEqual(out["playingQueued"], 1)
+        self.assertEqual(out["stillRunningInDj"], 1)
+        self.assertEqual(out["queuedInArrange"], 0, "another view: the console loop must stop")
+        self.assertEqual(out["wokeOnView"], 1, "back to DJ view: the loop must start again")
+        self.assertTrue(out["spinsAgain"])
+        self.assertEqual(out["queuedHidden"], 0, "a hidden window cancels the frame")
+        self.assertEqual(out["wokeVisible"], 1)
+        self.assertEqual(out["queuedStartScreen"], 0, "the Start screen stops the loop")
+        self.assertEqual(out["wokeOnMode"], 1)
+        self.assertEqual((out["viewSubsLeft"], out["modeSubsLeft"], out["visibilityLeft"]), (0, 0, 0), "destroy leaks no listener")
+        self.assertEqual((out["viewSubsAfterRemount"], out["visibilityAfterRemount"]), (1, 1), "a re-mount binds once")
+
+
+TRANSPORT_FRAME_HARNESS = r"""
+var rafQ = [], rafSeq = 0, clock = 0;
+function requestAnimationFrame(fn) { rafSeq++; rafQ.push({ id: rafSeq, fn: fn }); return rafSeq; }
+function cancelAnimationFrame(id) { rafQ = rafQ.filter(function (r) { return r.id !== id; }); }
+performance.now = function () { return clock; };
+/* runs up to n frames, 16 ms apart; returns how many ran (the loop asleep: none) */
+function step(n) { var ran = 0; for (var i = 0; i < n; i++) { var q = rafQ; rafQ = []; if (!q.length) break; clock += 16; q.forEach(function (r) { r.fn(clock); }); ran++; } return ran; }
+HX.on = function (ev, f) { (subs[ev] = subs[ev] || []).push(f); return function () {}; };
+HX.emit = function (ev, d) { (subs[ev] || []).slice().forEach(function (f) { f(d); }); (subs['*'] || []).slice().forEach(function (f) { f(ev, d); }); };
+HX.mcp.connected = false;
+document.hidden = false;
+"""
+
+
+def run_transport(case, body):
+    """transport.js on test_daw_keys' stand-in page, with a frame clock the test steps by hand"""
+    from tests.test_daw_keys import FAKE_DOM, TRACKS
+    cmd = _jscheck.need_runner(case)
+    js = DAW / "js"
+    src = (FAKE_DOM + TRANSPORT_FRAME_HARNESS
+           + "".join((js / f).read_text(encoding="utf-8") + "\n" for f in ("store.js", "transport.js"))
+           + TRACKS + body)
+    with tempfile.TemporaryDirectory(prefix="hypnomix-") as td:
+        f = Path(td) / "t.js"
+        f.write_text(src, encoding="utf-8")
+        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+    case.assertEqual(r.returncode, 0, r.stdout[-1500:] + r.stderr[-1500:])
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+class TransportFrameLoopSleepsWhenIdle(unittest.TestCase):
+    """transport.js's frame loop was the last one running sixty times a second on an idle page. It now sleeps when
+    nothing can move and wakes at once on play, locate, a view change, sound in a meter frame or the window coming back."""
+
+    def test_idle_page_draws_no_frames_and_every_wake_source_starts_it(self):
+        out = run_transport(self, r"""
+HX.S.session.tempo = 120; HX.S.session.lengthBeats = 64; HX.S.session.sampleRate = 48000;
+HX.S.session.loop = { on: false, start: 8, end: 16 };
+var r = {};
+r.bootFrames = step(600);                                    // stopped, meters at rest: a short tail, then asleep
+r.asleep = !HX.frameLoop.running() && rafQ.length === 0;
+clock += 10000; r.idleFramesIn10s = step(600);               // ten idle seconds: nothing drawn
+
+HX.emit('meter-frame', { rolling: false });                  // the engine's silent stream does not wake it
+r.silentMeterQueued = rafQ.length;
+HX.S.session.tracks[0]._mt = { l: -12, r: -12 };
+HX.emit('meter-frame', { rolling: false });                  // a live input while stopped does
+r.loudMeterQueued = rafQ.length;
+HX.S.session.tracks[0]._mt = null;
+step(600);
+
+HX.locate(8, true); r.locateQueued = rafQ.length; step(600);
+HX.emit('view', 'mixer'); r.viewQueued = rafQ.length; step(600);
+
+HX.T.playing = true; HX.T.anchorBeat = 0; HX.T.anchorT = clock; HX.emit('transport');
+r.playFrames = step(900);                                    // playing: never sleeps
+r.runningWhilePlaying = HX.frameLoop.running();
+
+var m = HX.S.session.tracks[0].meter;                         // the stop leaves a loud meter: it falls back first
+m.l = m.r = m.pk = m.pkL = m.pkR = -6; m.pkT = m.pkLT = m.pkRT = clock;
+HX.T.stopBeat = HX.pos(); HX.T.playing = false; HX.emit('transport');
+r.stopTailFrames = step(5000);
+r.asleepAfterStop = !HX.frameLoop.running();
+r.meterAtRest = m.l <= -99 && m.pk <= -99;
+
+document.hidden = true; HX.emit('play'); r.hiddenQueued = rafQ.length;
+document.hidden = false; (docL.visibilitychange || []).forEach(function (f) { f(); }); r.visibleQueued = rafQ.length; step(600);
+
+HX.mode = 'noengine'; HX.emit('mode', 'noengine'); r.startScreenQueued = rafQ.length;
+HX.mode = 'demo'; HX.emit('mode', 'demo'); r.leaveStartScreenQueued = rafQ.length; step(600);
+
+(docL.pointerdown || []).forEach(function (f) { f({}); });   // a drag held still (auto-scroll at an edge) keeps it going
+r.heldFrames = step(300);
+(docL.pointerup || []).forEach(function (f) { f({}); });
+r.afterReleaseFrames = step(300);
+
+HX.arrange = HX.arrange || {}; HX.wakeFrame(); step(600);
+HX.arrange.dirty = true; r.dirtyQueued = rafQ.length;           // the arrangement marking itself dirty wakes the loop
+r.dirtyStillReads = HX.arrange.dirty === true;
+step(600);
+r.stats = HX.frameLoop.stats();
+print(JSON.stringify(r));
+""")
+        self.assertLessEqual(out["bootFrames"], 10, "an idle page sleeps after a short tail")
+        self.assertTrue(out["asleep"])
+        self.assertEqual(out["idleFramesIn10s"], 0, "0 frames a second while idle")
+        self.assertEqual(out["silentMeterQueued"], 0)
+        self.assertEqual(out["loudMeterQueued"], 1)
+        self.assertEqual(out["locateQueued"], 1)
+        self.assertEqual(out["viewQueued"], 1)
+        self.assertEqual(out["playFrames"], 900, "playing: every frame runs")
+        self.assertTrue(out["runningWhilePlaying"])
+        self.assertGreater(out["stopTailFrames"], 300, "it waits for the meters to fall back")
+        self.assertLess(out["stopTailFrames"], 700)
+        self.assertTrue(out["asleepAfterStop"])
+        self.assertTrue(out["meterAtRest"])
+        self.assertEqual(out["hiddenQueued"], 0, "a hidden window draws nothing")
+        self.assertEqual(out["visibleQueued"], 1)
+        self.assertEqual(out["startScreenQueued"], 0, "behind the Start screen it stays asleep")
+        self.assertEqual(out["leaveStartScreenQueued"], 1)
+        self.assertEqual(out["heldFrames"], 300)
+        self.assertLessEqual(out["afterReleaseFrames"], 10)
+        self.assertEqual(out["dirtyQueued"], 1)
+        self.assertTrue(out["dirtyStillReads"])
+
+    def test_old_always_on_loop_is_gone(self):
+        js = (DAW / "js" / "transport.js").read_text(encoding="utf-8")
+        start = js.index("function frame(now)")
+        body = js[start:js.index("\n  }\n", start)]
+        self.assertNotIn("mainRafId = requestAnimationFrame(frame);\n    const dt", body,
+                         "the frame must not re-arm itself before deciding whether anything can move")
+        self.assertIn("frameBusy()", body)
+
+
+MASTER_ANALYZER_JS = DAW / "js" / "master_analyzer.js"
+CPU_METER_JS = DAW / "js" / "cpu_meter.js"
+
+
+class AnalyzerAndCpuMeterSleep(unittest.TestCase):
+    """The Master Analyzer re-woke on every silent meter frame (the engine streams them all the time) and ran behind
+    the Start screen; the CPU meter polled every 1.5 s for ever, with no engine and behind a hidden window."""
+
+    def test_master_analyzer_ignores_silent_meter_frames_and_the_start_screen(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node required")
+        script = r"""
+var subs = {}, rafQ = new Map(), rafSeq = 0, docL = {};
+global.window = global;
+global.requestAnimationFrame = function (fn) { rafSeq++; rafQ.set(rafSeq, fn); return rafSeq; };
+global.cancelAnimationFrame = function (id) { rafQ.delete(id); };
+global.addEventListener = function () {};
+global.getComputedStyle = function () { return { getPropertyValue: function () { return ''; } }; };
+var mk = function () { return { hidden: false, style: {}, dataset: {}, children: [], classList: { toggle: function () {}, add: function () {} },
+  appendChild: function (c) { this.children.push(c); return c; }, append: function () {}, setAttribute: function () {}, addEventListener: function () {},
+  getContext: function () { return new Proxy({}, { get: function () { return function () {}; } }); }, clientWidth: 0, clientHeight: 0,
+  getBoundingClientRect: function () { return { width: 0, height: 0 }; } }; };
+global.document = { readyState: 'complete', hidden: false, documentElement: { dataset: {} }, body: mk(),
+  createElement: mk, createElementNS: mk, createTextNode: function (t) { return { nodeType: 3, textContent: t }; },
+  getElementById: function () { return null; }, addEventListener: function (ev, f) { (docL[ev] = docL[ev] || []).push(f); } };
+global.HX = { S: { session: { master: { id: 'm' } } }, T: { playing: false }, mcp: { connected: true },
+  on: function (ev, f) { (subs[ev] = subs[ev] || []).push(f); }, emit: function (ev, d) { (subs[ev] || []).forEach(function (f) { f(d); }); },
+  h: function () { return mk(); } };
+require(process.argv[2]);
+var stepAll = function () { var q = Array.from(rafQ.values()); rafQ.clear(); q.forEach(function (f) { f(); }); };
+var r = {};
+HX.masterAnalyzer.open();
+for (var i = 0; i < 20; i++) stepAll();
+r.asleepAfterOpen = rafQ.size;
+HX.emit('meter-frame', { rolling: false });
+r.silentQueued = rafQ.size;
+HX.S.session.master._loud = { m: -14, s: -15 };
+HX.emit('meter-frame', { rolling: false });
+r.loudQueued = rafQ.size;
+for (var j = 0; j < 5; j++) stepAll();
+HX.mode = 'noengine';
+stepAll(); r.startScreenQueued = rafQ.size;
+HX.emit('meter-frame', { rolling: true }); r.startScreenWake = rafQ.size;
+HX.mode = 'engine'; HX.emit('mode', 'engine'); r.leaveStartScreen = rafQ.size;
+HX.S.session = null; HX.allTracks = function () { return null; };   // no session, no track list: no crash
+stepAll(); r.noSessionOk = true;
+console.log(JSON.stringify(r));
+"""
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t.js"
+            f.write_text(script, encoding="utf-8")
+            res = subprocess.run([node, str(f), str(MASTER_ANALYZER_JS)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stdout[-1500:] + res.stderr[-1500:])
+        out = json.loads(res.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["asleepAfterOpen"], 0, "open, stopped and silent: the drawer settles and stops")
+        self.assertEqual(out["silentQueued"], 0, "a silent meter frame must not wake it")
+        self.assertEqual(out["loudQueued"], 1)
+        self.assertEqual(out["startScreenQueued"], 0)
+        self.assertEqual(out["startScreenWake"], 0)
+        self.assertEqual(out["leaveStartScreen"], 1)
+        self.assertTrue(out["noSessionOk"])
+
+    def test_cpu_meter_polls_only_connected_and_visible(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node required")
+        script = r"""
+var subs = {}, docL = {}, timers = new Map(), seq = 0, frameCb = null;
+global.window = global;
+global.setInterval = function (fn) { seq++; timers.set(seq, fn); return seq; };
+global.clearInterval = function (id) { timers.delete(id); };
+var mk = function () { return { hidden: false, textContent: '', title: '', style: {}, dataset: {}, classList: { toggle: function () {} },
+  setAttribute: function () {}, addEventListener: function () {} }; };
+var els = { '#cpuMeter': mk(), '#cpuBar': mk(), '#cpuPct': mk(), '#cpuDisk': mk() };
+global.document = { readyState: 'complete', hidden: false, addEventListener: function (ev, f) { (docL[ev] = docL[ev] || []).push(f); } };
+global.HX = { $: function (q) { return els[q] || null; }, mcp: { connected: false }, T: { playing: false }, mode: 'noengine',
+  on: function (ev, f) { (subs[ev] = subs[ev] || []).push(f); }, emit: function (ev, d) { (subs[ev] || []).forEach(function (f) { f(d); }); },
+  onFrame: function (f) { frameCb = f; } };
+require(process.argv[2]);
+var r = {};
+r.timersAtBoot = timers.size;                                 // no engine: no poll
+HX.mcp.connected = true; HX.mode = 'engine'; HX.emit('live'); HX.emit('mode', 'engine');
+r.timersConnected = timers.size;
+document.hidden = true; (docL.visibilitychange || []).forEach(function (f) { f(); });
+r.timersHidden = timers.size;
+document.hidden = false; (docL.visibilitychange || []).forEach(function (f) { f(); });
+r.timersVisible = timers.size;
+HX.mode = 'noengine'; HX.emit('mode', 'noengine');
+r.timersStartScreen = timers.size;
+HX.mode = 'engine'; HX.emit('mode', 'engine');
+HX.mcp.connected = false; HX.emit('live');
+r.timersDisconnected = timers.size;
+HX.emit('meter-frame', null); HX.emit('meter-frame', { dspLoad: null, xruns: null });   // empty engine stats: no crash
+HX.HXcpu = HX.cpuMeter.ingest(null);
+HX.mode = 'demo';
+frameCb(0, 0.016, 1000);
+var w1 = els['#cpuBar'].style.width;
+els['#cpuBar'].style.width = 'untouched';
+frameCb(0, 0.016, 2000);                                      // stopped demo: steady idle value, no DOM rewrite
+r.demoIdle = HX.cpuMeter.state().pct; r.firstWidth = w1; r.rewritten = els['#cpuBar'].style.width !== 'untouched';
+console.log(JSON.stringify(r));
+"""
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t.js"
+            f.write_text(script, encoding="utf-8")
+            res = subprocess.run([node, str(f), str(CPU_METER_JS)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stdout[-1500:] + res.stderr[-1500:])
+        out = json.loads(res.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["timersAtBoot"], 0)
+        self.assertEqual(out["timersConnected"], 1, "connected: exactly one poll timer, however often it is asked")
+        self.assertEqual(out["timersHidden"], 0)
+        self.assertEqual(out["timersVisible"], 1)
+        self.assertEqual(out["timersStartScreen"], 0)
+        self.assertEqual(out["timersDisconnected"], 0)
+        self.assertEqual(out["demoIdle"], 3)
+        self.assertEqual(out["firstWidth"], "3%")
+        self.assertFalse(out["rewritten"])
+
+
+MODULAR_AUDIO_JS = DAW / "js" / "modular_audio.js"
+
+
+class ReverbImpulseDebounce(unittest.TestCase):
+    """Every Size / Decay move rebuilt the whole reverb impulse synchronously, so dragging the knob stuttered on older
+    Intel Macs. During a drag the rebuild now waits for the knob to rest; code calls and letting go still build at once."""
+
+    def test_drag_coalesces_rebuilds_and_code_calls_stay_immediate(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node required")
+        script = r"""
+var docL = {}, timers = new Map(), seq = 0, clock = 0;
+global.window = global;
+global.performance = { now: function () { return clock; } };
+global.setTimeout = function (fn, ms) { seq++; timers.set(seq, { fn: fn, at: clock + ms }); return seq; };
+global.clearTimeout = function (id) { timers.delete(id); };
+global.document = { addEventListener: function (ev, f) { (docL[ev] = docL[ev] || []).push(f); } };
+global.HX = { on: function () {}, off: function () {}, emit: function () {} };
+var param = function () { return { value: 0, setValueAtTime: function (v) { this.value = v; }, setTargetAtTime: function (v) { this.value = v; },
+  linearRampToValueAtTime: function () {}, exponentialRampToValueAtTime: function () {}, cancelScheduledValues: function () {}, cancelAndHoldAtTime: function () {} }; };
+var node = function (kind) { return new Proxy({ kind: kind, connect: function (d) { return d; }, disconnect: function () {}, start: function () {}, stop: function () {},
+  getByteFrequencyData: function () {}, getByteTimeDomainData: function () {}, getFloatTimeDomainData: function () {}, getFloatFrequencyData: function () {}, fftSize: 2048, frequencyBinCount: 1024 },
+  { get: function (t, k) { if (k in t || typeof k !== 'string' || k === 'then') return t[k]; t[k] = param(); return t[k]; } }); };
+var convs = [];
+var buffer = function (ch, len, sr) { var d = []; for (var i = 0; i < ch; i++) d.push(new Float32Array(len)); return { length: len, sampleRate: sr, getChannelData: function (c) { return d[c]; } }; };
+global.AudioContext = function () {
+  var base = { sampleRate: 48000, currentTime: 0, state: 'running', destination: node('Destination'), resume: function () { return Promise.resolve(); },
+    close: function () { return Promise.resolve(); }, createBuffer: buffer, createPeriodicWave: function () { return {}; }, addEventListener: function () {} };
+  return new Proxy(base, { get: function (t, k) { if (k in t) return t[k]; if (typeof k === 'string' && k.indexOf('create') === 0) return function () { var n = node(k.slice(6)); if (k === 'createConvolver') convs.push(n); return n; }; return undefined; } });
+};
+require(process.argv[2]);
+var a = HX.modularAudio;
+a.init(); a.startAudio();
+var conv = convs[0], r = {};
+r.firstBuilt = !!conv.buffer;
+var s0 = a.reverbIrStats().builds;
+a.setParam('reverb', 'decay', 3); r.codeCallImmediate = conv.buffer.length;     // a call from code: at once
+a.setParam('reverb', 'decay', 3); r.sameSkipped = a.reverbIrStats().builds - s0; // same settings: not built again
+(docL.pointerdown || []).forEach(function (f) { f({}); });
+var before = a.reverbIrStats().builds, lenBefore = conv.buffer.length;
+for (var i = 0; i < 30; i++) { clock += 16; a.setParam('reverb', 'decay', 1 + i * 0.1); }  // a 30-move drag
+r.buildsDuringDrag = a.reverbIrStats().builds - before;
+r.lenDuringDrag = conv.buffer.length === lenBefore;
+r.pending = a.reverbIrStats().pending;
+clock += 60; timers.forEach(function (t, id) { if (t.at <= clock) { timers.delete(id); t.fn(); } });
+r.buildsAfterRest = a.reverbIrStats().builds - before;
+r.lenAfterRest = conv.buffer.length;
+a.setParam('reverb', 'size', 2.5);
+r.pendingBeforeRelease = a.reverbIrStats().pending;
+(docL.pointerup || []).forEach(function (f) { f({}); });
+r.pendingAfterRelease = a.reverbIrStats().pending;
+r.buildsAfterRelease = a.reverbIrStats().builds - before;
+a.setParam('reverb', 'mix', 0.5); r.mixNoRebuild = a.reverbIrStats().builds - before;
+console.log(JSON.stringify(r));
+process.exit(0);
+"""
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t.js"
+            f.write_text(script, encoding="utf-8")
+            res = subprocess.run([node, str(f), str(MODULAR_AUDIO_JS)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stdout[-1500:] + res.stderr[-1500:])
+        out = json.loads(res.stdout.strip().splitlines()[-1])
+        self.assertTrue(out["firstBuilt"], "the first build is never deferred")
+        self.assertEqual(out["codeCallImmediate"], round(48000 * 3 / 0.84))
+        self.assertEqual(out["sameSkipped"], 1, "the same settings are built once")
+        self.assertEqual(out["buildsDuringDrag"], 0, "no rebuild while the knob moves")
+        self.assertTrue(out["lenDuringDrag"])
+        self.assertTrue(out["pending"])
+        self.assertEqual(out["buildsAfterRest"], 1, "one rebuild once the knob rests")
+        self.assertEqual(out["lenAfterRest"], round(48000 * 3.9 / 0.84))
+        self.assertTrue(out["pendingBeforeRelease"])
+        self.assertFalse(out["pendingAfterRelease"], "letting go builds at once")
+        self.assertEqual(out["buildsAfterRelease"], 2)
+        self.assertEqual(out["mixNoRebuild"], 2, "Mix never rebuilds the impulse")
+
+
 if __name__ == "__main__":
     unittest.main()

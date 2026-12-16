@@ -6,12 +6,14 @@
    the grid (or an audio file from the Finder) cue_set_clip. With the mock session the old local launcher runs. */
 (function () {
   'use strict';
+  /* the text of a failure: an engine error is not always an Error object, and must never show as "undefined" */
+  const cueErr = (e) => String((e && e.message) || e || 'unknown error');
   const HX = window.HX, S = HX.S;
   const C = (HX.cues = { tracks: {}, sceneNames: {}, sceneNamesLoaded: false, rows: 8, sample: 0, rolling: false, at: 0, sig: '', error: '', overridden: new Set(), _engineDiffers: null });
   const mock = { launch: HX.launch, launchScene: HX.launchScene, stopTrackClip: HX.stopTrackClip };
 
   C.available = () => !!(HX.mcp.connected && HX.mcp.has('cue_list'));
-  C.slot = (trackId, n) => { const t = C.tracks[trackId]; return t && t.slots[n]; };
+  C.slot = (trackId, n) => { const t = C.tracks && C.tracks[trackId]; return (t && t.slots && t.slots[n]) || undefined; };
   C.columns = () => S.session.tracks.filter((t) => t.real && (t.kind === 'audio' || t.kind === 'midi' || t.isGroup) && !t.isMaster && !t.isReturn && !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
   C.hasActive = function () {
     if (C.available()) {
@@ -579,9 +581,9 @@
       if (pollSeq >= btaSeq) apply(r, pollSeq, pollDoneGen, { preserveStructure, pollGridGen, pollStartMs });
       if (was) HX.emit('cues-error', '');
     } catch (e) {
-      if (++failures === 3) HX.log('err', 'cue_list · ' + e.message);
+      if (++failures === 3) HX.log('err', 'cue_list · ' + cueErr(e));
       /* said under the grid at once; the playing slots' bars stop moving (C.fraction), since what plays is not known */
-      if (C.error !== e.message) { C.error = e.message; HX.emit('cues-error', e.message); }
+      if (C.error !== cueErr(e)) { C.error = cueErr(e); HX.emit('cues-error', cueErr(e)); }
     } finally {
       inflight = false;
       if (pendingKickMs != null) {
@@ -593,7 +595,8 @@
       }
     }
   }
-  function busy() { return rawEngineActive || hasPendingBtaStop() || Object.values(C.tracks).some((t) => Object.values(t.slots).some((s) => s.state !== 'stopped' || s.queued)); }
+  /* guarded like transitioning(): a track or slot that is not there yet must not throw out of the poll scheduler */
+  function busy() { return rawEngineActive || hasPendingBtaStop() || Object.values(C.tracks || {}).some((t) => t && t.slots && Object.values(t.slots).some((s) => s && (s.state !== 'stopped' || s.queued))); }
   function transitioning() {
     if (optimisticQueued.size > 0 || launchInFlight > 0) return true;
     for (const t of Object.values(C.tracks || {})) {
@@ -610,7 +613,7 @@
      and putting the read off each time would starve the poll */
   let due = 0;
   function schedule(ms) {
-    const view = S.ui.view === 'session';
+    const view = !!(S.ui && S.ui.view === 'session');
     const keepPolling = view || C.hasActive() || C.hasPending() || rawEngineActive || hasPendingBtaStop() || C.hasPersistedArrRec() || Object.keys(rec.active).length > 0 || Object.keys(rec.queued).length > 0;
     if (ms == null && !keepPolling) { if (timer) clearTimeout(timer); timer = 0; return; }   /* another view with no active clips: no polling */
     if (ms != null && inflight) {
@@ -1280,7 +1283,7 @@
     let bad = null;
     for (const want of seq) {
       let r;
-      try { r = await HX.mcp.call(tool, { count: 1 }); } catch (e) { bad = e.message; break; }
+      try { r = await HX.mcp.call(tool, { count: 1 }); } catch (e) { bad = cueErr(e); break; }
       const moved = dir === 'undo' ? r.undoDepthAfter < r.undoDepthBefore : r.redoDepthAfter < r.redoDepthBefore;
       const name = dir === 'undo' ? r.nextRedo : r.nextUndo;
       if (!moved) { bad = 'the engine has nothing to ' + (dir === 'undo' ? 'undo' : 'redo'); break; }
@@ -1538,8 +1541,8 @@
               at_sample: reqStart,
             });
           } catch (e) {
-            HX.log && HX.log('err', 'cue_capture_to_arrangement · ' + e.message);
-            HX.toast && HX.toast('Could not capture clip: ' + e.message, 4200);
+            HX.log && HX.log('err', 'cue_capture_to_arrangement · ' + cueErr(e));
+            HX.toast && HX.toast('Could not capture clip: ' + cueErr(e), 4200);
             break;
           }
           if (!res || !res.regionId) break;
@@ -1696,7 +1699,9 @@
         if (!ql || pollSeq >= ql.seq) delete trackQueuedLaunchSlot[qtid];
       }
     }
-    for (const t of (r && r.tracks) || []) {
+    /* a reply whose tracks is not a list, or a list with an empty slot, is read as no tracks there */
+    for (const t of (r && Array.isArray(r.tracks) ? r.tracks : [])) {
+      if (!t || typeof t !== 'object') continue;
       const tid = String(t.trackId);
       const rawEngActive = t.playingSlot >= 0 || (t.slots || []).some((s) => s && (s.state !== 'stopped' || s.queued));
       if (rawEngActive) anyRawEngActive = true;
@@ -1803,9 +1808,11 @@
       }
     }
     if (!hasTopBool && !hasPerTrackBool) saveOverridden();
-    C.tracks = tracks; C.sample = r.sample || 0; C.rolling = !!r.rolling; C.sr = r.sampleRate || S.session.sampleRate; C.at = performance.now();
+    C.tracks = tracks; C.sample = Number(r.sample) || 0; C.rolling = !!r.rolling; C.sr = r.sampleRate || (S.session && S.session.sampleRate) || C.sr; C.at = performance.now();
     if (!preserveStructure || !C.rows) {
-      C.rows = Math.max(8, Math.min(r.scenes || 64, maxRow + 2));
+      /* a missing or non-numeric scene count must not make the grid NaN rows tall */
+      const scenes = Number(r.scenes);
+      C.rows = Math.max(8, Math.min(Number.isFinite(scenes) && scenes > 0 ? scenes : 64, maxRow + 2));
     }
     hydratePersistedArrRec(r, engineTracks);
     trackArrRecordingFromCues(r, engineTracks, pollSeq, pollDoneGen);
@@ -1892,7 +1899,7 @@
     const skipKick = !!(opts && opts.skipKick);
     const kickMs = opts && typeof opts.kickMs === 'number' ? opts.kickMs : undefined;
     try { const r = await HX.mcp.call(name, args); if (!skipKick) C.kick(kickMs); return r; }
-    catch (e) { if (!(HX.exportRefused && HX.exportRefused(e))) HX.toast((label || name) + ': ' + e.message, 3600); C.kick(kickMs); return null; }
+    catch (e) { if (!(HX.exportRefused && HX.exportRefused(e))) HX.toast((label || name) + ': ' + cueErr(e), 3600); C.kick(kickMs); return null; }
   }
 
   function extractEngineSample(res) {
@@ -2548,7 +2555,7 @@
         await HX.cueSetClip(trackId, n, { file: up.path });
       } else return;
       HX.toast('In ' + t.name + ' · slot ' + (n + 1) + ': click it to launch (on the next bar)', 2600);
-    } catch (err) { HX.toast('Not put into the slot: ' + err.message, 4200); }
+    } catch (err) { HX.toast('Not put into the slot: ' + cueErr(err), 4200); }
   };
   /* a region put into a slot by keyboard (a picked chip, then Enter on the slot): the same call and words as a drop */
   HX.cuePut = async function (trackId, n, regionId) {
@@ -2558,11 +2565,11 @@
       await HX.cueSetClip(trackId, n, { regionId });
       recordSlot(trackId, n, was, regionId, 'Put a clip into ' + t.name + ' slot ' + (n + 1));
       HX.toast('In ' + t.name + ' · slot ' + (n + 1) + ': Enter launches it (on the next bar)', 2600);
-    } catch (err) { HX.toast('Not put into the slot: ' + err.message, 4200); }
+    } catch (err) { HX.toast('Not put into the slot: ' + cueErr(err), 4200); }
   };
   HX.cueClear = async function (trackId, n) {
     const was = slotRegion(trackId, n);
-    try { await HX.cueSetClip(trackId, n, { clear: true }); recordSlot(trackId, n, was, null, 'Clear ' + ((HX.track(trackId) || {}).name || 'track') + ' slot ' + (n + 1)); } catch (err) { HX.toast('Not cleared: ' + err.message, 3600); }
+    try { await HX.cueSetClip(trackId, n, { clear: true }); recordSlot(trackId, n, was, null, 'Clear ' + ((HX.track(trackId) || {}).name || 'track') + ' slot ' + (n + 1)); } catch (err) { HX.toast('Not cleared: ' + cueErr(err), 3600); }
   };
 
   /* change one or more launch/clip properties on a cue slot (cue_set_props): one call per change */
@@ -2597,7 +2604,7 @@
       C.kick();
       return r;
     } catch (err) {
-      if (!(HX.exportRefused && HX.exportRefused(err))) HX.toast('Cue settings: ' + err.message, 3600);
+      if (!(HX.exportRefused && HX.exportRefused(err))) HX.toast('Cue settings: ' + cueErr(err), 3600);
       HX.emit('cues-structure');
       C.kick();
       return null;
@@ -2609,11 +2616,11 @@
     const lenSec = slotLenSecAt(s, C.sample);
     if (s.positionFraction == null || !lenSec) return null;
     const run = !C.error && C.rolling && (s.state === 'running' || s.state === 'waiting_to_stop' || s.state === 'waiting_to_switch');
-    const f = s.positionFraction + (run ? (performance.now() - C.at) / 1000 / lenSec : 0);
-    return f - Math.floor(f);
+    const f = Number(s.positionFraction) + (run ? (performance.now() - C.at) / 1000 / lenSec : 0);
+    return Number.isFinite(f) ? f - Math.floor(f) : null;   /* never a NaN playhead */
   };
 
-  HX.on('view', () => schedule(S.ui.view === 'session' ? 0 : null));
+  HX.on('view', () => schedule(S.ui && S.ui.view === 'session' ? 0 : null));
   HX.on('session', () => { C.sig = ''; C.sceneNames = {}; C.sceneNamesLoaded = false; sceneNamesGen++; sceneNamesFetching = false; sceneNamesRetryAfter = 0; optimisticQueued.clear(); pendingKickMs = null; sceneConfirmUntil = 0; prunedStorageKey = ''; hydratedBta = false; hydratedArrRec = false; pendingLaunchSeq = 0; lastAppliedPollSeq = 0; launchInFlight = 0; launchDoneSeq = 0; trackBtaSeq = {}; trackBtaAt = {}; trackLaunchSeq = {}; trackLaunchAt = {}; trackLaunchInFlight = {}; trackQueuedLaunchSlot = {}; trackCmdSeq = {}; trackAppliedSeq = {}; allStopSeq = 0; rawEngineActive = false; trackBtaPendingStop.clear(); trackStopPending.clear(); C.overridden.clear(); C._engineDiffers = null; slotLenCache.clear(); rec.active = {}; rec.queued = {}; rec.stoppingAt = {}; rec.completed = []; rec.closedIds.clear(); rec.lastStopIds = []; rec.lastPollSample = null; pruneStaleStorageKeys(); C.syncBackToArr(); schedule(0); });
   HX.on('live', () => { C.syncBackToArr(); schedule(0); });
   HX.on('launch', () => C.syncBackToArr());

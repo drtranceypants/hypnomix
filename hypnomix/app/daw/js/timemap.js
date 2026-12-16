@@ -13,6 +13,7 @@
   const HX = (window.HX = window.HX || {});
   const EPS = 1e-9;
   const TICKS = 1920;
+  const MAX_LINES = 200000;
 
   function spanSec(bpm0, bpm1, len, dq) {
     if (Math.abs(bpm1 - bpm0) < EPS || len <= 0) return (dq * 60) / bpm0;
@@ -32,11 +33,12 @@
       for (let i = 0; i < rawMeters.length; i++) {
         const m = rawMeters[i];
         if (!m) continue;
-        const bar = m.bbt && typeof m.bbt.bar === 'number' ? Math.max(1, Math.round(m.bbt.bar))
-          : typeof m.bar === 'number' ? Math.max(1, Math.round(m.bar)) : 1;
+        /* a bar, a bar length or a note value that is not a finite number would make every later bar line NaN */
+        const rawBar = m.bbt && typeof m.bbt.bar === 'number' ? m.bbt.bar : typeof m.bar === 'number' ? m.bar : 1;
+        const bar = isFinite(rawBar) ? Math.max(1, Math.round(rawBar)) : 1;
         const d = Number(m.divisionsPerBar || m.beatsPerBar || m.num) || 4;
         const nv = Number(m.noteValue || m.denom) || 4;
-        if (d > 0 && nv > 0) list.push({ bar: bar, divisionsPerBar: d, noteValue: nv });
+        if (d > 0 && nv > 0 && isFinite(d) && isFinite(nv)) list.push({ bar: bar, divisionsPerBar: d, noteValue: nv });
       }
     }
     list.sort(function (a, b) { return a.bar - b.bar; });
@@ -116,13 +118,15 @@
         const p = rawTempos[i];
         if (!p) continue;
         const bpm = Number(p.bpm);
-        if (!(bpm > 0)) continue;
+        if (!(bpm > 0) || !isFinite(bpm)) continue;
         let bpmEnd = bpm;
         if (p.ramped !== false) {
-          if (typeof p.bpmEnd === 'number' && p.bpmEnd > 0) bpmEnd = p.bpmEnd;
-          else if (typeof p.bpm_end === 'number' && p.bpm_end > 0) bpmEnd = p.bpm_end;
+          if (typeof p.bpmEnd === 'number' && p.bpmEnd > 0 && isFinite(p.bpmEnd)) bpmEnd = p.bpmEnd;
+          else if (typeof p.bpm_end === 'number' && p.bpm_end > 0 && isFinite(p.bpm_end)) bpmEnd = p.bpm_end;
         }
-        pts.push({ beat: pointBeat(p, meters), bpm: bpm, bpmEnd: bpmEnd });
+        const beat = pointBeat(p, meters);
+        if (!isFinite(beat)) continue;                 /* a point with no usable position would unsort the whole map */
+        pts.push({ beat: Math.max(0, beat), bpm: bpm, bpmEnd: bpmEnd });   /* nothing starts before the session does */
       }
     }
     pts.sort(function (a, b) { return a.beat - b.beat; });
@@ -159,10 +163,10 @@
   }
 
   HX.timemap = function (map, sampleRate) {
-    const sr = typeof sampleRate === 'number' && sampleRate > 0 ? sampleRate : 48000;
-    const sessionBpm = HX.S && HX.S.session && typeof HX.S.session.tempo === 'number' && HX.S.session.tempo > 0
-      ? HX.S.session.tempo : 120;
-    const fallbackBpm = map && typeof map.tempo === 'number' && map.tempo > 0 ? map.tempo : sessionBpm;
+    const usable = function (v) { return typeof v === 'number' && v > 0 && isFinite(v); };
+    const sr = usable(sampleRate) ? sampleRate : 48000;
+    const sessionBpm = HX.S && HX.S.session && usable(HX.S.session.tempo) ? HX.S.session.tempo : 120;
+    const fallbackBpm = map && usable(map.tempo) ? map.tempo : sessionBpm;
     const meters = buildMeters(map && map.meters);
     const segs = buildTempos(map && map.tempos, meters, fallbackBpm);
 
@@ -226,9 +230,12 @@
           ? Math.min(nextM.bar - 1, Math.ceil(m.bar + (hi - m.startBeat) / m.barQ))
           : Math.ceil(m.bar + (hi - m.startBeat) / m.barQ);
 
-        for (let bar = firstBar; bar <= lastBar; bar++) {
+        /* straight to the bars that are drawn (every barStep-th from the meter's first): a long session zoomed right
+           out is as many steps as it has lines, not as many as it has bars */
+        const startBar = barStep > 1 ? m.bar + Math.ceil((firstBar - m.bar) / barStep) * barStep : firstBar;
+        for (let bar = startBar; bar <= lastBar; bar += barStep) {
+          if (out.length >= MAX_LINES) return out;       /* more lines than any screen shows: stop, never hang the page */
           const offset = bar - m.bar;
-          if (barStep > 1 && offset % barStep !== 0) continue;
           const b0 = m.startBeat + offset * m.barQ;
           if (b0 >= lo - EPS && b0 <= hi + EPS) {
             out.push({ beat: b0, sec: beatToSec(b0), bar: bar, beatInBar: 1, kind: 'bar' });

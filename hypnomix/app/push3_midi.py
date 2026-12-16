@@ -23,6 +23,7 @@ from __future__ import annotations
 import ctypes
 import json
 import math
+import os
 import platform
 import sys
 import threading
@@ -2327,8 +2328,14 @@ def _parse_midi_packet_list(pktlist_ptr: int, arch: Optional[str] = None) -> Lis
     return out
 
 
+def _default_mappings_path() -> Path:
+    """push3_mappings.json in the HypnoMix profile folder: it follows HYPNOMIX_HOME like every other setting (a test
+    or a second profile never reads or overwrites the person's own Push mappings)."""
+    return Path(os.environ.get("HYPNOMIX_HOME") or "~/.hypnomix").expanduser() / "push3_mappings.json"
+
+
 def load_custom_mappings(path: Optional[Path] = None) -> Dict[str, Any]:
-    target = path or (Path.home() / ".hypnomix" / "push3_mappings.json")
+    target = Path(path) if path else _default_mappings_path()
     merged = json.loads(json.dumps(DEFAULT_CUSTOM_MAPPINGS))
     if target.exists():
         try:
@@ -2355,7 +2362,7 @@ def load_custom_mappings(path: Optional[Path] = None) -> Dict[str, Any]:
 
 
 def save_custom_mappings(mappings: Dict[str, Any], path: Optional[Path] = None) -> Dict[str, Any]:
-    target = path or (Path.home() / ".hypnomix" / "push3_mappings.json")
+    target = Path(path) if path else _default_mappings_path()
     clean = json.loads(json.dumps(DEFAULT_CUSTOM_MAPPINGS))
     if isinstance(mappings, dict):
         for k in ("auto_switch_modes", "encoder_sensitivity", "pad_velocity_curve", "mpe_enabled", "mpe_pitch_bend_range"):
@@ -2367,9 +2374,9 @@ def save_custom_mappings(mappings: Dict[str, Any], path: Optional[Path] = None) 
             clean["pads"] = dict(mappings["pads"])
         if isinstance(mappings.get("external_cc"), dict):
             clean["external_cc"] = dict(mappings["external_cc"])
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(clean, indent=2) + "\n", encoding="utf-8")
+    try:                                    # whole or not at all: a cut-off file would read as "no mappings"
+        from hypnomix.core import atomic
+        atomic.write_text(target, json.dumps(clean, indent=2) + "\n", backup=False)
     except Exception:
         pass
     return clean

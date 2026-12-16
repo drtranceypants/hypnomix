@@ -305,6 +305,8 @@ def resample_to(x, sr, n_out):
     n_out = max(1, int(n_out))
     if n_out == n_in:
         return x
+    if n_in == 0:                                          # nothing to play back: silence of the asked length
+        return np.zeros((n_out, x.shape[1] if np.ndim(x) > 1 else 1))
     if n_in < 64:
         pos = np.linspace(0.0, n_in - 1, n_out)
         return np.stack([np.interp(pos, np.arange(n_in), x[:, c]) for c in range(x.shape[1])], axis=1)
@@ -509,6 +511,8 @@ def crush(x, sr, bits, rate_hz, smooth, jitter, g):
     if not np.all(np.isfinite(x)):
         x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
     n, ch = x.shape
+    if n == 0 or not rate_hz or rate_hz <= 0:              # nothing to crush, or a rate of 0 Hz (that would divide by zero)
+        return x
     y = x
     sig = dsp._sig()
     if rate_hz < sr * 0.999:

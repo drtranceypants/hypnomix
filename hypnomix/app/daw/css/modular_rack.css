@@ -1177,7 +1177,7 @@
 }
 
 .mr-mute-btn.is-muted {
-  background: #e25546;
+  background: #d23f30;   /* white "M" at 4.7:1 (was 3.7:1 on #e25546) */
   border-color: #ff7b6d;
   color: #ffffff;
   box-shadow: 0 0 8px rgba(226, 85, 70, 0.55);

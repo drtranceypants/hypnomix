@@ -971,8 +971,9 @@
   background: rgba(25, 20, 15, 0.42);
 }
 
-[data-theme="light"] .st-btn.tone-on,
-[data-theme="paper"] .st-btn.tone-on {
+/* White only on Paper's deep green --ok (6.1:1). Light's --ok (#16a34a) and the DAW layouts' bright greens keep the
+   dark ink (white read 3.3:1 on Light and 1.6:1 in the Live layout). */
+:root[data-theme="paper"]:not([data-emulator]:not([data-emulator="default"])) .st-btn.tone-on {
   color: #ffffff;
 }
 
@@ -1069,6 +1070,15 @@
 .top-engine .ll-pill[aria-pressed="true"]:hover {
   filter: brightness(1.08);
   color: #061a0d !important;
+}
+
+/* Paper theme: its --ok is a deep green (#3a6e38), so the dark ink read at 3:1. White reads at 6:1.
+   DAW layouts bring their own bright --ok and keep the dark ink. */
+:root[data-theme="paper"]:not([data-emulator]:not([data-emulator="default"])) #btnLowLatency.on,
+:root[data-theme="paper"]:not([data-emulator]:not([data-emulator="default"])) #btnLowLatency[aria-pressed="true"],
+:root[data-theme="paper"]:not([data-emulator]:not([data-emulator="default"])) .top-engine .ll-pill.on,
+:root[data-theme="paper"]:not([data-emulator]:not([data-emulator="default"])) .top-engine .ll-pill[aria-pressed="true"] {
+  color: #ffffff !important;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -1223,6 +1233,9 @@
 .mon-pill[data-mon="auto"].on {
   background: var(--ok);
   color: #091d10;
+}
+:root[data-theme="paper"]:not([data-emulator]:not([data-emulator="default"])) .mon-pill[data-mon="auto"].on {
+  color: #ffffff;   /* Paper's deep green --ok: white 6.1:1 (dark ink 3:1) */
 }
 
 .mon-pill[data-mon="off"].on {
@@ -2117,6 +2130,11 @@
 .hx-ov-prose pre code { padding: 0; border: 0; background: transparent; }
 .hx-ov-prose pre .c { color: var(--tx3); }
 .hx-ov-prose pre .p { color: #e9b4b0; -webkit-user-select: none; user-select: none; }
+/* Light themes: the pale prompt mark vanished on the light code block (1.5-1.8:1). DAW layouts keep their own
+   dark palette in every theme, so they keep the pale mark. */
+:root[data-theme="light"]:not([data-emulator]:not([data-emulator="default"])) .hx-ov-prose pre .p,
+:root[data-theme="paper"]:not([data-emulator]:not([data-emulator="default"])) .hx-ov-prose pre .p { color: #9a3b33; }
+:root[data-theme="session-classic"]:not([data-emulator]:not([data-emulator="default"])) .hx-ov-prose pre .p { color: #5c1a14; }
 .hx-ov-prose pre .o { color: var(--ok, #7cbf8e); font-weight: 600; }
 
 /* Wide media, videos & figure grids */
@@ -2940,7 +2958,7 @@ footer.status #togAssistant {
   border-left: 0 !important;
   border-right: 0 !important;
   border-top: 1px solid var(--line2) !important;
-  z-index: 75 !important;
+  z-index: 49 !important;   /* under the top bar (50) so its menus, and right-click/colour pop-ups (60), open over the strip */
   display: flex;
   flex-direction: column;
   background: var(--bg1);

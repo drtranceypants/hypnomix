@@ -78,6 +78,7 @@
   let lastFrameMs = 0;
   let bridgingTransport = false;
   let unsubTransport = null;
+  let unsubWake = [];
   let globalListenersBound = false;
   const activeDrags = new Set();
 
@@ -659,10 +660,22 @@
     return [runtime.meterL[id], runtime.meterR[id]];
   }
 
-  /* ── Shared Animation Loop ── */
+  /* ── Shared Animation Loop ──
+     Runs only while the console can be seen and something on it moves. It stops at once when the window is hidden,
+     the Start screen (#noEngine) is up, or another view than DJ is showing (a deck left playing used to spin its
+     platter sixty times a second behind the Arrangement); coming back to DJ, showing the window or leaving the Start
+     screen starts it again where the decks are. */
+  function djSuspended() {
+    if (typeof document !== 'undefined' && document.hidden) return true;
+    if (HX.mode === 'noengine') return true;
+    const ui = HX.S && HX.S.ui;
+    return !!(ui && typeof ui.view === 'string' && ui.view !== 'dj');
+  }
+
   function stepFrame(nowMs) {
     rafHandle = null;
     if (!activeView) return;
+    if (djSuspended()) { lastFrameMs = 0; return; }
     const tNow = Number.isFinite(nowMs) ? nowMs : Date.now();
     const dt = lastFrameMs ? clamp((tNow - lastFrameMs) / 1000, 0.001, 0.08) : 1 / 60;
     lastFrameMs = tNow;
@@ -723,6 +736,7 @@
 
   function ensureRafIfNeeded() {
     if (rafHandle != null || !activeView || typeof requestAnimationFrame !== 'function') return;
+    if (djSuspended()) return;
     const need = state.A.playing || state.B.playing ||
       !!(HX.S && HX.S.session && HX.S.session.playing) ||
       Math.abs(runtime.A.velDegPerSec) > 0.5 ||
@@ -1116,6 +1130,28 @@
           ensureRafIfNeeded();
         }
       });
+      /* back to DJ view, off the Start screen, or the window shown again: the decks pick up where they are */
+      ['view', 'mode'].forEach((ev) => {
+        const u = HX.on(ev, onDjWake);
+        if (typeof u === 'function') unsubWake.push(u);
+      });
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', onDjVisibility);
+      }
+    }
+  }
+
+  function onDjWake() { ensureRafIfNeeded(); }
+
+  function onDjVisibility() {
+    if (typeof document !== 'undefined' && document.hidden) {
+      if (rafHandle != null && typeof cancelAnimationFrame === 'function') {
+        try { cancelAnimationFrame(rafHandle); } catch (_) {}
+      }
+      rafHandle = null;
+      lastFrameMs = 0;
+    } else {
+      ensureRafIfNeeded();
     }
   }
 
@@ -1133,8 +1169,13 @@
     if (typeof unsubTransport === 'function') {
       try { unsubTransport(); } catch (_) {}
       unsubTransport = null;
-      globalListenersBound = false;
     }
+    unsubWake.forEach((u) => { try { u(); } catch (_) {} });
+    unsubWake = [];
+    if (globalListenersBound && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onDjVisibility);
+    }
+    globalListenersBound = false;
 
     if (activeView) {
       if (activeView.meters && activeView.meters.crtWidget && typeof activeView.meters.crtWidget.destroy === 'function') {

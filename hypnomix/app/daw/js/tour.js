@@ -70,7 +70,8 @@
      name → { events: which page events to listen to, state: true when it also counts if it is already so when the step
      begins, start(): a snapshot taken when the step begins, test(data, snapshot): did the person do it }. */
   const edit = (...params) => ({ events: ['edit'], test: (entry) => !!(entry && entry.ops && entry.ops.some((o) => params.includes(o.param))) });
-  const devCount = () => HX.allTracks().reduce((n, t) => n + t.devices.length, 0);
+  /* a track still loading has no devices list: counted as none (a throw here stopped the step from starting at all) */
+  const devCount = () => HX.allTracks().reduce((n, t) => n + ((t && Array.isArray(t.devices)) ? t.devices.length : 0), 0);
   const review = (what) => ({ events: ['review'], test: (d) => !!d && d.what === what });
   const assistant = (what) => ({ events: ['assistant'], test: (d) => !!d && d.what === what });
   const CHECKS = {
@@ -138,17 +139,19 @@
       let f = S.ui.clipId && HX.findClip(S.ui.clipId);
       if (!f) {
         const sel = HX.track(S.ui.trackId);
-        const pick = (t) => t && t.clips.find((c) => c.kind === 'audio' && c.len >= 4) || t && t.clips[0];
-        const t = [sel, ...S.session.tracks].find((t) => t && pick(t));
+        const pick = (t) => (t && Array.isArray(t.clips) ? (t.clips.find((c) => c && c.kind === 'audio' && c.len >= 4) || t.clips[0]) : null);
+        const t = [sel, ...(S.session.tracks || [])].find((t) => t && pick(t));
         f = t ? { track: t, clip: pick(t) } : null;
       }
       if (!f) return null;
       let y = 0, hit = null;
-      for (const t of S.session.tracks) { if (t === f.track) hit = y; y += t.height; }
+      const hgt = (t) => (t && Number.isFinite(t.height) ? t.height : 0);
+      for (const t of (S.session.tracks || [])) { if (t === f.track) hit = y; y += hgt(t); }
       y += 6;                                           // the gap before the returns (js/arrange.js GAP)
-      for (const t of [...S.session.returns, S.session.master]) { if (t === f.track) hit = y; y += t.height; }
+      for (const t of [...(S.session.returns || []), S.session.master]) { if (t && t === f.track) hit = y; y += hgt(t); }
       if (hit == null) return null;
       const r = env.rect(lanes), c = f.clip;
+      if (!Number.isFinite(c.start) || !Number.isFinite(c.len) || !Number.isFinite(S.ui.scrollX) || !(S.ui.zoom > 0)) return null;   /* no place to point at, never a NaN spotlight */
       const x0 = r.left + (c.start - S.ui.scrollX) * S.ui.zoom, x1 = r.left + (c.start + c.len - S.ui.scrollX) * S.ui.zoom;
       const out = { left: Math.max(x0, r.left), right: Math.min(x1, r.right), top: r.top + hit + 1, bottom: r.top + hit + f.track.height - 1 };
       const body = lanes.parentElement && lanes.closest && lanes.closest('.arr-body');
@@ -162,7 +165,10 @@
     const t = D.targets[key]; if (!t) return null;
     const el = env.find(t.sel);
     if (!el || !env.visible(el)) return null;
-    const rect = t.resolver ? RESOLVERS[t.resolver](el) : env.rect(el);
+    /* a resolver that throws (a session half loaded) is "cannot find it" for now: thrown, it broke every refresh
+       of the card, the 500 ms poll included */
+    let rect = null;
+    try { rect = t.resolver ? (RESOLVERS[t.resolver] ? RESOLVERS[t.resolver](el) : null) : env.rect(el); } catch (e) { rect = null; }
     return rect ? { key, el, rect } : null;
   }
   const keysOf = (step) => (step.target ? [].concat(step.target) : []);
@@ -327,8 +333,8 @@
   }
 
   /* things that can change what the card shows */
-  let schedT = 0;
-  function schedule() { if (schedT) return; const run = () => { schedT = 0; refresh(false); }; schedT = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : setTimeout(run, 16); }
+  let schedT = 0, schedRaf = false;
+  function schedule() { if (schedT) return; const run = () => { schedT = 0; refresh(false); }; schedRaf = typeof requestAnimationFrame === 'function'; schedT = schedRaf ? requestAnimationFrame(run) : setTimeout(run, 16); }
   const onResize = () => { C.scrolled = false; schedule(); };   // a new window size may push the target out of sight: bring it back
   let pollT = 0, ro = null;
   const evs = ['mode', 'live', 'engine-app', 'view', 'session', 'session-light', 'select', 'bottom', 'devices', 'findings', 'snapshots', 'preview', 'theme', 'transport'];
@@ -344,6 +350,7 @@
       (C.evOff || []).forEach((f) => f()); C.evOff = [];
       if (typeof window.removeEventListener === 'function') { window.removeEventListener('resize', onResize); window.removeEventListener('scroll', schedule, true); }
       clearInterval(pollT); pollT = 0;
+      if (schedT) { if (schedRaf) { if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(schedT); } else clearTimeout(schedT); schedT = 0; }   /* a frame queued just before the tour closed */
       if (ro) { ro.disconnect(); ro = null; }
     }
   }

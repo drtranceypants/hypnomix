@@ -28,15 +28,24 @@ def avg_spectrum(path, n=8192):
     from hypnomix.core import dsp
     y, sr = dsp.load(path)                    # the checked loader: a broken file ends in one sentence
     mono = y.mean(axis=1)
-    frames = np.lib.stride_tricks.sliding_window_view(mono, n)[::n] * np.hanning(n)
-    spec = (np.abs(np.fft.rfft(frames, axis=1)) ** 2).mean(axis=0)
-    return np.fft.rfftfreq(n, 1 / sr), spec
+    del y
+    if len(mono) < n:                         # under 8192 samples: one padded frame, not a crash
+        mono = np.pad(mono, (0, n - len(mono)))
+    win = np.hanning(n)
+    nfr = (len(mono) - n) // n + 1
+    spec = np.zeros(n // 2 + 1)
+    for i in range(0, nfr, 256):              # 256 frames at a time instead of a windowed copy of the whole song
+        fr = mono[i * n:min(nfr, i + 256) * n].reshape(-1, n) * win
+        spec += (np.abs(np.fft.rfft(fr, axis=1)) ** 2).sum(axis=0)
+    return np.fft.rfftfreq(n, 1 / sr), spec / nfr
 
 
 def eq_curve(before, after):
     """dB change per band after loudness-normalising both, i.e. the tonal shape of the EQ."""
     f, a = avg_spectrum(before)
     _, b = avg_spectrum(after)
+    if not (a.sum() > 0 and b.sum() > 0):     # a silent side has no tonal shape: 0 dB, not NaN or +180 dB
+        return [(lo, hi, 0.0) for lo, hi in EQ_BANDS]
     a, b = a / a.sum(), b / b.sum()
     return [(lo, hi, 10 * np.log10(b[(f >= lo) & (f < hi)].sum() / (a[(f >= lo) & (f < hi)].sum() + 1e-20) + 1e-20))
             for lo, hi in EQ_BANDS]
@@ -62,7 +71,6 @@ def main():
         sys.exit(f"reference matching: {hint('reference')}")
     mg.log(lambda *_: None)
     mix, ref = Path(a.mix), Path(a.reference)
-    from hypnomix.core.paths import out as _o
     out = out_at(a.out, "match"); out.mkdir(parents=True, exist_ok=True)
     stem = f"{mix.stem} vs {ref.stem}"
     matched = out / f"{stem} (matched).wav"
@@ -71,27 +79,28 @@ def main():
 
     m_mix, m_match, m_ref = measure(mix), measure(matched), measure(ref)
     g = lambda m, k: m.get(k)
+    ff = lambda m, k: (m.get("ffmpeg") or {}).get(k)   # ffmpeg missing or a silent file: the row is left out
     lines = [f"# {mix.stem} matched to {ref.stem}", "",
              "What Matchering changed to make the mix sound like the reference.", "",
              "| | Mix | Matched | Change |", "|---|---|---|---|"]
     rows = [
-        row("Integrated LUFS", m_mix["ffmpeg"]["integrated_lufs"], m_match["ffmpeg"]["integrated_lufs"], " LU"),
-        row("True peak dBTP", m_mix["ffmpeg"]["true_peak_dbtp"], m_match["ffmpeg"]["true_peak_dbtp"], " dB"),
-        row("LRA", m_mix["ffmpeg"]["lra_lu"], m_match["ffmpeg"]["lra_lu"], " LU"),
+        row("Integrated LUFS", ff(m_mix, "integrated_lufs"), ff(m_match, "integrated_lufs"), " LU"),
+        row("True peak dBTP", ff(m_mix, "true_peak_dbtp"), ff(m_match, "true_peak_dbtp"), " dB"),
+        row("LRA", ff(m_mix, "lra_lu"), ff(m_match, "lra_lu"), " LU"),
         row("Crest factor dB", g(m_mix, "crest_factor_db"), g(m_match, "crest_factor_db"), " dB"),
         row("Spectral centroid Hz", g(m_mix, "spectral_centroid_hz"), g(m_match, "spectral_centroid_hz"), " Hz", "{:+.0f}"),
         row("Side/mid dB (width)", g(m_mix, "stereo_side_to_mid_db"), g(m_match, "stereo_side_to_mid_db"), " dB"),
         row("L/R correlation", g(m_mix, "lr_correlation"), g(m_match, "lr_correlation"), "", "{:+.3f}"),
     ]
-    for band in m_mix["band_energy_db"]:
-        rows.append(row(f"Band {band} (share dB)", m_mix["band_energy_db"][band], m_match["band_energy_db"][band], " dB"))
+    for band in m_mix.get("band_energy_db") or {}:
+        rows.append(row(f"Band {band} (share dB)", m_mix["band_energy_db"][band], (m_match.get("band_energy_db") or {}).get(band), " dB"))
     lines += [r for r in rows if r]
     lines += ["", "## EQ shape Matchering applied (loudness removed)", "", "| Band Hz | Change dB |", "|---|---|"]
     for lo, hi, d in eq_curve(mix, matched):
         bar = ("+" if d > 0 else "−") * min(12, int(round(abs(d) * 2)))
         lines.append(f"| {lo}–{hi} | {d:+.1f} {bar} |")
-    lines += ["", f"Reference for context: {m_ref['ffmpeg']['integrated_lufs']} LUFS, "
-              f"{m_ref['ffmpeg']['true_peak_dbtp']} dBTP, LRA {m_ref['ffmpeg']['lra_lu']}, "
+    lines += ["", f"Reference for context: {ff(m_ref, 'integrated_lufs')} LUFS, "
+              f"{ff(m_ref, 'true_peak_dbtp')} dBTP, LRA {ff(m_ref, 'lra_lu')}, "
               f"side/mid {m_ref.get('stereo_side_to_mid_db')} dB."]
     text = "\n".join(lines) + "\n"
     (out / f"{stem}.md").write_text(text, encoding="utf-8")

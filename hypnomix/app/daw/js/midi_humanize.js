@@ -68,7 +68,7 @@
       if (parsed && Array.isArray(parsed.intervals) && parsed.intervals.length) {
         return {
           rootName: parsed.rootName || String(sess.key || 'C'),
-          rootPc: Number(parsed.rootPc) || 0,
+          rootPc: (((Math.round(Number(parsed.rootPc)) || 0) % 12) + 12) % 12,
           mode: parsed.scaleId || parsed.scale || 'major',
           intervals: parsed.intervals,
         };
@@ -102,7 +102,12 @@
     });
   }
 
+  // One transform at a time: a second click while the first commit is still
+  // in flight would diff against the same "before" notes and stack two edits.
+  let commitBusy = false;
+
   async function commitMidiTransform(label, transformFn) {
+    if (commitBusy) return;
     if (typeof HX.editBlocked === 'function' && HX.editBlocked()) {
       if (typeof HX.refuseEdit === 'function') HX.refuseEdit([]);
       return;
@@ -140,6 +145,7 @@
       if (HX.toast) HX.toast('No notes changed for "' + label + '".', 2000);
       return;
     }
+    commitBusy = true;
     try {
       await HX.commit(label, [{
         trackId: target.track.id,
@@ -150,7 +156,10 @@
       }]);
       if (HX.arrange) HX.arrange.dirty = true;
       if (HX.toast) HX.toast(label + ' (' + changedCount + ' notes · ⌘Z to undo)', 2400);
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      commitBusy = false;
+    }
     render();
   }
 
@@ -188,8 +197,11 @@
       return notes.map((n) => {
         const dt = (rand() * 2 - 1) * maxBeatJitter;
         const dv = Math.round((rand() * 2 - 1) * state.velSpread);
+        const moved = Math.max(0, Math.round((n.t + dt) * 1000) / 1000);
         return Object.assign(n, {
-          t: Math.max(0, Math.min(maxLen - 0.0625, Math.round((n.t + dt) * 1000) / 1000)),
+          // Notes that already sit past the clip end keep their place; only
+          // notes inside the clip are held inside it.
+          t: n.t < maxLen ? Math.min(maxLen - 0.0625, moved) : moved,
           vel: Math.max(1, Math.min(127, n.vel + dv)),
         });
       });
@@ -213,13 +225,19 @@
         if (g.length < 2) return;
         g.sort((a, b) => (state.strumDir === 'up' ? a.pitch - b.pitch : b.pitch - a.pitch));
         g.forEach((n, idx) => {
-          const nextT = Math.max(0, Math.min(maxLen - 0.015625, Math.round((n.t + idx * stepBeat) * 1000) / 1000));
+          const inside = n.t < maxLen;
+          const shifted = Math.max(0, Math.round((n.t + idx * stepBeat) * 1000) / 1000);
+          const nextT = inside ? Math.min(maxLen - 0.015625, shifted) : shifted;
           const delta = nextT - n.t;
           n.t = nextT;
-          if (delta > 0) n.len = Math.max(0.015625, Math.min(maxLen - nextT, Math.round((n.len - delta) * 1000) / 1000));
+          if (delta > 0) {
+            const shortened = Math.round((n.len - delta) * 1000) / 1000;
+            n.len = Math.max(0.015625, inside ? Math.min(maxLen - nextT, shortened) : shortened);
+          }
         });
       });
-      return sorted;
+      // Same note objects, original order: the caller pairs before/after by index.
+      return notes;
     });
   }
 
@@ -227,13 +245,26 @@
     commitMidiTransform('MIDI Gate: ' + name, (notes, clip) => {
       const maxLen = Math.max(0.25, Number(clip.len) || 16);
       // Cap legato before the next note of the same pitch to prevent overlap/retrigger hangs
-      return notes.map((n, idx) => {
-        let capEnd = maxLen;
-        for (let j = 0; j < notes.length; j++) {
-          if (j !== idx && notes[j].pitch === n.pitch && notes[j].t > n.t + 1e-4) {
-            if (notes[j].t - 0.01 < capEnd) capEnd = notes[j].t - 0.01;
-          }
+      // Start times per pitch, sorted once, so each note finds its next
+      // same-pitch neighbour without scanning the whole clip.
+      const startsByPitch = new Map();
+      notes.forEach((n) => {
+        if (!startsByPitch.has(n.pitch)) startsByPitch.set(n.pitch, []);
+        startsByPitch.get(n.pitch).push(n.t);
+      });
+      startsByPitch.forEach((arr) => arr.sort((a, b) => a - b));
+      return notes.map((n) => {
+        // The clip end only caps notes that start inside the clip.
+        let capEnd = n.t < maxLen ? maxLen : Infinity;
+        const starts = startsByPitch.get(n.pitch);
+        let lo = 0;
+        let hi = starts.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (starts[mid] > n.t + 1e-4) hi = mid;
+          else lo = mid + 1;
         }
+        if (lo < starts.length && starts[lo] - 0.01 < capEnd) capEnd = starts[lo] - 0.01;
         const maxDur = Math.max(0.015625, capEnd - n.t);
         return Object.assign(n, {
           len: Math.max(0.015625, Math.min(maxDur, Math.round(n.len * ratio * 1000) / 1000)),

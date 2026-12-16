@@ -39,7 +39,8 @@
   function gatherReport() {
     const s = (HX.S && HX.S.session) || {};
     const returnIds = new Set((Array.isArray(s.returns) ? s.returns : []).map((r) => r && r.id).filter(Boolean));
-    const tracks = (typeof HX.allTracks === 'function' ? HX.allTracks() : []) || [];
+    /* a null slot (track mid-delete) used to throw on tr.clips and blank the whole drawer */
+    const tracks = ((typeof HX.allTracks === 'function' ? HX.allTracks() : []) || []).filter(Boolean);
     const sr = sampleRate();
     let totalClips = 0;
     let activePlugins = 0;
@@ -90,7 +91,7 @@
 
     return {
       sr,
-      bpm: Number(s.tempo || 120),
+      bpm: (Number.isFinite(Number(s.tempo)) && Number(s.tempo) > 0) ? Number(s.tempo) : 120,
       trackCount: tracks.length,
       totalClips,
       activePlugins,
@@ -145,7 +146,13 @@
         h('button.btn.sm' + (llOn ? '.primary' : ''), {
           type: 'button',
           id: 'hxSdLowLatBtn',
-          onclick: () => { if (HX.lowLatency && HX.lowLatency.toggle) HX.lowLatency.toggle(); setTimeout(render, 60); },
+          onclick: () => {
+            if (!(HX.lowLatency && HX.lowLatency.toggle)) return;
+            /* re-render when the toggle settles (the 'low-latency' event), not after a guessed 60 ms */
+            Promise.resolve().then(() => HX.lowLatency.toggle()).catch((e) => {
+              if (HX.toast) HX.toast('Low Latency mode failed: ' + ((e && e.message) || e), 3200);
+            }).then(() => { if (state.open) render(); });
+          },
         }, llOn ? 'Low-Latency: ON' : 'Low-Latency: OFF')));
 
     const sortBar = h('div.hx-sd-sort', null,
@@ -217,10 +224,19 @@
   }
 
   if (HX.on) {
-    HX.on('session', () => { if (state.open) render(); });
-    HX.on('edit', () => { if (state.open) render(); });
-    HX.on('param', () => { if (state.open) render(); });
-    HX.on('history', () => { if (state.open) render(); });
+    /* every fader move fires 'param': coalesce into one rebuild per frame instead of one per event */
+    let renderQueued = false;
+    const scheduleRender = () => {
+      if (!state.open || renderQueued) return;
+      renderQueued = true;
+      const run = () => { renderQueued = false; if (state.open) render(); };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run); else setTimeout(run, 16);
+    };
+    HX.on('session', scheduleRender);
+    HX.on('edit', scheduleRender);
+    HX.on('param', scheduleRender);
+    HX.on('history', scheduleRender);
+    HX.on('low-latency', scheduleRender);
   }
 
   function wireMenuBtn() {

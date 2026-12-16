@@ -20,7 +20,7 @@
 .rec-disk { color: var(--tx2); margin-left: auto; font-family: var(--mono, monospace); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
 
 .rec-actions { display: flex; gap: 8px; flex-wrap: nowrap; align-items: center; min-width: 0; }
-.rec-actions .btn.on { background: var(--acc); color: #fff; border-color: var(--acc); }
+.rec-actions .btn.on { background: var(--hx-acc-fill, var(--acc)); color: var(--acc-ink, #140d02); border-color: var(--acc); }
 .hx-more-pop > .rec-cue-ctl { width: 100%; flex-wrap: wrap; justify-content: space-between; }
 .rec-defaults { font-size: 0.8rem; color: var(--tx2); }
 

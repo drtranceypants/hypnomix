@@ -206,7 +206,7 @@ function connUp() { if (CONN.lostAt) { CONN.lostAt = 0; clearTimeout(CONN.timer)
 document.addEventListener('click', e => { if (e.target.id === 'connreload') location.reload(); });
 async function apiJson(p, emptyOk) {
   let r;
-  try { r = await p; } catch (e) { connLost(); throw e; }
+  try { r = await p; } catch (e) { if (!(e && e.name === 'AbortError')) connLost(); throw e; }   // a poll we gave up on is not the app stopping
   connUp();
   const j = await r.json().catch(() => null);
   if (!r.ok) {
@@ -217,7 +217,14 @@ async function apiJson(p, emptyOk) {
   if (j === null && !emptyOk) throw new Error('HypnoMix sent an answer this page cannot read.');
   return j === null ? {} : j;
 }
-const get = (u) => apiJson(fetch(u));
+// A background poll passes ms: an answer that has not come by then is given up, so a stuck ask never holds a connection
+// (a browser sends at most six at once to one place) or blocks the next poll for good.
+const fetchWithin = (u, ms) => {
+  if (!ms || typeof AbortController !== 'function') return fetch(u);
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+  return fetch(u, {signal: ac.signal}).finally(() => clearTimeout(t));
+};
+const get = (u, ms) => apiJson(ms ? fetchWithin(u, ms) : fetch(u));
 const post = (u, body) => apiJson(fetch(u, {method:'POST', headers:{'Content-Type':'application/json','X-Hypnomix':TOKEN},
   body: JSON.stringify(body || {})}), true);
 // END conn
@@ -358,10 +365,11 @@ window.addEventListener('hashchange', fromHash);
 window.addEventListener('popstate', () => { if (!location.hash && S.view !== 'home' && ['prefs', 'chat', 'wiki', 'teach', 'live', 'tools', 'store'].includes(S.view)) go('home'); });
 
 // The state is asked again every second or so. It says its `rev`; asked with it, an unchanged state costs a few bytes (no song rows again), and the asking slows down while nothing happens.
+const POLL_MS = 20000;                                       // the longest a background poll waits for its answer
 let quiet = 0;                                              // asks in a row that found nothing new
 async function refresh() {
   try {
-    const r = await get('/api/state' + (S.state && S.stateRev ? '?rev=' + encodeURIComponent(S.stateRev) : ''));
+    const r = await get('/api/state' + (S.state && S.stateRev ? '?rev=' + encodeURIComponent(S.stateRev) : ''), POLL_MS);
     if (r.same && S.state) quiet++; else { S.state = r; S.stateRev = r.rev || ''; quiet = 0; }
   } catch (e) { return; }
   if (S.state.commands_rev !== S.cmdRev) {                      // the command list is sent once, and again only if it changed
@@ -467,7 +475,7 @@ async function pollJob() {
   if (!S.state || S.state.job.status === 'idle') return;
   const sj = S.state.job;
   if (sj.status !== 'running' && S.lastStatus !== 'running' && S.jobId === sj.id && S.jobInfo && S.jobInfo.id === sj.id) return;   // a job that ended and was already taken: nothing more to ask
-  const j = await get('/api/job?since=' + S.logAt);
+  const j = await get('/api/job?since=' + S.logAt, POLL_MS);
   if (j.id !== S.jobId) { S.jobId = j.id; S.logLines = []; S.logAt = 0; return; }
   S.progress = j.progress;
   const pe = $('#jobprog'); if (pe && j.status === 'running') { const h = progressHTML(j.progress); if (pe.dataset.h !== h) { pe.dataset.h = h; pe.innerHTML = h; } }
@@ -744,7 +752,7 @@ async function pollProbe() {
   if (S.view !== 'live') return;
   const prevErr = (S.probe && S.probe.error) || '';
   const prevRec = !!(S.probe && S.probe.recording);
-  try { S.probe = await get('/api/probe/status'); } catch (e) { return; }
+  try { S.probe = await get('/api/probe/status', POLL_MS); } catch (e) { return; }
   if (S.view !== 'live') return;   // the person moved to another tab while the poll was out: leave that tab alone
   if (((S.probe && S.probe.error) || '') !== prevErr || !!(S.probe && S.probe.recording) !== prevRec) {
     const m = $('#main'); if (m) m.innerHTML = liveView();
@@ -1008,11 +1016,18 @@ function start() {
 document.addEventListener('DOMContentLoaded', start);
 // Asked every second while the page is in front, and not at all in a tab nobody is looking at (one catch-up ask when it comes back).
 // While a job runs (or the Activity and Live screens are open) it is every second; after ten asks that found nothing new it is every fifth second.
+// One ask of each kind at a time: when the app is slow to answer (a heavy scan), asks no longer pile up one a second and hold up the person's own clicks.
 let beat = 0;
+const pollBusy = {};
+const pollOnce = (k, fn) => {
+  if (pollBusy[k]) return;
+  pollBusy[k] = true;
+  Promise.resolve().then(fn).catch(() => {}).then(() => { pollBusy[k] = false; });
+};
 const tick = () => {
   const busy = !S.state || S.state.job.status === 'running' || S.view === 'job' || S.view === 'live';
-  if (busy || quiet < 10 || ++beat % 5 === 0) refresh();
-  pollJob().catch(() => {}); pollProbe();
+  if (busy || quiet < 10 || ++beat % 5 === 0) pollOnce('state', refresh);
+  pollOnce('job', pollJob); pollOnce('probe', pollProbe);
 };
 setInterval(() => { if (!document.hidden) tick(); }, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { quiet = 0; tick(); } });

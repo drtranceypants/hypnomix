@@ -159,9 +159,13 @@ def _relay(handler, key, engine):
     except OSError:
         pass
     handler.close_connection = True
-    handler.wfile.write((f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                         f"Sec-WebSocket-Accept: {accept_key(key)}\r\n\r\n").encode("ascii") + rest)
-    handler.wfile.flush()
+    try:
+        handler.wfile.write((f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                             f"Sec-WebSocket-Accept: {accept_key(key)}\r\n\r\n").encode("ascii") + rest)
+        handler.wfile.flush()
+    except (OSError, ValueError):                          # the page went away mid-handshake: give the engine's stream back
+        up.close()
+        return None
     pair = (down, up)
     with _lock:
         _open.append(pair)
@@ -189,12 +193,13 @@ def _close_oldest():
 def pump(a, b, idle=IDLE, send_timeout=SEND_TIMEOUT):
     """Copy bytes both ways between two sockets until either closes, `idle` seconds pass with nothing from either side,
     or one side takes no bytes for `send_timeout`. selectors, not select.select: no limit on the descriptor's number."""
-    for s in (a, b):
-        s.settimeout(send_timeout)
-        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     peer = {a: b, b: a}
-    sel = selectors.DefaultSelector()
-    try:
+    sel = None
+    try:                                                   # everything that can fail is inside: `b` is always closed
+        for s in (a, b):
+            s.settimeout(send_timeout)
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sel = selectors.DefaultSelector()
         sel.register(a, selectors.EVENT_READ)
         sel.register(b, selectors.EVENT_READ)
         while True:
@@ -209,7 +214,8 @@ def pump(a, b, idle=IDLE, send_timeout=SEND_TIMEOUT):
     except (OSError, ValueError):
         return
     finally:
-        sel.close()
+        if sel is not None:
+            sel.close()
         for s in (a, b):
             try:
                 s.shutdown(socket.SHUT_RDWR)

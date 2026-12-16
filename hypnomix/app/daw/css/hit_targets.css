@@ -1,6 +1,26 @@
 /* Hit targets: every clickable control has a box of at least 16 x 16 px (tests/test_daw_hit_targets_browser.py).
    The controls keep their look and their place: the extra area is an invisible ::before overlay, or, for range
    sliders (which cannot have one), padding that is paid back with a negative margin and kept out of the paint. */
+/* Readable text tokens for the light looks (WCAG AA 4.5:1 on --bg0..--bg3 and on --acc-bg tints).
+   The feature panels write `color: var(--hx-acc-tx, var(--acc))` (and ok / warn / bad): the dark looks leave these
+   unset and keep their own colours; light, paper and session-classic get darker inks, because the bright accent and
+   status colours (#ff9d1c, #38c928, #d97706 ...) are made for fills, not for small text on pale grey or beige.
+   --hx-acc-fill darkens the accent behind white --acc-ink in Light + Amber, where #b86e00 gave white text 3.99:1. */
+:root[data-theme="light"] { --hx-acc-tx: var(--acc-dim); --hx-ok-tx: #166534; --hx-warn-tx: #8a3c0a; --hx-bad-tx: #a51b1b; }
+:root[data-theme="light"][data-scheme="amber"] { --hx-acc-tx: #7a4700; --hx-acc-fill: #965a00; }
+:root[data-theme="paper"] { --hx-acc-tx: var(--acc-dim); --hx-ok-tx: #0f4d26; --hx-warn-tx: #6b2a0c; --hx-bad-tx: #7f1d1d; }
+:root[data-theme="paper"][data-scheme="cyan"] { --hx-acc-tx: #074652; }
+:root[data-theme="paper"][data-scheme="emerald"] { --hx-acc-tx: #0f4a2c; }
+:root[data-theme="paper"][data-scheme="rose"] { --hx-acc-tx: #7a1d35; }
+:root[data-theme="paper"][data-scheme="violet"] { --hx-acc-tx: #3b2b7d; }
+:root[data-theme="paper"][data-scheme="cobalt"] { --hx-acc-tx: #1a3278; }
+:root[data-theme="session-classic"] { --hx-acc-tx: #4d2a00; --hx-ok-tx: #0a3d1d; --hx-warn-tx: #5a2309; --hx-bad-tx: #6b1515; }   /* dark enough for --bg0 #a5a5a5 too */
+:root[data-theme="session-classic"][data-scheme="cyan"] { --hx-acc-tx: #063f4a; }
+:root[data-theme="session-classic"][data-scheme="emerald"] { --hx-acc-tx: #0d4227; }
+:root[data-theme="session-classic"][data-scheme="violet"] { --hx-acc-tx: #3b2b7d; }
+:root[data-theme="session-classic"][data-scheme="rose"] { --hx-acc-tx: #6d1a30; }
+:root[data-theme="session-classic"][data-scheme="cobalt"] { --hx-acc-tx: #1a3278; }
+
 .arr-fold-btn,
 .strip .send-pos,
 .strip .s-del,
@@ -20,16 +40,16 @@ button.chip::before {
   transform: translate(-50%, -50%);
 }
 button.chip::before { width: 20px; height: 20px; }
-/* the fold arrow's own box is 15 px: its overlay grows up and to the left, so the button's text area is not made to scroll */
-.arr-fold-btn::before { left: -2px; top: -2px; width: 16px; height: 16px; transform: none; }
+/* the fold arrow's own box is 15 px: its overlay grows up and to the left (to 18 px), so the button's text area is not made to scroll */
+.arr-fold-btn::before { left: -3px; top: -3px; width: 18px; height: 18px; transform: none; }
 
-/* Native range sliders: grow the box to 16 px tall without moving anything (the margin pays the growth back). */
-.hx-width-slider { height: 16px; margin-top: -2px; margin-bottom: -2px; }
-.strip .xf-slider { height: 16px; margin-top: -1px; margin-bottom: -1px; }
+/* Native range sliders: grow the box to 18 px tall without moving anything (the margin pays the growth back). */
+.hx-width-slider { height: 18px; margin-top: -3px; margin-bottom: -3px; }
+.strip .xf-slider { height: 18px; margin-top: -2px; margin-bottom: -2px; }
 .lp-level-slider {
   box-sizing: content-box;
-  padding: 5px 0;
-  margin: -5px 0;
+  padding: 6px 0;
+  margin: -6px 0;
   background-clip: content-box;
 }
 

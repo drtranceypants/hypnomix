@@ -23,6 +23,7 @@ def render(path, outdir):
     from hypnomix.core import dsp
     data, sr = dsp.load(path)                 # the checked loader: a broken file ends in one sentence
     mono = data.mean(axis=1).astype(np.float32)
+    data = data.astype(np.float32)            # half the memory while the plots are made (16/24-bit audio fits it exactly)
     y = librosa.resample(mono, orig_sr=sr, target_sr=22050); sr2 = 22050
 
     fig, ax = plt.subplots(3, 1, figsize=(16, 11), gridspec_kw={"height_ratios": [3, 1, 1.4]})
@@ -32,11 +33,19 @@ def render(path, outdir):
     fig.colorbar(img, ax=ax[0], format="%+.0f dB")
     ax[0].set_title(f"{Path(path).stem} — mel spectrogram")
 
-    meter = pyln.Meter(sr); win = 3 * sr
+    meter = pyln.Meter(sr); win, hop = 3 * sr, max(1, sr // 2)
     t, st = [], []
-    for i in range(0, max(1, len(data) - win), sr // 2):
-        v = meter.integrated_loudness(data[i:i + win])
-        t.append(i / sr); st.append(v if np.isfinite(v) else np.nan)
+    if len(data) >= win:
+        try:                                  # K-weighting once over the song, every 3 s window from running sums
+            from hypnomix.ears.measure import _k_weighted_loudness
+            _, vals = _k_weighted_loudness(data, sr, meter, win, hop)
+            st = [v if v > -70.0 else np.nan for v in vals]
+            t = [i / sr for i in range(0, max(1, len(data) - win), hop)][:len(st)]
+        except Exception:                     # a pyloudnorm without the filters that reads: one meter call per window
+            t, st = [], []
+            for i in range(0, max(1, len(data) - win), hop):
+                v = meter.integrated_loudness(data[i:i + win])
+                t.append(i / sr); st.append(v if np.isfinite(v) else np.nan)
     ax[1].plot(t, st, lw=1.2); ax[1].set_ylabel("short-term LUFS"); ax[1].grid(alpha=.3)
     ax[1].set_xlim(0, len(mono) / sr)
 

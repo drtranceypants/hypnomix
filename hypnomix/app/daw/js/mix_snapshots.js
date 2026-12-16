@@ -28,6 +28,42 @@
 
   let drawerEl = null;
 
+  const keyLabel = (k) => (typeof HX.prettyKey === 'function' ? HX.prettyKey(k) : k);
+
+  /* A snapshot read back from storage may be damaged (hand-edited, cut short, written by an older build).
+     Keep only tracks whose values are real numbers: a fader recalled as null or text would reach the engine as
+     NaN. A bank with nothing usable in it is treated as empty. */
+  function cleanSnapshot(raw, slotId) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const src = raw.tracks;
+    if (!src || typeof src !== 'object' || Array.isArray(src)) return null;
+    const tracks = {};
+    Object.keys(src).forEach((id) => {
+      const t = src[id];
+      if (!t || typeof t !== 'object') return;
+      const fader = Number(t.fader);
+      const pan = Number(t.pan);
+      if (t.fader == null || t.fader === '' || !Number.isFinite(fader)) return;
+      tracks[id] = {
+        name: String(t.name == null ? id : t.name),
+        fader,
+        pan: (t.pan == null || t.pan === '' || !Number.isFinite(pan)) ? 0 : Math.max(-1, Math.min(1, pan)),
+        mute: !!t.mute,
+        solo: !!t.solo,
+        isMaster: !!t.isMaster,
+      };
+    });
+    const ids = Object.keys(tracks);
+    if (!ids.length) return null;
+    const savedAt = Number(raw.savedAt);
+    return {
+      label: (typeof raw.label === 'string' && raw.label.trim()) ? raw.label.trim().slice(0, 40) : DEFAULT_NAMES[slotId],
+      savedAt: Number.isFinite(savedAt) && savedAt > 0 ? savedAt : 0,
+      trackCount: ids.length,
+      tracks,
+    };
+  }
+
   function sessionKey() {
     const s = HX.S && HX.S.session;
     return String((s && (s.path || s.id || s.name)) || 'default');
@@ -42,7 +78,7 @@
       const raw = window.localStorage && window.localStorage.getItem(STORAGE_PREFIX + key);
       const parsed = raw ? JSON.parse(raw) : null;
       SLOTS.forEach((id) => {
-        state.slots[id] = (parsed && parsed[id] && typeof parsed[id] === 'object') ? parsed[id] : null;
+        state.slots[id] = (parsed && typeof parsed === 'object') ? cleanSnapshot(parsed[id], id) : null;
       });
     } catch (_) {
       SLOTS.forEach((id) => { state.slots[id] = null; });
@@ -61,8 +97,10 @@
 
   function fmt12h(ts) {
     try {
+      if (!Number.isFinite(ts) || ts <= 0) return 'saved earlier';
       const d = new Date(ts);
       let hr = d.getHours();
+      if (!Number.isFinite(hr)) return 'saved earlier';
       const mn = String(d.getMinutes()).padStart(2, '0');
       const ampm = hr >= 12 ? 'PM' : 'AM';
       hr = hr % 12 || 12;
@@ -143,6 +181,11 @@
       if (HX.toast) HX.toast('Snapshot ' + slotId + ' is empty — click Store first', 2200);
       return;
     }
+    /* an export is running or the engine stopped: HX.commit would refuse the edit, so do not announce a recall */
+    if (typeof HX.editBlocked === 'function' && HX.editBlocked()) {
+      if (typeof HX.refuseEdit === 'function') HX.refuseEdit([]);
+      return;
+    }
     const ops = [];
     allTracks().forEach((tr) => {
       if (!tr || !tr.id) return;
@@ -170,8 +213,11 @@
     const missingNote = missingCount ? (' · ' + missingCount + ' removed track' + (missingCount === 1 ? '' : 's') + ' skipped') : '';
     state.activeSlot = slotId;
     if (ops.length && typeof HX.commit === 'function') {
-      HX.commit('Recall Mix Snapshot ' + slotId + ' (' + snap.label + ')', ops);
-      if (HX.toast) HX.toast('Recalled Snapshot ' + slotId + ' (' + ops.length + ' param' + (ops.length === 1 ? '' : 's') + ' updated · ⌘Z to undo' + missingNote + ')', 2600);
+      const done = HX.commit('Recall Mix Snapshot ' + slotId + ' (' + snap.label + ')', ops);
+      if (done && typeof done.catch === 'function') {
+        done.catch((err) => { if (HX.toast) HX.toast('Could not recall Snapshot ' + slotId + ': ' + ((err && err.message) || 'the engine refused the change'), 3200); });
+      }
+      if (HX.toast) HX.toast('Recalled Snapshot ' + slotId + ' (' + ops.length + ' param' + (ops.length === 1 ? '' : 's') + ' updated · ' + keyLabel('⌘Z') + ' to undo' + missingNote + ')', 2600);
     } else {
       if (HX.toast) HX.toast('Mix already matches Snapshot ' + slotId + missingNote, 2000);
     }
@@ -210,6 +256,9 @@
     el.hidden = !state.open;
     if (!state.open) return;
     loadSlots();
+    /* the drawer is drawn again after every click: put the keyboard focus back on the same control */
+    const ae = typeof document !== 'undefined' ? document.activeElement : null;
+    const focusKey = (ae && el.contains(ae) && ae.getAttribute) ? (ae.getAttribute('data-action') || '') : '';
 
     const scopeBar = h('div.hx-ms-scope', { role: 'group', 'aria-label': 'Recall scope' },
       h('span.hx-ms-scope-lbl', null, 'Recall:'),
@@ -217,6 +266,7 @@
         h('button.hx-ms-chip' + (state.scope[k] ? '.on' : ''), {
           type: 'button',
           'aria-pressed': String(!!state.scope[k]),
+          'data-action': 'scope-' + k,
           onclick: () => { state.scope[k] = !state.scope[k]; render(); },
         }, (state.scope[k] ? '✓ ' : '') + lbl)));
 
@@ -241,6 +291,7 @@
                   value: snap.label,
                   maxlength: '40',
                   'aria-label': 'Snapshot ' + id + ' label',
+                  'data-action': 'name-' + id,
                   onchange: (e) => renameSlot(id, e.target.value),
                 })
               : h('span.hx-ms-name-empty', null, DEFAULT_NAMES[id])),
@@ -270,12 +321,28 @@
         h('div.hx-ms-title', null,
           h('span.hx-ms-icon', { 'aria-hidden': 'true' }, '◫'),
           h('strong', null, 'Mix Snapshots A/B/C/D'),
-          h('span.hx-ms-kbd', null, '⌥⇧X')),
-        h('button.btn.ghost.sm', { type: 'button', 'aria-label': 'Close Mix Snapshots', onclick: close }, '×')),
+          h('span.hx-ms-kbd', null, keyLabel('⌥⇧X'))),
+        h('button.btn.ghost.sm', { type: 'button', 'aria-label': 'Close Mix Snapshots', 'data-action': 'close', onclick: close }, '×')),
       scopeBar,
       cards,
       h('div.hx-ms-foot', null,
-        h('span', null, 'Every recall is a single ⌘Z undo step and syncs live to the engine.')));
+        h('span', null, 'Every recall is a single ' + keyLabel('⌘Z') + ' undo step and syncs live to the engine.')));
+
+    if (focusKey) {
+      let next = Array.from(el.querySelectorAll('[data-action]')).find((n) => n.getAttribute('data-action') === focusKey && !n.disabled);
+      /* Clear removes its own button: land on that bank's Store button */
+      if (!next && /^clear-/.test(focusKey)) next = el.querySelector('[data-action="store-' + focusKey.slice(6) + '"]');
+      if (next && typeof next.focus === 'function') { try { next.focus(); } catch (_) {} }
+    }
+  }
+
+  /* 'edit' fires for every step of a fader drag: draw once per frame, not once per event */
+  let renderQueued = false;
+  function renderSoon() {
+    if (renderQueued) return;
+    if (typeof requestAnimationFrame !== 'function') { render(); return; }
+    renderQueued = true;
+    requestAnimationFrame(() => { renderQueued = false; if (state.open) render(); });
   }
 
   function open() {
@@ -325,7 +392,7 @@
       if (!state.open) return;
       const ae = typeof document !== 'undefined' && document.activeElement;
       if (ae && drawerEl && drawerEl.contains(ae) && ae.tagName === 'INPUT') return;
-      render();
+      renderSoon();
     });
   }
 

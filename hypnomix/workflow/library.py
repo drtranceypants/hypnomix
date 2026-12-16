@@ -609,11 +609,11 @@ def cached(kind, path, fn, *args, refresh=False, extra=""):
     if f.exists() and not refresh:
         try:
             return json.loads(f.read_text(encoding="utf-8")), True
-        except ValueError:
+        except (OSError, ValueError):       # cut off (a run that was stopped) or being replaced: measured again
             pass
     res = fn(path, *args)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(res, default=str), encoding="utf-8")
+    from hypnomix.core import atomic as AT  # two workers on the same file never leave each other half a cache entry
+    AT.write_text(f, json.dumps(res, default=str), backup=False)
     return res, False
 
 
@@ -1106,8 +1106,8 @@ def main(argv=None):
             return
     lib = run(a.dirs or None, bounces=not a.no_bounces, jobs=a.jobs, refresh=a.refresh, spotlight=not a.no_spotlight,
               max_bounce_s=a.max_bounce_seconds)
-    LIBRARY.parent.mkdir(parents=True, exist_ok=True)
-    LIBRARY.write_text(json.dumps(lib, indent=1, default=str), encoding="utf-8")
+    from hypnomix.core import atomic as AT  # the app reads library.json: whole or not at all
+    AT.write_text(LIBRARY, json.dumps(lib, indent=1, default=str), backup=False)
     od = out_at(a.out, "library")
     md = report(lib)
     (od / "LIBRARY.md").write_text(md, encoding="utf-8")

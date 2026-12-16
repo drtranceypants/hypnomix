@@ -40,7 +40,7 @@
   cursor: pointer;
 }
 .hx-notes-btn.is-primary {
-  background: var(--acc);
+  background: var(--hx-acc-fill, var(--acc));
   border-color: var(--acc);
   color: var(--acc-ink, #121212);
 }
@@ -96,7 +96,7 @@
   border-radius: 4px;
   border: 1px solid var(--line2);
   background: var(--bg1);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   cursor: pointer;
   white-space: nowrap;
 }

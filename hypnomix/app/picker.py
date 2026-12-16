@@ -24,17 +24,27 @@ class PickUnavailable(RuntimeError):
 
 _TIMEOUT_S = 900
 
+# The macOS scripts open the chooser at the starting folder when it can, and open it anyway when it cannot (a folder
+# that was moved or deleted, a drive that is away): only Cancel (-128) ends them without a path.
+
 _OSA_OPEN_FILE = """\
 on run argv
     set p to item 1 of argv
     set d to item 2 of argv
     set exts to {}
     if (count of argv) > 2 then set exts to items 3 thru -1 of argv
-    if d is not "" and (count of exts) > 0 then
-        return POSIX path of (choose file with prompt p of type exts default location (POSIX file d))
-    else if d is not "" then
-        return POSIX path of (choose file with prompt p default location (POSIX file d))
-    else if (count of exts) > 0 then
+    if d is not "" then
+        try
+            if (count of exts) > 0 then
+                return POSIX path of (choose file with prompt p of type exts default location (POSIX file d))
+            else
+                return POSIX path of (choose file with prompt p default location (POSIX file d))
+            end if
+        on error errMsg number errNum
+            if errNum is -128 then error number -128
+        end try
+    end if
+    if (count of exts) > 0 then
         return POSIX path of (choose file with prompt p of type exts)
     else
         return POSIX path of (choose file with prompt p)
@@ -75,10 +85,13 @@ on run argv
     set p to item 1 of argv
     set d to item 2 of argv
     if d is not "" then
-        return POSIX path of (choose folder with prompt p default location (POSIX file d))
-    else
-        return POSIX path of (choose folder with prompt p)
+        try
+            return POSIX path of (choose folder with prompt p default location (POSIX file d))
+        on error errMsg number errNum
+            if errNum is -128 then error number -128
+        end try
     end if
+    return POSIX path of (choose folder with prompt p)
 end run
 """
 
@@ -87,11 +100,18 @@ on run argv
     set p to item 1 of argv
     set n to item 2 of argv
     set d to item 3 of argv
-    if d is not "" and n is not "" then
-        return POSIX path of (choose file name with prompt p default name n default location (POSIX file d))
-    else if d is not "" then
-        return POSIX path of (choose file name with prompt p default location (POSIX file d))
-    else if n is not "" then
+    if d is not "" then
+        try
+            if n is not "" then
+                return POSIX path of (choose file name with prompt p default name n default location (POSIX file d))
+            else
+                return POSIX path of (choose file name with prompt p default location (POSIX file d))
+            end if
+        on error errMsg number errNum
+            if errNum is -128 then error number -128
+        end try
+    end if
+    if n is not "" then
         return POSIX path of (choose file name with prompt p default name n)
     else
         return POSIX path of (choose file name with prompt p)
@@ -264,8 +284,9 @@ def available():
 def _run_osascript(script, args):
     cmd = ["osascript", "-e", script, "--", *[str(a) for a in args]]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired) as e:
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_TIMEOUT_S,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:      # ValueError: a NUL character in the prompt or a path
         raise PickUnavailable(f"the file chooser could not be opened ({e}): type or paste the path in the Path box instead")
     if r.returncode == 0:
         return r.stdout.rstrip("\r\n") or None
@@ -281,13 +302,14 @@ def _run_powershell(script, env_vars):
     cmd = [ps, "-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-Command", script]
     env = os.environ.copy()
     env.update({k: str(v) for k, v in env_vars.items()})
-    kw = dict(capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_TIMEOUT_S, env=env)
+    kw = dict(capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_TIMEOUT_S, env=env,
+              stdin=subprocess.DEVNULL)
     no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     if no_win:
         kw["creationflags"] = no_win
     try:
         r = subprocess.run(cmd, **kw)
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         raise PickUnavailable(f"the file chooser could not be opened ({e}): type or paste the path in the Path box instead")
     if r.returncode != 0:
         raise PickUnavailable(f"Windows did not open its file chooser ({r.stderr.strip()[:160] or 'it did not start'}): "
@@ -306,8 +328,8 @@ def _run_tk(kind, prompt, initial_dir=None, default_name=None, filetypes=None):
     env["HYPNOMIX_PICK_TYPES"] = json.dumps(tk_types) if tk_types else ""
     try:
         r = subprocess.run([sys.executable, "-c", _TK_SCRIPT], capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=_TIMEOUT_S, env=env)
-    except (OSError, subprocess.TimeoutExpired) as e:
+                           encoding="utf-8", errors="replace", timeout=_TIMEOUT_S, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         raise PickUnavailable(f"the file chooser could not be opened ({e}): type or paste the path in the Path box instead")
     if r.returncode != 0:
         raise PickUnavailable(f"the file chooser is not available here ({r.stderr.strip()[:160] or 'it did not start'}): "
@@ -348,8 +370,17 @@ def open_folder(prompt="Choose a folder", initial_dir=None):
     return _run_tk("open_folder", prompt, initial_dir=initial_dir)
 
 
+def _plain_name(name):
+    """The suggested file name alone: folder parts ("../x.wav", "C:\\x.wav") never steer where the chooser saves."""
+    if not name:
+        return None
+    n = str(name).replace("\\", "/").rsplit("/", 1)[-1].replace("\0", "").strip()
+    return None if n in ("", ".", "..") else n
+
+
 def save_file(prompt="Save file", default_name=None, filetypes=None, initial_dir=None):
     """Open the system's save-file chooser. Returns the chosen path, or None if the person cancelled."""
+    default_name = _plain_name(default_name)
     if sys.platform == "darwin":
         return _run_osascript(_OSA_SAVE_FILE, [prompt, str(default_name) if default_name else "", str(initial_dir) if initial_dir else ""])
     if sys.platform == "win32":

@@ -69,6 +69,8 @@ refrac_smp = min(refrac_smp, max_refrac);
 
 @sample
 mono = 0.5 * (spl0 + spl1);
+// a NaN or Inf sample counts as silence, so it never sticks in the envelope followers
+!(abs(mono) < 1000000) ? (mono = 0);
 rect = abs(mono);
 
 env_fast += alpha_fast * (rect - env_fast);

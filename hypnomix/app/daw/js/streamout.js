@@ -37,13 +37,15 @@
       : (res && (res.outputs || res.playback || res.ports || res.hardwareOutputs)) || [];
     if (!raw.length) return DEFAULT_PAIRS.slice();
     if (raw[0] && Array.isArray(raw[0].ports)) {
-      return raw.map((p, i) => ({
+      /* an entry with no ports list (or a null one) in an otherwise paired answer is skipped, never a throw */
+      const paired = raw.map((p, i) => (p && Array.isArray(p.ports) && p.ports.length ? {
         id: p.id || ('out:' + (i * 2 + 1) + '-' + (i * 2 + 2)),
         label: p.label || p.name || ('Outputs ' + (i * 2 + 1) + '–' + (i * 2 + 2)),
         ports: p.ports.slice(0, 2),
-      }));
+      } : null)).filter(Boolean);
+      return paired.length ? paired : DEFAULT_PAIRS.slice();
     }
-    const names = raw.map((p) => (typeof p === 'string' ? p : (p.port || p.name || p.id || ''))).filter(Boolean);
+    const names = raw.map((p) => (typeof p === 'string' ? p : ((p && (p.port || p.name || p.id)) || ''))).filter(Boolean);
     const pairs = [];
     for (let i = 0; i < names.length; i += 2) {
       const l = names[i], r = names[i + 1] || names[i];
@@ -138,7 +140,7 @@
         const res = await HX.mcp.call('io_list_hardware', { direction: 'output' }, { quiet: true });
         hwPairs = parseHardwarePairs(res);
         return hwPairs;
-      } catch (e) { HX.log && HX.log('err', 'io_list_hardware · ' + e.message); }
+      } catch (e) { HX.log && HX.log('err', 'io_list_hardware · ' + ((e && e.message) || e)); }
     }
     hwPairs = DEFAULT_PAIRS.slice();
     return hwPairs;
@@ -290,7 +292,9 @@
         return bus;
       }
       // Mock session
-      const sess = HX.S.session;
+      const sess = HX.S && HX.S.session;
+      if (!sess) throw new Error('no session is open');   /* closed while the outputs were listed */
+      if (!Array.isArray(sess.returns)) sess.returns = [];
       const bus = HX.makeMockStreamBus ? HX.makeMockStreamBus(chosen.id) : {
         id: 'stream', name: BUS_NAME, kind: 'bus', isReturn: true, isStream: true,
         color: '#5ba8a0', faderDb: 0, pan: 0, mute: false, solo: false, arm: false,
@@ -303,7 +307,9 @@
       };
       sess.returns.push(bus);
       if (master) {
-        const nextIdx = master.sends.length ? Math.max(...master.sends.map((s) => s.index)) + 1 : 0;
+        if (!Array.isArray(master.sends)) master.sends = [];
+        const idxs = master.sends.map((s) => Number(s && s.index)).filter(Number.isFinite);
+        const nextIdx = idxs.length ? Math.max(...idxs) + 1 : 0;   /* a send with no index made this NaN */
         master.sends.push({ index: nextIdx, name: BUS_NAME, targetId: bus.id, db: 0, postFader: true });
       }
       HX.log && HX.log('mock', 'buses_add ' + JSON.stringify({ name: BUS_NAME, pair: chosen.ports }));
@@ -323,6 +329,8 @@
     if (HX.confirm && !(await HX.confirm('Remove the Stream bus?', real
       ? 'The engine cannot undo this. The Stream bus, its limiter and its feed from Master go; Master’s own output stays as it is.'
       : 'This is the mock session: nothing leaves this page.', 'Remove stream'))) return false;
+    /* while the question was open: a second Remove went ahead, or the bus or session went away */
+    if (busy || findBus() !== bus) return false;
     busy = true;
     try {
       const master = HX.S && HX.S.session && HX.S.session.master;
@@ -336,7 +344,8 @@
         await HX.mcp.call('track_remove', { track_id: bus.id, confirm: true });
         if (HX.liveEngine && HX.liveEngine.refresh) await HX.liveEngine.refresh();
       } else {
-        const sess = HX.S.session;
+        const sess = HX.S && HX.S.session;
+        if (!sess) return false;
         sess.returns = (sess.returns || []).filter((t) => t !== bus);
         if (master) master.sends = (master.sends || []).filter((s) => s.targetId !== bus.id && s.name !== BUS_NAME);
         HX.log && HX.log('mock', 'track_remove ' + JSON.stringify({ track_id: bus.id, confirm: true }));
@@ -369,7 +378,7 @@
     return h('div.mx-stream-add', null,
       h('button.btn.sm', {
         'data-info': 'Add a separate stereo Stream bus fed post-fader from Master, with loudness meter and -1 dBTP limiter',
-        onclick: () => add().catch((e) => HX.toast && HX.toast('Streaming output: ' + e.message, 4000)),
+        onclick: () => add().catch((e) => HX.toast && HX.toast('Streaming output: ' + ((e && e.message) || e), 4000)),
       }, 'Add streaming output'));
   }
 

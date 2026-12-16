@@ -32,7 +32,7 @@ def open_file(target):
     """Open a file with the program this computer has for it. "" when it was started, else one plain sentence."""
     try:
         if sys.platform == "darwin":
-            if subprocess.run(["open", str(target)], capture_output=True).returncode != 0:
+            if subprocess.run(["open", str(target)], capture_output=True, timeout=30).returncode != 0:
                 return f"the system could not open it: open {target} in Live yourself"
         elif sys.platform == "win32":
             os.startfile(str(target))
@@ -41,7 +41,7 @@ def open_file(target):
             if not opener:
                 return f"this computer has no opener (xdg-open): open {target} in Live yourself"
             subprocess.Popen([opener, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError as e:
+    except (OSError, subprocess.SubprocessError) as e:      # SubprocessError: `open` hung past its 30 s
         return f"the set could not be opened ({e}): open {target} in Live yourself"
     return ""
 
@@ -61,7 +61,7 @@ def state():
     if ALIGN["job"] and S.JOB["id"] == ALIGN["job"] and S.JOB["status"] in ("done", "failed") and rp.exists():
         try:
             res = ALIGN["result"] = json.loads(rp.read_text(encoding="utf-8"))
-        except ValueError:
+        except (OSError, ValueError):       # half written, or removed between the check and the read: the last one stands
             pass
     st = S.JOB["status"] if S.JOB["id"] == ALIGN["job"] else "idle"
     from hypnomix.studio import alignopts as AO
@@ -209,9 +209,9 @@ def handle_post(path, body):
         ALIGN["result"] = None
         return 200, {"job": ALIGN["job"], "argv": argv}
     if path == "/api/align/open":
-        res = ALIGN["result"] or {}
+        res = ALIGN["result"] if isinstance(ALIGN["result"], dict) else {}
         target = res.get("out_set")
-        if not target or not Path(target).exists():
+        if not isinstance(target, str) or not target or not Path(target).exists():   # a damaged result.json: not a path
             return 400, {"error": "no aligned set yet: run Align with Write set on"}
         if target.lower().endswith(".rpp"):           # REAPER: the panel opens it in a new tab through the bridge
             return 200, {"opened": target, "reaper": True}

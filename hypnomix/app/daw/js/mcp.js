@@ -30,6 +30,11 @@
     group_create: 40000, group_add: 40000, group_remove: 40000, group_delete: 40000,
     session_export_mix: 50000, stems_export: 50000, track_bounce: 50000, track_freeze: 50000,
   };
+  /* a change with no entry above: the proxy still waits 8 s on it (RPC_TIMEOUT). With the page's 4 s the page gave up
+     first on a slow machine: it said "timed out", put the value back and dropped the undo step, and the engine then
+     made the change anyway. A read keeps the short wait (the poll loop must notice a lost engine quickly). */
+  const WRITE_MS = 9000;
+  const waitFor = (name) => (READS.test(name) ? 0 : Math.max(WRITE_MS, mcp.timeoutMs));
   /* a rename went through: the name at the top shows it at once, not only after the session is opened again */
   function renamed(args) {
     const n = args && typeof args.newName === 'string' ? args.newName.trim() : '';
@@ -71,7 +76,9 @@
       const limit = timeoutMs > 0 ? timeoutMs : mcp.timeoutMs;
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), limit);
-      let res;
+      const long = limit > mcp.timeoutMs;       // a change or a slow tool: while one is out, a poll that times out is waiting behind it
+      if (long) mcp.busy = (mcp.busy || 0) + 1;
+      let res, text;
       try {
         res = await fetch(mcp.endpoint, {
           method: 'POST',
@@ -81,16 +88,20 @@
           body: JSON.stringify(body),
           signal: ctl.signal,
         });
+        /* the limit covers the body as well: headers that arrive and a body that never ends used to wait for ever */
+        if (!isNotification && res.status !== 403) text = await res.text();
       } catch (e) {
         throw new Error(e.name === 'AbortError' ? 'timed out after ' + limit + ' ms' : 'cannot reach ' + mcp.endpoint + (location.protocol === 'file:' ? ' (from file:// the browser blocks it: open it from the HypnoMix app, /daw/)' : ''));
       } finally {
         clearTimeout(timer);
+        if (long) mcp.busy = Math.max(0, (mcp.busy || 0) - 1);
       }
       if (isNotification) return null;
       if (res.status === 403) throw new Error('the app refused the call: reload the page from the HypnoMix app');
-      const text = await res.text();
       let msg;
       try { msg = JSON.parse(text); } catch (e) { throw new Error(res.ok ? 'reply is not JSON' : 'HTTP ' + res.status + ' from ' + mcp.endpoint); }
+      if (!msg || typeof msg !== 'object') throw new Error(res.ok ? 'reply is not JSON' : 'HTTP ' + res.status + ' from ' + mcp.endpoint);
+      if (res.ok) mcp.lastReplyAt = performance.now();   // the engine answered (the poll loop tells "slow" from "gone" by it)
       if (msg.error) {
         const code = msg.error.code;
         const plain = { '-32602': 'Invalid parameters', '-32601': 'Not found', '-32600': 'Invalid request', '-32603': 'Engine error', '-32000': 'Engine busy' }[String(code)];
@@ -133,7 +144,7 @@
             callArgs.end_samples = endS;
           }
         }
-        const r = await mcp.rpc('tools/call', { name, arguments: toEngineArgs(name, callArgs) }, false, (opts && opts.timeoutMs) || SLOW_MS[name] || SLOW_MS[String(name).replace(/\//g, '_')]);
+        const r = await mcp.rpc('tools/call', { name, arguments: toEngineArgs(name, callArgs) }, false, (opts && opts.timeoutMs) || SLOW_MS[name] || SLOW_MS[String(name).replace(/\//g, '_')] || waitFor(String(name)));
         if (!(opts && opts.quiet)) HX.log('mcp', name + ' ' + JSON.stringify(callArgs) + '  · ' + Math.round(performance.now() - t0) + ' ms');
         if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
         if (!READS.test(name) && HX.markDirty) HX.markDirty();   // a change reached the engine: the session has unsaved edits (the app keeps the true count)
@@ -143,6 +154,7 @@
         try { return JSON.parse(txt); } catch (e) { return txt; }
       } catch (e) {
         if (!(opts && opts.quiet)) HX.log('err', name + ' ' + JSON.stringify(args || {}) + '  · ' + e.message + (e.code != null ? ' [' + e.code + ']' : ''));
+        if (!READS.test(name) && /^timed out/.test(String(e && e.message)) && HX.markDirty) HX.markDirty();   // the engine may still make the change: the app's own count decides
         throw e;
       } finally {
         if (locatingWhilePlaying) HX._locatingUntil = performance.now() + 250;
@@ -170,13 +182,23 @@
         let chunkLimit = (opts && opts.timeoutMs) || mcp.timeoutMs;
         for (let ci = 0; ci < chunk.length; ci++) {
           const cname = String(chunk[ci].name || '');
-          const ms = SLOW_MS[cname] || SLOW_MS[cname.replace(/\//g, '_')];
+          const ms = SLOW_MS[cname] || SLOW_MS[cname.replace(/\//g, '_')] || waitFor(cname);
           if (ms > chunkLimit) chunkLimit = ms;
         }
+        /* a batch that fails part-way has still made its earlier changes: the session counts as unsaved */
+        const failed = (message, src, maybeApplied) => {
+          const err = new Error(message);
+          if (src && src.code != null) err.code = src.code;
+          if (src && src.data !== undefined) err.data = src.data;
+          if (anyWrite && (maybeApplied || off > 0) && HX.markDirty) HX.markDirty();
+          return err;
+        };
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), chunkLimit);
         const t0 = performance.now();
-        let res;
+        const long = chunkLimit > mcp.timeoutMs;
+        if (long) mcp.busy = (mcp.busy || 0) + 1;
+        let res, text;
         try {
           res = await fetch(mcp.endpoint, {
             method: 'POST',
@@ -186,25 +208,37 @@
             body: JSON.stringify(batch),
             signal: ctl.signal,
           });
+          if (res.status !== 403) text = await res.text();   // the limit covers the body as well
         } catch (e) {
-          throw new Error(e.name === 'AbortError' ? 'timed out after ' + chunkLimit + ' ms' : 'cannot reach ' + mcp.endpoint);
+          const late = e.name === 'AbortError';
+          throw failed(late ? 'timed out after ' + chunkLimit + ' ms' : 'cannot reach ' + mcp.endpoint, null, late);
         } finally {
           clearTimeout(timer);
+          if (long) mcp.busy = Math.max(0, (mcp.busy || 0) - 1);
         }
-        if (res.status === 403) throw new Error('the app refused the call: reload the page from the HypnoMix app');
-        const text = await res.text();
+        if (res.status === 403) throw failed('the app refused the call: reload the page from the HypnoMix app');
         let arr;
-        try { arr = JSON.parse(text); } catch (e) { throw new Error(res.ok ? 'reply is not JSON' : 'HTTP ' + res.status + ' from ' + mcp.endpoint); }
+        try { arr = JSON.parse(text); } catch (e) { throw failed(res.ok ? 'reply is not JSON' : 'HTTP ' + res.status + ' from ' + mcp.endpoint); }
+        if (res.ok && arr && typeof arr === 'object') mcp.lastReplyAt = performance.now();
         if (!Array.isArray(arr)) {
-          if (arr && arr.error) throw new Error(arr.error.message || 'Engine request failed');
+          /* the proxy's answer to a batch that stopped part-way: error.data says how many calls were applied */
+          if (arr && arr.error) throw failed(arr.error.message || 'Engine request failed', arr.error, !(arr.error.data && arr.error.data.applied === 0));
           arr = [arr];
         }
         if (!(opts && opts.quiet)) HX.log('mcp', 'batch(' + chunk.length + ') · ' + Math.round(performance.now() - t0) + ' ms');
+        /* JSON-RPC lets a server answer a batch in any order: each reply goes to its own call by id, and a call with
+           no reply is an error (it used to shift every later result one place, onto the wrong call) */
+        const byId = new Map();
+        for (let i = 0; i < arr.length; i++) if (arr[i] && arr[i].id != null) byId.set(arr[i].id, arr[i]);
+        if (byId.size) {
+          arr = batch.map((b) => byId.get(b.id));
+          if (arr.some((m) => !m)) throw failed('the engine did not answer every call in the batch', null, true);
+        }
         for (let i = 0; i < arr.length; i++) {
           const msg = arr[i];
-          if (msg && msg.error) throw new Error(msg.error.message || 'Engine request failed');
+          if (msg && msg.error) throw failed(msg.error.message || 'Engine request failed', msg.error, true);
           const r = msg && msg.result;
-          if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
+          if (r && r.isError) throw failed((r.content && r.content[0] && r.content[0].text) || 'tool error', null, true);
           if (r && r.structuredContent !== undefined) results.push(r.structuredContent);
           else {
             const txt = r && r.content && r.content[0] && r.content[0].text;
@@ -328,8 +362,9 @@
 
     async function rollbackApplied() {
       const errors = [];
-      for (let i = applied.length - 1; i >= 0; i--) {
-        const entry = applied[i];
+      const todo = applied.splice(0);   // taken out first: a second rollback() (a double click on Undo all) must not undo twice
+      for (let i = todo.length - 1; i >= 0; i--) {
+        const entry = todo[i];
         if (!entry.undoTool) continue;
         try {
           await callFn(entry.undoTool, entry.undoArgs || {});
@@ -337,7 +372,7 @@
           errors.push({ step: entry.label || entry.undoTool, error: err && err.message ? err.message : String(err) });
         }
       }
-      return { ok: errors.length === 0, rolledBack: applied.length, errors };
+      return { ok: errors.length === 0, rolledBack: todo.length, errors };
     }
 
     for (let i = 0; i < list.length; i++) {

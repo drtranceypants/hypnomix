@@ -12,6 +12,8 @@
   const STORAGE_KEY = 'hx_groove_pool_v1';
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  /* a number, or the fallback when the value is missing or not a number (NaN would spread into every note time) */
+  function num(v, fallback) { const n = Number(v); return Number.isFinite(n) ? n : fallback; }
 
   function swingSteps(nSteps, stepBeats, swingPct, accent, offVel) {
     const shiftFrac = clamp((swingPct - 50) / 50, -0.5, 0.75);
@@ -160,9 +162,10 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
-          if (typeof parsed.globalAmount === 'number') state.globalAmount = clamp(parsed.globalAmount, 0, 130);
-          if (Array.isArray(parsed.pool) && parsed.pool.length) {
-            state.pool = parsed.pool.map(cloneGroove);
+          if (typeof parsed.globalAmount === 'number' && Number.isFinite(parsed.globalAmount)) state.globalAmount = clamp(parsed.globalAmount, 0, 130);
+          const saved = Array.isArray(parsed.pool) ? parsed.pool.filter((g) => g && typeof g === 'object' && g.id != null && g.name != null) : [];
+          if (saved.length) {
+            state.pool = saved.map(cloneGroove);
             return;
           }
         }
@@ -196,13 +199,15 @@
     if (idx < 0) return false;
     state.pool.splice(idx, 1);
     persistPool();
+    refreshActiveGroovePreviews();   /* clips that used it stop previewing it */
     if (HX.emit) HX.emit('groove-pool');
     renderPanel();
     return true;
   }
 
   function setGlobalAmount(pct) {
-    state.globalAmount = clamp(Math.round(Number(pct)), 0, 130);
+    state.globalAmount = clamp(Math.round(num(pct, state.globalAmount)), 0, 130);
+    if (!Number.isFinite(state.globalAmount)) state.globalAmount = 100;
     if (S && S.session) S.session.grooveAmount = state.globalAmount;
     persistPool();
     if (HX.emit) HX.emit('groove-pool', { globalAmount: state.globalAmount });
@@ -213,10 +218,10 @@
     const g = state.pool.find((x) => x.id === grooveId);
     if (!g || !patch) return null;
     if (patch.base && BASE_TO_BEATS[patch.base]) g.base = patch.base;
-    if (patch.quantize != null) g.quantize = clamp(Number(patch.quantize), 0, 100);
-    if (patch.timing != null) g.timing = clamp(Number(patch.timing), 0, 100);
-    if (patch.random != null) g.random = clamp(Number(patch.random), 0, 100);
-    if (patch.velocity != null) g.velocity = clamp(Number(patch.velocity), -100, 100);
+    if (patch.quantize != null) g.quantize = clamp(num(patch.quantize, g.quantize || 0), 0, 100);
+    if (patch.timing != null) g.timing = clamp(num(patch.timing, g.timing != null ? g.timing : 100), 0, 100);
+    if (patch.random != null) g.random = clamp(num(patch.random, g.random || 0), 0, 100);
+    if (patch.velocity != null) g.velocity = clamp(num(patch.velocity, g.velocity || 0), -100, 100);
     persistPool();
     if (HX.emit) HX.emit('groove-pool', { grooveId });
     return g;
@@ -229,29 +234,30 @@
     const o = opts || {};
     const stepBeats = BASE_TO_BEATS[g.base] || 0.25;
     const steps = Array.isArray(g.steps) && g.steps.length ? g.steps : [{ step: 0, timing_beats: 0, velocity_scale: 1 }];
-    const gAmt = clamp(Number(o.globalAmount != null ? o.globalAmount : state.globalAmount), 0, 130) / 100;
-    const qAmt = clamp(Number(g.quantize || 0), 0, 100) / 100;
-    const tAmt = (clamp(Number(g.timing != null ? g.timing : 100), 0, 100) / 100) * gAmt;
-    const rAmt = (clamp(Number(g.random || 0), 0, 100) / 100) * gAmt;
-    const vAmt = (clamp(Number(g.velocity || 0), -100, 100) / 100) * gAmt;
+    const gAmt = clamp(num(o.globalAmount != null ? o.globalAmount : state.globalAmount, 100), 0, 130) / 100;
+    const qAmt = clamp(num(g.quantize, 0), 0, 100) / 100;
+    const tAmt = (clamp(num(g.timing != null ? g.timing : 100, 100), 0, 100) / 100) * gAmt;
+    const rAmt = (clamp(num(g.random, 0), 0, 100) / 100) * gAmt;
+    const vAmt = (clamp(num(g.velocity, 0), -100, 100) / 100) * gAmt;
     const rng = mulberry32(o.seed != null ? o.seed : 140);
 
     const out = [];
     const edits = [];
     (notes || []).forEach((n) => {
+      if (!n || typeof n !== 'object') return;
       const item = Object.assign({}, n);
-      const origT = Number(item.t) || 0;
-      const origV = clamp(Math.round(item.vel != null ? Number(item.vel) : 100), 1, 127);
+      const origT = num(item.t, 0);
+      const origV = clamp(Math.round(num(item.vel != null ? item.vel : 100, 100)), 1, 127);
       const idx = Math.round(origT / stepBeats);
       const gridT = idx * stepBeats;
-      const slot = steps[((idx % steps.length) + steps.length) % steps.length];
+      const slot = steps[((idx % steps.length) + steps.length) % steps.length] || {};
 
       const tQ = origT + (gridT - origT) * qAmt;
       const tShift = (Number(slot.timing_beats) || 0) * tAmt;
       const tRand = rAmt > 0 ? (rng() * 2 - 1) * (stepBeats * 0.20) * rAmt : 0;
       const newT = Number(Math.max(0, tQ + tShift + tRand).toFixed(6));
 
-      const vScale = Number(slot.velocity_scale != null ? slot.velocity_scale : 1);
+      const vScale = num(slot.velocity_scale != null ? slot.velocity_scale : 1, 1);
       const effScale = vAmt >= 0 ? (1 + (vScale - 1) * vAmt) : (1 - (vScale - 1) * Math.abs(vAmt));
       const newV = clamp(Math.round(origV * effScale), 1, 127);
 
@@ -270,16 +276,22 @@
     return { notes: out, edits, grooveId: g.id };
   }
 
+  /* a positive number read from the session (tempo, sample rate), or the fallback */
+  function sessionNumber(key, fallback) {
+    const v = S && S.session ? Number(S.session[key]) : NaN;
+    return Number.isFinite(v) && v > 0 ? v : fallback;
+  }
+
   function computeAudioWarpMarkers(clip, groove, opts) {
     const g = typeof groove === 'string' ? getPoolGroove(groove) : groove;
     if (!clip || !g) return [];
     const o = opts || {};
     const stepBeats = BASE_TO_BEATS[g.base] || 0.25;
     const steps = Array.isArray(g.steps) && g.steps.length ? g.steps : [{ step: 0, timing_beats: 0 }];
-    const gAmt = clamp(Number(o.globalAmount != null ? o.globalAmount : state.globalAmount), 0, 130) / 100;
-    const tAmt = (clamp(Number(g.timing != null ? g.timing : 100), 0, 100) / 100) * gAmt;
-    const sr = (S && S.session && S.session.sampleRate) || 48000;
-    const bpm = (S && S.session && S.session.tempo) || 120;
+    const gAmt = clamp(num(o.globalAmount != null ? o.globalAmount : state.globalAmount, 100), 0, 130) / 100;
+    const tAmt = (clamp(num(g.timing != null ? g.timing : 100, 100), 0, 100) / 100) * gAmt;
+    const sr = sessionNumber('sampleRate', 48000);
+    const bpm = sessionNumber('tempo', 120);
     const spb = (60 / bpm) * sr;
     const lenBeats = Math.max(0.25, Number(clip.len) || 4);
     const nSteps = Math.max(1, Math.ceil(lenBeats / stepBeats));
@@ -288,7 +300,7 @@
     for (let i = 0; i <= nSteps; i++) {
       const srcBeat = Number((i * stepBeats).toFixed(6));
       if (srcBeat > lenBeats + 1e-6) break;
-      const slot = (i > 0 && i < nSteps) ? steps[i % steps.length] : { timing_beats: 0 };
+      const slot = ((i > 0 && i < nSteps) ? steps[i % steps.length] : null) || { timing_beats: 0 };
       const shift = (i > 0 && i < nSteps) ? (Number(slot.timing_beats) || 0) * tAmt : 0;
       const tgtBeat = Number(Math.max(prevTarget + MIN_LEN, srcBeat + shift).toFixed(6));
       prevTarget = tgtBeat;
@@ -312,8 +324,9 @@
     const offBuckets = Array.from({ length: totalSteps }, () => []);
     const velBuckets = Array.from({ length: totalSteps }, () => []);
     (notes || []).forEach((n) => {
-      const t = Number(n.t) || 0;
-      const v = clamp(Number(n.vel != null ? n.vel : 100), 1, 127);
+      if (!n || typeof n !== 'object') return;
+      const t = num(n.t, 0);
+      const v = clamp(num(n.vel != null ? n.vel : 100, 100), 1, 127);
       const wrapped = ((t % loopBeats) + loopBeats) % loopBeats;
       const idx = Math.round(wrapped / stepBeats) % totalSteps;
       let delta = wrapped - idx * stepBeats;
@@ -362,34 +375,35 @@
     const c = hit.clip;
     let extracted = null;
     if (c.kind === 'midi') {
-      extracted = extractGrooveFromMidiNotes(c.notes || [], { name: 'Groove · ' + (c.name || hit.track.name || 'MIDI') });
+      extracted = extractGrooveFromMidiNotes(c.notes || [], { name: 'Groove · ' + (c.name || (hit.track && hit.track.name) || 'MIDI') });
     } else if (c.sourcePath && HX.api && HX.api.post) {
       try {
         const res = await HX.api.post('/api/daw/groove/extract', {
           audio_path: c.sourcePath,
-          bpm: (S && S.session && S.session.tempo) || 120,
+          bpm: sessionNumber('tempo', 120),
           base: '1/16',
           bars: 1,
           name: 'Groove · ' + (c.name || 'Audio'),
           save: true,
         });
-        extracted = res && res.groove;
+        extracted = (res && res.groove && typeof res.groove === 'object' && res.groove.id != null) ? res.groove : null;
       } catch (_) {}
     }
     if (!extracted && c.real && HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has('region_detect_transients')) {
       try {
         const trRes = await HX.mcp.call('region_detect_transients', { region_id: c.id, sensitivity: 0.5 }, { quiet: true });
-        const bpm = (S && S.session && Number(S.session.tempo)) || 120;
-        const sr = (S && S.session && Number(S.session.sampleRate)) || 48000;
+        const bpm = sessionNumber('tempo', 120);
+        const sr = sessionNumber('sampleRate', 48000);
         const rawTrans = (trRes && (trRes.transients || trRes.onsets || trRes.times)) || [];
         if (Array.isArray(rawTrans) && rawTrans.length) {
-          const pseudo = rawTrans.map((item) => {
+          const pseudo = rawTrans.filter((item) => item != null).map((item) => {
+            const obj = typeof item === 'object' ? item : null;
             const sec = typeof item === 'number'
               ? item
-              : (typeof item.time === 'number' ? item.time : (typeof item.sample === 'number' ? item.sample / sr : 0));
-            const beat = typeof item === 'object' && typeof item.beat === 'number' ? item.beat : (sec * bpm / 60);
-            const strength = (typeof item === 'object' && typeof item.strength === 'number') ? item.strength : 0.8;
-            return { t: Math.max(0, beat), vel: clamp(Math.round(50 + strength * 75), 20, 127) };
+              : (obj && typeof obj.time === 'number' ? obj.time : (obj && typeof obj.sample === 'number' ? obj.sample / sr : 0));
+            const beat = obj && typeof obj.beat === 'number' ? obj.beat : (sec * bpm / 60);
+            const strength = (obj && typeof obj.strength === 'number') ? obj.strength : 0.8;
+            return { t: Math.max(0, num(beat, 0)), vel: clamp(Math.round(50 + strength * 75), 20, 127) };
           });
           extracted = extractGrooveFromMidiNotes(pseudo, { name: 'Groove · ' + (c.name || 'Transients') });
         }
@@ -400,6 +414,7 @@
       const pseudo = [];
       if (Array.isArray(c.warpMarkers) && c.warpMarkers.length > 1) {
         c.warpMarkers.forEach((m) => {
+          if (!m) return;
           const bt = typeof m.target_beat === 'number' ? m.target_beat : (typeof m.source_beat === 'number' ? m.source_beat : null);
           if (bt != null) pseudo.push({ t: Math.max(0, bt), vel: 100 });
         });
@@ -465,9 +480,18 @@
     if (!S || !S.session || !Array.isArray(S.session.tracks)) return;
     let touched = false;
     S.session.tracks.forEach((tr) => {
-      (tr.clips || []).forEach((c) => {
+      if (!tr || !Array.isArray(tr.clips)) return;
+      tr.clips.forEach((c) => {
         if (!c || !c.grooveId) return;
         touched = true;
+        /* its groove was removed from the pool: the clip plays as written again. (Pool only: getPoolGroove also
+           finds the built-in library, so a removed library groove would otherwise keep shaping the clip.) */
+        if (!state.pool.some((g) => g && g.id === c.grooveId)) {
+          delete c.grooveId;
+          delete c._groovePreviewNotes;
+          delete c._groovePreviewWarp;
+          return;
+        }
         if (c.kind === 'midi') c._groovePreviewNotes = getPreviewNotes(c);
         else c._groovePreviewWarp = getPreviewWarpMarkers(c);
       });
@@ -486,7 +510,11 @@
       return null;
     }
     if (c.kind === 'midi') {
-      const before = (c.notes || []).map((n) => Object.assign({}, n));
+      const before = (Array.isArray(c.notes) ? c.notes : []).filter((n) => n && typeof n === 'object').map((n) => Object.assign({}, n));
+      if (!before.length) {
+        if (HX.toast) HX.toast('This clip has no notes to apply the groove to');
+        return null;
+      }
       const res = applyGrooveToNotes(before, g, { globalAmount: state.globalAmount });
       delete c.grooveId;
       delete c._groovePreviewNotes;
@@ -508,13 +536,13 @@
     }
     /* Audio clip: write warp anchors via HX.commit('regionWarp') / Engine 0.6.0 { source_time, timeline_time } seconds */
     const markers = computeAudioWarpMarkers(c, g, { globalAmount: state.globalAmount });
-    const bpm = (S && S.session && Number(S.session.tempo)) || 120;
+    const bpm = sessionNumber('tempo', 120);
     const anchorsSec = markers.map((m) => ({
       source_time: Number(((Number(m.source_beat) || 0) * 60 / bpm).toFixed(6)),
       timeline_time: Number(((Number(m.target_beat) || 0) * 60 / bpm).toFixed(6)),
     }));
     const prevMarkers = Array.isArray(c.warpMarkers) ? c.warpMarkers.slice() : [];
-    const prevAnchors = prevMarkers.map((m) => ({
+    const prevAnchors = prevMarkers.filter((m) => m && typeof m === 'object').map((m) => ({
       source_time: typeof m.source_time === 'number' ? m.source_time : Number(((Number(m.source_beat) || 0) * 60 / bpm).toFixed(6)),
       timeline_time: typeof m.timeline_time === 'number' ? m.timeline_time : Number(((Number(m.target_beat) || 0) * 60 / bpm).toFixed(6)),
     }));
@@ -549,6 +577,7 @@
   function renderPanel() {
     const el = state.panelEl;
     if (!el || !h) return;
+    const hadFocus = el.contains(document.activeElement);
     el.innerHTML = '';
     const gVal = h('span.gp-gval', null, state.globalAmount + '%');
     const gSlider = h('input.gp-gslider', {
@@ -561,13 +590,13 @@
       onchange: (e) => {
         if (e.target.value) { addToPool(e.target.value); e.target.value = ''; }
       },
-    }, h('option', { value: '' }, '+ Add Groove…'), ...state.library.map((g) => h('option', { value: g.id }, g.category + ' · ' + g.name)));
+    }, h('option', { value: '' }, '+ Add Groove…'), ...state.library.map((g) => h('option', { value: g.id }, (g.category ? g.category + ' · ' : '') + g.name)));
 
     const hdr = h('div.gp-hdr', null,
       h('strong', null, 'Groove Pool'),
       h('div.gp-global', null, h('span', null, 'Global'), gSlider, gVal),
       addSel,
-      h('button.btn.sm', { type: 'button', title: 'Extract Groove from selected clip', onclick: () => extractGrooveFromClip() }, 'Extract'),
+      h('button.btn.sm', { type: 'button', title: 'Extract Groove from selected clip', onclick: () => run(extractGrooveFromClip()) }, 'Extract'),
       h('button.btn.sm', { type: 'button', 'aria-label': 'Close Groove Pool', onclick: closePanel }, '×'));
 
     const rows = state.pool.map((g) => {
@@ -596,8 +625,14 @@
         h('div.gp-row-top', null,
           h('span.gp-name', null, g.name),
           baseSel,
-          h('button.btn.sm', { type: 'button', title: 'Assign to selected clip (live preview)', onclick: () => { if (S && S.ui && S.ui.clipId) { assignClipGroove(S.ui.clipId, g.id); if (HX.toast) HX.toast('Assigned ' + g.name + ' (live preview)'); } } }, 'Use'),
-          h('button.btn.sm', { type: 'button', title: 'Commit groove to selected clip (undoable)', onclick: () => { if (S && S.ui && S.ui.clipId) { assignClipGroove(S.ui.clipId, g.id); commitGrooveToClip(S.ui.clipId); } } }, 'Commit'),
+          h('button.btn.sm', { type: 'button', title: 'Assign to selected clip (live preview)', onclick: () => {
+            if (!(S && S.ui && S.ui.clipId)) { if (HX.toast) HX.toast('Select a clip first'); return; }
+            if (assignClipGroove(S.ui.clipId, g.id) && HX.toast) HX.toast('Assigned ' + g.name + ' (live preview)');
+          } }, 'Use'),
+          h('button.btn.sm', { type: 'button', title: 'Commit groove to selected clip (undoable)', onclick: () => {
+            if (!(S && S.ui && S.ui.clipId)) { if (HX.toast) HX.toast('Select a clip first'); return; }
+            if (assignClipGroove(S.ui.clipId, g.id)) run(commitGrooveToClip(S.ui.clipId));
+          } }, 'Commit'),
           h('button.btn.sm', { type: 'button', 'aria-label': 'Remove ' + g.name, onclick: () => removeFromPool(g.id) }, '×')),
         h('div.gp-row-sliders', null,
           mkSlider('quantize', 'Quant', 0, 100),
@@ -607,23 +642,82 @@
     });
 
     el.append(hdr, h('div.gp-list', null, ...(rows.length ? rows : [h('div.gp-empty', null, 'No grooves in pool. Add from Library or Extract from a clip.')])));
+    /* rebuilding removed the focused control (a groove was added or removed): keep the focus in the panel */
+    if (hadFocus && !el.hidden) { try { addSel.focus(); } catch (_) {} }
   }
 
+  /* a failed button action says so instead of leaving an unhandled promise rejection */
+  function run(p) {
+    if (p && typeof p.catch === 'function') {
+      p.catch((err) => { if (HX.toast) HX.toast('Groove Pool: ' + ((err && err.message) || err), 3200); });
+    }
+    return p;
+  }
+
+  /* the panel's own look (it has no style sheet of its own): a floating panel on the right, in the theme's colours */
+  function ensurePanelStyle() {
+    if (document.getElementById('hxGroovePoolStyle')) return;
+    const st = document.createElement('style');
+    st.id = 'hxGroovePoolStyle';
+    st.textContent = [
+      '.hx-groove-pool-panel{position:fixed;right:16px;top:96px;z-index:900;width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 160px);overflow:auto;-webkit-overflow-scrolling:touch;',
+      'background:var(--bg1,#181a20);color:var(--tx0,#f3f5f8);border:1px solid var(--line,#33363f);border-radius:10px;box-shadow:0 18px 48px rgba(0,0,0,.48);padding:10px 12px;font-size:12px}',
+      '.hx-groove-pool-panel[hidden]{display:none}',
+      '.hx-groove-pool-panel .gp-hdr{display:flex;flex-wrap:wrap;align-items:center;margin-bottom:8px}',
+      '.hx-groove-pool-panel .gp-hdr>*{margin:0 8px 6px 0}',
+      '.hx-groove-pool-panel .gp-global{display:flex;align-items:center;flex:1 1 160px}',
+      '.hx-groove-pool-panel .gp-global>*{margin-right:6px}',
+      '.hx-groove-pool-panel .gp-gslider{flex:1 1 auto;min-width:80px}',
+      '.hx-groove-pool-panel .gp-row{border-top:1px solid var(--line,#33363f);padding:8px 0}',
+      '.hx-groove-pool-panel .gp-row-top{display:flex;align-items:center;margin-bottom:6px}',
+      '.hx-groove-pool-panel .gp-row-top>*{margin-right:6px}',
+      '.hx-groove-pool-panel .gp-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}',
+      '.hx-groove-pool-panel .gp-row-sliders{display:flex;flex-wrap:wrap}',
+      '.hx-groove-pool-panel .gp-ctl{display:flex;align-items:center;flex:1 1 45%;margin:0 8px 4px 0}',
+      '.hx-groove-pool-panel .gp-ctl>span:first-child{width:40px;color:var(--tx2,#a9afbb)}',
+      '.hx-groove-pool-panel .gp-ctl input{flex:1 1 auto;min-width:60px;margin:0 6px}',
+      '.hx-groove-pool-panel .gp-sval,.hx-groove-pool-panel .gp-gval{min-width:40px;text-align:right;font-variant-numeric:tabular-nums}',
+      '.hx-groove-pool-panel .gp-empty{color:var(--tx2,#a9afbb);padding:10px 0}',
+    ].join('\n');
+    (document.head || document.body).appendChild(st);
+  }
+
+  let panelReturnFocus = null;
+
   function openPanel() {
-    if (typeof document === 'undefined' || !document.body) return null;
+    if (typeof document === 'undefined' || !document.body || !h) return null;
     if (!state.panelEl) {
-      state.panelEl = h('aside.hx-groove-pool-panel', { role: 'dialog', 'aria-label': 'Groove Pool' });
+      ensurePanelStyle();
+      state.panelEl = h('aside.hx-groove-pool-panel', { role: 'dialog', 'aria-label': 'Groove Pool', tabindex: '-1' });
+      /* Escape closes the panel when the focus is in it, and goes no further (it is not also Stop or Deselect) */
+      state.panelEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
+        closePanel();
+      });
       document.body.appendChild(state.panelEl);
     }
+    if (!state.open) panelReturnFocus = document.activeElement;
     state.open = true;
     state.panelEl.hidden = false;
     renderPanel();
+    const first = state.panelEl.querySelector('input, select, button');
+    try { (first || state.panelEl).focus(); } catch (_) {}
     return state.panelEl;
   }
 
   function closePanel() {
+    const wasOpen = state.open;
     state.open = false;
-    if (state.panelEl) state.panelEl.hidden = true;
+    if (!state.panelEl) return;
+    const hadFocus = state.panelEl.contains(document.activeElement);
+    state.panelEl.hidden = true;
+    const back = panelReturnFocus;
+    panelReturnFocus = null;
+    if (wasOpen && hadFocus && back && back.isConnected && typeof back.focus === 'function') {
+      try { back.focus(); } catch (_) {}
+    }
   }
 
   function togglePanel() {
@@ -639,8 +733,8 @@
       h('option', { value: '' }, 'Groove: None'),
       ...state.pool.map((g) => h('option', { value: g.id }, g.name)));
     sel.value = clip.grooveId || '';
-    const commitBtn = h('button.btn.sm', { type: 'button', title: 'Commit Groove destructively (undoable)', onclick: () => commitGrooveToClip(clip.id) }, 'Commit');
-    const extractBtn = h('button.btn.sm', { type: 'button', title: 'Extract Groove from this clip', onclick: () => extractGrooveFromClip(clip.id) }, 'Extract');
+    const commitBtn = h('button.btn.sm', { type: 'button', title: 'Commit Groove destructively (undoable)', onclick: () => run(commitGrooveToClip(clip.id)) }, 'Commit');
+    const extractBtn = h('button.btn.sm', { type: 'button', title: 'Extract Groove from this clip', onclick: () => run(extractGrooveFromClip(clip.id)) }, 'Extract');
     const poolBtn = h('button.btn.sm', { type: 'button', title: 'Open Groove Pool', onclick: () => togglePanel() }, 'Pool');
     const row = h('div.gp-clip-bar', null, sel, commitBtn, extractBtn, poolBtn);
     container.append(row);
@@ -652,8 +746,11 @@
     if (!HX.api || !HX.api.post || !HX.api.inApp) return state.library;
     try {
       const res = await HX.api.post('/api/daw/groove/library', {});
-      if (res && Array.isArray(res.grooves) && res.grooves.length) {
-        state.library = res.grooves;
+      const grooves = res && Array.isArray(res.grooves)
+        ? res.grooves.filter((g) => g && typeof g === 'object' && g.id != null && g.name != null)
+        : [];
+      if (grooves.length) {
+        state.library = grooves;
         renderPanel();
       }
     } catch (_) {}

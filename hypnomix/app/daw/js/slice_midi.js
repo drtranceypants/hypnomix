@@ -20,15 +20,38 @@
   ];
   let seq = 0;
 
+  // A real number from an engine/server value, or `def` when it is missing,
+  // empty or not finite (so MIDI note 0 stays note 0 instead of becoming 60).
+  function finiteOr(v, def) {
+    if (v == null || v === '') return def;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : def;
+  }
+
   function toClipNotes(events) {
-    return (events || []).map((ev, i) => ({
+    return (Array.isArray(events) ? events : []).filter((ev) => ev && typeof ev === 'object').map((ev, i) => ({
       noteId: 'sm-' + (++seq) + '-' + i,
-      t: Number(ev.startBeats) || 0,
-      len: Math.max(0.0625, Number(ev.lengthBeats) || 0.25),
-      pitch: Math.max(0, Math.min(127, Math.round(Number(ev.note) || 60))),
-      vel: Math.max(1, Math.min(127, Math.round(Number(ev.velocity) || 100))),
+      t: Math.max(0, finiteOr(ev.startBeats, 0)),
+      len: Math.max(0.0625, finiteOr(ev.lengthBeats, 0.25) || 0.25),
+      pitch: Math.max(0, Math.min(127, Math.round(finiteOr(ev.note, 60)))),
+      vel: Math.max(1, Math.min(127, Math.round(finiteOr(ev.velocity, 100) || 100))),
       channel: 1,
     }));
+  }
+
+  // One conversion per clip and action at a time: a second click while a slow
+  // conversion is still running returns the same result instead of adding a
+  // second track.
+  const pendingJobs = new Map();
+  function singleFlight(key, run) {
+    if (!key) return run();
+    const running = pendingJobs.get(key);
+    if (running) return running;
+    const job = Promise.resolve().then(run);
+    pendingJobs.set(key, job);
+    const done = () => { if (pendingJobs.get(key) === job) pendingJobs.delete(key); };
+    job.then(done, done);
+    return job;
   }
 
   function demoSliceNotes(clip, mode) {
@@ -588,8 +611,13 @@
     };
   }
 
-  async function runWorkflow(action, mode, srcTrack, clip, labelSuffix) {
-    if (!clip || clip.kind !== 'audio') return null;
+  function runWorkflow(action, mode, srcTrack, clip, labelSuffix) {
+    if (!clip || clip.kind !== 'audio') return Promise.resolve(null);
+    const key = clip.id != null ? ('wf:' + action + ':' + mode + ':' + clip.id) : '';
+    return singleFlight(key, () => runWorkflowNow(action, mode, srcTrack, clip, labelSuffix));
+  }
+
+  async function runWorkflowNow(action, mode, srcTrack, clip, labelSuffix) {
     const result = await requestEvents(action, mode, clip);
     const events = Array.isArray(result) ? result : ((result && result.notes) || []);
     const engine = (result && typeof result.engine === 'string' && result.engine) ? result.engine : 'builtin';
@@ -628,22 +656,24 @@
           chokeGroup: flavorMeta.id === 'messina-harmony' || flavorMeta.id === 'cavern-delay' ? 0 : 1,
         }));
 
-    const zones = pads.slice(0, 64).map((p) => ({
+    // A pad without a usable note takes its place in the C1 pad row.
+    const padNote = (p, i) => Math.max(0, Math.min(127, Math.round(finiteOr(p && p.note, BASE_SLICE_NOTE + i))));
+    const zones = pads.slice(0, 64).map((p, i) => ({
       path: String(p.path || ''),
-      loKey: Number(p.note),
-      hiKey: Number(p.note),
-      rootKey: Number(p.note),
+      loKey: padNote(p, i),
+      hiKey: padNote(p, i),
+      rootKey: padNote(p, i),
       loVel: 0,
       hiVel: 127,
       rrGroup: 0,
       rrIdx: 0,
-      gainDb: Number(p.gainDb || 0),
-      pan: Number(p.pan || 0),
-      tuneCents: Number(p.tuneCents || 0),
+      gainDb: finiteOr(p.gainDb, 0),
+      pan: finiteOr(p.pan, 0),
+      tuneCents: finiteOr(p.tuneCents, 0),
       start: 0,
       end: 1,
       loop: 0,
-      chokeGroup: Number(p.chokeGroup || 0),
+      chokeGroup: finiteOr(p.chokeGroup, 0),
     }));
 
     const samplerDev = {
@@ -706,12 +736,12 @@
       padFlavor: flavorMeta.id,
       drumRack: {
         pads: pads.slice(0, 16).map((p, i) => ({
-          note: Number(p.note),
-          pitch: Number(p.note),
+          note: padNote(p, i),
+          pitch: padNote(p, i),
           name: String(p.name || ('Pad ' + (i + 1))),
           path: String(p.path || ''),
-          pan: Number(p.pan || 0),
-          chokeGroup: Number(p.chokeGroup || 0),
+          pan: finiteOr(p.pan, 0),
+          chokeGroup: finiteOr(p.chokeGroup, 0),
         })),
       },
       slicePlan: {
@@ -726,11 +756,18 @@
     };
   }
 
-  async function sliceToPadInstrument(srcTrack, clip, flavor, opts) {
+  function sliceToPadInstrument(srcTrack, clip, flavor, opts) {
+    const flKey = String(flavor || 'op1-varispeed').trim().toLowerCase();
+    const key = clip && clip.id != null ? ('pad:' + flKey + ':' + clip.id) : '';
+    return singleFlight(key, () => sliceToPadInstrumentNow(srcTrack, clip, flavor, opts));
+  }
+
+  async function sliceToPadInstrumentNow(srcTrack, clip, flavor, opts) {
     const flKey = String(flavor || 'op1-varispeed').trim().toLowerCase();
     const flavorMeta = PAD_FLAVORS.find((f) => f.id === flKey) || PAD_FLAVORS[0];
     const o = opts || {};
-    const bpm = Number((S && S.session && (S.session.tempo || S.session.bpm)) || o.bpm || 120);
+    const rawBpm = Number((S && S.session && (S.session.tempo || S.session.bpm)) || o.bpm || 120);
+    const bpm = Number.isFinite(rawBpm) && rawBpm > 0 ? rawBpm : 120;
     const clipPath = String(o.path || (clip && (clip.path || clip.sourcePath || clip.source)) || '');
     const clipName = String(o.clipName || (clip && clip.name) || (srcTrack && srcTrack.name) || 'Live Clip');
     let manifest = null;

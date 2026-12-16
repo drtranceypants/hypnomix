@@ -392,14 +392,32 @@ def template():
 
 def read_amxd(path):
     b = Path(path).read_bytes()
-    i = b.index(b"ptch")
-    n = int.from_bytes(b[i + 4:i + 8], "little")
-    return b[:i], json.loads(b[i + 8:i + 8 + n].rstrip(b"\x00").decode("utf-8"))
+    i = b.find(b"ptch")
+    n = int.from_bytes(b[i + 4:i + 8], "little") if i >= 0 else 0
+    try:
+        if i < 0 or n <= 0 or i + 8 + n > len(b):
+            raise ValueError("no patcher")
+        patch = json.loads(b[i + 8:i + 8 + n].rstrip(b"\x00").decode("utf-8"))
+        if not isinstance(patch, dict) or not isinstance(patch.get("patcher"), dict):
+            raise ValueError("no patcher")
+    except ValueError:                       # also UnicodeDecodeError: a frozen or damaged device, or not a device at all
+        raise ValueError(f"{path} is not a blank Max Audio Effect (.amxd) this can build on: "
+                         "pass --template PATH to the 'Max Audio Effect.amxd' inside Live") from None
+    return b[:i], patch
 
 
 def write_amxd(path, head, patch):
+    """The device file, whole or not at all: Live never finds a cut-off .amxd in the browser after a crash or a full disk."""
     body = json.dumps(patch, indent="\t").encode("utf-8") + b"\n\x00"
-    Path(path).write_bytes(head + b"ptch" + len(body).to_bytes(4, "little") + body)
+    p = Path(path)
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(head + b"ptch" + len(body).to_bytes(4, "little") + body)
+        from hypnomix.core.atomic import replace
+        replace(tmp, p)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 def build_patch(patch):
@@ -492,7 +510,7 @@ def main():
         sys.exit(f"no Live User Library at {user_library_words()}: say where to write with --out FOLDER")
     try:
         od = build(out, a.template)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, ValueError) as e:   # ValueError: the template is not a blank Max device (read_amxd)
         sys.exit(str(e))
     print(f"wrote {od / 'Hypnomix.amxd'}\n      {od / 'hypnomix_device.js'}   (keep the two together)")
     print("In Live: drag the Hypnomix device from the browser onto any track, start the HypnoMix app, open a review.")

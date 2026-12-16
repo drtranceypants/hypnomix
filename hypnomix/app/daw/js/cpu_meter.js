@@ -92,8 +92,13 @@
     rootEl.dataset.info = info;
   }
 
+  /* the top bar is written only when what it shows changed (the demo step and every stream frame used to rewrite it) */
+  let lastRenderKey = '';
   function render() {
     const rounded = Math.round(currentPct);
+    const key = rounded + '|' + currentLevel + '|' + currentSource + '|' + (overloadLatched ? 1 : 0) + '|' + overloadReason;
+    if (rootEl && key === lastRenderKey) return;
+    if (rootEl) lastRenderKey = key;
     if (rootEl) {
       rootEl.dataset.level = currentLevel;
       rootEl.classList.toggle('is-warn', currentLevel === 'warn');
@@ -196,7 +201,9 @@
     if (now - lastDemoAt < DEMO_MS) return;
     lastDemoAt = now;
     const playing = !!(HX.T && HX.T.playing);
-    const target = playing ? 12 : 3;
+    /* stopped, the demo shows a steady idle load: the frame loop sleeps then, and a number left mid-wobble would stay */
+    if (!playing) { demoPct = 3; setCpu(demoPct, 'demo'); return; }
+    const target = 12;
     const jitter = (Math.random() - 0.5) * 3.5;
     demoPct = clampPct(demoPct + jitter + (target - demoPct) * 0.3);
     if (demoPct < 1) demoPct = 1;
@@ -204,11 +211,25 @@
     setCpu(demoPct, 'demo');
   }
 
+  /* the engine poll runs only while it can tell something: connected, the window shown, the Start screen gone.
+     (It used to tick every 1.5 s for ever, also with no engine and behind a hidden window.) */
+  function pollWanted() {
+    if (!HX.mcp || !HX.mcp.connected) return false;
+    if (typeof document !== 'undefined' && document.hidden) return false;
+    return HX.mode !== 'noengine';
+  }
+
+  function stopPoll() {
+    if (pollTimer != null && typeof clearInterval === 'function') clearInterval(pollTimer);
+    pollTimer = null;
+  }
+
   function startPoll() {
-    if (pollTimer) clearInterval(pollTimer);
+    if (!pollWanted()) { stopPoll(); return; }
+    if (pollTimer != null || typeof setInterval !== 'function') return;
     pollTimer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (HX.mcp && HX.mcp.connected) poll();
+      if (!pollWanted()) { stopPoll(); return; }
+      poll();
     }, POLL_MS);
   }
 
@@ -238,18 +259,24 @@
       HX.on('live', () => {
         if (HX.mcp && HX.mcp.connected) {
           poll();
+          startPoll();
         } else {
+          stopPoll();
           lastStreamAt = 0;
           lastXruns = null;
           baselineXruns = 0;
         }
       });
+      HX.on('mode', () => startPoll());
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => startPoll());
     }
 
     if (typeof HX.onFrame === 'function') {
       HX.onFrame((beat, dt, now) => {
         if (typeof document !== 'undefined' && document.hidden) return;
-        if (HX.mcp && HX.mcp.connected) return;
+        if ((HX.mcp && HX.mcp.connected) || HX.mode === 'noengine') return;
         stepDemo(now);
       });
     }
@@ -265,6 +292,7 @@
     clearOverload,
     ingest,
     poll,
+    polling: () => pollTimer != null,
     levelFor,
     state: () => ({
       pct: Math.round(currentPct),

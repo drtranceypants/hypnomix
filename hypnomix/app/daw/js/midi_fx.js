@@ -344,14 +344,28 @@
     return Math.max(lo, Math.min(hi, v));
   }
 
+  /* a finite number, or the fallback (NaN and Infinity must never reach a note or the engine) */
+  function finiteOr(v, def) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : def;
+  }
+
+  /* Hard limit on what one effect may generate: a single very long note through a fast Arpeggiator
+     must not freeze the app building hundreds of thousands of notes. */
+  const MAX_GENERATED_NOTES = 20000;
+
   function cloneNote(n, idOverride) {
+    const src = n || {};
+    const hasId = (id) => id != null && id !== '' && id !== false;
     return {
-      noteId: idOverride || n.noteId || ('mfx_' + (++seq)),
-      t: Math.max(0, Number(n.t) || 0),
-      len: Math.max(0.03125, Number(n.len) || 0.25),
-      pitch: clamp(Math.round(Number(n.pitch) || 60), 0, 127),
-      vel: clamp(Math.round(Number(n.vel) || 100), 1, 127),
-      channel: clamp(Math.round(Number(n.channel) || 1), 1, 16),
+      /* an engine note id of 0 is a real id: dropping it would leave that note behind on Print */
+      noteId: hasId(idOverride) ? idOverride : (hasId(src.noteId) ? src.noteId : ('mfx_' + (++seq))),
+      t: Math.max(0, finiteOr(src.t, 0)),
+      len: Math.max(0.03125, finiteOr(src.len, 0.25) || 0.25),
+      /* MIDI note 0 is a real pitch: only a missing or broken pitch falls back to middle C */
+      pitch: clamp(Math.round(src.pitch == null || src.pitch === '' ? 60 : finiteOr(src.pitch, 60)), 0, 127),
+      vel: clamp(Math.round(finiteOr(src.vel, 100) || 100), 1, 127),
+      channel: clamp(Math.round(finiteOr(src.channel, 1) || 1), 1, 16),
     };
   }
 
@@ -426,7 +440,8 @@
 
       const avgVel = clamp(Math.round(g.notes.reduce((s, n) => s + n.vel, 0) / g.notes.length), 1, 127);
       const ch = g.notes[0].channel || 1;
-      const steps = Math.max(1, Math.round((g.end - g.t) / rate));
+      const steps = Math.max(1, Math.min(MAX_GENERATED_NOTES - out.length, Math.round((g.end - g.t) / rate)));
+      if (out.length >= MAX_GENERATED_NOTES) break;
       for (let i = 0; i < steps; i++) {
         const pitch = style === 'random'
           ? order[Math.floor(clamp(rng(), 0, 0.999999) * order.length)]
@@ -512,8 +527,8 @@
 
   /* ── 4. Velocity ── */
   function applyVelocity(notes, params, opts) {
-    const outLow = clamp(Math.round(Number(params && params.outLow != null ? params.outLow : 1)), 1, 127);
-    const outHigh = clamp(Math.round(Number(params && params.outHigh != null ? params.outHigh : 127)), 1, 127);
+    const outLow = clamp(Math.round(finiteOr(params && params.outLow != null ? params.outLow : 1, 1)), 1, 127);
+    const outHigh = clamp(Math.round(finiteOr(params && params.outHigh != null ? params.outHigh : 127, 127)), 1, 127);
     const lo = Math.min(outLow, outHigh);
     const hi = Math.max(outLow, outHigh);
     const drive = clamp(Number(params && params.drive) || 0, -1, 1);
@@ -537,8 +552,8 @@
   /* ── 5. Note Length ── */
   function applyNoteLength(notes, params) {
     const mode = (params && params.mode) || 'gate';
-    const gate = clamp(Number(params && params.gate != null ? params.gate : 100), 5, 400);
-    const beats = clamp(Number(params && params.beats != null ? params.beats : 0.5), 0.03125, 16);
+    const gate = clamp(finiteOr(params && params.gate != null ? params.gate : 100, 100), 5, 400);
+    const beats = clamp(finiteOr(params && params.beats != null ? params.beats : 0.5, 0.5), 0.03125, 16);
     return cloneNotes(notes).map((n) => {
       const nextLen = mode === 'fixed' ? beats : n.len * (gate / 100);
       n.len = Math.max(0.03125, Number(nextLen.toFixed(6)));
@@ -729,7 +744,15 @@
       after: { notes: afterNotes },
     };
     if (typeof HX.commit === 'function') {
-      HX.commit(label, [op]);
+      /* the commit talks to the engine: a failed print must not surface as an unhandled rejection */
+      try {
+        const committing = HX.commit(label, [op]);
+        if (committing && typeof committing.catch === 'function') {
+          committing.catch((e) => { if (HX.log) HX.log('err', 'Print MIDI FX · ' + ((e && e.message) || e)); });
+        }
+      } catch (e) {
+        if (HX.log) HX.log('err', 'Print MIDI FX · ' + ((e && e.message) || e));
+      }
     } else {
       target.notes = afterNotes;
       if (HX.emit) HX.emit('midiNotes', target.id);

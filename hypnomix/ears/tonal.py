@@ -99,7 +99,8 @@ def measure_file(path):
 
 def _range(curves, weights, spread, k, margin):
     C = np.asarray(curves, float)
-    w = np.asarray(weights, float) / np.sum(weights)
+    w = np.asarray(weights, float)
+    w = w / w.sum() if w.sum() > 0 else np.full(len(C), 1.0 / max(len(C), 1))   # all-zero weights: equal, not NaN
     mean = (C * w[:, None]).sum(axis=0)
     if spread == "std" and len(C) > 1:
         sd = np.sqrt((w[:, None] * (C - mean) ** 2).sum(axis=0))

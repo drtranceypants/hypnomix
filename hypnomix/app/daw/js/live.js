@@ -41,8 +41,12 @@
   const SLICE = 16;       // tracks read per refresh round (the selected one always): a session of 200 tracks is read over about 40 s, not every 3 s
 
   /* tools/call without the log line (the poll runs 15 times a second) */
+  /* L.replyMs: how long the engine takes to answer a read, smoothed: a slow machine is asked less at once */
   async function quiet(name, args) {
-    const r = await HX.mcp.rpc('tools/call', { name, arguments: args || {} });
+    const asked = performance.now();
+    let r;
+    try { r = await HX.mcp.rpc('tools/call', { name, arguments: args || {} }); }
+    finally { const took = performance.now() - asked; L.replyMs = L.replyMs ? L.replyMs * 0.8 + took * 0.2 : took; }
     if (r && r.isError) throw new Error((r.content && r.content[0] && r.content[0].text) || 'tool error');
     if (r && r.structuredContent !== undefined) return r.structuredContent;
     const txt = r && r.content && r.content[0] && r.content[0].text;
@@ -53,6 +57,9 @@
   /* ── 1. the poll: meters + transport ── */
   const DOWN_STATES = new Set(['starting', 'stopped', 'failed', 'crashed', 'exited']);
   const LOST_FAILS = 3;
+  /* a poll that timed out while a change or a slow tool is still out, or just after the engine answered something
+     else: the engine is busy (one control thread), not gone */
+  const engineBusy = () => (HX.mcp.busy > 0) || (HX.mcp.lastReplyAt > 0 && performance.now() - HX.mcp.lastReplyAt < 1500);
   let gen = 0, timer = null, inFlight = false, soon = false, fails = 0, lost = false, pauseTries = 0, deferredInit = false, liveDeferred = false, hydratedGen = 0, ensureRms = true, lastTick = 0, ticks = [];
   let refreshGen = 0, devGen = 0;
   function scheduleRefresh(delay) {
@@ -154,17 +161,20 @@
       return;
     }
     inFlight = true; soon = false;
+    let late = false;
     try {
       if (L.metersLive) {
         const r = await quiet('meters_get', ensureRms ? { ensure_rms: true } : {});
-        ensureRms = false;
         if (g !== gen) return;
+        if (!r || typeof r !== 'object') throw new Error('meters_get: the reply is not an object');
+        ensureRms = false;
         applyMeters(r);
         applyTransport(r.rolling, r.sample, performance.now() - t0);
-        if (r && typeof r === 'object') HX.emit('meter-frame', Object.assign({ type: 'meters' }, r));
+        HX.emit('meter-frame', Object.assign({ type: 'meters' }, r));
       } else {
         const s = await quiet('transport_get_state');
         if (g !== gen) return;
+        if (!s || typeof s !== 'object') throw new Error('transport_get_state: the reply is not an object');
         applyTransport(s.rolling, s.sample, performance.now() - t0);
         if (HX.batchd) HX.batchd.applyTransportState(s);
       }
@@ -175,6 +185,8 @@
       if (/meters/.test(e.message) && /not found|unknown/i.test(e.message)) { L.metersLive = false; }
       if (HX.mcp._importing || isPollPaused()) {
         /* an import, restart or offline window holds the engine: the poll waits, it is not lost */
+      } else if (/^timed out/.test(String(e && e.message)) && engineBusy()) {
+        late = true;   // busy behind a bounce, a freeze or a long edit: asked again in a second, never "stopped answering"
       } else {
         fails++;
         if (!lost && fails >= LOST_FAILS && !streamFresh()) {
@@ -189,10 +201,13 @@
     const now = performance.now();
     ticks.push(now); while (ticks.length && now - ticks[0] > 2000) ticks.shift();
     L.rateHz = ticks.length / 2;
-    let every = isPollPaused() ? Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4))) : document.hidden ? HIDDEN_MS : fails ? 1000 : T.playing ? PLAY_MS : STOP_MS;   // a hidden tab asks rarely
+    let every = isPollPaused() ? Math.min(15000, 1000 * Math.pow(2, Math.min(pauseTries++, 4))) : document.hidden ? HIDDEN_MS : (fails || late) ? 1000 : T.playing ? PLAY_MS : STOP_MS;   // a hidden tab asks rarely
     if (streamOpen()) every = Math.max(every, 500);
     clearTimeout(timer);
-    timer = setTimeout(() => tick(g), soon ? 0 : Math.max(0, every - (now - t0)));
+    /* the engine answers on one thread: when an answer takes longer than the poll's period, the next poll used to
+       leave at once, back to back, and edits waited behind a wall of polls. It now rests as long as the answer took. */
+    const took = now - t0;
+    timer = setTimeout(() => tick(g), soon ? 0 : Math.max(every - took, Math.min(took, 1000), 0));
   }
 
   /* ── 1b. the meter stream ── */
@@ -311,7 +326,7 @@
       for (let i = 0; i < rets.length; i++) { if (!_streamSeen.has(rets[i])) rets[i]._mt = null; }
     }
     if (m.master) {
-      const t = fastTrack(m.master.id) || S.session.master;
+      const t = fastTrack(m.master.id) || (S.session && S.session.master);   // a frame can arrive before the session is read
       if (t) { writeStreamChans(t, m.master); t._loud = writeLoudOf(t._loud, m.master); applyStreamDevices(t, m.master); }
       L.master = writeLoudOf(L.master, m.master);
     }
@@ -504,7 +519,7 @@
     const g = gen;
     try {
       const tracks = HX.allTracks() || [];
-      const workers = Math.min(tracks.length, (typeof T !== 'undefined' && T && T.playing) ? 1 : 4);
+      const workers = Math.min(tracks.length, ((typeof T !== 'undefined' && T && T.playing) || L.replyMs > 150) ? 1 : 4);   // a slow engine is asked one at a time: four at once only queue behind each other
       if (workers <= 1) {
         for (const t of tracks) { if (g !== gen || !L.on) return; try { await L.readAuto(t); } catch (e) {} }
       } else {
@@ -647,6 +662,7 @@
         }
       }
       const info = await quiet('session_get_info');
+      if (g !== gen) return;   // another session was opened while this was asked: its tempo is not this one's
       if (info && info.tempoBpm && Math.abs(info.tempoBpm - S.session.tempo) > 0.005) {
         const beat = HX.pos(); S.session.tempo = Math.round(info.tempoBpm * 100) / 100;
         if (T.playing) { T.anchorBeat = beat; T.anchorT = performance.now(); } else T.stopBeat = beat;
@@ -898,8 +914,11 @@
     try {
       if (real) {
         await HX.mcp.call('track_remove', { track_id: t.id, confirm: true });
-        const tl = await quiet('tracks_list', { includeHidden: false });
-        if (((tl && tl.tracks) || []).some((r) => r.id === t.id)) throw new Error('the engine still lists it');
+        /* the delete went through: a check that cannot be read (a slow engine) is not "Not deleted", which left a
+           track on the page that the engine no longer has */
+        let tl = null;
+        try { tl = await quiet('tracks_list', { includeHidden: false }); } catch (e) { HX.log('err', 'track list after the delete · ' + e.message); }
+        if (tl && (tl.tracks || []).some((r) => r.id === t.id)) throw new Error('the engine still lists it');
       } else HX.log('mock', 'track_remove ' + JSON.stringify({ track_id: t.id, confirm: true }));
     } catch (e) { return HX.toast('Not deleted: ' + e.message, 3600); }
     const sess = S.session;
@@ -1085,6 +1104,15 @@
     } catch (e) { HX.toast('Plug-in chain: ' + e.message, 4200); HX.log('err', 'plug-in chain · ' + e.message); throw e; }
     finally { await plugReread(t).catch(() => {}); }
   };
+  /* the chain read again after a change the engine has ALREADY made: a read that fails (a slow engine) is tried once
+     more and then left to the next refresh. It never turns a change that happened into "Not removed" with no undo step. */
+  async function rereadAfter(t) {
+    for (let i = 0; i < 2; i++) {
+      try { return await rereadDevices(t); }
+      catch (e) { if (i) { HX.log('err', 'plug-in chain of ' + t.name + ' not read again · ' + e.message); scheduleRefresh(0); } }
+    }
+    return null;
+  }
   /* opts.viaAdd (the Browser's Plug-ins section): one plugin_add call, no fallback (a refusal stays a refusal) */
   L.addPlugin = async function (t, p, opts) {
     t = t || HX.track(S.ui.trackId);
@@ -1100,7 +1128,8 @@
         try { r = await HX.mcp.call('plugin_add_by_plugin_id', { id: t.id, pluginId: p.pluginId }); }
         catch (e) { r = await HX.mcp.call('plugin_add_by_unique_id', { id: t.id, uniqueId: p.uniqueId, type: p.type }); }
       }
-      let devs = await rereadDevices(t);
+      let devs = await rereadAfter(t);
+      if (!devs) { HX.toast('Added ' + p.name + ' to ' + t.name + '. The device list will catch up in a moment.', 3600); return; }
       let ix = r && typeof r.pluginIndex === 'number' ? r.pluginIndex : (devs.filter((d) => d.name === p.name).pop() || {}).index;
       /* Keep Master end-of-chain limiter / mastering processor last unless adding another limiter */
       const isEndMasterPlug = (nm) => /\b(limiter|maximizer|finalizer|master_me|matmlimo|brickwall)\b/i.test(nm || '') || (/^oz/i.test(nm || '') && /\b\d+\b/.test(nm || ''));
@@ -1110,7 +1139,7 @@
           try {
             await HX.mcp.call('plugin_reorder', { id: t.id, fromIndex: ix, toIndex: limDev.index });
             ix = limDev.index;
-            devs = await rereadDevices(t);
+            devs = (await rereadAfter(t)) || devs;
           } catch (_) {}
         }
       }
@@ -1137,7 +1166,7 @@
       try { spec = await plugSpec(t, d); } catch (e) { HX.log('err', 'plug-in ' + d.name + ' · ' + e.message); }
       await HX.mcp.call('plugin_remove', { id: t.id, pluginIndex: d.index });
       L.plugShift(t, d.index, -1, spec);
-      await rereadDevices(t);
+      await rereadAfter(t);
       if (spec && spec.uniqueId) {
         S.history.push({ label: 'Remove ' + d.name + ' from ' + t.name, ops: [{ trackId: t.id, param: 'plugChain', key: d.name, before: spec, after: null }], source: 'you', t: Date.now() });
         S.future = [];
@@ -1156,7 +1185,7 @@
     try {
       await HX.mcp.call('plugin_reorder', { id: t.id, fromIndex: fromIx, toIndex: toIx });
       L.plugMoved(t, fromIx, toIx);
-      await rereadDevices(t);
+      await rereadAfter(t);
     } catch (e) { HX.toast('Not moved: ' + e.message, 3600); }
   };
   /* where the plug-in at place i is after the one at `from` went to `to` (the ones between move up or down by one) */

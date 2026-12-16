@@ -25,7 +25,7 @@
     return j;
   }
   const api = () => HX.api;
-  const sel = () => HX.track && HX.track(HX.S.ui.trackId);
+  const sel = () => (HX.track && HX.S && HX.S.ui ? HX.track(HX.S.ui.trackId) : null);
   const engineOk = () => !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
   const fmtOf = (uid) => {
     const p = ((HX.liveEngine && HX.liveEngine.plugins) || []).find((x) => x && x.uniqueId === uid);
@@ -33,9 +33,21 @@
     return ['lv2', 'vst3', 'vst', 'au', 'clap', 'lua'].includes(t) ? t : (/^urn:/.test(uid) ? 'lv2' : 'unknown');
   };
 
+  /* A malformed library reply (null, chains not an array, a chain without devices) used to throw inside
+     shown()/card() on every redraw and leave the popover blank; overlapping refreshes (open + save) could
+     also land out of order. Keep only well-formed chains, and only the newest reply. */
+  let refreshSeq = 0, everLoaded = false;
+  const cleanChains = (list) => (Array.isArray(list) ? list : [])
+    .filter((c) => c && typeof c === 'object' && c.id != null)
+    .map((c) => ({ ...c, name: String(c.name || 'Untitled chain'), category: CATS.includes(c.category) ? c.category : 'other',
+      tags: Array.isArray(c.tags) ? c.tags : [], devices: (Array.isArray(c.devices) ? c.devices : []).filter((d) => d && typeof d === 'object') }));
   async function refresh() {
-    try { const r = await api().get(URL); st.chains = r.chains || []; st.err = ''; }
-    catch (e) { st.err = 'Could not load the chain library. Try again in a moment.'; }
+    const my = ++refreshSeq;
+    try {
+      const r = await api().get(URL);
+      if (my !== refreshSeq) return;
+      st.chains = cleanChains(r && r.chains); st.err = ''; everLoaded = true;
+    } catch (e) { if (my !== refreshSeq) return; st.err = 'Could not load the chain library. Try again in a moment.'; }
     drawList();
   }
 
@@ -102,6 +114,8 @@
   async function loadChain(c, track) {
     const t = track || sel();
     if (!t) { HX.toast('Select a track first'); return; }
+    if (!c || !Array.isArray(c.devices)) { HX.toast('That chain has no devices to load'); return; }
+    if (st.busy) { HX.toast('A chain is still loading \u2014 wait for it to finish', 2200); return; }   // two loads at once interleave inserts on the engine
     if (!engineOk() || t.real === false) { HX.toast('Open a session with the engine running to load a chain'); return; }
     const replace = st.mode === 'replace';
     st.busy = c.id; drawList();
@@ -174,6 +188,7 @@
   };
   async function download(ids, filename) {
     const r = await api().post(URL + '/export', { ids });
+    if (!r || !r.bundle) throw new Error('The export came back empty. Try again in a moment.');
     const url = URL_.createObjectURL(new Blob([JSON.stringify(r.bundle, null, 2)], { type: 'application/json' }));
     const a = h('a', { href: url, download: filename });
     document.body.append(a); a.click(); a.remove();
@@ -229,7 +244,7 @@
     listEl.replaceChildren();
     if (st.err) { listEl.append(h('p.fxc-empty', null, st.err)); return; }
     const rows = shown();
-    if (!rows.length) { listEl.append(h('p.fxc-empty', null, st.chains.length ? 'No chains match. Clear the search or pick another category.' : 'Loading chains…')); return; }
+    if (!rows.length) { listEl.append(h('p.fxc-empty', null, st.chains.length ? 'No chains match. Clear the search or pick another category.' : (everLoaded ? 'No chains yet. Save this track\'s chain or import a .json bundle.' : 'Loading chains…'))); return; }
     rows.forEach((c) => listEl.append(card(c)));
     if (lastFocus) {                                  // a redraw must not drop the keyboard's place
       const el = listEl.querySelector('[data-id="' + lastFocus.id + '"] [data-act="' + lastFocus.act + '"]:not([disabled])') || listEl.querySelector('[data-id="' + lastFocus.id + '"] input, [data-id="' + lastFocus.id + '"] button');
@@ -329,9 +344,17 @@
     document.removeEventListener('keydown', onKey, true);
     if (btn) { btn.setAttribute('aria-pressed', 'false'); btn.classList.remove('on'); }
   }
-  function onKey(e) { if (e.key === 'Escape' && pop) { e.stopPropagation(); close(); if (btn) btn.focus(); } }
+  function onKey(e) {
+    if (e.key !== 'Escape' || !pop) return;
+    // A confirm dialog (Delete chain…) over the library owns Escape: this capture listener used to stop the
+    // event before the dialog saw it, closing the library and leaving the dialog stuck open.
+    const dlg = document.querySelector('.hx-confirm:not([hidden])');
+    if (dlg && !pop.contains(dlg)) return;
+    e.stopPropagation(); close(); if (btn && btn.isConnected) btn.focus();
+  }
   function place() {
     if (!pop || !btn) return;
+    if (!btn.isConnected) { const live = document.getElementById('btnFxChains'); if (live) btn = live; else return; }   // the rack re-rendered its header
     const r = btn.getBoundingClientRect();
     const w = Math.min(560, window.innerWidth - 16);
     pop.style.width = w + 'px';
@@ -370,7 +393,7 @@
     document.body.append(pop);
     renderFoot(); renderBypass(); renderScan(); drawList(); place();
     btn.setAttribute('aria-pressed', 'true'); btn.classList.add('on');
-    onDoc = (e) => { if (pop && !pop.contains(e.target) && !(btn && btn.contains(e.target)) && !e.target.closest('.hx-confirm')) close(); };
+    onDoc = (e) => { const tg = e.target; if (pop && !pop.contains(tg) && !(btn && btn.contains(tg)) && !(tg && typeof tg.closest === 'function' && tg.closest('.hx-confirm'))) close(); };
     document.addEventListener('mousedown', onDoc, true);
     document.addEventListener('keydown', onKey, true);
     refresh();
@@ -380,8 +403,8 @@
 
   HX.fxChains = {
     makeButton() {
-      btn = h('button.rack-chains-toggle.fxc-btn#btnFxChains', {
-        type: 'button', 'aria-pressed': 'false', 'aria-haspopup': 'dialog',
+      btn = h('button.rack-chains-toggle.fxc-btn#btnFxChains' + (pop ? '.on' : ''), {
+        type: 'button', 'aria-pressed': pop ? 'true' : 'false', 'aria-haspopup': 'dialog',
         'data-info': 'Chain Library: load a ready-made effect chain onto this track, or save and share your own',
         onclick: open,
       }, libIcon(), 'Chain Library');

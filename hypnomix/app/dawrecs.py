@@ -255,10 +255,28 @@ def recommendations(srv, d, source):
 def load_applied(d):
     from hypnomix.core import atomic
     a = atomic.load_json(Path(d) / APPLIED_FILE, {}, warn=False)
-    return a if isinstance(a, dict) and a.get("items") else {}
+    return a if isinstance(a, dict) and (a.get("items") or a.get("undo_ops")) else {}
 
 
 # ---------------------------------------------------------------- Apply (the running Studio session)
+UNDO_TOOL = "plugin_remove"               # the only engine tool Undo ever runs, whatever recs-applied.json says
+
+
+def _undo_ops(applied):
+    """The undo steps of a saved Apply that are safe to run: only `plugin_remove` with a track id and a plug-in number
+    (the file sits in the scan folder, so a step of any other kind in it is ignored rather than sent to the engine)."""
+    out = []
+    for op in applied.get("undo_ops") or [] if isinstance(applied, dict) else []:
+        args = op.get("arguments") if isinstance(op, dict) else None
+        if not isinstance(args, dict) or op.get("tool") != UNDO_TOOL:
+            continue
+        tid, pix = args.get("id"), args.get("pluginIndex")
+        if isinstance(tid, (str, int)) and not isinstance(tid, bool) and isinstance(pix, int) \
+                and not isinstance(pix, bool) and pix >= 0:
+            out.append({"tool": UNDO_TOOL, "arguments": {"id": str(tid), "pluginIndex": pix}})
+    return out
+
+
 def _find_track(tracks, card):
     if card["engine_track"] == "Master":
         return next((t for t in tracks if t.get("isMaster") or str(t.get("name", "")).lower() == "master"), None)
@@ -274,16 +292,20 @@ def _set_values(DR, engine, tid, pix, values):
         desc = DR._tool(engine, "plugin_get_description", {"id": tid, "pluginIndex": pix}) or {}
     except RuntimeError:
         return
-    by_lbl = {str(p.get("label") or "").strip().lower(): p for p in (desc.get("parameters") or [])
+    params = desc.get("parameters") if isinstance(desc, dict) else None
+    by_lbl = {str(p.get("label") or "").strip().lower(): p for p in (params if isinstance(params, list) else [])
               if isinstance(p, dict) and p.get("isInput", True) and p.get("index") is not None}
     for lbl, val in values.items():
         p = by_lbl.get(lbl.lower())
         if p is None:
             continue
-        lo, hi = p.get("lower"), p.get("upper")
         v = float(val)
-        if lo is not None and hi is not None:
-            v = max(float(lo), min(float(hi), v))
+        try:                                # a range the engine gave as text or not at all: set the value as it is
+            lo, hi = float(p.get("lower")), float(p.get("upper"))
+            if lo <= hi:
+                v = max(lo, min(hi, v))
+        except (TypeError, ValueError):
+            pass
         try:
             DR._tool(engine, "plugin_set_parameter_by_index_value",
                      {"id": tid, "pluginIndex": pix, "parameterIndex": p["index"], "value": v})
@@ -306,8 +328,9 @@ def apply(srv, body):
     engine = DR._engine()
     if not engine.connected():
         raise RuntimeError("the engine is not running: start it and open a session first")
-    data = atomic.load_json(d / "findings.json", {}, warn=False) or {}
-    source = data.get("set") or ""
+    data = atomic.load_json(d / "findings.json", {}, warn=False)
+    source = data.get("set") if isinstance(data, dict) else ""
+    source = source if isinstance(source, str) else ""
     recs = recommendations(srv, d, source)
     cards = recs["tracks"] + ([recs["master"]] if recs["master"] else [])
     chosen = [(c, p) for c in cards for p in c["plugins"] if p["checked"]]
@@ -338,22 +361,30 @@ def apply(srv, body):
                     skipped.append(dict(track=card["track"], id=p["id"], reason="already on the track"))
                     continue
                 res = DR._tool(engine, "plugin_add_by_plugin_id", {"id": tid, "pluginId": entry["pid"]}, timeout=30) or {}
-                pix = res.get("pluginIndex")
-                if pix is None:
+                pix = res.get("pluginIndex") if isinstance(res, dict) else None
+                if isinstance(pix, bool) or not isinstance(pix, int):
                     info2 = DR._tool(engine, "track_get_info", {"id": tid}) or {}
                     pix = len(info2.get("plugins") or []) - 1
-                try:                        # before the fader, like the rest of the chain
-                    DR._tool(engine, "plugin_set_position", {"id": tid, "pluginIndex": pix, "postFader": False})
-                except RuntimeError:
-                    pass
-                _set_values(DR, engine, tid, pix, gentle_values(p["job"], card["role"]))
-                undo_ops.append({"tool": "plugin_remove", "arguments": {"id": tid, "pluginIndex": pix}})
+                    if pix < len(have):     # the chain did not grow: the last plug-in there is one of the person's own
+                        raise RuntimeError("the engine did not add it")
+                if pix < 0:
+                    raise RuntimeError("the engine did not add it")
+                # It is in the session now: note how to take it away BEFORE anything else can fail, so Undo always
+                # knows about every plug-in that went in (the file is written after each one for the same reason).
+                undo_ops.append({"tool": UNDO_TOOL, "arguments": {"id": tid, "pluginIndex": pix}})
                 items.append(dict(track=card["track"], id=p["id"], name=entry["name"], engine_id=tid, plugin_index=pix))
                 added.append(dict(track=card["track"], id=p["id"], name=entry["name"]))
+                atomic.write_json(d / APPLIED_FILE, dict(when=time.time(), snapshot=snap, items=items, undo_ops=undo_ops))
+                try:                        # before the fader, like the rest of the chain; gentle settings after that
+                    try:
+                        DR._tool(engine, "plugin_set_position", {"id": tid, "pluginIndex": pix, "postFader": False})
+                    except RuntimeError:
+                        pass
+                    _set_values(DR, engine, tid, pix, gentle_values(p["job"], card["role"]))
+                except Exception:           # it was added; a setting that would not take is not a reason to lose track of it
+                    pass
             except Exception as e:           # one plug-in failing must not undo the others that went in
                 skipped.append(dict(track=card["track"], id=p["id"], reason=str(e)))
-    if items:
-        atomic.write_json(d / APPLIED_FILE, dict(when=time.time(), snapshot=snap, items=items, undo_ops=undo_ops))
     return dict(ok=True, dir=str(d), added=added, skipped=skipped, snapshot=snap, applied=bool(items))
 
 
@@ -367,18 +398,28 @@ def undo(srv, body):
     engine = DR._engine()
     if not engine.connected():
         raise RuntimeError("the engine is not running: start it and open a session first")
+    from hypnomix.core import atomic
     errors = []
     # the engine numbers a track's plug-ins in order: removing the highest first keeps the lower ones where they were
-    ops = sorted(a.get("undo_ops") or [], key=lambda o: -int((o.get("arguments") or {}).get("pluginIndex", 0)))
-    done = 0
+    ops = sorted(_undo_ops(a), key=lambda o: -o["arguments"]["pluginIndex"])
+    done, left = 0, []
     for op in ops:
         try:
-            DR._tool(engine, op["tool"], dict(op.get("arguments") or {}), timeout=15)
+            DR._tool(engine, UNDO_TOOL, dict(op["arguments"]), timeout=15)
             done += 1
         except Exception as e:
             errors.append(str(e))
-    if not errors:
+            left.append(op)
+    if not left:
         (d / APPLIED_FILE).unlink(missing_ok=True)
+    else:
+        # Keep only the steps that did not run. A second Undo that ran the finished ones again would take away
+        # whatever plug-in now sits at that number: one of the person's own.
+        gone = {(o["arguments"]["id"], o["arguments"]["pluginIndex"]) for o in ops} - \
+               {(o["arguments"]["id"], o["arguments"]["pluginIndex"]) for o in left}
+        items = [i for i in a.get("items") or [] if not (isinstance(i, dict) and
+                 (str(i.get("engine_id")), i.get("plugin_index")) in gone)]
+        atomic.write_json(d / APPLIED_FILE, dict(a, items=items, undo_ops=left))
     return dict(ok=True, dir=str(d), undone=done, errors=errors)
 
 

@@ -31,7 +31,7 @@
 
   function sessionBpm() {
     const S = HX.S || {};
-    const b = Number((S.session && (S.session.tempo || S.session.bpm)) || S.tempo || S.bpm);
+    const b = Number((S.session && (S.session.tempo || S.session.bpm)) || S.tempo || S.bpm);   /* NaN, 0 or out of range: 120 below */
     return (Number.isFinite(b) && b >= 20 && b <= 320) ? b : 120;
   }
 
@@ -131,10 +131,14 @@
       type: 'number', min: 20, max: 320, step: 0.5, value: String(state.bpm),
       'aria-label': 'Calculator BPM',
       oninput: (e) => {
+        /* a half-typed value ("", "1", "-") is not a tempo yet: the table keeps the last one instead of jumping to 120 or 20 */
+        const n = Number(e.target.value);
+        if (e.target.value === '' || !Number.isFinite(n) || n < 20 || n > 320) return;
         state.syncToSession = false;
-        state.bpm = Math.max(20, Math.min(320, Number(e.target.value) || 120));
+        state.bpm = n;
         renderValues();
       },
+      onchange: (e) => { e.target.value = String(state.bpm); },
     });
     const syncBtn = h('button.hx-tc-btn#hxTcSyncBtn', {
       type: 'button',
@@ -152,9 +156,12 @@
       type: 'number', min: 20, max: 320, step: 0.5, value: String(state.sampleBpm),
       'aria-label': 'Sample Original BPM',
       oninput: (e) => {
-        state.sampleBpm = Math.max(20, Math.min(320, Number(e.target.value) || 120));
+        const n = Number(e.target.value);
+        if (e.target.value === '' || !Number.isFinite(n) || n < 20 || n > 320) return;
+        state.sampleBpm = n;
         renderValues();
       },
+      onchange: (e) => { e.target.value = String(state.sampleBpm); },
     });
     stretchOut = h('span.hx-tc-stretch-out#hxTcStretchOut', null, '+0.00 st');
 

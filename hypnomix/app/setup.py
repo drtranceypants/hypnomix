@@ -21,7 +21,7 @@ readable by your account alone on a Mac; on Windows the user folder's own protec
 Costs are estimates from list prices for one typical song (scan to approved fixes, about 40 assistant steps:
 ~1.2 M input tokens, most of them repeated context, and ~20 k output tokens). The guide docs/guides/09-setup-and-ai.md
 (the wiki article "Setting Up, and Choosing an AI") shows the same numbers: change both together."""
-import io, json, os, shutil, sys, time
+import io, json, os, shutil, sys, threading, time
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -145,16 +145,28 @@ LOCAL_GUIDES = {
 }
 
 
+STATE_LOCK = threading.RLock()            # every read-change-write of setup.json (two clicks, two tabs)
+
+
 def load():
     try:
-        return json.loads(STATE.read_text(encoding="utf-8"))
+        d = json.loads(STATE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return d if isinstance(d, dict) else {}     # a file that holds something else (edited by hand) reads as "not set up yet"
 
 
 def save(d):
-    from hypnomix.core.paths import write_private       # setup.json: mode 0600, in a 0700 folder
-    write_private(STATE, json.dumps(d, indent=1))
+    """setup.json: mode 0600, in a 0700 folder, and written whole or not at all (a temporary file swapped in). A plain
+    write that a crash cut off would read as "setup never finished" and show the first-run setup again."""
+    from hypnomix.core import atomic
+    with STATE_LOCK:
+        paths.private_dir(STATE.parent)
+        atomic.write_text(STATE, json.dumps(d, indent=1), backup=False)
+        try:
+            os.chmod(STATE, 0o600)
+        except OSError:
+            pass
 
 
 def bundled():
@@ -352,11 +364,17 @@ def _set_level(s, lv):
     s["teach"] = bool(s["teach_level"])
 
 
+def _version(s):
+    """The setup version the file says it finished, 0 when that is not a number (an edited file)."""
+    v = s.get("version", 0)
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+
 def is_done():
     """True once the guided setup was finished or skipped (the same test as state_view's "done"). An app opened in DAW mode
     shows the DAW view only after that, so a first launch shows the setup instead of skipping past it."""
     s = load()
-    return bool(s.get("done")) and s.get("version", 0) >= VERSION
+    return bool(s.get("done")) and _version(s) >= VERSION
 
 
 def state_view():
@@ -365,7 +383,7 @@ def state_view():
     from hypnomix.app import engine_addon as EA
     s = load()
     sv = CH.settings_view()
-    return dict(done=bool(s.get("done")) and s.get("version", 0) >= VERSION, mode=s.get("mode", ""),
+    return dict(done=bool(s.get("done")) and _version(s) >= VERSION, mode=s.get("mode", ""),
                 daw=s.get("daw", ""), teach_level=_level(s), daws=DAWS, engine=EA.state(),
                 reaper=reaper_status(),
                 platform="windows" if sys.platform == "win32" else "mac" if sys.platform == "darwin" else "linux",
@@ -486,12 +504,13 @@ def handle_post(path, body):
         except ReaperError as e:
             return 400, dict(error=str(e), reaper=reaper_status())
     if path == "/api/setup/daw":                      # saved at once, so the Wiki and the Teacher tab follow it
-        s = load()
-        if "daw" in body:
-            s["daw"] = _daw_id(body["daw"])
-        if "teach_level" in body:
-            _set_level(s, body["teach_level"])
-        save(s)
+        with STATE_LOCK:
+            s = load()
+            if "daw" in body:
+                s["daw"] = _daw_id(body["daw"])
+            if "teach_level" in body:
+                _set_level(s, body["teach_level"])
+            save(s)
         return 200, dict(daw=s.get("daw", ""), teach_level=_level(s))
     if path in ("/api/setup/engine/install", "/api/setup/engine/cancel", "/api/setup/engine/remove"):
         return engine_post(path.rsplit("/", 1)[1], body)
@@ -504,13 +523,14 @@ def handle_post(path, body):
         except ValueError as e:
             return 400, dict(error=str(e), **X.status())
     if path == "/api/setup/finish":
-        s = load()
-        s.update(done=bool(body.get("done", True)), mode=str(body.get("mode") or s.get("mode") or ""), version=VERSION,
-                 at=time.strftime("%Y-%m-%d %H:%M"))
-        if _daw_id(body.get("daw")):
-            s["daw"] = body["daw"]
-        if "teach_level" in body:
-            _set_level(s, body["teach_level"])
-        save(s)
+        with STATE_LOCK:
+            s = load()
+            s.update(done=bool(body.get("done", True)), mode=str(body.get("mode") or s.get("mode") or ""), version=VERSION,
+                     at=time.strftime("%Y-%m-%d %H:%M"))
+            if _daw_id(body.get("daw")):
+                s["daw"] = body["daw"]
+            if "teach_level" in body:
+                _set_level(s, body["teach_level"])
+            save(s)
         return 200, state_view()
     return None

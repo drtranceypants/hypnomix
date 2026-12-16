@@ -45,7 +45,7 @@
   padding: 2px 9px;
   border-radius: var(--r2, 5px);
   background: var(--acc-bg);
-  color: var(--acc);
+  color: var(--hx-acc-tx, var(--acc));
   border: 1px solid var(--acc);
 }
 

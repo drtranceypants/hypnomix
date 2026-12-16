@@ -77,9 +77,11 @@ def short_term_lra(y, sr):
 def numbers(y, sr, whole):
     y = dsp.stereo(y)
     seg = loudest(y, sr)
-    seg = seg * dsp.undb(-23 - dsp.lufs(seg, sr))     # matched loudness
+    L = dsp.lufs(seg, sr)
+    if np.isfinite(L):
+        seg = seg * dsp.undb(-23 - L)                  # matched loudness (silence stays silence, not NaN)
     E, _ = dsp.band_energy(seg, sr, [(lo, hi) for _, lo, hi in BANDS])
-    rel = 10 * np.log10(E / E.sum() + 1e-20)
+    rel = 10 * np.log10(E / max(float(E.sum()), 1e-30) + 1e-20)
     mid, side = (seg[:, 0] + seg[:, 1]) / 2, (seg[:, 0] - seg[:, 1]) / 2
     return {
         "bands_db": {name: round(float(v), 2) for (name, _, _), v in zip(BANDS, rel)},

@@ -339,12 +339,13 @@ render();
 
 def load(sd):
     from hypnomix.core import atomic
+    sd = Path(sd)
     data = atomic.load_json(sd / "findings.json")
-    if data is None:
+    if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
         raise FileNotFoundError(f"no findings.json in {sd}")
-    dec = atomic.load_json(sd / "decisions.json", {})
-    ab = json.loads((sd / "ab" / "ab.json").read_text(encoding="utf-8")) if (sd / "ab" / "ab.json").exists() else {}
-    return data, dec, ab
+    dec = O.load_decisions(sd)              # a list or a cut-off file reads as no decisions, never a crash
+    ab = atomic.load_json(sd / "ab" / "ab.json", {})       # the A/B files can be made again: a cut-off one is none
+    return data, dec, (ab if isinstance(ab, dict) else {})
 
 
 def like_pairs(findings, role_of, band=0.5):
@@ -587,11 +588,17 @@ def record_like(sd, fid, decision, amount=None, by=None, band=0.5):
 
 
 def import_file(sd, path):
-    incoming = json.loads(Path(path).expanduser().read_text(encoding="utf-8", errors="replace"))
+    sd = Path(sd)
+    try:
+        incoming = json.loads(Path(path).expanduser().read_text(encoding="utf-8", errors="replace"))
+    except ValueError as e:         # cut off in a download or a copy: said plainly, nothing changed
+        raise SystemExit(f"{Path(path).name} is not a complete decisions file ({e.__class__.__name__}): nothing imported")
     notes_in = {}
     if isinstance(incoming, dict) and incoming.get("format") == "hypnomix-review":
         notes_in = incoming.get("notes") or {}
         incoming = incoming.get("decisions") or {}
+    if not isinstance(incoming, dict) or not isinstance(notes_in, dict):
+        raise SystemExit(f"{Path(path).name} does not hold decisions by finding id: nothing imported")
     n, bad = 0, []
     for fid, d in incoming.items():
         what = d.get("decision") if isinstance(d, dict) else d
@@ -603,15 +610,17 @@ def import_file(sd, path):
             n += 1
         except ValueError as e:
             bad.append(str(e))
-    have, k = O.load_notes(sd), 0
-    for fid, rows in notes_in.items():
-        cur = have.setdefault(fid, [])
-        for r in rows:
-            if r not in cur:
-                cur.append(r)
-                k += 1
-    if k:
-        (sd / O.NOTES_FILE).write_text(json.dumps(have, indent=1), encoding="utf-8")
+    k = 0
+    with O.decisions_lock_for(sd):      # read and written under the one lock: a note added meanwhile is kept
+        have = O.load_notes(sd)
+        for fid, rows in notes_in.items():
+            cur = have.setdefault(fid, [])
+            for r in (rows if isinstance(rows, list) else []):
+                if isinstance(r, dict) and r not in cur:
+                    cur.append(r)
+                    k += 1
+        if k:
+            O.save_notes(sd, have)
     print(f"imported {n} decision(s) into {sd / 'decisions.json'}" + (f" and {k} note(s)" if k else ""))
     for b in bad[:10]:
         print(f"  ignored: {b}")

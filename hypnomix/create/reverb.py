@@ -177,6 +177,9 @@ def even_mix_matrix(n):
 def fit2(x, n):
     """(n, 2) float64: x trimmed or padded with silence."""
     x = np.asarray(x, np.float64)
+    if x.ndim == 1:
+        x = x[:, None]
+    n = max(0, int(n))
     if len(x) >= n:
         return x[:n]
     return np.concatenate([x, np.zeros((n - len(x), x.shape[1]))])
@@ -265,8 +268,12 @@ def measure_t60(h, sr, band=BAND):
     """The decay time (60 dB) of an impulse response in a band, read from the backward-integrated energy curve between -5 dB and
     -35 dB (or -25, or -20 when the response is too short to fall further) and extrapolated. None when it cannot be read."""
     h = np.asarray(h, np.float64)
-    h = h.reshape(len(h), -1)
+    if not len(h):
+        return None
+    h = h if h.ndim > 1 else h[:, None]
     hi = min(band[1], 0.45 * sr)
+    if hi <= band[0]:                                          # the rate is too low to hold the band: nothing to read
+        return None
     sos = sg.butter(2, [band[0] / (sr / 2.0), hi / (sr / 2.0)], "bandpass", output="sos")
     e = np.sum(sg.sosfilt(sos, h, axis=0) ** 2, axis=1)
     if not np.any(e > 1e-30):
@@ -756,6 +763,8 @@ def pitch_shift_grains(y, ratio, sr, grain_ms=90.0, overlap=4):
     y = np.asarray(y, np.float64)
     n, ch = y.shape
     G = int(sr * grain_ms / 1000.0) // overlap * overlap
+    if n < 2 or G < overlap:                                  # too short to read between two samples: leave it as it is
+        return y.copy()
     hop = G // overlap
     win = np.hanning(G + 1)[:-1]
     first = -(G - hop)
@@ -910,8 +919,8 @@ class Tempo:
     def __init__(self, tm, sheet, bpm):
         self.tm, self.sheet = tm, sheet
         self.available = tm is not None
-        if tm is not None and sheet is not None and sheet["bars"]:
-            total = S.total_beats(sheet)
+        total = S.total_beats(sheet) if tm is not None and sheet is not None and sheet["bars"] else 0.0
+        if total > 0 and float(tm.sec(total) - tm.sec(0.0)) > 0:      # a sheet of bars with no beats would divide by zero
             self.sec_per_beat = float((tm.sec(total) - tm.sec(0.0)) / total)
             self.beats_per_bar = float(total / len(sheet["bars"]))
             self.what = tm.describe() + f" (average {60.0 / self.sec_per_beat:.1f} BPM)"

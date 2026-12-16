@@ -396,6 +396,7 @@ def send_gate(n, sr, windows, fade_in_ms=10.0, fade_out_ms=30.0):
 def saturate(x, ref, drive):
     """Soft saturation relative to `ref` (the source's own loud level): unity for small signals, about -8 dB at ref and drive 1."""
     c = 0.3 + 2.2 * drive
+    ref = ref if ref > 1e-9 else 1.0                      # a silent source has no loud level: saturate against full scale
     return ref * np.tanh(c * x / ref) / c
 
 

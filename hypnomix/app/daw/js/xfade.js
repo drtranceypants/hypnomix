@@ -40,8 +40,17 @@
   const validShape = (s) => (SHAPE_IDS.includes(s) ? s : DEFAULT_SHAPE);
   const shapeLabel = (s) => SHAPES.find((x) => x.id === validShape(s)).label;
   XF.shapeLabel = shapeLabel;
-  const msToBeats = (ms) => (HX.secToBeats ? HX.secToBeats(ms / 1000) : (ms / 1000) * ((S.session && S.session.tempo) || 120) / 60);
-  const beatsToMs = (b) => (HX.beatsToSec ? HX.beatsToSec(b) * 1000 : (b * 60 / ((S.session && S.session.tempo) || 120)) * 1000);
+  /* a length the engine can take: a finite number that is not negative (a missing or broken value counts as none) */
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  const bpm = () => num(S.session && S.session.tempo) || 120;
+  const msToBeats = (ms) => {
+    const b = HX.secToBeats ? HX.secToBeats(ms / 1000) : NaN;
+    return Number.isFinite(b) && b >= 0 ? b : (ms / 1000) * bpm() / 60;      /* no tempo map yet: the session's tempo */
+  };
+  const beatsToMs = (b) => {
+    const sec = HX.beatsToSec ? HX.beatsToSec(b) : NaN;
+    return (Number.isFinite(sec) ? sec : b * 60 / bpm()) * 1000;
+  };
 
   XF.isVocal = function (t) {
     if (!t) return false;
@@ -52,7 +61,7 @@
   /* Find all touching or overlapping adjacent audio clip pairs on a track. */
   XF.pairs = function (t) {
     if (!t || !t.clips || t.clips.length < 2) return [];
-    const audio = t.clips.filter((c) => c.kind === 'audio').slice().sort((a, b) => a.start - b.start || (a.start + a.len) - (b.start + b.len));
+    const audio = t.clips.filter((c) => c && c.kind === 'audio' && Number.isFinite(c.start) && Number.isFinite(c.len)).slice().sort((a, b) => a.start - b.start || (a.start + a.len) - (b.start + b.len));
     const out = [];
     for (let i = 0; i < audio.length - 1; i++) {
       const left = audio[i], right = audio[i + 1];
@@ -70,15 +79,16 @@
 
   /* Maximum crossfade length (in beats) that fits inside both clips without extending either. */
   XF.maxLength = function (left, right) {
-    const availL = Math.max(0, left.len - (left.fadeIn || 0));
-    const availR = Math.max(0, right.len - (right.fadeOut || 0));
+    if (!left || !right) return 0;
+    const availL = Math.max(0, num(left.len) - num(left.fadeIn));
+    const availR = Math.max(0, num(right.len) - num(right.fadeOut));
     return Math.max(0, Math.min(availL, availR));
   };
 
   /* Build the two regionFades ops for a crossfade of lenBeats with shape. */
   XF.buildOps = function (track, left, right, lenBeats, shape) {
     const sh = validShape(shape || XF.shape);
-    const req = Math.max(0, lenBeats);
+    const req = num(lenBeats);                    /* a length that is not a number would reach the engine as NaN */
     const maxB = XF.maxLength(left, right);
     const clamped = Math.min(req, maxB);
     const shortened = req > maxB + 1e-9;
@@ -230,11 +240,13 @@
     const maxB = XF.maxLength(p.left, p.right);
     let moved = false, lastReq = 0, lastClamped = 0;
 
-    lanesWrap.setPointerCapture(e.pointerId);
+    try { lanesWrap.setPointerCapture(e.pointerId); } catch (_) { /* the pointer is already gone: the drag still ends on pointerup */ }
+    let done = false;
     const mv = (ev) => {
       if (Math.abs(ev.clientX - e.clientX) > 3) moved = true;
       if (!moved) return;
       const b = B(ev.clientX - rect.left);
+      if (!Number.isFinite(b)) return;
       lastReq = Math.abs(b - p.center) * 2;
       lastClamped = Math.min(lastReq, maxB);
       HX.setLocal(opL, { fin: beforeL.fin, fout: lastClamped, shapeIn: beforeL.shapeIn, shapeOut: sh });
@@ -242,10 +254,13 @@
       HX.arrange.dirty = true;
     };
     const up = (ev) => {
+      if (done) return;
+      done = true;
       lanesWrap.removeEventListener('pointermove', mv);
       lanesWrap.removeEventListener('pointerup', up);
       lanesWrap.removeEventListener('pointercancel', up);
-      if (!moved) { if (!ev || ev.type !== 'pointercancel') openPopover(p, e.clientX, e.clientY); return; }
+      lanesWrap.removeEventListener('lostpointercapture', up);
+      if (!moved) { if (!ev || ev.type === 'pointerup') openPopover(p, e.clientX, e.clientY); return; }
       const ms = Math.round(beatsToMs(lastClamped));
       const ops = [
         Object.assign({}, opL, { before: beforeL, after: { fin: beforeL.fin, fout: lastClamped, shapeIn: beforeL.shapeIn, shapeOut: sh } }),
@@ -262,29 +277,59 @@
     lanesWrap.addEventListener('pointermove', mv);
     lanesWrap.addEventListener('pointerup', up);
     lanesWrap.addEventListener('pointercancel', up);
+    /* the capture can end with no pointerup (the window loses the pointer): without this the handle would keep
+       following the mouse */
+    lanesWrap.addEventListener('lostpointercapture', up);
   };
 
   /* open, the picker counts as a modal (HX.modalOpen: the page's keys wait), so a click anywhere else closes it */
   let pop = null;
+  let popBack = null;                     /* what had the keyboard before the picker opened */
   const outside = (ev) => { if (pop && !pop.contains(ev.target)) closePopover(); };
-  function closePopover() { document.removeEventListener('pointerdown', outside, true); if (pop) { pop.remove(); pop = null; } }
+  /* Escape closes the picker wherever the keyboard is (a click on its title leaves the focus outside it, and the
+     page's own keys wait while it is open) */
+  const escKey = (ev) => {
+    if (!pop || ev.key !== 'Escape') return;
+    ev.preventDefault(); ev.stopPropagation();
+    closePopover(true);
+  };
+  function closePopover(refocus) {
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', escKey, true);
+    const back = popBack; popBack = null;
+    if (pop) {
+      pop.remove(); pop = null;
+      if (refocus === true && back && back.isConnected && typeof back.focus === 'function') { try { back.focus({ preventScroll: true }); } catch (_) { /* gone */ } }
+    }
+  }
   function openPopover(pair, cx, cy) {
     closePopover();
     const curShape = validShape(pair.left.fadeOutShape || pair.right.fadeInShape || XF.shape);
-    const curLen = Math.min(pair.left.fadeOut || 0, pair.right.fadeIn || 0) || msToBeats(DEFAULT_MS);
+    const curLen = Math.min(num(pair.left.fadeOut), num(pair.right.fadeIn)) || msToBeats(DEFAULT_MS);
+    const was = document.activeElement;
     const sel = h('select', { 'aria-label': 'Crossfade shape', style: { background: 'var(--bg0)', color: 'var(--tx0)', border: '1px solid var(--line2)', borderRadius: 'var(--r2)', height: '24px' } },
       ...SHAPES.map((s) => h('option', { value: s.id, selected: s.id === curShape }, s.label)));
     const note = XF.isVocal(pair.track) ? h('p', { className: 'xfade-note', style: { margin: '4px 0 0', fontSize: 'var(--fs-xs)', color: 'var(--tx2)' } }, VOCAL_NOTE) : null;
-    const applyBtn = h('button.btn.primary', { type: 'button', onclick: () => { XF.shape = sel.value; XF.apply(pair.track, pair.left, pair.right, curLen, sel.value); closePopover(); } }, 'Apply');
-    const closeBtn = h('button.btn', { type: 'button', onclick: closePopover }, 'Close');
+    const applyBtn = h('button.btn.primary', { type: 'button', onclick: () => {
+      const shape = sel.value;
+      closePopover(true);
+      /* the session can change under an open picker (another project, an undo): fades for clips that are gone would
+         be sent to the engine for nothing */
+      const there = (c) => !HX.findClip || !!HX.findClip(c.id);
+      if (!there(pair.left) || !there(pair.right)) { HX.toast && HX.toast('Those clips are no longer in the session, so no crossfade was made'); return; }
+      XF.shape = shape; XF.apply(pair.track, pair.left, pair.right, curLen, shape);
+    } }, 'Apply');
+    const closeBtn = h('button.btn', { type: 'button', onclick: () => closePopover(true) }, 'Close');
     pop = h('div.connect-pop.xfade-pop', { role: 'dialog', 'aria-label': 'Crossfade shape', style: { top: Math.min(window.innerHeight - 160, cy + 8) + 'px', left: Math.min(window.innerWidth - 260, Math.max(8, cx - 80)) + 'px', width: '240px' } },
       h('b', { style: { color: 'var(--tx0)' } }, 'Crossfade: ' + pair.left.name + ' / ' + pair.right.name),
       sel,
       note,
       h('div.row', null, closeBtn, applyBtn));
-    pop.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') closePopover(); });
+    pop.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') closePopover(true); });
     document.body.append(pop);
+    popBack = was && was !== document.body ? was : null;
     document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escKey, true);
     sel.focus();
   }
 })();

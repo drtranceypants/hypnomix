@@ -85,12 +85,17 @@ def bar_features(mono, sr, bars, raw=False):
     S = np.abs(librosa.stft(mono, n_fft=2048, hop_length=HOP))
     rms = librosa.feature.rms(S=S)[0]
     cent = librosa.feature.spectral_centroid(S=S, sr=sr)[0]
-    mfcc = librosa.feature.mfcc(S=librosa.power_to_db(librosa.feature.melspectrogram(S=S ** 2, sr=sr)), n_mfcc=13)
-    chroma = librosa.feature.chroma_stft(S=S ** 2, sr=sr)
+    P = S ** 2                                          # the power spectrum once, for both features below
+    nfr = S.shape[1]
+    del S
+    mfcc = librosa.feature.mfcc(S=librosa.power_to_db(librosa.feature.melspectrogram(S=P, sr=sr)), n_mfcc=13)
+    chroma = librosa.feature.chroma_stft(S=P, sr=sr)
+    del P
     edges = np.append(bars, len(mono) / sr)
-    fr = np.clip(librosa.time_to_frames(edges, sr=sr, hop_length=HOP), 0, S.shape[1])
+    fr = np.clip(librosa.time_to_frames(edges, sr=sr, hop_length=HOP), 0, nfr)
     rows = []
     for a, b in zip(fr[:-1], fr[1:]):
+        a = min(a, nfr - 1)                             # a bar line on the very last frame still gets one frame
         b = max(b, a + 1)
         sl = slice(a, b)
         rows.append(np.concatenate([
@@ -138,8 +143,8 @@ def segment_found(F, kmin=4, kmax=12, raw=None):
     n = len(F)
     if n < 2 * kmin:
         return (list(range(0, n, max(1, n // max(1, n // 2)))) + [n] if n > 1 else [0, n]), False
-    D = np.linalg.norm(F[:, None] - F[None], axis=2)
-    S = -D
+    from scipy.spatial.distance import cdist
+    S = -cdist(F, F)                                   # bar-to-bar distances without an (n, n, features) temporary
     L = 4 if n >= 24 else 2
     g = np.outer(np.r_[-np.ones(L), np.ones(L)], np.r_[-np.ones(L), np.ones(L)])
     nov = np.zeros(n)
@@ -180,12 +185,26 @@ def group(F, bounds):
     return out
 
 
-def analyse(path, bpm=None, vocal=None):
-    y, sr = dsp.load(path)
+def analyse(path, bpm=None, vocal=None, audio=None):
+    """Sections and findings of a mix. audio: optional (y, sr) already in memory (y float (n, ch)), so a caller that
+    holds the song (compare) does not write it to disk for this to read back; `path` then only names it."""
+    if audio is not None:
+        y, sr = np.asarray(audio[0]), int(audio[1])
+        if y.ndim == 1:
+            y = y[:, None]
+    else:
+        y, sr = dsp.load(path)
     y = dsp.stereo(y)
-    mono = librosa.resample(y.mean(axis=1), orig_sr=sr, target_sr=FEAT_SR) if sr != FEAT_SR else y.mean(axis=1)
+    mono = y.mean(axis=1, dtype=np.float64)
+    # the song is kept as float32 while the features are worked out (16/24-bit and float WAVs fit it exactly, so nothing
+    # is lost); each section is turned back into float64 only while it is measured
+    y = y.astype(np.float32)
+    if sr != FEAT_SR:
+        mono = librosa.resample(mono, orig_sr=sr, target_sr=FEAT_SR)
+    mono = mono.astype(np.float32)                      # librosa's own working precision: half the STFT memory
     bars, bpm_used = bar_grid(mono, FEAT_SR, bpm)
     F, R = bar_features(mono, FEAT_SR, bars, raw=True)
+    del mono
     bounds, found = segment_found(F, raw=R)
     labels = group(F, bounds)
     dur = len(y) / sr
@@ -193,12 +212,14 @@ def analyse(path, bpm=None, vocal=None):
     v = None
     if vocal:
         v, vsr = dsp.load(vocal, sr)
-        v = dsp.stereo(v)
-        v = np.pad(v, ((0, max(0, len(y) - len(v))), (0, 0)))[: len(y)]
+        v = dsp.stereo(v).astype(np.float32)
+        if len(v) < len(y):
+            v = np.pad(v, ((0, len(y) - len(v)), (0, 0)))
+        v = v[: len(y)]
     secs, count = [], {}
     for i, (a, b) in enumerate(zip(bounds[:-1], bounds[1:])):
         t0, t1 = float(edges[a]), float(edges[b])
-        seg = y[int(t0 * sr):int(t1 * sr)]
+        seg = y[int(t0 * sr):max(int(t1 * sr), int(t0 * sr) + 1)].astype(np.float64)
         count[labels[i]] = count.get(labels[i], 0) + 1
         m = seg.mean(axis=1)
         spec = np.abs(np.fft.rfft(m[: min(len(m), 2 ** 20)]))
@@ -208,7 +229,7 @@ def analyse(path, bpm=None, vocal=None):
              "lufs": round(dsp.lufs(seg, sr), 1), "peak_dbfs": round(dsp.sample_peak(seg), 1),
              "brightness_hz": round(float((f * spec ** 2).sum() / ((spec ** 2).sum() + 1e-20)))}
         if v is not None:
-            vs = v[int(t0 * sr):int(t1 * sr)]
+            vs = v[int(t0 * sr):int(t0 * sr) + len(seg)].astype(np.float64)
             vl, rl = dsp.active_lufs(vs, sr), dsp.active_lufs(seg - vs, sr)
             s["vocal_lufs"], s["band_lufs"] = round(vl, 1), round(rl, 1)
             s["vocal_minus_band_db"] = round(vl - rl, 1) if vl > -60 else None

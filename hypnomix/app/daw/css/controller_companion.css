@@ -1275,7 +1275,7 @@
 
 .cc-menu-pop {
   position: fixed;
-  z-index: 460;
+  z-index: 995;   /* drops over the feature drawers (935-960), like the other top-bar pop-ups */
   width: 310px;
   max-width: calc(100vw - 16px);
   padding: 7px;

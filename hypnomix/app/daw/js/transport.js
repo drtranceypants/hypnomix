@@ -429,16 +429,101 @@
   /* engine poll (connected only): live.js */
   HX.startPoll = () => HX.liveEngine.start();
 
-  /* ── frame loop (pauses cleanly when tab is hidden) ── */
+  /* ── frame loop: runs only while something can move ──
+     It used to run sixty times a second for ever, even stopped on an empty song. Now it sleeps (0 frames a second)
+     when the window is hidden, the Start screen (#noEngine) covers the app, or nothing can move: the transport is
+     stopped, no launch is waiting, every meter has fallen back to rest, no pointer is held, and FRAME_IDLE_TAIL
+     frames went by since the last thing that happened. It wakes at once on any HX event (play, locate, transport,
+     view, an edit ...), a meter frame with sound in it, a pointer / key / wheel, a resize, the window coming back,
+     the arrangement marking itself dirty, or HX.wakeFrame(). */
   const frameFns = [];
-  HX.onFrame = (fn) => frameFns.push(fn);
+  const FRAME_IDLE_TAIL = 6;          // frames drawn after the last change, so every dirty view paints its final picture
+  const METER_REST_DB = -99;          // a meter at or below this has nothing left to show
   let lastT = performance.now();
   let mainRafId = null;
+  let idleFrames = 0;
+  let pointerHeld = false;
+  const frameStats = { frames: 0, wakes: 0, sleeps: 0 };
+  const hasRaf = () => typeof requestAnimationFrame === 'function';
+  function frameSuspended() {
+    if (typeof document !== 'undefined' && document.hidden) return true;
+    return HX.mode === 'noengine';
+  }
+  function meterAtRest(m) {
+    if (!m) return true;
+    return !(m.l > METER_REST_DB || m.r > METER_REST_DB || m.pk > METER_REST_DB || m.pkL > METER_REST_DB || m.pkR > METER_REST_DB);
+  }
+  /* every meter has fallen back (and no reverb tail is still ringing in the simulated returns) */
+  function metersSettled() {
+    const sess = S.session;
+    if (!sess) return true;
+    const trs = sess.tracks || [];
+    for (let i = 0; i < trs.length; i++) if (!meterAtRest(trs[i].meter)) return false;
+    const rets = sess.returns || [];
+    for (let i = 0; i < rets.length; i++) { if (!meterAtRest(rets[i].meter) || (rets[i]._tail || 0) > 1e-7) return false; }
+    return meterAtRest(sess.master && sess.master.meter);
+  }
+  function launchPending() {
+    for (const k in S.launched) if (S.launched[k] && S.launched[k].queued) return true;
+    return false;
+  }
+  /* a meter frame from the engine with sound on any channel (a live input, a played note while stopped) */
+  function liveSignal(m) {
+    if (m && m.rolling) return true;
+    const sess = S.session;
+    if (!sess) return false;
+    const loud = (t) => !!(t && t._mt && (t._mt.l > METER_REST_DB || t._mt.r > METER_REST_DB));
+    const trs = sess.tracks || [];
+    for (let i = 0; i < trs.length; i++) if (loud(trs[i])) return true;
+    const rets = sess.returns || [];
+    for (let i = 0; i < rets.length; i++) if (loud(rets[i])) return true;
+    return loud(sess.master);
+  }
+  function frameBusy() {
+    return !!(T.playing || pointerHeld || launchPending() || !metersSettled());
+  }
+  /* the arrangement redraws from a dirty flag in this loop: marking it dirty while the loop sleeps wakes it */
+  let dirtyTrapped = null;
+  function trapArrangeDirty() {
+    const A = HX.arrange;
+    if (!A || typeof A !== 'object' || dirtyTrapped === A) return;
+    const d = Object.getOwnPropertyDescriptor(A, 'dirty');
+    if (d && (d.get || d.set || d.configurable === false)) { dirtyTrapped = A; return; }
+    let v = d ? d.value : false;
+    try {
+      Object.defineProperty(A, 'dirty', {
+        configurable: true, enumerable: true,
+        get() { return v; },
+        set(x) { v = x; if (x) wakeFrame(); },
+      });
+    } catch (_) {}
+    dirtyTrapped = A;
+  }
+  function wakeFrame() {
+    idleFrames = 0;
+    if (dirtyTrapped !== HX.arrange) trapArrangeDirty();
+    if (mainRafId != null || !hasRaf() || frameSuspended()) return false;
+    lastT = performance.now() - 16;      // the first frame after a sleep steps one frame, not the whole sleep
+    frameStats.wakes++;
+    mainRafId = requestAnimationFrame(frame);
+    return true;
+  }
+  function sleepFrame() {
+    if (mainRafId != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(mainRafId);
+    mainRafId = null;
+  }
+  HX.onFrame = (fn) => { frameFns.push(fn); wakeFrame(); };
+  HX.wakeFrame = wakeFrame;
+  HX.frameLoop = {
+    running: () => mainRafId != null,
+    stats: () => Object.assign({ idleFrames, running: mainRafId != null }, frameStats),
+  };
   function frame(now) {
     mainRafId = null;
-    if (typeof document !== 'undefined' && document.hidden) return;
-    mainRafId = requestAnimationFrame(frame);
-    const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+    trapArrangeDirty();
+    if (frameSuspended()) return;
+    frameStats.frames++;
+    const dt = Math.min(0.1, Math.max(0, (now - lastT) / 1000)); lastT = now;
     if (S.session) {
       const t0 = performance.now();
       const beat = HX.pos();
@@ -455,21 +540,38 @@
       T.frameMs = T.frameMs == null ? ms : T.frameMs * 0.95 + ms * 0.05; // UI cost per frame (EMA), for the budget check
       T.frameMax = Math.max(T.frameMax || 0, ms);
     }
+    if (frameBusy()) idleFrames = 0;
+    else idleFrames++;
+    if (idleFrames < FRAME_IDLE_TAIL && hasRaf()) mainRafId = requestAnimationFrame(frame);
+    else { idleFrames = 0; frameStats.sleeps++; }
   }
-  mainRafId = requestAnimationFrame(frame);
+  if (hasRaf()) mainRafId = requestAnimationFrame(frame);
+  if (typeof HX.on === 'function') {
+    /* every app event can change what a view shows; the engine's meter stream wakes it only when it carries sound */
+    HX.on('*', (ev, data) => {
+      if (ev === 'meter-frame') { if (mainRafId == null && liveSignal(data)) wakeFrame(); return; }
+      wakeFrame();
+    });
+  }
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         stopClickTimer();
-        if (mainRafId != null && typeof cancelAnimationFrame === 'function') {
-          cancelAnimationFrame(mainRafId);
-          mainRafId = null;
-        }
-      } else if (mainRafId == null) {
-        lastT = performance.now();
-        mainRafId = requestAnimationFrame(frame);
-      }
+        sleepFrame();
+      } else wakeFrame();
     });
+    const opt = { capture: true, passive: true };
+    const held = () => { pointerHeld = true; wakeFrame(); };
+    const released = () => { pointerHeld = false; wakeFrame(); };
+    const nudge = () => { wakeFrame(); };     // running: only restarts the idle count
+    document.addEventListener('pointerdown', held, opt);
+    document.addEventListener('pointerup', released, opt);
+    document.addEventListener('pointercancel', released, opt);
+    ['pointermove', 'wheel', 'keydown', 'keyup'].forEach((ev) => document.addEventListener(ev, nudge, opt));
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', () => wakeFrame(), { passive: true });
+    window.addEventListener('blur', () => { pointerHeld = false; });
   }
 
   /* ── session clip launches, quantized to the next bar ── */

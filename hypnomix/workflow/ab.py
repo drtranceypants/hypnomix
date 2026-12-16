@@ -61,8 +61,11 @@ from hypnomix.workflow import oversight as O
 
 def hx(*args, timeout=3600):
     env = {**os.environ, "HYPNOMIX_ALLOW_TMP_SET": "1"}
-    r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *map(str, args)], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=timeout, env=env)
+    try:
+        r = subprocess.run([sys.executable, "-m", "hypnomix.cli", *map(str, args)], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout, env=env)
+    except subprocess.TimeoutExpired:       # a hung step: that one pair is left out and said, the other pairs still go
+        return 124, f"hypnomix {args[0] if args else ''} was stopped after {timeout // 60} minutes without finishing (timed out)"
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
@@ -185,6 +188,38 @@ def loud_start(y, sr):
     return float(on[0] * 0.05) if len(on) else 0.0
 
 
+def loud_start_file(path, block_s=0.05):
+    """loud_start() of a file, read a few seconds at a time: a long stem is never held in memory whole."""
+    with sf.SoundFile(str(path)) as fh:
+        sr = fh.samplerate
+        blk = int(sr * block_s)
+        if blk <= 0:
+            return 0.0
+        e, rest = [], np.zeros(0, np.float32)
+        for y in fh.blocks(blocksize=blk * 200, dtype="float32", always_2d=True):
+            m = np.concatenate([rest, y.mean(1)])
+            n = len(m) // blk
+            if n:
+                e.append((m[: n * blk].astype(np.float64) ** 2).reshape(n, blk).mean(1))
+            rest = m[n * blk:]
+    if not e:
+        return 0.0
+    db = 10 * np.log10(np.concatenate(e) + 1e-12)
+    on = np.flatnonzero(db > db.max() - 30)
+    return float(on[0] * block_s) if len(on) else 0.0
+
+
+def cut_file(path, centre_s, pre, post):
+    """cut() of a file: only the frames around the spot are read. Returns (samples [frames, channels], rate)."""
+    with sf.SoundFile(str(path)) as fh:
+        sr = fh.samplerate
+        a = max(0, int((centre_s - pre) * sr))
+        b = min(fh.frames, int((centre_s + post) * sr))
+        fh.seek(min(a, fh.frames))
+        y = fh.read(max(0, b - a), dtype="float32", always_2d=True)
+    return cut(y, sr, centre_s - a / sr, centre_s - a / sr, post), sr
+
+
 def stale(scan, orig):
     """True when the set was saved again after the scan: ids from the scan may point at something else now."""
     was = scan.get("set_mtime")
@@ -194,7 +229,7 @@ def stale(scan, orig):
 def amount_for(sd, f):
     """The amount (1-100) a preview is made at: the one recorded with the finding's decision, else where its slider
     starts (the saved preference for timing and tuning). 0 would be no fix at all, so a preview is never made at 0."""
-    dec = atomic.load_json(Path(sd) / "decisions.json", {}) or {}
+    dec = O.load_decisions(sd)            # a list or a cut-off file: no decisions, never a crash
     return max(1, O.effective_amount(f, dec.get(f["id"])))
 
 
@@ -429,7 +464,7 @@ def preview_reaper(findings, orig, scan, sd, pre, post, manifest, sr):
 
     od = od_of(sd)
     od.mkdir(parents=True, exist_ok=True)
-    dec = atomic.load_json(Path(sd) / "decisions.json", {}) or {}
+    dec = O.load_decisions(sd)            # a list or a cut-off file: no decisions, never a crash
     done = set()
 
     # ---- clip fixes (fade, cut, dip, edges): one temporary .rpp with all clip fixes applied
@@ -670,6 +705,8 @@ def main():
     mp = od / "ab.json"
     from hypnomix.session import plugrender as PR
     manifest = atomic.load_json(mp, {}) or {}
+    if not isinstance(manifest, dict):      # not a manifest (replaced by hand): started again
+        manifest = {}
     folder = scan.get("mode") == "folder"
     orig = Path(data["set"]) if data.get("set") and not folder else None
     sr = 44100
@@ -749,70 +786,75 @@ def main():
     # ---- everything else
     for f in findings:
         fid = f["id"]
-        if (f["tool"] == "smooth" and fid in manifest) or fid in done:
-            continue
-        if f.get("plan"):
-            manifest[fid] = dict(note="no single preview: approve the moves you want, apply, then compare the result "
-                                      "file with the original")
-            continue
-        if f.get("run"):
-            with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
-                code, txt = hx(*[str(x).replace("{out}", td) for x in f["run"]])
-                made = sorted(Path(td).glob("*.wav"), key=lambda p: p.stat().st_mtime)
-                src = next((Path(x) for x in f["run"][1:] if Path(str(x)).is_file()), None)
-                if code != 0 or not made or src is None:
-                    manifest[fid] = dict(note="preview failed: " + (why_failed(txt) if code != 0 else
-                                         "the recording is gone (moved?)" if src is None else "the tool wrote no file"))
-                    continue
-                ya, sra = sf.read(str(src), dtype="float32", always_2d=True)
-                yb, srb = sf.read(str(made[-1]), dtype="float32", always_2d=True)
-                if yb.shape[1] != ya.shape[1]:
-                    ya, yb = ya.mean(1, keepdims=True), yb.mean(1, keepdims=True)
-                t = loud_start(ya, sra)
-                manifest[fid] = write_pair(od, fid, cut(ya, sra, t, min(a.pre + 2, 4), a.post + 4),
-                                           cut(yb, srb, t, min(a.pre + 2, 4), a.post + 4), sra)
-            continue
-        if f["tool"] == "tune" and orig:
-            rendered = sd / "raw" / "renders" / f"{safe(f['track'])}.wav"
-            key = scan.get("key") or f.get("key")
-            if not rendered.exists() or not key:
-                manifest[fid] = dict(note="no preview: the rendered vocal or the key is missing")
+        try:
+            if (f["tool"] == "smooth" and fid in manifest) or fid in done:
                 continue
-            backing = scan.get("backing")             # the chord check `fix` makes: the instrumental, else the mix
-            if not backing and not scan.get("ref"):
-                manifest[fid] = dict(note="no preview: " + NEEDS_BACKING)
+            if f.get("plan"):
+                manifest[fid] = dict(note="no single preview: approve the moves you want, apply, then compare the result "
+                                          "file with the original")
                 continue
-            with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
-                dest = Path(td) / "tuned.wav"
-                amt = amount_for(sd, f)
-                args = ["tune", rendered, dest, "--key", key] + O.amount_flags("tune", amt)
-                if backing:
-                    args += ["--chords", backing]
-                if scan.get("ref"):
-                    args += ["--ref", scan["ref"]]
-                code, txt = hx(*args)
-                if code != 0 or not dest.exists():
-                    manifest[fid] = dict(note="preview failed: " + why_failed(txt))
+            if f.get("run"):
+                with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
+                    code, txt = hx(*[str(x).replace("{out}", td) for x in f["run"]])
+                    made = sorted(Path(td).glob("*.wav"), key=lambda p: p.stat().st_mtime)
+                    src = next((Path(x) for x in f["run"][1:] if Path(str(x)).is_file()), None)
+                    if code != 0 or not made or src is None:
+                        manifest[fid] = dict(note="preview failed: " + (why_failed(txt) if code != 0 else
+                                             "the recording is gone (moved?)" if src is None else "the tool wrote no file"))
+                        continue
+                    t = loud_start_file(src)          # only the seconds that are played are read, never two whole stems
+                    ya, sra = cut_file(src, t, min(a.pre + 2, 4), a.post + 4)
+                    yb, srb = cut_file(made[-1], t, min(a.pre + 2, 4), a.post + 4)
+                    if srb != sra:
+                        manifest[fid] = dict(note=f"no preview: the repaired file is {srb} Hz and the recording {sra} Hz")
+                        continue
+                    if yb.shape[1] != ya.shape[1]:
+                        ya, yb = ya.mean(1, keepdims=True), yb.mean(1, keepdims=True)
+                    manifest[fid] = write_pair(od, fid, ya, yb, sra)
+                continue
+            if f["tool"] == "tune" and orig:
+                rendered = sd / "raw" / "renders" / f"{safe(f['track'])}.wav"
+                key = scan.get("key") or f.get("key")
+                if not rendered.exists() or not key:
+                    manifest[fid] = dict(note="no preview: the rendered vocal or the key is missing")
                     continue
-                ya, sra = sf.read(str(rendered), dtype="float32", always_2d=True)
-                yb, srb = sf.read(str(dest), dtype="float32", always_2d=True)
-                first = (f.get("flagged_notes") or [{}])[0].get("time")
-                t = secs_of(first)
-                t = loud_start(ya, sra) + 2 if t is None else t
-                note = "" if scan.get("key") else f"uses the estimated key ({key}): confirm it before approving"
-                if amt < 100:
-                    note = (note + "; " if note else "") + f"made at your amount, {amt}% of the proposed move"
-                manifest[fid] = write_pair(od, fid, cut(ya.mean(1), sra, t, 3, 7), cut(yb.mean(1), srb, t, 3, 7), sra, note)
-            continue
-        if orig is not None and orig.suffix.lower() == ".rpp":
-            manifest[fid] = dict(note="no offline preview: this kind of fix has no model here. Apply this one fix into "
-                                      "a new project (fix --approve) and listen in REAPER, or "
-                                      "build the A/B project with `hypnomix abset`.")
-        elif fid not in manifest:
-            manifest[fid] = dict(note="no offline preview: this kind of fix has no model here. Apply this one fix into "
-                                      "a new set (fix --approve) and listen there.")
+                backing = scan.get("backing")             # the chord check `fix` makes: the instrumental, else the mix
+                if not backing and not scan.get("ref"):
+                    manifest[fid] = dict(note="no preview: " + NEEDS_BACKING)
+                    continue
+                with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
+                    dest = Path(td) / "tuned.wav"
+                    amt = amount_for(sd, f)
+                    args = ["tune", rendered, dest, "--key", key] + O.amount_flags("tune", amt)
+                    if backing:
+                        args += ["--chords", backing]
+                    if scan.get("ref"):
+                        args += ["--ref", scan["ref"]]
+                    code, txt = hx(*args)
+                    if code != 0 or not dest.exists():
+                        manifest[fid] = dict(note="preview failed: " + why_failed(txt))
+                        continue
+                    first = (f.get("flagged_notes") or [{}])[0].get("time")
+                    t = secs_of(first)
+                    t = loud_start_file(rendered) + 2 if t is None else t
+                    ya, sra = cut_file(rendered, t, 3, 7)        # the window only: a whole vocal render is never read twice
+                    yb, srb = cut_file(dest, t, 3, 7)
+                    note = "" if scan.get("key") else f"uses the estimated key ({key}): confirm it before approving"
+                    if amt < 100:
+                        note = (note + "; " if note else "") + f"made at your amount, {amt}% of the proposed move"
+                    manifest[fid] = write_pair(od, fid, ya.mean(1), yb.mean(1), sra, note)
+                continue
+            if orig is not None and orig.suffix.lower() == ".rpp":
+                manifest[fid] = dict(note="no offline preview: this kind of fix has no model here. Apply this one fix into "
+                                          "a new project (fix --approve) and listen in REAPER, or "
+                                          "build the A/B project with `hypnomix abset`.")
+            elif fid not in manifest:
+                manifest[fid] = dict(note="no offline preview: this kind of fix has no model here. Apply this one fix into "
+                                          "a new set (fix --approve) and listen there.")
+        except Exception as e:      # one finding whose preview breaks (an empty or damaged file): said for that one,
+            manifest[fid] = dict(note=f"preview failed: {e.__class__.__name__}: {str(e)[:160]}")   # the rest still go
     atomic.write_json(mp, manifest)
-    pairs = sum(1 for v in manifest.values() if v.get("a"))
+    pairs = sum(1 for v in manifest.values() if isinstance(v, dict) and v.get("a"))
     print(f"{pairs} before/after pair(s) in {od}; {len(manifest) - pairs} finding(s) without a preview (see ab.json)")
     print(f"next: hypnomix review \"{sd}\"   (a page with play buttons and approve / skip)")
 

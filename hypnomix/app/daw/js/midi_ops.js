@@ -33,14 +33,29 @@
     return clamp(Math.round(v), 0, 100);
   }
 
+  /* a finite number, or the fallback: NaN / Infinity must never reach a note (Math.max and Math.min
+     pass NaN straight through, so clamp() alone does not stop it) */
+  function finiteOr(v, def) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : def;
+  }
+
+  /* quarter-note beats in one bar of the session's time signature (4 in 4/4, 3 in 3/4 and 6/8, 3.5 in 7/8) */
+  function sessionBeatsPerBar() {
+    const sess = (HX.S && HX.S.session) || {};
+    const sig = sess.meter || sess.sig || sess.timeSig;
+    const bpb = Array.isArray(sig) ? (Number(sig[0]) * 4) / Number(sig[1]) : NaN;
+    return Number.isFinite(bpb) && bpb > 0 ? bpb : 4;
+  }
+
   function cloneNote(n) {
     const out = {
       noteId: n.noteId != null ? String(n.noteId) : '',
-      t: Number(n.t) || 0,
-      len: Math.max(MIN_LEN, Number(n.len) || MIN_LEN),
-      pitch: clamp(Math.round(n.pitch != null ? n.pitch : 60), MIN_PITCH, MAX_PITCH),
-      vel: clamp(Math.round(n.vel != null ? n.vel : 100), 1, 127),
-      channel: typeof n.channel === 'number' ? n.channel : 1,
+      t: finiteOr(n.t, 0),
+      len: Math.max(MIN_LEN, finiteOr(n.len, MIN_LEN) || MIN_LEN),
+      pitch: clamp(Math.round(finiteOr(n.pitch != null ? n.pitch : 60, 60)), MIN_PITCH, MAX_PITCH),
+      vel: clamp(Math.round(finiteOr(n.vel != null ? n.vel : 100, 100)), 1, 127),
+      channel: typeof n.channel === 'number' && Number.isFinite(n.channel) ? n.channel : 1,
     };
     if (typeof n.probability === 'number' && !isNaN(n.probability)) {
       out.probability = normalizeProbability(n.probability);
@@ -78,7 +93,8 @@
     out.forEach((n) => {
       const idx = Math.round(n.t / step);
       const gridT = idx * step;
-      if (idx % 2 === 1 && Math.abs(n.t - gridT) <= tol + EPS) {
+      /* Math.abs: an off-beat before the clip start has a negative step number, and -1 % 2 is -1 */
+      if (Math.abs(idx % 2) === 1 && Math.abs(n.t - gridT) <= tol + EPS) {
         const newT = round6(Math.max(0, n.t + shift));
         if (Math.abs(newT - n.t) > EPS) {
           n.t = newT;
@@ -101,13 +117,15 @@
 
     out.forEach((n) => {
       const curT = round6(n.t);
-      let nextT = null;
-      for (let i = 0; i < starts.length; i++) {
-        if (starts[i] > curT + EPS) {
-          nextT = starts[i];
-          break;
-        }
+      /* first start time after this note: binary search (a linear scan per note made a long clip crawl) */
+      let lo = 0;
+      let hi = starts.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (starts[mid] > curT + EPS) hi = mid;
+        else lo = mid + 1;
       }
+      const nextT = lo < starts.length ? starts[lo] : null;
       if (nextT != null) {
         const newLen = Math.max(MIN_LEN, round6(nextT - n.t));
         if (Math.abs(newLen - n.len) > EPS) {
@@ -237,15 +255,17 @@
 
   function humanize(notes, opts) {
     const o = opts || {};
-    const timingBeats = Math.max(0, Math.min(0.125, Number(o.timingBeats != null ? o.timingBeats : 0.015)));
-    const velocitySpread = Math.max(0, Math.min(32, Number(o.velocitySpread != null ? o.velocitySpread : 8)));
+    const timingBeats = Math.max(0, Math.min(0.125, finiteOr(o.timingBeats != null ? o.timingBeats : 0.015, 0.015)));
+    const velocitySpread = Math.max(0, Math.min(32, finiteOr(o.velocitySpread != null ? o.velocitySpread : 8, 8)));
+    /* "downbeat" = the first beat of a bar in the session's own time signature, not every 4th beat */
+    const bpb = Number(o.beatsPerBar) > 0 && Number.isFinite(Number(o.beatsPerBar)) ? Number(o.beatsPerBar) : sessionBeatsPerBar();
     const preserveDownbeats = o.preserveDownbeats !== false;
     const rng = _mulberry32(o.seed != null ? o.seed : 140);
     const out = (notes || []).map(cloneNote);
     const edits = [];
 
     out.forEach((n) => {
-      const isDownbeat = Math.abs(n.t - Math.round(n.t)) < 0.02 && (Math.round(n.t) % 4 === 0);
+      const isDownbeat = Math.abs(n.t - Math.round(n.t / bpb) * bpb) < 0.02;
       const dt = (preserveDownbeats && isDownbeat) ? 0 : (rng() * 2 - 1) * timingBeats;
       const dv = Math.round((rng() * 2 - 1) * velocitySpread);
       const newT = round6(Math.max(0, n.t + dt));

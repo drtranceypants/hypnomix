@@ -78,15 +78,24 @@
     const eng = (c && c.warpMode) || (W.isEngine060() ? 'complex_pro' : 'smooth');
     return c && c.abletonWarpMode && W.engineMode(c.abletonWarpMode) === eng ? c.abletonWarpMode : LIVE_DEFAULT[eng] || 'Complex Pro';
   };
-  W.available = () => (HX.mcp.connected ? HX.mcp.tools.includes('region_set_follow_tempo') : true);
+  /* whether the engine lists a tool: its list is missing for a moment while it connects, which is "not yet", never an error */
+  const engineHas = (name) => {
+    const mcp = HX.mcp;
+    if (!mcp) return false;
+    return Array.isArray(mcp.tools) ? mcp.tools.includes(name) : (typeof mcp.has === 'function' && !!mcp.has(name));
+  };
+  const goodBpm = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+  const sessionTempo = () => { const v = HX.S && HX.S.session && Number(HX.S.session.tempo); return goodBpm(v) ? v : 120; };
+  W.available = () => (HX.mcp && HX.mcp.connected ? engineHas('region_set_follow_tempo') : true);
   const clipOf = (id) => { const f = HX.findClip(id); return f && f.clip; };
 
   /* what the engine says about a region's warp (region_get_warp) onto the clip */
   W.read = async function (c) {
-    if (!HX.mcp.connected || !c.real || !HX.mcp.tools.includes('region_get_warp')) return c;
+    if (!c || !HX.mcp || !HX.mcp.connected || !c.real || !engineHas('region_get_warp')) return c;
     const r = await HX.mcp.call('region_get_warp', { region_id: c.id }, { quiet: true });
+    if (!r || typeof r !== 'object') return c;                     /* no answer: the clip keeps what it showed */
     c.warped = !!r.warped; c.warpEngine = r.engine || null; c.followTempo = !!r.followTempo;
-    c.warpMode = r.mode || null; c.clipBpm = typeof r.clipBpm === 'number' ? r.clipBpm : null; c.outOfRange = !!r.outOfRange;
+    c.warpMode = r.mode || null; c.clipBpm = goodBpm(r.clipBpm) ? r.clipBpm : null; c.outOfRange = !!r.outOfRange;
     if (typeof r.formants === 'number' && Number.isFinite(r.formants)) c.warpFormants = r.formants;
     if (typeof r.preserve === 'string' && r.preserve) c.warpPreserve = r.preserve;
     if (typeof r.transientLoop === 'string' && r.transientLoop) c.warpTransientLoop = r.transientLoop;
@@ -166,8 +175,7 @@
     const n = Number(bpm);
     if (!Number.isFinite(n)) return;
     const next = Math.round(Math.max(20, Math.min(999, n)) * 100) / 100;
-    const sessTempo = (HX.S && HX.S.session && Number(HX.S.session.tempo)) || 120;
-    const prev = (typeof c.clipBpm === 'number' && Number.isFinite(c.clipBpm)) ? c.clipBpm : sessTempo;
+    const prev = goodBpm(c.clipBpm) ? c.clipBpm : sessionTempo();
     if (Math.abs(prev - next) < 1e-4 && c.followTempo) return;
     return HX.commit('Clip Seg. BPM ' + next + ': ' + (c.name || c.id), [
       { trackId: (t && t.id) || '', param: 'regionSegBpm', key: c.id, before: prev, after: next },
@@ -191,8 +199,7 @@
     undo: 'follow tempo',
     get: (op) => {
       const c = clipOf(op.key);
-      const sessTempo = (HX.S && HX.S.session && Number(HX.S.session.tempo)) || 120;
-      return (c && typeof c.clipBpm === 'number') ? c.clipBpm : sessTempo;
+      return (c && goodBpm(c.clipBpm)) ? c.clipBpm : sessionTempo();
     },
     apply(op, v) {
       const c = clipOf(op.key); if (!c) return;

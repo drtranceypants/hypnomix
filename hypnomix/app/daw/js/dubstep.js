@@ -1009,7 +1009,19 @@
     return portsFromCfg(c, (sess() && (sess().tempo || sess().bpm)) || state.bpm || 140, effectiveApplyToIdx(targetTrack));
   }
 
-  async function pushState() {
+  /* one push at a time: a knob drag asks on every pointer move, and overlapping pushes would flood the engine with
+     every in-between value. A push asked for meanwhile runs once more at the end, with the latest values. */
+  let _pushing = null, _pushAgain = false;
+  function pushState() {
+    if (_pushing) { _pushAgain = true; return _pushing; }
+    _pushing = (async () => {
+      try {
+        do { _pushAgain = false; await pushStateOnce(); } while (_pushAgain);
+      } finally { _pushing = null; }
+    })();
+    return _pushing;
+  }
+  async function pushStateOnce() {
     const targets = (link.targets && link.targets.length)
       ? link.targets
       : (link.trackId != null && link.pluginIndex != null ? [{ trackId: link.trackId, pluginIndex: link.pluginIndex, track: busTrack(state.bus), sent: link.sent || (link.sent = {}) }] : []);
@@ -1043,6 +1055,7 @@
       return;
     }
     link.syncing = true;
+    const wasConnected = state.connected, prevName = link.trackName;
     try {
       const targetsList = busTracks(state.bus);
       if (!targetsList.length) { state.connected = false; return; }
@@ -1103,7 +1116,9 @@
             try {
               const info3 = await HX.mcp.call('track_get_info', { id: tr.id });
               const c3 = (info3 && info3.plugins) || [];
-              const lim = c3.find(x => x && typeof x.index === 'number' && x.index < pIdx && /\b(pro-?l|limiter|maximizer|l[123]\b|weiss|fg-?x|invisible|loudmax|tr5\s+one|master\s*plan)\b/i.test(String(x.displayName || x.name || '')) || (HX.lowLatency && HX.lowLatency.isMasterSuite && HX.lowLatency.isMasterSuite(x.displayName || x.name)));
+              /* the parentheses matter: without them a mastering suite AFTER this plug-in (or an empty slot) matched too,
+                 and the "move before the limiter" step moved Dubstep after it */
+              const lim = c3.find(x => x && typeof x.index === 'number' && x.index < pIdx && (/\b(pro-?l|limiter|maximizer|l[123]\b|weiss|fg-?x|invisible|loudmax|tr5\s+one|master\s*plan)\b/i.test(String(x.displayName || x.name || '')) || (HX.lowLatency && HX.lowLatency.isMasterSuite && HX.lowLatency.isMasterSuite(x.displayName || x.name))));
               if (lim) {
                 await HX.mcp.call('plugin_reorder', { id: tr.id, fromIndex: pIdx, toIndex: lim.index });
                 pIdx = lim.index;
@@ -1127,7 +1142,8 @@
         link.pluginIndex = attached[0].pluginIndex;
         link.sent = attached[0].sent;
         state.connected = true;
-        if (HX.toast) HX.toast(`Dubstep Mode ON → ${link.trackName}`, 2400);
+        /* said when the link is new or moved, not again on every re-link after an edit */
+        if (HX.toast && (!wasConnected || prevName !== link.trackName)) HX.toast(`Dubstep Mode ON → ${link.trackName}`, 2400);
         await pushState();
       } else {
         link.targets = [];
@@ -1345,10 +1361,13 @@
       pop.style.top = top + 'px';
     }
     const onOut = (ev) => { if (advPop && !advPop.contains(ev.target)) closeAdvPop(); };
-    const onEsc = (ev) => { if (ev.key === 'Escape' && advPop) { ev.preventDefault(); closeAdvPop(); } };
-    _closeAdvPop = () => { document.removeEventListener('pointerdown', onOut); document.removeEventListener('keydown', onEsc, true); };
+    /* Escape closes only the pop-out: it is not also Stop, Deselect or closing the panel behind it */
+    const onEsc = (ev) => { if (ev.key === 'Escape' && advPop) { ev.preventDefault(); ev.stopPropagation(); closeAdvPop(); } };
+    let outTimer = null;
+    _closeAdvPop = () => { clearTimeout(outTimer); document.removeEventListener('pointerdown', onOut); document.removeEventListener('keydown', onEsc, true); };
     document.addEventListener('keydown', onEsc, true);
-    setTimeout(() => { if (advPop) document.addEventListener('pointerdown', onOut); }, 0);
+    /* armed on the next tick (the opening click must not close it), and only for this pop: one closed meanwhile adds nothing */
+    outTimer = setTimeout(() => { if (advPop === pop) document.addEventListener('pointerdown', onOut); }, 0);
   }
 
   /* ── SVG Rotary Knob with Draggable Min/Max Arc Limits ── */
@@ -1364,17 +1383,26 @@
         if (e.button !== 0) return;
         e.preventDefault();
         const startY = e.clientY;
-        const startVal = +state[k.id] || 0;
+        const startVal = Number.isFinite(+state[k.id]) ? +state[k.id] : 0;
         const move = (ev) => {
           const sens = ev.shiftKey ? 0.0018 : 0.0055;
           const next = clamp(startVal + (startY - ev.clientY) * sens, lim.min, lim.max);
+          if (!Number.isFinite(next)) return;
           state[k.id] = +next.toFixed(2);
           pushState();
           render();
         };
-        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+        /* a cancelled drag (touch taken over, window loses focus) ends too, or the knob keeps following the pointer */
+        const up = () => {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          window.removeEventListener('pointercancel', up);
+          window.removeEventListener('blur', up);
+        };
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', up);
+        window.addEventListener('blur', up);
       },
       ondblclick: (e) => {
         e.stopPropagation();
@@ -1424,9 +1452,12 @@
         rafId = null;
         return;
       }
-      const dt = Math.min(0.1, (ts - lastTs) / 1000);
+      /* the first frame's time can be a little before performance.now(): never a negative step */
+      const dt = Math.max(0, Math.min(0.1, (ts - lastTs) / 1000));
       lastTs = ts;
-      const bpm = (sess() && (sess().tempo || sess().bpm)) || state.bpm || 140;
+      const rawBpm = Number((sess() && (sess().tempo || sess().bpm)) || state.bpm || 140);
+      const bpm = Number.isFinite(rawBpm) && rawBpm > 0 ? rawBpm : 140;
+      if (!Number.isFinite(state._liveBeat)) state._liveBeat = 0;   /* a NaN beat would stick for good */
       const playing = !!((HX.T && HX.T.playing) || (HX.S && HX.S.transport && HX.S.transport.playing));
       const pos = playing && typeof HX.pos === 'function' ? HX.pos() : NaN;
       if (playing && Number.isFinite(pos)) {
@@ -1680,6 +1711,7 @@
           onpointerdown: (e) => { e.preventDefault(); engagePad(p, true); },
           onpointerup: () => engagePad(p, false),
           onpointerleave: () => { if (state.activePads[p.id]) engagePad(p, false); },
+          onpointercancel: () => { if (state.activePads[p.id]) engagePad(p, false); },
         },
           h('span.dub-pad-key', null, p.key),
           h('span.dub-pad-lbl', null, p.label)))));
@@ -1700,6 +1732,11 @@
     const p = PADS.find(x => x.key === e.key);
     if (p && state.activePads[p.id]) engagePad(p, false);
   });
+  /* the window lost focus with a pad held (Cmd+Tab, a dialog): its key-up never comes, so let every pad go */
+  window.addEventListener('blur', () => {
+    const held = PADS.filter(x => state.activePads[x.id]);
+    held.forEach((p, i) => { if (i === held.length - 1) engagePad(p, false); else delete state.activePads[p.id]; });
+  });
 
   let _lastSessionId = null;
 
@@ -1714,17 +1751,31 @@
   if (typeof HX.on === 'function') {
     HX.on('view', () => { if (isDubstepVisible()) startBeatLoop(); });
     HX.on('live', () => { if (HX.djRackMode === 'dubstep' && state.enabled && mcpAlive() && !state.connected) attachToEngine(); });
+    let sessionTimer = null;
     HX.on('session', () => {
       const s = sess();
       const sid = s && (s.id || s.name || s.path || null);
       if (sid && _lastSessionId && sid !== _lastSessionId) {
         state.enabled = false;
         state.connected = false;
+        /* the other session's tracks and plug-in positions are not this one's: forget them all, or the next push
+           would set parameters on whatever now sits at those positions */
         link.trackId = null;
         link.pluginIndex = null;
+        link.targets = [];
+        link.sent = null;
+        link.bypassedOthers = [];
+        link._freshIds = null;
+        if (sessionTimer) { clearTimeout(sessionTimer); sessionTimer = null; }
       }
       if (sid) _lastSessionId = sid;
-      if (HX.djRackMode === 'dubstep' && state.enabled && mcpAlive()) attachToEngine();
+      /* every edit sends a session event: re-link once the edits settle, not once per edit */
+      if (HX.djRackMode === 'dubstep' && state.enabled && mcpAlive() && !sessionTimer) {
+        sessionTimer = setTimeout(() => {
+          sessionTimer = null;
+          if (HX.djRackMode === 'dubstep' && state.enabled && mcpAlive()) attachToEngine();
+        }, 250);
+      }
     });
   }
 

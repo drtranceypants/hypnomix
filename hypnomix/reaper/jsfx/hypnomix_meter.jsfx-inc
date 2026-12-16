@@ -131,6 +131,8 @@ match_g = 10 ^ (abgain / 20);            // `abgain` is only defined on Main (0 
 
 @sample
 L = spl0; R = spl1;
+// a NaN or Inf sample is measured as silence (the audio itself passes untouched): it would stick in every running sum
+!(abs(L) < 1000000) ? (L = 0); !(abs(R) < 1000000) ? (R = 0);
 kl = kl2.bq(kl1.bq(L, k1b0, k1b1, k1b2, k1a1, k1a2), k2b0, k2b1, k2b2, k2a1, k2a2);
 kr = kr2.bq(kr1.bq(R, k1b0, k1b1, k1b2, k1a1, k1a2), k2b0, k2b1, k2b2, k2a1, k2a2);
 sk0 += kl * kl; sk1 += kr * kr;

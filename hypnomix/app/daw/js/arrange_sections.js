@@ -80,13 +80,41 @@
     try { localStorage.setItem(storageKey(), JSON.stringify(state.sections)); } catch (_) {}
   }
 
+  /* a stored list edited by hand, cut short or from an older build: only sections with an id and a usable length
+     (a bars of NaN made every later section start at NaN), and ids that new sections can never repeat */
+  function cleanSections(arr) {
+    if (!Array.isArray(arr)) return [];
+    const seen = new Set();
+    const out = [];
+    arr.forEach((s) => {
+      if (!s || typeof s !== 'object') return;
+      const id = (typeof s.id === 'string' || typeof s.id === 'number') ? String(s.id) : '';
+      if (!id || seen.has(id)) return;
+      const bars = Number(s.bars);
+      if (!Number.isFinite(bars) || bars < 1) return;
+      seen.add(id);
+      const sec = {
+        id,
+        name: (typeof s.name === 'string' && s.name.trim()) ? s.name.slice(0, 64) : 'Section',
+        bars: Math.round(bars),
+        color: (typeof s.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(s.color)) ? s.color : COLORS[out.length % COLORS.length],
+      };
+      if (Number.isFinite(s.startBeat) && s.startBeat >= 0) sec.startBeat = s.startBeat;
+      out.push(sec);
+      const m = /^sec_(\d+)$/.exec(id);
+      if (m) nextId = Math.max(nextId, Number(m[1]) + 1);
+    });
+    return out;
+  }
+
   function restoreSections() {
     try {
       const raw = localStorage.getItem(storageKey());
-      const arr = raw ? JSON.parse(raw) : null;
-      if (Array.isArray(arr) && arr.length) {
+      const arr = cleanSections(raw ? JSON.parse(raw) : null);
+      if (arr.length) {
         state.sections = arr;
-        state.selectedId = arr[0].id;
+        /* the selection survives a reload of the same list (jumping to a section emits "session", which reads it again) */
+        if (!arr.some((s) => s.id === state.selectedId)) state.selectedId = arr[0].id;
       }
     } catch (_) {}
   }
@@ -168,9 +196,13 @@
     return true;
   }
 
+  let cloneSeq = 0;
   function deepCloneClip(c, newStart) {
-    const copy = typeof structuredClone === 'function' ? structuredClone(c) : JSON.parse(JSON.stringify(c));
-    copy.id = 'clip_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
+    let copy;
+    try { copy = typeof structuredClone === 'function' ? structuredClone(c) : JSON.parse(JSON.stringify(c)); }
+    catch (_) { copy = JSON.parse(JSON.stringify(c)); }   /* a clip holding something structuredClone refuses (a function, a DOM node) */
+    /* a counter as well as the time: many clips cloned in the same millisecond must not share an id */
+    copy.id = 'clip_' + Date.now() + '_' + (++cloneSeq) + '_' + Math.floor(Math.random() * 100000);
     copy.start = newStart;
     return copy;
   }
@@ -221,6 +253,7 @@
     };
     state.sections.push(sec);
     state.selectedId = sec.id;
+    saveSections();                                   /* unsaved, the next "session" event read the old list back over it */
     if (drawer && !drawer.hidden) render();
     return sec;
   }
@@ -231,6 +264,7 @@
     if (idx < 0) return false;
     state.sections.splice(idx, 1);
     state.selectedId = state.sections[Math.min(idx, state.sections.length - 1)].id;
+    saveSections();
     if (drawer && !drawer.hidden) render();
     return true;
   }
@@ -258,7 +292,7 @@
     const tmplSel = h('select.hx-sec-sel', {
       id: 'hxSecTemplate',
       'aria-label': 'Song Structure Template',
-      onchange: (e) => { if (e.target.value) loadTemplate(e.target.value); },
+      onchange: (e) => { if (e.target.value) { loadTemplate(e.target.value); saveSections(); } },
     },
       h('option', { value: '' }, 'Load Template…'),
       ...Object.entries(TEMPLATES).map(([k, v]) => h('option', { value: k }, v.label)),
@@ -325,6 +359,7 @@
       onchange: (e) => {
         if (!sel) return;
         sel.name = (e.target.value || '').trim().slice(0, 32) || sel.name;
+        saveSections();
         render();
       },
     });
@@ -334,7 +369,8 @@
       'aria-label': 'Section length in bars',
       onchange: (e) => {
         if (!sel) return;
-        sel.bars = Math.max(1, Math.min(64, Number(e.target.value) || sel.bars));
+        sel.bars = Math.max(1, Math.min(64, Math.round(Number(e.target.value)) || sel.bars));
+        saveSections();
         render();
       },
     });
@@ -397,8 +433,10 @@
   function createSectionFromRange(startBeat, endBeat, name) {
     restoreSections();
     const bpb = beatsPerBar();
-    const s0 = Math.max(0, Number(startBeat) || 0);
-    const s1 = Math.max(s0 + bpb, Number(endBeat) || (s0 + bpb * 4));
+    const a = Number(startBeat), b = Number(endBeat);
+    const s0 = Number.isFinite(a) ? Math.max(0, a) : 0;
+    /* an end that is not a finite number (Infinity from an open loop) is the default 4 bars, never Infinity bars */
+    const s1 = Math.max(s0 + bpb, Number.isFinite(b) && b > 0 ? b : (s0 + bpb * 4));
     const bars = Math.max(1, Math.round((s1 - s0) / bpb));
     const label = String(name || '').trim() || ('Section Bar ' + (Math.floor(s0 / bpb) + 1));
     const id = 'sec-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);

@@ -5,6 +5,31 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-12-16
+
+Major cross-OS speed, Ableton 12 import accuracy, DAW layout toolbar unification, macOS 12.7.6 Monterey Safari 15.6 compatibility, and 300+ stability fixes across HypnoDAW, HypnoMix, DSP plugins, and importers.
+
+### Added
+- **Unified Deduplicated HypnoDAW App Bar Across All 6 DAW Layout Modes (`emulator.js`, `layout_mode.js`, `emulator.css`, `app.js`):** every DAW layout (`ableton`, `logic`, `pt`, `gb`, `fl`, `reaper`) now displays a single clean HypnoDAW topbar showing only the views and controls not already provided by that layout's own bar, grouping secondary menus (`Create ▾`, `View ▾`, `Options ▾`) into a `More ▾` folder while keeping `Edit ▾`, `Help ▾`, `✦ Scan`, `Theme`, `Zoom`, and `Assistant ▾` one click away with zero clipping at 1024×768–1440×900.
+- **Native `.ardour` File Association on macOS & Windows (`Hypnomix.swift`, `packaging/mac/document-types.xml`, `packaging/windows/hypnomix.iss`, `launcher.pyw`):** double-clicking a `.ardour` session in Finder/Explorer or running `open -a Hypnomix.app session.ardour` opens directly in HypnoDAW with an unsaved-changes guard.
+- **24-Hour Live Help Mode & Start-Screen Landing (`remote_support.py`, `app.js`, `server.py`):** opt-in 24-hour Live Help streaming with automatic boot resume, an in-place status dialog that preserves typed notes across polls, a clickable status-bar pill, and a clean Start screen (`Import`, `Open Project`, `New Project`) on launch.
+- **Smooth Import Progress Bar & Actionable Apply All Diagnostics (`app.js`, `review.js`, `dawreview.py`):** smooth monotonic progress bar resilient to temporary poll blips, explicit `#rvApplyWhy` explanation whenever **Apply All** has 0 eligible fixes, a dedicated red `silent_warning` banner for silent bounces, and clear A/B playback error toasts.
+
+### Changed & Improved (Performance)
+- **True 0 FPS Idle CPU Across the Entire DAW (`transport.js`, `devices.js`, `crt_meters.js`, `stock_visualizers.js`, `dj_hardware.js`, `master_analyzer.js`, `cpu_meter.js`):** paused all 60 fps animation loops when stopped, folded, hidden, or behind the Start screen (with automatic wake on live input/playback/edits and a 30 fps fallback on slow CPUs).
+- **macOS 12.7.6 Intel Mega-Speedups (`engine_addon.py`, `als2ardour.py`, `daw.py`, `daw_ai_audio.py`, `daw_palette.py`, `scan_project.py`, `ab.py`):**
+  - Cached `_is_rosetta()` (`207.6 ms → 0.4 ms` per `/api/daw/state` poll).
+  - Parallelized `rubberband` time-stretching across bounded worker threads (`3.5×` faster, bit-identical output) and skipped stretching unused take-lane filler clips.
+  - Added server-side cached pre-stripped Safari 15 `bundle.css` (`0.02 ms`/req, `Vary: User-Agent`, eliminating both the 320 ms client strip and the second 1.29 MB fetch on macOS 12.7.6).
+  - Lazy-loaded heavy ML libraries in `daw_ai_audio.py`, cached system plug-in scans for 20 s in `daw_palette.py`, capped parallel Review stem renders to 2 tracks on ≤8 GB Macs, vectorized MIDI bar feature extraction `19×` faster, and cut 80-track Mixer view switches by `>2.4×` (Chromium `~228 → ~85 ms`, WebKit `~992 → ~416 ms`).
+  - **Audio Analysis & Review Scan Speedup (`hypnomix/ears/`):** chunked K-weighted loudness, parallel `ffmpeg` analysis, float32 section/spectrogram pipelines, and vectorized punch/naturalness/MIDI analysis cut 10-minute stereo analysis from `51 s → 14.7 s` (`measure.py`, RAM `4.8 → ~2 GB`), `38.6 s → 7.8 s` (`punch.py`), `32.5 s → 6.5 s` (`spectrogram.py`), `20.8 s → 11.6 s` (`sections.py`), and halved per-stem peak RAM (`stems.py`).
+
+### Fixed
+- **Ableton Live 12 Variable-Tempo Multi-WarpMarker Import (`als2ardour.py`, `importer.py`):** piecewise-linear `warp_interp` + `warp_span_metrics` reduced multi-tempo clip timing drift from `17.64 s` to `<0.02 ms`, propagated soloed-track group/return bus audibility (`Writer._propagate_solo`) across Ableton/REAPER/Logic/DAWproject imports so soloed tracks inside groups never load with a silent Master, and handled degenerate warp markers cleanly.
+- **macOS 12.7.6 / Safari 15.6 Transparent Hover Tooltips & Popovers (`index.html`, `daw.py`, `app.css`, all feature CSS):** eliminated the Safari 15.6 `color-mix()` + `var()` cascade bug that turned tooltips, hover menus, and cards transparent across 109+ UI selectors; fixed 92+ WCAG contrast issues across Light, Paper, and Session Classic themes, raised undersized controls to `≥18 px`, and unified popover/modal/tooltip z-index stacking.
+- **Popup AI Assistant Minimize & Emulator Theme/Zoom Pickers (`app.css`, `app.js`, `themes.js`):** fixed the floating AI Assistant painting over the Start screen and refusing to minimize on load, fixed `#emuBtnTheme`/`#emuBtnZoom` immediately closing their popovers in all 6 DAW layouts, and clamped dynamic top-bar menus (`Assistant ▾`, `View ▾`, `File ▾`) on-screen at every zoom up to 130%.
+- **Modular Rack, Lua DSP, JSFX, MIDI/MPE, Creative Modes & Studio Tools (`modular_rack.js`, `modular_audio.js`, `hypnomix_dubstep.lua`, `hypnomix_genre.lua`, `reaper/jsfx/`, `remix_mode.js`, `dj.js`, `chord_track.js`, `looper_view.css`, `strip_silence.js`, `vca_gang.js`, `export_dialog.js`, `mpe_synth.js`, `launch_modes.js`, `shortcuts.js`, `mcp.js`, `live.js`):** fixed Modular Rack UI↔engine unit conversion + wired Octave/Decay/Ping-Pong + debounced reverb IR rebuilds; fixed Dubstep Lua 96 kHz buffers & NaN DC lockup; fixed Remix Mode exponential re-copying (`4/8/16 → 4/4/4`); fixed Strip Silence cuts reaching the real engine; fixed Glissando page freeze, stuck Gate/Repeat pads, `AbletonOSC` Windows UDP drops & `/live/api/reload` crash, and 200+ edge-case crashes across `daw/`, `workflow/`, `create/`, and `app/`.
+
 ## [2.0.5] - 2026-12-15
 
 Stability, heavy-session performance, and cross-OS (macOS 12.7.6 Intel Monterey, Apple Silicon, Windows 10/11) reliability release.

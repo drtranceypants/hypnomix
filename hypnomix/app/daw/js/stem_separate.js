@@ -379,10 +379,53 @@
     },
   };
 
+  /* clips being separated right now (source file + mode): a second request for the same one would start a
+     second long job and add every stem track twice */
+  const liveJobsInFlight = new Set();
+  const MAX_POLL_ERRORS = 5;
+
+  function sessionKey() {
+    const S = getS();
+    const sess = S && S.session;
+    return currentSessionDir() + '|' + ((sess && sess.name) || '');
+  }
+
+  function isPendingJob(j) {
+    return !!j && (j.status === 'queued' || j.status === 'running');
+  }
+
+  /* The app can report "done" a moment before it attaches the list of stem files: ask again, briefly. */
+  function isDoneWithoutStems(j) {
+    return !!j && j.status === 'done' && !j.error && !(Array.isArray(j.stems) && j.stems.length);
+  }
+
+  function stemFail(msg, ms) {
+    if (typeof HX.toast === 'function') HX.toast(msg, ms || 5500);
+    if (typeof HX.log === 'function') HX.log('err', 'separate_stems · ' + msg);
+    return null;
+  }
+
   async function runLiveSeparation(track, clip, mode, opts) {
-    const modeSpec = STEM_MODES[mode];
     const clipPath = String(clip.path || clip.sourcePath || clip.source || '').trim();
+    const flightKey = clipPath + '|' + mode;
+    if (liveJobsInFlight.has(flightKey)) {
+      if (typeof HX.toast === 'function') {
+        HX.toast('This clip is already being separated — the stem tracks appear when it finishes', 3600);
+      }
+      return null;
+    }
+    liveJobsInFlight.add(flightKey);
+    try {
+      return await runLiveSeparationJob(track, clip, mode, opts, clipPath);
+    } finally {
+      liveJobsInFlight.delete(flightKey);
+    }
+  }
+
+  async function runLiveSeparationJob(track, clip, mode, opts, clipPath) {
+    const modeSpec = STEM_MODES[mode];
     const sdir = currentSessionDir();
+    const startedInSession = sessionKey();
     const pollIntervalMs = (opts && Number(opts.pollIntervalMs) > 0) ? Number(opts.pollIntervalMs) : 500;
     const maxPolls = (opts && Number(opts.maxPolls) > 0) ? Number(opts.maxPolls) : 720;
 
@@ -401,48 +444,76 @@
     try {
       job = await HX.api.post('/api/daw/separate-stems', payload);
     } catch (e) {
-      const msg = (e && e.message) ? e.message : 'Stem separation request failed';
-      if (typeof HX.toast === 'function') HX.toast(msg, 5500);
-      if (typeof HX.log === 'function') HX.log('err', 'separate_stems · ' + msg);
-      return null;
+      return stemFail((e && e.message) ? e.message : 'Stem separation request failed');
     }
 
+    const jobId = job && job.job_id;
+    const statusUrl = '/api/daw/separate-stems/status?job_id=' + encodeURIComponent(String(jobId || ''));
     let polls = 0;
-    while (job && (job.status === 'queued' || job.status === 'running') && job.job_id && polls < maxPolls) {
+    let pollErrors = 0;
+    let emptyDonePolls = 0;
+    let lastPct = -1;
+    while (jobId && polls < maxPolls && (isPendingJob(job) || (isDoneWithoutStems(job) && emptyDonePolls < 4))) {
+      if (isDoneWithoutStems(job)) emptyDonePolls++;
       polls++;
-      await sleep(pollIntervalMs);
+      /* after a failed check, wait a little longer each time (up to 4 seconds) before asking again */
+      await sleep(pollErrors ? Math.min(4000, pollIntervalMs * Math.pow(2, pollErrors)) : pollIntervalMs);
+      let next = null;
+      let pollErr = null;
       try {
-        job = await HX.api.get('/api/daw/separate-stems/status?job_id=' + encodeURIComponent(job.job_id));
+        next = await HX.api.get(statusUrl);
       } catch (e) {
-        const msg = (e && e.message) ? e.message : 'Failed to poll stem separation status';
-        if (typeof HX.toast === 'function') HX.toast(msg, 5500);
-        if (typeof HX.log === 'function') HX.log('err', 'separate_stems · ' + msg);
-        return null;
+        pollErr = e || new Error('Failed to poll stem separation status');
       }
-      if (job && (job.status === 'queued' || job.status === 'running') && typeof HX.toast === 'function') {
+      if (pollErr || !next || typeof next !== 'object') {
+        /* One missed status check (a network blip, the computer waking from sleep, a slow reply) must not
+           throw away a separation that is still running and can take minutes: keep asking a few more times. */
+        const code = pollErr && pollErr.status;
+        if (code === 404 || code === 400) {
+          return stemFail('Stem separation was interrupted (the app no longer has this job). Run Separate Stems again.');
+        }
+        pollErrors++;
+        if (pollErrors >= MAX_POLL_ERRORS) {
+          return stemFail((pollErr && pollErr.message) ? pollErr.message : 'Failed to poll stem separation status');
+        }
+        if (typeof HX.log === 'function') {
+          HX.log('warn', 'separate_stems · status check failed (' + pollErrors + ' of ' + MAX_POLL_ERRORS + '), trying again');
+        }
+        continue;
+      }
+      pollErrors = 0;
+      job = next;
+      if (isPendingJob(job) && typeof HX.toast === 'function') {
         const pct = Math.max(0, Math.min(100, Math.round((Number(job.progress) || 0) * 100)));
-        HX.toast('Separating stems (' + modeSpec.label + ') · ' + pct + '%', 2500);
+        if (pct !== lastPct) {
+          lastPct = pct;
+          HX.toast('Separating stems (' + modeSpec.label + ') · ' + pct + '%', 2500);
+        }
       }
     }
 
-    if (!job || job.status === 'error') {
-      const errMsg = (job && job.error) || 'Stem separation failed';
-      if (typeof HX.toast === 'function') HX.toast(errMsg, 6000);
-      if (typeof HX.log === 'function') HX.log('err', 'separate_stems · ' + errMsg);
-      return null;
+    if (!job || typeof job !== 'object' || job.status === 'error' || (job.error && job.status !== 'done')) {
+      return stemFail((job && job.error) || 'Stem separation failed', 6000);
     }
 
     if (job.status !== 'done') {
-      const msg = 'Stem separation timed out before finishing';
-      if (typeof HX.toast === 'function') HX.toast(msg, 5500);
-      if (typeof HX.log === 'function') HX.log('err', 'separate_stems · ' + msg);
-      return null;
+      return stemFail(isPendingJob(job)
+        ? 'Stem separation timed out before finishing'
+        : 'Stem separation stopped without finishing. Run Separate Stems again.');
     }
 
-    const returnedStems = Array.isArray(job.stems) ? job.stems : [];
+    /* keep only stems that name a real file: a stem with no file would add an empty track */
+    const returnedStems = (Array.isArray(job.stems) ? job.stems : [])
+      .map(function (st) { return typeof st === 'string' ? { path: st } : st; })
+      .filter(function (st) { return !!st && typeof st === 'object' && String(st.path || '').trim() !== ''; });
     if (!returnedStems.length) {
       if (typeof HX.toast === 'function') HX.toast('Stem separation produced no audio files', 4500);
       return null;
+    }
+
+    /* A long job can finish after another song was opened: never add this song's stems to that one. */
+    if (sessionKey() !== startedInSession) {
+      return stemFail('Stems are ready, but a different song is open now. Reopen the first song and run Separate Stems again.', 6500);
     }
 
     const trackSpecs = returnedStems.map(function (st) {

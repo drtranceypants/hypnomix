@@ -772,7 +772,7 @@ html[data-emulator="logic"] .emu-logic-tool-pop .emu-tool-item {
 
 html[data-emulator="logic"] .emu-logic-tool-pop button:hover,
 html[data-emulator="logic"] .emu-logic-tool-pop .emu-tool-item:hover {
-  background: #2f7df6;
+  background: #1f6fe5;   /* macOS selection blue, darkened so white text reads at 4.7:1 */
   color: #ffffff;
 }
 

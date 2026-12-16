@@ -26,6 +26,15 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
+## What's new in v2.0.6
+
+`v2.0.6` is a massive speed, import-accuracy, layout-unification, and stability release across macOS 12.7.6 (Intel Monterey), Apple Silicon, and Windows 10/11 (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **Exact Ableton 12 Variable-Tempo Import & Parallel Time-Stretching:** multi-WarpMarker timing accuracy down to `<0.02 ms`, soloed tracks inside groups keep their bus & Master audible across Ableton/REAPER/Logic/DAWproject imports, and parallel `rubberband` stretching + skipping unused take-lane filler stretches cuts Intel Mac import time dramatically.
+- **Unified HypnoDAW Toolbar Across All 6 DAW Layout Modes:** Ableton, Logic, PT, GB, FL, and REAPER layouts now share one clean, deduplicated HypnoDAW topbar showing only what each layout's own bar lacks, with `More ▾` menu folders and working Theme/Zoom pickers at 1024×768–1440×900.
+- **0 FPS Idle CPU & Faster Intel Mac Performance:** paused all idle 60 fps canvas/meter/visualizer loops when stopped or hidden, cached Rosetta checks (`207 ms → 0.4 ms`), added server-side pre-stripped Safari 15 CSS (`0.02 ms`/req, zero FOUC), cut 80-track Mixer switches by `>2.4×`, and added RAM-aware stem-render caps on ≤8 GB Macs.
+- **macOS 12.7.6 / Safari 15.6 & UX Polish:** fixed transparent hover tooltips/popovers (`color-mix()` fallback across 109+ elements), fixed the floating AI Assistant minimizing cleanly on load, added native macOS & Windows `.ardour` double-click file opening, 24-hour Live Help mode, smooth import progress, actionable **Apply All** diagnostics, and 300+ bug fixes across Review, Remix Mode, Modular Rack, MIDI/MPE, Lua/JSFX DSP, and Studio tools.
+
 ## What's new in v2.0.5
 
 `v2.0.5` is a major cross-OS reliability, performance, and compatibility release across macOS 12.7.6 (Intel Monterey), Apple Silicon, and Windows 10/11 (see [CHANGELOG.md](CHANGELOG.md)):

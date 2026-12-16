@@ -1122,6 +1122,12 @@ def _write_json(path: Path, data: dict[str, Any]) -> None:
             pass
 
 
+MAX_ARRANGEMENT_BARS = 8000       # region-layout analysis compares every bar with every other: beyond this (over four
+                                  # hours at 120 bpm) a stray far-off region would ask for more memory than there is
+MAX_SCENE_BEAT = MAX_ARRANGEMENT_BARS * 4.0   # a scene start past this (or longer than MAX_SCENE_BARS) is a mistake
+MAX_SCENE_BARS = 1024             # one slice is held whole in memory: 1024 bars at 60 bpm is ~0.8 GB of stereo audio
+
+
 # ====================================================================== public API
 def detect_unique_scenes(
     session_path: str | Path | None = None,
@@ -1133,9 +1139,16 @@ def detect_unique_scenes(
 ) -> dict[str, Any]:
     """Unique song sections -> {scenes, arrangement_order, tempo, sample_rate, analyzed_audio, ...}.
     Audio analysis of the session when it can be read; else the arrangement payload (region layout)."""
-    max_scenes = max(2, min(16, int(max_scenes or 12)))
-    sp = Path(str(session_path)).expanduser() if session_path else None
-    if sp is not None and sp.is_file() and sp.suffix.lower() == ".ardour":
+    try:
+        max_scenes = max(2, min(16, int(max_scenes or 12)))
+    except (TypeError, ValueError, OverflowError):  # sent by the page: "abc" or Infinity is the default
+        max_scenes = 12
+    try:
+        sp = Path(str(session_path)).expanduser() if session_path else None
+        is_session = sp is not None and sp.is_file() and sp.suffix.lower() == ".ardour"
+    except (OSError, RuntimeError, ValueError):     # "~nobody/x", a name too long for the disk
+        sp, is_session = None, False
+    if is_session:
         if use_cache and proj is None:
             mf = _load_manifest(sp)
             try:
@@ -1219,21 +1232,34 @@ def slice_session_scenes(
     {ok, scenes, arrangement_order, clips:[{track_id, track_name, scene_index, slot, file, beats, bars, name,
     samples, sample_rate}], skipped, out_dir, tempo, sample_rate}."""
     import soundfile as sf
-    sp = Path(str(session_path)).expanduser()
-    if not sp.is_file() or sp.suffix.lower() != ".ardour":
+    try:                                             # "~nobody/x", a name too long for the disk: not a session
+        sp = Path(str(session_path)).expanduser()
+        is_session = sp.is_file() and sp.suffix.lower() == ".ardour"
+    except (OSError, RuntimeError, ValueError):
+        sp, is_session = Path(str(session_path)), False
+    if not is_session:
         return {"ok": False, "error": f"not a session file: {sp}"}
     out = Path(out_dir).expanduser() if out_dir else auto_dir(sp)
     key = _session_key(sp)
     custom = scenes is not None
     if not refresh and not custom and not out_dir:
         mf = _load_manifest(sp)
-        if mf and mf.get("key") == key and mf.get("max_scenes") == max_scenes and mf.get("clips") \
-                and all(Path(c["file"]).is_file() for c in mf["clips"]):
+        try:                                         # a damaged manifest is a cache miss (sliced again), never an error
+            fresh = bool(mf and mf.get("key") == key and mf.get("max_scenes") == max_scenes and mf.get("clips")
+                         and all(Path(c["file"]).is_file() for c in mf["clips"]))
+        except (KeyError, TypeError, ValueError, OSError):
+            fresh = False
+        if fresh:
             return {**{k: v for k, v in mf.items() if k != "key"}, "ok": True, "source": "cache"}
     t0 = time.time()
     proj = load_project(sp)
     sr = int(proj.sample_rate or sample_rate or 48000)
-    s_tempo = float(proj.tempo or tempo or 120.0)
+    try:
+        s_tempo = float(proj.tempo or tempo or 120.0)
+    except (TypeError, ValueError):
+        s_tempo = 120.0
+    if not (math.isfinite(s_tempo) and s_tempo > 0.0):     # a NaN tempo from the page would make every scene NaN
+        s_tempo = 120.0
     bpb = int(proj.beats_per_bar or 4)
     tracks = heard_audio_tracks(proj)
     det: dict[str, Any] = {}
@@ -1241,15 +1267,24 @@ def slice_session_scenes(
         det = detect_unique_scenes(sp, tempo=s_tempo, max_scenes=max_scenes, proj=proj, use_cache=False)
         scenes = det.get("scenes") or []
         arrangement_order = det.get("arrangement_order") or []
-    scenes = [dict(s) for s in (scenes or [])]
-    for i, s in enumerate(scenes):
-        s.setdefault("index", i)
-        bars = int(s.get("bars") or max(1, round((float(s["end"]) - float(s["start"])) / bpb)))
-        s["bars"] = bars
-        s["end"] = float(s["start"]) + bars * bpb
-        s["len"] = float(bars * bpb)
-        s.setdefault("name", f"Scene {i + 1}")
-        s.setdefault("label", f"{s['name']} ({bars}b)")
+    try:                                             # scenes sent by the page: checked before anything is written
+        scenes = [dict(s) for s in (scenes or [])]
+        for i, s in enumerate(scenes):
+            s.setdefault("index", i)
+            s["index"] = int(s["index"])
+            start = float(s["start"])
+            bars = int(s.get("bars") or max(1, round((float(s["end"]) - start) / bpb)))
+            if not (math.isfinite(start) and 0.0 <= start <= MAX_SCENE_BEAT and 1 <= bars <= MAX_SCENE_BARS
+                    and 0 <= s["index"] < 10000):
+                raise ValueError("out of range")
+            s["bars"] = bars
+            s["end"] = start + bars * bpb
+            s["len"] = float(bars * bpb)
+            s.setdefault("name", f"Scene {i + 1}")
+            s.setdefault("label", f"{s['name']} ({bars}b)")
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return {"ok": False, "error": "a scene needs a start and an end (or a number of bars) in beats",
+                "scenes": [], "arrangement_order": [], "clips": []}
     if not arrangement_order:
         arrangement_order = [{"step": i, "scene_index": i, "name": s["name"], "label": s["label"],
                               "start": s["start"], "end": s["end"], "bars": s["bars"]} for i, s in enumerate(scenes)]
@@ -1299,7 +1334,14 @@ def slice_session_scenes(
     clips, skipped, warn = [], [], []
     end_s = max(float(s["end"]) for s in scenes) * 60.0 / s_tempo
     for ti, t in enumerate(tracks):
-        y = render_track_channels(proj, t, sr, end_s, warn)
+        # only as far as this track has regions (cut_exact pads the rest with silence): a scene past the song's end
+        # used to render every track out to it, holding the whole length of silence in memory per track
+        try:
+            t_end = max((float(c.end) for c in t.clips if not getattr(c, "muted", False)), default=0.0)
+        except (TypeError, ValueError, AttributeError):
+            t_end = end_s
+        t_len = min(end_s, t_end + 1.0) if math.isfinite(t_end) else end_s
+        y = render_track_channels(proj, t, sr, max(t_len, 1.0 / sr), warn)
         for s, s0, n, d in plan:
             seg = cut_exact(y, s0, n)
             pk, rms = level_db(seg)
@@ -1416,11 +1458,19 @@ def _arrangement_tracks(sp: Path | None, tracks_payload, bpm: float) -> tuple[li
         for idx, t in enumerate(tracks_payload):
             if not isinstance(t, dict) or t.get("isMaster") or t.get("isReturn"):
                 continue
-            clips = [{"id": str(c.get("id", f"c_{idx}_{ci}")), "name": str(c.get("name", "")),
-                      "source_id": str(c.get("sourceId") or c.get("name") or ""),
-                      "start": float(c.get("start", 0.0)), "len": max(0.25, float(c.get("len", 4.0)))}
-                     for ci, c in enumerate(t.get("clips") or [])
-                     if isinstance(c, dict) and not c.get("muted") and not is_holding_region_name(c.get("name"))]
+            clips = []
+            for ci, c in enumerate(t.get("clips") if isinstance(t.get("clips"), list) else []):
+                if not isinstance(c, dict) or c.get("muted") or is_holding_region_name(c.get("name")):
+                    continue
+                try:                                 # sent by the page: one clip with an unusable number is left out
+                    c_start, c_len = float(c.get("start", 0.0)), max(0.25, float(c.get("len", 4.0)))
+                except (TypeError, ValueError):
+                    continue
+                if not (math.isfinite(c_start) and math.isfinite(c_len)):
+                    continue
+                clips.append({"id": str(c.get("id", f"c_{idx}_{ci}")), "name": str(c.get("name", "")),
+                              "source_id": str(c.get("sourceId") or c.get("name") or ""),
+                              "start": c_start, "len": c_len})
             if clips:
                 parsed.append({"id": str(t.get("id", idx)), "name": str(t.get("name", "")), "clips": clips})
     return parsed, bpm, sr
@@ -1429,13 +1479,25 @@ def _arrangement_tracks(sp: Path | None, tracks_payload, bpm: float) -> tuple[li
 def _detect_from_arrangement(sp: Path | None, tracks_payload, tempo, max_scenes: int) -> dict[str, Any]:
     """Region layout only: per-bar activity per track (region coverage) + a region identity hash, then the same
     segmentation / clustering / naming as the audio path."""
-    bpm = float(tempo or 120.0)
+    try:
+        bpm = float(tempo or 120.0)
+    except (TypeError, ValueError):
+        bpm = 120.0
+    if not (math.isfinite(bpm) and bpm > 0.0):
+        bpm = 120.0
     parsed, bpm, sr = _arrangement_tracks(sp, tracks_payload, bpm)
     empty = {"ok": True, "scenes": [], "arrangement_order": [], "tempo": bpm, "analyzed_audio": False,
              "source": "arrangement"}
+    # only regions inside the analysed span count: one that starts hours past the song (a stray or damaged region)
+    # used to size the bar-by-bar comparison, which grows with the square of the length
+    limit_beats = MAX_ARRANGEMENT_BARS * 4.0
+    for t in parsed:
+        t["clips"] = [c for c in t["clips"]
+                      if math.isfinite(c["start"]) and math.isfinite(c["len"]) and -limit_beats <= c["start"] < limit_beats]
+    parsed = [t for t in parsed if t["clips"]]
     if not parsed:
         return empty
-    max_end = max(c["start"] + c["len"] for t in parsed for c in t["clips"])
+    max_end = min(limit_beats, max(c["start"] + c["len"] for t in parsed for c in t["clips"]))
     nb = int(math.ceil(max_end / 4.0))
     if nb <= 0:
         return empty

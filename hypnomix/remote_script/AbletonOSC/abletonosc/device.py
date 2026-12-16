@@ -115,8 +115,10 @@ class DeviceHandler(AbletonOSCHandler):
                device_get_parameter_remove_value_listener(device, params)
 
             self.logger.info("Adding listener for %s %s, property: %s" % ('device parameter', str(params), 'value'))
-            device.parameters[params[2]].add_value_listener(property_changed_callback)
+            parameter = device.parameters[params[2]]
+            parameter.add_value_listener(property_changed_callback)
             self.listener_functions[listener_key] = property_changed_callback
+            self.listener_removers[listener_key] = lambda: parameter.remove_value_listener(property_changed_callback)
 
             property_changed_callback()
 
@@ -125,10 +127,15 @@ class DeviceHandler(AbletonOSCHandler):
             if listener_key in self.listener_functions:
                 self.logger.info("Removing listener for %s %s, property %s" % (self.class_identifier, str(params), 'value'))
                 listener_function = self.listener_functions[listener_key]
-                device.parameters[params[2]].remove_value_listener(listener_function)
+                try:
+                    device.parameters[params[2]].remove_value_listener(listener_function)
+                except Exception as e:  # hypnomix patch: already gone (the device was deleted): benign
+                    self.logger.info("Exception whilst removing listener (likely benign): %s" % e)
                 del self.listener_functions[listener_key]
+                self.listener_removers.pop(listener_key, None)
             else:
-                self.logger.warning("No listener function found for property: %s (%s)" % (prop, str(params)))
+                # hypnomix patch: this said `prop`, a name that does not exist here (a NameError on a second stop)
+                self.logger.warning("No listener function found for property: %s (%s)" % ('value', str(params)))
 
         def device_set_parameter_value(device, params: Tuple[Any] = ()):
             param_index, param_value = params[:2]

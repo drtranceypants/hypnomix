@@ -50,6 +50,7 @@ assignment, fade curve shapes and crossfades, MIDI note probability and controll
 and locators.
 """
 import argparse
+import concurrent.futures
 import errno
 import json
 import math
@@ -58,6 +59,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import uuid
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -1152,6 +1154,9 @@ class Sources:
         self.done = {}           # (path, rate) -> (names, seconds)
         self.used = set()
         self.next = {}
+        self._pre = {}           # (path, rate) -> ("ok", parked array file) | ("err", why): see prestretch()
+        self._pre_dir = None
+        self._pre_lock = threading.Lock()
 
     def _report(self, detail):
         if callable(self.progress):
@@ -1243,6 +1248,111 @@ class Sources:
         elif not fr:
             self.warn.append(f"{label}: decoded to the session's {self.sr} Hz (file to file, by ffmpeg)")
         return got
+
+    # ---- stretched copies made ahead, several at a time
+    @staticmethod
+    def _key(path, rate):
+        return (str(path), round(rate, 9))
+
+    def prestretch(self, wanted, workers=None):
+        """Make the stretched audio of every (path, rate) in `wanted` ahead of time, `workers` at once, and park each
+        result; add() then takes it instead of running Rubber Band itself. Only the Rubber Band work moves: add()
+        still names, writes and reports every file in the same order as without this, so a session comes out the
+        same. A pair that cannot be made ahead (a file add() would turn down, one too big for a single pass, no
+        room to park it) is left for add(); one whose stretch fails keeps its reason, which add() raises.
+        -> how many were made ahead."""
+        todo, seen = [], set()
+        for path, rate in wanted:
+            key = self._key(path, rate)
+            if key in seen or key in self._pre or key in self.done or abs(rate - 1.0) <= 1e-9:
+                continue
+            seen.add(key)
+            todo.append((key, path, rate))
+        workers = _stretch_workers() if workers is None else max(1, int(workers))
+        if len(todo) < 2 or workers < 2:
+            return 0                                            # nothing to win: add() does them one by one
+        made = 0
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(todo)),
+                                                     thread_name_prefix="hypnomix-stretch")
+        try:
+            futs = {pool.submit(self._prestretch_one, key, path, rate): (path, rate) for key, path, rate in todo}
+            for n, fut in enumerate(concurrent.futures.as_completed(futs), 1):
+                path, rate = futs[fut]
+                try:
+                    made += 1 if fut.result() else 0
+                except Exception:                               # add() meets the same file later and says why
+                    pass
+                self._report(f"Stretching audio {n}/{len(todo)}: {Path(path).name} ({1.0 / rate:.2f}×)…")
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+        return made
+
+    def _prestretch_one(self, key, path, rate):
+        """One (path, rate) for prestretch(), on a worker thread: the same audio into the same stretch() call as
+        _convert() makes, the result parked as a file. -> True when parked or when the stretch failed (kept)."""
+        if not Path(path).is_file() or audio_container(path) is None:
+            return False
+        try:
+            info = sf.info(str(path))
+        except Exception:
+            return False
+        if info.frames * info.channels > MAX_MEMORY_SAMPLES or self._unfit(path, rate, info, False):
+            return False
+        if self._no_room(2 * info.frames * info.channels * 4 / max(rate, 1e-3)):    # parked, then written
+            return False
+        y = sf.read(str(path), dtype="float32", always_2d=True)[0]
+        try:
+            y = stretch(y, info.samplerate, 1.0 / rate)
+        except StretchError as e:
+            with self._pre_lock:
+                self._pre[key] = ("err", str(e))
+            return True
+        with self._pre_lock:
+            if self._pre_dir is None:
+                self._pre_dir = Path(tempfile.mkdtemp(prefix="hypnomix-work-"))
+            f = self._pre_dir / f"{len(self._pre)}-{uuid.uuid4().hex}.npy"
+        try:
+            np.save(str(f), np.asarray(y, dtype=np.float32))
+        except OSError:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+            return False
+        with self._pre_lock:
+            self._pre[key] = ("ok", f)
+        return True
+
+    def _prestretched(self, path, rate, channels):
+        """The audio prestretch() parked for this file and speed (frames x channels), or None; StretchError when
+        its stretch failed there. A parked array is handed out once (add() keeps what it wrote from it)."""
+        key = self._key(path, rate)
+        with self._pre_lock:
+            got = self._pre.get(key)
+            if got is None:
+                return None
+            if got[0] == "err":
+                raise StretchError(got[1])
+            del self._pre[key]
+        try:
+            y = np.load(str(got[1]), allow_pickle=False)
+        except (OSError, ValueError):
+            y = None
+        try:
+            got[1].unlink()
+        except OSError:
+            pass
+        if y is None or y.ndim != 2 or y.shape[1] != channels:
+            return None
+        return y
+
+    def close(self):
+        """Remove what prestretch() parked and was not taken."""
+        with self._pre_lock:
+            d, self._pre_dir = self._pre_dir, None
+            self._pre.clear()
+        if d is not None:
+            shutil.rmtree(d, ignore_errors=True)
 
     def add(self, path, rate=1.0):
         """-> ([file names, one per channel], length in seconds) or None when the file can't be read."""
@@ -1369,7 +1479,16 @@ class Sources:
         elif info.samplerate != self.sr:
             self._report(f"Resampling {label}…")
         frames = 0
-        if stretchy and info.channels > 1 and info.frames * info.channels <= MAX_MEMORY_SAMPLES:
+        ahead = self._prestretched(path, rate, info.channels) if stretchy else None
+        if ahead is not None:                                   # made ahead by prestretch(): only written here
+            for ch, fn in enumerate(names):
+                yc = ahead[:, ch]
+                if info.samplerate != self.sr:
+                    yc = self._resample(yc, info.samplerate)
+                sf.write(str(self.dir / fn), yc, self.sr, subtype=subtype)
+                written.append(fn)
+                frames = len(yc)
+        elif stretchy and info.channels > 1 and info.frames * info.channels <= MAX_MEMORY_SAMPLES:
             y = np.empty((info.frames, info.channels), dtype=np.float32)
             n = 0
             with sf.SoundFile(str(path)) as src:
@@ -1439,6 +1558,18 @@ def _stretch_engine_flag():
     if env in ("3", "-3", "r3", "R3", "finer"):
         return "-3"
     return "-2" if (os.cpu_count() or 2) <= 4 else "-3"
+
+
+def _stretch_workers():
+    """How many stretches run at once when a set's stretched copies are made ahead: 2 on a computer of up to four
+    cores (an older MacBook Air), 3 up to seven, 4 from eight on; HYPNOMIX_STRETCH_WORKERS sets it (1 = one by one)."""
+    env = (os.environ.get("HYPNOMIX_STRETCH_WORKERS") or "").strip()
+    if env.isdigit() and int(env) >= 1:
+        return min(int(env), 16)
+    n = os.cpu_count() or 1
+    if n <= 1:
+        return 1
+    return 2 if n <= 4 else (3 if n < 8 else 4)
 
 
 def stretch(y, sr, k):
@@ -1735,6 +1866,108 @@ class Writer:
             value=f"{val:.12g}")
 
     # ---- regions
+    def _stretch_keys(self, tr, als_dir):
+        """(path, rate) of every clip of this audio track that audio_regions() will ask a stretched copy for, in
+        the clips' order (the same walk: a crossfade into a clip moves its start, and so its speed, a little)."""
+        prev_end, prev_fo_beats = None, 0.0
+        for c in tr.get("clips") or ():
+            s_beat, e_beat = _v(c, "./CurrentStart", float), _v(c, "./CurrentEnd", float)
+            if s_beat is None or e_beat is None:
+                continue
+            muted = _v(c, "./Disabled", _true, False)
+            path = clip_source(c, als_dir)
+            if path is None or not path.is_file():
+                if not muted:
+                    prev_end, prev_fo_beats = e_beat, 0.0
+                continue
+            pre_beats = (
+                prev_fo_beats
+                if (not muted and _v(c, "./Fades/CrossfadeInState", int, 0) != 0
+                    and prev_end is not None and abs(prev_end - s_beat) <= 1e-3 and prev_fo_beats > 0)
+                else 0.0
+            )
+            try:
+                rate = clip_pieces(c, self.tempo, pre_beats=pre_beats)[1]["rate"]
+            except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+                rate = 1.0                                      # audio_regions() meets it and says what is wrong
+            if math.isfinite(rate) and rate > 0 and abs(rate - 1.0) > 1e-6:
+                yield path, rate
+            if not muted:
+                prev_end, prev_fo_beats = e_beat, _v(c, "./Fades/FadeOutLength", float, 0.0)
+
+    def _stretch_ahead(self, tracks, srcs):
+        """Make the set's stretched copies before the tracks are written, a few at a time (Sources.prestretch):
+        on a set with many warped clips nearly all of an import is Rubber Band, one clip after another."""
+        als_dir = self.song["path"].parent
+        wanted = []
+        for tr in tracks:
+            if tr.get("kind") == "audio":
+                wanted.extend(self._stretch_keys(tr, als_dir))
+        if len(wanted) > 1:
+            self.at = "stretching warped audio"
+            srcs.prestretch(wanted)
+
+    def _filler_at_recorded_speed(self, clone, als_dir, main_keys):
+        """A warped clip placed as outside-loop filler would get a stretched copy of its own: minutes of Rubber
+        Band on a set with hundreds of unused takes, for material kept only for reference. Unless the song's own
+        clips need that very copy anyway (then it costs nothing), the clip is rewritten here to play the same stretch
+        of its file unwarped, at the speed it was recorded. -> seconds of the file it plays, or None when the clip
+        stays as it is."""
+        if not _v(clone, "./IsWarped", _true, False):
+            return None
+        path = clip_source(clone, als_dir)
+        try:
+            info = clip_pieces(clone, self.tempo)[1]
+        except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+            return None
+        rate, markers = info["rate"], info.get("warp_markers")
+        if not markers or len(markers) < 2 or not (math.isfinite(rate) and rate > 0) or abs(rate - 1.0) <= 1e-6:
+            return None
+        if path is not None and Sources._key(path, rate) in main_keys:
+            return None
+        s_b, e_b = _v(clone, "./CurrentStart", float), _v(clone, "./CurrentEnd", float)
+        ls, le = _v(clone, "./Loop/LoopStart", float, 0.0), _v(clone, "./Loop/LoopEnd", float, 0.0)
+        rel = _v(clone, "./Loop/StartRelative", float, 0.0)
+        loop_on = _v(clone, "./Loop/LoopOn", _true, False)
+        if s_b is None or e_b is None or e_b <= s_b:
+            return None
+        to_src = lambda b: warp_interp(markers, b)
+        pos, need, total, guard = ls + rel, e_b - s_b, 0.0, 0   # the same walk as clip_pieces(), in file seconds
+        while need > 1e-9 and guard < 10000:
+            guard += 1
+            stop = le if (loop_on and le > pos) else pos + need
+            take = min(need, stop - pos)
+            if take <= 1e-12:
+                break
+            total += to_src(pos + take) - to_src(pos)
+            need -= take
+            pos = ls if loop_on else pos + take
+        src0, loop0 = to_src(ls + rel), to_src(ls)
+        loop1 = to_src(le) if loop_on else src0 + total
+        if not (math.isfinite(total) and total > 0.02 and math.isfinite(src0) and loop0 <= src0 < loop1):
+            return None
+        if not loop_on:
+            loop0 = src0
+
+        def put(xpath, value):
+            parent = clone
+            for tag in xpath.split("/"):
+                node = parent.find(f"./{tag}")
+                parent = node if node is not None else ET.SubElement(parent, tag)
+            parent.set("Value", value)
+        put("IsWarped", "false")
+        put("Loop/LoopStart", f"{loop0:.9f}")
+        put("Loop/LoopEnd", f"{loop1:.9f}")
+        put("Loop/StartRelative", f"{src0 - loop0:.9f}")
+        for ev in clone.findall("./Envelopes/Envelopes/ClipEnvelope/Automation/Events/*"):
+            try:                                                # clip envelopes: from beats to seconds of the file
+                tm = float(ev.get("Time"))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(tm) and tm > LIVE_EARLY:
+                ev.set("Time", f"{to_src(tm):.9f}")
+        return total
+
     def audio_regions(self, tr, playlist, sources_el, regions_el, srcs):
         als_dir = self.song["path"].parent
         made = 0
@@ -2628,6 +2861,11 @@ class Writer:
                 return None
             return ("midi", tuple((round(n[0], 3), round(n[1], 3), int(n[2])) for n in ns[:64]))
 
+        main_keys = set()                                       # the stretched copies the song's own clips need
+        for tr in tracks:
+            if tr["kind"] == "audio":
+                main_keys.update(Sources._key(p_main, r_main) for p_main, r_main in self._stretch_keys(tr, als_dir))
+
         any_filler = False
         for tr in tracks:
             if tr["kind"] not in ("audio", "midi") or tr.get("el") is None:
@@ -2669,6 +2907,7 @@ class Writer:
 
             cursor = filler_start
             added_here = 0
+            unwarped_here = 0
             for kind_lbl, raw_c in candidates:
                 if added_here >= 64:
                     break
@@ -2716,12 +2955,21 @@ class Writer:
                 nm_node = clone.find("./Name")
                 if nm_node is not None and not (nm_node.get("Value") or "").strip():
                     nm_node.set("Value", kind_lbl)
+                if tr["kind"] == "audio":
+                    played_s = self._filler_at_recorded_speed(clone, als_dir, main_keys)
+                    if played_s is not None:                    # its length is now that of the audio it plays
+                        dur_b = max(0.25, min(_beats_for_seconds(cursor, played_s), 512.0))
+                        clone.find("./CurrentEnd").set("Value", f"{cursor + dur_b:.6f}")
+                        unwarped_here += 1
                 tr["clips"].append(clone)
                 cursor = math.ceil((cursor + dur_b + 0.25) / bar_q - 1e-9) * bar_q
                 added_here += 1
                 any_filler = True
             if added_here:
                 self.report["filler"].append(f"{tr['name']}: {added_here} outside-loop clip(s) placed from bar {int(filler_start // bar_q) + 1}")
+            if unwarped_here:
+                self.report["filler"].append(f"{tr['name']}: {unwarped_here} warped outside-loop clip(s) play at the "
+                                             f"speed they were recorded (no stretched copy is made for filler)")
 
         # Scan Samples/Recorded and Samples/Processed for unreferenced orphan audio recordings
         orphan_files = []
@@ -3248,6 +3496,7 @@ class Writer:
         try:
             return self._build_session(song, out, audio_dir, midi_dir, srcs, tmp_stem_dir)
         finally:
+            srcs.close()
             shutil.rmtree(tmp_stem_dir, ignore_errors=True)
 
     def _build_session(self, song, out, audio_dir, midi_dir, srcs, tmp_stem_dir):
@@ -3600,6 +3849,8 @@ class Writer:
             tr["rg_id"] = self.ids()
             for k in kids:
                 k["route_group"] = tr["ardour_name"]
+
+        self._stretch_ahead(tracks, srcs)
 
         # routes, in Live's order (master first)
         master["route_el"] = self.route(routes, master, "master", 0, None)

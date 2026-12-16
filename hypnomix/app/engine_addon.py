@@ -301,6 +301,24 @@ def _is_rosetta():
     return False
 
 
+_ROSETTA_LOCK = threading.Lock()
+_ROSETTA_SEEN = []                  # [the probe it was asked of, its answer]: empty until the first question
+
+
+def _is_rosetta_cached():
+    """_is_rosetta(), asked once per process: the answer cannot change while the app runs, and each question starts
+    two sysctl processes (platform_key() is asked several times for every /api/daw/state the DAW view polls). The
+    answer is kept for the probe it came from, so a replaced probe (a test's) is asked again."""
+    probe = _is_rosetta
+    with _ROSETTA_LOCK:
+        if _ROSETTA_SEEN and _ROSETTA_SEEN[0] is probe:
+            return _ROSETTA_SEEN[1]
+    got = bool(probe())
+    with _ROSETTA_LOCK:
+        _ROSETTA_SEEN[:] = [probe, got]
+    return got
+
+
 def _macos_major():
     """Major macOS version (e.g. 12 on Monterey, 13 on Ventura), or None when unavailable."""
     try:
@@ -322,7 +340,7 @@ def platform_key():
             # Apple-silicon engine kit targets macOS 13+; on macOS 12 Monterey fall back to the macOS 11+ Intel kit (Rosetta 2).
             return "darwin-x86_64" if (mac_maj is not None and mac_maj < 13) else "darwin-arm64"
         if m in ("x86_64", "amd64"):
-            if _is_rosetta():
+            if _is_rosetta_cached():
                 return "darwin-x86_64" if (mac_maj is not None and mac_maj < 13) else "darwin-arm64"
             return "darwin-x86_64"
         return ""

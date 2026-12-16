@@ -20,6 +20,10 @@
   const trackById = (id) => (HX.track ? HX.track(id) : allTracks().find((x) => x.id === id)) || null;
 
   const WINDOW_MS = 30000;
+  /* Hard limits so a note storm or a lost note-off can never grow the capture memory without end */
+  const MAX_BUFFER_NOTES = 4096;
+  const MAX_HELD_NOTES = 256;
+  const HELD_NOTE_MAX_MS = 10 * 60000;
   const MIN_OCTAVE = 0;   /* C0 = 12 */
   const MAX_OCTAVE = 7;   /* C7 = 96 */
   const DEFAULT_OCTAVE = 3; /* C3 = 48 */
@@ -160,6 +164,7 @@
   }
 
   async function applyDetectedTempo(bpm) {
+    if (bpm == null || !Number.isFinite(Number(bpm))) return false;   /* never write a NaN tempo to the session */
     const clean = clamp(Math.round(Number(bpm) * 10) / 10, 40, 240);
     const st = getS();
     if (!st || !st.session) return false;
@@ -208,8 +213,26 @@
   }
 
   function pruneBuffer(now) {
-    const cutoff = now - WINDOW_MS;
-    while (buffer.length && buffer[0].endMs < cutoff) buffer.shift();
+    const t = Number.isFinite(now) ? now : nowFn();
+    const cutoff = t - WINDOW_MS;
+    if (buffer.length) {
+      /* Notes are stored in the order they END, so one long note at the head used to shield every
+         older note behind it (and a record with a broken end time blocked pruning for good).
+         Check each record once instead of only the head. */
+      let kept = 0;
+      for (let i = 0; i < buffer.length; i++) {
+        const rec = buffer[i];
+        if (rec && rec.endMs >= cutoff) buffer[kept++] = rec;
+      }
+      buffer.length = kept;
+      if (buffer.length > MAX_BUFFER_NOTES) buffer.splice(0, buffer.length - MAX_BUFFER_NOTES);
+    }
+    if (extActive.size) {
+      /* A hardware note whose note-off never arrived (cable pulled, port closed) must not stay "held" for ever */
+      for (const [key, ev] of Array.from(extActive.entries())) {
+        if (!ev || !(t - ev.startMs <= HELD_NOTE_MAX_MS)) extActive.delete(key);
+      }
+    }
   }
 
   function basePitch() {
@@ -289,7 +312,10 @@
     const trackId = (opts && opts.trackId) || previewTrackId();
     const ev = { pitch, vel: velocity, startMs: now, trackId };
     active.set(k, ev);
-    firePreview(trackId, pitch, velocity);
+    try {
+      const preview = firePreview(trackId, pitch, velocity);
+      if (preview && typeof preview.catch === 'function') preview.catch(() => {});   /* a failed preview is not an unhandled rejection */
+    } catch (_) {}
     syncButtons();
     return ev;
   }
@@ -314,7 +340,8 @@
   }
 
   function setOctave(next) {
-    octave = clamp(Math.round(next), MIN_OCTAVE, MAX_OCTAVE);
+    if (!Number.isFinite(Number(next))) return octave;
+    octave = clamp(Math.round(Number(next)), MIN_OCTAVE, MAX_OCTAVE);
     syncButtons();
     if (HX.toast) HX.toast('MIDI Keyboard: C' + octave + ' (' + basePitch() + ') · vel ' + velocity, 1400);
     return octave;
@@ -325,7 +352,8 @@
   }
 
   function setVelocity(next) {
-    velocity = clamp(Math.round(next), MIN_VEL, MAX_VEL);
+    if (!Number.isFinite(Number(next))) return velocity;
+    velocity = clamp(Math.round(Number(next)), MIN_VEL, MAX_VEL);
     syncButtons();
     if (HX.toast) HX.toast('MIDI Keyboard: vel ' + velocity + ' · C' + octave, 1400);
     return velocity;
@@ -353,22 +381,26 @@
     const t = typeof now === 'number' ? now : nowFn();
     pruneBuffer(t);
     const out = buffer.slice();
-    for (const ev of active.values()) {
-      out.push({ pitch: ev.pitch, vel: ev.vel, startMs: ev.startMs, endMs: Math.max(t, ev.startMs + 30), trackId: ev.trackId });
-    }
-    for (const ev of extActive.values()) {
-      out.push({ pitch: ev.pitch, vel: ev.vel, startMs: ev.startMs, endMs: Math.max(t, ev.startMs + 30), trackId: ev.trackId });
-    }
+    /* A note still held is reported from no earlier than the start of the capture window: one that
+       has been down for minutes would otherwise become the capture's first note and stretch the
+       clip to its whole length. */
+    const windowStart = t - WINDOW_MS;
+    const pushHeld = (ev) => {
+      const startMs = Math.max(ev.startMs, windowStart);
+      out.push({ pitch: ev.pitch, vel: ev.vel, startMs, endMs: Math.max(t, startMs + 30), trackId: ev.trackId });
+    };
+    for (const ev of active.values()) pushHeld(ev);
+    for (const ev of extActive.values()) pushHeld(ev);
     out.sort((a, b) => a.startMs - b.startMs);
     return out;
   }
 
   function recordNote(ev) {
-    if (!ev || ev.pitch == null) return null;
+    if (!ev || ev.pitch == null || !Number.isFinite(Number(ev.pitch))) return null;
     const now = nowFn();
-    const startMs = typeof ev.startMs === 'number' ? ev.startMs : now;
-    const endMs = Math.max(typeof ev.endMs === 'number' ? ev.endMs : (startMs + 140), startMs + 30);
-    const velRaw = ev.vel != null ? Number(ev.vel) : DEFAULT_VEL;
+    const startMs = Number.isFinite(ev.startMs) ? ev.startMs : now;
+    const endMs = Math.max(Number.isFinite(ev.endMs) ? ev.endMs : (startMs + 140), startMs + 30);
+    const velRaw = ev.vel != null && Number.isFinite(Number(ev.vel)) ? Number(ev.vel) : DEFAULT_VEL;
     const vel = clamp(Math.round(velRaw <= 1 && velRaw > 0 ? velRaw * 127 : velRaw), 1, 127);
     const rec = {
       pitch: clamp(Math.round(Number(ev.pitch)), 0, 127),
@@ -384,26 +416,28 @@
   }
 
   function recordNoteOn(pitch, vel, opts) {
-    if (pitch == null) return null;
+    if (pitch == null || !Number.isFinite(Number(pitch))) return null;
     const p = clamp(Math.round(Number(pitch)), 0, 127);
-    const now = (opts && typeof opts.now === 'number') ? opts.now : nowFn();
+    const now = (opts && Number.isFinite(opts.now)) ? opts.now : nowFn();
     const key = String((opts && opts.key != null) ? opts.key : ('p:' + p));
-    const vRaw = vel != null ? Number(vel) : DEFAULT_VEL;
+    const vRaw = vel != null && Number.isFinite(Number(vel)) ? Number(vel) : DEFAULT_VEL;
     const v = clamp(Math.round(vRaw <= 1 && vRaw > 0 ? vRaw * 127 : vRaw), 1, 127);
     pruneBuffer(now);
     const ev = { pitch: p, vel: v, startMs: now, trackId: (opts && opts.trackId) || previewTrackId() };
+    extActive.delete(key);   /* re-inserting keeps the map in oldest-first order */
     extActive.set(key, ev);
+    while (extActive.size > MAX_HELD_NOTES) extActive.delete(extActive.keys().next().value);
     syncButtons();
     return ev;
   }
 
   function recordNoteOff(pitch, opts) {
-    const p = pitch != null ? clamp(Math.round(Number(pitch)), 0, 127) : null;
+    const p = pitch != null && Number.isFinite(Number(pitch)) ? clamp(Math.round(Number(pitch)), 0, 127) : null;
     const key = String((opts && opts.key != null) ? opts.key : (p != null ? ('p:' + p) : ''));
     const ev = extActive.get(key);
     if (!ev) return null;
     extActive.delete(key);
-    const now = (opts && typeof opts.now === 'number') ? opts.now : nowFn();
+    const now = (opts && Number.isFinite(opts.now)) ? opts.now : nowFn();
     return recordNote({
       pitch: ev.pitch,
       vel: ev.vel,
@@ -487,8 +521,31 @@
   };
 
   /* ── Capture MIDI: convert rolling buffer + engine hardware capture ring -> new MIDI clip at playhead ── */
-  async function captureMidi(opts) {
-    const now = (opts && typeof opts.now === 'number') ? opts.now : nowFn();
+  /* One capture at a time: a double click (or the button plus a Push/shortcut press) used to run two
+     captures over the same notes and leave two clips. A second call now gets the first one's result. */
+  let captureInFlight = null;
+  function captureMidi(opts) {
+    if (captureInFlight) return captureInFlight;
+    const run = runCaptureMidi(opts);
+    captureInFlight = run;
+    const done = () => { if (captureInFlight === run) captureInFlight = null; };
+    run.then(done, done);
+    return run;
+  }
+
+  /* quarter-note beats in one bar of the session's time signature (4 in 4/4, 3 in 6/8, 3.5 in 7/8) */
+  function beatsPerBar() {
+    const st = getS();
+    const sess = (st && st.session) || {};
+    const sig = sess.meter || sess.sig || sess.timeSig;
+    const num = Array.isArray(sig) ? Number(sig[0]) : NaN;
+    const den = Array.isArray(sig) ? Number(sig[1]) : NaN;
+    const bpb = (num * 4) / den;
+    return Number.isFinite(bpb) && bpb > 0 ? bpb : 4;
+  }
+
+  async function runCaptureMidi(opts) {
+    const now = (opts && Number.isFinite(opts.now)) ? opts.now : nowFn();
     const autoCreate = !!(opts && opts.autoCreateMidiTrack);
     let t = selectedMidiTrack(opts && opts.trackId);
     const events = getBuffer(now);
@@ -575,7 +632,8 @@
 
     const st = getS();
     const tr = HX.T;
-    let tempo = (opts && opts.tempo) || (st && st.session && st.session.tempo) || 120;
+    let tempo = Number((opts && opts.tempo) || (st && st.session && st.session.tempo) || 120);
+    if (!Number.isFinite(tempo) || tempo <= 0) tempo = 120;   /* a broken tempo would turn every note time into NaN */
     const emptyUnplayed = isEmptyUnplayedSet();
     const detectedTempo = (emptyUnplayed && !(opts && opts.autoTempo === false)) ? detectTempo(events) : null;
     const tempoDiffers = !!(detectedTempo && detectedTempo.onsetCount >= 4 && detectedTempo.confidence >= 0.5 && Math.abs(detectedTempo.bpm - tempo) >= 2);
@@ -604,10 +662,13 @@
       };
     });
 
-    const playhead = (opts && typeof opts.playhead === 'number')
+    let playhead = (opts && typeof opts.playhead === 'number')
       ? opts.playhead
       : (HX.pos ? HX.pos() : ((tr && (tr.playing ? tr.anchorBeat : tr.stopBeat)) || 0));
-    const clipLen = Math.max(4, Math.ceil(maxEndBeat / 4) * 4);
+    if (!Number.isFinite(playhead)) playhead = 0;
+    /* whole bars of the session's own time signature (was always 4 beats, wrong in 3/4, 6/8, 7/8 ...) */
+    const bpb = beatsPerBar();
+    const clipLen = round4(Math.max(bpb, Math.ceil(maxEndBeat / bpb - 1e-9) * bpb));
     const clip = {
       id: 'cap-clip-' + (++clipSeq),
       name: 'Captured MIDI',
@@ -653,7 +714,12 @@
   /* ── Keyboard listeners (capture phase so active QWERTY piano preempts single-key DAW shortcuts) ── */
   function handleKeyDown(e) {
     if (!enabled) return false;
-    if (e.metaKey || e.ctrlKey || e.altKey) return false;
+    if (e.metaKey || e.ctrlKey || e.altKey) {
+      /* macOS never sends the key-up of a letter that is let go while Cmd is down, and Option
+         changes which character the key-up names: let held notes go as soon as a modifier joins in */
+      if (active.size) releaseAll();
+      return false;
+    }
     if (isBlockedByUi(e.target)) return false;
     const k = String(e.key || '').toLowerCase();
 
@@ -716,10 +782,22 @@
     if (btnCapTop && btnCapTop !== btnCap) btnCapTop.classList.toggle('has-notes', hasNotes);
   }
 
+  let statusPollBusy = false;
   function startStatusPolling() {
     if (statusPollTimer || typeof setInterval !== 'function') return;
     statusPollTimer = setInterval(() => {
-      if (hasEngineTool('midi_capture_status')) pollEngineStatus().catch(() => {});
+      /* nothing to show while the window is hidden, and never stack a new poll on one still waiting */
+      if (typeof document !== 'undefined' && document && document.hidden) return;
+      if (buffer.length || extActive.size) {
+        /* notes older than the capture window no longer keep the Capture button lit */
+        const before = buffer.length + extActive.size;
+        pruneBuffer(nowFn());
+        if (buffer.length + extActive.size !== before) syncButtons();
+      }
+      if (statusPollBusy || !hasEngineTool('midi_capture_status')) return;
+      statusPollBusy = true;
+      const done = () => { statusPollBusy = false; };
+      pollEngineStatus().then(done, done);
     }, 1500);
     if (statusPollTimer && typeof statusPollTimer.unref === 'function') statusPollTimer.unref();
   }
@@ -751,6 +829,11 @@
     document.addEventListener('keydown', handleKeyDown, true);
     document.addEventListener('keyup', handleKeyUp, true);
     if (typeof window !== 'undefined') window.addEventListener('blur', () => releaseAll());
+    /* a key let go while the tab is hidden or the page is leaving never reports its key-up either */
+    document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', () => releaseAll());
+    }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
     else mount();
   }

@@ -13,18 +13,53 @@
     return 'hx_mix_notes_' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '_');
   }
 
+  /* A note list read back from storage may be damaged (hand-edited, cut short, written by an older build):
+     keep only well-formed notes so one bad entry can never stop the drawer from opening. */
+  function cleanItems(list) {
+    const out = [];
+    const seen = new Set();
+    (Array.isArray(list) ? list : []).forEach((it, i) => {
+      if (!it || typeof it !== 'object') return;
+      const text = String(it.text == null ? '' : it.text).trim().slice(0, 240);
+      if (!text) return;
+      let id = (typeof it.id === 'string' || typeof it.id === 'number') && String(it.id) ? String(it.id) : 'mn_restored_' + i;
+      while (seen.has(id)) id += '_';
+      seen.add(id);
+      const beat = Number(it.beat);
+      out.push({ id, text, beat: Number.isFinite(beat) && beat > 0 ? beat : 0, done: !!it.done });
+    });
+    return out;
+  }
+
+  function cleanTrackNotes(obj) {
+    const out = {};
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+    Object.keys(obj).forEach((k) => {
+      if (typeof obj[k] === 'string') out[k] = obj[k];
+      else if (typeof obj[k] === 'number') out[k] = String(obj[k]);
+    });
+    return out;
+  }
+
   function loadStore() {
     try {
       const raw = localStorage.getItem(storageKey());
       const parsed = raw ? JSON.parse(raw) : null;
       if (parsed && typeof parsed === 'object') {
-        return {
-          items: Array.isArray(parsed.items) ? parsed.items : [],
-          trackNotes: parsed.trackNotes && typeof parsed.trackNotes === 'object' ? parsed.trackNotes : {},
-        };
+        return { items: cleanItems(parsed.items), trackNotes: cleanTrackNotes(parsed.trackNotes) };
       }
     } catch (_) {}
     return { items: [], trackNotes: {} };
+  }
+
+  /* Every change reads the stored notes again, changes them and writes them back. A drawer that is open holds
+     an older copy: writing that copy back would undo notepad text typed since, or put one session's notes into
+     another after the session changed. */
+  function updateStore(fn) {
+    const store = loadStore();
+    fn(store);
+    saveStore(store);
+    return store;
   }
 
   function saveStore(data) {
@@ -32,15 +67,26 @@
   }
 
   function currentBeat() {
-    const t = HX.S && HX.S.transport;
-    return (t && Number.isFinite(t.beat)) ? Math.max(0, t.beat) : 0;
+    let b = NaN;
+    if (typeof HX.pos === 'function') {
+      try { b = Number(HX.pos()); } catch (_) { b = NaN; }
+    }
+    if (!Number.isFinite(b)) {
+      const T = HX.T;
+      if (T && Number.isFinite(T.stopBeat)) b = T.stopBeat;
+      else if (HX.S && HX.S.transport && Number.isFinite(HX.S.transport.beat)) b = HX.S.transport.beat;
+    }
+    return Number.isFinite(b) ? Math.max(0, b) : 0;
   }
 
   function fmtBeatTime(beat) {
-    const bpm = (HX.S && HX.S.session && (HX.S.session.tempo || HX.S.session.bpm)) || 120;
-    const sec = (beat * 60) / bpm;
-    const m = Math.floor(sec / 60);
-    const s = (sec % 60).toFixed(1).padStart(4, '0');
+    const rawBpm = Number(HX.S && HX.S.session && (HX.S.session.tempo || HX.S.session.bpm));
+    const bpm = Number.isFinite(rawBpm) && rawBpm > 0 ? rawBpm : 120;
+    const b = Number(beat);
+    /* whole tenths first: 59.96 s reads 1:00.0, not 0:60.0 */
+    const tenths = Math.round(((Number.isFinite(b) && b > 0 ? b : 0) * 60 / bpm) * 10);
+    const m = Math.floor(tenths / 600);
+    const s = ((tenths % 600) / 10).toFixed(1).padStart(4, '0');
     return `${m}:${s}`;
   }
 
@@ -53,12 +99,10 @@
   function addNote(text, beatOverride) {
     const clean = String(text || '').trim().slice(0, 240);
     if (!clean) return null;
-    const store = loadStore();
-    const beat = Number.isFinite(beatOverride) ? beatOverride : currentBeat();
+    const beat = Number.isFinite(beatOverride) ? Math.max(0, beatOverride) : currentBeat();
     const item = { id: 'mn_' + Date.now() + '_' + Math.floor(Math.random() * 999), text: clean, beat: +beat.toFixed(3), done: false };
-    store.items.push(item);
-    saveStore(store);
-    if (drawer && !drawer.hidden) render();
+    updateStore((store) => { store.items.push(item); });
+    if (drawer && !drawer.hidden) render({ clearDraft: true, focusInput: true });
     return item;
   }
 
@@ -81,8 +125,15 @@
     return drawer;
   }
 
-  function render() {
+  function render(opts) {
     const d = ensureDrawer();
+    const o = opts || {};
+    /* drawing again must not throw away a half-typed note or move the keyboard focus out of the drawer */
+    const oldInp = d.querySelector('#hxNotesInput');
+    const draft = (!o.clearDraft && oldInp) ? oldInp.value : '';
+    const ae = document.activeElement;
+    const focusKey = (ae && d.contains(ae)) ? (ae.getAttribute('data-fk') || ae.id || '') : '';
+    const caret = (ae && focusKey && typeof ae.selectionStart === 'number') ? [ae.selectionStart, ae.selectionEnd] : null;
     const store = loadStore();
     const tr = selectedTrack();
     const trKey = tr ? String(tr.id || tr.name) : '_session';
@@ -99,12 +150,14 @@
       placeholder: `Add note at ${fmtBeatTime(currentBeat())} (e.g. De-ess chorus vocal)…`,
       'aria-label': 'New timestamped mix note',
       onkeydown: (e) => {
-        if (e.key === 'Enter') {
+        /* Enter that confirms an input-method composition (Japanese, Chinese, Korean…) is not "add the note" */
+        if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
           e.preventDefault();
           addNote(inp.value);
         }
       },
     });
+    if (draft) inp.value = draft;
     const addBtn = h('button.hx-notes-btn.is-primary', {
       id: 'hxNotesAddBtn',
       type: 'button',
@@ -118,18 +171,19 @@
               type: 'checkbox',
               checked: !!it.done,
               'aria-label': 'Mark note done',
+              'data-fk': 'chk:' + it.id,
               onchange: (e) => {
-                it.done = !!e.target.checked;
-                saveStore(store);
+                const done = !!e.target.checked;
+                updateStore((cur) => { cur.items.forEach((x) => { if (x.id === it.id) x.done = done; }); });
                 render();
               },
             });
             const delBtn = h('button.hx-notes-btn', {
               type: 'button',
               'aria-label': 'Delete note',
+              'data-fk': 'del:' + it.id,
               onclick: () => {
-                store.items = store.items.filter((x) => x.id !== it.id);
-                saveStore(store);
+                updateStore((cur) => { cur.items = cur.items.filter((x) => x.id !== it.id); });
                 render();
               },
             }, '×');
@@ -138,6 +192,7 @@
               h('button.hx-notes-time', {
                 type: 'button',
                 title: 'Jump playhead to ' + fmtBeatTime(it.beat),
+                'data-fk': 'time:' + it.id,
                 onclick: () => jumpToBeat(it.beat),
               }, fmtBeatTime(it.beat)),
               h('span.hx-notes-txt', null, it.text),
@@ -169,11 +224,28 @@
         pad,
       ),
     );
+
+    let focusEl = null;
+    if (o.focusInput) focusEl = inp;
+    else if (focusKey) {
+      focusEl = Array.from(d.querySelectorAll('[data-fk], [id]')).find((n) => (n.getAttribute('data-fk') || n.id) === focusKey) || null;
+      /* the note that had the focus was deleted: stay in the drawer */
+      if (!focusEl && /^(chk|del|time):/.test(focusKey)) focusEl = inp;
+    }
+    if (focusEl && typeof focusEl.focus === 'function') {
+      try {
+        focusEl.focus();
+        if (caret && !o.focusInput && typeof focusEl.setSelectionRange === 'function' && /^(INPUT|TEXTAREA)$/.test(focusEl.tagName) && focusEl.type !== 'checkbox') {
+          focusEl.setSelectionRange(caret[0], caret[1]);
+        }
+      } catch (_) {}
+    }
   }
 
   function open() {
     const d = ensureDrawer();
     d.hidden = false;
+    shownKey = storageKey();
     render();
   }
 
@@ -190,8 +262,15 @@
     return !!document.querySelector('.overlay:not([hidden]), .hx-ss-overlay:not([hidden]), #cmdPaletteOverlay:not([hidden])');
   }
 
+  let shownKey = '';
   if (HX.on) {
     HX.on('select', () => { if (drawer && !drawer.hidden) render(); });
+    /* another session was opened while the drawer is showing: show that session's notes, not the last one's */
+    HX.on('session', () => {
+      if (!drawer || drawer.hidden) return;
+      const key = storageKey();
+      if (key !== shownKey) { shownKey = key; render({ clearDraft: true }); }
+    });
   }
 
   document.addEventListener('keydown', (e) => {

@@ -672,7 +672,7 @@
         const obj = typeof raw === 'string'
           ? Object.assign({ name: raw }, (enrich && enrich[raw]) || { cat: catId, type: 'Built-in', sub: 'Built-in' })
           : Object.assign({}, raw);
-        if (Array.isArray(obj.presetParams)) obj.presetParams = obj.presetParams.map((p) => p.slice());
+        if (Array.isArray(obj.presetParams)) obj.presetParams = obj.presetParams.map((p) => (Array.isArray(p) ? p.slice() : p));
         const key = normKey(obj);
         if (!key || byKey.has(key)) return;
         byKey.set(key, obj);
@@ -692,7 +692,7 @@
           return;
         }
         const clone = Object.assign({}, entry);
-        if (Array.isArray(entry.presetParams)) clone.presetParams = entry.presetParams.map((p) => p.slice());
+        if (Array.isArray(entry.presetParams)) clone.presetParams = entry.presetParams.map((p) => (Array.isArray(p) ? p.slice() : p));
         byKey.set(key, clone);
         out.push(clone);
       });
@@ -702,7 +702,7 @@
 
     if (Array.isArray(B.cats)) {
       B.cats.forEach((c) => {
-        if (Array.isArray(B.items[c.id])) c.n = B.items[c.id].length;
+        if (c && Array.isArray(B.items[c.id])) c.n = B.items[c.id].length;
       });
     }
   }
@@ -712,10 +712,12 @@
     if (!L || typeof L.browserActivate !== 'function' || L._fossPresetWrapped) return;
     const origActivate = L.browserActivate;
     L.browserActivate = function (cat, it) {
-      if (it && typeof it === 'object' && (it.pluginName || it.uniqueId) && Array.isArray(it.presetParams) && HX.mcp && HX.mcp.connected && L.plugins) {
-        const p = (it.pluginName && L.pluginByName(it.pluginName))
-          || (it.uniqueId && L.plugins.find((x) => x.uniqueId === it.uniqueId))
-          || (it.pluginId && L.plugins.find((x) => x.pluginId === it.pluginId));
+      if (it && typeof it === 'object' && (it.pluginName || it.uniqueId) && Array.isArray(it.presetParams) && HX.mcp && HX.mcp.connected && Array.isArray(L.plugins) && typeof L.addPlugin === 'function') {
+        /* an engine build without pluginByName (or a plug-in list with empty slots) falls back to the normal load
+           instead of throwing out of the Browser's double-click */
+        const p = (it.pluginName && typeof L.pluginByName === 'function' && L.pluginByName(it.pluginName))
+          || (it.uniqueId && L.plugins.find((x) => x && x.uniqueId === it.uniqueId))
+          || (it.pluginId && L.plugins.find((x) => x && x.pluginId === it.pluginId));
         const t = HX.track && HX.S && HX.S.ui ? HX.track(HX.S.ui.trackId) : null;
         if (p && t && t.real) {
           Promise.resolve(L.addPlugin(t, p)).then(async () => {
@@ -723,7 +725,7 @@
             const pidx = dev ? dev.index : null;
             if (pidx == null) return;
             for (const pair of it.presetParams) {
-              if (!Array.isArray(pair) || pair.length < 2) continue;
+              if (!Array.isArray(pair) || pair.length < 2 || !Number.isFinite(Number(pair[0])) || !Number.isFinite(Number(pair[1]))) continue;
               try {
                 await HX.mcp.call('plugin_set_parameter_by_index_value', {
                   id: t.id, pluginIndex: pidx, parameterIndex: pair[0], value: pair[1],

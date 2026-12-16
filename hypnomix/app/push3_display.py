@@ -524,7 +524,9 @@ class Push3DisplayDriver:
         self._hotplug_interval_s = max(0.25, float(hotplug_interval_s))
         self._keepalive_interval_s = max(1.0 / 60.0, float(keepalive_interval_s))
         self._lock = threading.RLock()
-        self._io_lock = threading.Lock()
+        # Re-entrant: push_now() holds it when a failed write disconnects. connect()/disconnect() take it FIRST (then
+        # _lock), the same order as push_now(), so the USB handle is never opened or closed under a running transfer.
+        self._io_lock = threading.RLock()
         self._stats = DisplayStats(
             target_fps=self._target_fps,
             backend=getattr(self._transport, "backend_name", "custom"),
@@ -572,7 +574,7 @@ class Push3DisplayDriver:
 
     def connect(self) -> bool:
         """Attempt to claim Push 3 (or Push 2) USB display interface 0."""
-        with self._lock:
+        with self._io_lock, self._lock:
             if self._transport.is_open and self._device_info is not None:
                 return True
             self._stats.hotplug_scans += 1
@@ -601,7 +603,9 @@ class Push3DisplayDriver:
             return False
 
     def disconnect(self) -> None:
-        with self._lock:
+        # _io_lock first: closing the libusb handle while the display thread is inside libusb_bulk_transfer on it
+        # (stop() from another thread, a request) would free it under a running transfer and crash the app natively.
+        with self._io_lock, self._lock:
             self._transport.close()
             self._device_info = None
             self._stats.connected = False
@@ -723,7 +727,7 @@ class Push3DisplayDriver:
         self._stop_event.set()
         self._frame_event.set()
         t = self._worker_thread
-        if t is not None and t.is_alive():
+        if t is not None and t.is_alive() and t is not threading.current_thread():   # stop() from a status callback
             t.join(timeout=1.5)
         self._worker_thread = None
         self.disconnect()

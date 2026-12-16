@@ -110,7 +110,7 @@
 
   /* ── Quantization & Normalizers ── */
   L.quantizeToBeats = function (q, beatsPerBar) {
-    const bpb = beatsPerBar > 0 ? beatsPerBar : 4;
+    const bpb = Number.isFinite(beatsPerBar) && beatsPerBar > 0 ? beatsPerBar : 4;   // Infinity/NaN meters fall back to 4/4
     const map = { none: 0, '8bars': bpb * 8, '4bars': bpb * 4, '2bars': bpb * 2, bar: bpb, half: bpb / 2, beat: 1, eighth: 0.5, sixteenth: 0.25, thirtysecond: 0.125 };
     return Object.prototype.hasOwnProperty.call(map, q) ? map[q] : bpb;
   };
@@ -149,9 +149,9 @@
   };
 
   L.followDurationBeats = function (follow, clipBeats, beatsPerBar) {
-    const bpb = beatsPerBar > 0 ? beatsPerBar : 4;
+    const bpb = Number.isFinite(beatsPerBar) && beatsPerBar > 0 ? beatsPerBar : 4;
     if (!follow) return bpb;
-    if (follow.linked) return Math.max(0.25, (clipBeats > 0 ? clipBeats : bpb) * Math.max(1, Math.round(Number(follow.multiplier) || 1)));
+    if (follow.linked) return Math.max(0.25, (Number.isFinite(clipBeats) && clipBeats > 0 ? clipBeats : bpb) * Math.max(1, Math.round(Number(follow.multiplier) || 1)));
     return Math.max(0.25, (Math.max(0, Number(follow.bars) || 0) * bpb) + Math.max(0, Number(follow.beats) || 0) + Math.max(0, Number(follow.sixteenths) || 0) * 0.25);
   };
 

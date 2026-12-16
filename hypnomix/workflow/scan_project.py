@@ -140,6 +140,45 @@ def track_signature(t, length):
     return h.hexdigest()
 
 
+def _ram_gb():
+    """This computer's memory in GB, or None when it cannot be told (then nothing is capped)."""
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2 ** 30
+    except (AttributeError, ValueError, OSError):
+        pass
+    try:                                     # Windows
+        import ctypes
+
+        class _MS(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        ms = _MS()
+        ms.dwLength = ctypes.sizeof(_MS)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+            return ms.ullTotalPhys / 2 ** 30
+    except Exception:
+        pass
+    return None
+
+
+def render_jobs(want=4):
+    """How many tracks are rendered side by side: what was asked, but never more than the cores, and at most two on a
+    computer with 8 GB or less (each render holds a whole track in memory, and a long song on four threads at
+    once is what pushes a small Mac into swap)."""
+    try:
+        n = max(1, int(want or 1))
+    except (TypeError, ValueError):
+        n = 1
+    n = min(n, max(1, os.cpu_count() or 1))
+    gb = _ram_gb()
+    if gb is not None and gb <= 8.5:
+        n = min(n, 2)
+    return n
+
+
 class Renders:
     """Each heard audio track rendered once (float WAV), plus a rough stereo mix for key and tuning.
     Per-track renders are cached individually by `track_signature` so rescans after small edits only
@@ -224,7 +263,10 @@ class Renders:
             pass
         return None
 
-    def build(self, jobs=4):
+    def build(self, jobs=4, only=None):
+        """Render every heard audio track (or, with `only`, just the tracks of those names: a re-check after a fix
+        needs only the tracks the fix touched). The cache stamps still cover every track, so a later full build
+        keeps the renders that are still right."""
         self.dir.mkdir(parents=True, exist_ok=True)
         tracks = [t for t in self.p.audio_tracks() if any(c.kind == "audio" for c in t.clips)]
         L = self.p.end()
@@ -245,7 +287,10 @@ class Renders:
             return t, out
 
         uniq, seen = [], set()               # same-named tracks share one render file: write it once, never from
+        wanted = None if only is None else set(only)
         for t in tracks:                     # two threads at the same time (Windows refuses the second rename)
+            if wanted is not None and t.name not in wanted:
+                continue
             if t.safe_name not in seen:
                 seen.add(t.safe_name)
                 uniq.append(t)
@@ -1307,7 +1352,7 @@ def run(a, path, od, groups):
     early = []                                 # a step before the groups that failed: told once, in the first group's notes
     if {"names", "clips", "timing", "vocals", "devices", "stems"} & set(groups):
         try:
-            R.build(a.jobs)
+            R.build(render_jobs(getattr(a, "jobs", 4)))
             print(f"  rendered {len(R.files)} tracks → {R.dir}")
         except Exception:
             early.append(SC.check_failed(od, "rendering the tracks", traceback.format_exc(), "so the checks that need "

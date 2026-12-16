@@ -177,22 +177,46 @@ def count(model, provider, inp=0, out=0, cw=0, cr=0):
 
 
 # ---------------------------------------------------------------- settings (the key stays on this computer)
+CONF_LOCK = threading.RLock()            # two saves at once (two tabs, Setup and the Assistant) never share a temp file
+
+
 def load_conf():
+    """The saved settings as a dict whose "keys", "models" and "base_urls" are dicts: a file that holds something else
+    (cut off, edited by hand) reads as the defaults instead of breaking every request that reads it."""
     try:
-        return json.loads(CONF.read_text(encoding="utf-8"))
+        c = json.loads(CONF.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        c = None
+    if not isinstance(c, dict):
         return {"provider": "anthropic", "models": {}, "base_urls": {}, "keys": {}}
+    for k in ("models", "base_urls", "keys"):
+        if not isinstance(c.get(k), dict):
+            c[k] = {}
+    if not isinstance(c.get("provider"), str):
+        c["provider"] = "anthropic"
+    return c
 
 
 def save_conf(c):
-    CONF.parent.mkdir(parents=True, exist_ok=True)
-    tmp = CONF.with_suffix(".tmp")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(c, fh, indent=1)
-    from hypnomix.core.atomic import replace as atomic_replace
-    atomic_replace(tmp, CONF)
-    os.chmod(CONF, 0o600)
+    """Mode 0600 from the first byte, whole or not at all. The temporary file holds the keys too: it never stays behind."""
+    with CONF_LOCK:
+        CONF.parent.mkdir(parents=True, exist_ok=True)
+        tmp = CONF.with_name(f".{CONF.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(c, fh, indent=1)
+            from hypnomix.core.atomic import replace as atomic_replace
+            atomic_replace(tmp, CONF)
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        try:
+            os.chmod(CONF, 0o600)
+        except OSError:
+            pass
 
 
 # Values Setup stores where a service on this computer wants "a key" but checks none (LM Studio): not secrets, so they are
@@ -360,6 +384,9 @@ def active(provider=None):
     return p, d, model, base, key
 
 
+MODELS_TIMEOUT = 30.0                    # seconds: listing a provider's models
+
+
 def list_models(provider=None):
     p, d, model, base, key = active(provider)
     if p == "cli":
@@ -370,10 +397,12 @@ def list_models(provider=None):
         raise ValueError(f"Save {'an' if d['label'][:1].lower() in 'aeiou' else 'a'} {d['label']} key first.")
     if d["kind"] == "anthropic":
         import anthropic
-        ids = [m.id for m in anthropic.Anthropic(api_key=key).models.list()]
+        # a short wait: the list is asked for by a click, and the SDK's own default is ten minutes per try
+        ids = [m.id for m in anthropic.Anthropic(api_key=key, timeout=MODELS_TIMEOUT, max_retries=1).models.list()]
     else:
         import openai
-        ids = [m.id for m in openai.OpenAI(api_key=key, base_url=base or None).models.list()]
+        ids = [m.id for m in openai.OpenAI(api_key=key, base_url=base or None, timeout=MODELS_TIMEOUT,
+                                           max_retries=1).models.list()]
     # a provider (or a stand-in) that puts the key into a model name must not get it back out to the page
     _PREV_KEYS.pop(p, None)
     return sorted(scrub(str(i), sorted({*saved_keys(), key}, key=len, reverse=True)) for i in ids)
@@ -2983,11 +3012,17 @@ def _save():
             with LOCK:
                 body = scrub(json.dumps({k: CHAT.get(k) for k in ("id", "items", "history", "provider", "usage", "engine_mark")}, default=str))
             tmp = f.with_suffix(".tmp")
-            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # the conversation is yours alone
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(body)
-            from hypnomix.core.atomic import replace as atomic_replace
-            atomic_replace(tmp, f)
+            try:
+                fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # the conversation is yours alone
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(body)
+                from hypnomix.core.atomic import replace as atomic_replace
+                atomic_replace(tmp, f)
+            finally:
+                try:                            # a full disk never leaves half a conversation beside the real one
+                    tmp.unlink()
+                except OSError:
+                    pass
             os.chmod(f, 0o600)
     except OSError:
         pass

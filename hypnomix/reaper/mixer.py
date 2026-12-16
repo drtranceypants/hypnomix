@@ -379,12 +379,19 @@ def level_match(wav_b, lufs_a, lufs_b):
 
 def loop(r, start, end, folder, label="take", sets=(), ab=(), revert=False, measure=None, log=print):
     from hypnomix.live.loop import report
-    from hypnomix.session.profile import profile_ranges
+    from hypnomix.session.profile import saved_ranges
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    prof = profile_ranges()
+    prof = saved_ranges()                                # a damaged profile is said once and left out, as in Live's loop
     prev_json = sorted((f for f in folder.glob("*-*.json") if _take_no(f) is not None), key=_take_no)
-    prev = json.loads(prev_json[-1].read_text(encoding="utf-8", errors="replace"))["metrics"] if prev_json else None
+    prev = None
+    if prev_json:
+        try:                                             # a take file cut short (a crash, a full disk) is no previous take
+            prev = json.loads(prev_json[-1].read_text(encoding="utf-8", errors="replace")).get("metrics")
+        except (OSError, ValueError, AttributeError):
+            prev = None
+        if not isinstance(prev, dict):
+            prev = None
     for c in list(sets) + list(ab):
         parse_change(c)                                  # every change checked before anything renders
     for c in sets:

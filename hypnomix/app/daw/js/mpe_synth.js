@@ -2015,6 +2015,53 @@
     }
 
     let lastVirtualRouteTrackId = null;
+    /* Notes the native engine is holding for this instrument: `${channel}:${note}` -> { note, ch, count }.
+       Each one gets exactly one note-off, whatever happens to its voice, the target track or the bridge. */
+    const forwardedHeld = new Map();
+
+    function engineNoteBridge() {
+      const mcp = HX.mcp;
+      if (!mcp || !mcp.connected || typeof mcp.call !== 'function') return null;
+      const hasTool = (name) => !!(typeof mcp.has === 'function' ? mcp.has(name) : (Array.isArray(mcp.tools) ? mcp.tools.includes(name) : true));
+      return hasTool('midi_virtual_note') ? { mcp, hasTool } : null;
+    }
+
+    function callEngineQuiet(mcp, tool, args) {
+      try {
+        const p = mcp.call(tool, args, { quiet: true });
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+    }
+
+    /* Send a note-off for every note the engine is still holding (route change, bridge off, panic) */
+    function flushForwardedNotes() {
+      if (!forwardedHeld.size) return 0;
+      const held = Array.from(forwardedHeld.values());
+      forwardedHeld.clear();
+      const bridge = engineNoteBridge();
+      if (!bridge) return 0;
+      for (let i = 0; i < held.length; i++) {
+        callEngineQuiet(bridge.mcp, 'midi_virtual_note', { note: held[i].note, velocity: 0, on: false, channel: held[i].ch });
+      }
+      return held.length;
+    }
+
+    function resolveForwardTrack() {
+      const session = HX.S && HX.S.session;
+      const tracks = session && Array.isArray(session.tracks) ? session.tracks : [];
+      let targetTrack = null;
+      const selId = HX.S && ((HX.S.ui && HX.S.ui.trackId) || HX.S.selectedTrackId || HX.S.selectedTrack);
+      if (selId != null) {
+        targetTrack = tracks.find((tr) => tr && tr.id === selId && tr.kind === 'midi' && !tr.isMaster && !tr.isReturn) || null;
+      }
+      if (!targetTrack) {
+        targetTrack = tracks.find((tr) => tr && tr.kind === 'midi' && !tr.isMaster && !tr.isReturn && (tr.arm || tr.armed)) || null;
+      }
+      if (!targetTrack) {
+        targetTrack = tracks.find((tr) => tr && tr.kind === 'midi' && !tr.isMaster && !tr.isReturn) || null;
+      }
+      return targetTrack;
+    }
 
     function dispatchMidiForward(evt) {
       if (midiNoteListeners.size) {
@@ -2023,54 +2070,61 @@
         });
       }
       if (!forwardToDawTrack) return;
+      if (evt.type !== 'noteOn' && evt.type !== 'noteOff') return;
       try {
-        const session = HX.S && HX.S.session;
-        const tracks = session && Array.isArray(session.tracks) ? session.tracks : [];
-        let targetTrack = null;
-        const selId = HX.S && ((HX.S.ui && HX.S.ui.trackId) || HX.S.selectedTrackId || HX.S.selectedTrack);
-        if (selId != null) {
-          targetTrack = tracks.find((tr) => tr && tr.id === selId && tr.kind === 'midi' && !tr.isMaster && !tr.isReturn) || null;
-        }
-        if (!targetTrack) {
-          targetTrack = tracks.find((tr) => tr && tr.kind === 'midi' && !tr.isMaster && !tr.isReturn && (tr.arm || tr.armed)) || null;
-        }
-        if (!targetTrack) {
-          targetTrack = tracks.find((tr) => tr && tr.kind === 'midi' && !tr.isMaster && !tr.isReturn) || null;
-        }
-        if (!targetTrack) return;
-
         const noteNum = Math.max(0, Math.min(127, Math.round(Number(evt.midiNote) || 0)));
-        const velOn = Math.max(1, Math.min(127, Math.round(clamp(evt.velocity != null ? evt.velocity : 0.8, 0, 1) * 127)));
         const ch = (evt.channel != null && isFinite(evt.channel))
           ? Math.max(1, Math.min(16, Math.round(evt.channel) >= 1 ? Math.round(evt.channel) : Math.round(evt.channel) + 1))
           : 1;
+        const heldKey = ch + ':' + noteNum;
 
         /* Bridge directly to the native DAW engine via midi_virtual_note (+ midi_virtual_route) so playing MPE Synth drives & records live engine MIDI tracks */
-        const mcp = HX.mcp;
-        const hasTool = (name) => !!(mcp && (typeof mcp.has === 'function' ? mcp.has(name) : (Array.isArray(mcp.tools) ? mcp.tools.includes(name) : true)));
-        if (mcp && mcp.connected && typeof mcp.call === 'function' && hasTool('midi_virtual_note')) {
-          const tid = String(targetTrack.id);
-          if (lastVirtualRouteTrackId !== tid && hasTool('midi_virtual_route')) {
-            lastVirtualRouteTrackId = tid;
-            mcp.call('midi_virtual_route', { track_id: tid }, { quiet: true }).catch(() => {});
+        const bridge = engineNoteBridge();
+
+        if (evt.type === 'noteOff') {
+          /* A note-off goes where its note-on went: never re-resolve or re-route the track here,
+             and keep the note sounding while another voice still holds the same pitch. */
+          const held = forwardedHeld.get(heldKey);
+          if (held && held.count > 1) {
+            held.count -= 1;
+            return;
           }
-          if (evt.type === 'noteOn') {
-            mcp.call('midi_virtual_note', {
-              note: noteNum,
-              velocity: velOn,
-              on: true,
-              channel: ch,
-            }, { quiet: true }).catch(() => {});
-          } else if (evt.type === 'noteOff') {
-            mcp.call('midi_virtual_note', {
-              note: noteNum,
-              velocity: 0,
-              on: false,
-              channel: ch,
-            }, { quiet: true }).catch(() => {});
+          forwardedHeld.delete(heldKey);
+          if (bridge) {
+            callEngineQuiet(bridge.mcp, 'midi_virtual_note', { note: noteNum, velocity: 0, on: false, channel: ch });
           }
+          return;
         }
+
+        if (!bridge) return;
+        const targetTrack = resolveForwardTrack();
+        if (!targetTrack) return;
+        const tid = String(targetTrack.id);
+        if (lastVirtualRouteTrackId !== tid && bridge.hasTool('midi_virtual_route')) {
+          /* Release what the previous track is holding before the route moves away from it */
+          flushForwardedNotes();
+          lastVirtualRouteTrackId = tid;
+          callEngineQuiet(bridge.mcp, 'midi_virtual_route', { track_id: tid });
+        }
+        const velOn = Math.max(1, Math.min(127, Math.round(clamp(evt.velocity != null ? evt.velocity : 0.8, 0, 1) * 127)));
+        const already = forwardedHeld.get(heldKey);
+        if (already) already.count += 1;
+        else forwardedHeld.set(heldKey, { note: noteNum, ch, count: 1 });
+        callEngineQuiet(bridge.mcp, 'midi_virtual_note', { note: noteNum, velocity: velOn, on: true, channel: ch });
       } catch (_) {}
+    }
+
+    /* A voice that is replaced or stolen never sees its own noteOff(): release its engine note now */
+    function forwardVoiceGone(voice) {
+      if (!voice) return;
+      dispatchMidiForward({
+        type: 'noteOff',
+        voiceId: voice.id,
+        midiNote: voice.midiNote,
+        noteName: voice.noteName,
+        patchId: voice.patch ? voice.patch.id : null,
+        timestamp: nowMs(),
+      });
     }
 
     async function loadNativeEngineOnTrack(trackId) {
@@ -2537,7 +2591,16 @@
       const level = clamp(params.level, 0, 1);
 
       if (graph.driveShaper) {
-        graph.driveShaper.curve = getSaturationCurve(activePatch.recipe.driveCurve);
+        /* Only swap the curve when the patch asks for a different one: re-assigning it on every
+           knob tick is wasted work, and a curve that is already set has to be cleared first. */
+        const curveKey = activePatch.recipe.driveCurve || 'warm';
+        if (graph.driveCurveKey !== curveKey) {
+          try { graph.driveShaper.curve = null; } catch (_) {}
+          try {
+            graph.driveShaper.curve = getSaturationCurve(curveKey);
+            graph.driveCurveKey = curveKey;
+          } catch (_) {}
+        }
       }
       safeSetTarget(graph.dryDriveGain.gain, 1.0 - drive * 0.52, t, 0.02);
       safeSetTarget(graph.drivePreGain.gain, 1.0 + drive * 3.4, t, 0.02);
@@ -2578,12 +2641,38 @@
       safeSetTarget(graph.masterLevelGain.gain, level * 1.08, t, 0.015);
     }
 
+    /* Safari parks a context as "interrupted" (a call, the lid, another app taking the output), not
+       "suspended", and resume() answers with a promise whose rejection a try/catch never sees. */
+    function wakeAudioContext(c) {
+      if (!c || typeof c.resume !== 'function') return;
+      if (typeof c.state !== 'string' || c.state === 'running' || c.state === 'closed') return;
+      try {
+        const p = c.resume();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+    }
+
+    function closeContextQuietly(c) {
+      if (!c || typeof c.close !== 'function' || c.state === 'closed') return;
+      try {
+        const p = c.close();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (_) {}
+    }
+
     function ensureAudioContext() {
       if (disposed) return null;
+      if (ctx && ctx.state === 'closed') {
+        /* A closed context never plays again: let go of it and build a fresh one below */
+        teardownMasterGraph();
+        if (ownAudioCtx === ctx) ownAudioCtx = null;
+        ctx = null;
+        destinationNode = null;
+        cachedNoiseBuffer = null;
+        cachedImpulseBuffer = null;
+      }
       if (ctx) {
-        if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-          try { ctx.resume(); } catch (_) {}
-        }
+        wakeAudioContext(ctx);
         if (!graph) {
           buildMasterGraph(ctx, destinationNode || ctx.destination);
         }
@@ -2614,7 +2703,10 @@
       if (ctx === audioCtx && graph) {
         if (destinationNode !== targetDest) {
           safeDisconnect(graph.masterOut);
-          if (targetDest) graph.masterOut.connect(targetDest);
+          if (targetDest) {
+            /* a node from another context throws here; stay disconnected instead of breaking the caller */
+            try { graph.masterOut.connect(targetDest); } catch (_) {}
+          }
           destinationNode = targetDest;
         }
         return { connected: true, audioCtx: ctx, destination: destinationNode };
@@ -2624,7 +2716,7 @@
       panic();
       teardownMasterGraph();
       if (ownAudioCtx && ownAudioCtx !== audioCtx && typeof ownAudioCtx.close === 'function') {
-        try { ownAudioCtx.close(); } catch (_) {}
+        closeContextQuietly(ownAudioCtx);
         ownAudioCtx = null;
       }
 
@@ -2847,6 +2939,7 @@
         const victim = activeVoices.get(oldestId);
         activeVoices.delete(oldestId);
         fadeAndDisposeVoice(victim, 0.014);
+        forwardVoiceGone(victim);
       }
     }
 
@@ -3255,6 +3348,7 @@
         const prev = activeVoices.get(id);
         activeVoices.delete(id);
         fadeAndDisposeVoice(prev, 0.012);
+        forwardVoiceGone(prev);
       }
 
       stealVoiceIfNeeded();
@@ -3393,6 +3487,9 @@
         cleanupVoiceNow(voice);
       });
       releasingVoices.clear();
+
+      // The native engine must let go of everything these voices were holding too
+      flushForwardedNotes();
 
       // Briefly flush delay feedback tail to avoid runaway feedback on panic
       if (graph && ctx && graph.delayFeedbackGain) {
@@ -3547,6 +3644,8 @@
     function setParam(key, value) {
       const spec = PARAM_SPEC_MAP[key];
       if (!spec) return null;
+      /* a knob that reports NaN must not snap the parameter to its minimum (Level would go silent) */
+      if (value == null || !Number.isFinite(Number(value))) return params[key];
       let nextVal = clamp(value, spec.min, spec.max);
       if (spec.step && spec.step >= 1) {
         nextVal = Math.round(nextVal / spec.step) * spec.step;
@@ -3583,6 +3682,8 @@
     }
 
     function setForwardToDawTrack(enabled) {
+      /* switching the bridge off while notes are held must still release them in the engine */
+      if (!enabled) flushForwardedNotes();
       forwardToDawTrack = Boolean(enabled);
       emit('state', getState());
       return forwardToDawTrack;
@@ -3623,13 +3724,44 @@
       };
     }
 
+    /* ── Lost-release protection ──
+       A pad released while the window is not looking (app switch, tab hidden, page going away) never
+       delivers its pointer-up, so its voice would drone on. Let every held note go instead. */
+    const lifecycleUnbinders = [];
+    function bindLifecycle(target, type, fn) {
+      if (!target || typeof target.addEventListener !== 'function') return;
+      try {
+        target.addEventListener(type, fn);
+        lifecycleUnbinders.push(() => {
+          try { target.removeEventListener(type, fn); } catch (_) {}
+        });
+      } catch (_) {}
+    }
+    function releaseHeldNotes() {
+      if (disposed || !activeVoices.size) return;
+      allNotesOff();
+    }
+    (function installLifecycleGuards() {
+      const doc = typeof document !== 'undefined' ? document : null;
+      bindLifecycle(root, 'blur', releaseHeldNotes);
+      bindLifecycle(root, 'focus', () => { if (!disposed && ctx) wakeAudioContext(ctx); });
+      bindLifecycle(root, 'pagehide', () => {
+        if (!disposed && (activeVoices.size || releasingVoices.size || forwardedHeld.size)) panic();
+      });
+      bindLifecycle(doc, 'visibilitychange', () => {
+        if (!doc) return;
+        if (doc.hidden || doc.visibilityState === 'hidden') releaseHeldNotes();
+        else if (!disposed && ctx) wakeAudioContext(ctx);
+      });
+    })();
+
     function dispose() {
       disposed = true;
       panic();
+      for (let i = 0; i < lifecycleUnbinders.length; i++) lifecycleUnbinders[i]();
+      lifecycleUnbinders.length = 0;
       teardownMasterGraph();
-      if (ownAudioCtx && typeof ownAudioCtx.close === 'function') {
-        try { ownAudioCtx.close(); } catch (_) {}
-      }
+      closeContextQuietly(ownAudioCtx);
       ownAudioCtx = null;
       ctx = null;
       destinationNode = null;

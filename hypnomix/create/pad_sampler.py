@@ -513,7 +513,8 @@ def build_pad_instrument(
     if not math.isfinite(ref_rms) or ref_rms < 1e-3:
         raise ValueError("Source audio is silent or below -60 dBFS; record audio before slicing to pads.")
 
-    bpm_clamped = max(40.0, min(240.0, float(bpm if math.isfinite(float(bpm)) else 120.0)))
+    bpm_f = float(bpm) if bpm is not None else 120.0
+    bpm_clamped = max(40.0, min(240.0, bpm_f if math.isfinite(bpm_f) else 120.0))
     count = max(4, min(16, int(count)))
     base_note_clamped = max(0, min(127 - count + 1, int(base_note)))
     slices = select_best_slices(stereo, sr, bpm=bpm_clamped, count=count)
@@ -597,6 +598,7 @@ def render_demo_sequence(
         raise ValueError("Manifest contains no pads")
     sr = int(manifest.get("sr") or 48000)
     tempo = float(bpm or manifest.get("bpm") or 120.0)
+    tempo = tempo if math.isfinite(tempo) else 120.0
     beat_s = 60.0 / max(40.0, min(240.0, tempo))
     total_samples = int(round(bars * 4 * beat_s * sr)) + int(sr * 1.0)
     buf = np.zeros((total_samples, 2), dtype=np.float32)

@@ -153,8 +153,9 @@ def fix_args(sch, args, tracks=None):
             if len(hit) == 1:
                 notes.append(f"{k} {v!r} -> {hit[0]['id']}")
                 v = str(hit[0]["id"])
-        if k == "route_ids" and isinstance(v, list):
-            v = [str(int(x)) if isinstance(x, (int, float)) and not isinstance(x, bool) else x for x in v]
+        if k == "route_ids" and isinstance(v, list):    # (a NaN or infinite id was an error here: it is left for invalid())
+            v = [str(int(x)) if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else x
+                 for x in v]
         out[k] = v
     return out, notes
 
@@ -193,7 +194,9 @@ def invalid(sch, args):
 def _db(v):
     try:
         v = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return "?"
+    if v != v or v == math.inf:                     # NaN or +infinity is no level anyone set
         return "?"
     if v <= -192:
         return "-inf dB"
@@ -203,7 +206,9 @@ def _db(v):
 def _pan(p):
     try:
         p = float(p)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return "?"
+    if not math.isfinite(p):
         return "?"
     if abs(p - 0.5) < 0.005:
         return "centre"
@@ -1359,9 +1364,21 @@ def _peaks_summary(sc):
     """region_get_peaks: per channel the loudest peak and a coarse envelope (max |peak| per bucket, dBFS)."""
     out = {k: v for k, v in sc.items() if k != "channels"}
     chans = []
-    for ch in sc.get("channels") or []:
-        pk = ch.get("peaks") or []
-        amp = [max(abs(float(a or 0)), abs(float(b or 0))) for a, b in (p if isinstance(p, (list, tuple)) and len(p) == 2 else (0, 0) for p in pk)]
+
+    def mag(x):                                     # one peak value; text, null, NaN or infinity reads as silence
+        try:
+            f = abs(float(x or 0))
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
+        return f if math.isfinite(f) else 0.0
+
+    chs = sc.get("channels")
+    for ch in (chs if isinstance(chs, list) else []):
+        if not isinstance(ch, dict):
+            continue
+        pk = ch.get("peaks")
+        pk = pk if isinstance(pk, list) else []
+        amp = [max(mag(a), mag(b)) for a, b in (p if isinstance(p, (list, tuple)) and len(p) == 2 else (0, 0) for p in pk)]
         top = max(amp) if amp else 0.0
         n = 48
         env = []

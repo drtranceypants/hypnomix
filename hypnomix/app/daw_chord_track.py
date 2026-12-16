@@ -23,7 +23,7 @@ Pure Python + numpy (librosa only for detection). Mounted on the Studio server b
 from __future__ import annotations
 
 import hashlib
-import json
+import math
 import re
 import struct
 from itertools import permutations
@@ -82,6 +82,31 @@ _FLAT_KEYS = {"F", "Bb", "Eb", "Ab", "Db", "Gb", "Cb"}           # major keys sp
 _FLAT_MINOR = {"D", "G", "C", "F", "Bb", "Eb", "Ab"}             # minor keys spelled with flats
 
 
+MAX_START_BEAT = 1_000_000.0     # far past any song; keeps a typed or damaged number from becoming an endless clip
+MAX_CHORD_BEATS = 100_000.0
+
+
+def _real(value, what):
+    """`value` as a finite float; ValueError (never OverflowError, never NaN / infinity) for anything else."""
+    if isinstance(value, bool):
+        raise ValueError(f"{what} must be a number")
+    try:
+        v = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{what} must be a number") from None
+    if not math.isfinite(v):
+        raise ValueError(f"{what} must be a real number")
+    return v
+
+
+def _whole(value, what):
+    """`value` as an int; ValueError for text, NaN, infinity or a number too large to count with."""
+    v = _real(value, what)
+    if abs(v) > 1e9:
+        raise ValueError(f"{what} is out of range")
+    return int(v)
+
+
 # ------------------------------------------------------------------ names and keys
 def pitch_class(name):
     """'F#' / 'Gb' / 'bb' -> 0..11; ValueError for anything else."""
@@ -123,7 +148,7 @@ def parse_key(key):
 def key_uses_flats(key):
     tonic, mode = parse_key(key)
     name = FLAT[tonic]
-    return name in (_FLAT_MINOR if mode == "minor" else _FLAT_KEYS) or "b" in str(key or "")[1:2]
+    return name in (_FLAT_MINOR if mode == "minor" else _FLAT_KEYS) or "b" in str(key or "").strip()[1:2]
 
 
 def scale_pcs(key):
@@ -148,8 +173,8 @@ def parse_chord(label):
     if suffix not in _SUFFIX:
         raise ValueError(f"unknown chord quality {suffix!r} in {label!r}")
     pitch_class(root)
+    bass = bass.strip().replace("♯", "#").replace("♭", "b")        # "Am/ " has no bass (it was an IndexError)
     if bass:
-        bass = bass.strip()
         bass = bass[0].upper() + bass[1:]
         pitch_class(bass)
     return {"root": root, "quality": _SUFFIX[suffix], "bass": bass or None}
@@ -281,18 +306,35 @@ def _chord_id(start_beat, label, n=0):
 
 def make_chord(start_beat, duration_beats, root, quality="maj", bass=None, flats=None, id=None):
     """One chord of the Chord Track (see the module docstring). Spelling follows `flats` when given."""
-    if duration_beats is None or float(duration_beats) <= 0:
+    if duration_beats is None:
         raise ValueError("a chord needs a duration above 0 beats")
-    if float(start_beat) < 0:
+    start_beat, duration_beats = _real(start_beat, "a chord's start"), _real(duration_beats, "a chord's duration")
+    if duration_beats <= 0:
+        raise ValueError("a chord needs a duration above 0 beats")
+    if start_beat < 0:
         raise ValueError("a chord cannot start before beat 0")
-    if quality not in QUALITIES:
+    if start_beat > MAX_START_BEAT or duration_beats > MAX_CHORD_BEATS:
+        raise ValueError("that chord is too far along or too long for a song")
+    if not isinstance(quality, str) or quality not in QUALITIES:
         raise ValueError(f"unknown chord quality {quality!r}")
+    if not isinstance(root, str) or (bass is not None and not isinstance(bass, str)):
+        raise ValueError("a chord's root and bass must be note names")
+    root = root.strip().replace("♯", "#").replace("♭", "b")
+    root = root[:1].upper() + root[1:].lower()
+    pitch_class(root)
+    if bass and bass.strip():
+        bass = bass.strip().replace("♯", "#").replace("♭", "b")
+        bass = bass[:1].upper() + bass[1:].lower()
+        pitch_class(bass)
+    else:
+        bass = None
     if flats is not None:
         root = note_name(pitch_class(root), flats)
         bass = note_name(pitch_class(bass), flats) if bass else None
     label = chord_label(root, quality, bass)
-    return {"id": id or _chord_id(float(start_beat), label), "start_beat": round(float(start_beat), 4),
-            "duration_beats": round(float(duration_beats), 4), "root": root, "quality": quality, "bass": bass or None,
+    duration_beats = max(round(duration_beats, 4), 0.0001)             # never rounded away to a chord of no length
+    return {"id": id or _chord_id(start_beat, label), "start_beat": round(start_beat, 4),
+            "duration_beats": duration_beats, "root": root, "quality": quality, "bass": bass or None,
             "label": label, "notes": chord_notes(root, quality, bass)}
 
 
@@ -394,8 +436,14 @@ def genres():
 def starter_progression(genre, key="C major", beats_per_chord=4, start_beat=0.0, repeats=1):
     """A genre starter in the song's key -> (chords, info). A minor-mode starter in a major key is played in the
     relative minor (and the other way round), so every chord stays in the song's key signature."""
-    if genre not in GENRES:
+    if not isinstance(genre, str) or genre not in GENRES:
         raise ValueError(f"unknown genre {genre!r}; one of {', '.join(GENRES)}")
+    beats_per_chord, start_beat = _real(beats_per_chord, "beats per chord"), _real(start_beat, "the start beat")
+    repeats = _whole(repeats, "repeats")
+    if not 0.25 <= beats_per_chord <= 64:
+        raise ValueError("beats per chord must be from 0.25 to 64")
+    if not 1 <= repeats <= 64:
+        raise ValueError("repeats must be from 1 to 64")
     g = GENRES[genre]
     tonic, mode = parse_key(key)
     if g["mode"] == "minor" and mode == "major":
@@ -403,8 +451,8 @@ def starter_progression(genre, key="C major", beats_per_chord=4, start_beat=0.0,
     elif g["mode"] == "major" and mode == "minor":
         tonic = (tonic + 3) % 12
     flats = key_uses_flats(key)
-    chords, beat = [], float(start_beat)
-    for _ in range(max(1, int(repeats))):
+    chords, beat = [], start_beat
+    for _ in range(repeats):
         for roman, quality in g["chords"]:
             root = note_name(tonic + degree_semitones(roman), flats)
             ch = make_chord(beat, beats_per_chord, root, quality)
@@ -423,7 +471,14 @@ _COMPLEXITY = {"maj": 0.0, "min": 0.0, "5": 0.04, "7": 0.035, "maj7": 0.035, "m7
                "sus4": 0.05, "dim": 0.06, "aug": 0.08}
 
 
+_TEMPLATES = None
+
+
 def _templates():
+    """The 120 chord shapes a chroma frame is matched against (built once: it was rebuilt for every window)."""
+    global _TEMPLATES
+    if _TEMPLATES is not None:
+        return _TEMPLATES
     out = []
     for q in _DETECT_QUALITIES:
         ivs = sorted({iv % 12 for iv in QUALITIES[q][0]})
@@ -433,6 +488,7 @@ def _templates():
                 t[(r + iv) % 12] = 1.0
             t[r] += 0.25                                       # the root counts a little more
             out.append((r, q, t / np.linalg.norm(t)))
+    _TEMPLATES = out
     return out
 
 
@@ -463,18 +519,26 @@ def detect_chords_from_audio(wav_path, bpm, beats_per_chord=2, beats_per_bar=4, 
     One chord per `beats_per_chord` beats (2 = half a bar, how the tune step reads harmony), starting at
     `offset_s` (where beat 0 falls in the file). Silent or unclear windows are left out (a gap in the track).
     Equal neighbours are merged when `merge`."""
-    bpm = float(bpm)
-    if not bpm or bpm <= 0:
-        raise ValueError("bpm must be above 0")
+    # every number is checked before the loop below: a tempo of 0 or infinity, or 0 beats per chord, made a window of
+    # no length (the loop never ended), and a start far before the file walked millions of empty windows
+    bpm, beats_per_chord = _real(bpm, "bpm"), _real(beats_per_chord, "beats per chord")
+    offset_s, min_score = _real(offset_s, "the offset"), _real(min_score, "the score")
+    if not 20 <= bpm <= 400:
+        raise ValueError("the tempo must be between 20 and 400 BPM")
+    if not 0.25 <= beats_per_chord <= 64:
+        raise ValueError("beats per chord must be from 0.25 to 64")
     ch, hop_s = chroma_of(wav_path)
     flats = key_uses_flats(key) if key else False
     spb = 60.0 / bpm
     win = spb * beats_per_chord
-    n_frames = ch.shape[1]
+    n_frames = ch.shape[1] if getattr(ch, "ndim", 0) == 2 else 0
     total = n_frames * hop_s
-    out, t, beat = [], float(offset_s), 0.0
+    out, t, beat = [], offset_s, 0.0
+    if t < 0:                                        # beat 0 is before the file: start at the first window that reaches it
+        skip = math.floor(-t / win)
+        t, beat = t + skip * win, skip * beats_per_chord
     while t < total - 0.25 * win:
-        k0, k1 = int(t / hop_s), min(n_frames, int((t + win) / hop_s))
+        k0, k1 = max(0, int(t / hop_s)), min(n_frames, int((t + win) / hop_s))
         sounding = (ch[:, k0:k1].max(0) > 0).mean() if k1 > k0 else 0.0
         if sounding >= 0.5:                         # a mostly silent window is a gap, not the last chord's tail
             m = match_chroma(ch[:, k0:k1].mean(1), flats)
@@ -567,7 +631,7 @@ def export_chords_to_midi_notes(chords, bpm, voicing="smooth", velocity=90, bass
     `seed` makes it repeatable (by default the same chords give the same result)."""
     import random
     _check_options(voicing, pattern, rate, comp_style, octave, velocity)
-    bpm = float(bpm)
+    bpm = _real(bpm, "bpm")
     if not 20 <= bpm <= 400:                        # also rejects nan and infinity
         raise ValueError("the tempo must be between 20 and 400 BPM")
     spb = 60.0 / bpm
@@ -592,8 +656,8 @@ def export_chords_to_midi_notes(chords, bpm, voicing="smooth", velocity=90, bass
             if humanise:
                 t += rng.uniform(-HUMAN_MS, HUMAN_MS) / 1000.0 / spb
                 v += rng.uniform(-HUMAN_VEL, HUMAN_VEL)
-                t = min(max(t, c["start_beat"]), end - 1e-3)
-            ln = min(ln, end - t)
+                t = max(c["start_beat"], min(t, end - 1e-3))       # never before its own chord (or before beat 0)
+            ln = max(1e-4, min(ln, end - t))
             v = int(round(max(1, min(127, v if p >= 48 + shift else v + 8))))
             out.append({"pitch": int(p), "start_beat": t, "duration_beats": ln, "velocity": v, "chord_id": c["id"]})
     # one note per pitch at a time: a note ends before the next one of the same pitch begins
@@ -613,7 +677,7 @@ def export_chords_to_midi_notes(chords, bpm, voicing="smooth", velocity=90, bass
 
 
 def _vlq(n):
-    n = int(n)
+    n = max(0, int(n))                               # a negative delta would never shift down to 0: an endless loop
     b = [n & 0x7F]
     n >>= 7
     while n:
@@ -646,12 +710,24 @@ def midi_bytes(notes, bpm, ppq=480, channel=0, name="Chord Track"):
 
 def write_midi(chords, bpm, path, voicing="smooth", velocity=90, **options):
     """Write the Chord Track as a .mid file (atomically) -> the path."""
+    p = Path(path)
+    return _write_midi_bytes(p, midi_bytes(export_chords_to_midi_notes(chords, bpm, voicing, velocity, **options), bpm))
+
+
+def _write_midi_bytes(path, data):
+    """`data` into `path`, whole or not at all; a write that fails leaves no half-written .tmp behind."""
     from hypnomix.core.atomic import replace as atomic_replace
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")
-    tmp.write_bytes(midi_bytes(export_chords_to_midi_notes(chords, bpm, voicing, velocity, **options), bpm))
-    atomic_replace(tmp, p)
+    try:
+        tmp.write_bytes(data)
+        atomic_replace(tmp, p)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
     return str(p)
 
 
@@ -668,8 +744,12 @@ def save(session_dir, chords, key=None, bpm=None, genre=None):
     from hypnomix.core.atomic import write_json
     if key:
         parse_key(key)
-    data = {"version": STATE_VERSION, "key": key or None, "bpm": float(bpm) if bpm else None, "genre": genre or None,
-            "chords": normalize(chords)}
+    if bpm:
+        bpm = _real(bpm, "bpm")
+        if bpm <= 0:
+            raise ValueError("bpm must be above 0")
+    data = {"version": STATE_VERSION, "key": str(key) if key else None, "bpm": bpm or None,
+            "genre": genre if isinstance(genre, str) and genre else None, "chords": normalize(chords)}
     p = state_path(session_dir)
     p.parent.mkdir(parents=True, exist_ok=True)
     write_json(p, data)
@@ -678,14 +758,63 @@ def save(session_dir, chords, key=None, bpm=None, genre=None):
 
 def load(session_dir):
     """The session's Chord Track, or an empty one. A file from a newer HypnoMix is refused, not misread."""
+    from hypnomix.core.atomic import load_json
+    empty = {"version": STATE_VERSION, "key": None, "bpm": None, "genre": None, "chords": []}
     p = state_path(session_dir)
     if not p.exists():
-        return {"version": STATE_VERSION, "key": None, "bpm": None, "genre": None, "chords": []}
-    data = json.loads(p.read_text(encoding="utf-8"))
-    if int(data.get("version", 0)) > STATE_VERSION:
+        return empty
+    # A file cut off by a crash falls back to its .bak (the broken one is kept as .corrupt); with neither, or with
+    # something that is not a Chord Track at all, the track opens empty instead of failing on every open.
+    data = load_json(p, None, warn=False)
+    if not isinstance(data, dict):
+        return empty
+    try:
+        version = int(data.get("version") or 0)
+    except (TypeError, ValueError, OverflowError):
+        version = 0
+    if version > STATE_VERSION:
         raise ValueError("this Chord Track was saved by a newer HypnoMix; update HypnoMix to open it")
-    data["chords"] = normalize(data.get("chords") or [])
+    chords = data.get("chords")
+    chords = chords if isinstance(chords, list) else []
+    try:
+        data["chords"] = normalize(chords)
+    except (ValueError, TypeError, KeyError):
+        data["chords"], dropped = _salvage(chords)
+        data["dropped"] = dropped                    # how many damaged chords were left out
+    for k in ("key", "genre"):
+        if not isinstance(data.get(k), str):
+            data[k] = None
+    if data["key"]:
+        try:
+            parse_key(data["key"])
+        except ValueError:
+            data["key"] = None
+    try:
+        data["bpm"] = _real(data.get("bpm"), "bpm") if data.get("bpm") else None
+    except ValueError:
+        data["bpm"] = None
     return data
+
+
+def _salvage(chords):
+    """The chords of a damaged file that are still good -> (chords, how many were dropped): each one checked on its
+    own, then any that overlaps the one before it is left out, so one bad entry does not lose the whole track."""
+    good = []
+    for c in chords:
+        try:
+            good.extend(normalize([c]))
+        except (ValueError, TypeError, KeyError):
+            pass
+    good.sort(key=lambda c: c["start_beat"])
+    kept, seen = [], set()
+    for c in good:
+        if kept and kept[-1]["start_beat"] + kept[-1]["duration_beats"] > c["start_beat"] + 1e-6:
+            continue
+        if c["id"] in seen:
+            c["id"] = _chord_id(c["start_beat"], c["label"], len(kept))
+        seen.add(c["id"])
+        kept.append(c)
+    return kept, len(chords) - len(kept)
 
 
 # ------------------------------------------------------------------ routes (mounted by server.py)
@@ -695,14 +824,14 @@ def _route_genres(body):
 
 def _route_starter(body):
     chords, info = starter_progression(body.get("genre", "pop-ballad"), body.get("key") or "C major",
-                                       float(body.get("beats_per_chord", 4)), float(body.get("start_beat", 0)),
-                                       int(body.get("repeats", 1)))
+                                       body.get("beats_per_chord", 4), body.get("start_beat", 0),
+                                       body.get("repeats", 1))
     return {"chords": chords, "info": info}
 
 
 def _route_detect(body):
-    return {"chords": detect_chords_from_audio(body["path"], float(body["bpm"]), float(body.get("beats_per_chord", 2)),
-                                               offset_s=float(body.get("offset_s", 0)), key=body.get("key"))}
+    return {"chords": detect_chords_from_audio(body["path"], body["bpm"], body.get("beats_per_chord", 2),
+                                               offset_s=body.get("offset_s") or 0, key=body.get("key"))}
 
 
 def _midi_options(body):
@@ -710,16 +839,17 @@ def _midi_options(body):
          "comp_style": body.get("comp_style", "pop"), "octave": body.get("octave", 0),
          "humanise": bool(body.get("humanise", False))}
     if body.get("seed") is not None:
-        o["seed"] = int(body["seed"])
+        o["seed"] = _whole(body["seed"], "seed")
     return o
 
 
 def _route_midi(body):
     voicing, velocity, opts = body.get("voicing", "smooth"), body.get("velocity", 90), _midi_options(body)
-    notes = export_chords_to_midi_notes(body.get("chords") or [], float(body["bpm"]), voicing, velocity, **opts)
+    bpm = _real(body["bpm"], "bpm")
+    notes = export_chords_to_midi_notes(body.get("chords") or [], bpm, voicing, velocity, **opts)
     out = {"notes": notes}
-    if body.get("out"):
-        out["path"] = write_midi(body["chords"], float(body["bpm"]), body["out"], voicing, velocity, **opts)
+    if body.get("out"):                             # the same notes the page gets (they were worked out twice before)
+        out["path"] = _write_midi_bytes(body["out"], midi_bytes(notes, bpm))
     return out
 
 
@@ -733,7 +863,7 @@ def _route_save(body):
 
 def _route_transpose(body):
     """{chords, semitones, key?, flats?} -> {chords, key}: every chord moved together, and the key with them."""
-    semi = int(body.get("semitones", 0))
+    semi = _whole(body.get("semitones", 0), "semitones")
     if abs(semi) > 24:
         raise ValueError("transpose by at most two octaves (24 semitones)")
     chords = normalize(body.get("chords") or [])

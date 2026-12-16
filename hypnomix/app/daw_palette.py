@@ -9,9 +9,12 @@ already-installed plugins).
 """
 from __future__ import annotations
 
+import copy
 import importlib.util
 import os
 import re
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -1994,23 +1997,38 @@ def _safe_iterdir(directory: Path) -> list[Path]:
     return []
 
 
+def _exists(p: Path) -> bool:
+    """Path.exists / is_dir raise PermissionError for a folder the app may not look in: that reads as "not there"."""
+    try:
+        return p.exists()
+    except OSError:
+        return False
+
+
+def _is_dir(p: Path) -> bool:
+    try:
+        return p.is_dir()
+    except OSError:
+        return False
+
+
 def _collect_plugin_bundles(roots: list[Path]) -> list[tuple[Path, str]]:
     """Collect `(bundle_path, format_name)` from plugin root dirs or direct bundle paths."""
     found: list[tuple[Path, str]] = []
     for root in roots:
-        if not root.exists():
+        if not _exists(root):
             continue
         suffix = root.suffix.lower()
         if suffix in _EXT_TO_FORMAT:
             found.append((root, _EXT_TO_FORMAT[suffix]))
             continue
-        if not root.is_dir():
+        if not _is_dir(root):
             continue
         for entry in _safe_iterdir(root):
             esuf = entry.suffix.lower()
             if esuf in _EXT_TO_FORMAT:
                 found.append((entry, _EXT_TO_FORMAT[esuf]))
-            elif entry.is_dir() and not entry.name.startswith("."):
+            elif not entry.name.startswith(".") and _is_dir(entry):
                 # One-level vendor subdirectories (e.g. MeldaProduction/, Black Rooster Audio/)
                 for sub in _safe_iterdir(entry):
                     ssuf = sub.suffix.lower()
@@ -2058,12 +2076,12 @@ def _scan_ableton(apps_dirs: list[Path]) -> tuple[str | None, str | None]:
 
     candidates: list[Path] = []
     for root in apps_dirs:
-        if not root.exists():
+        if not _exists(root):
             continue
         if root.suffix.lower() == ".app" and "ableton live" in root.name.lower():
             candidates.append(root)
             continue
-        if root.is_dir():
+        if _is_dir(root):
             for entry in _safe_iterdir(root):
                 if entry.name.lower().startswith("ableton live") and entry.suffix.lower() == ".app":
                     candidates.append(entry)
@@ -2101,7 +2119,40 @@ def _scan_models(models_dir: Path) -> dict[str, dict[str, Any]]:
     return models
 
 
+SCAN_CACHE_S = 20.0             # the system-wide scan is reused this long (a palette page asks for it once per genre)
+_scan_cache: dict[tuple, tuple[float, dict[str, Any]]] = {}
+_scan_lock = threading.Lock()
+
+
 def scan_installed_plugins(
+    extra_paths: list[str] | None = None,
+    *,
+    include_system_paths: bool = True,
+    apps_dir: str | Path | None = None,
+    models_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """See `_scan_installed_plugins`. The plain system scan (no extra paths) is cached for SCAN_CACHE_S seconds:
+    on an Intel Mac with a few hundred plug-ins it is thousands of folder reads, and a palette or remix page asks
+    for it several times in a row. HYPNOMIX_NO_CACHE=1 scans every time."""
+    if isinstance(extra_paths, (str, Path)):            # one folder given as text: not its letters one by one
+        extra_paths = [str(extra_paths)]
+    cacheable = include_system_paths and not extra_paths and not os.environ.get("HYPNOMIX_NO_CACHE")
+    key = (str(apps_dir), str(models_dir), os.environ.get("HYPNOMIX_HOME", ""), str(Path.home()))
+    if cacheable:
+        with _scan_lock:
+            hit = _scan_cache.get(key)
+            if hit is not None and time.monotonic() - hit[0] < SCAN_CACHE_S:
+                return copy.deepcopy(hit[1])
+    res = _scan_installed_plugins(extra_paths, include_system_paths=include_system_paths, apps_dir=apps_dir,
+                                  models_dir=models_dir)
+    if cacheable:
+        with _scan_lock:
+            _scan_cache.clear()                         # one entry: never grows
+            _scan_cache[key] = (time.monotonic(), copy.deepcopy(res))
+    return res
+
+
+def _scan_installed_plugins(
     extra_paths: list[str] | None = None,
     *,
     include_system_paths: bool = True,
@@ -2145,7 +2196,12 @@ def scan_installed_plugins(
 
     if extra_paths:
         for raw in extra_paths:
-            p = Path(raw).expanduser()
+            if not isinstance(raw, (str, Path)) or not str(raw).strip():
+                continue
+            try:
+                p = Path(raw).expanduser()
+            except (RuntimeError, ValueError):          # "~name" for no user on this computer: nothing to scan there
+                continue
             plugin_roots.append(p)
             app_roots.append(p)
 
@@ -2188,7 +2244,10 @@ def scan_installed_plugins(
             "path": ableton_path or "",
         }
 
-    m_dir = Path(models_dir).expanduser() if models_dir is not None else (_hypnomix_home() / "models")
+    try:
+        m_dir = Path(models_dir).expanduser() if models_dir is not None else (_hypnomix_home() / "models")
+    except (RuntimeError, ValueError):
+        m_dir = Path(str(models_dir))
     models = _scan_models(m_dir)
 
     plugins_list = sorted(
@@ -2260,8 +2319,9 @@ def recommend_for_genre(
 
     target = _normalize_daw_target(daw_target)
     scan = installed if installed is not None else scan_installed_plugins()
-    by_key: dict[str, Any] = scan.get("by_key") or {}
-    ableton_edition: str | None = scan.get("ableton_edition")
+    scan = scan if isinstance(scan, dict) else {}
+    by_key: dict[str, Any] = scan.get("by_key") if isinstance(scan.get("by_key"), dict) else {}
+    ableton_edition: str | None = scan.get("ableton_edition") if isinstance(scan.get("ableton_edition"), str) else None
 
     role_rankings = GENRE_ROLE_RANKINGS[genre]
     selected_chain: dict[str, dict[str, Any]] = {}
@@ -2400,7 +2460,8 @@ def get_full_palette_report(
 ) -> dict[str, Any]:
     """Return full installed palette inventory, active genre recommendation, and 7-genre coverage."""
     scan = installed if installed is not None else scan_installed_plugins()
-    plugins = scan.get("plugins") or []
+    scan = scan if isinstance(scan, dict) else {}
+    plugins = [p for p in (scan.get("plugins") if isinstance(scan.get("plugins"), list) else []) if isinstance(p, dict)]
     synths = [p for p in plugins if p.get("category") == "synth"]
     licensed_installed = [p for p in plugins if p.get("licensed")]
     free_installed = [p for p in plugins if not p.get("licensed")]

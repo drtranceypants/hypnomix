@@ -86,6 +86,11 @@ _MANAGED_LOG_FH: Any = None
 _CONFIG: dict[str, Any] = dict(DEFAULT_CONFIG)
 _LAST_ERROR: str = ""
 _LEGACY_DAEMON_API: bool = False
+# True while saved settings have not reached the daemon yet (saved while it was
+# stopped, or it was started with only the prompt and role on its command line).
+_CONFIG_PENDING: bool = False
+# The daemon log is appended to on every start: keep it from growing forever.
+_DAEMON_LOG_MAX_BYTES = 5 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -121,16 +126,33 @@ def daemon_base_url() -> str:
 
 
 def _effective_port(base_url: str) -> int:
-    parsed = urllib.parse.urlparse(base_url)
-    if parsed.port:
-        return int(parsed.port)
+    try:
+        port = urllib.parse.urlparse(base_url).port
+    except ValueError:
+        # e.g. HYPNOMIX_MRT3D_URL=http://127.0.0.1:99999 or a non-numeric port
+        port = None
+    if port:
+        return int(port)
     return daemon_port()
+
+
+def _env_path(raw: str) -> Path:
+    """A path from an environment setting, `~` expanded when possible.
+
+    "~name" for a user this computer does not have stays as written instead of
+    raising RuntimeError on every status check.
+    """
+    p = Path(raw)
+    try:
+        return p.expanduser()
+    except RuntimeError:
+        return p
 
 
 def _hypnomix_home() -> Path:
     env_home = os.environ.get("HYPNOMIX_HOME", "").strip()
     if env_home:
-        return Path(env_home).expanduser()
+        return _env_path(env_home)
     return Path.home() / ".hypnomix"
 
 
@@ -140,7 +162,7 @@ def find_daemon_binary() -> str | None:
 
     env_bin = os.environ.get("HYPNOMIX_MRT3D_BIN", "").strip()
     if env_bin:
-        candidates.append(Path(env_bin).expanduser())
+        candidates.append(_env_path(env_bin))
 
     try:
         exe_parent = Path(sys.executable).resolve().parent
@@ -199,7 +221,7 @@ def find_weights_dir() -> str | None:
     candidates: list[Path] = []
     env_weights = os.environ.get("HYPNOMIX_MRT3_WEIGHTS", "").strip()
     if env_weights:
-        candidates.append(Path(env_weights).expanduser())
+        candidates.append(_env_path(env_weights))
     candidates.append(Path.home() / "Documents" / "Magenta" / "magenta-rt-v3")
 
     for cand in candidates:
@@ -235,14 +257,26 @@ def _unavailable_details(
 # Loopback HTTP Client to hypnomix-mrt3d
 # ---------------------------------------------------------------------------
 
+def _parse_daemon_body(raw: str) -> dict[str, Any]:
+    """The daemon's JSON reply as a dict. A reply that is not JSON still came
+    from a running daemon, so it is kept as text instead of being treated as
+    "daemon unreachable" (which would queue the settings again)."""
+    if not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {"text": raw[:2000]}
+    return data if isinstance(data, dict) else {"value": data}
+
+
 def _daemon_http_get(path: str, timeout: float = HTTP_TIMEOUT) -> tuple[int, dict[str, Any] | None]:
     url = f"{daemon_base_url()}{path}"
     req = urllib.request.Request(url, method="GET")
     try:
         with loopback.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
-            data = json.loads(raw) if raw.strip() else {}
-            return int(resp.status), data if isinstance(data, dict) else {"value": data}
+            return int(resp.status), _parse_daemon_body(raw)
     except urllib.error.HTTPError as exc:
         try:
             raw = exc.read().decode("utf-8", errors="replace")
@@ -270,8 +304,7 @@ def _daemon_http_post(
     try:
         with loopback.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
-            data = json.loads(raw) if raw.strip() else {}
-            return int(resp.status), data if isinstance(data, dict) else {"value": data}
+            return int(resp.status), _parse_daemon_body(raw)
     except urllib.error.HTTPError as exc:
         try:
             raw = exc.read().decode("utf-8", errors="replace")
@@ -358,26 +391,79 @@ def _is_managed_alive_locked() -> bool:
         _MANAGED_PROC = None
         _MANAGED_PID = None
         if _MANAGED_LOG_FH is not None:
-            try:
-                _MANAGED_LOG_FH.close()
-            except Exception:
-                pass
+            _close_daemon_log(_MANAGED_LOG_FH)
             _MANAGED_LOG_FH = None
         return False
     return True
 
 
-def _open_daemon_log() -> tuple[Any, str]:
-    log_dir = _hypnomix_home()
+def _rotate_daemon_log(log_path: Path) -> None:
+    """Keep one previous log (`.log.1`) once the current one passes the size limit."""
     try:
-        log_dir.mkdir(parents=True, exist_ok=True)
-        log_path = log_dir / "hypnomix-mrt3d.log"
-        fh = open(log_path, "a", encoding="utf-8")
-        return fh, str(log_path)
+        if log_path.is_file() and log_path.stat().st_size > _DAEMON_LOG_MAX_BYTES:
+            os.replace(log_path, log_path.with_name(log_path.name + ".1"))
     except OSError:
-        fallback = Path(tempfile.gettempdir()) / "hypnomix-mrt3d.log"
-        fh = open(fallback, "a", encoding="utf-8")
-        return fh, str(fallback)
+        pass  # still open elsewhere (Windows) or not writable: keep appending
+
+
+def _open_daemon_log() -> tuple[Any, str]:
+    """Open the daemon log for appending.
+
+    Falls back to the temp folder, then to no log at all: a log that cannot
+    be opened must never stop HypnoJam from starting.
+    """
+    candidates = [_hypnomix_home() / "hypnomix-mrt3d.log"]
+    try:
+        candidates.append(Path(tempfile.gettempdir()) / "hypnomix-mrt3d.log")
+    except OSError:
+        pass
+    for log_path in candidates:
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            _rotate_daemon_log(log_path)
+            fh = open(log_path, "a", encoding="utf-8")
+            return fh, str(log_path)
+        except OSError:
+            continue
+    return subprocess.DEVNULL, ""
+
+
+def _close_daemon_log(fh: Any) -> None:
+    close = getattr(fh, "close", None)  # subprocess.DEVNULL is a plain int
+    if close is None:
+        return
+    try:
+        close()
+    except Exception:
+        pass
+
+
+def _mark_config_pending() -> None:
+    global _CONFIG_PENDING
+    with _LOCK:
+        _CONFIG_PENDING = True
+
+
+def _flush_pending_config() -> None:
+    """Send settings saved while HypnoJam was not reachable, now that it is.
+
+    One attempt per call. The settings stay pending only when the daemon
+    could not be reached at all, so a daemon that rejects them is not sent
+    the same request on every status check.
+    """
+    global _CONFIG_PENDING
+    with _LOCK:
+        if not _CONFIG_PENDING:
+            return
+        _CONFIG_PENDING = False
+        cfg = dict(_CONFIG)
+    try:
+        code, _resp = _forward_config_to_daemon(cfg)
+    except Exception:
+        code = 0
+    if code == 0:
+        with _LOCK:
+            _CONFIG_PENDING = True
 
 
 def shutdown() -> bool:
@@ -412,10 +498,7 @@ def shutdown() -> bool:
             pass
 
     if log_fh is not None:
-        try:
-            log_fh.close()
-        except Exception:
-            pass
+        _close_daemon_log(log_fh)
     return stopped
 
 
@@ -478,6 +561,8 @@ def get_status() -> dict[str, Any]:
         remote_state = str(remote.get("state") or "running").strip().lower()
         state = remote_state or "running"
         starting = state in ("loading", "priming")
+        if not starting:
+            _flush_pending_config()
         if isinstance(remote.get("prompt"), str) and remote["prompt"].strip():
             cfg["prompt"] = remote["prompt"].strip()
         if "role" in remote and remote["role"] is not None:
@@ -502,20 +587,20 @@ def get_status() -> dict[str, Any]:
             latency_ms = busy_ms
         try:
             frames_generated = int(remote.get("frames_generated") or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             frames_generated = 0
         try:
             resync_events = int(remote.get("resync_events") or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             resync_events = 0
         try:
             text_encoder_status = int(remote.get("text_encoder_status") or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             text_encoder_status = 0
         try:
             pid_val = int(remote.get("pid") or 0)
             daemon_pid = pid_val if pid_val > 0 else None
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             daemon_pid = None
     elif managed:
         state = "loading"
@@ -608,7 +693,7 @@ def ensure_started(
     wait_timeout: float | None = None,
 ) -> dict[str, Any]:
     """Ensure the HypnoJam daemon is running (reusing external or spawning managed on Apple Silicon)."""
-    global _MANAGED_PROC, _MANAGED_PID, _MANAGED_LOG_FH, _LAST_ERROR
+    global _MANAGED_PROC, _MANAGED_PID, _MANAGED_LOG_FH, _LAST_ERROR, _CONFIG_PENDING
 
     patch: dict[str, Any] = {}
     if prompt is not None:
@@ -624,8 +709,12 @@ def ensure_started(
     # 1. Reuse already-running daemon if reachable (managed=False if external)
     existing = _probe_daemon(timeout=0.8)
     if existing is not None:
-        if patch:
+        with _LOCK:
+            pending = _CONFIG_PENDING
+        if patch and not pending:
             _forward_config_to_daemon(patch)
+        # With settings still waiting, get_status sends the whole saved
+        # configuration (which includes this patch) once the daemon is ready.
         return get_status()
 
     # 2. Check platform + binary + weights before attempting spawn
@@ -667,18 +756,32 @@ def ensure_started(
                     **tools.no_window_kwargs(),
                 )
             except OSError as exc:
-                try:
-                    log_fh.close()
-                except Exception:
-                    pass
+                _close_daemon_log(log_fh)
                 _LAST_ERROR = f"Failed to launch hypnomix-mrt3d: {exc}"
                 return get_status()
             _MANAGED_PROC = proc
             _MANAGED_PID = proc.pid
             _MANAGED_LOG_FH = log_fh
+            # Only the prompt and role travel on the command line: any other
+            # saved setting is sent as soon as the daemon answers.
+            if any(
+                _CONFIG.get(k) != DEFAULT_CONFIG.get(k)
+                for k in DEFAULT_CONFIG
+                if k not in ("prompt", "role")
+            ):
+                _CONFIG_PENDING = True
 
     # 3. Wait briefly for readiness without blocking indefinitely
-    limit = START_WAIT_TIMEOUT if wait_timeout is None else max(0.0, float(wait_timeout))
+    limit = START_WAIT_TIMEOUT
+    if wait_timeout is not None:
+        try:
+            limit = float(wait_timeout)
+        except (TypeError, ValueError, OverflowError):
+            limit = START_WAIT_TIMEOUT
+        # NaN or infinity would spin forever; never wait longer than a cold start needs.
+        if not math.isfinite(limit):
+            limit = START_WAIT_TIMEOUT
+        limit = max(0.0, min(limit, max(START_WAIT_TIMEOUT, 600.0)))
     deadline = time.monotonic() + limit
     while True:
         if proc is not None and proc.poll() is not None:
@@ -725,12 +828,18 @@ def apply_config(body: Any) -> tuple[int, dict[str, Any]]:
     except ValueError as exc:
         return 400, {"ok": False, "error": str(exc)}
 
+    global _CONFIG_PENDING
     with _LOCK:
         _CONFIG.update(patch)
         current_cfg = dict(_CONFIG)
+        # Settings saved earlier while HypnoJam was stopped go along with this change.
+        to_send = dict(current_cfg) if (_CONFIG_PENDING and patch) else patch
 
-    code, resp = _forward_config_to_daemon(patch)
+    code, resp = _forward_config_to_daemon(to_send)
     if code == 200:
+        if to_send is not patch:
+            with _LOCK:
+                _CONFIG_PENDING = False
         return 200, {
             "ok": True,
             "applied": True,
@@ -739,6 +848,8 @@ def apply_config(body: Any) -> tuple[int, dict[str, Any]]:
             "daemon_response": resp,
         }
     if code == 0:
+        if patch:
+            _mark_config_pending()
         return 200, {
             "ok": True,
             "applied": False,
@@ -806,7 +917,11 @@ def _unwrap_mcp_result(res: Any, tool_name: str) -> dict[str, Any]:
         if isinstance(raw, (bytes, bytearray)):
             raw = raw.decode("utf-8", errors="replace")
         if isinstance(raw, str):
-            res = json.loads(raw or "{}")
+            try:
+                res = json.loads(raw or "{}")
+            except ValueError:
+                # A reply that is not JSON is a failed call, not a crash.
+                raise RuntimeError(f"Tool {tool_name} returned a reply that could not be read: {raw[:200]}") from None
         elif isinstance(raw, dict):
             res = raw
     if isinstance(res, dict) and "result" in res and isinstance(res["result"], dict):
@@ -941,8 +1056,11 @@ def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
     else:
         daemon_st = get_status()
 
-    if daemon_st.get("running") and cfg_patch:
-        _forward_config_to_daemon(cfg_patch)
+    if cfg_patch:
+        if daemon_st.get("running"):
+            _forward_config_to_daemon(cfg_patch)
+        else:
+            _mark_config_pending()
 
     eng = _resolve_engine(engine)
     if not _engine_connected(eng):
@@ -1001,6 +1119,8 @@ def run_setup(body: Any, engine: Any = None) -> tuple[int, dict[str, Any]]:
             source_ids = [src_id]
         elif source_track == "all_music":
             for tr in tracks:
+                if not isinstance(tr, dict) or tr.get("id") is None:
+                    continue  # a malformed track entry must not abort the whole setup
                 nm = str(tr.get("name") or "")
                 tp = str(tr.get("type") or "")
                 if nm in ("Master", "HypnoJam AI", "HypnoJam Rec"):

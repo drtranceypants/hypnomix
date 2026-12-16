@@ -13,7 +13,7 @@ Writes <out>/<name>.mid and prints note count, range and key.
 """
 from hypnomix.core.paths import out_at
 from hypnomix.core import args as A
-import argparse, shutil, struct, subprocess, sys, tempfile, warnings
+import argparse, bisect, shutil, struct, subprocess, sys, tempfile, warnings
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +30,7 @@ def key_from_notes(notes):
     hist = np.zeros(12)
     for start, end, pitch, amp, _ in notes:
         hist[int(pitch) % 12] += (end - start) * amp
-    if hist.sum() == 0:
+    if not (hist.sum() > 0) or hist.std() == 0:   # nothing, or every pitch class equal: no key (corrcoef would be NaN)
         return "?", 0.0
     scores = [(np.corrcoef(hist, np.roll(prof, k))[0, 1], f"{PITCHES[k]} {mode}")
               for prof, mode in ((MAJOR, "major"), (MINOR, "minor")) for k in range(12)]
@@ -151,18 +151,19 @@ def _parse_smf_notes(midi_path, default_bpm=120.0):
 
     tempos.sort(key=lambda x: x[0])
 
+    # seconds at every tempo change, summed once (was re-summed for every note: notes x tempo changes)
+    t_ticks = [tt for tt, _ in tempos]
+    t_secs, sec, last_t, cur_us = [], 0.0, 0, tempos[0][1]
+    for tt, us in tempos:
+        sec += (tt - last_t) * (cur_us / 1_000_000.0) / tpq
+        t_secs.append(sec)
+        last_t, cur_us = tt, us
+
     def _tick_to_sec(t_val):
-        sec = 0.0
-        last_t = 0
-        cur_us = tempos[0][1]
-        for tt, us in tempos:
-            if tt >= t_val:
-                break
-            sec += (tt - last_t) * (cur_us / 1_000_000.0) / tpq
-            last_t = tt
-            cur_us = us
-        sec += (t_val - last_t) * (cur_us / 1_000_000.0) / tpq
-        return sec
+        k = bisect.bisect_left(t_ticks, t_val)          # tempo changes strictly before t_val
+        if k == 0:
+            return 0.0 + (t_val - 0) * (tempos[0][1] / 1_000_000.0) / tpq
+        return t_secs[k - 1] + (t_val - t_ticks[k - 1]) * (tempos[k - 1][1] / 1_000_000.0) / tpq
 
     notes = []
     for st, en, pitch, vel, tname, is_drum in raw_notes:
@@ -199,7 +200,14 @@ def transcribe_muscriptor(audio, bpm=120, muscriptor_bin=None, timeout=180):
         cmd = [exe, "transcribe", str(audio), "--output", str(out_mid)]
         if bpm:
             cmd += ["--bpm", str(float(bpm)), "--fixed-tempo"]
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        from hypnomix.core.tools import no_window_kwargs
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  timeout=timeout, **no_window_kwargs())   # no console window flashing up on Windows
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"muscriptor took longer than {timeout} s and was stopped; try a shorter file") from None
+        except OSError as e:                             # missing, not executable, or blocked by the OS
+            raise RuntimeError(f"muscriptor could not be started: {e}") from None
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout or "").strip()[:300]
             raise RuntimeError(f"muscriptor transcribe failed (exit {proc.returncode}): {detail}")

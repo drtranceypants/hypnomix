@@ -112,8 +112,24 @@ let poll = null, engPoll = null, engErrs = 0, engPollErr = '', engCancelling = f
 const ENG_POLL_MAX_ERR = 4;
 const STUDIO_OVERLAY_IDS = new Set(['helpOverlay', 'exportOverlay', 'settingsOverlay', 'appOverlay', 'templatesModal', 'grooveDrummerOverlay', 'toast']);
 const STUDIO_DIALOG_SEL = '.hx-confirm:not([hidden]), #helpOverlay:not([hidden]), #exportOverlay:not([hidden]), #settingsOverlay:not([hidden]), #appOverlay:not([hidden]), #templatesModal:not([hidden]), #grooveDrummerOverlay:not([hidden]), .hx-app-ov:not([hidden]), .dev-win-ov:not([hidden]), .sv-modal-backdrop:not([hidden]), .rv-wiki-ov:not([hidden]), .connect-pop:not([hidden]), .overlay:not([hidden]):not(#su), dialog[open], .modal.open, .ov.open';
-const ext = (u, t) => `<a href="${_esc(u)}" target="_blank" rel="noopener">${_esc(t || u.replace(/^https?:\/\//, ''))}</a>`;
-const list = (xs, cls) => `<ul class="${cls}">${xs.map(x => `<li>${_esc(x)}</li>`).join('')}</ul>`;
+// Only a web address becomes a link (a setup answer cannot put a script address behind one).
+const ext = (u, t) => { u = String(u || ''); return /^https?:\/\//i.test(u) ? `<a href="${_esc(u)}" target="_blank" rel="noopener">${_esc(t || u.replace(/^https?:\/\//, ''))}</a>` : _esc(t || u); };
+const list = (xs, cls) => `<ul class="${cls}">${_arr(xs).map(x => `<li>${_esc(x)}</li>`).join('')}</ul>`;
+const _arr = v => (Array.isArray(v) ? v : []);
+const _obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+// Every part of the setup answer the steps read is there (an older server, or a part that failed to load, leaves one out):
+// a missing part shows an empty step instead of a blank dialog that cannot be closed.
+function tidyState(u) {
+  if (!u || typeof u !== 'object') throw new Error('HypnoMix sent an answer this page cannot read.');
+  u.settings = _obj(u.settings); u.settings.providers = _arr(u.settings.providers);
+  u.providers = _obj(u.providers); u.local = _obj(u.local);
+  u.modes = _arr(u.modes).filter(m => m && m.id); u.daws = _arr(u.daws).filter(d => d && d.id);
+  u.clis = _arr(u.clis); u.cli = _obj(u.cli); u.reaper = _obj(u.reaper); u.live = _obj(u.live);
+  u.engine = tidyEngine(u.engine); u.extras = tidyExtras(u.extras);
+  return u;
+}
+function tidyEngine(e) { e = _obj(e); e.versions = _arr(e.versions); return e; }
+function tidyExtras(x) { x = _obj(x); x.extras = _arr(x.extras).filter(e => e && e.id); x.extras.forEach(e => { e.commands = _arr(e.commands); }); return x; }
 
 function isStudioOverlayEl(el) {
   if (!el) return false;
@@ -223,12 +239,24 @@ function clearDawPending(action) {
   if (typeof HX.emit === 'function') HX.emit('setup:closed', { daw: daw || (U && U.daw) || '', action: action || 'close' });
 }
 
+let opening = null;
+function openOnce(force, atStep) {    // one open at a time: a double-click on Setup asks once
+  return opening || track(open(force, atStep), force);
+}
+function track(p, force) {            // the open in progress, its failure said (when asked for) and never left unhandled
+  opening = p.catch(err => {
+    clearDawPending('error');
+    if (force) (typeof showMsg === 'function' ? showMsg : alert)((err && err.message) || 'Setup could not open.');
+  });
+  opening.then(() => { opening = null; });
+  return opening;
+}
 async function open(force, atStep) {
   if (IN_DAW && window.HX) {
     if (!force && HX.api && HX.api.inApp === false) { HX.setupPending = false; return; }
     HX.setupPending = true;
   }
-  try { U = await _get('/api/setup/state'); } catch (e) { clearDawPending('error'); return; }
+  try { U = tidyState(await _get('/api/setup/state')); } catch (e) { clearDawPending('error'); if (force) throw e; return; }
   if (U.done && !force) { clearDawPending('already-done'); return; }
   // 'ardour' was saved by 0.3.0's Setup: the same DAW as 'hypnomix'
   mode = U.mode || ''; daw = U.daw === 'ardour' ? 'hypnomix' : (U.daw || '');
@@ -238,7 +266,7 @@ async function open(force, atStep) {
   teach = U.teach_level || ''; step = force && U.done ? 1 : 0; msg = null; liveLog = ''; cliDone = null;
   if (atStep === 'extras') step = Math.max(0, steps().indexOf('Extras'));   // e.g. the Store's "Open in Setup → Extras"
   const sp = U.settings.provider, saved = (U.settings.providers.find(p => p.id === sp) || {}).key_hint;
-  prov = U.providers[sp] && saved ? sp : 'gemini';     // the recommended free start, unless a key is already saved
+  prov = U.providers[sp] && saved ? sp : U.providers.gemini || !Object.keys(U.providers).length ? 'gemini' : Object.keys(U.providers)[0];     // the recommended free start, unless a key is already saved
   if (sp === 'ollama' || sp === 'custom') loc = sp === 'ollama' ? 'ollama' : 'lmstudio';
   const availCli = (U.clis || []).find(c => c.available);
   if (sp === 'cli') cliPick = (U.settings.providers.find(p => p.id === 'cli') || {}).model || (availCli ? availCli.id : 'claude');
@@ -306,7 +334,7 @@ async function finish(a) {
   }
   if (a === 'finish' && typeof go === 'function') go(teach ? 'teach' : mode === 'key' || mode === 'local' || mode === 'cli' ? 'chat' : 'home');
 }
-window.openSetup = (at) => open(true, typeof at === 'string' ? at : undefined);
+window.openSetup = (at) => openOnce(true, typeof at === 'string' ? at : undefined);
 
 function draw() {
   const d = document.getElementById('su'); if (!d) return;
@@ -349,7 +377,7 @@ function welcome() {
 const fmtInline = (s) => _esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 function choose() {
   return `<h2>How do you want to work?</h2><p class="sub">Pick one option to continue. Costs are rough estimates for one song, from scan to approved fixes (prices checked ${_esc(U.prices_checked)}).</p>
-  <div class="modes">${U.modes.map(m => `<button class="mode choice ${mode === m.id ? 'sel' : ''}" data-mode="${m.id}">
+  <div class="modes">${U.modes.map(m => `<button class="mode choice ${mode === m.id ? 'sel' : ''}" data-mode="${_esc(m.id)}">
     <b>${_esc(m.title)}</b><span class="tag">${_esc(m.tag)}</span><p>${fmtInline(m.what)}</p>
     <div class="cost">${_esc(m.cost)}</div><div class="two">${list(m.pros, 'pro')}${list(m.cons, 'con')}</div></button>`).join('')}</div>`;
 }
@@ -359,11 +387,12 @@ function connect() {
     <p>Start on the <b>Songs</b> tab: choose a song's Live set (or a folder of stems), click <b>Scan</b>, then go through the review. The <b>Wiki</b> tab has short lessons with videos for every step.</p>
     <p class="small">Later you can add an AI from the <b>Assistant</b> tab, or run this setup again.</p>`;
   if (mode === 'key') {
-    const g = U.providers[prov], saved = (U.settings.providers.find(p => p.id === prov) || {}).key_hint;
+    if (!U.providers[prov] && Object.keys(U.providers).length) prov = Object.keys(U.providers)[0];
+    const g = _obj(U.providers[prov]), saved = (U.settings.providers.find(p => p.id === prov) || {}).key_hint;
     if (!model) model = (U.settings.providers.find(p => p.id === prov) || {}).model || g.model;
     return `<h2>Connect an AI service</h2><p class="sub">The key stays on this computer (in ~/.hypnomix/ai.json, readable only by you) and goes only to that company.</p>
-    <div class="pills">${Object.entries(U.providers).map(([k, v]) => `<button data-prov="${k}" class="${k === prov ? 'sel' : ''}">${_esc(v.label)}${k === 'gemini' ? ' · free tier' : ''}</button>`).join('')}</div>
-    <b>Get ${/^[aeiou]/i.test(g.label) ? 'an' : 'a'} ${_esc(g.label)} key</b> (${ext(g.url)})<ol>${g.steps.map(s => `<li>${_esc(s)}</li>`).join('')}</ol>
+    <div class="pills">${Object.entries(U.providers).map(([k, v]) => `<button data-prov="${_esc(k)}" class="${k === prov ? 'sel' : ''}">${_esc(_obj(v).label || k)}${k === 'gemini' ? ' · free tier' : ''}</button>`).join('')}</div>
+    <b>Get ${/^[aeiou]/i.test(g.label || '') ? 'an' : 'a'} ${_esc(g.label || 'API')} key</b> (${ext(g.url)})<ol>${_arr(g.steps).map(s => `<li>${_esc(s)}</li>`).join('')}</ol>
     <label class="f" for="su-key">API key ${saved ? `(saved: ${_esc(saved)}; paste a new one to replace it)` : ''}</label>
     <input type="password" id="su-key" autocomplete="off" spellcheck="false" placeholder="paste your key" value="${_esc(key)}">
     <label class="f" for="su-model">Model</label><input type="text" id="su-model" value="${_esc(model)}" spellcheck="false">
@@ -371,11 +400,12 @@ function connect() {
     <button class="act" data-su="test" ${busy ? 'disabled' : ''}>${busy ? 'Testing…' : 'Save and test'}</button>${msgHtml()}`;
   }
   if (mode === 'local') {
-    const g = U.local[loc];
-    if (!model) model = g.model;
+    if (!U.local[loc] && Object.keys(U.local).length) loc = Object.keys(U.local)[0];
+    const g = _obj(U.local[loc]);
+    if (!model) model = g.model || '';
     return `<h2>Use a model on this computer</h2><p class="sub">Free and private. Ollama is the simplest; LM Studio has a point-and-click model browser.</p>
-    <div class="pills">${Object.entries(U.local).map(([k, v]) => `<button data-loc="${k}" class="${k === loc ? 'sel' : ''}">${_esc(v.label)}</button>`).join('')}</div>
-    <b>Set up ${_esc(g.label)}</b> (${ext(g.url)})<ol>${g.steps.map(s => `<li>${_esc(s)}</li>`).join('')}</ol>
+    <div class="pills">${Object.entries(U.local).map(([k, v]) => `<button data-loc="${_esc(k)}" class="${k === loc ? 'sel' : ''}">${_esc(_obj(v).label || k)}</button>`).join('')}</div>
+    <b>Set up ${_esc(g.label || loc)}</b> (${ext(g.url)})<ol>${_arr(g.steps).map(s => `<li>${_esc(s)}</li>`).join('')}</ol>
     <label class="f" for="su-model">Model name${loc === 'lmstudio' ? ' (as LM Studio shows it; empty = the first model it lists)' : ''}</label>
     <input type="text" id="su-model" value="${_esc(model)}" spellcheck="false">
     <button class="act" data-su="test" ${busy ? 'disabled' : ''}>${busy ? 'Testing…' : 'Test the connection'}</button>${msgHtml()}
@@ -393,7 +423,7 @@ function connect() {
     <p class="small">All HypnoMix safety gates stay active: read-only checks run automatically, and any mutating change still waits for your click.</p>`;
   }
   // desktop
-  const c = cliDone || U.cli, win = U.platform === 'windows';
+  const c = _obj(cliDone || U.cli), win = U.platform === 'windows';
   const folder = c.agent_dir;
   return `<h2>Let a desktop AI app drive HypnoMix</h2><p class="sub">Recommended to start ($20 / month): <b>Claude Code (Opus 5.5)</b> or <b>Google Antigravity (Neon 4)</b>. Codex, Cursor and other agents that read AGENTS.md work too.</p>
   <ol><li>Choose a desktop agent (both start at $20 / month): <b>Claude Code (Opus 5.5)</b> via ${ext('https://claude.com/download', 'claude.com/download')} / ${ext('https://claude.com/product/claude-code', 'claude.com/product/claude-code')}, or <b>Google Antigravity (Neon 4)</b> via ${ext('https://antigravity.google', 'antigravity.google')}.</li>
@@ -404,12 +434,12 @@ function connect() {
   <b>Then</b><ol><li><b>Claude Code (Opus 5.5)</b>: open the <b>Code</b> tab in the Claude desktop app (or run <code>cd "${_esc(folder)}" && claude</code>), choose the folder above, and say: <i>"Read CLAUDE.md, run hypnomix doctor, then scan my song: (drag the .als file in)"</i>.</li>
   <li><b>Google Antigravity (Neon 4)</b>: open the folder above as your workspace and say: <i>"Read AGENTS.md, run hypnomix doctor, then scan my song"</i>.</li>
   <li><b>Other agents (Codex, Cursor, etc.)</b>: open that folder in it; it reads <code>AGENTS.md</code>.</li></ol>` : ''}${msgHtml()}
-  ${c.agent_ready && c.skills && c.skills.length ? `<p class="small">Claude Code finds the HypnoMix skills in the folder on its own (${c.skills.map(_esc).join(', ')}): for a new song, ask for a <b>first pass</b>.</p>` : ''}
+  ${c.agent_ready && _arr(c.skills).length ? `<p class="small">Claude Code finds the HypnoMix skills in the folder on its own (${_arr(c.skills).map(x => _esc(x)).join(', ')}): for a new song, ask for a <b>first pass</b>.</p>` : ''}
   <p class="small">The app stays useful alongside: review findings with the A/B players while the agent works. The optional extras (reference matching, your own plug-ins, stem separation) are on the <b>Extras</b> step.</p>`;
 }
 
 function pickDaw() {
-  const pick = d => `<button class="mode choice ${daw === d.id ? 'sel' : ''}" data-daw="${d.id}"><b>${_esc(d.title)}</b><p>${_esc(d.note)}</p></button>`;
+  const pick = d => `<button class="mode choice ${daw === d.id ? 'sel' : ''}" data-daw="${_esc(d.id)}"><b>${_esc(d.title)}</b><p>${_esc(d.note)}</p></button>`;
   return `<h2>Which DAW do you use?</h2><p class="sub">Pick one option to continue — you can change this anytime. Choose <b>HypnoDAW</b> (built-in DAW add-on; downloads nothing until you click Add) or <b>HypnoMix</b> (Plugin Suite and DAW companion) beside the DAW you already use.</p>
   <div class="modes" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))">${U.daws.map(pick).join('')}</div>`;
 }
@@ -452,9 +482,9 @@ function dawStep() {
       <p class="small">${_esc(U.engine.licence)}</p>`;
     }
     const needAdd = !!(U.engine && U.engine.available && !U.engine.busy && !(U.engine.versions && U.engine.versions.length));
-    return `<h2>HypnoMix Studio${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px;vertical-align:middle">beta</span>' : ''}</h2><p class="sub">${_esc(engineWhat())}</p>
+    return `<h2>HypnoMix Studio${U.engine && U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px;vertical-align:middle">beta</span>' : ''}</h2><p class="sub">${_esc(engineWhat())}</p>
     ${engineAct(true)}${needAdd ? '<div class="msg"><b>Click Add HypnoMix Studio above</b> to download and install the built-in DAW engine now — or click Next to add it later from <b>Setup → Extras</b>.</div>' : ''}${msgHtml()}
-    <p class="small">${_esc(U.engine.licence)} Remove it any time here (Setup → Extras). The Studio tab starts working once it is added.</p>`;
+    <p class="small">${_esc(U.engine && U.engine.licence)} Remove it any time here (Setup → Extras). The Studio tab starts working once it is added.</p>`;
   }
   if (daw === 'other') return `<h2>Your DAW</h2><p class="sub">Nothing to install.</p>
     <p>Export every track as a WAV from the same start point (most DAWs call it "export stems" or "bounce tracks"), put them in one folder, and scan that folder on the Songs tab. Repaired audio comes back as new files.</p><p class="small">See Wiki → Any other DAW.</p>`;
@@ -476,7 +506,7 @@ function live() {
 }
 
 function extras() {
-  const X = U.extras, rows = X.extras.filter(e => !e.included), inc = X.extras.filter(e => e.included), minOs = engineMinOs();
+  const X = U.extras = tidyExtras(U.extras), rows = X.extras.filter(e => !e.included), inc = X.extras.filter(e => e.included), minOs = engineMinOs();
   return `<h2>Optional extras</h2><p class="sub">HypnoMix Studio is its own download from the project's release page, and only when you click Add. The extras below it each add a few commands: install any of them now or later (the Setup button brings you back here). They download from PyPI${X.bundled ? ` into <code>${_esc(X.where)}</code>, outside the app, so updating the app keeps them` : ` into this Python (<code>${_esc(X.where)}</code>)`}.</p>
   <div class="cost" style="padding:10px 12px"><b>HypnoMix Studio</b>${U.engine.beta ? ' <span class="small" style="border:1px solid currentColor;border-radius:4px;padding:0 4px">beta</span>' : ''}${U.engine.supported === false ? '' : ` <span class="small">· ${_esc(U.engine.size_text)}${minOs ? ` · ${_esc(minOs)}` : ''} · GNU GPL</span>`}
     ${U.engine.supported === false ? engineAct(false) : `<p style="margin:4px 0">${_esc(engineWhat())}</p>${engineAct(false)}
@@ -486,7 +516,7 @@ function extras() {
     <p style="margin:4px 0">${_esc(e.what)}${e.commands.length ? ` <span class="small">Commands: ${e.commands.map(c => `<code>${_esc(c)}</code>`).join(', ')}</span>` : ''}</p>
     ${e.installed ? '<div class="msg ok" style="margin:4px 0">Installed.</div>'
       : `<button class="act" data-extra="${_esc(e.id)}" ${e.running || !X.pip ? 'disabled' : ''}>${e.running ? 'Installing…' : e.ok === false ? 'Try again' : 'Install'}</button>`}
-    ${e.log && (e.running || e.ok === false) ? `<pre style="max-height:160px;overflow:auto">${_esc(e.log.split('\n').slice(-14).join('\n'))}</pre>` : ''}
+    ${e.log && (e.running || e.ok === false) ? `<pre style="max-height:160px;overflow:auto">${_esc(String(e.log).split('\n').slice(-14).join('\n'))}</pre>` : ''}
     ${e.ok === false && !e.running ? '<div class="msg bad" style="margin:4px 0">It did not install: the last lines are above. Nothing in the app changed.</div>' : ''}</div>`).join('')}
   ${!X.pip ? (X.bundled ? '<div class="msg bad">This copy of the app can\'t install extras. Download the newest installer from the HypnoMix site and install it over this one.</div>'
     : '<div class="msg bad">This Python has no pip, and uv isn\'t on the PATH. From source, in a terminal in the HypnoMix folder: <code>uv pip install -e ".[reference,plugins,ml]"</code> (or only the ones you want).</div>') : ''}
@@ -497,7 +527,7 @@ function extras() {
 // HypnoMix Studio: what is added, the one button that adds it (only on a click), progress, and Remove. rich: the DAW step (says the
 // choice is remembered while there is nothing to add); Extras shows the state only.
 function engineAct(rich) {
-  const E = U.engine, j = E.job || {}, mb = n => Math.round(n / 1e6) + ' MB';
+  const E = U.engine = tidyEngine(U.engine), j = E.job || {}, mb = n => Math.round((Number(n) || 0) / 1e6) + ' MB';
   if (E.busy) {
     const pct = j.size ? Math.min(100, Math.round(100 * j.got / j.size)) : 0;
     const canCancel = j.status !== 'installing';
@@ -524,7 +554,8 @@ async function refreshEngine() {
   try {
     const next = await _get('/api/setup/engine');
     if (!document.getElementById('su')) return;
-    U.engine = next;
+    if (!next || typeof next !== 'object') throw new Error('unreadable');      // counts as a missed answer
+    U.engine = tidyEngine(next);
     engErrs = 0; engPollErr = ''; engCancelling = false;
     if (step === EXTRAS || (step === DAWSTEP && daw === 'hypnomix')) draw();
     if (U.engine.busy) {
@@ -547,14 +578,22 @@ async function refreshEngine() {
   }
 }
 
+// One chain at a time, and none once the dialog is closed (an answer that came after Close used to start it again).
+let extrasAsking = false;
 async function refreshExtras() {
-  try { U.extras = await _get('/api/setup/extras'); } catch (_) { return; }
-  if (step === EXTRAS) draw();
-  clearTimeout(poll); poll = U.extras.extras.some(e => e.running) ? setTimeout(refreshExtras, 1500) : null;
+  clearTimeout(poll); poll = null;
+  if (extrasAsking || !document.getElementById('su')) return;
+  extrasAsking = true;
+  let ok = true;
+  try { U.extras = tidyExtras(await _get('/api/setup/extras')); } catch (_) { ok = false; }
+  finally { extrasAsking = false; }
+  if (!document.getElementById('su')) return;
+  if (ok && step === EXTRAS) draw();
+  clearTimeout(poll); poll = U.extras && U.extras.extras.some(e => e.running) ? setTimeout(refreshExtras, ok ? 1500 : 4000) : null;
 }
 
 function done() {
-  const m = U.modes.find(x => x.id === mode);
+  const m = U.modes.find(x => x.id === mode), E = tidyEngine(U.engine);
   const next = teach ? `Open the <b>Teacher</b> tab: ${teach === 'tour' ? `the tour starts with how HypnoMix works and connecting it to ${_esc(DAWNAME[daw] || 'your DAW')}` : teach === 'az' ? 'the course starts with what sound is' : `the first lesson is the words and the screen of ${_esc(DAWNAME[daw] || 'your DAW')}`}. Go at your own pace; it remembers where you are.` : { app: 'Open the <b>Songs</b> tab and scan your first song.', key: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.',
     local: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.', cli: 'Open the <b>Assistant</b> tab and say hello, or ask it to scan a song.', desktop: 'Open your AI app in the AI agent folder and ask it to scan a song.' }[mode] || '';
   const ai = (mode === 'key' || mode === 'local' || mode === 'cli') && tested !== 'ok';      // asked for an AI, and no test of it passed here: do not say it is set
@@ -562,7 +601,7 @@ function done() {
     ? `<div class="msg bad">The AI is not connected yet: the last connection test did not pass. Open the <b>Assistant</b> tab to ${mode === 'key' ? 'add or fix the key' : 'check the connection'}. Everything else works without it.</div>`
     : `<div class="msg">The AI connection was not tested in this setup. If you already added ${mode === 'key' ? 'a key' : 'a local model'}, it is still saved; to add or check ${mode === 'key' ? 'one' : 'it'}, open the <b>Assistant</b> tab. Everything else works without it.</div>`;      // an untested AI is not "not connected": an earlier session may have saved a working one
   const dawQuick = IN_DAW ? `<div class="pills" style="margin-top:12px"><button type="button" data-su="scan">${daw === 'hypnomix' || !daw ? 'Open Review &amp; Scan' : 'Scan a song'}</button><button type="button" data-su="demo">Load demo song</button>${teach ? '<button type="button" data-su="teach">Open Teacher</button>' : ''}</div>` : '';
-  return `<h2>${ai ? 'Setup saved' : "You're set"}</h2>${aiNote}<p class="sub">${m ? _esc(m.title) : 'Setup'}${daw ? ' · ' + _esc((U.daws.find(d => d.id === daw) || {}).title || DAWNAME[daw] || '') : ''}${daw === 'hypnomix' ? (U.engine.versions.length ? ' (added)' : ' (not added yet)') : ''}${daw === 'live' && U.live.installed ? ' · Live connected' : ''}${teach === 'tour' ? ' · teacher mode: the tour' : teach === '101' ? ' · teacher mode: the 101 course' : teach === 'az' ? ' · teacher mode: the complete course' : ''}</p>
+  return `<h2>${ai ? 'Setup saved' : "You're set"}</h2>${aiNote}<p class="sub">${m ? _esc(m.title) : 'Setup'}${daw ? ' · ' + _esc((U.daws.find(d => d.id === daw) || {}).title || DAWNAME[daw] || '') : ''}${daw === 'hypnomix' ? (E.versions.length || E.bundled ? ' (added)' : ' (not added yet)') : ''}${daw === 'live' && U.live.installed ? ' · Live connected' : ''}${teach === 'tour' ? ' · teacher mode: the tour' : teach === '101' ? ' · teacher mode: the 101 course' : teach === 'az' ? ' · teacher mode: the complete course' : ''}</p>
     <p>${next}</p>${dawQuick}<p class="small">Change any of this later: the <b>Setup</b> button at the top, or the Assistant tab's settings. The Wiki's "Choosing how to work with AI" compares the options in more detail.</p>`;
 }
 
@@ -581,14 +620,17 @@ async function test() {
     ? { provider: 'cli', model: cliPick }
     : { provider: prov, key, model, ...(U.providers[prov].listen ? { listen_provider: listen ? prov : '' } : {}) };
   try {
-    const r = await fetch('/api/setup/connect', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': _tok() }, body: JSON.stringify(body) }).then(r => r.json());
-    if (r.settings) U.settings = r.settings;
+    // An answer that is not JSON (a proxy page, a restart) is a failed test with a plain sentence, not Safari's
+    // "The string did not match the expected pattern."
+    const r = await fetch('/api/setup/connect', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hypnomix': _tok() }, body: JSON.stringify(body) })
+      .then(res => res.json().catch(() => ({ ok: false, error: res.ok ? 'HypnoMix sent an answer this page cannot read.' : `The request failed (${res.status}).` })));
+    if (r.settings && typeof r.settings === 'object') { U.settings = r.settings; U.settings.providers = _arr(U.settings.providers); }
     tested = r.ok ? 'ok' : 'bad';
     if (r.ok && r.model) model = r.model;       // none typed: the server used the first one the model server lists
-    msg = r.ok ? { ok: true, html: `Connected. ${r.count} model${r.count === 1 ? '' : 's'} available${model ? `; the Assistant will use <code>${_esc(model)}</code>${r.model ? ' (the first one listed: type another name above to change it)' : ''}` : ''}.` }
+    msg = r.ok ? { ok: true, html: `Connected. ${Number(r.count) || 0} model${r.count === 1 ? '' : 's'} available${model ? `; the Assistant will use <code>${_esc(model)}</code>${r.model ? ' (the first one listed: type another name above to change it)' : ''}` : ''}.` }
                : { ok: false, html: _esc(r.error || 'It did not connect.'), input: !!r.input };
     if (r.ok) key = '';
-  } catch (e) { tested = 'bad'; msg = { ok: false, html: _esc(e.message) }; }
+  } catch (e) { tested = 'bad'; msg = { ok: false, html: _esc(e instanceof TypeError ? 'HypnoMix did not answer. Check that it is still running, then try again.' : (e && e.message) || String(e)) }; }
   busy = false; draw();
 }
 
@@ -598,12 +640,12 @@ document.addEventListener('click', async e => {
     const ba = e.target && e.target.closest ? e.target.closest('#su-banner [data-su]') : null;
     if (ba) {
       const act = ba.dataset && ba.dataset.su;
-      if (act === 'open') return open(true);
+      if (act === 'open') return openOnce(true);
       if (act === 'skip') return finish('skip');
       return;
     }
     const b = e.target && e.target.closest ? e.target.closest('[data-setup]') : null;
-    if (b) open(true);
+    if (b) openOnce(true);
     return;
   }
   if (e.target === suEl) {
@@ -612,16 +654,18 @@ document.addEventListener('click', async e => {
   const t = e.target && e.target.closest ? e.target.closest('[data-su],[data-engine],[data-mode],[data-prov],[data-loc],[data-clipick],[data-extra],[data-daw],[data-teach]') : null; if (!t || !t.closest('#su')) return;
   keep();
   if (t.dataset.engine) {                       // the one place anything is fetched or removed: a click on its button; the request carries nothing
+    if (t.disabled) return;
+    t.disabled = true;                          // one click, one request: a double-click on Add does not download twice
     msg = null; engErrs = 0; engPollErr = '';
     const act = t.dataset.engine;
     if (act === 'cancel') { engCancelling = true; draw(); }
     try {
-      U.engine = await _post('/api/setup/engine/' + act, {});
+      U.engine = tidyEngine(await _post('/api/setup/engine/' + act, {}));
       engCancelling = false;
     } catch (err) {
-      engCancelling = false;
-      if (err && err.data && err.data.engine) U.engine = err.data.engine;
-      msg = { ok: false, html: _esc(err.message) };
+      engCancelling = false; t.disabled = false;
+      if (err && err.data && err.data.engine) U.engine = tidyEngine(err.data.engine);
+      msg = { ok: false, html: _esc((err && err.message) || String(err)) };
     }
     draw();
     if (U.engine && U.engine.busy) return refreshEngine();
@@ -633,8 +677,9 @@ document.addEventListener('click', async e => {
   if (t.dataset.mode) { mode = t.dataset.mode; model = ''; msg = null; tested = ''; step = nextStep(step); return draw(); }
   if (t.dataset.prov) { prov = t.dataset.prov; model = ''; key = ''; msg = null; tested = ''; return draw(); }
   if (t.dataset.extra) {
-    msg = null;
-    try { U.extras = await _post('/api/setup/extra', { name: t.dataset.extra }); } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
+    if (t.disabled) return;
+    t.disabled = true; msg = null;
+    try { U.extras = tidyExtras(await _post('/api/setup/extra', { name: t.dataset.extra })); } catch (err) { t.disabled = false; msg = { ok: false, html: _esc((err && err.message) || String(err)) }; }
     draw(); return refreshExtras();
   }
   if (t.dataset.loc) { loc = t.dataset.loc; model = ''; msg = null; tested = ''; return draw(); }
@@ -642,20 +687,21 @@ document.addEventListener('click', async e => {
   const a = t.dataset.su;
   if (a === 'next') { step = nextStep(step); msg = null; return draw(); }
   if (a === 'back') { step = prevStep(step); msg = null; return draw(); }
+  if (busy && (a === 'test' || a === 'cli' || a === 'reaper' || a === 'live')) return;    // the first click is still working
   if (a === 'test') return test();
   if (a === 'cli') {
     busy = true; draw();
-    try { cliDone = await _post('/api/setup/cli', {}); U.cli = cliDone; msg = cliDone.note ? { ok: false, html: _esc(cliDone.note) } : null; } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
+    try { cliDone = _obj(await _post('/api/setup/cli', {})); U.cli = cliDone; msg = cliDone.note ? { ok: false, html: _esc(cliDone.note) } : null; } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
     busy = false; return draw();
   }
   if (a === 'reaper') {
     busy = true; draw();
-    try { const r = await _post('/api/setup/reaper', {}); U.reaper = r.reaper; msg = null; } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
+    try { const r = await _post('/api/setup/reaper', {}); U.reaper = _obj(r && r.reaper); msg = null; } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
     busy = false; return draw();
   }
   if (a === 'live') {
     busy = true; draw();
-    try { const r = await _post('/api/setup/live', {}); U.live = r.live; liveLog = r.log; msg = null; } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
+    try { const r = await _post('/api/setup/live', {}); U.live = _obj(r && r.live); liveLog = (r && r.log) || ''; msg = null; } catch (err) { msg = { ok: false, html: _esc(err.message) }; }
     busy = false; return draw();
   }
   if (a === 'close') return (U && U.done) ? close() : finish('skip');
@@ -668,5 +714,5 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { e.preventDefault(); finish('skip'); }
   else if (e.key === 'Tab') trap(e);
 });
-open(false);
+track(open(false), false);
 })();

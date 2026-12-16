@@ -263,10 +263,14 @@ document.addEventListener('click', e => {
     post('/api/recs-save', {dir: R.dir, unchecked: recsUnchecked(R)}).catch(() => {});
     recsRedraw();
   } else {
+    if (b.disabled) return;
+    b.disabled = true;                                                   // one write for a double click
     post('/api/recs-apply', {dir: R.dir, unchecked: recsUnchecked(R)}).then(r => {
-      const m = document.getElementById('recsmsg'); const t = `Wrote ${r.count} plug-in${r.count === 1 ? '' : 's'} to ${r.files.join(' and ')} in the handoff folder.`;
+      const n = Number(r && r.count) || 0, files = Array.isArray(r && r.files) ? r.files.map(String) : [];
+      const m = document.getElementById('recsmsg'); const t = `Wrote ${n} plug-in${n === 1 ? '' : 's'} to ${files.length ? files.join(' and ') : 'the list'} in the handoff folder.`;
       if (m) m.textContent = ' ' + t; announce(t);
-    }, err => { const m = document.getElementById('recsmsg'); if (m) m.textContent = ' Could not write the list: ' + (err && err.message ? err.message : err); });
+    }, err => { const m = document.getElementById('recsmsg'); if (m) m.textContent = ' Could not write the list: ' + (err && err.message ? err.message : err); })
+      .finally(() => { if (b.isConnected) b.disabled = false; });
   }
 });
 function plugrecsHTML(R) {                                               // "Plug-ins to consider": advice only, from plugrecs.json (nothing here writes a plug-in anywhere)
@@ -500,8 +504,8 @@ function likeAffected(want) {
   const ov = S.review.oversight;
   if (!ov || ov.error) return [];
   if (!ov.like_runs) { const lk = ov.like || {}; return Object.keys(lk).filter(k => (lk[k] || []).some(x => want.has(x))); }
-  if (posFor !== ov) { posFor = ov; posOf = new Map(ov.like_order.map((id, n) => [id, n])); }
-  const pre = new Int32Array(ov.like_order.length + 1);
+  if (posFor !== ov) { posFor = ov; posOf = new Map((Array.isArray(ov.like_order) ? ov.like_order : []).map((id, n) => [id, n])); }
+  const pre = new Int32Array(posOf.size + 1);
   let any = false;
   want.forEach(id => { const p = posOf.get(id); if (p != null) { pre[p + 1] = 1; any = true; } });
   if (!any) return [];
@@ -509,7 +513,7 @@ function likeAffected(want) {
   const out = [];
   document.querySelectorAll('#rvlist .item').forEach(el => {
     const r = ov.like_runs[el.dataset.id];
-    for (let i = 0; r && i + 1 < r.length; i += 2) if (pre[r[i + 1] + 1] - pre[r[i]] > 0) { out.push(el.dataset.id); break; }
+    for (let i = 0; Array.isArray(r) && i + 1 < r.length; i += 2) if (pre[r[i + 1] + 1] - pre[r[i]] > 0) { out.push(el.dataset.id); break; }
   });
   return out;
 }
@@ -539,7 +543,7 @@ function decideOne(id, d, note, opts) {
   announce(`${DONE[d] || d}: ${spot(id)}.`);                // the same words for the mouse and the keyboard: what was decided, and where
   const body = {dir: R.dir, id, decision: d, note: R.decisions[id].note};
   if (keep != null) body.amount = keep;
-  return queue(() => post('/api/decide', body)).then(r => { mergeEntry(id, r.entry); }, err => {
+  return queue(() => post('/api/decide', body)).then(r => { mergeEntry(id, r && r.entry); }, err => {
     if (prev) R.decisions[id] = prev; else delete R.decisions[id];
     patchMany([id]); fail(err);
   });
@@ -549,7 +553,7 @@ function batchDecide(ids, d, note, via) {
   ids.forEach(id => { saved[id] = R.decisions[id]; R.decisions[id] = Object.assign({}, R.decisions[id] || {}, {decision: d, note: note || ''}); });
   patchMany(ids);
   return queue(() => post('/api/decide', {dir: R.dir, ids, decision: d, note: note || '', via: via || 'batch'})).then(r => {
-    Object.keys(r.entries || {}).forEach(id => { R.decisions[id] = r.entries[id]; }); patchMany(ids);
+    const en = (r && r.entries) || {}; Object.keys(en).forEach(id => { R.decisions[id] = en[id]; }); patchMany(ids);
     announce(`Recorded ${d} for ${ids.length} item${ids.length === 1 ? '' : 's'}.`);
   }, err => { ids.forEach(id => { if (saved[id]) R.decisions[id] = saved[id]; else delete R.decisions[id]; }); patchMany(ids); fail(err); });
 }
@@ -559,7 +563,7 @@ function setAmount(id, v) {
   R.decisions[id] = Object.assign({}, prev || {}, {decision: d, amount: v});
   patchMany([id]);
   announce(prev && prev.decision ? `Amount ${v}%: ${spot(id)}.` : `Approved at ${v}%: ${spot(id)}.`);   // an undecided fix is approved by its slider: said, never silent
-  return queue(() => post('/api/decide', {dir: R.dir, id, decision: d, amount: v, note: (prev && prev.note) || ''})).then(r => mergeEntry(id, r.entry), err => {
+  return queue(() => post('/api/decide', {dir: R.dir, id, decision: d, amount: v, note: (prev && prev.note) || ''})).then(r => mergeEntry(id, r && r.entry), err => {
     if (prev) R.decisions[id] = prev; else delete R.decisions[id]; patchMany([id]); fail(err);
   });
 }
@@ -567,7 +571,7 @@ async function addNote(id, text, at) {
   try {
     const r = await queue(() => post('/api/note', {dir: S.review.dir, id, text, at}));     // the answer is this finding's notes: the whole review is not fetched again
     const ov = S.review.oversight;
-    if (ov && !ov.error && Array.isArray(r.notes)) { ov.notes = ov.notes || {}; ov.notes[id] = r.notes; }
+    if (ov && !ov.error && r && Array.isArray(r.notes)) { ov.notes = ov.notes || {}; ov.notes[id] = r.notes; }
     const ow = document.querySelector(`#f-${CSS.escape(id)} .ovwrap`); if (ow) ow.innerHTML = ovZone(findingOf(id));
   } catch (err) { fail(err, 'Could not add the note'); }
 }
@@ -589,6 +593,7 @@ function listRows(items) {
 function modal(title, bodyHTML, okLabel) {
   return new Promise(resolve => {
     const prev = document.activeElement, S_ = S.rv;
+    if (S_.modal) { resolve(false); return; }                          // one box at a time: a second one would be stacked under the first
     const ov = document.createElement('div');
     ov.className = 'rvmodal';
     ov.innerHTML = `<div class="rvbox card" role="dialog" aria-modal="true" aria-labelledby="rvmt"><h2 id="rvmt">${esc(title)}</h2><div class="rvbody">${bodyHTML}</div>
@@ -614,24 +619,40 @@ function modal(title, bodyHTML, okLabel) {
 const LEFT_OUT = {taste: ['taste call', 'taste calls', ' (tuning, harmony balance, motion, colour, borrowed moves, variations)'], tidy: ['tidy step', 'tidy steps', ' (reordering, removing or merging tracks)'],
   name: ['track-name question', 'track-name questions', ''], protected: ['on protected tracks', 'on protected tracks', ''], by_hand: ['by-hand item', 'by-hand items', '']};
 const leftOut = (k, n) => { const w = LEFT_OUT[k]; return w ? `${n} ${n === 1 ? w[0] : w[1]}${w[2]}` : `${n} ${k}`; };
+const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const rows = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
+let bulkBusy = false;                                                   // a double click lists once and opens one box
 async function approveAllLow() {
+  if (bulkBusy) return;
+  bulkBusy = true;
+  try { await approveAllLowNow(); } finally { bulkBusy = false; }
+}
+async function approveAllLowNow() {
   const R = S.review;
-  const r = await post('/api/decide-low', {dir: R.dir, dry_run: true});
+  const r0 = await post('/api/decide-low', {dir: R.dir, dry_run: true}) || {};
+  const r = Object.assign({}, r0, {n: num(r0.n), with_preview: num(r0.with_preview), heard: num(r0.heard), items: rows(r0.items)});
+  if (r.left_out && typeof r.left_out !== 'object') r.left_out = {};
   const left = Object.keys(r.left_out || {}).filter(k => r.left_out[k]).map(k => leftOut(k, r.left_out[k]));
   const out = left.length ? `<p class="note">Left out, and still for you to decide one at a time: ${esc(left.join('; '))}.</p>` : '';
   if (!r.n) { await modal('Nothing to approve in bulk', `<p>No undecided low-severity fix is safe to approve without a look.</p>${out}`, ''); return; }
   const ok = await modal(`Approve these ${r.n} low-severity fixes?`, `<p><b>${r.n}</b> fix${r.n === 1 ? '' : 'es'}: <b>${r.with_preview}</b> ${r.with_preview === 1 ? 'has' : 'have'} a before / after clip, <b>${r.heard}</b> ${r.heard === 1 ? 'was' : 'were'} played. Nothing is recorded until you confirm, and nothing is applied by this.</p>${out}${listRows(r.items)}`, `Approve these ${r.n}`);
   if (!ok) return;
   const ids = r.items.map(x => x.id);
-  const rec = await queue(() => post('/api/decide-low', {dir: R.dir, ids}));
+  const rec = await queue(() => post('/api/decide-low', {dir: R.dir, ids})) || {};
   Object.keys(rec.entries || {}).forEach(id => { R.decisions[id] = rec.entries[id]; });
   patchMany(rec.ids || []);
   announce(`Approved ${(rec.ids || []).length} low-severity fixes.`);
   if ((rec.refused || []).length) showMsg(`${rec.refused.length} item(s) were left out because they are no longer allowed in a bulk approve.`, 'hint');
 }
 async function decideLike(id, d) {
+  if (bulkBusy) return;
+  bulkBusy = true;
+  try { await decideLikeNow(id, d); } finally { bulkBusy = false; }
+}
+async function decideLikeNow(id, d) {
   const R = S.review;
-  const r = await post('/api/decide-like', {dir: R.dir, id, decision: d, dry_run: true});
+  const r0 = await post('/api/decide-like', {dir: R.dir, id, decision: d, dry_run: true}) || {};
+  const r = Object.assign({}, r0, {n: num(r0.n), with_preview: num(r0.with_preview), heard: num(r0.heard), items: rows(r0.items)});
   const verb = d === 'approve' ? 'Approve' : 'Skip';
   if (!r.n) { showMsg('Nothing else is like this one.', 'hint'); return; }
   const amt = (R.decisions[id] || {}).amount;
@@ -640,7 +661,7 @@ async function decideLike(id, d) {
   if (!ok) return;
   const body = {dir: R.dir, id, decision: d};
   if (amt != null && d !== 'skip') body.amount = amt;
-  const rec = await queue(() => post('/api/decide-like', body));
+  const rec = await queue(() => post('/api/decide-like', body)) || {};
   Object.keys(rec.entries || {}).forEach(k => { R.decisions[k] = rec.entries[k]; });
   patchMany(rec.ids || []);
   announce(`Recorded ${d} for ${(rec.ids || []).length} findings.`);
@@ -725,13 +746,14 @@ function togglePlay() {
   if (au.paused) { pauseAll(au); au.play().catch(() => {}); } else au.pause();
 }
 function abSwitch(el, side) {
-  const au = el && el.querySelector('audio'); if (!au || au.dataset.side === side) return;
+  const au = el && el.querySelector('audio'); if (!au || au.dataset.side === side || !au.dataset[side]) return;
   const t = au.currentTime || 0, playing = !au.paused && !au.ended;
   clearTimeout(au._ht);
   au.dataset.side = side;
   au.preload = 'metadata';
   const back = () => { try { au.currentTime = t; } catch (e) { /* not seekable yet */ } if (playing) au.play().catch(() => {}); };
   au.addEventListener('loadedmetadata', back, {once: true});
+  au.addEventListener('error', () => au.removeEventListener('loadedmetadata', back), {once: true});      // a clip that never loads leaves no listener behind
   au.src = au.dataset[side];                                         // one player: the other clip takes over at the same moment
   el.querySelectorAll('.abbtn').forEach(b => { const on = b.dataset.abside === side; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   const w = el.querySelector('.abnow'); if (w) w.textContent = side === 'a' ? 'A · now' : 'B · with the fix';
@@ -838,8 +860,16 @@ function rerenderList() {
 }
 
 // ---------------------------------------------------------------- the whole screen (only when it is opened)
+// A review answer missing a list or a table (an older or a half-written scan) still draws: the screen reads them without asking
+function rvTidy(R) {
+  ['findings', 'broken', 'prefs'].forEach(k => { if (!Array.isArray(R[k])) R[k] = []; });
+  if (R.handoff != null && !Array.isArray(R.handoff)) R.handoff = [];
+  if (R.findings.some(f => !f || typeof f !== 'object' || f.id == null)) R.findings = R.findings.filter(f => f && typeof f === 'object' && f.id != null);   // only a new list when one is bad: the card lookup keeps its table
+  ['decisions', 'ab'].forEach(k => { if (!R[k] || typeof R[k] !== 'object' || Array.isArray(R[k])) R[k] = {}; });
+  return R;
+}
 function reviewView() {
-  const R = S.review;
+  const R = rvTidy(S.review);
   const head = `<h1>Review: ${esc(R.name)}</h1>`;
   if (R.damaged) return head + damageHTML(R);
   rvState().built = {};                                // the screen is drawn again: a long list starts with its first page

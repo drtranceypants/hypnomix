@@ -12,16 +12,16 @@
   function prettyKey(s) {
     if (IS_MAC || !s) return s;
     return String(s)
-      .replace(/([⌘⌥⇧]+)(?=-)/g, (_, mods) => {
+      .replace(/([⌘⌃⌥⇧]+)(?=-)/g, (_, mods) => {
         const parts = [];
-        if (mods.includes('⌘')) parts.push('Ctrl');
+        if (mods.includes('⌘') || mods.includes('⌃')) parts.push('Ctrl');
         if (mods.includes('⌥')) parts.push('Alt');
         if (mods.includes('⇧')) parts.push('Shift');
         return parts.join('+');
       })
-      .replace(/[⌘⌥⇧]+/g, (mods) => {
+      .replace(/[⌘⌃⌥⇧]+/g, (mods) => {
         const parts = [];
-        if (mods.includes('⌘')) parts.push('Ctrl');
+        if (mods.includes('⌘') || mods.includes('⌃')) parts.push('Ctrl');
         if (mods.includes('⌥')) parts.push('Alt');
         if (mods.includes('⇧')) parts.push('Shift');
         return parts.join('+') + '+';
@@ -237,18 +237,37 @@
 
   HX.getKeymap = function () { return activeKeymap; };
 
+  /* the physical key behind each plain punctuation mark (US layout names, the same on every keyboard) */
+  const PUNCT_CODES = {
+    ';': 'Semicolon', '=': 'Equal', '-': 'Minus', ',': 'Comma', '.': 'Period', '/': 'Slash',
+    '[': 'BracketLeft', ']': 'BracketRight', '\\': 'Backslash', "'": 'Quote', '`': 'Backquote',
+  };
+  const CODE_PUNCT = {};
+  Object.keys(PUNCT_CODES).forEach((ch) => { CODE_PUNCT[PUNCT_CODES[ch]] = ch; });
+
   HX.matchKeyToken = function (e, token) {
-    if (!e || !token) return false;
-    const parts = token.split('+');
+    if (!e || !token || typeof token !== 'string') return false;
+    let parts, keyPart;
+    if (token === '+') { parts = []; keyPart = '+'; }
+    else if (token.length > 2 && token.slice(-2) === '++') {   // "Mod++": the key itself is the plus sign
+      parts = token.slice(0, -2).split('+');
+      keyPart = '+';
+    } else {
+      parts = token.split('+');
+      keyPart = parts.pop();
+    }
+    if (!keyPart) return false;
     let needMod = false, needShift = false, needAlt = false;
-    const keyPart = parts.pop();
     for (let i = 0; i < parts.length; i++) {
       if (parts[i] === 'Mod') needMod = true;
       else if (parts[i] === 'Shift') needShift = true;
       else if (parts[i] === 'Alt') needAlt = true;
     }
-    const mod = !!(e.metaKey || e.ctrlKey);
-    const alt = !!e.altKey;
+    /* On Windows and Linux the AltGr key (used to type letters such as @ € ą ń on many keyboards) reports
+       itself as Ctrl+Alt: typing with it must not fire the Ctrl+Alt shortcuts. */
+    const altGr = !IS_MAC && typeof e.getModifierState === 'function' && !!e.getModifierState('AltGraph');
+    const mod = !!(e.metaKey || (e.ctrlKey && !altGr));
+    const alt = !!e.altKey && !altGr;
     const shift = !!e.shiftKey;
     if (mod !== needMod || alt !== needAlt) return false;
     if (keyPart === 'Space') return shift === needShift && e.key === ' ';
@@ -266,7 +285,14 @@
     }
     /* Punctuation keys like ?, *, /, ;, = may implicitly require Shift on some layouts */
     if (/^[?*/;=]$/.test(keyPart)) {
-      return e.key === keyPart;
+      if (e.key === keyPart) return true;
+      /* ⌥ on a Mac types another character (⌥; is …): go by the physical key */
+      return alt && !!PUNCT_CODES[keyPart] && e.code === PUNCT_CODES[keyPart] && shift === needShift;
+    }
+    if (keyPart.length === 1) {
+      /* any other symbol: a mark that needs Shift to type (! @ + _ …) matches with Shift held */
+      if (e.key === keyPart) return shift === needShift || !needShift;
+      return alt && !!PUNCT_CODES[keyPart] && e.code === PUNCT_CODES[keyPart] && shift === needShift;
     }
     return shift === needShift && e.key === keyPart;
   };
@@ -276,9 +302,22 @@
     try {
       const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(CUSTOM_BINDS_KEY) : null;
       if (!raw) return {};
-      const parsed = JSON.parse(raw);
-      return (parsed && typeof parsed === 'object') ? parsed : {};
+      return cleanCustomBinds(JSON.parse(raw));
     } catch (e) { return {}; }
+  }
+  /* Keep only well-formed entries ({ keys, binds: [token, …] }). A damaged saved value used to stop this
+     whole file from loading (no shortcut list, no keymaps) because every entry is expected to list its keys. */
+  function cleanCustomBinds(obj) {
+    const out = {};
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+    Object.keys(obj).forEach((k) => {
+      const v = obj[k];
+      if (!v || typeof v !== 'object' || !Array.isArray(v.binds)) return;
+      const binds = v.binds.filter((b) => typeof b === 'string' && b.length > 0 && b.length <= 40);
+      if (!binds.length) return;
+      out[k] = { keys: String(v.keys || binds[0]), binds };
+    });
+    return out;
   }
   let customBinds = loadCustomBinds();
   function saveCustomBinds() {
@@ -291,12 +330,23 @@
   }
   function eventToKeyToken(e) {
     if (!e || !e.key) return null;
-    if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return null;
+    if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'AltGraph', 'Dead', 'Process', 'Unidentified',
+      'NumLock', 'ScrollLock', 'Fn', 'FnLock', 'OS', 'Hyper', 'Super'].includes(e.key)) return null;
+    if (e.isComposing || e.keyCode === 229) return null;
+    let key = e.key;
+    let fromCode = false;
+    if (e.altKey) {
+      /* ⌥ on a Mac changes the character (⌥L types ¬): name the physical key, or the shortcut never matches */
+      const code = String(e.code || '');
+      const m = /^Key([A-Z])$/.exec(code) || /^Digit([0-9])$/.exec(code);
+      if (m) { key = m[1]; fromCode = true; }
+      else if (CODE_PUNCT[code]) { key = CODE_PUNCT[code]; fromCode = true; }
+    }
     const parts = [];
     if (e.metaKey || e.ctrlKey) parts.push('Mod');
     if (e.altKey) parts.push('Alt');
-    if (e.shiftKey && e.key.length > 1 || (e.shiftKey && /^[a-zA-Z0-9]$/.test(e.key))) parts.push('Shift');
-    let k = e.key === ' ' ? 'Space' : (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+    if (e.shiftKey && (key.length > 1 || /^[a-zA-Z0-9]$/.test(key) || fromCode)) parts.push('Shift');
+    let k = key === ' ' ? 'Space' : (key.length === 1 ? key.toUpperCase() : key);
     parts.push(k);
     const token = parts.join('+');
     const sym = (parts.includes('Mod') ? '⌘' : '') + (parts.includes('Alt') ? '⌥' : '') + (parts.includes('Shift') ? '⇧' : '')
@@ -314,6 +364,12 @@
         const spec = customBinds[other] || km.actions[other];
         if (spec && Array.isArray(spec.binds) && spec.binds.includes(token)) conflict = other;
       });
+    }
+    if (!conflict) {
+      /* shortcuts that cannot be changed (no action name) can clash too: name the one already on this key */
+      const fixed = HX.SHORTCUTS.find((item) => !item.action && !(item.actions && item.actions.length)
+        && Array.isArray(item.binds) && item.binds.includes(token));
+      if (fixed) conflict = fixed.label;
     }
     customBinds[action] = { keys: displayKeys || token, binds: [token] };
     saveCustomBinds();
@@ -341,16 +397,14 @@
   HX.importKeymapJson = function (raw) {
     try {
       const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (!obj || typeof obj !== 'object') return false;
-      if (obj.keymap && HX.keymaps[obj.keymap]) HX.setKeymap(obj.keymap);
-      if (obj.customBinds && typeof obj.customBinds === 'object') {
-        customBinds = {};
-        Object.keys(obj.customBinds).forEach((k) => {
-          const v = obj.customBinds[k];
-          if (v && Array.isArray(v.binds) && v.binds.length) {
-            customBinds[k] = { keys: String(v.keys || v.binds[0]), binds: v.binds.map(String) };
-          }
-        });
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+      const hasKeymap = typeof obj.keymap === 'string' && !!HX.keymaps[obj.keymap];
+      const hasBinds = !!obj.customBinds && typeof obj.customBinds === 'object' && !Array.isArray(obj.customBinds);
+      /* some other JSON (not a keymap): say so instead of reporting a successful import that changed nothing */
+      if (!hasKeymap && !hasBinds) return false;
+      if (hasKeymap) HX.setKeymap(obj.keymap);
+      if (hasBinds) {
+        customBinds = cleanCustomBinds(obj.customBinds);
         saveCustomBinds();
         syncShortcutsToKeymap();
         if (HX.emit) HX.emit('keymap', activeKeymap);
@@ -362,7 +416,7 @@
   HX.matchAction = function (e, action) {
     const km = HX.keymaps[activeKeymap] || HX.keymaps[DEFAULT_KEYMAP];
     const spec = customBinds[action] || (km && km.actions && km.actions[action]);
-    if (!spec || !spec.binds) return false;
+    if (!spec || !Array.isArray(spec.binds)) return false;
     if (action === 'switchView' && e && e.key === 'Tab' && !e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey && e.target) {
       const target = (typeof document !== 'undefined' && document.activeElement) ? document.activeElement : e.target;
       if (HX.tabTogglesView && !HX.tabTogglesView(target, !!(HX.modalOpen && HX.modalOpen()))) return false;
@@ -588,13 +642,14 @@
     HX.SHORTCUTS.forEach((item) => {
       if (item.action && (customBinds[item.action] || km.actions[item.action])) {
         const spec = customBinds[item.action] || km.actions[item.action];
+        if (!spec || !Array.isArray(spec.binds)) return;
         item.keys = spec.keys;
         item.binds = spec.binds.slice();
       } else if (item.actions && item.actions.length) {
         const ks = [], bs = [];
         item.actions.forEach((a) => {
           const spec = customBinds[a] || km.actions[a];
-          if (spec) {
+          if (spec && Array.isArray(spec.binds)) {
             ks.push(spec.keys);
             spec.binds.forEach((b) => bs.push(b));
           }
@@ -615,7 +670,7 @@
     let lastGroup = null;
     HX.SHORTCUTS.forEach((item) => {
       if (q) {
-        const hay = (item.group + ' ' + item.label + ' ' + item.keys).toLowerCase();
+        const hay = (item.group + ' ' + item.label + ' ' + item.keys + ' ' + prettyKey(item.keys)).toLowerCase();
         if (!hay.includes(q)) return;
       }
       if (item.group !== lastGroup) {
@@ -668,10 +723,16 @@
   HX.hideHelp = function () {
     const o = HX.$('#helpOverlay');
     if (!o || o.hidden) return;
+    /* a hidden list must not keep the keyboard focus (Safari 15 leaves it on the hidden search box, and then
+       every single-key shortcut acts as if a text field were in use) */
+    const act = document.activeElement;
+    const hadFocus = !!(act && o.contains(act));
     o.hidden = true;
+    capturingAction = null;
+    if (hadFocus) { try { act.blur(); } catch (e) {} }
     const back = prevFocus;
     prevFocus = null;
-    try { if (back && back.focus) back.focus(); } catch (e) {}
+    try { if (back && back.isConnected !== false && back.focus) back.focus(); } catch (e) {}
   };
 
   HX.showHelp = function () {
@@ -711,9 +772,24 @@
       title: 'Copy keymap JSON to clipboard',
       onclick: () => {
         const txt = HX.exportKeymapJson();
-        if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(txt).then(() => HX.toast && HX.toast('Keymap JSON copied')).catch(() => {});
-        } else if (HX.toast) HX.toast('Keymap JSON ready');
+        const done = (ok) => {
+          if (HX.toast) HX.toast(ok ? 'Keymap JSON copied' : 'Could not copy the keymap: the clipboard is not available here', ok ? 1800 : 3600);
+        };
+        /* the older copy command, for app windows and browsers without the clipboard API */
+        const legacyCopy = () => {
+          let ok = false;
+          const ta = h('textarea', { 'aria-hidden': 'true', tabindex: '-1', style: { position: 'fixed', left: '-9999px', top: '0', opacity: '0' } });
+          ta.value = txt;
+          const backTo = document.activeElement;
+          o.append(ta);
+          try { ta.focus(); ta.select(); ok = !!(document.execCommand && document.execCommand('copy')); } catch (err) { ok = false; }
+          ta.remove();
+          try { if (backTo && backTo.focus) backTo.focus(); } catch (err) {}
+          return ok;
+        };
+        if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(() => done(true)).catch(() => done(legacyCopy()));
+        } else done(legacyCopy());
       },
     }, 'Export');
     const impBindsBtn = h('button.btn', {
@@ -770,9 +846,10 @@
         const res = HX.rebindAction(act, parsed.token, parsed.keys);
         renderShortcutCols(cols, searchInp.value);
         if (HX.toast) {
+          const shown = prettyKey(parsed.keys);
           HX.toast(res.conflict
-            ? 'Bound ' + parsed.keys + ' (also used by ' + res.conflict + ')'
-            : 'Bound ' + act + ' → ' + parsed.keys);
+            ? 'Bound ' + shown + ' (also used by ' + res.conflict + ')'
+            : 'Bound ' + act + ' → ' + shown);
         }
         return;
       }

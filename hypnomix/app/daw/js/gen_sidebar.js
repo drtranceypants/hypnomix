@@ -329,7 +329,9 @@
     }
     if (typeof fetch !== 'function') throw new Error('fetch unavailable');
     const res = await fetch(url, { headers: authHeaders() });
-    const data = await res.json().catch(() => ({}));
+    // A body of `null` (or a non-object) parses fine but would crash the `data.x` reads below.
+    const parsed = await res.json().catch(() => ({}));
+    const data = parsed && typeof parsed === 'object' ? parsed : {};
     if (!res.ok && !data.disabled_for_daw) {
       throw new Error(data.error || ('HTTP ' + res.status));
     }
@@ -346,7 +348,8 @@
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body || {}),
     });
-    const data = await res.json().catch(() => ({}));
+    const parsed = await res.json().catch(() => ({}));
+    const data = parsed && typeof parsed === 'object' ? parsed : {};
     if (!res.ok || data.ok === false) {
       throw new Error(data.error || ('HTTP ' + res.status));
     }
@@ -509,9 +512,18 @@
 
   function closeSidebar() {
     stopAudition(false);
+    // Hiding a panel that holds keyboard focus strands focus on <body> (Safari) or an invisible
+    // control: hand it back to the toolbar toggle so keyboard users keep their place.
+    const sidebar = $('#genSidebar');
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    const hadFocus = !!(sidebar && active && typeof sidebar.contains === 'function' && sidebar.contains(active));
     state.open = false;
     if (HX.prefs && HX.prefs.set) HX.prefs.set('genSidebarOpen', false);
     syncVisibility();
+    if (hadFocus) {
+      const tog = $('#togGenSidebar');
+      if (tog && !tog.hidden && typeof tog.focus === 'function') { try { tog.focus(); } catch (_) {} }
+    }
     return true;
   }
 
@@ -535,7 +547,10 @@
     });
     activeNodes = [];
     if (closeCtx && audioCtx) {
-      try { audioCtx.close(); } catch (_) {}
+      try {
+        const pr = audioCtx.close();
+        if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+      } catch (_) {}
       audioCtx = null;
     }
     if (state.auditioning) {
@@ -545,12 +560,20 @@
   }
 
   function ensureAudioCtx() {
+    if (audioCtx && audioCtx.state === 'closed') audioCtx = null;
     if (!audioCtx && typeof window !== 'undefined') {
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) audioCtx = new AC();
+      if (AC) {
+        try { audioCtx = new AC(); } catch (_) { audioCtx = null; }
+      }
     }
-    if (audioCtx && audioCtx.state === 'suspended') {
-      try { audioCtx.resume(); } catch (_) {}
+    // Safari 15.6 uses 'interrupted' (not 'suspended') after an audio-session interruption.
+    // resume() returns a promise: a sync try/catch alone leaves its rejection unhandled.
+    if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
+      try {
+        const pr = audioCtx.resume();
+        if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+      } catch (_) {}
     }
     return audioCtx;
   }
@@ -690,7 +713,10 @@
       return;
     }
     stopAudition(false);
-    const bpm = Number(state.remix.target_bpm || state.remix.bpm || state.prefs.target_bpm || 140);
+    const bpmRaw = Number(state.remix.target_bpm || state.remix.bpm || state.prefs.target_bpm || 140);
+    // A NaN/0/negative tempo from a bad remix payload would make every scheduled time NaN/Infinity
+    // and WebAudio throws on the first setValueAtTime.
+    const bpm = Number.isFinite(bpmRaw) && bpmRaw >= 20 && bpmRaw <= 999 ? bpmRaw : 140;
     const secPerBeat = 60 / bpm;
     const now = ctx.currentTime + 0.05;
 
@@ -1007,7 +1033,8 @@
         auto_sections: !!state.prefs.auto_sections,
         daw: state.activeDaw || 'ardour',
       });
-      state.blueprint = res.blueprint || res;
+      if (!res || typeof res !== 'object') throw new Error('Analysis returned an empty response');
+      state.blueprint = (res.blueprint && typeof res.blueprint === 'object') ? res.blueprint : res;
       const scannedTag = state.blueprint.detected_from_audio ? ' (Audio-Scanned)' : '';
       state.notice = 'Analyzed ' + (state.blueprint.bars || ctx.bars) + ' bars · '
         + (state.blueprint.root || ctx.root) + ' ' + (state.blueprint.scale || ctx.scale)
@@ -1034,6 +1061,7 @@
     render();
     try {
       const res = await apiPost('/api/daw/remix/build', buildPayload());
+      if (!res || typeof res !== 'object') throw new Error('Remix build returned an empty response');
       state.remix = res;
       if (res.blueprint && !state.blueprint) state.blueprint = res.blueprint;
       const trCount = Array.isArray(res.tracks) ? res.tracks.length : 0;

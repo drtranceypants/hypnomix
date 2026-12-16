@@ -45,6 +45,9 @@ in_pin:right input
 out_pin:left output
 out_pin:right output
 
+// up to 32M slots: the sample-rate-sized buffers still fit at 352.8/384 kHz and above (the default 8M runs out there)
+options:maxmem=33554432
+
 @init
 twopi = 2 * $pi;
 blen = floor(8 * srate);                 // frames in the rolling buffer (8 seconds)
@@ -144,9 +147,9 @@ wtype != wsel ? (
   wpow = max(wacc / 1025, 0.001);
   wsel = wtype;
 );
-gsec = gms * 0.001;
+gsec = max(gms, 1) * 0.001;                              // a typed-in 0 ms (outside the slider's range) never divides by zero
 gdens = dens > 0 ? dens : ovl / gsec;                    // grains per second
-gdens = min(gdens, 2000);
+gdens = max(min(gdens, 2000), 0.1);                      // an Overlap typed down to 0 never gives an endless grain interval
 intv = srate / gdens;
 // The grains sounding at once, as the level rule counts them: the nominal overlap, with the grain length cut the way spawn() cuts it
 // (a high pitch reads further, so a long grain is shortened to fit the buffer), and never more than the 56 the effect can sound.
@@ -166,6 +169,8 @@ first ? ( dgs = dry_t; wgs = wet_t; first = 0; );
 
 @sample
 xl = spl0; xr = spl1;
+// a NaN, Inf or runaway sample from upstream counts as silence, so it never gets into the feedback buffers
+!(abs(xl) < 1000000) ? (xl = 0); !(abs(xr) < 1000000) ? (xr = 0);
 // write the input into the rolling buffer (not while frozen)
 freeze < 0.5 ? (
   buf[2 * wp] = dn(xl); buf[2 * wp + 1] = dn(xr);
