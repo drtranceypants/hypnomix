@@ -536,6 +536,7 @@
     { group: 'Views', label: 'Triplet grid · Snap on/off', keys: '⌥3 ⌥4', binds: ['Alt+3', 'Alt+4'] },
     { group: 'Views', label: 'Follow playhead', keys: 'F', binds: ['F'] },
     { group: 'Views', label: 'Hide / show the Devices / Clip panel', keys: '⌘⌥P', binds: ['Mod+Alt+P'] },
+    { group: 'Views', label: 'Switch whole song A | B (original / with fixes)', keys: '⌥⇧`', binds: ['Alt+Shift+Backquote'] },
     { group: 'Views', label: 'Control Surface Companion', keys: '⌥⇧P', binds: ['Alt+Shift+P'] },
     { group: 'Views', label: 'Command Palette (Quick Action Search)', keys: '⇧⌘P', binds: ['Mod+Shift+P'] },
     { group: 'Views', label: 'DAW Emulator Mode', keys: '⇧⌘E', binds: ['Mod+Shift+E'] },

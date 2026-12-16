@@ -5,6 +5,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Whole-song A | B in Arrange (`ardour_ab.py`, `ab_switch.js`):** Review **Apply All** now also puts a muted "<track> (A)" copy of your original into the new snapshot for every track the fixes changed. When such a snapshot is open, an **A | B** button (or **⌥⇧`**) in the Arrange toolbar flips the whole song between your original (A) and the fixed mix (B) instantly, even while it plays, with no reload. Your own mutes and solos are put back when you return to B.
+
 ## [2.0.8] - 2026-12-16
 
 Workflow & reliability release separating Pitch Tuning and Timing Alignment out of Review **Apply All** into the dedicated per-track **Tune & Align** workflow, fixing partial-success snapshot handling and applied-state tracking, and auto-selecting a free local port on macOS if port 8791 is held by another program.

@@ -23,6 +23,8 @@
   POST /api/dawreview/abset    {dir}: `hypnomix abset SCAN --out "<snapshot> (A-B).ardour"` (workflow/abset_ardour.py): one
                                new snapshot with every proposed fix as a B the view switches over MCP; ab_ardour.json
   GET  /api/dawreview/abstate  ?dir=   that A/B session (its items, match_db) and whether the engine has it open
+  GET  /api/dawreview/ab-pairs ?path=  the whole-song A | B pairs of that snapshot (hypnomix/project/ardour_ab.py); Apply All
+                               adds a muted "<track> (A)" twin of every track it changed
   POST /api/dawreview/blind    {dir, id, picked: X|Y, was: A|B}: one blind choice into the scan's blind.json
   POST /api/dawreview/ab       {dir, id}: `hypnomix ab SCAN --ids ID` (the before / after pair, where `ab` can build
                                one for a HypnoMix Studio session: repaired recordings; clip and mixer moves it cannot yet)
@@ -1070,6 +1072,18 @@ def evidence(srv, d, fid):
 
 
 # ---------------------------------------------------------------- routes
+def ab_twin_step(srv, source, out):
+    """A job step: add the A twins (the original tracks, muted) to the snapshot Apply All wrote, for the Arrange A | B switch."""
+    def _go():
+        from hypnomix.project import ardour_ab as AB
+        if not Path(out).is_file():
+            return
+        pairs = AB.add_ab_twins(source, out)
+        srv.JOB["log"].append(f"A/B: {len(pairs)} track(s) can be switched between your original and the fixed version in Arrange"
+                              if pairs else "A/B: no track changed, so nothing to switch")
+    return ("Adding the original tracks for A/B", _go, False)
+
+
 def handle_get(srv, path, q):
     if path == "/api/dawreview/intake":            # the intake's pre-filled answers (this song's, else the remembered ones)
         from hypnomix.app import dawintake as IN
@@ -1112,7 +1126,21 @@ def handle_get(srv, path, q):
         return 200, evidence(srv, srv.scan_dir(srv.need(q, "dir")), srv.need(q, "id"))
     if path == "/api/dawreview/abstate":
         return 200, ab_state(srv.scan_dir(srv.need(q, "dir")))
+    if path == "/api/dawreview/ab-pairs":
+        return 200, ab_pairs(srv.need(q, "path"))
     return None
+
+
+def ab_pairs(session_path):
+    """The A | B pairs of an open snapshot ({"pairs": [{b_id, b_name, a_id, a_name}]}; empty when it has none)."""
+    from hypnomix.core import atomic
+    from hypnomix.project import ardour_ab as AB
+    p = Path(str(session_path))
+    if p.suffix.lower() != ".ardour":
+        return {"pairs": []}
+    data = atomic.load_json(AB.pairs_path(p), {}, warn=False) or {}
+    pairs = [x for x in (data.get("pairs") or []) if isinstance(x, dict) and x.get("b_name") and x.get("a_name")]
+    return {"pairs": pairs}
 
 
 def ab_original(srv, session):
@@ -1634,11 +1662,12 @@ def handle_post(srv, path, body):
                     steps = [("Writing a new snapshot", argv, not approved_live_ids)]
                     if approved_live_ids:
                         steps.append(("Finalizing snapshot", _ensure_snapshot_written, True))
+                    steps.append(ab_twin_step(srv, source, out))
                     srv.run_job("fix", f"Applying approved fixes: {source.name}", steps, d, [source.parent])
                     return 200, {"job": srv.JOB["id"], "out": str(out)}
 
                 srv.run_job("fix", f"Applying approved fixes: {source.name}",
-                            [("Writing a new snapshot", _write_live_snapshot, True)], d, [source.parent])
+                            [("Writing a new snapshot", _write_live_snapshot, True), ab_twin_step(srv, source, out)], d, [source.parent])
                 return 200, {"job": srv.JOB["id"], "out": str(out)}
 
         if not include_tune_align or already_applied:
@@ -1677,7 +1706,7 @@ def handle_post(srv, path, body):
             argv = ["fix", str(d), "--approved", "--out", str(out)]
         if stale_ok:
             argv.append("--stale-ok")
-        srv.run_job("fix", f"Applying approved fixes: {source.name}", [("Writing a new snapshot", argv, True)], d, [source.parent])
+        srv.run_job("fix", f"Applying approved fixes: {source.name}", [("Writing a new snapshot", argv, True), ab_twin_step(srv, source, out)], d, [source.parent])
         return 200, {"job": srv.JOB["id"], "out": str(out)}
     if path == "/api/dawreview/track_ab":
         from hypnomix.core import atomic as _at
