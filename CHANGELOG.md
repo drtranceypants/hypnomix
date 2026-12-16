@@ -5,6 +5,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Importing a project you already imported now offers to open the earlier session (with its fixes) instead of silently making another numbered copy; Import again is still one click. New imports write `import-source.json`; older Live imports are recognised from `IMPORT-REPORT.md`.
+
 ## [2.0.8] - 2026-12-16
 
 Workflow & reliability release separating Pitch Tuning and Timing Alignment out of Review **Apply All** into the dedicated per-track **Tune & Align** workflow, fixing partial-success snapshot handling and applied-state tracking, and auto-selecting a free local port on macOS if port 8791 is held by another program.
