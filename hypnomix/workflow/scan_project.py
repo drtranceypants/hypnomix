@@ -198,7 +198,7 @@ class Renders:
 
     @staticmethod
     def _filler_cap_sec(p):
-        """If an imported Ardour session has a 'Filler (Outside Loop)' marker, cap render length there so
+        """If an imported DAW session has a 'Filler (Outside Loop)' marker, cap render length there so
         unreferenced post-loop scratch takes never bloat per-track renders to 60+ minutes."""
         try:
             sp = Path(getattr(p, "path", "") or "")
