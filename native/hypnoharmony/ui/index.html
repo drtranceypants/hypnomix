@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HypnoHarmony — Live Vocal Harmonizer</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="hh-shell">
+    <!-- Top Header Bar -->
+    <header class="hh-header">
+      <div class="hh-brand">
+        <svg class="hh-logo" width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+          <circle cx="13" cy="13" r="11.5" stroke="url(#hhG)" stroke-width="1.8" />
+          <path d="M6 15.5C8.2 9.5 10.5 9.5 13 13C15.5 16.5 17.8 16.5 20 10.5" stroke="#53e3d3" stroke-width="2" stroke-linecap="round" />
+          <path d="M6 11.5C8.5 7 11 7.5 13 10.5C15 13.5 17.5 13 20 8" stroke="#f5b951" stroke-width="1.5" stroke-linecap="round" opacity="0.9" />
+          <defs>
+            <linearGradient id="hhG" x1="0" y1="0" x2="26" y2="26" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#f5b951" />
+              <stop offset="1" stop-color="#53e3d3" />
+            </linearGradient>
+          </defs>
+        </svg>
+        <div class="hh-brand-text">
+          <span class="hh-title">HYPNOHARMONY</span>
+          <span class="hh-subtitle">LIVE VOCAL HARMONIZER</span>
+        </div>
+      </div>
+
+      <div class="hh-preset-bar">
+        <button id="btnFav" class="hh-icon-btn hh-star" data-tip="Add this preset to your favorites so it is easy to find later." aria-label="Favorite preset" aria-pressed="false">
+          <svg width="13" height="13" viewBox="0 0 24 24"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btnPrevPreset" class="hh-icon-btn" data-tip="Load the previous preset in the list (uses your current search and filter)." aria-label="Previous Preset">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M7.5 2.5L4 6L7.5 9.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="presetName" class="hh-preset-name" data-tip="Open the preset browser: search, filter by category, favorite, and save your own presets." aria-haspopup="dialog" aria-expanded="false">
+          <span class="hh-preset-name-text" id="presetNameText">Band Follow (3-Part)</span>
+          <span class="hh-preset-dirty" id="presetDirty" title="Edited since the preset was loaded">&#9679;</span>
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+        <button id="btnNextPreset" class="hh-icon-btn" data-tip="Load the next preset in the list (uses your current search and filter)." aria-label="Next Preset">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4.5 2.5L8 6L4.5 9.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btnSavePreset" class="hh-icon-btn" data-tip="Save the current settings as your own preset." aria-label="Save Preset">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 2.5h8l2.5 2.5v8.5H2.5V2.5z M5 2.5v3.5h5V2.5 M5 13.5V9.5h6v4" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+
+      <div class="hh-header-actions">
+        <div class="hh-live-pill" id="liveReadout" data-tip="The chord HypnoHarmony hears right now, and the note you are singing.">
+          <span class="hh-led" id="scLed"></span>
+          <span class="hh-chord-text" id="chordText">Bb Min</span>
+          <span class="hh-sep">|</span>
+          <span class="hh-pitch-text" id="pitchText">--</span>
+        </div>
+        <button id="btnUndo" class="hh-icon-btn" data-tip="Undo your last change (Cmd+Z)." aria-label="Undo" disabled>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M5.5 3L2.5 6l3 3 M2.8 6H10a3.5 3.5 0 010 7H7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btnRedo" class="hh-icon-btn" data-tip="Redo the change you just undid (Shift+Cmd+Z)." aria-label="Redo" disabled>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M10.5 3l3 3-3 3 M13.2 6H6a3.5 3.5 0 000 7h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btnAB" class="hh-pill-btn" data-tip="Switch between two complete sets of settings (A and B) to compare them.">A</button>
+        <button id="btnReset" class="hh-pill-btn" data-tip="Return every control to the default sound.">Reset</button>
+        <button id="btnHelp" class="hh-icon-btn hh-help-btn" data-tip="Show a quick start guide for the current mode." aria-label="Help" aria-expanded="false">?</button>
+      </div>
+
+      <!-- Preset Browser (popover) -->
+      <div class="hh-browser" id="presetBrowser" role="dialog" aria-label="Preset Browser" hidden>
+        <div class="hh-browser-top">
+          <input id="presetSearch" class="hh-input" type="search" placeholder="Search presets" autocomplete="off" spellcheck="false" aria-label="Search presets" />
+          <button id="btnBrowserClose" class="hh-icon-btn" aria-label="Close preset browser" data-tip="Close the preset browser (Esc).">&#x2715;</button>
+        </div>
+        <div class="hh-chip-row" id="catChips" role="tablist" aria-label="Preset Category"></div>
+        <div class="hh-preset-list" id="presetList" role="listbox" aria-label="Presets"></div>
+        <div class="hh-browser-save">
+          <input id="saveName" class="hh-input" type="text" placeholder="Name your preset" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New preset name" />
+          <button id="btnSaveConfirm" class="hh-pill-btn hh-primary" data-tip="Save the current settings under this name in your User presets.">Save</button>
+        </div>
+        <div class="hh-browser-msg" id="browserMsg" aria-live="polite"></div>
+      </div>
+    </header>
+
+    <!-- Mode Strip + Live Pitch Visualizer -->
+    <section class="hh-stage-top">
+      <div class="hh-mode-bar" role="tablist" aria-label="Harmony Mode">
+        <button class="hh-mode-btn active" data-mode="0" data-tip="Harmonies follow the chords of your band, sent to the sidechain input.">Auto Sidechain</button>
+        <button class="hh-mode-btn" data-mode="1" data-tip="Harmonies stay inside the key and scale you choose.">Scale Smart</button>
+        <button class="hh-mode-btn" data-mode="2" data-tip="Harmonies follow the chords you play on a MIDI keyboard or MIDI track.">MIDI Chord</button>
+        <button class="hh-mode-btn" data-mode="3" data-tip="Each held MIDI note becomes a harmony voice; your lead passes through dry.">Vocoder MIDI</button>
+      </div>
+      <div class="hh-preset-desc" id="presetDesc">Listens to bass, guitar &amp; synth sidechain for lush human 3-part chord harmonies</div>
+    </section>
+
+    <section class="hh-viz-row">
+      <div class="hh-viz-wrap" id="vizWrap" data-tip="Live pitch view: white is your lead vocal, colors are the harmony voices.">
+        <canvas id="pitchCanvas" width="840" height="96"></canvas>
+        <div class="hh-viz-overlay">
+          <span class="hh-viz-tag" id="keyBadge">Key: Bb Minor</span>
+          <span class="hh-viz-tag hh-viz-hold" id="holdBadge" hidden>HOLD</span>
+          <span class="hh-viz-tag hh-viz-latency">Zero-Latency Dry</span>
+        </div>
+        <div class="hh-status-hint" id="statusHint" role="status" aria-live="polite" hidden></div>
+      </div>
+      <div class="hh-arranger">
+        <button id="btnHold" class="hh-hold-btn" aria-pressed="false" data-tip="Freeze the current harmony notes like a pad while you keep singing (shortcut: H).">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="3" height="8" rx="1" fill="currentColor"/><rect x="7" y="2" width="3" height="8" rx="1" fill="currentColor"/></svg>
+          <span>HOLD</span>
+        </button>
+        <div id="arrangerKnob"></div>
+      </div>
+      <div class="hh-master-strip">
+        <div class="hh-master-knobs" id="masterKnobs"></div>
+        <div class="hh-meters">
+          <div class="hh-meter-group" data-tip="Input level: how loud your lead vocal arrives.">
+            <div class="hh-stereo-meter"><div class="hh-meter-col"><div class="hh-meter-fill" id="meterIn"></div><div class="hh-meter-peak" id="peakIn"></div></div></div>
+            <span class="hh-meter-label">IN</span>
+          </div>
+          <div class="hh-meter-group" data-tip="Output level (left and right): the finished lead and harmonies.">
+            <div class="hh-stereo-meter">
+              <div class="hh-meter-col"><div class="hh-meter-fill" id="meterOutL"></div><div class="hh-meter-peak" id="peakOutL"></div></div>
+              <div class="hh-meter-col"><div class="hh-meter-fill" id="meterOutR"></div><div class="hh-meter-peak" id="peakOutR"></div></div>
+            </div>
+            <span class="hh-meter-label">OUT</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4-Voice Interactive Harmony Stage -->
+    <section class="hh-voices-grid" id="voicesGrid"></section>
+
+    <!-- Bottom Deck Tabs + Panels -->
+    <section class="hh-deck">
+      <div class="hh-deck-tabs">
+        <button class="hh-tab active" data-tab="human" data-tip="Make the harmonies sound like real singers, and shape the MIDI-played voices.">Humanize &amp; Vocoder</button>
+        <button class="hh-tab" data-tab="fx" data-tip="Compression, tone, stereo width, reverb and delay for the lead and harmonies.">Vocal FX &amp; Space</button>
+        <button class="hh-tab" data-tab="brain" data-tip="Key, scale, chord detection and how the harmony voices move between chords.">Chord &amp; Scale Brain</button>
+        <div class="hh-deck-hint" id="deckHint">Drag knobs up/down · Double-click to reset · Shift for fine tune</div>
+      </div>
+
+      <div class="hh-deck-panel active" id="panel-human">
+        <div class="hh-knob-row" id="humanKnobs"></div>
+        <div class="hh-piano-wrap">
+          <div class="hh-piano-label">Live MIDI Keyboard <span class="hh-piano-sub">(Click keys to audition Vocoder / MIDI Chord mode)</span></div>
+          <div class="hh-piano" id="miniPiano"></div>
+        </div>
+      </div>
+
+      <div class="hh-deck-panel" id="panel-fx">
+        <div class="hh-knob-row" id="fxKnobs"></div>
+      </div>
+
+      <div class="hh-deck-panel" id="panel-brain">
+        <div class="hh-brain-controls" id="brainControls"></div>
+      </div>
+    </section>
+
+    <!-- Quick Start Help Overlay -->
+    <div class="hh-help" id="helpOverlay" role="dialog" aria-label="Quick start" hidden>
+      <div class="hh-help-card">
+        <div class="hh-help-head">
+          <span class="hh-help-title" id="helpTitle">Quick Start</span>
+          <button id="btnHelpClose" class="hh-icon-btn" aria-label="Close help">&#x2715;</button>
+        </div>
+        <ol class="hh-help-steps" id="helpSteps"></ol>
+        <p class="hh-help-tip"><b>On stage:</b> each factory preset has a <b>PC</b> number in the preset browser. Send that MIDI Program Change from a foot controller or MIDI clip to switch presets between songs. The preset name is saved with your session.</p>
+        <div class="hh-help-foot">Hover any control for a one-line explanation. Shortcuts: <b>H</b> Hold &middot; <b>Cmd+Z</b> Undo &middot; <b>Shift+Cmd+Z</b> Redo &middot; <b>Esc</b> close.</div>
+      </div>
+    </div>
+    <div class="hh-tooltip" id="tooltip" role="tooltip" hidden></div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

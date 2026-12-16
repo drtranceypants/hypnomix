@@ -1,0 +1,31 @@
+{
+  "_about": "The plug-ins HypnoMix builds from native/ and ships inside the app. tools/native_manifest.py reads this and the CMake project versions and writes build/native-plugins/manifest.json, which the app reads. 'bundle' is the file name without its ending.",
+  "plugins": [
+    {"id": "hypnobass", "name": "HypnoBass", "dir": "hypnobass", "bundle": "HypnoBass",
+     "description": "A bass synth for dubstep and bass music, with drums and risers built in."},
+    {"id": "hypnoboard", "name": "HypnoBoard", "dir": "hypnoboard", "bundle": "HypnoBoard",
+     "description": "A guitar-pedal style effects board: up to 12 pedals in a row."},
+    {"id": "hypnoharmony", "name": "HypnoHarmony", "dir": "hypnoharmony", "bundle": "HypnoHarmony",
+     "description": "Adds harmony vocals above and below a singing part, following your chords."},
+    {"id": "hypnojam", "name": "HypnoJam", "dir": "hypnojam", "bundle": "HypnoJam",
+     "needs_optional": "hypnojam-engine",
+     "description": "Plays along with your song using an AI model on your own computer. The plug-in is small, but it needs the optional HypnoJam download (about 25 GB) before it can make sound."},
+    {"id": "hypnomaster", "name": "HypnoMaster", "dir": "hypnorack", "bundle": "HypnoMaster",
+     "description": "A mastering plug-in: EQ, low-end focus, exciter and limiter on the final mix."},
+    {"id": "hypnochannel", "name": "HypnoChannel", "dir": "hypnorack", "bundle": "HypnoChannel",
+     "description": "A channel strip for one track: filter, gate, EQ, compressor and more."},
+    {"id": "hypnovocal", "name": "HypnoVocal", "dir": "hypnorack", "bundle": "HypnoVocal",
+     "description": "Vocal tools in one plug-in: level rider, de-esser, EQ and polish."},
+    {"id": "hypnobalance", "name": "HypnoBalance", "dir": "hypnorack", "bundle": "HypnoBalance",
+     "description": "A meter that shows the balance of lows, mids and highs, with a reference to compare against."},
+    {"id": "hypnotizer", "name": "The Hypnotizer", "dir": "the-hypnotizer-daw", "bundle": "The Hypnotizer",
+     "description": "Six big knobs of DJ-style effects for a track or the whole mix."}
+  ],
+  "optional": [
+    {"id": "hypnojam-engine", "name": "HypnoJam engine and model", "platform": "mac-arm64",
+     "size_text": "about 25 GB",
+     "description": "The AI engine and model HypnoJam needs to make sound. Apple silicon Macs only. Big, so it is a separate download and is never part of the app.",
+     "install_to": "HYPNOMIX_HOME",
+     "files": []}
+  ]
+}

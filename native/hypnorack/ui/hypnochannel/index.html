@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HypnoChannel — AI Channel Strip &amp; Mix Console</title>
+<link rel="stylesheet" href="../shared/rack-hardware.css">
+</head>
+<body class="theme-channel">
+<div class="rack-shell">
+  <div class="wood-cheek left"></div>
+  <div class="rack-ear"><div class="rack-screw"></div><div class="rack-screw"></div></div>
+
+  <div class="faceplate">
+    <div class="topbar">
+      <div class="brand-plate">
+        <span class="brand-name">HypnoChannel</span>
+        <span class="brand-sub">Channel Strip &amp; Mix Console</span>
+      </div>
+      <div class="topbar-controls">
+        <div class="preset-bar" title="HypnoChannel Factory Presets">
+          <button id="preset-prev" class="preset-step" type="button">◀</button>
+          <select id="preset-select" class="preset-select"></select>
+          <button id="preset-next" class="preset-step" type="button">▶</button>
+        </div>
+        <select id="ai-target-select" class="hw-select" title="Mix Listen Instrument Profile"></select>
+        <button id="ai-assist-btn" class="ai-btn"><span class="ai-orb"></span>Mix Listen</button>
+        <button id="reset-btn" class="hw-btn">Init</button>
+        <button id="bypass-btn" class="hw-btn">Bypass</button>
+      </div>
+    </div>
+
+    <div class="upper-deck">
+      <div class="analog-bay">
+        <div id="vu-left-slot" style="flex:1;display:flex;"></div>
+        <div class="tube-bay">
+          <div class="tube-porthole">
+            <div id="tube-glow" class="tube-glow"></div>
+            <div class="tube-cage"></div>
+          </div>
+          <div class="tube-meta">
+            <span class="tube-title">CONSOLE / FET</span>
+            <span class="tube-sub">EXCITER STAGE</span>
+            <span id="tube-read" class="tube-read">36% DRIVE</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="oled-frame">
+        <div class="oled-hud">
+          <div class="hud-group">
+            <div class="hud-stat"><span class="hud-k">SHORT</span><span id="hud-lufs" class="hud-v">-13.2 LUFS</span></div>
+            <div class="hud-stat"><span class="hud-k">PEAK</span><span id="hud-peak" class="hud-v warm">-3.2 dBTP</span></div>
+            <div class="hud-stat"><span class="hud-k">PHASE</span><span id="hud-corr" class="hud-v good">+0.92</span></div>
+          </div>
+          <div class="hud-group">
+            <div class="hud-stat"><span class="hud-k">COMP GR</span><span id="hud-gr" class="hud-v warm">-3.1 dB</span></div>
+          </div>
+        </div>
+        <div class="oled-canvas-wrap">
+          <canvas id="oled-canvas" class="oled-canvas"></canvas>
+          <div id="ai-banner" class="ai-banner"><span class="ai-orb"></span>MIX LISTEN SCULPTING CHANNEL STRIP…</div>
+        </div>
+      </div>
+
+      <div class="analog-bay">
+        <div id="vu-right-slot" style="flex:1;display:flex;"></div>
+        <div class="tube-bay" style="flex-direction:column;justify-content:center;align-items:stretch;gap:4px;">
+          <div class="mini-bar-row"><span class="hud-k">SCULPT</span><span id="ch-sculpt-val" style="color:var(--accent)">25%</span></div>
+          <div class="mini-bar-track"><div id="ch-sculpt-bar" class="mini-bar-fill" style="width:25%"></div></div>
+          <div class="mini-bar-row"><span class="hud-k">4x CLIP GR</span><span id="ch-clip-val" style="color:var(--accent-2)">0.0 dB</span></div>
+          <div class="mini-bar-track"><div id="ch-clip-bar" class="mini-bar-fill s1" style="width:0%"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="modules-grid" class="modules-grid"></div>
+  </div>
+
+  <div class="rack-ear"><div class="rack-screw"></div><div class="rack-screw"></div></div>
+  <div class="wood-cheek right"></div>
+</div>
+
+<script src="../shared/rack-hardware.js"></script>
+<script>
+HypnoRack.boot({
+  vuLeftLabel: 'CHANNEL OUT VU',
+  vuRightLabel: 'COMP GAIN RED',
+  vuRightIsGR: true,
+  aiTargetParamId: 3,
+  aiTargets: ['Full Mix Bus', 'Drums / Kit', 'Bass / 808', 'Synth / Lead', 'Guitar / Keys', 'Vocal Bus'],
+  presets: [
+    {
+      category: 'Drums & Percussion',
+      items: [
+        { name: 'Default Channel Strip', values: {} },
+        { name: 'Punchy Drum Bus Glue', values: { 3:1, 4:32, 6:48, 7:0.8, 9:2.2, 10:-2.4, 11:2.0, 12:2.2, 13:45, 15:36, 16:-10, 18:32, 19:2, 20:42, 22:-18, 23:4.0, 24:18, 25:90, 26:2, 27:75, 28:26 } },
+        { name: 'Kick Tight & Subby', values: { 3:1, 4:28, 6:40, 7:-0.8, 9:3.8, 10:-4.0, 11:2.6, 12:-1.0, 13:35, 15:48, 16:-22, 18:28, 19:0, 20:38, 22:-16, 23:4.5, 24:14, 25:70, 26:2, 27:85, 28:32 } },
+        { name: 'Snare Crack & Body', values: { 3:1, 4:95, 6:45, 7:1.2, 9:2.0, 10:-2.8, 11:3.4, 12:2.8, 13:40, 15:55, 16:12, 18:34, 19:1, 20:45, 22:-19, 23:4.2, 24:12, 25:85, 26:2, 27:80, 28:30 } },
+        { name: 'Parallel Smash Bus', values: { 3:1, 4:35, 6:35, 7:0.5, 9:2.6, 10:-2.0, 11:2.4, 12:2.6, 13:30, 15:25, 16:35, 18:45, 19:0, 20:50, 22:-28, 23:8.0, 24:4, 25:65, 26:2, 27:45, 28:40 } }
+      ]
+    },
+    {
+      category: 'Bass & Low End',
+      items: [
+        { name: 'Reese / Dubstep Bass Sculpt', values: { 3:2, 4:26, 6:52, 7:-0.6, 9:3.2, 10:-2.4, 11:2.2, 12:-0.8, 13:48, 15:22, 16:26, 18:52, 19:0, 20:52, 22:-20, 23:5.0, 24:8, 25:85, 26:1, 27:85, 28:38 } },
+        { name: '808 Sub & Harmonic Bite', values: { 3:2, 4:24, 6:42, 7:-1.4, 9:3.6, 10:-2.0, 11:1.6, 12:-2.0, 13:35, 15:28, 16:30, 18:58, 19:0, 20:48, 22:-18, 23:4.5, 24:10, 25:95, 26:0, 27:80, 28:42 } },
+        { name: 'Analog Bass Guitar Warm', values: { 3:2, 4:34, 6:38, 7:-0.5, 9:2.4, 10:-1.6, 11:1.8, 12:-1.2, 13:32, 15:15, 16:18, 18:36, 19:2, 20:45, 22:-20, 23:4.0, 24:12, 25:120, 26:0, 27:85, 28:14 } }
+      ]
+    },
+    {
+      category: 'Synths, Guitars & Keys',
+      items: [
+        { name: 'Lead Synth Cut-Through', values: { 3:3, 4:110, 6:46, 7:1.4, 9:-1.2, 10:-2.2, 11:2.8, 12:3.0, 13:45, 15:20, 16:10, 18:34, 19:3, 20:42, 22:-18, 23:3.2, 24:8, 25:95, 26:1, 27:75, 28:18 } },
+        { name: 'Wide Pad Lush De-Mud', values: { 3:3, 4:140, 6:40, 7:1.0, 9:-1.8, 10:-3.2, 11:1.2, 12:2.6, 13:42, 15:-15, 16:28, 18:24, 19:1, 20:38, 22:-20, 23:2.4, 24:22, 25:180, 26:0, 27:65, 28:0 } },
+        { name: 'Electric Guitar Presence', values: { 3:4, 4:105, 6:44, 7:0.8, 9:-0.8, 10:-2.4, 11:2.6, 12:1.8, 13:40, 15:18, 16:10, 18:30, 19:1, 20:40, 22:-18, 23:3.0, 24:10, 25:110, 26:0, 27:75, 28:15 } },
+        { name: 'Warm Rhodes / Keys', values: { 3:4, 4:85, 6:34, 7:0.4, 9:0.8, 10:-1.8, 11:1.4, 12:2.0, 13:35, 15:10, 16:14, 18:28, 19:0, 20:42, 22:-19, 23:2.5, 24:16, 25:140, 26:0, 27:70, 28:8 } }
+      ]
+    },
+    {
+      category: 'Mix Bus & Utility',
+      items: [
+        { name: 'Mix Bus Console Polish', values: { 3:0, 4:26, 6:32, 7:0.5, 9:1.2, 10:-1.4, 11:1.0, 12:1.6, 13:35, 15:10, 16:4, 18:24, 19:2, 20:36, 22:-16, 23:2.2, 24:20, 25:120, 26:0, 27:60, 28:10 } },
+        { name: 'Vocal Bus Clarity', values: { 3:5, 4:90, 6:45, 7:1.5, 9:-1.2, 10:-2.6, 11:2.6, 12:2.8, 13:48, 15:0, 16:10, 18:20, 19:0, 20:35, 22:-18, 23:3.5, 24:8, 25:100, 26:0, 27:75, 28:6 } },
+        { name: 'Transient De-Harsh', values: { 3:0, 4:30, 6:38, 7:-1.0, 9:0.4, 10:-1.0, 11:-2.4, 12:-1.2, 13:55, 15:-32, 16:14, 18:16, 19:1, 20:30, 22:-18, 23:2.5, 24:5, 25:100, 26:0, 27:70, 28:0 } },
+        { name: 'Soft-Clip Density Push', values: { 3:0, 4:24, 6:20, 7:0.2, 9:1.0, 10:-0.8, 11:0.8, 12:1.0, 13:20, 15:14, 16:0, 18:26, 19:1, 20:32, 21:0, 28:55, 29:-0.4 } }
+      ]
+    }
+  ],
+  defaults: [
+    0, 0, 0, 0,
+    24, -80,
+    25, 0,
+    1, 0, 0, 0, 0, 30,
+    1, 0, 0,
+    1, 20, 1, 35,
+    1, -18, 3.2, 10, 110, 0, 75,
+    0, -0.3,
+    0
+  ],
+  gridCols: '1.05fr 1.25fr 0.85fr 1.15fr 1.2fr',
+  eqDbSpan: 14,
+  eqYScale: 0.4,
+  eqNodes: [
+    { id: 9,  hz: 100,  min: -12, max: 12, def: 0, label: 'Low' },
+    { id: 10, hz: 400,  min: -12, max: 12, def: 0, label: 'LoMid' },
+    { id: 11, hz: 2500, min: -12, max: 12, def: 0, label: 'HiMid' },
+    { id: 12, hz: 8000, min: -12, max: 12, def: 0, label: 'High' }
+  ],
+  modules: [
+    {
+      title: 'Sculpt & Gate',
+      knobs: [
+        { id: 6, label: 'Sculpt',    min: 0,   max: 100, def: 25,  unit: '%', style: 'gold' },
+        { id: 7, label: 'Tone Tilt', min: -6,  max: 6,   def: 0,   unit: 'dB' },
+        { id: 4, label: 'HPF',       min: 20,  max: 320, def: 24,  unit: 'Hz' },
+        { id: 5, label: 'Gate Th',   min: -80, max: -10, def: -80, unit: 'dB', dec: 0 },
+        { id: 1, label: 'In Gain',   min: -18, max: 18,  def: 0,   unit: 'dB' }
+      ]
+    },
+    {
+      title: 'Dynamic EQ',
+      powerId: 8,
+      knobs: [
+        { id: 9,  label: 'Low 100',   min: -12, max: 12,  def: 0,  unit: 'dB', style: 'bakelite' },
+        { id: 10, label: 'LoMid 400', min: -12, max: 12,  def: 0,  unit: 'dB', style: 'bakelite' },
+        { id: 11, label: 'HiMid 2.5k',min: -12, max: 12,  def: 0,  unit: 'dB', style: 'bakelite' },
+        { id: 12, label: 'High 8k',   min: -12, max: 12,  def: 0,  unit: 'dB', style: 'gold' },
+        { id: 13, label: 'Dyn Depth', min: 0,   max: 100, def: 30, unit: '%' }
+      ],
+      modes: { id: 30, labels: ['Digital', 'Analog Curve'] }
+    },
+    {
+      title: 'Transient Shaper',
+      powerId: 14,
+      knobs: [
+        { id: 15, label: 'Attack',  min: -100, max: 100, def: 0, unit: '%', lg: true },
+        { id: 16, label: 'Sustain', min: -100, max: 100, def: 0, unit: '%' }
+      ]
+    },
+    {
+      title: 'Exciter & 4x Clipper',
+      powerId: 17,
+      knobs: [
+        { id: 18, label: 'Exc Drive', min: 0,   max: 100, def: 20,   unit: '%' },
+        { id: 20, label: 'Exc Mix',   min: 0,   max: 100, def: 35,   unit: '%' },
+        { id: 28, label: 'Soft Clip', min: 0,   max: 100, def: 0,    unit: '%', style: 'gold' },
+        { id: 29, label: 'Clip Ceil', min: -6,  max: 0,   def: -0.3, unit: 'dB', dec: 1 },
+        { id: 2,  label: 'Output',    min: -18, max: 18,  def: 0,    unit: 'dB' }
+      ],
+      modes: { id: 19, labels: ['Tube', 'Tape', 'Warm', 'Retro'] }
+    },
+    {
+      title: 'Console Compressor',
+      powerId: 21,
+      knobs: [
+        { id: 22, label: 'Thresh',  min: -42, max: 0,   def: -18, unit: 'dB', style: 'gold' },
+        { id: 23, label: 'Ratio',   min: 1,   max: 12,  def: 3.2, unit: ':1', dec: 1 },
+        { id: 24, label: 'Attack',  min: 0.5, max: 80,  def: 10,  unit: 'ms', dec: 1 },
+        { id: 25, label: 'Release', min: 20,  max: 500, def: 110, unit: 'ms' },
+        { id: 27, label: 'Mix',     min: 0,   max: 100, def: 75,  unit: '%' }
+      ],
+      modes: { id: 26, labels: ['Vintage', 'Modern', 'Punch'] }
+    }
+  ],
+  onTick(st, tick) {
+    const sc = Math.round(st[6] || 0);
+    const clipGr = Math.abs(tick.grM || 0);
+    const elSV = document.getElementById('ch-sculpt-val');
+    const elSB = document.getElementById('ch-sculpt-bar');
+    const elCV = document.getElementById('ch-clip-val');
+    const elCB = document.getElementById('ch-clip-bar');
+    if (elSV) elSV.textContent = `${sc}%`;
+    if (elSB) elSB.style.width = `${sc}%`;
+    if (elCV) elCV.textContent = st[28] > 0.5 ? `-${clipGr.toFixed(1)} dB` : 'OFF';
+    if (elCB) elCB.style.width = `${Math.min(100, (clipGr / 8) * 100).toFixed(1)}%`;
+  },
+  demoAiPreset(p, cur) {
+    const s = cur.slice();
+    const hpfs = [28, 32, 24, 95, 110, 90];
+    const eqs = [[1.2,-1.8,1.2,1.5],[2.4,-2.5,2.2,2.0],[3.0,-2.2,1.4,-1.5],[-1.0,-1.8,2.0,2.4],[-0.5,-2.0,1.8,1.6],[-1.5,-2.6,2.8,2.5]];
+    const atks = [12, 38, 18, 10, 15, 0];
+    const suss = [0, -12, 20, 10, 5, 8];
+    const drvs = [22, 32, 45, 28, 24, 18];
+    const rats = [2.4, 4.0, 4.5, 3.0, 2.8, 3.5];
+    s[4] = hpfs[p]; s[6] = 45; s[7] = (p === 2 ? -1.2 : (p === 5 ? 1.5 : 0.6));
+    s[9] = eqs[p][0]; s[10] = eqs[p][1]; s[11] = eqs[p][2]; s[12] = eqs[p][3]; s[13] = 42;
+    s[15] = atks[p]; s[16] = suss[p]; s[18] = drvs[p]; s[23] = rats[p];
+    s[28] = (p === 1 || p === 2) ? 28 : 12;
+    return s;
+  },
+  drawOverlay(ctx, W, H, st, tick, accent, accent2, phase, helpers) {
+    /* Draw interactive Dynamic EQ + Spectral Sculpt Tilt + HPF Rolloff at exact log-Hz */
+    const active = st[0] <= 0.5 && st[8] > 0.5;
+    const freqToX = helpers.freqToX;
+    const nodes = [
+      { id: 9,  hz: 100,  g: st[9] },
+      { id: 10, hz: 400,  g: st[10] },
+      { id: 11, hz: 2500, g: st[11] },
+      { id: 12, hz: 8000, g: st[12] }
+    ];
+    const pts = nodes.map(n => [freqToX(n.hz, W) / W, n.g, n.id]);
+    const hpfX = freqToX(st[4] || 24, W);
+    ctx.save();
+    ctx.globalAlpha = active ? 1.0 : 0.28;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 4) {
+      const u = x / W;
+      let db = (u - 0.5) * st[7] * 0.9;
+      if (st[4] > 21 && x < hpfX) db -= Math.pow((hpfX - x) / Math.max(12, hpfX), 1.6) * 14;
+      pts.forEach(([px, g]) => {
+        const d = (u - px) / 0.14;
+        db += g * Math.exp(-d * d);
+      });
+      const y = H * 0.5 - (db / 14) * (H * 0.4);
+      if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = accent2;
+    ctx.lineWidth = 2.2;
+    ctx.shadowColor = accent2;
+    ctx.shadowBlur = active ? 10 : 0;
+    ctx.stroke();
+
+    const actId = (helpers.draggedNode || helpers.hoveredNode || {}).id;
+    pts.forEach(([px, g, id]) => {
+      const x = px * W;
+      const tiltOff = (px - 0.5) * st[7] * 0.9;
+      const y = H * 0.5 - ((g + tiltOff) / 14) * (H * 0.4);
+      const isHot = id === actId;
+      ctx.beginPath(); ctx.arc(x, y, isHot ? 6.5 : 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = isHot ? accent : '#090d11'; ctx.fill();
+      ctx.strokeStyle = isHot ? '#ffffff' : accent; ctx.lineWidth = 2; ctx.stroke();
+    });
+    ctx.restore();
+  }
+});
+</script>
+</body>
+</html>

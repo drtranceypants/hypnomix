@@ -1,0 +1,110 @@
+{
+  "plugin": "HypnoBass",
+  "version": "2.1.0",
+  "controller": "Ableton Push 3 (5D MPE + 8 Endless Encoders)",
+  "mpe_setup": {
+    "profile_param": "mpe.profile",
+    "profile_value": 0,
+    "pitch_bend_range_st": 48,
+    "slide_cc": 74,
+    "pressure": "Channel Aftertouch (Poly Pressure via MPE member channels)",
+    "sub_pitch_lock": true,
+    "midi_auto_express_for_non_mpe": true
+  },
+  "midi_cc_autobind": {
+    "primary_no_conflict_bank": "CC 20..27 -> Push 3 Dubstep Main Encoders 1..8 (zero conflict with MPE CC74)",
+    "push3_user_mode_encoders": "CC 71..78 (CC74 reserved for MPE Slide) -> Push 3 Dubstep Main Encoders"
+  },
+  "banks": [
+    {
+      "page": 1,
+      "section": "Push 3 Live",
+      "name": "Dubstep Main",
+      "encoders": [
+        {"slot": 1, "cc": 20, "param_id": 0,  "key": "macro.1", "label": "WOBBLE", "role": "Cutoff + WT Morph sweep"},
+        {"slot": 2, "cc": 21, "param_id": 1,  "key": "macro.2", "label": "GROWL",  "role": "LFO depth + Warp intensity"},
+        {"slot": 3, "cc": 22, "param_id": 93, "key": "macro.5", "label": "RATE",   "role": "Feel-Locked beat-quantized wobble rate (1/1..1/32)"},
+        {"slot": 4, "cc": 23, "param_id": 94, "key": "macro.6", "label": "VOWEL",  "role": "Post-Dist Filter 2 Formant Vowel A-E-I-O-U & Cutoff"},
+        {"slot": 5, "cc": 24, "param_id": 3,  "key": "macro.4", "label": "GRIT",   "role": "8x ADAA Distortion + Disperser + Yoi SR Crush"},
+        {"slot": 6, "cc": 25, "param_id": 95, "key": "macro.7", "label": "METAL",  "role": "Bode Freq Shift + Riddim Metal Room + HypnoComb"},
+        {"slot": 7, "cc": 26, "param_id": 96, "key": "macro.8", "label": "DROP",   "role": "OTT Multiband Crush + MB Dist + Sub Warm Drive"},
+        {"slot": 8, "cc": 27, "param_id": 2,  "key": "macro.3", "label": "SPACE",  "role": "Mono-safe Dimension Width + Colour Chord Resonator"}
+      ]
+    },
+    {
+      "page": 2,
+      "section": "Dubstep",
+      "name": "Mode & Wobble",
+      "encoders": [
+        {"slot": 1, "param_id": 97,  "key": "dub.mode",       "label": "MODE"},
+        {"slot": 2, "param_id": 98,  "key": "dub.feel_lock",  "label": "FEEL"},
+        {"slot": 3, "param_id": 99,  "key": "dub.mseg_shape", "label": "CURVE"},
+        {"slot": 4, "param_id": 40,  "key": "lfo1.div",       "label": "LFO1"},
+        {"slot": 5, "param_id": 43,  "key": "lfo1.to_cut",    "label": "->CUT"},
+        {"slot": 6, "param_id": 44,  "key": "lfo1.to_wt",     "label": "->WT"},
+        {"slot": 7, "param_id": 100, "key": "dub.lfo2_div",   "label": "LFO2"},
+        {"slot": 8, "param_id": 101, "key": "dub.lfo2_amt",   "label": "LFO2 AMT"}
+      ]
+    },
+    {
+      "page": 3,
+      "section": "Synth",
+      "name": "Osc & Warp",
+      "encoders": [
+        {"slot": 1, "param_id": 10,  "key": "osc1.wt",        "label": "WT BANK"},
+        {"slot": 2, "param_id": 11,  "key": "osc1.pos",       "label": "WT POS"},
+        {"slot": 3, "param_id": 15,  "key": "osc1.warp_mode", "label": "WARP"},
+        {"slot": 4, "param_id": 16,  "key": "osc1.warp_amt",  "label": "WARP AMT"},
+        {"slot": 5, "param_id": 19,  "key": "osc2.ratio",     "label": "FM RATIO"},
+        {"slot": 6, "param_id": 20,  "key": "osc2.fb",        "label": "FM FB"},
+        {"slot": 7, "param_id": 22,  "key": "sub.level",      "label": "SUB LVL"},
+        {"slot": 8, "param_id": 109, "key": "dub.sub_drive",  "label": "SUB DRV"}
+      ]
+    },
+    {
+      "page": 4,
+      "section": "Filter",
+      "name": "Dual Filter",
+      "encoders": [
+        {"slot": 1, "param_id": 26,  "key": "flt.type",       "label": "FLT1"},
+        {"slot": 2, "param_id": 27,  "key": "flt.cutoff",     "label": "CUT 1"},
+        {"slot": 3, "param_id": 28,  "key": "flt.res",        "label": "RES 1"},
+        {"slot": 4, "param_id": 29,  "key": "flt.drive",      "label": "DRIVE 1"},
+        {"slot": 5, "param_id": 102, "key": "dub.flt2_type",  "label": "FLT2"},
+        {"slot": 6, "param_id": 103, "key": "dub.flt2_cutoff","label": "CUT 2"},
+        {"slot": 7, "param_id": 104, "key": "dub.flt2_res",   "label": "RES 2"},
+        {"slot": 8, "param_id": 30,  "key": "flt.keytrack",   "label": "KEYTRK"}
+      ]
+    },
+    {
+      "page": 5,
+      "section": "FX Rack",
+      "name": "Dubstep FX",
+      "encoders": [
+        {"slot": 1, "param_id": 52,  "key": "fx.dist_mode",   "label": "DIST"},
+        {"slot": 2, "param_id": 53,  "key": "fx.dist_drive",  "label": "DRIVE"},
+        {"slot": 3, "param_id": 105, "key": "dub.mb_dist",    "label": "MB DIST"},
+        {"slot": 4, "param_id": 106, "key": "dub.yoi_crush",  "label": "YOI CRSH"},
+        {"slot": 5, "param_id": 55,  "key": "fx.disp_amt",    "label": "DISPERS"},
+        {"slot": 6, "param_id": 107, "key": "dub.freq_shift", "label": "BODE HZ"},
+        {"slot": 7, "param_id": 108, "key": "dub.riddim_room","label": "ROOM"},
+        {"slot": 8, "param_id": 57,  "key": "fx.ott_depth",   "label": "OTT"}
+      ]
+    },
+    {
+      "page": 6,
+      "section": "DJ Mode",
+      "name": "DJ Dubstep FX",
+      "encoders": [
+        {"slot": 1, "param_id": 80,  "key": "dj.k4_amt",      "label": "DUB AMT"},
+        {"slot": 2, "param_id": 112, "key": "dj.dub_style",   "label": "STYLE"},
+        {"slot": 3, "param_id": 115, "key": "dj.dub_rate",    "label": "RATE"},
+        {"slot": 4, "param_id": 113, "key": "dj.dub_shape",   "label": "CURVE"},
+        {"slot": 5, "param_id": 116, "key": "dj.dub_disp",    "label": "DISPERS"},
+        {"slot": 6, "param_id": 117, "key": "dj.dub_ott",     "label": "OTT"},
+        {"slot": 7, "param_id": 118, "key": "dj.dub_metal",   "label": "METAL"},
+        {"slot": 8, "param_id": 119, "key": "dj.dub_target",  "label": "TARGET"}
+      ]
+    }
+  ]
+}

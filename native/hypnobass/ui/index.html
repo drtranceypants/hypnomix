@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HYPNOBASS v2 — MPE Dubstep Super-Synth &amp; Auto Conductor</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- TOP BAR: SCENE/VIBE CONDUCTOR + PRESET BROWSER + MPE PROFILE -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">HYPNOBASS</span>
+        <span class="brand-tag">v2 MPE</span>
+      </div>
+
+      <div class="preset-nav">
+        <select id="scene-select" class="pill-select" title="L2 Vibe Scene (Preloads Synth + Drums + Riser + Automation)"></select>
+        <button id="btn-prev-preset" class="icon-btn" title="Prev Synth Preset">◀</button>
+        <select id="preset-select" class="preset-select" title="110 L1 Synth Presets"></select>
+        <button id="btn-next-preset" class="icon-btn" title="Next Synth Preset">▶</button>
+        <button id="btn-ab-toggle" class="pill-btn" title="Compare Patch A vs B" style="padding:3px 7px;font-size:10px">A</button>
+        <button id="btn-ab-copy" class="pill-btn" title="Copy current patch to the other A/B slot" style="padding:3px 6px;font-size:10px">A→B</button>
+        <button id="btn-undo" class="icon-btn" title="Undo patch change" disabled>↶</button>
+        <button id="btn-redo" class="icon-btn" title="Redo patch change" disabled>↷</button>
+      </div>
+
+      <div class="mpe-profile-wrap">
+        <select id="mpe-profile" class="pill-select" title="MPE Hardware Profile"></select>
+        <span id="lumi-badge" class="badge-4d hidden">4D: SLIDE←PRESS</span>
+      </div>
+
+      <div class="transport-mini">
+        <label class="tiny-lbl">BPM</label>
+        <input id="bpm-input" type="number" min="70" max="190" value="140" class="bpm-num" />
+        <button id="btn-midi" class="pill-btn" title="Connect Web MIDI / Push 3 / LUMI Keys">MIDI</button>
+        <button id="btn-panic" class="pill-btn danger" title="All Notes Off">!</button>
+        <button id="btn-toggle-dj" class="pill-btn active" title="Toggle Narrow DJ FX Strip">DJ</button>
+      </div>
+    </header>
+
+    <!-- AUTO-MODE CONDUCTOR & VIEW SWITCHER + DUBSTEP MODE BAR -->
+    <div class="topbar sub-topbar">
+      <div class="view-tabs" role="tablist">
+        <button id="tab-dubstep" class="pill-btn tab-btn active" role="tab" aria-selected="true" title="Ableton Push 3 8-Knob Live Dubstep Mode">⚡ DUBSTEP / PUSH 3</button>
+        <button id="tab-synth" class="pill-btn tab-btn" role="tab" aria-selected="false" title="Full Oscillator, Filter, LFO, FX &amp; HypnoComb Editor">🎛 FULL SYNTH</button>
+      </div>
+      <select id="dub-mode-select" class="pill-select dub-mode-pill" title="Dubstep Mode Engine"></select>
+      <button id="btn-midi-auto" class="pill-btn" title="MIDI Auto-Express: auto-generates MPE-like expression on plain non-MPE MIDI tracks">MIDI AUTO</button>
+      <button id="btn-magic" class="pill-btn magic-btn" title="One-click Automix: enables Auto Conductor, DJ Auto, Automation Clip &amp; Drum Loop">✨ Automix</button>
+      <button id="btn-auto-cond" class="pill-btn" title="Auto Conductor drives Drums, Risers, Energy &amp; Section Transitions">⚡ COND</button>
+      <span id="cond-section-badge" class="tag-chip">DROP A</span>
+      <div class="inline-sels">
+        <button class="pill-btn slot-btn active" data-slot="A">A</button>
+        <button class="pill-btn slot-btn" data-slot="B">B</button>
+        <button class="pill-btn slot-btn" data-slot="Sub">SUB</button>
+        <button class="pill-btn slot-btn" data-slot="Lead">LD</button>
+        <button class="pill-btn slot-btn" data-slot="Atmos">FX</button>
+      </div>
+      <div class="inline-sels lock-group">
+        <label class="chk-lbl"><input type="checkbox" id="lock-synth" /> Syn</label>
+        <label class="chk-lbl"><input type="checkbox" id="lock-drums" /> Drm</label>
+        <label class="chk-lbl"><input type="checkbox" id="lock-fx" /> FX</label>
+      </div>
+      <div class="inline-sels clip-group">
+        <select id="auto-clip-select" class="mini-select" style="max-width:130px"></select>
+        <button id="btn-clip-play" class="pill-btn" style="padding:3px 7px;font-size:10px">▶ CLIP</button>
+      </div>
+    </div>
+
+    <!-- MAIN WORKSPACE -->
+    <div class="workspace">
+      <main class="synth-stage">
+        <!-- VIEW 1: DUBSTEP MODE & ABLETON PUSH 3 8-ENCODER WORKSTATION -->
+        <div id="view-dubstep" class="stage-view">
+          <!-- Push 3 Hardware 8-Encoder OLED Strip -->
+          <section class="card push3-deck">
+            <div class="card-hdr">
+              <div class="push3-title-wrap">
+                <span class="push3-badge">ABLETON PUSH 3</span>
+                <span>8-ENCODER LIVE PERFORMANCE DECK · CC 20-27 / CLAP REMOTE CONTROLS</span>
+              </div>
+              <div class="push3-banks" id="push3-banks"></div>
+            </div>
+            <div class="push3-oled-row" id="push3-encoders"></div>
+          </section>
+
+          <!-- Middle Row: Live Wobble MSEG & Scope + Dual Filter 2 + Metallic FX -->
+          <section class="dub-grid">
+            <div class="card dub-card">
+              <div class="card-hdr">
+                <span>WOBBLE MSEG &amp; FEEL LOCK</span>
+                <select id="dub-mseg" class="mini-select"></select>
+              </div>
+              <div class="feel-pills" id="feel-pills">
+                <button class="feel-btn active" data-feel="0">STRAIGHT</button>
+                <button class="feel-btn" data-feel="1">TRIPLET</button>
+                <button class="feel-btn" data-feel="2">DOTTED</button>
+                <button class="feel-btn" data-feel="3">ALL</button>
+              </div>
+              <canvas id="dub-mseg-canvas" width="320" height="82"></canvas>
+              <div class="knob-row" id="dub-wobble-knobs"></div>
+            </div>
+
+            <div class="card dub-card">
+              <div class="card-hdr">
+                <span>POST-DIST FILTER 2 · MULTIBAND GRIT</span>
+                <select id="dub-flt2-type" class="mini-select"></select>
+              </div>
+              <div class="sig-chain">
+                <span class="sig-node">FLT 1</span><span class="sig-arr">→</span>
+                <span class="sig-node hot">8× ADAA</span><span class="sig-arr">→</span>
+                <span class="sig-node hot">YOI SR</span><span class="sig-arr">→</span>
+                <span class="sig-node">FLT 2</span>
+              </div>
+              <div class="knob-row" id="dub-flt2-knobs"></div>
+              <div class="sub-row">
+                <span class="tiny-lbl">180Hz LR4 MULTIBAND SPLIT · ZERO-ALIASING</span>
+              </div>
+            </div>
+
+            <div class="card dub-card">
+              <div class="card-hdr">
+                <span>METAL · BODE SHIFT · SAFE SUB</span>
+                <label class="chk-lbl"><input type="checkbox" id="push-cc-chk" checked /> Push CC</label>
+              </div>
+              <div class="sig-chain">
+                <span class="sig-node">BODE HZ</span><span class="sig-arr">→</span>
+                <span class="sig-node">ROOM</span><span class="sig-arr">→</span>
+                <span class="sig-node">OTT</span><span class="sig-arr">+</span>
+                <span class="sig-node sub">SUB</span>
+              </div>
+              <div class="knob-row" id="dub-metal-knobs"></div>
+              <div class="sub-row">
+                <span class="tiny-lbl">TRUE-PEAK SOFT-KNEE LIMITER (-0.5 dBTP)</span>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- VIEW 2: FULL DEEP SYNTH EDITOR -->
+        <div id="view-synth" class="stage-view hidden">
+        <section class="engine-grid">
+          <div class="card">
+            <div class="card-hdr">
+              <span>OSC 1 · MIP-MAPPED WT</span>
+              <select id="osc1-wt" class="mini-select"></select>
+            </div>
+            <div class="knob-row" id="osc1-knobs"></div>
+            <div class="sub-row">
+              <select id="osc1-warp" class="mini-select"></select>
+              <select id="voice-mode" class="mini-select"></select>
+            </div>
+          </div>
+
+          <div class="card hero-viz-card">
+            <div class="card-hdr">
+              <span id="viz-title">3D WAVETABLE &amp; LIVE MPE SPECTRUM</span>
+              <span id="active-tags" class="tag-strip"></span>
+            </div>
+            <canvas id="viz-canvas" width="520" height="190"></canvas>
+            <div class="mpe-live-bars">
+              <div class="mpe-bar"><span style="color:#F59E0B">STRIKE</span><div class="bar-trk"><div id="bar-strike" class="bar-fill" style="background:#F59E0B"></div></div></div>
+              <div class="mpe-bar"><span style="color:#06B6D4">GLIDE</span><div class="bar-trk"><div id="bar-glide" class="bar-fill" style="background:#06B6D4"></div></div></div>
+              <div class="mpe-bar"><span style="color:#D946EF">SLIDE</span><div class="bar-trk"><div id="bar-slide" class="bar-fill" style="background:#D946EF"></div></div></div>
+              <div class="mpe-bar"><span style="color:#F43F5E">PRESS</span><div class="bar-trk"><div id="bar-press" class="bar-fill" style="background:#F43F5E"></div></div></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hdr">
+              <span>ZDF FILTER · 8 MODES</span>
+              <select id="flt-type" class="mini-select"></select>
+            </div>
+            <div class="knob-row" id="flt-knobs"></div>
+            <div class="sub-row">
+              <label class="chk-lbl"><input type="checkbox" id="sub-lock" checked /> Sub Pitch Lock</label>
+              <label class="chk-lbl"><input type="checkbox" id="sub-direct" checked /> Safe Bass</label>
+            </div>
+          </div>
+        </section>
+
+        <section class="mod-grid">
+          <div class="card">
+            <div class="card-hdr"><span>OSC 2 FM · SUB · GUN ENV</span></div>
+            <div class="knob-row" id="osc2-knobs"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hdr">
+              <span>WOBBLE LFO</span>
+              <div class="inline-sels">
+                <select id="lfo-shape" class="mini-select"></select>
+                <select id="lfo-div" class="mini-select"></select>
+                <select id="lfo-rseq" class="mini-select"></select>
+              </div>
+            </div>
+            <div class="knob-row" id="lfo-knobs"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hdr">
+              <span>FX · DIST / DISPERSER / OTT / COLOUR</span>
+              <select id="dist-mode" class="mini-select"></select>
+            </div>
+            <div class="knob-row" id="fx-knobs"></div>
+          </div>
+        </section>
+
+        <section class="card" style="margin-top:6px">
+          <div class="card-hdr">
+            <span>HYPNOCOMB · STACKED PHASER-COMB + HILBERT STRETCH</span>
+            <select id="hc-stack" class="mini-select"></select>
+          </div>
+          <div class="knob-row" id="hc-knobs"></div>
+        </section>
+        </div>
+
+        <!-- EXPRESSIVE 5D MPE SURFACE + MIDI STUDY PLAYER -->
+        <section class="mpe-keys-card card">
+          <div class="card-hdr">
+            <span>5D MPE PLAY SURFACE (Drag Y = SLIDE · Drag X = GLIDE · Drop any .mid file)</span>
+            <div class="inline-sels">
+              <select id="midi-study-select" class="mini-select"></select>
+              <button id="btn-midi-play" class="pill-btn" style="padding:3px 9px;font-size:10px">▶ PLAY MIDI</button>
+            </div>
+          </div>
+          <div id="mpe-keyboard" class="mpe-keyboard"></div>
+        </section>
+
+        <!-- BOTTOM BAR: 8-LANE DRUMS & BAR-QUANTIZED RISER -->
+        <footer class="drum-bar">
+          <button id="btn-drum-play" class="play-drum-btn">▶ LOOP DRUMS</button>
+          <select id="drum-genre" class="pill-select"></select>
+          <button id="btn-riser" class="riser-btn">▲ RISER DROP</button>
+          <div class="riser-prog-wrap"><div id="riser-prog" class="riser-prog"></div></div>
+          <div class="bal-wrap">
+            <label class="tiny-lbl">DRUMS</label>
+            <input id="drum-lvl" type="range" min="0" max="1" step="0.01" value="0.78" />
+            <label class="tiny-lbl">SC DUCK</label>
+            <input id="sc-duck" type="range" min="0" max="1" step="0.01" value="0.65" />
+          </div>
+        </footer>
+      </main>
+
+      <!-- RIGHT-DOCKED DJ MODE + DUBSTEP AUDIO FX STRIP -->
+      <aside id="dj-strip" class="dj-strip">
+        <div class="dj-hdr">
+          <span>DJ DUB FX</span>
+          <button id="btn-dj-auto" class="auto-pill">AUTO</button>
+        </div>
+        <select id="dj-chain-select" class="mini-select" style="width:100%"></select>
+        <div id="dj-knobs" class="dj-knobs"></div>
+        <div class="dj-dub-panel">
+          <div class="dj-dub-title">DUBSTEP AUDIO FX</div>
+          <select id="dj-dub-style" class="mini-select" style="width:100%" title="DJ Dubstep Audio Style"></select>
+          <select id="dj-dub-shape" class="mini-select" style="width:100%" title="DJ Dubstep Curve"></select>
+          <select id="dj-dub-target" class="mini-select" style="width:100%" title="DJ Dubstep Band Target"></select>
+          <div class="dj-mini-sliders">
+            <label><span>Disp</span><input id="dj-dub-disp" type="range" min="0" max="1" step="0.01" value="0" /></label>
+            <label><span>OTT</span><input id="dj-dub-ott" type="range" min="0" max="1" step="0.01" value="0" /></label>
+            <label><span>Mtl</span><input id="dj-dub-metal" type="range" min="0" max="1" step="0.01" value="0" /></label>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
