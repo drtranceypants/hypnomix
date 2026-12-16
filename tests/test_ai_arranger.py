@@ -442,5 +442,29 @@ class RegisterTests(Env):
         self.assertEqual(self.m.PART_LABELS["keyboard"], "Keys")
 
 
+class ServerCleanupTests(Env):
+    def test_drops_downloaded_and_stale_files_only_inside_the_folder(self):
+        root = Path(tempfile.mkdtemp()) / "api_audio"
+        root.mkdir()
+        got, fresh, old = root / "a.wav", root / "b.wav", root / "c.wav"
+        outside = root.parent / "keep.wav"
+        for f in (got, fresh, old, outside):
+            f.write_bytes(b"x")
+        os.utime(old, (1, 1))
+        os.utime(outside, (1, 1))
+        self.m._server_audio_dir = lambda: root.resolve()
+        q = urllib.parse.quote
+        self.m._drop_server_copy("http://127.0.0.1:1/v1/audio?path=" + q(str(got)))
+        self.m._drop_server_copy("http://127.0.0.1:1/v1/audio?path=" + q(str(outside)))
+        self.assertFalse(got.exists())
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.exists())
+        self.assertTrue(outside.exists())
+
+    def test_no_folder_is_fine(self):
+        self.m._server_audio_dir = lambda: None
+        self.m._drop_server_copy("http://x/v1/audio?path=/etc/hosts")
+
+
 if __name__ == "__main__":
     unittest.main()

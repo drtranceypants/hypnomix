@@ -268,7 +268,38 @@ def _download(base, item, dest: Path) -> Path:
     url = f if "://" in f else base + (f if f.startswith("/") else "/" + f)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(_call(url, timeout=300))
+    _drop_server_copy(url)
     return dest
+
+
+def _server_audio_dir():
+    try:
+        return (_models().REGISTRY[MODEL_ID].install_dir() / ".cache" / "acestep" / "tmp" / "api_audio").resolve()
+    except Exception:
+        return None
+
+
+def _drop_server_copy(url, max_age_s=3600.0):
+    """acestep-api keeps every result under <install>/.cache/acestep/tmp/api_audio and never removes it. Once we have
+    our copy, delete the server's, and anything there older than an hour (runs that were cancelled or failed)."""
+    from urllib.parse import parse_qs, urlparse
+    root = _server_audio_dir()
+    if root is None or not root.is_dir():
+        return
+    for raw in parse_qs(urlparse(url).query).get("path", []):
+        try:
+            p = Path(raw).resolve()
+            if p.parent == root and p.is_file():
+                p.unlink()
+        except OSError:
+            pass
+    now = time.time()
+    for p in root.iterdir():
+        try:
+            if p.is_file() and now - p.stat().st_mtime > max_age_s:
+                p.unlink()
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------- shared bits
