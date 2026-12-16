@@ -632,6 +632,81 @@ def warp_line(markers):
     return constant, slope, b0, s0, worst
 
 
+def warp_interp(markers, beat):
+    """Piecewise linear interpolation/extrapolation of Ableton WarpMarkers [(beat, sec)] -> source seconds."""
+    if not markers:
+        return 0.0
+    if len(markers) == 1:
+        return markers[0][1]
+    if beat <= markers[0][0]:
+        (b0, s0), (b1, s1) = markers[0], markers[1]
+        return s0 + (beat - b0) * (s1 - s0) / (b1 - b0) if b1 != b0 else s0
+    for (b0, s0), (b1, s1) in zip(markers, markers[1:]):
+        if beat <= b1:
+            return s0 + (beat - b0) * (s1 - s0) / (b1 - b0) if b1 != b0 else s0
+    (b0, s0), (b1, s1) = markers[-2], markers[-1]
+    return s1 + (beat - b1) * (s1 - s0) / (b1 - b0) if b1 != b0 else s1
+
+
+def _local_warp_slope(markers, beat):
+    """Local source-seconds-per-beat slope of WarpMarkers at `beat`."""
+    if len(markers) < 2:
+        return 0.0
+    if beat <= markers[0][0]:
+        (b0, s0), (b1, s1) = markers[0], markers[1]
+        return (s1 - s0) / (b1 - b0) if b1 != b0 else 0.0
+    for (b0, s0), (b1, s1) in zip(markers, markers[1:]):
+        if beat <= b1:
+            return (s1 - s0) / (b1 - b0) if b1 != b0 else 0.0
+    (b0, s0), (b1, s1) = markers[-2], markers[-1]
+    return (s1 - s0) / (b1 - b0) if b1 != b0 else 0.0
+
+
+def warp_span_metrics(markers, tempo, start_pos, span_beats, start_beat):
+    """Evaluate Ableton WarpMarkers against `tempo` over ONLY the clip's played beat span
+    `[start_pos, start_pos + span_beats]` (timeline `[start_beat, start_beat + span_beats]`).
+    Returns `(constant, rate, worst_ms)` where `rate` is source seconds per timeline second."""
+    end_pos = start_pos + span_beats
+    src0 = warp_interp(markers, start_pos)
+    src1 = warp_interp(markers, end_pos)
+    tl0 = tempo.seconds(start_beat)
+    tl1 = tempo.seconds(start_beat + span_beats)
+    dt_total = tl1 - tl0
+    if dt_total <= 1e-9 or span_beats <= 1e-9:
+        spb = 60.0 / tempo.bpm_at(start_beat)
+        sl = _local_warp_slope(markers, start_pos)
+        r = sl / spb if spb > 0 else 1.0
+        return True, (1.0 if abs(r - 1.0) <= 1e-3 else r), 0.0
+    rate = (src1 - src0) / dt_total
+    bps = {start_pos, end_pos}
+    for wb, _ in markers:
+        if start_pos + 1e-6 < wb < end_pos - 1e-6:
+            bps.add(wb)
+    for tb, _ in (tempo.pts or ()):
+        cb = start_pos + (tb - start_beat)
+        if start_pos + 1e-6 < cb < end_pos - 1e-6:
+            bps.add(cb)
+    bps = sorted(bps)
+    worst_ms = 0.0
+    seg_rates = []
+    for b in bps[1:-1]:
+        s_act = warp_interp(markers, b)
+        dt = tempo.seconds(start_beat + (b - start_pos)) - tl0
+        s_lin = src0 + dt * rate
+        worst_ms = max(worst_ms, abs(s_lin - s_act) * 1000.0)
+    for b0, b1 in zip(bps, bps[1:]):
+        ds = warp_interp(markers, b1) - warp_interp(markers, b0)
+        dt = tempo.seconds(start_beat + (b1 - start_pos)) - tempo.seconds(start_beat + (b0 - start_pos))
+        if dt > 1e-5:
+            seg_rates.append(ds / dt)
+    constant = (worst_ms <= 1.0) and all(
+        abs(r - rate) <= 2e-3 * max(1.0, abs(rate)) for r in seg_rates
+    )
+    if constant and abs(rate - 1.0) <= 1e-3:
+        return True, 1.0, 0.0
+    return constant, rate, worst_ms
+
+
 def build_warp_map(pairs, region_pos_s, region_start_s, src_len_s, sr, pad_s=0.5):
     """Build and validate a HypnoMix Studio WarpMap from [(source_s, timeline_s), ...].
     Returns (anchors, None) where anchors is [(natural_frame, source_frame), ...] with guard anchors
@@ -686,21 +761,22 @@ def clip_pieces(c, tempo, pre_beats=0.0):
     t0 = tempo.seconds(eff_s) if actual_pre_beats > 0 else t0_orig
     pre_sec = max(0.0, t0_orig - t0)
     if warped and len(markers) >= 2:
-        constant, slope, b0, s0, worst = warp_line(markers)
-        spb = 60.0 / tempo.bpm_at(s)
-        rate = slope / spb if spb > 0 else 1.0                    # source seconds per timeline second
-        to_src = lambda cb: s0 + (cb - b0) * slope                 # clip beats -> source seconds
-        if actual_pre_beats > 0 and slope > 1e-9:
-            max_pre_b = max(0.0, to_src(ls + rel) / slope)
-            if actual_pre_beats > max_pre_b:
-                actual_pre_beats = max_pre_b
-                eff_s = s - actual_pre_beats
-                t0 = tempo.seconds(eff_s)
-                pre_sec = max(0.0, t0_orig - t0)
-        info.update(rate=rate, drift_ms=worst, kind="straight" if constant else "bent",
-                    tempo_follow=not tempo.constant, warp_markers=markers, pre_sec=pre_sec)
+        to_src = lambda cb: warp_interp(markers, cb)               # exact piecewise clip beats -> source seconds
+        if actual_pre_beats > 0:
+            local_sl = _local_warp_slope(markers, ls + rel)
+            if local_sl > 1e-9:
+                max_pre_b = max(0.0, to_src(ls + rel) / local_sl)
+                if actual_pre_beats > max_pre_b:
+                    actual_pre_beats = max_pre_b
+                    eff_s = s - actual_pre_beats
+                    t0 = tempo.seconds(eff_s)
+                    pre_sec = max(0.0, t0_orig - t0)
         pos_unit, span_len = "beats", e - eff_s                     # loop/start values are in beats
         start_pos = (ls + rel) - actual_pre_beats
+        eval_span = min(span_len, le - start_pos) if (loop_on and le > start_pos) else span_len
+        constant, rate, worst = warp_span_metrics(markers, tempo, start_pos, eval_span, eff_s)
+        info.update(rate=rate, drift_ms=worst, kind="straight" if constant else "bent",
+                    tempo_follow=(not tempo.constant) and (not constant), warp_markers=markers, pre_sec=pre_sec)
     else:
         rate = 1.0
         to_src = lambda x: x
@@ -1730,7 +1806,21 @@ class Writer:
                 w_anc = None
                 if want_warp and orig_for_warp is not None and warp_err is None:
                     _, orig_len = orig_for_warp
-                    pairs = [(sec, self.tempo.seconds(cbeat + (b - cpos))) for b, sec in info["warp_markers"]]
+                    all_wms = info["warp_markers"]
+                    # Keep only markers spanning this piece (bounding markers + interior markers)
+                    # so out-of-range warp markers from earlier/later in a long recording cannot
+                    # corrupt or invalidate this region's WarpMap.
+                    piece_end_b = cpos + (length / max(60.0 / self.tempo.bpm_at(cbeat), 1e-9))
+                    lo_i = 0
+                    for i_m, (bm, _) in enumerate(all_wms):
+                        if bm <= cpos + 1e-6:
+                            lo_i = i_m
+                    hi_i = len(all_wms) - 1
+                    for i_m in range(len(all_wms) - 1, -1, -1):
+                        if all_wms[i_m][0] >= piece_end_b - 1e-6:
+                            hi_i = i_m
+                    local_wms = all_wms[lo_i:hi_i + 1] if hi_i > lo_i else all_wms
+                    pairs = [(sec, self.tempo.seconds(cbeat + (b - cpos))) for b, sec in local_wms]
                     # natural frames count from the region's own start (timeline = position + natural - start),
                     # which is in frames of the stretched copy when one plays; source frames are the original's
                     anc, err = build_warp_map(pairs, ts, src, orig_len, self.sr,

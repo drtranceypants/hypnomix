@@ -103,5 +103,41 @@ class TestImportProgressAndDiagnostics(unittest.TestCase):
         self.assertIn("hxImportSweep", app_css)
 
 
+class VariableTempoWarpClipTests(unittest.TestCase):
+    def test_trimmed_clip_in_variable_tempo_set_uses_exact_piecewise_offset_and_no_stretch(self):
+        import xml.etree.ElementTree as ET
+        # Multi-tempo project: 117 BPM (0..51), 87 BPM (51..115), 91 BPM (115..179)
+        t_pts = [(0.0, 117.0), (51.0, 117.0), (51.0, 87.0), (115.0, 87.0), (115.0, 91.0), (179.0, 91.0)]
+        tempo = A.Tempo(117.0, t_pts)
+        # Full-song recording whose warp markers match the project's tempo map
+        s51 = 51.0 * 60.0 / 117.0
+        s115 = s51 + 64.0 * 60.0 / 87.0
+        s179 = s115 + 64.0 * 60.0 / 91.0
+        clip_xml = (
+            '<AudioClip Id="1" Time="64.9942">'
+            '<CurrentStart Value="64.9942"/><CurrentEnd Value="83"/>'
+            '<Loop><LoopStart Value="96.9942"/><LoopEnd Value="115"/><StartRelative Value="0"/><LoopOn Value="false"/></Loop>'
+            '<IsWarped Value="true"/>'
+            '<WarpMarkers>'
+            f'<WarpMarker Id="0" SecTime="0" BeatTime="0"/>'
+            f'<WarpMarker Id="1" SecTime="{s51}" BeatTime="51"/>'
+            f'<WarpMarker Id="2" SecTime="{s115}" BeatTime="115"/>'
+            f'<WarpMarker Id="3" SecTime="{s179}" BeatTime="179"/>'
+            '</WarpMarkers>'
+            '</AudioClip>'
+        )
+        c = ET.fromstring(clip_xml)
+        pieces, info = A.clip_pieces(c, tempo)
+        self.assertEqual(len(pieces), 1)
+        ts, length, src, cpos, cbeat = pieces[0]
+        expected_src = s51 + (96.9942 - 51.0) * 60.0 / 87.0
+        expected_ts = s51 + (64.9942 - 51.0) * 60.0 / 87.0
+        self.assertAlmostEqual(src, expected_src, places=4)
+        self.assertAlmostEqual(ts, expected_ts, places=4)
+        self.assertEqual(info["kind"], "straight")
+        self.assertAlmostEqual(info["rate"], 1.0, places=6)
+        self.assertFalse(info["tempo_follow"])
+
+
 if __name__ == "__main__":
     unittest.main()
