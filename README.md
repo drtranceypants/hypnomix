@@ -26,6 +26,14 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
+## What's new in v2.0.8
+
+`v2.0.8` fixes Review **Apply All** partial-success handling, applied-fix persistence across snapshots, and isolated harmony-track tuning (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **Clean Partial-Success Apply All (`review.js`, `dawreview.py`):** when Apply All writes a valid snapshot while 1–2 unpitched takes cannot be tuned, HypnoDAW now keeps the saved snapshot, offers **Open snapshot**, marks all succeeded fixes applied, and lists only the exact skipped items instead of dumping raw CLI output.
+- **Audio Repairs & Tuned Vocals Stay Marked Applied (`dawreview.py`):** `applied_ids()` now parses audio repair and vocal-tuning entries from `fix-log.md`, and opening the new snapshot preserves that applied state so **Apply All** counts stay accurate.
+- **Isolated Harmony Track Tuning (`daw_tune_align.py`):** isolated harmony tracks like `Gvoxharmony` are no longer blocked by the mixed vocal+harmony bus safeguard.
+
 ## What's new in v2.0.7
 
 `v2.0.7` delivers **0 WCAG AA text-contrast violations across all 4 themes**, **0.0 fps stopped idle across all 7 views**, major DSP/analysis RAM & CPU speedups, macOS ARM64 DMG `codesign` & `SIGTERM` fixes, and 200+ deep stability fixes across the DAW, importers, updater, Live Help, and CLI engines (see [CHANGELOG.md](CHANGELOG.md)):

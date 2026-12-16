@@ -5,6 +5,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.8] - 2026-12-16
+
+Focused hotfix release for Review **Apply All** partial-success snapshot handling, applied-fix tracking across snapshots, and isolated harmony vocal tuning.
+
+### Fixed
+- **Review Apply All Partial-Success Snapshot Handling (`review.js`, `dawreview.py`):** when a multi-fix Apply All repairs audio and writes a structure-checked snapshot (`check structure OK`) while 1–2 optional/unpitched items cannot run, HypnoDAW now still offers **Open snapshot**, marks every succeeded fix as applied, runs `_carry_live_review_to_snapshot`, and displays only the exact skipped item reasons cleanly instead of showing a misleading `Apply failed` CLI log tail.
+- **Persistent Applied State for Audio Repairs & Tuned Vocals (`dawreview.py`):** fixed `applied_ids()` stopping at the first `###` heading in `fix-log.md` so all `### rec-* ...: written` audio repairs and `- tune-*:` vocal-tuning entries stay marked applied across reloads; updated `_carry_live_review_to_snapshot()` to copy `fix-log.md` after writing `findings.json` so applied fixes carry over cleanly when opening the new snapshot.
+- **Isolated Harmony Track Tuning (`daw_tune_align.py`):** narrowed `_MIXED_VOCAL_BUS_RE` so isolated harmony tracks such as `Gvoxharmony` or `Vox Harmony 1` are no longer falsely rejected as mixed lead+harmony buses.
+
 ## [2.0.7] - 2026-12-16
 
 Deep polish, accessibility (0 WCAG AA text-contrast violations across all 4 themes), macOS ARM64 DMG codesign & SIGTERM quit reliability, massive audio/analysis RAM & CPU speedups (`true_peak` 9.8× faster, `compare.true_peak` 30× faster, `audio_to_midi` 22.7× less RAM), and 200+ bug fixes across the DAW UI, importers, Review/Assistant, Studio/Session/Live/REAPER/Logic engines, updater, and Live Help.
