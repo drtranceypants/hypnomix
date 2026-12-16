@@ -116,6 +116,7 @@ class TestRemixModeBrowser(unittest.TestCase):
             page.goto(self.url, wait_until="load")
             page.wait_for_function("() => !!(window.HX && HX.remixMode && document.getElementById('app'))", timeout=20000)
             page.wait_for_timeout(400)
+            page.evaluate("() => { document.querySelectorAll('dialog[open]').forEach(d => { try { d.close(); } catch (_) {} }); }")
             if page.locator("#noEngine button", has_text="demo song").count() > 0:
                 page.locator("#noEngine button", has_text="demo song").first.click()
                 page.wait_for_function("() => document.getElementById('app').dataset.mode === 'demo'", timeout=15000)

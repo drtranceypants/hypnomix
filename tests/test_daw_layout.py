@@ -139,7 +139,7 @@ class ResponsiveAndEngineNoticeLayoutTests(unittest.TestCase):
         self.assertIn("body:has(#midiMapBanner:not([hidden]), #keyMapBanner:not([hidden])) .toast", app)
         self.assertIn(".strip:focus-within .s-del", live_css)
         self.assertIn(".strip .s-del:focus-visible", live_css)
-        self.assertRegex(app, r"\.dev\s*\{[^}]*max-width:\s*min\(460px,\s*100%\);")
+        self.assertRegex(app, r"\.dev\s*\{[^}]*max-width:\s*min\(820px,\s*100%\);")
 
     def test_phone_tablet_desktop_layout_in_real_browser(self):
         import tempfile
@@ -748,7 +748,7 @@ async function withFrame(w, h, fn) {
         self.assertGreaterEqual(dt["scaleSelW"], 120, "1440px .pr-scale-sel too narrow")
         self.assertGreater(len(dt["devs"]), 0, "1440px device cards missing")
         for dev in dt["devs"]:
-            self.assertLessEqual(dev["w"], 460.5, f"1440px device card exceeded 460px cap: {dev}")
+            self.assertLessEqual(dev["w"], 820.5, f"1440px device card exceeded 820px cap: {dev}")
             self.assertLessEqual(dev["bSw"], dev["bCw"] + 1, f"1440px device body overflowed: {dev}")
         self.assertLessEqual(dt["mxSh"], dt["mxCh"] + 1, "1440px .mx scrolled unexpectedly")
         self.assertLessEqual(dt["footB"], dt["mxB"] + 1, "1440px .s-foot clipped off bottom")

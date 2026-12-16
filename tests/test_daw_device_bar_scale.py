@@ -42,8 +42,8 @@ class DeviceBarScaleCSS(unittest.TestCase):
         sv_css = read("css/stock_visualizers.css")
         hw_css = read("css/hardware_craft.css")
 
-        # .dev keeps its 460px desktop cap so 3+ devices stay visible side-by-side in the rack
-        self.assertRegex(app_css, r"\.dev\s*\{[^}]*max-width:\s*min\(460px,\s*100%\);")
+        # .dev keeps its 820px desktop cap so wide devices (Limiter/De-esser) never clip knobs or readouts
+        self.assertRegex(app_css, r"\.dev\s*\{[^}]*max-width:\s*min\(820px,\s*100%\);")
 
         # .dev-b lays visualizers and parameter columns side-by-side without wrapping
         self.assertRegex(app_css, r"\.dev-b\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*align-items:\s*stretch;")
@@ -359,7 +359,7 @@ function measure(d) {
             cards = data[mode]
             self.assertGreaterEqual(len(cards), 3, f"{mode}: expected >=3 Lead Vocal devices, got {cards}")
             for card in cards:
-                self.assertLessEqual(card["cardW"], 460.5, f"{mode} {card['title']} exceeded 460px: {card}")
+                self.assertLessEqual(card["cardW"], 820.5, f"{mode} {card['title']} exceeded 820px: {card}")
                 self.assertLessEqual(card["bSw"], card["bCw"] + 1, f"{mode} {card['title']} body overflowed: {card}")
                 self.assertEqual(card["clippedBottom"], 0, f"{mode} {card['title']} clipped knobs off bottom: {card}")
                 for v in card["visuals"]:

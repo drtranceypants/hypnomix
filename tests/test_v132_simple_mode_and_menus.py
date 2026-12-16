@@ -332,14 +332,14 @@ class TestIndexSimpleModeAndMenusWiring(unittest.TestCase):
         self.assertIsNotNone(m, "Could not locate #emulatorMenuWrap block")
         block = m.group(0)
         self.assertIn(">Layout ▾<", block)
-        self.assertIn("HypnoMix Mode", block)
+        self.assertIn("HypnoDAW Mode", block)
         self.assertIn('data-layout-mode="simple"', block)
-        self.assertIn("HypnoMix Simple (Default)", block)
+        self.assertIn("HypnoDAW Simple (Default)", block)
         self.assertIn('data-layout-mode="advanced"', block)
-        self.assertIn("HypnoMix Advanced", block)
+        self.assertIn("HypnoDAW Advanced", block)
         self.assertIn("DAW Emulator Layouts", block)
         for pick, label in (
-            ("default", "HypnoMix Native"),
+            ("default", "HypnoDAW Native"),
             ("gb", "GB-style (Home Studio)"),
             ("logic", "Logic-style"),
             ("pt", "PT-style"),
