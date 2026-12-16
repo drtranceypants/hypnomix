@@ -196,10 +196,41 @@ class Renders:
         finally:
             part.unlink(missing_ok=True)
 
+    @staticmethod
+    def _filler_cap_sec(p):
+        """If an imported Ardour session has a 'Filler (Outside Loop)' marker, cap render length there so
+        unreferenced post-loop scratch takes never bloat per-track renders to 60+ minutes."""
+        try:
+            sp = Path(getattr(p, "path", "") or "")
+            if not sp.is_file() or sp.suffix.lower() != ".ardour":
+                return None
+            raw = sp.read_text(encoding="utf-8", errors="replace")
+            if "Filler (Outside Loop)" not in raw:
+                return None
+            import xml.etree.ElementTree as ET
+            root = ET.fromstring(raw)
+            sr = int(root.attrib.get("sample-rate") or 44100)
+            bpm = float(getattr(p, "tempo", 120.0) or 120.0)
+            for loc in root.findall("./Locations/Location"):
+                if (loc.attrib.get("name") or "").strip() == "Filler (Outside Loop)":
+                    st_val = str(loc.attrib.get("start") or "")
+                    if st_val.startswith("a"):
+                        return int(st_val[1:]) / 282240000.0
+                    if st_val.startswith("b"):
+                        return (int(st_val[1:]) / 1920.0) * (60.0 / bpm)
+                    if st_val.isdigit():
+                        return int(st_val) / float(sr)
+        except Exception:
+            pass
+        return None
+
     def build(self, jobs=4):
         self.dir.mkdir(parents=True, exist_ok=True)
         tracks = [t for t in self.p.audio_tracks() if any(c.kind == "audio" for c in t.clips)]
         L = self.p.end()
+        cap = self._filler_cap_sec(self.p)
+        if cap and cap > 1.0 and cap < L:
+            L = cap
         sig = signature(self.p)
         track_sigs = {t.safe_name: track_signature(t, L) for t in tracks}
         self._fresh(sig, track_sigs)
