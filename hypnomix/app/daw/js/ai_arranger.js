@@ -163,7 +163,7 @@
   }
   function regionText(r) {
     if (r.loop) return 'Loop range ' + fmtT(r.start_s) + '-' + fmtT(r.end_s);
-    return 'Whole song (up to 10 min)';
+    return isLyria() ? 'Whole song (up to 5 min)' : 'Whole song (up to 10 min)';
   }
   function overlapS(c, r) {
     const a = b2s(c.start), b = a + b2s(c.len);

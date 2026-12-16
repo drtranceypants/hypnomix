@@ -307,7 +307,7 @@ class JobTests(Base):
         b = M.submit("nothing", {})["id"]
         self.assertTrue(wait_for(lambda: M.job(b)["state"] == "failed"))
         self.assertEqual(M.job(a)["state"], "failed")
-        self.assertIn("bad input", M.job(a)["error"])
+        self.assertEqual(M.job(a)["error"], "bad input")          # the runner's own words, no exception name
         M.register_runner("ok", lambda j, p: {})
         c = M.submit("ok", {})["id"]
         self.assertTrue(wait_for(lambda: M.job(c)["state"] == "done"))        # the queue went on

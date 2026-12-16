@@ -332,10 +332,18 @@ class RouteTests(unittest.TestCase):
         self.assertFalse((Path(self.tmp.name) / "ai" / "lyria-key").exists())
 
     def test_key_in_job_params_rejected(self):
-        for field in ("key", "api_key"):
-            code, body = self.post("/api/daw/ai/jobs", {"kind": "add_part", "params": {"engine": "lyria-4", field: KEY}})
-            self.assertEqual(code, 400, field)
+        self.post("/api/daw/ai/lyria/key", {"key": KEY})
+        for params in ({"api_key": KEY}, {"key": KEY}, {"caption": "x " + KEY}, {"sources": [{"note": KEY}]},
+                       {"key": "AIzaSyFakeFakeFakeFakeFakeFake"}):
+            code, body = self.post("/api/daw/ai/jobs", {"kind": "add_part", "params": dict(params, engine="lyria-4")})
+            self.assertEqual(code, 400, params)
             self.assertNotIn(KEY, json.dumps(body))
+
+    def test_musical_key_is_not_a_secret(self):
+        from hypnomix.app import daw
+        self.post("/api/daw/ai/lyria/key", {"key": KEY})
+        self.assertFalse(daw._ai_params_hold_secret({"engine": "lyria-4", "key": "C major", "bpm": 106}))
+        self.assertFalse(daw._ai_params_hold_secret({"engine": "lyria-4", "key": None}))
 
 
 if __name__ == "__main__":

@@ -633,7 +633,11 @@ def _worker():
             try:
                 result = fn(snapshot, progress)
             except Exception as e:
-                err = (f"{type(e).__name__}: {e}" if str(e) else type(e).__name__)[:300]
+                # ValueError / RuntimeError carry the runners' own plain-language messages: show them as they are
+                if isinstance(e, (ValueError, RuntimeError)) and str(e):
+                    err = str(e)[:400]
+                else:
+                    err = (f"{type(e).__name__}: {e}" if str(e) else type(e).__name__)[:300]
         with _S:
             if err is not None:
                 nxt.update(state="failed", error=err, label="Failed")

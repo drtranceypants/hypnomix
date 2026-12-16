@@ -7288,7 +7288,7 @@ def _ai_post(path, body):
             params = payload.get("params")
             if not isinstance(params, dict):
                 raise ValueError('this request needs "params" (an object)')
-            if "key" in params or "api_key" in params:
+            if _ai_params_hold_secret(params):
                 raise ValueError("API keys are stored once in the AI Arranger, not sent with a job.")
             _ai_register_once()
             return 202, AIM.submit(kind, params)
@@ -7297,6 +7297,31 @@ def _ai_post(path, body):
     except ValueError as e:
         return 400, {"ok": False, "error": str(e)}
     return None
+
+
+_AI_SECRET_FIELDS = ("api_key", "apiKey", "gemini_key", "gemini_api_key", "token")
+
+
+def _ai_params_hold_secret(params) -> bool:
+    """True when job params carry an API key, so it never lands in the job file. "key" itself is the song's musical
+    key ("C major"), so it is refused only when it holds the saved Gemini key or something shaped like a Google key."""
+    if any(f in params for f in _AI_SECRET_FIELDS):
+        return True
+    try:
+        from hypnomix.app import ai_lyria
+        saved = ai_lyria.get_key()
+    except Exception:
+        saved = None
+
+    def bad(v):
+        if isinstance(v, str):
+            return (saved and saved in v) or v.strip().startswith("AIza")
+        if isinstance(v, dict):
+            return any(bad(x) for x in v.values())
+        if isinstance(v, (list, tuple)):
+            return any(bad(x) for x in v)
+        return False
+    return bad(params)
 
 
 _REAPER_GENERATIVE_ERROR = (
