@@ -27,7 +27,59 @@ permissions:
   contents: read
 
 jobs:
+  # HypnoMix's own plug-ins (native/: CLAP, VST3, AUv2) are built once per platform here and put INSIDE each installer
+  # (packaging/*/build.*), so the app can offer to install them on first launch. CMake fetches the CLAP SDK, clap-wrapper and
+  # the VST3 SDK at the versions pinned in native/*/CMakeLists.txt; the downloads are cached between runs.
+  native-mac:
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Cache plug-in SDK downloads
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: build/native-cpm-cache
+          key: native-cpm-mac-${{ hashFiles('native/**/CMakeLists.txt') }}
+          restore-keys: native-cpm-mac-
+      - name: Build the plug-ins (universal, macOS 11 or newer)
+        run: tools/build_native_plugins.sh universal
+      - name: Check every plug-in has both Mac slices
+        run: |
+          for f in build/native-plugins/CLAP/*.clap build/native-plugins/VST3/*.vst3 build/native-plugins/Components/*.component; do
+            exe="$f/Contents/MacOS/$(basename "${f%.*}")"
+            [ -f "$exe" ] || exe="$(ls "$f"/Contents/MacOS/* | head -1)"
+            archs="$(lipo -archs "$exe")"
+            echo "$f: $archs"
+            case "$archs" in *arm64*x86_64*|*x86_64*arm64*) ;; *) echo "::error::$f is not universal ($archs)"; exit 1 ;; esac
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-plugins-mac
+          path: build/native-plugins
+          if-no-files-found: error
+
+  native-windows:
+    runs-on: ${{ vars.WIN_RUNNER || 'windows-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Cache plug-in SDK downloads
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: build/native-cpm-cache
+          key: native-cpm-win-${{ hashFiles('native/**/CMakeLists.txt') }}
+          restore-keys: native-cpm-win-
+      - name: Build the plug-ins (CLAP and VST3)
+        shell: pwsh
+        run: ./tools/build_native_plugins.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-plugins-windows
+          path: build/native-plugins
+          if-no-files-found: error
+
   mac:
+    needs: [native-mac]
     # Defaults to GitHub's hosted Apple-silicon macOS 15 runner (less congested than macos-latest / macos-26);
     # set repo variable MAC_RUNNER (e.g. "self-hosted") to route builds to a local Apple-silicon Mac.
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
@@ -44,6 +96,11 @@ jobs:
         edition: [daw, standalone]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Get the HypnoMix plug-ins built above
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: native-plugins-mac
+          path: build/native-plugins
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
           enable-cache: true
@@ -89,9 +146,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           args=("$ARCH" --edition "$EDITION")
-          if [ -d "build/native-plugins" ]; then
-            args+=(--bundle-native-plugins "build/native-plugins")
-          fi
+          # the plug-ins go inside the app (Contents/Resources/plugins); always present now, so a missing folder is an error
+          test -f build/native-plugins/manifest.json || { echo "::error::the built plug-ins are missing"; exit 1; }
+          args+=(--bundle-native-plugins "build/native-plugins")
           packaging/mac/build_dmg.sh "${args[@]}"
       - name: Crash smoke test with the built app's own Python
         env:
@@ -123,6 +180,7 @@ jobs:
   # TODO(windows): run tools/smoke_cli.py --quick --python <the built app's python.exe> once the installer layout of the
   # bundled Python is pinned down; until then the Windows build is covered by the tests workflow and the smoke in publish-release.
   windows:
+    needs: [native-windows]
     # Defaults to GitHub's hosted Windows runner; set repo variable WIN_RUNNER (e.g. "self-hosted") if desired.
     runs-on: ${{ vars.WIN_RUNNER || 'windows-latest' }}
     timeout-minutes: 75
@@ -132,6 +190,11 @@ jobs:
         edition: [daw, standalone]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Get the HypnoMix plug-ins built above
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: native-plugins-windows
+          path: build/native-plugins
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
           enable-cache: true
@@ -157,9 +220,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $buildArgs = @{ Edition = "${{ matrix.edition }}" }
-          if (Test-Path "build\native-plugins" -PathType Container) {
-            $buildArgs["NativePluginsDir"] = "build\native-plugins"
-          }
+          # the plug-ins go inside the app ({app}\plugins); always present now, so a missing folder is an error
+          if (-not (Test-Path "build\native-plugins\manifest.json")) { throw "the built plug-ins are missing" }
+          $buildArgs["NativePluginsDir"] = "build\native-plugins"
           ./packaging/windows/build.ps1 @buildArgs
       - name: Smoke test (silent install, the app answers, uninstall)
         shell: pwsh

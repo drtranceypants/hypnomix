@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Build HypnoMix's own native plug-ins (CLAP, VST3, AUv2) from native/ into build/native-plugins/.
+#
+#   tools/build_native_plugins.sh [arm64|x86_64|universal]     (default: universal)
+#
+# Output layout (what packaging/mac/build_dmg.sh --bundle-native-plugins expects):
+#   build/native-plugins/CLAP/*.clap   build/native-plugins/VST3/*.vst3   build/native-plugins/Components/*.component
+# macOS deployment target is 11.0, so Intel Macs on macOS 12 can load them.
+# CLAP SDK, clap-wrapper and the VST3 SDK are fetched by CMake at the versions pinned in native/*/CMakeLists.txt
+# (clap-wrapper's own pins for the VST3/AU SDKs); nothing is vendored. Set CPM_SOURCE_CACHE to reuse downloads.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/.." && pwd)"
+arch="${1:-universal}"
+case "$arch" in
+  arm64) archs="arm64" ;;
+  x86_64) archs="x86_64" ;;
+  universal) archs="arm64;x86_64" ;;
+  *) echo "usage: $0 [arm64|x86_64|universal]" >&2; exit 2 ;;
+esac
+[ "$(uname -s)" = "Darwin" ] || { echo "This script is for macOS; on Windows use tools/build_native_plugins.ps1" >&2; exit 2; }
+
+out="$root/build/native-plugins"
+work="$root/build/native-cmake-${arch}"
+export CPM_SOURCE_CACHE="${CPM_SOURCE_CACHE:-$root/build/native-cpm-cache}"
+export MACOSX_DEPLOYMENT_TARGET=11.0
+jobs="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+
+# folder under native/ : CMake "all" target : artefact folders it produces
+plugins=(
+  "hypnobass:HypnoBass_all:HypnoBass_artefacts"
+  "hypnoboard:HypnoBoard_all:HypnoBoard_artefacts"
+  "hypnoharmony:HypnoHarmony_all:HypnoHarmony_artefacts"
+  "hypnojam:HypnoJam_all:HypnoJam_artefacts"
+  "hypnorack:HypnoRack_all:HypnoRack_artefacts"
+  "the-hypnotizer-daw:TheHypnotizer_all:TheHypnotizer_artefacts"
+)
+
+rm -rf "$out"; mkdir -p "$out/CLAP" "$out/VST3" "$out/Components" "$work"
+start=$(date +%s)
+for entry in "${plugins[@]}"; do
+  IFS=: read -r dir target art <<<"$entry"
+  echo "== $dir ($target, $archs)"
+  cmake -S "$root/native/$dir" -B "$work/$dir" -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_OSX_ARCHITECTURES="$archs" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+    -DHYPNOBASS_BUILD_TESTS=OFF -DHYPNOBOARD_BUILD_TESTS=OFF -DHYPNOHARMONY_BUILD_TESTS=OFF \
+    -DHYPNOJAM_BUILD_TESTS=OFF -DHYPNORACK_BUILD_TESTS=OFF -DHYPNOTIZER_BUILD_TESTS=OFF
+  cmake --build "$work/$dir" --config Release --target "$target" -j "$jobs"
+  found=0
+  while IFS= read -r b; do
+    case "$b" in
+      *.clap)      cp -R "$b" "$out/CLAP/" ;;
+      *.vst3)      cp -R "$b" "$out/VST3/" ;;
+      *.component) cp -R "$b" "$out/Components/" ;;
+    esac
+    found=$((found + 1))
+  done < <(find "$work/$dir" -maxdepth 3 -path "*/$art/*" \( -name '*.clap' -o -name '*.vst3' -o -name '*.component' \) -prune -print | sort)
+  [ "$found" -gt 0 ] || { echo "No plug-in bundles produced by $dir" >&2; exit 1; }
+done
+python3 "$here/native_manifest.py" "$out"
+echo "Built in $(( $(date +%s) - start )) s into $out"
+find "$out" -mindepth 2 -maxdepth 2 | sort

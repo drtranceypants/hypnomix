@@ -11,7 +11,7 @@
 #
 # Optional native plug-ins staging (zero effect when unset or folder absent):
 #   -NativePluginsDir <dir> or HYPNOMIX_NATIVE_PLUGINS_DIR=<dir>
-#     Copies native plug-in bundles (.clap, .vst3, .lv2, .dll) and hypnomix-mrt3d.exe into HypnoMix Plugins\
+#     Puts the native plug-ins (from tools\build_native_plugins.ps1) in <app>\plugins\{CLAP,VST3}; the app offers to install them
 #
 # Needs uv (https://docs.astral.sh/uv/) and Inno Setup 6 (iscc.exe; preinstalled on GitHub's Windows runners).
 # Optional signing: set HYPNOMIX_SIGNTOOL to a full signtool command line, e.g.
@@ -108,26 +108,24 @@ if ($Edition -eq "daw") {
 }
 
 if ($NativePluginsDir -and (Test-Path $NativePluginsDir -PathType Container)) {
-  Write-Host "-- staging native plug-ins from $NativePluginsDir"
-  $PlugDst = "$App\HypnoMix Plugins"
+  Write-Host "-- HypnoMix plug-ins inside the app ($NativePluginsDir)"
+  # {app}\plugins\{CLAP,VST3} + manifest.json: the app offers to copy them into the person's own plug-in folders on first launch
+  if (-not (Test-Path "$NativePluginsDir\manifest.json")) { throw "$NativePluginsDir has no manifest.json (run tools\build_native_plugins.ps1)" }
+  $PlugDst = "$App\plugins"
+  New-Item -ItemType Directory -Force -Path $PlugDst | Out-Null
   $Staged = 0
-  # ._X.clap is a Mac AppleDouble sidecar (a folder copied from a Mac), not a plug-in
-  $Items = Get-ChildItem -Path $NativePluginsDir -Force | Where-Object {
-    (-not $_.Name.StartsWith("._")) -and
-    ($_.Extension -in @(".clap", ".vst3", ".lv2", ".dll") -or $_.Name -in @("hypnomix-mrt3d.exe", "hypnomix-mrt3d"))
-  }
-  foreach ($Item in $Items) {
-    New-Item -ItemType Directory -Force -Path $PlugDst | Out-Null
-    $Target = Join-Path $PlugDst $Item.Name
-    if (Test-Path $Target) { Remove-Item -Recurse -Force $Target }
-    if ($Item.PSIsContainer) {
-      Copy-Item -Recurse -Force $Item.FullName $Target
-    } else {
-      Copy-Item -Force $Item.FullName $Target
+  foreach ($Kind in "CLAP", "VST3") {
+    if (-not (Test-Path "$NativePluginsDir\$Kind")) { continue }
+    New-Item -ItemType Directory -Force -Path "$PlugDst\$Kind" | Out-Null
+    # ._X.clap is a Mac AppleDouble sidecar (a folder copied from a Mac), not a plug-in
+    foreach ($Item in (Get-ChildItem -Path "$NativePluginsDir\$Kind" -Force | Where-Object { -not $_.Name.StartsWith("._") -and $_.Name -ne ".DS_Store" })) {
+      Copy-Item -Recurse -Force $Item.FullName "$PlugDst\$Kind\$($Item.Name)"
+      $Staged++
     }
-    $Staged++
   }
-  Write-Host "   staged $Staged native plug-in artifact(s) into $PlugDst"
+  Copy-Item -Force "$NativePluginsDir\manifest.json" "$PlugDst\manifest.json"
+  if (-not $Staged) { throw "no plug-in bundles in $NativePluginsDir" }
+  Write-Host "   $Staged plug-in bundle(s) inside $PlugDst"
 } elseif ($NativePluginsDir) {
   Write-Host "-- native plug-ins directory '$NativePluginsDir' not found; skipping native plug-ins staging"
 }

@@ -9,10 +9,12 @@
 #   packaging/mac/build_dmg.sh [arm64|x86_64] --edition daw [--engine-kit DIR | --engine-archive FILE]
 #   packaging/mac/build_dmg.sh [arm64|x86_64] --edition standalone
 #   packaging/mac/build_dmg.sh x86_64 --app-only DIR   # just DIR/Hypnomix.app, no disk image
-#   packaging/mac/build_dmg.sh --bundle-native-plugins DIR   # also stage .clap/.vst3/.component/hypnomix-mrt3d into HypnoMix Plugins/
+#   packaging/mac/build_dmg.sh --bundle-native-plugins DIR   # put HypnoMix's own plug-ins (from tools/build_native_plugins.sh) inside
+#                                                             # Hypnomix.app/Contents/Resources/plugins/{CLAP,VST3,Components}
 #
 # Optional native plug-ins staging (zero effect when unset):
-#   HYPNOMIX_NATIVE_PLUGINS_DIR=/path/to/plugins   copy native plug-in bundles and hypnomix-mrt3d into HypnoMix Plugins/ in the DMG
+#   HYPNOMIX_NATIVE_PLUGINS_DIR=/path/to/plugins   same as --bundle-native-plugins (plug-ins go INSIDE the app; the app offers to install them)
+#   HYPNOMIX_LOOSE_PLUGINS=1                       also leave a loose copy in a 'HypnoMix Plugins' folder beside the app in the disk image
 #
 # Needs uv and the Swift compiler (xcode-select --install). Output goes to packaging/dist/.
 #
@@ -102,6 +104,25 @@ stage_native_plugins() {
   if [ "$count" -gt 0 ]; then
     echo "   staged $count native plug-in artifact(s) into HypnoMix Plugins/"
   fi
+}
+# Put the plug-ins INSIDE the app so the first-run question can install them (hypnomix/app/native_plugins.py).
+# Each bundle is signed on its own below; only big add-ons (HypnoJam's model) stay out of the app.
+bundle_native_plugins_into_app() {
+  local src_dir="$1" dst="$2" f count=0
+  [ -n "$src_dir" ] && [ -d "$src_dir" ] || return 0
+  [ -f "$src_dir/manifest.json" ] || { echo "$src_dir has no manifest.json (run tools/build_native_plugins.sh)"; exit 1; }
+  mkdir -p "$dst"
+  for kind in CLAP VST3 Components; do
+    [ -d "$src_dir/$kind" ] || continue
+    mkdir -p "$dst/$kind"
+    while IFS= read -r -d '' f; do
+      ditto "$f" "$dst/$kind/$(basename "$f")"
+      count=$((count + 1))
+    done < <(find "$src_dir/$kind" -maxdepth 1 -mindepth 1 ! -name '._*' ! -name '.DS_Store' -print0)
+  done
+  cp "$src_dir/manifest.json" "$dst/manifest.json"
+  [ "$count" -gt 0 ] || { echo "no plug-in bundles in $src_dir"; exit 1; }
+  echo "   $count plug-in bundle(s) inside the app ($(du -sh "$dst" | cut -f1))"
 }
 arch="${arch:-$(uname -m)}"
 case "$arch" in arm64|aarch64) arch=arm64; pyarch=aarch64; target=arm64-apple-macos12; plat=aarch64-apple-darwin ;;
@@ -229,6 +250,11 @@ if [ "$edition" = "daw" ]; then
   bash "$here/check_kit.sh" "$res/engine"
 fi
 
+if [ -n "$native_plugins_dir" ]; then
+  echo "-- HypnoMix plug-ins inside the app"
+  bundle_native_plugins_into_app "$native_plugins_dir" "$res/plugins"
+fi
+
 echo "-- verifying macOS minimum OS and $arch slices"
 if [ "$edition" = "daw" ] && [ "$arch" = "arm64" ]; then
   python3 "$here/check_minos.py" --max-minos 12.7 --arch "$arch" --exclude Contents/Resources/engine "$app"
@@ -245,19 +271,25 @@ assert_no_appledouble "$app" || exit 1
 echo "-- signing"
 # every Mach-O inside (Python, its packages and ffmpeg), innermost first, then the app; with a Developer ID under the hardened runtime, otherwise ad hoc
 machos() {
-  find "$res" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0 |
+  find "$res" -path "$res/plugins" -prune -o -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0 |
     while IFS= read -r -d '' f; do if file -b "$f" | grep -q Mach-O; then printf '%s\t%s\0' "$(echo "$f" | tr -cd / | wc -c)" "$f"; fi; done |
     sort -z -t $'\t' -k1,1nr | while IFS= read -r -d '' l; do printf '%s\0' "${l#*$'\t'}"; done
 }
+# each plug-in bundle is its own signed unit (the seal covers its resources), signed whole, before the app that holds it
+plugin_bundles() { [ -d "$res/plugins" ] && find "$res/plugins" -mindepth 2 -maxdepth 2 \( -name '*.clap' -o -name '*.vst3' -o -name '*.component' \) -print0; }
 if [ -n "${HYPNOMIX_SIGN_ID:-}" ]; then
   ent="$here/entitlements.plist"
   machos | while IFS= read -r -d '' f; do
     codesign --force --timestamp --options runtime --entitlements "$ent" --sign "$HYPNOMIX_SIGN_ID" "$f"
   done
+  plugin_bundles | while IFS= read -r -d '' f; do
+    codesign --force --timestamp --options runtime --sign "$HYPNOMIX_SIGN_ID" "$f"
+  done
   codesign --force --timestamp --options runtime --entitlements "$ent" --sign "$HYPNOMIX_SIGN_ID" "$app"
 else
   n=0
   while IFS= read -r -d '' f; do codesign --force --sign - "$f" 2>/dev/null || { echo "could not sign $f"; exit 1; }; n=$((n + 1)); done < <(machos)
+  while IFS= read -r -d '' f; do codesign --force --sign - "$f" 2>/dev/null || { echo "could not sign $f"; exit 1; }; done < <(plugin_bundles)
   codesign --force --sign - "$app"
   echo "   ad hoc: $n Mach-O files, then the app (set HYPNOMIX_SIGN_ID to sign with a Developer ID)"
 fi
@@ -278,8 +310,8 @@ echo "-- disk image"
 stage="$work/dmg"; mkdir -p "$stage"
 mv "$app" "$stage/"
 ln -s /Applications "$stage/Applications"
-if [ -n "$native_plugins_dir" ]; then
-  stage_native_plugins "$native_plugins_dir" "$stage"
+if [ -n "$native_plugins_dir" ] && [ "${HYPNOMIX_LOOSE_PLUGINS:-}" = "1" ]; then
+  stage_native_plugins "$native_plugins_dir" "$stage"      # a second, loose copy: off by default (it would double the download)
 fi
 strip_appledouble "$stage"               # the staged plug-ins too; the app itself was checked before signing
 assert_no_appledouble "$stage" || exit 1

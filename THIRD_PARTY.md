@@ -35,6 +35,25 @@ reference repositories (kept outside this MIT repository; none of their GPL sour
 [MuScriptor](https://github.com/muscriptor/muscriptor) CLI (MIT code by Kyutai and Mirelo; model weights downloaded
 separately by the user under their own CC BY-NC 4.0 licence). Neither MuScriptor code nor weights are bundled in HypnoMix.
 
+## HypnoMix's own plug-ins: SDKs fetched at build time (`native/`)
+The plug-ins in `native/` (HypnoBass, HypnoBoard, HypnoHarmony, HypnoJam, HypnoMaster, HypnoChannel, HypnoVocal,
+HypnoBalance, The Hypnotizer) are MIT code written for HypnoMix. They are built in CI and carried inside the installers. CMake
+downloads these at the pinned versions while building; none of their source is stored in this repository:
+- [CLAP](https://github.com/free-audio/clap) 1.2.11 by Alexandre Bique and contributors (free-audio), MIT licence.
+- [clap-wrapper](https://github.com/free-audio/clap-wrapper) v0.11.0 by defiantnerd, Paul Walker and contributors
+  (free-audio), MIT licence. It wraps a CLAP plug-in as VST3 and Audio Unit, and fetches the two SDKs below at the versions it pins.
+  `native/tools/patch_clap_wrapper_au_defaults.cmake` and `native/the-hypnotizer-daw/cmake/patch_clap_wrapper_clump_race.cmake`
+  patch two bugs in it at configure time (each patch is explained in its file).
+- [VST3 SDK](https://github.com/steinbergmedia/vst3sdk) v3.7.6_build_18 by Steinberg Media Technologies GmbH, used by the VST3
+  builds. It is licensed under the Steinberg VST3 licence or, alternatively, GPL-3.0 (its `LICENSE.txt`). "VST" is a trademark
+  of Steinberg Media Technologies GmbH. Which of the two licences covers the shipped VST3 builds is the
+  maintainer's choice and has to be settled before a release that ships them.
+- [AudioUnitSDK](https://github.com/apple/AudioUnitSDK) 1.1.0 by Apple Inc., Apache-2.0 licence, used by the Audio Unit
+  builds on macOS.
+- HypnoJam's separate AI engine (`native/hypnojam/daemon`) would use Google's Magenta RealTime model, TensorFlow Lite, MLX,
+  Abseil and SentencePiece (Apache-2.0 each). The engine and the model are not built in CI and are not in the installers; they
+  are an optional download, so their notices ship with that download.
+
 ## Dependencies
 numpy, scipy (BSD) · soundfile (BSD) · sounddevice (MIT) · pyloudnorm (MIT) · librosa (ISC) ·
 matplotlib (PSF-based) · python-osc (Unlicense) · noisereduce (MIT).
