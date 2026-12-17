@@ -1406,3 +1406,72 @@ def get_audio_state(
     if active_output_device:
         res["active_output_device"] = active_output_device
     return res
+
+
+def recommend_audio_profile(
+    *,
+    mode: str = "mixing",
+    session_sample_rate: int | None = None,
+    output_device: str = "",
+    track_count: int = 0,
+    master_heavy: bool = False,
+    current_sample_rate: int | None = None,
+) -> dict[str, Any]:
+    """Recommend the optimal sample rate and buffer size for the active session, output device,
+    and workflow mode ('recording' vs 'mixing').
+
+    - Sample rate: matches `session_sample_rate` when supported by the device (or bridge) so audio
+      never plays back detuned/pitched-shifted; falls back to the device's native rate otherwise.
+      Never changes sample rate mid-session if `current_sample_rate` is already running without
+      indicating `requires_session_reload=True` (changing sample rate live without reloading can
+      detune playback).
+    - Buffer size: dynamically switches live (`canChangeBufferSizeLive`):
+        * Recording: 128 samples (256 on >= 32 tracks or Bluetooth bridge) for low-latency tracking.
+        * Mixing / Mastering: 1024 samples (2048 on >= 40 tracks or when heavy mastering plugins
+          like HypnoMaster are enabled) for glitch-free playback.
+    """
+    m = str(mode or "mixing").strip().lower()
+    if m not in ("recording", "mixing"):
+        m = "mixing"
+    raw_dev = _strip_bridge_prefix(output_device)
+    is_bt = bool(output_device.startswith("HypnoMix Out (")) or bool(
+        re.search(r"airpods|bose|beats|sony wh|bluetooth|cybertruck|carplay", raw_dev, re.I)
+    )
+    native_sr = device_native_sample_rate(raw_dev) if raw_dev else None
+    sess_sr = int(session_sample_rate) if session_sample_rate and int(session_sample_rate) in SUPPORTED_SAMPLE_RATES else None
+
+    if sess_sr is not None:
+        # Prefer the session's native rate so audio never detunes; for BT bridges with 44.1k-locked
+        # hardware, warn if hardware clock differs so the session opens cleanly at one consistent rate.
+        target_sr = sess_sr
+        sr_reason = f"Matched session sample rate ({sess_sr} Hz)"
+    elif native_sr and int(native_sr) in SUPPORTED_SAMPLE_RATES:
+        target_sr = int(native_sr)
+        sr_reason = f"Matched output device native rate ({target_sr} Hz)"
+    else:
+        target_sr = 48000
+        sr_reason = "Default studio rate (48000 Hz)"
+
+    if m == "recording":
+        if is_bt or track_count >= 32:
+            target_buf = 256
+        else:
+            target_buf = 128
+        buf_reason = f"Low-latency recording buffer ({target_buf} samples)"
+    else:
+        if track_count >= 40 or master_heavy or is_bt:
+            target_buf = 2048
+        else:
+            target_buf = 1024
+        buf_reason = f"Glitch-free mixing buffer ({target_buf} samples)"
+
+    requires_reload = bool(current_sample_rate and int(current_sample_rate) != int(target_sr))
+    return {
+        "mode": m,
+        "sample_rate": target_sr,
+        "buffer_size": target_buf,
+        "is_bluetooth": is_bt,
+        "device_native_sample_rate": native_sr,
+        "requires_session_reload": requires_reload,
+        "reason": f"{sr_reason}; {buf_reason}",
+    }

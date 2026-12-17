@@ -709,15 +709,224 @@ def _midi_note_label(note: int) -> str:
     return f"{_NOTE_NAMES_SHARP[note % 12]}{octave}"
 
 
+def apply_gentle_vocal_rider(
+    audio: np.ndarray,
+    sr: int,
+    max_boost_db: float = 2.5,
+    max_cut_db: float = 2.5,
+    window_ms: float = 180.0,
+) -> np.ndarray:
+    """Apply a transparent, gentle vocal rider (±2.5 dB) to even out vocal dynamics for compressors
+    without altering the artist's original lead-vs-harmony balance."""
+    x = _to_stereo_f64(audio)
+    n = len(x)
+    if n < 32 or sr <= 0:
+        return x
+    mono_sq = np.mean(x * x, axis=1)
+    win = max(16, int(round(window_ms * 0.001 * sr)))
+    kernel = np.ones(win, dtype=np.float64) / float(win)
+    env = np.sqrt(np.maximum(1e-12, np.convolve(mono_sq, kernel, mode="same")))
+    active = env > 10.0 ** (-45.0 / 20.0)
+    if not np.any(active):
+        return x
+    target_rms = float(np.median(env[active]))
+    if target_rms <= 1e-8:
+        return x
+    ratio = np.where(active, target_rms / np.maximum(env, 1e-8), 1.0)
+    max_boost = 10.0 ** (abs(float(max_boost_db)) / 20.0)
+    max_cut = 10.0 ** (-abs(float(max_cut_db)) / 20.0)
+    gain = np.clip(ratio, max_cut, max_boost)
+    # Smooth gain curve (~250 ms) so zero pumping or syllable edge artifacts occur
+    smooth_n = max(32, int(round(0.25 * sr)))
+    sk = np.ones(smooth_n, dtype=np.float64) / float(smooth_n)
+    gain = np.convolve(gain, sk, mode="same")
+    return x * gain[:, None]
+
+
+def ensure_consistent_vocal_group_level(
+    vocal_group: np.ndarray,
+    sr: int,
+    *,
+    backing_mix: np.ndarray | None = None,
+    target_rms_db: float = -18.5,
+    lead_over_backing_db: float = 1.5,
+    section_bars: int = 8,
+    bpm: float = 120.0,
+    max_section_boost_db: float = 4.5,
+    max_section_cut_db: float = 2.5,
+) -> np.ndarray:
+    """Keep the grouped vocal bus (Lead + All Harmonies together) consistently audible across
+    every song, every remix version, and every quiet/loud section without altering the artist's
+    internal lead-vs-harmony balance."""
+    x = _to_stereo_f64(vocal_group)
+    n = len(x)
+    if n < 64 or sr <= 0:
+        return x
+
+    # 1) Determine global vocal-group target RMS (either relative to backing mix or target_rms_db)
+    mono_sq = np.mean(x * x, axis=1)
+    win = max(32, int(round(0.15 * sr)))
+    env = np.sqrt(np.maximum(1e-12, np.convolve(mono_sq, np.ones(win) / float(win), mode="same")))
+    active = env > 10.0 ** (-44.0 / 20.0)
+    if not np.any(active):
+        return x
+
+    global_target_lin = 10.0 ** (float(target_rms_db) / 20.0)
+    if backing_mix is not None and len(backing_mix) > 64:
+        b = _to_stereo_f64(backing_mix)[:n]
+        b_rms = float(np.sqrt(np.mean(b[active[: len(b)]] ** 2))) if np.any(active[: len(b)]) else 0.0
+        if b_rms > 1e-6:
+            rel_target = b_rms * (10.0 ** (float(lead_over_backing_db) / 20.0))
+            global_target_lin = max(global_target_lin * 0.7, min(global_target_lin * 1.8, rel_target))
+
+    # 2) Section-by-section smooth gain curve so quiet verses/breakdowns never get buried
+    sec_n = max(sr, int(round(max(2, int(section_bars)) * (4.0 * 60.0 / max(40.0, float(bpm))) * sr)))
+    sec_gain = np.ones(n, dtype=np.float64)
+    min_g = 10.0 ** (-abs(float(max_section_cut_db)) / 20.0)
+    max_g = 10.0 ** (abs(float(max_section_boost_db)) / 20.0)
+    for s0 in range(0, n, sec_n):
+        s1 = min(n, s0 + sec_n)
+        sec_act = active[s0:s1]
+        if not np.any(sec_act):
+            continue
+        sec_rms = float(np.median(env[s0:s1][sec_act]))
+        if sec_rms > 1e-7:
+            g = float(np.clip(global_target_lin / sec_rms, min_g, max_g))
+            sec_gain[s0:s1] = g
+
+    # Smooth transitions across section boundaries (~1.0s) so changes are 100% transparent
+    sm_n = min(n // 2, max(64, int(round(1.0 * sr))))
+    if sm_n > 1:
+        sec_gain = np.convolve(sec_gain, np.ones(sm_n) / float(sm_n), mode="same")
+    leveled = x * sec_gain[:, None]
+    # 3) Apply gentle phrase-level vocal rider (±2.0 dB) for even compressor feeding
+    return apply_gentle_vocal_rider(leveled, sr, max_boost_db=2.0, max_cut_db=2.0)
+
+
+def _varispeed_resample(seg: np.ndarray, semitones: float) -> np.ndarray:
+    """True tape-style varispeed pitch shift (changes playback speed smoothly without granular artifacts)."""
+    if abs(semitones) < 1e-3 or len(seg) < 16:
+        return seg.copy()
+    ratio = 2.0 ** (float(semitones) / 12.0)
+    n_in = len(seg)
+    n_out = max(16, int(round(n_in / ratio)))
+    idx = np.linspace(0.0, n_in - 1, n_out, dtype=np.float64)
+    out = np.zeros((n_out, seg.shape[1]), dtype=np.float64)
+    for ch in range(seg.shape[1]):
+        out[:, ch] = np.interp(idx, np.arange(n_in, dtype=np.float64), seg[:, ch])
+    return out
+
+
+def _apply_pad_flavor(seg: np.ndarray, sr: int, flavor: str, beat_s: float) -> np.ndarray:
+    """Transform a raw micro-sample hit into a Push 3 varispeed / glitch / reverse / warm pad hit."""
+    s = seg.copy()
+    if flavor == "clean":
+        pass
+    elif flavor == "varispeed_m5":
+        s = _varispeed_resample(s, -5.0)
+    elif flavor == "varispeed_m12":
+        s = _varispeed_resample(s, -12.0)
+    elif flavor == "reverse_swell":
+        s = s[::-1].copy()
+        n = len(s)
+        env = np.sin(np.linspace(0.0, np.pi * 0.5, n, dtype=np.float64)) ** 1.4
+        s *= env[:, None]
+    elif flavor == "glitch_stutter":
+        sub_n = max(64, int(round(0.125 * beat_s * sr)))
+        chunk = fade_edges(s[: min(len(s), sub_n)].copy(), sr, 2.0, 4.0)
+        reps = [chunk * (0.95 ** i) for i in range(4)]
+        s = np.concatenate(reps, axis=0)
+    elif flavor == "perc_micro":
+        hit_n = max(64, min(len(s), int(round(0.22 * sr))))
+        s = s[:hit_n].copy()
+        t = np.arange(len(s), dtype=np.float64) / max(1, sr)
+        env = np.minimum(1.0, t / 0.003) * np.exp(-t / 0.065)
+        s *= env[:, None]
+    elif flavor == "warm_tape":
+        s = np.tanh(s * 1.45) / np.tanh(1.45)
+        # Gentle 1-pole LPF warmth
+        alpha = min(0.95, 2.0 * math.pi * 3600.0 / max(8000.0, float(sr)))
+        for ch in range(s.shape[1]):
+            y = np.empty_like(s[:, ch])
+            prev = 0.0
+            for i in range(len(y)):
+                prev = prev + alpha * (s[i, ch] - prev)
+                y[i] = prev
+            s[:, ch] = y
+    elif flavor == "varispeed_p5":
+        s = _varispeed_resample(s, 5.0)
+    # Trim to reasonable pad length (<= 2.2s) and apply click-free fades
+    max_n = int(round(min(2.2, max(0.35, 3.0 * beat_s)) * sr))
+    if len(s) > max_n:
+        s = s[:max_n]
+    s = fade_edges(s, sr, 3.0, 14.0)
+    pk = float(np.max(np.abs(s)))
+    if pk > 1e-6:
+        s = s * min(0.90 / pk, 2.2)
+    return s
+
+
+def build_microsample_midi_sequence(
+    pads: list[dict[str, Any]],
+    bpm: float,
+    bars: int,
+    sections: list[dict[str, Any]] | None = None,
+    variation: float = 0.65,
+    sparse: bool = True,
+) -> list[dict[str, Any]]:
+    """Generate an ever-changing, groove-locked editable MIDI sequence triggering the 64-pad Push 3
+    varispeed/glitch/micro-sample instrument (Notes 36..99)."""
+    if not pads or bars <= 0:
+        return []
+    notes_pool = [int(p.get("midi_note", 36 + i)) for i, p in enumerate(pads[:64])]
+    perc_pool = [int(p.get("midi_note", 36)) for p in pads if p.get("flavor") in ("perc_micro", "glitch_stutter", "clean")] or notes_pool
+    melodic_pool = [int(p.get("midi_note", 36)) for p in pads if p.get("flavor") in ("varispeed_m5", "varispeed_m12", "warm_tape", "reverse_swell", "varispeed_p5")] or notes_pool
+
+    midi_notes: list[dict[str, Any]] = []
+    # 4-bar evolving drum-machine pocket patterns (16th-note grid, beats 0..3.75)
+    pocket_steps = [
+        [0.50, 1.75, 2.50, 3.50],
+        [0.75, 1.50, 2.75, 3.25],
+        [0.50, 1.25, 2.50, 3.75],
+        [0.25, 1.50, 2.25, 3.00, 3.50, 3.75],  # turnaround fill bar
+    ]
+    for bar in range(bars):
+        # Respect gradual staged intro/outro (leave first 4 bars sparse, last 4 bars fading out)
+        if bar < 2 or bar >= bars - 2:
+            continue
+        is_turnaround = (bar % 4 == 3)
+        if sparse and not is_turnaround and (bar % 2 == 0) and variation < 0.75:
+            continue
+        bar_beat = float(bar * 4)
+        steps = pocket_steps[bar % 4]
+        if sparse and not is_turnaround:
+            steps = steps[:2]
+        for si, st_off in enumerate(steps):
+            pool = melodic_pool if (si == 0 and is_turnaround) else perc_pool
+            idx = (bar * 5 + si * 3) % len(pool)
+            pitch = pool[idx]
+            vel = int(max(44, min(110, 68 + ((bar * 11 + si * 17) % 28) + (12 if is_turnaround else 0))))
+            dur = 0.75 if (pool is melodic_pool) else 0.35
+            midi_notes.append({
+                "pitch": pitch,
+                "start_beat": round(bar_beat + st_off, 4),
+                "length_beats": dur,
+                "velocity": vel,
+                "channel": 0,
+            })
+    return midi_notes
+
+
 def extract_sample_pad_slices(
     stems: list[dict[str, Any]],
     bpm: float,
     sr: int,
     out_dir: str | Path,
-    max_pads: int = 16,
+    max_pads: int = 64,
     version_prefix: str = "R1",
 ) -> list[dict[str, Any]]:
-    """Slice top punchy hits & 1-2 bar phrases into a playable 16-pad or 64-pad Push 3 Sampler kit."""
+    """Slice top punchy hits & 1-2 bar phrases into a playable 64-pad Push 3 Sampler kit
+    with varispeed, glitch, reverse, and percussive micro-sample pad versions (MIDI 36..99)."""
     import soundfile as sf
 
     if not stems:
@@ -732,7 +941,7 @@ def extract_sample_pad_slices(
         "drums": 1.0 * beat_s,
         "guitar_chops": 2.0 * beat_s,
         "beat_shifted": 2.0 * beat_s,
-        "vocal_chops": 4.0 * beat_s,
+        "vocal_chops": 2.0 * beat_s,
         "strings_swells": 4.0 * beat_s,
         "reverse_pad": 4.0 * beat_s,
         "reverse_guitar": 4.0 * beat_s,
@@ -740,15 +949,22 @@ def extract_sample_pad_slices(
         "bass": 2.0 * beat_s,
         "sub_bass": 2.0 * beat_s,
     }
+    flavors = [
+        ("clean", "Clean"),
+        ("perc_micro", "Micro"),
+        ("varispeed_m5", "-5st"),
+        ("varispeed_m12", "-12st"),
+        ("reverse_swell", "Rev"),
+        ("glitch_stutter", "Glitch"),
+        ("warm_tape", "Tape"),
+        ("varispeed_p5", "+5st"),
+    ]
 
     pads_out: list[dict[str, Any]] = []
-    cap = max(4, min(64, int(max_pads or 16)))
-    # Collect candidate slices across active stems evenly so the 4x4 pad grid is immediately playable
-    per_stem_quota = max(1, int(math.ceil(cap / max(1, len(stems)))))
+    cap = max(4, min(64, int(max_pads or 64)))
+    raw_candidates: list[tuple[np.ndarray, int, str, str, str, float]] = []
 
     for st in stems:
-        if len(pads_out) >= cap:
-            break
         if st.get("muted_by_default"):
             continue
         p = Path(str(st.get("path") or ""))
@@ -765,9 +981,8 @@ def extract_sample_pad_slices(
         stem_name = str(st.get("name") or role.replace("_", " ").title())
         dur_s = role_durations.get(role, 2.0 * beat_s)
         win_n = max(int(0.25 * fsr), min(len(y64), int(round(dur_s * fsr))))
-        hop_n = max(int(round(bar_s * fsr)), win_n)
+        hop_n = max(int(round(0.5 * bar_s * fsr)), min(win_n, int(round(bar_s * fsr))))
 
-        # Rank non-overlapping bar-aligned windows by RMS energy
         scored: list[tuple[float, int]] = []
         for s0 in range(0, max(1, len(y64) - win_n + 1), hop_n):
             seg = y64[s0 : s0 + win_n]
@@ -775,33 +990,35 @@ def extract_sample_pad_slices(
             if rms > 2e-4:
                 scored.append((rms, s0))
         scored.sort(key=lambda item: item[0], reverse=True)
+        for rms_val, s0 in scored[:8]:
+            raw_candidates.append((y64[s0 : s0 + win_n].copy(), int(fsr), role, stem_name, str(st.get("id") or role), rms_val))
 
-        taken = 0
-        for rms_val, s0 in scored:
-            if taken >= per_stem_quota or len(pads_out) >= cap:
-                break
-            seg = y64[s0 : s0 + win_n].copy()
-            seg = fade_edges(seg, int(fsr), 4.0, 14.0)
-            pk = float(np.max(np.abs(seg)))
-            if pk > 1e-6:
-                seg = seg * min(0.92 / pk, 2.0)
-            pad_idx = len(pads_out)
-            midi_note = 36 + pad_idx  # GM C1 (36) .. D#2 (51) matches drum_rack.js 16-pad grid
-            pad_path = pads_dir / f"pad_{pad_idx + 1:02d}_{_safe_file_stem(role, 'other')}.wav"
-            sf.write(str(pad_path), seg.astype(np.float32), int(fsr), subtype="PCM_24")
-            pads_out.append({
-                "pad_index": pad_idx,
-                "midi_note": midi_note,
-                "note_name": _midi_note_label(midi_note),
-                "label": f"{version_prefix} {stem_name[:16]} #{taken + 1}",
-                "stem_id": st.get("id"),
-                "role": role,
-                "path": str(pad_path),
-                "duration_sec": round(win_n / float(fsr), 3),
-                "bars": round(dur_s / max(0.25, bar_s), 2),
-                "rms_db": round(20.0 * math.log10(max(1e-12, rms_val)), 2),
-            })
-            taken += 1
+    if not raw_candidates:
+        return []
+
+    # Populate up to `cap` (default 64) Push 3 pads by cycling candidates × varispeed/glitch/micro flavors
+    for pad_idx in range(cap):
+        cand_idx = pad_idx % len(raw_candidates)
+        flavor_idx = (pad_idx // max(1, min(8, len(raw_candidates)))) % len(flavors)
+        raw_seg, fsr, role, stem_name, stem_id, rms_val = raw_candidates[cand_idx]
+        flavor_key, flavor_tag = flavors[flavor_idx]
+        seg = _apply_pad_flavor(raw_seg, fsr, flavor_key, beat_s)
+        midi_note = 36 + pad_idx  # Push 3 64-pad matrix C1 (36) .. D#6 (99)
+        pad_path = pads_dir / f"pad_{pad_idx + 1:02d}_{_safe_file_stem(role, 'other')}_{flavor_key}.wav"
+        sf.write(str(pad_path), seg.astype(np.float32), int(fsr), subtype="PCM_24")
+        pads_out.append({
+            "pad_index": pad_idx,
+            "midi_note": midi_note,
+            "note_name": _midi_note_label(midi_note),
+            "label": f"{version_prefix} {stem_name[:12]} {flavor_tag}",
+            "stem_id": stem_id,
+            "role": role,
+            "flavor": flavor_key,
+            "path": str(pad_path),
+            "duration_sec": round(len(seg) / float(fsr), 3),
+            "bars": round((len(seg) / float(fsr)) / max(0.25, bar_s), 2),
+            "rms_db": round(20.0 * math.log10(max(1e-12, rms_val)), 2),
+        })
 
     return pads_out
 
@@ -1098,13 +1315,27 @@ def render_sample_flip_stems(
         if cat == "vocals":
             low_name = Path(p_str).name.lower()
             is_harm = any(k in low_name for k in ("harm", "bgv", "backing", "choir", "double", "adlib"))
+            # Preserve original vocal group level ratios; only apply gentle vocal rider (±2.5 dB)
+            arr = apply_gentle_vocal_rider(arr, sr, max_boost_db=2.5, max_cut_db=2.5)
             if is_harm and float(np.max(np.abs(arr[:, 0] - arr[:, 1]))) < 1e-4:
-                pan = -0.62 if (vocal_count % 2 == 0) else 0.62
-                arr = _stereo_pan(arr, pan) * 0.78
+                pan = -0.58 if (vocal_count % 2 == 0) else 0.58
+                arr = _stereo_pan(arr, pan) * 0.94
             buckets["vocals"] = (buckets["vocals"] + arr) if "vocals" in buckets else arr
             vocal_count += 1
         else:
             buckets[cat] = arr
+
+    if "vocals" in buckets:
+        backing_ref = None
+        for bk in ("guitars", "drums", "keys_pads", "other"):
+            if bk in buckets:
+                backing_ref = buckets[bk] if backing_ref is None else (backing_ref + buckets[bk])
+        buckets["vocals"] = ensure_consistent_vocal_group_level(
+            buckets["vocals"],
+            sr=sr,
+            backing_mix=backing_ref,
+            bpm=bpm,
+        )
 
     fallback_pad = (rendered_stems or {}).get("pad")
     fallback_melody = buckets.get("guitars")

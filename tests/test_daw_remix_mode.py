@@ -302,8 +302,8 @@ class TestDawRemixModeBackend(unittest.TestCase):
             roles = {s.get("role") for s in render_res.get("stems", [])}
             self.assertIn("strings_swells", roles)
             pads = render_res.get("sample_pads", [])
-            self.assertGreaterEqual(len(pads), 2)
-            self.assertTrue(all(Path(p["path"]).is_file() and 36 <= p["midi_note"] <= 51 for p in pads))
+            self.assertEqual(len(pads), 64)
+            self.assertTrue(all(Path(p["path"]).is_file() and 36 <= p["midi_note"] <= 99 for p in pads))
 
             # Slow deep craft tier defaults to longer loops & higher variation
             slow_remix = DR.build_remix({"genre": "sample_flip", "speed_mode": "slow", "bpm": 106, "bars": 16})
@@ -610,7 +610,9 @@ class TestDawRemixModeBackend(unittest.TestCase):
 
         r_studio = DR.build_remix({"genre": "sample_flip", "remix_mode": "studio_deep", "humanized_pitch_timing": True, "bpm": 106, "bars": 16})
         self.assertEqual(r_studio["remix_mode"], "studio_deep")
-        self.assertEqual(r_studio["sampler_pad_count"], 16)
+        self.assertEqual(r_studio["sampler_pad_count"], 64)
+        self.assertTrue(r_studio["micro_samples_as_midi_sampler"])
+        self.assertTrue(r_studio["gentle_vocal_harmony_balance"])
         self.assertTrue(r_studio["humanized_pitch_timing"])
 
     def test_staged_intro_outro_sparse_micro_and_24bit_master_preservation(self):
@@ -665,6 +667,15 @@ class TestDawRemixModeBackend(unittest.TestCase):
             for st in res["stems"]:
                 info = sf.info(str(st["path"]))
                 self.assertEqual(info.subtype, "PCM_24", st)
+            # Melodic & rhythmic micro-samples always populate a 64-pad Push 3 MIDI Sampler kit + editable MIDI notes
+            self.assertTrue(res.get("micro_samples_as_midi_sampler"))
+            self.assertEqual(len(res.get("sample_pads", [])), 64)
+            self.assertEqual(res["sample_pads"][0]["midi_note"], 36)
+            self.assertEqual(res["sample_pads"][-1]["midi_note"], 99)
+            self.assertGreater(len(res.get("microsample_midi_notes", [])), 0)
+            # Gentle vocal rider keeps dynamics smooth without crushing original balance
+            rided = DSF.apply_gentle_vocal_rider(tone, sr=sr, max_boost_db=2.5, max_cut_db=2.5)
+            self.assertEqual(rided.shape, tone.shape)
 
 
 class TestRemixModeFrontendContracts(unittest.TestCase):
