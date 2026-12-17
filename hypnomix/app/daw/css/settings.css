@@ -3578,15 +3578,17 @@ footer.status #togAssistant {
 }
 .topbar .field.pos-bbt .num.big {
   display: inline-block !important;
-  width: 8.5ch !important;
-  min-width: 8.5ch !important;
+  width: auto !important;
+  min-width: 10.5ch !important;
+  white-space: nowrap !important;
   font-variant-numeric: tabular-nums !important;
   text-align: center !important;
 }
 .topbar #posTime {
   display: inline-block !important;
-  width: 8.5ch !important;
-  min-width: 8.5ch !important;
+  width: auto !important;
+  min-width: 9ch !important;
+  white-space: nowrap !important;
   font-variant-numeric: tabular-nums !important;
   text-align: center !important;
 }

@@ -81,7 +81,7 @@ def offsets(g, d, sr, maxms, chunk_s=30.0, overlap_s=5.0):
 # "tight" (default; preferred by ear on a real harmony stack): word starts land closest to the guide.
 # "gentle": smoother, smaller speed changes while singing -- use if a part sounds warbly.
 MODE = "tight"
-LIMITS = {"tight": ((0.6, 1.6), (0.6, 1.6)), "gentle": ((0.85, 1.18), (0.5, 2.0))}
+LIMITS = {"tight": ((0.72, 1.38), (0.6, 1.6)), "gentle": ((0.85, 1.18), (0.5, 2.0))}
 SING_LIMITS, GAP_LIMITS = LIMITS[MODE]
 
 
@@ -117,7 +117,11 @@ def stretch(seg, off_frames, sr, sung=None, mode=None):
         from hypnomix.core.tools import need_rubberband, no_window_kwargs
         rb = need_rubberband("this alignment")            # the program's whole path: found the same way on every system
         try:
-            subprocess.run([rb, "-3", "-q", "-M", fm, "-D", f"{len(seg) / sr:.6f}", fi, fo],
+            cmd = [rb, "-3", "-F", "-q"]
+            if seg.ndim == 2 and seg.shape[1] == 2:
+                cmd.append("--centre-focus")
+            cmd += ["-M", fm, "-D", f"{len(seg) / sr:.6f}", fi, fo]
+            subprocess.run(cmd,
                            check=True, capture_output=True, stdin=subprocess.DEVNULL,
                            timeout=rb_timeout(len(seg) / sr), **no_window_kwargs())
         except subprocess.TimeoutExpired as e:            # run() has already stopped the program
@@ -145,11 +149,23 @@ def stretch_phrases(D, off, sr, min_gap_s=0.25, gate_db=-50, audio=None, mode=No
     cuts.append(len(quiet))
     X = D if audio is None else audio          # audio to stretch (mono or stereo); D (mono) finds the gaps
     Y = X.copy()
+    xf = int(0.020 * sr)
     for a, b in zip(cuts[:-1], cuts[1:]):
         s0, s1 = a * HOP, min(len(D), b * HOP)
         if s1 - s0 < sr // 4 or np.abs(D[s0:s1]).max() < 1e-4:
             continue
-        Y[s0:s1] = stretch(X[s0:s1], off[a:b], sr, sung=~quiet[a:b], mode=mode)
+        seg_out = stretch(X[s0:s1], off[a:b], sr, sung=~quiet[a:b], mode=mode)
+        f = min(xf, (s1 - s0) // 4)
+        if f > 1:
+            w = np.ones(s1 - s0, dtype=np.float32)
+            up = (0.5 - 0.5 * np.cos(np.pi * (np.arange(f) + 0.5) / f)).astype(np.float32)
+            w[:f] = up
+            w[-f:] = up[::-1]
+            if Y.ndim > 1:
+                w = w[:, None]
+            Y[s0:s1] = Y[s0:s1] * (1.0 - w) + seg_out * w
+        else:
+            Y[s0:s1] = seg_out
     return Y
 
 

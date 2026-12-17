@@ -46,9 +46,11 @@ SPIKES_PER_MIN = 4.0  # more 9 dB bursts than this per minute on a track means r
 MIN_REGULAR = 4       # ...and at least this many: one or two bursts in a short track are not a beat
                       # (phrase-opening consonants are not counted: they are singing, not hits)
 HIT_DB = 9.0
-PLOSIVE_HZ = 150.0    # a burst with most of its energy below this is a plosive (B, P), not a pop or bump
-PLOSIVE_SHARE = 0.6
-PLOSIVE_MAX_DIP = 3.0 # dB: a plosive inside a phrase gets at most this much (a full dip cuts the consonant)
+PLOSIVE_HZ = 150.0     # a burst with a large share of its energy below this is a plosive (B, P)
+PLOSIVE_SHARE = 0.45   # lowered from 0.60 so breathy vocal P/B pops with mid-band air are still caught as plosives
+PLOSIVE_MAX_DIP = 1.5  # dB: gentle default cap so a plosive dip never guts the B/P consonant
+VOCAL_SPIKE_MAX_DIP = 2.5  # dB: gentle default cap for non-plosive vocal pops/spikes
+SPIKE_MAX_DIP = 4.0    # dB: default cap for non-vocal spikes/bumps
 
 db = lambda p: 10 * np.log10(np.maximum(p, 1e-12))  # power -> dB
 
@@ -487,10 +489,12 @@ def apply(root, issues, tempo, a):
                 done.append(i)
         elif i["kind"] == "spike":
             env, _ = aa.get_or_create_env(root, i["t"], "Volume")
-            ramp = 0.02 * tempo / 60
+            ramp = 0.03 * tempo / 60
             dip = i["size"] * a.amount
             if i.get("plosive"):
                 dip = min(dip, PLOSIVE_MAX_DIP)          # gentle: a deep dip cuts the consonant itself
+            else:
+                dip = min(dip, SPIKE_MAX_DIP)
             aa.scale_range(root, env, -dip, i["b0"], i["b1"], ramp=ramp)
             done.append(i)
         elif i["kind"] == "cut":

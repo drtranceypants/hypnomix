@@ -20,7 +20,14 @@
   const OTHER = '__other__';
 
   const I = { loaded: false, loading: false, a: null, guess: '', why: '', genres: [], taste: null, other: false,
-    touched: {}, tasteOpen: false, files: [], tasteBusy: false, tasteMsg: '', err: '', session: '' };
+    touched: {}, tasteOpen: false, tasteDismissed: false, files: [], tasteBusy: false, tasteMsg: '', err: '', session: '' };
+
+  const CRITIC_ROUND_LABELS = {
+    1: '1 pass · Quick (fastest)',
+    2: '2 passes · Balanced',
+    3: '3 passes · Release-Ready (recommended)',
+    4: '4 passes · Deep Studio Polish',
+  };
 
   const isSimple = () => (HX.layoutMode && HX.layoutMode.isSimple ? HX.layoutMode.isSimple()
     : (document.documentElement.dataset.layoutMode !== 'advanced'));
@@ -96,7 +103,7 @@
         redraw();
         suggestFor(redraw);
       },
-    }, h('option', { value: '' }, 'Choose…'),
+    }, h('option', { value: '' }, 'Auto-detect (Listening Agent)'),
       list.map((g) => h('option', Object.assign({ value: g }, g === cur ? { selected: '' } : {}), g + (g === I.guess ? ' (my guess)' : ''))),
       h('option', Object.assign({ value: OTHER }, cur === OTHER ? { selected: '' } : {}), 'Other…'));
     if (cur) sel.value = cur;
@@ -217,21 +224,95 @@
     return box;
   }
 
+  function criticRoundsRow(redraw) {
+    const val = Math.max(1, Math.min(4, Math.round(Number((I.a && I.a.critic_rounds) || 3))));
+    if (I.a && I.a.critic_rounds == null) I.a.critic_rounds = val;
+    const label = CRITIC_ROUND_LABELS[val] || (val + ' passes');
+    const slider = h('input#rviCriticRounds', {
+      type: 'range', min: '1', max: '4', step: '1', value: String(val),
+      'aria-label': 'Listening critic passes',
+      'data-info': 'How many listen-and-refine rounds Apply All runs to verify your mix stays true to your vibe',
+      oninput: (e) => { I.a.critic_rounds = Math.max(1, Math.min(4, Number(e.target.value) || 3)); redraw(); },
+    });
+    slider.value = String(val);
+    return h('div.rvi-row', null,
+      h('div.rvi-q', null, 'Listening critic passes'),
+      h('div.rvi-fields', { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
+        slider,
+        h('span.rvi-help#rviCriticRoundsVal', { style: { margin: 0, fontWeight: 500 } }, label)));
+  }
+
+  function guidedTasteCallout(redraw) {
+    const T = I.taste || { trained: false, traits: [] };
+    if (T.trained || I.tasteDismissed || I.tasteOpen) return null;
+    const refs = (I.a && Array.isArray(I.a.references)) ? I.a.references : [];
+    const artistInput = h('input.rvi-text#rviFavArtists', {
+      type: 'text', maxlength: '180',
+      placeholder: 'Favorite artists or mix references (e.g. Bon Iver, Radiohead, Frank Ocean)…',
+      value: (I.a && I.a.favorite_artists) || '',
+      'aria-label': 'Favorite artists or mix references',
+      style: { width: '100%', marginBottom: '8px', boxSizing: 'border-box' },
+      oninput: (e) => { if (I.a) I.a.favorite_artists = e.target.value; },
+    });
+    const refChips = refs.length ? h('div.rvi-chips', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' } },
+      refs.map((p, i) => h('span.rvi-chip', { title: p }, base(p),
+        h('button.rvi-x', { type: 'button', 'aria-label': 'Remove ' + base(p), onclick: () => { refs.splice(i, 1); redraw(); } }, '×')))) : null;
+    return h('div.rvi-taste-intro#rviTasteIntro', {
+      style: {
+        border: '1px solid var(--accent, #58a6ff)',
+        borderRadius: '8px',
+        padding: '10px 12px',
+        marginBottom: '12px',
+        background: 'rgba(88, 166, 255, 0.08)',
+      },
+    },
+      h('div', { style: { fontWeight: 600, marginBottom: '4px' } }, 'Personalize your AI first (recommended)'),
+      h('p.rvi-help', { style: { margin: '0 0 8px 0' } },
+        'Train on 2–5 of your Ableton sets or mixes, type your favorite artists, or upload reference songs so Review matches your ear — or skip and let our listening agent auto-detect your vibe.'),
+      artistInput,
+      refChips,
+      h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+        h('button.btn.primary#rviStartTaste', {
+          type: 'button',
+          onclick: () => { I.tasteOpen = true; redraw(); },
+        }, 'Train on my taste'),
+        refs.length < 5 ? h('button.btn#rviIntroAddRef', {
+          type: 'button',
+          'data-info': 'Upload a finished reference song you love so the scan compares tone, dynamics, and width against it',
+          onclick: async () => {
+            try {
+              const p = await pick('audio');
+              if (p && I.a) {
+                I.a.references = I.a.references || [];
+                if (I.a.references.indexOf(p) < 0) I.a.references.push(p);
+                redraw();
+              }
+            } catch (e) { I.err = why(e, 'Could not pick a reference song'); redraw(); }
+          },
+        }, '+ Upload Reference Song') : null,
+        h('button.btn.ghost#rviSkipTaste', {
+          type: 'button',
+          onclick: () => { I.tasteDismissed = true; redraw(); },
+        }, 'Skip for now')));
+  }
+
   /* ── the panel ──
      opts: { redraw, start, cancel, picker (the scan-type picker), label (the run button's words), busy } */
   function panel(opts) {
     const redraw = opts.redraw || function () {};
     load(redraw);
     const simple = isSimple();
-    const root = h('div.rvi' + (simple ? '.rvi-simple' : '.rvi-adv'), { 'data-mode': simple ? 'simple' : 'advanced' });
+    const root = h('div.rvi' + (simple ? '.rvi-simple' : '.rvi-adv'), { 'data-mode': simple ? 'simple' : 'advanced', style: { paddingBottom: '72px' } });
     if (!I.loaded) { root.append(h('p.rvi-help', null, 'Looking at your song…')); return { el: root, simple }; }
     const a = I.a;
     if (I.err) root.append(h('div.rvi-err', { role: 'alert' }, I.err, h('button.btn.ghost', { type: 'button', onclick: () => { I.err = ''; redraw(); } }, 'Dismiss')));
     if (simple) {
       root.append(h('h3.rvi-title', null, 'Ready when you are'),
-        h('p.rvi-sub', null, 'I filled in what I could tell from your song. Change anything that is not right.'),
+        h('p.rvi-sub', null, 'Pick your preferences or leave Genre on Auto-detect so the first listening agent figures out your song\u2019s style.'),
+        guidedTasteCallout(redraw),
         genreRow(redraw),
         seg('How polished?', POLISH, 'polish', redraw, 'Keep it raw changes the least; Radio polish is the most finished. Fixes stay gentle either way'),
+        criticRoundsRow(redraw),
         h('div.rvi-acts.rvi-go', null,
           h('button.btn.primary.rvi-big#rviGo', { type: 'button', disabled: !!opts.busy, onclick: opts.start }, 'Make it release-ready'),
           h('button.btn.ghost', { type: 'button', onclick: opts.cancel }, 'Cancel')),
@@ -241,9 +322,11 @@
     }
     root.append(
       h('h3.rvi-title', null, 'About this song'),
+      guidedTasteCallout(redraw),
       genreRow(redraw), refsRow(redraw),
       h('h3.rvi-title', null, 'How should it sound?'),
       seg('How polished?', POLISH, 'polish', redraw, 'Where every fix starts: from barely touched to fully finished'),
+      criticRoundsRow(redraw),
       seg('Pitch correction', PITCH, 'pitch', redraw, 'How much of each proposed tuning move is applied'),
       seg('Timing', TIMING, 'timing', redraw, 'Leave it: no timing changes proposed. Tighten gently: small nudges only'),
       seg('Loudness', LOUD, 'loudness', redraw, 'Streaming about -14 LUFS, Loud about -9, Dynamic about -16'),
@@ -267,15 +350,26 @@
     if (!I.loaded || !I.a) return null;
     const simple = isSimple();
     const a = I.a;
+    const rounds = Math.max(1, Math.min(4, Math.round(Number(a.critic_rounds) || 3)));
+    const fav = String(a.favorite_artists || '').trim();
+    const refs = Array.isArray(a.references) ? a.references.slice() : [];
     I.loaded = false;                                  // the next intake is read again (this song's answers are saved by the scan)
-    if (simple) return { intake: { simple: true, answers: { genre: a.genre || '', polish: a.polish || 'light' } }, mode: 'mastering', askFirst: false };
+    if (simple) {
+      const sa = { genre: a.genre || '', polish: a.polish || 'light', critic_rounds: rounds };
+      if (fav) sa.favorite_artists = fav;
+      if (refs.length) sa.references = refs;
+      return { intake: { simple: true, answers: sa }, mode: 'mastering', askFirst: false };
+    }
     const answers = { genre: a.genre || '', polish: a.polish, pitch: a.pitch, timing: a.timing, loudness: a.loudness, vocal: a.vocal,
-      brightness: a.brightness, work_with_me: !!a.work_with_me, references: a.references || [], scan_type: currentMode ? currentMode() : a.scan_type };
+      brightness: a.brightness, work_with_me: !!a.work_with_me, references: refs, scan_type: currentMode ? currentMode() : a.scan_type,
+      critic_rounds: rounds };
+    if (fav) answers.favorite_artists = fav;
     ['pitch_amount', 'timing_amount', 'lufs'].forEach((k) => { if (a[k] != null) answers[k] = a[k]; });
     return { intake: { simple: false, answers }, mode: null, askFirst: !!a.work_with_me };
   }
 
   const strengthOf = (polish) => ({ raw: 50, light: 70, polished: 85, radio: 100 }[polish] || 100);
+  const criticRounds = () => Math.max(1, Math.min(4, Math.round(Number((I.a && I.a.critic_rounds) || 3))));
 
-  HX.reviewIntake = { panel, payload, simple: isSimple, strengthOf, tastePanel, state: I, reset: () => { I.loaded = false; } };
+  HX.reviewIntake = { panel, payload, simple: isSimple, strengthOf, criticRounds, tastePanel, state: I, reset: () => { I.loaded = false; } };
 })();

@@ -1673,15 +1673,36 @@
     if (!R.data || R.busy) return;
     R.busy = 'liveapply'; draw();
     let appliedLiveN = 0;
+    let iterativeSummary = '';
     try {
       if (curLiveReady.length) {
-        const r = await api.post('/api/dawreview/apply_live', { dir: R.data.dir, ids: curLiveReady.map((f) => f.id) });
+        let r = null;
+        if (curLiveReady.length >= 2) {
+          try {
+            const rounds = (HX.reviewIntake && HX.reviewIntake.criticRounds) ? HX.reviewIntake.criticRounds() : 3;
+            HX.toast('Running ' + rounds + '-round listening review (protecting your mix vibe)…', 4000);
+            r = await api.post('/api/dawreview/apply_all_iterative', {
+              dir: R.data.dir,
+              ids: curLiveReady.map((f) => f.id),
+              max_rounds: rounds,
+              preserve_vibe: true,
+            });
+            if (r && r.ok) R.lastIterative = r;
+            if (r && r.summary) iterativeSummary = r.summary;
+            if (r && r.applied_ids) appliedLiveN = r.applied_ids.length;
+          } catch (_) {
+            r = null;
+          }
+        }
+        if (!r) {
+          r = await api.post('/api/dawreview/apply_live', { dir: R.data.dir, ids: curLiveReady.map((f) => f.id) });
+          appliedLiveN = (r && r.applied && r.applied.length) || 0;
+        }
         R.liveApplied = (r && r.live_applied) || R.liveApplied || {};
         if (r && r.decisions && R.data) R.data.decisions = r.decisions;
-        appliedLiveN = (r && r.applied && r.applied.length) || 0;
         if (r && r.errors && r.errors.length) R.err = r.errors.map((e) => e.id + ': ' + e.reason).join(' · ');
         if (appliedLiveN) {
-          const tracks = [...new Set((r.applied || []).map((x) => x.track).filter(Boolean))];
+          const tracks = [...new Set(((r && r.applied) || []).map((x) => x.track).filter(Boolean))];
           refreshEngineAfterLive(tracks);
         }
         markers();
@@ -1710,7 +1731,7 @@
       R.liveSnapSaved = true;
       if (HX.refreshSnapshots) await HX.refreshSnapshots().catch(() => {});
       const totalDone = appliedLiveN || Object.keys(R.liveApplied || {}).length;
-      HX.toast('Applied ' + totalDone + ' fix' + (totalDone === 1 ? '' : 'es') + ' & saved snapshot', 3400);
+      HX.toast(iterativeSummary || ('Applied ' + totalDone + ' fix' + (totalDone === 1 ? '' : 'es') + ' & saved snapshot'), 4600);
       HX.emit('review', { what: 'applied', live: true });
     } catch (e) {
       R.err = e.message;
@@ -2219,6 +2240,41 @@
         h('div.rv-more-wrap', null, moreBtn, moreMenu))));
     if (applyWhy && !R.busy) el.append(h('div.rv-apply-why#rvApplyWhy', { role: 'note', title: applyWhy }, applyWhy));
     if (HX.buildListenerBar) el.append(HX.buildListenerBar(() => render(el)));
+    if (R.lastIterative && R.lastIterative.ok) {
+      const it = R.lastIterative;
+      const bm = it.before_metrics || {};
+      const am = it.after_metrics || {};
+      const fmtDelta = (lbl, b, a, unit) => (b != null && a != null) ? (lbl + ' ' + Number(b).toFixed(1) + ' → ' + Number(a).toFixed(1) + unit) : '';
+      const metricBits = [
+        fmtDelta('LUFS', bm.integrated_lufs, am.integrated_lufs, ''),
+        fmtDelta('Peak', bm.true_peak_dbtp, am.true_peak_dbtp, ' dBTP'),
+        fmtDelta('Dynamics', bm.crest_factor_db, am.crest_factor_db, ' dB'),
+      ].filter(Boolean).join(' · ');
+      const genreBit = it.genre ? ('Genre: ' + it.genre + (it.genre_auto_reason ? ' (auto-detected)' : '')) : '';
+      el.append(h('div.rv-confirm#rvIterativeBanner', {
+        style: {
+          borderColor: it.release_ready ? 'var(--ok, #3fb950)' : 'var(--accent, #58a6ff)',
+          background: 'rgba(63, 185, 80, 0.08)',
+          display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px',
+        },
+      },
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+          h('strong', { style: { color: it.release_ready ? 'var(--ok, #3fb950)' : 'var(--tx)' } }, it.summary || 'Multi-round review complete'),
+          h('span', { style: { fontSize: '11px', color: 'var(--tx2)' } }, [genreBit, metricBits].filter(Boolean).join(' · '))),
+        h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+          Object.keys(R.liveApplied || {}).length ? h('button.btn#rvUndoIterative', {
+            type: 'button',
+            onclick: () => { R.lastIterative = null; undoLive(Object.keys(R.liveApplied || {})); },
+          }, 'Undo All Fixes') : null,
+          h('button.btn.ghost#rvTweakInChat', {
+            type: 'button',
+            onclick: () => {
+              const btn = document.getElementById('btnAssistant') || document.querySelector('[data-panel="assistant"]');
+              if (btn) btn.click();
+            },
+          }, 'Tweak in AI Chat'),
+          h('button.btn.ghost', { type: 'button', onclick: () => { R.lastIterative = null; draw(); } }, 'Dismiss'))));
+    }
 
     const err = R.err ? h('div.rv-confirm', { style: { borderColor: 'var(--bad)', background: 'transparent' } }, h('span', null, R.err), h('button.btn.ghost', { onclick: () => { R.err = ''; draw(); } }, 'Dismiss')) : null;
     /* the server folds the silent-bounce line into clip_warning when there is no clipping line: show it once, in its own banner */

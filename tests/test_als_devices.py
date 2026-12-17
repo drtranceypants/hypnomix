@@ -350,36 +350,32 @@ class LiveCompressor(unittest.TestCase):
 class DelayAndEcho(unittest.TestCase):
     def test_delay_synced_and_free_modes(self):
         ps, summary, notes = AD.delay(el(delay_xml(sync_l="true", s16_l=2, fb=0.45, dw=0.3, filt_on="true", fc=1000, bw=4, pp="true")))
+        self.assertEqual(ps[0].name, "HypnoMix Delay")
         v = ps[0].values
-        self.assertEqual((v["Sync BPM"], v["Divisor"], v["Dotted"], v["Feedback"], v["Dry/Wet"]), (1, 8, 1, 45.0, 30.0))
-        self.assertAlmostEqual(v["LPF"], 4000.0, places=1)
+        # Division L index 4 = 1/8D in _HX_DELAY_DIV_BY_LABEL
+        self.assertEqual((v["Tempo Sync"], v["Division L"], v["Ping-Pong"], v["Feedback"], v["Dry/Wet"]), (1, 4, 1, 45.0, 30.0))
+        self.assertAlmostEqual(v["Feedback LPF"], 4000.0, places=1)
         self.assertIn("synced 1/8D", summary)
-        self.assertTrue(any("Ping Pong" in x for x in notes))
-        self.assertTrue(any("high-pass side" in x for x in notes))
         ps_free, _, _ = AD.delay(el(delay_xml(sync_l="false", time_l=0.32)))
-        self.assertEqual((ps_free[0].values["Sync BPM"], ps_free[0].values["Time"]), (0, 320.0))
+        self.assertEqual((ps_free[0].values["Tempo Sync"], ps_free[0].values["Time L"]), (0, 320.0))
         ps_short, _, _ = AD.delay(el(delay_xml(sync_l="false", time_l=0.005)))
-        self.assertEqual(ps_short[0].values["Time"], 5.0)
+        self.assertEqual(ps_short[0].values["Time L"], 5.0)
         ps_long, _, notes_long = AD.delay(el(delay_xml(sync_l="false", time_l=12.0)))
-        self.assertEqual(ps_long[0].values["Time"], 8000.0)
+        self.assertEqual(ps_long[0].values["Time L"], 4000.0)
         self.assertTrue(any("12000.0 ms" in x for x in notes_long))
 
     def test_echo_sync_modes_invert_lpf_and_output_gain(self):
-        # Dotted 1/8 (mode 2, div -3), inverted feedback, -1 dB output gain (0.89125)
+        # Dotted 1/8 (mode 2, div -3 -> Division L 4), -1 dB output gain (0.89125 -> Hypnomix Utility)
         ps, summary, notes = AD.echo(el(echo_xml(mode_l=2, div_l=-3, fb=0.7, fb_inv="true", out_gain=0.89125,
                                                  lpf=2700.0, hpf=80.0, dw=0.5, ch_mode=1, rev=0.2)))
+        self.assertEqual(ps[0].name, "HypnoMix Delay")
         v = ps[0].values
-        self.assertEqual((v["Sync BPM"], v["Divisor"], v["Dotted"], v["Invert"]), (1, 8, 1, 1))
-        self.assertEqual((v["Feedback"], v["Dry/Wet"], v["LPF"]), (70.0, 50.0, 2700.0))
-        self.assertAlmostEqual(v["Output Gain"], -1.0, places=1)
+        self.assertEqual((v["Tempo Sync"], v["Division L"], v["Ping-Pong"]), (1, 4, 1))
+        self.assertEqual((v["Feedback"], v["Dry/Wet"], v["Feedback LPF"], v["Feedback HPF"]), (70.0, 50.0, 2700.0, 80.0))
         self.assertIn("1/8D", summary)
-        text = "\n".join(notes)
-        self.assertIn("high-pass filter", text)
-        self.assertIn("Ping Pong", text)
-        self.assertIn("built-in reverb", text)
-        # Triplet 1/8T (mode 1, div -3) -> Divisor 12
+        # Triplet 1/8T (mode 1, div -3) -> Division L 2
         ps_t, _, _ = AD.echo(el(echo_xml(mode_l=1, div_l=-3)))
-        self.assertEqual((ps_t[0].values["Divisor"], ps_t[0].values["Dotted"]), (12, 0))
+        self.assertEqual(ps_t[0].values["Division L"], 2)
 
 
 class CommonLiveDevices(unittest.TestCase):
@@ -470,9 +466,8 @@ class EffectRack(unittest.TestCase):
             '</Branches></AudioEffectGroupDevice>'
         )
         ps, summary, notes = AD.effect_rack(el(rack_xml), 12)
-        self.assertEqual([p.name for p in ps], ["HypnoMix Chorus", "ACE Delay"])
+        self.assertEqual([p.name for p in ps], ["HypnoMix Chorus", "HypnoMix Delay", "Hypnomix Utility"])
         self.assertAlmostEqual(ps[1].values["Dry/Wet"], 34.9, places=0)
-        self.assertLessEqual(ps[1].values["Output Gain"], 0.0)
         self.assertIn("dry/wet rack via Echo", summary)
         self.assertIn("Chorus-Ensemble -> HypnoMix Chorus", summary)
         self.assertTrue(any("parallel dry/wet rack" in x for x in notes))
@@ -497,7 +492,7 @@ class EffectRack(unittest.TestCase):
         )
         ps, summary, notes = AD.effect_rack(el(rack_xml), 12)
         # Wet-only Limiter (no Mix port) is skipped when flattening parallel racks serially
-        self.assertEqual([p.name for p in ps], ["HypnoMix Chorus", "Hypnomix Saturator", "ACE Delay"])
+        self.assertEqual([p.name for p in ps], ["HypnoMix Chorus", "Hypnomix Saturator", "HypnoMix Delay", "Hypnomix Utility"])
         self.assertTrue(any("AutoPan" in x for x in notes))
         self.assertTrue(any("Limiter" in x for x in notes))
         self.assertIn("wet chain:", summary)
@@ -511,7 +506,7 @@ class EffectRack(unittest.TestCase):
             '</AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch></Branches></AudioEffectGroupDevice>'
         )
         ps, _, _ = AD.effect_rack(el(serial), 12)
-        self.assertEqual([p.name for p in ps], ["ACE Compressor (stereo)", "ACE Delay"])
+        self.assertEqual([p.name for p in ps], ["ACE Compressor (stereo)", "HypnoMix Delay"])
         parallel = (
             f'<AudioEffectGroupDevice Id="52">{m("On", "true")}<ChainSelector><Manual Value="0"/></ChainSelector><Branches>'
             f'<AudioEffectBranch><MixerDevice>{m("Speaker", "true")}{m("Volume", 1.0)}</MixerDevice>'
@@ -561,14 +556,12 @@ class EffectRack(unittest.TestCase):
             )
 
         ps0, _, notes0 = AD.effect_rack(el(make_rack(0)), 12)
-        self.assertEqual(ps0[0].values["Divisor"], 1)                    # Macro 0 = 0 -> div 0 (1/1), not Manual -3 (1/8)
+        self.assertEqual(ps0[0].values["Division L"], 10)                    # Macro 0 = 0 -> div 0 (1/1 -> index 10), not Manual -3 (1/8)
         self.assertAlmostEqual(ps0[0].values["Feedback"], 41.34, places=1)  # Macro 1 = 35/127 * 1.5
-        self.assertLessEqual(ps0[0].values["Output Gain"], 0.0)             # Capped <= 0.0 dB on serial dry/wet flattening
-        self.assertTrue(any("built-in reverb" in x for x in notes0))     # Macro 5 = 48 -> Reverb_Level 0.38
-        # Enum transition points verified in Live 12 sweep: 10->0 (1/1), 11->-1 (1/2), 63->-3 (1/8)
-        self.assertEqual(AD.effect_rack(el(make_rack(10)), 12)[0][0].values["Divisor"], 1)
-        self.assertEqual(AD.effect_rack(el(make_rack(11)), 12)[0][0].values["Divisor"], 2)
-        self.assertEqual(AD.effect_rack(el(make_rack(63)), 12)[0][0].values["Divisor"], 8)
+        # Enum transition points verified in Live 12 sweep: 10->0 (1/1=10), 11->-1 (1/2=8), 63->-3 (1/8=3)
+        self.assertEqual(AD.effect_rack(el(make_rack(10)), 12)[0][0].values["Division L"], 10)
+        self.assertEqual(AD.effect_rack(el(make_rack(11)), 12)[0][0].values["Division L"], 8)
+        self.assertEqual(AD.effect_rack(el(make_rack(63)), 12)[0][0].values["Division L"], 3)
 
     def test_single_chain_rack_resolves_macros_in_knob_space_and_carries_chain_gain(self):
         def mapped(tag, manual, cc, lo, hi):
@@ -637,18 +630,18 @@ class ConvertedNewDevices(unittest.TestCase):
             t = p.track("Extra")
             self.assertEqual(
                 [x.name for x in t.devices],
-                ["ACE Compressor (stereo)", "ACE Delay", "ACE Delay", "HypnoMix Reverb",
+                ["ACE Compressor (stereo)", "HypnoMix Delay", "HypnoMix Delay", "HypnoMix Reverb",
                  "ACE EQ", "ACE Expander (stereo)", "HypnoMix Multiband", "HypnoMix Filter", "HypnoMix Chorus"],
             )
             self.assertEqual(
                 [x.uid for x in t.devices],
-                ["urn:ardour:a-comp#stereo", "urn:ardour:a-delay", "urn:ardour:a-delay", "urn:hypnomix:reverb",
+                ["urn:ardour:a-comp#stereo", "urn:hypnomix:delay", "urn:hypnomix:delay", "urn:hypnomix:reverb",
                  "urn:ardour:a-eq", "urn:ardour:a-exp#stereo", "urn:hypnomix:multiband", "urn:hypnomix:filter", "urn:hypnomix:chorus"],
             )
             rep = (out / "IMPORT-REPORT.md").read_text(encoding="utf-8")
             self.assertIn("Compressor -> ACE Compressor (stereo)", rep)
-            self.assertIn("Delay -> ACE Delay", rep)
-            self.assertIn("Echo -> ACE Delay", rep)
+            self.assertIn("Delay -> HypnoMix Delay", rep)
+            self.assertIn("Echo -> HypnoMix Delay", rep)
             self.assertIn("Reverb -> HypnoMix Reverb", rep)
             self.assertIn("Channel EQ -> ACE EQ", rep)
             self.assertIn("Gate -> ACE Expander (stereo)", rep)

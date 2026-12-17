@@ -1941,6 +1941,40 @@
     const ts = activeTimeSel();
     const at = resolvePasteBeat(atBeat, ts);
     const multiTrack = new Set(entries.map((e) => e.sourceTrackId)).size > 1;
+    /* Ableton Live-style vertical track paste anchor: always start pasting from the track
+       the user last clicked on (trackId || S.ui.insertTrackId || S.ui.trackId), preserving
+       relative vertical track offsets across editable tracks (skipping group/bus/return/master rows). */
+    const srcToDest = new Map();
+    const clickedTrackId = trackId || S.ui.insertTrackId || S.ui.trackId;
+    if (multiTrack) {
+      const allEditable = (HX.allTracks ? HX.allTracks() : ((S.session && S.session.tracks) || []))
+        .filter((tr) => tr && !tr.isMaster && !tr.isReturn && !tr.isGroup && tr.kind !== 'bus');
+      const idxOf = (id) => allEditable.findIndex((tr) => tr.id === id);
+      const srcIds = [...new Set(entries.map((e) => e.sourceTrackId).filter(Boolean))]
+        .sort((a, b) => idxOf(a) - idxOf(b));
+      const selIdsRaw = (!trackId && HX.selectedTrackIds) ? HX.selectedTrackIds() : [];
+      const selEditable = allEditable.filter((tr) => selIdsRaw.includes(tr.id));
+      const anchorId = clickedTrackId || (selEditable.length ? selEditable[0].id : srcIds[0]);
+      const anchorIdx = idxOf(anchorId);
+      const srcBaseIdx = idxOf(srcIds[0]);
+      if (!trackId && selEditable.length >= 2 && selEditable.some((tr) => tr.id === anchorId) && anchorId !== srcIds[0]) {
+        srcIds.forEach((sid, i) => {
+          const dest = selEditable[i] || allEditable[idxOf(selEditable[selEditable.length - 1].id) + (i - selEditable.length + 1)];
+          if (dest) srcToDest.set(sid, dest);
+        });
+      } else if (anchorIdx >= 0 && srcBaseIdx >= 0) {
+        srcIds.forEach((sid, i) => {
+          const relOffset = Math.max(i, idxOf(sid) - srcBaseIdx);
+          const dest = allEditable[anchorIdx + relOffset] || allEditable[anchorIdx + i];
+          if (dest) srcToDest.set(sid, dest);
+        });
+      } else {
+        srcIds.forEach((sid) => {
+          const dest = HX.track(sid);
+          if (dest) srcToDest.set(sid, dest);
+        });
+      }
+    }
     const ops = [];
     const newIds = [];
     /* Track working clip lists per target track so multiple pasted slices on one track carve cleanly */
@@ -1948,8 +1982,8 @@
     for (const entry of entries) {
       const src = entry.clip;
       const t = multiTrack
-        ? (HX.track(entry.sourceTrackId) || HX.track(trackId || S.ui.trackId))
-        : (HX.track(trackId || S.ui.trackId) || HX.track(entry.sourceTrackId));
+        ? (srcToDest.get(entry.sourceTrackId) || HX.track(clickedTrackId) || HX.track(entry.sourceTrackId))
+        : (HX.track(clickedTrackId) || HX.track(entry.sourceTrackId));
       if (!t || t.isReturn || t.isMaster || (src.kind === 'midi' ? t.kind !== 'midi' : t.kind !== 'audio')) {
         if (entries.length === 1) {
           HX.toast('Select an ' + (src.kind === 'midi' ? 'MIDI' : 'audio') + ' track to paste ' + src.name);
@@ -2406,13 +2440,29 @@
       const lastFirst = Array.isArray(o.engineSteps) ? [...o.engineSteps].reverse() : (Array.isArray(w) ? w : [w]);
       (dir === 'undo' ? lastFirst : [...lastFirst].reverse()).forEach((n) => steps.push(n));
     }
+    const STEP_ALIASES = {
+      'copy region': ['copy region', 'copy region to sample', 'copy region to bbt', 'paste', 'paste region', 'duplicate region'],
+      'remove region': ['remove region', 'delete region', 'remove'],
+      'resize region': ['resize region', 'trim region', 'resize'],
+      'move region': ['move region', 'move region to sample', 'move'],
+      'split region': ['split region', 'split'],
+      'capture cue to arrangement': ['capture cue to arrangement', 'capture cue', 'copy region'],
+    };
+    const stepMatches = (want, got) => {
+      if (!want) return true;
+      const w = String(want).toLowerCase();
+      const g = String(got || '').toLowerCase();
+      if (g === w) return true;
+      const al = STEP_ALIASES[w];
+      return !!(al && al.some((a) => g === a || g.includes(a)));
+    };
     for (const want of steps) {
       let r;
       try { r = await HX.mcp.call(tool, { count: 1 }); } catch (e) { bad = e.message; break; }
       const moved = dir === 'undo' ? r.undoDepthAfter < r.undoDepthBefore : r.redoDepthAfter < r.redoDepthBefore;
       const name = dir === 'undo' ? r.nextRedo : r.nextUndo;
       if (!moved) { bad = 'the engine has nothing to ' + (dir === 'undo' ? 'undo' : 'redo'); break; }
-      if (want && String(name).toLowerCase() !== want) {
+      if (want && !stepMatches(want, name)) {
         await HX.mcp.call(back, { count: 1 }).catch(() => {});
         bad = 'the engine’s last step is “' + name + '”, not this edit';
         break;

@@ -200,11 +200,32 @@ HX_MULTIBAND_PORTS = [
 # the controls a HypnoMix Studio from before ACE EQ's cuts and ACE Compressor's extras does not have: written only when used
 NEW_CONTROLS = {"High Pass", "High Pass Frequency", "High Pass Slope", "Low Pass", "Low Pass Frequency",
                 "Low Pass Slope", "Range", "Auto Release", "Mix"}
+HX_DELAY_PORTS = [
+    (0,  "sync",       "Tempo Sync",   0,       0,     1,       True),
+    (1,  "link",       "Link L/R",     1,       0,     1,       True),
+    (2,  "time_l",     "Time L",       250.0,   1.0,   4000.0,  False),
+    (3,  "time_r",     "Time R",       250.0,   1.0,   4000.0,  False),
+    (4,  "div_l",      "Division L",   6,       0,     11,      True),
+    (5,  "div_r",      "Division R",   6,       0,     11,      True),
+    (6,  "offset",     "L/R Offset",   0.0,     -33.0, 33.0,    False),
+    (7,  "pingpong",   "Ping-Pong",    0,       0,     1,       True),
+    (8,  "delay_mode", "Time Mode",    0,       0,     2,       True),
+    (9,  "feedback",   "Feedback",     35.0,    0.0,   110.0,   False),
+    (10, "freeze",     "Freeze",       0,       0,     1,       True),
+    (11, "hpf",        "Feedback HPF", 80.0,    20.0,  4000.0,  False),
+    (12, "lpf",        "Feedback LPF", 12000.0, 500.0, 20000.0, False),
+    (13, "mod_rate",   "Wobble Rate",  0.5,     0.05,  10.0,    False),
+    (14, "mod_depth",  "Wobble Depth", 0.0,     0.0,   10.0,    False),
+    (15, "duck",       "Duck",         0.0,     0.0,   100.0,   False),
+    (16, "mix",        "Dry/Wet",      35.0,    0.0,   100.0,   False),
+    (17, "enable",     "Enable",       1,       0,     1,       True),
+]
 PLUGINS = {
     "ACE EQ": ("urn:ardour:a-eq", ACE_EQ_PORTS, 1),                     # mono: one instance per channel
     "ACE Compressor (stereo)": ("urn:ardour:a-comp#stereo", ACE_COMP_PORTS, 2),
     "ACE Expander (stereo)": ("urn:ardour:a-exp#stereo", ACE_EXP_PORTS, 2),
     "ACE Delay": ("urn:ardour:a-delay", ACE_DELAY_PORTS, 1),            # mono: one instance per channel
+    "HypnoMix Delay": ("urn:hypnomix:delay", HX_DELAY_PORTS, 2),        # stereo: Ping-Pong, indep L/R, HPF+LPF, Wobble, Duck
     "ACE Reverb": ("urn:ardour:a-reverb", ACE_REVERB_PORTS, 2),
     "Hypnomix Utility": ("urn:hypnomix:utility", UTILITY_PORTS, 2),
     "Hypnomix Saturator": ("urn:hypnomix:saturator", SATURATOR_PORTS, 2),
@@ -698,79 +719,107 @@ def _delay_wandering_filter_plan(fc, bw, mod_amt, mod_rate, dw, active, notes):
     return Plan("HypnoMix Filter", v, active)
 
 
+_HX_DELAY_DIV_BY_LABEL = {
+    "1/32": 0, "1/16": 1, "1/8T": 2, "1/8": 3, "1/8D": 4,
+    "1/4T": 5, "1/4": 6, "1/4D": 7, "1/2": 8, "1/2D": 9, "1/1": 10, "2/1": 11,
+}
+
+
+def _hx_delay_div_and_ms(idx, offset, tempo):
+    """Resolve a Live Delay SyncedSixteenth index (0..7) -> (hx_div_or_None, ms, label)."""
+    i = min(max(int(round(idx)), 0), len(DELAY_SYNC_STEPS) - 1)
+    div, dot, lbl, exact = DELAY_SYNC_STEPS[i]
+    base_beats = 1.25 if lbl == "5/16" else (4.0 / div) * (1.5 if dot else 1.0)
+    bpm = float(tempo) if (tempo and tempo > 0) else 120.0
+    ms = base_beats * (60000.0 / bpm) * (1.0 + float(offset or 0.0))
+    hx_div = _HX_DELAY_DIV_BY_LABEL.get(lbl) if (exact and abs(float(offset or 0.0)) <= 0.005) else None
+    return hx_div, max(1.0, min(4000.0, ms)), lbl
+
+
 def delay(d, macros=None, tempo=None, is_return=False):
-    """Live Delay -> ([Plan], summary, [notes])."""
+    """Live Delay -> ([Plan], summary, [notes]) using true stereo HypnoMix Delay."""
     notes = []
     dev_on = _on(d)
     sync_l = _on(d, "DelayLine_SyncL", True)
     sync_r = _on(d, "DelayLine_SyncR", sync_l)
     linked = _on(d, "DelayLine_Link", True)
     offset_l = _mman(d, "DelayLine_OffsetL", 0.0, macros)
-    v = {"Invert": 0, "Output Gain": 0.0, "Enable": 1}
+    offset_r = offset_l if linked else _mman(d, "DelayLine_OffsetR", 0.0, macros)
+    pingpong = 1 if _on(d, "DelayLine_PingPong", False) else 0
+    freeze = 1 if _on(d, "Freeze", False) else 0
+    delay_mode = min(2, max(0, int(round(_mman(d, "DelayLine_SmoothingMode", 0, macros)))))
+
+    v = {
+        "Enable": 1,
+        "Link L/R": 1 if linked else 0,
+        "Ping-Pong": pingpong,
+        "Freeze": freeze,
+        "Time Mode": delay_mode,
+        "L/R Offset": round(max(-33.0, min(33.0, (offset_r - offset_l) * 100.0)), 2),
+        "Duck": 0.0,
+    }
+
     if sync_l:
-        idx_l = int(round(_mman(d, "DelayLine_SyncedSixteenthL", 2, macros)))
-        idx_l = min(max(idx_l, 0), len(DELAY_SYNC_STEPS) - 1)
-        div, dot, div_lbl, exact = DELAY_SYNC_STEPS[idx_l]
-        if tempo and tempo > 0 and (not exact or abs(offset_l) > 0.005):
-            # 5/16 or non-zero offset: compute exact ms at project tempo
-            base_beats = 1.25 if div_lbl == "5/16" else (4.0 / div) * (1.5 if dot else 1.0)
-            ms_l = base_beats * (60000.0 / float(tempo)) * (1.0 + offset_l)
-            v["Sync BPM"] = 0
-            v["Time"] = round(_clamp(ms_l, 1.0, 8000.0, "Delay time", notes, "{:.1f} ms"), 3)
-            time_txt = f"{v['Time']:.0f} ms ({div_lbl})"
-        else:
-            v["Sync BPM"], v["Divisor"], v["Dotted"] = 1, div, dot
-            if tempo and tempo > 0:
-                ms_l = (4.0 / div) * (1.5 if dot else 1.0) * (60000.0 / float(tempo))
-                v["Time"] = round(min(8000.0, max(1.0, ms_l)), 3)
-            time_txt = f"synced {div_lbl}"
-            if not exact:
-                notes.append(f"{div_lbl} synced delay has no exact divisor in ACE Delay: approximated as 1/4")
-            if abs(offset_l) > 0.005:
-                notes.append("delay time offset is not carried")
-        if not linked and (sync_r != sync_l or int(round(_mman(d, "DelayLine_SyncedSixteenthR", idx_l, macros))) != idx_l):
-            notes.append("independent L/R delay times are approximated using the Left channel (ACE Delay runs dual-mono)")
+        idx_l = _mman(d, "DelayLine_SyncedSixteenthL", 2, macros)
+        div_l, ms_l, lbl_l = _hx_delay_div_and_ms(idx_l, offset_l, tempo)
     else:
-        ms_l = _delay_time_ms(_mman(d, "DelayLine_TimeL", 0.16, macros)) * (1.0 + offset_l)
-        v["Sync BPM"] = 0
-        v["Time"] = round(_clamp(ms_l, 1.0, 8000.0, "Delay time", notes, "{:.1f} ms"), 3)
-        time_txt = f"{v['Time']:.0f} ms"
-        if not linked:
-            ms_r = _delay_time_ms(_mman(d, "DelayLine_TimeR", ms_l / 1000.0, macros))
-            if sync_r or abs(ms_r - ms_l) > 2.0:
-                notes.append("independent L/R delay times are approximated using the Left channel (ACE Delay runs dual-mono)")
-    fb = _clamp(_mman(d, "Feedback", 0.2, macros) * 100.0, 0.0, 100.0, "Feedback", notes, "{:.0f}%")
+        div_l = None
+        ms_l = _clamp(_delay_time_ms(_mman(d, "DelayLine_TimeL", 0.16, macros)) * (1.0 + offset_l), 1.0, 4000.0, "Delay time L", notes, "{:.1f} ms")
+        lbl_l = f"{ms_l:.0f} ms"
+
+    if linked:
+        div_r, ms_r, lbl_r = div_l, ms_l, lbl_l
+    elif sync_r:
+        idx_r = _mman(d, "DelayLine_SyncedSixteenthR", 2, macros)
+        div_r, ms_r, lbl_r = _hx_delay_div_and_ms(idx_r, offset_r, tempo)
+    else:
+        div_r = None
+        ms_r = _clamp(_delay_time_ms(_mman(d, "DelayLine_TimeR", ms_l / 1000.0, macros)) * (1.0 + offset_r), 1.0, 4000.0, "Delay time R", notes, "{:.1f} ms")
+        lbl_r = f"{ms_r:.0f} ms"
+
+    if sync_l and (linked or sync_r) and div_l is not None and div_r is not None:
+        v["Tempo Sync"] = 1
+        v["Division L"] = div_l
+        v["Division R"] = div_r
+        v["Time L"] = round(ms_l, 2)
+        v["Time R"] = round(ms_r, 2)
+        time_txt = f"synced {lbl_l}" if linked or lbl_l == lbl_r else f"synced {lbl_l}/{lbl_r}"
+    else:
+        v["Tempo Sync"] = 0
+        v["Time L"] = round(ms_l, 2)
+        v["Time R"] = round(ms_r, 2)
+        v["Division L"] = div_l if div_l is not None else 6
+        v["Division R"] = div_r if div_r is not None else 6
+        time_txt = f"{ms_l:.0f} ms" if linked or abs(ms_l - ms_r) < 1.0 else f"{ms_l:.0f}/{ms_r:.0f} ms"
+
+    fb = _clamp(_mman(d, "Feedback", 0.2, macros) * 100.0, 0.0, 110.0, "Feedback", notes, "{:.0f}%")
     dw = 100.0 if is_return else _clamp(_mman(d, "DryWet", 0.5, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
     v["Feedback"], v["Dry/Wet"] = round(fb, 2), round(dw, 2)
-    mod_time = _mman(d, "Modulation_AmountTime", 0.0, macros)
+
+    mod_time = abs(_mman(d, "Modulation_AmountTime", 0.0, macros))
     mod_filt = _mman(d, "Modulation_AmountFilter", 0.0, macros)
-    mod_freq = _mman(d, "Modulation_Frequency", 0.5, macros)
-    plans = []
+    mod_freq = max(0.05, min(10.0, _mman(d, "Modulation_Frequency", 0.5, macros)))
+    v["Wobble Rate"] = round(mod_freq, 3)
+    v["Wobble Depth"] = round(min(10.0, mod_time * 10.0), 3)
+
     if _on(d, "Filter_On", False):
+        fc = max(40.0, _mman(d, "Filter_Frequency", 1000.0, macros))
+        bw = max(0.25, _mman(d, "Filter_Bandwidth", 4.0, macros))
+        lo_hz = fc / (2.0 ** (bw / 2.0))
+        hi_hz = fc * (2.0 ** (bw / 2.0))
+        v["Feedback HPF"] = round(max(20.0, min(4000.0, lo_hz)), 1)
+        v["Feedback LPF"] = round(max(500.0, min(20000.0, hi_hz)), 1)
+    else:
+        v["Feedback HPF"] = 20.0
+        v["Feedback LPF"] = 20000.0
+
+    plans = [Plan("HypnoMix Delay", v, dev_on)]
+    if _on(d, "Filter_On", False) and abs(mod_filt) > 0.1:
         fc = _mman(d, "Filter_Frequency", 1000.0, macros)
         bw = max(0.0, _mman(d, "Filter_Bandwidth", 4.0, macros))
-        hi_hz = fc * (2.0 ** (bw / 2.0))
-        if abs(mod_filt) > 0.1:
-            v["LPF"] = round(min(20000.0, max(hi_hz * 2.0, fc * 4.0)), 2)
-            plans = [
-                Plan("ACE Delay", v, dev_on),
-                _delay_wandering_filter_plan(fc, bw, abs(mod_filt), mod_freq, dw, dev_on, notes),
-            ]
-            notes.append("filter LFO modulation carried via HypnoMix Filter")
-        else:
-            v["LPF"] = round(_clamp(hi_hz, 20.0, 20000.0, "Filter LPF", notes, "{:.0f} Hz"), 2)
-            plans = [Plan("ACE Delay", v, dev_on)]
-            notes.append("the bandpass filter's high-pass side is not carried (ACE Delay has a low-pass filter only)")
-    else:
-        v["LPF"] = 20000.0
-        plans = [Plan("ACE Delay", v, dev_on)]
-    if _on(d, "DelayLine_PingPong", False):
-        notes.append("Ping Pong stereo bounce is not carried (ACE Delay runs dual-mono)")
-    if _on(d, "Freeze", False):
-        notes.append("Freeze is not carried")
-    if abs(mod_time) > 0.005 or (abs(mod_filt) > 0.005 and not (_on(d, "Filter_On", False) and abs(mod_filt) > 0.1)):
-        notes.append("delay LFO modulation is not carried")
-    summary = f"{time_txt}, feedback {fb:.0f}%, dry/wet {dw:.0f}%"
+        plans.append(_delay_wandering_filter_plan(fc, bw, abs(mod_filt), mod_freq, dw, dev_on, notes))
+        notes.append("filter LFO modulation carried via HypnoMix Filter")
+    summary = f"{time_txt}{', ping-pong' if pingpong else ''}, feedback {fb:.0f}%, dry/wet {dw:.0f}%"
     return plans, summary, notes
 
 
@@ -795,74 +844,70 @@ def _echo_sync_division(mode, div_i, sixteenths, notes):
 
 
 def echo(d, macros=None, tempo=None, is_return=False):
-    """Live Echo -> ([Plan], summary, [notes])."""
+    """Live Echo -> ([Plan], summary, [notes]) using true stereo HypnoMix Delay."""
     notes = []
     dev_on = _on(d)
     sync_l = _on(d, "Delay_SyncL", True)
     sync_r = _on(d, "Delay_SyncR", sync_l)
     linked = _on(d, "Delay_TimeLink", True)
-    v = {"Invert": 1 if _on(d, "FeedbackInvert", False) else 0, "Enable": 1}
-    if sync_l:
-        mode_l = int(round(_mman(d, "Delay_SyncModeL", 0, macros)))
-        div_l = _mman(d, "Delay_SyncedDivisionL", -3, macros)
-        s16_l = _mman(d, "Delay_SyncedSixteenthL", 3, macros)
-        s16_n = min(max(int(round(s16_l)), 1), 16)
-        if mode_l == 3 and s16_n not in ECHO_SIXTEENTHS and tempo and tempo > 0:
-            ms_l = s16_n * (60000.0 / (float(tempo) * 4.0))
-            v["Sync BPM"] = 0
-            v["Time"] = round(_clamp(ms_l, 1.0, 8000.0, "Delay time", notes, "{:.1f} ms"), 3)
-            time_txt = f"{v['Time']:.0f} ms ({s16_n}/16)"
-        else:
-            div, dot, div_lbl = _echo_sync_division(mode_l, div_l, s16_l, notes)
-            v["Sync BPM"], v["Divisor"], v["Dotted"] = 1, div, dot
-            if tempo and tempo > 0:
-                ms_l = (4.0 / div) * (1.5 if dot else 1.0) * (60000.0 / float(tempo))
-                v["Time"] = round(min(8000.0, max(1.0, ms_l)), 3)
-            time_txt = f"synced {div_lbl}"
-        mode_r = int(round(_mman(d, "Delay_SyncModeR", mode_l, macros)))
-        div_r = _mman(d, "Delay_SyncedDivisionR", div_l, macros)
-        if not linked or sync_r != sync_l or mode_r != mode_l or int(round(div_r)) != int(round(div_l)):
-            notes.append("independent L/R delay times are approximated using the Left channel (ACE Delay runs dual-mono)")
-    else:
-        ms_l = _delay_time_ms(_mman(d, "Delay_TimeL", 0.125, macros))
-        v["Sync BPM"] = 0
-        v["Time"] = round(_clamp(ms_l, 1.0, 8000.0, "Delay time", notes, "{:.1f} ms"), 3)
-        time_txt = f"{v['Time']:.0f} ms"
-        ms_r = _delay_time_ms(_mman(d, "Delay_TimeR", ms_l / 1000.0, macros))
-        if not linked and (sync_r or abs(ms_r - ms_l) > 2.0):
-            notes.append("independent L/R delay times are approximated using the Left channel (ACE Delay runs dual-mono)")
-    fb = _clamp(_mman(d, "Feedback", 0.5, macros) * 100.0, 0.0, 100.0, "Feedback", notes, "{:.0f}%")
-    dw = 100.0 if is_return else _clamp(_mman(d, "DryWet", 0.5, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
-    out_db = _lin_to_db(_mman(d, "OutputGain", 1.0, macros), -60.0)
-    out_db = _clamp(out_db, -60.0, 20.0, "Output Gain", notes, "{:+.1f} dB")
-    v["Feedback"], v["Dry/Wet"], v["Output Gain"] = round(fb, 2), round(dw, 2), round(out_db, 2)
-    if _on(d, "Filter_On", True):
-        lpf = _mman(d, "Filter_LowPassFrequency", 20000.0, macros)
-        v["LPF"] = round(_clamp(lpf, 20.0, 20000.0, "Filter LPF", notes, "{:.0f} Hz"), 2)
-        hpf = _mman(d, "Filter_HighPassFrequency", 20.0, macros)
-        if hpf > 35.0:
-            notes.append(f"Echo's high-pass filter ({hpf:.0f} Hz) is not carried (ACE Delay has LPF only)")
-    else:
-        v["LPF"] = 20000.0
     ch_mode = int(round(_mman(d, "ChannelMode", 0, macros)))
-    if ch_mode != 0:
-        notes.append(f"Echo channel mode ({ {1: 'Ping Pong', 2: 'Mid/Side'}.get(ch_mode, ch_mode) }) is not carried "
-                     "(ACE Delay runs dual-mono)")
-    if abs(_mman(d, "InputGain", 0.0, macros)) > 0.1:
-        notes.append("Echo's Input drive is not carried")
-    if _mman(d, "Reverb_Level", 0.0, macros) > 0.01:
-        notes.append("Echo's built-in reverb is not carried")
-    if (_on(d, "Noise_On", False) and _mman(d, "Noise_Amount", 0.0, macros) > 0.01) or (
-            _on(d, "Wobble_On", False) and _mman(d, "Wobble_Amount", 0.0, macros) > 0.01):
-        notes.append("Echo's tape noise / wobble is not carried")
-    if _on(d, "Ducking_On", False) or _on(d, "Gate_On", False):
-        notes.append("Echo's built-in ducking / gate is not carried")
-    if abs(_mman(d, "Modulation_AmountDelay", 0.0, macros)) > 0.01 or abs(_mman(d, "Modulation_AmountFilter", 0.0, macros)) > 0.01:
-        notes.append("Echo's modulation is not carried")
-    summary = f"{time_txt}, feedback {fb:.0f}%, dry/wet {dw:.0f}%"
-    if abs(out_db) > 0.1:
-        summary += f", out {out_db:+.1f} dB"
-    return [Plan("ACE Delay", v, dev_on)], summary, notes
+    pingpong = 1 if ch_mode == 1 else 0
+    bpm = float(tempo) if (tempo and tempo > 0) else 120.0
+
+    def _echo_ch(is_sync, mode_k, div_k, s16_k, time_k, def_time):
+        if is_sync:
+            m = int(round(_mman(d, mode_k, 0, macros)))
+            dv = _mman(d, div_k, -3, macros)
+            s16 = min(max(int(round(_mman(d, s16_k, 3, macros))), 1), 16)
+            if m == 3:
+                ms = s16 * (60000.0 / (bpm * 4.0))
+                lbl = f"{s16}/16"
+                hx_d = _HX_DELAY_DIV_BY_LABEL.get({1: "1/16", 2: "1/8", 3: "1/8D", 4: "1/4", 6: "1/4D", 8: "1/2", 12: "1/2D", 16: "1/1"}.get(s16, ""))
+                return hx_d, max(1.0, min(4000.0, ms)), lbl
+            ace_div, dot, lbl = _echo_sync_division(m, dv, s16, notes)
+            ms = (4.0 / ace_div) * (1.5 if dot else 1.0) * (60000.0 / bpm)
+            return _HX_DELAY_DIV_BY_LABEL.get(lbl), max(1.0, min(4000.0, ms)), lbl
+        ms = _delay_time_ms(_mman(d, time_k, def_time, macros))
+        return None, max(1.0, min(4000.0, ms)), f"{ms:.0f} ms"
+
+    div_l, ms_l, lbl_l = _echo_ch(sync_l, "Delay_SyncModeL", "Delay_SyncedDivisionL", "Delay_SyncedSixteenthL", "Delay_TimeL", 0.125)
+    if linked:
+        div_r, ms_r, lbl_r = div_l, ms_l, lbl_l
+    else:
+        div_r, ms_r, lbl_r = _echo_ch(sync_r, "Delay_SyncModeR", "Delay_SyncedDivisionR", "Delay_SyncedSixteenthR", "Delay_TimeR", ms_l / 1000.0)
+
+    use_sync = 1 if (sync_l and (linked or sync_r) and div_l is not None and div_r is not None) else 0
+    fb = _clamp(_mman(d, "Feedback", 0.5, macros) * 100.0, 0.0, 110.0, "Feedback", notes, "{:.0f}%")
+    dw = 100.0 if is_return else _clamp(_mman(d, "DryWet", 0.5, macros) * 100.0, 0.0, 100.0, "Dry/Wet", notes, "{:.0f}%")
+    hpf = _mman(d, "Filter_HighPassFrequency", 20.0, macros) if _on(d, "Filter_On", True) else 20.0
+    lpf = _mman(d, "Filter_LowPassFrequency", 20000.0, macros) if _on(d, "Filter_On", True) else 20000.0
+    wobble_amt = _mman(d, "Wobble_Amount", 0.0, macros) if _on(d, "Wobble_On", False) else 0.0
+    mod_amt = abs(_mman(d, "Modulation_AmountDelay", 0.0, macros))
+    duck_pct = 45.0 if _on(d, "Ducking_On", False) else 0.0
+
+    v = {
+        "Tempo Sync": use_sync,
+        "Link L/R": 1 if linked else 0,
+        "Time L": round(ms_l, 2),
+        "Time R": round(ms_r, 2),
+        "Division L": div_l if div_l is not None else 6,
+        "Division R": div_r if div_r is not None else 6,
+        "L/R Offset": 0.0,
+        "Ping-Pong": pingpong,
+        "Time Mode": 0,
+        "Feedback": round(fb, 2),
+        "Freeze": 0,
+        "Feedback HPF": round(max(20.0, min(4000.0, hpf)), 1),
+        "Feedback LPF": round(max(500.0, min(20000.0, lpf)), 1),
+        "Wobble Rate": 0.5,
+        "Wobble Depth": round(min(10.0, max(wobble_amt, mod_amt) * 8.0), 3),
+        "Duck": duck_pct,
+        "Dry/Wet": round(dw, 2),
+        "Enable": 1,
+    }
+    time_txt = f"synced {lbl_l}" if use_sync else f"{ms_l:.0f} ms"
+    summary = f"{time_txt}{', ping-pong' if pingpong else ''}, feedback {fb:.0f}%, dry/wet {dw:.0f}%"
+    return [Plan("HypnoMix Delay", v, dev_on)], summary, notes
 
 
 # HypnoMix Reverb at 100% wet against Live's Reverb at 100% wet, same input: the import's return was +6.8 and +7.3 dB

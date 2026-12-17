@@ -355,7 +355,7 @@ def spread_stats(events):
                 flams=float(np.mean(np.array(rng) > 40.0)))
 
 
-def analyse(audio, sr, win_s=0.09, weights=None):
+def analyse(audio, sr, win_s=0.12, weights=None):
     """{part: samples} -> dict(cues, onsets, releases, events, release_events, lags). All parts share one timeline."""
     parts = list(audio)
     C = {p: cues(audio[p], sr) for p in parts}
@@ -364,7 +364,7 @@ def analyse(audio, sr, win_s=0.09, weights=None):
     rel = {p: find_releases(C[p]) for p in parts}
     lags = rough_lags(audio, sr) if len(parts) > 1 else {}
     ev = match(on, lags, n * HOP_S, win_s, weights=weights)
-    rev = match(rel, None, n * HOP_S, max(0.25, win_s), sep_s=0.3, weights=weights, rounds=1)
+    rev = match(rel, None, n * HOP_S, max(0.45, win_s), sep_s=0.3, weights=weights, rounds=1)
     return dict(cues=C, onsets=on, releases=rel, events=ev, release_events=rev, lags=lags, n=n)
 
 
@@ -485,7 +485,7 @@ def curve(knots, n_frames):
     return np.nan_to_num(v) / FR_S
 
 
-def plan_part(c, anchors, n_frames, max_stretch=0.25, post_s=0.04, pre_s=0.02):
+def plan_part(c, anchors, n_frames, max_stretch=0.18, post_s=0.055, pre_s=0.035):
     """One part's smooth warp from its anchors [(source time, move s, kind)], kind 'on' (a syllable onset) or 'off'
     (a cut-off). Around every onset the move is held flat (consonant before it, attack after it): that audio is
     copied, not stretched. A stretch of singing with no anchor of its own takes its neighbours' move if it touches
@@ -544,7 +544,7 @@ def plan_part(c, anchors, n_frames, max_stretch=0.25, post_s=0.04, pre_s=0.02):
     return curve(clean, n_frames), clean
 
 
-def plan_stack(an, strength=0.1, fix_strength=0.8, fix_over_s=0.03, keep_s=0.008, cap_s=0.06, max_stretch=0.25,
+def plan_stack(an, strength=0.1, fix_strength=0.8, fix_over_s=0.03, keep_s=0.008, cap_s=0.12, max_stretch=0.25,
                lead=None, lead_weight=1.0, ends=True, min_conf=0.25, grid_shift=None, n_frames=None, adapt=True):
     """The whole stack's plan from an analysis (`analyse`). Returns ({part: o per 10 ms frame}, info).
 
@@ -572,10 +572,11 @@ def plan_stack(an, strength=0.1, fix_strength=0.8, fix_over_s=0.03, keep_s=0.008
                 if kind == "on" and lags:
                     # second opinion: what the vowel-by-vowel alignment says this part's lag is here
                     rough = float(lags[p](t)) - mid
-                    conf *= float(np.clip(1.5 - abs(err - rough) / 0.04, 0.0, 1.0))
+                    agree = float(np.clip(1.6 - abs(err - rough) / 0.12, 0.50, 1.0))
+                    conf *= agree
                 rows.append(dict(part=p, kind=kind, t=t, centre=centre, err=err, conf=conf, n=len(mem)))
     errs = [abs(r["err"]) for r in rows if r["kind"] == "on"]
-    loose = 2.5 * float(np.median(errs)) if (errs and adapt) else 0.0
+    loose = min(0.032, 2.0 * float(np.median(errs))) if (errs and adapt) else 0.0
     fix_over = max(fix_over_s, loose, keep_s + 1e-3)
     plans, knots = {}, {}
     for p in parts:
@@ -588,7 +589,9 @@ def plan_stack(an, strength=0.1, fix_strength=0.8, fix_over_s=0.03, keep_s=0.008
                 r["skipped"] = True
                 continue                                        # too unsure: no anchor, it follows its neighbours
             k = keep_s * (2.0 if r["kind"] == "off" else 1.0)   # cut-offs are heard less exactly than attacks
-            mv = soft_move(r["err"], k, strength, fix_strength, max(fix_over, k + 1e-3)) * r["conf"]
+            # Once a syllable passes the confidence gate, don't crush large flam corrections down to a tiny fraction
+            conf_scale = 0.55 + 0.45 * r["conf"]
+            mv = soft_move(r["err"], k, strength, fix_strength, max(fix_over, k + 1e-3)) * conf_scale
             mv = float(np.clip(mv, -cap_s, cap_s))
             if abs(mv) < 0.001:
                 mv = 0.0
@@ -603,7 +606,7 @@ def plan_stack(an, strength=0.1, fix_strength=0.8, fix_over_s=0.03, keep_s=0.008
 
 # ---------------------------------------------------------------------------------------------- rendering
 
-def warp(x, sr, o, frame_s=0.023, search_s=0.008, debt_s=0.035, detail=False):
+def warp(x, sr, o, frame_s=0.032, search_s=0.014, debt_s=0.035, detail=False):
     """y[t] = x[t + o(t)], pitch kept. o: the plan per 10 ms frame (frames).
 
     Overlap-add of 23 ms frames. Each frame continues the one before it sample for sample unless the plan has drifted
@@ -662,9 +665,7 @@ def warp(x, sr, o, frame_s=0.023, search_s=0.008, debt_s=0.035, detail=False):
                     num = np.correlate(seg, ref, "valid")
                     en = cs[pad + lo + frame:pad + hi + frame + 1] - cs[pad + lo:pad + hi + 1]
                     ncc = num / np.sqrt(np.maximum(en * eref, 1e-20))
-                    if eref <= soft and abs(d) <= search:
-                        pos = w_                                # a few ms in a tail: straight back onto the plan
-                    elif forced:
+                    if forced:
                         pos = lo + int(np.argmax(ncc))
                     else:
                         top = float(ncc.max())
@@ -685,12 +686,26 @@ def warp(x, sr, o, frame_s=0.023, search_s=0.008, debt_s=0.035, detail=False):
     return (y, ~away[:n]) if detail else y
 
 
-def keep_still(orig, warped, same):
-    """The take's own samples wherever the renderer copied them from the same place (`same`, from warp): there the
-    two are the same sound already, so nothing is crossfaded and nothing can dip. Returns (audio, share that moved)."""
-    out = warped.copy()
-    out[same] = orig[same]
-    return out, float(1.0 - same.mean()) if len(same) else 0.0
+def keep_still(orig, warped, same, fade_samples=512):
+    """The take's own samples wherever the renderer copied them from the same place (`same`, from warp),
+    with a smooth raised-cosine crossfade at every boundary so switching between original and warped
+    never creates a click. Returns (audio, share that moved)."""
+    if not len(same):
+        return warped.copy(), 0.0
+    if same.all():
+        return orig.copy(), 0.0
+    if not same.any():
+        return warped.copy(), 1.0
+    from scipy.ndimage import uniform_filter1d
+    f = max(16, min(int(fade_samples), len(same) // 8))
+    # Smooth binary mask (1 = keep orig, 0 = use warped) with raised-cosine-like double box filter
+    m = same.astype(np.float64)
+    m = uniform_filter1d(m, f, mode="nearest")
+    m = uniform_filter1d(m, f, mode="nearest")
+    # Preserve exact original samples deep inside untouched stretches
+    m = np.where(m > 0.999, 1.0, np.where(m < 0.001, 0.0, m)).astype(np.float32)
+    out = orig * m[:, None] + warped * (1.0 - m[:, None])
+    return out, float(1.0 - same.mean())
 
 
 # ---------------------------------------------------------------------------------------------- checks
@@ -733,9 +748,194 @@ def click_score(before, after, sr, o=None):
     return int(np.sum(db > 4.0 * near + floor))
 
 
+# ---------------------------------------------------------------------------------------------- macro phrase align & release sync
+
+def _phrase_env(y, sr, hop_s=0.005):
+    """Normalized log-RMS envelope (5 ms frames) for phrase-level envelope cross-correlation.
+    Normalizes by the track's own 95th percentile and floors breaths/noise below -30 dB so quiet
+    tracks and pre-phrase breaths never bias macro alignment."""
+    m = y.mean(axis=1) if y.ndim > 1 else y
+    h = max(1, int(round(sr * hop_s)))
+    n = len(m) // h
+    if n < 2:
+        return np.zeros(0, dtype=np.float64), h
+    rms = np.sqrt(np.mean(m[:n * h].astype(np.float64).reshape(n, h) ** 2, axis=1) + 1e-12)
+    p95 = float(np.percentile(rms, 95)) + 1e-9
+    db = 20.0 * np.log10(np.maximum(rms / p95, 1e-4))
+    e = np.maximum(0.0, db + 30.0)
+    return e - e.mean(), h
+
+
+def macro_phrase_align(audio, sr, ref, max_shift_s=1.05, min_shift_s=0.06, min_corr=0.46,
+                       min_gain=0.06, fade_s=0.025, protect=()):
+    """Stage 1 zero-stretch phrase macro alignment: for each non-lead part, find isolated sung phrases
+    (surrounded by silence) that match the lead's phrase envelope at a large offset (60 ms .. max_shift_s)
+    and slide their raw samples cleanly inside the silence gap — ZERO time-stretching, ZERO phase-vocoder
+    distortion, ZERO clicks. Phrases overlapping `protect` or lacking clear correlation / silence room are
+    left untouched. Returns ({part: audio}, {part: [(a_s, b_s, shift_s, corr)]})."""
+    if ref not in audio or len(audio) < 2:
+        return dict(audio), {p: [] for p in audio}
+    ref_y = audio[ref]
+    n_tot = len(ref_y)
+    out = {ref: ref_y}
+    moves = {ref: []}
+    hop_s = 0.005
+    fade_n = max(16, int(round(fade_s * sr)))
+    buf_s = 0.04  # keep at least 40 ms silence buffer between phrases
+
+    for p, y in audio.items():
+        if p == ref:
+            continue
+        c = cues(y, sr)
+        segs = [(a * HOP_S, b * HOP_S) for a, b in sung_segments(c, join_s=0.35, min_s=0.25)]
+        if not segs:
+            out[p], moves[p] = y, []
+            continue
+        planned = []
+        for idx, (a, b) in enumerate(segs):
+            if any(not (b <= p0 or a >= p1) for p0, p1 in protect):
+                continue
+            prev_end = segs[idx - 1][1] if idx > 0 else 0.0
+            next_start = segs[idx + 1][0] if idx + 1 < len(segs) else (n_tot / sr)
+            before_gap = max(0.0, a - prev_end)
+            after_gap = max(0.0, next_start - b)
+            ka = max(0, int(round(a * sr)))
+            kb = min(n_tot, int(round(b * sr)))
+            if kb - ka < int(0.20 * sr):
+                continue
+            ek, h = _phrase_env(y[ka:kb], sr, hop_s)
+            ek_n = float(np.linalg.norm(ek))
+            if len(ek) < 12 or ek_n < 1e-6:
+                continue
+            ra = max(0, int(round((a - max_shift_s) * sr)))
+            rb = min(n_tot, int(round((b + max_shift_s) * sr)))
+            er, _ = _phrase_env(ref_y[ra:rb], sr, hop_s)
+            if len(er) < len(ek):
+                continue
+            n_pos = len(er) - len(ek) + 1
+            # Vectorized sliding normalized dot product with gentle preference for smaller lags
+            # so tied correlation peaks never overshoot to an extra half-second alias.
+            cs_r2 = np.concatenate([[0.0], np.cumsum(er * er)])
+            dots = np.correlate(er, ek, mode="valid")
+            norms_r = np.sqrt(np.maximum(cs_r2[len(ek):] - cs_r2[:-len(ek)], 1e-12))
+            scores = dots / (ek_n * norms_r)
+            lags_cand = a - (ra + np.arange(n_pos) * h) / sr
+            best_i = int(np.argmax(scores - 0.06 * np.abs(lags_cand)))
+            best_r = float(scores[best_i])
+            # Zero-lag index in scores
+            zero_i = int(np.clip(round((ka - ra) / h), 0, n_pos - 1))
+            r_zero = float(scores[zero_i])
+            ref_match_s = (ra + best_i * h) / sr
+            lag_s = a - ref_match_s  # > 0: p is LATE (move earlier); < 0: p is EARLY (move later)
+            if abs(lag_s) < min_shift_s or best_r < min_corr or (best_r - r_zero) < min_gain:
+                continue
+            # Clamp strictly to available silence gap so phrases never collide
+            room = max(0.0, (before_gap if lag_s > 0 else after_gap) - buf_s)
+            if room < min_shift_s:
+                continue
+            shift_s = float(np.clip(lag_s, -room, room))
+            # Check destination doesn't enter a protected region
+            na, nb = a - shift_s, b - shift_s
+            if any(not (nb <= p0 or na >= p1) for p0, p1 in protect):
+                continue
+            planned.append((idx, a, b, before_gap, after_gap, shift_s, best_r))
+
+        if not planned:
+            out[p], moves[p] = y, []
+            continue
+
+        # Render zero-stretch phrase shifts cleanly inside silence margins
+        y_out = y.copy()
+        p_moves = []
+        for idx, a, b, before_gap, after_gap, shift_s, corr in planned:
+            pad_l = min(fade_n, int(round(before_gap * 0.45 * sr)))
+            pad_r = min(fade_n, int(round(after_gap * 0.45 * sr)))
+            s0 = max(0, int(round(a * sr)) - pad_l)
+            s1 = min(n_tot, int(round(b * sr)) + pad_r)
+            seg = y[s0:s1].copy()
+            L = len(seg)
+            if L < 32:
+                continue
+            f_l = min(fade_n, max(8, pad_l), L // 4)
+            f_r = min(fade_n, max(8, pad_r), L // 4)
+            win = np.ones(L, dtype=np.float32)
+            if f_l > 1:
+                win[:f_l] = (0.5 - 0.5 * np.cos(np.pi * (np.arange(f_l) + 0.5) / f_l)).astype(np.float32)
+            if f_r > 1:
+                win[-f_r:] = (0.5 + 0.5 * np.cos(np.pi * (np.arange(f_r) + 0.5) / f_r)).astype(np.float32)
+            # Clear original slot smoothly
+            w_col = win[:, None] if y_out.ndim > 1 else win
+            y_out[s0:s1] *= (1.0 - w_col)
+            # Place untouched phrase at shifted slot
+            d_samp = int(round(shift_s * sr))
+            d0 = s0 - d_samp
+            d1 = d0 + L
+            c0, c1 = max(0, d0), min(n_tot, d1)
+            if c1 > c0:
+                src_off = c0 - d0
+                seg_sl = seg[src_off:src_off + (c1 - c0)]
+                w_sl = w_col[src_off:src_off + (c1 - c0)]
+                y_out[c0:c1] = y_out[c0:c1] * (1.0 - w_sl) + seg_sl * w_sl
+                p_moves.append((round(a, 3), round(b, 3), round(shift_s, 3), round(corr, 3)))
+        out[p], moves[p] = y_out, p_moves
+    return out, moves
+
+
+def sync_phrase_releases(audio, sr, ref, max_overhang_s=0.95, allow_overhang_s=0.05,
+                         taper_s=0.12, protect=()):
+    """Gently taper stray hanging backing-vocal tails that linger past the lead's phrase cutoff
+    without starting a new word/ad-lib. Leaves genuine call-and-response phrases (any strong new onset
+    after the lead stops) 100% untouched."""
+    if ref not in audio or len(audio) < 2:
+        return dict(audio)
+    c_ref = cues(audio[ref], sr)
+    ref_segs = [(a * HOP_S, b * HOP_S) for a, b in sung_segments(c_ref, join_s=0.35, min_s=0.25)]
+    if not ref_segs:
+        return dict(audio)
+    n_tot = len(audio[ref])
+    out = {ref: audio[ref]}
+    for p, y in audio.items():
+        if p == ref:
+            continue
+        c_p = cues(y, sr)
+        p_segs = [(a * HOP_S, b * HOP_S) for a, b in sung_segments(c_p, join_s=0.35, min_s=0.20)]
+        p_ons = [t for t, s in find_onsets(c_p) if s >= 0.25]
+        y_out = None
+        for idx, (ra, rb) in enumerate(ref_segs):
+            next_ra = ref_segs[idx + 1][0] if idx + 1 < len(ref_segs) else (n_tot / sr)
+            if next_ra - rb < 0.35:
+                continue  # lead breathes quickly into next phrase; don't trim
+            if any(p0 <= rb <= p1 for p0, p1 in protect):
+                continue
+            # Find a phrase of p that overlaps the end of ref's phrase and overhangs rb
+            for pa, pb in p_segs:
+                overhang = pb - rb
+                if pa <= rb - 0.15 and allow_overhang_s < overhang <= max_overhang_s:
+                    # Safety: if p starts a new syllable/ad-lib after rb + 0.05s, leave it alone!
+                    if any(rb + 0.05 < ot < pb - 0.05 for ot in p_ons):
+                        continue
+                    if y_out is None:
+                        y_out = y.copy()
+                    t_start = rb + 0.02
+                    i0 = max(0, int(round(t_start * sr)))
+                    i_tap = min(n_tot, i0 + int(round(taper_s * sr)))
+                    i_end = min(n_tot, int(round((pb + 0.04) * sr)))
+                    if i_tap > i0 + 8:
+                        fade = (0.5 + 0.5 * np.cos(np.pi * (np.arange(i_tap - i0) + 0.5) / (i_tap - i0))).astype(np.float32)
+                        if y_out.ndim > 1:
+                            y_out[i0:i_tap] *= fade[:, None]
+                        else:
+                            y_out[i0:i_tap] *= fade
+                    if i_end > i_tap:
+                        y_out[i_tap:i_end] = 0.0
+                    break
+        out[p] = y_out if y_out is not None else y
+    return out
+
+
 # ---------------------------------------------------------------------------------------------- the whole fix
 
-def fix(audio, sr, strength=0.1, fix_strength=0.8, fix_over_s=0.03, keep_s=0.008, cap_s=0.06, max_stretch=0.25,
+def fix(audio, sr, strength=0.1, fix_strength=0.8, fix_over_s=0.03, keep_s=0.008, cap_s=0.12, max_stretch=0.25,
         lead=None, lead_weight=1.0, ends=True, grid_shift=None, edit=None, analysis=None, min_conf=0.25):
     """{part: samples (n, ch)} on one timeline -> (out {part: samples}, plans {part: o per 10 ms frame}, info).
 

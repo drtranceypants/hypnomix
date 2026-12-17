@@ -225,6 +225,7 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
         pent_set = {(s_root + o) % 12 for o in pent_offsets}
 
     cands = []
+    chord_set = set(chord_list)
     for spc in dict.fromkeys(scale_list + chord_list):
         diff = ((spc - raw_pc + 6.0) % 12.0) - 6.0
         dist = abs(diff)
@@ -233,14 +234,19 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
         if spc == root_pc or spc == fifth_pc:
             grav, role = 1.00, "chord_anchor"
         elif spc == third_pc:
-            grav, role = 0.88, "chord_third"
+            grav, role = 0.92, "chord_third"
         elif spc == seventh_pc:
-            grav, role = 0.78, "chord_seventh"
-        elif spc in pent_set:
-            grav, role = 0.68, "pentatonic"
-        else:
+            grav, role = 0.80, "chord_seventh"
+        elif spc in chord_set:
+            grav, role = 0.88, "chord_tone"
+        elif chord_set and any((spc - c) % 12 == 1 for c in chord_set):
+            # Half-step above a chord tone (e.g. avoid-4th over major 3rd): strong dissonance risk
             grav, role = 0.22, "scale_tension"
-        eff_cost = dist - 0.48 * (grav - 0.50)
+        elif spc in pent_set:
+            grav, role = 0.74, "pentatonic"
+        else:
+            grav, role = 0.62 if chord_set else 0.35, "scale_extension" if chord_set else "scale_tension"
+        eff_cost = dist - 0.50 * (grav - 0.50)
         cands.append((eff_cost, dist, diff, spc, grav, role))
 
     if not cands:
@@ -437,31 +443,29 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
                 row["action"], row["decision"] = "flag", True
                 row["suggest"] = _name(other)
         elif abs(cents) >= MIN_OFF_C:
-            clash = (pcs and r % 12 not in pcs and other % 12 in pcs) or \
-                    (not pcs and scale and r % 12 not in scale and other % 12 in scale)
-            if clash:
-                row["action"], row["decision"], row["suggest"] = "ask", True, _name(other)
-                if pcs or scale_list:
-                    t_m, _, h_flag = choose_harmonic_target(centre, scale_list, pcs)
-                    row["harmonic_target"] = _name(t_m)
-                    if h_flag:
-                        row["human_review_reason"] = h_flag
-            else:
-                if pcs or scale_list:
-                    t_m, h_conf, h_flag = choose_harmonic_target(centre, scale_list, pcs)
-                    if h_flag:
-                        row["action"], row["decision"] = "ask", True
-                        row["human_review_reason"] = h_flag
-                        row["suggest"] = _name(other)
-                    else:
-                        delta_c = (t_m - centre) * 100.0 if h_conf > 0.0 else -cents
-                        row["action"] = "fix"
-                        row["suggested_cents"] = round(float(np.clip(delta_c * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
-                        row["harmonic_target"] = _name(t_m)
-                        row["harmonic_confidence"] = round(float(h_conf), 2)
-                else:
+            if pcs or scale_list:
+                t_m, h_conf, h_flag = choose_harmonic_target(centre, scale_list, pcs, max_auto_cents=62.0)
+                if not h_flag and h_conf >= 0.65 and abs(t_m - centre) * 100.0 <= 62.0:
+                    delta_c = (t_m - centre) * 100.0
                     row["action"] = "fix"
-                    row["suggested_cents"] = round(float(np.clip(-cents * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
+                    row["suggested_cents"] = round(float(np.clip(delta_c * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
+                    row["harmonic_target"] = _name(t_m)
+                    row["harmonic_confidence"] = round(float(h_conf), 2)
+                else:
+                    clash = (pcs and r % 12 not in pcs and other % 12 in pcs) or \
+                            (not pcs and scale and r % 12 not in scale and other % 12 in scale)
+                    if clash or h_flag:
+                        row["action"], row["decision"] = "ask", True
+                        row["suggest"] = _name(t_m if h_conf > 0 else other)
+                        row["harmonic_target"] = _name(t_m)
+                        if h_flag:
+                            row["human_review_reason"] = h_flag
+                    else:
+                        row["action"] = "fix"
+                        row["suggested_cents"] = round(float(np.clip(-cents * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
+            else:
+                row["action"] = "fix"
+                row["suggested_cents"] = round(float(np.clip(-cents * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
         notes.append(row)
     # level: even out only the clear outliers, halfway, a few notes at most
     sung = [n for n in notes if n["action"] != "alone"]
@@ -612,19 +616,27 @@ def _rubberband_ok():
 
 
 def _shift_rubberband(y, sr, curve_c):
-    """The whole clip through Rubber Band R3 with formants kept, following a pitch map (semitones per sample)."""
+    """Pitch-shift `y` through Rubber Band R3 with formants kept and --pitch-hq, following a pitch map (cents per sample)."""
     import soundfile as sf
+    peak = float(np.abs(y).max()) if len(y) else 1.0
+    scale = (0.9 / peak) if peak > 1e-6 else 1.0
     with tempfile.TemporaryDirectory(prefix="hypnomix-tunealign-") as td:
         fi, fo, pm = Path(td) / "in.wav", Path(td) / "out.wav", Path(td) / "pm.txt"
-        sf.write(str(fi), y, sr, subtype="FLOAT")
-        idx = list(range(0, len(curve_c), 256))
+        sf.write(str(fi), (y * scale).astype(np.float32), sr, subtype="FLOAT")
+        step = max(1, int(0.0025 * sr))
+        idx = list(range(0, len(curve_c), step))
         with open(pm, "w", encoding="utf-8") as f:
             for i in idx:
                 f.write(f"{i} {curve_c[i] / 100.0:.5f}\n")
-        r = _rubberband(["-3", "-F", "-q", "--pitchmap", str(pm), str(fi), str(fo)])
+        cmd = ["-3", "-F", "--pitch-hq", "-q"]
+        if y.ndim == 2 and y.shape[1] == 2:
+            cmd.append("--centre-focus")
+        cmd += ["--pitchmap", str(pm), str(fi), str(fo)]
+        r = _rubberband(cmd)
         if r.returncode != 0:
             raise RuntimeError(r.stderr[-300:])
         out, _ = sf.read(str(fo), dtype="float64", always_2d=True)
+    out = out / scale
     if len(out) < len(y):
         out = np.vstack([out, np.zeros((len(y) - len(out), out.shape[1]))])
     return out[:len(y)]
@@ -678,26 +690,78 @@ def _shift_crossfaded(seg, sr, k, d):
     return moved * wo[:, None] + seg * (1 - wo[:, None])
 
 
-def _warp_segment(y, sr, a, b, onset, d):
+def _shift_rubberband_const(y, sr, cents):
+    """Offline two-pass Rubber Band R3 (-3 -F -p <st>) for a constant pitch shift: ~2x cleaner HF/vowel clarity
+    than realtime --pitchmap mode."""
+    import soundfile as sf
+    peak = float(np.abs(y).max()) if len(y) else 1.0
+    scale = (0.9 / peak) if peak > 1e-6 else 1.0
+    with tempfile.TemporaryDirectory(prefix="hypnomix-tunealign-") as td:
+        fi, fo = Path(td) / "in.wav", Path(td) / "out.wav"
+        sf.write(str(fi), (y * scale).astype(np.float32), sr, subtype="FLOAT")
+        cmd = ["-3", "-F", "-q", "-p", f"{cents / 100.0:.5f}"]
+        if y.ndim == 2 and y.shape[1] == 2:
+            cmd.append("--centre-focus")
+        cmd += [str(fi), str(fo)]
+        r = _rubberband(cmd)
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr[-300:])
+        out, _ = sf.read(str(fo), dtype="float64", always_2d=True)
+    out = out / scale
+    if len(out) < len(y):
+        out = np.vstack([out, np.zeros((len(y) - len(out), out.shape[1]))])
+    return out[:len(y)]
+
+
+def _warp_segment(y, sr, a, b, onset, d, shift_cents=0.0):
     """Samples [a, b) of y with the point `onset` moved d samples later (earlier when d < 0) and both ends fixed.
-    Rubber Band (formants kept) stretches the lead-in and the body when installed; without it a crossfaded shift is
-    used instead (no resampling, so the pitch cannot change)."""
+    Protects the consonant + attack window around `onset` (copied at 1.0x speed, not stretched) so consonants stay
+    crisp; stretches only the lead-in and sustained vowel body via Rubber Band R3 (or crossfaded fallback).
+    When `shift_cents` is non-zero, applies pitch shift in the SAME single offline Rubber Band pass to avoid
+    double phase-vocoder processing."""
     seg = y[a:b]
     n = len(seg)
     k = onset - a
-    ref = [(0, 0), (k, k + d), (n, n)]
-    if _rubberband_ok() and n > 2048 and k + d > 0:
+    # Protect [k - pre, k + post] as a rigid 1:1 block when there is room for the nudge, so consonant
+    # attacks stay crisp without forcing extreme stretch ratios on very short notes.
+    pre_atk = min(int(0.025 * sr), max(0, (k - abs(d)) // 3), max(0, k - int(0.015 * sr)), max(0, k + d - int(0.015 * sr)))
+    post_atk = min(int(0.040 * sr), max(0, (n - k - abs(d)) // 3), max(0, (n - (k + d)) // 3))
+    k0 = k - pre_atk
+    k1 = k + post_atk
+    # Avoid "0 0" first line (Rubber Band ignores timemaps that start with 0 0)
+    margin = max(64, min(int(0.008 * sr), max(1, k0 // 2), max(1, (n - k1) // 2)))
+    ref = []
+    if margin < k0 and margin < k0 + d:
+        ref.append((margin, margin))
+    if k0 > 0 and k0 + d > 0:
+        ref.append((k0, k0 + d))
+    if k1 > k0 and k1 + d < n - margin:
+        ref.append((k1, k1 + d))
+    elif k > 0 and k + d > 0 and not ref:
+        ref.append((k, k + d))
+    if n - margin > (ref[-1][0] if ref else 0) and n - margin > (ref[-1][1] if ref else 0):
+        ref.append((n - margin, n - margin))
+    if _rubberband_ok() and n > 2048 and len(ref) >= 2 and k + d > 0:
         try:
             import soundfile as sf
+            peak = float(np.abs(seg).max()) if len(seg) else 1.0
+            scale = (0.9 / peak) if peak > 1e-6 else 1.0
             with tempfile.TemporaryDirectory(prefix="hypnomix-tunealign-") as td:
                 fi, fo, tm = Path(td) / "in.wav", Path(td) / "out.wav", Path(td) / "tm.txt"
-                sf.write(str(fi), seg, sr, subtype="FLOAT")
+                sf.write(str(fi), (seg * scale).astype(np.float32), sr, subtype="FLOAT")
                 with open(tm, "w", encoding="utf-8") as f:
                     for x, yv in ref:
-                        f.write(f"{x} {yv}\n")
-                r = _rubberband(["-3", "-F", "-q", "--timemap", str(tm), str(fi), str(fo)])
+                        f.write(f"{int(x)} {int(yv)}\n")
+                cmd = ["-3", "-F", "-q", "-M", str(tm), "-D", f"{n / sr:.6f}"]
+                if abs(shift_cents) >= 1.0:
+                    cmd += ["-p", f"{shift_cents / 100.0:.5f}"]
+                if seg.ndim == 2 and seg.shape[1] == 2:
+                    cmd.append("--centre-focus")
+                cmd += [str(fi), str(fo)]
+                r = _rubberband(cmd)
                 if r.returncode == 0:
                     o, _ = sf.read(str(fo), dtype="float64", always_2d=True)
+                    o = o / scale
                     if len(o) < n:
                         o = np.vstack([_fade_end(o, int(0.005 * sr)), np.zeros((n - len(o), o.shape[1]))])
                     return o[:n]
@@ -707,13 +771,20 @@ def _warp_segment(y, sr, a, b, onset, d):
 
 
 def _apply_timing(y, sr, nudges):
-    """nudges: [(t0, t1, ms, guard)] -> (y with each note's start moved by its nudge, the nudges that were applied,
-    the sample positions of every join). A short stretch of just that note's lead-in (never reaching back past
-    `guard`, the end of the note before) and body; each joins the rest with a 5 ms crossfade."""
+    """nudges: [(t0, t1, ms, guard[, shift_cents])] -> (y with each note's start moved by its nudge,
+    the nudges that were applied, the sample positions of every join). When shift_cents is provided and
+    Rubber Band is available, pitch + timing are rendered in a SINGLE offline pass (no double processing)."""
+    from hypnomix.studio import tune as _tune
     out = y.copy()
     n = len(y)
     done, edges = [], []
-    for t0, t1, ms, guard in nudges:
+    pad_n = int(0.016 * sr)
+    for item in nudges:
+        if len(item) >= 5:
+            t0, t1, ms, guard, sh_c = item[:5]
+        else:
+            t0, t1, ms, guard = item[:4]
+            sh_c = 0.0
         try:
             a_s, d_s = nudge_plan(t0, t1, ms, guard)
         except ValueError:
@@ -724,11 +795,45 @@ def _apply_timing(y, sr, nudges):
         on = int(round(t0 * sr))
         if not d or b - a < 64 or on - a < 16 or on - a + d < 8 or b - on - d < 16:
             continue
-        w = _warp_segment(out, sr, a, b, on, d)
-        f = min(int(0.005 * sr), (b - a) // 4)
-        env = np.ones(b - a)
-        env[:f] = np.linspace(0, 1, f)
-        env[-f:] = np.linspace(1, 0, f)
+        # Pad the Rubber Band segment on both sides so we can waveform-align both crossfade joins
+        pa = max(0, a - pad_n)
+        pb = min(n, b + pad_n)
+        w_full = _warp_segment(out, sr, pa, pb, on, d, shift_cents=sh_c)
+        off_a = a - pa
+        seg_len = b - a
+        f = min(int(0.018 * sr), seg_len // 4)
+        # Find waveform-locked lag at entry and exit (only when Rubber Band is active, and capped so
+        # phase-lock resampling never shifts a short note's pitch by more than ~5 cents).
+        lag_in = lag_out = 0
+        if _rubberband_ok():
+            ref_m = out.mean(axis=1)
+            w_m = w_full.mean(axis=1)
+            lvl = float(np.sqrt(np.mean(ref_m[a:b] ** 2) + 1e-20))
+            lag_in, r_in, s_in = _tune._join_lag(ref_m[pa:pb], w_m, off_a, min(len(w_m), off_a + max(f, 32)),
+                                                 sr, 0, lvl, 0.010)
+            lag_out, r_out, s_out = _tune._join_lag(ref_m[pa:pb], w_m, max(0, off_a + seg_len - max(f, 32)),
+                                                    min(len(w_m), off_a + seg_len), sr, 0, lvl, 0.010)
+            if not s_in or r_in < 0.55:
+                lag_in = 0
+            if not s_out or r_out < 0.55:
+                lag_out = 0
+            max_diff = int(0.003 * seg_len)
+            if abs(lag_out - lag_in) > max_diff:
+                lag_out = lag_in
+        # Spread any small phase difference linearly across the segment with cubic interpolation (zero HF rolloff)
+        if lag_in != 0 or lag_out != 0:
+            from scipy.ndimage import map_coordinates
+            idx = np.linspace(off_a + lag_in, off_a + seg_len - 1 + lag_out, seg_len)
+            idx = np.clip(idx, 0, len(w_full) - 1)
+            w = np.stack([map_coordinates(w_full[:, ch], [idx], order=3, mode="nearest")
+                          for ch in range(w_full.shape[1])], axis=1)
+        else:
+            w = w_full[off_a:off_a + seg_len]
+        env = np.ones(seg_len)
+        if f > 1:
+            up = 0.5 - 0.5 * np.cos(np.pi * (np.arange(f) + 0.5) / f)
+            env[:f] = up
+            env[-f:] = up[::-1]
         out[a:b] = out[a:b] * (1 - env[:, None]) + w * env[:, None]
         done.append((t0, t1, ms))
         edges += [(a + f, abs(d)), (b - f, abs(d))]       # (position, how far the audio there was moved in time)
@@ -812,33 +917,114 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
         vals = [(t0 - a / sr, t1 - a / sr, sh, g, ms, max(0.0, gd - a / sr)) for t0, t1, sh, g, ms, gd in vals
                 if t1 - a / sr > 0 and t0 - a / sr < dur]
     y_orig = y
-    timing, timing_edges, dropped = [], [], 0
-    if any(v[4] for v in vals):
-        y, timing, timing_edges = _apply_timing(y, sr, [(v[0], v[1], v[4], v[5]) for v in vals if v[4]])
-        applied = {(t0, t1) for t0, t1, _ in timing}
-        dropped = sum(1 for v in vals if v[4] and (v[0], v[1]) not in applied)
-        # a note that was nudged now starts where it was moved to; one whose nudge could not be rendered stays put
-        vals = [(t0 + (ms / 1000.0 if (t0, t1) in applied else 0.0), t1, sh, g, 0.0, gd) for t0, t1, sh, g, ms, gd in vals]
-    n = len(y)
-    out = y.copy()
     use_rb = engine == "rubberband" or (engine == "auto" and keep_formants and _rubberband_ok())
     if engine not in ("auto", "rubberband", "vocoder"):
         raise ValueError("engine must be auto, rubberband or vocoder")
+    timing, timing_edges, dropped = [], [], 0
+    if any(v[4] for v in vals):
+        # When Rubber Band is active, pass each nudged note's pitch shift into the SAME offline pass
+        # so notes with both pitch + timing edits are never double-processed through Rubber Band.
+        combine_pitch = use_rb and _rubberband_ok()
+        y, timing, timing_edges = _apply_timing(
+            y, sr, [(v[0], v[1], v[4], v[5], v[2] if combine_pitch else 0.0) for v in vals if v[4]]
+        )
+        applied = {(t0, t1) for t0, t1, _ in timing}
+        dropped = sum(1 for v in vals if v[4] and (v[0], v[1]) not in applied)
+        # a note that was nudged now starts where it was moved to; one whose nudge could not be rendered stays put
+        vals = [(t0 + (ms / 1000.0 if (t0, t1) in applied else 0.0), t1,
+                 (0.0 if (combine_pitch and (t0, t1) in applied) else sh), g, 0.0, gd)
+                for t0, t1, sh, g, ms, gd in vals]
+    n = len(y)
+    out = y.copy()
     pitch_edits = [v[:4] for v in vals if v[2]]
     edges = list(timing_edges)
     if pitch_edits:
         if use_rb:
+            from hypnomix.studio import tune as T
             curve = np.zeros(n)
             for t0, t1, shift, _ in pitch_edits:
                 curve += shift * _envelope(n, sr, int(t0 * sr), int(t1 * sr), RAMP_S)
             curve = np.clip(curve, -cap, cap)             # envelopes never add past the budget, even where two meet
-            shifted = _shift_rubberband(y, sr, curve)
-            m = int(0.03 * sr)                                 # take the rendered audio where the map is moving,
-            w = np.zeros(n)                                    # join on both sides of it: one mask for every note
-            for t0, t1, shift, _ in pitch_edits:               # (the strongest of the overlapping ones), blended once
-                w = np.maximum(w, _envelope(n, sr, int(t0 * sr) - m, int(t1 * sr) + m, 0.03))
-                edges += [int(t0 * sr) - m, int(t1 * sr) + m]
-            out = out * (1 - w[:, None]) + shifted * w[:, None]
+            # Render each contiguous edited span independently with context padding and phase-locked join_in()
+            nz = np.abs(curve) > 1e-4
+            if nz.any():
+                ed = np.flatnonzero(np.diff(np.concatenate(([0], nz.astype(np.int8), [0]))))
+                spans = [[int(a), int(b)] for a, b in zip(ed[::2], ed[1::2])]
+                merged = [spans[0]]
+                merge_gap = int(T.MERGE_S * sr)
+                for sa, sb in spans[1:]:
+                    if sa - merged[-1][1] < merge_gap:
+                        merged[-1][1] = sb
+                    else:
+                        merged.append([sa, sb])
+                out_f32 = out.astype(np.float32)
+                for sa, sb in merged:
+                    i0 = max(0, sa - int(0.45 * sr))
+                    i1 = min(n, sb + int(0.30 * sr))
+                    sub_c = curve[i0:i1].copy()
+                    # Check if this span is a single isolated constant-shift note (<= 50c):
+                    # offline two-pass R3 (-3 -F -p) has ~2x lower HF grain than realtime --pitchmap.
+                    span_pe = [pe for pe in pitch_edits if int(pe[1] * sr) > sa and int(pe[0] * sr) < sb]
+                    use_const = len(span_pe) == 1 and abs(span_pe[0][2]) <= 50.0 and (sb - sa) >= int(0.08 * sr)
+                    seg_in = y[i0:i1]
+                    pre = min(int(0.20 * sr), len(seg_in) - 1) if i0 == 0 else 0
+                    post = min(int(0.20 * sr), len(seg_in) - 1) if i1 == n else 0
+                    if use_const:
+                        sh_c = float(span_pe[0][2])
+                        if pre or post:
+                            seg_pad = np.concatenate([seg_in[pre:0:-1], seg_in, seg_in[-2:-post - 2:-1]])
+                        else:
+                            seg_pad = seg_in
+                        sh_seg = _shift_rubberband_const(seg_pad, sr, sh_c)[pre:pre + (i1 - i0)].astype(np.float32)
+                        # Phase-lock entry and exit joins over a gentle raised-cosine ramp
+                        off_a = sa - i0
+                        seg_len = sb - sa
+                        f_xf = min(int(0.030 * sr), seg_len // 4)
+                        ref_m = out_f32[i0:i1].mean(axis=1)
+                        w_m = sh_seg.mean(axis=1)
+                        lvl = float(np.sqrt(np.mean(ref_m[off_a:off_a + seg_len] ** 2) + 1e-20))
+                        lag_in, r_in, s_in = T._join_lag(ref_m, w_m, off_a, min(len(w_m), off_a + max(f_xf, 32)),
+                                                         sr, 0, lvl, 0.012)
+                        lag_out, r_out, s_out = T._join_lag(ref_m, w_m, max(0, off_a + seg_len - max(f_xf, 32)),
+                                                            min(len(w_m), off_a + seg_len), sr, 0, lvl, 0.012)
+                        if not s_in or r_in < 0.50:
+                            lag_in = 0
+                        if not s_out or r_out < 0.50:
+                            lag_out = 0
+                        if lag_in != 0 or lag_out != 0:
+                            from scipy.ndimage import map_coordinates
+                            idx = np.linspace(off_a + lag_in, off_a + seg_len - 1 + lag_out, seg_len)
+                            idx = np.clip(idx, 0, len(sh_seg) - 1)
+                            w_part = np.stack([map_coordinates(sh_seg[:, ch], [idx], order=3, mode="nearest")
+                                               for ch in range(sh_seg.shape[1])], axis=1).astype(np.float32)
+                        else:
+                            w_part = sh_seg[off_a:off_a + seg_len]
+                        env = np.ones(seg_len, dtype=np.float32)
+                        if f_xf > 1:
+                            up = (0.5 - 0.5 * np.cos(np.pi * (np.arange(f_xf) + 0.5) / f_xf)).astype(np.float32)
+                            env[:f_xf] = up
+                            env[-f_xf:] = up[::-1]
+                        out_f32[sa:sb] = out_f32[sa:sb] * (1.0 - env[:, None]) + w_part * env[:, None]
+                        edges += [sa, sb]
+                    else:
+                        # Inside a merged span, avoid hitting exact 0.0 (prevents Rubber Band RT re-sync glitch)
+                        inside = (np.arange(i0, i1) >= sa) & (np.arange(i0, i1) < sb)
+                        eps_c = T.EPS_ST * 100.0
+                        nz_s = np.abs(sub_c) >= eps_c
+                        if inside.any() and nz_s.any():
+                            signs = np.sign(np.interp(np.arange(len(sub_c)), np.flatnonzero(nz_s), sub_c[nz_s]))
+                            signs = np.where(signs == 0, 1.0, signs)
+                            sub_c = np.where(inside & ~nz_s, eps_c * signs, sub_c)
+                        if pre or post:
+                            seg_pad = np.concatenate([seg_in[pre:0:-1], seg_in, seg_in[-2:-post - 2:-1]])
+                            c_pad = np.concatenate([np.full(pre, sub_c[0]), sub_c, np.full(post, sub_c[-1])])
+                        else:
+                            seg_pad, c_pad = seg_in, sub_c
+                        sh_seg = _shift_rubberband(seg_pad, sr, c_pad)[pre:pre + (i1 - i0)].astype(np.float32)
+                        move_c = float(np.abs(curve[sa:sb]).max(initial=0.0))
+                        a0, b1, _, _ = T.join_in(out_f32, sh_seg, i0, sa, sb, sr, move_c, whole=False)
+                        edges += [a0, b1]
+                out = out_f32.astype(np.float64)
         else:
             for t0, t1, shift, _ in pitch_edits:
                 m = int(0.05 * sr)

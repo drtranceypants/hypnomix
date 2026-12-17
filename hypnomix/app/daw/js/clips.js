@@ -1010,7 +1010,30 @@
     focusKey = key;
     rove();
     if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
-    if (HX.select) HX.select(tid, clipId || null);
+    if ((o.shiftKey || o.modKey) && selectedSlots.size > 1 && HX.setSelectedClips) {
+      const slotClipIds = [];
+      const slotTrackIds = [];
+      selectedSlots.forEach((sk) => {
+        const parts = sk.split(':');
+        const stid = parts[0], srow = Number(parts[1]);
+        if (stid && !slotTrackIds.includes(stid)) slotTrackIds.push(stid);
+        const tr = HX.track && HX.track(stid);
+        const sc = S.scenes && S.scenes[srow];
+        const cid = (sc && sc.clips && sc.clips[stid]) || (tr && tr.clips && tr.clips[srow] && tr.clips[srow].id) || null;
+        if (cid) slotClipIds.push(cid);
+      });
+      if (slotTrackIds.length) {
+        S.ui.trackId = tid;
+        S.ui.trackSel = slotTrackIds;
+      }
+      if (slotClipIds.length) {
+        HX.setSelectedClips(slotClipIds, tid);
+      } else if (HX.select) {
+        HX.select(tid, clipId || null);
+      }
+    } else if (HX.select) {
+      HX.select(tid, clipId || null);
+    }
     if (o.openClipView && clipId) openBottomClipView(!!o.forceExpand);
   }
 
@@ -4793,7 +4816,26 @@
       type: 'button',
       'aria-label': 'Select ' + t.name + ' track',
       'data-info': infoText,
-      onclick: (e) => HX.selectClick(e, t.id),
+      onclick: (e) => {
+        HX.selectClick(e, t.id);
+        if (e && e.shiftKey) {
+          const selTids = HX.selectedTrackIds ? HX.selectedTrackIds() : [t.id];
+          const nRows = Math.max((S.scenes && S.scenes.length) || 0, 8);
+          selectedSlots.clear();
+          selTids.forEach((stid) => {
+            for (let rr = 0; rr < nRows; rr++) {
+              const cell = cellEls && cellEls[stid + ':' + rr];
+              if (cell && (cell.classList.contains('has') || cell.dataset.clipId || cell.dataset.filled === '1')) {
+                selectedSlots.add(stid + ':' + rr);
+              }
+            }
+          });
+          if (selectedSlots.size === 0) {
+            selTids.forEach((stid) => { for (let rr = 0; rr < nRows; rr++) selectedSlots.add(stid + ':' + rr); });
+          }
+          rove();
+        }
+      },
     }, h('i', { style: { background: t.color } }), h('span.col-h-name', null, t.name), h('i.col-h-play', { 'aria-hidden': 'true' }));
     const el = h(cls, {
       'data-tid': t.id,

@@ -515,9 +515,9 @@ def align_to_groove(audio_path, bpm, groove=None, groove_from=None, groove_amoun
     return dict(audio=warped, sr=sr, plan=off, groove=g, out=out_path)
 
 
-def stack_align(paths, outdir=None, strength=0.1, grid=0.3, bpm=None, max_ms=60.0, same_words=0.6,
+def stack_align(paths, outdir=None, strength=0.1, grid=0.3, bpm=None, max_ms=120.0, same_words=0.6,
                 fix_over_ms=30.0, fix_strength=0.8, protect=(), sync=(), keep_ms=8.0, max_stretch=0.25,
-                lead_weight=1.0, ends=True, groove=None, groove_from=None, groove_amount=0.5):
+                lead_weight=1.0, ends=True, groove=None, groove_from=None, groove_amount=0.5, macro_phrase=True):
     """Gentle group alignment, syllable by syllable: nobody is forced onto one lead (studio/stacktime.py).
 
     Every syllable two or more parts sing together gets a target: the group's middle (weighted median; the first
@@ -538,7 +538,11 @@ def stack_align(paths, outdir=None, strength=0.1, grid=0.3, bpm=None, max_ms=60.
     n_s = max(len(y) for y in audio.values())
     audio = {k: np.pad(y, ((0, n_s - len(y)), (0, 0))) for k, y in audio.items()}
     ref = paths[0]
-    an = ST.analyse(audio, sr, weights={ref: lead_weight})
+    if macro_phrase and len(paths) >= 2:
+        audio_m, macro_moves = ST.macro_phrase_align(audio, sr, ref, protect=protect)
+    else:
+        audio_m, macro_moves = audio, {p_: [] for p_ in paths}
+    an = ST.analyse(audio_m, sr, weights={ref: lead_weight})
     n = int(n_s / sr / FR_S) + 1
     cap = max_ms / 1000 / FR_S
     loaded_groove = _resolve_groove(groove=groove, groove_from=groove_from, bpm=bpm)
@@ -547,13 +551,13 @@ def stack_align(paths, outdir=None, strength=0.1, grid=0.3, bpm=None, max_ms=60.
     if loaded_groove is not None and bpm and groove_amount > 0:
         env = np.zeros(n)
         for p_ in paths:
-            env += onset_env(audio[p_], sr, n)
+            env += onset_env(audio_m[p_], sr, n)
         gshift = groove_lag(env, n, bpm, loaded_groove, max_ms=max_ms)
         g_weight = max(0.0, min(1.0, float(groove_amount)))
     elif grid > 0 and bpm:
         env = np.zeros(n)
         for p_ in paths:
-            env += onset_env(audio[p_], sr, n)
+            env += onset_env(audio_m[p_], sr, n)
         gshift = grid_lag(env, n, bpm)
         g_weight = float(grid)
     t_frames = np.arange(n) * FR_S
@@ -564,13 +568,15 @@ def stack_align(paths, outdir=None, strength=0.1, grid=0.3, bpm=None, max_ms=60.
         pmasks[p_] = np.zeros(len(o), bool)
         if sync:     # the first part is the guide: it holds still there, the others land exactly on it
             pts = [(g, g) for g, _ in sync] if p_ == ref else sync
-            o, synced[p_] = AO.sync_plan(o, pts, audio[ref], audio[p_], sr, cap)
+            o, synced[p_] = AO.sync_plan(o, pts, audio_m[ref], audio_m[p_], sr, cap)
         if protect:
             o, pmasks[p_] = AO.protect_plan(o, protect)
         return o
-    outs, plans, info = ST.fix(audio, sr, strength, fix_strength, fix_over_ms / 1000, keep_ms / 1000, max_ms / 1000,
+    outs, plans, info = ST.fix(audio_m, sr, strength, fix_strength, fix_over_ms / 1000, keep_ms / 1000, max_ms / 1000,
                                max_stretch, ref, lead_weight, ends, gfn, edit, an,
                                min_conf=0.25 if same_words > 0 else 0.0)
+    if ends and len(paths) >= 2:
+        outs = ST.sync_phrase_releases(outs, sr, ref, protect=protect)
     for p_ in paths:
         if pmasks.get(p_) is not None and pmasks[p_].any():
             outs[p_] = AO.splice_protected(audio[p_], outs[p_], pmasks[p_], sr)
@@ -617,7 +623,7 @@ def stack_align(paths, outdir=None, strength=0.1, grid=0.3, bpm=None, max_ms=60.
             if abs(r["err"]) > fix_over and open_(r) and not r.get("skipped"):
                 worst.append(dict(part=Path(p_).name, at_s=round(r["t"], 2), err_ms=round(r["err"] * 1000),
                                   move_ms=round(r.get("move", 0.0) * 1000)))
-        clicks = ST.click_score(audio[p_], out, sr, o) if out is not audio[p_] else 0
+        clicks = ST.click_score(audio_m[p_], out, sr, o) if out is not audio_m[p_] else 0
         if out is audio[p_]:
             row["kept"] = False
             row["note"] = ("already within the kept spread everywhere: left as it was" if mine
@@ -625,7 +631,7 @@ def stack_align(paths, outdir=None, strength=0.1, grid=0.3, bpm=None, max_ms=60.
         elif clicks > 2:
             row["kept"] = False
             row["note"] = f"the render left {clicks} click(s): left as it was"
-        elif asked and np.mean(own_a) >= np.mean(own_b) and aft > before + 2.0:
+        elif asked and not macro_moves.get(p_) and np.mean(own_a) >= np.mean(own_b) and aft > before + 2.0:
             row["kept"] = False
             row["note"] = "did not measure closer to the others: left as it was"
         else:
@@ -693,7 +699,7 @@ def build_parser():
                     help="scan a drum audio file and nudge timing toward its detected human groove instead of a rigid machine grid (needs --bpm)")
     ap.add_argument("--groove-amount", type=_cli_args.number(0, 1), default=0.5,
                     help="0 to 1: how strongly to pull timing toward --groove / --groove-from (default 0.5)")
-    ap.add_argument("--cap-ms", type=float, default=60.0, help="stack mode: never move anything more than this")
+    ap.add_argument("--cap-ms", type=float, default=120.0, help="stack mode: never move anything more than this")
     ap.add_argument("--same-words", type=float, default=0.6,
                     help="stack mode: only syllables two or more parts clearly sing together are moved; 0 also moves "
                          "the ones the matching is unsure about")

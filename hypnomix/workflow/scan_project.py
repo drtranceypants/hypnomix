@@ -620,7 +620,9 @@ def g_clips(p, R, od, a, vocals=()):
         from hypnomix.project.ardour_edit import locator
     else:
         from hypnomix.project.rpp_edit import locator
-    from hypnomix.session.smooth import HIT_DB, PLOSIVE_HZ, PLOSIVE_MAX_DIP, PLOSIVE_SHARE, SPIKES_PER_MIN
+    from hypnomix.session.smooth import (HIT_DB, PLOSIVE_HZ, PLOSIVE_MAX_DIP, PLOSIVE_SHARE,
+                                         SPIKE_MAX_DIP, SPIKES_PER_MIN, VOCAL_SPIKE_MAX_DIP)
+    vocal_set = set(vocals)
     out, n, notes, regular, onsets = [], 0, [], [], 0
     short_fade = 0.002        # shorter than this counts as no fade; HypnoMix Studio's own default fade (64 samples) is enough of one
     if p.daw == "ardour":
@@ -691,16 +693,22 @@ def g_clips(p, R, od, a, vocals=()):
             spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg)))) ** 2 if len(seg) >= 64 else np.zeros(1)
             fr = np.fft.rfftfreq(len(seg), 1 / SR) if len(seg) >= 64 else np.zeros(1)
             plosive = spec.sum() > 0 and spec[fr < PLOSIVE_HZ].sum() / spec.sum() >= PLOSIVE_SHARE
-            d = min(size * AMOUNT, PLOSIVE_MAX_DIP) if plosive else size * AMOUNT
+            is_vox = t.name in vocal_set or any(k in t.name.lower() for k in ("vox", "vocal", "lead", "harm", "choir", "sing", "bgv"))
+            if plosive:
+                d = min(size * min(AMOUNT, 0.35), PLOSIVE_MAX_DIP)
+            elif is_vox:
+                d = min(size * min(AMOUNT, 0.35), VOCAL_SPIKE_MAX_DIP)
+            else:
+                d = min(size * AMOUNT, SPIKE_MAX_DIP)
             n += 1
             out.append(_edit(p, _f("clips", n, tool="clips", kind="spike", severity="medium" if size >= 18 else "low",
                                    track=t.name, where=_where(p, pk * 0.01),
                                    problem=f"a short burst {size:.0f} dB over its surroundings"
                                            + (" (mostly low end: a plosive)" if plosive else " (a pop, bump or one "
                                               "shouted word)"),
-                                   fix=f"a quick {d:.1f} dB dip in the track volume over the burst (skip it if it is "
+                                   fix=f"a gentle {d:.1f} dB dip in the track volume over the burst (skip it if it is "
                                        "the performance)"),
-                             op="dip", t0=b0 * 0.01, t1=b1 * 0.01, db=round(d, 2), ramp=0.02))
+                             op="dip", t0=b0 * 0.01, t1=b1 * 0.01, db=round(d, 2), ramp=0.03))
     notes.append(f"clips: {W['item']} edges, cuts and spikes checked on {len(p.audio_tracks())} tracks")
     if regular:
         notes.append("spikes not checked on tracks with regular hits (drums): " + ", ".join(regular))

@@ -186,7 +186,9 @@ def declick(y, sr, log, sensitivity=8.0):
     return y
 
 
-def deplosive(y, sr, log, cutoff=150):
+def deplosive(y, sr, log, cutoff=120, strength=0.45):
+    """Gently tame vocal 'p'/'b' sub-thumps without hollowing out the vocal fundamental or consonant body.
+    Default strength=0.45 attenuates sub-120 Hz energy by ~5 dB during the burst instead of removing 100%."""
     if len(y) < 10 * max(1, int(0.02 * sr)):    # under ten 20 ms blocks nothing is ever judged a burst (and the
         return y                                # filter below cannot run on a handful of samples)
     low = sosfiltfilt(dsp.lowpass(cutoff, sr, 2), y, axis=0)
@@ -200,12 +202,12 @@ def deplosive(y, sr, log, cutoff=150):
     if not hit.any():
         return y
     from scipy.ndimage import binary_dilation, uniform_filter1d
-    hit = binary_dilation(hit, iterations=2)
-    g = uniform_filter1d(hit.astype(float), 3)
+    hit = binary_dilation(hit, iterations=1)
+    g = uniform_filter1d(hit.astype(float), 3) * float(np.clip(strength, 0.0, 1.0))
     blk = int(0.02 * sr)
     g = np.pad(np.repeat(g, blk), (0, max(0, len(y) - len(g) * blk)))[: len(y)]
     n = int(np.sum(np.diff(np.concatenate([[0], hit.astype(int)])) == 1))
-    log.append(f"plosives: removed the low-frequency thump from {n} bursts (first at {ts(int(np.argmax(hit)) * blk, sr)})")
+    log.append(f"plosives: gently tamed the low-frequency thump on {n} bursts (first at {ts(int(np.argmax(hit)) * blk, sr)})")
     return y - low * g[:, None]
 
 

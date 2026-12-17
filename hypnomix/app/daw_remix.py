@@ -5813,10 +5813,16 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     if parsed_pad_count is not None:
         sampler_pad_count = 64 if parsed_pad_count >= 32 else 16
     else:
-        sampler_pad_count = 64 if remix_mode == "live_performance" else 16
+        # Always default to a 64-pad Push 3 instrument so melodic & rhythmic micro-samples
+        # are playable on Push 3 as an editable MIDI Sampler instead of rendered audio clips.
+        sampler_pad_count = 64
+    micro_samples_as_midi_sampler = bool(body.get("micro_samples_as_midi_sampler", True))
+    gentle_vocal_harmony_balance = bool(body.get("gentle_vocal_harmony_balance", True))
     if remix_mode == "live_performance":
         generate_sample_pads = True
         add_to_session_scenes = True
+    elif micro_samples_as_midi_sampler:
+        generate_sample_pads = True
     companion_balance = str(body.get("companion_balance") or "tucked").strip().lower()
     if companion_balance not in ("tucked", "balanced", "replace"):
         companion_balance = "tucked"
@@ -5853,6 +5859,8 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "build_on_existing_tracks": build_on_existing_tracks,
         "staged_intro_outro": staged_intro_outro,
         "sparse_micro_samples": sparse_micro_samples,
+        "micro_samples_as_midi_sampler": micro_samples_as_midi_sampler,
+        "gentle_vocal_harmony_balance": gentle_vocal_harmony_balance,
         "track_group_plan": [
             "Original Vocals",
             "Backing Harmonies",
@@ -6620,28 +6628,55 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 res["scenes"] = []
                 res["scenes_warning"] = str(exc)
 
-    # Optionally slice a playable 16-pad Drum Rack / Sample Pad instrument kit (default ON in fast live mode)
+    # Always build a playable 64-pad Push 3 MIDI Sampler instrument for melodic & rhythmic
+    # micro-samples (varispeed/glitch/microsample pad hits + editable MIDI notes, not audio clips).
+    micro_as_midi = bool(
+        body.get("micro_samples_as_midi_sampler")
+        if "micro_samples_as_midi_sampler" in body
+        else remix.get("micro_samples_as_midi_sampler", True)
+    )
+    has_micro_tech = bool({"guitar_chops", "vocal_chops"} & {str(t).strip().lower() for t in (active_techs or [])})
     wants_pads = bool(
         body.get("generate_sample_pads")
         if "generate_sample_pads" in body
-        else remix.get("generate_sample_pads", speed_eff_top == "fast")
-    )
+        else remix.get("generate_sample_pads", True)
+    ) or (micro_as_midi and has_micro_tech)
     if wants_pads and stem_out_dir is not None and stems_list:
         try:
             from hypnomix.app import daw_sample_flip as DSF
 
             rv = max(1, _soft_int(body.get("remix_version"), 0) or _soft_int(remix.get("remix_version"), 0) or 1)
             bpm_eff = _remix_bpm(remix)
-            pad_cap = max(1, min(128, _soft_int(body.get("sampler_pad_count"), 0) or _soft_int(remix.get("sampler_pad_count"), 0) or 16))
+            pad_cap = max(16, min(64, _soft_int(body.get("sampler_pad_count"), 0) or _soft_int(remix.get("sampler_pad_count"), 0) or 64))
             active_stems_for_pads = [s for s in stems_list if not s.get("muted_by_default")]
-            res["sample_pads"] = DSF.extract_sample_pad_slices(
+            pads_64 = DSF.extract_sample_pad_slices(
                 stems=active_stems_for_pads,
                 bpm=bpm_eff,
                 sr=sr,
                 out_dir=stem_out_dir,
-                max_pads=max(16, min(64, pad_cap)),
+                max_pads=pad_cap,
                 version_prefix=f"R{rv}",
             )
+            res["sample_pads"] = pads_64
+            res["micro_samples_as_midi_sampler"] = micro_as_midi
+            if micro_as_midi and pads_64:
+                bars_eff = max(4, _soft_int(remix.get("bars"), 0) or _soft_int((remix.get("blueprint") or {}).get("bars"), 0) or 16)
+                secs_eff = remix.get("sections") or (remix.get("blueprint") or {}).get("sections") or []
+                var_eff = _soft_float(body.get("variation_amount"), _soft_float(remix.get("variation_amount"), 0.65))
+                if var_eff > 1.0:
+                    var_eff = var_eff / 100.0
+                sparse_eff = bool(body.get("sparse_micro_samples", remix.get("sparse_micro_samples", True)))
+                res["microsample_midi_notes"] = DSF.build_microsample_midi_sequence(
+                    pads=pads_64,
+                    bpm=bpm_eff,
+                    bars=bars_eff,
+                    sections=secs_eff,
+                    variation=var_eff,
+                    sparse=sparse_eff,
+                )
+                for st in stems_list:
+                    if str(st.get("role") or "").lower() in ("guitar_chops", "vocal_chops"):
+                        st["midi_sampler_preferred"] = True
         except Exception as exc:
             if isinstance(res, dict):
                 res["sample_pads"] = []

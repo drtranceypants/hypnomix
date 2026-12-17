@@ -789,7 +789,31 @@
         const stack = isUndo ? S.history : S.future;
         const other = isUndo ? S.future : S.history;
         const h = stack.pop();
-        if (!h) return HX.toast(isUndo ? 'Nothing to undo' : 'Nothing to redo');
+        if (!h) {
+          // If client-side history is empty (e.g. after a refresh) but the live engine still has
+          // undo/redo steps on its own stack, fall back directly to session_undo / session_redo!
+          const engTool = isUndo ? 'session_undo' : 'session_redo';
+          if (HX.mcp && HX.mcp.connected && HX.mcp.has && HX.mcp.has(engTool)) {
+            try {
+              const er = await HX.mcp.call(engTool, { count: 1 });
+              const moved = isUndo
+                ? (er && er.undoDepthAfter < er.undoDepthBefore)
+                : (er && er.redoDepthAfter < er.redoDepthBefore);
+              if (moved) {
+                const stepName = (isUndo ? er.nextRedo : er.nextUndo) || 'edit';
+                if (typeof HX.refreshRegions === 'function') {
+                  const allTids = HX.allTracks().filter((t) => !t.isMaster).map((t) => t.id);
+                  await HX.refreshRegions(allTids, { fromUndo: true });
+                } else if (typeof HX.loadFromEngine === 'function') {
+                  await HX.loadFromEngine();
+                }
+                HX.toast((isUndo ? 'Undo: ' : 'Redo: ') + stepName);
+                return;
+              }
+            } catch (_) {}
+          }
+          return HX.toast(isUndo ? 'Nothing to undo' : 'Nothing to redo');
+        }
         const customFn = isUndo ? h.undo : h.redo;
         if (typeof customFn === 'function') {
           try {
@@ -825,9 +849,10 @@
   };
 
   HX.select = function (trackId, clipId) {
-    if (trackId) { S.ui.trackId = trackId; S.ui.trackSel = [trackId]; S.ui.selAnchor = trackId; }
+    if (trackId) { S.ui.trackId = trackId; S.ui.trackSel = [trackId]; S.ui.selAnchor = trackId; S.ui.insertTrackId = trackId; }
     S.ui.clipId = clipId || null;
     S.ui.clipSel = clipId ? [clipId] : [];
+    S.ui.clipAnchor = clipId ? { trackId: trackId || S.ui.trackId, clipId } : null;
     HX.emit('select');
   };
   HX.selectedClipIds = function () {
@@ -879,6 +904,65 @@
       S.ui.clipId = clipId;
     }
     if (trackId) { S.ui.trackId = trackId; S.ui.trackSel = [trackId]; S.ui.selAnchor = trackId; }
+    S.ui.clipAnchor = { trackId: trackId || S.ui.trackId, clipId };
+    HX.emit('select');
+  };
+  HX.selectClipRange = function (trackId, clipId) {
+    if (!clipId) return;
+    const tracks = HX.allTracks().filter((t) => !t.isMaster);
+    const targetHit = HX.findClip ? HX.findClip(clipId) : null;
+    const targetTrack = (targetHit && targetHit.track) || (trackId && HX.track(trackId)) || null;
+    const targetClip = targetHit && targetHit.clip;
+    if (!targetTrack || !targetClip) return HX.select(trackId, clipId);
+
+    const anchorId = (S.ui.clipAnchor && S.ui.clipAnchor.clipId) || S.ui.clipId;
+    const anchorHit = anchorId && HX.findClip ? HX.findClip(anchorId) : null;
+    if (!anchorHit || !anchorHit.clip || !anchorHit.track) {
+      // No prior anchor clip: select all clips on this track
+      const allIds = (targetTrack.clips || []).map((c) => c && c.id).filter(Boolean);
+      S.ui.trackId = targetTrack.id;
+      S.ui.trackSel = [targetTrack.id];
+      S.ui.selAnchor = targetTrack.id;
+      S.ui.clipSel = allIds.length ? allIds : [clipId];
+      S.ui.clipId = clipId;
+      S.ui.clipAnchor = { trackId: targetTrack.id, clipId };
+      HX.emit('select');
+      return;
+    }
+
+    const rA = tracks.findIndex((t) => t.id === anchorHit.track.id);
+    const rB = tracks.findIndex((t) => t.id === targetTrack.id);
+    const r0 = Math.min(rA < 0 ? 0 : rA, rB < 0 ? 0 : rB);
+    const r1 = Math.max(rA < 0 ? 0 : rA, rB < 0 ? 0 : rB);
+
+    const aStart = Number(anchorHit.clip.start) || 0;
+    const aEnd = aStart + (Number(anchorHit.clip.len) || 0);
+    const bStart = Number(targetClip.start) || 0;
+    const bEnd = bStart + (Number(targetClip.len) || 0);
+    const tMin = Math.min(aStart, bStart);
+    const tMax = Math.max(aEnd, bEnd);
+
+    const pickedClips = [];
+    const pickedTracks = [];
+    for (let i = r0; i <= r1; i++) {
+      const tr = tracks[i];
+      if (!tr) continue;
+      pickedTracks.push(tr.id);
+      (tr.clips || []).forEach((c) => {
+        if (!c || !c.id) return;
+        const cs = Number(c.start) || 0;
+        const ce = cs + (Number(c.len) || 0);
+        if (ce > tMin + 1e-6 && cs < tMax - 1e-6) {
+          pickedClips.push(c.id);
+        } else if (c.id === clipId || c.id === anchorHit.clip.id) {
+          pickedClips.push(c.id);
+        }
+      });
+    }
+    S.ui.trackId = targetTrack.id;
+    S.ui.trackSel = pickedTracks.length ? pickedTracks : [targetTrack.id];
+    S.ui.clipSel = pickedClips.length ? [...new Set(pickedClips)] : [clipId];
+    S.ui.clipId = clipId;
     HX.emit('select');
   };
   /* more than one track selected, as in the app's other lists: shift-click picks the range from the last plain click
@@ -908,7 +992,21 @@
       S.ui.selAnchor = trackId;
     } else { sel = sel.concat(trackId); S.ui.trackId = trackId; S.ui.selAnchor = trackId; }
     S.ui.trackSel = sel;
-    S.ui.clipId = null;
+    if (shift) {
+      // Shift-clicking a track selects all clips across every track in the selected range
+      const allClips = [];
+      sel.forEach((tid) => {
+        const tr = HX.track(tid);
+        if (tr && Array.isArray(tr.clips)) {
+          tr.clips.forEach((c) => { if (c && c.id) allClips.push(c.id); });
+        }
+      });
+      S.ui.clipSel = allClips;
+      S.ui.clipId = allClips[0] || null;
+    } else {
+      S.ui.clipId = null;
+      S.ui.clipSel = [];
+    }
     HX.emit('select');
   };
   /* a press on a track header or strip: a control inside it (a button, a value to drag, the Mixer's fader and knobs,
