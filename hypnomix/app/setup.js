@@ -257,8 +257,9 @@ async function open(force, atStep) {
     HX.setupPending = true;
   }
   try { U = tidyState(await _get('/api/setup/state')); } catch (e) { clearDawPending('error'); if (force) throw e; return; }
-  try { PL.data = tidyPlugins(await _get('/api/setup/plugins')); } catch (_) { PL.data = tidyPlugins(null); }   // an older server has none: nothing is shown
-  if (U.done && !force) { clearDawPending('already-done'); pluginPrompt(); return; }
+  const plLoad = _get('/api/setup/plugins').then(tidyPlugins, () => tidyPlugins(null));        // an older server has none: nothing is shown
+  if (U.done && !force) { clearDawPending('already-done'); PL.data = await plLoad; pluginPrompt(); return; }
+  plLoad.then(d => { PL.data = d; if (document.getElementById('su') && steps()[step] === 'Extras') draw(); });                 // never holds up the first screen
   // 'ardour' was saved by 0.3.0's Setup: the same DAW as 'hypnomix'
   mode = U.mode || ''; daw = U.daw === 'ardour' ? 'hypnomix' : (U.daw || '');
   if (IN_DAW && !daw && U.engine && (U.engine.available || (U.engine.versions && U.engine.versions.length))) {

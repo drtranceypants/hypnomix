@@ -193,9 +193,9 @@ class OptionalDownloadTests(Base):
 
     def put(self, entry):
         make_bundle(self.tmp / "b2", optional=[entry]) if not (self.tmp / "b2").exists() else None
-        m = json.loads((self.bundle / "manifest.json").read_text())
+        m = json.loads((self.bundle / "manifest.json").read_text(encoding="utf-8"))
         m["optional"] = [entry]
-        (self.bundle / "manifest.json").write_text(json.dumps(m))
+        (self.bundle / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
 
     def test_unpublished_is_listed_unticked_and_cannot_start(self):
         self.put({"id": "hypnojam-engine", "name": "HypnoJam engine and model", "size_text": "about 25 GB", "files": []})
@@ -343,7 +343,7 @@ class PackagingTests(unittest.TestCase):
         if not bash:
             self.skipTest("SKIPPED: no bash")
         for rel in ("tools/build_native_plugins.sh", "packaging/mac/build_dmg.sh"):
-            r = subprocess.run([bash, "-n", str(ROOT / rel)], capture_output=True, text=True)
+            r = subprocess.run([bash, "-n", str(ROOT / rel)], capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_imported_sources_hold_no_private_paths_or_keys(self):

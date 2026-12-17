@@ -31,13 +31,13 @@ class ReimportGuard(unittest.TestCase):
         f = self.d / "home" / folder
         f.mkdir(parents=True, exist_ok=True)
         s = f / f"{name}.ardour"
-        s.write_text("<Session/>")
+        s.write_text("<Session/>", encoding="utf-8")
         t = time.time() - age
         os.utime(s, (t, t))
         if note:
             self.daw.write_import_source(s, self.src)
         if report:
-            (f / "IMPORT-REPORT.md").write_text(f"# Import report\n\nMade by `hypnomix als2ardour` from `{self.src}` (read only; nothing was written next to it).\n")
+            (f / "IMPORT-REPORT.md").write_text(f"# Import report\n\nMade by `hypnomix als2ardour` from `{self.src}` (read only; nothing was written next to it).\n", encoding="utf-8")
         return s
 
     def test_1_sidecar_found_and_snapshots_filtered_and_ordered(self):
@@ -45,7 +45,7 @@ class ReimportGuard(unittest.TestCase):
         a = self.session("Shiv (HypnoMix) 2", "Shiv (HypnoMix) 2", age=300)
         b = self.session("Shiv (HypnoMix) 2", "snap", age=10, note=False)
         for junk in ("x.ardour.bak", "y.pending", "z.autosave.ardour", "2026-12-01T10.20.30.ardour", "w.bak.ardour"):
-            (a.parent / junk).write_text("x")
+            (a.parent / junk).write_text("x", encoding="utf-8")
         ex = self.daw.existing_imports(str(self.src))
         self.assertEqual([Path(e["folder"]).name for e in ex], ["Shiv (HypnoMix) 2", "Shiv (HypnoMix)"])
         self.assertEqual([x["name"] for x in ex[0]["sessions"]], ["snap", "Shiv (HypnoMix) 2"])
@@ -58,7 +58,7 @@ class ReimportGuard(unittest.TestCase):
 
     def test_3_other_source_not_matched(self):
         self.session("Other (HypnoMix)", "Other", note=False)
-        (self.d / "home" / "Other (HypnoMix)" / "IMPORT-REPORT.md").write_text("Made by `hypnomix als2ardour` from `/x/Other.als` (read only")
+        (self.d / "home" / "Other (HypnoMix)" / "IMPORT-REPORT.md").write_text("Made by `hypnomix als2ardour` from `/x/Other.als` (read only", encoding="utf-8")
         self.assertEqual(self.daw.existing_imports(str(self.src)), [])
 
     def test_4_post_needs_choice_then_reimport_bypasses(self):
@@ -82,14 +82,14 @@ class ReimportGuard(unittest.TestCase):
         out = self.d / "home" / "New (HypnoMix)"
         out.mkdir()
         f = out / "New.ardour"
-        f.write_text("<Session/>")
+        f.write_text("<Session/>", encoding="utf-8")
         with mock.patch("hypnomix.project.import_project.convert", return_value=(f, out / "IMPORT-REPORT.md", "ok")):
             job = self.daw.import_start(str(self.src), str(out))
             for _ in range(100):
                 if self.daw.import_status(job["job"])["state"] != "running":
                     break
                 time.sleep(0.05)
-        d = json.loads((out / "import-source.json").read_text())
+        d = json.loads((out / "import-source.json").read_text(encoding="utf-8"))
         self.assertEqual(d["source"], str(self.src))
 
 

@@ -101,7 +101,7 @@ class Twins(unittest.TestCase):
     def test_pairing_is_stored_in_the_route_and_the_sidecar(self):
         a = next(r for r in self.root.findall("./Routes/Route") if r.get("name") == "Vox (A)")
         self.assertEqual((a.get("hypnomix-ab"), a.get("hypnomix-ab-of")), ("A", "200"))
-        side = json.loads(AB.pairs_path(self.fixed).read_text())
+        side = json.loads(AB.pairs_path(self.fixed).read_text(encoding="utf-8"))
         self.assertEqual(side["pairs"], [dict(b_id="200", b_name="Vox", a_id=a.get("id"), a_name="Vox (A)")])
         self.assertEqual(DR.ab_pairs(str(self.fixed))["pairs"], side["pairs"])
 

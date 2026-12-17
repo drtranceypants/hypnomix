@@ -854,7 +854,7 @@ f.src = SRC; document.body.appendChild(f);
         self.assertNotEqual(s["recDisp"], "none")
         self.assertNotEqual(s["tempoDisp"], "none")
         self.assertEqual(s["emuBtnText"], "Layout ▾")
-        self.assertEqual(s["toolsCount"], 14)
+        self.assertEqual(s["toolsCount"], 15)
 
         a = out["adv"]
         self.assertEqual(a["datasetMode"], "advanced")

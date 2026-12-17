@@ -81,7 +81,7 @@ class ModelTests(Base):
         code = ("import threading;n=threading.active_count();import hypnomix.app.ai_models as m;"
                 "assert threading.active_count()==n,'thread at import';m.status();"
                 "assert threading.active_count()==n,'thread at status'")
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(Path(__file__).parent.parent))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(Path(__file__).parent.parent), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_status_with_nothing_installed(self):
@@ -112,7 +112,7 @@ class ModelTests(Base):
         spec = M.ModelSpec("ace-step-1.5", "x", "MIT", M.ACE_STEP_REPO, M.ACE_STEP_PIN)
         exe = spec.install_dir() / ".venv" / "bin" / "acestep-api"
         exe.parent.mkdir(parents=True, exist_ok=True)
-        exe.write_text("#!/bin/sh\n")
+        exe.write_text("#!/bin/sh\n", encoding="utf-8")
         argv, _, _ = spec.build_launch(4321, None)
         self.assertEqual(argv[0], str(exe))
         self.assertNotIn("uv", argv[:2])
@@ -218,7 +218,7 @@ class ModelTests(Base):
         M = self.M
         M.REGISTRY["a"] = make_spec(M, "a")
         (Path(self.home) / "ai").mkdir()
-        (Path(self.home) / "ai" / "settings.json").write_text(json.dumps({"idle_stop_min": 0.02}))      # 1.2 s
+        (Path(self.home) / "ai" / "settings.json").write_text(json.dumps({"idle_stop_min": 0.02}), encoding="utf-8")      # 1.2 s
         M.ensure_running("a")
         proc = M._RT["a"]["proc"]
         self.assertTrue(wait_for(lambda: proc.poll() is not None, timeout=15))
@@ -228,7 +228,7 @@ class ModelTests(Base):
         M = self.M
         M.REGISTRY["a"] = make_spec(M, "a")
         (Path(self.home) / "ai").mkdir()
-        (Path(self.home) / "ai" / "settings.json").write_text(json.dumps({"idle_stop_min": 0.02}))
+        (Path(self.home) / "ai" / "settings.json").write_text(json.dumps({"idle_stop_min": 0.02}), encoding="utf-8")
         gate = __import__("threading").Event()
         M.register_runner("slow", lambda j, p: (gate.wait(10), {})[1])
         M.ensure_running("a")
@@ -256,7 +256,7 @@ class JobTests(Base):
         self.assertEqual(seen, [0, 1, 2, 3])
         self.assertEqual(M.job(ids[0])["result"], {"n": 0})
         self.assertEqual(M.job(ids[0])["progress"], 1.0)
-        on_disk = json.loads((Path(self.home) / "ai" / "jobs.json").read_text())
+        on_disk = json.loads((Path(self.home) / "ai" / "jobs.json").read_text(encoding="utf-8"))
         self.assertEqual([j["id"] for j in on_disk], ids)
         self.assertEqual(M.jobs()[0]["id"], ids[-1])        # newest first
 
@@ -280,7 +280,7 @@ class JobTests(Base):
         (Path(self.home) / "ai").mkdir()
         (Path(self.home) / "ai" / "jobs.json").write_text(json.dumps([
             {"id": "a", "kind": "t", "params": {}, "state": "running", "progress": 0.3},
-            {"id": "b", "kind": "t", "params": {}, "state": "done", "progress": 1.0}]))
+            {"id": "b", "kind": "t", "params": {}, "state": "done", "progress": 1.0}]), encoding="utf-8")
         M._J["jobs"] = None
         self.assertEqual(M.job("a")["state"], "queued")
         self.assertEqual(M.job("b")["state"], "done")
@@ -336,7 +336,7 @@ class JobTests(Base):
         first = [M.submit("t", {"i": i})["id"] for i in range(210)]
         self.assertTrue(wait_for(lambda: M.job(first[-1])["state"] == "done", timeout=30))
         M.submit("t", {})
-        on_disk = json.loads((Path(self.home) / "ai" / "jobs.json").read_text())
+        on_disk = json.loads((Path(self.home) / "ai" / "jobs.json").read_text(encoding="utf-8"))
         self.assertLessEqual(len(on_disk), 200)
         self.assertIsNone(M.job(first[0]))
         self.assertIsNotNone(M.job(first[-1]))

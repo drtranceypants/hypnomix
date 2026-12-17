@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from hypnomix.core import atomic, paths
+from hypnomix.core import atomic, loopback, paths
 from hypnomix.core.tools import no_window_kwargs
 
 MIN_DISK_GB = 25
@@ -203,7 +203,7 @@ def _alive(proc):
 
 def _health_ok(port, path, timeout=1.5):
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=timeout) as r:
+        with loopback.urlopen(f"http://127.0.0.1:{port}{path}", timeout=timeout) as r:
             return r.status == 200
     except Exception:
         return False
@@ -376,7 +376,7 @@ def _install_run(spec):
             with _S:
                 rt["log"].append("$ " + " ".join(str(a) for a in argv))
             p = subprocess.Popen(argv, cwd=str(cwd), env=_download_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, errors="replace", **no_window_kwargs())
+                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **no_window_kwargs())
             for line in p.stdout:
                 line = line.rstrip()
                 if line:
@@ -387,7 +387,7 @@ def _install_run(spec):
                 err = f"install step failed: {' '.join(str(a) for a in argv[:2])} (exit {p.returncode})"
                 break
         if err is None and spec.installed is None:
-            (spec.install_dir() / INSTALLED_MARK).write_text(spec.pin + "\n")
+            (spec.install_dir() / INSTALLED_MARK).write_text(spec.pin + "\n", encoding="utf-8")
     except FileNotFoundError as e:
         err = f"install needs a program that is missing: {e.filename or e}"
     except Exception as e:
@@ -416,7 +416,7 @@ def _rss_mb(proc):
     except Exception:
         return 0
     try:
-        out = subprocess.run(["ps", "-o", "rss=", "-g", str(proc.pid)], capture_output=True, text=True, timeout=3).stdout
+        out = subprocess.run(["ps", "-o", "rss=", "-g", str(proc.pid)], capture_output=True, text=True, timeout=3, encoding="utf-8").stdout
         return int(sum(int(x) for x in out.split() if x.isdigit()) / 1024)
     except Exception:
         return 0
@@ -432,7 +432,7 @@ def _free_ram_mb():
         return 0
     try:
         if sys.platform == "darwin":
-            out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=3).stdout
+            out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=3, encoding="utf-8").stdout
             page = 4096
             vals = {}
             for line in out.splitlines():
@@ -446,7 +446,7 @@ def _free_ram_mb():
             pages = vals.get("Pages free", 0) + vals.get("Pages inactive", 0) + vals.get("Pages speculative", 0)
             return int(pages * page / 1048576)
         if sys.platform.startswith("linux"):
-            for line in Path("/proc/meminfo").read_text().splitlines():
+            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
                 if line.startswith("MemAvailable:"):
                     return int(int(line.split()[1]) / 1024)
     except Exception:

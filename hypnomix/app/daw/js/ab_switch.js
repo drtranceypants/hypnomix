@@ -120,6 +120,7 @@
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('keydown', (e) => {
       if (!(e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'Backquote')) return;
+      if (HX.modalOpen() || (HX.noEngineScreen && HX.noEngineScreen())) return;
       const t = e.target;
       if (t && (/^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '') || t.isContentEditable)) return;
       if (!resolved().length) return;

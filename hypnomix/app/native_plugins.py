@@ -286,7 +286,9 @@ def _fetch(f, cancel, tick):
                     raise OSError("the download ended on a non-HTTPS address")
                 if have and r.status != 206:                           # the server ignored the range: start again
                     have = 0
-                with open(part, "ab" if have else "wb") as out:
+                if not have:
+                    open(part, "wb").close()
+                with open(part, "ab") as out:
                     got = have
                     while True:
                         if cancel():

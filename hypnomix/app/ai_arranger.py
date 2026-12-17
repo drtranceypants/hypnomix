@@ -34,6 +34,8 @@ from pathlib import Path
 
 import numpy as np
 
+from hypnomix.core import loopback
+
 MODEL_ID = "ace-step-1.5"
 DIT_ADD = "acestep-v15-base"      # the lego task does not run on turbo
 DIT_REDO = "acestep-v15-turbo"
@@ -218,7 +220,7 @@ def _call(url, body=None, timeout=60):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"} if data else {})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with loopback.urlopen(req, timeout=timeout) as r:
             raw = r.read()
     except (urllib.error.URLError, OSError) as e:
         raise RuntimeError("Could not reach the AI model (%s). Try again." % e) from e
