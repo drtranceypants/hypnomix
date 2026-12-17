@@ -303,12 +303,14 @@
       sparse_micro_samples: true,
       humanized_pitch_timing: false,
       remix_mode: 'studio_deep',
-      sampler_pad_count: 16,
+      sampler_pad_count: 64,
+      micro_samples_as_midi_sampler: true,
+      gentle_vocal_harmony_balance: true,
       companion_balance: 'tucked',
       custom_prompt: '',
       placement_mode: 'append_after',
       add_to_session_scenes: true,
-      generate_sample_pads: false,
+      generate_sample_pads: true,
       reference_track_path: '',
     };
   }
@@ -956,9 +958,11 @@
       build_on_existing_tracks: !!state.prefs.build_on_existing_tracks,
       staged_intro_outro: !!state.prefs.staged_intro_outro,
       sparse_micro_samples: !!state.prefs.sparse_micro_samples,
+      micro_samples_as_midi_sampler: state.prefs.micro_samples_as_midi_sampler !== false,
+      gentle_vocal_harmony_balance: state.prefs.gentle_vocal_harmony_balance !== false,
       humanized_pitch_timing: !!state.prefs.humanized_pitch_timing,
       remix_mode: state.prefs.remix_mode || 'studio_deep',
-      sampler_pad_count: Number(state.prefs.sampler_pad_count) || 16,
+      sampler_pad_count: Number(state.prefs.sampler_pad_count) || 64,
       companion_balance: state.prefs.companion_balance || 'tucked',
       custom_prompt: String(state.prefs.custom_prompt || '').trim(),
       instrument_actions: Object.assign({}, state.prefs.instrument_actions),
@@ -1363,6 +1367,8 @@
       const st = stems[i];
       // Skip duplicate audio stem when an editable MIDI track was already created for this role
       if (midiCreatedRoles.has(String(st.role || '').toLowerCase())) continue;
+      // Melodic & rhythmic micro-samples always live on the editable 64-pad Push 3 MIDI Sampler track, not as rendered audio clips
+      if (st.midi_sampler_preferred && Array.isArray(renderRes && renderRes.sample_pads) && renderRes.sample_pads.length) continue;
       const trackName = prefix + (st.name || st.role || ('Stem ' + (i + 1)));
       try {
         await M.call('tracks_add', {
@@ -1462,12 +1468,12 @@
       }
     }
 
-    // Optionally auto-load generated 16-pad or 64-pad Push 3 sample kit into a live Drum Rack / hx-sampler track
+    // Always load generated 64-pad Push 3 micro-sample kit into a live hx-sampler MIDI track + import editable MIDI notes
     let padTrackId = null;
     const samplePads = Array.isArray(renderRes && renderRes.sample_pads) ? renderRes.sample_pads : [];
-    const padCap = Math.max(16, Math.min(64, Number(state.prefs.sampler_pad_count) || 16));
+    const padCap = Math.max(16, Math.min(64, Number(state.prefs.sampler_pad_count) || 64));
     if (samplePads.length && M && typeof M.call === 'function') {
-      const kitName = prefix + (padCap >= 64 ? '64-Pad Push 3 Sample Kit' : '16-Pad Sample Kit');
+      const kitName = prefix + (padCap >= 64 ? 'Melodic & Rhythmic Micro-Samples (64-Pad Push 3 MIDI)' : '16-Pad Sample Kit');
       try {
         await M.call('tracks_add', { type: 'midi', count: 1, name: kitName, insert: 'end' });
         const tl2 = await M.call('tracks_list');
@@ -1492,6 +1498,21 @@
               property: 'urn:hypnomix:sampler:zones',
               value: JSON.stringify(zones),
             });
+          }
+          const microMidi = Array.isArray(renderRes && renderRes.microsample_midi_notes) ? renderRes.microsample_midi_notes : [];
+          if (microMidi.length && M.tools.includes('midi_note_import_json_to_new_region_bbt')) {
+            const atPad = sessionBeatToBBT(startBeat);
+            const totalBeats = Math.max(4, (Number(remix.bars) || 16) * REMIX_BAR_BEATS);
+            try {
+              await M.call('midi_note_import_json_to_new_region_bbt', {
+                track: padTrackId,
+                region_name: prefix + 'MicroSamples_64Pad_MIDI',
+                start_bar: atPad.bar,
+                start_beat: atPad.beat,
+                length_beats: totalBeats,
+                notes: microMidi,
+              });
+            } catch (_) {}
           }
         }
       } catch (_) {}
@@ -1674,6 +1695,180 @@
         })));
   }
 
+  async function loadRemixVersionsAndClipboard() {
+    try {
+      const [vRes, cRes] = await Promise.all([
+        fetch('/api/daw/remix/versions').then((r) => r.ok ? r.json() : null).catch(() => null),
+        fetch('/api/daw/remix/clipboard').then((r) => r.ok ? r.json() : null).catch(() => null),
+      ]);
+      if (vRes && vRes.ok && Array.isArray(vRes.versions)) {
+        state.snapshotVersions = vRes.versions;
+        state.activeSnapshot = vRes.active || '';
+      }
+      if (cRes && cRes.ok) {
+        state.clipboard = cRes;
+      }
+      render();
+    } catch (_) {}
+  }
+
+  async function switchToRemixSnapshot(pathOrName) {
+    if (!pathOrName || state.busy) return;
+    state.busy = true;
+    state.busyText = 'Switching remix version (same folder, zero restart)…';
+    state.notice = '';
+    render();
+    try {
+      const res = await apiPost('/api/daw/remix/versions/switch', { path: pathOrName });
+      if (!res || !res.ok) throw new Error((res && res.error) || 'Failed to switch version');
+      state.activeSnapshot = res.active || '';
+      if (typeof HX.loadFromEngine === 'function') {
+        try { await HX.loadFromEngine(); } catch (_) {}
+      }
+      state.notice = 'Switched to remix version: ' + (res.active || pathOrName);
+      await loadRemixVersionsAndClipboard();
+    } catch (err) {
+      state.notice = 'Version switch failed: ' + (err && err.message ? err.message : String(err));
+    } finally {
+      state.busy = false;
+      state.busyText = '';
+      render();
+    }
+  }
+
+  async function createLeanRemixSnapshot() {
+    if (state.busy) return;
+    const suggested = 'Remix_V' + Math.max(1, (state.snapshotVersions || []).length + 1);
+    const name = (typeof window !== 'undefined' && typeof window.prompt === 'function')
+      ? window.prompt('New remix version snapshot name (stays in same project folder):', suggested)
+      : suggested;
+    if (!name || !String(name).trim()) return;
+    state.busy = true;
+    state.busyText = 'Creating lean remix version snapshot…';
+    state.notice = '';
+    render();
+    try {
+      const res = await apiPost('/api/daw/remix/versions/create', {
+        name: String(name).trim(),
+        switch_to: true,
+        prune_other_remix_tracks: true,
+      });
+      if (!res || !res.ok) throw new Error((res && res.error) || 'Failed to create version');
+      if (typeof HX.loadFromEngine === 'function') {
+        try { await HX.loadFromEngine(); } catch (_) {}
+      }
+      state.notice = 'Created & switched to lean remix version "' + res.name + '"'
+        + (res.pruned_tracks ? (' (pruned ' + res.pruned_tracks + ' other-version tracks)') : '');
+      await loadRemixVersionsAndClipboard();
+    } catch (err) {
+      state.notice = 'Create version failed: ' + (err && err.message ? err.message : String(err));
+    } finally {
+      state.busy = false;
+      state.busyText = '';
+      render();
+    }
+  }
+
+  async function copySelectedTrackToCrossClipboard() {
+    const selId = (HX.S && HX.S.sel) || null;
+    if (!selId) {
+      state.notice = 'Select a track in Arrangement or Mixer first, then click Copy Track.';
+      render();
+      return;
+    }
+    try {
+      const res = await apiPost('/api/daw/remix/clipboard/copy', {
+        kind: 'track',
+        track_id: String(selId),
+        source_version: state.activeSnapshot || '',
+      });
+      if (!res || !res.ok) throw new Error((res && res.error) || 'Copy failed');
+      state.clipboard = res;
+      state.notice = 'Copied to Cross-Version Clipboard: ' + (res.summary || 'Track');
+      render();
+    } catch (err) {
+      state.notice = 'Copy failed: ' + (err && err.message ? err.message : String(err));
+      render();
+    }
+  }
+
+  async function pasteFromCrossClipboard() {
+    if (state.busy) return;
+    state.busy = true;
+    state.busyText = 'Pasting track/clips into this remix version…';
+    render();
+    try {
+      const res = await apiPost('/api/daw/remix/clipboard/paste', {});
+      if (!res || !res.ok) throw new Error((res && res.error) || 'Paste failed');
+      if (typeof HX.loadFromEngine === 'function') {
+        try { await HX.loadFromEngine(); } catch (_) {}
+      }
+      state.notice = 'Pasted into active version: ' + (res.summary || 'Track') + ' (' + (res.pasted_regions || 0) + ' clips)';
+    } catch (err) {
+      state.notice = 'Paste failed: ' + (err && err.message ? err.message : String(err));
+    } finally {
+      state.busy = false;
+      state.busyText = '';
+      render();
+    }
+  }
+
+  function renderVersionSwitcherCard() {
+    const versions = Array.isArray(state.snapshotVersions) ? state.snapshotVersions : [];
+    const cb = state.clipboard && !state.clipboard.empty ? state.clipboard : null;
+    const isAllInArrange = state.prefs.placement_mode !== 'snapshot_lean';
+    return h('div.rmx-card#rmxVersionSwitcherCard', null,
+      h('div.rmx-card-head', null,
+        h('h3.rmx-card-title', null, 'Remix Version Layout & Snapshots'),
+        h('div.rmx-seg#rmxLayoutModeToggle', { style: 'display:inline-flex;gap:4px;' },
+          h('button.btn.sm' + (isAllInArrange ? '.on' : ''), {
+            type: 'button',
+            onclick: () => {
+              state.prefs.placement_mode = 'append_after';
+              state.notice = 'Layout: Show all remix versions side-by-side in the same Arrange View.';
+              render();
+            },
+            title: 'Stack all remix versions one after another in the same Arrange View',
+          }, 'All in Arrange'),
+          h('button.btn.sm' + (!isAllInArrange ? '.on' : ''), {
+            type: 'button',
+            onclick: () => {
+              state.prefs.placement_mode = 'snapshot_lean';
+              state.notice = 'Layout: Load one lean remix version at a time (~25 tracks) in the same project folder.';
+              render();
+            },
+            title: 'Keep only one remix version loaded at a time as a lean snapshot in the same project folder',
+          }, 'One at a Time'))),
+      h('div.rmx-row', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;' },
+        versions.length > 0
+          ? h('select.rmx-select#rmxVersionSelect', {
+              value: (versions.find((v) => v.active) || versions[0]).path,
+              onchange: (e) => switchToRemixSnapshot(e.target.value),
+              title: 'Switch between remix versions in the same project folder without restarting',
+            }, ...versions.map((v) =>
+              h('option', { value: v.path, selected: !!v.active },
+                v.name + (v.track_count ? (' · ' + v.track_count + ' tracks') : '') + (v.active ? ' (Active)' : ''))))
+          : h('span.rmx-meta-pill', null, 'Open a project to manage remix snapshots'),
+        h('button.btn.sm#btnRmxNewVersion', {
+          type: 'button',
+          disabled: !!state.busy,
+          onclick: createLeanRemixSnapshot,
+          title: 'Save a new lean remix version snapshot inside this same project folder',
+        }, '+ New Lean Version'),
+        h('button.btn.sm#btnRmxCopyTrack', {
+          type: 'button',
+          disabled: !!state.busy,
+          onclick: copySelectedTrackToCrossClipboard,
+          title: 'Copy the selected track (with plugins, 64-pad sampler zones & clips) to paste into another remix version',
+        }, 'Copy Selected Track'),
+        h('button.btn.sm#btnRmxPasteTrack', {
+          type: 'button',
+          disabled: !!state.busy || !cb,
+          onclick: pasteFromCrossClipboard,
+          title: cb ? ('Paste ' + (cb.summary || 'item') + ' into this remix version') : 'Copy a track or clip first',
+        }, cb ? ('Paste: ' + String(cb.summary || 'Item').slice(0, 26)) : 'Paste Here')));
+  }
+
   function renderHistoryCard() {
     return h('div.rmx-card#rmxHistoryCard', null,
       h('div.rmx-card-head', null,
@@ -1776,6 +1971,8 @@
             type: 'button',
             onclick: () => HX.setView && HX.setView('session'),
           }, 'Session View'))),
+
+      renderVersionSwitcherCard(),
 
       // Two-column studio body
       h('div.rmx-grid', null,
@@ -2456,6 +2653,7 @@
     host.dataset.remixMounted = 'custom';
     render();
     loadStatus();
+    loadRemixVersionsAndClipboard();
   }
 
   function unmount() {
@@ -2479,5 +2677,10 @@
     jumpToBarInArrange,
     toggleRemixAB,
     appendMockArrangementAndScenes,
+    loadRemixVersionsAndClipboard,
+    switchToRemixSnapshot,
+    createLeanRemixSnapshot,
+    copySelectedTrackToCrossClipboard,
+    pasteFromCrossClipboard,
   };
 })();

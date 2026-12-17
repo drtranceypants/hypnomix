@@ -5459,6 +5459,12 @@ def handle_get(path, q, token, headers=None):
         g_raw = q.get("genre") if isinstance(q, dict) else None
         g_param = g_raw[0] if isinstance(g_raw, (list, tuple)) and g_raw else (str(g_raw) if g_raw else None)
         return 200, DR.get_remix_status(daw_name=_generative_daw_param(q), genre_id=g_param)
+    if path == "/api/daw/remix/versions":
+        from hypnomix.app import daw_remix_snapshots as DRS
+        return 200, DRS.list_remix_versions(ENGINE.session, engine=ENGINE)
+    if path == "/api/daw/remix/clipboard":
+        from hypnomix.app import daw_remix_snapshots as DRS
+        return 200, DRS.load_clipboard()
     if path == "/api/daw/remix/ai_audio_status":
         from hypnomix.app import daw_remix as DR
         allowed, active_daw = DR.is_generative_allowed(_generative_daw_param(q))
@@ -7605,6 +7611,51 @@ def handle_post(path, body):
             return 200, RS.SESSION.status()
         except Exception as e:
             return 400, {"ok": False, "error": str(e), **RS.SESSION.status()}
+    if path == "/api/daw/audio/auto":
+        # Auto-detect optimal sample rate & dynamic buffer size based on workflow mode
+        # ('recording' vs 'mixing'), active session sample rate, track count, and output device.
+        b = body if isinstance(body, dict) else {}
+        mode = str(b.get("mode") or "auto").strip().lower()
+        cur_dev = {}
+        track_count = 0
+        rec_armed = False
+        master_heavy = False
+        if ENGINE.state == "running" and ENGINE.connected():
+            try:
+                got = ENGINE.call("tools/call", {"name": "audio_get_device", "arguments": {}}, timeout=8) or {}
+                cur_dev = json.loads(_tool_text(got) or "{}") if not got.get("isError") else {}
+            except Exception:
+                cur_dev = {}
+            try:
+                tl = ENGINE.call("tools/call", {"name": "tracks_list", "arguments": {}}, timeout=8) or {}
+                tracks = (json.loads(_tool_text(tl) or "{}") if not tl.get("isError") else {}).get("tracks") or []
+                track_count = len(tracks)
+                rec_armed = any(bool(t.get("recEnabled") or t.get("rec_enabled")) for t in tracks if isinstance(t, dict))
+            except Exception:
+                pass
+        if mode == "auto":
+            mode = "recording" if rec_armed else "mixing"
+        prof = daw_audio.recommend_audio_profile(
+            mode=mode,
+            session_sample_rate=b.get("session_sample_rate") or cur_dev.get("sessionSampleRate"),
+            output_device=str(b.get("output_device") or cur_dev.get("outputDevice") or ""),
+            track_count=int(b.get("track_count") or track_count),
+            master_heavy=bool(b.get("master_heavy") or master_heavy),
+            current_sample_rate=cur_dev.get("sampleRate"),
+        )
+        applied_live = False
+        err_msg = ""
+        if b.get("apply", True) and ENGINE.state == "running" and ENGINE.connected():
+            # Live-swap ONLY buffer_size (never sample_rate mid-session without reload so audio never detunes!)
+            swap_cfg = {"buffer_size": prof["buffer_size"]}
+            if cur_dev.get("outputDevice"):
+                swap_cfg["output_device"] = cur_dev["outputDevice"]
+            if cur_dev.get("inputDevice"):
+                swap_cfg["input_device"] = cur_dev["inputDevice"]
+            if cur_dev.get("sampleRate"):
+                swap_cfg["sample_rate"] = int(cur_dev["sampleRate"])
+            applied_live, err_msg, _ = audio_live_swap(swap_cfg)
+        return 200, {"ok": True, "profile": prof, "applied_live": applied_live, "error": err_msg}
     if path == "/api/daw/audio":
         if not isinstance(body, dict):
             raise ValueError("body must be a JSON object")
@@ -7714,6 +7765,44 @@ def handle_post(path, body):
             return blocked
         from hypnomix.app import daw_remix as DR
         return 200, DR.build_track_fx_transform_plan(payload)
+    if path == "/api/daw/remix/versions/create":
+        from hypnomix.app import daw_remix_snapshots as DRS
+        b = body if isinstance(body, dict) else {}
+        return 200, DRS.create_remix_version(
+            ENGINE,
+            str(b.get("name") or "Remix_Version"),
+            session_path=ENGINE.session,
+            switch_to=bool(b.get("switch_to", True)),
+            prune_other_remix_tracks=bool(b.get("prune_other_remix_tracks", False)),
+            keep_track_ids=b.get("keep_track_ids"),
+        )
+    if path == "/api/daw/remix/versions/switch":
+        from hypnomix.app import daw_remix_snapshots as DRS
+        b = body if isinstance(body, dict) else {}
+        return 200, DRS.switch_remix_version(
+            ENGINE,
+            str(b.get("path") or b.get("name") or ""),
+            session_path=ENGINE.session,
+        )
+    if path == "/api/daw/remix/clipboard/copy":
+        from hypnomix.app import daw_remix_snapshots as DRS
+        b = body if isinstance(body, dict) else {}
+        src_ver = Path(str(ENGINE.session)).stem if ENGINE.session else ""
+        return 200, DRS.copy_from_session(
+            ENGINE,
+            kind=str(b.get("kind") or "track"),
+            track_id=b.get("track_id"),
+            region_id=b.get("region_id"),
+            source_version=str(b.get("source_version") or src_ver),
+        )
+    if path == "/api/daw/remix/clipboard/paste":
+        from hypnomix.app import daw_remix_snapshots as DRS
+        b = body if isinstance(body, dict) else {}
+        return 200, DRS.paste_into_session(
+            ENGINE,
+            target_track_id=b.get("target_track_id"),
+            target_bar=b.get("target_bar"),
+        )
     if path.startswith("/api/daw/groove_drummer/"):
         from hypnomix.app import daw_groove_drummer as DGD
         return DGD.handle_post(path, body, session_ref())

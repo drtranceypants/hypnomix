@@ -3768,6 +3768,11 @@
         return;
       }
       const slipChord = !!(c && c.kind === 'audio' && (e.metaKey || e.ctrlKey) && e.altKey && (zone === 'move' || zone === 'select'));
+      if (e.shiftKey && !mod && !slipChord && (zone === 'move' || zone === 'select') && HX.selectClipRange) {
+        HX.selectClipRange(row.t.id, c.id);
+        A.dirty = true;
+        return;
+      }
       if (mod && !slipChord && zone === 'move' && HX.toggleClipSelection) {
         HX.toggleClipSelection(row.t.id, c.id);
         return;
