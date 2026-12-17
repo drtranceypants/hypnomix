@@ -41,10 +41,15 @@ window.HypnoRack = (function () {
 
     function dbToDeg(db) {
       if (isGR) {
-        // Calibrated Gain Reduction scale: 0 dB rests right (+42°), deflects left to -20 dB (-46°)
+        // Classic VU-style Gain Reduction scale: 0 dB rests right (+45°), deflects left to -20 dB (-46°),
+        // with wide spacing between 0 / -1 / -3 dB so gentle vocal compression is easy to read
         const gr = Math.max(-20, Math.min(0, db));
-        const t = Math.pow((gr + 20) / 20, 1.15);
-        return minDeg + t * (42 - minDeg);
+        const pts = [[-20, -46], [-12, -24], [-6, -2], [-3, 16], [-1, 32], [0, 45]];
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [d0, a0] = pts[i], [d1, a1] = pts[i + 1];
+          if (gr >= d0 && gr <= d1) return a0 + (gr - d0) / (d1 - d0) * (a1 - a0);
+        }
+        return 45;
       }
       // Standard VU scale: -20 -> -46°, 0 -> +18°, +3 -> +46°
       const clamped = Math.max(-20, Math.min(3, db));
