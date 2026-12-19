@@ -314,7 +314,7 @@ var out = {};
         self.assertNotIn("error", o, o.get("error"))
         self.assertIn("Looking at your song", o["loadingText"])
         self.assertTrue(o["simple"])
-        self.assertEqual(o["simpleQuestions"], ["What kind of music is it?", "How polished?", "Listening critic passes"])
+        self.assertEqual(o["simpleQuestions"], ["What kind of music is it?", "How polished?"])
         self.assertIn("Make it release-ready", o["simpleButtons"])
         self.assertTrue(o["genreGuessed"])
         self.assertEqual(o["sp"]["intake"], {"simple": True, "answers": {"genre": "house / dance", "polish": "raw", "critic_rounds": 3}})

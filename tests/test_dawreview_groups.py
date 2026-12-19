@@ -390,11 +390,11 @@ class EndToEndArdourScaling(unittest.TestCase):
         self.assertAlmostEqual(20 * math.log10(harm35), -4.0 * 0.35, places=2)
         self.assertAlmostEqual(20 * math.log10(harm100), -4.0, places=2)
 
-        # 2. Dip on Drums: -6.0 dB * 0.35 = -2.1 dB vs -6.0 dB
+        # 2. Dip on Drums: capped at SPIKE_MAX_DIP (4.0 dB) -> -4.0 dB * 0.35 = -1.4 dB vs -4.0 dB
         dip35 = min(v for _, v in p35.track("Drums").clips[0].envelope)
         dip100 = min(v for _, v in p100.track("Drums").clips[0].envelope)
-        self.assertAlmostEqual(20 * math.log10(dip35), -6.0 * 0.35, places=2)
-        self.assertAlmostEqual(20 * math.log10(dip100), -6.0, places=2)
+        self.assertAlmostEqual(20 * math.log10(dip35), -4.0 * 0.35, places=2)
+        self.assertAlmostEqual(20 * math.log10(dip100), -4.0, places=2)
 
         # 3. Fade on Bass: 0.04 s * 0.35 = 0.014 s vs 0.04 s
         self.assertAlmostEqual(p35.track("Bass").clips[0].fade_in, 0.04 * 0.35, places=4)

@@ -3589,8 +3589,8 @@ button { cursor: default; }
   aspect-ratio: 1 / 1; flex: none;
 }
 .param { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 1px 1px; min-height: min-content; min-width: 0; }
-.param .label { flex-shrink: 0; font-size: clamp(9.5px, calc(var(--fs-2xs) * min(1.04, var(--dev-scale, 1))), 11px); line-height: 1.1; letter-spacing: .01em; white-space: nowrap; max-width: clamp(48px, calc(58px * var(--dev-scale, 1)), 72px); max-height: calc(2.2em + 2px); overflow: hidden; text-overflow: ellipsis; }
-.param .pv { flex-shrink: 0; font: 500 clamp(9.5px, calc(var(--fs-xs) * min(1.04, var(--dev-scale, 1))), 11px)/1.1 var(--mono); color: var(--tx1); white-space: nowrap; max-width: clamp(48px, calc(58px * var(--dev-scale, 1)), 72px); overflow: hidden; text-overflow: ellipsis; }
+.param .label { flex-shrink: 0; font-size: clamp(10.5px, calc(var(--fs-2xs) * min(1.04, var(--dev-scale, 1))), 11px); line-height: 1.1; letter-spacing: .01em; white-space: nowrap; max-width: clamp(48px, calc(58px * var(--dev-scale, 1)), 72px); max-height: calc(2.2em + 2px); overflow: hidden; text-overflow: ellipsis; }
+.param .pv { flex-shrink: 0; font: 500 clamp(10.5px, calc(var(--fs-xs) * min(1.04, var(--dev-scale, 1))), 11px)/1.1 var(--mono); color: var(--tx1); white-space: nowrap; max-width: clamp(48px, calc(58px * var(--dev-scale, 1)), 72px); overflow: hidden; text-overflow: ellipsis; }
 .param .ptog { flex-shrink: 0; padding: 0 6px; min-height: 19px; white-space: nowrap; }
 .mx-grp-fold {
   height: 15px; padding: 0 4px; margin-right: 2px; border: 1px solid var(--line2); border-radius: 3px;

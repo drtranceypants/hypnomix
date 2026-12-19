@@ -2287,7 +2287,7 @@
                   borderRadius: '999px',
                   border: '1px solid ' + (sc.ok ? 'rgba(63,185,80,0.45)' : 'rgba(248,81,73,0.55)'),
                   background: sc.ok ? 'rgba(63,185,80,0.10)' : 'rgba(248,81,73,0.10)',
-                  color: sc.ok ? 'var(--tx)' : 'var(--bad, #f85149)',
+                  color: sc.ok ? 'var(--tx1)' : 'var(--bad, #f85149)',
                 },
               }, sc.label + ': ' + sc.before + ' → ' + sc.after)))
         : null;
@@ -2299,7 +2299,7 @@
         },
       },
         h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
-          h('strong', { style: { color: it.release_ready ? 'var(--ok, #3fb950)' : 'var(--tx)' } }, headlineText),
+          h('strong', { style: { color: it.release_ready ? 'var(--ok, #3fb950)' : 'var(--tx1)' } }, headlineText),
           h('span', { style: { fontSize: '11px', color: 'var(--tx2)' } }, [genreBit, metricBits].filter(Boolean).join(' · ')),
           scorecardRow),
         h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },

@@ -6,11 +6,8 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-_T = tempfile.mkdtemp()
-os.environ.update(HOME=_T, HYPNOMIX_HOME=_T + "/hm", HYPNOMIX_APP_HOME=_T + "/app", HYPNOMIX_DISKCARE="off")
-
-from hypnomix.app import dawreview as DR            # noqa: E402
-from hypnomix.project import ardour_ab as AB        # noqa: E402
+from hypnomix.app import dawreview as DR
+from hypnomix.project import ardour_ab as AB
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
 <Session version="7003" name="Song" sample-rate="48000" id-counter="500">

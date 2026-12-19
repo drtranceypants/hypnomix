@@ -414,7 +414,7 @@ def run_cli(
     elif _argv_bytes(argv) > POSIX_ARGV_BYTES:
         argv, stdin_text, tmp_sys_path = _stdin_invocation(cli_id, exe, prompt, system_prompt)
     proc_env = _child_env(exe, env=env, home=home, platform=platform)
-    tmp_cwd = tempfile.TemporaryDirectory(prefix="hx-cli-")
+    tmp_cwd = tempfile.TemporaryDirectory(prefix="hypnomix-hx-cli-")
 
     own_group = os.name != "nt"
     try:

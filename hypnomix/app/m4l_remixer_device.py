@@ -1,27 +1,46 @@
 #!/usr/bin/env python3
-"""Make the HypnoMix Remixer Max for Live device: Song Remixer & 64-Pad Push 3 Slicer inside Live.
+"""Make the unified HypnoRemix Max for Live device: AI Song Remixer, Critic Ratchet, HypnoMaster & 64-Pad Slicer.
 
   python -m hypnomix.app.m4l_remixer_device                 write into your Live User Library
   python -m hypnomix.app.m4l_remixer_device --out FOLDER    write into a custom folder
 
-Drag "HypnoMix Remixer" (User Library -> Presets -> Audio Effects -> Max Audio Effect -> HypnoMix Remixer)
-onto Master or any track in Ableton Live. Audio passes through bit-transparently (`plugin~` -> `plugout~`), while a
-floating resizable `jweb` window lets you configure genre, Organic Recordings Only, intro/outro fades, breakdown
-style, Remix Layer Blend (0-150%), slice active Live audio clips into a calibrated 64-pad Push 3 Sampler kit, and
-queue the MIDI track + groove clip directly into Live.
+Drag "HypnoRemix" (User Library -> Presets -> Audio Effects -> Max Audio Effect -> HypnoRemix)
+onto Master or any track in Ableton Live. Audio passes through bit-transparently (`plugin~` -> `plugout~`)
+with a direct `sfrecord~ 2` Master tap, a 19-control 720x169 native Max strip (Style, Prompt, Speed,
+Depth, Vocal Balance, Drums/Bass/Pads/Risers toggles, Generate Remix, Mix + Critic Loop, HypnoMaster MP3,
+A/B Remix toggle, VocalTune, Restore Mix, Sync Set, and Open Web Studio), plus a floating `jweb` window
+to `/m4l-remixer` for 64-pad Push 3 slicing and MIDI groove queuing.
 """
 import argparse
+import json
+import shutil
 import sys
 from pathlib import Path
 
 from hypnomix.app import device as D
 
-W, H = 250, 169
+W, H = 720, 169
 WIN_X, WIN_Y, WIN_W, WIN_H = 840, 130, 460, 660
 DEFAULT_PORT = D.DEFAULT_PORT
-DEVICE_NAME = "HypnoMix Remixer"
-AMXD_NAME = "HypnoMix Remixer.amxd"
-JS_NAME = "hypnomix_remixer.js"
+DEVICE_NAME = "HypnoRemix"
+AMXD_NAME = "HypnoRemix.amxd"
+MAXPAT_NAME = "HypnoRemix.maxpat"
+JS_NAME = "hypnoremix_live.js"
+
+ASSETS_DIR = Path(__file__).resolve().parent / "hypnoremix_m4l"
+
+STYLES = [
+    "Organic Indie Folk",
+    "Spacey Trance Drift",
+    "Hypnotic Astral Trance",
+    "Widescreen Cinematic",
+    "Lo-Fi Chill",
+    "Boom-Bap Flip",
+    "House / Deep Electronic",
+    "Custom Mood Prompt",
+]
+SPEEDS = ["Fast (Live)", "Medium (Studio)", "Slow (Deep)"]
+LOUDNESS = ["-14 LUFS (Stream)", "-11 LUFS (Balanced)", "-9 LUFS (Club)"]
 
 
 def app_port():
@@ -32,12 +51,12 @@ def app_port():
 PORT = app_port()
 
 
-JS = r"""// HypnoMix Remixer (jsui strip + js floating-window helper) for Max for Live (strict ES5).
+JS = r"""// HypnoRemix (LOM controller + jsui card backdrop + floating /m4l-remixer helper, strict ES5).
 autowatch = 1;
 immediate = 0;
 var IS_WIN = typeof jsarguments != "undefined" && jsarguments.length > 1 && jsarguments[1] == "window";
 inlets = 1;
-outlets = 2;
+outlets = 3; // 0: JSON / popout / poll_tick, 1: sfrecord~ commands / jweb reload in window, 2: status label
 
 var BASE = "http://127.0.0.1:__PORT__";
 var W = __W__, H = __H__;
@@ -45,6 +64,8 @@ var WIN_W = __WIN_W__, WIN_H = __WIN_H__;
 
 var dead = false;
 var pending = [];
+var mixSnapshot = null;
+var REMIX_PREFIX = "[HypnoRemix] ";
 
 function now() { return new Date().getTime(); }
 
@@ -55,7 +76,7 @@ function abortPending() {
     pending = [];
 }
 
-// ================================================================ floating window helper (js window)
+// ================================================================ floating /m4l-remixer window helper
 var winRect = {left: __WIN_X__, top: __WIN_Y__, width: WIN_W, height: WIN_H};
 var lastJwebSize = {width: WIN_W, height: WIN_H};
 var winSizeTask = null;
@@ -66,7 +87,7 @@ function winApplyFlags(bringFront) {
     outlet(0, "window", "flags", "grow");
     outlet(0, "window", "flags", "nozoom");
     outlet(0, "window", "flags", "close");
-    outlet(0, "title", "HypnoMix Remixer");
+    outlet(0, "title", "HypnoRemix Web Studio");
     outlet(0, "window", "exec");
     if (bringFront) outlet(0, "front");
 }
@@ -142,24 +163,7 @@ function url() {}
 function title() {}
 function anything() {}
 
-// ================================================================ device strip + LiveAPI sync & MIDI kit executor
-var st = {
-    ready: false,
-    lastOk: 0,
-    wasConnected: false,
-    seq: -1,
-    busy: false,
-    busyAt: 0,
-    syncBusy: false,
-    tickCount: 0,
-    lastSnapSig: "",
-    snap: null,
-    flash: "",
-    flashUntil: 0
-};
-var buttons = [];
-var pollTask = null;
-
+// ================================================================ backdrop canvas (when loaded as jsui)
 if (!IS_WIN && typeof mgraphics != "undefined") {
     mgraphics.init();
     mgraphics.relative_coords = 0;
@@ -170,78 +174,74 @@ function redraw() {
     if (!dead && !IS_WIN && typeof mgraphics != "undefined") mgraphics.redraw();
 }
 
-function flash(msg) {
-    st.flash = String(msg || "");
-    st.flashUntil = now() + 4500;
-    redraw();
+function drawCard(x, y, w, h) {
+    mgraphics.set_source_rgba(0.14, 0.16, 0.20, 1.0);
+    mgraphics.rectangle_rounded(x, y, w, h, 6, 6);
+    mgraphics.fill();
+    mgraphics.set_source_rgba(0.24, 0.28, 0.36, 1.0);
+    mgraphics.set_line_width(1);
+    mgraphics.rectangle_rounded(x + 0.5, y + 0.5, w - 1, h - 1, 6, 6);
+    mgraphics.stroke();
+}
+
+function paint() {
+    if (dead || IS_WIN || typeof mgraphics == "undefined") return;
+    mgraphics.set_source_rgba(0.10, 0.11, 0.14, 1.0);
+    mgraphics.rectangle(0, 0, W, H);
+    mgraphics.fill();
+    mgraphics.set_source_rgba(0.96, 0.68, 0.24, 0.9);
+    mgraphics.rectangle(0, 0, W * 0.55, 2);
+    mgraphics.fill();
+    mgraphics.set_source_rgba(0.48, 0.88, 0.65, 0.9);
+    mgraphics.rectangle(W * 0.55, 0, W * 0.45, 2);
+    mgraphics.fill();
+    drawCard(6, 22, 178, 141);
+    drawCard(190, 22, 150, 141);
+    drawCard(346, 22, 134, 141);
+    drawCard(486, 22, 110, 141);
+    drawCard(602, 22, 112, 141);
+}
+
+// ================================================================ LOM helpers + status
+var st = {
+    ready: false,
+    lastOk: 0,
+    wasConnected: false,
+    seq: -1,
+    busy: false,
+    busyAt: 0,
+    syncBusy: false,
+    tickCount: 0,
+    lastSnapSig: "",
+    snap: null
+};
+var pollTask = null;
+
+function postStatus(msg) {
+    if (!dead && !IS_WIN) outlet(2, "set", String(msg));
+}
+
+function sendJson(tag, obj) {
+    outlet(0, tag, JSON.stringify(obj));
 }
 
 function connected() {
     return st.lastOk > 0 && (now() - st.lastOk < 3500);
 }
 
-function scheduleTick() {
-    if (dead || IS_WIN) return;
-    outlet(0, "poll_tick");
+function dbToLiveGain(db) {
+    if (db <= -60.0) return 0.0;
+    if (db >= 6.0) return 1.0;
+    if (db >= 0.0) return 0.85 + (db / 6.0) * 0.15;
+    var lin = Math.pow(10.0, db / 20.0);
+    return Math.max(0.0, Math.min(0.85, 0.85 * Math.pow(lin, 0.35)));
 }
 
-function poll_tick() {
-    tick();
-}
-
-function bang() {
-    if (IS_WIN) { winStart(); return; }
-    st.ready = true;
-    syncLiveSet(true);
-    if (!pollTask) {
-        pollTask = new Task(scheduleTick, this);
-        pollTask.interval = 900;
-    }
-    pollTask.repeat();
-    redraw();
-}
-
-function loadbang() {
-    if (IS_WIN) { winStart(); return; }
-    redraw();
-}
-
-function notifydeleted() {
-    dead = true;
-    if (pollTask) pollTask.cancel();
-    if (winSizeTask) winSizeTask.cancel();
-    abortPending();
-}
-
-function request(method, path, body, done) {
-    if (dead) return;
-    var r = new XMLHttpRequest();
-    pending.push(r);
-    r.open(method, BASE + path);
-    r.onreadystatechange = function () {
-        if (this.readyState != 4) return;
-        var k = pending.indexOf(this);
-        if (k >= 0) pending.splice(k, 1);
-        if (dead) return;
-        var data = null;
-        try { data = JSON.parse(this.responseText); } catch (e) { data = null; }
-        if (data && this.status >= 200 && this.status < 300) {
-            var prev = connected();
-            st.lastOk = now();
-            if (!prev && !st.wasConnected) {
-                st.wasConnected = true;
-                outlet(1, "reload", BASE + "/m4l-remixer");
-            }
-            st.wasConnected = true;
-        }
-        if (done) done(data, this.status);
-    };
-    if (body !== null && body !== undefined) {
-        r.setRequestHeader("Content-Type", "application/json");
-        r.send(JSON.stringify(body));
-    } else {
-        r.send();
-    }
+function liveGainToDb(val) {
+    if (val <= 0.0001) return -70.0;
+    if (val >= 0.85) return ((val - 0.85) / 0.15) * 6.0;
+    var ratio = Math.max(0.0001, val / 0.85);
+    return 20.0 * Math.log(Math.pow(ratio, 1.0 / 0.35)) / Math.LN10;
 }
 
 function nameOf(api) {
@@ -320,6 +320,358 @@ function collectAudioClips(trackPath, trackName) {
         }
     } catch (e) { }
     return clips;
+}
+
+function getTracksSummary() {
+    var song = new LiveAPI("live_set");
+    var trackIds = song.get("tracks");
+    var tracks = [];
+    for (var i = 0; i < trackIds.length; i += 2) {
+        var tid = trackIds[i + 1];
+        var idx = i / 2;
+        var tr = new LiveAPI("live_set tracks " + idx);
+        var vol = new LiveAPI("live_set tracks " + idx + " mixer_device volume");
+        var pan = new LiveAPI("live_set tracks " + idx + " mixer_device panning");
+        var name = String(tr.get("name"));
+        var volVal = Number(vol.get("value"));
+        tracks.push({
+            index: idx,
+            id: tid,
+            name: name,
+            is_remix: name.indexOf(REMIX_PREFIX) === 0,
+            is_foldable: Number(tr.get("is_foldable")) === 1,
+            mute: Number(tr.get("mute")) === 1,
+            solo: Number(tr.get("solo")) === 1,
+            volume_norm: volVal,
+            volume_db: Math.round(liveGainToDb(volVal) * 10) / 10,
+            pan: Math.round(Number(pan.get("value")) * 100) / 100
+        });
+    }
+    return {
+        tempo: Number(song.get("tempo")),
+        signature_numerator: Number(song.get("signature_numerator")),
+        signature_denominator: Number(song.get("signature_denominator")),
+        song_length_beats: Number(song.get("song_length")),
+        loop_start_beats: Number(song.get("loop_start")),
+        loop_length_beats: Number(song.get("loop_length")),
+        current_time_beats: Number(song.get("current_song_time")),
+        tracks: tracks
+    };
+}
+
+function inspect_set() {
+    try {
+        var info = getTracksSummary();
+        sendJson("set_info", info);
+        postStatus("Connected (" + Math.round(info.tempo) + " BPM, " + info.tracks.length + " tracks)");
+    } catch (e) {
+        sendJson("error", {op: "inspect_set", message: String(e)});
+        postStatus("LOM error: " + String(e));
+    }
+}
+
+function snapshot_mix() {
+    try {
+        mixSnapshot = getTracksSummary().tracks;
+        sendJson("snapshot_saved", {count: mixSnapshot.length});
+        postStatus("Saved mix snapshot (" + mixSnapshot.length + " tracks)");
+    } catch (e) {
+        sendJson("error", {op: "snapshot_mix", message: String(e)});
+    }
+}
+
+function restore_mix() {
+    if (!mixSnapshot) {
+        postStatus("No mix snapshot saved yet");
+        return;
+    }
+    try {
+        var restored = 0;
+        for (var i = 0; i < mixSnapshot.length; i++) {
+            var item = mixSnapshot[i];
+            var tr = new LiveAPI("live_set tracks " + item.index);
+            if (!tr || !tr.id) continue;
+            tr.set("mute", item.mute ? 1 : 0);
+            var vol = new LiveAPI("live_set tracks " + item.index + " mixer_device volume");
+            var pan = new LiveAPI("live_set tracks " + item.index + " mixer_device panning");
+            vol.set("value", item.volume_norm);
+            pan.set("value", item.pan);
+            restored++;
+        }
+        sendJson("mix_restored", {count: restored});
+        postStatus("Restored original mix (" + restored + " tracks)");
+    } catch (e) {
+        sendJson("error", {op: "restore_mix", message: String(e)});
+        postStatus("Restore failed: " + String(e));
+    }
+}
+
+function toggle_ab(enableRemix) {
+    try {
+        var info = getTracksSummary();
+        var mutedCount = 0;
+        var muteVal = Number(enableRemix) ? 0 : 1;
+        for (var i = 0; i < info.tracks.length; i++) {
+            if (info.tracks[i].is_remix) {
+                var tr = new LiveAPI("live_set tracks " + info.tracks[i].index);
+                tr.set("mute", muteVal);
+                mutedCount++;
+            }
+        }
+        postStatus(Number(enableRemix) ? ("A/B: Remix ON (" + mutedCount + " layers)") : ("A/B: Original Mix (" + mutedCount + " layers muted)"));
+    } catch (e) {
+        postStatus("A/B error: " + String(e));
+    }
+}
+
+function add_remix_tracks(jsonStr) {
+    try {
+        var payload = JSON.parse(jsonStr);
+        var layers = payload.layers || [];
+        var midiClips = payload.midi_clips || [];
+        var song = new LiveAPI("live_set");
+        var added = [];
+
+        if (!mixSnapshot) {
+            mixSnapshot = getTracksSummary().tracks;
+        }
+
+        for (var i = 0; i < layers.length; i++) {
+            var layer = layers[i];
+            var desiredName = REMIX_PREFIX + String(layer.name || ("Layer " + (i + 1)));
+            song.call("create_audio_track", -1);
+            var curIds = song.get("tracks");
+            var newIdx = (curIds.length / 2) - 1;
+            var tr = new LiveAPI("live_set tracks " + newIdx);
+            tr.set("name", desiredName);
+
+            if (typeof layer.gain_db === "number") {
+                var vol = new LiveAPI("live_set tracks " + newIdx + " mixer_device volume");
+                vol.set("value", dbToLiveGain(layer.gain_db));
+            }
+            if (typeof layer.pan === "number") {
+                var pan = new LiveAPI("live_set tracks " + newIdx + " mixer_device panning");
+                pan.set("value", Math.max(-1.0, Math.min(1.0, layer.pan)));
+            }
+
+            var placedMode = "track_only";
+            if (layer.wav_path) {
+                var startBeats = typeof layer.start_beats === "number" ? layer.start_beats : 0.0;
+                try {
+                    tr.call("create_audio_clip", String(layer.wav_path), startBeats);
+                    placedMode = "arrangement";
+                } catch (arrErr) {
+                    try {
+                        var slot = new LiveAPI("live_set tracks " + newIdx + " clip_slots 0");
+                        slot.call("create_clip", String(layer.wav_path));
+                        placedMode = "session_fallback";
+                    } catch (sessErr) {
+                        placedMode = "manual_drop_needed";
+                    }
+                }
+            }
+            added.push({index: newIdx, name: desiredName, kind: "audio", placed: placedMode});
+        }
+
+        for (var m = 0; m < midiClips.length; m++) {
+            var mc = midiClips[m];
+            var midiName = String(mc.track_name || (REMIX_PREFIX + (mc.name || ("64-Pad Kit " + (m + 1)))));
+            if (midiName.indexOf(REMIX_PREFIX) !== 0) {
+                midiName = REMIX_PREFIX + midiName;
+            }
+            song.call("create_midi_track", -1);
+            var curMidiIds = song.get("tracks");
+            var midiIdx = (curMidiIds.length / 2) - 1;
+            var mtr = new LiveAPI("live_set tracks " + midiIdx);
+            mtr.set("name", midiName);
+
+            var mStart = typeof mc.start_beats === "number" ? mc.start_beats : 0.0;
+            var mLen = typeof mc.length_beats === "number" ? mc.length_beats : 16.0;
+            var mPlaced = "track_only";
+            var clipApi = null;
+
+            try {
+                mtr.call("create_midi_clip", mStart, mLen);
+                var arrClips = mtr.get("arrangement_clips");
+                if (arrClips && arrClips.length >= 2) {
+                    var clipId = arrClips[arrClips.length - 1];
+                    clipApi = new LiveAPI("id " + clipId);
+                }
+                mPlaced = "arrangement_midi";
+            } catch (mArrErr) {
+                try {
+                    var mSlot = new LiveAPI("live_set tracks " + midiIdx + " clip_slots 0");
+                    mSlot.call("create_clip", mLen);
+                    clipApi = new LiveAPI("live_set tracks " + midiIdx + " clip_slots 0 clip");
+                    mPlaced = "session_midi_fallback";
+                } catch (mSessErr) {
+                    mPlaced = "midi_track_only";
+                }
+            }
+
+            var notesAdded = 0;
+            if (clipApi && mc.notes && mc.notes.length) {
+                var formatted = [];
+                for (var k = 0; k < mc.notes.length; k++) {
+                    var nt = mc.notes[k];
+                    formatted.push({
+                        pitch: Math.max(0, Math.min(127, Number(nt.pitch || 36))),
+                        start_time: Number(nt.start_time || 0.0),
+                        duration: Math.max(0.05, Number(nt.duration || 0.25)),
+                        velocity: Math.max(1, Math.min(127, Number(nt.velocity || 100))),
+                        mute: Boolean(nt.mute)
+                    });
+                }
+                try {
+                    clipApi.call("add_new_notes", {notes: formatted});
+                    notesAdded = formatted.length;
+                } catch (noteErr) {
+                    try {
+                        clipApi.call("add_new_notes", JSON.stringify({notes: formatted}));
+                        notesAdded = formatted.length;
+                    } catch (_ignore) {}
+                }
+            }
+            added.push({
+                index: midiIdx,
+                name: midiName,
+                kind: "midi",
+                placed: mPlaced,
+                notes_added: notesAdded,
+                kit_json: mc.kit_json || null
+            });
+        }
+
+        sendJson("tracks_added", {added: added});
+        postStatus("Added " + added.length + " HypnoRemix tracks");
+    } catch (e) {
+        sendJson("error", {op: "add_remix_tracks", message: String(e)});
+        postStatus("Add tracks error: " + String(e));
+    }
+}
+
+function apply_mix_moves(jsonStr) {
+    try {
+        var payload = JSON.parse(jsonStr);
+        var moves = payload.moves || [];
+        var applied = [];
+        if (!mixSnapshot) {
+            mixSnapshot = getTracksSummary().tracks;
+        }
+        for (var i = 0; i < moves.length; i++) {
+            var mv = moves[i];
+            var idx = Number(mv.track_index);
+            if (isNaN(idx) || idx < 0) continue;
+            var vol = new LiveAPI("live_set tracks " + idx + " mixer_device volume");
+            var curDb = liveGainToDb(Number(vol.get("value")));
+            var delta = Math.max(-3.0, Math.min(3.0, Number(mv.delta_db || 0)));
+            var nextDb = Math.max(-48.0, Math.min(4.0, curDb + delta));
+            vol.set("value", dbToLiveGain(nextDb));
+            if (typeof mv.pan === "number") {
+                var pan = new LiveAPI("live_set tracks " + idx + " mixer_device panning");
+                pan.set("value", Math.max(-1.0, Math.min(1.0, mv.pan)));
+            }
+            applied.push({track_index: idx, prev_db: Math.round(curDb * 10) / 10, next_db: Math.round(nextDb * 10) / 10});
+        }
+        sendJson("mix_moves_applied", {applied: applied});
+        postStatus("Applied " + applied.length + " critic mix moves");
+    } catch (e) {
+        sendJson("error", {op: "apply_mix_moves", message: String(e)});
+        postStatus("Mix move error: " + String(e));
+    }
+}
+
+function start_capture(wavPath, startBeats) {
+    try {
+        var song = new LiveAPI("live_set");
+        song.call("stop_playing");
+        if (typeof startBeats === "number" && startBeats >= 0) {
+            song.set("current_song_time", startBeats);
+        }
+        outlet(1, "open", String(wavPath));
+        outlet(1, 1);
+        song.call("start_playing");
+        postStatus("Capturing live Master audio...");
+    } catch (e) {
+        sendJson("error", {op: "start_capture", message: String(e)});
+    }
+}
+
+function stop_capture() {
+    try {
+        var song = new LiveAPI("live_set");
+        song.call("stop_playing");
+        outlet(1, 0);
+        sendJson("capture_done", {ok: true});
+        postStatus("Capture complete - analyzing...");
+    } catch (e) {
+        sendJson("error", {op: "stop_capture", message: String(e)});
+    }
+}
+
+function open_web_studio() {
+    outlet(0, "popout");
+    postStatus("Opened Web Studio (/m4l-remixer)");
+}
+
+// ================================================================ /m4l-remixer 64-pad poller & executor
+function scheduleTick() {
+    if (dead || IS_WIN) return;
+    outlet(0, "poll_tick");
+}
+
+function poll_tick() {
+    tick();
+}
+
+function bang() {
+    if (IS_WIN) { winStart(); return; }
+    st.ready = true;
+    syncLiveSet(true);
+    if (!pollTask) {
+        pollTask = new Task(scheduleTick, this);
+        pollTask.interval = 900;
+    }
+    pollTask.repeat();
+    redraw();
+}
+
+function loadbang() {
+    if (IS_WIN) { winStart(); return; }
+    redraw();
+}
+
+function notifydeleted() {
+    dead = true;
+    if (pollTask) pollTask.cancel();
+    if (winSizeTask) winSizeTask.cancel();
+    abortPending();
+}
+
+function request(method, path, body, done) {
+    if (dead) return;
+    var r = new XMLHttpRequest();
+    pending.push(r);
+    r.open(method, BASE + path);
+    r.onreadystatechange = function () {
+        if (this.readyState != 4) return;
+        var k = pending.indexOf(this);
+        if (k >= 0) pending.splice(k, 1);
+        if (dead) return;
+        var data = null;
+        try { data = JSON.parse(this.responseText); } catch (e) { data = null; }
+        if (data && this.status >= 200 && this.status < 300) {
+            st.lastOk = now();
+            st.wasConnected = true;
+        }
+        if (done) done(data, this.status);
+    };
+    if (body !== null && body !== undefined) {
+        r.setRequestHeader("Content-Type", "application/json");
+        r.send(JSON.stringify(body));
+    } else {
+        r.send();
+    }
 }
 
 function readLiveSet() {
@@ -401,8 +753,7 @@ function syncLiveSet(force) {
     st.syncBusy = true;
     request("POST", "/api/m4l/context", snap, function (d) {
         st.syncBusy = false;
-        if (force && d && d.ok) flash("Synced " + snap.audio_clips.length + " audio clips");
-        redraw();
+        if (force && d && d.ok) postStatus("Synced " + snap.audio_clips.length + " audio clips");
     });
 }
 
@@ -537,7 +888,7 @@ function execCmd(c) {
         ok = false;
         detail = String(e);
     }
-    flash(ok ? detail : "Error: " + detail);
+    postStatus(ok ? detail : ("Error: " + detail));
     if (c.id !== undefined) {
         request("POST", "/api/m4l/ack", {id: c.id, ok: ok, detail: detail}, null);
     }
@@ -552,7 +903,7 @@ function tick() {
         st.busyAt = now();
         request("GET", "/api/m4l/poll?role=remixer&since=" + st.seq, null, function (d) {
             st.busy = false;
-            if (!d) { redraw(); return; }
+            if (!d) return;
             var first = st.seq < 0;
             var ranCmd = false;
             if (typeof d.seq == "number" && first) {
@@ -570,128 +921,17 @@ function tick() {
                 st.seq = d.seq;
             }
             if (ranCmd || d.need_sync) syncLiveSet(true);
-            redraw();
         });
     }
     if (st.ready && (st.tickCount % 7 === 0)) {
         syncLiveSet(false);
     }
 }
-
-// ---------------------------------------------------------------- drawing (250 x 169 strip)
-function clipText(str, maxW, size) {
-    mgraphics.set_font_size(size);
-    var s = String(str || "");
-    while (s.length > 1 && mgraphics.text_measure(s)[0] > maxW) s = s.slice(0, -2) + "…";
-    return s;
-}
-
-function drawText(str, x, y, rgba, size, bold) {
-    mgraphics.select_font_face(bold ? "Arial Bold" : "Arial");
-    mgraphics.set_font_size(size);
-    mgraphics.set_source_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
-    mgraphics.move_to(x, y);
-    mgraphics.show_text(String(str));
-}
-
-function drawButton(label, x, y, w, h, bg, border, fg, act) {
-    mgraphics.set_source_rgba(bg[0], bg[1], bg[2], bg[3]);
-    mgraphics.rectangle_rounded(x, y, w, h, 5, 5);
-    mgraphics.fill();
-    if (border) {
-        mgraphics.set_source_rgba(border[0], border[1], border[2], border[3]);
-        mgraphics.set_line_width(1);
-        mgraphics.rectangle_rounded(x + 0.5, y + 0.5, w - 1, h - 1, 5, 5);
-        mgraphics.stroke();
-    }
-    mgraphics.select_font_face("Arial Bold");
-    mgraphics.set_font_size(10);
-    var tw = mgraphics.text_measure(label)[0];
-    drawText(label, x + Math.max(4, (w - tw) / 2), y + 14, fg, 10, true);
-    buttons.push({x: x, y: y, w: w, h: h, act: act});
-}
-
-function paint() {
-    if (dead || IS_WIN) return;
-    buttons = [];
-    mgraphics.set_source_rgba(0.094, 0.090, 0.082, 1);
-    mgraphics.rectangle(0, 0, W, H);
-    mgraphics.fill();
-
-    mgraphics.set_source_rgba(0.878, 0.537, 0.365, 0.9);
-    mgraphics.rectangle(0, 0, W * 0.55, 2);
-    mgraphics.fill();
-    mgraphics.set_source_rgba(0.486, 0.749, 0.557, 0.9);
-    mgraphics.rectangle(W * 0.55, 0, W * 0.45, 2);
-    mgraphics.fill();
-
-    var ink = [0.933, 0.902, 0.855, 1];
-    var mute = [0.604, 0.569, 0.525, 1];
-    var amber = [0.878, 0.537, 0.365, 1];
-    var okCol = [0.486, 0.749, 0.557, 1];
-    var isConn = connected();
-
-    drawText("REMIXER + 64-PAD", 10, 17, ink, 10.5, true);
-
-    mgraphics.set_source_rgba(isConn ? okCol[0] : amber[0], isConn ? okCol[1] : amber[1], isConn ? okCol[2] : amber[2], 1);
-    mgraphics.arc(14, 30, 3.5, 0, Math.PI * 2);
-    mgraphics.fill();
-    drawText(isConn ? "Connected · Live 12" : "Start HypnoMix App", 22, 34, isConn ? okCol : amber, 9.5, false);
-
-    mgraphics.set_source_rgba(0.125, 0.118, 0.110, 1);
-    mgraphics.rectangle_rounded(8, 43, W - 16, 58, 6, 6);
-    mgraphics.fill();
-    mgraphics.set_source_rgba(0.20, 0.18, 0.16, 1);
-    mgraphics.set_line_width(1);
-    mgraphics.rectangle_rounded(8.5, 43.5, W - 17, 57, 6, 6);
-    mgraphics.stroke();
-
-    var sn = st.snap;
-    if (sn) {
-        var topLine = sn.tempo.toFixed(1) + " BPM · " + sn.audio_clips.length + " audio clips";
-        drawText(clipText(topLine, W - 30, 10), 15, 60, ink, 10, true);
-        drawText(clipText("Push 3 64-Pad Slicer (Notes 36–99)", W - 30, 9.5), 15, 76, mute, 9.5, false);
-        var subLine = (now() < st.flashUntil && st.flash) ? st.flash : (isConn ? "Active-p85 kit builder ready" : "Run hypnomix app to connect");
-        drawText(clipText(subLine, W - 30, 9), 15, 92, (now() < st.flashUntil && st.flash) ? okCol : amber, 9, false);
-    } else {
-        drawText("Reading Live Set…", 15, 62, ink, 10, true);
-        drawText("Drop on Master or any track", 15, 78, mute, 9.5, false);
-        if (now() < st.flashUntil && st.flash) drawText(clipText(st.flash, W - 30, 9), 15, 92, okCol, 9, false);
-    }
-
-    drawButton("Pop Out Remixer", 8, 109, W - 16, 22, [0.44, 0.25, 0.17, 1], amber, [0.99, 0.96, 0.92, 1], "popout");
-    var bw = Math.floor((W - 22) / 2);
-    drawButton("Sync Live Clips", 8, 137, bw, 22, [0.18, 0.16, 0.14, 1], okCol, ink, "sync");
-    drawButton("Open Full App", 8 + bw + 6, 137, W - 16 - bw - 6, 22, [0.16, 0.15, 0.14, 1], [0.27, 0.24, 0.21, 1], ink, "app");
-}
-
-function onclick(x, y) {
-    if (dead || IS_WIN) return;
-    for (var i = 0; i < buttons.length; i++) {
-        var b = buttons[i];
-        if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
-            act(b.act);
-            return;
-        }
-    }
-}
-
-function act(a) {
-    if (a == "popout") {
-        outlet(0, "popout");
-        outlet(1, "front");
-        flash("Opened Remixer window");
-    } else if (a == "sync") {
-        syncLiveSet(true);
-    } else if (a == "app") {
-        max.launchbrowser(BASE + "/");
-    }
-}
 """
 
 
 def render_js(port=None):
-    """Render `hypnomix_remixer.js` with the active local app port and geometry."""
+    """Render `hypnoremix_live.js` with the active local app port and geometry."""
     p = app_port() if port is None else int(port)
     return (
         JS.replace("__PORT__", str(p))
@@ -705,89 +945,264 @@ def render_js(port=None):
 
 
 def build_patch(patch, port=None):
-    """Transform a blank Max Audio Effect patcher dict into HypnoMix Remixer."""
-    p = patch["patcher"]
+    """Transform a blank Max Audio Effect patcher dict into the unified HypnoRemix 720x169 device."""
     use_port = app_port() if port is None else int(port)
     url = f"http://127.0.0.1:{use_port}/m4l-remixer"
+    p = patch["patcher"]
 
-    def box(bid, text, rect, nin, outs, **kw):
-        return {
-            "box": dict(
-                {
-                    "id": bid,
-                    "maxclass": "newobj",
-                    "numinlets": nin,
-                    "numoutlets": len(outs),
-                    "outlettype": outs,
-                    "patching_rect": rect,
-                    "text": text,
-                },
-                **kw,
-            )
+    boxes, lines = [], []
+    counter = [0]
+    cur = {"sec": "ui", "i": 0}
+    sec_y = {"ui": 20, "audio": 420, "ctrl": 600, "lom": 820, "node": 1020}
+
+    def section(name):
+        cur["sec"], cur["i"] = name, 0
+
+    def pos():
+        i = cur["i"]
+        cur["i"] += 1
+        return [20 + (i % 8) * 140, sec_y[cur["sec"]] + (i // 8) * 36, 130, 22]
+
+    def next_id():
+        counter[0] += 1
+        return f"obj-{counter[0]}"
+
+    def src_tuple(x):
+        return x if isinstance(x, tuple) else (x, 0)
+
+    def conn(src, dst, di=0):
+        s = src_tuple(src)
+        lines.append({"patchline": {"destination": [dst, di], "source": [s[0], s[1]]}})
+
+    def box(d):
+        bid = next_id()
+        item = dict(d, id=bid)
+        boxes.append({"box": item})
+        return bid
+
+    def obj(text, *ins, nin=2, nout=1, ot=None, cls="newobj", **kw):
+        d = {
+            "maxclass": cls,
+            "numinlets": nin,
+            "numoutlets": nout,
+            "outlettype": ot if ot is not None else ([""] * nout),
+            "patching_rect": pos(),
+            "text": text,
         }
+        d.update(kw)
+        bid = box(d)
+        for k, s in enumerate(ins):
+            if s is not None:
+                conn(s, bid, k)
+        return bid
 
-    def line(a, ao, b, bi=0):
-        return {"patchline": {"source": [a, ao], "destination": [b, bi]}}
+    def msg(text, *ins):
+        return obj(text, *ins, nin=2, nout=1, cls="message")
 
-    keep = [
-        b
-        for b in p["boxes"]
-        if b["box"].get("text") in ("plugin~", "plugout~", "Device vertical limit")
-    ]
-    keep.append(
-        box("obj-20", "live.thisdevice", [160.0, 34.0, 83.0, 22.0], 1, ["bang", "int", "int"])
-    )
-    keep.append(
-        {
-            "box": {
-                "id": "obj-21",
-                "maxclass": "jsui",
-                "filename": JS_NAME,
-                "border": 0,
-                "numinlets": 1,
-                "numoutlets": 2,
-                "outlettype": ["", ""],
-                "parameter_enable": 0,
-                "patching_rect": [160.0, 70.0, float(W), float(H)],
-                "presentation": 1,
-                "presentation_rect": [0.0, 0.0, float(W), float(H)],
-            }
-        }
-    )
+    def label(text, x, y, w, h=15, size=10.0, bold=False, color=None, just=0):
+        return box({
+            "maxclass": "comment",
+            "numinlets": 1,
+            "numoutlets": 0,
+            "outlettype": [],
+            "patching_rect": pos(),
+            "presentation": 1,
+            "presentation_rect": [x, y, w, h],
+            "text": text,
+            "fontsize": size,
+            "fontface": 1 if bold else 0,
+            "textjustification": just,
+            "textcolor": color or [0.85, 0.88, 0.94, 1.0],
+        })
 
-    toggle = {
-        "box": {
-            "id": "obj-22",
+    def live_menu(varname, longname, items, init, x, y, w, h=18):
+        return box({
+            "maxclass": "live.menu",
+            "numinlets": 1,
+            "numoutlets": 3,
+            "outlettype": ["", "", "float"],
+            "patching_rect": pos(),
+            "presentation": 1,
+            "presentation_rect": [x, y, w, h],
+            "parameter_enable": 1,
+            "varname": varname,
+            "saved_attribute_attributes": {
+                "valueof": {
+                    "parameter_enum": items,
+                    "parameter_initial": [init],
+                    "parameter_initial_enable": 1,
+                    "parameter_longname": longname,
+                    "parameter_mmax": len(items) - 1,
+                    "parameter_shortname": varname,
+                    "parameter_type": 2,
+                }
+            },
+        })
+
+    def live_dial(varname, longname, lo, hi, init, x, y, w=54, h=48, unit=5):
+        return box({
+            "maxclass": "live.dial",
+            "numinlets": 1,
+            "numoutlets": 2,
+            "outlettype": ["", "float"],
+            "patching_rect": pos(),
+            "presentation": 1,
+            "presentation_rect": [x, y, w, h],
+            "parameter_enable": 1,
+            "varname": varname,
+            "saved_attribute_attributes": {
+                "valueof": {
+                    "parameter_initial": [init],
+                    "parameter_initial_enable": 1,
+                    "parameter_longname": longname,
+                    "parameter_mmax": hi,
+                    "parameter_mmin": lo,
+                    "parameter_shortname": varname,
+                    "parameter_type": 0,
+                    "parameter_unitstyle": unit,
+                }
+            },
+        })
+
+    def live_toggle(varname, longname, text_off, text_on, init, x, y, w, h=18, mode=1, active_bg=None):
+        d = {
             "maxclass": "live.text",
-            "mode": 1,
-            "text": "Float Panel",
-            "texton": "Float Panel",
-            "fontsize": 9.0,
             "numinlets": 1,
             "numoutlets": 2,
             "outlettype": ["", ""],
-            "parameter_enable": 1,
-            "patching_rect": [520.0, 34.0, 66.0, 15.0],
+            "patching_rect": pos(),
             "presentation": 1,
-            "presentation_rect": [float(W - 70), 4.0, 66.0, 15.0],
+            "presentation_rect": [x, y, w, h],
+            "parameter_enable": 1,
+            "mode": mode,
+            "text": text_off,
+            "texton": text_on,
+            "fontsize": 9.5,
+            "varname": varname,
             "saved_attribute_attributes": {
                 "valueof": {
-                    "parameter_enum": ["off", "on"],
-                    "parameter_longname": "Float Remixer",
-                    "parameter_shortname": "Float Remixer",
-                    "parameter_type": 2,
-                    "parameter_mmax": 1,
+                    "parameter_enum": [text_off, text_on],
+                    "parameter_initial": [init],
                     "parameter_initial_enable": 1,
-                    "parameter_initial": [1],
+                    "parameter_longname": longname,
+                    "parameter_mmax": 1,
+                    "parameter_shortname": varname,
+                    "parameter_type": 2,
                 }
             },
-            "varname": "Float Remixer",
         }
-    }
+        if active_bg:
+            d["activebgcolor"] = active_bg
+            d["activebgoncolor"] = active_bg
+        return box(d)
 
-    sub = {
+    def live_numbox(varname, longname, lo, hi, init, x, y, w=44, h=18):
+        return box({
+            "maxclass": "live.numbox",
+            "numinlets": 1,
+            "numoutlets": 2,
+            "outlettype": ["", "float"],
+            "patching_rect": pos(),
+            "presentation": 1,
+            "presentation_rect": [x, y, w, h],
+            "parameter_enable": 1,
+            "varname": varname,
+            "saved_attribute_attributes": {
+                "valueof": {
+                    "parameter_initial": [init],
+                    "parameter_initial_enable": 1,
+                    "parameter_longname": longname,
+                    "parameter_mmax": hi,
+                    "parameter_mmin": lo,
+                    "parameter_shortname": varname,
+                    "parameter_type": 1,
+                    "parameter_unitstyle": 0,
+                }
+            },
+        })
+
+    # --- UI Presentation (720 x 169, zero overlaps among non-jsui widgets) ---
+    section("ui")
+    box({
+        "maxclass": "jsui",
+        "filename": JS_NAME,
+        "border": 0,
+        "numinlets": 1,
+        "numoutlets": 3,
+        "outlettype": ["", "", ""],
+        "parameter_enable": 0,
+        "patching_rect": pos(),
+        "presentation": 1,
+        "presentation_rect": [0.0, 0.0, float(W), float(H)],
+    })
+    hdr_col = [0.96, 0.68, 0.24, 1.0]
+    label("HYPNOREMIX  ·  AI Remix, Critic Ratchet, HypnoMaster & 64-Pad", 10, 4, 402, 15, size=10.5, bold=True, color=hdr_col)
+    b_web = live_toggle("OpenWebStudio", "Open Web Studio (64-Pad)", "Open Web Studio", "Open Web Studio", 0, 418, 3, 128, 16, mode=0, active_bg=[0.30, 0.48, 0.78, 1.0])
+    bridge_lbl = label("Bridge: Starting...", 554, 4, 156, 15, size=9.5, bold=True, color=[0.48, 0.88, 0.65, 1.0], just=2)
+
+    # Column 1: STYLE & VIBE (x=6..184)
+    label("STYLE & MOOD VIBE", 12, 26, 166, 14, size=9.0, bold=True, color=hdr_col)
+    c_style = live_menu("Style", "Remix Style Preset", STYLES, 0, 12, 43, 166, 18)
+    label("Reference / Mood Prompt", 12, 64, 166, 14, size=8.5, color=[0.70, 0.75, 0.84, 1.0])
+    c_prompt = box({
+        "maxclass": "textedit",
+        "numinlets": 1,
+        "numoutlets": 4,
+        "outlettype": ["", "int", "", ""],
+        "patching_rect": pos(),
+        "presentation": 1,
+        "presentation_rect": [12, 80, 166, 36],
+        "fontsize": 9.5,
+        "text": "Warm felt piano + shimmer pads",
+        "bgcolor": [0.09, 0.10, 0.13, 1.0],
+        "textcolor": [0.92, 0.94, 0.98, 1.0],
+        "bordercolor": [0.28, 0.33, 0.42, 1.0],
+        "keymode": 1,
+    })
+    label("Speed Tier", 12, 120, 74, 14, size=8.5, color=[0.70, 0.75, 0.84, 1.0])
+    c_speed = live_menu("Speed", "Remix Speed Tier", SPEEDS, 1, 12, 136, 166, 18)
+
+    # Column 2: REMIX LAYERS (x=190..340)
+    label("REMIX LAYERS", 196, 26, 138, 14, size=9.0, bold=True, color=hdr_col)
+    c_depth = live_dial("Depth", "Remix Depth", 0, 100, 55, 200, 44, 54, 48, unit=5)
+    c_vox = live_dial("VocalBal", "Vocal Balance", -6, 6, 0, 272, 44, 56, 48, unit=4)
+    c_drums = live_toggle("Drums", "Add Companion Drums", "Drums", "Drums", 1, 198, 104, 64, 22)
+    c_bass = live_toggle("Bass", "Add Companion Bass", "Bass", "Bass", 1, 268, 104, 64, 22)
+    c_pads = live_toggle("Pads", "Add Pads and Arp", "Pads/Arp", "Pads/Arp", 1, 198, 132, 64, 22)
+    c_risers = live_toggle("Risers", "Add Risers and FX", "Risers/FX", "Risers/FX", 1, 268, 132, 64, 22)
+
+    # Column 3: REMIX & MIX (x=346..480)
+    label("REMIX & MIX", 352, 26, 122, 14, size=9.0, bold=True, color=hdr_col)
+    b_gen = live_toggle("Generate", "Generate Remix Tracks", "Generate Remix", "Generate Remix", 0, 354, 46, 118, 24, mode=0, active_bg=[0.90, 0.56, 0.16, 1.0])
+    b_ratch = live_toggle("Ratchet", "Run Critic Mix Ratchet", "Mix + Critic Loop", "Mix + Critic Loop", 0, 354, 76, 118, 24, mode=0, active_bg=[0.22, 0.62, 0.86, 1.0])
+    b_mast = live_toggle("Master", "Run HypnoMaster Export", "HypnoMaster MP3", "HypnoMaster MP3", 0, 354, 106, 118, 24, mode=0, active_bg=[0.24, 0.72, 0.46, 1.0])
+    c_ab = live_toggle("ABRemix", "A/B Compare Original vs Remix", "A/B: Original", "A/B: Remix ON", 1, 354, 136, 118, 20, mode=1)
+
+    # Column 4: TARGETS (x=486..596)
+    label("TARGETS", 492, 26, 98, 14, size=9.0, bold=True, color=hdr_col)
+    label("Critic Rounds", 492, 44, 98, 14, size=8.5, color=[0.70, 0.75, 0.84, 1.0])
+    c_rounds = live_numbox("Rounds", "Critic Ratchet Rounds", 1, 5, 3, 494, 60, 94, 18)
+    label("Master Target", 492, 82, 98, 14, size=8.5, color=[0.70, 0.75, 0.84, 1.0])
+    c_lufs = live_menu("Loudness", "Master Loudness Target", LOUDNESS, 1, 494, 98, 94, 18)
+    c_tune = live_toggle("VocalTune", "Chord-Safe Vocal Tuning", "Tune: OFF", "Tune: Safe", 1, 494, 120, 94, 18, mode=1)
+    b_rest = live_toggle("RestoreMix", "Restore Original Mix Snapshot", "Restore Mix", "Restore Mix", 0, 494, 141, 94, 16, mode=0)
+
+    # Column 5: CRITIC STATUS (x=602..714)
+    label("CRITIC STATUS", 608, 26, 100, 14, size=9.0, bold=True, color=hdr_col)
+    status_lbl = label("Ready - drop on Master", 608, 44, 100, 42, size=8.5, color=[0.88, 0.91, 0.96, 1.0])
+    score_lbl = label("Score: --/10\nLUFS: --", 608, 90, 100, 34, size=9.0, bold=True, color=[0.52, 0.90, 0.68, 1.0])
+    b_ping = live_toggle("Reconnect", "Reconnect HypnoMix Daemon", "Sync Set", "Sync Set", 0, 608, 134, 100, 22, mode=0)
+
+    # --- Audio path: bit-transparent stereo pass-through + sfrecord~ 2 Master tap ---
+    section("audio")
+    pin = obj("plugin~", nin=2, nout=2, ot=["signal", "signal"])
+    obj("plugout~", (pin, 0), (pin, 1), nin=2, nout=0, ot=[])
+    sfrec = obj("sfrecord~ 2", (pin, 0), (pin, 1), nin=2, nout=1, ot=["signal"])
+
+    # --- Floating Web Studio (/m4l-remixer 64-Pad Slicer) subpatcher ---
+    sub_patcher = {
         "fileversion": 1,
-        "appversion": p.get("appversion", {}),
+        "appversion": p.get("appversion", {"major": 8, "minor": 6, "revision": 2, "architecture": "x64", "modernui": 1}),
         "classnamespace": "box",
         "rect": [float(WIN_X), float(WIN_Y), float(WIN_W), float(WIN_H)],
         "toolbarvisible": 0,
@@ -798,157 +1213,115 @@ def build_patch(patch, port=None):
         "default_fontsize": 12.0,
         "autosave": 0,
         "boxes": [
-            {
-                "box": {
-                    "id": "obj-1",
-                    "varname": "jweb1",
-                    "maxclass": "jweb",
-                    "disablefind": 0,
-                    "rendermode": 0,
-                    "url": url,
-                    "numinlets": 1,
-                    "numoutlets": 1,
-                    "outlettype": [""],
-                    "patching_rect": [0.0, 0.0, float(WIN_W), float(WIN_H)],
-                }
-            },
-            box("obj-2", f"js {JS_NAME} window", [20.0, 690.0, 175.0, 22.0], 1, ["", ""]),
-            box(
-                "obj-3",
-                "thispatcher",
-                [20.0, 760.0, 69.0, 22.0],
-                1,
-                ["", ""],
-                save=["#N", "thispatcher", ";", "#Q", "end", ";"],
-            ),
-            box("obj-4", "loadbang", [210.0, 690.0, 58.0, 22.0], 1, ["bang"]),
-            {
-                "box": {
-                    "id": "obj-5",
-                    "maxclass": "message",
-                    "numinlets": 2,
-                    "numoutlets": 1,
-                    "outlettype": [""],
-                    "patching_rect": [210.0, 725.0, 480.0, 22.0],
-                    "text": (
-                        "window flags float, window flags grow, window flags nozoom, "
-                        'title "HypnoMix Remixer", window exec'
-                    ),
-                }
-            },
-            box("obj-6", "r ---hypnomix_rem_win", [400.0, 690.0, 128.0, 22.0], 0, [""]),
-            box("obj-7", "live.thisdevice", [20.0, 658.0, 83.0, 22.0], 1, ["bang", "int", "int"]),
-            {
-                "box": {
-                    "id": "obj-8",
-                    "maxclass": "inlet",
-                    "comment": "",
-                    "index": 1,
-                    "numinlets": 0,
-                    "numoutlets": 1,
-                    "outlettype": [""],
-                    "patching_rect": [550.0, 690.0, 30.0, 30.0],
-                }
-            },
-            box("obj-9", "deferlow", [112.0, 658.0, 56.0, 22.0], 1, [""]),
+            {"box": {"id": "obj-1", "varname": "jweb1", "maxclass": "jweb", "disablefind": 0, "rendermode": 0, "url": url, "numinlets": 1, "numoutlets": 1, "outlettype": [""], "patching_rect": [0.0, 0.0, float(WIN_W), float(WIN_H)]}},
+            {"box": {"id": "obj-2", "maxclass": "newobj", "numinlets": 1, "numoutlets": 2, "outlettype": ["", ""], "patching_rect": [20.0, 690.0, 175.0, 22.0], "text": f"js {JS_NAME} window"}},
+            {"box": {"id": "obj-3", "maxclass": "newobj", "numinlets": 1, "numoutlets": 1, "outlettype": [""], "patching_rect": [20.0, 760.0, 69.0, 22.0], "text": "thispatcher", "save": ["#N", "thispatcher", ";", "#Q", "end", ";"]}},
+            {"box": {"id": "obj-4", "maxclass": "newobj", "numinlets": 1, "numoutlets": 1, "outlettype": ["bang"], "patching_rect": [210.0, 690.0, 58.0, 22.0], "text": "loadbang"}},
+            {"box": {"id": "obj-5", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""], "patching_rect": [210.0, 725.0, 480.0, 22.0], "text": 'window flags float, window flags grow, window flags nozoom, title "HypnoRemix Web Studio", window exec'}},
+            {"box": {"id": "obj-6", "maxclass": "newobj", "numinlets": 0, "numoutlets": 1, "outlettype": [""], "patching_rect": [400.0, 690.0, 128.0, 22.0], "text": "r ---hypnomix_rem_win"}},
+            {"box": {"id": "obj-7", "maxclass": "newobj", "numinlets": 1, "numoutlets": 3, "outlettype": ["bang", "int", "int"], "patching_rect": [20.0, 658.0, 83.0, 22.0], "text": "live.thisdevice"}},
+            {"box": {"id": "obj-8", "maxclass": "inlet", "comment": "", "index": 1, "numinlets": 0, "numoutlets": 1, "outlettype": [""], "patching_rect": [550.0, 690.0, 30.0, 30.0]}},
+            {"box": {"id": "obj-9", "maxclass": "newobj", "numinlets": 1, "numoutlets": 1, "outlettype": [""], "patching_rect": [112.0, 658.0, 56.0, 22.0], "text": "deferlow"}},
         ],
         "lines": [
-            line("obj-4", 0, "obj-5"),
-            line("obj-5", 0, "obj-3"),
-            line("obj-4", 0, "obj-9"),
-            line("obj-7", 0, "obj-9"),
-            line("obj-9", 0, "obj-2"),
-            line("obj-1", 0, "obj-2"),
-            line("obj-3", 0, "obj-2"),
-            line("obj-6", 0, "obj-2"),
-            line("obj-2", 0, "obj-3"),
-            line("obj-2", 1, "obj-1"),
+            {"patchline": {"source": ["obj-4", 0], "destination": ["obj-5", 0]}},
+            {"patchline": {"source": ["obj-5", 0], "destination": ["obj-3", 0]}},
+            {"patchline": {"source": ["obj-4", 0], "destination": ["obj-9", 0]}},
+            {"patchline": {"source": ["obj-7", 0], "destination": ["obj-9", 0]}},
+            {"patchline": {"source": ["obj-9", 0], "destination": ["obj-2", 0]}},
+            {"patchline": {"source": ["obj-1", 0], "destination": ["obj-2", 0]}},
+            {"patchline": {"source": ["obj-3", 0], "destination": ["obj-2", 0]}},
+            {"patchline": {"source": ["obj-6", 0], "destination": ["obj-2", 0]}},
+            {"patchline": {"source": ["obj-2", 0], "destination": ["obj-3", 0]}},
+            {"patchline": {"source": ["obj-2", 1], "destination": ["obj-1", 0]}},
         ],
     }
 
-    extra = [
-        toggle,
-        box("obj-23", "sel 1 0", [520.0, 66.0, 46.0, 22.0], 3, ["bang", "bang", ""]),
-        {
-            "box": {
-                "id": "obj-24",
-                "maxclass": "message",
-                "numinlets": 2,
-                "numoutlets": 1,
-                "outlettype": [""],
-                "patching_rect": [520.0, 98.0, 37.0, 22.0],
-                "text": "open",
-            }
-        },
-        {
-            "box": {
-                "id": "obj-25",
-                "maxclass": "message",
-                "numinlets": 2,
-                "numoutlets": 1,
-                "outlettype": [""],
-                "patching_rect": [565.0, 98.0, 39.0, 22.0],
-                "text": "close",
-            }
-        },
-        box("obj-26", "pcontrol", [520.0, 130.0, 55.0, 22.0], 1, [""]),
-        box("obj-27", "p hypnomix_remixer_window", [520.0, 162.0, 152.0, 22.0], 1, [], patcher=sub),
-        box("obj-28", "route popout poll_tick", [160.0, 255.0, 128.0, 22.0], 1, ["", "", ""]),
-        {
-            "box": {
-                "id": "obj-29",
-                "maxclass": "message",
-                "numinlets": 2,
-                "numoutlets": 1,
-                "outlettype": [""],
-                "patching_rect": [160.0, 285.0, 29.5, 22.0],
-                "text": "1",
-            }
-        },
-        box("obj-30", "s ---hypnomix_rem_win", [310.0, 255.0, 128.0, 22.0], 1, []),
-        box("obj-31", "deferlow", [250.0, 34.0, 56.0, 22.0], 1, [""]),
-        box("obj-32", "deferlow", [215.0, 285.0, 56.0, 22.0], 1, [""]),
-        {
-            "box": {
-                "id": "obj-33",
-                "maxclass": "message",
-                "numinlets": 2,
-                "numoutlets": 1,
-                "outlettype": [""],
-                "patching_rect": [215.0, 315.0, 56.0, 22.0],
-                "text": "poll_tick",
-            }
-        },
-    ]
+    # --- LOM & Node for Max bridge ---
+    section("lom")
+    lom = obj(f"js {JS_NAME}", nin=1, nout=3, ot=["", "", ""])
+    conn((lom, 1), sfrec, 0)
+    conn((lom, 2), status_lbl, 0)
 
-    p["boxes"] = extra + keep
-    p["lines"] = list(p["lines"]) + [
-        line("obj-20", 0, "obj-31"),
-        line("obj-31", 0, "obj-21"),
-        line("obj-22", 0, "obj-23"),
-        line("obj-23", 0, "obj-24"),
-        line("obj-23", 1, "obj-25"),
-        line("obj-24", 0, "obj-26"),
-        line("obj-25", 0, "obj-26"),
-        line("obj-26", 0, "obj-27"),
-        line("obj-21", 0, "obj-28"),
-        line("obj-28", 0, "obj-29"),
-        line("obj-29", 0, "obj-22"),
-        line("obj-28", 0, "obj-24"),
-        line("obj-28", 1, "obj-32"),
-        line("obj-32", 0, "obj-33"),
-        line("obj-33", 0, "obj-21"),
-        line("obj-21", 1, "obj-30"),
-    ]
-    p["openinpresentation"] = 1
-    p["devicewidth"] = float(W)
-    p["autosave"] = 0
-    p["description"] = "HypnoMix Remixer: Song Remixer and 64-Pad Push 3 Slicer inside Live"
-    return patch
+    rt_lom = obj("route popout poll_tick", (lom, 0), nin=1, nout=3, ot=["", "", ""])
+    msg_open = msg("open", (rt_lom, 0))
+    pctrl = obj("pcontrol", msg_open, nin=1, nout=1, ot=[""])
+    obj("p hypnoremix_web_window", pctrl, nin=1, nout=0, ot=[], patcher=sub_patcher)
+
+    def_poll = obj("deferlow", (rt_lom, 1), nin=1, nout=1, ot=[""])
+    msg_poll = msg("poll_tick", def_poll)
+    conn(msg_poll, lom, 0)
+
+    section("node")
+    ns = obj("node.script hypnoremix_bridge.js @autostart 1", nin=1, nout=2, ot=["", ""])
+    rt_out = obj("route lom status score bridge", (ns, 0), nin=1, nout=5, ot=["", "", "", "", ""])
+    conn((rt_out, 0), lom, 0)
+    conn((rt_out, 1), status_lbl, 0)
+    conn((rt_out, 2), score_lbl, 0)
+    conn((rt_out, 3), bridge_lbl, 0)
+
+    prep_lom = obj("prepend lom_reply", (rt_lom, 2), nin=1, nout=1, ot=[""])
+    conn(prep_lom, ns, 0)
+
+    # --- Controls -> node.script / LOM ---
+    section("ctrl")
+    for src, key in (
+        (c_style, "style_idx"),
+        (c_speed, "speed_idx"),
+        (c_depth, "depth"),
+        (c_vox, "vocal_balance_db"),
+        (c_drums, "drums"),
+        (c_bass, "bass"),
+        (c_pads, "pads"),
+        (c_risers, "risers"),
+        (c_rounds, "rounds"),
+        (c_lufs, "loudness_idx"),
+        (c_tune, "auto_tune"),
+    ):
+        prep = obj(f"prepend param {key}", (src, 0), nin=1, nout=1, ot=[""])
+        conn(prep, ns, 0)
+
+    prep_prompt = obj("prepend artist_prompt", (c_prompt, 0), nin=1, nout=1, ot=[""])
+    conn(prep_prompt, ns, 0)
+
+    conn(msg("action_generate", (b_gen, 0)), ns, 0)
+    conn(msg("action_ratchet", (b_ratch, 0)), ns, 0)
+    conn(msg("action_master", (b_mast, 0)), ns, 0)
+    conn(msg("action_ping", (b_ping, 0)), ns, 0)
+
+    conn(msg("toggle_ab $1", (c_ab, 0)), lom, 0)
+    conn(msg("restore_mix", (b_rest, 0)), lom, 0)
+    conn(msg("open_web_studio", (b_web, 0)), lom, 0)
+
+    thisdev = obj("live.thisdevice", nin=1, nout=3, ot=["bang", "int", "int"])
+    conn(msg("action_ping", (thisdev, 0)), ns, 0)
+    def_boot = obj("deferlow", (thisdev, 0), nin=1, nout=1, ot=[""])
+    conn(def_boot, lom, 0)
+
+    return {
+        "patcher": {
+            "fileversion": 1,
+            "appversion": p.get("appversion", {"major": 8, "minor": 6, "revision": 2, "architecture": "x64", "modernui": 1}),
+            "classnamespace": "box",
+            "rect": [60.0, 80.0, 1280.0, 760.0],
+            "openinpresentation": 1,
+            "devicewidth": float(W),
+            "gridsize": [15.0, 15.0],
+            "toolbarvisible": 1,
+            "description": "HypnoRemix: Ableton Live AI Remix, Autonomous Listening Critic Ratchet, HypnoMaster & 64-Pad Slicer",
+            "boxes": boxes,
+            "lines": lines,
+            "dependency_cache": [
+                {"name": JS_NAME, "bootpath": ".", "type": "TEXT", "implicit": 1},
+                {"name": "hypnoremix_bridge.js", "bootpath": ".", "type": "TEXT", "implicit": 1},
+            ],
+            "autosave": 0,
+        }
+    }
 
 
 def build(out, tpl=None, port=None):
-    """Build `HypnoMix Remixer.amxd` and `hypnomix_remixer.js` into `out`."""
+    """Build unified `HypnoRemix.amxd`, `.maxpat`, and sidecar scripts/server into `out`."""
     tpl_path = Path(tpl) if tpl else D.template()
     if not tpl_path or not tpl_path.exists():
         raise FileNotFoundError(
@@ -959,8 +1332,17 @@ def build(out, tpl=None, port=None):
     out_dir = Path(out).expanduser()
     out_dir.mkdir(parents=True, exist_ok=True)
     use_port = app_port() if port is None else int(port)
+
     (out_dir / JS_NAME).write_text(render_js(use_port), encoding="utf-8")
-    D.write_amxd(out_dir / AMXD_NAME, head, build_patch(patch, port=use_port))
+    bridge_txt = (ASSETS_DIR / "hypnoremix_bridge.js").read_text(encoding="utf-8")
+    bridge_txt = bridge_txt.replace("__PYTHON__", sys.executable)
+    (out_dir / "hypnoremix_bridge.js").write_text(bridge_txt, encoding="utf-8")
+    shutil.copy2(ASSETS_DIR / "hypnoremix_server.py", out_dir / "hypnoremix_server.py")
+    shutil.copy2(ASSETS_DIR / "hypnoremix_dsp.py", out_dir / "hypnoremix_dsp.py")
+
+    built_patch = build_patch(patch, port=use_port)
+    (out_dir / MAXPAT_NAME).write_text(json.dumps(built_patch, indent=2), encoding="utf-8")
+    D.write_amxd(out_dir / AMXD_NAME, head, built_patch)
     return out_dir
 
 
@@ -985,8 +1367,14 @@ def main(argv=None):
         od = build(out, a.template, port=a.port)
     except (FileNotFoundError, ValueError) as e:
         sys.exit(str(e))
-    print(f"wrote {od / AMXD_NAME}\n      {od / JS_NAME}   (keep the two together)")
-    print("In Live: drag HypnoMix Remixer from the browser onto Master or any track.")
+    print(
+        f"wrote {od / AMXD_NAME}\n"
+        f"      {od / JS_NAME}\n"
+        f"      {od / 'hypnoremix_bridge.js'}\n"
+        f"      {od / 'hypnoremix_server.py'}\n"
+        f"      {od / 'hypnoremix_dsp.py'}   (keep together)"
+    )
+    print("In Live: drag HypnoRemix from the browser onto Master or any track.")
 
 
 if __name__ == "__main__":

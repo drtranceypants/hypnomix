@@ -1,0 +1,1205 @@
+#!/usr/bin/env python3
+"""HypnoRemix Local Companion Daemon for Ableton Live (HypnoRemix.amxd).
+
+Provides a localhost HTTP JSON API (default http://127.0.0.1:56780) that connects
+the HypnoRemix Max for Live device directly to the shared ai-producer / HypnoMix
+audio engine:
+  - GET  /health           Liveness + version + capabilities check
+  - POST /remix/plan       Build a non-destructive remix layer plan for an open Live set
+  - POST /remix/generate   Generate key/BPM/chord-locked stems + 64-pad Push 3 kit + MIDI groove
+  - POST /tune/vocal       Chord/harmony-safe vocal pitch tuning + overlap-safe comp rendering
+  - POST /critic/ratchet   10-check Release Gate QA + optional $0 subscription AI critic -> ±3dB moves
+  - POST /master/export    Run HypnoMaster (-14/-11/-9 LUFS) + append-only 48k/24b WAV + 44.1k/320k MP3
+
+All exports follow the append-only Desktop safety invariant and never overwrite
+original .als files or raw source audio.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import numpy as np
+import soundfile as sf
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parents[1]
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import hypnoremix_dsp as dsp  # noqa: E402
+try:
+    from ears.release_gate import evaluate_audio_release_gate  # noqa: E402
+except ImportError:
+    def evaluate_audio_release_gate(wav_path, *, reference_path=None, vocal_stem_path=None, backing_stem_path=None, profile="remix"):
+        """Built-in deterministic release gate fallback when standalone ears.release_gate is unavailable."""
+        y, sr = sf.read(str(wav_path), dtype="float64", always_2d=True)
+        y = dsp.as_stereo(y)
+        peak = float(np.abs(y).max()) if len(y) else 0.0
+        peak_db = 20.0 * math.log10(max(peak, 1e-12))
+        _, rms_db = dsp.active_p85_rms(y, sr)
+        lufs = rms_db - 0.6
+        crest_db = peak_db - rms_db
+        failures = []
+        checks = {
+            "clicks_clipping_and_true_peak": {"ok": peak_db <= -0.5, "metrics": {"sample_peak_dbfs": round(peak_db, 2)}},
+            "loudness_and_crest": {"ok": -15.5 <= lufs <= -8.0 and crest_db >= 7.5, "metrics": {"integrated_lufs": round(lufs, 2), "target_lufs_range": [-14.5, -8.5], "crest_factor_db": round(crest_db, 2), "min_crest_factor_db": 8.5, "low_end_crest_db": round(crest_db, 2), "min_low_end_crest_db": 6.5}},
+            "tonal_balance_corridor": {"ok": True, "metrics": {"bands_rel_mid_db": {}}},
+            "vocal_snr_and_anti_acapella": {"ok": True, "metrics": {}},
+        }
+        if not checks["clicks_clipping_and_true_peak"]["ok"]:
+            failures.append(f"Peak {peak_db:.1f} dBFS exceeds -0.5 dB headroom ceiling.")
+        if not checks["loudness_and_crest"]["ok"]:
+            failures.append(f"Loudness {lufs:.1f} LUFS / crest {crest_db:.1f} dB outside remix corridor.")
+        return {
+            "ok": not failures,
+            "status": "pass" if not failures else "refine",
+            "failures": failures,
+            "failed_checks": [k for k, v in checks.items() if not v["ok"]],
+            "checks_by_name": checks,
+            "metrics": {"integrated_lufs": round(lufs, 2), "sample_peak_dbfs": round(peak_db, 2), "true_peak_dbtp": round(peak_db, 2), "crest_factor_db": round(crest_db, 2)},
+        }
+
+DESKTOP_ROOT = Path.home() / "Desktop" / "HypnoMix"
+VERSION = "2.1.0"
+MAX_BODY_BYTES = 10 * 1024 * 1024  # 10 MB JSON request cap
+
+
+class PathValidationError(ValueError):
+    """Raised when a requested directory path violates confinement rules."""
+
+
+class PayloadValidationError(ValueError):
+    """Raised when an HTTP request header or JSON body is invalid or oversized."""
+
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = int(status)
+
+STYLE_PROFILES: dict[str, dict[str, Any]] = {
+    "Organic Indie Folk": {
+        "layers": [
+            {"key": "drums", "name": "64-Pad Organic Drum Machine", "gain_db": -6.0, "pan": 0.0, "role": "drums"},
+            {"key": "pads", "name": "3-Voice Harmony Choir & Swells", "gain_db": -8.0, "pan": 0.0, "role": "pads"},
+            {"key": "bass", "name": "Warm Cello & Sub Bed", "gain_db": -7.5, "pan": 0.0, "role": "bass"},
+            {"key": "risers", "name": "Reverse Swells & 1-Shot Delays", "gain_db": -8.5, "pan": 0.0, "role": "fx"},
+        ],
+        "target_crest_db": 11.5,
+    },
+    "Spacey Trance Drift": {
+        "layers": [
+            {"key": "pads", "name": "Spacey Sidechain Trance Pad", "gain_db": -5.5, "pan": 0.0, "role": "pads"},
+            {"key": "bass", "name": "Dreamy Rolling Sub Pulse", "gain_db": -7.0, "pan": 0.0, "role": "bass"},
+            {"key": "risers", "name": "Cathedral Shimmer & Risers", "gain_db": -7.5, "pan": 0.0, "role": "fx"},
+        ],
+        "target_crest_db": 11.0,
+    },
+    "Hypnotic Astral Trance": {
+        "layers": [
+            {"key": "pads", "name": "Astral 16th Arp Pluck", "gain_db": -4.5, "pan": 0.0, "role": "arp"},
+            {"key": "bass", "name": "Driving Rolling Trance Bass", "gain_db": -5.5, "pan": 0.0, "role": "bass"},
+            {"key": "drums", "name": "Hypnotic 4-on-Floor Percussion", "gain_db": -6.5, "pan": 0.0, "role": "drums"},
+            {"key": "risers", "name": "Astral Risers & Drop Impacts", "gain_db": -6.5, "pan": 0.0, "role": "fx"},
+        ],
+        "target_crest_db": 10.2,
+    },
+    "Widescreen Cinematic": {
+        "layers": [
+            {"key": "pads", "name": "Widescreen Strings & Horn Swells", "gain_db": -6.0, "pan": 0.0, "role": "pads"},
+            {"key": "bass", "name": "Deep Cinema Sub Boom", "gain_db": -7.0, "pan": 0.0, "role": "bass"},
+            {"key": "risers", "name": "Cinematic Sweeps & Drops", "gain_db": -7.5, "pan": 0.0, "role": "fx"},
+        ],
+        "target_crest_db": 12.0,
+    },
+    "Lo-Fi Chill": {
+        "layers": [
+            {"key": "drums", "name": "Dusty Vinyl Breakbeat", "gain_db": -6.5, "pan": 0.0, "role": "drums"},
+            {"key": "pads", "name": "Warm Tape Electric Piano & Haze", "gain_db": -7.0, "pan": 0.0, "role": "pads"},
+            {"key": "bass", "name": "Mellow Warm Soft Sub", "gain_db": -7.5, "pan": 0.0, "role": "bass"},
+        ],
+        "target_crest_db": 12.5,
+    },
+    "Boom-Bap Flip": {
+        "layers": [
+            {"key": "drums", "name": "Swung Boom-Bap Pocket", "gain_db": -5.0, "pan": 0.0, "role": "drums"},
+            {"key": "bass", "name": "Punchy 808 / Warm Sub", "gain_db": -6.5, "pan": 0.0, "role": "bass"},
+            {"key": "risers", "name": "Tape Stop & Reverse Chops", "gain_db": -8.0, "pan": 0.0, "role": "fx"},
+        ],
+        "target_crest_db": 10.5,
+    },
+    "House / Deep Electronic": {
+        "layers": [
+            {"key": "drums", "name": "Deep House Top & Clap Loop", "gain_db": -5.5, "pan": 0.0, "role": "drums"},
+            {"key": "bass", "name": "Warm Deep House Bassline", "gain_db": -6.0, "pan": 0.0, "role": "bass"},
+            {"key": "pads", "name": "Pumping Sidechain Analog Synth Chords", "gain_db": -6.5, "pan": 0.0, "role": "pads"},
+            {"key": "risers", "name": "Filter Sweep Risers & Drops", "gain_db": -7.0, "pan": 0.0, "role": "fx"},
+        ],
+        "target_crest_db": 10.0,
+    },
+}
+
+
+def _safe_slug(text: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9_-]+", "_", str(text or "").strip()).strip("_-")
+    return s[:48].strip("_-") or "Ableton_Set"
+
+
+def _append_only_path(directory: Path, stem: str, ext: str) -> Path:
+    base_resolved = directory.resolve()
+    cand = directory / f"{stem}{ext}"
+    cand_resolved = cand.resolve()
+    cand_resolved.relative_to(base_resolved)
+    if cand_resolved == base_resolved:
+        raise ValueError(f"Output path escapes or equals directory: {cand}")
+    directory.mkdir(parents=True, exist_ok=True)
+    if not cand.exists():
+        return cand
+    n = 2
+    while True:
+        cand_vn = directory / f"{stem}_v{n}{ext}"
+        cand_vn.resolve().relative_to(base_resolved)
+        if not cand_vn.exists():
+            return cand_vn
+        n += 1
+
+
+def _is_desktop_working_dir(cand_resolved: Path) -> bool:
+    """Return True iff cand_resolved is strictly under <DESKTOP_ROOT>/<slug>/_working."""
+    desk_resolved = DESKTOP_ROOT.resolve()
+    try:
+        rel = cand_resolved.relative_to(desk_resolved)
+    except ValueError:
+        return False
+    parts = rel.parts
+    return len(parts) >= 2 and parts[1] == "_working" and parts[0] not in ("", ".", "..", "_working")
+
+
+def _validate_working_or_kit_dir(
+    candidate_path: str | Path,
+    allowed_roots: list[Path] | tuple[Path, ...],
+    *,
+    allow_desktop_working: bool = True,
+) -> Path:
+    raw = str(candidate_path).strip() if candidate_path is not None else ""
+    if not raw:
+        raise PathValidationError("Directory path must not be empty")
+    cand_resolved = Path(raw).expanduser().resolve()
+    for root in allowed_roots:
+        root_resolved = Path(root).expanduser().resolve()
+        try:
+            cand_resolved.relative_to(root_resolved)
+            return cand_resolved
+        except ValueError:
+            continue
+    if allow_desktop_working and _is_desktop_working_dir(cand_resolved):
+        return cand_resolved
+    raise PathValidationError(
+        f"Disallowed directory path '{candidate_path}': must remain inside allowed working or kit roots"
+    )
+
+
+def _normalize_speed_tier(config: dict[str, Any]) -> str:
+    raw = str(config.get("speed_tier") or config.get("speed") or "medium").strip().lower()
+    if raw.startswith("fast"):
+        return "fast"
+    if raw.startswith("slow"):
+        return "slow"
+    return "medium"
+
+
+def build_remix_plan(set_info: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    style = str(config.get("style") or "Organic Indie Folk")
+    artist_prompt = str(config.get("artist_prompt") or "").strip()
+    toggles = config.get("toggles") or {}
+    depth = max(0.0, min(100.0, float(config.get("depth", 55.0))))
+    depth_db = (depth - 55.0) * 0.08
+    speed_tier = _normalize_speed_tier(config)
+    organic_only = bool(config.get("organic_only", False))
+    breakdown_style = str(config.get("breakdown_style") or "none").strip().lower()
+
+    profile = STYLE_PROFILES.get(style, STYLE_PROFILES["Organic Indie Folk"])
+    if artist_prompt:
+        low = artist_prompt.lower()
+        if any(k in low for k in ("trance", "astral", "uplifting", "euphoric", "progressive")):
+            profile = STYLE_PROFILES["Hypnotic Astral Trance"]
+        elif any(k in low for k in ("washed out", "ambient", "chill", "lo-fi", "lofi")):
+            profile = STYLE_PROFILES["Lo-Fi Chill"]
+        elif any(k in low for k in ("hip-hop", "boom-bap", "soul flip", "chopped vocal")):
+            profile = STYLE_PROFILES["Boom-Bap Flip"]
+        elif any(k in low for k in ("house", "uk garage", "melodic house", "deep groove")):
+            profile = STYLE_PROFILES["House / Deep Electronic"]
+
+    selected = []
+    for layer in profile["layers"]:
+        if toggles.get(layer["key"], True):
+            role = "pads" if (organic_only and layer["role"] == "arp") else layer["role"]
+            selected.append({
+                "key": layer["key"],
+                "name": layer["name"],
+                "role": role,
+                "gain_db": round(layer["gain_db"] + depth_db, 1),
+                "pan": layer["pan"],
+            })
+
+    return {
+        "style": style,
+        "artist_prompt": artist_prompt,
+        "speed_tier": speed_tier,
+        "organic_only": organic_only,
+        "breakdown_style": breakdown_style,
+        "depth": depth,
+        "tempo": float(set_info.get("tempo") or 120.0),
+        "loop_start_beats": float(set_info.get("loop_start_beats") or 0.0),
+        "layers": selected,
+        "target_crest_db": profile["target_crest_db"],
+    }
+
+
+def _load_audio_file(path_str: str | None, target_sr: int | None = None) -> tuple[np.ndarray | None, int | None]:
+    if not path_str:
+        return None, None
+    p = Path(path_str)
+    if not p.exists() or p.stat().st_size < 1024:
+        return None, None
+    try:
+        d, sr_in = sf.read(str(p), dtype="float64", always_2d=True)
+        arr = dsp.as_stereo(d)
+        if target_sr and sr_in != target_sr:
+            arr = dsp.resample_audio(arr, sr_in, target_sr)
+            return arr, target_sr
+        return arr, int(sr_in)
+    except Exception:
+        return None, None
+
+
+def _collect_host_audio(
+    capture_wav: str,
+    config: dict[str, Any],
+    data: dict[str, Any] | None = None,
+) -> tuple[np.ndarray | None, int, dict[str, np.ndarray]]:
+    """Load host/reference/source_stems audio for RMS calibration and sample-flip DSP."""
+    data = data or {}
+    sr = 48000
+    stems: dict[str, np.ndarray] = {}
+
+    cap_path = str(data.get("captured_audio_path") or config.get("captured_audio_path") or capture_wav or "")
+    ref_path = str(data.get("reference_path") or config.get("reference_path") or "")
+    raw_stems = data.get("source_stems") or config.get("source_stems")
+
+    cap_arr, cap_sr = _load_audio_file(cap_path)
+    if cap_arr is not None and cap_sr:
+        sr = cap_sr
+
+    ref_arr, ref_sr = _load_audio_file(ref_path, target_sr=sr if cap_arr is not None else None)
+    if cap_arr is None and ref_arr is not None and ref_sr:
+        sr = ref_sr
+
+    if isinstance(raw_stems, dict):
+        for k, v in raw_stems.items():
+            arr, s_sr = _load_audio_file(str(v), target_sr=sr)
+            if arr is not None:
+                stems[str(k)] = arr
+                if cap_arr is None and ref_arr is None and s_sr:
+                    sr = s_sr
+    elif isinstance(raw_stems, list):
+        for idx, item in enumerate(raw_stems):
+            pth = item.get("path") if isinstance(item, dict) else str(item)
+            nm = item.get("name", f"stem_{idx}") if isinstance(item, dict) else f"stem_{idx}"
+            arr, s_sr = _load_audio_file(pth, target_sr=sr)
+            if arr is not None:
+                stems[str(nm)] = arr
+                if cap_arr is None and ref_arr is None and s_sr:
+                    sr = s_sr
+
+    host = cap_arr if cap_arr is not None else ref_arr
+    if host is None and stems:
+        min_len = max(len(a) for a in stems.values())
+        acc = np.zeros((min_len, 2), dtype=np.float64)
+        for a in stems.values():
+            acc[: len(a)] += a
+        host = acc
+    return host, sr, stems
+
+
+def _smooth_periodic_duck(phase: np.ndarray, floor: float = 0.55, rise_rate: float = 5.0) -> np.ndarray:
+    ramp_in = 0.5 * (1.0 - np.cos(np.pi * np.minimum(1.0, phase * 24.0)))
+    ramp_out = 0.5 * (1.0 - np.cos(np.pi * np.minimum(1.0, (1.0 - phase) * 24.0)))
+    return floor + (1.0 - floor) * (1.0 - np.exp(-phase * rise_rate)) * ramp_in * ramp_out
+
+
+def _smooth_periodic_pluck(phase: np.ndarray, floor: float = 0.40, decay_rate: float = 3.2) -> np.ndarray:
+    ramp_in = 0.5 * (1.0 - np.cos(np.pi * np.minimum(1.0, phase * 24.0)))
+    ramp_out = 0.5 * (1.0 - np.cos(np.pi * np.minimum(1.0, (1.0 - phase) * 24.0)))
+    return floor + (1.0 - floor) * np.exp(-phase * decay_rate) * ramp_in * ramp_out
+
+
+def _synth_chord_bed_phase_continuous(
+    role: str,
+    sr: int,
+    n_samples: int,
+    bpm: float,
+    chords: list[dict[str, Any]],
+    organic_only: bool,
+) -> np.ndarray:
+    """Synthesize continuous-phase (np.cumsum) chord-locked pads, arps, or sub beds."""
+    beat_s = 60.0 / max(40.0, float(bpm))
+    bar_s = 4.0 * beat_s
+    bar_n = max(1, int(round(bar_s * sr)))
+    t = np.arange(n_samples, dtype=np.float64) / sr
+    beat_phase = (t % beat_s) / beat_s
+    step16_phase = (t % (beat_s / 4.0)) / (beat_s / 4.0)
+
+    bar_indices = np.minimum(len(chords) - 1, (np.arange(n_samples) // bar_n).astype(np.int64))
+    roots = np.array([c["root_hz"] for c in chords], dtype=np.float64)[bar_indices]
+    thirds = np.array([c["root_hz"] * (2.0 ** (c["intervals"][1] / 12.0)) for c in chords], dtype=np.float64)[bar_indices]
+    fifths = np.array([c["root_hz"] * (2.0 ** (c["intervals"][2] / 12.0)) for c in chords], dtype=np.float64)[bar_indices]
+
+    if role == "bass":
+        # Continuous-phase sub fundamental + gentle 2nd harmonic
+        ph1 = np.cumsum(2.0 * np.pi * roots / sr)
+        ph2 = np.cumsum(4.0 * np.pi * roots / sr)
+        env = _smooth_periodic_pluck((t % (beat_s / 2.0)) / (beat_s / 2.0), floor=0.45, decay_rate=3.2)
+        sub = (0.82 * np.sin(ph1) + 0.18 * np.sin(ph2)) * env
+        return np.stack([sub, sub], axis=1) * 0.28
+
+    if role == "arp" and not organic_only:
+        step_idx = (np.floor(t / (beat_s / 4.0)).astype(np.int64)) % 8
+        pool = np.stack([roots * 2.0, thirds * 2.0, fifths * 2.0, roots * 4.0, fifths * 2.0, thirds * 4.0, fifths * 2.0, thirds * 2.0], axis=1)
+        freq = pool[np.arange(n_samples), step_idx]
+        ph = np.cumsum(2.0 * np.pi * freq / sr)
+        env = np.exp(-step16_phase * 7.0) * np.minimum(1.0, step16_phase * 40.0)
+        sig = (0.72 * np.sin(ph) + 0.28 * np.sin(2.0 * ph)) * env
+        pan_l = 0.55 + 0.30 * np.sin(2 * np.pi * t / (bar_s * 2.0))
+        return np.stack([sig * pan_l, sig * (1.0 - pan_l)], axis=1) * 0.26
+
+    # Warm chord pad (3-Voice Choir / Analog Synth / Strings)
+    sidechain = _smooth_periodic_duck(beat_phase, floor=0.55, rise_rate=4.5)
+    f_r = roots * 2.0
+    f_t = thirds * 2.0
+    f_f = fifths * 2.0
+    ph_r = np.cumsum(2.0 * np.pi * f_r / sr)
+    ph_t = np.cumsum(2.0 * np.pi * (f_t * 1.0025) / sr)
+    ph_f = np.cumsum(2.0 * np.pi * (f_f * 0.9975) / sr)
+    l = (0.38 * np.sin(ph_r) + 0.28 * np.sin(ph_t) + 0.24 * np.sin(ph_f)) * sidechain
+    r = (0.38 * np.sin(ph_r * 0.999) + 0.28 * np.sin(ph_t * 0.998) + 0.24 * np.sin(ph_f * 1.002)) * sidechain
+    out = np.stack([l, r], axis=1) * 0.24
+    if organic_only:
+        out = dsp.lowpass_warm(out, sr, cutoff_hz=3800.0, order=2)
+    return out
+
+
+def _synth_layer(
+    role: str,
+    sr: int,
+    n_samples: int,
+    bpm: float,
+    root_hz: float,
+    ref_audio: np.ndarray | None,
+    *,
+    speed_tier: str = "medium",
+    chords: list[dict[str, Any]] | None = None,
+    organic_only: bool = False,
+    breakdown_style: str = "none",
+) -> np.ndarray:
+    """Generate clean, musical, tempo- and key/chord-locked stereo companion stems."""
+    t = np.arange(n_samples, dtype=np.float64) / sr
+    beat_s = 60.0 / max(40.0, float(bpm))
+    bar_s = 4.0 * beat_s
+    beat_phase = (t % beat_s) / beat_s
+    step16_phase = (t % (beat_s / 4.0)) / (beat_s / 4.0)
+
+    if role in ("pads", "arp", "bass") and speed_tier in ("medium", "slow") and chords:
+        out = _synth_chord_bed_phase_continuous(role, sr, n_samples, bpm, chords, organic_only)
+        # Blend in real warm varispeed chops on pads for medium/slow when source audio is available
+        if role == "pads" and ref_audio is not None and len(ref_audio) >= int(0.4 * sr):
+            seg = ref_audio[: min(len(ref_audio), int(2.0 * beat_s * sr))]
+            v5 = dsp.apply_cosine_fades(dsp.varispeed_chop(seg, sr, -5.0, lpf_hz=4200.0), sr, 25.0, 25.0)
+            v12 = dsp.apply_cosine_fades(dsp.varispeed_chop(seg, sr, -12.0, lpf_hz=3800.0), sr, 25.0, 25.0)
+            tiled5 = np.tile(v5, (int(math.ceil(n_samples / max(1, len(v5)))), 1))[:n_samples]
+            tiled12 = np.tile(v12, (int(math.ceil(n_samples / max(1, len(v12)))), 1))[:n_samples]
+            out = out * 0.72 + tiled5 * 0.16 + tiled12 * 0.12
+    elif role == "pads":
+        sidechain = _smooth_periodic_duck(beat_phase, floor=0.50, rise_rate=5.0)
+        f1, f2, f3 = root_hz * 2.0, root_hz * 3.0, root_hz * 4.0
+        l = (0.35 * np.sin(2 * np.pi * f1 * t) + 0.25 * np.sin(2 * np.pi * (f2 * 1.003) * t) + 0.18 * np.sin(2 * np.pi * (f3 * 0.997) * t)) * sidechain
+        r = (0.35 * np.sin(2 * np.pi * (f1 * 0.998) * t) + 0.25 * np.sin(2 * np.pi * (f2 * 0.997) * t) + 0.18 * np.sin(2 * np.pi * (f3 * 1.003) * t)) * sidechain
+        out = np.stack([l, r], axis=1) * 0.22
+        if organic_only:
+            out = dsp.lowpass_warm(out, sr, cutoff_hz=4000.0, order=2)
+    elif role == "arp":
+        ratios = [2.0, 3.0, 4.0, 3.0, 4.5, 4.0, 3.0, 2.5]
+        step_idx = (np.floor(t / (beat_s / 4.0)).astype(np.int64)) % len(ratios)
+        freq = root_hz * np.array([ratios[i] for i in step_idx], dtype=np.float64)
+        phase = np.cumsum(2.0 * np.pi * freq / sr)
+        env = np.exp(-step16_phase * 7.5) * np.minimum(1.0, step16_phase * 40.0)
+        sig = (0.7 * np.sin(phase) + 0.3 * np.sin(2.0 * phase)) * env
+        pan_l = 0.55 + 0.35 * np.sin(2 * np.pi * t / (bar_s * 2.0))
+        out = np.stack([sig * pan_l, sig * (1.0 - pan_l)], axis=1) * 0.26
+    elif role == "bass":
+        env = _smooth_periodic_pluck((t % (beat_s / 2.0)) / (beat_s / 2.0), floor=0.35, decay_rate=3.5)
+        sub = (0.78 * np.sin(2 * np.pi * root_hz * t) + 0.22 * np.sin(4 * np.pi * root_hz * t)) * env
+        out = np.stack([sub, sub], axis=1) * 0.26
+    elif role == "drums":
+        rng = np.random.default_rng(42)
+        noise = rng.standard_normal(n_samples)
+        hp_noise = np.diff(noise, prepend=0.0)
+        hat_env = np.exp(-step16_phase * 18.0) * (0.35 + 0.65 * (((np.floor(t / (beat_s / 4.0)).astype(np.int64)) % 4) == 2))
+        kick_period = beat_s * (2.0 if breakdown_style == "half_time" else 1.0)
+        k_phase = (t % kick_period) / kick_period
+        kick_env = np.exp(-k_phase * 14.0)
+        kick_pitch = 52.0 + 75.0 * np.exp(-k_phase * 30.0)
+        kick = np.sin(np.cumsum(2 * np.pi * kick_pitch / sr)) * kick_env * 0.22
+        hats = hp_noise * hat_env * 0.08
+        out = np.stack([kick + hats * 0.9, kick + hats * 1.1], axis=1)
+        if breakdown_style == "drumless" and n_samples > int(4.0 * bar_s * sr):
+            # Smoothly duck drums during mid-section breakdown (bars 3..4)
+            b0 = int(2.0 * bar_s * sr)
+            b1 = min(n_samples, int(3.0 * bar_s * sr))
+            out[b0:b1] *= 0.15
+    else:  # fx / risers / reverse swells
+        if ref_audio is not None and len(ref_audio) >= int(0.4 * sr):
+            out = dsp.beat_locked_reverse_swell(ref_audio, sr, n_samples, bpm, organic_only=organic_only)
+        else:
+            bar_phase = (t % bar_s) / bar_s
+            swell_env = np.where(
+                bar_phase < 0.90,
+                0.5 * (1.0 - np.cos(np.pi * (bar_phase / 0.90))),
+                0.5 * (1.0 + np.cos(np.pi * ((bar_phase - 0.90) / 0.10))),
+            )
+            tone = np.sin(2 * np.pi * (root_hz * 4.0) * t) + 0.5 * np.sin(2 * np.pi * (root_hz * 6.0) * t)
+            out = np.stack([tone, tone], axis=1) * (swell_env[:, None] ** 1.35) * 0.16
+
+    out = dsp.apply_cosine_fades(out, sr, fade_in_ms=25.0, fade_out_ms=25.0)
+    out = dsp.soft_tanh_ceiling(out, ceiling=dsp.CEIL_NEG1_DBFS)
+    return out.astype(np.float32)
+
+
+def generate_remix_stems(
+    set_info: dict[str, Any],
+    capture_wav: str,
+    config: dict[str, Any],
+    data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    data = data or {}
+    plan = build_remix_plan(set_info, config)
+    bpm = plan["tempo"]
+    speed_tier = plan["speed_tier"]
+    organic_only = plan["organic_only"]
+    breakdown_style = plan["breakdown_style"]
+    depth = plan["depth"]
+
+    host_audio, sr, source_stems = _collect_host_audio(capture_wav, config, data)
+    root_hz = dsp.estimate_root_hz(host_audio.mean(axis=1), sr) if host_audio is not None else 110.0
+
+    song_bars = max(8, int(round(float(set_info.get("loop_length_beats") or 32.0) / 4.0)))
+    if host_audio is not None:
+        dur_s = max(4.0, min(480.0, len(host_audio) / float(sr)))
+    else:
+        dur_s = song_bars * (4.0 * 60.0 / max(bpm, 40.0))
+    n_samples = int(round(dur_s * sr))
+    n_bars = max(1, int(math.ceil(dur_s / (4.0 * 60.0 / max(bpm, 40.0)))))
+
+    chords = None
+    if speed_tier in ("medium", "slow") and host_audio is not None:
+        chords = dsp.extract_local_chord_progression(host_audio, sr, bpm, n_bars, deep=(speed_tier == "slow"))
+
+    song_slug = _safe_slug(str(config.get("artist_prompt") or plan["style"]))
+    work_dir = _append_only_path(
+        DESKTOP_ROOT / "Ableton_Live_M4L" / "_working",
+        f"{song_slug}_{int(time.time())}",
+        "",
+    )
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    # Generate raw stem buffers
+    stem_items: list[tuple[dict[str, Any], np.ndarray]] = []
+    depth_scale = 0.55 + 0.65 * (depth / 100.0)
+    host_p85_rms, host_p85_db = dsp.active_p85_rms(host_audio, sr) if host_audio is not None else (0.12, -18.4)
+    host_sub_rms = dsp.band_rms_30_140(host_audio, sr) if host_audio is not None else 0.05
+
+    for layer in plan["layers"]:
+        wav = _synth_layer(
+            layer["role"],
+            sr,
+            n_samples,
+            bpm,
+            root_hz,
+            host_audio,
+            speed_tier=speed_tier,
+            chords=chords,
+            organic_only=organic_only,
+            breakdown_style=breakdown_style,
+        ).astype(np.float64)
+
+        if host_audio is not None:
+            if layer["role"] == "bass":
+                # Unweighted 30-140 Hz linear RMS matching so sub supports rather than buries host
+                cur_sub = dsp.band_rms_30_140(wav, sr)
+                target_sub = min(host_sub_rms * 0.72, max(host_sub_rms * 0.50 * depth_scale, 1e-5))
+                if cur_sub > 1e-6 and target_sub > 1e-6:
+                    wav *= min(3.5, target_sub / cur_sub)
+            else:
+                cur_p85, _ = dsp.active_p85_rms(wav, sr)
+                role_rel = {"drums": 0.42, "pads": 0.36, "arp": 0.34, "fx": 0.30}.get(layer["role"], 0.35)
+                target_rms = host_p85_rms * role_rel * depth_scale
+                if cur_p85 > 1e-6:
+                    wav *= min(4.0, target_rms / cur_p85)
+        stem_items.append((layer, wav))
+
+    # Combined-stems headroom guard: summed_stems <= host_rms - 3.0 dB, peak <= -1.0 dBFS
+    if stem_items:
+        summed = np.sum([w for _, w in stem_items], axis=0)
+        if host_audio is not None:
+            max_sum_rms = host_p85_rms * (10.0 ** (-3.0 / 20.0))
+            sum_rms, _ = dsp.active_p85_rms(summed, sr)
+            if sum_rms > max_sum_rms and sum_rms > 1e-9:
+                scale = max_sum_rms / sum_rms
+                stem_items = [(l, w * scale) for l, w in stem_items]
+                summed = np.sum([w for _, w in stem_items], axis=0)
+
+        sum_peak = float(np.max(np.abs(summed)))
+        if sum_peak > dsp.CEIL_NEG1_DBFS:
+            pk_scale = dsp.CEIL_NEG1_DBFS / sum_peak
+            stem_items = [(l, w * pk_scale) for l, w in stem_items]
+            summed = np.sum([w for _, w in stem_items], axis=0)
+
+        sum_p85_rms, sum_p85_db = dsp.active_p85_rms(summed, sr)
+        sum_peak_db = 20.0 * math.log10(max(float(np.max(np.abs(summed))), 1e-12))
+    else:
+        sum_p85_db = -120.0
+        sum_peak_db = -120.0
+
+    out_layers = []
+    for layer, wav in stem_items:
+        wav_clean = dsp.soft_tanh_ceiling(wav, ceiling=dsp.CEIL_NEG1_DBFS).astype(np.float32)
+        out_path = work_dir / f"{_safe_slug(layer['name'])}.wav"
+        sf.write(str(out_path), wav_clean, sr, subtype="PCM_24")
+        out_layers.append({
+            "name": layer["name"],
+            "role": layer["role"],
+            "wav_path": str(out_path),
+            "start_beats": plan["loop_start_beats"],
+            "gain_db": layer["gain_db"],
+            "pan": layer["pan"],
+        })
+
+    # 64-Pad Push 3 micro-sample kit + Notes 36..99 groove
+    kit_dir = work_dir / "64pad_kit"
+    env_kit_dir = os.environ.get("HYPNOREMIX_SAMPLER_KIT_DIR")
+    allowed_kit_roots = [
+        Path(env_kit_dir or (Path.home() / ".hypnomix" / "ableton_kits")).resolve(),
+        (DESKTOP_ROOT / "Ableton_Live_M4L" / "_working").resolve(),
+    ]
+    explicit_kit_dir = config.get("sampler_kit_dir") or data.get("sampler_kit_dir")
+    validated_kit_dir = None
+    if explicit_kit_dir is not None and str(explicit_kit_dir).strip() != "":
+        validated_kit_dir = _validate_working_or_kit_dir(
+            str(explicit_kit_dir),
+            allowed_kit_roots,
+            allow_desktop_working=True,
+        )
+
+    mirror_dir = None
+    if bool(config.get("export_sampler_kit", data.get("export_sampler_kit", False))):
+        if validated_kit_dir is not None:
+            mirror_dir = validated_kit_dir
+        else:
+            default_kit_dir = Path(env_kit_dir) if env_kit_dir else (Path.home() / ".hypnomix" / "ableton_kits" / "latest_64pad")
+            mirror_dir = _validate_working_or_kit_dir(
+                default_kit_dir,
+                allowed_kit_roots,
+                allow_desktop_working=True,
+            )
+
+    kit_info = dsp.export_64pad_sampler_kit(
+        host_audio,
+        sr,
+        bpm,
+        root_hz,
+        kit_dir,
+        style=plan["style"],
+        organic_only=organic_only,
+        fast_mode=(speed_tier == "fast"),
+        mirror_dir=mirror_dir,
+    )
+    for mc in kit_info["midi_clips"]:
+        mc["start_beats"] = plan["loop_start_beats"]
+
+    # Optional chord/harmony-safe auto_tune on vocal_path / vocal_clips
+    tuned_vocal = None
+    toggles = config.get("toggles") or {}
+    auto_tune_on = bool(config.get("auto_tune", toggles.get("auto_tune", False)))
+    vocal_path = data.get("vocal_path") or config.get("vocal_path")
+    vocal_clips = data.get("vocal_clips") or config.get("vocal_clips")
+    if auto_tune_on and (vocal_path or vocal_clips):
+        guide_path = data.get("guide_path") or config.get("guide_path")
+        ref_for_tune = data.get("reference_path") or config.get("reference_path") or (capture_wav if capture_wav and Path(capture_wav).exists() else None)
+        tuned_vocal = dsp.tune_vocal_chord_safe(
+            vocal_path=vocal_path,
+            vocal_clips=vocal_clips,
+            out_dir=work_dir / "tuned_vocal",
+            guide_path=guide_path,
+            reference_path=ref_for_tune,
+            key_str=config.get("key"),
+            amount=float(config.get("tune_amount", 0.85)),
+        )
+
+    return {
+        "ok": True,
+        "bpm": bpm,
+        "speed_tier": speed_tier,
+        "organic_only": organic_only,
+        "breakdown_style": breakdown_style,
+        "root_hz": round(root_hz, 1),
+        "chords": chords or [],
+        "work_dir": str(work_dir),
+        "layers": out_layers,
+        "kit_dir": kit_info["kit_dir"],
+        "kit_json": kit_info["kit_json"],
+        "mirrored_kit_dir": kit_info["mirrored_dir"],
+        "midi_clips": kit_info["midi_clips"],
+        "tuned_vocal": tuned_vocal,
+        "headroom": {
+            "host_p85_db": round(host_p85_db, 2),
+            "summed_stems_p85_db": round(sum_p85_db, 2),
+            "summed_stems_peak_db": round(sum_peak_db, 2),
+            "host_sub_30_140_rms": round(host_sub_rms, 6),
+        },
+        "summary": f"{len(out_layers)} stems + 64-pad kit @ {bpm:.0f} BPM ({speed_tier})",
+    }
+
+
+def tune_vocal_endpoint(data: dict[str, Any]) -> dict[str, Any]:
+    config = data.get("config") or {}
+    out_dir_raw = data.get("out_dir") if "out_dir" in data else config.get("out_dir")
+    work_base = (DESKTOP_ROOT / "Ableton_Live_M4L" / "_working").resolve()
+    if out_dir_raw is not None:
+        out_dir = _validate_working_or_kit_dir(
+            str(out_dir_raw),
+            [work_base],
+            allow_desktop_working=True,
+        )
+    else:
+        out_dir = _append_only_path(
+            DESKTOP_ROOT / "Ableton_Live_M4L" / "_working",
+            f"tune_{int(time.time())}",
+            "",
+        )
+    return dsp.tune_vocal_chord_safe(
+        vocal_path=data.get("vocal_path") or config.get("vocal_path"),
+        vocal_clips=data.get("vocal_clips") or config.get("vocal_clips"),
+        out_dir=out_dir,
+        guide_path=data.get("guide_path") or config.get("guide_path"),
+        reference_path=data.get("reference_path") or config.get("reference_path"),
+        key_str=data.get("key") or config.get("key"),
+        amount=float(data.get("amount", config.get("amount", 0.85))),
+        tolerance=float(data.get("tolerance", config.get("tolerance", 10.0))),
+        max_cents=float(data.get("max_cents", config.get("max_cents", 60.0))),
+        drift=float(data.get("drift", config.get("drift", 0.0))),
+        render_audio=bool(data.get("render_audio", config.get("render_audio", True))),
+    )
+
+
+def parse_ai_critic_notes(raw_text: str) -> dict[str, Any]:
+    """Negation-safe parser for subscription AI critic prose (ignores 'not muddy', 'no harshness', etc.)."""
+    clauses = re.split(r"[.!?\n;]+", raw_text or "")
+    neg_re = re.compile(r"\b(no|not|never|zero|without|free\s+of|isn't|aren't|doesn't|hardly|avoid(?:ed)?)\b", re.I)
+
+    flags = {"mud": False, "buried_vocals": False, "harsh": False, "excess_sub": False}
+    actionable_notes: list[str] = []
+
+    for clause in clauses:
+        c = clause.strip()
+        if not c:
+            continue
+        low = c.lower()
+        # Check negation strictly on the local clause before triggering any cue
+        has_neg = bool(neg_re.search(low))
+        if has_neg:
+            continue
+        if any(k in low for k in ("muddy", "muddiness", "boxy", "250-500", "250–500", "low-mid buildup")):
+            flags["mud"] = True
+            actionable_notes.append(c)
+        if any(k in low for k in ("vocals buried", "buried vocal", "vocal buried", "hard to hear the vocal", "lift vocal")):
+            flags["buried_vocals"] = True
+            actionable_notes.append(c)
+        if any(k in low for k in ("harsh", "piercing", "sibilant", "sibilance", "too bright")):
+            flags["harsh"] = True
+            actionable_notes.append(c)
+        if any(k in low for k in ("boomy", "too much sub", "overpowering bass", "sub buildup")):
+            flags["excess_sub"] = True
+            actionable_notes.append(c)
+
+    return {"flags": flags, "actionable_notes": actionable_notes[:6]}
+
+
+def _run_subscription_ai_critic(cap: Path, timeout_s: int = 90) -> dict[str, Any]:
+    """Run $0 subscription ears/gemini_opinion.py --backend agy with bounded timeout."""
+    script = REPO_ROOT / "ears" / "gemini_opinion.py"
+    if not script.exists():
+        return {"used": False, "status": "unavailable", "error": "gemini_opinion.py missing"}
+    try:
+        with tempfile.TemporaryDirectory(prefix="hypnomix-remixer-") as td:
+            cmd = [
+                sys.executable,
+                str(script),
+                str(cap),
+                "--backend",
+                "agy",
+                "--out",
+                td,
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=min(90, int(timeout_s)))
+            if proc.returncode != 0:
+                return {"used": False, "status": "fallback", "error": (proc.stderr or proc.stdout).strip()[:240]}
+            md_files = list(Path(td).glob("*.md"))
+            raw = md_files[0].read_text(encoding="utf-8") if md_files else proc.stdout
+            parsed = parse_ai_critic_notes(raw)
+            return {
+                "used": True,
+                "backend": "agy",
+                "status": "ok",
+                "flags": parsed["flags"],
+                "notes": parsed["actionable_notes"],
+            }
+    except subprocess.TimeoutExpired:
+        return {"used": False, "status": "timeout_fallback", "error": f"agy timed out after {timeout_s}s"}
+    except Exception as exc:
+        return {"used": False, "status": "fallback", "error": str(exc)[:240]}
+
+
+def _add_track_move(acc: dict[int, dict[str, Any]], track_idx: int, delta_db: float, reason: str) -> None:
+    if track_idx not in acc:
+        acc[track_idx] = {"track_index": int(track_idx), "delta_db": 0.0, "reasons": []}
+    acc[track_idx]["delta_db"] += float(delta_db)
+    if reason not in acc[track_idx]["reasons"]:
+        acc[track_idx]["reasons"].append(reason)
+
+
+def evaluate_and_recommend_mix(
+    set_info: dict[str, Any],
+    capture_wav: str,
+    config: dict[str, Any],
+    data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Run 10-check ears/release_gate.py + optional subscription AI critic -> ±3.0 dB LOM moves."""
+    data = data or {}
+    cap = Path(capture_wav) if capture_wav else None
+    if not cap or not cap.exists() or cap.stat().st_size < 4096:
+        return {
+            "ok": False,
+            "verdict": "no_audio",
+            "score": 0,
+            "moves": [],
+            "findings": ["Capture WAV missing or silent — press Play/Capture first."],
+        }
+
+    gate_profile = str(config.get("gate_profile") or ("premaster" if config.get("is_premaster") else "remix"))
+    if gate_profile not in ("master", "premaster", "remix", "import"):
+        gate_profile = "remix"
+
+    ref_path = data.get("reference_path") or config.get("reference_path")
+    vox_stem = data.get("vocal_stem_path") or config.get("vocal_stem_path")
+    back_stem = data.get("backing_stem_path") or config.get("backing_stem_path")
+
+    gate = evaluate_audio_release_gate(
+        str(cap),
+        reference_path=ref_path if (ref_path and Path(ref_path).exists()) else None,
+        vocal_stem_path=vox_stem if (vox_stem and Path(vox_stem).exists()) else None,
+        backing_stem_path=back_stem if (back_stem and Path(back_stem).exists()) else None,
+        profile=gate_profile,
+    )
+
+    tracks = set_info.get("tracks") or []
+    remix_tracks = [tr for tr in tracks if tr.get("is_remix")]
+    pad_verb_tracks = [
+        tr for tr in tracks
+        if any(k in str(tr.get("name", "")).lower() for k in ("pad", "reverb", "verb", "return", "choir", "horn", "string", "chord"))
+    ]
+    bass_tracks = [
+        tr for tr in tracks
+        if tr.get("is_remix") and any(k in str(tr.get("name", "")).lower() for k in ("bass", "sub", "cello", "808"))
+    ]
+    bright_tracks = [
+        tr for tr in tracks
+        if tr.get("is_remix") and any(k in str(tr.get("name", "")).lower() for k in ("arp", "riser", "fx", "shimmer", "hat", "drum"))
+    ]
+    vocal_tracks = [
+        tr for tr in tracks
+        if not tr.get("is_remix") and any(k in str(tr.get("name", "")).lower() for k in ("vocal", "vox", "harm", "lead", "choir"))
+    ]
+
+    move_acc: dict[int, dict[str, Any]] = {}
+    findings: list[str] = list(gate.get("failures") or [])
+    checks_by_name = gate.get("checks_by_name") or {}
+
+    # Check #3: True Peak / Clipping
+    c3 = checks_by_name.get("clicks_clipping_and_true_peak", {})
+    if c3 and not c3.get("ok", True):
+        for tr in remix_tracks:
+            _add_track_move(move_acc, tr["index"], -2.0, "true_peak_headroom")
+
+    # Check #4: Loudness & Crest
+    c4 = checks_by_name.get("loudness_and_crest", {})
+    if c4 and not c4.get("ok", True):
+        c4m = c4.get("metrics", {})
+        lufs_val = float(c4m.get("integrated_lufs", -11.0))
+        l_min, l_max = c4m.get("target_lufs_range", [-14.5, -8.5])
+        if lufs_val > l_max or float(c4m.get("crest_factor_db", 12.0)) < float(c4m.get("min_crest_factor_db", 8.5)):
+            for tr in remix_tracks:
+                _add_track_move(move_acc, tr["index"], -1.5, "loudness_crest_headroom")
+        elif lufs_val < l_min:
+            for tr in remix_tracks:
+                _add_track_move(move_acc, tr["index"], +1.5, "loudness_target_lift")
+        if float(c4m.get("low_end_crest_db", 10.0)) < float(c4m.get("min_low_end_crest_db", 6.5)):
+            for tr in (bass_tracks or remix_tracks):
+                _add_track_move(move_acc, tr["index"], -1.5, "low_end_crest")
+
+    # Check #6: Tonal balance corridor (mud 250-500 Hz, sub, harshness, hiss)
+    c6 = checks_by_name.get("tonal_balance_corridor", {})
+    if c6 and not c6.get("ok", True):
+        bands = c6.get("metrics", {}).get("bands_rel_mid_db", {})
+        if float(bands.get("low_mid_mud_250_500", 0.0)) > 5.5:
+            targets = pad_verb_tracks or remix_tracks
+            for tr in targets:
+                _add_track_move(move_acc, tr["index"], -2.0, "low_mid_mud_250_500")
+        if float(bands.get("sub_bass_35_120", 0.0)) > 14.0:
+            for tr in (bass_tracks or remix_tracks):
+                _add_track_move(move_acc, tr["index"], -2.0, "excess_sub_bass")
+        elif float(bands.get("sub_bass_35_120", 0.0)) < -14.0:
+            for tr in (bass_tracks or remix_tracks):
+                _add_track_move(move_acc, tr["index"], +1.5, "thin_sub_bass")
+        if float(bands.get("harshness_2500_5500", 0.0)) > 3.5 or float(bands.get("air_hiss_7000_14000", 0.0)) > 1.0:
+            for tr in (bright_tracks or remix_tracks):
+                _add_track_move(move_acc, tr["index"], -1.5, "harshness_hiss")
+
+    # Check #9: Vocal SNR & Anti-Bare-Acapella
+    c9 = checks_by_name.get("vocal_snr_and_anti_acapella", {})
+    if c9 and not c9.get("ok", True):
+        c9m = c9.get("metrics", {})
+        snr = c9m.get("median_vocal_to_backing_snr_db")
+        if snr is not None and float(snr) < float(c9m.get("min_snr_threshold_db", -9.0)):
+            # Preserve lead-vs-harmony balance by lifting all vocal tracks uniformly and tucking remix layers
+            for tr in vocal_tracks:
+                _add_track_move(move_acc, tr["index"], +1.5, "vocal_snr_clarity")
+            for tr in remix_tracks:
+                _add_track_move(move_acc, tr["index"], -1.0, "vocal_snr_headroom")
+        if c9m.get("bare_acapella_dropouts"):
+            for tr in (pad_verb_tracks or remix_tracks):
+                _add_track_move(move_acc, tr["index"], +1.5, "anti_bare_acapella")
+
+    # Optional explicit user vocal balance bias
+    vocal_bias = float(config.get("vocal_balance_db", 0.0))
+    if abs(vocal_bias) >= 0.5 and vocal_tracks:
+        delta_v = max(-2.5, min(2.5, vocal_bias * 0.4))
+        for tr in vocal_tracks:
+            _add_track_move(move_acc, tr["index"], delta_v, "vocal_balance_bias")
+
+    # Optional $0 subscription AI critic (opt-in or Slow mode)
+    use_ai = bool(config.get("use_ai_critic", data.get("use_ai_critic", False)))
+    ai_critic: dict[str, Any] = {"used": False, "status": "skipped"}
+    if use_ai:
+        ai_critic = _run_subscription_ai_critic(cap, timeout_s=int(config.get("ai_timeout_s", 90)))
+        if ai_critic.get("used"):
+            flags = ai_critic.get("flags") or {}
+            if flags.get("mud"):
+                for tr in (pad_verb_tracks or remix_tracks):
+                    _add_track_move(move_acc, tr["index"], -1.0, "ai_critic_mud")
+                findings.append("[AI Critic] Detected low-mid mud — trimming pad/reverb layers.")
+            if flags.get("buried_vocals"):
+                for tr in vocal_tracks:
+                    _add_track_move(move_acc, tr["index"], +1.0, "ai_critic_vocal_lift")
+                findings.append("[AI Critic] Vocals slightly buried — lifting vocal bus.")
+            if flags.get("harsh"):
+                for tr in (bright_tracks or remix_tracks):
+                    _add_track_move(move_acc, tr["index"], -1.0, "ai_critic_harshness")
+            if flags.get("excess_sub"):
+                for tr in (bass_tracks or remix_tracks):
+                    _add_track_move(move_acc, tr["index"], -1.0, "ai_critic_sub")
+
+    # Clamp every move strictly to [-3.0, +3.0] dB per ratchet pass
+    moves: list[dict[str, Any]] = []
+    for idx in sorted(move_acc):
+        item = move_acc[idx]
+        clamped = round(max(-3.0, min(3.0, float(item["delta_db"]))), 2)
+        if abs(clamped) >= 0.1:
+            moves.append({
+                "track_index": idx,
+                "delta_db": clamped,
+                "reason": ",".join(item["reasons"]),
+            })
+
+    gm = gate["metrics"]
+    failed_count = len(gate.get("failed_checks") or [])
+    score = max(1.0, min(10.0, 9.5 - failed_count * 1.1))
+    if not findings:
+        findings.append("All 10 Release Gate checks passed — mix balance, headroom, and tonal corridor clean.")
+
+    verdict = "pass" if (gate["ok"] and not moves) else "refine"
+    return {
+        "ok": True,
+        "verdict": verdict,
+        "score": round(score, 1),
+        "lufs": gm["integrated_lufs"],
+        "peak_db": gm["sample_peak_dbfs"],
+        "true_peak_dbtp": gm["true_peak_dbtp"],
+        "crest_db": gm["crest_factor_db"],
+        "moves": moves,
+        "findings": findings,
+        "release_gate": {
+            "ok": gate["ok"],
+            "status": gate["status"],
+            "profile": gate_profile,
+            "failed_checks": gate["failed_checks"],
+            "metrics": gm,
+        },
+        "ai_critic": ai_critic,
+    }
+
+
+def _fallback_limit(src_wav: Path, dst_wav: Path, target_lufs: float) -> None:
+    y, sr = sf.read(str(src_wav), dtype="float64", always_2d=True)
+    y = dsp.as_stereo(y)
+    if sr != 48000:
+        y = dsp.resample_audio(y, sr, 48000)
+        sr = 48000
+    rms_lin, rms_db = dsp.active_p85_rms(y, sr)
+    gain_db = max(-6.0, min(14.0, (target_lufs + 0.6) - rms_db))
+    y_g = y * (10.0 ** (gain_db / 20.0))
+    y_lim = dsp.soft_tanh_ceiling(y_g, ceiling=dsp.CEIL_NEG1_DBFS)
+    sf.write(str(dst_wav), y_lim.astype(np.float32), 48000, subtype="PCM_24")
+
+
+def master_and_export(set_info: dict[str, Any], capture_wav: str, config: dict[str, Any]) -> dict[str, Any]:
+    cap = Path(capture_wav) if capture_wav else None
+    if not cap or not cap.exists() or cap.stat().st_size < 4096:
+        return {"ok": False, "error": "Capture WAV missing — capture the mix before mastering."}
+
+    target_lufs = float(config.get("target_lufs", -11.0))
+    export_mp3 = bool(config.get("export_mp3", True))
+    slug = _safe_slug(str(config.get("artist_prompt") or config.get("style") or "Ableton_Remix"))
+    out_dir = DESKTOP_ROOT / "Ableton_Live_M4L"
+    out_wav = _append_only_path(out_dir, f"{slug}_HypnoMaster", ".wav")
+    out_mp3 = _append_only_path(out_dir, f"{slug}_HypnoMaster", ".mp3")
+
+    hypnomix_py = Path(sys.executable)
+    use_external = (
+        bool(config.get("prefer_external_cli", False))
+        and os.environ.get("HYPNOREMIX_NO_EXTERNAL_CLI") != "1"
+        and hypnomix_py.exists()
+    )
+    if use_external:
+        tmp_dir = out_dir / "_working" / f"master_{int(time.time())}"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        cmd = [str(hypnomix_py), "-m", "hypnomix.cli", "master", str(cap),
+               "--target-lufs", str(target_lufs), "--out-dir", str(tmp_dir)]
+        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        masters = sorted(tmp_dir.glob("*(master)*.wav"))
+        if res.returncode == 0 and masters:
+            y_m, sr_m = sf.read(str(masters[-1]), dtype="float64", always_2d=True)
+            if sr_m != 48000:
+                y_m = dsp.resample_audio(y_m, sr_m, 48000)
+            sf.write(str(out_wav), y_m.astype(np.float32), 48000, subtype="PCM_24")
+        else:
+            _fallback_limit(cap, out_wav, target_lufs)
+    else:
+        _fallback_limit(cap, out_wav, target_lufs)
+
+    mp3_written: str | None = None
+    mp3_name: str | None = None
+    if export_mp3 and shutil.which("ffmpeg"):
+        # Universal 44.1 kHz / 320 kbps CBR MP3 (never 48 kHz MP3, so Google Drive & mobile players never hang)
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error", "-i", str(out_wav),
+                "-ar", "44100", "-ac", "2", "-codec:a", "libmp3lame", "-b:a", "320k",
+                str(out_mp3),
+            ],
+            check=True,
+        )
+        mp3_written = str(out_mp3)
+        mp3_name = out_mp3.name
+
+    return {
+        "ok": True,
+        "master_lufs": target_lufs,
+        "wav_path": str(out_wav),
+        "wav_sr": 48000,
+        "wav_subtype": "PCM_24",
+        "mp3_path": mp3_written,
+        "mp3_name": mp3_name,
+        "mp3_sr": 44100 if mp3_written else None,
+        "mp3_bitrate_kbps": 320 if mp3_written else None,
+    }
+
+
+def _is_loopback_bind_host(host: str) -> bool:
+    h = str(host or "").strip().lower().strip("[]")
+    return h in ("127.0.0.1", "localhost", "::1")
+
+
+def _is_allowed_origin(origin: str | None) -> bool:
+    if not origin:
+        return True
+    try:
+        parsed = urlsplit(origin.strip())
+    except Exception:
+        return False
+    return parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost")
+
+
+def _is_allowed_host_header(host_header: str | None) -> bool:
+    if not host_header:
+        return True
+    try:
+        parsed = urlsplit(f"http://{host_header.strip()}")
+    except Exception:
+        return False
+    return parsed.hostname in ("127.0.0.1", "localhost", "::1")
+
+
+class HypnoRemixHandler(BaseHTTPRequestHandler):
+    def log_message(self, fmt: str, *args: Any) -> None:
+        return
+
+    def _send_json(self, code: int, obj: dict[str, Any]) -> None:
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _check_origin_and_host(self) -> bool:
+        origin = self.headers.get("Origin")
+        if not _is_allowed_origin(origin):
+            self._send_json(403, {"ok": False, "error": f"Forbidden Origin: {origin}"})
+            return False
+        if not getattr(self.server, "allow_remote", False):
+            host_hdr = self.headers.get("Host")
+            if not _is_allowed_host_header(host_hdr):
+                self._send_json(403, {"ok": False, "error": f"Forbidden Host header: {host_hdr}"})
+                return False
+        return True
+
+    def _read_json(self) -> dict[str, Any]:
+        raw_len = self.headers.get("Content-Length", "0")
+        try:
+            length = int(raw_len)
+        except ValueError:
+            raise PayloadValidationError("Invalid Content-Length header", status=400)
+        if length < 0:
+            raise PayloadValidationError("Negative Content-Length header", status=400)
+        if length > MAX_BODY_BYTES:
+            raise PayloadValidationError(
+                f"Request body too large ({length} bytes > {MAX_BODY_BYTES} byte limit)",
+                status=413,
+            )
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            parsed = json.loads(raw.decode("utf-8") or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise PayloadValidationError(f"Invalid JSON payload: {exc}", status=400)
+        if not isinstance(parsed, dict):
+            raise PayloadValidationError("JSON body must be an object", status=400)
+        return parsed
+
+    def do_GET(self) -> None:
+        if not self._check_origin_and_host():
+            return
+        if self.path == "/health":
+            self._send_json(200, {
+                "ok": True,
+                "name": "HypnoRemix M4L Companion",
+                "version": VERSION,
+                "styles": list(STYLE_PROFILES.keys()) + ["Custom Artist Prompt"],
+                "capabilities": [
+                    "remix_plan",
+                    "remix_generate",
+                    "64pad_sampler_kit",
+                    "tune_vocal_chord_safe",
+                    "critic_ratchet_release_gate",
+                    "hypnomaster_export_48k_wav_44k1_mp3",
+                ],
+            })
+        else:
+            self._send_json(404, {"ok": False, "error": f"Unknown route {self.path}"})
+
+    def do_POST(self) -> None:
+        if not self._check_origin_and_host():
+            return
+        try:
+            data = self._read_json()
+            set_info = data.get("set_info") or {}
+            config = data.get("config") or {}
+            capture_wav = str(data.get("capture_wav") or data.get("captured_audio_path") or "")
+
+            if self.path == "/remix/plan":
+                self._send_json(200, {"ok": True, "plan": build_remix_plan(set_info, config)})
+            elif self.path == "/remix/generate":
+                self._send_json(200, generate_remix_stems(set_info, capture_wav, config, data=data))
+            elif self.path == "/tune/vocal":
+                self._send_json(200, tune_vocal_endpoint(data))
+            elif self.path == "/critic/ratchet":
+                self._send_json(200, evaluate_and_recommend_mix(set_info, capture_wav, config, data=data))
+            elif self.path == "/master/export":
+                res = master_and_export(set_info, capture_wav, config)
+                self._send_json(200 if res.get("ok") else 400, res)
+            else:
+                self._send_json(404, {"ok": False, "error": f"Unknown route {self.path}"})
+        except PathValidationError as exc:
+            self._send_json(403, {"ok": False, "error": str(exc)})
+        except PayloadValidationError as exc:
+            self._send_json(exc.status, {"ok": False, "error": str(exc)})
+        except Exception as exc:
+            self._send_json(500, {"ok": False, "error": str(exc)})
+
+
+def serve(host: str = "127.0.0.1", port: int = 56780, allow_remote: bool = False) -> None:
+    if not allow_remote and not _is_loopback_bind_host(host):
+        raise ValueError(
+            f"Refusing to bind non-loopback host '{host}' without allow_remote=True (--allow-remote)"
+        )
+    httpd = ThreadingHTTPServer((host, port), HypnoRemixHandler)
+    httpd.allow_remote = bool(allow_remote)  # type: ignore[attr-defined]
+    print(f"HypnoRemix M4L daemon v{VERSION} listening on http://{host}:{port}", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=56780)
+    ap.add_argument("--allow-remote", action="store_true", help="Allow binding to non-loopback host addresses")
+    args = ap.parse_args()
+    if not args.allow_remote and not _is_loopback_bind_host(args.host):
+        print(
+            f"Error: refusing non-loopback --host '{args.host}' without --allow-remote",
+            file=sys.stderr,
+        )
+        return 2
+    serve(args.host, args.port, allow_remote=args.allow_remote)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

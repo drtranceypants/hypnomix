@@ -685,7 +685,15 @@ class BrowserChaosAndPerf(unittest.TestCase):
                 problems.append(f"{name}: back in Arrange the page still asks for {left['raf']} animation frames a second: a view left its loop running")
             before = page.evaluate(STATE_JS)
 
-            # 3. playing: the loop is awake and draws
+            # 3. playing: the loop is awake and draws (measure display refresh so 120 Hz ProMotion screens are allowed while stacked loops still fail)
+            raf_hz = page.evaluate("""async () => {
+              const ts = [];
+              for (let i = 0; i < 8; i++) ts.push(await new Promise(r => requestAnimationFrame(r)));
+              const dts = ts.slice(1).map((t, i) => t - ts[i]).filter(d => d > 0).sort((a, b) => a - b);
+              const med = dts.length ? dts[dts.length >> 1] : 16.67;
+              return Math.max(60, Math.min(240, Math.round(1000 / med)));
+            }""")
+            play_max = max(PLAY_FRAMES_MAX, round(raf_hz * 1.35))
             page.evaluate("HX.play()")
             try:
                 page.wait_for_function("() => HX.T.playing && HX.frameLoop.running()", timeout=5000)
@@ -693,8 +701,8 @@ class BrowserChaosAndPerf(unittest.TestCase):
                 problems.append(f"{name}: after HX.play() the song is not playing or the frame loop did not wake: "
                                 f"{page.evaluate('({ playing: !!HX.T.playing, stats: HX.frameLoop.stats() })')}")
             play = page.evaluate(FRAME_RATE_JS, 1500)
-            if not (PLAY_FRAMES_MIN <= play["loop"] <= PLAY_FRAMES_MAX):
-                problems.append(f"{name}: while playing the frame loop draws {play['loop']} frames a second: {play}")
+            if not (PLAY_FRAMES_MIN <= play["loop"] <= play_max):
+                problems.append(f"{name}: while playing the frame loop draws {play['loop']} frames a second (limit {play_max} at {raf_hz}Hz): {play}")
 
             # 4. Stop, then Play and Stop five times quickly, then Play: one loop, not one more for every Play
             for _ in range(5):
@@ -704,7 +712,7 @@ class BrowserChaosAndPerf(unittest.TestCase):
                 page.wait_for_timeout(120)
             page.wait_for_function("() => HX.T.playing && HX.frameLoop.running()", timeout=5000)
             again = page.evaluate(FRAME_RATE_JS, 1500)
-            if not (PLAY_FRAMES_MIN <= again["loop"] <= PLAY_FRAMES_MAX) or again["loop"] > 1.5 * max(play["loop"], PLAY_FRAMES_MIN):
+            if not (PLAY_FRAMES_MIN <= again["loop"] <= play_max) or again["loop"] > 1.5 * max(play["loop"], PLAY_FRAMES_MIN):
                 problems.append(f"{name}: after five quick Stop/Play the frame loop draws {again['loop']} frames a second, {play['loop']} before"
                                 f" (a second loop was started?): {again}")
 

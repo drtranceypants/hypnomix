@@ -204,7 +204,7 @@ class M4LChatV210ParityTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as td:
                 jp = Path(td) / "chat_inline.js"
                 jp.write_text(m.group(1), encoding="utf-8")
-                r = subprocess.run(["node", "--check", str(jp)], capture_output=True, text=True, timeout=15)
+                r = subprocess.run(["node", "--check", str(jp)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
                 self.assertEqual(r.returncode, 0, r.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js needed for LiveAPI execution & undo tests")
@@ -407,7 +407,7 @@ console.log('OK');
             rf = Path(td) / "run.js"
             jf.write_text(js_src, encoding="utf-8")
             rf.write_text(harness, encoding="utf-8")
-            r = subprocess.run(["node", str(rf), str(jf)], capture_output=True, text=True, timeout=15)
+            r = subprocess.run(["node", str(rf), str(jf)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             self.assertEqual(r.stdout.strip(), "OK")
 
@@ -434,7 +434,7 @@ class M4LArrangerTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as td:
                 jp = Path(td) / "arr_inline.js"
                 jp.write_text(m.group(1), encoding="utf-8")
-                r = subprocess.run(["node", "--check", str(jp)], capture_output=True, text=True, timeout=15)
+                r = subprocess.run(["node", "--check", str(jp)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
                 self.assertEqual(r.returncode, 0, r.stderr)
 
         MCU.handle_post("/api/m4l/context", {"tempo": 125.0, "tracks": [], "audio_clips": []})
@@ -481,7 +481,7 @@ class M4LRemixerAnd64PadKitTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as td:
                 jp = Path(td) / "rem_inline.js"
                 jp.write_text(m.group(1), encoding="utf-8")
-                r = subprocess.run(["node", "--check", str(jp)], capture_output=True, text=True, timeout=15)
+                r = subprocess.run(["node", "--check", str(jp)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
                 self.assertEqual(r.returncode, 0, r.stderr)
 
         with tempfile.TemporaryDirectory() as td:
@@ -658,7 +658,7 @@ console.log('OK');
             rf = Path(td) / "run.js"
             jf.write_text(js_src, encoding="utf-8")
             rf.write_text(harness, encoding="utf-8")
-            r = subprocess.run(["node", str(rf), str(jf)], capture_output=True, text=True, timeout=15)
+            r = subprocess.run(["node", str(rf), str(jf)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             self.assertEqual(r.stdout.strip(), "OK")
 
@@ -938,7 +938,7 @@ console.log('OK');
                     rf = Path(td2) / "run.js"
                     jf.write_text(js_src, encoding="utf-8")
                     rf.write_text(harness, encoding="utf-8")
-                    r = subprocess.run(["node", str(rf), str(jf)], capture_output=True, text=True, timeout=15)
+                    r = subprocess.run(["node", str(rf), str(jf)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
                     self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
                     self.assertEqual(r.stdout.strip(), "OK")
 

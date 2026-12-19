@@ -178,24 +178,64 @@ def _chord_at(chords, t):
 
 
 _PC_NAMES = ("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
+CONSONANT_INTERVALS = frozenset({0, 3, 4, 5, 7, 8, 9})
+CLASH_INTERVALS = frozenset({1, 11})
 
 
 def _pc_name(pc):
     return _PC_NAMES[int(pc) % 12]
 
 
-def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=62.0):
-    """Chord-aware harmonic-gravity pitch target selector with Half-Step Collision Guard.
+def _resolve_guide_pitch(guide_midi):
+    """Return a single finite guide MIDI pitch from a scalar or sequence, or None."""
+    if guide_midi is None:
+        return None
+    if isinstance(guide_midi, (int, float)):
+        val = float(guide_midi)
+        return val if math.isfinite(val) else None
+    arr = np.asarray(guide_midi, dtype=float)
+    fin = arr[np.isfinite(arr)]
+    if len(fin) == 0:
+        return None
+    return float(np.median(fin))
+
+
+def _resolve_half_step_with_guide(cand, guide_pitch):
+    """Resolve an ambiguous [lo, hi] pair against a guide vocal pitch, rejecting {1, 11} clashes."""
+    g = _resolve_guide_pitch(guide_pitch)
+    if g is None:
+        return None, None
+    ivs = [int(round(abs(x - g))) % 12 for x in cand]
+    no_clash = [x for x, iv in zip(cand, ivs) if iv not in CLASH_INTERVALS]
+    good = [x for x, iv in zip(cand, ivs) if iv in CONSONANT_INTERVALS]
+    if len(good) == 1:
+        return good[0], "fits_guide"
+    if len(no_clash) == 1:
+        return no_clash[0], "avoids_guide_clash"
+    if len(good) == 2:
+        exact = [x for x, iv in zip(cand, ivs) if iv == 0]
+        if len(exact) == 1:
+            return exact[0], "matches_guide_octave"
+    return None, None
+
+
+def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=62.0, *, guide_midi=None):
+    """Chord- and guide-aware harmonic-gravity pitch target selector with Half-Step Scale-Boundary Guard.
 
     Returns (target_midi, confidence_0_1, human_flag_reason_or_None).
-    Weighted by harmonic consonance with the active chord:
+    Weighted by harmonic consonance with the active chord and guide vocal:
+      - Guide vocal consonance (rejecting {1, 11} minor-2nd / major-7th clashes)
       - Chord Root / Fifth: 1.00
-      - Chord Third:        0.88
-      - Chord Seventh:      0.78
-      - Pentatonic tones:   0.68
+      - Chord Third:        0.92
+      - Chord Seventh:      0.80
+      - Pentatonic tones:   0.74
       - Non-chord tension:  0.22
-    Never pulls a slightly sharp/flat chord anchor onto a half-step avoid tone; ambiguous
-    half-step pairs or >max_auto_cents deviations return (raw_midi, 0.0, reason) for human review.
+    Widens the ambiguity zone to 0.30..0.70 fractional semitones:
+      - If one neighbor is out of key and the other is in key, snaps cleanly to the in-key tone
+        (unless it clashes with an active chord tone).
+      - If both neighbors are in scale inside 0.30..0.70, resolves only when guide vocal or
+        active chord tones clearly favor one neighbor; otherwise returns (raw_midi, 0.0, reason)
+        so callers ask the producer instead of blindly guessing upward.
     """
     raw_pc = raw_midi % 12.0
     chord_list = [int(p) % 12 for p in (chord_pcs or ())]
@@ -215,8 +255,62 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
         # are not rejected as outside_scale_window, while chord tones still carry full gravity.
         scale_list = list(range(12))
     if not scale_list:
+        g_pick, _ = _resolve_half_step_with_guide([math.floor(raw_midi), math.ceil(raw_midi)], guide_midi)
+        if g_pick is not None and abs(g_pick - raw_midi) * 100.0 <= max_auto_cents:
+            if abs(g_pick - raw_midi) * 100.0 < MIN_OFF_C:
+                return raw_midi, 0.0, None
+            return float(g_pick), 0.95, None
         r = float(round(raw_midi))
         return r, 1.0, None
+
+    scale_set = set(scale_list)
+    chord_set = set(chord_list)
+    lo, hi = math.floor(raw_midi), math.ceil(raw_midi)
+    frac = raw_midi - lo
+    nearest = int(round(raw_midi))
+    in_ambig_zone = (lo != hi) and (0.30 <= frac <= 0.70)
+    out_of_key_nearest = (lo != hi) and (nearest % 12 not in scale_set) and ((lo % 12 in scale_set) or (hi % 12 in scale_set))
+
+    if in_ambig_zone or out_of_key_nearest:
+        lo_in = (lo % 12) in scale_set
+        hi_in = (hi % 12) in scale_set
+        if lo_in and hi_in and in_ambig_zone:
+            # Both neighbors are in-scale inside the 0.30..0.70 boundary: require guide or chord resolution.
+            g_pick, _ = _resolve_half_step_with_guide([lo, hi], guide_midi)
+            if g_pick is not None:
+                dist_c = abs(g_pick - raw_midi) * 100.0
+                if dist_c > max_auto_cents:
+                    return raw_midi, 0.0, f"large_deviation_guard ({dist_c:.0f}c from {_pc_name(g_pick)})"
+                if dist_c < MIN_OFF_C:
+                    return raw_midi, 0.0, None
+                return float(g_pick), 0.95, None
+            if chord_set:
+                lo_chord = (lo % 12) in chord_set
+                hi_chord = (hi % 12) in chord_set
+                if lo_chord != hi_chord:
+                    c_pick = lo if lo_chord else hi
+                    dist_c = abs(c_pick - raw_midi) * 100.0
+                    if dist_c <= max_auto_cents:
+                        if dist_c < MIN_OFF_C:
+                            return raw_midi, 0.0, None
+                        return float(c_pick), 0.91, None
+                    return raw_midi, 0.0, f"chord_clash_guard ({_pc_name(lo if hi_chord else hi)} vs {_pc_name(c_pick)}[chord_tone])"
+            # Without guide/chord, flag only when both in-scale neighbors sit within max_auto_cents
+            # (e.g. 0.38..0.62 at default 62c; avoids flagging clear 30c deviations whose neighbor is >62c away).
+            if abs(lo - raw_midi) * 100.0 <= max_auto_cents and abs(hi - raw_midi) * 100.0 <= max_auto_cents:
+                return raw_midi, 0.0, f"half_step_ambiguity ({_pc_name(lo)} vs {_pc_name(hi)})"
+        if lo_in != hi_in:
+            in_pick = lo if lo_in else hi
+            other_pick = hi if lo_in else lo
+            # Only defer to chord check if the out-of-key neighbor is explicitly in the active chord.
+            if not (chord_set and (other_pick % 12) in chord_set and (in_pick % 12) not in chord_set):
+                dist_c = abs(in_pick - raw_midi) * 100.0
+                if dist_c > max_auto_cents:
+                    return raw_midi, 0.0, f"large_deviation_guard ({dist_c:.0f}c from {_pc_name(in_pick)})"
+                if dist_c < MIN_OFF_C:
+                    return raw_midi, 0.0, None
+                return float(in_pick), 0.85, None
+
     pent_set = set()
     if ordered_scale and len(scale_list) >= 5:
         s_root = scale_list[0]
@@ -225,7 +319,6 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
         pent_set = {(s_root + o) % 12 for o in pent_offsets}
 
     cands = []
-    chord_set = set(chord_list)
     for spc in dict.fromkeys(scale_list + chord_list):
         diff = ((spc - raw_pc + 6.0) % 12.0) - 6.0
         dist = abs(diff)
@@ -385,10 +478,10 @@ def flag_harmony_clashes(notes, harmony_wavs, *, min_rms_db=-55.0):
     return flagged
 
 
-def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmony_wavs=None):
+def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmony_wavs=None, guide_wav=None):
     """Read a sung clip -> the Tune & Align data (see the module docstring). Nothing is written.
     key: 'A minor' etc. (a target that leaves the key is asked, not moved); chords: [{t0, t1, name}] in seconds
-    (from the Chord Track) for the chord check."""
+    (from the Chord Track) for the chord check; guide_wav: optional lead vocal path for half-step disambiguation."""
     if mode not in TUNE_FRACTION:
         raise ValueError(f"mode must be one of {', '.join(TUNE_FRACTION)}")
     frac = TUNE_FRACTION[mode]
@@ -397,6 +490,10 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
     y, sr = _load(wav_path)
     mono = y.mean(1)
     midi, dt = _track(mono, sr)
+    guide_midi, guide_dt = (None, dt)
+    if guide_wav is not None:
+        gy, gsr = _load(guide_wav)
+        guide_midi, guide_dt = _track(gy.mean(1), gsr)
     hop = dt * sr
     notes = []
     for k, nt in enumerate(_segment(midi)):
@@ -406,6 +503,10 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
         if not np.isfinite(centre):
             continue
         t0, t1 = float(nt["t0"]), float(nt["t1"])
+        g_note = None
+        if guide_midi is not None:
+            gk0, gk1 = max(0, int(t0 / guide_dt)), min(len(guide_midi), max(1, int(math.ceil(t1 / guide_dt))))
+            g_note = _resolve_guide_pitch(guide_midi[gk0:gk1])
         r = int(round(centre))
         cents = (centre - r) * 100
         depth, rate = vibrato(body, dt)
@@ -428,9 +529,14 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
             row["action"] = "alone"
             row["kind"] = "slide"
         elif abs(cents) > FLAG_C:
-            if pcs:
-                t_m, h_conf, h_flag = choose_harmonic_target(centre, scale_list, pcs, max_auto_cents=62.0)
-                if not h_flag and h_conf >= 0.80 and abs(t_m - centre) * 100.0 <= 62.0:
+            if pcs or scale_list or g_note is not None:
+                t_m, h_conf, h_flag = choose_harmonic_target(
+                    centre, scale_list, pcs, max_auto_cents=62.0, guide_midi=g_note
+                )
+                # A move this big is only made on its own when a chord (Chord Track) or a guide vocal backs it;
+                # with only the key, the producer is asked (chord check before tuning).
+                harmonic_backing = bool(pcs) or g_note is not None
+                if harmonic_backing and not h_flag and h_conf >= 0.80 and abs(t_m - centre) * 100.0 <= 62.0:
                     delta_c = (t_m - centre) * 100.0
                     row["action"] = "fix"
                     auto_cap = 65.0 if abs(delta_c) > 45.0 else MAX_SHIFT_C
@@ -438,7 +544,8 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
                     row["harmonic_target"] = _name(t_m)
                     row["harmonic_confidence"] = round(float(h_conf), 2)
                 else:
-                    row["action"], row["decision"] = "flag", True
+                    row["action"] = "ask" if (h_flag and str(h_flag).startswith("half_step_ambiguity")) else "flag"
+                    row["decision"] = True
                     row["suggest"] = _name(t_m if h_conf > 0 else other)
                     if h_flag:
                         row["human_review_reason"] = h_flag
@@ -446,8 +553,10 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
                 row["action"], row["decision"] = "flag", True
                 row["suggest"] = _name(other)
         elif abs(cents) >= MIN_OFF_C:
-            if pcs or scale_list:
-                t_m, h_conf, h_flag = choose_harmonic_target(centre, scale_list, pcs, max_auto_cents=62.0)
+            if pcs or scale_list or g_note is not None:
+                t_m, h_conf, h_flag = choose_harmonic_target(
+                    centre, scale_list, pcs, max_auto_cents=62.0, guide_midi=g_note
+                )
                 if not h_flag and h_conf >= 0.65 and abs(t_m - centre) * 100.0 <= 62.0:
                     delta_c = (t_m - centre) * 100.0
                     row["action"] = "fix"
@@ -1093,6 +1202,140 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
     report["ok"] = report["clicks"] == 0 and (not preserve_vibrato or report["vibrato_kept_min"] is None
                                               or report["vibrato_kept_min"] >= vib_min_req)
     return report
+
+
+def apply_cosine_fades(audio, sr, fade_in_ms=10.0, fade_out_ms=10.0):
+    """Apply smooth raised-cosine edge fades so consonant pickups and phrase tails never click."""
+    arr = np.array(audio, dtype=np.float64, copy=True)
+    n = len(arr)
+    if n < 4:
+        return arr
+    fi = min(n // 2, max(0, int(round(sr * fade_in_ms / 1000.0))))
+    fo = min(n // 2, max(0, int(round(sr * fade_out_ms / 1000.0))))
+    if fi > 1:
+        w_in = 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, fi)))
+        arr[:fi] *= w_in[:, None] if arr.ndim == 2 else w_in
+    if fo > 1:
+        w_out = 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, fo)))
+        arr[-fo:] *= w_out[:, None] if arr.ndim == 2 else w_out
+    return arr
+
+
+def _as_stereo_f64(audio):
+    arr = np.asarray(audio, dtype=np.float64)
+    if arr.ndim == 1:
+        return np.stack([arr, arr], axis=1)
+    if arr.shape[1] == 1:
+        return np.repeat(arr, 2, axis=1)
+    return arr[:, :2]
+
+
+def _soft_tanh_ceiling(audio, ceiling=10.0 ** (-1.0 / 20.0), knee_ratio=0.65):
+    arr = np.asarray(audio, dtype=np.float64)
+    if len(arr) == 0:
+        return arr
+    knee = ceiling * knee_ratio
+    head = ceiling - knee
+    mag = np.abs(arr)
+    over = mag > knee
+    if not np.any(over):
+        return arr
+    out = arr.copy()
+    excess = (mag[over] - knee) / max(head, 1e-9)
+    out[over] = np.sign(arr[over]) * (knee + head * np.tanh(excess))
+    return out
+
+
+def render_overlap_safe_vocal_comp(clips, *, out_path=None, target_sr=48000, fade_ms=11.0, min_overlap_ms=20.0):
+    """Render overlapping vocal comp clips/segments while preserving > 20 ms cross-phrase overlaps.
+
+    Applies smooth 10-12 ms raised-cosine edge fades/crossfades so consonant pickups and phrase tails
+    never click or chop. Writes atomically via a temporary sibling when `out_path` is provided.
+    """
+    if not clips:
+        raise ValueError("No vocal clips provided for overlap-safe comp rendering")
+    import soundfile as sf
+    from scipy.signal import resample_poly
+
+    fade_ms = max(10.0, min(12.0, float(fade_ms)))
+    loaded = []
+    max_end_s = 0.0
+
+    for idx, clip in enumerate(clips):
+        start_s = max(0.0, float(clip.get("start_s", 0.0)))
+        gain_db = float(clip.get("gain_db", 0.0))
+        gain_lin = 10.0 ** (gain_db / 20.0)
+        if "audio" in clip and clip["audio"] is not None:
+            raw = _as_stereo_f64(np.asarray(clip["audio"], dtype=np.float64))
+            sr_in = int(clip.get("sr", target_sr))
+        else:
+            d, sr_in = sf.read(str(clip["path"]), dtype="float64", always_2d=True)
+            raw = _as_stereo_f64(d)
+        if sr_in != target_sr and len(raw) > 0:
+            g = math.gcd(int(sr_in), int(target_sr))
+            raw = resample_poly(raw, int(target_sr) // g, int(sr_in) // g, axis=0)
+        off_s = max(0.0, float(clip.get("offset_s", 0.0)))
+        if off_s > 0.0:
+            raw = raw[int(round(off_s * target_sr)):]
+        if clip.get("duration_s") is not None:
+            dur_n = max(1, int(round(float(clip["duration_s"]) * target_sr)))
+            raw = raw[:dur_n]
+        raw = raw * gain_lin
+        end_s = start_s + len(raw) / float(target_sr)
+        max_end_s = max(max_end_s, end_s)
+        loaded.append({"index": idx, "start_s": start_s, "end_s": end_s, "audio": raw})
+
+    loaded.sort(key=lambda c: c["start_s"])
+    total_n = max(1, int(math.ceil(max_end_s * target_sr)))
+    comp = np.zeros((total_n, 2), dtype=np.float64)
+    overlaps_preserved = []
+    crossfades_applied = []
+
+    for i, item in enumerate(loaded):
+        seg = apply_cosine_fades(item["audio"], target_sr, fade_in_ms=fade_ms, fade_out_ms=fade_ms)
+        i0 = int(round(item["start_s"] * target_sr))
+        i1 = min(total_n, i0 + len(seg))
+        n_seg = i1 - i0
+        if n_seg > 0:
+            comp[i0:i1] += seg[:n_seg]
+        if i + 1 < len(loaded):
+            nxt = loaded[i + 1]
+            ov_ms = (item["end_s"] - nxt["start_s"]) * 1000.0
+            if ov_ms > min_overlap_ms:
+                overlaps_preserved.append({"clip_a": item["index"], "clip_b": nxt["index"], "overlap_ms": round(ov_ms, 2)})
+            elif ov_ms > 0.0:
+                crossfades_applied.append({"clip_a": item["index"], "clip_b": nxt["index"], "crossfade_ms": round(fade_ms, 2)})
+
+    # Transparent unless the summed comp would actually pass -1 dBFS: never colour a normal-level vocal.
+    if len(comp) and float(np.max(np.abs(comp))) > 10.0 ** (-1.0 / 20.0):
+        comp = _soft_tanh_ceiling(comp)
+    written_path = None
+    if out_path is not None:
+        from hypnomix.core.atomic import replace as atomic_replace
+        dst = Path(out_path).resolve()
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(f".{dst.stem}.{os.getpid()}.{threading.get_ident()}.tmp.wav")
+        try:
+            sf.write(str(tmp), comp.astype(np.float32), target_sr, subtype="PCM_24")
+            atomic_replace(tmp, dst)
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        written_path = str(dst)
+
+    return {
+        "ok": True,
+        "wav_path": written_path,
+        "sr": target_sr,
+        "duration_s": round(total_n / float(target_sr), 4),
+        "clip_count": len(loaded),
+        "fade_ms": fade_ms,
+        "overlaps_preserved": overlaps_preserved,
+        "crossfades_applied": crossfades_applied,
+        "audio": comp.astype(np.float32) if out_path is None else None,
+    }
 
 
 def _sweep_previews(max_age_s=3600.0):

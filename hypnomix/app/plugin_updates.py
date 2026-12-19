@@ -30,7 +30,7 @@ DEVICES = (
      ("HypnoMix Entrancer.amxd",)),
     ("live-chat", "HypnoMix AI Chat", "hypnomix.app.m4l_chat_device", (*AUDIO, "HypnoMix AI Chat"), ("HypnoMix AI Chat.amxd",)),
     ("live-arranger", "HypnoMix AI Arranger", "hypnomix.app.m4l_arranger_device", (*AUDIO, "HypnoMix AI Arranger"), ("HypnoMix AI Arranger.amxd",)),
-    ("live-remixer", "HypnoMix Remixer", "hypnomix.app.m4l_remixer_device", (*AUDIO, "HypnoMix Remixer"), ("HypnoMix Remixer.amxd",)),
+    ("live-remixer", "HypnoRemix", "hypnomix.app.m4l_remixer_device", (*AUDIO, "HypnoRemix"), ("HypnoRemix.amxd",)),
     ("live-ab", "HypnoMix Snapshot A-B", "hypnomix.app.m4l_ab_device", (*AUDIO, "HypnoMix Snapshot A-B"), ("HypnoMix Snapshot A-B.amxd",)),
     ("live-drummer", "HypnoMix Groove Drummer", "hypnomix.app.groovedrummerdevice", (*MIDI, "HypnoMix Groove Drummer"),
      ("HypnoMix Groove Drummer.amxd",)),

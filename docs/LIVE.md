@@ -154,6 +154,15 @@ hypnomix inventory "Song.als" --json inventory.json --md inventory.md
 
 It reads every track (audio, MIDI, group, return, Main) in chain order: stock device parameters with automation flags, rack chains and 16 macro controls with mappings, Max for Live patch paths, and third-party plug-ins (format, vendor, VST3 class id, AU four-char codes, plain XML parameters, and opaque state blobs reported only as byte count and SHA-256).
 
+## 8. Companion Max for Live Suite Devices
+
+Four additional Max for Live Audio Effects integrate HypnoMix directly into Ableton Live's track strip (drag from **User Library -> Presets -> Audio Effects -> Max Audio Effect**):
+
+- **HypnoMix AI Chat** (`hypnomix chatdevice`): floating AI assistant chat window inside Live with 3-tier permissions and per-turn undo.
+- **HypnoMix AI Arranger** (`hypnomix arrangerdevice`): AI part generation and loop redo inside Live.
+- **HypnoRemix** (`hypnomix remixerdevice`): 19-control remix strip, autonomous critic ratchet, HypnoMaster export, and 64-pad micro-sample slicer.
+- **HypnoMix Snapshot A-B** (`hypnomix abdevice`): standalone A/B/C/D whole-set mix snapshots with loudness-matched trim.
+
 ## Limits (to verify on your machine)
 
 - HypnoMix's list of tested versions is Live 11 and Live 12 (the checks on real sets so far were in Live 12). A set saved by a newer major version of Live is read with one warning line, and the tools that write a new set refuse it unless forced (`HYPNOMIX_FORCE_LIVE_VERSION=1`, or `--force-live-version` on a command that has it).

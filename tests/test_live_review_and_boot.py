@@ -317,11 +317,11 @@ class TestLiveReviewApplyUndo(unittest.TestCase):
 
             # Verify fade applied (~20 ms = 960 samples)
             self.assertEqual(self.eng.regions["41"]["fadeInSamples"], 960)
-            # Verify dip envelope applied with < 1.0 gain inside 1.0..1.8s
+            # Verify dip envelope applied with < 1.0 gain inside 1.0..1.8s (capped at VOCAL_SPIKE_MAX_DIP = 2.5 dB)
             env_pts = self.eng.regions["41"]["envelopePoints"]
             self.assertGreaterEqual(len(env_pts), 4)
             min_gain = min(g for _, g in env_pts)
-            self.assertAlmostEqual(min_gain, 10.0 ** (-3.0 / 20.0), places=3)
+            self.assertAlmostEqual(min_gain, 10.0 ** (-2.5 / 20.0), places=3)
             # Verify ACE EQ added & band 1 gain set to -4.0 dB
             self.assertEqual(len(self.eng.plugins), 1)
             self.assertAlmostEqual(self.eng.plugins[0]["parameters"][3], -4.0, places=2)

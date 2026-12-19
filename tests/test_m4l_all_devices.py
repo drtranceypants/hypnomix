@@ -100,7 +100,7 @@ class TestAllM4LDevices(unittest.TestCase):
         align_dir = AD.build(root / "Hypnomix Align", tpl)
         chat_dir = MCD.build(root / "HypnoMix AI Chat", tpl)
         arr_dir = MAD.build(root / "HypnoMix AI Arranger", tpl)
-        rem_dir = MRD.build(root / "HypnoMix Remixer", tpl)
+        rem_dir = MRD.build(root / "HypnoRemix", tpl)
         ab_dir = MAB.build(root / "HypnoMix Snapshot A-B", tpl)
 
         cls.devices = {

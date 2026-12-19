@@ -677,27 +677,13 @@ TOOLS = [
          description="Search HypnoMix Studio features, menus, buttons, and shortcuts in plain English.",
          params={"query": ("string", "feature, button, or task to look up")}),
     dict(name="studio_ui_action",
-         description=("Run an allowlisted non-destructive Studio UI chrome action (view, layout mode, DAW emulator, "
-                      "panel visibility, passive dialog, voice mode, zoom, theme, or app tab). Never runs transport, "
-                      "recording, undo/redo, or any session/file edit."),
-         params={"action": ("string", "UI action name from the Studio guide"),
-                 "params": ("string", "JSON object of params, e.g. '{\"view\":\"dj\"}'")}),
+         description="Run a non-destructive Studio UI chrome action (view, layout, zoom, theme, panel, dialog). Never edits sessions.",
+         params={"action": ("string", "UI action name"),
+                 "params": ("string", "JSON params, e.g. '{\"view\":\"dj\"}'")}),
     dict(name="studio_control",
-         description=("Full-control HypnoDAW operator: run ANY HypnoDAW feature, setting, or engine tool via chat. "
-                      "Read-only actions run at once: list_actions, audio_get_settings, review_taste_status, "
-                      "remix_versions_list, session_list_recent, engine_list_all_tools. "
-                      "Mutating actions (ask user approval): audio_auto_optimize, audio_set_device, "
-                      "review_apply_iterative (multi-round listening-agent release-ready review), review_apply_live, "
-                      "review_undo_live, plugin_add_hypno_chain (add HypnoChannel/HypnoMaster/HypnoVocal/HypnoBass/"
-                      "HypnoRack/The Hypnotizer to tracks or roles like 'drums','vocals','master','all_audio'), "
-                      "remix_version_create, remix_version_switch, remix_layout_mode, remix_copy_track, "
-                      "remix_paste_track, session_save, session_snapshot, session_undo, session_redo, "
-                      "run_batch (execute up to 24 engine calls in one batched step), "
-                      "mix_check (local Peak/RMS, crest factor, stereo correlation & octave-band check), "
-                      "align_midi_to_audio (nudge MIDI notes onto detected audio transients), "
-                      "and engine_call_tool (universal bridge to call any connected engine MCP tool by name)."),
-         params={"action": ("string", "Action name (call action='list_actions' to inspect all supported actions)"),
-                 "params": ("string", "JSON object string of action parameters, or '{}'")}),
+         description="Run any HypnoDAW control or engine tool. Call action='list_actions' or 'engine_list_all_tools' first.",
+         params={"action": ("string", "Action name"),
+                 "params": ("string", "JSON params or '{}'")}),
 ]
 
 

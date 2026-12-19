@@ -160,19 +160,19 @@ class ReturnBusReverbAndDelayParity(unittest.TestCase):
         rev_ports = {pt.get("symbol"): pt.get("value") for pt in rev_a.find("lv2").findall("Port")}
         self.assertEqual(float(rev_ports["mix"]), 100.0)
 
-        # Return B: Delay 1 (100% wet), Delay 2 (70% wet, exact 5/16 ms at 110 BPM), HypnoMix Filter (Band Pass LFO)
+        # Return B: Delay 1 (100% wet, stereo HypnoMix Delay), Delay 2 (70% wet, exact 5/16 ms at 110 BPM), HypnoMix Filter (Band Pass LFO)
         rt_b = next(r for r in root.iter("Route") if r.get("name") == "B-Delay")
         lv2s = [p for p in rt_b.findall("Processor") if p.get("type") == "lv2"]
-        self.assertEqual([p.get("unique-id") for p in lv2s], ["urn:ardour:a-delay", "urn:ardour:a-delay", "urn:hypnomix:filter"])
+        self.assertEqual([p.get("unique-id") for p in lv2s], ["urn:hypnomix:delay", "urn:hypnomix:delay", "urn:hypnomix:filter"])
 
         d1_ports = {pt.get("symbol"): pt.get("value") for pt in lv2s[0].find("lv2").findall("Port")}
-        self.assertEqual(float(d1_ports["drywet"]), 100.0)
-        self.assertEqual((d1_ports["sync"], d1_ports["div"], d1_ports["dot"]), ("1", "8", "1"))
+        self.assertEqual(float(d1_ports["mix"]), 100.0)
+        self.assertEqual((d1_ports["sync"], d1_ports["div_l"], d1_ports["div_r"]), ("1", "4", "4"))
 
         d2_ports = {pt.get("symbol"): pt.get("value") for pt in lv2s[1].find("lv2").findall("Port")}
-        self.assertEqual(float(d2_ports["drywet"]), 70.0)
+        self.assertEqual(float(d2_ports["mix"]), 70.0)
         self.assertEqual(d2_ports["sync"], "0")
-        self.assertAlmostEqual(float(d2_ports["time"]), 681.818, places=1)
+        self.assertAlmostEqual(float(d2_ports["time_l"]), 681.82, places=1)
 
         flt_ports = {pt.get("symbol"): pt.get("value") for pt in lv2s[2].find("lv2").findall("Port")}
         self.assertEqual(flt_ports["mode"], "2")  # Band Pass

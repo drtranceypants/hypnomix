@@ -2419,14 +2419,14 @@
     ];
     const sel = h('select#asAutonomySelect', {
       'aria-label': 'Assistant autonomy mode',
-      style: { fontSize: '11px', padding: '2px 6px', borderRadius: '6px', background: 'var(--bg2)', color: 'var(--tx)', border: '1px solid var(--bd)', maxWidth: '100%' },
+      style: { fontSize: '11px', padding: '2px 6px', borderRadius: '6px', background: 'var(--bg2)', color: 'var(--tx1)', border: '1px solid var(--line)', maxWidth: '100%' },
       onchange: (e) => setAutonomyMode(e.target.value),
     }, modes.map((m) => h('option', { value: m.id, selected: m.id === R.autonomy ? 'selected' : null }, m.label)));
     const deltaNote = R.userDeltasCount > 0
       ? h('span', { style: { fontSize: '10px', color: 'var(--tx2)', whiteSpace: 'nowrap' } }, R.userDeltasCount + ' manual edit' + (R.userDeltasCount === 1 ? '' : 's') + ' noticed')
       : null;
     return h('div.as-autonomy-bar', {
-      style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', padding: '4px 6px', marginBottom: '6px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--bd)' },
+      style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', padding: '4px 6px', marginBottom: '6px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--line)' },
     }, h('span', { style: { fontSize: '11px', color: 'var(--tx2)', fontWeight: '600' } }, 'Control'), sel, deltaNote);
   }
   function buildTurnLedger() {
@@ -2445,10 +2445,10 @@
       h('ul', { style: { margin: '4px 0 0 14px', padding: '0' } },
         (lt.changes || []).map((c) => h('li', null, (c.title || c.tool) + (c.summary ? ' — ' + c.summary : '')))));
     return h('div.as-turn-ledger', {
-      style: { padding: '6px 8px', margin: '6px 0', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--bd)' },
+      style: { padding: '6px 8px', margin: '6px 0', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--line)' },
     },
       h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
-        h('span', { style: { fontSize: '11px', fontWeight: '600', color: 'var(--tx)' } }, 'Last turn · ' + lt.count + ' change' + (lt.count === 1 ? '' : 's')),
+        h('span', { style: { fontSize: '11px', fontWeight: '600', color: 'var(--tx1)' } }, 'Last turn · ' + lt.count + ' change' + (lt.count === 1 ? '' : 's')),
         btn),
       list);
   }

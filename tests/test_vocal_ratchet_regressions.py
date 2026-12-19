@@ -169,5 +169,119 @@ class TestGentlePlosiveDefaults(unittest.TestCase):
         self.assertGreater(rms_out, rms_in * 0.40)
 
 
+class TestHalfStepScaleBoundaryAndOverlapComp(unittest.TestCase):
+    def test_octave_guide_resolves_half_step_scale_boundary_down_to_f3(self):
+        # Bb minor: [Bb, C, Db, Eb, F, Gb, Ab] -> both F (5) and Gb (6) are in scale.
+        # Lead sings F3 +55c (53.55), while guide vocal sings F4 (65.0). Must snap DOWN to F3 (53.0), never Gb3 (54.0).
+        bb_minor = [10, 0, 1, 3, 5, 6, 8]
+        tgt, conf, flag = DTA.choose_harmonic_target(53.55, bb_minor, chord_pcs=None, guide_midi=65.0)
+        self.assertEqual(tgt, 53.0)
+        self.assertGreaterEqual(conf, 0.80)
+        self.assertIsNone(flag)
+
+    def test_active_chord_resolves_half_step_scale_boundary_down_to_f3(self):
+        # Over Db major chord {Db=1, F=5, Ab=8}, F3 +55c (53.55) in Bb minor must snap DOWN to F3 (53.0).
+        bb_minor = [10, 0, 1, 3, 5, 6, 8]
+        db_major = [1, 5, 8]
+        tgt, conf, flag = DTA.choose_harmonic_target(53.55, bb_minor, chord_pcs=db_major)
+        self.assertEqual(tgt, 53.0)
+        self.assertGreaterEqual(conf, 0.80)
+        self.assertIsNone(flag)
+
+    def test_unresolved_half_step_scale_boundary_asks_instead_of_guessing(self):
+        # Without guide or active chord resolution, F3 +55c (53.55) in Bb minor must ask/flag with shift=0.0.
+        bb_minor = [10, 0, 1, 3, 5, 6, 8]
+        tgt, conf, flag = DTA.choose_harmonic_target(53.55, bb_minor, chord_pcs=None, guide_midi=None)
+        self.assertEqual(tgt, 53.55)
+        self.assertEqual(conf, 0.0)
+        self.assertIsNotNone(flag)
+        self.assertIn("half_step_ambiguity", flag)
+
+        # End-to-end via analyze_clip_notes: produces action='ask', decision=True, suggested_cents=0.0.
+        with tempfile.TemporaryDirectory(prefix="hypnomix-halfstep-") as td:
+            wav = Path(td) / "lead_ambig.wav"
+            t = np.arange(int(0.6 * SR)) / SR
+            f_hz = 440.0 * (2.0 ** ((53.55 - 69.0) / 12.0))
+            sig = 0.25 * np.sin(2 * np.pi * f_hz * t)
+            env = np.minimum(1.0, np.minimum(t / 0.03, (0.6 - t) / 0.05))
+            sf.write(str(wav), np.concatenate([sig * env, np.zeros(int(0.15 * SR))]), SR, subtype="FLOAT")
+            rep = DTA.analyze_clip_notes(wav, key="Bb minor")
+            pitched = [n for n in rep["notes"] if not n["is_breath_or_sibilance"]]
+            self.assertEqual(len(pitched), 1)
+            self.assertEqual(pitched[0]["action"], "ask")
+            self.assertIs(pitched[0]["decision"], True)
+            self.assertEqual(pitched[0]["suggested_cents"], 0.0)
+
+    def test_out_of_key_neighbor_snaps_to_in_key_eb3(self):
+        # Eb3 -40c (50.60) in Bb minor: D3 (50) is OUT of key, Eb3 (51) is IN key -> snaps to Eb3 (51.0).
+        bb_minor = [10, 0, 1, 3, 5, 6, 8]
+        tgt, conf, flag = DTA.choose_harmonic_target(50.60, bb_minor, chord_pcs=None)
+        self.assertEqual(tgt, 51.0)
+        self.assertGreaterEqual(conf, 0.80)
+        self.assertIsNone(flag)
+
+    def test_overlap_safe_vocal_comp_preserves_tails_and_applies_cosine_fades(self):
+        # Two overlapping vocal phrases with >20 ms overlap (60 ms): both tails preserved, 10-12 ms cosine fades, zero clicks.
+        n1 = int(0.50 * SR)
+        n2 = int(0.50 * SR)
+        t1 = np.arange(n1) / SR
+        t2 = np.arange(n2) / SR
+        c1 = (0.30 * np.sin(2 * np.pi * 220.0 * t1)).astype(np.float32)
+        c2 = (0.30 * np.sin(2 * np.pi * 330.0 * t2)).astype(np.float32)
+        with tempfile.TemporaryDirectory(prefix="hypnomix-comp-") as td:
+            out_wav = Path(td) / "vocal_comp.wav"
+            res = DTA.render_overlap_safe_vocal_comp(
+                [
+                    {"audio": c1, "sr": SR, "start_s": 0.0},
+                    {"audio": c2, "sr": SR, "start_s": 0.44},  # 60 ms overlap (> 20 ms)
+                ],
+                out_path=out_wav,
+                target_sr=SR,
+                fade_ms=11.0,
+                min_overlap_ms=20.0,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["fade_ms"], 11.0)
+            self.assertEqual(len(res["overlaps_preserved"]), 1)
+            self.assertGreater(res["overlaps_preserved"][0]["overlap_ms"], 20.0)
+            self.assertTrue(out_wav.exists())
+            y, sr_out = sf.read(str(out_wav))
+            self.assertEqual(sr_out, SR)
+            # First sample faded in to 0.0 and last sample faded out to 0.0 (no boundary click)
+            self.assertLess(float(np.abs(y[0]).max()), 1e-4)
+            self.assertLess(float(np.abs(y[-1]).max()), 1e-4)
+            # Overlap window [0.44s..0.50s] carries energy from both phrases (RMS > single-clip tail)
+            ov_a, ov_b = int(0.45 * SR), int(0.49 * SR)
+            self.assertGreater(float(np.sqrt(np.mean(y[ov_a:ov_b] ** 2))), 0.15)
+
+
+class TestKeyOnlyBigMovesAsk(unittest.TestCase):
+    """Chord check before tuning: a > 45c move is never made on its own with only the key known."""
+
+    def _tone(self, td, midi):
+        wav = Path(td) / "tone.wav"
+        t = np.arange(int(0.6 * SR)) / SR
+        f_hz = 440.0 * (2.0 ** ((midi - 69.0) / 12.0))
+        env = np.minimum(1.0, np.minimum(t / 0.03, (0.6 - t) / 0.05))
+        sf.write(str(wav), np.concatenate([0.25 * np.sin(2 * np.pi * f_hz * t) * env, np.zeros(int(0.15 * SR))]), SR, subtype="FLOAT")
+        return wav
+
+    def test_key_only_out_of_key_neighbour_over_45c_is_flagged_not_fixed(self):
+        # Eb3 ~-48c as tracked (50.45 sung) in Bb minor: the selector would pick Eb3, but with no chord or guide a person decides.
+        with tempfile.TemporaryDirectory(prefix="hypnomix-keyonly-") as td:
+            rep = DTA.analyze_clip_notes(self._tone(td, 50.45), key="Bb minor")
+            pitched = [n for n in rep["notes"] if not n["is_breath_or_sibilance"]]
+            self.assertEqual(len(pitched), 1)
+            self.assertNotEqual(pitched[0]["action"], "fix")
+            self.assertIs(pitched[0]["decision"], True)
+
+    def test_normal_level_comp_is_not_coloured_by_the_ceiling(self):
+        # A single -3 dBFS phrase: the safety ceiling only acts past -1 dBFS, so the peak is untouched.
+        n = int(0.5 * SR)
+        clip = (0.7 * np.sin(2 * np.pi * 220.0 * np.arange(n) / SR)).astype(np.float32)
+        res = DTA.render_overlap_safe_vocal_comp([{"audio": clip, "sr": SR, "start_s": 0.0}], target_sr=SR)
+        self.assertAlmostEqual(float(np.abs(res["audio"]).max()), 0.7, places=3)
+
+
 if __name__ == "__main__":
     unittest.main()

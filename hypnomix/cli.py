@@ -151,7 +151,7 @@ GROUPS = [
         ("device", "hypnomix.app.device", "make the Max for Live device: review from inside Live, and jump Live to each finding"),
         ("chatdevice", "hypnomix.app.m4l_chat_device", "make the HypnoMix AI Chat device: floating AI assistant chat window inside Live"),
         ("arrangerdevice", "hypnomix.app.m4l_arranger_device", "make the HypnoMix AI Arranger device: AI part generation and loop redo inside Live"),
-        ("remixerdevice", "hypnomix.app.m4l_remixer_device", "make the HypnoMix Remixer device: song remixer and 64-pad micro-sample kit inside Live"),
+        ("remixerdevice", "hypnomix.app.m4l_remixer_device", "make the HypnoRemix device: AI song remixer, critic ratchet, HypnoMaster, and 64-pad micro-sample kit inside Live"),
         ("abdevice", "hypnomix.app.m4l_ab_device", "make the HypnoMix Snapshot A-B device: whole-set A/B/C/D mix snapshots inside Live"),
         ("aligndevice", "hypnomix.app.aligndevice", "make the Hypnomix Align device: align a vocal stack from inside Live"),
         ("turnarounddevice", "hypnomix.app.turnarounddevice", "make the HypnoMix Turnaround device: turnarounds, glitches and fills at the end of every phrase, live in Live"),

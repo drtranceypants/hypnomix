@@ -165,7 +165,7 @@ class AbsetArdourChecks(unittest.TestCase):
         from tests.test_ardour import a as at
         self.edit(*self.GUITAR_ON)                                          # a loud Guitar far from the spot (8-11 s)
         self.edit(f'length="{at(1)}@{at(0)}"', f'length="{at(3)}@{at(8)}"')
-        f = FINDINGS[0]                                                     # a 9 dB dip at 1.5-1.6 s on Lead
+        f = dict(FINDINGS[0], edit=dict(op="dip", t0=1.3, t1=1.7, db=9.0, ramp=0.03))
         self.findings(f)
         _, spec = AB.build(self.sd, "clips-1")
         it = spec["items"]["clips-1"]
