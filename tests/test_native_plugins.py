@@ -230,6 +230,8 @@ class InstallTests(Base):
         kept = Path(r["backup"]) / "CLAP"                                       # never deleted: moved into this run's backup
         self.assertEqual((kept / "Tiny.clap.hypnomix-old-11111111").read_bytes(), b"x")
         self.assertEqual((kept / "Tiny.clap.hypnomix-old-22222222").read_bytes(), b"y")
+        self.assertIn("had stopped partway", r["note"])                        # and the result says so
+        self.assertNotIn("not put there by HypnoMix", r["note"])
 
     def test_two_stranded_copies_the_newest_goes_back_and_the_other_is_kept(self):
         NP.install(["tiny"])

@@ -130,12 +130,14 @@ def _unique_dir(base):
 
 
 def _install_format(src, dest_dir, name, backup_dir, fmt):
-    """Put one bundle in place. Returns (path, backed_up, leftover). On any error the old copy is left as it was."""
+    """Put one bundle in place. Returns (path, backed_up, leftover, moved): `moved` counts copies an earlier, stopped
+    install had left beside it, now in the backup folder. On any error the old copy is left as it was."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     dst = dest_dir / name
     new = dest_dir / (name + ".hypnomix-new")
     aside = dest_dir / f"{name}.hypnomix-old-{uuid.uuid4().hex[:8]}"
     backed_up = leftover = False
+    moved = 0
     stale = _stale_asides(dest_dir, name)
     if stale and not (dst.exists() or dst.is_symlink()):
         newest = max(stale, key=_set_aside_at)
@@ -179,9 +181,10 @@ def _install_format(src, dest_dir, name, backup_dir, fmt):
         try:
             keep.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(old), str(keep))   # (not `backed_up`: that means the plug-in that was in place was saved)
+            moved += 1
         except OSError:
             leftover = leftover or str(old)
-    return str(dst), backed_up, leftover
+    return str(dst), backed_up, leftover, moved
 
 
 def _stale_asides(dest_dir, name):
@@ -203,8 +206,8 @@ def _set_aside_at(p):
 
 def _install_one(plugin, bundle, backup_dir):
     """Copy one plug-in's bundles in, format by format. Returns dict(written=[paths], errors={format: reason},
-    backed_up=[names], leftovers=[paths]). The old copy, when there is one, is saved first."""
-    out = dict(written=[], errors={}, backed_up=[], leftovers=[])
+    backed_up=[names], leftovers=[paths], moved=n). The old copy, when there is one, is saved first."""
+    out = dict(written=[], errors={}, backed_up=[], leftovers=[], moved=0)
     for fmt, name in plugin["files"].items():
         dest_dir = target_dirs().get(fmt)
         if not dest_dir:
@@ -213,7 +216,8 @@ def _install_one(plugin, bundle, backup_dir):
         try:
             if not src.exists():
                 raise OSError(f"{name} is missing from the app's plug-in folder")
-            path, backed, left = _install_format(src, dest_dir, name, backup_dir, fmt)
+            path, backed, left, moved = _install_format(src, dest_dir, name, backup_dir, fmt)
+            out["moved"] += moved
         except OSError as e:
             out["errors"][fmt] = f"{e.strerror or e}"
             continue
@@ -258,6 +262,9 @@ def install(ids=None, force=False):
             r = _install_one(p, b, backup_dir)
             if any(Path(w).name in r["backed_up"] and w not in ours for w in r["written"]):
                 notes.append(f"{name} was already in your plug-in folder (not put there by HypnoMix), so a copy was saved first.")
+            if r["moved"]:
+                notes.append(f"An earlier install of {name} had stopped partway; the old copy it left behind was moved "
+                             "to the backup folder.")
             for left in r["leftovers"]:
                 notes.append(f"The old copy could not be fully deleted and was left at {left}; you can delete it yourself.")
             if r["errors"] and not r["written"]:
