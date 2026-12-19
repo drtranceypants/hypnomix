@@ -145,7 +145,7 @@ class CreateApp(unittest.TestCase):
             j = self.state()["job"]
             if j["status"] != "running":
                 return j
-            time.sleep(0.4)
+            time.sleep(0.05)
         self._stop_job()
         self.fail("the job did not finish")
 
