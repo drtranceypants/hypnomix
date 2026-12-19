@@ -154,8 +154,15 @@
       st.saved = recall();
     } else {
       st.side = 'B';
-      persist();                                /* forget a stale memory */
+      const left = recall();                    /* left on A last time, but no twin shows it now (deleted): */
+      persist();                                /* forget the stale memory, after putting back what it remembers */
       const jobs = [];
+      pairsWithB().forEach(({ a, b }) => {
+        const was = left[b.id];
+        if (a || !was) return;                  /* only a B whose twin is gone: B must never stay muted by A | B */
+        if (b.mute && !was.mute) jobs.push(setMute(b, false));
+        if (was.solo && !b.solo) jobs.push(setSolo(b, true));
+      });
       both.forEach(({ a }) => { if (!a.mute) jobs.push(setMute(a, true)); });
       if (jobs.length) { try { await Promise.all(jobs); } catch (e) { /* the button still works */ } }
     }

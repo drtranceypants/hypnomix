@@ -87,6 +87,31 @@ console.log(JSON.stringify(r));
         self.assertEqual(out["renamed"], dict(b=False, a=True))
         self.assertEqual(out["deleted"], dict(b=False, side="B"))
 
+    def test_reload_on_a_after_the_twin_was_deleted_unmutes_b(self):
+        out = run_node(self, node_harness(SETUP + r"""
+HX.api.get = async () => ({ pairs: [{ b_id: 'b', b_name: 'Vox', a_id: 'a', a_name: 'Vox (A)' }] });
+sess.tracks[0].mute = true;                                   // left on A: B muted by the switch...
+sess.tracks.splice(1, 1);                                     // ...and then the twin was deleted
+localStorage.setItem('hx.abSaved:' + sess.path, JSON.stringify({ b: { mute: false, solo: false } }));
+await HX.abSwitch.load();
+console.log(JSON.stringify({ side: HX.abSwitch.state.side, b: sess.tracks[0].mute,
+  stored: localStorage.getItem('hx.abSaved:' + sess.path), sent: calls.filter((c) => c[1] === 'b') }));
+""", "ab_switch.js"))
+        self.assertEqual(out["side"], "B")
+        self.assertFalse(out["b"])                                  # the person's own state (not muted) is back
+        self.assertEqual(out["sent"], [["track_set_mute", "b", False]])
+        self.assertIsNone(out["stored"])
+
+    def test_reload_with_no_memory_leaves_a_muted_b_alone(self):
+        out = run_node(self, node_harness(SETUP + r"""
+HX.api.get = async () => ({ pairs: [{ b_id: 'b', b_name: 'Vox', a_id: 'a', a_name: 'Vox (A)' }] });
+sess.tracks[0].mute = true; sess.tracks.splice(1, 1);         // B muted, twin gone, nothing remembered: it may be theirs
+await HX.abSwitch.load();
+console.log(JSON.stringify({ b: sess.tracks[0].mute, sent: calls.filter((c) => c[1] === 'b') }));
+""", "ab_switch.js"))
+        self.assertTrue(out["b"])
+        self.assertEqual(out["sent"], [])
+
     def test_two_twins_of_the_same_b_never_leave_b_muted(self):
         out = run_node(self, node_harness(SETUP + r"""
 sess.tracks.push({ id: 'a2', name: 'Lead Vox (A)', mute: true, solo: false });
