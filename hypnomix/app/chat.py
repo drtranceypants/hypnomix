@@ -254,10 +254,22 @@ def last_turn_view():
         }
 
 
-# Changes that leave the session's contents alone and put nothing on the engine's undo history (saving, a snapshot or
-# export file, a bounce, a plug-in rescan): Undo this turn steps past them instead of stopping there.
-UNDO_TRANSPARENT_TOOLS = frozenset({"session_save", "session_quick_snapshot", "session_export_mix", "track_bounce",
-                                    "plugin_rescan", "plugin_blocklist"})
+# Changes that leave the session's contents alone and put nothing on the engine's undo history (saving, a snapshot,
+# template or export file, a bounce, a plug-in rescan, a played note, the Remix clipboard or layout file): Undo this turn
+# steps past them instead of stopping there. Playback steps (undo kind "play") are passed over the same way. HypnoDAW
+# control actions are recorded as "studio_control:<action>" and are looked up by their action name. Switching or creating
+# a Remix version opens another file, so those still stop the undo.
+UNDO_TRANSPARENT_TOOLS = frozenset({
+    "session_save", "session_save_as", "session_save_template", "session_quick_snapshot", "session_snapshot",
+    "session_export_mix", "stems_export", "track_bounce", "plugin_rescan", "plugin_blocklist",
+    "midi_virtual_note", "midi_virtual_panic", "midi_map_learn_cancel", "remix_copy_track", "remix_layout_mode",
+})
+
+
+def _undo_transparent(ch):
+    tool = str(ch.get("tool") or "")
+    base = tool.split(":", 1)[1] if tool.startswith("studio_control:") else tool
+    return ch.get("undo_kind") == "play" or base in UNDO_TRANSPARENT_TOOLS
 
 
 def undo_last_turn():
@@ -281,7 +293,7 @@ def undo_last_turn():
     errors = []
     stopped = ""
     failed_reason = ""
-    remaining = [ch for ch in changes if not ch.get("undone") and ch.get("tool") not in UNDO_TRANSPARENT_TOOLS]
+    remaining = [ch for ch in changes if not ch.get("undone") and not (_undo_transparent(ch) and not ch.get("undo_call"))]
     skipped = []
 
     def _call(name, arguments):
@@ -296,7 +308,7 @@ def undo_last_turn():
         if ch.get("undone"):
             continue
         label = ch.get("title") or ch.get("tool")
-        if ch.get("tool") in UNDO_TRANSPARENT_TOOLS and not ch.get("undo_call"):
+        if _undo_transparent(ch) and not ch.get("undo_call"):
             skipped.append(str(label))
             continue
         uc = ch.get("undo_call")
@@ -321,7 +333,7 @@ def undo_last_turn():
             failed_reason = f"{label}: {e}"
             errors.append(failed_reason)
             break
-    all_undone = all(bool(c.get("undone")) or c.get("tool") in UNDO_TRANSPARENT_TOOLS for c in changes)
+    all_undone = all(bool(c.get("undone")) or (_undo_transparent(c) and not c.get("undo_call")) for c in changes)
     ok = bool(not errors and all_undone and reverted == len(remaining))
     with LOCK:
         if isinstance(CHAT.get("last_turn"), dict):
@@ -329,6 +341,8 @@ def undo_last_turn():
             CHAT["last_turn"]["undone"] = ok
     if ok:
         left = f" Left as they are (they don't change the session): {', '.join(skipped[:3])}." if skipped else ""
+        if any(c.get("tool") == "session_import_audio" and c.get("undone") for c in changes):
+            left += " Any new tracks the import made are still there, now empty: delete them if you don't want them."
         say("note", f"Undid the last turn ({reverted} change{'s' if reverted != 1 else ''} reverted).{left}")
         _save()
         return {"ok": True, "undone_count": reverted, "errors": [], "last_turn": last_turn_view()}
@@ -339,7 +353,8 @@ def undo_last_turn():
                    "Nothing older was touched; use Edit > Undo in the session for the rest.")
     elif stopped:
         err_msg = (f"Undid {reverted} change{'s' if reverted != 1 else ''}; stopped at {stopped}: it can't be undone "
-                   "automatically — use Edit > Undo in the session.")
+                   "automatically, so nothing older was touched. Put that change back by hand (Edit > Undo in the "
+                   "session covers edits to tracks, clips and plug-ins).")
     else:
         err_msg = f"Undo {status}: reverted {reverted} of {len(changes)} change{'s' if len(changes) != 1 else ''} ({err_detail})."
     say("note", err_msg)

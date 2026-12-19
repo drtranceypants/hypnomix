@@ -54,7 +54,7 @@ def _bad_version_id(raw: str) -> bool:
         not raw
         or "/" in raw
         or "\\" in raw
-        or ".." in raw
+        or raw.strip() in (".", "..")              # a name like "Take 2..final" is fine: slashes are refused above
         or "\x00" in raw
         or Path(raw).expanduser().is_absolute()
         or raw.startswith("~")

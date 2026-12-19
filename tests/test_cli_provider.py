@@ -98,6 +98,10 @@ class TestCLIDetection(unittest.TestCase):
             CP.build_argv("agy", "/bin/agy", "hello", "sys"),
             ["/bin/agy", "--disable-slash-commands", "--output-format", "text", "-p", "sys\n\nhello"],
         )
+        # a message that starts with "-" can't be read as an option by agy or opencode (no "--" support to rely on)
+        self.assertEqual(CP.build_argv("opencode", "/bin/opencode", "--help me", ""), ["/bin/opencode", "run", " --help me"])
+        self.assertEqual(CP.build_argv("agy", "/bin/agy", "-v louder", "")[-1], " -v louder")
+        self.assertEqual(CP.build_argv("opencode", "/bin/opencode", "hello", ""), ["/bin/opencode", "run", "hello"])
 
 
 class TestCLISubprocess(unittest.TestCase):

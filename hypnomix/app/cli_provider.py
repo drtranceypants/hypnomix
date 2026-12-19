@@ -250,6 +250,12 @@ def is_auth_error(text: str) -> bool:
     return bool(_AUTH_PATTERNS.search(text or ""))
 
 
+def _not_an_option(text: str) -> str:
+    """A message that starts with "-" gets one leading space, so a CLI whose parser has no reliable "--" (agy, opencode)
+    reads it as the message, never as one of its own options. The model ignores the space."""
+    return " " + text if text.lstrip(" ").startswith("-") and not text.startswith(" ") else text
+
+
 def build_argv(cli_id: str, executable: str, prompt: str, system_prompt: str = "") -> list[str]:
     """Build an explicit argv list (never a shell string) for the chosen CLI."""
     if cli_id == "claude":
@@ -267,10 +273,10 @@ def build_argv(cli_id: str, executable: str, prompt: str, system_prompt: str = "
         full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
         return [executable, f"--prompt={full}"]      # one element: a leading "-" in the text cannot be read as a flag
     if cli_id == "agy":
-        full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
+        full = _not_an_option(f"{system_prompt}\n\n{prompt}" if system_prompt else prompt)
         return [executable, "--disable-slash-commands", "--output-format", "text", "-p", full]
     if cli_id == "opencode":
-        full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
+        full = _not_an_option(f"{system_prompt}\n\n{prompt}" if system_prompt else prompt)
         return [executable, "run", full]
     raise ValueError(f"unknown CLI: {cli_id}")
 

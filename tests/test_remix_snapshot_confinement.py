@@ -140,6 +140,12 @@ class TestRemixConfinement(unittest.TestCase):
         self.assertTrue(res["ok"], res)
         self.assertEqual(len(self.eng.opened), 1)
 
+    def test_a_name_with_two_dots_inside_switches(self):
+        (self.folder / "Take 2..final.ardour").write_text("<Session/>", encoding="utf-8")
+        res = DRS.switch_remix_version(self.eng, "Take 2..final", session_path=self.main)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(len(self.eng.opened), 1)
+
     def test_full_path_through_a_symlink_outside_is_refused(self):
         os.symlink(self.other_main, self.folder / "Sneaky2.ardour")
         with self.assertRaises(ValueError):

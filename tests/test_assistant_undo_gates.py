@@ -71,6 +71,44 @@ class UndoTests(unittest.TestCase):
         self.assertEqual([bool(c.get("undone")) for c in changes], [False, True, True])
         self.assertIn("stopped at track_reorder", res["error"])
 
+    def test_playback_and_harmless_control_steps_are_passed_over(self):
+        eng = _Engine()
+
+        def rec(chat):
+            chat.record_turn_change("region_move_to_sample", title="Move", undo_kind="step")
+            chat.record_turn_change("transport_play", title="Play", undo_kind="play")
+            chat.record_turn_change("studio_control:session_save", title="Save", undo_kind="none")
+            chat.record_turn_change("studio_control:remix_copy_track", title="Copy track", undo_kind="none")
+            chat.record_turn_change("stems_export", title="Export stems", undo_kind="none")
+        res, changes = self._run(rec, eng)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(eng.calls, ["session_undo"])
+        self.assertEqual(res["undone_count"], 1)
+
+    def test_switching_remix_version_still_stops_the_undo(self):
+        eng = _Engine()
+
+        def rec(chat):
+            chat.record_turn_change("region_move_to_sample", title="Move", undo_kind="step")
+            chat.record_turn_change("studio_control:remix_version_switch", title="Switch version", undo_kind="none")
+        res, _changes = self._run(rec, eng)
+        self.assertFalse(res["ok"])
+        self.assertEqual(eng.calls, [])
+        self.assertIn("stopped at studio_control:remix_version_switch", res["error"])
+
+    def test_undoing_an_import_says_the_new_tracks_stay(self):
+        from hypnomix.app import chat
+        eng = _Engine()
+        notes = []
+
+        def rec(c):
+            c.record_turn_change("session_import_audio", title="Import", undo_kind="step")
+        with mock.patch.object(chat, "say", lambda kind, text, **k: notes.append(text)):
+            res, _changes = self._run(rec, eng)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(eng.calls, ["session_undo"])
+        self.assertTrue(any("still there, now empty" in n for n in notes), notes)
+
     def test_engine_error_result_counts_as_failed(self):
         eng = _Engine(fail={"track_set_pan": "pan is locked"})
 
