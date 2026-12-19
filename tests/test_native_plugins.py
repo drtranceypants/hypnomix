@@ -194,6 +194,39 @@ class InstallTests(Base):
         self.assertEqual((self.mac / "CLAP" / "Tiny.clap").read_bytes(), b"tiny 1.0.0")
         self.assertEqual([x.name for x in (self.mac / "CLAP").iterdir() if "hypnomix" in x.name], [])
 
+    def test_retry_after_a_partial_install_does_not_call_our_own_copy_hand_installed(self):
+        real = NP._install_format
+
+        def flaky(src, dest_dir, name, backup_dir, fmt):
+            if fmt == "VST3":
+                raise OSError(13, "Permission denied")
+            return real(src, dest_dir, name, backup_dir, fmt)
+        with mock.patch.object(NP, "_install_format", side_effect=flaky):
+            NP.install(["hypnobass"])
+        r = NP.install(["hypnobass"])                                           # the retry replaces the copies HypnoMix put in
+        self.assertEqual(r["installed"], ["HypnoBass"])
+        self.assertNotIn("not put there by HypnoMix", r["note"])
+
+    def test_a_copy_stranded_between_the_two_renames_goes_back_and_is_cleaned_up(self):
+        NP.install(["tiny"])
+        clap = self.mac / "CLAP"
+        os.replace(clap / "Tiny.clap", clap / "Tiny.clap.hypnomix-old-deadbeef")  # as if the app stopped mid-swap
+        self.rebuild("2.0.0")
+        r = NP.install(["tiny"])
+        self.assertEqual(r["failed"], [])
+        self.assertEqual((clap / "Tiny.clap").read_bytes(), b"tiny 2.0.0")
+        self.assertEqual((Path(r["backup"]) / "CLAP" / "Tiny.clap").read_bytes(), b"tiny 1.0.0")   # the old one was saved first
+        self.assertEqual([x.name for x in clap.iterdir()], ["Tiny.clap"])
+
+    def test_old_asides_are_removed_after_a_good_install(self):
+        NP.install(["tiny"])
+        clap = self.mac / "CLAP"
+        (clap / "Tiny.clap.hypnomix-old-11111111").write_bytes(b"x")
+        (clap / "Tiny.clap.hypnomix-old-22222222").write_bytes(b"y")
+        self.rebuild("2.0.0")
+        self.assertEqual(NP.install(["tiny"])["failed"], [])
+        self.assertEqual([x.name for x in clap.iterdir()], ["Tiny.clap"])
+
     def test_versions_new_outdated_current_newer(self):
         self.assertEqual(NP.status_of("1.2.0", ""), "new")
         self.assertEqual(NP.status_of("1.2.0", "1.2"), "current")
@@ -365,6 +398,22 @@ class OptionalDownloadTests(Base):
         with mock.patch.object(NP.urllib.request, "urlopen", return_value=FakeResp(self.DATA[1000:], status=206)):
             NP._fetch(f, lambda: False, tick)
         self.assertEqual(set(seen), {"downloading"})
+        self.assertEqual(NP.JOB["got"], len(self.DATA))
+
+    def test_an_oversize_part_file_never_makes_progress_negative(self):
+        f = NP._files(self.entry())[0]
+        part = self.hx / (f["path"] + ".part")
+        part.parent.mkdir(parents=True)
+        part.write_bytes(self.DATA + b"extra bytes")                             # bigger than the file: thrown away
+        NP.JOB.update(status="downloading", got=len(self.DATA), size=len(self.DATA))   # start_download counted the size at most
+        seen = []
+
+        def tick(n):
+            NP.JOB["got"] += n
+            seen.append(NP.JOB["got"])
+        with mock.patch.object(NP.urllib.request, "urlopen", return_value=FakeResp(self.DATA)):
+            NP._fetch(f, lambda: False, tick)
+        self.assertGreaterEqual(min(seen), 0)
         self.assertEqual(NP.JOB["got"], len(self.DATA))
 
     def test_wrong_checksum_deletes_the_download(self):

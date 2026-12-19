@@ -117,6 +117,23 @@ class PluginUpdateTests(Base):
         self.assertFalse(PU.state(fresh=True)["skipped"])
 
 
+class NativeUpdateTests(unittest.TestCase):
+    def test_a_partly_updated_native_plugin_is_a_failure_that_names_the_format(self):
+        from hypnomix.app import native_plugins as NP
+        res = dict(installed=[], failed=[], skipped=[], backup="", note="",
+                   partial=[dict(name="HypnoBass", installed_formats=["CLAP"], failed_formats={"VST3": "in use"})])
+        with mock.patch.object(NP, "install", return_value=res):
+            with self.assertRaises(RuntimeError) as cm:
+                PU._update_native("native:hypnobass", None)
+        self.assertIn("VST3 (in use)", str(cm.exception))
+
+    def test_a_whole_native_update_passes(self):
+        from hypnomix.app import native_plugins as NP
+        res = dict(installed=["HypnoBass"], failed=[], partial=[], skipped=[], backup="", note="")
+        with mock.patch.object(NP, "install", return_value=res):
+            PU._update_native("native:hypnobass", None)
+
+
 class AfterAppUpdateTests(Base):
     """"Update app and plug-ins": remembered by the old version, done by the new one, once."""
 

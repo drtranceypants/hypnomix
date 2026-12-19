@@ -198,6 +198,9 @@ def _update_native(id_, run_dir):
     res = NP.install([id_.split(":", 1)[1]])                # keeps its own backup of the old copy in ~/.hypnomix/plugin-backups
     if res["failed"]:
         raise RuntimeError(res["failed"][0]["error"])
+    if res.get("partial"):                                  # some formats updated, some not: not a success
+        bad = res["partial"][0]["failed_formats"]
+        raise RuntimeError("only partly updated; not updated: " + "; ".join(f"{k} ({v})" for k, v in bad.items()))
 
 
 # ---------------------------------------------------------------- all of them

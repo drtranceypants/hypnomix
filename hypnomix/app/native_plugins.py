@@ -136,6 +136,13 @@ def _install_format(src, dest_dir, name, backup_dir, fmt):
     new = dest_dir / (name + ".hypnomix-new")
     aside = dest_dir / f"{name}.hypnomix-old-{uuid.uuid4().hex[:8]}"
     backed_up = leftover = False
+    stale = _stale_asides(dest_dir, name)
+    if len(stale) == 1 and not (dst.exists() or dst.is_symlink()):
+        try:
+            os.replace(stale[0], dst)       # an install stopped between its two renames: the old copy goes back first
+            stale = []
+        except OSError:
+            pass
     try:
         if new.exists() or new.is_symlink():
             _remove(new)
@@ -166,7 +173,19 @@ def _install_format(src, dest_dir, name, backup_dir, fmt):
         except OSError:
             pass
         raise
+    for old in stale:                       # copies left aside by an earlier install that stopped: the new one is in now
+        try:
+            _remove(old)
+        except OSError:
+            pass
     return str(dst), backed_up, leftover
+
+
+def _stale_asides(dest_dir, name):
+    try:
+        return [p for p in dest_dir.iterdir() if p.name.startswith(name + ".hypnomix-old-")]
+    except OSError:
+        return []
 
 
 def _install_one(plugin, bundle, backup_dir):
@@ -222,8 +241,9 @@ def install(ids=None, force=False):
             if want is None and not force and old_v and status_of(p.get("version", ""), old_v) == "newer":
                 skipped.append(dict(name=name, reason=f"A newer version ({old_v}) is already installed, so it was left alone."))
                 continue
+            ours = set((state["installed"].get(p["id"]) or {}).get("files", []))
             r = _install_one(p, b, backup_dir)
-            if r["backed_up"] and not old_v:
+            if any(Path(w).name in r["backed_up"] and w not in ours for w in r["written"]):
                 notes.append(f"{name} was already in your plug-in folder (not put there by HypnoMix), so a copy was saved first.")
             for left in r["leftovers"]:
                 notes.append(f"The old copy could not be fully deleted and was left at {left}; you can delete it yourself.")
@@ -356,7 +376,7 @@ def _fetch(f, cancel, tick):
     JOB["status"] = "downloading"                                           # back from "verifying" of the file before
     if have > f["size"]:
         part.unlink()
-        tick(-have)
+        tick(-min(have, f["size"]))                                         # start_download counted at most the file's size
         have = 0
     if have < f["size"]:
         req = urllib.request.Request(f["url"], headers={"User-Agent": "HypnoMix", **({"Range": f"bytes={have}-"} if have else {})})
