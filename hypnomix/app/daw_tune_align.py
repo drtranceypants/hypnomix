@@ -205,6 +205,9 @@ def _resolve_half_step_with_guide(cand, guide_pitch):
     g = _resolve_guide_pitch(guide_pitch)
     if g is None:
         return None, None
+    if abs(g - round(g)) > 0.30:
+        # the guide is itself between notes: rounding it would let a few cents of noise pick the neighbour
+        return None, None
     ivs = [int(round(abs(x - g))) % 12 for x in cand]
     no_clash = [x for x, iv in zip(cand, ivs) if iv not in CLASH_INTERVALS]
     good = [x for x, iv in zip(cand, ivs) if iv in CONSONANT_INTERVALS]
@@ -219,10 +222,18 @@ def _resolve_half_step_with_guide(cand, guide_pitch):
     return None, None
 
 
-def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=62.0, *, guide_midi=None):
+def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=62.0, *, guide_midi=None, return_basis=False):
+    """(target_midi, confidence, flag_reason_or_None[, basis]); see _choose_harmonic_target_basis. basis is what decided
+    ('guide', 'chord', 'key', 'nearest', 'none'): a move larger than FLAG_C is only made on its own when it is 'guide' or 'chord'."""
+    t, c, f, basis = _choose_harmonic_target_basis(raw_midi, scale_pcs, chord_pcs, max_auto_cents, guide_midi=guide_midi)
+    return (t, c, f, basis) if return_basis else (t, c, f)
+
+
+def _choose_harmonic_target_basis(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=62.0, *, guide_midi=None):
     """Chord- and guide-aware harmonic-gravity pitch target selector with Half-Step Scale-Boundary Guard.
 
-    Returns (target_midi, confidence_0_1, human_flag_reason_or_None).
+    Returns (target_midi, confidence_0_1, human_flag_reason_or_None, basis) where basis says what decided:
+    'guide', 'chord', 'key', 'nearest' (no key known) or 'none' (left as sung).
     Weighted by harmonic consonance with the active chord and guide vocal:
       - Guide vocal consonance (rejecting {1, 11} minor-2nd / major-7th clashes)
       - Chord Root / Fifth: 1.00
@@ -258,10 +269,10 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
         g_pick, _ = _resolve_half_step_with_guide([math.floor(raw_midi), math.ceil(raw_midi)], guide_midi)
         if g_pick is not None and abs(g_pick - raw_midi) * 100.0 <= max_auto_cents:
             if abs(g_pick - raw_midi) * 100.0 < MIN_OFF_C:
-                return raw_midi, 0.0, None
-            return float(g_pick), 0.95, None
+                return raw_midi, 0.0, None, "none"
+            return float(g_pick), 0.95, None, "guide"
         r = float(round(raw_midi))
-        return r, 1.0, None
+        return r, 1.0, None, "nearest"
 
     scale_set = set(scale_list)
     chord_set = set(chord_list)
@@ -280,10 +291,10 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
             if g_pick is not None:
                 dist_c = abs(g_pick - raw_midi) * 100.0
                 if dist_c > max_auto_cents:
-                    return raw_midi, 0.0, f"large_deviation_guard ({dist_c:.0f}c from {_pc_name(g_pick)})"
+                    return raw_midi, 0.0, f"large_deviation_guard ({dist_c:.0f}c from {_pc_name(g_pick)})", "guide"
                 if dist_c < MIN_OFF_C:
-                    return raw_midi, 0.0, None
-                return float(g_pick), 0.95, None
+                    return raw_midi, 0.0, None, "none"
+                return float(g_pick), 0.95, None, "guide"
             if chord_set:
                 lo_chord = (lo % 12) in chord_set
                 hi_chord = (hi % 12) in chord_set
@@ -292,13 +303,13 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
                     dist_c = abs(c_pick - raw_midi) * 100.0
                     if dist_c <= max_auto_cents:
                         if dist_c < MIN_OFF_C:
-                            return raw_midi, 0.0, None
-                        return float(c_pick), 0.91, None
-                    return raw_midi, 0.0, f"chord_clash_guard ({_pc_name(lo if hi_chord else hi)} vs {_pc_name(c_pick)}[chord_tone])"
+                            return raw_midi, 0.0, None, "none"
+                        return float(c_pick), 0.91, None, "chord"
+                    return raw_midi, 0.0, f"chord_clash_guard ({_pc_name(lo if hi_chord else hi)} vs {_pc_name(c_pick)}[chord_tone])", "chord"
             # Without guide/chord, flag only when both in-scale neighbors sit within max_auto_cents
             # (e.g. 0.38..0.62 at default 62c; avoids flagging clear 30c deviations whose neighbor is >62c away).
             if abs(lo - raw_midi) * 100.0 <= max_auto_cents and abs(hi - raw_midi) * 100.0 <= max_auto_cents:
-                return raw_midi, 0.0, f"half_step_ambiguity ({_pc_name(lo)} vs {_pc_name(hi)})"
+                return raw_midi, 0.0, f"half_step_ambiguity ({_pc_name(lo)} vs {_pc_name(hi)})", "key"
         if lo_in != hi_in:
             in_pick = lo if lo_in else hi
             other_pick = hi if lo_in else lo
@@ -306,10 +317,10 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
             if not (chord_set and (other_pick % 12) in chord_set and (in_pick % 12) not in chord_set):
                 dist_c = abs(in_pick - raw_midi) * 100.0
                 if dist_c > max_auto_cents:
-                    return raw_midi, 0.0, f"large_deviation_guard ({dist_c:.0f}c from {_pc_name(in_pick)})"
+                    return raw_midi, 0.0, f"large_deviation_guard ({dist_c:.0f}c from {_pc_name(in_pick)})", "key"
                 if dist_c < MIN_OFF_C:
-                    return raw_midi, 0.0, None
-                return float(in_pick), 0.85, None
+                    return raw_midi, 0.0, None, "none"
+                return float(in_pick), 0.85, None, "key"
 
     pent_set = set()
     if ordered_scale and len(scale_list) >= 5:
@@ -343,7 +354,7 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
         cands.append((eff_cost, dist, diff, spc, grav, role))
 
     if not cands:
-        return raw_midi, 0.0, "outside_scale_window"
+        return raw_midi, 0.0, "outside_scale_window", "key"
 
     cands.sort(key=lambda x: x[0])
     _, best_dist, best_diff, best_pc, best_grav, best_role = cands[0]
@@ -352,18 +363,18 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
         _, sec_dist, _, sec_pc, sec_grav, sec_role = cands[1]
         if abs(((best_pc - sec_pc + 6) % 12) - 6) == 1:
             if abs(best_grav - sec_grav) < 0.25 and abs(best_dist - sec_dist) < 0.28:
-                return raw_midi, 0.0, f"half_step_ambiguity ({_pc_name(best_pc)}[{best_role}] vs {_pc_name(sec_pc)}[{sec_role}])"
+                return raw_midi, 0.0, f"half_step_ambiguity ({_pc_name(best_pc)}[{best_role}] vs {_pc_name(sec_pc)}[{sec_role}])", ("chord" if chord_set else "key")
             if chord_set and best_pc not in chord_set and sec_pc in chord_set and (best_dist + sec_dist) <= 1.05:
-                return raw_midi, 0.0, f"chord_clash_guard ({_pc_name(best_pc)} vs {_pc_name(sec_pc)}[{sec_role}])"
+                return raw_midi, 0.0, f"chord_clash_guard ({_pc_name(best_pc)} vs {_pc_name(sec_pc)}[{sec_role}])", "chord"
             if best_role == "scale_tension" and best_dist > 0.28:
-                return raw_midi, 0.0, f"avoid_tension_guard ({_pc_name(best_pc)})"
+                return raw_midi, 0.0, f"avoid_tension_guard ({_pc_name(best_pc)})", ("chord" if chord_set else "key")
 
     if best_dist * 100.0 > max_auto_cents:
-        return raw_midi, 0.0, f"large_deviation_guard ({best_dist * 100:.0f}c from {_pc_name(best_pc)})"
+        return raw_midi, 0.0, f"large_deviation_guard ({best_dist * 100:.0f}c from {_pc_name(best_pc)})", ("chord" if best_pc in chord_set else "key")
     if best_dist * 100.0 < MIN_OFF_C:
-        return raw_midi, 0.0, None
+        return raw_midi, 0.0, None, "none"
     conf = max(0.20, min(1.0, (best_grav - 0.15) / 0.85))
-    return raw_midi + best_diff, conf, None
+    return raw_midi + best_diff, conf, None, ("chord" if best_pc in chord_set else "key")
 
 
 def _unpitched_runs(mono, sr, midi, dt, floor_db):
@@ -530,12 +541,12 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
             row["kind"] = "slide"
         elif abs(cents) > FLAG_C:
             if pcs or scale_list or g_note is not None:
-                t_m, h_conf, h_flag = choose_harmonic_target(
-                    centre, scale_list, pcs, max_auto_cents=62.0, guide_midi=g_note
+                t_m, h_conf, h_flag, h_basis = choose_harmonic_target(
+                    centre, scale_list, pcs, max_auto_cents=62.0, guide_midi=g_note, return_basis=True
                 )
-                # A move this big is only made on its own when a chord (Chord Track) or a guide vocal backs it;
-                # with only the key, the producer is asked (chord check before tuning).
-                harmonic_backing = bool(pcs) or g_note is not None
+                # A move this big is only made on its own when the chord (Chord Track) or the guide vocal decided it;
+                # when only the key decided, the producer is asked (chord check before tuning).
+                harmonic_backing = h_basis in ("guide", "chord")
                 if harmonic_backing and not h_flag and h_conf >= 0.80 and abs(t_m - centre) * 100.0 <= 62.0:
                     delta_c = (t_m - centre) * 100.0
                     row["action"] = "fix"
@@ -554,10 +565,14 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
                 row["suggest"] = _name(other)
         elif abs(cents) >= MIN_OFF_C:
             if pcs or scale_list or g_note is not None:
-                t_m, h_conf, h_flag = choose_harmonic_target(
-                    centre, scale_list, pcs, max_auto_cents=62.0, guide_midi=g_note
+                t_m, h_conf, h_flag, h_basis = choose_harmonic_target(
+                    centre, scale_list, pcs, max_auto_cents=62.0, guide_midi=g_note, return_basis=True
                 )
-                if not h_flag and h_conf >= 0.65 and abs(t_m - centre) * 100.0 <= 62.0:
+                # Pulling toward a note further than FLAG_C away (not the nearest one) is a different-note decision:
+                # only the chord or the guide may make it on their own.
+                far_target = abs(t_m - centre) * 100.0 > FLAG_C
+                if (not far_target or h_basis in ("guide", "chord")) and not h_flag and h_conf >= 0.65 \
+                        and abs(t_m - centre) * 100.0 <= 62.0:
                     delta_c = (t_m - centre) * 100.0
                     row["action"] = "fix"
                     row["suggested_cents"] = round(float(np.clip(delta_c * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)

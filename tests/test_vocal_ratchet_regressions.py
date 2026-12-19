@@ -283,5 +283,64 @@ class TestKeyOnlyBigMovesAsk(unittest.TestCase):
         self.assertAlmostEqual(float(np.abs(res["audio"]).max()), 0.7, places=3)
 
 
+class TestDecisionBasisAndGuideNoise(unittest.TestCase):
+    """Fable 5.2 critic round: a big move needs the chord or guide to have DECIDED it; a guide between notes decides nothing."""
+
+    def test_out_of_key_neighbour_is_decided_by_the_key(self):
+        # C major, C chord, note at 62.52: D wins only because Eb is out of key -> basis 'key', not 'chord'.
+        tgt, conf, flag, basis = DTA.choose_harmonic_target(62.52, [0, 2, 4, 5, 7, 9, 11], chord_pcs=[0, 4, 7], return_basis=True)
+        self.assertEqual(tgt, 62.0)
+        self.assertEqual(basis, "key")
+        self.assertEqual(len(DTA.choose_harmonic_target(62.52, [0, 2, 4, 5, 7, 9, 11], chord_pcs=[0, 4, 7])), 3)
+
+    def test_key_decided_big_move_is_not_auto_fixed_even_with_a_chord_track(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-basis-") as td:
+            wav = TestKeyOnlyBigMovesAsk()._tone(td, 62.45)
+            rep = DTA.analyze_clip_notes(wav, key="C major", chords=[{"t0": 0.0, "t1": 1.0, "name": "C"}])
+            n = [x for x in rep["notes"] if not x["is_breath_or_sibilance"]][0]
+            self.assertGreater(abs(n["cents_off"]), DTA.FLAG_C)
+            self.assertNotEqual(n["action"], "fix")
+            self.assertIs(n["decision"], True)
+
+    def test_guide_between_notes_decides_nothing(self):
+        self.assertEqual(DTA._resolve_half_step_with_guide([60, 61], 60.45), (None, None))
+        self.assertEqual(DTA._resolve_half_step_with_guide([60, 61], 60.55), (None, None))
+        self.assertEqual(DTA._resolve_half_step_with_guide([60, 61], 60.9), (61, "fits_guide"))
+
+
+class TestHypnoRemixDaemonTuning(unittest.TestCase):
+    """The Max for Live daemon tunes with HypnoMix's own tuner, gently, and says when nothing was rendered."""
+
+    def test_house_rule_defaults_and_clamps(self):
+        from hypnomix.app.hypnoremix_m4l import hypnoremix_dsp as HD
+        self.assertEqual(HD.gentle_tune_settings(), (0.35, 20.0, 25.0))
+        self.assertEqual(HD.gentle_tune_settings(0.85, 10.0, 60.0), (0.35, 20.0, 25.0))
+        self.assertEqual(HD.gentle_tune_settings(0.85, 10.0, 60.0, person_approved=True), (0.85, 10.0, 60.0))
+        self.assertEqual(HD.gentle_tune_settings(float("nan"), 10.0, 60.0), (0.35, 20.0, 25.0))
+
+    def test_tune_vocal_runs_on_the_shipped_tuner(self):
+        # Before the fix every call with pitched notes raised TypeError (brain/tune.py keywords on hypnomix.studio.tune).
+        from unittest import mock
+        import os
+        from hypnomix.app.hypnoremix_m4l import hypnoremix_dsp as HD
+        with tempfile.TemporaryDirectory(prefix="hypnomix-remixd-") as td, \
+                mock.patch.dict(os.environ, {"HYPNOMIX_NO_CACHE": "1"}):
+            wav = TestKeyOnlyBigMovesAsk()._tone(td, 62.45)
+            res = HD.tune_vocal_chord_safe(vocal_path=wav, out_dir=Path(td) / "out", render_audio=False,
+                                           amount=0.85, key_str="C major")
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["settings"]["amount"], 0.35)
+            self.assertFalse(res["rendered"])
+            self.assertEqual(res["fixed_count"], 0)
+            self.assertTrue(Path(res["wav_path"]).exists())
+
+    def test_daemon_comp_is_transparent_below_minus_1_dbfs(self):
+        from hypnomix.app.hypnoremix_m4l import hypnoremix_dsp as HD
+        n = int(0.5 * SR)
+        clip = (0.8 * np.sin(2 * np.pi * 220.0 * np.arange(n) / SR)).astype(np.float32)
+        res = HD.render_overlap_safe_vocal_comp([{"audio": clip, "sr": SR, "start_s": 0.0}], target_sr=SR)
+        self.assertAlmostEqual(float(np.abs(res["audio"]).max()), 0.8, places=3)
+
+
 if __name__ == "__main__":
     unittest.main()

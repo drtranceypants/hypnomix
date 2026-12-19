@@ -670,12 +670,22 @@ def render_overlap_safe_vocal_comp(
                     "crossfade_ms": round(fade_ms, 2),
                 })
 
-    comp = soft_tanh_ceiling(comp, ceiling=CEIL_NEG1_DBFS)
+    # Transparent unless the summed comp would actually pass -1 dBFS: a normal-level vocal is never coloured.
+    if len(comp) and float(np.max(np.abs(comp))) > CEIL_NEG1_DBFS:
+        comp = soft_tanh_ceiling(comp, ceiling=CEIL_NEG1_DBFS)
     written_path = None
     if out_path is not None:
         op = Path(out_path)
         op.parent.mkdir(parents=True, exist_ok=True)
-        sf.write(str(op), comp.astype(np.float32), target_sr, subtype="PCM_24")
+        tmp = op.with_name(f".{op.stem}.{os.getpid()}.tmp.wav")
+        try:
+            sf.write(str(tmp), comp.astype(np.float32), target_sr, subtype="PCM_24")
+            os.replace(tmp, op)
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
         written_path = str(op)
 
     return {
@@ -691,6 +701,37 @@ def render_overlap_safe_vocal_comp(
     }
 
 
+# House rule (gentle tuning): pull 35% of the way, only notes more than 20 cents off, never more than 25 cents,
+# unless a person approved a bigger move for this run.
+TUNE_AMOUNT_DEFAULT = 0.35
+TUNE_TOLERANCE_C_DEFAULT = 20.0
+TUNE_MAX_C_DEFAULT = 25.0
+_ASKED_ACTIONS = ("flag", "ask", "unclear", "hold")
+
+
+def gentle_tune_settings(amount=None, tolerance=None, max_cents=None, *, person_approved=False):
+    """The tuning amount/tolerance/max actually used: house-rule defaults, clamped unless a person approved more."""
+    a = TUNE_AMOUNT_DEFAULT if amount is None else float(amount)
+    t = TUNE_TOLERANCE_C_DEFAULT if tolerance is None else float(tolerance)
+    m = TUNE_MAX_C_DEFAULT if max_cents is None else float(max_cents)
+    if not all(math.isfinite(v) for v in (a, t, m)):
+        a, t, m = TUNE_AMOUNT_DEFAULT, TUNE_TOLERANCE_C_DEFAULT, TUNE_MAX_C_DEFAULT
+    if person_approved:
+        return max(0.05, min(1.0, a)), max(5.0, t), max(t, min(100.0, m))
+    return max(0.05, min(TUNE_AMOUNT_DEFAULT, a)), max(TUNE_TOLERANCE_C_DEFAULT, t), min(TUNE_MAX_C_DEFAULT, max(t, m))
+
+
+def _shift_timeline(tl, offset_s):
+    """A harmony timeline seen from a clip whose first sample sits `offset_s` seconds into the song."""
+    out = []
+    for seg in tl or ():
+        t0, t1 = float(seg["t0"]) - offset_s, float(seg["t1"]) - offset_s
+        if t1 <= 0.0:
+            continue
+        out.append(dict(seg, t0=max(0.0, t0), t1=t1))
+    return out
+
+
 def tune_vocal_chord_safe(
     *,
     vocal_path: str | Path | None = None,
@@ -699,55 +740,49 @@ def tune_vocal_chord_safe(
     guide_path: str | Path | None = None,
     reference_path: str | Path | None = None,
     key_str: str | None = None,
-    amount: float = 0.8,
-    tolerance: float = 10.0,
-    max_cents: float = 60.0,
+    amount: float | None = None,
+    tolerance: float | None = None,
+    max_cents: float | None = None,
     drift: float = 0.0,
     render_audio: bool = True,
+    person_approved: bool = False,
 ) -> dict[str, Any]:
-    """Run chord/harmony-safe pitch correction + overlap-safe comp rendering."""
-    try:
-        from brain import tune
-    except ImportError:
-        from hypnomix.studio import tune
+    """Chord/harmony-safe pitch correction (HypnoMix's own tuner) + overlap-safe comp rendering.
 
+    Uses hypnomix.studio.tune: a note halfway between two pitches that nothing resolves is flagged, never guessed;
+    with a reference mix the harmony timeline (chord tone > key > nearest) decides and clashes are asked about."""
+    from hypnomix.studio import tune
+
+    amt, tol, mx = gentle_tune_settings(amount, tolerance, max_cents, person_approved=person_approved)
     out_dir.mkdir(parents=True, exist_ok=True)
-    ref_chroma = None
-    ref_hop_s = None
-    ref_tuning = None
-    ref_key = None
+    ref_tuning = ref_key = None
+    harmony_tl = None
     if reference_path and Path(reference_path).exists():
-        ref_tuning, ref_key, _, (ref_chroma, ref_hop_s) = tune.from_reference(str(reference_path), return_chroma=True)
+        ref_tuning, ref_key, _ = tune.from_reference(str(reference_path))
+        try:
+            from hypnomix.studio import harmony as HM
+            harmony_tl = HM.read(audio=str(reference_path))
+        except Exception:  # the harmony read is a refinement; tuning still runs on the key alone
+            harmony_tl = None
 
     guide_midi = None
-    guide_sr = None
     if guide_path and Path(guide_path).exists():
         g_audio, guide_sr = sf.read(str(guide_path), dtype="float32", always_2d=True)
         guide_midi = tune.track_pitch(g_audio.mean(axis=1), guide_sr)
+    frames_per_s = tune.SR_A / tune.HOP
 
-    args = SimpleNamespace(
-        amount=max(0.05, min(1.0, float(amount))),
-        tolerance=float(tolerance),
-        max=float(max_cents),
-        drift=float(drift),
-    )
-
-    def _tune_single_file(src_file: Path, out_file: Path, clip_start_s: float = 0.0) -> dict[str, Any]:
+    def _tune_single_file(src_file: Path, out_file: Path, file_start_s: float = 0.0) -> dict[str, Any]:
+        """file_start_s: where this file's first sample sits on the song timeline (clip start minus its trim)."""
+        args = SimpleNamespace(amount=amt, tolerance=tol, max=mx, drift=float(drift), key=key_str,
+                               targets="harmony" if harmony_tl else "nearest")
         y2, sr = sf.read(str(src_file), dtype="float32", always_2d=True)
         y = y2.mean(axis=1)
         midi = tune.track_pitch(y, sr)
         notes = tune.segment_notes(midi)
+        base = {"input": str(src_file), "output": str(out_file), "sr": sr, "rendered": False}
         if not notes:
             shutil.copy2(src_file, out_file)
-            return {
-                "input": str(src_file),
-                "output": str(out_file),
-                "sr": sr,
-                "notes": [],
-                "fixed_count": 0,
-                "flagged_count": 0,
-                "ok_count": 0,
-            }
+            return dict(base, notes=[], fixed_count=0, flagged_count=0, ok_count=0)
 
         tuning_c = ref_tuning if ref_tuning is not None else tune.estimate_tuning(notes)
         if key_str:
@@ -758,36 +793,36 @@ def tune_vocal_chord_safe(
             r, m, _ = tune.estimate_key(notes, tuning_c)
             key = (r, m)
 
-        g_for_clip = guide_midi
-        if guide_midi is not None and clip_start_s > 0.0:
-            k_off = int(round(clip_start_s * tune.SR_A / tune.HOP))
-            if k_off + 10 < len(guide_midi):
-                g_for_clip = guide_midi[k_off:]
+        g_for_clip = None
+        if guide_midi is not None:
+            k_off = int(round(file_start_s * frames_per_s))
+            if k_off >= 0:
+                g_for_clip = guide_midi[k_off:] if k_off + 10 < len(guide_midi) else None
+            else:  # the file starts before the guide: pad the front so frame k still means the same moment
+                g_for_clip = np.concatenate([np.full(-k_off, np.nan), guide_midi])
+        if harmony_tl:
+            from hypnomix.studio import harmony as HM
+            shifted = _shift_timeline(harmony_tl, file_start_s)
+            args._harmony = HM.frames(shifted) if shifted else None
+            if args._harmony is None:
+                args.targets = "nearest"
 
-        rc_for_clip = ref_chroma
-        if ref_chroma is not None and ref_hop_s and clip_start_s > 0.0:
-            c_off = int(round(clip_start_s / ref_hop_s))
-            if c_off + 2 < ref_chroma.shape[1]:
-                rc_for_clip = ref_chroma[:, c_off:]
-
-        tune.choose_targets(
-            notes,
-            tuning_c,
-            key,
-            g_for_clip,
-            args,
-            ref_chroma=rc_for_clip,
-            ref_hop_s=ref_hop_s,
-        )
+        tune.choose_targets(notes, tuning_c, key, g_for_clip, args)
         n_fix = sum(1 for n in notes if n["action"] == "fix")
-        n_flag = sum(1 for n in notes if n["action"] == "flag")
+        n_flag = sum(1 for n in notes if n["action"] in _ASKED_ACTIONS)
         n_ok = sum(1 for n in notes if n["action"] == "ok")
 
+        rendered = False
+        note = None
         if render_audio and n_fix > 0 and shutil.which("rubberband"):
             curve = tune.shift_curve(midi, notes, args)
             tune.render(src_file, out_file, curve, sr, len(y), y2.shape[1])
+            rendered = True
         else:
             shutil.copy2(src_file, out_file)
+            if n_fix > 0:
+                note = ("rubberband is not installed: the take was copied unchanged; install rubberband to apply the "
+                        "suggested moves" if render_audio else "analysis only: the take was copied unchanged")
 
         note_rows = [
             {
@@ -798,58 +833,59 @@ def tune_vocal_chord_safe(
                 "sung_note": tune.note_name(n["centre"]),
                 "target_note": tune.note_name(n["target"]),
                 "cents": round(float(n["cents"]), 1),
-                "shift_semitones": round(float(n["shift"]), 4),
+                "shift_semitones": round(float(n["shift"]), 4) if rendered else 0.0,
                 "action": n["action"],
                 "why": n["why"],
             }
             for n in notes
         ]
-        return {
-            "input": str(src_file),
-            "output": str(out_file),
-            "sr": sr,
-            "key": f"{tune.NOTE_NAMES[key[0]]} {key[1]}",
-            "tuning_cents": round(float(tuning_c), 2),
-            "notes": note_rows,
-            "fixed_count": n_fix,
-            "flagged_count": n_flag,
-            "ok_count": n_ok,
-        }
+        rep = dict(base, rendered=rendered, key=f"{tune.NOTE_NAMES[key[0]]} {key[1]}",
+                   tuning_cents=round(float(tuning_c), 2), notes=note_rows,
+                   fixed_count=n_fix if rendered else 0, suggested_fix_count=n_fix,
+                   flagged_count=n_flag, ok_count=n_ok)
+        if note:
+            rep["note"] = note
+        return rep
+
+    settings = {"amount": amt, "tolerance_cents": tol, "max_cents": mx, "person_approved": bool(person_approved)}
 
     # Case 1: Overlapping vocal comp clips
     if vocal_clips:
         tuned_clips: list[dict[str, Any]] = []
         clip_reports: list[dict[str, Any]] = []
-        target_sr = 48000
+        target_sr = None
         with tempfile.TemporaryDirectory(prefix="hypnomix-remixer-") as td:
             for idx, clip in enumerate(vocal_clips):
                 if "audio" in clip and clip["audio"] is not None:
                     src_p = Path(td) / f"clip_{idx}.wav"
-                    sr_c = int(clip.get("sr", target_sr))
+                    sr_c = int(clip.get("sr", 48000))
                     sf.write(str(src_p), np.asarray(clip["audio"], dtype=np.float32), sr_c, subtype="PCM_24")
                 else:
                     src_p = Path(str(clip["path"]))
                     sr_c = sf.info(str(src_p)).samplerate
-                target_sr = sr_c
+                target_sr = target_sr or sr_c  # the first clip's rate; later clips are resampled to it
                 tuned_p = _non_clobbering_path(out_dir, f"tuned_clip_{idx:02d}", ".wav")
-                rep = _tune_single_file(src_p, tuned_p, clip_start_s=float(clip.get("start_s", 0.0)))
+                file_start = float(clip.get("start_s", 0.0)) - max(0.0, float(clip.get("offset_s", 0.0)))
+                rep = _tune_single_file(src_p, tuned_p, file_start_s=file_start)
                 clip_reports.append(rep)
                 new_clip = dict(clip)
                 new_clip.pop("audio", None)
                 new_clip["path"] = str(tuned_p)
+                new_clip["sr"] = sr_c
                 tuned_clips.append(new_clip)
 
-        comp_path = _non_clobbering_path(out_dir, "vocal_comp_tuned", ".wav")
-        comp_res = render_overlap_safe_vocal_comp(
-            tuned_clips,
-            out_path=comp_path,
-            target_sr=target_sr,
-            fade_ms=11.0,
-            min_overlap_ms=20.0,
-        )
-        return {
+            comp_path = _non_clobbering_path(out_dir, "vocal_comp_tuned", ".wav")
+            comp_res = render_overlap_safe_vocal_comp(
+                tuned_clips,
+                out_path=comp_path,
+                target_sr=target_sr or 48000,
+                fade_ms=11.0,
+                min_overlap_ms=20.0,
+            )
+        out = {
             "ok": True,
             "wav_path": str(comp_path),
+            "settings": settings,
             "clip_reports": clip_reports,
             "fixed_count": sum(r["fixed_count"] for r in clip_reports),
             "flagged_count": sum(r["flagged_count"] for r in clip_reports),
@@ -858,6 +894,10 @@ def tune_vocal_chord_safe(
             "crossfades_applied": comp_res["crossfades_applied"],
             "fade_ms": comp_res["fade_ms"],
         }
+        notes_txt = sorted({r["note"] for r in clip_reports if r.get("note")})
+        if notes_txt:
+            out["note"] = notes_txt[0]
+        return out
 
     # Case 2: Single vocal WAV
     if not vocal_path or not Path(vocal_path).exists():
@@ -865,9 +905,11 @@ def tune_vocal_chord_safe(
     vp = Path(vocal_path)
     out_wav = _non_clobbering_path(out_dir, f"{_slug(vp.stem)}_tuned", ".wav")
     rep = _tune_single_file(vp, out_wav)
-    return {
+    out = {
         "ok": True,
         "wav_path": rep["output"],
+        "settings": settings,
+        "rendered": rep.get("rendered", False),
         "key": rep.get("key"),
         "tuning_cents": rep.get("tuning_cents"),
         "notes": rep["notes"],
@@ -878,3 +920,6 @@ def tune_vocal_chord_safe(
         "crossfades_applied": [],
         "fade_ms": 11.0,
     }
+    if rep.get("note"):
+        out["note"] = rep["note"]
+    return out
