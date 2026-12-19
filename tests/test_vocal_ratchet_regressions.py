@@ -283,6 +283,26 @@ class TestKeyOnlyBigMovesAsk(unittest.TestCase):
         self.assertAlmostEqual(float(np.abs(res["audio"]).max()), 0.7, places=3)
 
 
+class TestTwentyFiveCentBudgetHolds(unittest.TestCase):
+    """Fable 5.2 critic round 8: the 25 c budget can't be lifted by a request field, and analysis never suggests more."""
+
+    def test_chord_backed_big_move_in_tight_mode_suggests_at_most_25c(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-budget-") as td:
+            wav = TestKeyOnlyBigMovesAsk()._tone(td, 64.5)            # ~47 c flat of E4, over a C chord in C major
+            rep = DTA.analyze_clip_notes(wav, key="C major", chords=[{"t0": 0.0, "t1": 1.0, "name": "C"}], mode="tight")
+            n = [x for x in rep["notes"] if not x["is_breath_or_sibilance"]][0]
+            self.assertEqual(n["action"], "fix")
+            self.assertLessEqual(abs(n["suggested_cents"]), rep["humanity_budget"]["max_shift_cents"])
+
+    def test_harmonic_confidence_in_the_request_does_not_raise_the_cap(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-budget-") as td:
+            wav = TestKeyOnlyBigMovesAsk()._tone(td, 64.5)
+            edit = {"t0": 0.1, "t1": 0.5, "shift_cents": 60.0, "harmonic_confidence": 0.99}
+            with self.assertRaises(ValueError):
+                DTA.apply_note_edits(wav, Path(td) / "out.wav", [edit])
+            self.assertFalse((Path(td) / "out.wav").exists())
+
+
 class TestDecisionBasisAndGuideNoise(unittest.TestCase):
     """Fable 5.2 critic round: a big move needs the chord or guide to have DECIDED it; a guide between notes decides nothing."""
 

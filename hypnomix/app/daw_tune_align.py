@@ -550,8 +550,9 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
                 if harmonic_backing and not h_flag and h_conf >= 0.80 and abs(t_m - centre) * 100.0 <= 62.0:
                     delta_c = (t_m - centre) * 100.0
                     row["action"] = "fix"
-                    auto_cap = 65.0 if abs(delta_c) > 45.0 else MAX_SHIFT_C
-                    row["suggested_cents"] = round(float(np.clip(delta_c * frac, -auto_cap, auto_cap)), 1)
+                    # never more than the 25 c budget the payload states and the page applies; a bigger move is the
+                    # person's call ("Allow bigger moves")
+                    row["suggested_cents"] = round(float(np.clip(delta_c * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
                     row["harmonic_target"] = _name(t_m)
                     row["harmonic_confidence"] = round(float(h_conf), 2)
                 else:
@@ -1023,9 +1024,9 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
     edits = list(edits or ())
     for e in edits:
         t0, t1, shift, gain = _edit_values(e)
-        e_cap = max(cap, 65.0) if (isinstance(e, dict) and float(e.get("harmonic_confidence") or 0.0) >= 0.80) else cap
-        if abs(shift) > e_cap + 1e-9:
-            raise ValueError(f"edit at {t0:.3f} s moves {shift:.1f} cents; the most a note is moved is {e_cap:.0f}")
+        # the cap comes only from allow_bigger: a field in the request (such as harmonic_confidence) never raises it
+        if abs(shift) > cap + 1e-9:
+            raise ValueError(f"edit at {t0:.3f} s moves {shift:.1f} cents; the most a note is moved is {cap:.0f}")
         if abs(gain) > LEVEL_MAX_DB + 1e-9:
             raise ValueError(f"edit at {t0:.3f} s changes the level {gain:.1f} dB; the most is {LEVEL_MAX_DB:.0f} dB")
     y, sr = _load(src)
