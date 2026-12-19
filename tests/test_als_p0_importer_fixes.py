@@ -115,10 +115,11 @@ class TestAlsP0ImporterFixes(unittest.TestCase):
         plans, summary, notes = AD.effect_rack(d, live_major=12, tempo=120.0)
         self.assertIsNotNone(plans)
         names = [p.name for p in plans]
-        self.assertIn("ACE Delay", names)
+        self.assertIn("HypnoMix Delay", names)
         self.assertNotIn("Hypnomix Limiter", names)
-        ace_delay = next(p for p in plans if p.name == "ACE Delay")
-        self.assertLessEqual(ace_delay.values.get("Output Gain", 0.0), 0.0)
+        hx_delay = next(p for p in plans if p.name == "HypnoMix Delay")
+        self.assertEqual(hx_delay.values.get("Link L/R"), 1)
+        self.assertAlmostEqual(hx_delay.values.get("Dry/Wet", 0.0), 39.76, delta=0.5)
 
     def test_sfizz_available_checks_active_engine_and_ignores_hidden_backup_dirs(self):
         import os

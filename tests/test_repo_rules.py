@@ -686,6 +686,21 @@ class Environment(unittest.TestCase):
                 self.fail("CI must have Node.js: the check that every page script parses is skipped without it")
             self.skipTest("MISSING TOOL: node (the check that every page script parses is skipped)")
 
+    def test_no_non_browser_test_file_defines_top_level_pytest_functions(self):
+        """Under `unittest` (`tools/fasttest.py --runner unittest`), top-level `def test_*` functions are silently skipped."""
+        bad = []
+        for rel, text in FILES:
+            if not rel.startswith("tests/test_") or not rel.endswith(".py") or rel.endswith("_browser.py"):
+                continue
+            tree = ast.parse(text, filename=rel)
+            top = [
+                n.name for n in tree.body
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")
+            ]
+            if top:
+                bad.append((rel, top))
+        self.assertEqual(bad, [], "move top-level test_* functions into unittest.TestCase classes")
+
 
 if __name__ == "__main__":
     import sys

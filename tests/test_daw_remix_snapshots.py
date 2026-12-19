@@ -132,6 +132,114 @@ class TestRemixSnapshotsAndClipboard(unittest.TestCase):
             self.assertIn("plugin_set_property", tool_names)
             self.assertIn("midi_note_import_json_to_new_region_bbt", tool_names)
 
+    def test_switch_remix_version_rejects_path_traversal_and_outside_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            folder = root / "SongDemo"
+            folder.mkdir()
+            main_ardour = folder / "SongDemo.ardour"
+            main_ardour.write_text("<Session/>", encoding="utf-8")
+            outside = root / "Outside.ardour"
+            outside.write_text("<Session/>", encoding="utf-8")
+
+            eng = _FakeEngine(main_ardour)
+            with self.assertRaises(ValueError):
+                DRS.switch_remix_version(eng, "../Outside.ardour", session_path=main_ardour)
+            with self.assertRaises(ValueError):
+                DRS.switch_remix_version(eng, str(outside), session_path=main_ardour)
+            with self.assertRaises(ValueError):
+                DRS.switch_remix_version(eng, "../../etc/passwd", session_path=main_ardour)
+
+    def test_paste_reads_fader_dict_pan_bar_shift_stereo_and_prune_audio_track_types(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            ch_l = td_path / "stem_L.wav"
+            ch_r = td_path / "stem_R.wav"
+            ch_l.write_bytes(b"RIFF")
+            ch_r.write_bytes(b"RIFF")
+            main_ardour = td_path / "SongDemo.ardour"
+            main_ardour.write_text("<Session/>", encoding="utf-8")
+
+            class _AudioFakeEngine(_FakeEngine):
+                def __init__(self, sp):
+                    super().__init__(sp)
+                    self._tracks = [
+                        {"id": "10", "name": "01 Lead Vocal", "type": "audio_track"},
+                        {"id": "20", "name": "61 V5 Synth Stem", "type": "audio_track"},
+                    ]
+
+                def call(self, method, params, timeout=25.0):
+                    name = params.get("name", "")
+                    args = params.get("arguments") or {}
+                    self.calls.append((name, args))
+                    if name == "tracks_list":
+                        return {"content": [{"text": json.dumps({"tracks": self._tracks})}]}
+                    if name == "tracks_add":
+                        new_id = str(100 + len(self._tracks))
+                        self._tracks.append({"id": new_id, "name": args["name"], "type": args["type"]})
+                        return {"content": [{"text": json.dumps({"ok": True, "id": new_id})}]}
+                    if name == "track_get_info":
+                        return {"content": [{"text": json.dumps({
+                            "id": args["id"],
+                            "name": "01 Lead Vocal",
+                            "type": "audio",
+                            "fader": {"db": -4.5},
+                            "pan": {"position": 0.25},
+                            "plugins": [],
+                        })}]}
+                    if name == "track_get_regions":
+                        return {"content": [{"text": json.dumps({"regions": [{
+                            "regionId": "701",
+                            "name": "Hook Vocal",
+                            "type": "audio",
+                            "startBbt": {"bars": 1, "beats": 1},
+                            "endBbt": {"bars": 5, "beats": 1},
+                            "startSample": 0,
+                            "lengthSamples": 96000,
+                            "offsetSamples": 4800,
+                            "gainDb": -1.5,
+                            "sourceFiles": [str(ch_l), str(ch_r)],
+                        }]})}]}
+                    if name == "session_get_info":
+                        return {"content": [{"text": json.dumps({
+                            "sampleRate": 48000,
+                            "tempoBpm": 120.0,
+                            "timeSignature": {"numerator": 4, "denominator": 4},
+                        })}]}
+                    if name == "session_import_audio":
+                        return {"content": [{"text": json.dumps({"ok": True, "regionId": "901"})}]}
+                    if name == "session_save" and args.get("snapshotName"):
+                        p = Path(self.session).parent / f"{args['snapshotName']}.ardour"
+                        p.write_text("<Session/>", encoding="utf-8")
+                        if args.get("switchToSnapshot"):
+                            self.session = str(p)
+                    return {"content": [{"text": json.dumps({"ok": True})}]}
+
+            eng = _AudioFakeEngine(main_ardour)
+            created = DRS.create_remix_version(
+                eng, "SongDemo_V6", session_path=main_ardour, switch_to=True, prune_other_remix_tracks=True,
+            )
+            self.assertEqual(created["pruned_tracks"], 1)
+
+            copied = DRS.copy_from_session(eng, kind="track", track_id="10", base_dir=td_path)
+            self.assertTrue(copied["ok"])
+            self.assertEqual(copied["items"][0]["fader_db"], -4.5)
+            self.assertEqual(copied["items"][0]["pan"], 0.25)
+
+            eng.calls.clear()
+            pasted = DRS.paste_into_session(eng, target_bar=5, base_dir=td_path)
+            self.assertTrue(pasted["ok"])
+            self.assertEqual(pasted["pasted_regions"], 1)
+
+            fader_call = next(a for n, a in eng.calls if n == "track_set_fader_db")
+            self.assertEqual(fader_call["db"], -4.5)
+            pan_call = next(a for n, a in eng.calls if n == "track_set_pan")
+            self.assertEqual(pan_call["position"], 0.25)
+            imp_call = next(a for n, a in eng.calls if n == "session_import_audio")
+            self.assertEqual(imp_call["paths"], [str(ch_l), str(ch_r)])
+            # At 120 BPM 4/4 48kHz, 1 bar = 2.0s = 96000 samples; bar_shift = +4 bars -> 384000 samples
+            self.assertEqual(imp_call["position_samples"], 384000)
+
 
 if __name__ == "__main__":
     unittest.main()

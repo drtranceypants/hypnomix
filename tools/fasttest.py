@@ -471,6 +471,9 @@ def run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_fi
     if ran is not None and counted < ran:
         g.failures.append(f"{g.name}::(unittest ran {ran} tests but {counted} results were read; see {g.logfile})")
         g.counts["failed"] += 1
+    if runner == "unittest" and ran == 0 and g.counts["skipped"] == 0:
+        g.failures.append(f"{g.name}::(unittest ran 0 tests for {', '.join(g.files)}; see {g.logfile})")
+        g.counts["failed"] += 1
 
     unseen = [f for f in g.files if f not in seen]
     # ---- crash forensics: the child died (segfault, abort, os._exit, a hang stopped by --file-timeout) before its summary
