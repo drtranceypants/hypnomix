@@ -1000,6 +1000,133 @@ GENRE_PROFILES: dict[str, dict[str, Any]] = {
             },
         },
     },
+    "organic_indie": {
+        "id": "organic_indie",
+        "label": "Organic Indie Folk",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
+        "organic_only_default": True,
+        "default_substyle": "warm_tape_folk",
+        "default_bpm": 96,
+        "bpm_range": [72, 128],
+        "swing_pct": 10.0,
+        "bass_crossover_hz": 90,
+        "voicing_style": "open_spread_7th_9th_sus2",
+        "drum_grid": {
+            "feel": "indie_alt",
+            "kick_beats": [0.0, 2.5],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 8,
+            "ghost_perc_vel": [26, 48],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "color_fx"],
+            "sub_bass": ["sub_bass", "color_fx"],
+            "wobble_bass": ["mid_bass", "color_fx"],
+            "pad": ["chords_pad", "space_fx"],
+            "fx": ["space_fx", "color_fx"],
+        },
+        "substyles": {
+            "warm_tape_folk": {
+                "id": "warm_tape_folk",
+                "label": "Warm Tape Folk & 64-Pad Drum Machine",
+                "bpm": 96,
+                "half_time": False,
+                "preserve_default": 0.88,
+                "filter_sweep_default": 0.35,
+                "sidechain_default": 0.25,
+                "wobble_rate_default": "1/2",
+                "prog_minor": [0, 5, 3, 4],
+                "prog_major": [0, 4, 5, 3],
+                "seventh": True,
+                "energy": 0.62,
+                "drum_feel": "indie_alt",
+                "bass_style": "indie_driving",
+                "pad_wash": 0.72,
+            },
+            "chamber_swell": {
+                "id": "chamber_swell",
+                "label": "Chamber Strings & Shimmer Tail",
+                "bpm": 88,
+                "half_time": False,
+                "preserve_default": 0.90,
+                "filter_sweep_default": 0.30,
+                "sidechain_default": 0.18,
+                "wobble_rate_default": "1/2",
+                "prog_minor": [0, 3, 5, 4],
+                "prog_major": [0, 5, 3, 4],
+                "seventh": True,
+                "energy": 0.54,
+                "drum_feel": "indie_alt",
+                "bass_style": "indie_driving",
+                "pad_wash": 0.82,
+            },
+        },
+    },
+    "astral_trance": {
+        "id": "astral_trance",
+        "label": "Astral Trance",
+        "enabled": True,
+        "coming_soon": False,
+        "status_note": "",
+        "default_substyle": "euphoric_astral",
+        "default_bpm": 136,
+        "bpm_range": [126, 144],
+        "swing_pct": 0.0,
+        "bass_crossover_hz": 110,
+        "voicing_style": "open_spread_7th_9th_sus2",
+        "drum_grid": {
+            "feel": "four_on_the_floor",
+            "kick_beats": [0.0, 1.0, 2.0, 3.0],
+            "snare_beats": [1.0, 3.0],
+            "hat_subdivision": 16,
+            "ghost_perc_vel": [32, 54],
+        },
+        "plugin_roles": {
+            "drums": ["drums", "sidechain_fx"],
+            "sub_bass": ["sub_bass", "filter_fx"],
+            "wobble_bass": ["mid_bass", "filter_fx", "sidechain_fx"],
+            "pad": ["chords_pad", "space_fx", "filter_fx"],
+            "fx": ["lead_arp", "space_fx", "filter_fx"],
+        },
+        "substyles": {
+            "euphoric_astral": {
+                "id": "euphoric_astral",
+                "label": "Euphoric Chord-Locked Arps & Pads",
+                "bpm": 136,
+                "half_time": False,
+                "preserve_default": 0.72,
+                "filter_sweep_default": 0.78,
+                "sidechain_default": 0.65,
+                "wobble_rate_default": "1/16",
+                "prog_minor": [0, 5, 2, 6],
+                "prog_major": [0, 4, 5, 3],
+                "seventh": True,
+                "energy": 0.88,
+                "drum_feel": "four_on_the_floor",
+                "bass_style": "rolling_16th_analog",
+                "pad_wash": 0.90,
+            },
+            "progressive_drift": {
+                "id": "progressive_drift",
+                "label": "Progressive Astral Washout",
+                "bpm": 128,
+                "half_time": False,
+                "preserve_default": 0.76,
+                "filter_sweep_default": 0.72,
+                "sidechain_default": 0.55,
+                "wobble_rate_default": "1/8",
+                "prog_minor": [0, 5, 3, 4],
+                "prog_major": [0, 3, 5, 4],
+                "seventh": True,
+                "energy": 0.80,
+                "drum_feel": "four_on_the_floor",
+                "bass_style": "rolling_16th_analog",
+                "pad_wash": 0.88,
+            },
+        },
+    },
 }
 
 ENGINE_MODES = ["daw_native", "hybrid", "audio_accompaniment"]
@@ -1166,6 +1293,21 @@ FX_SPARSITY_MODES: list[dict[str, str]] = [
     {"id": "dramatic", "label": "Dramatic", "desc": "Every section transition + pre-drop stops."},
 ]
 
+BREAKDOWN_STYLES: list[dict[str, str]] = [
+    {"id": "auto_vary", "label": "Auto-Vary Per Version", "desc": "Rotates breakdown texture automatically on each remix version."},
+    {"id": "warm_pad_bridge", "label": "Warm Pad & Shimmer Bridge", "desc": "Lush sustained chord pads & shimmer reverb keeping full harmonic support."},
+    {"id": "filter_washout", "label": "Filter Washout -> Drop", "desc": "Smooth resonant filter washout rising cleanly into the drop."},
+    {"id": "halftime_pocket", "label": "Half-Time Groove Pocket", "desc": "Soft half-time kick, rim & bass pocket under open vocals."},
+    {"id": "arp_drift", "label": "Chord-Locked Arp Drift", "desc": "Spacey chord-locked arpeggio pattern floating over a warm pad bed."},
+]
+BREAKDOWN_STYLE_IDS: tuple[str, ...] = tuple(item["id"] for item in BREAKDOWN_STYLES)
+CONCRETE_BREAKDOWN_STYLES: tuple[str, ...] = (
+    "warm_pad_bridge",
+    "filter_washout",
+    "halftime_pocket",
+    "arp_drift",
+)
+
 
 def _interpret_custom_prompt(prompt: str) -> Dict[str, Any]:
     """Deterministically extract musical steering hints from a user's Custom Vibe Direction prompt."""
@@ -1230,6 +1372,7 @@ def _build_selective_fx_plan(
     selective_fx: list[str],
     fx_target_scope: str = "per_section_smart",
     fx_sparsity: str = "balanced",
+    breakdown_style: str = "warm_pad_bridge",
 ) -> list[dict[str, Any]]:
     """Schedule bar-exact, non-constant DJ & transition FX cues aligned to song structure."""
     valid_meta = {item["id"]: item for item in SELECTIVE_DJ_FX_CATALOG}
@@ -1343,20 +1486,34 @@ def _build_selective_fx_plan(
                 })
 
         elif role in ("breakdown", "intro", "outro"):
-            if "filter_sweep" in chosen:
+            want_filter = ("filter_sweep" in chosen) or (role == "breakdown" and breakdown_style == "filter_washout")
+            want_shimmer = ("shimmer_breakdown" in chosen) or (role == "breakdown" and breakdown_style in ("warm_pad_bridge", "arp_drift"))
+            if want_filter:
                 events.append({
                     "fx_id": "filter_sweep",
-                    "label": "Warm Breakdown Sweep",
-                    "direction": "down",
+                    "label": "Filter Washout Sweep" if (role == "breakdown" and breakdown_style == "filter_washout") else "Warm Breakdown Sweep",
+                    "direction": "up" if (role == "breakdown" and breakdown_style == "filter_washout") else "down",
                     "section_name": name,
                     "section_role": role,
                     "start_bar": sb,
                     "end_bar": eb,
                     "target_scope": scope,
                     "target_roles": _roles_for(True),
-                    "peak_wet": round(min(0.80, 0.48 * wet_scale), 2),
+                    "peak_wet": round(min(0.80, (0.60 if breakdown_style == "filter_washout" else 0.48) * wet_scale), 2),
                 })
-            if "shimmer_breakdown" in chosen:
+            if role == "breakdown" and breakdown_style == "filter_washout" and "washout_riser" in chosen:
+                events.append({
+                    "fx_id": "washout_riser",
+                    "label": "Breakdown Washout -> Drop",
+                    "section_name": name,
+                    "section_role": role,
+                    "start_bar": max(sb, eb),
+                    "end_bar": eb,
+                    "target_scope": scope,
+                    "target_roles": _roles_for(True),
+                    "peak_wet": round(min(0.85, 0.56 * wet_scale), 2),
+                })
+            if want_shimmer:
                 events.append({
                     "fx_id": "shimmer_breakdown",
                     "label": "Breakdown Shimmer Wash",
@@ -1924,6 +2081,7 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
         "selective_dj_fx": list(SELECTIVE_DJ_FX_CATALOG),
         "fx_target_scopes": list(FX_TARGET_SCOPES),
         "fx_sparsity_modes": list(FX_SPARSITY_MODES),
+        "breakdown_styles": list(BREAKDOWN_STYLES),
         "techniques": _get_technique_catalog(),
         "structure_modes": list(STRUCTURE_MODES),
         "length_modes": list(LENGTH_MODES),
@@ -1970,6 +2128,10 @@ def get_remix_status(daw_name: str | None = None, genre_id: str | None = None) -
             "add_to_session_scenes": True,
             "generate_sample_pads": False,
             "reference_track_path": "",
+            "organic_only": False,
+            "honor_intro_outro_fades": True,
+            "breakdown_style": "auto_vary",
+            "remix_blend_pct": 100.0,
         },
     }
 
@@ -3532,6 +3694,7 @@ def _gen_dubstep_drums(
     rng: random.Random,
     drum_groove: dict[str, Any] | None = None,
     drum_groove_mode: str = "match_user_drums",
+    breakdown_style: str = "warm_pad_bridge",
 ) -> list[dict[str, Any]]:
     """Pro half-time & chillstep drums with 4-bar buildup acceleration, 1-beat vacuum,
     and optional `match_user_drums` transient-locked layering."""
@@ -3876,17 +4039,25 @@ def _gen_dubstep_drums(
                         h_pos = h + swing_16
                         if 0.0 <= h_pos < 4.0 and not any(abs(h_pos - occ) < 0.08 for occ in occupied):
                             add(42, o + h_pos, 0.15, 56)
+                elif role == "breakdown" and breakdown_style == "halftime_pocket":
+                    add(37, o + (u_snares[0] if u_snares else 2.0), 0.20, 72)
+                    for h in (0.5, 1.5, 2.5, 3.5):
+                        add(42, o + h + swing_16, 0.14, 46)
                 elif rel_bar % 2 == 0 and u_snares:
                     add(37, o + u_snares[0], 0.20, 62)
                 continue
 
-            # Sparse atmospheric groove
+            # Sparse atmospheric groove (or half-time pocket during breakdown)
             add(36, o, 0.30, int(84 * energy + 20))
             if role == "verse":
                 add(37 if feel == "minimal_deep" else 38, o + 2.0, 0.22, 82)
                 for h in (0.5, 1.5, 2.5, 3.5):
                     add(42, o + h + swing_16, 0.15, 56)
                 add(37, o + 3.75, 0.12, 38, jitter=0)
+            elif role == "breakdown" and breakdown_style == "halftime_pocket":
+                add(37, o + 2.0, 0.20, 72)
+                for h in (0.5, 1.5, 2.5, 3.5):
+                    add(42, o + h + swing_16, 0.14, 46)
             elif rel_bar % 2 == 0:
                 add(37, o + 2.0, 0.20, 62)
 
@@ -4396,6 +4567,7 @@ def _gen_atmospheric_pad(
     sub: dict[str, Any],
     bar_chords: list[dict[str, Any]] | None = None,
     half_bar_chords: list[dict[str, Any]] | None = None,
+    breakdown_style: str = "warm_pad_bridge",
 ) -> list[dict[str, Any]]:
     """Open spread 7th/9th/sus2 chord voicings with 10-20 ms upward strum & velocity shaping.
 
@@ -4491,6 +4663,27 @@ def _gen_atmospheric_pad(
                 base_vel = max(50, base_vel - 8)
             elif role == "outro":
                 base_vel = max(46, base_vel - 10)
+            elif role == "breakdown":
+                if breakdown_style == "warm_pad_bridge":
+                    base_vel = min(96, base_vel + 8)
+                elif breakdown_style == "filter_washout":
+                    base_vel = min(96, base_vel + rel_bar * 4)
+                elif breakdown_style == "halftime_pocket":
+                    add_strummed_chord(pitches, o, 1.88, max(56, base_vel))
+                    add_strummed_chord(pitches, o + 2.0, 1.88, max(54, base_vel - 4))
+                    continue
+                elif breakdown_style == "arp_drift":
+                    add_strummed_chord(pitches[:3], o, 3.88, max(54, base_vel - 4))
+                    arp_pool = pitches if len(pitches) >= 3 else (pitches + [p + 12 for p in pitches])
+                    for step_i in range(8):
+                        ap = arp_pool[step_i % len(arp_pool)]
+                        notes.append({
+                            "pitch": min(96, ap + (12 if step_i % 4 == 3 else 0)),
+                            "start": round(o + step_i * 0.5, 4),
+                            "dur": 0.42,
+                            "vel": min(110, max(56, base_vel + (8 if step_i % 2 == 0 else -4))),
+                        })
+                    continue
             add_strummed_chord(pitches, o, 3.88, base_vel)
         elif role == "buildup":
             # Swelling high-energy spread tension across buildup into washout tail
@@ -5212,11 +5405,13 @@ def _build_play_along_dropout_plan(
     sections: list[dict[str, Any]],
     add_buildups: bool = True,
     add_breakdowns: bool = True,
+    breakdown_style: str = "warm_pad_bridge",
 ) -> list[dict[str, Any]]:
-    """Build strategic mute/carve windows for 'Keep Existing Structure (Play-Along)' mode.
+    """Build strategic carve windows for 'Keep Existing Structure (Play-Along)' mode.
 
-    Keeps the original song's vocals, harmonies, and chord structure intact while briefly
-    carving/ducking backing drums/band at turnarounds, risers, and breakdowns so transitions pop.
+    Keeps the original song's vocals, harmonies, and chord/pad backing support intact (never
+    stripping breakdowns to naked bare-acapella silence) while gently opening space at
+    breakdowns and turnarounds so transitions pop.
     """
     if not sections:
         return []
@@ -5230,14 +5425,22 @@ def _build_play_along_dropout_plan(
         role = str(sec.get("role") or "groove").lower()
         name = str(sec.get("name") or f"Section {idx + 1}")
         if add_breakdowns and role in ("breakdown", "bridge") and n_bars >= 4:
+            # Gentle pocket carve only — never drop backing tracks to bare-acapella silence
+            if breakdown_style == "halftime_pocket":
+                gain_db, roles_t = -4.0, ["drums"]
+            elif breakdown_style == "arp_drift":
+                gain_db, roles_t = -5.0, ["drums", "bass"]
+            else:
+                gain_db, roles_t = -5.5, ["drums", "bass"]
             windows.append({
                 "kind": "breakdown_carve",
+                "breakdown_style": breakdown_style,
                 "section": name,
                 "start_bar": sb,
                 "end_bar": eb,
-                "gain_db": -11.0,
-                "target_roles": ["drums", "bass"],
-                "reason": "Open space for reverbed vocals, harmonies, and rising violin swells.",
+                "gain_db": gain_db,
+                "target_roles": roles_t,
+                "reason": "Open gentle pocket for vocals & harmonies while keeping warm harmonic pad/arp support.",
             })
         elif add_buildups and role == "buildup" and n_bars >= 2:
             windows.append({
@@ -5348,15 +5551,30 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     else:
         allowed_new_instruments = [item["id"] for item in ALLOWED_INSTRUMENT_CATALOG if item.get("default", True)]
 
-    if generation_policy == "sample_only":
+    if "organic_only" in body and body["organic_only"] is not None:
+        organic_only = bool(body["organic_only"])
+    elif "add_synth_instruments" in body and body["add_synth_instruments"] is not None:
+        organic_only = not bool(body["add_synth_instruments"])
+    else:
+        organic_only = bool(genre_meta.get("organic_only_default", False))
+    add_synth_instruments = not organic_only
+
+    if generation_policy == "sample_only" or organic_only:
         allow_generative_midi = False
         add_new_drums = False
-        allowed_new_instruments = []
+        if generation_policy == "sample_only":
+            allowed_new_instruments = []
     else:
         allow_generative_midi = bool(body.get("allow_generative_midi", True))
         add_new_drums = bool(body.get("add_new_drums", True))
         if generation_policy == "hybrid" and "drums" not in allowed_new_instruments and "percussion" not in allowed_new_instruments:
             add_new_drums = False
+
+    honor_intro_outro_fades = bool(body.get("honor_intro_outro_fades", True))
+    breakdown_style = str(body.get("breakdown_style") or "auto_vary").strip().lower()
+    if breakdown_style not in BREAKDOWN_STYLE_IDS:
+        breakdown_style = "auto_vary"
+    remix_blend_pct = max(0.0, min(150.0, _soft_float(body.get("remix_blend_pct"), 100.0)))
 
     end_to_end_mix_master = bool(body.get("end_to_end_mix_master", False))
     mix_master_plan: dict[str, Any] | None = None
@@ -5399,6 +5617,11 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         placement_mode = "append_after"
     start_bar = max(1, _soft_int(body.get("start_bar"), 1))
     remix_version = max(1, _soft_int(body.get("remix_version"), 1))
+    resolved_breakdown_style = (
+        CONCRETE_BREAKDOWN_STYLES[(remix_version - 1) % len(CONCRETE_BREAKDOWN_STYLES)]
+        if breakdown_style == "auto_vary"
+        else breakdown_style
+    )
     add_to_session_scenes = bool(body.get("add_to_session_scenes", True))
 
     if "conform_tempo" in body and body["conform_tempo"] is not None:
@@ -5550,6 +5773,7 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         rng=rng,
         drum_groove=drum_groove,
         drum_groove_mode=drum_groove_mode,
+        breakdown_style=resolved_breakdown_style,
     )
 
     _GENRE_TRACK_NAMES: dict[str, tuple[str, str]] = {
@@ -5570,6 +5794,8 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "metal": ("Metal Double-Kick Kit", "Heavy Chug Bass"),
         "hiphop": ("Hip-Hop Boom-Bap Kit", "Hip-Hop Bass"),
         "sample_flip": ("Sample-Flip Breakbeat", "Sub + Fuzz Bass"),
+        "organic_indie": ("Tape Kit & Micro-Samples", "Warm Upright Bass"),
+        "astral_trance": ("Astral Four-on-Floor Kit", "Rolling Trance Bass"),
     }
     drums_track_name, bass_track_name = _GENRE_TRACK_NAMES.get(genre_id, ("Dubstep Drums", "Melodic Wobble Bass"))
 
@@ -5655,6 +5881,7 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 sub,
                 bar_chords=bar_chords_for_gen,
                 half_bar_chords=half_bar_chords_for_gen,
+                breakdown_style=resolved_breakdown_style,
             ),
         },
         {
@@ -5781,7 +6008,12 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     )
 
     dropout_plan = (
-        _build_play_along_dropout_plan(sections, add_buildups=add_buildups, add_breakdowns=add_breakdowns)
+        _build_play_along_dropout_plan(
+            sections,
+            add_buildups=add_buildups,
+            add_breakdowns=add_breakdowns,
+            breakdown_style=resolved_breakdown_style,
+        )
         if structure_mode == "keep_structure"
         else []
     )
@@ -5835,6 +6067,7 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         selective_fx=selective_fx,
         fx_target_scope=fx_target_scope,
         fx_sparsity=fx_sparsity,
+        breakdown_style=resolved_breakdown_style,
     )
 
     return {
@@ -5890,6 +6123,12 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
         "generation_policy": generation_policy,
         "allow_generative_midi": allow_generative_midi,
         "allowed_new_instruments": allowed_new_instruments,
+        "organic_only": organic_only,
+        "add_synth_instruments": add_synth_instruments,
+        "honor_intro_outro_fades": honor_intro_outro_fades,
+        "breakdown_style": breakdown_style,
+        "resolved_breakdown_style": resolved_breakdown_style,
+        "remix_blend_pct": round(remix_blend_pct, 1),
         "end_to_end_mix_master": end_to_end_mix_master,
         "mix_master_plan": mix_master_plan,
         "add_new_drums": add_new_drums,
@@ -5929,6 +6168,12 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
             "generation_policy": generation_policy,
         "allow_generative_midi": allow_generative_midi,
         "allowed_new_instruments": allowed_new_instruments,
+        "organic_only": organic_only,
+        "add_synth_instruments": add_synth_instruments,
+        "honor_intro_outro_fades": honor_intro_outro_fades,
+        "breakdown_style": breakdown_style,
+        "resolved_breakdown_style": resolved_breakdown_style,
+        "remix_blend_pct": round(remix_blend_pct, 1),
         "end_to_end_mix_master": end_to_end_mix_master,
         "mix_master_plan": mix_master_plan,
         "add_new_drums": add_new_drums,
@@ -6354,6 +6599,18 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
 
     out_dir = body.get("out_dir") or body.get("output_dir")
     render_engine = str(body.get("render_engine") or "vst3").strip().lower()
+    remix_blend_pct_eff = max(
+        0.0,
+        min(
+            150.0,
+            _soft_float(
+                body.get("remix_blend_pct")
+                if body.get("remix_blend_pct") is not None
+                else remix.get("remix_blend_pct", 100.0),
+                100.0,
+            ),
+        ),
+    )
 
     if render_engine in ("local_ai", "local_ai_audio", "ai_audio"):
         from hypnomix.app import daw_ai_audio as DAA
@@ -6377,6 +6634,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 host_audio_path=str(host_audio_path) if host_audio_path else None,
                 out_dir=str(out_dir) if out_dir else None,
                 sr=sr,
+                remix_blend_pct=remix_blend_pct_eff,
             )
         except Exception:
             res = None
@@ -6388,6 +6646,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             host_audio_path=str(host_audio_path) if host_audio_path else None,
             out_dir=str(out_dir) if out_dir else None,
             sr=sr,
+            remix_blend_pct=remix_blend_pct_eff,
         )
 
     # Propagate muted_by_default flags from remix tracks onto rendered stems
@@ -6475,6 +6734,11 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 if "staged_intro_outro" in body
                 else remix.get("staged_intro_outro", True)
             )
+            honor_io_eff = bool(
+                body.get("honor_intro_outro_fades")
+                if "honor_intro_outro_fades" in body
+                else remix.get("honor_intro_outro_fades", True)
+            )
             sparse_micro_eff = bool(
                 body.get("sparse_micro_samples")
                 if "sparse_micro_samples" in body
@@ -6496,7 +6760,24 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 reference_profile=ref_prof_eff if isinstance(ref_prof_eff, dict) else None,
                 staged_intro_outro=staged_io_eff,
                 sparse_micro_samples=sparse_micro_eff,
+                honor_intro_outro_fades=honor_io_eff,
             )
+            if flip_stems and abs(remix_blend_pct_eff - 100.0) > 0.5:
+                blend_gain = render_mod.blend_pct_to_gain(remix_blend_pct_eff)
+                for fst in flip_stems:
+                    fp_str = fst.get("path")
+                    if fp_str and Path(fp_str).is_file():
+                        f_info = sf.info(str(fp_str))
+                        f_arr, f_sr = sf.read(str(fp_str), dtype="float64", always_2d=True)
+                        f_arr = f_arr * blend_gain
+                        if blend_gain > 1.0:
+                            pk = float(__import__("numpy").max(__import__("numpy").abs(f_arr)))
+                            if pk > 0.88:
+                                f_arr = __import__("numpy").tanh(f_arr / 0.88) * 0.88
+                        out_f = f_arr[:, 0] if f_info.channels == 1 else f_arr
+                        sf.write(str(fp_str), out_f.astype("float32"), int(f_sr), subtype=f_info.subtype or "PCM_24")
+                        pk_after = float(__import__("numpy").max(__import__("numpy").abs(f_arr))) if f_arr.size else 0.0
+                        fst["peak_dbfs"] = round(20.0 * math.log10(max(1e-12, pk_after)), 2)
             if flip_stems:
                 stems_list.extend(flip_stems)
                 res["stems"] = stems_list
@@ -6505,13 +6786,18 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             if isinstance(res, dict):
                 res["sample_flip_warning"] = str(exc)
 
-    # Strictly enforce user's generation_policy & allowed_new_instruments choices
+    # Strictly enforce user's generation_policy, organic_only & allowed_new_instruments choices
+    organic_only_eff = bool(
+        body.get("organic_only")
+        if "organic_only" in body
+        else (not bool(body["add_synth_instruments"]) if "add_synth_instruments" in body else remix.get("organic_only", False))
+    )
     gen_policy = str(body.get("generation_policy") or remix.get("generation_policy") or "hybrid").strip().lower()
     raw_allowed = body.get("allowed_new_instruments") if "allowed_new_instruments" in body else remix.get("allowed_new_instruments")
-    # In sample_only, ignore hidden hybrid instrument chips; in hybrid/full, honour explicit list even if empty []
+    # In sample_only or organic_only, ignore hidden hybrid instrument chips; in hybrid/full, honour explicit list even if empty []
     allowed_set = (
         {str(x).strip().lower() for x in raw_allowed}
-        if (gen_policy != "sample_only" and isinstance(raw_allowed, (list, tuple, set)))
+        if (gen_policy != "sample_only" and not organic_only_eff and isinstance(raw_allowed, (list, tuple, set)))
         else None
     )
     sample_flip_roles = {"reverse_pad", "reverse_guitar", "guitar_chops", "beat_shifted", "vocal_chops", "strings_swells"}
@@ -6533,7 +6819,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
         filtered_stems: list[dict[str, Any]] = []
         for st in stems_list:
             role = str(st.get("role") or "").lower()
-            if gen_policy == "sample_only" and role not in sample_flip_roles:
+            if (gen_policy == "sample_only" or organic_only_eff) and role not in sample_flip_roles:
                 continue
             if allowed_set is not None:
                 mapped = role_to_allowed_key.get(role)
@@ -6744,6 +7030,10 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             body.get("placement_mode") or remix.get("placement_mode") or "append_after"
         )
         res["remix_version"] = max(1, _soft_int(body.get("remix_version"), 0) or _soft_int(remix.get("remix_version"), 0) or 1)
+        res["organic_only"] = organic_only_eff
+        res["honor_intro_outro_fades"] = bool(body.get("honor_intro_outro_fades", remix.get("honor_intro_outro_fades", True)))
+        res["breakdown_style"] = str(body.get("breakdown_style") or remix.get("breakdown_style") or "auto_vary")
+        res["remix_blend_pct"] = round(remix_blend_pct_eff, 1)
         if remix.get("dropout_plan") is not None:
             res["dropout_plan"] = remix.get("dropout_plan")
         if remix.get("reference_profile") is not None:

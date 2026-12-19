@@ -13,6 +13,8 @@
 
   const FEATURED_GENRES = [
     { id: 'sample_flip', label: 'Sample Flip / Breakbeat' },
+    { id: 'organic_indie', label: 'Organic Indie Folk' },
+    { id: 'astral_trance', label: 'Astral Trance' },
     { id: 'dubstep', label: 'Dubstep' },
     { id: 'house', label: 'House' },
     { id: 'dnb', label: 'Drum & Bass' },
@@ -23,6 +25,14 @@
     { id: 'rnb', label: 'R&B / Neo-Soul' },
     { id: 'funk', label: 'Funk' },
     { id: 'ambient', label: 'Ambient' },
+  ];
+
+  const BREAKDOWN_STYLES = [
+    { id: 'auto_vary', label: 'Auto-Vary Per Version' },
+    { id: 'warm_pad_bridge', label: 'Warm Pad & Shimmer Bridge' },
+    { id: 'filter_washout', label: 'Filter Washout -> Drop' },
+    { id: 'halftime_pocket', label: 'Half-Time Groove Pocket' },
+    { id: 'arp_drift', label: 'Chord-Locked Arp Drift' },
   ];
 
   const FALLBACK_GENRES = {
@@ -115,6 +125,24 @@
       default_substyle: 'cinematic_ambient',
       substyles: {
         cinematic_ambient: { id: 'cinematic_ambient', label: 'Cinematic Ambient', bpm: 80 },
+      },
+    },
+    organic_indie: {
+      id: 'organic_indie',
+      label: 'Organic Indie Folk',
+      default_substyle: 'warm_tape_folk',
+      substyles: {
+        warm_tape_folk: { id: 'warm_tape_folk', label: 'Warm Tape Folk & 64-Pad Drum Machine', bpm: 96 },
+        chamber_swell: { id: 'chamber_swell', label: 'Chamber Strings & Shimmer Tail', bpm: 88 },
+      },
+    },
+    astral_trance: {
+      id: 'astral_trance',
+      label: 'Astral Trance',
+      default_substyle: 'euphoric_astral',
+      substyles: {
+        euphoric_astral: { id: 'euphoric_astral', label: 'Euphoric Chord-Locked Arps & Pads', bpm: 136 },
+        progressive_drift: { id: 'progressive_drift', label: 'Progressive Astral Washout', bpm: 128 },
       },
     },
   };
@@ -300,6 +328,10 @@
       preserve_editable_tracks: true,
       build_on_existing_tracks: true,
       staged_intro_outro: true,
+      honor_intro_outro_fades: true,
+      organic_only: false,
+      breakdown_style: 'auto_vary',
+      remix_blend_pct: 100,
       sparse_micro_samples: true,
       humanized_pitch_timing: false,
       remix_mode: 'studio_deep',
@@ -736,6 +768,14 @@
     return 'High Variation & Flips';
   }
 
+  function blendLabel(pct) {
+    const p = Number.isFinite(Number(pct)) ? Number(pct) : 100;
+    if (p <= 0) return '0% · Original Only';
+    if (p < 100) return p + '% · Tucked Blend';
+    if (p === 100) return '100% · Calibrated';
+    return p + '% · Forward (+' + (((p - 100) * 3.5) / 50).toFixed(1) + ' dB)';
+  }
+
   function countVocalAndHarmonyTracks() {
     const tracks = getSessionTracks();
     let count = 0;
@@ -921,6 +961,11 @@
       start_bar: startBar,
       remix_version: version,
       add_to_session_scenes: state.prefs.add_to_session_scenes,
+      organic_only: !!state.prefs.organic_only,
+      add_synth_instruments: !state.prefs.organic_only,
+      honor_intro_outro_fades: state.prefs.honor_intro_outro_fades !== false,
+      breakdown_style: state.prefs.breakdown_style || 'auto_vary',
+      remix_blend_pct: Number(state.prefs.remix_blend_pct != null ? state.prefs.remix_blend_pct : 100),
     };
   }
 
@@ -957,6 +1002,11 @@
       preserve_editable_tracks: !!state.prefs.preserve_editable_tracks,
       build_on_existing_tracks: !!state.prefs.build_on_existing_tracks,
       staged_intro_outro: !!state.prefs.staged_intro_outro,
+      honor_intro_outro_fades: state.prefs.honor_intro_outro_fades !== false,
+      organic_only: !!state.prefs.organic_only,
+      add_synth_instruments: !state.prefs.organic_only,
+      breakdown_style: state.prefs.breakdown_style || 'auto_vary',
+      remix_blend_pct: Number(state.prefs.remix_blend_pct != null ? state.prefs.remix_blend_pct : 100),
       sparse_micro_samples: !!state.prefs.sparse_micro_samples,
       micro_samples_as_midi_sampler: state.prefs.micro_samples_as_midi_sampler !== false,
       gentle_vocal_harmony_balance: state.prefs.gentle_vocal_harmony_balance !== false,
@@ -2134,6 +2184,20 @@
               }),
               h('span', null, 'Staged gradual intros & outros (layer instruments in and out bar by bar)')),
             h('label.rmx-check', null,
+              h('input#rmxHonorFades', {
+                type: 'checkbox',
+                checked: state.prefs.honor_intro_outro_fades !== false,
+                onchange: (e) => { state.prefs.honor_intro_outro_fades = !!e.target.checked; render(); },
+              }),
+              h('span', null, 'Honor Original Intro & Outro Fades')),
+            h('label.rmx-check', null,
+              h('input#rmxOrganicOnly', {
+                type: 'checkbox',
+                checked: !!state.prefs.organic_only,
+                onchange: (e) => { state.prefs.organic_only = !!e.target.checked; render(); },
+              }),
+              h('span', null, 'Organic Recordings Only (reverse swells, 64-pad micro-samples & harmonies — no synthetic instruments)')),
+            h('label.rmx-check', null,
               h('input#rmxSparseMicro', {
                 type: 'checkbox',
                 checked: !!state.prefs.sparse_micro_samples,
@@ -2200,6 +2264,7 @@
                   'data-genre': fg.id,
                   onclick: () => {
                     state.prefs.genre = fg.id;
+                    state.prefs.organic_only = fg.id === 'organic_indie';
                     const g = state.genres[fg.id];
                     state.prefs.substyle = (g && g.default_substyle) || Object.keys((g && g.substyles) || {})[0] || '';
                     render();
@@ -2211,6 +2276,7 @@
                 h('select.rmx-select#rmxGenre', {
                   onchange: (e) => {
                     state.prefs.genre = e.target.value;
+                    state.prefs.organic_only = state.prefs.genre === 'organic_indie';
                     const g = state.genres[state.prefs.genre];
                     state.prefs.substyle = (g && g.default_substyle) || Object.keys((g && g.substyles) || {})[0] || '';
                     render();
@@ -2523,6 +2589,33 @@
                   if (out) out.textContent = state.prefs.variation_amount + '% · ' + variationLabel(state.prefs.variation_amount);
                 },
               })),
+            h('div.rmx-row-2', null,
+              h('label.rmx-field', null,
+                h('span.rmx-label', null, 'Breakdown Style'),
+                h('select.rmx-select#rmxBreakdownStyle', {
+                  onchange: (e) => {
+                    state.prefs.breakdown_style = e.target.value || 'auto_vary';
+                    render();
+                  },
+                },
+                  ...BREAKDOWN_STYLES.map((bs) =>
+                    h('option', { value: bs.id, selected: bs.id === (state.prefs.breakdown_style || 'auto_vary') }, bs.label)))),
+              h('label.rmx-field', null,
+                h('span.rmx-label', null,
+                  h('span', null, 'Remix Layer Blend'),
+                  h('span.rmx-label-val#rmxBlendReadout', null, blendLabel(state.prefs.remix_blend_pct))),
+                h('input.rmx-slider#rmxBlendPct', {
+                  type: 'range',
+                  min: '0',
+                  max: '150',
+                  step: '5',
+                  value: String(state.prefs.remix_blend_pct != null ? state.prefs.remix_blend_pct : 100),
+                  oninput: (e) => {
+                    state.prefs.remix_blend_pct = Number(e.target.value);
+                    const out = state.host && state.host.querySelector('#rmxBlendReadout');
+                    if (out) out.textContent = blendLabel(state.prefs.remix_blend_pct);
+                  },
+                }))),
             h('div.rmx-check-row', null,
               h('label.rmx-check', null,
                 h('input#rmxAddDrums', {

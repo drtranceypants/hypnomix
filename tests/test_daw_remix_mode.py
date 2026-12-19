@@ -677,6 +677,74 @@ class TestDawRemixModeBackend(unittest.TestCase):
             rided = DSF.apply_gentle_vocal_rider(tone, sr=sr, max_boost_db=2.5, max_cut_db=2.5)
             self.assertEqual(rided.shape, tone.shape)
 
+    def test_wave4a_active_p85_calibration_prevents_sparse_stem_overboost(self):
+        sr = 24000
+        dur_s = 10.0
+        n = int(dur_s * sr)
+        t = np.arange(n, dtype=np.float64) / sr
+        # Sparse stem: active for only 1.5s (15% of the song) at 0.20 amp, silent for 85%
+        sparse = np.zeros((n, 2), dtype=np.float64)
+        burst_n = int(1.5 * sr)
+        burst = 0.20 * np.sin(2.0 * math.pi * 330.0 * t[:burst_n])
+        sparse[sr : sr + burst_n, 0] = burst
+        sparse[sr : sr + burst_n, 1] = burst
+        # Add one sharp transient spike > max_peak to verify tanh soft-clipping keeps active p85 near target
+        sparse[sr + 500, :] = 0.85
+
+        cal = DSF._calibrate_rms(sparse, target_db=-20.0, max_peak=0.88, sr=sr)
+        # Active phrase RMS must be near -20 dBFS (NOT boosted +8 dB by silent gaps!)
+        active_slice = cal[sr + 2000 : sr + burst_n - 1000]
+        active_db = 20.0 * math.log10(max(1e-12, float(np.sqrt(np.mean(active_slice ** 2)))))
+        self.assertAlmostEqual(active_db, -20.0, delta=1.5)
+        self.assertLessEqual(float(np.max(np.abs(cal))), 0.89)
+
+    def test_wave4a_organic_indie_astral_trance_and_breakdown_guardrails(self):
+        st = DR.get_remix_status()
+        self.assertIn("organic_indie", st["genres"])
+        self.assertIn("astral_trance", st["genres"])
+        self.assertIn("breakdown_styles", st)
+        self.assertTrue(st["defaults"]["honor_intro_outro_fades"])
+        self.assertEqual(st["defaults"]["breakdown_style"], "auto_vary")
+        self.assertEqual(st["defaults"]["remix_blend_pct"], 100.0)
+
+        # Organic Indie Folk defaults to organic_only=True
+        oi = DR.build_remix({
+            "genre": "organic_indie",
+            "bpm": 96,
+            "bars": 16,
+            "remix_version": 2,
+            "breakdown_style": "auto_vary",
+            "honor_intro_outro_fades": True,
+            "remix_blend_pct": 85,
+        })
+        self.assertTrue(oi["organic_only"])
+        self.assertFalse(oi["add_synth_instruments"])
+        self.assertTrue(oi["honor_intro_outro_fades"])
+        self.assertEqual(oi["breakdown_style"], "auto_vary")
+        self.assertEqual(oi["resolved_breakdown_style"], "filter_washout")
+        self.assertEqual(oi["remix_blend_pct"], 85.0)
+        # Synthetic MIDI tracks are muted when organic_only=True
+        self.assertTrue(all(tr.get("muted_by_default") for tr in oi["tracks"]))
+
+        # Astral Trance + arp_drift breakdown keeps pad notes active and never carves backing to silence
+        at = DR.build_remix({
+            "genre": "astral_trance",
+            "bpm": 136,
+            "bars": 24,
+            "breakdown_style": "arp_drift",
+        })
+        self.assertFalse(at["organic_only"])
+        self.assertEqual(at["resolved_breakdown_style"], "arp_drift")
+        brk_secs = [s for s in at["sections"] if s["role"] == "breakdown"]
+        self.assertTrue(brk_secs)
+        pad_tr = next(t for t in at["tracks"] if t["role"] == "pad")
+        brk = brk_secs[0]
+        brk_notes = [n for n in pad_tr["notes"] if brk["start_beat"] <= n["start"] < brk["end_beat"]]
+        self.assertGreaterEqual(len(brk_notes), 8)
+        for dw in at["dropout_plan"]:
+            if dw.get("kind") == "breakdown_carve":
+                self.assertGreaterEqual(dw["gain_db"], -6.0)
+
 
 class TestRemixModeFrontendContracts(unittest.TestCase):
     def test_js_syntax_and_index_wiring(self):
@@ -698,6 +766,10 @@ class TestRemixModeFrontendContracts(unittest.TestCase):
         self.assertNotIn("color-mix(", css)
         for m in re.finditer(r"font-size\s*:\s*([0-9.]+)px", css):
             self.assertGreaterEqual(float(m.group(1)), 10.5)
+
+        js_src = js_path.read_text(encoding="utf-8")
+        for token in ("organic_indie", "astral_trance", "rmxOrganicOnly", "rmxHonorFades", "rmxBreakdownStyle", "rmxBlendPct"):
+            self.assertIn(token, js_src)
 
 
 if __name__ == "__main__":
