@@ -450,7 +450,7 @@ class M4LArrangerTests(unittest.TestCase):
 
         code, p = MCU.handle_get("/api/m4l/poll", {"since": "0", "role": "arranger"})
         self.assertEqual(code, 200)
-        self.assertEqual([c["action"] for c in p["cmds"]], ["create_audio_track", "create_audio_clip"])
+        self.assertEqual([c["action"] for c in p["cmds"]], ["create_audio_clip"])
 
         code, st = MAU.handle_get("/api/m4l/arranger/state", {})
         self.assertEqual(code, 200)
@@ -541,6 +541,7 @@ class M4LSnapshotABTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js needed to verify standalone Snapshot A-B speed & accuracy")
     def test_standalone_4_slot_capture_recall_sub_30ms_and_gain_match(self):
         js_src = MAB.render_js()
+        from tests.test_m4l_arranger_ab_fixes import AB_WORLD_JS
         harness = r"""
 const fs = require('fs');
 const vm = require('vm');
@@ -558,55 +559,7 @@ for (let i = 0; i < 16; i++) {
 const returns = [{ vol: 0.8, pan: 0.0, mute: 0, solo: 0, sends: [], devices: [] }];
 const master = { vol: 0.85, devices: [{ id: '9999', params: [{ value: 1 }, { value: 0.5 }] }] };
 
-function resolveTrack(path) {
-  let m = path.match(/^live_set tracks (\d+)/);
-  if (m) return tracks[parseInt(m[1], 10)];
-  m = path.match(/^live_set return_tracks (\d+)/);
-  if (m) return returns[parseInt(m[1], 10)];
-  if (path.indexOf('live_set master_track') === 0) return master;
-  return null;
-}
-
-function LiveAPI(path) {
-  this.unquotedpath = path;
-  this.id = path === 'this_device' ? '9999' : '1';
-  this.getcount = function (prop) {
-    if (path === 'live_set' && prop === 'tracks') return tracks.length;
-    if (path === 'live_set' && prop === 'return_tracks') return returns.length;
-    const tr = resolveTrack(path);
-    if (!tr) return 0;
-    if (prop === 'devices') return tr.devices.length;
-    if (prop === 'sends') return (tr.sends || []).length;
-    const dm = path.match(/ devices (\d+)$/);
-    if (dm && prop === 'parameters') return tr.devices[parseInt(dm[1], 10)].params.length;
-    return 0;
-  };
-  this.get = function (prop) {
-    const pm = path.match(/ devices (\d+) parameters (\d+)$/);
-    if (pm) {
-      const tr = resolveTrack(path);
-      const pr = tr.devices[parseInt(pm[1], 10)].params[parseInt(pm[2], 10)];
-      return pr[prop] !== undefined ? pr[prop] : 0;
-    }
-    const sm = path.match(/ mixer_device sends (\d+)$/);
-    if (sm && prop === 'value') return resolveTrack(path).sends[parseInt(sm[1], 10)];
-    if (path.indexOf('mixer_device volume') >= 0 && prop === 'value') return resolveTrack(path).vol;
-    if (path.indexOf('mixer_device panning') >= 0 && prop === 'value') return resolveTrack(path).pan;
-    const tr = resolveTrack(path);
-    if (tr && prop in tr) return tr[prop];
-    return 0;
-  };
-  this.set = function (prop, val) {
-    const pm = path.match(/ devices (\d+) parameters (\d+)$/);
-    if (pm && prop === 'value') { resolveTrack(path).devices[parseInt(pm[1], 10)].params[parseInt(pm[2], 10)].value = val; return; }
-    const sm = path.match(/ mixer_device sends (\d+)$/);
-    if (sm && prop === 'value') { resolveTrack(path).sends[parseInt(sm[1], 10)] = val; return; }
-    if (path.indexOf('mixer_device volume') >= 0 && prop === 'value') { resolveTrack(path).vol = val; return; }
-    if (path.indexOf('mixer_device panning') >= 0 && prop === 'value') { resolveTrack(path).pan = val; return; }
-    const tr = resolveTrack(path);
-    if (tr) tr[prop] = val;
-  };
-}
+/*WORLD*/
 
 const sb = {
   LiveAPI,
@@ -652,7 +605,7 @@ sb.copyAtoB();
 sb.recallSlot('B');
 if (Math.abs(tracks[0].vol - 0.85) > 1e-5) throw new Error('Copy A->B failed');
 console.log('OK');
-"""
+""".replace("/*WORLD*/", AB_WORLD_JS)
         with tempfile.TemporaryDirectory() as td:
             jf = Path(td) / "ab.js"
             rf = Path(td) / "run.js"

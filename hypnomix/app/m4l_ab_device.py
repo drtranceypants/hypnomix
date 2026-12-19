@@ -7,7 +7,7 @@
 Drag "HypnoMix Snapshot A-B" (User Library -> Presets -> Audio Effects -> Max Audio Effect -> HypnoMix Snapshot A-B)
 onto Master or any track in Ableton Live. Works 100% standalone inside Live with zero external server required:
 capture up to 4 whole-set snapshots (A, B, C, D) across every track, return, send, and device (plus up to 16 key
-parameters per device), flip A <-> B in < 30 ms, copy A -> B, and trim post-output gain (-12 to +12 dB) for
+parameters per device), flip A <-> B, copy A -> B, and trim post-output gain (-12 to +12 dB) for
 loudness-matched comparison.
 """
 import argparse
@@ -24,7 +24,7 @@ JS_NAME = "hypnomix_snapshot_ab.js"
 
 
 JS = r"""// HypnoMix Snapshot A-B (jsui, strict ES5): standalone whole-set A/B/C/D mix snapshots inside Live.
-autowatch = 1;
+autowatch = 0;
 inlets = 1;
 outlets = 1;
 
@@ -37,6 +37,7 @@ if (typeof mgraphics != "undefined") {
 var W = __JSUI_W__, H = __H__;
 var SLOTS = ["A", "B", "C", "D"];
 var MAX_PARAMS_PER_DEV = 16;
+var VALUE_TOL = 1e-4;
 
 var st = {
     ready: false,
@@ -46,9 +47,8 @@ var st = {
     trimDb: 0.0,
     slotTrim: {A: 0.0, B: 0.0, C: 0.0, D: 0.0},
     snapshots: {A: null, B: null, C: null, D: null},
-    lastApplied: null,
     lastSwitchMs: 0,
-    flash: "Standalone · Click Cap A / Cap B to snapshot mix",
+    flash: "Press Store A / Store B to save the mix",
     flashUntil: 0
 };
 var buttons = [];
@@ -114,77 +114,94 @@ function readBool(api, prop) {
     } catch (e) { return 0; }
 }
 
+function readName(api) {
+    try {
+        var v = api.get("name");
+        return (v instanceof Array) ? v.join(" ") : String(v || "");
+    } catch (e) { return ""; }
+}
+
+function validId(api) {
+    return !!(api && api.id && String(api.id) !== "0");
+}
+
+// Two LiveAPI objects are reused for the whole capture (pointing them at each path with goto) instead of
+// building one per parameter, which would be thousands of objects on a big set.
+var probes = [null, null];
+function point(which, path) {
+    if (!probes[which]) probes[which] = new LiveAPI(path);
+    else probes[which].goto(path);
+    return probes[which];
+}
+
+function readParam(path, fallback) {
+    var pa = point(1, path);
+    if (!validId(pa)) return null;
+    return {id: String(pa.id), val: readNum(pa, "value", fallback)};
+}
+
 function captureDevices(basePath) {
     var devs = [];
     try {
-        var parent = new LiveAPI(basePath);
-        var nd = Math.min(24, parent.getcount("devices"));
+        var nd = Math.min(24, point(0, basePath).getcount("devices"));
         for (var d = 0; d < nd; d++) {
             var dp = basePath + " devices " + d;
-            var dev = new LiveAPI(dp);
-            if (!dev || !dev.id || dev.id == "0") continue;
+            var dev = point(0, dp);
+            if (!validId(dev)) continue;
             if (st.selfId && String(dev.id) === st.selfId) continue;
+            var devId = String(dev.id);
+            var devName = readName(dev);
             var np = dev.getcount("parameters");
-            var onVal = 1.0;
-            if (np > 0) {
-                var p0 = new LiveAPI(dp + " parameters 0");
-                if (p0 && p0.id && p0.id != "0") onVal = readNum(p0, "value", 1.0);
-            }
+            var on = null;
+            if (np > 0) on = readParam(dp + " parameters 0", 1.0);
             var params = [];
             var limit = Math.min(np, MAX_PARAMS_PER_DEV + 1);
             for (var pi = 1; pi < limit; pi++) {
-                var pa = new LiveAPI(dp + " parameters " + pi);
-                if (!pa || !pa.id || pa.id == "0") continue;
+                var pa = point(1, dp + " parameters " + pi);
+                if (!validId(pa)) continue;
                 var enabled = 1;
                 try { enabled = readBool(pa, "is_enabled"); } catch (eEn) { enabled = 1; }
                 if (!enabled) continue;
-                params.push({idx: pi, val: readNum(pa, "value", 0.0)});
+                params.push({id: String(pa.id), val: readNum(pa, "value", 0.0)});
             }
-            devs.push({index: d, on: onVal, params: params});
+            devs.push({id: devId, name: devName, on: on, params: params});
         }
     } catch (e) { }
     return devs;
 }
 
 function captureTrack(basePath, isMaster) {
-    var t = new LiveAPI(basePath);
-    if (!t || !t.id || t.id == "0") return null;
-    var vol = 0.85;
-    var pan = 0.0;
-    var sends = [];
-    try {
-        var va = new LiveAPI(basePath + " mixer_device volume");
-        if (va && va.id && va.id != "0") vol = readNum(va, "value", 0.85);
-    } catch (e0) { }
+    var t = point(0, basePath);
+    if (!validId(t)) return null;
+    var out = {
+        id: String(t.id),
+        name: readName(t),
+        isMaster: isMaster ? true : false,
+        mute: isMaster ? 0 : readBool(t, "mute"),
+        solo: isMaster ? 0 : readBool(t, "solo"),
+        vol: null,
+        pan: null,
+        sends: [],
+        devices: []
+    };
+    out.vol = readParam(basePath + " mixer_device volume", 0.85);
     if (!isMaster) {
+        out.pan = readParam(basePath + " mixer_device panning", 0.0);
         try {
-            var pa = new LiveAPI(basePath + " mixer_device panning");
-            if (pa && pa.id && pa.id != "0") pan = readNum(pa, "value", 0.0);
-        } catch (e1) { }
-        try {
-            var mix = new LiveAPI(basePath + " mixer_device");
-            var ns = Math.min(16, mix.getcount("sends"));
+            var ns = Math.min(16, point(1, basePath + " mixer_device").getcount("sends"));
             for (var si = 0; si < ns; si++) {
-                var sa = new LiveAPI(basePath + " mixer_device sends " + si);
-                if (sa && sa.id && sa.id != "0") sends.push(readNum(sa, "value", 0.0));
+                var sp = readParam(basePath + " mixer_device sends " + si, 0.0);
+                if (sp) out.sends.push(sp);
             }
         } catch (e2) { }
     }
-    return {
-        path: basePath,
-        isMaster: isMaster ? true : false,
-        vol: vol,
-        pan: pan,
-        mute: isMaster ? 0 : readBool(t, "mute"),
-        solo: isMaster ? 0 : readBool(t, "solo"),
-        sends: sends,
-        devices: captureDevices(basePath)
-    };
+    out.devices = captureDevices(basePath);
+    return out;
 }
 
 function captureSnapshot() {
-    var song = new LiveAPI("live_set");
-    if (!song || !song.id || song.id == "0") return null;
+    var song = point(0, "live_set");
+    if (!validId(song)) return null;
     var tracks = [];
     var nt = Math.min(64, song.getcount("tracks"));
     for (var i = 0; i < nt; i++) {
@@ -192,7 +209,7 @@ function captureSnapshot() {
         if (tr) tracks.push(tr);
     }
     var returns = [];
-    var nr = Math.min(16, song.getcount("return_tracks"));
+    var nr = Math.min(16, point(0, "live_set").getcount("return_tracks"));
     for (var r = 0; r < nr; r++) {
         var rt = captureTrack("live_set return_tracks " + r, false);
         if (rt) returns.push(rt);
@@ -216,99 +233,99 @@ function captureSlot(slot) {
     var snap = captureSnapshot();
     if (!snap) { flash("Could not read Live Set"); return; }
     st.snapshots[slot] = snap;
-    st.lastApplied = cloneObj(snap);
     st.activeSlot = slot;
     st.lastSwitchMs = Math.max(1, nowMs() - t0);
     var devCnt = 0;
     for (var i = 0; i < snap.tracks.length; i++) devCnt += snap.tracks[i].devices.length;
     for (var j = 0; j < snap.returns.length; j++) devCnt += snap.returns[j].devices.length;
     if (snap.master) devCnt += snap.master.devices.length;
-    flash("Captured " + slot + " (" + snap.tracks.length + " trk, " + devCnt + " dev, " + st.lastSwitchMs + " ms)");
+    flash("Stored " + slot + " (" + snap.tracks.length + " tracks, " + devCnt + " devices)");
 }
 
-function applyTrackDiff(target, prev) {
-    var bp = target.path;
-    var t = new LiveAPI(bp);
-    if (!t || !t.id || t.id == "0") return 0;
-    var writes = 0;
+// Recall works by object id, not by position, and compares with what Live holds right now.
+var recallApi = null;
+function byId(id) {
+    if (!recallApi) recallApi = new LiveAPI("id " + id);
+    else recallApi.goto("id " + id);
+    if (!validId(recallApi) || String(recallApi.id) !== String(id)) return null;
+    return recallApi;
+}
 
-    if (!prev || Math.abs(target.vol - prev.vol) > 1e-5) {
-        try { new LiveAPI(bp + " mixer_device volume").set("value", target.vol); writes++; } catch (e0) { }
+function restoreValue(entry, ctx) {
+    if (!entry) return;
+    var api = byId(entry.id);
+    if (!api) { ctx.skipped++; return; }
+    var cur = readNum(api, "value", NaN);
+    if (isNaN(cur) || Math.abs(cur - entry.val) > VALUE_TOL) {
+        try { api.set("value", entry.val); ctx.writes++; } catch (e) { ctx.skipped++; }
     }
+}
+
+function restoreFlag(trackId, prop, want, ctx) {
+    var api = byId(trackId);
+    if (!api) return;
+    if (readBool(api, prop) !== (want ? 1 : 0)) {
+        try { api.set(prop, want ? 1 : 0); ctx.writes++; } catch (e) { ctx.skipped++; }
+    }
+}
+
+function restoreTrack(target, ctx) {
+    var t = byId(target.id);
+    // Skip a track that was deleted, or whose name changed (its id may now mean something else to the user).
+    if (!t || (!target.isMaster && readName(t) !== target.name)) { ctx.skipped++; return; }
     if (!target.isMaster) {
-        if (!prev || Math.abs(target.pan - prev.pan) > 1e-5) {
-            try { new LiveAPI(bp + " mixer_device panning").set("value", target.pan); writes++; } catch (e1) { }
-        }
-        if (!prev || target.mute !== prev.mute) {
-            try { t.set("mute", target.mute ? 1 : 0); writes++; } catch (e2) { }
-        }
-        if (!prev || target.solo !== prev.solo) {
-            try { t.set("solo", target.solo ? 1 : 0); writes++; } catch (e3) { }
-        }
-        for (var si = 0; si < target.sends.length; si++) {
-            var pv = (prev && prev.sends && prev.sends.length > si) ? prev.sends[si] : NaN;
-            if (isNaN(pv) || Math.abs(target.sends[si] - pv) > 1e-5) {
-                try { new LiveAPI(bp + " mixer_device sends " + si).set("value", target.sends[si]); writes++; } catch (e4) { }
-            }
-        }
+        restoreFlag(target.id, "mute", target.mute, ctx);
+        restoreFlag(target.id, "solo", target.solo, ctx);
     }
+    restoreValue(target.vol, ctx);
+    restoreValue(target.pan, ctx);
+    for (var si = 0; si < target.sends.length; si++) restoreValue(target.sends[si], ctx);
     for (var di = 0; di < target.devices.length; di++) {
         var dev = target.devices[di];
-        var pDev = (prev && prev.devices && prev.devices.length > di) ? prev.devices[di] : null;
-        var dp = bp + " devices " + dev.index;
-        if (!pDev || Math.abs(dev.on - pDev.on) > 0.1) {
-            try { new LiveAPI(dp + " parameters 0").set("value", dev.on); writes++; } catch (e5) { }
-        }
-        for (var pi = 0; pi < dev.params.length; pi++) {
-            var pr = dev.params[pi];
-            var pVal = (pDev && pDev.params && pDev.params[pi] && pDev.params[pi].idx === pr.idx) ? pDev.params[pi].val : NaN;
-            if (isNaN(pVal) || Math.abs(pr.val - pVal) > 1e-5) {
-                try { new LiveAPI(dp + " parameters " + pr.idx).set("value", pr.val); writes++; } catch (e6) { }
-            }
-        }
+        if (!byId(dev.id)) { ctx.skipped++; continue; }
+        restoreValue(dev.on, ctx);
+        for (var pi = 0; pi < dev.params.length; pi++) restoreValue(dev.params[pi], ctx);
     }
-    return writes;
 }
 
 function recallSlot(slot) {
     if (!st.ready) { flash("Live API initializing..."); return; }
     var snap = st.snapshots[slot];
     if (!snap) {
-        captureSlot(slot);
+        flash("Slot " + slot + " is empty: press Store " + slot + " first");
         return;
     }
     var t0 = nowMs();
-    var prev = st.lastApplied;
-    var writes = 0;
-    for (var i = 0; i < snap.tracks.length; i++) {
-        var pTr = (prev && prev.tracks && prev.tracks.length > i) ? prev.tracks[i] : null;
-        writes += applyTrackDiff(snap.tracks[i], pTr);
-    }
-    for (var r = 0; r < snap.returns.length; r++) {
-        var pRt = (prev && prev.returns && prev.returns.length > r) ? prev.returns[r] : null;
-        writes += applyTrackDiff(snap.returns[r], pRt);
-    }
-    if (snap.master) {
-        writes += applyTrackDiff(snap.master, prev ? prev.master : null);
-    }
+    var ctx = {writes: 0, skipped: 0};
+    for (var i = 0; i < snap.tracks.length; i++) restoreTrack(snap.tracks[i], ctx);
+    for (var r = 0; r < snap.returns.length; r++) restoreTrack(snap.returns[r], ctx);
+    if (snap.master) restoreTrack(snap.master, ctx);
     if (st.activeSlot !== slot) st.prevSlot = st.activeSlot;
     st.activeSlot = slot;
-    st.lastApplied = snap;
-    sendTrimAmp(st.slotTrim[slot] || 0.0);
+    // Drive the Trim dial itself: it is the one place the gain value lives, and it passes it on to the gain stage.
+    var tdb = st.slotTrim[slot] || 0.0;
+    st.trimDb = tdb;
+    outlet(0, "dial", tdb);
     st.lastSwitchMs = Math.max(0, nowMs() - t0);
-    flash("Active " + slot + " (" + writes + " updates in " + st.lastSwitchMs + " ms)");
+    var msg = "Recalled " + slot + ": " + ctx.writes + (ctx.writes === 1 ? " change" : " changes");
+    if (ctx.skipped > 0) msg += ", " + ctx.skipped + " skipped (tracks moved or deleted)";
+    flash(msg);
 }
 
 function flipAB() {
     var next = (st.activeSlot === "A") ? "B" : "A";
+    if (!st.snapshots[next]) {
+        flash("Slot " + next + " is empty: press Store " + next + " first");
+        return;
+    }
     recallSlot(next);
 }
 
 function copyAtoB() {
     if (!st.snapshots.A) {
-        captureSlot("A");
+        flash("Slot A is empty: press Store A first");
+        return;
     }
-    if (!st.snapshots.A) return;
     st.snapshots.B = cloneObj(st.snapshots.A);
     st.slotTrim.B = st.slotTrim.A;
     flash("Copied Snapshot A -> B");
@@ -382,7 +399,7 @@ function paint() {
     var cx = 10;
     for (var j = 0; j < SLOTS.length; j++) {
         var csl = SLOTS[j];
-        drawButton("Cap " + csl, cx, 72, sw, 26, [0.18, 0.16, 0.14, 1], amber, ink, "cap:" + csl);
+        drawButton("Store " + csl, cx, 72, sw, 26, [0.18, 0.16, 0.14, 1], amber, ink, "cap:" + csl);
         cx += sw + 6;
     }
     drawButton("Copy A -> B", cx, 72, 96, 26, [0.18, 0.16, 0.14, 1], [0.32, 0.29, 0.26, 1], ink, "copyAB");
@@ -398,10 +415,11 @@ function paint() {
 
     var activeSnap = st.snapshots[st.activeSlot];
     var infoLine = activeSnap
-        ? ("Active: " + st.activeSlot + " · " + activeSnap.tracks.length + " tracks, " + activeSnap.returns.length + " returns · " + st.lastSwitchMs + " ms")
-        : ("Active: " + st.activeSlot + " (empty — click Cap " + st.activeSlot + " to capture mix)");
-    drawText(infoLine, 18, 128, ink, 10, true);
-    drawText(st.flash, 18, 146, okCol, 9.5, false);
+        ? ("Active: " + st.activeSlot + " · " + activeSnap.tracks.length + " tracks, " + activeSnap.returns.length + " returns")
+        : ("Active: " + st.activeSlot + " (empty: press Store " + st.activeSlot + ")");
+    drawText(infoLine, 18, 122, ink, 10, true);
+    drawText(st.flash, 18, 135, okCol, 9, false);
+    drawText("Snapshots last until this Live set is closed.", 18, 148, mute, 8.5, false);
 }
 
 function onclick(x, y) {
@@ -474,7 +492,7 @@ def build_patch(patch):
         box("obj-42", "line~ 1.", [160.0, 110.0, 44.0, 22.0], 2, ["signal", "bang"]),
         box("obj-43", "loadbang", [160.0, 34.0, 58.0, 22.0], 1, ["bang"]),
         {"box": {"id": "obj-44", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""], "patching_rect": [160.0, 68.0, 34.0, 22.0], "text": "1. 0"}},
-        box("obj-45", "route trim_amp", [250.0, 260.0, 88.0, 22.0], 1, ["", ""]),
+        box("obj-45", "route trim_amp dial", [250.0, 260.0, 110.0, 22.0], 1, ["", "", ""]),
         {"box": {"id": "obj-46", "maxclass": "message", "numinlets": 2, "numoutlets": 1, "outlettype": [""], "patching_rect": [250.0, 290.0, 46.0, 22.0], "text": "$1 15."}},
     ]
 
@@ -576,6 +594,7 @@ def build_patch(patch):
         line("obj-21", 0, "obj-45", 0),
         line("obj-45", 0, "obj-46", 0),
         line("obj-46", 0, "obj-42", 0),
+        line("obj-45", 1, "obj-50", 0),
         line("obj-50", 0, "obj-51", 0),
         line("obj-51", 0, "obj-21", 0),
         line("obj-52", 0, "obj-53", 0),

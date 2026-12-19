@@ -152,6 +152,8 @@ var st = {
     syncBusy: false,
     tickCount: 0,
     lastSnapSig: "",
+    liveVersion: "",
+    engine: "",
     snap: null,
     flash: "",
     flashUntil: 0
@@ -191,7 +193,9 @@ function poll_tick() {
 function bang() {
     if (IS_WIN) { winStart(); return; }
     st.ready = true;
+    readLiveVersion();
     syncLiveSet(true);
+    refreshEngine();
     if (!pollTask) {
         pollTask = new Task(scheduleTick, this);
         pollTask.interval = 900;
@@ -241,6 +245,30 @@ function request(method, path, body, done) {
     } else {
         r.send();
     }
+}
+
+function readLiveVersion() {
+    try {
+        var app = new LiveAPI("live_app");
+        var major = parseInt(app.call("get_major_version"), 10);
+        var minor = parseInt(app.call("get_minor_version"), 10);
+        if (!isNaN(major) && major > 0) st.liveVersion = String(major) + (isNaN(minor) ? "" : "." + minor);
+    } catch (e) { }
+}
+
+// Ask the app which AI engines are installed so the strip never claims more than is true.
+function refreshEngine() {
+    if (dead || IS_WIN) return;
+    request("GET", "/api/m4l/arranger/state", null, function (d) {
+        if (!d || !d.models || !(d.models.models instanceof Array)) { st.engine = "not available"; redraw(); return; }
+        var ready = 0;
+        for (var i = 0; i < d.models.models.length; i++) {
+            if (d.models.models[i].installed) ready++;
+        }
+        var lyria = (d.lyria_key && d.lyria_key.set) ? 1 : 0;
+        st.engine = (ready + lyria > 0) ? (ready + (ready == 1 ? " engine" : " engines") + " installed" + (lyria ? " + Lyria key" : "")) : "no AI engine installed yet";
+        redraw();
+    });
 }
 
 function nameOf(api) {
@@ -353,7 +381,7 @@ function readLiveSet() {
             for (var c = 0; c < tClips.length && allClips.length < 64; c++) {
                 allClips.push(tClips[c]);
             }
-            tracks.push({
+            var tInfo = {
                 index: i,
                 kind: "track",
                 name: tName,
@@ -362,13 +390,26 @@ function readLiveSet() {
                 mute: readBool(t, "mute"),
                 solo: readBool(t, "solo"),
                 arm: false,
-                volume: 0.85,
-                panning: 0.0,
                 devices: [],
                 audio_clips: tClips
-            });
+            };
+            // Real fader and pan values; left out (not guessed) when Live will not tell us.
+            try {
+                var vApi = new LiveAPI(tp + " mixer_device volume");
+                if (vApi && vApi.id && vApi.id != "0") {
+                    var vv = parseFloat(vApi.get("value"));
+                    if (!isNaN(vv)) tInfo.volume = Math.round(vv * 10000) / 10000;
+                }
+                var pApi = new LiveAPI(tp + " mixer_device panning");
+                if (pApi && pApi.id && pApi.id != "0") {
+                    var pv = parseFloat(pApi.get("value"));
+                    if (!isNaN(pv)) tInfo.panning = Math.round(pv * 1000) / 1000;
+                }
+            } catch (eMix) { }
+            tracks.push(tInfo);
         }
         return {
+            source: "arranger",
             tempo: Math.round(tempo * 100) / 100,
             signature_numerator: sigNum,
             signature_denominator: sigDen,
@@ -395,7 +436,11 @@ function syncLiveSet(force) {
     var snap = readLiveSet();
     if (!snap) return;
     st.snap = snap;
+    // The playhead moves constantly while playing; it must not count as a change or every poll would re-send the whole set.
+    var keepTime = snap.current_song_time;
+    snap.current_song_time = 0;
     var sig = JSON.stringify(snap);
+    snap.current_song_time = keepTime;
     if (!force && sig == st.lastSnapSig) return;
     if (st.syncBusy && !force) return;
     st.lastSnapSig = sig;
@@ -428,6 +473,32 @@ function findTrackApi(target, indexHint) {
     return null;
 }
 
+function idList(api, prop) {
+    var out = [];
+    try {
+        var raw = api.get(prop);
+        if (raw && raw.length) {
+            for (var i = 0; i + 1 < raw.length; i += 2) out.push(String(raw[i + 1]));
+        }
+    } catch (e) { }
+    return out;
+}
+
+function countArrangementClips(trk) {
+    try { return idList(trk, "arrangement_clips").length; } catch (e) { return 0; }
+}
+
+// Create an audio track and return a LiveAPI for exactly that track, found by its new id (never by name).
+function createAudioTrack(song, insIdx) {
+    var before = idList(song, "tracks");
+    song.call("create_audio_track", insIdx);
+    var after = idList(song, "tracks");
+    for (var i = 0; i < after.length; i++) {
+        if (before.indexOf(after[i]) < 0) return new LiveAPI("id " + after[i]);
+    }
+    return null;
+}
+
 function execCmd(c) {
     if (!st.ready || !c) return;
     var act = String(c.action || c.type || "");
@@ -437,24 +508,36 @@ function execCmd(c) {
         var song = new LiveAPI("live_set");
         if (act == "create_audio_track") {
             var insIdx = (typeof c.insert_index == "number") ? c.insert_index : -1;
-            song.call("create_audio_track", insIdx);
-            var cnt = song.getcount("tracks");
-            var createdIdx = (insIdx >= 0 && insIdx < cnt) ? insIdx : Math.max(0, cnt - 1);
-            var trk = new LiveAPI("live_set tracks " + createdIdx);
-            if (c.name && trk && trk.id && trk.id != "0") trk.set("name", String(c.name));
+            var trk = createAudioTrack(song, insIdx);
+            if (!trk) throw "could not create the track";
+            if (c.name) trk.set("name", String(c.name));
             var view = new LiveAPI("live_set view");
-            if (trk && trk.id && trk.id != "0") view.set("selected_track", "id", trk.id);
+            view.set("selected_track", "id", trk.id);
             detail = "Created track " + (c.name || nameOf(trk));
         } else if (act == "create_audio_clip") {
-            var acTrk = findTrackApi(c.track, c.index);
+            var acTrk = null;
+            if (c.new_track) {
+                // One step: make the track and put the clip on THAT track (by its id), never on a same-named track.
+                acTrk = createAudioTrack(song, -1);
+                if (!acTrk) throw "could not create the track";
+                if (c.name) acTrk.set("name", String(c.name));
+                new LiveAPI("live_set view").set("selected_track", "id", acTrk.id);
+            } else {
+                acTrk = findTrackApi(c.track, c.index);
+            }
             if (!acTrk) throw "track not found: " + c.track;
             var posB = Math.max(0.0, parseFloat(c.position_beats) || 0.0);
+            var clipsBefore = countArrangementClips(acTrk);
+            var placed = false;
             try {
                 acTrk.call("create_audio_clip", String(c.wav_path), posB);
-                detail = "Placed audio clip on " + nameOf(acTrk);
+                placed = countArrangementClips(acTrk) > clipsBefore;
             } catch (eClip) {
-                detail = "Track ready (" + nameOf(acTrk) + "); drag WAV into Arrangement";
+                placed = false;
             }
+            detail = placed
+                ? "Placed audio clip on " + nameOf(acTrk)
+                : "Track ready (" + nameOf(acTrk) + "); the clip was not placed, so drag the WAV into Arrangement";
         } else if (act == "set_loop_range") {
             var nLS = c.loop_start !== undefined ? Math.max(0.0, parseFloat(c.loop_start)) : readNum(song, "loop_start", 0.0);
             var nLL = c.loop_length !== undefined ? Math.max(0.25, parseFloat(c.loop_length)) : readNum(song, "loop_length", 16.0);
@@ -493,6 +576,14 @@ function tick() {
             if (!d) { redraw(); return; }
             var first = st.seq < 0;
             var ranCmd = false;
+            if (typeof d.seq == "number" && !first && d.seq < st.seq) {
+                // The app was restarted and numbers its commands from the start again. Go back to zero so the
+                // first command after the restart is picked up on the next poll, then re-send the Live Set.
+                st.seq = 0;
+                syncLiveSet(true);
+                redraw();
+                return;
+            }
             if (typeof d.seq == "number" && first) {
                 st.seq = d.seq;
             } else if (d.cmds && d.cmds.length) {
@@ -513,6 +604,9 @@ function tick() {
     }
     if (st.ready && (st.tickCount % 7 === 0)) {
         syncLiveSet(false);
+    }
+    if (st.ready && (st.tickCount % 33 === 0)) {
+        refreshEngine();
     }
 }
 
@@ -576,7 +670,7 @@ function paint() {
     mgraphics.set_source_rgba(isConn ? okCol[0] : amber[0], isConn ? okCol[1] : amber[1], isConn ? okCol[2] : amber[2], 1);
     mgraphics.arc(14, 30, 3.5, 0, Math.PI * 2);
     mgraphics.fill();
-    drawText(isConn ? "Connected · Live 12" : "Start HypnoMix App", 22, 34, isConn ? okCol : amber, 9.5, false);
+    drawText(isConn ? ("Connected" + (st.liveVersion ? " · Live " + st.liveVersion : "")) : "Start HypnoMix App", 22, 34, isConn ? okCol : amber, 9.5, false);
 
     mgraphics.set_source_rgba(0.125, 0.118, 0.110, 1);
     mgraphics.rectangle_rounded(8, 43, W - 16, 58, 6, 6);
@@ -593,7 +687,7 @@ function paint() {
         var loopEnd = sn.loop_start + sn.loop_length;
         var loopLine = "Loop: beats " + sn.loop_start.toFixed(1) + "–" + loopEnd.toFixed(1) + (sn.loop ? " (ON)" : " (off)");
         drawText(clipText(loopLine, W - 30, 9.5), 15, 76, mute, 9.5, false);
-        var subLine = (now() < st.flashUntil && st.flash) ? st.flash : (isConn ? "ACE-Step 1.5 & Lyria 4 ready" : "Run hypnomix app to connect");
+        var subLine = (now() < st.flashUntil && st.flash) ? st.flash : (isConn ? ("AI: " + (st.engine || "checking…")) : "Run hypnomix app to connect");
         drawText(clipText(subLine, W - 30, 9), 15, 92, (now() < st.flashUntil && st.flash) ? okCol : sky, 9, false);
     } else {
         drawText("Reading Live Set…", 15, 62, ink, 10, true);

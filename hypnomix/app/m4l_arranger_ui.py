@@ -71,7 +71,7 @@ def get_arranger_state():
 
 
 def create_track_in_live(body):
-    """Queue `create_audio_track` + `create_audio_clip` into Live via the M4L action bridge."""
+    """Queue one `create_audio_clip` (with `new_track`) into Live via the M4L action bridge."""
     if not isinstance(body, dict):
         raise ValueError("payload must be a JSON object")
     raw_path = str(body.get("path") or body.get("wav_path") or "").strip()
@@ -89,15 +89,8 @@ def create_track_in_live(body):
         bpm = float(snap.get("tempo") or 120.0)
     pos_beats = max(0.0, round(pos_s * bpm / 60.0, 4))
 
-    r_trk = MCU.queue_action(
-        {
-            "action": "create_audio_track",
-            "name": name,
-            "insert_index": -1,
-            "target_role": "arranger",
-            "label": f"Create Audio Track: {name}",
-        }
-    )
+    # One command makes the track AND places the clip on it (addressed by the new track's id inside Live),
+    # so a take called "Bass" can never land on the user's own "Bass" track.
     r_clip = MCU.queue_action(
         {
             "action": "create_audio_clip",
@@ -106,15 +99,17 @@ def create_track_in_live(body):
             "position_beats": pos_beats,
             "name": name,
             "target_role": "arranger",
-            "label": f"Load WAV onto {name}",
+            "label": f"New track + WAV: {name}",
         }
     )
+    with MCU.LOCK:
+        r_clip["cmd"]["new_track"] = True
     return {
         "ok": True,
         "name": name,
         "wav_path": wav_path,
         "position_beats": pos_beats,
-        "track_seq": r_trk["seq"],
+        "track_seq": r_clip["seq"],
         "clip_seq": r_clip["seq"],
     }
 
