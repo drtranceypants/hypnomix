@@ -329,13 +329,15 @@ def _find_track(ctx, payload):
 
 
 def _slider_to_db(v):
-    """Approximate Live fader position (0..1) to dB: 0.85 is 0 dB and 1.0 is +6 dB."""
+    """Approximate Live fader position (0..1) to dB, matching the HypnoRemix daemon's mapping: 0.85 is 0 dB,
+    1.0 is +6 dB, 0.025 per dB down to -18 dB (0.40), steeper below that. Only a fallback for the ask-first gate
+    when the device did not send Live's own volume text."""
     v = float(v)
     if v <= 0.0:
         return -70.0
-    if v >= 0.85:
-        return (v - 0.85) / 0.15 * 6.0
-    return max(-70.0, 40.0 * math.log10(v / 0.85))
+    if v >= 0.40:
+        return (v - 0.85) / 0.025
+    return max(-70.0, -18.0 + 40.0 * math.log10(v / 0.40))
 
 
 def _current_db(track):
@@ -741,8 +743,13 @@ def _validate_action(body):
             out["overwrite"] = True
         out["notes"] = _sanitize_midi_notes(body.get("notes") if body.get("notes") is not None else [])
     elif act == "create_audio_clip":
-        if not out.get("track") and "index" not in out:
+        # `new_track`: make a fresh audio track and put the clip on THAT track (found by its new id in Live),
+        # so a take named like one of the person's tracks can never land on their track.
+        new_track = body.get("new_track") is True
+        if not new_track and not out.get("track") and "index" not in out:
             raise ValueError("create_audio_clip requires track or index")
+        if new_track:
+            out["new_track"] = True
         wp_raw = _clip_str(body.get("wav_path") or body.get("path"), 512)
         if not wp_raw:
             raise ValueError("create_audio_clip requires wav_path")

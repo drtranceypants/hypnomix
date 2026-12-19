@@ -98,12 +98,11 @@ def create_track_in_live(body):
             "wav_path": wav_path,
             "position_beats": pos_beats,
             "name": name,
+            "new_track": True,
             "target_role": "arranger",
             "label": f"New track + WAV: {name}",
         }
     )
-    with MCU.LOCK:
-        r_clip["cmd"]["new_track"] = True
     return {
         "ok": True,
         "name": name,
