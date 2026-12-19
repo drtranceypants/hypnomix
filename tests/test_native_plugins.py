@@ -107,9 +107,92 @@ class InstallTests(Base):
     def test_missing_bundle_file_is_reported_not_raised(self):
         shutil.rmtree(self.bundle / "VST3" / "HypnoBass.vst3")
         r = NP.install()
-        self.assertEqual([f["name"] for f in r["failed"]], ["HypnoBass"])
+        self.assertEqual([f["name"] for f in r["partial"]], ["HypnoBass"])      # CLAP and Component went in, VST3 did not
+        self.assertEqual(list(r["partial"][0]["failed_formats"]), ["VST3"])
         self.assertIn("Tiny", r["installed"])
-        self.assertEqual([x["status"] for x in NP.state()["plugins"] if x["id"] == "hypnobass"], ["new"])
+
+    def test_partial_install_is_reported_and_recorded_as_on_disk(self):
+        real = NP._install_format
+
+        def flaky(src, dest_dir, name, backup_dir, fmt):
+            if fmt == "VST3":
+                raise OSError(13, "Permission denied")
+            return real(src, dest_dir, name, backup_dir, fmt)
+        with mock.patch.object(NP, "_install_format", side_effect=flaky):
+            r = NP.install(["hypnobass"])
+        self.assertEqual(r["installed"], [])
+        self.assertEqual(r["partial"][0]["installed_formats"], ["CLAP", "Components"])
+        self.assertEqual(r["partial"][0]["failed_formats"], {"VST3": "Permission denied"})
+        files = NP._load()["installed"]["hypnobass"]["files"]
+        self.assertEqual(sorted(Path(f).parent.name for f in files), ["CLAP", "Components"])
+        self.assertTrue(all(Path(f).exists() for f in files))
+        self.assertNotEqual({x["id"]: x["status"] for x in NP.state()["plugins"]}["hypnobass"], "current")
+
+    def test_two_installs_in_the_same_second_both_back_up(self):
+        with mock.patch.object(NP.time, "strftime", return_value="20260101-000000"):
+            NP.install(["tiny"])
+            (self.mac / "CLAP" / "Tiny.clap").write_bytes(b"first mod")
+            r1 = NP.install(["tiny"])
+            (self.mac / "CLAP" / "Tiny.clap").write_bytes(b"second mod")
+            r2 = NP.install(["tiny"])
+        self.assertEqual(r1["failed"], [])
+        self.assertEqual(r2["failed"], [])
+        self.assertNotEqual(r1["backup"], r2["backup"])
+        self.assertEqual((Path(r1["backup"]) / "CLAP" / "Tiny.clap").read_bytes(), b"first mod")
+        self.assertEqual((Path(r2["backup"]) / "CLAP" / "Tiny.clap").read_bytes(), b"second mod")
+        self.assertEqual(list(self.mac.joinpath("CLAP").glob("*.hypnomix-*")), [])
+
+    def test_hand_installed_copy_is_backed_up_and_the_result_says_so(self):
+        (self.mac / "CLAP").mkdir(parents=True)
+        (self.mac / "CLAP" / "Tiny.clap").write_bytes(b"mine")
+        r = NP.install(["tiny"])
+        self.assertIn("a copy was saved first", r["note"])
+        self.assertEqual((Path(r["backup"]) / "CLAP" / "Tiny.clap").read_bytes(), b"mine")
+
+    def test_newer_installed_version_is_skipped_unless_asked_for(self):
+        self.rebuild("2.0.0")
+        NP.install()
+        self.rebuild("1.0.0")
+        r = NP.install()
+        self.assertEqual(r["installed"], [])
+        self.assertEqual(sorted(x["name"] for x in r["skipped"]), ["HypnoBass", "Tiny"])
+        self.assertIn("newer", r["skipped"][0]["reason"])
+        self.assertEqual((self.mac / "CLAP" / "Tiny.clap").read_bytes(), b"tiny 2.0.0")
+        self.assertEqual(NP.install(["tiny"])["installed"], ["Tiny"])           # naming it is explicit
+        self.assertEqual((self.mac / "CLAP" / "Tiny.clap").read_bytes(), b"tiny 1.0.0")
+        self.rebuild("0.5.0")
+        self.assertEqual(NP.install(force=True)["skipped"], [])
+
+    def test_old_bundle_stays_when_the_move_in_fails(self):
+        NP.install(["hypnobass"])
+        self.rebuild("2.0.0")
+        real = os.replace
+
+        def flaky(a, b):
+            if str(a).endswith(".hypnomix-new"):
+                raise PermissionError(13, "Access is denied")
+            return real(a, b)
+        with mock.patch.object(NP.os, "replace", side_effect=flaky):
+            r = NP.install(["hypnobass"])
+        self.assertEqual([f["name"] for f in r["failed"]], ["HypnoBass"])
+        for fmt, ext in (("CLAP", "clap"), ("VST3", "vst3"), ("Components", "component")):
+            self.assertEqual((self.mac / fmt / f"HypnoBass.{ext}" / "Contents" / "MacOS" / "HypnoBass").read_bytes(), b"binary 1.0.0")
+            self.assertEqual([x.name for x in (self.mac / fmt).iterdir()], [f"HypnoBass.{ext}"])    # no leftovers
+
+    def test_old_bundle_stays_when_it_cannot_be_renamed_aside(self):
+        NP.install(["tiny"])
+        self.rebuild("2.0.0")
+        real = os.replace
+
+        def flaky(a, b):
+            if ".hypnomix-old-" in str(b):
+                raise PermissionError(13, "in use")
+            return real(a, b)
+        with mock.patch.object(NP.os, "replace", side_effect=flaky):
+            r = NP.install(["tiny"])
+        self.assertEqual(len(r["failed"]), 1)
+        self.assertEqual((self.mac / "CLAP" / "Tiny.clap").read_bytes(), b"tiny 1.0.0")
+        self.assertEqual([x.name for x in (self.mac / "CLAP").iterdir() if "hypnomix" in x.name], [])
 
     def test_versions_new_outdated_current_newer(self):
         self.assertEqual(NP.status_of("1.2.0", ""), "new")
@@ -242,6 +325,47 @@ class OptionalDownloadTests(Base):
             NP._fetch(f, lambda: False, lambda n: None)
         self.assertEqual(calls, ["bytes=1000-"])
         self.assertEqual((self.hx / f["path"]).read_bytes(), self.DATA)
+
+    def test_resume_space_check_and_progress_count_the_part_file(self):
+        f = NP._files(self.entry())[0]
+        part = self.hx / (f["path"] + ".part")
+        part.parent.mkdir(parents=True)
+        part.write_bytes(self.DATA[:2000])
+        self.put(self.entry())
+        seen = {}
+
+        class NoRun:
+            def __init__(self, target, daemon=True):
+                seen["run"] = target
+
+            def start(self):
+                pass
+        fake_usage = mock.Mock(return_value=mock.Mock(free=1000 + (1 << 30)))      # enough only if the 2000 .part bytes count
+        with mock.patch.object(NP.shutil, "disk_usage", fake_usage), mock.patch.object(NP.threading, "Thread", NoRun):
+            NP.start_download("hypnojam-engine")
+        self.assertEqual(NP.JOB["got"], 2000)
+        self.assertEqual(NP.JOB["size"], len(self.DATA))
+        NP.JOB.update(status="idle")
+        with mock.patch.object(NP.shutil, "disk_usage", mock.Mock(return_value=mock.Mock(free=(1 << 30)))), \
+                mock.patch.object(NP.threading, "Thread", NoRun):
+            with self.assertRaises(ValueError):
+                NP.start_download("hypnojam-engine")
+
+    def test_resumed_download_reaches_full_size_and_goes_back_to_downloading(self):
+        f = NP._files(self.entry())[0]
+        part = self.hx / (f["path"] + ".part")
+        part.parent.mkdir(parents=True)
+        part.write_bytes(self.DATA[:1000])
+        NP.JOB.update(status="verifying", got=1000, size=len(self.DATA))
+        seen = []
+
+        def tick(n):
+            NP.JOB["got"] += n
+            seen.append(NP.JOB["status"])
+        with mock.patch.object(NP.urllib.request, "urlopen", return_value=FakeResp(self.DATA[1000:], status=206)):
+            NP._fetch(f, lambda: False, tick)
+        self.assertEqual(set(seen), {"downloading"})
+        self.assertEqual(NP.JOB["got"], len(self.DATA))
 
     def test_wrong_checksum_deletes_the_download(self):
         f = NP._files(self.entry(sha="0" * 64))[0]

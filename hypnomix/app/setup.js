@@ -751,7 +751,7 @@ function pluginsPanel(prompt) {
     <button type="button" class="ghost" data-pl="chosen" ${PL.busy || !sel.size ? 'disabled' : ''}>Install chosen (${sel.size})</button>
     ${prompt ? '<button type="button" class="ghost" data-pl="later">Not now</button>' : ''}</div>
     ${PL.err ? `<div class="msg bad" style="margin:6px 0">${_esc(PL.err)}</div>` : ''}
-    ${r ? `<div class="msg ${r.failed.length ? 'bad' : 'ok'}" style="margin:6px 0">${r.installed.length ? 'Installed ' + _esc(r.installed.join(', ')) + '. ' : ''}${_esc(r.note || '')}${r.failed.map(f => ` ${_esc(f.name)} did not install: ${_esc(f.error)}.`).join('')}</div>` : ''}</div>
+    ${r ? `<div class="msg ${r.failed.length || r.partial.length ? 'bad' : 'ok'}" style="margin:6px 0">${r.installed.length ? 'Installed ' + _esc(r.installed.join(', ')) + '. ' : ''}${_esc(r.note || '')}${r.failed.map(f => ` ${_esc(f.name)} did not install: ${_esc(f.error)}.`).join('')}${r.partial.map(f => ` ${_esc(f.name)} was only partly installed (${_esc(f.installed_formats.join(', '))} worked; ${_esc(Object.entries(f.failed_formats).map(([k, v]) => k + ': ' + v).join('; '))}). Try Install again.`).join('')}${r.skipped.map(f => ` ${_esc(f.name)} was skipped: ${_esc(f.reason)}`).join('')}</div>` : ''}</div>
   ${d.optional.map(optionalHtml).join('')}`;
 }
 function plRedraw() {
@@ -775,7 +775,7 @@ async function plInstall(ids) {
   PL.busy = true; PL.err = ''; plRedraw();
   try {
     const r = await _post('/api/setup/plugins/install', ids ? { ids } : {});
-    PL.res = { installed: _arr(r.installed), failed: _arr(r.failed), note: r.note || '' }; PL.data = tidyPlugins(r.state); PL.sel = null;
+    PL.res = { installed: _arr(r.installed), failed: _arr(r.failed), partial: _arr(r.partial), skipped: _arr(r.skipped), note: r.note || '' }; PL.data = tidyPlugins(r.state); PL.sel = null;
     if (r.installed && r.installed.length) _post('/api/daw/plugins/check-new', {}).catch(() => {});     // HypnoDAW's own plug-in rescan, when its engine is running
   } catch (err) { PL.err = (err && err.message) || String(err); }
   PL.busy = false; plRedraw();

@@ -10,7 +10,7 @@ the update through plugin_updates.
 Big add-ons (HypnoJam's engine and model, about 25 GB) are never inside the app: they are listed as an optional download,
 fetched only on a click, with progress, Cancel, resume and a SHA-256 check (see the "optional" half of this file).
 """
-import hashlib, json, os, shutil, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import hashlib, json, os, shutil, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
 from hypnomix.core import paths
@@ -117,34 +117,91 @@ def _remove(p):
         p.unlink()
 
 
-def _install_one(plugin, bundle, backup_dir):
-    """Copy one plug-in's bundles in. Returns the paths written. The old copy, when there is one, is saved first."""
-    written = []
-    for fmt, name in plugin["files"].items():
-        dest_dir = target_dirs().get(fmt)
-        if not dest_dir:
-            continue
-        src = bundle / fmt / name
-        if not src.exists():
-            raise OSError(f"{name} is missing from the app's plug-in folder")
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        dst = dest_dir / name
-        new = dest_dir / (name + ".hypnomix-new")
+def _unique_dir(base):
+    """base itself when free, else base-2, base-3, ... (created now, so two installs never share a backup folder)."""
+    n = 1
+    while True:
+        d = base if n == 1 else base.with_name(f"{base.name}-{n}")
+        try:
+            d.mkdir(parents=True)
+            return d
+        except FileExistsError:
+            n += 1
+
+
+def _install_format(src, dest_dir, name, backup_dir, fmt):
+    """Put one bundle in place. Returns (path, backed_up, leftover). On any error the old copy is left as it was."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dst = dest_dir / name
+    new = dest_dir / (name + ".hypnomix-new")
+    aside = dest_dir / f"{name}.hypnomix-old-{uuid.uuid4().hex[:8]}"
+    backed_up = leftover = False
+    try:
         if new.exists() or new.is_symlink():
             _remove(new)
         _copy(src, new)                                                     # the new one is whole before the old one moves
         if dst.exists() or dst.is_symlink():
             keep = backup_dir / fmt / name
+            if keep.exists() or keep.is_symlink():                          # never write over an earlier backup
+                keep = backup_dir / fmt / f"{uuid.uuid4().hex[:8]}-{name}"
             keep.parent.mkdir(parents=True, exist_ok=True)
             _copy(dst, keep)
-            _remove(dst)
-        os.replace(new, dst)
-        written.append(str(dst))
-    return written
+            backed_up = True
+            os.replace(dst, aside)                                          # a locked bundle fails here, with the old one intact
+            try:
+                os.replace(new, dst)
+            except OSError:
+                os.replace(aside, dst)                                      # put the old one back
+                raise
+            try:
+                _remove(aside)
+            except OSError:
+                leftover = str(aside)
+        else:
+            os.replace(new, dst)
+    except OSError:
+        try:
+            if new.exists() or new.is_symlink():
+                _remove(new)
+        except OSError:
+            pass
+        raise
+    return str(dst), backed_up, leftover
 
 
-def install(ids=None):
-    """Install the chosen plug-ins (all when ids is None) -> {installed: [names], failed: [{name, error}], backup, note}."""
+def _install_one(plugin, bundle, backup_dir):
+    """Copy one plug-in's bundles in, format by format. Returns dict(written=[paths], errors={format: reason},
+    backed_up=[names], leftovers=[paths]). The old copy, when there is one, is saved first."""
+    out = dict(written=[], errors={}, backed_up=[], leftovers=[])
+    for fmt, name in plugin["files"].items():
+        dest_dir = target_dirs().get(fmt)
+        if not dest_dir:
+            continue
+        src = bundle / fmt / name
+        try:
+            if not src.exists():
+                raise OSError(f"{name} is missing from the app's plug-in folder")
+            path, backed, left = _install_format(src, dest_dir, name, backup_dir, fmt)
+        except OSError as e:
+            out["errors"][fmt] = f"{e.strerror or e}"
+            continue
+        out["written"].append(path)
+        if backed:
+            out["backed_up"].append(name)
+        if left:
+            out["leftovers"].append(left)
+    return out
+
+
+def _installed_version(state, pid):
+    rec = state["installed"].get(pid) or {}
+    return rec.get("version", "") if any(Path(f).exists() for f in rec.get("files", [])) else ""
+
+
+def install(ids=None, force=False):
+    """Install the chosen plug-ins (all when ids is None) -> {installed: [names], failed: [{name, error}],
+    partial: [{name, installed_formats, failed_formats: {format: reason}}], skipped: [{name, reason}], backup, note}.
+    Without ids, a plug-in whose installed version is newer than the bundled one is skipped (ids or force overrides)."""
     from hypnomix.app import update as UP
     b = bundled_dir()
     if not b:
@@ -153,30 +210,51 @@ def install(ids=None):
     want = None if ids is None else set(ids)
     if want is not None and not want <= {p["id"] for p in plugins}:
         raise ValueError("Unknown plug-in: " + ", ".join(sorted(want - {p["id"] for p in plugins})))
-    done, failed = [], []
+    done, failed, partial, skipped, notes = [], [], [], [], []
     with LOCK:
-        backup_dir = paths.HOME / "plugin-backups" / time.strftime("%Y%m%d-%H%M%S")
+        backup_dir = _unique_dir(paths.HOME / "plugin-backups" / time.strftime("%Y%m%d-%H%M%S"))
         state = _load()
         for p in plugins:
             if want is not None and p["id"] not in want:
                 continue
-            try:
-                written = _install_one(p, b, backup_dir)
-            except OSError as e:
-                failed.append(dict(name=p.get("name", p["id"]), error=f"{e.strerror or e}"))
+            name = p.get("name", p["id"])
+            old_v = _installed_version(state, p["id"])
+            if want is None and not force and old_v and status_of(p.get("version", ""), old_v) == "newer":
+                skipped.append(dict(name=name, reason=f"A newer version ({old_v}) is already installed, so it was left alone."))
+                continue
+            r = _install_one(p, b, backup_dir)
+            if r["backed_up"] and not old_v:
+                notes.append(f"{name} was already in your plug-in folder (not put there by HypnoMix), so a copy was saved first.")
+            for left in r["leftovers"]:
+                notes.append(f"The old copy could not be fully deleted and was left at {left}; you can delete it yourself.")
+            if r["errors"] and not r["written"]:
+                failed.append(dict(name=name, error="; ".join(f"{k}: {v}" for k, v in r["errors"].items())))
+                continue
+            if r["errors"]:                                                 # some formats worked, some did not
+                prev = state["installed"].get(p["id"]) or {}
+                files = r["written"] + [f for f in prev.get("files", []) if f not in r["written"] and Path(f).exists()]
+                state["installed"][p["id"]] = dict(version=old_v, at=time.strftime("%Y-%m-%d %I:%M %p"), app=UP.current(), files=files)
+                partial.append(dict(name=name, installed_formats=[f for f in p["files"] if f not in r["errors"]],
+                                    failed_formats=dict(r["errors"])))
                 continue
             state["installed"][p["id"]] = dict(version=p.get("version", ""), at=time.strftime("%Y-%m-%d %I:%M %p"),
-                                               app=UP.current(), files=written)
-            done.append(p.get("name", p["id"]))
+                                               app=UP.current(), files=r["written"])
+            done.append(name)
         state["prompted"] = True
         _save(state)
+    try:
+        backup_dir.rmdir()                                                  # only succeeds when nothing was backed up
+    except OSError:
+        pass
     if backup_dir.exists():
         try:
             os.chmod(backup_dir, 0o700)
         except OSError:
             pass
-    return dict(installed=done, failed=failed, backup=str(backup_dir) if backup_dir.exists() else "",
-                note="Restart your music program, or use its plug-in rescan, so it finds the new plug-ins." if done else "")
+    if done or partial:
+        notes.insert(0, "Restart your music program, or use its plug-in rescan, so it finds the new plug-ins.")
+    return dict(installed=done, failed=failed, partial=partial, skipped=skipped,
+                backup=str(backup_dir) if backup_dir.exists() else "", note=" ".join(notes))
 
 
 def dismiss():
@@ -275,8 +353,10 @@ def _fetch(f, cancel, tick):
     part = dest.with_name(dest.name + ".part")
     dest.parent.mkdir(parents=True, exist_ok=True)
     have = part.stat().st_size if part.exists() else 0
+    JOB["status"] = "downloading"                                           # back from "verifying" of the file before
     if have > f["size"]:
         part.unlink()
+        tick(-have)
         have = 0
     if have < f["size"]:
         req = urllib.request.Request(f["url"], headers={"User-Agent": "HypnoMix", **({"Range": f"bytes={have}-"} if have else {})})
@@ -285,6 +365,7 @@ def _fetch(f, cancel, tick):
                 if urllib.parse.urlsplit(r.geturl()).scheme != "https":
                     raise OSError("the download ended on a non-HTTPS address")
                 if have and r.status != 206:                           # the server ignored the range: start again
+                    tick(-have)
                     have = 0
                 if not have:
                     open(part, "wb").close()
@@ -333,11 +414,16 @@ def start_download(id_):
         if JOB["status"] in BUSY:
             return state()
         need = sum(f["size"] for f in fs)
+        parts = 0                                                           # already on disk in .part files (a resume)
+        for f in fs:
+            dest, pt = _root() / f["path"], (_root() / f["path"]).with_name(Path(f["path"]).name + ".part")
+            if not dest.is_file() and pt.is_file():
+                parts += min(pt.stat().st_size, f["size"])
         free = shutil.disk_usage(_root() if _root().exists() else Path.home()).free
-        if free < need + (1 << 30):
+        if free < need - parts + (1 << 30):
             raise ValueError(f"This needs about {_fmt_gb(need)} free on your disk and only {_fmt_gb(free)} is free.")
         _CANCEL.clear()
-        JOB.update(id=id_, status="downloading", got=sum(f["size"] for f in fs if (_root() / f["path"]).is_file()),
+        JOB.update(id=id_, status="downloading", got=sum(f["size"] for f in fs if (_root() / f["path"]).is_file()) + parts,
                    size=need, error="")
 
     def run():
