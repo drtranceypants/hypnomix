@@ -40,6 +40,7 @@ NODE = shutil.which("node")
 EXPECTED_TOOL_ACTIONS = (
     "review",
     "arranger",
+    "ai-arranger",
     "auto-scenes",
     "groove-drummer",
     "stem-separate",

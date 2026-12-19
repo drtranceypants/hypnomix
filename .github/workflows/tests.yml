@@ -243,13 +243,15 @@ jobs:
     # Real-browser Playwright UI geometry, mixer 0 dB alignment, popover hit-test, and plug-and-play hotkey gate
     # across BOTH operating systems (macOS WKWebView/WebKit + Chromium, Windows WebView2/Chromium),
     # all 7 layouts (default + 6 DAW emulators), dark/light themes, 3 device viewports, and 4 UI zoom scales;
-    # plus the chaos suite (test_browser_chaos_and_perf_v170).
+    # plus the chaos suite (test_browser_chaos_and_perf_v170). Every test file that drives a browser must be listed below
+    # (tests/test_ci_browser_job_coverage.py checks it). The 90-minute limit: the 15 files added with that guard took ~24 min on a fast laptop (both engines) and CI runners are about
+    # twice as slow, on top of the older files.
     # HX_BROWSER_JOB=1 makes a missing Playwright or browser FAIL these files instead of skipping them: a skip says OK.
     # Playwright's browsers are cached in ~/.cache/ms-playwright (PLAYWRIGHT_BROWSERS_PATH), keyed by Playwright's version.
     needs: already-tested
     if: needs.already-tested.outputs.done != 'true'
     runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || ((github.event_name != 'pull_request' && vars.MAC_RUNNER) || 'macos-15') }}
-    timeout-minutes: 30
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -310,7 +312,22 @@ jobs:
             tests/test_review_user_edit_protection_browser.py \
             tests/test_remix_mode_browser.py \
             tests/test_m4l_chat_cards_browser.py \
-            tests/test_studio_tools_e2e_v180.py
+            tests/test_studio_tools_e2e_v180.py \
+            tests/test_chord_track_browser.py \
+            tests/test_daw_a11y.py \
+            tests/test_daw_customization_suite.py \
+            tests/test_daw_full_browser_e2e_qa.py \
+            tests/test_daw_hit_targets_browser.py \
+            tests/test_daw_review_recs_ui.py \
+            tests/test_daw_session_grid_parity.py \
+            tests/test_daw_song_key_from_chord_track.py \
+            tests/test_daw_view_switch_quiet_and_fast_browser.py \
+            tests/test_fx_chains_store_first_party_browser.py \
+            tests/test_mixer_name_fit.py \
+            tests/test_tune_align_panel_height.py \
+            tests/test_tune_align_ui_browser.py \
+            tests/test_v132_browser_e2e_matrix.py \
+            tests/test_v132_simple_mode_and_menus.py
 
   unittest-shuffle:
     # Nightly (and by hand): the suite with its files dealt into groups in a random order (header), on Windows, 3.12.
