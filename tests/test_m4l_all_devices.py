@@ -303,6 +303,16 @@ class TestAllM4LDevices(unittest.TestCase):
                         f"{id2} ({c2} {x2},{y2},{w2},{h2})",
                     )
 
+    def test_every_js_sidecar_is_es5_for_max_js_object(self):
+        # Max's [js] object (Live 11/12) runs old JavaScript: `let`, `const`, `class`, arrow functions and template strings
+        # stop the device script from loading at all, while Node.js (which the parse test uses) accepts them happily.
+        from tests.test_m4l_v210_ableton_suite import _strip_js_comments_and_strings as strip
+        for name, path in self.js_files.items():
+            code = strip(path.read_text(encoding="utf-8"))
+            with self.subTest(script=name):
+                m = re.search(r"\b(?:let|const|class)\b|=>|`", code)
+                self.assertIsNone(m, f"{name} uses modern-only JavaScript near: {code[max(0, (m.start() if m else 0) - 40):(m.end() if m else 0) + 20]!r}")
+
     def test_all_sidecar_js_files_parse_and_implement_every_patch_selector(self):
         try:
             problems = _jscheck.parse(self.js_files)
