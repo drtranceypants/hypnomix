@@ -1785,7 +1785,8 @@ window.HX_TOKEN = __TOKEN_JSON__;
       const cardId = 'm' + itemIdx + '_c' + blk.idx + '_' + (S.convId || 'x');
       const dec = S.decided[cardId];
       const obj = blk.obj;
-      const title = obj.label || describeAction(obj);
+      // describeAction() already returns safe HTML; only the model-written label needs escaping.
+      const titleHtml = obj.label ? esc(obj.label) : describeAction(obj);
       const actType = String(obj.action || obj.type || 'live').replace(/^set_/, '').toUpperCase();
       let cls = 'live-card';
       let badge = 'LIVE ACTION &middot; ' + esc(actType);
@@ -1794,7 +1795,7 @@ window.HX_TOKEN = __TOKEN_JSON__;
         cls += ' done';
         const ack = dec.seq != null ? S.acks[String(dec.seq)] : null;
         const ackMsg = ack ? (ack.ok ? ('Applied in Live' + (ack.detail ? ': ' + ack.detail : '')) : ('Live error: ' + ack.detail))
-          : (dec.restored ? 'Applied earlier' : 'Approved &middot; queued for Live');
+          : (dec.restored ? 'Applied earlier' : 'Approved \u00b7 queued for Live');
         foot = '<span class="card-status">' + esc(ackMsg) + '</span>';
       } else if (dec && dec.status === 'skipped') {
         cls += ' skipped';
@@ -1833,7 +1834,7 @@ window.HX_TOKEN = __TOKEN_JSON__;
       }
       const cardHtml = '<div class="' + cls + '">'
         + '<div class="live-card-head"><span class="live-badge">' + badge + '</span></div>'
-        + '<div class="live-card-title">' + esc(title) + '</div>'
+        + '<div class="live-card-title">' + titleHtml + '</div>'
         + '<div class="live-card-detail">' + describeAction(obj) + '</div>'
         + '<div class="live-card-btns">' + foot + '</div>'
         + '</div>';
@@ -1856,7 +1857,7 @@ window.HX_TOKEN = __TOKEN_JSON__;
     const status = it.answer === 'ran' ? 'Approved &middot; done'
       : it.answer === 'declined' ? 'Skipped'
       : it.answer === 'expired' ? 'Expired'
-      : (it.answer || 'Done');
+      : esc(it.answer || 'Done');
     return '<div class="ask-card">'
       + '<b>' + esc(it.title || 'Assistant request') + '</b>'
       + '<pre>' + esc(it.text || '') + '</pre>'
