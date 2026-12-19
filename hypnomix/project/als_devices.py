@@ -1276,6 +1276,11 @@ def _is_convolution_reverb(d):
     return "Dry/Wet" in params and len({"Predelay", "Decay", "Size", "EQ Hi Freq", "Shape"} & set(params)) >= 2
 
 
+_MX_OTHER = re.compile(r"\b(doubler|chorus|flang|phaser|vibrato|pitch|tuner|comp(?:ress|and|(?![a-z]))|limit|gate"
+                       r"|duck|saturat|distort)")
+_MX_VERB = re.compile(r"reverb|\bverb")
+
+
 def _is_mx_reverb(d, track_name=""):
     """True when an MxDeviceAudioEffect is a Max for Live Reverb or Reverb-Echo."""
     if d is None or d.tag != "MxDeviceAudioEffect":
@@ -1288,18 +1293,23 @@ def _is_mx_reverb(d, track_name=""):
     # ("MultiComp" -> "multi comp"); non-reverb words match as word starts ("Gated", "Compression", "PitchLoop89").
     raw_patch = _v(d, ".//PatchSlot//Path", "") or _v(d, ".//PatchSlot//RelativePath", "") or ""
     raw_stem = re.split(r"[\\/]", raw_patch)[-1].rsplit(".", 1)[0]
-    names = f"{raw_stem} {_v(d, './UserName', '') or ''}"
-    names = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", names)   # MultiComp, SSLComp
-    names = re.sub(r"[_\-]+", " ", names).lower()
-    core = re.sub(r"\([^)]*\)", " ", names)          # "(pitch dark)" describes, it does not name the device
-    other = re.search(r"\b(doubler|chorus|flang|phaser|vibrato|pitch|tuner|comp(?:ress|and|(?![a-z]))|limit|gate"
-                      r"|duck|saturat|distort)", core)
-    named = re.search(r"reverb|\bverb", names)
+
+    def words(t):
+        t = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", t or "")   # MultiComp, SSLComp
+        return re.sub(r"[_\-]+", " ", t).lower()
+
+    def head_is_other(t):
+        """A non-reverb word names it: one comes after the last reverb word ("Reverb Comp", "Gate Reverb Comp"), or
+        there is no reverb word. "(pitch dark)" in brackets describes, it does not name the device."""
+        c = re.sub(r"\([^)]*\)", " ", t)
+        others = [m.start() for m in _MX_OTHER.finditer(c)]
+        verbs = [m.start() for m in _MX_VERB.finditer(c)]
+        return bool(others) and (not verbs or max(others) > max(verbs))
+    pieces = [words(raw_stem), words(_v(d, "./UserName", "") or "")]   # the file and its UserName, each on its own
+    named = any(_MX_VERB.search(t) for t in pieces)
+    other = any(head_is_other(t) for t in pieces)   # e.g. Compressor.amxd renamed "Reverb Bus": its controls decide
     if other and not named:
         return False
-    # "Gated Reverb", "Pitch Shimmer Reverb": the reverb word comes last, so it names the device. "Reverb Comp",
-    # "Reverb Gate": the other word names it, and only its controls can make it a reverb.
-    other = other if (other and named and other.start() > named.start()) else None
     params = _mx_params(d)
     if named and not other:                         # its own name says reverb (never a folder's)
         return True

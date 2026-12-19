@@ -298,6 +298,12 @@ class TestDawWindowsPlatformHardening(unittest.TestCase):
                 DW.reveal_path(str(plain))
             self.assertEqual(captured[0], ["open", "-R", str(app)])            # shown in Finder, not run
             self.assertEqual(captured[1], ["open", str(plain)])                # a plain folder still opens
+            pkg = Path(td) / "Song.weird"                                      # an unknown package type: it has Contents
+            (pkg / "Contents").mkdir(parents=True)
+            with mock.patch.object(sys, "platform", "darwin"), \
+                 mock.patch.object(DW.subprocess, "Popen", side_effect=lambda cmd, **kw: captured.append(cmd) or mock.Mock()):
+                DW.reveal_path(str(pkg))
+            self.assertEqual(captured[2], ["open", "-R", str(pkg)])
 
     def test_extra_args_windows_preserves_backslashes(self):
         raw_args = r'--config C:\Audio\Studio\cfg.ini -b "None (Dummy)"'
