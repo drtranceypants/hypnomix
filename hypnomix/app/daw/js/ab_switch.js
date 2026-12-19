@@ -20,12 +20,15 @@
 
   /* every pair whose fixed (B) track still exists; `a` is missing when its twin was renamed away or deleted */
   function pairsWithB() {
-    const seen = new Set();             /* one pair per B track: a second twin of the same B must never overwrite its saved state */
-    return st.pairs.map((p) => ({ b: find(p.b_id, p.b_name), a: find(p.a_id, p.a_name), p })).filter((x) => {
-      if (!x.b || seen.has(x.b.id)) return false;
-      seen.add(x.b.id);
-      return true;
+    /* one pair per B track: a second twin of the same B must never overwrite its saved state. A pair whose A twin
+       still exists wins over one whose twin was deleted. */
+    const best = new Map();
+    st.pairs.map((p) => ({ b: find(p.b_id, p.b_name), a: find(p.a_id, p.a_name), p })).forEach((x) => {
+      if (!x.b) return;
+      const had = best.get(x.b.id);
+      if (!had || (!had.a && x.a)) best.set(x.b.id, x);
     });
+    return Array.from(best.values());
   }
   function resolved() { return pairsWithB().filter((x) => x.a); }
   const storeKey = () => 'hx.abSaved:' + st.path;

@@ -218,14 +218,46 @@ class InstallTests(Base):
         self.assertEqual((Path(r["backup"]) / "CLAP" / "Tiny.clap").read_bytes(), b"tiny 1.0.0")   # the old one was saved first
         self.assertEqual([x.name for x in clap.iterdir()], ["Tiny.clap"])
 
-    def test_old_asides_are_removed_after_a_good_install(self):
+    def test_old_asides_leave_the_plugin_folder_but_go_into_the_backup(self):
         NP.install(["tiny"])
         clap = self.mac / "CLAP"
         (clap / "Tiny.clap.hypnomix-old-11111111").write_bytes(b"x")
         (clap / "Tiny.clap.hypnomix-old-22222222").write_bytes(b"y")
         self.rebuild("2.0.0")
-        self.assertEqual(NP.install(["tiny"])["failed"], [])
+        r = NP.install(["tiny"])
+        self.assertEqual(r["failed"], [])
         self.assertEqual([x.name for x in clap.iterdir()], ["Tiny.clap"])
+        kept = Path(r["backup"]) / "CLAP"                                       # never deleted: moved into this run's backup
+        self.assertEqual((kept / "Tiny.clap.hypnomix-old-11111111").read_bytes(), b"x")
+        self.assertEqual((kept / "Tiny.clap.hypnomix-old-22222222").read_bytes(), b"y")
+
+    def test_two_stranded_copies_the_newest_goes_back_and_the_other_is_kept(self):
+        NP.install(["tiny"])
+        clap = self.mac / "CLAP"
+        older, newer = clap / "Tiny.clap.hypnomix-old-11111111", clap / "Tiny.clap.hypnomix-old-22222222"
+        os.replace(clap / "Tiny.clap", newer)                                   # two installs both stopped mid-swap
+        older.write_bytes(b"tiny 0.9.0")
+        os.utime(older, (1_000_000, 1_000_000))
+        self.rebuild("2.0.0")
+        r = NP.install(["tiny"])
+        self.assertEqual(r["failed"], [])
+        self.assertEqual((clap / "Tiny.clap").read_bytes(), b"tiny 2.0.0")
+        kept = Path(r["backup"]) / "CLAP"
+        self.assertEqual((kept / "Tiny.clap").read_bytes(), b"tiny 1.0.0")     # the newest stranded copy went back, then was saved
+        self.assertEqual((kept / older.name).read_bytes(), b"tiny 0.9.0")       # the older one is kept too, nothing lost
+        self.assertEqual([x.name for x in clap.iterdir()], ["Tiny.clap"])
+
+    def test_a_folder_that_only_looks_like_an_aside_is_left_alone(self):
+        NP.install(["tiny"])
+        clap = self.mac / "CLAP"
+        mine = clap / "Tiny.clap.hypnomix-old-my-keep"                          # not the installer's 8-hex name
+        mine.write_bytes(b"keep me")
+        other = clap / "Tiny.clap2.hypnomix-old-11111111"                       # another plug-in's name
+        other.write_bytes(b"other")
+        self.rebuild("2.0.0")
+        self.assertEqual(NP.install(["tiny"])["failed"], [])
+        self.assertEqual(mine.read_bytes(), b"keep me")
+        self.assertEqual(other.read_bytes(), b"other")
 
     def test_versions_new_outdated_current_newer(self):
         self.assertEqual(NP.status_of("1.2.0", ""), "new")

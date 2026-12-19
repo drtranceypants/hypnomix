@@ -127,6 +127,18 @@ console.log(JSON.stringify(r));
         self.assertEqual(out["A"], dict(b=True, a=False))
         self.assertEqual(out["B"], dict(b=False, a=True))
 
+    def test_a_dead_twin_listed_first_never_hides_the_live_pair(self):
+        out = run_node(self, node_harness(SETUP + r"""
+HX.api.get = async () => ({ pairs: [{ b_id: 'b', b_name: 'Vox', a_id: 'gone', a_name: 'Vox (A) old' },
+                                    { b_id: 'b', b_name: 'Vox', a_id: 'a', a_name: 'Vox (A)' }] });
+await HX.abSwitch.load();
+const shown = !btn.hidden;
+await HX.abSwitch.set('A');
+console.log(JSON.stringify({ shown, b: sess.tracks[0].mute, a: sess.tracks[1].mute }));
+""", "ab_switch.js"))
+        self.assertTrue(out["shown"])
+        self.assertEqual((out["b"], out["a"]), (True, False))
+
     def test_switches_run_one_after_another_and_say_so_when_not_connected(self):
         out = run_node(self, node_harness(SETUP + r"""
 await HX.abSwitch.load();

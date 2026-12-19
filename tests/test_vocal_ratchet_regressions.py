@@ -303,6 +303,36 @@ class TestTwentyFiveCentBudgetHolds(unittest.TestCase):
             self.assertFalse((Path(td) / "out.wav").exists())
 
 
+    def test_the_unclipped_move_is_kept_for_the_page_to_rescale(self):
+        with tempfile.TemporaryDirectory(prefix="hypnomix-budget-") as td:
+            wav = TestKeyOnlyBigMovesAsk()._tone(td, 64.5)
+            rep = DTA.analyze_clip_notes(wav, key="C major", chords=[{"t0": 0.0, "t1": 1.0, "name": "C"}], mode="tight")
+            n = [x for x in rep["notes"] if not x["is_breath_or_sibilance"]][0]
+            self.assertIn("raw_cents", n)
+            self.assertGreater(abs(n["raw_cents"]), abs(n["suggested_cents"]))   # clipped to 25 c, the raw move is bigger
+
+    def test_the_page_scales_the_unclipped_move_and_clamps_last(self):
+        import json, subprocess
+        from tests import _jscheck
+        src = (Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw" / "js" / "tune_align.js").read_text(encoding="utf-8")
+        a, b = src.index("  function gentleCents"), src.index("  function formatReviewReason")
+        script = ("const MODES = [{ id: 'gentle', frac: 0.25 }, { id: 'natural', frac: 0.35 }];\n"
+                  "const clamp = (v, a, b) => Math.max(a, Math.min(b, v)); const r1 = (v) => Math.round(v * 10) / 10;\n"
+                  "let cap = 25; const maxShift = () => cap; const st = { data: { mode: 'natural' } };\n" + src[a:b] +
+                  "\nconst n = { suggested_cents: -25, raw_cents: -60, cents_off: 80 };\n"
+                  "const out = { gentle: gentleCents(n, 0.25), legacy: gentleCents({ suggested_cents: -20, cents_off: 57 }, 0.25) };\n"
+                  "cap = 100; out.bigger = gentleCents(n, 0.25);\nconsole.log(JSON.stringify(out));")
+        cmd = _jscheck.need_runner(self)
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "t.js"
+            f.write_text(script, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["gentle"], -25.0)          # -60 x 0.25/0.35 = -42.9, clamped last (the old way gave -17.9)
+        self.assertEqual(out["bigger"], -42.9)          # with "Allow bigger moves" the real move shows
+        self.assertEqual(out["legacy"], -14.3)          # an old report without raw_cents still scales its suggestion
+
 class TestDecisionBasisAndGuideNoise(unittest.TestCase):
     """Fable 5.2 critic round: a big move needs the chord or guide to have DECIDED it; a guide between notes decides nothing."""
 

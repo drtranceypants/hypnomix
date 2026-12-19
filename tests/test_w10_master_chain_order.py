@@ -45,6 +45,14 @@ class MasterChainOrder(unittest.TestCase):
     def test_limiter_added_to_plain_chain_not_moved(self):
         self.assertIsNone(self.target(["EQ"], "Limiter"))
 
+    def test_dither_after_the_limiter_stays_at_the_end(self):
+        self.assertEqual(self.target(["EQ", "Limiter", "Dither"], "Compressor"), 1)
+        self.assertEqual(self.target(["EQ", "Limiter", "Utility"], "Compressor"), 1)
+
+    def test_a_utility_on_its_own_is_not_a_place_to_insert_before(self):
+        self.assertIsNone(self.target(["EQ", "Utility"], "Compressor"))
+        self.assertIsNone(self.target(["EQ", "Dither"], "Compressor"))
+
     def test_classifiers(self):
         r = run(self, "{dl:L.isLimiterLike('De-Limiter'),lim:L.isLimiterLike('Pro-L Limiter'),"
                       "ma:L.isMeterLike('MAnalyzer'),bx:L.isMeterLike('bx_meter'),dp:L.isMeterLike('dpMeter5'),"

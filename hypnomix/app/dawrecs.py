@@ -799,6 +799,18 @@ def _checked_index(DR, engine, op):
     return GONE
 
 
+def _scanned_session_is_open(DR, engine, d):
+    """True when the engine has a snapshot of the scanned session's folder open (snapshots share track ids)."""
+    from hypnomix.core import atomic
+    try:
+        cur, _ = DR.open_session(engine)
+        data = atomic.load_json(d / "findings.json", {}, warn=False)
+        src = data.get("set") if isinstance(data, dict) else ""
+        return bool(src) and isinstance(src, str) and Path(src).resolve().parent == Path(cur).resolve().parent
+    except Exception:
+        return False
+
+
 def undo(srv, body):
     """Take away what the last Apply added (the steps run in reverse, so the plug-in numbers stay right)."""
     from hypnomix.app import dawreview as DR
@@ -824,7 +836,16 @@ def undo(srv, body):
                                  "and cleared the record")
                     continue
                 op = dict(op, name=nm)
-            ix = _checked_index(DR, engine, op)
+            try:
+                ix = _checked_index(DR, engine, op)
+            except RuntimeError as e:
+                # the track itself was deleted (its plug-ins went with it): done, but only when the session open now
+                # is the one Apply worked on; in another session the same id not being found proves nothing
+                if "not found" not in str(e).lower() or not _scanned_session_is_open(DR, engine, d):
+                    raise
+                notes.append("%s's track is no longer in the session, so there was nothing to take away"
+                             % (op["name"].split(" ")[0] or "A plug-in"))
+                continue
             if ix is GONE:
                 notes.append("%s was already gone, so there was nothing to take away" % (op["name"].split(" ")[0] or "A plug-in"))
                 continue

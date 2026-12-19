@@ -1139,9 +1139,13 @@
   L.masterInsertTarget = function (devs, ix, name) {
     if (L.isLimiterLike(name) || L.isMeterLike(name)) return null;
     const real = (devs || []).filter((d) => d && d.real && d.index !== ix).sort((x, y) => x.index - y.index);
+    /* a dither or a utility/trim after the limiter belongs to the end too ([EQ, Limiter, Dither]); on its own it does not */
+    const finisher = (nm) => /dither|utility|\btrim\b/i.test(String(nm || ''));
     let target = null;
     for (let i = real.length - 1; i >= 0; i--) {
-      if (L.isLimiterLike(real[i].name) || L.isMeterLike(real[i].name)) target = real[i].index; else break;
+      const nm = real[i].name;
+      if (L.isLimiterLike(nm) || L.isMeterLike(nm)) target = real[i].index;
+      else if (!finisher(nm)) break;
     }
     return target != null && target < ix ? target : null;
   };

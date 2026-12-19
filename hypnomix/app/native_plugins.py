@@ -10,7 +10,7 @@ the update through plugin_updates.
 Big add-ons (HypnoJam's engine and model, about 25 GB) are never inside the app: they are listed as an optional download,
 fetched only on a click, with progress, Cancel, resume and a SHA-256 check (see the "optional" half of this file).
 """
-import hashlib, json, os, shutil, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import hashlib, json, os, re, shutil, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
 from hypnomix.core import paths
@@ -137,10 +137,11 @@ def _install_format(src, dest_dir, name, backup_dir, fmt):
     aside = dest_dir / f"{name}.hypnomix-old-{uuid.uuid4().hex[:8]}"
     backed_up = leftover = False
     stale = _stale_asides(dest_dir, name)
-    if len(stale) == 1 and not (dst.exists() or dst.is_symlink()):
+    if stale and not (dst.exists() or dst.is_symlink()):
+        newest = max(stale, key=_mtime)
         try:
-            os.replace(stale[0], dst)       # an install stopped between its two renames: the old copy goes back first
-            stale = []
+            os.replace(newest, dst)         # an install stopped between its two renames: the old copy goes back first
+            stale.remove(newest)            # (and is backed up below like any old copy)
         except OSError:
             pass
     try:
@@ -173,19 +174,31 @@ def _install_format(src, dest_dir, name, backup_dir, fmt):
         except OSError:
             pass
         raise
-    for old in stale:                       # copies left aside by an earlier install that stopped: the new one is in now
+    for old in stale:                       # copies left aside by earlier installs that stopped: never deleted, they go
+        keep = backup_dir / fmt / old.name  # into this run's backup folder (out of the plug-in folder)
         try:
-            _remove(old)
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(old), str(keep))
+            backed_up = True
         except OSError:
-            pass
+            leftover = leftover or str(old)
     return str(dst), backed_up, leftover
 
 
 def _stale_asides(dest_dir, name):
+    """Copies this installer renamed aside (`<name>.hypnomix-old-<8 hex>`) and never got to remove."""
+    mine = re.compile(re.escape(name) + r"\.hypnomix-old-[0-9a-f]{8}")
     try:
-        return [p for p in dest_dir.iterdir() if p.name.startswith(name + ".hypnomix-old-")]
+        return [p for p in dest_dir.iterdir() if mine.fullmatch(p.name)]
     except OSError:
         return []
+
+
+def _mtime(p):
+    try:
+        return p.lstat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def _install_one(plugin, bundle, backup_dir):

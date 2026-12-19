@@ -91,7 +91,8 @@
     if (typeof n.suggested_cents === 'number' && Number.isFinite(n.suggested_cents) && n.suggested_cents !== 0) {
       const baseMode = MODES.find((m) => m.id === (st && st.data && st.data.mode)) || MODES[1];
       const ratio = baseMode && baseMode.frac ? (frac / baseMode.frac) : 1;
-      return r1(clamp(n.suggested_cents * ratio, -maxShift(), maxShift()));
+      const base = (typeof n.raw_cents === 'number' && Number.isFinite(n.raw_cents)) ? n.raw_cents : n.suggested_cents;
+      return r1(clamp(base * ratio, -maxShift(), maxShift()));   /* scale the unclipped move, clamp last */
     }
     return r1(clamp(-n.cents_off * frac, -maxShift(), maxShift()));
   }

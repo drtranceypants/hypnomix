@@ -482,6 +482,7 @@ def flag_harmony_clashes(notes, harmony_wavs, *, min_rms_db=-55.0):
                 row["action"] = "ask"
                 row["decision"] = True
                 row["suggested_cents"] = 0.0
+                row["raw_cents"] = 0.0
                 row["suggest"] = _name(tgt_midi)
                 row["human_review_reason"] = f"harmony_clash ({_name(lead_r)} vs {hname} {_name(harm_r)})"
                 flagged += 1
@@ -553,6 +554,7 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
                     # never more than the 25 c budget the payload states and the page applies; a bigger move is the
                     # person's call ("Allow bigger moves")
                     row["suggested_cents"] = round(float(np.clip(delta_c * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
+                    row["raw_cents"] = round(float(delta_c * frac), 1)      # before the cap: the page rescales this
                     row["harmonic_target"] = _name(t_m)
                     row["harmonic_confidence"] = round(float(h_conf), 2)
                 else:
@@ -577,6 +579,7 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
                     delta_c = (t_m - centre) * 100.0
                     row["action"] = "fix"
                     row["suggested_cents"] = round(float(np.clip(delta_c * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
+                    row["raw_cents"] = round(float(delta_c * frac), 1)      # before the cap: the page rescales this
                     row["harmonic_target"] = _name(t_m)
                     row["harmonic_confidence"] = round(float(h_conf), 2)
                 else:
@@ -591,9 +594,11 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
                     else:
                         row["action"] = "fix"
                         row["suggested_cents"] = round(float(np.clip(-cents * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
+                        row["raw_cents"] = round(float(-cents * frac), 1)      # before the cap: the page rescales this
             else:
                 row["action"] = "fix"
                 row["suggested_cents"] = round(float(np.clip(-cents * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
+                row["raw_cents"] = round(float(-cents * frac), 1)      # before the cap: the page rescales this
         notes.append(row)
     # level: even out only the clear outliers, halfway, a few notes at most
     sung = [n for n in notes if n["action"] != "alone"]

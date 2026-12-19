@@ -662,6 +662,32 @@ class UndoChecksWhatItRemoves(Base):
         self.assertFalse(f.exists())
         self.post("recs_apply")                                                 # Apply is not blocked any more
 
+    def _undo_with_the_bass_track_deleted(self):
+        self.apply_with_a_user_plug_in()
+        real = self.eng.call
+
+        def bass_gone(method, params=None, timeout=8.0):
+            if params["name"] == "track_get_info" and params["arguments"].get("id") == "t-bass":
+                return {"isError": True, "content": [{"text": "Route not found: t-bass"}]}
+            return real(method, params, timeout)
+        with mock.patch.object(self.eng, "call", side_effect=bass_gone):
+            return self.post("recs_undo")
+
+    def test_undo_after_the_whole_track_was_deleted_is_done_not_stuck(self):
+        out = self._undo_with_the_bass_track_deleted()
+        self.assertEqual(out["errors"], [])
+        self.assertTrue(any("track is no longer in the session" in n for n in out["notes"]))
+        self.assertFalse((self.d / "recs-applied.json").exists())               # the record is cleared, Apply works again
+
+    def test_a_missing_track_in_another_session_keeps_the_error_and_the_record(self):
+        other = self.home / "Other Song"
+        other.mkdir()
+        self.eng.session = str(other / "Other Song.ardour")                     # a different session is open now
+        out = self._undo_with_the_bass_track_deleted()
+        self.assertTrue(out["errors"])
+        self.assertFalse(any("no longer in the session" in n for n in out["notes"]))
+        self.assertTrue((self.d / "recs-applied.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
