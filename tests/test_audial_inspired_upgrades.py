@@ -237,14 +237,30 @@ class AudialUpgradesAndSecurityTests(unittest.TestCase):
                 "track_set_fader_db", title="Fader", undo_kind="back",
                 undo_call=("track_set_fader_position", {"id": "1", "position": 0.5}),
             )
-            chat.record_turn_change("session_save", title="Save session", undo_kind="none", undo_call=None)
+            chat.record_turn_change("track_reorder", title="Reorder tracks", undo_kind="none", undo_call=None)
 
             res = chat.undo_last_turn()
             self.assertFalse(res["ok"])
             self.assertEqual(res["status"], "failed")
-            self.assertEqual(res["undone_count"], 0)            # newest first: the save cannot be undone, so it stops there
+            self.assertEqual(res["undone_count"], 0)            # newest first: the reorder can't be undone, so it stops there
             self.assertFalse(chat.last_turn_view()["undone"])
             self.assertEqual(calls, [])
+
+            # A save at the end of a turn changes nothing in the session: undo steps past it and takes the fader back.
+            with chat.LOCK:
+                chat.CHAT["turn_id"] = "t-save-1"
+                chat.CHAT["last_turn"] = {"turn_id": "", "changes": [], "user_edited_since": False, "undone": False}
+            chat.record_turn_change(
+                "track_set_fader_db", title="Fader", undo_kind="back",
+                undo_call=("track_set_fader_position", {"id": "1", "position": 0.5}),
+            )
+            chat.record_turn_change("session_save", title="Save session", undo_kind="none", undo_call=None)
+            res = chat.undo_last_turn()
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["undone_count"], 1)
+            self.assertEqual(calls, ["track_set_fader_position"])
+            self.assertTrue(chat.last_turn_view()["undone"])
+            calls.clear()
 
             # Hand-edit guard still refuses
             with chat.LOCK:

@@ -254,6 +254,12 @@ def last_turn_view():
         }
 
 
+# Changes that leave the session's contents alone and put nothing on the engine's undo history (saving, a snapshot or
+# export file, a bounce, a plug-in rescan): Undo this turn steps past them instead of stopping there.
+UNDO_TRANSPARENT_TOOLS = frozenset({"session_save", "session_quick_snapshot", "session_export_mix", "track_bounce",
+                                    "plugin_rescan", "plugin_blocklist"})
+
+
 def undo_last_turn():
     """Atomically reverse the assistant's last turn in one step; refuses if the user edited the session by hand since."""
     from hypnomix.app import daw as DW
@@ -275,7 +281,8 @@ def undo_last_turn():
     errors = []
     stopped = ""
     failed_reason = ""
-    remaining = [ch for ch in changes if not ch.get("undone")]
+    remaining = [ch for ch in changes if not ch.get("undone") and ch.get("tool") not in UNDO_TRANSPARENT_TOOLS]
+    skipped = []
 
     def _call(name, arguments):
         r = DW.ENGINE.call("tools/call", {"name": name, "arguments": dict(arguments)}, timeout=ENGINE_TIMEOUT) or {}
@@ -289,6 +296,9 @@ def undo_last_turn():
         if ch.get("undone"):
             continue
         label = ch.get("title") or ch.get("tool")
+        if ch.get("tool") in UNDO_TRANSPARENT_TOOLS and not ch.get("undo_call"):
+            skipped.append(str(label))
+            continue
         uc = ch.get("undo_call")
         uk = ch.get("undo_kind")
         try:
@@ -311,14 +321,15 @@ def undo_last_turn():
             failed_reason = f"{label}: {e}"
             errors.append(failed_reason)
             break
-    all_undone = all(bool(c.get("undone")) for c in changes)
+    all_undone = all(bool(c.get("undone")) or c.get("tool") in UNDO_TRANSPARENT_TOOLS for c in changes)
     ok = bool(not errors and all_undone and reverted == len(remaining))
     with LOCK:
         if isinstance(CHAT.get("last_turn"), dict):
             CHAT["last_turn"]["changes"] = changes
             CHAT["last_turn"]["undone"] = ok
     if ok:
-        say("note", f"Undid the last turn ({reverted} change{'s' if reverted != 1 else ''} reverted).")
+        left = f" Left as they are (they don't change the session): {', '.join(skipped[:3])}." if skipped else ""
+        say("note", f"Undid the last turn ({reverted} change{'s' if reverted != 1 else ''} reverted).{left}")
         _save()
         return {"ok": True, "undone_count": reverted, "errors": [], "last_turn": last_turn_view()}
     status = "partial" if reverted > 0 else "failed"

@@ -49,27 +49,27 @@ class UndoTests(unittest.TestCase):
 
         def rec(chat):
             chat.record_turn_change("region_move_to_sample", title="Move", undo_kind="step")
-            chat.record_turn_change("session_save", title="Save", undo_kind="none")
+            chat.record_turn_change("track_reorder", title="Reorder", undo_kind="none")
         res, changes = self._run(rec, eng)
         self.assertFalse(res["ok"])
-        self.assertEqual(eng.calls, [])                       # the older move was NOT undone behind the save's back
+        self.assertEqual(eng.calls, [])                       # the older move was NOT undone behind the reorder's back
         self.assertEqual(res["undone_count"], 0)
         self.assertFalse(any(c.get("undone") for c in changes))
-        self.assertIn("stopped at session_save", res["error"])
+        self.assertIn("stopped at track_reorder", res["error"])
         self.assertIn("Edit > Undo", res["error"])
 
     def test_newer_changes_are_undone_before_the_stop(self):
         eng = _Engine()
 
         def rec(chat):
-            chat.record_turn_change("session_save", title="Save", undo_kind="none")
+            chat.record_turn_change("track_reorder", title="Reorder", undo_kind="none")
             chat.record_turn_change("region_move_to_sample", title="Move", undo_kind="step")
             chat.record_turn_change("session_import_audio", title="Import", undo_kind="step")
         res, changes = self._run(rec, eng)
         self.assertEqual(eng.calls, ["session_undo", "session_undo"])
         self.assertEqual(res["undone_count"], 2)
         self.assertEqual([bool(c.get("undone")) for c in changes], [False, True, True])
-        self.assertIn("stopped at session_save", res["error"])
+        self.assertIn("stopped at track_reorder", res["error"])
 
     def test_engine_error_result_counts_as_failed(self):
         eng = _Engine(fail={"track_set_pan": "pan is locked"})

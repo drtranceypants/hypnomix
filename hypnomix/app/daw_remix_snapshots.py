@@ -228,9 +228,20 @@ def switch_remix_version(
     if not raw:
         raise ValueError("switch_remix_version requires a snapshot name or path")
 
+    # The Remix panel's version menu (and remix_version_list) give each version's full path: accept one only when it is
+    # a file directly in the open session's folder (symlinks resolved, case ignored), and go on with its plain name.
+    as_path = Path(raw).expanduser()
+    if as_path.is_absolute():
+        try:
+            parent_ok = str(as_path.resolve().parent).casefold() == str(folder_resolved).casefold()
+        except OSError:
+            parent_ok = False
+        if not parent_ok:
+            raise ValueError(f"Snapshot path must stay inside the active session folder: {target_name_or_path!r}")
+        raw = as_path.name
     if _bad_version_id(raw):
         raise ValueError(f"Snapshot must be a plain version name inside the active session folder: {target_name_or_path!r}")
-    cand = folder / (raw if raw.endswith(".ardour") else f"{raw}.ardour")
+    cand = folder /(raw if raw.endswith(".ardour") else f"{raw}.ardour")
     cand_resolved = cand.resolve()
     if not _is_inside(cand_resolved, folder_resolved):
         raise ValueError(f"Snapshot path must stay inside the active session folder: {target_name_or_path!r}")

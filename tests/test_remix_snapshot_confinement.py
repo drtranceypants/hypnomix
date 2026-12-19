@@ -128,6 +128,24 @@ class TestRemixConfinement(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertEqual(len(self.eng.opened), 1)
 
+    def test_full_path_from_the_version_menu_switches(self):
+        # The Remix panel's version menu sends each version's full path (list_remix_versions "path").
+        listed = DRS.list_remix_versions(self.main)
+        full = str((self.folder / "V2.ardour").resolve())
+        if isinstance(listed, dict):
+            paths = [v.get("path") for v in listed.get("versions", []) if isinstance(v, dict)]
+            if paths:
+                self.assertIn(full, [str(Path(p).resolve()) for p in paths if p])
+        res = DRS.switch_remix_version(self.eng, full, session_path=self.main)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(len(self.eng.opened), 1)
+
+    def test_full_path_through_a_symlink_outside_is_refused(self):
+        os.symlink(self.other_main, self.folder / "Sneaky2.ardour")
+        with self.assertRaises(ValueError):
+            DRS.switch_remix_version(self.eng, str(self.folder / "Sneaky2.ardour"), session_path=self.main)
+        self.assertEqual(self.eng.opened, [])
+
 
 class TestRunBatchUndoReads(unittest.TestCase):
     def test_undo_for_called_once_per_step(self):
