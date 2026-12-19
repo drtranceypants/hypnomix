@@ -113,7 +113,7 @@ class ReviewRoundsCriticTests(unittest.TestCase):
             },
         }
         ev = DRR.evaluate_round_metrics(before, after, genre="indie")
-        self.assertTrue(ev["release_ready"])
+        self.assertTrue(ev["measured_pass"])  # measured only: no listener ran
         self.assertEqual(ev["verdict"], "release_ready")
         self.assertEqual(ev["dial_back_categories"], [])
         self.assertGreaterEqual(ev["score"], 85.0)
@@ -297,7 +297,8 @@ class ReviewRoundsCriticTests(unittest.TestCase):
             ):
                 res = DRR.apply_all_iterative(None, {"dir": str(scan_dir), "max_rounds": 3}, measure_fn=fake_measure)
                 self.assertTrue(res["ok"])
-                self.assertTrue(res["release_ready"])
+                self.assertTrue(res["measured_pass"])
+                self.assertFalse(res["release_ready"])  # no listener ran
                 self.assertIn("eq-1", res["dialed_back_ids"])
                 self.assertNotIn("tune-1", res["applied_ids"])
                 self.assertTrue(isinstance(res.get("applied"), list) and len(res["applied"]) >= 1)
@@ -562,7 +563,7 @@ class ReviewRoundsCriticTests(unittest.TestCase):
             "ok": True,
             "metrics": {
                 "integrated_lufs": -14.0, "true_peak_dbtp": -1.3, "crest_factor_db": 9.8,
-                "stereo_correlation": 0.73, "click_count": 2, "spectral_balance": _spec(),
+                "stereo_correlation": 0.73, "click_count": 6, "spectral_balance": _spec(),
             },
         }
         ev_click = DRR.evaluate_round_metrics(before_m, after_click)
@@ -595,7 +596,8 @@ class ReviewRoundsCriticTests(unittest.TestCase):
                 mock.patch("hypnomix.workflow.review.load", return_value=({"findings": findings}, {}, None)),
             ):
                 res_meas = DRR.apply_all_iterative(None, {"dir": str(scan_dir), "max_rounds": 3}, measure_fn=lambda _e, _s, _e2: after_clean)
-                self.assertTrue(res_meas["release_ready"])
+                self.assertTrue(res_meas["measured_pass"])
+                self.assertFalse(res_meas["release_ready"])
                 self.assertFalse(res_meas["used_listener"])
                 self.assertTrue(res_meas["summary"].startswith("Measured: Pass — no regressions"))
                 self.assertEqual(len(res_meas["scorecard"]), 6)
@@ -603,7 +605,7 @@ class ReviewRoundsCriticTests(unittest.TestCase):
                 res_crit = DRR.apply_all_iterative(
                     None, {"dir": str(scan_dir), "max_rounds": 3},
                     measure_fn=lambda _e, _s, _e2: after_clean,
-                    listener_fn=lambda _m, _r: "Clean and balanced.",
+                    listener_fn=lambda _m, _r: {"ok": True, "notes": "Clean and balanced."},
                 )
                 self.assertTrue(res_crit["release_ready"])
                 self.assertTrue(res_crit["used_listener"])

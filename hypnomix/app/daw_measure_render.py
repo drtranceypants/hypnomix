@@ -357,26 +357,37 @@ def _stereo_correlation_fast(y: np.ndarray, mean_ch: np.ndarray) -> float:
     return max(-1.0, min(1.0, corr))
 
 
-def _count_clicks_per_channel(y: np.ndarray, sr: int, ratio: float = 12.0, floor: float = 0.01) -> int:
-    """Fast per-channel 2nd-difference click/pop detector."""
+def _count_clicks_per_channel(y: np.ndarray, sr: int, ratio: float = 12.0, floor: float | None = None) -> int:
+    """Fast per-channel 2nd-difference click/pop detector.
+
+    The local RMS of the 2nd difference excludes the few samples around the
+    candidate, otherwise the click inflates its own reference window and a step
+    can never pass the ratio test. The absolute floor is relative to the
+    channel's own level, so a plain gain change does not change the count.
+    """
     from scipy.ndimage import uniform_filter1d
 
     n_samples, n_ch = y.shape
     if n_samples < 4 or sr <= 0:
         return 0
-    win = max(1, int(0.01 * sr))
+    win = max(8, int(0.01 * sr))
+    centre = 5
     gap = max(1, int(0.005 * sr))
     total_clicks = 0
     for ch in range(n_ch):
         col = np.asarray(y[:, ch], dtype=np.float64)
+        ch_rms = float(np.sqrt(np.mean(col * col))) if col.size else 0.0
+        ch_floor = float(floor) if floor is not None else max(1e-5, 0.1 * ch_rms)
         d2 = np.abs(np.diff(col, 2))
-        loc = d2 * d2
-        uniform_filter1d(loc, win, output=loc)
+        sq = d2 * d2
+        wide = uniform_filter1d(sq, win, mode="nearest") * win
+        near = uniform_filter1d(sq, centre, mode="nearest") * centre
+        loc = (wide - near) / float(win - centre)
         np.maximum(loc, 0.0, out=loc)
         np.sqrt(loc, out=loc)
-        loc += 1e-6
+        loc += 1e-9 + 1e-5 * ch_rms
         np.divide(d2, loc, out=loc)
-        mask = (loc > ratio) & (d2 > floor)
+        mask = (loc > ratio) & (d2 > ch_floor)
         hits = np.flatnonzero(mask)
         if hits.size > 0:
             total_clicks += 1 + int(np.sum(np.diff(hits) > gap))

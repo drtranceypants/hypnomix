@@ -999,7 +999,17 @@ def g_vocals(p, R, od, a, role):
     return findings, notes
 
 
-_VOCAL_TRACK_RE = re.compile(r"\b(?:voc|vox|vocal|lead|harm|bgv|choir|sing)\b", re.I)
+_VOCAL_TRACK_RE = re.compile(r"(?<![a-z])(?:voc\w*|vox\w*|harm\w*|bgv\w*|choir\w*|sing\w*)", re.I)
+_NOT_VOCAL_TRACK_RE = re.compile(
+    r"guitar|gtr|synth|keys|piano|bass|harmonica|harmonium|harp|organ|string|brass|drum|vocoder", re.I)
+
+
+def _looks_vocal_name(name):
+    """True for names like Vocals, Backing Vocals, Harmony 1, BGVs, Vox2, Lead_Vox; not Lead Guitar/Harmonica."""
+    nm = name or ""
+    if _NOT_VOCAL_TRACK_RE.search(nm):
+        return False
+    return bool(_VOCAL_TRACK_RE.search(nm))
 
 
 def _find_blocklist_entries(blocklist_path=None):
@@ -1075,7 +1085,7 @@ def scan_vocal_warble_and_blocklist(p, *, role=None, blocklist_path=None):
     n_idx = 0
     for t in getattr(p, "tracks", []) or ():
         t_role = role_map.get(t.name, "")
-        is_vocal = (t_role in ("lead_vocal", "backing_vocal")) or bool(_VOCAL_TRACK_RE.search(t.name or ""))
+        is_vocal = (t_role in ("lead_vocal", "backing_vocal")) or _looks_vocal_name(t.name)
         for fx_ix, d in enumerate(getattr(t, "devices", []) or ()):
             if not getattr(d, "on", True):
                 continue
@@ -1150,7 +1160,12 @@ def g_effects(p, R, od, a):
                           problem=f"{len(lim)} limiters in a row ({', '.join(lim)}): each one flattens what the "
                                   "last left, and the second rarely adds anything but distortion",
                           fix="keep one limiter at the end of the chain; set its ceiling there"))
-    out += scan_vocal_warble_and_blocklist(p)
+    try:
+        from hypnomix.engineer import roles as RO
+        _role_map = {t.name: RO.by_name(t.name) for t in p.tracks}
+    except Exception:
+        _role_map = {}
+    out += scan_vocal_warble_and_blocklist(p, role=_role_map)
     notes = [f"effects: {sum(len(t.devices) for t in p.tracks)} plug-ins on {sum(1 for t in p.tracks if t.devices)} tracks"]
     # sidechain compression (ReaComp listening to a send): Live's `sidechain` simulation on the model
     try:

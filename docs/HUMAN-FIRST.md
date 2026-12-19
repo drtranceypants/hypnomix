@@ -16,7 +16,7 @@ and leaves everything that is a choice.
    the section's key, then the nearest note. Not sure → ask, never guess.
 
 ## Defaults, by mode
-| | Simple ("Make it release-ready") | Advanced |
+| | Simple ("Improve the mix (measured checks)") | Advanced |
 |---|---|---|
 | Questions | genre (pre-filled), polish (Keep it raw → Radio polish) | full intake: references, pitch/timing amounts, loudness, vocal level, brightness, "work with me" |
 | Fixes applied without asking | technical only: clicks, level jumps at cuts, true-peak, hiss under threshold, clearly displaced clips, clearly off notes with a certain chord | none — every fix kind is offered; "work with me" asks before each kind |

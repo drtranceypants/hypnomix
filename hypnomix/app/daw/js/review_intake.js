@@ -25,7 +25,7 @@
   const CRITIC_ROUND_LABELS = {
     1: '1 pass · Quick (fastest)',
     2: '2 passes · Balanced',
-    3: '3 passes · Release-Ready (recommended)',
+    3: '3 passes · measured (recommended)',
     4: '4 passes · Deep Studio Polish',
   };
 
@@ -313,7 +313,7 @@
         genreRow(redraw),
         seg('How polished?', POLISH, 'polish', redraw, 'Keep it raw changes the least; Radio polish is the most finished. Fixes stay gentle either way'),
         h('div.rvi-acts.rvi-go', null,
-          h('button.btn.primary.rvi-big#rviGo', { type: 'button', disabled: !!opts.busy, onclick: opts.start }, 'Make it release-ready'),
+          h('button.btn.primary.rvi-big#rviGo', { type: 'button', disabled: !!opts.busy, onclick: opts.start }, 'Improve the mix (measured checks)'),
           h('button.btn.ghost', { type: 'button', onclick: opts.cancel }, 'Cancel')),
         h('p.rvi-help.rvi-center', null, 'Nothing is changed until you approve it, and every fix can be undone.'),
         tastePanel(redraw));

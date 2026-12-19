@@ -2270,36 +2270,39 @@
         fmtDelta('Dynamics', bm.crest_factor_db, am.crest_factor_db, ' dB'),
       ].filter(Boolean).join(' · ');
       const genreBit = it.genre ? ('Genre: ' + it.genre + (it.genre_auto_reason ? ' (auto-detected)' : '')) : '';
-      const honestHeadline = it.release_ready
-        ? (it.used_listener ? 'Listening Critic + Measured: Release-Ready' : 'Measured: Pass — no regressions')
+      const measuredPass = !!(it.measured_pass || it.release_ready);
+      const honestHeadline = measuredPass
+        ? (it.release_ready && it.used_listener ? 'Listening Critic + Measured: Release-Ready' : 'Measured: Pass — no regressions')
         : (it.summary || 'Multi-round review complete');
       const headlineText = (it.summary && (it.summary.indexOf('Listening Critic + Measured:') === 0 || it.summary.indexOf('Measured: Pass') === 0))
         ? it.summary
-        : (it.release_ready && it.summary ? (honestHeadline + ' — ' + it.summary.replace(/^Release-Ready\b\s*(?:after\s+\d+\s+listening\s+rounds?:?)?\s*/i, '')) : honestHeadline);
+        : (measuredPass && it.summary ? (honestHeadline + ' — ' + it.summary.replace(/^Release-Ready\b\s*(?:after\s+\d+\s+listening\s+rounds?:?)?\s*/i, '')) : honestHeadline);
       const scorecardList = Array.isArray(it.scorecard) ? it.scorecard : [];
       const scorecardRow = scorecardList.length
         ? h('div.rv-scorecard-pills', { style: { display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '4px' } },
-            ...scorecardList.map((sc) =>
-              h('span', {
+            ...scorecardList.map((sc) => {
+              const unmeasured = sc.ok == null;
+              return h('span', {
                 style: {
                   fontSize: '10.5px',
                   padding: '2px 7px',
                   borderRadius: '999px',
-                  border: '1px solid ' + (sc.ok ? 'rgba(63,185,80,0.45)' : 'rgba(248,81,73,0.55)'),
-                  background: sc.ok ? 'rgba(63,185,80,0.10)' : 'rgba(248,81,73,0.10)',
-                  color: sc.ok ? 'var(--tx1)' : 'var(--bad, #f85149)',
+                  border: '1px solid ' + (unmeasured ? 'rgba(139,148,158,0.45)' : sc.ok ? 'rgba(63,185,80,0.45)' : 'rgba(248,81,73,0.55)'),
+                  background: unmeasured ? 'rgba(139,148,158,0.10)' : sc.ok ? 'rgba(63,185,80,0.10)' : 'rgba(248,81,73,0.10)',
+                  color: unmeasured ? 'var(--tx2)' : sc.ok ? 'var(--tx1)' : 'var(--bad, #f85149)',
                 },
-              }, sc.label + ': ' + sc.before + ' → ' + sc.after)))
+              }, unmeasured ? (sc.label + ': n/a (not measured)') : (sc.label + ': ' + sc.before + ' → ' + sc.after));
+            }))
         : null;
       el.append(h('div.rv-confirm#rvIterativeBanner', {
         style: {
-          borderColor: it.release_ready ? 'var(--ok, #3fb950)' : 'var(--accent, #58a6ff)',
+          borderColor: measuredPass ? 'var(--ok, #3fb950)' : 'var(--accent, #58a6ff)',
           background: 'rgba(63, 185, 80, 0.08)',
           display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px',
         },
       },
         h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
-          h('strong', { style: { color: it.release_ready ? 'var(--ok, #3fb950)' : 'var(--tx1)' } }, headlineText),
+          h('strong', { style: { color: measuredPass ? 'var(--ok, #3fb950)' : 'var(--tx1)' } }, headlineText),
           h('span', { style: { fontSize: '11px', color: 'var(--tx2)' } }, [genreBit, metricBits].filter(Boolean).join(' · ')),
           scorecardRow),
         h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
@@ -2363,7 +2366,7 @@
           guideBtn));
       else add(box, h('h3.hx-empty-title', null, 'Find what needs fixing'), h('p.hx-empty-sub', null, 'Run Quick Mix & Master to skip slow repair checks and jump straight to mix & master fixes, Initial / Quick Scan (no mix bounce) while editing, or Full Mastering Scan for every repair + mastering check.'),
         R.loading ? h('span.stat', null, 'Reading…') : (HX.reviewIntake && HX.reviewIntake.simple()) ? h('div.hx-empty-acts', null,
-          h('button.btn.primary.rvi-big', { type: 'button', onclick: () => scan(false) }, 'Make it release-ready'),
+          h('button.btn.primary.rvi-big', { type: 'button', onclick: () => scan(false) }, 'Improve the mix (measured checks)'),
           guideBtn) : h('div.hx-empty-acts', null,
           h('button.btn.ai', { type: 'button', onclick: () => scan(false, 'quick_mix') }, '🎚 Quick Mix & Master'),
           h('button.btn', { type: 'button', onclick: () => scan(false, 'quick') }, '⚡ Initial / Quick Scan'),

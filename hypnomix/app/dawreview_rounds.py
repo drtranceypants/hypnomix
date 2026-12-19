@@ -11,7 +11,7 @@ production pipeline that respects the artist's genre, dynamics, and mix intent:
      listener critic flags), automatically dial back or revert the offending
      category before applying gentle musical polish (vocal rides, light dynamics,
      subtle mixer trims) -> render & Critic Gate.
-  4. Round 3 (Release-Ready Verification Gate): verify True Peak <= -1.0 dBTP,
+  4. Round 3 (Final Measured Check): verify True Peak <= -1.0 dBTP,
      intact dynamics/warmth, stereo/mono translation, and audible improvement
      over Before. Gently protect Master headroom if needed and save snapshot.
 """
@@ -321,6 +321,34 @@ _NEGATION_RE = re.compile(
 )
 
 
+_LISTENER_FAIL_RE = re.compile(
+    r"^\s*(?:listen(?:er|ing)(?:\s+critic)?\s+)?(?:unavailable|error|timed?\s*out|timeout|quota|failed|failure|rate[- ]limit|could not|couldn't|no response)\b"
+    r"|\b(?:listener|listening)\s+(?:unavailable|failed|error)\b"
+    r"|\bapi\s+error\b|\bquota\s+(?:exceeded|exhausted)\b",
+    re.I,
+)
+
+
+def normalize_listener_result(res: Any) -> tuple[str, bool]:
+    """Return (notes, heard). Accepts {"ok": bool, "notes": str}, a plain string, or None.
+
+    A listener only counts as having heard the render when it reported success and
+    returned some notes; error/timeout/quota text never counts.
+    """
+    if res is None:
+        return "", False
+    if isinstance(res, dict):
+        notes = str(res.get("notes") or "").strip()
+        ok = bool(res.get("ok")) and bool(notes)
+        if ok and _LISTENER_FAIL_RE.search(notes):
+            ok = False
+        return (notes if ok else ""), ok
+    notes = str(res).strip()
+    if not notes or _LISTENER_FAIL_RE.search(notes):
+        return "", False
+    return notes, True
+
+
 def parse_listener_flags(listener_notes: str | None) -> list[str]:
     """Extract actionable mix-critic flags from plain-English listening agent notes."""
     txt = str(listener_notes or "").lower()
@@ -395,7 +423,7 @@ def evaluate_round_metrics(
     lufs_a = _f(after_m, "integrated_lufs", "lufs")
     clicks_b = _f(before_m, "click_count", "clicks")
     clicks_a = _f(after_m, "click_count", "clicks")
-    used_listener = bool(str(listener_notes or "").strip())
+    listener_notes, used_listener = normalize_listener_result(listener_notes)
 
     bands_b = band_energies_6(before_m)
     bands_a = band_energies_6(after_m)
@@ -404,6 +432,7 @@ def evaluate_round_metrics(
         return {
             "verdict": "unmeasured",
             "release_ready": False,
+            "measured_pass": False,
             "score": 0.0,
             "issue": "could_not_measure",
             "genre": genre_key,
@@ -523,7 +552,9 @@ def evaluate_round_metrics(
             score -= 10.0
 
     # 5b. Per-channel click / pop regression gate
-    if clicks_a is not None and ((clicks_b is not None and clicks_a > clicks_b) or (clicks_b is None and clicks_a > 0)):
+    # Allow normal count jitter: a regression needs a real margin over "before".
+    _click_margin = max(2.0, 0.10 * float(clicks_b or 0))
+    if clicks_a is not None and ((clicks_b is not None and clicks_a > clicks_b + _click_margin) or (clicks_b is None and clicks_a > _click_margin)):
         regressions.append({
             "code": "clicks_introduced",
             "detail": f"Click/pop count increased ({int(clicks_b or 0)} -> {int(clicks_a)})",
@@ -590,35 +621,39 @@ def evaluate_round_metrics(
             "label": "Dynamics",
             "before": f"{crest_b:.1f} dB" if crest_b is not None else "n/a",
             "after": f"{crest_a:.1f} dB" if crest_a is not None else "n/a",
-            "ok": "over_compressed" not in reg_codes,
+            "ok": (None if (crest_b is None or crest_a is None) else "over_compressed" not in reg_codes),
         },
         {
             "label": "Stereo Phase",
             "before": f"{corr_b:+.2f}" if corr_b is not None else "n/a",
             "after": f"{corr_a:+.2f}" if corr_a is not None else "n/a",
-            "ok": "phase_risk" not in reg_codes,
+            "ok": (None if (corr_b is None or corr_a is None) else "phase_risk" not in reg_codes),
         },
         {
             "label": "Tonal Balance",
-            "before": f"{bands_b['low_mid']:.0f} dB LM" if (bands_b and "low_mid" in bands_b) else "ok",
+            "before": f"{bands_b['low_mid']:.0f} dB LM" if (bands_b and "low_mid" in bands_b) else "n/a",
             "after": (
                 f"{bands_a['low_mid']:.0f} dB LM"
                 if (bands_a and "low_mid" in bands_a)
-                else ("ok" if not ({"spectral_shift", "over_thinned", "harsh_presence"} & reg_codes) else "shifted")
+                else ("n/a" if not ({"spectral_shift", "over_thinned", "harsh_presence"} & reg_codes) else "shifted")
             ),
-            "ok": not bool({"spectral_shift", "over_thinned", "harsh_presence"} & reg_codes),
+            "ok": (
+                False if ({"spectral_shift", "over_thinned", "harsh_presence"} & reg_codes)
+                else (True if (bands_a and "low_mid" in bands_a) else None)
+            ),
         },
         {
             "label": "Clicks",
             "before": str(int(clicks_b)) if clicks_b is not None else "n/a",
             "after": str(int(clicks_a)) if clicks_a is not None else "n/a",
-            "ok": "clicks_introduced" not in reg_codes,
+            "ok": (None if clicks_a is None else "clicks_introduced" not in reg_codes),
         },
     ]
 
     return {
         "verdict": verdict,
-        "release_ready": verdict == "release_ready",
+        "release_ready": verdict == "release_ready" and used_listener,
+        "measured_pass": verdict == "release_ready",
         "score": score,
         "genre": genre_key,
         "used_listener": used_listener,
@@ -863,10 +898,10 @@ def _apply_all_iterative_locked(
     r1_used_tier2 = not bool(tier1_ids)
     r1_res = _run_round_apply(r1_ids, r1_strength)
     r1_meas = meas(engine, start_sec, end_sec)
-    r1_notes = listener_fn(r1_meas, 1) if listener_fn else None
+    r1_notes, r1_heard = normalize_listener_result(listener_fn(r1_meas, 1) if listener_fn else None)
     r1_eval = evaluate_round_metrics(before_raw, r1_meas, genre=genre, listener_notes=r1_notes)
     r1_dialed, r1_reverted = [], []
-    if not r1_eval["release_ready"] and r1_eval["dial_back_categories"]:
+    if not r1_eval["measured_pass"] and r1_eval["dial_back_categories"]:
         r1_dialed, r1_reverted = _dial_back_categories(r1_eval["dial_back_categories"], 1)
 
     rounds_log.append({
@@ -881,7 +916,8 @@ def _apply_all_iterative_locked(
         "regressions": r1_eval["regressions"],
         "dialed_back_ids": r1_dialed,
         "reverted_ids": r1_reverted,
-        "listener_notes": r1_notes or "",
+        "listener_notes": r1_notes,
+                "listener_ok": r1_heard,
     })
 
     last_meas = r1_meas
@@ -894,10 +930,10 @@ def _apply_all_iterative_locked(
         r2_res = _run_round_apply(r2_ids, r2_strength) if r2_ids else {"applied": []}
         if r2_ids or r1_dialed or r1_reverted:
             r2_meas = meas(engine, start_sec, end_sec)
-            r2_notes = listener_fn(r2_meas, 2) if listener_fn else None
+            r2_notes, r2_heard = normalize_listener_result(listener_fn(r2_meas, 2) if listener_fn else None)
             r2_eval = evaluate_round_metrics(before_raw, r2_meas, genre=genre, listener_notes=r2_notes)
             r2_dialed, r2_reverted = [], []
-            if not r2_eval["release_ready"] and r2_eval["dial_back_categories"]:
+            if not r2_eval["measured_pass"] and r2_eval["dial_back_categories"]:
                 r2_dialed, r2_reverted = _dial_back_categories(r2_eval["dial_back_categories"], 2)
             rounds_log.append({
                 "round": 2,
@@ -911,12 +947,13 @@ def _apply_all_iterative_locked(
                 "regressions": r2_eval["regressions"],
                 "dialed_back_ids": r2_dialed,
                 "reverted_ids": r2_reverted,
-                "listener_notes": r2_notes or "",
+                "listener_notes": r2_notes,
+                "listener_ok": r2_heard,
             })
             last_meas = r2_meas
             last_eval = r2_eval
 
-    # ── Round 3: Release-Ready Verification Gate & Master Headroom Guard ──
+    # ── Round 3: Final Measured Check & Master Headroom Guard ──
     master_trim_db = 0.0
     master_trim_before_db: float | None = None
     if max_rounds >= 3:
@@ -927,10 +964,10 @@ def _apply_all_iterative_locked(
         need_trim = isinstance(tp_now, (int, float)) and tp_now > -1.0
         # Fast-path: if Round 2 already converged release-ready with safe True Peak & no pending dial-backs, skip redundant bounce
         r2_had_adjustments = bool(rounds_log and (rounds_log[-1].get("dialed_back_ids") or rounds_log[-1].get("reverted_ids")))
-        if last_eval["release_ready"] and not need_trim and not r2_had_adjustments and max_rounds == 3:
+        if last_eval["measured_pass"] and not need_trim and not r2_had_adjustments and max_rounds == 3:
             rounds_log.append({
                 "round": 3,
-                "phase": "Release-Ready Verification Gate (Fast Pass)",
+                "phase": "Final Measured Check (Fast Pass)",
                 "strength_pct": None,
                 "applied_count": 0,
                 "master_trim_db": 0.0,
@@ -942,6 +979,7 @@ def _apply_all_iterative_locked(
                 "dialed_back_ids": [],
                 "reverted_ids": [],
                 "listener_notes": "",
+                "listener_ok": bool(last_eval.get("used_listener")),
             })
         else:
             if need_trim:
@@ -977,17 +1015,19 @@ def _apply_all_iterative_locked(
                 except Exception:
                     pass
             r3_meas = meas(engine, start_sec, end_sec)
-            r3_notes = listener_fn(r3_meas, 3) if listener_fn else None
+            r3_notes, r3_heard = normalize_listener_result(listener_fn(r3_meas, 3) if listener_fn else None)
             r3_eval = evaluate_round_metrics(before_raw, r3_meas, genre=genre, listener_notes=r3_notes)
-            if not r3_eval["release_ready"] and r3_eval["dial_back_categories"]:
+            if not r3_eval["measured_pass"] and r3_eval["dial_back_categories"]:
                 r3_dialed, r3_reverted = _dial_back_categories(r3_eval["dial_back_categories"], 3)
                 r3_meas = meas(engine, start_sec, end_sec)
+                # The dialled-back render is new audio: ask the listener again; stale notes never count.
+                r3_notes, r3_heard = normalize_listener_result(listener_fn(r3_meas, 3) if listener_fn else None)
                 r3_eval = evaluate_round_metrics(before_raw, r3_meas, genre=genre, listener_notes=r3_notes)
             else:
                 r3_dialed, r3_reverted = [], []
             rounds_log.append({
                 "round": 3,
-                "phase": "Release-Ready Verification Gate",
+                "phase": "Final Measured Check",
                 "strength_pct": None,
                 "applied_count": 0,
                 "master_trim_db": master_trim_db,
@@ -998,7 +1038,8 @@ def _apply_all_iterative_locked(
                 "regressions": r3_eval["regressions"],
                 "dialed_back_ids": r3_dialed,
                 "reverted_ids": r3_reverted,
-                "listener_notes": r3_notes or "",
+                "listener_notes": r3_notes,
+                "listener_ok": r3_heard,
             })
             last_meas = r3_meas
             last_eval = r3_eval
@@ -1014,8 +1055,9 @@ def _apply_all_iterative_locked(
     live_state = DR.load_live_applied(d)
     _, dec_now, _ = R.load(d)
 
-    used_listener = any(bool(str(r.get("listener_notes") or "").strip()) for r in rounds_log)
-    if last_eval["release_ready"]:
+    used_listener = bool(last_eval.get("used_listener"))
+    measured_pass = bool(last_eval.get("measured_pass"))
+    if measured_pass:
         status_word = (
             "Listening Critic + Measured: Release-Ready"
             if used_listener
@@ -1039,6 +1081,7 @@ def _apply_all_iterative_locked(
         "ok": True,
         "dir": str(d),
         "release_ready": bool(last_eval["release_ready"]),
+        "measured_pass": measured_pass,
         "used_listener": used_listener,
         "scorecard": last_eval.get("scorecard") or [],
         "verdict": last_eval["verdict"],
