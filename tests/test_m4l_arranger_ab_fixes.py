@@ -500,5 +500,17 @@ class ArrangerServerTests(unittest.TestCase):
         self.assertNotRegex(re.sub(r"//.*", "", js), r"\blet\b|\bconst\b|=>")
 
 
+class DevicePagesHiddenTest(unittest.TestCase):
+    def test_hidden_always_wins_on_every_device_page(self):
+        # The Arranger's Gemini key box was "hidden" with an inline display:flex, so it always showed: every device
+        # page carries a rule that makes the hidden attribute win over any display setting.
+        from hypnomix.app import m4l_arranger_ui as A, m4l_chat_ui as C, m4l_remixer_ui as R
+        for name, html in (("arranger", A.render_m4l_arranger_html("t", nonce="n")),
+                           ("chat", C.render_m4l_chat_html("t", nonce="n")),
+                           ("remixer", R.render_m4l_remixer_html("t", nonce="n"))):
+            with self.subTest(page=name):
+                self.assertRegex(html, r"\[hidden\]\s*\{\s*display:\s*none\s*!important")
+
+
 if __name__ == "__main__":
     unittest.main()

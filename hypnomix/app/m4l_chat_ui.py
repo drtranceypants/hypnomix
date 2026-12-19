@@ -1103,6 +1103,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }   /* hidden always wins over a display set inline or by a class */
 input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--ai); }
 html, body {
   margin: 0;

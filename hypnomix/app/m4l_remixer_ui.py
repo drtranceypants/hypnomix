@@ -335,6 +335,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }   /* hidden always wins over a display set inline or by a class */
 input[type="checkbox"], input[type="range"] { accent-color: var(--amber); }   /* the theme colour, not the browser's blue */
 html, body {
   margin: 0; padding: 0; width: 100%; height: 100%;
