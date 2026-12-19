@@ -1137,7 +1137,7 @@
   };
   /* Index the newly added plug-in (at ix) should move to, or null. Only the trailing run of limiter/meter devices counts. */
   L.masterInsertTarget = function (devs, ix, name) {
-    if (L.isLimiterLike(name) || L.isMeterLike(name)) return null;
+    if (L.isLimiterLike(name) || L.isMeterLike(name) || /dither/i.test(String(name || ''))) return null;   /* a new dither stays last */
     const real = (devs || []).filter((d) => d && d.real && d.index !== ix).sort((x, y) => x.index - y.index);
     /* a dither or a utility/trim after the limiter belongs to the end too ([EQ, Limiter, Dither]); on its own it does not */
     const finisher = (nm) => /dither|utility|\btrim\b/i.test(String(nm || ''));

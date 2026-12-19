@@ -773,6 +773,9 @@ class ExpandedStockCarriers(unittest.TestCase):
             self.assertTrue(AD._is_mx_reverb(self._mx_named(nm, f"/x/{nm}.amxd", self._REVERBISH), "Vox"), nm)
         for nm in ("Compact Hall", "Complex Room"):                              # "comp" only as a word or compress...
             self.assertTrue(AD._is_mx_reverb(self._mx_named(nm, f"/x/{nm}.amxd", self._REVERBISH), "Vox"), nm)
+        for nm in ("Reverb Comp", "Reverb Gate", "Reverb Duck", "SSLComp", "OTTComp"):     # a compressor named for a reverb
+            self.assertFalse(AD._is_mx_reverb(self._mx_named(nm, f"/x/{nm}.amxd"), "Vox"), nm)
+        self.assertFalse(AD._is_mx_reverb(self._mx_named("", "/Reverbs/Thing.amxd"), "Vox"))   # a folder name is not enough
         # a pitch-word name that is also plainly a plate reverb stays a reverb
         self.assertTrue(AD._is_mx_reverb(self._mx_named("Plate Reverb (pitch dark)", "/x/Plate.amxd"), "Vox"))
 

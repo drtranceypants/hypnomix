@@ -1289,18 +1289,23 @@ def _is_mx_reverb(d, track_name=""):
     raw_patch = _v(d, ".//PatchSlot//Path", "") or _v(d, ".//PatchSlot//RelativePath", "") or ""
     raw_stem = re.split(r"[\\/]", raw_patch)[-1].rsplit(".", 1)[0]
     names = f"{raw_stem} {_v(d, './UserName', '') or ''}"
-    names = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", names)
+    names = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", names)   # MultiComp, SSLComp
     names = re.sub(r"[_\-]+", " ", names).lower()
-    if (re.search(r"\b(doubler|chorus|flang|phaser|vibrato|pitch|tuner|comp(?:ress|(?![a-z]))|limit|gate|saturat|distort)", names)
-            and not re.search(r"reverb|\bverb", names)):
+    core = re.sub(r"\([^)]*\)", " ", names)          # "(pitch dark)" describes, it does not name the device
+    other = re.search(r"\b(doubler|chorus|flang|phaser|vibrato|pitch|tuner|comp(?:ress|and|(?![a-z]))|limit|gate"
+                      r"|duck|saturat|distort)", core)
+    named = re.search(r"reverb|\bverb", names)
+    if other and not named:
         return False
     params = _mx_params(d)
-    if "reverb" in patch or "reverb" in user:
+    if named and not other:                         # its own name says reverb (never a folder's)
         return True
     if "Predelay" in params and ("Dry/Wet" in params or "Mix" in params) and (
         {"Decay", "Size", "Damping"} & set(params)
     ):
         return True
+    if other:                                       # "Reverb Comp", "Reverb Gate": a reverb only by its controls
+        return False
     return "reverb" in trk and bool({"Decay", "Predelay", "Dry/Wet", "Mix", "Size", "Width", "Shape"} & set(params))
 
 

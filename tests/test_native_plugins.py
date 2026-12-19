@@ -1,6 +1,6 @@
 """HypnoMix's own plug-ins inside the app: the first-run offer, copying with backups, version compare, the update offer, the
 optional big download (resume, checksum, never auto), and the packaging pieces that put them in the installers."""
-import hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -234,10 +234,11 @@ class InstallTests(Base):
     def test_two_stranded_copies_the_newest_goes_back_and_the_other_is_kept(self):
         NP.install(["tiny"])
         clap = self.mac / "CLAP"
-        older, newer = clap / "Tiny.clap.hypnomix-old-11111111", clap / "Tiny.clap.hypnomix-old-22222222"
-        os.replace(clap / "Tiny.clap", newer)                                   # two installs both stopped mid-swap
-        older.write_bytes(b"tiny 0.9.0")
-        os.utime(older, (1_000_000, 1_000_000))
+        older, newer = clap / "Tiny.clap.hypnomix-old-ffffffff", clap / "Tiny.clap.hypnomix-old-00000000"
+        older.write_bytes(b"tiny 0.9.0")                                        # two installs both stopped mid-swap:
+        os.utime(older, (4_000_000_000, 4_000_000_000))                         # the older one even has a later build date
+        time.sleep(0.05)
+        os.replace(clap / "Tiny.clap", newer)                                   # the newer one was set aside last
         self.rebuild("2.0.0")
         r = NP.install(["tiny"])
         self.assertEqual(r["failed"], [])

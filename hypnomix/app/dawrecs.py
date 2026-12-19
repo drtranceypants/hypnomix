@@ -680,6 +680,10 @@ def apply(srv, body):
         snap = True
     except RuntimeError:
         snap = False
+    try:                                    # the session Apply worked on: Undo trusts "track not found" only there
+        on = str(DR.open_session(engine)[0])
+    except Exception:
+        on = ""
     tracks = (DR._tool(engine, "tracks_list", {"includeHidden": False}) or {}).get("tracks") or []
     twins = ab_twins(source)
     try:
@@ -743,7 +747,7 @@ def apply(srv, body):
                 items.append(dict(track=card["track"], id=p["id"], name=entry["name"], engine_id=tid, plugin_index=pix,
                                   engine_name=key))
                 added.append(dict(track=card["track"], id=p["id"], name=entry["name"]))
-                atomic.write_json(d / APPLIED_FILE, dict(when=time.time(), snapshot=snap, items=items, undo_ops=undo_ops))
+                atomic.write_json(d / APPLIED_FILE, dict(when=time.time(), snapshot=snap, session=on, items=items, undo_ops=undo_ops))
                 try:                        # before the fader, like the rest of the chain; gentle settings after that
                     try:
                         DR._tool(engine, "plugin_set_position", {"id": tid, "pluginIndex": pix, "postFader": False})
@@ -756,7 +760,7 @@ def apply(srv, body):
                         pix = at[0] if len(at) == 1 else pix
                     op["arguments"]["pluginIndex"] = pix   # the number AFTER every move is the one Undo checks
                     items[-1]["plugin_index"] = pix
-                    atomic.write_json(d / APPLIED_FILE, dict(when=time.time(), snapshot=snap, items=items, undo_ops=undo_ops))
+                    atomic.write_json(d / APPLIED_FILE, dict(when=time.time(), snapshot=snap, session=on, items=items, undo_ops=undo_ops))
                     _set_values(DR, engine, tid, pix, gentle_values(p["job"], card["role"]))
                 except Exception:           # it was added; a setting that would not take is not a reason to lose track of it
                     pass
@@ -799,14 +803,24 @@ def _checked_index(DR, engine, op):
     return GONE
 
 
-def _scanned_session_is_open(DR, engine, d):
-    """True when the engine has a snapshot of the scanned session's folder open (snapshots share track ids)."""
+def _track_is_gone(DR, engine, d, a, tid):
+    """True only when the session open now is the one Apply worked on AND the engine's full track list has no such id."""
     from hypnomix.core import atomic
     try:
-        cur, _ = DR.open_session(engine)
-        data = atomic.load_json(d / "findings.json", {}, warn=False)
-        src = data.get("set") if isinstance(data, dict) else ""
-        return bool(src) and isinstance(src, str) and Path(src).resolve().parent == Path(cur).resolve().parent
+        cur = Path(DR.open_session(engine)[0]).resolve()
+        rec = a.get("session") if isinstance(a, dict) else ""
+        if isinstance(rec, str) and rec:
+            if Path(rec).resolve() != cur:
+                return False
+        else:                               # an older record: the scanned session file itself must be the open one
+            data = atomic.load_json(d / "findings.json", {}, warn=False)
+            src = data.get("set") if isinstance(data, dict) else ""
+            if not (isinstance(src, str) and src and Path(src).resolve() == cur):
+                return False
+        tracks = (DR._tool(engine, "tracks_list", {"includeHidden": True}) or {}).get("tracks")
+        if not isinstance(tracks, list) or not tracks:
+            return False
+        return str(tid) not in {str(t.get("id")) for t in tracks if isinstance(t, dict)}
     except Exception:
         return False
 
@@ -841,7 +855,7 @@ def undo(srv, body):
             except RuntimeError as e:
                 # the track itself was deleted (its plug-ins went with it): done, but only when the session open now
                 # is the one Apply worked on; in another session the same id not being found proves nothing
-                if "not found" not in str(e).lower() or not _scanned_session_is_open(DR, engine, d):
+                if "route not found" not in str(e).lower() or not _track_is_gone(DR, engine, d, a, args.get("id")):
                     raise
                 notes.append("%s's track is no longer in the session, so there was nothing to take away"
                              % (op["name"].split(" ")[0] or "A plug-in"))

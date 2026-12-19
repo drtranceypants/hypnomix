@@ -138,7 +138,7 @@ def _install_format(src, dest_dir, name, backup_dir, fmt):
     backed_up = leftover = False
     stale = _stale_asides(dest_dir, name)
     if stale and not (dst.exists() or dst.is_symlink()):
-        newest = max(stale, key=_mtime)
+        newest = max(stale, key=_set_aside_at)
         try:
             os.replace(newest, dst)         # an install stopped between its two renames: the old copy goes back first
             stale.remove(newest)            # (and is backed up below like any old copy)
@@ -178,8 +178,7 @@ def _install_format(src, dest_dir, name, backup_dir, fmt):
         keep = backup_dir / fmt / old.name  # into this run's backup folder (out of the plug-in folder)
         try:
             keep.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(old), str(keep))
-            backed_up = True
+            shutil.move(str(old), str(keep))   # (not `backed_up`: that means the plug-in that was in place was saved)
         except OSError:
             leftover = leftover or str(old)
     return str(dst), backed_up, leftover
@@ -194,9 +193,10 @@ def _stale_asides(dest_dir, name):
         return []
 
 
-def _mtime(p):
+def _set_aside_at(p):
+    """When the copy was renamed aside: ctime (a rename updates it; mtime is the bundle's build date)."""
     try:
-        return p.lstat().st_mtime
+        return p.lstat().st_ctime
     except OSError:
         return 0.0
 

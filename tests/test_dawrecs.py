@@ -662,16 +662,30 @@ class UndoChecksWhatItRemoves(Base):
         self.assertFalse(f.exists())
         self.post("recs_apply")                                                 # Apply is not blocked any more
 
-    def _undo_with_the_bass_track_deleted(self):
+    def _undo_with_the_bass_track_deleted(self, error="Route not found: t-bass", listed=False):
         self.apply_with_a_user_plug_in()
         real = self.eng.call
 
         def bass_gone(method, params=None, timeout=8.0):
             if params["name"] == "track_get_info" and params["arguments"].get("id") == "t-bass":
-                return {"isError": True, "content": [{"text": "Route not found: t-bass"}]}
-            return real(method, params, timeout)
+                return {"isError": True, "content": [{"text": error}]}
+            r = real(method, params, timeout)
+            if params["name"] == "tracks_list" and not listed:
+                r["structuredContent"]["tracks"] = [t for t in r["structuredContent"]["tracks"] if t["id"] != "t-bass"]
+            return r
         with mock.patch.object(self.eng, "call", side_effect=bass_gone):
             return self.post("recs_undo")
+
+    def _kept(self, out):
+        self.assertTrue(out["errors"])
+        self.assertFalse(any("no longer in the session" in n for n in out["notes"]))
+        self.assertTrue((self.d / "recs-applied.json").exists())
+
+    def test_an_engine_without_the_tool_is_not_a_deleted_track(self):
+        self._kept(self._undo_with_the_bass_track_deleted(error="Method not found"))
+
+    def test_a_track_the_engine_still_lists_is_not_deleted(self):
+        self._kept(self._undo_with_the_bass_track_deleted(listed=True))
 
     def test_undo_after_the_whole_track_was_deleted_is_done_not_stuck(self):
         out = self._undo_with_the_bass_track_deleted()
@@ -679,14 +693,20 @@ class UndoChecksWhatItRemoves(Base):
         self.assertTrue(any("track is no longer in the session" in n for n in out["notes"]))
         self.assertFalse((self.d / "recs-applied.json").exists())               # the record is cleared, Apply works again
 
-    def test_a_missing_track_in_another_session_keeps_the_error_and_the_record(self):
-        other = self.home / "Other Song"
-        other.mkdir()
-        self.eng.session = str(other / "Other Song.ardour")                     # a different session is open now
-        out = self._undo_with_the_bass_track_deleted()
-        self.assertTrue(out["errors"])
-        self.assertFalse(any("no longer in the session" in n for n in out["notes"]))
-        self.assertTrue((self.d / "recs-applied.json").exists())
+    def test_a_missing_track_in_another_snapshot_keeps_the_error_and_the_record(self):
+        real = self.eng.session
+        apply_ = self.apply_with_a_user_plug_in
+
+        def apply_then_switch():                                                # Apply in the scanned snapshot, then
+            apply_()                                                            # open another one in the same folder
+            rec = json.loads((self.d / "recs-applied.json").read_text(encoding="utf-8"))
+            self.assertEqual(rec["session"], real)
+            self.eng.session = str(Path(real).with_name("Other Snapshot.ardour"))
+        self.apply_with_a_user_plug_in = apply_then_switch
+        try:
+            self._kept(self._undo_with_the_bass_track_deleted())
+        finally:
+            self.eng.session = real
 
 
 if __name__ == "__main__":
