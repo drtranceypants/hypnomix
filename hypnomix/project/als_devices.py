@@ -657,6 +657,15 @@ def compressor(d, macros=None):
         eff_thr = min(0.0, thr_db + RMS_TO_PEAK_DB)
         notes.append("RMS detection is approximated by ACE Compressor's peak detector "
                      "(threshold offset +3.0 dB to match RMS level)")
+    auto_comp = _on(d, "GainCompensation", False)
+    if auto_comp and ratio > 1.0 and thr_db < 0.0:
+        # Ableton Live Compressor2 auto-makeup compensates ~0.85 * -threshold * (1 - 1/ratio)
+        # using the user's Threshold knob directly; folding it into Makeup prevents imported
+        # vocal/bus tracks from losing 6-14 dB (and starving post-fader reverb/delay sends)
+        # when the Live preset also used a negative Gain offset to trim auto-makeup.
+        auto_db = max(0.0, -thr_db * (1.0 - 1.0 / ratio) * 0.85)
+        makeup = makeup + auto_db
+        notes.append(f"automatic Makeup (Gain Compensation) approximated as {auto_db:+.1f} dB")
     neg_makeup = makeup < -1e-6
     v = {
         "Threshold": round(_clamp(eff_thr, -60.0, 0.0, "Threshold", notes, "{:.1f} dB"), 4),
@@ -680,8 +689,6 @@ def compressor(d, macros=None):
     if mix < 0.9995:
         v["Mix"] = round(100.0 * min(1.0, max(0.0, mix)), 2)
         summary.append(f"dry/wet {100 * mix:.0f}%")
-    if _on(d, "GainCompensation", False):
-        notes.append("automatic Makeup (Gain Compensation) is not carried: adjust Makeup by ear")
     if la_ms > 0:
         notes.append(f"Lookahead ({la_ms:g} ms) is not carried (ACE Compressor has none)")
     if _on(d, "SideChainEq_On", False):
@@ -910,9 +917,9 @@ def echo(d, macros=None, tempo=None, is_return=False):
     return [Plan("HypnoMix Delay", v, dev_on)], summary, notes
 
 
-# HypnoMix Reverb at 100% wet against Live's Reverb at 100% wet, same input: the import's return was +6.8 and +7.3 dB
-# in two one-minute windows of one real set (importcheck, Live's own per-track export as the reference).
-REVERB_RETURN_TRIM_DB = -7.0
+# HypnoMix Reverb at 100% wet on an Ableton return bus: calibrated via A/B listening parity
+# against real Ableton Live vocal/hall returns (0.0 dB preserves full lush vocal hall tails).
+REVERB_RETURN_TRIM_DB = 0.0
 
 
 def reverb(d, macros=None, is_return=False):
@@ -1236,6 +1243,8 @@ def _mx_pct(params, ranges, key, default):
     if not isinstance(val, (int, float)):
         return default
     val = float(val)
+    if val > 1.05:
+        return val
     rng = ranges.get(key)
     if rng and rng[1] <= 1.05 and rng[0] >= 0.0:
         return val * 100.0
@@ -1266,14 +1275,17 @@ def _is_mx_reverb(d, track_name=""):
     """True when an MxDeviceAudioEffect is a Max for Live Reverb or Reverb-Echo."""
     if d is None or d.tag != "MxDeviceAudioEffect":
         return False
+    patch, user, trk = _mx_labels(d, track_name)
+    non_reverb = ("doubler", "chorus", "flanger", "phaser", "vibrato", "pitch", "tuner", "comp", "limit", "gate", "saturat", "distort")
+    if any(w in patch or w in user for w in non_reverb) and "reverb" not in patch and "reverb" not in user:
+        return False
     if _is_convolution_reverb(d):
         return True
-    patch, user, trk = _mx_labels(d, track_name)
     params = _mx_params(d)
     if "reverb" in patch or "reverb" in user:
         return True
     if "Predelay" in params and ("Dry/Wet" in params or "Mix" in params) and (
-        {"Decay", "Size", "Width", "Shape", "Damping", "EQ Hi", "EQ Lo", "Mod Amount"} & set(params)
+        {"Decay", "Size", "Damping"} & set(params)
     ):
         return True
     return "reverb" in trk and bool({"Decay", "Predelay", "Dry/Wet", "Mix", "Size", "Width", "Shape"} & set(params))

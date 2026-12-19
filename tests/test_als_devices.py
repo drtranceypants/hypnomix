@@ -722,6 +722,32 @@ class ExpandedStockCarriers(unittest.TestCase):
         ps_ph, _, _ = AD.phaser_new(el(ph))
         self.assertEqual((ps_ph[0].name, ps_ph[0].values["Delay"], ps_ph[0].values["Feedback"]), ("HypnoMix Chorus", 6.0, 30.0))
 
+    def test_mx_vocal_doubler_not_misidentified_as_reverb_and_mx_pct_no_over_scale(self):
+        # Regression test: TVC33 Vocal Doubler (MxDeviceAudioEffect) has Predelay, Dry/Wet=24.0, Width=100
+        # and must NOT be converted into a 100%-wet HypnoMix Reverb.
+        mx = el(
+            '<MxDeviceAudioEffect Id="92">'
+            '<On><Manual Value="true"/></On>'
+            '<UserName Value="TVC33 Vocal Doubler"/>'
+            '<ParameterList>'
+            '<MxPatchRef><Name Value="Dry/Wet"/><Timeable><Manual Value="24.0157"/><MidiControllerRange><Min Value="0"/><Max Value="1"/></MidiControllerRange></Timeable></MxPatchRef>'
+            '<MxPatchRef><Name Value="Predelay"/><Timeable><Manual Value="0"/></Timeable></MxPatchRef>'
+            '<MxPatchRef><Name Value="Width"/><Timeable><Manual Value="100"/></Timeable></MxPatchRef>'
+            '</ParameterList>'
+            '</MxDeviceAudioEffect>'
+        )
+        self.assertFalse(AD._is_mx_reverb(mx, "Vocals"))
+        self.assertAlmostEqual(AD._mx_pct({"Dry/Wet": 24.0157}, {"Dry/Wet": (0.0, 1.0)}, "Dry/Wet", 50.0), 24.0157, places=3)
+
+    def test_compressor2_auto_makeup_gain_compensation(self):
+        # Threshold 0.1 (-20 dB), Ratio 4.0, Gain -4.0 dB, GainCompensation=true
+        # auto_db = 20.0 * (1 - 0.25) * 0.85 = +12.75 dB -> net Makeup = +8.75 dB
+        ps, _, notes = AD.compressor(el(comp_xml(thr=0.1, ratio=4.0, gain=-4.0, gain_comp="true")))
+        self.assertEqual(len(ps), 1)
+        self.assertEqual(ps[0].name, "ACE Compressor (stereo)")
+        self.assertAlmostEqual(ps[0].values["Makeup"], 8.75, places=2)
+        self.assertTrue(any("automatic Makeup (Gain Compensation) approximated as +12.8 dB" in n for n in notes))
+
 
 A_TRACK = ('<AudioTrack Id="15"><Name><EffectiveName Value="Extra"/></Name><Color Value="2"/>'
            '<TrackGroupId Value="-1"/><AutomationEnvelopes><Envelopes/></AutomationEnvelopes>'

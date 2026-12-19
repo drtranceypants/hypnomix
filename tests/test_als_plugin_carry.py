@@ -252,3 +252,14 @@ class CrossFormatTwinFallback(unittest.TestCase):
             p2, _, notes2 = AP.plan(ET.fromstring(VST2))
         self.assertEqual((p2.fmt, p2.unique_id), ("AU", "aufx-OCMP-Vend"))
         self.assertTrue(any("VST2" in n and "AU twin" in n for n in notes2))
+
+    def test_installed_au_never_downgrades_to_vst3_on_stale_au_cache(self):
+        # Regression test: Equator2 (aumu-Eqt2-Roli) is installed as AU; even if not yet in _au_scanned(),
+        # keep native AU with its full AU plist state instead of downgrading to VST3 twin.
+        with mock.patch.object(AP, "au_installed", lambda codes: "/Comp/Equator2.component"), \
+                mock.patch.object(AP, "_au_scanned", lambda: frozenset({"aufx-Other-Vend"})), \
+                mock.patch.object(AP, "_vst3_twin_for_name", lambda name: "ABCDEF019182FAEB526F6C6945717432"):
+            p, _, notes = AP.plan(ET.fromstring(au_device()))
+        self.assertEqual(p.fmt, "AU")
+        self.assertIsNotNone(p.state)
+        self.assertFalse(any("VST3 twin" in n for n in notes))

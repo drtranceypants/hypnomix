@@ -412,21 +412,11 @@ def plan(d, automated=(), als_path=None):
             pl = au_plist(raw) if raw else None
             if raw and pl is None:
                 return None, "", [f"{name}: its saved state is not a property list the engine can load"]
-            scanned_au = _au_scanned()
-            if scanned_au and uid not in scanned_au:
-                fb_cid = _vst3_twin_for_name(name)
-                if fb_cid:
-                    fb_state, fb_bytes = _vst3_state_from_au_raw(fb_cid, raw)
-                    p = PluginPlan(name, "VST3", fb_cid, fb_state, on, codes["type"] == "aumu", fb_bytes)
-                    fmt = "VST3"
-                    how = f"with carried JUCE patch ({fb_bytes} bytes)" if fb_bytes else "at defaults"
-                    pre_notes.append(f"{name} (AU {uid}) is not in HypnoMix Studio's AU scan cache; loaded the installed VST3 twin {how}")
-                else:
-                    p = PluginPlan(name, "AU", uid, pl, on, codes["type"] == "aumu", len(raw))
-                    fmt = "AU"
-            else:
-                p = PluginPlan(name, "AU", uid, pl, on, codes["type"] == "aumu", len(raw))
-                fmt = "AU"
+            # Always keep installed AU plug-ins as native AU with their exact AU plist state.
+            # Downgrading an installed AU to VST3 just because the AU scan cache is stale or
+            # incomplete risks losing complex JUCE/ROLI synth patches (e.g. Equator2 resetting to init).
+            p = PluginPlan(name, "AU", uid, pl, on, codes["type"] == "aumu", len(raw))
+            fmt = "AU"
     else:
         v3 = d.find("./PluginDesc/Vst3PluginInfo")
         if v3 is None:
