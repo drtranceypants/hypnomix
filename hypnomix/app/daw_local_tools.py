@@ -77,19 +77,22 @@ def _iter_wav_blocks(
         raise FileNotFoundError(f"audio file not found: {p}")
     try:
         import soundfile as sf
-        with sf.SoundFile(str(p)) as sf_f:
-            sr = int(sf_f.samplerate)
-            total_frames = int(sf_f.frames)
-            channels = int(sf_f.channels)
-            if total_frames == 0 or sr <= 0:
-                raise ValueError("audio file is empty")
-            s_idx = max(0, int((start_sec or 0.0) * sr))
-            e_idx = total_frames if end_sec is None else min(total_frames, int(end_sec * sr))
-            if e_idx <= s_idx:
-                raise ValueError("selected time range is empty")
-            sf_f.seek(s_idx)
+        # Probe the header in a short-lived handle; the generator below opens and owns its own handle,
+        # so the file is never read after being closed.
+        with sf.SoundFile(str(p)) as sf_probe:
+            sr = int(sf_probe.samplerate)
+            total_frames = int(sf_probe.frames)
+            channels = int(sf_probe.channels)
+        if total_frames == 0 or sr <= 0:
+            raise ValueError("audio file is empty")
+        s_idx = max(0, int((start_sec or 0.0) * sr))
+        e_idx = total_frames if end_sec is None else min(total_frames, int(end_sec * sr))
+        if e_idx <= s_idx:
+            raise ValueError("selected time range is empty")
 
-            def _gen():
+        def _gen():
+            with sf.SoundFile(str(p)) as sf_f:
+                sf_f.seek(s_idx)
                 rem = e_idx - s_idx
                 while rem > 0:
                     take = min(blocksize, rem)
@@ -99,7 +102,7 @@ def _iter_wav_blocks(
                     rem -= blk.shape[0]
                     yield np.asarray(blk, dtype=np.float32)
 
-            return sr, channels, (e_idx - s_idx), _gen()
+        return sr, channels, (e_idx - s_idx), _gen()
     except (FileNotFoundError, ValueError):
         raise
     except Exception:
@@ -191,6 +194,15 @@ def run_mix_check(
     except (FileNotFoundError, ValueError):
         raise
     except Exception:
+        # The streaming read failed part-way: start from zero so nothing is counted twice.
+        acc_psd = np.zeros(nfft // 2 + 1, dtype=np.float64)
+        peak = 0.0
+        sq_sum = 0.0
+        sample_count = 0
+        frame_count = 0
+        sum_ll = sum_rr = sum_lr = 0.0
+        n_frames = 0
+        mono_tail = np.empty(0, dtype=np.float32)
         sr, channels, _, gen = _iter_wav_blocks(p, start_sec=start_sec, end_sec=end_sec)
         for blk_f32 in gen:
             b_peak = float(np.max(np.abs(blk_f32)))
@@ -318,29 +330,43 @@ def detect_audio_onsets(
     min_gap_ms: float = 35.0,
 ) -> list[float]:
     """Detect audio transient onset times (in seconds) using local spectral-flux peak picking."""
-    data, sr = _read_wav_float(audio_path)
-    mono = np.mean(data, axis=1, dtype=np.float32)
-    if mono.size == 0 or sr <= 0:
-        return []
-
     win_size = 1024
     hop = 256
-    if mono.size < win_size:
+    win = np.hanning(win_size).astype(np.float32)
+
+    def _frames():
+        """Yield (frame_index, mono window) one at a time; memory stays at a couple of blocks."""
+        gen = _iter_wav_blocks(audio_path)[3]
+        tail = np.empty(0, dtype=np.float32)
+        idx = 0
+        for blk in gen:
+            mono_blk = np.mean(blk, axis=1, dtype=np.float32)
+            buf = np.concatenate((tail, mono_blk)) if tail.size else mono_blk
+            pos = 0
+            while pos + win_size <= buf.size:
+                yield idx, buf[pos:pos + win_size]
+                idx += 1
+                pos += hop
+            tail = buf[pos:].copy()
+
+    try:
+        sr, _ch, total_samples, _g = _iter_wav_blocks(audio_path)
+        _g.close()
+    except ValueError:
+        return []
+    if total_samples <= 0 or sr <= 0 or total_samples < win_size:
         return []
 
-    win = np.hanning(win_size).astype(np.float32)
-    n_frames = 1 + (mono.size - win_size) // hop
-    mags = np.empty((n_frames, win_size // 2 + 1), dtype=np.float32)
-    for i in range(n_frames):
-        pos = i * hop
-        spec = np.fft.rfft(mono[pos:pos + win_size] * win)
-        mags[i] = np.log1p(np.float32(10.0) * np.abs(spec).astype(np.float32))
-
-    # Half-wave rectified spectral flux
+    n_frames = 1 + (total_samples - win_size) // hop
     flux = np.zeros(n_frames, dtype=np.float32)
-    if n_frames > 1:
-        diff = np.diff(mags, axis=0)
-        flux[1:] = np.sum(np.maximum(np.float32(0.0), diff), axis=1)
+    prev: np.ndarray | None = None
+    for i, frame in _frames():
+        spec = np.fft.rfft(frame * win)
+        cur = np.log1p(np.float32(10.0) * np.abs(spec).astype(np.float32))
+        if prev is not None:
+            # Half-wave rectified spectral flux against the previous frame only
+            flux[i] = np.sum(np.maximum(np.float32(0.0), cur - prev))
+        prev = cur
 
     max_flux = float(np.max(flux)) if flux.size else 0.0
     if max_flux <= 1e-9:
@@ -352,15 +378,24 @@ def detect_audio_onsets(
     thresh = max(med + 1.4 * std, 0.12 * max_flux)
     min_gap_frames = max(1, int(round((min_gap_ms / 1000.0) * sr / hop)))
 
-    onsets: list[float] = []
+    picked: list[int] = []
     last_i = -min_gap_frames
     for i in range(1, n_frames - 1):
         if flux[i] >= thresh and flux[i] >= flux[i - 1] and flux[i] >= flux[i + 1]:
             if i - last_i >= min_gap_frames:
-                # Refine to exact local attack edge (first sample crossing 20% of local peak)
-                win_start = max(0, i * hop)
-                win_end = min(mono.size, win_start + win_size)
-                seg_abs = np.abs(mono[win_start:win_end])
+                picked.append(i)
+                last_i = i
+
+    # Second streaming pass: refine each pick to the exact local attack edge
+    # (first sample crossing 20% of the local peak).
+    onsets: list[float] = []
+    want = set(picked)
+    if want:
+        last_wanted = picked[-1]
+        for i, frame in _frames():
+            if i in want:
+                win_start = i * hop
+                seg_abs = np.abs(frame)
                 local_peak = float(np.max(seg_abs)) if seg_abs.size else 0.0
                 if local_peak > 1e-9:
                     hits = np.flatnonzero(seg_abs >= 0.2 * local_peak)
@@ -369,7 +404,8 @@ def detect_audio_onsets(
                 else:
                     t_sec = ((i * hop) + win_size * 0.5) / float(sr)
                 onsets.append(round(max(0.0, t_sec), 5))
-                last_i = i
+            if i >= last_wanted:
+                break
     return onsets
 
 

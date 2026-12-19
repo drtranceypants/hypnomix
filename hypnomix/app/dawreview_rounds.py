@@ -310,7 +310,7 @@ def classify_finding_tier(finding: dict[str, Any]) -> str:
 
 
 _CLAUSE_SPLIT_RE = re.compile(
-    r"[.;!?\n\u2014\u2013,-]+|\b(?:but|though|however|yet|while|and\s+(?:still|very|too|quite))\b",
+    r"[.;!?\n\u2014\u2013,-]+|\b(?:but|though|however|yet|while|and)\b",
     re.I,
 )
 _NEGATION_RE = re.compile(
@@ -349,6 +349,41 @@ def normalize_listener_result(res: Any) -> tuple[str, bool]:
     return notes, True
 
 
+def _ledger_lock(srv: Any, d: Any):
+    """The same lock the rest of the review code takes for ledger/decision writes."""
+    from contextlib import ExitStack
+    from hypnomix.core import atomic
+    stack = ExitStack()
+    lk = getattr(srv, "DEC_LOCK", None)
+    if lk is not None:
+        stack.enter_context(lk)
+    stack.enter_context(atomic.decisions_lock(d))
+    return stack
+
+
+def _read_fader_db(info: Any) -> float | None:
+    """Master fader dB from track info, or None when it isn't there (never guess 0 dB)."""
+    fader = info.get("fader") if isinstance(info, dict) else None
+    v = fader.get("db") if isinstance(fader, dict) else None
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)):
+        return float(v)
+    return None
+
+
+def _undo_master_trim(engine: Any, master_id: str, delta_db: float) -> bool:
+    """Undo a master trim relative to the fader's current level; skip if it can't be read."""
+    try:
+        from hypnomix.app import dawreview as DR
+        info = DR._tool(engine, "track_get_info", {"id": str(master_id)}) or {}
+        cur = _read_fader_db(info)
+        if cur is None:
+            return False
+        DR._tool(engine, "track_set_fader_db", {"id": str(master_id), "db": round(cur - float(delta_db), 2)})
+        return True
+    except Exception:
+        return False
+
+
 def parse_listener_flags(listener_notes: str | None) -> list[str]:
     """Extract actionable mix-critic flags from plain-English listening agent notes."""
     txt = str(listener_notes or "").lower()
@@ -376,7 +411,9 @@ def parse_listener_flags(listener_notes: str | None) -> list[str]:
                     if sp.start() < rel_start:
                         clause_offset = sp.end() if sp.end() <= rel_start else rel_start
                 local_clause = txt[win_start + clause_offset : m.start()]
-                if not _NEGATION_RE.search(local_clause):
+                # A negation only cancels a flag when it sits within ~3 words before it.
+                near = " ".join(local_clause.split()[-3:])
+                if not _NEGATION_RE.search(near):
                     matched_positive = True
                     break
             if matched_positive:
@@ -817,12 +854,17 @@ def _apply_all_iterative_locked(
 
     # Restore any previous master trim from the fix ledger so reruns never stack trims
     try:
-        prev_live = DR.load_live_applied(d)
-        prev_trim = prev_live.get("__master_trim__") if isinstance(prev_live, dict) else None
-        if isinstance(prev_trim, dict) and prev_trim.get("undo_ops"):
-            DR._exec_undo_ops(engine, prev_trim.get("undo_ops"), prev_live, exclude_fid="__master_trim__")
-            prev_live.pop("__master_trim__", None)
-            DR.save_live_applied(d, prev_live)
+        with _ledger_lock(srv, d):
+            prev_live = DR.load_live_applied(d)
+            prev_trim = prev_live.get("__master_trim__") if isinstance(prev_live, dict) else None
+            if isinstance(prev_trim, dict):
+                prev_id = prev_trim.get("master_id")
+                prev_delta = prev_trim.get("master_trim_delta_db")
+                if prev_id is not None and isinstance(prev_delta, (int, float)):
+                    _undo_master_trim(engine, str(prev_id), float(prev_delta))
+                # (old ledgers with absolute undo_ops are dropped, never replayed: they snapped to a stale level)
+                prev_live.pop("__master_trim__", None)
+                DR.save_live_applied(d, prev_live)
     except Exception:
         pass
 
@@ -892,6 +934,44 @@ def _apply_all_iterative_locked(
                     reverted_ids.append(fid)
         return dialed, reverted
 
+    master_trim_state: dict[str, Any] = {"id": None, "delta": 0.0}
+
+    def _abort_unmeasured(round_idx: int) -> dict[str, Any]:
+        """The render could not be measured: put the mix back the way this run found it."""
+        problems: list[str] = []
+        if all_applied:
+            try:
+                DR.undo_live(srv, {"dir": str(d), "ids": list(all_applied)})
+            except Exception as exc:
+                problems.append(f"undo failed: {exc}")
+        if master_trim_state["id"] and master_trim_state["delta"]:
+            if _undo_master_trim(engine, master_trim_state["id"], master_trim_state["delta"]):
+                try:
+                    with _ledger_lock(srv, d):
+                        led = DR.load_live_applied(d)
+                        if isinstance(led, dict) and led.pop("__master_trim__", None) is not None:
+                            DR.save_live_applied(d, led)
+                except Exception:
+                    pass
+            else:
+                problems.append("master trim could not be undone")
+        msg = "Couldn't measure the new render, so I put your mix back the way it was."
+        if problems:
+            msg = ("Couldn't measure the new render. I tried to put your mix back the way it was, "
+                   "but some changes may remain: " + "; ".join(problems) + ".")
+        return {
+            "ok": False,
+            "dir": str(d),
+            "measured_pass": False,
+            "release_ready": False,
+            "verdict": "unmeasured",
+            "unmeasured_round": round_idx,
+            "reverted_ids": list(all_applied),
+            "rounds": rounds_log,
+            "error": msg,
+            "summary": msg,
+        }
+
     # ── Round 1: Technical / Surgical Pass (conservative 80% strength) ──
     r1_strength = 80 if preserve_vibe else 95
     r1_ids = tier1_ids if tier1_ids else tier2_ids
@@ -900,6 +980,8 @@ def _apply_all_iterative_locked(
     r1_meas = meas(engine, start_sec, end_sec)
     r1_notes, r1_heard = normalize_listener_result(listener_fn(r1_meas, 1) if listener_fn else None)
     r1_eval = evaluate_round_metrics(before_raw, r1_meas, genre=genre, listener_notes=r1_notes)
+    if r1_eval["verdict"] == "unmeasured":
+        return _abort_unmeasured(1)
     r1_dialed, r1_reverted = [], []
     if not r1_eval["measured_pass"] and r1_eval["dial_back_categories"]:
         r1_dialed, r1_reverted = _dial_back_categories(r1_eval["dial_back_categories"], 1)
@@ -932,6 +1014,8 @@ def _apply_all_iterative_locked(
             r2_meas = meas(engine, start_sec, end_sec)
             r2_notes, r2_heard = normalize_listener_result(listener_fn(r2_meas, 2) if listener_fn else None)
             r2_eval = evaluate_round_metrics(before_raw, r2_meas, genre=genre, listener_notes=r2_notes)
+            if r2_eval["verdict"] == "unmeasured":
+                return _abort_unmeasured(2)
             r2_dialed, r2_reverted = [], []
             if not r2_eval["measured_pass"] and r2_eval["dial_back_categories"]:
                 r2_dialed, r2_reverted = _dial_back_categories(r2_eval["dial_back_categories"], 2)
@@ -956,6 +1040,7 @@ def _apply_all_iterative_locked(
     # ── Round 3: Final Measured Check & Master Headroom Guard ──
     master_trim_db = 0.0
     master_trim_before_db: float | None = None
+    master_trim_note = ""
     if max_rounds >= 3:
         last_m_unwrapped, _ = _unwrap_metrics(last_meas)
         tp_now = last_m_unwrapped.get("true_peak_dbtp")
@@ -989,40 +1074,51 @@ def _apply_all_iterative_locked(
                     master = next((t for t in tracks if str(t.get("name", "")).lower() == "master"), None)
                     if master:
                         m_info = DR._tool(engine, "track_get_info", {"id": str(master["id"])}) or {}
-                        cur_db = float((m_info.get("fader") or {}).get("db") or 0.0)
-                        new_db = max(-12.0, round(cur_db + trim_needed, 2))
-                        DR._tool(engine, "track_set_fader_db", {"id": str(master["id"]), "db": new_db})
-                        master_trim_db = round(new_db - cur_db, 2)
-                        if master_trim_db != 0.0:
-                            master_trim_before_db = cur_db
-                            try:
-                                ledger = DR.load_live_applied(d)
-                                if not isinstance(ledger, dict):
-                                    ledger = {}
-                                ledger["__master_trim__"] = {
-                                    "strength": 100,
-                                    "applied_at": time.time(),
-                                    "summary": f"Master fader trim {master_trim_db:+.2f} dB (from {cur_db:+.2f} dB)",
-                                    "master_trim_before_db": cur_db,
-                                    "undo_ops": [{
-                                        "tool": "track_set_fader_db",
-                                        "arguments": {"id": str(master["id"]), "db": cur_db},
-                                    }],
-                                }
-                                DR.save_live_applied(d, ledger)
-                            except Exception:
-                                pass
+                        cur_db = _read_fader_db(m_info)
+                        if cur_db is None:
+                            master_trim_note = "Master trim skipped: couldn't read the master fader level."
+                        else:
+                            new_db = max(-12.0, round(cur_db + trim_needed, 2))
+                            DR._tool(engine, "track_set_fader_db", {"id": str(master["id"]), "db": new_db})
+                            master_trim_db = round(new_db - cur_db, 2)
+                            if master_trim_db != 0.0:
+                                master_trim_before_db = cur_db
+                                master_trim_state["id"] = str(master["id"])
+                                master_trim_state["delta"] = master_trim_db
+                                try:
+                                    # Delta ledger: undo applies -delta to whatever the fader is now,
+                                    # so a move the user made later is never overwritten. No absolute
+                                    # undo_ops are stored on purpose.
+                                    with _ledger_lock(srv, d):
+                                        ledger = DR.load_live_applied(d)
+                                        if not isinstance(ledger, dict):
+                                            ledger = {}
+                                        ledger["__master_trim__"] = {
+                                            "strength": 100,
+                                            "applied_at": time.time(),
+                                            "summary": f"Master fader trim {master_trim_db:+.2f} dB (from {cur_db:+.2f} dB)",
+                                            "master_trim_before_db": cur_db,
+                                            "master_trim_delta_db": master_trim_db,
+                                            "master_id": str(master["id"]),
+                                        }
+                                        DR.save_live_applied(d, ledger)
+                                except Exception:
+                                    pass
                 except Exception:
                     pass
             r3_meas = meas(engine, start_sec, end_sec)
             r3_notes, r3_heard = normalize_listener_result(listener_fn(r3_meas, 3) if listener_fn else None)
             r3_eval = evaluate_round_metrics(before_raw, r3_meas, genre=genre, listener_notes=r3_notes)
+            if r3_eval["verdict"] == "unmeasured":
+                return _abort_unmeasured(3)
             if not r3_eval["measured_pass"] and r3_eval["dial_back_categories"]:
                 r3_dialed, r3_reverted = _dial_back_categories(r3_eval["dial_back_categories"], 3)
                 r3_meas = meas(engine, start_sec, end_sec)
                 # The dialled-back render is new audio: ask the listener again; stale notes never count.
                 r3_notes, r3_heard = normalize_listener_result(listener_fn(r3_meas, 3) if listener_fn else None)
                 r3_eval = evaluate_round_metrics(before_raw, r3_meas, genre=genre, listener_notes=r3_notes)
+                if r3_eval["verdict"] == "unmeasured":
+                    return _abort_unmeasured(3)
             else:
                 r3_dialed, r3_reverted = [], []
             rounds_log.append({
@@ -1074,6 +1170,8 @@ def _apply_all_iterative_locked(
         parts.append(f"{len(dialed_back_ids)} dialed back to protect vibe")
     if reverted_ids:
         parts.append(f"{len(reverted_ids)} auto-reverted")
+    if master_trim_note:
+        parts.append(master_trim_note)
     if master_trim_db:
         parts.append(f"Master trimmed {master_trim_db:+.1f} dB for -1.0 dBTP ceiling")
 
