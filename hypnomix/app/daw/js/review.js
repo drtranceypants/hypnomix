@@ -1688,10 +1688,18 @@
               max_rounds: rounds,
               preserve_vibe: true,
             });
-            if (r && r.ok) R.lastIterative = r;
-            if (r && r.summary) iterativeSummary = r.summary;
-            if (r && r.applied_ids) appliedLiveN = r.applied_ids.length;
-          } catch (_) {
+            if (r && r.ok) {
+              R.lastIterative = r;
+              if (r.summary) iterativeSummary = r.summary;
+              appliedLiveN = (r.applied && r.applied.length) || (r.applied_ids && r.applied_ids.length) || 0;
+            } else if (r && r.ok === false) {
+              throw new Error(r.error || 'Could not apply multi-round review');
+            }
+          } catch (iterErr) {
+            const st = iterErr && iterErr.status;
+            const msg = String((iterErr && iterErr.message) || '');
+            const isUnsupported = st === 404 || st === 405 || st === 501 || /\b(404|not found|unsupported|no route)\b/i.test(msg);
+            if (!isUnsupported) throw iterErr;
             r = null;
           }
         }

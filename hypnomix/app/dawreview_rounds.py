@@ -18,24 +18,33 @@ production pipeline that respects the artist's genre, dynamics, and mix intent:
 from __future__ import annotations
 
 import math
+import re
+import threading
 import time
 from typing import Any, Callable
+
+
+_APPLY_ITERATIVE_LOCK = threading.Lock()
 
 
 # Genre-aware dynamic floors (minimum healthy crest factor in dB before flagging
 # over-compression) and warmth protection tolerances.
 GENRE_PROFILES: dict[str, dict[str, float]] = {
-    "acoustic": {"min_crest_db": 9.0, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.0, "target_tp_dbtp": -1.0},
-    "folk":     {"min_crest_db": 9.0, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.0, "target_tp_dbtp": -1.0},
-    "indie":    {"min_crest_db": 8.0, "max_crest_drop_db": 3.0, "max_lowmid_drop_db": 2.3, "target_tp_dbtp": -1.0},
-    "jazz":     {"min_crest_db": 10.0, "max_crest_drop_db": 2.0, "max_lowmid_drop_db": 2.0, "target_tp_dbtp": -1.0},
-    "rock":     {"min_crest_db": 7.0, "max_crest_drop_db": 3.0, "max_lowmid_drop_db": 2.5, "target_tp_dbtp": -1.0},
-    "pop":      {"min_crest_db": 6.5, "max_crest_drop_db": 3.2, "max_lowmid_drop_db": 2.5, "target_tp_dbtp": -1.0},
-    "hiphop":   {"min_crest_db": 6.0, "max_crest_drop_db": 3.5, "max_lowmid_drop_db": 2.2, "target_tp_dbtp": -1.0},
-    "rnb":      {"min_crest_db": 6.8, "max_crest_drop_db": 3.0, "max_lowmid_drop_db": 2.2, "target_tp_dbtp": -1.0},
-    "edm":      {"min_crest_db": 5.5, "max_crest_drop_db": 3.5, "max_lowmid_drop_db": 2.8, "target_tp_dbtp": -1.0},
-    "country":  {"min_crest_db": 8.0, "max_crest_drop_db": 2.8, "max_lowmid_drop_db": 2.2, "target_tp_dbtp": -1.0},
-    "default":  {"min_crest_db": 7.0, "max_crest_drop_db": 3.0, "max_lowmid_drop_db": 2.4, "target_tp_dbtp": -1.0},
+    "indie_folk": {"min_crest_db": 8.5, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.1, "target_tp_dbtp": -1.0},
+    "acoustic":   {"min_crest_db": 9.0, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.0, "target_tp_dbtp": -1.0},
+    "folk":       {"min_crest_db": 9.0, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.0, "target_tp_dbtp": -1.0},
+    "indie":      {"min_crest_db": 8.0, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.3, "target_tp_dbtp": -1.0},
+    "jazz":       {"min_crest_db": 10.0, "max_crest_drop_db": 2.0, "max_lowmid_drop_db": 2.0, "target_tp_dbtp": -1.0},
+    "rock":       {"min_crest_db": 7.0, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.5, "target_tp_dbtp": -1.0},
+    "pop":        {"min_crest_db": 6.5, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.5, "target_tp_dbtp": -1.0},
+    "hiphop":     {"min_crest_db": 6.0, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.2, "target_tp_dbtp": -1.0},
+    "rnb":        {"min_crest_db": 6.8, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.2, "target_tp_dbtp": -1.0},
+    "house":      {"min_crest_db": 5.5, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.6, "target_tp_dbtp": -1.0},
+    "techno":     {"min_crest_db": 5.2, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.8, "target_tp_dbtp": -1.0},
+    "trance":     {"min_crest_db": 5.5, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.6, "target_tp_dbtp": -1.0},
+    "edm":        {"min_crest_db": 5.5, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.8, "target_tp_dbtp": -1.0},
+    "country":    {"min_crest_db": 8.0, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.2, "target_tp_dbtp": -1.0},
+    "default":    {"min_crest_db": 7.0, "max_crest_drop_db": 2.5, "max_lowmid_drop_db": 2.4, "target_tp_dbtp": -1.0},
 }
 
 _BAND_RANGES: tuple[tuple[str, float, float], ...] = (
@@ -49,9 +58,17 @@ _BAND_RANGES: tuple[tuple[str, float, float], ...] = (
 
 
 def resolve_genre_profile(genre: str | None) -> tuple[str, dict[str, float]]:
-    g = str(genre or "").strip().lower().replace("-", "").replace(" ", "")
+    raw = str(genre or "").strip().lower()
+    g_us = raw.replace("&", "").replace("-", "_").replace(" ", "_")
+    g_us = re.sub(r"_+", "_", g_us).strip("_")
+    g_compact = g_us.replace("_", "")
     for key in GENRE_PROFILES:
-        if key != "default" and (key == g or key in g):
+        if key == "default":
+            continue
+        if key == g_us or key.replace("_", "") == g_compact:
+            return key, dict(GENRE_PROFILES[key])
+    for key in sorted((k for k in GENRE_PROFILES if k != "default"), key=len, reverse=True):
+        if key in g_us or key.replace("_", "") in g_compact:
             return key, dict(GENRE_PROFILES[key])
     return "default", dict(GENRE_PROFILES["default"])
 
@@ -91,25 +108,148 @@ def detect_genre_from_metrics(
     return "pop", f"balanced modern dynamics (crest {crest_f:.1f} dB)"
 
 
-def pick_smart_excerpt_window(engine: Any, default_len: float = 15.0) -> tuple[float, float]:
-    """Pick a fast, representative 15s window inside the active song (never silent Bar 1)."""
+def pick_smart_excerpt_window(engine: Any, default_len: float = 20.0) -> tuple[float, float]:
+    """Pick a representative excerpt window: active loop (>=8s), offset playhead, or 20s body around 35%."""
     from hypnomix.app import dawreview as DR
     try:
         sinfo = DR._tool(engine, "session_get_info") or {}
+        if not isinstance(sinfo, dict):
+            sinfo = {}
         sr = int(sinfo.get("sampleRate") or 48000)
+        if sr <= 0:
+            sr = 48000
+
+        def _fnum(v: Any) -> float | None:
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)):
+                return float(v)
+            return None
+
+        # 1. Active loop range >= 8s -> [loopStart, min(loopEnd, loopStart + 25.0)]
+        loop_obj = sinfo.get("loop") if isinstance(sinfo.get("loop"), dict) else {}
+        loop_enabled = sinfo.get("loopEnabled") if "loopEnabled" in sinfo else loop_obj.get("enabled")
+        ls = _fnum(sinfo.get("loopStart"))
+        le = _fnum(sinfo.get("loopEnd"))
+        if ls is None or le is None:
+            ls_samp = _fnum(sinfo.get("loopStartSample") or loop_obj.get("startSample"))
+            le_samp = _fnum(sinfo.get("loopEndSample") or loop_obj.get("endSample"))
+            if ls_samp is not None and le_samp is not None:
+                ls, le = ls_samp / float(sr), le_samp / float(sr)
+        if (ls is None or le is None) and loop_obj:
+            ls = _fnum(loop_obj.get("startSec") if "startSec" in loop_obj else loop_obj.get("start"))
+            le = _fnum(loop_obj.get("endSec") if "endSec" in loop_obj else loop_obj.get("end"))
+
+        markers_raw: list[dict[str, Any]] | None = None
+        if (ls is None or le is None) and loop_enabled is not False:
+            try:
+                ml = DR._tool(engine, "markers_list")
+                if isinstance(ml, dict):
+                    markers_raw = [m for m in (ml.get("markers") or []) if isinstance(m, dict)]
+                elif isinstance(ml, list):
+                    markers_raw = [m for m in ml if isinstance(m, dict)]
+            except Exception:
+                markers_raw = []
+            for mk in markers_raw or ():
+                if mk.get("isAutoLoop") or "IsAutoLoop" in str(mk.get("flags") or ""):
+                    ms = _fnum(mk.get("startSample"))
+                    me = _fnum(mk.get("endSample"))
+                    if ms is not None and me is not None:
+                        ls, le = ms / float(sr), me / float(sr)
+                        break
+
+        if loop_enabled is not False and ls is not None and le is not None and ls >= 0.0 and (le - ls) >= 8.0:
+            return round(ls, 2), round(min(le, ls + 25.0), 2)
+
+        # 2. Session duration (from session_get_info or markers_list)
+        sess_start = 0.0
+        dur_s = _fnum(
+            sinfo.get("duration_sec")
+            or sinfo.get("durationSec")
+            or sinfo.get("sessionDurationSec")
+            or sinfo.get("duration")
+        )
+        if dur_s is None:
+            es = _fnum(sinfo.get("endSample") or sinfo.get("sessionEndSample") or sinfo.get("lengthSamples"))
+            ss = _fnum(sinfo.get("startSample") or sinfo.get("sessionStartSample")) or 0.0
+            if es is not None and es > ss:
+                sess_start = max(0.0, ss / float(sr))
+                dur_s = (es - ss) / float(sr)
+        if dur_s is None:
+            if markers_raw is None:
+                try:
+                    ml = DR._tool(engine, "markers_list")
+                    if isinstance(ml, dict):
+                        markers_raw = [m for m in (ml.get("markers") or []) if isinstance(m, dict)]
+                    elif isinstance(ml, list):
+                        markers_raw = [m for m in ml if isinstance(m, dict)]
+                except Exception:
+                    markers_raw = []
+            for mk in markers_raw or ():
+                if mk.get("isSessionRange") or "IsSessionRange" in str(mk.get("flags") or "") or str(mk.get("name") or "").lower() == "session":
+                    ms = _fnum(mk.get("startSample")) or 0.0
+                    me = _fnum(mk.get("endSample"))
+                    if me is not None and me > ms:
+                        sess_start = max(0.0, ms / float(sr))
+                        dur_s = (me - ms) / float(sr)
+                        break
+
         tr = sinfo.get("transport") or {}
         pos_s = float(tr.get("sample") or 0) / float(sr)
-        if pos_s >= 10.0:
+        if pos_s >= 10.0 and (dur_s is None or pos_s < sess_start + dur_s):
             # Playhead is already positioned inside the song (e.g., Bar 1113 on offset sessions)
-            return round(pos_s, 2), round(pos_s + default_len, 2)
+            return round(pos_s, 2), round(pos_s + float(default_len), 2)
+
+        if dur_s is not None and dur_s > 0.0:
+            if dur_s < 25.0:
+                win_len = min(dur_s, float(default_len))
+                return round(sess_start, 2), round(sess_start + win_len, 2)
+            win_len = 20.0 if default_len == 20.0 else float(default_len)
+            target_s = sess_start + 0.35 * dur_s
+            if target_s + win_len > sess_start + dur_s:
+                target_s = max(sess_start, sess_start + dur_s - win_len)
+            if sess_start == 0.0 and dur_s >= 35.0 and target_s < 15.0:
+                target_s = min(15.0, dur_s - win_len)
+            return round(target_s, 2), round(min(sess_start + dur_s, target_s + win_len), 2)
     except Exception:
         pass
     return 0.0, float(default_len)
 
 
+def _unwrap_metrics(payload: Any) -> tuple[dict[str, Any], bool]:
+    if not isinstance(payload, dict):
+        return {}, False
+    if payload.get("ok") is False or payload.get("error"):
+        return {}, False
+    m = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else payload
+    if not isinstance(m, dict):
+        return {}, False
+    return m, True
+
+
 def band_energies_6(metrics: dict[str, Any]) -> dict[str, float]:
-    """Collapse a 32-band ``render_and_measure`` spectrum into 6 mixing bands (dB)."""
-    spec = metrics.get("spectrum") or metrics.get("spectral_bands") or []
+    """Collapse a ``render_and_measure`` spectrum (32-band list or 6-band dict) into 6 mixing bands (dB)."""
+    m, ok = _unwrap_metrics(metrics)
+    if not ok:
+        return {}
+    spec = m.get("spectral_balance") or m.get("spectrum") or m.get("spectral_bands")
+    if isinstance(spec, dict) and spec:
+        aliases = {
+            "sub": "sub",
+            "low": "low",
+            "low_mid": "low_mid",
+            "low-mid": "low_mid",
+            "lowmid": "low_mid",
+            "mid": "mid",
+            "presence": "presence",
+            "high_mid": "presence",
+            "air": "air",
+            "high": "air",
+        }
+        out: dict[str, float] = {}
+        for k, v in spec.items():
+            canon = aliases.get(str(k or "").strip().lower())
+            if canon and isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)):
+                out[canon] = round(float(v), 2)
+        return out
     if not isinstance(spec, list) or not spec:
         return {}
     buckets: dict[str, list[float]] = {name: [] for name, _, _ in _BAND_RANGES}
@@ -169,6 +309,15 @@ def classify_finding_tier(finding: dict[str, Any]) -> str:
     return "musical"
 
 
+_CLAUSE_SPLIT_RE = re.compile(r"[.;!?\n\u2014\u2013,-]+|\b(?:but|though|however|yet|while)\b", re.I)
+_NEGATION_RE = re.compile(
+    r"\b(?:not|no|no longer|never|without|zero|free of|free from|isn't|isnt|aren't|arent|"
+    r"wasn't|wasnt|weren't|werent|don't|dont|doesn't|doesnt|didn't|didnt|neither|nor|"
+    r"hardly|barely|cleared|removed|fixed|eliminated|resolved)\b",
+    re.I,
+)
+
+
 def parse_listener_flags(listener_notes: str | None) -> list[str]:
     """Extract actionable mix-critic flags from plain-English listening agent notes."""
     txt = str(listener_notes or "").lower()
@@ -180,13 +329,28 @@ def parse_listener_flags(listener_notes: str | None) -> list[str]:
         ("over_compressed", ("over-compressed", "overcompressed", "squashed", "pumping", "lifeless", "crushed dynamics", "too compressed")),
         ("harsh_presence", ("harsh", "brittle", "piercing", "sibilant", "too bright", "fatiguing")),
         ("vocal_buried", ("vocal buried", "vocals too quiet", "lost the vocal", "vocals sit too low", "hard to hear the vocal")),
-        ("muddy_lowmid", ("muddy", "boxy", "boomy", "buildup in the low")),
+        ("muddy_lowmid", ("muddy", "boxy", "boomy", "buildup in the low", "mud buildup")),
         ("over_processed", ("over-processed", "overprocessed", "unnatural", "artificial", "lost the vibe", "fought the mix")),
     )
     for flag, phrases in checks:
-        if any(p in txt for p in phrases):
+        matched_positive = False
+        for p in phrases:
+            pat = re.compile(r"(?<!\w)" + re.escape(p) + r"(?!\w)")
+            for m in pat.finditer(txt):
+                prefix = txt[max(0, m.start() - 64):m.start()]
+                parts = _CLAUSE_SPLIT_RE.split(prefix)
+                local_clause = parts[-1] if parts else prefix
+                if not _NEGATION_RE.search(local_clause):
+                    matched_positive = True
+                    break
+            if matched_positive:
+                break
+        if matched_positive:
             flags.append(flag)
     return flags
+
+
+_parse_listener_flags = parse_listener_flags
 
 
 def evaluate_round_metrics(
@@ -203,9 +367,8 @@ def evaluate_round_metrics(
     compatibility, and any natural-language listener critic flags.
     """
     genre_key, prof = resolve_genre_profile(genre)
-    regressions: list[dict[str, Any]] = []
-    improvements: list[str] = []
-    dial_back_categories: list[str] = []
+    before_m, before_ok = _unwrap_metrics(before)
+    after_m, after_ok = _unwrap_metrics(after)
 
     def _f(d: dict[str, Any], *keys: str, default: float | None = None) -> float | None:
         for k in keys:
@@ -214,38 +377,59 @@ def evaluate_round_metrics(
                 return float(v)
         return default
 
-    tp_b = _f(before, "true_peak_dbtp", "true_peak")
-    tp_a = _f(after, "true_peak_dbtp", "true_peak")
-    crest_b = _f(before, "crest_factor_db", "crest_db")
-    crest_a = _f(after, "crest_factor_db", "crest_db")
-    corr_b = _f(before, "stereo_correlation", "phase_correlation")
-    corr_a = _f(after, "stereo_correlation", "phase_correlation")
-    lufs_b = _f(before, "integrated_lufs", "lufs")
-    lufs_a = _f(after, "integrated_lufs", "lufs")
+    tp_b = _f(before_m, "true_peak_dbtp", "true_peak")
+    tp_a = _f(after_m, "true_peak_dbtp", "true_peak")
+    crest_b = _f(before_m, "crest_factor_db", "crest_db")
+    crest_a = _f(after_m, "crest_factor_db", "crest_db")
+    corr_b = _f(before_m, "stereo_correlation", "phase_correlation")
+    corr_a = _f(after_m, "stereo_correlation", "phase_correlation")
+    lufs_b = _f(before_m, "integrated_lufs", "lufs")
+    lufs_a = _f(after_m, "integrated_lufs", "lufs")
 
-    bands_b = band_energies_6(before)
-    bands_a = band_energies_6(after)
+    bands_b = band_energies_6(before_m)
+    bands_a = band_energies_6(after_m)
+
+    if not after_ok or (before and not before_ok) or lufs_a is None or tp_a is None:
+        return {
+            "verdict": "unmeasured",
+            "release_ready": False,
+            "score": 0.0,
+            "issue": "could_not_measure",
+            "genre": genre_key,
+            "regressions": [{
+                "code": "could_not_measure",
+                "detail": "Could not measure audio metrics (missing LUFS or true peak)",
+                "severity": "high",
+            }],
+            "improvements": [],
+            "dial_back_categories": [],
+            "bands_before": bands_b,
+            "bands_after": bands_a,
+        }
+
+    regressions: list[dict[str, Any]] = []
+    improvements: list[str] = []
+    dial_back_categories: list[str] = []
 
     score = 84.0
 
-    # 1. True Peak headroom check
-    if tp_a is not None:
-        if tp_a > -0.8:
-            regressions.append({
-                "code": "true_peak_hot",
-                "detail": f"True peak is hot at {tp_a:+.2f} dBTP (target <= {prof['target_tp_dbtp']:+.1f} dBTP)",
-                "severity": "high",
-            })
-            dial_back_categories.extend(["mixer", "dynamics"])
-            score -= 22.0
-        elif tp_b is not None and tp_b > -1.0 and tp_a <= -1.0:
-            improvements.append(f"True peak tamed from {tp_b:+.2f} to {tp_a:+.2f} dBTP")
-            score += 6.0
+    # 1. True Peak headroom check (flag if > -0.8 dBTP AND worsened vs before, or no before)
+    if tp_a > -0.8 and (tp_b is None or tp_a > tp_b):
+        regressions.append({
+            "code": "true_peak_hot",
+            "detail": f"True peak is hot at {tp_a:+.2f} dBTP (target <= {prof['target_tp_dbtp']:+.1f} dBTP)",
+            "severity": "high",
+        })
+        dial_back_categories.extend(["mixer", "dynamics"])
+        score -= 22.0
+    elif tp_b is not None and tp_b > -1.0 and tp_a <= -1.0:
+        improvements.append(f"True peak tamed from {tp_b:+.2f} to {tp_a:+.2f} dBTP")
+        score += 6.0
 
     # 2. Dynamic range / over-compression check (preserves artist feel)
     if crest_b is not None and crest_a is not None:
         crest_drop = crest_b - crest_a
-        if crest_drop > prof["max_crest_drop_db"] or (crest_a < prof["min_crest_db"] and crest_drop > 1.2):
+        if crest_drop > 2.5 or crest_drop > prof["max_crest_drop_db"] or (crest_a < prof["min_crest_db"] and crest_drop > 1.2):
             regressions.append({
                 "code": "over_compressed",
                 "detail": f"Dynamics compressed too hard (crest {crest_b:.1f} -> {crest_a:.1f} dB, drop {crest_drop:.1f} dB)",
@@ -257,7 +441,23 @@ def evaluate_round_metrics(
             improvements.append(f"Natural dynamics preserved (crest {crest_a:.1f} dB)")
             score += 3.0
 
-    # 3. Spectral warmth & harshness relative to midrange
+    # 3. Spectral warmth, harshness & relative per-band shift (> 3.5 dB)
+    if bands_b and bands_a:
+        shifted_bands = [
+            (bname, bands_a[bname] - bands_b[bname])
+            for bname in bands_b
+            if bname in bands_a and abs(bands_a[bname] - bands_b[bname]) > 3.5
+        ]
+        if shifted_bands:
+            worst_band, worst_delta = max(shifted_bands, key=lambda x: abs(x[1]))
+            regressions.append({
+                "code": "spectral_shift",
+                "detail": f"Spectral balance '{worst_band}' shifted {worst_delta:+.1f} dB (> 3.5 dB limit)",
+                "severity": "high" if abs(worst_delta) > 4.5 else "medium",
+            })
+            dial_back_categories.append("eq")
+            score -= 14.0
+
     if bands_b and bands_a and "mid" in bands_b and "mid" in bands_a:
         low_warm_b = ((bands_b.get("low", bands_b["mid"]) + bands_b.get("low_mid", bands_b["mid"])) / 2.0) - bands_b["mid"]
         low_warm_a = ((bands_a.get("low", bands_a["mid"]) + bands_a.get("low_mid", bands_a["mid"])) / 2.0) - bands_a["mid"]
@@ -285,7 +485,7 @@ def evaluate_round_metrics(
 
     # 4. Stereo / mono phase check
     if corr_a is not None:
-        if corr_a < 0.15 or (corr_b is not None and (corr_b - corr_a) > 0.18):
+        if corr_a < 0.15 or (corr_b is not None and (corr_b - corr_a) > 0.15):
             regressions.append({
                 "code": "phase_risk",
                 "detail": f"Stereo correlation dropped to {corr_a:+.2f} (mono compatibility risk)",
@@ -327,6 +527,10 @@ def evaluate_round_metrics(
             regressions.append({"code": flag, "detail": "Listening critic flagged buried vocals", "severity": "medium"})
             dial_back_categories.append("vocal_ride")
             score -= 10.0
+        elif flag == "muddy_lowmid":
+            regressions.append({"code": flag, "detail": "Listening critic flagged muddy / boxy low-mid buildup", "severity": "medium"})
+            dial_back_categories.extend(["eq", "mixer"])
+            score -= 10.0
         elif flag == "over_processed":
             regressions.append({"code": flag, "detail": "Listening critic flagged over-processing vs artist vibe", "severity": "high"})
             dial_back_categories.extend(["eq", "dynamics"])
@@ -356,15 +560,17 @@ def evaluate_round_metrics(
 
 
 def _compact_metrics(m: dict[str, Any]) -> dict[str, Any]:
+    raw, ok = _unwrap_metrics(m)
+    src = raw if ok else (m if isinstance(m, dict) else {})
     out = {}
     for k in (
         "integrated_lufs", "short_term_max_lufs", "true_peak_dbtp",
         "sample_peak_dbfs", "crest_factor_db", "stereo_correlation",
         "dc_offset_dbfs", "duration_sec",
     ):
-        if k in m and m[k] is not None:
-            out[k] = round(float(m[k]), 2) if isinstance(m[k], (int, float)) else m[k]
-    bands = band_energies_6(m)
+        if k in src and src[k] is not None:
+            out[k] = round(float(src[k]), 2) if isinstance(src[k], (int, float)) else src[k]
+    bands = band_energies_6(src)
     if bands:
         out["bands_db"] = bands
     return out
@@ -376,9 +582,9 @@ def _default_measure(engine: Any, start_sec: float, end_sec: float) -> dict[str,
         {"start_sec": start_sec, "end_sec": end_sec},
         engine=engine,
     )
-    if code != 200 or not isinstance(res, dict) or res.get("error"):
+    if code != 200 or not isinstance(res, dict) or res.get("error") or res.get("ok") is False:
         raise RuntimeError(str((res or {}).get("error") or f"render_and_measure failed ({code})"))
-    return res
+    return res.get("metrics") if isinstance(res.get("metrics"), dict) else res
 
 
 def apply_all_iterative(
@@ -395,6 +601,27 @@ def apply_all_iterative(
     release-ready verification & headroom protection), preserving the artist's
     mix intent and guaranteeing an undoable before/after snapshot.
     """
+    if not _APPLY_ITERATIVE_LOCK.acquire(blocking=False):
+        return {
+            "ok": False,
+            "already_running": True,
+            "error": "A review apply pass is already running",
+        }
+    try:
+        return _apply_all_iterative_locked(
+            srv, body, measure_fn=measure_fn, listener_fn=listener_fn
+        )
+    finally:
+        _APPLY_ITERATIVE_LOCK.release()
+
+
+def _apply_all_iterative_locked(
+    srv: Any,
+    body: dict[str, Any],
+    *,
+    measure_fn: Callable[[Any, float, float], dict[str, Any]] | None = None,
+    listener_fn: Callable[[dict[str, Any], int], str | None] | None = None,
+) -> dict[str, Any]:
     from hypnomix.app import dawreview as DR
     from hypnomix.workflow import review as R
 
@@ -418,9 +645,9 @@ def apply_all_iterative(
     end_sec = float(body.get("end_sec") or 0.0)
     if end_sec <= start_sec:
         if start_sec > 0.0:
-            end_sec = start_sec + 15.0
+            end_sec = start_sec + 20.0
         else:
-            start_sec, end_sec = pick_smart_excerpt_window(engine, default_len=15.0)
+            start_sec, end_sec = pick_smart_excerpt_window(engine, default_len=20.0)
 
     genre = str(body.get("genre") or "").strip()
     if not genre:
@@ -455,15 +682,37 @@ def apply_all_iterative(
             "dir": str(d),
             "release_ready": True,
             "rounds": [],
+            "applied": [],
             "applied_ids": [],
             "dialed_back_ids": [],
             "reverted_ids": [],
             "summary": "No open automatic fixes to apply (pitch/timing fixes stay manual in Tune & Align).",
         }
 
-    # 0. Pre-flight safety snapshot
+    # 0. Pre-flight safety snapshot (abort before mutating tracks if it fails)
     try:
-        DR._tool(engine, "session_quick_snapshot", {"switchToSnapshot": False})
+        snap_res = DR._tool(engine, "session_quick_snapshot", {"switchToSnapshot": False})
+    except Exception as exc:
+        return {
+            "ok": False,
+            "dir": str(d),
+            "error": f"Pre-flight safety snapshot failed: {exc}",
+        }
+    if isinstance(snap_res, dict) and (snap_res.get("ok") is False or snap_res.get("error")):
+        return {
+            "ok": False,
+            "dir": str(d),
+            "error": f"Pre-flight safety snapshot failed: {snap_res.get('error') or 'snapshot failed'}",
+        }
+
+    # Restore any previous master trim from the fix ledger so reruns never stack trims
+    try:
+        prev_live = DR.load_live_applied(d)
+        prev_trim = prev_live.get("__master_trim__") if isinstance(prev_live, dict) else None
+        if isinstance(prev_trim, dict) and prev_trim.get("undo_ops"):
+            DR._exec_undo_ops(engine, prev_trim.get("undo_ops"), prev_live, exclude_fid="__master_trim__")
+            prev_live.pop("__master_trim__", None)
+            DR.save_live_applied(d, prev_live)
     except Exception:
         pass
 
@@ -485,6 +734,7 @@ def apply_all_iterative(
 
     rounds_log: list[dict[str, Any]] = []
     all_applied: list[str] = []
+    applied_rows_by_id: dict[str, dict[str, Any]] = {}
     dialed_back_ids: list[str] = []
     reverted_ids: list[str] = []
     applied_strengths: dict[str, int] = {}
@@ -498,6 +748,7 @@ def apply_all_iterative(
             if fid:
                 if fid not in all_applied:
                     all_applied.append(fid)
+                applied_rows_by_id[fid] = dict(row)
                 applied_strengths[fid] = int(round(float(row.get("strength") or strength_pct)))
         return res
 
@@ -512,9 +763,11 @@ def apply_all_iterative(
         for fid in affected:
             cur_s = applied_strengths.get(fid, 80)
             if cur_s > 50 and round_idx < max_rounds:
-                new_s = max(35, int(round(cur_s * 0.5)))
+                new_s = max(45, int(round(cur_s * 0.5)))
                 DR.apply_live(srv, {"dir": str(d), "ids": [fid], "strength": new_s})
                 applied_strengths[fid] = new_s
+                if fid in applied_rows_by_id:
+                    applied_rows_by_id[fid]["strength"] = new_s
                 dialed.append(fid)
                 if fid not in dialed_back_ids:
                     dialed_back_ids.append(fid)
@@ -522,6 +775,7 @@ def apply_all_iterative(
                 DR.undo_live(srv, {"dir": str(d), "ids": [fid]})
                 if fid in all_applied:
                     all_applied.remove(fid)
+                applied_rows_by_id.pop(fid, None)
                 applied_strengths.pop(fid, None)
                 reverted.append(fid)
                 if fid not in reverted_ids:
@@ -589,8 +843,12 @@ def apply_all_iterative(
 
     # ── Round 3: Release-Ready Verification Gate & Master Headroom Guard ──
     master_trim_db = 0.0
+    master_trim_before_db: float | None = None
     if max_rounds >= 3:
-        tp_now = last_meas.get("true_peak_dbtp")
+        last_m_unwrapped, _ = _unwrap_metrics(last_meas)
+        tp_now = last_m_unwrapped.get("true_peak_dbtp")
+        if tp_now is None:
+            tp_now = last_m_unwrapped.get("true_peak")
         need_trim = isinstance(tp_now, (int, float)) and tp_now > -1.0
         # Fast-path: if Round 2 already converged release-ready with safe True Peak & no pending dial-backs, skip redundant bounce
         r2_had_adjustments = bool(rounds_log and (rounds_log[-1].get("dialed_back_ids") or rounds_log[-1].get("reverted_ids")))
@@ -622,6 +880,25 @@ def apply_all_iterative(
                         new_db = max(-12.0, round(cur_db + trim_needed, 2))
                         DR._tool(engine, "track_set_fader_db", {"id": str(master["id"]), "db": new_db})
                         master_trim_db = round(new_db - cur_db, 2)
+                        if master_trim_db != 0.0:
+                            master_trim_before_db = cur_db
+                            try:
+                                ledger = DR.load_live_applied(d)
+                                if not isinstance(ledger, dict):
+                                    ledger = {}
+                                ledger["__master_trim__"] = {
+                                    "strength": 100,
+                                    "applied_at": time.time(),
+                                    "summary": f"Master fader trim {master_trim_db:+.2f} dB (from {cur_db:+.2f} dB)",
+                                    "master_trim_before_db": cur_db,
+                                    "undo_ops": [{
+                                        "tool": "track_set_fader_db",
+                                        "arguments": {"id": str(master["id"]), "db": cur_db},
+                                    }],
+                                }
+                                DR.save_live_applied(d, ledger)
+                            except Exception:
+                                pass
                 except Exception:
                     pass
             r3_meas = meas(engine, start_sec, end_sec)
@@ -687,10 +964,12 @@ def apply_all_iterative(
         "before_metrics": before_compact,
         "after_metrics": after_compact,
         "rounds": rounds_log,
+        "applied": [applied_rows_by_id[fid] for fid in all_applied if fid in applied_rows_by_id],
         "applied_ids": all_applied,
         "dialed_back_ids": dialed_back_ids,
         "reverted_ids": reverted_ids,
         "master_trim_db": master_trim_db,
+        "master_trim_before_db": master_trim_before_db,
         "live_applied": DR.live_applied_summary(live_state),
         "decisions": dec_now,
         "summary": " · ".join(parts),

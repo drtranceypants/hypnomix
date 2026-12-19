@@ -2155,6 +2155,7 @@ def _apply_eq_cut_live(engine, tr, hz, db, q, frac, avail_tools):
     set_tool = "plugin_set_param" if ("plugin_set_param" in avail_tools and "plugin_set_parameter_by_index_value" not in avail_tools) else "plugin_set_parameter_by_index_value"
 
     band = None
+    reused_gain = 0.0
     for n in (1, 2, 3, 4):
         f_p = by_lbl.get(f"Frequency {n}")
         g_p = by_lbl.get(f"Gain {n}")
@@ -2164,6 +2165,7 @@ def _apply_eq_cut_live(engine, tr, hz, db, q, frac, avail_tools):
             gc = float(g_p.get("currentValue", 0))
             if gc < -0.5 and fc > 0 and abs(math.log2(fc / hz)) < 0.35:
                 band = n
+                reused_gain = gc
                 break
     if band is None:
         for n in (1, 2, 3, 4):
@@ -2175,9 +2177,10 @@ def _apply_eq_cut_live(engine, tr, hz, db, q, frac, avail_tools):
     if band is None:
         return None, f"no free bell band on EQ on '{tr['name']}'"
 
+    target_gain = max(-20.0, min(20.0, reused_gain + cut_db))
     updates = [
         (f"Frequency {band}", round(hz, 1)),
-        (f"Gain {band}", round(cut_db, 2)),
+        (f"Gain {band}", round(target_gain, 2)),
         (f"Bandwidth {band}", round(bw, 3)),
         (f"Filter {band}", 1.0),
         ("Enable", 1.0),
@@ -2193,11 +2196,24 @@ def _apply_eq_cut_live(engine, tr, hz, db, q, frac, avail_tools):
                     "id": tid, "pluginIndex": pix, "parameterIndex": p["index"], "value": float(p["currentValue"]),
                 }})
 
+    band_keys = {f"Frequency {band}", f"Gain {band}"}
+    applied_params = 0
+    applied_band_params = 0
     for nm, val in updates:
         p = by_lbl.get(nm)
         if p is not None and p.get("index") is not None:
             _tool(engine, set_tool, {"id": tid, "pluginIndex": pix, "parameterIndex": p["index"], "value": float(val)})
-    return f"{tr['name']}: EQ band {band} {cut_db:+.1f} dB @ {hz:.0f} Hz", undo_ops
+            applied_params += 1
+            if nm in band_keys:
+                applied_band_params += 1
+    if applied_params == 0 or applied_band_params == 0:
+        if added:
+            try:
+                _tool(engine, "plugin_remove", {"id": tid, "pluginIndex": pix})
+            except Exception:
+                pass
+        return None, f"no matching EQ band parameters found on '{tr['name']}'"
+    return f"{tr['name']}: EQ band {band} {target_gain:+.1f} dB @ {hz:.0f} Hz", undo_ops
 
 
 def _apply_ace_comp_live(engine, f, tr, frac, avail_tools):
@@ -2311,6 +2327,7 @@ def apply_live(srv, body):
 
         has_strength = "strength" in body and body.get("strength") not in (None, "")
         explicit_pct, explicit_frac = _normalize_strength(body.get("strength")) if has_strength else (None, None)
+        force = bool(body.get("force"))
 
         reg_cache, info_cache, env_cache = {}, {}, {}
         applied, skipped, errors = [], [], []
@@ -2324,6 +2341,9 @@ def apply_live(srv, body):
                 continue
             if explicit_ids:
                 cur_d = dec.get(fid) if isinstance(dec.get(fid), dict) else {}
+                if cur_d.get("decision") == "skip" and not force:
+                    skipped.append({"id": fid, "reason": "skipped by user decision"})
+                    continue
                 if cur_d.get("decision") not in ("approve", "skip", "change"):
                     amt_val = int(round(explicit_pct)) if has_strength else int(round(O.default_amount(f, _ipref)))
                     dec[fid] = O.entry("approve", "", amount=amt_val, via="DAW live")

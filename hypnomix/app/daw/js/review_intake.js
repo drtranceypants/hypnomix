@@ -312,7 +312,6 @@
         guidedTasteCallout(redraw),
         genreRow(redraw),
         seg('How polished?', POLISH, 'polish', redraw, 'Keep it raw changes the least; Radio polish is the most finished. Fixes stay gentle either way'),
-        criticRoundsRow(redraw),
         h('div.rvi-acts.rvi-go', null,
           h('button.btn.primary.rvi-big#rviGo', { type: 'button', disabled: !!opts.busy, onclick: opts.start }, 'Make it release-ready'),
           h('button.btn.ghost', { type: 'button', onclick: opts.cancel }, 'Cancel')),
