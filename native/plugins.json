@@ -19,7 +19,13 @@
     {"id": "hypnobalance", "name": "HypnoBalance", "dir": "hypnorack", "bundle": "HypnoBalance",
      "description": "A meter that shows the balance of lows, mids and highs, with a reference to compare against."},
     {"id": "hypnotizer", "name": "The Hypnotizer", "dir": "the-hypnotizer-daw", "bundle": "The Hypnotizer",
-     "description": "Six big knobs of DJ-style effects for a track or the whole mix."}
+     "description": "Six big knobs of DJ-style effects for a track or the whole mix."},
+    {"id": "hypnosampler", "name": "HypnoSampler", "dir": "ableton-sampler", "bundle": "HypnoSampler",
+     "description": "A 64-pad MPE sampler with choke groups, per-voice SVF filter, multi-mode drive and Space FX."},
+    {"id": "hypnodrumgate", "name": "HypnoDrumGate", "dir": "hypnodrumgate", "bundle": "HypnoDrumGate",
+     "description": "A zero-latency 6-band phase-aligned drum bleed gate and transient shaper."},
+    {"id": "hypnoshimmer", "name": "HypnoShimmer", "dir": "hypnoshimmer", "bundle": "HypnoShimmer",
+     "description": "An octave-up spectral shimmer hall reverb with 8-line FDN and lossless Freeze."}
   ],
   "optional": [
     {"id": "hypnojam-engine", "name": "HypnoJam engine and model", "platform": "mac-arm64",

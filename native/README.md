@@ -11,6 +11,9 @@ and `clap-wrapper` turn the same code into VST3 and Audio Unit (AUv2, macOS) bui
 | `hypnojam/` | HypnoJam (plays along using a local AI model) | CLAP, VST3, AUv2 |
 | `hypnorack/` | HypnoMaster, HypnoChannel, HypnoVocal, HypnoBalance | CLAP, VST3, AUv2 |
 | `the-hypnotizer-daw/` | The Hypnotizer (DJ-style effects) | CLAP, VST3, AUv2 |
+| `ableton-sampler/` | HypnoSampler (64-pad MPE sampler) | CLAP, VST3, AUv2 |
+| `hypnodrumgate/` | HypnoDrumGate (6-band phase-aligned drum gate) | CLAP, VST3, AUv2 |
+| `hypnoshimmer/` | HypnoShimmer (octave-up spectral shimmer reverb) | CLAP, VST3, AUv2 |
 | `tools/` | CMake patches and test helpers shared by the plug-ins | |
 
 `plugins.json` lists them for the installers. `hypnojam/daemon/` is the source of the separate AI engine HypnoJam talks to;

@@ -32,7 +32,8 @@ LIBS = ["-lm", "-lpthread"]
 
 def clap_include():
     """CLAP headers: any plugin's fetched clap-src (all pinned to the same 1.2.11)."""
-    for d in ("the-hypnotizer-daw", "hypnojam", "hypnobass", "hypnorack", "hypnoharmony", "hypnoboard"):
+    for d in ("the-hypnotizer-daw", "hypnojam", "hypnobass", "hypnorack", "hypnoharmony", "hypnoboard",
+              "ableton-sampler", "hypnodrumgate", "hypnoshimmer"):
         inc = PLUGINS / d / "build" / "_deps" / "clap-src" / "include"
         if (inc / "clap" / "clap.h").exists():
             return inc
@@ -97,6 +98,10 @@ TESTS = [
     T("the-hypnotizer-daw", "tests/test_hypnotizer_clap.c"),
     T("the-hypnotizer-daw", "tests/test_hypnotizer_robust.c"),
     T("the-hypnotizer-daw", "tests/test_hypnotizer_clap_fuzz.c"),
+    # HypnoSampler, HypnoDrumGate, HypnoShimmer
+    T("ableton-sampler", "tests/test_hypnosampler_clap.c"),
+    T("hypnodrumgate", "tests/test_hypnodrumgate_clap.c"),
+    T("hypnoshimmer", "tests/test_hypnoshimmer_clap.c"),
 ]
 
 

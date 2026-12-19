@@ -20,7 +20,10 @@ $Plugins = @(
   @("hypnoharmony", "HypnoHarmony_all"),
   @("hypnojam", "HypnoJam_all"),
   @("hypnorack", "HypnoRack_all"),
-  @("the-hypnotizer-daw", "TheHypnotizer_all")
+  @("the-hypnotizer-daw", "TheHypnotizer_all"),
+  @("ableton-sampler", "HypnoSampler_all"),
+  @("hypnodrumgate", "HypnoDrumGate_all"),
+  @("hypnoshimmer", "HypnoShimmer_all")
 )
 
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
@@ -29,7 +32,8 @@ foreach ($p in $Plugins) {
   $dir, $target = $p
   Write-Host "== $dir ($target)"
   cmake -S "$Repo\native\$dir" -B "$Work\$dir" -DHYPNOBASS_BUILD_TESTS=OFF -DHYPNOBOARD_BUILD_TESTS=OFF `
-    -DHYPNOHARMONY_BUILD_TESTS=OFF -DHYPNOJAM_BUILD_TESTS=OFF -DHYPNORACK_BUILD_TESTS=OFF -DHYPNOTIZER_BUILD_TESTS=OFF
+    -DHYPNOHARMONY_BUILD_TESTS=OFF -DHYPNOJAM_BUILD_TESTS=OFF -DHYPNORACK_BUILD_TESTS=OFF -DHYPNOTIZER_BUILD_TESTS=OFF `
+    -DHYPNOSAMPLER_BUILD_TESTS=OFF -DHYPNODRUMGATE_BUILD_TESTS=OFF -DHYPNOSHIMMER_BUILD_TESTS=OFF
   if ($LASTEXITCODE) { throw "cmake configure failed for $dir" }
   cmake --build "$Work\$dir" --config Release --target $target --parallel
   if ($LASTEXITCODE) { throw "cmake build failed for $dir" }

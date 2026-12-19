@@ -34,6 +34,9 @@ plugins=(
   "hypnojam:HypnoJam_all:HypnoJam_artefacts"
   "hypnorack:HypnoRack_all:HypnoRack_artefacts"
   "the-hypnotizer-daw:TheHypnotizer_all:TheHypnotizer_artefacts"
+  "ableton-sampler:HypnoSampler_all:HypnoSampler_artefacts"
+  "hypnodrumgate:HypnoDrumGate_all:HypnoDrumGate_artefacts"
+  "hypnoshimmer:HypnoShimmer_all:HypnoShimmer_artefacts"
 )
 
 rm -rf "$out"; mkdir -p "$out/CLAP" "$out/VST3" "$out/Components" "$work"
@@ -44,7 +47,8 @@ for entry in "${plugins[@]}"; do
   cmake -S "$root/native/$dir" -B "$work/$dir" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_OSX_ARCHITECTURES="$archs" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
     -DHYPNOBASS_BUILD_TESTS=OFF -DHYPNOBOARD_BUILD_TESTS=OFF -DHYPNOHARMONY_BUILD_TESTS=OFF \
-    -DHYPNOJAM_BUILD_TESTS=OFF -DHYPNORACK_BUILD_TESTS=OFF -DHYPNOTIZER_BUILD_TESTS=OFF
+    -DHYPNOJAM_BUILD_TESTS=OFF -DHYPNORACK_BUILD_TESTS=OFF -DHYPNOTIZER_BUILD_TESTS=OFF \
+    -DHYPNOSAMPLER_BUILD_TESTS=OFF -DHYPNODRUMGATE_BUILD_TESTS=OFF -DHYPNOSHIMMER_BUILD_TESTS=OFF
   cmake --build "$work/$dir" --config Release --target "$target" -j "$jobs"
   found=0
   while IFS= read -r b; do
