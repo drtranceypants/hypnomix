@@ -74,6 +74,13 @@ class ParseFlagsTests(unittest.TestCase):
         self.assertEqual(DRR.parse_listener_flags("not at all muddy"), [])
         self.assertEqual(DRR.parse_listener_flags("it is not muddy; fine"), [])
 
+    def test_wider_negation_window_cancels(self):
+        for txt in ("no longer sounding overly harsh",
+                    "I don't think the vocals are harsh",
+                    "I would not call this mix muddy"):
+            self.assertEqual(DRR.parse_listener_flags(txt), [], txt)
+        self.assertIn("muddy_lowmid", DRR.parse_listener_flags("the vocal is fine and the low end is muddy"))
+
     def test_far_negation_does_not_cancel(self):
         self.assertIn("harsh_presence", DRR.parse_listener_flags("no complaints about the drums really, harsh"))
 
@@ -260,6 +267,121 @@ class MasterTrimLedgerTests(unittest.TestCase):
             self.assertIn("__master_trim__", out["undone"])
             self.assertAlmostEqual(env.fader["db"], round(before - trim, 2), places=2)
             self.assertNotIn("__master_trim__", DR.load_live_applied(d))
+
+
+def _raising_measure(env, n):
+    """Measure function that raises on its n-th call (0-based)."""
+    def fn(*_a):
+        i = env.i
+        env.i += 1
+        if i == n:
+            raise RuntimeError("render timed out")
+        return env.measures[min(i, len(env.measures) - 1)]
+    return fn
+
+
+class _EnvRaise(_Env):
+    def __init__(self, *a, raise_on=1, **k):
+        super().__init__(*a, **k)
+        self.measure = _raising_measure(self, raise_on)
+
+
+class _EnvUndoErrors(_Env):
+    def undo(self, _srv, body):
+        self.undone.extend(body.get("ids", []))
+        return {"ok": True, "undone": [], "errors": [{"id": i, "reason": "engine busy"} for i in body.get("ids", [])]}
+
+
+class AbortHonestyTests(unittest.TestCase):
+    def test_measure_raising_after_apply_reverts_and_reports(self):
+        with tempfile.TemporaryDirectory() as td:
+            env = _EnvRaise(Path(td), lambda f: {"fader": dict(f)}, [_GOOD, _GOOD], raise_on=1)
+            res = env.run()
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["verdict"], "unmeasured")
+            self.assertEqual(env.undone, ["eq-1"])
+            self.assertIn("put your mix back", res["error"])
+            self.assertIn("render timed out", res["error"])
+
+    def test_listener_raising_after_apply_reverts(self):
+        with tempfile.TemporaryDirectory() as td:
+            env = _Env(Path(td), lambda f: {"fader": dict(f)}, [_GOOD, _GOOD])
+
+            def boom(*_a):
+                raise RuntimeError("listener fell over")
+            eng = mock.MagicMock()
+            eng.connected.return_value = True
+            findings = [{"id": "eq-1", "track": "Guitar", "fix": {"action": "cut", "hz": 280, "db": -4.0}, "handling": "written"}]
+            with (
+                mock.patch("hypnomix.app.dawreview._resolve_scan_dir", return_value=Path(td)),
+                mock.patch("hypnomix.app.dawreview._engine", return_value=eng),
+                mock.patch("hypnomix.app.dawreview._tool", side_effect=env.tool),
+                mock.patch("hypnomix.app.dawreview.apply_live", side_effect=env.apply),
+                mock.patch("hypnomix.app.dawreview.undo_live", side_effect=env.undo),
+                mock.patch("hypnomix.workflow.review.load", return_value=({"findings": findings}, {}, None)),
+            ):
+                res = DRR.apply_all_iterative(None, {"dir": td, "max_rounds": 3}, measure_fn=env.measure, listener_fn=boom)
+            self.assertFalse(res["ok"])
+            self.assertEqual(env.undone, ["eq-1"])
+
+    def test_first_measurement_failure_returns_error_without_reverting(self):
+        with tempfile.TemporaryDirectory() as td:
+            env = _EnvRaise(Path(td), lambda f: {"fader": dict(f)}, [_GOOD], raise_on=0)
+            res = env.run()
+            self.assertFalse(res["ok"])
+            self.assertEqual(env.undone, [])
+            self.assertIn("before changing anything", res["error"])
+
+    def test_undo_errors_surface_and_are_not_called_a_full_revert(self):
+        with tempfile.TemporaryDirectory() as td:
+            env = _EnvUndoErrors(Path(td), lambda f: {"fader": dict(f)}, [_GOOD, _BAD])
+            res = env.run()
+            self.assertFalse(res["ok"])
+            self.assertIn("may remain", res["error"])
+            self.assertNotIn("put your mix back the way it was.", res["error"].replace("to put your mix back the way it was,", ""))
+            self.assertEqual(res["reverted_ids"], [])
+
+    def test_previous_trim_is_restored_on_abort(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            env = _Env(d, lambda f: {"fader": dict(f)}, [_GOOD, _HOT, _GOOD])
+            env.run()
+            trim_level = env.fader["db"]
+            led_before = DR.load_live_applied(d)["__master_trim__"]
+            self.assertLess(trim_level, 0.0)
+            env.i = 0
+            env.measures = [_GOOD, _BAD]
+            res = env.run()
+            self.assertFalse(res["ok"])
+            self.assertAlmostEqual(env.fader["db"], trim_level, places=2)
+            led_after = DR.load_live_applied(d)["__master_trim__"]
+            self.assertEqual(led_after["master_trim_delta_db"], led_before["master_trim_delta_db"])
+
+    def test_ledger_kept_when_previous_trim_undo_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            env = _Env(d, lambda f: {"fader": dict(f)}, [_GOOD, _HOT, _GOOD])
+            env.run()
+            before = env.fader["db"]
+            env.i = 0
+            env.measures = [_GOOD, _GOOD, _GOOD]
+            env.fader_info = lambda f: {"id": "1"}        # fader can't be read, so the undo returns False
+            env.run()
+            self.assertIn("__master_trim__", DR.load_live_applied(d))
+            self.assertEqual(env.fader["db"], before)
+
+
+class RoundsFrontEndStaticTests(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw" / "js"
+
+    def test_assistant_does_not_say_nothing_changed_when_changes_remain(self):
+        src = (self.ROOT / "assistant.js").read_text(encoding="utf-8")
+        self.assertIn("/may (or may not|remain)/", src)
+
+    def test_review_never_falls_back_on_message_text(self):
+        src = (self.ROOT / "review.js").read_text(encoding="utf-8")
+        self.assertNotIn("not found|unsupported", src)
+        self.assertIn("noFallback", src)
 
 
 if __name__ == "__main__":

@@ -370,6 +370,11 @@ def _read_fader_db(info: Any) -> float | None:
     return None
 
 
+def _short_reason(exc: Any) -> str:
+    t = " ".join(str(exc).split())
+    return (t[:120].rstrip() + "...") if len(t) > 120 else (t or "the render did not finish")
+
+
 def _undo_master_trim(engine: Any, master_id: str, delta_db: float) -> bool:
     """Undo a master trim relative to the fader's current level; skip if it can't be read."""
     try:
@@ -411,8 +416,8 @@ def parse_listener_flags(listener_notes: str | None) -> list[str]:
                     if sp.start() < rel_start:
                         clause_offset = sp.end() if sp.end() <= rel_start else rel_start
                 local_clause = txt[win_start + clause_offset : m.start()]
-                # A negation only cancels a flag when it sits within ~3 words before it.
-                near = " ".join(local_clause.split()[-3:])
+                # A negation only cancels a flag when it sits within ~6 words before it (the clause split bounds the reach).
+                near = " ".join(local_clause.split()[-6:])
                 if not _NEGATION_RE.search(near):
                     matched_positive = True
                     break
@@ -852,7 +857,9 @@ def _apply_all_iterative_locked(
             "error": f"Pre-flight safety snapshot failed: {snap_res.get('error') or 'snapshot failed'}",
         }
 
-    # Restore any previous master trim from the fix ledger so reruns never stack trims
+    # Undo any previous master trim from the fix ledger so reruns never stack trims.
+    # The entry leaves the ledger only once the undo worked; it is kept so an abort can put it back.
+    prev_trim_restore: dict[str, Any] | None = None
     try:
         with _ledger_lock(srv, d):
             prev_live = DR.load_live_applied(d)
@@ -860,16 +867,56 @@ def _apply_all_iterative_locked(
             if isinstance(prev_trim, dict):
                 prev_id = prev_trim.get("master_id")
                 prev_delta = prev_trim.get("master_trim_delta_db")
+                undone_prev = False
                 if prev_id is not None and isinstance(prev_delta, (int, float)):
-                    _undo_master_trim(engine, str(prev_id), float(prev_delta))
-                # (old ledgers with absolute undo_ops are dropped, never replayed: they snapped to a stale level)
-                prev_live.pop("__master_trim__", None)
-                DR.save_live_applied(d, prev_live)
+                    undone_prev = _undo_master_trim(engine, str(prev_id), float(prev_delta))
+                    if undone_prev:
+                        prev_trim_restore = {"entry": dict(prev_trim), "id": str(prev_id), "delta": float(prev_delta)}
+                elif prev_trim.get("undo_ops"):
+                    # Old-format entry (absolute undo steps): replay it the way Undo does.
+                    try:
+                        DR._exec_undo_ops(engine, prev_trim.get("undo_ops"), prev_live, exclude_fid="__master_trim__")
+                        undone_prev = True
+                    except Exception:
+                        undone_prev = False
+                if undone_prev:
+                    prev_live.pop("__master_trim__", None)
+                    DR.save_live_applied(d, prev_live)
     except Exception:
         pass
 
+    def _restore_prev_trim() -> str | None:
+        """Put the previous run's master trim back (and in the ledger). Returns a problem text or None."""
+        if not prev_trim_restore:
+            return None
+        mid, delta = prev_trim_restore["id"], prev_trim_restore["delta"]
+        try:
+            from hypnomix.app import dawreview as _DR
+            cur = _read_fader_db(_DR._tool(engine, "track_get_info", {"id": mid}) or {})
+            if cur is None:
+                return "the earlier master level change could not be put back"
+            _DR._tool(engine, "track_set_fader_db", {"id": mid, "db": round(cur + delta, 2)})
+            with _ledger_lock(srv, d):
+                led = DR.load_live_applied(d)
+                if not isinstance(led, dict):
+                    led = {}
+                led["__master_trim__"] = prev_trim_restore["entry"]
+                DR.save_live_applied(d, led)
+        except Exception:
+            return "the earlier master level change could not be put back"
+        return None
+
     meas = measure_fn or _default_measure
-    before_raw = meas(engine, start_sec, end_sec)
+    try:
+        before_raw = meas(engine, start_sec, end_sec)
+    except Exception as exc:
+        problem = _restore_prev_trim()
+        msg = f"Couldn't measure your mix before changing anything: {_short_reason(exc)}"
+        if problem:
+            msg += f" Also, {problem}."
+        return {"ok": False, "dir": str(d), "measured_pass": False, "release_ready": False,
+                "verdict": "unmeasured", "unmeasured_round": 0, "reverted_ids": [], "rounds": [],
+                "error": msg, "summary": msg}
     before_compact = _compact_metrics(before_raw)
 
     genre_auto_reason = ""
@@ -936,14 +983,35 @@ def _apply_all_iterative_locked(
 
     master_trim_state: dict[str, Any] = {"id": None, "delta": 0.0}
 
-    def _abort_unmeasured(round_idx: int) -> dict[str, Any]:
+    def _post_measure(round_idx: int) -> tuple[dict[str, Any], str, bool]:
+        """Render + measure, then ask the listener. Any failure raises (the caller aborts the run)."""
+        m = meas(engine, start_sec, end_sec)
+        notes, heard = normalize_listener_result(listener_fn(m, round_idx) if listener_fn else None)
+        return m, notes, heard
+
+    def _abort_unmeasured(round_idx: int, exc: Any = None) -> dict[str, Any]:
         """The render could not be measured: put the mix back the way this run found it."""
         problems: list[str] = []
+        undone_ids: list[str] = list(all_applied)
         if all_applied:
+            ids = list(all_applied)
             try:
-                DR.undo_live(srv, {"dir": str(d), "ids": list(all_applied)})
-            except Exception as exc:
-                problems.append(f"undo failed: {exc}")
+                res = DR.undo_live(srv, {"dir": str(d), "ids": ids})
+                res = res if isinstance(res, dict) else {}
+                errs = res.get("errors") or []
+                bad = {str(e.get("id")) for e in errs if isinstance(e, dict)}
+                if isinstance(res.get("undone"), list):
+                    done = {str(i) for i in res["undone"]}
+                else:
+                    done = {i for i in ids if i not in bad}
+                undone_ids = [i for i in ids if i in done]
+                left = [i for i in ids if i not in done]
+                for i in left:
+                    f = by_id.get(i) or {}
+                    problems.append(str(f.get("title") or f.get("track") or i))
+            except Exception as e:
+                undone_ids = []
+                problems.append(f"the fixes could not be taken back ({_short_reason(e)})")
         if master_trim_state["id"] and master_trim_state["delta"]:
             if _undo_master_trim(engine, master_trim_state["id"], master_trim_state["delta"]):
                 try:
@@ -954,11 +1022,17 @@ def _apply_all_iterative_locked(
                 except Exception:
                     pass
             else:
-                problems.append("master trim could not be undone")
+                problems.append("the master level change")
+        prev_problem = _restore_prev_trim()
+        if prev_problem:
+            problems.append(prev_problem)
+        reason = _short_reason(exc) if exc is not None else ""
         msg = "Couldn't measure the new render, so I put your mix back the way it was."
         if problems:
             msg = ("Couldn't measure the new render. I tried to put your mix back the way it was, "
                    "but some changes may remain: " + "; ".join(problems) + ".")
+        if reason:
+            msg += f" Reason: {reason}"
         return {
             "ok": False,
             "dir": str(d),
@@ -966,7 +1040,7 @@ def _apply_all_iterative_locked(
             "release_ready": False,
             "verdict": "unmeasured",
             "unmeasured_round": round_idx,
-            "reverted_ids": list(all_applied),
+            "reverted_ids": undone_ids,
             "rounds": rounds_log,
             "error": msg,
             "summary": msg,
@@ -977,8 +1051,10 @@ def _apply_all_iterative_locked(
     r1_ids = tier1_ids if tier1_ids else tier2_ids
     r1_used_tier2 = not bool(tier1_ids)
     r1_res = _run_round_apply(r1_ids, r1_strength)
-    r1_meas = meas(engine, start_sec, end_sec)
-    r1_notes, r1_heard = normalize_listener_result(listener_fn(r1_meas, 1) if listener_fn else None)
+    try:
+        r1_meas, r1_notes, r1_heard = _post_measure(1)
+    except Exception as exc:
+        return _abort_unmeasured(1, exc)
     r1_eval = evaluate_round_metrics(before_raw, r1_meas, genre=genre, listener_notes=r1_notes)
     if r1_eval["verdict"] == "unmeasured":
         return _abort_unmeasured(1)
@@ -1011,8 +1087,10 @@ def _apply_all_iterative_locked(
         r2_strength = 75 if preserve_vibe else 90
         r2_res = _run_round_apply(r2_ids, r2_strength) if r2_ids else {"applied": []}
         if r2_ids or r1_dialed or r1_reverted:
-            r2_meas = meas(engine, start_sec, end_sec)
-            r2_notes, r2_heard = normalize_listener_result(listener_fn(r2_meas, 2) if listener_fn else None)
+            try:
+                r2_meas, r2_notes, r2_heard = _post_measure(2)
+            except Exception as exc:
+                return _abort_unmeasured(2, exc)
             r2_eval = evaluate_round_metrics(before_raw, r2_meas, genre=genre, listener_notes=r2_notes)
             if r2_eval["verdict"] == "unmeasured":
                 return _abort_unmeasured(2)
@@ -1106,16 +1184,20 @@ def _apply_all_iterative_locked(
                                     pass
                 except Exception:
                     pass
-            r3_meas = meas(engine, start_sec, end_sec)
-            r3_notes, r3_heard = normalize_listener_result(listener_fn(r3_meas, 3) if listener_fn else None)
+            try:
+                r3_meas, r3_notes, r3_heard = _post_measure(3)
+            except Exception as exc:
+                return _abort_unmeasured(3, exc)
             r3_eval = evaluate_round_metrics(before_raw, r3_meas, genre=genre, listener_notes=r3_notes)
             if r3_eval["verdict"] == "unmeasured":
                 return _abort_unmeasured(3)
             if not r3_eval["measured_pass"] and r3_eval["dial_back_categories"]:
                 r3_dialed, r3_reverted = _dial_back_categories(r3_eval["dial_back_categories"], 3)
-                r3_meas = meas(engine, start_sec, end_sec)
                 # The dialled-back render is new audio: ask the listener again; stale notes never count.
-                r3_notes, r3_heard = normalize_listener_result(listener_fn(r3_meas, 3) if listener_fn else None)
+                try:
+                    r3_meas, r3_notes, r3_heard = _post_measure(3)
+                except Exception as exc:
+                    return _abort_unmeasured(3, exc)
                 r3_eval = evaluate_round_metrics(before_raw, r3_meas, genre=genre, listener_notes=r3_notes)
                 if r3_eval["verdict"] == "unmeasured":
                     return _abort_unmeasured(3)

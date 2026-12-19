@@ -1693,12 +1693,14 @@
               if (r.summary) iterativeSummary = r.summary;
               appliedLiveN = (r.applied && r.applied.length) || (r.applied_ids && r.applied_ids.length) || 0;
             } else if (r && r.ok === false) {
-              throw new Error(r.error || 'Could not apply multi-round review');
+              const failed = new Error(r.error || 'Could not apply multi-round review');
+              /* the rounds ran and said no (unmeasured or put back): never re-apply the fixes through the single pass */
+              failed.noFallback = !r.unsupported;
+              throw failed;
             }
           } catch (iterErr) {
             const st = iterErr && iterErr.status;
-            const msg = String((iterErr && iterErr.message) || '');
-            const isUnsupported = st === 404 || st === 405 || st === 501 || /\b(404|not found|unsupported|no route)\b/i.test(msg);
+            const isUnsupported = !(iterErr && iterErr.noFallback) && (st === 404 || st === 405 || st === 501 || !!(iterErr && iterErr.unsupported));
             if (!isUnsupported) throw iterErr;
             r = null;
           }

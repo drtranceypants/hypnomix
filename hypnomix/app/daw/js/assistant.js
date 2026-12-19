@@ -2537,7 +2537,7 @@
       const said = it.answer === 'sending' ? 'Approved · sending it to the engine…'
         : it.answer === 'ran' ? (daw ? 'Approved · applied in the engine' + (it.now ? ' · reads back: ' + it.now : '') : budget ? 'You said keep going' : scan ? 'Approved · saved and scanned' : measure ? 'Measured · ' + (it.now || '') : 'Done')
         : it.answer === 'partial' ? 'Approved, but only some steps worked: ' + (it.error || 'a step failed') + ' · the steps that worked stay (Undo this turn takes them back)'
-        : it.answer === 'failed' ? 'Approved, but the engine said: ' + (it.error || 'it failed') + (/may or may not/.test(it.error || '') ? '' : ' · nothing changed')
+        : it.answer === 'failed' ? 'Approved, but the engine said: ' + (it.error || 'it failed') + (/may (or may not|remain)/.test(it.error || '') ? '' : ' · nothing changed')
         : it.answer === 'declined' ? (budget ? 'Stopped' : 'Cancelled · nothing changed')
         : it.answer === 'expired' ? 'Expired unanswered · nothing changed' : 'Not waiting any more';
       foot.append(h('span.state', null, said));
