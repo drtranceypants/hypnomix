@@ -372,7 +372,21 @@ def route_requires_token(method, path):
 
 def unlock_page(next_path="/", nonce="", port=None):
     """Minimal HTML page asking for the one-time access code. Never embeds TOKEN."""
-    target = next_path if next_path in ("/", "/daw", "/daw/") else "/"
+    target = (
+        next_path
+        if next_path in (
+            "/",
+            "/daw",
+            "/daw/",
+            "/m4l-chat",
+            "/m4l-chat/",
+            "/m4l-arranger",
+            "/m4l-arranger/",
+            "/m4l-remixer",
+            "/m4l-remixer/",
+        )
+        else "/"
+    )
     safe_target = html.escape(target, quote=True)
     nonce_attr = f' nonce="{html.escape(nonce, quote=True)}"' if nonce else ""
     code_name = CODE_FILENAME if port is None or int(port) == DEFAULT_PORT else f"{CODE_FILENAME}-{int(port)}"

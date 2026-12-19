@@ -74,9 +74,13 @@ def create_track_in_live(body):
     """Queue `create_audio_track` + `create_audio_clip` into Live via the M4L action bridge."""
     if not isinstance(body, dict):
         raise ValueError("payload must be a JSON object")
-    wav_path = str(body.get("path") or body.get("wav_path") or "").strip()
-    if not wav_path:
+    raw_path = str(body.get("path") or body.get("wav_path") or "").strip()
+    if not raw_path:
         raise ValueError("path is required")
+    safe_p = _safe_ai_audio_path(raw_path)
+    if safe_p is None:
+        raise ValueError("path must be an existing AI-generated audio file")
+    wav_path = str(safe_p)
     name = str(body.get("name") or "AI Part").strip()[:80]
     pos_s = float(body.get("position_s") or 0.0)
     bpm = float(body.get("bpm") or 0.0)

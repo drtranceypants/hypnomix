@@ -16,12 +16,21 @@ import threading
 import time
 from pathlib import Path
 
+from hypnomix.core import paths
+
 DEFAULT_PORT = 8791
 MAX_QUEUE = 200
 MAX_DECIDED = 500
 CONNECTED_TTL_S = 4.0
 STALE_CONTEXT_S = 10.0
 _DAW_MOD = None
+
+_AUDIO_EXTS = frozenset({".wav", ".wave", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a"})
+_REVEAL_EXTS = _AUDIO_EXTS | frozenset({".json"})
+
+
+class _RevealForbiddenError(ValueError):
+    """Raised when `reveal_path` rejects a path outside allowed audio/kit roots."""
 
 ALLOWED_ACTIONS = frozenset(
     {
@@ -240,9 +249,9 @@ def _autonomy_info():
 
 
 def is_destructive_action(action, payload=None):
-    """True when an M4L action is destructive (deletions, saves, exports) rather than a reversible mix/clip tweak."""
+    """True when an M4L action is destructive (deletions, saves, exports, overwrite) rather than a reversible mix/clip tweak."""
     act = str(action or "").strip().lower()
-    if isinstance(payload, dict) and payload.get("destructive"):
+    if isinstance(payload, dict) and (payload.get("destructive") or payload.get("overwrite")):
         return True
     return bool(_DESTRUCTIVE_ACTION_RE.search(act))
 
@@ -502,14 +511,22 @@ def _validate_action(body):
         cname = _clip_str(body.get("clip_name") or body.get("name"), 80)
         if cname:
             out["clip_name"] = cname
+        if body.get("overwrite") is True:
+            out["overwrite"] = True
         out["notes"] = _sanitize_midi_notes(body.get("notes") if body.get("notes") is not None else [])
     elif act == "create_audio_clip":
         if not out.get("track") and "index" not in out:
             raise ValueError("create_audio_clip requires track or index")
-        wp = _clip_str(body.get("wav_path") or body.get("path"), 512)
-        if not wp:
+        wp_raw = _clip_str(body.get("wav_path") or body.get("path"), 512)
+        if not wp_raw:
             raise ValueError("create_audio_clip requires wav_path")
-        out["wav_path"] = wp
+        try:
+            wp_path = Path(wp_raw).expanduser().resolve()
+        except (OSError, ValueError):
+            raise ValueError("create_audio_clip requires a valid audio file path")
+        if wp_path.suffix.lower() not in _AUDIO_EXTS or not wp_path.is_file():
+            raise ValueError("create_audio_clip requires an existing audio file")
+        out["wav_path"] = str(wp_path)
         out["position_beats"] = round(_num(body.get("position_beats", 0.0), 0.0, 1_000_000.0, 0.0), 4)
         if body.get("name") is not None:
             out["name"] = _clip_str(body.get("name"), 80)
@@ -605,16 +622,46 @@ def undo_turn(body=None):
     return {"ok": True, "seq": seq, "turn_id": turn_id, "undone_count": count, "cmd": cmd}
 
 
+def _is_allowed_reveal_target(resolved_path):
+    """True only for audio/kit paths inside `ai/`, `ableton_kits/`, or recorded AI job variants."""
+    if resolved_path.suffix.lower() not in _REVEAL_EXTS:
+        return False
+    ai_root = (Path(paths.HOME) / "ai").resolve()
+    kits_root = (Path(paths.HOME) / "ableton_kits").resolve()
+    for root in (ai_root, kits_root):
+        try:
+            resolved_path.relative_to(root)
+            return True
+        except ValueError:
+            pass
+    try:
+        from hypnomix.app import ai_models as AIM
+        for j in AIM.jobs(limit=100):
+            res = j.get("result") or {}
+            for v in res.get("variants") or []:
+                vp = v.get("path")
+                if vp and Path(str(vp)).expanduser().resolve() == resolved_path:
+                    return True
+    except Exception:
+        pass
+    return False
+
+
 def reveal_path(body):
-    """Reveal a generated WAV/file on disk in Finder (macOS) or Explorer (Windows)."""
+    """Reveal a generated AI audio or 64-pad kit file in Finder (macOS) or Explorer (Windows)."""
     if not isinstance(body, dict):
         raise ValueError("payload must be a JSON object")
     raw = str(body.get("path") or "").strip()
     if not raw:
         raise ValueError("path is required")
-    p = Path(raw).expanduser().resolve()
-    if not p.exists():
-        raise ValueError("file does not exist on disk")
+    try:
+        p = Path(raw).expanduser().resolve()
+    except (OSError, ValueError):
+        raise _RevealForbiddenError("path is not an allowed audio or kit file")
+    if not _is_allowed_reveal_target(p):
+        raise _RevealForbiddenError("path is not an allowed audio or kit file")
+    if not p.is_file():
+        raise _RevealForbiddenError("audio or kit file does not exist on disk")
     if sys.platform == "darwin":
         subprocess.Popen(["open", "-R", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     elif sys.platform == "win32":
@@ -1402,7 +1449,7 @@ window.HX_TOKEN = __TOKEN_JSON__;
 
   function isDestructiveAction(a) {
     const act = String((a && (a.action || a.type)) || '').toLowerCase();
-    if (a && a.destructive) return true;
+    if (a && (a.destructive || a.overwrite)) return true;
     return /(?:delete|remove|clear|save|export|freeze|consolidate)/.test(act);
   }
 
@@ -1417,15 +1464,15 @@ window.HX_TOKEN = __TOKEN_JSON__;
     const trk = a.track ? String(a.track) : (a.index != null ? ('Track ' + a.index) : '');
     if (act === 'set_track_volume') {
       const target = a.db != null ? (a.db + ' dB') : String(a.value);
-      return trk + ' &middot; Volume &rarr; ' + esc(target);
+      return esc(trk) + ' &middot; Volume &rarr; ' + esc(target);
     }
-    if (act === 'set_track_pan') return trk + ' &middot; Pan &rarr; ' + esc(a.pan != null ? a.pan : a.value);
-    if (act === 'set_track_mute') return trk + ' &middot; ' + (a.mute ? 'Mute ON' : 'Unmute');
-    if (act === 'set_track_solo') return trk + ' &middot; ' + (a.solo ? 'Solo ON' : 'Unsolo');
-    if (act === 'set_track_arm') return trk + ' &middot; ' + (a.arm ? 'Arm ON' : 'Disarm');
+    if (act === 'set_track_pan') return esc(trk) + ' &middot; Pan &rarr; ' + esc(a.pan != null ? a.pan : a.value);
+    if (act === 'set_track_mute') return esc(trk) + ' &middot; ' + (a.mute ? 'Mute ON' : 'Unmute');
+    if (act === 'set_track_solo') return esc(trk) + ' &middot; ' + (a.solo ? 'Solo ON' : 'Unsolo');
+    if (act === 'set_track_arm') return esc(trk) + ' &middot; ' + (a.arm ? 'Arm ON' : 'Disarm');
     if (act === 'set_send_level') return esc(trk) + ' &middot; Send ' + esc(a.send || (a.send_index != null ? a.send_index : 0)) + ' &rarr; ' + esc(a.db != null ? (a.db + ' dB') : a.value);
     if (act === 'set_tempo') return 'Tempo &rarr; ' + esc(a.bpm || a.tempo) + ' BPM';
-    if (act === 'jump') return (trk ? trk + ' &middot; ' : '') + 'Jump to beat ' + esc(a.beat != null ? a.beat : (a.start != null ? a.start : 0));
+    if (act === 'jump') return (trk ? esc(trk) + ' &middot; ' : '') + 'Jump to beat ' + esc(a.beat != null ? a.beat : (a.start != null ? a.start : 0));
     if (act === 'select_track') return 'Select track &rarr; ' + esc(trk);
     if (act === 'play') return 'Start Live playback';
     if (act === 'stop') return 'Stop Live playback';
@@ -2089,7 +2136,10 @@ def handle_post(path, body):
     if path == "/api/m4l/autonomy":
         return 200, set_autonomy_mode(body)
     if path == "/api/m4l/reveal":
-        return 200, reveal_path(body)
+        try:
+            return 200, reveal_path(body)
+        except _RevealForbiddenError as e:
+            return 403, {"error": str(e)}
     if path == "/api/m4l/skip":
         return 200, skip_action(body)
     if path == "/api/m4l/ack":

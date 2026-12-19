@@ -2,12 +2,16 @@
 import html as _html
 import json
 import math
+import re
 import secrets
 import tempfile
 from pathlib import Path
 
 from hypnomix.app import m4l_chat_ui as MCU
 from hypnomix.core import paths
+
+_ALLOWED_AUDIO_EXTS = frozenset({".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a"})
+_SLICE_WAV_RE = re.compile(r"^\d{2}_.*\.wav$")
 
 REMIXER_GENRES = (
     {"id": "organic_indie", "label": "Organic Indie Folk", "default_bpm": 96},
@@ -54,6 +58,7 @@ def get_remixer_state():
         "breakdown_styles": list(BREAKDOWN_STYLES),
         "latest_kit": _load_latest_kit(),
         "kit_dir": str(default_kit_dir()),
+        "kit_json": str(default_kit_dir() / "kit.json"),
     }
 
 
@@ -75,11 +80,18 @@ def _collect_source_paths(body):
         if not s:
             continue
         p = Path(s).expanduser()
-        if p.is_file():
-            rp = str(p.resolve())
-            if rp not in seen:
-                seen.add(rp)
-                out.append(p)
+        try:
+            if not p.is_file():
+                continue
+            rp = p.resolve()
+        except (OSError, ValueError):
+            continue
+        if not rp.is_file() or rp.suffix.lower() not in _ALLOWED_AUDIO_EXTS:
+            continue
+        rps = str(rp)
+        if rps not in seen:
+            seen.add(rps)
+            out.append(rp)
     return out
 
 
@@ -127,10 +139,26 @@ def build_64pad_kit(body):
     bars = max(4, min(64, int(body.get("bars") or 16)))
     variation = max(0.1, min(1.0, float(body.get("variation") or 0.65)))
 
-    kit_dir = Path(str(body["out_dir"])).expanduser() if body.get("out_dir") else default_kit_dir()
+    kits_root = (Path(paths.HOME) / "ableton_kits").resolve()
+    raw_out = body.get("out_dir")
+    if raw_out:
+        try:
+            kit_dir = Path(str(raw_out)).expanduser().resolve()
+            kit_dir.relative_to(kits_root)
+        except (OSError, ValueError):
+            raise ValueError("out_dir must be inside ableton_kits")
+        if kit_dir == kits_root:
+            raise ValueError("out_dir must be a subfolder inside ableton_kits")
+    else:
+        kit_dir = default_kit_dir().resolve()
     kit_dir.mkdir(parents=True, exist_ok=True)
-    # Replace previous slices cleanly inside kit_dir without touching anything outside kit_dir
+    # Replace previous 01..64 pad slices cleanly inside kit_dir without touching anything else
     for old_wav in kit_dir.glob("*.wav"):
+        if not _SLICE_WAV_RE.match(old_wav.name):
+            continue
+        pad_num = int(old_wav.name[:2])
+        if not (1 <= pad_num <= 64) or old_wav.is_symlink() or not old_wav.is_file():
+            continue
         try:
             old_wav.unlink()
         except OSError:
@@ -608,9 +636,9 @@ window.HX_TOKEN = __TOKEN_JSON__;
       return;
     }
     if (btn.id === 'btnRevealKit') {
-      const kd = (S.state && S.state.kit_dir) || '';
-      if (kd) {
-        apiPost('/api/m4l/reveal', { path: kd }).catch((err) => { S.err = err.message; render(); });
+      const kf = (S.state && S.state.kit_json) || ((S.state && S.state.kit_dir) ? (S.state.kit_dir.replace(/[\\/]+$/, '') + '/kit.json') : '');
+      if (kf) {
+        apiPost('/api/m4l/reveal', { path: kf }).catch((err) => { S.err = err.message; render(); });
       }
     }
   });

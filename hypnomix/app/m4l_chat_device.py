@@ -935,23 +935,49 @@ function execCmd(c) {
             if (!mcTrk) throw "track not found: " + c.track;
             var nSlots = mcTrk.getcount("clip_slots");
             var slotIdx = (typeof c.slot_index == "number" && c.slot_index >= 0) ? c.slot_index : -1;
+            var createdExtraScene = false;
             if (slotIdx < 0) {
                 for (var si = 0; si < nSlots; si++) {
                     var csCheck = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + si);
                     if (!readBool(csCheck, "has_clip")) { slotIdx = si; break; }
                 }
-                if (slotIdx < 0) slotIdx = 0;
             }
-            var slotApi = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + slotIdx);
+            var slotApi = (slotIdx >= 0) ? new LiveAPI(mcTrk.unquotedpath + " clip_slots " + slotIdx) : null;
+            if (slotIdx < 0 || !slotApi || !slotApi.id || slotApi.id == "0") {
+                new LiveAPI("live_set").call("create_scene", -1);
+                createdExtraScene = true;
+                slotIdx = Math.max(0, mcTrk.getcount("clip_slots") - 1);
+                slotApi = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + slotIdx);
+            }
             if (!slotApi || !slotApi.id || slotApi.id == "0") throw "clip slot unavailable";
             if (readBool(slotApi, "has_clip")) {
-                try { slotApi.call("delete_clip"); } catch (eDel) { }
+                if (c.overwrite === true) {
+                    slotApi.call("delete_clip");
+                } else {
+                    var emptyIdx = -1;
+                    var curSlots = mcTrk.getcount("clip_slots");
+                    for (var ei = 0; ei < curSlots; ei++) {
+                        var csEmpty = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + ei);
+                        if (!readBool(csEmpty, "has_clip")) { emptyIdx = ei; break; }
+                    }
+                    if (emptyIdx < 0) {
+                        new LiveAPI("live_set").call("create_scene", -1);
+                        createdExtraScene = true;
+                        emptyIdx = Math.max(0, mcTrk.getcount("clip_slots") - 1);
+                    }
+                    slotIdx = emptyIdx;
+                    slotApi = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + slotIdx);
+                    if (!slotApi || !slotApi.id || slotApi.id == "0" || readBool(slotApi, "has_clip")) {
+                        throw "clip slot occupied";
+                    }
+                }
             }
             var lenBeats = Math.max(0.25, parseFloat(c.length_beats) || 16.0);
             slotApi.call("create_clip", lenBeats);
             var clipApi = new LiveAPI(slotApi.unquotedpath + " clip");
             if (c.clip_name) clipApi.set("name", String(c.clip_name));
             var wrote = (c.notes && c.notes.length) ? writeMidiNotes(clipApi, c.notes) : 0;
+            if (createdExtraScene) recordTurnUndo({kind: "live_undo", label: "create_scene"});
             recordTurnUndo({kind: "live_undo", label: "create_midi_clip"});
             detail = nameOf(mcTrk) + " slot " + slotIdx + " clip (" + wrote + " notes)";
         } else if (act == "create_audio_clip") {

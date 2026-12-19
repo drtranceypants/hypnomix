@@ -480,12 +480,34 @@ function execCmd(c) {
                     var csCheck = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + si);
                     if (!readBool(csCheck, "has_clip")) { slotIdx = si; break; }
                 }
-                if (slotIdx < 0) slotIdx = 0;
             }
-            var slotApi = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + slotIdx);
+            var slotApi = (slotIdx >= 0) ? new LiveAPI(mcTrk.unquotedpath + " clip_slots " + slotIdx) : null;
+            if (slotIdx < 0 || !slotApi || !slotApi.id || slotApi.id == "0") {
+                new LiveAPI("live_set").call("create_scene", -1);
+                slotIdx = Math.max(0, mcTrk.getcount("clip_slots") - 1);
+                slotApi = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + slotIdx);
+            }
             if (!slotApi || !slotApi.id || slotApi.id == "0") throw "clip slot unavailable";
             if (readBool(slotApi, "has_clip")) {
-                try { slotApi.call("delete_clip"); } catch (eDel) { }
+                if (c.overwrite === true) {
+                    slotApi.call("delete_clip");
+                } else {
+                    var emptyIdx = -1;
+                    var curSlots = mcTrk.getcount("clip_slots");
+                    for (var ei = 0; ei < curSlots; ei++) {
+                        var csEmpty = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + ei);
+                        if (!readBool(csEmpty, "has_clip")) { emptyIdx = ei; break; }
+                    }
+                    if (emptyIdx < 0) {
+                        new LiveAPI("live_set").call("create_scene", -1);
+                        emptyIdx = Math.max(0, mcTrk.getcount("clip_slots") - 1);
+                    }
+                    slotIdx = emptyIdx;
+                    slotApi = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + slotIdx);
+                    if (!slotApi || !slotApi.id || slotApi.id == "0" || readBool(slotApi, "has_clip")) {
+                        throw "clip slot occupied";
+                    }
+                }
             }
             var lenBeats = Math.max(0.25, parseFloat(c.length_beats) || 16.0);
             slotApi.call("create_clip", lenBeats);

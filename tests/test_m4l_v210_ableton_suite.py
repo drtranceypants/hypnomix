@@ -17,6 +17,8 @@ from unittest import mock
 import numpy as np
 import soundfile as sf
 
+from hypnomix.app import access as AC
+from hypnomix.app import ai_models as AIM
 from hypnomix.app import chat as CH
 from hypnomix.app import daw as DW
 from hypnomix.app import device as D
@@ -29,6 +31,7 @@ from hypnomix.app import m4l_remixer_device as MRD
 from hypnomix.app import m4l_remixer_ui as MRU
 from hypnomix.app import plugin_updates as PU
 from hypnomix.app import server as S
+from hypnomix.core import paths as HP
 from hypnomix import cli as CLI
 from tests import _jscheck
 
@@ -435,9 +438,15 @@ class M4LArrangerTests(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
 
         MCU.handle_post("/api/m4l/context", {"tempo": 125.0, "tracks": [], "audio_clips": []})
-        code, res = MAU.handle_post("/api/m4l/arranger/create_track", {"name": "Bass (AI 1)", "path": "/tmp/bass.wav", "position_s": 4.8})
-        self.assertEqual((code, res["ok"]), (200, True))
-        self.assertEqual(res["position_beats"], 10.0)
+        with tempfile.TemporaryDirectory() as td:
+            home_dir = Path(td)
+            ai_wav = home_dir / "ai" / "bass.wav"
+            ai_wav.parent.mkdir(parents=True, exist_ok=True)
+            sf.write(str(ai_wav), np.zeros((4800, 2), dtype=np.float32), 48000)
+            with mock.patch.object(HP, "HOME", home_dir):
+                code, res = MAU.handle_post("/api/m4l/arranger/create_track", {"name": "Bass (AI 1)", "path": str(ai_wav), "position_s": 4.8})
+                self.assertEqual((code, res["ok"]), (200, True))
+                self.assertEqual(res["position_beats"], 10.0)
 
         code, p = MCU.handle_get("/api/m4l/poll", {"since": "0", "role": "arranger"})
         self.assertEqual(code, 200)
@@ -706,6 +715,232 @@ class M4LSuiteServerIntegrationTests(unittest.TestCase):
             else:
                 os.environ["HYPNOMIX_APP_HOME"] = old_home
             MCU.reset_state()
+
+
+class M4LSecurityAndAutonomyRegressionTests(unittest.TestCase):
+    def setUp(self):
+        MCU.reset_state()
+
+    def tearDown(self):
+        MCU.reset_state()
+
+    def test_fix1_reveal_path_confined_and_no_symlink_leak(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            home_dir = root / "home"
+            ai_dir = home_dir / "ai"
+            kits_dir = home_dir / "ableton_kits" / "latest_64pad"
+            outside_dir = root / "outside"
+            ai_dir.mkdir(parents=True)
+            kits_dir.mkdir(parents=True)
+            outside_dir.mkdir(parents=True)
+
+            ai_wav = ai_dir / "part.wav"
+            kit_json = kits_dir / "kit.json"
+            variant_wav = outside_dir / "recorded_variant.wav"
+            secret_file = outside_dir / "super_secret_target.wav"
+            bad_ext = ai_dir / "notes.txt"
+            for f in (ai_wav, variant_wav, secret_file):
+                sf.write(str(f), np.zeros((480, 2), dtype=np.float32), 48000)
+            kit_json.write_text("{}", encoding="utf-8")
+            bad_ext.write_text("hi", encoding="utf-8")
+            sym_escape = ai_dir / "escape.wav"
+            sym_escape.symlink_to(secret_file)
+
+            fake_jobs = [{"id": "j1", "result": {"variants": [{"path": str(variant_wav)}]}}]
+            with mock.patch.object(HP, "HOME", home_dir), \
+                 mock.patch.object(AIM, "jobs", return_value=fake_jobs), \
+                 mock.patch.object(MCU.subprocess, "Popen") as popen_mock:
+                # Allowed: ai/*.wav, ableton_kits/*/kit.json, recorded job variant
+                for ok_path in (ai_wav, kit_json, variant_wav):
+                    code, res = MCU.handle_post("/api/m4l/reveal", {"path": str(ok_path)})
+                    self.assertEqual((code, res["ok"]), (200, True))
+                self.assertEqual(popen_mock.call_count, 3)
+
+                # Rejected: outside file, directory, disallowed ext, symlink escape
+                for bad_path in (outside_dir / "unlisted.wav", kits_dir, bad_ext, sym_escape, "/etc/passwd"):
+                    code, err = MCU.handle_post("/api/m4l/reveal", {"path": str(bad_path)})
+                    self.assertEqual(code, 403, f"expected 403 for {bad_path}, got {code}")
+                    self.assertNotIn("super_secret_target", json.dumps(err))
+                    self.assertNotIn(str(outside_dir), json.dumps(err))
+                    with self.assertRaises(ValueError):
+                        MCU.reveal_path({"path": str(bad_path)})
+
+    def test_fix2_remixer_out_dir_confined_and_only_01_64_slices_unlinked_and_audio_sources_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            home_dir = root / "home"
+            kits_root = home_dir / "ableton_kits"
+            kits_root.mkdir(parents=True)
+            outside = root / "outside"
+            outside.mkdir()
+            outside_wav = outside / "01_precious.wav"
+            sf.write(str(outside_wav), np.ones((4800, 2), dtype=np.float32) * 0.2, 48000)
+
+            src_wav = root / "loop.wav"
+            sf.write(str(src_wav), np.ones((48000, 2), dtype=np.float32) * 0.2, 48000)
+            bad_txt = root / "not_audio.txt"
+            bad_txt.write_text("not audio", encoding="utf-8")
+
+            with mock.patch.object(HP, "HOME", home_dir):
+                # _collect_source_paths must exclude directories, missing files, and non-audio files
+                collected = MRU._collect_source_paths({"audio_paths": [str(root), str(bad_txt), str(src_wav), str(root / "missing.wav")]})
+                self.assertEqual(collected, [src_wav.resolve()])
+
+                # Traversal out_dir must raise ValueError and never touch outside_wav
+                for bad_out in (str(outside), str(kits_root / ".." / "outside"), str(kits_root)):
+                    with self.assertRaises(ValueError):
+                        MRU.build_64pad_kit({"audio_paths": [str(src_wav)], "out_dir": bad_out})
+                self.assertTrue(outside_wav.is_file())
+
+                # Inside ableton_kits: only 01_..64_ slices deleted, custom WAVs preserved
+                custom_dir = kits_root / "custom_kit"
+                custom_dir.mkdir()
+                keep_wav = custom_dir / "keep_me.wav"
+                extra_num_wav = custom_dir / "99_keep_me.wav"
+                old_slice_wav = custom_dir / "01_old_slice.wav"
+                for p in (keep_wav, extra_num_wav, old_slice_wav):
+                    sf.write(str(p), np.zeros((480, 2), dtype=np.float32), 48000)
+
+                res = MRU.build_64pad_kit({"audio_paths": [str(src_wav)], "out_dir": str(custom_dir), "bars": 4})
+                self.assertTrue(res["ok"])
+                self.assertTrue(keep_wav.is_file())
+                self.assertTrue(extra_num_wav.is_file())
+                self.assertFalse(old_slice_wav.exists())
+
+    def test_fix3_arranger_and_chat_validate_audio_clip_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            home_dir = root / "home"
+            ai_dir = home_dir / "ai"
+            ai_dir.mkdir(parents=True)
+            ai_wav = ai_dir / "stem.wav"
+            outside_wav = root / "outside.wav"
+            bad_txt = ai_dir / "notes.txt"
+            sf.write(str(ai_wav), np.zeros((4800, 2), dtype=np.float32), 48000)
+            sf.write(str(outside_wav), np.zeros((4800, 2), dtype=np.float32), 48000)
+            bad_txt.write_text("hi", encoding="utf-8")
+
+            with mock.patch.object(HP, "HOME", home_dir):
+                for bad in ("/tmp/does_not_exist.wav", str(outside_wav), str(bad_txt)):
+                    with self.assertRaises(ValueError):
+                        MAU.create_track_in_live({"name": "Bad", "path": bad})
+                ok = MAU.create_track_in_live({"name": "Good", "path": str(ai_wav)})
+                self.assertTrue(ok["ok"])
+
+                for bad_clip in ("/tmp/missing.wav", str(bad_txt)):
+                    with self.assertRaises(ValueError):
+                        MCU.handle_post("/api/m4l/action", {"action": "create_audio_clip", "track": "Audio", "wav_path": bad_clip})
+                code, q = MCU.handle_post("/api/m4l/action", {"action": "create_audio_clip", "track": "Audio", "wav_path": str(outside_wav)})
+                self.assertEqual((code, q["ok"]), (200, True))
+
+    def test_fix4_unlock_page_allows_m4l_routes_and_rejects_evil_target(self):
+        for pg in ("/m4l-chat", "/m4l-chat/", "/m4l-arranger", "/m4l-arranger/", "/m4l-remixer", "/m4l-remixer/"):
+            html = AC.unlock_page(pg, nonce="n1")
+            self.assertIn(f"const NEXT={pg!r};", html)
+        bad_html = AC.unlock_page("//evil.example/phish", nonce="n1")
+        self.assertIn("const NEXT='/';", bad_html)
+
+    def test_fix5_and_fix6_overwrite_destructive_gate_and_xss_escape(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(CH, "CONF", Path(td) / "ai.json"):
+                MCU.handle_post("/api/m4l/autonomy", {"autonomy": "ask_destructive"})
+                self.assertFalse(MCU.should_ask_m4l_approval("create_midi_clip", payload={"action": "create_midi_clip"}))
+                self.assertTrue(MCU.is_destructive_action("create_midi_clip", payload={"overwrite": True}))
+                self.assertTrue(MCU.should_ask_m4l_approval("create_midi_clip", payload={"action": "create_midi_clip", "overwrite": True}))
+
+        html = MCU.render_m4l_chat_html("tok-xss", nonce="n-xss")
+        self.assertIn("act === 'set_track_arm') return esc(trk)", html)
+        self.assertIn("a.overwrite", html)
+
+        if shutil.which("node"):
+            for js_src in (MCD.render_js(8791), MRD.render_js(8791)):
+                harness = r"""
+const fs = require('fs');
+const vm = require('vm');
+let deleteClipCalls = 0;
+let createSceneCalls = 0;
+const tracks = [
+  { name: 'Kit', can_be_armed: 1, is_foldable: 0, arm: 0, mute: 0, solo: 0, vol: 0.85, pan: 0, sends: [], devices: [],
+    slots: [{ has_clip: 1, clip: { name: 'Existing', length: 4, notes: [] } }] }
+];
+const scenes = [{ name: 'S1' }];
+function LiveAPI(path) {
+  this.unquotedpath = path;
+  this.id = '1';
+  this.getcount = function (prop) {
+    if (path === 'live_set' && prop === 'tracks') return tracks.length;
+    if (path === 'live_set' && prop === 'scenes') return scenes.length;
+    const m = path.match(/^live_set tracks (\d+)$/);
+    if (m && prop === 'clip_slots') return tracks[parseInt(m[1], 10)].slots.length;
+    return 0;
+  };
+  this.get = function (prop) {
+    const tm = path.match(/^live_set tracks (\d+)$/);
+    if (tm) return tracks[parseInt(tm[1], 10)][prop] || 0;
+    const csm = path.match(/^live_set tracks (\d+) clip_slots (\d+)$/);
+    if (csm) return tracks[parseInt(csm[1], 10)].slots[parseInt(csm[2], 10)][prop] || 0;
+    return 0;
+  };
+  this.set = function (prop, val) {
+    const clm = path.match(/^live_set tracks (\d+) clip_slots (\d+) clip$/);
+    if (clm) tracks[parseInt(clm[1], 10)].slots[parseInt(clm[2], 10)].clip[prop] = val;
+  };
+  this.call = function (fn) {
+    const args = Array.prototype.slice.call(arguments, 1);
+    if (path === 'live_set' && fn === 'create_scene') {
+      createSceneCalls++;
+      scenes.push({ name: 'Scene' });
+      tracks.forEach((t) => t.slots.push({ has_clip: 0, clip: null }));
+      return;
+    }
+    const csm = path.match(/^live_set tracks (\d+) clip_slots (\d+)$/);
+    if (csm && fn === 'delete_clip') {
+      deleteClipCalls++;
+      const s = tracks[parseInt(csm[1], 10)].slots[parseInt(csm[2], 10)];
+      s.has_clip = 0; s.clip = null;
+      return;
+    }
+    if (csm && fn === 'create_clip') {
+      const s = tracks[parseInt(csm[1], 10)].slots[parseInt(csm[2], 10)];
+      s.has_clip = 1; s.clip = { name: '', length: args[0], notes: [] };
+      return;
+    }
+    const clm = path.match(/^live_set tracks (\d+) clip_slots (\d+) clip$/);
+    if (clm && fn === 'add_new_notes') {
+      tracks[parseInt(clm[1], 10)].slots[parseInt(clm[2], 10)].clip.notes = args[0].notes;
+    }
+  };
+}
+const sb = {
+  jsarguments: ['dev.js'], LiveAPI,
+  Task: function () { this.repeat = function () {}; this.cancel = function () {}; },
+  XMLHttpRequest: function () { this.open = function () {}; this.setRequestHeader = function () {}; this.send = function () {}; },
+  outlet: function () {}, max: { launchbrowser: function () {} },
+  mgraphics: { init: function () {}, redraw: function () {}, set_font_size: function () {}, text_measure: function () { return [10,10]; }, select_font_face: function () {}, set_source_rgba: function () {}, move_to: function () {}, show_text: function () {}, rectangle: function () {}, rectangle_rounded: function () {}, fill: function () {}, set_line_width: function () {}, stroke: function () {}, arc: function () {} }
+};
+vm.createContext(sb);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sb);
+sb.bang();
+// Slot 0 is occupied and explicit slot_index=0 without overwrite must NOT delete_clip; must create_scene(-1)
+sb.execCmd({ id: 1, action: 'create_midi_clip', track: 'Kit', slot_index: 0, length_beats: 8, notes: [{ pitch: 36, start_time: 0, duration: 0.5, velocity: 100, mute: 0 }] });
+if (deleteClipCalls !== 0) throw new Error('Silently deleted occupied clip!');
+if (createSceneCalls !== 1) throw new Error('Expected create_scene(-1) when slots occupied, got ' + createSceneCalls);
+if (tracks[0].slots[0].clip.name !== 'Existing') throw new Error('Original slot 0 clip was altered!');
+if (!tracks[0].slots[1].has_clip) throw new Error('New clip was not created in newly appended scene slot!');
+// Explicit overwrite: true is permitted to replace slot 0
+sb.execCmd({ id: 2, action: 'create_midi_clip', track: 'Kit', slot_index: 0, overwrite: true, clip_name: 'Replaced', length_beats: 4, notes: [] });
+if (deleteClipCalls !== 1 || tracks[0].slots[0].clip.name !== 'Replaced') throw new Error('Explicit overwrite:true failed');
+console.log('OK');
+"""
+                with tempfile.TemporaryDirectory() as td2:
+                    jf = Path(td2) / "dev.js"
+                    rf = Path(td2) / "run.js"
+                    jf.write_text(js_src, encoding="utf-8")
+                    rf.write_text(harness, encoding="utf-8")
+                    r = subprocess.run(["node", str(rf), str(jf)], capture_output=True, text=True, timeout=15)
+                    self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+                    self.assertEqual(r.stdout.strip(), "OK")
 
 
 if __name__ == "__main__":
