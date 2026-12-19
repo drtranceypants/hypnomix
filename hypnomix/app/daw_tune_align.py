@@ -431,7 +431,8 @@ def analyze_clip_notes(wav_path, *, key=None, chords=None, mode="natural", harmo
                 if not h_flag and h_conf >= 0.80 and abs(t_m - centre) * 100.0 <= 62.0:
                     delta_c = (t_m - centre) * 100.0
                     row["action"] = "fix"
-                    row["suggested_cents"] = round(float(np.clip(delta_c * frac, -MAX_SHIFT_C, MAX_SHIFT_C)), 1)
+                    auto_cap = 65.0 if abs(delta_c) > 45.0 else MAX_SHIFT_C
+                    row["suggested_cents"] = round(float(np.clip(delta_c * frac, -auto_cap, auto_cap)), 1)
                     row["harmonic_target"] = _name(t_m)
                     row["harmonic_confidence"] = round(float(h_conf), 2)
                 else:
@@ -764,10 +765,10 @@ def _warp_segment(y, sr, a, b, onset, d, shift_cents=0.0):
                     o = o / scale
                     if len(o) < n:
                         o = np.vstack([_fade_end(o, int(0.005 * sr)), np.zeros((n - len(o), o.shape[1]))])
-                    return o[:n]
+                    return o[:n], abs(shift_cents) >= 1.0
         except Exception:
             pass
-    return _shift_crossfaded(seg, sr, k, d)
+    return _shift_crossfaded(seg, sr, k, d), False
 
 
 def _apply_timing(y, sr, nudges):
@@ -798,7 +799,7 @@ def _apply_timing(y, sr, nudges):
         # Pad the Rubber Band segment on both sides so we can waveform-align both crossfade joins
         pa = max(0, a - pad_n)
         pb = min(n, b + pad_n)
-        w_full = _warp_segment(out, sr, pa, pb, on, d, shift_cents=sh_c)
+        w_full, pitch_applied = _warp_segment(out, sr, pa, pb, on, d, shift_cents=sh_c)
         off_a = a - pa
         seg_len = b - a
         f = min(int(0.018 * sr), seg_len // 4)
@@ -835,7 +836,7 @@ def _apply_timing(y, sr, nudges):
             env[:f] = up
             env[-f:] = up[::-1]
         out[a:b] = out[a:b] * (1 - env[:, None]) + w * env[:, None]
-        done.append((t0, t1, ms))
+        done.append((t0, t1, ms, pitch_applied))
         edges += [(a + f, abs(d)), (b - f, abs(d))]       # (position, how far the audio there was moved in time)
     return out, done, edges
 
@@ -896,8 +897,9 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
     edits = list(edits or ())
     for e in edits:
         t0, t1, shift, gain = _edit_values(e)
-        if abs(shift) > cap + 1e-9:
-            raise ValueError(f"edit at {t0:.3f} s moves {shift:.1f} cents; the most a note is moved is {cap:.0f}")
+        e_cap = max(cap, 65.0) if (isinstance(e, dict) and float(e.get("harmonic_confidence") or 0.0) >= 0.80) else cap
+        if abs(shift) > e_cap + 1e-9:
+            raise ValueError(f"edit at {t0:.3f} s moves {shift:.1f} cents; the most a note is moved is {e_cap:.0f}")
         if abs(gain) > LEVEL_MAX_DB + 1e-9:
             raise ValueError(f"edit at {t0:.3f} s changes the level {gain:.1f} dB; the most is {LEVEL_MAX_DB:.0f} dB")
     y, sr = _load(src)
@@ -928,11 +930,12 @@ def apply_note_edits(wav_path, out_path, edits, *, keep_formants=True, preserve_
         y, timing, timing_edges = _apply_timing(
             y, sr, [(v[0], v[1], v[4], v[5], v[2] if combine_pitch else 0.0) for v in vals if v[4]]
         )
-        applied = {(t0, t1) for t0, t1, _ in timing}
+        applied = {d_item[:2] for d_item in timing}
+        pitch_applied_set = {d_item[:2] for d_item in timing if len(d_item) >= 4 and d_item[3]}
         dropped = sum(1 for v in vals if v[4] and (v[0], v[1]) not in applied)
         # a note that was nudged now starts where it was moved to; one whose nudge could not be rendered stays put
         vals = [(t0 + (ms / 1000.0 if (t0, t1) in applied else 0.0), t1,
-                 (0.0 if (combine_pitch and (t0, t1) in applied) else sh), g, 0.0, gd)
+                 (0.0 if (combine_pitch and (t0, t1) in pitch_applied_set) else sh), g, 0.0, gd)
                 for t0, t1, sh, g, ms, gd in vals]
     n = len(y)
     out = y.copy()

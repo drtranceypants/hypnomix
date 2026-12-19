@@ -10,7 +10,9 @@ plugin chains and 64-pad Push 3 Sampler zones) across remix versions.
 from __future__ import annotations
 
 import json
+import os
 import re
+import threading
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -18,6 +20,23 @@ from typing import Any
 
 _SAFE_SNAP_RE = re.compile(r"[^A-Za-z0-9 _().-]+")
 _SKIP_SNAP_TOKENS = (".autosave", ".bak", ".pending", "pre_condense", "before_")
+_VALID_LAYOUT_MODES = ("all_in_arrange", "one_at_a_time")
+_ROUTE_COUNT_CACHE: dict[tuple[str, int], int | None] = {}
+_ROUTE_COUNT_LOCK = threading.Lock()
+
+
+def _atomic_write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        os.replace(str(tmp), str(path))
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _clipboard_path(base_dir: Path | None = None) -> Path:
@@ -47,11 +66,21 @@ def _tool_json(engine: Any, name: str, arguments: dict[str, Any] | None = None, 
     return res
 
 
-def _count_routes_in_ardour(ardour_path: Path) -> int | None:
-    """Quickly count <Route> entries in a snapshot .ardour file without blocking."""
+def _count_routes_in_ardour(ardour_path: Path, mtime_ns: int | None = None) -> int | None:
+    """Quickly count <Route> entries in a snapshot .ardour file without blocking, cached by (path, mtime_ns)."""
     try:
+        ns = mtime_ns if mtime_ns is not None else int(ardour_path.stat().st_mtime_ns)
+        key = (str(ardour_path), ns)
+        with _ROUTE_COUNT_LOCK:
+            if key in _ROUTE_COUNT_CACHE:
+                return _ROUTE_COUNT_CACHE[key]
         raw = ardour_path.read_text(encoding="utf-8", errors="ignore")
-        return len(re.findall(r"<Route\b", raw))
+        count = len(re.findall(r"<Route\b", raw))
+        with _ROUTE_COUNT_LOCK:
+            if len(_ROUTE_COUNT_CACHE) > 512:
+                _ROUTE_COUNT_CACHE.clear()
+            _ROUTE_COUNT_CACHE[key] = count
+        return count
     except OSError:
         return None
 
@@ -75,7 +104,7 @@ def list_remix_versions(session_path: str | Path | None, engine: Any = None) -> 
             "path": str(p),
             "active": p.stem == active_stem,
             "is_primary": p.stem == folder.name,
-            "track_count": _count_routes_in_ardour(p),
+            "track_count": _count_routes_in_ardour(p, mtime_ns=int(st.st_mtime_ns)),
             "modified": int(st.st_mtime),
         })
 
@@ -122,7 +151,7 @@ def create_remix_version(
                 continue
             tid = str(tr.get("id") or "")
             tname = str(tr.get("name") or "")
-            if not tid or tid in keep_set or tr.get("type") not in ("audio", "midi"):
+            if not tid or tid in keep_set or tr.get("type") not in ("audio", "midi", "audio_track", "midi_track"):
                 continue
             # Prune version-tagged tracks from other versions (e.g. "61 V5 ...", "38 V12 ...", "44 V13 ...")
             if re.search(r"\bV\d+\b", tname) and snap_name.lower() not in tname.lower():
@@ -155,11 +184,27 @@ def switch_remix_version(
     """Auto-save active snapshot and switch to another Remix Version Snapshot in the same folder."""
     sp = Path(str(session_path)).expanduser() if session_path else None
     folder = (sp.parent if sp and sp.is_file() else sp) if sp else None
-    cand = Path(str(target_name_or_path)).expanduser()
-    if not cand.is_file() and folder is not None:
-        raw = str(target_name_or_path).strip()
+    if folder is None or not folder.is_dir():
+        raise ValueError("switch_remix_version requires a valid current session folder")
+    folder_resolved = folder.resolve()
+
+    raw = str(target_name_or_path or "").strip()
+    if not raw:
+        raise ValueError("switch_remix_version requires a snapshot name or path")
+
+    cand_raw = Path(raw).expanduser()
+    if cand_raw.is_absolute():
+        cand = cand_raw
+    else:
         cand = folder / (raw if raw.endswith(".ardour") else f"{raw}.ardour")
-    if not cand.is_file():
+    cand_resolved = cand.resolve()
+    try:
+        cand_resolved.relative_to(folder_resolved)
+    except ValueError as exc:
+        raise ValueError(f"Snapshot path must stay inside the active session folder: {target_name_or_path!r}") from exc
+    if cand_resolved.suffix.lower() != ".ardour":
+        raise ValueError(f"Snapshot must be a .ardour file: {target_name_or_path!r}")
+    if not cand_resolved.is_file():
         return {"ok": False, "error": f"Remix version snapshot not found: {target_name_or_path}"}
 
     # Save current snapshot before switching so zero edits are lost
@@ -169,14 +214,44 @@ def switch_remix_version(
     except Exception:
         pass
 
-    st = engine.open(str(cand))
+    st = engine.open(str(cand_resolved))
     ok = isinstance(st, dict) and st.get("state") == "running"
     return {
         "ok": ok,
-        "active": cand.stem,
-        "path": str(cand),
+        "active": cand_resolved.stem,
+        "path": str(cand_resolved),
         "state": st,
         "error": "" if ok else str((st or {}).get("error") or "Failed to switch remix version"),
+    }
+
+
+def set_layout_mode(
+    session_path: str | Path | None = None,
+    *,
+    mode: str = "one_at_a_time",
+    base_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Validate and persist Remix Version layout mode ('all_in_arrange' or 'one_at_a_time')."""
+    clean_mode = str(mode or "").strip().lower()
+    if clean_mode not in _VALID_LAYOUT_MODES:
+        raise ValueError(f"Invalid remix layout mode {mode!r}; expected one of {_VALID_LAYOUT_MODES}")
+    sp = Path(str(session_path)).expanduser() if session_path else None
+    folder = (sp.parent if sp and sp.is_file() else sp) if sp else None
+    if folder is not None and folder.is_dir():
+        state_path = folder / ".hypnomix_remix_layout.json"
+    else:
+        state_path = _clipboard_path(base_dir).parent / "remix_layout.json"
+    payload = {
+        "mode": clean_mode,
+        "session_path": str(sp) if sp else "",
+        "updated_at": int(time.time()),
+    }
+    _atomic_write_json(state_path, payload)
+    return {
+        "ok": True,
+        "mode": clean_mode,
+        "session_path": str(sp) if sp else "",
+        "state_path": str(state_path),
     }
 
 
@@ -204,7 +279,7 @@ def save_clipboard(payload: dict[str, Any], base_dir: Path | None = None) -> dic
     p = _clipboard_path(base_dir)
     out = dict(payload)
     out["updated_at"] = int(time.time())
-    p.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    _atomic_write_json(p, out)
     out["ok"] = True
     out["empty"] = len(out.get("items") or []) == 0
     return out
@@ -249,6 +324,9 @@ def copy_from_session(
             "end_bar": int(ebbt.get("bars") or (int(bbt.get("bars") or 1) + 4)),
             "end_beat": int(ebbt.get("beats") or 1),
             "start_sample": int(rg.get("startSample") or 0),
+            "length_samples": int(rg.get("lengthSamples") or 0),
+            "offset_samples": int(rg.get("offsetSamples") or rg.get("startOffsetSamples") or 0),
+            "gain_db": rg.get("gainDb") if rg.get("gainDb") is not None else rg.get("gain_db"),
             "source_files": list(rg.get("sourceFiles") or []),
         }
         if rtype == "midi":
@@ -286,12 +364,25 @@ def copy_from_session(
                     pass
             plugins_out.append(p_rec)
 
+    fader_obj = info.get("fader")
+    fader_db = (
+        fader_obj.get("db")
+        if isinstance(fader_obj, dict) and fader_obj.get("db") is not None
+        else (info.get("faderDb") if "faderDb" in info else info.get("gain_db"))
+    )
+    pan_obj = info.get("pan")
+    pan_pos = (
+        pan_obj.get("position")
+        if isinstance(pan_obj, dict) and pan_obj.get("position") is not None
+        else (info.get("panPosition") if "panPosition" in info else info.get("pan"))
+    )
     item = {
         "kind": "clip" if k in ("clip", "region") else "track",
         "source_version": str(source_version or ""),
         "track_name": str(info.get("name") or f"Track {track_id}"),
         "track_type": str(info.get("type") or "audio").lower(),
-        "fader_db": info.get("faderDb") if "faderDb" in info else info.get("gain_db"),
+        "fader_db": fader_db,
+        "pan": pan_pos,
         "plugins": plugins_out,
         "regions": serialized_regs,
     }
@@ -347,9 +438,25 @@ def paste_into_session(
         if not dest_tid:
             return {"ok": False, "error": f"Failed to create pasted track '{new_name}'"}
 
-        if item.get("fader_db") is not None:
+        fader_val = item.get("fader_db")
+        if fader_val is None and isinstance(item.get("fader"), dict):
+            fader_val = item["fader"].get("db")
+        if fader_val is None:
+            fader_val = item.get("faderDb")
+        if fader_val is not None:
             try:
-                _tool_json(engine, "track_set_fader_db", {"id": dest_tid, "db": float(item["fader_db"])})
+                _tool_json(engine, "track_set_fader_db", {"id": dest_tid, "db": float(fader_val)})
+            except Exception:
+                pass
+
+        pan_val = item.get("pan")
+        if isinstance(pan_val, dict):
+            pan_val = pan_val.get("position")
+        if pan_val is None:
+            pan_val = item.get("pan_position")
+        if pan_val is not None:
+            try:
+                _tool_json(engine, "track_set_pan", {"id": dest_tid, "position": float(pan_val)})
             except Exception:
                 pass
 
@@ -389,6 +496,28 @@ def paste_into_session(
     first_bar = min((int(r.get("start_bar") or 1) for r in regs), default=1)
     bar_shift = (int(target_bar) - first_bar) if target_bar is not None else 0
 
+    shift_samples = 0
+    bar_samples = 0
+    if bar_shift != 0 or any(rg.get("start_sample") is None for rg in regs):
+        sr, bpm, ts_num, ts_den = 48000, 120.0, 4.0, 4.0
+        try:
+            sinfo = _tool_json(engine, "session_get_info", {}) or {}
+            if isinstance(sinfo, dict):
+                if sinfo.get("sampleRate"):
+                    sr = int(sinfo["sampleRate"])
+                if sinfo.get("tempoBpm"):
+                    bpm = float(sinfo["tempoBpm"])
+                ts = sinfo.get("timeSignature") if isinstance(sinfo.get("timeSignature"), dict) else {}
+                if ts.get("numerator"):
+                    ts_num = float(ts["numerator"])
+                if ts.get("denominator"):
+                    ts_den = float(ts["denominator"])
+        except Exception:
+            pass
+        bar_sec = (60.0 / max(1.0, bpm)) * (ts_num * 4.0 / max(1.0, ts_den))
+        bar_samples = int(round(bar_sec * sr))
+        shift_samples = int(round(bar_shift * bar_sec * sr))
+
     for rg in regs:
         rtype = str(rg.get("type") or track_type).lower()
         sb = max(1, int(rg.get("start_bar") or 1) + bar_shift)
@@ -409,20 +538,54 @@ def paste_into_session(
             )
             pasted_regions += 1
         elif rg.get("source_files"):
-            src_paths = [p for p in rg["source_files"] if Path(str(p)).is_file()]
+            src_paths = [str(p) for p in rg["source_files"] if Path(str(p)).is_file()]
             if src_paths:
-                _tool_json(
+                if rg.get("start_sample") is not None:
+                    pos_samples = max(0, int(rg["start_sample"]) + shift_samples)
+                else:
+                    pos_samples = max(0, (sb - 1) * bar_samples)
+                imp_args: dict[str, Any] = {
+                    "paths": src_paths,
+                    "mode": "to_track",
+                    "track_id": dest_tid,
+                    "position_samples": pos_samples,
+                    "names": [str(rg.get("name") or "Pasted Clip")],
+                }
+                if rg.get("offset_samples"):
+                    imp_args["offset_samples"] = int(rg["offset_samples"])
+                if rg.get("length_samples"):
+                    imp_args["length_samples"] = int(rg["length_samples"])
+                if rg.get("gain_db") is not None:
+                    imp_args["gain_db"] = float(rg["gain_db"])
+                imp_res = _tool_json(
                     engine,
                     "session_import_audio",
-                    {
-                        "paths": [src_paths[0]],
-                        "mode": "to_track",
-                        "track_id": dest_tid,
-                        "position_samples": int(rg.get("start_sample") or 0),
-                        "names": [str(rg.get("name") or "Pasted Clip")],
-                    },
+                    imp_args,
                     timeout=60.0,
                 )
+                new_rid = None
+                if isinstance(imp_res, dict):
+                    new_rid = imp_res.get("regionId") or imp_res.get("region_id")
+                    if not new_rid and isinstance(imp_res.get("regionIds"), list) and imp_res["regionIds"]:
+                        new_rid = imp_res["regionIds"][0]
+                if new_rid:
+                    if rg.get("length_samples"):
+                        try:
+                            _tool_json(engine, "region_resize_samples", {
+                                "regionId": str(new_rid),
+                                "startSample": pos_samples,
+                                "endSample": pos_samples + int(rg["length_samples"]),
+                            })
+                        except Exception:
+                            pass
+                    if rg.get("gain_db") is not None:
+                        try:
+                            _tool_json(engine, "region_set_gain_db", {
+                                "regionId": str(new_rid),
+                                "db": float(rg["gain_db"]),
+                            })
+                        except Exception:
+                            pass
                 pasted_regions += 1
 
     return {

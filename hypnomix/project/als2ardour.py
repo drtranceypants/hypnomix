@@ -3984,18 +3984,25 @@ class Writer:
         from hypnomix.project.ardour import is_holding_region_name
         t_fill = max(0.0, self.tempo.seconds(filler_beat)) if filler_beat is not None else None
         end = song_end = 0.0                # of everything placed; of the song itself (what starts before the filler)
-        for pl in playlists.iter("Region"):
-            if is_holding_region_name(pl.get("name")):
-                continue
-            L, at = pl.get("length").split("@")
-            if L.startswith("a"):
-                r_start, r_end = int(at[1:]) / SCPS, (int(L[1:]) + int(at[1:])) / SCPS
-            else:
-                r_start = self.tempo.seconds(int(at[1:]) / TICKS)
-                r_end = self.tempo.seconds((int(L[1:]) + int(at[1:])) / TICKS)
-            end = max(end, r_end)
-            if t_fill is None or r_start < t_fill - FILLER_START_SLACK:
-                song_end = max(song_end, r_end)
+        muted_route_ids = {str(tr["rid"]) for tr in tracks if tr.get("muted") and tr.get("rid")}
+        active_starts: list[float] = []
+        for pl_group in playlists.findall("Playlist"):
+            pl_muted = str(pl_group.get("orig-track-id") or "") in muted_route_ids
+            for pl in pl_group.iter("Region"):
+                if is_holding_region_name(pl.get("name")):
+                    continue
+                L, at = pl.get("length").split("@")
+                if L.startswith("a"):
+                    r_start, r_end = int(at[1:]) / SCPS, (int(L[1:]) + int(at[1:])) / SCPS
+                else:
+                    r_start = self.tempo.seconds(int(at[1:]) / TICKS)
+                    r_end = self.tempo.seconds((int(L[1:]) + int(at[1:])) / TICKS)
+                end = max(end, r_end)
+                if t_fill is None or r_start < t_fill - FILLER_START_SLACK:
+                    song_end = max(song_end, r_end)
+                if not pl_muted and str(pl.get("muted") or "0") != "1":
+                    if t_fill is None or r_start < t_fill - FILLER_START_SLACK:
+                        active_starts.append(r_start)
         if filler_beat is not None:
             sub(locations, "Location", id=self.ids(), name="Filler (Outside Loop)", start=a(t_fill), end=a(t_fill),
                 flags="IsMark", locked=0, timestamp=0, cue=0)
@@ -4003,9 +4010,9 @@ class Writer:
             # its own marker, and counting it made a 9:55 song with 460 unused takes a 63:38 session. Only a set with
             # nothing in its arrangement (Session View clips alone) keeps what was placed inside the range.
             end = song_end if song_end > 0 else max(end, t_fill)
-        # Preserve Ableton's arrangement Loop Brace as Ardour's IsAutoLoop range, and when the active song starts
-        # inside a non-zero Loop Brace (e.g. bar 1113 after 64 minutes of scratch space), focus the session range
-        # on the actual song so opening and pressing Play lands on the song instead of empty timeline.
+        # Preserve Ableton's arrangement Loop Brace as Ardour's IsAutoLoop range, and ONLY advance IsSessionRange
+        # start to LoopStart when there are no active unmuted clips starting before LoopStart (e.g., bar 1113
+        # after empty leading bars, whereas a normal song saved with a chorus loop brace keeps its intro start).
         loop_on = bool(self.song.get("loop_on"))
         loop_start_b = float(self.song.get("loop_start") or 0.0)
         loop_end_b = float(self.song.get("loop_end") or 0.0)
@@ -4016,7 +4023,8 @@ class Writer:
             t_le = max(t_ls + 0.1, self.tempo.seconds(loop_end_b))
             sub(locations, "Location", id=self.ids(), name="Loop", start=a(t_ls), end=a(t_le),
                 flags="IsAutoLoop", locked=0, timestamp=0, cue=0)
-            if loop_on and t_ls > 0.0 and end > t_ls:
+            has_earlier_active_clip = any(rs < t_ls - 0.05 for rs in active_starts)
+            if loop_on and t_ls > 0.0 and end > t_ls and not has_earlier_active_clip:
                 sess_start_s = t_ls
                 sub(locations, "Location", id=self.ids(), name="Song Start", start=a(t_ls), end=a(t_ls),
                     flags="IsMark", locked=0, timestamp=0, cue=0)

@@ -663,7 +663,7 @@ def compressor(d, macros=None):
         # using the user's Threshold knob directly; folding it into Makeup prevents imported
         # vocal/bus tracks from losing 6-14 dB (and starving post-fader reverb/delay sends)
         # when the Live preset also used a negative Gain offset to trim auto-makeup.
-        auto_db = max(0.0, -thr_db * (1.0 - 1.0 / ratio) * 0.85)
+        auto_db = min(18.0, max(0.0, -thr_db * (1.0 - 1.0 / ratio) * 0.85))
         makeup = makeup + auto_db
         notes.append(f"automatic Makeup (Gain Compensation) approximated as {auto_db:+.1f} dB")
     neg_makeup = makeup < -1e-6
@@ -966,10 +966,10 @@ def reverb(d, macros=None, is_return=False):
     notes.append("HypnoMix Reverb's algorithmic tail differs from Live's Reverb: check by ear")
     summary = f"decay {decay_s:.2f} s, pre-delay {predelay:.0f} ms, dry/wet {dw:.0f}%"
     plans = [Plan("HypnoMix Reverb", v, _on(d))]
-    if is_return and _on(d) and REVERB_RETURN_TRIM_DB and os.environ.get("HYPNOMIX_IMPORT_REVERB_TRIM") != "0":
+    if is_return and _on(d) and REVERB_RETURN_TRIM_DB != 0.0 and os.environ.get("HYPNOMIX_IMPORT_REVERB_TRIM") != "0":
         plans.append(_utility_gain_plan(REVERB_RETURN_TRIM_DB, _on(d), notes, "Reverb level"))
-        notes.append(f"{REVERB_RETURN_TRIM_DB:+.1f} dB on a Hypnomix Utility after it: HypnoMix Reverb fully wet came out "
-                     "about 7 dB louder than Live's Reverb fully wet on a measured return (hypnomix importcheck)")
+        notes.append(f"{REVERB_RETURN_TRIM_DB:+.1f} dB on a Hypnomix Utility after it: calibrated return trim "
+                     "(set HYPNOMIX_IMPORT_REVERB_TRIM=0 to disable)")
         summary += f", level {REVERB_RETURN_TRIM_DB:+.1f} dB"
     return plans, summary, notes
 
