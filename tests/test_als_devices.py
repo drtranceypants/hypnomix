@@ -759,7 +759,7 @@ class ExpandedStockCarriers(unittest.TestCase):
                   f'<ParameterList>{params}</ParameterList></MxDeviceAudioEffect>')
 
     _REVERBISH = "".join(f'<P{i}><Name Value="{n}"/><Manual Value="{v}"/></P{i}>'
-                         for i, (n, v) in enumerate((("Predelay", 5), ("Decay", 2), ("Dry/Wet", 50))))
+                         for i, (n, v) in enumerate((("Predelay", 5), ("Damping", 2), ("Dry/Wet", 50))))
 
     def test_mx_reverb_name_check_ignores_folder_names(self):
         for path in ("/Volumes/Seagate Backup/Big Hall Reverb.amxd", "/Users/x/Compositions/Big Hall Reverb.amxd"):
