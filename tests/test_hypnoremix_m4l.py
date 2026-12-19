@@ -241,7 +241,7 @@ class Exports(Isolated):
     def test_export_root_can_be_set_by_environment(self):
         env = dict(os.environ, HYPNOREMIX_EXPORT_ROOT=str(self.tmp / "elsewhere"), PYTHONPATH=str(M4L_DIR))
         out = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, %r); import hypnoremix_server as s; print(s.DESKTOP_ROOT)" % str(M4L_DIR)],
-                             capture_output=True, text=True, env=env)
+                             capture_output=True, text=True, encoding="utf-8", env=env)
         self.assertEqual(out.stdout.strip(), str(self.tmp / "elsewhere"), out.stderr)
 
     def test_silent_capture_is_refused_everywhere(self):
@@ -398,7 +398,7 @@ class LegacyFolder(Isolated):
 
     def test_our_old_files_are_moved_to_a_backup_not_deleted(self):
         (self.old / "HypnoMix Remixer.amxd").write_bytes(b"x")
-        (self.old / "hypnomix_remixer.js").write_text("// js")
+        (self.old / "hypnomix_remixer.js").write_text("// js", encoding="utf-8")
         dest = MRD.retire_legacy_folder(self.fx, self.tmp / "bk", say=self.notes.append)
         self.assertFalse(self.old.exists())
         self.assertEqual(sorted(p.name for p in dest.iterdir()), ["HypnoMix Remixer.amxd", "hypnomix_remixer.js"])
@@ -407,7 +407,7 @@ class LegacyFolder(Isolated):
 
     def test_a_folder_with_anything_else_is_left_alone(self):
         (self.old / "HypnoMix Remixer.amxd").write_bytes(b"x")
-        (self.old / "my notes.txt").write_text("mine")
+        (self.old / "my notes.txt").write_text("mine", encoding="utf-8")
         self.assertIsNone(MRD.retire_legacy_folder(self.fx, self.tmp / "bk", say=self.notes.append))
         self.assertTrue((self.old / "my notes.txt").exists())
         self.assertEqual(len(self.notes), 1)
@@ -576,7 +576,7 @@ class Bridge(Isolated):
             self.skipTest(_jscheck.NO_RUNNER)
         f = self.tmp / "bridge_test.js"
         f.write_text(BRIDGE_HARNESS + body, encoding="utf-8")
-        r = subprocess.run([node, str(f), str(M4L_DIR / "hypnoremix_bridge.js")], capture_output=True, text=True, timeout=30,
+        r = subprocess.run([node, str(f), str(M4L_DIR / "hypnoremix_bridge.js")], capture_output=True, text=True, encoding="utf-8", timeout=30,
                            env=dict(os.environ, HYPNOREMIX_PYTHON=""))
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         return json.loads(r.stdout.strip().splitlines()[-1])

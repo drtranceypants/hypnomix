@@ -156,13 +156,13 @@ class WordingTests(unittest.TestCase):
     def test_no_release_ready_button_labels(self):
         js = ROOT / "hypnomix/app/daw/js"
         for name in ("review_intake.js", "review.js"):
-            txt = (js / name).read_text()
+            txt = (js / name).read_text(encoding="utf-8")
             self.assertNotRegex(txt, r"(?i)make it release-ready")
             self.assertNotIn("passes · Release-Ready", txt)
-        for line in (js / "review.js").read_text().splitlines():
+        for line in (js / "review.js").read_text(encoding="utf-8").splitlines():
             if "Release-Ready" in line:
                 self.assertTrue("used_listener" in line or "replace(" in line, line)
-        self.assertNotIn("Verification Gate", (ROOT / "hypnomix/app/dawreview_rounds.py").read_text())
+        self.assertNotIn("Verification Gate", (ROOT / "hypnomix/app/dawreview_rounds.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
