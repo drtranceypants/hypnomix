@@ -232,6 +232,55 @@ class ReviewRoundsCriticTests(unittest.TestCase):
         }):
             self.assertEqual(DRR.pick_smart_excerpt_window(mock.MagicMock(), default_len=15.0), (3868.0, 3883.0))
 
+    def test_a_dial_back_that_fails_is_reported_not_counted(self):
+        with tempfile.TemporaryDirectory() as td:
+            scan_dir = Path(td) / "scan"
+            scan_dir.mkdir()
+            findings = [{"id": "eq-1", "track": "Guitar", "fix": {"action": "cut", "hz": 280, "db": -4.0}, "handling": "written"}]
+            before_m = {"ok": True, "metrics": {"integrated_lufs": -14.0, "true_peak_dbtp": -1.2, "crest_factor_db": 10.0,
+                                                "stereo_correlation": 0.75, "spectral_balance": _spec(low=-14.0, low_mid=-13.0, mid=-14.0)}}
+            thin = {"ok": True, "metrics": {**before_m["metrics"], "spectral_balance": _spec(low=-18.0, low_mid=-17.5, mid=-14.0)}}
+            seq = [before_m, thin, thin, thin, thin]
+            idx = {"i": 0}
+
+            def fake_measure(_eng, _s, _e):
+                m = seq[min(idx["i"], len(seq) - 1)]
+                idx["i"] += 1
+                return m
+
+            def fake_apply_live(_srv, body):
+                if body.get("strength", 80) != 80:       # turning it down fails in the engine
+                    return {"ok": True, "applied": [], "skipped": [],
+                            "errors": [{"id": f, "reason": "plug-in not found"} for f in body.get("ids", [])]}
+                return {"ok": True, "applied": [{"id": f, "strength": 80, "track": "Guitar"} for f in body.get("ids", [])],
+                        "skipped": [], "errors": []}
+
+            def fake_tool(_eng, name, args=None, **_kw):
+                if name == "tracks_list":
+                    return {"tracks": [{"id": "1", "name": "Master", "type": "bus"}]}
+                if name == "track_get_info":
+                    return {"id": "1", "name": "Master", "fader": {"db": 0.0}}
+                return {}
+
+            eng = mock.MagicMock()
+            eng.connected.return_value = True
+            with (
+                mock.patch("hypnomix.app.dawreview._resolve_scan_dir", return_value=scan_dir),
+                mock.patch("hypnomix.app.dawreview._engine", return_value=eng),
+                mock.patch("hypnomix.app.dawreview._tool", side_effect=fake_tool),
+                mock.patch("hypnomix.app.dawreview.apply_live", side_effect=fake_apply_live),
+                mock.patch("hypnomix.app.dawreview.undo_live",
+                           side_effect=lambda _s, b: {"ok": True, "undone": [],
+                                                      "errors": [{"id": i, "reason": "engine busy"} for i in b["ids"]]}),
+                mock.patch("hypnomix.workflow.review.load", return_value=({"findings": findings}, {}, None)),
+            ):
+                res = DRR.apply_all_iterative(None, {"dir": str(scan_dir), "max_rounds": 3}, measure_fn=fake_measure)
+            self.assertNotIn("eq-1", res.get("dialed_back_ids", []))
+            self.assertNotIn("eq-1", res.get("reverted_ids", []))
+            self.assertIn("eq-1", res.get("applied_ids", []))
+            self.assertTrue(any("Guitar" in p for p in res.get("dial_back_problems", [])), res.get("dial_back_problems"))
+            self.assertIn("still as applied", res.get("summary", ""))
+
     def test_apply_all_iterative_dials_back_records_applied_and_master_trim(self):
         with tempfile.TemporaryDirectory() as td:
             scan_dir = Path(td) / "scan"

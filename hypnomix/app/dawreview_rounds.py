@@ -951,6 +951,23 @@ def _apply_all_iterative_locked(
                 applied_strengths[fid] = int(round(float(row.get("strength") or strength_pct)))
         return res
 
+    dial_problems: list[str] = []
+
+    def _took(res: Any, key: str, fid: str) -> bool:
+        """Did apply_live ("applied") or undo_live ("undone") report this fix as done?"""
+        r = res if isinstance(res, dict) else {}
+        bad = {str(e.get("id")) for e in (r.get("errors") or []) if isinstance(e, dict)}
+        rows = r.get(key)
+        if isinstance(rows, list):
+            return fid in {str(x.get("id") if isinstance(x, dict) else x) for x in rows}
+        return fid not in bad
+
+    def _note_dial_problem(fid: str, what: str) -> None:
+        f = by_id.get(fid) or {}
+        text = f"{f.get('title') or f.get('track') or fid}: {what}"
+        if text not in dial_problems:
+            dial_problems.append(text)
+
     def _dial_back_categories(cats: list[str], round_idx: int) -> tuple[list[str], list[str]]:
         """Dial back offending categories to 45% strength; if already dialed back, revert them."""
         dialed, reverted = [], []
@@ -963,7 +980,10 @@ def _apply_all_iterative_locked(
             cur_s = applied_strengths.get(fid, 80)
             if cur_s > 50 and round_idx < max_rounds:
                 new_s = max(45, int(round(cur_s * 0.5)))
-                DR.apply_live(srv, {"dir": str(d), "ids": [fid], "strength": new_s})
+                res = DR.apply_live(srv, {"dir": str(d), "ids": [fid], "strength": new_s})
+                if not _took(res, "applied", fid):   # it didn't take: say so, never count it as dialled back
+                    _note_dial_problem(fid, "couldn't turn it down")
+                    continue
                 applied_strengths[fid] = new_s
                 if fid in applied_rows_by_id:
                     applied_rows_by_id[fid]["strength"] = new_s
@@ -971,7 +991,10 @@ def _apply_all_iterative_locked(
                 if fid not in dialed_back_ids:
                     dialed_back_ids.append(fid)
             else:
-                DR.undo_live(srv, {"dir": str(d), "ids": [fid]})
+                res = DR.undo_live(srv, {"dir": str(d), "ids": [fid]})
+                if not _took(res, "undone", fid):
+                    _note_dial_problem(fid, "couldn't take it back")
+                    continue
                 if fid in all_applied:
                     all_applied.remove(fid)
                 applied_rows_by_id.pop(fid, None)
@@ -1254,6 +1277,8 @@ def _apply_all_iterative_locked(
         parts.append(f"{len(reverted_ids)} auto-reverted")
     if master_trim_note:
         parts.append(master_trim_note)
+    if dial_problems:
+        parts.append("still as applied (" + "; ".join(dial_problems[:3]) + ")")
     if master_trim_db:
         parts.append(f"Master trimmed {master_trim_db:+.1f} dB for -1.0 dBTP ceiling")
 
@@ -1277,6 +1302,7 @@ def _apply_all_iterative_locked(
         "applied_ids": all_applied,
         "dialed_back_ids": dialed_back_ids,
         "reverted_ids": reverted_ids,
+        "dial_back_problems": dial_problems,
         "master_trim_db": master_trim_db,
         "master_trim_before_db": master_trim_before_db,
         "live_applied": DR.live_applied_summary(live_state),
