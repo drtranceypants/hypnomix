@@ -1062,6 +1062,7 @@ def render_vst_blended_stems(
     host_audio_path: str | None = None,
     out_dir: str | None = None,
     sr: int = DEFAULT_SR,
+    remix_blend_pct: float | None = None,
 ) -> dict[str, Any]:
     """Render melodic stems (`sub_bass`, `wobble_bass`, `pad`) through real installed VST3
     synths (`Vital.vst3` / `Surge XT.vst3` / `OB-Xd.vst3` + `Starlight.component`), combine
@@ -1079,6 +1080,7 @@ def render_vst_blended_stems(
             host_audio_path=host_audio_path,
             out_dir=out_dir,
             sr=sr,
+            remix_blend_pct=remix_blend_pct,
         )
         res["render_engine"] = "dsp_fallback"
         return res
@@ -1230,12 +1232,16 @@ def render_vst_blended_stems(
         sr=sr,
         target_len=n_samples,
     )
+    eff_blend = float(remix_blend_pct if remix_blend_pct is not None else remix.get("remix_blend_pct", 100.0))
+    active_roles = {r for r, tr in tracks_by_role.items() if not tr.get("muted_by_default")} if tracks_by_role else None
     blended = daw_render.auto_blend_stems(
         raw_stems=raw_stems,
         host_audio=host_audio,
         host_lufs=host_lufs,
         sr=sr,
         ceiling_dbfs=daw_render.PEAK_CEILING_DBFS,
+        remix_blend_pct=eff_blend,
+        active_roles=active_roles,
     )
 
     if out_dir:

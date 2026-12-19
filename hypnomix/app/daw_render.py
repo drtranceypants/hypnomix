@@ -1326,6 +1326,53 @@ def align_sub_phase_to_host(
     return aligned, meta
 
 
+def _active_rms_db(audio: np.ndarray, sr: int = DEFAULT_SR, frame_ms: float = 50.0, floor_db: float = -55.0) -> float:
+    """Measure active non-silent RMS (dBFS) over 50 ms frames above -55 dBFS."""
+    y = np.asarray(audio, dtype=np.float64)
+    if y.ndim == 1:
+        y = y[:, None]
+    if y.size == 0:
+        return -120.0
+    frame_n = max(64, int(round(frame_ms * 0.001 * max(8000, int(sr)))))
+    n_frames = y.shape[0] // frame_n
+    if n_frames >= 1:
+        blocks = y[: n_frames * frame_n].reshape(n_frames, frame_n, y.shape[1])
+        frame_ms_arr = np.mean(blocks * blocks, axis=(1, 2))
+        thresh_sq = (10.0 ** (floor_db / 20.0)) ** 2
+        active_sq = frame_ms_arr[frame_ms_arr > thresh_sq]
+        if active_sq.size >= 3:
+            return float(10.0 * math.log10(max(1e-24, float(np.mean(active_sq)))))
+    return float(10.0 * math.log10(max(1e-24, float(np.mean(y * y)))))
+
+
+def _band_rms_db_active(audio: np.ndarray, sr: int, f_lo: float = 30.0, f_hi: float = 140.0) -> float:
+    """Measure unweighted active-frame RMS (dBFS) within [f_lo, f_hi] Hz."""
+    y = np.asarray(audio, dtype=np.float64)
+    if y.ndim == 1:
+        y = y[:, None]
+    if y.shape[0] < 32:
+        return -120.0
+    nyq = 0.5 * float(sr)
+    lo = max(10.0 / nyq, 1e-4)
+    hi = min(0.95, f_hi / nyq)
+    if hi <= lo:
+        return _active_rms_db(y, sr=sr)
+    sos = signal.butter(4, [lo, hi], btype="bandpass", output="sos")
+    band = signal.sosfilt(sos, y, axis=0)
+    return _active_rms_db(band, sr=sr)
+
+
+def blend_pct_to_gain(remix_blend_pct: float = 100.0) -> float:
+    """Map user Remix Layer Blend (0..150%) smoothly to linear gain (0%=-60 dB, 100%=0 dB, 150%=+3.5 dB)."""
+    pct = max(0.0, min(150.0, float(remix_blend_pct)))
+    if pct <= 0.0:
+        return _db_to_lin(-60.0)
+    if pct <= 100.0:
+        return max(_db_to_lin(-60.0), (pct / 100.0) ** 1.5)
+    db = 3.5 * ((pct - 100.0) / 50.0)
+    return _db_to_lin(db)
+
+
 def auto_blend_stems(
     raw_stems: dict[str, np.ndarray],
     host_audio: np.ndarray | None = None,
@@ -1333,23 +1380,40 @@ def auto_blend_stems(
     sr: int = DEFAULT_SR,
     ceiling_dbfs: float = PEAK_CEILING_DBFS,
     bass_mono_hz: float = BASS_MONO_CROSSOVER_HZ,
+    remix_blend_pct: float = 100.0,
+    active_roles: set[str] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Level every stem strictly relative to `host_lufs`, enforce `<120 Hz` M/S bass-mono,
+    """Level every stem strictly relative to host loudness/active RMS, enforce `<120 Hz` M/S bass-mono,
     phase-align `sub_bass` to the host song's low end, apply STFT spectral unmasking
-    to `pad` and `wobble_bass`, and apply the -1.5 dBFS soft ceiling limiter.
+    to `pad` and `wobble_bass`, enforce combined-stems headroom (-3 dB below host active RMS &
+    combined peak <= -1.0 dBFS), apply `remix_blend_pct` (0..150%), and apply the -1.5 dBFS soft ceiling limiter.
 
     Returns `{role: {"audio": ndarray, "lufs": float, "target_lufs": float, "peak_dbfs": float, "bass_mono_hz": float, "phase_alignment": dict}}`.
     """
+    host_rms_db = float(host_lufs)
+    if host_audio is not None and host_audio.size > 0 and float(np.max(np.abs(host_audio))) > 1e-7:
+        measured_host_rms = _active_rms_db(host_audio, sr=sr)
+        if math.isfinite(measured_host_rms) and measured_host_rms > -68.0:
+            host_rms_db = measured_host_rms
+
     results: dict[str, dict[str, Any]] = {}
     for role, stereo in raw_stems.items():
         offset_db = ROLE_LUFS_OFFSETS_DB.get(role, -12.0)
         target_lufs = float(host_lufs) + float(offset_db)
 
         buf = np.asarray(stereo, dtype=np.float64).copy()
-        cur_lufs = measure_lufs(buf, sr=sr)
-        if float(np.max(np.abs(buf))) > 1e-7 and math.isfinite(cur_lufs) and cur_lufs > -68.0:
-            gain_db = float(np.clip(target_lufs - cur_lufs, -48.0, 36.0))
-            buf *= _db_to_lin(gain_db)
+        if role == "sub_bass":
+            # K-weighted LUFS under-reads <100 Hz by 6-10 dB; match sub_bass via unweighted 30-140 Hz band RMS
+            cur_sub_db = _band_rms_db_active(buf, sr=sr, f_lo=30.0, f_hi=140.0)
+            target_sub_db = host_rms_db - 7.5
+            if float(np.max(np.abs(buf))) > 1e-7 and math.isfinite(cur_sub_db) and cur_sub_db > -68.0:
+                gain_db = float(np.clip(target_sub_db - cur_sub_db, -48.0, 36.0))
+                buf *= _db_to_lin(gain_db)
+        else:
+            cur_lufs = measure_lufs(buf, sr=sr)
+            if float(np.max(np.abs(buf))) > 1e-7 and math.isfinite(cur_lufs) and cur_lufs > -68.0:
+                gain_db = float(np.clip(target_lufs - cur_lufs, -48.0, 36.0))
+                buf *= _db_to_lin(gain_db)
 
         # STFT cross-adaptive spectral unmasking on pad & wobble_bass when host audio is present
         # (gentle 3.5 dB ceiling prevents phasey halos while still opening a clean vocal pocket)
@@ -1391,19 +1455,58 @@ def auto_blend_stems(
         if math.isfinite(final_lufs) and final_lufs > target_lufs + 0.35:
             trim = _db_to_lin(target_lufs - final_lufs)
             buf *= trim
-            final_lufs = measure_lufs(buf, sr=sr)
-
-        peak_lin = float(np.max(np.abs(buf))) if buf.size > 0 else 0.0
-        peak_dbfs = _lin_to_db(peak_lin) if peak_lin > 0.0 else -120.0
 
         results[role] = {
             "audio": buf,
-            "lufs": round(float(final_lufs), 2),
             "target_lufs": round(float(target_lufs), 2),
-            "peak_dbfs": round(float(peak_dbfs), 2),
             "bass_mono_hz": round(float(bass_mono_hz), 1),
             "phase_alignment": phase_meta,
         }
+
+    # Combined-stems headroom guard: summed remix bus <= host_rms_db - 3.0 dB and host+stems peak <= -1.0 dBFS
+    summed = None
+    for role, item in results.items():
+        if active_roles is not None and role not in active_roles:
+            continue
+        arr = item["audio"]
+        summed = arr.copy() if summed is None else (summed + arr)
+
+    group_scale = 1.0
+    if summed is not None and summed.size > 0 and float(np.max(np.abs(summed))) > 1e-8:
+        summed_rms_db = _active_rms_db(summed, sr=sr)
+        max_bus_db = host_rms_db - 3.0
+        if math.isfinite(summed_rms_db) and summed_rms_db > max_bus_db:
+            group_scale = min(group_scale, _db_to_lin(max_bus_db - summed_rms_db))
+        if host_audio is not None and host_audio.shape == summed.shape:
+            ceil_comb = _db_to_lin(-1.0)
+            host_pk = float(np.max(np.abs(host_audio)))
+            comb_pk = float(np.max(np.abs(host_audio + summed * group_scale)))
+            if host_pk < ceil_comb and comb_pk > ceil_comb:
+                lo_s, hi_s = 0.0, group_scale
+                for _ in range(14):
+                    mid_s = 0.5 * (lo_s + hi_s)
+                    if float(np.max(np.abs(host_audio + summed * mid_s))) <= ceil_comb:
+                        lo_s = mid_s
+                    else:
+                        hi_s = mid_s
+                group_scale = lo_s
+
+    blend_gain = blend_pct_to_gain(remix_blend_pct)
+    total_scale = group_scale * blend_gain
+
+    for role, item in results.items():
+        buf = item["audio"]
+        if abs(total_scale - 1.0) > 1e-6:
+            buf = buf * total_scale
+        if total_scale > 1.0:
+            buf = _soft_ceiling_limiter(buf, ceiling_dbfs=ceiling_dbfs, sr=sr)
+        item["audio"] = buf
+        final_lufs = measure_lufs(buf, sr=sr)
+        peak_lin = float(np.max(np.abs(buf))) if buf.size > 0 else 0.0
+        peak_dbfs = _lin_to_db(peak_lin) if peak_lin > 0.0 else -120.0
+        item["lufs"] = round(float(final_lufs), 2)
+        item["peak_dbfs"] = round(float(peak_dbfs), 2)
+        item["headroom_scale"] = round(float(group_scale), 4)
     return results
 
 
@@ -1417,6 +1520,7 @@ def render_remix_stems(
     host_audio_path: str | None = None,
     out_dir: str | None = None,
     sr: int = DEFAULT_SR,
+    remix_blend_pct: float | None = None,
 ) -> dict[str, Any]:
     """Synthesize 5 studio-grade 48 kHz stereo stems, auto-LUFS-match & STFT-unmask them
     against the host song, and write clean WAV files to `out_dir`.
@@ -1499,12 +1603,25 @@ def render_remix_stems(
         target_len=n_samples,
     )
 
+    eff_blend = _num(
+        remix_blend_pct if remix_blend_pct is not None else remix.get("remix_blend_pct", 100.0),
+        100.0,
+    )
+    eff_blend = max(0.0, min(150.0, float(eff_blend)))
+    active_roles = (
+        {r for r, tr in tracks_by_role.items() if not tr.get("muted_by_default")}
+        if tracks_by_role
+        else None
+    )
+
     blended = auto_blend_stems(
         raw_stems=raw_stems,
         host_audio=host_audio,
         host_lufs=host_lufs,
         sr=sr,
         ceiling_dbfs=PEAK_CEILING_DBFS,
+        remix_blend_pct=eff_blend,
+        active_roles=active_roles,
     )
 
     # Resolve output directory
@@ -1554,6 +1671,7 @@ def render_remix_stems(
         "bars": int(bars),
         "unmasked": host_audio is not None,
         "bass_mono_hz": BASS_MONO_CROSSOVER_HZ,
+        "remix_blend_pct": round(eff_blend, 1),
         "sub_phase_alignment": (blended.get("sub_bass") or {}).get("phase_alignment"),
         "stems": stems_out,
     }

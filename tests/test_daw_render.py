@@ -273,6 +273,46 @@ class DawRenderTests(unittest.TestCase):
             f"Expected constructive sum boost: before={sum_before_rms:.4f}, after={sum_after_rms:.4f}"
         )
 
+    def test_wave4a_linear_sub_bass_matching_headroom_guard_and_blend_pct(self):
+        sr = 48000
+        dur_sec = 4.0
+        n = int(sr * dur_sec)
+        t = np.arange(n, dtype=np.float64) / sr
+        host_sig = 0.20 * np.sin(2.0 * np.pi * 600.0 * t)
+        host = np.stack([host_sig, host_sig], axis=1)
+        host_rms_db = DREN._active_rms_db(host, sr=sr)
+
+        sub_sig = 0.45 * np.sin(2.0 * np.pi * 55.0 * t)
+        dense_sig = 0.35 * (np.sin(2.0 * np.pi * 300.0 * t) + np.sin(2.0 * np.pi * 1200.0 * t))
+        raw_stems = {
+            "drums": np.stack([dense_sig, dense_sig], axis=1),
+            "sub_bass": np.stack([sub_sig, sub_sig], axis=1),
+            "wobble_bass": np.stack([dense_sig, -dense_sig], axis=1),
+            "pad": np.stack([dense_sig, dense_sig], axis=1),
+            "fx": np.stack([dense_sig, dense_sig], axis=1),
+        }
+
+        blended_100 = DREN.auto_blend_stems(raw_stems, host_audio=host, host_lufs=-14.0, sr=sr, remix_blend_pct=100.0)
+        # Sub-bass 30-140 Hz band RMS must stay well controlled (<= host_rms_db - 7.0 dB, no K-weighted boom!)
+        sub_band_db = _band_rms_db(blended_100["sub_bass"]["audio"], sr, 30.0, 140.0)
+        self.assertLessEqual(sub_band_db, host_rms_db - 7.0)
+
+        # Summed active remix stems bus must sit <= host_rms_db - 3.0 dB and combined peak <= -1.0 dBFS
+        summed = sum(v["audio"] for v in blended_100.values())
+        summed_rms_db = DREN._active_rms_db(summed, sr=sr)
+        self.assertLessEqual(summed_rms_db, host_rms_db - 2.95)
+        comb_pk_db = 20.0 * math.log10(max(1e-12, float(np.max(np.abs(host + summed)))))
+        self.assertLessEqual(comb_pk_db, -1.0 + 0.05)
+
+        # Blend slider 0% (-60 dB) vs 100% vs 150% (+3.5 dB)
+        blended_0 = DREN.auto_blend_stems(raw_stems, host_audio=host, host_lufs=-14.0, sr=sr, remix_blend_pct=0.0)
+        blended_150 = DREN.auto_blend_stems(raw_stems, host_audio=host, host_lufs=-14.0, sr=sr, remix_blend_pct=150.0)
+        rms_0 = DREN._active_rms_db(blended_0["drums"]["audio"], sr=sr)
+        rms_100 = DREN._active_rms_db(blended_100["drums"]["audio"], sr=sr)
+        rms_150 = DREN._active_rms_db(blended_150["drums"]["audio"], sr=sr)
+        self.assertLess(rms_0, rms_100 - 55.0)
+        self.assertGreater(rms_150, rms_100 + 2.5)
+
 
 if __name__ == "__main__":
     unittest.main()

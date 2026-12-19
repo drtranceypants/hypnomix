@@ -209,16 +209,32 @@ def _bandpass(x: np.ndarray, sr: int, hp_hz: float = 0.0, lp_hz: float = 0.0, or
     return y
 
 
-def _calibrate_rms(x: np.ndarray, target_db: float = -20.0, max_peak: float = 0.88) -> np.ndarray:
+def _active_p85_rms(y: np.ndarray, sr: int = DEFAULT_SR, frame_ms: float = 50.0, floor_db: float = -55.0) -> float:
+    """Active non-silent 85th-percentile frame RMS so sparse stems aren't over-boosted."""
+    if y.size == 0:
+        return 0.0
+    frame_n = max(64, int(round(frame_ms * 0.001 * max(8000, int(sr)))))
+    n_frames = y.shape[0] // frame_n
+    if n_frames >= 1:
+        blocks = y[: n_frames * frame_n].reshape(n_frames, frame_n, y.shape[1])
+        frame_rms = np.sqrt(np.mean(blocks * blocks, axis=(1, 2)))
+        thresh = 10.0 ** (floor_db / 20.0)
+        active = frame_rms[frame_rms > thresh]
+        if active.size >= 3:
+            return float(np.percentile(active, 85))
+    return float(np.sqrt(np.mean(y * y)))
+
+
+def _calibrate_rms(x: np.ndarray, target_db: float = -20.0, max_peak: float = 0.88, sr: int = DEFAULT_SR) -> np.ndarray:
     y = _to_stereo_f64(x)
-    rms = float(np.sqrt(np.mean(y * y))) if y.size else 0.0
+    rms = _active_p85_rms(y, sr=sr)
     if rms < 1e-8:
         return y
     gain = (10.0 ** (target_db / 20.0)) / rms
     y = y * gain
     pk = float(np.max(np.abs(y)))
     if pk > max_peak:
-        y *= max_peak / pk
+        y = np.tanh(y / max_peak) * max_peak
     return y
 
 
@@ -367,7 +383,7 @@ def create_reverse_swell(
     pump = _pump_envelope(n, sr, bpm, pattern=pump_pattern, depth=pump_depth)
     out *= pump[:, None]
     out = fade_edges(out, sr, fade_in_ms=12.0, fade_out_ms=22.0)
-    return _calibrate_rms(out, target_db=target_rms_db)
+    return _calibrate_rms(out, target_db=target_rms_db, sr=sr)
 
 
 def chop_melodic_stem(
@@ -465,7 +481,7 @@ def chop_melodic_stem(
 
     out = _stereo_delay(out, sr, bpm, delay_beats_l=0.75, delay_beats_r=0.5, fb=0.26, wet=0.18)
     out = fade_edges(out, sr, 10.0, 16.0)
-    return _calibrate_rms(out, target_db=target_rms_db)
+    return _calibrate_rms(out, target_db=target_rms_db, sr=sr)
 
 
 def make_beat_shifted_stereo_layer(
@@ -499,7 +515,7 @@ def make_beat_shifted_stereo_layer(
 
     out = apply_tape_flutter(out, sr, depth_ms=0.70, rate_hz=0.38)
     out = fade_edges(out, sr, 12.0, 16.0)
-    return _calibrate_rms(out, target_db=target_rms_db)
+    return _calibrate_rms(out, target_db=target_rms_db, sr=sr)
 
 
 def make_vocal_chops(
@@ -586,7 +602,7 @@ def make_vocal_chops(
 
     out = _stereo_delay(out, sr, bpm, delay_beats_l=0.75, delay_beats_r=0.5, fb=0.36, wet=0.32)
     out = fade_edges(out, sr, 10.0, 18.0)
-    return _calibrate_rms(out, target_db=target_rms_db)
+    return _calibrate_rms(out, target_db=target_rms_db, sr=sr)
 
 
 def apply_hall_reverb(
@@ -698,7 +714,7 @@ def make_violin_swell_layers(
         out = out + shimmer * 0.28
 
     out = fade_edges(out, sr, 20.0, 40.0)
-    return _calibrate_rms(out, target_db=target_rms_db)
+    return _calibrate_rms(out, target_db=target_rms_db, sr=sr)
 
 
 _NOTE_NAMES_SHARP = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -1266,6 +1282,7 @@ def render_sample_flip_stems(
     reference_profile: dict[str, Any] | None = None,
     staged_intro_outro: bool = True,
     sparse_micro_samples: bool = True,
+    honor_intro_outro_fades: bool = True,
 ) -> list[dict[str, Any]]:
     """Render requested sample-flip, reverse-swell, and violin/strings WAV stems from host audio."""
     tech_set = {str(t).strip().lower() for t in (techniques or [])}
@@ -1365,8 +1382,15 @@ def render_sample_flip_stems(
         buf = apply_tape_flutter(audio, sr, 0.55, 0.42) if add_flutter else audio
         if sparse_micro_samples and role in ("guitar_chops", "vocal_chops"):
             buf = apply_sparse_micro_gate(buf, sr=sr, bpm=bpm, bars=bars)
-        if staged_intro_outro:
+        if honor_intro_outro_fades and staged_intro_outro:
             buf = apply_staged_intro_outro(buf, sr=sr, bpm=bpm, bars=bars, role=role)
+        elif honor_intro_outro_fades:
+            # Gentle fade-in/out over 1 bar at boundaries to honor original song fades
+            bar_n = min(len(buf) // 3, max(64, int(round((4.0 * 60.0 / _safe_bpm(bpm)) * sr))))
+            if bar_n > 8 and len(buf) > 2 * bar_n:
+                ramp_in = 0.5 * (1.0 - np.cos(np.linspace(0.0, math.pi, bar_n, dtype=np.float64)))
+                buf[:bar_n] *= ramp_in[:, None]
+                buf[-bar_n:] *= ramp_in[::-1, None]
         buf = fade_edges(buf, sr, 10.0, 16.0)
         wav = out_path / fname
         sf.write(str(wav), buf.astype(np.float32), sr, subtype="PCM_24")
