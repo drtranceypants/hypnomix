@@ -14,7 +14,7 @@ def _ai_root():
 
 _MAX_PREVIEW_BYTES = 200 * 1024 * 1024
 _PREVIEW_TYPES = {".wav": "audio/wav", ".wave": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff",
-                  ".flac": "audio/flac", ".mp3": "audio/mpeg"}
+                  ".flac": "audio/flac"}
 
 
 def _safe_ai_audio_path(raw):

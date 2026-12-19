@@ -840,6 +840,95 @@ class M4LSecurityAndAutonomyRegressionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     MRU.build_64pad_kit({"audio_paths": [str(other)], "out_dir": str(home_dir / "ableton_kits" / "k2")})
 
+    def test_r13_hypnoremix_kit_pads_are_cleared_by_wav_file_name(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, home_dir, src = self._kit_env(td)
+            with mock.patch.object(HP, "HOME", home_dir):
+                kit = home_dir / "ableton_kits" / "k"
+                kit.mkdir()
+                old = kit / "01_kick_01.wav"
+                sf.write(str(old), np.zeros((480, 2), dtype=np.float32), 48000)
+                (kit / "kit.json").write_text(json.dumps({"pads": [{"wav_file": "01_kick_01.wav"}]}), encoding="utf-8")
+                MRU.build_64pad_kit({"audio_paths": [str(src)], "out_dir": str(kit), "bars": 4})
+                self.assertFalse(old.exists())
+
+    def test_r13_a_copy_that_fails_partway_leaves_the_old_kit(self):
+        import shutil as _sh
+        with tempfile.TemporaryDirectory() as td:
+            root, home_dir, src = self._kit_env(td)
+            with mock.patch.object(HP, "HOME", home_dir):
+                kit = home_dir / "ableton_kits" / "k"
+                MRU.build_64pad_kit({"audio_paths": [str(src)], "out_dir": str(kit), "bars": 4})
+                before = {p.name: p.read_bytes() for p in kit.iterdir()}
+                real = _sh.copyfile
+                calls = {"n": 0}
+
+                def flaky(a, b, *k, **kw):
+                    if Path(str(b)).parent == kit:
+                        calls["n"] += 1
+                        if calls["n"] == 2:
+                            raise OSError(28, "No space left on device")
+                    return real(a, b, *k, **kw)
+
+                other = root / "other.wav"
+                sf.write(str(other), np.ones((48000, 2), dtype=np.float32) * 0.1, 48000)
+                with mock.patch("shutil.copyfile", flaky), self.assertRaises(OSError):
+                    MRU.build_64pad_kit({"audio_paths": [str(other)], "out_dir": str(kit), "bars": 4, "variation": 0.9})
+                after = {p.name: p.read_bytes() for p in kit.iterdir()}
+                self.assertEqual(before, after)
+
+    def test_r13_a_folder_at_a_pad_name_stops_before_anything_changes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, home_dir, src = self._kit_env(td)
+            with mock.patch.object(HP, "HOME", home_dir):
+                kit = home_dir / "ableton_kits" / "k"
+                first = MRU.build_64pad_kit({"audio_paths": [str(src)], "out_dir": str(kit), "bars": 4})
+                name = first["pads"][0]["file"]
+                (kit / name).unlink()
+                (kit / name).mkdir()
+                before = sorted(p.name for p in kit.iterdir())
+                with self.assertRaises(ValueError):
+                    MRU.build_64pad_kit({"audio_paths": [str(src)], "out_dir": str(kit), "bars": 4})
+                self.assertEqual(before, sorted(p.name for p in kit.iterdir()))
+
+    def test_r13_unreadable_source_is_skipped_and_named(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, home_dir, src = self._kit_env(td)
+            bad = root / "voice.m4a"
+            bad.write_bytes(b"not audio at all" * 64)
+            with mock.patch.object(HP, "HOME", home_dir):
+                res = MRU.build_64pad_kit({"audio_paths": [str(src), str(bad)], "out_dir": str(home_dir / "ableton_kits" / "k")})
+                self.assertTrue(res["ok"])
+                self.assertTrue(any("voice.m4a" in s for s in res["skipped"]))
+                with self.assertRaises(ValueError) as cm:
+                    MRU.build_64pad_kit({"audio_paths": [str(bad)], "out_dir": str(home_dir / "ableton_kits" / "k2")})
+                self.assertIn("voice.m4a", str(cm.exception))
+
+    def test_r13_default_kit_folder_linked_outside_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, home_dir, src = self._kit_env(td)
+            elsewhere = root / "elsewhere"
+            elsewhere.mkdir()
+            (home_dir / "ableton_kits" / "latest_64pad").symlink_to(elsewhere)
+            with mock.patch.object(HP, "HOME", home_dir):
+                with self.assertRaises(ValueError):
+                    MRU.build_64pad_kit({"audio_paths": [str(src)]})
+            self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_r13_stale_temp_files_are_swept(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, home_dir, src = self._kit_env(td)
+            with mock.patch.object(HP, "HOME", home_dir):
+                kit = home_dir / "ableton_kits" / "k"
+                kit.mkdir()
+                stale = kit / ".01_drums_clean.wav.0123abcd.tmp"
+                stale.write_bytes(b"x")
+                mine = kit / ".notes.tmp"
+                mine.write_bytes(b"keep")
+                MRU.build_64pad_kit({"audio_paths": [str(src)], "out_dir": str(kit), "bars": 4})
+                self.assertFalse(stale.exists())
+                self.assertTrue(mine.exists())
+
     def test_w12_take_preview_content_type_from_suffix(self):
         with tempfile.TemporaryDirectory() as td:
             home_dir = Path(td) / "home"

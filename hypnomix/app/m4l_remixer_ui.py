@@ -7,6 +7,7 @@ import secrets
 import os
 import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 from hypnomix.app import m4l_chat_ui as MCU
@@ -16,6 +17,7 @@ _ALLOWED_AUDIO_EXTS = frozenset({".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg
 _SLICE_WAV_RE = re.compile(r"^\d{2}_.*\.wav$")
 _MAX_SOURCE_SEC = 900.0   # longer sources are skipped (15 minutes)
 _KIT_LOCK = threading.Lock()
+_STALE_TMP_RE = re.compile(r"^\.(?:\d{2}_.*\.wav|kit\.json)\.[0-9a-f]{8}\.tmp$")
 
 REMIXER_GENRES = (
     {"id": "organic_indie", "label": "Organic Indie Folk", "default_bpm": 96},
@@ -147,27 +149,27 @@ def _atomic_write_text(dest, text):
             tmp.unlink()
 
 
-def _atomic_copy(src, dest):
-    import shutil
-    tmp = _tmp_sibling(dest)
-    try:
-        shutil.copyfile(src, tmp)
-        os.replace(tmp, dest)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
-
-
-def _remove_previous_pads(kit_dir, kit_json_path):
-    """Delete only the pad files named by the previous kit.json (names resolved inside kit_dir; a link is unlinked itself)."""
+def _previous_pad_names(kit_json_path):
+    """File names the previous kit.json lists (the Remixer writes `file`, a HypnoRemix kit writes `wav_file`)."""
     try:
         old = json.loads(kit_json_path.read_text(encoding="utf-8"))
-        names = [str(p.get("file") or "") for p in (old.get("pads") or []) if isinstance(p, dict)]
+        pads = old.get("pads") or []
     except (OSError, ValueError, AttributeError):
-        return
+        return []
+    names = []
+    for pad in pads if isinstance(pads, list) else []:
+        if isinstance(pad, dict):
+            names.append(str(pad.get("file") or pad.get("wav_file") or ""))
+    return names
+
+
+def _remove_previous_pads(kit_dir, kit_json_path, keep=()):
+    """Delete only the pad files named by the previous kit.json (names resolved inside kit_dir; a link is unlinked itself).
+    Names in `keep` are left for the caller to replace."""
     root = kit_dir.resolve()
-    for name in names:
-        if not name or Path(name).name != name or name in (".", "..", "kit.json"):
+    keep = set(keep)
+    for name in _previous_pad_names(kit_json_path):
+        if not name or Path(name).name != name or name in (".", "..", "kit.json") or name in keep:
             continue
         target = kit_dir / name
         try:
@@ -176,6 +178,64 @@ def _remove_previous_pads(kit_dir, kit_json_path):
             target.unlink()
         except OSError:
             pass
+
+
+@contextmanager
+def _kit_lock(kit_dir):
+    """One kit build at a time per folder: a thread lock here plus a file lock other processes can see."""
+    with _KIT_LOCK:
+        fh = None
+        try:
+            import fcntl
+            fh = open(kit_dir / ".kit.lock", "a+")
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        except (ImportError, OSError):
+            if fh is not None:
+                fh.close()
+            fh = None
+        try:
+            yield
+        finally:
+            if fh is not None:
+                fh.close()   # closing releases the lock
+
+
+def _sweep_stale_tmp(kit_dir):
+    """Temp files an earlier build left after a hard stop (only ours: `.NN_*.wav.<hex>.tmp` and `.kit.json.<hex>.tmp`)."""
+    for f in kit_dir.iterdir():
+        if _STALE_TMP_RE.match(f.name) and (f.is_symlink() or f.is_file()):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
+
+def _swap_in_kit(kit_dir, build_dir, pad_files, kit_json_text):
+    """Replace the kit in kit_dir with the pads in build_dir. Every new pad is copied in under a temp name first; only
+    when all of them are in place are the old pads removed and the new ones renamed over, so a full disk or a blocked
+    name leaves the old kit as it was."""
+    import shutil
+    for name in pad_files:
+        dest = kit_dir / name
+        if dest.is_dir() and not dest.is_symlink():
+            raise ValueError(f"'{name}' in the kit folder is a folder; move or rename it and build again")
+    staged = []
+    try:
+        for name in pad_files:
+            tmp = _tmp_sibling(kit_dir / name)
+            staged.append((tmp, kit_dir / name))
+            shutil.copyfile(build_dir / name, tmp)
+    except OSError:
+        for tmp, _ in staged:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise
+    _remove_previous_pads(kit_dir, kit_dir / "kit.json", keep=pad_files)
+    for tmp, dest in staged:
+        os.replace(tmp, dest)
+    _atomic_write_text(kit_dir / "kit.json", kit_json_text)
 
 
 def build_64pad_kit(body):
@@ -212,6 +272,10 @@ def build_64pad_kit(body):
             raise ValueError("out_dir must be a subfolder inside ableton_kits")
     else:
         kit_dir = default_kit_dir().resolve()
+        try:
+            kit_dir.relative_to(kits_root)
+        except ValueError:
+            raise ValueError("the kit folder (latest_64pad) points outside ableton_kits; remove that link and build again")
     kit_dir.mkdir(parents=True, exist_ok=True)
     sr = 48000
     with tempfile.TemporaryDirectory(prefix="hypnomix-64pad-") as td:
@@ -221,11 +285,15 @@ def build_64pad_kit(body):
         stems = []
         skipped = []
         for idx, sp in enumerate(src_paths[:16]):
-            info = sf.info(str(sp))
-            if int(info.samplerate) > 0 and info.frames / float(info.samplerate) > _MAX_SOURCE_SEC:
-                skipped.append(f"{sp.name}: longer than {int(_MAX_SOURCE_SEC // 60)} minutes, skipped")
+            try:
+                info = sf.info(str(sp))
+                if int(info.samplerate) > 0 and info.frames / float(info.samplerate) > _MAX_SOURCE_SEC:
+                    skipped.append(f"{sp.name}: longer than {int(_MAX_SOURCE_SEC // 60)} minutes, skipped")
+                    continue
+                y, fsr = sf.read(str(sp), dtype="float32", always_2d=True)
+            except (RuntimeError, OSError, ValueError):   # soundfile's LibsndfileError is a RuntimeError
+                skipped.append(f"{sp.name}: could not be read (this format may need converting to WAV), skipped")
                 continue
-            y, fsr = sf.read(str(sp), dtype="float32", always_2d=True)
             if y.size == 0 or int(fsr) <= 0:
                 continue
             # Trim leading silence so short micro-sample slices (perc_micro / glitch_stutter) never land on dead air
@@ -249,7 +317,8 @@ def build_64pad_kit(body):
             sr = int(fsr)
 
         if not stems:
-            raise ValueError("Selected audio files contained no readable audio.")
+            raise ValueError("Selected audio files contained no readable audio."
+                             + (" " + "; ".join(skipped) if skipped else ""))
 
         raw_pads = DSF.extract_sample_pad_slices(
             stems,
@@ -327,11 +396,9 @@ def build_64pad_kit(body):
         }
 
         kit_json_path = kit_dir / "kit.json"
-        with _KIT_LOCK:
-            _remove_previous_pads(kit_dir, kit_json_path)
-            for pad in pads_out:
-                _atomic_copy(build_dir / pad["file"], kit_dir / pad["file"])
-            _atomic_write_text(kit_json_path, json.dumps(kit_meta, indent=2))
+        with _kit_lock(kit_dir):
+            _sweep_stale_tmp(kit_dir)
+            _swap_in_kit(kit_dir, build_dir, [pad["file"] for pad in pads_out], json.dumps(kit_meta, indent=2))
 
     # Queue track + 64-pad groove clip directly into Ableton Live via the LiveAPI action queue
     q_trk = MCU.queue_action(
