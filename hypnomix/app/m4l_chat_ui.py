@@ -7,9 +7,14 @@ user-approved Ableton Live actions for execution inside Live.
 """
 import html as _html
 import json
+import os
+import re
 import secrets
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 
 DEFAULT_PORT = 8791
 MAX_QUEUE = 200
@@ -27,23 +32,40 @@ ALLOWED_ACTIONS = frozenset(
         "stop",
         "set_track_mute",
         "set_track_solo",
+        "set_track_arm",
         "set_track_volume",
         "set_track_pan",
+        "set_send_level",
         "set_device_on",
         "set_device_param",
+        "create_midi_track",
+        "create_audio_track",
+        "duplicate_track",
+        "rename_track",
+        "create_midi_clip",
+        "create_audio_clip",
+        "fire_clip_slot",
+        "fire_scene",
+        "create_scene",
+        "set_loop_range",
+        "undo_turn",
     }
 )
+
+_DESTRUCTIVE_ACTION_RE = re.compile(r"(?:delete|remove|clear|save|export|freeze|consolidate)", re.I)
 
 LOCK = threading.RLock()
 M4L_STATE = {
     "context": None,
     "context_at": 0.0,
     "seen": 0.0,
+    "chat_seen": 0.0,
     "seq": 0,
     "need_sync": False,
     "queue": [],
     "acks": {},
     "decided": {},
+    "turn_ledger": {"turn_id": "", "count": 0, "undone": False, "actions": []},
 }
 
 
@@ -71,11 +93,13 @@ def reset_state():
             context=None,
             context_at=0.0,
             seen=0.0,
+            chat_seen=0.0,
             seq=0,
             need_sync=False,
             queue=[],
             acks={},
             decided={},
+            turn_ledger={"turn_id": "", "count": 0, "undone": False, "actions": []},
         )
 
 
@@ -119,6 +143,29 @@ def _sanitize_devices(devs):
     return out
 
 
+def _sanitize_audio_clips(clips):
+    out = []
+    if not isinstance(clips, list):
+        return out
+    for c in clips[:64]:
+        if not isinstance(c, dict):
+            continue
+        fp = _clip_str(c.get("file_path") or c.get("path"), 512)
+        out.append(
+            {
+                "name": _clip_str(c.get("name"), 80),
+                "file_path": fp,
+                "start_time": round(_num(c.get("start_time", 0.0), 0.0, 1_000_000.0, 0.0), 4),
+                "end_time": round(_num(c.get("end_time", 0.0), 0.0, 1_000_000.0, 0.0), 4),
+                "length": round(_num(c.get("length", 0.0), 0.0, 1_000_000.0, 0.0), 4),
+                "muted": bool(c.get("muted", False)),
+                "is_arrangement": bool(c.get("is_arrangement", True)),
+                "slot_index": int(_num(c.get("slot_index", 0), 0, 512, 0)) if c.get("slot_index") is not None else None,
+            }
+        )
+    return out
+
+
 def _sanitize_tracks(tracks, kind="track", limit=128):
     out = []
     if not isinstance(tracks, list):
@@ -126,42 +173,54 @@ def _sanitize_tracks(tracks, kind="track", limit=128):
     for idx, t in enumerate(tracks[:limit]):
         if not isinstance(t, dict):
             continue
-        out.append(
-            {
-                "index": int(_num(t.get("index", idx), 0, 512, idx)),
-                "kind": _clip_str(t.get("kind") or kind, 16),
-                "name": _clip_str(t.get("name"), 80),
-                "is_group": bool(t.get("is_group", False)),
-                "mute": bool(t.get("mute", False)),
-                "solo": bool(t.get("solo", False)),
-                "arm": bool(t.get("arm", False)),
-                "volume": round(_num(t.get("volume", 0.85), 0.0, 1.0, 0.85), 4),
-                "volume_display": _clip_str(t.get("volume_display"), 24),
-                "panning": round(_num(t.get("panning", 0.0), -1.0, 1.0, 0.0), 3),
-                "panning_display": _clip_str(t.get("panning_display"), 24),
-                "devices": _sanitize_devices(t.get("devices")),
-            }
-        )
+        item = {
+            "index": int(_num(t.get("index", idx), 0, 512, idx)),
+            "kind": _clip_str(t.get("kind") or kind, 16),
+            "name": _clip_str(t.get("name"), 80),
+            "is_group": bool(t.get("is_group", False)),
+            "has_midi_input": bool(t.get("has_midi_input", False)),
+            "mute": bool(t.get("mute", False)),
+            "solo": bool(t.get("solo", False)),
+            "arm": bool(t.get("arm", False)),
+            "volume": round(_num(t.get("volume", 0.85), 0.0, 1.0, 0.85), 4),
+            "volume_display": _clip_str(t.get("volume_display"), 24),
+            "panning": round(_num(t.get("panning", 0.0), -1.0, 1.0, 0.0), 3),
+            "panning_display": _clip_str(t.get("panning_display"), 24),
+            "devices": _sanitize_devices(t.get("devices")),
+        }
+        if isinstance(t.get("audio_clips"), list):
+            item["audio_clips"] = _sanitize_audio_clips(t.get("audio_clips"))
+        out.append(item)
     return out
 
 
 def update_context(body):
-    """Store a Live Set context snapshot posted by `hypnomix_ai_chat.js`."""
+    """Store a Live Set context snapshot posted by `hypnomix_ai_chat.js` (or companion M4L devices)."""
     if not isinstance(body, dict):
         raise ValueError("context payload must be a JSON object")
     tracks = _sanitize_tracks(body.get("tracks"), "track", 128)
     returns = _sanitize_tracks(body.get("return_tracks"), "return", 32)
     master_list = _sanitize_tracks([body["master_track"]], "master", 1) if isinstance(body.get("master_track"), dict) else []
+    sig_num = int(_num(body.get("signature_numerator", 4), 1, 32, 4))
+    sig_den = int(_num(body.get("signature_denominator", 4), 1, 32, 4))
+    ts_str = _clip_str(body.get("time_signature") or f"{sig_num}/{sig_den}", 16)
     snap = {
         "tempo": round(_num(body.get("tempo", 120.0), 20.0, 999.0, 120.0), 2),
-        "time_signature": _clip_str(body.get("time_signature") or "4/4", 16),
+        "signature_numerator": sig_num,
+        "signature_denominator": sig_den,
+        "time_signature": ts_str,
         "is_playing": bool(body.get("is_playing", False)),
         "current_song_time": round(_num(body.get("current_song_time", 0.0), 0.0, 1_000_000.0, 0.0), 3),
+        "loop": bool(body.get("loop", False)),
+        "loop_start": round(_num(body.get("loop_start", 0.0), 0.0, 1_000_000.0, 0.0), 4),
+        "loop_length": round(_num(body.get("loop_length", 16.0), 0.25, 1_000_000.0, 16.0), 4),
+        "song_length": round(_num(body.get("song_length", 0.0), 0.0, 1_000_000.0, 0.0), 4),
         "selected_track": _clip_str(body.get("selected_track"), 80),
         "track_count": len(tracks),
         "tracks": tracks,
         "return_tracks": returns,
         "master_track": master_list[0] if master_list else None,
+        "audio_clips": _sanitize_audio_clips(body.get("audio_clips")),
     }
     now = time.time()
     with LOCK:
@@ -172,8 +231,47 @@ def update_context(body):
     return {"ok": True, "tracks": snap["track_count"], "tempo": snap["tempo"], **_standalone_status()}
 
 
+def _autonomy_info():
+    from hypnomix.app import chat as CH
+    return {
+        "autonomy": CH.autonomy_mode(),
+        "autonomy_modes": list(CH.AUTONOMY_MODES),
+    }
+
+
+def is_destructive_action(action, payload=None):
+    """True when an M4L action is destructive (deletions, saves, exports) rather than a reversible mix/clip tweak."""
+    act = str(action or "").strip().lower()
+    if isinstance(payload, dict) and payload.get("destructive"):
+        return True
+    return bool(_DESTRUCTIVE_ACTION_RE.search(act))
+
+
+def should_ask_m4l_approval(action, mode=None, payload=None):
+    """Evaluate 3-tier autonomy (`ask_all`, `ask_destructive`, `never_ask`) for M4L Live actions."""
+    from hypnomix.app import chat as CH
+    m = mode if mode in CH.AUTONOMY_IDS else CH.autonomy_mode()
+    if m == "never_ask":
+        return False
+    if m == "ask_destructive":
+        return is_destructive_action(action, payload=payload)
+    return True
+
+
+def set_autonomy_mode(body):
+    """Update the shared 3-tier autonomy mode (`ask_all`, `ask_destructive`, `never_ask`) in `chat.py`."""
+    if not isinstance(body, dict):
+        raise ValueError("payload must be a JSON object")
+    from hypnomix.app import chat as CH
+    am = str(body.get("autonomy") or "").strip().lower()
+    if am not in CH.AUTONOMY_IDS:
+        raise ValueError("autonomy must be ask_all, ask_destructive, or never_ask")
+    view = CH.update_settings({"autonomy": am})
+    return {"ok": True, "autonomy": view.get("autonomy", am), "autonomy_modes": list(CH.AUTONOMY_MODES)}
+
+
 def get_context():
-    """Return the latest Live Set snapshot, bridge connection status, standalone state, and card decisions."""
+    """Return the latest Live Set snapshot, bridge connection status, standalone state, autonomy, and card decisions."""
     now = time.time()
     with LOCK:
         ctx = M4L_STATE["context"]
@@ -184,6 +282,7 @@ def get_context():
         decided = dict(M4L_STATE["decided"])
         acks = dict(M4L_STATE["acks"])
         pending_q = len(M4L_STATE["queue"])
+        tl = dict(M4L_STATE["turn_ledger"])
     return {
         "connected": seen > 0 and (now - seen) < CONNECTED_TTL_S,
         "updated_at": ctx_at,
@@ -194,6 +293,14 @@ def get_context():
         "decided": decided,
         "acks": acks,
         "queued_total": pending_q,
+        "last_turn": {
+            "turn_id": tl.get("turn_id") or "",
+            "count": int(tl.get("count") or 0),
+            "undone": bool(tl.get("undone")),
+            "can_undo": bool(tl.get("count")) and not bool(tl.get("undone")),
+            "actions": list(tl.get("actions") or [])[-12:],
+        },
+        **_autonomy_info(),
         **_standalone_status(),
     }
 
@@ -210,21 +317,29 @@ def enable_standalone(body=None):
     return {"ok": True, **res, **_standalone_status()}
 
 
-def poll(since=-1):
-    """Long/periodic poll from `hypnomix_ai_chat.js` inside Max for queued Live actions."""
+def poll(since=-1, role=None):
+    """Long/periodic poll from M4L sidecar JS inside Max for queued Live actions."""
     try:
         since_n = int(since)
     except (TypeError, ValueError):
         since_n = -1
+    role_s = str(role or "").strip().lower()
     now = time.time()
     with LOCK:
         M4L_STATE["seen"] = now
+        if role_s in ("", "chat"):
+            M4L_STATE["chat_seen"] = now
+        chat_active = (now - float(M4L_STATE.get("chat_seen") or 0.0)) < CONNECTED_TTL_S
         seq = M4L_STATE["seq"]
         need_sync = bool(M4L_STATE["need_sync"])
         if since_n >= 0 and need_sync:
             M4L_STATE["need_sync"] = False
         if since_n < 0:
             cmds = []
+        elif role_s in ("arranger", "remixer") and chat_active:
+            # When AI Chat is loaded in the same Live Set, it executes shared queue actions once;
+            # companion strips only pick up actions explicitly targeted to their own role.
+            cmds = [dict(c) for c in M4L_STATE["queue"] if c["id"] > since_n and c.get("target_role") == role_s]
         else:
             cmds = [dict(c) for c in M4L_STATE["queue"] if c["id"] > since_n]
         ctx_at = M4L_STATE["context_at"]
@@ -239,6 +354,30 @@ def poll(since=-1):
     }
 
 
+def _sanitize_midi_notes(notes):
+    if not isinstance(notes, list):
+        raise ValueError("create_midi_clip requires notes (list)")
+    out = []
+    for n in notes[:1024]:
+        if not isinstance(n, dict):
+            continue
+        pitch = int(_num(n.get("pitch", 36), 0, 127, 36))
+        start_time = round(_num(n.get("start_time", n.get("start_beat", 0.0)), 0.0, 100_000.0, 0.0), 4)
+        duration = round(_num(n.get("duration", n.get("length_beats", 0.25)), 0.02, 1024.0, 0.25), 4)
+        velocity = int(_num(n.get("velocity", 96), 1, 127, 96))
+        mute = 1 if n.get("mute") else 0
+        out.append(
+            {
+                "pitch": pitch,
+                "start_time": start_time,
+                "duration": duration,
+                "velocity": velocity,
+                "mute": mute,
+            }
+        )
+    return out
+
+
 def _validate_action(body):
     if not isinstance(body, dict):
         raise ValueError("action payload must be a JSON object")
@@ -251,7 +390,11 @@ def _validate_action(body):
     if body.get("track") is not None:
         out["track"] = _clip_str(body.get("track"), 80)
     if body.get("index") is not None:
-        out["index"] = int(_num(body.get("index"), 0, 512, 0))
+        out["index"] = int(_num(body.get("index"), -1, 512, 0))
+    if body.get("turn_id"):
+        out["turn_id"] = _clip_str(body.get("turn_id"), 48)
+    if body.get("target_role"):
+        out["target_role"] = _clip_str(body.get("target_role"), 24).lower()
 
     if act == "jump":
         if body.get("beat") is not None or body.get("start") is not None:
@@ -272,6 +415,10 @@ def _validate_action(body):
         if not out.get("track") and "index" not in out:
             raise ValueError("set_track_solo requires track or index")
         out["solo"] = bool(body.get("solo", True))
+    elif act == "set_track_arm":
+        if not out.get("track") and "index" not in out:
+            raise ValueError("set_track_arm requires track or index")
+        out["arm"] = bool(body.get("arm", True))
     elif act == "set_track_volume":
         if not out.get("track") and "index" not in out:
             raise ValueError("set_track_volume requires track or index")
@@ -288,6 +435,21 @@ def _validate_action(body):
         if raw_p is None:
             raise ValueError("set_track_pan requires pan")
         out["pan"] = round(_num(raw_p, -1.0, 1.0), 3)
+    elif act == "set_send_level":
+        if not out.get("track") and "index" not in out:
+            raise ValueError("set_send_level requires track or index")
+        if body.get("send_index") is not None:
+            out["send_index"] = int(_num(body.get("send_index"), 0, 15, 0))
+        elif body.get("send") is not None:
+            out["send"] = _clip_str(body.get("send"), 40)
+        else:
+            out["send_index"] = 0
+        if body.get("db") is not None:
+            out["db"] = round(_num(body.get("db"), -70.0, 0.0), 2)
+        elif body.get("value") is not None:
+            out["value"] = round(_num(body.get("value"), 0.0, 1.0), 4)
+        else:
+            raise ValueError("set_send_level requires value or db")
     elif act == "select_track":
         if not out.get("track") and "index" not in out:
             raise ValueError("select_track requires track or index")
@@ -315,6 +477,73 @@ def _validate_action(body):
         if body.get("value") is None:
             raise ValueError("set_device_param requires value")
         out["value"] = float(_num(body.get("value"), -100_000.0, 100_000.0))
+    elif act in ("create_midi_track", "create_audio_track"):
+        if body.get("name") is not None:
+            out["name"] = _clip_str(body.get("name"), 80)
+        out["insert_index"] = int(_num(body.get("insert_index", -1), -1, 512, -1))
+    elif act == "duplicate_track":
+        if not out.get("track") and "index" not in out:
+            raise ValueError("duplicate_track requires track or index")
+        if body.get("name") is not None:
+            out["name"] = _clip_str(body.get("name"), 80)
+    elif act == "rename_track":
+        if not out.get("track") and "index" not in out:
+            raise ValueError("rename_track requires track or index")
+        nm = _clip_str(body.get("name"), 80)
+        if not nm:
+            raise ValueError("rename_track requires name")
+        out["name"] = nm
+    elif act == "create_midi_clip":
+        if not out.get("track") and "index" not in out:
+            raise ValueError("create_midi_clip requires track or index")
+        out["length_beats"] = round(_num(body.get("length_beats", 16.0), 0.25, 1024.0, 16.0), 4)
+        if body.get("slot_index") is not None:
+            out["slot_index"] = int(_num(body.get("slot_index"), 0, 512, 0))
+        cname = _clip_str(body.get("clip_name") or body.get("name"), 80)
+        if cname:
+            out["clip_name"] = cname
+        out["notes"] = _sanitize_midi_notes(body.get("notes") if body.get("notes") is not None else [])
+    elif act == "create_audio_clip":
+        if not out.get("track") and "index" not in out:
+            raise ValueError("create_audio_clip requires track or index")
+        wp = _clip_str(body.get("wav_path") or body.get("path"), 512)
+        if not wp:
+            raise ValueError("create_audio_clip requires wav_path")
+        out["wav_path"] = wp
+        out["position_beats"] = round(_num(body.get("position_beats", 0.0), 0.0, 1_000_000.0, 0.0), 4)
+        if body.get("name") is not None:
+            out["name"] = _clip_str(body.get("name"), 80)
+    elif act == "fire_clip_slot":
+        if not out.get("track") and "index" not in out:
+            raise ValueError("fire_clip_slot requires track or index")
+        out["slot_index"] = int(_num(body.get("slot_index", 0), 0, 512, 0))
+    elif act == "fire_scene":
+        if body.get("scene_index") is not None:
+            out["scene_index"] = int(_num(body.get("scene_index"), 0, 512, 0))
+        elif body.get("scene") is not None:
+            out["scene"] = _clip_str(body.get("scene"), 80)
+        elif body.get("index") is not None:
+            out["scene_index"] = int(_num(body.get("index"), 0, 512, 0))
+        else:
+            raise ValueError("fire_scene requires scene_index or scene")
+    elif act == "create_scene":
+        out["insert_index"] = int(_num(body.get("insert_index", body.get("index", -1)), -1, 512, -1))
+        if body.get("name") is not None:
+            out["name"] = _clip_str(body.get("name"), 80)
+    elif act == "set_loop_range":
+        ls = body.get("loop_start") if body.get("loop_start") is not None else body.get("start")
+        ll = body.get("loop_length") if body.get("loop_length") is not None else body.get("length")
+        if ls is not None:
+            out["loop_start"] = round(_num(ls, 0.0, 1_000_000.0, 0.0), 4)
+        if ll is not None:
+            out["loop_length"] = round(_num(ll, 0.25, 1_000_000.0, 4.0), 4)
+        elif body.get("end") is not None and ls is not None:
+            end_b = round(_num(body.get("end"), 0.25, 1_000_000.0, 4.0), 4)
+            out["loop_length"] = round(max(0.25, end_b - out["loop_start"]), 4)
+        if body.get("loop") is not None:
+            out["loop"] = bool(body.get("loop"))
+        if "loop_start" not in out and "loop_length" not in out and "loop" not in out:
+            raise ValueError("set_loop_range requires loop_start, loop_length, or loop")
     return out
 
 
@@ -322,20 +551,75 @@ def queue_action(body):
     """Validate and queue an approved Live action onto `/api/m4l/poll`."""
     cmd = _validate_action(body)
     card_id = _clip_str(body.get("card_id"), 80) if isinstance(body, dict) and body.get("card_id") else ""
+    explicit_turn = _clip_str(body.get("turn_id"), 48) if isinstance(body, dict) and body.get("turn_id") else ""
     with LOCK:
         M4L_STATE["seq"] += 1
         seq = M4L_STATE["seq"]
+        turn_id = explicit_turn or (card_id.split("_")[0] if "_" in card_id else "") or f"t{seq}"
         cmd["id"] = seq
+        cmd["turn_id"] = turn_id
         cmd["queued_at"] = time.time()
         M4L_STATE["queue"].append(cmd)
         if len(M4L_STATE["queue"]) > MAX_QUEUE:
             del M4L_STATE["queue"][:-MAX_QUEUE]
+        if cmd["action"] != "undo_turn":
+            tl = M4L_STATE["turn_ledger"]
+            if tl["turn_id"] != turn_id or tl["undone"]:
+                tl = {"turn_id": turn_id, "count": 0, "undone": False, "actions": []}
+                M4L_STATE["turn_ledger"] = tl
+            tl["count"] += 1
+            tl["actions"].append({"seq": seq, "action": cmd["action"], "label": cmd.get("label") or cmd["action"]})
         if card_id:
             M4L_STATE["decided"][card_id] = {"status": "approved", "seq": seq, "at": time.time()}
             if len(M4L_STATE["decided"]) > MAX_DECIDED:
                 oldest = next(iter(M4L_STATE["decided"]))
                 M4L_STATE["decided"].pop(oldest, None)
-    return {"ok": True, "seq": seq, "cmd": cmd}
+    return {"ok": True, "seq": seq, "turn_id": turn_id, "cmd": cmd}
+
+
+def undo_turn(body=None):
+    """Queue a 1-click atomic per-turn undo inside Ableton Live (`/api/m4l/undo_turn`)."""
+    force = bool(isinstance(body, dict) and body.get("force"))
+    with LOCK:
+        tl = M4L_STATE["turn_ledger"]
+        if not tl["count"] and not force:
+            return {"ok": False, "error": "There are no Live actions from the last turn to undo."}
+        if tl["undone"] and not force:
+            return {"ok": False, "error": "The last turn was already undone."}
+        turn_id = tl["turn_id"] or "undo"
+        count = int(tl["count"])
+        M4L_STATE["seq"] += 1
+        seq = M4L_STATE["seq"]
+        cmd = {
+            "id": seq,
+            "action": "undo_turn",
+            "type": "undo_turn",
+            "turn_id": turn_id,
+            "label": "Undo last turn in Live",
+            "queued_at": time.time(),
+        }
+        M4L_STATE["queue"].append(cmd)
+        if len(M4L_STATE["queue"]) > MAX_QUEUE:
+            del M4L_STATE["queue"][:-MAX_QUEUE]
+        tl["undone"] = True
+    return {"ok": True, "seq": seq, "turn_id": turn_id, "undone_count": count, "cmd": cmd}
+
+
+def reveal_path(body):
+    """Reveal a generated WAV/file on disk in Finder (macOS) or Explorer (Windows)."""
+    if not isinstance(body, dict):
+        raise ValueError("payload must be a JSON object")
+    raw = str(body.get("path") or "").strip()
+    if not raw:
+        raise ValueError("path is required")
+    p = Path(raw).expanduser().resolve()
+    if not p.exists():
+        raise ValueError("file does not exist on disk")
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif sys.platform == "win32":
+        subprocess.Popen(["explorer", "/select,", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {"ok": True, "path": str(p)}
 
 
 def skip_action(body):
@@ -436,11 +720,23 @@ def format_live_context_for_prompt(ctx):
         "play / stop ({action:'play'|'stop', label}), "
         "set_track_mute ({action:'set_track_mute', track, mute, label}), "
         "set_track_solo ({action:'set_track_solo', track, solo, label}), "
+        "set_track_arm ({action:'set_track_arm', track, arm, label}), "
         "set_track_volume ({action:'set_track_volume', track, db, label}), "
         "set_track_pan ({action:'set_track_pan', track, pan, label}), "
+        "set_send_level ({action:'set_send_level', track, send_index, value, label}), "
         "set_device_on ({action:'set_device_on', track, device, on, label}), "
-        "set_device_param ({action:'set_device_param', track, device, param, value, label}). "
-        "Nothing executes in Live until the user clicks Approve."
+        "set_device_param ({action:'set_device_param', track, device, param, value, label}), "
+        "create_midi_track ({action:'create_midi_track', name, insert_index, label}), "
+        "create_audio_track ({action:'create_audio_track', name, insert_index, label}), "
+        "duplicate_track ({action:'duplicate_track', track, name, label}), "
+        "rename_track ({action:'rename_track', track, name, label}), "
+        "create_midi_clip ({action:'create_midi_clip', track, slot_index, clip_name, length_beats, notes, label}), "
+        "fire_clip_slot ({action:'fire_clip_slot', track, slot_index, label}), "
+        "fire_scene ({action:'fire_scene', scene_index, label}), "
+        "create_scene ({action:'create_scene', name, insert_index, label}), "
+        "set_loop_range ({action:'set_loop_range', loop_start, loop_length, loop, label}), "
+        "undo_turn ({action:'undo_turn', label}). "
+        "Respect the active autonomy setting: in ask_all, nothing runs until approved; in ask_destructive, reversible mix/clip tweaks auto-run."
     )
     return guide
 
@@ -958,6 +1254,12 @@ select, input[type="text"], input[type="password"] {
     </div>
     <div class="row2">
       <div class="standalone-badge" id="standaloneBadge"><span class="dot ok"></span><span id="standaloneText">DAW Companion Mode · HypnoDAW Engine Off (Low CPU)</span></div>
+      <select id="autonomyPick" aria-label="Autonomy mode" style="max-width:168px;font-family:var(--mono)">
+        <option value="ask_all">Ask Before All Edits</option>
+        <option value="ask_destructive">Ask Destructive Only</option>
+        <option value="never_ask">Auto-Apply All</option>
+      </select>
+      <button type="button" class="mini" id="btnUndoTurn" title="Undo the last turn's Live changes" disabled>Undo Turn</button>
     </div>
   </header>
 
@@ -1030,6 +1332,10 @@ window.HX_TOKEN = __TOKEN_JSON__;
     liveConnected: false,
     engineStopped: true,
     standaloneSent: false,
+    autonomy: 'ask_all',
+    autonomyModes: [],
+    lastTurn: { count: 0, undone: false, can_undo: false },
+    autoQueued: {},
     decided: {},
     acks: {},
     disconnected: false,
@@ -1094,6 +1400,18 @@ window.HX_TOKEN = __TOKEN_JSON__;
     return h.replace(/<br>(<pre>)/g, '$1').replace(/(<\/pre>)<br>/g, '$1');
   }
 
+  function isDestructiveAction(a) {
+    const act = String((a && (a.action || a.type)) || '').toLowerCase();
+    if (a && a.destructive) return true;
+    return /(?:delete|remove|clear|save|export|freeze|consolidate)/.test(act);
+  }
+
+  function shouldAskM4lAction(a) {
+    if (S.autonomy === 'never_ask') return false;
+    if (S.autonomy === 'ask_destructive') return isDestructiveAction(a);
+    return true;
+  }
+
   function describeAction(a) {
     const act = a.action || a.type || '';
     const trk = a.track ? String(a.track) : (a.index != null ? ('Track ' + a.index) : '');
@@ -1104,6 +1422,8 @@ window.HX_TOKEN = __TOKEN_JSON__;
     if (act === 'set_track_pan') return trk + ' &middot; Pan &rarr; ' + esc(a.pan != null ? a.pan : a.value);
     if (act === 'set_track_mute') return trk + ' &middot; ' + (a.mute ? 'Mute ON' : 'Unmute');
     if (act === 'set_track_solo') return trk + ' &middot; ' + (a.solo ? 'Solo ON' : 'Unsolo');
+    if (act === 'set_track_arm') return trk + ' &middot; ' + (a.arm ? 'Arm ON' : 'Disarm');
+    if (act === 'set_send_level') return esc(trk) + ' &middot; Send ' + esc(a.send || (a.send_index != null ? a.send_index : 0)) + ' &rarr; ' + esc(a.db != null ? (a.db + ' dB') : a.value);
     if (act === 'set_tempo') return 'Tempo &rarr; ' + esc(a.bpm || a.tempo) + ' BPM';
     if (act === 'jump') return (trk ? trk + ' &middot; ' : '') + 'Jump to beat ' + esc(a.beat != null ? a.beat : (a.start != null ? a.start : 0));
     if (act === 'select_track') return 'Select track &rarr; ' + esc(trk);
@@ -1111,6 +1431,17 @@ window.HX_TOKEN = __TOKEN_JSON__;
     if (act === 'stop') return 'Stop Live playback';
     if (act === 'set_device_on') return esc(trk) + ' &middot; ' + esc(a.device || ('Device ' + a.device_index)) + ' &rarr; ' + (a.on ? 'ON' : 'OFF');
     if (act === 'set_device_param') return esc(trk) + ' &middot; ' + esc(a.device || 'Device') + ' / ' + esc(a.param || ('Param ' + a.param_index)) + ' &rarr; ' + esc(a.value);
+    if (act === 'create_midi_track') return 'Create MIDI track' + (a.name ? ' &rarr; ' + esc(a.name) : '');
+    if (act === 'create_audio_track') return 'Create Audio track' + (a.name ? ' &rarr; ' + esc(a.name) : '');
+    if (act === 'duplicate_track') return 'Duplicate ' + esc(trk) + (a.name ? ' as ' + esc(a.name) : '');
+    if (act === 'rename_track') return 'Rename ' + esc(trk) + ' &rarr; ' + esc(a.name);
+    if (act === 'create_midi_clip') return esc(trk) + ' &middot; Create MIDI clip (' + esc(a.length_beats || 16) + ' beats, ' + esc((a.notes || []).length) + ' notes)';
+    if (act === 'create_audio_clip') return esc(trk) + ' &middot; Load WAV clip' + (a.name ? ' (' + esc(a.name) + ')' : '');
+    if (act === 'fire_clip_slot') return esc(trk) + ' &middot; Fire slot ' + esc(a.slot_index != null ? a.slot_index : 0);
+    if (act === 'fire_scene') return 'Fire scene &rarr; ' + esc(a.scene != null ? a.scene : a.scene_index);
+    if (act === 'create_scene') return 'Create scene' + (a.name ? ' &rarr; ' + esc(a.name) : '');
+    if (act === 'set_loop_range') return 'Loop &rarr; start ' + esc(a.loop_start != null ? a.loop_start : '?') + ', len ' + esc(a.loop_length != null ? a.loop_length : '?');
+    if (act === 'undo_turn') return 'Undo last turn in Live';
     return esc(act);
   }
 
@@ -1150,6 +1481,14 @@ window.HX_TOKEN = __TOKEN_JSON__;
         cls += ' skipped';
         foot = '<span class="card-status">Skipped</span>';
       } else {
+        if (!shouldAskM4lAction(obj) && !S.autoQueued[cardId]) {
+          S.autoQueued[cardId] = true;
+          const autoPayload = Object.assign({}, obj, { card_id: cardId, turn_id: 'm' + itemIdx });
+          apiPost('/api/m4l/action', autoPayload).then((r) => {
+            S.decided[cardId] = { status: 'approved', seq: r.seq };
+            renderStream();
+          }).catch(() => {});
+        }
         pendingCount++;
         pendingList.push({ cardId, obj });
         const payload = esc(JSON.stringify(obj));
@@ -1340,6 +1679,8 @@ window.HX_TOKEN = __TOKEN_JSON__;
       S.liveConnected ? '1' : '0',
       liveSummary,
       standaloneLabel,
+      S.autonomy,
+      S.lastTurn ? (S.lastTurn.count + ':' + (S.lastTurn.can_undo ? '1' : '0')) : '0:0',
       S.busy ? '1' : '0',
       S.stopping ? '1' : '0',
       S.disconnected ? '1' : '0',
@@ -1349,6 +1690,16 @@ window.HX_TOKEN = __TOKEN_JSON__;
     ].join('\x00');
     if (hSig === S.lastHeaderSig) return;
     S.lastHeaderSig = hSig;
+
+    const autoSel = $('#autonomyPick');
+    if (autoSel) autoSel.value = S.autonomy || 'ask_all';
+    const undoBtn = $('#btnUndoTurn');
+    if (undoBtn) {
+      undoBtn.disabled = !(S.lastTurn && S.lastTurn.can_undo);
+      undoBtn.textContent = (S.lastTurn && S.lastTurn.count > 0 && S.lastTurn.can_undo)
+        ? ('Undo Turn (' + S.lastTurn.count + ')')
+        : 'Undo Turn';
+    }
 
     const dot = $('#liveDot');
     const txt = $('#liveText');
@@ -1461,6 +1812,9 @@ window.HX_TOKEN = __TOKEN_JSON__;
       S.liveConnected = !!ctxRes.connected;
       S.liveCtx = ctxRes.live_set || null;
       S.engineStopped = ctxRes.engine_stopped !== false;
+      if (ctxRes.autonomy) S.autonomy = ctxRes.autonomy;
+      if (ctxRes.autonomy_modes) S.autonomyModes = ctxRes.autonomy_modes;
+      if (ctxRes.last_turn) S.lastTurn = ctxRes.last_turn;
       if (!S.engineStopped && !S.standaloneSent) {
         S.standaloneSent = true;
         apiPost('/api/m4l/standalone', {}).catch(() => {});
@@ -1522,6 +1876,22 @@ window.HX_TOKEN = __TOKEN_JSON__;
       S.settingsOpen = !S.settingsOpen;
       S.draftProv = null;
       renderSettingsDrawer();
+      return;
+    }
+    if (btn.id === 'btnUndoTurn') {
+      btn.disabled = true;
+      try {
+        const res = await apiPost('/api/m4l/undo_turn', {});
+        if (!res.ok && res.error) {
+          S.items.push({ kind: 'error', text: res.error });
+          renderStream();
+        } else {
+          await pollOnce(false);
+        }
+      } catch (err) {
+        S.items.push({ kind: 'error', text: err.message });
+        renderStream();
+      }
       return;
     }
     if (btn.id === 'btnClear') {
@@ -1630,6 +2000,17 @@ window.HX_TOKEN = __TOKEN_JSON__;
   });
 
   document.addEventListener('change', async (e) => {
+    if (e.target && e.target.id === 'autonomyPick') {
+      const mode = String(e.target.value || 'ask_all');
+      try {
+        const r = await apiPost('/api/m4l/autonomy', { autonomy: mode });
+        if (r && r.autonomy) S.autonomy = r.autonomy;
+        renderHeader();
+      } catch (err) {
+        if ($('#footMeta')) $('#footMeta').textContent = err.message;
+      }
+      return;
+    }
     if (e.target && e.target.id === 'modelPick') {
       const val = String(e.target.value || '');
       const sep = val.indexOf('::');
@@ -1690,7 +2071,7 @@ def handle_get(path, q, token=""):
     if path == "/api/m4l/state":
         return 200, get_state()
     if path == "/api/m4l/poll":
-        return 200, poll(q.get("since", -1))
+        return 200, poll(q.get("since", -1), role=q.get("role"))
     return None
 
 
@@ -1703,6 +2084,12 @@ def handle_post(path, body):
         return 200, update_context(body)
     if path == "/api/m4l/action":
         return 200, queue_action(body)
+    if path == "/api/m4l/undo_turn":
+        return 200, undo_turn(body)
+    if path == "/api/m4l/autonomy":
+        return 200, set_autonomy_mode(body)
+    if path == "/api/m4l/reveal":
+        return 200, reveal_path(body)
     if path == "/api/m4l/skip":
         return 200, skip_action(body)
     if path == "/api/m4l/ack":

@@ -1,0 +1,712 @@
+"""End-to-end verification for Wave 5A HypnoDAW v2.1.0 Ableton Live Max for Live Suite."""
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+import soundfile as sf
+
+from hypnomix.app import chat as CH
+from hypnomix.app import daw as DW
+from hypnomix.app import device as D
+from hypnomix.app import m4l_ab_device as MAB
+from hypnomix.app import m4l_arranger_device as MAD
+from hypnomix.app import m4l_arranger_ui as MAU
+from hypnomix.app import m4l_chat_device as MCD
+from hypnomix.app import m4l_chat_ui as MCU
+from hypnomix.app import m4l_remixer_device as MRD
+from hypnomix.app import m4l_remixer_ui as MRU
+from hypnomix.app import plugin_updates as PU
+from hypnomix.app import server as S
+from hypnomix import cli as CLI
+from tests import _jscheck
+
+
+def _minimal_template(path: Path) -> Path:
+    blank = {
+        "patcher": {
+            "boxes": [
+                {"box": {"id": "obj-1", "maxclass": "newobj", "numinlets": 2, "numoutlets": 2, "outlettype": ["signal", "signal"], "text": "plugin~"}},
+                {"box": {"id": "obj-2", "maxclass": "newobj", "numinlets": 2, "numoutlets": 0, "outlettype": [], "text": "plugout~"}},
+                {"box": {"id": "obj-9", "maxclass": "comment", "text": "Device vertical limit"}},
+            ],
+            "lines": [
+                {"patchline": {"destination": ["obj-2", 0], "source": ["obj-1", 0]}},
+                {"patchline": {"destination": ["obj-2", 1], "source": ["obj-1", 1]}},
+            ],
+            "openinpresentation": 0,
+            "devicewidth": 0.0,
+        }
+    }
+    D.write_amxd(path, b"ampf\x04\x00\x00\x00aaaameta\x04\x00\x00\x00\x00\x00\x00\x00", blank)
+    return path
+
+
+def _strip_js_comments_and_strings(src: str) -> str:
+    """Strip comments and string literals so ES6 token checks never trigger on UI copy."""
+    out = []
+    i, n = 0, len(src)
+    while i < n:
+        ch = src[i]
+        if src.startswith("//", i):
+            nl = src.find("\n", i)
+            i = n if nl < 0 else nl
+        elif src.startswith("/*", i):
+            end = src.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+        elif ch in ('"', "'"):
+            j = i + 1
+            while j < n and src[j] != ch:
+                j += 2 if src[j] == "\\" else 1
+            out.append(" ")
+            i = j + 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+class M4LV210RegistrationAndES5Tests(unittest.TestCase):
+    def test_all_four_devices_registered_in_plugin_updates_and_cli(self):
+        ids = {d[0] for d in PU.DEVICES}
+        for want in ("live-chat", "live-arranger", "live-remixer", "live-ab"):
+            self.assertIn(want, ids)
+        for cmd in ("chatdevice", "arrangerdevice", "remixerdevice", "abdevice"):
+            self.assertIn(cmd, CLI.COMMANDS)
+
+    def test_all_four_sidecar_scripts_are_strict_es5_and_parse(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tpl = _minimal_template(root / "Max Audio Effect.amxd")
+            d_chat = MCD.build(root / "chat", tpl)
+            d_arr = MAD.build(root / "arr", tpl)
+            d_rem = MRD.build(root / "rem", tpl)
+            d_ab = MAB.build(root / "ab", tpl)
+
+            scripts = {
+                MCD.JS_NAME: d_chat / MCD.JS_NAME,
+                MAD.JS_NAME: d_arr / MAD.JS_NAME,
+                MRD.JS_NAME: d_rem / MRD.JS_NAME,
+                MAB.JS_NAME: d_ab / MAB.JS_NAME,
+            }
+            try:
+                problems = _jscheck.parse(scripts)
+            except _jscheck.Missing as e:
+                self.skipTest(str(e))
+            self.assertEqual(problems, [])
+
+            for name, p in scripts.items():
+                code = _strip_js_comments_and_strings(p.read_text(encoding="utf-8"))
+                self.assertIsNone(re.search(r"\b(?:let|const|class)\b", code), f"{name} uses ES6 keyword")
+                self.assertNotIn("=>", code, f"{name} uses ES6 arrow function")
+                self.assertNotIn("`", p.read_text(encoding="utf-8"), f"{name} uses template literal")
+
+            # Snapshot A-B must be 100% standalone (zero HTTP / XMLHttpRequest)
+            ab_src = (d_ab / MAB.JS_NAME).read_text(encoding="utf-8")
+            self.assertNotIn("XMLHttpRequest", ab_src)
+            self.assertNotIn("127.0.0.1", ab_src)
+
+
+class M4LChatV210ParityTests(unittest.TestCase):
+    def setUp(self):
+        MCU.reset_state()
+
+    def tearDown(self):
+        MCU.reset_state()
+
+    def test_autonomy_3tier_and_expanded_allowed_actions(self):
+        expected = {
+            "jump", "select_track", "set_tempo", "play", "stop",
+            "set_track_mute", "set_track_solo", "set_track_arm",
+            "set_track_volume", "set_track_pan", "set_send_level",
+            "set_device_on", "set_device_param",
+            "create_midi_track", "create_audio_track", "duplicate_track",
+            "rename_track", "create_midi_clip", "fire_clip_slot",
+            "fire_scene", "create_scene", "set_loop_range", "undo_turn",
+        }
+        self.assertTrue(expected.issubset(MCU.ALLOWED_ACTIONS))
+
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(CH, "CONF", Path(td) / "ai.json"):
+                for mode in ("ask_all", "ask_destructive", "never_ask"):
+                    code, res = MCU.handle_post("/api/m4l/autonomy", {"autonomy": mode})
+                    self.assertEqual((code, res["ok"], res["autonomy"]), (200, True, mode))
+                    self.assertEqual(CH.autonomy_mode(), mode)
+
+                MCU.handle_post("/api/m4l/autonomy", {"autonomy": "ask_destructive"})
+                self.assertFalse(MCU.should_ask_m4l_approval("set_track_volume"))
+                self.assertFalse(MCU.should_ask_m4l_approval("create_midi_clip"))
+                self.assertTrue(MCU.should_ask_m4l_approval("delete_track"))
+                self.assertTrue(MCU.should_ask_m4l_approval("set_track_volume", payload={"destructive": True}))
+
+                MCU.handle_post("/api/m4l/autonomy", {"autonomy": "ask_all"})
+                self.assertTrue(MCU.should_ask_m4l_approval("set_track_volume"))
+
+                MCU.handle_post("/api/m4l/autonomy", {"autonomy": "never_ask"})
+                self.assertFalse(MCU.should_ask_m4l_approval("delete_track"))
+
+        # Validate & queue new actions + undo_turn
+        code, q_trk = MCU.handle_post("/api/m4l/action", {"action": "create_midi_track", "name": "64-Pad Kit", "card_id": "m5_c0"})
+        self.assertEqual((code, q_trk["ok"]), (200, True))
+        code, q_clip = MCU.handle_post(
+            "/api/m4l/action",
+            {
+                "action": "create_midi_clip",
+                "track": "64-Pad Kit",
+                "slot_index": 0,
+                "length_beats": 16,
+                "notes": [
+                    {"pitch": 36, "start_time": 0.0, "duration": 0.25, "velocity": 100, "mute": 0},
+                    {"pitch": 99, "start_time": 3.5, "duration": 0.5, "velocity": 88, "mute": 0},
+                ],
+                "card_id": "m5_c1",
+            },
+        )
+        self.assertEqual((code, q_clip["ok"]), (200, True))
+        self.assertEqual(len(q_clip["cmd"]["notes"]), 2)
+        self.assertEqual(q_clip["cmd"]["notes"][1]["pitch"], 99)
+
+        code, ctx = MCU.handle_get("/api/m4l/state", {})
+        self.assertEqual(code, 200)
+        self.assertTrue(ctx["last_turn"]["can_undo"])
+        self.assertEqual(ctx["last_turn"]["count"], 2)
+
+        code, undo_res = MCU.handle_post("/api/m4l/undo_turn", {})
+        self.assertEqual((code, undo_res["ok"]), (200, True))
+        self.assertEqual(undo_res["cmd"]["action"], "undo_turn")
+
+        # Second undo in a row refuses cleanly
+        code, undo_again = MCU.handle_post("/api/m4l/undo_turn", {})
+        self.assertEqual((code, undo_again["ok"]), (200, False))
+
+        # HTML includes autonomy selector, Undo Turn button, and passes node --check
+        html = MCU.render_m4l_chat_html("tok-1", nonce="n-1")
+        self.assertIn("autonomyPick", html)
+        self.assertIn("btnUndoTurn", html)
+        self.assertIn("/api/m4l/undo_turn", html)
+        m = re.search(r"<script[^>]*>([\s\S]*?)</script>", html)
+        self.assertIsNotNone(m)
+        if shutil.which("node"):
+            with tempfile.TemporaryDirectory() as td:
+                jp = Path(td) / "chat_inline.js"
+                jp.write_text(m.group(1), encoding="utf-8")
+                r = subprocess.run(["node", "--check", str(jp)], capture_output=True, text=True, timeout=15)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js needed for LiveAPI execution & undo tests")
+    def test_chat_js_executes_expanded_actions_and_atomic_undo_with_hand_edit_guard(self):
+        js_src = MCD.render_js(8791)
+        harness = r"""
+const fs = require('fs');
+const vm = require('vm');
+
+const acks = [];
+const undoCalls = [];
+const fired = [];
+const tracks = [
+  {
+    name: 'Lead Vocal', can_be_armed: 1, is_foldable: 0, arm: 0, mute: 0, solo: 0,
+    vol: 0.85, pan: 0.0, sends: [0.1, 0.2],
+    devices: [{ name: 'EQ Eight', params: [{ name: 'Device On', min: 0, max: 1, value: 1 }, { name: '1 Gain A', min: -15, max: 15, value: 0 }] }],
+    slots: [{ has_clip: 0, clip: null }, { has_clip: 0, clip: null }]
+  }
+];
+const scenes = [{ name: 'Intro' }];
+const songState = { tempo: 120.0, is_playing: 0, loop: 0, loop_start: 0.0, loop_length: 16.0 };
+
+function LiveAPI(path) {
+  this.unquotedpath = path;
+  this.id = '1';
+  if (path === 'live_set master_track') this.id = '99';
+  this.getcount = function (prop) {
+    if (path === 'live_set' && prop === 'tracks') return tracks.length;
+    if (path === 'live_set' && prop === 'return_tracks') return 0;
+    if (path === 'live_set' && prop === 'scenes') return scenes.length;
+    const m = path.match(/^live_set tracks (\d+)$/);
+    if (m) {
+      const tr = tracks[parseInt(m[1], 10)];
+      if (prop === 'clip_slots') return tr.slots.length;
+      if (prop === 'sends') return tr.sends.length;
+      if (prop === 'devices') return tr.devices.length;
+    }
+    const mm = path.match(/^live_set tracks (\d+) mixer_device$/);
+    if (mm && prop === 'sends') return tracks[parseInt(mm[1], 10)].sends.length;
+    const dm = path.match(/^live_set tracks (\d+) devices (\d+)$/);
+    if (dm && prop === 'parameters') return tracks[parseInt(dm[1], 10)].devices[parseInt(dm[2], 10)].params.length;
+    return 0;
+  };
+  this.get = function (prop) {
+    if (path === 'live_set') return songState[prop] !== undefined ? songState[prop] : 0;
+    const tm = path.match(/^live_set tracks (\d+)$/);
+    if (tm) {
+      const tr = tracks[parseInt(tm[1], 10)];
+      return tr[prop] !== undefined ? tr[prop] : 0;
+    }
+    const vm2 = path.match(/^live_set tracks (\d+) mixer_device (volume|panning)$/);
+    if (vm2) {
+      const tr = tracks[parseInt(vm2[1], 10)];
+      return prop === 'value' ? (vm2[2] === 'volume' ? tr.vol : tr.pan) : 0;
+    }
+    const sm = path.match(/^live_set tracks (\d+) mixer_device sends (\d+)$/);
+    if (sm) {
+      const tr = tracks[parseInt(sm[1], 10)];
+      return prop === 'value' ? tr.sends[parseInt(sm[2], 10)] : ('Send ' + sm[2]);
+    }
+    const csm = path.match(/^live_set tracks (\d+) clip_slots (\d+)$/);
+    if (csm) return tracks[parseInt(csm[1], 10)].slots[parseInt(csm[2], 10)][prop] || 0;
+    const clm = path.match(/^live_set tracks (\d+) clip_slots (\d+) clip$/);
+    if (clm) return tracks[parseInt(clm[1], 10)].slots[parseInt(clm[2], 10)].clip[prop] || '';
+    const pm = path.match(/^live_set tracks (\d+) devices (\d+) parameters (\d+)$/);
+    if (pm) {
+      const p = tracks[parseInt(pm[1], 10)].devices[parseInt(pm[2], 10)].params[parseInt(pm[3], 10)];
+      return p[prop] !== undefined ? p[prop] : 0;
+    }
+    const scm = path.match(/^live_set scenes (\d+)$/);
+    if (scm) return scenes[parseInt(scm[1], 10)].name;
+    return 0;
+  };
+  this.set = function (prop, val) {
+    if (path === 'live_set') { songState[prop] = val; return; }
+    const tm = path.match(/^live_set tracks (\d+)$/);
+    if (tm) { tracks[parseInt(tm[1], 10)][prop] = val; return; }
+    const vm2 = path.match(/^live_set tracks (\d+) mixer_device (volume|panning)$/);
+    if (vm2 && prop === 'value') {
+      if (vm2[2] === 'volume') tracks[parseInt(vm2[1], 10)].vol = val;
+      else tracks[parseInt(vm2[1], 10)].pan = val;
+      return;
+    }
+    const sm = path.match(/^live_set tracks (\d+) mixer_device sends (\d+)$/);
+    if (sm && prop === 'value') { tracks[parseInt(sm[1], 10)].sends[parseInt(sm[2], 10)] = val; return; }
+    const clm = path.match(/^live_set tracks (\d+) clip_slots (\d+) clip$/);
+    if (clm) { tracks[parseInt(clm[1], 10)].slots[parseInt(clm[2], 10)].clip[prop] = val; return; }
+    const pm = path.match(/^live_set tracks (\d+) devices (\d+) parameters (\d+)$/);
+    if (pm && prop === 'value') { tracks[parseInt(pm[1], 10)].devices[parseInt(pm[2], 10)].params[parseInt(pm[3], 10)].value = val; return; }
+    const scm = path.match(/^live_set scenes (\d+)$/);
+    if (scm) { scenes[parseInt(scm[1], 10)][prop] = val; }
+  };
+  this.call = function (fn) {
+    const args = Array.prototype.slice.call(arguments, 1);
+    if (path === 'live_set' && fn === 'create_midi_track') {
+      tracks.push({ name: 'MIDI', can_be_armed: 1, is_foldable: 0, arm: 0, mute: 0, solo: 0, vol: 0.85, pan: 0, sends: [0, 0], devices: [], slots: [{ has_clip: 0, clip: null }] });
+      return;
+    }
+    if (path === 'live_set' && fn === 'create_audio_track') {
+      tracks.push({ name: 'Audio', can_be_armed: 1, is_foldable: 0, arm: 0, mute: 0, solo: 0, vol: 0.85, pan: 0, sends: [0, 0], devices: [], slots: [{ has_clip: 0, clip: null }] });
+      return;
+    }
+    if (path === 'live_set' && fn === 'duplicate_track') {
+      tracks.splice(args[0] + 1, 0, JSON.parse(JSON.stringify(tracks[args[0]])));
+      return;
+    }
+    if (path === 'live_set' && fn === 'create_scene') {
+      scenes.push({ name: 'Scene' });
+      return;
+    }
+    if (path === 'live_set' && fn === 'undo') {
+      undoCalls.push('undo');
+      return;
+    }
+    const csm = path.match(/^live_set tracks (\d+) clip_slots (\d+)$/);
+    if (csm && fn === 'create_clip') {
+      const slot = tracks[parseInt(csm[1], 10)].slots[parseInt(csm[2], 10)];
+      slot.has_clip = 1;
+      slot.clip = { name: '', length: args[0], notes: [] };
+      return;
+    }
+    if (csm && fn === 'fire') { fired.push(path); return; }
+    const clm = path.match(/^live_set tracks (\d+) clip_slots (\d+) clip$/);
+    if (clm && fn === 'add_new_notes') {
+      tracks[parseInt(clm[1], 10)].slots[parseInt(clm[2], 10)].clip.notes = args[0].notes;
+      return;
+    }
+    const scm = path.match(/^live_set scenes (\d+)$/);
+    if (scm && fn === 'fire') { fired.push(path); return; }
+  };
+}
+
+function XMLHttpRequest() {
+  this.open = function (m, u) { this.url = u; };
+  this.setRequestHeader = function () {};
+  this.send = function (body) {
+    if (this.url.indexOf('/api/m4l/ack') >= 0) acks.push(JSON.parse(body));
+    this.readyState = 4; this.status = 200;
+    this.responseText = JSON.stringify({ ok: true });
+    if (this.onreadystatechange) this.onreadystatechange();
+  };
+}
+
+const sb = {
+  jsarguments: ['hypnomix_ai_chat.js'],
+  LiveAPI,
+  Task: function () { this.repeat = function () {}; this.cancel = function () {}; },
+  XMLHttpRequest,
+  outlet: function () {},
+  max: { launchbrowser: function () {} },
+  mgraphics: {
+    init: function () {}, redraw: function () {}, set_font_size: function () {},
+    text_measure: function () { return [20, 10]; }, select_font_face: function () {},
+    set_source_rgba: function () {}, move_to: function () {}, show_text: function () {},
+    rectangle: function () {}, rectangle_rounded: function () {}, fill: function () {},
+    set_line_width: function () {}, stroke: function () {}, arc: function () {}
+  }
+};
+vm.createContext(sb);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sb);
+sb.bang();
+
+// Turn 1: mix tweaks + structural creation + 64-pad MIDI clip
+sb.execCmd({ id: 1, turn_id: 'm1', action: 'set_track_volume', track: 'Lead Vocal', value: 0.62 });
+sb.execCmd({ id: 2, turn_id: 'm1', action: 'set_send_level', track: 'Lead Vocal', send_index: 0, value: 0.45 });
+sb.execCmd({ id: 3, turn_id: 'm1', action: 'set_track_arm', track: 'Lead Vocal', arm: true });
+sb.execCmd({ id: 4, turn_id: 'm1', action: 'set_loop_range', loop_start: 8, loop_length: 8, loop: true });
+sb.execCmd({ id: 5, turn_id: 'm1', action: 'create_midi_track', name: '64-Pad Kit' });
+sb.execCmd({
+  id: 6, turn_id: 'm1', action: 'create_midi_clip', track: '64-Pad Kit', length_beats: 16,
+  notes: [{ pitch: 36, start_time: 0, duration: 0.5, velocity: 100, mute: 0 }, { pitch: 99, start_time: 2, duration: 0.5, velocity: 90, mute: 0 }]
+});
+sb.execCmd({ id: 7, turn_id: 'm1', action: 'create_scene', name: 'Drop 1' });
+sb.execCmd({ id: 8, turn_id: 'm1', action: 'fire_scene', scene_index: 0 });
+sb.execCmd({ id: 9, turn_id: 'm1', action: 'fire_clip_slot', track: '64-Pad Kit', slot_index: 0 });
+
+if (Math.abs(tracks[0].vol - 0.62) > 1e-4) throw new Error('volume not applied');
+if (Math.abs(tracks[0].sends[0] - 0.45) > 1e-4) throw new Error('send not applied');
+if (tracks[0].arm !== 1) throw new Error('arm not applied');
+if (tracks[1].name !== '64-Pad Kit') throw new Error('midi track not created/named');
+if (tracks[1].slots[0].clip.notes.length !== 2 || tracks[1].slots[0].clip.notes[1].pitch !== 99) throw new Error('64-pad notes missing');
+if (fired.length !== 2) throw new Error('fire_scene / fire_clip_slot did not fire');
+
+// Producer hand-moves Lead Vocal fader AFTER Turn 1 -> undo_turn must NOT clobber their hand edit!
+tracks[0].vol = 0.77;
+sb.execCmd({ id: 10, action: 'undo_turn' });
+if (Math.abs(tracks[0].vol - 0.77) > 1e-4) throw new Error('undo_turn clobbered hand-edited fader!');
+if (Math.abs(tracks[0].sends[0] - 0.1) > 1e-4) throw new Error('undo_turn did not revert untouched send');
+if (tracks[0].arm !== 0) throw new Error('undo_turn did not revert arm');
+if (songState.loop_start !== 0.0 || songState.loop_length !== 16.0) throw new Error('undo_turn did not revert loop');
+if (undoCalls.length !== 3) throw new Error('expected 3 live_set.call("undo") for structural ops, got ' + undoCalls.length);
+const lastAck = acks[acks.length - 1];
+if (!lastAck || lastAck.detail.indexOf('hand-edited') < 0) throw new Error('missing hand-edit skip warning: ' + JSON.stringify(lastAck));
+
+console.log('OK');
+"""
+        with tempfile.TemporaryDirectory() as td:
+            jf = Path(td) / "chat.js"
+            rf = Path(td) / "run.js"
+            jf.write_text(js_src, encoding="utf-8")
+            rf.write_text(harness, encoding="utf-8")
+            r = subprocess.run(["node", str(rf), str(jf)], capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(r.stdout.strip(), "OK")
+
+
+class M4LArrangerTests(unittest.TestCase):
+    def setUp(self):
+        MCU.reset_state()
+
+    def tearDown(self):
+        MCU.reset_state()
+
+    def test_arranger_html_and_create_track_bridge(self):
+        html = MAU.render_m4l_arranger_html("tok-arr", nonce="n-arr")
+        for needle in (
+            "Bass", "Drums", "Chords / Pad", "Guitar", "Synth", "Harmony",
+            "Redo Loop Section", "ACE-Step 1.5", "Google Lyria 4 BYOK",
+            "Unload Model", "Create Track in Live", "Reveal WAV",
+        ):
+            self.assertIn(needle, html)
+        self.assertIsNone(re.search(r"\son(?:click|change|submit)\s*=", html, re.I))
+        m = re.search(r"<script[^>]*>([\s\S]*?)</script>", html)
+        self.assertIsNotNone(m)
+        if shutil.which("node"):
+            with tempfile.TemporaryDirectory() as td:
+                jp = Path(td) / "arr_inline.js"
+                jp.write_text(m.group(1), encoding="utf-8")
+                r = subprocess.run(["node", "--check", str(jp)], capture_output=True, text=True, timeout=15)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+        MCU.handle_post("/api/m4l/context", {"tempo": 125.0, "tracks": [], "audio_clips": []})
+        code, res = MAU.handle_post("/api/m4l/arranger/create_track", {"name": "Bass (AI 1)", "path": "/tmp/bass.wav", "position_s": 4.8})
+        self.assertEqual((code, res["ok"]), (200, True))
+        self.assertEqual(res["position_beats"], 10.0)
+
+        code, p = MCU.handle_get("/api/m4l/poll", {"since": "0", "role": "arranger"})
+        self.assertEqual(code, 200)
+        self.assertEqual([c["action"] for c in p["cmds"]], ["create_audio_track", "create_audio_clip"])
+
+        code, st = MAU.handle_get("/api/m4l/arranger/state", {})
+        self.assertEqual(code, 200)
+        self.assertIn("models", st)
+        self.assertIn("lyria_key", st)
+
+
+class M4LRemixerAnd64PadKitTests(unittest.TestCase):
+    def setUp(self):
+        MCU.reset_state()
+
+    def tearDown(self):
+        MCU.reset_state()
+
+    def test_remixer_html_and_build_64pad_kit_with_active_p85_and_live_queue(self):
+        html = MRU.render_m4l_remixer_html("tok-rem", nonce="n-rem")
+        for needle in (
+            "Organic Indie Folk", "Astral Trance", "Dubstep", "House", "Hip-Hop", "Lo-Fi", "Ambient",
+            "Organic Recordings Only", "Honor Original Intro &amp; Outro Fades",
+            "Warm Pad &amp; Shimmer Bridge", "Filter Washout -&gt; Drop", "Half-Time Pocket", "Chord-Locked Arp Drift",
+            "Remix Layer Blend", "Build 64-Pad Kit",
+        ):
+            self.assertIn(needle, html)
+        self.assertIsNone(re.search(r"\son(?:click|change|submit)\s*=", html, re.I))
+        m = re.search(r"<script[^>]*>([\s\S]*?)</script>", html)
+        self.assertIsNotNone(m)
+        if shutil.which("node"):
+            with tempfile.TemporaryDirectory() as td:
+                jp = Path(td) / "rem_inline.js"
+                jp.write_text(m.group(1), encoding="utf-8")
+                r = subprocess.run(["node", "--check", str(jp)], capture_output=True, text=True, timeout=15)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sr = 48000
+            t = np.linspace(0.0, 4.0, sr * 4, endpoint=False)
+            # Sparse rhythmic guitar + drum audio fixture
+            y = np.stack([0.25 * np.sin(2 * math.pi * 220 * t), 0.25 * np.sin(2 * math.pi * 330 * t)], axis=1).astype(np.float32)
+            # Add silent gaps to exercise active-p85 RMS calibration
+            y[: sr // 2] = 0.0
+            src_wav = root / "acoustic_guitar.wav"
+            sf.write(str(src_wav), y, sr, subtype="PCM_24")
+
+            MCU.handle_post(
+                "/api/m4l/context",
+                {
+                    "tempo": 108.0,
+                    "tracks": [],
+                    "audio_clips": [{"track": "Guitar", "name": "Guitar Loop", "file_path": str(src_wav), "length": 8.0}],
+                },
+            )
+            code, res = MRU.handle_post(
+                "/api/m4l/remixer/build_64pad_kit",
+                {
+                    "genre": "organic_indie",
+                    "organic_only": True,
+                    "honor_intro_outro_fades": True,
+                    "breakdown_style": "warm_pad_bridge",
+                    "remix_blend_pct": 100.0,
+                    "bars": 8,
+                },
+            )
+            self.assertEqual((code, res["ok"], res["pad_count"]), (200, True, 64))
+            self.assertEqual(res["calibration"], "active_p85")
+
+            kit_dir = Path(res["kit_dir"])
+            self.assertTrue((kit_dir / "kit.json").is_file())
+            wavs = sorted(kit_dir.glob("*.wav"))
+            self.assertEqual(len(wavs), 64)
+            kit = json.loads((kit_dir / "kit.json").read_text(encoding="utf-8"))
+            self.assertEqual(kit["pad_count"], 64)
+            self.assertEqual(kit["pads"][0]["midi_note"], 36)
+            self.assertEqual(kit["pads"][63]["midi_note"], 99)
+            self.assertTrue(all(-26.0 <= p["p85_rms_db"] <= -10.0 for p in kit["pads"]))
+
+            # Queued MIDI track + 64-pad groove clip on /api/m4l/poll
+            code, p = MCU.handle_get("/api/m4l/poll", {"since": "0"})
+            self.assertEqual(code, 200)
+            self.assertEqual([c["action"] for c in p["cmds"]], ["create_midi_track", "create_midi_clip"])
+            self.assertEqual(p["cmds"][0]["name"], "64-Pad Remix Sampler")
+            notes = p["cmds"][1]["notes"]
+            self.assertGreater(len(notes), 0)
+            self.assertTrue(all(36 <= n["pitch"] <= 99 for n in notes))
+
+
+class M4LSnapshotABTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js needed to verify standalone Snapshot A-B speed & accuracy")
+    def test_standalone_4_slot_capture_recall_sub_30ms_and_gain_match(self):
+        js_src = MAB.render_js()
+        harness = r"""
+const fs = require('fs');
+const vm = require('vm');
+
+const outlets = [];
+const tracks = [];
+for (let i = 0; i < 16; i++) {
+  const params = [{ value: 1 }];
+  for (let p = 1; p <= 20; p++) params.push({ value: 0.25 + p * 0.01, is_enabled: 1 });
+  tracks.push({
+    vol: 0.85, pan: 0.0, mute: 0, solo: 0, sends: [0.1, 0.2],
+    devices: [{ id: String(1000 + i), params }]
+  });
+}
+const returns = [{ vol: 0.8, pan: 0.0, mute: 0, solo: 0, sends: [], devices: [] }];
+const master = { vol: 0.85, devices: [{ id: '9999', params: [{ value: 1 }, { value: 0.5 }] }] };
+
+function resolveTrack(path) {
+  let m = path.match(/^live_set tracks (\d+)/);
+  if (m) return tracks[parseInt(m[1], 10)];
+  m = path.match(/^live_set return_tracks (\d+)/);
+  if (m) return returns[parseInt(m[1], 10)];
+  if (path.indexOf('live_set master_track') === 0) return master;
+  return null;
+}
+
+function LiveAPI(path) {
+  this.unquotedpath = path;
+  this.id = path === 'this_device' ? '9999' : '1';
+  this.getcount = function (prop) {
+    if (path === 'live_set' && prop === 'tracks') return tracks.length;
+    if (path === 'live_set' && prop === 'return_tracks') return returns.length;
+    const tr = resolveTrack(path);
+    if (!tr) return 0;
+    if (prop === 'devices') return tr.devices.length;
+    if (prop === 'sends') return (tr.sends || []).length;
+    const dm = path.match(/ devices (\d+)$/);
+    if (dm && prop === 'parameters') return tr.devices[parseInt(dm[1], 10)].params.length;
+    return 0;
+  };
+  this.get = function (prop) {
+    const pm = path.match(/ devices (\d+) parameters (\d+)$/);
+    if (pm) {
+      const tr = resolveTrack(path);
+      const pr = tr.devices[parseInt(pm[1], 10)].params[parseInt(pm[2], 10)];
+      return pr[prop] !== undefined ? pr[prop] : 0;
+    }
+    const sm = path.match(/ mixer_device sends (\d+)$/);
+    if (sm && prop === 'value') return resolveTrack(path).sends[parseInt(sm[1], 10)];
+    if (path.indexOf('mixer_device volume') >= 0 && prop === 'value') return resolveTrack(path).vol;
+    if (path.indexOf('mixer_device panning') >= 0 && prop === 'value') return resolveTrack(path).pan;
+    const tr = resolveTrack(path);
+    if (tr && prop in tr) return tr[prop];
+    return 0;
+  };
+  this.set = function (prop, val) {
+    const pm = path.match(/ devices (\d+) parameters (\d+)$/);
+    if (pm && prop === 'value') { resolveTrack(path).devices[parseInt(pm[1], 10)].params[parseInt(pm[2], 10)].value = val; return; }
+    const sm = path.match(/ mixer_device sends (\d+)$/);
+    if (sm && prop === 'value') { resolveTrack(path).sends[parseInt(sm[1], 10)] = val; return; }
+    if (path.indexOf('mixer_device volume') >= 0 && prop === 'value') { resolveTrack(path).vol = val; return; }
+    if (path.indexOf('mixer_device panning') >= 0 && prop === 'value') { resolveTrack(path).pan = val; return; }
+    const tr = resolveTrack(path);
+    if (tr) tr[prop] = val;
+  };
+}
+
+const sb = {
+  LiveAPI,
+  outlet: function () { outlets.push(Array.prototype.slice.call(arguments)); },
+  mgraphics: {
+    init: function () {}, redraw: function () {}, set_font_size: function () {},
+    text_measure: function () { return [20, 10]; }, select_font_face: function () {},
+    set_source_rgba: function () {}, move_to: function () {}, show_text: function () {},
+    rectangle: function () {}, rectangle_rounded: function () {}, fill: function () {},
+    set_line_width: function () {}, stroke: function () {}
+  }
+};
+vm.createContext(sb);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sb);
+sb.bang();
+
+sb.captureSlot('A');
+tracks[0].vol = 0.55; tracks[0].mute = 1; tracks[0].sends[1] = 0.72;
+tracks[0].devices[0].params[4].value = 0.91;
+sb.captureSlot('B');
+sb.trim_db(-3.0);
+
+const t0 = Date.now();
+sb.flip_ab(); // B -> A
+const dt = Date.now() - t0;
+if (dt >= 30) throw new Error('Snapshot switch took too long: ' + dt + 'ms');
+if (Math.abs(tracks[0].vol - 0.85) > 1e-5 || tracks[0].mute !== 0 || Math.abs(tracks[0].devices[0].params[4].value - 0.29) > 1e-5) {
+  throw new Error('Snapshot A recall mismatch');
+}
+
+sb.flip_ab(); // A -> B (must also restore B's -3.0 dB trim!)
+if (Math.abs(tracks[0].vol - 0.55) > 1e-5 || tracks[0].mute !== 1 || Math.abs(tracks[0].devices[0].params[4].value - 0.91) > 1e-5) {
+  throw new Error('Snapshot B recall mismatch');
+}
+const lastTrim = outlets.filter((o) => o[1] === 'trim_amp').pop();
+if (!lastTrim || Math.abs(lastTrim[2] - Math.pow(10, -3.0 / 20)) > 1e-4) {
+  throw new Error('Gain-match trim_amp mismatch: ' + JSON.stringify(lastTrim));
+}
+
+sb.captureSlot('C');
+sb.captureSlot('D');
+sb.copyAtoB();
+sb.recallSlot('B');
+if (Math.abs(tracks[0].vol - 0.85) > 1e-5) throw new Error('Copy A->B failed');
+console.log('OK');
+"""
+        with tempfile.TemporaryDirectory() as td:
+            jf = Path(td) / "ab.js"
+            rf = Path(td) / "run.js"
+            jf.write_text(js_src, encoding="utf-8")
+            rf.write_text(harness, encoding="utf-8")
+            r = subprocess.run(["node", str(rf), str(jf)], capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(r.stdout.strip(), "OK")
+
+
+class M4LSuiteServerIntegrationTests(unittest.TestCase):
+    def test_server_routes_for_arranger_remixer_autonomy_and_undo(self):
+        MCU.reset_state()
+        td = tempfile.TemporaryDirectory()
+        old_home = os.environ.get("HYPNOMIX_APP_HOME")
+        os.environ["HYPNOMIX_APP_HOME"] = td.name
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), S.make_handler(0))
+        port = srv.server_address[1]
+        srv.RequestHandlerClass = S.make_handler(port)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{port}"
+
+        def req(path, body=None):
+            headers = {"X-Hypnomix": S.TOKEN}
+            data = None
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+                data = json.dumps(body).encode("utf-8")
+            r = urllib.request.Request(base + path, data=data, headers=headers, method="POST" if body is not None else "GET")
+            with urllib.request.urlopen(r, timeout=5) as resp:
+                raw = resp.read()
+                ct = resp.headers.get("Content-Type", "")
+                return resp.status, (json.loads(raw) if "json" in ct else raw.decode("utf-8", "replace"))
+
+        try:
+            with mock.patch.object(DW, "pause_engine_for_m4l", return_value={"was_running": False, "engine_running": False}):
+                for pg in ("/m4l-chat", "/m4l-arranger", "/m4l-remixer"):
+                    st_code, html = req(pg)
+                    self.assertEqual(st_code, 200)
+                    self.assertIn(S.TOKEN, html)
+
+                c1, r1 = req("/api/m4l/arranger/state")
+                self.assertEqual(c1, 200)
+                self.assertIn("models", r1)
+
+                c2, r2 = req("/api/m4l/remixer/state")
+                self.assertEqual(c2, 200)
+                self.assertEqual(len(r2["genres"]), 7)
+
+                c3, r3 = req("/api/m4l/action", {"action": "set_tempo", "bpm": 132.0})
+                self.assertEqual((c3, r3["ok"]), (200, True))
+                c4, r4 = req("/api/m4l/undo_turn", {})
+                self.assertEqual((c4, r4["ok"]), (200, True))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            td.cleanup()
+            if old_home is None:
+                os.environ.pop("HYPNOMIX_APP_HOME", None)
+            else:
+                os.environ["HYPNOMIX_APP_HOME"] = old_home
+            MCU.reset_state()
+
+
+if __name__ == "__main__":
+    unittest.main()

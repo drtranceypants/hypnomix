@@ -1,0 +1,668 @@
+"""Floating Ableton Live Remixer & 64-Pad Slicer UI (`/m4l-remixer`) and `/api/m4l/remixer/*` routes."""
+import html as _html
+import json
+import math
+import secrets
+import tempfile
+from pathlib import Path
+
+from hypnomix.app import m4l_chat_ui as MCU
+from hypnomix.core import paths
+
+REMIXER_GENRES = (
+    {"id": "organic_indie", "label": "Organic Indie Folk", "default_bpm": 96},
+    {"id": "astral_trance", "label": "Astral Trance", "default_bpm": 136},
+    {"id": "dubstep", "label": "Dubstep", "default_bpm": 140},
+    {"id": "house", "label": "House", "default_bpm": 122},
+    {"id": "hiphop", "label": "Hip-Hop", "default_bpm": 92},
+    {"id": "lofi", "label": "Lo-Fi", "default_bpm": 82},
+    {"id": "ambient", "label": "Ambient", "default_bpm": 80},
+)
+
+BREAKDOWN_STYLES = (
+    {"id": "auto_vary", "label": "Auto-Vary"},
+    {"id": "warm_pad_bridge", "label": "Warm Pad & Shimmer Bridge"},
+    {"id": "filter_washout", "label": "Filter Washout -> Drop"},
+    {"id": "halftime_pocket", "label": "Half-Time Pocket"},
+    {"id": "arp_drift", "label": "Chord-Locked Arp Drift"},
+)
+
+
+def default_kit_dir():
+    """Return `~/.hypnomix/ableton_kits/latest_64pad` (honouring `HYPNOMIX_HOME`)."""
+    return Path(paths.HOME) / "ableton_kits" / "latest_64pad"
+
+
+def _load_latest_kit():
+    kf = default_kit_dir() / "kit.json"
+    if not kf.is_file():
+        return None
+    try:
+        return json.loads(kf.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def get_remixer_state():
+    """Return Live Set snapshot, remixer genres/breakdown options, and latest 64-pad kit info."""
+    ctx = MCU.get_context()
+    return {
+        "connected": ctx.get("connected", False),
+        "live_set": ctx.get("live_set"),
+        "engine_stopped": ctx.get("engine_stopped", True),
+        "genres": list(REMIXER_GENRES),
+        "breakdown_styles": list(BREAKDOWN_STYLES),
+        "latest_kit": _load_latest_kit(),
+        "kit_dir": str(default_kit_dir()),
+    }
+
+
+def _collect_source_paths(body):
+    raw = []
+    if isinstance(body.get("audio_paths"), list):
+        raw.extend(body["audio_paths"])
+    if body.get("audio_path"):
+        raw.append(body["audio_path"])
+    if not raw:
+        ls = MCU.get_context().get("live_set") or {}
+        for c in ls.get("audio_clips") or []:
+            if isinstance(c, dict) and c.get("file_path"):
+                raw.append(c["file_path"])
+    out = []
+    seen = set()
+    for item in raw:
+        s = str(item or "").strip()
+        if not s:
+            continue
+        p = Path(s).expanduser()
+        if p.is_file():
+            rp = str(p.resolve())
+            if rp not in seen:
+                seen.add(rp)
+                out.append(p)
+    return out
+
+
+def _fallback_groove_notes(pads, bars=16):
+    notes_pool = [int(p.get("midi_note", 36 + i)) for i, p in enumerate(pads[:64])]
+    if not notes_pool:
+        return []
+    out = []
+    steps = (0.0, 0.75, 1.5, 2.5, 3.25)
+    for bar in range(max(1, int(bars))):
+        base = float(bar * 4)
+        for si, off in enumerate(steps):
+            pitch = notes_pool[(bar * 5 + si * 3) % len(notes_pool)]
+            out.append(
+                {
+                    "pitch": max(36, min(99, pitch)),
+                    "start_time": round(base + off, 4),
+                    "duration": 0.35,
+                    "velocity": 78 + ((bar * 7 + si * 11) % 36),
+                    "mute": 0,
+                }
+            )
+    return out
+
+
+def build_64pad_kit(body):
+    """Slice Live Set audio clips with active-p85 calibration into a 64-pad kit + queue MIDI track & clip in Live."""
+    if not isinstance(body, dict):
+        raise ValueError("payload must be a JSON object")
+    src_paths = _collect_source_paths(body)
+    if not src_paths:
+        raise ValueError("Provide at least one audio file or load audio clips in Live first.")
+
+    import numpy as np
+    import soundfile as sf
+    from hypnomix.app import daw_sample_flip as DSF
+
+    ls = MCU.get_context().get("live_set") or {}
+    bpm = max(40.0, min(240.0, float(body.get("bpm") or ls.get("tempo") or 120.0)))
+    genre = str(body.get("genre") or "organic_indie").strip().lower()
+    organic_only = bool(body.get("organic_only", False))
+    honor_fades = bool(body.get("honor_intro_outro_fades", True))
+    breakdown_style = str(body.get("breakdown_style") or "auto_vary").strip().lower()
+    blend_pct = max(0.0, min(150.0, float(body.get("remix_blend_pct") if body.get("remix_blend_pct") is not None else 100.0)))
+    bars = max(4, min(64, int(body.get("bars") or 16)))
+    variation = max(0.1, min(1.0, float(body.get("variation") or 0.65)))
+
+    kit_dir = Path(str(body["out_dir"])).expanduser() if body.get("out_dir") else default_kit_dir()
+    kit_dir.mkdir(parents=True, exist_ok=True)
+    # Replace previous slices cleanly inside kit_dir without touching anything outside kit_dir
+    for old_wav in kit_dir.glob("*.wav"):
+        try:
+            old_wav.unlink()
+        except OSError:
+            pass
+
+    sr = 48000
+    with tempfile.TemporaryDirectory(prefix="hypnomix-64pad-") as td:
+        tmp = Path(td)
+        stems = []
+        for idx, sp in enumerate(src_paths[:16]):
+            y, fsr = sf.read(str(sp), dtype="float32", always_2d=True)
+            if y.size == 0 or int(fsr) <= 0:
+                continue
+            # Trim leading silence so short micro-sample slices (perc_micro / glitch_stutter) never land on dead air
+            abs_max = np.max(np.abs(y), axis=1)
+            nz = np.where(abs_max > 10.0 ** (-55.0 / 20.0))[0]
+            if nz.size > 0 and nz[0] > 0:
+                y = y[int(nz[0]):]
+            if y.size == 0:
+                continue
+            y_cal = DSF._calibrate_rms(y, target_db=-18.0, max_peak=0.88, sr=int(fsr))
+            cal_path = tmp / f"cal_{idx:02d}.wav"
+            sf.write(str(cal_path), y_cal.astype(np.float32), int(fsr), subtype="PCM_24")
+            role = DSF._classify_stem_path(str(sp))
+            stems.append(
+                {
+                    "id": f"src_{idx:02d}",
+                    "name": sp.stem[:24],
+                    "role": role,
+                    "path": str(cal_path),
+                }
+            )
+            sr = int(fsr)
+
+        if not stems:
+            raise ValueError("Selected audio files contained no readable audio.")
+
+        raw_pads = DSF.extract_sample_pad_slices(
+            stems,
+            bpm=bpm,
+            sr=sr,
+            out_dir=tmp / "slice_work",
+            max_pads=64,
+            version_prefix="R1",
+        )
+        if not raw_pads:
+            raise ValueError("Could not extract non-silent slices from the selected audio.")
+
+        blend_gain = max(0.05, blend_pct / 100.0) if blend_pct > 0 else 0.0
+        pads_out = []
+        for i, pad in enumerate(raw_pads[:64]):
+            src_slice = Path(pad["path"])
+            sy, ssr = sf.read(str(src_slice), dtype="float32", always_2d=True)
+            # Active-p85 calibration per pad slice + remix blend scaling
+            sy_cal = DSF._calibrate_rms(sy, target_db=-18.0, max_peak=0.88, sr=int(ssr))
+            if blend_gain != 1.0:
+                sy_cal = np.clip(sy_cal * blend_gain, -0.92, 0.92)
+            p85_rms = DSF._active_p85_rms(sy_cal, sr=int(ssr))
+            p85_db = round(20.0 * math.log10(max(1e-12, p85_rms)), 2)
+
+            fname = f"{i + 1:02d}_{DSF._safe_file_stem(pad.get('role'), 'part')}_{DSF._safe_file_stem(pad.get('flavor'), 'clean')}.wav"
+            dest_wav = kit_dir / fname
+            sf.write(str(dest_wav), sy_cal.astype(np.float32), int(ssr), subtype="PCM_24")
+
+            midi_note = 36 + i
+            pads_out.append(
+                {
+                    "pad_index": i,
+                    "midi_note": midi_note,
+                    "note_name": pad.get("note_name") or "",
+                    "label": pad.get("label") or f"Pad {i + 1:02d}",
+                    "role": pad.get("role") or "other",
+                    "flavor": pad.get("flavor") or "clean",
+                    "file": fname,
+                    "path": str(dest_wav),
+                    "duration_sec": pad.get("duration_sec") or round(len(sy_cal) / float(ssr), 3),
+                    "bars": pad.get("bars") or 0.5,
+                    "p85_rms_db": p85_db,
+                }
+            )
+
+    raw_midi = DSF.build_microsample_midi_sequence(pads_out, bpm=bpm, bars=bars, variation=variation, sparse=True)
+    live_notes = []
+    for n in raw_midi:
+        live_notes.append(
+            {
+                "pitch": max(36, min(99, int(n.get("pitch", 36)))),
+                "start_time": round(float(n.get("start_beat", 0.0)), 4),
+                "duration": round(max(0.05, float(n.get("length_beats", 0.35))), 4),
+                "velocity": max(1, min(127, int(n.get("velocity", 84)))),
+                "mute": 0,
+            }
+        )
+    if not live_notes:
+        live_notes = _fallback_groove_notes(pads_out, bars=bars)
+
+    track_name = "64-Pad Remix Sampler"
+    kit_meta = {
+        "version": 1,
+        "name": track_name,
+        "bpm": round(bpm, 2),
+        "genre": genre,
+        "organic_only": organic_only,
+        "honor_intro_outro_fades": honor_fades,
+        "breakdown_style": breakdown_style,
+        "remix_blend_pct": round(blend_pct, 1),
+        "calibration": "active_p85",
+        "pad_count": len(pads_out),
+        "pads": pads_out,
+        "midi_notes": live_notes,
+    }
+    kit_json_path = kit_dir / "kit.json"
+    kit_json_path.write_text(json.dumps(kit_meta, indent=2), encoding="utf-8")
+
+    # Queue track + 64-pad groove clip directly into Ableton Live via the LiveAPI action queue
+    q_trk = MCU.queue_action(
+        {
+            "action": "create_midi_track",
+            "name": track_name,
+            "insert_index": -1,
+            "label": f"Create MIDI track: {track_name}",
+        }
+    )
+    q_clip = MCU.queue_action(
+        {
+            "action": "create_midi_clip",
+            "track": track_name,
+            "slot_index": 0,
+            "clip_name": "64-Pad Remix Groove",
+            "length_beats": float(bars * 4),
+            "notes": live_notes,
+            "label": f"Write 64-Pad Push 3 groove ({len(live_notes)} notes, Notes 36-99)",
+        }
+    )
+
+    return {
+        "ok": True,
+        "kit_dir": str(kit_dir),
+        "kit_json": str(kit_json_path),
+        "pad_count": len(pads_out),
+        "notes_count": len(live_notes),
+        "bpm": round(bpm, 2),
+        "calibration": "active_p85",
+        "track_name": track_name,
+        "track_seq": q_trk["seq"],
+        "clip_seq": q_clip["seq"],
+        "pads": pads_out[:8],
+    }
+
+
+HTML_TEMPLATE = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HypnoMix Remixer</title>
+<style>
+:root {
+  --bg: #181715;
+  --surface: #201e1c;
+  --raised: #282522;
+  --hover: #312d29;
+  --line: #332e29;
+  --line2: #443d36;
+  --ink: #ede6da;
+  --sub: #bfb6a9;
+  --mute: #9a9186;
+  --amber: #e0895d;
+  --amber-bg: rgba(224, 137, 93, 0.16);
+  --ok: #7cbf8e;
+  --ok-bg: rgba(124, 191, 142, 0.14);
+  --bad: #e2705f;
+  --ui: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  background: var(--bg); color: var(--ink); font: 13px/1.45 var(--ui); overflow: hidden;
+}
+.shell { display: flex; flex-direction: column; height: 100vh; width: 100vw; }
+.topbar {
+  position: relative; padding: 9px 12px 8px; background: var(--surface);
+  border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; flex-shrink: 0;
+}
+.topbar::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
+  background: linear-gradient(90deg, var(--amber), var(--ok), var(--amber));
+}
+.row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: space-between; }
+.brand { font-weight: 700; font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px; }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; font: 11px var(--mono);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 99px;
+  padding: 2px 9px; color: var(--sub); max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex: none; }
+.dot.ok { background: var(--ok); }
+.main {
+  flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 11px 12px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 9px;
+  padding: 10px; display: flex; flex-direction: column; gap: 8px;
+}
+.card-title { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--sub); }
+button {
+  font: inherit; color: var(--ink); background: var(--raised); border: 1px solid var(--line2);
+  border-radius: 6px; padding: 5px 9px; cursor: pointer;
+}
+button:hover:not(:disabled) { background: var(--hover); border-color: var(--mute); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--amber); color: #1b120c; border-color: var(--amber); font-weight: 700; }
+button.mini { padding: 2px 7px; font: 11px var(--mono); color: var(--sub); }
+select, input[type="text"], input[type="range"] {
+  font: inherit; font-size: 12px; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line2); border-radius: 6px; padding: 5px 8px; width: 100%;
+}
+input[type="range"] { padding: 0; border: none; background: transparent; }
+.chk { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink); cursor: pointer; }
+.clips-list { max-height: 110px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.clip-row {
+  display: flex; align-items: center; gap: 6px; font-size: 11.5px; padding: 3px 6px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+}
+.status-msg { font: 11.5px var(--mono); color: var(--ok); }
+.err-msg { font: 11.5px var(--mono); color: var(--bad); }
+.muted { font-size: 11px; color: var(--mute); }
+.pad-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.pad-cell {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 5px;
+  padding: 4px 5px; font: 10.5px var(--mono); color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="row">
+      <div class="brand">&#10022; HypnoMix Remixer <span class="muted">&middot; 64-Pad Push 3</span></div>
+      <div style="display:inline-flex;gap:4px">
+        <button type="button" class="mini" data-size="400,560">S</button>
+        <button type="button" class="mini" data-size="460,660">M</button>
+        <button type="button" class="mini" data-size="540,820">L</button>
+      </div>
+    </div>
+    <div class="row">
+      <div class="pill"><span class="dot" id="liveDot"></span><span id="liveText">Waiting for Ableton Live&hellip;</span></div>
+      <button type="button" class="mini" id="btnRefresh">Refresh</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <section class="card">
+      <div class="card-title">Remix Style &amp; Guardrails</div>
+      <div>
+        <div class="muted" style="margin-bottom:3px">Genre</div>
+        <select id="genrePick">
+          <option value="organic_indie">Organic Indie Folk</option>
+          <option value="astral_trance">Astral Trance</option>
+          <option value="dubstep">Dubstep</option>
+          <option value="house">House</option>
+          <option value="hiphop">Hip-Hop</option>
+          <option value="lofi">Lo-Fi</option>
+          <option value="ambient">Ambient</option>
+        </select>
+      </div>
+
+      <div>
+        <div class="muted" style="margin-bottom:3px">Breakdown Style</div>
+        <select id="breakdownPick">
+          <option value="auto_vary">Auto-Vary</option>
+          <option value="warm_pad_bridge">Warm Pad &amp; Shimmer Bridge</option>
+          <option value="filter_washout">Filter Washout -&gt; Drop</option>
+          <option value="halftime_pocket">Half-Time Pocket</option>
+          <option value="arp_drift">Chord-Locked Arp Drift</option>
+        </select>
+      </div>
+
+      <label class="chk"><input type="checkbox" id="chkOrganic"> <span>Organic Recordings Only</span></label>
+      <label class="chk"><input type="checkbox" id="chkFades" checked> <span>Honor Original Intro &amp; Outro Fades</span></label>
+
+      <div>
+        <div class="row">
+          <span class="muted">Remix Layer Blend</span>
+          <span class="pill" id="blendVal">100%</span>
+        </div>
+        <input type="range" id="blendSlider" min="0" max="150" step="5" value="100">
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <div class="card-title">Live Audio Sources &rarr; 64-Pad Kit</div>
+        <span class="muted">Active-p85 calibrated</span>
+      </div>
+      <div class="clips-list" id="clipsList"></div>
+      <div>
+        <div class="muted" style="margin-bottom:3px">Or paste local stem / mix WAV path</div>
+        <input type="text" id="customAudioPath" placeholder="/path/to/stem.wav (optional)">
+      </div>
+      <div class="row">
+        <button type="button" id="btnPreviewPlan">Preview Remix Plan</button>
+        <button type="button" class="primary" id="btnBuild64Pad">Build 64-Pad Kit &amp; Queue in Live</button>
+      </div>
+      <div id="remixerMsg" class="status-msg"></div>
+    </section>
+
+    <section class="card" id="kitSummaryCard">
+      <div class="row">
+        <div class="card-title">64-Pad Push 3 Kit (Notes 36&ndash;99)</div>
+        <button type="button" class="mini" id="btnRevealKit">Reveal Kit Folder</button>
+      </div>
+      <div id="kitSummary" class="muted">No 64-pad kit built yet.</div>
+      <div id="padPreviewGrid" class="pad-grid"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+window.HX_TOKEN = __TOKEN_JSON__;
+(function () {
+  'use strict';
+  const S = { state: null, selectedClips: {}, msg: '', err: '', planSummary: '' };
+  const $ = (sel) => document.querySelector(sel);
+
+  function esc(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  async function apiGet(path) {
+    const r = await fetch(path, { headers: { 'X-Hypnomix': window.HX_TOKEN || '' } });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    return d;
+  }
+
+  async function apiPost(path, body) {
+    const r = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hypnomix': window.HX_TOKEN || '' },
+      body: JSON.stringify(body || {})
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    return d;
+  }
+
+  function resizeMaxWindow(w, h) {
+    if (window.max && typeof window.max.outlet === 'function') window.max.outlet('resize', w, h);
+    else if (window.MaxAPI && typeof window.MaxAPI.outlet === 'function') window.MaxAPI.outlet('resize', w, h);
+  }
+
+  function selectedAudioPaths() {
+    const ls = S.state && S.state.live_set;
+    const clips = (ls && Array.isArray(ls.audio_clips)) ? ls.audio_clips : [];
+    const out = clips.filter((c) => S.selectedClips[c.file_path] !== false && c.file_path).map((c) => c.file_path);
+    const custom = ($('#customAudioPath') && $('#customAudioPath').value || '').trim();
+    if (custom) out.push(custom);
+    return out;
+  }
+
+  function render() {
+    const st = S.state || {};
+    const ls = st.live_set;
+    const dot = $('#liveDot');
+    const txt = $('#liveText');
+    if (dot && txt) {
+      dot.className = 'dot' + (st.connected ? ' ok' : '');
+      txt.textContent = ls
+        ? (Number(ls.tempo || 120).toFixed(1) + ' BPM · ' + (ls.audio_clips || []).length + ' audio clips')
+        : (st.connected ? 'Connected to Live' : 'Waiting for Live Set…');
+    }
+
+    const clips = (ls && Array.isArray(ls.audio_clips)) ? ls.audio_clips : [];
+    const clipsEl = $('#clipsList');
+    if (clipsEl) {
+      clipsEl.innerHTML = clips.length
+        ? clips.map((c, i) => {
+            const chk = S.selectedClips[c.file_path] !== false ? ' checked' : '';
+            return '<label class="clip-row"><input type="checkbox" data-clip-idx="' + i + '"' + chk + '>'
+              + '<span><b>' + esc(c.track || 'Track') + '</b> · ' + esc(c.name || c.file_path) + '</span></label>';
+          }).join('')
+        : '<div class="muted">No Live audio clips detected yet, or enter a WAV path below.</div>';
+    }
+
+    const msgEl = $('#remixerMsg');
+    if (msgEl) {
+      msgEl.className = S.err ? 'err-msg' : 'status-msg';
+      msgEl.textContent = S.err || S.msg || S.planSummary || '';
+    }
+
+    const kit = st.latest_kit;
+    const ksEl = $('#kitSummary');
+    const gridEl = $('#padPreviewGrid');
+    if (ksEl && gridEl) {
+      if (kit && Array.isArray(kit.pads)) {
+        ksEl.textContent = kit.pad_count + ' WAV slices · ' + kit.bpm + ' BPM · ' + kit.genre + ' · ' + kit.calibration;
+        gridEl.innerHTML = kit.pads.slice(0, 12).map((p) =>
+          '<div class="pad-cell" title="' + esc(p.label) + '">N' + esc(p.midi_note) + ' ' + esc(p.role) + '</div>'
+        ).join('');
+      } else {
+        ksEl.textContent = 'No 64-pad kit exported yet.';
+        gridEl.innerHTML = '';
+      }
+    }
+  }
+
+  async function refresh() {
+    try {
+      S.state = await apiGet('/api/m4l/remixer/state');
+      render();
+    } catch (e) {
+      S.err = e.message;
+      render();
+    }
+  }
+
+  document.addEventListener('click', async (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.size) {
+      const p = btn.dataset.size.split(',').map((n) => parseInt(n, 10));
+      resizeMaxWindow(p[0], p[1]);
+      return;
+    }
+    if (btn.id === 'btnRefresh') { await refresh(); return; }
+    if (btn.id === 'btnBuild64Pad') {
+      btn.disabled = true;
+      S.err = '';
+      S.msg = 'Slicing 64-pad kit with active-p85 calibration…';
+      render();
+      try {
+        const res = await apiPost('/api/m4l/remixer/build_64pad_kit', {
+          audio_paths: selectedAudioPaths(),
+          genre: $('#genrePick').value,
+          organic_only: !!$('#chkOrganic').checked,
+          honor_intro_outro_fades: !!$('#chkFades').checked,
+          breakdown_style: $('#breakdownPick').value,
+          remix_blend_pct: parseFloat($('#blendSlider').value || '100')
+        });
+        S.msg = 'Exported ' + res.pad_count + ' pads & queued "' + res.track_name + '" (' + res.notes_count + ' notes) in Live!';
+        await refresh();
+      } catch (err) {
+        S.err = err.message;
+        render();
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+    if (btn.id === 'btnPreviewPlan') {
+      S.err = '';
+      try {
+        const ls = (S.state && S.state.live_set) || {};
+        const paths = selectedAudioPaths();
+        const r = await apiPost('/api/daw/remix/build', {
+          genre: $('#genrePick').value,
+          bpm: Number(ls.tempo || 120),
+          organic_only: !!$('#chkOrganic').checked,
+          honor_intro_outro_fades: !!$('#chkFades').checked,
+          breakdown_style: $('#breakdownPick').value,
+          remix_blend_pct: parseFloat($('#blendSlider').value || '100'),
+          host_audio_paths: paths,
+          daw: 'ableton_live'
+        });
+        S.planSummary = 'Plan: ' + (r.genre_label || r.genre) + ' @ ' + r.bpm + ' BPM · Breakdown: ' + (r.resolved_breakdown_style || r.breakdown_style);
+        render();
+      } catch (err) {
+        S.err = err.message;
+        render();
+      }
+      return;
+    }
+    if (btn.id === 'btnRevealKit') {
+      const kd = (S.state && S.state.kit_dir) || '';
+      if (kd) {
+        apiPost('/api/m4l/reveal', { path: kd }).catch((err) => { S.err = err.message; render(); });
+      }
+    }
+  });
+
+  document.addEventListener('input', (e) => {
+    if (e.target && e.target.id === 'blendSlider' && $('#blendVal')) {
+      $('#blendVal').textContent = e.target.value + '%';
+    }
+  });
+
+  document.addEventListener('change', (e) => {
+    if (e.target && e.target.dataset && e.target.dataset.clipIdx != null) {
+      const ls = S.state && S.state.live_set;
+      const clips = (ls && ls.audio_clips) || [];
+      const cl = clips[parseInt(e.target.dataset.clipIdx, 10)];
+      if (cl && cl.file_path) S.selectedClips[cl.file_path] = !!e.target.checked;
+    }
+  });
+
+  setInterval(() => { if (!document.hidden) refresh(); }, 2500);
+  refresh();
+})();
+</script>
+</body>
+</html>
+"""
+
+
+def render_m4l_remixer_html(token="", nonce=""):
+    """Render the `/m4l-remixer` UI page with `HX_TOKEN` and optional CSP `nonce`."""
+    page = HTML_TEMPLATE.replace("__TOKEN_JSON__", json.dumps(str(token or "")))
+    if nonce:
+        safe_nonce = _html.escape(str(nonce), quote=True)
+        page = page.replace("<script>", f'<script nonce="{safe_nonce}">', 1)
+    return page
+
+
+def handle_get(path, q, token=""):
+    """Serve `/m4l-remixer` and `/api/m4l/remixer/*` GET routes."""
+    MCU._ensure_standalone("m4l")
+    if path in ("/m4l-remixer", "/m4l-remixer/"):
+        nonce = secrets.token_urlsafe(16)
+        body = render_m4l_remixer_html(token, nonce=nonce).encode("utf-8")
+        return 200, body, "text/html; charset=utf-8", None, nonce
+    if path == "/api/m4l/remixer/state":
+        return 200, get_remixer_state()
+    return None
+
+
+def handle_post(path, body):
+    """Serve `/api/m4l/remixer/*` POST routes."""
+    MCU._ensure_standalone("m4l")
+    if path == "/api/m4l/remixer/build_64pad_kit":
+        return 200, build_64pad_kit(body)
+    return None

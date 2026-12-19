@@ -11,6 +11,10 @@ from hypnomix.app import (
     aligndevice as AD,
     device as D,
     entrancerdevice as ED,
+    m4l_ab_device as MAB,
+    m4l_arranger_device as MAD,
+    m4l_chat_device as MCD,
+    m4l_remixer_device as MRD,
     masterchain as MC,
     performance_rack_export as PRE,
     probe as PR,
@@ -94,6 +98,10 @@ class TestAllM4LDevices(unittest.TestCase):
         hypnomix_dir = D.build(root / "Hypnomix", tpl)
         PR.build(hypnomix_dir, tpl)
         align_dir = AD.build(root / "Hypnomix Align", tpl)
+        chat_dir = MCD.build(root / "HypnoMix AI Chat", tpl)
+        arr_dir = MAD.build(root / "HypnoMix AI Arranger", tpl)
+        rem_dir = MRD.build(root / "HypnoMix Remixer", tpl)
+        ab_dir = MAB.build(root / "HypnoMix Snapshot A-B", tpl)
 
         cls.devices = {
             "HypnoMix Entrancer.amxd": entrancer_dir / "HypnoMix Entrancer.amxd",
@@ -101,6 +109,10 @@ class TestAllM4LDevices(unittest.TestCase):
             "HypnomixProbe.amxd": hypnomix_dir / "HypnomixProbe.amxd",
             "HypnomixMain.amxd": hypnomix_dir / "HypnomixMain.amxd",
             "Hypnomix Align.amxd": align_dir / "Hypnomix Align.amxd",
+            MCD.AMXD_NAME: chat_dir / MCD.AMXD_NAME,
+            MAD.AMXD_NAME: arr_dir / MAD.AMXD_NAME,
+            MRD.AMXD_NAME: rem_dir / MRD.AMXD_NAME,
+            MAB.AMXD_NAME: ab_dir / MAB.AMXD_NAME,
         }
         cls.js_files = {
             ED.CHAIN_JS_FILE: entrancer_dir / ED.CHAIN_JS_FILE,
@@ -108,6 +120,10 @@ class TestAllM4LDevices(unittest.TestCase):
             "hypnomix_probe.js": hypnomix_dir / "hypnomix_probe.js",
             "hypnomix_master.js": hypnomix_dir / "hypnomix_master.js",
             "hypnomix_align.js": align_dir / "hypnomix_align.js",
+            MCD.JS_NAME: chat_dir / MCD.JS_NAME,
+            MAD.JS_NAME: arr_dir / MAD.JS_NAME,
+            MRD.JS_NAME: rem_dir / MRD.JS_NAME,
+            MAB.JS_NAME: ab_dir / MAB.JS_NAME,
         }
         cls.patches = {}
         for name, path in cls.devices.items():

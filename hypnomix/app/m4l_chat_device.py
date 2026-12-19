@@ -418,6 +418,10 @@ function readLiveSet() {
         var sigDen = parseInt(readNum(song, "signature_denominator", 4), 10) || 4;
         var playing = readBool(song, "is_playing");
         var beat = readNum(song, "current_song_time", 0.0);
+        var loopOn = readBool(song, "loop");
+        var loopStart = readNum(song, "loop_start", 0.0);
+        var loopLength = readNum(song, "loop_length", 16.0);
+        var songLen = readNum(song, "song_length", 0.0);
 
         var selName = "";
         try {
@@ -440,9 +444,15 @@ function readLiveSet() {
         var master = readTrack("live_set master_track", 0, "master");
         return {
             tempo: Math.round(tempo * 100) / 100,
+            signature_numerator: sigNum,
+            signature_denominator: sigDen,
             time_signature: sigNum + "/" + sigDen,
             is_playing: playing,
             current_song_time: Math.round(beat * 1000) / 1000,
+            loop: loopOn,
+            loop_start: Math.round(loopStart * 10000) / 10000,
+            loop_length: Math.round(loopLength * 10000) / 10000,
+            song_length: Math.round(songLen * 10000) / 10000,
             selected_track: selName,
             track_count: tracks.length,
             tracks: tracks,
@@ -536,14 +546,219 @@ function dbToSlider(volApi, targetDb) {
     return Math.max(0.0, Math.min(1.0, mid));
 }
 
+var prevTurnUndo = [];
+var lastExecTurnId = "";
+
+function resetTurnUndoIfNeeded(turnId) {
+    var tid = String(turnId || "");
+    if (tid && tid !== lastExecTurnId) {
+        prevTurnUndo = [];
+        lastExecTurnId = tid;
+    }
+}
+
+function recordTurnUndo(entry) {
+    if (!entry) return;
+    prevTurnUndo.push(entry);
+    if (prevTurnUndo.length > 64) prevTurnUndo.shift();
+}
+
+function findTrackIndex(song, target, indexHint) {
+    var n = song.getcount("tracks");
+    var name = String(target || "").trim();
+    if (name) {
+        for (var i = 0; i < n; i++) {
+            var t = new LiveAPI("live_set tracks " + i);
+            if (nameOf(t) == name) return i;
+        }
+        var low = name.toLowerCase();
+        for (var k = 0; k < n; k++) {
+            var tk = new LiveAPI("live_set tracks " + k);
+            if (nameOf(tk).toLowerCase() == low) return k;
+        }
+    }
+    if (typeof indexHint == "number" && indexHint >= 0 && indexHint < n) {
+        return indexHint;
+    }
+    return -1;
+}
+
+function findSendApi(trackApi, sendSpec, sendIndex) {
+    var ns = trackApi.getcount("sends");
+    if (ns <= 0) {
+        var mix = new LiveAPI(trackApi.unquotedpath + " mixer_device");
+        ns = mix.getcount("sends");
+    }
+    if (typeof sendIndex == "number" && sendIndex >= 0 && sendIndex < ns) {
+        return new LiveAPI(trackApi.unquotedpath + " mixer_device sends " + sendIndex);
+    }
+    var want = String(sendSpec || "").trim().toLowerCase();
+    if (want) {
+        for (var i = 0; i < ns; i++) {
+            var s = new LiveAPI(trackApi.unquotedpath + " mixer_device sends " + i);
+            var sn = nameOf(s).toLowerCase();
+            if (sn == want || sn.indexOf(want) === 0) return s;
+        }
+        var code = want.charCodeAt(0);
+        if (want.length === 1 && code >= 97 && code <= 122) {
+            var letterIdx = code - 97;
+            if (letterIdx >= 0 && letterIdx < ns) {
+                return new LiveAPI(trackApi.unquotedpath + " mixer_device sends " + letterIdx);
+            }
+        }
+    }
+    if (ns > 0) return new LiveAPI(trackApi.unquotedpath + " mixer_device sends 0");
+    return null;
+}
+
+function writeMidiNotes(clipApi, notes) {
+    var clean = [];
+    for (var i = 0; i < notes.length; i++) {
+        var n = notes[i];
+        if (!n) continue;
+        var pitch = Math.max(0, Math.min(127, Math.round(parseFloat(n.pitch))));
+        if (isNaN(pitch)) continue;
+        var stTime = Math.max(0.0, Math.round((parseFloat(n.start_time !== undefined ? n.start_time : n.start_beat) || 0.0) * 10000) / 10000);
+        var dur = Math.max(0.02, Math.round((parseFloat(n.duration !== undefined ? n.duration : n.length_beats) || 0.25) * 10000) / 10000);
+        var vel = Math.max(1, Math.min(127, Math.round(parseFloat(n.velocity !== undefined ? n.velocity : 96) || 96)));
+        var mt = n.mute ? 1 : 0;
+        clean.push({pitch: pitch, start_time: stTime, duration: dur, velocity: vel, mute: mt});
+    }
+    var payload = {notes: clean};
+    try {
+        clipApi.call("add_new_notes", payload);
+        return clean.length;
+    } catch (e1) { }
+    try {
+        clipApi.call("add_new_notes", JSON.stringify(payload));
+        return clean.length;
+    } catch (e2) { }
+    clipApi.call("set_notes");
+    clipApi.call("notes", clean.length);
+    for (var j = 0; j < clean.length; j++) {
+        var m = clean[j];
+        clipApi.call("note", m.pitch, m.start_time.toFixed(4), m.duration.toFixed(4), m.velocity, m.mute);
+    }
+    clipApi.call("done");
+    return clean.length;
+}
+
+function applyLoopRange(song, lStart, lLen, lOn) {
+    if (lStart !== undefined && lStart !== null && lLen !== undefined && lLen !== null) {
+        var curStart = readNum(song, "loop_start", 0.0);
+        if (lStart < curStart) {
+            song.set("loop_start", lStart);
+            song.set("loop_length", lLen);
+        } else {
+            song.set("loop_length", lLen);
+            song.set("loop_start", lStart);
+        }
+    } else if (lStart !== undefined && lStart !== null) {
+        song.set("loop_start", lStart);
+    } else if (lLen !== undefined && lLen !== null) {
+        song.set("loop_length", lLen);
+    }
+    if (lOn !== undefined && lOn !== null) {
+        song.set("loop", lOn ? 1 : 0);
+    }
+}
+
+function undoTurnInLive() {
+    if (!prevTurnUndo.length) {
+        return {ok: false, detail: "Nothing from previous turn to undo"};
+    }
+    var song = new LiveAPI("live_set");
+    var reverted = 0;
+    var skipped = [];
+    for (var i = prevTurnUndo.length - 1; i >= 0; i--) {
+        var ent = prevTurnUndo[i];
+        try {
+            if (ent.kind == "live_undo") {
+                song.call("undo");
+                reverted++;
+            } else if (ent.kind == "param") {
+                var pApi = new LiveAPI(ent.path);
+                if (!pApi || !pApi.id || pApi.id == "0") {
+                    skipped.push(ent.label + " (missing)");
+                    continue;
+                }
+                var curV = readNum(pApi, "value", NaN);
+                var tol = ent.tol || 0.005;
+                if (isNaN(curV) || Math.abs(curV - ent.after) > tol) {
+                    skipped.push(ent.label + " (hand-edited)");
+                    continue;
+                }
+                pApi.set("value", ent.prev);
+                reverted++;
+            } else if (ent.kind == "prop") {
+                var tApi = new LiveAPI(ent.path);
+                if (!tApi || !tApi.id || tApi.id == "0") {
+                    skipped.push(ent.label + " (missing)");
+                    continue;
+                }
+                if (ent.isNum) {
+                    var curN = readNum(tApi, ent.prop, NaN);
+                    if (isNaN(curN) || Math.abs(curN - ent.after) > (ent.tol || 0.02)) {
+                        skipped.push(ent.label + " (hand-edited)");
+                        continue;
+                    }
+                    tApi.set(ent.prop, ent.prev);
+                } else if (ent.isBool) {
+                    var curB = readBool(tApi, ent.prop) ? 1 : 0;
+                    if (curB !== ent.after) {
+                        skipped.push(ent.label + " (hand-edited)");
+                        continue;
+                    }
+                    tApi.set(ent.prop, ent.prev);
+                } else {
+                    var curS = nameOf(tApi);
+                    if (curS !== ent.after) {
+                        skipped.push(ent.label + " (hand-edited)");
+                        continue;
+                    }
+                    tApi.set(ent.prop, ent.prev);
+                }
+                reverted++;
+            } else if (ent.kind == "loop") {
+                var curLS = readNum(song, "loop_start", 0.0);
+                var curLL = readNum(song, "loop_length", 16.0);
+                if (Math.abs(curLS - ent.afterStart) > 0.02 || Math.abs(curLL - ent.afterLen) > 0.02) {
+                    skipped.push("Loop range (hand-edited)");
+                    continue;
+                }
+                applyLoopRange(song, ent.prevStart, ent.prevLen, ent.prevLoop);
+                reverted++;
+            }
+        } catch (eU) {
+            skipped.push(ent.label + " (" + eU + ")");
+        }
+    }
+    prevTurnUndo = [];
+    if (skipped.length > 0) {
+        return {
+            ok: reverted > 0,
+            detail: "Undid " + reverted + "; skipped " + skipped.join(", ")
+        };
+    }
+    return {ok: true, detail: "Undid " + reverted + " Live change" + (reverted == 1 ? "" : "s")};
+}
+
 function execCmd(c) {
     if (!st.ready || !c) return;
     var act = String(c.action || c.type || "");
     var ok = true;
     var detail = "";
+    if (act != "undo_turn") {
+        resetTurnUndoIfNeeded(c.turn_id || c.id);
+    }
     try {
         var song = new LiveAPI("live_set");
-        if (act == "play") {
+        if (act == "undo_turn") {
+            var uRes = undoTurnInLive();
+            ok = uRes.ok;
+            detail = uRes.detail;
+            lastExecTurnId = "";
+        } else if (act == "play") {
             song.call("start_playing");
             detail = "Playing";
         } else if (act == "stop") {
@@ -552,7 +767,9 @@ function execCmd(c) {
         } else if (act == "set_tempo") {
             var bpm = Math.max(20.0, Math.min(999.0, parseFloat(c.bpm !== undefined ? c.bpm : c.tempo)));
             if (isNaN(bpm)) throw "invalid bpm";
+            var prevBpm = readNum(song, "tempo", 120.0);
             song.set("tempo", bpm);
+            recordTurnUndo({kind: "prop", path: "live_set", prop: "tempo", isNum: true, tol: 0.05, prev: prevBpm, after: bpm, label: "Tempo"});
             detail = "Tempo " + bpm + " BPM";
         } else if (act == "select_track") {
             var stTrk = findTrackApi(c.track, c.index);
@@ -571,46 +788,83 @@ function execCmd(c) {
                 var bVal = Math.max(0.0, parseFloat(beat));
                 song.set("current_song_time", bVal);
                 if (c.end !== undefined && c.end !== null) {
-                    song.set("loop_start", bVal);
-                    song.set("loop_length", Math.max(1.0, parseFloat(c.end) - bVal));
+                    var lLen = Math.max(1.0, parseFloat(c.end) - bVal);
+                    applyLoopRange(song, bVal, lLen, null);
                 }
             }
             detail = "Jumped" + (jTrk ? " to " + nameOf(jTrk) : "");
         } else if (act == "set_track_mute") {
             var mTrk = findTrackApi(c.track, c.index);
             if (!mTrk) throw "track not found: " + c.track;
-            mTrk.set("mute", c.mute ? 1 : 0);
+            var prevMute = readBool(mTrk, "mute") ? 1 : 0;
+            var nextMute = c.mute ? 1 : 0;
+            mTrk.set("mute", nextMute);
+            recordTurnUndo({kind: "prop", path: mTrk.unquotedpath, prop: "mute", isBool: true, prev: prevMute, after: nextMute, label: nameOf(mTrk) + " mute"});
             detail = nameOf(mTrk) + (c.mute ? " muted" : " unmuted");
         } else if (act == "set_track_solo") {
             var sTrk = findTrackApi(c.track, c.index);
             if (!sTrk) throw "track not found: " + c.track;
-            sTrk.set("solo", c.solo ? 1 : 0);
+            var prevSolo = readBool(sTrk, "solo") ? 1 : 0;
+            var nextSolo = c.solo ? 1 : 0;
+            sTrk.set("solo", nextSolo);
+            recordTurnUndo({kind: "prop", path: sTrk.unquotedpath, prop: "solo", isBool: true, prev: prevSolo, after: nextSolo, label: nameOf(sTrk) + " solo"});
             detail = nameOf(sTrk) + (c.solo ? " soloed" : " unsoloed");
+        } else if (act == "set_track_arm") {
+            var aTrk = findTrackApi(c.track, c.index);
+            if (!aTrk) throw "track not found: " + c.track;
+            var isGrp = readBool(aTrk, "is_foldable");
+            var canArm = readBool(aTrk, "can_be_armed");
+            if (isGrp || !canArm) throw nameOf(aTrk) + " cannot be armed";
+            var prevArm = readBool(aTrk, "arm") ? 1 : 0;
+            var nextArm = c.arm ? 1 : 0;
+            aTrk.set("arm", nextArm);
+            recordTurnUndo({kind: "prop", path: aTrk.unquotedpath, prop: "arm", isBool: true, prev: prevArm, after: nextArm, label: nameOf(aTrk) + " arm"});
+            detail = nameOf(aTrk) + (c.arm ? " armed" : " disarmed");
         } else if (act == "set_track_volume") {
             var vTrk = findTrackApi(c.track, c.index);
             if (!vTrk) throw "track not found: " + c.track;
             var volApi = new LiveAPI(vTrk.unquotedpath + " mixer_device volume");
+            var prevVol = readNum(volApi, "value", 0.85);
             var vNorm = (c.db !== undefined && c.db !== null)
                 ? dbToSlider(volApi, Math.max(-70.0, Math.min(6.0, parseFloat(c.db))))
                 : Math.max(0.0, Math.min(1.0, parseFloat(c.value)));
             if (isNaN(vNorm)) throw "invalid volume";
             volApi.set("value", vNorm);
+            recordTurnUndo({kind: "param", path: volApi.unquotedpath, prev: prevVol, after: vNorm, tol: 0.008, label: nameOf(vTrk) + " vol"});
             detail = nameOf(vTrk) + " vol " + readParamDisplay(volApi, vNorm);
         } else if (act == "set_track_pan") {
             var pTrk = findTrackApi(c.track, c.index);
             if (!pTrk) throw "track not found: " + c.track;
             var panApi = new LiveAPI(pTrk.unquotedpath + " mixer_device panning");
+            var prevPan = readNum(panApi, "value", 0.0);
             var pVal = Math.max(-1.0, Math.min(1.0, parseFloat(c.pan !== undefined ? c.pan : c.value)));
             if (isNaN(pVal)) throw "invalid pan";
             panApi.set("value", pVal);
+            recordTurnUndo({kind: "param", path: panApi.unquotedpath, prev: prevPan, after: pVal, tol: 0.008, label: nameOf(pTrk) + " pan"});
             detail = nameOf(pTrk) + " pan " + readParamDisplay(panApi, pVal);
+        } else if (act == "set_send_level") {
+            var sndTrk = findTrackApi(c.track, c.index);
+            if (!sndTrk) throw "track not found: " + c.track;
+            var sndApi = findSendApi(sndTrk, c.send, c.send_index);
+            if (!sndApi) throw "send not found on " + nameOf(sndTrk);
+            var prevSnd = readNum(sndApi, "value", 0.0);
+            var sNorm = (c.db !== undefined && c.db !== null)
+                ? dbToSlider(sndApi, Math.max(-70.0, Math.min(0.0, parseFloat(c.db))))
+                : Math.max(0.0, Math.min(1.0, parseFloat(c.value)));
+            if (isNaN(sNorm)) throw "invalid send value";
+            sndApi.set("value", sNorm);
+            recordTurnUndo({kind: "param", path: sndApi.unquotedpath, prev: prevSnd, after: sNorm, tol: 0.008, label: nameOf(sndTrk) + " send"});
+            detail = nameOf(sndTrk) + " send " + readParamDisplay(sndApi, sNorm);
         } else if (act == "set_device_on") {
             var dTrk = findTrackApi(c.track, c.index);
             if (!dTrk) throw "track not found: " + c.track;
             var dev = findDeviceApi(dTrk, c.device, c.device_index);
             if (!dev) throw "device not found";
             var p0 = new LiveAPI(dev.unquotedpath + " parameters 0");
-            p0.set("value", c.on ? 1 : 0);
+            var prevOn = readNum(p0, "value", 1.0);
+            var nextOn = c.on ? 1 : 0;
+            p0.set("value", nextOn);
+            recordTurnUndo({kind: "param", path: p0.unquotedpath, prev: prevOn, after: nextOn, tol: 0.05, label: nameOf(dev) + " power"});
             detail = nameOf(dev) + (c.on ? " on" : " off");
         } else if (act == "set_device_param") {
             var dpTrk = findTrackApi(c.track, c.index);
@@ -631,10 +885,132 @@ function execCmd(c) {
             if (!paramApi) throw "parameter not found: " + c.param;
             var pmin = readNum(paramApi, "min", 0.0);
             var pmax = readNum(paramApi, "max", 1.0);
+            var prevVal = readNum(paramApi, "value", pmin);
             var targetVal = Math.max(pmin, Math.min(pmax, parseFloat(c.value)));
             if (isNaN(targetVal)) throw "invalid parameter value";
             paramApi.set("value", targetVal);
+            recordTurnUndo({
+                kind: "param",
+                path: paramApi.unquotedpath,
+                prev: prevVal,
+                after: targetVal,
+                tol: Math.max(0.005, Math.abs(pmax - pmin) * 0.008),
+                label: nameOf(dpDev) + " " + nameOf(paramApi)
+            });
             detail = nameOf(dpDev) + " · " + nameOf(paramApi) + " = " + readParamDisplay(paramApi, targetVal);
+        } else if (act == "create_midi_track" || act == "create_audio_track") {
+            var insIdx = (typeof c.insert_index == "number") ? c.insert_index : -1;
+            var beforeCnt = song.getcount("tracks");
+            song.call(act, insIdx);
+            var afterCnt = song.getcount("tracks");
+            var createdIdx = (insIdx >= 0 && insIdx < afterCnt) ? insIdx : Math.max(0, afterCnt - 1);
+            var newTrk = new LiveAPI("live_set tracks " + createdIdx);
+            if (c.name && newTrk && newTrk.id && newTrk.id != "0") {
+                newTrk.set("name", String(c.name));
+            }
+            recordTurnUndo({kind: "live_undo", label: act});
+            detail = "Created " + (act == "create_midi_track" ? "MIDI" : "Audio") + " track " + (c.name || nameOf(newTrk) || ("#" + afterCnt));
+            if (beforeCnt == afterCnt) detail = "Track created";
+        } else if (act == "duplicate_track") {
+            var dIdx = findTrackIndex(song, c.track, c.index);
+            if (dIdx < 0) throw "track not found: " + c.track;
+            song.call("duplicate_track", dIdx);
+            var dupTrk = new LiveAPI("live_set tracks " + (dIdx + 1));
+            if (c.name && dupTrk && dupTrk.id && dupTrk.id != "0") {
+                dupTrk.set("name", String(c.name));
+            }
+            recordTurnUndo({kind: "live_undo", label: "duplicate_track"});
+            detail = "Duplicated track -> " + (c.name || nameOf(dupTrk));
+        } else if (act == "rename_track") {
+            var rTrk = findTrackApi(c.track, c.index);
+            if (!rTrk) throw "track not found: " + c.track;
+            var prevNm = nameOf(rTrk);
+            var nextNm = String(c.name || "").trim();
+            if (!nextNm) throw "missing name";
+            rTrk.set("name", nextNm);
+            recordTurnUndo({kind: "prop", path: rTrk.unquotedpath, prop: "name", prev: prevNm, after: nextNm, label: "Rename track"});
+            detail = "Renamed " + prevNm + " -> " + nextNm;
+        } else if (act == "create_midi_clip") {
+            var mcTrk = findTrackApi(c.track, c.index);
+            if (!mcTrk) throw "track not found: " + c.track;
+            var nSlots = mcTrk.getcount("clip_slots");
+            var slotIdx = (typeof c.slot_index == "number" && c.slot_index >= 0) ? c.slot_index : -1;
+            if (slotIdx < 0) {
+                for (var si = 0; si < nSlots; si++) {
+                    var csCheck = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + si);
+                    if (!readBool(csCheck, "has_clip")) { slotIdx = si; break; }
+                }
+                if (slotIdx < 0) slotIdx = 0;
+            }
+            var slotApi = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + slotIdx);
+            if (!slotApi || !slotApi.id || slotApi.id == "0") throw "clip slot unavailable";
+            if (readBool(slotApi, "has_clip")) {
+                try { slotApi.call("delete_clip"); } catch (eDel) { }
+            }
+            var lenBeats = Math.max(0.25, parseFloat(c.length_beats) || 16.0);
+            slotApi.call("create_clip", lenBeats);
+            var clipApi = new LiveAPI(slotApi.unquotedpath + " clip");
+            if (c.clip_name) clipApi.set("name", String(c.clip_name));
+            var wrote = (c.notes && c.notes.length) ? writeMidiNotes(clipApi, c.notes) : 0;
+            recordTurnUndo({kind: "live_undo", label: "create_midi_clip"});
+            detail = nameOf(mcTrk) + " slot " + slotIdx + " clip (" + wrote + " notes)";
+        } else if (act == "create_audio_clip") {
+            var acTrk = findTrackApi(c.track, c.index);
+            if (!acTrk) throw "track not found: " + c.track;
+            var posB = Math.max(0.0, parseFloat(c.position_beats) || 0.0);
+            acTrk.call("create_audio_clip", String(c.wav_path), posB);
+            recordTurnUndo({kind: "live_undo", label: "create_audio_clip"});
+            detail = "Loaded WAV onto " + nameOf(acTrk);
+        } else if (act == "fire_clip_slot") {
+            var fcTrk = findTrackApi(c.track, c.index);
+            if (!fcTrk) throw "track not found: " + c.track;
+            var fSlotIdx = Math.max(0, parseInt(c.slot_index, 10) || 0);
+            var fSlot = new LiveAPI(fcTrk.unquotedpath + " clip_slots " + fSlotIdx);
+            if (!fSlot || !fSlot.id || fSlot.id == "0") throw "clip slot not found";
+            fSlot.call("fire");
+            detail = "Fired " + nameOf(fcTrk) + " slot " + fSlotIdx;
+        } else if (act == "fire_scene") {
+            var nSc = song.getcount("scenes");
+            var scApi = null;
+            if (typeof c.scene_index == "number" && c.scene_index >= 0 && c.scene_index < nSc) {
+                scApi = new LiveAPI("live_set scenes " + c.scene_index);
+            } else if (c.scene) {
+                var sw = String(c.scene).trim().toLowerCase();
+                for (var sci = 0; sci < nSc; sci++) {
+                    var scCand = new LiveAPI("live_set scenes " + sci);
+                    if (nameOf(scCand).toLowerCase() == sw) { scApi = scCand; break; }
+                }
+            }
+            if (!scApi || !scApi.id || scApi.id == "0") throw "scene not found";
+            scApi.call("fire");
+            detail = "Fired scene " + (nameOf(scApi) || "");
+        } else if (act == "create_scene") {
+            var scIdx = (typeof c.insert_index == "number") ? c.insert_index : -1;
+            song.call("create_scene", scIdx);
+            var scCount = song.getcount("scenes");
+            var newScIdx = (scIdx >= 0 && scIdx < scCount) ? scIdx : Math.max(0, scCount - 1);
+            var newSc = new LiveAPI("live_set scenes " + newScIdx);
+            if (c.name && newSc && newSc.id && newSc.id != "0") newSc.set("name", String(c.name));
+            recordTurnUndo({kind: "live_undo", label: "create_scene"});
+            detail = "Created scene " + (c.name || nameOf(newSc) || ("#" + scCount));
+        } else if (act == "set_loop_range") {
+            var prevLS = readNum(song, "loop_start", 0.0);
+            var prevLL = readNum(song, "loop_length", 16.0);
+            var prevLP = readBool(song, "loop") ? 1 : 0;
+            var nLS = c.loop_start !== undefined ? Math.max(0.0, parseFloat(c.loop_start)) : prevLS;
+            var nLL = c.loop_length !== undefined ? Math.max(0.25, parseFloat(c.loop_length)) : prevLL;
+            var nLP = c.loop !== undefined ? (c.loop ? 1 : 0) : null;
+            applyLoopRange(song, c.loop_start !== undefined ? nLS : null, c.loop_length !== undefined ? nLL : null, nLP);
+            recordTurnUndo({
+                kind: "loop",
+                prevStart: prevLS,
+                prevLen: prevLL,
+                prevLoop: prevLP,
+                afterStart: nLS,
+                afterLen: nLL,
+                label: "Loop range"
+            });
+            detail = "Loop " + nLS + " + " + nLL + " beats";
         } else {
             ok = false;
             detail = "unknown action: " + act;

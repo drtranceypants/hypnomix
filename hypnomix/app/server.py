@@ -2345,7 +2345,9 @@ class _ReadDeadlineWatchdog:
 _READ_WATCHDOG = _ReadDeadlineWatchdog()
 
 
-_M4L_EXACT = frozenset({"/m4l-chat", "/m4l-chat/"})
+_M4L_EXACT = frozenset(
+    {"/m4l-chat", "/m4l-chat/", "/m4l-arranger", "/m4l-arranger/", "/m4l-remixer", "/m4l-remixer/"}
+)
 _M4L_PREFIXES = (
     "/api/m4l/",
     "/api/live/",
@@ -2390,7 +2392,7 @@ def _is_m4l_request(path, headers=None):
             rpath = urlparse(referer).path or ""
         except ValueError:
             rpath = ""
-        if rpath in _M4L_EXACT or rpath.startswith("/m4l-chat"):
+        if rpath in _M4L_EXACT or rpath.startswith(("/m4l-chat", "/m4l-arranger", "/m4l-remixer")):
             return True
     if (_hdr(headers, "Sec-Fetch-Site") or _hdr(headers, "Sec-Fetch-Mode") or _hdr(headers, "Origin")
             or referer):
@@ -2680,11 +2682,31 @@ def make_handler(port):
                     return self.send(200, AC.unlock_page(u.path, nonce, port=port).encode(), "text/html; charset=utf-8", nonce=nonce)
                 if AC.ask_code_enabled() and AC.route_requires_token("GET", u.path) and not AC.is_authorized(self.headers, TOKEN):
                     return self.send(403, {"error": "open the app's own page to do this"})
-                if u.path in ("/m4l-chat", "/m4l-chat/") and AC.ask_code_enabled() and not AC.is_authorized(self.headers, TOKEN):
+                if u.path in _M4L_EXACT and AC.ask_code_enabled() and not AC.is_authorized(self.headers, TOKEN):
                     AC.issue_unlock_code(port=port)
                     nonce = secrets.token_urlsafe(16)
-                    return self.send(200, AC.unlock_page("/", nonce, port=port).encode(), "text/html; charset=utf-8", nonce=nonce)
+                    return self.send(200, AC.unlock_page(u.path, nonce, port=port).encode(), "text/html; charset=utf-8", nonce=nonce)
                 _pause_for_m4l_if_needed(u.path, self.headers)
+                if u.path in ("/m4l-arranger", "/m4l-arranger/") or u.path.startswith("/api/m4l/arranger/"):
+                    from hypnomix.app import m4l_arranger_ui as MAU
+                    r = MAU.handle_get(u.path, q, TOKEN)
+                    if r:
+                        if u.path in ("/m4l-arranger", "/m4l-arranger/") and not AC.has_valid_cookie(self.headers):
+                            r = list(r)
+                            while len(r) < 4:
+                                r.append(None)
+                            r[3] = dict(r[3] or {}, **{"Set-Cookie": AC.session_cookie_header(AC.new_session())})
+                        return self.send(*r)
+                if u.path in ("/m4l-remixer", "/m4l-remixer/") or u.path.startswith("/api/m4l/remixer/"):
+                    from hypnomix.app import m4l_remixer_ui as MRU
+                    r = MRU.handle_get(u.path, q, TOKEN)
+                    if r:
+                        if u.path in ("/m4l-remixer", "/m4l-remixer/") and not AC.has_valid_cookie(self.headers):
+                            r = list(r)
+                            while len(r) < 4:
+                                r.append(None)
+                            r[3] = dict(r[3] or {}, **{"Set-Cookie": AC.session_cookie_header(AC.new_session())})
+                        return self.send(*r)
                 if u.path in ("/m4l-chat", "/m4l-chat/") or u.path.startswith("/api/m4l/"):
                     from hypnomix.app import m4l_chat_ui as MCU
                     r = MCU.handle_get(u.path, q, TOKEN)
@@ -3270,6 +3292,16 @@ def make_handler(port):
                 if u.path.startswith("/api/daw/"):         # DAW mode: start, stop, restart the engine, open / new session
                     from hypnomix.app import daw as DW
                     r = DW.handle_post(u.path, body)
+                    if r:
+                        return self.send(*r)
+                if u.path.startswith("/api/m4l/arranger/"):
+                    from hypnomix.app import m4l_arranger_ui as MAU
+                    r = MAU.handle_post(u.path, body)
+                    if r:
+                        return self.send(*r)
+                if u.path.startswith("/api/m4l/remixer/"):
+                    from hypnomix.app import m4l_remixer_ui as MRU
+                    r = MRU.handle_post(u.path, body)
                     if r:
                         return self.send(*r)
                 if u.path.startswith("/api/m4l/"):         # Max for Live floating AI Assistant chat & LiveAPI approval queue

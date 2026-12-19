@@ -96,7 +96,7 @@ _ASK_CODE_CACHE = {"path": None, "mtime_ns": None, "size": None, "enabled": Fals
 
 # Routes that are intentionally exempt from token/cookie checks (see docstring above).
 GET_PUBLIC_ROUTES = frozenset({
-    "/", "/daw", "/daw/", "/m4l-chat", "/m4l-chat/", "/favicon.ico",
+    "/", "/daw", "/daw/", "/m4l-chat", "/m4l-chat/", "/m4l-arranger", "/m4l-arranger/", "/m4l-remixer", "/m4l-remixer/", "/favicon.ico",
     "/review.js", "/chat.js", "/wiki.js", "/store.js", "/report.js",
     "/diskcare.js", "/update.js", "/setup.js", "/voice.js", "/teacher.js", "/create.js",
 })
