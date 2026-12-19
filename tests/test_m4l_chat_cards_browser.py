@@ -6,7 +6,8 @@ v2.1.0 critic round found and fixed:
     "Auto-Apply All"; they show "Not applied" with an Apply button;
   * a click on Apply sends `approved_by_user: true`; the automatic path never does;
   * when the app refuses an automatic action (it needs the person's OK), the card offers Apply instead;
-  * card titles and statuses show real text, not HTML entities like "&middot;" (they were escaped twice).
+  * card titles and statuses show real text, not HTML entities like "&middot;" (they were escaped twice);
+  * cards use plain action names and Live's pan wording (10R), with no stack of blank lines between them.
 Playwright missing: skipped, except in the CI browser job (HX_BROWSER_JOB=1), where that is a failure.
 """
 from __future__ import annotations
@@ -140,6 +141,7 @@ class ChatDeviceCardsBrowserTest(unittest.TestCase):
             "apply_buttons": page.locator("[data-live-ok]").count(),
             "titles": [t.strip() for t in page.locator(".live-card-title").all_inner_texts()],
             "body": page.locator("body").inner_text(),
+            "bubble": page.locator(".live-card").first.evaluate("e => e.parentElement.innerHTML"),
         }
         if out["apply_buttons"]:
             page.locator("[data-live-ok]").first.click()
@@ -187,6 +189,11 @@ class ChatDeviceCardsBrowserTest(unittest.TestCase):
                 self.assertNotIn("&middot;", r["body"])
                 self.assertNotIn("&rarr;", r["body"])
                 self.assertNotIn("&amp;", r["body"])
+                # plain names and Live's own pan wording; no blank lines stacked around the cards
+                self.assertNotIn("TRACK_", r["body"].upper())
+                self.assertIn("10R", r["body"])
+                self.assertNotRegex(r["bubble"], r'<br>\s*<div class="live-card')
+                self.assertNotRegex(r["bubble"], r'live-card-btns">.*?</div>\s*</div>\s*<br>')
 
 
 if __name__ == "__main__":

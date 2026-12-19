@@ -142,6 +142,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
+input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--ai); }
 html, body {
   margin: 0; padding: 0; width: 100%; height: 100%;
   background: var(--bg); color: var(--ink);

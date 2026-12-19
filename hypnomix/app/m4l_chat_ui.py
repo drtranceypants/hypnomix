@@ -1103,6 +1103,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
+input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--ai); }
 html, body {
   margin: 0;
   padding: 0;
@@ -1468,6 +1469,7 @@ select, input[type="text"], input[type="password"] {
   color: var(--ok);
 }
 .live-card.skipped .card-status { color: var(--mute); }
+.card-status.idle { color: var(--sub); }
 .ask-card {
   background: var(--surface);
   border: 1px solid var(--amber);
@@ -1730,6 +1732,25 @@ window.HX_TOKEN = __TOKEN_JSON__;
     return true;
   }
 
+  // Live shows pan as 50L ... C ... 50R (the API's -1 ... 1).
+  function panLabel(p) {
+    const v = Number(p);
+    if (!isFinite(v)) return String(p);
+    const n = Math.round(Math.max(-1, Math.min(1, v)) * 50);
+    return n === 0 ? 'Center' : (Math.abs(n) + (n < 0 ? 'L' : 'R'));
+  }
+
+  // The card's small heading: a plain name for each action, never the internal one.
+  const ACTION_NAMES = {
+    set_track_volume: 'Volume', set_track_pan: 'Pan', set_track_mute: 'Mute', set_track_solo: 'Solo',
+    set_track_arm: 'Record arm', set_send_level: 'Send', set_tempo: 'Tempo', jump: 'Jump', select_track: 'Select track',
+    play: 'Play', stop: 'Stop', set_device_on: 'Device on/off', set_device_param: 'Device setting',
+    create_midi_track: 'New MIDI track', create_audio_track: 'New audio track', duplicate_track: 'Duplicate track',
+    rename_track: 'Rename track', create_midi_clip: 'New MIDI clip', create_audio_clip: 'New audio clip',
+    fire_clip_slot: 'Launch clip', fire_scene: 'Launch scene', create_scene: 'New scene', set_loop_range: 'Loop',
+    undo_turn: 'Undo'
+  };
+
   function describeAction(a) {
     const act = a.action || a.type || '';
     const trk = a.track ? String(a.track) : (a.index != null ? ('Track ' + a.index) : '');
@@ -1737,7 +1758,7 @@ window.HX_TOKEN = __TOKEN_JSON__;
       const target = a.db != null ? (a.db + ' dB') : String(a.value);
       return esc(trk) + ' &middot; Volume &rarr; ' + esc(target);
     }
-    if (act === 'set_track_pan') return esc(trk) + ' &middot; Pan &rarr; ' + esc(a.pan != null ? a.pan : a.value);
+    if (act === 'set_track_pan') return esc(trk) + ' &middot; Pan &rarr; ' + esc(panLabel(a.pan != null ? a.pan : a.value));
     if (act === 'set_track_mute') return esc(trk) + ' &middot; ' + (a.mute ? 'Mute ON' : 'Unmute');
     if (act === 'set_track_solo') return esc(trk) + ' &middot; ' + (a.solo ? 'Solo ON' : 'Unsolo');
     if (act === 'set_track_arm') return esc(trk) + ' &middot; ' + (a.arm ? 'Arm ON' : 'Disarm');
@@ -1787,9 +1808,10 @@ window.HX_TOKEN = __TOKEN_JSON__;
       const obj = blk.obj;
       // describeAction() already returns safe HTML; only the model-written label needs escaping.
       const titleHtml = obj.label ? esc(obj.label) : describeAction(obj);
-      const actType = String(obj.action || obj.type || 'live').replace(/^set_/, '').toUpperCase();
+      const actKey = String(obj.action || obj.type || 'live');
+      const actName = ACTION_NAMES[actKey] || actKey.replace(/^set_/, '').replace(/_/g, ' ');
       let cls = 'live-card';
-      let badge = 'LIVE ACTION &middot; ' + esc(actType);
+      let badge = 'Live action &middot; ' + esc(actName);
       let foot = '';
       if (dec && dec.status === 'approved') {
         cls += ' done';
@@ -1823,7 +1845,7 @@ window.HX_TOKEN = __TOKEN_JSON__;
         if (!asks && eligible) {
           foot = '<span class="card-status">Applying&hellip;</span>';
         } else if (!asks) {
-          foot = '<span class="card-status">Not applied</span>' + buttons;
+          foot = '<span class="card-status idle">Not applied</span>' + buttons;
           pendingCount++;
           pendingList.push({ cardId, obj });
         } else {
@@ -1838,7 +1860,7 @@ window.HX_TOKEN = __TOKEN_JSON__;
         + '<div class="live-card-detail">' + describeAction(obj) + '</div>'
         + '<div class="live-card-btns">' + foot + '</div>'
         + '</div>';
-      html = html.replace('@@LIVE_CARD_' + blk.idx + '@@', cardHtml);
+      html = html.replace(new RegExp('(?:<br>)*@@LIVE_CARD_' + blk.idx + '@@(?:<br>)*'), () => cardHtml);
     }
 
     if (pendingCount > 1) {

@@ -335,6 +335,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
+input[type="checkbox"], input[type="range"] { accent-color: var(--amber); }   /* the theme colour, not the browser's blue */
 html, body {
   margin: 0; padding: 0; width: 100%; height: 100%;
   background: var(--bg); color: var(--ink); font: 13px/1.45 var(--ui); overflow: hidden;
@@ -444,7 +445,7 @@ input[type="range"] { padding: 0; border: none; background: transparent; }
 
       <div>
         <div class="row">
-          <span class="muted">Remix Layer Blend</span>
+          <span class="muted" title="How loud the remix layers sit: 100% is the matched level, up to 150% pushes them louder">Remix Layer Blend</span>
           <span class="pill" id="blendVal">100%</span>
         </div>
         <input type="range" id="blendSlider" min="0" max="150" step="5" value="100">
@@ -454,7 +455,7 @@ input[type="range"] { padding: 0; border: none; background: transparent; }
     <section class="card">
       <div class="row">
         <div class="card-title">Live Audio Sources &rarr; 64-Pad Kit</div>
-        <span class="muted">Active-p85 calibrated</span>
+        <span class="muted" title="Each pad is levelled by its loud parts, so quiet tails and silence don't throw it off">Pad levels matched</span>
       </div>
       <div class="clips-list" id="clipsList"></div>
       <div>
