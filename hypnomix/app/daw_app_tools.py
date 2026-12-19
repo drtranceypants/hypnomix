@@ -20,6 +20,7 @@ READ_ONLY_ACTIONS: frozenset[str] = frozenset({
     "remix_versions_list",
     "session_list_recent",
     "engine_list_all_tools",
+    "mix_check",
 })
 
 MUTATING_ACTIONS: frozenset[str] = frozenset({
@@ -39,6 +40,8 @@ MUTATING_ACTIONS: frozenset[str] = frozenset({
     "session_undo",
     "session_redo",
     "engine_call_tool",
+    "run_batch",
+    "align_midi_to_audio",
 })
 
 ALL_ACTIONS: frozenset[str] = READ_ONLY_ACTIONS | MUTATING_ACTIONS
@@ -385,5 +388,77 @@ def execute(
         targs = p.get("arguments") if isinstance(p.get("arguments"), dict) else {}
         res = _engine_call(engine, tname, targs)
         return {"ok": True, "tool": tname, "result": res}
+
+    # ── Batched DAW Execution (run_batch) ──
+    if act == "run_batch":
+        if not engine.connected():
+            raise RuntimeError("engine is not connected")
+        import time as _time
+        from hypnomix.app import daw_assist as DA
+        steps = p.get("steps") or p.get("calls")
+        if not isinstance(steps, list) or not steps:
+            raise ValueError("run_batch requires a non-empty 'steps' list of {tool, arguments}")
+        if len(steps) > 24:
+            raise ValueError("run_batch allows at most 24 steps per call")
+        continue_on_error = bool(p.get("continue_on_error", False))
+        t0 = _time.perf_counter()
+        results = []
+        failed = 0
+        for idx, step in enumerate(steps):
+            if not isinstance(step, dict):
+                raise ValueError(f"run_batch step {idx} must be an object")
+            tname = str(step.get("tool") or step.get("name") or "").strip()
+            if not tname:
+                raise ValueError(f"run_batch step {idx} missing 'tool'")
+            if tname in DA.NEVER_OFFERED:
+                raise ValueError(f"{tname!r} is an internal app-only tool and cannot be called from chat")
+            targs = step.get("arguments") if isinstance(step.get("arguments"), dict) else {}
+            st0 = _time.perf_counter()
+            try:
+                res = _engine_call(engine, tname, targs)
+                results.append({"index": idx, "tool": tname, "ok": True,
+                                "ms": round((_time.perf_counter() - st0) * 1000.0, 2), "result": res})
+            except Exception as exc:
+                failed += 1
+                results.append({"index": idx, "tool": tname, "ok": False,
+                                "ms": round((_time.perf_counter() - st0) * 1000.0, 2), "error": str(exc)})
+                if not continue_on_error:
+                    break
+        return {
+            "ok": failed == 0,
+            "completed": len(results) - failed,
+            "failed": failed,
+            "total_ms": round((_time.perf_counter() - t0) * 1000.0, 2),
+            "results": results,
+        }
+
+    # ── 100% Local Mix Check (Peak/RMS, Crest, Stereo Correlation, Octave Bands) ──
+    if act == "mix_check":
+        from hypnomix.app import daw_local_tools as DLT
+        audio_path = p.get("audio_path") or p.get("path") or p.get("file")
+        if not audio_path:
+            raise ValueError("mix_check requires 'audio_path' (path to WAV/FLAC/AIFF file)")
+        return DLT.run_mix_check(
+            audio_path,
+            start_sec=float(p["start_sec"]) if p.get("start_sec") is not None else None,
+            end_sec=float(p["end_sec"]) if p.get("end_sec") is not None else None,
+        )
+
+    # ── 100% Local Align MIDI to Audio ──
+    if act == "align_midi_to_audio":
+        from hypnomix.app import daw_local_tools as DLT
+        audio_path = p.get("audio_path") or p.get("path") or p.get("file")
+        notes = p.get("notes")
+        if not audio_path:
+            raise ValueError("align_midi_to_audio requires 'audio_path'")
+        if not isinstance(notes, list):
+            raise ValueError("align_midi_to_audio requires 'notes' (list of MIDI note dicts)")
+        return DLT.align_midi_to_audio(
+            audio_path,
+            notes,
+            bpm=float(p.get("bpm") or 120.0),
+            max_shift_ms=float(p.get("max_shift_ms") or 80.0),
+            strength=float(p.get("strength") if p.get("strength") is not None else 1.0),
+        )
 
     raise ValueError(f"unhandled action: {act}")

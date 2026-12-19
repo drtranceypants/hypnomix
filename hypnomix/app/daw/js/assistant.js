@@ -2212,7 +2212,27 @@
   HX.assistantTools.arrange_loops = arrangeLoopsTool;
 
   /* ── the real Assistant: the app's (chat.py), with the engine's tools; every change is an Approve / Cancel card ── */
-  const R = { on: false, total: 0, items: [], pending: null, busy: false, label: '', why: '', ranDaw: false, ranTools: [] };
+  const R = {
+    on: false, total: 0, items: [], pending: null, busy: false, label: '', why: '', ranDaw: false, ranTools: [],
+    lastTurn: null, autonomy: 'ask_all', autonomyModes: [], userDeltasCount: 0, queue: [],
+  };
+  let lastReportedHistEntry = null;
+  if (typeof HX.on === 'function') {
+    HX.on('history', () => {
+      const hist = S && Array.isArray(S.history) ? S.history : [];
+      const top = hist.length ? hist[hist.length - 1] : null;
+      if (!top || top === lastReportedHistEntry) return;
+      lastReportedHistEntry = top;
+      if (top.source === 'ai') return;
+      if (R.lastTurn && R.lastTurn.count > 0 && !R.lastTurn.undone) R.lastTurn.user_edited_since = true;
+      if (R.on && HX.api && HX.api.inApp && typeof HX.api.post === 'function') {
+        HX.api.post('/api/chat/user-delta', {
+          summary: String(top.label || 'Manual session edit').slice(0, 220),
+          category: 'session',
+        }).catch(() => {});
+      }
+    });
+  }
   HX.realAssistant = R;
   HX._assistant = {
     realCard, realAnswer, propose, audition, approve, cancel, cards, brain, commands,
@@ -2301,9 +2321,18 @@
     if (st.asks) R.items.forEach((x) => { const a = x.id && st.asks[x.id]; if (a) Object.assign(x, a); });
     /* a card answered, or the turn finished: read every item again (a card's state is updated in place) */
     if (!full && ((R.busy && !stBusy) || ((R.pending && R.pending.id) || null) !== ((st.pending && st.pending.id) || null))) return realPoll(true);
-    const changed = full || items.length || on !== R.on || prevUnconf !== quickAi.unconfigured || stBusy !== !!R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending);
+    const prevLastTurn = JSON.stringify(R.lastTurn || null);
+    const prevAutonomy = R.autonomy;
+    const nextLastTurn = st.last_turn || null;
+    const nextAutonomy = (st.settings && st.settings.autonomy) || 'ask_all';
+    const nextAutonomyModes = (st.settings && Array.isArray(st.settings.autonomy_modes)) ? st.settings.autonomy_modes : R.autonomyModes;
+    const changed = full || items.length || on !== R.on || prevUnconf !== quickAi.unconfigured
+      || stBusy !== !!R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending)
+      || JSON.stringify(nextLastTurn) !== prevLastTurn || nextAutonomy !== prevAutonomy;
     const finished = R.busy && !stBusy;
     R.total = +st.total || 0; R.busy = stBusy; R.pending = st.pending; R.label = p ? p.label + ' · ' + p.model : '';
+    R.lastTurn = nextLastTurn; R.autonomy = nextAutonomy; R.autonomyModes = nextAutonomyModes;
+    R.userDeltasCount = +st.user_deltas_count || 0;
     if (!R.busy) R.stopping = false;
     if (awaitingReplyPopup && items.some((x) => x.kind === 'assistant' || x.kind === 'ask')) {
       awaitingReplyPopup = false;
@@ -2318,6 +2347,12 @@
       const ts = R.ranTools; R.ranDaw = false; R.ranTools = [];
       refreshFromEngine(ts.some((t) => !/^(track_set_|plugin_set_|region_)/.test(t || '')) ? 'all' : ts.some((t) => /^region_/.test(t || '')) ? 'regions' : '');
     }
+    if (finished && !R.pending && R.queue.length) {
+      const nextMsg = R.queue.shift();
+      if (nextMsg && nextMsg.text) {
+        setTimeout(() => HX.assistantAsk(nextMsg.text, { fromQueue: true }), 80);
+      }
+    }
     if (changed && tab === 'chat') renderBody();
   }
   /* fast only while the Assistant works or waits for you; slow when idle (another tab may still write to it) */
@@ -2330,10 +2365,83 @@
     x = x.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
     return x.split('\n').map((l) => /^\s*#{1,6} /.test(l) ? '<b>' + l.replace(/^\s*#{1,6} /, '') + '</b>' : /^\s*[-*] /.test(l) ? '• ' + l.replace(/^\s*[-*] /, '') : l).join('<br>');
   }
+  async function undoLastTurn() {
+    if (!R.lastTurn || !R.lastTurn.count) return;
+    if (R.lastTurn.user_edited_since) {
+      HX.toast('Edited by hand since the last turn — use regular Undo (' + MOD + 'Z) so your edits are never undone.', 4200);
+      return;
+    }
+    try {
+      const res = await HX.api.post('/api/chat/undo-turn', {});
+      if (res && res.ok) {
+        HX.toast('Undid last turn (' + (res.undone_count || R.lastTurn.count) + ' change' + ((res.undone_count || R.lastTurn.count) === 1 ? '' : 's') + ')', 2600);
+        if (res.last_turn) R.lastTurn = res.last_turn;
+        refreshFromEngine('all');
+        realPoll(true);
+      } else {
+        HX.toast((res && res.error) || 'Could not undo last turn', 3800);
+      }
+    } catch (e) {
+      HX.toast((e && e.message) || 'Could not undo last turn', 3800);
+    }
+  }
+  async function setAutonomyMode(mode) {
+    try {
+      const res = await HX.api.post('/api/chat/settings', { autonomy: mode });
+      if (res && res.autonomy) R.autonomy = res.autonomy;
+      const lbl = (R.autonomyModes.find((m) => m.id === R.autonomy) || {}).label || R.autonomy;
+      HX.toast('Assistant permissions: ' + lbl, 2400);
+      renderBody();
+    } catch (e) {
+      HX.toast('Could not save permission mode: ' + (e && e.message ? e.message : e), 3200);
+    }
+  }
+  function buildAutonomyBar() {
+    const modes = (R.autonomyModes && R.autonomyModes.length) ? R.autonomyModes : [
+      { id: 'ask_all', label: 'Ask before every change' },
+      { id: 'ask_destructive', label: 'Change freely, ask before deleting' },
+      { id: 'never_ask', label: 'Never ask (DAW edits)' },
+    ];
+    const sel = h('select#asAutonomySelect', {
+      'aria-label': 'Assistant autonomy mode',
+      style: { fontSize: '11px', padding: '2px 6px', borderRadius: '6px', background: 'var(--bg2)', color: 'var(--tx)', border: '1px solid var(--bd)', maxWidth: '100%' },
+      onchange: (e) => setAutonomyMode(e.target.value),
+    }, modes.map((m) => h('option', { value: m.id, selected: m.id === R.autonomy ? 'selected' : null }, m.label)));
+    const deltaNote = R.userDeltasCount > 0
+      ? h('span', { style: { fontSize: '10px', color: 'var(--tx2)', whiteSpace: 'nowrap' } }, R.userDeltasCount + ' manual edit' + (R.userDeltasCount === 1 ? '' : 's') + ' noticed')
+      : null;
+    return h('div.as-autonomy-bar', {
+      style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', padding: '4px 6px', marginBottom: '6px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--bd)' },
+    }, h('span', { style: { fontSize: '11px', color: 'var(--tx2)', fontWeight: '600' } }, 'Control'), sel, deltaNote);
+  }
+  function buildTurnLedger() {
+    const lt = R.lastTurn;
+    if (!lt || !lt.count || lt.undone) return null;
+    const refused = !!lt.user_edited_since;
+    const btn = h('button.btn.sm' + (refused ? '' : '.ghost'), {
+      type: 'button',
+      id: 'btnUndoLastTurn',
+      disabled: refused,
+      title: refused ? 'You edited the session by hand since the last turn; use ' + MOD + 'Z instead' : 'Undo every change from the last reply in one step',
+      onclick: undoLastTurn,
+    }, refused ? 'Edited since (use ' + MOD + 'Z)' : '↶ Undo this turn');
+    const list = h('details', { style: { marginTop: '4px', fontSize: '11px', color: 'var(--tx2)' } },
+      h('summary', { style: { cursor: 'pointer' } }, 'What changed (' + lt.count + ')'),
+      h('ul', { style: { margin: '4px 0 0 14px', padding: '0' } },
+        (lt.changes || []).map((c) => h('li', null, (c.title || c.tool) + (c.summary ? ' — ' + c.summary : '')))));
+    return h('div.as-turn-ledger', {
+      style: { padding: '6px 8px', margin: '6px 0', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--bd)' },
+    },
+      h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
+        h('span', { style: { fontSize: '11px', fontWeight: '600', color: 'var(--tx)' } }, 'Last turn · ' + lt.count + ' change' + (lt.count === 1 ? '' : 's')),
+        btn),
+      list);
+  }
   function renderReal() {
-    const promptChips = ['Summarize this mix', 'Check the vocal levels', 'Where is Export?', 'Open DJ Mode', 'Scan the mix'];
+    const promptChips = ['Run Mix Check', 'Summarize this mix', 'Check the vocal levels', 'Align MIDI to audio', 'Scan the mix'];
     if (shouldShowQuickAiCard()) body.append(buildQuickAiCard());
     if (quickAi.connectedMsg) body.append(buildQuickAiSuccessBanner());
+    body.append(buildAutonomyBar());
     if (!R.items.length) body.append(msgEl({ role: 'ai', html: '<b>' + HX.esc(R.label || 'Assistant') + '</b> · Ask anything about HypnoDAW or tell me what to open or mix:', chips: starterChips() }));
     R.items.forEach((it) => {
       if (it.kind === 'user') body.append(h('div.msg.me', null, it.text));
@@ -2342,6 +2450,21 @@
       else if (it.kind === 'ask') body.append(realCard(it));
       else body.append(h('div.msg.sys', null, it.text));
     });
+    const ledger = buildTurnLedger();
+    if (ledger) body.append(ledger);
+    if (R.queue.length) {
+      R.queue.forEach((qm, idx) => {
+        body.append(h('div.msg.me.as-queued', {
+          style: { opacity: '0.82', borderStyle: 'dashed', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' },
+        },
+          h('span', null, h('small', { style: { display: 'inline-block', marginRight: '6px', padding: '1px 5px', borderRadius: '4px', background: 'var(--ai)', color: '#fff', fontSize: '10px', fontWeight: '600' } }, 'Queued'), qm.text),
+          h('button.btn.sm.ghost', {
+            type: 'button',
+            'aria-label': 'Remove queued message',
+            onclick: () => { R.queue.splice(idx, 1); renderBody(); },
+          }, '×')));
+      });
+    }
     if (R.items.length && !R.busy && !R.pending) {
       body.append(h('div.chips.as-quick-prompts', { style: { marginTop: '6px' } }, promptChips.map((c) => h('button.chip-btn', { onclick: () => HX.assistantAsk(c) }, c))));
     }
@@ -2459,7 +2582,13 @@
       uiActionsBootstrapped = true;
       if (HX.$('#app').classList.contains('dock-min')) HX.toggleDock();
       setTab('chat');
-      if (R.busy) { HX.toast('The Assistant is still working on the last message: wait for it, or press Stop', 3200); return false; }
+      if (R.busy) {
+        R.queue.push({ text: text.trim(), view: S.ui && S.ui.view });
+        toLatest = true;
+        renderBody();
+        HX.toast('Queued — will send after this step (↑ or Esc recalls it)', 2400);
+        return true;
+      }
       awaitingReplyPopup = true;
       R.busy = true; R.sending = true; R.stopping = false;
       if (workingPill && HX.$('#app') && HX.$('#app').classList.contains('as-solo-compact')) workingPill.hidden = false;
@@ -2612,6 +2741,13 @@
         renderPal();
       }
       else if (e.key === 'ArrowUp') {
+        if (!input.value.trim() && R.queue.length) {
+          e.preventDefault();
+          const recalled = R.queue.pop();
+          input.value = (recalled && recalled.text) || '';
+          palOpen = false; palMoved = false; renderPal(); renderBody();
+          return;
+        }
         e.preventDefault();
         palMoved = true;
         if (!palOpen || !palItems.length) { palOpen = true; palIdx = 0; renderPal(); }
@@ -2619,7 +2755,16 @@
         renderPal();
       }
       else if (e.key === 'Enter') { e.preventDefault(); if (!input.value.trim() && !palMoved) return; run(); }
-      else if (e.key === 'Escape') { e.preventDefault(); if (input.value) { input.value = ''; palMoved = false; renderPal(); } else input.blur(); }
+      else if (e.key === 'Escape') {
+        e.preventDefault();
+        if (input.value) { input.value = ''; palMoved = false; renderPal(); }
+        else if (R.queue.length) {
+          const recalled = R.queue.pop();
+          input.value = (recalled && recalled.text) || '';
+          palOpen = false; palMoved = false; renderPal(); renderBody();
+        }
+        else input.blur();
+      }
       e.stopPropagation();
     });
   }

@@ -34,8 +34,10 @@ async function chatPollOnce(full) {
   if (!r || typeof r !== 'object') return;
   if (!Array.isArray(r.items)) r.items = [];
   if (typeof r.total !== 'number') r.total = full ? r.items.length : C.total + r.items.length;
+  const prevBusy = !!C.busy;
   const changed = full || r.items.length || r.busy !== C.busy || JSON.stringify(r.pending) !== JSON.stringify(C.pending)
-    || JSON.stringify(r.settings) !== JSON.stringify(C.settings) || JSON.stringify(r.usage) !== JSON.stringify(C.usage);
+    || JSON.stringify(r.settings) !== JSON.stringify(C.settings) || JSON.stringify(r.usage) !== JSON.stringify(C.usage)
+    || JSON.stringify(r.last_turn || null) !== JSON.stringify(C.last_turn || null);
   if (full || r.total < C.total) C.items = [];
   if (!r.busy) C.stopping = false;
   if (!full && r.items.length && window.HXVoice && window.HXVoice.isSpeakEnabled()) {
@@ -49,10 +51,17 @@ async function chatPollOnce(full) {
     }
   }
   C.items.push(...r.items); C.total = r.total; C.busy = r.busy; C.pending = r.pending; C.settings = r.settings; C.usage = r.usage;
+  C.last_turn = r.last_turn || null;
   // a card drawn earlier keeps its place: how it ended (approved and done, failed, cancelled, expired) comes from the server
   if (r.asks) C.items.forEach(x => { const a = x.id && r.asks[x.id]; if (a) Object.assign(x, a); });
   const sig = JSON.stringify(r.asks || {}), asked = sig !== C.asksSig; C.asksSig = sig;
   if (S.view === 'chat' && (changed || asked)) chatDraw(true);    // only when something changed, and what is being typed is kept
+  if (prevBusy && !C.busy && !C.pending && Array.isArray(C.queue) && C.queue.length) {
+    const nextText = C.queue.shift();
+    if (nextText) {
+      post('/api/chat/send', {text: nextText}).then(() => chatPoll()).catch(() => {});
+    }
+  }
 }
 
 function chatItem(it) {
@@ -136,6 +145,11 @@ function chatSettings() {
       : `<div class="row"><label for="cmodel">Model</label><input type="text" id="cmodel" list="cmodels" value="${esc(p.model)}" placeholder="choose with List models">
       <datalist id="cmodels">${models.map(m => `<option value="${esc(m)}"${m === dm ? ' label="' + esc(m) + ' (suggested)"' : ''}>`).join('')}</datalist><button id="clist">List models</button></div>
     ${dm ? `<div class="row note">${p.model === dm ? esc(dm) + ' is the suggested default model.' : 'Suggested default: <b>' + esc(dm) + '</b>.'} You can overwrite it, use List models, or type any model name.</div>` : ''}`}
+    <div class="row"><label for="cautonomy">Permissions</label><select id="cautonomy">${(st.autonomy_modes || [
+      {id: 'ask_all', label: 'Ask before every change'},
+      {id: 'ask_destructive', label: 'Change freely, ask before deleting'},
+      {id: 'never_ask', label: 'Never ask (DAW edits)'}
+    ]).map(m => `<option value="${esc(m.id)}" ${(st.autonomy || 'ask_all') === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select></div>
     <div class="row"><label for="cbudget">Ask me before one message uses more than</label><input type="number" id="cbudget" min="50000" step="50000" value="${esc(st.budget_tokens == null ? '' : st.budget_tokens)}" style="width:9em"> <span>input tokens</span></div>
     <div class="row note">Each step re-reads the conversation, so a long message adds up. Past this it stops and asks "keep going?" (default ${(st.budget_default || 400000).toLocaleString('en-US')}).</div>
     ${C.notice ? `<div class="row note"><b>${esc(C.notice)}</b></div>` : ''}
@@ -183,6 +197,14 @@ function chatCost() {
 function chatView() {
   const st = C.settings, p = st && ((st.providers || []).find(x => x.id === st.provider));
   const ready = p && (p.no_key || p.key_hint) && p.model;
+  const lt = C.last_turn && C.last_turn.count > 0 && !C.last_turn.undone ? C.last_turn : null;
+  const ltHtml = lt ? `<div class="card" id="clastturn" style="padding:8px 12px;margin:8px 0">
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <span><b>Last turn</b> · ${lt.count} change${lt.count === 1 ? '' : 's'}</span>
+      <button id="cundoturn" ${lt.user_edited_since ? 'disabled title="You edited the session by hand since — use normal Undo"' : ''}>${lt.user_edited_since ? 'Edited by hand since (use ⌘Z)' : '↶ Undo this turn'}</button>
+    </div></div>` : '';
+  const qHtml = (C.queue && C.queue.length) ? C.queue.map((qt, i) =>
+    `<div class="msg me" style="opacity:.82;border-style:dashed"><b>Queued:</b> ${esc(qt)} <button data-cqun="${i}" style="margin-left:8px">×</button></div>`).join('') : '';
   return `<h1>Assistant</h1>
   <p class="sub">Talk about your song and let an AI run HypnoMix for you. Bring a key from the AI service you like.
   It reads HypnoMix's reports${st && st.listen && st.listen.provider ? ', listens to a song only when you click Send it,' : ', never your audio,'} and anything that changes a set waits for your click.</p>
@@ -191,9 +213,10 @@ function chatView() {
   ${chatCost()}
   <div id="chatlog" aria-live="polite">${C.items.map(chatItem).join('') ||
     '<p class="note">Try: "Do a first pass on my song" (attach the set below), "What does the review say about the vocals?", or "Apply what I approved".</p>'}
+    ${ltHtml}${qHtml}
     ${C.busy && !C.pending ? '<div class="act"><span class="spin"></span>working…</div>' : ''}</div>
-  <div class="card"><textarea id="ctext" rows="3" placeholder="${C.listening ? 'Listening… speak now' : ready ? 'Ask, speak with Voice, or tell it what to do…' : 'Add a key and a model above first'}">${esc(C.draft)}</textarea>
-    <div class="row"><button class="primary" id="csend" ${ready && !C.busy ? '' : 'disabled'}>Send</button>
+  <div class="card"><textarea id="ctext" rows="3" placeholder="${C.listening ? 'Listening… speak now' : ready ? (C.busy ? 'Type to queue your next message (↑ or Esc recalls it)…' : 'Ask, speak with Voice, or tell it what to do…') : 'Add a key and a model above first'}">${esc(C.draft)}</textarea>
+    <div class="row"><button class="primary" id="csend" ${ready ? '' : 'disabled'}>${C.busy ? 'Queue' : 'Send'}</button>
       <button type="button" id="cvoice" class="${C.listening ? 'listening' : ''}" aria-pressed="${C.listening ? 'true' : 'false'}" title="Talk to the AI Assistant (Voice Mode)">${C.listening ? '● Listening… (click to send)' : '🎤 Voice'}</button>
       <button type="button" id="cspeak" class="${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.isSpeakEnabled() ? 'on' : ''}" aria-pressed="${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.isSpeakEnabled() ? 'true' : 'false'}" title="Read Assistant replies aloud">${typeof window !== 'undefined' && window.HXVoice && window.HXVoice.isSpeakEnabled() ? '🔊 Replies aloud: On' : '🔇 Replies aloud: Off'}</button>
       ${S.state && S.state.chooser === false ? '' : '<button data-cpick="set">Attach a set…</button><button data-cpick="folder">Attach a folder…</button><button data-cpick="audio">Attach audio…</button>'}
@@ -234,6 +257,7 @@ async function chatSaveSettings() {
   if ($('#cbase')) body.base_url = $('#cbase').value;
   if ($('#ckey') && $('#ckey').value) body.key = $('#ckey').value;
   if ($('#cbudget')) body.budget_tokens = $('#cbudget').value;
+  if ($('#cautonomy')) body.autonomy = $('#cautonomy').value;
   C.settings = await post('/api/chat/settings', body);
   C.draftProv = null;
   C.notice = C.settings.notice || '';
@@ -256,7 +280,14 @@ document.addEventListener('click', async e => {
     else if (b.id === 'creset') { b.disabled = true;
       try { await post('/api/chat/reset', {}); } catch (err) { b.disabled = false; throw err; }
       C.draft = ''; await chatPoll(true); }
+    else if (b.id === 'cundoturn') { b.disabled = true;
+      const res = await post('/api/chat/undo-turn', {});
+      if (res && !res.ok && res.error) (typeof showMsg === 'function' ? showMsg : alert)(res.error);
+      await chatPoll(true); }
+    else if (b.dataset && b.dataset.cqun != null) {
+      if (Array.isArray(C.queue)) { C.queue.splice(Number(b.dataset.cqun), 1); chatDraw(); } }
     else if (b.id === 'csend') { const t = $('#ctext').value.trim(); if (!t) return; C.draft = ''; $('#ctext').value = '';
+      if (C.busy) { (C.queue = C.queue || []).push(t); chatDraw(); return; }
       try { await post('/api/chat/send', {text: t}); } catch (err) { C.draft = t; if ($('#ctext')) $('#ctext').value = t; throw err; }
       await chatPoll(); }
     else if (b.id === 'cspeak') {
@@ -325,7 +356,17 @@ document.addEventListener('change', e => { if (S.view === 'chat' && e.target.id 
     .catch(err => { chatDraw(); (typeof showMsg === 'function' ? showMsg : alert)((err && err.message) || 'Could not update listener setting.'); }); } });
 document.addEventListener('change', e => { if (S.view === 'chat' && e.target.id === 'cprov') {
   C.draftProv = e.target.value; C.models = []; C.open = true; chatDraw(); } });
-document.addEventListener('keydown', e => { if (S.view === 'chat' && e.target.id === 'ctext' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-  e.preventDefault(); const s = $('#csend'); if (s && !s.disabled) s.click(); } });
+document.addEventListener('keydown', e => {
+  if (S.view !== 'chat' || e.target.id !== 'ctext') return;
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault(); const s = $('#csend'); if (s && !s.disabled) s.click();
+  } else if ((e.key === 'Escape' || e.key === 'ArrowUp') && !e.target.value.trim() && Array.isArray(C.queue) && C.queue.length) {
+    e.preventDefault();
+    const recalled = C.queue.pop();
+    e.target.value = recalled || '';
+    C.draft = e.target.value;
+    chatDraw(true);
+  }
+});
 setInterval(() => { if (!document.hidden && !C.polls && (S.view === 'chat' || C.busy)) chatPoll().catch(() => {}); }, 1000);   // a hidden tab asks nothing (the page's own poll does the same)
 chatPoll(true).catch(() => {});

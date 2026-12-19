@@ -84,15 +84,15 @@
 .field.tempo.locked { cursor: default; }
 .noeng { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; top: var(--noeng-top, calc(var(--app-h) + max(var(--top-h), calc(74px * var(--ui-scale, 1))) + 2px)); background: var(--bg0); display: grid; place-items: center; padding: var(--s7) 16px; overflow: auto; }
 .noeng[hidden] { display: none; }
-.noeng-box { width: 100%; max-width: min(660px, calc(100vw - 24px)); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--s5); }
+.noeng-box { width: 100%; max-width: min(720px, calc(100vw - 24px)); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--s5); }
 .noeng-box h2 { margin: 0; font-family: var(--serif); font-weight: 600; font-size: var(--fs-l); color: var(--tx0); }
 .noeng-box p { margin: 0; color: var(--tx2); line-height: 1.55; }
 .noeng-box .row { display: flex; gap: var(--s3); flex-wrap: wrap; }
 .noeng-box .row input[type=text] { flex: 1 1 100%; min-width: 0; font: inherit; padding: 6px 10px; color: var(--tx0); background: var(--bg1); border: 1px solid var(--line); border-radius: 6px; }
 .noeng-box pre.eng { margin: 0; white-space: pre-wrap; color: var(--tx3); font: 500 var(--fs-xs)/1.5 var(--mono); }
 .noeng-box pre.eng:empty { display: none; }
-.noeng-hero { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); width: 100%; }
-.noeng-hero-btn { width: 100%; min-height: 46px; padding: 12px 14px; font-size: var(--fs-m, 14px); font-weight: 600; border-radius: 10px; justify-content: center; text-align: center; white-space: nowrap; }
+.noeng-hero { display: flex; flex-wrap: wrap; gap: var(--s3); width: 100%; }
+.noeng-hero-btn { flex: 1 1 auto; min-width: max-content; box-sizing: border-box; min-height: 46px; padding: 12px 18px; font-size: var(--fs-m, 14px); font-weight: 600; border-radius: 10px; justify-content: center; text-align: center; white-space: nowrap; }
 .noeng .noeng-hero-btn.primary { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }
 .noeng .noeng-hero-btn.primary:hover:not(:disabled) { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); filter: brightness(1.08); }
 @media (max-width: 580px) { .noeng-hero { grid-template-columns: 1fr; } }

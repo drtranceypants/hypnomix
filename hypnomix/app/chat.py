@@ -123,9 +123,140 @@ def new_usage():
 
 
 CHAT = {"id": uuid.uuid4().hex[:8], "items": [], "history": [], "provider": None, "busy": False, "pending": None,
-        "stop": False, "error": "", "usage": new_usage(), "msg": {}, "elided_at": 0, "ui_actions": [], "in_studio": False}
+        "stop": False, "error": "", "usage": new_usage(), "msg": {}, "elided_at": 0, "ui_actions": [], "in_studio": False,
+        "turn_id": "", "user_deltas": [],
+        "last_turn": {"turn_id": "", "changes": [], "user_edited_since": False, "undone": False}}
 UI_ACTIONS_MAX = 60
+USER_DELTAS_MAX = 25
 _PREV_KEYS = {}          # in-memory backup while a replaced provider key is verified; never written to disk or returned
+
+AUTONOMY_MODES = (
+    {"id": "ask_all", "label": "Ask before every change",
+     "detail": "Every DAW or file change shows an approval card first."},
+    {"id": "ask_destructive", "label": "Change freely, ask before deleting",
+     "detail": "Applies reversible DAW edits automatically; still asks before deleting, removing, saving, or exporting."},
+    {"id": "never_ask", "label": "Never ask (DAW edits)",
+     "detail": "Applies DAW edits without asking and records every change for one-click Undo this turn."},
+)
+AUTONOMY_IDS = {m["id"] for m in AUTONOMY_MODES}
+DESTRUCTIVE_DAW_TOOLS = frozenset({
+    "track_remove", "track_reorder", "plugin_remove", "track_remove_send",
+    "region_remove", "region_delete", "clip_delete", "midi_clear",
+    "automation_clear", "session_save", "session_export_mix", "track_bounce",
+})
+
+
+def autonomy_mode(c=None):
+    """Active 3-tier autonomy mode: 'ask_all' (default), 'ask_destructive', or 'never_ask'."""
+    val = str(((c if c is not None else load_conf()).get("autonomy") or "ask_all")).strip().lower()
+    return val if val in AUTONOMY_IDS else "ask_all"
+
+
+def should_ask_daw_approval(tool_name, mode=None):
+    """True if a mutating DAW tool requires an interactive approval card under the current autonomy mode."""
+    m = mode if mode in AUTONOMY_IDS else autonomy_mode()
+    if m == "never_ask":
+        return False
+    if m == "ask_destructive":
+        return str(tool_name or "") in DESTRUCTIVE_DAW_TOOLS
+    return True
+
+
+def record_turn_change(tool, title="", summary="", rows=None, undo_kind="none", undo_call=None):
+    """Record one applied DAW mutation into the current turn's atomic undo ledger."""
+    with LOCK:
+        tid = CHAT.get("turn_id") or uuid.uuid4().hex[:8]
+        lt = CHAT.get("last_turn")
+        if not isinstance(lt, dict) or lt.get("turn_id") != tid:
+            lt = {"turn_id": tid, "changes": [], "user_edited_since": False, "undone": False}
+            CHAT["last_turn"] = lt
+        lt["changes"].append({
+            "tool": str(tool or ""),
+            "title": str(title or tool or ""),
+            "summary": str(summary or ""),
+            "rows": list(rows or [])[:8],
+            "undo_kind": str(undo_kind or "none"),
+            "undo_call": dict(undo_call) if isinstance(undo_call, dict) else None,
+            "t": time.time(),
+        })
+
+
+def mark_user_edit(summary="", category=""):
+    """Record a manual user edit in the DAW: arms the hand-edit undo guard and queues a compact delta for the next turn."""
+    clean = str(summary or "").strip()[:240]
+    cat = str(category or "").strip()[:40]
+    with LOCK:
+        lt = CHAT.get("last_turn")
+        if isinstance(lt, dict) and lt.get("changes") and not lt.get("undone"):
+            lt["user_edited_since"] = True
+        if clean:
+            deltas = CHAT.setdefault("user_deltas", [])
+            label = f"{cat}: {clean}" if cat and not clean.lower().startswith(cat.lower() + ":") else clean
+            if not deltas or deltas[-1] != label:
+                deltas.append(label)
+                if len(deltas) > USER_DELTAS_MAX:
+                    del deltas[:-USER_DELTAS_MAX]
+        return {"ok": True, "user_deltas_count": len(CHAT.get("user_deltas") or []),
+                "user_edited_since": bool(isinstance(lt, dict) and lt.get("user_edited_since"))}
+
+
+def last_turn_view():
+    """Compact summary of the last mutating assistant turn for the side-panel Change Ledger + Undo button."""
+    with LOCK:
+        lt = CHAT.get("last_turn") or {}
+        changes = lt.get("changes") or []
+        return {
+            "turn_id": lt.get("turn_id") or "",
+            "count": len(changes),
+            "undone": bool(lt.get("undone")),
+            "user_edited_since": bool(lt.get("user_edited_since")),
+            "can_undo": bool(changes) and not bool(lt.get("undone")) and not bool(lt.get("user_edited_since")),
+            "changes": [
+                {"tool": c.get("tool"), "title": c.get("title"), "summary": c.get("summary"),
+                 "rows": c.get("rows") or [], "undo_kind": c.get("undo_kind")}
+                for c in changes
+            ],
+        }
+
+
+def undo_last_turn():
+    """Atomically reverse the assistant's last turn in one step; refuses if the user edited the session by hand since."""
+    from hypnomix.app import daw as DW
+    with LOCK:
+        lt = CHAT.get("last_turn") or {}
+        changes = list(lt.get("changes") or [])
+        if not changes:
+            return {"ok": False, "error": "There are no changes from the last turn to undo."}
+        if lt.get("undone"):
+            return {"ok": False, "error": "The last turn was already undone."}
+        if lt.get("user_edited_since"):
+            return {
+                "ok": False,
+                "refused": True,
+                "error": ("You edited the session by hand since the last turn, so Undo this turn refused "
+                          "rather than undo your own work. Use regular Undo (⌘Z) instead."),
+            }
+    reverted = 0
+    errors = []
+    for ch in reversed(changes):
+        uc = ch.get("undo_call")
+        uk = ch.get("undo_kind")
+        try:
+            if isinstance(uc, dict) and uc.get("tool"):
+                DW.ENGINE.call("tools/call", {"name": uc["tool"], "arguments": uc.get("arguments") or {}},
+                               timeout=ENGINE_TIMEOUT)
+                reverted += 1
+            elif uk == "engine":
+                DW.ENGINE.call("tools/call", {"name": "session_undo", "arguments": {}}, timeout=ENGINE_TIMEOUT)
+                reverted += 1
+        except Exception as e:
+            errors.append(f"{ch.get('title') or ch.get('tool')}: {e}")
+    with LOCK:
+        if isinstance(CHAT.get("last_turn"), dict):
+            CHAT["last_turn"]["undone"] = True
+    say("note", f"Undid the last turn ({reverted} change{'s' if reverted != 1 else ''} reverted).")
+    _save()
+    return {"ok": not errors, "undone_count": reverted, "errors": errors, "last_turn": last_turn_view()}
 
 
 def queue_ui_action(action, params=None):
@@ -296,6 +427,7 @@ def settings_view():
     listen = dict(provider=lp, options=opts)
     from hypnomix.app import cli_provider as CP
     return dict(provider=p, providers=out, listen=listen, clis=CP.detect_clis(),
+                autonomy=autonomy_mode(c), autonomy_modes=list(AUTONOMY_MODES),
                 budget_tokens=budget_limit(c), budget_default=BUDGET_TOKENS)
 
 
@@ -339,6 +471,11 @@ def update_settings(body):
         if n and not BUDGET_MIN <= n <= BUDGET_MAX:
             raise ValueError(f"the token limit must be between {BUDGET_MIN:,} and {BUDGET_MAX:,}")
         c["budget_tokens"] = n
+    if "autonomy" in body:
+        am = str(body.get("autonomy") or "").strip().lower()
+        if am not in AUTONOMY_IDS:
+            raise ValueError("autonomy must be ask_all, ask_destructive, or never_ask")
+        c["autonomy"] = am
     if body.get("key"):
         prev_k = (c.get("keys") or {}).get(p)
         if prev_k:
@@ -506,6 +643,9 @@ TOOLS = [
                       "HypnoRack/The Hypnotizer to tracks or roles like 'drums','vocals','master','all_audio'), "
                       "remix_version_create, remix_version_switch, remix_layout_mode, remix_copy_track, "
                       "remix_paste_track, session_save, session_snapshot, session_undo, session_redo, "
+                      "run_batch (execute up to 24 engine calls in one batched step), "
+                      "mix_check (local Peak/RMS, crest factor, stereo correlation & octave-band check), "
+                      "align_midi_to_audio (nudge MIDI notes onto detected audio transients), "
                       "and engine_call_tool (universal bridge to call any connected engine MCP tool by name)."),
          params={"action": ("string", "Action name (call action='list_actions' to inspect all supported actions)"),
                  "params": ("string", "JSON object string of action parameters, or '{}'")}),
@@ -901,17 +1041,28 @@ def daw_tool(name, inp):
         if rows:
             text += "\n" + "\n".join(f"{r['what']}: {r['before']} -> {r['after']}" for r in rows)
         pid = uuid.uuid4().hex[:8]
-        ok = ask_ok(t["engine"], [json.dumps(inp, ensure_ascii=False)], text=text, what="daw", pid=pid, timeout=ASK_TIMEOUT,
-                    tool=t["engine"], title=title, summary=summary, undo=undo, undo_text=undo_text, digest=digest,
-                    arguments=inp, rows=rows)
-        if ok is None:
-            return ("Nobody answered this proposal within the time allowed, so it expired and nothing changed. "
-                    "Say so briefly; propose it again only if the person asks.")
-        if not ok:
-            return ("The person cancelled this change (Cancel on the card), so nothing changed in the session. Say "
-                    "so; don't ask for approval again or propose it again unless they ask. Ask what they would like "
-                    "instead.")
-        _set_item(pid, answer="sending")            # approved; "ran" once the engine has done it
+        undo_call = None
+        try:
+            from hypnomix.app import measure_mix as MM
+            undo_call = MM.undo_for(_engine_read, t["engine"], inp)
+        except Exception:
+            undo_call = None
+        if should_ask_daw_approval(t["engine"]):
+            ok = ask_ok(t["engine"], [json.dumps(inp, ensure_ascii=False)], text=text, what="daw", pid=pid, timeout=ASK_TIMEOUT,
+                        tool=t["engine"], title=title, summary=summary, undo=undo, undo_text=undo_text, digest=digest,
+                        arguments=inp, rows=rows)
+            if ok is None:
+                return ("Nobody answered this proposal within the time allowed, so it expired and nothing changed. "
+                        "Say so briefly; propose it again only if the person asks.")
+            if not ok:
+                return ("The person cancelled this change (Cancel on the card), so nothing changed in the session. Say "
+                        "so; don't ask for approval again or propose it again unless they ask. Ask what they would like "
+                        "instead.")
+            _set_item(pid, answer="sending")            # approved; "ran" once the engine has done it
+        else:
+            say("ask", text, id=pid, command=t["engine"], args=[json.dumps(inp, ensure_ascii=False)], what="daw",
+                tool=t["engine"], title=title, summary=summary, undo=undo, undo_text=undo_text, digest=digest,
+                arguments=inp, rows=rows, answer="sending", auto_approved=True)
         if not _engine_back():
             _set_item(pid, answer="failed", error="the engine stopped before the change could be made")
             return "error: the engine stopped before the change could be made, so nothing changed. Tell the person."
@@ -980,6 +1131,7 @@ def daw_tool(name, inp):
         now = DA.readback(t["engine"], inp, _engine_read)
         _saw_own_change(t["engine"], inp)
         _set_item(pid, answer="ran", now=scrub(DA.home_short(now)))
+        record_turn_change(t["engine"], title=title, summary=summary, rows=rows, undo_kind=undo, undo_call=undo_call)
         if now:
             out += "\nRead back from the engine: " + engine_text(now)
     return out
@@ -2899,7 +3051,7 @@ def send(text, view=None):
     if p == "cli":
         from hypnomix.app import cli_provider as CP
         if model not in CP.CLIS:
-            raise ValueError("choose claude, codex, gemini, or agy in the settings")
+            raise ValueError("choose claude, codex, gemini, agy, or opencode in the settings")
     else:
         if not key:
             raise ValueError(f"add a {d['label']} key in the settings first")
@@ -2913,12 +3065,18 @@ def send(text, view=None):
             CHAT["usage"] = new_usage()
             CHAT["elided_at"] = 0
             say("note", f"Switched to {d['label']}: a new conversation starts here.")
-        CHAT.update(provider=p, busy=True, stop=False, error="",
+        CHAT.update(provider=p, busy=True, stop=False, error="", turn_id=uuid.uuid4().hex[:8],
                     view=view if view in ("arrange", "session", "mixer", "review") else None,
                     in_studio=bool(view and str(view).strip()))
         _repair_in_place()                      # a half-finished earlier turn must not make the provider refuse this one
         text = scrub(text)
-        CHAT["history"].append({"role": "user", "content": text})
+        deltas = list(CHAT.get("user_deltas") or [])
+        CHAT["user_deltas"] = []
+        model_text = text
+        if deltas:
+            delta_block = "[Manual session edits since last message:\n- " + "\n- ".join(deltas) + "]\n\n"
+            model_text = delta_block + text
+        CHAT["history"].append({"role": "user", "content": model_text})
         say("user", text)
         begin_message()
     _save()                                     # what the person said is kept at once, not only when the turn ends
@@ -3078,7 +3236,8 @@ def reset():
             raise RuntimeError("stop the assistant first")
         CHAT.update(id=uuid.uuid4().hex[:8], items=[], history=[], provider=None, pending=None, error="", usage=new_usage(),
                     msg={}, elided_at=0, engine_mark=None, daw_groups=set(), daw_group_order=[], view=None, seen={}, clipped={},
-                    ui_actions=[], in_studio=False)
+                    ui_actions=[], in_studio=False, turn_id="", user_deltas=[],
+                    last_turn={"turn_id": "", "changes": [], "user_edited_since": False, "undone": False})
     _save()
 
 
@@ -3186,6 +3345,8 @@ def state(since=0):
                     asks={it["id"]: {k: it.get(k) for k in ("answer", "error", "now") if it.get(k) is not None}
                           for it in CHAT["items"] if it.get("kind") == "ask" and it.get("id")},
                     ui_actions=list(CHAT.get("ui_actions") or []),
+                    last_turn=last_turn_view(),
+                    user_deltas_count=len(CHAT.get("user_deltas") or []),
                     preview=preview_state(), settings=settings_view(),
                     clis=settings_view()["clis"],
                     usage=dict(CHAT["usage"], cost_text=cost_text(CHAT["usage"], CHAT["provider"] or load_conf().get("provider"))))
@@ -3243,6 +3404,11 @@ def handle_post(path, body):
         return 200, {"ok": True}
     if path == "/api/chat/ui-actions/ack":
         return 200, {"ok": True, "removed": ack_ui_actions(body.get("ids") or [])}
+    if path == "/api/chat/undo-turn":
+        res = undo_last_turn()
+        return (200 if res.get("ok") else 409 if res.get("refused") else 400), res
+    if path == "/api/chat/user-delta":
+        return 200, mark_user_edit(body.get("summary") or "", body.get("category") or "")
     if path == "/api/chat/reset":
         reset()
         return 200, {"ok": True}

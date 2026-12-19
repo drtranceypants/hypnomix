@@ -50,6 +50,12 @@ CLIS: dict[str, dict[str, str]] = {
         "executable": "agy",
         "login_cmd": "agy",
     },
+    "opencode": {
+        "id": "opencode",
+        "name": "OpenCode CLI",
+        "executable": "opencode",
+        "login_cmd": "opencode auth login",
+    },
 }
 
 DEFAULT_CLI = "claude"
@@ -64,7 +70,7 @@ _AUTH_PATTERNS = re.compile(
     r"auth(?:entication)?\s+token\s+(?:expired|invalid|missing)|"
     r"login\s+required|"
     r"please\s+(?:log\s*in|sign\s*in|authenticate)|"
-    r"run\s+['\"`]?(?:claude|codex|gemini|agy)[^'\"]*login|"
+    r"run\s+['\"`]?(?:claude|codex|gemini|agy|opencode)[^'\"]*login|"
     r"invalid\s+api\s+key|"
     r"missing\s+(?:api\s+key|credentials)|"
     r"no\s+credentials|"
@@ -115,6 +121,7 @@ def _extra_bin_dirs(home: Path | None = None, env: dict[str, str] | None = None,
         dirs.extend([
             h / ".local" / "bin",
             h / ".claude" / "local",
+            h / ".opencode" / "bin",
             h / "AppData" / "Roaming" / "npm",
             h / ".bun" / "bin",
             h / ".volta" / "bin",
@@ -123,6 +130,7 @@ def _extra_bin_dirs(home: Path | None = None, env: dict[str, str] | None = None,
         dirs.extend([
             h / ".local" / "bin",
             h / ".claude" / "local",
+            h / ".opencode" / "bin",
             Path("/opt/homebrew/bin"),
             Path("/usr/local/bin"),
             h / ".npm-global" / "bin",
@@ -258,6 +266,9 @@ def build_argv(cli_id: str, executable: str, prompt: str, system_prompt: str = "
     if cli_id == "agy":
         full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
         return [executable, "--disable-slash-commands", "--output-format", "text", "-p", full]
+    if cli_id == "opencode":
+        full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
+        return [executable, "run", full]
     raise ValueError(f"unknown CLI: {cli_id}")
 
 
@@ -360,6 +371,8 @@ def _stdin_invocation(
         return [exe, "exec", "-"], full, None
     if cli_id == "agy":
         return [exe, "--disable-slash-commands", "--output-format", "text", "-p", "-"], full, None
+    if cli_id == "opencode":
+        return [exe, "run", "-"], full, None
     return [exe], full, None
 
 
