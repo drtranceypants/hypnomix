@@ -906,5 +906,22 @@ console.log('OK');
                     self.assertEqual(r.stdout.strip(), "OK")
 
 
+class FirstLoudFrame(unittest.TestCase):
+    """The 64-pad kit's leading-silence trim reads block by block and finds the same frame as a whole-file scan."""
+
+    def test_same_frame_as_the_whole_scan(self):
+        import numpy as np
+        from hypnomix.app import m4l_remixer_ui as RU
+        th = 10.0 ** (-55.0 / 20.0)
+        rng = np.random.default_rng(3)
+        for start in (0, 5, (1 << 16) - 1, 1 << 16, (1 << 16) + 7, 200_000):
+            y = np.zeros((250_000, 2), np.float32)
+            y[start:, 1] = rng.normal(0, 0.1, 250_000 - start).astype(np.float32)
+            y[start, 1] = 0.5
+            nz = np.where(np.max(np.abs(y), axis=1) > th)[0]
+            self.assertEqual(RU._first_loud(y, th, block=1 << 16), int(nz[0]), start)
+        self.assertEqual(RU._first_loud(np.zeros((1000, 2), np.float32), th), -1)     # all silent: nothing trimmed
+
+
 if __name__ == "__main__":
     unittest.main()

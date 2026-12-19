@@ -117,6 +117,17 @@ def _fallback_groove_notes(pads, bars=16):
     return out
 
 
+def _first_loud(y, threshold, block=1 << 16):
+    """Index of the first frame where any channel is above `threshold` (-1 when none), reading block by block so a
+    long stem with a short silent start is not scanned whole."""
+    import numpy as np
+    for a in range(0, len(y), block):
+        hit = np.flatnonzero((np.abs(y[a:a + block]) > threshold).any(axis=1))
+        if hit.size:
+            return a + int(hit[0])
+    return -1
+
+
 def build_64pad_kit(body):
     """Slice Live Set audio clips with active-p85 calibration into a 64-pad kit + queue MIDI track & clip in Live."""
     if not isinstance(body, dict):
@@ -173,15 +184,14 @@ def build_64pad_kit(body):
             if y.size == 0 or int(fsr) <= 0:
                 continue
             # Trim leading silence so short micro-sample slices (perc_micro / glitch_stutter) never land on dead air
-            abs_max = np.max(np.abs(y), axis=1)
-            nz = np.where(abs_max > 10.0 ** (-55.0 / 20.0))[0]
-            if nz.size > 0 and nz[0] > 0:
-                y = y[int(nz[0]):]
+            first = _first_loud(y, 10.0 ** (-55.0 / 20.0))
+            if first > 0:
+                y = y[first:]
             if y.size == 0:
                 continue
             y_cal = DSF._calibrate_rms(y, target_db=-18.0, max_peak=0.88, sr=int(fsr))
             cal_path = tmp / f"cal_{idx:02d}.wav"
-            sf.write(str(cal_path), y_cal.astype(np.float32), int(fsr), subtype="PCM_24")
+            sf.write(str(cal_path), y_cal.astype(np.float32), int(fsr), subtype="FLOAT")   # a temp copy: no 24-bit step
             role = DSF._classify_stem_path(str(sp))
             stems.append(
                 {

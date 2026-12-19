@@ -184,6 +184,19 @@ def all_plugins(r):
     return {c["track"]: {p["id"]: p for p in c["plugins"]} for c in r["tracks"] + ([r["master"]] if r["master"] else [])}
 
 
+class ReadsTheSessionOnce(Base):
+    def test_the_checklist_reads_the_session_file_once(self):
+        from hypnomix import project as PJ
+        real = PJ.load
+        with mock.patch.object(PJ, "load", side_effect=real) as load, \
+             mock.patch.object(RC, "native_installed", return_value={"hypnochannel": "x"}):
+            self.recs()
+            first = load.call_count
+            self.recs()
+        self.assertLessEqual(first, 2)                                          # the checklist once, the grid once (cached)
+        self.assertEqual(load.call_count - first, 1)                            # a later build reads it once
+
+
 class NativePlugins(Base):
     def test_nothing_native_is_offered_when_the_engine_does_not_list_it(self):
         with_natives(self.eng, [])

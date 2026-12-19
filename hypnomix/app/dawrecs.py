@@ -225,12 +225,12 @@ def _is_checked(ticks, track, pid, default_on=True):
     return (track, pid) not in unchecked if default_on else (track, pid) in ticked
 
 
-def _plan(source, d):
+def _plan(source, d, proj=None):
     """The plan of hypnomix.session.plugrecs for this session and scan folder (no search for installed plug-ins:
-    only the in-house ones are offered, and those do not need it)."""
+    only the in-house ones are offered, and those do not need it). `proj`: the session already read (it is only read)."""
     from hypnomix import project as PJ
     from hypnomix.session import plugrecs as PR
-    proj = PJ.load(Path(source))
+    proj = proj if proj is not None else PJ.load(Path(source))
     return PR.plan(proj, [], PR.read_roles(d), PR.read_findings(d), with_defaults=None, source=Path(source).name,
                    keep_open=True)
 
@@ -413,7 +413,7 @@ def _chain_for(group, track, role, text, installed, have):
     return out
 
 
-def _native_cards(source, d, names, twins, ticks, cards, installed):
+def _native_cards(source, d, names, twins, ticks, cards, installed, proj=None):
     """Add the in-house chain of each track's role (HypnoChannel / HypnoVocal / drum bus / multiband / ..., HypnoBalance and
     HypnoMaster on Main), each only when installed. Where an in-house plug-in does a stock job (EQ, compressor, de-esser)
     the stock one is taken off that card: the stock EQ and compressor stay as the fallback when nothing in-house is installed."""
@@ -423,7 +423,7 @@ def _native_cards(source, d, names, twins, ticks, cards, installed):
     roles = PR.read_roles(d)
     texts = _finding_text(d)
     try:
-        proj = PJ.load(Path(source))
+        proj = proj if proj is not None else PJ.load(Path(source))
     except (Exception, SystemExit):
         return
     rows = [(t.name, [str(getattr(x, "name", "")) for x in t.devices], False)
@@ -480,8 +480,10 @@ def recommendations(srv, d, source):
     empty = dict(tracks=[], master=None, count=0, applied=bool(load_applied(d)))
     if not source or not Path(source).exists():
         return empty
-    try:
-        doc = _plan(source, d)
+    try:                                           # read the session once: the plan, the names and the in-house cards share it
+        from hypnomix import project as PJ
+        proj = PJ.load(Path(source))
+        doc = _plan(source, d, proj)
     except (Exception, SystemExit):
         return empty
     names = []
@@ -491,11 +493,7 @@ def recommendations(srv, d, source):
     except (Exception, SystemExit):
         pass
     if not names:                                  # a Live or REAPER song: the track names of the song itself
-        try:
-            from hypnomix import project as PJ
-            names = [t.name for t in PJ.load(Path(source)).tracks if t.kind not in ("folder", "return", "master")]
-        except (Exception, SystemExit):
-            names = []
+        names = [t.name for t in proj.tracks if t.kind not in ("folder", "return", "master")]
     st = load_state(d)
     ticks = ({(u["track"], u["id"]) for u in st["unchecked"]}, {(u["track"], u["id"]) for u in st["ticked"]})
     twins = ab_twins(source)
@@ -519,7 +517,7 @@ def recommendations(srv, d, source):
     try:
         installed = native_installed()
         if installed:
-            _native_cards(source, d, names, twins, ticks, cards, installed)
+            _native_cards(source, d, names, twins, ticks, cards, installed, proj)
     except Exception:
         pass
     master = cards.get("main")
