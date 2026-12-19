@@ -119,6 +119,9 @@ def _update_device(id_, run_dir):
     with tempfile.TemporaryDirectory(prefix="hypnomix-plugins-") as tmp:             # made in full first: a failure leaves the installed files as they were
         files = _make(module, tmp)
         _backup(folder, run_dir)
+        if id_ == "live-remixer":                           # the device was renamed: the old folder would show up as a second device
+            from hypnomix.app import m4l_remixer_device as MRD
+            MRD.retire_legacy_folder(folder.parent, run_dir)
         for f in files:
             part = folder / (f.name + ".new")
             try:

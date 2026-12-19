@@ -1,0 +1,635 @@
+"""HypnoRemix Max for Live companion: the local daemon, the Node for Max bridge and the Live script it writes.
+
+Everything runs in a throw-away home and a throw-away exports folder; servers listen on ephemeral ports; Ableton Live
+is never started. The Live script and the bridge are run with Node.js (or JavaScriptCore) against stand-ins.
+"""
+import http.client
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+import soundfile as sf
+
+from tests import _jscheck
+
+ROOT = Path(__file__).resolve().parent.parent
+M4L_DIR = ROOT / "hypnomix" / "app" / "hypnoremix_m4l"
+if str(M4L_DIR) not in sys.path:
+    sys.path.append(str(M4L_DIR))
+
+import hypnoremix_server as srv  # noqa: E402
+from hypnomix.app import m4l_remixer_device as MRD  # noqa: E402
+
+
+def write_tone(path, secs=3.0, amp=0.2, sr=48000, silent=False):
+    t = np.arange(int(secs * sr)) / sr
+    y = np.zeros_like(t) if silent else amp * (np.sin(2 * np.pi * 110 * t) + 0.5 * np.sin(2 * np.pi * 440 * t))
+    sf.write(str(path), np.stack([y, y], axis=1).astype(np.float32), sr, subtype="PCM_24")
+    return Path(path)
+
+
+class Isolated(unittest.TestCase):
+    """A temp home, a temp exports folder, and no way to touch the real Desktop or Music folder."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        env = {
+            "HOME": str(self.tmp / "home"),
+            "HYPNOMIX_HOME": str(self.tmp / "hm"),
+            "HYPNOMIX_APP_HOME": str(self.tmp / "app"),
+            "HYPNOMIX_DISKCARE": "off",
+            "NUMBA_CACHE_DIR": str(self.tmp / "numba"),
+            "HYPNOREMIX_SAMPLER_KIT_DIR": str(self.tmp / "kits" / "latest_64pad"),
+            "HYPNOREMIX_EXPORT_ROOT": str(self.tmp / "exports"),
+        }
+        p = mock.patch.dict(os.environ, env)
+        p.start()
+        self.addCleanup(p.stop)
+        r = mock.patch.object(srv, "DESKTOP_ROOT", self.tmp / "exports")
+        r.start()
+        self.addCleanup(r.stop)
+        self.addCleanup(self._tmp.cleanup)
+        self.exports = self.tmp / "exports" / "Ableton_Live_M4L"
+
+    def start_server(self):
+        httpd = srv.ThreadingHTTPServer(("127.0.0.1", 0), srv.HypnoRemixHandler)
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+        self.addCleanup(lambda: (httpd.shutdown(), httpd.server_close()))
+        return httpd.server_address[1]
+
+    def request(self, port, method, path, body=None, headers=None, host=None, length=None):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        try:
+            data = json.dumps(body).encode("utf-8") if body is not None else None
+            conn.putrequest(method, path, skip_host=host is not None)
+            if host is not None:
+                conn.putheader("Host", host)
+            for k, v in (headers or {}).items():
+                conn.putheader(k, v)
+            if data is not None or length is not None:
+                conn.putheader("Content-Type", "application/json")
+                conn.putheader("Content-Length", str(length if length is not None else len(data)))
+            conn.endheaders()
+            if data is not None and length is None:
+                conn.send(data)
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8") or "{}"
+            return resp.status, json.loads(raw)
+        finally:
+            conn.close()
+
+
+class HttpSecurity(Isolated):
+    def test_host_and_origin_rejected_and_loopback_allowed(self):
+        port = self.start_server()
+        self.assertEqual(self.request(port, "GET", "/health")[0], 200)
+        # DNS rebinding: a real browser sends the attacker's name in Host
+        for bad_host in ("evil.example", "evil.example:56780", "127.0.0.1.evil.com"):
+            code, res = self.request(port, "GET", "/health", host=bad_host)
+            self.assertEqual(code, 403, bad_host)
+            self.assertFalse(res["ok"])
+        for bad_origin in ("https://evil.com", "http://127.0.0.1.evil.com", "http://localhost.evil.com", "null"):
+            code, res = self.request(port, "GET", "/health", headers={"Origin": bad_origin})
+            self.assertEqual(code, 403, bad_origin)
+        self.assertEqual(self.request(port, "GET", "/health", headers={"Origin": "http://localhost:3000"})[0], 200)
+
+    def test_payload_over_10_mb_is_refused(self):
+        port = self.start_server()
+        code, res = self.request(port, "POST", "/remix/plan", length=srv.MAX_BODY_BYTES + 1)
+        self.assertEqual(code, 413)
+        self.assertFalse(res["ok"])
+        self.assertEqual(srv.MAX_BODY_BYTES, 10 * 1024 * 1024)
+
+    def test_paths_that_escape_the_working_folder_give_403(self):
+        port = self.start_server()
+        root = self.tmp / "exports"
+        work = root / "Song" / "_working"
+        work.mkdir(parents=True)
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (work / "link").symlink_to(outside, target_is_directory=True)
+        vox = write_tone(self.tmp / "vox.wav", 0.6)
+        bad = [str(work / ".." / "escape"), str(work / "link"), str(work / "link" / "deeper"), "/tmp/evil", str(root / "Song")]
+        for out_dir in bad:
+            code, res = self.request(port, "POST", "/tune/vocal", {"vocal_path": str(vox), "out_dir": out_dir, "render_audio": False})
+            self.assertEqual(code, 403, out_dir)
+            self.assertFalse(res["ok"])
+        with self.assertRaises(srv.PathValidationError):
+            srv._validate_working_or_kit_dir(str(work / "link"), [work])
+        self.assertEqual(list(outside.iterdir()), [], "nothing was written through the symlink")
+
+
+class Exports(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.cap = write_tone(self.tmp / "cap.wav", 3.0, 0.2)
+        # no ffmpeg needed: a stand-in encoder writes the MP3
+        self.fake_encode = lambda src, dst: Path(dst).write_bytes(b"mp3:" + Path(src).read_bytes()[:16])
+        self.which = mock.patch.object(srv.shutil, "which", lambda name: "/fake/ffmpeg" if name == "ffmpeg" else None)
+        self.which.start()
+        self.addCleanup(self.which.stop)
+
+    def master(self, **cfg):
+        config = {"target_lufs": -11.0, "export_mp3": True, "prefer_external_cli": False, "style": "Test Song"}
+        config.update(cfg)
+        with mock.patch.object(srv, "_encode_mp3", self.fake_encode):
+            return srv.master_and_export({}, str(self.cap), config)
+
+    def test_quick_master_is_labelled_and_measured(self):
+        res = self.master()
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["master_kind"], "quick")
+        self.assertEqual(res["master_label"], "Quick master")
+        self.assertIn("QuickMaster", Path(res["wav_path"]).name)
+        m = res["measured"]
+        self.assertIsInstance(res["master_lufs"], float)
+        self.assertEqual(res["master_lufs"], m["lufs"])
+        self.assertIsNotNone(m["sample_peak_dbfs"])
+        self.assertLessEqual(m["sample_peak_dbfs"], -0.9)
+        # a measurement, not the requested target echoed back
+        y, sr = sf.read(res["wav_path"], dtype="float64", always_2d=True)
+        self.assertEqual(sr, 48000)
+        self.assertEqual(sf.info(res["wav_path"]).subtype, "PCM_24")
+        self.assertAlmostEqual(res["master_lufs"], srv.measure_audio(y, sr)["lufs"], places=1)
+
+    def test_real_hypnomaster_runs_by_default_when_available(self):
+        if srv._hypnomix_pythonpath() is None:
+            self.skipTest("the HypnoMix engine is not next to this daemon")
+        res = self.master(prefer_external_cli=True)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["master_kind"], "hypnomaster", res.get("master_note"))
+        self.assertIn("HypnoMaster", Path(res["wav_path"]).name)
+        self.assertIsNone(res["master_note"])
+        self.assertLessEqual(res["measured"]["sample_peak_dbfs"], -0.5)
+
+    def test_hypnomaster_failure_falls_back_and_says_so(self):
+        with mock.patch.object(srv, "_run_hypnomaster", return_value="HypnoMaster failed: test"):
+            res = self.master(prefer_external_cli=True)
+        self.assertEqual(res["master_kind"], "quick")
+        self.assertIn("HypnoMaster failed", res["master_note"])
+
+    def test_wav_and_mp3_share_one_version_and_nothing_is_overwritten(self):
+        self.exports.mkdir(parents=True)
+        old = self.exports / "Test_Song_QuickMaster.mp3"
+        old.write_bytes(b"keep me")                       # only the MP3 of the pair exists
+        r1 = self.master()
+        self.assertEqual(old.read_bytes(), b"keep me")
+        self.assertEqual(Path(r1["wav_path"]).name, "Test_Song_QuickMaster_v2.wav")
+        self.assertEqual(Path(r1["mp3_path"]).name, "Test_Song_QuickMaster_v2.mp3")
+        r2 = self.master()
+        self.assertEqual(Path(r2["wav_path"]).stem, "Test_Song_QuickMaster_v3")
+        self.assertEqual(Path(r2["mp3_path"]).stem, "Test_Song_QuickMaster_v3")
+        self.assertEqual(old.read_bytes(), b"keep me")
+
+    def test_ffmpeg_failure_leaves_no_partial_files(self):
+        def broken(src, dst):
+            Path(dst).write_bytes(b"half")
+            raise subprocess.CalledProcessError(1, "ffmpeg")
+        with mock.patch.object(srv, "_encode_mp3", broken):
+            res = srv.master_and_export({}, str(self.cap), {"export_mp3": True, "prefer_external_cli": False, "style": "Test Song"})
+        self.assertTrue(res["ok"])
+        self.assertIsNone(res["mp3_path"])
+        self.assertIn("MP3", res["mp3_error"])
+        names = sorted(p.name for p in self.exports.iterdir() if p.is_file())
+        self.assertEqual(names, ["Test_Song_QuickMaster.wav"])      # no .mp3, no .part
+
+    def test_failed_publish_removes_what_it_made(self):
+        real_replace = os.replace
+        calls = []
+
+        def flaky(a, b):
+            calls.append(b)
+            if len(calls) == 2:
+                raise OSError("disk full")
+            return real_replace(a, b)
+        with mock.patch.object(srv.os, "replace", flaky):
+            with self.assertRaises(OSError):
+                self.master()
+        left = [p.name for p in self.exports.iterdir() if p.is_file()]
+        self.assertEqual(left, [], "the first file of the pair is taken back when the second cannot land")
+
+    def test_concurrent_exports_get_different_names_and_clean_up(self):
+        results, errors = [], []
+
+        def go():
+            try:
+                results.append(self.master())
+            except Exception as exc:                        # pragma: no cover
+                errors.append(exc)
+        threads = [threading.Thread(target=go) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        wavs = [r["wav_path"] for r in results]
+        self.assertEqual(len(set(wavs)), 4)
+        for r in results:
+            self.assertEqual(Path(r["wav_path"]).stem, Path(r["mp3_path"]).stem)
+        work = self.exports / "_working"
+        self.assertEqual([p.name for p in work.iterdir() if p.name.startswith("master_")], [], "master temp folders are removed")
+
+    def test_export_root_can_be_set_by_environment(self):
+        env = dict(os.environ, HYPNOREMIX_EXPORT_ROOT=str(self.tmp / "elsewhere"), PYTHONPATH=str(M4L_DIR))
+        out = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, %r); import hypnoremix_server as s; print(s.DESKTOP_ROOT)" % str(M4L_DIR)],
+                             capture_output=True, text=True, env=env)
+        self.assertEqual(out.stdout.strip(), str(self.tmp / "elsewhere"), out.stderr)
+
+    def test_silent_capture_is_refused_everywhere(self):
+        silent = write_tone(self.tmp / "silent.wav", 2.0, silent=True)
+        res = srv.master_and_export({}, str(silent), {"prefer_external_cli": False})
+        self.assertFalse(res["ok"])
+        self.assertIn("Capture was silent", res["error"])
+        crit = srv.evaluate_and_recommend_mix({"tracks": []}, str(silent), {})
+        self.assertFalse(crit["ok"])
+        self.assertIn("Capture was silent — play the song while capturing", crit["findings"])
+        port = self.start_server()
+        code, body = self.request(port, "POST", "/remix/generate", {"set_info": {"tempo": 120}, "capture_wav": str(silent),
+                                                                    "config": {"speed_tier": "fast"}})
+        self.assertEqual(code, 422)
+        self.assertIn("Capture was silent", body["error"])
+        self.assertFalse((self.exports / "_working").exists() and any((self.exports / "_working").iterdir()),
+                         "no near-silent stems were written")
+
+
+def fake_gate(failed=(), checks_run=("a", "b"), full=False, c9=None):
+    checks = {n: {"ok": False, "metrics": {}} for n in failed}
+    if "clicks_clipping_and_true_peak" not in checks:
+        checks["clicks_clipping_and_true_peak"] = {"ok": True, "metrics": {}}
+    if c9:
+        checks["vocal_snr_and_anti_acapella"] = c9
+
+    def gate(*_a, **_k):
+        return {"ok": not any(not v["ok"] for v in checks.values()), "status": "x", "failures": [], "checks_by_name": checks,
+                "failed_checks": [k for k, v in checks.items() if not v["ok"]], "checks_run": list(checks_run), "full_gate": full,
+                "metrics": {"integrated_lufs": -12.0, "sample_peak_dbfs": -3.0, "true_peak_dbtp": -3.0, "crest_factor_db": 10.0}}
+    return gate
+
+
+class Critic(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.cap = write_tone(self.tmp / "cap.wav", 3.0, 0.2)
+
+    def critic(self, tracks, gate, **cfg):
+        with mock.patch.object(srv, "evaluate_audio_release_gate", gate):
+            return srv.evaluate_and_recommend_mix({"tracks": tracks}, str(self.cap), cfg)
+
+    def test_gate_text_says_exactly_what_ran(self):
+        self.assertEqual(srv.gate_pass_text(2, False), "2 basic checks passed — full Release Gate not installed")
+        self.assertEqual(srv.gate_pass_text(10, True).split(" —")[0], "All 10 Release Gate checks passed")
+        res = self.critic([], fake_gate(checks_run=("clicks", "loudness"), full=False))
+        self.assertIn("2 basic checks passed — full Release Gate not installed", res["findings"])
+        self.assertFalse(any("All 10" in f for f in res["findings"]))
+        self.assertEqual(res["release_gate"]["checks_run"], ["clicks", "loudness"])
+        self.assertFalse(res["release_gate"]["full_gate"])
+
+    def test_built_in_gate_really_runs_two_checks(self):
+        if srv.FULL_RELEASE_GATE:
+            self.skipTest("the full Release Gate is installed here")
+        out = srv.evaluate_audio_release_gate(str(self.cap))
+        self.assertEqual(len(out["checks_run"]), 2)
+        self.assertEqual(sorted(out["checks_by_name"]), sorted(out["checks_run"]))
+        self.assertFalse(out["full_gate"])
+
+    def test_total_move_over_five_passes_stays_within_3_db(self):
+        # the daemon is told each track's saved level; five passes of -2 dB never go past -3 dB in total
+        base = -8.0
+        tracks = [{"index": 0, "id": 10, "name": "[HypnoRemix] Warm Pad", "is_remix": True, "volume_db": base, "baseline_db": base}]
+        gate = fake_gate(failed=("clicks_clipping_and_true_peak",))
+        level = base
+        for _ in range(5):
+            tracks[0]["volume_db"] = level
+            res = self.critic(tracks, gate)
+            for mv in res["moves"]:
+                self.assertEqual(mv["track_id"], 10)
+                level += mv["delta_db"]
+            self.assertGreaterEqual(level, base - 3.0 - 1e-9)
+            self.assertLessEqual(level, base + 3.0 + 1e-9)
+        self.assertAlmostEqual(level, base - 3.0, places=1)
+
+    def test_vocal_group_and_its_children_are_not_both_moved(self):
+        c9 = {"ok": False, "metrics": {"median_vocal_to_backing_snr_db": -20.0, "min_snr_threshold_db": -9.0}}
+        tracks = [
+            {"index": 0, "id": 1, "name": "Vocals", "is_foldable": True, "group_id": None},
+            {"index": 1, "id": 2, "name": "Lead Vocal", "group_id": 1},
+            {"index": 2, "id": 3, "name": "Harmony 1", "group_id": 1},
+            {"index": 3, "id": 4, "name": "Lead Guitar"},
+            {"index": 4, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True},
+        ]
+        res = self.critic(tracks, fake_gate(c9=c9))
+        moved = {m["track_index"]: m["delta_db"] for m in res["moves"]}
+        self.assertEqual(moved.get(0), 1.5, "the group is lifted once")
+        self.assertNotIn(1, moved)
+        self.assertNotIn(2, moved)
+        self.assertNotIn(3, moved, "Lead Guitar is not a vocal")
+
+    def test_vocal_selection_rules(self):
+        names = lambda tr: [t["name"] for t in srv.select_vocal_tracks(tr)]
+        self.assertEqual(names([{"index": 0, "id": 1, "name": "Lead Guitar"}, {"index": 1, "id": 2, "name": "Lead Synth"},
+                                {"index": 2, "id": 3, "name": "Lead Vocal"}, {"index": 3, "id": 4, "name": "Lead Vox"},
+                                {"index": 4, "id": 5, "name": "Lead"}, {"index": 5, "id": 6, "name": "Keys Lead"},
+                                {"index": 6, "id": 7, "name": "Harmonica"}]),
+                         ["Lead Vocal", "Lead Vox"])
+        mixed = [{"index": 0, "id": 1, "name": "Vocals", "is_foldable": True},
+                 {"index": 1, "id": 2, "name": "Lead Vocal", "group_id": 1},
+                 {"index": 2, "id": 3, "name": "Guitar DI", "group_id": 1}]
+        self.assertEqual(names(mixed), ["Lead Vocal"], "a group that holds a non-vocal is never moved as a whole")
+        nested = [{"index": 0, "id": 1, "name": "Vocals", "is_foldable": True},
+                  {"index": 1, "id": 2, "name": "Backing Vocals", "is_foldable": True, "group_id": 1},
+                  {"index": 2, "id": 3, "name": "Harmony 1", "group_id": 2}]
+        self.assertEqual(names(nested), ["Vocals"])
+
+    def test_pad_and_reverb_moves_only_touch_remix_tracks(self):
+        bands = {"low_mid_mud_250_500": 9.0}
+        gate = fake_gate(failed=("tonal_balance_corridor",))
+        base = gate()
+        base["checks_by_name"]["tonal_balance_corridor"]["metrics"] = {"bands_rel_mid_db": bands}
+        tracks = [{"index": 0, "id": 1, "name": "Pad Strings", "is_remix": False},
+                  {"index": 1, "id": 2, "name": "Chord Piano", "is_remix": False},
+                  {"index": 2, "id": 3, "name": "[HypnoRemix] Warm Pad", "is_remix": True}]
+        res = self.critic(tracks, lambda *a, **k: base)
+        self.assertEqual([m["track_index"] for m in res["moves"]], [2])
+
+
+class TuneDefaults(Isolated):
+    def test_defaults_and_clamps(self):
+        t = srv._tune_settings({}, {})
+        self.assertEqual((t["amount"], t["tolerance"], t["max_cents"]), (0.35, 20.0, 25.0))
+        t = srv._tune_settings({"amount": 0.85, "tolerance": 10, "max_cents": 60}, {})
+        self.assertEqual((t["amount"], t["tolerance"], t["max_cents"]), (0.35, 20.0, 25.0))
+        t = srv._tune_settings({"amount": 0.2, "tolerance": 30, "max_cents": 10}, {})
+        self.assertEqual((t["amount"], t["tolerance"], t["max_cents"]), (0.2, 30.0, 10.0))
+        t = srv._tune_settings({"amount": 0.85, "tolerance": 10, "max_cents": 60, "person_approved": True}, {})
+        self.assertEqual((t["amount"], t["tolerance"], t["max_cents"], t["person_approved"]), (0.85, 10.0, 60.0, True))
+        t = srv._tune_settings({}, {"tune_amount": 0.9}, amount_keys=("tune_amount", "amount"))
+        self.assertEqual(t["amount"], 0.35)
+
+    def test_endpoint_passes_only_clamped_numbers_to_the_dsp(self):
+        seen = {}
+
+        def fake(**kw):
+            seen.update(kw)
+            return {"ok": True}
+        vox = write_tone(self.tmp / "v.wav", 0.6)
+        with mock.patch.object(srv.dsp, "tune_vocal_chord_safe", fake):
+            res = srv.tune_vocal_endpoint({"vocal_path": str(vox), "amount": 0.85, "tolerance": 10, "max_cents": 60,
+                                           "out_dir": str(self.tmp / "exports" / "S" / "_working" / "t")})
+        self.assertEqual((seen["amount"], seen["tolerance"], seen["max_cents"]), (0.35, 20.0, 25.0))
+        self.assertEqual(res["tuning_limits"]["max_cents"], 25.0)
+
+
+class LegacyFolder(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.fx = self.tmp / "home" / "Library" / "Max Audio Effect"
+        self.old = self.fx / "HypnoMix Remixer"
+        self.old.mkdir(parents=True)
+        self.notes = []
+
+    def test_our_old_files_are_moved_to_a_backup_not_deleted(self):
+        (self.old / "HypnoMix Remixer.amxd").write_bytes(b"x")
+        (self.old / "hypnomix_remixer.js").write_text("// js")
+        dest = MRD.retire_legacy_folder(self.fx, self.tmp / "bk", say=self.notes.append)
+        self.assertFalse(self.old.exists())
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["HypnoMix Remixer.amxd", "hypnomix_remixer.js"])
+        self.assertTrue(str(dest).startswith(str(self.tmp / "bk")))
+        self.assertEqual(len(self.notes), 1)
+
+    def test_a_folder_with_anything_else_is_left_alone(self):
+        (self.old / "HypnoMix Remixer.amxd").write_bytes(b"x")
+        (self.old / "my notes.txt").write_text("mine")
+        self.assertIsNone(MRD.retire_legacy_folder(self.fx, self.tmp / "bk", say=self.notes.append))
+        self.assertTrue((self.old / "my notes.txt").exists())
+        self.assertEqual(len(self.notes), 1)
+        self.assertIn("my notes.txt", self.notes[0])
+        self.assertFalse((self.tmp / "bk").exists())
+
+    def test_nothing_to_do_without_the_old_folder(self):
+        self.old.rmdir()
+        self.assertIsNone(MRD.retire_legacy_folder(self.fx, self.tmp / "bk", say=self.notes.append))
+        self.assertEqual(self.notes, [])
+
+    def test_update_of_the_device_retires_it(self):
+        text = (ROOT / "hypnomix" / "app" / "plugin_updates.py").read_text(encoding="utf-8")
+        self.assertIn("retire_legacy_folder", text)
+        self.assertIn("retire_legacy_folder", Path(MRD.__file__).read_text(encoding="utf-8"))
+
+
+FAKE_LIVE = r"""
+var SET = {tracks: [
+  {id: 11, name: "Vocals", fold: 1, group: 0, vol: 0.85, pan: 0, mute: 0},
+  {id: 12, name: "Lead Vocal", fold: 0, group: 11, vol: 0.775, pan: 0, mute: 0},
+  {id: 13, name: "Drums", fold: 0, group: 0, vol: 0.7, pan: -0.2, mute: 0}]};
+var out = [], statusLog = [];
+function outlet() { var a = [].slice.call(arguments); out.push(a); if (a[0] == 2) statusLog.push(a[2]); }
+function find(id) { for (var i = 0; i < SET.tracks.length; i++) if (SET.tracks[i].id == id) return SET.tracks[i]; return null; }
+function LiveAPI(path) {
+  this.path = path; this.id = "0"; this.kind = "";
+  var m = /^live_set tracks (\d+)(?: mixer_device (volume|panning))?$/.exec(path);
+  if (path == "live_set") { this.id = "1"; this.kind = "song"; }
+  else if (/^id (\d+)$/.test(path)) { this.t = find(path.split(" ")[1]); if (this.t) { this.id = String(this.t.id); this.kind = "track"; } }
+  else if (m && SET.tracks[+m[1]]) { this.t = SET.tracks[+m[1]]; this.kind = m[2] || "track"; this.id = m[2] ? "900" + m[1] : String(this.t.id); }
+  this.get = function (k) {
+    if (this.kind == "song") {
+      if (k == "tracks") { var r = []; SET.tracks.forEach(function (t) { r.push("id"); r.push(t.id); }); return r; }
+      if (k == "tempo") return [120]; if (k == "loop") return [0];
+      return [0];
+    }
+    if (this.kind == "track") {
+      if (k == "name") return [this.t.name]; if (k == "is_foldable") return [this.t.fold];
+      if (k == "group_track") return ["id", this.t.group]; if (k == "mute") return [this.t.mute]; return [0];
+    }
+    if (this.kind == "volume") return [this.t.vol];
+    if (this.kind == "panning") return [this.t.pan];
+    return [0];
+  };
+  this.set = function (k, v) {
+    if (this.kind == "volume" && k == "value") this.t.vol = v;
+    if (this.kind == "panning" && k == "value") this.t.pan = v;
+    if (this.kind == "track" && k == "mute") this.t.mute = v;
+  };
+  this.getcount = function () { return SET.tracks.length; };
+}
+function Task() { this.repeat = function () {}; this.cancel = function () {}; }
+var mgraphics = {init: function () {}, redraw: function () {}};
+"""
+
+
+class LiveScript(Isolated):
+    def run_js(self, body):
+        runner = _jscheck.need_runner(self)
+        js = FAKE_LIVE + MRD.render_js(8791) + "\n" + body
+        f = self.tmp / "live_test.js"
+        f.write_text(js, encoding="utf-8")
+        r = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        return json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_fader_mapping(self):
+        out = self.run_js("print(JSON.stringify({z: dbToLiveGain(0), m3: dbToLiveGain(-3), p6: dbToLiveGain(6), p9: dbToLiveGain(9),"
+                          "m18: dbToLiveGain(-18), m36: dbToLiveGain(-36), off: dbToLiveGain(-90),"
+                          "back: [liveGainToDb(0.85), liveGainToDb(0.775), liveGainToDb(1.0), liveGainToDb(0.4), liveGainToDb(dbToLiveGain(-30))]}));")
+        self.assertAlmostEqual(out["z"], 0.85, places=6)
+        self.assertAlmostEqual(out["m3"], 0.775, places=6)
+        self.assertAlmostEqual(out["p6"], 1.0, places=6)
+        self.assertEqual(out["p9"], 1.0)
+        self.assertAlmostEqual(out["m18"], 0.40, places=6)
+        self.assertTrue(0.0 < out["m36"] < 0.40)
+        self.assertEqual(out["off"], 0.0)
+        for got, want in zip(out["back"], (0.0, -3.0, 6.0, -18.0, -30.0)):
+            self.assertAlmostEqual(got, want, places=4)
+
+    def test_restore_goes_back_to_the_first_snapshot_and_follows_track_ids(self):
+        out = self.run_js(
+            "snapshot_mix();"                                           # the original mix
+            "SET.tracks[2].vol = 0.6; snapshot_mix();"                  # a later Generate/Ratchet must NOT overwrite it
+            "SET.tracks[2].vol = 0.5; SET.tracks[0].vol = 0.9;"
+            "var t0 = SET.tracks[0]; SET.tracks[0] = SET.tracks[2]; SET.tracks[2] = t0;"   # tracks reordered
+            "restore_mix();"
+            "var after = {};"
+            "SET.tracks.forEach(function (t) { after[t.id] = t.vol; });"
+            "var kept = statusLog.slice();"
+            "restore_mix();"                                            # nothing saved any more
+            "print(JSON.stringify({after: after, last: statusLog[statusLog.length - 1], snap: mixSnapshot}));")
+        self.assertAlmostEqual(out["after"]["13"], 0.7, places=6)
+        self.assertAlmostEqual(out["after"]["11"], 0.85, places=6)
+        self.assertAlmostEqual(out["after"]["12"], 0.775, places=6)
+        self.assertIsNone(out["snap"])
+        self.assertIn("No mix snapshot", out["last"])
+
+    def test_restore_skips_a_track_that_was_deleted(self):
+        out = self.run_js("snapshot_mix(); SET.tracks.splice(1, 1); SET.tracks[0].vol = 0.5; restore_mix();"
+                          "print(JSON.stringify({v: SET.tracks[0].vol, n: SET.tracks.length, msg: statusLog[statusLog.length - 1]}));")
+        self.assertAlmostEqual(out["v"], 0.85, places=6)
+        self.assertIn("1 no longer in the set", out["msg"])
+
+    def test_five_passes_never_move_a_track_more_than_3_db(self):
+        out = self.run_js(
+            "var mv = JSON.stringify({moves: [{track_index: 2, track_id: 13, delta_db: -3}, {track_index: 0, track_id: 11, delta_db: 3}]});"
+            "var d2 = liveGainToDb(SET.tracks[2].vol), d0 = liveGainToDb(SET.tracks[0].vol);"
+            "snapshot_mix();"
+            "for (var p = 0; p < 5; p++) apply_mix_moves(mv);"
+            "print(JSON.stringify({d2: d2, d0: d0, n2: liveGainToDb(SET.tracks[2].vol), n0: liveGainToDb(SET.tracks[0].vol)}));")
+        self.assertAlmostEqual(out["n2"] - out["d2"], -3.0, places=3)
+        self.assertAlmostEqual(out["n0"] - out["d0"], 3.0, places=3)
+
+    def test_moves_without_a_prior_snapshot_still_limit_the_total(self):
+        out = self.run_js(
+            "var mv = JSON.stringify({moves: [{track_index: 2, delta_db: -2}]});"
+            "var d2 = liveGainToDb(SET.tracks[2].vol);"
+            "for (var p = 0; p < 5; p++) apply_mix_moves(mv);"
+            "print(JSON.stringify({d: liveGainToDb(SET.tracks[2].vol) - d2}));")
+        self.assertGreaterEqual(out["d"], -3.0001)
+
+    def test_summary_carries_group_and_baseline_for_the_daemon(self):
+        out = self.run_js("print(JSON.stringify(getTracksSummary().tracks.map(function (t) { return [t.id, t.group_id, t.is_foldable, t.baseline_db]; })));")
+        self.assertEqual(out[0][2], True)
+        self.assertEqual(out[1][1], 11)
+        self.assertIsNone(out[0][1])
+
+
+class ScriptsParse(Isolated):
+    def test_bridge_and_generated_live_script_parse(self):
+        live = self.tmp / "hypnoremix_live.js"
+        live.write_text(MRD.render_js(8791), encoding="utf-8")
+        built = self.tmp / "bridge.js"
+        built.write_text((M4L_DIR / "hypnoremix_bridge.js").read_text(encoding="utf-8").replace('"__PYTHON__"', json.dumps(sys.executable)),
+                         encoding="utf-8")
+        try:
+            problems = _jscheck.parse({"hypnoremix_bridge.js": M4L_DIR / "hypnoremix_bridge.js", "built bridge": built, "hypnoremix_live.js": live})
+        except _jscheck.Missing as e:
+            self.skipTest(str(e))
+        self.assertEqual(problems, [])
+
+    def test_python_path_is_quoted_safely_in_the_built_bridge(self):
+        src = (M4L_DIR / "hypnoremix_bridge.js").read_text(encoding="utf-8")
+        self.assertEqual(src.count('"__PYTHON__"'), 1)
+        self.assertNotIn("__PYTHON__", MRD.__dict__.get("JS", ""))
+
+
+BRIDGE_HARNESS = r"""
+const Module = require("module");
+const handlers = {}, outs = [];
+const stub = { addHandler: (n, f) => { handlers[n] = f; }, outlet: (...a) => outs.push(a), post: () => {} };
+const orig = Module._load;
+Module._load = function (req, ...rest) { return req === "max-api" ? stub : orig.call(this, req, ...rest); };
+const b = require(process.argv[2]);
+const status = () => outs.filter((o) => o[0] === "status").map((o) => o[2]);
+const done = (o) => { console.log(JSON.stringify(o)); process.exit(0); };
+"""
+
+
+class Bridge(Isolated):
+    def run_node(self, body):
+        node = __import__("shutil").which("node")
+        if not node:
+            self.skipTest(_jscheck.NO_RUNNER)
+        f = self.tmp / "bridge_test.js"
+        f.write_text(BRIDGE_HARNESS + body, encoding="utf-8")
+        r = subprocess.run([node, str(f), str(M4L_DIR / "hypnoremix_bridge.js")], capture_output=True, text=True, timeout=30,
+                           env=dict(os.environ, HYPNOREMIX_PYTHON=""))
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        return json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_missing_python_does_not_crash_node_for_max(self):
+        out = self.run_node("""
+            b.spawnPython('/no/such/python-for-hypnoremix-test', '/x.py').then((ok) => {
+                setTimeout(() => done({ ok, alive: true }), 300);   // an unhandled 'error' event would have killed us by now
+            });""")
+        self.assertFalse(out["ok"])
+        self.assertTrue(out["alive"])
+
+    def test_unbuilt_placeholder_and_missing_baked_path_are_skipped(self):
+        out = self.run_node("done({ c: b.pythonCandidates() });")
+        self.assertNotIn("__PYTHON__", out["c"])
+        self.assertIn("python3", out["c"])
+
+    def test_master_captures_first_and_refuses_without_a_fresh_capture(self):
+        out = self.run_node("""
+            handlers.lom_reply("set_info", JSON.stringify({ tempo: 120, song_length_beats: 64, loop_on: false, loop_start_beats: 0 }));
+            handlers.action_master();
+            setTimeout(() => {
+                const cap = outs.filter((o) => o[0] === "lom" && o[1] === "start_capture");
+                handlers.lom_reply("capture_done", "{}");          // nothing was recorded: the file does not exist
+                setTimeout(() => done({ cap, status: status(), fetched: outs.some((o) => o[1] === "add_remix_tracks") }), 900);
+            }, 600);""")
+        self.assertEqual(len(out["cap"]), 1)
+        self.assertIn("_master.wav", out["cap"][0][2])
+        self.assertNotIn("/tmp/hypnoremix_capture.wav", out["cap"][0][2])
+        self.assertEqual(out["cap"][0][3], 0)
+        self.assertTrue(any("No fresh capture" in s for s in out["status"]), out["status"])
+        self.assertTrue(any("Capturing the whole song" in s for s in out["status"]), out["status"])
+
+    def test_master_capture_plan_is_the_whole_song_or_the_loop(self):
+        out = self.run_node("""
+            b.state.last_set_info = { tempo: 120, song_length_beats: 240, loop_on: false };
+            const whole = b.masterCapturePlan();
+            b.state.last_set_info = { tempo: 60, song_length_beats: 240, loop_on: true, loop_start_beats: 16, loop_length_beats: 32 };
+            const loop = b.masterCapturePlan();
+            b.state.last_set_info = { tempo: 120, song_length_beats: 0, loop_on: false };
+            done({ whole, loop, none: b.masterCapturePlan() });""")
+        self.assertEqual(out["whole"]["start"], 0)
+        self.assertAlmostEqual(out["whole"]["secs"], 240 * 0.5 + 1.5)
+        self.assertEqual(out["loop"]["start"], 16)
+        self.assertAlmostEqual(out["loop"]["secs"], 32 + 1.5)
+        self.assertIsNone(out["none"])
+
+    def test_device_names_are_per_instance_temp_files(self):
+        out = self.run_node("done({ a: b.state.last_capture_path, m: b.state.master_capture_path });")
+        self.assertNotEqual(out["a"], out["m"])
+        for p in out.values():
+            self.assertTrue(p.startswith(__import__("tempfile").gettempdir().replace("\\", "/")))
+
+
+if __name__ == "__main__":
+    unittest.main()

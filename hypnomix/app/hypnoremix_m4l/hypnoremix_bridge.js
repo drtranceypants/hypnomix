@@ -4,6 +4,8 @@
 
 const http = require("http");
 const path = require("path");
+const os = require("os");
+const fs = require("fs");
 const { spawn } = require("child_process");
 
 let maxApi = null;
@@ -33,6 +35,11 @@ const STYLES = [
 const SPEEDS = ["Fast (Live)", "Medium (Studio)", "Slow (Deep)"];
 const LOUDNESS_TARGETS = [-14.0, -11.0, -9.0];
 
+function capturePath(kind) {
+    const id = process.pid + "_" + Math.random().toString(36).slice(2, 8);
+    return path.join(os.tmpdir(), `hypnoremix_${id}_${kind}.wav`).replace(/\\/g, "/");
+}
+
 const state = {
     style_idx: 0,
     artist_prompt: "",
@@ -47,7 +54,12 @@ const state = {
     loudness_idx: 1,
     auto_tune: 1,
     last_set_info: null,
-    last_capture_path: "/tmp/hypnoremix_capture.wav",
+    // One private file per device instance (never a shared fixed /tmp name another song or device could reuse).
+    last_capture_path: capturePath("critic"),
+    master_capture_path: capturePath("master"),
+    capture: null, // {kind, path, at}: the capture a master/critic run may use; null = nothing fresh
+    capture_token: 0,
+    capturing: false,
     pending_action: null,
     ratchet_remaining: 0,
 };
@@ -106,6 +118,36 @@ function httpJson(method, urlPath, bodyObj) {
     });
 }
 
+// Python programs to try, in order: HYPNOREMIX_PYTHON, the one this device was built with, then python3 / python on PATH.
+function pythonCandidates() {
+    const list = [];
+    const baked = "__PYTHON__";
+    for (const c of [process.env.HYPNOREMIX_PYTHON, baked, "python3", "python"]) {
+        if (!c || /^__.*__$/.test(c) || list.indexOf(c) >= 0) continue;
+        if (path.isAbsolute(c) && !fs.existsSync(c)) continue;
+        list.push(c);
+    }
+    return list;
+}
+
+// Starts one Python; resolves true when it launched, false when it could not (e.g. not installed). Never throws.
+function spawnPython(pyBin, scriptPath) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const done = (ok) => { if (!settled) { settled = true; resolve(ok); } };
+        let child;
+        try {
+            child = spawn(pyBin, [scriptPath, "--port", String(SERVER_PORT)], { detached: true, stdio: "ignore" });
+        } catch (_e) {
+            done(false);
+            return;
+        }
+        child.on("error", () => done(false)); // ENOENT etc: without this listener Node for Max would crash
+        child.on("spawn", () => { child.unref(); done(true); });
+        setTimeout(() => { try { child.unref(); } catch (_e) {} done(true); }, 400); // older Node: no "spawn" event
+    });
+}
+
 async function ensureServerRunning() {
     try {
         const h = await httpJson("GET", "/health");
@@ -118,16 +160,16 @@ async function ensureServerRunning() {
     }
     setBridgeLabel("Bridge: Starting...");
     const scriptPath = path.join(__dirname, "hypnoremix_server.py");
-    const pyBin = process.env.HYPNOREMIX_PYTHON || "__PYTHON__";
-    try {
-        const child = spawn(pyBin, [scriptPath, "--port", String(SERVER_PORT)], {
-            detached: true,
-            stdio: "ignore",
-        });
-        child.unref();
-    } catch (spawnErr) {
-        setBridgeLabel("Bridge: Offline");
-        setStatus("Start hypnoremix_server.py manually");
+    let launched = false;
+    for (const pyBin of pythonCandidates()) {
+        if (await spawnPython(pyBin, scriptPath)) {
+            launched = true;
+            break;
+        }
+    }
+    if (!launched) {
+        setBridgeLabel("Bridge: Offline \u2014 Python not found");
+        setStatus("Python not found \u2014 install Python 3 or start hypnoremix_server.py manually");
         return false;
     }
     for (let i = 0; i < 20; i++) {
@@ -183,6 +225,10 @@ async function runGenerateRemix() {
             capture_wav: state.last_capture_path,
             config: currentConfig(),
         });
+        if (res && res.ok === false) {
+            setStatus(res.error || "Remix failed");
+            return;
+        }
         const hasAudio = Boolean(res.layers && res.layers.length);
         const hasMidi = Boolean(res.midi_clips && res.midi_clips.length);
         if (hasAudio || hasMidi) {
@@ -213,6 +259,12 @@ async function runCriticStep() {
             capture_wav: state.last_capture_path,
             config: currentConfig(),
         });
+        if (res && res.ok === false) {
+            setStatus(res.error || (res.findings && res.findings[0]) || "Critic could not listen");
+            state.pending_action = null;
+            state.ratchet_remaining = 0;
+            return;
+        }
         const lufsStr = typeof res.lufs === "number" ? `${res.lufs.toFixed(1)} LUFS` : "n/a";
         setScore(`Score: ${res.score || "--"}/10 | ${lufsStr}`);
         if (res.moves && res.moves.length) {
@@ -232,36 +284,92 @@ async function runCriticStep() {
     }
 }
 
+function fmtDb(v, unit) {
+    return typeof v === "number" ? `${v.toFixed(1)} ${unit}` : `n/a ${unit}`;
+}
+
 async function runMasterExport() {
+    // Only a capture made for this master run is mastered: never a stale file from an earlier song or critic snippet.
+    if (!state.capture || state.capture.kind !== "master" || !fs.existsSync(state.capture.path)) {
+        setStatus("No fresh capture \u2014 press Master and let the whole song play");
+        return;
+    }
     const ok = await ensureServerRunning();
     if (!ok) {
         setStatus("Daemon offline");
         return;
     }
-    setStatus("Running HypnoMaster...");
+    const capPath = state.capture.path;
+    state.capture = null; // one capture, one master
+    setStatus("Mastering the captured song...");
     try {
         const res = await httpJson("POST", "/master/export", {
             set_info: state.last_set_info || { tempo: 120, tracks: [] },
-            capture_wav: state.last_capture_path,
+            capture_wav: capPath,
             config: currentConfig(),
         });
-        setScore(`${res.master_lufs ? res.master_lufs.toFixed(1) : "-11.0"} LUFS | MP3 OK`);
-        setStatus(`Exported: ${res.mp3_name || "HypnoMaster.mp3"}`);
+        const label = res.master_label || "Master";
+        const m = res.measured || {};
+        const mp3 = res.mp3_path ? "MP3 OK" : "no MP3";
+        setScore(`${label}: ${fmtDb(m.lufs, "LUFS")}, ${fmtDb(m.true_peak_dbtp, "dBTP")} | ${mp3}`);
+        const note = res.master_note ? ` (${res.master_note})` : (res.mp3_error ? ` (${res.mp3_error})` : "");
+        setStatus(`Exported: ${res.mp3_name || res.wav_path || "master"}${note}`);
     } catch (err) {
         setStatus("Master error: " + err.message);
     }
 }
 
-function triggerCapture(actionName) {
-    state.pending_action = actionName;
-    const captureSecs = actionName === "master" ? 0 : 20; // 20s section capture for fast remix/critic loop
-    const startBeats = state.last_set_info ? (state.last_set_info.loop_start_beats || 0) : 0;
-    maxApi.outlet("lom", "start_capture", state.last_capture_path, startBeats);
-    if (captureSecs > 0) {
-        setTimeout(() => {
-            maxApi.outlet("lom", "stop_capture");
-        }, captureSecs * 1000);
+// How long to capture for a master: the whole loop region when looping, else the whole song (seconds, capped at 15 min).
+function masterCapturePlan() {
+    const info = state.last_set_info || {};
+    const tempo = Number(info.tempo) > 0 ? Number(info.tempo) : 120;
+    let start = 0;
+    let beats = Number(info.song_length_beats) || 0;
+    if (info.loop_on && Number(info.loop_length_beats) > 0) {
+        start = Number(info.loop_start_beats) || 0;
+        beats = Number(info.loop_length_beats);
     }
+    if (!(beats > 0)) return null;
+    const secs = Math.min(900, beats * 60 / tempo + 1.5);
+    return { start, secs };
+}
+
+function triggerCapture(actionName) {
+    if (state.capturing) {
+        setStatus("Already capturing \u2014 wait for it to finish");
+        return false;
+    }
+    let secs = 20; // 20s section capture for the fast remix/critic loop
+    let startBeats = state.last_set_info ? (state.last_set_info.loop_start_beats || 0) : 0;
+    let capPath = state.last_capture_path;
+    if (actionName === "master") {
+        const plan = masterCapturePlan();
+        if (!plan) {
+            setStatus("Set is empty \u2014 nothing to capture for the master");
+            return false;
+        }
+        secs = plan.secs;
+        startBeats = plan.start;
+        capPath = state.master_capture_path;
+    }
+    state.pending_action = actionName;
+    state.capturing = true;
+    state.capture = null;
+    const token = ++state.capture_token;
+    try { fs.unlinkSync(capPath); } catch (_e) {} // a failed capture can never leave an old file behind
+    state.capture_path_now = capPath;
+    if (actionName === "master") {
+        setStatus(`Capturing the whole song (${Math.round(secs)} s) \u2014 let it play...`);
+    }
+    maxApi.outlet("lom", "start_capture", capPath, startBeats);
+    setTimeout(() => {
+        if (token !== state.capture_token) return;
+        maxApi.outlet("lom", "stop_capture");
+    }, secs * 1000);
+    setTimeout(() => {
+        if (token === state.capture_token) state.capturing = false; // safety: never stay stuck
+    }, secs * 1000 + 15000);
+    return true;
 }
 
 // --- Max message handlers ---
@@ -288,7 +396,7 @@ maxApi.addHandler("action_ratchet", () => {
 
 maxApi.addHandler("action_master", () => {
     maxApi.outlet("lom", "inspect_set");
-    setTimeout(() => runMasterExport(), 300);
+    setTimeout(() => triggerCapture("master"), 300); // the export itself runs on capture_done
 });
 
 maxApi.addHandler("action_ping", () => {
@@ -304,12 +412,22 @@ maxApi.addHandler("lom_reply", (tag, jsonStr) => {
     if (tag === "set_info") {
         state.last_set_info = data;
     } else if (tag === "capture_done") {
-        if (state.pending_action === "generate") {
-            state.pending_action = null;
-            runGenerateRemix();
-        } else if (state.pending_action === "critic") {
-            runCriticStep();
-        }
+        state.capturing = false;
+        const action = state.pending_action;
+        const capPath = state.capture_path_now;
+        // let sfrecord~ finish closing the file before it is read
+        setTimeout(() => {
+            if (action === "master") {
+                state.pending_action = null;
+                state.capture = { kind: "master", path: capPath, at: Date.now() };
+                runMasterExport();
+            } else if (action === "generate") {
+                state.pending_action = null;
+                runGenerateRemix();
+            } else if (action === "critic") {
+                runCriticStep();
+            }
+        }, 500);
     }
 });
 
@@ -318,4 +436,4 @@ if (require.main === module) {
     ensureServerRunning();
 }
 
-module.exports = { STYLES, SPEEDS, LOUDNESS_TARGETS, currentConfig };
+module.exports = { STYLES, SPEEDS, LOUDNESS_TARGETS, currentConfig, pythonCandidates, spawnPython, masterCapturePlan, state };

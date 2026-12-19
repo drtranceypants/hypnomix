@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -43,23 +44,86 @@ if str(REPO_ROOT) not in sys.path:
 
 import hypnoremix_dsp as dsp  # noqa: E402
 try:
+    _REPO_TOP = HERE.parents[2]
+except IndexError:                         # a very shallow install folder
+    _REPO_TOP = HERE
+if (_REPO_TOP / "hypnomix" / "core").is_dir() and str(_REPO_TOP) not in sys.path:
+    sys.path.append(str(_REPO_TOP))        # lets the daemon reuse HypnoMix's own loudness meters when it runs from the repo
+
+SILENT_DBFS = -60.0
+SILENT_MESSAGE = "Capture was silent \u2014 play the song while capturing"
+
+
+def _rms_dbfs(y: np.ndarray) -> float:
+    if y is None or not len(y):
+        return -120.0
+    return 20.0 * math.log10(max(float(np.sqrt(np.mean(np.square(y, dtype=np.float64)))), 1e-12))
+
+
+def _true_peak_dbtp(y: np.ndarray, sr: int) -> float | None:
+    try:
+        from hypnomix.core import dsp as core
+        return float(core.true_peak(y, sr))
+    except Exception:
+        pass
+    try:
+        from scipy.signal import resample_poly
+        up = resample_poly(y, 4, 1, axis=0)
+        return 20.0 * math.log10(max(float(np.abs(up).max()), 1e-12))
+    except Exception:
+        return None
+
+
+def _integrated_lufs(y: np.ndarray, sr: int) -> float | None:
+    """Integrated loudness (BS.1770) or None when no meter is installed (never an estimate passed off as LUFS)."""
+    try:
+        from hypnomix.core import dsp as core
+        v = float(core.lufs(y, sr))
+        return v if math.isfinite(v) else None
+    except Exception:
+        pass
+    try:
+        import pyloudnorm
+        v = float(pyloudnorm.Meter(sr).integrated_loudness(y))
+        return v if math.isfinite(v) else None
+    except Exception:
+        return None
+
+
+def measure_audio(y: np.ndarray, sr: int) -> dict[str, Any]:
+    """Measured integrated LUFS plus sample and true peak (None where a meter is unavailable)."""
+    y = dsp.as_stereo(y)
+    peak = float(np.abs(y).max()) if len(y) else 0.0
+    lufs = _integrated_lufs(y, sr)
+    tp = _true_peak_dbtp(y, sr)
+    return {
+        "lufs": None if lufs is None else round(lufs, 2),
+        "sample_peak_dbfs": round(20.0 * math.log10(max(peak, 1e-12)), 2),
+        "true_peak_dbtp": None if tp is None else round(tp, 2),
+    }
+
+
+try:
     from ears.release_gate import evaluate_audio_release_gate  # noqa: E402
+    FULL_RELEASE_GATE = True
 except ImportError:
+    FULL_RELEASE_GATE = False
+
     def evaluate_audio_release_gate(wav_path, *, reference_path=None, vocal_stem_path=None, backing_stem_path=None, profile="remix"):
-        """Built-in deterministic release gate fallback when standalone ears.release_gate is unavailable."""
+        """Built-in fallback: only TWO real checks (peak headroom, loudness/crest). Says so in its result."""
         y, sr = sf.read(str(wav_path), dtype="float64", always_2d=True)
         y = dsp.as_stereo(y)
         peak = float(np.abs(y).max()) if len(y) else 0.0
         peak_db = 20.0 * math.log10(max(peak, 1e-12))
         _, rms_db = dsp.active_p85_rms(y, sr)
-        lufs = rms_db - 0.6
+        lufs = _integrated_lufs(y, sr)
+        if lufs is None:
+            lufs = rms_db - 0.6
         crest_db = peak_db - rms_db
         failures = []
         checks = {
             "clicks_clipping_and_true_peak": {"ok": peak_db <= -0.5, "metrics": {"sample_peak_dbfs": round(peak_db, 2)}},
             "loudness_and_crest": {"ok": -15.5 <= lufs <= -8.0 and crest_db >= 7.5, "metrics": {"integrated_lufs": round(lufs, 2), "target_lufs_range": [-14.5, -8.5], "crest_factor_db": round(crest_db, 2), "min_crest_factor_db": 8.5, "low_end_crest_db": round(crest_db, 2), "min_low_end_crest_db": 6.5}},
-            "tonal_balance_corridor": {"ok": True, "metrics": {"bands_rel_mid_db": {}}},
-            "vocal_snr_and_anti_acapella": {"ok": True, "metrics": {}},
         }
         if not checks["clicks_clipping_and_true_peak"]["ok"]:
             failures.append(f"Peak {peak_db:.1f} dBFS exceeds -0.5 dB headroom ceiling.")
@@ -71,11 +135,16 @@ except ImportError:
             "failures": failures,
             "failed_checks": [k for k, v in checks.items() if not v["ok"]],
             "checks_by_name": checks,
+            "checks_run": list(checks),
+            "full_gate": False,
             "metrics": {"integrated_lufs": round(lufs, 2), "sample_peak_dbfs": round(peak_db, 2), "true_peak_dbtp": round(peak_db, 2), "crest_factor_db": round(crest_db, 2)},
         }
 
-DESKTOP_ROOT = Path.home() / "Desktop" / "HypnoMix"
+# Exports root: ~/Desktop/HypnoMix, or HYPNOREMIX_EXPORT_ROOT (tests and custom setups point it somewhere else).
+DESKTOP_ROOT = Path(os.environ.get("HYPNOREMIX_EXPORT_ROOT") or (Path.home() / "Desktop" / "HypnoMix"))
+_NAME_LOCK = threading.RLock()            # one lock around "pick a free name" + "write it": concurrent exports never share a name
 VERSION = "2.1.0"
+MAX_TOTAL_MOVE_DB = 3.0                # most any track may change from its snapshot, across all ratchet passes
 MAX_BODY_BYTES = 10 * 1024 * 1024  # 10 MB JSON request cap
 
 
@@ -89,6 +158,12 @@ class PayloadValidationError(ValueError):
     def __init__(self, message: str, status: int = 400) -> None:
         super().__init__(message)
         self.status = int(status)
+
+class SilentCaptureError(PayloadValidationError):
+    """The captured audio has no signal (play the song while capturing)."""
+
+    def __init__(self, message: str = SILENT_MESSAGE) -> None:
+        super().__init__(message, 422)
 
 STYLE_PROFILES: dict[str, dict[str, Any]] = {
     "Organic Indie Folk": {
@@ -159,22 +234,26 @@ def _safe_slug(text: str) -> str:
 
 
 def _append_only_path(directory: Path, stem: str, ext: str) -> Path:
-    base_resolved = directory.resolve()
-    cand = directory / f"{stem}{ext}"
-    cand_resolved = cand.resolve()
-    cand_resolved.relative_to(base_resolved)
-    if cand_resolved == base_resolved:
-        raise ValueError(f"Output path escapes or equals directory: {cand}")
-    directory.mkdir(parents=True, exist_ok=True)
-    if not cand.exists():
-        return cand
-    n = 2
-    while True:
-        cand_vn = directory / f"{stem}_v{n}{ext}"
-        cand_vn.resolve().relative_to(base_resolved)
-        if not cand_vn.exists():
-            return cand_vn
-        n += 1
+    """A path in `directory` that does not exist yet (stem, then stem_v2, stem_v3 ...). Never an existing one.
+
+    With ext == "" the folder is also created inside the lock, so two requests never get the same folder."""
+    with _NAME_LOCK:
+        base_resolved = directory.resolve()
+        cand = directory / f"{stem}{ext}"
+        cand_resolved = cand.resolve()
+        cand_resolved.relative_to(base_resolved)
+        if cand_resolved == base_resolved:
+            raise ValueError(f"Output path escapes or equals directory: {cand}")
+        directory.mkdir(parents=True, exist_ok=True)
+        n = 1
+        while True:
+            cand_vn = cand if n == 1 else directory / f"{stem}_v{n}{ext}"
+            cand_vn.resolve().relative_to(base_resolved)
+            if not cand_vn.exists() and not cand_vn.is_symlink():
+                if ext == "":
+                    cand_vn.mkdir()
+                return cand_vn
+            n += 1
 
 
 def _is_desktop_working_dir(cand_resolved: Path) -> bool:
@@ -301,6 +380,8 @@ def _collect_host_audio(
     raw_stems = data.get("source_stems") or config.get("source_stems")
 
     cap_arr, cap_sr = _load_audio_file(cap_path)
+    if cap_arr is not None and _rms_dbfs(cap_arr) < SILENT_DBFS:
+        raise SilentCaptureError()
     if cap_arr is not None and cap_sr:
         sr = cap_sr
 
@@ -655,7 +736,7 @@ def generate_remix_stems(
             guide_path=guide_path,
             reference_path=ref_for_tune,
             key_str=config.get("key"),
-            amount=float(config.get("tune_amount", 0.85)),
+            **_tune_kwargs(data, config, amount_keys=("tune_amount", "amount")),
         )
 
     return {
@@ -683,6 +764,43 @@ def generate_remix_stems(
     }
 
 
+TUNE_DEFAULTS = {"amount": 0.35, "tolerance": 20.0, "max_cents": 25.0}   # house rule: tune 35%, notes >20 cents off, max 25 cents
+
+
+def _tune_settings(data: dict[str, Any], config: dict[str, Any], amount_keys: tuple[str, ...] = ("amount",)) -> dict[str, Any]:
+    """Effective gentle-tuning numbers for a request. Unless the request says "person_approved": true they are
+    clamped to amount <= 0.35, tolerance >= 20 cents, max shift <= 25 cents."""
+    def pick(keys: tuple[str, ...], default: float) -> float:
+        for src in (data, config):
+            for k in keys:
+                if src.get(k) is not None:
+                    return float(src[k])
+        return default
+
+    approved = bool(data.get("person_approved") or config.get("person_approved"))
+    amount = pick(amount_keys, TUNE_DEFAULTS["amount"])
+    tol = pick(("tolerance",), TUNE_DEFAULTS["tolerance"])
+    mx = pick(("max_cents",), TUNE_DEFAULTS["max_cents"])
+    if not approved:
+        amount = min(amount, TUNE_DEFAULTS["amount"])
+        tol = max(tol, TUNE_DEFAULTS["tolerance"])
+        mx = min(mx, TUNE_DEFAULTS["max_cents"])
+    return {"amount": amount, "tolerance": tol, "max_cents": mx, "person_approved": approved}
+
+
+def _tune_kwargs(data: dict[str, Any], config: dict[str, Any], amount_keys: tuple[str, ...] = ("amount",)) -> dict[str, Any]:
+    """Keyword arguments for dsp.tune_vocal_chord_safe: the clamped numbers, plus person_approved when the DSP takes it."""
+    t = _tune_settings(data, config, amount_keys)
+    kw: dict[str, Any] = {"amount": t["amount"], "tolerance": t["tolerance"], "max_cents": t["max_cents"]}
+    try:
+        import inspect
+        if "person_approved" in inspect.signature(dsp.tune_vocal_chord_safe).parameters:
+            kw["person_approved"] = t["person_approved"]
+    except (TypeError, ValueError):
+        pass
+    return kw
+
+
 def tune_vocal_endpoint(data: dict[str, Any]) -> dict[str, Any]:
     config = data.get("config") or {}
     out_dir_raw = data.get("out_dir") if "out_dir" in data else config.get("out_dir")
@@ -699,19 +817,24 @@ def tune_vocal_endpoint(data: dict[str, Any]) -> dict[str, Any]:
             f"tune_{int(time.time())}",
             "",
         )
-    return dsp.tune_vocal_chord_safe(
+    limits = _tune_settings(data, config)
+    res = dsp.tune_vocal_chord_safe(
         vocal_path=data.get("vocal_path") or config.get("vocal_path"),
         vocal_clips=data.get("vocal_clips") or config.get("vocal_clips"),
         out_dir=out_dir,
         guide_path=data.get("guide_path") or config.get("guide_path"),
         reference_path=data.get("reference_path") or config.get("reference_path"),
         key_str=data.get("key") or config.get("key"),
-        amount=float(data.get("amount", config.get("amount", 0.85))),
-        tolerance=float(data.get("tolerance", config.get("tolerance", 10.0))),
-        max_cents=float(data.get("max_cents", config.get("max_cents", 60.0))),
         drift=float(data.get("drift", config.get("drift", 0.0))),
         render_audio=bool(data.get("render_audio", config.get("render_audio", True))),
+        **_tune_kwargs(data, config),
     )
+    if isinstance(res, dict):
+        res.setdefault("tuning_limits", {
+            "amount": limits["amount"], "tolerance_cents": limits["tolerance"],
+            "max_cents": limits["max_cents"], "person_approved": limits["person_approved"],
+        })
+    return res
 
 
 def parse_ai_critic_notes(raw_text: str) -> dict[str, Any]:
@@ -782,9 +905,68 @@ def _run_subscription_ai_critic(cap: Path, timeout_s: int = 90) -> dict[str, Any
         return {"used": False, "status": "fallback", "error": str(exc)[:240]}
 
 
-def _add_track_move(acc: dict[int, dict[str, Any]], track_idx: int, delta_db: float, reason: str) -> None:
+_VOCAL_WORDS = ("vocal", "vocals", "vox", "voc", "singer", "vocalist", "bgv", "bgvs", "choir", "harm", "harms", "harmony", "harmonies")
+_INSTRUMENT_WORDS = ("guitar", "guitars", "gtr", "gtrs", "synth", "synths", "keys", "key", "bass", "piano", "organ", "strings",
+                     "string", "sax", "violin", "cello", "horn", "horns", "drums", "kick", "snare", "pad", "pads")
+
+
+def _is_vocal_name(name: str) -> bool:
+    """A vocal track by its name. "Lead" alone is not enough, and a name that is an instrument ("Lead Guitar") never is."""
+    tokens = [t for t in re.split(r"[^a-z0-9]+", str(name or "").lower()) if t]
+    if any(t in _INSTRUMENT_WORDS for t in tokens):
+        return False
+    return any(t in _VOCAL_WORDS for t in tokens)
+
+
+def select_vocal_tracks(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The user's vocal tracks to move: a vocal GROUP or its children, never both (the group wins when everything
+    inside it is a vocal; if it holds anything else, its vocal children are moved one by one instead)."""
+    cand = [tr for tr in tracks if not tr.get("is_remix") and _is_vocal_name(tr.get("name", ""))]
+    cand_ids = {str(tr.get("id")) for tr in cand if tr.get("id") is not None}
+    by_id = {str(tr.get("id")): tr for tr in tracks if tr.get("id") is not None}
+
+    def parent(tr: dict[str, Any]) -> dict[str, Any] | None:
+        gid = tr.get("group_id")
+        return by_id.get(str(gid)) if gid not in (None, "", 0, "0") else None
+
+    def ancestors(tr: dict[str, Any]) -> list[dict[str, Any]]:
+        out, seen, cur = [], set(), parent(tr)
+        while cur is not None and id(cur) not in seen:
+            seen.add(id(cur))
+            out.append(cur)
+            cur = parent(cur)
+        return out
+
+    def group_is_all_vocal(g: dict[str, Any]) -> bool:
+        gid = str(g.get("id"))
+        for tr in tracks:
+            if tr is g or tr.get("is_foldable") or str(g.get("id")) not in [str(a.get("id")) for a in ancestors(tr)]:
+                continue
+            if str(tr.get("id")) not in cand_ids:
+                return False
+        return True
+
+    movable_groups = {str(tr.get("id")) for tr in cand if tr.get("is_foldable") and tr.get("id") is not None and group_is_all_vocal(tr)}
+    out = []
+    for tr in cand:
+        if tr.get("is_foldable") and str(tr.get("id")) not in movable_groups:
+            continue                        # a mixed group is never moved as a whole
+        if any(str(a.get("id")) in movable_groups for a in ancestors(tr)):
+            continue                        # its group is moved instead
+        out.append(tr)
+    return out
+
+
+def gate_pass_text(n_checks: int, full_gate: bool) -> str:
+    """Says exactly which checks ran: never claims the full Release Gate when only the basic ones are installed."""
+    if full_gate:
+        return f"All {n_checks} Release Gate checks passed \u2014 mix balance, headroom, and tonal corridor clean."
+    return f"{n_checks} basic checks passed \u2014 full Release Gate not installed"
+
+
+def _add_track_move(acc: dict[int, dict[str, Any]], track_idx: int, delta_db: float, reason: str, track_id: Any = None) -> None:
     if track_idx not in acc:
-        acc[track_idx] = {"track_index": int(track_idx), "delta_db": 0.0, "reasons": []}
+        acc[track_idx] = {"track_index": int(track_idx), "delta_db": 0.0, "reasons": [], "track_id": track_id}
     acc[track_idx]["delta_db"] += float(delta_db)
     if reason not in acc[track_idx]["reasons"]:
         acc[track_idx]["reasons"].append(reason)
@@ -808,6 +990,14 @@ def evaluate_and_recommend_mix(
             "findings": ["Capture WAV missing or silent — press Play/Capture first."],
         }
 
+    try:
+        y_cap, _sr_cap = sf.read(str(cap), dtype="float64", always_2d=True)
+    except Exception:
+        y_cap = None
+    if y_cap is not None and _rms_dbfs(y_cap) < SILENT_DBFS:
+        return {"ok": False, "verdict": "silent", "score": 0, "moves": [], "findings": [SILENT_MESSAGE], "error": SILENT_MESSAGE}
+    del y_cap
+
     gate_profile = str(config.get("gate_profile") or ("premaster" if config.get("is_premaster") else "remix"))
     if gate_profile not in ("master", "premaster", "remix", "import"):
         gate_profile = "remix"
@@ -826,8 +1016,8 @@ def evaluate_and_recommend_mix(
 
     tracks = set_info.get("tracks") or []
     remix_tracks = [tr for tr in tracks if tr.get("is_remix")]
-    pad_verb_tracks = [
-        tr for tr in tracks
+    pad_verb_tracks = [          # only HypnoRemix's own layers: the user's pad/string/chord tracks are never touched
+        tr for tr in remix_tracks
         if any(k in str(tr.get("name", "")).lower() for k in ("pad", "reverb", "verb", "return", "choir", "horn", "string", "chord"))
     ]
     bass_tracks = [
@@ -838,10 +1028,7 @@ def evaluate_and_recommend_mix(
         tr for tr in tracks
         if tr.get("is_remix") and any(k in str(tr.get("name", "")).lower() for k in ("arp", "riser", "fx", "shimmer", "hat", "drum"))
     ]
-    vocal_tracks = [
-        tr for tr in tracks
-        if not tr.get("is_remix") and any(k in str(tr.get("name", "")).lower() for k in ("vocal", "vox", "harm", "lead", "choir"))
-    ]
+    vocal_tracks = select_vocal_tracks(tracks)
 
     move_acc: dict[int, dict[str, Any]] = {}
     findings: list[str] = list(gate.get("failures") or [])
@@ -851,7 +1038,7 @@ def evaluate_and_recommend_mix(
     c3 = checks_by_name.get("clicks_clipping_and_true_peak", {})
     if c3 and not c3.get("ok", True):
         for tr in remix_tracks:
-            _add_track_move(move_acc, tr["index"], -2.0, "true_peak_headroom")
+            _add_track_move(move_acc, tr["index"], -2.0, "true_peak_headroom", track_id=tr.get("id"))
 
     # Check #4: Loudness & Crest
     c4 = checks_by_name.get("loudness_and_crest", {})
@@ -861,13 +1048,13 @@ def evaluate_and_recommend_mix(
         l_min, l_max = c4m.get("target_lufs_range", [-14.5, -8.5])
         if lufs_val > l_max or float(c4m.get("crest_factor_db", 12.0)) < float(c4m.get("min_crest_factor_db", 8.5)):
             for tr in remix_tracks:
-                _add_track_move(move_acc, tr["index"], -1.5, "loudness_crest_headroom")
+                _add_track_move(move_acc, tr["index"], -1.5, "loudness_crest_headroom", track_id=tr.get("id"))
         elif lufs_val < l_min:
             for tr in remix_tracks:
-                _add_track_move(move_acc, tr["index"], +1.5, "loudness_target_lift")
+                _add_track_move(move_acc, tr["index"], +1.5, "loudness_target_lift", track_id=tr.get("id"))
         if float(c4m.get("low_end_crest_db", 10.0)) < float(c4m.get("min_low_end_crest_db", 6.5)):
             for tr in (bass_tracks or remix_tracks):
-                _add_track_move(move_acc, tr["index"], -1.5, "low_end_crest")
+                _add_track_move(move_acc, tr["index"], -1.5, "low_end_crest", track_id=tr.get("id"))
 
     # Check #6: Tonal balance corridor (mud 250-500 Hz, sub, harshness, hiss)
     c6 = checks_by_name.get("tonal_balance_corridor", {})
@@ -876,16 +1063,16 @@ def evaluate_and_recommend_mix(
         if float(bands.get("low_mid_mud_250_500", 0.0)) > 5.5:
             targets = pad_verb_tracks or remix_tracks
             for tr in targets:
-                _add_track_move(move_acc, tr["index"], -2.0, "low_mid_mud_250_500")
+                _add_track_move(move_acc, tr["index"], -2.0, "low_mid_mud_250_500", track_id=tr.get("id"))
         if float(bands.get("sub_bass_35_120", 0.0)) > 14.0:
             for tr in (bass_tracks or remix_tracks):
-                _add_track_move(move_acc, tr["index"], -2.0, "excess_sub_bass")
+                _add_track_move(move_acc, tr["index"], -2.0, "excess_sub_bass", track_id=tr.get("id"))
         elif float(bands.get("sub_bass_35_120", 0.0)) < -14.0:
             for tr in (bass_tracks or remix_tracks):
-                _add_track_move(move_acc, tr["index"], +1.5, "thin_sub_bass")
+                _add_track_move(move_acc, tr["index"], +1.5, "thin_sub_bass", track_id=tr.get("id"))
         if float(bands.get("harshness_2500_5500", 0.0)) > 3.5 or float(bands.get("air_hiss_7000_14000", 0.0)) > 1.0:
             for tr in (bright_tracks or remix_tracks):
-                _add_track_move(move_acc, tr["index"], -1.5, "harshness_hiss")
+                _add_track_move(move_acc, tr["index"], -1.5, "harshness_hiss", track_id=tr.get("id"))
 
     # Check #9: Vocal SNR & Anti-Bare-Acapella
     c9 = checks_by_name.get("vocal_snr_and_anti_acapella", {})
@@ -895,19 +1082,19 @@ def evaluate_and_recommend_mix(
         if snr is not None and float(snr) < float(c9m.get("min_snr_threshold_db", -9.0)):
             # Preserve lead-vs-harmony balance by lifting all vocal tracks uniformly and tucking remix layers
             for tr in vocal_tracks:
-                _add_track_move(move_acc, tr["index"], +1.5, "vocal_snr_clarity")
+                _add_track_move(move_acc, tr["index"], +1.5, "vocal_snr_clarity", track_id=tr.get("id"))
             for tr in remix_tracks:
-                _add_track_move(move_acc, tr["index"], -1.0, "vocal_snr_headroom")
+                _add_track_move(move_acc, tr["index"], -1.0, "vocal_snr_headroom", track_id=tr.get("id"))
         if c9m.get("bare_acapella_dropouts"):
             for tr in (pad_verb_tracks or remix_tracks):
-                _add_track_move(move_acc, tr["index"], +1.5, "anti_bare_acapella")
+                _add_track_move(move_acc, tr["index"], +1.5, "anti_bare_acapella", track_id=tr.get("id"))
 
     # Optional explicit user vocal balance bias
     vocal_bias = float(config.get("vocal_balance_db", 0.0))
     if abs(vocal_bias) >= 0.5 and vocal_tracks:
         delta_v = max(-2.5, min(2.5, vocal_bias * 0.4))
         for tr in vocal_tracks:
-            _add_track_move(move_acc, tr["index"], delta_v, "vocal_balance_bias")
+            _add_track_move(move_acc, tr["index"], delta_v, "vocal_balance_bias", track_id=tr.get("id"))
 
     # Optional $0 subscription AI critic (opt-in or Slow mode)
     use_ai = bool(config.get("use_ai_critic", data.get("use_ai_critic", False)))
@@ -918,36 +1105,49 @@ def evaluate_and_recommend_mix(
             flags = ai_critic.get("flags") or {}
             if flags.get("mud"):
                 for tr in (pad_verb_tracks or remix_tracks):
-                    _add_track_move(move_acc, tr["index"], -1.0, "ai_critic_mud")
+                    _add_track_move(move_acc, tr["index"], -1.0, "ai_critic_mud", track_id=tr.get("id"))
                 findings.append("[AI Critic] Detected low-mid mud — trimming pad/reverb layers.")
             if flags.get("buried_vocals"):
                 for tr in vocal_tracks:
-                    _add_track_move(move_acc, tr["index"], +1.0, "ai_critic_vocal_lift")
+                    _add_track_move(move_acc, tr["index"], +1.0, "ai_critic_vocal_lift", track_id=tr.get("id"))
                 findings.append("[AI Critic] Vocals slightly buried — lifting vocal bus.")
             if flags.get("harsh"):
                 for tr in (bright_tracks or remix_tracks):
-                    _add_track_move(move_acc, tr["index"], -1.0, "ai_critic_harshness")
+                    _add_track_move(move_acc, tr["index"], -1.0, "ai_critic_harshness", track_id=tr.get("id"))
             if flags.get("excess_sub"):
                 for tr in (bass_tracks or remix_tracks):
-                    _add_track_move(move_acc, tr["index"], -1.0, "ai_critic_sub")
+                    _add_track_move(move_acc, tr["index"], -1.0, "ai_critic_sub", track_id=tr.get("id"))
 
     # Clamp every move strictly to [-3.0, +3.0] dB per ratchet pass
     moves: list[dict[str, Any]] = []
+    by_index = {int(t["index"]): t for t in tracks if "index" in t}
     for idx in sorted(move_acc):
         item = move_acc[idx]
-        clamped = round(max(-3.0, min(3.0, float(item["delta_db"]))), 2)
+        lo, hi = -3.0, 3.0
+        tr = by_index.get(idx) or {}
+        cur_db, base_db = tr.get("volume_db"), tr.get("baseline_db")
+        if isinstance(cur_db, (int, float)) and isinstance(base_db, (int, float)):
+            # the TOTAL change since the snapshot stays within +-3 dB, however many passes ran
+            lo, hi = max(lo, base_db - MAX_TOTAL_MOVE_DB - cur_db), min(hi, base_db + MAX_TOTAL_MOVE_DB - cur_db)
+            lo, hi = min(lo, 0.0), max(hi, 0.0)
+        clamped = round(max(lo, min(hi, float(item["delta_db"]))), 2)
         if abs(clamped) >= 0.1:
-            moves.append({
+            mv = {
                 "track_index": idx,
                 "delta_db": clamped,
                 "reason": ",".join(item["reasons"]),
-            })
+            }
+            if item.get("track_id") is not None:
+                mv["track_id"] = item["track_id"]
+            moves.append(mv)
 
     gm = gate["metrics"]
     failed_count = len(gate.get("failed_checks") or [])
     score = max(1.0, min(10.0, 9.5 - failed_count * 1.1))
+    checks_run = list(gate.get("checks_run") or checks_by_name)
+    full_gate = bool(gate.get("full_gate", FULL_RELEASE_GATE))
     if not findings:
-        findings.append("All 10 Release Gate checks passed — mix balance, headroom, and tonal corridor clean.")
+        findings.append(gate_pass_text(len(checks_run), full_gate))
 
     verdict = "pass" if (gate["ok"] and not moves) else "refine"
     return {
@@ -965,6 +1165,8 @@ def evaluate_and_recommend_mix(
             "status": gate["status"],
             "profile": gate_profile,
             "failed_checks": gate["failed_checks"],
+            "checks_run": checks_run,
+            "full_gate": full_gate,
             "metrics": gm,
         },
         "ai_critic": ai_critic,
@@ -972,6 +1174,7 @@ def evaluate_and_recommend_mix(
 
 
 def _fallback_limit(src_wav: Path, dst_wav: Path, target_lufs: float) -> None:
+    """The internal QUICK master: a plain gain toward the target (at most +14 dB) into a soft clipper. Not HypnoMaster."""
     y, sr = sf.read(str(src_wav), dtype="float64", always_2d=True)
     y = dsp.as_stereo(y)
     if sr != 48000:
@@ -984,66 +1187,172 @@ def _fallback_limit(src_wav: Path, dst_wav: Path, target_lufs: float) -> None:
     sf.write(str(dst_wav), y_lim.astype(np.float32), 48000, subtype="PCM_24")
 
 
+def _hypnomix_pythonpath() -> str | None:
+    """Folder that holds the `hypnomix` package (so `python -m hypnomix.engineer.master` runs), or None if it is not here."""
+    env = os.environ.get("HYPNOREMIX_HYPNOMIX_ROOT")
+    cands = [Path(env)] if env else []
+    cands.append(_REPO_TOP)
+    for c in cands:
+        if (c / "hypnomix" / "engineer" / "master.py").is_file():
+            return str(c)
+    try:
+        import importlib.util
+        if importlib.util.find_spec("hypnomix.engineer.master") is not None:
+            return ""                       # importable already, no PYTHONPATH change needed
+    except (ImportError, ValueError):
+        pass
+    return None
+
+
+def _run_hypnomaster(cap: Path, out_wav: Path, target_lufs: float, tmp_dir: Path, timeout_s: int = 900) -> str | None:
+    """Real HypnoMaster (`hypnomix master`): writes a 48 kHz / 24-bit WAV to out_wav. Returns None on success, else why not."""
+    if os.environ.get("HYPNOREMIX_NO_EXTERNAL_CLI") == "1":
+        return "HypnoMaster switched off (HYPNOREMIX_NO_EXTERNAL_CLI)"
+    pp = _hypnomix_pythonpath()
+    if pp is None:
+        return "HypnoMaster engine not found next to this device"
+    env = dict(os.environ)
+    if pp:
+        env["PYTHONPATH"] = pp + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    cmd = [sys.executable, "-m", "hypnomix.engineer.master", str(cap), "--target", str(target_lufs), "--out", str(tmp_dir)]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=timeout_s)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"HypnoMaster did not run: {str(exc)[:120]}"
+    masters = sorted(tmp_dir.glob("*(master).wav"))
+    if res.returncode != 0 or not masters:
+        return "HypnoMaster failed: " + ((res.stderr or res.stdout).strip().splitlines() or ["no output"])[-1][:160]
+    y_m, sr_m = sf.read(str(masters[-1]), dtype="float64", always_2d=True)
+    if sr_m != 48000:
+        y_m = dsp.resample_audio(y_m, sr_m, 48000)
+    sf.write(str(out_wav), y_m.astype(np.float32), 48000, subtype="PCM_24")
+    return None
+
+
+def _encode_mp3(src_wav: Path, dst_mp3: Path) -> None:
+    # Universal 44.1 kHz / 320 kbps CBR MP3 (never 48 kHz MP3, so Google Drive & mobile players never hang)
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(src_wav), "-ar", "44100", "-ac", "2",
+         "-codec:a", "libmp3lame", "-b:a", "320k", str(dst_mp3)],
+        check=True, capture_output=True,
+    )
+
+
+def _publish_pair(out_dir: Path, stem: str, parts: list[tuple[Path, str]]) -> list[Path]:
+    """Move finished files into out_dir under ONE shared version suffix, never overwriting anything there.
+
+    `parts` is [(finished file in the work folder, extension)]. Each file is first copied to a hidden temp sibling in
+    out_dir, then renamed into place, all inside the module lock, so a failure leaves no half-written file."""
+    with _NAME_LOCK:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        n = 1
+        while True:
+            suffix = "" if n == 1 else f"_v{n}"
+            finals = [out_dir / f"{stem}{suffix}{ext}" for _, ext in parts]
+            if not any(f.exists() or f.is_symlink() for f in finals):
+                break
+            n += 1
+        temps: list[Path] = []
+        done: list[Path] = []
+        try:
+            for (src, _ext), final in zip(parts, finals):
+                tmp = out_dir / f".{final.name}.{os.getpid()}.part"
+                temps.append(tmp)
+                shutil.copyfile(src, tmp)
+            for tmp, final in zip(temps, finals):
+                os.replace(tmp, final)
+                done.append(final)
+        except BaseException:
+            for f in done:                   # only files this call just created
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+            raise
+        finally:
+            for tmp in temps:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+        return finals
+
+
 def master_and_export(set_info: dict[str, Any], capture_wav: str, config: dict[str, Any]) -> dict[str, Any]:
     cap = Path(capture_wav) if capture_wav else None
     if not cap or not cap.exists() or cap.stat().st_size < 4096:
-        return {"ok": False, "error": "Capture WAV missing — capture the mix before mastering."}
+        return {"ok": False, "error": "Capture WAV missing \u2014 capture the mix before mastering."}
+    try:
+        y_cap, _ = sf.read(str(cap), dtype="float64", always_2d=True)
+    except Exception as exc:
+        return {"ok": False, "error": f"Capture could not be read: {str(exc)[:120]}"}
+    if _rms_dbfs(y_cap) < SILENT_DBFS:
+        return {"ok": False, "error": SILENT_MESSAGE}
+    del y_cap
 
     target_lufs = float(config.get("target_lufs", -11.0))
     export_mp3 = bool(config.get("export_mp3", True))
     slug = _safe_slug(str(config.get("artist_prompt") or config.get("style") or "Ableton_Remix"))
     out_dir = DESKTOP_ROOT / "Ableton_Live_M4L"
-    out_wav = _append_only_path(out_dir, f"{slug}_HypnoMaster", ".wav")
-    out_mp3 = _append_only_path(out_dir, f"{slug}_HypnoMaster", ".mp3")
-
-    hypnomix_py = Path(sys.executable)
-    use_external = (
-        bool(config.get("prefer_external_cli", False))
-        and os.environ.get("HYPNOREMIX_NO_EXTERNAL_CLI") != "1"
-        and hypnomix_py.exists()
-    )
-    if use_external:
-        tmp_dir = out_dir / "_working" / f"master_{int(time.time())}"
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        cmd = [str(hypnomix_py), "-m", "hypnomix.cli", "master", str(cap),
-               "--target-lufs", str(target_lufs), "--out-dir", str(tmp_dir)]
-        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        masters = sorted(tmp_dir.glob("*(master)*.wav"))
-        if res.returncode == 0 and masters:
-            y_m, sr_m = sf.read(str(masters[-1]), dtype="float64", always_2d=True)
-            if sr_m != 48000:
-                y_m = dsp.resample_audio(y_m, sr_m, 48000)
-            sf.write(str(out_wav), y_m.astype(np.float32), 48000, subtype="PCM_24")
+    work_root = out_dir / "_working"
+    tmp_dir = _append_only_path(work_root, f"master_{int(time.time())}", "")     # a folder this call made: it removes it again
+    try:
+        work_wav = tmp_dir / "master_48k.wav"
+        why_not = None
+        if bool(config.get("prefer_external_cli", True)):
+            why_not = _run_hypnomaster(cap, work_wav, target_lufs, tmp_dir / "hypnomaster")
         else:
-            _fallback_limit(cap, out_wav, target_lufs)
-    else:
-        _fallback_limit(cap, out_wav, target_lufs)
+            why_not = "HypnoMaster not requested"
+        if why_not is None:
+            kind, label = "hypnomaster", "HypnoMaster"
+        else:
+            _fallback_limit(cap, work_wav, target_lufs)
+            kind, label = "quick", "Quick master"
 
-    mp3_written: str | None = None
-    mp3_name: str | None = None
-    if export_mp3 and shutil.which("ffmpeg"):
-        # Universal 44.1 kHz / 320 kbps CBR MP3 (never 48 kHz MP3, so Google Drive & mobile players never hang)
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-v", "error", "-i", str(out_wav),
-                "-ar", "44100", "-ac", "2", "-codec:a", "libmp3lame", "-b:a", "320k",
-                str(out_mp3),
-            ],
-            check=True,
-        )
-        mp3_written = str(out_mp3)
-        mp3_name = out_mp3.name
+        y_m, sr_m = sf.read(str(work_wav), dtype="float64", always_2d=True)
+        measured = measure_audio(y_m, sr_m)
+        del y_m
 
+        work_mp3 = None
+        mp3_error = None
+        if export_mp3:
+            if shutil.which("ffmpeg"):
+                try:
+                    work_mp3 = tmp_dir / "master_44k1.mp3"
+                    _encode_mp3(work_wav, work_mp3)
+                except Exception as exc:
+                    work_mp3, mp3_error = None, f"MP3 encoding failed: {str(exc)[:120]}"
+            else:
+                mp3_error = "ffmpeg not found \u2014 no MP3 written"
+
+        stem = f"{slug}_{'HypnoMaster' if kind == 'hypnomaster' else 'QuickMaster'}"
+        parts = [(work_wav, ".wav")] + ([(work_mp3, ".mp3")] if work_mp3 else [])
+        finals = _publish_pair(out_dir, stem, parts)
+    finally:
+        try:
+            if tmp_dir.resolve().parent == work_root.resolve():
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+        except OSError:
+            pass
+
+    out_wav = finals[0]
+    out_mp3 = finals[1] if work_mp3 else None
     return {
         "ok": True,
-        "master_lufs": target_lufs,
+        "master_kind": kind,
+        "master_label": label,
+        "master_note": None if why_not is None else f"{label} used: {why_not}",
+        "target_lufs": target_lufs,
+        "master_lufs": measured["lufs"],
+        "measured": measured,
         "wav_path": str(out_wav),
         "wav_sr": 48000,
         "wav_subtype": "PCM_24",
-        "mp3_path": mp3_written,
-        "mp3_name": mp3_name,
-        "mp3_sr": 44100 if mp3_written else None,
-        "mp3_bitrate_kbps": 320 if mp3_written else None,
+        "mp3_path": str(out_mp3) if out_mp3 else None,
+        "mp3_name": out_mp3.name if out_mp3 else None,
+        "mp3_sr": 44100 if out_mp3 else None,
+        "mp3_bitrate_kbps": 320 if out_mp3 else None,
+        "mp3_error": mp3_error,
     }
 
 

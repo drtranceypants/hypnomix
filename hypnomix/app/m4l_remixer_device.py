@@ -15,6 +15,7 @@ import argparse
 import json
 import shutil
 import sys
+import time
 from pathlib import Path
 
 from hypnomix.app import device as D
@@ -26,6 +27,9 @@ DEVICE_NAME = "HypnoRemix"
 AMXD_NAME = "HypnoRemix.amxd"
 MAXPAT_NAME = "HypnoRemix.maxpat"
 JS_NAME = "hypnoremix_live.js"
+
+LEGACY_DEVICE_NAME = "HypnoMix Remixer"   # the device's old name: its folder would show up beside HypnoRemix in Live's browser
+LEGACY_FILES = {"HypnoMix Remixer.amxd", "HypnoMix Remixer.maxpat", "hypnomix_remixer.js"}   # all that folder ever held from us
 
 ASSETS_DIR = Path(__file__).resolve().parent / "hypnoremix_m4l"
 
@@ -41,6 +45,33 @@ STYLES = [
 ]
 SPEEDS = ["Fast (Live)", "Medium (Studio)", "Slow (Deep)"]
 LOUDNESS = ["-14 LUFS (Stream)", "-11 LUFS (Balanced)", "-9 LUFS (Club)"]
+
+
+def retire_legacy_folder(max_fx_dir, backup_dir=None, say=print):
+    """Move the old ".../Max Audio Effect/HypnoMix Remixer/" folder into a HypnoMix backup folder (never deletes it).
+
+    Only when it holds nothing but files this device used to ship; anything else in it and it is left where it is,
+    with a one-line note. Returns the new place of the folder, or None."""
+    old = Path(max_fx_dir) / LEGACY_DEVICE_NAME
+    if old.is_symlink() or not old.is_dir():
+        return None
+    foreign = sorted(p.name for p in old.iterdir() if p.name not in LEGACY_FILES and p.name != ".DS_Store")
+    if foreign:
+        say(f"left '{old}' alone: it also holds {', '.join(foreign[:3])}, which HypnoMix did not make")
+        return None
+    if backup_dir is None:
+        from hypnomix.core import paths
+        backup_dir = paths.HOME / "backups" / f"old HypnoMix Remixer {time.strftime('%Y%m%d-%H%M%S')}"
+    backup_dir = Path(backup_dir)
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    dest = backup_dir / old.name
+    n = 2
+    while dest.exists():
+        dest = backup_dir / f"{old.name} {n}"
+        n += 1
+    shutil.move(str(old), str(dest))
+    say(f"moved the old '{LEGACY_DEVICE_NAME}' folder to {dest} (HypnoRemix replaces it)")
+    return dest
 
 
 def app_port():
@@ -64,7 +95,9 @@ var WIN_W = __WIN_W__, WIN_H = __WIN_H__;
 
 var dead = false;
 var pending = [];
-var mixSnapshot = null;
+var mixSnapshot = null;   // tracks as they were before the FIRST change since the last Restore (each item carries its Live id)
+var baseline = {};        // Live track id -> dB at snapshot (or at creation, for HypnoRemix's own tracks): the +-3 dB limit is measured from here
+var MAX_TOTAL_DB = 3.0;
 var REMIX_PREFIX = "[HypnoRemix] ";
 
 function now() { return new Date().getTime(); }
@@ -229,19 +262,20 @@ function connected() {
     return st.lastOk > 0 && (now() - st.lastOk < 3500);
 }
 
+// Live's mixer volume: linear 0.025 per dB from -18 dB (0.40) to +6 dB (1.0), 0 dB = 0.85; below -18 dB it falls away smoothly.
+// NOT YET CHECKED IN A REAL LIVE SET.
 function dbToLiveGain(db) {
-    if (db <= -60.0) return 0.0;
+    if (db <= -70.0) return 0.0;
     if (db >= 6.0) return 1.0;
-    if (db >= 0.0) return 0.85 + (db / 6.0) * 0.15;
-    var lin = Math.pow(10.0, db / 20.0);
-    return Math.max(0.0, Math.min(0.85, 0.85 * Math.pow(lin, 0.35)));
+    if (db >= -18.0) return 0.85 + db * 0.025;
+    return 0.40 * Math.pow(10.0, (db + 18.0) / 40.0);
 }
 
 function liveGainToDb(val) {
     if (val <= 0.0001) return -70.0;
-    if (val >= 0.85) return ((val - 0.85) / 0.15) * 6.0;
-    var ratio = Math.max(0.0001, val / 0.85);
-    return 20.0 * Math.log(Math.pow(ratio, 1.0 / 0.35)) / Math.LN10;
+    if (val >= 1.0) return 6.0;
+    if (val >= 0.40) return (val - 0.85) / 0.025;
+    return Math.max(-70.0, -18.0 + 40.0 * Math.log(val / 0.40) / Math.LN10);
 }
 
 function nameOf(api) {
@@ -334,16 +368,21 @@ function getTracksSummary() {
         var pan = new LiveAPI("live_set tracks " + idx + " mixer_device panning");
         var name = String(tr.get("name"));
         var volVal = Number(vol.get("value"));
+        var grp = tr.get("group_track");
+        var groupId = (grp && grp.length >= 2 && Number(grp[1]) !== 0) ? grp[1] : null;
+        var dbNow = Math.round(liveGainToDb(volVal) * 10) / 10;
         tracks.push({
             index: idx,
             id: tid,
+            group_id: groupId,
+            baseline_db: (baseline[String(tid)] !== undefined) ? baseline[String(tid)] : dbNow,
             name: name,
             is_remix: name.indexOf(REMIX_PREFIX) === 0,
             is_foldable: Number(tr.get("is_foldable")) === 1,
             mute: Number(tr.get("mute")) === 1,
             solo: Number(tr.get("solo")) === 1,
             volume_norm: volVal,
-            volume_db: Math.round(liveGainToDb(volVal) * 10) / 10,
+            volume_db: dbNow,
             pan: Math.round(Number(pan.get("value")) * 100) / 100
         });
     }
@@ -354,6 +393,7 @@ function getTracksSummary() {
         song_length_beats: Number(song.get("song_length")),
         loop_start_beats: Number(song.get("loop_start")),
         loop_length_beats: Number(song.get("loop_length")),
+        loop_on: Number(song.get("loop")) === 1,
         current_time_beats: Number(song.get("current_song_time")),
         tracks: tracks
     };
@@ -370,14 +410,38 @@ function inspect_set() {
     }
 }
 
+function takeSnapshot() {
+    var tracks = getTracksSummary().tracks;
+    mixSnapshot = tracks;
+    baseline = {};
+    for (var i = 0; i < tracks.length; i++) {
+        baseline[String(tracks[i].id)] = liveGainToDb(tracks[i].volume_norm);
+    }
+}
+
+// Saved once: pressing Generate or Ratchet again keeps the ORIGINAL mix, so Restore always goes back to before the first change.
 function snapshot_mix() {
     try {
-        mixSnapshot = getTracksSummary().tracks;
+        if (mixSnapshot) {
+            sendJson("snapshot_kept", {count: mixSnapshot.length});
+            postStatus("Original mix already saved - Restore Mix goes back to it");
+            return;
+        }
+        takeSnapshot();
         sendJson("snapshot_saved", {count: mixSnapshot.length});
         postStatus("Saved mix snapshot (" + mixSnapshot.length + " tracks)");
     } catch (e) {
         sendJson("error", {op: "snapshot_mix", message: String(e)});
     }
+}
+
+// Where is this snapshot track now? By Live id (survives reorder and delete); else the same name at the same index.
+function findSnapshotTrack(item, idToIndex) {
+    var key = String(item.id);
+    if (idToIndex.hasOwnProperty(key)) return idToIndex[key];
+    var tr = new LiveAPI("live_set tracks " + item.index);
+    if (tr && tr.id && tr.id != "0" && String(tr.get("name")) === item.name) return item.index;
+    return -1;
 }
 
 function restore_mix() {
@@ -386,20 +450,27 @@ function restore_mix() {
         return;
     }
     try {
-        var restored = 0;
+        var restored = 0, skipped = 0;
+        var song = new LiveAPI("live_set");
+        var ids = song.get("tracks");
+        var idToIndex = {};
+        for (var k = 0; k + 1 < ids.length; k += 2) idToIndex[String(ids[k + 1])] = k / 2;
         for (var i = 0; i < mixSnapshot.length; i++) {
             var item = mixSnapshot[i];
-            var tr = new LiveAPI("live_set tracks " + item.index);
-            if (!tr || !tr.id) continue;
+            var idx = findSnapshotTrack(item, idToIndex);
+            if (idx < 0) { skipped++; continue; }
+            var tr = new LiveAPI("live_set tracks " + idx);
             tr.set("mute", item.mute ? 1 : 0);
-            var vol = new LiveAPI("live_set tracks " + item.index + " mixer_device volume");
-            var pan = new LiveAPI("live_set tracks " + item.index + " mixer_device panning");
+            var vol = new LiveAPI("live_set tracks " + idx + " mixer_device volume");
+            var pan = new LiveAPI("live_set tracks " + idx + " mixer_device panning");
             vol.set("value", item.volume_norm);
             pan.set("value", item.pan);
             restored++;
         }
-        sendJson("mix_restored", {count: restored});
-        postStatus("Restored original mix (" + restored + " tracks)");
+        mixSnapshot = null;   // the next change takes a fresh snapshot
+        baseline = {};
+        sendJson("mix_restored", {count: restored, skipped: skipped});
+        postStatus("Restored original mix (" + restored + " tracks" + (skipped ? ", " + skipped + " no longer in the set" : "") + ")");
     } catch (e) {
         sendJson("error", {op: "restore_mix", message: String(e)});
         postStatus("Restore failed: " + String(e));
@@ -433,7 +504,7 @@ function add_remix_tracks(jsonStr) {
         var added = [];
 
         if (!mixSnapshot) {
-            mixSnapshot = getTracksSummary().tracks;
+            takeSnapshot();
         }
 
         for (var i = 0; i < layers.length; i++) {
@@ -448,6 +519,7 @@ function add_remix_tracks(jsonStr) {
             if (typeof layer.gain_db === "number") {
                 var vol = new LiveAPI("live_set tracks " + newIdx + " mixer_device volume");
                 vol.set("value", dbToLiveGain(layer.gain_db));
+                baseline[String(tr.id)] = layer.gain_db;   // moves on this layer stay within +-3 dB of where it started
             }
             if (typeof layer.pan === "number") {
                 var pan = new LiveAPI("live_set tracks " + newIdx + " mixer_device panning");
@@ -550,22 +622,39 @@ function add_remix_tracks(jsonStr) {
     }
 }
 
+function trackIndexForMove(mv, idToIndex) {
+    if (mv.track_id !== undefined && mv.track_id !== null && idToIndex.hasOwnProperty(String(mv.track_id))) {
+        return idToIndex[String(mv.track_id)];
+    }
+    return Number(mv.track_index);
+}
+
 function apply_mix_moves(jsonStr) {
     try {
         var payload = JSON.parse(jsonStr);
         var moves = payload.moves || [];
         var applied = [];
         if (!mixSnapshot) {
-            mixSnapshot = getTracksSummary().tracks;
+            takeSnapshot();
         }
+        var song = new LiveAPI("live_set");
+        var ids = song.get("tracks");
+        var idToIndex = {};
+        for (var k = 0; k + 1 < ids.length; k += 2) idToIndex[String(ids[k + 1])] = k / 2;
         for (var i = 0; i < moves.length; i++) {
             var mv = moves[i];
-            var idx = Number(mv.track_index);
+            var idx = trackIndexForMove(mv, idToIndex);
             if (isNaN(idx) || idx < 0) continue;
+            var trk = new LiveAPI("live_set tracks " + idx);
+            var key = String(trk.id);
             var vol = new LiveAPI("live_set tracks " + idx + " mixer_device volume");
             var curDb = liveGainToDb(Number(vol.get("value")));
+            if (baseline[key] === undefined) baseline[key] = curDb;
             var delta = Math.max(-3.0, Math.min(3.0, Number(mv.delta_db || 0)));
-            var nextDb = Math.max(-48.0, Math.min(4.0, curDb + delta));
+            // the TOTAL change from the saved mix is limited to +-3 dB per track, however many passes run
+            var lo = baseline[key] - MAX_TOTAL_DB, hi = baseline[key] + MAX_TOTAL_DB;
+            var nextDb = Math.max(lo, Math.min(hi, curDb + delta));
+            if (delta === 0 || (delta > 0 && nextDb < curDb) || (delta < 0 && nextDb > curDb)) nextDb = curDb; // never push the wrong way
             vol.set("value", dbToLiveGain(nextDb));
             if (typeof mv.pan === "number") {
                 var pan = new LiveAPI("live_set tracks " + idx + " mixer_device panning");
@@ -1335,7 +1424,7 @@ def build(out, tpl=None, port=None):
 
     (out_dir / JS_NAME).write_text(render_js(use_port), encoding="utf-8")
     bridge_txt = (ASSETS_DIR / "hypnoremix_bridge.js").read_text(encoding="utf-8")
-    bridge_txt = bridge_txt.replace("__PYTHON__", sys.executable)
+    bridge_txt = bridge_txt.replace('"__PYTHON__"', json.dumps(sys.executable or ""))
     (out_dir / "hypnoremix_bridge.js").write_text(bridge_txt, encoding="utf-8")
     shutil.copy2(ASSETS_DIR / "hypnoremix_server.py", out_dir / "hypnoremix_server.py")
     shutil.copy2(ASSETS_DIR / "hypnoremix_dsp.py", out_dir / "hypnoremix_dsp.py")
@@ -1367,6 +1456,8 @@ def main(argv=None):
         od = build(out, a.template, port=a.port)
     except (FileNotFoundError, ValueError) as e:
         sys.exit(str(e))
+    if not a.out:
+        retire_legacy_folder(max_fx_dir)
     print(
         f"wrote {od / AMXD_NAME}\n"
         f"      {od / JS_NAME}\n"

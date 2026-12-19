@@ -163,6 +163,18 @@ Four additional Max for Live Audio Effects integrate HypnoMix directly into Able
 - **HypnoRemix** (`hypnomix remixerdevice`): 19-control remix strip, autonomous critic ratchet, HypnoMaster export, and 64-pad micro-sample slicer.
 - **HypnoMix Snapshot A-B** (`hypnomix abdevice`): standalone A/B/C/D whole-set mix snapshots with loudness-matched trim.
 
+### HypnoRemix in plain words
+
+- **Generate** adds new tracks named `[HypnoRemix] ...` and never touches your own clips. The first time you press Generate or Ratchet, HypnoRemix saves your mix (levels, pans, mutes). **Restore Mix** puts every track back to that saved mix, even if you have moved or deleted tracks since, and the next change saves a fresh copy.
+- **Ratchet** listens to a short capture, then nudges levels. Across all its passes a track never moves more than 3 dB from the saved mix, and pad or reverb moves only touch HypnoRemix's own tracks. If a vocal group and its tracks inside both match, only the group moves. Plain "Lead Guitar" or "Lead Synth" tracks are not treated as vocals.
+- **Capture first**: play the song while it captures. A silent capture is refused ("Capture was silent - play the song while capturing") instead of adding quiet stems.
+- **Master** captures the whole song (the loop region if looping is on), then runs HypnoMaster and shows the measured loudness and true peak. If HypnoMaster is not available it says "Quick master" and the file is named `..._QuickMaster`. The WAV and MP3 share one version number, nothing in `~/Desktop/HypnoMix/Ableton_Live_M4L/` is ever overwritten, and the MP3 is reported only if it really exists.
+- **Tuning** is gentle by default: 35 percent, only notes more than 20 cents off, never more than 25 cents of shift.
+- **Release Gate**: the report says how many checks really ran. Without the full Release Gate it says "2 basic checks passed - full Release Gate not installed".
+- **No Python?** The device tries its own Python, then `python3` on your PATH, and shows "Bridge: Offline - Python not found" instead of crashing Max.
+- **Old device name**: installing or updating HypnoRemix moves a leftover `HypnoMix Remixer` folder (if it holds only HypnoMix's own files) into `~/.hypnomix/backups/`, so you do not see two devices.
+- The fader mapping (0 dB = 0.85, about 0.025 per dB from -18 dB up to +6 dB) has not yet been checked in a real Live set.
+
 ## Limits (to verify on your machine)
 
 - HypnoMix's list of tested versions is Live 11 and Live 12 (the checks on real sets so far were in Live 12). A set saved by a newer major version of Live is read with one warning line, and the tools that write a new set refuse it unless forced (`HYPNOMIX_FORCE_LIVE_VERSION=1`, or `--force-live-version` on a command that has it).
