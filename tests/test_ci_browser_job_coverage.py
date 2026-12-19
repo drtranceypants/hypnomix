@@ -53,5 +53,31 @@ class BrowserJobCoverage(unittest.TestCase):
             self.assertTrue(why.strip(), name)
 
 
+class MissingBrowserFailsInTheJob(unittest.TestCase):
+    """tests/_browserjob.py: a missing Playwright is a skip on a laptop and a failure in the CI browser job."""
+
+    def run_one(self, required):
+        from unittest import mock
+        from tests import _browserjob as BJ
+        with mock.patch.object(BJ, "REQUIRED", required):
+            @BJ.needs_browser(False, "no browser here")
+            class T(unittest.TestCase):
+                def test_x(self):
+                    pass
+            r = unittest.TestResult()
+            unittest.defaultTestLoader.loadTestsFromTestCase(T).run(r)
+        return r
+
+    def test_a_laptop_skips(self):
+        r = self.run_one(False)
+        self.assertEqual((len(r.skipped), len(r.errors), len(r.failures)), (1, 0, 0))
+
+    def test_the_ci_browser_job_fails(self):
+        r = self.run_one(True)
+        self.assertEqual(len(r.skipped), 0)
+        self.assertTrue(r.errors or r.failures)
+        self.assertIn("HX_BROWSER_JOB=1", str(r.errors + r.failures))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,7 @@ import wave
 from pathlib import Path
 
 from tests import _isolate
+from tests._browserjob import needs_browser, skip_or_fail
 
 ROOT = Path(os.environ.get("HYPNOMIX_ROOT") or os.environ.get("HYPNOMIX_QA_ROOT") or Path(__file__).resolve().parents[1]).resolve()
 
@@ -862,7 +863,7 @@ class TestDawFullBrowserE2EQa(unittest.TestCase):
     def test_full_browser_multi_viewport_geometry_popovers_and_features(self) -> None:
         runner_cmd = self._resolve_playwright_runner()
         if runner_cmd is None:
-            self.skipTest(
+            skip_or_fail(
                 "SKIPPED: Playwright/Chrome not installed in this environment "
                 "(install playwright or set HYPNOMIX_REQUIRE_LIVE_QA=1)"
             )

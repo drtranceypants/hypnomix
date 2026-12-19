@@ -6,6 +6,7 @@ import json
 import unittest
 
 from tests.test_daw_shortcuts import JS_DIR, _DOM_HARNESS, _run_node
+from tests._browserjob import needs_browser, skip_or_fail
 
 
 def _harness() -> str:
@@ -355,7 +356,7 @@ console.log(JSON.stringify({ flTopId, ranFl, switchedEmu, trackTopId, ranTrack, 
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
-            self.skipTest("playwright not installed")
+            skip_or_fail("Playwright is not installed")
         import functools
         import http.server
         import socketserver

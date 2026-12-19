@@ -23,6 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tests.test_browser_chaos_and_perf_v170 import HAVE_PW, INIT, SET_THEME_JS, sync_playwright   # noqa: E402
+from tests._browserjob import needs_browser, skip_or_fail
 
 SR = 44100
 SHOTS = os.environ.get("HX_SHOTS", "")
@@ -49,7 +50,7 @@ def sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-@unittest.skipUnless(HAVE_PW, "Playwright is not installed")
+@needs_browser(HAVE_PW, "Playwright is not installed")
 class TuneAlignBrowser(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -67,7 +68,7 @@ class TuneAlignBrowser(unittest.TestCase):
         if cls.browser is None:
             cls.pw.stop()
             cls.srv.close()
-            raise unittest.SkipTest("no Chromium could start")
+            skip_or_fail("no Chromium could start")
         cls.wav = cls.srv.root / "user" / "Lead Vocal.wav"
         make_clip(cls.wav)
 

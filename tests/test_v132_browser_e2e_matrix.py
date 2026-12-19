@@ -40,6 +40,7 @@ import wave
 from pathlib import Path
 
 from tests import _isolate
+from tests._browserjob import needs_browser, skip_or_fail
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -1202,7 +1203,7 @@ class TestV132LiveBrowserE2EMatrix(unittest.TestCase):
             except ImportError:
                 uv = shutil.which("uv")
                 if not uv:
-                    self.skipTest("neither playwright nor uv is available")
+                    skip_or_fail("neither Playwright nor uv is available")
                 cmd = [uv, "run", "--no-project", "--with", "playwright", "python", str(driver_path), str(APP_HTTP_PORT), real_user]
 
             run = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=180)

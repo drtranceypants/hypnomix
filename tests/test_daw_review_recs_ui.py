@@ -11,6 +11,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from tests._browserjob import needs_browser, skip_or_fail
 
 DAW = Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw"
 JS = DAW / "js" / "review_recs.js"
@@ -217,7 +218,7 @@ def _playwright_available():
         return False
 
 
-@unittest.skipUnless(_playwright_available(), "needs Playwright and Chrome")
+@needs_browser(_playwright_available(), "Playwright and Chrome are needed")
 class Geometry(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -9,6 +9,7 @@ import socketserver
 import threading
 import unittest
 from pathlib import Path
+from tests._browserjob import needs_browser, skip_or_fail
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
@@ -48,7 +49,7 @@ def _available() -> bool:
         return False
 
 
-@unittest.skipUnless(_available(), "Playwright not installed")
+@needs_browser(_available(), "Playwright is not installed")
 class FxChainsAndFirstPartyBrowser(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
