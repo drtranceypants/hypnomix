@@ -291,7 +291,7 @@ def true_peak_db(y, sr):
         y2 = np.nan_to_num(y2, nan=0.0, posinf=0.0, neginf=0.0)
     if not len(y2) or not np.any(y2):
         return -120.0
-    top = float(np.max(np.abs(y2)))
+    top = float(max(y2.max(), -y2.min()))                  # the sample peak, without a whole |y| copy in memory
     if sr >= 176400:                                       # already oversampled
         return float(dsp.db(top))
     # Blocks are measured loudest first, and a block whose samples (with their context) times the filter's largest
@@ -304,7 +304,8 @@ def true_peak_db(y, sr):
     for a in range(0, n, block):
         b = min(n, a + block)
         lo, hi = max(0, a - ctx), min(n, b + ctx)
-        wins.append((float(np.max(np.abs(y2[lo:hi]))), a, b, lo, hi))
+        seg = y2[lo:hi]
+        wins.append((float(max(seg.max(), -seg.min())), a, b, lo, hi))
     wins.sort(key=lambda w: -w[0])
     for wmax, a, b, lo, hi in wins:
         if wmax * gain <= top:
