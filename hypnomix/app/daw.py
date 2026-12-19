@@ -2292,7 +2292,8 @@ def reveal_path(path_str=None):
         p.mkdir(parents=True, exist_ok=True)
     try:
         if sys.platform == "darwin":
-            cmd = ["open", "-R", str(p)] if p.is_file() else ["open", str(p)]
+            # a bundle folder (X.app, X.component) would be launched by a plain `open`: Reveal only ever shows it
+            cmd = ["open", "-R", str(p)] if (p.is_file() or p.suffix) else ["open", str(p)]
             subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         elif sys.platform == "win32" or os.name == "nt":
             if p.is_file():
