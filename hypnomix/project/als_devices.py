@@ -1284,12 +1284,15 @@ def _is_mx_reverb(d, track_name=""):
     if _is_convolution_reverb(d):
         return True
     # Name words only: the file's own name and the UserName, never its folders (a "Big Hall" under
-    # ".../Compositions/" or "Seagate Backup" is still a reverb). Whole words, so "Comp 2" matches, "Compositions" no.
-    stem = re.split(r"[\\/]", patch)[-1].rsplit(".", 1)[0]
-    names = f"{stem} {user}"
-    if (re.search(r"\b(doubler|chorus|flanger|phaser|vibrato|pitch|tuner|comp|compressor|limit|limiter|gate"
-                  r"|saturat\w*|distort\w*)\b", names)
-            and not re.search(r"reverb|\b(hall|plate|room|spring|verb)\b", names)):
+    # ".../Compositions/" or "Seagate Backup" is still a reverb). Original case is kept so camelCase splits
+    # ("MultiComp" -> "multi comp"); non-reverb words match as word starts ("Gated", "Compression", "PitchLoop89").
+    raw_patch = _v(d, ".//PatchSlot//Path", "") or _v(d, ".//PatchSlot//RelativePath", "") or ""
+    raw_stem = re.split(r"[\\/]", raw_patch)[-1].rsplit(".", 1)[0]
+    names = f"{raw_stem} {_v(d, './UserName', '') or ''}"
+    names = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", names)
+    names = re.sub(r"[_\-]+", " ", names).lower()
+    if (re.search(r"\b(doubler|chorus|flang|phaser|vibrato|pitch|tuner|comp(?!osit)|limit|gate|saturat|distort)", names)
+            and not re.search(r"reverb|\bverb", names)):
         return False
     params = _mx_params(d)
     if "reverb" in patch or "reverb" in user:

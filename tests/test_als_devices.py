@@ -758,11 +758,19 @@ class ExpandedStockCarriers(unittest.TestCase):
                   f'<PatchSlot><Value><PatchRef><Path Value="{path}"/></PatchRef></Value></PatchSlot>'
                   f'<ParameterList>{params}</ParameterList></MxDeviceAudioEffect>')
 
+    _REVERBISH = "".join(f'<P{i}><Name Value="{n}"/><Manual Value="{v}"/></P{i}>'
+                         for i, (n, v) in enumerate((("Predelay", 5), ("Decay", 2), ("Dry/Wet", 50))))
+
     def test_mx_reverb_name_check_ignores_folder_names(self):
         for path in ("/Volumes/Seagate Backup/Big Hall Reverb.amxd", "/Users/x/Compositions/Big Hall Reverb.amxd"):
             self.assertTrue(AD._is_mx_reverb(self._mx_named("", path), "Vox"), path)
         # a compressor-named device is still rejected, even in a reverb-ish folder
         self.assertFalse(AD._is_mx_reverb(self._mx_named("", "/Reverbs/Vocal Comp 2.amxd"), "Vox"))
+        for nm in ("Gated Delay", "PitchLoop89", "pitch_drop", "MultiComp", "Compression", "Limiting Amp",
+                   "PitchShifter", "Room Tone Gate", "Spring Compressor", "Plate Saturator", "Hall Limiter"):
+            self.assertFalse(AD._is_mx_reverb(self._mx_named(nm, f"/x/{nm}.amxd", self._REVERBISH), "Vox Reverb"), nm)
+        for nm in ("Big Verb", "VerbSuite", "Spring Reverb Comp", "Big Hall Reverb"):
+            self.assertTrue(AD._is_mx_reverb(self._mx_named(nm, f"/x/{nm}.amxd", self._REVERBISH), "Vox"), nm)
         # a pitch-word name that is also plainly a plate reverb stays a reverb
         self.assertTrue(AD._is_mx_reverb(self._mx_named("Plate Reverb (pitch dark)", "/x/Plate.amxd"), "Vox"))
 
