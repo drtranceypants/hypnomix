@@ -45,6 +45,8 @@ class FakeStudio:
                 [("Ratio", 1, 20), ("Threshold", -60, 0), ("Attack", 0.1, 100), ("Release", 1, 2000), ("Ceiling", -12, 0),
                  ("True Peak", 0, 1), ("Frequency", 4000, 10000), ("Range", 0, 24), ("High Pass", 0, 1),
                  ("High Pass Frequency", 10, 20000)])])
+        elif name == "session_list_snapshots":
+            out = dict(snapshots=[dict(file=self.session, current=True)], dirty=False)
         elif name == "plugin_remove":
             self.plugins[a["id"]].pop(a["pluginIndex"])
         elif name == "plugin_reorder":
@@ -696,6 +698,18 @@ class UndoChecksWhatItRemoves(Base):
 
     def test_an_engine_without_the_tool_is_not_a_deleted_track(self):
         self._kept(self._undo_with_the_bass_track_deleted(error="Method not found"))
+
+    def test_when_the_engine_does_not_say_which_snapshot_is_open_the_record_is_kept(self):
+        apply_ = self.apply_with_a_user_plug_in
+
+        def apply_then_break():
+            apply_()
+            self.eng.fail.add("session_list_snapshots")
+        self.apply_with_a_user_plug_in = apply_then_break
+        try:
+            self._kept(self._undo_with_the_bass_track_deleted())
+        finally:
+            self.eng.fail.discard("session_list_snapshots")
 
     def test_a_track_the_engine_still_lists_is_not_deleted(self):
         self._kept(self._undo_with_the_bass_track_deleted(listed=True))

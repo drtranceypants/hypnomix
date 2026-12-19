@@ -289,7 +289,7 @@ class TestDawWindowsPlatformHardening(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             app = Path(td) / "Some Tool.app"
             app.mkdir()
-            plain = Path(td) / "Sessions"
+            plain = Path(td) / "My Song v2.1"                                  # a dot in a plain folder's name
             plain.mkdir()
             captured = []
             with mock.patch.object(sys, "platform", "darwin"), \

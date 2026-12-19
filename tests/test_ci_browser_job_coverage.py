@@ -16,7 +16,7 @@ WORKFLOW = REPO / ".github" / "workflows" / "tests.yml"
 KNOWN_NOT_IN_CI = {
 }
 
-DRIVES_BROWSER = ("sync_playwright", "playwright.sync_api", "_chaos.HAVE_PW")
+DRIVES_BROWSER = ("sync_playwright", "playwright.sync_api", "_chaos.HAVE_PW", "HAVE_PW", "test_browser_chaos_and_perf_v170")
 
 
 def job_files():

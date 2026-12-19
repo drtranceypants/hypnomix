@@ -678,10 +678,7 @@ def apply(srv, body):
         snap = True
     except RuntimeError:
         snap = False
-    try:                                    # the session Apply worked on: Undo trusts "track not found" only there
-        on = str(DR.open_session(engine)[0])
-    except Exception:
-        on = ""
+    on = _engine_open_file(DR, engine)      # the session Apply worked on: Undo trusts "track not found" only there
     tracks = (DR._tool(engine, "tracks_list", {"includeHidden": False}) or {}).get("tracks") or []
     twins = ab_twins(source)
     try:
@@ -801,11 +798,26 @@ def _checked_index(DR, engine, op):
     return GONE
 
 
+def _engine_open_file(DR, engine):
+    """The snapshot file the engine says is open now, or "" when it does not say (no fallback to the file the engine
+    was started on: after a snapshot switch that one is stale)."""
+    try:
+        snaps = DR._tool(engine, "session_list_snapshots") or {}
+        cur = next((x for x in snaps.get("snapshots", []) if isinstance(x, dict) and x.get("current")), None)
+        f = cur.get("file") if cur else ""
+        return str(f) if isinstance(f, str) and f else ""
+    except Exception:
+        return ""
+
+
 def _track_is_gone(DR, engine, d, a, tid):
     """True only when the session open now is the one Apply worked on AND the engine's full track list has no such id."""
     from hypnomix.core import atomic
     try:
-        cur = Path(DR.open_session(engine)[0]).resolve()
+        now = _engine_open_file(DR, engine)
+        if not now:
+            return False
+        cur = Path(now).resolve()
         rec = a.get("session") if isinstance(a, dict) else ""
         if isinstance(rec, str) and rec:
             if Path(rec).resolve() != cur:

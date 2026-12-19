@@ -1297,6 +1297,9 @@ def _is_mx_reverb(d, track_name=""):
     named = re.search(r"reverb|\bverb", names)
     if other and not named:
         return False
+    # "Gated Reverb", "Pitch Shimmer Reverb": the reverb word comes last, so it names the device. "Reverb Comp",
+    # "Reverb Gate": the other word names it, and only its controls can make it a reverb.
+    other = other if (other and named and other.start() > named.start()) else None
     params = _mx_params(d)
     if named and not other:                         # its own name says reverb (never a folder's)
         return True

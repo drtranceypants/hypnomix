@@ -2293,7 +2293,8 @@ def reveal_path(path_str=None):
     try:
         if sys.platform == "darwin":
             # a bundle folder (X.app, X.component) would be launched by a plain `open`: Reveal only ever shows it
-            cmd = ["open", "-R", str(p)] if (p.is_file() or p.suffix) else ["open", str(p)]
+            bundle = p.suffix.lower() in {".app", ".component", ".vst", ".vst3", ".clap", ".lv2", ".bundle", ".plugin"}
+            cmd = ["open", "-R", str(p)] if (p.is_file() or bundle) else ["open", str(p)]
             subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         elif sys.platform == "win32" or os.name == "nt":
             if p.is_file():
