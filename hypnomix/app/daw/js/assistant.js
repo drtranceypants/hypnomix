@@ -2510,7 +2510,7 @@
      disclosure, what undo can do for it, and the real outcome once answered (approved and done, failed, cancelled...). */
   function realCard(it) {
     const live = R.pending && R.pending.id === it.id, daw = it.what === 'daw', hear = it.what === 'listen', scan = it.what === 'scan', budget = it.what === 'budget', measure = it.what === 'measure';
-    const cls = live ? '' : it.answer === 'ran' ? '.done' : it.answer === 'failed' ? '.failed' : '.cancelled';
+    const cls = live ? '' : it.answer === 'ran' ? '.done' : (it.answer === 'failed' || it.answer === 'partial') ? '.failed' : '.cancelled';
     const el = h('div.card' + cls);
     it._seen = it._seen || Date.now();
     const title = daw ? (it.title || it.tool) : scan ? (it.title || 'Save the session and scan it') : budget ? (it.title || 'This message has used a lot: keep going?') : measure ? (it.title || 'Measure the mix') : hear ? 'Listen to the song' : 'Run a HypnoMix command';
@@ -2536,6 +2536,7 @@
     } else {
       const said = it.answer === 'sending' ? 'Approved · sending it to the engine…'
         : it.answer === 'ran' ? (daw ? 'Approved · applied in the engine' + (it.now ? ' · reads back: ' + it.now : '') : budget ? 'You said keep going' : scan ? 'Approved · saved and scanned' : measure ? 'Measured · ' + (it.now || '') : 'Done')
+        : it.answer === 'partial' ? 'Approved, but only some steps worked: ' + (it.error || 'a step failed') + ' · the steps that worked stay (Undo this turn takes them back)'
         : it.answer === 'failed' ? 'Approved, but the engine said: ' + (it.error || 'it failed') + (/may or may not/.test(it.error || '') ? '' : ' · nothing changed')
         : it.answer === 'declined' ? (budget ? 'Stopped' : 'Cancelled · nothing changed')
         : it.answer === 'expired' ? 'Expired unanswered · nothing changed' : 'Not waiting any more';

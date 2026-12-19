@@ -740,7 +740,7 @@ UNDO_NOTES = {
     "session_save": ("none", "Writes the session file with what is open now; it is not an undo step."),
     "session_quick_snapshot": ("none", "Writes a new snapshot file next to the session; delete it to take it back."),
     "session_export_mix": ("none", "Writes a new audio file; delete the file to take it back. The session itself does not change."),
-    "session_import_audio": ("none", "The regions it adds are one undo step, but new tracks stay: the engine does not undo track creation."),
+    "session_import_audio": ("step", "The regions it adds are one undo step, but new tracks stay: the engine does not undo track creation."),
     "tracks_add": ("none", "The engine does not undo track creation; a new track is removed with its own card."),
     "buses_add": ("none", "The engine does not undo track creation; a new bus is removed with its own card."),
     "session_undo": ("none", "Undoes the engine's own last step; Redo puts it back."),
@@ -844,7 +844,15 @@ def undo_info(tool):
         return "step", UNDO_TEXT["step"]
     if tool in PLAYBACK:
         return "play", UNDO_TEXT["play"]
+    if not is_known_tool(tool):
+        return "none", UNDO_TEXT["none"]        # a tool this app has never heard of: nothing says it can be taken back
     return "back", UNDO_TEXT["back"]
+
+
+def is_known_tool(tool):
+    """True if the app's catalogue describes this tool (a card, an undo note, a read, playback or an internal one)."""
+    return tool in TITLES or tool in READ_ONLY or tool in UNDO_STEP or tool in UNDO_NOTES \
+        or tool in PLAYBACK or tool in NEVER_OFFERED
 
 
 def _steps(a):

@@ -241,10 +241,10 @@ class AudialUpgradesAndSecurityTests(unittest.TestCase):
 
             res = chat.undo_last_turn()
             self.assertFalse(res["ok"])
-            self.assertEqual(res["status"], "partial")
-            self.assertEqual(res["undone_count"], 1)
+            self.assertEqual(res["status"], "failed")
+            self.assertEqual(res["undone_count"], 0)            # newest first: the save cannot be undone, so it stops there
             self.assertFalse(chat.last_turn_view()["undone"])
-            self.assertEqual(calls, ["track_set_fader_position"])
+            self.assertEqual(calls, [])
 
             # Hand-edit guard still refuses
             with chat.LOCK:

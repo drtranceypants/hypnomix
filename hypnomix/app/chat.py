@@ -139,6 +139,14 @@ AUTONOMY_MODES = (
      "detail": "Applies DAW edits without asking and records every change for one-click Undo this turn."},
 )
 AUTONOMY_IDS = {m["id"] for m in AUTONOMY_MODES}
+# Discard unsaved work, replace the audio device, or move the undo history: always asked about in "ask before deleting"
+# mode, whatever the catalogue says. (Importing audio is an undo step, but it also adds tracks that stay: asked too.)
+_ALWAYS_ASK_DAW_TOOLS = frozenset({
+    "session_open", "session_new", "session_load_snapshot", "remix_paste_track", "audio_set_device",
+    "session_undo", "session_redo", "session_import_audio",
+})
+
+
 def _build_destructive_daw_tools():
     from hypnomix.app import daw_assist as DA
     pat = re.compile(r"(?:delete|remove|clear|export|save|consolidate|freeze)")
@@ -156,6 +164,8 @@ DESTRUCTIVE_STUDIO_ACTIONS = frozenset({
     "remix_version_create", "remix_version_switch",
     "review_apply_iterative", "review_apply_live", "review_undo_live",
     "plugin_add_hypno_chain", "align_midi_to_audio",
+    "session_open", "session_new", "session_load_snapshot", "remix_paste_track", "audio_set_device",
+    "session_undo", "session_redo",
 })
 
 
@@ -174,7 +184,10 @@ def should_ask_daw_approval(tool_name, mode=None):
         tn = str(tool_name or "")
         if tn.startswith("studio_control:"):
             return tn.split(":", 1)[1] in DESTRUCTIVE_STUDIO_ACTIONS
-        return tn in DESTRUCTIVE_DAW_TOOLS or bool(_DESTRUCTIVE_NAME_RE.search(tn))
+        if tn in DESTRUCTIVE_DAW_TOOLS or tn in _ALWAYS_ASK_DAW_TOOLS or _DESTRUCTIVE_NAME_RE.search(tn):
+            return True
+        from hypnomix.app import daw_assist as DA
+        return not DA.is_known_tool(tn)         # a tool the app does not know: ask rather than guess it is harmless
     return True
 
 
@@ -260,29 +273,44 @@ def undo_last_turn():
             }
     reverted = 0
     errors = []
+    stopped = ""
+    failed_reason = ""
     remaining = [ch for ch in changes if not ch.get("undone")]
+
+    def _call(name, arguments):
+        r = DW.ENGINE.call("tools/call", {"name": name, "arguments": dict(arguments)}, timeout=ENGINE_TIMEOUT) or {}
+        if isinstance(r, dict) and r.get("isError"):          # the engine answered, but with an error: nothing was reverted
+            txt = "\n".join(c.get("text", "") for c in (r.get("content") or []) if isinstance(c, dict)).strip()
+            raise RuntimeError(txt or f"{name} returned an error")
+
+    # Newest first, and stop at the first change that cannot be taken back: the engine's Undo only ever pops the newest
+    # step, so going past a change that stays would undo the wrong (older) thing.
     for ch in reversed(changes):
         if ch.get("undone"):
             continue
+        label = ch.get("title") or ch.get("tool")
         uc = ch.get("undo_call")
         uk = ch.get("undo_kind")
         try:
             if isinstance(uc, dict) and uc.get("tool"):
                 uargs = uc.get("arguments") if uc.get("arguments") is not None else (uc.get("args") or {})
-                DW.ENGINE.call("tools/call", {"name": uc["tool"], "arguments": dict(uargs)},
-                               timeout=ENGINE_TIMEOUT)
-                ch["undone"] = True
-                reverted += 1
+                _call(uc["tool"], uargs)
             elif uk in ("step", "engine"):
-                DW.ENGINE.call("tools/call", {"name": "session_undo", "arguments": {}}, timeout=ENGINE_TIMEOUT)
-                ch["undone"] = True
-                reverted += 1
+                _call("session_undo", {})
             elif uk == "back":
-                errors.append(f"{ch.get('title') or ch.get('tool')}: missing inverse undo parameters")
+                errors.append(f"{label}: missing inverse undo parameters")
+                stopped = str(ch.get("tool") or label)
+                break
             else:
-                errors.append(f"{ch.get('title') or ch.get('tool')}: cannot be undone automatically ({uk or 'none'})")
+                errors.append(f"{label}: it can't be undone automatically ({uk or 'none'})")
+                stopped = str(ch.get("tool") or label)
+                break
+            ch["undone"] = True
+            reverted += 1
         except Exception as e:
-            errors.append(f"{ch.get('title') or ch.get('tool')}: {e}")
+            failed_reason = f"{label}: {e}"
+            errors.append(failed_reason)
+            break
     all_undone = all(bool(c.get("undone")) for c in changes)
     ok = bool(not errors and all_undone and reverted == len(remaining))
     with LOCK:
@@ -295,7 +323,14 @@ def undo_last_turn():
         return {"ok": True, "undone_count": reverted, "errors": [], "last_turn": last_turn_view()}
     status = "partial" if reverted > 0 else "failed"
     err_detail = "; ".join(errors[:3]) if errors else "some changes could not be reverted"
-    err_msg = f"Undo {status}: reverted {reverted} of {len(changes)} change{'s' if len(changes) != 1 else ''} ({err_detail})."
+    if failed_reason:
+        err_msg = (f"{reverted} change{'s' if reverted != 1 else ''} reverted, 1 failed: {failed_reason}. "
+                   "Nothing older was touched; use Edit > Undo in the session for the rest.")
+    elif stopped:
+        err_msg = (f"Undid {reverted} change{'s' if reverted != 1 else ''}; stopped at {stopped}: it can't be undone "
+                   "automatically — use Edit > Undo in the session.")
+    else:
+        err_msg = f"Undo {status}: reverted {reverted} of {len(changes)} change{'s' if len(changes) != 1 else ''} ({err_detail})."
     say("note", err_msg)
     _save()
     return {
@@ -1470,6 +1505,10 @@ def _tool(name, inp):
             elif act == "run_batch":
                 steps_in = parsed.get("steps") or parsed.get("calls") or []
                 step_tools = [str(s.get("tool") or s.get("name") or "").strip() for s in steps_in if isinstance(s, dict)]
+                if step_tools:                    # every step is named on the card; only the arguments text is cut short
+                    desc = (f"HypnoDAW control: run_batch, {len(step_tools)} step{'s' if len(step_tools) != 1 else ''}: "
+                            + ", ".join(f"{i}. {t or '?'}" for i, t in enumerate(step_tools, 1)) + " — "
+                            + json.dumps(parsed, ensure_ascii=False)[:240])
                 ask_needed = any(should_ask_daw_approval(st) for st in step_tools) if step_tools else True
                 undo_kind, undo_text = "none", "Runs multiple steps; reversible steps are recorded for Turn Undo."
                 undo_flag = any(DA.undo_info(st)[0] != "none" for st in step_tools)
@@ -1515,7 +1554,19 @@ def _tool(name, inp):
         try:
             res = DAT.execute(act, exec_params, srv=S)
             if pid:
-                _set_item(pid, answer="ran")
+                if isinstance(res, dict) and res.get("ok") is False:
+                    why = res.get("error") or res.get("errors")
+                    if not why and isinstance(res.get("results"), list):
+                        bad = [f"{r.get('tool')}: {r.get('error')}" for r in res["results"]
+                               if isinstance(r, dict) and r.get("ok") is False]
+                        why = "; ".join(bad[:3])
+                    why = str(why or "it did not work")
+                    if act == "run_batch" and (res.get("completed") or 0) > 0:
+                        _set_item(pid, answer="partial", error=why)
+                    else:
+                        _set_item(pid, answer="failed", error=why)
+                else:
+                    _set_item(pid, answer="ran")
                 if isinstance(res, dict) and isinstance(res.get("undo_entries"), list):
                     for ue in res["undo_entries"]:
                         record_turn_change(

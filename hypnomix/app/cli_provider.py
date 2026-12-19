@@ -253,16 +253,19 @@ def is_auth_error(text: str) -> bool:
 def build_argv(cli_id: str, executable: str, prompt: str, system_prompt: str = "") -> list[str]:
     """Build an explicit argv list (never a shell string) for the chosen CLI."""
     if cli_id == "claude":
-        argv = [executable, "-p", prompt]
+        # -p is a plain switch; the prompt is positional, so "--" keeps a prompt that starts with "-" from being read as
+        # an option. No built-in tools and no MCP servers: the child only writes text, it never touches the computer.
+        argv = [executable, "-p", "--tools", "", "--strict-mcp-config"]
         if system_prompt:
             argv.extend(["--system-prompt", system_prompt])
+        argv.extend(["--", prompt])
         return argv
     if cli_id == "codex":
         full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
-        return [executable, "exec", full]
+        return [executable, "exec", "--skip-git-repo-check", "--", full]
     if cli_id == "gemini":
         full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
-        return [executable, "-p", full]
+        return [executable, f"--prompt={full}"]      # one element: a leading "-" in the text cannot be read as a flag
     if cli_id == "agy":
         full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
         return [executable, "--disable-slash-commands", "--output-format", "text", "-p", full]
@@ -357,7 +360,7 @@ def _stdin_invocation(
 ) -> tuple[list[str], str | None, Path | None]:
     """The same request with the prompt on stdin (and Claude's system prompt in a private temporary file)."""
     if cli_id == "claude":
-        new_argv = [exe, "-p"]
+        new_argv = [exe, "-p", "--tools", "", "--strict-mcp-config"]
         tmp_path: Path | None = None
         if system_prompt:
             fd, name = tempfile.mkstemp(prefix="hx-sys-", suffix=".txt")
@@ -368,7 +371,7 @@ def _stdin_invocation(
         return new_argv, prompt, tmp_path
     full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
     if cli_id == "codex":
-        return [exe, "exec", "-"], full, None
+        return [exe, "exec", "--skip-git-repo-check", "-"], full, None
     if cli_id == "agy":
         return [exe, "--disable-slash-commands", "--output-format", "text", "-p", "-"], full, None
     if cli_id == "opencode":

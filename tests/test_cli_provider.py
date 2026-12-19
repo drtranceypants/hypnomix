@@ -84,15 +84,15 @@ class TestCLIDetection(unittest.TestCase):
     def test_build_argv_uses_explicit_list(self):
         self.assertEqual(
             CP.build_argv("claude", "/bin/claude", "hello", "sys"),
-            ["/bin/claude", "-p", "hello", "--system-prompt", "sys"],
+            ["/bin/claude", "-p", "--tools", "", "--strict-mcp-config", "--system-prompt", "sys", "--", "hello"],
         )
         self.assertEqual(
             CP.build_argv("codex", "/bin/codex", "hello", "sys"),
-            ["/bin/codex", "exec", "sys\n\nhello"],
+            ["/bin/codex", "exec", "--skip-git-repo-check", "--", "sys\n\nhello"],
         )
         self.assertEqual(
             CP.build_argv("gemini", "/bin/gemini", "hello", ""),
-            ["/bin/gemini", "-p", "hello"],
+            ["/bin/gemini", "--prompt=hello"],
         )
         self.assertEqual(
             CP.build_argv("agy", "/bin/agy", "hello", "sys"),
