@@ -1368,8 +1368,10 @@ def master_and_export(set_info: dict[str, Any], capture_wav: str, config: dict[s
 
 AUDIO_EXTENSIONS = (".wav", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".ogg")
 MAX_INPUT_AUDIO_SECONDS = 900.0
-_PATH_FIELDS = ("capture_wav", "captured_audio_path", "vocal_path", "guide_path", "reference_path")
-_CAPTURE_FIELDS = ("capture_wav", "captured_audio_path")   # a capture not made yet gets the friendly "capture first" note
+_PATH_FIELDS = ("capture_wav", "captured_audio_path", "vocal_path", "guide_path", "reference_path",
+                "vocal_stem_path", "backing_stem_path")
+# a capture not made yet gets the friendly "capture first" note; a missing gate stem is just left out, as before
+_MISSING_OK_FIELDS = ("capture_wav", "captured_audio_path", "vocal_stem_path", "backing_stem_path")
 
 
 def _resolve_audio_input(value: Any, field: str, missing_ok: bool = False) -> str:
@@ -1387,6 +1389,7 @@ def _resolve_audio_input(value: Any, field: str, missing_ok: bool = False) -> st
         return str(p)
     if not p.is_file():
         raise PayloadValidationError(f"{field}: audio file not found", status=400)
+    _check_audio_duration(p)   # every input, not only the capture: nothing over 15 minutes is read
     return str(p)
 
 
@@ -1408,7 +1411,7 @@ def _sanitize_body_paths(container: dict[str, Any]) -> None:
     """Resolve and check every input audio path in a request body (or its config) in place."""
     for key in _PATH_FIELDS:
         if container.get(key) not in (None, ""):
-            container[key] = _resolve_audio_input(container[key], key, missing_ok=key in _CAPTURE_FIELDS)
+            container[key] = _resolve_audio_input(container[key], key, missing_ok=key in _MISSING_OK_FIELDS)
     stems = container.get("source_stems")
     if isinstance(stems, dict):
         for k, v in list(stems.items()):

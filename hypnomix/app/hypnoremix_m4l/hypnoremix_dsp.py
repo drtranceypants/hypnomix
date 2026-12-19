@@ -354,24 +354,49 @@ def _atomic_write_text(dst: Path, text: str) -> None:
         raise
 
 
+_STALE_TMP_RE = re.compile(r"^\.tmp-[A-Za-z0-9_]{6,}\.(?:wav|json)$")
+
+
 @contextmanager
 def _kit_dir_lock(kit_dir: Path):
     """A file lock on `<kit_dir>/.kit.lock`, the same one the app's 64-pad kit builder takes, so the two never
     replace pads in one folder at the same time."""
-    fh = None
-    try:
-        import fcntl
-        fh = open(kit_dir / ".kit.lock", "a+")
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-    except (ImportError, OSError):
-        if fh is not None:
-            fh.close()
-        fh = None
+    fd = _open_kit_lock(kit_dir)
     try:
         yield
     finally:
-        if fh is not None:
-            fh.close()
+        if fd is not None:
+            os.close(fd)   # closing releases the lock
+
+
+def _open_kit_lock(kit_dir: Path):
+    """Open and lock `<kit_dir>/.kit.lock` without following a link planted there (a link is removed and the lock
+    made fresh). Returns the descriptor, or None when locking isn't possible here."""
+    try:
+        import errno
+        import fcntl
+    except ImportError:
+        return None
+    path = kit_dir / ".kit.lock"
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    for _attempt in (1, 2):
+        try:
+            fd = os.open(str(path), flags, 0o644)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP and path.is_symlink():
+                try:
+                    path.unlink()
+                except OSError:
+                    return None
+                continue
+            return None
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError:
+            os.close(fd)
+            return None
+        return fd
+    return None
 
 
 def _previous_kit_pad_names(kit_json: Path) -> list[str]:
@@ -393,6 +418,12 @@ def _previous_kit_pad_names(kit_json: Path) -> list[str]:
 def _replace_mirror_pads(mirror_dir: Path, sources: list[Path], kit_json_text_for) -> list[Path]:
     """Copy every new pad into mirror_dir under a temp name first; only when all are there remove the pads the old
     kit.json listed and rename the new ones over, then write kit.json. A failed copy leaves the old kit as it was."""
+    for f in mirror_dir.iterdir():   # temp files an earlier export left after a hard stop (we hold the folder's lock)
+        if _STALE_TMP_RE.match(f.name) and (f.is_symlink() or f.is_file()):
+            try:
+                f.unlink()
+            except OSError:
+                pass
     staged = []
     try:
         for src_f in sources:
@@ -421,10 +452,19 @@ def _replace_mirror_pads(mirror_dir: Path, sources: list[Path], kit_json_text_fo
                 old.unlink()
         except OSError:
             pass
-    for tmp, dst_f in staged:
-        os.replace(tmp, dst_f)
     dests = [d for _, d in staged]
-    _atomic_write_text(mirror_dir / "kit.json", kit_json_text_for(dests))
+    try:
+        for tmp, dst_f in staged:
+            os.replace(tmp, dst_f)
+        _atomic_write_text(mirror_dir / "kit.json", kit_json_text_for(dests))
+    except BaseException:
+        for tmp, _ in staged:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+        raise
     return dests
 
 

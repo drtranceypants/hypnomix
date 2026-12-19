@@ -17,7 +17,7 @@ _ALLOWED_AUDIO_EXTS = frozenset({".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg
 _SLICE_WAV_RE = re.compile(r"^\d{2}_.*\.wav$")
 _MAX_SOURCE_SEC = 900.0   # longer sources are skipped (15 minutes)
 _KIT_LOCK = threading.Lock()
-_STALE_TMP_RE = re.compile(r"^\.(?:\d{2}_.*\.wav|kit\.json)\.[0-9a-f]{8}\.tmp$")
+_STALE_TMP_RE = re.compile(r"^\.(?:(?:\d{2}_.*\.wav|kit\.json)\.[0-9a-f]{8}\.tmp|tmp-[A-Za-z0-9_]{6,}\.(?:wav|json))$")   # ours, and HypnoRemix's helper's
 
 REMIXER_GENRES = (
     {"id": "organic_indie", "label": "Organic Indie Folk", "default_bpm": 96},
@@ -184,20 +184,42 @@ def _remove_previous_pads(kit_dir, kit_json_path, keep=()):
 def _kit_lock(kit_dir):
     """One kit build at a time per folder: a thread lock here plus a file lock other processes can see."""
     with _KIT_LOCK:
-        fh = None
-        try:
-            import fcntl
-            fh = open(kit_dir / ".kit.lock", "a+")
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-        except (ImportError, OSError):
-            if fh is not None:
-                fh.close()
-            fh = None
+        fd = _open_kit_lock(kit_dir)
         try:
             yield
         finally:
-            if fh is not None:
-                fh.close()   # closing releases the lock
+            if fd is not None:
+                os.close(fd)   # closing releases the lock
+
+
+def _open_kit_lock(kit_dir):
+    """Open and lock `<kit_dir>/.kit.lock` without following a link planted there (a link is removed and the lock
+    made fresh). Returns the descriptor, or None when locking isn't possible here. HypnoRemix's helper takes the same lock."""
+    try:
+        import errno
+        import fcntl
+    except ImportError:
+        return None
+    path = kit_dir / ".kit.lock"
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    for _attempt in (1, 2):
+        try:
+            fd = os.open(str(path), flags, 0o644)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP and path.is_symlink():
+                try:
+                    path.unlink()
+                except OSError:
+                    return None
+                continue
+            return None
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError:
+            os.close(fd)
+            return None
+        return fd
+    return None
 
 
 def _sweep_stale_tmp(kit_dir):

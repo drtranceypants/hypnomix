@@ -303,6 +303,56 @@ class HardenedServer(Isolated):
         self.assertFalse(res["ok"])
         self.assertIn("Capture WAV missing", res["error"])
 
+    def test_gate_stem_paths_are_checked_and_long_inputs_refused(self):
+        text = self.tmp / "notes.txt"
+        text.write_text("x")
+        with self.assertRaises(srv.PayloadValidationError):
+            srv._sanitize_body_paths({"vocal_stem_path": str(text)})
+        with self.assertRaises(srv.PayloadValidationError):
+            srv._sanitize_body_paths({"backing_stem_path": str(self.tmp)})
+        body = {"vocal_stem_path": str(self.tmp / "not_there.wav")}
+        srv._sanitize_body_paths(body)   # a missing gate stem is simply left out later, as before
+        vocal = write_tone(self.tmp / "vocal.wav", 2.0)
+        with mock.patch.object(srv, "MAX_INPUT_AUDIO_SECONDS", 1.0):
+            for key in ("vocal_path", "guide_path", "vocal_stem_path"):
+                with self.assertRaises(srv.PayloadValidationError):
+                    srv._sanitize_body_paths({key: str(vocal)})
+            with self.assertRaises(srv.PayloadValidationError):
+                srv._sanitize_body_paths({"vocal_clips": [{"path": str(vocal)}]})
+
+    def test_mirror_sweeps_old_temp_files_and_a_failed_rename_leaves_none(self):
+        mirror = self.tmp / "shared"
+        mirror.mkdir()
+        stale = mirror / ".tmp-ab12cd34.wav"
+        stale.write_bytes(b"x")
+        mine = mirror / ".tmp-notes.txt"
+        mine.write_bytes(b"keep")
+        srv.dsp.export_64pad_sampler_kit(self._host(), 48000, 120.0, 110.0, self.tmp / "k1", style="House", fast_mode=True, mirror_dir=mirror)
+        self.assertFalse(stale.exists())
+        self.assertTrue(mine.exists())
+        real = os.replace
+        calls = {"n": 0}
+
+        def flaky(a, b, *k, **kw):
+            if Path(str(b)).parent == mirror:
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise OSError(5, "I/O error")
+            return real(a, b, *k, **kw)
+
+        with mock.patch.object(srv.dsp.os, "replace", flaky), self.assertRaises(OSError):
+            srv.dsp.export_64pad_sampler_kit(self._host(), 48000, 128.0, 98.0, self.tmp / "k2", style="House", fast_mode=True, mirror_dir=mirror)
+        self.assertEqual([f.name for f in mirror.iterdir() if f.name.startswith(".tmp-") and f.suffix == ".wav"], [])
+
+    def test_a_link_planted_at_the_kit_lock_is_not_followed(self):
+        mirror = self.tmp / "shared"
+        mirror.mkdir()
+        target = self.tmp / "created_elsewhere.lock"
+        (mirror / ".kit.lock").symlink_to(target)
+        srv.dsp.export_64pad_sampler_kit(self._host(), 48000, 120.0, 110.0, self.tmp / "k", style="House", fast_mode=True, mirror_dir=mirror)
+        self.assertFalse(target.exists())
+        self.assertFalse((mirror / ".kit.lock").is_symlink())
+
     def test_a_directory_equal_to_the_allowed_root_is_rejected(self):
         root = self.tmp / "kits"
         root.mkdir()

@@ -929,6 +929,21 @@ class M4LSecurityAndAutonomyRegressionTests(unittest.TestCase):
                 self.assertFalse(stale.exists())
                 self.assertTrue(mine.exists())
 
+    def test_r14_kit_lock_link_is_not_followed_and_helper_temps_are_swept(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, home_dir, src = self._kit_env(td)
+            with mock.patch.object(HP, "HOME", home_dir):
+                kit = home_dir / "ableton_kits" / "k"
+                kit.mkdir()
+                target = root / "created_elsewhere.lock"
+                (kit / ".kit.lock").symlink_to(target)
+                helper_tmp = kit / ".tmp-ab12cd34.wav"
+                helper_tmp.write_bytes(b"x")
+                MRU.build_64pad_kit({"audio_paths": [str(src)], "out_dir": str(kit), "bars": 4})
+                self.assertFalse(target.exists())
+                self.assertFalse((kit / ".kit.lock").is_symlink())
+                self.assertFalse(helper_tmp.exists())
+
     def test_w12_take_preview_content_type_from_suffix(self):
         with tempfile.TemporaryDirectory() as td:
             home_dir = Path(td) / "home"
