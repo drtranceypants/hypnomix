@@ -29,7 +29,7 @@ Major vocal tuning & vocal group timing alignment quality upgrade, gentler defau
   - Added Remix Mode snapshot management, Sample Flip & Push 3 workflow improvements, Review Rounds/Intake upgrades, and native stereo `HypnoMix Delay` carry for Ableton Delay/Echo.
 
 ### Fixed
-- **Ableton Loop Brace & Session Range Focus on Import (`als2ardour.py`):** Preserved Ableton's arrangement Loop Brace as Ardour's `IsAutoLoop` range and focused `IsSessionRange` + `Song Start` on the active Loop Brace when a song starts after empty scratch bars, so opening and pressing Play immediately lands on the song.
+- **Ableton Loop Brace & Session Range Focus on Import (`als2ardour.py`):** Preserved Ableton's arrangement Loop Brace as HypnoDAW's `IsAutoLoop` range and focused `IsSessionRange` + `Song Start` on the active Loop Brace when a song starts after empty scratch bars, so opening and pressing Play immediately lands on the song.
 
 ## [2.0.8] - 2026-12-16
 

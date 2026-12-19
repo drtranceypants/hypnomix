@@ -1739,10 +1739,16 @@
   async function createLeanRemixSnapshot() {
     if (state.busy) return;
     const suggested = 'Remix_V' + Math.max(1, (state.snapshotVersions || []).length + 1);
-    const name = (typeof window !== 'undefined' && typeof window.prompt === 'function')
-      ? window.prompt('New remix version snapshot name (stays in same project folder):', suggested)
+    const name = (typeof HX.promptDialog === 'function')
+      ? await HX.promptDialog({
+          title: 'New Remix Version Snapshot',
+          label: 'New remix version snapshot name (stays in same project folder):',
+          value: suggested,
+          placeholder: suggested,
+          confirmLabel: 'Create Snapshot',
+        })
       : suggested;
-    if (!name || !String(name).trim()) return;
+    if (name == null || !String(name).trim()) return;
     state.busy = true;
     state.busyText = 'Creating lean remix version snapshot…';
     state.notice = '';

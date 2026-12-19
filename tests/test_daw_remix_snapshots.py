@@ -75,38 +75,38 @@ class _FakeEngine:
 class TestRemixSnapshotsAndClipboard(unittest.TestCase):
     def test_list_create_prune_and_switch_snapshots(self):
         with tempfile.TemporaryDirectory() as td:
-            folder = Path(td) / "Hollow"
+            folder = Path(td) / "SongDemo"
             folder.mkdir()
-            main_ardour = folder / "Hollow.ardour"
+            main_ardour = folder / "SongDemo.ardour"
             main_ardour.write_text("<Session><Routes><Route id='1'/><Route id='2'/></Routes></Session>", encoding="utf-8")
-            (folder / "Hollow.autosave.ardour").write_text("<Session/>", encoding="utf-8")
+            (folder / "SongDemo.autosave.ardour").write_text("<Session/>", encoding="utf-8")
 
             eng = _FakeEngine(main_ardour)
             listed = DRS.list_remix_versions(main_ardour, engine=eng)
             self.assertTrue(listed["ok"])
             self.assertEqual(len(listed["versions"]), 1)
-            self.assertEqual(listed["versions"][0]["name"], "Hollow")
+            self.assertEqual(listed["versions"][0]["name"], "SongDemo")
             self.assertEqual(listed["versions"][0]["track_count"], 2)
 
             created = DRS.create_remix_version(
                 eng,
-                "Hollow_V14_Lean",
+                "SongDemo_V14_Lean",
                 session_path=main_ardour,
                 switch_to=True,
                 prune_other_remix_tracks=True,
             )
             self.assertTrue(created["ok"])
             self.assertEqual(created["pruned_tracks"], 1)  # pruned "61 V5 Brass Pad", kept Lead & 64-Pad Sampler!
-            self.assertTrue((folder / "Hollow_V14_Lean.ardour").is_file())
+            self.assertTrue((folder / "SongDemo_V14_Lean.ardour").is_file())
 
-            switched = DRS.switch_remix_version(eng, "Hollow", session_path=eng.session)
+            switched = DRS.switch_remix_version(eng, "SongDemo", session_path=eng.session)
             self.assertTrue(switched["ok"])
-            self.assertEqual(switched["active"], "Hollow")
+            self.assertEqual(switched["active"], "SongDemo")
 
     def test_cross_version_clipboard_copy_and_paste_64pad_sampler(self):
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
-            main_ardour = td_path / "Hollow.ardour"
+            main_ardour = td_path / "SongDemo.ardour"
             main_ardour.write_text("<Session/>", encoding="utf-8")
             eng = _FakeEngine(main_ardour)
 
@@ -114,7 +114,7 @@ class TestRemixSnapshotsAndClipboard(unittest.TestCase):
                 eng,
                 kind="track",
                 track_id="30",
-                source_version="Hollow_V14",
+                source_version="SongDemo_V14",
                 base_dir=td_path,
             )
             self.assertTrue(copied["ok"])
