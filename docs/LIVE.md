@@ -172,6 +172,7 @@ Four additional Max for Live Audio Effects integrate HypnoMix directly into Able
 - **Tuning** is gentle by default: 35 percent, only notes more than 20 cents off, never more than 25 cents of shift.
 - **Release Gate**: the report says how many checks really ran. Without the full Release Gate it says "2 basic checks passed - full Release Gate not installed".
 - **No Python?** The device tries its own Python, then `python3` on your PATH, and shows "Bridge: Offline - Python not found" instead of crashing Max.
+- **Safety**: HypnoRemix's helper only answers requests from this Mac (the device itself). Web pages can't send it commands, and it only opens audio files (WAV, AIFF, FLAC, MP3, M4A, OGG) up to 15 minutes long. Running it for another computer (`--allow-remote`) needs a shared password in `HYPNOREMIX_TOKEN`. When it copies a 64-pad kit into your kits folder, the old pads are replaced only after every new pad has been copied.
 - **Old device name**: installing or updating HypnoRemix moves a leftover `HypnoMix Remixer` folder (if it holds only HypnoMix's own files) into `~/.hypnomix/backups/`, so you do not see two devices.
 - The fader mapping (0 dB = 0.85, about 0.025 per dB from -18 dB up to +6 dB) has not yet been checked in a real Live set.
 
