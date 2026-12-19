@@ -353,6 +353,17 @@ class HardenedServer(Isolated):
         self.assertFalse(target.exists())
         self.assertFalse((mirror / ".kit.lock").is_symlink())
 
+    def test_mirror_sweeps_the_apps_temps_but_never_without_the_lock(self):
+        mirror = self.tmp / "shared"
+        mirror.mkdir()
+        app_tmp = mirror / ".01_drums_clean.wav.0123abcd.tmp"
+        app_tmp.write_bytes(b"x")
+        with mock.patch.object(srv.dsp, "_open_kit_lock", lambda d: None):
+            srv.dsp.export_64pad_sampler_kit(self._host(), 48000, 120.0, 110.0, self.tmp / "k1", style="House", fast_mode=True, mirror_dir=mirror)
+        self.assertTrue(app_tmp.exists())   # no folder lock: another writer's staged file could be in flight
+        srv.dsp.export_64pad_sampler_kit(self._host(), 48000, 120.0, 110.0, self.tmp / "k2", style="House", fast_mode=True, mirror_dir=mirror)
+        self.assertFalse(app_tmp.exists())
+
     def test_a_directory_equal_to_the_allowed_root_is_rejected(self):
         root = self.tmp / "kits"
         root.mkdir()

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -354,19 +355,21 @@ def _atomic_write_text(dst: Path, text: str) -> None:
         raise
 
 
-_STALE_TMP_RE = re.compile(r"^\.tmp-[A-Za-z0-9_]{6,}\.(?:wav|json)$")
+_STALE_TMP_RE = re.compile(r"^\.(?:tmp-[A-Za-z0-9_]{6,}\.(?:wav|json)|(?:\d{2}_.*\.wav|kit\.json)\.[0-9a-f]{8}\.tmp)$")   # ours, and the app's 64-pad builder's
+_KIT_THREAD_LOCK = threading.Lock()
 
 
 @contextmanager
 def _kit_dir_lock(kit_dir: Path):
     """A file lock on `<kit_dir>/.kit.lock`, the same one the app's 64-pad kit builder takes, so the two never
     replace pads in one folder at the same time."""
-    fd = _open_kit_lock(kit_dir)
-    try:
-        yield
-    finally:
-        if fd is not None:
-            os.close(fd)   # closing releases the lock
+    with _KIT_THREAD_LOCK:
+        fd = _open_kit_lock(kit_dir)
+        try:
+            yield fd is not None   # True only when the folder lock is held (other processes are kept out)
+        finally:
+            if fd is not None:
+                os.close(fd)   # closing releases the lock
 
 
 def _open_kit_lock(kit_dir: Path):
@@ -415,10 +418,10 @@ def _previous_kit_pad_names(kit_json: Path) -> list[str]:
     return out
 
 
-def _replace_mirror_pads(mirror_dir: Path, sources: list[Path], kit_json_text_for) -> list[Path]:
+def _replace_mirror_pads(mirror_dir: Path, sources: list[Path], kit_json_text_for, sweep: bool = True) -> list[Path]:
     """Copy every new pad into mirror_dir under a temp name first; only when all are there remove the pads the old
     kit.json listed and rename the new ones over, then write kit.json. A failed copy leaves the old kit as it was."""
-    for f in mirror_dir.iterdir():   # temp files an earlier export left after a hard stop (we hold the folder's lock)
+    for f in (mirror_dir.iterdir() if sweep else ()):   # temps a hard stop left; only while we hold the folder lock
         if _STALE_TMP_RE.match(f.name) and (f.is_symlink() or f.is_file()):
             try:
                 f.unlink()
@@ -628,8 +631,8 @@ def export_64pad_sampler_kit(
                 m_zones.append(f"{dst_f}|{n}|{n}|{n}|0|127|0|0|0.0|{p['pan']:.3f}|0.0|0.0|1.0|0")
             return json.dumps(dict(kit_manifest, pads=m_pads, zones_text="\n".join(m_zones)), indent=2)
 
-        with _kit_dir_lock(mirror_dir):
-            _replace_mirror_pads(mirror_dir, [Path(p["wav_path"]) for p in pads], _mirror_manifest)
+        with _kit_dir_lock(mirror_dir) as locked:
+            _replace_mirror_pads(mirror_dir, [Path(p["wav_path"]) for p in pads], _mirror_manifest, sweep=locked)
         mirrored_path = str(mirror_dir)
 
     midi_clip = build_64pad_midi_groove(

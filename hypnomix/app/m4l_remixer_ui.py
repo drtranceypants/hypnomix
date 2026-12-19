@@ -186,7 +186,7 @@ def _kit_lock(kit_dir):
     with _KIT_LOCK:
         fd = _open_kit_lock(kit_dir)
         try:
-            yield
+            yield fd is not None   # True only when the folder lock is held (other processes are kept out)
         finally:
             if fd is not None:
                 os.close(fd)   # closing releases the lock
@@ -418,8 +418,9 @@ def build_64pad_kit(body):
         }
 
         kit_json_path = kit_dir / "kit.json"
-        with _kit_lock(kit_dir):
-            _sweep_stale_tmp(kit_dir)
+        with _kit_lock(kit_dir) as locked:
+            if locked:   # without the folder lock another writer's staged files could be in flight
+                _sweep_stale_tmp(kit_dir)
             _swap_in_kit(kit_dir, build_dir, [pad["file"] for pad in pads_out], json.dumps(kit_meta, indent=2))
 
     # Queue track + 64-pad groove clip directly into Ableton Live via the LiveAPI action queue
