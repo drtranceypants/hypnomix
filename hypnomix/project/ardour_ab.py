@@ -146,7 +146,7 @@ def add_ab_twins(original, fixed):
         for o_r, f_r in todo:
             name = f_r.get("name")
             a_name = name + SUFFIX
-            if a_name in existing:
+            if a_name in existing:                  # already twinned (a second Apply All): never a twin of a twin
                 continue
             a = copy.deepcopy(o_r)
             idmap = {}
@@ -211,6 +211,13 @@ def add_ab_twins(original, fixed):
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
+    # pairs from earlier Apply Alls travel with the snapshot: every "(A)" twin in it, whichever run made it
+    by_id = {r.get("id"): r for r in f_root.findall("./Routes/Route")}
+    pairs = []
+    for r in f_root.findall("./Routes/Route"):
+        b = by_id.get(r.get("hypnomix-ab-of")) if r.get("hypnomix-ab") == "A" else None
+        if b is not None:
+            pairs.append(dict(b_id=b.get("id"), b_name=b.get("name"), a_id=r.get("id"), a_name=r.get("name")))
     sc = pairs_path(fixed)
     if pairs:
         sc.write_text(json.dumps({"pairs": pairs}, indent=1), encoding="utf-8")

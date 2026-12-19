@@ -782,6 +782,7 @@ def _apply_all_iterative_locked(
     engine = DR._engine()
     if not engine.connected():
         raise RuntimeError("the engine is not running: start it and open a session first")
+    DR.ensure_pristine(srv, d)             # the original for A | B, before the rounds change (and save) anything
 
     max_rounds_raw = body.get("max_rounds")
     if max_rounds_raw is None:

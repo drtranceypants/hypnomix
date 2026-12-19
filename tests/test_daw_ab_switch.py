@@ -53,6 +53,64 @@ console.log(JSON.stringify({ shown: !btn.hidden }));
 """, "ab_switch.js"))
         self.assertFalse(out["shown"])
 
+    def test_load_on_a_detects_the_side_and_returning_restores_own_mutes(self):
+        out = run_node(self, node_harness(SETUP + r"""
+sess.tracks[0].mute = true; sess.tracks[1].mute = false;       // saved/reloaded while on A
+localStorage.setItem('hx.abSaved:' + sess.path, JSON.stringify({ b: { mute: true, solo: false } }));
+await HX.abSwitch.load();
+const r = { side: HX.abSwitch.state.side, label: btn.textContent };
+calls.length = 0;
+await HX.abSwitch.set('B');
+r.B = { b: sess.tracks[0].mute, a: sess.tracks[1].mute, stored: localStorage.getItem('hx.abSaved:' + sess.path) };
+console.log(JSON.stringify(r));
+""", "ab_switch.js"))
+        self.assertEqual(out["side"], "A")
+        self.assertEqual(out["label"], "A | B: A")
+        self.assertEqual(out["B"]["b"], True)          # the person's own mute came back from the saved memory
+        self.assertTrue(out["B"]["a"])
+        self.assertIsNone(out["B"]["stored"])
+
+    def test_pairs_resolve_by_id_and_a_lost_twin_never_leaves_b_muted(self):
+        out = run_node(self, node_harness(SETUP + r"""
+HX.api.get = async () => ({ pairs: [{ b_id: 'b', b_name: 'Vox', a_id: 'a', a_name: 'Vox (A)' }] });
+await HX.abSwitch.load();
+await HX.abSwitch.set('A');
+sess.tracks[1].name = 'renamed';                              // still found by id
+await HX.abSwitch.set('B');
+const r = { renamed: { b: sess.tracks[0].mute, a: sess.tracks[1].mute } };
+await HX.abSwitch.set('A');
+sess.tracks.splice(1, 1);                                     // the twin is deleted while on A
+await HX.abSwitch.set('B');
+r.deleted = { b: sess.tracks[0].mute, side: HX.abSwitch.state.side };
+console.log(JSON.stringify(r));
+""", "ab_switch.js"))
+        self.assertEqual(out["renamed"], dict(b=False, a=True))
+        self.assertEqual(out["deleted"], dict(b=False, side="B"))
+
+    def test_switches_run_one_after_another_and_say_so_when_not_connected(self):
+        out = run_node(self, node_harness(SETUP + r"""
+await HX.abSwitch.load();
+const toasts = []; HX.toast = (m) => toasts.push(m);
+let live = 0, maxLive = 0;
+HX.mcp.call = async (tool, args) => { live++; maxLive = Math.max(maxLive, live); await new Promise((r) => setTimeout(r, 5)); live--; return {}; };
+const p1 = HX.abSwitch.toggle(), p2 = HX.abSwitch.toggle();
+await Promise.all([p1, p2]);
+const r = { side: HX.abSwitch.state.side, maxPerSwitch: maxLive };
+HX.mcp.connected = false; toasts.length = 0;
+await HX.abSwitch.set('A');
+r.off = { side: HX.abSwitch.state.side, toasts: toasts.slice() };
+console.log(JSON.stringify(r));
+""", "ab_switch.js"))
+        self.assertEqual(out["side"], "B")              # A then straight back to B, in order
+        self.assertEqual(out["off"]["side"], "B")
+        self.assertEqual(len(out["off"]["toasts"]), 1)
+        self.assertIn("not connected", out["off"]["toasts"][0])
+
+    def test_repeat_guard_and_main_caveat_are_in_the_source(self):
+        js = (JS / "ab_switch.js").read_text(encoding="utf-8")
+        self.assertIn("e.repeat", js)
+        self.assertIn("Main (such as a limiter) stay on for both sides", js)
+
     def test_wiring(self):
         arr = (JS / "arrange.js").read_text(encoding="utf-8")
         self.assertIn("#abSwitchBtn", arr)

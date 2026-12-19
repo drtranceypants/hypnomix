@@ -936,7 +936,7 @@
         if (HX.setTrackRoleFilter) HX.setTrackRoleFilter('all');
         if (HX.setTrackFilter) HX.setTrackFilter('');
       }, { hidden: true, 'aria-label': 'Clear active track filter' }),
-      tool('#abSwitchBtn', 'A | B: B', 'A = your original mix, B = with the fixes. Switch any time, even while it plays. · ⌥⇧`', () => { if (HX.abSwitch) HX.abSwitch.toggle(); }, { hidden: true, 'aria-pressed': 'false', 'aria-label': 'Switch the whole song between your original mix (A) and the fixed mix (B)' }),
+      tool('#abSwitchBtn', 'A | B: B', 'A = your original mix, B = with the fixes. Switch any time, even while it plays. The plug-ins on Main (such as a limiter) stay on for both sides. · ⌥⇧`', () => { if (HX.abSwitch) HX.abSwitch.toggle(); }, { hidden: true, 'aria-pressed': 'false', 'aria-label': 'Switch the whole song between your original mix (A) and the fixed mix (B)' }),
       tool('#followBtn', 'Follow', 'Follow the playhead by pages while the song plays · key F (scrolling by hand pauses it until Follow or Play)', () => A.toggleFollow()));
     const cornerTools = h('div.arr-corner', null,
       tool('#addTrackBtn', '+ Track', 'Add an audio track, MIDI track, or bus · ⌥⌘N', () => openAddTrackMenu(), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }),

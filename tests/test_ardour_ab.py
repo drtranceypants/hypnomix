@@ -106,6 +106,42 @@ class Twins(unittest.TestCase):
         AB.add_ab_twins(self.orig, self.fixed)
         self.assertEqual(len(ET.parse(self.fixed).getroot().findall("./Routes/Route")), 3)
 
+    def test_second_apply_all_keeps_the_pairs_and_never_twins_a_twin(self):
+        second = Path(self.td.name) / "Song (HypnoMix) 2.ardour"
+        second.write_text(self.fixed.read_text(encoding="utf-8"), encoding="utf-8")   # the new snapshot copies the first
+        AB.pairs_path(second).unlink(missing_ok=True)
+        pairs = AB.add_ab_twins(self.fixed, second)
+        self.assertEqual([(p["b_name"], p["a_name"]) for p in pairs], [("Vox", "Vox (A)")])
+        names = [r.get("name") for r in ET.parse(second).getroot().findall("./Routes/Route")]
+        self.assertEqual(names.count("Vox (A)"), 1)
+        self.assertNotIn("Vox (A) (A)", names)
+        self.assertEqual(DR.ab_pairs(str(second))["pairs"], pairs)
+
+    def test_twins_come_from_the_pristine_copy_even_when_the_source_was_saved_live(self):
+        td = Path(self.td.name)
+        d = td / "scan"
+        d.mkdir()
+        src = td / "Live.ardour"
+        src.write_text(XML, encoding="utf-8")
+        pristine = d / "ab-original-1.ardour"
+        pristine.write_text(XML, encoding="utf-8")
+        out = td / "Live (HypnoMix).ardour"
+        root = ET.fromstring(XML)                                   # the live-fixed session, saved into the source...
+        root.find("./Routes/Route[@id='200']/Processor/Controllable").set("value", "0.8")
+        ET.ElementTree(root).write(src, encoding="UTF-8", xml_declaration=True)
+        out.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")   # ...and into the snapshot
+        from hypnomix.core import atomic
+        atomic.write_json(d / DR.PRISTINE_NOTE, {"source": str(src), "copy": str(pristine)})
+        self.assertEqual(AB.add_ab_twins(src, out), [])             # source vs snapshot: identical, no twins (the old bug)
+        class Srv:
+            JOB = {"log": []}
+        DR.ab_twin_step(Srv, src, out, d)[1]()
+        r = ET.parse(out).getroot()
+        a = next(x for x in r.findall("./Routes/Route") if x.get("name") == "Vox (A)")
+        self.assertEqual(a.find("Processor/Controllable").get("value"), "1.0")   # A is the original, not the fixed fader
+        self.assertEqual(len(DR.ab_pairs(str(out))["pairs"]), 1)
+        self.assertFalse(pristine.exists())
+
     def test_nothing_changed_means_no_twins_and_no_sidecar(self):
         same = Path(self.td.name) / "Same.ardour"
         same.write_text(XML, encoding="utf-8")

@@ -1073,13 +1073,68 @@ def evidence(srv, d, fid):
 
 
 # ---------------------------------------------------------------- routes
-def ab_twin_step(srv, source, out):
-    """A job step: add the A twins (the original tracks, muted) to the snapshot Apply All wrote, for the Arrange A | B switch."""
+PRISTINE_NOTE = "ab-original.json"
+
+
+def ensure_pristine(srv, d):
+    """Keep a copy of the session file as it is BEFORE the first live fix or plug-in add of this review, in the scan
+    folder (a unique name; the person's own files are never touched). Apply All's A | B twins are copied from it.
+    Taken once: later live fixes find it already there."""
+    import shutil
+    from hypnomix.core import atomic
+    try:
+        d = Path(d)
+        meta = atomic.load_json(d / "findings.json", {}, warn=False) or {}
+        source = Path(str(meta.get("set") or ""))
+        if source.suffix.lower() != ".ardour" or not source.is_file():
+            return None
+        note = atomic.load_json(d / PRISTINE_NOTE, {}, warn=False) or {}
+        if note.get("source") == str(source) and Path(str(note.get("copy") or "")).is_file():
+            return Path(note["copy"])
+        dst = d / f"ab-original-{time.time_ns()}.ardour"
+        shutil.copyfile(source, dst)
+        atomic.write_json(d / PRISTINE_NOTE, {"source": str(source), "copy": str(dst)})
+        return dst
+    except Exception:
+        return None
+
+
+def pristine_for(d, source):
+    """The saved pre-fix copy of `source` for this scan folder, or None."""
+    from hypnomix.core import atomic
+    try:
+        note = atomic.load_json(Path(d) / PRISTINE_NOTE, {}, warn=False) or {}
+        c = Path(str(note.get("copy") or ""))
+        if note.get("source") == str(source) and c.is_file():
+            return c
+    except Exception:
+        pass
+    return None
+
+
+def clear_pristine(d):
+    from hypnomix.core import atomic
+    try:
+        note = atomic.load_json(Path(d) / PRISTINE_NOTE, {}, warn=False) or {}
+        if note.get("copy"):
+            Path(str(note["copy"])).unlink(missing_ok=True)
+        (Path(d) / PRISTINE_NOTE).unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def ab_twin_step(srv, source, out, d=None):
+    """A job step: add the A twins (the original tracks, muted) to the snapshot Apply All wrote, for the Arrange A | B switch.
+    The original side is the pre-fix copy taken before the first live fix or plug-in add, when there is one: by now
+    `source` may have been saved with the live fixes in it."""
     def _go():
         from hypnomix.project import ardour_ab as AB
         if not Path(out).is_file():
             return
-        pairs = AB.add_ab_twins(source, out)
+        orig = (pristine_for(d, source) if d is not None else None) or source
+        pairs = AB.add_ab_twins(orig, out)
+        if d is not None:
+            clear_pristine(d)
         srv.JOB["log"].append(f"A/B: {len(pairs)} track(s) can be switched between your original and the fixed version in Arrange"
                               if pairs else "A/B: no track changed, so nothing to switch")
     return ("Adding the original tracks for A/B", _go, False)
@@ -1387,6 +1442,10 @@ def handle_post(srv, path, body):
                 if scan_mode is None and answers["scan_type"] in IN.SCAN_TYPES:
                     scan_mode = answers["scan_type"]
             r = start_scan(srv, body.get("save") is True, only=only, options=options, scan_mode=scan_mode, intake=intake)
+            try:                                         # a new scan is a new "original" for A | B
+                clear_pristine(scan_folder(srv, open_session()[0]))
+            except Exception:
+                pass
             if intake is not None:                       # remembered only once the scan has really started
                 IN.save(r["session"], intake["answers"], intake["simple"])
             return 200, r
@@ -1664,12 +1723,12 @@ def handle_post(srv, path, body):
                     steps = [("Writing a new snapshot", argv, not approved_live_ids)]
                     if approved_live_ids:
                         steps.append(("Finalizing snapshot", _ensure_snapshot_written, True))
-                    steps.append(ab_twin_step(srv, source, out))
+                    steps.append(ab_twin_step(srv, source, out, d))
                     srv.run_job("fix", f"Applying approved fixes: {source.name}", steps, d, [source.parent])
                     return 200, {"job": srv.JOB["id"], "out": str(out)}
 
                 srv.run_job("fix", f"Applying approved fixes: {source.name}",
-                            [("Writing a new snapshot", _write_live_snapshot, True), ab_twin_step(srv, source, out)], d, [source.parent])
+                            [("Writing a new snapshot", _write_live_snapshot, True), ab_twin_step(srv, source, out, d)], d, [source.parent])
                 return 200, {"job": srv.JOB["id"], "out": str(out)}
 
         if not include_tune_align or already_applied:
@@ -1708,7 +1767,7 @@ def handle_post(srv, path, body):
             argv = ["fix", str(d), "--approved", "--out", str(out)]
         if stale_ok:
             argv.append("--stale-ok")
-        srv.run_job("fix", f"Applying approved fixes: {source.name}", [("Writing a new snapshot", argv, True), ab_twin_step(srv, source, out)], d, [source.parent])
+        srv.run_job("fix", f"Applying approved fixes: {source.name}", [("Writing a new snapshot", argv, True), ab_twin_step(srv, source, out, d)], d, [source.parent])
         return 200, {"job": srv.JOB["id"], "out": str(out)}
     if path == "/api/dawreview/track_ab":
         from hypnomix.core import atomic as _at
@@ -2297,6 +2356,7 @@ def apply_live(srv, body):
     engine = _engine()
     if not engine.connected():
         raise RuntimeError("the engine is not running: start it and open a session first")
+    ensure_pristine(srv, d)                    # the original for A | B, before this fix changes (and saves) anything
 
     sinfo = _tool(engine, "session_get_info") or {}
     sr = int(sinfo.get("sampleRate") or 48000)

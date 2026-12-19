@@ -585,6 +585,7 @@ def apply(srv, body):
     engine = DR._engine()
     if not engine.connected():
         raise RuntimeError("the engine is not running: start it and open a session first")
+    DR.ensure_pristine(srv, d)             # the original for A | B, before plug-ins are added and saved
     data = atomic.load_json(d / "findings.json", {}, warn=False)
     source = data.get("set") if isinstance(data, dict) else ""
     source = source if isinstance(source, str) else ""

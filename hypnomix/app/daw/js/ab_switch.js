@@ -8,15 +8,34 @@
   'use strict';
 
   const HX = window.HX || (window.HX = {});
-  const TIP = 'A = your original mix, B = with the fixes. Switch any time, even while it plays. · ⌥⇧`';
+  const TIP = 'A = your original mix, B = with the fixes. Switch any time, even while it plays. The plug-ins on Main (such as a limiter) stay on for both sides. · ⌥⇧`';
   const st = { pairs: [], side: 'B', saved: {}, path: '' };
 
   const S = () => HX.S || (HX.store && HX.store.S) || {};
   const tracks = () => ((S().session && S().session.tracks) || []);
   const byName = (n) => tracks().find((t) => t && t.name === n);
+  const byId = (i) => (i == null || i === '' ? undefined : tracks().find((t) => t && String(t.id) === String(i)));
+  /* ids first (a rename keeps working), the name when the sidecar has no id or the id is gone */
+  const find = (id, name) => byId(id) || byName(name);
 
-  function resolved() {
-    return st.pairs.map((p) => ({ b: byName(p.b_name), a: byName(p.a_name), p })).filter((x) => x.a && x.b);
+  /* every pair whose fixed (B) track still exists; `a` is missing when its twin was renamed away or deleted */
+  function pairsWithB() {
+    return st.pairs.map((p) => ({ b: find(p.b_id, p.b_name), a: find(p.a_id, p.a_name), p })).filter((x) => x.b);
+  }
+  function resolved() { return pairsWithB().filter((x) => x.a); }
+  const storeKey = () => 'hx.abSaved:' + st.path;
+  function persist() {
+    try {
+      if (typeof localStorage === 'undefined' || !st.path) return;
+      if (st.side === 'A' && Object.keys(st.saved).length) localStorage.setItem(storeKey(), JSON.stringify(st.saved));
+      else localStorage.removeItem(storeKey());
+    } catch (e) { /* private mode: the memory just lasts until reload */ }
+  }
+  function recall() {
+    try {
+      const v = typeof localStorage !== 'undefined' && st.path ? localStorage.getItem(storeKey()) : null;
+      return v ? (JSON.parse(v) || {}) : {};
+    } catch (e) { return {}; }
   }
   const aIds = () => new Set(resolved().map((x) => x.a.id));
   const bIds = () => new Set(resolved().map((x) => x.b.id));
@@ -35,9 +54,10 @@
   };
 
   async function engine(tool, args) {
-    if (!HX.mcp || !HX.mcp.connected || !(HX.mcp.has ? HX.mcp.has(tool) : true)) return;
+    if (!ready() || !(HX.mcp.has ? HX.mcp.has(tool) : true)) return;
     await HX.mcp.call(tool, args, { quiet: true });
   }
+  function ready() { return !!(HX.mcp && HX.mcp.connected); }
 
   async function setMute(t, v) {
     t.mute = !!v;
@@ -57,36 +77,49 @@
     if (HX.mountMixer && S().ui && S().ui.view === 'mixer') HX.mountMixer();
   }
 
-  /* side: 'A' or 'B'. Resolves when the engine has the new mutes (they are all sent at once). */
-  async function set(side) {
+  /* side: 'A' or 'B'. Resolves when the engine has the new mutes (they are all sent at once). Calls run one after
+     another, so a held key or a double press never overlaps two switches. */
+  let chain = Promise.resolve();
+  function enqueue(fn) {
+    const run = chain.then(fn);
+    chain = run.catch(() => {});
+    return run;
+  }
+  async function doSet(side) {
     side = side === 'A' ? 'A' : 'B';
-    const pairs = resolved();
-    if (!pairs.length || side === st.side) return st.side;
+    const all = pairsWithB();
+    if (!all.length || side === st.side) return st.side;
+    if (!ready()) { if (HX.toast) HX.toast('A | B needs the audio engine, and it is not connected', 4000); return st.side; }
     const jobs = [];
     if (side === 'A') {
-      pairs.forEach(({ a, b }) => {
+      all.forEach(({ a, b }) => {
+        if (!a) return;                          /* no twin to listen to: leave this B track playing */
         st.saved[b.id] = { mute: !!b.mute, solo: !!b.solo };
         jobs.push(setMute(b, true));
         if (b.solo) { jobs.push(setSolo(b, false)); jobs.push(setSolo(a, true)); }
         jobs.push(setMute(a, false));
       });
     } else {
-      pairs.forEach(({ a, b }) => {
+      all.forEach(({ a, b }) => {
         const was = st.saved[b.id] || { mute: false, solo: false };
-        jobs.push(setMute(a, true));
-        if (a.solo) jobs.push(setSolo(a, false));
+        if (a) {
+          jobs.push(setMute(a, true));
+          if (a.solo) jobs.push(setSolo(a, false));
+        }
         if (was.solo) jobs.push(setSolo(b, true));
-        jobs.push(setMute(b, was.mute));
+        jobs.push(setMute(b, was.mute));         /* also when the twin is gone: B must never stay muted */
       });
       st.saved = {};
     }
     st.side = side;
+    persist();
     refresh();
     try { await Promise.all(jobs); } catch (e) { if (HX.toast) HX.toast('A | B: ' + (e && e.message ? e.message : e), 4000); }
     if (HX.toast) HX.toast(side === 'A' ? 'A: your original mix' : 'B: with the fixes', 1500);
     return st.side;
   }
-  const toggle = () => set(st.side === 'A' ? 'B' : 'A');
+  const set = (side) => enqueue(() => doSet(side));
+  const toggle = () => enqueue(() => doSet(st.side === 'A' ? 'B' : 'A'));
 
   function syncButton() {
     const b = HX.$ ? HX.$('#abSwitchBtn') : null;
@@ -109,10 +142,18 @@
         st.pairs = (r && Array.isArray(r.pairs)) ? r.pairs : [];
       } catch (e) { st.pairs = []; }
     }
-    /* a session that was saved on the A side opens on B: make sure every twin is muted */
-    const jobs = [];
-    resolved().forEach(({ a }) => { if (!a.mute) jobs.push(setMute(a, true)); });
-    if (jobs.length) { try { await Promise.all(jobs); } catch (e) { /* the button still works */ } }
+    /* which side is the session on? A twin playing while its fixed track is muted means A (it was saved or reloaded there) */
+    const both = resolved();
+    if (both.some(({ a, b }) => !a.mute && b.mute)) {
+      st.side = 'A';
+      st.saved = recall();
+    } else {
+      st.side = 'B';
+      persist();                                /* forget a stale memory */
+      const jobs = [];
+      both.forEach(({ a }) => { if (!a.mute) jobs.push(setMute(a, true)); });
+      if (jobs.length) { try { await Promise.all(jobs); } catch (e) { /* the button still works */ } }
+    }
     refresh();
   }
 
@@ -120,6 +161,7 @@
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('keydown', (e) => {
       if (!(e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'Backquote')) return;
+      if (e.repeat) { e.preventDefault(); return; }   /* a held key switches once */
       if (HX.modalOpen() || (HX.noEngineScreen && HX.noEngineScreen())) return;
       const t = e.target;
       if (t && (/^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || '') || t.isContentEditable)) return;
