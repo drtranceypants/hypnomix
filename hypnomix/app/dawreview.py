@@ -650,6 +650,8 @@ GROUP_TITLES = {
     ("mpe", "clip-start"): "MPE Expression",
     ("mpe", "glide"): "MPE Expression",
     ("effects", "bypassed"): "Bypassed Effects",
+    ("effects", "vocal-fast-release"): "Vocal Compressor Release",
+    ("effects", "blocklisted-plugin"): "Blocklisted Plug-ins",
     ("intent", "deliberate?"): "Automation & Mix Intent",
     ("sections", "repeat-level"): "Section Level Balance",
     ("measure", "loudness"): "Loudness & Headroom",

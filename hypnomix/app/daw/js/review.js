@@ -2270,6 +2270,27 @@
         fmtDelta('Dynamics', bm.crest_factor_db, am.crest_factor_db, ' dB'),
       ].filter(Boolean).join(' · ');
       const genreBit = it.genre ? ('Genre: ' + it.genre + (it.genre_auto_reason ? ' (auto-detected)' : '')) : '';
+      const honestHeadline = it.release_ready
+        ? (it.used_listener ? 'Listening Critic + Measured: Release-Ready' : 'Measured: Pass — no regressions')
+        : (it.summary || 'Multi-round review complete');
+      const headlineText = (it.summary && (it.summary.indexOf('Listening Critic + Measured:') === 0 || it.summary.indexOf('Measured: Pass') === 0))
+        ? it.summary
+        : (it.release_ready && it.summary ? (honestHeadline + ' — ' + it.summary.replace(/^Release-Ready\b\s*(?:after\s+\d+\s+listening\s+rounds?:?)?\s*/i, '')) : honestHeadline);
+      const scorecardList = Array.isArray(it.scorecard) ? it.scorecard : [];
+      const scorecardRow = scorecardList.length
+        ? h('div.rv-scorecard-pills', { style: { display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '4px' } },
+            ...scorecardList.map((sc) =>
+              h('span', {
+                style: {
+                  fontSize: '10.5px',
+                  padding: '2px 7px',
+                  borderRadius: '999px',
+                  border: '1px solid ' + (sc.ok ? 'rgba(63,185,80,0.45)' : 'rgba(248,81,73,0.55)'),
+                  background: sc.ok ? 'rgba(63,185,80,0.10)' : 'rgba(248,81,73,0.10)',
+                  color: sc.ok ? 'var(--tx)' : 'var(--bad, #f85149)',
+                },
+              }, sc.label + ': ' + sc.before + ' → ' + sc.after)))
+        : null;
       el.append(h('div.rv-confirm#rvIterativeBanner', {
         style: {
           borderColor: it.release_ready ? 'var(--ok, #3fb950)' : 'var(--accent, #58a6ff)',
@@ -2278,8 +2299,9 @@
         },
       },
         h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
-          h('strong', { style: { color: it.release_ready ? 'var(--ok, #3fb950)' : 'var(--tx)' } }, it.summary || 'Multi-round review complete'),
-          h('span', { style: { fontSize: '11px', color: 'var(--tx2)' } }, [genreBit, metricBits].filter(Boolean).join(' · '))),
+          h('strong', { style: { color: it.release_ready ? 'var(--ok, #3fb950)' : 'var(--tx)' } }, headlineText),
+          h('span', { style: { fontSize: '11px', color: 'var(--tx2)' } }, [genreBit, metricBits].filter(Boolean).join(' · ')),
+          scorecardRow),
         h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
           Object.keys(R.liveApplied || {}).length ? h('button.btn#rvUndoIterative', {
             type: 'button',

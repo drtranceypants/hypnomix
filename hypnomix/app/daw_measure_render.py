@@ -357,6 +357,32 @@ def _stereo_correlation_fast(y: np.ndarray, mean_ch: np.ndarray) -> float:
     return max(-1.0, min(1.0, corr))
 
 
+def _count_clicks_per_channel(y: np.ndarray, sr: int, ratio: float = 12.0, floor: float = 0.01) -> int:
+    """Fast per-channel 2nd-difference click/pop detector."""
+    from scipy.ndimage import uniform_filter1d
+
+    n_samples, n_ch = y.shape
+    if n_samples < 4 or sr <= 0:
+        return 0
+    win = max(1, int(0.01 * sr))
+    gap = max(1, int(0.005 * sr))
+    total_clicks = 0
+    for ch in range(n_ch):
+        col = np.asarray(y[:, ch], dtype=np.float64)
+        d2 = np.abs(np.diff(col, 2))
+        loc = d2 * d2
+        uniform_filter1d(loc, win, output=loc)
+        np.maximum(loc, 0.0, out=loc)
+        np.sqrt(loc, out=loc)
+        loc += 1e-6
+        np.divide(d2, loc, out=loc)
+        mask = (loc > ratio) & (d2 > floor)
+        hits = np.flatnonzero(mask)
+        if hits.size > 0:
+            total_clicks += 1 + int(np.sum(np.diff(hits) > gap))
+    return total_clicks
+
+
 def measure_audio_array(audio: Any, sr: int) -> dict[str, Any]:
     """Measure objective loudness, peak, phase, DC, and 32-band spectral metrics."""
     sr_int = _validate_sr(sr)
@@ -386,6 +412,7 @@ def measure_audio_array(audio: Any, sr: int) -> dict[str, Any]:
     dc_lin = float(np.max(np.abs(mean_ch)))
     dc_dbfs = float(dsp.db(dc_lin))
     spectrum = _spectral_balance_32(y, sr_int)
+    click_count = _count_clicks_per_channel(y, sr_int)
 
     return {
         "integrated_lufs": round(int_lufs, 3),
@@ -397,6 +424,7 @@ def measure_audio_array(audio: Any, sr: int) -> dict[str, Any]:
         "crest_factor_db": round(crest_db, 3),
         "stereo_correlation": round(corr, 4),
         "dc_offset_dbfs": round(dc_dbfs, 3),
+        "click_count": int(click_count),
         "duration_sec": round(n_samples / float(sr_int), 4),
         "sample_rate": sr_int,
         "channels": int(n_ch),

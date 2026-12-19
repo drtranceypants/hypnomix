@@ -309,7 +309,10 @@ def classify_finding_tier(finding: dict[str, Any]) -> str:
     return "musical"
 
 
-_CLAUSE_SPLIT_RE = re.compile(r"[.;!?\n\u2014\u2013,-]+|\b(?:but|though|however|yet|while)\b", re.I)
+_CLAUSE_SPLIT_RE = re.compile(
+    r"[.;!?\n\u2014\u2013,-]+|\b(?:but|though|however|yet|while|and\s+(?:still|very|too|quite))\b",
+    re.I,
+)
 _NEGATION_RE = re.compile(
     r"\b(?:not|no|no longer|never|without|zero|free of|free from|isn't|isnt|aren't|arent|"
     r"wasn't|wasnt|weren't|werent|don't|dont|doesn't|doesnt|didn't|didnt|neither|nor|"
@@ -337,9 +340,14 @@ def parse_listener_flags(listener_notes: str | None) -> list[str]:
         for p in phrases:
             pat = re.compile(r"(?<!\w)" + re.escape(p) + r"(?!\w)")
             for m in pat.finditer(txt):
-                prefix = txt[max(0, m.start() - 64):m.start()]
-                parts = _CLAUSE_SPLIT_RE.split(prefix)
-                local_clause = parts[-1] if parts else prefix
+                win_start = max(0, m.start() - 64)
+                rel_start = m.start() - win_start
+                window = txt[win_start : m.end()]
+                clause_offset = 0
+                for sp in _CLAUSE_SPLIT_RE.finditer(window):
+                    if sp.start() < rel_start:
+                        clause_offset = sp.end() if sp.end() <= rel_start else rel_start
+                local_clause = txt[win_start + clause_offset : m.start()]
                 if not _NEGATION_RE.search(local_clause):
                     matched_positive = True
                     break
@@ -385,6 +393,9 @@ def evaluate_round_metrics(
     corr_a = _f(after_m, "stereo_correlation", "phase_correlation")
     lufs_b = _f(before_m, "integrated_lufs", "lufs")
     lufs_a = _f(after_m, "integrated_lufs", "lufs")
+    clicks_b = _f(before_m, "click_count", "clicks")
+    clicks_a = _f(after_m, "click_count", "clicks")
+    used_listener = bool(str(listener_notes or "").strip())
 
     bands_b = band_energies_6(before_m)
     bands_a = band_energies_6(after_m)
@@ -396,6 +407,8 @@ def evaluate_round_metrics(
             "score": 0.0,
             "issue": "could_not_measure",
             "genre": genre_key,
+            "used_listener": used_listener,
+            "scorecard": [],
             "regressions": [{
                 "code": "could_not_measure",
                 "detail": "Could not measure audio metrics (missing LUFS or true peak)",
@@ -509,6 +522,19 @@ def evaluate_round_metrics(
             dial_back_categories.extend(["mixer", "eq"])
             score -= 10.0
 
+    # 5b. Per-channel click / pop regression gate
+    if clicks_a is not None and ((clicks_b is not None and clicks_a > clicks_b) or (clicks_b is None and clicks_a > 0)):
+        regressions.append({
+            "code": "clicks_introduced",
+            "detail": f"Click/pop count increased ({int(clicks_b or 0)} -> {int(clicks_a)})",
+            "severity": "high",
+        })
+        dial_back_categories.extend(["cleanup", "dynamics", "eq"])
+        score -= 20.0
+    elif clicks_a is not None and clicks_a == 0 and clicks_b is not None and clicks_b > 0:
+        improvements.append(f"Clicks resolved ({int(clicks_b)} -> 0)")
+        score += 4.0
+
     # 6. Multimodal listening agent flags (when configured)
     for flag in parse_listener_flags(listener_notes):
         if flag == "over_thinned":
@@ -546,11 +572,57 @@ def evaluate_round_metrics(
     else:
         verdict = "release_ready"
 
+    reg_codes = {r.get("code") for r in regressions}
+    scorecard = [
+        {
+            "label": "Loudness",
+            "before": f"{lufs_b:.1f} LUFS" if lufs_b is not None else "n/a",
+            "after": f"{lufs_a:.1f} LUFS" if lufs_a is not None else "n/a",
+            "ok": "level_collapse" not in reg_codes,
+        },
+        {
+            "label": "True Peak",
+            "before": f"{tp_b:+.1f} dBTP" if tp_b is not None else "n/a",
+            "after": f"{tp_a:+.1f} dBTP" if tp_a is not None else "n/a",
+            "ok": "true_peak_hot" not in reg_codes,
+        },
+        {
+            "label": "Dynamics",
+            "before": f"{crest_b:.1f} dB" if crest_b is not None else "n/a",
+            "after": f"{crest_a:.1f} dB" if crest_a is not None else "n/a",
+            "ok": "over_compressed" not in reg_codes,
+        },
+        {
+            "label": "Stereo Phase",
+            "before": f"{corr_b:+.2f}" if corr_b is not None else "n/a",
+            "after": f"{corr_a:+.2f}" if corr_a is not None else "n/a",
+            "ok": "phase_risk" not in reg_codes,
+        },
+        {
+            "label": "Tonal Balance",
+            "before": f"{bands_b['low_mid']:.0f} dB LM" if (bands_b and "low_mid" in bands_b) else "ok",
+            "after": (
+                f"{bands_a['low_mid']:.0f} dB LM"
+                if (bands_a and "low_mid" in bands_a)
+                else ("ok" if not ({"spectral_shift", "over_thinned", "harsh_presence"} & reg_codes) else "shifted")
+            ),
+            "ok": not bool({"spectral_shift", "over_thinned", "harsh_presence"} & reg_codes),
+        },
+        {
+            "label": "Clicks",
+            "before": str(int(clicks_b)) if clicks_b is not None else "n/a",
+            "after": str(int(clicks_a)) if clicks_a is not None else "n/a",
+            "ok": "clicks_introduced" not in reg_codes,
+        },
+    ]
+
     return {
         "verdict": verdict,
         "release_ready": verdict == "release_ready",
         "score": score,
         "genre": genre_key,
+        "used_listener": used_listener,
+        "scorecard": scorecard,
         "regressions": regressions,
         "improvements": improvements,
         "dial_back_categories": dial_back_categories,
@@ -566,10 +638,13 @@ def _compact_metrics(m: dict[str, Any]) -> dict[str, Any]:
     for k in (
         "integrated_lufs", "short_term_max_lufs", "true_peak_dbtp",
         "sample_peak_dbfs", "crest_factor_db", "stereo_correlation",
-        "dc_offset_dbfs", "duration_sec",
+        "dc_offset_dbfs", "click_count", "duration_sec",
     ):
         if k in src and src[k] is not None:
-            out[k] = round(float(src[k]), 2) if isinstance(src[k], (int, float)) else src[k]
+            if k == "click_count":
+                out[k] = int(src[k])
+            else:
+                out[k] = round(float(src[k]), 2) if isinstance(src[k], (int, float)) else src[k]
     bands = band_energies_6(src)
     if bands:
         out["bands_db"] = bands
@@ -939,9 +1014,18 @@ def _apply_all_iterative_locked(
     live_state = DR.load_live_applied(d)
     _, dec_now, _ = R.load(d)
 
-    status_word = "Release-Ready" if last_eval["release_ready"] else "Refined (review notes)"
+    used_listener = any(bool(str(r.get("listener_notes") or "").strip()) for r in rounds_log)
+    if last_eval["release_ready"]:
+        status_word = (
+            "Listening Critic + Measured: Release-Ready"
+            if used_listener
+            else "Measured: Pass — no regressions"
+        )
+    else:
+        status_word = "Refined (review notes)"
+    round_word = "listening round" if used_listener else "measured round"
     parts = [
-        f"{status_word} after {len(rounds_log)} listening round{'s' if len(rounds_log) != 1 else ''}: "
+        f"{status_word} after {len(rounds_log)} {round_word}{'s' if len(rounds_log) != 1 else ''}: "
         f"{len(all_applied)} fix{'es' if len(all_applied) != 1 else ''} kept",
     ]
     if dialed_back_ids:
@@ -955,6 +1039,8 @@ def _apply_all_iterative_locked(
         "ok": True,
         "dir": str(d),
         "release_ready": bool(last_eval["release_ready"]),
+        "used_listener": used_listener,
+        "scorecard": last_eval.get("scorecard") or [],
         "verdict": last_eval["verdict"],
         "score": last_eval["score"],
         "genre": last_eval["genre"],

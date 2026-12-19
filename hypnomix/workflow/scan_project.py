@@ -999,6 +999,131 @@ def g_vocals(p, R, od, a, role):
     return findings, notes
 
 
+_VOCAL_TRACK_RE = re.compile(r"\b(?:voc|vox|vocal|lead|harm|bgv|choir|sing)\b", re.I)
+
+
+def _find_blocklist_entries(blocklist_path=None):
+    """Read engine plugin_blocklist.txt -> {unique_id_lower: reason}."""
+    candidates = []
+    if blocklist_path is not None:
+        candidates.append(Path(blocklist_path))
+    env_bl = os.environ.get("HYPNOMIX_BLOCKLIST_PATH")
+    if env_bl:
+        candidates.append(Path(env_bl))
+    home = Path.home()
+    for base in (home / "Library" / "Preferences", home / ".config", home / "AppData" / "Local"):
+        if base.is_dir():
+            try:
+                for child in sorted(base.iterdir()):
+                    low = child.name.lower()
+                    if child.is_dir() and ("hypnomix" in low or "hypno" in low or "ardour" in low):
+                        candidates.append(child / "plugin_blocklist.txt")
+            except OSError:
+                pass
+    entries = {}
+    for bp in candidates:
+        if not bp.is_file():
+            continue
+        try:
+            for line in bp.read_text(encoding="utf-8", errors="replace").splitlines():
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                parts = s.split("\t", 1)
+                uid = parts[0].strip()
+                reason = parts[1].strip() if len(parts) > 1 else "Listed in engine plug-in blocklist"
+                if uid:
+                    entries[uid.lower()] = reason
+        except OSError:
+            continue
+    return entries
+
+
+def _extract_comp_params_for_warble(d):
+    """Return (threshold_db, ratio, release_ms, auto_release, is_ace, raw_ace_dict) or None."""
+    try:
+        from hypnomix.workflow import sidechain_project as SCP
+        if SCP.is_ace_comp(d):
+            c = SCP.ace_settings(d)
+            return c["threshold_db"], c["ratio"], c["release"], bool(c.get("auto_release")), True, c
+    except Exception:
+        pass
+    pm = {str(k).lower(): v for k, v in (getattr(d, "params", None) or {}).items() if isinstance(v, (int, float))}
+    if not pm:
+        return None
+    name_low = (getattr(d, "name", "") or "").lower()
+    uid_low = (getattr(d, "uid", "") or "").lower()
+    if "comp" not in name_low and "comp" not in uid_low and "dyn" not in name_low and not ("threshold" in pm and "ratio" in pm and "release" in pm):
+        return None
+    thr = next((float(pm[k]) for k in ("threshold", "threshold_db", "thresh") if k in pm), None)
+    rat = next((float(pm[k]) for k in ("ratio",) if k in pm), None)
+    rel = next((float(pm[k]) for k in ("release", "release_ms", "rel") if k in pm), None)
+    auto_rel = any(float(pm.get(k, 0.0)) > 0.5 for k in ("auto release", "auto_release", "autorelease"))
+    if thr is None or rat is None or rel is None:
+        return None
+    return thr, rat, rel, auto_rel, False, None
+
+
+def scan_vocal_warble_and_blocklist(p, *, role=None, blocklist_path=None):
+    """Lightweight post-import doctor checks for .ardour / DAW sessions:
+    (a) vocal compressors with release < 45 ms + threshold < -28 dB + ratio >= 3.2 (sustained-note tail warble),
+    (b) active processor URIs listed in the engine's plugin_blocklist.txt.
+    """
+    findings = []
+    bl_entries = _find_blocklist_entries(blocklist_path=blocklist_path)
+    role_map = role or {}
+    n_idx = 0
+    for t in getattr(p, "tracks", []) or ():
+        t_role = role_map.get(t.name, "")
+        is_vocal = (t_role in ("lead_vocal", "backing_vocal")) or bool(_VOCAL_TRACK_RE.search(t.name or ""))
+        for fx_ix, d in enumerate(getattr(t, "devices", []) or ()):
+            if not getattr(d, "on", True):
+                continue
+            uid = str(getattr(d, "uid", "") or "").strip()
+            if uid and uid.lower() in bl_entries:
+                n_idx += 1
+                reason = bl_entries[uid.lower()]
+                findings.append(_f(
+                    "fx-doc", n_idx, tool="effects", kind="blocklisted-plugin", severity="high",
+                    track=t.name, device=d.name, applies="manual",
+                    problem=f"Active processor '{d.name}' ({uid}) is in the engine's plugin_blocklist.txt ({reason})",
+                    fix="Bypass or remove this blocklisted plug-in (or clear it in Plug-in Settings) so playback never hangs or drops out.",
+                ))
+            if is_vocal:
+                cp = _extract_comp_params_for_warble(d)
+                if cp is not None:
+                    thr, rat, rel, auto_rel, is_ace, raw_ace = cp
+                    if not auto_rel and rel < 45.0 and thr < -28.0 and rat >= 3.2:
+                        n_idx += 1
+                        item = _f(
+                            "fx-doc", n_idx, tool="effects", kind="vocal-fast-release", severity="medium",
+                            track=t.name, device=d.name, applies="manual",
+                            problem=(
+                                f"'{d.name}' on vocal track '{t.name}' has an ultra-fast release ({rel:.0f} ms) "
+                                f"with deep threshold ({thr:.1f} dB, ratio {rat:.1f}:1), risking sustained-note tail warble"
+                            ),
+                            fix="Raise compressor release to 140 ms (smooth vocal release) to prevent sustained-note tail warble.",
+                            settings={"release": 140.0},
+                        )
+                        if is_ace and getattr(p, "daw", "") == "ardour" and getattr(t, "route_id", None) and getattr(d, "native", None) is not None:
+                            pid = d.native.get("id")
+                            if pid is not None:
+                                new_c = dict(raw_ace, release=140.0)
+                                item["applies"] = "set"
+                                item["edit"] = {
+                                    "op": "ace-comp",
+                                    "track": t.name,
+                                    "route_id": t.route_id,
+                                    "plugin_id": pid,
+                                    "fx": fx_ix,
+                                    "cur": raw_ace,
+                                    "settings": new_c,
+                                    "values": {"Release": 140.0},
+                                }
+                        findings.append(item)
+    return findings
+
+
 def g_effects(p, R, od, a):
     out, n = [], 0
     for t in p.tracks:
@@ -1025,6 +1150,7 @@ def g_effects(p, R, od, a):
                           problem=f"{len(lim)} limiters in a row ({', '.join(lim)}): each one flattens what the "
                                   "last left, and the second rarely adds anything but distortion",
                           fix="keep one limiter at the end of the chain; set its ceiling there"))
+    out += scan_vocal_warble_and_blocklist(p)
     notes = [f"effects: {sum(len(t.devices) for t in p.tracks)} plug-ins on {sum(1 for t in p.tracks if t.devices)} tracks"]
     # sidechain compression (ReaComp listening to a send): Live's `sidechain` simulation on the model
     try:

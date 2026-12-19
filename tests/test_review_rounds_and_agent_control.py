@@ -522,6 +522,140 @@ class ReviewRoundsCriticTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             DI.clean({"critic_rounds": 5})
 
+    def test_wave4a_clause_split_click_gate_honest_scorecard_and_auth_fix(self):
+        # 1. Compound clause split before "and still" / "and very" / "and too" / "and quite"
+        self.assertEqual(DRR.parse_listener_flags("no longer muddy and still harsh"), ["harsh_presence"])
+        self.assertEqual(DRR.parse_listener_flags("not muddy, and very harsh"), ["harsh_presence"])
+        self.assertEqual(DRR.parse_listener_flags("not muddy and too bright"), ["harsh_presence"])
+        self.assertEqual(DRR.parse_listener_flags("not muddy and quite squashed"), ["over_compressed"])
+        self.assertEqual(DRR.parse_listener_flags("no longer muddy and not harsh"), [])
+
+        # 2. allow_destructive from model args cannot bypass _approved=True
+        eng = _FakeEngine()
+        eng.state = "running"
+        with self.assertRaises(ValueError):
+            DAT.execute("engine_call_tool", {"tool": "session_save", "arguments": {}, "allow_destructive": True}, engine=eng)
+        ok_res = DAT.execute("engine_call_tool", {"tool": "session_save", "arguments": {}, "_approved": True}, engine=eng)
+        self.assertTrue(ok_res["ok"])
+
+        # 3. Per-channel click count in daw_measure_render & click regression gate in evaluate_round_metrics
+        from hypnomix.app import daw_measure_render as DMR
+        import numpy as np
+        sr = 48000
+        t = np.arange(sr, dtype=np.float64) / sr
+        clean = np.stack([0.2 * np.sin(2.0 * np.pi * 440.0 * t)] * 2, axis=1)
+        m_clean = DMR.measure_audio_array(clean, sr)
+        self.assertEqual(m_clean["click_count"], 0)
+        clicked = clean.copy()
+        clicked[sr // 2, 1] += 0.45  # single-channel click pop
+        m_click = DMR.measure_audio_array(clicked, sr)
+        self.assertGreaterEqual(m_click["click_count"], 1)
+
+        before_m = {
+            "ok": True,
+            "metrics": {
+                "integrated_lufs": -14.2, "true_peak_dbtp": -1.4, "crest_factor_db": 10.0,
+                "stereo_correlation": 0.72, "click_count": 0, "spectral_balance": _spec(),
+            },
+        }
+        after_click = {
+            "ok": True,
+            "metrics": {
+                "integrated_lufs": -14.0, "true_peak_dbtp": -1.3, "crest_factor_db": 9.8,
+                "stereo_correlation": 0.73, "click_count": 2, "spectral_balance": _spec(),
+            },
+        }
+        ev_click = DRR.evaluate_round_metrics(before_m, after_click)
+        self.assertFalse(ev_click["release_ready"])
+        self.assertFalse(ev_click["used_listener"])
+        self.assertTrue(any(r.get("code") == "clicks_introduced" for r in ev_click["regressions"]))
+        self.assertEqual(len(ev_click["scorecard"]), 6)
+        clicks_card = next(c for c in ev_click["scorecard"] if c["label"] == "Clicks")
+        self.assertFalse(clicks_card["ok"])
+
+        # 4. Honest summary banner: measured-only vs listening critic
+        with tempfile.TemporaryDirectory() as td:
+            scan_dir = Path(td) / "scan"
+            scan_dir.mkdir()
+            findings = [{"id": "eq-1", "track": "Guitar", "fix": {"action": "cut", "hz": 280, "db": -3.0}, "handling": "written"}]
+            after_clean = {
+                "ok": True,
+                "metrics": {
+                    "integrated_lufs": -14.0, "true_peak_dbtp": -1.3, "crest_factor_db": 9.8,
+                    "stereo_correlation": 0.73, "click_count": 0, "spectral_balance": _spec(),
+                },
+            }
+            fake_engine = mock.MagicMock()
+            fake_engine.connected.return_value = True
+            with (
+                mock.patch("hypnomix.app.dawreview._resolve_scan_dir", return_value=scan_dir),
+                mock.patch("hypnomix.app.dawreview._engine", return_value=fake_engine),
+                mock.patch("hypnomix.app.dawreview._tool", return_value={}),
+                mock.patch("hypnomix.app.dawreview.apply_live", return_value={"ok": True, "applied": [{"id": "eq-1", "strength": 80}], "skipped": [], "errors": []}),
+                mock.patch("hypnomix.workflow.review.load", return_value=({"findings": findings}, {}, None)),
+            ):
+                res_meas = DRR.apply_all_iterative(None, {"dir": str(scan_dir), "max_rounds": 3}, measure_fn=lambda _e, _s, _e2: after_clean)
+                self.assertTrue(res_meas["release_ready"])
+                self.assertFalse(res_meas["used_listener"])
+                self.assertTrue(res_meas["summary"].startswith("Measured: Pass — no regressions"))
+                self.assertEqual(len(res_meas["scorecard"]), 6)
+
+                res_crit = DRR.apply_all_iterative(
+                    None, {"dir": str(scan_dir), "max_rounds": 3},
+                    measure_fn=lambda _e, _s, _e2: after_clean,
+                    listener_fn=lambda _m, _r: "Clean and balanced.",
+                )
+                self.assertTrue(res_crit["release_ready"])
+                self.assertTrue(res_crit["used_listener"])
+                self.assertTrue(res_crit["summary"].startswith("Listening Critic + Measured: Release-Ready"))
+
+    def test_wave4a_post_import_vocal_warble_and_blocklist_doctor(self):
+        from types import SimpleNamespace
+        from hypnomix.workflow import scan_project as SP
+
+        with tempfile.TemporaryDirectory() as td:
+            bl_path = Path(td) / "plugin_blocklist.txt"
+            bl_path.write_text("aufx-BAD1-test\tHung audio thread past watchdog limit\n", encoding="utf-8")
+
+            fast_vox_comp = SimpleNamespace(
+                name="ACE Compressor",
+                uid="urn:ardour:a-comp",
+                on=True,
+                params={"Enable": 1.0, "Release": 18.0, "Threshold": -34.0, "Ratio": 4.5, "Auto Release": 0.0, "Mix": 100.0},
+                native={"id": "p1"},
+                sidechain=[],
+            )
+            ok_vox_comp = SimpleNamespace(
+                name="ACE Compressor",
+                uid="urn:ardour:a-comp",
+                on=True,
+                params={"Enable": 1.0, "Release": 140.0, "Threshold": -34.0, "Ratio": 4.5, "Auto Release": 0.0, "Mix": 100.0},
+                native={"id": "p2"},
+                sidechain=[],
+            )
+            blocked_fx = SimpleNamespace(
+                name="Bad Reverb",
+                uid="aufx-BAD1-test",
+                on=True,
+                params={},
+                native={"id": "p3"},
+                sidechain=[],
+            )
+            proj = SimpleNamespace(
+                daw="ardour",
+                tracks=[
+                    SimpleNamespace(name="Lead Vocal", route_id="r1", devices=[fast_vox_comp, blocked_fx]),
+                    SimpleNamespace(name="Harmony Vocal", route_id="r2", devices=[ok_vox_comp]),
+                ],
+            )
+            hits = SP.scan_vocal_warble_and_blocklist(proj, blocklist_path=bl_path)
+            kinds = {h["kind"] for h in hits}
+            self.assertEqual(kinds, {"vocal-fast-release", "blocklisted-plugin"})
+            warble = next(h for h in hits if h["kind"] == "vocal-fast-release")
+            self.assertEqual(warble["track"], "Lead Vocal")
+            self.assertIn("140 ms", warble["fix"])
+            self.assertEqual(warble["settings"]["release"], 140.0)
+
 
 if __name__ == "__main__":
     unittest.main()
