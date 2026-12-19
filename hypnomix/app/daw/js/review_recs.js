@@ -43,7 +43,7 @@
       const n = (r.added || []).length, k = (r.skipped || []).length;
       rec.applied = n > 0;
       ui.busy = '';
-      say(ctx, n ? 'Added ' + plural(n, 'plug-in') + (k ? ' (' + k + ' left out: ' + ((r.skipped[0] && r.skipped[0].reason) || '') + ')' : '') + (r.snapshot ? ', after saving a backup snapshot' : '')
+      say(ctx, n ? 'Added ' + plural(n, 'plug-in') + (k ? ' (' + k + ' left out: ' + ((r.skipped[0] && r.skipped[0].reason) || '') + ')' : '') + (r.snapshot ? ', after saving a backup snapshot' : '') + ((r.warnings || []).length ? '. ' + r.warnings[0].reason : '')
         : (k ? 'Nothing was added: ' + ((r.skipped[0] && r.skipped[0].reason) || '') : 'Nothing is ticked'));
     } catch (e) { ui.busy = ''; say(ctx, 'Could not add the plug-ins: ' + (e && e.message ? e.message : e)); }
   }

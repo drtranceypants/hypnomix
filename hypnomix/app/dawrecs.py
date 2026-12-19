@@ -62,7 +62,7 @@ NATIVE = {
                     covers=(), default_on=False),
     "meter": dict(id="hypnobalance", name="HypnoBalance", bundle="HypnoBalance", match=("hypnobalance",),
                   covers=(), default_on=True),
-    "master": dict(id="hypnomaster", name="HypnoMaster", bundle="HypnoMaster", match=("hypnomaster",),
+    "master": dict(id="hypnomaster", name="HypnoMaster", bundle="HypnoMaster", match=("hypnomaster", "com.hypnomix.master"),
                    covers=(), default_on=False),
     "eq8": dict(id="hypnomix-eq8", name="HypnoMix EQ Eight", bundle="urn:hypnomix:eq8", uid="urn:hypnomix:eq8",
                 match=("eq eight", "hypnomix eq8", "urn:hypnomix:eq8"), covers=("eq",), default_on=True),
@@ -171,6 +171,25 @@ def _device_has(devices, entry):
     return any(any(k in str(n).lower() for k in keys) for n in devices)
 
 
+# A limiter stage on Main: any limiter, or HypnoMaster (it ends in a limiter). Only one is ever wanted there.
+LIMITER_KEYS = ("limiter", "maximizer", "loudmax", "realimit", "hypnomaster", "com.hypnomix.master")
+METER_KEYS = ("meter", "hypnobalance", "analyzer", "analyser", "lufs", "span")
+
+
+def _is_limiter(name):
+    n = str(name).lower()
+    return any(k in n for k in LIMITER_KEYS)
+
+
+def _is_meter(name):
+    n = str(name).lower()
+    return any(k in n for k in METER_KEYS)
+
+
+def _has_limiter(devices):
+    return any(_is_limiter(n) for n in devices)
+
+
 def _norm_unchecked(items):
     out, seen = [], set()
     for it in items if isinstance(items, list) else []:
@@ -227,8 +246,8 @@ def _card(row, is_main, names, ticks):
         if job not in jobs or job not in CATALOGUE:
             continue
         entry = CATALOGUE[job]
-        if job == "limiter" and not is_main:
-            continue
+        if job == "limiter" and (not is_main or _has_limiter(devices)):
+            continue                       # a limiter (or HypnoMaster) already on Main does that job: never a second one
         if job == "deess" and role not in VOCAL:
             continue
         if _device_has(devices, entry):
@@ -419,7 +438,7 @@ def _native_cards(source, d, names, twins, ticks, cards, installed):
         card = cards.get(track.lower())
         have = {p["job"] for p in card["plugins"]} if card else set()
         chain = [c for c in _chain_for(group, track, role, texts.get(track.lower(), ""), installed, have)
-                 if not _device_has(devices, c[1])]
+                 if not _device_has(devices, c[1]) and not (is_main and c[0] == "master" and _has_limiter(devices))]
         if not chain:
             continue
         if card is None:
@@ -530,8 +549,67 @@ def _undo_ops(applied):
         tid, pix = args.get("id"), args.get("pluginIndex")
         if isinstance(tid, (str, int)) and not isinstance(tid, bool) and isinstance(pix, int) \
                 and not isinstance(pix, bool) and pix >= 0:
-            out.append({"tool": UNDO_TOOL, "arguments": {"id": str(tid), "pluginIndex": pix}})
+            op2 = {"tool": UNDO_TOOL, "arguments": {"id": str(tid), "pluginIndex": pix}}
+            if isinstance(op.get("name"), str) and op["name"].strip():
+                op2["name"] = op["name"]          # what was added there: Undo checks it before it removes anything
+            out.append(op2)
     return out
+
+
+def _key(p):
+    """How a plug-in on a track is told apart from the others: its name and its engine id."""
+    return (str(p.get("name", "")) + " " + str(p.get("uniqueId", ""))).strip()
+
+
+def _chain(DR, engine, tid):
+    """{plug-in number: key} of the track's plug-ins as the engine lists them now."""
+    info = DR._tool(engine, "track_get_info", {"id": tid}) or {}
+    out = {}
+    for pos, x in enumerate(info.get("plugins") or []):
+        if isinstance(x, dict):
+            ix = x.get("index")
+            out[ix if isinstance(ix, int) and not isinstance(ix, bool) else pos] = _key(x)
+    return out
+
+
+def _keep_limiter_last(DR, engine, tid, key, job, ix, warnings, track):
+    """On Main the limiter (or HypnoMaster, which ends in one) stays the last stage. After adding `key` at number
+    `ix`: a limiter goes behind everything but meters; anything else goes in front of a limiter that is already
+    there. The order is read back; if it cannot be confirmed that is said in `warnings`. Returns the plug-in's number now."""
+    def check(chain):
+        at = [i for i, k in chain.items() if k == key]
+        if len(at) != 1:
+            return None, False
+        i = at[0]
+        if job in ("limiter", "master"):
+            ok = not [j for j, k in chain.items() if j > i and not _is_limiter(k) and not _is_meter(k)]
+        else:
+            ok = not [j for j, k in chain.items() if j < i and _is_limiter(k)]
+        return i, ok
+    try:
+        chain = _chain(DR, engine, tid)
+        i, ok = check(chain)
+        if i is None:
+            raise RuntimeError("it is not in the list the engine gave back")
+        if ok:
+            return i
+        if job in ("limiter", "master"):
+            target = max(j for j, k in chain.items() if j > i and not _is_limiter(k) and not _is_meter(k))
+        else:
+            target = min(j for j, k in chain.items() if j < i and _is_limiter(k))
+        DR._tool(engine, "plugin_reorder", {"id": tid, "fromIndex": i, "toIndex": target})
+        i2, ok2 = check(_chain(DR, engine, tid))
+        if i2 is None or not ok2:
+            raise RuntimeError("the order read back is not the one asked for")
+        return i2
+    except Exception as e:
+        warnings.append(dict(track=track, reason="could not make sure the limiter is last on Main (%s): "
+                                                 "please check the order of the plug-ins there" % e))
+        try:
+            i3, _ = check(_chain(DR, engine, tid))
+        except Exception:
+            i3 = None
+        return i3 if i3 is not None else ix
 
 
 def _find_track(tracks, card):
@@ -607,7 +685,7 @@ def apply(srv, body):
         pass
     every = {str(t.get("name", "")).lower() for t in tracks}
     pids = None
-    added, skipped, undo_ops, items = [], [], [], []
+    added, skipped, undo_ops, items, warnings = [], [], [], [], []
     for card in cards:
         tr = _find_track(tracks, card)
         picks = [p for p in card["plugins"] if p["checked"]]
@@ -629,6 +707,10 @@ def apply(srv, body):
                 if _device_has(have, entry):
                     skipped.append(dict(track=card["track"], id=p["id"], reason="already on the track"))
                     continue
+                if tr.get("isMaster") and p["job"] in ("limiter", "master") and _has_limiter(have):
+                    skipped.append(dict(track=card["track"], id=p["id"],
+                                        reason="Main already has a limiter, and one is enough"))
+                    continue
                 pid = entry.get("pid")
                 if pid is None:                 # a native plug-in: the engine's own id for it, from its list
                     if pids is None:
@@ -645,10 +727,18 @@ def apply(srv, body):
                         raise RuntimeError("the engine did not add it")
                 if pix < 0:
                     raise RuntimeError("the engine did not add it")
+                try:                        # what the engine calls it, so Undo can check it is the same one later
+                    key = (_chain(DR, engine, tid) or {}).get(pix)
+                except Exception:
+                    key = None
                 # It is in the session now: note how to take it away BEFORE anything else can fail, so Undo always
                 # knows about every plug-in that went in (the file is written after each one for the same reason).
-                undo_ops.append({"tool": UNDO_TOOL, "arguments": {"id": tid, "pluginIndex": pix}})
-                items.append(dict(track=card["track"], id=p["id"], name=entry["name"], engine_id=tid, plugin_index=pix))
+                op = {"tool": UNDO_TOOL, "arguments": {"id": tid, "pluginIndex": pix}}
+                if key:
+                    op["name"] = key
+                undo_ops.append(op)
+                items.append(dict(track=card["track"], id=p["id"], name=entry["name"], engine_id=tid, plugin_index=pix,
+                                  engine_name=key))
                 added.append(dict(track=card["track"], id=p["id"], name=entry["name"]))
                 atomic.write_json(d / APPLIED_FILE, dict(when=time.time(), snapshot=snap, items=items, undo_ops=undo_ops))
                 try:                        # before the fader, like the rest of the chain; gentle settings after that
@@ -656,12 +746,38 @@ def apply(srv, body):
                         DR._tool(engine, "plugin_set_position", {"id": tid, "pluginIndex": pix, "postFader": False})
                     except RuntimeError:
                         pass
+                    if key and tr.get("isMaster"):         # the limiter stays last on Main
+                        pix = _keep_limiter_last(DR, engine, tid, key, p["job"], pix, warnings, card["track"])
+                    elif key:                              # a move can shift the number: read it back
+                        at = [i for i, k in _chain(DR, engine, tid).items() if k == key]
+                        pix = at[0] if len(at) == 1 else pix
+                    op["arguments"]["pluginIndex"] = pix   # the number AFTER every move is the one Undo checks
+                    items[-1]["plugin_index"] = pix
+                    atomic.write_json(d / APPLIED_FILE, dict(when=time.time(), snapshot=snap, items=items, undo_ops=undo_ops))
                     _set_values(DR, engine, tid, pix, gentle_values(p["job"], card["role"]))
                 except Exception:           # it was added; a setting that would not take is not a reason to lose track of it
                     pass
             except Exception as e:           # one plug-in failing must not undo the others that went in
                 skipped.append(dict(track=card["track"], id=p["id"], reason=str(e)))
-    return dict(ok=True, dir=str(d), added=added, skipped=skipped, snapshot=snap, applied=bool(items))
+    return dict(ok=True, dir=str(d), added=added, skipped=skipped, warnings=warnings, snapshot=snap, applied=bool(items))
+
+
+def _checked_index(DR, engine, op):
+    """The plug-in number to remove for one saved step, after checking what sits there is what Apply added. If it
+    moved, it is found again by name when exactly one plug-in has it; otherwise this refuses and removes nothing."""
+    args, name = op["arguments"], op.get("name")
+    if not name:
+        raise RuntimeError("left a plug-in alone: it cannot be confirmed which one HypnoMix added, so nothing was removed")
+    chain = _chain(DR, engine, args["id"])
+    if chain.get(args["pluginIndex"]) == name:
+        return args["pluginIndex"]
+    at = [i for i, k in chain.items() if k == name]
+    if len(at) == 1:
+        return at[0]
+    who = name.split(" ")[0] or "a plug-in"
+    if at:
+        raise RuntimeError("left %s alone: more than one plug-in has that name, so nothing was removed" % who)
+    raise RuntimeError("left %s alone: it is no longer where HypnoMix put it, so nothing was removed (take it away by hand)" % who)
 
 
 def undo(srv, body):
@@ -681,7 +797,9 @@ def undo(srv, body):
     done, left = 0, []
     for op in ops:
         try:
-            DR._tool(engine, UNDO_TOOL, dict(op["arguments"]), timeout=15)
+            args = dict(op["arguments"])
+            args["pluginIndex"] = _checked_index(DR, engine, op)
+            DR._tool(engine, UNDO_TOOL, args, timeout=15)
             done += 1
         except Exception as e:
             errors.append(str(e))

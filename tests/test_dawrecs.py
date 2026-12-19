@@ -47,6 +47,8 @@ class FakeStudio:
                  ("High Pass Frequency", 10, 20000)])])
         elif name == "plugin_remove":
             self.plugins[a["id"]].pop(a["pluginIndex"])
+        elif name == "plugin_reorder":
+            self.plugins[a["id"]].insert(a["toIndex"], self.plugins[a["id"]].pop(a["fromIndex"]))
         return {"structuredContent": out}
 
 
@@ -495,6 +497,126 @@ class ApplyAndUndo(Base):
         self.eng.connected = lambda: False
         with self.assertRaises(RuntimeError):
             self.post("recs_apply")
+
+
+class OneLimiterOnMain(Base):
+    """Main gets one limiter stage: a limiter or HypnoMaster already there counts, however the scan was made."""
+
+    def put_on_main(self, name, uid):
+        text = self.sess.read_text(encoding="utf-8")
+        proc = '<Processor id="9101" name="%s" active="1" type="lv2" unique-id="%s" count="1" custom="0"/>' % (name, uid)
+        key = '<Route version="7003" id="100" name="Master" default-type="audio">'
+        self.assertIn(key, text)
+        self.sess.write_text(text.replace(key, key + proc, 1), encoding="utf-8")
+
+    def main_ids(self):
+        return set(all_plugins(self.recs()).get("Main", {}))
+
+    def test_a_rescan_with_hypnomaster_on_main_offers_no_limiter_and_no_second_hypnomaster(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)
+        self.assertIn("hypnomix-limiter", self.main_ids())               # before: the usual offer
+        self.put_on_main("HypnoMaster", "com.hypnomix.master")
+        ids = self.main_ids()
+        self.assertFalse({"hypnomix-limiter", "hypnomaster"} & ids)
+
+    def test_a_limiter_already_on_main_means_no_second_one_and_no_hypnomaster(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)
+        self.put_on_main("Pro Limiter", "vendor:pro-limiter")
+        ids = self.main_ids()
+        self.assertFalse({"hypnomix-limiter", "hypnomaster"} & ids)
+        self.post("recs_save", unchecked=[], ticked=[dict(track="Main", id="hypnomaster")])
+        self.assertNotIn("hypnomaster", self.main_ids())                 # even a saved tick cannot bring it back
+
+    def test_apply_never_adds_a_limiter_when_the_engine_already_has_one_on_main(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)                 # a stale card: the session file shows no limiter
+        self.eng.plugins["t-master"].append(("HypnoMaster", "com.hypnomix.master"))
+        self.post("recs_save", unchecked=[], ticked=[dict(track="Main", id="hypnomaster")])
+        out = self.post("recs_apply")
+        self.assertFalse([n for n, u in self.eng.plugins["t-master"] if "limiter" in n.lower() + u.lower()])
+        self.assertEqual([n for n, _ in self.eng.plugins["t-master"]].count("HypnoMaster"), 1)
+        self.assertTrue(any(sk["track"] == "Main" and "already" in sk["reason"] for sk in out["skipped"]))
+
+    def test_main_keeps_the_limiter_last_when_something_is_added_behind_it(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)
+        self.put_on_main("Pro Limiter", "vendor:pro-limiter")
+        self.eng.plugins["t-master"].append(("Pro Limiter", "vendor:pro-limiter"))
+        out = self.post("recs_apply")
+        self.assertEqual(out["warnings"], [])
+        names = [n for n, _ in self.eng.plugins["t-master"]]
+        self.assertEqual(names, ["com.hypnomix.balance", "Pro Limiter"])    # the meter went in front of the limiter
+        self.assertTrue(any(n == "plugin_reorder" for n, _ in self.eng.calls))
+        undo_ix = json.loads((self.d / "recs-applied.json").read_text(encoding="utf-8"))["undo_ops"][0]["arguments"]["pluginIndex"]
+        self.assertEqual(undo_ix, 0)                                        # the number after the move
+
+    def test_a_new_limiter_on_main_goes_in_last(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)
+        out = self.post("recs_apply")
+        self.assertEqual(out["warnings"], [])
+        names = [n for n, _ in self.eng.plugins["t-master"]]
+        self.assertEqual(names[-1], "urn:hypnomix:limiter")
+        self.assertEqual(sum("limiter" in n for n in names), 1)
+
+    def test_an_order_that_cannot_be_confirmed_is_said_not_claimed(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)
+        self.put_on_main("Pro Limiter", "vendor:pro-limiter")
+        self.eng.plugins["t-master"].append(("Pro Limiter", "vendor:pro-limiter"))
+        real = self.eng.call
+
+        def call(method, params=None, timeout=8.0):
+            if params["name"] == "plugin_reorder":
+                return {"isError": True, "content": [{"text": "no reorder here"}]}
+            return real(method, params, timeout)
+        self.eng.call = call
+        out = self.post("recs_apply")
+        self.assertTrue(out["warnings"] and "limiter is last" in out["warnings"][0]["reason"])
+        self.assertTrue(out["added"])                                       # still added, and still undoable
+
+
+class UndoChecksWhatItRemoves(Base):
+    def apply_with_a_user_plug_in(self):
+        with_natives(self.eng, NATIVE_LIST + EXTRA_LIST)
+        self.eng.plugins["t-bass"].append(("My Own EQ", "vendor:my-eq"))
+        out = self.post("recs_apply")
+        self.assertTrue(len(self.eng.plugins["t-bass"]) > 1 and out["added"])
+
+    def test_undo_after_a_reorder_removes_the_right_plug_ins(self):
+        self.apply_with_a_user_plug_in()
+        self.eng.plugins["t-bass"].append(self.eng.plugins["t-bass"].pop(0))     # the person moved their own one to the end
+        self.eng.plugins["t-bass"].insert(0, self.eng.plugins["t-bass"].pop())   # ... then back to the front
+        out = self.post("recs_undo")
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(self.eng.plugins["t-bass"], [("My Own EQ", "vendor:my-eq")])
+        self.assertEqual(self.eng.plugins["t-master"], [])
+        self.assertFalse((self.d / "recs-applied.json").exists())
+
+    def test_undo_refuses_when_the_name_at_the_number_is_not_what_was_added(self):
+        self.apply_with_a_user_plug_in()
+        self.eng.plugins["t-bass"] = [("Another Of Mine", "vendor:other")] * 3   # nothing HypnoMix added is left
+        before = list(self.eng.plugins["t-bass"])
+        out = self.post("recs_undo")
+        self.assertEqual(self.eng.plugins["t-bass"], before)                    # nothing of theirs was removed
+        self.assertTrue(any("nothing was removed" in e for e in out["errors"]))
+        self.assertTrue((self.d / "recs-applied.json").exists())                # the steps that did not run are kept
+
+    def test_undo_finds_a_moved_plug_in_by_name_when_only_one_has_it(self):
+        self.apply_with_a_user_plug_in()
+        added = self.eng.plugins["t-bass"][:]
+        self.eng.plugins["t-bass"] = [("Front One", "vendor:front")] + added      # everything shifted by one
+        out = self.post("recs_undo")
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(self.eng.plugins["t-bass"], [("Front One", "vendor:front"), ("My Own EQ", "vendor:my-eq")])
+
+    def test_a_saved_step_without_a_name_is_never_run_blind(self):
+        self.post("recs_apply")
+        f = self.d / "recs-applied.json"
+        a = json.loads(f.read_text(encoding="utf-8"))
+        for op in a["undo_ops"]:
+            op.pop("name", None)
+        f.write_text(json.dumps(a), encoding="utf-8")
+        have = sum(len(v) for v in self.eng.plugins.values())
+        out = self.post("recs_undo")
+        self.assertEqual(sum(len(v) for v in self.eng.plugins.values()), have)
+        self.assertTrue(out["errors"])
 
 
 if __name__ == "__main__":
