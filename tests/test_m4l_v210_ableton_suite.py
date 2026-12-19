@@ -756,7 +756,7 @@ class M4LSecurityAndAutonomyRegressionTests(unittest.TestCase):
                         MRU.build_64pad_kit({"audio_paths": [str(src_wav)], "out_dir": bad_out})
                 self.assertTrue(outside_wav.is_file())
 
-                # Inside ableton_kits: only 01_..64_ slices deleted, custom WAVs preserved
+                # Inside ableton_kits: only pads named in the previous kit.json are replaced; other WAVs preserved
                 custom_dir = kits_root / "custom_kit"
                 custom_dir.mkdir()
                 keep_wav = custom_dir / "keep_me.wav"
@@ -769,7 +769,89 @@ class M4LSecurityAndAutonomyRegressionTests(unittest.TestCase):
                 self.assertTrue(res["ok"])
                 self.assertTrue(keep_wav.is_file())
                 self.assertTrue(extra_num_wav.is_file())
-                self.assertFalse(old_slice_wav.exists())
+                self.assertTrue(old_slice_wav.exists())  # not listed in a previous kit.json: left alone
+
+    def _kit_env(self, td):
+        root = Path(td)
+        home_dir = root / "home"
+        (home_dir / "ableton_kits").mkdir(parents=True)
+        src = root / "loop.wav"
+        sf.write(str(src), np.ones((48000, 2), dtype=np.float32) * 0.2, 48000)
+        return root, home_dir, src
+
+    def test_w12_failed_build_leaves_existing_kit_untouched(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, home_dir, src = self._kit_env(td)
+            silent = root / "silent.wav"
+            sf.write(str(silent), np.zeros((48000, 2), dtype=np.float32), 48000)
+            with mock.patch.object(HP, "HOME", home_dir):
+                kit = home_dir / "ableton_kits" / "k"
+                MRU.build_64pad_kit({"audio_paths": [str(src)], "out_dir": str(kit), "bars": 4})
+                before = {p.name: p.read_bytes() for p in kit.iterdir()}
+                self.assertIn("kit.json", before)
+                self.assertGreater(len(before), 1)
+                with self.assertRaises(ValueError):
+                    MRU.build_64pad_kit({"audio_paths": [str(silent)], "out_dir": str(kit)})
+                after = {p.name: p.read_bytes() for p in kit.iterdir()}
+                self.assertEqual(before, after)
+
+    def test_w12_own_numbered_wav_survives_rebuild(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, home_dir, src = self._kit_env(td)
+            with mock.patch.object(HP, "HOME", home_dir):
+                kit = home_dir / "ableton_kits" / "k"
+                kit.mkdir()
+                mine = kit / "01_kick.wav"
+                sf.write(str(mine), np.zeros((480, 2), dtype=np.float32), 48000)
+                data = mine.read_bytes()
+                res = MRU.build_64pad_kit({"audio_paths": [str(src)], "out_dir": str(kit), "bars": 4})
+                MRU.build_64pad_kit({"audio_paths": [str(src)], "out_dir": str(kit), "bars": 4})
+                self.assertTrue(res["ok"])
+                self.assertEqual(mine.read_bytes(), data)
+
+    def test_w12_symlinks_at_pad_and_kit_json_names_are_not_written_through(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, home_dir, src = self._kit_env(td)
+            outside = root / "outside.bin"
+            outside.write_bytes(b"precious")
+            with mock.patch.object(HP, "HOME", home_dir):
+                kit = home_dir / "ableton_kits" / "k"
+                first = MRU.build_64pad_kit({"audio_paths": [str(src)], "out_dir": str(kit), "bars": 4})
+                pad_name = first["pads"][0]["file"]
+                (kit / pad_name).unlink()
+                (kit / pad_name).symlink_to(outside)
+                (kit / "kit.json").unlink()
+                (kit / "kit.json").symlink_to(outside)
+                # also plant a link where a not-yet-listed pad would land
+                MRU.build_64pad_kit({"audio_paths": [str(src)], "out_dir": str(kit), "bars": 4})
+                self.assertEqual(outside.read_bytes(), b"precious")
+                self.assertFalse((kit / "kit.json").is_symlink())
+                self.assertFalse((kit / pad_name).is_symlink())
+
+    def test_w12_too_long_source_is_skipped(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, home_dir, src = self._kit_env(td)
+            other = root / "other.wav"
+            sf.write(str(other), np.ones((96000, 2), dtype=np.float32) * 0.2, 48000)
+            with mock.patch.object(HP, "HOME", home_dir), mock.patch.object(MRU, "_MAX_SOURCE_SEC", 1.5):
+                res = MRU.build_64pad_kit({"audio_paths": [str(src), str(other)], "out_dir": str(home_dir / "ableton_kits" / "k")})
+                self.assertEqual(len(res["skipped"]), 1)
+                self.assertIn("other.wav", res["skipped"][0])
+                with self.assertRaises(ValueError):
+                    MRU.build_64pad_kit({"audio_paths": [str(other)], "out_dir": str(home_dir / "ableton_kits" / "k2")})
+
+    def test_w12_take_preview_content_type_from_suffix(self):
+        with tempfile.TemporaryDirectory() as td:
+            home_dir = Path(td) / "home"
+            (home_dir / "ai").mkdir(parents=True)
+            flac = home_dir / "ai" / "take.flac"
+            sf.write(str(flac), np.zeros((4800, 2), dtype=np.float32), 48000, format="FLAC")
+            with mock.patch.object(HP, "HOME", home_dir), mock.patch.object(MCU, "_ensure_standalone", lambda *a, **k: None):
+                r = MAU.handle_get("/api/m4l/arranger/audio", {"path": str(flac)})
+                self.assertEqual(r[0], 200)
+                self.assertEqual(r[2], "audio/flac")
+                with mock.patch.object(MAU, "_MAX_PREVIEW_BYTES", 10):
+                    self.assertEqual(MAU.handle_get("/api/m4l/arranger/audio", {"path": str(flac)})[0], 413)
 
     def test_fix3_arranger_and_chat_validate_audio_clip_paths(self):
         with tempfile.TemporaryDirectory() as td:

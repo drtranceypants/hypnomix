@@ -12,6 +12,11 @@ def _ai_root():
     return (Path(paths.HOME) / "ai").resolve()
 
 
+_MAX_PREVIEW_BYTES = 200 * 1024 * 1024
+_PREVIEW_TYPES = {".wav": "audio/wav", ".wave": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff",
+                  ".flac": "audio/flac", ".mp3": "audio/mpeg"}
+
+
 def _safe_ai_audio_path(raw):
     if not raw:
         return None
@@ -643,7 +648,13 @@ def handle_get(path, q, token=""):
         p = _safe_ai_audio_path(q.get("path"))
         if p is None:
             return 404, {"error": "audio file not found"}
-        return 200, p.read_bytes(), "audio/wav"
+        try:
+            if p.stat().st_size > _MAX_PREVIEW_BYTES:
+                return 413, {"error": "audio file is too large to preview (over 200 MB)"}
+            data = p.read_bytes()
+        except OSError:
+            return 404, {"error": "audio file not found"}
+        return 200, data, _PREVIEW_TYPES.get(p.suffix.lower(), "audio/wav")
     return None
 
 

@@ -4,7 +4,9 @@ import json
 import math
 import re
 import secrets
+import os
 import tempfile
+import threading
 from pathlib import Path
 
 from hypnomix.app import m4l_chat_ui as MCU
@@ -12,6 +14,8 @@ from hypnomix.core import paths
 
 _ALLOWED_AUDIO_EXTS = frozenset({".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a"})
 _SLICE_WAV_RE = re.compile(r"^\d{2}_.*\.wav$")
+_MAX_SOURCE_SEC = 900.0   # longer sources are skipped (15 minutes)
+_KIT_LOCK = threading.Lock()
 
 REMIXER_GENRES = (
     {"id": "organic_indie", "label": "Organic Indie Folk", "default_bpm": 96},
@@ -128,6 +132,52 @@ def _first_loud(y, threshold, block=1 << 16):
     return -1
 
 
+def _tmp_sibling(dest):
+    return dest.with_name(f".{dest.name}.{secrets.token_hex(4)}.tmp")
+
+
+def _atomic_write_text(dest, text):
+    """Write to a temp sibling then os.replace, so a symlink planted at `dest` is replaced, never written through."""
+    tmp = _tmp_sibling(dest)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, dest)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def _atomic_copy(src, dest):
+    import shutil
+    tmp = _tmp_sibling(dest)
+    try:
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dest)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def _remove_previous_pads(kit_dir, kit_json_path):
+    """Delete only the pad files named by the previous kit.json (names resolved inside kit_dir; a link is unlinked itself)."""
+    try:
+        old = json.loads(kit_json_path.read_text(encoding="utf-8"))
+        names = [str(p.get("file") or "") for p in (old.get("pads") or []) if isinstance(p, dict)]
+    except (OSError, ValueError, AttributeError):
+        return
+    root = kit_dir.resolve()
+    for name in names:
+        if not name or Path(name).name != name or name in (".", "..", "kit.json"):
+            continue
+        target = kit_dir / name
+        try:
+            if target.parent.resolve() != root or not (target.is_symlink() or target.is_file()):
+                continue
+            target.unlink()
+        except OSError:
+            pass
+
+
 def build_64pad_kit(body):
     """Slice Live Set audio clips with active-p85 calibration into a 64-pad kit + queue MIDI track & clip in Live."""
     if not isinstance(body, dict):
@@ -163,23 +213,18 @@ def build_64pad_kit(body):
     else:
         kit_dir = default_kit_dir().resolve()
     kit_dir.mkdir(parents=True, exist_ok=True)
-    # Replace previous 01..64 pad slices cleanly inside kit_dir without touching anything else
-    for old_wav in kit_dir.glob("*.wav"):
-        if not _SLICE_WAV_RE.match(old_wav.name):
-            continue
-        pad_num = int(old_wav.name[:2])
-        if not (1 <= pad_num <= 64) or old_wav.is_symlink() or not old_wav.is_file():
-            continue
-        try:
-            old_wav.unlink()
-        except OSError:
-            pass
-
     sr = 48000
     with tempfile.TemporaryDirectory(prefix="hypnomix-64pad-") as td:
         tmp = Path(td)
+        build_dir = tmp / "pads_new"
+        build_dir.mkdir()
         stems = []
+        skipped = []
         for idx, sp in enumerate(src_paths[:16]):
+            info = sf.info(str(sp))
+            if int(info.samplerate) > 0 and info.frames / float(info.samplerate) > _MAX_SOURCE_SEC:
+                skipped.append(f"{sp.name}: longer than {int(_MAX_SOURCE_SEC // 60)} minutes, skipped")
+                continue
             y, fsr = sf.read(str(sp), dtype="float32", always_2d=True)
             if y.size == 0 or int(fsr) <= 0:
                 continue
@@ -231,7 +276,7 @@ def build_64pad_kit(body):
 
             fname = f"{i + 1:02d}_{DSF._safe_file_stem(pad.get('role'), 'part')}_{DSF._safe_file_stem(pad.get('flavor'), 'clean')}.wav"
             dest_wav = kit_dir / fname
-            sf.write(str(dest_wav), sy_cal.astype(np.float32), int(ssr), subtype="PCM_24")
+            sf.write(str(build_dir / fname), sy_cal.astype(np.float32), int(ssr), subtype="PCM_24")
 
             midi_note = 36 + i
             pads_out.append(
@@ -250,38 +295,43 @@ def build_64pad_kit(body):
                 }
             )
 
-    raw_midi = DSF.build_microsample_midi_sequence(pads_out, bpm=bpm, bars=bars, variation=variation, sparse=True)
-    live_notes = []
-    for n in raw_midi:
-        live_notes.append(
-            {
-                "pitch": max(36, min(99, int(n.get("pitch", 36)))),
-                "start_time": round(float(n.get("start_beat", 0.0)), 4),
-                "duration": round(max(0.05, float(n.get("length_beats", 0.35))), 4),
-                "velocity": max(1, min(127, int(n.get("velocity", 84)))),
-                "mute": 0,
-            }
-        )
-    if not live_notes:
-        live_notes = _fallback_groove_notes(pads_out, bars=bars)
+        raw_midi = DSF.build_microsample_midi_sequence(pads_out, bpm=bpm, bars=bars, variation=variation, sparse=True)
+        live_notes = []
+        for n in raw_midi:
+            live_notes.append(
+                {
+                    "pitch": max(36, min(99, int(n.get("pitch", 36)))),
+                    "start_time": round(float(n.get("start_beat", 0.0)), 4),
+                    "duration": round(max(0.05, float(n.get("length_beats", 0.35))), 4),
+                    "velocity": max(1, min(127, int(n.get("velocity", 84)))),
+                    "mute": 0,
+                }
+            )
+        if not live_notes:
+            live_notes = _fallback_groove_notes(pads_out, bars=bars)
 
-    track_name = "64-Pad Remix Sampler"
-    kit_meta = {
-        "version": 1,
-        "name": track_name,
-        "bpm": round(bpm, 2),
-        "genre": genre,
-        "organic_only": organic_only,
-        "honor_intro_outro_fades": honor_fades,
-        "breakdown_style": breakdown_style,
-        "remix_blend_pct": round(blend_pct, 1),
-        "calibration": "active_p85",
-        "pad_count": len(pads_out),
-        "pads": pads_out,
-        "midi_notes": live_notes,
-    }
-    kit_json_path = kit_dir / "kit.json"
-    kit_json_path.write_text(json.dumps(kit_meta, indent=2), encoding="utf-8")
+        track_name = "64-Pad Remix Sampler"
+        kit_meta = {
+            "version": 1,
+            "name": track_name,
+            "bpm": round(bpm, 2),
+            "genre": genre,
+            "organic_only": organic_only,
+            "honor_intro_outro_fades": honor_fades,
+            "breakdown_style": breakdown_style,
+            "remix_blend_pct": round(blend_pct, 1),
+            "calibration": "active_p85",
+            "pad_count": len(pads_out),
+            "pads": pads_out,
+            "midi_notes": live_notes,
+        }
+
+        kit_json_path = kit_dir / "kit.json"
+        with _KIT_LOCK:
+            _remove_previous_pads(kit_dir, kit_json_path)
+            for pad in pads_out:
+                _atomic_copy(build_dir / pad["file"], kit_dir / pad["file"])
+            _atomic_write_text(kit_json_path, json.dumps(kit_meta, indent=2))
 
     # Queue track + 64-pad groove clip directly into Ableton Live via the LiveAPI action queue
     q_trk = MCU.queue_action(
@@ -316,6 +366,7 @@ def build_64pad_kit(body):
         "track_seq": q_trk["seq"],
         "clip_seq": q_clip["seq"],
         "pads": pads_out[:8],
+        "skipped": skipped,
     }
 
 
