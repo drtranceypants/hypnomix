@@ -168,7 +168,7 @@ class HardenedServer(Isolated):
         folder = self.tmp / "afolder.wav"
         folder.mkdir()
         text = self.tmp / "notes.txt"
-        text.write_text("x")
+        text.write_text("x", encoding="utf-8")
         good = write_tone(self.tmp / "ok.wav", 0.2)
         os.chdir(self.tmp)
         self.addCleanup(os.chdir, Path(__file__).resolve().parent)
@@ -229,16 +229,16 @@ class HardenedServer(Isolated):
         r1 = srv.dsp.export_64pad_sampler_kit(host, 48000, 120.0, 110.0, first, style="House", fast_mode=True, mirror_dir=self.tmp / "m1")
         names = [Path(p["wav_path"]).name for p in r1["pads"]] if "pads" in r1 else sorted(x.name for x in (self.tmp / "m1").glob("*.wav"))
         victim = self.tmp / "victim.txt"
-        victim.write_text("keep me")
+        victim.write_text("keep me", encoding="utf-8")
         mirror = self.tmp / "m2"
         mirror.mkdir()
         (mirror / names[0]).symlink_to(victim)
         (mirror / "kit.json").symlink_to(victim)
         srv.dsp.export_64pad_sampler_kit(host, 48000, 120.0, 110.0, self.tmp / "kit2", style="House", fast_mode=True, mirror_dir=mirror)
-        self.assertEqual(victim.read_text(), "keep me")
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep me")
         self.assertFalse((mirror / names[0]).is_symlink())
         self.assertFalse((mirror / "kit.json").is_symlink())
-        self.assertTrue((mirror / "kit.json").read_text().startswith("{"))
+        self.assertTrue((mirror / "kit.json").read_text(encoding="utf-8").startswith("{"))
 
     def _host(self):
         return np.stack([0.1 * np.sin(2 * np.pi * 110 * np.arange(48000 * 3) / 48000)] * 2, axis=1)
@@ -254,7 +254,7 @@ class HardenedServer(Isolated):
         srv.dsp.export_64pad_sampler_kit(self._host(), 48000, 120.0, 110.0, self.tmp / "k", style="House", fast_mode=True, mirror_dir=mirror)
         self.assertFalse(old.exists())
         self.assertTrue(mine.exists())
-        listed = [Path(p["wav_path"]).name for p in json.loads((mirror / "kit.json").read_text())["pads"]]
+        listed = [Path(p["wav_path"]).name for p in json.loads((mirror / "kit.json").read_text(encoding="utf-8"))["pads"]]
         self.assertTrue(listed and all((mirror / n).is_file() for n in listed))
         self.assertTrue((mirror / ".kit.lock").exists())
 
@@ -305,7 +305,7 @@ class HardenedServer(Isolated):
 
     def test_gate_stem_paths_are_checked_and_long_inputs_refused(self):
         text = self.tmp / "notes.txt"
-        text.write_text("x")
+        text.write_text("x", encoding="utf-8")
         with self.assertRaises(srv.PayloadValidationError):
             srv._sanitize_body_paths({"vocal_stem_path": str(text)})
         with self.assertRaises(srv.PayloadValidationError):
