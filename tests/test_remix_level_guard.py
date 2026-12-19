@@ -91,12 +91,17 @@ class TestLabelsMatchBehaviour(unittest.TestCase):
     SECTIONS = [{"name": "Breakdown", "role": "breakdown", "start_bar": 1, "end_bar": 4, "bars": 4}]
 
     def test_breakdown_fx_only_as_selected(self):
-        for style in ("warm_pad_bridge", "arp_drift", "filter_washout"):
+        for style in ("warm_pad_bridge", "arp_drift"):
             plan = DR._build_selective_fx_plan(self.SECTIONS, ["tape_stop"], breakdown_style=style)
             ids = {ev["fx_id"] for ev in plan}
             self.assertNotIn("shimmer_breakdown", ids)
             self.assertNotIn("filter_sweep", ids)
-        plan = DR._build_selective_fx_plan(self.SECTIONS, ["shimmer_breakdown"], breakdown_style="filter_washout")
+        # "Filter Washout" names its effect: choosing the style is choosing the sweep (and nothing else unselected)
+        plan = DR._build_selective_fx_plan(self.SECTIONS, ["tape_stop"], breakdown_style="filter_washout")
+        ids = {ev["fx_id"] for ev in plan}
+        self.assertIn("filter_sweep", ids)
+        self.assertNotIn("shimmer_breakdown", ids)
+        plan = DR._build_selective_fx_plan(self.SECTIONS, ["shimmer_breakdown"], breakdown_style="warm_pad_bridge")
         self.assertEqual({ev["fx_id"] for ev in plan}, {"shimmer_breakdown"})
 
     def test_sample_flip_ceiling_leaves_quiet_signal_alone(self):

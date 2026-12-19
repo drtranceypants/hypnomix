@@ -1625,7 +1625,8 @@ def _build_selective_fx_plan(
                 })
 
         elif role in ("breakdown", "intro", "outro"):
-            want_filter = "filter_sweep" in chosen
+            # "Filter Washout" names its effect, so choosing that style is choosing the sweep; shimmer stays opt-in
+            want_filter = ("filter_sweep" in chosen) or (role == "breakdown" and breakdown_style == "filter_washout")
             want_shimmer = "shimmer_breakdown" in chosen
             if want_filter:
                 events.append({
