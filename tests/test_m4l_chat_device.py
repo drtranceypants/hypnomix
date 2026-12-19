@@ -187,10 +187,10 @@ class M4LChatUITests(unittest.TestCase):
         # Queue approved Live actions
         code, q1 = MCU.handle_post(
             "/api/m4l/action",
-            {"action": "set_track_volume", "track": "Lead Vocal", "db": -2.5, "card_id": "m1_c0"},
+            {"action": "set_track_volume", "track": "Lead Vocal", "db": -2.5, "card_id": "m1_c0", "approved_by_user": True},
         )
         self.assertEqual((code, q1["ok"], q1["seq"]), (200, True, 1))
-        code, q2 = MCU.handle_post("/api/m4l/action", {"action": "set_tempo", "bpm": 128.0})
+        code, q2 = MCU.handle_post("/api/m4l/action", {"action": "set_tempo", "bpm": 128.0, "approved_by_user": True})
         self.assertEqual((code, q2["seq"]), (200, 2))
 
         # Incremental poll returns both queued commands

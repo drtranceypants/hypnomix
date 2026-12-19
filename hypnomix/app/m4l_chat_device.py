@@ -583,6 +583,40 @@ function findTrackIndex(song, target, indexHint) {
     return -1;
 }
 
+function trackIdList(song) {
+    var ids = [];
+    var n = song.getcount("tracks");
+    for (var i = 0; i < n; i++) {
+        ids.push(String(new LiveAPI("live_set tracks " + i).id));
+    }
+    return ids;
+}
+
+function firstNewId(before, after) {
+    for (var i = 0; i < after.length; i++) {
+        if (before.indexOf(after[i]) < 0) return after[i];
+    }
+    return "";
+}
+
+function findTrackIndexById(song, id) {
+    var ids = trackIdList(song);
+    return ids.indexOf(String(id));
+}
+
+function idListOf(api, prop) {
+    var out = [];
+    try {
+        var v = api.get(prop);
+        if (v instanceof Array) {
+            for (var i = 0; i < v.length; i++) {
+                if (String(v[i]) != "id") out.push(String(v[i]));
+            }
+        }
+    } catch (e) {}
+    return out;
+}
+
 function findSendApi(trackApi, sendSpec, sendIndex) {
     var ns = trackApi.getcount("sends");
     if (ns <= 0) {
@@ -667,15 +701,76 @@ function undoTurnInLive() {
     if (!prevTurnUndo.length) {
         return {ok: false, detail: "Nothing from previous turn to undo"};
     }
+    // Each change is reverted by what it touched (never song.undo, which would also undo the
+    // producer's own hand edits made after the turn).
     var song = new LiveAPI("live_set");
     var reverted = 0;
     var skipped = [];
     for (var i = prevTurnUndo.length - 1; i >= 0; i--) {
         var ent = prevTurnUndo[i];
         try {
-            if (ent.kind == "live_undo") {
-                song.call("undo");
+            if (ent.kind == "created_track") {
+                var tIdx = findTrackIndexById(song, ent.id);
+                if (tIdx < 0) {
+                    skipped.push(ent.label + ": track was deleted");
+                    continue;
+                }
+                song.call("delete_track", tIdx);
                 reverted++;
+            } else if (ent.kind == "created_clip") {
+                var cTi = findTrackIndexById(song, ent.trackId);
+                if (cTi < 0) {
+                    skipped.push(ent.label + ": track was deleted");
+                    continue;
+                }
+                var cSlot = new LiveAPI("live_set tracks " + cTi + " clip_slots " + ent.slotIdx);
+                var cClip = new LiveAPI("live_set tracks " + cTi + " clip_slots " + ent.slotIdx + " clip");
+                if (!cSlot.id || cSlot.id == "0" || !readBool(cSlot, "has_clip") || String(cClip.id) != String(ent.clipId)) {
+                    skipped.push(ent.label + ": clip was deleted or replaced");
+                    continue;
+                }
+                cSlot.call("delete_clip");
+                reverted++;
+            } else if (ent.kind == "created_arr_clip") {
+                var aTi = findTrackIndexById(song, ent.trackId);
+                if (aTi < 0) {
+                    skipped.push(ent.label + ": track was deleted");
+                    continue;
+                }
+                var aTrk = new LiveAPI("live_set tracks " + aTi);
+                if (idListOf(aTrk, "arrangement_clips").indexOf(String(ent.clipId)) < 0) {
+                    skipped.push(ent.label + ": clip was deleted");
+                    continue;
+                }
+                aTrk.call("delete_clip", "id", ent.clipId);
+                reverted++;
+            } else if (ent.kind == "created_scene") {
+                var scN = song.getcount("scenes");
+                var scIdx = -1;
+                for (var sk = 0; sk < scN; sk++) {
+                    if (String(new LiveAPI("live_set scenes " + sk).id) == String(ent.id)) { scIdx = sk; break; }
+                }
+                if (scIdx < 0) {
+                    skipped.push(ent.label + ": scene was deleted");
+                    continue;
+                }
+                var sceneBusy = false;
+                var nTr = song.getcount("tracks");
+                for (var tk = 0; tk < nTr; tk++) {
+                    var tr2 = new LiveAPI("live_set tracks " + tk);
+                    if (scIdx < tr2.getcount("clip_slots") && readBool(new LiveAPI("live_set tracks " + tk + " clip_slots " + scIdx), "has_clip")) {
+                        sceneBusy = true;
+                        break;
+                    }
+                }
+                if (sceneBusy) {
+                    skipped.push(ent.label + ": scene now holds clips");
+                    continue;
+                }
+                song.call("delete_scene", scIdx);
+                reverted++;
+            } else if (ent.kind == "unrevertable") {
+                skipped.push(ent.label);
             } else if (ent.kind == "param") {
                 var pApi = new LiveAPI(ent.path);
                 if (!pApi || !pApi.id || pApi.id == "0") {
@@ -691,7 +786,16 @@ function undoTurnInLive() {
                 pApi.set("value", ent.prev);
                 reverted++;
             } else if (ent.kind == "prop") {
-                var tApi = new LiveAPI(ent.path);
+                var tPath = ent.path;
+                if (ent.trackId) {
+                    var rIdx = findTrackIndexById(song, ent.trackId);
+                    if (rIdx < 0) {
+                        skipped.push(ent.label + ": track was deleted");
+                        continue;
+                    }
+                    tPath = "live_set tracks " + rIdx;
+                }
+                var tApi = new LiveAPI(tPath);
                 if (!tApi || !tApi.id || tApi.id == "0") {
                     skipped.push(ent.label + " (missing)");
                     continue;
@@ -734,13 +838,11 @@ function undoTurnInLive() {
         }
     }
     prevTurnUndo = [];
+    var head = "Undid " + reverted + " change" + (reverted == 1 ? "" : "s");
     if (skipped.length > 0) {
-        return {
-            ok: reverted > 0,
-            detail: "Undid " + reverted + "; skipped " + skipped.join(", ")
-        };
+        return {ok: reverted > 0, detail: head + "; " + skipped.length + " skipped: " + skipped.join(", ")};
     }
-    return {ok: true, detail: "Undid " + reverted + " Live change" + (reverted == 1 ? "" : "s")};
+    return {ok: true, detail: head};
 }
 
 function execCmd(c) {
@@ -900,26 +1002,41 @@ function execCmd(c) {
             detail = nameOf(dpDev) + " · " + nameOf(paramApi) + " = " + readParamDisplay(paramApi, targetVal);
         } else if (act == "create_midi_track" || act == "create_audio_track") {
             var insIdx = (typeof c.insert_index == "number") ? c.insert_index : -1;
-            var beforeCnt = song.getcount("tracks");
+            var idsBefore = trackIdList(song);
+            var beforeCnt = idsBefore.length;
             song.call(act, insIdx);
-            var afterCnt = song.getcount("tracks");
-            var createdIdx = (insIdx >= 0 && insIdx < afterCnt) ? insIdx : Math.max(0, afterCnt - 1);
+            var idsAfter = trackIdList(song);
+            var afterCnt = idsAfter.length;
+            var newTrkId = firstNewId(idsBefore, idsAfter);
+            var createdIdx = newTrkId ? idsAfter.indexOf(newTrkId) : ((insIdx >= 0 && insIdx < afterCnt) ? insIdx : Math.max(0, afterCnt - 1));
             var newTrk = new LiveAPI("live_set tracks " + createdIdx);
             if (c.name && newTrk && newTrk.id && newTrk.id != "0") {
                 newTrk.set("name", String(c.name));
             }
-            recordTurnUndo({kind: "live_undo", label: act});
+            if (newTrkId) {
+                recordTurnUndo({kind: "created_track", id: newTrkId, label: "Created track " + (c.name || nameOf(newTrk))});
+            } else {
+                recordTurnUndo({kind: "unrevertable", label: "Created track (could not tell which track is new)"});
+            }
             detail = "Created " + (act == "create_midi_track" ? "MIDI" : "Audio") + " track " + (c.name || nameOf(newTrk) || ("#" + afterCnt));
             if (beforeCnt == afterCnt) detail = "Track created";
         } else if (act == "duplicate_track") {
             var dIdx = findTrackIndex(song, c.track, c.index);
             if (dIdx < 0) throw "track not found: " + c.track;
+            var dupBefore = trackIdList(song);
             song.call("duplicate_track", dIdx);
-            var dupTrk = new LiveAPI("live_set tracks " + (dIdx + 1));
-            if (c.name && dupTrk && dupTrk.id && dupTrk.id != "0") {
+            var dupAfter = trackIdList(song);
+            // The copy is whichever track id is new (a group's copy is not always at index + 1).
+            var dupId = firstNewId(dupBefore, dupAfter);
+            var dupTrk = new LiveAPI("live_set tracks " + (dupId ? dupAfter.indexOf(dupId) : (dIdx + 1)));
+            if (dupId && c.name && dupTrk && dupTrk.id && dupTrk.id != "0") {
                 dupTrk.set("name", String(c.name));
             }
-            recordTurnUndo({kind: "live_undo", label: "duplicate_track"});
+            if (dupId) {
+                recordTurnUndo({kind: "created_track", id: dupId, label: "Duplicated track " + (c.name || nameOf(dupTrk))});
+            } else {
+                recordTurnUndo({kind: "unrevertable", label: "Duplicated track (could not tell which track is new)"});
+            }
             detail = "Duplicated track -> " + (c.name || nameOf(dupTrk));
         } else if (act == "rename_track") {
             var rTrk = findTrackApi(c.track, c.index);
@@ -928,7 +1045,7 @@ function execCmd(c) {
             var nextNm = String(c.name || "").trim();
             if (!nextNm) throw "missing name";
             rTrk.set("name", nextNm);
-            recordTurnUndo({kind: "prop", path: rTrk.unquotedpath, prop: "name", prev: prevNm, after: nextNm, label: "Rename track"});
+            recordTurnUndo({kind: "prop", path: rTrk.unquotedpath, trackId: String(rTrk.id), prop: "name", prev: prevNm, after: nextNm, label: "Rename " + prevNm});
             detail = "Renamed " + prevNm + " -> " + nextNm;
         } else if (act == "create_midi_clip") {
             var mcTrk = findTrackApi(c.track, c.index);
@@ -936,6 +1053,7 @@ function execCmd(c) {
             var nSlots = mcTrk.getcount("clip_slots");
             var slotIdx = (typeof c.slot_index == "number" && c.slot_index >= 0) ? c.slot_index : -1;
             var createdExtraScene = false;
+            var extraSceneId = "";
             if (slotIdx < 0) {
                 for (var si = 0; si < nSlots; si++) {
                     var csCheck = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + si);
@@ -946,6 +1064,7 @@ function execCmd(c) {
             if (slotIdx < 0 || !slotApi || !slotApi.id || slotApi.id == "0") {
                 new LiveAPI("live_set").call("create_scene", -1);
                 createdExtraScene = true;
+                extraSceneId = new LiveAPI("live_set scenes " + Math.max(0, song.getcount("scenes") - 1)).id;
                 slotIdx = Math.max(0, mcTrk.getcount("clip_slots") - 1);
                 slotApi = new LiveAPI(mcTrk.unquotedpath + " clip_slots " + slotIdx);
             }
@@ -963,6 +1082,7 @@ function execCmd(c) {
                     if (emptyIdx < 0) {
                         new LiveAPI("live_set").call("create_scene", -1);
                         createdExtraScene = true;
+                        extraSceneId = new LiveAPI("live_set scenes " + Math.max(0, song.getcount("scenes") - 1)).id;
                         emptyIdx = Math.max(0, mcTrk.getcount("clip_slots") - 1);
                     }
                     slotIdx = emptyIdx;
@@ -977,15 +1097,23 @@ function execCmd(c) {
             var clipApi = new LiveAPI(slotApi.unquotedpath + " clip");
             if (c.clip_name) clipApi.set("name", String(c.clip_name));
             var wrote = (c.notes && c.notes.length) ? writeMidiNotes(clipApi, c.notes) : 0;
-            if (createdExtraScene) recordTurnUndo({kind: "live_undo", label: "create_scene"});
-            recordTurnUndo({kind: "live_undo", label: "create_midi_clip"});
+            if (createdExtraScene) {
+                recordTurnUndo({kind: "created_scene", id: String(extraSceneId), label: "Created scene"});
+            }
+            recordTurnUndo({kind: "created_clip", trackId: String(mcTrk.id), slotIdx: slotIdx, clipId: String(clipApi.id), label: "Created clip on " + nameOf(mcTrk)});
             detail = nameOf(mcTrk) + " slot " + slotIdx + " clip (" + wrote + " notes)";
         } else if (act == "create_audio_clip") {
             var acTrk = findTrackApi(c.track, c.index);
             if (!acTrk) throw "track not found: " + c.track;
             var posB = Math.max(0.0, parseFloat(c.position_beats) || 0.0);
+            var arrBefore = idListOf(acTrk, "arrangement_clips");
             acTrk.call("create_audio_clip", String(c.wav_path), posB);
-            recordTurnUndo({kind: "live_undo", label: "create_audio_clip"});
+            var arrNew = firstNewId(arrBefore, idListOf(acTrk, "arrangement_clips"));
+            if (arrNew) {
+                recordTurnUndo({kind: "created_arr_clip", trackId: String(acTrk.id), clipId: arrNew, label: "Loaded WAV onto " + nameOf(acTrk)});
+            } else {
+                recordTurnUndo({kind: "unrevertable", label: "Loaded WAV onto " + nameOf(acTrk) + " (could not tell which clip is new)"});
+            }
             detail = "Loaded WAV onto " + nameOf(acTrk);
         } else if (act == "fire_clip_slot") {
             var fcTrk = findTrackApi(c.track, c.index);
@@ -1017,7 +1145,7 @@ function execCmd(c) {
             var newScIdx = (scIdx >= 0 && scIdx < scCount) ? scIdx : Math.max(0, scCount - 1);
             var newSc = new LiveAPI("live_set scenes " + newScIdx);
             if (c.name && newSc && newSc.id && newSc.id != "0") newSc.set("name", String(c.name));
-            recordTurnUndo({kind: "live_undo", label: "create_scene"});
+            recordTurnUndo({kind: "created_scene", id: String(newSc.id), label: "Created scene"});
             detail = "Created scene " + (c.name || nameOf(newSc) || ("#" + scCount));
         } else if (act == "set_loop_range") {
             var prevLS = readNum(song, "loop_start", 0.0);

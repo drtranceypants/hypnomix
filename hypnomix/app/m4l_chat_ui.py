@@ -7,6 +7,7 @@ user-approved Ableton Live actions for execution inside Live.
 """
 import html as _html
 import json
+import math
 import os
 import re
 import secrets
@@ -63,6 +64,39 @@ ALLOWED_ACTIONS = frozenset(
 
 _DESTRUCTIVE_ACTION_RE = re.compile(r"(?:delete|remove|clear|save|export|freeze|consolidate)", re.I)
 
+# Actions that never ask in "Change freely, ask before deleting" mode. Anything else asks, so a new action
+# added to ALLOWED_ACTIONS asks until someone decides it is safe. Some of these still ask in special cases
+# (see is_destructive_action): big level moves, an overwrite, firing on an armed track.
+SAFE_ACTIONS = frozenset(
+    {
+        "jump",  # moves the playhead only
+        "select_track",  # changes which track is highlighted
+        "play",  # starts playback
+        "stop",  # stops playback
+        "set_track_mute",  # one click to reverse
+        "set_track_solo",  # one click to reverse
+        "set_track_volume",  # gentle (3 dB or less) fader moves; bigger moves ask
+        "set_track_pan",  # one move to reverse
+        "set_send_level",  # one move to reverse
+        "set_device_on",  # turns a device on or off
+        "create_midi_track",  # adds a track and never changes existing ones
+        "create_audio_track",  # adds a track and never changes existing ones
+        "duplicate_track",  # adds a copy
+        "rename_track",  # name only
+        "create_midi_clip",  # adds a clip (asks when it would overwrite one)
+        "create_audio_clip",  # adds a clip (asks when it would overwrite one)
+        "fire_clip_slot",  # launches a clip (asks when the track is armed)
+        "fire_scene",  # launches a scene (asks when a track is armed)
+        "create_scene",  # adds a scene
+        "set_loop_range",  # moves the loop brace
+        "undo_turn",  # the person's own Undo Turn button
+    }
+)
+# Not in SAFE_ACTIONS on purpose, so they always ask in that mode: set_tempo, set_track_arm, set_device_param.
+GENTLE_DB = 3.0  # house rule: level moves up to this many dB are gentle
+LOUD_DB_MAX = 3.0
+QUIET_DB_MIN = -24.0
+
 LOCK = threading.RLock()
 M4L_STATE = {
     "context": None,
@@ -75,6 +109,10 @@ M4L_STATE = {
     "acks": {},
     "decided": {},
     "turn_ledger": {"turn_id": "", "count": 0, "undone": False, "actions": []},
+    "context_by_source": {},
+    "role_seen": {},
+    "conv_id": None,
+    "auto_from": None,
 }
 
 
@@ -109,7 +147,12 @@ def reset_state():
             acks={},
             decided={},
             turn_ledger={"turn_id": "", "count": 0, "undone": False, "actions": []},
+            context_by_source={},
+            role_seen={},
+            conv_id=None,
+            auto_from=None,
         )
+    _drop_saved_decisions()
 
 
 def is_connected(now=None):
@@ -232,9 +275,15 @@ def update_context(body):
         "audio_clips": _sanitize_audio_clips(body.get("audio_clips")),
     }
     now = time.time()
+    source = _clip_str(body.get("source"), 24).lower()
     with LOCK:
-        M4L_STATE["context"] = snap
-        M4L_STATE["context_at"] = now
+        if source == "arranger":
+            # The Arranger strip sends a thin snapshot (no returns, master or devices, guessed faders):
+            # keep it apart so it never replaces what the AI Chat device sees.
+            M4L_STATE["context_by_source"]["arranger"] = {"context": snap, "at": now}
+        else:
+            M4L_STATE["context"] = snap
+            M4L_STATE["context_at"] = now
         M4L_STATE["seen"] = now
         M4L_STATE["need_sync"] = False
     return {"ok": True, "tracks": snap["track_count"], "tempo": snap["tempo"], **_standalone_status()}
@@ -248,12 +297,90 @@ def _autonomy_info():
     }
 
 
-def is_destructive_action(action, payload=None):
-    """True when an M4L action is destructive (deletions, saves, exports, overwrite) rather than a reversible mix/clip tweak."""
+def _best_context():
+    """The chat device's full Live Set snapshot; the Arranger's thin one only when there is no chat snapshot."""
+    with LOCK:
+        ctx = M4L_STATE["context"]
+        if ctx:
+            return ctx, M4L_STATE["context_at"]
+        arr = M4L_STATE["context_by_source"].get("arranger")
+        if arr:
+            return arr["context"], arr["at"]
+    return None, 0.0
+
+
+def _find_track(ctx, payload):
+    if not isinstance(ctx, dict) or not isinstance(payload, dict):
+        return None
+    name = str(payload.get("track") or "").strip().lower()
+    tracks = list(ctx.get("tracks") or [])
+    if name in ("master", "main"):
+        return ctx.get("master_track") if isinstance(ctx.get("master_track"), dict) else None
+    if name:
+        for t in tracks + list(ctx.get("return_tracks") or []):
+            if str(t.get("name") or "").strip().lower() == name:
+                return t
+    idx = payload.get("index")
+    if isinstance(idx, (int, float)) and not isinstance(idx, bool):
+        for t in tracks:
+            if t.get("index") == int(idx):
+                return t
+    return None
+
+
+def _slider_to_db(v):
+    """Approximate Live fader position (0..1) to dB: 0.85 is 0 dB and 1.0 is +6 dB."""
+    v = float(v)
+    if v <= 0.0:
+        return -70.0
+    if v >= 0.85:
+        return (v - 0.85) / 0.15 * 6.0
+    return max(-70.0, 40.0 * math.log10(v / 0.85))
+
+
+def _current_db(track):
+    if not isinstance(track, dict):
+        return None
+    m = re.search(r"-?\d+(?:\.\d+)?", str(track.get("volume_display") or ""))
+    if m:
+        return float(m.group(0))
+    if track.get("volume") is not None:
+        return _slider_to_db(track["volume"])
+    return None
+
+
+def is_destructive_action(action, payload=None, ctx=None):
+    """True when an M4L action needs the person's OK in "ask before deleting" mode.
+
+    Everything outside SAFE_ACTIONS asks. Safe actions still ask for: a level move over 3 dB (or, when the current
+    level is unknown, a volume below -24 dB or above +3 dB), a tempo change, a clip placed over existing audio
+    (`overwrite`), and launching on an armed track.
+    """
     act = str(action or "").strip().lower()
-    if isinstance(payload, dict) and (payload.get("destructive") or payload.get("overwrite")):
+    p = payload if isinstance(payload, dict) else {}
+    if p.get("destructive") or p.get("overwrite"):
         return True
-    return bool(_DESTRUCTIVE_ACTION_RE.search(act))
+    if _DESTRUCTIVE_ACTION_RE.search(act) or act not in SAFE_ACTIONS:
+        return True
+    if ctx is None:
+        ctx = _best_context()[0]
+    if act == "set_track_volume":
+        if p.get("db") is not None:
+            target = float(p["db"])
+        elif p.get("value") is not None:
+            target = _slider_to_db(float(p["value"]))
+        else:
+            return False  # no level named: nothing to judge
+        cur = _current_db(_find_track(ctx, p))
+        if cur is None:
+            return target < QUIET_DB_MIN or target > LOUD_DB_MAX
+        return abs(target - cur) > GENTLE_DB
+    if act == "fire_clip_slot":
+        trk = _find_track(ctx, p)
+        return bool(trk and trk.get("arm"))
+    if act == "fire_scene":
+        return any(t.get("arm") for t in (ctx or {}).get("tracks") or [] if isinstance(t, dict))
+    return False
 
 
 def should_ask_m4l_approval(action, mode=None, payload=None):
@@ -263,7 +390,10 @@ def should_ask_m4l_approval(action, mode=None, payload=None):
     if m == "never_ask":
         return False
     if m == "ask_destructive":
-        return is_destructive_action(action, payload=payload)
+        try:
+            return is_destructive_action(action, payload=payload)
+        except (TypeError, ValueError):
+            return True
     return True
 
 
@@ -279,15 +409,85 @@ def set_autonomy_mode(body):
     return {"ok": True, "autonomy": view.get("autonomy", am), "autonomy_modes": list(CH.AUTONOMY_MODES)}
 
 
+def _decided_file():
+    try:
+        from hypnomix.app import chat as CH
+        return CH._store().parent / "m4l_decided.json"
+    except Exception:
+        return None
+
+
+def _drop_saved_decisions():
+    f = _decided_file()
+    try:
+        if f is not None and f.exists():
+            f.unlink()
+    except OSError:
+        pass
+
+
+def _save_decisions():
+    """Keep the card decisions beside the saved conversation so a restart does not forget them (caller holds LOCK)."""
+    f = _decided_file()
+    if f is None or not M4L_STATE.get("conv_id"):
+        return
+    try:
+        from hypnomix.core import atomic
+        f.parent.mkdir(parents=True, exist_ok=True)
+        keep = {k: {"status": v.get("status"), "at": v.get("at")} for k, v in M4L_STATE["decided"].items()}
+        atomic.write_json(f, {"conversation_id": M4L_STATE["conv_id"], "decided": keep})
+    except Exception:
+        pass
+
+
+def _sync_conversation():
+    """Make the card decisions belong to the open conversation.
+
+    First look in a process: restore the saved decisions when they are for this same conversation (their Live
+    command numbers are gone after a restart, so they show as "Applied earlier"). Later looks: when the conversation
+    was cleared or replaced, forget the old decisions, so a new card can never inherit an old "Applied in Live".
+    """
+    try:
+        from hypnomix.app import chat as CH
+        cid = str(CH.CHAT.get("id") or "")
+    except Exception:
+        return
+    with LOCK:
+        old = M4L_STATE.get("conv_id")
+        if old == cid:
+            return
+        M4L_STATE["conv_id"] = cid
+        M4L_STATE["decided"] = {}
+        M4L_STATE["acks"] = {}
+        M4L_STATE["auto_from"] = None
+        M4L_STATE["turn_ledger"] = {"turn_id": "", "count": 0, "undone": False, "actions": []}
+        if old is None:
+            f = _decided_file()
+            try:
+                if f is not None and f.exists():
+                    from hypnomix.core import atomic
+                    saved = atomic.load_json(f, default=None, warn=False)
+                    if isinstance(saved, dict) and saved.get("conversation_id") == cid:
+                        for k, v in (saved.get("decided") or {}).items():
+                            if isinstance(v, dict) and v.get("status") in ("approved", "skipped"):
+                                M4L_STATE["decided"][str(k)[:80]] = {"status": v["status"], "seq": None, "at": v.get("at") or 0.0, "restored": True}
+            except Exception:
+                pass
+        if old is not None:
+            _save_decisions()
+
+
 def get_context():
     """Return the latest Live Set snapshot, bridge connection status, standalone state, autonomy, and card decisions."""
     now = time.time()
+    _sync_conversation()
+    ctx, ctx_at = _best_context()
     with LOCK:
-        ctx = M4L_STATE["context"]
-        ctx_at = M4L_STATE["context_at"]
         seen = M4L_STATE["seen"]
         seq = M4L_STATE["seq"]
         need_sync = bool(M4L_STATE["need_sync"])
+        conv_id = M4L_STATE["conv_id"]
+        auto_from = M4L_STATE["auto_from"]
         decided = dict(M4L_STATE["decided"])
         acks = dict(M4L_STATE["acks"])
         pending_q = len(M4L_STATE["queue"])
@@ -301,6 +501,9 @@ def get_context():
         "need_sync": need_sync,
         "decided": decided,
         "acks": acks,
+        "conversation_id": conv_id,
+        "auto_from_item": auto_from,
+        "safe_actions": sorted(SAFE_ACTIONS),
         "queued_total": pending_q,
         "last_turn": {
             "turn_id": tl.get("turn_id") or "",
@@ -327,30 +530,53 @@ def enable_standalone(body=None):
 
 
 def poll(since=-1, role=None):
-    """Long/periodic poll from M4L sidecar JS inside Max for queued Live actions."""
+    """Long/periodic poll from M4L sidecar JS inside Max for queued Live actions.
+
+    A command goes to exactly one device: the role it names (`target_role`), otherwise the AI Chat device when it
+    is open, otherwise one companion strip (Arranger first, then Remixer). The first device to ask for an
+    untargeted command owns it, so it can never run in two devices.
+    """
     try:
         since_n = int(since)
     except (TypeError, ValueError):
         since_n = -1
     role_s = str(role or "").strip().lower()
+    if role_s == "":
+        role_s = "chat"
     now = time.time()
+
+    def active(r):
+        return (now - float(M4L_STATE["role_seen"].get(r) or 0.0)) < CONNECTED_TTL_S
+
     with LOCK:
         M4L_STATE["seen"] = now
-        if role_s in ("", "chat"):
+        M4L_STATE["role_seen"][role_s] = now
+        if role_s == "chat":
             M4L_STATE["chat_seen"] = now
-        chat_active = (now - float(M4L_STATE.get("chat_seen") or 0.0)) < CONNECTED_TTL_S
+        chat_active = active("chat")
         seq = M4L_STATE["seq"]
         need_sync = bool(M4L_STATE["need_sync"])
         if since_n >= 0 and need_sync:
             M4L_STATE["need_sync"] = False
-        if since_n < 0:
-            cmds = []
-        elif role_s in ("arranger", "remixer") and chat_active:
-            # When AI Chat is loaded in the same Live Set, it executes shared queue actions once;
-            # companion strips only pick up actions explicitly targeted to their own role.
-            cmds = [dict(c) for c in M4L_STATE["queue"] if c["id"] > since_n and c.get("target_role") == role_s]
-        else:
-            cmds = [dict(c) for c in M4L_STATE["queue"] if c["id"] > since_n]
+        cmds = []
+        if since_n >= 0:
+            for c in M4L_STATE["queue"]:
+                if c["id"] <= since_n:
+                    continue
+                owner = c.get("target_role") or c.get("_owner")
+                if not owner:
+                    if chat_active:
+                        owner = "chat"
+                    elif active("arranger"):
+                        owner = "arranger"
+                    else:
+                        owner = "remixer"
+                    if owner != role_s:
+                        continue
+                    c["_owner"] = owner
+                if owner != role_s:
+                    continue
+                cmds.append({k: v for k, v in c.items() if k != "_owner"})
         ctx_at = M4L_STATE["context_at"]
     return {
         "seq": seq,
@@ -564,9 +790,25 @@ def _validate_action(body):
     return out
 
 
-def queue_action(body):
-    """Validate and queue an approved Live action onto `/api/m4l/poll`."""
+NEEDS_OK_MESSAGE = "This change needs your OK first: press Apply on the card."
+
+
+def queue_action(body, require_approval=False):
+    """Validate and queue an approved Live action onto `/api/m4l/poll`.
+
+    With `require_approval` (the web route sets it), an action the autonomy mode asks about is only queued when the
+    body carries `approved_by_user: true`, which only the page's Apply button click sends.
+    """
     cmd = _validate_action(body)
+    if require_approval:
+        probe = dict(cmd)
+        if isinstance(body, dict) and body.get("destructive"):
+            probe["destructive"] = True
+        if should_ask_m4l_approval(cmd["action"], payload=probe) and not (
+            isinstance(body, dict) and body.get("approved_by_user") is True
+        ):
+            return {"ok": False, "needs_approval": True, "error": NEEDS_OK_MESSAGE}
+    _sync_conversation()
     card_id = _clip_str(body.get("card_id"), 80) if isinstance(body, dict) and body.get("card_id") else ""
     explicit_turn = _clip_str(body.get("turn_id"), 48) if isinstance(body, dict) and body.get("turn_id") else ""
     with LOCK:
@@ -591,7 +833,8 @@ def queue_action(body):
             if len(M4L_STATE["decided"]) > MAX_DECIDED:
                 oldest = next(iter(M4L_STATE["decided"]))
                 M4L_STATE["decided"].pop(oldest, None)
-    return {"ok": True, "seq": seq, "turn_id": turn_id, "cmd": cmd}
+            _save_decisions()
+    return {"ok": True, "seq": seq, "turn_id": turn_id, "cmd": {k: v for k, v in cmd.items()}}
 
 
 def undo_turn(body=None):
@@ -676,11 +919,13 @@ def skip_action(body):
     card_id = _clip_str(body.get("card_id"), 80)
     if not card_id:
         raise ValueError("card_id is required")
+    _sync_conversation()
     with LOCK:
         M4L_STATE["decided"][card_id] = {"status": "skipped", "seq": None, "at": time.time()}
         if len(M4L_STATE["decided"]) > MAX_DECIDED:
             oldest = next(iter(M4L_STATE["decided"]))
             M4L_STATE["decided"].pop(oldest, None)
+        _save_decisions()
     return {"ok": True, "status": "skipped", "card_id": card_id}
 
 
@@ -796,15 +1041,21 @@ def send_with_live_context(text):
     if not user_text:
         raise ValueError("enter a message first")
     now = time.time()
-    with LOCK:
-        ctx = M4L_STATE["context"]
-        ctx_at = M4L_STATE["context_at"]
-        stale = (ctx is None) or ((now - ctx_at) > STALE_CONTEXT_S)
-        if stale:
+    ctx, ctx_at = _best_context()
+    stale = (ctx is None) or ((now - ctx_at) > STALE_CONTEXT_S)
+    if stale:
+        with LOCK:
             M4L_STATE["need_sync"] = True
     ctx_guide = format_live_context_for_prompt(ctx) if ctx else ""
     full_prompt = f"{ctx_guide}\n\nUser request:\n{user_text}" if ctx_guide else user_text
+    _sync_conversation()
+    with CH.LOCK:
+        first_new_item = len(CH.CHAT.get("items") or [])
     CH.send(full_prompt)
+    with LOCK:
+        # Cards in answers to messages sent now may run on their own (when the mode allows); older ones never do.
+        M4L_STATE["auto_from"] = first_new_item
+        M4L_STATE["conv_id"] = str(CH.CHAT.get("id") or "")
     if ctx_guide:
         with CH.LOCK:
             for it in reversed(CH.CHAT.get("items") or []):
@@ -1383,6 +1634,11 @@ window.HX_TOKEN = __TOKEN_JSON__;
     autonomyModes: [],
     lastTurn: { count: 0, undone: false, can_undo: false },
     autoQueued: {},
+    needsOk: {},
+    convId: null,
+    autoFrom: null,
+    lastAssistantIdx: -1,
+    safeActions: [],
     decided: {},
     acks: {},
     disconnected: false,
@@ -1448,9 +1704,17 @@ window.HX_TOKEN = __TOKEN_JSON__;
   }
 
   function isDestructiveAction(a) {
+    // Quick first guess; the app has the final say (level moves over 3 dB, armed tracks) and refuses
+    // an action that needs the person's OK, which then shows an Apply button.
     const act = String((a && (a.action || a.type)) || '').toLowerCase();
     if (a && (a.destructive || a.overwrite)) return true;
-    return /(?:delete|remove|clear|save|export|freeze|consolidate)/.test(act);
+    if (/(?:delete|remove|clear|save|export|freeze|consolidate)/.test(act)) return true;
+    return S.safeActions.indexOf(act) < 0;
+  }
+
+  function canAutoRun(itemIdx) {
+    // Only cards in the newest answer to a message sent in this session may run by themselves.
+    return S.autoFrom != null && itemIdx >= S.autoFrom && itemIdx === S.lastAssistantIdx;
   }
 
   function shouldAskM4lAction(a) {
@@ -1511,7 +1775,7 @@ window.HX_TOKEN = __TOKEN_JSON__;
     const pendingList = [];
 
     for (const blk of blocks) {
-      const cardId = 'm' + itemIdx + '_c' + blk.idx;
+      const cardId = 'm' + itemIdx + '_c' + blk.idx + '_' + (S.convId || 'x');
       const dec = S.decided[cardId];
       const obj = blk.obj;
       const title = obj.label || describeAction(obj);
@@ -1522,25 +1786,43 @@ window.HX_TOKEN = __TOKEN_JSON__;
       if (dec && dec.status === 'approved') {
         cls += ' done';
         const ack = dec.seq != null ? S.acks[String(dec.seq)] : null;
-        const ackMsg = ack ? (ack.ok ? ('Applied in Live' + (ack.detail ? ': ' + ack.detail : '')) : ('Live error: ' + ack.detail)) : 'Approved &middot; queued for Live';
+        const ackMsg = ack ? (ack.ok ? ('Applied in Live' + (ack.detail ? ': ' + ack.detail : '')) : ('Live error: ' + ack.detail))
+          : (dec.restored ? 'Applied earlier' : 'Approved &middot; queued for Live');
         foot = '<span class="card-status">' + esc(ackMsg) + '</span>';
       } else if (dec && dec.status === 'skipped') {
         cls += ' skipped';
         foot = '<span class="card-status">Skipped</span>';
       } else {
-        if (!shouldAskM4lAction(obj) && !S.autoQueued[cardId]) {
-          S.autoQueued[cardId] = true;
-          const autoPayload = Object.assign({}, obj, { card_id: cardId, turn_id: 'm' + itemIdx });
-          apiPost('/api/m4l/action', autoPayload).then((r) => {
-            S.decided[cardId] = { status: 'approved', seq: r.seq };
-            renderStream();
-          }).catch(() => {});
-        }
-        pendingCount++;
-        pendingList.push({ cardId, obj });
+        const eligible = canAutoRun(itemIdx);
+        const asks = shouldAskM4lAction(obj) || !!S.needsOk[cardId];
         const payload = esc(JSON.stringify(obj));
-        foot = '<button type="button" class="approve" data-live-ok="' + esc(cardId) + '" data-payload="' + payload + '">Approve</button>'
+        const buttons = '<button type="button" class="approve" data-live-ok="' + esc(cardId) + '" data-payload="' + payload + '">Apply</button>'
              + '<button type="button" class="skip" data-live-skip="' + esc(cardId) + '">Skip</button>';
+        if (!asks && eligible && !S.autoQueued[cardId]) {
+          S.autoQueued[cardId] = true;
+          // The automatic path never sends approved_by_user: the app refuses anything the mode says to ask about.
+          const autoPayload = Object.assign({}, obj, { card_id: cardId, turn_id: 'm' + itemIdx });
+          delete autoPayload.approved_by_user;
+          apiPost('/api/m4l/action', autoPayload).then((r) => {
+            if (r && r.ok === false) {
+              S.needsOk[cardId] = true;
+            } else {
+              S.decided[cardId] = { status: 'approved', seq: r.seq };
+            }
+            renderStream();
+          }).catch(() => { S.needsOk[cardId] = true; renderStream(); });
+        }
+        if (!asks && eligible) {
+          foot = '<span class="card-status">Applying&hellip;</span>';
+        } else if (!asks) {
+          foot = '<span class="card-status">Not applied</span>' + buttons;
+          pendingCount++;
+          pendingList.push({ cardId, obj });
+        } else {
+          foot = buttons;
+          pendingCount++;
+          pendingList.push({ cardId, obj });
+        }
       }
       const cardHtml = '<div class="' + cls + '">'
         + '<div class="live-card-head"><span class="live-badge">' + badge + '</span></div>'
@@ -1553,7 +1835,7 @@ window.HX_TOKEN = __TOKEN_JSON__;
 
     if (pendingCount > 1) {
       const batchAttr = esc(JSON.stringify(pendingList));
-      html += '<div style="margin-top:8px"><button type="button" class="approve" data-live-all="' + batchAttr + '">Approve all ' + pendingCount + ' Live actions</button></div>';
+      html += '<div style="margin-top:8px"><button type="button" class="approve" data-live-all="' + batchAttr + '">Apply all ' + pendingCount + ' Live actions</button></div>';
     }
     return html;
   }
@@ -1580,12 +1862,14 @@ window.HX_TOKEN = __TOKEN_JSON__;
   function cardStateSig(itemIdx, rawText) {
     if (!rawText || rawText.indexOf('```live-action') < 0) return '';
     let out = '';
+    out += (canAutoRun(itemIdx) ? 'A' : 'N') + ':' + (S.convId || '') + ';';
     for (let k = 0; k < 32; k++) {
-      const cid = 'm' + itemIdx + '_c' + k;
+      const cid = 'm' + itemIdx + '_c' + k + '_' + (S.convId || 'x');
       const d = S.decided[cid];
+      if (S.needsOk[cid]) out += cid + ':needs;';
       if (!d) continue;
       const ack = d.seq != null ? S.acks[String(d.seq)] : null;
-      out += cid + ':' + d.status + ':' + (ack ? (ack.ok + ':' + ack.detail) : '') + ';';
+      out += cid + ':' + d.status + ':' + (d.restored ? 'r' : '') + ':' + (ack ? (ack.ok + ':' + ack.detail) : '') + ';';
     }
     return out;
   }
@@ -1626,6 +1910,10 @@ window.HX_TOKEN = __TOKEN_JSON__;
   function renderStream() {
     const el = streamEl || $('#stream');
     if (!el) return;
+    S.lastAssistantIdx = -1;
+    for (let li = S.items.length - 1; li >= 0; li--) {
+      if (S.items[li] && S.items[li].kind === 'assistant') { S.lastAssistantIdx = li; break; }
+    }
 
     let mutated = false;
     if (!S.items.length) {
@@ -1868,6 +2156,16 @@ window.HX_TOKEN = __TOKEN_JSON__;
       } else if (S.engineStopped) {
         S.standaloneSent = false;
       }
+      if (ctxRes.conversation_id !== undefined && ctxRes.conversation_id !== S.convId) {
+        // A new or cleared conversation: its cards must not inherit anything from the old one.
+        S.convId = ctxRes.conversation_id;
+        S.decided = {};
+        S.acks = {};
+        S.autoQueued = {};
+        S.needsOk = {};
+      }
+      S.autoFrom = (ctxRes.auto_from_item === undefined) ? null : ctxRes.auto_from_item;
+      if (ctxRes.safe_actions) S.safeActions = ctxRes.safe_actions;
       if (ctxRes.decided) S.decided = Object.assign({}, S.decided, ctxRes.decided);
       if (ctxRes.acks) S.acks = ctxRes.acks;
 
@@ -1968,8 +2266,14 @@ window.HX_TOKEN = __TOKEN_JSON__;
       const cid = btn.dataset.liveOk;
       const payload = JSON.parse(btn.dataset.payload || '{}');
       payload.card_id = cid;
-      const r = await apiPost('/api/m4l/action', payload);
-      S.decided[cid] = { status: 'approved', seq: r.seq };
+      payload.approved_by_user = true;  // only a real click on Apply sends this
+      try {
+        const r = await apiPost('/api/m4l/action', payload);
+        if (r && r.ok === false) throw new Error(r.error || 'The change was not applied.');
+        S.decided[cid] = { status: 'approved', seq: r.seq };
+      } catch (err) {
+        S.items.push({ kind: 'error', text: err.message });
+      }
       renderStream();
       return;
     }
@@ -1984,9 +2288,15 @@ window.HX_TOKEN = __TOKEN_JSON__;
       btn.disabled = true;
       const list = JSON.parse(btn.dataset.liveAll || '[]');
       for (const item of list) {
-        const p = Object.assign({}, item.obj, { card_id: item.cardId });
-        const r = await apiPost('/api/m4l/action', p);
-        S.decided[item.cardId] = { status: 'approved', seq: r.seq };
+        const p = Object.assign({}, item.obj, { card_id: item.cardId, approved_by_user: true });
+        try {
+          const r = await apiPost('/api/m4l/action', p);
+          if (r && r.ok === false) throw new Error(r.error || 'The change was not applied.');
+          S.decided[item.cardId] = { status: 'approved', seq: r.seq };
+        } catch (err) {
+          S.items.push({ kind: 'error', text: err.message });
+          break;
+        }
       }
       renderStream();
       return;
@@ -2130,7 +2440,7 @@ def handle_post(path, body):
     if path == "/api/m4l/context":
         return 200, update_context(body)
     if path == "/api/m4l/action":
-        return 200, queue_action(body)
+        return 200, queue_action(body, require_approval=True)
     if path == "/api/m4l/undo_turn":
         return 200, undo_turn(body)
     if path == "/api/m4l/autonomy":

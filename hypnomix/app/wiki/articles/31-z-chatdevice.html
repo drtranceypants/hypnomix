@@ -16,4 +16,10 @@ teaser: Makes the HypnoMix AI Chat device for Ableton Live. Drop it on a track a
       <li><code>--template</code> names a blank <b>Max Audio Effect</b> file to start from. The default is the one inside your Live.</li>
       <li><code>--port</code> is the port of the HypnoMix app that the window talks to (the default is HYPNOMIX_PORT, or 8791).</li>
     </ul>
+    <h3 class="sub-h">Changes and Undo Turn</h3>
+    <ul>
+      <li>The assistant shows each change to your set as a card. Press <b>Apply</b> to run it, or <b>Skip</b>. The menu above the chat decides which changes ask first: all of them, only the bigger ones, or none. In the middle setting, level moves of 3 dB or less, mute, solo and adding tracks or clips go ahead on their own. Tempo changes, arming a track, device knobs, bigger level moves, replacing a clip and launching on an armed track still ask.</li>
+      <li>Only the newest answer to a message you sent in this session can run by itself. Cards from earlier answers, or from before you restarted the app, show <b>Not applied</b> with an Apply button, and cards you already applied stay marked after a restart.</li>
+      <li><b>Undo Turn</b> puts back what the last answer changed, one thing at a time: it deletes the tracks and clips the assistant added and restores old names and levels. It leaves your own edits alone, and tells you plainly what it undid and what it had to skip, for example "Undid 3 changes; 1 skipped: track was deleted".</li>
+    </ul>
     <p><b>Writes into Live's User Library.</b> Without <code>--out</code> the command adds the device to the library Live reads, so run it on purpose. The window reads and writes your open set through Live's own API.</p>

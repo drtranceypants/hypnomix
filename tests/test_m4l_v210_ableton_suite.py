@@ -160,7 +160,7 @@ class M4LChatV210ParityTests(unittest.TestCase):
                 self.assertFalse(MCU.should_ask_m4l_approval("delete_track"))
 
         # Validate & queue new actions + undo_turn
-        code, q_trk = MCU.handle_post("/api/m4l/action", {"action": "create_midi_track", "name": "64-Pad Kit", "card_id": "m5_c0"})
+        code, q_trk = MCU.handle_post("/api/m4l/action", {"action": "create_midi_track", "name": "64-Pad Kit", "card_id": "m5_c0", "approved_by_user": True})
         self.assertEqual((code, q_trk["ok"]), (200, True))
         code, q_clip = MCU.handle_post(
             "/api/m4l/action",
@@ -174,6 +174,7 @@ class M4LChatV210ParityTests(unittest.TestCase):
                     {"pitch": 99, "start_time": 3.5, "duration": 0.5, "velocity": 88, "mute": 0},
                 ],
                 "card_id": "m5_c1",
+                "approved_by_user": True,
             },
         )
         self.assertEqual((code, q_clip["ok"]), (200, True))
@@ -217,21 +218,26 @@ const vm = require('vm');
 const acks = [];
 const undoCalls = [];
 const fired = [];
+let nextId = 100;
 const tracks = [
   {
-    name: 'Lead Vocal', can_be_armed: 1, is_foldable: 0, arm: 0, mute: 0, solo: 0,
+    id: '10', name: 'Lead Vocal', can_be_armed: 1, is_foldable: 0, arm: 0, mute: 0, solo: 0,
     vol: 0.85, pan: 0.0, sends: [0.1, 0.2],
     devices: [{ name: 'EQ Eight', params: [{ name: 'Device On', min: 0, max: 1, value: 1 }, { name: '1 Gain A', min: -15, max: 15, value: 0 }] }],
     slots: [{ has_clip: 0, clip: null }, { has_clip: 0, clip: null }]
   }
 ];
-const scenes = [{ name: 'Intro' }];
+const scenes = [{ id: '50', name: 'Intro' }];
 const songState = { tempo: 120.0, is_playing: 0, loop: 0, loop_start: 0.0, loop_length: 16.0 };
 
 function LiveAPI(path) {
   this.unquotedpath = path;
   this.id = '1';
   if (path === 'live_set master_track') this.id = '99';
+  const idm = path.match(/^live_set tracks (\d+)$/);
+  if (idm) this.id = tracks[parseInt(idm[1], 10)] ? tracks[parseInt(idm[1], 10)].id : '0';
+  const idsc = path.match(/^live_set scenes (\d+)$/);
+  if (idsc) this.id = scenes[parseInt(idsc[1], 10)] ? scenes[parseInt(idsc[1], 10)].id : '0';
   this.getcount = function (prop) {
     if (path === 'live_set' && prop === 'tracks') return tracks.length;
     if (path === 'live_set' && prop === 'return_tracks') return 0;
@@ -301,21 +307,23 @@ function LiveAPI(path) {
   this.call = function (fn) {
     const args = Array.prototype.slice.call(arguments, 1);
     if (path === 'live_set' && fn === 'create_midi_track') {
-      tracks.push({ name: 'MIDI', can_be_armed: 1, is_foldable: 0, arm: 0, mute: 0, solo: 0, vol: 0.85, pan: 0, sends: [0, 0], devices: [], slots: [{ has_clip: 0, clip: null }] });
+      tracks.push({ id: String(nextId++), name: 'MIDI', can_be_armed: 1, is_foldable: 0, arm: 0, mute: 0, solo: 0, vol: 0.85, pan: 0, sends: [0, 0], devices: [], slots: [{ has_clip: 0, clip: null }] });
       return;
     }
     if (path === 'live_set' && fn === 'create_audio_track') {
-      tracks.push({ name: 'Audio', can_be_armed: 1, is_foldable: 0, arm: 0, mute: 0, solo: 0, vol: 0.85, pan: 0, sends: [0, 0], devices: [], slots: [{ has_clip: 0, clip: null }] });
+      tracks.push({ id: String(nextId++), name: 'Audio', can_be_armed: 1, is_foldable: 0, arm: 0, mute: 0, solo: 0, vol: 0.85, pan: 0, sends: [0, 0], devices: [], slots: [{ has_clip: 0, clip: null }] });
       return;
     }
     if (path === 'live_set' && fn === 'duplicate_track') {
-      tracks.splice(args[0] + 1, 0, JSON.parse(JSON.stringify(tracks[args[0]])));
+      const cp = JSON.parse(JSON.stringify(tracks[args[0]])); cp.id = String(nextId++); tracks.splice(args[0] + 1, 0, cp);
       return;
     }
     if (path === 'live_set' && fn === 'create_scene') {
-      scenes.push({ name: 'Scene' });
+      scenes.push({ id: String(nextId++), name: 'Scene' });
       return;
     }
+    if (path === 'live_set' && fn === 'delete_track') { tracks.splice(args[0], 1); return; }
+    if (path === 'live_set' && fn === 'delete_scene') { scenes.splice(args[0], 1); return; }
     if (path === 'live_set' && fn === 'undo') {
       undoCalls.push('undo');
       return;
@@ -396,7 +404,9 @@ if (Math.abs(tracks[0].vol - 0.77) > 1e-4) throw new Error('undo_turn clobbered 
 if (Math.abs(tracks[0].sends[0] - 0.1) > 1e-4) throw new Error('undo_turn did not revert untouched send');
 if (tracks[0].arm !== 0) throw new Error('undo_turn did not revert arm');
 if (songState.loop_start !== 0.0 || songState.loop_length !== 16.0) throw new Error('undo_turn did not revert loop');
-if (undoCalls.length !== 3) throw new Error('expected 3 live_set.call("undo") for structural ops, got ' + undoCalls.length);
+if (undoCalls.length !== 0) throw new Error('undo_turn must not call song.undo, got ' + undoCalls.length);
+if (tracks.length !== 1 || tracks[0].name !== 'Lead Vocal') throw new Error('undo_turn did not delete the created track');
+if (scenes.length !== 1) throw new Error('undo_turn did not delete the created scenes');
 const lastAck = acks[acks.length - 1];
 if (!lastAck || lastAck.detail.indexOf('hand-edited') < 0) throw new Error('missing hand-edit skip warning: ' + JSON.stringify(lastAck));
 
@@ -655,7 +665,7 @@ class M4LSuiteServerIntegrationTests(unittest.TestCase):
                 self.assertEqual(c2, 200)
                 self.assertEqual(len(r2["genres"]), 7)
 
-                c3, r3 = req("/api/m4l/action", {"action": "set_tempo", "bpm": 132.0})
+                c3, r3 = req("/api/m4l/action", {"action": "set_tempo", "bpm": 132.0, "approved_by_user": True})
                 self.assertEqual((c3, r3["ok"]), (200, True))
                 c4, r4 = req("/api/m4l/undo_turn", {})
                 self.assertEqual((c4, r4["ok"]), (200, True))
@@ -783,8 +793,8 @@ class M4LSecurityAndAutonomyRegressionTests(unittest.TestCase):
 
                 for bad_clip in ("/tmp/missing.wav", str(bad_txt)):
                     with self.assertRaises(ValueError):
-                        MCU.handle_post("/api/m4l/action", {"action": "create_audio_clip", "track": "Audio", "wav_path": bad_clip})
-                code, q = MCU.handle_post("/api/m4l/action", {"action": "create_audio_clip", "track": "Audio", "wav_path": str(outside_wav)})
+                        MCU.handle_post("/api/m4l/action", {"action": "create_audio_clip", "track": "Audio", "wav_path": bad_clip, "approved_by_user": True})
+                code, q = MCU.handle_post("/api/m4l/action", {"action": "create_audio_clip", "track": "Audio", "wav_path": str(outside_wav), "approved_by_user": True})
                 self.assertEqual((code, q["ok"]), (200, True))
 
     def test_fix4_unlock_page_allows_m4l_routes_and_rejects_evil_target(self):
