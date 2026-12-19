@@ -236,6 +236,31 @@ class MasterTrimLedgerTests(unittest.TestCase):
             env.run()
             self.assertAlmostEqual(env.fader["db"], round(moved - trim, 2), places=2)
 
+    def test_undo_all_moves_master_back_by_the_trim(self):
+        import threading
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            env = _Env(d, lambda f: {"fader": dict(f)}, [_GOOD, _HOT, _GOOD])
+            res = env.run()
+            trim = res["master_trim_db"]
+            self.assertLess(trim, 0.0)
+            env.fader["db"] = round(env.fader["db"] + 1.0, 2)   # the user nudges the master afterwards
+            before = env.fader["db"]
+            eng = mock.MagicMock()
+            eng.connected.return_value = True
+            srv = mock.MagicMock()
+            srv.DEC_LOCK = threading.Lock()
+            with (
+                mock.patch("hypnomix.app.dawreview._resolve_scan_dir", return_value=d),
+                mock.patch("hypnomix.app.dawreview._engine", return_value=eng),
+                mock.patch("hypnomix.app.dawreview._tool", side_effect=env.tool),
+            ):
+                out = DR.undo_live(srv, {"all": True})
+            self.assertEqual(out["errors"], [])
+            self.assertIn("__master_trim__", out["undone"])
+            self.assertAlmostEqual(env.fader["db"], round(before - trim, 2), places=2)
+            self.assertNotIn("__master_trim__", DR.load_live_applied(d))
+
 
 if __name__ == "__main__":
     unittest.main()

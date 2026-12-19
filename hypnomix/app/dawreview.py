@@ -2484,6 +2484,12 @@ def undo_live(srv, body):
                 continue
             try:
                 _exec_undo_ops(engine, entry.get("undo_ops"), live_state, exclude_fid=fid)
+                delta = entry.get("master_trim_delta_db")
+                if not entry.get("undo_ops") and entry.get("master_id") is not None and isinstance(delta, (int, float)):
+                    # Review's master trim is stored as a change (dB), undone relative to where the fader is now.
+                    from hypnomix.app import dawreview_rounds as DRR
+                    if not DRR._undo_master_trim(engine, str(entry["master_id"]), float(delta)):
+                        raise RuntimeError("couldn't read the master fader, so the master trim was left as it is")
                 live_state.pop(fid, None)
                 undone.append(fid)
             except Exception as e:
