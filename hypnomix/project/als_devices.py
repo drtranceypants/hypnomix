@@ -1291,7 +1291,7 @@ def _is_mx_reverb(d, track_name=""):
     names = f"{raw_stem} {_v(d, './UserName', '') or ''}"
     names = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", names)
     names = re.sub(r"[_\-]+", " ", names).lower()
-    if (re.search(r"\b(doubler|chorus|flang|phaser|vibrato|pitch|tuner|comp(?!osit)|limit|gate|saturat|distort)", names)
+    if (re.search(r"\b(doubler|chorus|flang|phaser|vibrato|pitch|tuner|comp(?:ress|(?![a-z]))|limit|gate|saturat|distort)", names)
             and not re.search(r"reverb|\bverb", names)):
         return False
     params = _mx_params(d)

@@ -769,7 +769,9 @@ class ExpandedStockCarriers(unittest.TestCase):
         for nm in ("Gated Delay", "PitchLoop89", "pitch_drop", "MultiComp", "Compression", "Limiting Amp",
                    "PitchShifter", "Room Tone Gate", "Spring Compressor", "Plate Saturator", "Hall Limiter"):
             self.assertFalse(AD._is_mx_reverb(self._mx_named(nm, f"/x/{nm}.amxd", self._REVERBISH), "Vox Reverb"), nm)
-        for nm in ("Big Verb", "VerbSuite", "Spring Reverb Comp", "Big Hall Reverb"):
+        for nm in ("Big Verb", "VerbSuite", "Spring Reverb Comp", "Big Hall Reverb", "Compact Hall Reverb", "Complex Room Verb"):
+            self.assertTrue(AD._is_mx_reverb(self._mx_named(nm, f"/x/{nm}.amxd", self._REVERBISH), "Vox"), nm)
+        for nm in ("Compact Hall", "Complex Room"):                              # "comp" only as a word or compress...
             self.assertTrue(AD._is_mx_reverb(self._mx_named(nm, f"/x/{nm}.amxd", self._REVERBISH), "Vox"), nm)
         # a pitch-word name that is also plainly a plate reverb stays a reverb
         self.assertTrue(AD._is_mx_reverb(self._mx_named("Plate Reverb (pitch dark)", "/x/Plate.amxd"), "Vox"))
