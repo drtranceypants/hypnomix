@@ -3756,6 +3756,7 @@
             S.ui.timeSel = null;
             const targetBeat = Math.max(0, snap(hit.beat));
             S.ui.insertBeat = targetBeat;
+            if (row.t && row.t.id) S.ui.insertTrackId = row.t.id;
             if (row.t && row.t.isMaster && HX.locate) {
               HX.locate(targetBeat);
             }
@@ -3781,6 +3782,7 @@
       if (!alreadyInMulti) HX.select(row.t.id, c.id);
       if (!slipChord && (zone === 'move' || zone === 'timeSel')) {
         S.ui.insertBeat = clickBeat;
+        if (row.t && row.t.id) S.ui.insertTrackId = row.t.id;
         A.dirty = true;
       }
       if (lanesWrap.setPointerCapture) { try { lanesWrap.setPointerCapture(e.pointerId); } catch (_) {} }

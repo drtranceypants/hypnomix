@@ -203,8 +203,17 @@ def _apply_one(p, f, dec, orig, log, failed, skipped, done):
                 log.append(f"- {f['id']}: {tr.name} @ {ed['t']:.3f} s: ease of {-ed['size'] * amount:+.1f} dB back "
                            f"to normal over {ease_s * 1000:.0f} ms, {fs * 1000:.0f} ms fades at the cut")
         elif ed["op"] == "dip":
-            db = float(ed["db"]) * (amount / 0.5)
-            E.dip(tr, ed["t0"], ed["t1"], db, ed.get("ramp", 0.02))
+            from hypnomix.session.smooth import PLOSIVE_MAX_DIP, SPIKE_MAX_DIP, VOCAL_SPIKE_MAX_DIP
+            raw_db = abs(float(ed["db"]))
+            if "amount" not in kv:
+                prob_s = f"{f.get('problem', '')} {f.get('kind', '')}".lower()
+                tr_s = str(tr.name or "").lower()
+                is_plosive = "plosive" in prob_s or "p-pop" in prob_s or "thump" in prob_s
+                is_vox = any(k in tr_s for k in ("vox", "vocal", "lead", "harm", "choir", "sing", "bgv"))
+                cap_db = PLOSIVE_MAX_DIP if is_plosive else (VOCAL_SPIKE_MAX_DIP if is_vox else SPIKE_MAX_DIP)
+                raw_db = min(raw_db, cap_db)
+            db = raw_db * (amount / 0.5)
+            E.dip(tr, ed["t0"], ed["t1"], db, max(0.03, float(ed.get("ramp", 0.03))))
             log.append(f"- {f['id']}: {tr.name} {ed['t0']:.3f}-{ed['t1']:.3f} s: volume dip {-db:.1f} dB")
         else:
             skipped.append((f, f"unknown edit {ed['op']}"))

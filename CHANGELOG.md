@@ -14,6 +14,23 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Stuck "Exporting 0 %" note fixed (`live.js`):** if the export check was skipped while polling was paused (or the engine went away), the transport stayed disabled with "Exporting" showing after the export had finished; it now checks again a second later, and clears at once when no engine is connected.
 - Importing a project you already imported now offers to open the earlier session (with its fixes) instead of silently making another numbered copy; Import again is still one click. New imports write `import-source.json`; older Live imports are recognised from `IMPORT-REPORT.md`.
 
+## [2.0.9] - 2026-12-16
+
+Major vocal tuning & vocal group timing alignment quality upgrade, gentler default pop/plosive/loud-B/P handling, Ableton Loop Brace import focus fix, plus Remix Mode snapshots, Review Rounds/Intake improvements, and stereo HypnoMix Delay import carry.
+
+### Added & Improved
+- **Chord-Context Vocal Tuning & Glitch-Free Vocal Group Alignment (`harmony.py`, `tune.py`, `stacktime.py`, `vocalign.py`, `_rbalign.py`, `daw_tune_align.py`):**
+  - Added harmonic-gravity target selection (`harmony.choose_pleasant`, `--targets pleasant`) that nudges vocals toward the most consonant chord/scale tones instead of blindly snapping to the nearest semitone, while exempting the song tonic over `sus4` chords.
+  - Upgraded isolated single-note pitch shifts to offline two-pass Rubber Band R3 (`-3 -F -p`, ~2× lower HF grain than realtime `--pitchmap`), combined pitch + timing edits into a single offline Rubber Band R3 pass in `daw_tune_align.py`, widened male-vocal period join search (`12–14 ms`), and added cubic-spline phase-locked joins with silence pre-ringing protection.
+  - Added Stage-1 zero-stretch phrase macro alignment (`stacktime.macro_phrase_align`, p95-normalized envelope correlation + lag regularizer + `protect` safety) and Stage-3 synchronized phrase release tapering (`stacktime.sync_phrase_releases`), plus rigid consonant attack protection (`35/55 ms`) and raised-cosine `keep_still()` crossfades.
+- **Gentler Default Vocal Pops, Plosives & Loud B/P Handling (`smooth.py`, `scan_project.py`, `dawreview.py`, `fix_ardour.py`, `fix_project.py`, `prep.py`):**
+  - Lowered default plosive cap (`PLOSIVE_MAX_DIP`) from `3.0 dB` → `1.5 dB`, added vocal spike cap (`VOCAL_SPIKE_MAX_DIP = 2.5 dB`) and non-vocal spike cap (`SPIKE_MAX_DIP = 4.0 dB`), lowered `PLOSIVE_SHARE` (`0.60 → 0.45`), smoothed dip ramps to `≥ 30 ms`, and made `prep.deplosive()` gently attenuate sub-120 Hz thumps (`strength=0.45`) instead of removing 100% below 150 Hz.
+- **Remix Mode Snapshots, Sample Flip & Review Rounds/Intake (`daw_remix.py`, `daw_remix_snapshots.py`, `daw_sample_flip.py`, `dawreview_rounds.py`, `dawintake.py`, `daw_app_tools.py`, `als_devices.py`):**
+  - Added Remix Mode snapshot management, Sample Flip & Push 3 workflow improvements, Review Rounds/Intake upgrades, and native stereo `HypnoMix Delay` carry for Ableton Delay/Echo.
+
+### Fixed
+- **Ableton Loop Brace & Session Range Focus on Import (`als2ardour.py`):** Preserved Ableton's arrangement Loop Brace as Ardour's `IsAutoLoop` range and focused `IsSessionRange` + `Song Start` on the active Loop Brace when a song starts after empty scratch bars, so opening and pressing Play immediately lands on the song.
+
 ## [2.0.8] - 2026-12-16
 
 Workflow & reliability release separating Pitch Tuning and Timing Alignment out of Review **Apply All** into the dedicated per-track **Tune & Align** workflow, fixing partial-success snapshot handling and applied-state tracking, and auto-selecting a free local port on macOS if port 8791 is held by another program.

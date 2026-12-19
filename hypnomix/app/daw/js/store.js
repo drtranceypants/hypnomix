@@ -849,7 +849,7 @@
   };
 
   HX.select = function (trackId, clipId) {
-    if (trackId) { S.ui.trackId = trackId; S.ui.trackSel = [trackId]; S.ui.selAnchor = trackId; }
+    if (trackId) { S.ui.trackId = trackId; S.ui.trackSel = [trackId]; S.ui.selAnchor = trackId; S.ui.insertTrackId = trackId; }
     S.ui.clipId = clipId || null;
     S.ui.clipSel = clipId ? [clipId] : [];
     S.ui.clipAnchor = clipId ? { trackId: trackId || S.ui.trackId, clipId } : null;

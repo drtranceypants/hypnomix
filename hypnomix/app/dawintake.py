@@ -52,10 +52,10 @@ AUDIO_EXT = {".wav", ".wave", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a", 
 SET_EXT = {".als", ".rpp", ".ardour"}
 DEFAULTS = dict(genre="", polish="light", pitch="gentle", timing="gentle", loudness="streaming", vocal="balanced",
                 brightness="neutral", scan_type="quick_mix", work_with_me=False, references=[],
-                pitch_amount=None, timing_amount=None, lufs=None)
+                pitch_amount=None, timing_amount=None, lufs=None, critic_rounds=3, favorite_artists="")
 ENUMS = dict(polish=tuple(POLISH), pitch=tuple(PITCH), timing=TIMING, loudness=tuple(LOUDNESS), vocal=VOCAL,
              brightness=BRIGHT, scan_type=SCAN_TYPES)
-REMEMBERED = ("polish", "pitch", "timing", "loudness", "vocal", "brightness", "scan_type", "work_with_me")
+REMEMBERED = ("polish", "pitch", "timing", "loudness", "vocal", "brightness", "scan_type", "work_with_me", "critic_rounds", "favorite_artists")
 
 
 def home():
@@ -107,6 +107,10 @@ def _recent_vals(recent, field):
         return []
     if field == "work_with_me":
         return [v for v in vals if isinstance(v, bool)]
+    if field == "critic_rounds":
+        return [int(v) for v in vals if isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= int(v) <= 4]
+    if field == "favorite_artists":
+        return [v for v in vals if isinstance(v, str) and v.strip()]
     allowed = ENUMS.get(field, ())
     return [v for v in vals if isinstance(v, str) and v in allowed]
 
@@ -126,6 +130,10 @@ def clean(raw):
         if not isinstance(raw["genre"], str):
             raise ValueError("genre must be text")
         out["genre"] = re.sub(r"\s+", " ", raw["genre"]).strip()[:60]
+    if raw.get("favorite_artists") is not None:
+        if not isinstance(raw["favorite_artists"], str):
+            raise ValueError("favorite_artists must be text")
+        out["favorite_artists"] = re.sub(r"\s+", " ", raw["favorite_artists"]).strip()[:180]
     if raw.get("work_with_me") is not None:
         out["work_with_me"] = raw["work_with_me"] is True
     if raw.get("references") is not None:
@@ -141,7 +149,7 @@ def clean(raw):
                 raise ValueError(f"{p.name} is not there")
             good.append(str(p))
         out["references"] = good
-    for k, lo, hi in (("pitch_amount", 0, 100), ("timing_amount", 0, 100), ("lufs", -40, -1)):
+    for k, lo, hi in (("pitch_amount", 0, 100), ("timing_amount", 0, 100), ("lufs", -40, -1), ("critic_rounds", 1, 4)):
         v = raw.get(k)
         if v is not None:
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
@@ -328,6 +336,8 @@ def derive(a):
     if isinstance(own, dict) and _num(own.get("median")):
         lufs = toward(lufs, own["median"], lo=own.get("lo"), hi=own.get("hi"))
     notes = [VOCAL_WORDS[a["vocal"]], BRIGHT_WORDS[a["brightness"]]] + ([a["genre"]] if a.get("genre") else [])
+    if a.get("favorite_artists"):
+        notes.append(f"favorite artists / references: {a['favorite_artists']}")
     return dict(prefs=prefs, targets={"lufs": lufs}, strength=pre[1], notes=notes, anchors=an)
 
 

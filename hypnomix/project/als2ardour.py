@@ -4003,8 +4003,25 @@ class Writer:
             # its own marker, and counting it made a 9:55 song with 460 unused takes a 63:38 session. Only a set with
             # nothing in its arrangement (Session View clips alone) keeps what was placed inside the range.
             end = song_end if song_end > 0 else max(end, t_fill)
-        sub(locations, "Location", id=self.ids(), name="session", start="a0", end=a(max(end, 1.0)),
-            flags="IsSessionRange", locked=0, timestamp=0, cue=0)
+        # Preserve Ableton's arrangement Loop Brace as Ardour's IsAutoLoop range, and when the active song starts
+        # inside a non-zero Loop Brace (e.g. bar 1113 after 64 minutes of scratch space), focus the session range
+        # on the actual song so opening and pressing Play lands on the song instead of empty timeline.
+        loop_on = bool(self.song.get("loop_on"))
+        loop_start_b = float(self.song.get("loop_start") or 0.0)
+        loop_end_b = float(self.song.get("loop_end") or 0.0)
+        sess_start_s = 0.0
+        if (loop_end_b > loop_start_b and abs(loop_start_b) <= MAX_SONG_BEATS
+                and abs(loop_end_b) <= MAX_SONG_BEATS):
+            t_ls = max(0.0, self.tempo.seconds(loop_start_b))
+            t_le = max(t_ls + 0.1, self.tempo.seconds(loop_end_b))
+            sub(locations, "Location", id=self.ids(), name="Loop", start=a(t_ls), end=a(t_le),
+                flags="IsAutoLoop", locked=0, timestamp=0, cue=0)
+            if loop_on and t_ls > 0.0 and end > t_ls:
+                sess_start_s = t_ls
+                sub(locations, "Location", id=self.ids(), name="Song Start", start=a(t_ls), end=a(t_ls),
+                    flags="IsMark", locked=0, timestamp=0, cue=0)
+        sub(locations, "Location", id=self.ids(), name="session", start=a(sess_start_s),
+            end=a(max(end, sess_start_s + 1.0)), flags="IsSessionRange", locked=0, timestamp=0, cue=0)
         self.tempo_map(root)
         root.set("id-counter", str(self.ids.n + 1))
         root.set("name-counter", "1")

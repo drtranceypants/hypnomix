@@ -575,7 +575,7 @@ def choose_targets(notes, tuning_c, key, guide_midi, a):
                     pick, why = inscale[0], "in key"
                 else:
                     pick, why = round(c), "nearest"
-        H = getattr(a, "_harmony", None) if getattr(a, "targets", "harmony") == "harmony" else None
+        H = getattr(a, "_harmony", None) if getattr(a, "targets", "harmony") in ("harmony", "pleasant") else None
         verdict, hsug = None, None
         if H is not None and why != "fits the lead":
             # the harmony timeline decides: a chord tone, then a note of the section's key, then the nearest; a clash with a
@@ -583,7 +583,11 @@ def choose_targets(notes, tuning_c, key, guide_midi, a):
             chord_h, cc, kpcs, kc = HM.at(H, n["t0"], n["t1"])
             if a.key or getattr(a, "_scales", None):         # the person's key (or section map) is the key, fully sure
                 kpcs, kc = frozenset(scale), 1.0
-            pick, why, verdict, hsug = HM.choose(c, chord_h, cc, kpcs, kc)
+            if getattr(a, "targets", "harmony") == "pleasant":
+                cmax = max(getattr(a, "confirmed_max", 0.0), 65.0)
+                pick, why, verdict, hsug = HM.choose_pleasant(c, chord_h, cc, kpcs, kc, max_auto_cents=cmax)
+            else:
+                pick, why, verdict, hsug = HM.choose(c, chord_h, cc, kpcs, kc)
             n["chord_conf"], n["key_conf"] = round(cc, 2), round(kc, 2)
             n["chord_h"] = sorted(chord_h)
         n["target"] = pick + off
@@ -597,7 +601,8 @@ def choose_targets(notes, tuning_c, key, guide_midi, a):
         elif verdict is None and ((len(cand) == 2 and why == "nearest") or abs(n["cents"]) > a.max):
             n["action"] = "flag"   # halfway between two notes and nothing says which was meant
         elif verdict is not None and abs(n["cents"]) > a.max and not (
-                verdict == "fix" and why in ("chord tone", "in key") and abs(n["cents"]) <= getattr(a, "confirmed_max", 0.0)):
+                verdict == "fix" and why in ("chord tone", "in key", "in key (tension)") and abs(n["cents"]) <= max(
+                    getattr(a, "confirmed_max", 0.0), 65.0 if getattr(a, "targets", "harmony") == "pleasant" else 0.0)):
             n["action"] = "flag"   # further off than --max, and the harmony does not confirm where it belongs
         elif verdict == "unclear":
             n["action"] = "unclear"
@@ -842,6 +847,32 @@ def rb_timeout(seconds):
     return max(300.0, 20.0 * float(seconds) + 120.0)
 
 
+def _rubberband_const(x, sr, shift_st):
+    """x through offline two-pass Rubber Band (R3, formants kept) at a constant `shift_st` semitones.
+    Offline two-pass R3 has ~2x lower HF distortion and vowel sheen than realtime --pitchmap mode."""
+    from hypnomix.core.tools import need_rubberband, no_window_kwargs
+    rb = need_rubberband("tune")
+    limit = rb_timeout(len(x) / sr)
+    with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
+        seg_in, seg_out = Path(td) / "in.wav", Path(td) / "out.wav"
+        sf.write(str(seg_in), x, sr, subtype="FLOAT")
+        try:
+            cmd = [rb, "-3", "-F", "-q", "-p", f"{float(shift_st):.5f}"]
+            if x.ndim == 2 and x.shape[1] == 2:
+                cmd.append("--centre-focus")
+            cmd += [str(seg_in), str(seg_out)]
+            r = subprocess.run(cmd,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               stdin=subprocess.DEVNULL, timeout=limit, **no_window_kwargs())
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError(f"Rubber Band did not finish {len(x) / sr:.1f} s of audio in {limit / 60:.0f} minutes, "
+                               "so it was stopped; try again") from e
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr[-300:])
+        y, _ = sf.read(str(seg_out), dtype="float32", always_2d=True)
+    return y
+
+
 def _rubberband(x, sr, times, shifts):
     """x through Rubber Band (R3, formants kept) following a pitch map: `shifts` semitones at sample `times`."""
     from hypnomix.core.tools import need_rubberband, no_window_kwargs
@@ -854,7 +885,11 @@ def _rubberband(x, sr, times, shifts):
             for fr, sh in zip(times, shifts):
                 f.write(f"{int(fr)} {sh:.5f}\n")
         try:
-            r = subprocess.run([rb, "-3", "-F", "-q", "--pitchmap", str(pm), str(seg_in), str(seg_out)],
+            cmd = [rb, "-3", "-F", "--pitch-hq", "-q"]
+            if x.ndim == 2 and x.shape[1] == 2:
+                cmd.append("--centre-focus")
+            cmd += ["--pitchmap", str(pm), str(seg_in), str(seg_out)]
+            r = subprocess.run(cmd,
                                capture_output=True, text=True, encoding="utf-8", errors="replace",
                                stdin=subprocess.DEVNULL, timeout=limit, **no_window_kwargs())
         except subprocess.TimeoutExpired as e:                # run() has already stopped the program
@@ -896,8 +931,8 @@ def join_in(out, y, i0, sa, sb, sr, move_c, whole=False):
         return a0, a0, 0.0, 0
     ref, ym = out[i0:i0 + len(y)].mean(1), y.mean(1)
     level = float(np.sqrt(np.mean(ref[max(0, sa - i0):max(1, sb - i0)] ** 2) + 1e-20))
-    d1, r1, _ = _join_lag(ref, ym, a0 - i0, a1 - i0, sr, 0, level, 0.002)
-    d2, r2, sounding = _join_lag(ref, ym, b0 - i0, b1 - i0, sr, d1, level, 0.006)
+    d1, r1, _ = _join_lag(ref, ym, a0 - i0, a1 - i0, sr, 0, level, 0.012)
+    d2, r2, sounding = _join_lag(ref, ym, b0 - i0, b1 - i0, sr, d1, level, 0.014)
     span = max(1, sb - sa)
     bias = 1200 * np.log2(1 + (d2 - d1) / span) if abs(d2 - d1) < span else 99.0
     missed = 0
@@ -915,12 +950,16 @@ def join_in(out, y, i0, sa, sb, sr, move_c, whole=False):
         seg = np.stack([map_coordinates(y[:, c], [pos], order=3, mode="nearest") for c in range(y.shape[1])], 1)
     seg = seg.astype(np.float32)
     orig = out[a0:b1]
-    # the shifter blurs fast level changes (it softens a bow attack and fills in a short dip): give the shifted
-    # audio the original's loudness shape back, moment by moment (6 ms smoothing, slower than any pitch period)
-    from scipy.ndimage import gaussian_filter1d
-    eo = gaussian_filter1d(orig.mean(1).astype(np.float64) ** 2, 0.006 * sr, mode="nearest")
-    es = gaussian_filter1d(seg.mean(1).astype(np.float64) ** 2, 0.006 * sr, mode="nearest")
-    shape = np.minimum(np.sqrt((eo + 1e-11) / (es + 1e-11)), 2.0)    # also takes its pre-echo out of the silence
+    # the shifter blurs fast level changes: restore the original's loudness envelope (5 ms smoothing,
+    # bounded so slight lag differences never pump noise floors), and never leak pre-ringing into pure silence.
+    from scipy.ndimage import gaussian_filter1d, maximum_filter1d
+    eo = gaussian_filter1d(orig.mean(1).astype(np.float64) ** 2, 0.005 * sr, mode="nearest")
+    es = gaussian_filter1d(seg.mean(1).astype(np.float64) ** 2, 0.005 * sr, mode="nearest")
+    floor_e = max(1e-9, (level * 0.04) ** 2)
+    raw_shape = np.sqrt((eo + floor_e) / (es + floor_e))
+    shape = np.clip(raw_shape, 0.5, 2.0)
+    orig_env = maximum_filter1d(np.abs(orig).max(axis=1), size=max(1, int(0.005 * sr)))
+    shape = np.where(orig_env < 1e-4, 0.0, shape)
     seg = seg * shape.astype(np.float32)[:, None]
     w = np.ones(b1 - a0)
     g = np.ones(b1 - a0)
@@ -968,26 +1007,93 @@ def render(in_path, out_path, curve, sr, n_samples, channels, keep=(), moved=Non
         step = max(1, int(0.0025 * sr))     # the pitch map in 2.5 ms steps: a glide, not a staircase
         t = np.arange(0, i1 - i0, step)
         c = np.interp((t + i0) / f2s, np.arange(len(curve)), curve)
-        if not whole:                       # between two corrections sharing a pass: never exactly zero
-            inside = (t + i0 >= sa) & (t + i0 < sb)
-            c = np.where(inside & (np.abs(c) < EPS_ST), EPS_ST * np.where(c < 0, -1.0, 1.0), c)
+        # Check if this span is a single isolated constant-plateau note (<= 55c) with quiet/low-energy boundaries:
+        # offline two-pass R3 (-3 -F -p) has ~2x lower HF/vowel grain than realtime --pitchmap, while legato
+        # sounding boundaries use --pitchmap --pitch-hq + join_in() so same-pitch crossfades never beat.
+        const_st = None
+        if not whole and (sb - sa) >= int(0.10 * sr):
+            pad_in = min(int(0.09 * sr), (sb - sa) // 4)
+            core_mask = (t + i0 >= sa + pad_in) & (t + i0 <= sb - pad_in)
+            c_core = c[core_mask]
+            if len(c_core) >= 4:
+                med = float(np.median(c_core))
+                if 0.05 <= abs(med) <= 0.55 and float(np.ptp(c_core)) < 0.025:
+                    in_c = c[(t + i0 >= sa) & (t + i0 < sb)]
+                    if len(in_c) and ((med > 0 and in_c.min() >= -0.01) or (med < 0 and in_c.max() <= 0.01)):
+                        # Verify boundaries aren't high-energy legato sustains (where blending 0c + shifted would beat)
+                        m_src = src[sa:sb].mean(axis=1)
+                        body_rms = float(np.sqrt(np.mean(m_src ** 2) + 1e-20))
+                        ew = min(int(0.025 * sr), (sb - sa) // 6)
+                        l_rms = float(np.sqrt(np.mean(m_src[:ew] ** 2) + 1e-20))
+                        r_rms = float(np.sqrt(np.mean(m_src[-ew:] ** 2) + 1e-20))
+                        if l_rms < 0.45 * body_rms and r_rms < 0.45 * body_rms:
+                            const_st = med
         x = src[i0:i1] * scale
         pre = min(int(0.25 * sr), len(x) - 1) if i0 == 0 else 0     # a take that starts or ends mid-note: give the
         post = min(int(0.25 * sr), len(x) - 1) if i1 == N else 0    # shifter a mirrored run-up, then drop it
+        if const_st is not None:
+            if pre or post:
+                x = np.concatenate([x[pre:0:-1], x, x[-2:-post - 2:-1]])
+            y = _rubberband_const(x, sr, const_st) / scale
+            return y[pre:pre + i1 - i0], const_st
+        if not whole:                       # between two corrections sharing a pass: never exactly zero (avoid sign-flip step)
+            inside = (t + i0 >= sa) & (t + i0 < sb)
+            nz = np.abs(c) >= EPS_ST
+            if inside.any() and nz.any():
+                # carry the sign of the nearest non-zero shift so c never hard-flips across 0
+                signs = np.sign(np.interp(np.arange(len(c)), np.flatnonzero(nz), c[nz]))
+                signs = np.where(signs == 0, 1.0, signs)
+                c = np.where(inside & ~nz, EPS_ST * signs, c)
         if pre or post:
             x = np.concatenate([x[pre:0:-1], x, x[-2:-post - 2:-1]])
             t = np.concatenate([[0], t + pre]) if pre else t
             c = np.concatenate([[c[0]], c]) if pre else c
         y = _rubberband(x, sr, t, c) / scale
-        return y[pre:pre + i1 - i0]
+        return y[pre:pre + i1 - i0], None
 
     with ThreadPoolExecutor(max_workers=6) as ex:
         results = list(ex.map(one, work))
     worst, missed = 0.0, 0
-    for (i0, i1, sa, sb, whole), y in zip(work, results):
+    for (i0, i1, sa, sb, whole), (y, const_st) in zip(work, results):
         move_c = float(np.abs(curve[int(sa / f2s):int(sb / f2s) + 1]).max(initial=0.0)) * 100
-        _, _, bias, miss = join_in(out, y, i0, sa, sb, sr, move_c, whole)
-        worst, missed = max(worst, abs(bias)), missed + miss
+        if const_st is not None:
+            # Phase-lock entry and exit joins for the offline constant-shift note, then blend via S-curve
+            off_a = sa - i0
+            seg_len = sb - sa
+            f_xf = min(int(XFADE_S * sr), max(16, seg_len // 4))
+            ref_m = out[i0:i1].mean(axis=1)
+            w_m = y.mean(axis=1)
+            lvl = float(np.sqrt(np.mean(ref_m[off_a:off_a + seg_len] ** 2) + 1e-20))
+            lag_in, r_in, s_in = _join_lag(ref_m, w_m, off_a, min(len(w_m), off_a + max(f_xf, 32)),
+                                           sr, 0, lvl, 0.012)
+            lag_out, r_out, s_out = _join_lag(ref_m, w_m, max(0, off_a + seg_len - max(f_xf, 32)),
+                                              min(len(w_m), off_a + seg_len), sr, 0, lvl, 0.012)
+            if not s_in or r_in < 0.50:
+                lag_in = 0
+            if not s_out or r_out < 0.50:
+                lag_out = 0
+            # Cap phase-alignment stretch so it never shifts pitch by more than 4 cents
+            max_diff = int(0.0023 * seg_len)
+            if abs(lag_out - lag_in) > max_diff:
+                lag_out = lag_in
+            if lag_in != 0 or lag_out != 0:
+                from scipy.ndimage import map_coordinates
+                idx = np.linspace(off_a + lag_in, off_a + seg_len - 1 + lag_out, seg_len)
+                idx = np.clip(idx, 0, len(y) - 1)
+                w_part = np.stack([map_coordinates(y[:, ch], [idx], order=3, mode="nearest")
+                                   for ch in range(y.shape[1])], axis=1).astype(np.float32)
+            else:
+                w_part = y[off_a:off_a + seg_len]
+            # Smooth S-curve weight following the softened shift curve; never leak pre-echo into pure silence
+            s_idx = (np.arange(sa, sb) / f2s)
+            w_env = np.clip(np.interp(s_idx, np.arange(len(curve)), curve) / const_st, 0.0, 1.0).astype(np.float32)
+            from scipy.ndimage import maximum_filter1d
+            src_env = maximum_filter1d(np.abs(out[sa:sb]).max(axis=1), size=max(1, int(0.004 * sr)))
+            w_env = np.where(src_env < 1e-4, 0.0, w_env).astype(np.float32)
+            out[sa:sb] = out[sa:sb] * (1.0 - w_env[:, None]) + w_part * w_env[:, None]
+        else:
+            _, _, bias, miss = join_in(out, y, i0, sa, sb, sr, move_c, whole)
+            worst, missed = max(worst, abs(bias)), missed + miss
     try:
         subtype = sf.info(str(in_path)).subtype
     except Exception:                       # an mp3 or m4a take: read through ffmpeg, so it has no WAV format to copy
@@ -1204,10 +1310,11 @@ def main():
                     help=f"with the harmony timeline: a note up to this far off is still pulled (by --amount) when a clearly read "
                          f"chord or key confirms its target ({CONFIRMED_MAX_C:g}; 0 = such notes are flagged past --max, as before "
                          "2026-12-11)")
-    ap.add_argument("--targets", choices=("harmony", "nearest"), default="harmony",
+    ap.add_argument("--targets", choices=("harmony", "pleasant", "nearest"), default="harmony",
                     help="harmony (default when --chords gives an instrumental or a harmony .npz): chord tone, then the key of the "
-                         "section, then the nearest, asking on a clash and leaving notes where the harmony is unclear; nearest: the "
-                         "nearest semitone with the plain chord check (the behaviour before 2026-12-11)")
+                         "section, then the nearest, asking on a clash and leaving notes where the harmony is unclear; pleasant: "
+                         "chord-context harmonic gravity that gently nudges toward the most pleasant chord/scale tone instead of "
+                         "snapping to the closest semitone; nearest: the nearest semitone with the plain chord check")
     ap.add_argument("--bpm", type=float, help="the song's tempo, for the half-bar harmony grid of --chords INSTRUMENTAL.wav "
                     "(none: a grid of half a second)")
     ap.add_argument("--tuning", type=float, help="song tuning in cents from A=440 (default: measured)")

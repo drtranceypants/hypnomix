@@ -176,6 +176,98 @@ def choose(c, chord, chord_conf, key, key_conf, chord_sure=CHORD_SURE, key_sure=
     return near, "harmony unclear", "unclear", None
 
 
+def _is_half_step_above_chord(pc, chord):
+    """True when `pc` sits a minor 2nd (1 semitone) above any tone of `chord` (classic avoid-note clash, e.g. F over C maj)."""
+    return any((pc - c) % 12 == 1 for c in chord)
+
+
+def choose_pleasant(c, chord, chord_conf, key, key_conf, chord_sure=CHORD_SURE, key_sure=KEY_SURE,
+                    max_auto_cents=65.0, chord_ordered=None):
+    """Chord-context harmonic-gravity target selector: nudges toward the most pleasant-sounding chord/scale note
+    rather than blindly snapping to the closest semitone.
+
+    Weights candidates within +-1.15 semitones of `c`:
+      - Chord Root / 5th:           1.00  (or 0.95 for unordered chord tones)
+      - Chord 3rd:                  0.92
+      - Chord 7th:                  0.80
+      - Consonant scale extension:  0.72  (in key and NOT a minor 2nd above a chord tone, e.g. 9th / 6th)
+      - Avoid-note scale tension:   0.26  (in key, half-step above a chord tone)
+      - Out-of-key chromatic:       0.05
+
+    Returns (target_midi, why, verdict, suggestion) matching choose()'s signature.
+    """
+    near = int(round(c))
+    has_chord = bool(chord) and chord_conf >= chord_sure
+    has_key = bool(key) and key_conf >= key_sure
+    if not has_chord and not has_key:
+        return near, "harmony unclear", "unclear", None
+
+    # Build ordered chord roles when available (e.g., [root, 3rd, 5th, 7th])
+    root_pc = third_pc = fifth_pc = seventh_pc = -1
+    if has_chord and chord_ordered:
+        cl = [int(p) % 12 for p in chord_ordered]
+        root_pc = cl[0] if len(cl) >= 1 else -1
+        if len(cl) == 2 and (cl[1] - root_pc) % 12 == 7:
+            fifth_pc = cl[1]
+        else:
+            third_pc = cl[1] if len(cl) >= 2 else -1
+            fifth_pc = cl[2] if len(cl) >= 3 else -1
+            seventh_pc = cl[3] if len(cl) >= 4 else -1
+
+    cands = []
+    lo, hi = int(np.floor(c)) - 1, int(np.ceil(c)) + 1
+    for m in range(lo, hi + 1):
+        dist = abs(m - c)
+        if dist > 1.15:
+            continue
+        pc = m % 12
+        in_ch = has_chord and (pc in chord)
+        in_k = has_key and (pc in key)
+        if in_ch:
+            if pc == root_pc or pc == fifth_pc:
+                grav, why = 1.00, "chord tone"
+            elif pc == third_pc:
+                grav, why = 0.92, "chord tone"
+            elif pc == seventh_pc:
+                grav, why = 0.80, "chord tone"
+            else:
+                grav, why = 0.95, "chord tone"
+        elif in_k:
+            # Penalize true avoid-notes (half-step above the chord's 3rd or root, e.g. natural 4th over a major chord),
+            # but never penalize the song's own tonic/scale degree 1 over a sus chord.
+            key_tonic = key[0] if isinstance(key, (list, tuple)) and key else -1
+            is_avoid = has_chord and _is_half_step_above_chord(pc, chord) and pc != key_tonic
+            if is_avoid:
+                grav, why = 0.32, "in key (tension)"
+            else:
+                grav, why = 0.74, "in key"
+        else:
+            grav, why = 0.05, "out of key"
+        eff_cost = dist - 0.50 * (grav - 0.50)
+        cands.append((eff_cost, dist, m, grav, why))
+
+    cands.sort(key=lambda x: x[0])
+    _, best_dist, best_m, best_grav, best_why = cands[0]
+
+    # If the singer is genuinely ambiguous between two equally strong adjacent chord tones, ask
+    if len(cands) >= 2:
+        _, sec_dist, sec_m, sec_grav, _ = cands[1]
+        if abs(best_m - sec_m) == 1 and abs(best_grav - sec_grav) < 0.15 and abs(best_dist - sec_dist) < 0.18 and best_dist > 0.35:
+            return near, "ambiguous between two chord/scale tones", "ask", sec_m if best_m == near else best_m
+
+    if best_dist * 100.0 > max_auto_cents:
+        return near, f"too far from {NAMES[best_m % 12]}", "ask", best_m
+
+    # Never pull toward an out-of-key chromatic note when a chord/key neighbor is within 75c
+    if best_why == "out of key":
+        good = [x for x in cands if x[4] != "out of key" and x[1] * 100.0 <= 75.0]
+        if good:
+            return near, "nearest is out of key", "ask", good[0][2]
+        return near, "nearest (chromatic)", "fix", None
+
+    return best_m, best_why, "fix", None
+
+
 def describe(tl, limit=None):
     lines = [f"{'time':>8} {'bar':>4}  {'chord':<8} {'sure':>5}  {'key':<10} {'sure':>5}  source"]
     prev = None

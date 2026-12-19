@@ -1941,9 +1941,11 @@
     const ts = activeTimeSel();
     const at = resolvePasteBeat(atBeat, ts);
     const multiTrack = new Set(entries.map((e) => e.sourceTrackId)).size > 1;
-    /* Map multi-track sources onto selected destination track(s), skipping group/bus/return/master rows
-       so copying 2+ adjacent tracks (e.g. from inside a group) and pasting onto 2+ tracks outside a group works! */
+    /* Ableton Live-style vertical track paste anchor: always start pasting from the track
+       the user last clicked on (trackId || S.ui.insertTrackId || S.ui.trackId), preserving
+       relative vertical track offsets across editable tracks (skipping group/bus/return/master rows). */
     const srcToDest = new Map();
+    const clickedTrackId = trackId || S.ui.insertTrackId || S.ui.trackId;
     if (multiTrack) {
       const allEditable = (HX.allTracks ? HX.allTracks() : ((S.session && S.session.tracks) || []))
         .filter((tr) => tr && !tr.isMaster && !tr.isReturn && !tr.isGroup && tr.kind !== 'bus');
@@ -1952,17 +1954,18 @@
         .sort((a, b) => idxOf(a) - idxOf(b));
       const selIdsRaw = (!trackId && HX.selectedTrackIds) ? HX.selectedTrackIds() : [];
       const selEditable = allEditable.filter((tr) => selIdsRaw.includes(tr.id));
-      const anchorId = trackId || (selEditable.length ? selEditable[0].id : S.ui.trackId);
+      const anchorId = clickedTrackId || (selEditable.length ? selEditable[0].id : srcIds[0]);
       const anchorIdx = idxOf(anchorId);
-      const pastingBackToSame = !trackId && selEditable.length <= 1 && anchorId === srcIds[0];
-      if (!pastingBackToSame && selEditable.length >= 2) {
+      const srcBaseIdx = idxOf(srcIds[0]);
+      if (!trackId && selEditable.length >= 2 && selEditable.some((tr) => tr.id === anchorId) && anchorId !== srcIds[0]) {
         srcIds.forEach((sid, i) => {
           const dest = selEditable[i] || allEditable[idxOf(selEditable[selEditable.length - 1].id) + (i - selEditable.length + 1)];
           if (dest) srcToDest.set(sid, dest);
         });
-      } else if (!pastingBackToSame && anchorIdx >= 0) {
+      } else if (anchorIdx >= 0 && srcBaseIdx >= 0) {
         srcIds.forEach((sid, i) => {
-          const dest = allEditable[anchorIdx + i];
+          const relOffset = Math.max(i, idxOf(sid) - srcBaseIdx);
+          const dest = allEditable[anchorIdx + relOffset] || allEditable[anchorIdx + i];
           if (dest) srcToDest.set(sid, dest);
         });
       } else {
@@ -1979,8 +1982,8 @@
     for (const entry of entries) {
       const src = entry.clip;
       const t = multiTrack
-        ? (srcToDest.get(entry.sourceTrackId) || HX.track(entry.sourceTrackId) || HX.track(trackId || S.ui.trackId))
-        : (HX.track(trackId || S.ui.trackId) || HX.track(entry.sourceTrackId));
+        ? (srcToDest.get(entry.sourceTrackId) || HX.track(clickedTrackId) || HX.track(entry.sourceTrackId))
+        : (HX.track(clickedTrackId) || HX.track(entry.sourceTrackId));
       if (!t || t.isReturn || t.isMaster || (src.kind === 'midi' ? t.kind !== 'midi' : t.kind !== 'audio')) {
         if (entries.length === 1) {
           HX.toast('Select an ' + (src.kind === 'midi' ? 'MIDI' : 'audio') + ' track to paste ' + src.name);

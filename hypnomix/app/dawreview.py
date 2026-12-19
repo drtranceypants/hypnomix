@@ -1764,6 +1764,9 @@ def handle_post(srv, path, body):
         return 200, {"choices": AA.save_blind(d, fid, picked, was)}
     if path == "/api/dawreview/apply_live":
         return 200, apply_live(srv, body)
+    if path == "/api/dawreview/apply_all_iterative":
+        from hypnomix.app import dawreview_rounds as DRR
+        return 200, DRR.apply_all_iterative(srv, body or {})
     if path == "/api/dawreview/undo_live":
         return 200, undo_live(srv, body)
     return None
@@ -2360,11 +2363,18 @@ def apply_live(srv, body):
                     regions = _regions_for_track(engine, tr["id"], reg_cache)
                     summary, undo_ops = _apply_fade_live(engine, f, tr, regions, sr, frac, info_cache)
                 elif action == "dip":
+                    from hypnomix.session.smooth import PLOSIVE_MAX_DIP, SPIKE_MAX_DIP, VOCAL_SPIKE_MAX_DIP
                     regions = _regions_for_track(engine, tr["id"], reg_cache)
                     t0 = float(ed.get("t0") if ed.get("t0") is not None else fx.get("t0", 0.0))
                     t1 = float(ed.get("t1") if ed.get("t1") is not None else fx.get("t1", t0 + 0.1))
-                    db = -abs(float(ed.get("db") if ed.get("db") is not None else fx.get("db", 3.0))) * frac
-                    ramp = float(ed.get("ramp") if ed.get("ramp") is not None else fx.get("ramp", 0.02))
+                    raw_db = abs(float(ed.get("db") if ed.get("db") is not None else fx.get("db", 1.5)))
+                    prob_s = f"{f.get('problem', '')} {f.get('kind', '')}".lower()
+                    tr_s = str(f.get("track") or tr.get("name") or "").lower()
+                    is_plosive = "plosive" in prob_s or "p-pop" in prob_s or "thump" in prob_s
+                    is_vox = any(k in tr_s for k in ("vox", "vocal", "lead", "harm", "choir", "sing", "bgv"))
+                    cap_db = PLOSIVE_MAX_DIP if is_plosive else (VOCAL_SPIKE_MAX_DIP if is_vox else SPIKE_MAX_DIP)
+                    db = -min(raw_db, cap_db) * frac
+                    ramp = max(0.03, float(ed.get("ramp") if ed.get("ramp") is not None else fx.get("ramp", 0.03)))
                     summary, undo_ops = _apply_envelope_gain_live(
                         engine, tr, regions, sr, t0, t1, db, ramp, info_cache, env_cache, session_path, "gain dip"
                     )

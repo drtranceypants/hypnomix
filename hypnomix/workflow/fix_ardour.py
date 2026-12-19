@@ -251,8 +251,17 @@ def apply_edits(p, items, dec, log, failed, skipped, backups=None):
                     log.append(f"- {f['id']}: {tr.name} @ {ed['t']:.3f} s: {-ed['size'] * cut_amt:+.1f} dB at the start of "
                                f"the region, back to normal over {ease_s * 1000:.0f} ms, {fs * 1000:.0f} ms fades at the cut")
             else:
-                db = float(ed["db"]) * (float(kv["amount"]) / 0.5 if "amount" in kv else share)
-                n = E.dip(p, tr, ed["t0"], ed["t1"], db, ed.get("ramp", 0.02))
+                from hypnomix.session.smooth import PLOSIVE_MAX_DIP, SPIKE_MAX_DIP, VOCAL_SPIKE_MAX_DIP
+                raw_db = abs(float(ed["db"]))
+                if "amount" not in kv:
+                    prob_s = f"{f.get('problem', '')} {f.get('kind', '')}".lower()
+                    tr_s = str(tr.name or "").lower()
+                    is_plosive = "plosive" in prob_s or "p-pop" in prob_s or "thump" in prob_s
+                    is_vox = any(k in tr_s for k in ("vox", "vocal", "lead", "harm", "choir", "sing", "bgv"))
+                    cap_db = PLOSIVE_MAX_DIP if is_plosive else (VOCAL_SPIKE_MAX_DIP if is_vox else SPIKE_MAX_DIP)
+                    raw_db = min(raw_db, cap_db)
+                db = raw_db * (float(kv["amount"]) / 0.5 if "amount" in kv else share)
+                n = E.dip(p, tr, ed["t0"], ed["t1"], db, max(0.03, float(ed.get("ramp", 0.03))))
                 if not n:
                     skipped.append((f, "no sounding region is under the burst any more"))
                     continue

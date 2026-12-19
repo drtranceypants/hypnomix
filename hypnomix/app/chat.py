@@ -496,6 +496,19 @@ TOOLS = [
                       "recording, undo/redo, or any session/file edit."),
          params={"action": ("string", "UI action name from the Studio guide"),
                  "params": ("string", "JSON object of params, e.g. '{\"view\":\"dj\"}'")}),
+    dict(name="studio_control",
+         description=("Full-control HypnoDAW operator: run ANY HypnoDAW feature, setting, or engine tool via chat. "
+                      "Read-only actions run at once: list_actions, audio_get_settings, review_taste_status, "
+                      "remix_versions_list, session_list_recent, engine_list_all_tools. "
+                      "Mutating actions (ask user approval): audio_auto_optimize, audio_set_device, "
+                      "review_apply_iterative (multi-round listening-agent release-ready review), review_apply_live, "
+                      "review_undo_live, plugin_add_hypno_chain (add HypnoChannel/HypnoMaster/HypnoVocal/HypnoBass/"
+                      "HypnoRack/The Hypnotizer to tracks or roles like 'drums','vocals','master','all_audio'), "
+                      "remix_version_create, remix_version_switch, remix_layout_mode, remix_copy_track, "
+                      "remix_paste_track, session_save, session_snapshot, session_undo, session_redo, "
+                      "and engine_call_tool (universal bridge to call any connected engine MCP tool by name)."),
+         params={"action": ("string", "Action name (call action='list_actions' to inspect all supported actions)"),
+                 "params": ("string", "JSON object string of action parameters, or '{}'")}),
 ]
 
 
@@ -779,7 +792,7 @@ def anthropic_tools(daw=(), studio=None):
     for t in TOOLS:
         if t["name"] in ("scan_session", "measure_mix") and not daw:     # only with a session open in the engine
             continue
-        if t["name"] == "studio_ui_action" and not in_studio:            # only when a Studio tab is driving the turn
+        if t["name"] in ("studio_ui_action", "studio_control") and not in_studio:  # only when a Studio tab is driving the turn
             continue
         if t["name"] in ("make_part", "daw_render_and_measure", "show_in_live") and daw:  # in Studio DAW mode, measure_mix owns approved session bounces
             continue                                    # and the tool list stays small (the engine's own tools come first there)
@@ -1247,6 +1260,39 @@ def _tool(name, inp):
             return json.dumps(dict(ok=True, id=entry["id"], action=entry["action"],
                                    params=entry["params"], summary=entry["summary"]), ensure_ascii=False)
         except (KeyError, ValueError) as e:
+            return f"error: {e}"
+    if name == "studio_control":
+        from hypnomix.app import daw_app_tools as DAT
+        act = str(inp.get("action") or "").strip().lower()
+        try:
+            parsed = DAT.parse_params(inp.get("params"))
+        except (ValueError, TypeError) as e:
+            return f"error: {e}"
+        if act not in DAT.ALL_ACTIONS:
+            return f"error: unknown studio_control action {act!r}; use action='list_actions' to see all actions"
+        if not DAT.is_read_only(act):
+            pid = uuid.uuid4().hex[:8]
+            desc = f"HypnoDAW control: {act} {json.dumps(parsed, ensure_ascii=False)[:240]}"
+            ok = ask_ok("studio_control", [act, json.dumps(parsed, ensure_ascii=False)],
+                        text=desc, what="daw", pid=pid, timeout=ASK_TIMEOUT,
+                        tool=f"studio_control:{act}", title=f"Studio: {act.replace('_', ' ')}",
+                        summary=desc, undo=True, undo_text="Undoable via session undo / snapshot",
+                        arguments=parsed, rows=[])
+            if ok is None:
+                return "Nobody answered this proposal within the time allowed, so nothing changed."
+            if not ok:
+                return "The person cancelled this action, so nothing changed. Ask what they would like instead."
+            _set_item(pid, answer="sending")
+        else:
+            pid = None
+        try:
+            res = DAT.execute(act, parsed, srv=S)
+            if pid:
+                _set_item(pid, answer="ran")
+            return data(json.dumps(res, ensure_ascii=False, default=str, separators=(",", ":")))
+        except Exception as e:
+            if pid:
+                _set_item(pid, answer="failed", error=str(e))
             return f"error: {e}"
     if name == "daw_render_and_measure":
         return _daw_render_and_measure_tool(inp)
@@ -1868,7 +1914,11 @@ def _daw_note():
             "If the person seems new to the DAW, you may suggest a guided tour by name in your answer: the Tour button at the "
             "top right of the DAW lists First look, Edit a region, Mix, Scan and review, Ask the Assistant, and Save and export. "
             "You can also open the Tour picker or any safe Studio view, layout, emulator, panel, or dialog directly with "
-            "studio_ui_action (and look up exact menu paths or shortcuts with studio_help)." + _automation_note())
+            "studio_ui_action (and look up exact menu paths or shortcuts with studio_help). "
+            "You also have full control of every HypnoDAW feature, setting, Review pass/undo, HypnoChannel/HypnoMaster/"
+            "HypnoVocal plugin chain, Audio device/buffer optimizer, Remix Version Snapshot, and engine MCP tool via "
+            "studio_control — never tell the user you lack a tool before checking studio_control(action='list_actions') "
+            "or studio_control(action='engine_list_all_tools')." + _automation_note())
 
 
 def _studio_guide_note():
@@ -2513,7 +2563,7 @@ CLI_TIMEOUT = 180.0
 def _cli_tool_guide(daw_tools):
     """Concise tool reference for CLI subprocesses so they can invoke HypnoMix tools safely."""
     in_studio = bool(daw_tools) or bool(CHAT.get("in_studio"))
-    all_tools = [t for t in TOOLS if t.get("name") != "studio_ui_action" or in_studio] + list(daw_tools or [])
+    all_tools = [t for t in TOOLS if t.get("name") not in ("studio_ui_action", "studio_control") or in_studio] + list(daw_tools or [])
     lines = [
         "When you need to inspect or change a project, call a HypnoMix tool by outputting a fenced block:",
         "```hypnomix_tool",
@@ -2749,8 +2799,44 @@ def _label_text(name, inp):
     if name == "studio_ui_action":
         act = str(inp.get("action") or "").strip()
         return f"studio UI: {act}" if act else "studio UI action"
+    if name == "studio_control":
+        act = str(inp.get("action") or "").strip()
+        return f"studio control: {act}" if act else "studio control"
     if name == "make_part":
         return f"make part ({inp.get('action', '')})"
+    if name == "studio_control":
+        from hypnomix.app import daw_app_tools as DAT
+        act = str(inp.get("action") or "").strip().lower()
+        try:
+            parsed = DAT.parse_params(inp.get("params"))
+        except (ValueError, TypeError) as e:
+            return f"error: {e}"
+        if act not in DAT.ALL_ACTIONS:
+            return f"error: unknown studio_control action {act!r}; use action='list_actions' to see all actions"
+        if not DAT.is_read_only(act):
+            pid = uuid.uuid4().hex[:8]
+            desc = f"HypnoDAW control: {act} {json.dumps(parsed, ensure_ascii=False)[:240]}"
+            ok = ask_ok("studio_control", [act, json.dumps(parsed, ensure_ascii=False)],
+                        text=desc, what="daw", pid=pid, timeout=ASK_TIMEOUT,
+                        tool=f"studio_control:{act}", title=f"Studio: {act.replace('_', ' ')}",
+                        summary=desc, undo=True, undo_text="Undoable via session undo / snapshot",
+                        arguments=parsed, rows=[])
+            if ok is None:
+                return "Nobody answered this proposal within the time allowed, so nothing changed."
+            if not ok:
+                return "The person cancelled this action, so nothing changed. Ask what they would like instead."
+            _set_item(pid, answer="sending")
+        else:
+            pid = None
+        try:
+            res = DAT.execute(act, parsed, srv=S)
+            if pid:
+                _set_item(pid, answer="ran")
+            return data(json.dumps(res, ensure_ascii=False, default=str, separators=(",", ":")))
+        except Exception as e:
+            if pid:
+                _set_item(pid, answer="failed", error=str(e))
+            return f"error: {e}"
     if name == "daw_render_and_measure":
         wp = inp.get("wav_path") if isinstance(inp, dict) else ""
         return "render and measure" + (f" ({Path(str(wp)).name})" if wp else "")
