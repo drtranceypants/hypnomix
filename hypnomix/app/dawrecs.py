@@ -561,9 +561,12 @@ def _key(p):
     return (str(p.get("name", "")) + " " + str(p.get("uniqueId", ""))).strip()
 
 
-def _chain(DR, engine, tid):
-    """{plug-in number: key} of the track's plug-ins as the engine lists them now."""
+def _chain(DR, engine, tid, strict=False):
+    """{plug-in number: key} of the track's plug-ins as the engine lists them now. strict: an answer with no plug-in
+    list is an error, not an empty track (Undo must never decide a plug-in is gone from a reply it couldn't read)."""
     info = DR._tool(engine, "track_get_info", {"id": tid}) or {}
+    if strict and not isinstance(info.get("plugins"), list):
+        raise RuntimeError("left a plug-in alone: the engine did not list that track's plug-ins, so nothing was removed")
     out = {}
     for pos, x in enumerate(info.get("plugins") or []):
         if isinstance(x, dict):
@@ -784,7 +787,7 @@ def _checked_index(DR, engine, op):
     args, name = op["arguments"], op.get("name")
     if not name:
         raise RuntimeError("left a plug-in alone: it cannot be confirmed which one HypnoMix added, so nothing was removed")
-    chain = _chain(DR, engine, args["id"])
+    chain = _chain(DR, engine, args["id"], strict=True)
     if chain.get(args["pluginIndex"]) == name:
         return args["pluginIndex"]
     at = [i for i, k in chain.items() if k == name]

@@ -609,6 +609,22 @@ class UndoChecksWhatItRemoves(Base):
         self.assertFalse((self.d / "recs-applied.json").exists())               # the record is cleared
         self.assertEqual(self.post("recs_apply")["ok"], True)                   # so Apply works again
 
+    def test_undo_keeps_the_record_when_the_engine_does_not_list_the_plug_ins(self):
+        self.post("recs_apply")
+        real = self.eng.call
+
+        def no_list(method, params=None, timeout=8.0):
+            if params["name"] == "track_get_info":
+                return {"structuredContent": {}}                                # a reply without a plug-in list
+            return real(method, params, timeout)
+        before = {k: list(v) for k, v in self.eng.plugins.items()}
+        with mock.patch.object(self.eng, "call", side_effect=no_list):
+            out = self.post("recs_undo")
+        self.assertEqual(self.eng.plugins, before)                              # nothing removed
+        self.assertFalse(any("already gone" in n for n in out["notes"]))        # and not mistaken for "taken away by hand"
+        self.assertTrue(out["errors"])
+        self.assertTrue((self.d / "recs-applied.json").exists())                # Undo can run again later
+
     def test_a_legacy_step_without_a_name_is_recovered_from_the_saved_items(self):
         self.post("recs_apply")
         f = self.d / "recs-applied.json"
