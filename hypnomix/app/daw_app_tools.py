@@ -92,6 +92,21 @@ def parse_params(raw: Any) -> dict[str, Any]:
     raise ValueError("params must be a JSON object or JSON object string")
 
 
+def _remix_anchor(engine: Any, p: dict[str, Any]) -> tuple[Any, dict[str, Any] | None]:
+    """The session folder remix-version tools may touch: always the engine's open session.
+
+    A session_path/session_dir coming from the assistant's params is never trusted; if it points anywhere other
+    than the open session, the call is refused."""
+    sp = getattr(engine, "session", None)
+    asked = p.get("session_path") or p.get("session_dir")
+    if asked:
+        from hypnomix.app import daw_remix_snapshots as DRS
+        if not sp or not DRS.same_session(asked, sp):
+            return None, {"ok": False, "error": "I can only work on the session that's open in HypnoDAW right now, "
+                                                "so I didn't touch that other folder."}
+    return sp, None
+
+
 def _engine_call(engine: Any, name: str, arguments: dict[str, Any] | None = None, timeout: float = 20.0) -> Any:
     r = engine.call("tools/call", {"name": name, "arguments": arguments or {}}, timeout=timeout) or {}
     if r.get("isError"):
@@ -335,14 +350,18 @@ def execute(
     # ── Remix Version Snapshots & Cross-Version Copy/Paste ──
     if act == "remix_versions_list":
         from hypnomix.app import daw_remix_snapshots as DRS
-        sp = p.get("session_path") or p.get("session_dir") or getattr(engine, "session", None)
+        sp, refused = _remix_anchor(engine, p)
+        if refused:
+            return refused
         return DRS.list_remix_versions(sp, engine=engine)
 
     if act == "remix_version_create":
         if not engine.connected():
             raise RuntimeError("engine is not connected")
         from hypnomix.app import daw_remix_snapshots as DRS
-        sp = p.get("session_path") or p.get("session_dir") or getattr(engine, "session", None)
+        sp, refused = _remix_anchor(engine, p)
+        if refused:
+            return refused
         return DRS.create_remix_version(
             engine,
             str(p.get("name") or "New Remix Version"),
@@ -356,7 +375,9 @@ def execute(
         if not engine.connected():
             raise RuntimeError("engine is not connected")
         from hypnomix.app import daw_remix_snapshots as DRS
-        sp = p.get("session_path") or p.get("session_dir") or getattr(engine, "session", None)
+        sp, refused = _remix_anchor(engine, p)
+        if refused:
+            return refused
         target = str(p.get("version_id") or p.get("path") or p.get("name") or "").strip()
         if not target:
             raise ValueError("remix_version_switch requires 'version_id', 'name', or 'path'")
@@ -364,7 +385,9 @@ def execute(
 
     if act == "remix_layout_mode":
         from hypnomix.app import daw_remix_snapshots as DRS
-        sp = p.get("session_path") or p.get("session_dir") or getattr(engine, "session", None)
+        sp, refused = _remix_anchor(engine, p)
+        if refused:
+            return refused
         mode = str(p.get("mode") or "one_at_a_time").strip().lower()
         return DRS.set_layout_mode(sp, mode=mode)
 
@@ -442,7 +465,8 @@ def execute(
         ]
         return {"ok": True, "count": len(tools), "tools": tools}
 
-    def _validate_and_prepare_step(tname: str, targs: dict[str, Any], allow_destructive: bool) -> tuple[str, dict[str, Any] | None]:
+    def _validate_and_prepare_step(tname: str, targs: dict[str, Any], allow_destructive: bool,
+                                   compute_undo: bool = True) -> tuple[str, dict[str, Any] | None]:
         from hypnomix.app import daw_assist as DA
         from hypnomix.app import chat as _CH
         if tname in DA.NEVER_OFFERED:
@@ -459,7 +483,7 @@ def execute(
             raise ValueError(f"{tname!r} is a destructive/save/export tool and requires user approval")
         uk, _ = DA.undo_info(tname)
         uc = None
-        if uk == "back":
+        if uk == "back" and compute_undo:
             try:
                 from hypnomix.app import measure_mix as MM
                 def _read(rn, ra):
@@ -503,7 +527,7 @@ def execute(
             if not tname:
                 raise ValueError(f"run_batch step {idx} missing 'tool'")
             targs = step.get("arguments") if isinstance(step.get("arguments"), dict) else {}
-            _validate_and_prepare_step(tname, targs, allow_dest)
+            _validate_and_prepare_step(tname, targs, allow_dest, compute_undo=False)
             prepared.append((idx, tname, targs))
 
         continue_on_error = bool(p.get("continue_on_error", False))

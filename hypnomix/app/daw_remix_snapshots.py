@@ -25,6 +25,42 @@ _ROUTE_COUNT_CACHE: dict[tuple[str, int], int | None] = {}
 _ROUTE_COUNT_LOCK = threading.Lock()
 
 
+def _is_inside(child: Path, folder: Path) -> bool:
+    """True when `child` is `folder` or below it, after symlinks are resolved. Case-insensitive (macOS volumes)."""
+    try:
+        c = str(child.resolve()).casefold()
+        f = str(folder.resolve()).casefold()
+    except OSError:
+        return False
+    return c == f or c.startswith(f.rstrip(os.sep) + os.sep)
+
+
+def same_session(a: str | Path | None, b: str | Path | None) -> bool:
+    """True when two session paths (folder or .ardour file) mean the same session folder."""
+    if not a or not b:
+        return False
+    def _folder(x: str | Path) -> Path:
+        p = Path(str(x)).expanduser()
+        return (p.parent if p.is_file() else p).resolve()
+    try:
+        fa, fb = _folder(a), _folder(b)
+    except OSError:
+        return False
+    return str(fa).casefold() == str(fb).casefold()
+
+
+def _bad_version_id(raw: str) -> bool:
+    return (
+        not raw
+        or "/" in raw
+        or "\\" in raw
+        or ".." in raw
+        or "\x00" in raw
+        or Path(raw).expanduser().is_absolute()
+        or raw.startswith("~")
+    )
+
+
 def _atomic_write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
@@ -192,27 +228,25 @@ def switch_remix_version(
     if not raw:
         raise ValueError("switch_remix_version requires a snapshot name or path")
 
-    cand_raw = Path(raw).expanduser()
-    if cand_raw.is_absolute():
-        cand = cand_raw
-    else:
-        cand = folder / (raw if raw.endswith(".ardour") else f"{raw}.ardour")
+    if _bad_version_id(raw):
+        raise ValueError(f"Snapshot must be a plain version name inside the active session folder: {target_name_or_path!r}")
+    cand = folder / (raw if raw.endswith(".ardour") else f"{raw}.ardour")
     cand_resolved = cand.resolve()
-    try:
-        cand_resolved.relative_to(folder_resolved)
-    except ValueError as exc:
-        raise ValueError(f"Snapshot path must stay inside the active session folder: {target_name_or_path!r}") from exc
+    if not _is_inside(cand_resolved, folder_resolved):
+        raise ValueError(f"Snapshot path must stay inside the active session folder: {target_name_or_path!r}")
     if cand_resolved.suffix.lower() != ".ardour":
         raise ValueError(f"Snapshot must be a .ardour file: {target_name_or_path!r}")
     if not cand_resolved.is_file():
         return {"ok": False, "error": f"Remix version snapshot not found: {target_name_or_path}"}
 
-    # Save current snapshot before switching so zero edits are lost
-    try:
-        if getattr(engine, "state", "") == "running" and engine.connected():
-            _tool_json(engine, "session_save", {}, timeout=45.0)
-    except Exception:
-        pass
+    # Save current snapshot before switching so zero edits are lost. If that fails, don't switch.
+    if getattr(engine, "state", "") == "running" and engine.connected():
+        try:
+            saved = _tool_json(engine, "session_save", {}, timeout=45.0)
+            if isinstance(saved, dict) and saved.get("ok") is False:
+                raise RuntimeError(str(saved.get("error") or "the save was refused"))
+        except Exception as exc:
+            return {"ok": False, "error": f"Couldn't save your current version first, so I didn't switch: {exc}"}
 
     st = engine.open(str(cand_resolved))
     ok = isinstance(st, dict) and st.get("state") == "running"

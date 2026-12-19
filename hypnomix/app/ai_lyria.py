@@ -47,7 +47,7 @@ def _validate_google_url(url: str, *, allow_loopback_base: str | None = None) ->
     parsed = urllib.parse.urlparse(str(url or "").strip())
     host = (parsed.hostname or "").lower()
     scheme = (parsed.scheme or "").lower()
-    if scheme == "https" and (host == "generativelanguage.googleapis.com" or host.endswith(".googleapis.com")):
+    if scheme == "https" and host == "generativelanguage.googleapis.com":
         return str(url).strip()
     if allow_loopback_base:
         base_p = urllib.parse.urlparse(allow_loopback_base)
@@ -115,6 +115,27 @@ class LyriaError(RuntimeError):
     pass
 
 
+MAX_JSON_BYTES = 4_000_000
+MAX_AUDIO_BYTES = 100_000_000  # a 64 MB WAV arrives base64-encoded inside JSON (about 4/3 bigger)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: it would re-send the API key to wherever Google (or anyone) points us."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise LyriaError("Google answered with a redirect, so HypnoMix stopped instead of sending your key elsewhere.")
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _read_capped(r, limit: int) -> bytes:
+    raw = r.read(limit + 1)
+    if len(raw) > limit:
+        raise LyriaError("Google's answer was far bigger than expected, so HypnoMix stopped reading it.")
+    return raw
+
+
 BLOCK_CODES = ("recitation", "safety", "blocklist", "content_blocked")
 
 
@@ -141,7 +162,7 @@ class _Session:
         self.key = key
         self.billed = 0
 
-    def _req(self, method, url, body=None, headers=None, raw=None, timeout=60):
+    def _req(self, method, url, body=None, headers=None, raw=None, timeout=60, limit=MAX_JSON_BYTES):
         base = _base()
         url = _validate_google_url(url, allow_loopback_base=base)
         h = {"x-goog-api-key": self.key, "Api-Revision": API_REVISION}
@@ -152,12 +173,12 @@ class _Session:
         h.update(headers or {})
         req = urllib.request.Request(url, data=data, headers=h, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read(), r.headers
+            with _OPENER.open(req, timeout=timeout) as r:
+                return _read_capped(r, limit), r.headers
         except urllib.error.HTTPError as e:
             code, message = "", ""
             try:
-                err = json.loads(e.read().decode("utf-8", "replace")).get("error") or {}
+                err = json.loads(e.read(65536).decode("utf-8", "replace")).get("error") or {}
                 code = err.get("code") or err.get("status") or ""
                 message = err.get("message") or ""
                 if isinstance(code, int):
@@ -207,7 +228,7 @@ class _Session:
         """One request. Returns (interaction id, audio bytes) or (None, None) when cancelled."""
         body = dict(body, model=MODEL, background=True, response_format={"type": "audio", "mime_type": "audio/wav"})
         base = _base()
-        out = self._json("POST", base + "/v1beta/interactions", body=body)
+        out = self._json("POST", base + "/v1beta/interactions", body=body, limit=MAX_AUDIO_BYTES)
         iid = out.get("id")
         t0 = time.time()
         while True:
@@ -228,7 +249,7 @@ class _Session:
             time.sleep(POLL_S)
             if ai.cancelled(job_id):
                 return None, None
-            out = self._json("GET", base + "/v1beta/interactions/" + str(iid))
+            out = self._json("GET", base + "/v1beta/interactions/" + str(iid), limit=MAX_AUDIO_BYTES)
         self.billed += 1
         return iid, _extract_audio(out)
 
