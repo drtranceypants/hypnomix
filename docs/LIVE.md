@@ -160,7 +160,7 @@ Four additional Max for Live Audio Effects integrate HypnoMix directly into Able
 
 - **HypnoMix AI Chat** (`hypnomix chatdevice`): floating AI assistant chat window inside Live with 3-tier permissions and per-turn undo.
 - **HypnoMix AI Arranger** (`hypnomix arrangerdevice`): AI part generation and loop redo inside Live.
-- **HypnoRemix** (`hypnomix remixerdevice`): 19-control remix strip, autonomous critic ratchet, HypnoMaster export, and 64-pad micro-sample slicer.
+- **HypnoRemix** (`hypnomix remixerdevice`): 19-control remix strip, autonomous critic ratchet, HypnoMaster export, and 64-pad micro-sample slicer. A new kit is built in a temporary folder and only then replaces the old pads, so a failed build leaves your last kit alone; sources longer than 15 minutes are skipped and listed.
 - **HypnoMix Snapshot A-B** (`hypnomix abdevice`): standalone A/B/C/D whole-set mix snapshots with loudness-matched trim. Press Store A (or B, C, D) to save the mix, then press a slot to bring it back. Recall follows each track by identity, so inserting a track in between is safe; a track that was deleted or renamed is skipped and counted. Snapshots last until the Live set is closed.
 
 ### HypnoRemix in plain words
