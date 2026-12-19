@@ -2330,6 +2330,7 @@
       || stBusy !== !!R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending)
       || JSON.stringify(nextLastTurn) !== prevLastTurn || nextAutonomy !== prevAutonomy;
     const finished = R.busy && !stBusy;
+    const wasStopping = !!R.stopping;
     R.total = +st.total || 0; R.busy = stBusy; R.pending = st.pending; R.label = p ? p.label + ' · ' + p.model : '';
     R.lastTurn = nextLastTurn; R.autonomy = nextAutonomy; R.autonomyModes = nextAutonomyModes;
     R.userDeltasCount = +st.user_deltas_count || 0;
@@ -2348,9 +2349,23 @@
       refreshFromEngine(ts.some((t) => !/^(track_set_|plugin_set_|region_)/.test(t || '')) ? 'all' : ts.some((t) => /^region_/.test(t || '')) ? 'regions' : '');
     }
     if (finished && !R.pending && R.queue.length) {
-      const nextMsg = R.queue.shift();
-      if (nextMsg && nextMsg.text) {
-        setTimeout(() => HX.assistantAsk(nextMsg.text, { fromQueue: true }), 80);
+      let lastUserIdx = -1;
+      for (let qi = R.items.length - 1; qi >= 0; qi--) {
+        if (R.items[qi] && R.items[qi].kind === 'user') { lastUserIdx = qi; break; }
+      }
+      const turnItems = lastUserIdx >= 0 ? R.items.slice(lastUserIdx + 1) : R.items;
+      const stoppedOrFailed = wasStopping || turnItems.some((x) => x && (
+        x.kind === 'error'
+        || (x.kind === 'ask' && x.what === 'budget' && x.answer !== 'ran')
+        || (x.kind === 'note' && /^(stopped|stopped after\b)/i.test(String(x.text || '').trim()))
+      ));
+      if (stoppedOrFailed) {
+        R.queue.length = 0;
+      } else {
+        const nextMsg = R.queue.shift();
+        if (nextMsg && nextMsg.text) {
+          setTimeout(() => HX.assistantAsk(nextMsg.text, { fromQueue: true }), 80);
+        }
       }
     }
     if (changed && tab === 'chat') renderBody();
@@ -2480,7 +2495,9 @@
      the button comes back so it can be pressed again */
   async function stopReply() {
     if (R.stopping || !R.busy) return;
-    R.stopping = true; renderBody();
+    R.stopping = true;
+    R.queue.length = 0;
+    renderBody();
     try { await HX.api.post('/api/chat/stop', {}); }
     catch (e) { R.stopping = false; HX.toast('Could not stop the Assistant: ' + (e && e.message ? e.message : e), 3600); renderBody(); return; }
     awaitingReplyPopup = false; R.sending = false;

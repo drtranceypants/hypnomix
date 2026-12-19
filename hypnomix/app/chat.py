@@ -139,10 +139,23 @@ AUTONOMY_MODES = (
      "detail": "Applies DAW edits without asking and records every change for one-click Undo this turn."},
 )
 AUTONOMY_IDS = {m["id"] for m in AUTONOMY_MODES}
-DESTRUCTIVE_DAW_TOOLS = frozenset({
-    "track_remove", "track_reorder", "plugin_remove", "track_remove_send",
-    "region_remove", "region_delete", "clip_delete", "midi_clear",
-    "automation_clear", "session_save", "session_export_mix", "track_bounce",
+def _build_destructive_daw_tools():
+    from hypnomix.app import daw_assist as DA
+    pat = re.compile(r"(?:delete|remove|clear|export|save|consolidate|freeze)")
+    catalogue = (set(DA.TITLES) | set(DA.UNDO_NOTES) | set(DA.UNDO_STEP)) - set(DA.READ_ONLY) - set(DA.NEVER_OFFERED) - set(DA.PLAYBACK)
+    return frozenset(
+        name for name in catalogue
+        if DA.undo_info(name)[0] == "none" or pat.search(name)
+    )
+
+
+_DESTRUCTIVE_NAME_RE = re.compile(r"(?:delete|remove|clear|export|save|consolidate|freeze)")
+DESTRUCTIVE_DAW_TOOLS = _build_destructive_daw_tools()
+DESTRUCTIVE_STUDIO_ACTIONS = frozenset({
+    "session_save", "session_snapshot",
+    "remix_version_create", "remix_version_switch",
+    "review_apply_iterative", "review_apply_live", "review_undo_live",
+    "plugin_add_hypno_chain", "align_midi_to_audio",
 })
 
 
@@ -158,12 +171,20 @@ def should_ask_daw_approval(tool_name, mode=None):
     if m == "never_ask":
         return False
     if m == "ask_destructive":
-        return str(tool_name or "") in DESTRUCTIVE_DAW_TOOLS
+        tn = str(tool_name or "")
+        if tn.startswith("studio_control:"):
+            return tn.split(":", 1)[1] in DESTRUCTIVE_STUDIO_ACTIONS
+        return tn in DESTRUCTIVE_DAW_TOOLS or bool(_DESTRUCTIVE_NAME_RE.search(tn))
     return True
 
 
 def record_turn_change(tool, title="", summary="", rows=None, undo_kind="none", undo_call=None):
     """Record one applied DAW mutation into the current turn's atomic undo ledger."""
+    uc = None
+    if isinstance(undo_call, (tuple, list)) and len(undo_call) == 2 and undo_call[0]:
+        uc = {"tool": str(undo_call[0]), "args": dict(undo_call[1] or {})}
+    elif isinstance(undo_call, dict) and undo_call.get("tool"):
+        uc = dict(undo_call)
     with LOCK:
         tid = CHAT.get("turn_id") or uuid.uuid4().hex[:8]
         lt = CHAT.get("last_turn")
@@ -176,7 +197,8 @@ def record_turn_change(tool, title="", summary="", rows=None, undo_kind="none", 
             "summary": str(summary or ""),
             "rows": list(rows or [])[:8],
             "undo_kind": str(undo_kind or "none"),
-            "undo_call": dict(undo_call) if isinstance(undo_call, dict) else None,
+            "undo_call": uc,
+            "undone": False,
             "t": time.time(),
         })
 
@@ -238,25 +260,52 @@ def undo_last_turn():
             }
     reverted = 0
     errors = []
+    remaining = [ch for ch in changes if not ch.get("undone")]
     for ch in reversed(changes):
+        if ch.get("undone"):
+            continue
         uc = ch.get("undo_call")
         uk = ch.get("undo_kind")
         try:
             if isinstance(uc, dict) and uc.get("tool"):
-                DW.ENGINE.call("tools/call", {"name": uc["tool"], "arguments": uc.get("arguments") or {}},
+                uargs = uc.get("arguments") if uc.get("arguments") is not None else (uc.get("args") or {})
+                DW.ENGINE.call("tools/call", {"name": uc["tool"], "arguments": dict(uargs)},
                                timeout=ENGINE_TIMEOUT)
+                ch["undone"] = True
                 reverted += 1
-            elif uk == "engine":
+            elif uk in ("step", "engine"):
                 DW.ENGINE.call("tools/call", {"name": "session_undo", "arguments": {}}, timeout=ENGINE_TIMEOUT)
+                ch["undone"] = True
                 reverted += 1
+            elif uk == "back":
+                errors.append(f"{ch.get('title') or ch.get('tool')}: missing inverse undo parameters")
+            else:
+                errors.append(f"{ch.get('title') or ch.get('tool')}: cannot be undone automatically ({uk or 'none'})")
         except Exception as e:
             errors.append(f"{ch.get('title') or ch.get('tool')}: {e}")
+    all_undone = all(bool(c.get("undone")) for c in changes)
+    ok = bool(not errors and all_undone and reverted == len(remaining))
     with LOCK:
         if isinstance(CHAT.get("last_turn"), dict):
-            CHAT["last_turn"]["undone"] = True
-    say("note", f"Undid the last turn ({reverted} change{'s' if reverted != 1 else ''} reverted).")
+            CHAT["last_turn"]["changes"] = changes
+            CHAT["last_turn"]["undone"] = ok
+    if ok:
+        say("note", f"Undid the last turn ({reverted} change{'s' if reverted != 1 else ''} reverted).")
+        _save()
+        return {"ok": True, "undone_count": reverted, "errors": [], "last_turn": last_turn_view()}
+    status = "partial" if reverted > 0 else "failed"
+    err_detail = "; ".join(errors[:3]) if errors else "some changes could not be reverted"
+    err_msg = f"Undo {status}: reverted {reverted} of {len(changes)} change{'s' if len(changes) != 1 else ''} ({err_detail})."
+    say("note", err_msg)
     _save()
-    return {"ok": not errors, "undone_count": reverted, "errors": errors, "last_turn": last_turn_view()}
+    return {
+        "ok": False,
+        "status": status,
+        "undone_count": reverted,
+        "errors": errors,
+        "error": err_msg,
+        "last_turn": last_turn_view(),
+    }
 
 
 def queue_ui_action(action, params=None):
@@ -1415,6 +1464,7 @@ def _tool(name, inp):
             return f"error: {e}"
     if name == "studio_control":
         from hypnomix.app import daw_app_tools as DAT
+        from hypnomix.app import daw_assist as DA
         act = str(inp.get("action") or "").strip().lower()
         try:
             parsed = DAT.parse_params(inp.get("params"))
@@ -1425,22 +1475,80 @@ def _tool(name, inp):
         if not DAT.is_read_only(act):
             pid = uuid.uuid4().hex[:8]
             desc = f"HypnoDAW control: {act} {json.dumps(parsed, ensure_ascii=False)[:240]}"
-            ok = ask_ok("studio_control", [act, json.dumps(parsed, ensure_ascii=False)],
-                        text=desc, what="daw", pid=pid, timeout=ASK_TIMEOUT,
-                        tool=f"studio_control:{act}", title=f"Studio: {act.replace('_', ' ')}",
-                        summary=desc, undo=True, undo_text="Undoable via session undo / snapshot",
-                        arguments=parsed, rows=[])
-            if ok is None:
-                return "Nobody answered this proposal within the time allowed, so nothing changed."
-            if not ok:
-                return "The person cancelled this action, so nothing changed. Ask what they would like instead."
-            _set_item(pid, answer="sending")
+            title = f"Studio: {act.replace('_', ' ')}"
+            if act == "engine_call_tool":
+                inner_t = str(parsed.get("tool") or parsed.get("name") or "").strip()
+                ask_needed = should_ask_daw_approval(inner_t) if inner_t else True
+                undo_kind, undo_text = DA.undo_info(inner_t) if inner_t else ("none", "Cannot be undone from here.")
+                undo_flag = undo_kind != "none"
+            elif act == "run_batch":
+                steps_in = parsed.get("steps") or parsed.get("calls") or []
+                step_tools = [str(s.get("tool") or s.get("name") or "").strip() for s in steps_in if isinstance(s, dict)]
+                ask_needed = any(should_ask_daw_approval(st) for st in step_tools) if step_tools else True
+                undo_kind, undo_text = "none", "Runs multiple steps; reversible steps are recorded for Turn Undo."
+                undo_flag = any(DA.undo_info(st)[0] != "none" for st in step_tools)
+            elif act in ("session_save", "session_snapshot", "remix_version_create", "remix_version_switch"):
+                ask_needed = should_ask_daw_approval(f"studio_control:{act}")
+                undo_kind, undo_text, undo_flag = "none", "Writes a session file or snapshot; not an engine undo step.", False
+            elif act in ("audio_auto_optimize", "audio_set_device"):
+                ask_needed = should_ask_daw_approval(f"studio_control:{act}")
+                undo_kind, undo_text, undo_flag = "back", "Changes audio hardware/buffer settings (not in session undo history).", True
+            elif act in ("review_apply_iterative", "review_apply_live", "review_undo_live"):
+                ask_needed = should_ask_daw_approval(f"studio_control:{act}")
+                undo_kind, undo_text, undo_flag = "none", "Managed by Review Live ledger (use Review -> Undo Live).", False
+            elif act == "plugin_add_hypno_chain":
+                ask_needed = should_ask_daw_approval(f"studio_control:{act}")
+                undo_kind, undo_text, undo_flag = "none", "Adds plug-ins on tracks (not an engine undo step).", False
+            else:
+                ask_needed = should_ask_daw_approval(f"studio_control:{act}")
+                undo_kind, undo_text, undo_flag = "none", "Updates Studio state; not an engine undo step.", False
+
+            if ask_needed:
+                ok = ask_ok("studio_control", [act, json.dumps(parsed, ensure_ascii=False)],
+                            text=desc, what="daw", pid=pid, timeout=ASK_TIMEOUT,
+                            tool=f"studio_control:{act}", title=title,
+                            summary=desc, undo=undo_flag, undo_text=undo_text,
+                            arguments=parsed, rows=[])
+                if ok is None:
+                    return "Nobody answered this proposal within the time allowed, so nothing changed."
+                if not ok:
+                    return "The person cancelled this action, so nothing changed. Ask what they would like instead."
+                _set_item(pid, answer="sending")
+            else:
+                say("ask", desc, id=pid, command="studio_control", args=[act, json.dumps(parsed, ensure_ascii=False)],
+                    what="daw", tool=f"studio_control:{act}", title=title, summary=desc,
+                    undo=undo_flag, undo_text=undo_text, arguments=parsed, rows=[],
+                    answer="sending", auto_approved=True)
+            exec_params = dict(parsed, _approved=True) if act in ("engine_call_tool", "run_batch") else parsed
         else:
             pid = None
+            title = ""
+            desc = ""
+            undo_kind = "none"
+            exec_params = parsed
         try:
-            res = DAT.execute(act, parsed, srv=S)
+            res = DAT.execute(act, exec_params, srv=S)
             if pid:
                 _set_item(pid, answer="ran")
+                if isinstance(res, dict) and isinstance(res.get("undo_entries"), list):
+                    for ue in res["undo_entries"]:
+                        record_turn_change(
+                            ue.get("tool") or f"studio_control:{act}",
+                            title=ue.get("title") or title,
+                            summary=ue.get("summary") or desc,
+                            undo_kind=ue.get("undo_kind") or "none",
+                            undo_call=ue.get("undo_call"),
+                        )
+                elif not isinstance(res, dict) or res.get("ok") is not False:
+                    uc = res.get("undo_call") if isinstance(res, dict) else None
+                    uk = res.get("undo_kind") if isinstance(res, dict) and res.get("undo_kind") else undo_kind
+                    record_turn_change(
+                        f"studio_control:{act}",
+                        title=title,
+                        summary=desc,
+                        undo_kind=uk,
+                        undo_call=uc,
+                    )
             return data(json.dumps(res, ensure_ascii=False, default=str, separators=(",", ":")))
         except Exception as e:
             if pid:
@@ -2956,39 +3064,6 @@ def _label_text(name, inp):
         return f"studio control: {act}" if act else "studio control"
     if name == "make_part":
         return f"make part ({inp.get('action', '')})"
-    if name == "studio_control":
-        from hypnomix.app import daw_app_tools as DAT
-        act = str(inp.get("action") or "").strip().lower()
-        try:
-            parsed = DAT.parse_params(inp.get("params"))
-        except (ValueError, TypeError) as e:
-            return f"error: {e}"
-        if act not in DAT.ALL_ACTIONS:
-            return f"error: unknown studio_control action {act!r}; use action='list_actions' to see all actions"
-        if not DAT.is_read_only(act):
-            pid = uuid.uuid4().hex[:8]
-            desc = f"HypnoDAW control: {act} {json.dumps(parsed, ensure_ascii=False)[:240]}"
-            ok = ask_ok("studio_control", [act, json.dumps(parsed, ensure_ascii=False)],
-                        text=desc, what="daw", pid=pid, timeout=ASK_TIMEOUT,
-                        tool=f"studio_control:{act}", title=f"Studio: {act.replace('_', ' ')}",
-                        summary=desc, undo=True, undo_text="Undoable via session undo / snapshot",
-                        arguments=parsed, rows=[])
-            if ok is None:
-                return "Nobody answered this proposal within the time allowed, so nothing changed."
-            if not ok:
-                return "The person cancelled this action, so nothing changed. Ask what they would like instead."
-            _set_item(pid, answer="sending")
-        else:
-            pid = None
-        try:
-            res = DAT.execute(act, parsed, srv=S)
-            if pid:
-                _set_item(pid, answer="ran")
-            return data(json.dumps(res, ensure_ascii=False, default=str, separators=(",", ":")))
-        except Exception as e:
-            if pid:
-                _set_item(pid, answer="failed", error=str(e))
-            return f"error: {e}"
     if name == "daw_render_and_measure":
         wp = inp.get("wav_path") if isinstance(inp, dict) else ""
         return "render and measure" + (f" ({Path(str(wp)).name})" if wp else "")

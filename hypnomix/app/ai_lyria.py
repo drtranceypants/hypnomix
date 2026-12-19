@@ -23,6 +23,7 @@ import os
 import shutil
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -42,8 +43,28 @@ API_REVISION = "2026-05-20"
 SR = A.SR
 
 
+def _validate_google_url(url: str, *, allow_loopback_base: str | None = None) -> str:
+    parsed = urllib.parse.urlparse(str(url or "").strip())
+    host = (parsed.hostname or "").lower()
+    scheme = (parsed.scheme or "").lower()
+    if scheme == "https" and (host == "generativelanguage.googleapis.com" or host.endswith(".googleapis.com")):
+        return str(url).strip()
+    if allow_loopback_base:
+        base_p = urllib.parse.urlparse(allow_loopback_base)
+        base_host = (base_p.hostname or "").lower()
+        if base_host in ("127.0.0.1", "localhost", "::1") and scheme == base_p.scheme.lower() and parsed.netloc == base_p.netloc:
+            return str(url).strip()
+    raise LyriaError(f"Refused untrusted Lyria API URL: {url!r}")
+
+
 def _base() -> str:
-    return os.environ.get("HYPNOMIX_LYRIA_BASE", "https://generativelanguage.googleapis.com").rstrip("/")
+    raw = os.environ.get("HYPNOMIX_LYRIA_BASE", "https://generativelanguage.googleapis.com").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(raw)
+    host = (parsed.hostname or "").lower()
+    scheme = (parsed.scheme or "").lower()
+    if host in ("127.0.0.1", "localhost", "::1") and scheme in ("http", "https"):
+        return raw
+    return _validate_google_url(raw)
 
 
 # ---------------------------------------------------------------- key store
@@ -121,6 +142,8 @@ class _Session:
         self.billed = 0
 
     def _req(self, method, url, body=None, headers=None, raw=None, timeout=60):
+        base = _base()
+        url = _validate_google_url(url, allow_loopback_base=base)
         h = {"x-goog-api-key": self.key, "Api-Revision": API_REVISION}
         data = raw
         if body is not None:
@@ -161,6 +184,7 @@ class _Session:
         url = h.get("x-goog-upload-url")
         if not url:
             raise LyriaError("Google did not accept the audio upload. Try again.")
+        url = _validate_google_url(url, allow_loopback_base=base)
         out = self._json("POST", url, raw=wav, timeout=300,
                          headers={"X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize",
                                   "Content-Type": "audio/wav"})

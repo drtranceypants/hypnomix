@@ -414,14 +414,14 @@ def run_cli(
     elif _argv_bytes(argv) > POSIX_ARGV_BYTES:
         argv, stdin_text, tmp_sys_path = _stdin_invocation(cli_id, exe, prompt, system_prompt)
     proc_env = _child_env(exe, env=env, home=home, platform=platform)
-    if cli_id == "gemini":
-        proc_env.setdefault("GEMINI_CLI_TRUST_WORKSPACE", "true")
+    tmp_cwd = tempfile.TemporaryDirectory(prefix="hx-cli-")
 
     own_group = os.name != "nt"
     try:
         from hypnomix.core import tools
         proc = subprocess.Popen(
             argv,
+            cwd=tmp_cwd.name,
             stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -435,6 +435,7 @@ def run_cli(
             **tools.no_window_kwargs(),
         )
     except BaseException as e:
+        tmp_cwd.cleanup()
         if tmp_sys_path is not None:
             try:
                 tmp_sys_path.unlink(missing_ok=True)
@@ -558,3 +559,4 @@ def run_cli(
                 tmp_sys_path.unlink(missing_ok=True)
             except OSError:
                 pass
+        tmp_cwd.cleanup()

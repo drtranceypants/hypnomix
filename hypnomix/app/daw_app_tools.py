@@ -196,10 +196,22 @@ def execute(
         result = None
         can_live = bool(info.get("canChangeBufferSizeLive", True)) and not rec.get("requires_session_reload")
         buf = rec.get("buffer_size")
+        prev_buf = info.get("bufferSize")
+        undo_call = None
         if can_live and buf:
             result = _engine_call(engine, "audio_set_device", {"bufferSize": int(buf)})
             applied = True
-        return {"ok": True, "mode": mode, "recommendation": rec, "applied_live": applied, "engine_result": result}
+            if prev_buf is not None:
+                undo_call = {"tool": "audio_set_device", "args": {"bufferSize": int(prev_buf)}}
+        return {
+            "ok": True,
+            "mode": mode,
+            "recommendation": rec,
+            "applied_live": applied,
+            "engine_result": result,
+            "undo_kind": "back" if undo_call else "none",
+            "undo_call": undo_call,
+        }
 
     if act == "audio_set_device":
         if not engine.connected():
@@ -221,7 +233,7 @@ def execute(
     # ── Review, Multi-Round Apply All, Undo & Taste ──
     if act == "review_taste_status":
         from hypnomix.app import dawintake as DI
-        return {"ok": True, "taste": DI.taste_status()}
+        return {"ok": True, "taste": DI.taste_view()}
 
     if act == "review_apply_iterative":
         from hypnomix.app import dawreview_rounds as DRR
@@ -249,34 +261,64 @@ def execute(
         if not matched:
             return {"ok": False, "error": f"No tracks matched target {target!r}", "added": []}
 
-        # Resolve plugin uniqueId/name from engine's plugin_list
+        # Resolve plugin uniqueId/name from engine's plugin_list (exact/canonical match only)
         aliases = HYPNO_PLUGIN_ALIASES.get(plugin_req.lower(), (plugin_req,))
+        alias_l = {a.lower() for a in aliases}
         search_res = _engine_call(engine, "plugin_list", {"search": aliases[0]}) or {}
         plist = search_res.get("plugins") if isinstance(search_res, dict) else (search_res or [])
         chosen = None
         for cand in plist:
-            nm = str(cand.get("name") or "").lower()
-            uid = str(cand.get("uniqueId") or "").lower()
-            if any(a.lower() in nm or a.lower() == uid for a in aliases):
+            if not isinstance(cand, dict):
+                continue
+            nm = str(cand.get("name") or "").strip().lower()
+            nm_base = nm.split("(", 1)[0].strip() if "(" in nm else nm
+            uid = str(cand.get("uniqueId") or cand.get("unique_id") or "").strip().lower()
+            if nm in alias_l or nm_base in alias_l or (uid and uid in alias_l):
                 chosen = cand
                 break
-        if chosen is None and plist:
-            chosen = plist[0]
+        if chosen is None:
+            return {
+                "ok": False,
+                "error": f"Plugin {plugin_req!r} not found in engine plug-in list (no exact/canonical match)",
+                "added": [],
+                "skipped": [],
+                "errors": [],
+            }
 
-        added, errors = [], []
+        chosen_name = str(chosen.get("name") or aliases[0]).strip()
+        chosen_uid = str(chosen.get("uniqueId") or chosen.get("unique_id") or "").strip()
+        added, skipped, errors = [], [], []
         preset_name = str(p.get("preset") or "").strip()
         for tr in matched:
             tid = str(tr["id"])
+            try:
+                tinfo = _engine_call(engine, "track_get_info", {"id": tid}) or {}
+                existing = (tinfo.get("plugins") or []) if isinstance(tinfo, dict) else []
+            except Exception:
+                existing = []
+            already = False
+            for ep in existing:
+                if not isinstance(ep, dict):
+                    continue
+                ep_uid = str(ep.get("uniqueId") or ep.get("unique_id") or "").strip().lower()
+                ep_nm = str(ep.get("name") or "").strip().lower()
+                if (chosen_uid and ep_uid == chosen_uid.lower()) or (chosen_name and ep_nm == chosen_name.lower()):
+                    already = True
+                    break
+            if already:
+                skipped.append({"track_id": tid, "track_name": tr.get("name"), "reason": "already_present"})
+                continue
+
             add_args: dict[str, Any] = {"id": tid}
-            if chosen and chosen.get("uniqueId"):
-                add_args["uniqueId"] = chosen["uniqueId"]
+            if chosen_uid:
+                add_args["uniqueId"] = chosen_uid
                 if chosen.get("type"):
                     add_args["type"] = chosen["type"]
             else:
-                add_args["name"] = aliases[0]
+                add_args["name"] = chosen_name
             try:
                 res = _engine_call(engine, "plugin_add", add_args)
-                entry = {"track_id": tid, "track_name": tr.get("name"), "plugin": (chosen or {}).get("name") or aliases[0]}
+                entry = {"track_id": tid, "track_name": tr.get("name"), "plugin": chosen_name}
                 if preset_name and isinstance(res, dict) and res.get("pluginIndex") is not None:
                     try:
                         _engine_call(engine, "plugin_load_preset", {
@@ -288,41 +330,65 @@ def execute(
                 added.append(entry)
             except Exception as e:
                 errors.append({"track_id": tid, "track_name": tr.get("name"), "error": str(e)})
-        return {"ok": len(added) > 0, "added": added, "errors": errors}
+        return {"ok": len(added) > 0 or (len(skipped) > 0 and not errors), "added": added, "skipped": skipped, "errors": errors}
 
     # ── Remix Version Snapshots & Cross-Version Copy/Paste ──
     if act == "remix_versions_list":
         from hypnomix.app import daw_remix_snapshots as DRS
-        return DRS.list_versions(p.get("session_path") or p.get("session_dir"))
+        sp = p.get("session_path") or p.get("session_dir") or getattr(engine, "session", None)
+        return DRS.list_remix_versions(sp, engine=engine)
 
     if act == "remix_version_create":
+        if not engine.connected():
+            raise RuntimeError("engine is not connected")
         from hypnomix.app import daw_remix_snapshots as DRS
-        return DRS.create_version(
-            p.get("session_path") or p.get("session_dir"),
-            name=str(p.get("name") or "New Remix Version"),
-            base_version=p.get("base_version"),
-            lean=bool(p.get("lean", True)),
+        sp = p.get("session_path") or p.get("session_dir") or getattr(engine, "session", None)
+        return DRS.create_remix_version(
+            engine,
+            str(p.get("name") or "New Remix Version"),
+            session_path=sp,
+            switch_to=bool(p.get("switch_to", True)),
+            prune_other_remix_tracks=bool(p.get("prune_other_remix_tracks", p.get("lean", False))),
+            keep_track_ids=p.get("keep_track_ids"),
         )
 
     if act == "remix_version_switch":
+        if not engine.connected():
+            raise RuntimeError("engine is not connected")
         from hypnomix.app import daw_remix_snapshots as DRS
-        return DRS.switch_version(
-            p.get("session_path") or p.get("session_dir"),
-            version_id=str(p.get("version_id") or p.get("name") or ""),
-        )
+        sp = p.get("session_path") or p.get("session_dir") or getattr(engine, "session", None)
+        target = str(p.get("version_id") or p.get("path") or p.get("name") or "").strip()
+        if not target:
+            raise ValueError("remix_version_switch requires 'version_id', 'name', or 'path'")
+        return DRS.switch_remix_version(engine, target, session_path=sp)
 
     if act == "remix_layout_mode":
         from hypnomix.app import daw_remix_snapshots as DRS
-        mode = str(p.get("mode") or "single").strip().lower()
-        return DRS.set_layout_mode(p.get("session_path") or p.get("session_dir"), mode=mode)
+        sp = p.get("session_path") or p.get("session_dir") or getattr(engine, "session", None)
+        mode = str(p.get("mode") or "one_at_a_time").strip().lower()
+        return DRS.set_layout_mode(sp, mode=mode)
 
     if act == "remix_copy_track":
+        if not engine.connected():
+            raise RuntimeError("engine is not connected")
         from hypnomix.app import daw_remix_snapshots as DRS
-        return DRS.copy_to_clipboard(p)
+        return DRS.copy_from_session(
+            engine,
+            kind=str(p.get("kind") or "track"),
+            track_id=p.get("track_id") or p.get("id"),
+            region_id=p.get("region_id"),
+            source_version=str(p.get("source_version") or ""),
+        )
 
     if act == "remix_paste_track":
+        if not engine.connected():
+            raise RuntimeError("engine is not connected")
         from hypnomix.app import daw_remix_snapshots as DRS
-        return DRS.paste_from_clipboard(p)
+        return DRS.paste_into_session(
+            engine,
+            target_track_id=p.get("target_track_id") or p.get("track_id"),
+            target_bar=p.get("target_bar"),
+        )
 
     # ── Session Management ──
     if act == "session_list_recent":
@@ -376,48 +442,83 @@ def execute(
         ]
         return {"ok": True, "count": len(tools), "tools": tools}
 
+    def _validate_and_prepare_step(tname: str, targs: dict[str, Any], allow_destructive: bool) -> tuple[str, dict[str, Any] | None]:
+        from hypnomix.app import daw_assist as DA
+        from hypnomix.app import chat as _CH
+        if tname in DA.NEVER_OFFERED:
+            raise ValueError(f"{tname!r} is an internal app-only tool and cannot be called from chat")
+        if tname in ("session_export_mix", "track_bounce"):
+            prob = DA.export_problem(targs)
+            if prob:
+                raise ValueError(prob)
+        is_dest = (
+            tname in _CH.DESTRUCTIVE_DAW_TOOLS
+            or bool(_CH._DESTRUCTIVE_NAME_RE.search(tname))
+        )
+        if is_dest and not allow_destructive and _CH.autonomy_mode() != "never_ask":
+            raise ValueError(f"{tname!r} is a destructive/save/export tool and requires user approval")
+        uk, _ = DA.undo_info(tname)
+        uc = None
+        if uk == "back":
+            try:
+                from hypnomix.app import measure_mix as MM
+                def _read(rn, ra):
+                    return _engine_call(engine, rn, ra, timeout=10.0)
+                tup = MM.undo_for(_read, tname, targs)
+                if isinstance(tup, (tuple, list)) and len(tup) == 2 and tup[0]:
+                    uc = {"tool": str(tup[0]), "args": dict(tup[1] or {})}
+            except Exception:
+                uc = None
+        return uk, uc
+
+    allow_dest = bool(p.get("_approved") or p.get("allow_destructive"))
+
     if act == "engine_call_tool":
         if not engine.connected():
             raise RuntimeError("engine is not connected")
-        from hypnomix.app import daw_assist as DA
         tname = str(p.get("tool") or p.get("name") or "").strip()
         if not tname:
             raise ValueError("engine_call_tool requires 'tool' (exact engine MCP tool name)")
-        if tname in DA.NEVER_OFFERED:
-            raise ValueError(f"{tname!r} is an internal app-only tool and cannot be called from chat")
         targs = p.get("arguments") if isinstance(p.get("arguments"), dict) else {}
+        uk, uc = _validate_and_prepare_step(tname, targs, allow_dest)
         res = _engine_call(engine, tname, targs)
-        return {"ok": True, "tool": tname, "result": res}
+        undo_entry = {"tool": tname, "title": tname, "undo_kind": uk, "undo_call": uc}
+        return {"ok": True, "tool": tname, "result": res, "undo_kind": uk, "undo_call": uc, "undo_entries": [undo_entry]}
 
     # ── Batched DAW Execution (run_batch) ──
     if act == "run_batch":
         if not engine.connected():
             raise RuntimeError("engine is not connected")
         import time as _time
-        from hypnomix.app import daw_assist as DA
         steps = p.get("steps") or p.get("calls")
         if not isinstance(steps, list) or not steps:
             raise ValueError("run_batch requires a non-empty 'steps' list of {tool, arguments}")
         if len(steps) > 24:
             raise ValueError("run_batch allows at most 24 steps per call")
-        continue_on_error = bool(p.get("continue_on_error", False))
-        t0 = _time.perf_counter()
-        results = []
-        failed = 0
+        prepared: list[tuple[int, str, dict[str, Any]]] = []
         for idx, step in enumerate(steps):
             if not isinstance(step, dict):
                 raise ValueError(f"run_batch step {idx} must be an object")
             tname = str(step.get("tool") or step.get("name") or "").strip()
             if not tname:
                 raise ValueError(f"run_batch step {idx} missing 'tool'")
-            if tname in DA.NEVER_OFFERED:
-                raise ValueError(f"{tname!r} is an internal app-only tool and cannot be called from chat")
             targs = step.get("arguments") if isinstance(step.get("arguments"), dict) else {}
+            _validate_and_prepare_step(tname, targs, allow_dest)
+            prepared.append((idx, tname, targs))
+
+        continue_on_error = bool(p.get("continue_on_error", False))
+        t0 = _time.perf_counter()
+        results = []
+        undo_entries = []
+        failed = 0
+        for idx, tname, targs in prepared:
             st0 = _time.perf_counter()
             try:
+                uk, uc = _validate_and_prepare_step(tname, targs, allow_dest)
                 res = _engine_call(engine, tname, targs)
                 results.append({"index": idx, "tool": tname, "ok": True,
                                 "ms": round((_time.perf_counter() - st0) * 1000.0, 2), "result": res})
+                undo_entries.append({"tool": tname, "title": tname, "undo_kind": uk, "undo_call": uc})
             except Exception as exc:
                 failed += 1
                 results.append({"index": idx, "tool": tname, "ok": False,
@@ -430,6 +531,7 @@ def execute(
             "failed": failed,
             "total_ms": round((_time.perf_counter() - t0) * 1000.0, 2),
             "results": results,
+            "undo_entries": undo_entries,
         }
 
     # ── 100% Local Mix Check (Peak/RMS, Crest, Stereo Correlation, Octave Bands) ──
