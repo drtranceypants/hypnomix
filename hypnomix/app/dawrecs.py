@@ -762,9 +762,25 @@ def apply(srv, body):
     return dict(ok=True, dir=str(d), added=added, skipped=skipped, warnings=warnings, snapshot=snap, applied=bool(items))
 
 
+GONE = None                               # _checked_index answer: the plug-in is no longer on the track at all
+
+
+def _recovered_name(applied, op):
+    """The engine name of a saved step that has none (written by an older version), read from the saved items of the
+    same track and plug-in number; None when that cannot be told."""
+    args = op["arguments"]
+    for it in applied.get("items") or []:
+        if isinstance(it, dict) and str(it.get("engine_id")) == args["id"] and it.get("plugin_index") == args["pluginIndex"]:
+            k = it.get("engine_name")
+            if isinstance(k, str) and k.strip():
+                return k
+    return None
+
+
 def _checked_index(DR, engine, op):
     """The plug-in number to remove for one saved step, after checking what sits there is what Apply added. If it
-    moved, it is found again by name when exactly one plug-in has it; otherwise this refuses and removes nothing."""
+    moved, it is found again by name when exactly one plug-in has it; GONE when nothing on the track has that name any
+    more (the person took it away); otherwise this refuses and removes nothing."""
     args, name = op["arguments"], op.get("name")
     if not name:
         raise RuntimeError("left a plug-in alone: it cannot be confirmed which one HypnoMix added, so nothing was removed")
@@ -777,7 +793,7 @@ def _checked_index(DR, engine, op):
     who = name.split(" ")[0] or "a plug-in"
     if at:
         raise RuntimeError("left %s alone: more than one plug-in has that name, so nothing was removed" % who)
-    raise RuntimeError("left %s alone: it is no longer where HypnoMix put it, so nothing was removed (take it away by hand)" % who)
+    return GONE
 
 
 def undo(srv, body):
@@ -791,14 +807,25 @@ def undo(srv, body):
     if not engine.connected():
         raise RuntimeError("the engine is not running: start it and open a session first")
     from hypnomix.core import atomic
-    errors = []
+    errors, notes = [], []
     # the engine numbers a track's plug-ins in order: removing the highest first keeps the lower ones where they were
     ops = sorted(_undo_ops(a), key=lambda o: -o["arguments"]["pluginIndex"])
     done, left = 0, []
     for op in ops:
         try:
             args = dict(op["arguments"])
-            args["pluginIndex"] = _checked_index(DR, engine, op)
+            if not op.get("name"):                # an older record: recover the name from the saved items, else drop it
+                nm = _recovered_name(a, op)
+                if not nm:
+                    notes.append("HypnoMix could not confirm which plug-in it added on one track, so it left it alone "
+                                 "and cleared the record")
+                    continue
+                op = dict(op, name=nm)
+            ix = _checked_index(DR, engine, op)
+            if ix is GONE:
+                notes.append("%s was already gone, so there was nothing to take away" % (op["name"].split(" ")[0] or "A plug-in"))
+                continue
+            args["pluginIndex"] = ix
             DR._tool(engine, UNDO_TOOL, args, timeout=15)
             done += 1
         except Exception as e:
@@ -814,7 +841,7 @@ def undo(srv, body):
         items = [i for i in a.get("items") or [] if not (isinstance(i, dict) and
                  (str(i.get("engine_id")), i.get("plugin_index")) in gone)]
         atomic.write_json(d / APPLIED_FILE, dict(a, items=items, undo_ops=left))
-    return dict(ok=True, dir=str(d), undone=done, errors=errors)
+    return dict(ok=True, dir=str(d), undone=done, errors=errors, notes=notes)
 
 
 # ---------------------------------------------------------------- the standalone app (Live and REAPER songs): advice only

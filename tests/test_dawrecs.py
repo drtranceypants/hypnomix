@@ -589,14 +589,37 @@ class UndoChecksWhatItRemoves(Base):
         self.assertEqual(self.eng.plugins["t-master"], [])
         self.assertFalse((self.d / "recs-applied.json").exists())
 
-    def test_undo_refuses_when_the_name_at_the_number_is_not_what_was_added(self):
+    def test_undo_refuses_when_more_than_one_plug_in_has_the_name(self):
         self.apply_with_a_user_plug_in()
-        self.eng.plugins["t-bass"] = [("Another Of Mine", "vendor:other")] * 3   # nothing HypnoMix added is left
+        added = self.eng.plugins["t-bass"][1:]
+        self.eng.plugins["t-bass"] = [("Front One", "vendor:front")] * len(added) + added[:1] * 2   # that name is there twice, off its number
         before = list(self.eng.plugins["t-bass"])
         out = self.post("recs_undo")
         self.assertEqual(self.eng.plugins["t-bass"], before)                    # nothing of theirs was removed
         self.assertTrue(any("nothing was removed" in e for e in out["errors"]))
         self.assertTrue((self.d / "recs-applied.json").exists())                # the steps that did not run are kept
+
+    def test_undo_treats_a_plug_in_taken_away_by_hand_as_done(self):
+        self.apply_with_a_user_plug_in()
+        self.eng.plugins["t-bass"] = [("Another Of Mine", "vendor:other")] * 3   # nothing HypnoMix added is left there
+        before = list(self.eng.plugins["t-bass"])
+        out = self.post("recs_undo")
+        self.assertEqual(self.eng.plugins["t-bass"], before)                    # nothing of theirs was removed
+        self.assertTrue(any("already gone" in n for n in out["notes"]))
+        self.assertFalse((self.d / "recs-applied.json").exists())               # the record is cleared
+        self.assertEqual(self.post("recs_apply")["ok"], True)                   # so Apply works again
+
+    def test_a_legacy_step_without_a_name_is_recovered_from_the_saved_items(self):
+        self.post("recs_apply")
+        f = self.d / "recs-applied.json"
+        a = json.loads(f.read_text(encoding="utf-8"))
+        for op in a["undo_ops"]:
+            op.pop("name", None)
+        f.write_text(json.dumps(a), encoding="utf-8")
+        out = self.post("recs_undo")
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(sum(len(v) for v in self.eng.plugins.values()), 0)
+        self.assertFalse(f.exists())
 
     def test_undo_finds_a_moved_plug_in_by_name_when_only_one_has_it(self):
         self.apply_with_a_user_plug_in()
@@ -606,17 +629,22 @@ class UndoChecksWhatItRemoves(Base):
         self.assertEqual(out["errors"], [])
         self.assertEqual(self.eng.plugins["t-bass"], [("Front One", "vendor:front"), ("My Own EQ", "vendor:my-eq")])
 
-    def test_a_saved_step_without_a_name_is_never_run_blind(self):
+    def test_a_saved_step_without_a_recoverable_name_removes_nothing_and_clears_the_record(self):
         self.post("recs_apply")
         f = self.d / "recs-applied.json"
         a = json.loads(f.read_text(encoding="utf-8"))
         for op in a["undo_ops"]:
             op.pop("name", None)
+        for it in a["items"]:
+            it.pop("engine_name", None)
         f.write_text(json.dumps(a), encoding="utf-8")
         have = sum(len(v) for v in self.eng.plugins.values())
         out = self.post("recs_undo")
         self.assertEqual(sum(len(v) for v in self.eng.plugins.values()), have)
-        self.assertTrue(out["errors"])
+        self.assertEqual(out["undone"], 0)
+        self.assertTrue(any("could not confirm" in n and "left it alone" in n for n in out["notes"]))
+        self.assertFalse(f.exists())
+        self.post("recs_apply")                                                 # Apply is not blocked any more
 
 
 if __name__ == "__main__":

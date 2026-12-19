@@ -87,6 +87,21 @@ console.log(JSON.stringify(r));
         self.assertEqual(out["renamed"], dict(b=False, a=True))
         self.assertEqual(out["deleted"], dict(b=False, side="B"))
 
+    def test_two_twins_of_the_same_b_never_leave_b_muted(self):
+        out = run_node(self, node_harness(SETUP + r"""
+sess.tracks.push({ id: 'a2', name: 'Lead Vox (A)', mute: true, solo: false });
+HX.api.get = async () => ({ pairs: [{ b_id: 'b', b_name: 'Vox', a_id: 'a', a_name: 'Vox (A)' },
+                                    { b_id: 'b', b_name: 'Vox', a_id: 'a2', a_name: 'Lead Vox (A)' }] });
+await HX.abSwitch.load();
+await HX.abSwitch.set('A');
+const r = { A: { b: sess.tracks[0].mute, a: sess.tracks[1].mute } };
+await HX.abSwitch.set('B');
+r.B = { b: sess.tracks[0].mute, a: sess.tracks[1].mute };
+console.log(JSON.stringify(r));
+""", "ab_switch.js"))
+        self.assertEqual(out["A"], dict(b=True, a=False))
+        self.assertEqual(out["B"], dict(b=False, a=True))
+
     def test_switches_run_one_after_another_and_say_so_when_not_connected(self):
         out = run_node(self, node_harness(SETUP + r"""
 await HX.abSwitch.load();

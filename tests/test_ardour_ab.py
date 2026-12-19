@@ -117,6 +117,17 @@ class Twins(unittest.TestCase):
         self.assertNotIn("Vox (A) (A)", names)
         self.assertEqual(DR.ab_pairs(str(second))["pairs"], pairs)
 
+    def test_a_renamed_b_is_still_twinned_only_once(self):
+        second = Path(self.td.name) / "Song (HypnoMix) 2.ardour"
+        root = ET.parse(self.fixed).getroot()
+        root.find("./Routes/Route[@id='200']").set("name", "Lead Vox")             # renamed between two Apply Alls
+        ET.ElementTree(root).write(second, encoding="UTF-8", xml_declaration=True)
+        AB.pairs_path(second).unlink(missing_ok=True)
+        pairs = AB.add_ab_twins(self.fixed, second)
+        twins = [r for r in ET.parse(second).getroot().findall("./Routes/Route") if r.get("hypnomix-ab-of") == "200"]
+        self.assertEqual(len(twins), 1)
+        self.assertEqual([p["b_id"] for p in pairs], ["200"])
+
     def test_twins_come_from_the_pristine_copy_even_when_the_source_was_saved_live(self):
         td = Path(self.td.name)
         d = td / "scan"

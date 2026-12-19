@@ -138,6 +138,7 @@ def add_ab_twins(original, fixed):
         f_src_by_id = {s.get("id"): s for s in f_root.findall("./Sources/Source")}
         o_src_by_id = {s.get("id"): s for s in o_root.findall("./Sources/Source")}
         existing = {r.get("name") for r in routes.findall("Route")}
+        twinned = {r.get("hypnomix-ab-of") for r in routes.findall("Route") if r.get("hypnomix-ab") == "A"}
         nxt = max(_max_id(f_root), _max_id(o_root)) + 1
         order = [int(r.find("PresentationInfo").get("order"))
                  for r in routes.findall("Route")
@@ -146,7 +147,7 @@ def add_ab_twins(original, fixed):
         for o_r, f_r in todo:
             name = f_r.get("name")
             a_name = name + SUFFIX
-            if a_name in existing:                  # already twinned (a second Apply All): never a twin of a twin
+            if f_r.get("id") in twinned or a_name in existing:   # already twinned (a second Apply All, even after a rename)
                 continue
             a = copy.deepcopy(o_r)
             idmap = {}
@@ -201,6 +202,7 @@ def add_ab_twins(original, fixed):
             _remap_refs(a, {k: v for k, v in idmap.items() if not k.startswith("src:")})
             routes.append(a)
             existing.add(a_name)
+            twinned.add(f_r.get("id"))
             pairs.append(dict(b_id=f_r.get("id"), b_name=name, a_id=a.get("id"), a_name=a_name))
         if "id-counter" in f_root.attrib:
             f_root.set("id-counter", str(nxt + 10))
