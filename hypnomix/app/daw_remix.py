@@ -1367,6 +1367,145 @@ def _interpret_custom_prompt(prompt: str) -> Dict[str, Any]:
     }
 
 
+def _write_wav_atomic(path: str, arr: Any, sr: int, subtype: str | None) -> None:
+    """Write a WAV to a temp sibling, then os.replace it over the target."""
+    import os
+    import soundfile as sf
+
+    tmp = f"{path}.tmp-{os.getpid()}.wav"
+    try:
+        sf.write(tmp, arr, int(sr), subtype=subtype or "PCM_24")
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _apply_blend_to_local_ai_result(ai_res: Any, blend_pct: float, render_mod: Any, host_audio_path: Any, host_audio_paths: Any, sr: int) -> Any:
+    """The local AI engine ignores the blend slider: apply it to its finished stem (0% drops the stem)."""
+    if not isinstance(ai_res, dict) or not ai_res.get("ok") or not isinstance(ai_res.get("stems"), list):
+        return ai_res
+    ai_res["remix_blend_pct"] = round(float(blend_pct), 1)
+    if abs(blend_pct - 100.0) <= 0.5:
+        return ai_res
+    if blend_pct <= 0.0:
+        ai_res["stems"] = []
+        return ai_res
+    import numpy as np
+    import soundfile as sf
+
+    gain = render_mod.blend_pct_to_gain(blend_pct)
+    for st in ai_res["stems"]:
+        pth = st.get("path")
+        if not pth or not Path(pth).is_file():
+            continue
+        info = sf.info(str(pth))
+        arr, f_sr = sf.read(str(pth), dtype="float64", always_2d=True)
+        arr = arr * gain
+        host = None
+        if gain > 1.0:
+            try:
+                host, _ = render_mod._load_and_sum_host_audio(
+                    host_audio_paths=host_audio_paths or None,
+                    host_audio_path=str(host_audio_path) if host_audio_path else None,
+                    sr=int(f_sr), target_len=arr.shape[0],
+                )
+            except Exception:
+                host = None
+            if host is not None and host.shape[0] >= arr.shape[0]:
+                host = host[: arr.shape[0], : arr.shape[1]] if host.shape[1] >= arr.shape[1] else None
+            if host is not None and host.shape == arr.shape:
+                sc, unmet, msg = render_mod.peak_guard_scale(host, arr / gain, 1.0, gain)
+                arr = (arr / gain) * (sc * gain)
+                if unmet:
+                    ai_res["ceiling_unmet"] = True
+                    ai_res["ceiling_message"] = msg
+        _write_wav_atomic(str(pth), arr.astype("float32") if info.channels > 1 else arr[:, 0].astype("float32"), int(f_sr), info.subtype)
+        pk = float(np.max(np.abs(arr))) if arr.size else 0.0
+        st["peak_dbfs"] = round(20.0 * math.log10(max(1e-12, pk)), 2)
+    return ai_res
+
+
+def _guard_flip_stems(res: dict[str, Any], stems_list: list[dict[str, Any]], blend_pct: float, render_mod: Any, host_audio_path: Any, host_audio_paths: Any, sr: int) -> list[dict[str, Any]]:
+    """Blend + combined RMS/peak guard for sample-flip stems over the final stem list (never touches the host)."""
+    import numpy as np
+    import soundfile as sf
+
+    flips = res.get("sample_flip_stems") or []
+    flip_paths = {str(f.get("path") or "") for f in flips}
+    if blend_pct <= 0.0:
+        res["stems"] = []
+        res["sample_flip_stems"] = []
+        return []
+    blend_gain = render_mod.blend_pct_to_gain(blend_pct)
+    flip_arrs: dict[str, Any] = {}
+    others: list[Any] = []
+    for st in stems_list:
+        pth = str(st.get("path") or "")
+        if not pth or not Path(pth).is_file():
+            continue
+        arr, f_sr = sf.read(pth, dtype="float64", always_2d=True)
+        if int(f_sr) != int(sr):
+            continue
+        if arr.shape[1] == 1:
+            arr = np.repeat(arr, 2, axis=1)
+        arr = arr[:, :2]
+        if pth in flip_paths:
+            flip_arrs[pth] = arr
+        else:
+            others.append(arr)
+    if not flip_arrs:
+        return stems_list
+    n = max(a.shape[0] for a in list(flip_arrs.values()) + others)
+
+    def _pad(a):
+        return a if a.shape[0] == n else np.pad(a, ((0, n - a.shape[0]), (0, 0)))
+
+    flip_sum = sum(_pad(a) for a in flip_arrs.values()) * blend_gain
+    other_sum = sum((_pad(a) for a in others), np.zeros((n, 2)))
+    host, host_lufs = render_mod._load_and_sum_host_audio(
+        host_audio_paths=host_audio_paths or None,
+        host_audio_path=str(host_audio_path) if host_audio_path else None,
+        sr=int(sr), target_len=n,
+    )
+    scale = 1.0
+    unmet = False
+    msg = ""
+    if host is not None and host.shape[0] >= n:
+        host = host[:n, :2]
+        host_rms_db = render_mod._active_rms_db(host, sr=sr)
+        if not np.isfinite(host_rms_db) or host_rms_db < -90.0:
+            host_rms_db = float(host_lufs)
+        if blend_pct <= 100.0:
+            tot_rms = render_mod._active_rms_db(other_sum + flip_sum, sr=sr)
+            cap = host_rms_db - 3.0
+            if np.isfinite(tot_rms) and tot_rms > cap:
+                scale = min(scale, 10.0 ** ((cap - tot_rms) / 20.0))
+        # the peak guard sees the other stems as part of the "host" side (they are already final)
+        scale, unmet, msg = render_mod.peak_guard_scale(host + other_sum, flip_sum, scale, 1.0)
+    total = blend_gain * scale
+    if abs(total - 1.0) > 1e-6:
+        for fst in flips:
+            fp = str(fst.get("path") or "")
+            if fp not in flip_arrs:
+                continue
+            info = sf.info(fp)
+            arr, f_sr = sf.read(fp, dtype="float64", always_2d=True)
+            arr = arr * total
+            out_f = arr[:, 0] if info.channels == 1 else arr
+            _write_wav_atomic(fp, out_f.astype("float32"), int(f_sr), info.subtype)
+            pk = float(np.max(np.abs(arr))) if arr.size else 0.0
+            fst["peak_dbfs"] = round(20.0 * math.log10(max(1e-12, pk)), 2)
+    res["sample_flip_headroom_scale"] = round(float(scale), 4)
+    if unmet:
+        res["ceiling_unmet"] = True
+        res["ceiling_message"] = msg
+    return stems_list
+
+
 def _build_selective_fx_plan(
     sections: list[dict[str, Any]],
     selective_fx: list[str],
@@ -1486,8 +1625,8 @@ def _build_selective_fx_plan(
                 })
 
         elif role in ("breakdown", "intro", "outro"):
-            want_filter = ("filter_sweep" in chosen) or (role == "breakdown" and breakdown_style == "filter_washout")
-            want_shimmer = ("shimmer_breakdown" in chosen) or (role == "breakdown" and breakdown_style in ("warm_pad_bridge", "arp_drift"))
+            want_filter = "filter_sweep" in chosen
+            want_shimmer = "shimmer_breakdown" in chosen
             if want_filter:
                 events.append({
                     "fx_id": "filter_sweep",
@@ -6615,13 +6754,14 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
     if render_engine in ("local_ai", "local_ai_audio", "ai_audio"):
         from hypnomix.app import daw_ai_audio as DAA
 
-        return DAA.render_local_ai_audio_stem(
+        ai_res = DAA.render_local_ai_audio_stem(
             remix=remix,
             host_audio_path=str(host_audio_path) if host_audio_path else (str(host_audio_paths[0]) if host_audio_paths else None),
             model_id=str(body.get("ai_model_id") or "musicgen_melody"),
             out_dir=str(out_dir) if out_dir else None,
             sr=sr,
         )
+        return _apply_blend_to_local_ai_result(ai_res, remix_blend_pct_eff, render_mod, host_audio_path, host_audio_paths, sr)
 
     res: dict[str, Any] | None = None
     if render_engine in ("vst3", "vst", "vst3_pedalboard", "vst_stems"):
@@ -6762,22 +6902,6 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 sparse_micro_samples=sparse_micro_eff,
                 honor_intro_outro_fades=honor_io_eff,
             )
-            if flip_stems and abs(remix_blend_pct_eff - 100.0) > 0.5:
-                blend_gain = render_mod.blend_pct_to_gain(remix_blend_pct_eff)
-                for fst in flip_stems:
-                    fp_str = fst.get("path")
-                    if fp_str and Path(fp_str).is_file():
-                        f_info = sf.info(str(fp_str))
-                        f_arr, f_sr = sf.read(str(fp_str), dtype="float64", always_2d=True)
-                        f_arr = f_arr * blend_gain
-                        if blend_gain > 1.0:
-                            pk = float(__import__("numpy").max(__import__("numpy").abs(f_arr)))
-                            if pk > 0.88:
-                                f_arr = __import__("numpy").tanh(f_arr / 0.88) * 0.88
-                        out_f = f_arr[:, 0] if f_info.channels == 1 else f_arr
-                        sf.write(str(fp_str), out_f.astype("float32"), int(f_sr), subtype=f_info.subtype or "PCM_24")
-                        pk_after = float(__import__("numpy").max(__import__("numpy").abs(f_arr))) if f_arr.size else 0.0
-                        fst["peak_dbfs"] = round(20.0 * math.log10(max(1e-12, pk_after)), 2)
             if flip_stems:
                 stems_list.extend(flip_stems)
                 res["stems"] = stems_list
@@ -6832,6 +6956,18 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             if isinstance(res.get("sample_flip_stems"), list):
                 kept_paths = {str(s.get("path") or "") for s in stems_list}
                 res["sample_flip_stems"] = [s for s in res["sample_flip_stems"] if str(s.get("path") or "") in kept_paths]
+
+    # Sample-flip stems join the combined guard: blend slider, then RMS / -1 dBFS peak ceiling over the final list.
+    if isinstance(res, dict) and isinstance(res.get("sample_flip_stems"), list) and res["sample_flip_stems"]:
+        try:
+            stems_list = _guard_flip_stems(
+                res, stems_list, remix_blend_pct_eff, render_mod, host_audio_path, host_audio_paths, sr
+            )
+        except Exception as exc:
+            res["sample_flip_guard_warning"] = str(exc)
+    elif remix_blend_pct_eff <= 0.0 and isinstance(res, dict):
+        stems_list = []
+        res["stems"] = []
 
     # Apply selective structure-aware DJ & transition FX ONLY inside scheduled transition windows
     sel_fx_plan = body.get("selective_fx_plan") if isinstance(body.get("selective_fx_plan"), list) else remix.get("selective_fx_plan")

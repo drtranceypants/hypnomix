@@ -225,6 +225,20 @@ def _active_p85_rms(y: np.ndarray, sr: int = DEFAULT_SR, frame_ms: float = 50.0,
     return float(np.sqrt(np.mean(y * y)))
 
 
+def _knee_ceiling(y: np.ndarray, ceiling: float, knee: float = 0.7) -> np.ndarray:
+    """Leave samples below knee*ceiling untouched; softly saturate only above it (never past the ceiling)."""
+    y = np.asarray(y, dtype=np.float64)
+    k = float(ceiling) * float(knee)
+    a = np.abs(y)
+    over = a > k
+    if not np.any(over):
+        return y
+    out = y.copy()
+    room = float(ceiling) - k
+    out[over] = np.sign(y[over]) * (k + room * np.tanh((a[over] - k) / room))
+    return out
+
+
 def _calibrate_rms(x: np.ndarray, target_db: float = -20.0, max_peak: float = 0.88, sr: int = DEFAULT_SR) -> np.ndarray:
     y = _to_stereo_f64(x)
     rms = _active_p85_rms(y, sr=sr)
@@ -234,7 +248,7 @@ def _calibrate_rms(x: np.ndarray, target_db: float = -20.0, max_peak: float = 0.
     y = y * gain
     pk = float(np.max(np.abs(y)))
     if pk > max_peak:
-        y = np.tanh(y / max_peak) * max_peak
+        y = _knee_ceiling(y, max_peak)
     return y
 
 
@@ -1382,9 +1396,9 @@ def render_sample_flip_stems(
         buf = apply_tape_flutter(audio, sr, 0.55, 0.42) if add_flutter else audio
         if sparse_micro_samples and role in ("guitar_chops", "vocal_chops"):
             buf = apply_sparse_micro_gate(buf, sr=sr, bpm=bpm, bars=bars)
-        if honor_intro_outro_fades and staged_intro_outro:
+        if staged_intro_outro:
             buf = apply_staged_intro_outro(buf, sr=sr, bpm=bpm, bars=bars, role=role)
-        elif honor_intro_outro_fades:
+        if honor_intro_outro_fades and not staged_intro_outro:
             # Gentle fade-in/out over 1 bar at boundaries to honor original song fades
             bar_n = min(len(buf) // 3, max(64, int(round((4.0 * 60.0 / _safe_bpm(bpm)) * sr))))
             if bar_n > 8 and len(buf) > 2 * bar_n:

@@ -1353,7 +1353,7 @@ def _band_rms_db_active(audio: np.ndarray, sr: int, f_lo: float = 30.0, f_hi: fl
     if y.shape[0] < 32:
         return -120.0
     nyq = 0.5 * float(sr)
-    lo = max(10.0 / nyq, 1e-4)
+    lo = max(f_lo / nyq, 1e-4)
     hi = min(0.95, f_hi / nyq)
     if hi <= lo:
         return _active_rms_db(y, sr=sr)
@@ -1363,14 +1363,57 @@ def _band_rms_db_active(audio: np.ndarray, sr: int, f_lo: float = 30.0, f_hi: fl
 
 
 def blend_pct_to_gain(remix_blend_pct: float = 100.0) -> float:
-    """Map user Remix Layer Blend (0..150%) smoothly to linear gain (0%=-60 dB, 100%=0 dB, 150%=+3.5 dB)."""
+    """Map user Remix Layer Blend (0..150%) smoothly to linear gain (0%=mute, 100%=0 dB, 150%=+3.5 dB)."""
     pct = max(0.0, min(150.0, float(remix_blend_pct)))
     if pct <= 0.0:
-        return _db_to_lin(-60.0)
+        return 0.0
     if pct <= 100.0:
         return max(_db_to_lin(-60.0), (pct / 100.0) ** 1.5)
     db = 3.5 * ((pct - 100.0) / 50.0)
     return _db_to_lin(db)
+
+
+COMBINED_PEAK_CEILING_DBFS = -1.0
+PEAK_GUARD_FLOOR_DB = -6.0
+
+
+def peak_guard_scale(
+    host_audio: np.ndarray,
+    summed: np.ndarray,
+    start_scale: float = 1.0,
+    blend_gain: float = 1.0,
+) -> tuple[float, bool, str]:
+    """Largest stem scale <= start_scale keeping host + summed*scale*blend under -1 dBFS.
+
+    The scale never drops below -6 dB (stems alone cannot fix a host that is already too loud; the
+    host is never touched). Returns (scale, ceiling_unmet, message)."""
+    ceil_comb = _db_to_lin(COMBINED_PEAK_CEILING_DBFS)
+    floor_scale = _db_to_lin(PEAK_GUARD_FLOOR_DB)
+    if blend_gain <= 1e-6 or summed.size == 0:
+        return start_scale, False, ""
+
+    def _comb_pk(sc: float) -> float:
+        return float(np.max(np.abs(host_audio + summed * (sc * blend_gain))))
+
+    if _comb_pk(start_scale) <= ceil_comb:
+        return start_scale, False, ""
+    lo_s, hi_s = 0.0, start_scale
+    for _ in range(16):
+        mid_s = 0.5 * (lo_s + hi_s)
+        if _comb_pk(mid_s) <= ceil_comb:
+            lo_s = mid_s
+        else:
+            hi_s = mid_s
+    if lo_s >= floor_scale:
+        return lo_s, False, ""
+    scale = min(start_scale, floor_scale)
+    if _comb_pk(scale) > ceil_comb:
+        return scale, True, (
+            "The -1 dBFS ceiling could not be met by lowering the remix stems alone "
+            "(limited to -6 dB); the original song is already too loud. "
+            "The original audio was left untouched."
+        )
+    return scale, False, ""
 
 
 def auto_blend_stems(
@@ -1472,26 +1515,21 @@ def auto_blend_stems(
         summed = arr.copy() if summed is None else (summed + arr)
 
     group_scale = 1.0
+    blend_gain = blend_pct_to_gain(remix_blend_pct)
+    ceiling_unmet = False
+    ceiling_message = ""
     if summed is not None and summed.size > 0 and float(np.max(np.abs(summed))) > 1e-8:
         summed_rms_db = _active_rms_db(summed, sr=sr)
         max_bus_db = host_rms_db - 3.0
         if math.isfinite(summed_rms_db) and summed_rms_db > max_bus_db:
             group_scale = min(group_scale, _db_to_lin(max_bus_db - summed_rms_db))
+        # The user's blend slider is applied before the peak guard, so the
+        # combined peak stays under the ceiling at any blend (up to 150%).
         if host_audio is not None and host_audio.shape == summed.shape:
-            ceil_comb = _db_to_lin(-1.0)
-            host_pk = float(np.max(np.abs(host_audio)))
-            comb_pk = float(np.max(np.abs(host_audio + summed * group_scale)))
-            if host_pk < ceil_comb and comb_pk > ceil_comb:
-                lo_s, hi_s = 0.0, group_scale
-                for _ in range(14):
-                    mid_s = 0.5 * (lo_s + hi_s)
-                    if float(np.max(np.abs(host_audio + summed * mid_s))) <= ceil_comb:
-                        lo_s = mid_s
-                    else:
-                        hi_s = mid_s
-                group_scale = lo_s
+            group_scale, ceiling_unmet, ceiling_message = peak_guard_scale(
+                host_audio, summed, group_scale, blend_gain
+            )
 
-    blend_gain = blend_pct_to_gain(remix_blend_pct)
     total_scale = group_scale * blend_gain
 
     for role, item in results.items():
@@ -1507,6 +1545,9 @@ def auto_blend_stems(
         item["lufs"] = round(float(final_lufs), 2)
         item["peak_dbfs"] = round(float(peak_dbfs), 2)
         item["headroom_scale"] = round(float(group_scale), 4)
+        if ceiling_unmet:
+            item["ceiling_unmet"] = True
+            item["ceiling_message"] = ceiling_message
     return results
 
 
