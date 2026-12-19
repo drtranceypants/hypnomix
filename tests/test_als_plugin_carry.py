@@ -253,6 +253,13 @@ class CrossFormatTwinFallback(unittest.TestCase):
         self.assertEqual((p2.fmt, p2.unique_id), ("AU", "aufx-OCMP-Vend"))
         self.assertTrue(any("VST2" in n and "AU twin" in n for n in notes2))
 
+    def test_au_missing_from_scan_cache_stays_au_with_a_rescan_note(self):
+        with mock.patch.object(AP, "au_installed", lambda codes: "/Comp/Sweet.component"), \
+                mock.patch.object(AP, "_au_scanned", lambda: frozenset({"aufx-Other-Vend"})):
+            p, _, notes = AP.plan(ET.fromstring(au_device()))
+        self.assertEqual(p.fmt, "AU")
+        self.assertTrue(any("is not in HypnoDAW's plug-in list yet" in n and "rescan plug-ins" in n for n in notes), notes)
+
     def test_installed_au_never_downgrades_to_vst3_on_stale_au_cache(self):
         # Regression test: Equator2 (aumu-Eqt2-Roli) is installed as AU; even if not yet in _au_scanned(),
         # keep native AU with its full AU plist state instead of downgrading to VST3 twin.

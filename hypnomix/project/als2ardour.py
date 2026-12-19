@@ -3257,7 +3257,7 @@ class Writer:
             if mod_el is not None and AD._mman(clone, "Model", 0, macros) == 2:
                 mod_el.set("Value", "0")
                 notes.append("Expand mode with external sidechain approximated on ACE Compressor (stereo)")
-            ps, summary, ns = AD.compressor(clone, macros)
+            ps, summary, ns = AD.compressor(clone, macros, keyed=True)
             notes.extend(ns)
         elif d.tag == "GlueCompressor":
             ps, summary, ns = AD.glue(clone, macros)

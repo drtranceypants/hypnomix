@@ -417,6 +417,10 @@ def plan(d, automated=(), als_path=None):
             # incomplete risks losing complex JUCE/ROLI synth patches (e.g. Equator2 resetting to init).
             p = PluginPlan(name, "AU", uid, pl, on, codes["type"] == "aumu", len(raw))
             fmt = "AU"
+            scanned = _au_scanned()
+            if scanned and uid not in scanned:
+                pre_notes.append(f"{name} (AU) is not in HypnoDAW's plug-in list yet: if it comes up missing, "
+                                 "rescan plug-ins (or install it)")
     else:
         v3 = d.find("./PluginDesc/Vst3PluginInfo")
         if v3 is None:

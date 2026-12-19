@@ -51,6 +51,7 @@ High Pass / Low Pass, ACE Compressor's Range / Auto Release / Mix) are written o
 HypnoMix Studio from before them loads the rest as it is (and ignores those, which the report says).
 """
 import math
+import re
 import os
 import xml.etree.ElementTree as ET
 
@@ -601,7 +602,7 @@ def saturator(d, live_major, macros=None):
     return [Plan("Hypnomix Saturator", v, _on(d))], summary, notes
 
 
-def compressor(d, macros=None):
+def compressor(d, macros=None, keyed=False):
     """Live Compressor (Compressor2) -> ([Plan], summary, [notes]) or (None, None, [why not carried])."""
     sc = d.find("./SideChain")
     if _on(sc, "OnOff", False):
@@ -658,14 +659,18 @@ def compressor(d, macros=None):
         notes.append("RMS detection is approximated by ACE Compressor's peak detector "
                      "(threshold offset +3.0 dB to match RMS level)")
     auto_comp = _on(d, "GainCompensation", False)
-    if auto_comp and ratio > 1.0 and thr_db < 0.0:
+    if auto_comp and keyed:
+        notes.append("automatic Makeup is not carried on a sidechain-keyed compressor")
+    elif auto_comp and ratio > 1.0 and thr_db < 0.0:
         # Ableton Live Compressor2 auto-makeup compensates ~0.85 * -threshold * (1 - 1/ratio)
         # using the user's Threshold knob directly; folding it into Makeup prevents imported
         # vocal/bus tracks from losing 6-14 dB (and starving post-fader reverb/delay sends)
         # when the Live preset also used a negative Gain offset to trim auto-makeup.
-        auto_db = min(18.0, max(0.0, -thr_db * (1.0 - 1.0 / ratio) * 0.85))
+        raw_db = max(0.0, -thr_db * (1.0 - 1.0 / ratio) * 0.85)
+        auto_db = min(18.0, raw_db)
         makeup = makeup + auto_db
-        notes.append(f"automatic Makeup (Gain Compensation) approximated as {auto_db:+.1f} dB")
+        lim = f" (limited; Live's would be {raw_db:+.1f} dB)" if raw_db > 18.0 else ""
+        notes.append(f"automatic Makeup (Gain Compensation) approximated as {auto_db:+.1f} dB{lim}")
     neg_makeup = makeup < -1e-6
     v = {
         "Threshold": round(_clamp(eff_thr, -60.0, 0.0, "Threshold", notes, "{:.1f} dB"), 4),
@@ -1276,11 +1281,16 @@ def _is_mx_reverb(d, track_name=""):
     if d is None or d.tag != "MxDeviceAudioEffect":
         return False
     patch, user, trk = _mx_labels(d, track_name)
-    non_reverb = ("doubler", "chorus", "flanger", "phaser", "vibrato", "pitch", "tuner", "comp", "limit", "gate", "saturat", "distort")
-    if any(w in patch or w in user for w in non_reverb) and "reverb" not in patch and "reverb" not in user:
-        return False
     if _is_convolution_reverb(d):
         return True
+    # Name words only: the file's own name and the UserName, never its folders (a "Big Hall" under
+    # ".../Compositions/" or "Seagate Backup" is still a reverb). Whole words, so "Comp 2" matches, "Compositions" no.
+    stem = re.split(r"[\\/]", patch)[-1].rsplit(".", 1)[0]
+    names = f"{stem} {user}"
+    if (re.search(r"\b(doubler|chorus|flanger|phaser|vibrato|pitch|tuner|comp|compressor|limit|limiter|gate"
+                  r"|saturat\w*|distort\w*)\b", names)
+            and not re.search(r"reverb|\b(hall|plate|room|spring|verb)\b", names)):
+        return False
     params = _mx_params(d)
     if "reverb" in patch or "reverb" in user:
         return True

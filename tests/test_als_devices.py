@@ -739,6 +739,36 @@ class ExpandedStockCarriers(unittest.TestCase):
         self.assertFalse(AD._is_mx_reverb(mx, "Vocals"))
         self.assertAlmostEqual(AD._mx_pct({"Dry/Wet": 24.0157}, {"Dry/Wet": (0.0, 1.0)}, "Dry/Wet", 50.0), 24.0157, places=3)
 
+    def test_keyed_compressor_gets_no_automatic_makeup(self):
+        # als2ardour clones a sidechain-keyed compressor with the key off and calls compressor(keyed=True).
+        ps, _, notes = AD.compressor(el(comp_xml(thr=0.1, ratio=4.0, gain=0.0, gain_comp="true")), keyed=True)
+        self.assertAlmostEqual(ps[0].values["Makeup"], 0.0, places=2)
+        self.assertTrue(any("automatic Makeup is not carried on a sidechain-keyed compressor" in n for n in notes))
+        self.assertFalse(any("approximated as" in n for n in notes))
+
+    def test_capped_automatic_makeup_says_it_was_limited(self):
+        ps, _, notes = AD.compressor(el(comp_xml(thr=0.001, ratio=4.0, gain_comp="true")))
+        self.assertAlmostEqual(ps[0].values["Makeup"], 18.0, places=2)
+        self.assertTrue(any("approximated as +18.0 dB (limited; Live's would be +38.2 dB)" in n for n in notes), notes)
+
+    @staticmethod
+    def _mx_named(user, path, params=""):
+        return el('<MxDeviceAudioEffect Id="93"><On><Manual Value="true"/></On>'
+                  f'<UserName Value="{user}"/>'
+                  f'<PatchSlot><Value><PatchRef><Path Value="{path}"/></PatchRef></Value></PatchSlot>'
+                  f'<ParameterList>{params}</ParameterList></MxDeviceAudioEffect>')
+
+    def test_mx_reverb_name_check_ignores_folder_names(self):
+        for path in ("/Volumes/Seagate Backup/Big Hall Reverb.amxd", "/Users/x/Compositions/Big Hall Reverb.amxd"):
+            self.assertTrue(AD._is_mx_reverb(self._mx_named("", path), "Vox"), path)
+        # a compressor-named device is still rejected, even in a reverb-ish folder
+        self.assertFalse(AD._is_mx_reverb(self._mx_named("", "/Reverbs/Vocal Comp 2.amxd"), "Vox"))
+        # a pitch-word name that is also plainly a plate reverb stays a reverb
+        self.assertTrue(AD._is_mx_reverb(self._mx_named("Plate Reverb (pitch dark)", "/x/Plate.amxd"), "Vox"))
+
+    def test_convolution_reverb_in_a_gate_folder_is_still_a_reverb(self):
+        self.assertTrue(AD._is_mx_reverb(self._mx_named("", "/Backup/Gate/Convolution Reverb Pro.amxd"), "Vox"))
+
     def test_compressor2_auto_makeup_gain_compensation(self):
         # Threshold 0.1 (-20 dB), Ratio 4.0, Gain -4.0 dB, GainCompensation=true
         # auto_db = 20.0 * (1 - 0.25) * 0.85 = +12.75 dB -> net Makeup = +8.75 dB
