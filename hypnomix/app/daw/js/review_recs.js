@@ -64,7 +64,8 @@
       const r = (await HX.api.post('/api/dawreview/recs_undo', { dir: data.dir })) || {};
       data.recommendations.applied = !!(r.errors && r.errors.length);
       ui.busy = '';
-      say(ctx, r.errors && r.errors.length ? 'Some plug-ins could not be taken away: ' + r.errors[0] : 'Took away ' + plural(r.undone || 0, 'plug-in'));
+      const notes = (r.notes || []).length ? '. ' + r.notes.join('. ') + '.' : '';   /* already gone / record cleared: say so */
+      say(ctx, (r.errors && r.errors.length ? 'Some plug-ins could not be taken away: ' + r.errors[0] : 'Took away ' + plural(r.undone || 0, 'plug-in')) + notes);
     } catch (e) { ui.busy = ''; say(ctx, 'Could not take them away: ' + (e && e.message ? e.message : e)); }
   }
 

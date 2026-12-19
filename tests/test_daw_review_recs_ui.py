@@ -78,9 +78,10 @@ out.noCardWhenEmpty = R.card({ dir: 'd', scan_mode: 'quick_mix', recommendations
   c = R.card(data, ctx);
   out.undoShown = find(c, (e) => e.cls.includes('rv-recs-undo')).length === 1;
   out.boxesLocked = find(c, (e) => e.tag === 'input').every((e) => e.props.disabled === true);
-  reply['/api/dawreview/recs_undo'] = { undone: 3, errors: [] };
+  reply['/api/dawreview/recs_undo'] = { undone: 3, errors: [], notes: ['HypnoVocal was already gone, so there was nothing to take away'] };
   await find(c, (e) => e.cls.includes('rv-recs-undo'))[0].props.onclick();
   out.afterUndo = data.recommendations.applied;
+  out.undoToast = toasts[toasts.length - 1];
   console.log(JSON.stringify(out));
 })();
 """
@@ -109,6 +110,8 @@ class Logic(unittest.TestCase):
         self.assertIn("Added 3 plug-ins", o["toast"])
         self.assertTrue(o["undoShown"] and o["boxesLocked"])
         self.assertFalse(o["afterUndo"])
+        self.assertIn("Took away 3 plug-ins", o["undoToast"])
+        self.assertIn("already gone", o["undoToast"])                     # Undo's notes are shown, not dropped
 
     def test_review_calls_it_in_both_places_and_loads_the_file(self):
         review = (DAW / "js" / "review.js").read_text(encoding="utf-8")
