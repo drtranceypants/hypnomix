@@ -294,15 +294,42 @@ def true_peak_db(y, sr):
     top = float(np.max(np.abs(y2)))
     if sr >= 176400:                                       # already oversampled
         return float(dsp.db(top))
-    block, ctx = 1 << 18, 512
+    # Blocks are measured loudest first, and a block whose samples (with their context) times the filter's largest
+    # possible gain stays at or under the peak found so far can't hold the true peak: it is skipped. The answer is
+    # exactly the same as measuring every block; quiet passages (stems, vocals, unmastered mixes) cost almost nothing.
+    block, ctx = 1 << 16, 512
+    gain = _tp_filter_gain(TP_OVERSAMPLE)
     n = len(y2)
+    wins = []
     for a in range(0, n, block):
         b = min(n, a + block)
         lo, hi = max(0, a - ctx), min(n, b + ctx)
+        wins.append((float(np.max(np.abs(y2[lo:hi]))), a, b, lo, hi))
+    wins.sort(key=lambda w: -w[0])
+    for wmax, a, b, lo, hi in wins:
+        if wmax * gain <= top:
+            break                                          # sorted: no later block can reach it either
         up = resample_poly(y2[lo:hi], TP_OVERSAMPLE, 1, axis=0)
         k0, k1 = (a - lo) * TP_OVERSAMPLE, (b - lo) * TP_OVERSAMPLE
         top = max(top, float(np.max(np.abs(up[k0:k1]))))
     return float(dsp.db(top))
+
+
+_TP_GAIN = {}
+
+
+def _tp_filter_gain(up):
+    """The most resample_poly's upsampling filter can raise a sample: for each output phase, the sum of the absolute
+    taps it uses; the largest of those (about 2.24, +7 dB, at 8x). A small margin covers rounding."""
+    g = _TP_GAIN.get(up)
+    if g is None:
+        from scipy.signal import resample_poly
+        d = np.zeros(4097)
+        d[2048] = 1.0
+        h = resample_poly(d, up, 1)
+        g = max(float(np.sum(np.abs(h[p::up]))) for p in range(up)) * 1.0001
+        _TP_GAIN[up] = g
+    return g
 
 
 def peak_guard(y, ceiling_db=-1.0, sr=44100):
