@@ -3,7 +3,9 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.1.0] - 2026-12-19
+
+Supersedes the unpublished `v2.0.9` draft (includes all `v2.0.9` vocal tuning/alignment, gentler plosives, loop-brace import, remix snapshots, and review-round upgrades plus the full `v2.1.0` integration).
 
 ### Added
 - **Review recommends HypnoMix's own plug-ins on every track and Main (`dawrecs.py`, `review_recs.js`, `dawreview.py`):** after any Review scan (not only Quick Mix & Master) the **Recommended plug-ins** list offers HypnoVocal on vocals, HypnoChannel on instruments (plus a Drum Buss on kick/snare/drums, a gentle Saturator on bass, a Multiband for low-end or tonal findings, EQ Eight when there is no HypnoChannel), the HypnoBalance meter, HypnoMaster and the limiter on Main, driven by a role chain table (`ROLE_CHAINS`). Only plug-ins the engine lists as installed are offered (bundle files are checked when the engine is off); the stock EQ, compressor and de-esser are the fallback. HypnoMaster, HypnoHarmony and the optional Saturators start unticked, a ticked HypnoMaster replaces the separate limiter, instruments and creative plug-ins are never offered, and the A copies of an A | B pair never get one. Review **Apply All** now adds the ticked plug-ins too.
