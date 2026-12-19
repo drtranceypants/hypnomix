@@ -1124,6 +1124,27 @@
     }
     return null;
   }
+  /* Master chain order: a limiter-like plug-in (or a meter/analyzer after it) belongs at the very end. */
+  L.isLimiterLike = function (nm) {
+    nm = String(nm || '');
+    if (/\bde[-\s_]?limit/i.test(nm)) return false;
+    return /\b(limiter|maximizer|finalizer|master_me|matmlimo|brickwall|hypnomaster)\b/i.test(nm) || (/^oz/i.test(nm) && /\b\d+\b/.test(nm));
+  };
+  L.isMeterLike = function (nm) {
+    nm = String(nm || '');
+    if (/delay|reverb|\beq\b|compress|chorus|flang|phaser|satur|distort|\bde[-\s_]?limit/i.test(nm)) return false;
+    return /analy[sz]er|lufs|insight|hypnobalance/i.test(nm) || /(^|[^a-z])meter(?![a-z])/i.test(nm) || /[a-z]Meter(?![a-z])/.test(nm) || /\bspan\b/i.test(nm);
+  };
+  /* Index the newly added plug-in (at ix) should move to, or null. Only the trailing run of limiter/meter devices counts. */
+  L.masterInsertTarget = function (devs, ix, name) {
+    if (L.isLimiterLike(name) || L.isMeterLike(name)) return null;
+    const real = (devs || []).filter((d) => d && d.real && d.index !== ix).sort((x, y) => x.index - y.index);
+    let target = null;
+    for (let i = real.length - 1; i >= 0; i--) {
+      if (L.isLimiterLike(real[i].name) || L.isMeterLike(real[i].name)) target = real[i].index; else break;
+    }
+    return target != null && target < ix ? target : null;
+  };
   /* opts.viaAdd (the Browser's Plug-ins section): one plugin_add call, no fallback (a refusal stays a refusal) */
   L.addPlugin = async function (t, p, opts) {
     t = t || HX.track(S.ui.trackId);
@@ -1142,14 +1163,13 @@
       let devs = await rereadAfter(t);
       if (!devs) { HX.toast('Added ' + p.name + ' to ' + t.name + '. The device list will catch up in a moment.', 3600); return; }
       let ix = r && typeof r.pluginIndex === 'number' ? r.pluginIndex : (devs.filter((d) => d.name === p.name).pop() || {}).index;
-      /* Keep Master end-of-chain limiter / mastering processor / post-limiter meters & analyzers last */
-      const isEndMasterPlug = (nm) => /\b(limiter|maximizer|finalizer|master_me|matmlimo|brickwall|hypnomaster|hypnobalance|analyzer|meter|lufs|span)\b/i.test(nm || '') || (/^oz/i.test(nm || '') && /\b\d+\b/.test(nm || ''));
-      if (t.isMaster && ix != null && !isEndMasterPlug(p.name)) {
-        const limDev = devs.find((d) => d && d.real && d.index < ix && isEndMasterPlug(d.name));
-        if (limDev) {
+      /* Keep Master's trailing limiter / mastering processor / meters & analyzers last */
+      if (t.isMaster && ix != null) {
+        const toIx = L.masterInsertTarget(devs, ix, p.name);
+        if (toIx != null) {
           try {
-            await HX.mcp.call('plugin_reorder', { id: t.id, fromIndex: ix, toIndex: limDev.index });
-            ix = limDev.index;
+            await HX.mcp.call('plugin_reorder', { id: t.id, fromIndex: ix, toIndex: toIx });
+            ix = toIx;
             devs = (await rereadAfter(t)) || devs;
           } catch (_) {}
         }

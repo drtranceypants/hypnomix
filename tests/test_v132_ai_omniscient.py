@@ -904,40 +904,11 @@ const malformedStates = [
         self.assertEqual(out["len"], 0)
 
         live_js = (ROOT / "hypnomix" / "app" / "daw" / "js" / "live.js").read_text(encoding="utf-8")
-        m = next(
-            (line.strip() for line in live_js.splitlines() if "const isEndMasterPlug =" in line),
-            "",
-        )
-        self.assertTrue(m, "isEndMasterPlug definition missing in live.js")
-        proc = subprocess.run(
-            [
-                NODE,
-                "-e",
-                m
-                + "\nconsole.log(JSON.stringify({"
-                + "hm: isEndMasterPlug('HypnoMaster'), "
-                + "hb: isEndMasterPlug('HypnoBalance'), "
-                + "an: isEndMasterPlug('Spectrum Analyzer'), "
-                + "mt: isEndMasterPlug('LUFS Meter'), "
-                + "sp: isEndMasterPlug('SPAN'), "
-                + "eq: isEndMasterPlug('Studio EQ'), "
-                + "cp: isEndMasterPlug('HypnoChannel')"
-                + "}));",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=True,
-        )
-        res = json.loads(proc.stdout.strip())
-        self.assertTrue(res["hm"])
-        self.assertTrue(res["hb"])
-        self.assertTrue(res["an"])
-        self.assertTrue(res["mt"])
-        self.assertTrue(res["sp"])
-        self.assertFalse(res["eq"])
-        self.assertFalse(res["cp"])
+        self.assertIn("L.isLimiterLike = function", live_js)
+        self.assertIn("L.isMeterLike = function", live_js)
+        self.assertIn("L.masterInsertTarget = function", live_js)
+        # The old single "isEndMasterPlug" test (first match anywhere) was split; the behaviour
+        # is covered in tests/test_w10_master_chain_order.py.
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 """Unified C test runner for the native plugins (stdlib only).
 
 Compiles every C test of hypnobass, hypnoboard, hypnoharmony, hypnojam, hypnorack and
-the-hypnotizer-daw into /tmp/plugintest/ with -std=c11 -Wall -Wextra -Werror and runs it.
+the-hypnotizer-daw into a per-run temp folder (plugintest-XXXX) with -std=c11 -Wall -Wextra -Werror and runs it.
 A test passes when it compiles with no warnings and exits 0.
 
     python3 native/tools/plugintest.py              # everything (~2-5 min on an idle Mac)
@@ -21,11 +21,12 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 PLUGINS = pathlib.Path(__file__).resolve().parent.parent
-OUT = pathlib.Path("/tmp/plugintest")
+OUT = pathlib.Path(tempfile.gettempdir()) / "plugintest"   # main() swaps in a per-run folder
 CFLAGS = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
 LIBS = ["-lm", "-lpthread"]
 
@@ -159,7 +160,8 @@ def main():
     ap.add_argument("--timeout", type=float, default=1200.0, help="seconds per test run")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
     ap.add_argument("--list", action="store_true", help="list the tests and exit")
-    ap.add_argument("--keep", action="store_true", help="keep compiled test binaries in /tmp/plugintest")
+    ap.add_argument("--keep", action="store_true", help="keep compiled test binaries in the run folder")
+    ap.add_argument("--out", metavar="DIR", help="build folder (default: a fresh per-run temp folder; an explicit one is never deleted)")
     ap.add_argument("-v", "--verbose", action="store_true", help="print each test's full output")
     a = ap.parse_args()
 
@@ -169,6 +171,12 @@ def main():
         for t in tests:
             print(t["name"] + ("  (serial)" if t["serial"] else ""))
         return 0
+    global OUT
+    own_out = not a.out
+    if a.out:
+        OUT = pathlib.Path(a.out)
+    else:
+        OUT = pathlib.Path(tempfile.mkdtemp(prefix="plugintest-"))
     OUT.mkdir(parents=True, exist_ok=True)
     clap_inc = clap_include()
     if clap_inc is None:
@@ -208,7 +216,7 @@ def main():
                "results": results}
         pathlib.Path(a.json).write_text(json.dumps(rep, indent=2))
         print(f"report: {a.json}")
-    if not a.keep:
+    if own_out and not a.keep:
         shutil.rmtree(OUT, ignore_errors=True)
     return 0 if n_pass == len(results) else 1
 
