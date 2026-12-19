@@ -184,7 +184,12 @@ class HardenedServer(Isolated):
                     ("/tune/vocal", {"vocal_path": str(good), "guide_path": path}),
                 ):
                     code, res = self.request(port, "POST", route, body)
-                    self.assertEqual(code, 400, (route, path))
+                    if path.endswith(("missing.wav", "-flag.wav")) and "capture_wav" in body:
+                        # a capture not made yet keeps its friendly "capture first" answer; nothing runs either way
+                        self.assertIn(code, (200, 400), (route, path))
+                        self.assertIn("apture", json.dumps(res))
+                    else:
+                        self.assertEqual(code, 400, (route, path))
                     self.assertFalse(res["ok"])
             run.assert_not_called()
             tune.assert_not_called()
@@ -234,6 +239,69 @@ class HardenedServer(Isolated):
         self.assertFalse((mirror / names[0]).is_symlink())
         self.assertFalse((mirror / "kit.json").is_symlink())
         self.assertTrue((mirror / "kit.json").read_text().startswith("{"))
+
+    def _host(self):
+        return np.stack([0.1 * np.sin(2 * np.pi * 110 * np.arange(48000 * 3) / 48000)] * 2, axis=1)
+
+    def test_mirror_clears_the_app_kits_old_pads_and_keeps_other_files(self):
+        mirror = self.tmp / "shared"
+        mirror.mkdir()
+        old = mirror / "01_drums_clean.wav"
+        mine = mirror / "02_my_loop.wav"
+        for f in (old, mine):
+            sf.write(str(f), np.zeros((480, 2), dtype=np.float32), 48000)
+        (mirror / "kit.json").write_text(json.dumps({"pads": [{"file": "01_drums_clean.wav"}]}), encoding="utf-8")
+        srv.dsp.export_64pad_sampler_kit(self._host(), 48000, 120.0, 110.0, self.tmp / "k", style="House", fast_mode=True, mirror_dir=mirror)
+        self.assertFalse(old.exists())
+        self.assertTrue(mine.exists())
+        listed = [Path(p["wav_path"]).name for p in json.loads((mirror / "kit.json").read_text())["pads"]]
+        self.assertTrue(listed and all((mirror / n).is_file() for n in listed))
+        self.assertTrue((mirror / ".kit.lock").exists())
+
+    def test_mirror_copy_that_fails_partway_leaves_the_old_kit(self):
+        import shutil as _sh
+        mirror = self.tmp / "shared"
+        srv.dsp.export_64pad_sampler_kit(self._host(), 48000, 120.0, 110.0, self.tmp / "k1", style="House", fast_mode=True, mirror_dir=mirror)
+        before = {p.name: p.read_bytes() for p in mirror.iterdir()}
+        real = _sh.copy2
+        calls = {"n": 0}
+
+        def flaky(a, b, *k, **kw):
+            if Path(str(b)).parent == mirror:
+                calls["n"] += 1
+                if calls["n"] == 3:
+                    raise OSError(28, "No space left on device")
+            return real(a, b, *k, **kw)
+
+        with mock.patch("shutil.copy2", flaky), self.assertRaises(OSError):
+            srv.dsp.export_64pad_sampler_kit(self._host() * 0.5, 48000, 128.0, 98.0, self.tmp / "k2", style="House", fast_mode=True, mirror_dir=mirror)
+        self.assertEqual(before, {p.name: p.read_bytes() for p in mirror.iterdir()})
+
+    def test_primary_kit_pad_link_is_replaced_not_written_through(self):
+        kit = self.tmp / "k"
+        r1 = srv.dsp.export_64pad_sampler_kit(self._host(), 48000, 120.0, 110.0, kit, style="House", fast_mode=True)
+        name = Path(r1["pads"][0]["wav_path"]).name if "pads" in r1 else sorted(x.name for x in kit.glob("*.wav"))[0]
+        victim = self.tmp / "victim.bin"
+        victim.write_bytes(b"precious")
+        (kit / name).unlink()
+        (kit / name).symlink_to(victim)
+        srv.dsp.export_64pad_sampler_kit(self._host(), 48000, 120.0, 110.0, kit, style="House", fast_mode=True)
+        self.assertEqual(victim.read_bytes(), b"precious")
+        self.assertFalse((kit / name).is_symlink())
+
+    def test_a_capture_not_made_yet_keeps_the_capture_first_note(self):
+        body = {"capture_wav": str(self.tmp / "not_yet.wav")}
+        srv._sanitize_body_paths(body)
+        self.assertEqual(body["capture_wav"], str((self.tmp / "not_yet.wav").resolve()))
+        folder = self.tmp / "folder.wav"
+        folder.mkdir()
+        with self.assertRaises(srv.PayloadValidationError):
+            srv._sanitize_body_paths({"capture_wav": str(folder)})
+        with self.assertRaises(srv.PayloadValidationError):
+            srv._sanitize_body_paths({"vocal_path": str(self.tmp / "not_yet.wav")})
+        res = srv.master_and_export({}, body["capture_wav"], {})
+        self.assertFalse(res["ok"])
+        self.assertIn("Capture WAV missing", res["error"])
 
     def test_a_directory_equal_to_the_allowed_root_is_rejected(self):
         root = self.tmp / "kits"

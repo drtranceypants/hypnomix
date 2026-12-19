@@ -1369,9 +1369,10 @@ def master_and_export(set_info: dict[str, Any], capture_wav: str, config: dict[s
 AUDIO_EXTENSIONS = (".wav", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".ogg")
 MAX_INPUT_AUDIO_SECONDS = 900.0
 _PATH_FIELDS = ("capture_wav", "captured_audio_path", "vocal_path", "guide_path", "reference_path")
+_CAPTURE_FIELDS = ("capture_wav", "captured_audio_path")   # a capture not made yet gets the friendly "capture first" note
 
 
-def _resolve_audio_input(value: Any, field: str) -> str:
+def _resolve_audio_input(value: Any, field: str, missing_ok: bool = False) -> str:
     """Absolute path of an existing regular audio file from a request body, or a 400."""
     raw = str(value).strip() if value is not None else ""
     if not raw or "\x00" in raw:
@@ -1382,6 +1383,8 @@ def _resolve_audio_input(value: Any, field: str) -> str:
         raise PayloadValidationError(f"{field}: path could not be resolved", status=400)
     if p.suffix.lower() not in AUDIO_EXTENSIONS:
         raise PayloadValidationError(f"{field}: not an audio file (need one of {', '.join(AUDIO_EXTENSIONS)})", status=400)
+    if missing_ok and not p.exists():
+        return str(p)
     if not p.is_file():
         raise PayloadValidationError(f"{field}: audio file not found", status=400)
     return str(p)
@@ -1405,7 +1408,7 @@ def _sanitize_body_paths(container: dict[str, Any]) -> None:
     """Resolve and check every input audio path in a request body (or its config) in place."""
     for key in _PATH_FIELDS:
         if container.get(key) not in (None, ""):
-            container[key] = _resolve_audio_input(container[key], key)
+            container[key] = _resolve_audio_input(container[key], key, missing_ok=key in _CAPTURE_FIELDS)
     stems = container.get("source_stems")
     if isinstance(stems, dict):
         for k, v in list(stems.items()):

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -339,21 +340,6 @@ def _snap_zero_crossing(mono: np.ndarray, idx: int, sr: int, search_ms: float = 
     return int(abs_pos[int(np.argmin(np.abs(abs_pos - idx)))])
 
 
-def _atomic_copy(src: Path, dst: Path) -> None:
-    """Copy to a temp sibling then os.replace, so a symlink planted at dst is replaced, not followed."""
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=dst.suffix, dir=str(dst.parent))
-    os.close(fd)
-    try:
-        shutil.copy2(src, tmp)
-        os.replace(tmp, dst)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 def _atomic_write_text(dst: Path, text: str) -> None:
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=dst.suffix, dir=str(dst.parent))
     try:
@@ -366,6 +352,80 @@ def _atomic_write_text(dst: Path, text: str) -> None:
         except OSError:
             pass
         raise
+
+
+@contextmanager
+def _kit_dir_lock(kit_dir: Path):
+    """A file lock on `<kit_dir>/.kit.lock`, the same one the app's 64-pad kit builder takes, so the two never
+    replace pads in one folder at the same time."""
+    fh = None
+    try:
+        import fcntl
+        fh = open(kit_dir / ".kit.lock", "a+")
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+    except (ImportError, OSError):
+        if fh is not None:
+            fh.close()
+        fh = None
+    try:
+        yield
+    finally:
+        if fh is not None:
+            fh.close()
+
+
+def _previous_kit_pad_names(kit_json: Path) -> list[str]:
+    """Pad file names an earlier kit.json in this folder lists (`wav_file` here, `file` from the app's builder)."""
+    try:
+        old = json.loads(kit_json.read_text(encoding="utf-8"))
+        pads = old.get("pads") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    out = []
+    for pad in pads if isinstance(pads, list) else []:
+        if isinstance(pad, dict):
+            name = str(pad.get("wav_file") or pad.get("file") or "")
+            if name and Path(name).name == name and name not in (".", "..", "kit.json"):
+                out.append(name)
+    return out
+
+
+def _replace_mirror_pads(mirror_dir: Path, sources: list[Path], kit_json_text_for) -> list[Path]:
+    """Copy every new pad into mirror_dir under a temp name first; only when all are there remove the pads the old
+    kit.json listed and rename the new ones over, then write kit.json. A failed copy leaves the old kit as it was."""
+    staged = []
+    try:
+        for src_f in sources:
+            dst_f = mirror_dir / src_f.name
+            if dst_f.is_dir() and not dst_f.is_symlink():
+                raise OSError(f"'{src_f.name}' in the kit folder is a folder; move or rename it and export again")
+            fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=".wav", dir=str(mirror_dir))
+            os.close(fd)
+            staged.append((Path(tmp), dst_f))
+            shutil.copy2(src_f, tmp)
+    except BaseException:
+        for tmp, _ in staged:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise
+    new_names = {d.name for _, d in staged}
+    root = mirror_dir.resolve()
+    for name in _previous_kit_pad_names(mirror_dir / "kit.json"):
+        if name in new_names:
+            continue
+        old = mirror_dir / name
+        try:
+            if old.parent.resolve() == root and (old.is_symlink() or old.is_file()):
+                old.unlink()
+        except OSError:
+            pass
+    for tmp, dst_f in staged:
+        os.replace(tmp, dst_f)
+    dests = [d for _, d in staged]
+    _atomic_write_text(mirror_dir / "kit.json", kit_json_text_for(dests))
+    return dests
 
 
 def export_64pad_sampler_kit(
@@ -479,6 +539,8 @@ def export_64pad_sampler_kit(
 
         fname = f"{pad_idx + 1:02d}_{_slug(cat)}_{sub + 1:02d}.wav"
         wav_path = kit_dir / fname
+        if wav_path.is_symlink():
+            wav_path.unlink()   # a link planted at a pad name is replaced, never written through
         sf.write(str(wav_path), proc.astype(np.float32), sr, subtype="PCM_24")
 
         pads.append({
@@ -516,18 +578,18 @@ def export_64pad_sampler_kit(
     mirrored_path = None
     if mirror_dir is not None:
         mirror_dir.mkdir(parents=True, exist_ok=True)
-        m_pads = []
-        m_zones = []
-        for p in pads:
-            src_f = Path(p["wav_path"])
-            dst_f = mirror_dir / src_f.name
-            _atomic_copy(src_f, dst_f)
-            mp = dict(p, wav_path=str(dst_f))
-            m_pads.append(mp)
-            n = p["midi_note"]
-            m_zones.append(f"{dst_f}|{n}|{n}|{n}|0|127|0|0|0.0|{p['pan']:.3f}|0.0|0.0|1.0|0")
-        m_manifest = dict(kit_manifest, pads=m_pads, zones_text="\n".join(m_zones))
-        _atomic_write_text(mirror_dir / "kit.json", json.dumps(m_manifest, indent=2))
+
+        def _mirror_manifest(dests: list[Path]) -> str:
+            m_pads = []
+            m_zones = []
+            for p, dst_f in zip(pads, dests):
+                m_pads.append(dict(p, wav_path=str(dst_f)))
+                n = p["midi_note"]
+                m_zones.append(f"{dst_f}|{n}|{n}|{n}|0|127|0|0|0.0|{p['pan']:.3f}|0.0|0.0|1.0|0")
+            return json.dumps(dict(kit_manifest, pads=m_pads, zones_text="\n".join(m_zones)), indent=2)
+
+        with _kit_dir_lock(mirror_dir):
+            _replace_mirror_pads(mirror_dir, [Path(p["wav_path"]) for p in pads], _mirror_manifest)
         mirrored_path = str(mirror_dir)
 
     midi_clip = build_64pad_midi_groove(
