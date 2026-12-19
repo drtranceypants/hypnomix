@@ -128,6 +128,121 @@ class HttpSecurity(Isolated):
         self.assertEqual(list(outside.iterdir()), [], "nothing was written through the symlink")
 
 
+class HardenedServer(Isolated):
+    def start_remote_server(self, token="s3cret"):
+        httpd = srv.ThreadingHTTPServer(("127.0.0.1", 0), srv.HypnoRemixHandler)
+        httpd.allow_remote = True
+        httpd.token = token
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+        self.addCleanup(lambda: (httpd.shutdown(), httpd.server_close()))
+        return httpd.server_address[1]
+
+    def test_cross_site_fetch_and_foreign_origin_are_refused_on_post(self):
+        port = self.start_server()
+        plan = {"set_info": {}, "config": {}}
+        code, _ = self.request(port, "POST", "/remix/plan", plan, headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(code, 403)
+        code, _ = self.request(port, "POST", "/remix/plan", plan, headers={"Sec-Fetch-Site": "same-site"})
+        self.assertEqual(code, 403)
+        code, _ = self.request(port, "POST", "/remix/plan", plan, headers={"Origin": "http://localhost:9999"})
+        self.assertEqual(code, 403)
+        self.assertEqual(self.request(port, "POST", "/remix/plan", plan)[0], 200)  # Max / curl: no Origin
+        for origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+            self.assertEqual(self.request(port, "POST", "/remix/plan", plan, headers={"Origin": origin})[0], 200)
+
+    def test_allow_remote_needs_a_token(self):
+        with mock.patch.dict(os.environ, {"HYPNOREMIX_TOKEN": ""}):
+            with self.assertRaises(ValueError):
+                srv.serve("127.0.0.1", 0, allow_remote=True)
+            with mock.patch.object(sys, "argv", ["hypnoremix_server", "--allow-remote"]):
+                self.assertEqual(srv.main(), 2)
+        port = self.start_remote_server()
+        plan = {"set_info": {}, "config": {}}
+        self.assertIn(self.request(port, "POST", "/remix/plan", plan)[0], (401, 403))
+        self.assertIn(self.request(port, "POST", "/remix/plan", plan, headers={"X-HypnoRemix-Token": "nope"})[0], (401, 403))
+        self.assertEqual(self.request(port, "POST", "/remix/plan", plan, headers={"X-HypnoRemix-Token": "s3cret"})[0], 200)
+
+    def test_bad_body_paths_give_400_and_nothing_runs(self):
+        port = self.start_server()
+        folder = self.tmp / "afolder.wav"
+        folder.mkdir()
+        text = self.tmp / "notes.txt"
+        text.write_text("x")
+        good = write_tone(self.tmp / "ok.wav", 0.2)
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, Path(__file__).resolve().parent)
+        bad = [str(self.tmp / "missing.wav"), str(folder), str(text), "-flag.wav"]
+        with mock.patch.object(srv.subprocess, "run") as run, mock.patch.object(srv.dsp, "tune_vocal_chord_safe") as tune:
+            for path in bad:
+                for route, body in (
+                    ("/master/export", {"capture_wav": path}),
+                    ("/critic/ratchet", {"capture_wav": path}),
+                    ("/remix/generate", {"set_info": {}, "config": {"reference_path": path}}),
+                    ("/remix/generate", {"set_info": {}, "config": {"source_stems": [{"name": "a", "path": path}]}}),
+                    ("/tune/vocal", {"vocal_path": path}),
+                    ("/tune/vocal", {"vocal_path": str(good), "guide_path": path}),
+                ):
+                    code, res = self.request(port, "POST", route, body)
+                    self.assertEqual(code, 400, (route, path))
+                    self.assertFalse(res["ok"])
+            run.assert_not_called()
+            tune.assert_not_called()
+
+    def test_master_gets_an_absolute_capture_path(self):
+        port = self.start_server()
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, Path(__file__).resolve().parent)
+        cap = write_tone(self.tmp / "-cap.wav", 1.0)
+        seen = []
+
+        def fake_run(self_cmd, *a, **k):
+            seen.append(self_cmd)
+            return mock.Mock(returncode=1, stderr="stop", stdout="")
+
+        with mock.patch.object(srv, "_hypnomix_pythonpath", return_value=""), mock.patch.object(srv.subprocess, "run", side_effect=fake_run):
+            self.request(port, "POST", "/master/export", {"capture_wav": "-cap.wav"})
+        self.assertTrue(seen)
+        self.assertEqual(seen[0][3], str(cap.resolve()))
+
+    def test_too_long_audio_is_refused_before_it_is_read(self):
+        port = self.start_server()
+        cap = write_tone(self.tmp / "long.wav", 1.0)
+        long_info = mock.Mock(frames=48000 * 901, samplerate=48000)
+        with mock.patch.object(srv.sf, "info", return_value=long_info), mock.patch.object(srv.sf, "read") as rd:
+            for route in ("/master/export", "/critic/ratchet"):
+                code, res = self.request(port, "POST", route, {"capture_wav": str(cap)})
+                self.assertEqual(code, 400, route)
+                self.assertIn("minutes", res["error"])
+            code, _ = self.request(port, "POST", "/remix/generate", {"set_info": {}, "config": {"reference_path": str(cap)}})
+            self.assertEqual(code, 400)
+            rd.assert_not_called()
+
+    def test_mirror_copy_does_not_follow_a_planted_symlink(self):
+        host = np.stack([0.1 * np.sin(2 * np.pi * 110 * np.arange(48000 * 3) / 48000)] * 2, axis=1)
+        first = self.tmp / "kit1"
+        r1 = srv.dsp.export_64pad_sampler_kit(host, 48000, 120.0, 110.0, first, style="House", fast_mode=True, mirror_dir=self.tmp / "m1")
+        names = [Path(p["wav_path"]).name for p in r1["pads"]] if "pads" in r1 else sorted(x.name for x in (self.tmp / "m1").glob("*.wav"))
+        victim = self.tmp / "victim.txt"
+        victim.write_text("keep me")
+        mirror = self.tmp / "m2"
+        mirror.mkdir()
+        (mirror / names[0]).symlink_to(victim)
+        (mirror / "kit.json").symlink_to(victim)
+        srv.dsp.export_64pad_sampler_kit(host, 48000, 120.0, 110.0, self.tmp / "kit2", style="House", fast_mode=True, mirror_dir=mirror)
+        self.assertEqual(victim.read_text(), "keep me")
+        self.assertFalse((mirror / names[0]).is_symlink())
+        self.assertFalse((mirror / "kit.json").is_symlink())
+        self.assertTrue((mirror / "kit.json").read_text().startswith("{"))
+
+    def test_a_directory_equal_to_the_allowed_root_is_rejected(self):
+        root = self.tmp / "kits"
+        root.mkdir()
+        with self.assertRaises(srv.PathValidationError):
+            srv._validate_working_or_kit_dir(str(root), [root], reject_root=True)
+        self.assertEqual(srv._validate_working_or_kit_dir(str(root / "sub"), [root], reject_root=True), (root / "sub").resolve())
+
+
 class Exports(Isolated):
     def setUp(self):
         super().setUp()

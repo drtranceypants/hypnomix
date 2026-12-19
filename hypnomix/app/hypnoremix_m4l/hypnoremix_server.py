@@ -17,6 +17,7 @@ original .als files or raw source audio.
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import math
 import os
@@ -272,6 +273,7 @@ def _validate_working_or_kit_dir(
     allowed_roots: list[Path] | tuple[Path, ...],
     *,
     allow_desktop_working: bool = True,
+    reject_root: bool = False,
 ) -> Path:
     raw = str(candidate_path).strip() if candidate_path is not None else ""
     if not raw:
@@ -279,6 +281,10 @@ def _validate_working_or_kit_dir(
     cand_resolved = Path(raw).expanduser().resolve()
     for root in allowed_roots:
         root_resolved = Path(root).expanduser().resolve()
+        if reject_root and cand_resolved == root_resolved:
+            raise PathValidationError(
+                f"Disallowed directory path '{candidate_path}': must be a folder inside the allowed root, not the root itself"
+            )
         try:
             cand_resolved.relative_to(root_resolved)
             return cand_resolved
@@ -354,6 +360,7 @@ def _load_audio_file(path_str: str | None, target_sr: int | None = None) -> tupl
     p = Path(path_str)
     if not p.exists() or p.stat().st_size < 1024:
         return None, None
+    _check_audio_duration(p)
     try:
         d, sr_in = sf.read(str(p), dtype="float64", always_2d=True)
         arr = dsp.as_stereo(d)
@@ -692,6 +699,7 @@ def generate_remix_stems(
             str(explicit_kit_dir),
             allowed_kit_roots,
             allow_desktop_working=True,
+            reject_root=True,
         )
 
     mirror_dir = None
@@ -990,6 +998,7 @@ def evaluate_and_recommend_mix(
             "findings": ["Capture WAV missing or silent — press Play/Capture first."],
         }
 
+    _check_audio_duration(cap)
     try:
         y_cap, _sr_cap = sf.read(str(cap), dtype="float64", always_2d=True)
     except Exception:
@@ -1214,7 +1223,7 @@ def _run_hypnomaster(cap: Path, out_wav: Path, target_lufs: float, tmp_dir: Path
     env = dict(os.environ)
     if pp:
         env["PYTHONPATH"] = pp + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    cmd = [sys.executable, "-m", "hypnomix.engineer.master", str(cap), "--target", str(target_lufs), "--out", str(tmp_dir)]
+    cmd = [sys.executable, "-m", "hypnomix.engineer.master", str(Path(cap).resolve()), "--target", str(target_lufs), "--out", str(tmp_dir)]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=timeout_s)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -1282,6 +1291,7 @@ def master_and_export(set_info: dict[str, Any], capture_wav: str, config: dict[s
     cap = Path(capture_wav) if capture_wav else None
     if not cap or not cap.exists() or cap.stat().st_size < 4096:
         return {"ok": False, "error": "Capture WAV missing \u2014 capture the mix before mastering."}
+    _check_audio_duration(cap)
     try:
         y_cap, _ = sf.read(str(cap), dtype="float64", always_2d=True)
     except Exception as exc:
@@ -1356,6 +1366,64 @@ def master_and_export(set_info: dict[str, Any], capture_wav: str, config: dict[s
     }
 
 
+AUDIO_EXTENSIONS = (".wav", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".ogg")
+MAX_INPUT_AUDIO_SECONDS = 900.0
+_PATH_FIELDS = ("capture_wav", "captured_audio_path", "vocal_path", "guide_path", "reference_path")
+
+
+def _resolve_audio_input(value: Any, field: str) -> str:
+    """Absolute path of an existing regular audio file from a request body, or a 400."""
+    raw = str(value).strip() if value is not None else ""
+    if not raw or "\x00" in raw:
+        raise PayloadValidationError(f"{field}: path must not be empty", status=400)
+    try:
+        p = Path(raw).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        raise PayloadValidationError(f"{field}: path could not be resolved", status=400)
+    if p.suffix.lower() not in AUDIO_EXTENSIONS:
+        raise PayloadValidationError(f"{field}: not an audio file (need one of {', '.join(AUDIO_EXTENSIONS)})", status=400)
+    if not p.is_file():
+        raise PayloadValidationError(f"{field}: audio file not found", status=400)
+    return str(p)
+
+
+def _check_audio_duration(path: Any) -> None:
+    """Refuse audio longer than 15 minutes before any of it is read into memory."""
+    try:
+        info = sf.info(str(path))
+        seconds = float(info.frames) / float(info.samplerate)
+    except Exception:
+        return
+    if seconds > MAX_INPUT_AUDIO_SECONDS:
+        raise PayloadValidationError(
+            f"Audio is {seconds / 60.0:.1f} minutes long; the limit is {MAX_INPUT_AUDIO_SECONDS / 60.0:.0f} minutes",
+            status=400,
+        )
+
+
+def _sanitize_body_paths(container: dict[str, Any]) -> None:
+    """Resolve and check every input audio path in a request body (or its config) in place."""
+    for key in _PATH_FIELDS:
+        if container.get(key) not in (None, ""):
+            container[key] = _resolve_audio_input(container[key], key)
+    stems = container.get("source_stems")
+    if isinstance(stems, dict):
+        for k, v in list(stems.items()):
+            stems[k] = _resolve_audio_input(v, f"source_stems.{k}")
+    elif isinstance(stems, list):
+        for i, item in enumerate(stems):
+            if isinstance(item, dict):
+                if item.get("path") not in (None, ""):
+                    item["path"] = _resolve_audio_input(item["path"], f"source_stems[{i}].path")
+            else:
+                stems[i] = _resolve_audio_input(item, f"source_stems[{i}]")
+    clips = container.get("vocal_clips")
+    if isinstance(clips, list):
+        for i, clip in enumerate(clips):
+            if isinstance(clip, dict) and clip.get("audio") is None and clip.get("path") not in (None, ""):
+                clip["path"] = _resolve_audio_input(clip["path"], f"vocal_clips[{i}].path")
+
+
 def _is_loopback_bind_host(host: str) -> bool:
     h = str(host or "").strip().lower().strip("[]")
     return h in ("127.0.0.1", "localhost", "::1")
@@ -1393,15 +1461,31 @@ class HypnoRemixHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _check_origin_and_host(self) -> bool:
+    def _check_origin_and_host(self, post: bool = False) -> bool:
+        site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if site in ("cross-site", "same-site"):
+            self._send_json(403, {"ok": False, "error": f"Forbidden Sec-Fetch-Site: {site}"})
+            return False
         origin = self.headers.get("Origin")
         if not _is_allowed_origin(origin):
             self._send_json(403, {"ok": False, "error": f"Forbidden Origin: {origin}"})
             return False
+        if post and origin:
+            port = self.server.server_address[1]
+            own = (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+            if origin.strip().rstrip("/") not in own:
+                self._send_json(403, {"ok": False, "error": f"Forbidden Origin: {origin}"})
+                return False
         if not getattr(self.server, "allow_remote", False):
             host_hdr = self.headers.get("Host")
             if not _is_allowed_host_header(host_hdr):
                 self._send_json(403, {"ok": False, "error": f"Forbidden Host header: {host_hdr}"})
+                return False
+        else:
+            token = getattr(self.server, "token", None)
+            sent = self.headers.get("X-HypnoRemix-Token") or ""
+            if not token or not hmac.compare_digest(sent.encode("utf-8"), str(token).encode("utf-8")):
+                self._send_json(401, {"ok": False, "error": "Missing or wrong X-HypnoRemix-Token header"})
                 return False
         return True
 
@@ -1449,10 +1533,13 @@ class HypnoRemixHandler(BaseHTTPRequestHandler):
             self._send_json(404, {"ok": False, "error": f"Unknown route {self.path}"})
 
     def do_POST(self) -> None:
-        if not self._check_origin_and_host():
+        if not self._check_origin_and_host(post=True):
             return
         try:
             data = self._read_json()
+            _sanitize_body_paths(data)
+            if isinstance(data.get("config"), dict):
+                _sanitize_body_paths(data["config"])
             set_info = data.get("set_info") or {}
             config = data.get("config") or {}
             capture_wav = str(data.get("capture_wav") or data.get("captured_audio_path") or "")
@@ -1483,8 +1570,12 @@ def serve(host: str = "127.0.0.1", port: int = 56780, allow_remote: bool = False
         raise ValueError(
             f"Refusing to bind non-loopback host '{host}' without allow_remote=True (--allow-remote)"
         )
+    token = os.environ.get("HYPNOREMIX_TOKEN", "")
+    if allow_remote and not token:
+        raise ValueError("--allow-remote needs a shared secret: set the HYPNOREMIX_TOKEN environment variable first")
     httpd = ThreadingHTTPServer((host, port), HypnoRemixHandler)
     httpd.allow_remote = bool(allow_remote)  # type: ignore[attr-defined]
+    httpd.token = token if allow_remote else None  # type: ignore[attr-defined]
     print(f"HypnoRemix M4L daemon v{VERSION} listening on http://{host}:{port}", flush=True)
     try:
         httpd.serve_forever()
@@ -1503,6 +1594,13 @@ def main() -> int:
     if not args.allow_remote and not _is_loopback_bind_host(args.host):
         print(
             f"Error: refusing non-loopback --host '{args.host}' without --allow-remote",
+            file=sys.stderr,
+        )
+        return 2
+    if args.allow_remote and not os.environ.get("HYPNOREMIX_TOKEN"):
+        print(
+            "Error: --allow-remote needs a shared secret: set the HYPNOREMIX_TOKEN environment variable "
+            "(clients send it as the X-HypnoRemix-Token header)",
             file=sys.stderr,
         )
         return 2

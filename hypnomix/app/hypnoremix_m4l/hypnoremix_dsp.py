@@ -339,6 +339,35 @@ def _snap_zero_crossing(mono: np.ndarray, idx: int, sr: int, search_ms: float = 
     return int(abs_pos[int(np.argmin(np.abs(abs_pos - idx)))])
 
 
+def _atomic_copy(src: Path, dst: Path) -> None:
+    """Copy to a temp sibling then os.replace, so a symlink planted at dst is replaced, not followed."""
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=dst.suffix, dir=str(dst.parent))
+    os.close(fd)
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _atomic_write_text(dst: Path, text: str) -> None:
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=dst.suffix, dir=str(dst.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, dst)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def export_64pad_sampler_kit(
     source_audio: np.ndarray | None,
     sr: int,
@@ -482,7 +511,7 @@ def export_64pad_sampler_kit(
         "zones_text": "\n".join(zone_lines),
     }
     kit_json_path = kit_dir / "kit.json"
-    kit_json_path.write_text(json.dumps(kit_manifest, indent=2), encoding="utf-8")
+    _atomic_write_text(kit_json_path, json.dumps(kit_manifest, indent=2))
 
     mirrored_path = None
     if mirror_dir is not None:
@@ -492,13 +521,13 @@ def export_64pad_sampler_kit(
         for p in pads:
             src_f = Path(p["wav_path"])
             dst_f = mirror_dir / src_f.name
-            shutil.copy2(src_f, dst_f)
+            _atomic_copy(src_f, dst_f)
             mp = dict(p, wav_path=str(dst_f))
             m_pads.append(mp)
             n = p["midi_note"]
             m_zones.append(f"{dst_f}|{n}|{n}|{n}|0|127|0|0|0.0|{p['pan']:.3f}|0.0|0.0|1.0|0")
         m_manifest = dict(kit_manifest, pads=m_pads, zones_text="\n".join(m_zones))
-        (mirror_dir / "kit.json").write_text(json.dumps(m_manifest, indent=2), encoding="utf-8")
+        _atomic_write_text(mirror_dir / "kit.json", json.dumps(m_manifest, indent=2))
         mirrored_path = str(mirror_dir)
 
     midi_clip = build_64pad_midi_groove(
