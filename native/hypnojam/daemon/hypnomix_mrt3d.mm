@@ -1,6 +1,6 @@
 /*
  * hypnomix_mrt3d.mm — Local Magenta RealTime 3 (MRT3) inference sidecar daemon
- * for HypnoMix DAW, Ableton Live, and REAPER via the HypnoJam CLAP/VST3/AUv2 plugin.
+ * for HypnoDAW, Ableton Live, and REAPER via the HypnoJam CLAP/VST3/AUv2 plugin.
  *
  * Bridges POSIX shared memory (/hypnomix_mrt3_v1) <-> hello_a2a::HelloA2aProcessor
  * (magentart::core + Apple MLX + MusicCoCa TFLite) and serves a lightweight
@@ -14,6 +14,9 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -65,10 +68,38 @@ static std::string json_escape(const std::string &in) {
   return out;
 }
 
-// Folder holding hypnojam_daw_setup.py (set HYPNOJAM_TOOLS_DIR; defaults to ./tools next to the daemon).
+// Folder holding hypnojam_daw_setup.py (honors HYPNOJAM_TOOLS_DIR; resolves ../../tools relative to daemon binary; falls back to ./tools).
 static std::string hj_tools_dir() {
-  const char *e = getenv("HYPNOJAM_TOOLS_DIR");
-  return e && *e ? std::string(e) : std::string("tools");
+  const char *e = std::getenv("HYPNOJAM_TOOLS_DIR");
+  if (e && *e) return std::string(e);
+#ifdef __APPLE__
+  char exepath[4096];
+  uint32_t sz = sizeof(exepath);
+  if (_NSGetExecutablePath(exepath, &sz) == 0) {
+    char realbuf[PATH_MAX];
+    const char *resolved = realpath(exepath, realbuf) ? realbuf : exepath;
+    std::string dir(resolved);
+    auto slash = dir.rfind('/');
+    if (slash != std::string::npos) {
+      dir.resize(slash);
+      for (const char *rel : {"/../../tools", "/../tools", "/tools"}) {
+        std::string cand = dir + rel;
+        if (access((cand + "/hypnojam_daw_setup.py").c_str(), R_OK) == 0) return cand;
+      }
+    }
+  }
+#endif
+  return std::string("tools");
+}
+
+static std::string hj_shell_quote(const std::string &s) {
+  std::string out = "'";
+  for (char c : s) {
+    if (c == '\'') out += "'\\''";
+    else out += c;
+  }
+  out += "'";
+  return out;
 }
 
 static std::string extract_json_string(const std::string &body, const std::string &key) {
@@ -182,7 +213,7 @@ static const char *kControlHtml = R"HTML(<!doctype html>
   <div class="card" id="dawCard">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
       <label style="margin:0">One-Click DAW Jam &amp; Record Setup</label>
-      <span id="dawStatus" style="font-size:11px;color:var(--muted)">Detecting HypnoMix DAW...</span>
+      <span id="dawStatus" style="font-size:11px;color:var(--muted)">Detecting HypnoDAW...</span>
     </div>
     <div class="row" style="align-items:center">
       <select id="dawSource" style="flex:1;background:#0d1018;border:1px solid var(--border);color:var(--fg);border-radius:8px;padding:10px 10px;font-size:13px">
@@ -232,7 +263,7 @@ static const char *kControlHtml = R"HTML(<!doctype html>
         <button class="modal-close" onclick="closeGuide()" aria-label="Close">&times;</button>
       </div>
       <div class="tabs">
-        <button class="tab active" data-tab="hypnomix" onclick="switchTab('hypnomix')">HypnoMix DAW</button>
+        <button class="tab active" data-tab="hypnomix" onclick="switchTab('hypnomix')">HypnoDAW</button>
         <button class="tab" data-tab="ableton" onclick="switchTab('ableton')">Ableton Live</button>
         <button class="tab" data-tab="reaper" onclick="switchTab('reaper')">REAPER</button>
         <button class="tab" data-tab="controls" onclick="switchTab('controls')">Controls &amp; Tips</button>
@@ -345,12 +376,12 @@ async function loadDawTracks() {
     const r = await fetch('/daw/tracks');
     const d = await r.json();
     if (!d.connected) {
-      stEl.textContent = 'HypnoMix DAW not open';
+      stEl.textContent = 'HypnoDAW not open';
       stEl.style.color = '#8e98ad';
       return;
     }
     const sess = (d.session || '').split('/').pop().replace(/\.ardour$/, '');
-    stEl.textContent = `HypnoMix DAW connected${sess ? ' • ' + sess : ''}`;
+    stEl.textContent = `HypnoDAW connected${sess ? ' • ' + sess : ''}`;
     stEl.style.color = '#2dd4bf';
     const baseOpts = [
       `<option value="all_music">Feed AI from: All Music Tracks (no feedback)</option>`,
@@ -709,7 +740,7 @@ static void run_http_server(int port, hx_mrt3_shm_t *shm, std::mutex *prompt_mtx
       if (extract_json_number(body, "paused", v)) HX_STORE_RLX(shm->paused, v >= 0.5f ? 1 : 0);
       resp = "{\"ok\":true}";
     } else if (method == "GET" && path == "/daw/tracks") {
-      std::string cmd = "python3 " + hj_tools_dir() + "/hypnojam_daw_setup.py --list-tracks";
+      std::string cmd = "python3 " + hj_shell_quote(hj_tools_dir() + "/hypnojam_daw_setup.py") + " --list-tracks";
       FILE *fp = popen(cmd.c_str(), "r");
       if (fp) {
         char outbuf[4096];
@@ -727,7 +758,7 @@ static void run_http_server(int port, hx_mrt3_shm_t *shm, std::mutex *prompt_mtx
         if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') safe_src.push_back(c);
       }
       if (safe_src.empty()) safe_src = "all_music";
-      std::string cmd = "python3 " + hj_tools_dir() + "/hypnojam_daw_setup.py --setup --source-track " + safe_src;
+      std::string cmd = "python3 " + hj_shell_quote(hj_tools_dir() + "/hypnojam_daw_setup.py") + " --setup --source-track " + safe_src;
       FILE *fp = popen(cmd.c_str(), "r");
       if (fp) {
         char outbuf[4096];

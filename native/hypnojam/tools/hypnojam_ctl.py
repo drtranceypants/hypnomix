@@ -45,10 +45,12 @@ def cmd_start(args):
         "--prompt", args.prompt,
         "--role", str(args.role),
     ]
+    env = dict(os.environ)
+    env.setdefault("HYPNOJAM_TOOLS_DIR", str(ROOT / "tools"))
     if args.foreground:
-        return subprocess.call(cmd)
+        return subprocess.call(cmd, env=env)
     with open(LOG_FILE, "ab") as log:
-        proc = subprocess.Popen(cmd, stdout=log, stderr=log, start_new_session=True)
+        proc = subprocess.Popen(cmd, stdout=log, stderr=log, env=env, start_new_session=True)
     PID_FILE.write_text(str(proc.pid))
     print(f"Started hypnomix-mrt3d (pid={proc.pid}, log={LOG_FILE})")
     print(f"Control panel: http://127.0.0.1:{args.port}/")

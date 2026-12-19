@@ -471,7 +471,7 @@ def execute(
                 uc = None
         return uk, uc
 
-    allow_dest = bool(p.get("_approved") or p.get("allow_destructive"))
+    allow_dest = bool(p.get("_approved"))
 
     if act == "engine_call_tool":
         if not engine.connected():

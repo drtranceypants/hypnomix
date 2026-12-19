@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import time
@@ -55,10 +56,13 @@ TESTS = [
     T("hypnobass", "tests/test_hypnobass_dsp.c"),
     T("hypnobass", "tests/test_hypnobass_clap.c"),
     T("hypnobass", "tests/test_hypnobass_robust.c"),
+    T("hypnobass", "tests/test_hypnobass_audit.c"),
     T("hypnobass", "tests/bench_hypnobass_instantiate.c", serial=True),
     # HypnoBoard (pedalboard); dsp + blocks are the ~70 s stress suites skipped by --fast
     T("hypnoboard", "tests/test_hb_dsp.c", extra_inc=["tests"], opt="-O3", slow=True),
     T("hypnoboard", "tests/test_hb_blocks.c", extra_inc=["tests"], opt="-O3", slow=True),
+    T("hypnoboard", "tests/test_hb_midi_cc.c", extra_inc=["tests"]),
+    T("hypnoboard", "tests/test_hb_clap_fuzz.c"),
     T("hypnoboard", "tests/test_hb_latency_perf.c", extra_inc=["tests"], opt="-O3", serial=True),
     # HypnoHarmony
     T("hypnoharmony", "tests/test_hh_dsp.c"),
@@ -66,12 +70,15 @@ TESTS = [
     T("hypnoharmony", "tests/test_hh_quality.c"),
     T("hypnoharmony", "tests/test_hh_arranger.c"),
     T("hypnoharmony", "tests/test_hh_clap.c"),
+    T("hypnoharmony", "tests/test_hh_midi_mono.c"),
     T("hypnoharmony", "tests/test_hh_robust.c"),
+    T("hypnoharmony", "tests/test_hh_clap_fuzz.c"),
     # HypnoJam
     T("hypnojam", "tests/test_hypnojam_shm.c"),
     T("hypnojam", "tests/test_hypnojam_subnormals.c"),
     T("hypnojam", "tests/test_hypnojam_rt.c"),
-    # HypnoRack (state/tail test built once per plugin of the suite)
+    T("hypnojam", "tests/test_hypnojam_clap_fuzz.c"),
+    # HypnoRack (state/tail + audit tests built once per plugin of the suite)
     T("hypnorack", "tests/test_hypnorack_dsp.c"),
     T("hypnorack", "tests/test_hypnorack_clap_automation.c"),
     T("hypnorack", "tests/test_hypnorack_robust.c"),
@@ -80,11 +87,16 @@ TESTS = [
       defines=[f"HR_PLUGIN_{p}"])
     for p in ("VOCAL", "CHANNEL", "MASTER", "BALANCE")
 ] + [
+    T("hypnorack", "tests/test_hypnorack_audit.c", name=f"hypnorack/test_hypnorack_audit[{p.lower()}]",
+      defines=[f"HR_PLUGIN_{p}"])
+    for p in ("VOCAL", "CHANNEL", "MASTER", "BALANCE")
+] + [
     # The Hypnotizer (its core is also HypnoBass's DJ strip)
     T("the-hypnotizer-daw", "tests/test_hypnotizer_blocks.c"),
     T("the-hypnotizer-daw", "tests/test_hypnotizer_dsp.c"),
     T("the-hypnotizer-daw", "tests/test_hypnotizer_clap.c"),
     T("the-hypnotizer-daw", "tests/test_hypnotizer_robust.c"),
+    T("the-hypnotizer-daw", "tests/test_hypnotizer_clap_fuzz.c"),
 ]
 
 
@@ -142,6 +154,7 @@ def main():
     ap.add_argument("--timeout", type=float, default=1200.0, help="seconds per test run")
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
     ap.add_argument("--list", action="store_true", help="list the tests and exit")
+    ap.add_argument("--keep", action="store_true", help="keep compiled test binaries in /tmp/plugintest")
     ap.add_argument("-v", "--verbose", action="store_true", help="print each test's full output")
     a = ap.parse_args()
 
@@ -190,6 +203,8 @@ def main():
                "results": results}
         pathlib.Path(a.json).write_text(json.dumps(rep, indent=2))
         print(f"report: {a.json}")
+    if not a.keep:
+        shutil.rmtree(OUT, ignore_errors=True)
     return 0 if n_pass == len(results) else 1
 
 

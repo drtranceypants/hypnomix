@@ -260,6 +260,8 @@ def choose_harmonic_target(raw_midi, scale_pcs, chord_pcs=None, max_auto_cents=6
         if abs(((best_pc - sec_pc + 6) % 12) - 6) == 1:
             if abs(best_grav - sec_grav) < 0.25 and abs(best_dist - sec_dist) < 0.28:
                 return raw_midi, 0.0, f"half_step_ambiguity ({_pc_name(best_pc)}[{best_role}] vs {_pc_name(sec_pc)}[{sec_role}])"
+            if chord_set and best_pc not in chord_set and sec_pc in chord_set and (best_dist + sec_dist) <= 1.05:
+                return raw_midi, 0.0, f"chord_clash_guard ({_pc_name(best_pc)} vs {_pc_name(sec_pc)}[{sec_role}])"
             if best_role == "scale_tension" and best_dist > 0.28:
                 return raw_midi, 0.0, f"avoid_tension_guard ({_pc_name(best_pc)})"
 

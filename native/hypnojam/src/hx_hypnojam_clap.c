@@ -1,6 +1,6 @@
 /*
  * hx_hypnojam_clap.c — HypnoJam: Magenta RealTime 3 (MRT3) Live Accompaniment
- * thin CLAP / VST3 / AUv2 plugin for HypnoMix DAW, Ableton Live, and REAPER.
+ * thin CLAP / VST3 / AUv2 plugin for HypnoDAW, Ableton Live, and REAPER.
  *
  * Audio-thread safe: zero ML work on the audio callback. Streams 48 kHz stereo
  * audio to/from the local `hypnomix-mrt3d` daemon over POSIX shared memory,

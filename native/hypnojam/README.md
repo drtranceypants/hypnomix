@@ -1,6 +1,6 @@
-# HypnoJam — Magenta RealTime 3 (MRT3) Live Accompaniment for HypnoMix DAW
+# HypnoJam — Magenta RealTime 3 (MRT3) Live Accompaniment for HypnoDAW
 
-Native **CLAP, VST3, and AUv2 (`aufx` / `HxJm`)** plugin + local Apple Silicon **MLX/TFLite sidecar daemon (`hypnomix-mrt3d`)** that brings Google's **Magenta RealTime 3 (MRT3)** full-duplex Audio-to-Audio live accompaniment model directly into **HypnoMix DAW**, **Ableton Live**, and **REAPER**.
+Native **CLAP, VST3, and AUv2 (`aufx` / `HxJm`)** plugin + local Apple Silicon **MLX/TFLite sidecar daemon (`hypnomix-mrt3d`)** that brings Google's **Magenta RealTime 3 (MRT3)** full-duplex Audio-to-Audio live accompaniment model directly into **HypnoDAW**, **Ableton Live**, and **REAPER**.
 
 ## Architecture
 
@@ -26,7 +26,7 @@ Native **CLAP, VST3, and AUv2 (`aufx` / `HxJm`)** plugin + local Apple Silicon *
    native/hypnojam/tools/hypnojam_ctl.py ui
    # or visit http://127.0.0.1:17393/
    ```
-3. **Insert `HypnoJam` in your DAW** (HypnoMix DAW, Ableton Live, or REAPER):
+3. **Insert `HypnoJam` in your DAW** (HypnoDAW, Ableton Live, or REAPER):
    - **Recommended (Aux / Accompaniment Track — zero feedback):** Put `HypnoJam` on a new stereo audio track, set `Input Source = Sidechain`, route your guitar/synth/mic/drum bus to HypnoJam's sidechain input, and leave `Dry Mix = 0`, `Wet Mix = 1`.
    - **Inline Insert (quick jam):** Put `HypnoJam` directly on your live instrument track with `Input Source = Main In`, `Dry Mix = 1`, `Wet Mix = 1`.
 4. **Stop the daemon when finished:**

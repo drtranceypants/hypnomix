@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-hypnojam_daw_setup.py — Auto-discover live HypnoMix DAW and create/wire
+hypnojam_daw_setup.py — Auto-discover live HypnoDAW and create/wire
 the tracks, plugin, sends, and armed recording track for zero-feedback
 live AI jamming with HypnoJam (MRT3).
 """
@@ -300,7 +300,7 @@ def main():
 
     daw = discover_daw(args.daw_url)
     if not daw:
-        print(json.dumps({"ok": False, "connected": False, "error": "HypnoMix DAW not detected on local ports."}))
+        print(json.dumps({"ok": False, "connected": False, "error": "HypnoDAW not detected on local ports."}))
         sys.exit(0)
 
     try:
