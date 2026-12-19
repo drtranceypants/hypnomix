@@ -2279,14 +2279,15 @@
       }
     }
     uiActionsBootstrapped = true;
+    const items = Array.isArray(st.items) ? st.items : [];
     if (!full && st.total < R.total) { R.total = 0; return realPoll(true); }   // a new conversation (another tab reset it)
     if (full) R.items = [];
-    if (Array.isArray(st.items)) R.items.push(...st.items);
-    if (!full && st.items && st.items.some((x) => x.kind === 'ask')) HX.emit('assistant', { what: 'card' });
+    if (items.length) R.items.push(...items);
+    if (!full && items.some((x) => x.kind === 'ask')) HX.emit('assistant', { what: 'card' });
     if (full) {
       lastSpokenRealId = R.items.length;
-    } else if (window.HXVoice && window.HXVoice.isSpeakEnabled() && st.items && st.items.length) {
-      const fresh = st.items.filter((x) => x.kind === 'assistant' || x.kind === 'ask');
+    } else if (window.HXVoice && window.HXVoice.isSpeakEnabled() && items.length) {
+      const fresh = items.filter((x) => x.kind === 'assistant' || x.kind === 'ask');
       if (fresh.length) {
         const last = fresh[fresh.length - 1];
         const spoken = last.kind === 'ask'
@@ -2300,11 +2301,11 @@
     if (st.asks) R.items.forEach((x) => { const a = x.id && st.asks[x.id]; if (a) Object.assign(x, a); });
     /* a card answered, or the turn finished: read every item again (a card's state is updated in place) */
     if (!full && ((R.busy && !stBusy) || ((R.pending && R.pending.id) || null) !== ((st.pending && st.pending.id) || null))) return realPoll(true);
-    const changed = full || (st.items && st.items.length) || on !== R.on || prevUnconf !== quickAi.unconfigured || stBusy !== !!R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending);
+    const changed = full || items.length || on !== R.on || prevUnconf !== quickAi.unconfigured || stBusy !== !!R.busy || JSON.stringify(st.pending) !== JSON.stringify(R.pending);
     const finished = R.busy && !stBusy;
     R.total = +st.total || 0; R.busy = stBusy; R.pending = st.pending; R.label = p ? p.label + ' · ' + p.model : '';
     if (!R.busy) R.stopping = false;
-    if (awaitingReplyPopup && st.items && st.items.some((x) => x.kind === 'assistant' || x.kind === 'ask')) {
+    if (awaitingReplyPopup && items.some((x) => x.kind === 'assistant' || x.kind === 'ask')) {
       awaitingReplyPopup = false;
       if (HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
     } else if (workingPill) {

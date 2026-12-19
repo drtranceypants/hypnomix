@@ -1142,8 +1142,8 @@
       let devs = await rereadAfter(t);
       if (!devs) { HX.toast('Added ' + p.name + ' to ' + t.name + '. The device list will catch up in a moment.', 3600); return; }
       let ix = r && typeof r.pluginIndex === 'number' ? r.pluginIndex : (devs.filter((d) => d.name === p.name).pop() || {}).index;
-      /* Keep Master end-of-chain limiter / mastering processor last unless adding another limiter */
-      const isEndMasterPlug = (nm) => /\b(limiter|maximizer|finalizer|master_me|matmlimo|brickwall)\b/i.test(nm || '') || (/^oz/i.test(nm || '') && /\b\d+\b/.test(nm || ''));
+      /* Keep Master end-of-chain limiter / mastering processor / post-limiter meters & analyzers last */
+      const isEndMasterPlug = (nm) => /\b(limiter|maximizer|finalizer|master_me|matmlimo|brickwall|hypnomaster|hypnobalance|analyzer|meter|lufs|span)\b/i.test(nm || '') || (/^oz/i.test(nm || '') && /\b\d+\b/.test(nm || ''));
       if (t.isMaster && ix != null && !isEndMasterPlug(p.name)) {
         const limDev = devs.find((d) => d && d.real && d.index < ix && isEndMasterPlug(d.name));
         if (limDev) {

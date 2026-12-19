@@ -881,6 +881,62 @@ const liveCliState = Object.assign({}, unconfState, {
         self.assertEqual(out["cliSettingsPost"], {"provider": "cli", "model": "claude"})
         self.assertFalse(out["cardAfterSkip"])
 
+    def test_realpoll_non_array_items_guard_and_master_end_chain_ordering(self):
+        out = self._run_assistant_node(r"""
+const A = HX._assistant;
+// Verify realPoll never throws when st.items is missing, null, or a non-array object
+const malformedStates = [
+  { id: 'c1', busy: false, total: 0, pending: null, settings: { provider: 'cli', providers: [{ id: 'cli', label: 'CLI', model: 'claude', no_key: true }] } },
+  { id: 'c1', busy: false, items: null, total: 0, pending: null, settings: { provider: 'cli', providers: [{ id: 'cli', label: 'CLI', model: 'claude', no_key: true }] } },
+  { id: 'c1', busy: false, items: { bad: true }, total: 0, pending: null, settings: { provider: 'cli', providers: [{ id: 'cli', label: 'CLI', model: 'claude', no_key: true }] } },
+];
+(async () => {
+  for (const st of malformedStates) {
+    chatStateMock = () => st;
+    await A.realPoll(true);
+    await A.realPoll(false);
+  }
+  console.log(JSON.stringify({ ok: true, itemsIsArray: Array.isArray(HX.realAssistant.items), len: HX.realAssistant.items.length }));
+})().catch((e) => { console.error(e); process.exit(1); });
+""")
+        self.assertTrue(out["ok"])
+        self.assertTrue(out["itemsIsArray"])
+        self.assertEqual(out["len"], 0)
+
+        live_js = (ROOT / "hypnomix" / "app" / "daw" / "js" / "live.js").read_text(encoding="utf-8")
+        m = next(
+            (line.strip() for line in live_js.splitlines() if "const isEndMasterPlug =" in line),
+            "",
+        )
+        self.assertTrue(m, "isEndMasterPlug definition missing in live.js")
+        proc = subprocess.run(
+            [
+                NODE,
+                "-e",
+                m
+                + "\nconsole.log(JSON.stringify({"
+                + "hm: isEndMasterPlug('HypnoMaster'), "
+                + "hb: isEndMasterPlug('HypnoBalance'), "
+                + "an: isEndMasterPlug('Spectrum Analyzer'), "
+                + "mt: isEndMasterPlug('LUFS Meter'), "
+                + "sp: isEndMasterPlug('SPAN'), "
+                + "eq: isEndMasterPlug('Studio EQ'), "
+                + "cp: isEndMasterPlug('HypnoChannel')"
+                + "}));",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        res = json.loads(proc.stdout.strip())
+        self.assertTrue(res["hm"])
+        self.assertTrue(res["hb"])
+        self.assertTrue(res["an"])
+        self.assertTrue(res["mt"])
+        self.assertTrue(res["sp"])
+        self.assertFalse(res["eq"])
+        self.assertFalse(res["cp"])
+
 
 if __name__ == "__main__":
     unittest.main()
