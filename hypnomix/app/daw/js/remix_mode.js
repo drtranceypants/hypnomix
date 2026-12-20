@@ -788,10 +788,79 @@
     return count;
   }
 
+  /* the most clips of the song the Release Gate judge is sent (it reads only each clip's span of its file) */
+  const HOST_MIX_MAX = 96;
+  const regionFiles = (info) => {
+    if (!info) return [];
+    const files = Array.isArray(info.sourceFiles) ? info.sourceFiles.filter(Boolean).map(String) : [];
+    if (files.length) return files;
+    const one = info.sourcePath || info.filePath || (info.audio && (info.audio.sourcePath || info.audio.filePath)) || '';
+    return one ? [String(one).trim()] : [];
+  };
+  /* The song as the session plays it, for the remix's Release Gate judge: every unmuted clip of every audio track that
+     is heard (a solo leaves the others out), at its place, from its trim, for its length, at its track fader plus clip
+     gain and its pan. The engine knows a clip's files and front trim (region_get_info: sourceFiles, one mono file per
+     channel for an imported stereo file, and sourceStartSamples); asked in small batches, once per clip. Effects,
+     sends, buses, fades and automation are not part of it. */
+  async function collectHostMix(tracks, isCopy, canQuery, sr, bpm) {
+    const spb = 60 / bpm;
+    const heard = tracks.filter((tr) => {
+      if (!tr || tr.isMaster || tr.isReturn || isGeneratedTrack(tr)) return false;
+      const tType = String(tr.type || tr.kind || '').toLowerCase();
+      return !(tType === 'midi' || tType === 'bus' || tType === 'master' || tType === 'return');
+    });
+    const soloed = heard.some((tr) => tr.solo);
+    const want = [];
+    for (let ti = 0; ti < heard.length && want.length < HOST_MIX_MAX; ti++) {
+      const tr = heard[ti];
+      if (tr.mute || (soloed && !tr.solo)) continue;
+      const fader = Number(tr.faderDb);
+      const faderDb = Number.isFinite(fader) ? fader : 0;
+      if (faderDb <= -120) continue;
+      const isVocal = VOCAL_RX.test(String(tr.name || ''));
+      const pan = Number(tr.pan);
+      const clips = Array.isArray(tr.clips) ? tr.clips : [];
+      for (let ci = 0; ci < clips.length && want.length < HOST_MIX_MAX; ci++) {
+        const cl = clips[ci];
+        if (!cl || cl.muted || cl.kind === 'midi' || isCopy(tr, cl)) continue;
+        want.push({ cl, faderDb, isVocal, pan: Number.isFinite(pan) ? Math.max(-1, Math.min(1, pan)) : 0 });
+      }
+    }
+    const out = [];
+    for (let i = 0; i < want.length; i += 8) {
+      const batch = want.slice(i, i + 8);
+      const infos = await Promise.all(batch.map((w) => (canQuery && w.cl.id != null && w.cl.real !== false
+        ? Promise.resolve().then(() => HX.mcp.call('region_get_info', { regionId: String(w.cl.id) }, { quiet: true })).catch(() => null)
+        : Promise.resolve(null))));
+      batch.forEach((w, k) => {
+        const cl = w.cl, info = infos[k];
+        let files = regionFiles(info);
+        if (!files.length) {
+          const p = String(cl.sourcePath || cl.filePath || cl.source || '').trim();
+          if (p && /[\\/]/.test(p)) files = [p];
+        }
+        if (!files.length) return;
+        const offSamples = info && Number.isFinite(Number(info.sourceStartSamples)) ? Number(info.sourceStartSamples) : Number(cl.offS) || 0;
+        const num = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+        const pos = num(info && info.startSample) ?? num(cl.pos);
+        const lenS = num(info && info.lengthSamples) ?? num(cl.lenS);
+        const start_s = pos != null ? pos / sr : (Number(cl.start) || 0) * spb;
+        const length_s = lenS != null && lenS > 0 ? lenS / sr : (Number(cl.len) || 0) * spb;
+        if (!(length_s > 0)) return;
+        const e = { path: files[0], start_s, offset_s: Math.max(0, offSamples) / sr, length_s,
+          gain_db: w.faderDb + (Number.isFinite(Number(cl.gainDb)) ? Number(cl.gainDb) : 0), pan: w.pan, vocal: w.isVocal };
+        if (files.length > 1) e.paths = files.slice(0, 2);
+        out.push(e);
+      });
+    }
+    return out;
+  }
+
   async function collectAllSessionAudioSources() {
     const sess = getSession();
     const tracks = getSessionTracks();
     const bpm = Number.isFinite(Number(sess.tempo)) && Number(sess.tempo) > 0 ? Number(sess.tempo) : 120;
+    const sr = Number(sess.sampleRate || sess.sr) || 48000;
     const harmonic_paths = [];
     const drum_paths = [];
     const vocal_paths = [];
@@ -800,6 +869,8 @@
     const canQuery = !!(HX.mcp && HX.mcp.connected && typeof HX.mcp.call === 'function');
     const isCopy = remixCopyTest();
     let regionQueries = 0;
+    let host_mix = [];
+    try { host_mix = await collectHostMix(tracks, isCopy, canQuery, sr, bpm); } catch (_) { host_mix = []; }
 
     for (let ti = 0; ti < tracks.length; ti++) {
       const tr = tracks[ti];
@@ -841,6 +912,7 @@
       harmonic_paths,
       drum_paths,
       vocal_paths,
+      host_mix,
       session_dir: sess.path || sess.dir || '',
     };
   }
@@ -1612,7 +1684,7 @@
     if (g.verdict === 'pass') return 'Release Gate: all ' + (g.checks_run || []).length + ' checks passed.' + movedTxt;
     const what = (g.failed_checks || []).map((c) => GATE_PLAIN[c] || 'one check needs a listen').join('; ');
     return 'Release Gate: ' + (what || 'something needs a listen') + '.' + movedTxt
-      + ' Listen to this part and adjust your own tracks if needed.';
+      + ' Listen to this part and adjust your own tracks if needed.' + (g.reference_note ? ' ' + g.reference_note : '');
   }
 
   async function generateAndAddRemix() {
@@ -1668,6 +1740,7 @@
           track_overrides: Object.assign({}, state.prefs.track_overrides),
           host_audio_paths: allHost,
           vocal_paths: sources.vocal_paths,
+          host_mix: Array.isArray(sources.host_mix) && sources.host_mix.length ? sources.host_mix : undefined,
           session_dir: sources.session_dir || undefined,
           techniques: activeTechniqueIds(),
           selective_fx: activeSelectiveFxIds(),

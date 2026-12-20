@@ -1033,10 +1033,26 @@ def measure_lufs(audio: np.ndarray, sr: int = DEFAULT_SR) -> float:
     return lufs
 
 
+def _host_source_path(raw: Any) -> Path | None:
+    if not raw:
+        return None
+    try:
+        p = Path(str(raw)).expanduser()
+        return p if p.is_file() else None
+    except (OSError, RuntimeError, ValueError):   # "~nobody/...", a name too long for the disk, a broken link loop
+        return None
+
+
 def _normalize_host_sources(
     host_audio_paths: list[Any] | None,
     host_audio_path: str | None,
 ) -> list[dict[str, Any]]:
+    """The song's audio as a list of sources. An entry is a plain path (read whole, at unity, from the remix's start) or
+    a clip as the session plays it: {path, start_s, offset_s, length_s, gain_db, pan, muted, vocal}. start_s is where the
+    clip sits from the remix's start, offset_s how far into the file it begins (a front trim), length_s how much of the
+    file it plays, gain_db its track fader plus its clip gain, pan -1 (left) .. 1 (right). An imported stereo file the
+    engine keeps as one mono file per channel comes as "paths": [left, right]. A muted clip, or one at -120 dB or
+    under, is left out. A clip that starts before the remix loses the part before it."""
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     items: list[Any] = []
@@ -1046,27 +1062,56 @@ def _normalize_host_sources(
         items.append(host_audio_path)
 
     for item in items:
+        pair: list[Path] = []
+        offset_sec, length_sec, gain_db, pan, vocal = 0.0, None, 0.0, 0.0, False
         if isinstance(item, dict):
+            if item.get("muted"):
+                continue
             raw_p = item.get("path") or item.get("filePath") or item.get("sourcePath") or item.get("source")
-            start_sec = _num(item.get("start_sec") or 0.0, 0.0)
+            if isinstance(item.get("paths"), (list, tuple)):
+                pair = [q for q in (_host_source_path(x) for x in list(item["paths"])[:2]) if q is not None]
+                if len(pair) == 2:
+                    raw_p = raw_p or pair[0]
+                else:
+                    raw_p = raw_p or (pair[0] if pair else None)
+                    pair = []
+            start_sec = _num(item.get("start_s", item.get("start_sec")) or 0.0, 0.0)
+            offset_sec = max(0.0, _num(item.get("offset_s", item.get("offset_sec")) or 0.0, 0.0))
+            ln = _num(item.get("length_s", item.get("length_sec")), None)
+            length_sec = ln if ln is not None and ln > 0 else None
+            gain_db = _num(item.get("gain_db"), 0.0)
+            pan = max(-1.0, min(1.0, _num(item.get("pan"), 0.0)))
+            vocal = bool(item.get("vocal"))
+            if gain_db <= -120.0:                     # a fader all the way down: nothing of it is heard
+                continue
         elif isinstance(item, (str, Path)):
             raw_p = str(item)
             start_sec = 0.0
         else:
             continue
-        if not raw_p:
+        p = _host_source_path(raw_p)
+        if p is None:
             continue
+        if start_sec < 0.0:                           # it started before the remix: only what is left of it plays
+            offset_sec -= start_sec
+            if length_sec is not None:
+                length_sec += start_sec
+                if length_sec <= 0.0:
+                    continue
+            start_sec = 0.0
         try:
-            p = Path(str(raw_p)).expanduser()
-            if not p.is_file():
-                continue
-            key = f"{p.resolve()}|{start_sec:.3f}"
-        except (OSError, RuntimeError, ValueError):   # "~nobody/...", a name too long for the disk, a broken link loop
+            names = "+".join(str(q.resolve()) for q in (pair or [p]))
+        except (OSError, RuntimeError, ValueError):
             continue
+        key = f"{names}|{start_sec:.3f}|{offset_sec:.3f}|{length_sec}|{gain_db:.2f}|{pan:.3f}"
         if key in seen:
             continue
         seen.add(key)
-        out.append({"path": p, "start_sec": max(0.0, start_sec)})
+        src: dict[str, Any] = {"path": p, "start_sec": start_sec, "offset_sec": offset_sec, "length_sec": length_sec,
+                               "gain_db": gain_db, "pan": pan, "vocal": vocal}
+        if pair:
+            src["paths"] = pair
+        out.append(src)
     return out
 
 
@@ -1077,9 +1122,11 @@ def _load_and_sum_host_audio(
     target_len: int,
     with_lufs: bool = True,
 ) -> tuple[np.ndarray | None, float]:
-    """Load & sum host song audio to stereo `(target_len, 2)` and measure its integrated LUFS. A caller that throws
-    the loudness away passes with_lufs=False: the K-weighted copies it takes cost ~0.45 s and ~0.27 GB of peak memory on
-    a 4-minute 48 kHz stereo song, and DEFAULT_HOST_LUFS comes back instead."""
+    """Load & sum host song audio to stereo `(target_len, 2)` and measure its integrated LUFS. Each source is placed at
+    its start, read from its offset for its length, and given its gain and pan (see _normalize_host_sources); a plain
+    path is read whole at unity from the remix's start, as before. A caller that throws the loudness away passes
+    with_lufs=False: the K-weighted copies it takes cost ~0.45 s and ~0.27 GB of peak memory on a 4-minute 48 kHz
+    stereo song, and DEFAULT_HOST_LUFS comes back instead."""
     sources = _normalize_host_sources(host_audio_paths, host_audio_path)
     if not sources:
         return None, DEFAULT_HOST_LUFS
@@ -1097,18 +1144,34 @@ def _load_and_sum_host_audio(
         i0 = int(round(src["start_sec"] * sr))
         if i0 >= base_len:                            # it starts after the remix ends: nothing of it is heard, and
             continue                                  # a far-off start would only grow the buffer until memory runs out
+        offset_sec = float(src.get("offset_sec") or 0.0)
+        length_sec = src.get("length_sec")
+        want_sec = (limit - i0) / sr                  # what fits from its start to the read limit
+        if length_sec is not None:
+            want_sec = min(want_sec, float(length_sec))
         try:
-            with sf.SoundFile(str(src["path"])) as fh:
-                file_sr = int(fh.samplerate)
-                frames = int(fh.frames)
-                if file_sr <= 0 or frames <= 0:
-                    continue
-                skip = int(round(-i0 * file_sr / sr)) if i0 < 0 else 0     # a source that starts before the remix
-                if skip >= frames:
-                    continue
-                want = int(math.ceil((limit - max(i0, 0)) * file_sr / sr)) + 16
-                fh.seek(skip)
-                data = fh.read(min(frames - skip, want), dtype="float32", always_2d=True)
+            files = src.get("paths") or [src["path"]]
+            chans: list[np.ndarray] = []
+            file_sr = 0
+            for f in files:
+                with sf.SoundFile(str(f)) as fh:
+                    rate, frames = int(fh.samplerate), int(fh.frames)
+                    if rate <= 0 or frames <= 0 or (file_sr and rate != file_sr):   # both halves of a pair match
+                        break
+                    file_sr = rate
+                    skip = int(round(offset_sec * file_sr))
+                    want = int(math.ceil(want_sec * file_sr)) + (16 if length_sec is None else 0)
+                    if skip >= frames or want <= 0:
+                        break
+                    fh.seek(skip)
+                    chans.append(fh.read(min(frames - skip, want), dtype="float32", always_2d=True))
+            if not chans or len(chans) != len(files):
+                continue
+            if len(chans) == 2:                       # one mono file per channel: left and right
+                m = min(chans[0].shape[0], chans[1].shape[0])
+                data = np.stack([chans[0][:m, 0], chans[1][:m, 0]], axis=1)
+            else:
+                data = chans[0]
         except Exception:
             continue
         if data.size == 0:
@@ -1124,8 +1187,14 @@ def _load_and_sum_host_audio(
             up = int(sr) // g
             down = int(file_sr) // g
             stereo = signal.resample_poly(stereo, up, down, axis=0)
+        if length_sec is not None:                    # resampling can add a frame or two past the clip's end
+            stereo = stereo[: int(round(float(length_sec) * sr))]
+        gain = 10.0 ** (float(src.get("gain_db") or 0.0) / 20.0)
+        pan = float(src.get("pan") or 0.0)
+        if gain != 1.0 or pan != 0.0:                 # a plain path stays exactly as read (no multiply)
+            lr = np.array([gain * min(1.0, 1.0 - pan), gain * min(1.0, 1.0 + pan)], dtype=stereo.dtype)
+            stereo = stereo * lr                      # balance: panning right turns the left side down
 
-        i0 = max(i0, 0)
         n = min(stereo.shape[0], limit - i0)
         if n <= 0:
             continue
