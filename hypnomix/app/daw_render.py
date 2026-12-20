@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import datetime
 import math
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -229,17 +231,43 @@ def _time_varying_lpf_stereo(
     n = stereo.shape[0]
     out = np.empty((n, 2), dtype=np.float64)
     nyq = 0.5 * sr
-    zi_l = np.zeros((1, 2), dtype=np.float64)
-    zi_r = np.zeros((1, 2), dtype=np.float64)
+    zi = np.zeros((1, 2, 2), dtype=np.float64)        # (section, state, channel): L and R in one call
 
-    for start in range(0, n, block_size):
+    starts = range(0, n, block_size)
+    fcs = []
+    for start in starts:
+        fc = float(np.mean(cutoff_hz[start:min(n, start + block_size)]))
+        fcs.append(max(40.0, min(fc, nyq * 0.92)))
+    # every block's filter designed in one go (signal.butter per block was most of the time)
+    all_sos = _butter2_lowpass_sos(np.asarray(fcs, dtype=np.float64) / nyq)
+    for i, start in enumerate(starts):
         end = min(n, start + block_size)
-        fc = float(np.mean(cutoff_hz[start:end]))
-        fc = max(40.0, min(fc, nyq * 0.92))
-        sos = signal.butter(2, fc / nyq, btype="lowpass", output="sos")
-        out[start:end, 0], zi_l = signal.sosfilt(sos, stereo[start:end, 0], zi=zi_l)
-        out[start:end, 1], zi_r = signal.sosfilt(sos, stereo[start:end, 1], zi=zi_r)
+        out[start:end], zi = signal.sosfilt(all_sos[i:i + 1], stereo[start:end], axis=0, zi=zi)
     return out
+
+
+def _butter2_lowpass_sos(wn: np.ndarray) -> np.ndarray:
+    """`signal.butter(2, w, btype="lowpass", output="sos")[0]` for every w in `wn` (0 < w < 1) at once, by scipy's own
+    steps (pre-warp, analog poles, bilinear transform, one section). A coefficient can differ from scipy's in the last
+    bit (vectorised tan; scipy multiplies the poles through np.convolve); tests/test_render_speed_exact.py bounds the
+    filtered output against the per-block scipy design."""
+    wn = np.asarray(wn, dtype=np.float64)
+    warped = 4.0 * np.tan(np.pi * wn / 2.0)                              # iirfilter's pre-warp (fs = 2)
+    p = -np.exp(1j * np.pi * np.arange(-1, 2, 2) / 4.0)                  # buttap(2)
+    p = warped[:, None] * p[None, :]                                     # lp2lp_zpk
+    pz = (4.0 + p) / (4.0 - p)                                           # bilinear_zpk (fs2 = 4)
+    k = (warped ** 2) * np.real(1.0 / np.prod(4.0 - p, axis=1))
+    up = np.where(pz[:, 0].imag > 0, pz[:, 0], pz[:, 1])
+    down = np.where(pz[:, 0].imag > 0, pz[:, 1], pz[:, 0])
+    p1 = (up + np.conj(down)) / 2.0                                      # _cplxreal
+    sos = np.empty((wn.size, 6), dtype=np.float64)
+    sos[:, 0] = k
+    sos[:, 1] = 2.0 * k
+    sos[:, 2] = k
+    sos[:, 3] = 1.0
+    sos[:, 4] = (-2.0 * p1.real)
+    sos[:, 5] = (p1 * np.conj(p1)).real
+    return sos
 
 
 def _shimmer_plate_reverb(
@@ -302,6 +330,17 @@ def _shimmer_plate_reverb(
     a_damp = np.array([1.0, -damp_a], dtype=np.float64)
     fb_gain = 0.78
 
+    # the two modulated taps' delays for the whole signal, once (each sample's value is the one a block would make)
+    t_all = np.arange(n, dtype=np.int64).astype(np.float64) / float(sr)
+    delay1_all = np.maximum(32.0, float(base_delays[1]) + 4.0 * mod_scale * np.sin(2.0 * math.pi * 0.43 * t_all))
+    delay3_all = np.maximum(32.0, float(base_delays[3]) + 5.0 * mod_scale * np.cos(2.0 * math.pi * 0.31 * t_all))
+    del t_all
+    full_block = np.arange(block, dtype=np.int64)
+    delay_rows = np.empty((4, block), dtype=np.float64)
+    delay_rows[0] = float(base_delays[0])
+    delay_rows[2] = float(base_delays[2])
+    line_rows = np.arange(4)[:, None]
+
     for start in range(0, n, block):
         end = min(n, start + block)
         blen = end - start
@@ -314,35 +353,26 @@ def _shimmer_plate_reverb(
             cut_idx += 1
 
         # Read 4 delayed blocks with continuous fractional linear interpolation on modulated taps 1 & 3
-        idx_i = np.arange(blen, dtype=np.int64)
+        idx_i = full_block[:blen]
         idx_f = idx_i.astype(np.float64)
-        t_vec = (start + idx_f) / float(sr)
-        mod1_vec = 4.0 * mod_scale * np.sin(2.0 * math.pi * 0.43 * t_vec)
-        mod3_vec = 5.0 * mod_scale * np.cos(2.0 * math.pi * 0.31 * t_vec)
-        delay_vecs = (
-            np.full(blen, float(base_delays[0]), dtype=np.float64),
-            np.maximum(32.0, float(base_delays[1]) + mod1_vec),
-            np.full(blen, float(base_delays[2]), dtype=np.float64),
-            np.maximum(32.0, float(base_delays[3]) + mod3_vec),
-        )
+        delay_rows[1, :blen] = delay1_all[start:end]
+        delay_rows[3, :blen] = delay3_all[start:end]
 
-        read_vecs = np.empty((4, blen), dtype=np.float64)
-        for ch in range(4):
-            fpos = (write_pos + idx_f - delay_vecs[ch]) % buf_len
-            f_floor = np.floor(fpos)
-            i0 = f_floor.astype(np.int64) % buf_len
-            i1 = (i0 + 1) % buf_len
-            frac = fpos - f_floor
-            read_vecs[ch] = (1.0 - frac) * lines[ch, i0] + frac * lines[ch, i1]
+        # (the four lines at once: the same arithmetic for every sample as line by line)
+        fpos = (write_pos + idx_f - delay_rows[:, :blen]) % buf_len
+        f_floor = np.floor(fpos)
+        i0 = f_floor.astype(np.int64) % buf_len
+        i1 = (i0 + 1) % buf_len
+        frac = fpos - f_floor
+        read_vecs = (1.0 - frac) * lines[line_rows, i0] + frac * lines[line_rows, i1]
 
         # Apply Hadamard feedback mixing + warm SR-scaled damping + feedback DC blocker
         mixed = H @ read_vecs
-        damped = np.empty_like(mixed)
-        for ch in range(4):
-            prev = lp_state[ch]
-            d_ch, _ = signal.lfilter(b_damp, a_damp, mixed[ch], zi=np.array([prev * damp_a]))
-            lp_state[ch] = float(d_ch[-1]) if blen > 0 else prev
-            damped[ch], dc_zi[ch] = signal.lfilter(dc_b, dc_a, d_ch, zi=dc_zi[ch])
+        # (the four lines in one call each: lfilter runs every row on its own, the same numbers as row by row)
+        d_all, _ = signal.lfilter(b_damp, a_damp, mixed, axis=-1, zi=(lp_state * damp_a)[:, None])
+        if blen > 0:
+            lp_state[:] = d_all[:, -1]
+        damped, dc_zi = signal.lfilter(dc_b, dc_a, d_all, axis=-1, zi=dc_zi)
 
         in_l = pre_in[start:end, 0]
         in_r = pre_in[start:end, 1]
@@ -376,6 +406,16 @@ def _shimmer_plate_reverb(
     return stereo * (1.0 - 0.35 * w) + wet_total * w
 
 
+def _resample_poly_stereo(x: np.ndarray, up: int, down: int) -> np.ndarray:
+    """`signal.resample_poly(x, up, down, axis=0)`, the two channels of a long stereo buffer side by side (scipy filters
+    each column on its own and lets go of the GIL, so the numbers are the same)."""
+    if x.ndim != 2 or x.shape[1] != 2 or x.shape[0] < 48000:
+        return signal.resample_poly(x, up, down, axis=0)
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="resample") as ex:
+        cols = list(ex.map(lambda c: signal.resample_poly(x[:, c], up, down), (0, 1)))
+    return np.stack(cols, axis=1)
+
+
 def _soft_ceiling_limiter(
     stereo: np.ndarray,
     ceiling_dbfs: float = PEAK_CEILING_DBFS,
@@ -392,7 +432,7 @@ def _soft_ceiling_limiter(
     use_os = int(sr) < 176400
 
     # Measure 4x oversampled true peak before early-exit check so inter-sample peaks are caught
-    up = signal.resample_poly(buf, 4, 1, axis=0) if use_os else buf
+    up = _resample_poly_stereo(buf, 4, 1) if use_os else buf
     tp_peak = max(float(np.max(np.abs(buf))), float(np.max(np.abs(up))))
     if tp_peak <= ceil_lin:
         return buf.copy()
@@ -427,13 +467,13 @@ def _soft_ceiling_limiter(
     out = buf * np.power(10.0, g_db / 20.0)[:, None]
 
     # 4x oversampled soft-knee tanh safety stage (suppresses harmonic aliasing)
-    up_out = signal.resample_poly(out, 4, 1, axis=0) if use_os else out
+    up_out = _resample_poly_stereo(out, 4, 1) if use_os else out
     if max(float(np.max(np.abs(out))), float(np.max(np.abs(up_out)))) > ceil_lin:
         up_soft = ceil_lin * np.tanh(up_out / ceil_lin)
-        out = signal.resample_poly(up_soft, 1, 4, axis=0)[:n] if use_os else up_soft
+        out = _resample_poly_stereo(up_soft, 1, 4)[:n] if use_os else up_soft
 
     # Final 4x true-peak trim guarantees strict <= ceiling_dbfs even on extreme ISP square edges
-    up_chk = signal.resample_poly(out, 4, 1, axis=0) if use_os else out
+    up_chk = _resample_poly_stereo(out, 4, 1) if use_os else out
     tp_final = max(float(np.max(np.abs(out))), float(np.max(np.abs(up_chk))))
     if tp_final > ceil_lin:
         out *= (ceil_lin * 0.997) / tp_final
@@ -736,55 +776,68 @@ def _synth_atmospheric_pad(
     att_n = max(1, int(0.180 * sr))  # 180 ms slow attack
     rel_n = max(1, int(0.550 * sr))  # 550 ms lush release
 
-    for n in notes:
-        st = int(round(float(n.get("start", 0.0)) * beat_to_samp))
-        dur = max(1, int(round(float(n.get("dur", 2.0)) * beat_to_samp)))
-        if st >= n_samples:
-            continue
-        # Allow release tail to extend smoothly beyond note-off (up to end of song)
-        total_len = dur + rel_n
-        en = min(n_samples, st + total_len)
-        seg_len = en - st
-        if seg_len <= 0:
-            continue
+    workers = min(len(detune_ratios), os.cpu_count() or 1)
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pad-voice") if workers > 1 else None
+    try:
+        for n in notes:
+            st = int(round(float(n.get("start", 0.0)) * beat_to_samp))
+            dur = max(1, int(round(float(n.get("dur", 2.0)) * beat_to_samp)))
+            if st >= n_samples:
+                continue
+            # Allow release tail to extend smoothly beyond note-off (up to end of song)
+            total_len = dur + rel_n
+            en = min(n_samples, st + total_len)
+            seg_len = en - st
+            if seg_len <= 0:
+                continue
 
-        f0 = _midi_to_hz(int(n.get("pitch", 60)))
-        vel = max(1, min(127, int(n.get("vel", 74)))) / 127.0
+            f0 = _midi_to_hz(int(n.get("pitch", 60)))
+            vel = max(1, min(127, int(n.get("vel", 74)))) / 127.0
 
-        t = np.arange(seg_len, dtype=np.float64) / sr
-        env = np.ones(seg_len, dtype=np.float64) * vel
-        a_n = min(att_n, seg_len)
-        if a_n > 0:
-            env[:a_n] *= 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, a_n)))
-        rel_start = min(dur, seg_len)
-        r_len = seg_len - rel_start
-        if r_len > 0:
-            env[rel_start:] *= 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, r_len)))
-        elif seg_len > 16:
-            # Tiny anti-click tail if truncated at song end
-            tail = min(int(0.02 * sr), seg_len)
-            env[-tail:] *= np.linspace(1.0, 0.0, tail)
+            t = np.arange(seg_len, dtype=np.float64) / sr
+            env = np.ones(seg_len, dtype=np.float64) * vel
+            a_n = min(att_n, seg_len)
+            if a_n > 0:
+                env[:a_n] *= 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, a_n)))
+            rel_start = min(dur, seg_len)
+            r_len = seg_len - rel_start
+            if r_len > 0:
+                env[rel_start:] *= 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, r_len)))
+            elif seg_len > 16:
+                # Tiny anti-click tail if truncated at song end
+                tail = min(int(0.02 * sr), seg_len)
+                env[-tail:] *= np.linspace(1.0, 0.0, tail)
 
-        # Lush warm additive timbre (fundamental + soft 2nd/3rd/4th harmonics, zero harsh fizz)
-        seg_l = np.zeros(seg_len, dtype=np.float64)
-        seg_r = np.zeros(seg_len, dtype=np.float64)
-        for v_idx, ratio in enumerate(detune_ratios):
-            fv = f0 * ratio
-            ph0 = (v_idx * 2.13 + (st % 17) * 0.31) % (2.0 * math.pi)
-            base_ph = 2.0 * np.pi * fv * t + ph0
-            voice = (
-                1.00 * np.sin(base_ph)
-                + 0.42 * np.sin(2.0 * base_ph)
-                + 0.18 * np.sin(3.0 * base_ph)
-                + 0.08 * np.sin(4.0 * base_ph)
-            )
-            gl, gr = pan_gains[v_idx]
-            seg_l += voice * gl
-            seg_r += voice * gr
+            # Lush warm additive timbre (fundamental + soft 2nd/3rd/4th harmonics, zero harsh fizz)
+            seg_l = np.zeros(seg_len, dtype=np.float64)
+            seg_r = np.zeros(seg_len, dtype=np.float64)
 
-        scale = 0.065
-        out[st:en, 0] += seg_l * env * scale
-        out[st:en, 1] += seg_r * env * scale
+            def _voice(v_idx: int, f0: float = f0, st: int = st, t: np.ndarray = t) -> np.ndarray:
+                fv = f0 * detune_ratios[v_idx]
+                ph0 = (v_idx * 2.13 + (st % 17) * 0.31) % (2.0 * math.pi)
+                base_ph = 2.0 * np.pi * fv * t + ph0
+                return (
+                    1.00 * np.sin(base_ph)
+                    + 0.42 * np.sin(2.0 * base_ph)
+                    + 0.18 * np.sin(3.0 * base_ph)
+                    + 0.08 * np.sin(4.0 * base_ph)
+                )
+
+            # the seven voices are worked out side by side (numpy lets go of the GIL) and summed in voice order, so the
+            # sums are the ones a plain loop makes
+            voice_ids = range(len(detune_ratios))
+            voices = pool.map(_voice, voice_ids) if pool is not None else map(_voice, voice_ids)
+            for v_idx, voice in enumerate(voices):
+                gl, gr = pan_gains[v_idx]
+                seg_l += voice * gl
+                seg_r += voice * gr
+
+            scale = 0.065
+            out[st:en, 0] += seg_l * env * scale
+            out[st:en, 1] += seg_r * env * scale
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True)
 
     # Strict 180 Hz HPF + warm 1800 Hz LPF
     nyq = 0.5 * sr

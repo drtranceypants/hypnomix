@@ -402,7 +402,8 @@ def _percussive(y, sr):
     import librosa
     sr2 = 22050
     y2 = librosa.resample(y.astype(np.float32), orig_sr=sr, target_sr=sr2) if sr != sr2 else y.astype(np.float32)
-    return librosa.effects.percussive(y2, margin=2.0).astype(np.float64), sr2
+    from hypnomix.ears.key import percussive_whole                  # librosa.effects.percussive to the last bit, median filters threaded
+    return percussive_whole(y2, margin=2.0).astype(np.float64), sr2
 
 
 def audio_roles(path, kind, tm, sens=0.5, role=None):
