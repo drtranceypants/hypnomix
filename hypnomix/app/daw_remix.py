@@ -1506,6 +1506,176 @@ def _guard_flip_stems(res: dict[str, Any], stems_list: list[dict[str, Any]], ble
     return stems_list
 
 
+# ---------------------------------------------------------------------------
+# Release Gate judge for HypnoDAW Remix renders (same critic as the HypnoRemix Live device)
+# ---------------------------------------------------------------------------
+
+# Where each new remix track's fader starts in HypnoDAW (remix_mode.js keeps the same table as its fallback).
+_STEM_FADER_DB_BY_BALANCE: dict[str, dict[str, float]] = {
+    "tucked": {"drums": -7.0, "sub_bass": -8.5, "wobble_bass": -7.5},
+    "balanced": {"drums": -3.5, "sub_bass": -4.5, "wobble_bass": -4.5},
+    "forward": {"drums": -1.5, "sub_bass": -3.0, "wobble_bass": -3.5},
+}
+_STEM_FADER_DB_FIXED: dict[str, float] = {
+    "pad": -6.5, "fx": -6.5, "reverse_pad": -7.5, "reverse_guitar": -6.5, "guitar_chops": -4.5,
+    "beat_shifted": -5.5, "vocal_chops": -5.0, "strings_swells": -8.5,
+}
+_STEM_FADER_DB_DEFAULT = -4.5
+JUDGE_MAX_PASSES = 4
+
+
+def remix_stem_start_fader_db(role: Any, balance: Any = "tucked") -> float:
+    """The fader a new remix track starts at, before the critic's bounded moves."""
+    r = str(role or "").strip().lower()
+    bal = str(balance or "tucked").strip().lower()
+    by_bal = _STEM_FADER_DB_BY_BALANCE.get(bal) or _STEM_FADER_DB_BY_BALANCE["forward"]   # as remix_mode.js: else forward
+    if r in by_bal:
+        return by_bal[r]
+    return _STEM_FADER_DB_FIXED.get(r, _STEM_FADER_DB_DEFAULT)
+
+
+def _remix_critic_module() -> Any:
+    """The HypnoRemix device's critic (Release Gate + bounded moves). Its file is also copied next to the Live device
+    and runs there on its own, so it adds its folder to sys.path when imported: undone here, so the app's import path
+    stays as it was."""
+    saved = list(sys.path)
+    try:
+        from hypnomix.app.hypnoremix_m4l import hypnoremix_server as critic
+    finally:
+        sys.path[:] = saved
+    return critic
+
+
+def judge_remix_mix(
+    stems_list: list[dict[str, Any]],
+    *,
+    render_mod: Any,
+    host_audio_paths: Any = None,
+    host_audio_path: Any = None,
+    vocal_paths: Any = None,
+    sr: int = 48000,
+    balance: Any = "tucked",
+    full_song: bool = False,
+    max_passes: int = JUDGE_MAX_PASSES,
+) -> dict[str, Any]:
+    """Judge the remix the way the HypnoRemix device does, but offline: the song plus every remix stem at the fader it
+    will get is run through the Release Gate (a section skips the start/end check; a full song runs every check), and
+    the critic's moves (half the measured excess, at most 3 dB from the start fader in total) are tried on the mix
+    again until it passes or nothing a fader can fix is left. Only the new remix tracks move: the song is never touched.
+    Sets st["fader_db"] on every judged stem and returns the gate summary."""
+    import tempfile
+
+    import numpy as np
+    import soundfile as sf
+
+    critic = _remix_critic_module()
+    active = [st for st in stems_list if isinstance(st, dict) and st.get("path") and not st.get("muted_by_default")
+              and Path(str(st["path"])).is_file()]
+    if not active:
+        return {"ran": False, "reason": "no stems to judge"}
+
+    arrs: list[Any] = []
+    for st in active:
+        y, s_sr = sf.read(str(st["path"]), dtype="float32", always_2d=True)
+        if y.shape[1] == 1:
+            y = np.repeat(y, 2, axis=1)
+        y = y[:, :2]
+        if int(s_sr) != int(sr):
+            from scipy.signal import resample_poly
+            g = math.gcd(int(sr), int(s_sr))
+            y = resample_poly(y, int(sr) // g, int(s_sr) // g, axis=0).astype("float32")
+        arrs.append(y)
+    n = max(a.shape[0] for a in arrs)
+    arrs = [a if a.shape[0] == n else np.pad(a, ((0, n - a.shape[0]), (0, 0))) for a in arrs]
+
+    host, _ = render_mod._load_and_sum_host_audio(
+        host_audio_paths=list(host_audio_paths) if host_audio_paths else None,
+        host_audio_path=str(host_audio_path) if host_audio_path else None, sr=int(sr), target_len=n)
+    host = np.zeros((n, 2)) if host is None else np.asarray(host, dtype=np.float64)[:n, :2]
+    vox = None
+    host_set = {str(p) for p in (host_audio_paths or [])} | ({str(host_audio_path)} if host_audio_path else set())
+    # the vocal check splits the mix into vocal and backing, so the vocal must be part of the song that was summed
+    if vocal_paths and {str(p) for p in vocal_paths} <= host_set:
+        vox, _ = render_mod._load_and_sum_host_audio(host_audio_paths=list(vocal_paths), host_audio_path=None,
+                                                    sr=int(sr), target_len=n)
+        if vox is not None:
+            vox = np.asarray(vox, dtype=np.float64)[:n, :2]
+
+    start = [float(remix_stem_start_fader_db(st.get("role"), balance)) for st in active]
+    fader = list(start)
+    tracks = [{"index": i, "id": str(st.get("role") or f"stem{i}"),
+               "name": f"{st.get('role') or ''} {st.get('name') or ''}".strip(),
+               "is_remix": True} for i, st in enumerate(active)]
+    config = {"gate_profile": "remix", "full_song": bool(full_song), "use_ai_critic": False}
+    history: list[dict[str, Any]] = []
+    result: dict[str, Any] = {}
+    with tempfile.TemporaryDirectory(prefix="hypnoremix_judge_") as td:
+        mix_wav, back_wav, vox_wav = Path(td) / "mix.wav", Path(td) / "backing.wav", Path(td) / "vocal.wav"
+        data: dict[str, Any] = {}
+        if vox is not None and float(np.max(np.abs(vox))) > 1e-5:
+            sf.write(str(vox_wav), vox.astype("float32"), int(sr), subtype="FLOAT")
+            data["vocal_stem_path"] = str(vox_wav)
+            data["backing_stem_path"] = str(back_wav)
+        if float(np.max(np.abs(host))) > 1e-5:
+            # the song on its own, once: what it already fails is not the remix's doing, so no remix move chases it
+            song_wav = Path(td) / "song.wav"
+            sf.write(str(song_wav), host.astype("float32"), int(sr), subtype="FLOAT")
+            kw: dict[str, Any] = {"profile": "remix"}
+            if "vocal_stem_path" in data:
+                sf.write(str(back_wav), (host - vox).astype("float32"), int(sr), subtype="FLOAT")
+                kw.update(vocal_stem_path=data["vocal_stem_path"], backing_stem_path=str(back_wav))
+            song_gate = critic.evaluate_audio_release_gate(str(song_wav), **kw)
+            if not full_song:
+                song_gate = critic.gate_as_section(song_gate)
+            song_snr = ((song_gate.get("checks_by_name") or {}).get("vocal_snr_and_anti_acapella") or {}).get(
+                "metrics", {}).get("median_vocal_to_backing_snr_db")
+            if isinstance(song_snr, (int, float)):
+                data["song_vocal_snr_db"] = float(song_snr)
+            data["song_failed_checks"] = sorted(
+                n for n, c in (song_gate.get("checks_by_name") or {}).items()
+                if isinstance(c, dict) and not c.get("ok", True) and not c.get("advisory"))
+        for _ in range(max(1, int(max_passes))):
+            mix = host.copy()
+            for a, f in zip(arrs, fader):
+                mix += a * (10.0 ** (f / 20.0))
+            sf.write(str(mix_wav), mix.astype("float32"), int(sr), subtype="FLOAT")
+            if "backing_stem_path" in data:
+                sf.write(str(back_wav), (mix - vox).astype("float32"), int(sr), subtype="FLOAT")
+            set_info = {"tracks": [dict(t, volume_db=fader[i], baseline_db=start[i]) for i, t in enumerate(tracks)]}
+            result = critic.evaluate_and_recommend_mix(set_info, str(mix_wav), config, data)
+            data["previous"] = result.get("progress")      # a move that changed nothing is not repeated
+            moves = [m for m in (result.get("moves") or []) if 0 <= int(m.get("track_index", -1)) < len(fader)]
+            history.append({"verdict": result.get("verdict"),
+                            "failed_checks": list((result.get("release_gate") or {}).get("failed_checks") or []),
+                            "moves": moves})
+            if result.get("verdict") != "refine" or not moves:
+                break
+            for m in moves:
+                i = int(m["track_index"])
+                fader[i] = round(max(start[i] - critic.MAX_TOTAL_MOVE_DB,
+                                     min(start[i] + critic.MAX_TOTAL_MOVE_DB, fader[i] + float(m["delta_db"]))), 2)
+    for st, f, f0 in zip(active, fader, start):
+        st["fader_db"] = f
+        st["fader_start_db"] = f0
+    gate = result.get("release_gate") or {}
+    return {
+        "ran": True,
+        "verdict": result.get("verdict"),
+        "section": not full_song,
+        "passes": len(history),
+        "findings": list(result.get("findings") or []),
+        "failed_checks": list(gate.get("failed_checks") or []),
+        "checks_run": list(gate.get("checks_run") or []),
+        "full_gate": bool(gate.get("full_gate")),
+        "lufs": result.get("lufs"),
+        "true_peak_dbtp": result.get("true_peak_dbtp"),
+        "fader_db": {str(st.get("role") or i): st["fader_db"] for i, st in enumerate(active)},
+        "fader_start_db": {str(st.get("role") or i): st["fader_start_db"] for i, st in enumerate(active)},
+        "song_failed_checks": list(data.get("song_failed_checks") or []),
+        "history": history,
+    }
+
+
 def _build_selective_fx_plan(
     sections: list[dict[str, Any]],
     selective_fx: list[str],
@@ -7175,6 +7345,18 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             res["dropout_plan"] = remix.get("dropout_plan")
         if remix.get("reference_profile") is not None:
             res["reference_profile"] = remix.get("reference_profile")
+        # The finished stems are judged like a HypnoRemix capture: song + stems at their faders through the Release
+        # Gate, then the critic's bounded fader moves, offline, so the panel adds the remix already balanced.
+        if stems_list and body.get("judge_mix", True) is not False:
+            try:
+                res["release_gate"] = judge_remix_mix(
+                    stems_list, render_mod=render_mod, host_audio_paths=host_audio_paths or None,
+                    host_audio_path=host_audio_path,
+                    vocal_paths=body.get("vocal_paths") if isinstance(body.get("vocal_paths"), list) else None,
+                    sr=sr, balance=body.get("companion_balance") or remix.get("companion_balance") or "tucked",
+                    full_song=bool(body.get("full_song")))
+            except Exception as exc:
+                res["release_gate"] = {"ran": False, "reason": f"Release Gate could not run: {exc}"}
     return res
 
 
