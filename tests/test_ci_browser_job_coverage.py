@@ -19,12 +19,58 @@ KNOWN_NOT_IN_CI = {
 DRIVES_BROWSER = ("sync_playwright", "playwright.sync_api", "_chaos.HAVE_PW", "HAVE_PW", "test_browser_chaos_and_perf_v170")
 
 
-def job_files():
+# The engines each system's browser job runs when a group does not narrow them (HX_UI_ENGINES in the job's env).
+OS_ENGINES = {"macos-15": ("chromium", "webkit"), "windows-latest": ("chromium",)}
+
+
+def job_block():
     text = WORKFLOW.read_text(encoding="utf-8")
     start = text.index("\n  ui-browser-geometry:")
     m = re.search(r"\n  [A-Za-z0-9_-]+:\n", text[start + 1:])
-    block = text[start:start + 1 + m.start()] if m else text[start:]
-    return set(re.findall(r"tests/(test_[A-Za-z0-9_]+\.py)", block))
+    return text[start:start + 1 + m.start()] if m else text[start:]
+
+
+def job_files():
+    return set(re.findall(r"tests/(test_[A-Za-z0-9_]+\.py)", job_block()))
+
+
+def job_groups():
+    """The job's matrix, one dict per group: os, group, engines (a tuple, or None for the system's own) and files."""
+    block = job_block()
+    inc = block[block.index("include:"):]
+    inc = inc[:re.search(r"\n    [a-z-]+:", inc).start()]                   # up to the job's env:/steps:
+    inc = "\n".join(ln for ln in inc.splitlines() if not ln.strip().startswith("#"))
+    groups = []
+    for entry in re.split(r"\n\s*- os: ", inc)[1:]:
+        g = re.search(r"\bgroup: *([A-Za-z0-9_.-]+)", entry)
+        e = re.search(r"\bengines: *([A-Za-z,]+)", entry)
+        groups.append({"os": entry.split()[0], "group": g.group(1) if g else None,
+                       "engines": tuple(x for x in e.group(1).split(",") if x) if e else None,
+                       "files": re.findall(r"tests/(test_[A-Za-z0-9_]+\.py)", entry)})
+    return groups
+
+
+# Files a group may give one engine (engines: chromium / engines: webkit), with another group running the other: every
+# test in them runs exactly the engines HX_UI_ENGINES names. Not the other files that read HX_UI_ENGINES: their engine
+# loops also assert that Chromium ran, and their Chromium-only tests would run again in a WebKit group.
+SPLITS_BY_ENGINE = {"test_ui_matrix_all_devices_browser.py"}
+
+
+def splits_by_engine(name):
+    """A group may narrow this file's engines (see SPLITS_BY_ENGINE)."""
+    return name in SPLITS_BY_ENGINE
+
+
+def engine_plan(groups=None):
+    """{os: {file: [engine, ...]}}: what each system runs for each file, one entry per group that lists it. A file not in
+    SPLITS_BY_ENGINE counts once, as "own" (all the system's engines, or its own choice), whatever its group says."""
+    plan = {}
+    for g in job_groups() if groups is None else groups:
+        per = plan.setdefault(g["os"], {})
+        for f in g["files"]:
+            engines = (g["engines"] or OS_ENGINES.get(g["os"], ("chromium",))) if splits_by_engine(f) else ("own",)
+            per.setdefault(f, []).extend(engines)
+    return plan
 
 
 class BrowserJobCoverage(unittest.TestCase):
@@ -51,6 +97,59 @@ class BrowserJobCoverage(unittest.TestCase):
             self.assertTrue((TESTS / name).is_file(), name)
             self.assertNotIn(name, listed, f"{name} is in the job: drop it from KNOWN_NOT_IN_CI")
             self.assertTrue(why.strip(), name)
+
+
+class EveryFileOnEverySystemAndEngine(unittest.TestCase):
+    """The job's files are split into groups per system, so that no group takes much longer than the others (the
+    slowest group decides how long the run takes; the Mac runners are few). A split must not drop or repeat anything:
+    each system runs every file, and every engine of a file in SPLITS_BY_ENGINE (both on a Mac), exactly once."""
+
+    def test_groups_parse_and_have_unique_names(self):
+        groups = job_groups()
+        self.assertTrue(groups)
+        for g in groups:
+            self.assertIn(g["os"], OS_ENGINES, g)
+            self.assertTrue(g["group"] and g["files"], g)
+        names = [(g["os"], g["group"]) for g in groups]
+        self.assertEqual(len(names), len(set(names)), "two groups share a name on one system")
+
+    def test_every_file_runs_on_both_systems(self):
+        plan = engine_plan()
+        self.assertEqual(set(plan), set(OS_ENGINES))
+        files = {os_: set(per) for os_, per in plan.items()}
+        self.assertEqual(files["macos-15"], files["windows-latest"], "a browser file runs on one system only")
+
+    def test_each_engine_once(self):
+        for os_, per in engine_plan().items():
+            for f, engines in per.items():
+                want = sorted(OS_ENGINES[os_]) if splits_by_engine(f) else ["own"]
+                self.assertEqual(sorted(engines), want, f"{os_}: {f} runs {engines}")
+
+    def test_a_group_that_narrows_the_engines_lists_only_files_that_read_them(self):
+        for g in job_groups():
+            if g["engines"] is None:
+                continue
+            self.assertTrue(set(g["engines"]) <= set(OS_ENGINES[g["os"]]), g)
+            ignore = [f for f in g["files"] if not splits_by_engine(f)]
+            self.assertEqual(ignore, [], f"{g['os']}/{g['group']} sets engines but these files are not in SPLITS_BY_ENGINE")
+
+    def test_files_split_by_engine_really_read_hx_ui_engines(self):
+        for f in sorted(SPLITS_BY_ENGINE):
+            self.assertIn("HX_UI_ENGINES", (TESTS / f).read_text(encoding="utf-8"), f)
+
+    def test_the_job_passes_the_group_engines_on(self):
+        self.assertRegex(job_block(), r"HX_UI_ENGINES: \$\{\{ matrix\.engines \|\|")
+
+    def test_the_checks_see_a_dropped_or_repeated_engine(self):
+        mac = "macos-15"
+        f = "test_ui_matrix_all_devices_browser.py"           # in SPLITS_BY_ENGINE
+        both = [{"os": mac, "group": "a", "engines": ("chromium",), "files": [f]},
+                {"os": mac, "group": "b", "engines": ("webkit",), "files": [f]}]
+        self.assertEqual(sorted(engine_plan(both)[mac][f]), ["chromium", "webkit"])
+        dropped = both[:1]
+        self.assertEqual(engine_plan(dropped)[mac][f], ["chromium"])
+        twice = both + [{"os": mac, "group": "c", "engines": None, "files": [f]}]
+        self.assertEqual(sorted(engine_plan(twice)[mac][f]), ["chromium", "chromium", "webkit", "webkit"])
 
 
 class PagesComeFromAThreadedServer(unittest.TestCase):

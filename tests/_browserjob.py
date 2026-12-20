@@ -29,3 +29,26 @@ def needs_browser(available, reason):
             skip_or_fail(reason)
         return failing
     return deco
+
+
+# ---- a pytest plugin for the CI browser job (`python -m pytest -p tests._browserjob ...` in .github/workflows/tests.yml):
+# at the end it prints how many seconds each test file took (setUpClass and every test, all engines), and the same as one
+# line of JSON after HX_FILE_SECONDS, which tools/browser_groups.py reads back from a run's logs to rebalance the job's
+# groups. pytest's own -q output names no file, so without this the log says only how long the whole group took.
+_FILE_SECONDS = {}
+
+
+def pytest_runtest_logreport(report):
+    f = report.nodeid.split("::", 1)[0]
+    _FILE_SECONDS[f] = _FILE_SECONDS.get(f, 0.0) + float(getattr(report, "duration", 0.0) or 0.0)
+
+
+def pytest_terminal_summary(terminalreporter):
+    if not _FILE_SECONDS:
+        return
+    import json
+    tr = terminalreporter
+    tr.write_sep("-", "seconds per test file")
+    for f, s in sorted(_FILE_SECONDS.items(), key=lambda kv: -kv[1]):
+        tr.write_line(f"{s:8.1f}s  {f}")
+    tr.write_line("HX_FILE_SECONDS " + json.dumps({f: round(s, 1) for f, s in sorted(_FILE_SECONDS.items())}))
