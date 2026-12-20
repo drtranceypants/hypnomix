@@ -20,6 +20,10 @@ from hypnomix.core import fastviterbi as _fastviterbi  # noqa: E402
 
 _fastviterbi.install()      # librosa's pitch decoding, same answers with far less work (HYPNOMIX_FAST_VITERBI=0: off)
 
+from hypnomix.core import fastpyin as _fastpyin  # noqa: E402
+
+_fastpyin.install()      # librosa's pitch candidates for all frames at once, the same numbers (HYPNOMIX_FAST_PYIN=0: off)
+
 from hypnomix.core.tools import add_bundled_bin as _add_bundled_bin  # noqa: E402
 
 _add_bundled_bin()      # the installed app's own ffmpeg and Rubber Band (Resources/bin, <app>/bin) come first on PATH

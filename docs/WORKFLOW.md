@@ -446,7 +446,8 @@ the files are bit for bit the same. Capped at 6 GB (2 GB when the disk has under
 A first scan is faster, with the same findings: a track's clips render side by side (`HYPNOMIX_RENDER_JOBS`, `1` =
 one at a time), `name` measures audio tracks in worker processes (`--jobs 1` = one after the other), the recordings
 check measures source files in worker processes first, the slowest checks start first, and the pitch tracker's search
-skips work that cannot change its answer (`HYPNOMIX_FAST_VITERBI=0` = librosa's own). Splitting sound into its
+skips work that cannot change its answer (`HYPNOMIX_FAST_VITERBI=0` = librosa's own) and finds every frame's pitch
+candidates in one pass instead of frame by frame (`HYPNOMIX_FAST_PYIN=0` = librosa's own). Splitting sound into its
 steady and percussive parts (track names, chords, feel, loops) sorts the two smoothing windows on several cores.
 Results are identical, bit for bit.
 
