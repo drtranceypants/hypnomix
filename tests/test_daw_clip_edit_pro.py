@@ -3,6 +3,7 @@ import json
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -16,7 +17,7 @@ def run_node(js_code: str) -> dict:
         input=js_code,
         capture_output=True,
         text=True, encoding="utf-8",
-        check=True,
+        check=True, timeout=_timeouts.scaled(120),
     )
     return json.loads(proc.stdout.strip())
 

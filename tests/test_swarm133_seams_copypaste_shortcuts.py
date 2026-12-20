@@ -15,6 +15,7 @@ from pathlib import Path
 from tests.test_arrange_session_copypaste import HARNESS as COPYPASTE_HARNESS
 from tests.test_daw_emulator import _EMU_HARNESS_EXTRA
 from tests.test_daw_shortcuts import _DOM_HARNESS as SHORTCUTS_HARNESS
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -30,7 +31,7 @@ def _run_node(case: unittest.TestCase, script: str, args: list[str] | None = Non
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=30,
+        timeout=_timeouts.scaled(30),
     )
     case.assertEqual(proc.returncode, 0, f"node failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]

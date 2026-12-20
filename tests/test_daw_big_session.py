@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 
 from tests import _jscheck
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -281,7 +282,7 @@ class TestDawBigSession(unittest.TestCase):
         best = {}
         try:
             for _ in range(5):
-                p = subprocess.run([*rt, str(path)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+                p = subprocess.run([*rt, str(path)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
                 self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
                 out = json.loads(p.stdout.strip().splitlines()[-1])
                 self.assertEqual(out["tracks"], 100)

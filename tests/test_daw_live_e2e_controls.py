@@ -24,6 +24,7 @@ import urllib.request
 from pathlib import Path
 
 from tests import _isolate
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW_JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -75,7 +76,7 @@ class DawUiWiringRegressionTest(unittest.TestCase):
         onchange('-6.0');
         console.log(JSON.stringify({ liveCalls, commitCalls }));
         """
-        out = subprocess.check_output(["node", "-e", js], text=True, encoding="utf-8")
+        out = subprocess.check_output(["node", "-e", js], text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         data = json.loads(out)
         self.assertEqual(data["liveCalls"], [["clipGain", -3.5], ["clipGain", -6.0]])
         self.assertEqual(len(data["commitCalls"]), 1)
@@ -98,7 +99,7 @@ class DawUiWiringRegressionTest(unittest.TestCase):
         self.assertIn("const bestByKey = new Map();", lv)
         self.assertNotIn("· muted (2×click)", css)
         for p in (DAW_JS / "devices.js", DAW_JS / "browser.js", DAW_JS / "live.js"):
-            subprocess.check_call(["node", "--check", str(p)])
+            subprocess.check_call(["node", "--check", str(p)], timeout=_timeouts.scaled(120))
 
 
 class LiveEngineEditorSmokeTest(unittest.TestCase):

@@ -4,6 +4,7 @@ import re
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 DAW_JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -211,7 +212,7 @@ const res = vm.runInNewContext(`(() => {{
 }})()`, ctx);
 console.log(JSON.stringify(res));
 """
-    proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8")
+    proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
     if proc.returncode != 0:
         raise AssertionError(f"Node execution failed:\nSTDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}")
     return json.loads(proc.stdout.strip())
@@ -219,7 +220,7 @@ console.log(JSON.stringify(res));
 
 class StockVisualizersTest(unittest.TestCase):
     def test_js_syntax(self):
-        r = subprocess.run(["node", "--check", str(JS_PATH)], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run(["node", "--check", str(JS_PATH)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(r.returncode, 0, f"Syntax error in stock_visualizers.js: {r.stderr}")
 
     def test_brand_name_hygiene_and_safe_html(self):

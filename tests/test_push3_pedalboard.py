@@ -60,6 +60,7 @@ from hypnomix.app.push_pedalboard import (
     PushPedalboardRenderer,
     classify_stompbox_category,
 )
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 DAW_JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -552,7 +553,7 @@ console.log(JSON.stringify({{
   opCount: ops.length,
 }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
         out = json.loads(proc.stdout.strip())
         assert out["byteLen"] == 960 * 160 * 2
         # Bit-for-bit parity with Python pack_bgr565!
@@ -755,7 +756,7 @@ class TestPush3ExpandedEcosystem(unittest.TestCase):
         for name in js_files:
             p = DAW_JS / name
             assert p.exists(), f"missing {name}"
-            subprocess.run(["node", "--check", str(p)], check=True)
+            subprocess.run(["node", "--check", str(p)], check=True, timeout=_timeouts.scaled(120))
             if name != "app.js":
                 src = p.read_text(encoding="utf-8")
                 assert ".innerHTML" not in src, f"CSP innerHTML in {name}"
@@ -827,7 +828,7 @@ console.log(JSON.stringify({{
   rigSources: slots.map((s) => s.assignedSource),
 }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
         res = json.loads(proc.stdout.strip())
         assert res["ok"] is True and res["drums"] == 24 and res["synths"] == 40 and res["boom"] == 82
         assert res["rigSources"] == ["drums", "drums", "synth", "synth", "input_1", "input_2", "stereo_1_2", "all"]
@@ -880,7 +881,7 @@ console.log(JSON.stringify({{
   hOpen, hBack, hTog, hRst,
 }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
         out = json.loads(proc.stdout.strip())
         assert out["names"] == ["FILTER", "WASHOUT", "REVERB", "DELAY", "PUMP", "DRIVE", "GATE", "TRANCE"]
         assert out["ov0"]["n"] == "FILTER" and out["ov0"]["v"] == "LP 50%"
@@ -995,7 +996,7 @@ console.log(JSON.stringify({{
   afterArm2State: afterArm2.state,
 }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
         out = json.loads(proc.stdout.strip())
         assert out["totalPatches"] == 40 and out["mpeCount"] == 20 and out["classicCount"] == 20
         assert out["drumKits"] == 10
@@ -1031,7 +1032,7 @@ L.tap(0); // finalize manual stop
 const s = L.getState().slots[0];
 console.log(JSON.stringify({{ state: s.state, durSec: s.durationSec }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
         out = json.loads(proc.stdout.strip())
         assert out["state"] == "playing"
         assert 7.0 <= out["durSec"] <= 7.5, f"Expected ~7.25s (zero silence padding), got {out['durSec']}s"
@@ -1134,7 +1135,7 @@ const hitInKey = PB.hitTest(780, 148, st);
 const hitClose = PB.hitTest(910, 32, st);
 console.log(JSON.stringify({{ labels, hitRoot, hitScale, hitInKey, hitClose }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
         out = json.loads(proc.stdout.strip())
         assert out["labels"][0]["n"] == "ROOT"
         assert out["labels"][1]["n"] == "SCALE"
@@ -1208,7 +1209,7 @@ console.log(JSON.stringify({{
   hasAutosaveApi: typeof L.writeAutosaveNow === 'function' && typeof L.restoreAutosave === 'function' && typeof L.clearAutosave === 'function',
 }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
         out = json.loads(proc.stdout.strip())
         assert out["beforeClear0"] is True and out["afterClear0"] is False
         assert bool(out["undoSingleOk"]) is True and out["restored0"] is True
@@ -1320,7 +1321,7 @@ const hitDrop = PB.hitTest(800, 32, {{ mode: 'looper', looper: {{ fx_mode: 'mast
 const hitClose = PB.hitTest(900, 32, {{ mode: 'looper', looper: {{ fx_mode: 'track' }} }});
 console.log(JSON.stringify({{ trkFx, mstFx, afterDrop, trkLabels, mstLabels, hitDrop, hitClose }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
         out = json.loads(proc.stdout.strip())
         assert abs(out["trkFx"]["fx"]["smart_comp"] - 0.72) < 1e-3
         assert abs(out["trkFx"]["fx"]["smart_reverb"] - 0.48) < 1e-3

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
@@ -238,7 +239,7 @@ results.syncScheme = document.documentElement.dataset.scheme;
 
 console.log(JSON.stringify(results));
 """
-        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", check=True)
+        proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
         res = json.loads(proc.stdout.strip())
         self.assertEqual(res["combos"], 30)
         self.assertEqual(res["compatSet"], "midnight")

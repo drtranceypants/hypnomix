@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 DAW = Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw"
 
@@ -104,7 +105,7 @@ def run_page(case):
     if not node:
         raise unittest.SkipTest("node is not on PATH")
     src = PAGE % {"env": json.dumps(str(DAW / "js" / "envelope.js")), "warp": json.dumps(str(DAW / "js" / "warp.js"))}
-    res = subprocess.run([node, "-e", src], capture_output=True, text=True, encoding="utf-8", check=False)
+    res = subprocess.run([node, "-e", src], capture_output=True, text=True, encoding="utf-8", check=False, timeout=_timeouts.scaled(120))
     case.assertEqual(res.returncode, 0, res.stdout + res.stderr)
     return json.loads(res.stdout.strip().splitlines()[-1])
 

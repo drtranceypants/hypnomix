@@ -27,6 +27,7 @@ from pathlib import Path
 from unittest import mock
 
 import numpy as np
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 REPO = Path(__file__).resolve().parent.parent
 DAW_JS = REPO / "hypnomix" / "app" / "daw" / "js"
@@ -42,7 +43,7 @@ def _run_node(script: str) -> dict:
         text=True,
         encoding="utf-8",
         check=False,
-        timeout=30,
+        timeout=_timeouts.scaled(30),
     )
     if proc.returncode != 0:
         raise AssertionError(

@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -27,7 +28,7 @@ def _run_node(script: str) -> dict:
     node = shutil.which("node")
     if not node:
         raise unittest.SkipTest("node not installed")
-    res = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+    res = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
     return json.loads(res.stdout.strip())
 
 

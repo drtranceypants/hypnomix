@@ -8,6 +8,7 @@ import numpy as np
 
 from hypnomix.studio import alignopts as AO
 from tests import _isolate
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 SR = 44100
 
@@ -282,7 +283,7 @@ print(JSON.stringify({run: run && run[2], calls: CALLS.filter(function (c) { ret
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "sim.js"
             f.write_text(stubs + js + driver, encoding="utf-8")
-            r = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8")
+            r = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(r.returncode, 0, r.stderr)
         res = json.loads(r.stdout.strip().splitlines()[-1])
         body = res["run"]

@@ -4,6 +4,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from tests import _jscheck
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 FAKE_LIVE = r"""
 var SET = {tracks: [{name: "Vox", mute: 0, devices: [{name: "EQ Eight", on: 1}, {name: "Compressor", on: 1}, {name: "B · dev-1", on: 0}]},
@@ -51,7 +52,7 @@ class DeviceScript(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "t.js"
             f.write_text(js, encoding="utf-8")
-            r = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=20)
+            r = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(20))
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         return json.loads(r.stdout.strip().splitlines()[-1])
 

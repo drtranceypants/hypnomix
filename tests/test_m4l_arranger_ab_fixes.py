@@ -15,6 +15,7 @@ from hypnomix.app import m4l_arranger_device as MAD
 from hypnomix.app import m4l_arranger_ui as MAU
 from hypnomix.app import m4l_chat_ui as MCU
 from hypnomix.core import paths as HP
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 # A tiny simulated Live Set shared by the Snapshot A-B harnesses. Expects globals `tracks`, `returns`, `master`:
 # {name, vol, pan, mute, solo, sends: [..], devices: [{id?, params: [{value, is_enabled?}]}]}.
@@ -161,7 +162,7 @@ def _run_node(body, script_src_name, js_src):
         jf.write_text(js_src, encoding="utf-8")
         rf.write_text(body, encoding="utf-8")
         return subprocess.run(
-            ["node", str(rf), str(jf)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
+            ["node", str(rf), str(jf)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_timeouts.scaled(30)
         )
 
 

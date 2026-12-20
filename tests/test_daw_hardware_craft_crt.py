@@ -4,6 +4,7 @@ import re
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 DAW_JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -262,7 +263,7 @@ const HX = sandbox.window.HX;
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=_timeouts.scaled(15),
     )
     if res.returncode != 0:
         raise AssertionError(
@@ -273,7 +274,7 @@ const HX = sandbox.window.HX;
 
 class TestHardwareCraftAndCrt(unittest.TestCase):
     def test_js_syntax_and_csp_compliance(self):
-        chk = subprocess.run(["node", "--check", str(JS_PATH)], capture_output=True, text=True, encoding="utf-8")
+        chk = subprocess.run(["node", "--check", str(JS_PATH)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(chk.returncode, 0, f"node --check failed: {chk.stderr}")
 
         src = JS_PATH.read_text(encoding="utf-8")

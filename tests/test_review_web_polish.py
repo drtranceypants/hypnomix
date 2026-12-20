@@ -5,13 +5,14 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 REVIEW_JS = (ROOT / "hypnomix" / "app" / "review.js").read_text(encoding="utf-8")
 
 
 def node(src):
-    return subprocess.run(["node", "-e", src], capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout
+    return subprocess.run(["node", "-e", src], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30), check=True).stdout
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")

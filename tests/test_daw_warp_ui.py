@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -88,7 +89,7 @@ def run_js(case, body):
     with tempfile.TemporaryDirectory() as td:
         f = Path(td) / "t.js"
         f.write_text(src, encoding="utf-8")
-        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
     case.assertEqual(r.returncode, 0, r.stdout + r.stderr)
     return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -466,7 +467,7 @@ function chipsCount() { return markerListEl ? markerListEl.children.length : -1;
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(harness + scripts + body, encoding="utf-8")
-            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         res = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertNotIn("err", res)
@@ -578,7 +579,7 @@ function cCnt() { return markerListEl.children.length; }
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(src, encoding="utf-8")
-            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         res = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(res["s1"], {"handles": 1, "markers": 1, "chips": 1, "mock": 1})
@@ -682,7 +683,7 @@ HX.S.session = {
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(src, encoding="utf-8")
-            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         res = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(res["initial"], {"cached": 2, "markers": 2, "warped": True})

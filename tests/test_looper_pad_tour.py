@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 JS_PATH = ROOT / "hypnomix" / "app" / "daw" / "js" / "controller_companion.js"
@@ -143,7 +144,7 @@ const res = vm.runInNewContext(`(() => {{
 }})()`, sandbox);
 process.stdout.write(JSON.stringify(res));
 """
-    p = subprocess.run([NODE, "-e", harness], capture_output=True, text=True, encoding="utf-8", check=True)
+    p = subprocess.run([NODE, "-e", harness], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
     return json.loads(p.stdout)
 
 

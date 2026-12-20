@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw as DW
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(DW.ROOT)
 REPO = Path(__file__).resolve().parent.parent
@@ -374,7 +375,7 @@ class CuePropsPanel(unittest.TestCase):
         cues_js = str(ROOT / "js" / "cues.js")
         clips_js = str(ROOT / "js" / "clips.js")
         script = PANEL_SCRIPT
-        proc = subprocess.run([node, "-e", script, cues_js, clips_js], capture_output=True, text=True, encoding="utf-8", timeout=15)
+        proc = subprocess.run([node, "-e", script, cues_js, clips_js], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(15))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK", proc.stdout)
 
@@ -431,7 +432,7 @@ class GroupSlot(unittest.TestCase):
         if not node:
             self.skipTest("node not on PATH")
         proc = subprocess.run([node, "-e", GROUP_SLOT_SCRIPT, str(ROOT / "js" / "cues.js"), str(ROOT / "js" / "clips.js")],
-                              capture_output=True, text=True, encoding="utf-8", timeout=15)
+                              capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(15))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK", proc.stdout)
 
@@ -489,7 +490,7 @@ class SessionDjTab(unittest.TestCase):
         if not node:
             self.skipTest("node not on PATH")
         proc = subprocess.run([node, "-e", DJ_TAB_SCRIPT, str(ROOT / "js" / "cues.js"), str(ROOT / "js" / "clips.js")],
-                              capture_output=True, text=True, encoding="utf-8", timeout=15)
+                              capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(15))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK", proc.stdout)
 
@@ -780,7 +781,7 @@ class AutoScenesAndAutoSwitch(unittest.TestCase):
             self.skipTest("node not on PATH")
         proc = subprocess.run(
             [node, "-e", AUTO_SWITCH_SCRIPT, str(ROOT / "js" / "cues.js"), str(ROOT / "js" / "clips.js")],
-            capture_output=True, text=True, encoding="utf-8", timeout=20,
+            capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(20),
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK", proc.stdout)

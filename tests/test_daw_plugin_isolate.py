@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from hypnomix.app import daw
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 class TestPluginCrashIsolation(unittest.TestCase):
@@ -118,7 +119,7 @@ const PH = HX.pluginHealth;
 const text = PH.describeIssue(null);
 console.log(JSON.stringify({ kept: PH.seen.has('blocklisted:Old Comp'), text }));
 """
-        r = subprocess.run([node, "-e", script, str(JS / "plugin_health.js")], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        r = subprocess.run([node, "-e", script, str(JS / "plugin_health.js")], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertTrue(out["kept"])

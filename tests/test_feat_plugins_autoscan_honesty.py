@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw_plugins as P
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 DAW_JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -26,7 +27,7 @@ def _run_node(case, script):
             capture_output=True,
             text=True,
             encoding="utf-8",
-            timeout=60,
+            timeout=_timeouts.scaled(60),
         )
     case.assertEqual(proc.returncode, 0, f"node failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
@@ -787,7 +788,7 @@ class DmgNativePluginsStagingAndSyntaxTests(unittest.TestCase):
         if not node:
             self.skipTest("node not found")
         for name in ("live.js", "browser.js", "devices.js", "clip_envelopes.js", "warp_ui.js"):
-            r = subprocess.run([node, "--check", str(DAW_JS / name)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+            r = subprocess.run([node, "--check", str(DAW_JS / name)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
             self.assertEqual(r.returncode, 0, f"{name}: {r.stderr}")
 
 

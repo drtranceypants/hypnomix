@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw as DW
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(DW.ROOT)
 
@@ -188,7 +189,7 @@ const cm = sandbox.HX.cpuMeter;
             ["node", "-e", harness, str(js_path)],
             check=True,
             capture_output=True,
-            text=True, encoding="utf-8",
+            text=True, encoding="utf-8", timeout=_timeouts.scaled(120),
         )
         data = json.loads(proc.stdout)
         self.assertEqual(

@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw as DW
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(DW.ROOT)
 
@@ -157,7 +158,7 @@ const HX = (global.window.HX = {{
 HX.mountArrange();
 {body}
 """
-    proc = subprocess.run([node], input=script, capture_output=True, text=True, encoding="utf-8", check=False)
+    proc = subprocess.run([node], input=script, capture_output=True, text=True, encoding="utf-8", check=False, timeout=_timeouts.scaled(120))
     if proc.returncode != 0:
         raise AssertionError(f"node failed ({proc.returncode}):\n{proc.stderr}\n{proc.stdout}")
     return json.loads(proc.stdout)
@@ -302,7 +303,7 @@ const HX = (global.HX = {
   console.log(JSON.stringify({ brace, shift, playing: calls }));
 })();
 """
-        proc = subprocess.run([node], input=script, capture_output=True, text=True, encoding="utf-8", check=False)
+        proc = subprocess.run([node], input=script, capture_output=True, text=True, encoding="utf-8", check=False, timeout=_timeouts.scaled(120))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         res = json.loads(proc.stdout)
         self.assertEqual(res["brace"], [["transport_loop_location_samples", 288000, 672000]])

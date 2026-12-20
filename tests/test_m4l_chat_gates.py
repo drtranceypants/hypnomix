@@ -10,6 +10,7 @@ from unittest import mock
 from hypnomix.app import chat as CH
 from hypnomix.app import m4l_chat_device as MCD
 from hypnomix.app import m4l_chat_ui as MCU
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 def _set_mode(mode):
@@ -292,7 +293,7 @@ class UndoByIdTests(unittest.TestCase):
             jf, rf = Path(td) / "chat.js", Path(td) / "run.js"
             jf.write_text(js, encoding="utf-8")
             rf.write_text(HARNESS + script + "\nconsole.log('OK');\n", encoding="utf-8")
-            r = subprocess.run(["node", str(rf), str(jf)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+            r = subprocess.run(["node", str(rf), str(jf)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_timeouts.scaled(20))
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(r.stdout.strip(), "OK")
 

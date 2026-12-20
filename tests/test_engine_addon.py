@@ -32,6 +32,7 @@ from hypnomix.app import engine_addon as EA, chat as CH, daw as DW, setup as SU
 from hypnomix.store import install as I
 from tests import _isolate
 from tests.test_dawfix_packaging import make_kit
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 BASH = shutil.which("bash")
@@ -913,7 +914,7 @@ class Shipped(unittest.TestCase):
             out.macOs = engineMinOs();
             console.log(JSON.stringify(out));
             """
-            r = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True, encoding="utf-8")
+            r = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True, encoding="utf-8", timeout=_timeouts.scaled(120))
             got = json.loads(r.stdout)
             self.assertIn("95 MB", got["what"])
             self.assertNotIn("30 MB", got["what"])

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from tests.test_daw_transport_loop import ENGINE, run_js
 from tests.test_daw_keys import TRACKS
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 JS = Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw" / "js"
 
@@ -82,7 +83,7 @@ def _run_node(script: str) -> dict:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=20,
+        timeout=_timeouts.scaled(20),
     )
     if proc.returncode != 0:
         raise AssertionError(

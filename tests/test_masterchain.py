@@ -7,6 +7,7 @@ from hypnomix.app import masterchain as MC
 from hypnomix.app import probe as P
 
 from tests import _jscheck
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 # A small Live: Main with HypnomixMain on it; insert_device makes devices with the parameter names Live uses.
 FAKE = r"""
@@ -104,7 +105,7 @@ def run(script, body):
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "t.js"
         f.write_text(FAKE + "\n" + script + "\n" + body, encoding="utf-8")
-        r = subprocess.run(_jscheck.runner() + [str(f)], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run(_jscheck.runner() + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
     if r.returncode or "Exception" in r.stdout or "Error" in r.stderr:
         raise AssertionError(r.stdout + r.stderr)
     return [json.loads(l) for l in r.stdout.splitlines() if l.strip()]

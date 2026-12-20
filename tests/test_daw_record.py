@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw as DW
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(DW.ROOT)
 REPO = ROOT.parents[2]
@@ -121,7 +122,7 @@ HX.mountRecord();
 """ + script_body + r"""
 })().catch((e) => { console.error(e); process.exit(1); });
 """
-    proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", check=True)
+    proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
     return json.loads(proc.stdout.strip())
 
 

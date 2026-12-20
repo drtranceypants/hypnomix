@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import unittest
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -174,7 +175,7 @@ vm.runInContext(fs.readFileSync({js_path}, 'utf8'), ctx);
         [NODE, "-e", script],
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=_timeouts.scaled(15),
         encoding="utf-8",
     )
     if proc.returncode != 0:
@@ -213,7 +214,7 @@ class TestGenSidebarMarkupAndCss(unittest.TestCase):
 
     @unittest.skipUnless(NODE, "node is required to syntax-check gen_sidebar.js")
     def test_gen_sidebar_js_node_syntax_check(self):
-        proc = subprocess.run([NODE, "--check", str(GEN_JS)], capture_output=True, text=True, encoding="utf-8", timeout=10)
+        proc = subprocess.run([NODE, "--check", str(GEN_JS)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(10))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
 

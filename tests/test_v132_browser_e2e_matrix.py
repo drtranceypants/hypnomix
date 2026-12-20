@@ -41,6 +41,7 @@ from pathlib import Path
 
 from tests import _isolate
 from tests._browserjob import needs_browser, skip_or_fail
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -86,7 +87,7 @@ def _run_node_json(script: str) -> dict:
         text=True,
         encoding="utf-8",
         check=False,
-        timeout=30,
+        timeout=_timeouts.scaled(30),
     )
     if proc.returncode != 0:
         raise AssertionError(
@@ -157,7 +158,7 @@ class TestV132Safari15AndStaticInvariants(unittest.TestCase):
         self.assertGreaterEqual(len(js_files), 60)
         failures = []
         for path in js_files:
-            res = subprocess.run([NODE, "--check", str(path)], capture_output=True, text=True, encoding="utf-8")
+            res = subprocess.run([NODE, "--check", str(path)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
             if res.returncode != 0:
                 failures.append(f"{path.name}: {res.stderr.strip()}")
         self.assertEqual(failures, [], f"JS syntax failures: {failures}")

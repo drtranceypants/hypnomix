@@ -10,6 +10,7 @@
 import re
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 DAW = Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw"
 
@@ -165,7 +166,7 @@ class CreativeModesRatchet(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(script, encoding="utf-8")
-            r = subprocess.run([node, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            r = subprocess.run([node, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout.strip().splitlines()[-1])
 

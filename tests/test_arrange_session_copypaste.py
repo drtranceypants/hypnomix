@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -15,7 +16,7 @@ def run_node(case, script_body):
         case.skipTest("node not on PATH")
     proc = subprocess.run(
         [node, "-e", script_body, str(JS / "regions.js"), str(JS / "clips.js")],
-        capture_output=True, text=True, encoding="utf-8", timeout=25,
+        capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(25),
     )
     case.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
     return json.loads(proc.stdout.strip().splitlines()[-1])

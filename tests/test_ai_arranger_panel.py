@@ -10,6 +10,7 @@ import tempfile
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 JS = ROOT / "hypnomix" / "app" / "daw" / "js" / "ai_arranger.js"
@@ -99,7 +100,7 @@ class AiArrangerPanelTests(unittest.TestCase):
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(full)
-            proc = subprocess.run(["node", tmp], capture_output=True, text=True, encoding="utf-8", timeout=20)
+            proc = subprocess.run(["node", tmp], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(20))
         finally:
             os.unlink(tmp)
         self.assertEqual(proc.returncode, 0, f"node failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")

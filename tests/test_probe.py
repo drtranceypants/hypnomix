@@ -4,6 +4,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from hypnomix.app import probe as P
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 def block(k=0.05, peak=0.3, bands=None, lr=None, low=0.0):
@@ -253,7 +254,7 @@ class Cards(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "s.js"
             f.write_text(prog, encoding="utf-8")
-            out = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8").stdout.strip()
+            out = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120)).stdout.strip()
         self.assertEqual(out, P.signature(names))
 
 

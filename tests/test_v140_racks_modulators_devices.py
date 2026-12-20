@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw_plugins
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -238,7 +239,7 @@ var HX = window.HX = globalThis.HX = {
     with tempfile.TemporaryDirectory(prefix="hx-v140-") as td:
         script_path = Path(td) / "test.js"
         script_path.write_text("\n;\n".join(chunks), encoding="utf-8")
-        proc = subprocess.run([node, str(script_path)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        proc = subprocess.run([node, str(script_path)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
     case.assertEqual(proc.returncode, 0, f"node failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
     return json.loads(lines[-1])

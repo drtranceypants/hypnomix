@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 SR = 44100
@@ -449,7 +450,7 @@ class ReviewPage(Base):
                   + "; print(JSON.stringify(ovLikeIds(ov, dec, " + json.dumps(probe) + ")));")
         f = self.base / "probe.js"
         f.write_text(script, encoding="utf-8")
-        r = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(r.returncode, 0, "the page script did not run: " + r.stderr[:300])      # an engine that is here and fails is a failure, not a skip
         got = json.loads(r.stdout.strip().splitlines()[-1])
         want = [x for x in like[probe] if x != "smooth-3"]

@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
 import tempfile
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 SHOT_DIR = Path(os.environ.get("REMIX_SHOT_DIR", str(Path(tempfile.gettempdir()) / "hx_remix_mode_verify")))
 
 
@@ -372,7 +373,7 @@ console.log(JSON.stringify({ byId: byId, byPath: byPath, wrongKind: wrongKind ==
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(script, encoding="utf-8")
-            r = subprocess.run([node, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            r = subprocess.run([node, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(out, {"byId": True, "byPath": True, "wrongKind": True, "none": True, "disabled": True})
@@ -389,7 +390,7 @@ def _run_node(script: str):
     with tempfile.TemporaryDirectory() as td:
         f = Path(td) / "t.js"
         f.write_text(script, encoding="utf-8")
-        r = subprocess.run([node, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        r = subprocess.run([node, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
     if r.returncode != 0:
         raise AssertionError(r.stderr[-2000:])
     return json.loads(r.stdout.strip().splitlines()[-1])

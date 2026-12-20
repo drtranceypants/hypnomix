@@ -23,6 +23,7 @@ import subprocess
 import threading
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
@@ -219,7 +220,7 @@ class DawUiGeometryStaticInvariants(unittest.TestCase):
             "out.sample = t;\n"
             "console.log(JSON.stringify(out));\n"
         )
-        proc = subprocess.run(["node", "-e", js, code, str(DAW_DIR / "css")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        proc = subprocess.run(["node", "-e", js, code, str(DAW_DIR / "css")], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
         self.assertEqual(out["bad"], [], out)

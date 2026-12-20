@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw as DW
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -133,7 +134,7 @@ class TestDjEntrancerEngine(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "t.js"
             p.write_text(src, encoding="utf-8")
-            r = subprocess.run([_node(), str(p)], capture_output=True, text=True, encoding="utf-8", timeout=20)
+            r = subprocess.run([_node(), str(p)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(20))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -1329,7 +1330,7 @@ class TestBrowserTurnaround(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "t.js"
             p.write_text(body, encoding="utf-8")
-            r = subprocess.run([_node(), str(p)], capture_output=True, text=True, encoding="utf-8", timeout=20)
+            r = subprocess.run([_node(), str(p)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(20))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual((out["a"], out["b"], out["c"]), (1000, 0, 1))
@@ -1548,7 +1549,7 @@ class TestDjEntrancerLiveEngine(unittest.TestCase):
             p = Path(td) / "t.js"
             p.write_text(src, encoding="utf-8")
             env = dict(os.environ, HX_MCP_URL=self.inner.cli.url, **env_extra)
-            r = subprocess.run([_node(), str(p)], capture_output=True, text=True, encoding="utf-8", timeout=120, env=env)
+            r = subprocess.run([_node(), str(p)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120), env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout.strip().splitlines()[-1])
 

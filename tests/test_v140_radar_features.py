@@ -5,12 +5,13 @@ import unittest
 from pathlib import Path
 
 from hypnomix.engineer import chain_reaper
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 REPO = Path(__file__).resolve().parent.parent
 
 
 def _run_node(js_code):
-    r = subprocess.run(["node", "-e", js_code], capture_output=True, text=True, encoding="utf-8", check=True)
+    r = subprocess.run(["node", "-e", js_code], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
     return json.loads(r.stdout.strip())
 
 

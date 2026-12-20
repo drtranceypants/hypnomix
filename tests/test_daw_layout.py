@@ -3,6 +3,7 @@ import json, re, shutil, subprocess, unittest
 from pathlib import Path
 
 from hypnomix.app import daw as DW
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -76,7 +77,7 @@ console.log(JSON.stringify({{
   takeRows: HX.takes.rows(HX.S.session.tracks[0], 0).length,
 }}));
 """
-        p = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=10, encoding="utf-8")
+        p = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=_timeouts.scaled(10), encoding="utf-8")
         self.assertEqual(p.returncode, 0, p.stderr)
         res = json.loads(p.stdout)
         self.assertFalse(res["hasIsSimple"])
@@ -923,7 +924,7 @@ class Wave2ArrangeStoreAndEditingTests(unittest.TestCase):
     def _node(self, script: str) -> dict:
         if not NODE:
             self.skipTest("node is not on PATH")
-        res = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        res = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
         self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
         return json.loads(res.stdout.strip().splitlines()[-1])
 

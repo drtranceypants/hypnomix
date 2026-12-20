@@ -15,6 +15,7 @@ from unittest import mock
 
 from hypnomix.app import engine_addon as EA, setup as SU
 from tests.test_engine_addon import Base as EngineBase
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 SETUP_JS = ROOT / "hypnomix" / "app" / "setup.js"
@@ -273,7 +274,7 @@ async function flushNextPollTimer() {
   process.exit(1);
 });
 """
-    r = subprocess.run([node, "-e", harness, str(SETUP_JS), scenario], capture_output=True, text=True, timeout=30, encoding="utf-8")
+    r = subprocess.run([node, "-e", harness, str(SETUP_JS), scenario], capture_output=True, text=True, timeout=_timeouts.scaled(30), encoding="utf-8")
     if r.returncode != 0:
         raise AssertionError(f"node harness failed ({scenario}): {r.stderr}\n{r.stdout}")
     return json.loads(r.stdout)
@@ -342,7 +343,7 @@ class SetupJsOfflineAndCancel(unittest.TestCase):
             "  console.log(JSON.stringify(log));\n"
             "})();\n"
         )
-        r = subprocess.run([node, "-e", src, str(SETUP_JS)], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        r = subprocess.run([node, "-e", src, str(SETUP_JS)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(20))
         self.assertEqual(r.returncode, 0, r.stderr)
         headings = json.loads(r.stdout.strip())
         self.assertEqual(headings, [

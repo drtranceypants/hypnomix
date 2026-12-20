@@ -13,6 +13,7 @@ import soundfile as sf
 from hypnomix.app import daw as DW
 from hypnomix.app import daw_scenes, dawreview
 from hypnomix.project import ardour, export_project, stem_import
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(DW.ROOT)
 JS_DIR = ROOT / "js"
@@ -27,7 +28,7 @@ def _run_node(script: str) -> dict:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=15,
+        timeout=_timeouts.scaled(15),
     )
     if proc.returncode != 0:
         raise AssertionError(f"node exited {proc.returncode}:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")

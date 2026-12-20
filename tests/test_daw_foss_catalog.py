@@ -21,6 +21,7 @@ import numpy as np
 
 from hypnomix.app import daw as DW
 from hypnomix.app import daw_sounds as DS
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(DW.ROOT)
 REPO = Path(__file__).resolve().parent.parent
@@ -71,7 +72,7 @@ def _run_node(script: str):
     node = shutil.which("node")
     if not node:
         raise unittest.SkipTest("node is not on PATH")
-    res = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=20)
+    res = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(20))
     if res.returncode != 0:
         raise AssertionError(f"node failed ({res.returncode}):\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
     return json.loads(res.stdout.strip())

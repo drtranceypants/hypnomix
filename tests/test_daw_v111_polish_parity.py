@@ -20,6 +20,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw as DW
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(DW.ROOT)
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -33,7 +34,7 @@ def read(rel):
 def run_node(script):
     if not NODE:
         raise unittest.SkipTest("node is not installed")
-    p = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    p = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
     if p.returncode != 0:
         raise AssertionError(f"node failed ({p.returncode}):\nSTDOUT:\n{p.stdout}\nSTDERR:\n{p.stderr}")
     return json.loads(p.stdout.strip().splitlines()[-1])

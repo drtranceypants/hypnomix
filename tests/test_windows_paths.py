@@ -21,6 +21,7 @@ from hypnomix.app import server as SV
 from hypnomix.app import ui as UI
 from hypnomix.store import install as SI
 from hypnomix.workflow import scan as SC
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 class TestWindowsSafeOutputDir(unittest.TestCase):
@@ -219,7 +220,7 @@ class TestFileUrlAndStoreLinkSecurity(unittest.TestCase):
 const inputs = {payload};
 console.log(JSON.stringify(inputs.map(barePath)));
 """
-            proc = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+            proc = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
             js_results = json.loads(proc.stdout.strip())
             self.assertEqual(js_results, [expected for _, expected in cases])
 

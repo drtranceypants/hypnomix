@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from tests import _jscheck
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 DAW_JS = Path(__file__).resolve().parent.parent / "hypnomix" / "app" / "daw" / "js"
 
@@ -58,7 +59,7 @@ HX.mcp = { connected: true, tools: [] };
     with tempfile.TemporaryDirectory(prefix="hypnomix-") as td:
         f = Path(td) / "t.js"
         f.write_text(src, encoding="utf-8")
-        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
     case.assertEqual(r.returncode, 0, r.stdout[-1500:] + r.stderr[-1500:])
     return json.loads(r.stdout.strip().splitlines()[-1])
 

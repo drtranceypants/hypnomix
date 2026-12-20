@@ -12,6 +12,7 @@ from hypnomix.app import chat as CH
 from hypnomix.app import device as D
 from hypnomix.app import m4l_chat_device as MCD
 from hypnomix.app import m4l_chat_ui as MCU
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 def _minimal_template(path):
@@ -118,7 +119,7 @@ class M4LChatDeviceTests(unittest.TestCase):
         if shutil.which("node"):
             r = subprocess.run(
                 ["node", "--check", str(js_file)],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_timeouts.scaled(15),
             )
             self.assertEqual(r.returncode, 0, r.stderr)
 
@@ -262,7 +263,7 @@ class M4LChatUITests(unittest.TestCase):
                 js_path.write_text(m.group(1), encoding="utf-8")
                 r = subprocess.run(
                     ["node", "--check", str(js_path)],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_timeouts.scaled(15),
                 )
                 self.assertEqual(r.returncode, 0, r.stderr)
 

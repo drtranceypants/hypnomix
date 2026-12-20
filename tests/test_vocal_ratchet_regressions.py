@@ -14,6 +14,7 @@ import soundfile as sf
 from hypnomix.studio import harmony as HM
 from hypnomix.studio import stacktime as ST
 from hypnomix.app import daw_tune_align as DTA
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 SR = 44100
@@ -326,7 +327,7 @@ class TestTwentyFiveCentBudgetHolds(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(script, encoding="utf-8")
-            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(out["gentle"], -25.0)          # -60 x 0.25/0.35 = -42.9, clamped last (the old way gave -17.9)

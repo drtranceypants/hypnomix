@@ -19,6 +19,7 @@ from hypnomix.workflow import devices_project as DP
 from tests.test_ardour_devices3 import ctl, eq as ardour_eq
 from tests.test_ardour_groups import SR, route
 from tests.test_reaper_devices import chain, no_highpass, reaeq, track as rpp_track, write_project
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 def _live_track(tag, name, devices_xml):
@@ -302,7 +303,7 @@ class ModularRackSpace(unittest.TestCase):
         if not node:
             raise unittest.SkipTest("node is required")
         r = subprocess.run([node, "-e", MODULAR_SPACE_JS, str(MODULAR_AUDIO_JS)],
-                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
         if r.returncode != 0:
             raise AssertionError(r.stdout + r.stderr)
         cls.out = json.loads(r.stdout.strip().splitlines()[-1])

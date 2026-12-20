@@ -10,6 +10,7 @@ from unittest import mock
 from hypnomix.app import daw
 from tests import _jscheck
 from tests.test_daw_keys import FAKE_DOM
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -29,7 +30,7 @@ def run_js(case, body, files):
     with tempfile.TemporaryDirectory(prefix="hypnomix-") as td:
         f = Path(td) / "t.js"
         f.write_text(src, encoding="utf-8")
-        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
     case.assertEqual(r.returncode, 0, r.stdout[-1500:] + r.stderr[-1500:])
     return json.loads(r.stdout.strip().splitlines()[-1])
 

@@ -8,6 +8,7 @@ import subprocess
 import unittest
 
 from hypnomix.app.ui import PAGE
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -73,7 +74,7 @@ const out = {{}};
 for (const p of [70, 80, 90, 100, 110, 120, 130]) out[p] = pctToCssScale(p);
 console.log(JSON.stringify(out));
 """
-        proc = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=10, encoding="utf-8")
+        proc = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=_timeouts.scaled(10), encoding="utf-8")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         got = json.loads(proc.stdout)
         self.assertEqual(got, {
