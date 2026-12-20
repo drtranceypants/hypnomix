@@ -241,6 +241,9 @@ class InstallTests(Base):
         os.utime(older, (4_000_000_000, 4_000_000_000))                         # the older one even has a later build date
         time.sleep(0.05)
         os.replace(clap / "Tiny.clap", newer)                                   # the newer one was set aside last
+        if os.name == "nt":                                                     # no rename time there: the app stamps the access time
+            os.utime(older, (1_000_000_000, 4_000_000_000))
+            NP._mark_aside(newer)
         self.rebuild("2.0.0")
         r = NP.install(["tiny"])
         self.assertEqual(r["failed"], [])

@@ -871,8 +871,11 @@ class Bridge(Isolated):
     def test_device_names_are_per_instance_temp_files(self):
         out = self.run_node("done({ a: b.state.last_capture_path, m: b.state.master_capture_path });")
         self.assertNotEqual(out["a"], out["m"])
+        def norm(x):                       # Windows: 8.3 short names, case and slashes can differ between node and Python
+            return os.path.normcase(os.path.realpath(x)).replace("\\", "/")
+        tmp = norm(__import__("tempfile").gettempdir())
         for p in out.values():
-            self.assertTrue(p.startswith(__import__("tempfile").gettempdir().replace("\\", "/")))
+            self.assertTrue(norm(os.path.dirname(p)).startswith(tmp), p)
 
 
 if __name__ == "__main__":

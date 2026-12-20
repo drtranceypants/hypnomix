@@ -59,7 +59,8 @@ class Base(unittest.TestCase):
         self.td = tempfile.TemporaryDirectory()
         self.home = Path(self.td.name).resolve()
         self.env = mock.patch.dict("os.environ", {"HYPNOMIX_APP_HOME": str(self.home / "app"),
-                                                  "HYPNOMIX_HOME": str(self.home / "hm"), "HOME": str(self.home)})
+                                                  "HYPNOMIX_HOME": str(self.home / "hm"), "HOME": str(self.home),
+                                                  "USERPROFILE": str(self.home), "LOCALAPPDATA": str(self.home / "AppData" / "Local")})
         self.env.start()
         self.sess = make_studio_session(self.home, "Song")
         self.eng = FakeStudio(self.sess)
@@ -254,19 +255,23 @@ class NativePlugins(Base):
         self.post("recs_apply", unchecked=[], ticked=[dict(track="Main", id="hypnomaster")])
         self.assertEqual([n for n, _ in self.eng.plugins["t-master"]], ["com.hypnomix.master"])      # one limiter stage only
 
+    def plant_native_clap(self):
+        from hypnomix.app import native_plugins as NPG
+        d = NPG.target_dirs()["CLAP"]                          # where this OS's per-user CLAP folder is
+        d.mkdir(parents=True)
+        (d / "HypnoChannel.clap").mkdir()
+
     def test_with_no_engine_the_installed_bundles_decide(self):
         self.eng.connected = lambda: False
         r = RC.native_installed(self.eng)
         self.assertEqual(r, {})
-        (self.home / "Library" / "Audio" / "Plug-Ins" / "CLAP").mkdir(parents=True)
-        (self.home / "Library" / "Audio" / "Plug-Ins" / "CLAP" / "HypnoChannel.clap").mkdir()
+        self.plant_native_clap()
         self.assertEqual(RC.native_installed(self.eng), {"HypnoChannel": ""})
         self.assertIn("hypnochannel", all_plugins(self.recs())["Bass"])           # offered, id found at Apply time
         self.assertNotIn("hypnovocal", all_plugins(self.recs())["Harm"])
 
     def test_a_native_with_no_engine_id_is_left_out_by_apply_not_guessed(self):
-        (self.home / "Library" / "Audio" / "Plug-Ins" / "CLAP").mkdir(parents=True)
-        (self.home / "Library" / "Audio" / "Plug-Ins" / "CLAP" / "HypnoChannel.clap").mkdir()
+        self.plant_native_clap()
         out = self.post("recs_apply")                          # the engine lists nothing, the bundle is on disk
         self.assertTrue(any(s["id"] == "hypnochannel" and "not installed in the engine" in s["reason"] for s in out["skipped"]))
         self.assertFalse([n for n, _ in self.eng.plugins["t-bass"] if "channel" in n.lower()])

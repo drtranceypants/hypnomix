@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import shutil
 import subprocess
 import tempfile
@@ -316,13 +317,20 @@ class TestStemSeparateJsRuntime(unittest.TestCase):
             "const window = globalThis;\n"
             + script_body.replace("__STEM_SEPARATE_JS__", js_src)
         )
-        proc = subprocess.run(
-            ["node", "-e", full],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=15,
-        )
+        # A script file, not `node -e`: avoids Windows' 32,767-char command-line limit.
+        fd, tmp = tempfile.mkstemp(suffix=".js")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(full)
+            proc = subprocess.run(
+                ["node", tmp],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+        finally:
+            os.unlink(tmp)
         self.assertEqual(proc.returncode, 0, f"node failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
         lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
         return json.loads(lines[-1])

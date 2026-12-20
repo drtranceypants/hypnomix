@@ -2552,10 +2552,15 @@ def make_handler(port):
             """Before a refusal closes the connection, take (at most 64 KB of) a body nobody read: closing a socket with
             unread bytes makes Windows reset it, and the client then never sees the refusal. Never waits for bytes that
             are not already on their way (0.2 s at most)."""
+            chunked = bool(self.headers.get("Transfer-Encoding"))   # no length to count down: take what is on its way, up to the cap
             try:
                 left = int((self.headers.get("Content-Length") or "0").strip()[:12] or 0)
             except (TypeError, ValueError):
-                return
+                if not chunked:
+                    return
+                left = 0
+            if chunked:
+                left = 64 * 1024
             left, end = min(left, 64 * 1024), time.monotonic() + 0.2
             try:
                 while left > 0 and time.monotonic() < end:
@@ -2565,6 +2570,8 @@ def make_handler(port):
                     if not got:
                         break
                     left -= len(got)
+                    if chunked and got.endswith(b"0\r\n\r\n"):    # the last chunk: the whole body is in
+                        break
             except (OSError, ValueError):
                 pass
 

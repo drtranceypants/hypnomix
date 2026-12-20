@@ -107,7 +107,8 @@ class KeyTests(Env):
         self.assertEqual(st, {"set": True, "hint": "…" + KEY[-4:]})
         self.assertNotIn(KEY, json.dumps(st))
         f = self.dir / "home" / "ai" / "lyria-key"
-        self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
+        if os.name != "nt":  # Windows has no POSIX modes
+            self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
         self.assertEqual(self.L.get_key(), KEY)
         self.assertEqual(self.L.clear_key(), {"set": False, "hint": None})
         self.assertFalse(f.exists())

@@ -22,6 +22,7 @@ hypnomix/session/plugrecs.py (what each track's role and the scan call for, minu
 track already does), and each open job is answered with the in-house plug-in that does it. Nothing here touches the
 person's own plug-ins, and a plug-in already on the track is never added a second time.
 """
+import os
 import re
 import time
 from pathlib import Path
@@ -340,14 +341,19 @@ def native_installed(engine=None):
     except Exception:
         pass
     out = {}
-    roots = [Path.home() / "Library" / "Audio" / "Plug-Ins", Path("/Library/Audio/Plug-Ins")]
+    from hypnomix.app import native_plugins as NPG
+    tds = NPG.target_dirs()                                     # this person's folders on macOS, Windows and Linux
+    dirs = [(tds["CLAP"], ".clap"), (tds["VST3"], ".vst3")]
+    roots = [Path("/Library/Audio/Plug-Ins")]
+    if os.name == "nt" and os.environ.get("COMMONPROGRAMFILES"):
+        dirs += [(Path(os.environ["COMMONPROGRAMFILES"]) / "CLAP", ".clap"), (Path(os.environ["COMMONPROGRAMFILES"]) / "VST3", ".vst3")]
+    else:
+        dirs += [(r / sub, ext) for r in roots for sub, ext in (("CLAP", ".clap"), ("VST3", ".vst3"))]
     for e in NATIVE.values():
         if "uid" in e:
             continue
-        for root in roots:
-            if any((root / sub / (e["bundle"] + ext)).exists() for sub, ext in (("CLAP", ".clap"), ("VST3", ".vst3"))):
-                out[e["bundle"]] = ""
-                break
+        if any((d / (e["bundle"] + ext)).exists() for d, ext in dirs):
+            out[e["bundle"]] = ""
     return out
 
 

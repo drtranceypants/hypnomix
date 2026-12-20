@@ -158,6 +158,7 @@ def _install_format(src, dest_dir, name, backup_dir, fmt):
             _copy(dst, keep)
             backed_up = True
             os.replace(dst, aside)                                          # a locked bundle fails here, with the old one intact
+            _mark_aside(aside)
             try:
                 os.replace(new, dst)
             except OSError:
@@ -196,10 +197,23 @@ def _stale_asides(dest_dir, name):
         return []
 
 
-def _set_aside_at(p):
-    """When the copy was renamed aside: ctime (a rename updates it; mtime is the bundle's build date)."""
+def _mark_aside(p):
+    """Windows only: a rename changes no timestamp there (ctime is the creation date), so stamp the access time
+    with the moment the copy was set aside. The modification time (the bundle's build date) is left alone."""
+    if os.name != "nt":
+        return
     try:
-        return p.lstat().st_ctime
+        os.utime(p, ns=(time.time_ns(), p.lstat().st_mtime_ns))
+    except OSError:
+        pass
+
+
+def _set_aside_at(p):
+    """When the copy was renamed aside: ctime on macOS/Linux (a rename updates it; mtime is the bundle's build date),
+    the access time `_mark_aside` stamped on Windows."""
+    try:
+        st = p.lstat()
+        return st.st_atime if os.name == "nt" else st.st_ctime
     except OSError:
         return 0.0
 

@@ -4,7 +4,9 @@ the Install card, and REAPER hiding the entry. Pattern: tests/test_feat_stem_sep
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import tempfile
 import subprocess
 import unittest
 from pathlib import Path
@@ -92,7 +94,14 @@ class AiArrangerPanelTests(unittest.TestCase):
     def run_node(self, body: str) -> dict:
         src = JS.read_text(encoding="utf-8")
         full = PRELUDE + src + "\n(async () => {\n" + body + "\nprocess.exit(0);\n})().catch((e) => { console.error(e); process.exit(1); });\n"
-        proc = subprocess.run(["node", "-e", full], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        # A script file, not `node -e`: the page JS pushes the command line past Windows' 32,767-char limit.
+        fd, tmp = tempfile.mkstemp(suffix=".js")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(full)
+            proc = subprocess.run(["node", tmp], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        finally:
+            os.unlink(tmp)
         self.assertEqual(proc.returncode, 0, f"node failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
         return json.loads([ln for ln in proc.stdout.strip().splitlines() if ln.strip()][-1])
 
