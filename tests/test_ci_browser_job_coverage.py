@@ -4,6 +4,7 @@ The regular unittest jobs have no Playwright, so a browser test missing from tha
 runs anywhere in CI. This reads .github/workflows/tests.yml as text and fails for any tests/test_*.py that drives a
 browser but is neither in the job's list nor in KNOWN_NOT_IN_CI (with the reason).
 """
+import ast
 import re
 import unittest
 from pathlib import Path
@@ -35,7 +36,8 @@ def job_files():
 
 
 def job_groups():
-    """The job's matrix, one dict per group: os, group, engines (a tuple, or None for the system's own) and files."""
+    """The job's matrix, one dict per group: os, group, engines (a tuple, or None for the system's own) and files: each
+    "test_x.py", or "test_x.py::Class::test_y" for one test of a file whose tests are spread over several groups."""
     block = job_block()
     inc = block[block.index("include:"):]
     inc = inc[:re.search(r"\n    [a-z-]+:", inc).start()]                   # up to the job's env:/steps:
@@ -46,7 +48,7 @@ def job_groups():
         e = re.search(r"\bengines: *([A-Za-z,]+)", entry)
         groups.append({"os": entry.split()[0], "group": g.group(1) if g else None,
                        "engines": tuple(x for x in e.group(1).split(",") if x) if e else None,
-                       "files": re.findall(r"tests/(test_[A-Za-z0-9_]+\.py)", entry)})
+                       "files": re.findall(r"tests/(test_[A-Za-z0-9_]+\.py(?:::[A-Za-z0-9_]+)*)", entry)})
     return groups
 
 
@@ -61,16 +63,36 @@ def splits_by_engine(name):
     return name in SPLITS_BY_ENGINE
 
 
+def file_tests(name):
+    """"Class::test_x" for every test method defined in a test file (its own classes; not ones it imports)."""
+    tree = ast.parse((TESTS / name).read_text(encoding="utf-8"))
+    return sorted(f"{c.name}::{m.name}" for c in tree.body if isinstance(c, ast.ClassDef)
+                  for m in c.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name.startswith("test"))
+
+
 def engine_plan(groups=None):
     """{os: {file: [engine, ...]}}: what each system runs for each file, one entry per group that lists it. A file not in
-    SPLITS_BY_ENGINE counts once, as "own" (all the system's engines, or its own choice), whatever its group says."""
+    SPLITS_BY_ENGINE counts once, as "own" (all the system's engines, or its own choice), whatever its group says; a
+    single test (test_x.py::Class::test_y) counts as its "Class::test_y"."""
     plan = {}
     for g in job_groups() if groups is None else groups:
         per = plan.setdefault(g["os"], {})
-        for f in g["files"]:
-            engines = (g["engines"] or OS_ENGINES.get(g["os"], ("chromium",))) if splits_by_engine(f) else ("own",)
-            per.setdefault(f, []).extend(engines)
+        for item in g["files"]:
+            f, _, test = item.partition("::")
+            if test:
+                units = (test,)
+            else:
+                units = (g["engines"] or OS_ENGINES.get(g["os"], ("chromium",))) if splits_by_engine(f) else ("own",)
+            per.setdefault(f, []).extend(units)
     return plan
+
+
+def expected_units(os_, f, units):
+    """What engine_plan should hold for a file: all its tests once when a group lists single tests of it, else each
+    engine once (SPLITS_BY_ENGINE) or "own" once."""
+    if any("::" in u for u in units):
+        return file_tests(f)
+    return sorted(OS_ENGINES[os_]) if splits_by_engine(f) else ["own"]
 
 
 class BrowserJobCoverage(unittest.TestCase):
@@ -102,7 +124,8 @@ class BrowserJobCoverage(unittest.TestCase):
 class EveryFileOnEverySystemAndEngine(unittest.TestCase):
     """The job's files are split into groups per system, so that no group takes much longer than the others (the
     slowest group decides how long the run takes; the Mac runners are few). A split must not drop or repeat anything:
-    each system runs every file, and every engine of a file in SPLITS_BY_ENGINE (both on a Mac), exactly once."""
+    each system runs every file, and every engine of a file in SPLITS_BY_ENGINE (both on a Mac), exactly once; a file
+    whose tests are listed one by one runs every test of it exactly once."""
 
     def test_groups_parse_and_have_unique_names(self):
         groups = job_groups()
@@ -121,9 +144,8 @@ class EveryFileOnEverySystemAndEngine(unittest.TestCase):
 
     def test_each_engine_once(self):
         for os_, per in engine_plan().items():
-            for f, engines in per.items():
-                want = sorted(OS_ENGINES[os_]) if splits_by_engine(f) else ["own"]
-                self.assertEqual(sorted(engines), want, f"{os_}: {f} runs {engines}")
+            for f, units in per.items():
+                self.assertEqual(sorted(units), expected_units(os_, f, units), f"{os_}: {f} runs {units}")
 
     def test_a_group_that_narrows_the_engines_lists_only_files_that_read_them(self):
         for g in job_groups():
@@ -150,6 +172,20 @@ class EveryFileOnEverySystemAndEngine(unittest.TestCase):
         self.assertEqual(engine_plan(dropped)[mac][f], ["chromium"])
         twice = both + [{"os": mac, "group": "c", "engines": None, "files": [f]}]
         self.assertEqual(sorted(engine_plan(twice)[mac][f]), ["chromium", "chromium", "webkit", "webkit"])
+
+    def test_the_checks_see_a_dropped_or_repeated_single_test(self):
+        mac = "macos-15"
+        f = "test_daw_emulator_geometry_browser.py"
+        tests = file_tests(f)
+        self.assertGreater(len(tests), 2)
+        half = [{"os": mac, "group": "a", "engines": None, "files": [f"{f}::{t}" for t in tests[:2]]},
+                {"os": mac, "group": "b", "engines": None, "files": [f"{f}::{t}" for t in tests[2:]]}]
+        units = engine_plan(half)[mac][f]
+        self.assertEqual(sorted(units), expected_units(mac, f, units))
+        dropped = engine_plan([half[0]])[mac][f]
+        self.assertNotEqual(sorted(dropped), expected_units(mac, f, dropped))
+        whole_too = engine_plan(half + [{"os": mac, "group": "c", "engines": None, "files": [f]}])[mac][f]
+        self.assertNotEqual(sorted(whole_too), expected_units(mac, f, whole_too))
 
 
 class PagesComeFromAThreadedServer(unittest.TestCase):

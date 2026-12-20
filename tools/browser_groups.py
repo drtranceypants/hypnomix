@@ -35,11 +35,16 @@ SETUP_S = 45          # a group's own start (checkout, uv, Playwright from the c
 
 
 def units(groups):
-    """{os: [(unit, group)]}: a unit is "test_x.py" or "test_x.py@webkit" (a file that one group runs one engine of)."""
+    """{os: [(unit, group)]}: a unit is "test_x.py", "test_x.py@webkit" (a file that one group runs one engine of) or
+    "test_x.py::GROUP" (the tests of a file that one group lists one by one)."""
     out = {}
     for g in groups:
         for f in g["files"]:
-            if g["engines"] and splits_by_engine(f) and tuple(g["engines"]) != OS_ENGINES.get(g["os"]):
+            if "::" in f:
+                unit = f"{f.split('::')[0]}::{g['group']}"
+                if (unit, g["group"]) not in out.get(g["os"], []):
+                    out.setdefault(g["os"], []).append((unit, g["group"]))
+            elif g["engines"] and splits_by_engine(f) and tuple(g["engines"]) != OS_ENGINES.get(g["os"]):
                 out.setdefault(g["os"], []).extend((f"{f}@{e}", g["group"]) for e in g["engines"])
             else:
                 out.setdefault(g["os"], []).append((f, g["group"]))
@@ -53,10 +58,10 @@ def seconds(unit, table):
     f, _, eng = unit.partition("@")
     if eng and f in table:
         return table[f] / 2                                       # a file's engines take about the same time each
-    if not eng:
-        parts = [v for k, v in table.items() if k.startswith(f + "@")]
+    if not eng and "::" not in f:
+        parts = [v for k, v in table.items() if k.startswith((f + "@", f + "::"))]
         if parts:
-            return sum(parts) * (2 if len(parts) == 1 else 1)
+            return sum(parts)
     vals = sorted(v for k, v in table.items() if "@" not in k) or [30.0]
     return vals[len(vals) // 2]
 
@@ -94,9 +99,15 @@ def from_run(run, repo):
             continue
         g = groups.get((os_, group))
         narrowed = g and g["engines"] and tuple(g["engines"]) != OS_ENGINES.get(os_)
+        by_test = {x.split("::")[0] for x in (g["files"] if g else []) if "::" in x}
         for path, s in json.loads(hit[-1]).items():
             f = Path(path).name
-            key = f"{f}@{g['engines'][0]}" if narrowed and len(g["engines"]) == 1 and splits_by_engine(f) else f
+            if f in by_test:
+                key = f"{f}::{group}"
+            elif narrowed and len(g["engines"]) == 1 and splits_by_engine(f):
+                key = f"{f}@{g['engines'][0]}"
+            else:
+                key = f
             durations.setdefault(os_, {})[key] = s
         from datetime import datetime
         t0 = datetime.fromisoformat(j["started_at"].replace("Z", "+00:00"))
@@ -112,7 +123,7 @@ def suggest(n_by_os, durations):
     current = job_groups()
     for os_, n in n_by_os.items():
         table = durations.get(os_, {})
-        files = sorted({f for g in current if g["os"] == os_ for f in g["files"]})
+        files = sorted({f.split("::")[0] for g in current if g["os"] == os_ for f in g["files"]})
         engines = OS_ENGINES[os_]
         work = []
         target = sum(seconds(f, table) for f in files) / max(1, n)
@@ -178,7 +189,9 @@ def main(argv=None):
         return 0
     if not durations:
         for g in groups:
-            print(f"{g['os']:15} {g['group']:22} {len(g['files']):2d} files" + (f"  engines {','.join(g['engines'])}" if g["engines"] else ""))
+            tests = sum("::" in f for f in g["files"])
+            print(f"{g['os']:15} {g['group']:22} " + (f"{tests:2d} tests" if tests else f"{len(g['files']):2d} files")
+                  + (f"  engines {','.join(g['engines'])}" if g["engines"] else ""))
         print(f"no per-file seconds yet ({DURATIONS.relative_to(REPO)}): after a run whose browser jobs printed HX_FILE_SECONDS, "
               "run `python tools/browser_groups.py --from-run RUN_ID --write`")
         return 0

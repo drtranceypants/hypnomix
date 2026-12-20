@@ -294,10 +294,29 @@ jobs:
             group: geometry
             files: >-
               tests/test_daw_ui_geometry_browser.py
+          # the emulator file's tests in two groups: the 6 that run every engine, and the 10 that run Chromium only
           - os: macos-15
-            group: emulator
+            group: emulator-engines
             files: >-
-              tests/test_daw_emulator_geometry_browser.py
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_unified_appbar_above_every_layout_no_duplicates_and_every_view_one_click
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_switching_to_a_layout_preset_matches_reloading_with_it_saved
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_theme_popover_explains_layout_colors_and_popovers_stay_on_screen
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_theme_and_accent_picked_inside_a_layout_show_when_back_in_native
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_rapid_layout_switching_and_simple_advanced_toggles_leak_nothing
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_ableton_appbar_is_deduplicated_on_first_load_and_after_reload
+          - os: macos-15
+            group: emulator-chromium
+            files: >-
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_all_emulators_zero_header_overflow_and_authentic_workspaces
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_plug_and_play_hotkeys_and_single_browser_selection
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_reaper_tcp_fx_button_opens_fx_chain_and_io_buttons_fit
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_fl_channel_rack_swing_group_filter_and_pan_knobs
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_pt_mix_inserts_hug_content_and_unity_line_is_flat
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_ableton_session_main_header_is_uncrowded
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_scan_daw_projects_footer_fully_visible_and_row_sized
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_gb_smart_controls_deck_header_is_one_type_scale
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_all_emulators_zero_clipped_button_text
+              tests/test_daw_emulator_geometry_browser.py::DawEmulatorGeometryAndHotkeysBrowserTests::test_theme_layout_note_copy_is_plain_and_names_native
           - os: macos-15
             group: stress-chaos
             files: >-
