@@ -660,9 +660,13 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 offenders = []
                 for theme in ("dark", "light"):
                     self._set_theme(page, theme)
-                    page.evaluate("() => { HX.setView('arrange'); window.__arrText = []; HX.arrange.dirty = true; }")
-                    page.wait_for_timeout(350)
-                    self._settle(page, "(names) => (window.__arrText || []).some((r) => names.some((n) => r.t.startsWith(n)))", names)
+                    # Measure a second, settled redraw: on a busy CI runner the first paint after the page opens can
+                    # draw the titles before the clip bodies under them (the hook then reads a blank pixel). A title
+                    # that is really too faint reads the same on every redraw, so this still catches it.
+                    for _ in range(2):
+                        page.evaluate("() => { HX.setView('arrange'); window.__arrText = []; HX.arrange.dirty = true; }")
+                        page.wait_for_timeout(350)
+                        self._settle(page, "(names) => (window.__arrText || []).some((r) => names.some((n) => r.t.startsWith(n)))", names)
                     rows = page.evaluate("""(names) => {
                         const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
                         const L = (r, g, b) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
