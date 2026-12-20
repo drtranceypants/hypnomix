@@ -47,6 +47,7 @@ on:
     # only branches are listed, so tag pushes (v1.6.0) do not run this workflow: the release branch already ran it
     branches-ignore:
       - "dependabot/**"
+      - "wip/**"          # scratch branches run only their own wip-*.yml workflow (e.g. one Windows job), not the whole suite
   pull_request:
   workflow_dispatch:
   schedule:
