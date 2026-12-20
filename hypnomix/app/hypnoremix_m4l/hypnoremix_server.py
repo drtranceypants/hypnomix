@@ -1321,11 +1321,13 @@ def _run_hypnomaster(cap: Path, out_wav: Path, target_lufs: float, tmp_dir: Path
 
 
 def _encode_mp3(src_wav: Path, dst_mp3: Path) -> None:
-    # Universal 44.1 kHz / 320 kbps CBR MP3 (never 48 kHz MP3, so Google Drive & mobile players never hang)
+    # Universal 44.1 kHz / 320 kbps CBR MP3 (never 48 kHz MP3, so Google Drive & mobile players never hang).
+    # ffmpeg gets no input to read (-nostdin, stdin=DEVNULL): it reads key commands from the terminal it inherits, and
+    # on Windows that cut the encode short, leaving an MP3 no player could open.
     subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-i", str(src_wav), "-ar", "44100", "-ac", "2",
+        ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(src_wav), "-ar", "44100", "-ac", "2",
          "-codec:a", "libmp3lame", "-b:a", "320k", str(dst_mp3)],
-        check=True, capture_output=True,
+        check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=600,
     )
 
 
@@ -1350,7 +1352,7 @@ def _decoded_true_peak(audio_path: Path, tmp_dir: Path, errors: list[str] | None
         return None
     dec = tmp_dir / "decoded_check.wav"
     try:
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(audio_path), "-c:a", "pcm_f32le", str(dec)],
+        subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(audio_path), "-c:a", "pcm_f32le", str(dec)],
                        check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
         y, sr = sf.read(str(dec), dtype="float64", always_2d=True)
         tp = _true_peak_dbtp(dsp.as_stereo(y), sr)
@@ -1361,7 +1363,11 @@ def _decoded_true_peak(audio_path: Path, tmp_dir: Path, errors: list[str] | None
         if errors is not None:
             detail = getattr(exc, "stderr", None)
             detail = detail.decode("utf-8", "replace").strip() if isinstance(detail, bytes) else ""
-            errors.append(f"ffmpeg: {(detail or str(exc))[:160]}")
+            try:
+                size = f" (the file is {audio_path.stat().st_size} bytes)"
+            except OSError:
+                size = ""
+            errors.append(f"ffmpeg: {(detail or str(exc))[:160]}{size}")
         return None
     finally:
         try:
