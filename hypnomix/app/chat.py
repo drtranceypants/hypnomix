@@ -2398,26 +2398,44 @@ def dynamic_system_prompt():
     return _memory_dynamic_note()
 
 
-def with_session_map(model_text, note=None):
+def with_session_map(model_text, note=None, model=None, provider=None):
     """The person's message as the model sees it, led by the live session map when a HypnoDAW session is open
-    (note: the map already read, so send() can read the engine before it takes the lock)."""
+    (note: the map already read, so send() can read the engine before it takes the lock). model and provider decide
+    whether an unchanged map is sent in full again (see _map_copy_out_of_reach)."""
     note = (_session_map_dynamic_note() if note is None else note).strip()
     if not note:
         return model_text
-    if note == _last_session_map(CHAT.get("history")):
+    history = CHAT.get("history")
+    last, at = _last_session_map_at(history)
+    if note == last and not _map_copy_out_of_reach(history, at, model, provider):
         # Unchanged since it was last sent: the earlier copy is still in the conversation (a person's message is never
         # trimmed), so it is not repeated. Repeating it grew the chat by up to MAX_SESSION_MAP_CHARS on every message.
         return f"[{MAP_UNCHANGED}]\n\n{model_text}"
     return f"[{note}]\n\n{model_text}"
 
 
+def _map_copy_out_of_reach(history, at, model, provider):
+    """True when the last full copy of the map may no longer be in what the model reads, so 'unchanged' would point at
+    nothing. A model on this computer (Ollama, a custom address) drops the oldest messages when its window is small, and
+    it is not cached, so it always gets the full map. A hosted model keeps the marker (the cache stays cheap) until the
+    full copy is further back than a quarter of its window, or than the point where old results are cleared (tidy)."""
+    if provider in ("ollama", "custom"):
+        return True
+    try:
+        back = history_tokens((history or [])[max(at, 0):])
+        return back > min(elide_threshold(model, provider), context_window(model, provider) // 4)
+    except Exception:
+        return False
+
+
 MAP_HEAD = "--- LIVE SESSION MAP (DYNAMIC) ---"
 MAP_UNCHANGED = "Live session map: unchanged since an earlier message"
 
 
-def _last_session_map(history):
-    """The newest live session map a user message in history carries ('' when none does)."""
-    for m in reversed(history or []):
+def _last_session_map_at(history):
+    """The newest live session map a user message in history carries, and that message's index: ('', -1) when none does."""
+    for i in range(len(history or []) - 1, -1, -1):
+        m = history[i]
         if not isinstance(m, dict) or m.get("role") != "user":
             continue
         c = m.get("content")
@@ -2430,8 +2448,13 @@ def _last_session_map(history):
             continue
         end = c.find("]\n\n", at)
         if end > at:
-            return c[at + 1:end].strip()
-    return ""
+            return c[at + 1:end].strip(), i
+    return "", -1
+
+
+def _last_session_map(history):
+    """The newest live session map a user message in history carries ('' when none does)."""
+    return _last_session_map_at(history)[0]
 
 
 def anthropic_system_blocks():
@@ -2566,15 +2589,90 @@ WINDOW_HOSTED, WINDOW_LOCAL = 128_000, 32_000
 
 def context_window(model, provider):
     m = str(model or "").lower()
+    if provider == "ollama":                 # what the server really gives this model, when it will say
+        n = probed_window(model, provider)
+        if n:
+            return n
     for prefix, n in WINDOWS:
         if m.startswith(prefix):
+            return n
+    if provider == "custom":                 # an Ollama behind a custom address
+        n = probed_window(model, provider)
+        if n:
             return n
     return WINDOW_LOCAL if provider in ("ollama", "custom") else WINDOW_HOSTED
 
 
+# What an Ollama server really gives a model. The app sends no num_ctx (Ollama's OpenAI-style /v1 address ignores it
+# anyway, and a bigger window costs memory the person did not ask for), so the window is the Modelfile's num_ctx, else
+# the one the loaded model runs with (/api/ps), else the model's trained maximum capped at WINDOW_LOCAL, else WINDOW_LOCAL.
+PROBE_TIMEOUT = 1.5                      # seconds per request: this runs before every step of a chat
+PROBE_KEEP, PROBE_KEEP_FAILED = 300.0, 60.0
+_PROBED = {}                             # (base, model) -> (when, tokens or None)
+
+
+def _http_json(url, body=None, timeout=PROBE_TIMEOUT):
+    import urllib.request
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def _ollama_root(base):
+    """http://host:11434 for an Ollama address ('' when this is not one: only Ollama answers /api/show)."""
+    m = re.match(r"^(https?://[^/:]+:11434)(?:/|$)", str(base or "").strip())
+    return m.group(1) if m else ""
+
+
+def _probe_ollama(root, model):
+    show = _http_json(root + "/api/show", {"model": model, "name": model})
+    params = str(show.get("parameters") or "") if isinstance(show, dict) else ""
+    m = re.search(r"^\s*num_ctx\s+(\d+)", params, re.M)
+    if m and int(m.group(1)) > 0:
+        return int(m.group(1))
+    try:
+        ps = _http_json(root + "/api/ps")
+        want = str(model).removesuffix(":latest")
+        for e in ps.get("models") or []:
+            if str(e.get("name") or e.get("model") or "").removesuffix(":latest") == want and int(e.get("context_length") or 0) > 0:
+                return int(e["context_length"])
+    except Exception:
+        pass
+    info = show.get("model_info") if isinstance(show, dict) else None
+    trained = [int(v) for k, v in (info or {}).items() if str(k).endswith(".context_length") and isinstance(v, int) and v > 0]
+    return min(max(trained), WINDOW_LOCAL) if trained else None
+
+
+def probed_window(model, provider):
+    """The context window (tokens) an Ollama server gives this model, or None when it cannot be learned in a moment.
+    Kept per model for a few minutes (a minute when the server did not answer)."""
+    if os.environ.get("HYPNOMIX_NO_PROBE"):         # set by the test runner: no test asks a real server
+        return None
+    try:
+        base = active(provider)[3]
+        root = _ollama_root(base)
+        if not root or not model:
+            return None
+        key = (root, str(model))
+        hit = _PROBED.get(key)
+        if hit and time.time() - hit[0] < (PROBE_KEEP if hit[1] else PROBE_KEEP_FAILED):
+            return hit[1]
+        try:
+            n = _probe_ollama(root, str(model))
+        except Exception:
+            n = None
+        _PROBED[key] = (time.time(), n)
+        return n
+    except Exception:
+        return None
+
+
 def elide_threshold(model, provider):
-    """History size (tokens) past which old results are cleared: a quarter of the window, between 8k and 60k."""
-    return max(8_000, min(60_000, context_window(model, provider) // 4))
+    """History size (tokens) past which old results are cleared: a quarter of the window, between 8k and 60k
+    (a window under 32k clears at a quarter of it, so a 4k window is not given an 8k threshold)."""
+    q = context_window(model, provider) // 4
+    return min(q, max(8_000, min(60_000, q)))
 
 
 def history_tokens(history):
@@ -3492,7 +3590,7 @@ def send(text, view=None):
         if deltas:
             delta_block = "[Manual session edits since last message:\n- " + "\n- ".join(deltas) + "]\n\n"
             model_text = delta_block + text
-        model_text = with_session_map(model_text, session_map)
+        model_text = with_session_map(model_text, session_map, model, p)
         CHAT["history"].append({"role": "user", "content": model_text})
         say("user", text)
         begin_message()

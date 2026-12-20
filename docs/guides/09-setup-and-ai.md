@@ -223,7 +223,10 @@ ollama pull gpt-oss:20b
 ```
 
 3. Give it room to think: in Ollama's **Settings**, drag the context length to **64k**. The Assistant reads long
-   reports, and Ollama's default is too short.
+   reports, and Ollama's default is too short. HypnoMix asks Ollama how much room a model really has (a Modelfile
+   `num_ctx`, or the window the loaded model runs with) and plans around that, and with a model on this computer it
+   sends the live session map with every message, so a small window that drops the oldest messages never leaves the
+   Assistant without it. It does not set the window for you, because that takes more memory.
 4. In HypnoMix: **Setup → A model on this computer → Ollama**, model `gpt-oss:20b` (or `qwen3:8b`), **Test the
    connection**.
 

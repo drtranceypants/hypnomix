@@ -520,6 +520,35 @@ class TestAIMemoryBugs(unittest.TestCase):
         third = CH.with_session_map("and the drums")
         self.assertIn("BPM: 128", third)
 
+    def _history_with_map(self, note, extra_tokens=0):
+        full = CH.with_session_map("first", note, "m", "anthropic")
+        h = [{"role": "user", "content": full}, {"role": "assistant", "content": "ok"}]
+        if extra_tokens:                              # later messages that push the full copy far back
+            h += [{"role": "user", "content": "x" * 400}, {"role": "assistant", "content": "y" * (extra_tokens * 4)}]
+        return h
+
+    def test_local_model_always_gets_the_full_map(self):
+        self._fake_engine({"sessionName": "Night Drive", "tempoBpm": 124}, [{"id": "101", "name": "Lead Vocal"}])
+        note = CH._session_map_dynamic_note().strip()
+        for prov in ("ollama", "custom"):
+            CH.CHAT["history"] = self._history_with_map(note)
+            second = CH.with_session_map("now the bass", note, "llama3.2", prov)
+            self.assertIn("LIVE SESSION MAP", second, prov)
+            self.assertNotIn("unchanged", second, prov)
+
+    def test_hosted_model_keeps_the_marker_until_the_full_copy_is_far_back(self):
+        self._fake_engine({"sessionName": "Night Drive", "tempoBpm": 124}, [{"id": "101", "name": "Lead Vocal"}])
+        note = CH._session_map_dynamic_note().strip()
+        CH.CHAT["history"] = self._history_with_map(note)
+        near = CH.with_session_map("now the bass", note, "claude-sonnet-5-5", "anthropic")
+        self.assertIn("unchanged", near)
+        self.assertNotIn("LIVE SESSION MAP", near)
+        limit = CH.elide_threshold("claude-sonnet-5-5", "anthropic")
+        CH.CHAT["history"] = self._history_with_map(note, extra_tokens=limit + 1_000)
+        far = CH.with_session_map("and the drums", note, "claude-sonnet-5-5", "anthropic")
+        self.assertIn("LIVE SESSION MAP", far)
+        self.assertNotIn("unchanged", far)
+
     def test_new_chat_keeps_a_message_sent_while_the_old_chat_was_saved(self):
         from unittest import mock
         CH.CHAT["items"] = [{"kind": "user", "text": "old"}]
