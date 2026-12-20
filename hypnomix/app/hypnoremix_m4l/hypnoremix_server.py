@@ -1322,8 +1322,8 @@ def _run_hypnomaster(cap: Path, out_wav: Path, target_lufs: float, tmp_dir: Path
 
 def _encode_mp3(src_wav: Path, dst_mp3: Path) -> None:
     # Universal 44.1 kHz / 320 kbps CBR MP3 (never 48 kHz MP3, so Google Drive & mobile players never hang).
-    # ffmpeg gets no input to read (-nostdin, stdin=DEVNULL): it reads key commands from the terminal it inherits, and
-    # on Windows that cut the encode short, leaving an MP3 no player could open.
+    # ffmpeg gets no input to read (-nostdin, stdin=DEVNULL), as in engineer/translate.py: otherwise it reads key
+    # commands from whatever terminal it inherits.
     subprocess.run(
         ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(src_wav), "-ar", "44100", "-ac", "2",
          "-codec:a", "libmp3lame", "-b:a", "320k", str(dst_mp3)],

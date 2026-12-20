@@ -427,9 +427,11 @@ class Exports(Isolated):
         self.which.start()
         self.addCleanup(self.which.stop)
 
-    def master(self, **cfg):
+    def master(self, _patch=True, **cfg):
         config = {"target_lufs": -11.0, "export_mp3": True, "prefer_external_cli": False, "style": "Test Song"}
         config.update(cfg)
+        if not _patch:                      # the caller already holds the patch (threads must not each patch and unpatch)
+            return srv.master_and_export({}, str(self.cap), config)
         with mock.patch.object(srv, "_encode_mp3", self.fake_encode):
             return srv.master_and_export({}, str(self.cap), config)
 
@@ -511,14 +513,18 @@ class Exports(Isolated):
 
         def go():
             try:
-                results.append(self.master())
+                results.append(self.master(_patch=False))
             except Exception as exc:                        # pragma: no cover
                 errors.append(exc)
+        # One patch around all four threads: four overlapping patches could unpatch out of order and leave the fake
+        # encoder in place for later tests (on Windows CI it did, and a real MP3 test then read the 20-byte stand-in).
         threads = [threading.Thread(target=go) for _ in range(4)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+        with mock.patch.object(srv, "_encode_mp3", self.fake_encode):
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(srv._encode_mp3.__name__, "_encode_mp3", "the real encoder is back")
         self.assertEqual(errors, [])
         wavs = [r["wav_path"] for r in results]
         self.assertEqual(len(set(wavs)), 4)
