@@ -372,6 +372,51 @@ class HardenedServer(Isolated):
         self.assertEqual(srv._validate_working_or_kit_dir(str(root / "sub"), [root], reject_root=True), (root / "sub").resolve())
 
 
+class MasterVerified(Isolated):
+    """The finished master goes through the Release Gate, and the MP3 is measured after decoding."""
+
+    def setUp(self):
+        super().setUp()
+        e = mock.patch.dict(os.environ, {"HYPNOREMIX_NO_EXTERNAL_CLI": "1"})   # HypnoMaster off: the Quick master runs
+        e.start()
+        self.addCleanup(e.stop)
+        self.cap = write_tone(self.tmp / "cap.wav", 4.0, 0.6)       # hot: the soft clip alone would leave true-peak overshoots
+
+    def test_quick_master_has_a_release_gate_report_and_respects_the_true_peak_ceiling(self):
+        res = srv.master_and_export({}, str(self.cap), {"export_mp3": False, "style": "Verify Song"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["master_kind"], "quick")
+        self.assertIn("release_gate", res)
+        self.assertNotIn("release_gate_error", res, res.get("release_gate_error"))
+        for key in ("ok", "failed_checks", "failures", "listen", "metrics"):
+            self.assertIn(key, res["release_gate"])
+        y, sr = sf.read(res["wav_path"], dtype="float64", always_2d=True)
+        self.assertLessEqual(srv._true_peak_dbtp(y, sr), -1.0 + 0.02)
+
+    def test_a_gate_error_never_fails_the_export(self):
+        with mock.patch.object(srv, "evaluate_audio_release_gate", side_effect=RuntimeError("boom")):
+            res = srv.master_and_export({}, str(self.cap), {"export_mp3": False, "style": "Verify Song"})
+        self.assertTrue(res["ok"])
+        self.assertIsNone(res["release_gate"])
+        self.assertIn("boom", res["release_gate_error"])
+        self.assertTrue(Path(res["wav_path"]).exists())
+
+    @unittest.skipUnless(__import__("shutil").which("ffmpeg"), "ffmpeg not installed")
+    def test_mp3_true_peak_is_measured_after_decoding(self):
+        res = srv.master_and_export({}, str(self.cap), {"export_mp3": True, "style": "Verify Song"})
+        self.assertTrue(res["ok"], res)
+        self.assertIsNotNone(res["mp3_path"])
+        self.assertIsInstance(res["mp3_true_peak_dbtp"], float)
+
+    def test_a_decoded_mp3_over_0_dbtp_adds_a_plain_note(self):
+        with mock.patch.object(srv, "_decoded_true_peak", return_value=0.4), \
+             mock.patch.object(srv, "_encode_mp3", lambda src, dst: Path(dst).write_bytes(b"mp3")), \
+             mock.patch.object(srv.shutil, "which", lambda name: "/fake/ffmpeg"):
+            res = srv.master_and_export({}, str(self.cap), {"export_mp3": True, "style": "Verify Song"})
+        self.assertEqual(res["mp3_true_peak_dbtp"], 0.4)
+        self.assertIn("overshoots 0 dBTP after decoding", res["master_note"])
+
+
 class Exports(Isolated):
     def setUp(self):
         super().setUp()
@@ -505,17 +550,19 @@ class Exports(Isolated):
                          "no near-silent stems were written")
 
 
-def fake_gate(failed=(), checks_run=("a", "b"), full=False, c9=None):
-    checks = {n: {"ok": False, "metrics": {}} for n in failed}
+def fake_gate(failed=(), checks_run=("a", "b"), full=False, c9=None, advisory=(), listen=(), tp=-3.0, metrics_by=None):
+    checks = {n: {"ok": False, "metrics": dict((metrics_by or {}).get(n, {})), **({"advisory": True} if n in advisory else {})}
+              for n in failed}
     if "clicks_clipping_and_true_peak" not in checks:
         checks["clicks_clipping_and_true_peak"] = {"ok": True, "metrics": {}}
     if c9:
         checks["vocal_snr_and_anti_acapella"] = c9
 
     def gate(*_a, **_k):
-        return {"ok": not any(not v["ok"] for v in checks.values()), "status": "x", "failures": [], "checks_by_name": checks,
-                "failed_checks": [k for k, v in checks.items() if not v["ok"]], "checks_run": list(checks_run), "full_gate": full,
-                "metrics": {"integrated_lufs": -12.0, "sample_peak_dbfs": -3.0, "true_peak_dbtp": -3.0, "crest_factor_db": 10.0}}
+        live = [k for k, v in checks.items() if not v["ok"] and not v.get("advisory")]
+        return {"ok": not live, "status": "x", "failures": [f"{k} failed" for k in live], "checks_by_name": checks,
+                "failed_checks": live, "checks_run": list(checks_run), "full_gate": full, "listen": [dict(x) for x in listen],
+                "metrics": {"integrated_lufs": -12.0, "sample_peak_dbfs": -3.0, "true_peak_dbtp": tp, "crest_factor_db": 10.0}}
     return gate
 
 
@@ -549,7 +596,8 @@ class Critic(Isolated):
         # the daemon is told each track's saved level; five passes of -2 dB never go past -3 dB in total
         base = -8.0
         tracks = [{"index": 0, "id": 10, "name": "[HypnoRemix] Warm Pad", "is_remix": True, "volume_db": base, "baseline_db": base}]
-        gate = fake_gate(failed=("clicks_clipping_and_true_peak",))
+        # the true-peak move only happens on real headroom trouble (above -0.5 dBTP); +3.0 dBTP asks for the 2.5 dB maximum each pass
+        gate = fake_gate(failed=("clicks_clipping_and_true_peak",), tp=3.0)
         level = base
         for _ in range(5):
             tracks[0]["volume_db"] = level
@@ -572,7 +620,8 @@ class Critic(Isolated):
         ]
         res = self.critic(tracks, fake_gate(c9=c9))
         moved = {m["track_index"]: m["delta_db"] for m in res["moves"]}
-        self.assertEqual(moved.get(0), 1.5, "the group is lifted once")
+        # SNR 11 dB under the threshold: half the excess is 5.5 dB, capped at 2.5 dB per pass (was a fixed 1.5 dB)
+        self.assertEqual(moved.get(0), 2.5, "the group is lifted once")
         self.assertNotIn(1, moved)
         self.assertNotIn(2, moved)
         self.assertNotIn(3, moved, "Lead Guitar is not a vocal")
@@ -603,6 +652,134 @@ class Critic(Isolated):
                   {"index": 2, "id": 3, "name": "[HypnoRemix] Warm Pad", "is_remix": True}]
         res = self.critic(tracks, lambda *a, **k: base)
         self.assertEqual([m["track_index"] for m in res["moves"]], [2])
+
+
+class CriticTechnique(Critic):
+    """Moves follow mixing technique, not loudness; advisory checks and listen items are findings only."""
+
+    PADS = [{"index": 0, "id": 1, "name": "[HypnoRemix] Warm Pad", "is_remix": True},
+            {"index": 1, "id": 2, "name": "[HypnoRemix] Strings", "is_remix": True},
+            {"index": 2, "id": 3, "name": "Lead Vocal"},
+            {"index": 3, "id": 4, "name": "Harmony 1"}]
+
+    def test_advisory_failure_is_a_finding_but_no_move(self):
+        gate = fake_gate(failed=("tonal_balance_corridor",), advisory=("tonal_balance_corridor",),
+                         metrics_by={"tonal_balance_corridor": {"bands_rel_mid_db": {"low_mid_mud_250_500": 9.0}}})
+        res = self.critic(self.PADS, gate)
+        self.assertEqual(res["moves"], [])
+        self.assertEqual(res["verdict"], "pass")
+        self.assertEqual(res["release_gate"]["failed_checks"], [])
+
+    def test_listen_item_becomes_a_timed_finding_and_does_not_block_a_pass(self):
+        gate = fake_gate(full=True, checks_run=tuple(f"c{i}" for i in range(10)),
+                         listen=[{"check": "x", "id": 7, "time_s": 63.2, "note": "possible click"}, {"check": "y", "id": 8, "note": "check the ending"}])
+        res = self.critic([], gate)
+        self.assertIn("Listen at 1:03 \u2014 possible click", res["findings"])
+        self.assertIn("check the ending", res["findings"])
+        self.assertEqual(res["verdict"], "pass")
+        self.assertIn("2 spots to check by ear", res["findings"][0])
+        self.assertEqual(len(res["release_gate"]["listen"]), 2)
+        self.assertAlmostEqual(res["score"], 9.1, places=1)     # 9.5 - 2 x 0.2
+
+    def test_mud_excess_of_2_db_moves_pads_by_minus_1_db(self):
+        gate = fake_gate(failed=("tonal_balance_corridor",),
+                         metrics_by={"tonal_balance_corridor": {"bands_rel_mid_db": {"low_mid_mud_250_500": 7.5}}})
+        res = self.critic(self.PADS, gate)
+        self.assertEqual({m["track_index"]: m["delta_db"] for m in res["moves"]}, {0: -1.0, 1: -1.0})
+
+    def test_vocal_snr_4_db_under_threshold_lifts_vocals_and_tucks_layers(self):
+        c9 = {"ok": False, "metrics": {"median_vocal_to_backing_snr_db": -13.0, "min_snr_threshold_db": -9.0}}
+        res = self.critic(self.PADS, fake_gate(c9=c9))
+        moved = {m["track_index"]: m["delta_db"] for m in res["moves"]}
+        self.assertEqual(moved, {0: -1.0, 1: -1.0, 2: 2.0, 3: 2.0})
+
+    def test_loudness_only_failure_moves_nothing(self):
+        for lufs, crest in ((-6.0, 10.0), (-20.0, 10.0), (-11.0, 4.0)):
+            gate = fake_gate(failed=("loudness_and_crest",), metrics_by={"loudness_and_crest": {
+                "integrated_lufs": lufs, "target_lufs_range": [-14.5, -8.5], "crest_factor_db": crest, "min_crest_factor_db": 8.5,
+                "low_end_crest_db": 10.0, "min_low_end_crest_db": 6.5}})
+            res = self.critic(self.PADS, gate)
+            self.assertEqual(res["moves"], [])
+            self.assertTrue(res["findings"])
+            if crest >= 8.5:
+                # the capture is the mix before mastering: its loudness alone is a note, not a failure
+                self.assertEqual(res["verdict"], "pass")
+                self.assertEqual(res["release_gate"]["failed_checks"], [])
+                self.assertIn(f"Loudness before mastering: {lufs:.1f} LUFS. The master export brings it to your loudness target.",
+                              res["findings"])
+                self.assertFalse(any(f.startswith("loudness_and_crest") for f in res["findings"]))
+            else:
+                # a squashed mix is a real fault a fader cannot fix: stop and say so instead of capturing again
+                self.assertEqual(res["verdict"], "review")
+                self.assertEqual(res["release_gate"]["failed_checks"], ["loudness_and_crest"])
+
+    def test_no_moves_left_ends_the_ratchet_with_review(self):
+        gate = fake_gate(failed=("silence_and_automation_mutes",))
+        res = self.critic(self.PADS, gate)
+        self.assertEqual(res["moves"], [])
+        self.assertEqual(res["verdict"], "review")
+        self.assertIn("silence_and_automation_mutes failed", res["findings"])
+
+    def test_true_peak_move_is_proportional_and_only_for_real_headroom_trouble(self):
+        quiet = self.critic(self.PADS, fake_gate(failed=("clicks_clipping_and_true_peak",), tp=-0.8))
+        self.assertEqual(quiet["moves"], [])
+        hot = self.critic(self.PADS, fake_gate(failed=("clicks_clipping_and_true_peak",), tp=1.0))
+        self.assertEqual({m["track_index"]: m["delta_db"] for m in hot["moves"]}, {0: -1.0, 1: -1.0})
+
+    def test_full_gate_comes_from_the_hypnomix_package(self):
+        self.assertTrue(srv.FULL_RELEASE_GATE)
+        self.assertEqual(srv.evaluate_audio_release_gate.__module__, "hypnomix.ears.release_gate")
+        self.assertIn("All 10 Release Gate checks passed", srv.gate_pass_text(10, True))
+        self.assertIn("3 spots to check by ear", srv.gate_pass_text(10, True, 3))
+        self.assertNotIn("by ear", srv.gate_pass_text(10, True))
+
+
+class CriticSection(Isolated):
+    """A critic capture is a 20 s section: its first and last moments are not the song's intro and ending."""
+    def setUp(self):
+        super().setUp()
+        self.cap = write_tone(self.tmp / "cap.wav", 3.0, 0.2)
+
+    def gate(self):
+        def g(*_a, **_k):
+            checks = {"intro_outro_envelope": {"id": 10, "ok": False, "metrics": {}, "reasons": ["Abrupt hard-chopped ending"]},
+                      "clicks_clipping_and_true_peak": {"id": 3, "ok": True, "metrics": {}}}
+            return {"ok": False, "status": "FAIL", "failed_checks": ["intro_outro_envelope"],
+                    "failures": ["[#10 intro_outro_envelope] Abrupt hard-chopped ending: final 100 ms RMS is -12.03 dBFS"],
+                    "checks_by_name": checks, "checks_run": ["clicks_clipping_and_true_peak", "intro_outro_envelope"],
+                    "full_gate": True,
+                    "listen": [{"check": "silence_and_automation_mutes", "id": 2, "time_s": 0.0,
+                                "note": "The song starts with 6.0 seconds of near-silence; trim it unless the quiet start is intended."},
+                               {"check": "sudden_volume_jumps", "id": 5, "time_s": 8.0, "note": "The level jumps up by 9 dB at 0:08."}],
+                    "metrics": {"integrated_lufs": -12.0, "sample_peak_dbfs": -3.0, "true_peak_dbtp": -3.0, "crest_factor_db": 10.0}}
+        return g
+
+    def run_critic(self, **cfg):
+        with mock.patch.object(srv, "evaluate_audio_release_gate", self.gate()):
+            return srv.evaluate_and_recommend_mix({"tracks": []}, str(self.cap), cfg)
+
+    def test_section_skips_the_ending_check_and_edge_silence_notes(self):
+        r = self.run_critic()
+        self.assertEqual(r["verdict"], "pass")
+        self.assertFalse(any("Abrupt" in f for f in r["findings"]))
+        self.assertFalse(any("starts with" in f for f in r["findings"]))
+        self.assertTrue(any("0:08" in f for f in r["findings"]), "mid-section listen notes stay")
+        self.assertEqual(r["findings"][0].split(" \u2014")[0],
+                         "All 1 checks for this section passed; Master checks the song's start and end")
+
+    def test_full_song_capture_keeps_the_ending_check(self):
+        r = self.run_critic(full_song=True)
+        self.assertNotEqual(r["verdict"], "pass")
+        self.assertTrue(any("Abrupt" in f for f in r["findings"]))
+
+    def test_gate_as_section_leaves_the_original_alone(self):
+        g = self.gate()()
+        s = srv.gate_as_section(g)
+        self.assertTrue(s["ok"])
+        self.assertEqual(s["status"], "PASS")
+        self.assertTrue(s["checks_by_name"]["intro_outro_envelope"]["skipped"])
+        self.assertFalse(g["checks_by_name"]["intro_outro_envelope"]["ok"])
+        self.assertEqual(g["failed_checks"], ["intro_outro_envelope"])
 
 
 class TuneDefaults(Isolated):
