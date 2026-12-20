@@ -153,6 +153,7 @@ def isolate():
     tempfile.tempdir = str(tmp)
     _bind_without_dns()
     os.environ[MARK] = str(root)
+    os.environ.setdefault("HYPNOMIX_NO_PROBE", "1")      # the Assistant does not ask a local Ollama for a model's window; a test that needs it patches the HTTP call and clears this
     atexit.register(shutil.rmtree, str(root), True)
     paths = sys.modules.get("hypnomix.core.paths")
     if paths is not None:                       # hypnomix was imported before us: its folders were read from the old environment

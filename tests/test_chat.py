@@ -839,6 +839,37 @@ class Savings(unittest.TestCase):
                 self.assertEqual(a, b)                                              # thought signatures untouched
         self.assertEqual(h[-1], before[-1])
 
+    def test_ollama_window_is_probed_and_falls_back_to_32k(self):
+        shown = {"parameters": "stop <|eot|>\nnum_ctx                        4096", "model_info": {"llama.context_length": 131072}}
+        with mock.patch.dict(os.environ, {"HYPNOMIX_NO_PROBE": ""}):
+            CH._PROBED.clear()
+            with mock.patch.object(CH, "_http_json", return_value=shown) as http:
+                self.assertEqual(CH.context_window("llama3.2", "ollama"), 4096)          # the Modelfile's num_ctx
+                self.assertEqual(CH.context_window("llama3.2", "ollama"), 4096)
+                self.assertEqual(http.call_count, 1)                                     # kept per model
+                self.assertEqual(CH.elide_threshold("llama3.2", "ollama"), 1024)          # a quarter of the real window
+            CH._PROBED.clear()
+
+            def by_url(url, body=None, timeout=1.5):                                      # no num_ctx: the loaded model's window
+                if url.endswith("/api/show"):
+                    return {"parameters": "", "model_info": {"llama.context_length": 131072}}
+                return {"models": [{"name": "qwen3:latest", "context_length": 8192}]}
+            with mock.patch.object(CH, "_http_json", side_effect=by_url):
+                self.assertEqual(CH.context_window("qwen3", "ollama"), 8192)
+            CH._PROBED.clear()
+            with mock.patch.object(CH, "_http_json", side_effect=lambda u, b=None, timeout=1.5: (
+                    {"model_info": {"llama.context_length": 131072}} if u.endswith("/api/show") else {"models": []})):
+                self.assertEqual(CH.context_window("big", "ollama"), 32_000)             # trained maximum, capped at 32k
+            CH._PROBED.clear()
+            with mock.patch.object(CH, "_http_json", side_effect=OSError("refused")):
+                self.assertEqual(CH.context_window("llama3.2", "ollama"), 32_000)        # the probe failed: the old assumption
+            CH._PROBED.clear()
+            with mock.patch.object(CH, "_http_json", return_value=shown) as http:
+                CH.update_settings({"provider": "custom", "base_url": "https://example.com/v1", "model": "m"})
+                self.assertEqual(CH.context_window("m", "custom"), 32_000)               # not an Ollama address: never asked
+                self.assertEqual(http.call_count, 0)
+            CH._PROBED.clear()
+
     def test_it_waits_for_the_threshold_and_then_clears_in_batches(self):
         small = self.claude_history(3)
         CH.CHAT["history"] = small
