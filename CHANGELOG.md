@@ -3,7 +3,7 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [2.1.1] - Unreleased
+## [2.1.1] - 2026-12-20
 
 ### Added
 - **Release Gate (`hypnomix.ears.release_gate`):** a 10-check audio check on a finished mix or master: sample rate and length, silence and accidental mutes, clicks, clipping and true peak, loudness and punch (crest), sudden volume jumps, tonal balance, compressor wobble, stereo and mono safety, vocal level, and how the song starts and ends. It was tuned on 14 approved album masters and remix finals (all pass) and catches all 8 faults planted into copies of them (clipping, a 1.5 s mute, clicks, a polarity flip, a harsh or muddy boost, a 6 dB volume slip, a fast wobble). What only an ear can judge, such as a big build or a long quiet intro, comes back as a short list of times to listen to instead of a failure. With a reference track, it compares against the reference. It uses about 0.5 GB of memory for a 6-minute song, down from almost 5 GB.
