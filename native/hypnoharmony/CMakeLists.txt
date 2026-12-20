@@ -99,6 +99,9 @@ if(APPLE)
     MACOSX_BUNDLE_BUNDLE_NAME "HypnoHarmony" MACOSX_BUNDLE_BUNDLE_VERSION "1.0.0"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0.0" LIBRARY_OUTPUT_DIRECTORY "${HH_ART}")
   hh_bundle_ui(HypnoHarmony_clap "${HH_ART}/HypnoHarmony.clap")
+else()
+  set_target_properties(HypnoHarmony_clap PROPERTIES OUTPUT_NAME "HypnoHarmony" SUFFIX ".clap" PREFIX ""
+    LIBRARY_OUTPUT_DIRECTORY "${HH_ART}")
 endif()
 
 # --- VST3 ---

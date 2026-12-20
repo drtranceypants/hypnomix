@@ -93,6 +93,9 @@ function(hr_add_plugin PLUG_NAME PLUG_MACRO BUNDLE_ID SUBTYPE_CODE)
       MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0.0" LIBRARY_OUTPUT_DIRECTORY "${HR_ART}")
     hr_bundle_ui(${PLUG_NAME}_clap "${HR_ART}/${PLUG_NAME}.clap")
     hx_finalize_bundle(${PLUG_NAME}_clap "${HR_ART}/${PLUG_NAME}.clap")
+  else()
+    set_target_properties(${PLUG_NAME}_clap PROPERTIES OUTPUT_NAME "${PLUG_NAME}" SUFFIX ".clap" PREFIX ""
+      LIBRARY_OUTPUT_DIRECTORY "${HR_ART}")
   endif()
 
   # --- VST3 ---
