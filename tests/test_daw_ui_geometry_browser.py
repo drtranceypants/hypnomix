@@ -747,6 +747,37 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             finally:
                 browser.close()
 
+    # ------------------------------------------------------------------ 2c. the song name in a squeezed top bar
+    def test_top_bar_song_name_is_readable_or_hidden_never_a_sliver(self) -> None:
+        """At 80% UI zoom the top bar shows the HypnoMix logo and the open song's name. In a 1280x800 window the brand
+        box is squeezed to the logo, and the name used to be cut to a bare "/ |". Now it shows a few letters with an
+        ellipsis, or moves out of sight and leaves the logo alone."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const s = document.getElementById('sessionName'), b = document.querySelector('#app .topbar .topbar-left > .brand');
+            if (!s || !b || getComputedStyle(b).display === 'none') return null;
+            const r = s.getBoundingClientRect(), br = b.getBoundingClientRect();
+            const w = Math.max(0, Math.min(r.right, br.right) - Math.max(r.left, br.left));
+            const h = Math.max(0, Math.min(r.bottom, br.bottom) - Math.max(r.top, br.top));
+            return { shown: w > 0 && h > 4 ? w : 0, text: s.textContent };
+        }"""
+        with sync_playwright() as p:
+            for (w, h), must_show in (((1280, 800), False), ((1440, 900), True)):
+                browser, page = self._open_page(p, w, h)
+                try:
+                    page.evaluate("() => { HX.setUiZoomPct(80); HX.setView('arrange'); }")
+                    page.wait_for_timeout(400)
+                    got = page.evaluate(js)
+                    self.assertIsNotNone(got, "the brand box should show at 80% UI zoom")
+                    shown = got["shown"]
+                    self.assertTrue(shown == 0 or shown >= 36,
+                                    f"{w}x{h} at 80%: only {shown:.0f} px of the song name '{got['text']}' shows: a sliver like '/ |'")
+                    if must_show:
+                        self.assertGreaterEqual(shown, 36, f"{w}x{h} at 80%: the song name should show, got {shown:.0f} px")
+                finally:
+                    browser.close()
+
     # ------------------------------------------------------------------ 3. no fade-handle clutter at rest
     def test_fade_handles_hidden_at_rest_and_shown_on_hover(self) -> None:
         """Fade handles are painted (6x6 squares, 5x5 outline) on the arrangement canvas only for the selected or hovered clip."""
