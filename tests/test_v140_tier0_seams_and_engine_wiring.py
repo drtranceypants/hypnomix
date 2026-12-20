@@ -25,6 +25,7 @@ from hypnomix.project import collect_all as CA
 from hypnomix.project import export_project as EP
 from hypnomix.project import import_project as IP
 from hypnomix.store import install as SI
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 REPO = Path(__file__).resolve().parent.parent
 DAW_DIR = REPO / "hypnomix" / "app" / "daw"
@@ -40,7 +41,7 @@ def _run_node(script: str) -> dict:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=25,
+        timeout=_timeouts.scaled(25),
     )
     if proc.returncode != 0:
         raise AssertionError(

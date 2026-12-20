@@ -10,6 +10,7 @@ from unittest import mock
 
 from hypnomix.app import wiki, wiki_build, wiki_md
 from tests import _isolate
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ART = """<!--
 title: The first pass
@@ -242,7 +243,7 @@ class WikiTest(unittest.TestCase):
           .map((t, i) => ({a: {id: 'a' + i, title: t}}));
         console.log(JSON.stringify(wikiBest(rows).map(r => r.a.id)));
         """
-        run = lambda q: json.loads(subprocess.run([node, "-e", script, q], capture_output=True, text=True, check=True, encoding="utf-8").stdout)
+        run = lambda q: json.loads(subprocess.run([node, "-e", script, q], capture_output=True, text=True, check=True, encoding="utf-8", timeout=_timeouts.scaled(120)).stdout)
         self.assertEqual(run("install"), ["a2", "a5", "a4"])     # the same title (in list order: your DAW's first), then starts-with
         self.assertEqual(run("reverb"), ["a3"])
         self.assertEqual(run("   "), [])
@@ -756,7 +757,7 @@ class WikiQA(unittest.TestCase):
         const out2 = wikiCopyText(pre2);
         if (out2 !== 'line1\\n  indented\\n    more') {{ console.error('out2:', JSON.stringify(out2)); process.exit(1); }}
         """
-        r = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_wiki_hash_cleared_on_tab_leave_and_shared_link_opens_article(self):
@@ -828,7 +829,7 @@ class WikiQA(unittest.TestCase):
         DAW_MODE = true; go('prefs'); go('home');
         if (hash !== '#home') fail('Home in the DAW-first mode needs its address: ' + hash);
         """
-        r = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(r.returncode, 0, r.stderr)
 
 

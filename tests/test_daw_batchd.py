@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from hypnomix.app import daw
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 DAW = Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw"
 
@@ -104,7 +105,7 @@ def run_js(case, body):
     with tempfile.TemporaryDirectory() as td:
         f = Path(td) / "t.js"
         f.write_text(src, encoding="utf-8")
-        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
     case.assertEqual(r.returncode, 0, r.stdout + r.stderr)
     return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -334,7 +335,7 @@ class Wiring(unittest.TestCase):
             const kept = HX.T;
             try { eval(require('fs').readFileSync(process.argv[1], 'utf8')); } catch (e) {}
             console.log(JSON.stringify({ same: HX.T === kept, ci: HX.T.countInBars, playing: HX.T.playing }));
-        """, str(DAW / "js" / "transport.js")], capture_output=True, text=True, encoding="utf-8")
+        """, str(DAW / "js" / "transport.js")], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         out = json.loads(res.stdout.strip().splitlines()[-1])
         self.assertEqual(out, {"same": True, "ci": 1, "playing": False})
 

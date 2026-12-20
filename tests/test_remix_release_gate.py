@@ -15,6 +15,8 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
+
 from hypnomix.app import daw_remix as DR
 from hypnomix.app import daw_render as DREN
 
@@ -203,7 +205,7 @@ class PanelUsesTheJudgedFaders(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node required")
-        out = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
         self.assertEqual(out.returncode, 0, out.stderr)
         return out.stdout.strip()
 

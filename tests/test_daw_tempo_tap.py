@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw as DW
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(DW.ROOT)
 
@@ -63,7 +64,7 @@ HX.mcp = {{
   {snippet}
 }})().catch((e) => {{ console.error(e && e.stack || e); process.exit(1); }});
 """
-    p = subprocess.run([node], input=harness, capture_output=True, text=True, encoding="utf-8", timeout=15)
+    p = subprocess.run([node], input=harness, capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(15))
     tc.assertEqual(p.returncode, 0, p.stderr or p.stdout)
     return json.loads(p.stdout.strip().splitlines()[-1])
 

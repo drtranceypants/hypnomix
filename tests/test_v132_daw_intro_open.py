@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from hypnomix.app import daw as DW
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -71,7 +72,7 @@ class DawIntroAndOpenPopupFrontendTests(unittest.TestCase):
         app_js = ROOT / "hypnomix" / "app" / "daw" / "js" / "app.js"
         node = shutil.which("node")
         if node:
-            r = subprocess.run([node, "--check", str(app_js)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+            r = subprocess.run([node, "--check", str(app_js)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
             self.assertEqual(r.returncode, 0, r.stderr)
         src = app_js.read_text(encoding="utf-8")
         for token in (

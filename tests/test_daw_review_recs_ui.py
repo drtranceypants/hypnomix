@@ -11,6 +11,7 @@ import threading
 import unittest
 from pathlib import Path
 from tests._browserjob import needs_browser, skip_or_fail
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 DAW = Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw"
 JS = DAW / "js" / "review_recs.js"
@@ -93,7 +94,7 @@ class Logic(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(NODE, encoding="utf-8")
-            r = subprocess.run(["node", str(f), str(JS), json.dumps(REC)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+            r = subprocess.run(["node", str(f), str(JS), json.dumps(REC)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
         self.assertEqual(r.returncode, 0, r.stderr)
         o = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(o["cardIds"], ["Lead Vox lead vocal", "Bass bass", "Main (the master)"])   # one card per track, Main last
@@ -144,7 +145,7 @@ const out = {};
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t2.js"
             f.write_text(node, encoding="utf-8")
-            r = subprocess.run(["node", str(f), str(JS), "{}"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+            r = subprocess.run(["node", str(f), str(JS), "{}"], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
         self.assertEqual(r.returncode, 0, r.stderr)
         o = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual((o["before"], o["ticked0"]), (1, []))
@@ -188,7 +189,7 @@ class ApplyAllWhy(unittest.TestCase):
             f = Path(td) / "w.js"
             f.write_text(APPLY_WHY_NODE, encoding="utf-8")
             r = subprocess.run(["node", str(f), str(DAW / "js" / "review.js")], capture_output=True, text=True,
-                               encoding="utf-8", timeout=30)
+                               encoding="utf-8", timeout=_timeouts.scaled(30))
         self.assertEqual(r.returncode, 0, r.stderr)
         o = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(o["none"], "")

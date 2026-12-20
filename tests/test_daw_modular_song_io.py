@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 DAW_JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -107,7 +108,7 @@ for (const f of {json.dumps(files)}) {{
   process.exit(1);
 }});
 """
-    proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=15)
+    proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(15))
     if proc.returncode != 0:
         raise AssertionError(f"Node VM failed:\nSTDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}")
     return json.loads(proc.stdout)

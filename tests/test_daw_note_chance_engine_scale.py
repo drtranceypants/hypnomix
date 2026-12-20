@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw as DW
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(DW.ROOT)
 
@@ -49,7 +50,7 @@ def node(script):
     exe = shutil.which("node")
     if not exe:
         raise unittest.SkipTest("node is not on PATH")
-    r = subprocess.run([exe, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    r = subprocess.run([exe, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
     if r.returncode != 0:
         raise AssertionError(r.stderr[-3000:])
     return json.loads(r.stdout.strip().splitlines()[-1])

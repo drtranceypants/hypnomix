@@ -3,6 +3,7 @@ import json
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 DAW_JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -11,7 +12,7 @@ DAW_JS = ROOT / "hypnomix" / "app" / "daw" / "js"
 class RegionFxMockTest(unittest.TestCase):
     def test_js_syntax(self):
         for name in ("mock.js", "devices.js", "arrange.js"):
-            r = subprocess.run(["node", "--check", str(DAW_JS / name)], capture_output=True, text=True, encoding="utf-8")
+            r = subprocess.run(["node", "--check", str(DAW_JS / name)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
             self.assertEqual(r.returncode, 0, f"{name}: {r.stderr}")
 
     def test_mock_region_fx_list_add_bypass_param_remove(self):
@@ -45,7 +46,7 @@ rfx.remove('c1', fx1.id);
 out.afterRemove = rfx.list('c1').effects.map((e) => e.name);
 console.log(JSON.stringify(out));
 """
-        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(r.returncode, 0, f"stderr: {r.stderr}\nstdout: {r.stdout}")
         data = json.loads(r.stdout.strip())
         self.assertEqual(data["initial"], 0)
@@ -92,7 +93,7 @@ vm.runInNewContext(fs.readFileSync({json.dumps(str(DAW_JS / "mock.js"))}, 'utf8'
   console.log(JSON.stringify({{ calls, fxCount: c.fxCount }}));
 }})().catch((e) => {{ console.error(e); process.exit(1); }});
 """
-        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(r.returncode, 0, f"stderr: {r.stderr}\nstdout: {r.stdout}")
         data = json.loads(r.stdout.strip())
         by_name = [(c["name"], c["args"]) for c in data["calls"]]
@@ -332,7 +333,7 @@ for (const f of ['store.js', 'mock.js', 'regions.js', 'devices.js']) {{
   console.log(JSON.stringify(out));
 }})().catch((e) => {{ console.error(e); process.exit(1); }});
 """
-        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(r.returncode, 0, f"stderr: {r.stderr}\nstdout: {r.stdout}")
         data = json.loads(r.stdout.strip())
         self.assertTrue(data["offlineShown"])

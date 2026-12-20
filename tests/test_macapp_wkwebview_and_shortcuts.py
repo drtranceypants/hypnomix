@@ -34,6 +34,7 @@ import wave
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 def _repo_root() -> Path:
@@ -199,14 +200,14 @@ class TestSafari156AndWkWebViewCompat(unittest.TestCase):
             capture_output=True,
             text=True,
             encoding="utf-8",
-            timeout=60,
+            timeout=_timeouts.scaled(60),
         )
         self.assertEqual(proc.returncode, 0, f"node syntax runner failed: {proc.stderr}")
         bad = json.loads(proc.stdout or "[]")
         failures: list[str] = []
         for path_str, msg in bad:
             # Confirm with `node --check` on any failing file for full diagnostic output
-            chk = subprocess.run([node, "--check", path_str], capture_output=True, text=True, encoding="utf-8", timeout=20)
+            chk = subprocess.run([node, "--check", path_str], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(20))
             failures.append(f"{Path(path_str).name}: {(chk.stderr or msg).strip()}")
         self.assertEqual(failures, [], "JS syntax errors found:\n" + "\n".join(failures))
 

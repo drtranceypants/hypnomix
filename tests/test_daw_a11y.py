@@ -35,6 +35,7 @@ from pathlib import Path
 from tests import _jscheck
 from tests import test_browser_chaos_and_perf_v170 as _chaos   # the module, so its test classes are not collected twice
 from tests.test_daw_keys import FAKE_DOM
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -198,7 +199,7 @@ class MixerColourPopoverByKeyboard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(src, encoding="utf-8")
-            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -286,7 +287,7 @@ class DialogFocusTrapByKeyboard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "d.js"
             f.write_text(src, encoding="utf-8")
-            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(out["initialFocus"], "Cancel")
@@ -326,7 +327,7 @@ class DialogEnterSubmitsTextBox(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "d.js"
             f.write_text(src, encoding="utf-8")
-            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(out["a"], [True, True, False])     # value true wins (HX.confirm's OK) and the dialog closes
@@ -505,7 +506,7 @@ class HelpAndConnectPopoverByKeyboard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "app_a11y.js"
             f.write_text(src, encoding="utf-8")
-            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         # Help overlay
@@ -576,7 +577,7 @@ class ConnectPopoverPathBoxTab(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "app_inapp_a11y.js"
             f.write_text(src, encoding="utf-8")
-            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertTrue(out["firstIsPath"])

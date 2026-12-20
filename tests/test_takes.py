@@ -11,6 +11,7 @@ import numpy as np
 import soundfile as sf
 
 from tests.test_als2ardour import _audio_track, _clip, make_set
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 SR = 44100
 DAW = Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw"
@@ -105,7 +106,7 @@ class TakesScript(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(src, encoding="utf-8")
-            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout.strip().splitlines()[-1])
 

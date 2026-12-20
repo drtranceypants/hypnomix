@@ -18,6 +18,7 @@ import numpy as np
 
 from hypnomix.app import daw_stems
 from hypnomix.ears import separate as ears_separate
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 STEM_JS_PATH = ROOT / "hypnomix" / "app" / "daw" / "js" / "stem_separate.js"
@@ -327,7 +328,7 @@ class TestStemSeparateJsRuntime(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
-                timeout=15,
+                timeout=_timeouts.scaled(15),
             )
         finally:
             os.unlink(tmp)

@@ -18,6 +18,7 @@ from unittest import mock
 
 import tests._isolate as _isolate
 from hypnomix.app import chat as CH, daw as DW, studio_guide as SG
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSISTANT_JS = ROOT / "hypnomix" / "app" / "daw" / "js" / "assistant.js"
@@ -567,7 +568,7 @@ HX.mountAssistant();
             capture_output=True,
             text=True,
             encoding="utf-8",
-            timeout=25,
+            timeout=_timeouts.scaled(25),
         )
         self.assertEqual(r.returncode, 0, f"Node failed:\nSTDOUT:\n{r.stdout}\nSTDERR:\n{r.stderr}")
         return json.loads(r.stdout.strip().splitlines()[-1])

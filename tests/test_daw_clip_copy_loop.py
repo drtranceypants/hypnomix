@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 DAW = Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw"
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,7 +91,7 @@ def run_js(body: str) -> dict:
         f.write(src)
         path = f.name
     try:
-        r = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8", check=False)
+        r = subprocess.run(["node", path], capture_output=True, text=True, encoding="utf-8", check=False, timeout=_timeouts.scaled(120))
         if r.returncode != 0:
             raise AssertionError(f"node failed ({r.returncode}): {r.stderr}\n{r.stdout}")
         return json.loads(r.stdout.strip())

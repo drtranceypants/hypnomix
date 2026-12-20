@@ -28,6 +28,7 @@ from unittest import mock
 
 from hypnomix.app import daw_hypnojam as DHJ
 from hypnomix.core import tools
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HYPNOJAM_JS = REPO_ROOT / "hypnomix" / "app" / "daw" / "js" / "hypnojam.js"
@@ -657,7 +658,7 @@ class HypnoJamFrontendAndCssTests(unittest.TestCase):
             capture_output=True,
             text=True,
             encoding="utf-8",
-            timeout=15,
+            timeout=_timeouts.scaled(15),
             **tools.no_window_kwargs(),
         )
         self.assertEqual(chk.returncode, 0, chk.stderr)
@@ -887,7 +888,7 @@ eval(src);
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
-                timeout=20,
+                timeout=_timeouts.scaled(20),
                 **tools.no_window_kwargs(),
             )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

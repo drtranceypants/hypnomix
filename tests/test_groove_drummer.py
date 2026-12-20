@@ -17,6 +17,7 @@ from hypnomix.app import daw_groove_drummer as DGD
 from hypnomix.app import device as D
 from hypnomix.app import groovedrummerdevice as GDD
 from hypnomix.session import groove_drummer as GD
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -377,7 +378,7 @@ class MaxForLiveDeviceAndJsSyntaxTests(unittest.TestCase):
                 for script in (js_path, REPO_ROOT / "hypnomix" / "app" / "daw" / "js" / "groove_drummer.js"):
                     proc = subprocess.run(
                         [node, "--check", str(script)],
-                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_timeouts.scaled(15),
                     )
                     self.assertEqual(proc.returncode, 0, f"node --check failed on {script}: {proc.stderr}")
 

@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests import _isolate
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 BASH = shutil.which("bash")
@@ -510,7 +511,7 @@ class StudioUpdateCard(unittest.TestCase):
     "Install and restart" the view waits for the new version (and reloads) instead of saying "Installing…" forever."""
 
     def run_node(self, script):
-        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr[-1500:])
         return r.stdout.strip().splitlines()[-1]
 

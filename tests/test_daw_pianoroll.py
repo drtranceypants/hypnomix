@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw as DW
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(DW.ROOT)
 
@@ -22,7 +23,7 @@ def _run_node(script: str):
         [node, "-e", script],
         capture_output=True,
         text=True, encoding="utf-8",
-        timeout=20,
+        timeout=_timeouts.scaled(20),
     )
     if res.returncode != 0:
         raise AssertionError(f"node failed ({res.returncode}):\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")

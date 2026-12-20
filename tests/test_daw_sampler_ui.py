@@ -11,6 +11,7 @@ from pathlib import Path
 
 from hypnomix.app import daw as DW
 from hypnomix.app import daw_plugins, daw_sounds
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 DAW = Path(__file__).resolve().parents[1] / "hypnomix" / "app" / "daw"
 
@@ -87,7 +88,7 @@ def run_js(case, body):
     with tempfile.TemporaryDirectory() as td:
         f = Path(td) / "t.js"
         f.write_text(src, encoding="utf-8")
-        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
     case.assertEqual(r.returncode, 0, r.stdout + r.stderr)
     return json.loads(r.stdout.strip().splitlines()[-1])
 

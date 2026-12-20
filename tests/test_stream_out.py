@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from hypnomix.app import daw as DW
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(DW.ROOT)
 STREAM_JS = ROOT / "js" / "streamout.js"
@@ -25,7 +26,7 @@ const S = window.HX.streamOut;
 {script}
 }})().catch((e) => {{ console.error(e && e.stack || e); process.exit(1); }});
 """
-    p = subprocess.run([node, "-e", src], capture_output=True, text=True, encoding="utf-8", check=False)
+    p = subprocess.run([node, "-e", src], capture_output=True, text=True, encoding="utf-8", check=False, timeout=_timeouts.scaled(120))
     if p.returncode != 0:
         raise AssertionError(f"node failed ({p.returncode}):\nSTDOUT:\n{p.stdout}\nSTDERR:\n{p.stderr}")
     return json.loads(p.stdout)

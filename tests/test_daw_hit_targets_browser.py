@@ -81,10 +81,8 @@ COLLECT_JS = """
 
 @unittest.skipUnless(HAVE_PW or REQUIRED, "Playwright is not installed (pip install playwright)")
 class HitTargets(_base.BrowserChaosAndPerf):
-    # inherit the server/browser set-up and open_app(); run only our own test
-    test_every_view_in_both_themes_and_both_sizes = None
-    test_escape_closes_the_view_menu = None
-    test_rapid_view_switching_speed_and_memory = None
+    # inherit the server/browser set-up and open_app(); run only our own tests (the base class's run in its own
+    # file: every one of them is turned off below the class, including tests added there later)
 
     def test_no_control_smaller_than_16px(self):
         self._check_size(1440, 900)
@@ -113,6 +111,12 @@ class HitTargets(_base.BrowserChaosAndPerf):
         print(f"\nsmall hit targets: {len(lines)}")
         self.assertEqual(lines, [], "\n".join(lines))
 
+
+
+# The chaos file's tests run in that file. Listing three of them here by name let every test added there later run here
+# again too (four more by 2.1.1, each in both engines on a Mac).
+for _name in [n for n in dir(_base.BrowserChaosAndPerf) if n.startswith("test") and n not in HitTargets.__dict__]:
+    setattr(HitTargets, _name, None)
 
 if __name__ == "__main__":
     unittest.main()

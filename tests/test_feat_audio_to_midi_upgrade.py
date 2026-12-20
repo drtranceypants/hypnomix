@@ -17,6 +17,7 @@ from unittest import mock
 import numpy as np
 
 from hypnomix.studio import audio_to_midi as a2m
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -50,7 +51,7 @@ def _run_node(case: unittest.TestCase, script: str, args: list[str] | None = Non
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=30,
+        timeout=_timeouts.scaled(30),
     )
     case.assertEqual(proc.returncode, 0, f"node failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]

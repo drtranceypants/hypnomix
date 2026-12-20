@@ -24,6 +24,7 @@ from hypnomix.app import server as SV
 from hypnomix.app import ui as UI
 from hypnomix.project import ardour as AR
 from tests import _isolate
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -472,7 +473,7 @@ class TestDefaultBootAndUI(unittest.TestCase):
         if shutil.which("node"):
             r = subprocess.run(
                 ["node", "--check", str(rev_js)],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_timeouts.scaled(120),
             )
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 

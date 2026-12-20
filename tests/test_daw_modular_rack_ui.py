@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 DAW_JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -446,7 +447,7 @@ const res = vm.runInNewContext(`(() => {{
 }})()`, ctx);
 console.log(JSON.stringify(res));
 """
-    proc = subprocess.run([NODE, "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=15)
+    proc = subprocess.run([NODE, "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(15))
     if proc.returncode != 0:
         raise AssertionError(f"Node VM failed:\nSTDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}")
     return json.loads(proc.stdout.strip())
@@ -455,7 +456,7 @@ console.log(JSON.stringify(res));
 class TestModularRackUI(unittest.TestCase):
     @unittest.skipUnless(NODE, "node is required to check JS syntax")
     def test_js_syntax(self):
-        proc = subprocess.run([NODE, "--check", str(JS_PATH)], capture_output=True, text=True, encoding="utf-8")
+        proc = subprocess.run([NODE, "--check", str(JS_PATH)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(proc.returncode, 0, f"node --check failed: {proc.stderr}")
 
     def test_strict_csp_and_repo_hygiene(self):

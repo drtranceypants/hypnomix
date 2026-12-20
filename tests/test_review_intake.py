@@ -14,6 +14,7 @@ from hypnomix.app import dawreview as DR
 from hypnomix.app import server as SV
 from tests import _jscheck
 from tests.test_quick_mix_scan import _make_studio_session
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -308,7 +309,7 @@ var out = {};
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(src, encoding="utf-8")
-            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         o = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", o, o.get("error"))

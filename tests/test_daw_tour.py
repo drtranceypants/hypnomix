@@ -21,6 +21,7 @@ from hypnomix.app import teacher as TE
 
 ROOT = Path(DW.ROOT)
 from tests import _jscheck
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 def js_runner():
@@ -87,7 +88,7 @@ def run_js(body):
     with tempfile.TemporaryDirectory() as td:
         f = Path(td) / "t.js"
         f.write_text(page_src(body), encoding="utf-8")
-        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
     if r.returncode:
         raise AssertionError(r.stdout + r.stderr)
     return json.loads(r.stdout.strip().splitlines()[-1])

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
@@ -30,7 +31,7 @@ class ShortcutsAndJsHygieneTest(unittest.TestCase):
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=15,
+                timeout=_timeouts.scaled(15),
             )
             if proc.returncode != 0:
                 bad.append(f"{js.name}: {(proc.stderr or proc.stdout).strip()[:200]}")

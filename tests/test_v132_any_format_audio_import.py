@@ -21,6 +21,7 @@ from hypnomix.core import audio_convert as AC
 from hypnomix.workflow import scan as SC
 from tests import _jscheck
 from tests.test_daw_click_everything import HARNESS
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 ARRANGE_JS = ROOT / "hypnomix" / "app" / "daw" / "js" / "arrange.js"
@@ -299,14 +300,14 @@ class TestFirstPassUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "ui_inline.js"
             f.write_text(m.group(1), encoding="utf-8")
-            chk = subprocess.run([cmd[0], "--check", str(f)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+            chk = subprocess.run([cmd[0], "--check", str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
             self.assertEqual(chk.returncode, 0, chk.stderr)
 
 
 class TestArrangeDropAndImport(unittest.TestCase):
     def test_arrange_js_parses_with_node(self):
         cmd = _jscheck.need_runner(self)
-        r = subprocess.run([cmd[0], "--check", str(ARRANGE_JS)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        r = subprocess.run([cmd[0], "--check", str(ARRANGE_JS)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_empty_project_drag_and_drop_m4a_and_import_dialog_accept(self):
@@ -392,7 +393,7 @@ Promise.resolve().then(function () { return Promise.resolve(); }).then(function 
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "arrange_drop.js"
             f.write_text(src, encoding="utf-8")
-            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + "\n" + r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -500,7 +501,7 @@ class TestServerAndDawMultiFormatAudioWiring(unittest.TestCase):
     def test_app_js_parses_and_handles_document_audio_drop(self):
         cmd = _jscheck.need_runner(self)
         app_js = ROOT / "hypnomix" / "app" / "daw" / "js" / "app.js"
-        r = subprocess.run([cmd[0], "--check", str(app_js)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        r = subprocess.run([cmd[0], "--check", str(app_js)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
         self.assertEqual(r.returncode, 0, r.stderr)
         txt = app_js.read_text(encoding="utf-8")
         self.assertIn("AUDIO_DROP_RE", txt)

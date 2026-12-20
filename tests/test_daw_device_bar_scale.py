@@ -30,6 +30,7 @@ from pathlib import Path
 
 from tests import _jscheck
 from tests.test_daw_keys import TRACKS, run_js
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -559,7 +560,7 @@ def _loop_node(case, body, *js_files):
         f = Path(td) / "loop.js"
         loads = "".join("load(%s);\n" % json.dumps(str(DAW / "js" / name)) for name in js_files)
         f.write_text(LOOP_DOM + "\n" + loads + body, encoding="utf-8")
-        r = subprocess.run([node, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        r = subprocess.run([node, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
     case.assertEqual(r.returncode, 0, r.stdout + r.stderr)
     return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -716,7 +717,7 @@ const panel = set.map(([m, p]) => r.getParam(m, p, null));
 console.log(JSON.stringify({ engine, panel }));
 """
         r = subprocess.run([node, "-e", script, str(DAW / "js" / "modular_audio.js"), str(DAW / "js" / "modular_rack.js")],
-                           capture_output=True, text=True, encoding="utf-8", timeout=30)
+                           capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         e = out["engine"]
@@ -770,7 +771,7 @@ console.log(JSON.stringify(out));
 process.exit(0);
 """
         r = subprocess.run([node, "-e", script, str(DAW / "js" / "modular_audio.js"), str(DAW / "js" / "modular_rack.js")],
-                           capture_output=True, text=True, encoding="utf-8", timeout=30)
+                           capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual((out["spec"]["octave"]["type"], out["spec"]["octave"]["min"], out["spec"]["octave"]["max"]), ("int", -2, 2))

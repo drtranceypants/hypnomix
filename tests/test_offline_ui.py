@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "hypnomix" / "app"
@@ -18,7 +19,7 @@ def _run_node_ui(script: str) -> dict:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=20,
+        timeout=_timeouts.scaled(20),
     )
     if proc.returncode != 0:
         raise AssertionError(

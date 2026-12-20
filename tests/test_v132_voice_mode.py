@@ -9,6 +9,7 @@ from pathlib import Path
 
 import tests._isolate  # noqa: F401
 from hypnomix.app import access, chat
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 VOICE_JS = ROOT / "hypnomix" / "app" / "voice.js"
@@ -31,7 +32,7 @@ class TestVoiceMode(unittest.TestCase):
     def test_js_syntax_and_wiring_present(self):
         self.assertIsNotNone(NODE, "node is required")
         for p in (VOICE_JS, ASSISTANT_JS, CHAT_JS):
-            r = subprocess.run([NODE, "--check", str(p)], capture_output=True, text=True, encoding="utf-8", timeout=20)
+            r = subprocess.run([NODE, "--check", str(p)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(20))
             self.assertEqual(r.returncode, 0, f"{p.name}: {r.stderr}")
         as_txt = ASSISTANT_JS.read_text(encoding="utf-8")
         self.assertIn("#asVoiceBtn", as_txt)
@@ -140,7 +141,7 @@ console.log(JSON.stringify({
   none: runScenario('none'),
 }));
 """
-        r = subprocess.run([NODE, "-e", harness, str(VOICE_JS)], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        r = subprocess.run([NODE, "-e", harness, str(VOICE_JS)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(20))
         self.assertEqual(r.returncode, 0, r.stderr)
         data = json.loads(r.stdout.strip())
 

@@ -24,6 +24,7 @@ from hypnomix.app import daw_groove_drummer as DGD
 from hypnomix.app import daw_scenes as DS
 from hypnomix.project import collect_all as CA
 from hypnomix.session import songparts as SP
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 XML_SESSION = '<?xml version="1.0" encoding="UTF-8"?>\n<Session version="7003" name="Song" sample-rate="44100">%s</Session>\n'
@@ -826,7 +827,7 @@ eval(fs.readFileSync({json.dumps(str(Path(DW.ROOT) / 'js' / 'mcp.js'))}, 'utf-8'
   console.log(JSON.stringify({{ toolDelays, fetchCallsAfterTwoAborts: fetchCalls, errors }}));
 }})().catch((e) => {{ console.error(e); process.exit(1); }});
 """
-        proc = subprocess.run(["node", "-e", probe], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        proc = subprocess.run(["node", "-e", probe], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         out = json.loads(proc.stdout.strip().splitlines()[-1])
         for tool in ("cue_launch", "scene_launch", "transport_play", "transport_stop",

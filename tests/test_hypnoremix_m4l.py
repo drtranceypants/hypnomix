@@ -26,6 +26,7 @@ if str(M4L_DIR) not in sys.path:
 
 import hypnoremix_server as srv  # noqa: E402
 from hypnomix.app import m4l_remixer_device as MRD  # noqa: E402
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 def write_tone(path, secs=3.0, amp=0.2, sr=48000, silent=False):
@@ -427,13 +428,16 @@ class Exports(Isolated):
         self.which.start()
         self.addCleanup(self.which.stop)
 
-    def master(self, _patch=True, **cfg):
+    def master(self, **cfg):
+        with mock.patch.object(srv, "_encode_mp3", self.fake_encode):
+            return self.master_unpatched(**cfg)
+
+    def master_unpatched(self, **cfg):
+        """For threads: the caller already holds the patch (threads must not each patch and unpatch;
+        tests/test_test_hygiene.py checks it)."""
         config = {"target_lufs": -11.0, "export_mp3": True, "prefer_external_cli": False, "style": "Test Song"}
         config.update(cfg)
-        if not _patch:                      # the caller already holds the patch (threads must not each patch and unpatch)
-            return srv.master_and_export({}, str(self.cap), config)
-        with mock.patch.object(srv, "_encode_mp3", self.fake_encode):
-            return srv.master_and_export({}, str(self.cap), config)
+        return srv.master_and_export({}, str(self.cap), config)
 
     def test_quick_master_is_labelled_and_measured(self):
         res = self.master()
@@ -513,7 +517,7 @@ class Exports(Isolated):
 
         def go():
             try:
-                results.append(self.master(_patch=False))
+                results.append(self.master_unpatched())
             except Exception as exc:                        # pragma: no cover
                 errors.append(exc)
         # One patch around all four threads: four overlapping patches could unpatch out of order and leave the fake
@@ -1044,7 +1048,7 @@ class LiveScript(Isolated):
         js = FAKE_LIVE + MRD.render_js(8791) + "\n" + body
         f = self.tmp / "live_test.js"
         f.write_text(js, encoding="utf-8")
-        r = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        r = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -1190,7 +1194,7 @@ class Bridge(Isolated):
             self.skipTest(_jscheck.NO_RUNNER)
         f = self.tmp / "bridge_test.js"
         f.write_text(BRIDGE_HARNESS + body, encoding="utf-8")
-        r = subprocess.run([node, str(f), str(M4L_DIR / "hypnoremix_bridge.js")], capture_output=True, text=True, encoding="utf-8", timeout=30,
+        r = subprocess.run([node, str(f), str(M4L_DIR / "hypnoremix_bridge.js")], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30),
                            env=dict(os.environ, HYPNOREMIX_PYTHON=""))
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         return json.loads(r.stdout.strip().splitlines()[-1])

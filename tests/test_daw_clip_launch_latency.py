@@ -42,6 +42,7 @@ from pathlib import Path
 
 from hypnomix.app import daw as DW
 from tests import _isolate
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -85,7 +86,7 @@ def _run_node(case: unittest.TestCase, script: str, timeout: int = 25) -> dict:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=timeout,
+        timeout=_timeouts.scaled(timeout),
     )
     case.assertEqual(proc.returncode, 0, proc.stdout + "\n" + proc.stderr)
     lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]

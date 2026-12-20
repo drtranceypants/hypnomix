@@ -13,6 +13,7 @@ import soundfile as sf
 
 from hypnomix.app import daw_remix as DR
 from hypnomix.app import daw_sample_flip as DSF
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
@@ -754,7 +755,7 @@ class TestRemixModeFrontendContracts(unittest.TestCase):
         self.assertTrue(js_path.is_file())
         self.assertTrue(css_path.is_file())
 
-        proc = subprocess.run(["node", "--check", str(js_path)], capture_output=True, text=True, encoding="utf-8")
+        proc = subprocess.run(["node", "--check", str(js_path)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
         html = html_path.read_text(encoding="utf-8")

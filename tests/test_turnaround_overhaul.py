@@ -16,6 +16,7 @@ import numpy as np
 
 from hypnomix.app import daw_plugins, device as D, turnarounddevice as TD
 from hypnomix.session import turnaround_fx as TFX
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 LUA_PATH = ROOT / "hypnomix" / "ardour" / "lua" / "hypnomix_turnaround.lua"
@@ -239,7 +240,7 @@ console.log(JSON.stringify({
 """
             script_path = root / "run_jsui.js"
             script_path.write_text(harness, encoding="utf-8")
-            res = subprocess.run(["node", str(script_path)], capture_output=True, text=True, encoding="utf-8", timeout=20)
+            res = subprocess.run(["node", str(script_path)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(20))
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             data = json.loads(res.stdout.strip().splitlines()[-1])
 

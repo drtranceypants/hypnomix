@@ -28,6 +28,7 @@ import unittest
 from pathlib import Path
 
 from tests.test_daw_shortcuts import JS_DIR, _DOM_HARNESS, _run_node
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW_DIR = ROOT / "hypnomix" / "app" / "daw"
@@ -410,7 +411,7 @@ class TestLayoutModeAndMenusRuntime(unittest.TestCase):
     def test_node_syntax_check(self) -> None:
         if not NODE:
             self.skipTest("node is not installed")
-        proc = subprocess.run([NODE, "--check", str(LAYOUT_JS_PATH)], capture_output=True, text=True, encoding="utf-8")
+        proc = subprocess.run([NODE, "--check", str(LAYOUT_JS_PATH)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_fresh_boot_simple_default_toggle_and_persistence(self) -> None:

@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / "hypnomix" / "app"
@@ -107,7 +108,7 @@ for (const s of samples) {
 }
 console.log(JSON.stringify(mismatches));
 """
-        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=15).stdout
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(15)).stdout
         self.assertEqual(json.loads(out), [])
 
 

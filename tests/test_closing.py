@@ -36,6 +36,7 @@ import numpy as np
 import soundfile as sf
 
 from tests import _isolate
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "hypnomix"
@@ -728,7 +729,7 @@ print(JSON.stringify(out));"""
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(prog, encoding="utf-8")
-            r = subprocess.run(runner + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            r = subprocess.run(runner + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         got = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual(got, [{"folder": "~/Music", "name": "New Song"}, {"folder": ".", "name": "Song"}, {"folder": "/", "name": "Song"},

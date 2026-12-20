@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 from tests import _jscheck
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parent.parent
 JS = ROOT / "hypnomix" / "app" / "daw" / "js"
@@ -101,7 +102,7 @@ def run_js(case, body, files):
     with tempfile.TemporaryDirectory() as td:
         f = Path(td) / "t.js"
         f.write_text(src, encoding="utf-8")
-        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
     case.assertEqual(r.returncode, 0, r.stdout + r.stderr)
     return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -461,7 +462,7 @@ print(JSON.stringify(out));
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t_tab.js"
             f.write_text(src, encoding="utf-8")
-            proc = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+            proc = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         r = json.loads(proc.stdout.strip().splitlines()[-1])
 

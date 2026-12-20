@@ -20,6 +20,7 @@ from hypnomix.app import (
     probe as PR,
 )
 from tests import _jscheck
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 def _write_blank_amxd_template(path: Path) -> Path:
@@ -536,7 +537,7 @@ print(JSON.stringify({
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "master_test.js"
             f.write_text(harness + "\n" + MC.script() + "\n" + test_body, encoding="utf-8")
-            res = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8")
+            res = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         out = json.loads(res.stdout.strip().splitlines()[-1])
         self.assertEqual(out["calls"][0], "stop_playing")
@@ -645,7 +646,7 @@ print(JSON.stringify({
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "unfold_test.js"
             f.write_text(harness + "\n" + ED.chain_script() + "\n" + body, encoding="utf-8")
-            res = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8")
+            res = subprocess.run(runner + [str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         out = json.loads(res.stdout.strip().splitlines()[-1])
         self.assertEqual(out["devs"], ["HypnoMix Performance Rack", "HypnoMix Entrancer"])
@@ -698,7 +699,7 @@ function LiveAPI(path) {
                 "print(JSON.stringify(SONG));\n",
                 encoding="utf-8",
             )
-            r1 = subprocess.run(runner + [str(f1)], capture_output=True, text=True, encoding="utf-8")
+            r1 = subprocess.run(runner + [str(f1)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
             self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
             song_state = json.loads(r1.stdout.strip().splitlines()[-1])
             self.assertLess(song_state["loop_start"], song_state["song_length"])
@@ -711,7 +712,7 @@ function LiveAPI(path) {
                 "print(JSON.stringify([a1, a0]));\n",
                 encoding="utf-8",
             )
-            r2 = subprocess.run(runner + [str(f2)], capture_output=True, text=True, encoding="utf-8")
+            r2 = subprocess.run(runner + [str(f2)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
             self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
             self.assertEqual(json.loads(r2.stdout.strip().splitlines()[-1]), [False, True])
 

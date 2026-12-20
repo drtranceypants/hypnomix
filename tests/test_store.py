@@ -22,6 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 from hypnomix.store import catalogue as C, install as I
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 
 def bundle(root, name, text="v1"):
@@ -1898,7 +1899,7 @@ class TestPluginTypesAndRatings(unittest.TestCase):
         out.push(card({open_source: false, licence: 'freeware'}), card({open_source: true, licence: 'MIT'}));
         console.log(JSON.stringify(out));
         """
-        r = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(r.returncode, 0, r.stderr)
         total, filtered, synth, packs, free_tag, oss_tag = json.loads(r.stdout)
         self.assertEqual((total, filtered, synth, packs), (2, 0, 0, 1))
@@ -1972,7 +1973,7 @@ console.log(ctx.__result);
 """
             r = subprocess.run(
                 ["node", "-"], input=probe,                                  # on stdin: a long script is too long for a Windows command line
-                capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=_timeouts.scaled(120),
             )
             out = json.loads(r.stdout.strip())
             self.assertEqual(out["bestFirst"], "surge-xt")

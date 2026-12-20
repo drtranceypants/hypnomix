@@ -11,6 +11,7 @@ from pathlib import Path
 
 from tests import _jscheck
 from tests.test_repo_rules import names_in
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -271,7 +272,7 @@ def run_node_vm(case, body_js):
     with tempfile.TemporaryDirectory() as td:
         script_file = Path(td) / "dj_hw_test.js"
         script_file.write_text(src, encoding="utf-8")
-        res = subprocess.run(cmd + [str(script_file)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        res = subprocess.run(cmd + [str(script_file)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30))
     case.assertEqual(res.returncode, 0, f"Node failed:\nSTDOUT:{res.stdout}\nSTDERR:{res.stderr}")
     return json.loads(res.stdout.strip().splitlines()[-1])
 
@@ -285,7 +286,7 @@ class DjHardwareStaticTests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
-        res = subprocess.run([node, "--check", str(JS_PATH)], capture_output=True, text=True, encoding="utf-8")
+        res = subprocess.run([node, "--check", str(JS_PATH)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_strict_csp_and_no_forbidden_names(self):
@@ -688,7 +689,7 @@ var releasePad = function (id) { delete state.activePads[id]; log.push('-' + id)
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(script, encoding="utf-8")
-            r = subprocess.run([node, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            r = subprocess.run([node, str(f)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -832,7 +833,7 @@ def run_transport(case, body):
     with tempfile.TemporaryDirectory(prefix="hypnomix-") as td:
         f = Path(td) / "t.js"
         f.write_text(src, encoding="utf-8")
-        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8")
+        r = subprocess.run(cmd + [str(f)], capture_output=True, text=True, timeout=_timeouts.scaled(60), encoding="utf-8")
     case.assertEqual(r.returncode, 0, r.stdout[-1500:] + r.stderr[-1500:])
     return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -973,7 +974,7 @@ console.log(JSON.stringify(r));
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(script, encoding="utf-8")
-            res = subprocess.run([node, str(f), str(MASTER_ANALYZER_JS)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            res = subprocess.run([node, str(f), str(MASTER_ANALYZER_JS)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
         self.assertEqual(res.returncode, 0, res.stdout[-1500:] + res.stderr[-1500:])
         out = json.loads(res.stdout.strip().splitlines()[-1])
         self.assertEqual(out["asleepAfterOpen"], 0, "open, stopped and silent: the drawer settles and stops")
@@ -1027,7 +1028,7 @@ console.log(JSON.stringify(r));
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(script, encoding="utf-8")
-            res = subprocess.run([node, str(f), str(CPU_METER_JS)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            res = subprocess.run([node, str(f), str(CPU_METER_JS)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
         self.assertEqual(res.returncode, 0, res.stdout[-1500:] + res.stderr[-1500:])
         out = json.loads(res.stdout.strip().splitlines()[-1])
         self.assertEqual(out["timersAtBoot"], 0)
@@ -1101,7 +1102,7 @@ process.exit(0);
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "t.js"
             f.write_text(script, encoding="utf-8")
-            res = subprocess.run([node, str(f), str(MODULAR_AUDIO_JS)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            res = subprocess.run([node, str(f), str(MODULAR_AUDIO_JS)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(60))
         self.assertEqual(res.returncode, 0, res.stdout[-1500:] + res.stderr[-1500:])
         out = json.loads(res.stdout.strip().splitlines()[-1])
         self.assertTrue(out["firstBuilt"], "the first build is never deferred")

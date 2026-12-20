@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GEN = os.path.join(ROOT, "tools", "gen_genres.py")
@@ -257,7 +258,7 @@ class JsParseTests(unittest.TestCase):
                   "vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),sb);"
                   "const d=sb.HX.GENRE_DATA;console.log(JSON.stringify([d.length,d.every(g=>g.programs[0].name==='Static'),"
                   "d.every(g=>g.id&&g.name&&g.group&&g.blurb&&g.bus&&g.bpm.length===2)]));")
-        r = subprocess.run([NODE, "-e", script, w.js], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run([NODE, "-e", script, w.js], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
         self.assertEqual(r.returncode, 0, r.stderr)
         n, static_first, fields = json.loads(r.stdout)
         self.assertEqual(n, len(load()["genres"]))

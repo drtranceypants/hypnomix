@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -273,7 +274,7 @@ class TestResponsiveLayoutAndModals(unittest.TestCase):
 
         node = shutil.which("node")
         if node:
-            chk = subprocess.run([node, "--check", str(JS_DIR / "templates.js")], capture_output=True, text=True, encoding="utf-8")
+            chk = subprocess.run([node, "--check", str(JS_DIR / "templates.js")], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
             self.assertEqual(chk.returncode, 0, chk.stderr)
 
             harness = f"""
@@ -314,7 +315,7 @@ console.log(JSON.stringify({{
   actionsWrap: actions.style.flexWrap,
 }}));
 """
-            res = subprocess.run([node, "-e", harness], capture_output=True, text=True, encoding="utf-8", check=True)
+            res = subprocess.run([node, "-e", harness], capture_output=True, text=True, encoding="utf-8", check=True, timeout=_timeouts.scaled(120))
             data = json.loads(res.stdout.strip())
             self.assertEqual(data["boxWidth"], "100%")
             self.assertEqual(data["boxMaxWidth"], "min(560px, calc(100vw - 24px))")

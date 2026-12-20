@@ -29,6 +29,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 SETUP_JS = ROOT / "hypnomix" / "app" / "setup.js"
@@ -530,7 +531,7 @@ async function pressKey(key) {
   process.exit(1);
 });
 """
-    r = subprocess.run([node, "-e", harness, str(SETUP_JS), scenario], capture_output=True, text=True, timeout=30, encoding="utf-8")
+    r = subprocess.run([node, "-e", harness, str(SETUP_JS), scenario], capture_output=True, text=True, timeout=_timeouts.scaled(30), encoding="utf-8")
     if r.returncode != 0:
         raise AssertionError(f"node harness failed ({scenario}): {r.stderr}\n{r.stdout}")
     return json.loads(r.stdout)

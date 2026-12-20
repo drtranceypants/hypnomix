@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.test_app import call, F
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 APP = Path(__file__).resolve().parents[1] / "hypnomix" / "app"
 
@@ -454,7 +455,7 @@ class PageRules(unittest.TestCase):
             import subprocess
             body = ui[ui.index("function pickFlag(kind)"):ui.index("function toolsView()")]
             code = "const S={toolHelp:process.argv[1]};" + body + "console.log(JSON.stringify(['set','audio','folder'].map(pickFlag)));"
-            run = lambda usage: json.loads(subprocess.run([node, "-e", code, usage], capture_output=True, text=True, check=True, encoding="utf-8").stdout)
+            run = lambda usage: json.loads(subprocess.run([node, "-e", code, usage], capture_output=True, text=True, check=True, encoding="utf-8", timeout=_timeouts.scaled(120)).stdout)
             self.assertEqual(run("usage: hypnomix plugins [-h] [--free] [--folder FORMAT=DIR] [--save]"), ["", "", ""])
             self.assertEqual(run("usage: hypnomix loop [-h] --set SET [--folder DIR]"), ["--set ", "", "--folder "])
 

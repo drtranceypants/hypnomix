@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 DAW = ROOT / "hypnomix" / "app" / "daw"
@@ -49,7 +50,7 @@ class TurnaroundTimeline(unittest.TestCase):
         src = ("global.window = {}; global.document = {}; global.HX = window.HX = {}; HX.turnaround = {};"
                + presets.replace("TA.PRESET_SETTINGS", "HX.turnaround.PRESET_SETTINGS") + sv
                + "\nconsole.log(JSON.stringify(HX.stockVis.turnaroundWindows({params: %s}, 0, 16)));" % json.dumps(params))
-        out = subprocess.run(["node"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout
+        out = subprocess.run(["node"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(30), check=True).stdout
         return json.loads(out)
 
     def test_custom_settings_place_the_fills_and_grow_them(self):

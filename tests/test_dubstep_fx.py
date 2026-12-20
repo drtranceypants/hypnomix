@@ -13,6 +13,7 @@ from hypnomix.session.dubstep_fx import (
     auto_wobble_div_index,
     process_dubstep,
 )
+from tests import _timeouts  # how long a Node.js script may run here (longer on CI)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -79,7 +80,7 @@ class DubstepTest(unittest.TestCase):
         assert 'src="js/dubstep.js"' in idx_html.read_text(encoding="utf-8")
         if shutil.which("node"):
             for p in (dj_js, dub_js):
-                r = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True, encoding="utf-8")
+                r = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True, encoding="utf-8", timeout=_timeouts.scaled(120))
                 assert r.returncode == 0, f"JS syntax error in {p.name}: {r.stderr}"
         dub_src = dub_js.read_text(encoding="utf-8")
         dj_src = dj_js.read_text(encoding="utf-8")
