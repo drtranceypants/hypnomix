@@ -838,6 +838,14 @@
     if (mode === 'simple') {
       applyPanelsForMode('simple');
     }
+    /* index.html's first-paint stand-in (its head script) for the docked Assistant: let go once the Assistant has had its frame to dock
+       (its CSS only acts while .as-bottom-dock is missing, so an Assistant left at the side shows again here) */
+    const appEl = query('#app');
+    if (appEl && appEl.classList && appEl.classList.contains('as-dock-pending')) {
+      const release = () => appEl.classList.remove('as-dock-pending');
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(release));
+      else release();
+    }
     sync();
     /* Re-sync once after synchronous sibling scripts (e.g. emulator.js) finish booting */
     if (typeof setTimeout === 'function') {

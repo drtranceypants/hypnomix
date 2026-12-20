@@ -789,6 +789,29 @@
   border-color: #ffe600;
 }
 
+/* Lit Library / Devices toggles (and Follow / Loop) in themes whose accent, as text on its own tint, fell to 3.1–4.4:1:
+   the words lean toward the theme's main text colour (WCAG AA 4.5:1); the accent stays in the tint and the border */
+:root[data-theme="slate"] #app .topbar .top-lib-btn.on,
+:root[data-theme="slate"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill),
+:root[data-theme="forest"] #app .topbar .top-lib-btn.on,
+:root[data-theme="forest"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill),
+:root[data-theme="analog"] #app .topbar .top-lib-btn.on,
+:root[data-theme="analog"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill),
+:root[data-theme="paper"] #app .topbar .top-lib-btn.on,
+:root[data-theme="paper"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill),
+:root[data-theme="rainbow"] #app .topbar .top-lib-btn.on,
+:root[data-theme="rainbow"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill) {
+  color: var(--tx0);   /* Safari 15 fallback */
+  color: color-mix(in srgb, var(--acc) 40%, var(--tx0));
+}
+:root[data-theme="slate"] #btnFollow.on,
+:root[data-theme="slate"] #btnLoop.on,
+:root[data-theme="forest"] #btnFollow.on,
+:root[data-theme="forest"] #btnLoop.on {
+  color: var(--tx0) !important;   /* Safari 15 fallback */
+  color: color-mix(in srgb, var(--acc) 40%, var(--tx0)) !important;
+}
+
 /* Light + Amber: #965a00 carries white --acc-ink at 5.59:1 (WCAG AA); #b86e00 gave 3.99:1 on every .on button. Dark themes and the emulator skins keep their own amber. */
 :root[data-theme="light"][data-scheme="amber"]   { --acc: #965a00; --acc-dim: #734500; --acc-bg: rgba(217,119,6,.14); --acc-2: rgba(217,119,6,.14); --acc-ink: #ffffff; --focus: #8a5100; }
 :root[data-theme="paper"][data-scheme="amber"]   { --acc: #7e2d0c; --acc-dim: #662308; --acc-bg: rgba(126,45,12,.15);  --acc-2: rgba(126,45,12,.15);  --acc-ink: #fff8f2; --focus: #662308; }
@@ -1084,6 +1107,14 @@ button { cursor: default; }
     "status status";
 }
 .app.as-bottom-dock.browser-min .sidecol { display: none; }
+/* first paint in Simple layout, until the Assistant docks at the bottom (index.html sets as-dock-pending when that is
+   where it will go): the side column is already gone, so the song area does not jump 280 px left a moment later */
+.app.as-dock-pending.browser-min.bottom-min:not(.as-bottom-dock):not(.dock-min) {
+  --browser-w: 0px;
+  grid-template-columns: 0px minmax(0, 1fr) !important;
+  grid-template-areas: "appbar appbar" "top top" "main main" "main main" "status status" !important;
+}
+.app.as-dock-pending.browser-min.bottom-min:not(.as-bottom-dock):not(.dock-min) .sidecol { display: none; }
 .app.as-bottom-dock.bottom-min.dock-min,
 .app.as-bottom-dock[data-view="review"].dock-min {
   grid-template-areas:
@@ -1407,6 +1438,13 @@ button { cursor: default; }
 #app .topbar .brand .brand-name { display: none; }
 #app .topbar .topbar-left > .brand { max-width: 108px; flex: 0 1 auto; min-width: 38px; overflow: hidden; }
 #app .topbar .brand .session-name { min-width: 0; max-width: 78px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A squeezed top bar leaves the brand box only room for the logo: the song's name then moves to a second line that the
+   box hides, so the bar shows the logo alone instead of a name cut to a bare "/ |". With room for a few letters the
+   name shows, shortened with an ellipsis ("/ Practic…"). */
+#app .topbar .brand .brand-id { flex-wrap: wrap; align-content: flex-start; max-height: 24px; }
+#app .topbar .brand .session-name { flex: 1 1 7ch; min-width: 7ch; line-height: 24px; }
+/* the logo steps aside when the top bar has no room left for its own More ▾ (bindToolbarOverflow dropWhenTight) */
+#app .topbar .topbar-left > .brand.hx-squeezed { display: none; }
 .topbar-right-slot {
   display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end;
   gap: 3px; padding-left: 4px; min-width: 0; max-width: 100%; overflow: hidden;
@@ -1539,7 +1577,9 @@ button { cursor: default; }
   font: 600 10.5px/1 var(--mono); padding: 1px 5px; border-radius: 99px;
   background: rgba(255,255,255,.07); color: var(--tx2); text-transform: uppercase;
 }
-.rv-mchip.needs-key .rv-mchip-tag { background: rgba(232, 179, 57, 0.24); background: color-mix(in srgb, var(--warn, #d8b456) 24%, transparent); color: var(--warn, #d8b456); }
+/* a solid amber badge with dark ink: amber words on a 24% amber tint over the lit chip read 3.3:1 (dark) and 1.7:1 (light) */
+.rv-mchip.needs-key .rv-mchip-tag { background: var(--warn, #d8b456); color: #1a1200; }
+[data-theme="paper"] .rv-mchip.needs-key .rv-mchip-tag { color: #ffffff; }   /* paper's amber is dark (#9a6508) */
 
 /* Per-model reports + combined summary strip */
 .rv-reports {
@@ -1640,6 +1680,11 @@ button { cursor: default; }
   color: var(--warn, #d8b456);
 }
 .rv-listener-key-warn:hover { filter: brightness(1.1); }
+/* the light theme's amber (#d97706) is a fill colour: as text on its own pale tint it read 2.2:1, so the key warning takes a deep amber there */
+[data-theme="light"] .rv-listener-key-warn,
+[data-theme="session-classic"] .rv-listener-key-warn,
+[data-theme="paper"] .rv-listener-key-warn { color: #5a2d00; }
+[data-theme="session-mid-dark"] .rv-listener-key-warn { color: var(--tx0); }   /* amber on amber-over-grey read 2.5:1 */
 .rv-listener-wiki { white-space: nowrap; font-size: var(--fs-xs); }
 
 /* In-app AI Listener Setup Wiki Modal */
@@ -2845,6 +2890,12 @@ button { cursor: default; }
 .arr-lanes canvas { display: block; }
 .arr-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; color: var(--tx2); font: 500 var(--fs-s)/1.4 var(--ui); text-align: center; padding: var(--s4); z-index: 2; }
 .arr-empty[hidden] { display: none; }
+/* Session view with no tracks: the same hint as the Arrangement's, above the (empty) grid */
+.sg-empty { padding: var(--s4) var(--s4) var(--s2); color: var(--tx2); font: 500 var(--fs-s)/1.4 var(--ui); }
+.sg-empty[hidden] { display: none; }
+/* the Mixer's version sits where the track strips would be */
+.view-mixer .mx-empty { flex: 0 0 200px; align-self: flex-start; padding: var(--s6) var(--s4); color: var(--tx2); font: 500 var(--fs-s)/1.6 var(--ui); }
+.sg-empty .hx-empty-add, .mx-empty .hx-empty-add { min-height: 24px; padding: 0 var(--s4); margin: 0 var(--s1); vertical-align: baseline; }
 .arr-headers { border-left: 1px solid var(--line); background: var(--bg1); }
 .arr-headers .th { content-visibility: auto; contain-intrinsic-size: auto 76px; }
 .playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--acc); pointer-events: none; will-change: transform; z-index: 3; box-shadow: 0 0 6px rgba(255,181,71,.35); }
@@ -3120,7 +3171,8 @@ button { cursor: default; }
 .sg-mix .sg-togs .tog::after { width: 20px; height: 20px; }
 .sg-mix .sg-knobs { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 2px; margin: auto 0; flex: none; padding: 1px 0; }
 .sg-mix .sg-kitem { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 3px; min-width: 0; }
-.sg-mix .sg-kitem .sg-klbl { font-size: 10.5px; font-weight: 600; color: var(--tx3); letter-spacing: .01em; line-height: 1; white-space: nowrap; }
+/* knob names (Rev, Dly…) are real labels: second text tier (--tx3 fell to 4.2:1 in Crimson and Analog, 2.9:1 in Session Mid-Dark) */
+.sg-mix .sg-kitem .sg-klbl { font-size: 10.5px; font-weight: 600; color: var(--tx2); letter-spacing: .01em; line-height: 1; white-space: nowrap; }
 .sg-mix .sg-kitem .knob.sm { width: clamp(16px, calc(17px * var(--ui-scale)), 21px); height: clamp(16px, calc(17px * var(--ui-scale)), 21px); flex: none; cursor: ns-resize; }
 @container (max-width: 96px) {
   .sg-mix .sg-kitem .sg-klbl { display: none; }
@@ -3149,7 +3201,7 @@ button { cursor: default; }
 .sg-mix .cell.master-cell .label { flex-shrink: 0; font-weight: 700; color: var(--tx1); }
 .sg-mix .cell.master-cell .sg-master-vol { width: 48px; max-width: 52px; height: auto; min-height: calc(16px * var(--ui-scale)); text-align: center; font-weight: 600; padding: 1px 3px; }
 .sg-mix .cell.master-cell .sg-m-meta { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; text-align: left; justify-content: flex-start; flex: 1; min-width: 0; }
-.sg-mix .cell.master-cell .sg-m-sub { font-size: 10.5px; color: var(--tx3); line-height: 1.25; margin-top: auto; }
+.sg-mix .cell.master-cell .sg-m-sub { font-size: 10.5px; color: var(--tx2);   /* the output name: --tx3 read 4.2:1 in Crimson and Analog */ line-height: 1.25; margin-top: auto; }
 .sg-bottom-tabs { flex: none; display: flex; align-items: center; gap: 4px; padding: 3px 8px; background: var(--bg0); border-top: 1px solid var(--line); }
 .sg-bottom-tabs .sg-btab { min-height: 22px; height: auto; line-height: 1.25; padding: 2px 10px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--bg1); color: var(--tx2); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
 .sg-bottom-tabs .sg-btab:hover { color: var(--tx0); background: var(--bg2); }
@@ -3223,6 +3275,8 @@ button { cursor: default; }
 .view-mixer.mx-fit .mx-row,
 .view-mixer.mx-fit .mx-strips { width: 100%; min-width: 100%; max-width: 100%; }
 .view-mixer.mx-fit .strip { flex: 1 1 0px; min-width: 54px; }
+/* Fit never makes a channel wider than 220 px (the width Fit itself picks): with one or two tracks the strips used to stretch to 500 px of empty meter */
+.view-mixer.mx-fit .strip:not(.master) { max-width: 220px; }
 .view-mixer.mx-fit .strip.master { flex: 1.25 1 0px; min-width: 88px; max-width: 144px; }
 .view-mixer.fixed-w .mx-row,
 .view-mixer.fixed-w .mx-strips { min-width: 0; width: max-content; }
@@ -3468,7 +3522,8 @@ button { cursor: default; }
 .view-mixer.mx-ultra-short .strip .ins-pager { height: 15px; }
 .view-mixer.mx-ultra-short .strip .s-eq { padding: 2px 2px; }
 .view-mixer.mx-ultra-short .strip .s-sends { padding: 2px 3px; gap: 1px; }
-.view-mixer.mx-ultra-short .strip .s-sends .knob.sm { width: 13px; height: 13px; }
+/* 16 px is the smallest knob a pointer hits reliably (the 1280x800 laptop mixer is ultra-short) */
+.view-mixer.mx-ultra-short .strip .s-sends .knob.sm { width: 16px; height: 16px; }
 .view-mixer.mx-ultra-short .strip .s-sends .sendrow { line-height: 1.05; }
 .view-mixer.mx-ultra-short .strip .cue-sec { margin-top: 0; padding: 2px 3px; gap: 1px; }
 .view-mixer.mx-ultra-short .strip .cue-mode-btn,
@@ -3476,6 +3531,7 @@ button { cursor: default; }
 .view-mixer.mx-ultra-short .strip .cue-click-btn,
 .view-mixer.mx-ultra-short .strip .cue-mute-btn,
 .view-mixer.mx-ultra-short .strip .cue-vol-val { padding: 1px 2px; font-size: 10.5px; line-height: 1.1; }
+.view-mixer.mx-ultra-short .strip .cue-vol-val { min-height: 16px; align-items: center; box-sizing: border-box; }
 .view-mixer.mx-ultra-short .strip .fader-wrap { flex: 1 1 44px; padding: 3px 3px; min-height: 44px; }
 .view-mixer.mx-ultra-short .strip .s-foot { padding: 2px 3px; gap: 1px; }
 .view-mixer.mx-ultra-short .strip .s-foot-name { height: 15px; }
@@ -3867,6 +3923,8 @@ button { cursor: default; }
 .br-cat.on { background: var(--bg3); color: var(--tx0); }
 .br-cat.on svg { color: var(--acc); }
 .br-cat small { margin-left: auto; color: var(--tx3); font-family: var(--mono); font-size: var(--fs-xs); }
+/* on a selected row (a raised, tinted background) the counts take the second text tier: --tx3 fell to 3.4:1 there in the Analog, Forest and Crimson themes */
+.br-cat.on small, .scene.sel small { color: var(--tx2); }
 .br-items { overflow-y: auto; padding: var(--s2) 0; }
 .br-item { height: calc(20px * var(--ui-scale)); display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s5); color: var(--tx1); white-space: nowrap; min-width: 0; overflow: hidden; }
 .br-item:hover { background: var(--bg2); color: var(--tx0); }
@@ -9191,10 +9249,21 @@ footer.status .ptog.gen-pill.on {
 
 /* Wave 34: Light-mode warm amber toggles — crisp amber tint with deep-amber text (no muddy rust-pink) */
 :root[data-theme="light"] #btnFollow.on,
-:root[data-theme="light"] #btnLoop.on {
+:root[data-theme="light"] #btnLoop.on,
+:root[data-theme="session-classic"] #btnFollow.on,   /* the other light-background themes lit Follow in amber on pale amber: 1.25:1 */
+:root[data-theme="session-classic"] #btnLoop.on,
+:root[data-theme="paper"] #btnFollow.on,
+:root[data-theme="paper"] #btnLoop.on {
   background: #fdf3e1 !important;
   color: #8a5100 !important;
   border-color: #d9a54a !important;
+}
+/* Session Mid-Dark lights its buttons solid amber with dark ink (its .tbtn.on); Follow and Loop's own tint read 2.6:1 on mid-grey */
+:root[data-theme="session-mid-dark"] #btnFollow.on,
+:root[data-theme="session-mid-dark"] #btnLoop.on {
+  background: var(--acc) !important;
+  color: var(--acc-ink) !important;
+  border-color: var(--acc-dim) !important;
 }
 
 /* Wave 34: Master strip footer baseline — name/volume rows line up with channel & return strips
@@ -9705,7 +9774,7 @@ footer.status .ptog.gen-pill.on {
 :root[data-emulator="default"] .top-pop-item kbd {
   font-size: 11px;
   line-height: 1.2;
-  opacity: 0.76;
+  /* no extra fade: --tx2 is already the quiet tier, and at 0.76 the menus' shortcuts read 4.1:1 in the dark theme */
   padding: 2px 5px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.04);

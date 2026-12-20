@@ -18,6 +18,7 @@ from __future__ import annotations
 import functools
 import http.server
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -567,7 +568,8 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 if (onLanes(this)) {
                     const tr = this.getTransform();
                     const d = this.getImageData(Math.round(tr.a * (x + 4) + tr.e), Math.round(tr.d * y + tr.f), 1, 1).data;
-                    window.__arrText.push({ t: String(t), fs: String(this.fillStyle), ga: this.globalAlpha, bg: [d[0], d[1], d[2]], font: this.font });
+                    window.__arrText.push({ t: String(t), fs: String(this.fillStyle), ga: this.globalAlpha, bg: [d[0], d[1], d[2]], font: this.font,
+                                            px: Math.round(tr.a * (x + 4) + tr.e), py: Math.round(tr.d * y + tr.f), cw: this.canvas.width, ch: this.canvas.height });
                 }
             } catch (e) {}
             return P.__hxOrig.fillText.apply(this, arguments);
@@ -660,9 +662,11 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 offenders = []
                 for theme in ("dark", "light"):
                     self._set_theme(page, theme)
-                    # Measure a second, settled redraw: on a busy CI runner the first paint after the page opens can
-                    # draw the titles before the clip bodies under them (the hook then reads a blank pixel). A title
-                    # that is really too faint reads the same on every redraw, so this still catches it.
+                    # Measure a second, settled redraw. On a busy CI runner the first paint after the page opens came
+                    # while the window was still settling its height, and rows past the canvas edge had their titles
+                    # drawn into nothing (the hook read a blank pixel, rgb 0,0,0). The app no longer draws those rows
+                    # (test_arrangement_draws_no_clip_titles_past_the_canvas_edge) and titles cut by the edge are
+                    # skipped below. A title that is really too faint reads the same on every redraw.
                     for _ in range(2):
                         page.evaluate("() => { HX.setView('arrange'); window.__arrText = []; HX.arrange.dirty = true; }")
                         page.wait_for_timeout(350)
@@ -674,6 +678,8 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                         const out = [];
                         for (const rec of window.__arrText) {
                             if (!names.some((n) => rec.t.startsWith(n))) continue;
+                            // a title on a row cut by the canvas edge has no pixel under its middle: nobody sees it
+                            if (rec.px < 0 || rec.py < 0 || rec.px >= rec.cw || rec.py >= rec.ch) continue;
                             cv.fillStyle = '#000'; cv.fillStyle = rec.fs;          // normalise hex/rgba/named colours
                             const norm = cv.fillStyle;
                             let r, g, b, a = 1;
@@ -700,6 +706,282 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                     uniq,
                     "APP BUG: clip titles below WCAG AA (%d distinct, showing 8):\n  %s" % (len(uniq), "\n  ".join(uniq[:8])),
                 )
+            finally:
+                browser.close()
+
+    # ------------------------------------------------------------------ 2b. no clip titles drawn past the canvas
+    def test_arrangement_draws_no_clip_titles_past_the_canvas_edge(self) -> None:
+        """Rows below the lanes canvas must not be drawn at all.
+
+        The lanes canvas covers the visible rows plus a little; rows past it have no pixels to land on. A 40 px
+        culling margin used to draw their clip titles into nothing, and on the macOS CI runner the first paint
+        (window still settling its height) put titles there, so the contrast check read a blank pixel (rgb 0,0,0).
+        A row that straddles the bottom edge is drawn (its title may sit up to half a header past the edge).
+        """
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_page(p, 1280, 800)
+            try:
+                page.evaluate("() => HX.setView('arrange')")
+                page.evaluate(self._ARR_CANVAS_HOOK)
+                names = page.evaluate("() => { const n = new Set(); HX.S.session.tracks.forEach(t => (t.clips || []).forEach(c => c.name && n.add(c.name))); return [...n]; }")
+                if not names:
+                    self.skipTest("default demo project has no clips to measure")
+                offenders = []
+                seen = 0
+                for h in range(560, 781, 20):
+                    page.set_viewport_size({"width": 1280, "height": h})
+                    page.wait_for_timeout(120)
+                    page.evaluate("() => { window.__arrText = []; HX.arrange.dirty = true; }")
+                    page.wait_for_timeout(250)
+                    self._settle(page, "(names) => (window.__arrText || []).some((r) => names.some((n) => r.t.startsWith(n)))", names)
+                    for r in page.evaluate("() => window.__arrText || []"):
+                        if not any(r["t"].startswith(n) for n in names):
+                            continue
+                        seen += 1
+                        past = r["py"] - r["ch"]
+                        if r["py"] < -12 or past > 12:
+                            offenders.append(f"{h}px window: '{r['t']}' drawn at y={r['py']} on a {r['ch']} px canvas")
+                self.assertGreater(seen, 0, "no clip titles were painted")
+                self.assertFalse(offenders, "clip titles drawn where the lanes canvas has no pixels:\n  " + "\n  ".join(sorted(set(offenders))[:8]))
+            finally:
+                browser.close()
+
+    # ------------------------------------------------------------------ 2c. the song name in a squeezed top bar
+    def test_top_bar_song_name_is_readable_or_hidden_never_a_sliver(self) -> None:
+        """At 80% UI zoom the top bar shows the HypnoMix logo and the open song's name. In a 1280x800 window the brand
+        box is squeezed to the logo, and the name used to be cut to a bare "/ |". Now it shows a few letters with an
+        ellipsis, or moves out of sight and leaves the logo alone; and when even the logo leaves no room for the group's
+        More button (which it cut by 12 px), the logo steps aside too."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            const s = document.getElementById('sessionName'), b = document.querySelector('#app .topbar .topbar-left > .brand');
+            const L = document.querySelector('#app .topbar .topbar-left');
+            const over = L ? L.scrollWidth - L.clientWidth : 0;
+            if (!s || !b || getComputedStyle(b).display === 'none') return { shown: 0, text: '', brand: false, over };
+            const r = s.getBoundingClientRect(), br = b.getBoundingClientRect();
+            const w = Math.max(0, Math.min(r.right, br.right) - Math.max(r.left, br.left));
+            const h = Math.max(0, Math.min(r.bottom, br.bottom) - Math.max(r.top, br.top));
+            return { shown: w > 0 && h > 4 ? w : 0, text: s.textContent, brand: true, over };
+        }"""
+        with sync_playwright() as p:
+            for (w, h), must_show in (((1280, 800), False), ((1440, 900), True)):
+                browser, page = self._open_page(p, w, h)
+                try:
+                    page.evaluate("() => { HX.setUiZoomPct(80); HX.setView('arrange'); }")
+                    page.wait_for_timeout(400)
+                    got = page.evaluate(js)
+                    # the top bar's left group never cuts its own More button: in a tight window the logo steps aside
+                    self.assertLessEqual(got["over"], 1, f"{w}x{h} at 80%: the top bar's left group overflows by {got['over']} px")
+                    if must_show:
+                        self.assertTrue(got["brand"], "the brand box should show at 80% UI zoom in a 1440x900 window")
+                    shown = got["shown"]
+                    self.assertTrue(shown == 0 or shown >= 36,
+                                    f"{w}x{h} at 80%: only {shown:.0f} px of the song name '{got['text']}' shows: a sliver like '/ |'")
+                    if must_show:
+                        self.assertGreaterEqual(shown, 36, f"{w}x{h} at 80%: the song name should show, got {shown:.0f} px")
+                finally:
+                    browser.close()
+
+    def test_session_with_no_tracks_stacks_scenes_and_says_how_to_add_a_track(self) -> None:
+        """With every track deleted the Session grid used the column rule "repeat(0, ...) 176px", which is not valid CSS:
+        the browser dropped it and the scene names fell into one row of cut-off labels ("8 bar", "16 ba"). Now the scene
+        column keeps its width, the scenes stack, and a line says how to add a track, as the Arrangement does."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                page.evaluate("""() => {
+                    HX.S.session.tracks = HX.S.session.tracks.filter(t => t.isReturn || t.isMaster);
+                    HX.S.ui.trackId = null; HX.emit('session'); HX.emit('tracks'); HX.setView('session');
+                }""")
+                page.wait_for_timeout(600)
+                got = page.evaluate("""() => {
+                    const g = document.querySelector('.sg-grid'), hint = document.querySelector('.sg-empty');
+                    const cols = g ? getComputedStyle(g).gridTemplateColumns.split(' ').filter(Boolean) : [];
+                    const r = hint && !hint.hidden ? hint.getBoundingClientRect() : null;
+                    return { cols, hint: r ? { h: r.height, text: hint.textContent } : null };
+                }""")
+                self.assertEqual(len(got["cols"]), 1, f"the empty Session grid should have just the scene column, got {got['cols']}")
+                self.assertGreaterEqual(float(got["cols"][0].rstrip("px")), 100, f"scene column too narrow: {got['cols']}")
+                self.assertIsNotNone(got["hint"], "an empty Session should say how to add a track")
+                self.assertGreater(got["hint"]["h"], 10)
+                self.assertIn("+ Audio track", got["hint"]["text"])
+                page.click(".sg-empty .hx-empty-add")
+                page.wait_for_timeout(400)
+                gone = page.evaluate("() => { const h = document.querySelector('.sg-empty'); return !h || h.hidden; }")
+                self.assertTrue(gone, "the hint should go away once a track exists")
+            finally:
+                browser.close()
+
+    def test_mixer_with_no_tracks_offers_a_track_and_fit_keeps_strips_narrow(self) -> None:
+        """An empty session's Mixer showed only the two returns, which Fit stretched to about 500 px each, and nothing
+        said how to add a track (the bar's + Track sits under More). Now Fit stops at 220 px a strip, and a hint with
+        a + Audio track button sits where the track strips would be."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                page.evaluate("""() => {
+                    HX.S.session.tracks = HX.S.session.tracks.filter(t => t.isReturn || t.isMaster);
+                    HX.S.ui.trackId = null; HX.emit('session'); HX.emit('tracks'); HX.setView('mixer');
+                }""")
+                page.wait_for_timeout(500)
+                page.evaluate("() => HX.fitMixer && HX.fitMixer()")
+                page.wait_for_timeout(400)
+                got = page.evaluate("""() => {
+                    const widths = [...document.querySelectorAll('.view-mixer .strip:not(.master)')]
+                        .map(s => s.getBoundingClientRect().width).filter(w => w > 0);
+                    const b = document.querySelector('.view-mixer .mx-empty .hx-empty-add');
+                    const r = b ? b.getBoundingClientRect() : null;
+                    return { widths, btn: r && r.width > 0 ? [r.width, r.height] : null };
+                }""")
+                self.assertTrue(got["widths"], "the returns should still show")
+                self.assertLessEqual(max(got["widths"]), 221, f"Fit stretched the strips: {got['widths']}")
+                self.assertIsNotNone(got["btn"], "an empty Mixer should offer a + Audio track button")
+                self.assertGreaterEqual(min(got["btn"]), 16)
+                page.click(".view-mixer .mx-empty .hx-empty-add")
+                page.wait_for_timeout(500)
+                after = page.evaluate("() => [HX.S.session.tracks.length, !!document.querySelector('.view-mixer .mx-empty')]")
+                self.assertEqual(after, [1, False], "the button adds a track and the hint goes away")
+            finally:
+                browser.close()
+
+    # Every visible text node checked against WCAG AA (4.5:1, or 3:1 for large text) on its real background: colours are
+    # resolved through a 1x1 canvas, so color(srgb ...) and color-mix() backgrounds read right. Disabled controls are exempt,
+    # and so are the meter scale numbers (left for later). `only` limits the check to a selector.
+    _AA_AUDIT = r"""
+        (only) => {
+          const cv = document.createElement('canvas'); cv.width = cv.height = 1; const cx = cv.getContext('2d', { willReadFrequently: true });
+          const rgba = (c) => { cx.clearRect(0,0,1,1); cx.fillStyle = '#000'; cx.fillStyle = c; cx.fillRect(0,0,1,1); const d = cx.getImageData(0,0,1,1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+          const lum = ([r,g,b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126*f(r) + 0.7152*f(g) + 0.0722*f(b); };
+          const blend = (top, bot) => { const a = top[3]; return [top[0]*a + bot[0]*(1-a), top[1]*a + bot[1]*(1-a), top[2]*a + bot[2]*(1-a), 1]; };
+          const bgOf = (el) => { const stack = []; let e = el; while (e && e.nodeType === 1) { const cs = getComputedStyle(e); if (cs.backgroundImage && cs.backgroundImage !== 'none') return null; const c = rgba(cs.backgroundColor); if (c[3] > 0) { stack.push(c); if (c[3] >= 0.99) break; } e = e.parentElement; } let out = [255,255,255,1]; if (!stack.length || stack[stack.length-1][3] < 0.99) out = document.documentElement.dataset.theme === 'light' ? [255,255,255,1] : [0,0,0,1]; for (let i = stack.length - 1; i >= 0; i--) out = blend(stack[i], out); return out; };
+          const out = []; const seen = new Set();
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          let n; while ((n = walker.nextNode())) {
+            const t = n.textContent.trim(); if (t.length < 2) continue;
+            const el = n.parentElement; if (!el || seen.has(el)) continue; seen.add(el);
+            const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+            const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
+            if (el.closest('[disabled], [aria-disabled="true"], .disabled, .is-disabled, [hidden], canvas, svg')) continue;
+            if (only && !el.closest(only)) continue;
+            if (el.closest('.fader-wrap .scale')) continue;
+            const hit = document.elementFromPoint(Math.min(innerWidth-1, Math.max(0, r.left + Math.min(r.width/2, 8))), Math.min(innerHeight-1, Math.max(0, r.top + r.height/2)));
+            if (!hit || !(hit === el || el.contains(hit) || hit.contains(el))) continue;
+            let op = 1; for (let e = el; e && e.nodeType === 1; e = e.parentElement) op *= parseFloat(getComputedStyle(e).opacity);
+            const bg = bgOf(el); if (!bg) continue;
+            let fg = rgba(cs.color); fg = blend([fg[0], fg[1], fg[2], fg[3] * op], bg);
+            const L1 = lum(fg), L2 = lum(bg); const ratio = (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+            const px = parseFloat(cs.fontSize), bold = parseInt(cs.fontWeight) >= 700; const large = px >= 24 || (bold && px >= 18.66);
+            const need = large ? 3 : 4.5;
+            if (ratio < need) out.push({ ratio: Math.round(ratio*100)/100, px: Math.round(px*10)/10, t: t.slice(0, 28), sel: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + '.' + String(el.className).split(' ').slice(0,2).join('.'), x: Math.round(r.x), y: Math.round(r.y) });
+          }
+          out.sort((a, b) => a.ratio - b.ratio); return out;
+        }
+    """
+
+    def test_text_meets_wcag_aa_in_every_theme_and_main_view(self) -> None:
+        """Found by a contrast sweep of 12 themes x 4 views: Session clip names on darker clip colours (dark, 3.3:1), the
+        Review "key" badge and "Connect AI Key" link (light, 1.7 and 2.2:1), the lit Follow button (Session Classic, 1.25:1),
+        the lit Library and Devices toggles (Slate, Forest, Analog, Paper, Rainbow, 3.1-4.1:1), counts on selected rows and
+        the Session knob names (Analog, Forest, Crimson, 3.4-4.4:1)."""
+        from playwright.sync_api import sync_playwright
+
+        themes = ["dark", "light", "session-classic", "midnight", "slate", "forest", "crimson", "analog", "psychedelic", "rainbow", "paper"]
+        bad = []
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                for theme in themes + ["session-mid-dark"]:
+                    page.evaluate("(t) => { document.documentElement.dataset.theme = t; HX.emit('theme'); }", theme)
+                    # Session Mid-Dark is mid-grey by design: its dimmest text tier cannot reach 4.5:1 there, so only the
+                    # two items that read worst (2.5:1) are held to it
+                    only = "#btnFollow, .rv-listener-key-warn" if theme == "session-mid-dark" else None
+                    for view in ("arrange", "mixer", "session", "review"):
+                        page.evaluate("(v) => HX.setView(v)", view)
+                        page.wait_for_timeout(350)
+                        for r in page.evaluate(self._AA_AUDIT, only):
+                            bad.append(f"{theme}/{view}: {r['ratio']}:1 {r['px']}px {r['sel']} '{r['t']}'")
+            finally:
+                browser.close()
+        self.assertEqual(bad, [], "text below WCAG AA:\n" + "\n".join(bad[:40]))
+
+    def test_menu_text_and_shortcuts_meet_wcag_aa(self) -> None:
+        """The top menus' shortcut hints (⌘T, ⇧⌘R...) were faded to 0.76 on top of the second text tier: 4.1:1 in dark."""
+        from playwright.sync_api import sync_playwright
+
+        openers = {
+            "create": "() => { document.getElementById('btnCreateMenu').click(); }",
+            "file": "() => { [...document.querySelectorAll('button')].find(x => /^File/.test(x.textContent.trim()) && x.offsetParent && x.getBoundingClientRect().top < 30).click(); }",
+            "help": "() => { [...document.querySelectorAll('button')].find(x => /^Help/.test(x.textContent.trim()) && x.offsetParent && x.getBoundingClientRect().top < 30).click(); }",
+        }
+        bad = []
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                for theme in ("dark", "light"):
+                    self._set_theme(page, theme)
+                    for name, js in openers.items():
+                        page.keyboard.press("Escape")
+                        page.mouse.click(720, 840)
+                        page.evaluate(js)
+                        page.wait_for_timeout(300)
+                        shown = page.evaluate("() => [...document.querySelectorAll('.top-pop')].some(e => !e.hidden && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().height > 20)")
+                        self.assertTrue(shown, f"the {name} menu should open")
+                        for r in page.evaluate(self._AA_AUDIT, ".top-pop"):
+                            bad.append(f"{theme}/{name}: {r['ratio']}:1 {r['px']}px {r['sel']} '{r['t']}'")
+            finally:
+                browser.close()
+        self.assertEqual(bad, [], "menu text below WCAG AA:\n" + "\n".join(bad[:30]))
+
+    def test_first_load_does_not_jump_as_the_simple_layout_settles(self) -> None:
+        """A new user's first look: the page painted with the Library, the Devices panel and the Assistant at the side, then
+        Simple layout folded them about a second later and everything jumped (a cumulative layout shift of 0.5). Now the
+        layout is set before the first paint (shift under 0.05), and an Assistant kept at the side still ends up there."""
+        from playwright.sync_api import sync_playwright
+
+        # The app serves every <script src="js/..."> as one js/bundle.js at the FIRST such tag: one placed early (as the
+        # first try of this fix did, right after <div id="app">) runs the whole app before the page body exists.
+        page_html = INDEX_HTML.read_text(encoding="utf-8")
+        first_js = re.search(r'<script\s+src="(js/[^"]+)"\s*></script>', page_html)   # daw.py's _JS_SCRIPT_RE
+        self.assertLess(page_html.index('id="noEngine"'), first_js.start(),
+                        "a <script src=\"js/...\"> before the page body would carry the whole bundle there")
+
+        hook = """(() => { window.__ls = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__ls += e.value; })
+            .observe({ type: 'layout-shift', buffered: true }); } catch (e) {}
+            try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {} })()"""
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                for (w, h), prefs in (((1440, 900), {}), ((1280, 800), {}), ((1440, 900), {"hx.pref.asBottomDock": "false"})):
+                    page = browser.new_context(viewport={"width": w, "height": h}).new_page()
+                    page.add_init_script(hook)
+                    if prefs:
+                        page.add_init_script("(p) => { for (const k in p) localStorage.setItem(k, p[k]); }".replace("(p) =>", "((p) =>") + ")(" + json.dumps(prefs) + ")")
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
+                    page.wait_for_timeout(2000)
+                    cls = page.evaluate("() => window.__ls")
+                    end = page.evaluate("""() => { const a = document.getElementById('app'), sc = document.querySelector('.sidecol');
+                        return { pending: a.classList.contains('as-dock-pending'), docked: a.classList.contains('as-bottom-dock'),
+                                 side: sc ? sc.getBoundingClientRect().width : 0 }; }""")
+                    self.assertFalse(end["pending"], "the first-paint stand-in should be gone once the page has settled")
+                    if prefs:
+                        self.assertFalse(end["docked"])
+                        self.assertGreater(end["side"], 100, "an Assistant kept at the side should still be there")
+                    else:
+                        self.assertLess(cls, 0.05, f"{w}x{h}: the first load shifted the layout by {cls:.3f}")
+                        self.assertTrue(end["docked"])
+                        self.assertEqual(end["side"], 0)
+                    page.context.close()
             finally:
                 browser.close()
 
