@@ -192,11 +192,34 @@
       new MutationObserver(sweep).observe(document.head, { childList: true, subtree: true, characterData: true });
     }
   })();
+  /* Simple layout (the default) shows the Library and the Devices panel folded and the Assistant along the bottom: set
+     that on #app before the first paint. Done only later, by js/layout_mode.js and js/assistant.js, the page opened
+     with both panels and the Assistant at the side, then jumped as they moved (a layout shift of 0.5). #app is not
+     parsed yet here, so an observer tags it as soon as it is (its callback runs before the browser can paint).
+     Not an external js/ file after the opening app div: the app folds those tags into js/bundle.js at the first one. */
+  (function () {
+    try {
+      var m = document.documentElement.dataset.layoutMode || localStorage.getItem('hx_layout_mode');
+      if (m === 'advanced') return;
+      var pref = function (k, d) { var v = localStorage.getItem('hx.pref.' + k); return v == null ? d : JSON.parse(v); };
+      if (pref('asFloating', false) === true) return;       /* a floating Assistant sizes itself from the first layout */
+      var dock = pref('asBottomDock', true) !== false;      /* docked at the bottom unless moved to the side (js/assistant.js) */
+      var tag = function () {
+        var app = document.getElementById('app');
+        if (!app) return false;
+        app.classList.add('browser-min', 'bottom-min');
+        if (dock) app.classList.add('as-dock-pending');      /* js/layout_mode.js lifts it once the Assistant has docked */
+        return true;
+      };
+      if (tag() || typeof MutationObserver !== 'function') return;
+      var mo = new MutationObserver(function () { if (tag()) mo.disconnect(); });
+      mo.observe(document.documentElement, { childList: true, subtree: true });
+    } catch (e) {}
+  })();
 </script>
 </head>
 <body>
 <div class="app" id="app" data-view="arrange">
-<script src="js/first_paint.js"></script>   <!-- the Simple layout before the first paint, so the page does not jump -->
 
   <!-- ───────────── the app's own bar: the same tabs as every other screen of HypnoMix, always on top ───────────── -->
   <nav class="appbar" id="appNav" aria-label="HypnoDAW" data-info="HypnoDAW navigation tabs. Leaving asks first if the session has unsaved changes">

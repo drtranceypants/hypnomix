@@ -838,7 +838,7 @@
     if (mode === 'simple') {
       applyPanelsForMode('simple');
     }
-    /* index.html's first-paint stand-in for the docked Assistant: let go once the Assistant has had its frame to dock
+    /* index.html's first-paint stand-in (its head script) for the docked Assistant: let go once the Assistant has had its frame to dock
        (its CSS only acts while .as-bottom-dock is missing, so an Assistant left at the side shows again here) */
     const appEl = query('#app');
     if (appEl && appEl.classList && appEl.classList.contains('as-dock-pending')) {

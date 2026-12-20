@@ -18,6 +18,7 @@ from __future__ import annotations
 import functools
 import http.server
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -943,6 +944,13 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
         Simple layout folded them about a second later and everything jumped (a cumulative layout shift of 0.5). Now the
         layout is set before the first paint (shift under 0.05), and an Assistant kept at the side still ends up there."""
         from playwright.sync_api import sync_playwright
+
+        # The app serves every <script src="js/..."> as one js/bundle.js at the FIRST such tag: one placed early (as the
+        # first try of this fix did, right after <div id="app">) runs the whole app before the page body exists.
+        page_html = INDEX_HTML.read_text(encoding="utf-8")
+        first_js = re.search(r'<script\s+src="(js/[^"]+)"\s*></script>', page_html)   # daw.py's _JS_SCRIPT_RE
+        self.assertLess(page_html.index('id="noEngine"'), first_js.start(),
+                        "a <script src=\"js/...\"> before the page body would carry the whole bundle there")
 
         hook = """(() => { window.__ls = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__ls += e.value; })
             .observe({ type: 'layout-shift', buffered: true }); } catch (e) {}
