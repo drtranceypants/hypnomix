@@ -870,6 +870,37 @@ class Savings(unittest.TestCase):
                 self.assertEqual(http.call_count, 0)
             CH._PROBED.clear()
 
+    def test_the_ollama_probe_on_this_computer_skips_the_proxy(self):
+        """A stand-in Ollama on 127.0.0.1 answers /api/show even with a dead proxy in the environment: the probe goes
+        through core.loopback, as every call to this computer must (tests/test_closing.py)."""
+        import http.server
+        asked = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                asked.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                out = json.dumps({"parameters": "num_ctx 8192"}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            dead = {"http_proxy": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""}
+            with mock.patch.dict(os.environ, dead):
+                got = CH._http_json(f"http://127.0.0.1:{srv.server_address[1]}/api/show", {"model": "m"})
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        self.assertEqual(got, {"parameters": "num_ctx 8192"})
+        self.assertEqual(asked, [("/api/show", {"model": "m"})])
+
     def test_it_waits_for_the_threshold_and_then_clears_in_batches(self):
         small = self.claude_history(3)
         CH.CHAT["history"] = small

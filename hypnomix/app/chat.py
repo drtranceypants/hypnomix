@@ -2614,10 +2614,17 @@ _PROBED = {}                             # (base, model) -> (when, tokens or Non
 
 
 def _http_json(url, body=None, timeout=PROBE_TIMEOUT):
+    """An Ollama on this computer is asked through core.loopback (no proxy, no redirects). One on another computer
+    (an address someone typed in Setup) is reached the way the chat's own requests reach it."""
     import urllib.request
+    from hypnomix.core import loopback
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    if loopback.is_loopback(url):
+        r = loopback.urlopen(req, timeout=timeout)
+    else:
+        r = urllib.request.build_opener().open(req, timeout=timeout)
+    with r:
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
