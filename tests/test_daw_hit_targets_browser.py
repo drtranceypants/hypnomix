@@ -87,7 +87,16 @@ class HitTargets(_base.BrowserChaosAndPerf):
     test_rapid_view_switching_speed_and_memory = None
 
     def test_no_control_smaller_than_16px(self):
-        page, events = self.open_app(1440, 900)
+        self._check_size(1440, 900)
+
+    def test_no_control_smaller_than_16px_on_a_1280x800_laptop(self):
+        """1280x800 is a common laptop window. The mixer fits its strips to the narrower window and the device panel
+        is shorter there: mute/solo, the strip colour chip, device bypass and remove, and the meter-mode buttons
+        used to drop to 7-15 px."""
+        self._check_size(1280, 800)
+
+    def _check_size(self, width, height):
+        page, events = self.open_app(width, height)
         small = {}
         allow = ", ".join(ALLOW)
         for mode in ("simple", "advanced"):

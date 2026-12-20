@@ -3468,7 +3468,8 @@ button { cursor: default; }
 .view-mixer.mx-ultra-short .strip .ins-pager { height: 15px; }
 .view-mixer.mx-ultra-short .strip .s-eq { padding: 2px 2px; }
 .view-mixer.mx-ultra-short .strip .s-sends { padding: 2px 3px; gap: 1px; }
-.view-mixer.mx-ultra-short .strip .s-sends .knob.sm { width: 13px; height: 13px; }
+/* 16 px is the smallest knob a pointer hits reliably (the 1280x800 laptop mixer is ultra-short) */
+.view-mixer.mx-ultra-short .strip .s-sends .knob.sm { width: 16px; height: 16px; }
 .view-mixer.mx-ultra-short .strip .s-sends .sendrow { line-height: 1.05; }
 .view-mixer.mx-ultra-short .strip .cue-sec { margin-top: 0; padding: 2px 3px; gap: 1px; }
 .view-mixer.mx-ultra-short .strip .cue-mode-btn,
@@ -3476,6 +3477,7 @@ button { cursor: default; }
 .view-mixer.mx-ultra-short .strip .cue-click-btn,
 .view-mixer.mx-ultra-short .strip .cue-mute-btn,
 .view-mixer.mx-ultra-short .strip .cue-vol-val { padding: 1px 2px; font-size: 10.5px; line-height: 1.1; }
+.view-mixer.mx-ultra-short .strip .cue-vol-val { min-height: 16px; align-items: center; box-sizing: border-box; }
 .view-mixer.mx-ultra-short .strip .fader-wrap { flex: 1 1 44px; padding: 3px 3px; min-height: 44px; }
 .view-mixer.mx-ultra-short .strip .s-foot { padding: 2px 3px; gap: 1px; }
 .view-mixer.mx-ultra-short .strip .s-foot-name { height: 15px; }
