@@ -604,6 +604,88 @@ def plan_stack(an, strength=0.1, fix_strength=0.8, fix_over_s=0.03, keep_s=0.008
     return plans, dict(rows=rows, knots=knots, fix_over_s=fix_over)
 
 
+# ------------------------------------------------------------------- FFT screen, exact refine (same decisions)
+
+_FFT_MIN_WORK = 40000            # outputs * reference length below which the direct sum is as fast; tests set it huge to force the old path
+_FFT_TOL = 1e-9                  # bound on the FFT's absolute error, as a share of |a| * |b| (the real error is ~1e-14)
+
+
+def _fft_screen(seg, ref):
+    """Approximate np.correlate(seg, ref, "valid") by FFT, with a bound on its absolute error per output; None when
+    the sizes or the dtype don't suit (float32 sums have their own rounding: those stay on the direct path)."""
+    if seg.dtype != np.float64 or ref.dtype != np.float64:
+        return None
+    m = len(ref)
+    n_out = len(seg) - m + 1
+    if n_out < 1 or n_out * m < _FFT_MIN_WORK:
+        return None
+    from scipy import fft as sfft
+    nf = sfft.next_fast_len(len(seg), True)                      # long enough that the wrap-around never reaches the valid outputs
+    num = sfft.irfft(sfft.rfft(seg, nf) * np.conj(sfft.rfft(ref, nf)), nf)[:n_out]
+    if not np.isfinite(num).all():
+        return None
+    return num, _FFT_TOL * float(np.sqrt(seg @ seg)) * float(np.sqrt(ref @ ref)) + 1e-300
+
+
+def _exact_at(num, seg, ref, idx):
+    """num[idx] replaced by the very values np.correlate(seg, ref, "valid") gives: it is run over the runs of idx on
+    views of the same memory, so every output is the same dot product at the same address."""
+    m = len(ref)
+    idx = np.unique(idx)
+    if not len(idx):
+        return num
+    cuts = np.flatnonzero(np.diff(idx) > 1) + 1
+    for run in np.split(idx, cuts):
+        a, b = int(run[0]), int(run[-1])
+        num[a:b + 1] = np.correlate(seg[a:b + m], ref, "valid")
+    return num
+
+
+def _corr_decide(seg, ref, den, forced, thr_floor, keep_ratio):
+    """num = np.correlate(seg, ref, "valid"), exact wherever the caller's choice depends on it. den: the divisor of
+    num in the caller's ncc. The FFT gives every output to within `err`; every output whose ncc could sit on either
+    side of a decision (the best, the bar max(thr_floor, best - keep_ratio), a neighbour it is compared with) is
+    recomputed by the direct dot product, so the caller's own rule sees the same numbers it always saw wherever
+    it looks."""
+    scr = _fft_screen(seg, ref)
+    if scr is None:
+        return np.correlate(seg, ref, "valid")
+    num, err = scr
+    eps = err / den + 1e-12                                     # bound on ncc's error, per output
+    a = num / den
+    n = len(a)
+    low = float((a - eps).max())
+    top_hi = float((a + eps).max())
+    need = (a + eps) >= low                                     # could be the best
+    if not forced:
+        thr_lo = max(thr_floor, low - keep_ratio)               # the lowest and the highest the bar can be
+        thr_hi = max(thr_floor, top_hi - keep_ratio)
+        need |= (a + eps >= thr_lo) & (a - eps <= thr_hi)       # near the bar
+        close = np.abs(a[1:] - a[:-1]) <= eps[1:] + eps[:-1]    # a pair the local-maximum test compares
+        need[1:] |= close
+        need[:-1] |= close
+    idx = np.flatnonzero(need)
+    if len(idx) * 4 > n:
+        return np.correlate(seg, ref, "valid")
+    return _exact_at(num, seg, ref, idx)
+
+
+def _dots_decide(er, ek, den, pen, zero_i):
+    """np.correlate(er, ek, "valid"), exact wherever the caller looks: at the best of dots / den - pen (every output
+    that the FFT's error bound leaves able to tie or win), at zero_i, and nowhere else."""
+    scr = _fft_screen(er, ek)
+    if scr is None:
+        return np.correlate(er, ek, mode="valid")
+    num, err = scr
+    eps = err / den + 1e-12
+    v = num / den - pen
+    need = (v + eps) >= float((v - eps).max())
+    idx = np.flatnonzero(need)
+    if len(idx) * 4 > len(v):
+        return np.correlate(er, ek, mode="valid")
+    return _exact_at(num, er, ek, np.append(idx, zero_i))
+
+
 # ---------------------------------------------------------------------------------------------- rendering
 
 def warp(x, sr, o, frame_s=0.032, search_s=0.014, debt_s=0.035, detail=False):
@@ -662,9 +744,10 @@ def warp(x, sr, o, frame_s=0.032, search_s=0.014, debt_s=0.035, detail=False):
                     lo, hi = (w_ - search, w_ + search) if forced else (min(w_, nat) - search, max(w_, nat) + search)
                     lo, hi = max(lo, lo_lim), min(hi, hi_lim)
                     seg = mp[pad + lo:pad + hi + frame]
-                    num = np.correlate(seg, ref, "valid")
                     en = cs[pad + lo + frame:pad + hi + frame + 1] - cs[pad + lo:pad + hi + 1]
-                    ncc = num / np.sqrt(np.maximum(en * eref, 1e-20))
+                    den = np.sqrt(np.maximum(en * eref, 1e-20))
+                    num = _corr_decide(seg, ref, den, forced, 0.7, 0.05)
+                    ncc = num / den
                     if forced:
                         pos = lo + int(np.argmax(ncc))
                     else:
@@ -816,14 +899,13 @@ def macro_phrase_align(audio, sr, ref, max_shift_s=1.05, min_shift_s=0.06, min_c
             # Vectorized sliding normalized dot product with gentle preference for smaller lags
             # so tied correlation peaks never overshoot to an extra half-second alias.
             cs_r2 = np.concatenate([[0.0], np.cumsum(er * er)])
-            dots = np.correlate(er, ek, mode="valid")
             norms_r = np.sqrt(np.maximum(cs_r2[len(ek):] - cs_r2[:-len(ek)], 1e-12))
-            scores = dots / (ek_n * norms_r)
             lags_cand = a - (ra + np.arange(n_pos) * h) / sr
+            zero_i = int(np.clip(round((ka - ra) / h), 0, n_pos - 1))
+            dots = _dots_decide(er, ek, ek_n * norms_r, 0.06 * np.abs(lags_cand), zero_i)
+            scores = dots / (ek_n * norms_r)
             best_i = int(np.argmax(scores - 0.06 * np.abs(lags_cand)))
             best_r = float(scores[best_i])
-            # Zero-lag index in scores
-            zero_i = int(np.clip(round((ka - ra) / h), 0, n_pos - 1))
             r_zero = float(scores[zero_i])
             ref_match_s = (ra + best_i * h) / sr
             lag_s = a - ref_match_s  # > 0: p is LATE (move earlier); < 0: p is EARLY (move later)

@@ -947,6 +947,58 @@ def build_microsample_midi_sequence(
     return midi_notes
 
 
+def _top_pad_windows_exact(y64: np.ndarray, win_n: int, hop_n: int) -> list[tuple[float, int]]:
+    """The eight loudest windows (rms, start) of a stem, loudest first, windows under 2e-4 left out: every window
+    scored in float64. The reference for `_top_pad_windows`."""
+    scored: list[tuple[float, int]] = []
+    for s0 in range(0, max(1, len(y64) - win_n + 1), hop_n):
+        seg = y64[s0 : s0 + win_n]
+        rms = float(np.sqrt(np.mean(seg * seg)))
+        if rms > 2e-4:
+            scored.append((rms, s0))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return scored[:8]
+
+
+_PAD_SCREEN_TOL = 1e-3          # float32 window rms is good to ~1e-6 (pairwise sums of squares); this is the margin
+
+
+def _top_pad_windows(y64: np.ndarray, win_n: int, hop_n: int, y32: np.ndarray | None = None) -> list[tuple[float, int]]:
+    """`_top_pad_windows_exact`, same list to the last bit, scoring in float32 first. Every window is screened in
+    float32 (half the memory traffic, no temporaries); only the windows that could still be one of the eight, or
+    sit on the 2e-4 bar, are scored again in float64, and the original sort picks among those. A window left out
+    is left out only when its float32 rms plus the margin is under the eighth best window's minus the margin, so
+    near-ties and the bar are always settled in float64."""
+    starts = list(range(0, max(1, len(y64) - win_n + 1), hop_n))
+    if len(starts) <= 8 or len(y64) == 0:
+        return _top_pad_windows_exact(y64, win_n, hop_n)
+    src = y32 if y32 is not None else y64.astype(np.float32)
+    src = src[:, :2]
+    buf = np.empty((win_n, 2), dtype=np.float32)
+    approx = np.empty(len(starts))
+    with np.errstate(all="ignore"):
+        for k, s0 in enumerate(starts):
+            seg = src[s0 : s0 + win_n]
+            b = buf[: len(seg)]
+            np.multiply(seg, seg, out=b)
+            approx[k] = float(np.sqrt(b.sum(dtype=np.float32) / np.float32(b.size)))
+    if not np.isfinite(approx).all() or len(src) != len(y64):
+        return _top_pad_windows_exact(y64, win_n, hop_n)
+    lo, hi = approx * (1.0 - _PAD_SCREEN_TOL), approx * (1.0 + _PAD_SCREEN_TOL)
+    sure = lo > 2e-4
+    floor = float(np.sort(lo[sure])[-8]) if int(sure.sum()) >= 8 else 0.0
+    keep = np.flatnonzero((hi > 2e-4) & (hi >= floor))
+    scored: list[tuple[float, int]] = []
+    for k in keep:
+        s0 = starts[int(k)]
+        seg = y64[s0 : s0 + win_n]
+        rms = float(np.sqrt(np.mean(seg * seg)))
+        if rms > 2e-4:
+            scored.append((rms, s0))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return scored[:8]
+
+
 def extract_sample_pad_slices(
     stems: list[dict[str, Any]],
     bpm: float,
@@ -1013,14 +1065,8 @@ def extract_sample_pad_slices(
         win_n = max(int(0.25 * fsr), min(len(y64), int(round(dur_s * fsr))))
         hop_n = max(int(round(0.5 * bar_s * fsr)), min(win_n, int(round(bar_s * fsr))))
 
-        scored: list[tuple[float, int]] = []
-        for s0 in range(0, max(1, len(y64) - win_n + 1), hop_n):
-            seg = y64[s0 : s0 + win_n]
-            rms = float(np.sqrt(np.mean(seg * seg)))
-            if rms > 2e-4:
-                scored.append((rms, s0))
-        scored.sort(key=lambda item: item[0], reverse=True)
-        for rms_val, s0 in scored[:8]:
+        y32 = y if (y.dtype == np.float32 and y.ndim == 2 and y.shape[1] >= 2) else None
+        for rms_val, s0 in _top_pad_windows(y64, win_n, hop_n, y32):
             raw_candidates.append((y64[s0 : s0 + win_n].copy(), int(fsr), role, stem_name, str(st.get("id") or role), rms_val))
 
     if not raw_candidates:
