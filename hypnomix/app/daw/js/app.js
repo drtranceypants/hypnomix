@@ -2945,7 +2945,7 @@
     const topRight = HX.$('#topbarRight');
     const ovs = [];
     if (appNav && HX.bindToolbarOverflow) ovs.push(HX.bindToolbarOverflow(appNav, { keepFirst: 3, label: 'More', info: 'More HypnoMix tabs' }));
-    if (topLeft && HX.bindToolbarOverflow) ovs.push(HX.bindToolbarOverflow(topLeft, { keepFirst: 2, label: 'More', info: 'More session status controls' }));
+    if (topLeft && HX.bindToolbarOverflow) ovs.push(HX.bindToolbarOverflow(topLeft, { keepFirst: 2, label: 'More', info: 'More session status controls', dropWhenTight: ':scope > .brand' }));
     if (topRight && HX.bindToolbarOverflow) ovs.push(HX.bindToolbarOverflow(topRight, { keepFirst: 1, label: 'More' }));
     const reflowRow1 = () => ovs.forEach((ov) => ov && ov.reflow && ov.reflow(true));
     if (HX.on && ovs.length) {

@@ -1412,6 +1412,8 @@ button { cursor: default; }
    name shows, shortened with an ellipsis ("/ Practic…"). */
 #app .topbar .brand .brand-id { flex-wrap: wrap; align-content: flex-start; max-height: 24px; }
 #app .topbar .brand .session-name { flex: 1 1 7ch; min-width: 7ch; line-height: 24px; }
+/* the logo steps aside when the top bar has no room left for its own More ▾ (bindToolbarOverflow dropWhenTight) */
+#app .topbar .topbar-left > .brand.hx-squeezed { display: none; }
 .topbar-right-slot {
   display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end;
   gap: 3px; padding-left: 4px; min-width: 0; max-width: 100%; overflow: hidden;

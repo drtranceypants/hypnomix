@@ -447,6 +447,10 @@
       if (st && st.mo) st.mo.disconnect();
       try {
         const wasOpen = !morePop.hidden;
+        /* opts.dropWhenTight: a kept, nice-to-have item (the top bar's logo) that steps aside when the bar still
+           overflows with everything else in More ▾; it is shown again on every reflow and measured afresh */
+        const tightEl = o.dropWhenTight ? barEl.querySelector(o.dropWhenTight) : null;
+        if (tightEl) tightEl.classList.remove('hx-squeezed');
         adoptChildren();
         /* Restore non-secondary items back to barEl before moreWrap in original order;
            items tagged data-hx-more="1" stay cleanly inside the More ▾ popdown */
@@ -530,6 +534,7 @@
           moreBtn.textContent = showCount ? (labelText + ' (' + moved + ') ▾') : (labelText + ' ▾');
           if (wasOpen) positionPop();
         }
+        if (tightEl && isBarOverflowing(barEl)) tightEl.classList.add('hx-squeezed');
       } finally {
         if (st && st.mo) {
           st.mo.takeRecords();

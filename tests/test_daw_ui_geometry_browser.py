@@ -751,16 +751,19 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
     def test_top_bar_song_name_is_readable_or_hidden_never_a_sliver(self) -> None:
         """At 80% UI zoom the top bar shows the HypnoMix logo and the open song's name. In a 1280x800 window the brand
         box is squeezed to the logo, and the name used to be cut to a bare "/ |". Now it shows a few letters with an
-        ellipsis, or moves out of sight and leaves the logo alone."""
+        ellipsis, or moves out of sight and leaves the logo alone; and when even the logo leaves no room for the group's
+        More button (which it cut by 12 px), the logo steps aside too."""
         from playwright.sync_api import sync_playwright
 
         js = """() => {
             const s = document.getElementById('sessionName'), b = document.querySelector('#app .topbar .topbar-left > .brand');
-            if (!s || !b || getComputedStyle(b).display === 'none') return null;
+            const L = document.querySelector('#app .topbar .topbar-left');
+            const over = L ? L.scrollWidth - L.clientWidth : 0;
+            if (!s || !b || getComputedStyle(b).display === 'none') return { shown: 0, text: '', brand: false, over };
             const r = s.getBoundingClientRect(), br = b.getBoundingClientRect();
             const w = Math.max(0, Math.min(r.right, br.right) - Math.max(r.left, br.left));
             const h = Math.max(0, Math.min(r.bottom, br.bottom) - Math.max(r.top, br.top));
-            return { shown: w > 0 && h > 4 ? w : 0, text: s.textContent };
+            return { shown: w > 0 && h > 4 ? w : 0, text: s.textContent, brand: true, over };
         }"""
         with sync_playwright() as p:
             for (w, h), must_show in (((1280, 800), False), ((1440, 900), True)):
@@ -769,7 +772,10 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                     page.evaluate("() => { HX.setUiZoomPct(80); HX.setView('arrange'); }")
                     page.wait_for_timeout(400)
                     got = page.evaluate(js)
-                    self.assertIsNotNone(got, "the brand box should show at 80% UI zoom")
+                    # the top bar's left group never cuts its own More button: in a tight window the logo steps aside
+                    self.assertLessEqual(got["over"], 1, f"{w}x{h} at 80%: the top bar's left group overflows by {got['over']} px")
+                    if must_show:
+                        self.assertTrue(got["brand"], "the brand box should show at 80% UI zoom in a 1440x900 window")
                     shown = got["shown"]
                     self.assertTrue(shown == 0 or shown >= 36,
                                     f"{w}x{h} at 80%: only {shown:.0f} px of the song name '{got['text']}' shows: a sliver like '/ |'")
