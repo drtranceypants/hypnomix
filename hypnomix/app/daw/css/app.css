@@ -9764,7 +9764,7 @@ footer.status .ptog.gen-pill.on {
 :root[data-emulator="default"] .top-pop-item kbd {
   font-size: 11px;
   line-height: 1.2;
-  opacity: 0.76;
+  /* no extra fade: --tx2 is already the quiet tier, and at 0.76 the menus' shortcuts read 4.1:1 in the dark theme */
   padding: 2px 5px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.04);

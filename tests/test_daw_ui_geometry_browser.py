@@ -910,6 +910,34 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 browser.close()
         self.assertEqual(bad, [], "text below WCAG AA:\n" + "\n".join(bad[:40]))
 
+    def test_menu_text_and_shortcuts_meet_wcag_aa(self) -> None:
+        """The top menus' shortcut hints (⌘T, ⇧⌘R...) were faded to 0.76 on top of the second text tier: 4.1:1 in dark."""
+        from playwright.sync_api import sync_playwright
+
+        openers = {
+            "create": "() => { document.getElementById('btnCreateMenu').click(); }",
+            "file": "() => { [...document.querySelectorAll('button')].find(x => /^File/.test(x.textContent.trim()) && x.offsetParent && x.getBoundingClientRect().top < 30).click(); }",
+            "help": "() => { [...document.querySelectorAll('button')].find(x => /^Help/.test(x.textContent.trim()) && x.offsetParent && x.getBoundingClientRect().top < 30).click(); }",
+        }
+        bad = []
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                for theme in ("dark", "light"):
+                    self._set_theme(page, theme)
+                    for name, js in openers.items():
+                        page.keyboard.press("Escape")
+                        page.mouse.click(720, 840)
+                        page.evaluate(js)
+                        page.wait_for_timeout(300)
+                        shown = page.evaluate("() => [...document.querySelectorAll('.top-pop')].some(e => !e.hidden && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().height > 20)")
+                        self.assertTrue(shown, f"the {name} menu should open")
+                        for r in page.evaluate(self._AA_AUDIT, ".top-pop"):
+                            bad.append(f"{theme}/{name}: {r['ratio']}:1 {r['px']}px {r['sel']} '{r['t']}'")
+            finally:
+                browser.close()
+        self.assertEqual(bad, [], "menu text below WCAG AA:\n" + "\n".join(bad[:30]))
+
     # ------------------------------------------------------------------ 3. no fade-handle clutter at rest
     def test_fade_handles_hidden_at_rest_and_shown_on_hover(self) -> None:
         """Fade handles are painted (6x6 squares, 5x5 outline) on the arrangement canvas only for the selected or hovered clip."""
