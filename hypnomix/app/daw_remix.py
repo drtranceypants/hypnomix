@@ -1676,6 +1676,22 @@ def judge_remix_mix(
     }
 
 
+def soft_knee_ceiling(audio: Any, ceiling_lin: float, knee_db: float = 3.0) -> Any:
+    """Peaks are rounded off above a knee 3 dB under the ceiling and never pass it; everything under the knee is left
+    exactly as it was (a plain tanh over the whole stem also bent the quiet parts and pulled its peaks ~2 dB under)."""
+    import numpy as np
+
+    knee = ceiling_lin * 10.0 ** (-knee_db / 20.0)
+    span = ceiling_lin - knee
+    mag = np.abs(audio)
+    over = mag > knee
+    if not np.any(over):
+        return audio
+    out = np.array(audio, dtype=np.float64, copy=True)
+    out[over] = np.sign(out[over]) * (knee + span * np.tanh((mag[over] - knee) / span))
+    return out
+
+
 def _build_selective_fx_plan(
     sections: list[dict[str, Any]],
     selective_fx: list[str],
@@ -7305,7 +7321,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                         audio = audio - np.mean(audio, axis=0, keepdims=True)
                         peak = float(np.max(np.abs(audio)))
                         if peak > ceiling_lin:
-                            audio = np.tanh(audio / ceiling_lin) * ceiling_lin
+                            audio = soft_knee_ceiling(audio, ceiling_lin)
                         out_audio = audio[:, 0] if info_m.channels == 1 else audio
                         sf.write(str(p), out_audio.astype(np.float32), int(srate), subtype=info_m.subtype or "PCM_24")
                         st["mastered"] = True

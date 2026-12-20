@@ -184,5 +184,19 @@ console.log(JSON.stringify([
         self.assertEqual(c, "")
 
 
+class EndToEndCeiling(unittest.TestCase):
+    def test_soft_knee_leaves_the_quiet_part_alone_and_keeps_peaks_under(self):
+        # before: tanh over the whole stem bent a -12 dBFS passage and put a 0 dBFS peak at -2.9 dBFS
+        ceiling = 10 ** (-1.0 / 20)
+        t = np.arange(SR) / SR
+        quiet = 0.25 * np.sin(2 * np.pi * 220 * t)
+        loud = 1.0 * np.sin(2 * np.pi * 220 * t)
+        x = np.stack([np.concatenate([quiet, loud])] * 2, 1)
+        y = DR.soft_knee_ceiling(x, ceiling)
+        self.assertTrue(np.array_equal(y[:SR], x[:SR]), "under the knee nothing changes")
+        self.assertLessEqual(float(np.max(np.abs(y))), ceiling + 1e-12)
+        self.assertGreater(20 * np.log10(float(np.max(np.abs(y)))), -1.6, "peaks land just under the ceiling")
+
+
 if __name__ == "__main__":
     unittest.main()
