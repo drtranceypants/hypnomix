@@ -271,8 +271,13 @@ async function runCriticStep() {
             maxApi.outlet("lom", "apply_mix_moves", JSON.stringify({ moves: res.moves }));
         }
         state.ratchet_remaining = Math.max(0, state.ratchet_remaining - 1);
-        if (res.verdict === "pass" || state.ratchet_remaining <= 0) {
-            setStatus(`Ratchet done: ${res.verdict || "complete"}`);
+        // "review" (or no moves left to try): what remains needs a hand fix, so don't capture again for nothing
+        if (res.verdict === "pass" || res.verdict === "review" || !(res.moves && res.moves.length) || state.ratchet_remaining <= 0) {
+            const notes = Array.isArray(res.findings) ? res.findings.map(String) : [];
+            notes.forEach((n) => maxApi.post(`HypnoRemix critic: ${n}`));      // every note, in Max's console
+            const top = res.verdict === "pass" ? (notes[0] || "") : (notes.find((n) => !/^All \d+ Release Gate/.test(n)) || notes[0] || "");
+            const head = res.verdict === "review" ? "Ratchet done, fix by hand" : `Ratchet done: ${res.verdict || "complete"}`;
+            setStatus(top ? `${head}: ${top.length > 110 ? top.slice(0, 107) + "..." : top}` : head);
             state.pending_action = null;
         } else {
             setStatus(`Refining mix (${state.ratchet_remaining} passes left)...`);

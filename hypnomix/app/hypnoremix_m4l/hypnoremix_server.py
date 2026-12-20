@@ -1081,11 +1081,20 @@ def evaluate_and_recommend_mix(
 
     # Check #4: Loudness & Crest. Loudness outside the corridor is a finding only; the low end still gets a move.
     c4 = _live("loudness_and_crest")
+    loudness_only = False
     if c4:
         c4m = c4.get("metrics", {})
         if float(c4m.get("low_end_crest_db", 10.0)) < float(c4m.get("min_low_end_crest_db", 6.5)):
             for tr in (bass_tracks or remix_tracks):
                 _add_track_move(move_acc, tr["index"], -1.5, "low_end_crest", track_id=tr.get("id"))
+        # a capture is the mix BEFORE mastering: its loudness alone is not a fault (the master export sets it),
+        # so it is a note, not a failure, unless the crest says the mix itself is squashed
+        loudness_only = (float(c4m.get("crest_factor_db", 99.0)) >= float(c4m.get("min_crest_factor_db", 0.0))
+                         and float(c4m.get("low_end_crest_db", 99.0)) >= float(c4m.get("min_low_end_crest_db", 0.0)))
+        if loudness_only and isinstance(c4m.get("integrated_lufs"), (int, float)):
+            findings = [f for f in findings if "loudness_and_crest" not in f and not f.startswith("Loudness ")]
+            findings.append(f"Loudness before mastering: {float(c4m['integrated_lufs']):.1f} LUFS. "
+                            "The master export brings it to your loudness target.")
 
     # Check #6: Tonal balance corridor (mud 250-500 Hz, sub, harshness, hiss): half the excess, per band
     c6 = _live("tonal_balance_corridor")
@@ -1178,14 +1187,18 @@ def evaluate_and_recommend_mix(
             moves.append(mv)
 
     gm = gate["metrics"]
-    failed_checks = [n for n in (gate.get("failed_checks") or []) if not (checks_by_name.get(n) or {}).get("advisory")]
+    failed_checks = [n for n in (gate.get("failed_checks") or [])
+                     if not (checks_by_name.get(n) or {}).get("advisory")
+                     and not (loudness_only and n in (4, "loudness_and_crest"))]
     score = max(1.0, min(10.0, 9.5 - len(failed_checks) * 1.1 - len(listen) * 0.2))
     checks_run = list(gate.get("checks_run") or checks_by_name)
     full_gate = bool(gate.get("full_gate", FULL_RELEASE_GATE))
-    if not failed_checks and not gate.get("failures"):
+    if not failed_checks:
         findings.insert(0, gate_pass_text(len(checks_run), full_gate, len(listen)))
 
-    verdict = "pass" if (gate["ok"] and not moves) else "refine"
+    # refine: there are moves to try; pass: nothing left to fix; review: what is left needs your hands or ears
+    # (a fader cannot fix it), so the device stops instead of capturing again for nothing
+    verdict = "refine" if moves else ("pass" if not failed_checks else "review")
     return {
         "ok": True,
         "verdict": verdict,

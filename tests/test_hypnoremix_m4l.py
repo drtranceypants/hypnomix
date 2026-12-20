@@ -700,8 +700,25 @@ class CriticTechnique(Critic):
                 "low_end_crest_db": 10.0, "min_low_end_crest_db": 6.5}})
             res = self.critic(self.PADS, gate)
             self.assertEqual(res["moves"], [])
-            self.assertEqual(res["verdict"], "refine")
             self.assertTrue(res["findings"])
+            if crest >= 8.5:
+                # the capture is the mix before mastering: its loudness alone is a note, not a failure
+                self.assertEqual(res["verdict"], "pass")
+                self.assertEqual(res["release_gate"]["failed_checks"], [])
+                self.assertIn(f"Loudness before mastering: {lufs:.1f} LUFS. The master export brings it to your loudness target.",
+                              res["findings"])
+                self.assertFalse(any(f.startswith("loudness_and_crest") for f in res["findings"]))
+            else:
+                # a squashed mix is a real fault a fader cannot fix: stop and say so instead of capturing again
+                self.assertEqual(res["verdict"], "review")
+                self.assertEqual(res["release_gate"]["failed_checks"], ["loudness_and_crest"])
+
+    def test_no_moves_left_ends_the_ratchet_with_review(self):
+        gate = fake_gate(failed=("silence_and_automation_mutes",))
+        res = self.critic(self.PADS, gate)
+        self.assertEqual(res["moves"], [])
+        self.assertEqual(res["verdict"], "review")
+        self.assertIn("silence_and_automation_mutes failed", res["findings"])
 
     def test_true_peak_move_is_proportional_and_only_for_real_headroom_trouble(self):
         quiet = self.critic(self.PADS, fake_gate(failed=("clicks_clipping_and_true_peak",), tp=-0.8))
