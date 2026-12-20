@@ -23,6 +23,7 @@
 #ifndef HB_BOARD_CORE_H
 #define HB_BOARD_CORE_H
 
+#include "../../common/hx_compat.h"
 #include <stdlib.h>
 #include "hb_presets.h"
 

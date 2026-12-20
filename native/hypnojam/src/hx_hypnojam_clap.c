@@ -14,17 +14,25 @@
  *    release/acquire pointer. process() makes no system calls.
  *  - state_load() hands new values to the audio thread through a seqlock slot.
  */
+#include "../../common/hx_compat.h"
 #include <clap/clap.h>
-#include <fcntl.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#else
+#  include <fcntl.h>
+#  include <strings.h>
+#  include <sys/mman.h>
+#  include <sys/stat.h>
+#  include <unistd.h>
+#endif
 
 #include "hx_mrt3_shm.h"
 #include "hx_jam_resampler.h"
@@ -131,6 +139,9 @@ typedef struct {
   /* Shared memory: mapped/unmapped on the main thread only, published with release */
   const char *shm_name;
   int shm_fd;
+#ifdef _WIN32
+  void *shm_map;  /* file-mapping handle */
+#endif
   _Atomic(hx_mrt3_shm_t *) shm;
   atomic_int attach_wanted;
   void *gui;                    /* main thread */
@@ -184,6 +195,42 @@ static inline float hx_jam_softclip(float x) {
   return x < 0.0f ? -y : y;
 }
 
+#ifdef _WIN32
+/* Windows: a named file mapping stands in for POSIX shared memory ("/name" becomes "Local\\name"). */
+static void shm_detach(hx_jam_plug_t *h) { /* main thread, not processing */
+  hx_mrt3_shm_t *s = atomic_exchange_explicit(&h->shm, NULL, memory_order_acq_rel);
+  HX_JAM_SYSCALL_SITE();
+  if (s) UnmapViewOfFile(s);
+  if (h->shm_map) {
+    CloseHandle((HANDLE)h->shm_map);
+    h->shm_map = NULL;
+  }
+}
+
+static void shm_try_attach(hx_jam_plug_t *h) { /* main thread only */
+  atomic_store_explicit(&h->attach_wanted, 0, memory_order_relaxed);
+  if (atomic_load_explicit(&h->shm, memory_order_acquire)) return;
+  HX_JAM_SYSCALL_SITE();
+  const char *name = (h->shm_name && h->shm_name[0] == '/') ? h->shm_name : HX_MRT3_SHM_NAME;
+  char wname[300];
+  snprintf(wname, sizeof wname, "Local\\%s", name + 1);
+  HANDLE map = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, wname);
+  if (!map) return;
+  void *ptr = MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(hx_mrt3_shm_t));
+  if (!ptr) {
+    CloseHandle(map);
+    return;
+  }
+  hx_mrt3_shm_t *s = (hx_mrt3_shm_t *)ptr;
+  if (s->magic != HX_MRT3_MAGIC || s->version != HX_MRT3_VERSION) {
+    UnmapViewOfFile(ptr);
+    CloseHandle(map);
+    return;
+  }
+  h->shm_map = map;
+  atomic_store_explicit(&h->shm, s, memory_order_release);
+}
+#else
 static void shm_detach(hx_jam_plug_t *h) { /* main thread, not processing */
   hx_mrt3_shm_t *s = atomic_exchange_explicit(&h->shm, NULL, memory_order_acq_rel);
   HX_JAM_SYSCALL_SITE();
@@ -220,6 +267,7 @@ static void shm_try_attach(hx_jam_plug_t *h) { /* main thread only */
   h->shm_fd = fd;
   atomic_store_explicit(&h->shm, s, memory_order_release);
 }
+#endif
 
 static void sync_params_to_shm(hx_jam_plug_t *h, hx_mrt3_shm_t *s, int transport_playing) {
   if (!s) return;

@@ -1,0 +1,48 @@
+# Scratch workflow: build HypnoMix's native plug-ins with MSVC and load-test them. Deleted before release.
+name: wip-win-plugins
+on:
+  push:
+    branches: ["wip/v2.1.1-win-plugins"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  win-plugins:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Cache plug-in SDK downloads
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: build/native-cpm-cache
+          key: native-cpm-win-${{ hashFiles('native/**/CMakeLists.txt') }}
+          restore-keys: native-cpm-win-
+      - name: Build the plug-ins (CLAP and VST3)
+        shell: pwsh
+        run: ./tools/build_native_plugins.ps1 -Strict
+      - name: Check the build folder holds all 12 plug-ins and the manifest
+        shell: pwsh
+        run: |
+          $o = "build/native-plugins"
+          $clap = @(Get-ChildItem "$o/CLAP" -Filter *.clap)
+          $vst3 = @(Get-ChildItem "$o/VST3" -Filter *.vst3)
+          Write-Host "CLAP: $($clap.Count)  VST3: $($vst3.Count)"
+          $clap | ForEach-Object { Write-Host "  $($_.Name)  $($_.Length) bytes" }
+          $vst3 | ForEach-Object { Write-Host "  $($_.Name)" }
+          if (Test-Path "$o/not-built.txt") { Write-Host "not-built.txt: $(Get-Content "$o/not-built.txt" -Raw)" }
+          python -c "import json,sys; m=json.load(open('$o/manifest.json')); n=m['plugins']; print(len(n),'plug-ins in manifest'); bad=[p['name'] for p in n if set(p['files'])!={'CLAP','VST3'}]; sys.exit(1 if len(n)!=12 or bad or m.get('not_built') else 0)"
+          if ($LASTEXITCODE) { throw "manifest.json does not list all 12 plug-ins with CLAP and VST3" }
+          if ($clap.Count -ne 12 -or $vst3.Count -ne 12) { throw "expected 12 .clap and 12 .vst3" }
+      - name: Load test every .clap (create, activate, process a sine, check finite)
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $inc = (Get-ChildItem build/native-cmake-win -Recurse -Directory -Filter include | Where-Object { Test-Path "$($_.FullName)/clap/clap.h" } | Select-Object -First 1).FullName
+          Write-Host "CLAP headers: $inc"
+          New-Item -ItemType Directory -Force build/hosttest | Out-Null
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /O2 /I`"$inc`" native\tools\clap_load_test.c /Fo:build\hosttest\ /Fe:build\hosttest\clap_load_test.exe"
+          if ($LASTEXITCODE) { throw "could not compile the host" }
+          $files = Get-ChildItem build/native-plugins/CLAP -Filter *.clap | ForEach-Object { $_.FullName }
+          & build\hosttest\clap_load_test.exe @files
+          if ($LASTEXITCODE) { throw "load test failed" }

@@ -1,9 +1,12 @@
 /* The Hypnotizer — CLAP entry (wrapped to VST3 / AUv2 by clap-wrapper). */
+#include "../../common/hx_compat.h"
 #include <clap/clap.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#ifndef _MSC_VER
 #include <strings.h>
+#endif
 #include <math.h>
 #include <stdatomic.h>
 #include "hx_hypnotizer_core.h"

@@ -6,6 +6,14 @@
 include_guard(GLOBAL)
 include(FetchContent)
 
+# MSVC (Windows): one C runtime for the plug-ins, the VST3 SDK and clap-wrapper, set before any of them is created.
+# The VST3 SDK builds with the static runtime (/MT); plug-ins in the same DLL must match, and a static runtime also
+# means users need no Visual C++ redistributable. C11 atomics (<stdatomic.h>) need an extra switch on MSVC.
+if(MSVC)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "" FORCE)
+  add_compile_options($<$<COMPILE_LANGUAGE:C>:/experimental:c11atomics>)
+endif()
+
 set(HX_VST3_SDK_TAG "v3.8.0_build_66")
 FetchContent_Declare(hx_vst3sdk
   GIT_REPOSITORY https://github.com/steinbergmedia/vst3sdk.git
