@@ -31,10 +31,10 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 `v2.1.2` makes Remix mode smarter, the app faster and easier to read, and the Assistant's memory safer (see [CHANGELOG.md](CHANGELOG.md)):
 
 - **Smarter remixes:** HypnoDAW's Remix mode now checks its own mix with the Release Gate, the same checks as the HypnoRemix Live device, and settles the new tracks' levels (never more than 3 dB) before adding them. The critic no longer chases problems your song already had, and stops for good on a move that changed nothing, so it needs fewer passes and makes gentler moves.
-- **Faster:** scans and lead sheets split sound 2-3x faster, pitch tracking does about 30% less work, and a Remix render takes about 40% less time, all with the same results.
+- **Faster:** pitch tracking does about 30% less work and a Remix render takes about 40% less time, and on Apple-silicon Macs scans and lead sheets split sound 2-3x faster, all with the same results.
 - **Easier to read and use:** text meets the WCAG AA contrast minimum in all 12 themes, Mixer knobs stay a usable size in a small window, the empty Session and Mixer offer a + Audio track button, and the app opens without the layout jumping.
 - **A safer Assistant memory:** a damaged memory file is kept aside instead of overwritten, a short forget word can't wipe many notes, suggestions waiting for your OK show in the Memory & Tastes tab, and the Assistant finds Claude, Codex and Gemini command-line tools in more places.
-- **Steadier releases:** the test runs on GitHub are split into smaller jobs (the slowest Mac job goes from about 45 minutes to about 11), and the flaky timing checks now compare like with like.
+- **Steadier releases:** the test runs on GitHub are split into smaller jobs, so a problem shows up sooner, and the flaky timing checks now compare like with like.
 
 ## What's new in v2.1.1
 
