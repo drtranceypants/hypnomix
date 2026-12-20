@@ -794,6 +794,31 @@ class Critic(Isolated):
         self.assertEqual(res["moves"], [])
         self.assertEqual(res["verdict"], "silent")
 
+    def test_a_capture_too_short_to_judge_makes_no_move_and_says_so(self):
+        # review N10: a 0.25 s capture was judged and got a -2.5 dB move
+        pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True}
+        bad = fake_gate(failed=("tonal_balance_corridor",),
+                        metrics_by={"tonal_balance_corridor": {"bands_rel_mid_db": {"low_mid_mud_250_500": 8.0}}})
+        for secs in (0.25, 2.95):
+            write_tone(self.cap, secs, 0.2)
+            res = self.critic_with([pad], bad, {"previous": {"metrics": {}, "moved": [], "stalled": ["mud"]}})
+            self.assertFalse(res["ok"], secs)
+            self.assertEqual(res["verdict"], "too_short")
+            self.assertEqual(res["moves"], [])
+            self.assertNotIn("progress", res, "a capture that was not judged must not start or extend a stalled state")
+            self.assertIn("Too short to judge: record at least 3 seconds", res["error"])
+            self.assertEqual(res["findings"], [res["error"]])
+        write_tone(self.cap, 3.0, 0.2)
+        res = self.critic_with([pad], bad, {})
+        self.assertTrue(res["ok"], "a capture exactly at the minimum is judged")
+        self.assertTrue(res["moves"])
+
+    def test_the_device_shows_a_too_short_capture_like_a_silent_one(self):
+        # hypnoremix_bridge.js: ok === false -> setStatus(res.error) and the ratchet stops, with no moves applied
+        js = (Path(srv.__file__).parent / "hypnoremix_bridge.js").read_text(encoding="utf-8")
+        self.assertIn("if (res && res.ok === false)", js)
+        self.assertIn("setStatus(res.error ||", js)
+
     def test_lifting_pads_for_bare_a_cappella_gaps_stops_when_it_does_not_help(self):
         # review #12: the +1.5 dB pad lift for bare a cappella gaps was never checked, so it repeated to +3 dB
         pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Warm Pad", "is_remix": True, "volume_db": -8.0, "baseline_db": -8.0}
