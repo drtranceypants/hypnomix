@@ -33,7 +33,7 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 - **Review recommends HypnoMix's own plug-ins on every track and Main:** HypnoVocal on vocals, HypnoChannel on instruments, a Drum Buss, Saturator or Multiband where the scan calls for one, and one limiter kept last on Main. Undo removes only what it added.
 - **Whole-song A | B in Arrange:** **Apply All** keeps a muted copy of your original next to every track it changed, and the **A | B** button flips the whole song between your original and the fixed mix while it plays.
 - **HypnoMix's plug-ins come inside the Mac installers:** HypnoBass, HypnoBoard, HypnoHarmony, HypnoJam, HypnoMaster, HypnoChannel, HypnoVocal, HypnoBalance and The Hypnotizer install from Setup in one click, with a backup of any copy you already have. The Windows installer doesn't include them yet; they still need porting to Microsoft's compiler.
-- **Faster analysis, same decisions:** vocal-stack warping, pad scoring, lead-sheet analysis and true peak are faster, with tests that check they decide exactly what the slower versions did.
+- **Faster analysis, same decisions:** vocal-stack warping, pad scoring and true peak are faster, with tests that check they decide exactly what the slower versions did.
 - **Live devices:** HypnoRemix and AI Chat follow Live's own fader curve below −18 dB, group tracks no longer fill Max's console with errors, and the devices check for a closed app every 4.5 seconds instead of every 0.9.
 - **Safer Undo, Assistant and installs:** Undo stops at the first step it can't undo, the Assistant asks first before opening sessions or importing audio, the HypnoRemix helper refuses requests from web pages, and a Windows update that stops on a busy file tries once more.
 

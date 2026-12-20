@@ -710,8 +710,9 @@ def analyze_harmony_subbar(
         tuning = 0.0
     else:
         try:
-            from hypnomix.ears.key import harmonic as _fast_harmonic      # librosa.effects.harmonic(y, margin=2.0), the same samples to the last bit, in threads and in blocks
-            y_harmonic = _fast_harmonic(y_work, margin=2.0, sr=int(sr))
+            # librosa's own HPSS on purpose: the block-wise one in ears.key matches it to the last bit on some Macs but not
+            # on GitHub's (FFT batching), and a last-bit change can flip a near-tie chord label
+            y_harmonic = librosa.effects.harmonic(y_work, margin=2.0)
         except Exception:
             y_harmonic = y_work
 

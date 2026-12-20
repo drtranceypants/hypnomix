@@ -1,11 +1,13 @@
 """als2ardour: a Live set becomes a new Ardour session that the Ardour reader reads back and renders the same."""
 import gzip
 import math
+import os
 import shutil
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import soundfile as sf
@@ -147,8 +149,21 @@ def smf_notes(path):
 
 
 class ConstantRatio(unittest.TestCase):
+    # The import stretches with Rubber Band R3 on computers of more than four cores and R2 on four or fewer (faster,
+    # since v2.0.6; GitHub's macOS runners have three). R3 keeps the waveform itself, so the R3 test compares samples. R2
+    # keeps the timing but not a tone's phase, so for R2 the test compares the level envelope instead (measured: 2.5 ms
+    # and -0.2 dB on this clip).
     @unittest.skipUnless(shutil.which("rubberband"), _isolate.NO_RUBBERBAND)
     def test_constant_ratio_is_a_stretched_copy_in_time(self):
+        with mock.patch.dict(os.environ, {"HYPNOMIX_STRETCH_ENGINE": "3"}):
+            self._check(engine="3")
+
+    @unittest.skipUnless(shutil.which("rubberband"), _isolate.NO_RUBBERBAND)
+    def test_the_faster_r2_stretch_on_four_cores_is_in_time_too(self):
+        with mock.patch.dict(os.environ, {"HYPNOMIX_STRETCH_ENGINE": "2"}):
+            self._check(engine="2")
+
+    def _check(self, engine):
         from hypnomix.project import als, ardour, als2ardour as X
         td = Path(tempfile.mkdtemp())
         try:
@@ -168,8 +183,20 @@ class ConstantRatio(unittest.TestCase):
             b = s.render(s.track("Fast"), SR, length=5.0)
             n = min(len(a), len(b))
             a, b = a[:n], b[:n]
-            lag = int(np.argmax(np.correlate(b[SR:2 * SR], a[SR - 200:2 * SR + 200], "valid"))) - 200
-            self.assertLessEqual(abs(lag), 2)
+            if engine == "3":
+                lag = int(np.argmax(np.correlate(b[SR:2 * SR], a[SR - 200:2 * SR + 200], "valid"))) - 200
+                self.assertLessEqual(abs(lag), 2)
+            else:
+                a1, b1 = (a if a.ndim == 1 else a[:, 0]), (b if b.ndim == 1 else b[:, 0])
+                fr = SR // 100
+                hop = fr // 4
+                env = lambda y: np.sqrt(np.convolve(y ** 2, np.ones(fr) / fr, "same"))[::hop]
+                ea, eb = env(a1), env(b1)
+                m = min(len(ea), len(eb))
+                ea, eb = ea[:m] - ea[:m].mean(), eb[:m] - eb[:m].mean()
+                k = 40                                                      # +-40 hops = +-100 ms searched
+                lag = (int(np.argmax(np.correlate(eb[k:-k], ea, "valid"))) - k) * hop
+                self.assertLessEqual(abs(lag), SR * 5 // 1000, lag)          # within 5 ms
             rms = lambda y: math.sqrt(float(np.mean(y ** 2))) + 1e-12
             self.assertLess(abs(20 * math.log10(rms(b) / rms(a))), 0.5)
         finally:

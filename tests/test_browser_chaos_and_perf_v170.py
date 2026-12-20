@@ -88,7 +88,7 @@ ALL_THEMES = ("dark", "light", "paper", "session-classic")
 FRAME_SETTLE_LIMIT_S = 25        # Stop to a whole second asleep with no frame drawn; measured 9.8 to 11.6 s
 FRAME_QUIET_LIMIT_S = 20         # the stopped page to its first whole second asleep; measured under 1 s
 IDLE_LOOP_FRAMES_LIMIT = 12      # frames a second the stopped page may draw on average; measured 2 to 2.5, a stuck loop draws 60
-PLAY_FRAMES_MIN = 8              # frames a second while playing: the loop really runs; measured 60 (Chromium), 30 (WebKit)
+PLAY_FRAMES_MIN = 5              # frames a second while playing: the loop really runs; measured 60 (Chromium), 30 (WebKit), 6.7 (WebKit on GitHub's 3-core macOS runner)
 PLAY_FRAMES_MAX = 90             # one loop on a 60 Hz screen draws 60; 120 is two loops stacked by Play, Stop, Play
 VIEW_IDLE_RAF_LIMIT = 20         # animation frames a second a stopped view may ask for; measured 0 to 4
 # All views now sleep at 0 fps while stopped (Looper idle rAF fixed in release/2.0.7).

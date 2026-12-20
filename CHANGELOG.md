@@ -36,7 +36,7 @@ Supersedes the unpublished `v2.0.9` draft (includes all `v2.0.9` vocal tuning/al
 - Importing a project you already imported now offers to open the earlier session (with its fixes) instead of silently making another numbered copy; Import again is still one click. New imports write `import-source.json`; older Live imports are recognised from `IMPORT-REPORT.md`.
 
 ### Changed
-- **Faster analysis, same decisions (`stacktime.py`, `daw_sample_flip.py`, `daw_harmonic.py`):** vocal-stack warping finds its repeat points with an FFT and then re-checks every close call with the exact sum (about 3x faster on a 90 s part); lead-sheet and chord analysis now separate the harmonic part with the threaded, block-wise HPSS already used for key detection (the very same samples, about 5x faster on a 2-3 minute song); sample-pad window scoring screens in float32 and re-scores near-ties in float64 (about 1.3x). Chosen offsets, pad slices, chords and keys are unchanged: `tests/test_exact_speedups.py` compares old and new on synthetic singing, tones, chords, noise, clicks, silence and tied peaks.
+- **Faster analysis, same decisions (`stacktime.py`, `daw_sample_flip.py`):** vocal-stack warping finds its repeat points with an FFT and then re-checks every close call with the exact sum (about 3x faster on a 90 s part); sample-pad window scoring screens in float32 and re-scores near-ties in float64 (about 1.3x). Chosen offsets and pad slices are unchanged: `tests/test_exact_speedups.py` compares old and new on synthetic singing, tones, noise, clicks, silence and tied peaks.
 
 ## [2.0.9] - 2026-12-16
 

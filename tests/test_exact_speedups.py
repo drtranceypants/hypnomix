@@ -292,68 +292,14 @@ class PadWindowsIdentical(unittest.TestCase):
         self.assertEqual(a, b)
 
 
-def _librosa_harmonic(y, margin=3, n_fft=2048, block_s=60.0, sr=22050):
-    import librosa
-    return librosa.effects.harmonic(y, margin=margin)
-
-
-class HarmonicIdentical(unittest.TestCase):
-    def test_key_harmonic_is_librosa_to_the_last_bit(self):
-        from hypnomix.ears import key
-        rng = np.random.default_rng(0)
-        sr = 22050
-        for sr_arg in (8000, 22050, 44100, 96000):
-            n_s = 140 if sr_arg == 22050 else 70
-            t = np.arange(n_s * sr) / sr
-            for dt in (np.float32, np.float64):
-                sig = (0.3 * np.sin(2 * np.pi * 220 * t) + 0.2 * np.sin(2 * np.pi * 330 * t) * (np.sin(t * 2) > 0)
-                       + 0.1 * rng.standard_normal(len(t)) * (np.sin(t * 7) > 0.9)).astype(dt)
-                with self.subTest(sr=sr_arg, dtype=dt.__name__):
-                    a = _librosa_harmonic(sig, margin=2.0)
-                    b = key.harmonic(sig, margin=2.0, sr=sr_arg)
-                    self.assertEqual(a.dtype, b.dtype)
-                    self.assertTrue(np.array_equal(a, b))
-
-    def test_short_noise_clicks_and_silence(self):
-        from hypnomix.ears import key
-        rng = np.random.default_rng(4)
-        cases = [rng.standard_normal(4096), rng.standard_normal(30000) * 0.1, np.zeros(10000),
-                 np.pad(np.ones(1), (5000, 5000)), np.sin(np.arange(50000) * 0.2), np.full(9000, 0.2)]
-        for k, y in enumerate(cases):
-            for dt in (np.float32, np.float64):
-                with self.subTest(case=k, dtype=dt.__name__):
-                    self.assertTrue(np.array_equal(_librosa_harmonic(y.astype(dt), margin=2.0), key.harmonic(y.astype(dt), margin=2.0, sr=SR)))
-
-    def test_analysis_labels_are_identical(self):
-        from tests.test_daw_harmonic import _synth_chord_segment, _synth_bass_segment
-        bpm = 120.0
-        bar = 4 * 60.0 / bpm
-        prog = [[48, 52, 55], [53, 57, 60], [43, 47, 50, 53], [45, 48, 52]]
-        harm = np.concatenate([_synth_chord_segment(c, bar, with_click=True) for c in prog * 2])
-        bass = np.concatenate([_synth_bass_segment(c[0] - 12, bar) for c in prog * 2])
-        rng = np.random.default_rng(1)
-        noise = (rng.standard_normal(len(harm)) * 0.05).astype(np.float32)
-        for name, h, b in (("chords", harm, bass), ("chords_no_bass", harm, None), ("noise", noise, None),
-                           ("chords+noise", harm + noise, bass), ("silence", np.zeros(SR * 8, np.float32), None)):
-            with self.subTest(name):
-                new = DH.analyze_harmony_subbar(h, b, sr=SR, bpm=bpm, bars=8, cap_bars=False)
-                with mock.patch("hypnomix.ears.key.harmonic", _librosa_harmonic):
-                    old = DH.analyze_harmony_subbar(h, b, sr=SR, bpm=bpm, bars=8, cap_bars=False)
-                self.assertEqual(repr(old), repr(new))
-
-    def test_timing_report(self):
-        from hypnomix.ears import key
-        import librosa
-        sr = 44100
-        t = np.arange(150 * sr) / sr
-        y = (0.3 * np.sin(2 * np.pi * 220 * t) + 0.2 * np.sin(2 * np.pi * 330 * t) * (np.sin(t * 2) > 0)).astype(np.float32)
-        t0 = time.perf_counter()
-        a = librosa.effects.harmonic(y, margin=2.0)
-        t1 = time.perf_counter()
-        b = key.harmonic(y, margin=2.0, sr=sr)
-        t2 = time.perf_counter()
-        print(f"\n[speedup] HPSS harmonic 150 s @ {sr}: librosa {t1 - t0:.1f} s, ears.key {t2 - t1:.1f} s ({(t1 - t0) / (t2 - t1):.1f}x)")
-        self.assertTrue(np.array_equal(a, b))
+class LeadSheetKeepsLibrosaHPSS(unittest.TestCase):
+    def test_lead_sheet_uses_librosa_harmonic(self):
+        # ears.key's block-wise HPSS matched librosa to the last bit on one Mac but not on GitHub's macOS runners (FFT
+        # batching), so the lead sheet stays on librosa's own: a last-bit change could flip a near-tie chord label
+        import inspect
+        src = inspect.getsource(DH.analyze_harmony_subbar)
+        self.assertIn("librosa.effects.harmonic(y_work, margin=2.0)", src)
+        self.assertNotIn("_fast_harmonic", src)
 
 
 if __name__ == "__main__":

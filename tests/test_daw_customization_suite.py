@@ -379,7 +379,8 @@ console.log(JSON.stringify({ flTopId, ranFl, switchedEmu, trackTopId, ranTrack, 
                 page = browser.new_page(viewport={"width": 1440, "height": 900})
                 page.goto(f"http://127.0.0.1:{port}/index.html", wait_until="domcontentloaded", timeout=30000)
                 page.wait_for_function(
-                    "() => window.HX && HX.commandPalette && HX.openSongKeyPopover && HX.S && HX.S.session && HX.S.session.tracks.length > 0",
+                    # HX.layoutMode too: on a slow Windows runner it arrived after the session (TypeError reading 'set')
+                    "() => window.HX && HX.commandPalette && HX.openSongKeyPopover && HX.layoutMode && HX.S && HX.S.session && HX.S.session.tracks.length > 0",
                     timeout=20000,
                 )
                 page.wait_for_timeout(250)
