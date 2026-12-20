@@ -1542,10 +1542,8 @@ _CRITIC_IMPORT_LOCK = threading.Lock()
 def _remix_critic_module() -> Any:
     """The HypnoRemix device's critic (Release Gate + bounded moves). Its file is also copied next to the Live device
     and runs there on its own, so it adds its folder to sys.path when imported: undone here, so the app's import path
-    stays as it was. Imported once, under a lock (the app serves requests on several threads)."""
-    mod = sys.modules.get("hypnomix.app.hypnoremix_m4l.hypnoremix_server")
-    if mod is not None:
-        return mod
+    stays as it was. Imported once, always under the lock (the app serves requests on several threads): a module found
+    in sys.modules outside it can still be half-imported by another thread."""
     with _CRITIC_IMPORT_LOCK:
         saved = list(sys.path)
         try:
@@ -1562,6 +1560,7 @@ def judge_remix_mix(
     host_audio_paths: Any = None,
     host_audio_path: Any = None,
     vocal_paths: Any = None,
+    host_mix: Any = None,
     sr: int = 48000,
     balance: Any = "tucked",
     full_song: bool = False,
@@ -1571,7 +1570,14 @@ def judge_remix_mix(
     will get is run through the Release Gate (a section skips the start/end check; a full song runs every check), and
     the critic's moves (half the measured excess, at most 3 dB from the start fader in total) are tried on the mix
     again until it passes or nothing a fader can fix is left. Only the new remix tracks move: the song is never touched.
-    Sets st["fader_db"] on every judged stem and returns the gate summary."""
+    Sets st["fader_db"] on every judged stem and returns the gate summary.
+
+    "The song" is the session's own mix as far as the panel can say it: host_mix lists every clip that plays (muted
+    tracks, muted clips and tracks a solo leaves out are not sent), each at its place on the timeline, from its trim, for
+    its length, at its track fader plus clip gain and pan; clips flagged "vocal" make the vocal part of the vocal check.
+    Plug-in effects, sends, buses, fades and automation can't be played here, so the reference is your tracks at their
+    faders without their effects. Without host_mix (older callers), the song is host_audio_paths' files summed at unity
+    and the vocal is the files listed in vocal_paths: the note in the result says which reference was used."""
     import tempfile
 
     import numpy as np
@@ -1601,17 +1607,32 @@ def judge_remix_mix(
 
     # The song is summed in two parts, backing and vocal, so the vocal check's split always matches the mix: before,
     # the renderer's 12-source limit could drop a vocal listed last while its inverse still went into the backing.
-    sources = render_mod._normalize_host_sources(list(host_audio_paths) if host_audio_paths else None,
-                                                 str(host_audio_path) if host_audio_path else None)
-    vocal_srcs = render_mod._normalize_host_sources(list(vocal_paths) if vocal_paths else None, None)
-    vocal_keys = {str(Path(str(v["path"])).resolve()) for v in vocal_srcs}
-    in_song = [src for src in sources if str(Path(str(src["path"])).resolve()) in vocal_keys]
+    session_mix = isinstance(host_mix, list) and bool(host_mix)
+    if session_mix:
+        # the session's clips: each says where it plays, from where in its file, at what level, and whether it is vocal
+        sources = render_mod._normalize_host_sources(list(host_mix), None)
+        if not sources:
+            session_mix = False
+    if session_mix:
+        in_song = [src for src in sources if src.get("vocal")]
+        vocal_srcs = in_song
+        backing_srcs = [src for src in sources if not src.get("vocal")]
+        reference_note = ("Compared with your tracks at their faders, without their effects (plug-ins, sends and "
+                          "automation are not played in this check).")
+    else:
+        sources = render_mod._normalize_host_sources(list(host_audio_paths) if host_audio_paths else None,
+                                                     str(host_audio_path) if host_audio_path else None)
+        vocal_srcs = render_mod._normalize_host_sources(list(vocal_paths) if vocal_paths else None, None)
+        vocal_keys = {str(Path(str(v["path"])).resolve()) for v in vocal_srcs}
+        in_song = [src for src in sources if str(Path(str(src["path"])).resolve()) in vocal_keys]
+        backing_srcs = None
+        reference_note = ("Compared with your song's audio files at full level, without your faders or effects.")
 
     def _sum(srcs: list[dict[str, Any]]) -> Any:
         total = None
         for i in range(0, len(srcs), 12):                      # the renderer sums at most 12 sources per call
             part, _ = render_mod._load_and_sum_host_audio(     # its loudness is not used here: not measured
-                host_audio_paths=[{"path": str(x["path"]), "start_sec": x.get("start_sec", 0.0)} for x in srcs[i:i + 12]],
+                host_audio_paths=[dict(x, path=str(x["path"])) for x in srcs[i:i + 12]],
                 host_audio_path=None, sr=int(sr), target_len=n, with_lufs=False)
             if part is not None:
                 part = np.asarray(part, dtype=np.float64)[:n, :2]
@@ -1626,7 +1647,10 @@ def judge_remix_mix(
 
     # the vocal check splits the mix into vocal and backing, so only a vocal that is part of the song is used
     vox = _sum(in_song) if in_song and len(in_song) == len(vocal_srcs) else None
-    host = _sum([src for src in sources if vox is None or str(Path(str(src["path"])).resolve()) not in vocal_keys])
+    if backing_srcs is not None:
+        host = _sum(backing_srcs if vox is not None else sources)
+    else:
+        host = _sum([src for src in sources if vox is None or str(Path(str(src["path"])).resolve()) not in vocal_keys])
     if vox is not None:
         host += vox                                          # in place: one full-length float64 copy fewer
 
@@ -1732,6 +1756,8 @@ def judge_remix_mix(
         "fader_start_db": {str(st.get("role") or i): st["fader_start_db"] for i, st in enumerate(active)},
         "song_failed_checks": list(data.get("song_failed_checks") or []),
         "history": history,
+        "reference": "session_mix" if session_mix else "source_files",
+        "reference_note": reference_note,
     }
 
 
@@ -7432,6 +7458,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                     stems_list, render_mod=render_mod, host_audio_paths=host_audio_paths or None,
                     host_audio_path=host_audio_path,
                     vocal_paths=body.get("vocal_paths") if isinstance(body.get("vocal_paths"), list) else None,
+                    host_mix=body.get("host_mix") if isinstance(body.get("host_mix"), list) else None,
                     sr=sr, balance=body.get("companion_balance") or remix.get("companion_balance") or "tucked",
                     full_song=bool(body.get("full_song")))
             except Exception as exc:
