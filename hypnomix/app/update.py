@@ -648,9 +648,27 @@ if ($Ver -ne "-") {
   }
 }
 Start-Sleep -Seconds 1
-$p = Start-Process -FilePath $Setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$App`"" -Wait -PassThru
+$SetupLog = Join-Path ([IO.Path]::GetDirectoryName($Log)) "setup.log"
+$SetupArgs = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$App`"", "/LOG=`"$SetupLog`"")
+$p = Start-Process -FilePath $Setup -ArgumentList $SetupArgs -Wait -PassThru
 Write-Host "setup exit $($p.ExitCode)"
+if ($p.ExitCode -eq 5) {
+  # 5: the setup gave up, nearly always on a file HypnoMix still held while it was closing. Stop it, wait until nothing
+  # runs from the install folder (up to 20 s), and run the setup once more.
+  if (Test-Path "$App\launcher.pyw") {
+    Start-Process -Wait -WorkingDirectory $App -FilePath "$App\python\pythonw.exe" -ArgumentList "`"$App\launcher.pyw`"", "--stop", "--force"
+  }
+  $Root = [IO.Path]::GetFullPath($App).TrimEnd('\') + '\'
+  foreach ($i in 1..40) {
+    $busy = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) })
+    if ($busy.Count -eq 0) { break }
+    Start-Sleep -Milliseconds 500
+  }
+  $p = Start-Process -FilePath $Setup -ArgumentList $SetupArgs -Wait -PassThru
+  Write-Host "setup exit $($p.ExitCode) (second try)"
+}
 if ($p.ExitCode -ne 0) {
+  if (Test-Path -LiteralPath $SetupLog) { Get-Content -LiteralPath $SetupLog -Tail 25 | ForEach-Object { Write-Host "  setup: $_" } }
   Show-Problem "HypnoMix could not finish updating (setup exit $($p.ExitCode)). Run the installer again to finish: $Setup"
   Stop-Transcript | Out-Null
   exit 1

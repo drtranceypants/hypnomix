@@ -269,6 +269,20 @@ class WindowsUpdate(TU.Base):
         self.assertIn("$Setup", block)                      # and names the installer to run again
         self.assertIn("MessageBox", h)
 
+    def test_the_helper_tries_once_more_when_setup_gives_up_on_a_busy_file(self):
+        # CI (2026-12-19): the silent in-place update ended "setup exit 5" (setup gave up on a file the closing app
+        # still held). The helper stops the app, waits for nothing to run from the install folder, and tries once more;
+        # the setup's own log goes into the update log when it still fails.
+        h = UP.WIN_HELPER
+        first, retry, check = h.index("$p.ExitCode -eq 5"), h.index("(second try)"), h.index("$p.ExitCode -ne 0")
+        self.assertLess(first, retry)
+        self.assertLess(retry, check)
+        block = h[first:retry]
+        self.assertIn('"--stop", "--force"', block)
+        self.assertIn("ExecutablePath.StartsWith($Root", block)
+        self.assertIn('"/LOG=`"$SetupLog`""', h)
+        self.assertIn("Get-Content -LiteralPath $SetupLog -Tail 25", h[check:])
+
     def test_the_helper_compares_the_version_the_setup_states(self):
         h = UP.WIN_HELPER
         self.assertIn("VersionInfo.ProductVersion", h)
