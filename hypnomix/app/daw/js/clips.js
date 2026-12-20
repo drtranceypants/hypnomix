@@ -4566,7 +4566,10 @@
       sesAddTrkBtn, captureSceneBtn, addSceneBtn, stopAllBtn);
 
     /* a session with no tracks says how to add one, as the Arrangement does */
-    emptyHint = h('div.sg-empty', { role: 'status', hidden: true }, 'No tracks yet: add one with + Track (or ⌘T), or drop audio files in Arrange.');
+    emptyHint = h('div.sg-empty', { hidden: true },
+      h('span', { role: 'status' }, 'No tracks yet. '),
+      h('button.btn.hx-empty-add', { type: 'button', title: 'Add an audio track (⌘T)', onclick: () => HX.addTrack && HX.addTrack('audio') }, '+ Audio track'),
+      h('span', null, ' (⌘T), or drop audio files in Arrange.'));
     scrollBox = h('div.sg-scroll', null, emptyHint, grid);
     scrollBox.addEventListener('scroll', () => { if (mix) mix.scrollLeft = scrollBox.scrollLeft; }, { passive: true });
     if (root && root.addEventListener) root.addEventListener('wheel', (e) => {

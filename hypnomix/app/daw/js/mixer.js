@@ -1591,6 +1591,13 @@
       cur.el.classList.toggle('grp-child-first', !samePrev);
       cur.el.classList.toggle('grp-child-last', !sameNext);
     }
+    /* a session with no tracks says how to add one where their strips would be (the bar's + Track sits under More) */
+    if (!S.session.tracks.length) {
+      mxRow.append(h('div.mx-empty', null,
+        h('span', { role: 'status' }, 'No tracks yet. '),
+        h('button.btn.hx-empty-add', { type: 'button', title: 'Add an audio track (⌘T)', onclick: () => HX.addTrack && HX.addTrack('audio') }, '+ Audio track'),
+        h('span', null, ' (⌘T): its channel strip shows up here.')));
+    }
     if (getEmulator() !== 'gb') {
       mxRow.append(h('div.mx-gap'));
       S.session.returns.forEach((t, i) => {

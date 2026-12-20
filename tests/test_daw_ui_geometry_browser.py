@@ -802,11 +802,45 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 self.assertGreaterEqual(float(got["cols"][0].rstrip("px")), 100, f"scene column too narrow: {got['cols']}")
                 self.assertIsNotNone(got["hint"], "an empty Session should say how to add a track")
                 self.assertGreater(got["hint"]["h"], 10)
-                self.assertIn("+ Track", got["hint"]["text"])
-                page.evaluate("() => { HX.addTrack('audio'); }")
+                self.assertIn("+ Audio track", got["hint"]["text"])
+                page.click(".sg-empty .hx-empty-add")
                 page.wait_for_timeout(400)
                 gone = page.evaluate("() => { const h = document.querySelector('.sg-empty'); return !h || h.hidden; }")
                 self.assertTrue(gone, "the hint should go away once a track exists")
+            finally:
+                browser.close()
+
+    def test_mixer_with_no_tracks_offers_a_track_and_fit_keeps_strips_narrow(self) -> None:
+        """An empty session's Mixer showed only the two returns, which Fit stretched to about 500 px each, and nothing
+        said how to add a track (the bar's + Track sits under More). Now Fit stops at 220 px a strip, and a hint with
+        a + Audio track button sits where the track strips would be."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                page.evaluate("""() => {
+                    HX.S.session.tracks = HX.S.session.tracks.filter(t => t.isReturn || t.isMaster);
+                    HX.S.ui.trackId = null; HX.emit('session'); HX.emit('tracks'); HX.setView('mixer');
+                }""")
+                page.wait_for_timeout(500)
+                page.evaluate("() => HX.fitMixer && HX.fitMixer()")
+                page.wait_for_timeout(400)
+                got = page.evaluate("""() => {
+                    const widths = [...document.querySelectorAll('.view-mixer .strip:not(.master)')]
+                        .map(s => s.getBoundingClientRect().width).filter(w => w > 0);
+                    const b = document.querySelector('.view-mixer .mx-empty .hx-empty-add');
+                    const r = b ? b.getBoundingClientRect() : null;
+                    return { widths, btn: r && r.width > 0 ? [r.width, r.height] : null };
+                }""")
+                self.assertTrue(got["widths"], "the returns should still show")
+                self.assertLessEqual(max(got["widths"]), 221, f"Fit stretched the strips: {got['widths']}")
+                self.assertIsNotNone(got["btn"], "an empty Mixer should offer a + Audio track button")
+                self.assertGreaterEqual(min(got["btn"]), 16)
+                page.click(".view-mixer .mx-empty .hx-empty-add")
+                page.wait_for_timeout(500)
+                after = page.evaluate("() => [HX.S.session.tracks.length, !!document.querySelector('.view-mixer .mx-empty')]")
+                self.assertEqual(after, [1, False], "the button adds a track and the hint goes away")
             finally:
                 browser.close()
 

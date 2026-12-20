@@ -2853,6 +2853,9 @@ button { cursor: default; }
 /* Session view with no tracks: the same hint as the Arrangement's, above the (empty) grid */
 .sg-empty { padding: var(--s4) var(--s4) var(--s2); color: var(--tx2); font: 500 var(--fs-s)/1.4 var(--ui); }
 .sg-empty[hidden] { display: none; }
+/* the Mixer's version sits where the track strips would be */
+.view-mixer .mx-empty { flex: 0 0 200px; align-self: flex-start; padding: var(--s6) var(--s4); color: var(--tx2); font: 500 var(--fs-s)/1.6 var(--ui); }
+.sg-empty .hx-empty-add, .mx-empty .hx-empty-add { min-height: 24px; padding: 0 var(--s4); margin: 0 var(--s1); vertical-align: baseline; }
 .arr-headers { border-left: 1px solid var(--line); background: var(--bg1); }
 .arr-headers .th { content-visibility: auto; contain-intrinsic-size: auto 76px; }
 .playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--acc); pointer-events: none; will-change: transform; z-index: 3; box-shadow: 0 0 6px rgba(255,181,71,.35); }
@@ -3231,6 +3234,8 @@ button { cursor: default; }
 .view-mixer.mx-fit .mx-row,
 .view-mixer.mx-fit .mx-strips { width: 100%; min-width: 100%; max-width: 100%; }
 .view-mixer.mx-fit .strip { flex: 1 1 0px; min-width: 54px; }
+/* Fit never makes a channel wider than 220 px (the width Fit itself picks): with one or two tracks the strips used to stretch to 500 px of empty meter */
+.view-mixer.mx-fit .strip:not(.master) { max-width: 220px; }
 .view-mixer.mx-fit .strip.master { flex: 1.25 1 0px; min-width: 88px; max-width: 144px; }
 .view-mixer.fixed-w .mx-row,
 .view-mixer.fixed-w .mx-strips { min-width: 0; width: max-content; }
