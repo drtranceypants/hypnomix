@@ -159,8 +159,9 @@ INIT = """
     new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { window.__hxLong.push(e.duration); }); })
       .observe({ type: 'longtask', buffered: true });
   } catch (e) {}
-  const C = window.__hxCount = { raf: 0, listeners: 0, timers: new Set() };
   const raf = window.requestAnimationFrame.bind(window);
+  // rawRaf: the browser's own requestAnimationFrame, not counted, for measuring the display's frame rate
+  const C = window.__hxCount = { raf: 0, listeners: 0, timers: new Set(), rawRaf: raf };
   window.requestAnimationFrame = function (fn) { C.raf++; return raf(fn); };
   const global = (t) => t === window || t === document || t === document.body || t === document.documentElement;
   const add = EventTarget.prototype.addEventListener, rem = EventTarget.prototype.removeEventListener;
@@ -282,10 +283,17 @@ async (ms) => {
 # Over `ms`: frames the frame loop drew and animation frames the whole page asked for, each as a rate a second.
 FRAME_RATE_JS = """
 async (ms) => {
+  // display: the animation frames the browser really delivered in the same window (one uncounted chain of its own), so a
+  // slow machine's low frame rate is not mistaken for, or hide, a second frame loop
   const C = window.__hxCount, s0 = HX.frameLoop.stats(), r0 = C.raf, t0 = performance.now();
+  let shown = 0, on = true;
+  const tick = () => { if (on) { shown++; C.rawRaf(tick); } };
+  C.rawRaf(tick);
   await new Promise((r) => setTimeout(r, ms));
+  on = false;
   const s1 = HX.frameLoop.stats(), sec = (performance.now() - t0) / 1000;
   return { loop: Math.round((s1.frames - s0.frames) / sec * 10) / 10, raf: Math.round((C.raf - r0) / sec * 10) / 10,
+           display: Math.round(shown / sec * 10) / 10,
            wakes: s1.wakes - s0.wakes, sleeps: s1.sleeps - s0.sleeps, running: !!HX.frameLoop.running(), playing: !!HX.T.playing };
 }
 """
@@ -670,8 +678,15 @@ class BrowserChaosAndPerf(unittest.TestCase):
                     problems.append(f"{name}: the {view} view did not open: {got}")
                 page.wait_for_timeout(1200)                      # the view's opening animation and first drawing
                 rate = page.evaluate(FRAME_RATE_JS, 1500)
-                rates[view] = rate
                 busy = rate["raf"] > VIEW_IDLE_RAF_LIMIT or rate["loop"] > VIEW_IDLE_RAF_LIMIT
+                if busy and view not in KNOWN_IDLE_ANIMATION:
+                    # on a slow runner the opening animation can still be running: measure again after it has had time
+                    # to end. A view that keeps asking for frames while stopped asks again here and fails.
+                    page.wait_for_timeout(1500)
+                    first, rate = rate, page.evaluate(FRAME_RATE_JS, 1500)
+                    rate["first"] = first
+                    busy = rate["raf"] > VIEW_IDLE_RAF_LIMIT or rate["loop"] > VIEW_IDLE_RAF_LIMIT
+                rates[view] = rate
                 if view in KNOWN_IDLE_ANIMATION:
                     print(f"\n[wave6] {name} {view}: " + (f"still open, {rate['raf']} animation frames a second while stopped: {KNOWN_IDLE_ANIMATION[view]}"
                                                            if busy else f"idle at {rate['raf']} a second: fixed, remove it from KNOWN_IDLE_ANIMATION"))
@@ -712,9 +727,11 @@ class BrowserChaosAndPerf(unittest.TestCase):
                 page.wait_for_timeout(120)
             page.wait_for_function("() => HX.T.playing && HX.frameLoop.running()", timeout=5000)
             again = page.evaluate(FRAME_RATE_JS, 1500)
-            if not (PLAY_FRAMES_MIN <= again["loop"] <= play_max) or again["loop"] > 1.5 * max(play["loop"], PLAY_FRAMES_MIN):
-                problems.append(f"{name}: after five quick Stop/Play the frame loop draws {again['loop']} frames a second, {play['loop']} before"
-                                f" (a second loop was started?): {again}")
+            # one loop draws at most one frame for each frame the browser shows in the same second; a second loop started
+            # by Play draws two. (Judged against the same second, not the earlier one: on a slow runner the rate moves.)
+            if not (PLAY_FRAMES_MIN <= again["loop"] <= play_max) or again["loop"] > 1.5 * max(again["display"], PLAY_FRAMES_MIN):
+                problems.append(f"{name}: after five quick Stop/Play the frame loop draws {again['loop']} frames a second while the browser"
+                                f" shows {again['display']}, {play['loop']} before (a second loop was started?): {again}")
 
             # 5. Stop: back to 0 frames a second, it stays stopped, and nothing is left behind
             page.evaluate("HX.stop()")
