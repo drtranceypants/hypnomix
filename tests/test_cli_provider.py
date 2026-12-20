@@ -81,6 +81,23 @@ class TestCLIDetection(unittest.TestCase):
             self.assertEqual(Path(clis["gemini"]["path"]).name, "gemini.exe")
             self.assertFalse(clis["claude"]["available"])
 
+    def test_detect_nvm_node_bin_picks_newest(self):
+        if sys.platform == "win32":
+            return
+        with tempfile.TemporaryDirectory() as td:
+            home_dir = Path(td) / "home"
+            old_bin = home_dir / ".nvm" / "versions" / "node" / "v18.20.0" / "bin"
+            new_bin = home_dir / ".nvm" / "versions" / "node" / "v22.11.0" / "bin"
+            old_bin.mkdir(parents=True)
+            new_bin.mkdir(parents=True)
+            _make_shim(old_bin, "codex", "print('old')")
+            newest = _make_shim(new_bin, "codex", "print('new')")
+
+            resolved = CP.resolve_cli("codex", env={"PATH": "/usr/bin:/bin"}, home=home_dir, platform="darwin")
+            self.assertEqual(Path(resolved).resolve(), newest.resolve())
+            child = CP._child_env(resolved, env={"PATH": "/usr/bin:/bin"}, home=home_dir, platform="darwin")
+            self.assertIn(str(new_bin), child["PATH"].split(os.pathsep))
+
     def test_build_argv_uses_explicit_list(self):
         self.assertEqual(
             CP.build_argv("claude", "/bin/claude", "hello", "sys"),
@@ -88,7 +105,19 @@ class TestCLIDetection(unittest.TestCase):
         )
         self.assertEqual(
             CP.build_argv("codex", "/bin/codex", "hello", "sys"),
-            ["/bin/codex", "exec", "--skip-git-repo-check", "--", "sys\n\nhello"],
+            [
+                "/bin/codex",
+                "exec",
+                "--skip-git-repo-check",
+                "-c",
+                f"developer_instructions={CP._CODEX_TOOL_INSTRUCTIONS}",
+                "--",
+                "sys\n\nhello",
+            ],
+        )
+        self.assertEqual(
+            CP.build_argv("codex", "/bin/codex", "hello", ""),
+            ["/bin/codex", "exec", "--skip-git-repo-check", "--", "hello"],
         )
         self.assertEqual(
             CP.build_argv("gemini", "/bin/gemini", "hello", ""),

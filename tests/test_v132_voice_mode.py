@@ -99,11 +99,14 @@ function runScenario(mode) {
     V.speak('Turn **Lead Vocal** up `2 dB`.\n```json\n{"a":1}\n``` https://example.com');
     const started = V.start({
       onStart: (b) => events.push(['start', b]),
+      onStatus: (s) => events.push(['status', s]),
       onPartial: (t) => events.push(['partial', t]),
       onFinal: (t) => events.push(['final', t]),
       onEnd: () => events.push(['end']),
       onError: (e) => events.push(['error', e]),
     });
+    V._onNative({ type: 'status', text: 'Waiting for macOS permission' });
+    V._onNative({ type: 'ready' });
     V._onNative({ type: 'partial', text: 'turn the bass' });
     V._onNative({ type: 'final', text: 'turn the bass down 2 dB' });
     return { cap, started, posted, spoken, canceledTts, events, listeningAfter: V.isListening() };

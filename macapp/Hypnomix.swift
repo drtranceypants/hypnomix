@@ -119,6 +119,7 @@ final class NativeVoiceController {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var silenceTimer: Timer?
+    private var authHintTimer: Timer?
     private var latestText: String = ""
     private var active: Bool = false
     private var currentSessionId: Int = 0
@@ -139,10 +140,20 @@ final class NativeVoiceController {
         let sid = sessionId > 0 ? sessionId : (currentSessionId + 1)
         currentSessionId = sid
         let locale = Locale(identifier: lang.isEmpty ? Locale.current.identifier : lang)
+        authHintTimer?.invalidate()
+        authHintTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
+            guard let self = self, self.currentSessionId == sid, !self.active else { return }
+            self.emitEvent([
+                "type": "status",
+                "text": "Waiting for macOS permission — check behind this window or allow \(bundleBrand()) in \(privacyPanePath("Speech Recognition")).",
+            ], sessionId: sid)
+        }
         SFSpeechRecognizer.requestAuthorization { [weak self] status in
             DispatchQueue.main.async {
                 guard let self = self, self.currentSessionId == sid else { return }
                 guard status == .authorized else {
+                    self.authHintTimer?.invalidate()
+                    self.authHintTimer = nil
                     self.currentSessionId = 0
                     self.emitEvent(["type": "error", "error": "Speech Recognition permission was denied. Allow \(bundleBrand()) in \(privacyPanePath("Speech Recognition"))."], sessionId: sid)
                     return
@@ -150,6 +161,8 @@ final class NativeVoiceController {
                 AVCaptureDevice.requestAccess(for: .audio) { granted in
                     DispatchQueue.main.async {
                         guard self.currentSessionId == sid else { return }
+                        self.authHintTimer?.invalidate()
+                        self.authHintTimer = nil
                         guard granted else {
                             self.currentSessionId = 0
                             self.emitEvent(["type": "error", "error": "Microphone permission was denied. Allow \(bundleBrand()) in \(privacyPanePath("Microphone"))."], sessionId: sid)
@@ -201,6 +214,9 @@ final class NativeVoiceController {
         self.request = req
         self.latestText = ""
         self.active = true
+        self.authHintTimer?.invalidate()
+        self.authHintTimer = nil
+        self.emitEvent(["type": "ready"], sessionId: sessionId)
         self.resetSilenceTimer(seconds: 8.0, sessionId: sessionId)
         self.task = recognizer.recognitionTask(with: req) { [weak self] result, err in
             DispatchQueue.main.async {
@@ -248,6 +264,8 @@ final class NativeVoiceController {
         currentSessionId = 0
         silenceTimer?.invalidate()
         silenceTimer = nil
+        authHintTimer?.invalidate()
+        authHintTimer = nil
         request?.endAudio()
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)

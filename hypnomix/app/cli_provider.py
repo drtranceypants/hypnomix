@@ -136,7 +136,22 @@ def _extra_bin_dirs(home: Path | None = None, env: dict[str, str] | None = None,
             h / ".npm-global" / "bin",
             h / ".volta" / "bin",
             h / ".bun" / "bin",
+            h / ".fnm" / "aliases" / "default" / "bin",
+            h / ".asdf" / "shims",
+            h / ".local" / "share" / "mise" / "shims",
         ])
+        nvm_versions = h / ".nvm" / "versions" / "node"
+        try:
+            if nvm_versions.is_dir():
+                def _ver_key(p: Path) -> tuple[int, ...]:
+                    nums = [int(x) for x in re.findall(r"\d+", p.name)]
+                    return tuple(nums) if nums else (0,)
+                for ver_dir in sorted(nvm_versions.iterdir(), key=_ver_key, reverse=True):
+                    bin_dir = ver_dir / "bin"
+                    if bin_dir.is_dir():
+                        dirs.append(bin_dir)
+        except OSError:
+            pass
     return dirs
 
 
@@ -256,6 +271,17 @@ def _not_an_option(text: str) -> str:
     return " " + text if text.lstrip(" ").startswith("-") and not text.startswith(" ") else text
 
 
+_CODEX_TOOL_INSTRUCTIONS = (
+    "CRITICAL: When the prompt includes HypnoMix / HypnoDAW tool instructions using "
+    "hypnomix_tool fenced blocks, NEVER use your built-in exec, shell, or MCP search tools "
+    "to find HypnoMix tools. Instead, immediately output one or more fenced blocks in your "
+    'assistant reply using the exact format:\n```hypnomix_tool\n'
+    '{"name": "tool_name", "arguments": {}}\n```\n'
+    "HypnoMix intercepts those fenced blocks from your text response and executes the "
+    "DAW/session tools for you."
+)
+
+
 def build_argv(cli_id: str, executable: str, prompt: str, system_prompt: str = "") -> list[str]:
     """Build an explicit argv list (never a shell string) for the chosen CLI."""
     if cli_id == "claude":
@@ -268,7 +294,11 @@ def build_argv(cli_id: str, executable: str, prompt: str, system_prompt: str = "
         return argv
     if cli_id == "codex":
         full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
-        return [executable, "exec", "--skip-git-repo-check", "--", full]
+        argv = [executable, "exec", "--skip-git-repo-check"]
+        if system_prompt:
+            argv.extend(["-c", f"developer_instructions={_CODEX_TOOL_INSTRUCTIONS}"])
+        argv.extend(["--", full])
+        return argv
     if cli_id == "gemini":
         full = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
         return [executable, f"--prompt={full}"]      # one element: a leading "-" in the text cannot be read as a flag

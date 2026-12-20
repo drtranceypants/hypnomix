@@ -219,6 +219,9 @@
           setVoiceUi(true, 'Listening… speak now (click mic to send)');
           if (input) input.placeholder = 'Listening… speak now';
         },
+        onStatus: (msg) => {
+          if (voiceBarText) voiceBarText.textContent = msg || 'Listening… speak now (click mic to send)';
+        },
         onPartial: (txt) => {
           if (input) input.value = txt;
           if (voiceBarText) voiceBarText.textContent = 'Hearing: “' + txt + '”';

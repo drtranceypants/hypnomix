@@ -340,7 +340,13 @@
     if (!listening || activeBackend !== 'native-mac') return;
     if (ev.sessionId != null && (!activeSessionId || Number(ev.sessionId) !== activeSessionId)) return;
     const t = ev.type;
-    if (t === 'partial') {
+    if (t === 'ready') {
+      confirmed = true;
+      if (activeCb && activeCb.onStatus) activeCb.onStatus('');
+    } else if (t === 'status') {
+      const msg = String(ev.text || '').trim();
+      if (activeCb && activeCb.onStatus) activeCb.onStatus(msg);
+    } else if (t === 'partial') {
       const txt = String(ev.text || '').trim();
       confirmed = true;
       if (txt) latestText = txt;
