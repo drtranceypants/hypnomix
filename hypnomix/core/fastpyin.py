@@ -64,10 +64,20 @@ def yin_probs_all(np, util, scipy_stats, yin_frames, thresholds, boltzmann_param
     return yin_probs
 
 
+def localmin0(np, x):
+    """librosa.util.localmin(x, axis=0) in plain numpy, the same booleans: inside, x[i] < x[i-1] and x[i] <= x[i+1];
+    the first row False (librosa's stencil leaves it), the last x[-1] < x[-2]. No numba call: librosa's compiled
+    localmin, called on many small blocks, crashed the whole process once on a CI Mac (2.1.2 candidate)."""
+    out = np.zeros(x.shape, dtype=bool)
+    out[1:-1] = (x[1:-1] < x[:-2]) & (x[1:-1] <= x[2:])
+    out[-1] = x[-1] < x[-2]
+    return out
+
+
 def _block(np, util, scipy_stats, yin_frames, yin_probs, thresholds, boltzmann_parameter, beta_probs, no_trough_prob,
            share):
     # 2. every frame's troughs (librosa: util.localmin on the frame, then the first lag by hand)
-    is_trough = util.localmin(yin_frames, axis=0)
+    is_trough = localmin0(np, yin_frames)
     is_trough[0] = yin_frames[0] < yin_frames[1]
     frame_of, lag_of = np.nonzero(is_trough.T)              # frame by frame, lags ascending: librosa's order
     if not len(frame_of):

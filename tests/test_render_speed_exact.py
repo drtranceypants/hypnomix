@@ -9,6 +9,7 @@ delays once, not per block: the same numbers, compared here with the reverb as i
 seven voices on threads and adds them in voice order: the same as one after the other. The 4x oversampling of the
 limiter resamples the two channels side by side: the same numbers as scipy's stereo call.
 """
+from __future__ import annotations
 import math
 import time
 import unittest

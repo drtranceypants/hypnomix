@@ -42,6 +42,19 @@ class HpssIsLibrosas(unittest.TestCase):
             self.assertEqual(m.dtype, t.dtype, what)
             self.assertTrue(np.array_equal(m, t, equal_nan=True), f"{what}: not the same values")
 
+    def test_an_unknown_librosa_or_another_platform_gets_librosas_own_hpss(self):
+        from unittest import mock
+        import librosa
+        from hypnomix.ears import key
+        S = np.abs(librosa.stft(song(seconds=1.0)))
+        sentinel = (np.zeros(1), np.zeros(1))
+        with mock.patch.object(librosa.decompose, "hpss", return_value=sentinel) as theirs:
+            with mock.patch.object(key, "FAST_HPSS", False):
+                self.assertIs(key.hpss(S), sentinel)
+            with mock.patch.object(key, "FAST_HPSS", True), mock.patch.object(key, "_hpss_style_cache", [None]):
+                self.assertIs(key.hpss(S), sentinel)
+            self.assertEqual(theirs.call_count, 2)
+
     def test_spectrograms_of_every_kind_and_margin(self):
         import librosa
         from hypnomix.ears.key import hpss

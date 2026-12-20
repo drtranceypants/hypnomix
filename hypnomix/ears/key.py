@@ -16,7 +16,7 @@ Tested: 24/24 synthetic keys correct (relative major/minor pairs included); a sy
 mapped to the right bars. Real songs that move between closely related scales come out UNSURE with the one
 disputed note named (e.g. "F or F#?"): that is the question to ask the person before tuning.
 """
-import argparse, gzip, json, sys
+import argparse, gzip, json, platform, sys
 from hypnomix.core.gz import read_gz
 from hypnomix.core import args as A
 import xml.etree.ElementTree as ET
@@ -114,6 +114,25 @@ def _median31(S, axis, w=31):
     return out
 
 
+# The threaded HPSS is proven bit-identical to librosa's only on Apple-silicon Macs (CI checks it there). On a Windows
+# runner the median filters matched but the split differed in the last bits, so everywhere else hpss() is librosa's own.
+FAST_HPSS = sys.platform == "darwin" and platform.machine() == "arm64"
+# ...and only for a librosa whose hpss and softmask we follow step by step (sha1 of their source, as fastpyin checks).
+# 0.10.2 and 0.11 share one hpss; 1.0 makes the percussive mask 1 - the harmonic one when both margins are 1.
+_HPSS_STYLES = {"bf7785df0cd8693c14e640b565affb8b8a4e24d1": "0.10", "215b63326eb9aecbfaa7caffe1ecd0d3c31f7e14": "1.0"}
+_SOFTMASKS = {"a7f7dbe455a8468e8d5fc9e4aa1904b9d3908c28"}
+_hpss_style_cache = []
+
+
+def _hpss_style(librosa):
+    """'0.10' or '1.0' when the installed librosa's HPSS is one we follow exactly, otherwise None (use librosa's)."""
+    if not _hpss_style_cache:
+        from hypnomix.core.fastpyin import fingerprint
+        style = _HPSS_STYLES.get(fingerprint(librosa.decompose.hpss))
+        _hpss_style_cache.append(style if fingerprint(librosa.util.softmask) in _SOFTMASKS else None)
+    return _hpss_style_cache[0]
+
+
 def hpss(S, margin=1.0, kernel_size=31):
     """librosa.decompose.hpss(S, margin=margin, kernel_size=kernel_size) for a 2-D spectrogram (magnitude or complex),
     to the last bit: the same steps and the same librosa soft masks, with only the two median filters (most of the
@@ -130,10 +149,16 @@ def hpss(S, margin=1.0, kernel_size=31):
         return librosa.decompose.hpss(S0, margin=margin, kernel_size=kernel_size)
     if mh < 1 or mp < 1:
         return librosa.decompose.hpss(S0, margin=margin, kernel_size=kernel_size)    # librosa says why
+    style = _hpss_style(librosa) if FAST_HPSS else None
+    if style is None:
+        return librosa.decompose.hpss(S0, margin=margin, kernel_size=kernel_size)
     harm, perc = _median31(S, 1, kernel_size), _median31(S, 0, kernel_size)
     split = mh == 1 and mp == 1
     mask_h = librosa.util.softmask(harm, perc * mh, power=2.0, split_zeros=split)
-    mask_p = librosa.util.softmask(perc, harm * mp, power=2.0, split_zeros=split)
+    if style == "1.0" and split:
+        mask_p = 1.0 - mask_h
+    else:
+        mask_p = librosa.util.softmask(perc, harm * mp, power=2.0, split_zeros=split)
     return (S * mask_h) * phase, (S * mask_p) * phase
 
 

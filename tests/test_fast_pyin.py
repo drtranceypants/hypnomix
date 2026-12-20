@@ -126,6 +126,22 @@ class FastPyin(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertTrue(self._same(self.plain(*a), self.fast(*a)))
 
+    def test_numpy_localmin_is_librosas(self):
+        import librosa
+        import numpy as np
+        from hypnomix.core.fastpyin import localmin0
+        rng = np.random.default_rng(11)
+        for rows in (2, 3, 4, 17, 400):
+            for cols in (1, 5, 64):
+                for dtype in (np.float32, np.float64):
+                    x = rng.integers(0, 4, (rows, cols)).astype(dtype)          # many ties
+                    x[rng.random(x.shape) < 0.05] = np.nan
+                    x[rng.random(x.shape) < 0.05] = np.inf
+                    want = librosa.util.localmin(x, axis=0)
+                    self.assertTrue(np.array_equal(localmin0(np, x), want), (rows, cols, dtype))
+                    wide = rng.normal(size=(rows, cols * 3)).astype(dtype)[:, ::3]   # a strided view, as blocks are
+                    self.assertTrue(np.array_equal(localmin0(np, wide), librosa.util.localmin(wide, axis=0)))
+
     def test_anything_unusual_goes_to_librosa(self):
         calls = []
         self._use(lambda *a: calls.append(a) or self.plain(*a))
