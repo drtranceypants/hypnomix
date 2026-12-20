@@ -229,8 +229,7 @@ def _time_varying_lpf_stereo(
     n = stereo.shape[0]
     out = np.empty((n, 2), dtype=np.float64)
     nyq = 0.5 * sr
-    zi_l = np.zeros((1, 2), dtype=np.float64)
-    zi_r = np.zeros((1, 2), dtype=np.float64)
+    zi = np.zeros((1, 2, 2), dtype=np.float64)        # (section, state, channel): L and R in one call
 
     starts = range(0, n, block_size)
     fcs = []
@@ -241,9 +240,7 @@ def _time_varying_lpf_stereo(
     all_sos = _butter2_lowpass_sos(np.asarray(fcs, dtype=np.float64) / nyq)
     for i, start in enumerate(starts):
         end = min(n, start + block_size)
-        sos = all_sos[i:i + 1]
-        out[start:end, 0], zi_l = signal.sosfilt(sos, stereo[start:end, 0], zi=zi_l)
-        out[start:end, 1], zi_r = signal.sosfilt(sos, stereo[start:end, 1], zi=zi_r)
+        out[start:end], zi = signal.sosfilt(all_sos[i:i + 1], stereo[start:end], axis=0, zi=zi)
     return out
 
 
@@ -331,6 +328,17 @@ def _shimmer_plate_reverb(
     a_damp = np.array([1.0, -damp_a], dtype=np.float64)
     fb_gain = 0.78
 
+    # the two modulated taps' delays for the whole signal, once (each sample's value is the one a block would make)
+    t_all = np.arange(n, dtype=np.int64).astype(np.float64) / float(sr)
+    delay1_all = np.maximum(32.0, float(base_delays[1]) + 4.0 * mod_scale * np.sin(2.0 * math.pi * 0.43 * t_all))
+    delay3_all = np.maximum(32.0, float(base_delays[3]) + 5.0 * mod_scale * np.cos(2.0 * math.pi * 0.31 * t_all))
+    del t_all
+    full_block = np.arange(block, dtype=np.int64)
+    delay_rows = np.empty((4, block), dtype=np.float64)
+    delay_rows[0] = float(base_delays[0])
+    delay_rows[2] = float(base_delays[2])
+    line_rows = np.arange(4)[:, None]
+
     for start in range(0, n, block):
         end = min(n, start + block)
         blen = end - start
@@ -343,35 +351,26 @@ def _shimmer_plate_reverb(
             cut_idx += 1
 
         # Read 4 delayed blocks with continuous fractional linear interpolation on modulated taps 1 & 3
-        idx_i = np.arange(blen, dtype=np.int64)
+        idx_i = full_block[:blen]
         idx_f = idx_i.astype(np.float64)
-        t_vec = (start + idx_f) / float(sr)
-        mod1_vec = 4.0 * mod_scale * np.sin(2.0 * math.pi * 0.43 * t_vec)
-        mod3_vec = 5.0 * mod_scale * np.cos(2.0 * math.pi * 0.31 * t_vec)
-        delay_vecs = (
-            np.full(blen, float(base_delays[0]), dtype=np.float64),
-            np.maximum(32.0, float(base_delays[1]) + mod1_vec),
-            np.full(blen, float(base_delays[2]), dtype=np.float64),
-            np.maximum(32.0, float(base_delays[3]) + mod3_vec),
-        )
+        delay_rows[1, :blen] = delay1_all[start:end]
+        delay_rows[3, :blen] = delay3_all[start:end]
 
-        read_vecs = np.empty((4, blen), dtype=np.float64)
-        for ch in range(4):
-            fpos = (write_pos + idx_f - delay_vecs[ch]) % buf_len
-            f_floor = np.floor(fpos)
-            i0 = f_floor.astype(np.int64) % buf_len
-            i1 = (i0 + 1) % buf_len
-            frac = fpos - f_floor
-            read_vecs[ch] = (1.0 - frac) * lines[ch, i0] + frac * lines[ch, i1]
+        # (the four lines at once: the same arithmetic for every sample as line by line)
+        fpos = (write_pos + idx_f - delay_rows[:, :blen]) % buf_len
+        f_floor = np.floor(fpos)
+        i0 = f_floor.astype(np.int64) % buf_len
+        i1 = (i0 + 1) % buf_len
+        frac = fpos - f_floor
+        read_vecs = (1.0 - frac) * lines[line_rows, i0] + frac * lines[line_rows, i1]
 
         # Apply Hadamard feedback mixing + warm SR-scaled damping + feedback DC blocker
         mixed = H @ read_vecs
-        damped = np.empty_like(mixed)
-        for ch in range(4):
-            prev = lp_state[ch]
-            d_ch, _ = signal.lfilter(b_damp, a_damp, mixed[ch], zi=np.array([prev * damp_a]))
-            lp_state[ch] = float(d_ch[-1]) if blen > 0 else prev
-            damped[ch], dc_zi[ch] = signal.lfilter(dc_b, dc_a, d_ch, zi=dc_zi[ch])
+        # (the four lines in one call each: lfilter runs every row on its own, the same numbers as row by row)
+        d_all, _ = signal.lfilter(b_damp, a_damp, mixed, axis=-1, zi=(lp_state * damp_a)[:, None])
+        if blen > 0:
+            lp_state[:] = d_all[:, -1]
+        damped, dc_zi = signal.lfilter(dc_b, dc_a, d_all, axis=-1, zi=dc_zi)
 
         in_l = pre_in[start:end, 0]
         in_r = pre_in[start:end, 1]
