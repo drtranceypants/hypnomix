@@ -3,6 +3,11 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.1] - Unreleased
+
+### Fixed
+- **HypnoMix's own plug-ins now come inside the Windows installers too.** HypnoBass, HypnoBoard, HypnoHarmony, HypnoJam, HypnoMaster, HypnoChannel, HypnoVocal, HypnoBalance, The Hypnotizer, HypnoSampler, HypnoDrumGate and HypnoShimmer (CLAP and VST3) now build with Windows' own compiler and are checked by loading each one in a small test host. Setup offers them on Windows as it does on a Mac, and they are copied into your own `Programs\Common\CLAP` and `VST3` folders, so no admin password is needed. The Mac plug-ins are built from the same code as before.
+
 ## [2.1.0] - 2026-12-19
 
 Supersedes the unpublished `v2.0.9` draft (includes all `v2.0.9` vocal tuning/alignment, gentler plosives, loop-brace import, remix snapshots, and review-round upgrades plus the full `v2.1.0` integration).
