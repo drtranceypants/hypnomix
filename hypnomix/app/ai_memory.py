@@ -16,9 +16,10 @@ import re
 import threading
 import uuid
 
-MEMORY_SCHEMA_VERSION = 1
+MEMORY_SCHEMA_VERSION = 2
 MAX_GLOBAL_MEMORIES = 80
 MAX_PROJECT_MEMORIES = 30
+MAX_PROPOSALS = 20
 MAX_MEMORY_CHARS = 500
 MAX_MEMORY_PROMPT_CHARS = 3500
 MAX_ARCHIVED_CHATS = 120
@@ -102,12 +103,22 @@ def _atomic_write_private(path: Path, text: str) -> None:
             pass
 
 
+def _app_version() -> str:
+    try:
+        import hypnomix
+        return str(getattr(hypnomix, "__version__", "") or "")
+    except Exception:
+        return ""
+
+
 def _empty_memory() -> dict:
     return {
         "schema_version": MEMORY_SCHEMA_VERSION,
+        "app_version": _app_version(),
         "updated_at": _now_iso(),
         "global": [],
         "projects": {},
+        "proposals": [],
     }
 
 
@@ -121,12 +132,40 @@ def _clean_entry(raw: object) -> dict | None:
     if cat not in VALID_CATEGORIES:
         cat = "general"
     mid = str(raw.get("id") or "").strip() or ("mem_" + uuid.uuid4().hex[:8])
+    try:
+        sv = int(raw.get("schema_version") or MEMORY_SCHEMA_VERSION)
+    except (TypeError, ValueError):
+        sv = MEMORY_SCHEMA_VERSION
     return {
         "id": mid,
         "category": cat,
         "text": text[:MAX_MEMORY_CHARS],
         "source": "user" if raw.get("source") == "user" else "assistant",
+        "schema_version": sv,
+        "app_version": str(raw.get("app_version") or _app_version()),
         "updated_at": str(raw.get("updated_at") or _now_iso()),
+    }
+
+
+def _clean_proposal(raw: object) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    text = _scrub(str(raw.get("text") or "")).strip()
+    if not text:
+        return None
+    cat = str(raw.get("category") or "preference").strip().lower()
+    if cat not in VALID_CATEGORIES:
+        cat = "preference"
+    pid = str(raw.get("id") or "").strip() or ("prop_" + uuid.uuid4().hex[:8])
+    proj = str(raw.get("project") or "").strip()[:120]
+    reason = _scrub(str(raw.get("reason") or "")).strip()[:240]
+    return {
+        "id": pid,
+        "category": "project" if proj else cat,
+        "project": proj,
+        "text": text[:MAX_MEMORY_CHARS],
+        "reason": reason,
+        "created_at": str(raw.get("created_at") or _now_iso()),
     }
 
 
@@ -155,6 +194,9 @@ def load_memory(home: Path | None = None) -> dict:
             cleaned = [e for e in (_clean_entry(x) for x in v) if e is not None][:MAX_PROJECT_MEMORIES]
             if cleaned:
                 out["projects"][key] = cleaned
+    props = raw.get("proposals")
+    if isinstance(props, list):
+        out["proposals"] = [p for p in (_clean_proposal(x) for x in props) if p is not None][:MAX_PROPOSALS]
     return out
 
 
@@ -178,13 +220,22 @@ def _render_memory_md(mem: dict) -> str:
             lines.append(f"### {proj}")
             for e in items:
                 lines.append(f"- {e['text']}")
+    if mem.get("proposals"):
+        lines.append("")
+        lines.append("## Pending Learning Proposals (Awaiting Approval)")
+        for pr in mem["proposals"]:
+            scope = f"project: {pr['project']}" if pr.get("project") else pr.get("category", "preference")
+            reason = f" — {pr['reason']}" if pr.get("reason") else ""
+            lines.append(f"- [{scope}] {pr['text']}{reason} (`{pr['id']}`)")
     lines.append("")
     return "\n".join(lines)
 
 
 def save_memory(mem: dict, home: Path | None = None) -> dict:
     mem["schema_version"] = MEMORY_SCHEMA_VERSION
+    mem["app_version"] = _app_version()
     mem["updated_at"] = _now_iso()
+    mem.setdefault("proposals", [])
     _atomic_write_private(memory_json_path(home), json.dumps(mem, indent=2, ensure_ascii=False))
     try:
         _atomic_write_private(memory_md_path(home), _render_memory_md(mem))
@@ -219,6 +270,8 @@ def remember(
             existing["text"] = clean_text
             existing["category"] = "project" if proj else cat
             existing["source"] = "user" if source == "user" else "assistant"
+            existing["schema_version"] = MEMORY_SCHEMA_VERSION
+            existing["app_version"] = _app_version()
             existing["updated_at"] = _now_iso()
             entry = existing
         else:
@@ -227,6 +280,8 @@ def remember(
                 "category": "project" if proj else cat,
                 "text": clean_text,
                 "source": "user" if source == "user" else "assistant",
+                "schema_version": MEMORY_SCHEMA_VERSION,
+                "app_version": _app_version(),
                 "updated_at": _now_iso(),
             }
             bucket.append(entry)
@@ -274,6 +329,101 @@ def forget(query_or_id: str, project: str = "", home: Path | None = None) -> int
 def clear_memory(home: Path | None = None) -> None:
     with _MEM_LOCK:
         save_memory(_empty_memory(), home)
+
+
+def propose_learning(
+    text: str,
+    category: str = "preference",
+    project: str = "",
+    reason: str = "",
+    home: Path | None = None,
+) -> dict:
+    """Queue an opt-in /learn preference or workflow suggestion for the producer to approve."""
+    clean_text = _scrub(str(text or "")).strip()[:MAX_MEMORY_CHARS]
+    if not clean_text:
+        raise ValueError("proposal text cannot be empty")
+    cat = str(category or "preference").strip().lower()
+    if cat not in VALID_CATEGORIES:
+        cat = "preference"
+    proj = str(project or "").strip()[:120]
+    clean_reason = _scrub(str(reason or "")).strip()[:240]
+    norm = re.sub(r"\s+", " ", clean_text.lower())
+
+    with _MEM_LOCK:
+        mem = load_memory(home)
+        props = mem.setdefault("proposals", [])
+        existing = next(
+            (p for p in props if re.sub(r"\s+", " ", p["text"].lower()) == norm and p.get("project", "") == proj),
+            None,
+        )
+        if existing is not None:
+            existing["text"] = clean_text
+            existing["category"] = "project" if proj else cat
+            if clean_reason:
+                existing["reason"] = clean_reason
+            prop = existing
+        else:
+            prop = {
+                "id": "prop_" + uuid.uuid4().hex[:8],
+                "category": "project" if proj else cat,
+                "project": proj,
+                "text": clean_text,
+                "reason": clean_reason,
+                "created_at": _now_iso(),
+            }
+            props.append(prop)
+            if len(props) > MAX_PROPOSALS:
+                del props[:-MAX_PROPOSALS]
+        save_memory(mem, home)
+    return prop
+
+
+def list_proposals(home: Path | None = None) -> list[dict]:
+    return list(load_memory(home).get("proposals") or [])
+
+
+def approve_learning(proposal_id: str, home: Path | None = None) -> dict | None:
+    """Promote a pending /learn proposal into persistent global or project memory."""
+    pid = str(proposal_id or "").strip().lower()
+    if not pid:
+        return None
+    target = None
+    with _MEM_LOCK:
+        mem = load_memory(home)
+        props = mem.get("proposals") or []
+        kept = []
+        for p in props:
+            if target is None and p.get("id", "").lower() == pid:
+                target = p
+            else:
+                kept.append(p)
+        if target is None:
+            return None
+        mem["proposals"] = kept
+        save_memory(mem, home)
+    return remember(
+        target["text"],
+        category=target.get("category", "preference"),
+        project=target.get("project", ""),
+        source="user",
+        home=home,
+    )
+
+
+def dismiss_learning(proposal_id: str, home: Path | None = None) -> bool:
+    """Remove a pending /learn proposal without saving it to memory."""
+    pid = str(proposal_id or "").strip().lower()
+    if not pid:
+        return False
+    with _MEM_LOCK:
+        mem = load_memory(home)
+        props = mem.get("proposals") or []
+        kept = [p for p in props if p.get("id", "").lower() != pid]
+        if len(kept) == len(props):
+            return False
+        mem["proposals"] = kept
+        save_memory(mem, home)
+    return True
 
 
 def _summarize_taste_files(home: Path) -> list[str]:
@@ -376,6 +526,12 @@ def memory_prompt_block(project_name: str = "", home: Path | None = None) -> str
         parts.append("Saved HypnoMix taste/profile files:")
         for line in taste_lines:
             parts.append(f"- {line}")
+
+    if mem.get("proposals"):
+        parts.append(f"Pending /learn proposals awaiting user approval ({len(mem['proposals'])}):")
+        for pr in mem["proposals"][-5:]:
+            scope = f"project:{pr['project']}" if pr.get("project") else pr.get("category", "preference")
+            parts.append(f"- [{scope}] {pr['text']} (id={pr['id']})")
 
     block = "\n".join(parts)
     if len(block) > MAX_MEMORY_PROMPT_CHARS:
@@ -561,28 +717,32 @@ def _asset_roots() -> list[Path]:
     return roots
 
 
-def _parse_skill_meta(path: Path) -> tuple[str, str]:
-    """Extract (name, short_description) from a SKILL.md or agent .md file."""
+def _parse_skill_meta(path: Path) -> tuple[str, str, bool]:
+    """Extract (name, short_description, auto_invoke) from a SKILL.md or agent .md file."""
     text = path.read_text(encoding="utf-8", errors="replace")
     name = path.parent.name if path.name.upper() == "SKILL.MD" else path.stem
     desc = ""
+    auto_invoke = True
     if text.startswith("---"):
         parts = text.split("---", 2)
         if len(parts) >= 3:
             fm = parts[1]
             m_name = re.search(r"^name:\s*(.+)$", fm, re.MULTILINE)
             m_desc = re.search(r"^description:\s*(.+)$", fm, re.MULTILINE)
+            m_dmi = re.search(r"^disable-model-invocation:\s*(true|yes|1)\s*$", fm, re.MULTILINE | re.IGNORECASE)
             if m_name:
                 name = m_name.group(1).strip().strip("\"'")
             if m_desc:
                 desc = m_desc.group(1).strip().strip("\"'")
+            if m_dmi:
+                auto_invoke = False
     if not desc:
         for line in text.splitlines():
             s = line.strip()
             if s and not s.startswith("#") and not s.startswith("---"):
                 desc = s
                 break
-    return name, desc[:180]
+    return name, desc[:180], auto_invoke
 
 
 def list_skills() -> list[dict]:
@@ -594,15 +754,29 @@ def list_skills() -> list[dict]:
             for p in sorted(sdir.glob("*/SKILL.md")):
                 key = p.parent.name
                 if key not in seen:
-                    name, desc = _parse_skill_meta(p)
-                    seen[key] = {"name": name or key, "slug": key, "kind": "skill", "description": desc, "path": str(p)}
+                    name, desc, auto_invoke = _parse_skill_meta(p)
+                    seen[key] = {
+                        "name": name or key,
+                        "slug": key,
+                        "kind": "skill",
+                        "description": desc,
+                        "auto_invoke": auto_invoke,
+                        "path": str(p),
+                    }
         adir = root / "agents"
         if adir.is_dir():
             for p in sorted(adir.glob("*.md")):
                 key = p.stem
                 if key not in seen:
-                    name, desc = _parse_skill_meta(p)
-                    seen[key] = {"name": name or key, "slug": key, "kind": "agent", "description": desc, "path": str(p)}
+                    name, desc, auto_invoke = _parse_skill_meta(p)
+                    seen[key] = {
+                        "name": name or key,
+                        "slug": key,
+                        "kind": "agent",
+                        "description": desc,
+                        "auto_invoke": auto_invoke,
+                        "path": str(p),
+                    }
     return list(seen.values())
 
 
@@ -638,7 +812,7 @@ def list_guides() -> list[dict]:
             if fname in curated_desc or p.parent.name == "guides":
                 desc = curated_desc.get(fname, "")
                 if not desc:
-                    _, desc = _parse_skill_meta(p)
+                    _, desc, _ = _parse_skill_meta(p)
                 seen[fname] = {"name": fname, "description": desc, "path": str(p)}
     # Order curated docs first, then remaining guides alphabetically
     ordered = [seen[k] for k, _ in CURATED_DOCS if k in seen]
@@ -669,15 +843,28 @@ def read_guide(name: str, offset: int = 0) -> str:
     return chunk
 
 
-def skills_and_guides_prompt_index() -> str:
-    """Compact static catalog of bundled skills & .md guides for system_prompt()."""
+def skills_and_guides_prompt_index(include_on_demand: bool = False) -> str:
+    """Compact static catalog of bundled skills & .md guides for system_prompt().
+
+    Skills with `disable-model-invocation: true` stay out of the default prompt index
+    to keep the system prompt lean, while remaining readable via knowledge(action='read_skill').
+    """
     skills = list_skills()
     guides = list_guides()
+    auto_skills = [s for s in skills if s.get("auto_invoke", True)]
+    on_demand = [s for s in skills if not s.get("auto_invoke", True)]
     lines = ["Preloaded skills & guides (load any full workflow with knowledge(action='read_skill'|'read_guide', name=...)):"]
-    if skills:
+    if auto_skills:
         lines.append("Skills:")
-        for s in skills:
+        for s in auto_skills:
             lines.append(f"- {s['slug']}: {s['description']}")
+    if on_demand:
+        if include_on_demand:
+            lines.append("On-demand specialist playbooks:")
+            for s in on_demand:
+                lines.append(f"- {s['slug']}: {s['description']}")
+        else:
+            lines.append("On-demand playbooks (load with read_skill): " + ", ".join(s["slug"] for s in on_demand))
     if guides:
         top = guides[:14]
         lines.append("Docs & Guides: " + ", ".join(g["name"] for g in top))

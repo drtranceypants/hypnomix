@@ -739,9 +739,9 @@ TOOLS = [
          params={"action": ("string", "Action name"),
                  "params": ("string", "JSON params or '{}'")}),
     dict(name="memory",
-         description="Cross-session memory & past chat recall (remember|forget|list|recall_chats).",
-         params={"action": ("string", "remember|forget|list|recall_chats"),
-                 "arg": ("string", "Text or JSON {text,category,project}")}),
+         description="Cross-session memory, /learn proposals & chat recall (remember|forget|list|recall_chats|propose|approve_proposal|dismiss_proposal|proposals).",
+         params={"action": ("string", "remember|forget|list|recall_chats|propose|approve_proposal|dismiss_proposal|proposals"),
+                 "arg": ("string", "Text or JSON {text,category,project,reason,id}")}),
     dict(name="knowledge",
          description="Load preloaded HypnoDAW skills (SKILL.md) or guides (*.md).",
          params={"action": ("string", "read_skill|read_guide|list"),
@@ -1729,7 +1729,25 @@ def _tool(name, inp):
                 if not hits:
                     return "No matching past chats found."
                 return data(json.dumps(hits, ensure_ascii=False))
-            return f"unknown memory action {act!r} (use remember, forget, list, or recall_chats)"
+            if act == "propose":
+                reason_val = str(parsed.get("reason") or inp.get("reason") or "")
+                prop = AM.propose_learning(text_val, category=cat_val, project=proj_val, reason=reason_val)
+                scope = f"project '{proj_val.strip()}'" if proj_val.strip() else "all sessions"
+                return f"Proposed learning ({prop['id']}, {scope}): {prop['text']} — ask the user to approve before saving."
+            if act == "approve_proposal":
+                pid_val = str(parsed.get("id") or text_val or "")
+                entry = AM.approve_learning(pid_val)
+                if entry is None:
+                    return f"No pending proposal found with id {pid_val!r}."
+                return f"Approved and saved ({entry['id']}): {entry['text']}"
+            if act == "dismiss_proposal":
+                pid_val = str(parsed.get("id") or text_val or "")
+                ok = AM.dismiss_learning(pid_val)
+                return f"Dismissed proposal {pid_val}." if ok else f"No pending proposal found with id {pid_val!r}."
+            if act == "proposals":
+                return data(json.dumps(AM.list_proposals(), ensure_ascii=False))
+            return ("unknown memory action "
+                    f"{act!r} (use remember, forget, list, recall_chats, propose, approve_proposal, dismiss_proposal, or proposals)")
         if name == "knowledge":
             from hypnomix.app import ai_memory as AM
             act = str(inp.get("action") or "").strip().lower()
@@ -1744,7 +1762,7 @@ def _tool(name, inp):
             if act == "read_guide":
                 return AM.read_guide(nm, offset=off)
             if act == "list":
-                return AM.skills_and_guides_prompt_index()
+                return AM.skills_and_guides_prompt_index(include_on_demand=(nm.lower() == "all"))
             return f"unknown knowledge action {act!r} (use read_skill, read_guide, or list)"
         return f"unknown tool {name}"
     except (KeyError, ValueError, OSError) as e:
@@ -1850,6 +1868,11 @@ def measure_mix_tool(inp):
     out["notes"] = ["figures of this stretch only, not the whole song",
                     "the bounce starts cold: reverb and delay tails from before the start are not in it",
                     "limiter gain reduction is not measured"]
+    soloed = _soloed_track_names()
+    if soloed:
+        solo_msg = "tracks currently soloed (" + ", ".join(soloed[:6]) + "): bounce does not reflect the full mix"
+        out["soloWarning"] = solo_msg
+        out["notes"].append(solo_msg)
     for k in ("asIs", "withChanges"):
         if (out.get(k) or {}).get("clips"):
             out["notes"].append(f"{k} is over 0 dBTP: a 16- or 24-bit export or an MP3 of it will clip")
@@ -2219,6 +2242,74 @@ def _skills_index_note():
         return ""
 
 
+MAX_SESSION_MAP_CHARS = 1200
+
+
+def _soloed_track_names():
+    """Return names of any currently soloed tracks in the live DAW session (fast read-only check)."""
+    try:
+        from hypnomix.app import daw as DW
+        if not (getattr(DW, "ENGINE", None) and DW.ENGINE.alive()):
+            return []
+        tl = (_engine_read("tracks_list", {}) or {}).get("tracks") or []
+        return [str(t.get("name") or t.get("id") or "track") for t in tl if isinstance(t, dict) and t.get("solo")]
+    except Exception:
+        return []
+
+
+def _session_map_dynamic_note():
+    """Compact live DAW session map placed in the dynamic prompt tail (preserves static prefix caching)."""
+    if not CHAT.get("daw_tools"):
+        return ""
+    try:
+        from hypnomix.app import daw as DW
+        if not (getattr(DW, "ENGINE", None) and DW.ENGINE.alive()):
+            return ""
+        info = _engine_read("session_get_info", {}) or {}
+        tl = (_engine_read("tracks_list", {}) or {}).get("tracks") or []
+        if not info and not tl:
+            return ""
+        name = str(info.get("sessionName") or info.get("name") or "Untitled").strip()[:120]
+        bpm = info.get("tempoBpm")
+        sr = info.get("sampleRate")
+        tr = info.get("transport")
+        hdr = [f"Session: {name}"]
+        if bpm is not None:
+            hdr.append(f"BPM: {bpm}")
+        if sr is not None:
+            hdr.append(f"Rate: {sr} Hz")
+        if tr:
+            hdr.append(f"Transport: {tr}")
+        hdr.append(f"Tracks: {len(tl)}")
+        lines = ["--- LIVE SESSION MAP (DYNAMIC) ---", " | ".join(hdr)]
+        soloed = [str(t.get("name") or t.get("id")) for t in tl if isinstance(t, dict) and t.get("solo")]
+        if soloed:
+            lines.append("SOLO ALERT: soloed tracks active (" + ", ".join(soloed[:6]) + ") — check before bouncing.")
+        if tl:
+            items = []
+            for t in tl[:24]:
+                if not isinstance(t, dict):
+                    continue
+                tid = str(t.get("id") or "")
+                tname = str(t.get("name") or "").strip()[:32]
+                flags = []
+                if t.get("mute"):
+                    flags.append("M")
+                if t.get("solo"):
+                    flags.append("S")
+                fl = f"[{'/'.join(flags)}]" if flags else ""
+                items.append(f"{tid}:{tname}{fl}")
+            if len(tl) > 24:
+                items.append(f"+{len(tl) - 24} more")
+            lines.append("Track map: " + ", ".join(items))
+        block = "\n".join(lines)
+        if len(block) > MAX_SESSION_MAP_CHARS:
+            block = block[: MAX_SESSION_MAP_CHARS - 16].rstrip() + "\n[map truncated]"
+        return "\n\n" + block
+    except Exception:
+        return ""
+
+
 def _memory_dynamic_note():
     try:
         from hypnomix.app import ai_memory as AM
@@ -2227,7 +2318,8 @@ def _memory_dynamic_note():
         return ""
 
 
-def system_prompt():
+def static_system_prompt():
+    """Stable static system instructions (cached as Block 1 in Anthropic turns)."""
     guide = ""
     for f in (Path(__file__).resolve().parents[2] / "AGENTS.md",          # a git checkout
               Path(__file__).with_name("wiki") / "docs" / "AGENTS.md"):    # installed (pip, the installers)
@@ -2269,8 +2361,25 @@ def system_prompt():
             f"Always run a scan with --out {_scan_root()}/<Song>: only scans in that folder show in the app and in "
             "list_songs / read_review, and a scan written there runs without a click. "
             + _studio_guide_note() + _teacher_note() + _daw_note() + _skills_index_note() +
-            "\n\nReference (written for terminal agents; here, use the tools instead of a shell):\n\n" + guide +
-            _memory_dynamic_note())
+            "\n\nReference (written for terminal agents; here, use the tools instead of a shell):\n\n" + guide)
+
+
+def dynamic_system_prompt():
+    """Per-turn dynamic context tail (live session map + user memory/taste), kept separate from the cached static prefix."""
+    return _session_map_dynamic_note() + _memory_dynamic_note()
+
+
+def anthropic_system_blocks():
+    """Return 2-block Anthropic system payload: cached static prefix + uncached dynamic tail."""
+    blocks = [{"type": "text", "text": static_system_prompt(), "cache_control": CACHE}]
+    dyn = dynamic_system_prompt().strip()
+    if dyn:
+        blocks.append({"type": "text", "text": dyn})
+    return blocks
+
+
+def system_prompt():
+    return static_system_prompt() + dynamic_system_prompt()
 
 
 def _scan_root():
@@ -2730,7 +2839,7 @@ def _anthropic_turn(model, key):
     import anthropic
     client = anthropic.Anthropic(api_key=key, max_retries=3)
     tools = anthropic_tools(_load_daw_tools())
-    system = [{"type": "text", "text": system_prompt(), "cache_control": CACHE}]
+    system = anthropic_system_blocks()
     repeats = Repeats()
     for _ in range(MAX_STEPS):
         if CHAT["stop"] or not budget_ok("anthropic"):
@@ -3727,6 +3836,22 @@ def handle_post(path, body):
             if act == "forget":
                 n = AM.forget(body.get("id") or body.get("query") or "", project=body.get("project", ""))
                 return 200, {"ok": True, "removed": n, "memory": AM.load_memory()}
+            if act == "propose":
+                prop = AM.propose_learning(
+                    body.get("text", ""),
+                    category=body.get("category", "preference"),
+                    project=body.get("project", ""),
+                    reason=body.get("reason", ""),
+                )
+                return 200, {"ok": True, "proposal": prop, "memory": AM.load_memory()}
+            if act == "approve_proposal":
+                entry = AM.approve_learning(body.get("id", ""))
+                if entry is None:
+                    return 404, {"error": "proposal not found"}
+                return 200, {"ok": True, "entry": entry, "memory": AM.load_memory()}
+            if act == "dismiss_proposal":
+                ok = AM.dismiss_learning(body.get("id", ""))
+                return 200, {"ok": ok, "memory": AM.load_memory()}
             if act == "clear":
                 AM.clear_memory()
                 return 200, {"ok": True, "memory": AM.load_memory()}

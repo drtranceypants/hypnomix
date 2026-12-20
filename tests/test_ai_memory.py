@@ -174,6 +174,120 @@ class TestAIMemoryAndSkills(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("chats", body)
 
+    def test_two_block_prompt_caching_and_live_session_map(self):
+        # Block 1 (static) must remain byte-for-byte identical when dynamic memory changes
+        blocks_before = CH.anthropic_system_blocks()
+        self.assertEqual(len(blocks_before), 2)
+        self.assertEqual(blocks_before[0].get("cache_control"), CH.CACHE)
+        self.assertNotIn("cache_control", blocks_before[1])
+
+        AM.remember("Prefer -10 LUFS club masters with crisp snare", category="taste", home=self.home)
+        blocks_after = CH.anthropic_system_blocks()
+        self.assertEqual(blocks_before[0]["text"], blocks_after[0]["text"])
+        self.assertIn("-10 LUFS club masters", blocks_after[1]["text"])
+
+        # Live Session Map appears in dynamic tail with SOLO ALERT when engine is alive
+        from hypnomix.app import daw as DW
+
+        class _FakeEngine:
+            def alive(self):
+                return True
+
+        old_engine = getattr(DW, "ENGINE", None)
+        old_read = CH._engine_read
+        old_daw_tools = CH.CHAT.get("daw_tools")
+        try:
+            DW.ENGINE = _FakeEngine()
+            CH.CHAT["daw_tools"] = {"daw_tracks_list": {"engine": "tracks_list"}}
+
+            def _fake_read(tool_name, args):
+                if tool_name == "session_get_info":
+                    return {"sessionName": "Night Drive", "tempoBpm": 124, "sampleRate": 48000, "transport": "stopped"}
+                if tool_name == "tracks_list":
+                    return {"tracks": [
+                        {"id": "101", "name": "Lead Vocal", "type": "audio", "mute": False, "solo": True},
+                        {"id": "102", "name": "Bass", "type": "audio", "mute": False, "solo": False},
+                    ]}
+                return {}
+
+            CH._engine_read = _fake_read
+            daw_blocks_1 = CH.anthropic_system_blocks()
+            dyn = CH.dynamic_system_prompt()
+            self.assertIn("--- LIVE SESSION MAP (DYNAMIC) ---", dyn)
+            self.assertIn("Night Drive", dyn)
+            self.assertIn("BPM: 124", dyn)
+            self.assertIn("SOLO ALERT: soloed tracks active (Lead Vocal)", dyn)
+            self.assertIn("101:Lead Vocal[S]", dyn)
+            self.assertEqual(CH._soloed_track_names(), ["Lead Vocal"])
+
+            # Mutating live session state (BPM/solo) updates Block 2 without busting Block 1's cache
+            def _fake_read_2(tool_name, args):
+                if tool_name == "session_get_info":
+                    return {"sessionName": "Night Drive", "tempoBpm": 128, "sampleRate": 48000, "transport": "stopped"}
+                if tool_name == "tracks_list":
+                    return {"tracks": [
+                        {"id": "101", "name": "Lead Vocal", "type": "audio", "mute": False, "solo": False},
+                        {"id": "102", "name": "Bass", "type": "audio", "mute": False, "solo": False},
+                    ]}
+                return {}
+
+            CH._engine_read = _fake_read_2
+            daw_blocks_2 = CH.anthropic_system_blocks()
+            self.assertEqual(daw_blocks_1[0]["text"], daw_blocks_2[0]["text"])
+            self.assertIn("BPM: 128", daw_blocks_2[1]["text"])
+            self.assertNotIn("SOLO ALERT", daw_blocks_2[1]["text"])
+        finally:
+            DW.ENGINE = old_engine
+            CH._engine_read = old_read
+            CH.CHAT["daw_tools"] = old_daw_tools
+
+    def test_on_demand_playbooks_and_opt_in_learn_proposals(self):
+        # remix-production has disable-model-invocation: true -> compact slug list by default, full desc on 'all'
+        skills = {s["slug"]: s for s in AM.list_skills()}
+        self.assertIn("remix-production", skills)
+        self.assertFalse(skills["remix-production"]["auto_invoke"])
+
+        compact_idx = AM.skills_and_guides_prompt_index(include_on_demand=False)
+        self.assertIn("On-demand playbooks (load with read_skill):", compact_idx)
+        self.assertIn("remix-production", compact_idx)
+        full_idx = CH.tool("knowledge", {"action": "list", "name": "all"})
+        self.assertIn("On-demand specialist playbooks:", full_idx)
+        self.assertIn("Non-destructive remixing", full_idx)
+        playbook_txt = CH.tool("knowledge", {"action": "read_skill", "name": "remix-production"})
+        self.assertIn("Pre-Flight Check Before Full Bounce", playbook_txt)
+
+        # Opt-in /learn proposal lifecycle via tool & HTTP API + schema_version stamp
+        res = CH.tool("memory", {
+            "action": "propose",
+            "arg": json.dumps({
+                "text": "Always de-ess vocals gently before plate reverb",
+                "category": "workflow",
+                "reason": "Repeated user correction",
+            }),
+        })
+        self.assertIn("Proposed learning", res)
+        props = AM.list_proposals(home=self.home)
+        self.assertEqual(len(props), 1)
+        pid = props[0]["id"]
+        self.assertIn("Pending /learn proposals", AM.memory_prompt_block(home=self.home))
+
+        # Approve via HTTP promotes into global memory with schema_version stamp
+        code, body = CH.handle_post("/api/chat/memory", {"action": "approve_proposal", "id": pid})
+        self.assertEqual(code, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["entry"]["schema_version"], AM.MEMORY_SCHEMA_VERSION)
+        self.assertEqual(len(AM.list_proposals(home=self.home)), 0)
+        self.assertTrue(any("de-ess vocals gently" in m["text"] for m in AM.load_memory(self.home)["global"]))
+
+        # Propose + dismiss removes without saving
+        code, body = CH.handle_post("/api/chat/memory", {"action": "propose", "text": "Temp idea", "category": "taste"})
+        self.assertEqual(code, 200)
+        pid2 = body["proposal"]["id"]
+        code, body = CH.handle_post("/api/chat/memory", {"action": "dismiss_proposal", "id": pid2})
+        self.assertEqual(code, 200)
+        self.assertTrue(body["ok"])
+        self.assertFalse(any("Temp idea" in m["text"] for m in AM.load_memory(self.home)["global"]))
+
 
 if __name__ == "__main__":
     unittest.main()
