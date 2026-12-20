@@ -410,6 +410,21 @@ class TestAIMemoryBugs(unittest.TestCase):
         self.assertIn("Global taste number 24", block)            # the newest global note is kept
         self.assertIn("older notes not shown", block)
 
+    def test_long_project_notes_never_push_out_the_proposals(self):
+        for i in range(8):
+            AM.remember(f"Project note {i}: " + "keep the vocal dry and close in the verses " * 10,
+                        project="Night Drive", home=self.home)
+        for i in range(3):
+            AM.remember(f"Global taste {i}: warm tape on the bus", home=self.home)
+        prop = AM.propose_learning("Check mono before export", home=self.home)
+        block = AM.memory_prompt_block(project_name="Night Drive", home=self.home)
+        self.assertLessEqual(len(block), AM.MAX_MEMORY_PROMPT_CHARS)
+        self.assertNotIn("[memory truncated]", block)
+        self.assertIn(prop["id"], block)
+        self.assertIn("Project note 7", block)                     # the newest project note is kept
+        self.assertIn("older project notes not shown", block)
+        self.assertIn("Global taste 2", block)
+
     # ---- chat.py
     def test_memory_tool_forget_by_json_id_removes_that_note_only(self):
         keep = AM.remember("None of the reverb on the drums", home=self.home)

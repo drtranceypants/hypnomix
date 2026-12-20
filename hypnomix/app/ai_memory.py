@@ -539,45 +539,60 @@ def memory_prompt_block(project_name: str = "", home: Path | None = None) -> str
         "memory(action='recall_chats', ...) if they refer to an earlier conversation.",
     ]
 
-    rest: list[str] = []
-    proj = str(project_name or "").strip()
-    if proj and proj in mem["projects"]:
-        rest.append(f"Remembered notes for current project ({proj}):")
-        for e in mem["projects"][proj][-15:]:
-            rest.append(f"- {e['text']}")
-    elif mem["projects"]:
-        recent_projs = list(mem["projects"].keys())[-5:]
-        rest.append("Projects with saved notes: " + ", ".join(recent_projs))
-
-    if taste_lines:
-        rest.append("Saved HypnoMix taste/profile files:")
-        for line in taste_lines:
-            rest.append(f"- {line}")
-
-    if mem.get("proposals"):
-        rest.append(f"Pending /learn proposals awaiting user approval ({len(mem['proposals'])}):")
-        for pr in mem["proposals"][-5:]:
-            scope = f"project:{pr['project']}" if pr.get("project") else pr.get("category", "preference")
-            rest.append(f"- [{scope}] {pr['text']} (id={pr['id']})")
-
-    if mem["global"]:
-        # The block is capped, and the cut used to fall at its end: with a few long global notes, the open project's
-        # notes and the proposals' ids never reached the model. Global notes now take only the room the rest leaves,
-        # newest first (shown oldest first), and say how many older ones are left out.
-        room = MAX_MEMORY_PROMPT_CHARS - len("\n".join(parts + rest)) - 140
+    def _fit(lines: list[str], room: int) -> list[str]:
+        """Newest lines that fit in room characters, shown oldest first."""
         shown: list[str] = []
-        for e in reversed(mem["global"][-25:]):
-            line = f"- [{e['category']}] {e['text']}"
-            if room - (len(line) + 1) < 0 and shown:
+        for line in reversed(lines):
+            if room - (len(line) + 1) < 0:
                 break
             room -= len(line) + 1
             shown.append(line)
+        return list(reversed(shown))
+
+    # The block is capped, and the cut falls at its end, where the proposals and their ids sit. So the taste files
+    # and proposals are placed first in the budget; project notes then take up to two thirds of the room left
+    # (all of it when there are no global notes) and global notes the rest, newest first, each with a line saying
+    # how many older notes are left out. Before, only global notes were budgeted and long project notes cut the ids.
+    tail: list[str] = []
+    if taste_lines:
+        tail.append("Saved HypnoMix taste/profile files:")
+        for line in taste_lines:
+            tail.append(f"- {line}")
+
+    if mem.get("proposals"):
+        tail.append(f"Pending /learn proposals awaiting user approval ({len(mem['proposals'])}):")
+        for pr in mem["proposals"][-5:]:
+            scope = f"project:{pr['project']}" if pr.get("project") else pr.get("category", "preference")
+            tail.append(f"- [{scope}] {pr['text']} (id={pr['id']})")
+
+    proj = str(project_name or "").strip()
+    proj_notes = mem["projects"][proj][-15:] if proj and proj in mem["projects"] else []
+    head: list[str] = []
+    if not proj_notes and mem["projects"]:
+        recent_projs = list(mem["projects"].keys())[-5:]
+        head.append("Projects with saved notes: " + ", ".join(recent_projs))
+
+    # 140 for the global heading and its "older notes" line, 160 for the project heading and its line
+    room = MAX_MEMORY_PROMPT_CHARS - len("\n".join(parts + head + tail)) - 140 - (160 if proj_notes else 0)
+    room = max(room, 0)
+    proj_lines: list[str] = []
+    if proj_notes:
+        proj_room = room * 2 // 3 if mem["global"] else room
+        proj_lines = _fit([f"- {e['text']}" for e in proj_notes], proj_room)
+        room -= len("\n".join(proj_lines)) + 1 if proj_lines else 0
+        left_p = len(proj_notes) - len(proj_lines)
+        proj_lines.insert(0, f"Remembered notes for current project ({proj}):")
+        if left_p > 0:
+            proj_lines.append(f"({left_p} older project notes not shown: memory(action='list') reads them all)")
+
+    if mem["global"]:
+        shown = _fit([f"- [{e['category']}] {e['text']}" for e in mem["global"][-25:]], room)
         parts.append("Remembered tastes & preferences:")
-        parts.extend(reversed(shown))
+        parts.extend(shown)
         left = len(mem["global"]) - len(shown)
         if left > 0:
             parts.append(f"({left} older notes not shown: memory(action='list') reads them all)")
-    parts.extend(rest)
+    parts.extend(proj_lines + head + tail)
 
     block = "\n".join(parts)
     if len(block) > MAX_MEMORY_PROMPT_CHARS:
