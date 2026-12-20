@@ -19,6 +19,7 @@
   const MAX_SCENES = 64, MAX_SCENE_IDX = 63;
   HX.MAX_SCENES = MAX_SCENES;
   let mixMeterGen = 1;   // goes up when the Session mixer bar is resized: its meters are measured again (per-frame loop)
+  let emptyHint = null;
   let root, sgBar, scrollBox, grid, mix, strip, propsPanel, propsHost = null, devObs = null, devObservedEl = null, dockPending = false, qbarEl = null, slotEls = {}, slotMeta = {}, colHeadEls = {}, statusRefs = {}, sceneEls = {}, navEls = {}, mixRefs = {}, engine = false;
   let playingSlotKeys = [], playingStatusTids = [];
   const slotPlayState = {};
@@ -30,7 +31,8 @@
     if (w > 0 && w <= 760) return coarse ? 160 : 140;
     return SCN;
   }
-  const colTemplate = (n) => ('repeat(' + n + ', ' + colMinW + 'px) ' + sceneColWidth() + 'px');
+  /* repeat(0, …) is not valid CSS: with no tracks the whole rule was dropped and the scenes fell into a row of cut-off labels */
+  const colTemplate = (n) => (n > 0 ? 'repeat(' + n + ', ' + colMinW + 'px) ' : '') + sceneColWidth() + 'px';
   /* the keyboard: the grid is one Tab stop (a roving tabindex: the cell last focused holds it): the slots, each row's
      scene at its right and the stop buttons under them. Arrows move as the grid looks (left / right between tracks,
      up / down between slots), Enter or Space is a click, Delete or Backspace is the slot's ×; moving onto a track's
@@ -4563,7 +4565,9 @@
       h('div.hx-bar-spacer', { 'aria-hidden': 'true' }),
       sesAddTrkBtn, captureSceneBtn, addSceneBtn, stopAllBtn);
 
-    scrollBox = h('div.sg-scroll', null, grid);
+    /* a session with no tracks says how to add one, as the Arrangement does */
+    emptyHint = h('div.sg-empty', { role: 'status', hidden: true }, 'No tracks yet: add one with + Track (or ⌘T), or drop audio files in Arrange.');
+    scrollBox = h('div.sg-scroll', null, emptyHint, grid);
     scrollBox.addEventListener('scroll', () => { if (mix) mix.scrollLeft = scrollBox.scrollLeft; }, { passive: true });
     if (root && root.addEventListener) root.addEventListener('wheel', (e) => {
       if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -5010,6 +5014,7 @@
     const tracks = allTracks.filter((t) => !(HX.groups && HX.groups.hidden && HX.groups.hidden(t)));
     const rets = sessionReturns();
     const totalCols = tracks.length + rets.length;
+    if (emptyHint) emptyHint.hidden = tracks.length > 0;
     if (root && root.style && root.style.setProperty) root.style.setProperty('--sg-scn-w', sceneColWidth() + 'px');
     grid.style.gridTemplateColumns = colTemplate(totalCols);
     grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};
@@ -5165,6 +5170,7 @@
     const tracks = C().columns(), rows = engineRowsCount();
     const rets = sessionReturns();
     const totalCols = tracks.length + rets.length;
+    if (emptyHint) emptyHint.hidden = tracks.length > 0;
     if (root && root.style && root.style.setProperty) root.style.setProperty('--sg-scn-w', sceneColWidth() + 'px');
     grid.style.gridTemplateColumns = colTemplate(totalCols);
     grid.innerHTML = ''; slotEls = {}; slotMeta = {}; colHeadEls = {}; statusRefs = {}; sceneEls = {}; navEls = {};

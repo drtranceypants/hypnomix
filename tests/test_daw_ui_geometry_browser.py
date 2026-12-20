@@ -778,6 +778,38 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 finally:
                     browser.close()
 
+    def test_session_with_no_tracks_stacks_scenes_and_says_how_to_add_a_track(self) -> None:
+        """With every track deleted the Session grid used the column rule "repeat(0, ...) 176px", which is not valid CSS:
+        the browser dropped it and the scene names fell into one row of cut-off labels ("8 bar", "16 ba"). Now the scene
+        column keeps its width, the scenes stack, and a line says how to add a track, as the Arrangement does."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                page.evaluate("""() => {
+                    HX.S.session.tracks = HX.S.session.tracks.filter(t => t.isReturn || t.isMaster);
+                    HX.S.ui.trackId = null; HX.emit('session'); HX.emit('tracks'); HX.setView('session');
+                }""")
+                page.wait_for_timeout(600)
+                got = page.evaluate("""() => {
+                    const g = document.querySelector('.sg-grid'), hint = document.querySelector('.sg-empty');
+                    const cols = g ? getComputedStyle(g).gridTemplateColumns.split(' ').filter(Boolean) : [];
+                    const r = hint && !hint.hidden ? hint.getBoundingClientRect() : null;
+                    return { cols, hint: r ? { h: r.height, text: hint.textContent } : null };
+                }""")
+                self.assertEqual(len(got["cols"]), 1, f"the empty Session grid should have just the scene column, got {got['cols']}")
+                self.assertGreaterEqual(float(got["cols"][0].rstrip("px")), 100, f"scene column too narrow: {got['cols']}")
+                self.assertIsNotNone(got["hint"], "an empty Session should say how to add a track")
+                self.assertGreater(got["hint"]["h"], 10)
+                self.assertIn("+ Track", got["hint"]["text"])
+                page.evaluate("() => { HX.addTrack('audio'); }")
+                page.wait_for_timeout(400)
+                gone = page.evaluate("() => { const h = document.querySelector('.sg-empty'); return !h || h.hidden; }")
+                self.assertTrue(gone, "the hint should go away once a track exists")
+            finally:
+                browser.close()
+
     # ------------------------------------------------------------------ 3. no fade-handle clutter at rest
     def test_fade_handles_hidden_at_rest_and_shown_on_hover(self) -> None:
         """Fade handles are painted (6x6 squares, 5x5 outline) on the arrangement canvas only for the selected or hovered clip."""
