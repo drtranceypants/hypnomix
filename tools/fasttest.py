@@ -625,6 +625,10 @@ def main(argv=None):
     log("slowest files:")
     for f, s in sorted(per_file.items(), key=lambda kv: -kv[1])[:15]:
         log(f"  {s:7.1f}s  {f}")
+    if args.shard and per_file:
+        # every file's seconds on this machine, one line: the CI shards print it so their real times can be read back
+        # (tests/.durations.json holds laptop times, and the five slices are dealt from it)
+        log("FASTTEST_FILE_SECONDS " + json.dumps({f: round(s, 1) for f, s in sorted(per_file.items())}))
     try:
         load_end = os.getloadavg()[0]
     except (AttributeError, OSError):
