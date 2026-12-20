@@ -33,6 +33,7 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 - **Release Gate:** 10 checks on a finished mix or master (clicks, clipping, true peak, loudness, sudden jumps, tonal balance, compressor wobble, stereo and mono safety, vocal level, start and end), tuned on approved masters. What only an ear can judge comes back as times to listen to, not failures.
 - **HypnoRemix critic:** each pass runs the Release Gate and nudges only your vocals and HypnoRemix's own layers, never more than 3 dB in total. It stops when only hand fixes are left, and **Master** checks the finished master and its MP3.
 - **All 12 plug-ins on Windows:** HypnoSampler, HypnoDrumGate and HypnoShimmer join the other nine in the Windows installers, and the build stops if any one is missing or fails to load.
+- **HypnoJam only where it can play:** its AI engine runs only on Apple-silicon Macs, so on Windows and Intel Macs Setup shows it greyed out instead of installing a plug-in that stays silent.
 - **Silent drum kits fixed:** older imported HypnoDAW sessions whose drum kit pointed at a missing file are repaired when you open them, with a backup.
 - **Faster lead sheet:** a 3-minute song takes about 2 seconds instead of 9, with the same chords.
 - **Smaller fixes:** Codex in the Assistant runs session tools, Voice Mode says when a permission prompt is hidden, and the Session view's Follow Action button is easier to click on Windows.
