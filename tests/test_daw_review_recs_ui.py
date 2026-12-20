@@ -5,7 +5,6 @@ import functools
 import http.server
 import json
 import shutil
-import socketserver
 import subprocess
 import tempfile
 import threading
@@ -223,9 +222,13 @@ class Geometry(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         class _Quiet(http.server.SimpleHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"   # keep connections open: the page loads dozens of files
+
             def log_message(self, *args):
                 pass
-        cls.httpd = socketserver.TCPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(DAW)))
+        # threaded: Chromium opens spare connections, and with a one-at-a-time server some of the page's scripts
+        # did not load on GitHub's Windows runner (HX.layoutMode, HX.setView or HX.emulator never appeared)
+        cls.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(DAW)))
         cls.port = cls.httpd.server_address[1]
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
 

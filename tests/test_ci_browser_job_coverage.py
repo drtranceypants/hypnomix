@@ -53,6 +53,31 @@ class BrowserJobCoverage(unittest.TestCase):
             self.assertTrue(why.strip(), name)
 
 
+class PagesComeFromAThreadedServer(unittest.TestCase):
+    """A browser test that serves the DAW folder itself (http.server.SimpleHTTPRequestHandler) does it from a threaded
+    server. Chromium opens spare connections next to the ones it uses, and a one-at-a-time socketserver.TCPServer or
+    HTTPServer serves one connection at a time: on GitHub's Windows runner some of the page's 130-odd scripts then
+    did not load, so HX.layoutMode, HX.setView or HX.emulator never appeared (2.1.1; the Mac happened to cope)."""
+
+    ONE_AT_A_TIME = re.compile(r"\b(?:socketserver\.TCPServer|(?<![A-Za-z_])HTTPServer)\s*\(")
+
+    def test_no_one_at_a_time_static_server(self):
+        bad = []
+        for p in sorted(TESTS.glob("test_*.py")):
+            if p.name == Path(__file__).name:
+                continue
+            src = p.read_text(encoding="utf-8", errors="replace")
+            if "SimpleHTTPRequestHandler" in src and self.ONE_AT_A_TIME.search(src):
+                bad.append(p.name)
+        self.assertEqual(bad, [], "serve the page with http.server.ThreadingHTTPServer (and protocol_version"
+                                  " 'HTTP/1.1' on the handler), as tests/test_daw_ui_geometry_browser.py does")
+
+    def test_the_check_sees_a_one_at_a_time_server(self):
+        self.assertTrue(self.ONE_AT_A_TIME.search('srv = socketserver.TCPServer(("127.0.0.1", 0), h)'))
+        self.assertTrue(self.ONE_AT_A_TIME.search('srv = http.server.HTTPServer(("127.0.0.1", 0), h)'))
+        self.assertFalse(self.ONE_AT_A_TIME.search('srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)'))
+
+
 class MissingBrowserFailsInTheJob(unittest.TestCase):
     """tests/_browserjob.py: a missing Playwright is a skip on a laptop and a failure in the CI browser job."""
 
