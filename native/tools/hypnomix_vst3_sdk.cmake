@@ -24,7 +24,7 @@ if(MSVC)
       get_target_property(_srcs ${_t} SOURCES)
       foreach(_s IN LISTS _srcs)
         if(_s MATCHES "\\.c$")
-          set_source_files_properties("${_s}" DIRECTORY "${CMAKE_SOURCE_DIR}" TARGET_DIRECTORY ${_t}
+          set_source_files_properties("${_s}" DIRECTORY "${CMAKE_SOURCE_DIR}"
             PROPERTIES COMPILE_OPTIONS "/experimental:c11atomics")
         endif()
       endforeach()
