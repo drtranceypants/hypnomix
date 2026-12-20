@@ -117,11 +117,14 @@ class ViewSwitchQuietAndFast(_base.BrowserChaosAndPerf):
     def _budget_scale(self):
         """1 on a quiet computer; above 0.5 load average per core the budgets grow with load / cores (up to 8x),
         because every frame then takes that much longer to get its turn."""
+        # GitHub's shared runners (CI=true there): 2x at least. On the 3-core macOS runner the same commit's medians went
+        # from within budget (9:00 PM run) to 69-104 ms (9:51 PM run, 2026-12-19) with a quiet load average.
+        floor = 2 if os.environ.get("GITHUB_ACTIONS") == "true" else 1
         try:
             per_core = os.getloadavg()[0] / (os.cpu_count() or 1)
         except (OSError, AttributeError):
-            return 1
-        return 1 if per_core <= 0.5 else min(8, per_core / 0.5)
+            return floor
+        return max(floor, 1 if per_core <= 0.5 else min(8, per_core / 0.5))
 
     def test_every_view_switch_budget(self):
         """Every view, entered from every other view: median within the view's budget (best of ROUNDS)."""
