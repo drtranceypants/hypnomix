@@ -114,6 +114,43 @@ def _median31(S, axis, w=31):
     return out
 
 
+def hpss(S, margin=1.0, kernel_size=31):
+    """librosa.decompose.hpss(S, margin=margin, kernel_size=kernel_size) for a 2-D spectrogram (magnitude or complex),
+    to the last bit: the same steps and the same librosa soft masks, with only the two median filters (most of the
+    time HPSS takes: about 2.5 s of a 5 s track measurement) done by _median31, an exact partial sort in worker
+    threads. Anything unusual (not 2-D, an even kernel, a NaN or infinity) goes to librosa itself."""
+    import librosa
+    S0 = S
+    if np.iscomplexobj(S):
+        S, phase = librosa.magphase(S)
+    else:
+        S, phase = np.asarray(S), 1
+    mh, mp = (margin if isinstance(margin, (tuple, list)) else (margin, margin))
+    if S.ndim != 2 or kernel_size % 2 != 1 or S.size == 0 or not np.isfinite(S).all():
+        return librosa.decompose.hpss(S0, margin=margin, kernel_size=kernel_size)
+    if mh < 1 or mp < 1:
+        return librosa.decompose.hpss(S0, margin=margin, kernel_size=kernel_size)    # librosa says why
+    harm, perc = _median31(S, 1, kernel_size), _median31(S, 0, kernel_size)
+    split = mh == 1 and mp == 1
+    mask_h = librosa.util.softmask(harm, perc * mh, power=2.0, split_zeros=split)
+    mask_p = librosa.util.softmask(perc, harm * mp, power=2.0, split_zeros=split)
+    return (S * mask_h) * phase, (S * mask_p) * phase
+
+
+def percussive_whole(y, margin=1.0, n_fft=2048):
+    """librosa.effects.percussive(y, margin=margin) for a 1-D signal, to the last bit: librosa's own STFT and ISTFT
+    over the whole signal, and HPSS through hpss() above (threaded exact median filters)."""
+    import librosa
+    y = np.asarray(y)
+    if y.ndim != 1:
+        return librosa.effects.percussive(y, margin=margin)
+    D = librosa.stft(y, n_fft=n_fft, hop_length=None, win_length=None, center=True, pad_mode="constant")
+    P = hpss(D, margin=margin)[1]
+    del D
+    return librosa.istft(P, dtype=y.dtype, n_fft=n_fft, hop_length=None, win_length=None, center=True,
+                         length=y.shape[-1])
+
+
 def _harmonic_block(y, margin, n_fft):
     import librosa
     D = librosa.stft(y, n_fft=n_fft, hop_length=None, win_length=None, center=True, pad_mode="constant")
