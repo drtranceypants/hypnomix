@@ -12,6 +12,7 @@
 #ifndef HH_CORE_H
 #define HH_CORE_H
 
+#include "../../common/hx_compat.h"
 #include <math.h>
 #include <stdint.h>
 #include <string.h>

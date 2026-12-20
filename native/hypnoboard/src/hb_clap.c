@@ -3,6 +3,7 @@
  * AUv2: type 'aufx', subtype 'HxPb', manufacturer 'HxMx'. Stereo In -> Stereo Out.
  * Latency: 0 samples in every mode (Live 1x and Studio HQ use zero-lookahead minimum-phase DSP).
  */
+#include "../../common/hx_compat.h"
 #include <clap/clap.h>
 #include <stdatomic.h>
 #include <stdlib.h>

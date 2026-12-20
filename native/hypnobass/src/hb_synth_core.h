@@ -6,6 +6,7 @@
 #ifndef HB_SYNTH_CORE_H
 #define HB_SYNTH_CORE_H
 
+#include "../../common/hx_compat.h"
 #include <math.h>
 #include <stdint.h>
 #include <string.h>

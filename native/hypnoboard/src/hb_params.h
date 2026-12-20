@@ -9,6 +9,7 @@
 #ifndef HB_PARAMS_H
 #define HB_PARAMS_H
 
+#include "../../common/hx_compat.h"
 #include <stdint.h>
 #include <stdio.h>
 #include "hb_dsp.h"

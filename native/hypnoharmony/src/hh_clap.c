@@ -8,6 +8,7 @@
  * Audio Ports: Main Stereo In + Sidechain Stereo In -> Main Stereo Out.
  * Note Ports:  MIDI / CLAP Note In (for MIDI Chord Follow & Vocoder Live MIDI Mode).
  */
+#include "../../common/hx_compat.h"
 #include <clap/clap.h>
 #include <stdlib.h>
 #include <stdio.h>

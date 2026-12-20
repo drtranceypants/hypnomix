@@ -97,6 +97,9 @@ if(APPLE)
     MACOSX_BUNDLE_SHORT_VERSION_STRING "2.0.0" LIBRARY_OUTPUT_DIRECTORY "${HB_ART}")
   hb_bundle_ui_resources(HypnoBass_clap "${HB_ART}/HypnoBass.clap")
   hx_finalize_bundle(HypnoBass_clap "${HB_ART}/HypnoBass.clap")
+else()
+  set_target_properties(HypnoBass_clap PROPERTIES OUTPUT_NAME "HypnoBass" SUFFIX ".clap" PREFIX ""
+    LIBRARY_OUTPUT_DIRECTORY "${HB_ART}")
 endif()
 
 # --- VST3 ---

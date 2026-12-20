@@ -3,10 +3,17 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [2.1.1]
+## [2.1.1] - Unreleased
 
 ### Fixed
+- **HypnoMix's own plug-ins now come inside the Windows installers too.** HypnoBass, HypnoBoard, HypnoHarmony, HypnoJam, HypnoMaster, HypnoChannel, HypnoVocal, HypnoBalance, The Hypnotizer, HypnoSampler, HypnoDrumGate and HypnoShimmer (CLAP and VST3) now build with Windows' own compiler (`native/common/hx_compat.h`, one static C runtime, a Windows file mapping for HypnoJam) and every installer build loads each one in a small test host and runs audio through it; a build that is missing any of the 12 stops instead of shipping without it. Setup offers them on Windows as it does on a Mac, and they are copied into your own `Programs\Common\CLAP` and `VST3` folders, so no admin password is needed. HypnoJam installs on Windows but plays only on an Apple-silicon Mac, where its engine runs (as on an Intel Mac). The Mac plug-ins are built from the same code and sound the same (the same output in the load test).
+- **Silent drum kits in older HypnoDAW sessions (`drum_kit.py`, `daw.py`):** sessions imported before v1.1.0 could load an Ableton drum kit built as SFZ into the SoundFont player, pointing at a `.sf2` file that was never written, so the drums played nothing. Opening such a session now switches those kits to the SFZ player with the kit that is really there, keeps a copy of the session as it was (`<name>.ardour.pre-kit-repair.bak`) and says so in a notice. Checked by rendering a broken session with HypnoDAW's engine: silent before, drums back after.
+- **Codex in the Assistant (`cli_provider.py`):** Codex now gets HypnoMix's tool instructions, so it runs session tools instead of saying it can't find them, and the app finds `codex` and `gemini` installed with nvm, fnm, asdf or mise when it is opened from the Dock.
+- **Voice Mode on a Mac:** if the microphone or speech permission prompt is hidden behind another window, Voice Mode says so after 2.5 seconds instead of waiting silently.
 - **Windows:** the scene Follow Action button in Session view is at least 16 px wide (Windows draws its arrow narrower, so it was a 13.7 px target), and the five browser test files that ran only on the Mac run on Windows too. Three of them served the page from a one-at-a-time test server, and Windows turned away the connections that had to wait, so some of the page's scripts never loaded in those tests; the app's own server was never affected.
+
+### Changed
+- **Faster lead sheet, same chords (`daw_harmonic.py`, `ears/key.py`):** the harmonic separation is librosa's own, to the last bit on every machine, with only its two median filters run in parallel: a 3-minute song takes 1.9 s instead of 9.2 s. (2.1.0 had backed out an earlier block-by-block version whose last-bit differences on GitHub's Macs could flip a near-tie chord label; `tests/test_exact_speedups.py` checks the new one equals librosa exactly.)
 
 ## [2.1.0] - 2026-12-19
 

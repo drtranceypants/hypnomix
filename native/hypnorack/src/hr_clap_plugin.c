@@ -1,6 +1,7 @@
 /*
  * HypnoRack Unified CLAP Audio Effect Wrapper (wrapped to VST3 / AUv2 aufx via clap-wrapper).
  */
+#include "../../common/hx_compat.h"
 #include <clap/clap.h>
 #include <stdlib.h>
 #include <stdio.h>

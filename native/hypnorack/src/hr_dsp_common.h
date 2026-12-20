@@ -5,6 +5,7 @@
 #ifndef HR_DSP_COMMON_H
 #define HR_DSP_COMMON_H
 
+#include "../../common/hx_compat.h"
 #include <float.h>
 #include <math.h>
 #include <stdint.h>

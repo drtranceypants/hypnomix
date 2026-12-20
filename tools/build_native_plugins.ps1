@@ -28,12 +28,11 @@ $Plugins = @(
   @("hypnoshimmer", "HypnoShimmer_all")
 )
 
-# MSVC compiles C11 <stdatomic.h> only with this switch (Visual Studio 2022 17.5 and later); CMake adds /std:c11 itself.
-$env:CFLAGS = "/experimental:c11atomics"
+# (MSVC needs /experimental:c11atomics for C11 <stdatomic.h>; native\tools\hypnomix_vst3_sdk.cmake sets it on the C sources.)
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 New-Item -ItemType Directory -Force -Path "$Out\CLAP", "$Out\VST3", $Work | Out-Null
-# One plug-in that will not build on Windows (HypnoJam needs POSIX shared memory) must not stop the others: each failure
-# is listed in the job summary and in not-built.txt, and the manifest leaves it out, so the installer offers what was built.
+# One plug-in that will not build must not stop the others: each failure is listed in the job summary and in
+# not-built.txt, and the manifest leaves it out, so the installer offers what was built.
 $Failed = @()
 foreach ($p in $Plugins) {
   $dir, $target = $p
@@ -63,10 +62,9 @@ foreach ($p in $Plugins) {
 }
 Set-Content -Path "$Out\not-built.txt" -Value ($Failed -join "`n") -Encoding utf8
 if ($Failed.Count -eq $Plugins.Count) {
-  # The plug-in sources still use GCC/Clang-only atomics and POSIX headers, so MSVC builds none of them yet. The Windows
-  # installer then ships without them, as every Windows release before 2.1.0 did: no manifest.json, and the installer job
-  # sees that and leaves the plug-ins out instead of failing the release. -Strict turns this back into an error.
-  $msg = "No HypnoMix plug-in builds on Windows yet (MSVC): the Windows installer ships without them."
+  # Nothing built at all: no manifest.json, and the installer job sees that and leaves the plug-ins out instead of
+  # failing the release. -Strict turns this into an error.
+  $msg = "No HypnoMix plug-in built on Windows (MSVC): the Windows installer ships without them."
   if ($Strict) { throw $msg }
   Write-Host "::warning title=Windows plug-ins::$msg"
   if ($env:GITHUB_STEP_SUMMARY) { Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Native plug-ins (Windows)`n$msg" }

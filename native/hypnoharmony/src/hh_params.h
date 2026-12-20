@@ -5,6 +5,7 @@
 #ifndef HH_PARAMS_H
 #define HH_PARAMS_H
 
+#include "../../common/hx_compat.h"
 #include <stdint.h>
 #include <math.h>
 #include <stdio.h>

@@ -5,6 +5,7 @@
 #ifndef HB_TUNER_H
 #define HB_TUNER_H
 
+#include "../../common/hx_compat.h"
 #include <math.h>
 #include <string.h>
 #include "hb_params.h"
