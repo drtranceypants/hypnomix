@@ -19,6 +19,10 @@
 #define HX_STORE_RLX(x, v) (x).store((v), std::memory_order_relaxed)
 #define HX_FETCH_ADD(x, v) (x).fetch_add((v), std::memory_order_acq_rel)
 #define HX_FENCE_REL() std::atomic_thread_fence(std::memory_order_release)
+/* same, on a pointer to the atomic (MSVC's C atomics reject &(*p)) */
+#define HX_LOAD_ACQ_P(p) (p)->load(std::memory_order_acquire)
+#define HX_LOAD_RLX_P(p) (p)->load(std::memory_order_relaxed)
+#define HX_STORE_REL_P(p, v) (p)->store((v), std::memory_order_release)
 #else
 #include <stdatomic.h>
 #define HX_ATOMIC(T) _Atomic(T)
@@ -28,6 +32,9 @@
 #define HX_STORE_RLX(x, v) atomic_store_explicit(&(x), (v), memory_order_relaxed)
 #define HX_FETCH_ADD(x, v) atomic_fetch_add_explicit(&(x), (v), memory_order_acq_rel)
 #define HX_FENCE_REL() atomic_thread_fence(memory_order_release)
+#define HX_LOAD_ACQ_P(p) atomic_load_explicit((p), memory_order_acquire)
+#define HX_LOAD_RLX_P(p) atomic_load_explicit((p), memory_order_relaxed)
+#define HX_STORE_REL_P(p, v) atomic_store_explicit((p), (v), memory_order_release)
 #endif
 
 #define HX_MRT3_SHM_NAME    "/hypnomix_mrt3_v1"
@@ -143,8 +150,8 @@ static inline uint32_t hx_mrt3_ring_write(
     float *buf_L, float *buf_R,
     HX_ATOMIC(uint64_t) *wr_idx, HX_ATOMIC(uint64_t) *rd_idx,
     const float *src_L, const float *src_R, uint32_t count) {
-  uint64_t w = HX_LOAD_RLX(*wr_idx);
-  uint64_t r = HX_LOAD_ACQ(*rd_idx);
+  uint64_t w = HX_LOAD_RLX_P(wr_idx);
+  uint64_t r = HX_LOAD_ACQ_P(rd_idx);
   if (w < r || (w - r) >= (uint64_t)HX_MRT3_RING_CAP) return 0u;
   uint64_t avail = (uint64_t)HX_MRT3_RING_CAP - (w - r);
   if (count > avail) count = (uint32_t)avail;
@@ -153,7 +160,7 @@ static inline uint32_t hx_mrt3_ring_write(
     buf_L[pos] = src_L[i];
     buf_R[pos] = src_R[i];
   }
-  HX_STORE_REL(*wr_idx, w + count);
+  HX_STORE_REL_P(wr_idx, w + count);
   return count;
 }
 
@@ -161,8 +168,8 @@ static inline uint32_t hx_mrt3_ring_read(
     const float *buf_L, const float *buf_R,
     HX_ATOMIC(uint64_t) *wr_idx, HX_ATOMIC(uint64_t) *rd_idx,
     float *dst_L, float *dst_R, uint32_t count) {
-  uint64_t r = HX_LOAD_RLX(*rd_idx);
-  uint64_t w = HX_LOAD_ACQ(*wr_idx);
+  uint64_t r = HX_LOAD_RLX_P(rd_idx);
+  uint64_t w = HX_LOAD_ACQ_P(wr_idx);
   if (w <= r) return 0u;
   uint64_t avail = w - r;
   if (avail > (uint64_t)HX_MRT3_RING_CAP) avail = (uint64_t)HX_MRT3_RING_CAP;
@@ -172,7 +179,7 @@ static inline uint32_t hx_mrt3_ring_read(
     dst_L[i] = buf_L[pos];
     dst_R[i] = buf_R[pos];
   }
-  HX_STORE_REL(*rd_idx, r + count);
+  HX_STORE_REL_P(rd_idx, r + count);
   return count;
 }
 

@@ -11,7 +11,8 @@ include(FetchContent)
 # means users need no Visual C++ redistributable. C11 atomics (<stdatomic.h>) need an extra switch on MSVC.
 if(MSVC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "" FORCE)
-  add_compile_options($<$<COMPILE_LANGUAGE:C>:/experimental:c11atomics>)
+  # CMAKE_C_FLAGS (not a per-language generator expression): Visual Studio ignores those for targets that mix .c and .cpp
+  string(APPEND CMAKE_C_FLAGS " /experimental:c11atomics")
 endif()
 
 set(HX_VST3_SDK_TAG "v3.8.0_build_66")
