@@ -272,6 +272,8 @@ async function runCriticStep() {
         setScore(`Score: ${res.score || "--"}/10 | ${lufsStr}`);
         if (res.moves && res.moves.length) {
             maxApi.outlet("lom", "apply_mix_moves", JSON.stringify({ moves: res.moves }));
+            // read the faders again, so the next pass sees where they are (and which already sit at the 3 dB limit)
+            maxApi.outlet("lom", "inspect_set");
         }
         state.ratchet_remaining = Math.max(0, state.ratchet_remaining - 1);
         // "review" (or no moves left to try): what remains needs a hand fix, so don't capture again for nothing
@@ -396,6 +398,7 @@ maxApi.addHandler("action_generate", () => {
 });
 
 maxApi.addHandler("action_ratchet", () => {
+    if (state.capturing) return;              // a click during a capture must not reset the run that is going
     state.ratchet_remaining = Math.max(1, Math.min(5, Number(state.rounds) || 3));
     state.last_critic_progress = null;       // a new ratchet starts fresh
     maxApi.outlet("lom", "inspect_set");

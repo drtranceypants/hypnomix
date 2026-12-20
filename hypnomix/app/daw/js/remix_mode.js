@@ -1281,8 +1281,8 @@
     /* the render's Release Gate judge settles each stem's fader (bounded critic moves, at most 3 dB from these) */
     const judged = (renderRes && renderRes.release_gate && renderRes.release_gate.fader_db) || {};
     const faderDbFor = (role) => {
-      const v = Number(judged[role]);
-      if (role in judged && Number.isFinite(v)) return v;
+      const v = judged[role];
+      if (typeof v === 'number' && Number.isFinite(v)) return v;
       return roleFaderDb[role] !== undefined ? roleFaderDb[role] : -4.5;
     };
 
@@ -1583,22 +1583,34 @@
 
   /* one plain sentence about the render's Release Gate result (the same checks the HypnoRemix Live device runs) */
   const GATE_PLAIN = {
+    1: 'the sample rate or length needs a look',
+    2: 'there is a silent or muted gap',
     3: 'peaks are close to clipping',
     4: 'the mix sounds squashed',
+    5: 'the level jumps suddenly',
     6: 'the tone is unbalanced (too much low end, mud or harshness)',
+    7: 'the level pumps or wobbles',
+    8: 'the stereo image has a phase problem (it may thin out in mono)',
     9: 'the vocal sits low under the music',
+    10: 'the start or the end needs a listen',
   };
   function remixGateNote(g) {
     if (!g || !g.ran) return '';
     const fd = g.fader_db || {};
-    let moved = 0;
+    let cut = 0;
+    let lift = 0;
     Object.keys(fd).forEach((role) => {
       const start = (g.fader_start_db || {})[role];
-      if (typeof start === 'number') moved = Math.max(moved, Math.abs(Number(fd[role]) - start));
+      const d = Number(fd[role]) - start;
+      if (typeof start !== 'number' || !Number.isFinite(d)) return;
+      if (d < 0) cut = Math.max(cut, -d); else lift = Math.max(lift, d);
     });
-    const movedTxt = moved >= 0.1 ? ' The remix tracks were turned down by up to ' + moved.toFixed(1) + ' dB to make room.' : '';
+    let movedTxt = '';
+    if (cut >= 0.1 && lift >= 0.1) movedTxt = ' Remix track levels were adjusted by up to ' + Math.max(cut, lift).toFixed(1) + ' dB.';
+    else if (cut >= 0.1) movedTxt = ' The remix tracks were turned down by up to ' + cut.toFixed(1) + ' dB to make room.';
+    else if (lift >= 0.1) movedTxt = ' The remix tracks were turned up by up to ' + lift.toFixed(1) + ' dB.';
     if (g.verdict === 'pass') return 'Release Gate: all ' + (g.checks_run || []).length + ' checks passed.' + movedTxt;
-    const what = (g.failed_checks || []).map((c) => GATE_PLAIN[c] || ('check ' + c + ' needs a listen')).join('; ');
+    const what = (g.failed_checks || []).map((c) => GATE_PLAIN[c] || 'one check needs a listen').join('; ');
     return 'Release Gate: ' + (what || 'something needs a listen') + '.' + movedTxt
       + ' Listen to this part and adjust your own tracks if needed.';
   }

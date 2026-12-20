@@ -18,7 +18,7 @@ import soundfile as sf
 from hypnomix.app import daw_remix as DR
 from hypnomix.app import daw_render as DREN
 
-SR = 24000
+SR = 48000          # check 1 wants 44.1 or 48 kHz: at 24 kHz no judge could ever pass
 JS = (Path(DR.__file__).resolve().parent / "daw" / "js" / "remix_mode.js").read_text(encoding="utf-8")
 
 
@@ -68,9 +68,50 @@ class JudgeUsesTheReleaseGate(JudgeTestBase):
         self.assertTrue(sec["ran"])
         self.assertTrue(sec["section"])
         self.assertNotIn("intro_outro_envelope", sec["checks_run"])
+        self.assertNotIn(10, sec["failed_checks"])
+        self.assertEqual(sec["verdict"], "pass", sec)
         full, _ = self.judge([_band(dur, 0.12)], _voice(dur, 0.3), {"pad": _band(dur, 0.2, (220.0, 330.0))}, full_song=True)
         self.assertFalse(full["section"])
         self.assertIn("intro_outro_envelope", full["checks_run"])
+        self.assertIn(10, full["failed_checks"], "a full song that starts and ends at full level fails the start/end check")
+
+    def test_a_quiet_unmastered_song_passes_with_a_loudness_note(self):
+        # review #1: a clean song around -21 LUFS failed check 4 as "squashed" and could never pass
+        dur = 8.0
+        out, _ = self.judge([_band(dur, 0.05)], _voice(dur, 0.12), {"pad": _band(dur, 0.06, (220.0, 330.0))})
+        self.assertLess(out["lufs"], -16.0, "the setup must be a quiet, unmastered mix")
+        self.assertEqual(out["verdict"], "pass", out)
+        self.assertNotIn("loudness_and_crest", out["song_failed_checks"])
+        self.assertFalse(any("squashed" in f for f in out["findings"]), out["findings"])
+
+    def test_the_vocal_is_heard_however_many_clips_the_song_has(self):
+        # review #2: the host sum keeps 12 sources and the vocal came last, so it dropped out of the mix while its
+        # inverse was still subtracted into the backing
+        dur = 6.0
+        parts = [_band(dur, 0.004, (110.0 * (k + 1),)) for k in range(12)]
+        few, _ = self.judge(parts[:11], _voice(dur, 0.35), {"pad": _band(dur, 0.05, (220.0, 330.0))})
+        many, _ = self.judge(parts, _voice(dur, 0.35), {"pad": _band(dur, 0.05, (220.0, 330.0))})
+        self.assertAlmostEqual(many["lufs"], few["lufs"], delta=1.0)
+        self.assertGreater(many["true_peak_dbtp"], -12.0, many)
+
+    def test_an_empty_stem_or_a_silent_mix_is_not_judged(self):
+        # review #5: a 0-frame stem crashed; a silent mix said ran=True and "something needs a listen"
+        empty = _write(self.d / "empty.wav", np.zeros((0, 2)))
+        out = DR.judge_remix_mix([{"role": "pad", "path": empty}], render_mod=DREN, sr=SR)
+        self.assertFalse(out["ran"], out)
+        silent = _write(self.d / "silent.wav", np.zeros((SR * 2, 2)))
+        out = DR.judge_remix_mix([{"role": "pad", "path": silent}], render_mod=DREN, sr=SR)
+        self.assertFalse(out["ran"], out)
+        self.assertTrue(out.get("reason"))
+
+    def test_the_last_pass_only_checks_it_never_moves_unheard(self):
+        # review #9: the last pass's moves were applied after the gate had judged the mix, so the faders it reported
+        # were never heard and the verdict described another mix
+        dur = 6.0
+        out, stems = self.judge([_band(dur, 0.1)], _voice(dur, 0.04), {"pad": _band(dur, 0.6, (220.0, 440.0))},
+                                balance="forward", max_passes=1)
+        self.assertTrue(out["history"][0]["moves"], "the setup must ask for a move")
+        self.assertEqual([st["fader_db"] for st in stems], [st["fader_start_db"] for st in stems])
 
     def test_buried_vocal_turns_the_remix_down_within_3_db_and_leaves_the_song_alone(self):
         dur = 8.0
@@ -92,7 +133,7 @@ class JudgeUsesTheReleaseGate(JudgeTestBase):
     def test_song_already_over_the_ceiling_costs_one_pass_and_no_move(self):
         # before: four passes, each turning every remix track down 0.5 dB, and the peak still over the ceiling
         dur = 6.0
-        out, stems = self.judge([_band(dur, 0.6)], _voice(dur, 0.45), {"pad": _band(dur, 0.05, (220.0, 330.0))},
+        out, stems = self.judge([_band(dur, 0.75)], _voice(dur, 0.45), {"pad": _band(dur, 0.05, (220.0, 330.0))},
                                 balance="forward")
         self.assertIn(3, out["failed_checks"])
         self.assertEqual(out["passes"], 1)
@@ -100,9 +141,16 @@ class JudgeUsesTheReleaseGate(JudgeTestBase):
         self.assertTrue(any("Your song already has this" in f for f in out["findings"]), out["findings"])
 
     def test_the_app_import_path_is_left_as_it_was(self):
-        before = list(sys.path)
-        DR._remix_critic_module()
-        self.assertEqual(sys.path, before)
+        # review #7: in-process the critic is usually imported already, so this passed without the restore; a fresh
+        # interpreter really imports it
+        code = ("import sys; from hypnomix.app import daw_remix as DR; before = list(sys.path); "
+                "assert 'hypnomix.app.hypnoremix_m4l.hypnoremix_server' not in sys.modules; "
+                "DR._remix_critic_module(); assert 'hypnomix.app.hypnoremix_m4l.hypnoremix_server' in sys.modules; "
+                "print(sys.path == before)")
+        root = str(Path(DR.__file__).resolve().parents[2])
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
+                             cwd=root, timeout=120)
+        self.assertEqual(out.stdout.strip(), "True", out.stderr[-2000:])
 
 
 class RenderCarriesTheGate(unittest.TestCase):
@@ -119,7 +167,7 @@ class RenderCarriesTheGate(unittest.TestCase):
             gate = res.get("release_gate") or {}
             self.assertTrue(gate.get("ran"), gate)
             self.assertTrue(gate["section"])
-            self.assertIn(gate["verdict"], ("pass", "review", "refine"))
+            self.assertIn(gate["verdict"], ("pass", "review"), "the judge ends on a verdict, never mid-refine")
             active = [s for s in res["stems"] if not s.get("muted_by_default")]
             self.assertTrue(active)
             for st in active:
@@ -163,9 +211,10 @@ class PanelUsesTheJudgedFaders(unittest.TestCase):
         start = JS.index("    const bal = String(state.prefs.companion_balance || 'tucked');")
         end = JS.index("\n\n", JS.index("const faderDbFor = (role) =>"))
         script = ("var state = {prefs: {companion_balance: 'tucked'}};\n"
-                  "var renderRes = {release_gate: {fader_db: {drums: -9.5, pad: -6.5}}};\n"
+                  "var renderRes = {release_gate: {fader_db: {drums: -9.5, pad: -6.5, sub_bass: null}}};\n"
                   + JS[start:end] +
                   "\nconsole.log(JSON.stringify([faderDbFor('drums'), faderDbFor('pad'), faderDbFor('sub_bass'), faderDbFor('zzz')]));")
+        # a missing judged value falls back to the start fader (null read as 0 dB before: a 8.5 dB jump)
         self.assertEqual(json.loads(self._node(script)), [-9.5, -6.5, -8.5, -4.5])
 
     def test_notice_says_what_the_gate_found_in_plain_words(self):
@@ -176,12 +225,19 @@ console.log(JSON.stringify([
   remixGateNote({ran: true, verdict: 'pass', checks_run: [1,2,3,4,5,6,7,8,9], fader_db: {pad: -6.5}, fader_start_db: {pad: -6.5}}),
   remixGateNote({ran: true, verdict: 'review', failed_checks: [9], fader_db: {pad: -9.5}, fader_start_db: {pad: -6.5}}),
   remixGateNote({ran: false}),
+  remixGateNote({ran: true, verdict: 'pass', checks_run: [1,2,3,4,5,6,7,8,9], fader_db: {sub_bass: -6.0}, fader_start_db: {sub_bass: -8.5}}),
+  remixGateNote({ran: true, verdict: 'review', failed_checks: [8], fader_db: {sub_bass: -6.0, pad: -8.0}, fader_start_db: {sub_bass: -8.5, pad: -6.5}}),
 ]));"""
-        a, b, c = json.loads(self._node(script))
+        a, b, c, up, both = json.loads(self._node(script))
         self.assertEqual(a, "Release Gate: all 9 checks passed.")
         self.assertIn("the vocal sits low under the music", b)
         self.assertIn("turned down by up to 3.0 dB", b)
         self.assertEqual(c, "")
+        # review #6: a lift (thin low end, bare a cappella gaps) was announced as "turned down"
+        self.assertIn("turned up by up to 2.5 dB", up)
+        self.assertNotIn("down", up)
+        self.assertIn("adjusted by up to 2.5 dB", both)
+        self.assertIn("phase problem", both, "every check has plain words, not a bare number")
 
 
 class EndToEndCeiling(unittest.TestCase):
