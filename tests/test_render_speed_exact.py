@@ -6,7 +6,8 @@ time). Now `_butter2_lowpass_sos` follows scipy's steps for every block together
 in the last bit (tolerance: 1e-15 relative); the filtered audio stays within 1e-12 of the per-block scipy design (more
 than 200 dB under the signal). The reverb filters its four delay lines in one call each and works out the modulated
 delays once, not per block: the same numbers, compared here with the reverb as it was. The pad works out a note's
-seven voices on threads and adds them in voice order: the same as one after the other.
+seven voices on threads and adds them in voice order: the same as one after the other. The 4x oversampling of the
+limiter resamples the two channels side by side: the same numbers as scipy's stereo call.
 """
 import math
 import time
@@ -213,6 +214,35 @@ class PadVoices(unittest.TestCase):
                 got = R._synth_atmospheric_pad(notes, n, sr, 140.0, {}, [n // 3])
                 self.assertTrue(np.array_equal(got, want))
                 self.assertGreater(np.abs(got).max(), 0.0)
+
+
+class Oversampling(unittest.TestCase):
+    def test_side_by_side_channels_are_scipys_stereo_call(self):
+        rng = np.random.default_rng(8)
+        for n in (48000 * 3 + 7, 48000, 1000, 3):
+            for dtype in (np.float64, np.float32):
+                x = rng.standard_normal((n, 2)).astype(dtype)
+                for up, down in ((4, 1), (1, 4)):
+                    with self.subTest(n=n, dtype=dtype.__name__, up=up, down=down):
+                        want = signal.resample_poly(x, up, down, axis=0)
+                        got = R._resample_poly_stereo(x, up, down)
+                        self.assertEqual(got.dtype, want.dtype)
+                        self.assertTrue(np.array_equal(got, want))
+        mono = rng.standard_normal(60000)
+        self.assertTrue(np.array_equal(R._resample_poly_stereo(mono, 4, 1), signal.resample_poly(mono, 4, 1, axis=0)))
+
+    def test_the_limiter_is_unchanged(self):
+        rng = np.random.default_rng(9)
+        plain = lambda x, up, down: signal.resample_poly(x, up, down, axis=0)       # noqa: E731
+        for sr in (44100, 48000):
+            x = rng.standard_normal((sr * 4 + 5, 2)) * 0.6
+            x[sr: sr + 400] = 1.4
+            for gain in (0.2, 1.0, 3.0):
+                with self.subTest(sr=sr, gain=gain):
+                    got = R._soft_ceiling_limiter(x * gain, sr=sr)
+                    with mock.patch.object(R, "_resample_poly_stereo", plain):
+                        want = R._soft_ceiling_limiter(x * gain, sr=sr)
+                    self.assertTrue(np.array_equal(got, want))
 
 
 class SweepingLowPass(unittest.TestCase):

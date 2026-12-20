@@ -406,6 +406,16 @@ def _shimmer_plate_reverb(
     return stereo * (1.0 - 0.35 * w) + wet_total * w
 
 
+def _resample_poly_stereo(x: np.ndarray, up: int, down: int) -> np.ndarray:
+    """`signal.resample_poly(x, up, down, axis=0)`, the two channels of a long stereo buffer side by side (scipy filters
+    each column on its own and lets go of the GIL, so the numbers are the same)."""
+    if x.ndim != 2 or x.shape[1] != 2 or x.shape[0] < 48000:
+        return signal.resample_poly(x, up, down, axis=0)
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="resample") as ex:
+        cols = list(ex.map(lambda c: signal.resample_poly(x[:, c], up, down), (0, 1)))
+    return np.stack(cols, axis=1)
+
+
 def _soft_ceiling_limiter(
     stereo: np.ndarray,
     ceiling_dbfs: float = PEAK_CEILING_DBFS,
@@ -422,7 +432,7 @@ def _soft_ceiling_limiter(
     use_os = int(sr) < 176400
 
     # Measure 4x oversampled true peak before early-exit check so inter-sample peaks are caught
-    up = signal.resample_poly(buf, 4, 1, axis=0) if use_os else buf
+    up = _resample_poly_stereo(buf, 4, 1) if use_os else buf
     tp_peak = max(float(np.max(np.abs(buf))), float(np.max(np.abs(up))))
     if tp_peak <= ceil_lin:
         return buf.copy()
@@ -457,13 +467,13 @@ def _soft_ceiling_limiter(
     out = buf * np.power(10.0, g_db / 20.0)[:, None]
 
     # 4x oversampled soft-knee tanh safety stage (suppresses harmonic aliasing)
-    up_out = signal.resample_poly(out, 4, 1, axis=0) if use_os else out
+    up_out = _resample_poly_stereo(out, 4, 1) if use_os else out
     if max(float(np.max(np.abs(out))), float(np.max(np.abs(up_out)))) > ceil_lin:
         up_soft = ceil_lin * np.tanh(up_out / ceil_lin)
-        out = signal.resample_poly(up_soft, 1, 4, axis=0)[:n] if use_os else up_soft
+        out = _resample_poly_stereo(up_soft, 1, 4)[:n] if use_os else up_soft
 
     # Final 4x true-peak trim guarantees strict <= ceiling_dbfs even on extreme ISP square edges
-    up_chk = signal.resample_poly(out, 4, 1, axis=0) if use_os else out
+    up_chk = _resample_poly_stereo(out, 4, 1) if use_os else out
     tp_final = max(float(np.max(np.abs(out))), float(np.max(np.abs(up_chk))))
     if tp_final > ceil_lin:
         out *= (ceil_lin * 0.997) / tp_final
