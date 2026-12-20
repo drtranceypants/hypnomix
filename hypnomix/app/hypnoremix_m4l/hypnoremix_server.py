@@ -1000,10 +1000,15 @@ STALL_DB = 0.25          # a value moved last pass that improved less than this 
 SONG_MARGIN_DB = 1.0     # a problem the song alone already has is the remix's only when the remix makes it this much worse
 
 
+def _finite(v: Any) -> bool:
+    """A real number the critic can act on: NaN or infinity (a failed measurement) never moves a fader."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+
+
 def critic_progress(checks_by_name: dict[str, Any], gate_metrics: dict[str, Any] | None = None) -> dict[str, float]:
     """One number per value the critic moves faders for, higher = better, so two passes (or the song alone and the
     song with the remix) can be compared. Each tonal band is its own value: one band that can't be fixed must not
-    hide another that is improving."""
+    hide another that is improving. NaN or infinite measurements are left out, so they make no move."""
     out: dict[str, float] = {}
 
     def _m(name: str) -> dict[str, Any]:
@@ -1012,23 +1017,23 @@ def critic_progress(checks_by_name: dict[str, Any], gate_metrics: dict[str, Any]
     tp = _m("clicks_clipping_and_true_peak").get("true_peak_dbtp")
     if tp is None:
         tp = (gate_metrics or {}).get("true_peak_dbtp")
-    if isinstance(tp, (int, float)):
+    if _finite(tp):
         out["true_peak"] = round(-float(tp), 2)
     lec = _m("loudness_and_crest").get("low_end_crest_db")
-    if isinstance(lec, (int, float)):
+    if _finite(lec):
         out["low_end_crest"] = round(float(lec), 2)
-    bands = _m("tonal_balance_corridor").get("bands_rel_mid_db") or {}
+    bands = {k: float(v) for k, v in (_m("tonal_balance_corridor").get("bands_rel_mid_db") or {}).items() if _finite(v)}
     if "low_mid_mud_250_500" in bands:
-        out["mud"] = round(-float(bands["low_mid_mud_250_500"]), 2)
+        out["mud"] = round(-bands["low_mid_mud_250_500"], 2)
     if "sub_bass_35_120" in bands:
-        out["sub_excess"] = round(-float(bands["sub_bass_35_120"]), 2)
-        out["sub_thin"] = round(float(bands["sub_bass_35_120"]), 2)
+        out["sub_excess"] = round(-bands["sub_bass_35_120"], 2)
+        out["sub_thin"] = round(bands["sub_bass_35_120"], 2)
     if "harshness_2500_5500" in bands or "air_hiss_7000_14000" in bands:
-        out["bright"] = round(-max(float(bands.get("harshness_2500_5500", -99.0)) - 3.5,
-                                   float(bands.get("air_hiss_7000_14000", -99.0)) - 1.0), 2)
+        out["bright"] = round(-max(bands.get("harshness_2500_5500", -99.0) - 3.5,
+                                   bands.get("air_hiss_7000_14000", -99.0) - 1.0), 2)
     c9m = _m("vocal_snr_and_anti_acapella")
     snr = c9m.get("median_vocal_to_backing_snr_db")
-    if isinstance(snr, (int, float)):
+    if _finite(snr):
         out["vocal_snr"] = round(float(snr), 2)
     if "bare_acapella_dropouts" in c9m:
         out["bare_acapella"] = -float(len(c9m.get("bare_acapella_dropouts") or []))
@@ -1106,7 +1111,8 @@ def evaluate_and_recommend_mix(
         y_cap, _sr_cap = sf.read(str(cap), dtype="float32", always_2d=True)
     except Exception:
         y_cap = None
-    if y_cap is not None and _rms_dbfs(y_cap) < SILENT_DBFS:
+    # NaN or infinite samples count as silence: a capture of nothing but NaN once got a -1.5 dB move
+    if y_cap is not None and _rms_dbfs(y_cap[np.isfinite(y_cap)]) < SILENT_DBFS:
         return {"ok": False, "verdict": "silent", "score": 0, "moves": [], "findings": [SILENT_MESSAGE], "error": SILENT_MESSAGE}
     del y_cap
 
@@ -1169,7 +1175,7 @@ def evaluate_and_recommend_mix(
     prev = data.get("previous") if isinstance(data.get("previous"), dict) else {}
     prev_metrics = prev.get("metrics") if isinstance(prev.get("metrics"), dict) else {}
     stalled = {n for n in (prev.get("moved") or []) if isinstance(n, str)
-               and isinstance(prev_metrics.get(n), (int, float)) and n in progress
+               and _finite(prev_metrics.get(n)) and n in progress
                and progress[n] - float(prev_metrics[n]) < STALL_DB}
     stalled |= {n for n in (prev.get("stalled") or []) if isinstance(n, str)}
     stalled_hit: list[str] = []
@@ -1188,11 +1194,11 @@ def evaluate_and_recommend_mix(
         if not c or c.get("ok", True) or c.get("advisory"):
             return 0.0
         m, lim = progress.get(key), limits[key]
-        if m is None or m >= lim:
+        if not _finite(m) or not _finite(lim) or m >= lim:
             return 0.0
         excess = lim - m
         s0 = song_metrics.get(key)
-        if isinstance(s0, (int, float)) and float(s0) < lim:
+        if _finite(s0) and float(s0) < lim:
             worse = float(s0) - m
             if worse <= SONG_MARGIN_DB:
                 if key not in song_only:

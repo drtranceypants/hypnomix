@@ -21,6 +21,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 - **Remix:** a quiet, unmastered song gets a loudness note, never "the mix sounds squashed"; a thin low end lifts only bass layers, never a pad; with no vocal track to lift, the vocal fix makes the whole move; the vocal is always part of the judged mix, however many clips the song has (above 12 it dropped out); empty or silent stems give a plain reason instead of a crash or "needs a listen".
 - **Remix "Extreme" pass:** it softens only the peaks (everything under -4 dBFS passes through untouched) instead of turning quiet parts down too.
+- **HypnoRemix critic ignores failed measurements:** a reading that came out as "not a number" or infinite no longer makes the biggest fader move; it is skipped, and a capture made only of such samples counts as silent, so nothing moves.
 - **HypnoRemix Live device:** it reads the faders again after every move, ignores a second click while a capture runs, and its note says "turned up" when tracks were lifted.
 - **A damaged Assistant memory file is kept, not overwritten:** it's moved aside as `memory.corrupt-<date>.json` and a fresh one starts; a file saved with a byte-order mark now reads.
 - **Forgetting is safer:** forgetting by part of a note needs at least 3 letters, so "forget a" no longer wipes every note with an "a"; notes saved without an id keep a stable one and can be forgotten.
