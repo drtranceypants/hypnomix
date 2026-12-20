@@ -1810,6 +1810,70 @@ def _ttl_path_uri(session_dir, state_dir_path, kit_rel):
     return urllib.parse.quote(rel, safe="/:@!$&'()*+,;=-._~")
 
 
+def _existing_kit_rel(session_dir, kit_rel):
+    """`kit_rel`, or its `.sfz`/`.sf2` sibling when only that one exists in the session (a kit built as SFZ
+    must not be loaded as a SoundFont whose file was never written, which plays silence)."""
+    if session_dir is None or Path(kit_rel).is_absolute():
+        return kit_rel
+    base = Path(session_dir)
+    if (base / kit_rel).exists():
+        return kit_rel
+    suf = Path(kit_rel).suffix.lower()
+    other = {".sf2": ".sfz", ".sfz": ".sf2"}.get(suf)
+    if other and (base / Path(kit_rel).with_suffix(other)).exists():
+        return str(Path(kit_rel).with_suffix(other).as_posix())
+    return kit_rel
+
+
+def repair_missing_kits(session_path, apply=True):
+    """Sessions imported before v1.1.0 could load an SFZ drum kit into `a-fluidsynth` as a `.sf2` file that was
+    never written, so the drum track played silence. Switch every such kit player to `sfizz` with the `.sfz`
+    that is really there (and rewrite its saved state). Backs the session file up as
+    `<name>.ardour.pre-kit-repair.bak` before changing it. Returns `[(processor name, old path, new path)]`."""
+    sp = Path(session_path)
+    try:
+        tree = ET.parse(sp)
+    except (OSError, ET.ParseError):
+        return []
+    sdir = sp.parent
+    fixed = []
+    for proc in tree.getroot().iter("Processor"):
+        if proc.get("type") != "lv2" or proc.get("unique-id") != KIT_PLAYER_URI:
+            continue
+        lv2 = proc.find("lv2")
+        val = None if lv2 is None else next(
+            (v for v in lv2.iter("Value") if str(v.get("property", "")).endswith(":sf2file")), None)
+        if val is None:
+            continue
+        old = str(val.get("value") or "")
+        if not old or Path(old).is_absolute() or (sdir / old).exists():
+            continue
+        new = _existing_kit_rel(sdir, old)
+        if new == old or not new.lower().endswith(".sfz"):
+            continue
+        fixed.append((proc.get("name") or "", old, new))
+        if not apply:
+            continue
+        proc.set("unique-id", SFIZZ_URI)
+        st = lv2.find("State")
+        if st is not None:
+            for v in list(st):
+                st.remove(v)
+        else:
+            st = ET.SubElement(lv2, "State")
+        ET.SubElement(st, "Value", {"property": SFIZZ_PROP_URI, "type": "http://lv2plug.in/ns/ext/atom#Path",
+                                    "value": new})
+        state_dir = lv2.get("state-dir")
+        if state_dir:
+            write_lv2_state(sdir, proc.get("id"), new, state_dir=state_dir)
+    if fixed and apply:
+        shutil.copy2(sp, sp.with_name(sp.name + ".pre-kit-repair.bak"))
+        tmp = sp.with_name(sp.name + ".kit-repair.tmp")
+        tree.write(tmp, encoding="UTF-8", xml_declaration=True)
+        os.replace(tmp, sp)
+    return fixed
+
+
 def write_lv2_state(
     session_dir,
     proc_id,
@@ -1821,6 +1885,7 @@ def write_lv2_state(
     """Write Lilv LV2 state files (`plugins/<proc_id>/<state_dir>/state.ttl` + `manifest.ttl`)
     so the engine restores `kit_rel` on load in both HypnoMix Studio and headless export
     (`hypnomix9-export`). Auto-selects `sfizz` or `a-fluidsynth` URIs when omitted."""
+    kit_rel = _existing_kit_rel(session_dir, kit_rel)
     if plugin_uri is None:
         plugin_uri = SFIZZ_URI if str(kit_rel).lower().endswith(".sfz") else KIT_PLAYER_URI
     if prop_uri is None:
@@ -1872,6 +1937,7 @@ def attach_default_kit(
     """Insert an LV2 instrument Processor (`sfizz` for `.sfz`, `a-fluidsynth` for `.sf2`) loaded with
     `kit_rel` before `amp` on route `rt`, write its Lilv `state.ttl` under `session_dir/plugins/<id>/state1/`
     when `session_dir` is given, and set the route's Comment to `label`."""
+    kit_rel = _existing_kit_rel(session_dir, kit_rel)
     if plugin_uri is None:
         plugin_uri = SFIZZ_URI if str(kit_rel).lower().endswith(".sfz") else KIT_PLAYER_URI
     prop_uri = SFIZZ_PROP_URI if plugin_uri == SFIZZ_URI else f"{plugin_uri}:sf2file"

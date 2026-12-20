@@ -3660,12 +3660,19 @@ class Engine:
         """Open a session: start the engine on it (restarting ours if it runs another one)."""
         p = snapshot(path)
         _clear_m4l_pause()
+        kit_fixes = []
         if self.binary() is None:
             self.attach()
             raise RuntimeError("attached to a HypnoMix Studio window: open the session in that window (Session → Open)")
         prev = self.session if self.mode == "engine" else None
         with self._transition():
             self._stop()
+            try:  # drum kits an older import pointed at a SoundFont that was never written play silence:
+                # point them at the kit that is there (after the stop, so the engine cannot save over it)
+                from hypnomix.project import drum_kit as _DK
+                kit_fixes = _DK.repair_missing_kits(p)
+            except Exception:
+                kit_fixes = []
             spawned = self._spawn(session=p)
         st = self._await(spawned, True)
         if st["state"] == "failed" and prev and prev != str(p) and Path(prev).is_file():
@@ -3679,6 +3686,10 @@ class Engine:
                 with self.lock:
                     self.notice = f"Could not open {p.name} ({why}): {Path(prev).name} is open again."
                 st = self.status()
+        elif kit_fixes and st["state"] == "running":
+            with self.lock:
+                self.notice = (f"Fixed {len(kit_fixes)} silent drum kit(s) from an older import: "
+                               + ", ".join(n for n, _o, _n in kit_fixes) + f" (backup: {p.name}.pre-kit-repair.bak).")
         return st
 
     @staticmethod
