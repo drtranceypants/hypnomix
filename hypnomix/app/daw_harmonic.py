@@ -710,9 +710,11 @@ def analyze_harmony_subbar(
         tuning = 0.0
     else:
         try:
-            # librosa's own HPSS on purpose: the block-wise one in ears.key matches it to the last bit on some Macs but not
-            # on GitHub's (FFT batching), and a last-bit change can flip a near-tie chord label
-            y_harmonic = librosa.effects.harmonic(y_work, margin=2.0)
+            # librosa.effects.harmonic(y_work, margin=2.0) to the last bit on every machine, with the median filters
+            # threaded: the whole signal goes through librosa's own STFT/ISTFT (not block by block, whose FFT batching
+            # differed in the last bit on GitHub's Macs and could flip a near-tie chord label)
+            from hypnomix.ears.key import harmonic_whole
+            y_harmonic = harmonic_whole(y_work, margin=2.0)
         except Exception:
             y_harmonic = y_work
 

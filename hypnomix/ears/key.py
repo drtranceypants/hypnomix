@@ -128,6 +128,15 @@ def _harmonic_block(y, margin, n_fft):
                          length=y.shape[-1])
 
 
+def harmonic_whole(y, margin=3, n_fft=2048):
+    """librosa.effects.harmonic(y, margin=margin), to the last bit on any machine: the same librosa STFT and ISTFT
+    calls over the whole signal (so the FFTs are batched just as librosa batches them), and only the two median
+    filters, most of the time HPSS takes, run in worker threads (_median31, an exact partial sort). It holds as much
+    memory as librosa's own; harmonic() below holds a fifth of that on long songs, but its block-by-block FFTs can
+    differ from librosa's in the last bit on some machines."""
+    return _harmonic_block(y, margin, n_fft)
+
+
 _BLOCK_MARGIN_FRAMES = 64                                      # frames of the song either side of a block (tests/test_perf_analysis.py shortens it to prove that it matters)
 
 

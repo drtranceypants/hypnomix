@@ -292,14 +292,46 @@ class PadWindowsIdentical(unittest.TestCase):
         self.assertEqual(a, b)
 
 
-class LeadSheetKeepsLibrosaHPSS(unittest.TestCase):
-    def test_lead_sheet_uses_librosa_harmonic(self):
-        # ears.key's block-wise HPSS matched librosa to the last bit on one Mac but not on GitHub's macOS runners (FFT
-        # batching), so the lead sheet stays on librosa's own: a last-bit change could flip a near-tie chord label
+class LeadSheetWholeSignalHPSS(unittest.TestCase):
+    """The lead sheet's HPSS is librosa.effects.harmonic to the last bit on every machine: the whole signal goes through
+    librosa's own STFT and ISTFT once (the block-by-block version batched its FFTs differently and drifted in the last
+    bit on GitHub's Macs, which can flip a near-tie chord), and only the exact median filters are threaded."""
+
+    def _song(self, dtype):
+        sr, n_s = 22050, 25.0
+        t = np.arange(int(sr * n_s)) / sr
+        rng = np.random.default_rng(7)
+        y = sum(np.sin(2 * np.pi * f * t) * a for f, a in ((110, .3), (220, .2), (329.6, .15), (440, .1)))
+        y = y * (1 + .3 * np.sin(2 * np.pi * .5 * t))
+        y[::5513] += .8                                                    # clicks: something for HPSS to take out
+        y += rng.normal(0, .01, t.size)
+        return y.astype(dtype)
+
+    def test_whole_signal_hpss_equals_librosa(self):
+        import librosa
+        from hypnomix.ears.key import harmonic_whole
+        for dtype in (np.float32, np.float64):
+            y = self._song(dtype)
+            mine, theirs = harmonic_whole(y, margin=2.0), librosa.effects.harmonic(y, margin=2.0)
+            self.assertEqual(mine.dtype, theirs.dtype)
+            self.assertTrue(np.array_equal(mine, theirs), f"{dtype.__name__}: not the same samples")
+
+    def test_one_stft_and_one_istft_over_the_whole_signal(self):
+        import librosa
+        from hypnomix.ears.key import harmonic_whole
+        y = self._song(np.float32)
+        with mock.patch.object(librosa, "stft", wraps=librosa.stft) as st, \
+                mock.patch.object(librosa, "istft", wraps=librosa.istft) as ist:
+            harmonic_whole(y, margin=2.0)
+        self.assertEqual(st.call_count, 1)
+        self.assertEqual(st.call_args.args[0].shape, y.shape)               # never a block: FFT batching as librosa's
+        self.assertEqual(ist.call_count, 1)
+
+    def test_lead_sheet_uses_the_whole_signal_hpss(self):
         import inspect
         src = inspect.getsource(DH.analyze_harmony_subbar)
-        self.assertIn("librosa.effects.harmonic(y_work, margin=2.0)", src)
-        self.assertNotIn("_fast_harmonic", src)
+        self.assertIn("harmonic_whole(y_work, margin=2.0)", src)
+        self.assertNotIn("K.harmonic(", src)                                # the block-wise one is for key detection only
 
 
 if __name__ == "__main__":
