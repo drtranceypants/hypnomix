@@ -916,6 +916,44 @@
   }
   const makeBatch = (parent) => (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function' && typeof Node !== 'undefined' ? document.createDocumentFragment() : parent);
   const flushBatch = (parent, batch) => { if (batch && batch !== parent) parent.append(batch); };
+  /* Clip names keep 4.5:1 on every clip colour. Each theme draws a slot from the clip colour its own way (dark mixes it
+     toward black) and gives one ink for all of them, which fell to 3.3:1 on the darker colours. The theme's ink stays
+     wherever it reads; elsewhere the name takes white or near-black, whichever reads better, as the Arrangement's titles
+     do. One measure per colour and theme. */
+  const slotInk = new Map();
+  let inkCx = null;
+  const cssRgba = (c) => {
+    if (!inkCx) { const cv = document.createElement('canvas'); cv.width = cv.height = 1; inkCx = cv.getContext('2d', { willReadFrequently: true }); }
+    if (!inkCx) return null;
+    inkCx.clearRect(0, 0, 1, 1); inkCx.fillStyle = '#000'; inkCx.fillStyle = c; inkCx.fillRect(0, 0, 1, 1);
+    const d = inkCx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255];
+  };
+  const relLum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+  const over = (fg, bg) => [0, 1, 2].map((i) => fg[i] * fg[3] + bg[i] * (1 - fg[3]));
+  const ratioOf = (a, b) => { const x = relLum(a), y = relLum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  function fitSlotInk(scope) {
+    if (!scope || typeof getComputedStyle !== 'function' || typeof document === 'undefined' || !document.createElement) return;
+    const themeInk = getComputedStyle(document.documentElement).getPropertyValue('--clip-tx').trim();
+    scope.querySelectorAll('.slot.clip:not(.group-slot)').forEach((el) => {
+      const c = el.style.getPropertyValue('--c');
+      const cs = getComputedStyle(el);
+      const key = themeInk + '|' + c + '|' + cs.backgroundColor;
+      let ink = slotInk.get(key);
+      if (ink === undefined) {
+        ink = '';
+        const bg = cssRgba(cs.backgroundColor), tx = cssRgba(themeInk || cs.color);
+        if (bg && tx && bg[3] > 0.99) {
+          if (ratioOf(over(tx, bg), bg) < 4.5) {
+            /* opaque: a mid-tone clip (orange, #e07b53 in dark) needs every bit of the dark ink to pass */
+            const dark = [8, 9, 12], light = [255, 255, 255];
+            ink = ratioOf(dark, bg) >= ratioOf(light, bg) ? '#08090c' : '#ffffff';
+          }
+        }
+        slotInk.set(key, ink);
+      }
+      if (ink) el.style.setProperty('--clip-tx', ink); else el.style.removeProperty('--clip-tx');
+    });
+  }
 
   function findDevicesRoot() {
     return (HX.$ && HX.$('#devices')) || null;
@@ -5163,6 +5201,7 @@
     });
     stopRow(tracks, sceneList.length, () => Object.keys(S.launched).forEach(HX.stopTrackClip), '', frag, rets);
     flushBatch(grid, frag);
+    fitSlotInk(grid);
     renderMix(tracks, rets);
     syncLaunch();
   }
@@ -5332,6 +5371,7 @@
     }
     stopRow(tracks, rows, () => HX.stopAllClips(), ' (on the bar)', frag, rets);
     flushBatch(grid, frag);
+    fitSlotInk(grid);
     renderMix(tracks, rets);
     renderStrip();
     renderProps();
@@ -6595,6 +6635,7 @@
     if (!isSessionVisible()) { sessionDirty = true; return; }
     renderProps(); scheduleDockProps();
   });
+  HX.on('theme', () => { if (grid) fitSlotInk(grid); });
   HX.on('theme', () => {
     if (!grid || !engine) return;
     if (!isSessionVisible()) { sessionDirty = true; return; }

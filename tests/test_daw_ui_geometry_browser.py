@@ -850,6 +850,66 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             finally:
                 browser.close()
 
+    # Every visible text node checked against WCAG AA (4.5:1, or 3:1 for large text) on its real background: colours are
+    # resolved through a 1x1 canvas, so color(srgb ...) and color-mix() backgrounds read right. Disabled controls are exempt,
+    # and so are the meter scale numbers (left for later). `only` limits the check to a selector.
+    _AA_AUDIT = r"""
+        (only) => {
+          const cv = document.createElement('canvas'); cv.width = cv.height = 1; const cx = cv.getContext('2d', { willReadFrequently: true });
+          const rgba = (c) => { cx.clearRect(0,0,1,1); cx.fillStyle = '#000'; cx.fillStyle = c; cx.fillRect(0,0,1,1); const d = cx.getImageData(0,0,1,1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+          const lum = ([r,g,b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126*f(r) + 0.7152*f(g) + 0.0722*f(b); };
+          const blend = (top, bot) => { const a = top[3]; return [top[0]*a + bot[0]*(1-a), top[1]*a + bot[1]*(1-a), top[2]*a + bot[2]*(1-a), 1]; };
+          const bgOf = (el) => { const stack = []; let e = el; while (e && e.nodeType === 1) { const cs = getComputedStyle(e); if (cs.backgroundImage && cs.backgroundImage !== 'none') return null; const c = rgba(cs.backgroundColor); if (c[3] > 0) { stack.push(c); if (c[3] >= 0.99) break; } e = e.parentElement; } let out = [255,255,255,1]; if (!stack.length || stack[stack.length-1][3] < 0.99) out = document.documentElement.dataset.theme === 'light' ? [255,255,255,1] : [0,0,0,1]; for (let i = stack.length - 1; i >= 0; i--) out = blend(stack[i], out); return out; };
+          const out = []; const seen = new Set();
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          let n; while ((n = walker.nextNode())) {
+            const t = n.textContent.trim(); if (t.length < 2) continue;
+            const el = n.parentElement; if (!el || seen.has(el)) continue; seen.add(el);
+            const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+            const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
+            if (el.closest('[disabled], [aria-disabled="true"], .disabled, .is-disabled, [hidden], canvas, svg')) continue;
+            if (only && !el.closest(only)) continue;
+            if (el.closest('.fader-wrap .scale')) continue;
+            const hit = document.elementFromPoint(Math.min(innerWidth-1, Math.max(0, r.left + Math.min(r.width/2, 8))), Math.min(innerHeight-1, Math.max(0, r.top + r.height/2)));
+            if (!hit || !(hit === el || el.contains(hit) || hit.contains(el))) continue;
+            let op = 1; for (let e = el; e && e.nodeType === 1; e = e.parentElement) op *= parseFloat(getComputedStyle(e).opacity);
+            const bg = bgOf(el); if (!bg) continue;
+            let fg = rgba(cs.color); fg = blend([fg[0], fg[1], fg[2], fg[3] * op], bg);
+            const L1 = lum(fg), L2 = lum(bg); const ratio = (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+            const px = parseFloat(cs.fontSize), bold = parseInt(cs.fontWeight) >= 700; const large = px >= 24 || (bold && px >= 18.66);
+            const need = large ? 3 : 4.5;
+            if (ratio < need) out.push({ ratio: Math.round(ratio*100)/100, px: Math.round(px*10)/10, t: t.slice(0, 28), sel: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + '.' + String(el.className).split(' ').slice(0,2).join('.'), x: Math.round(r.x), y: Math.round(r.y) });
+          }
+          out.sort((a, b) => a.ratio - b.ratio); return out;
+        }
+    """
+
+    def test_text_meets_wcag_aa_in_every_theme_and_main_view(self) -> None:
+        """Found by a contrast sweep of 12 themes x 4 views: Session clip names on darker clip colours (dark, 3.3:1), the
+        Review "key" badge and "Connect AI Key" link (light, 1.7 and 2.2:1), the lit Follow button (Session Classic, 1.25:1),
+        the lit Library and Devices toggles (Slate, Forest, Analog, Paper, Rainbow, 3.1-4.1:1), counts on selected rows and
+        the Session knob names (Analog, Forest, Crimson, 3.4-4.4:1)."""
+        from playwright.sync_api import sync_playwright
+
+        themes = ["dark", "light", "session-classic", "midnight", "slate", "forest", "crimson", "analog", "psychedelic", "rainbow", "paper"]
+        bad = []
+        with sync_playwright() as p:
+            browser, page = self._open_page(p)
+            try:
+                for theme in themes + ["session-mid-dark"]:
+                    page.evaluate("(t) => { document.documentElement.dataset.theme = t; HX.emit('theme'); }", theme)
+                    # Session Mid-Dark is mid-grey by design: its dimmest text tier cannot reach 4.5:1 there, so only the
+                    # two items that read worst (2.5:1) are held to it
+                    only = "#btnFollow, .rv-listener-key-warn" if theme == "session-mid-dark" else None
+                    for view in ("arrange", "mixer", "session", "review"):
+                        page.evaluate("(v) => HX.setView(v)", view)
+                        page.wait_for_timeout(350)
+                        for r in page.evaluate(self._AA_AUDIT, only):
+                            bad.append(f"{theme}/{view}: {r['ratio']}:1 {r['px']}px {r['sel']} '{r['t']}'")
+            finally:
+                browser.close()
+        self.assertEqual(bad, [], "text below WCAG AA:\n" + "\n".join(bad[:40]))
+
     # ------------------------------------------------------------------ 3. no fade-handle clutter at rest
     def test_fade_handles_hidden_at_rest_and_shown_on_hover(self) -> None:
         """Fade handles are painted (6x6 squares, 5x5 outline) on the arrangement canvas only for the selected or hovered clip."""

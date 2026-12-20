@@ -789,6 +789,27 @@
   border-color: #ffe600;
 }
 
+/* Lit Library / Devices toggles (and Follow / Loop) in themes whose accent, as text on its own tint, fell to 3.1–4.4:1:
+   the words lean toward the theme's main text colour (WCAG AA 4.5:1); the accent stays in the tint and the border */
+:root[data-theme="slate"] #app .topbar .top-lib-btn.on,
+:root[data-theme="slate"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill),
+:root[data-theme="forest"] #app .topbar .top-lib-btn.on,
+:root[data-theme="forest"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill),
+:root[data-theme="analog"] #app .topbar .top-lib-btn.on,
+:root[data-theme="analog"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill),
+:root[data-theme="paper"] #app .topbar .top-lib-btn.on,
+:root[data-theme="paper"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill),
+:root[data-theme="rainbow"] #app .topbar .top-lib-btn.on,
+:root[data-theme="rainbow"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill) {
+  color: color-mix(in srgb, var(--acc) 40%, var(--tx0));
+}
+:root[data-theme="slate"] #btnFollow.on,
+:root[data-theme="slate"] #btnLoop.on,
+:root[data-theme="forest"] #btnFollow.on,
+:root[data-theme="forest"] #btnLoop.on {
+  color: color-mix(in srgb, var(--acc) 40%, var(--tx0)) !important;
+}
+
 /* Light + Amber: #965a00 carries white --acc-ink at 5.59:1 (WCAG AA); #b86e00 gave 3.99:1 on every .on button. Dark themes and the emulator skins keep their own amber. */
 :root[data-theme="light"][data-scheme="amber"]   { --acc: #965a00; --acc-dim: #734500; --acc-bg: rgba(217,119,6,.14); --acc-2: rgba(217,119,6,.14); --acc-ink: #ffffff; --focus: #8a5100; }
 :root[data-theme="paper"][data-scheme="amber"]   { --acc: #7e2d0c; --acc-dim: #662308; --acc-bg: rgba(126,45,12,.15);  --acc-2: rgba(126,45,12,.15);  --acc-ink: #fff8f2; --focus: #662308; }
@@ -1546,7 +1567,9 @@ button { cursor: default; }
   font: 600 10.5px/1 var(--mono); padding: 1px 5px; border-radius: 99px;
   background: rgba(255,255,255,.07); color: var(--tx2); text-transform: uppercase;
 }
-.rv-mchip.needs-key .rv-mchip-tag { background: rgba(232, 179, 57, 0.24); background: color-mix(in srgb, var(--warn, #d8b456) 24%, transparent); color: var(--warn, #d8b456); }
+/* a solid amber badge with dark ink: amber words on a 24% amber tint over the lit chip read 3.3:1 (dark) and 1.7:1 (light) */
+.rv-mchip.needs-key .rv-mchip-tag { background: var(--warn, #d8b456); color: #1a1200; }
+[data-theme="paper"] .rv-mchip.needs-key .rv-mchip-tag { color: #ffffff; }   /* paper's amber is dark (#9a6508) */
 
 /* Per-model reports + combined summary strip */
 .rv-reports {
@@ -1647,6 +1670,11 @@ button { cursor: default; }
   color: var(--warn, #d8b456);
 }
 .rv-listener-key-warn:hover { filter: brightness(1.1); }
+/* the light theme's amber (#d97706) is a fill colour: as text on its own pale tint it read 2.2:1, so the key warning takes a deep amber there */
+[data-theme="light"] .rv-listener-key-warn,
+[data-theme="session-classic"] .rv-listener-key-warn,
+[data-theme="paper"] .rv-listener-key-warn { color: #5a2d00; }
+[data-theme="session-mid-dark"] .rv-listener-key-warn { color: var(--tx0); }   /* amber on amber-over-grey read 2.5:1 */
 .rv-listener-wiki { white-space: nowrap; font-size: var(--fs-xs); }
 
 /* In-app AI Listener Setup Wiki Modal */
@@ -3133,7 +3161,8 @@ button { cursor: default; }
 .sg-mix .sg-togs .tog::after { width: 20px; height: 20px; }
 .sg-mix .sg-knobs { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 2px; margin: auto 0; flex: none; padding: 1px 0; }
 .sg-mix .sg-kitem { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 3px; min-width: 0; }
-.sg-mix .sg-kitem .sg-klbl { font-size: 10.5px; font-weight: 600; color: var(--tx3); letter-spacing: .01em; line-height: 1; white-space: nowrap; }
+/* knob names (Rev, Dly…) are real labels: second text tier (--tx3 fell to 4.2:1 in Crimson and Analog, 2.9:1 in Session Mid-Dark) */
+.sg-mix .sg-kitem .sg-klbl { font-size: 10.5px; font-weight: 600; color: var(--tx2); letter-spacing: .01em; line-height: 1; white-space: nowrap; }
 .sg-mix .sg-kitem .knob.sm { width: clamp(16px, calc(17px * var(--ui-scale)), 21px); height: clamp(16px, calc(17px * var(--ui-scale)), 21px); flex: none; cursor: ns-resize; }
 @container (max-width: 96px) {
   .sg-mix .sg-kitem .sg-klbl { display: none; }
@@ -3162,7 +3191,7 @@ button { cursor: default; }
 .sg-mix .cell.master-cell .label { flex-shrink: 0; font-weight: 700; color: var(--tx1); }
 .sg-mix .cell.master-cell .sg-master-vol { width: 48px; max-width: 52px; height: auto; min-height: calc(16px * var(--ui-scale)); text-align: center; font-weight: 600; padding: 1px 3px; }
 .sg-mix .cell.master-cell .sg-m-meta { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; text-align: left; justify-content: flex-start; flex: 1; min-width: 0; }
-.sg-mix .cell.master-cell .sg-m-sub { font-size: 10.5px; color: var(--tx3); line-height: 1.25; margin-top: auto; }
+.sg-mix .cell.master-cell .sg-m-sub { font-size: 10.5px; color: var(--tx2);   /* the output name: --tx3 read 4.2:1 in Crimson and Analog */ line-height: 1.25; margin-top: auto; }
 .sg-bottom-tabs { flex: none; display: flex; align-items: center; gap: 4px; padding: 3px 8px; background: var(--bg0); border-top: 1px solid var(--line); }
 .sg-bottom-tabs .sg-btab { min-height: 22px; height: auto; line-height: 1.25; padding: 2px 10px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--bg1); color: var(--tx2); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
 .sg-bottom-tabs .sg-btab:hover { color: var(--tx0); background: var(--bg2); }
@@ -3884,6 +3913,8 @@ button { cursor: default; }
 .br-cat.on { background: var(--bg3); color: var(--tx0); }
 .br-cat.on svg { color: var(--acc); }
 .br-cat small { margin-left: auto; color: var(--tx3); font-family: var(--mono); font-size: var(--fs-xs); }
+/* on a selected row (a raised, tinted background) the counts take the second text tier: --tx3 fell to 3.4:1 there in the Analog, Forest and Crimson themes */
+.br-cat.on small, .scene.sel small { color: var(--tx2); }
 .br-items { overflow-y: auto; padding: var(--s2) 0; }
 .br-item { height: calc(20px * var(--ui-scale)); display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s5); color: var(--tx1); white-space: nowrap; min-width: 0; overflow: hidden; }
 .br-item:hover { background: var(--bg2); color: var(--tx0); }
@@ -9208,10 +9239,21 @@ footer.status .ptog.gen-pill.on {
 
 /* Wave 34: Light-mode warm amber toggles — crisp amber tint with deep-amber text (no muddy rust-pink) */
 :root[data-theme="light"] #btnFollow.on,
-:root[data-theme="light"] #btnLoop.on {
+:root[data-theme="light"] #btnLoop.on,
+:root[data-theme="session-classic"] #btnFollow.on,   /* the other light-background themes lit Follow in amber on pale amber: 1.25:1 */
+:root[data-theme="session-classic"] #btnLoop.on,
+:root[data-theme="paper"] #btnFollow.on,
+:root[data-theme="paper"] #btnLoop.on {
   background: #fdf3e1 !important;
   color: #8a5100 !important;
   border-color: #d9a54a !important;
+}
+/* Session Mid-Dark lights its buttons solid amber with dark ink (its .tbtn.on); Follow and Loop's own tint read 2.6:1 on mid-grey */
+:root[data-theme="session-mid-dark"] #btnFollow.on,
+:root[data-theme="session-mid-dark"] #btnLoop.on {
+  background: var(--acc) !important;
+  color: var(--acc-ink) !important;
+  border-color: var(--acc-dim) !important;
 }
 
 /* Wave 34: Master strip footer baseline — name/volume rows line up with channel & return strips
