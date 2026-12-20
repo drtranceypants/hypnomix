@@ -754,6 +754,28 @@ class Critic(Isolated):
         self.assertEqual([m["delta_db"] for m in res["moves"]], [1.0])
         self.assertEqual(res["progress"]["moved"], ["sub_thin"])
 
+    def test_a_nan_measurement_makes_no_move(self):
+        # review N9: a NaN low-end crest got the largest move (-1.5 dB) and a NaN mud band the 2.5 dB cap
+        bass = {"index": 0, "id": 6, "name": "[HypnoRemix] Sub Bass", "is_remix": True}
+        pad = {"index": 1, "id": 5, "name": "[HypnoRemix] Warm Pad", "is_remix": True}
+        nan = float("nan")
+        gate = fake_gate(failed=("loudness_and_crest", "tonal_balance_corridor"), tp=nan, metrics_by={
+            "loudness_and_crest": {"crest_factor_db": 12.0, "min_crest_factor_db": 8.0, "low_end_crest_db": nan,
+                                   "min_low_end_crest_db": 6.5},
+            "tonal_balance_corridor": {"bands_rel_mid_db": {"low_mid_mud_250_500": nan, "sub_bass_35_120": float("inf"),
+                                                            "harshness_2500_5500": nan}}})
+        res = self.critic_with([bass, pad], gate, {})
+        self.assertEqual(res["moves"], [])
+        self.assertEqual(srv.critic_progress(gate()["checks_by_name"], gate()["metrics"]), {})
+
+    def test_a_capture_of_only_nan_samples_counts_as_silent(self):
+        y = np.full((48000 * 2, 2), np.nan, dtype=np.float32)
+        sf.write(str(self.cap), y, 48000, subtype="FLOAT")
+        bass = {"index": 0, "id": 6, "name": "[HypnoRemix] Sub Bass", "is_remix": True}
+        res = srv.evaluate_and_recommend_mix({"tracks": [bass]}, str(self.cap), {})
+        self.assertEqual(res["moves"], [])
+        self.assertEqual(res["verdict"], "silent")
+
     def test_lifting_pads_for_bare_a_cappella_gaps_stops_when_it_does_not_help(self):
         # review #12: the +1.5 dB pad lift for bare a cappella gaps was never checked, so it repeated to +3 dB
         pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Warm Pad", "is_remix": True, "volume_db": -8.0, "baseline_db": -8.0}

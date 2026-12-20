@@ -21,11 +21,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 - **Remix:** a quiet, unmastered song gets a loudness note, never "the mix sounds squashed"; a thin low end lifts only bass layers, never a pad; with no vocal track to lift, the vocal fix makes the whole move; the vocal is always part of the judged mix, however many clips the song has (above 12 it dropped out); empty or silent stems give a plain reason instead of a crash or "needs a listen".
 - **Remix "Extreme" pass:** it softens only the peaks (everything under -4 dBFS passes through untouched) instead of turning quiet parts down too.
+- **HypnoRemix critic ignores failed measurements:** a reading that came out as "not a number" or infinite no longer makes the biggest fader move; it is skipped, and a capture made only of such samples counts as silent, so nothing moves.
 - **HypnoRemix Live device:** it reads the faders again after every move, ignores a second click while a capture runs, and its note says "turned up" when tracks were lifted.
 - **A damaged Assistant memory file is kept, not overwritten:** it's moved aside as `memory.corrupt-<date>.json` and a fresh one starts; a file saved with a byte-order mark now reads.
 - **Forgetting is safer:** forgetting by part of a note needs at least 3 letters, so "forget a" no longer wipes every note with an "a"; notes saved without an id keep a stable one and can be forgotten.
+- **HypnoDAW's side column can't stay hidden after a startup error:** the first-paint stand-in that hides it while the Assistant docks is now lifted 2 seconds after the page loads even if an app script failed first.
 - **The Assistant reads your session's real name** and shows playing or stopped (not a raw value); a slow engine read keeps the name it had, so the cached system prompt stays the same.
 - **Long global notes no longer hide the open project's notes** or the suggestions waiting for your OK.
+- **Long project notes no longer hide the suggestions waiting for your OK:** the open project's notes now share the Assistant's memory space too, newest first, so a suggestion and its id always reach the Assistant.
+- **Forgetting a note never takes more than one by accident:** if your words match several notes, nothing is forgotten and the Assistant lists them and asks which one; when it has a note's id, it forgets only that note (before, "forget the" removed every note with "the" in it).
 - **Claude, Codex and Gemini command-line tools are found** under a current fnm, a moved nvm, asdf or mise folder (`FNM_DIR`, `NVM_DIR`, `ASDF_DATA_DIR`, `MISE_DATA_DIR`, `XDG_DATA_HOME`) and fnm on Windows.
 - **Memory and Past Chats tabs:** a failed click says why, a half-typed note survives a redraw, Open, Delete and New Chat ignore double clicks, the × buttons have names for screen readers, and New Chat or switching chats waits while the Assistant is busy.
 - **Release Gate:** no crash on 6- or 8-channel or empty files; clips under half a second are measured with proper loudness weighting; check 9 keeps to its listen-list limit.

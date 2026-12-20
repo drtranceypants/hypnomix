@@ -294,7 +294,8 @@ waiting there is saved until you say so. If a click doesn't work (for example th
 why and the note stays as it was.
 
 - Asking the Assistant to forget something needs a word of three letters or more (or the note's id), so a stray
-  "e" never wipes your notes.
+  "e" never wipes your notes. If the words match more than one note, nothing is forgotten: the Assistant lists the
+  notes it found and asks which one you mean. When it has a note's id, it forgets that note only.
 - If `memory.json` gets damaged (for example a hand edit cut short), HypnoMix doesn't overwrite it: it renames it
   to `memory.corrupt-<date>.json` in the same folder and starts a new one. Copy your notes back from it by hand.
 

@@ -234,6 +234,15 @@ class DawUiGeometryStaticInvariants(unittest.TestCase):
 
 
 @unittest.skipUnless(_playwright_available(), "playwright not installed in this Python environment")
+class FirstPaintFailSafe(unittest.TestCase):
+    def test_head_script_lifts_the_dock_stand_in_after_load(self) -> None:
+        """review R9: the head script must not rely on js/layout_mode.js alone to lift as-dock-pending."""
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        head = html[:html.index("</head>")]
+        m = re.search(r"addEventListener\('load'[\s\S]{0,200}?classList\.remove\('as-dock-pending'\)", head)
+        self.assertIsNotNone(m, "index.html's head script needs a fail-safe that lifts as-dock-pending after load")
+
+
 class DawUiGeometryBrowserChecks(unittest.TestCase):
     """Real-Chrome geometry, overflow, SVG visibility, and popover hit-test assertions."""
 
@@ -983,6 +992,28 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                         self.assertTrue(end["docked"])
                         self.assertEqual(end["side"], 0)
                     page.context.close()
+            finally:
+                browser.close()
+
+    def test_first_paint_stand_in_lifts_even_if_the_app_scripts_fail(self) -> None:
+        """review R9: as-dock-pending was lifted only by js/layout_mode.js init(), so a script error before it left the
+        side column hidden for good. The head script now lifts it itself 2 s after the page has loaded."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
+                page.route("**/js/**", lambda route: route.abort())          # no app script runs at all
+                page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                self.assertTrue(page.evaluate("() => document.getElementById('app').classList.contains('as-dock-pending')"),
+                                "the stand-in is set before the first paint")
+                page.wait_for_function("() => !document.getElementById('app').classList.contains('as-dock-pending')",
+                                       timeout=6000)
+                page.context.close()
             finally:
                 browser.close()
 
