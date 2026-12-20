@@ -258,7 +258,10 @@ async function runCriticStep() {
             set_info: state.last_set_info || { tempo: 120, tracks: [] },
             capture_wav: state.last_capture_path,
             config: currentConfig(),
+            // what the last pass measured and moved: a move that changed nothing is not repeated (no wasted capture)
+            previous: state.last_critic_progress || null,
         });
+        state.last_critic_progress = (res && res.progress) || null;
         if (res && res.ok === false) {
             setStatus(res.error || (res.findings && res.findings[0]) || "Critic could not listen");
             state.pending_action = null;
@@ -394,6 +397,7 @@ maxApi.addHandler("action_generate", () => {
 
 maxApi.addHandler("action_ratchet", () => {
     state.ratchet_remaining = Math.max(1, Math.min(5, Number(state.rounds) || 3));
+    state.last_critic_progress = null;       // a new ratchet starts fresh
     maxApi.outlet("lom", "inspect_set");
     maxApi.outlet("lom", "snapshot_mix");
     setTimeout(() => triggerCapture("critic"), 300);
