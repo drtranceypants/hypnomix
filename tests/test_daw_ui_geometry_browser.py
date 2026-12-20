@@ -866,6 +866,9 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
     # and so are the meter scale numbers (left for later). `only` limits the check to a selector.
     _AA_AUDIT = r"""
         (only) => {
+          // measure what stays on screen: menus and dialogs fade in (hxPopIn / hxModalIn, 140 ms), and on a busy runner
+          // the first menus were still near opacity 0 when measured (every item read 1:1). Infinite pulses can't finish.
+          document.getAnimations().forEach((a) => { try { a.finish(); } catch (_) {} });
           const cv = document.createElement('canvas'); cv.width = cv.height = 1; const cx = cv.getContext('2d', { willReadFrequently: true });
           const rgba = (c) => { cx.clearRect(0,0,1,1); cx.fillStyle = '#000'; cx.fillStyle = c; cx.fillRect(0,0,1,1); const d = cx.getImageData(0,0,1,1).data; return [d[0], d[1], d[2], d[3] / 255]; };
           const lum = ([r,g,b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126*f(r) + 0.7152*f(g) + 0.0722*f(b); };
