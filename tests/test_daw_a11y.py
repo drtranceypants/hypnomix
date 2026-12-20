@@ -757,8 +757,24 @@ A11Y_LIB_JS = r"""
     return { n, unknown, bad };
   };
 
-  /* WCAG 2.5.8: a control under 24 by 24 px whose 24 px circle reaches another control (its spacing exception) */
-  const targets = () => {
+  /* The part of each element that is on screen: its box less what a scroll area or another clipping box around it
+     hides (the browser's own sum, through IntersectionObserver). */
+  const onScreen = (els) => new Promise((done) => {
+    const out = new Map();
+    if (!els.length || typeof IntersectionObserver !== 'function') { done(out); return; }
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) out.set(e.target, e.intersectionRect);
+      if (out.size >= els.length) { io.disconnect(); done(out); }
+    });
+    els.forEach((el) => io.observe(el));
+    setTimeout(() => { io.disconnect(); done(out); }, 2000);
+  });
+
+  /* WCAG 2.5.8: a control under 24 by 24 px whose 24 px circle reaches another control (its spacing exception).
+     The other control counts as far as it is on screen: the part of a text box a scroll area hides under its edge
+     cannot be clicked, so it crowds nothing. (The Assistant's Gemini key box, half scrolled out under the panel's
+     edge in Chrome on Windows, was measured 10 px nearer the title buttons than any part of it a person can reach.) */
+  const targets = async () => {
     const vw = innerWidth, vh = innerHeight;
     const hitIn = (el, x, y) => { if (x < 0 || y < 0 || x >= vw || y >= vh) return false; const h = document.elementFromPoint(x, y); return !!h && (h === el || el.contains(h)); };
     const all = [];
@@ -772,6 +788,8 @@ A11Y_LIB_JS = r"""
       if (small && hitIn(el, cx - 11.5, cy) && hitIn(el, cx + 11.5, cy) && hitIn(el, cx, cy - 11.5) && hitIn(el, cx, cy + 11.5)) small = false;
       all.push({ el, r, cx, cy, small });
     }
+    const seen = await onScreen(all.filter((x) => !x.small).map((x) => x.el));
+    for (const x of all) { const v = seen.get(x.el); x.vis = v && v.width > 0 && v.height > 0 ? v : x.r; }
     const bad = [];
     for (const a of all) {
       if (!a.small) continue;
@@ -779,7 +797,7 @@ A11Y_LIB_JS = r"""
         if (a === b || a.el.contains(b.el) || b.el.contains(a.el)) continue;
         let gap;
         if (b.small) gap = Math.hypot(a.cx - b.cx, a.cy - b.cy) - 24;
-        else gap = Math.hypot(Math.max(b.r.left - a.cx, 0, a.cx - b.r.right), Math.max(b.r.top - a.cy, 0, a.cy - b.r.bottom)) - 12;
+        else gap = Math.hypot(Math.max(b.vis.left - a.cx, 0, a.cx - b.vis.right), Math.max(b.vis.top - a.cy, 0, a.cy - b.vis.bottom)) - 12;
         if (gap < -0.5) { bad.push(desc(a.el) + ' ' + Math.round(a.r.width) + 'x' + Math.round(a.r.height) + ' next to ' + desc(b.el)); break; }
       }
     }
