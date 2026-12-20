@@ -721,21 +721,151 @@ def _count_clipped_runs(data: np.ndarray, threshold: float = 0.9999, min_run: in
     return total, max_run
 
 
+_TP_MARGIN = 64          # samples of real neighbours around a block (the 4x filter reaches ~10)
+_TP_SCREEN_MIN = 1 << 15  # shorter signals are one or two cheap blocks: measured in full
+_TP_CHUNK = 1 << 14       # screening chunk (divides BLOCK, so a chunk never straddles two blocks)
+_TP_MAIN = 3              # taps either side of the centre that the screen computes outright
+_TP_SLACK = 1e-9          # relative slack on the screen's bounds (the rounding error is ~1e-14)
+
+
+def _true_peak_block(data: np.ndarray, s: int) -> float:
+    """Largest |4x oversampled| value for the output samples of input block [s, s + BLOCK): the exact
+    block computation (resample_poly over the block plus _TP_MARGIN real neighbours either side)."""
+    n = len(data)
+    e = min(n, s + BLOCK)
+    a = max(0, s - _TP_MARGIN)
+    b = min(n, e + _TP_MARGIN)
+    up = resample_poly(np.asarray(data[a:b], dtype=np.float64), 4, 1, axis=0)
+    lo = (s - a) * 4
+    hi = lo + (e - s) * 4
+    return float(np.max(np.abs(up[lo:hi])))
+
+
+_TP_TAPS_CACHE: List[Any] = []
+
+
+def _tp_taps() -> Optional[Tuple[np.ndarray, int]]:
+    """The 4x filter of `resample_poly(x, 4, 1)` read off its own impulse response: W[k, p] is the weight of
+    x[i + k - D] in output sample 4*i + p. None when scipy's filter is not what the screen expects."""
+    if _TP_TAPS_CACHE:
+        return _TP_TAPS_CACHE[0]
+    out: Optional[Tuple[np.ndarray, int]] = None
+    try:
+        c = 128
+        imp = np.zeros(2 * c)
+        imp[c] = 1.0
+        r = resample_poly(imp, 4, 1)
+        nz = np.flatnonzero(r[: 4 * c * 2])
+        m_lo, m_hi = int(nz.min()) - 4 * c, int(nz.max()) - 4 * c
+        d = max(-(m_lo // 4), m_hi // 4, _TP_MAIN)
+        if 8 <= d <= 15 and 4 * c - 4 * d - 4 >= 0 and 4 * c + 4 * d + 4 <= len(r):
+            w = np.zeros((2 * d + 1, 4))
+            for k in range(2 * d + 1):
+                for p in range(4):
+                    w[k, p] = r[4 * c + 4 * (d - k) + p]
+            probe = np.random.default_rng(12345).standard_normal(4096)
+            pad = np.concatenate([np.zeros(d), probe, np.zeros(d)])
+            model = (np.lib.stride_tricks.sliding_window_view(pad, 2 * d + 1) @ w).reshape(-1)
+            ref = resample_poly(probe, 4, 1)
+            if model.shape == ref.shape and float(np.max(np.abs(model - ref))) < 1e-12:
+                out = (w, d)
+    except Exception:
+        out = None
+    _TP_TAPS_CACHE.append(out)
+    return out
+
+
+def _true_peak_candidate_blocks(data: np.ndarray, taps: Tuple[np.ndarray, int]) -> Optional[List[int]]:
+    """Starts of the blocks that can hold the true peak, or None when the screen cannot take this input.
+
+    Every 4x output sample is a fixed FIR of 2D+1 input samples (the taps W), so it is known from the input alone:
+    1. i* = the loudest input sample; the exact value A* of its phase-0 output is a lower bound of the peak.
+    2. Per sample, an upper bound U = |the 7 centre taps computed outright| + (sum of |the other taps|) * (the
+       window's largest |x|) of every output near it. U < L = A* - 3 tol means no output there can be the peak.
+    3. The (few) samples left get their full 4-phase value; a block whose best such value is within tol of the
+       best overall can hold the peak, any other block's peak is strictly lower (the model and resample_poly agree
+       to ~1e-14 relative, tol is 1e-9 relative).
+    The caller then measures those blocks the old way, so the answer is the same float the old loop gave."""
+    if BLOCK % _TP_CHUNK:
+        return None
+    w, d = taps
+    n = len(data)
+    x2 = data.reshape(n, -1) if data.ndim == 1 else data
+    ch = x2.shape[1]
+    nblocks = (n + BLOCK - 1) // BLOCK
+    peak, p_blk, p_ch, p_idx = 0.0, 0, 0, 0
+    for k in range(nblocks):
+        blk = np.abs(np.asarray(x2[k * BLOCK : (k + 1) * BLOCK], dtype=np.float64))
+        m = float(np.max(blk))
+        if not np.isfinite(m):
+            return None
+        if m > peak:
+            peak = m
+            j = int(np.argmax(blk))
+            p_blk, p_idx, p_ch = k, k * BLOCK + j // ch, j % ch
+    if peak == 0.0:
+        return []                      # silence: every output is exactly 0.0, the old loop's answer too
+    if not (1e-100 < peak < 1e100):
+        return None
+    lo_i, hi_i = max(0, p_idx - d), min(n, p_idx + d + 1)
+    win = np.zeros(2 * d + 1)
+    win[lo_i - (p_idx - d) : lo_i - (p_idx - d) + (hi_i - lo_i)] = np.asarray(x2[lo_i:hi_i, p_ch], dtype=np.float64)
+    a_star = abs(float(win @ w[:, 0]))
+    tol = _TP_SLACK * a_star
+    floor = a_star - 3.0 * tol
+    wm = w[d - _TP_MAIN : d + _TP_MAIN + 1]
+    tail = np.abs(w).sum(axis=0) - np.abs(wm).sum(axis=0)
+    wmt = np.ascontiguousarray(wm.T)
+    tail_col = tail[:, None]
+    best = np.zeros(nblocks)
+    best[p_blk] = a_star
+    ln = 2 * d + 1
+    for c_ in range(ch):
+        for s in range(0, n, _TP_CHUNK):
+            e = min(n, s + _TP_CHUNK)
+            seg = np.zeros(e - s + 2 * d)
+            a = max(0, s - d)
+            b = min(n, e + d)
+            seg[a - (s - d) : a - (s - d) + (b - a)] = x2[a:b, c_]
+            sw = np.lib.stride_tricks.sliding_window_view(seg, ln)
+            # largest |x| in each sample's window of ln: doubling maxima, then two overlapping windows of 16
+            m = np.abs(seg)
+            for step in (1, 2, 4, 8):
+                m = np.maximum(m[:-step], m[step:])
+            lmax = np.maximum(m[: e - s], m[ln - 16 : ln - 16 + (e - s)])
+            main = np.empty((2 * _TP_MAIN + 1, e - s))
+            for j in range(2 * _TP_MAIN + 1):
+                main[j] = seg[d - _TP_MAIN + j : d - _TP_MAIN + j + (e - s)]
+            ub = np.abs(wmt @ main)                       # (4, N): the centre taps' output, per phase
+            ub += tail_col * lmax
+            hit = np.flatnonzero(ub.max(axis=0) * (1.0 + _TP_SLACK) >= floor)
+            if hit.size:
+                full = float(np.max(np.abs(sw[hit] @ w)))
+                k = s // BLOCK
+                if full > best[k]:
+                    best[k] = full
+    top = max(float(best.max()), a_star)
+    return [int(k) * BLOCK for k in np.flatnonzero(best >= top - tol)]
+
+
 def _compute_true_peak_dbtp(data: np.ndarray) -> float:
-    """4x polyphase oversampled True Peak per ITU-R BS.1770-4, block-wise with overlap."""
+    """4x polyphase oversampled True Peak per ITU-R BS.1770-4, block-wise with overlap.
+
+    Only the blocks that can hold the peak are oversampled (see _true_peak_candidate_blocks): the answer is
+    bit for bit what measuring every block gives."""
     n = len(data)
     if n == 0:
         return -120.0
-    margin = 64
+    starts: Optional[List[int]] = None
+    if n >= _TP_SCREEN_MIN:
+        taps = _tp_taps()
+        if taps is not None:
+            starts = _true_peak_candidate_blocks(data, taps)
+    if starts is None:
+        starts = list(range(0, n, BLOCK))
     peak = 0.0
-    for s in range(0, n, BLOCK):
-        e = min(n, s + BLOCK)
-        a = max(0, s - margin)
-        b = min(n, e + margin)
-        up = resample_poly(np.asarray(data[a:b], dtype=np.float64), 4, 1, axis=0)
-        lo = (s - a) * 4
-        hi = lo + (e - s) * 4
-        peak = max(peak, float(np.max(np.abs(up[lo:hi]))))
+    for s in starts:
+        peak = max(peak, _true_peak_block(data, s))
     return _lin_to_db(peak)
 
 
