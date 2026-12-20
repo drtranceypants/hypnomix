@@ -1633,7 +1633,7 @@ def judge_remix_mix(
     config = {"gate_profile": "remix", "full_song": bool(full_song), "use_ai_critic": False}
     history: list[dict[str, Any]] = []
     result: dict[str, Any] = {}
-    with tempfile.TemporaryDirectory(prefix="hypnoremix_judge_") as td:
+    with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
         mix_wav, back_wav, vox_wav = Path(td) / "mix.wav", Path(td) / "backing.wav", Path(td) / "vocal.wav"
         data: dict[str, Any] = {}
         if vox is not None and vox.size and float(np.max(np.abs(vox))) > 1e-5:
