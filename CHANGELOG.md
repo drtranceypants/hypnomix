@@ -3,6 +3,11 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.1]
+
+### Fixed
+- **Windows:** the scene Follow Action button in Session view is at least 16 px wide (Windows draws its arrow narrower, so it was a 13.7 px target), and the five browser test files that ran only on the Mac run on Windows too. Three of them served the page from a one-at-a-time test server, and Windows turned away the connections that had to wait, so some of the page's scripts never loaded in those tests; the app's own server was never affected.
+
 ## [2.1.0] - 2026-12-19
 
 Supersedes the unpublished `v2.0.9` draft (includes all `v2.0.9` vocal tuning/alignment, gentler plosives, loop-brace import, remix snapshots, and review-round upgrades plus the full `v2.1.0` integration).

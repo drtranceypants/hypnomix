@@ -245,8 +245,8 @@ jobs:
     # across BOTH operating systems (macOS WKWebView/WebKit + Chromium, Windows WebView2/Chromium),
     # all 7 layouts (default + 6 DAW emulators), dark/light themes, 3 device viewports, and 4 UI zoom scales;
     # plus the chaos suite (test_browser_chaos_and_perf_v170). Every test file that drives a browser must be listed below
-    # (tests/test_ci_browser_job_coverage.py checks it). The files are split in the matrix below: the 4 slowest run as their own job beside the rest, so each Mac
-    # job fits in 60 minutes (CI runners are about twice as slow as a laptop).
+    # (tests/test_ci_browser_job_coverage.py checks it). The files are split in the matrix below: the 4 slowest run as their own job beside the rest, on each
+    # system, so each job fits in 60 minutes (CI runners are about twice as slow as a laptop).
     # HX_BROWSER_JOB=1 makes a missing Playwright or browser FAIL these files instead of skipping them: a skip says OK.
     # Playwright's browsers are cached in ~/.cache/ms-playwright (PLAYWRIGHT_BROWSERS_PATH), keyed by Playwright's version.
     needs: already-tested
@@ -298,15 +298,12 @@ jobs:
               tests/test_daw_view_switch_quiet_and_fast_browser.py
               tests/test_daw_a11y.py
               tests/test_chord_track_browser.py
-          # Windows runs every file that has passed there. Not on Windows yet (they failed on the first Windows run,
-          # 2026-12-19; a known issue in the 2.1.0 notes): test_daw_a11y.py, test_daw_hit_targets_browser.py,
-          # test_daw_review_recs_ui.py, test_daw_view_switch_quiet_and_fast_browser.py, test_fx_chains_store_first_party_browser.py;
-          # and one test: the command palette's tuning popover (HX.layoutMode never appears in Chrome on the Windows runner;
-          # it does on the Mac and on a laptop), deselected below
+          # Windows runs every file, split the same way. (2.1.0 left five files and one test off Windows: three tests
+          # served the page from a one-at-a-time server, and Windows refused the connections that queued behind it, so
+          # some of the page's scripts never loaded. The browser-job coverage test now fails on such a server.)
           - os: windows-latest
             group: main
             files: >-
-              --deselect tests/test_daw_customization_suite.py::TestCustomizationSuite::test_command_palette_tuning_popover_hittest_in_real_browser
               tests/test_ui_matrix_all_devices_browser.py
               tests/test_daw_ui_geometry_browser.py
               tests/test_daw_heavy_load_stress_browser.py
@@ -325,16 +322,24 @@ jobs:
               tests/test_remix_mode_browser.py
               tests/test_m4l_chat_cards_browser.py
               tests/test_studio_tools_e2e_v180.py
-              tests/test_chord_track_browser.py
               tests/test_daw_customization_suite.py
               tests/test_daw_full_browser_e2e_qa.py
+              tests/test_daw_review_recs_ui.py
               tests/test_daw_session_grid_parity.py
               tests/test_daw_song_key_from_chord_track.py
+              tests/test_fx_chains_store_first_party_browser.py
               tests/test_mixer_name_fit.py
               tests/test_tune_align_panel_height.py
               tests/test_tune_align_ui_browser.py
               tests/test_v132_browser_e2e_matrix.py
               tests/test_v132_simple_mode_and_menus.py
+          - os: windows-latest
+            group: slow4
+            files: >-
+              tests/test_daw_hit_targets_browser.py
+              tests/test_daw_view_switch_quiet_and_fast_browser.py
+              tests/test_daw_a11y.py
+              tests/test_chord_track_browser.py
     env:
       CI: "true"
       PYTHONIOENCODING: utf-8
