@@ -9,6 +9,7 @@ Everything stays local on the user's computer:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,7 @@ MAX_MEMORY_CHARS = 500
 MAX_MEMORY_PROMPT_CHARS = 3500
 MAX_ARCHIVED_CHATS = 120
 GUIDE_CHUNK_CHARS = 12_000
+MIN_FORGET_CHARS = 3
 
 VALID_CATEGORIES = ("taste", "preference", "workflow", "gear", "plugin", "genre", "project", "general")
 
@@ -131,7 +133,9 @@ def _clean_entry(raw: object) -> dict | None:
     cat = str(raw.get("category") or "general").strip().lower()
     if cat not in VALID_CATEGORIES:
         cat = "general"
-    mid = str(raw.get("id") or "").strip() or ("mem_" + uuid.uuid4().hex[:8])
+    # A note added by hand without an id gets one made from its text, so it is the same on every load and the
+    # Memory tab's forget (by id) finds it. A random one changed on each read and the note could not be removed.
+    mid = str(raw.get("id") or "").strip() or ("mem_" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:8])
     try:
         sv = int(raw.get("schema_version") or MEMORY_SCHEMA_VERSION)
     except (TypeError, ValueError):
@@ -156,7 +160,7 @@ def _clean_proposal(raw: object) -> dict | None:
     cat = str(raw.get("category") or "preference").strip().lower()
     if cat not in VALID_CATEGORIES:
         cat = "preference"
-    pid = str(raw.get("id") or "").strip() or ("prop_" + uuid.uuid4().hex[:8])
+    pid = str(raw.get("id") or "").strip() or ("prop_" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:8])
     proj = str(raw.get("project") or "").strip()[:120]
     reason = _scrub(str(raw.get("reason") or "")).strip()[:240]
     return {
@@ -175,10 +179,13 @@ def load_memory(home: Path | None = None) -> dict:
     if not p.exists():
         return _empty_memory()
     try:
-        raw = json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
+        raw = json.loads(p.read_text(encoding="utf-8-sig"))     # -sig: a file saved by an editor that adds a BOM still reads
+    except OSError:
         return _empty_memory()
+    except ValueError:
+        raw = None
     if not isinstance(raw, dict):
+        _set_aside(p)
         return _empty_memory()
     out = _empty_memory()
     out["updated_at"] = str(raw.get("updated_at") or out["updated_at"])
@@ -198,6 +205,16 @@ def load_memory(home: Path | None = None) -> dict:
     if isinstance(props, list):
         out["proposals"] = [p for p in (_clean_proposal(x) for x in props) if p is not None][:MAX_PROPOSALS]
     return out
+
+
+def _set_aside(p: Path) -> None:
+    """A memory.json that can't be read (a half-finished hand edit, a damaged disk) is renamed, never overwritten: the next
+    save starts a fresh file and the old notes stay on disk next to it (memory.corrupt-<time>.json) to be put back by hand."""
+    try:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        os.replace(p, p.with_name(f"memory.corrupt-{stamp}-{uuid.uuid4().hex[:4]}.json"))
+    except OSError:
+        pass
 
 
 def _render_memory_md(mem: dict) -> str:
@@ -259,35 +276,40 @@ def remember(
     if cat not in VALID_CATEGORIES:
         cat = "general"
     proj = str(project or "").strip()[:120]
-    norm = re.sub(r"\s+", " ", clean_text.lower())
-
     with _MEM_LOCK:
         mem = load_memory(home)
-        bucket = mem["projects"].setdefault(proj, []) if proj else mem["global"]
-        cap = MAX_PROJECT_MEMORIES if proj else MAX_GLOBAL_MEMORIES
-        existing = next((e for e in bucket if re.sub(r"\s+", " ", e["text"].lower()) == norm), None)
-        if existing is not None:
-            existing["text"] = clean_text
-            existing["category"] = "project" if proj else cat
-            existing["source"] = "user" if source == "user" else "assistant"
-            existing["schema_version"] = MEMORY_SCHEMA_VERSION
-            existing["app_version"] = _app_version()
-            existing["updated_at"] = _now_iso()
-            entry = existing
-        else:
-            entry = {
-                "id": "mem_" + uuid.uuid4().hex[:8],
-                "category": "project" if proj else cat,
-                "text": clean_text,
-                "source": "user" if source == "user" else "assistant",
-                "schema_version": MEMORY_SCHEMA_VERSION,
-                "app_version": _app_version(),
-                "updated_at": _now_iso(),
-            }
-            bucket.append(entry)
-            if len(bucket) > cap:
-                del bucket[:-cap]
+        entry = _add_entry(mem, clean_text, cat, proj, source)
         save_memory(mem, home)
+    return entry
+
+
+def _add_entry(mem: dict, clean_text: str, cat: str, proj: str, source: str) -> dict:
+    """Add (or refresh) one note in mem, in place. The caller holds _MEM_LOCK and saves."""
+    norm = re.sub(r"\s+", " ", clean_text.lower())
+    bucket = mem["projects"].setdefault(proj, []) if proj else mem["global"]
+    cap = MAX_PROJECT_MEMORIES if proj else MAX_GLOBAL_MEMORIES
+    existing = next((e for e in bucket if re.sub(r"\s+", " ", e["text"].lower()) == norm), None)
+    if existing is not None:
+        existing["text"] = clean_text
+        existing["category"] = "project" if proj else cat
+        existing["source"] = "user" if source == "user" else "assistant"
+        existing["schema_version"] = MEMORY_SCHEMA_VERSION
+        existing["app_version"] = _app_version()
+        existing["updated_at"] = _now_iso()
+        entry = existing
+    else:
+        entry = {
+            "id": "mem_" + uuid.uuid4().hex[:8],
+            "category": "project" if proj else cat,
+            "text": clean_text,
+            "source": "user" if source == "user" else "assistant",
+            "schema_version": MEMORY_SCHEMA_VERSION,
+            "app_version": _app_version(),
+            "updated_at": _now_iso(),
+        }
+        bucket.append(entry)
+        if len(bucket) > cap:
+            del bucket[:-cap]
     return entry
 
 
@@ -303,7 +325,8 @@ def forget(query_or_id: str, project: str = "", home: Path | None = None) -> int
         nonlocal removed
         out = []
         for e in items:
-            if e["id"].lower() == needle or needle in e["text"].lower():
+            # A phrase of one or two letters ("a", "e") would match nearly every note: only an exact id then.
+            if e["id"].lower() == needle or (len(needle) >= MIN_FORGET_CHARS and needle in e["text"].lower()):
                 removed += 1
             else:
                 out.append(e)
@@ -400,14 +423,12 @@ def approve_learning(proposal_id: str, home: Path | None = None) -> dict | None:
         if target is None:
             return None
         mem["proposals"] = kept
+        # one load, one save: the proposal leaves the list and the note joins memory together, or neither happens
+        cat = str(target.get("category") or "preference").strip().lower()
+        entry = _add_entry(mem, target["text"], cat if cat in VALID_CATEGORIES else "general",
+                           str(target.get("project") or "").strip()[:120], "user")
         save_memory(mem, home)
-    return remember(
-        target["text"],
-        category=target.get("category", "preference"),
-        project=target.get("project", ""),
-        source="user",
-        home=home,
-    )
+    return entry
 
 
 def dismiss_learning(proposal_id: str, home: Path | None = None) -> bool:

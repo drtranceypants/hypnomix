@@ -933,11 +933,11 @@ def _engine_back(timeout=None):
     return DW.ENGINE.connected()
 
 
-def _engine_read(tool, args):
+def _engine_read(tool, args, timeout=8):
     """One read for a preview or the overview: its structured reply, or None."""
     from hypnomix.app import daw as DW
     try:
-        r = DW.ENGINE.call("tools/call", {"name": tool, "arguments": args}, timeout=8) or {}
+        r = DW.ENGINE.call("tools/call", {"name": tool, "arguments": args}, timeout=timeout) or {}
     except RuntimeError:
         return None
     if r.get("isError"):
@@ -1712,7 +1712,9 @@ def _tool(name, inp):
                         parsed = obj
                 except ValueError:
                     pass
-            text_val = str(parsed.get("text") if parsed else (inp.get("text") or raw_arg or ""))
+            # JSON without "text" (e.g. {"id": "mem_1a2b"}) gives "", never the word "None": forget("None") removed
+            # every note that contained "none" and left the one asked for
+            text_val = str((parsed.get("text") or "") if parsed else (inp.get("text") or raw_arg or ""))
             cat_val = str(parsed.get("category") or inp.get("category") or "preference")
             proj_val = str(parsed.get("project") or inp.get("project") or "")
             if act == "remember":
@@ -2225,9 +2227,12 @@ def _current_project_name():
     try:
         from hypnomix.app import daw as DW
         if getattr(DW, "ENGINE", None) and DW.ENGINE.alive():
-            info = _engine_read("session_get_info", {})
-            if isinstance(info, dict) and info.get("name"):
-                return str(info["name"]).strip()
+            info = _engine_read("session_get_info", {}, timeout=MAP_READ_SECONDS)
+            # the engine calls it sessionName (name: older builds); reading only "name" gave "" for every real session,
+            # so project notes never reached the prompt and past chats were saved without their project
+            nm = (info.get("sessionName") or info.get("name")) if isinstance(info, dict) else ""
+            if nm:
+                return str(nm).strip()[:120]
     except Exception:
         pass
     return ""
@@ -2243,6 +2248,9 @@ def _skills_index_note():
 
 
 MAX_SESSION_MAP_CHARS = 1200
+# The map and project name are read before every message is sent: a busy engine (an export, a render) must not hold
+# the message back for two full 8 s reads. Past this the map is simply left out of that message.
+MAP_READ_SECONDS = 2
 
 
 def _soloed_track_names():
@@ -2265,14 +2273,16 @@ def _session_map_dynamic_note():
         from hypnomix.app import daw as DW
         if not (getattr(DW, "ENGINE", None) and DW.ENGINE.alive()):
             return ""
-        info = _engine_read("session_get_info", {}) or {}
-        tl = (_engine_read("tracks_list", {}) or {}).get("tracks") or []
+        info = _engine_read("session_get_info", {}, timeout=MAP_READ_SECONDS) or {}
+        tl = (_engine_read("tracks_list", {}, timeout=MAP_READ_SECONDS) or {}).get("tracks") or []
         if not info and not tl:
             return ""
         name = str(info.get("sessionName") or info.get("name") or "Untitled").strip()[:120]
         bpm = info.get("tempoBpm")
         sr = info.get("sampleRate")
         tr = info.get("transport")
+        if isinstance(tr, dict):      # the engine sends {rolling, speed, sample, state}: the playhead sample changes all the time
+            tr = tr.get("state") or ("playing" if tr.get("rolling") else "stopped")
         hdr = [f"Session: {name}"]
         if bpm is not None:
             hdr.append(f"BPM: {bpm}")
@@ -2376,7 +2386,36 @@ def with_session_map(model_text, note=None):
     """The person's message as the model sees it, led by the live session map when a HypnoDAW session is open
     (note: the map already read, so send() can read the engine before it takes the lock)."""
     note = (_session_map_dynamic_note() if note is None else note).strip()
-    return f"[{note}]\n\n{model_text}" if note else model_text
+    if not note:
+        return model_text
+    if note == _last_session_map(CHAT.get("history")):
+        # Unchanged since it was last sent: the earlier copy is still in the conversation (a person's message is never
+        # trimmed), so it is not repeated. Repeating it grew the chat by up to MAX_SESSION_MAP_CHARS on every message.
+        return f"[{MAP_UNCHANGED}]\n\n{model_text}"
+    return f"[{note}]\n\n{model_text}"
+
+
+MAP_HEAD = "--- LIVE SESSION MAP (DYNAMIC) ---"
+MAP_UNCHANGED = "Live session map: unchanged since an earlier message"
+
+
+def _last_session_map(history):
+    """The newest live session map a user message in history carries ('' when none does)."""
+    for m in reversed(history or []):
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        c = m.get("content")
+        if isinstance(c, list):           # a message with parts: its text parts
+            c = "\n".join(str(p.get("text") or "") for p in c if isinstance(p, dict))
+        if not isinstance(c, str):
+            continue
+        at = c.find("[" + MAP_HEAD)
+        if at < 0:
+            continue
+        end = c.find("]\n\n", at)
+        if end > at:
+            return c[at + 1:end].strip()
+    return ""
 
 
 def anthropic_system_blocks():
@@ -3330,7 +3369,13 @@ def _label_text(name, inp):
         if act == "forget":
             return "updating memory"
         if act == "recall_chats":
-            q = str(inp.get("text") or "").strip()[:50]
+            q = str(inp.get("arg") or inp.get("text") or "").strip()
+            if q.startswith("{"):
+                try:
+                    q = str((json.loads(q) or {}).get("text") or "")
+                except (ValueError, AttributeError):
+                    q = ""
+            q = q.strip()[:50]
             return f"searching past chats ({q})" if q else "listing past chats"
         return "reading memory"
     if name == "knowledge":
@@ -3603,6 +3648,8 @@ def reset():
             raise RuntimeError("stop the assistant first")
     _archive_current()                      # never lose a past conversation when starting a new one
     with LOCK:
+        if CHAT["busy"]:                    # a message was sent while the old chat was being saved: keep it
+            raise RuntimeError("stop the assistant first")
         CHAT.update(id=uuid.uuid4().hex[:8], items=[], history=[], provider=None, pending=None, error="", usage=new_usage(),
                     msg={}, elided_at=0, engine_mark=None, daw_groups=set(), daw_group_order=[], view=None, seen={}, clipped={},
                     ui_actions=[], in_studio=False, turn_id="", user_deltas=[],
@@ -3622,6 +3669,8 @@ def switch_chat(chat_id):
     raw = AM.load_archived_chat(S.work(), chat_id)
     cleaned = _clean_conversation(scrub_obj(raw))
     with LOCK:
+        if CHAT["busy"]:                    # a message was sent while the old chat was being saved: keep it
+            raise RuntimeError("stop the assistant first")
         CHAT.update(id=cleaned.get("id") or chat_id, items=cleaned.get("items") or [],
                     history=cleaned.get("history") or [], provider=cleaned.get("provider"),
                     pending=None, error="", usage=cleaned.get("usage") or new_usage(),
