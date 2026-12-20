@@ -39,7 +39,7 @@ CURATED_DOCS = (
     ("PLUGINS.md", "Plugin chains, Hypno Suite, and third-party VST3/AU/CLAP tips"),
     ("LIVE.md", "Ableton Live bridge and .als workflow"),
     ("REAPER.md", "REAPER bridge and .rpp workflow"),
-    ("LOGIC.md", "Logic Pro / GarageBand import workflow"),
+    ("LOGIC.md", "Logic import workflow"),
     ("LIBRARY.md", "Sample library, kits, and SoundFonts"),
     ("GUIDE.md", "Complete HypnoDAW & HypnoMix user guide"),
 )
