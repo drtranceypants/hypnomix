@@ -3,6 +3,19 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.3] - Unreleased
+
+### Changed
+- **The HypnoDAW Remix judge hears your session as it plays:** it used to compare the remix with the song's files added together at full level from the start. Now every clip sits at its place, from its trim, for its length, at its track fader plus clip gain and pan, and muted or soloed-out tracks are left out. A centred mono track plays 3 dB down, as HypnoDAW's equal-power panner plays it. Plug-in effects can't be reproduced, and the judge's note says so. Before, a vocal with its fader at -10 dB was judged 10 dB too loud.
+- **Faster Release Gate true peak:** it oversamples only the parts of the song that could hold the peak, with the same answer to the last bit. On a 4-minute song, 1.45 s → 0.32 s of CPU time. The Remix judge runs it on every pass.
+
+### Fixed
+- **Forgetting one note can't remove another:** the same text saved as a general note and in a project used to share one id, so forgetting it removed both. Ids are now unique (general notes keep theirs). An id that still matches two notes removes nothing, and the Assistant lists both with their project.
+- **The HypnoRemix critic won't judge a capture under 3 seconds:** it says "Too short to judge" and moves nothing. A 0.25 s capture used to get a 2.5 dB fader move.
+- **The Assistant keeps your session map on small local models:** Ollama and custom models get the full map with every message (they drop old messages when their window fills). A hosted model gets it again once the last copy is far back. The app now asks Ollama for the model's real context window.
+- **The Remix judge loads its checks safely when two renders start at once.**
+- **Found why key detection's fast split gave a different answer on a 0.05 s clip in 2.1.2:** the median filter librosa uses (scipy) reads just past the start of the data when a clip is only 2 or 3 frames long, so librosa itself can answer differently from run to run there. HypnoMix's own filter had no threading bug. It now hands anything it isn't proven on to scipy and gives the same answer every run on those tiny clips. The fast split stays off for now; CI checks it against librosa on Apple-silicon Macs again.
+
 ## [2.1.2] - 2026-12-20
 
 ### Added
