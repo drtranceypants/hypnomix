@@ -354,6 +354,29 @@ class TestAIMemoryBugs(unittest.TestCase):
         self.assertEqual(len(AM.load_memory(self.home)["global"]), 3)
         self.assertEqual(AM.forget("warm", home=self.home), 1)
 
+    def test_forget_a_phrase_that_matches_several_notes_removes_none_and_lists_them(self):
+        texts = ("Keep the kick dry", "Warm bass", "Gentle tuning on the lead", "Bright vocals",
+                 "Short reverb on the snare", "Wide pads")
+        for t in texts:
+            AM.remember(t, home=self.home)
+        AM.remember("Slow the outro", project="Night Drive", home=self.home)
+        self.assertEqual(AM.forget("the", home=self.home), 0)
+        res = AM.forget_detail("the", home=self.home)
+        self.assertEqual(res["removed"], 0)
+        self.assertEqual(sorted(m["text"] for m in res["matches"]),
+                         sorted(["Keep the kick dry", "Gentle tuning on the lead", "Short reverb on the snare",
+                                 "Slow the outro"]))
+        mem = AM.load_memory(self.home)
+        self.assertEqual(len(mem["global"]), 6)
+        self.assertIn("Night Drive", mem["projects"])
+        self.assertEqual(AM.forget("reverb", home=self.home), 1)    # exactly one match: that one goes
+        self.assertEqual(len(AM.load_memory(self.home)["global"]), 5)
+
+    def test_forget_by_id_only_never_falls_back_to_a_phrase(self):
+        AM.remember("Notes on mem_zz9 style ids", home=self.home)
+        self.assertEqual(AM.forget_detail("mem_zz9", home=self.home, by_id=True)["removed"], 0)
+        self.assertEqual(len(AM.load_memory(self.home)["global"]), 1)
+
     def test_approve_learning_saves_once_so_a_failed_save_never_loses_the_proposal(self):
         from unittest import mock
         prop = AM.propose_learning("Always gain-stage before compressing", home=self.home)
@@ -395,6 +418,22 @@ class TestAIMemoryBugs(unittest.TestCase):
         self.assertIn("Forgot 1", res)
         ids = [e["id"] for e in AM.load_memory(self.home)["global"]]
         self.assertEqual(ids, [keep["id"]])
+
+    def test_memory_tool_forget_prefers_the_id_over_the_phrase(self):
+        a = AM.remember("Long reverb on the vocals", home=self.home)
+        b = AM.remember("Short reverb on the snare", home=self.home)
+        res = CH.tool("memory", {"action": "forget", "arg": json.dumps({"id": b["id"], "text": "reverb"})})
+        self.assertIn("Forgot 1", res)
+        self.assertEqual([e["id"] for e in AM.load_memory(self.home)["global"]], [a["id"]])
+
+    def test_memory_tool_forget_phrase_with_several_matches_asks_which(self):
+        a = AM.remember("Long reverb on the vocals", home=self.home)
+        b = AM.remember("Short reverb on the snare", home=self.home)
+        res = CH.tool("memory", {"action": "forget", "text": "reverb"})
+        self.assertIn("nothing was forgotten", res)
+        self.assertIn(a["id"], res)
+        self.assertIn(b["id"], res)
+        self.assertEqual(len(AM.load_memory(self.home)["global"]), 2)
 
     def test_memory_tool_remember_json_without_text_saves_nothing(self):
         res = CH.tool("memory", {"action": "remember", "arg": json.dumps({"category": "taste"})})

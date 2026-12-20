@@ -314,39 +314,49 @@ def _add_entry(mem: dict, clean_text: str, cat: str, proj: str, source: str) -> 
 
 
 def forget(query_or_id: str, project: str = "", home: Path | None = None) -> int:
-    """Remove matching memory entries by id or case-insensitive substring. Returns count removed."""
-    needle = str(query_or_id or "").strip().lower()
-    if not needle:
-        return 0
-    proj = str(project or "").strip()
-    removed = 0
+    """Remove a note by id, or the one note a phrase matches. Returns count removed (see forget_detail)."""
+    return forget_detail(query_or_id, project=project, home=home)["removed"]
 
-    def _keep(items: list[dict]) -> list[dict]:
-        nonlocal removed
-        out = []
-        for e in items:
-            # A phrase of one or two letters ("a", "e") would match nearly every note: only an exact id then.
-            if e["id"].lower() == needle or (len(needle) >= MIN_FORGET_CHARS and needle in e["text"].lower()):
-                removed += 1
-            else:
-                out.append(e)
+
+def forget_detail(query_or_id: str, project: str = "", home: Path | None = None, by_id: bool = False) -> dict:
+    """Remove a note by exact id, or by a phrase that matches exactly one note.
+
+    A phrase that matches more than one note removes nothing: forget("the") used to delete every note containing
+    "the". The matches come back so the caller can ask which one. With by_id=True only an exact id counts.
+    Returns {"removed": n, "matches": [{"id", "text", "project"}]}.
+    """
+    needle = str(query_or_id or "").strip().lower()
+    out = {"removed": 0, "matches": []}
+    if not needle:
         return out
+    proj = str(project or "").strip()
 
     with _MEM_LOCK:
         mem = load_memory(home)
         if not proj:
-            mem["global"] = _keep(mem["global"])
-            for k in list(mem["projects"].keys()):
-                mem["projects"][k] = _keep(mem["projects"][k])
-                if not mem["projects"][k]:
-                    del mem["projects"][k]
+            scopes = [("", mem["global"])] + [(k, v) for k, v in mem["projects"].items()]
         elif proj in mem["projects"]:
-            mem["projects"][proj] = _keep(mem["projects"][proj])
-            if not mem["projects"][proj]:
-                del mem["projects"][proj]
-        if removed:
-            save_memory(mem, home)
-    return removed
+            scopes = [(proj, mem["projects"][proj])]
+        else:
+            scopes = []
+        hits = [(k, e) for k, items in scopes for e in items if e["id"].lower() == needle]
+        if not hits and not by_id and len(needle) >= MIN_FORGET_CHARS:
+            # A phrase of one or two letters ("a", "e") would match nearly every note: only an exact id then.
+            hits = [(k, e) for k, items in scopes for e in items if needle in e["text"].lower()]
+            if len(hits) > 1:
+                out["matches"] = [{"id": e["id"], "text": e["text"], "project": k} for k, e in hits]
+                return out
+        if not hits:
+            return out
+        gone = {id(e) for _, e in hits}
+        mem["global"] = [e for e in mem["global"] if id(e) not in gone]
+        for k in list(mem["projects"].keys()):
+            mem["projects"][k] = [e for e in mem["projects"][k] if id(e) not in gone]
+            if not mem["projects"][k]:
+                del mem["projects"][k]
+        out["removed"] = len(hits)
+        save_memory(mem, home)
+    return out
 
 
 def clear_memory(home: Path | None = None) -> None:

@@ -26,6 +26,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **Forgetting is safer:** forgetting by part of a note needs at least 3 letters, so "forget a" no longer wipes every note with an "a"; notes saved without an id keep a stable one and can be forgotten.
 - **The Assistant reads your session's real name** and shows playing or stopped (not a raw value); a slow engine read keeps the name it had, so the cached system prompt stays the same.
 - **Long global notes no longer hide the open project's notes** or the suggestions waiting for your OK.
+- **Forgetting a note never takes more than one by accident:** if your words match several notes, nothing is forgotten and the Assistant lists them and asks which one; when it has a note's id, it forgets only that note (before, "forget the" removed every note with "the" in it).
 - **Claude, Codex and Gemini command-line tools are found** under a current fnm, a moved nvm, asdf or mise folder (`FNM_DIR`, `NVM_DIR`, `ASDF_DATA_DIR`, `MISE_DATA_DIR`, `XDG_DATA_HOME`) and fnm on Windows.
 - **Memory and Past Chats tabs:** a failed click says why, a half-typed note survives a redraw, Open, Delete and New Chat ignore double clicks, the × buttons have names for screen readers, and New Chat or switching chats waits while the Assistant is busy.
 - **Release Gate:** no crash on 6- or 8-channel or empty files; clips under half a second are measured with proper loudness weighting; check 9 keeps to its listen-list limit.

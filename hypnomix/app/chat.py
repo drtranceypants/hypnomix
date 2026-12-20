@@ -1722,7 +1722,15 @@ def _tool(name, inp):
                 scope = f"project '{proj_val.strip()}'" if proj_val.strip() else "all sessions"
                 return f"Remembered ({entry['id']}, {scope}): {entry['text']}"
             if act == "forget":
-                n = AM.forget(text_val or str(parsed.get("id") or ""), project=proj_val)
+                # A given id wins over the phrase: {"id": "mem_x", "text": "reverb"} once removed every reverb note
+                id_val = str(parsed.get("id") or inp.get("id") or "").strip()
+                res = AM.forget_detail(id_val or text_val, project=proj_val, by_id=bool(id_val))
+                n = res["removed"]
+                if res["matches"]:
+                    listed = "\n".join(
+                        f"- {m['text'][:80]}{'…' if len(m['text']) > 80 else ''} (id={m['id']})" for m in res["matches"][:10])
+                    return (f"That phrase matches {len(res['matches'])} notes, so nothing was forgotten. "
+                            f"Ask the user which one they mean, then forget it by its id:\n{listed}")
                 return f"Forgot {n} memory item{'s' if n != 1 else ''}." if n else "No matching memory item found."
             if act == "list":
                 return data(json.dumps(AM.load_memory(), ensure_ascii=False))
@@ -3903,8 +3911,11 @@ def handle_post(path, body):
                 )
                 return 200, {"ok": True, "entry": entry, "memory": AM.load_memory()}
             if act == "forget":
-                n = AM.forget(body.get("id") or body.get("query") or "", project=body.get("project", ""))
-                return 200, {"ok": True, "removed": n, "memory": AM.load_memory()}
+                id_val = str(body.get("id") or "").strip()
+                res = AM.forget_detail(id_val or body.get("query") or "", project=body.get("project", ""),
+                                       by_id=bool(id_val))
+                return 200, {"ok": True, "removed": res["removed"], "matches": res["matches"],
+                             "memory": AM.load_memory()}
             if act == "propose":
                 prop = AM.propose_learning(
                     body.get("text", ""),
