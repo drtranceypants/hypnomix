@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -371,6 +372,70 @@ class TestAIMemoryBugs(unittest.TestCase):
         self.assertIn("Night Drive", mem["projects"])
         self.assertEqual(AM.forget("reverb", home=self.home), 1)    # exactly one match: that one goes
         self.assertEqual(len(AM.load_memory(self.home)["global"]), 5)
+
+    def _write_raw_memory(self, data):
+        AM.memory_json_path(self.home).write_text(json.dumps(data), encoding="utf-8")
+
+    def test_same_text_global_and_project_without_ids_get_two_ids(self):
+        self._write_raw_memory({"global": [{"text": "Keep the kick dry"}],
+                                "projects": {"Night Drive": [{"text": "Keep the kick dry"}]}})
+        mem = AM.load_memory(self.home)
+        g, p = mem["global"][0]["id"], mem["projects"]["Night Drive"][0]["id"]
+        self.assertNotEqual(g, p)
+        self.assertEqual(g, "mem_" + hashlib.sha1(b"Keep the kick dry").hexdigest()[:8], "global ids must not change")
+        again = AM.load_memory(self.home)
+        self.assertEqual((g, p), (again["global"][0]["id"], again["projects"]["Night Drive"][0]["id"]),
+                         "ids must be the same on every load")
+
+    def test_forget_by_either_id_removes_only_that_note(self):
+        self._write_raw_memory({"global": [{"text": "Keep the kick dry"}],
+                                "projects": {"Night Drive": [{"text": "Keep the kick dry"}]}})
+        mem = AM.load_memory(self.home)
+        g, p = mem["global"][0]["id"], mem["projects"]["Night Drive"][0]["id"]
+        self.assertEqual(AM.forget_detail(p, home=self.home, by_id=True)["removed"], 1)
+        mem = AM.load_memory(self.home)
+        self.assertEqual([e["id"] for e in mem["global"]], [g])
+        self.assertNotIn("Night Drive", mem["projects"])
+        self._write_raw_memory({"global": [{"text": "Keep the kick dry"}],
+                                "projects": {"Night Drive": [{"text": "Keep the kick dry"}]}})
+        self.assertEqual(AM.forget_detail(g, home=self.home, by_id=True)["removed"], 1)
+        mem = AM.load_memory(self.home)
+        self.assertEqual(mem["global"], [])
+        self.assertEqual(len(mem["projects"]["Night Drive"]), 1)
+
+    def test_hand_written_duplicate_ids_are_made_unique_and_stable(self):
+        self._write_raw_memory({
+            "global": [{"id": "mem_dup1", "text": "First note"}, {"id": "mem_dup1", "text": "Second note"}],
+            "projects": {"A": [{"id": "mem_dup1", "text": "Third note"}, {"id": "mem_dup1", "text": "Third note"}]}})
+        mem = AM.load_memory(self.home)
+        notes = mem["global"] + mem["projects"]["A"]
+        ids = [e["id"] for e in notes]
+        self.assertEqual(len(set(ids)), 4)
+        self.assertEqual(ids[0], "mem_dup1", "the first copy keeps its id")
+        self.assertEqual(ids, [e["id"] for e in AM.load_memory(self.home)["global"] +
+                               AM.load_memory(self.home)["projects"]["A"]], "stable across loads")
+
+    def test_forget_by_an_id_that_still_matches_two_notes_removes_none(self):
+        from unittest import mock
+        clash = {"global": [{"id": "mem_x1", "text": "Global kick note"}],
+                 "projects": {"Night Drive": [{"id": "mem_x1", "text": "Project kick note"}]}}
+        with mock.patch.object(AM, "_unique_ids", lambda out: None):
+            self._write_raw_memory(clash)
+            res = AM.forget_detail("mem_x1", home=self.home, by_id=True)
+            self.assertEqual(res["removed"], 0)
+            self.assertEqual(sorted((m["project"], m["text"]) for m in res["matches"]),
+                             [("", "Global kick note"), ("Night Drive", "Project kick note")])
+            self.assertEqual(AM.forget_detail("mem_x1", project="Night Drive", home=self.home, by_id=True)["removed"], 1)
+            self.assertEqual(len(AM.load_memory(self.home)["global"]), 1)
+
+    def test_chat_forget_by_ambiguous_phrase_names_each_notes_project(self):
+        AM.remember("Keep the kick dry", home=self.home)
+        AM.remember("Keep the kick punchy", project="Night Drive", home=self.home)
+        res = CH.tool("memory", {"action": "forget", "arg": json.dumps({"text": "kick"})})
+        self.assertIn("nothing was forgotten", res)
+        self.assertIn("global", res)
+        self.assertIn("Night Drive", res)
+        self.assertEqual(len(AM.load_memory(self.home)["global"]), 1)
 
     def test_forget_by_id_only_never_falls_back_to_a_phrase(self):
         AM.remember("Notes on mem_zz9 style ids", home=self.home)
