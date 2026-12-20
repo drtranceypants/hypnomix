@@ -188,6 +188,30 @@ class EveryFileOnEverySystemAndEngine(unittest.TestCase):
         self.assertNotEqual(sorted(whole_too), expected_units(mac, f, whole_too))
 
 
+class BorrowedBrowserClassesRunOnlyTheirOwnTests(unittest.TestCase):
+    """A browser test class that subclasses another file's (for its server, browsers and open_app()) must not collect
+    that file's tests again: test_daw_hit_targets_browser and test_daw_view_switch_quiet_and_fast_browser turned off
+    three of the chaos file's tests by name, and the four added there later ran three times a run, in both engines."""
+
+    def test_no_inherited_tests(self):
+        import importlib
+        import inspect
+        found = 0
+        for p in sorted(TESTS.glob("test_*.py")):
+            src = p.read_text(encoding="utf-8", errors="replace")
+            if "BrowserChaosAndPerf)" not in src or p.name == "test_browser_chaos_and_perf_v170.py":
+                continue
+            mod = importlib.import_module(f"tests.{p.stem}")
+            for _, cls in inspect.getmembers(mod, inspect.isclass):
+                if cls.__module__ != mod.__name__ or not issubclass(cls, unittest.TestCase):
+                    continue
+                found += 1
+                inherited = sorted(n for n in unittest.TestLoader().getTestCaseNames(cls)
+                                   if not any(n in k.__dict__ for k in cls.__mro__ if k.__module__ == mod.__name__))
+                self.assertEqual(inherited, [], f"{p.name}: {cls.__name__} runs tests of another file again")
+        self.assertGreaterEqual(found, 2, "found none of the classes this guards")
+
+
 class PagesComeFromAThreadedServer(unittest.TestCase):
     """A browser test that serves the DAW folder itself (http.server.SimpleHTTPRequestHandler) does it from a threaded
     server. Chromium opens spare connections next to the ones it uses, and a one-at-a-time socketserver.TCPServer or

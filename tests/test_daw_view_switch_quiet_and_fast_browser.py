@@ -48,9 +48,8 @@ NODE_GROWTH_PCT = 2
 
 @unittest.skipUnless(HAVE_PW or REQUIRED, "Playwright is not installed (pip install playwright)")
 class ViewSwitchQuietAndFast(_base.BrowserChaosAndPerf):
-    test_every_view_in_both_themes_and_both_sizes = None
-    test_escape_closes_the_view_menu = None
-    test_rapid_view_switching_speed_and_memory = None
+    # inherit the server/browser set-up and open_app(); run only our own tests (the base class's run in its own
+    # file: every one of them is turned off below the class, including tests added there later)
 
     def _watch_push_posts(self, page):
         posts = []
@@ -184,6 +183,12 @@ class ViewSwitchQuietAndFast(_base.BrowserChaosAndPerf):
         self.assertLessEqual(heap1 - heap0, HEAP_GROWTH_LIMIT_MB, f"JS heap grew {heap0:.1f} -> {heap1:.1f} MB")
         self.assertEqual(events, [])
 
+
+
+# The chaos file's tests run in that file. Listing three of them here by name let every test added there later run here
+# again too (four more by 2.1.1, each in both engines on a Mac).
+for _name in [n for n in dir(_base.BrowserChaosAndPerf) if n.startswith("test") and n not in ViewSwitchQuietAndFast.__dict__]:
+    setattr(ViewSwitchQuietAndFast, _name, None)
 
 if __name__ == "__main__":
     unittest.main()
