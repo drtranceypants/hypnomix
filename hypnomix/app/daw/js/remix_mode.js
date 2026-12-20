@@ -1278,6 +1278,13 @@
       vocal_chops: -5.0,
       strings_swells: -8.5,
     };
+    /* the render's Release Gate judge settles each stem's fader (bounded critic moves, at most 3 dB from these) */
+    const judged = (renderRes && renderRes.release_gate && renderRes.release_gate.fader_db) || {};
+    const faderDbFor = (role) => {
+      const v = Number(judged[role]);
+      if (role in judged && Number.isFinite(v)) return v;
+      return roleFaderDb[role] !== undefined ? roleFaderDb[role] : -4.5;
+    };
 
     // 1) Non-destructive clip copy for open live sessions (keeps every vocal harmony & band track individually editable with zero shared-bus bleed)
     const toolsList = Array.isArray(M && M.tools) ? M.tools : [];
@@ -1401,8 +1408,8 @@
               midi_events: events,
             },
           });
-          if (toolsList.includes('track_set_fader_db') && roleFaderDb[mRole] != null) {
-            try { await M.call('track_set_fader_db', { id: mTid, db: roleFaderDb[mRole] }); } catch (_) {}
+          if (toolsList.includes('track_set_fader_db') && (roleFaderDb[mRole] != null || mRole in judged)) {
+            try { await M.call('track_set_fader_db', { id: mTid, db: faderDbFor(mRole) }); } catch (_) {}
           }
           midiCreatedRoles.add(mRole);
           midiTrackIds.push(mTid);
@@ -1442,7 +1449,7 @@
           const color = roleColors[st.role] || '#d4845a';
           try { await M.call('track_set_color', { track_id: tid, color }); } catch (_) {}
           if (Array.isArray(M.tools) && M.tools.includes('track_set_fader_db')) {
-            const initDb = roleFaderDb[st.role] !== undefined ? roleFaderDb[st.role] : -4.5;
+            const initDb = faderDbFor(st.role);
             try { await M.call('track_set_fader_db', { id: tid, db: initDb }); } catch (_) {}
           }
           await M.call('session_import_audio', {
@@ -1574,6 +1581,28 @@
     return { tracksAdded, scenesAdded, padTrackId, trackIds: midiTrackIds.concat(Object.values(stemIdToTrackId)) };
   }
 
+  /* one plain sentence about the render's Release Gate result (the same checks the HypnoRemix Live device runs) */
+  const GATE_PLAIN = {
+    3: 'peaks are close to clipping',
+    4: 'the mix sounds squashed',
+    6: 'the tone is unbalanced (too much low end, mud or harshness)',
+    9: 'the vocal sits low under the music',
+  };
+  function remixGateNote(g) {
+    if (!g || !g.ran) return '';
+    const fd = g.fader_db || {};
+    let moved = 0;
+    Object.keys(fd).forEach((role) => {
+      const start = (g.fader_start_db || {})[role];
+      if (typeof start === 'number') moved = Math.max(moved, Math.abs(Number(fd[role]) - start));
+    });
+    const movedTxt = moved >= 0.1 ? ' The remix tracks were turned down by up to ' + moved.toFixed(1) + ' dB to make room.' : '';
+    if (g.verdict === 'pass') return 'Release Gate: all ' + (g.checks_run || []).length + ' checks passed.' + movedTxt;
+    const what = (g.failed_checks || []).map((c) => GATE_PLAIN[c] || ('check ' + c + ' needs a listen')).join('; ');
+    return 'Release Gate: ' + (what || 'something needs a listen') + '.' + movedTxt
+      + ' Listen to this part and adjust your own tracks if needed.';
+  }
+
   async function generateAndAddRemix() {
     if (state.busy) return;
     /* a reloaded page starts counting at 1 again: go on after the remixes the session already holds, so two
@@ -1608,6 +1637,7 @@
       );
 
       let resultCounts = { tracksAdded: 0, scenesAdded: 0, padsAdded: 0 };
+      let gateNote = '';
       if (isEngineConnected) {
         if (!usedBackend) {
           throw new Error('Remix backend failed while live engine is connected; no phantom tracks were added.');
@@ -1652,6 +1682,7 @@
           remix_version: version,
         });
         resultCounts = await applyLiveEngineStemsAndScenes(remix, renderRes, startBar, version);
+        gateNote = remixGateNote(renderRes && renderRes.release_gate);
         const pads = Array.isArray(renderRes && renderRes.sample_pads) ? renderRes.sample_pads : [];
         state.lastSamplePads = pads;
         resultCounts.padsAdded = pads.length;
@@ -1688,7 +1719,8 @@
         + ' · ' + state.prefs.speed_mode + ') to Arrangement at Bars ' + startBar + '–' + endBar
         + (resultCounts.scenesAdded > 0 ? (' + ' + resultCounts.scenesAdded + ' Session scenes') : '')
         + (resultCounts.padsAdded > 0 ? (' + ' + resultCounts.padsAdded + ' sample pads') : '')
-        + '. Keep tweaking and click again to add Remix #' + state.nextVersion + '!';
+        + '. Keep tweaking and click again to add Remix #' + state.nextVersion + '!'
+        + (gateNote ? ' ' + gateNote : '');
       state.noticeKind = 'ok';
       if (HX.toast) HX.toast('Added Remix #' + version + ' at Bar ' + startBar, 3800);
     } catch (err) {

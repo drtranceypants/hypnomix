@@ -632,6 +632,72 @@ class Critic(Isolated):
         self.assertNotIn(2, moved)
         self.assertNotIn(3, moved, "Lead Guitar is not a vocal")
 
+    def critic_with(self, tracks, gate, data, **cfg):
+        with mock.patch.object(srv, "evaluate_audio_release_gate", gate):
+            return srv.evaluate_and_recommend_mix({"tracks": tracks}, str(self.cap), cfg, data)
+
+    def test_with_no_vocal_track_to_lift_the_remix_makes_the_whole_vocal_move(self):
+        # before: the remix took half (-1.25 dB) and the other half was a vocal lift with no vocal to lift,
+        # so a buried vocal needed extra capture passes
+        c9 = {"ok": False, "metrics": {"median_vocal_to_backing_snr_db": -20.0, "min_snr_threshold_db": -9.0}}
+        pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True}
+        moved = {m["track_index"]: m["delta_db"] for m in self.critic([pad], fake_gate(c9=c9))["moves"]}
+        self.assertEqual(moved.get(0), -2.5)
+        vox = {"index": 1, "id": 6, "name": "Lead Vocal"}
+        moved = {m["track_index"]: m["delta_db"] for m in self.critic([pad, vox], fake_gate(c9=c9))["moves"]}
+        self.assertEqual((moved.get(0), moved.get(1)), (-1.25, 2.5), "with a vocal to lift the split is unchanged")
+
+    def test_what_the_song_already_fails_gets_a_note_not_a_move(self):
+        pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True}
+        gate = fake_gate(failed=("clicks_clipping_and_true_peak",), tp=0.5)
+        self.assertTrue(self.critic_with([pad], gate, {})["moves"], "a remix that pushes the peak over still moves")
+        res = self.critic_with([pad], gate, {"song_failed_checks": ["clicks_clipping_and_true_peak"]})
+        self.assertEqual(res["moves"], [])
+        self.assertEqual(res["verdict"], "review", "nothing a remix fader can fix: the loop stops")
+        self.assertTrue(any("Your song already has this" in f for f in res["findings"]), res["findings"])
+
+    def test_the_remix_may_not_bury_the_vocal_more_than_the_song_does(self):
+        pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True}
+        c9 = {"ok": False, "metrics": {"median_vocal_to_backing_snr_db": -14.0, "min_snr_threshold_db": -9.0}}
+        song = {"song_failed_checks": ["vocal_snr_and_anti_acapella"]}
+        self.assertEqual(self.critic_with([pad], fake_gate(c9=c9), dict(song, song_vocal_snr_db=-13.5))["moves"], [])
+        moved = self.critic_with([pad], fake_gate(c9=c9), dict(song, song_vocal_snr_db=-10.0))["moves"]
+        self.assertEqual([m["delta_db"] for m in moved], [-2.5])
+
+    def test_a_move_that_changed_nothing_is_not_repeated(self):
+        # before: mud from the user's own tracks cost a 20 s capture and another -0.5..-1.25 dB on the remix every pass
+        pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True, "volume_db": -8.0, "baseline_db": -8.0}
+        muddy = lambda mud: fake_gate(failed=("tonal_balance_corridor",),
+                                      metrics_by={"tonal_balance_corridor": {"bands_rel_mid_db": {"low_mid_mud_250_500": mud}}})
+        first = self.critic_with([pad], muddy(8.0), {})
+        self.assertEqual([m["delta_db"] for m in first["moves"]], [-1.2])
+        self.assertEqual(first["progress"]["moved"], ["tonal_balance_corridor"])
+        pad2 = dict(pad, volume_db=-9.2)
+        same = self.critic_with([pad2], muddy(8.0), {"previous": first["progress"]})
+        self.assertEqual(same["moves"], [])
+        self.assertEqual(same["verdict"], "review", "the loop stops instead of capturing again for nothing")
+        self.assertTrue(any("didn't change this" in f for f in same["findings"]), same["findings"])
+        better = self.critic_with([pad2], muddy(6.8), {"previous": first["progress"]})
+        self.assertEqual([m["delta_db"] for m in better["moves"]], [-0.6], "a move that helped goes on")
+
+    def test_thin_low_end_lifts_only_a_bass_layer(self):
+        # before: with no bass layer the pad was lifted 2.5 dB, which added mids and measured thinner still
+        thin = fake_gate(failed=("tonal_balance_corridor",),
+                         metrics_by={"tonal_balance_corridor": {"bands_rel_mid_db": {"sub_bass_35_120": -20.0}}})
+        pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True}
+        self.assertEqual(self.critic([pad], thin)["moves"], [])
+        bass = {"index": 1, "id": 6, "name": "[HypnoRemix] Sub Bass", "is_remix": True}
+        moved = {m["track_index"]: m["delta_db"] for m in self.critic([pad, bass], thin)["moves"]}
+        self.assertEqual(moved, {1: 2.5})
+
+    def test_a_move_clamped_away_is_not_counted_as_made(self):
+        pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True, "volume_db": -11.0, "baseline_db": -8.0}
+        gate = fake_gate(failed=("tonal_balance_corridor",),
+                         metrics_by={"tonal_balance_corridor": {"bands_rel_mid_db": {"low_mid_mud_250_500": 8.0}}})
+        res = self.critic_with([pad], gate, {})
+        self.assertEqual(res["moves"], [])
+        self.assertEqual(res["progress"]["moved"], [])
+
     def test_vocal_selection_rules(self):
         names = lambda tr: [t["name"] for t in srv.select_vocal_tracks(tr)]
         self.assertEqual(names([{"index": 0, "id": 1, "name": "Lead Guitar"}, {"index": 1, "id": 2, "name": "Lead Synth"},
@@ -1061,6 +1127,39 @@ class Bridge(Isolated):
         out = self.run_node("done({ c: b.pythonCandidates() });")
         self.assertNotIn("__PYTHON__", out["c"])
         self.assertIn("python3", out["c"])
+
+    def test_each_critic_pass_sends_what_the_last_one_measured(self):
+        out = self.run_node("""
+            const bodies = [];
+            const replies = [
+                { ok: true, verdict: "refine", moves: [{ track_index: 0, delta_db: -1.0 }], findings: [], progress: { metrics: { a: 1 }, moved: ["a"] } },
+                { ok: true, verdict: "review", moves: [], findings: ["x"], progress: { metrics: { a: 1.1 }, moved: [] } },
+            ];
+            const http = require("http");
+            http.request = (opts, cb) => {
+                let body = "";
+                const EE = require("events");
+                const req = new EE();
+                req.write = (d) => { body += d; };
+                req.destroy = () => {};
+                req.end = () => setImmediate(() => {
+                    let reply = { ok: true };
+                    if (opts.path === "/critic/ratchet") { bodies.push(JSON.parse(body)); reply = replies[bodies.length - 1]; }
+                    const res = new EE(); res.statusCode = 200; cb(res);
+                    res.emit("data", Buffer.from(JSON.stringify(reply))); res.emit("end");
+                });
+                return req;
+            };
+            b.state.last_critic_progress = { metrics: { stale: 1 }, moved: ["stale"] };   // left over from an earlier ratchet
+            handlers.action_ratchet();
+            setTimeout(() => {
+                handlers.lom_reply("capture_done", "{}");
+                setTimeout(() => {
+                    handlers.lom_reply("capture_done", "{}");
+                    setTimeout(() => done({ prev: bodies.map((x) => x.previous) }), 900);
+                }, 2200);
+            }, 500);""")
+        self.assertEqual(out["prev"], [None, {"metrics": {"a": 1}, "moved": ["a"]}])
 
     def test_master_captures_first_and_refuses_without_a_fresh_capture(self):
         out = self.run_node("""
