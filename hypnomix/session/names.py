@@ -186,8 +186,7 @@ def _audio_features(y, sr=44100):
     pw = S ** 2; tot = pw.sum() + 1e-12
     low = pw[f < 150].sum() / tot; high = pw[f > 5000].sum() / tot
     cent = float(np.median(librosa.feature.spectral_centroid(S=S, sr=sr)[0]))
-    from hypnomix.ears.key import hpss               # librosa's HPSS to the last bit, its median filters threaded
-    H, P = hpss(S); perc = float((P ** 2).sum() / ((H ** 2).sum() + (P ** 2).sum() + 1e-12))
+    H, P = librosa.decompose.hpss(S); perc = float((P ** 2).sum() / ((H ** 2).sum() + (P ** 2).sum() + 1e-12))
     on = librosa.onset.onset_detect(y=keep, sr=sr, hop_length=hop); onset_rate = len(on) / (len(keep) / sr + 1e-9)
     f0, vflag, vprob = librosa.pyin(keep[: sr * 30], fmin=40, fmax=1500, sr=sr, hop_length=hop)
     voiced = float(np.mean(vflag)) if len(vflag) else 0

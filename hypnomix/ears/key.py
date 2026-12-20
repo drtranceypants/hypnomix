@@ -116,7 +116,8 @@ def _median31(S, axis, w=31):
 
 # The threaded HPSS is proven bit-identical to librosa's only on Apple-silicon Macs (CI checks it there). On a Windows
 # runner the median filters matched but the split differed in the last bits, so everywhere else hpss() is librosa's own.
-FAST_HPSS = sys.platform == "darwin" and platform.machine() == "arm64"
+FAST_HPSS = False   # 2.1.2: off. A CI Mac once gave a different answer on a 0.05 s clip (run to run, so likely a
+                    # race); the callers use librosa directly until it is found. Was: darwin and arm64.
 # ...and only for a librosa whose hpss and softmask we follow step by step (sha1 of their source, as fastpyin checks).
 # 0.10.2 and 0.11 share one hpss; 1.0 makes the percussive mask 1 - the harmonic one when both margins are 1.
 _HPSS_STYLES = {"bf7785df0cd8693c14e640b565affb8b8a4e24d1": "0.10", "215b63326eb9aecbfaa7caffe1ecd0d3c31f7e14": "1.0"}

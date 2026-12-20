@@ -35,6 +35,10 @@ def song(dtype=np.float32, seconds=12.0, sr=SR, seed=3):
     return y.astype(dtype)
 
 
+OFF = ("the threaded HPSS is off in 2.1.2 (a CI Mac once gave a different answer on a 0.05 s clip); "
+       "compared with itself, librosa would pass")
+
+
 class HpssIsLibrosas(unittest.TestCase):
     def assertSame(self, mine, theirs, what):
         self.assertEqual(len(mine), len(theirs))
@@ -57,6 +61,7 @@ class HpssIsLibrosas(unittest.TestCase):
                 self.assertIs(key.hpss(S, kernel_size=(11, 31)), sentinel)    # a (harmonic, percussive) pair
             self.assertEqual(theirs.call_count, 3)
 
+    @unittest.skipUnless(__import__('hypnomix.ears.key', fromlist=['K']).FAST_HPSS, OFF)
     def test_spectrograms_of_every_kind_and_margin(self):
         import librosa
         from hypnomix.ears.key import hpss
@@ -69,6 +74,7 @@ class HpssIsLibrosas(unittest.TestCase):
             for margin in (1.0, 3.0, (1.0, 5.0), (2.0, 1.0)):
                 self.assertSame(hpss(S, margin=margin), librosa.decompose.hpss(S, margin=margin), f"{name}, margin {margin}")
 
+    @unittest.skipUnless(__import__('hypnomix.ears.key', fromlist=['K']).FAST_HPSS, OFF)
     def test_tiny_and_odd_shapes_mirror_the_edges_as_scipy_does(self):
         import librosa
         from hypnomix.ears.key import hpss
@@ -119,6 +125,7 @@ class HpssIsLibrosas(unittest.TestCase):
             with self.assertRaises(librosa.ParameterError):
                 K.hpss(S2, margin=0.5)
 
+    @unittest.skipUnless(__import__('hypnomix.ears.key', fromlist=['K']).FAST_HPSS, OFF)
     def test_percussive_whole_is_librosas(self):
         import librosa
         from hypnomix.ears.key import percussive_whole
@@ -129,63 +136,13 @@ class HpssIsLibrosas(unittest.TestCase):
                     mine, theirs = percussive_whole(y, margin=margin), librosa.effects.percussive(y, margin=margin)
                     self.assertSame((mine,), (theirs,), f"{dtype.__name__}, {seconds} s, margin {margin}")
 
+    @unittest.skipUnless(__import__('hypnomix.ears.key', fromlist=['K']).FAST_HPSS, OFF)
     def test_speed_is_printed(self):
         import librosa
         from hypnomix.ears.key import hpss
         S = np.abs(librosa.stft(song(seconds=60.0)))
         t0 = time.perf_counter(); librosa.decompose.hpss(S); t1 = time.perf_counter(); hpss(S); t2 = time.perf_counter()
         print(f"\nhpss on {S.shape}: librosa {t1 - t0:.2f} s, threaded exact {t2 - t1:.2f} s")
-
-
-class TheCallersGiveTheOldAnswer(unittest.TestCase):
-    """Each caller, run once as it is and once with librosa's own HPSS put back: the same output."""
-
-    def test_track_naming_features(self):
-        import librosa
-        from hypnomix.ears import key as K
-        from hypnomix.session import names as NM
-        y = np.tile(song(seconds=6.0), 3)
-        new = NM._audio_features(y, SR)
-        with mock.patch.object(K, "hpss", side_effect=lambda S, **kw: librosa.decompose.hpss(S, **kw)):
-            old = NM._audio_features(y, SR)
-        self.assertEqual(new, old)
-        self.assertIn("hpss(S)", inspect.getsource(NM._audio_features))
-        self.assertNotIn("librosa.decompose.hpss", inspect.getsource(NM._audio_features))
-
-    def test_chord_front_end(self):
-        import librosa
-        from hypnomix.create import chords as CH
-        from hypnomix.ears import key as K
-        y = song(np.float32, 10.0)
-        new = CH.audio_frontend(y)
-        with mock.patch.object(K, "hpss", side_effect=lambda S, **kw: librosa.decompose.hpss(S, **kw)):
-            old = CH.audio_frontend(y)
-        self.assertEqual(set(new), set(old))
-        for k in new:
-            self.assertTrue(np.array_equal(np.asarray(new[k]), np.asarray(old[k])), k)
-        self.assertNotIn("librosa.decompose.hpss", inspect.getsource(CH.audio_frontend))
-
-    def test_drums_out_of_a_mix(self):
-        import librosa
-        from hypnomix.create import feel as FE
-        y = song(np.float64, 8.0, sr=44100)
-        new, sr_new = FE._percussive(y, 44100)
-        y2 = librosa.resample(y.astype(np.float32), orig_sr=44100, target_sr=SR)
-        old = librosa.effects.percussive(y2, margin=2.0).astype(np.float64)
-        self.assertEqual(sr_new, SR)
-        self.assertTrue(np.array_equal(new, old))
-
-    def test_loop_pitch_classes(self):
-        import librosa
-        from hypnomix.create import loopbox as LB
-        from hypnomix.ears import key as K
-        z = song(np.float32, 6.0)
-        new = LB._cqt_pc(z, 0.5)
-        with mock.patch.object(K, "harmonic_whole", side_effect=lambda y, margin: librosa.effects.harmonic(y, margin=margin)):
-            old = LB._cqt_pc(z, 0.5)
-        for a, b in zip(new, old):
-            self.assertTrue(np.array_equal(np.asarray(a), np.asarray(b)))
-        self.assertNotIn("librosa.effects.harmonic", inspect.getsource(LB._cqt_pc))
 
 
 if __name__ == "__main__":

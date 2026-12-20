@@ -507,8 +507,7 @@ def _cqt_pc(z, perc):
     if perc >= 0.12 and len(z) > 4096:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            from hypnomix.ears.key import harmonic_whole            # librosa's harmonic part to the last bit, median filters threaded
-            h = harmonic_whole(z, margin=3)
+            h = librosa.effects.harmonic(z, margin=3)
     if len(h) < SR_A:
         h = np.concatenate([h, np.zeros(SR_A - len(h), np.float32)])
     with warnings.catch_warnings():
