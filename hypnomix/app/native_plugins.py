@@ -10,7 +10,7 @@ the update through plugin_updates.
 Big add-ons (HypnoJam's engine and model, about 25 GB) are never inside the app: they are listed as an optional download,
 fetched only on a click, with progress, Cancel, resume and a SHA-256 check (see the "optional" half of this file).
 """
-import hashlib, json, os, re, shutil, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import hashlib, json, os, platform, re, shutil, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
 from hypnomix.core import paths
@@ -70,6 +70,46 @@ def target_dirs(platform=None):
         common = local / "Programs" / "Common"                              # the folders the CLAP and VST3 standards name for one user
         return {"CLAP": common / "CLAP", "VST3": common / "VST3"}
     return {"CLAP": Path.home() / ".clap", "VST3": Path.home() / ".vst3"}
+
+
+# ---------------------------------------------------------------- which computer this is
+UNSUPPORTED_REASONS = {"mac-arm64": "Needs an Apple-silicon Mac"}
+_PLATFORM = []                                                              # the real answer, asked once per process
+
+
+def _detect_platform():
+    if sys.platform == "darwin":
+        arm = platform.machine() == "arm64"
+        try:                                                                # Rosetta-safe: under Rosetta platform.machine() says x86_64, but this still says 1
+            sysctl_bin = "/usr/sbin/sysctl" if os.path.isfile("/usr/sbin/sysctl") else "sysctl"
+            r = subprocess.run([sysctl_bin, "-n", "hw.optional.arm64"], capture_output=True, text=True, encoding="utf-8", timeout=2)
+            if r.returncode == 0 and r.stdout.strip() in ("0", "1"):
+                arm = r.stdout.strip() == "1"
+        except Exception:
+            pass
+        return "mac-arm64" if arm else "mac-x64"
+    arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+    return ("win-" if sys.platform.startswith("win") else "linux-") + arch
+
+
+def this_platform():
+    """mac-arm64 | mac-x64 | win-x64 | win-arm64 | linux-x64 | linux-arm64. HYPNOMIX_FAKE_PLATFORM overrides it (tests)."""
+    fake = os.environ.get("HYPNOMIX_FAKE_PLATFORM", "").strip()
+    if fake:
+        return fake
+    if not _PLATFORM:
+        _PLATFORM.append(_detect_platform())
+    return _PLATFORM[0]
+
+
+def platform_supported(req):
+    """True when an entry with this "platform" requirement (e.g. "mac-arm64") may be installed or offered here.
+    No requirement means everywhere."""
+    return not req or req == this_platform()
+
+
+def unsupported_reason(req):
+    return "" if platform_supported(req) else UNSUPPORTED_REASONS.get(req, "Not available on this computer")
 
 
 def manifest():
@@ -268,6 +308,9 @@ def install(ids=None, force=False):
             if want is not None and p["id"] not in want:
                 continue
             name = p.get("name", p["id"])
+            if not platform_supported(p.get("platform")):                   # even when asked for by id or with force
+                skipped.append(dict(name=name, reason=unsupported_reason(p.get("platform")) + ", so it was not installed."))
+                continue
             old_v = _installed_version(state, p["id"])
             if want is None and not force and old_v and status_of(p.get("version", ""), old_v) == "newer":
                 skipped.append(dict(name=name, reason=f"A newer version ({old_v}) is already installed, so it was left alone."))
@@ -331,16 +374,18 @@ def state():
         iv = rec.get("version", "") if have else ""
         rows.append(dict(id=p["id"], name=p.get("name", p["id"]), description=p.get("description", ""),
                          version=p.get("version", ""), installed_version=iv, formats=sorted(p["files"]),
-                         status=status_of(p.get("version", ""), iv), needs_optional=p.get("needs_optional", "")))
+                         status=status_of(p.get("version", ""), iv), needs_optional=p.get("needs_optional", ""),
+                         supported=platform_supported(p.get("platform")),
+                         **({} if platform_supported(p.get("platform")) else dict(unsupported_reason=unsupported_reason(p.get("platform"))))))
     return dict(available=bool(rows), plugins=rows, optional=[_optional_view(o) for o in m["optional"]],
-                prompt_due=bool(rows) and not inst.get("prompted") and any(r["status"] == "new" for r in rows),
+                prompt_due=bool(rows) and not inst.get("prompted") and any(r["status"] == "new" and r["supported"] for r in rows),
                 where={k: str(v) for k, v in target_dirs().items()}, job=dict(JOB))
 
 
 # ---------------------------------------------------------------- the offer made through plugin_updates
 def update_items():
     """The installed ones with a newer bundled version: [(id, name)] for plugin_updates."""
-    return [(r["id"], r["name"]) for r in state()["plugins"] if r["status"] == "outdated"]
+    return [(r["id"], r["name"]) for r in state()["plugins"] if r["status"] == "outdated" and r["supported"]]
 
 
 # ================================================================ optional downloads (big files)
@@ -391,10 +436,12 @@ def _present(entry):
 
 def _optional_view(o):
     fs = _files(o)
-    return dict(id=o["id"], name=o.get("name", o["id"]), description=o.get("description", ""), size_text=o.get("size_text", ""),
+    ok = platform_supported(o.get("platform"))
+    return dict(supported=ok, unsupported_reason=unsupported_reason(o.get("platform")),
+                id=o["id"], name=o.get("name", o["id"]), description=o.get("description", ""), size_text=o.get("size_text", ""),
                 size=sum(f["size"] for f in fs), published=bool(fs), installed=_present(o),
                 checked=False,                                          # never ticked for the person
-                message="" if fs else "Not published yet: it will appear here once the project posts it.")
+                message=unsupported_reason(o.get("platform")) if not ok else "" if fs else "Not published yet: it will appear here once the project posts it.")
 
 
 def _fmt_gb(n):
@@ -461,6 +508,8 @@ def start_download(id_):
     e = _entry(id_)
     if not e:
         raise ValueError("Unknown download.")
+    if not platform_supported(e.get("platform")):
+        raise ValueError(unsupported_reason(e.get("platform")) + ", so this download is not offered here.")
     fs = _files(e)
     if not fs:
         raise ValueError("This download is not published yet.")

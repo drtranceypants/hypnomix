@@ -190,7 +190,7 @@ def _native_items():
     """Only the ones installed from this app earlier; a newer bundled version makes one outdated. Never adds new ones."""
     from hypnomix.app import native_plugins as NP
     return [dict(id="native:" + r["id"], name=r["name"], restart="your music program", status=r["status"], error="")
-            for r in NP.state()["plugins"] if r["status"] in ("outdated", "newer", "current") and r["installed_version"]]
+            for r in NP.state()["plugins"] if r["status"] in ("outdated", "newer", "current") and r["installed_version"] and r["supported"]]
 
 
 def _update_native(id_, run_dir):

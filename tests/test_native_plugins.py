@@ -36,7 +36,8 @@ class Base(unittest.TestCase):
             d.mkdir()
         make_bundle(self.bundle)
         env = {"HOME": str(self.home), "USERPROFILE": str(self.home), "LOCALAPPDATA": str(self.home / "AppData" / "Local"),
-               "HYPNOMIX_BUNDLED_PLUGINS": str(self.bundle), "HYPNOMIX_HOME": str(self.hx)}
+               "HYPNOMIX_BUNDLED_PLUGINS": str(self.bundle), "HYPNOMIX_HOME": str(self.hx),
+               "HYPNOMIX_FAKE_PLATFORM": "mac-arm64"}
         p = mock.patch.dict(os.environ, env)
         p.start()
         self.addCleanup(p.stop)
@@ -315,6 +316,90 @@ class InstallTests(Base):
         self.assertEqual(NP.handle_post("/api/setup/plugins/dismiss", {})[0], 200)
         self.assertEqual(NP.handle_post("/api/setup/plugins/download", {"id": "nope"})[0], 400)
         self.assertIsNone(NP.handle_post("/api/setup/other", {}))
+
+
+class PlatformGateTests(Base):
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.bundle)
+        self.bundle.mkdir()
+        make_bundle(self.bundle)
+        m = json.loads((self.bundle / "manifest.json").read_text(encoding="utf-8"))
+        m["plugins"][1].update(id="hypnojam", name="HypnoJam", platform="mac-arm64", needs_optional="hypnojam-engine")
+        m["optional"] = [{"id": "hypnojam-engine", "name": "HypnoJam engine and model", "platform": "mac-arm64", "size_text": "about 25 GB",
+                          "description": "Big.", "files": [{"path": "e/x.bin", "url": "https://example.com/x", "sha256": "a" * 64, "size": 5}]}]
+        (self.bundle / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+
+    def fake(self, plat):
+        p = mock.patch.dict(os.environ, {"HYPNOMIX_FAKE_PLATFORM": plat})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_unsupported_platforms(self):
+        for plat in ("win-x64", "mac-x64", "linux-x64"):
+            with self.subTest(plat):
+                self.fake(plat)
+                row = {r["id"]: r for r in NP.state()["plugins"]}
+                self.assertFalse(row["hypnojam"]["supported"])
+                self.assertEqual(row["hypnojam"]["unsupported_reason"], "Needs an Apple-silicon Mac")
+                self.assertTrue(row["hypnobass"]["supported"])
+                eng = NP.state()["optional"][0]
+                self.assertFalse(eng["supported"])
+                self.assertEqual(eng["unsupported_reason"], "Needs an Apple-silicon Mac")
+                with self.assertRaises(ValueError):
+                    NP.start_download("hypnojam-engine")
+                r = NP.install(ids=["hypnojam"], force=True)
+                self.assertEqual(r["installed"], [])
+                self.assertEqual(r["skipped"][0]["name"], "HypnoJam")
+                self.assertIn("Apple-silicon", r["skipped"][0]["reason"])
+                r = NP.install()
+                self.assertEqual(r["installed"], ["HypnoBass"])
+                self.assertFalse(any(self.mac.rglob("Tiny.clap")))
+                NP.dismiss()
+
+    def test_only_unsupported_left_means_no_prompt_and_no_update(self):
+        self.fake("win-x64")
+        self.assertTrue(NP.state()["prompt_due"])                       # HypnoBass is still new
+        NP.install(ids=["hypnobass"])
+        self.assertFalse(any(r["status"] == "new" and r["supported"] for r in NP.state()["plugins"]))
+        self.rebuild_with_jam("2.0.0")
+        self.assertEqual([i for i, _ in NP.update_items()], ["hypnobass"])
+
+    def rebuild_with_jam(self, version):
+        self.rebuild(version)
+        m = json.loads((self.bundle / "manifest.json").read_text(encoding="utf-8"))
+        m["plugins"][1].update(id="hypnojam", name="HypnoJam", platform="mac-arm64")
+        (self.bundle / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+
+    def test_apple_silicon_unchanged(self):
+        s = NP.state()
+        self.assertTrue(all(r["supported"] and "unsupported_reason" not in r for r in s["plugins"]))
+        self.assertTrue(s["optional"][0]["supported"])
+        self.assertEqual(sorted(NP.install()["installed"]), ["HypnoBass", "HypnoJam"])
+
+    def test_update_offer_skips_unsupported_installed_earlier(self):
+        NP.install()                                                    # on Apple silicon: both installed
+        self.rebuild_with_jam("2.0.0")
+        self.assertEqual(sorted(i for i, _ in NP.update_items()), ["hypnobass", "hypnojam"])
+        self.fake("win-x64")
+        self.assertEqual([i for i, _ in NP.update_items()], ["hypnobass"])
+        self.assertNotIn("native:hypnojam", [i["id"] for i in PU._native_items()])
+
+    def test_rosetta_safe_detection_asks_sysctl(self):
+        env = {k: v for k, v in os.environ.items() if k != "HYPNOMIX_FAKE_PLATFORM"}
+        out = mock.Mock(returncode=0, stdout="1\n")
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch.object(NP.platform, "machine", return_value="x86_64"), \
+                mock.patch.object(NP.subprocess, "run", return_value=out) as run:
+            self.assertEqual(NP._detect_platform(), "mac-arm64")        # Intel Python under Rosetta on Apple silicon
+        self.assertIn("hw.optional.arm64", run.call_args[0][0])
+        out0 = mock.Mock(returncode=0, stdout="0\n")
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch.object(NP.platform, "machine", return_value="x86_64"), mock.patch.object(NP.subprocess, "run", return_value=out0):
+            self.assertEqual(NP._detect_platform(), "mac-x64")
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(NP.platform, "machine", return_value="arm64"), \
+                mock.patch.object(NP.subprocess, "run", side_effect=OSError):
+            self.assertEqual(NP._detect_platform(), "mac-arm64")        # falls back to the machine type
 
 
 class FakeResp:

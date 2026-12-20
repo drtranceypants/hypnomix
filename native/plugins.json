@@ -8,7 +8,7 @@
     {"id": "hypnoharmony", "name": "HypnoHarmony", "dir": "hypnoharmony", "bundle": "HypnoHarmony",
      "description": "Adds harmony vocals above and below a singing part, following your chords."},
     {"id": "hypnojam", "name": "HypnoJam", "dir": "hypnojam", "bundle": "HypnoJam",
-     "needs_optional": "hypnojam-engine",
+     "needs_optional": "hypnojam-engine", "platform": "mac-arm64",
      "description": "Plays along with your song using an AI model on your own computer. The plug-in is small, but it needs the optional HypnoJam download (about 25 GB) before it can make sound."},
     {"id": "hypnomaster", "name": "HypnoMaster", "dir": "hypnorack", "bundle": "HypnoMaster",
      "description": "A mastering plug-in: EQ, low-end focus, exciter and limiter on the final mix."},

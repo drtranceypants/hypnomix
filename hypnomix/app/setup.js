@@ -721,26 +721,28 @@ document.addEventListener('keydown', e => {
 // The first-run question (once, after Setup is done) and the same list on Setup -> Extras. Big add-ons are a separate, unticked download.
 const PL = { data: null, sel: null, res: null, busy: false, err: '', timer: null, dismissed: false };
 function tidyPlugins(p) {
-  p = _obj(p); p.plugins = _arr(p.plugins).filter(x => x && x.id); p.optional = _arr(p.optional).filter(x => x && x.id);
+  p = _obj(p); p.plugins = _arr(p.plugins).filter(x => x && x.id).map(x => Object.assign({ supported: true }, x)); p.optional = _arr(p.optional).filter(x => x && x.id).map(x => Object.assign({ supported: true }, x));
   p.where = _obj(p.where); p.job = _obj(p.job); return p;
 }
-const plSel = () => { const d = PL.data; if (!PL.sel) PL.sel = new Set(d.plugins.filter(x => x.status === 'new' || x.status === 'outdated').map(x => x.id)); return PL.sel; };
+const plSel = () => { const d = PL.data; if (!PL.sel) PL.sel = new Set(d.plugins.filter(x => x.supported && (x.status === 'new' || x.status === 'outdated')).map(x => x.id)); return PL.sel; };
 const plMb = n => (Number(n) / 1e9).toFixed(1) + ' GB';
 function optionalHtml(o) {
   const j = PL.data.job || {}, mine = j.id === o.id, running = mine && (j.status === 'downloading' || j.status === 'verifying');
   let act;
-  if (o.installed) act = '<span class="small">Downloaded.</span>';
+  if (!o.supported) act = `<span class="small">${_esc(o.unsupported_reason || 'Not available on this computer')}</span>`;
+  else if (o.installed) act = '<span class="small">Downloaded.</span>';
   else if (!o.published) act = `<span class="small">${_esc(o.message)}</span>`;
   else if (running) { const pct = j.size ? Math.min(100, Math.floor(100 * j.got / j.size)) : 0;
     act = `<div class="small">${j.status === 'verifying' ? 'Checking the download…' : 'Downloading ' + plMb(j.got) + ' of ' + plMb(j.size)}</div><div class="bar"><i style="width:${pct}%"></i></div><button type="button" class="ghost" data-pl="cancel">Cancel</button> <span class="small">Cancel keeps what is downloaded, and Download carries on from there.</span>`; }
   else act = `<button type="button" class="act" data-pl="download" data-id="${_esc(o.id)}">Download (${_esc(plMb(o.size))})</button>${mine && j.status === 'error' ? `<div class="msg bad" style="margin:4px 0">${_esc(j.error)}</div>` : ''}`;
-  return `<div class="cost" style="padding:10px 12px"><b>Optional download (${_esc(o.size_text)})</b>: ${_esc(o.name)}
+  return `<div class="cost" style="padding:10px 12px${o.supported ? '' : ';opacity:.55'}"><b>Optional download (${_esc(o.size_text)})</b>: ${_esc(o.name)}
     <p style="margin:4px 0">${_esc(o.description)}</p>${act}</div>`;
 }
 function pluginsPanel(prompt) {
   const d = PL.data; if (!d || !d.available) return '';
   const sel = plSel(), rows = d.plugins.map(x => {
     const state = x.status === 'current' ? `Installed (version ${_esc(x.installed_version)})` : x.status === 'outdated' ? `Update ${_esc(x.installed_version)} to ${_esc(x.version)}` : x.status === 'newer' ? `A newer one (${_esc(x.installed_version)}) is already installed` : `Version ${_esc(x.version)}`;
+    if (!x.supported) return `<label style="display:block;margin:6px 0;opacity:.55"><input type="checkbox" data-pl="pick" data-id="${_esc(x.id)}" disabled> <b>${_esc(x.name)}</b> <span class="small">· ${_esc(x.unsupported_reason || 'Not available on this computer')}</span><br><span class="small">${_esc(x.description)}</span></label>`;
     return `<label style="display:block;margin:6px 0"><input type="checkbox" data-pl="pick" data-id="${_esc(x.id)}" ${sel.has(x.id) ? 'checked' : ''} ${x.status === 'current' || x.status === 'newer' ? 'disabled' : ''}> <b>${_esc(x.name)}</b> <span class="small">· ${state}</span><br><span class="small">${_esc(x.description)}</span></label>`;
   }).join('');
   const r = PL.res, where = Object.values(d.where).map(w => `<code>${_esc(w)}</code>`).join(', ');
@@ -787,8 +789,8 @@ document.addEventListener('change', e => {
 document.addEventListener('click', async e => {
   const b = e.target && e.target.closest ? e.target.closest('button[data-pl]') : null; if (!b || b.disabled) return;
   const a = b.dataset.pl;
-  if (a === 'all') return plInstall(PL.data.plugins.filter(x => x.status === 'new' || x.status === 'outdated').map(x => x.id));
-  if (a === 'chosen') return plInstall([...plSel()]);
+  if (a === 'all') return plInstall(PL.data.plugins.filter(x => x.supported && (x.status === 'new' || x.status === 'outdated')).map(x => x.id));
+  if (a === 'chosen') return plInstall([...plSel()].filter(id => { const x = PL.data.plugins.find(y => y.id === id); return x && x.supported; }));
   if (a === 'later') { PL.dismissed = true; plClose(); _post('/api/setup/plugins/dismiss', {}).catch(() => {}); return; }
   if (a === 'download' || a === 'cancel') {
     try { PL.data = tidyPlugins(await _post(a === 'download' ? '/api/setup/plugins/download' : '/api/setup/plugins/cancel', a === 'download' ? { id: b.dataset.id } : {})); PL.err = ''; }

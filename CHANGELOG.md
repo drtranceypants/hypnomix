@@ -3,6 +3,11 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.2] - Unreleased
+
+### Changed
+- **HypnoJam is only offered on Apple-silicon Macs.** On Windows, Intel Macs and Linux, Setup shows HypnoJam and its engine download greyed out with "Needs an Apple-silicon Mac", and it is never installed, updated or offered there (not by Install all, by name, or by the plug-in update offer), because its engine runs only on Apple silicon and the plug-in would otherwise install and stay silent.
+
 ## [2.1.1] - Unreleased
 
 ### Added

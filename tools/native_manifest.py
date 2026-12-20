@@ -40,6 +40,7 @@ def build(out, allow_missing=False):
             raise SystemExit(f"{p['name']} was not built into {out}")
         plugins.append({k: p[k] for k in ("id", "name", "description") }
                        | ({"needs_optional": p["needs_optional"]} if p.get("needs_optional") else {})
+                       | ({"platform": p["platform"]} if p.get("platform") else {})
                        | {"version": cmake_version(p["dir"]), "files": files})
     if not plugins:
         raise SystemExit(f"no plug-in was built into {out}")
