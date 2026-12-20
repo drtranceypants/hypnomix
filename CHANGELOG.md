@@ -3,6 +3,40 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [2.1.2] - 2026-12-20
+
+### Added
+- **HypnoDAW Remix checks its own mix with the Release Gate (`daw_remix.judge_remix_mix`):** the same checks the HypnoRemix Live device runs. Before it adds the new remix tracks it settles their levels (never more than 3 dB from where they started, at most 4 passes), and its last pass only listens, so you get the levels it heard. A short sentence in the Remix panel says how it went; `judge_mix: false` skips it.
+- **Memory & Tastes shows what waits for your OK:** suggestions the Assistant wants to remember appear in the tab under "Waiting for your OK", with Remember and × buttons, not only in the chat.
+- **Test hygiene checks:** Node.js time limits go through one CI-aware helper (`tests/_timeouts.py`), and static checks catch `mock.patch` inside a thread, a raw Node.js limit, and a browser test class that re-runs another file's tests. Browser and unittest CI logs print each file's seconds, and `tools/browser_groups.py --from-run RUN` rebalances the browser groups from a real run.
+
+### Changed
+- **The HypnoRemix critic stops chasing your song's own problems:** it measures the song on its own first and leaves alone anything the song already has (peaks, mud, a quiet vocal, a thin or heavy low end), unless the remix makes it more than 1 dB worse, and then fixes only that difference. It follows each part of the tone separately and stops for good on a move that changed nothing, so it needs fewer passes and makes gentler moves (a song that's too hot: 4 passes and a 2 dB cut before, 1 pass and no move now).
+- **Faster scans and lead sheets:** splitting sound into steady and percussive parts (track names, chords, feel, loops) runs on several cores, 2-3x faster with identical results (a 200-second song's feel analysis: 54 s to 16 s).
+- **Faster pitch tracking** (Tune & Align, vocals, track names): pitch candidates are found for many frames at once, about 30% less work, identical results (`HYPNOMIX_FAST_PYIN=0` turns it off).
+- **Faster HypnoDAW Remix renders:** the filter sweep, reverb, pad and limiter do the same work in fewer passes; a 21-bar render takes about 40% less time (8.1 s to 4.9 s) and the stems come out the same.
+- **The Assistant's session map is lighter:** an unchanged map isn't sent again with every message (one short line says it's unchanged), and reading it gives up after 2 seconds instead of 8, so a busy engine never holds up your message.
+- **Smaller CI jobs:** the browser tests run as 9 Mac and 6 Windows groups instead of 2 and 2, so the slowest job is much shorter; the hit-target and view-switch files no longer re-run four chaos tests each, and install probes give up after 3 seconds.
+
+### Fixed
+- **Remix:** a quiet, unmastered song gets a loudness note, never "the mix sounds squashed"; a thin low end lifts only bass layers, never a pad; with no vocal track to lift, the vocal fix makes the whole move; the vocal is always part of the judged mix, however many clips the song has (above 12 it dropped out); empty or silent stems give a plain reason instead of a crash or "needs a listen".
+- **Remix "Extreme" pass:** it softens only the peaks (everything under -4 dBFS passes through untouched) instead of turning quiet parts down too.
+- **HypnoRemix Live device:** it reads the faders again after every move, ignores a second click while a capture runs, and its note says "turned up" when tracks were lifted.
+- **A damaged Assistant memory file is kept, not overwritten:** it's moved aside as `memory.corrupt-<date>.json` and a fresh one starts; a file saved with a byte-order mark now reads.
+- **Forgetting is safer:** forgetting by part of a note needs at least 3 letters, so "forget a" no longer wipes every note with an "a"; notes saved without an id keep a stable one and can be forgotten.
+- **The Assistant reads your session's real name** and shows playing or stopped (not a raw value); a slow engine read keeps the name it had, so the cached system prompt stays the same.
+- **Long global notes no longer hide the open project's notes** or the suggestions waiting for your OK.
+- **Claude, Codex and Gemini command-line tools are found** under a current fnm, a moved nvm, asdf or mise folder (`FNM_DIR`, `NVM_DIR`, `ASDF_DATA_DIR`, `MISE_DATA_DIR`, `XDG_DATA_HOME`) and fnm on Windows.
+- **Memory and Past Chats tabs:** a failed click says why, a half-typed note survives a redraw, Open, Delete and New Chat ignore double clicks, the × buttons have names for screen readers, and New Chat or switching chats waits while the Assistant is busy.
+- **Release Gate:** no crash on 6- or 8-channel or empty files; clips under half a second are measured with proper loudness weighting; check 9 keeps to its listen-list limit.
+- **HypnoDAW opens straight into its Simple layout** without the panels jumping a moment after the page appears.
+- **Readable in every theme:** clip names, lit buttons, warnings, the Review key badge and menu shortcut hints meet the WCAG AA contrast minimum (4.5:1) in all 12 themes; Session clip names switch to white or near-black ink when the theme's colour is too faint.
+- **Empty Session and Mixer help you start:** an empty Session keeps its scene column, and both say "No tracks yet" with a + Audio track button (⌘T).
+- **Mixer:** Fit no longer stretches strips past 220 px, and in a 1280x800 window the send, pan and width knobs stay 16 px.
+- **Top bar in a small window:** the song name shortens with "…" or hides instead of showing a bare "/ |", and the logo steps aside so More stays whole.
+- **Arrangement:** rows below the visible lanes are no longer drawn.
+- **CI:** the frame-loop "second loop" and idle-view checks compare against the browser's own frame rate in the same sample, so a slow runner no longer fails them (the limits are unchanged).
+
 ## [2.1.1] - 2026-12-20
 
 ### Added
