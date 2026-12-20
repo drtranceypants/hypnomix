@@ -114,6 +114,19 @@ class HostLoaderPlacesEachClip(unittest.TestCase):
         self.assertFalse(np.any(hard_right[:, 0]), "panned hard right: nothing on the left")
         np.testing.assert_allclose(hard_right[: self.src.shape[0], 1], self.src[:, 1], atol=1e-7)
 
+    def test_a_mono_session_clip_follows_the_engines_minus_3_db_pan_law(self):
+        mono = _write(self.d / "vox.wav", self.src[:, :1])
+        n = self.src.shape[0]
+        centre = self.load([{"path": mono}])
+        side_db = 20.0 * np.log10(np.abs(centre[n // 2]) / abs(self.src[n // 2, 0]))
+        np.testing.assert_allclose(side_db, [-3.0, -3.0], atol=1e-3)   # centred: each side 3 dB down, as it plays
+        left = self.load([{"path": mono, "pan": -1.0}])
+        np.testing.assert_allclose(left[:n, 0], self.src[:, 0], atol=1e-7)   # hard left: full level on the left
+        self.assertFalse(np.any(left[:, 1]))
+        plain = self.load([mono])                                     # a plain path is still read as is
+        np.testing.assert_allclose(plain[:n, 0], self.src[:, 0], atol=1e-7)
+        np.testing.assert_allclose(plain[:n, 1], self.src[:, 0], atol=1e-7)
+
 
 class JudgeHearsTheSessionMix(unittest.TestCase):
     """What the gate is given: the vocal and the song as the session plays them."""

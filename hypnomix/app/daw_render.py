@@ -1043,6 +1043,16 @@ def _host_source_path(raw: Any) -> Path | None:
         return None
 
 
+# Ardour's Panner1in2out with its default -3 dB law: scale = 2 - 4 * 10^(-3/20), side gain = p * (scale * p + 1 - scale)
+# for that side's share p (0..1). Full share plays at 1.0, an even split at about 0.708 (-3 dB).
+_MONO_PAN_SCALE = 2.0 - 4.0 * 10.0 ** (-3.0 / 20.0)
+
+
+def _mono_pan_gain(share: float) -> float:
+    p = min(1.0, max(0.0, float(share)))
+    return p * (_MONO_PAN_SCALE * p + 1.0 - _MONO_PAN_SCALE)
+
+
 def _normalize_host_sources(
     host_audio_paths: list[Any] | None,
     host_audio_path: str | None,
@@ -1064,6 +1074,7 @@ def _normalize_host_sources(
     for item in items:
         pair: list[Path] = []
         offset_sec, length_sec, gain_db, pan, vocal = 0.0, None, 0.0, 0.0, False
+        session = isinstance(item, dict)         # a clip of the session as it plays (a plain path is read as is)
         if isinstance(item, dict):
             if item.get("muted"):
                 continue
@@ -1108,7 +1119,7 @@ def _normalize_host_sources(
             continue
         seen.add(key)
         src: dict[str, Any] = {"path": p, "start_sec": start_sec, "offset_sec": offset_sec, "length_sec": length_sec,
-                               "gain_db": gain_db, "pan": pan, "vocal": vocal}
+                               "gain_db": gain_db, "pan": pan, "vocal": vocal, "session": session}
         if pair:
             src["paths"] = pair
         out.append(src)
@@ -1176,7 +1187,8 @@ def _load_and_sum_host_audio(
             continue
         if data.size == 0:
             continue
-        if data.shape[1] == 1:
+        mono = data.shape[1] == 1
+        if mono:
             stereo = np.repeat(data, 2, axis=1)
         else:
             stereo = data[:, :2]
@@ -1191,7 +1203,13 @@ def _load_and_sum_host_audio(
             stereo = stereo[: int(round(float(length_sec) * sr))]
         gain = 10.0 ** (float(src.get("gain_db") or 0.0) / 20.0)
         pan = float(src.get("pan") or 0.0)
-        if gain != 1.0 or pan != 0.0:                 # a plain path stays exactly as read (no multiply)
+        if mono and src.get("session"):
+            # HypnoDAW pans a mono track with Ardour's equal-power mono panner (-3 dB pan law): centred, each side
+            # plays at -3 dB, not at full level, so a mono vocal is not judged 3 dB louder than it sounds.
+            lr = np.array([gain * _mono_pan_gain((1.0 - pan) / 2.0), gain * _mono_pan_gain((1.0 + pan) / 2.0)],
+                          dtype=stereo.dtype)
+            stereo = stereo * lr
+        elif gain != 1.0 or pan != 0.0:               # a plain path stays exactly as read (no multiply)
             lr = np.array([gain * min(1.0, 1.0 - pan), gain * min(1.0, 1.0 + pan)], dtype=stereo.dtype)
             stereo = stereo * lr                      # balance: panning right turns the left side down
 
