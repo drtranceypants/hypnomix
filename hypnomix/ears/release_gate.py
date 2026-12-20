@@ -6,6 +6,24 @@ technical integrity, BS.1770 loudness/dynamics, tonal corridor, fast-release
 compressor flutter, stereo/mono compatibility, vocal-to-backing SNR / bare-acapella
 dropout protection, and intro/outro fade preservation.
 
+Every check says how far its verdict can be trusted.  A check is *advisory* when it
+cannot tell a fault from a musical choice on its own (for example a level jump with no
+reference to compare against, a possible warble, or a long silent intro).  Advisory
+findings never fail the gate; they are returned as plain-language ``listen`` notes so a
+person can check them by ear.  The same check is a hard gate when it has the evidence
+it needs (a reference, or stems).
+
+Report contract (``evaluate_audio_release_gate``):
+    ok            True when no non-advisory check failed.
+    failed_checks ids of non-advisory failures only.
+    failures      "[#id name] reason" strings for non-advisory failures only.
+    listen        up to 8 {"check", "id", "time_s", "note"} advisory findings, worst first.
+    full_gate     True;  checks_run: the 10 check names.
+    checks        per-check dicts with "advisory": bool (plus ok, reasons, warnings, metrics).
+
+Memory: audio is held once as float32 and every analysis runs block-wise, so a long
+48 kHz stereo master needs a few hundred MB, not gigabytes.
+
 Python API:
     from hypnomix.ears.release_gate import evaluate_audio_release_gate
     report = evaluate_audio_release_gate(
@@ -28,30 +46,34 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 import numpy as np
-import pyloudnorm as pyln
 import soundfile as sf
+from scipy.fft import ifft, rfft
 from scipy.ndimage import uniform_filter1d
-from scipy.signal import butter, hilbert, resample_poly, sosfilt
+from scipy.signal import butter, resample_poly, sosfilt
 
 VALID_PROFILES = ("master", "premaster", "remix", "import")
 SAME_LENGTH_PROFILES = ("master", "premaster", "import")
 NON_LOOP_PROFILES = ("master", "premaster", "remix")
 
+# Loudness corridor for master/remix: the released album masters measure -8.2 to -13.0
+# LUFS integrated, so the corridor is -16 ... -7.5 LUFS (was -14.5 ... -8.5, which failed
+# an approved -8.17 LUFS master).  True-peak ceilings and crest minimums are unchanged:
+# every approved master sits at <= -0.99 dBTP and >= 8.7 dB crest.
 PROFILE_CONFIG: Dict[str, Dict[str, float]] = {
     "master": {
         "true_peak_max_dbtp": -0.5,
-        "lufs_min": -14.5,
-        "lufs_max": -8.5,
+        "lufs_min": -16.0,
+        "lufs_max": -7.5,
         "crest_min_db": 8.5,
         "low_crest_min_db": 6.5,
     },
     "remix": {
         "true_peak_max_dbtp": -0.5,
-        "lufs_min": -14.5,
-        "lufs_max": -8.5,
+        "lufs_min": -16.0,
+        "lufs_max": -7.5,
         "crest_min_db": 8.5,
         "low_crest_min_db": 6.5,
     },
@@ -80,7 +102,76 @@ TONAL_BANDS: Dict[str, Tuple[float, float]] = {
     "air_hiss_7000_14000": (7000.0, 14000.0),
 }
 
+CHECK_NAMES = [
+    "sample_rate_and_duration",
+    "silence_and_automation_mutes",
+    "clicks_clipping_and_true_peak",
+    "loudness_and_crest",
+    "sudden_volume_jumps",
+    "tonal_balance_corridor",
+    "compressor_warble_flutter",
+    "stereo_phase_and_mono_compat",
+    "vocal_snr_and_anti_acapella",
+    "intro_outro_envelope",
+]
+
 EPS = 1e-12
+BLOCK = 1 << 18  # samples per processing block (~5.5 s at 48 kHz)
+LISTEN_CAP = 8
+PER_CHECK_LISTEN_CAP = 3  # one check can't crowd out the others in the top-level list
+
+# --- #2 silence -------------------------------------------------------------------
+SILENCE_DBFS = -55.0
+BLACKOUT_MIN_S = 1.4  # a 1.4 s sliding window always fits inside a >= 1.45 s mute
+LEAD_SILENCE_S = 4.0
+TRAIL_SILENCE_S = 6.0
+
+# --- #3 clicks --------------------------------------------------------------------
+# Candidates are 2nd-derivative spikes (as before).  A candidate only counts as a click
+# when one sample explains it: after replacing that sample by its neighbours' mean the
+# local 2nd derivative falls back to the background (residual ratio <= 0.15) and the
+# removed impulse stands >= 8x above that background.  Approved masters' drum onsets and
+# synth saw-wave resets tripped the old detector (up to 153 "clicks" per song); among them,
+# candidates as strong as a click (>= 8x) keep a residual ratio >= 0.21 and candidates as
+# clean as a click (<= 0.15) stay below 7.2x.  Ten injected 0.5 spikes are still found in
+# every one of those songs (9-10 of 10; the dense "Someday Maybe" hides one).
+CLICK_MIN_D2 = 0.02
+CLICK_CAND_SCORE = 8.0
+CLICK_RESIDUAL_MAX = 0.15
+CLICK_IMPULSE_SCORE_MIN = 8.0
+
+# --- #5 volume jumps -------------------------------------------------------------
+# No reference: a listen note for a big jump (> 6.5 dB, still >= 5.5 dB up a second later,
+# the old hard rule), or for a smaller one (> 4.5 dB, >= 3.5 dB) when the whole spectrum
+# moves together.  A gain or automation slip lifts every band by the same amount (band
+# changes spread <= 2 dB: 6 of 7 injected +6 dB steps), while sections that add or drop
+# instruments change the tone (approved songs: most 5-6 dB jumps spread 3-12 dB).
+JUMP_LISTEN_DB = 6.5
+JUMP_LISTEN_SUSTAIN_DB = 5.5
+JUMP_EVEN_DB = 4.5
+JUMP_EVEN_SUSTAIN_DB = 3.5
+JUMP_EVEN_SPREAD_DB = 2.0
+JUMP_REF_STEP_DB = 4.5        # with a reference: hard step in render-minus-reference loudness
+JUMP_REF_SUSTAIN_DB = 3.5
+
+# --- #6 tonal ---------------------------------------------------------------------
+TONAL_REF_TOL_DB = 3.0
+HARSH_LISTEN_DB = -6.0  # approved masters: -7.4 dB or lower
+
+# --- #7 warble --------------------------------------------------------------------
+WARBLE_M_MIN = 0.20
+WARBLE_RHO_MIN = 0.75
+WARBLE_MIN_CARRIERS = 6
+WARBLE_CARRIER_FRACTION = 0.85
+WARBLE_PEAKINESS_MIN = 15.0
+WARBLE_LISTEN_CAP = 4  # passages; ranked by modulation x how much the burst stands out locally
+
+# --- #8 stereo --------------------------------------------------------------------
+# Approved masters carry a deliberately wide low end (sub < 150 Hz L/R correlation
+# 0.53-0.58, i.e. ~1.0-1.2 dB lost in mono), so the hard floor moves from 0.75 to 0.25
+# (~2 dB mono loss) and 0.25-0.5 becomes a listen note.  A polarity flip measures -1.
+SUB_CORR_HARD_MIN = 0.25
+SUB_CORR_LISTEN_MIN = 0.50
 
 
 def _lin_to_db(val: float, floor_db: float = -120.0) -> float:
@@ -95,149 +186,222 @@ def _pow_to_db(val: float, floor_db: float = -120.0) -> float:
     return float(max(floor_db, 10.0 * np.log10(val)))
 
 
-def _read_audio(path: Union[str, Path]) -> Tuple[np.ndarray, int]:
-    data, sr = sf.read(str(path), dtype="float64", always_2d=True)
-    return data, int(sr)
+def _db_array(ms: np.ndarray, floor_ms: float = 1e-12) -> np.ndarray:
+    return np.where(ms > floor_ms, 10.0 * np.log10(np.maximum(ms, floor_ms)), -120.0)
 
 
-def _frame_rms_dbfs(data: np.ndarray, sr: int, frame_s: float = 0.05) -> Tuple[np.ndarray, np.ndarray]:
-    """Non-overlapping block RMS in dBFS across all channels, returning (times_s, rms_dbfs)."""
-    n = len(data)
-    step = max(1, int(round(frame_s * sr)))
-    n_frames = n // step
-    if n_frames == 0:
-        rms = float(np.sqrt(np.mean(data ** 2))) if n > 0 else 0.0
-        return np.array([0.0]), np.array([_lin_to_db(rms)])
-    trimmed = data[: n_frames * step]
-    blocks = trimmed.reshape(n_frames, step, data.shape[1])
-    ms = np.mean(blocks ** 2, axis=(1, 2))
-    db = np.where(ms > 1e-12, 10.0 * np.log10(np.maximum(ms, 1e-12)), -120.0)
-    times = (np.arange(n_frames) + 0.5) * (step / sr)
-    return times, db
+def _fmt_time(t: Optional[float]) -> str:
+    if t is None:
+        return "?"
+    t = max(0.0, float(t))
+    return f"{int(t // 60)}:{int(t % 60):02d}"
 
 
-def _sliding_window_rms_dbfs(
-    data: np.ndarray, sr: int, win_s: float, hop_s: float
-) -> Tuple[np.ndarray, np.ndarray]:
-    """Sliding-window RMS in dBFS returning (window_start_times_s, rms_dbfs)."""
-    n = len(data)
-    win = max(1, int(round(win_s * sr)))
-    hop = max(1, int(round(hop_s * sr)))
-    if n < win:
-        ms = float(np.mean(data ** 2)) if n > 0 else 0.0
-        return np.array([0.0]), np.array([_pow_to_db(ms)])
-    inst_ms = np.mean(data ** 2, axis=1)
-    csum = np.concatenate(([0.0], np.cumsum(inst_ms, dtype=np.float64)))
-    starts = np.arange(0, n - win + 1, hop)
-    win_ms = (csum[starts + win] - csum[starts]) / float(win)
-    db = np.where(win_ms > 1e-12, 10.0 * np.log10(np.maximum(win_ms, 1e-12)), -120.0)
-    return starts / float(sr), db
+# ---------------------------------------------------------------------------------
+# Audio loading and block-wise helpers
+# ---------------------------------------------------------------------------------
 
 
-def _integrated_lufs(data: np.ndarray, sr: int) -> float:
-    if len(data) == 0:
+def _read_audio(path: Union[str, Path]) -> Tuple[np.ndarray, int, int]:
+    """Read audio as float32 (frames, channels); NaN/Inf are counted and repaired in place."""
+    data, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    bad = 0
+    for s in range(0, len(data), BLOCK):
+        blk = data[s : s + BLOCK]
+        n_bad = int(blk.size - np.count_nonzero(np.isfinite(blk)))
+        if n_bad:
+            bad += n_bad
+            np.nan_to_num(blk, copy=False, nan=0.0, posinf=1.0, neginf=-1.0)
+    return data, int(sr), bad
+
+
+def _mono_of(data: np.ndarray) -> np.ndarray:
+    if data.shape[1] == 1:
+        return data[:, 0]
+    mono = np.empty(len(data), dtype=np.float32)
+    for s in range(0, len(data), BLOCK):
+        mono[s : s + BLOCK] = data[s : s + BLOCK].mean(axis=1)
+    return mono
+
+
+def _frame_ms(x: np.ndarray, step: int) -> np.ndarray:
+    """Mean square per non-overlapping frame (over samples and channels), float64."""
+    step = max(1, int(step))
+    n_frames = len(x) // step
+    out = np.empty(n_frames, dtype=np.float64)
+    fpb = max(1, BLOCK // step)
+    for f0 in range(0, n_frames, fpb):
+        f1 = min(n_frames, f0 + fpb)
+        blk = np.asarray(x[f0 * step : f1 * step], dtype=np.float64)
+        blk = blk.reshape((f1 - f0, -1))
+        out[f0:f1] = np.mean(blk * blk, axis=1)
+    return out
+
+
+def _sos_blocks(sos: np.ndarray, x: np.ndarray, block: int = BLOCK) -> Iterator[Tuple[int, int, np.ndarray]]:
+    """Run an SOS filter over x (axis 0) block by block, carrying the filter state."""
+    zi = None
+    n = len(x)
+    for s in range(0, n, block):
+        xb = np.asarray(x[s : s + block], dtype=np.float64)
+        if zi is None:
+            zi = np.zeros((sos.shape[0], 2) + xb.shape[1:], dtype=np.float64)
+        yb, zi = sosfilt(sos, xb, axis=0, zi=zi)
+        yield s, s + len(xb), yb
+
+
+def _filtered_frame_ms(sos: np.ndarray, x: np.ndarray, step: int) -> Tuple[np.ndarray, float]:
+    """Frame mean squares and absolute peak of a filtered 1-D signal, computed block-wise."""
+    step = max(1, int(step))
+    n_frames = len(x) // step
+    out = np.empty(n_frames, dtype=np.float64)
+    peak = 0.0
+    block = step * max(1, BLOCK // step)
+    for s, e, yb in _sos_blocks(sos, x, block=block):
+        if len(yb):
+            peak = max(peak, float(np.max(np.abs(yb))))
+        f0 = s // step
+        nf = min(n_frames, e // step) - f0
+        if nf > 0:
+            seg = yb[: nf * step].reshape(nf, step)
+            out[f0 : f0 + nf] = np.mean(seg * seg, axis=1)
+    return out, peak
+
+
+class _Track:
+    """Audio plus lazily computed, cached block-wise analyses."""
+
+    def __init__(self, data: np.ndarray, sr: int, non_finite: int = 0) -> None:
+        self.data = data
+        self.sr = int(sr)
+        self.n = int(len(data))
+        self.channels = int(data.shape[1])
+        self.non_finite = int(non_finite)
+        self._mono: Optional[np.ndarray] = None
+        self._frames: Dict[int, np.ndarray] = {}
+        self._kw: Optional[Tuple[np.ndarray, int]] = None
+        self._bands: Optional[Dict[str, Any]] = None
+
+    @property
+    def duration_s(self) -> float:
+        return self.n / float(self.sr) if self.sr > 0 else 0.0
+
+    @property
+    def mono(self) -> np.ndarray:
+        if self._mono is None:
+            self._mono = _mono_of(self.data)
+        return self._mono
+
+    def frames_ms(self, frame_s: float) -> np.ndarray:
+        step = max(1, int(round(frame_s * self.sr)))
+        if step not in self._frames:
+            self._frames[step] = _frame_ms(self.data, step)
+        return self._frames[step]
+
+    def kweighted_subblocks(self) -> Tuple[np.ndarray, int]:
+        """BS.1770-4 K-weighted energy per channel in 100 ms sub-blocks: (channels, k), step."""
+        if self._kw is None:
+            sr = self.sr
+            step = max(1, int(round(0.1 * sr)))
+            n_sub = int(np.ceil(self.n / step))
+            energy = np.zeros((self.channels, n_sub), dtype=np.float64)
+            sos = _k_weighting_sos(sr)
+            block = step * max(1, BLOCK // step)
+            for s, e, yb in _sos_blocks(sos, self.data, block=block):
+                f0 = s // step
+                nf = int(np.ceil((e - s) / step))
+                sq = yb * yb
+                full = (e - s) // step
+                if full:
+                    energy[:, f0 : f0 + full] = sq[: full * step].reshape(full, step, -1).sum(axis=1).T
+                if nf > full:
+                    energy[:, f0 + full] = sq[full * step :].sum(axis=0)
+            self._kw = (energy, step)
+        return self._kw
+
+
+def _k_weighting_sos(sr: int) -> np.ndarray:
+    """BS.1770-4 K-weighting (pyloudnorm's high-shelf + high-pass stages) as SOS."""
+    try:
+        import pyloudnorm as pyln
+
+        meter = pyln.Meter(sr)
+        rows = []
+        for stage in meter._filters.values():  # high_shelf, high_pass
+            b = np.asarray(stage.b, dtype=np.float64) * float(getattr(stage, "passband_gain", 1.0))
+            a = np.asarray(stage.a, dtype=np.float64)
+            rows.append(np.concatenate([b / a[0], a / a[0]]))
+        return np.vstack(rows)
+    except Exception:  # pragma: no cover - fallback when pyloudnorm internals change
+        hp = butter(2, min(38.0, 0.4 * sr), btype="highpass", fs=sr, output="sos")
+        return hp
+
+
+def _integrated_lufs(track: _Track) -> float:
+    """Gated integrated loudness (BS.1770-4, same gating as pyloudnorm), block-wise."""
+    sr = track.sr
+    if track.n == 0:
         return -120.0
-    if len(data) <= int(0.42 * sr):
-        ms = float(np.sum(np.mean(data ** 2, axis=0)))
+    if track.n <= int(0.42 * sr):
+        ms = float(np.sum(np.mean(np.asarray(track.data, dtype=np.float64) ** 2, axis=0)))
         return float(-0.691 + _pow_to_db(ms))
-    meter = pyln.Meter(sr)
-    val = float(meter.integrated_loudness(data))
-    return val if np.isfinite(val) else -120.0
-
-
-def _k_weight_signal(data: np.ndarray, sr: int) -> np.ndarray:
-    """Approximate BS.1770 K-weighting (38 Hz high-pass + ~1.7 kHz +4 dB high-shelf boost)."""
-    if len(data) < 32:
-        return data
-    sos_hp = butter(2, min(38.0, 0.4 * sr), btype="highpass", fs=sr, output="sos")
-    hp = sosfilt(sos_hp, data, axis=0)
-    if sr > 4000:
-        sos_hf = butter(2, min(1680.0, 0.45 * sr), btype="highpass", fs=sr, output="sos")
-        hf = sosfilt(sos_hf, hp, axis=0)
-        # +4 dB shelf approximation: add ~0.585x high-passed shelf component
-        return hp + 0.585 * hf
-    return hp
-
-
-def _short_term_1s_lufs(data: np.ndarray, sr: int) -> Tuple[np.ndarray, np.ndarray]:
-    """1.0s window / 1.0s hop BS.1770 K-weighted short-term loudness envelope."""
-    kw = _k_weight_signal(data, sr)
-    n = len(kw)
-    win = max(1, sr)
-    hop = max(1, sr)
-    if n < win:
-        ch_sum = float(np.sum(np.mean(kw ** 2, axis=0))) if n > 0 else 0.0
-        return np.array([0.0]), np.array([-0.691 + _pow_to_db(ch_sum)])
-    starts = np.arange(0, n - win + 1, hop)
-    # Channel-summed mean square per 1.0s window (L + R equal weights per BS.1770)
-    if kw.shape[1] >= 2:
-        inst_power = kw[:, 0] ** 2 + kw[:, 1] ** 2
-    else:
-        inst_power = kw[:, 0] ** 2
-    csum = np.concatenate(([0.0], np.cumsum(inst_power, dtype=np.float64)))
-    win_pow = (csum[starts + win] - csum[starts]) / float(win)
-    lufs = np.where(win_pow > 1e-12, -0.691 + 10.0 * np.log10(np.maximum(win_pow, 1e-12)), -120.0)
-    return starts / float(sr), lufs
-
-
-def _detect_clicks_per_channel(data: np.ndarray, sr: int) -> Tuple[int, List[float]]:
-    """ears/clicks.py 2nd-derivative discontinuity spike detector run per channel."""
-    if len(data) < 8:
-        return 0, []
-    win = max(3, int(0.01 * sr))
-    min_sep = int(0.005 * sr)
-    events: List[Tuple[int, float]] = []
-    for ch in range(data.shape[1]):
-        y = data[:, ch]
-        d2 = np.abs(np.diff(y, 2))
-        loc = np.sqrt(np.maximum(0.0, uniform_filter1d(d2 ** 2, win))) + 1e-6
-        score = d2 / loc
-        hits = np.flatnonzero((score > 12.0) & (d2 > 0.02))
-        for idx in hits:
-            events.append((int(idx), float(d2[idx])))
-    if not events:
-        return 0, []
-    events.sort(key=lambda e: e[0])
-    merged: List[List[float]] = []
-    for idx, amp in events:
-        if not merged or (idx - merged[-1][0]) > min_sep:
-            merged.append([float(idx), amp])
-        elif amp > merged[-1][1]:
-            merged[-1][1] = amp
-    merged.sort(key=lambda e: -e[1])
-    worst_times = [round(e[0] / float(sr), 3) for e in merged[:8]]
-    return len(merged), worst_times
-
-
-def _count_clipped_runs(data: np.ndarray, threshold: float = 0.9999, min_run: int = 3) -> Tuple[int, int]:
-    """Count runs of >= min_run consecutive full-scale (>= threshold) samples across channels."""
-    if len(data) == 0:
-        return 0, 0
-    total_runs = 0
-    max_run = 0
-    for ch in range(data.shape[1]):
-        mask = np.abs(data[:, ch]) >= threshold
-        if not np.any(mask):
-            continue
-        padded = np.concatenate(([False], mask, [False]))
-        diffs = np.diff(padded.astype(np.int8))
-        starts = np.flatnonzero(diffs == 1)
-        ends = np.flatnonzero(diffs == -1)
-        lengths = ends - starts
-        severe = lengths[lengths >= min_run]
-        total_runs += int(len(severe))
-        if len(lengths) > 0:
-            max_run = max(max_run, int(np.max(lengths)))
-    return total_runs, max_run
-
-
-def _compute_true_peak_dbtp(data: np.ndarray) -> float:
-    """4x polyphase oversampled True Peak per ITU-R BS.1770-4."""
-    if len(data) == 0:
+    energy, step = track.kweighted_subblocks()
+    gains = np.array([1.0, 1.0, 1.0, 1.41, 1.41])[: track.channels]
+    t_total = track.n / float(sr)
+    n_blocks = int(np.round((t_total - 0.4) / 0.1)) + 1
+    n_sub = energy.shape[1]
+    csum = np.concatenate([np.zeros((energy.shape[0], 1)), np.cumsum(energy, axis=1)], axis=1)
+    j = np.arange(n_blocks)
+    lo = np.minimum(j, n_sub)
+    hi = np.minimum(j + 4, n_sub)
+    z = (csum[:, hi] - csum[:, lo]) / (0.4 * sr)
+    weighted = np.sum(gains[:, None] * z, axis=0)
+    with np.errstate(divide="ignore"):
+        l_blk = -0.691 + 10.0 * np.log10(np.maximum(weighted, 1e-30))
+    gate_a = l_blk >= -70.0
+    if not np.any(gate_a):
         return -120.0
-    oversampled = resample_poly(data, 4, 1, axis=0)
-    peak = float(np.max(np.abs(oversampled)))
-    return _lin_to_db(peak)
+    z_avg = np.mean(z[:, gate_a], axis=1)
+    gamma_r = -0.691 + 10.0 * np.log10(max(float(np.sum(gains * z_avg)), 1e-30)) - 10.0
+    gate_r = (l_blk > gamma_r) & gate_a
+    if not np.any(gate_r):
+        return -120.0
+    z_avg = np.mean(z[:, gate_r], axis=1)
+    val = -0.691 + 10.0 * np.log10(max(float(np.sum(gains * z_avg)), 1e-30))
+    return float(val) if np.isfinite(val) else -120.0
+
+
+def _short_term_1s_lufs(track: _Track) -> Tuple[np.ndarray, np.ndarray]:
+    """1.0 s window / 1.0 s hop K-weighted short-term loudness envelope."""
+    sr = track.sr
+    energy, step = track.kweighted_subblocks()
+    total = np.sum(energy, axis=0)  # L + R equal weights per BS.1770
+    if track.n < sr:
+        p = float(np.sum(total)) / max(track.n, 1)
+        return np.array([0.0]), np.array([-0.691 + _pow_to_db(p)])
+    per_win = max(1, int(round(sr / float(step))))
+    n_win = (track.n - sr) // sr + 1
+    csum = np.concatenate([[0.0], np.cumsum(total)])
+    idx = np.arange(n_win) * per_win
+    hi = np.minimum(idx + per_win, len(total))
+    win_pow = (csum[hi] - csum[idx]) / float(sr)
+    lufs = np.where(win_pow > 1e-12, -0.691 + 10.0 * np.log10(np.maximum(win_pow, 1e-12)), -120.0)
+    return np.arange(n_win, dtype=np.float64), lufs
+
+
+# ---------------------------------------------------------------------------------
+# Check plumbing
+# ---------------------------------------------------------------------------------
+
+
+def _listen_item(check_id: int, name: str, time_s: Optional[float], note: str, severity: float) -> Dict[str, Any]:
+    return {
+        "check": name,
+        "id": int(check_id),
+        "time_s": round(float(time_s), 2) if time_s is not None else None,
+        "note": note,
+        "_severity": float(severity),
+    }
 
 
 def _make_check(
@@ -249,32 +413,64 @@ def _make_check(
     warnings: Optional[List[str]] = None,
     metrics: Optional[Dict[str, Any]] = None,
     skipped: bool = False,
+    advisory: bool = False,
+    listen: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     return {
         "id": check_id,
         "name": name,
         "title": title,
         "ok": bool(ok),
+        "advisory": bool(advisory),
         "skipped": bool(skipped),
         "reasons": list(reasons or []),
         "warnings": list(warnings or []),
         "metrics": dict(metrics or {}),
+        "listen": list(listen or []),
     }
 
 
+def _finish_check(
+    check_id: int,
+    name: str,
+    title: str,
+    hard: List[str],
+    soft: List[str],
+    listen: List[Dict[str, Any]],
+    warnings: List[str],
+    metrics: Dict[str, Any],
+    advisory_only: bool,
+    skipped: bool = False,
+) -> Dict[str, Any]:
+    """Hard reasons fail the gate; soft (advisory) reasons only produce listen notes."""
+    if hard:
+        return _make_check(check_id, name, title, ok=False, reasons=hard, warnings=warnings,
+                           metrics=metrics, skipped=skipped, advisory=False, listen=listen)
+    if soft:
+        return _make_check(check_id, name, title, ok=False, reasons=soft, warnings=warnings,
+                           metrics=metrics, skipped=skipped, advisory=True, listen=listen)
+    return _make_check(check_id, name, title, ok=True, reasons=[], warnings=warnings,
+                       metrics=metrics, skipped=skipped, advisory=advisory_only, listen=listen)
+
+
+# ---------------------------------------------------------------------------------
+# Check 1
+# ---------------------------------------------------------------------------------
+
+
 def _check_1_sample_rate_and_duration(
-    data: np.ndarray,
-    sr: int,
+    track: _Track,
     profile: str,
     expected_duration_s: Optional[float],
-    ref_data: Optional[np.ndarray],
-    ref_sr: Optional[int],
+    ref: Optional[_Track],
 ) -> Dict[str, Any]:
     reasons: List[str] = []
     warnings: List[str] = []
-    frames = int(len(data))
-    duration_s = float(frames / sr) if sr > 0 else 0.0
-    ref_duration_s = float(len(ref_data) / ref_sr) if (ref_data is not None and ref_sr) else None
+    sr = track.sr
+    frames = track.n
+    duration_s = track.duration_s
+    ref_sr = ref.sr if ref is not None else None
+    ref_duration_s = ref.duration_s if ref is not None else None
 
     if frames <= 0:
         reasons.append("Audio contains zero sample frames.")
@@ -324,7 +520,7 @@ def _check_1_sample_rate_and_duration(
         metrics={
             "sr": sr,
             "frames": frames,
-            "channels": int(data.shape[1]) if data.ndim == 2 else 0,
+            "channels": track.channels,
             "duration_s": round(duration_s, 3),
             "expected_duration_s": round(float(expected_duration_s), 3) if expected_duration_s is not None else None,
             "reference_sr": ref_sr,
@@ -333,13 +529,20 @@ def _check_1_sample_rate_and_duration(
     )
 
 
-def _measure_leading_trailing_silence(data: np.ndarray, sr: int, threshold_db: float = -55.0) -> Tuple[float, float]:
-    if len(data) == 0 or sr <= 0:
+# ---------------------------------------------------------------------------------
+# Check 2
+# ---------------------------------------------------------------------------------
+
+
+def _measure_leading_trailing_silence(track: _Track, threshold_db: float = SILENCE_DBFS) -> Tuple[float, float]:
+    if track.n == 0 or track.sr <= 0:
         return 0.0, 0.0
     frame_s = 0.05
-    _, db = _frame_rms_dbfs(data, sr, frame_s=frame_s)
+    db = _db_array(track.frames_ms(frame_s))
+    total_s = track.duration_s
+    if len(db) == 0:
+        return 0.0, 0.0
     active = np.flatnonzero(db >= threshold_db)
-    total_s = len(data) / float(sr)
     if len(active) == 0:
         return total_s, total_s
     lead_s = float(active[0]) * frame_s
@@ -347,144 +550,296 @@ def _measure_leading_trailing_silence(data: np.ndarray, sr: int, threshold_db: f
     return lead_s, trail_s
 
 
-def _find_mid_song_blackouts(
-    data: np.ndarray,
-    sr: int,
-    threshold_db: float = -55.0,
-    min_window_s: float = 1.5,
-) -> List[Tuple[float, float, float]]:
-    """Find sliding >= 1.5s windows < -55 dBFS inside active body [10%..88%]."""
-    duration_s = len(data) / float(sr) if sr > 0 else 0.0
-    body_start_s = 0.10 * duration_s
-    body_end_s = 0.88 * duration_s
-    if body_end_s - body_start_s < min_window_s:
-        return []
+def _sliding_quiet_windows(track: _Track, win_s: float = BLACKOUT_MIN_S) -> Tuple[np.ndarray, np.ndarray, float]:
+    """(window_start_s, window_dbfs, frame_s) for win_s windows on a 10 ms grid."""
+    frame_s = 0.01
+    ms = track.frames_ms(frame_s)
+    k = max(1, int(round(win_s / frame_s)))
+    if len(ms) < k:
+        return np.zeros(0), np.zeros(0), frame_s
+    csum = np.concatenate([[0.0], np.cumsum(ms)])
+    win_ms = (csum[k:] - csum[:-k]) / float(k)
+    starts = np.arange(len(win_ms)) * frame_s
+    return starts, _db_array(win_ms), frame_s
 
-    starts_s, win_db = _sliding_window_rms_dbfs(data, sr, win_s=min_window_s, hop_s=0.05)
-    ends_s = starts_s + min_window_s
+
+def _find_mid_song_blackouts(
+    track: _Track, threshold_db: float = SILENCE_DBFS, lead_s: float = 0.0, trail_s: float = 0.0
+) -> List[Tuple[float, float, float]]:
+    """Spans inside the active body [10%..88%] where a 1.4 s window sits below -55 dBFS.
+
+    The body never includes the leading/trailing silence itself: those are edge findings."""
+    duration_s = track.duration_s
+    body_start_s = max(0.10 * duration_s, lead_s)
+    body_end_s = min(0.88 * duration_s, duration_s - trail_s)
+    if body_end_s - body_start_s < BLACKOUT_MIN_S:
+        return []
+    starts_s, win_db, _ = _sliding_quiet_windows(track)
+    if len(starts_s) == 0:
+        return []
+    ends_s = starts_s + BLACKOUT_MIN_S
     in_body = (starts_s >= body_start_s - 1e-6) & (ends_s <= body_end_s + 1e-6)
-    silent_mask = in_body & (win_db < threshold_db)
-    idxs = np.flatnonzero(silent_mask)
+    idxs = np.flatnonzero(in_body & (win_db < threshold_db))
     if len(idxs) == 0:
         return []
-
     spans: List[Tuple[float, float, float]] = []
-    run_start = idxs[0]
-    prev = idxs[0]
+    run_start = prev = int(idxs[0])
     min_db = float(win_db[idxs[0]])
     for idx in idxs[1:]:
+        idx = int(idx)
         if idx == prev + 1:
             min_db = min(min_db, float(win_db[idx]))
             prev = idx
         else:
             spans.append((float(starts_s[run_start]), float(ends_s[prev]), min_db))
-            run_start = idx
-            prev = idx
+            run_start = prev = idx
             min_db = float(win_db[idx])
     spans.append((float(starts_s[run_start]), float(ends_s[prev]), min_db))
     return spans
 
 
-def _check_2_silence_and_automation_mutes(
-    data: np.ndarray,
-    sr: int,
-    ref_data: Optional[np.ndarray],
-    ref_sr: Optional[int],
-) -> Dict[str, Any]:
-    reasons: List[str] = []
+def _check_2_silence_and_automation_mutes(track: _Track, ref: Optional[_Track]) -> Dict[str, Any]:
+    name = "silence_and_automation_mutes"
+    title = "Dead Silence, Bar-Offset & Mid-Song -55 dBFS Automation-Mute Check"
+    hard: List[str] = []
+    soft: List[str] = []
+    listen: List[Dict[str, Any]] = []
     warnings: List[str] = []
 
-    lead_s, trail_s = _measure_leading_trailing_silence(data, sr, threshold_db=-55.0)
-    ref_lead_s, ref_trail_s = (None, None)
-    if ref_data is not None and ref_sr:
-        ref_lead_s, ref_trail_s = _measure_leading_trailing_silence(ref_data, ref_sr, threshold_db=-55.0)
+    lead_s, trail_s = _measure_leading_trailing_silence(track)
+    ref_lead_s = ref_trail_s = None
+    if ref is not None:
+        ref_lead_s, ref_trail_s = _measure_leading_trailing_silence(ref)
 
-    lead_limit = max(4.0, (ref_lead_s + 1.0) if ref_lead_s is not None else 4.0)
-    trail_limit = max(6.0, (ref_trail_s + 1.5) if ref_trail_s is not None else 6.0)
-
+    # Edge silence: with a reference it is a hard comparison; without one a long quiet
+    # intro/outro is a musical choice we cannot judge (approved masters carry 4.5-12.5 s).
+    lead_limit = max(LEAD_SILENCE_S, (ref_lead_s + 1.0) if ref_lead_s is not None else LEAD_SILENCE_S)
+    trail_limit = max(TRAIL_SILENCE_S, (ref_trail_s + 1.5) if ref_trail_s is not None else TRAIL_SILENCE_S)
     if lead_s > lead_limit:
-        reasons.append(
-            f"Dead leading silence / bar-offset of {lead_s:.2f}s exceeds {lead_limit:.2f}s limit (< -55 dBFS)."
-        )
+        msg = f"Dead leading silence / bar-offset of {lead_s:.2f}s exceeds {lead_limit:.2f}s limit (< -55 dBFS)."
+        if ref is not None:
+            hard.append(msg + f" Reference has {ref_lead_s:.2f}s.")
+        else:
+            soft.append(msg)
+            listen.append(_listen_item(2, name, 0.0,
+                f"The song starts with {lead_s:.1f} seconds of near-silence; trim it unless the quiet start is intended.",
+                0.2 + 0.02 * lead_s))
     if trail_s > trail_limit:
-        reasons.append(
-            f"Dead trailing silence of {trail_s:.2f}s exceeds {trail_limit:.2f}s limit (< -55 dBFS)."
+        msg = f"Dead trailing silence of {trail_s:.2f}s exceeds {trail_limit:.2f}s limit (< -55 dBFS)."
+        if ref is not None:
+            hard.append(msg + f" Reference has {ref_trail_s:.2f}s.")
+        else:
+            soft.append(msg)
+            listen.append(_listen_item(2, name, round(track.duration_s - trail_s, 2),
+                f"The song ends with {trail_s:.1f} seconds of near-silence; shorten the tail unless you want that gap.",
+                0.2 + 0.02 * trail_s))
+
+    blackouts = _find_mid_song_blackouts(track, lead_s=lead_s, trail_s=trail_s)
+    unmatched: List[Dict[str, float]] = []
+    ref_starts = ref_db = None
+    if ref is not None and blackouts:
+        ref_starts, ref_db, _ = _sliding_quiet_windows(ref)
+    for b_start, b_end, b_min_db in blackouts:
+        matched = False
+        if ref_starts is not None and ref_db is not None and len(ref_starts):
+            overlap = (ref_starts >= b_start - 0.75) & ((ref_starts + BLACKOUT_MIN_S) <= b_end + 0.75)
+            if np.any(overlap) and float(np.min(ref_db[overlap])) < -52.0:
+                matched = True
+        if matched:
+            continue
+        unmatched.append({
+            "start_s": round(b_start, 3),
+            "end_s": round(b_end, 3),
+            "duration_s": round(b_end - b_start, 3),
+            "min_dbfs": round(b_min_db, 2),
+        })
+        hard.append(
+            f"Mid-song automation-mute blackout ({b_min_db:.1f} dBFS < -55 dBFS) from "
+            f"{b_start:.2f}s to {b_end:.2f}s ({b_end - b_start:.2f}s) inside active body [10%..88%]."
         )
 
-    blackouts = _find_mid_song_blackouts(data, sr, threshold_db=-55.0, min_window_s=1.5)
-    unmatched_blackouts: List[Dict[str, float]] = []
-
-    ref_win_starts = None
-    ref_win_db = None
-    if ref_data is not None and ref_sr and len(blackouts) > 0:
-        ref_win_starts, ref_win_db = _sliding_window_rms_dbfs(ref_data, ref_sr, win_s=1.5, hop_s=0.05)
-
-    for b_start, b_end, b_min_db in blackouts:
-        matched_in_ref = False
-        if ref_win_starts is not None and ref_win_db is not None:
-            overlap = (ref_win_starts >= b_start - 0.75) & ((ref_win_starts + 1.5) <= b_end + 0.75)
-            if np.any(overlap) and float(np.min(ref_win_db[overlap])) < -52.0:
-                matched_in_ref = True
-        if not matched_in_ref:
-            unmatched_blackouts.append(
-                {
-                    "start_s": round(b_start, 3),
-                    "end_s": round(b_end, 3),
-                    "duration_s": round(b_end - b_start, 3),
-                    "min_dbfs": round(b_min_db, 2),
-                }
-            )
-            reasons.append(
-                f"Mid-song automation-mute blackout ({b_min_db:.1f} dBFS < -55 dBFS) from "
-                f"{b_start:.2f}s to {b_end:.2f}s ({b_end - b_start:.2f}s) inside active body [10%..88%]."
-            )
-
-    return _make_check(
-        2,
-        "silence_and_automation_mutes",
-        "Dead Silence, Bar-Offset & Mid-Song -55 dBFS Automation-Mute Check",
-        ok=(len(reasons) == 0),
-        reasons=reasons,
-        warnings=warnings,
+    return _finish_check(
+        2, name, title, hard, soft, listen, warnings,
         metrics={
             "leading_silence_s": round(lead_s, 3),
             "trailing_silence_s": round(trail_s, 3),
             "reference_leading_silence_s": round(ref_lead_s, 3) if ref_lead_s is not None else None,
             "reference_trailing_silence_s": round(ref_trail_s, 3) if ref_trail_s is not None else None,
-            "mid_song_blackouts": unmatched_blackouts,
+            "mid_song_blackouts": unmatched,
         },
+        advisory_only=False,
     )
 
 
-def _check_3_clicks_clipping_and_true_peak(
-    raw_data: np.ndarray,
-    clean_data: np.ndarray,
-    sr: int,
-    profile: str,
-) -> Tuple[Dict[str, Any], float, float]:
+# ---------------------------------------------------------------------------------
+# Check 3
+# ---------------------------------------------------------------------------------
+
+
+def _count_clipped_runs(data: np.ndarray, threshold: float = 0.9999, min_run: int = 3) -> Tuple[int, int]:
+    """Runs of >= min_run consecutive full-scale samples per channel (block-wise)."""
+    total = 0
+    max_run = 0
+    n = len(data)
+    for ch in range(data.shape[1]):
+        run = 0
+        for s in range(0, n, BLOCK):
+            m = np.abs(data[s : s + BLOCK, ch]) >= threshold
+            if not m.any():
+                if run:
+                    total += int(run >= min_run)
+                    max_run = max(max_run, run)
+                    run = 0
+                continue
+            d = np.diff(np.concatenate(([False], m, [False])).astype(np.int8))
+            lens = (np.flatnonzero(d == -1) - np.flatnonzero(d == 1)).tolist()
+            if run:
+                if m[0]:
+                    lens[0] += run
+                else:
+                    total += int(run >= min_run)
+                    max_run = max(max_run, run)
+                run = 0
+            if m[-1]:
+                run = int(lens.pop())
+            for length in lens:
+                total += int(length >= min_run)
+                max_run = max(max_run, int(length))
+        if run:
+            total += int(run >= min_run)
+            max_run = max(max_run, run)
+    return total, max_run
+
+
+def _compute_true_peak_dbtp(data: np.ndarray) -> float:
+    """4x polyphase oversampled True Peak per ITU-R BS.1770-4, block-wise with overlap."""
+    n = len(data)
+    if n == 0:
+        return -120.0
+    margin = 64
+    peak = 0.0
+    for s in range(0, n, BLOCK):
+        e = min(n, s + BLOCK)
+        a = max(0, s - margin)
+        b = min(n, e + margin)
+        up = resample_poly(np.asarray(data[a:b], dtype=np.float64), 4, 1, axis=0)
+        lo = (s - a) * 4
+        hi = lo + (e - s) * 4
+        peak = max(peak, float(np.max(np.abs(up[lo:hi]))))
+    return _lin_to_db(peak)
+
+
+def _detect_clicks(data: np.ndarray, sr: int) -> Tuple[int, List[float], int]:
+    """Single-sample impulse clicks: (count, worst times, transient candidates ignored)."""
+    n = len(data)
+    if n < 16:
+        return 0, [], 0
+    win = max(3, int(0.01 * sr))
+    W = max(4, int(0.003 * sr))
+    margin = win + W + 8
+    min_sep = max(1, int(0.005 * sr))
+    offs = np.arange(-W - 2, W + 3)
+    j = W + 2
+    clicks: List[Tuple[int, float]] = []
+    ignored = 0
+    for ch in range(data.shape[1]):
+        col = data[:, ch]
+        for s in range(0, n, BLOCK):
+            e = min(n, s + BLOCK)
+            a = max(0, s - margin)
+            b = min(n, e + margin)
+            y = np.asarray(col[a:b], dtype=np.float64)
+            if len(y) < 8:
+                continue
+            d2 = np.abs(np.diff(y, 2))
+            loc = np.sqrt(np.maximum(0.0, uniform_filter1d(d2 * d2, win))) + 1e-6
+            hits = np.flatnonzero((d2 > CLICK_MIN_D2) & (d2 > CLICK_CAND_SCORE * loc))
+            if len(hits) == 0:
+                continue
+            ctr = hits + 1 + a
+            hits = hits[(ctr >= s) & (ctr < e)]
+            if len(hits) == 0:
+                continue
+            # merge candidates within 5 ms, keeping the strongest
+            keep: List[int] = []
+            for h in hits.tolist():
+                if keep and h - keep[-1] <= min_sep:
+                    if d2[h] > d2[keep[-1]]:
+                        keep[-1] = h
+                else:
+                    keep.append(h)
+            hk = np.asarray(keep, dtype=np.int64)
+            best_sc = np.zeros(len(hk))
+            best_rr = np.ones(len(hk))
+            best_amp = np.zeros(len(hk))
+            best_c = hk + 1
+            for dc in (0, 1, 2):
+                c = hk + dc
+                valid = (c - W - 2 >= 0) & (c + W + 3 <= len(y))
+                if not np.any(valid):
+                    continue
+                vi = np.flatnonzero(valid)
+                seg = y[c[vi, None] + offs[None, :]]
+                amp = seg[:, j] - 0.5 * (seg[:, j - 1] + seg[:, j + 1])
+                d2a = np.abs(np.diff(seg, 2, axis=1))
+                seg[:, j] -= amp
+                d2b = np.abs(np.diff(seg, 2, axis=1))
+                near = np.max(d2b[:, j - 3 : j + 2], axis=1)
+                bg = np.sqrt(np.mean(d2b * d2b, axis=1)) + 1e-9
+                rr = near / (np.max(d2a, axis=1) + 1e-9)
+                sc = np.abs(amp) / bg
+                better = sc > best_sc[vi]
+                upd = vi[better]
+                best_sc[upd] = sc[better]
+                best_rr[upd] = rr[better]
+                best_amp[upd] = np.abs(amp[better])
+                best_c[upd] = c[vi][better]
+            is_click = (best_rr <= CLICK_RESIDUAL_MAX) & (best_sc >= CLICK_IMPULSE_SCORE_MIN) & (best_amp >= 0.5 * CLICK_MIN_D2)
+            ignored += int(np.count_nonzero(~is_click))
+            for idx in np.flatnonzero(is_click):
+                clicks.append((int(best_c[idx]) + a, float(best_amp[idx])))
+    if not clicks:
+        return 0, [], ignored
+    clicks.sort(key=lambda e: e[0])
+    merged: List[List[float]] = []
+    for idx, amp in clicks:
+        if not merged or (idx - merged[-1][0]) > min_sep:
+            merged.append([float(idx), amp])
+        elif amp > merged[-1][1]:
+            merged[-1][1] = amp
+    merged.sort(key=lambda e: -e[1])
+    worst = [round(e[0] / float(sr), 3) for e in merged[:8]]
+    return len(merged), worst, ignored
+
+
+def _check_3_clicks_clipping_and_true_peak(track: _Track, profile: str) -> Tuple[Dict[str, Any], float, float]:
     reasons: List[str] = []
     warnings: List[str] = []
+    data = track.data
 
-    non_finite_count = int(raw_data.size - np.count_nonzero(np.isfinite(raw_data)))
-    if non_finite_count > 0:
-        reasons.append(f"Detected {non_finite_count} NaN/Inf non-finite audio samples.")
+    if track.non_finite > 0:
+        reasons.append(f"Detected {track.non_finite} NaN/Inf non-finite audio samples.")
 
-    clipped_runs, max_clip_run = _count_clipped_runs(clean_data, threshold=0.9999, min_run=3)
+    clipped_runs, max_clip_run = _count_clipped_runs(data, threshold=0.9999, min_run=3)
     if clipped_runs > 0:
         reasons.append(
             f"Detected {clipped_runs} digital full-scale clipping run(s) (>= 3 consecutive samples >= 0.9999; "
             f"longest run {max_clip_run} samples)."
         )
 
-    click_count, click_times = _detect_clicks_per_channel(clean_data, sr)
+    click_count, click_times, transients_ignored = _detect_clicks(data, track.sr)
     if click_count > 0:
         reasons.append(
-            f"Detected {click_count} isolated 2nd-derivative discontinuity click spike(s) "
-            f"(worst at {click_times}s)."
+            f"Detected {click_count} isolated single-sample click spike(s) (worst at {click_times}s)."
         )
 
-    sample_peak_dbfs = _lin_to_db(float(np.max(np.abs(clean_data))) if len(clean_data) > 0 else 0.0)
-    true_peak_dbtp = _compute_true_peak_dbtp(clean_data)
+    sample_peak = 0.0
+    for s in range(0, track.n, BLOCK):
+        blk = data[s : s + BLOCK]
+        if len(blk):
+            sample_peak = max(sample_peak, float(np.max(np.abs(blk))))
+    sample_peak_dbfs = _lin_to_db(sample_peak)
+    true_peak_dbtp = _compute_true_peak_dbtp(data)
     tp_ceiling = PROFILE_CONFIG[profile]["true_peak_max_dbtp"]
     if true_peak_dbtp > tp_ceiling:
         reasons.append(
@@ -499,11 +854,12 @@ def _check_3_clicks_clipping_and_true_peak(
         reasons=reasons,
         warnings=warnings,
         metrics={
-            "non_finite_samples": non_finite_count,
+            "non_finite_samples": track.non_finite,
             "clipped_runs_ge3": clipped_runs,
             "max_clipped_run_samples": max_clip_run,
             "click_count": click_count,
             "worst_click_times_s": click_times,
+            "transient_edges_ignored": transients_ignored,
             "sample_peak_dbfs": round(sample_peak_dbfs, 2),
             "true_peak_dbtp": round(true_peak_dbtp, 2),
             "true_peak_ceiling_dbtp": tp_ceiling,
@@ -512,44 +868,43 @@ def _check_3_clicks_clipping_and_true_peak(
     return check, sample_peak_dbfs, true_peak_dbtp
 
 
-def _active_crest_factor_db(signal_1d: np.ndarray, data_for_peak: np.ndarray, sr: int) -> float:
-    """Crest factor (peak / active RMS) in dB so silent tails cannot artificially inflate dynamics."""
-    if len(signal_1d) == 0:
-        return 0.0
-    peak = float(np.max(np.abs(data_for_peak)))
+# ---------------------------------------------------------------------------------
+# Check 4
+# ---------------------------------------------------------------------------------
+
+
+def _active_crest_from_frames(peak: float, frame_ms: np.ndarray, fallback_ms: float) -> float:
+    """Crest factor (peak / active RMS) in dB so silent tails cannot inflate dynamics."""
     if peak <= EPS:
         return 0.0
-    step = max(1, int(0.05 * sr))
-    n_blocks = len(signal_1d) // step
-    if n_blocks >= 2:
-        blocks = signal_1d[: n_blocks * step].reshape(n_blocks, step)
-        b_ms = np.mean(blocks ** 2, axis=1)
-        b_db = np.where(b_ms > 1e-12, 10.0 * np.log10(np.maximum(b_ms, 1e-12)), -120.0)
+    if len(frame_ms) >= 2:
+        b_db = _db_array(frame_ms)
         max_b_db = float(np.max(b_db))
-        active = b_ms[b_db >= max(-55.0, max_b_db - 30.0)]
-        rms = float(np.sqrt(np.mean(active))) if len(active) > 0 else float(np.sqrt(np.mean(signal_1d ** 2)))
+        active = frame_ms[b_db >= max(-55.0, max_b_db - 30.0)]
+        rms = float(np.sqrt(np.mean(active))) if len(active) > 0 else float(np.sqrt(fallback_ms))
     else:
-        rms = float(np.sqrt(np.mean(signal_1d ** 2)))
+        rms = float(np.sqrt(fallback_ms))
     return float(20.0 * np.log10(max(peak, EPS) / max(rms, EPS)))
 
 
-def _check_4_loudness_and_crest(
-    data: np.ndarray,
-    mono: np.ndarray,
-    sr: int,
-    profile: str,
-) -> Tuple[Dict[str, Any], float, float, float]:
+def _check_4_loudness_and_crest(track: _Track, profile: str, sample_peak_lin: float) -> Tuple[Dict[str, Any], float, float, float]:
     reasons: List[str] = []
     warnings: List[str] = []
     cfg = PROFILE_CONFIG[profile]
+    sr = track.sr
+    mono = track.mono
 
-    integrated_lufs = _integrated_lufs(data, sr)
-    crest_db = _active_crest_factor_db(mono, data, sr)
+    integrated_lufs = _integrated_lufs(track)
+    step = max(1, int(0.05 * sr))
+    mono_frames = _frame_ms(mono, step)
+    mono_ms = float(np.mean(np.asarray(mono, dtype=np.float64) ** 2)) if len(mono_frames) < 2 and len(mono) else 0.0
+    crest_db = _active_crest_from_frames(sample_peak_lin, mono_frames, mono_ms)
 
     if len(mono) >= 32 and sr > 500:
         sos_lp200 = butter(4, min(200.0, 0.45 * sr), btype="lowpass", fs=sr, output="sos")
-        low_mono = sosfilt(sos_lp200, mono)
-        low_crest_db = _active_crest_factor_db(low_mono, low_mono, sr)
+        low_frames, low_peak = _filtered_frame_ms(sos_lp200, mono, step)
+        low_ms = float(np.mean(low_frames)) if len(low_frames) else 0.0
+        low_crest_db = _active_crest_from_frames(low_peak, low_frames, low_ms)
     else:
         low_crest_db = 0.0
 
@@ -558,13 +913,11 @@ def _check_4_loudness_and_crest(
             f"Integrated loudness {integrated_lufs:.2f} LUFS is outside '{profile}' target "
             f"[{cfg['lufs_min']:.1f}, {cfg['lufs_max']:.1f}] LUFS."
         )
-
     if crest_db < cfg["crest_min_db"]:
         reasons.append(
             f"Global crest factor {crest_db:.2f} dB is below '{profile}' minimum "
             f"{cfg['crest_min_db']:.1f} dB (over-compressed / crushed transients)."
         )
-
     if low_crest_db < cfg["low_crest_min_db"]:
         reasons.append(
             f"Low-end (< 200 Hz) crest factor {low_crest_db:.2f} dB is below "
@@ -590,509 +943,654 @@ def _check_4_loudness_and_crest(
     return check, integrated_lufs, crest_db, low_crest_db
 
 
-def _check_5_sudden_volume_jumps(
-    data: np.ndarray,
-    sr: int,
-    ref_data: Optional[np.ndarray],
-    ref_sr: Optional[int],
-) -> Dict[str, Any]:
-    reasons: List[str] = []
-    warnings: List[str] = []
+# ---------------------------------------------------------------------------------
+# Check 5
+# ---------------------------------------------------------------------------------
 
-    times_s, env_db = _short_term_1s_lufs(data, sr)
-    ref_env_db: Optional[np.ndarray] = None
-    if ref_data is not None and ref_sr:
-        _, ref_env_db = _short_term_1s_lufs(ref_data, ref_sr)
 
-    # Initial 200ms level to distinguish smooth intro fade-in from an active-section step jump
-    n_intro = min(len(data), max(1, int(0.20 * sr)))
-    intro_start_db = _pow_to_db(float(np.mean(data[:n_intro] ** 2))) if n_intro > 0 else -120.0
+def _band_change_spread(track: _Track, pre_idx: int, post_idx: int) -> Optional[float]:
+    """Spread (std, dB) of the per-band level change between two 1 s windows; None if unknown."""
+    bf = _band_frames(track)
+    c = bf["centers_s"]
+    pre = (c >= pre_idx) & (c < pre_idx + 1)
+    post = (c >= post_idx) & (c < post_idx + 1)
+    if not np.any(pre) or not np.any(post):
+        return None
+    a = 10.0 * np.log10(np.mean(bf["bands"][pre], axis=0) + 1e-20)
+    b = 10.0 * np.log10(np.mean(bf["bands"][post], axis=0) + 1e-20)
+    use = np.maximum(a, b) > max(float(a.max()), float(b.max())) - 40.0
+    if np.count_nonzero(use) < 3:
+        return None
+    return float(np.std((b - a)[use]))
+
+
+def _unreferenced_jumps(track: _Track, env_db: np.ndarray, times_s: np.ndarray) -> List[Dict[str, Any]]:
+    """No-reference detector: sustained upward steps in 1 s loudness (listen notes only).
+
+    Without a reference a jump cannot be told from a planned build, so it is never a
+    failure.  Big jumps are noted as before; a smaller jump is noted when the whole
+    spectrum rises together, which is what a gain or automation slip does."""
+    n_intro = min(track.n, max(1, int(0.20 * track.sr)))
+    intro = np.asarray(track.data[:n_intro], dtype=np.float64)
+    intro_start_db = _pow_to_db(float(np.mean(intro ** 2))) if n_intro > 0 else -120.0
     starts_from_fade = intro_start_db < -45.0
-
-    flagged_jumps: List[Dict[str, float]] = []
+    flagged: List[Dict[str, Any]] = []
     n_win = len(env_db)
-
     for i in range(1, n_win):
-        # Skip initial fade-in window transitions starting from silence
         if starts_from_fade and i == 1:
             continue
         if starts_from_fade and i == 2 and (env_db[1] > env_db[0]) and (env_db[2] - env_db[1] < env_db[1] - env_db[0]):
             continue
-
         candidates: List[Tuple[int, float, float]] = []
         if env_db[i - 1] >= -42.0:
             candidates.append((i - 1, float(env_db[i] - env_db[i - 1]), float(env_db[i - 1])))
-        # Also catch step jumps straddling a 1.0s window boundary (e.g. jump at t = 4.5s)
         if i >= 2 and env_db[i - 2] >= -42.0 and not (starts_from_fade and i - 2 == 0):
             if env_db[i - 1] > env_db[i - 2] + 1.5:
                 candidates.append((i - 2, float(env_db[i] - env_db[i - 2]), float(env_db[i - 2])))
-
-        best_jump = None
+        best = None
         for pre_idx, jump_db, pre_db in candidates:
-            if jump_db <= 6.5:
+            if jump_db <= JUMP_EVEN_DB:
                 continue
-            # Require sustained elevation (if a subsequent window exists, it stays >= +5.5 dB above pre_db)
-            if i + 1 < n_win and (env_db[i + 1] - pre_db) < 5.5:
+            held = float(env_db[i + 1] - pre_db) if i + 1 < n_win else jump_db
+            big = jump_db > JUMP_LISTEN_DB and held >= JUMP_LISTEN_SUSTAIN_DB
+            spread = None
+            even = False
+            if not big and held >= JUMP_EVEN_SUSTAIN_DB:
+                spread = _band_change_spread(track, pre_idx, i)
+                even = spread is not None and spread <= JUMP_EVEN_SPREAD_DB
+            if not (big or even):
                 continue
-            if best_jump is None or jump_db > best_jump[1]:
-                best_jump = (pre_idx, jump_db, pre_db)
-
-        if best_jump is None:
+            if spread is None:
+                spread = _band_change_spread(track, pre_idx, i)
+            even = spread is not None and spread <= JUMP_EVEN_SPREAD_DB
+            if best is None or jump_db > best[1]:
+                best = (pre_idx, jump_db, pre_db, even, spread)
+        if best is None:
             continue
-
-        pre_idx, jump_db, pre_db = best_jump
-        t_jump = float(times_s[i])
-        if flagged_jumps and abs(t_jump - flagged_jumps[-1]["time_s"]) <= 1.05:
-            if jump_db > flagged_jumps[-1]["jump_db"]:
-                flagged_jumps[-1]["jump_db"] = round(jump_db, 2)
-                flagged_jumps[-1]["post_lufs"] = round(float(env_db[i]), 2)
+        pre_idx, jump_db, pre_db, even, spread = best
+        t_jump = float(times_s[pre_idx + 1])  # the step happened after the last quiet window
+        if flagged and abs(t_jump - flagged[-1]["time_s"]) <= 1.05:
+            if jump_db > flagged[-1]["jump_db"]:
+                flagged[-1].update(jump_db=round(jump_db, 2), post_lufs=round(float(env_db[i]), 2), even=bool(even),
+                                   band_spread_db=round(spread, 2) if spread is not None else None)
             continue
+        flagged.append({
+            "time_s": round(t_jump, 2),
+            "jump_db": round(jump_db, 2),
+            "pre_lufs": round(pre_db, 2),
+            "post_lufs": round(float(env_db[i]), 2),
+            "reference_jump_db": 0.0,
+            "even": bool(even),
+            "band_spread_db": round(spread, 2) if spread is not None else None,
+        })
+    return flagged
 
-        # Check whether --reference exhibits a matching musical drop/lift near the same timestamp
-        ref_jump_db = 0.0
-        if ref_env_db is not None and len(ref_env_db) >= 2:
-            lo = max(1, i - 1)
-            hi = min(len(ref_env_db) - 1, i + 1)
-            for r_idx in range(lo, hi + 1):
-                ref_jump_db = max(ref_jump_db, float(ref_env_db[r_idx] - ref_env_db[r_idx - 1]))
-                if r_idx >= 2:
-                    ref_jump_db = max(ref_jump_db, float(ref_env_db[r_idx] - ref_env_db[r_idx - 2]))
 
-        unmatched_excess_db = jump_db - max(0.0, ref_jump_db)
-        if ref_env_db is not None and unmatched_excess_db <= 4.5:
+def _referenced_steps(env_db: np.ndarray, ref_env_db: np.ndarray, times_s: np.ndarray) -> List[Dict[str, float]]:
+    """Sudden sustained steps in the render-minus-reference loudness difference."""
+    n = min(len(env_db), len(ref_env_db))
+    if n < 3:
+        return []
+    r = env_db[:n]
+    f = ref_env_db[:n]
+    valid = (r > -50.0) & (f > -50.0)
+    diff = np.where(valid, r - f, np.nan)
+    flagged: List[Dict[str, float]] = []
+    for i in range(1, n):
+        best = None
+        for back in (1, 2):
+            p = i - back
+            if p < 0 or not (np.isfinite(diff[p]) and np.isfinite(diff[i])):
+                continue
+            step = float(diff[i] - diff[p])
+            if abs(step) <= JUMP_REF_STEP_DB:
+                continue
+            # sustained: the next window stays shifted by >= 3.5 dB in the same direction
+            if i + 1 < n and np.isfinite(diff[i + 1]):
+                if np.sign(step) * float(diff[i + 1] - diff[p]) < JUMP_REF_SUSTAIN_DB:
+                    continue
+            if best is None or abs(step) > abs(best[0]):
+                best = (step, p)
+        if best is None:
             continue
+        step, p = best
+        t = float(times_s[p + 1])
+        if flagged and abs(t - flagged[-1]["time_s"]) <= 1.05 and np.sign(step) == np.sign(flagged[-1]["jump_db"]):
+            if abs(step) > abs(flagged[-1]["jump_db"]):
+                flagged[-1]["jump_db"] = round(step, 2)
+            continue
+        flagged.append({
+            "time_s": round(t, 2),
+            "jump_db": round(step, 2),
+            "pre_lufs": round(float(r[p]), 2),
+            "post_lufs": round(float(r[i]), 2),
+            "reference_jump_db": round(float(f[i] - f[p]), 2),
+        })
+    return flagged
 
-        flagged_jumps.append(
-            {
-                "time_s": round(t_jump, 2),
-                "jump_db": round(jump_db, 2),
-                "pre_lufs": round(pre_db, 2),
-                "post_lufs": round(float(env_db[i]), 2),
-                "reference_jump_db": round(ref_jump_db, 2) if ref_env_db is not None else 0.0,
-            }
-        )
 
-    for jmp in flagged_jumps:
-        reasons.append(
-            f"Anomalous sustained volume jump of +{jmp['jump_db']:.2f} dB at {jmp['time_s']:.1f}s "
-            f"({jmp['pre_lufs']:.1f} -> {jmp['post_lufs']:.1f} LUFS; reference jump +{jmp['reference_jump_db']:.1f} dB)."
-        )
+def _check_5_sudden_volume_jumps(track: _Track, ref: Optional[_Track], profile: str) -> Dict[str, Any]:
+    name = "sudden_volume_jumps"
+    title = "Sudden Unmusical Volume-Jump Detector"
+    hard: List[str] = []
+    soft: List[str] = []
+    listen: List[Dict[str, Any]] = []
+    warnings: List[str] = []
 
+    times_s, env_db = _short_term_1s_lufs(track)
+    # A reference only proves a jump is wrong when it lines up with the render in time.
+    aligned_ref = ref is not None and abs(track.duration_s - ref.duration_s) <= 2.5
+    if ref is not None and not aligned_ref:
+        warnings.append("Reference length differs by more than 2.5 s; jumps are judged without it (listen only).")
+
+    if aligned_ref:
+        _, ref_env_db = _short_term_1s_lufs(ref)  # type: ignore[arg-type]
+        flagged = _referenced_steps(env_db, ref_env_db, times_s)
+        for jmp in flagged:
+            hard.append(
+                f"Volume step of {jmp['jump_db']:+.2f} dB at {jmp['time_s']:.1f}s that the reference does not have "
+                f"({jmp['pre_lufs']:.1f} -> {jmp['post_lufs']:.1f} LUFS; reference moved {jmp['reference_jump_db']:+.1f} dB)."
+            )
+    else:
+        flagged = _unreferenced_jumps(track, env_db, times_s)
+        for jmp in flagged:
+            soft.append(
+                f"Sustained volume jump of +{jmp['jump_db']:.2f} dB at {jmp['time_s']:.1f}s "
+                f"({jmp['pre_lufs']:.1f} -> {jmp['post_lufs']:.1f} LUFS; "
+                f"{'every band rises together' if jmp['even'] else 'the tone changes too'}; no reference to compare)."
+            )
+            if jmp["even"]:
+                note = (f"The whole mix gets {jmp['jump_db']:.0f} dB louder at {_fmt_time(jmp['time_s'])} without any change "
+                        "in tone, which is how a volume automation or gain mistake sounds; check it is meant to be there.")
+                severity = 0.55 + 0.04 * float(jmp["jump_db"])
+            else:
+                note = (f"The level jumps up by {jmp['jump_db']:.0f} dB at {_fmt_time(jmp['time_s'])}; fine for a planned build "
+                        "into a louder section, but check it isn't a mute or automation mistake.")
+                severity = 0.3 + 0.04 * float(jmp["jump_db"])
+            listen.append(_listen_item(5, name, jmp["time_s"], note, severity))
+
+    listen = sorted(listen, key=lambda it: -it["_severity"])[:PER_CHECK_LISTEN_CAP]
     max_step_db = 0.0
     if len(env_db) >= 2:
-        active_steps = [
-            float(env_db[i] - env_db[i - 1])
-            for i in range(1, len(env_db))
-            if env_db[i - 1] >= -42.0 and not (starts_from_fade and i == 1)
-        ]
-        if active_steps:
-            max_step_db = max(active_steps)
+        prev = env_db[:-1]
+        steps = np.diff(env_db)[prev >= -42.0]
+        if len(steps):
+            max_step_db = float(np.max(steps))
 
-    return _make_check(
-        5,
-        "sudden_volume_jumps",
-        "Sudden Unmusical Volume-Jump Detector",
-        ok=(len(reasons) == 0),
-        reasons=reasons,
-        warnings=warnings,
+    return _finish_check(
+        5, name, title, hard, soft, listen, warnings,
         metrics={
             "window_s": 1.0,
             "hop_s": 1.0,
             "max_active_step_db": round(max_step_db, 2),
-            "flagged_jumps": flagged_jumps,
+            "reference_used": bool(aligned_ref),
+            "flagged_jumps": flagged,
         },
+        advisory_only=not aligned_ref,
     )
 
 
-def _check_6_tonal_balance_corridor(
-    mono: np.ndarray,
-    sr: int,
-    profile: str,
-) -> Dict[str, Any]:
-    reasons: List[str] = []
-    warnings: List[str] = []
+# ---------------------------------------------------------------------------------
+# Check 6
+# ---------------------------------------------------------------------------------
 
+
+def _band_frames(track: _Track) -> Dict[str, Any]:
+    """Per-frame power in the TONAL_BANDS (8192-point STFT, 50% hop), cached on the track."""
+    if track._bands is not None:
+        return track._bands
+    mono, sr = track.mono, track.sr
     n_fft = 8192 if len(mono) >= 8192 else max(256, 1 << int(np.floor(np.log2(max(len(mono), 256)))))
     hop = max(128, n_fft // 2)
-    if len(mono) < n_fft:
-        padded = np.pad(mono, (0, n_fft - len(mono)))
-        frames = padded[None, :]
-    else:
-        starts = np.arange(0, len(mono) - n_fft + 1, hop)
-        frames = np.stack([mono[s : s + n_fft] for s in starts], axis=0)
-
-    window = np.hanning(n_fft)
-    win_norm = float(np.sum(window ** 2))
-    spec_power = (np.abs(np.fft.rfft(frames * window[None, :], axis=1)) ** 2) / max(win_norm, EPS)
+    window = np.hanning(n_fft).astype(np.float32)
+    win_norm = float(np.sum(window.astype(np.float64) ** 2))
     freqs = np.fft.rfftfreq(n_fft, d=1.0 / float(sr))
+    band_idx = {b: (int(np.searchsorted(freqs, lo, "left")), int(np.searchsorted(freqs, hi, "left")))
+                for b, (lo, hi) in TONAL_BANDS.items()}
+    names = list(TONAL_BANDS)
 
-    # Focus average tonal balance on active musical frames
-    frame_tot = np.sum(spec_power, axis=1)
-    frame_tot_db = np.where(frame_tot > 1e-12, 10.0 * np.log10(np.maximum(frame_tot, 1e-12)), -120.0)
-    peak_frame_db = float(np.max(frame_tot_db)) if len(frame_tot_db) > 0 else -120.0
-    active_mask = frame_tot_db >= max(-55.0, peak_frame_db - 30.0)
-    active_spec = spec_power[active_mask] if np.any(active_mask) else spec_power
-    mean_psd = np.mean(active_spec, axis=0)
-
-    band_powers: Dict[str, float] = {}
-    for b_name, (f_lo, f_hi) in TONAL_BANDS.items():
-        idx = (freqs >= f_lo) & (freqs < f_hi)
-        band_powers[b_name] = float(np.sum(mean_psd[idx])) if np.any(idx) else 0.0
-
-    mid_pow = max(band_powers["mid_ref_500_2000"], 1e-18)
-    rel_mid_db = {
-        b_name: round(float(10.0 * np.log10(max(p, 1e-18) / mid_pow)), 2)
-        for b_name, p in band_powers.items()
+    if len(mono) < n_fft:
+        padded = np.zeros(n_fft, dtype=np.float32)
+        padded[: len(mono)] = mono
+        frame_iter = [padded[None, :]]
+        n_frames = 1
+    else:
+        n_frames = (len(mono) - n_fft) // hop + 1
+        frame_iter = (
+            np.stack([mono[s : s + n_fft] for s in range(f0 * hop, min(n_frames, f0 + 64) * hop, hop)])
+            for f0 in range(0, n_frames, 64)
+        )
+    tot_list: List[np.ndarray] = []
+    band_list: List[np.ndarray] = []
+    for frames in frame_iter:
+        spec = rfft(frames * window[None, :], axis=1)
+        pw = (spec.real.astype(np.float64) ** 2 + spec.imag.astype(np.float64) ** 2) / max(win_norm, EPS)
+        cs = np.concatenate([np.zeros((pw.shape[0], 1)), np.cumsum(pw, axis=1)], axis=1)
+        tot_list.append(cs[:, -1])
+        band_list.append(np.stack([cs[:, band_idx[b][1]] - cs[:, band_idx[b][0]] for b in names], axis=1))
+    track._bands = {
+        "names": names,
+        "band_idx": band_idx,
+        "n_fft": n_fft,
+        "hop": hop,
+        "frame_tot": np.concatenate(tot_list),
+        "bands": np.concatenate(band_list, axis=0),
+        "centers_s": (np.arange(n_frames) * hop + 0.5 * n_fft) / float(sr),
     }
+    return track._bands
 
-    sub_rel = rel_mid_db["sub_bass_35_120"]
-    mud_rel = rel_mid_db["low_mid_mud_250_500"]
-    harsh_rel = rel_mid_db["harshness_2500_5500"]
-    hiss_rel = rel_mid_db["air_hiss_7000_14000"]
 
+def _tonal_profile(track: _Track) -> Tuple[Dict[str, float], int]:
+    """Band balance relative to 500-2000 Hz over active frames, plus static hiss bursts."""
+    bf = _band_frames(track)
+    names, band_idx, n_fft, hop = bf["names"], bf["band_idx"], bf["n_fft"], bf["hop"]
+    frame_tot, bands = bf["frame_tot"], bf["bands"]
+    sr = track.sr
+
+    frame_tot_db = _db_array(frame_tot)
+    peak_frame_db = float(np.max(frame_tot_db)) if len(frame_tot_db) else -120.0
+    active = frame_tot_db >= max(-55.0, peak_frame_db - 30.0)
+    sel = bands[active] if np.any(active) else bands
+    band_pow = np.mean(sel, axis=0)
+    mid_i = names.index("mid_ref_500_2000")
+    mid_pow = max(float(band_pow[mid_i]), 1e-18)
+    rel = {b: round(float(10.0 * np.log10(max(float(band_pow[k]), 1e-18) / mid_pow)), 2) for k, b in enumerate(names)}
+
+    static_bursts = 0
+    hiss_i = names.index("air_hiss_7000_14000")
+    if len(bands) >= 3 and band_idx["air_hiss_7000_14000"][1] > band_idx["air_hiss_7000_14000"][0]:
+        f_mid = bands[:, mid_i] + 1e-18
+        f_hiss = bands[:, hiss_i] + 1e-18
+        f_hiss_dbfs = 10.0 * np.log10((2.0 * f_hiss) / float(n_fft))
+        ratio_db = 10.0 * np.log10(f_hiss / f_mid)
+        burst = (ratio_db > 2.5) & (f_hiss_dbfs > -38.0)
+        min_run = max(2, int(np.ceil(0.30 / (hop / float(sr)))))
+        d = np.diff(np.concatenate(([False], burst, [False])).astype(np.int8))
+        runs = np.flatnonzero(d == -1) - np.flatnonzero(d == 1)
+        static_bursts = int(np.sum(runs >= min_run))
+    return rel, static_bursts
+
+
+def _check_6_tonal_balance_corridor(track: _Track, profile: str, ref: Optional[_Track]) -> Dict[str, Any]:
+    name = "tonal_balance_corridor"
+    title = "Tonal Balance Corridor: Mud, Sub-Bass Floor, Harshness & Static Hiss"
+    hard: List[str] = []
+    soft: List[str] = []
+    listen: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+
+    rel, static_bursts = _tonal_profile(track)
+    sub_rel = rel["sub_bass_35_120"]
+    mud_rel = rel["low_mid_mud_250_500"]
+    harsh_rel = rel["harshness_2500_5500"]
+    hiss_rel = rel["air_hiss_7000_14000"]
+
+    # Absolute corridor (unchanged): extreme imbalance is a fault in any genre.
     if profile in ("master", "premaster", "remix"):
         if sub_rel < -14.0:
-            reasons.append(
-                f"Missing sub-bass foundation (35–120 Hz is {sub_rel:+.2f} dB relative to 500–2000 Hz; "
-                "minimum -14.0 dB)."
-            )
+            hard.append(f"Missing sub-bass foundation (35–120 Hz is {sub_rel:+.2f} dB relative to 500–2000 Hz; minimum -14.0 dB).")
         elif sub_rel > 14.0:
-            reasons.append(
-                f"Excessive sub-bass boom (35–120 Hz is {sub_rel:+.2f} dB relative to 500–2000 Hz; "
-                "maximum +14.0 dB)."
-            )
-
+            hard.append(f"Excessive sub-bass boom (35–120 Hz is {sub_rel:+.2f} dB relative to 500–2000 Hz; maximum +14.0 dB).")
     if mud_rel > 5.5:
-        reasons.append(
-            f"Excessive low-mid mud buildup (250–500 Hz is {mud_rel:+.2f} dB relative to 500–2000 Hz; "
-            "maximum +5.5 dB)."
-        )
-
+        hard.append(f"Excessive low-mid mud buildup (250–500 Hz is {mud_rel:+.2f} dB relative to 500–2000 Hz; maximum +5.5 dB).")
     if harsh_rel > 3.5:
-        reasons.append(
-            f"Piercing upper-mid harshness (2.5–5.5 kHz is {harsh_rel:+.2f} dB relative to 500–2000 Hz; "
-            "maximum +3.5 dB)."
-        )
-
+        hard.append(f"Piercing upper-mid harshness (2.5–5.5 kHz is {harsh_rel:+.2f} dB relative to 500–2000 Hz; maximum +3.5 dB).")
     if hiss_rel > 1.0:
-        reasons.append(
-            f"Excessive high-band static/hiss balance (7–14 kHz is {hiss_rel:+.2f} dB relative to 500–2000 Hz; "
-            "maximum +1.0 dB)."
-        )
+        hard.append(f"Excessive high-band static/hiss balance (7–14 kHz is {hiss_rel:+.2f} dB relative to 500–2000 Hz; maximum +1.0 dB).")
+    if static_bursts > 0:
+        hard.append(f"Detected {static_bursts} high-band (7–14 kHz) static hiss burst(s) exceeding mid-band by > +2.5 dB.")
 
-    # Frame-level static hiss burst detector (7-14 kHz overpowering 500-2000 Hz for >= 0.30s)
-    mid_bins = (freqs >= 500.0) & (freqs < 2000.0)
-    hiss_bins = (freqs >= 7000.0) & (freqs < 14000.0)
-    static_burst_count = 0
-    if np.any(mid_bins) and np.any(hiss_bins) and len(spec_power) >= 3:
-        f_mid = np.sum(spec_power[:, mid_bins], axis=1) + 1e-18
-        f_hiss = np.sum(spec_power[:, hiss_bins], axis=1) + 1e-18
-        # Parseval one-sided rfft power -> dBFS
-        f_hiss_dbfs = 10.0 * np.log10((2.0 * f_hiss) / float(n_fft))
-        f_ratio_db = 10.0 * np.log10(f_hiss / f_mid)
-        burst_frames = (f_ratio_db > 2.5) & (f_hiss_dbfs > -38.0)
-        min_run = max(2, int(np.ceil(0.30 / (hop / float(sr)))))
-        padded = np.concatenate(([False], burst_frames, [False]))
-        diffs = np.diff(padded.astype(np.int8))
-        runs = np.flatnonzero(diffs == -1) - np.flatnonzero(diffs == 1)
-        static_burst_count = int(np.sum(runs >= min_run))
-        if static_burst_count > 0:
-            reasons.append(
-                f"Detected {static_burst_count} high-band (7–14 kHz) static hiss burst(s) exceeding mid-band by > +2.5 dB."
-            )
+    ref_rel: Optional[Dict[str, float]] = None
+    deviations: Dict[str, float] = {}
+    if ref is not None:
+        ref_rel, _ = _tonal_profile(ref)
+        for b in TONAL_BANDS:
+            if b == "mid_ref_500_2000":
+                continue
+            dev = round(float(rel[b] - ref_rel[b]), 2)
+            deviations[b] = dev
+            if abs(dev) > TONAL_REF_TOL_DB:
+                lo, hi = TONAL_BANDS[b]
+                msg = (f"Tonal balance moved vs reference: {lo:.0f}–{hi:.0f} Hz is {dev:+.2f} dB relative to 500–2000 Hz "
+                       f"compared with the reference (tolerance ±{TONAL_REF_TOL_DB:.1f} dB).")
+                if profile == "remix":
+                    soft.append(msg)
+                    listen.append(_listen_item(6, name, None,
+                        f"The {lo:.0f}–{hi:.0f} Hz range is {dev:+.1f} dB different from the reference; fine for a remix, "
+                        "but make sure that change in tone is on purpose.", 0.3 + 0.05 * abs(dev)))
+                else:
+                    hard.append(msg)
+    else:
+        # No reference: the hard corridor above stays wide (genres differ).  Upper mids
+        # stronger than any approved master get a listen note.  (No such note for low mids:
+        # approved warm mixes already reach +5.0 dB, so it would mostly flag good songs.)
+        if HARSH_LISTEN_DB < harsh_rel <= 3.5:
+            soft.append(f"Upper mids (2.5–5.5 kHz) at {harsh_rel:+.2f} dB relative to 500–2000 Hz are forward "
+                        "(approved masters sit at -7.4 dB or lower).")
+            listen.append(_listen_item(6, name, None,
+                "The upper mids (2.5–5.5 kHz) are unusually strong compared with the mids; listen for harshness on vocals and cymbals.",
+                0.3 + 0.05 * (harsh_rel - HARSH_LISTEN_DB)))
 
-    return _make_check(
-        6,
-        "tonal_balance_corridor",
-        "Tonal Balance Corridor: Mud, Sub-Bass Floor, Harshness & Static Hiss",
-        ok=(len(reasons) == 0),
-        reasons=reasons,
-        warnings=warnings,
+    return _finish_check(
+        6, name, title, hard, soft, listen, warnings,
         metrics={
-            "bands_rel_mid_db": rel_mid_db,
-            "static_hiss_bursts": static_burst_count,
+            "bands_rel_mid_db": rel,
+            "static_hiss_bursts": static_bursts,
+            "reference_bands_rel_mid_db": ref_rel,
+            "deviation_vs_reference_db": deviations or None,
         },
+        advisory_only=False,
     )
 
 
-def _check_7_compressor_warble_flutter(
-    mono: np.ndarray,
-    sr: int,
-) -> Dict[str, Any]:
-    """Detect 18-45 Hz amplitude-modulation flutter on sustained (> 0.5s) tonal segments."""
-    reasons: List[str] = []
-    warnings: List[str] = []
+# ---------------------------------------------------------------------------------
+# Check 7
+# ---------------------------------------------------------------------------------
 
-    duration_s = len(mono) / float(sr) if sr > 0 else 0.0
-    if duration_s < 0.5 or sr < 8000:
-        return _make_check(
-            7,
-            "compressor_warble_flutter",
-            "Compressor Fast-Release Warble / Amplitude-Flutter Detector",
-            ok=True,
-            skipped=True,
-            metrics={"max_modulation_index": 0.0, "warble_windows": 0},
-        )
 
-    win_s = min(0.75, duration_s)
-    hop_s = 0.25
-    win = int(round(win_s * sr))
+def _warble_scan(mono: np.ndarray, sr: int, win_s: float = 0.5, hop_s: float = 0.1,
+                 fmin: float = 150.0, fmax: float = 5000.0, max_carriers: int = 8,
+                 carriers: Optional[Dict[int, np.ndarray]] = None) -> np.ndarray:
+    """Per-window shared 18-45 Hz amplitude modulation across the strongest tonal partials.
+
+    For each 0.5 s window the strongest (<= 8) spectral peaks between 150 Hz and 5 kHz are
+    taken as carriers.  Each carrier's envelope is recovered from the +-48 Hz band around it
+    and its modulation spectrum normalised by its own DC.  A compressor/limiter gain wobble
+    modulates every partial it touches with the same rate and phase, while musical beating
+    between neighbouring partials gives each carrier its own rate and phase.  So the score is
+    the amplitude-weighted *coherent* modulation index across carriers, with its coherence
+    (rho), how many carriers carry it, and how sharp the modulation peak is.
+
+    Returns rows: [time_s, m, f_mod_hz, n_mod_carriers, rho, peakiness, n_carriers, steady].
+    When ``carriers`` is a dict, the carrier frequencies of every window with m >= the
+    warble threshold are stored in it under the row index.
+    """
+    L = int(round(win_s * sr))
+    L += L % 2
     hop = max(1, int(round(hop_s * sr)))
-    starts = np.arange(0, max(1, len(mono) - win + 1), hop)
-
-    sos_mid = butter(4, [180.0, min(3500.0, 0.45 * sr)], btype="bandpass", fs=sr, output="sos")
-    mid_band = sosfilt(sos_mid, mono)
-
-    hann = np.hanning(win)
-    freqs = np.fft.rfftfreq(win, d=1.0 / float(sr))
-
-    max_mod_index = 0.0
-    worst_mod_freq_hz = 0.0
-    worst_carrier_hz = 0.0
-    worst_time_s = 0.0
-    warble_events: List[Dict[str, float]] = []
-
-    for s in starts:
-        seg_mid = mid_band[s : s + win]
-        if len(seg_mid) < win:
-            continue
-        seg_db = _lin_to_db(float(np.sqrt(np.mean(seg_mid ** 2))))
-        if seg_db < -42.0:
-            continue
-
-        # Verify steady sustained energy across three sub-windows (> 0.5s sustained segment)
-        third = win // 3
-        sub_dbs = [
-            _lin_to_db(float(np.sqrt(np.mean(seg_mid[k * third : (k + 1) * third] ** 2))))
-            for k in range(3)
-        ]
-        if min(sub_dbs) < -44.0 or (max(sub_dbs) - min(sub_dbs)) > 5.5:
-            continue
-
-        spec = np.abs(np.fft.rfft(seg_mid * hann))
-        spec_pow = spec ** 2
-
-        vocal_mask = (freqs >= 180.0) & (freqs <= 3500.0)
-        if not np.any(vocal_mask):
-            continue
-        vocal_freqs = freqs[vocal_mask]
-        vocal_pow = spec_pow[vocal_mask]
-        median_floor = float(np.median(vocal_pow)) + EPS
-        max_vocal_pow = float(np.max(vocal_pow))
-        if max_vocal_pow < median_floor * 35.0:
-            continue
-
-        # Inspect up to 6 distinct tonal carrier peaks separated by >= 85 Hz
-        order = np.argsort(vocal_pow)[::-1]
-        selected_carriers: List[float] = []
-        for idx in order:
-            p_val = float(vocal_pow[idx])
-            if p_val < max_vocal_pow * 0.025 or p_val < median_floor * 35.0:
-                break
-            f_cand = float(vocal_freqs[idx])
-            if all(abs(f_cand - fc) >= 85.0 for fc in selected_carriers):
-                selected_carriers.append(f_cand)
-                if len(selected_carriers) >= 6:
+    n = len(mono)
+    if n < L or sr < 8000:
+        return np.zeros((0, 8))
+    starts = np.arange(0, n - L + 1, hop)
+    w = np.hanning(L).astype(np.float32)
+    wnorm = float(np.sum(w.astype(np.float64) ** 2))
+    df = sr / float(L)
+    B = int(np.ceil(48.0 / df))
+    NZ = 1 << int(np.ceil(np.log2(2 * B + 2)))
+    env_sr = NZ * df
+    NF = 4 * NZ
+    ef = np.fft.rfftfreq(NF, 1.0 / env_sr)
+    fidx = np.flatnonzero((ef >= 18.0) & (ef <= 45.0))
+    ctx_mask = (ef >= 10.0) & (ef <= 90.0)
+    k_lo = max(B + 2, int(fmin / df))
+    k_hi = min(L // 2 - B - 2, int(fmax / df))
+    if k_hi - k_lo < 8 or len(fidx) == 0:
+        return np.zeros((0, 8))
+    sep = int(np.ceil(60.0 / df))
+    ln20 = float(np.log(20.0))
+    ln1000 = float(np.log(1000.0))
+    third = L // 3
+    rows: List[List[float]] = []
+    for b0 in range(0, len(starts), 64):
+        st = starts[b0 : b0 + 64]
+        raw = np.stack([mono[s : s + L] for s in st])
+        sub_db = 10.0 * np.log10(np.stack([np.mean(raw[:, k * third : (k + 1) * third].astype(np.float64) ** 2, axis=1)
+                                           for k in range(3)], axis=1) + 1e-20)
+        X = rfft(raw * w[None, :], axis=1)
+        P = X.real.astype(np.float64) ** 2 + X.imag.astype(np.float64) ** 2
+        band = P[:, k_lo:k_hi]
+        lvl_db = 10.0 * np.log10(2.0 * band.sum(axis=1) / (wnorm * L) + 1e-20)
+        logp = np.log(band + 1e-30)
+        floor = uniform_filter1d(logp, 51, axis=1)
+        for i in range(len(st)):
+            if lvl_db[i] < -45.0:
+                continue
+            lp = logp[i]
+            pr = lp - floor[i]
+            core = lp[2:-2]
+            cand = np.flatnonzero((core >= lp[1:-3]) & (core >= lp[3:-1]) & (core >= lp[:-4]) & (core >= lp[4:])
+                                  & (pr[2:-2] >= ln20)) + 2
+            if len(cand) < 2:
+                continue
+            cand = cand[np.argsort(lp[cand])[::-1]]
+            top = lp[cand[0]]
+            chosen: List[int] = []
+            for c in cand.tolist():
+                if lp[c] < top - ln1000:
                     break
-
-        def _parabolic_bin(arr: np.ndarray, b: int) -> float:
-            if b <= 0 or b >= len(arr) - 1:
-                return float(b)
-            y0, y1, y2 = float(arr[b - 1]), float(arr[b]), float(arr[b + 1])
-            denom = y0 - 2.0 * y1 + y2
-            if abs(denom) < 1e-12:
-                return float(b)
-            delta = 0.5 * (y0 - y2) / denom
-            return float(b) + float(np.clip(delta, -0.5, 0.5))
-
-        df = float(sr) / float(win)
-        k_min = max(2, int(np.floor(18.0 / df)))
-        k_max = int(np.ceil(45.0 / df))
-        log_spec = np.log(spec + EPS)
-
-        for f_c in selected_carriers:
-            c_bin = int(round(f_c / df))
-            if c_bin - k_max - 2 < 2 or c_bin + k_max + 2 >= len(spec_pow):
+                if all(abs(c - q) >= sep for q in chosen):
+                    chosen.append(c)
+                    if len(chosen) >= max_carriers:
+                        break
+            if len(chosen) < 2:
                 continue
-            # Refine carrier peak bin locally
-            c_local = c_bin - 1 + int(np.argmax(spec[c_bin - 1 : c_bin + 2]))
-            f_c_exact = _parabolic_bin(log_spec, c_local) * df
+            ch_idx = np.asarray(chosen)
+            kc = ch_idx + k_lo
+            Z = np.zeros((len(kc), NZ), dtype=np.complex64)
+            for jj, k in enumerate(kc.tolist()):
+                Z[jj, : B + 1] = X[i, k : k + B + 1]
+                Z[jj, -B:] = X[i, k - B : k]
+            env = np.abs(ifft(Z, axis=1))
+            E = np.fft.rfft(env, n=NF, axis=1)
+            N = E / (E[:, :1].real + 1e-20)
+            amp = np.sqrt(np.exp(lp[ch_idx]))
+            aw = amp / amp.sum()
+            G = (aw[:, None] * N).sum(axis=0)
+            m_all = 2.0 * np.abs(G)
+            den = (aw[:, None] * np.abs(N) ** 2).sum(axis=0) + 1e-20
+            fi = int(fidx[int(np.argmax(m_all[fidx]))])
+            m = float(m_all[fi])
+            fstar = float(ef[fi])
+            rho = float(np.abs(G[fi]) ** 2 / den[fi])
+            k_mod = int(np.sum(2.0 * np.abs(N[:, fi]) >= 0.08))
+            ctx = ctx_mask & (np.abs(ef - fstar) > 4.0)
+            peak = m * m / (float(np.median(m_all[ctx] ** 2)) + 1e-12)
+            steady = float((sub_db[i].max() - sub_db[i].min()) <= 6.0)
+            if carriers is not None and m >= WARBLE_M_MIN:
+                carriers[len(rows)] = (kc * df).astype(np.float64)
+            rows.append([(st[i] + 0.5 * L) / float(sr), m, fstar, k_mod, rho, peak, len(kc), steady])
+    return np.asarray(rows, dtype=np.float64) if rows else np.zeros((0, 8))
 
-            # Carrier mainlobe power (±2 bins for Hann mainlobe)
-            p_carrier = float(np.sum(spec_pow[max(0, c_local - 2) : c_local + 3]))
-            if p_carrier <= EPS:
-                continue
 
-            # Outer background floor [50..76 Hz] around f_c
-            out_lo = (freqs >= max(30.0, f_c_exact - 76.0)) & (freqs < max(35.0, f_c_exact - 50.0))
-            out_hi = (freqs > f_c_exact + 50.0) & (freqs <= f_c_exact + 76.0)
-            out_bins = int(np.count_nonzero(out_lo) + np.count_nonzero(out_hi))
-            out_bin_floor = (
-                float(np.sum(spec_pow[out_lo]) + np.sum(spec_pow[out_hi])) / float(out_bins)
-                if out_bins > 0
-                else 0.0
-            )
+def _modulation_at(mono: np.ndarray, sr: int, t_center: float, carriers_hz: np.ndarray, f_mod: float,
+                   win_s: float = 0.5) -> float:
+    """Shared modulation index at f_mod for the given carriers in one window (same maths as the scan)."""
+    L = int(round(win_s * sr))
+    L += L % 2
+    s0 = int(round(t_center * sr)) - L // 2
+    if s0 < 0 or s0 + L > len(mono) or len(carriers_hz) == 0:
+        return 0.0
+    w = np.hanning(L)
+    X = rfft(np.asarray(mono[s0 : s0 + L], dtype=np.float64) * w)
+    df = sr / float(L)
+    B = int(np.ceil(48.0 / df))
+    NZ = 1 << int(np.ceil(np.log2(2 * B + 2)))
+    NF = 4 * NZ
+    ef = np.fft.rfftfreq(NF, 1.0 / (NZ * df))
+    fi = int(np.argmin(np.abs(ef - f_mod)))
+    kc = np.clip(np.round(np.asarray(carriers_hz) / df).astype(int), B, len(X) - B - 2)
+    Z = np.zeros((len(kc), NZ), dtype=np.complex128)
+    for jj, k in enumerate(kc.tolist()):
+        Z[jj, : B + 1] = X[k : k + B + 1]
+        Z[jj, -B:] = X[k - B : k]
+    env = np.abs(ifft(Z, axis=1))
+    E = np.fft.rfft(env, n=NF, axis=1)
+    N = E / (E[:, :1].real + 1e-20)
+    amp = np.abs(X[kc]) + 1e-20
+    aw = amp / amp.sum()
+    return float(2.0 * np.abs((aw[:, None] * N).sum(axis=0)[fi]))
 
-            # Locate dominant sideband peaks in [18..45 Hz] below and above f_c_exact.
-            # Genuine AM places symmetric sidebands at (f_c - f_m) and (f_c + f_m) with identical f_m
-            # (within <= 1.5 Hz) and sideband power <= 0.25 * p_carrier (m <= 1.0), whereas 12-TET
-            # musical triads (e.g. F3-A3-C4 = -45.4 Hz / +41.6 Hz) differ by >= 2.4-3.8 Hz.
-            best_pair_mod = 0.0
-            best_pair_fm = 0.0
-            for k in range(k_min, k_max + 1):
-                b_lo = c_local - k
-                b_hi = c_local + k
-                # Require local spectral peak on both lower and upper sidebands (within ±1 bin)
-                lo_pk = b_lo - 1 + int(np.argmax(spec[b_lo - 1 : b_lo + 2]))
-                hi_pk = b_hi - 1 + int(np.argmax(spec[b_hi - 1 : b_hi + 2]))
-                if not (spec[lo_pk] >= spec[lo_pk - 1] and spec[lo_pk] >= spec[lo_pk + 1]):
-                    continue
-                if not (spec[hi_pk] >= spec[hi_pk - 1] and spec[hi_pk] >= spec[hi_pk + 1]):
-                    continue
 
-                df_lo = f_c_exact - (_parabolic_bin(log_spec, lo_pk) * df)
-                df_hi = (_parabolic_bin(log_spec, hi_pk) * df) - f_c_exact
-                if not (17.5 <= df_lo <= 45.5 and 17.5 <= df_hi <= 45.5):
-                    continue
-                if abs(df_hi - df_lo) > 1.5:
-                    continue
-
-                p_lo = float(np.sum(spec_pow[max(0, lo_pk - 1) : lo_pk + 2]))
-                p_hi = float(np.sum(spec_pow[max(0, hi_pk - 1) : hi_pk + 2]))
-                if p_lo <= EPS or p_hi <= EPS:
-                    continue
-                # Physical AM bound (m <= 1.0 -> each sideband power <= 0.25 * carrier power)
-                if p_lo > 0.26 * p_carrier or p_hi > 0.26 * p_carrier:
-                    continue
-                if abs(10.0 * np.log10(p_hi / p_lo)) > 5.0:
-                    continue
-                net_pair = max(0.0, min(p_lo, p_hi) - 3.0 * out_bin_floor)
-                if net_pair <= 0.0:
-                    continue
-                pair_mod = float(2.0 * np.sqrt(net_pair / p_carrier))
-                if pair_mod > best_pair_mod:
-                    best_pair_mod = pair_mod
-                    best_pair_fm = 0.5 * (df_lo + df_hi)
-
-            sym_mod_index = best_pair_mod
-            if sym_mod_index < 0.15:
-                continue
-
-            # Confirm via narrowband Hilbert amplitude envelope modulation index near best_pair_fm
-            bw_lo = max(60.0, f_c - 52.0)
-            bw_hi = min(0.45 * sr, f_c + 52.0)
-            if bw_hi - bw_lo < 40.0:
-                continue
-            sos_nb = butter(4, [bw_lo, bw_hi], btype="bandpass", fs=sr, output="sos")
-            nb_sig = sosfilt(sos_nb, mono[s : s + win])
-            pad = max(1, win // 10)
-            env = np.abs(hilbert(nb_sig))[pad:-pad]
-            env_dc = float(np.mean(env))
-            if env_dc <= EPS:
-                continue
-
-            env_ac = (env - env_dc) * np.hanning(len(env))
-            env_spec = np.abs(np.fft.rfft(env_ac))
-            env_freqs = np.fft.rfftfreq(len(env_ac), d=1.0 / float(sr))
-            mod_mask = (env_freqs >= max(18.0, best_pair_fm - 4.0)) & (env_freqs <= min(45.0, best_pair_fm + 4.0))
-            if not np.any(mod_mask):
-                continue
-
-            hann_gain = float(np.mean(np.hanning(len(env)))) * len(env)
-            mod_sub = env_spec[mod_mask]
-            peak_idx = int(np.argmax(mod_sub))
-            f_mod_peak = float(env_freqs[mod_mask][peak_idx])
-            env_mod_peak = float(2.0 * mod_sub[peak_idx] / max(hann_gain * env_dc, EPS))
-            eff_mod = min(sym_mod_index, env_mod_peak)
-
-            if eff_mod > max_mod_index:
-                max_mod_index = eff_mod
-                worst_mod_freq_hz = f_mod_peak
-                worst_carrier_hz = f_c
-                worst_time_s = float(s / float(sr))
-
-            if eff_mod >= 0.16:
-                warble_events.append(
-                    {
-                        "time_s": round(float(s / float(sr)), 2),
-                        "carrier_hz": round(f_c, 1),
-                        "mod_freq_hz": round(f_mod_peak, 1),
-                        "modulation_index": round(eff_mod, 3),
-                    }
-                )
-                break
-
-    min_warble_windows = 2 if len(starts) >= 3 else 1
-    if len(warble_events) >= min_warble_windows:
-        reasons.append(
-            f"Detected severe 18–45 Hz compressor/AM warble flutter on {len(warble_events)} sustained "
-            f"tonal window(s) (worst mod index {max_mod_index:.3f} at {worst_mod_freq_hz:.1f} Hz on "
-            f"{worst_carrier_hz:.0f} Hz carrier @ {worst_time_s:.2f}s; threshold 0.160)."
-        )
-
-    return _make_check(
-        7,
-        "compressor_warble_flutter",
-        "Compressor Fast-Release Warble / Amplitude-Flutter Detector",
-        ok=(len(reasons) == 0),
-        reasons=reasons,
-        warnings=warnings,
-        metrics={
-            "max_modulation_index": round(max_mod_index, 3),
-            "threshold_modulation_index": 0.16,
-            "worst_mod_freq_hz": round(worst_mod_freq_hz, 1) if max_mod_index > 0 else None,
-            "worst_carrier_hz": round(worst_carrier_hz, 1) if max_mod_index > 0 else None,
-            "warble_windows": len(warble_events),
-            "events": warble_events[:6],
-        },
+def _warble_flags(rows: np.ndarray) -> np.ndarray:
+    if len(rows) == 0:
+        return np.zeros(0, dtype=bool)
+    return (
+        (rows[:, 1] >= WARBLE_M_MIN)
+        & (rows[:, 4] >= WARBLE_RHO_MIN)
+        & (rows[:, 3] >= WARBLE_MIN_CARRIERS)
+        & (rows[:, 3] >= WARBLE_CARRIER_FRACTION * rows[:, 6])
+        & (rows[:, 5] >= WARBLE_PEAKINESS_MIN)
+        & (rows[:, 7] > 0.5)
     )
 
 
-def _safe_corrcoef(a: np.ndarray, b: np.ndarray) -> float:
-    sa = float(np.std(a))
-    sb = float(np.std(b))
-    if sa < 1e-9 and sb < 1e-9:
-        return 1.0
-    if sa < 1e-9 or sb < 1e-9:
-        return 0.0
-    c = float(np.corrcoef(a, b)[0, 1])
-    return c if np.isfinite(c) else 0.0
-
-
-def _check_8_stereo_phase_and_mono_compat(
-    data: np.ndarray,
-    sr: int,
-) -> Tuple[Dict[str, Any], Optional[float], Optional[float], Optional[float]]:
-    reasons: List[str] = []
+def _check_7_compressor_warble_flutter(track: _Track, ref: Optional[_Track]) -> Dict[str, Any]:
+    name = "compressor_warble_flutter"
+    title = "Compressor Fast-Release Warble / Amplitude-Flutter Detector"
+    if track.duration_s < 0.6 or track.sr < 8000:
+        return _make_check(7, name, title, ok=True, skipped=True, advisory=ref is None,
+                           metrics={"max_modulation_index": 0.0, "warble_windows": 0})
+    hard: List[str] = []
+    soft: List[str] = []
+    listen: List[Dict[str, Any]] = []
     warnings: List[str] = []
 
-    if data.shape[1] < 2 or len(data) == 0:
-        return (
-            _make_check(
-                8,
-                "stereo_phase_and_mono_compat",
-                "Stereo Phase & Mono Fold-Down Compatibility Gate",
-                ok=True,
-                warnings=["Mono audio input (1 channel); L/R phase correlation defaults to +1.0."],
-                metrics={
-                    "is_mono": True,
-                    "lr_correlation": 1.0,
-                    "lr_correlation_below_150hz": 1.0,
-                    "mono_folddown_loss_db": 0.0,
-                },
-            ),
-            1.0,
-            1.0,
-            0.0,
-        )
+    carriers: Dict[int, np.ndarray] = {}
+    rows = _warble_scan(track.mono, track.sr, carriers=carriers)
+    flags = _warble_flags(rows)
+    use_ref = ref is not None and ref.sr >= 8000 and ref.duration_s >= 0.6
 
-    left = data[:, 0]
-    right = data[:, 1]
-    lr_corr = _safe_corrcoef(left, right)
+    # group flagged windows into events (windows overlap; 0.3 s gap merges)
+    events: List[Dict[str, Any]] = []
+    for i in np.flatnonzero(flags):
+        r = rows[i]
+        t, m, fm = float(r[0]), float(r[1]), float(r[2])
+        # How much of the surrounding +-10 s is itself strongly modulated.  A lone burst
+        # stands out from steady music; a tremolo-like texture lights up its whole section.
+        near = (np.abs(rows[:, 0] - t) <= 10.0) & (np.abs(rows[:, 0] - t) > 0.6)
+        busy = float(np.mean(rows[near, 1] >= 0.15)) if np.any(near) else 0.0
+        score = m * (1.0 - busy)
+        if events and t - events[-1]["end_s"] <= 0.3:
+            ev = events[-1]
+            ev["end_s"] = t
+            ev["windows"] += 1
+            if m > ev["modulation_index"]:
+                ev.update(time_s=round(t, 2), modulation_index=round(m, 3), mod_freq_hz=round(fm, 1), _row=int(i))
+            ev["_score"] = max(ev["_score"], score)
+        else:
+            events.append({"time_s": round(t, 2), "start_s": t, "end_s": t, "windows": 1,
+                           "modulation_index": round(m, 3), "mod_freq_hz": round(fm, 1), "_score": score,
+                           "_row": int(i)})
 
-    p_stereo = 0.5 * (float(np.mean(left ** 2)) + float(np.mean(right ** 2)))
-    mid = 0.5 * (left + right)
-    p_mono = float(np.mean(mid ** 2))
+    for ev in events:
+        ev["start_s"] = round(ev["start_s"], 2)
+        ev["end_s"] = round(ev["end_s"], 2)
+        if use_ref:
+            # Same window, same partials, same modulation rate in the reference: music that
+            # really moves like this (tremolo, beating) measures the same there.
+            row = rows[ev["_row"]]
+            ref_m = _modulation_at(ref.mono, ref.sr, float(row[0]), carriers.get(ev["_row"], np.zeros(0)),  # type: ignore[union-attr]
+                                   float(row[2]))
+            ev["reference_modulation_index"] = round(ref_m, 3)
+            if ref_m >= 0.5 * ev["modulation_index"]:
+                ev["in_reference"] = True
+                continue
+            ev["in_reference"] = False
+            hard.append(
+                f"{ev['mod_freq_hz']:.0f} Hz amplitude flutter (shared modulation index {ev['modulation_index']:.2f}) at "
+                f"{ev['time_s']:.2f}s that the reference does not have (reference {ref_m:.2f})."
+            )
+        else:
+            soft.append(
+                f"Possible {ev['mod_freq_hz']:.0f} Hz compressor/limiter flutter at {ev['time_s']:.2f}s "
+                f"(shared modulation index {ev['modulation_index']:.2f} across the main partials)."
+            )
+
+    if not use_ref and events:
+        # One listen note per passage: events less than 25 s apart are the same passage.
+        groups: List[List[Dict[str, Any]]] = []
+        for ev in events:
+            if groups and ev["start_s"] - groups[-1][-1]["end_s"] <= 25.0:
+                groups[-1].append(ev)
+            else:
+                groups.append([ev])
+        for grp in groups:
+            top = max(grp, key=lambda e: e["_score"])
+            lo_hz = min(e["mod_freq_hz"] for e in grp)
+            hi_hz = max(e["mod_freq_hz"] for e in grp)
+            rate = f"{lo_hz:.0f} Hz" if round(lo_hz) == round(hi_hz) else f"{lo_hz:.0f}-{hi_hz:.0f} Hz"
+            if len(grp) == 1:
+                where = f"around {_fmt_time(top['time_s'])}"
+            else:
+                where = f"in a few spots between {_fmt_time(grp[0]['start_s'])} and {_fmt_time(grp[-1]['end_s'])}"
+            listen.append(_listen_item(7, name, top["time_s"],
+                f"There may be a fast {rate} flutter (a compressor or limiter pumping too fast) {where}; "
+                "listen on headphones for a buzzy, warbling sound.",
+                0.35 + max(e["_score"] for e in grp)))
+    for ev in events:
+        ev.pop("_score", None)
+        ev.pop("_row", None)
+
+    listen = sorted(listen, key=lambda it: -it["_severity"])[:WARBLE_LISTEN_CAP]
+    worst = max(events, key=lambda e: e["modulation_index"]) if events else None
+    max_m = float(np.max(rows[:, 1])) if len(rows) else 0.0
+    return _finish_check(
+        7, name, title, hard, soft, listen, warnings,
+        metrics={
+            "max_modulation_index": round(worst["modulation_index"], 3) if worst else 0.0,
+            "max_raw_modulation_index": round(max_m, 3),
+            "threshold_modulation_index": WARBLE_M_MIN,
+            "worst_mod_freq_hz": worst["mod_freq_hz"] if worst else None,
+            "worst_time_s": worst["time_s"] if worst else None,
+            "warble_windows": int(np.count_nonzero(flags)),
+            "windows_scanned": int(len(rows)),
+            "reference_used": use_ref,
+            "events": events[:6],
+        },
+        advisory_only=not use_ref,
+    )
+
+
+# ---------------------------------------------------------------------------------
+# Check 8
+# ---------------------------------------------------------------------------------
+
+
+def _corr_from_sums(n: int, sl: float, sr_: float, sll: float, srr: float, slr: float) -> float:
+    if n <= 1:
+        return 1.0
+    var_l = max(0.0, sll / n - (sl / n) ** 2)
+    var_r = max(0.0, srr / n - (sr_ / n) ** 2)
+    sd_l, sd_r = np.sqrt(var_l), np.sqrt(var_r)
+    if sd_l < 1e-9 and sd_r < 1e-9:
+        return 1.0
+    if sd_l < 1e-9 or sd_r < 1e-9:
+        return 0.0
+    c = (slr / n - (sl / n) * (sr_ / n)) / (sd_l * sd_r)
+    return float(np.clip(c, -1.0, 1.0)) if np.isfinite(c) else 0.0
+
+
+def _stereo_sums(x: np.ndarray) -> Tuple[float, float, float, float, float]:
+    xl = x[:, 0]
+    xr = x[:, 1]
+    return float(xl.sum()), float(xr.sum()), float(np.dot(xl, xl)), float(np.dot(xr, xr)), float(np.dot(xl, xr))
+
+
+def _check_8_stereo_phase_and_mono_compat(track: _Track) -> Tuple[Dict[str, Any], Optional[float], Optional[float], Optional[float]]:
+    name = "stereo_phase_and_mono_compat"
+    title = "Stereo Phase & Mono Fold-Down Compatibility Gate"
+    hard: List[str] = []
+    soft: List[str] = []
+    listen: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+    data = track.data
+    sr = track.sr
+    n = track.n
+
+    if track.channels < 2 or n == 0:
+        check = _make_check(8, name, title, ok=True,
+                            warnings=["Mono audio input (1 channel); L/R phase correlation defaults to +1.0."],
+                            metrics={"is_mono": True, "lr_correlation": 1.0, "lr_correlation_below_150hz": 1.0,
+                                     "mono_folddown_loss_db": 0.0})
+        return check, 1.0, 1.0, 0.0
+
+    acc = np.zeros(5)
+    for s in range(0, n, BLOCK):
+        acc += np.asarray(_stereo_sums(np.asarray(data[s : s + BLOCK, :2], dtype=np.float64)))
+    sl, sr_, sll, srr, slr = acc.tolist()
+    lr_corr = _corr_from_sums(n, sl, sr_, sll, srr, slr)
+    p_stereo = 0.5 * (sll + srr) / n
+    p_mono = 0.25 * (sll + 2.0 * slr + srr) / n
     if p_stereo <= 1e-14:
         fold_loss_db = 0.0
     elif p_mono <= 1e-16:
@@ -1102,241 +1600,261 @@ def _check_8_stereo_phase_and_mono_compat(
 
     sub_corr = 1.0
     sub_level_dbfs = -120.0
-    if len(data) >= 32 and sr > 500:
+    sub_fold_loss_db = 0.0
+    if n >= 32 and sr > 500:
         sos_sub = butter(4, min(150.0, 0.45 * sr), btype="lowpass", fs=sr, output="sos")
-        l_sub = sosfilt(sos_sub, left)
-        r_sub = sosfilt(sos_sub, right)
-        sub_power = 0.5 * (float(np.mean(l_sub ** 2)) + float(np.mean(r_sub ** 2)))
+        sacc = np.zeros(5)
+        for _, _, yb in _sos_blocks(sos_sub, data[:, :2]):
+            sacc += np.asarray(_stereo_sums(yb))
+        a_l, a_r, a_ll, a_rr, a_lr = sacc.tolist()
+        sub_power = 0.5 * (a_ll + a_rr) / n
         sub_level_dbfs = _pow_to_db(sub_power)
         if sub_level_dbfs > -60.0:
-            sub_corr = _safe_corrcoef(l_sub, r_sub)
+            sub_corr = _corr_from_sums(n, a_l, a_r, a_ll, a_rr, a_lr)
+            sub_mono = 0.25 * (a_ll + 2.0 * a_lr + a_rr) / n
+            sub_fold_loss_db = float(max(0.0, 10.0 * np.log10(sub_power / max(sub_mono, 1e-16))))
 
     if lr_corr < 0.15:
-        reasons.append(f"Overall L/R stereo correlation {lr_corr:+.3f} is below +0.15 minimum.")
-    if sub_level_dbfs > -60.0 and sub_corr < 0.75:
-        reasons.append(
-            f"Sub-bass (< 150 Hz) L/R correlation {sub_corr:+.3f} is below +0.75 minimum."
+        hard.append(f"Overall L/R stereo correlation {lr_corr:+.3f} is below +0.15 minimum.")
+    if sub_level_dbfs > -60.0 and sub_corr < SUB_CORR_HARD_MIN:
+        hard.append(
+            f"Sub-bass (< 150 Hz) L/R correlation {sub_corr:+.3f} is below +{SUB_CORR_HARD_MIN:.2f} minimum "
+            f"({sub_fold_loss_db:.1f} dB of low end lost in mono)."
         )
+    elif sub_level_dbfs > -60.0 and sub_corr < SUB_CORR_LISTEN_MIN:
+        soft.append(f"Sub-bass (< 150 Hz) L/R correlation {sub_corr:+.3f} is wide ({sub_fold_loss_db:.1f} dB mono loss).")
+        listen.append(_listen_item(8, name, None,
+            f"The low end is quite wide in stereo (correlation {sub_corr:.2f}); check that the bass still sounds full in mono.",
+            0.3 + (SUB_CORR_LISTEN_MIN - sub_corr)))
     if fold_loss_db > 3.0:
-        reasons.append(
-            f"Mono fold-down RMS loss {fold_loss_db:.2f} dB exceeds 3.0 dB maximum (severe phase cancellation)."
-        )
+        hard.append(f"Mono fold-down RMS loss {fold_loss_db:.2f} dB exceeds 3.0 dB maximum (severe phase cancellation).")
 
-    check = _make_check(
-        8,
-        "stereo_phase_and_mono_compat",
-        "Stereo Phase & Mono Fold-Down Compatibility Gate",
-        ok=(len(reasons) == 0),
-        reasons=reasons,
-        warnings=warnings,
+    check = _finish_check(
+        8, name, title, hard, soft, listen, warnings,
         metrics={
             "is_mono": False,
             "lr_correlation": round(lr_corr, 3),
             "lr_correlation_below_150hz": round(sub_corr, 3),
             "sub_150hz_level_dbfs": round(sub_level_dbfs, 2),
+            "sub_150hz_mono_loss_db": round(sub_fold_loss_db, 2),
             "mono_folddown_loss_db": round(fold_loss_db, 2),
         },
+        advisory_only=False,
     )
     return check, lr_corr, sub_corr, fold_loss_db
 
 
-def _extract_backing_proxy_frame_db(data: np.ndarray, sr: int, frame_s: float = 0.25) -> Tuple[np.ndarray, np.ndarray]:
-    """Estimate vocal-band Mid (300-3400 Hz) vs non-center/rhythm backing proxy in 0.25s blocks."""
-    if data.shape[1] >= 2:
-        mid = 0.5 * (data[:, 0] + data[:, 1])
-        side = 0.5 * (data[:, 0] - data[:, 1])
-    else:
-        mid = data[:, 0]
-        side = np.zeros_like(mid)
+# ---------------------------------------------------------------------------------
+# Check 9
+# ---------------------------------------------------------------------------------
 
+
+def _extract_backing_proxy_frame_db(track: _Track, frame_s: float = 0.25) -> Tuple[np.ndarray, np.ndarray]:
+    """Vocal-band Mid (300-3400 Hz) vs low + high + Side backing proxy in 0.25 s blocks."""
+    sr = track.sr
+    data = track.data
+    step = max(1, int(round(frame_s * sr)))
+    n_frames = track.n // step
     sos_vox = butter(4, [300.0, min(3400.0, 0.45 * sr)], btype="bandpass", fs=sr, output="sos")
     sos_low = butter(4, min(200.0, 0.45 * sr), btype="lowpass", fs=sr, output="sos")
-    vox_sig = sosfilt(sos_vox, mid)[:, None]
-    low_sig = sosfilt(sos_low, mid)
+    sos_hi = butter(4, min(4800.0, 0.45 * sr), btype="highpass", fs=sr, output="sos") if sr > 10500 else None
 
-    if sr > 10500:
-        sos_hi = butter(4, min(4800.0, 0.45 * sr), btype="highpass", fs=sr, output="sos")
-        hi_sig = sosfilt(sos_hi, mid)
-    else:
-        hi_sig = np.zeros_like(mid)
-
-    step = max(1, int(round(frame_s * sr)))
-    n_frames = len(mid) // step
     if n_frames == 0:
-        v_db = _pow_to_db(float(np.mean(vox_sig ** 2)))
-        b_pow = float(np.mean(low_sig ** 2) + np.mean(hi_sig ** 2) + np.mean(side ** 2))
-        return np.array([v_db]), np.array([_pow_to_db(b_pow)])
+        mid = np.asarray(track.mono, dtype=np.float64)
+        side = (0.5 * (data[:, 0].astype(np.float64) - data[:, 1])) if track.channels >= 2 else np.zeros_like(mid)
+        v = sosfilt(sos_vox, mid)
+        lo = sosfilt(sos_low, mid)
+        hi = sosfilt(sos_hi, mid) if sos_hi is not None else np.zeros_like(mid)
+        b_pow = float(np.mean(lo ** 2) + np.mean(hi ** 2) + np.mean(side ** 2))
+        return np.array([_pow_to_db(float(np.mean(v ** 2)))]), np.array([_pow_to_db(b_pow)])
 
-    end = n_frames * step
-    v_ms = np.mean(vox_sig[:end].reshape(n_frames, step) ** 2, axis=1)
-    b_ms = (
-        np.mean(low_sig[:end].reshape(n_frames, step) ** 2, axis=1)
-        + np.mean(hi_sig[:end].reshape(n_frames, step) ** 2, axis=1)
-        + np.mean(side[:end].reshape(n_frames, step) ** 2, axis=1)
-    )
-    v_db = np.where(v_ms > 1e-12, 10.0 * np.log10(np.maximum(v_ms, 1e-12)), -120.0)
-    b_db = np.where(b_ms > 1e-12, 10.0 * np.log10(np.maximum(b_ms, 1e-12)), -120.0)
-    return v_db, b_db
+    v_ms = np.zeros(n_frames)
+    b_ms = np.zeros(n_frames)
+    block = step * max(1, BLOCK // step)
+    zi_v = np.zeros((sos_vox.shape[0], 2))
+    zi_l = np.zeros((sos_low.shape[0], 2))
+    zi_h = np.zeros((sos_hi.shape[0], 2)) if sos_hi is not None else None
+    for s in range(0, n_frames * step, block):
+        e = min(n_frames * step, s + block)
+        blk = np.asarray(data[s:e], dtype=np.float64)
+        if track.channels >= 2:
+            mid = 0.5 * (blk[:, 0] + blk[:, 1])
+            side = 0.5 * (blk[:, 0] - blk[:, 1])
+        else:
+            mid = blk[:, 0]
+            side = np.zeros_like(mid)
+        v, zi_v = sosfilt(sos_vox, mid, zi=zi_v)
+        lo, zi_l = sosfilt(sos_low, mid, zi=zi_l)
+        if sos_hi is not None:
+            hi, zi_h = sosfilt(sos_hi, mid, zi=zi_h)
+        else:
+            hi = np.zeros_like(mid)
+        nf = (e - s) // step
+        f0 = s // step
+        v_ms[f0 : f0 + nf] = np.mean(v.reshape(nf, step) ** 2, axis=1)
+        b_ms[f0 : f0 + nf] = (np.mean(lo.reshape(nf, step) ** 2, axis=1) + np.mean(hi.reshape(nf, step) ** 2, axis=1)
+                              + np.mean(side.reshape(nf, step) ** 2, axis=1))
+    return _db_array(v_ms), _db_array(b_ms)
+
+
+def _median_snr(vox_db: np.ndarray, back_db: np.ndarray) -> Optional[float]:
+    audible = vox_db[vox_db > -45.0]
+    if len(audible) == 0:
+        return None
+    p90 = float(np.percentile(audible, 90))
+    mask = (vox_db >= max(-40.0, p90 - 15.0)) & (back_db > -45.0)
+    if not np.any(mask):
+        return None
+    return float(np.median(vox_db[mask] - back_db[mask]))
 
 
 def _check_9_vocal_snr_and_anti_acapella(
-    data: np.ndarray,
-    sr: int,
+    track: _Track,
     vocal_stem_path: Optional[Union[str, Path]],
     backing_stem_path: Optional[Union[str, Path]],
-    ref_data: Optional[np.ndarray],
-    ref_sr: Optional[int],
+    ref: Optional[_Track],
 ) -> Dict[str, Any]:
-    reasons: List[str] = []
+    name = "vocal_snr_and_anti_acapella"
+    title = "Vocal-to-Backing SNR & Anti-Bare-Acapella Gate"
+    hard: List[str] = []
+    soft: List[str] = []
+    listen: List[Dict[str, Any]] = []
     warnings: List[str] = []
     frame_s = 0.25
-    stems_provided = vocal_stem_path is not None and backing_stem_path is not None
+    stems = vocal_stem_path is not None and backing_stem_path is not None
+    buried_threshold_db = -9.0
 
-    if stems_provided:
-        vox_data, vox_sr = _read_audio(vocal_stem_path)  # type: ignore[arg-type]
-        back_data, back_sr = _read_audio(backing_stem_path)  # type: ignore[arg-type]
-        vox_data = np.nan_to_num(vox_data, nan=0.0, posinf=1.0, neginf=-1.0)
-        back_data = np.nan_to_num(back_data, nan=0.0, posinf=1.0, neginf=-1.0)
-        _, vox_db = _frame_rms_dbfs(vox_data, vox_sr, frame_s=frame_s)
-        _, back_db = _frame_rms_dbfs(back_data, back_sr, frame_s=frame_s)
+    if stems:
+        vox_raw, vox_sr, _ = _read_audio(vocal_stem_path)  # type: ignore[arg-type]
+        vox_db = _db_array(_frame_ms(vox_raw, max(1, int(round(frame_s * vox_sr)))))
+        del vox_raw
+        back_raw, back_sr, _ = _read_audio(backing_stem_path)  # type: ignore[arg-type]
+        back_db = _db_array(_frame_ms(back_raw, max(1, int(round(frame_s * back_sr)))))
+        del back_raw
         n = min(len(vox_db), len(back_db))
-        vox_db = vox_db[:n]
-        back_db = back_db[:n]
+        vox_db, back_db = vox_db[:n], back_db[:n]
         mode = "stems"
-        buried_threshold_db = -9.0
     else:
         if (vocal_stem_path is None) != (backing_stem_path is None):
-            warnings.append(
-                "Only one of --vocal-stem / --backing-stem was provided; falling back to Mid/Side vocal-band estimation."
-            )
-        vox_db, back_db = _extract_backing_proxy_frame_db(data, sr, frame_s=frame_s)
+            warnings.append("Only one of --vocal-stem / --backing-stem was provided; falling back to Mid/Side vocal-band estimation.")
+        vox_db, back_db = _extract_backing_proxy_frame_db(track, frame_s=frame_s)
         mode = "mid_side_estimate"
-        buried_threshold_db = -9.0
 
-    ref_back_db: Optional[np.ndarray] = None
-    if ref_data is not None and ref_sr:
-        _, ref_back_db = _extract_backing_proxy_frame_db(ref_data, ref_sr, frame_s=frame_s)
+    ref_vox_db = ref_back_db = None
+    ref_snr = None
+    if ref is not None:
+        ref_vox_db, ref_back_db = _extract_backing_proxy_frame_db(ref, frame_s=frame_s)
+        if mode == "mid_side_estimate":
+            ref_snr = _median_snr(ref_vox_db, ref_back_db)
 
-    audible_vox = vox_db[vox_db > -45.0]
-    median_snr_db: Optional[float] = None
-    acapella_dropouts: List[Dict[str, float]] = []
-
-    if len(audible_vox) > 0:
-        vox_p90 = float(np.percentile(audible_vox, 90))
-        active_vox_mask = (vox_db >= max(-40.0, vox_p90 - 15.0)) & (back_db > -45.0)
-        if np.any(active_vox_mask):
-            median_snr_db = float(np.median(vox_db[active_vox_mask] - back_db[active_vox_mask]))
+    # Stems make the vocal level a measurement (hard).  The Mid/Side estimate is a guess
+    # (approved masters estimate -11.2 / -10.2 dB), so alone it is a listen note; with a
+    # reference it becomes a hard check on how far the vocal fell relative to the reference.
+    median_snr_db = _median_snr(vox_db, back_db)
+    dropouts: List[Dict[str, float]] = []
+    if median_snr_db is not None:
+        if mode == "stems":
             if median_snr_db < buried_threshold_db:
-                reasons.append(
-                    f"Buried vocals ({mode}): median vocal-to-backing SNR {median_snr_db:+.2f} dB "
-                    f"is below {buried_threshold_db:+.1f} dB threshold."
-                )
+                hard.append(f"Buried vocals (stems): median vocal-to-backing SNR {median_snr_db:+.2f} dB is below {buried_threshold_db:+.1f} dB threshold.")
+        elif ref_snr is not None:
+            if median_snr_db < ref_snr - 4.0:
+                hard.append(f"Vocal band dropped vs reference: estimated vocal-to-backing {median_snr_db:+.2f} dB vs reference {ref_snr:+.2f} dB (> 4 dB lower).")
+        elif median_snr_db < buried_threshold_db:
+            soft.append(f"Possibly buried vocals (mid_side_estimate): median vocal-to-backing estimate {median_snr_db:+.2f} dB is below {buried_threshold_db:+.1f} dB.")
+            listen.append(_listen_item(9, name, None,
+                f"The vocal may be sitting low in the mix (estimated {abs(median_snr_db):.0f} dB under the backing); "
+                "check that the words are easy to follow.", 0.3 + 0.03 * (buried_threshold_db - median_snr_db)))
 
-        # Bare-acapella dropout: backing < -45 dBFS for >= 3.0s while vocals sing at full level
+    audible = vox_db[vox_db > -45.0]
+    if len(audible) > 0:
+        vox_p90 = float(np.percentile(audible, 90))
         full_vox_floor = max(-34.0, vox_p90 - 12.0)
-        bare_mask = (back_db < -45.0) & (vox_db >= full_vox_floor)
-        min_frames = int(np.ceil(3.0 / frame_s))  # 12 frames = 3.0s
-        if np.any(bare_mask):
-            padded = np.concatenate(([False], bare_mask, [False]))
-            diffs = np.diff(padded.astype(np.int8))
-            starts = np.flatnonzero(diffs == 1)
-            ends = np.flatnonzero(diffs == -1)
-            for s_idx, e_idx in zip(starts, ends):
+        bare = (back_db < -45.0) & (vox_db >= full_vox_floor)
+        min_frames = int(np.ceil(3.0 / frame_s))
+        if np.any(bare):
+            d = np.diff(np.concatenate(([False], bare, [False])).astype(np.int8))
+            for s_idx, e_idx in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1)):
                 if (e_idx - s_idx) < min_frames:
                     continue
-                t_start = float(s_idx) * frame_s
-                t_end = float(e_idx) * frame_s
-                # Check if --reference also had an intentional bare-acapella dropout here
+                t0, t1 = float(s_idx) * frame_s, float(e_idx) * frame_s
                 if ref_back_db is not None and len(ref_back_db) > s_idx:
                     r_slice = ref_back_db[s_idx : min(len(ref_back_db), e_idx)]
                     if len(r_slice) > 0 and float(np.percentile(r_slice, 75)) < -44.0:
                         continue
                 min_back = float(np.min(back_db[s_idx:e_idx]))
                 mean_vox = float(np.mean(vox_db[s_idx:e_idx]))
-                acapella_dropouts.append(
-                    {
-                        "start_s": round(t_start, 2),
-                        "end_s": round(t_end, 2),
-                        "duration_s": round(t_end - t_start, 2),
-                        "min_backing_dbfs": round(min_back, 2),
-                        "mean_vocal_dbfs": round(mean_vox, 2),
-                    }
-                )
-                reasons.append(
-                    f"Unintended bare-acapella dropout ({mode}): backing dropped to {min_back:.1f} dBFS "
-                    f"(< -45 dBFS) while vocal sang at {mean_vox:.1f} dBFS from {t_start:.2f}s to "
-                    f"{t_end:.2f}s ({t_end - t_start:.2f}s >= 3.0s)."
-                )
+                dropouts.append({"start_s": round(t0, 2), "end_s": round(t1, 2), "duration_s": round(t1 - t0, 2),
+                                 "min_backing_dbfs": round(min_back, 2), "mean_vocal_dbfs": round(mean_vox, 2)})
+                msg = (f"Unintended bare-acapella dropout ({mode}): backing dropped to {min_back:.1f} dBFS "
+                       f"(< -45 dBFS) while vocal sang at {mean_vox:.1f} dBFS from {t0:.2f}s to {t1:.2f}s ({t1 - t0:.2f}s >= 3.0s).")
+                if mode == "stems" or ref is not None:
+                    hard.append(msg)
+                else:
+                    soft.append(msg)
+                    listen.append(_listen_item(9, name, t0,
+                        f"The backing seems to drop out for {t1 - t0:.1f} seconds at {_fmt_time(t0)} while the vocal keeps going; "
+                        "make sure that a cappella moment is intended.", 0.5 + 0.05 * (t1 - t0)))
 
-    return _make_check(
-        9,
-        "vocal_snr_and_anti_acapella",
-        "Vocal-to-Backing SNR & Anti-Bare-Acapella Gate",
-        ok=(len(reasons) == 0),
-        reasons=reasons,
-        warnings=warnings,
+    return _finish_check(
+        9, name, title, hard, soft, listen, warnings,
         metrics={
             "mode": mode,
             "median_vocal_to_backing_snr_db": round(median_snr_db, 2) if median_snr_db is not None else None,
+            "reference_vocal_to_backing_snr_db": round(ref_snr, 2) if ref_snr is not None else None,
             "min_snr_threshold_db": buried_threshold_db,
-            "bare_acapella_dropouts": acapella_dropouts,
+            "bare_acapella_dropouts": dropouts,
         },
+        advisory_only=(mode != "stems" and ref is None),
     )
 
 
-def _window_edge_dbfs(data: np.ndarray, sr: int) -> Tuple[float, float, float, float]:
+# ---------------------------------------------------------------------------------
+# Check 10
+# ---------------------------------------------------------------------------------
+
+
+def _window_edge_dbfs(track: _Track) -> Tuple[float, float, float, float]:
     """Return (first_50ms_db, first_250ms_db, final_250ms_db, final_100ms_db)."""
-    n = len(data)
+    n, sr = track.n, track.sr
     if n == 0 or sr <= 0:
         return -120.0, -120.0, -120.0, -120.0
+    data = track.data
     n50 = max(1, min(n, int(round(0.05 * sr))))
     n100 = max(1, min(n, int(round(0.10 * sr))))
     n250 = max(1, min(n, int(round(0.25 * sr))))
-    first_50 = _pow_to_db(float(np.mean(data[:n50] ** 2)))
-    first_250 = _pow_to_db(float(np.mean(data[:n250] ** 2)))
-    final_250 = _pow_to_db(float(np.mean(data[-n250:] ** 2)))
-    final_100 = _pow_to_db(float(np.mean(data[-n100:] ** 2)))
-    return first_50, first_250, final_250, final_100
+
+    def _ms(x: np.ndarray) -> float:
+        x = np.asarray(x, dtype=np.float64)
+        return float(np.mean(x * x))
+
+    return (_pow_to_db(_ms(data[:n50])), _pow_to_db(_ms(data[:n250])),
+            _pow_to_db(_ms(data[-n250:])), _pow_to_db(_ms(data[-n100:])))
 
 
-def _body_median_dbfs(data: np.ndarray, sr: int) -> float:
-    _, db = _frame_rms_dbfs(data, sr, frame_s=0.10)
+def _body_median_dbfs(track: _Track) -> float:
+    db = _db_array(track.frames_ms(0.10))
     active = db[db > -50.0]
     return float(np.median(active)) if len(active) > 0 else -120.0
 
 
-def _check_10_intro_outro_envelope(
-    data: np.ndarray,
-    sr: int,
-    profile: str,
-    ref_data: Optional[np.ndarray],
-    ref_sr: Optional[int],
-) -> Dict[str, Any]:
+def _check_10_intro_outro_envelope(track: _Track, profile: str, ref: Optional[_Track]) -> Dict[str, Any]:
     reasons: List[str] = []
     warnings: List[str] = []
+    first_50_db, first_250_db, final_250_db, final_100_db = _window_edge_dbfs(track)
+    body_db = _body_median_dbfs(track)
+    ref_metrics: Dict[str, Optional[float]] = {"ref_first_250ms_dbfs": None, "ref_final_100ms_dbfs": None}
 
-    first_50_db, first_250_db, final_250_db, final_100_db = _window_edge_dbfs(data, sr)
-    body_db = _body_median_dbfs(data, sr)
-
-    ref_metrics: Dict[str, Optional[float]] = {
-        "ref_first_250ms_dbfs": None,
-        "ref_final_100ms_dbfs": None,
-    }
-
-    # Intrinsic hard-chop ending check on non-loop profiles (> -22 dBFS in final 100 ms)
     if profile in NON_LOOP_PROFILES and final_100_db > -22.0:
         reasons.append(
             f"Abrupt hard-chopped ending: final 100 ms RMS is {final_100_db:.2f} dBFS "
             "(exceeds -22.0 dBFS ceiling for non-loop delivery)."
         )
 
-    if ref_data is not None and ref_sr and len(ref_data) > 0:
-        _, ref_first_250_db, _, ref_final_100_db = _window_edge_dbfs(ref_data, ref_sr)
-        ref_body_db = _body_median_dbfs(ref_data, ref_sr)
+    if ref is not None and ref.n > 0:
+        _, ref_first_250_db, _, ref_final_100_db = _window_edge_dbfs(ref)
+        ref_body_db = _body_median_dbfs(ref)
         ref_metrics["ref_first_250ms_dbfs"] = round(ref_first_250_db, 2)
         ref_metrics["ref_final_100ms_dbfs"] = round(ref_final_100_db, 2)
-
-        # Preserve intro fade-in slope relative to body when reference fades in smoothly
         ref_intro_atten = ref_body_db - ref_first_250_db
         ren_intro_atten = body_db - first_250_db
         if ref_intro_atten >= 12.0 and ren_intro_atten < (ref_intro_atten - 9.0) and first_250_db > -30.0:
@@ -1345,14 +1863,12 @@ def _check_10_intro_outro_envelope(
                 f"({ren_intro_atten:.1f} dB below body) vs reference {ref_first_250_db:.1f} dBFS "
                 f"({ref_intro_atten:.1f} dB below body)."
             )
-
-        # Preserve clean -55 dBFS outro tail decay when reference decays cleanly
         if ref_final_100_db <= -55.0 and final_100_db > -48.0:
             reasons.append(
                 f"Outro fade-out tail failed to reach clean -55 dBFS decay matched to reference "
                 f"(render final 100 ms {final_100_db:.1f} dBFS vs reference {ref_final_100_db:.1f} dBFS)."
             )
-    elif profile in NON_LOOP_PROFILES and final_100_db > -55.0 and final_100_db <= -22.0:
+    elif profile in NON_LOOP_PROFILES and -55.0 < final_100_db <= -22.0:
         warnings.append(
             f"Final 100 ms tail ({final_100_db:.1f} dBFS) has not fully decayed below -55.0 dBFS "
             "(provide --reference to enforce exact outro slope matching)."
@@ -1376,6 +1892,11 @@ def _check_10_intro_outro_envelope(
     )
 
 
+# ---------------------------------------------------------------------------------
+# Gate
+# ---------------------------------------------------------------------------------
+
+
 def evaluate_audio_release_gate(
     audio_path: Union[str, Path],
     reference_path: Optional[Union[str, Path]] = None,
@@ -1389,54 +1910,60 @@ def evaluate_audio_release_gate(
         raise ValueError(f"Unsupported profile '{profile}'. Expected one of {VALID_PROFILES}.")
 
     audio_p = Path(audio_path)
-    raw_data, sr = _read_audio(audio_p)
-    clean_data = np.nan_to_num(raw_data, nan=0.0, posinf=1.0, neginf=-1.0)
-    mono = np.mean(clean_data, axis=1) if len(clean_data) > 0 else np.zeros(0, dtype=np.float64)
+    data, sr, non_finite = _read_audio(audio_p)
+    track = _Track(data, sr, non_finite)
 
-    ref_data: Optional[np.ndarray] = None
-    ref_sr: Optional[int] = None
+    ref: Optional[_Track] = None
     if reference_path is not None:
-        ref_raw, ref_sr = _read_audio(reference_path)
-        ref_data = np.nan_to_num(ref_raw, nan=0.0, posinf=1.0, neginf=-1.0)
+        ref_data, ref_sr, ref_bad = _read_audio(reference_path)
+        ref = _Track(ref_data, ref_sr, ref_bad)
 
-    c1 = _check_1_sample_rate_and_duration(clean_data, sr, profile, expected_duration_s, ref_data, ref_sr)
-    c2 = _check_2_silence_and_automation_mutes(clean_data, sr, ref_data, ref_sr)
-    c3, sample_peak_dbfs, true_peak_dbtp = _check_3_clicks_clipping_and_true_peak(
-        raw_data, clean_data, sr, profile
-    )
-    c4, integrated_lufs, crest_db, low_crest_db = _check_4_loudness_and_crest(clean_data, mono, sr, profile)
-    c5 = _check_5_sudden_volume_jumps(clean_data, sr, ref_data, ref_sr)
-    c6 = _check_6_tonal_balance_corridor(mono, sr, profile)
-    c7 = _check_7_compressor_warble_flutter(mono, sr)
-    c8, lr_corr, sub_corr, fold_loss_db = _check_8_stereo_phase_and_mono_compat(clean_data, sr)
-    c9 = _check_9_vocal_snr_and_anti_acapella(
-        clean_data, sr, vocal_stem_path, backing_stem_path, ref_data, ref_sr
-    )
-    c10 = _check_10_intro_outro_envelope(clean_data, sr, profile, ref_data, ref_sr)
+    c1 = _check_1_sample_rate_and_duration(track, profile, expected_duration_s, ref)
+    c2 = _check_2_silence_and_automation_mutes(track, ref)
+    c3, sample_peak_dbfs, true_peak_dbtp = _check_3_clicks_clipping_and_true_peak(track, profile)
+    sample_peak_lin = 10.0 ** (sample_peak_dbfs / 20.0) if sample_peak_dbfs > -120.0 else 0.0
+    c4, integrated_lufs, crest_db, low_crest_db = _check_4_loudness_and_crest(track, profile, sample_peak_lin)
+    c5 = _check_5_sudden_volume_jumps(track, ref, profile)
+    c6 = _check_6_tonal_balance_corridor(track, profile, ref)
+    c7 = _check_7_compressor_warble_flutter(track, ref)
+    c8, lr_corr, sub_corr, fold_loss_db = _check_8_stereo_phase_and_mono_compat(track)
+    c9 = _check_9_vocal_snr_and_anti_acapella(track, vocal_stem_path, backing_stem_path, ref)
+    c10 = _check_10_intro_outro_envelope(track, profile, ref)
 
     checks = [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10]
-    failed_ids = [c["id"] for c in checks if not c["ok"]]
+    hard_failed = [c for c in checks if not c["ok"] and not c["advisory"]]
+    failed_ids = [c["id"] for c in hard_failed]
     ok = len(failed_ids) == 0
 
     failures: List[str] = []
     warnings_flat: List[str] = []
-    for c in checks:
+    for c in hard_failed:
         for r in c["reasons"]:
             failures.append(f"[#{c['id']} {c['name']}] {r}")
+    for c in checks:
         for w in c["warnings"]:
             warnings_flat.append(f"[#{c['id']} {c['name']}] {w}")
+
+    pool: List[Dict[str, Any]] = []
+    for c in checks:
+        pool.extend(c["listen"])
+        c["listen"] = [{k: v for k, v in item.items() if not k.startswith("_")} for item in c["listen"]]
+    pool.sort(key=lambda it: -float(it.get("_severity", 0.0)))
+    listen = [{k: v for k, v in item.items() if not k.startswith("_")} for item in pool[:LISTEN_CAP]]
 
     return {
         "ok": ok,
         "status": "PASS" if ok else "FAIL",
+        "full_gate": True,
+        "checks_run": list(CHECK_NAMES),
         "file": str(audio_p),
         "reference": str(reference_path) if reference_path is not None else None,
         "profile": profile,
         "metrics": {
             "sr": sr,
-            "channels": int(clean_data.shape[1]) if clean_data.ndim == 2 else 0,
-            "frames": int(len(clean_data)),
-            "duration_s": round(len(clean_data) / float(sr), 3) if sr > 0 else 0.0,
+            "channels": track.channels,
+            "frames": track.n,
+            "duration_s": round(track.duration_s, 3),
             "integrated_lufs": round(integrated_lufs, 2),
             "sample_peak_dbfs": round(sample_peak_dbfs, 2),
             "true_peak_dbtp": round(true_peak_dbtp, 2),
@@ -1450,6 +1977,7 @@ def evaluate_audio_release_gate(
         "checks_by_name": {c["name"]: dict(c) for c in checks},
         "failed_checks": failed_ids,
         "failures": failures,
+        "listen": listen,
         "warnings": warnings_flat,
     }
 
@@ -1463,12 +1991,23 @@ def _format_human_report(report: Dict[str, Any]) -> str:
         f"crest {m['crest_factor_db']:.2f} dB)"
     ]
     for c in report["checks"]:
-        badge = "SKIP" if c["skipped"] else ("PASS" if c["ok"] else "FAIL")
+        if c["skipped"]:
+            badge = "SKIP"
+        elif c["ok"]:
+            badge = "PASS"
+        else:
+            badge = "LISTEN" if c["advisory"] else "FAIL"
         lines.append(f"  [{badge}] #{c['id']:02d} {c['title']}")
-        for r in c["reasons"]:
-            lines.append(f"         - FAIL: {r}")
+        if not c["advisory"]:
+            for r in c["reasons"]:
+                lines.append(f"         - FAIL: {r}")
         for w in c["warnings"]:
             lines.append(f"         - WARN: {w}")
+    if report.get("listen"):
+        lines.append("  Listen for:")
+        for item in report["listen"]:
+            when = f" @ {_fmt_time(item['time_s'])}" if item.get("time_s") is not None else ""
+            lines.append(f"    - #{item['id']}{when}: {item['note']}")
     return "\n".join(lines)
 
 
@@ -1478,18 +2017,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--reference", default=None, help="Optional original/reference audio path")
     ap.add_argument("--vocal-stem", default=None, help="Optional vocal stem audio path")
     ap.add_argument("--backing-stem", default=None, help="Optional backing/instrumental stem audio path")
-    ap.add_argument(
-        "--profile",
-        default="master",
-        choices=list(VALID_PROFILES),
-        help="Target QA delivery profile (default: master)",
-    )
-    ap.add_argument(
-        "--expected-duration",
-        type=float,
-        default=None,
-        help="Optional expected duration in seconds (±2.5s tolerance)",
-    )
+    ap.add_argument("--profile", default="master", choices=list(VALID_PROFILES),
+                    help="Target QA delivery profile (default: master)")
+    ap.add_argument("--expected-duration", type=float, default=None,
+                    help="Optional expected duration in seconds (±2.5s tolerance)")
     ap.add_argument("--json", action="store_true", help="Print full JSON report to stdout")
     args = ap.parse_args(argv)
 
@@ -1513,7 +2044,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(report, indent=2))
     else:
         print(_format_human_report(report))
-
     return 0 if report["ok"] else 1
 
 

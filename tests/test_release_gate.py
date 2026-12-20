@@ -1,531 +1,509 @@
-#!/usr/bin/env python3
-"""Unit test suite for the 10-check pre-delivery audio QA gate (hypnomix/ears/release_gate.py)."""
-from __future__ import annotations
-
-import io
+"""Findings of the 0.3.0 release gate, one test each: the download wording, what the fix help says about a vocal-level
+finding, the roadmap and the other pages, the Assistant's key and home-folder privacy, the audio route, over-long names,
+the device routes' token, the packaging scripts, and the shared Assistant state between test modules."""
+import http.client
 import json
+import os
+import re
 import subprocess
-import sys
 import tempfile
+import threading
 import unittest
-from contextlib import redirect_stdout
+from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Tuple
+from unittest import mock
 
 import numpy as np
-import pyloudnorm as pyln
 import soundfile as sf
-from scipy.signal import butter, sosfilt
 
-from hypnomix.ears.release_gate import evaluate_audio_release_gate, main as release_gate_cli
+from tests import _isolate
 
-
-def _raised_cosine_attack_decay(n: int, attack_n: int, decay_tau_n: float) -> np.ndarray:
-    """Smooth C^1 envelope (zero 2nd-derivative click discontinuity at onset)."""
-    env = np.zeros(n, dtype=np.float64)
-    if n == 0:
-        return env
-    att = min(n, max(2, attack_n))
-    env[:att] = 0.5 * (1.0 - np.cos(np.pi * np.arange(att) / float(att)))
-    if n > att:
-        t_dec = np.arange(n - att, dtype=np.float64)
-        env[att:] = np.exp(-t_dec / max(1.0, decay_tau_n))
-    return env
+ROOT = Path(__file__).resolve().parents[1]
+SKIP_DIRS = {".git", "hypnomix-out", "node_modules", "__pycache__", ".venv", "dist", "build"}
+TEXT_SUFFIXES = {".md", ".py", ".js", ".html", ".yml", ".yaml", ".sh", ".txt", ".json", ".toml", ".swift"}
 
 
-def _smooth_song_envelope(n: int, sr: int, fade_in_s: float = 1.2, fade_out_s: float = 1.6) -> np.ndarray:
-    """Smooth intro fade-in and outro fade-out reaching clean zero tail (< -70 dBFS in final 100 ms)."""
-    env = np.ones(n, dtype=np.float64)
-    n_in = min(n // 3, int(round(fade_in_s * sr)))
-    n_out = min(n // 3, int(round(fade_out_s * sr)))
-    n_tail_zero = min(n_out // 4, int(round(0.12 * sr)))
-
-    if n_in > 1:
-        env[:n_in] = 0.5 * (1.0 - np.cos(np.pi * np.arange(n_in) / float(n_in)))
-    if n_out > n_tail_zero + 2:
-        ramp_len = n_out - n_tail_zero
-        fade_curve = 0.5 * (1.0 + np.cos(np.pi * np.arange(ramp_len) / float(ramp_len)))
-        env[n - n_out : n - n_tail_zero] = fade_curve
-        env[n - n_tail_zero :] = 0.0
-    return env
+def repo_text_files():
+    for p in ROOT.rglob("*"):
+        if p.is_file() and p.suffix in TEXT_SUFFIXES and not (set(p.relative_to(ROOT).parts) & SKIP_DIRS):
+            yield p
 
 
-def synthesize_clean_musical_stems(
-    sr: int = 44100,
-    duration_s: float = 12.0,
-    target_lufs: float = -13.0,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Build deterministic stereo (mix, vocal_stem, backing_stem) with chords, bass, drums & smooth fades."""
-    rng = np.random.default_rng(42)
-    n = int(round(duration_s * sr))
-    t = np.arange(n, dtype=np.float64) / float(sr)
-
-    # 1. Four-chord stereo progression (Am -> F -> C -> G, 3.0s per bar with smooth 40ms crossfades)
-    chords = [
-        (220.00, 261.63, 329.63),  # Am
-        (174.61, 220.00, 261.63),  # F
-        (261.63, 329.63, 392.00),  # C
-        (196.00, 246.94, 392.00),  # G
-    ]
-    bar_s = duration_s / len(chords)
-    pad_l = np.zeros(n, dtype=np.float64)
-    pad_r = np.zeros(n, dtype=np.float64)
-    xfade = int(0.04 * sr)
-
-    for b_idx, triad in enumerate(chords):
-        s0 = int(round(b_idx * bar_s * sr))
-        s1 = min(n, int(round((b_idx + 1) * bar_s * sr)))
-        seg_len = s1 - s0
-        if seg_len <= 0:
-            continue
-        ts = t[s0:s1]
-        bar_env = np.ones(seg_len, dtype=np.float64)
-        if xfade > 1 and seg_len > 2 * xfade:
-            bar_env[:xfade] = 0.5 * (1.0 - np.cos(np.pi * np.arange(xfade) / float(xfade)))
-            bar_env[-xfade:] = 0.5 * (1.0 + np.cos(np.pi * np.arange(xfade) / float(xfade)))
-
-        sig_l = np.zeros(seg_len, dtype=np.float64)
-        sig_r = np.zeros(seg_len, dtype=np.float64)
-        pans = [(0.84, 0.54), (0.58, 0.81), (0.74, 0.67)]
-        for idx_n, (note_f, (gl, gr)) in enumerate(zip(triad, pans)):
-            ph = idx_n * 1.1
-            tone = (
-                0.62 * np.sin(2.0 * np.pi * note_f * ts + ph)
-                + 0.26 * np.sin(2.0 * np.pi * 2.0 * note_f * ts + ph + 0.4)
-                + 0.12 * np.sin(2.0 * np.pi * 3.0 * note_f * ts + ph + 0.9)
-            )
-            sig_l += gl * tone
-            sig_r += gr * tone
-        pad_l[s0:s1] += 0.15 * bar_env * sig_l
-        pad_r[s0:s1] += 0.15 * bar_env * sig_r
-
-    # 2. Mono-centered rhythmic bassline (55-98 Hz fundamentals + 2nd harmonic) for solid sub + crest
-    bass_roots = [55.00, 43.65, 65.41, 49.00]
-    bass = np.zeros(n, dtype=np.float64)
-    step_s = 0.5  # 120 BPM quarter-note bass pulses
-    step_n = int(round(step_s * sr))
-    note_env = _raised_cosine_attack_decay(step_n, int(0.008 * sr), 0.22 * sr)
-    note_env[-int(0.01 * sr) :] *= np.linspace(1.0, 0.0, int(0.01 * sr))
-    for pos in range(0, n - step_n, step_n):
-        bar_i = min(len(bass_roots) - 1, int((pos / float(sr)) // bar_s))
-        f_b = bass_roots[bar_i]
-        tb = np.arange(step_n, dtype=np.float64) / float(sr)
-        b_wave = 0.78 * np.sin(2.0 * np.pi * f_b * tb) + 0.32 * np.sin(2.0 * np.pi * 2.0 * f_b * tb + 0.5)
-        bass[pos : pos + step_n] += 0.22 * note_env * b_wave
-
-    # 3. Punchy kick & crisp band-limited snare/hi-hat transients (smooth 3ms cosine attack -> zero clicks)
-    drums_l = np.zeros(n, dtype=np.float64)
-    drums_r = np.zeros(n, dtype=np.float64)
-    beat_n = int(round(0.5 * sr))
-    kick_len = int(round(0.16 * sr))
-    tk = np.arange(kick_len, dtype=np.float64) / float(sr)
-    f_inst = 52.0 + 78.0 * np.exp(-tk / 0.024)
-    phase_k = 2.0 * np.pi * np.cumsum(f_inst) / float(sr)
-    kick_wave = 0.28 * _raised_cosine_attack_decay(kick_len, int(0.003 * sr), 0.050 * sr) * np.sin(phase_k)
-
-    raw_noise = rng.standard_normal(n)
-    sos_snare = butter(4, [450.0, 4200.0], btype="bandpass", fs=sr, output="sos")
-    sos_hat = butter(4, [5200.0, 11500.0], btype="bandpass", fs=sr, output="sos")
-    snare_noise = sosfilt(sos_snare, raw_noise)
-    hat_noise = sosfilt(sos_hat, raw_noise)
-    snare_len = int(round(0.13 * sr))
-    snare_env = _raised_cosine_attack_decay(snare_len, int(0.003 * sr), 0.038 * sr)
-    hat_len = int(round(0.06 * sr))
-    hat_env = _raised_cosine_attack_decay(hat_len, int(0.0025 * sr), 0.016 * sr)
-
-    for beat_idx, pos in enumerate(range(0, n - kick_len, beat_n)):
-        drums_l[pos : pos + kick_len] += kick_wave
-        drums_r[pos : pos + kick_len] += kick_wave
-        if beat_idx % 2 == 1 and pos + snare_len <= n:
-            sn = 0.20 * snare_env * snare_noise[pos : pos + snare_len]
-            drums_l[pos : pos + snare_len] += 0.95 * sn
-            drums_r[pos : pos + snare_len] += 1.05 * sn
-        half = pos + beat_n // 2
-        if half + hat_len <= n:
-            ht = 0.07 * hat_env * hat_noise[half : half + hat_len]
-            drums_l[half : half + hat_len] += 1.10 * ht
-            drums_r[half : half + hat_len] += 0.85 * ht
-
-    # 4. Center vocal-range melodic stem (smooth 0.85s phrased notes across 330-523 Hz)
-    vocal_mono = np.zeros(n, dtype=np.float64)
-    melody_notes = [440.0, 392.0, 349.23, 392.0, 523.25, 493.88, 440.0, 392.0, 329.63, 392.0]
-    phrase_n = int(round(1.0 * sr))
-    note_dur_n = int(round(0.84 * sr))
-    v_att = int(0.035 * sr)
-    v_rel = int(0.060 * sr)
-    v_env = np.ones(note_dur_n, dtype=np.float64)
-    v_env[:v_att] = 0.5 * (1.0 - np.cos(np.pi * np.arange(v_att) / float(v_att)))
-    v_env[-v_rel:] = 0.5 * (1.0 + np.cos(np.pi * np.arange(v_rel) / float(v_rel)))
-
-    for m_idx, pos in enumerate(range(int(0.8 * sr), n - phrase_n, phrase_n)):
-        f_v = melody_notes[m_idx % len(melody_notes)]
-        tv = np.arange(note_dur_n, dtype=np.float64) / float(sr)
-        vib = 0.45 * np.sin(2.0 * np.pi * 5.2 * tv)
-        v_wave = (
-            0.60 * np.sin(2.0 * np.pi * f_v * tv + vib + 0.6)
-            + 0.27 * np.sin(2.0 * np.pi * 2.0 * f_v * tv + 2.0 * vib + 1.1)
-            + 0.13 * np.sin(2.0 * np.pi * 3.0 * f_v * tv + 3.0 * vib + 1.7)
-        )
-        vocal_mono[pos : pos + note_dur_n] += 0.24 * v_env * v_wave
-
-    master_env = _smooth_song_envelope(n, sr, fade_in_s=1.2, fade_out_s=1.6)
-    backing = np.column_stack([pad_l + bass + drums_l, pad_r + bass + drums_r]) * master_env[:, None]
-    vocal = np.column_stack([vocal_mono, vocal_mono]) * master_env[:, None]
-    mix = backing + vocal
-
-    # Smooth lookahead peak-envelope limiter keeping True Peak <= -1.2 dBTP while preserving > 11.8 dB crest
-    win_lim = max(1, int(0.008 * sr))
-    peak_track = np.max(np.abs(mix), axis=1)
-    # Smooth envelope via forward/backward moving average
-    kernel = np.ones(win_lim, dtype=np.float64) / float(win_lim)
-    cur_lufs = float(pyln.Meter(sr).integrated_loudness(mix))
-    gain = 10.0 ** ((target_lufs - cur_lufs) / 20.0)
-    mix *= gain
-    vocal *= gain
-    backing *= gain
-
-    ceiling = 0.80  # ~ -1.94 dBFS sample peak -> ~ -1.5 dBTP True Peak
-    over = np.maximum(0.0, np.max(np.abs(mix), axis=1) - ceiling)
-    if np.any(over > 0):
-        # Smooth gain reduction envelope (no fast clicks or 18-45 Hz warble)
-        smooth_over = np.convolve(peak_track * gain / ceiling, kernel, mode="same")
-        gr = np.minimum(1.0, 1.0 / np.maximum(1.0, smooth_over * 1.08))
-        gr = np.convolve(gr, kernel, mode="same")
-        # Guarantee hard ceiling after smooth envelope
-        mix *= gr[:, None]
-        vocal *= gr[:, None]
-        backing *= gr[:, None]
-        rem_peak = float(np.max(np.abs(mix)))
-        if rem_peak > 0.84:
-            trim = 0.84 / rem_peak
-            mix *= trim
-            vocal *= trim
-            backing *= trim
-
-    return mix, vocal, backing
+def read(rel):
+    return (ROOT / rel).read_text(encoding="utf-8")
 
 
-class TestAudioReleaseGate(unittest.TestCase):
+def flat(text):
+    return " ".join(text.split())
+
+
+# ================================================================ DOCS
+class TwoInstallersContract(unittest.TestCase):
+    """Two separate installers per platform: HypnoDAW (full desktop DAW, verified engine built in) and
+    HypnoMix (Plugin Suite and DAW companion, pure MIT, with HypnoDAW still available as an optional add-on from Setup)."""
+
+    def test_docs_and_setup_describe_both_installers_consistently(self):
+        a = flat(read("hypnomix/app/wiki/articles/20-install.html"))
+        self.assertRegex(a, r"Two separate installers\.</b> The download page has two installers for each computer")
+        self.assertIn("Plugin Suite and DAW companion", a)
+        self.assertIn("optional add-on in Setup", a)
+        g = flat(read("docs/guides/09-setup-and-ai.md"))
+        self.assertIn("two separate installers", g.lower())
+        self.assertIn("Add HypnoMix Studio", g)
+        s = flat(read("hypnomix/app/setup.py"))
+        self.assertIn("two installers per platform", s.lower())
+        self.assertIn("Plugin Suite and DAW companion", s)
+        self.assertIn("Add HypnoMix Studio", read("hypnomix/app/setup.js"))
+        r = read("README.md")
+        self.assertIn("Two separate installers", r)
+        self.assertIn("Plugin Suite and DAW companion", r)
+        p = flat(read("packaging/README.md"))
+        self.assertIn("two separate installers per platform", p.lower())
+
+
+class VocalLevelByHand(unittest.TestCase):
+    def test_the_fix_help_and_the_workflow_say_a_fresh_scan_marks_it_by_hand(self):
+        from hypnomix.workflow import fix
+        doc = flat(fix.__doc__)
+        wf = flat(read("docs/WORKFLOW.md"))
+        for t in (doc, wf):
+            self.assertIn("A vocal-level move is a \"by hand\" finding in a fresh scan", t)
+            self.assertIn("writes nothing for it and exits 0", t)
+            self.assertIn("older version", t)
+            self.assertNotIn("(a vocal-level move, a kind", t)          # the old sentence: FAILED and exit 1 for a fresh scan
+        for rel in ("README.md", "hypnomix/app/wiki/articles/25-chores.html", "hypnomix/app/wiki/articles/26-features.html"):
+            self.assertIn("approving one in the review writes nothing by itself", flat(read(rel)), rel)
+
+    def test_the_behaviour_the_help_describes(self):
+        """A vocal-level finding in a fresh scan has applies='manual'; only an old one (no 'applies') has no step."""
+        from hypnomix.workflow import fix
+        self.assertIn("fix does not write vocal-level moves", fix.no_step(dict(tool="vocallevel", applies=None)))
+        self.assertIn('tool="vocallevel", applies="manual"', read("hypnomix/session/vocallevel.py"))
+
+
+class RoadmapAndPages(unittest.TestCase):
+    def test_the_roadmap_leads_with_what_is_new_and_lists_what_was_built(self):
+        t = read("docs/ROADMAP.md")
+        self.assertLess(t.index("## New in 0.4.0"), t.index("## New in 0.3.1"))
+        self.assertLess(t.index("## New in 0.3.1"), t.index("## New in 0.3.0"))
+        self.assertLess(t.index("## New in 0.3.0"), t.index("## Checked where"))
+        newest = t[t.index("## New in 0.4.0"):t.index("## New in 0.3.1")]
+        self.assertEqual(len(re.findall(r"^\d+\. \*\*", newest, re.M)), 6)
+        for word in ("`import`", "REAPER 7.86", "--engine --ids", "MPE", "controller", "not available yet", "Windows",
+                     "no longer tested"):
+            self.assertIn(word, flat(newest), word)
+        s031 = t[t.index("## New in 0.3.1"):t.index("## New in 0.3.0")]
+        self.assertEqual(len(re.findall(r"^\d+\. \*\*", s031, re.M)), 6)
+        for word in ("add-on", "Reporting a problem", "guided tour", "69", "MPE", "GitHub too", "has not run yet"):
+            self.assertIn(word, flat(s031), word)
+        self.assertNotIn("MPE checks in the scan", s031)
+        new = t[t.index("## New in 0.3.0"):t.index("## Checked where")]
+        self.assertEqual(len(re.findall(r"^\d+\. \*\*", new, re.M)), 10)
+        self.assertIn("One download today", new)                        # what 0.3.0 itself said: the add-on is 0.3.1's
+        self.assertNotIn("add-on", new)
+        built = t[t.index("## (a) Built"):t.index("### Why the review is the product")]
+        for word in ("`store`", "`als2ardour`", "`chain master --ardour`", "DAW mode, for Apple-silicon Macs first"):
+            self.assertIn(word, built)
+        self.assertNotIn("`chain` (Live and REAPER)", built)
+        checked = flat(t[t.index("## Checked where"):t.index("## (a) Built")])
+        for word in ("DAW mode", "the Store", "`als2ardour`", "`import`", "`chain --ardour`"):
+            self.assertIn(word, checked)
+        self.assertNotRegex(t, r"\| Ardour \|[^\n]*\| planned \|")
+        self.assertNotIn("through its Lua scripting and OSC", t)
+
+    def test_store_check_is_offline_and_read_only_in_the_agents_file(self):
+        a = flat(read("AGENTS.md"))
+        m = re.search(r"`store install`, `store uninstall`[^.]*use the internet", a)
+        self.assertTrue(m, "the sentence about the commands that use the internet")
+        self.assertNotIn("store check", m.group(0))
+        self.assertRegex(a, r"`store check` is offline and read-only")
+
+    def test_the_stretch_program_is_needed_for_tune_and_only_two_options_of_vocalign(self):
+        for rel in ("README.md", "AGENTS.md"):
+            t = flat(read(rel))
+            self.assertNotRegex(t, r"Rubber Band 3\+ \(for `tune` and `vocalign`;", rel)
+            self.assertRegex(t, r"`vocalign`'s formant and transpose options", rel)
+
+    def test_the_tests_workflow_is_described_by_what_it_does(self):
+        a = flat(read("AGENTS.md"))
+        self.assertNotIn("has not run yet", a)
+        self.assertIn("runs the suite on macOS and Windows (Python 3.9 and 3.12)", a)
+
+    def test_the_demo_lines_say_the_reaper_project_has_the_full_loop(self):
+        r = flat(read("README.md"))
+        self.assertIn("The REAPER project (`demo --kind reaper`) is the one that gives the full loop", r)
+        self.assertIn("`--kind reaper`, the one with the full scan, hear, apply loop", r)
+        self.assertIn("gives the full loop", flat(read("hypnomix/app/wiki/articles/25-chores.html")))
+
+    def test_the_guide_says_the_daw_is_bundled_in_daw_edition_and_optional_in_standalone(self):
+        g = flat(read("docs/guides/09-setup-and-ai.md"))
+        self.assertNotIn("it will be offered there once it is released", g)
+        self.assertNotIn("the download page will offer it", g)
+        self.assertIn("two separate installers", g.lower())
+        self.assertIn("Add HypnoMix Studio", g)
+
+    def test_the_roadmap_gives_the_app_and_the_standalone_page_their_own_thresholds(self):
+        r = flat(read("docs/ROADMAP.md"))
+        self.assertIn("in the app, a review of more than 150 cards", r)
+        self.assertIn("the standalone review page does the same above 300 findings", r)
+        self.assertNotIn("a review over 300 findings builds its cards", r)
+
+    def test_doctor_is_not_described_as_always_checking_live(self):
+        for rel in ("README.md", "hypnomix/app/wiki/articles/25-chores.html"):
+            self.assertIn("(if you use Live) Live, AbletonOSC", flat(read(rel)), rel)
+
+
+# ================================================================ SECURITY
+class ConnectScrubsTheKey(unittest.TestCase):
+    """POST /api/setup/connect: a provider that repeats the key in its error must not get it back to the page."""
+    KEY = "sk-SECOND-ABCDEFGH12345678zz"
+
+    def setUp(self):
+        from hypnomix.app import chat as CH
+        self.CH = CH
+        self.d = tempfile.TemporaryDirectory()
+        self.p = mock.patch.object(CH, "CONF", Path(self.d.name) / "ai.json")
+        self.p.start()
+
+    def tearDown(self):
+        self.p.stop()
+        self.d.cleanup()
+
+    def connect(self, err):
+        from hypnomix.app import setup as SU
+        with mock.patch.object(self.CH, "list_models", side_effect=err):
+            return SU.connect({"provider": "openai", "key": self.KEY, "model": ""})
+
+    def test_an_error_that_repeats_the_key_is_masked(self):
+        for err in (RuntimeError(f"Error code: 400 - Incorrect API key provided: {self.KEY}."),
+                    ValueError(f"the provider said {self.KEY} is wrong")):
+            code, r = self.connect(err)
+            self.assertEqual((code, r["ok"]), (400, False))
+            self.assertNotIn(self.KEY, json.dumps(r), type(err).__name__)
+            self.assertIn("…78zz", r["error"], "the masked form the Assistant shows")
+
+    def test_the_key_is_masked_even_when_it_was_not_saved_first(self):
+        """The typed key goes through the same scrub even if the saved keys do not list it (a short-lived save)."""
+        from hypnomix.app import setup as SU
+        with mock.patch.object(self.CH, "list_models", side_effect=RuntimeError(f"bad key {self.KEY}")), \
+                mock.patch.object(self.CH, "saved_keys", return_value=[]):
+            code, r = SU.connect({"provider": "openai", "key": self.KEY, "model": ""})
+        self.assertNotIn(self.KEY, json.dumps(r))
+
+    def test_a_model_name_that_contains_the_key_is_masked_on_the_ok_path_and_in_the_model_list(self):
+        """A provider that answers the model list with an id that repeats the key (connect ok path and /api/chat/models)."""
+        import types
+        from hypnomix.app import setup as SU
+        fake = types.SimpleNamespace(models=types.SimpleNamespace(
+            list=lambda: [types.SimpleNamespace(id="model-" + self.KEY), types.SimpleNamespace(id="plain")]))
+        with mock.patch("openai.OpenAI", return_value=fake):
+            code, r = SU.connect({"provider": "openai", "key": self.KEY, "model": ""})
+            self.assertEqual((code, r["ok"]), (200, True))
+            self.assertNotIn(self.KEY, json.dumps(r))
+            self.assertIn("plain", r["models"])
+            code, r = self.CH.handle_post("/api/chat/models", {})
+            self.assertEqual(code, 200)
+            self.assertNotIn(self.KEY, json.dumps(r))
+
+
+class AssistantHomeShortening(unittest.TestCase):
+    def setUp(self):
+        from hypnomix.app import chat as CH
+        self.CH = CH
+        _isolate.fresh_chat()
+        self.home = os.path.expanduser("~")
+        self.assertGreater(len(self.home), 3)
+
+    def tearDown(self):
+        _isolate.fresh_chat()
+
+    def test_run_hypnomix_results_and_not_run_messages_shorten_the_home_folder(self):
+        from hypnomix.app import server as S
+        out = f"wrote {self.home}/Music/Song/x.wav and /Users/somebody/Documents/y.wav"
+        with mock.patch.object(S, "run_job"), mock.patch.object(self.CH, "wait_job", return_value=("done", out)):
+            r = self.CH.run_cli("measure", [])
+            self.assertNotIn(self.home, r)
+            self.assertNotIn("somebody", r)
+            self.assertIn("~/Music/Song/x.wav", r)
+        with mock.patch.object(S, "run_job", side_effect=RuntimeError(f"busy with {self.home}/Music/a.wav")):
+            r = self.CH.run_cli("measure", [])
+            self.assertTrue(r.startswith("not run: "))
+            self.assertNotIn(self.home, r)
+
+    def test_through_the_tool_the_model_calls(self):
+        with mock.patch.object(self.CH, "needs_ok", return_value=False), \
+                mock.patch.object(self.CH, "run_cli", return_value=f"[done]\nin {self.home}/x"):
+            r = self.CH.tool("run_hypnomix", {"command": "measure", "args": []})
+        self.assertNotIn(self.home, r)
+        self.assertIn("~/x", r)
+
+
+def call(base, path, body=None, token=None, headers=None):
+    h = {"Content-Type": "application/json", **(headers or {})}
+    if token:
+        h["X-Hypnomix"] = token
+    host, port = base
+    c = http.client.HTTPConnection(host, port, timeout=10)
+    try:
+        c.request("POST" if body is not None else "GET", path, json.dumps(body) if body is not None else None, h)
+        r = c.getresponse()
+        raw = r.read()
+        try:
+            return r.status, json.loads(raw)
+        except ValueError:
+            return r.status, raw
+    finally:
+        c.close()
+
+
+class AppRoutes(unittest.TestCase):
+    """A private app instance on a free loopback port (never the real ports)."""
+
     @classmethod
-    def setUpClass(cls) -> None:
-        cls.tmpdir_obj = tempfile.TemporaryDirectory(prefix="test_release_gate_")
-        cls.tmpdir = Path(cls.tmpdir_obj.name)
-        cls.sr = 44100
-        cls.clean_mix, cls.clean_vocal, cls.clean_backing = synthesize_clean_musical_stems(
-            sr=cls.sr, duration_s=12.0, target_lufs=-13.0
-        )
-        cls.clean_mix_path = cls._write_wav("clean_master.wav", cls.clean_mix, cls.sr)
-        cls.clean_vocal_path = cls._write_wav("clean_vocal.wav", cls.clean_vocal, cls.sr)
-        cls.clean_backing_path = cls._write_wav("clean_backing.wav", cls.clean_backing, cls.sr)
+    def setUpClass(cls):
+        cls.td = tempfile.TemporaryDirectory()
+        cls.env = mock.patch.dict(os.environ, {"HYPNOMIX_APP_HOME": cls.td.name})
+        cls.env.start()
+        from hypnomix.app import server as S
+        cls.S = S
+        cls.d = Path(cls.td.name) / "scan" / "Song"
+        (cls.d / "ab").mkdir(parents=True)
+        (cls.d / "findings.json").write_text(json.dumps(dict(set="/nowhere/Song.als", findings=[], notes=[])), encoding="utf-8")
+        sf.write(str(cls.d / "ab" / "own.wav"), np.zeros(4410, dtype=np.float32), 44100)
+        cls.outside = Path(cls.td.name) / "outside"
+        cls.outside.mkdir()
+        sf.write(str(cls.outside / "leak.wav"), np.ones(4410, dtype=np.float32) * 0.1, 44100)
+        os.symlink(cls.outside / "leak.wav", cls.d / "ab" / "sym.wav")
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), S.make_handler(0))
+        port = cls.srv.server_address[1]
+        cls.srv.RequestHandlerClass = S.make_handler(port)
+        cls.base = ("127.0.0.1", port)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
 
     @classmethod
-    def tearDownClass(cls) -> None:
-        cls.tmpdir_obj.cleanup()
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+        cls.env.stop()
+        cls.td.cleanup()
 
-    @classmethod
-    def _write_wav(cls, name: str, data: np.ndarray, sr: int, subtype: str = "FLOAT") -> Path:
-        p = cls.tmpdir / name
-        sf.write(str(p), data, sr, subtype=subtype)
-        return p
+    def audio(self, name):
+        from urllib.parse import quote
+        return call(self.base, f"/audio?dir={quote(str(self.d))}&f={quote(name)}")
 
-    def test_01_clean_balanced_musical_mix_passes_all_checks(self) -> None:
-        report = evaluate_audio_release_gate(self.clean_mix_path, profile="master")
-        self.assertTrue(report["ok"], msg=f"Clean mix failed unexpectedly: {report['failures']}")
-        self.assertEqual(report["status"], "PASS")
-        self.assertEqual(len(report["checks"]), 10)
-        self.assertEqual(report["failed_checks"], [])
-        for chk in report["checks"]:
-            self.assertTrue(chk["ok"], msg=f"Check #{chk['id']} failed: {chk['reasons']}")
+    # ---- (3) /audio and a link
+    def test_audio_serves_a_clip_but_not_a_link_that_leaves_the_scan_folder(self):
+        code, raw = self.audio("own.wav")
+        self.assertEqual(code, 200)
+        self.assertEqual(self.audio("sym.wav")[0], 404)
+        self.assertEqual(self.audio("../outside/leak.wav")[0], 404)
 
-        # Also passes with explicit reference + vocal/backing stems
-        full_report = evaluate_audio_release_gate(
-            self.clean_mix_path,
-            reference_path=self.clean_mix_path,
-            vocal_stem_path=self.clean_vocal_path,
-            backing_stem_path=self.clean_backing_path,
-            profile="master",
-            expected_duration_s=12.0,
-        )
-        self.assertTrue(full_report["ok"], msg=f"Full stem+ref evaluation failed: {full_report['failures']}")
+    def test_a_link_to_another_clip_inside_the_same_scan_folder_is_fine(self):
+        os.symlink(self.d / "ab" / "own.wav", self.d / "ab" / "inside.wav")
+        try:
+            self.assertEqual(self.audio("inside.wav")[0], 200)
+        finally:
+            (self.d / "ab" / "inside.wav").unlink()
 
-        # Premaster profile (-16.5 LUFS, >= 11.5 dB crest, <= -1.0 dBTP)
-        premaster_gain = 10.0 ** ((-16.5 - (-13.0)) / 20.0)
-        pre_path = self._write_wav("clean_premaster.wav", self.clean_mix * premaster_gain, self.sr)
-        pre_report = evaluate_audio_release_gate(pre_path, profile="premaster")
-        self.assertTrue(pre_report["ok"], msg=f"Clean premaster failed: {pre_report['failures']}")
+    # ---- (4) over-long names
+    def test_over_long_names_are_answered_with_a_sentence_not_a_dropped_connection(self):
+        code, r = self.audio("a" * 5000 + ".wav")
+        self.assertEqual(code, 400)
+        self.assertIn("longer than", r["error"])
+        for path, body in (("/api/scan", {"source": "/" + "b" * 6000}), ("/api/reveal", {"path": "/" + "c" * 6000})):
+            code, r = call(self.base, path, body, self.S.TOKEN)
+            self.assertEqual(code, 400, path)
+            self.assertIn("longer than", r["error"], path)
 
-    def test_02_sample_rate_mismatch_and_duration_truncation_fail_check_1(self) -> None:
-        # 48 kHz header vs 44.1 kHz reference -> detuning mismatch
-        sr48_path = self._write_wav("mismatch_48k.wav", self.clean_mix, 48000)
-        rep_sr = evaluate_audio_release_gate(sr48_path, reference_path=self.clean_mix_path, profile="master")
-        self.assertFalse(rep_sr["ok"])
-        self.assertIn(1, rep_sr["failed_checks"])
-        self.assertFalse(rep_sr["checks_by_name"]["sample_rate_and_duration"]["ok"])
+    def test_name_too_long_recognises_the_two_system_codes(self):
+        import errno
+        self.assertTrue(self.S.name_too_long(OSError(errno.ENAMETOOLONG, "File name too long")))
+        e = OSError(2, "x")
+        e.winerror = 206
+        self.assertTrue(self.S.name_too_long(e))
+        self.assertFalse(self.S.name_too_long(OSError(errno.ENOENT, "No such file")))
 
-        # Expected duration mismatch (> ±2.5s)
-        rep_dur = evaluate_audio_release_gate(self.clean_mix_path, expected_duration_s=18.0, profile="master")
-        self.assertFalse(rep_dur["ok"])
-        self.assertIn(1, rep_dur["failed_checks"])
+    def test_a_name_over_255_characters_is_named_before_the_system_is_asked(self):
+        """Windows answers a stat of such a name with "not found", so the sentence cannot depend on the system's own error."""
+        for bad in ("a" * 300, "/x/" + "b" * 256 + "/y.wav", "C:\\x\\" + "c" * 256):
+            with self.assertRaises(ValueError) as cm:
+                self.S.long_name("fine", bad)
+            self.assertIn("longer than", str(cm.exception))
+        self.S.long_name("a" * 255, "/x/" + "b" * 255 + "/y.wav", None, 5, "")            # as long as a name may be: nothing said
 
-    def test_03_mid_song_minus_70db_mute_blackout_fails_check_2(self) -> None:
-        muted = self.clean_mix.copy()
-        s0, s1 = int(4.0 * self.sr), int(7.0 * self.sr)  # 3.0s mute inside [10%..88%]
-        # Scale down to ~ -70 dBFS inside blackout window
-        muted[s0:s1] *= 10.0 ** (-58.0 / 20.0)
-        mute_path = self._write_wav("mid_mute_blackout.wav", muted, self.sr)
+    # ---- (6) the token on the routes the app's own page calls
+    def test_the_probe_start_and_stop_the_page_calls_need_its_token(self):
+        for path, body in (("/api/probe/start", {"label": ""}), ("/api/probe/stop", {"song": ""})):
+            self.assertEqual(call(self.base, path, body)[0], 403, path)
+            self.assertEqual(call(self.base, path, body, headers={"Origin": "http://evil.example"})[0], 403, path)
+        with mock.patch.object(self.S, "probe_hub", return_value=None), mock.patch.dict(self.S.PROBE, {"hub": None}):
+            code, r = call(self.base, "/api/probe/start", {"label": ""}, self.S.TOKEN)
+            self.assertEqual(code, 409)                       # past the token check: the receiver is simply not running here
+            code, r = call(self.base, "/api/probe/stop", {"song": ""}, self.S.TOKEN)
+            self.assertEqual(code, 409)
 
-        rep = evaluate_audio_release_gate(mute_path, reference_path=self.clean_mix_path, profile="master")
-        self.assertFalse(rep["ok"])
-        self.assertIn(2, rep["failed_checks"])
-        c2 = rep["checks_by_name"]["silence_and_automation_mutes"]
-        self.assertFalse(c2["ok"])
-        self.assertGreaterEqual(len(c2["metrics"]["mid_song_blackouts"]), 1)
+    def test_the_page_sends_the_token_with_those_two_calls_and_the_device_routes_say_why_they_do_not(self):
+        ui = read("hypnomix/app/ui.py")
+        self.assertIn("'X-Hypnomix':TOKEN", ui)
+        self.assertIn("post('/api/probe/start'", ui)
+        src = read("hypnomix/app/server.py")
+        self.assertIn("THE ROUTES BELOW TAKE NO TOKEN, on purpose", src)
+        self.assertIn("Max for Live devices", src)
 
-        # When --reference also contains the same silence breakdown, check #2 passes
-        rep_matched = evaluate_audio_release_gate(mute_path, reference_path=mute_path, profile="master")
-        self.assertTrue(rep_matched["checks_by_name"]["silence_and_automation_mutes"]["ok"])
+    def test_the_command_line_probe_sends_the_token_to_the_two_routes(self):
+        from hypnomix.app import probe as P
+        seen = []
 
-    def test_04_hard_clipping_click_spike_and_nan_fail_check_3(self) -> None:
-        # Sub-case A: Hard digital full-scale clipping (>= 3 consecutive full-scale samples)
-        clipped = np.clip(self.clean_mix * 3.2, -1.0, 1.0)
-        clip_path = self._write_wav("hard_clipped.wav", clipped, self.sr)
-        rep_clip = evaluate_audio_release_gate(clip_path, profile="master")
-        self.assertFalse(rep_clip["ok"])
-        self.assertIn(3, rep_clip["failed_checks"])
-        self.assertGreater(rep_clip["checks_by_name"]["clicks_clipping_and_true_peak"]["metrics"]["clipped_runs_ge3"], 0)
+        class R:
+            def __init__(self, body):
+                self.body = body
 
-        # Sub-case B: Injected single-sample discontinuity click spike well below True Peak ceiling
-        clicked = self.clean_mix.copy()
-        spike_idx = int(5.23 * self.sr)
-        clicked[spike_idx, 0] += 0.35
-        click_path = self._write_wav("single_click.wav", clicked, self.sr)
-        rep_click = evaluate_audio_release_gate(click_path, profile="master")
-        self.assertFalse(rep_click["ok"])
-        self.assertIn(3, rep_click["failed_checks"])
-        self.assertGreaterEqual(
-            rep_click["checks_by_name"]["clicks_clipping_and_true_peak"]["metrics"]["click_count"], 1
-        )
+            def __enter__(self):
+                return self
 
-        # Sub-case C: Injected NaN sample in FLOAT wav
-        nan_audio = self.clean_mix.copy()
-        nan_audio[int(3.0 * self.sr), 1] = np.nan
-        nan_path = self._write_wav("nan_sample.wav", nan_audio, self.sr, subtype="FLOAT")
-        rep_nan = evaluate_audio_release_gate(nan_path, profile="master")
-        self.assertFalse(rep_nan["ok"])
-        self.assertIn(3, rep_nan["failed_checks"])
-        self.assertEqual(
-            rep_nan["checks_by_name"]["clicks_clipping_and_true_peak"]["metrics"]["non_finite_samples"], 1
-        )
+            def __exit__(self, *a):
+                return False
 
-    def test_05_sausage_crushed_crest_fails_check_4(self) -> None:
-        # Brickwall soft-clipper crushing crest factor < 6 dB while staying below -0.5 dBTP
-        crushed = np.tanh(self.clean_mix * 8.0) * 0.42
-        crush_path = self._write_wav("sausage_crushed.wav", crushed, self.sr)
-        rep = evaluate_audio_release_gate(crush_path, profile="master")
-        self.assertFalse(rep["ok"])
-        self.assertIn(4, rep["failed_checks"])
-        self.assertFalse(rep["checks_by_name"]["loudness_and_crest"]["ok"])
+            def read(self):
+                return self.body
 
-    def test_06_sudden_plus_10db_unreferenced_step_jump_fails_check_5(self) -> None:
-        jumped = self.clean_mix.copy()
-        jump_sample = int(6.0 * self.sr)
-        ramp = int(0.015 * self.sr)
-        # Drop first half by -10 dB and smoothly ramp up to 0 dB across 30ms so peak stays <= -1.5 dBTP
-        # and click check #3 stays clean (0 clicks), cleanly isolating sudden volume jump check #5.
-        low_g = 10.0 ** (-10.0 / 20.0)
-        gain_env = np.ones(len(jumped), dtype=np.float64)
-        gain_env[: jump_sample - ramp] = low_g
-        t_ramp = np.linspace(0.0, np.pi, 2 * ramp, dtype=np.float64)
-        gain_env[jump_sample - ramp : jump_sample + ramp] = low_g + (1.0 - low_g) * 0.5 * (1.0 - np.cos(t_ramp))
-        jumped *= gain_env[:, None]
-        jump_path = self._write_wav("sudden_jump_10db.wav", jumped, self.sr)
+        def fake(req, timeout=0):
+            seen.append((req.full_url, req.get_method(), {k.lower(): v for k, v in req.header_items()}))
+            return R(b'const TOKEN = "tok-123";' if req.get_method() == "GET" else b'{"recording": true}')
 
-        rep_no_ref = evaluate_audio_release_gate(jump_path, profile="master")
-        self.assertFalse(rep_no_ref["ok"])
-        self.assertNotIn(3, rep_no_ref["failed_checks"])
-        self.assertIn(5, rep_no_ref["failed_checks"])
-        self.assertFalse(rep_no_ref["checks_by_name"]["sudden_volume_jumps"]["ok"])
+        with mock.patch("hypnomix.core.loopback.urlopen", fake), mock.patch.object(P, "app_port", return_value=8799):
+            self.assertEqual(P.app_call("/api/probe/start", {"label": "x"}), {"recording": True})
+            self.assertEqual(P.app_call("/api/probe/stop", {"song": "x"}), {"recording": True})
+        posts = [h for u, m, h in seen if m == "POST"]
+        self.assertEqual(len(posts), 2)
+        self.assertTrue(all(h.get("x-hypnomix") == "tok-123" for h in posts), posts)
 
-        # Fails against flat clean reference as well
-        rep_vs_clean_ref = evaluate_audio_release_gate(
-            jump_path, reference_path=self.clean_mix_path, profile="master"
-        )
-        self.assertIn(5, rep_vs_clean_ref["failed_checks"])
 
-        # Passes check #5 when --reference has the matching +10 dB musical drop
-        rep_matched_ref = evaluate_audio_release_gate(jump_path, reference_path=jump_path, profile="master")
-        self.assertTrue(rep_matched_ref["checks_by_name"]["sudden_volume_jumps"]["ok"])
+class DawNewWithoutEngine(unittest.TestCase):
+    def setUp(self):
+        from hypnomix.app import daw as DW
+        self.DW = DW
+        self.td = tempfile.TemporaryDirectory()
+        self.p = mock.patch.object(DW.Engine, "binary", lambda self: None)
+        self.p.start()
+        self.eng = DW.Engine(binary=None, attach_url="http://127.0.0.1:9/mcp")
 
-    def test_07_extreme_300hz_mud_and_missing_sub_fail_check_6(self) -> None:
-        # Sub-case A: Extreme 300 Hz mud boom (+12 dB low-mid resonance overpowering 500-2000 Hz)
-        n = len(self.clean_mix)
-        t = np.arange(n, dtype=np.float64) / float(self.sr)
-        env = _smooth_song_envelope(n, self.sr)
-        mud_boom = 0.34 * env * np.sin(2.0 * np.pi * 310.0 * t)
-        muddy = self.clean_mix * 0.35 + np.column_stack([mud_boom, mud_boom])
-        mud_path = self._write_wav("extreme_300hz_mud.wav", muddy, self.sr)
+    def tearDown(self):
+        self.p.stop()
+        self.td.cleanup()
 
-        rep_mud = evaluate_audio_release_gate(mud_path, profile="master")
-        self.assertFalse(rep_mud["ok"])
-        self.assertIn(6, rep_mud["failed_checks"])
-        self.assertFalse(rep_mud["checks_by_name"]["tonal_balance_corridor"]["ok"])
+    def test_with_nothing_installed_and_nothing_listening_it_says_no_engine_is_installed(self):
+        with self.assertRaises(RuntimeError) as cm:
+            self.eng.new_session(self.td.name, "Song")
+        msg = str(cm.exception)
+        self.assertIn("no engine is installed", msg)
+        self.assertNotIn("attached to a HypnoMix Studio window", msg)
 
-        # Sub-case B: Missing < 120 Hz sub-bass foundation (steep 220 Hz high-pass filter)
-        sos_hp = butter(6, 220.0, btype="highpass", fs=self.sr, output="sos")
-        thin_mix = sosfilt(sos_hp, self.clean_mix, axis=0)
-        thin_path = self._write_wav("missing_sub_120hz.wav", thin_mix, self.sr)
+    def test_with_a_window_already_open_it_still_says_to_use_that_window(self):
+        with mock.patch.object(self.DW, "is_engine", return_value=True):
+            with self.assertRaises(RuntimeError) as cm:
+                self.eng.new_session(self.td.name, "Song")
+        self.assertIn("attached to a HypnoMix Studio window", str(cm.exception))
 
-        rep_thin = evaluate_audio_release_gate(thin_path, profile="master")
-        self.assertFalse(rep_thin["ok"])
-        self.assertIn(6, rep_thin["failed_checks"])
 
-        # Sub-case C: High-band (7-14 kHz) static hiss burst
-        rng = np.random.default_rng(99)
-        sos_hiss = butter(4, [7500.0, 13500.0], btype="bandpass", fs=self.sr, output="sos")
-        hiss_sig = sosfilt(sos_hiss, rng.standard_normal(n)) * 0.42
-        hissy = self.clean_mix.copy()
-        h0, h1 = int(4.0 * self.sr), int(5.0 * self.sr)
-        hissy[h0:h1, 0] += hiss_sig[h0:h1]
-        hissy[h0:h1, 1] += hiss_sig[h0:h1]
-        hiss_path = self._write_wav("static_hiss_burst.wav", hissy, self.sr)
-        rep_hiss = evaluate_audio_release_gate(hiss_path, profile="master")
-        self.assertFalse(rep_hiss["ok"])
-        self.assertIn(6, rep_hiss["failed_checks"])
+class ChatStateBetweenModules(unittest.TestCase):
+    """tests.test_chat then tests.test_daw_assistant in one process failed on a conversation left behind."""
 
-    def test_08_injected_28hz_compressor_warble_am_flutter_fails_check_7(self) -> None:
-        n = len(self.clean_mix)
-        t = np.arange(n, dtype=np.float64) / float(self.sr)
-        env = _smooth_song_envelope(n, self.sr)
-        # Sustained vocal-range note (440 Hz + harmonics) with 28 Hz fast-release AM warble flutter
-        am_flutter = 1.0 + 0.38 * np.sin(2.0 * np.pi * 28.0 * t)
-        warble_note = (
-            am_flutter
-            * env
-            * (0.22 * np.sin(2.0 * np.pi * 440.0 * t) + 0.08 * np.sin(2.0 * np.pi * 880.0 * t))
-        )
-        warbled_mix = self.clean_mix * 0.45 + np.column_stack([warble_note, warble_note])
-        warble_path = self._write_wav("compressor_warble_28hz.wav", warbled_mix, self.sr)
+    def pollute(self, pending=True):
+        from hypnomix.app import chat as CH
+        CH.CHAT.update(id="z", items=[{"kind": "user", "text": "go"}], history=[{"role": "user", "content": "go"}],
+                       provider="anthropic", pending={"id": "p", "event": threading.Event()} if pending else None, error="boom", view="mixer", daw_groups={"x"},
+                       foreign_said=True, daw_tools={"a": {}}, engine_mark="m", elided_at=4)
+        CH.CHAT["usage"]["input"] = 90_000
+        CH.CHAT["msg"] = dict(read0=0, cost0=0.0, listen0=0.0, allow=50_000)
+        CH.PREVIEW.update(id="k1", title="t")
+        return CH
 
-        rep = evaluate_audio_release_gate(warble_path, profile="master")
-        self.assertFalse(rep["ok"])
-        self.assertIn(7, rep["failed_checks"])
-        c7 = rep["checks_by_name"]["compressor_warble_flutter"]
-        self.assertFalse(c7["ok"])
-        self.assertGreaterEqual(c7["metrics"]["max_modulation_index"], 0.16)
+    def assert_fresh(self, CH):
+        c = CH.CHAT
+        self.assertEqual((c["items"], c["history"], c["provider"], c["pending"], c["error"], c["busy"], c["stop"]),
+                         ([], [], None, None, "", False, False))
+        self.assertEqual((c["usage"]["input"], c["msg"], c["elided_at"], c["view"], c["daw_groups"], c["foreign_said"],
+                          c["daw_tools"], c["engine_mark"]), (0, {}, 0, None, set(), False, {}, None))
+        self.assertEqual((CH.PREVIEW["id"], CH.PREVIEW["title"]), (None, ""))
 
-    def test_09_out_of_phase_stereo_fails_check_8(self) -> None:
-        out_of_phase = self.clean_mix.copy()
-        out_of_phase[:, 1] = -out_of_phase[:, 0]
-        oop_path = self._write_wav("out_of_phase_lr.wav", out_of_phase, self.sr)
+    def test_the_shared_helper_makes_a_new_conversation(self):
+        CH = self.pollute()
+        _isolate.fresh_chat()
+        self.assert_fresh(CH)
 
-        rep = evaluate_audio_release_gate(oop_path, profile="master")
-        self.assertFalse(rep["ok"])
-        self.assertIn(8, rep["failed_checks"])
-        c8 = rep["checks_by_name"]["stereo_phase_and_mono_compat"]
-        self.assertFalse(c8["ok"])
-        self.assertLess(c8["metrics"]["lr_correlation"], 0.0)
-        self.assertGreater(c8["metrics"]["mono_folddown_loss_db"], 3.0)
+    def test_both_modules_start_every_test_from_a_new_conversation(self):
+        from tests import test_chat, test_daw_assistant
+        for cls, name in ((test_chat.Chat, "test_key_is_kept_private_and_masked"),
+                          (test_daw_assistant.Flow, "approve")):
+            CH = self.pollute()
+            case = cls(name)
+            case.setUp()
+            try:
+                self.assert_fresh(CH)
+                self.pollute(pending=False)
+            finally:
+                case.tearDown()
+            self.assert_fresh(CH)                         # and none is left for the next module
 
-    def test_10_bare_acapella_dropout_and_hard_chopped_ending_fail_checks_9_and_10(self) -> None:
-        # Check #9: Bare-acapella dropout (vocal singing at full level while backing drops to -60 dBFS for 4s)
-        vox_full = self.clean_vocal.copy()
-        n = len(vox_full)
-        s0, s1 = int(3.5 * self.sr), int(7.5 * self.sr)
-        t_drop = np.arange(s1 - s0, dtype=np.float64) / float(self.sr)
-        sustained_vox = 0.16 * (
-            0.7 * np.sin(2.0 * np.pi * 440.0 * t_drop) + 0.3 * np.sin(2.0 * np.pi * 880.0 * t_drop)
-        )
-        vox_full[s0:s1, 0] = sustained_vox
-        vox_full[s0:s1, 1] = sustained_vox
 
-        back_drop = self.clean_backing.copy()
-        # Attenuate backing in [3.5s..7.5s] (4.0s span) to ~ -60 dBFS
-        back_drop[s0:s1] *= 10.0 ** (-48.0 / 20.0)
-        mix_drop = vox_full + back_drop
+# ================================================================ PACKAGING
+NO_BASH = "SKIPPED: no bash here (Windows' own System32 bash.exe is the WSL launcher, not a shell), so this test was NOT run"
+BASH = _isolate.find_bash()
 
-        vox_p = self._write_wav("acapella_vox.wav", vox_full, self.sr)
-        back_p = self._write_wav("acapella_back_drop.wav", back_drop, self.sr)
-        mix_p = self._write_wav("acapella_mix_drop.wav", mix_drop, self.sr)
 
-        rep_9 = evaluate_audio_release_gate(
-            mix_p,
-            reference_path=self.clean_mix_path,
-            vocal_stem_path=vox_p,
-            backing_stem_path=back_p,
-            profile="master",
-        )
-        self.assertFalse(rep_9["ok"])
-        self.assertIn(9, rep_9["failed_checks"])
-        c9 = rep_9["checks_by_name"]["vocal_snr_and_anti_acapella"]
-        self.assertFalse(c9["ok"])
-        self.assertGreaterEqual(len(c9["metrics"]["bare_acapella_dropouts"]), 1)
+class Packaging(unittest.TestCase):
+    def pyproject_version(self):
+        return re.search(r'^version = "([^"]+)"', read("pyproject.toml"), re.M).group(1)
 
-        # Check #9 Sub-case B: Buried vocal (< -9 dB relative to backing across active vocal windows)
-        buried_vox = self.clean_vocal * (10.0 ** (-14.0 / 20.0))
-        buried_vox_p = self._write_wav("buried_vox.wav", buried_vox, self.sr)
-        buried_mix_p = self._write_wav("buried_mix.wav", buried_vox + self.clean_backing, self.sr)
-        rep_buried = evaluate_audio_release_gate(
-            buried_mix_p,
-            vocal_stem_path=buried_vox_p,
-            backing_stem_path=self.clean_backing_path,
-            profile="master",
-        )
-        self.assertFalse(rep_buried["ok"])
-        self.assertIn(9, rep_buried["failed_checks"])
+    def test_the_hand_built_mac_app_takes_its_version_from_pyproject(self):
+        if not BASH:
+            self.skipTest(NO_BASH)
+        sh = read("macapp/build.sh")
+        self.assertNotIn("0.1.0", sh)
+        self.assertIn("<key>CFBundleShortVersionString</key><string>$version</string>", sh)
+        line = next(l for l in sh.splitlines() if l.startswith("version="))
+        got = subprocess.run([BASH, "-c", f'repo="{ROOT.as_posix()}"\n{line}\nprintf %s "$version"'], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(got.stdout, self.pyproject_version())
 
-        # Check #10: Hard-chopped -12 dBFS ending in the final 100 ms
-        chopped = self.clean_mix[: int(9.5 * self.sr)].copy()
-        tail_n = int(0.25 * self.sr)
-        t_tail = np.arange(tail_n, dtype=np.float64) / float(self.sr)
-        # -12 dBFS RMS stereo chord abruptly cut off at EOF (RMS = 0.251 -> -12.0 dBFS > -22 dBFS)
-        rms_target = 10.0 ** (-12.0 / 20.0)
-        hard_tail = rms_target * np.sqrt(2.0) * np.sin(2.0 * np.pi * 330.0 * t_tail)
-        chopped[-tail_n:, 0] = hard_tail
-        chopped[-tail_n:, 1] = hard_tail
-        chop_p = self._write_wav("hard_chopped_minus12dbfs.wav", chopped, self.sr)
+    def test_the_daw_pages_client_version_is_the_apps_own(self):
+        js = read("hypnomix/app/daw/js/mcp.js")
+        self.assertNotRegex(js, r"version: '\d")
+        self.assertIn("version: clientVersion", js)
+        from hypnomix.app import daw as DW, update as UP
+        html = DW.page("tok", "nonce").decode("utf-8")
+        self.assertIn(f'window.HX_VERSION = "{UP.current()}"', html)
+        self.assertNotIn("__VERSION__", html)
+        self.assertEqual(UP.current(), self.pyproject_version())
 
-        rep_10 = evaluate_audio_release_gate(
-            chop_p,
-            reference_path=self.clean_mix_path,
-            expected_duration_s=9.5,
-            profile="master",
-        )
-        self.assertFalse(rep_10["ok"])
-        self.assertIn(10, rep_10["failed_checks"])
-        c10 = rep_10["checks_by_name"]["intro_outro_envelope"]
-        self.assertFalse(c10["ok"])
-        self.assertGreater(c10["metrics"]["final_100ms_dbfs"], -22.0)
+    def stable_names(self, files):
+        """Run the workflow's own 'Stable names' loops in a folder holding these files; -> the names that exist after."""
+        if not BASH:
+            self.skipTest(NO_BASH)
+        yml = read(".github/workflows/installers.yml")
+        step = yml[yml.index("- name: Stable names"):yml.index("- name: Build provenance")]
+        loops = [l.strip() for l in step.splitlines() if l.strip().startswith("for f in")]
+        self.assertEqual(len(loops), 6)
+        with tempfile.TemporaryDirectory() as td:
+            for name, content in files.items():
+                (Path(td) / name).write_text(content, encoding="utf-8")
+            r = subprocess.run([BASH, "-c", "shopt -s nullglob\n" + "\n".join(loops)], cwd=td, capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return {p.name: p.read_text(encoding="utf-8") for p in Path(td).iterdir()}
 
-    def test_11_cli_json_and_exit_codes(self) -> None:
-        buf_pass = io.StringIO()
-        with redirect_stdout(buf_pass):
-            rc_pass = release_gate_cli([str(self.clean_mix_path), "--profile", "master", "--json"])
-        self.assertEqual(rc_pass, 0)
-        parsed_pass = json.loads(buf_pass.getvalue())
-        self.assertTrue(parsed_pass["ok"])
-        self.assertEqual(parsed_pass["status"], "PASS")
-
-        oop = self.clean_mix.copy()
-        oop[:, 1] = -oop[:, 0]
-        oop_path = self._write_wav("cli_fail_oop.wav", oop, self.sr)
-        buf_fail = io.StringIO()
-        with redirect_stdout(buf_fail):
-            rc_fail = release_gate_cli([str(oop_path), "--profile", "master", "--json"])
-        self.assertEqual(rc_fail, 1)
-        parsed_fail = json.loads(buf_fail.getvalue())
-        self.assertFalse(parsed_fail["ok"])
-        self.assertIn(8, parsed_fail["failed_checks"])
-
-        # Real CLI subprocess execution test (human report + exit code 0)
-        proc = subprocess.run(
-            [sys.executable, "-m", "hypnomix.ears.release_gate", str(self.clean_mix_path), "--profile", "master"],
-            cwd=str(Path(__file__).resolve().parents[1]),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
-        self.assertIn("Audio Release Gate [PASS]", proc.stdout)
+    def test_the_stable_names_point_at_the_one_installer_of_each_platform(self):
+        after = self.stable_names({
+            "Hypnomix-0.3.0-mac-arm64.dmg": "ARM", "Hypnomix-0.3.0-mac-x86_64.dmg": "INTEL",
+            "Hypnomix-0.3.0-windows-x64-setup.exe": "WIN",
+            "Hypnomix-Standalone-0.3.0-mac-arm64.dmg": "ARM_S", "Hypnomix-Standalone-0.3.0-mac-x86_64.dmg": "INTEL_S",
+            "Hypnomix-Standalone-0.3.0-windows-x64-setup.exe": "WIN_S"})
+        self.assertEqual(after["Hypnomix-mac-arm64.dmg"], "ARM")
+        self.assertEqual(after["Hypnomix-mac-intel.dmg"], "INTEL")
+        self.assertEqual(after["Hypnomix-windows-setup.exe"], "WIN")
+        self.assertEqual(after["Hypnomix-Standalone-mac-arm64.dmg"], "ARM_S")
+        self.assertEqual(after["Hypnomix-Standalone-mac-intel.dmg"], "INTEL_S")
+        self.assertEqual(after["Hypnomix-Standalone-windows-setup.exe"], "WIN_S")
+        self.assertNotIn("-full-", read(".github/workflows/installers.yml"))
 
 
 if __name__ == "__main__":
