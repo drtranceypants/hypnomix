@@ -26,6 +26,7 @@ import os
 import random
 import re
 import sys
+import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -1534,15 +1535,22 @@ def remix_stem_start_fader_db(role: Any, balance: Any = "tucked") -> float:
     return _STEM_FADER_DB_FIXED.get(r, _STEM_FADER_DB_DEFAULT)
 
 
+_CRITIC_IMPORT_LOCK = threading.Lock()
+
+
 def _remix_critic_module() -> Any:
     """The HypnoRemix device's critic (Release Gate + bounded moves). Its file is also copied next to the Live device
     and runs there on its own, so it adds its folder to sys.path when imported: undone here, so the app's import path
-    stays as it was."""
-    saved = list(sys.path)
-    try:
-        from hypnomix.app.hypnoremix_m4l import hypnoremix_server as critic
-    finally:
-        sys.path[:] = saved
+    stays as it was. Imported once, under a lock (the app serves requests on several threads)."""
+    mod = sys.modules.get("hypnomix.app.hypnoremix_m4l.hypnoremix_server")
+    if mod is not None:
+        return mod
+    with _CRITIC_IMPORT_LOCK:
+        saved = list(sys.path)
+        try:
+            from hypnomix.app.hypnoremix_m4l import hypnoremix_server as critic
+        finally:
+            sys.path[:] = saved
     return critic
 
 
@@ -1586,18 +1594,34 @@ def judge_remix_mix(
             y = resample_poly(y, int(sr) // g, int(s_sr) // g, axis=0).astype("float32")
         arrs.append(y)
     n = max(a.shape[0] for a in arrs)
+    if n < int(sr) // 2:
+        return {"ran": False, "reason": "The remix stems are empty or too short to judge."}
     arrs = [a if a.shape[0] == n else np.pad(a, ((0, n - a.shape[0]), (0, 0))) for a in arrs]
 
-    host, _ = render_mod._load_and_sum_host_audio(
-        host_audio_paths=list(host_audio_paths) if host_audio_paths else None,
-        host_audio_path=str(host_audio_path) if host_audio_path else None, sr=int(sr), target_len=n)
-    host = np.zeros((n, 2)) if host is None else np.asarray(host, dtype=np.float64)[:n, :2]
-    vox = None
-    host_set = {str(p) for p in (host_audio_paths or [])} | ({str(host_audio_path)} if host_audio_path else set())
-    # the vocal check splits the mix into vocal and backing, so the vocal must be part of the song that was summed
-    if vocal_paths and {str(p) for p in vocal_paths} <= host_set:
-        vox, _ = render_mod._load_and_sum_host_audio(host_audio_paths=list(vocal_paths), host_audio_path=None,
-                                                    sr=int(sr), target_len=n)
+    # The song is summed in two parts, backing and vocal, so the vocal check's split always matches the mix: before,
+    # the renderer's 12-source limit could drop a vocal listed last while its inverse still went into the backing.
+    sources = render_mod._normalize_host_sources(list(host_audio_paths) if host_audio_paths else None,
+                                                 str(host_audio_path) if host_audio_path else None)
+    vocal_srcs = render_mod._normalize_host_sources(list(vocal_paths) if vocal_paths else None, None)
+    vocal_keys = {str(Path(str(v["path"])).resolve()) for v in vocal_srcs}
+    in_song = [src for src in sources if str(Path(str(src["path"])).resolve()) in vocal_keys]
+
+    def _sum(srcs: list[dict[str, Any]]) -> Any:
+        total = np.zeros((n, 2))
+        for i in range(0, len(srcs), 12):                      # the renderer sums at most 12 sources per call
+            part, _ = render_mod._load_and_sum_host_audio(
+                host_audio_paths=[{"path": str(x["path"]), "start_sec": x.get("start_sec", 0.0)} for x in srcs[i:i + 12]],
+                host_audio_path=None, sr=int(sr), target_len=n)
+            if part is not None:
+                part = np.asarray(part, dtype=np.float64)[:n, :2]
+                total[:part.shape[0]] += part
+        return total
+
+    # the vocal check splits the mix into vocal and backing, so only a vocal that is part of the song is used
+    vox = _sum(in_song) if in_song and len(in_song) == len(vocal_srcs) else None
+    host = _sum([src for src in sources if vox is None or str(Path(str(src["path"])).resolve()) not in vocal_keys])
+    if vox is not None:
+        host = host + vox
         if vox is not None:
             vox = np.asarray(vox, dtype=np.float64)[:n, :2]
 
@@ -1612,11 +1636,11 @@ def judge_remix_mix(
     with tempfile.TemporaryDirectory(prefix="hypnoremix_judge_") as td:
         mix_wav, back_wav, vox_wav = Path(td) / "mix.wav", Path(td) / "backing.wav", Path(td) / "vocal.wav"
         data: dict[str, Any] = {}
-        if vox is not None and float(np.max(np.abs(vox))) > 1e-5:
+        if vox is not None and vox.size and float(np.max(np.abs(vox))) > 1e-5:
             sf.write(str(vox_wav), vox.astype("float32"), int(sr), subtype="FLOAT")
             data["vocal_stem_path"] = str(vox_wav)
             data["backing_stem_path"] = str(back_wav)
-        if float(np.max(np.abs(host))) > 1e-5:
+        if host.size and float(np.max(np.abs(host))) > 1e-5:
             # the song on its own, once: what it already fails is not the remix's doing, so no remix move chases it
             song_wav = Path(td) / "song.wav"
             sf.write(str(song_wav), host.astype("float32"), int(sr), subtype="FLOAT")
@@ -1627,14 +1651,21 @@ def judge_remix_mix(
             song_gate = critic.evaluate_audio_release_gate(str(song_wav), **kw)
             if not full_song:
                 song_gate = critic.gate_as_section(song_gate)
-            song_snr = ((song_gate.get("checks_by_name") or {}).get("vocal_snr_and_anti_acapella") or {}).get(
-                "metrics", {}).get("median_vocal_to_backing_snr_db")
-            if isinstance(song_snr, (int, float)):
-                data["song_vocal_snr_db"] = float(song_snr)
+            song_checks = song_gate.get("checks_by_name") or {}
+            # compared value by value with the mix (a problem the remix makes more than 1 dB worse is still its to fix)
+            data["song_metrics"] = critic.critic_progress(song_checks, song_gate.get("metrics"))
+
+            def _loudness_only(name: str, c: dict[str, Any]) -> bool:
+                m = c.get("metrics") or {}
+                return name == "loudness_and_crest" and (
+                    float(m.get("crest_factor_db", 99.0)) >= float(m.get("min_crest_factor_db", 0.0))
+                    and float(m.get("low_end_crest_db", 99.0)) >= float(m.get("min_low_end_crest_db", 0.0)))
+            # for the report only (loudness before mastering is the master's job, not a fault of the song)
             data["song_failed_checks"] = sorted(
-                n for n, c in (song_gate.get("checks_by_name") or {}).items()
-                if isinstance(c, dict) and not c.get("ok", True) and not c.get("advisory"))
-        for _ in range(max(1, int(max_passes))):
+                n for n, c in song_checks.items()
+                if isinstance(c, dict) and not c.get("ok", True) and not c.get("advisory") and not _loudness_only(n, c))
+        passes = max(1, int(max_passes))
+        for pass_no in range(passes):
             mix = host.copy()
             for a, f in zip(arrs, fader):
                 mix += a * (10.0 ** (f / 20.0))
@@ -1643,12 +1674,15 @@ def judge_remix_mix(
                 sf.write(str(back_wav), (mix - vox).astype("float32"), int(sr), subtype="FLOAT")
             set_info = {"tracks": [dict(t, volume_db=fader[i], baseline_db=start[i]) for i, t in enumerate(tracks)]}
             result = critic.evaluate_and_recommend_mix(set_info, str(mix_wav), config, data)
+            if not result.get("ok", True):
+                return {"ran": False, "reason": " ".join(result.get("findings") or []) or "The mix could not be judged."}
             data["previous"] = result.get("progress")      # a move that changed nothing is not repeated
             moves = [m for m in (result.get("moves") or []) if 0 <= int(m.get("track_index", -1)) < len(fader)]
             history.append({"verdict": result.get("verdict"),
                             "failed_checks": list((result.get("release_gate") or {}).get("failed_checks") or []),
                             "moves": moves})
-            if result.get("verdict") != "refine" or not moves:
+            # the last pass only checks: a move made after it would never be heard by the gate it is reported with
+            if result.get("verdict") != "refine" or not moves or pass_no == passes - 1:
                 break
             for m in moves:
                 i = int(m["track_index"])
@@ -1660,7 +1694,8 @@ def judge_remix_mix(
     gate = result.get("release_gate") or {}
     return {
         "ran": True,
-        "verdict": result.get("verdict"),
+        # out of passes with moves still asked for: what is left needs a listen
+        "verdict": "review" if result.get("verdict") == "refine" else result.get("verdict"),
         "section": not full_song,
         "passes": len(history),
         "findings": list(result.get("findings") or []),
@@ -1681,6 +1716,10 @@ def soft_knee_ceiling(audio: Any, ceiling_lin: float, knee_db: float = 3.0) -> A
     exactly as it was (a plain tanh over the whole stem also bent the quiet parts and pulled its peaks ~2 dB under)."""
     import numpy as np
 
+    if ceiling_lin <= 0:
+        return np.zeros_like(np.asarray(audio, dtype=np.float64))
+    if knee_db <= 0:                                  # no knee: a hard clip at the ceiling (never above it)
+        return np.clip(np.asarray(audio, dtype=np.float64), -ceiling_lin, ceiling_lin)
     knee = ceiling_lin * 10.0 ** (-knee_db / 20.0)
     span = ceiling_lin - knee
     mag = np.abs(audio)

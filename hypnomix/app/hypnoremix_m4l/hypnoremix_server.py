@@ -974,37 +974,64 @@ SECTION_NOTE = "Not judged on a short section: the master export checks how the 
 
 
 SONG_ONLY_PLAIN = {
-    "clicks_clipping_and_true_peak": "its peaks are over the ceiling (the master export's limiter handles that)",
-    "loudness_and_crest": "its low end is squashed",
-    "tonal_balance_corridor": "its tone is unbalanced (low end, mud or harshness)",
-    "vocal_snr_and_anti_acapella": "its vocal sits low under the music",
+    "true_peak": "its peaks are over the ceiling (the master export's limiter handles that)",
+    "low_end_crest": "its low end is squashed",
+    "mud": "its low mids are muddy",
+    "sub_excess": "it has a lot of sub bass",
+    "sub_thin": "its low end is thin",
+    "bright": "its top end is harsh or hissy",
+    "vocal_snr": "its vocal sits low under the music",
+    "bare_acapella": "it has bare a cappella gaps",
 }
 
+# each value the critic moves faders for, and the check it belongs to
+CRITIC_KEY_CHECK = {
+    "true_peak": "clicks_clipping_and_true_peak",
+    "low_end_crest": "loudness_and_crest",
+    "mud": "tonal_balance_corridor",
+    "sub_excess": "tonal_balance_corridor",
+    "sub_thin": "tonal_balance_corridor",
+    "bright": "tonal_balance_corridor",
+    "vocal_snr": "vocal_snr_and_anti_acapella",
+    "bare_acapella": "vocal_snr_and_anti_acapella",
+}
 
-STALL_DB = 0.25          # a check moved last pass that improved less than this is not the remix's doing
+STALL_DB = 0.25          # a value moved last pass that improved less than this is not the remix's doing
+SONG_MARGIN_DB = 1.0     # a problem the song alone already has is the remix's only when the remix makes it this much worse
 
 
 def critic_progress(checks_by_name: dict[str, Any], gate_metrics: dict[str, Any] | None = None) -> dict[str, float]:
-    """One number per check the critic moves faders for, higher = better, so two passes can be compared."""
+    """One number per value the critic moves faders for, higher = better, so two passes (or the song alone and the
+    song with the remix) can be compared. Each tonal band is its own value: one band that can't be fixed must not
+    hide another that is improving."""
     out: dict[str, float] = {}
 
     def _m(name: str) -> dict[str, Any]:
         return (checks_by_name.get(name) or {}).get("metrics") or {}
 
-    tp = _m("clicks_clipping_and_true_peak").get("true_peak_dbtp", (gate_metrics or {}).get("true_peak_dbtp"))
+    tp = _m("clicks_clipping_and_true_peak").get("true_peak_dbtp")
+    if tp is None:
+        tp = (gate_metrics or {}).get("true_peak_dbtp")
     if isinstance(tp, (int, float)):
-        out["clicks_clipping_and_true_peak"] = round(-float(tp), 2)
+        out["true_peak"] = round(-float(tp), 2)
     lec = _m("loudness_and_crest").get("low_end_crest_db")
     if isinstance(lec, (int, float)):
-        out["loudness_and_crest"] = round(float(lec), 2)
+        out["low_end_crest"] = round(float(lec), 2)
     bands = _m("tonal_balance_corridor").get("bands_rel_mid_db") or {}
-    if bands:
-        bad = max(float(bands.get("low_mid_mud_250_500", 0.0)) - 5.5, abs(float(bands.get("sub_bass_35_120", 0.0))) - 14.0,
-                  float(bands.get("harshness_2500_5500", 0.0)) - 3.5, float(bands.get("air_hiss_7000_14000", 0.0)) - 1.0)
-        out["tonal_balance_corridor"] = round(-bad, 2)
-    snr = _m("vocal_snr_and_anti_acapella").get("median_vocal_to_backing_snr_db")
+    if "low_mid_mud_250_500" in bands:
+        out["mud"] = round(-float(bands["low_mid_mud_250_500"]), 2)
+    if "sub_bass_35_120" in bands:
+        out["sub_excess"] = round(-float(bands["sub_bass_35_120"]), 2)
+        out["sub_thin"] = round(float(bands["sub_bass_35_120"]), 2)
+    if "harshness_2500_5500" in bands or "air_hiss_7000_14000" in bands:
+        out["bright"] = round(-max(float(bands.get("harshness_2500_5500", -99.0)) - 3.5,
+                                   float(bands.get("air_hiss_7000_14000", -99.0)) - 1.0), 2)
+    c9m = _m("vocal_snr_and_anti_acapella")
+    snr = c9m.get("median_vocal_to_backing_snr_db")
     if isinstance(snr, (int, float)):
-        out["vocal_snr_and_anti_acapella"] = round(float(snr), 2)
+        out["vocal_snr"] = round(float(snr), 2)
+    if "bare_acapella_dropouts" in c9m:
+        out["bare_acapella"] = -float(len(c9m.get("bare_acapella_dropouts") or []))
     return out
 
 
@@ -1130,127 +1157,127 @@ def evaluate_and_recommend_mix(
         elif note:
             findings.append(note)
 
-    # checks the song already fails WITHOUT the remix (known only offline, where HypnoDAW has the song on its own):
-    # turning remix layers down cannot fix those, so they get a plain note instead of a move every pass
-    song_failed = {str(x) for x in (data.get("song_failed_checks") or [])}
+    # what the song ALONE measures (known only offline, where HypnoDAW has the song on its own): a problem the song
+    # already has is not the remix's doing unless the remix makes it more than 1 dB worse, and then only that much is
+    # the remix's to fix. Compared value by value, never by whole check (a quiet unmastered song fails check 4 on
+    # loudness alone; that must not hide a low end the remix squashes).
+    song_metrics = data.get("song_metrics") if isinstance(data.get("song_metrics"), dict) else {}
     song_only: list[str] = []
-    # a check the last pass already moved faders for that barely changed: more of the same move is a wasted capture
+    # a value the last passes moved faders for that barely changed: more of the same move is a wasted capture. Once
+    # stalled it stays stalled for the rest of the run (passed back and forth in "progress").
     progress = critic_progress(checks_by_name, gate.get("metrics"))
     prev = data.get("previous") if isinstance(data.get("previous"), dict) else {}
     prev_metrics = prev.get("metrics") if isinstance(prev.get("metrics"), dict) else {}
     stalled = {n for n in (prev.get("moved") or []) if isinstance(n, str)
                and isinstance(prev_metrics.get(n), (int, float)) and n in progress
                and progress[n] - float(prev_metrics[n]) < STALL_DB}
+    stalled |= {n for n in (prev.get("stalled") or []) if isinstance(n, str)}
     stalled_hit: list[str] = []
-    reason_check: dict[str, str] = {}
+    reason_key: dict[str, tuple[str, int]] = {}
 
-    def _live(name: str) -> dict[str, Any]:
-        """A check that failed and counts (advisory checks only point to places to listen: never a move)."""
-        c = checks_by_name.get(name) or {}
-        if not (c and not c.get("ok", True) and not c.get("advisory")):
-            return {}
-        if name in song_failed or str(c.get("id")) in song_failed:
-            if name == "vocal_snr_and_anti_acapella":
-                # the remix still may not bury the vocal MORE than the song itself does
-                mix_snr = (c.get("metrics") or {}).get("median_vocal_to_backing_snr_db")
-                song_snr = data.get("song_vocal_snr_db")
-                if isinstance(mix_snr, (int, float)) and isinstance(song_snr, (int, float)) and mix_snr < song_snr - 1.0:
-                    return c
-            if name not in song_only:
-                song_only.append(name)
-            return {}
-        if name in stalled:
-            if name not in stalled_hit:
-                stalled_hit.append(name)
-            return {}
-        return c
+    c4m = (checks_by_name.get("loudness_and_crest") or {}).get("metrics") or {}
+    c9m = (checks_by_name.get("vocal_snr_and_anti_acapella") or {}).get("metrics") or {}
+    limits = {"true_peak": 0.5, "low_end_crest": float(c4m.get("min_low_end_crest_db", 6.5)), "mud": -5.5,
+              "sub_excess": -14.0, "sub_thin": -14.0, "bright": 0.0,
+              "vocal_snr": float(c9m.get("min_snr_threshold_db", -9.0)), "bare_acapella": 0.0}
 
-    def _mv(check: str, track_idx: int, delta_db: float, reason: str, track_id: Any = None) -> None:
-        """A move made for one gate check (remembered, so the next pass can see whether it helped)."""
+    def _need(key: str) -> float:
+        """How far this value is past its line and the remix's to fix (0 = no move): its check failed and counts
+        (advisory checks only point to places to listen), and it is neither the song's own nor stalled."""
+        c = checks_by_name.get(CRITIC_KEY_CHECK[key]) or {}
+        if not c or c.get("ok", True) or c.get("advisory"):
+            return 0.0
+        m, lim = progress.get(key), limits[key]
+        if m is None or m >= lim:
+            return 0.0
+        excess = lim - m
+        s0 = song_metrics.get(key)
+        if isinstance(s0, (int, float)) and float(s0) < lim:
+            worse = float(s0) - m
+            if worse <= SONG_MARGIN_DB:
+                if key not in song_only:
+                    song_only.append(key)
+                return 0.0
+            excess = min(excess, worse)
+        if key in stalled:
+            if key not in stalled_hit:
+                stalled_hit.append(key)
+            return 0.0
+        return excess
+
+    def _mv(key: str, track_idx: int, delta_db: float, reason: str, track_id: Any = None) -> None:
+        """A move made for one value (remembered with its direction, so the next pass can see whether it helped)."""
         _add_track_move(move_acc, track_idx, delta_db, reason, track_id=track_id)
-        reason_check[reason] = check
+        reason_key[reason] = (key, 1 if delta_db > 0 else -1)
 
     def _half(excess: float) -> float:
         """About half the measured excess, 0.1 dB steps, at least 0.5 dB and at most 2.5 dB (so passes converge, never overshoot)."""
         return max(0.5, min(2.5, round(float(excess) * 0.5, 1)))
 
     # Check #3: True peak. Only real headroom trouble (above -0.5 dBTP) moves faders; loudness is the master's job.
-    c3 = _live("clicks_clipping_and_true_peak")
-    if c3:
-        tp = (c3.get("metrics") or {}).get("true_peak_dbtp")
-        if tp is None:
-            tp = (gate.get("metrics") or {}).get("true_peak_dbtp")
-        if tp is not None and float(tp) > -0.5:
-            cut = _half(float(tp) + 1.0)
-            for tr in remix_tracks:
-                _mv("clicks_clipping_and_true_peak", tr["index"], -cut, "true_peak_headroom", track_id=tr.get("id"))
+    e = _need("true_peak")
+    if e:
+        cut = _half(e + 0.5)
+        for tr in remix_tracks:
+            _mv("true_peak", tr["index"], -cut, "true_peak_headroom", track_id=tr.get("id"))
 
-    # Check #4: Loudness & Crest. Loudness outside the corridor is a finding only; the low end still gets a move.
-    c4 = _live("loudness_and_crest")
+    # Check #4: Loudness & Crest. A capture is the mix BEFORE mastering: its loudness alone is not a fault (the master
+    # export sets it), so it is a note, not a failure, unless the crest says the mix itself is squashed.
+    c4 = checks_by_name.get("loudness_and_crest") or {}
     loudness_only = False
-    if c4:
-        c4m = c4.get("metrics", {})
-        if float(c4m.get("low_end_crest_db", 10.0)) < float(c4m.get("min_low_end_crest_db", 6.5)):
-            for tr in (bass_tracks or remix_tracks):
-                _mv("loudness_and_crest", tr["index"], -1.5, "low_end_crest", track_id=tr.get("id"))
-        # a capture is the mix BEFORE mastering: its loudness alone is not a fault (the master export sets it),
-        # so it is a note, not a failure, unless the crest says the mix itself is squashed
+    if c4 and not c4.get("ok", True) and not c4.get("advisory"):
         loudness_only = (float(c4m.get("crest_factor_db", 99.0)) >= float(c4m.get("min_crest_factor_db", 0.0))
                          and float(c4m.get("low_end_crest_db", 99.0)) >= float(c4m.get("min_low_end_crest_db", 0.0)))
         if loudness_only and isinstance(c4m.get("integrated_lufs"), (int, float)):
             findings = [f for f in findings if "loudness_and_crest" not in f and not f.startswith("Loudness ")]
             findings.append(f"Loudness before mastering: {float(c4m['integrated_lufs']):.1f} LUFS. "
                             "The master export brings it to your loudness target.")
+    if _need("low_end_crest"):
+        for tr in (bass_tracks or remix_tracks):
+            _mv("low_end_crest", tr["index"], -1.5, "low_end_crest", track_id=tr.get("id"))
 
     # Check #6: Tonal balance corridor (mud 250-500 Hz, sub, harshness, hiss): half the excess, per band
-    c6 = _live("tonal_balance_corridor")
-    if c6:
-        bands = c6.get("metrics", {}).get("bands_rel_mid_db", {})
-        mud = float(bands.get("low_mid_mud_250_500", 0.0))
-        if mud > 5.5:
-            for tr in (pad_verb_tracks or remix_tracks):
-                _mv("tonal_balance_corridor", tr["index"], -_half(mud - 5.5), "low_mid_mud_250_500", track_id=tr.get("id"))
-        sub = float(bands.get("sub_bass_35_120", 0.0))
-        if sub > 14.0:
-            for tr in (bass_tracks or remix_tracks):
-                _mv("tonal_balance_corridor", tr["index"], -_half(sub - 14.0), "excess_sub_bass", track_id=tr.get("id"))
-        elif sub < -14.0:
-            # only a bass layer can add low end: lifting a pad, drums or FX for it adds mids and makes it thinner still
-            for tr in bass_tracks:
-                _mv("tonal_balance_corridor", tr["index"], +_half(-14.0 - sub), "thin_sub_bass", track_id=tr.get("id"))
-        harsh = float(bands.get("harshness_2500_5500", 0.0))
-        air = float(bands.get("air_hiss_7000_14000", 0.0))
-        if harsh > 3.5 or air > 1.0:
-            for tr in (bright_tracks or remix_tracks):
-                _mv("tonal_balance_corridor", tr["index"], -_half(max(harsh - 3.5, air - 1.0)), "harshness_hiss", track_id=tr.get("id"))
+    e = _need("mud")
+    if e:
+        for tr in (pad_verb_tracks or remix_tracks):
+            _mv("mud", tr["index"], -_half(e), "low_mid_mud_250_500", track_id=tr.get("id"))
+    e = _need("sub_excess")
+    if e:
+        for tr in (bass_tracks or remix_tracks):
+            _mv("sub_excess", tr["index"], -_half(e), "excess_sub_bass", track_id=tr.get("id"))
+    e = _need("sub_thin")
+    if e:
+        # only a bass layer can add low end: lifting a pad, drums or FX for it adds mids and makes it thinner still
+        for tr in bass_tracks:
+            _mv("sub_thin", tr["index"], +_half(e), "thin_sub_bass", track_id=tr.get("id"))
+    e = _need("bright")
+    if e:
+        for tr in (bright_tracks or remix_tracks):
+            _mv("bright", tr["index"], -_half(e), "harshness_hiss", track_id=tr.get("id"))
 
     # Check #9: Vocal SNR & Anti-Bare-Acapella
-    c9 = _live("vocal_snr_and_anti_acapella")
-    if c9:
-        c9m = c9.get("metrics", {})
-        snr = c9m.get("median_vocal_to_backing_snr_db")
-        thr = float(c9m.get("min_snr_threshold_db", -9.0))
-        if snr is not None and float(snr) < thr:
-            # Preserve lead-vs-harmony balance by lifting all vocal tracks uniformly and tucking remix layers by half that
-            lift = _half(thr - float(snr))
-            for tr in vocal_tracks:
-                _mv("vocal_snr_and_anti_acapella", tr["index"], +lift, "vocal_snr_clarity", track_id=tr.get("id"))
-            # with no vocal track to lift, the remix layers make the whole move (half of it left the gap open for passes)
-            tuck = round(lift * 0.5, 2) if vocal_tracks else lift
-            for tr in remix_tracks:
-                _mv("vocal_snr_and_anti_acapella", tr["index"], -tuck, "vocal_snr_headroom", track_id=tr.get("id"))
-        if c9m.get("bare_acapella_dropouts"):
-            for tr in (pad_verb_tracks or remix_tracks):
-                _mv("anti_bare_acapella", tr["index"], +1.5, "anti_bare_acapella", track_id=tr.get("id"))
+    e = _need("vocal_snr")
+    if e:
+        # Preserve lead-vs-harmony balance by lifting all vocal tracks uniformly and tucking remix layers by half that
+        lift = _half(e)
+        for tr in vocal_tracks:
+            _mv("vocal_snr", tr["index"], +lift, "vocal_snr_clarity", track_id=tr.get("id"))
+        # with no vocal track to lift, the remix layers make the whole move (half of it left the gap open for passes)
+        tuck = round(lift * 0.5, 2) if vocal_tracks else lift
+        for tr in remix_tracks:
+            _mv("vocal_snr", tr["index"], -tuck, "vocal_snr_headroom", track_id=tr.get("id"))
+    if _need("bare_acapella"):
+        for tr in (pad_verb_tracks or remix_tracks):
+            _mv("bare_acapella", tr["index"], +1.5, "anti_bare_acapella", track_id=tr.get("id"))
 
     if song_only:
         what = "; ".join(SONG_ONLY_PLAIN.get(n, n.replace("_", " ")) for n in song_only)
-        findings.append(f"Your song already has this before the remix layers are added: {what}. Turning the remix "
-                        "down can't fix it, so the remix faders were left alone for it.")
+        findings.append(f"Your song already has this before the remix layers are added: {what}. Changing the remix "
+                        "level can't fix it, so the remix faders were left alone for it.")
     if stalled_hit:
         what = "; ".join(SONG_ONLY_PLAIN.get(n, n.replace("_", " ")).replace("its ", "the ") for n in stalled_hit)
-        findings.append(f"Turning the remix down last pass didn't change this, so it comes from your own tracks: {what}. "
-                        "The remix faders were left alone for it.")
+        findings.append(f"Changing the remix level last pass didn't change this, so it comes from your own tracks: "
+                        f"{what}. The remix faders were left alone for it.")
 
     # Optional explicit user vocal balance bias
     vocal_bias = float(config.get("vocal_balance_db", 0.0))
@@ -1304,9 +1331,12 @@ def evaluate_and_recommend_mix(
                 mv["track_id"] = item["track_id"]
             moves.append(mv)
 
-    # the checks whose moves survived the +-3 dB clamp (a check whose moves were all clamped away did not move)
-    moved_checks = list(dict.fromkeys(reason_check[r] for mv in moves for r in str(mv.get("reason", "")).split(",")
-                                      if reason_check.get(r) in progress))
+    # the values whose moves survived the +-3 dB clamp in the direction they asked for (a move clamped away, or
+    # cancelled by an opposite move on the same track, was not made)
+    moved_checks = list(dict.fromkeys(
+        reason_key[r][0] for mv in moves for r in str(mv.get("reason", "")).split(",")
+        if r in reason_key and reason_key[r][0] in progress
+        and (1 if float(mv["delta_db"]) > 0 else -1) == reason_key[r][1]))
     gm = gate["metrics"]
     failed_checks = [n for n in (gate.get("failed_checks") or [])
                      if not (checks_by_name.get(n) or {}).get("advisory")
@@ -1342,7 +1372,7 @@ def evaluate_and_recommend_mix(
         },
         "ai_critic": ai_critic,
         # sent back as "previous" with the next pass, so a move that changed nothing is not repeated
-        "progress": {"metrics": progress, "moved": moved_checks},
+        "progress": {"metrics": progress, "moved": moved_checks, "stalled": sorted(stalled)},
     }
 
 

@@ -651,18 +651,50 @@ class Critic(Isolated):
         pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True}
         gate = fake_gate(failed=("clicks_clipping_and_true_peak",), tp=0.5)
         self.assertTrue(self.critic_with([pad], gate, {})["moves"], "a remix that pushes the peak over still moves")
-        res = self.critic_with([pad], gate, {"song_failed_checks": ["clicks_clipping_and_true_peak"]})
+        song = {"song_metrics": {"true_peak": -0.5}}          # the song alone already peaks at +0.5 dBTP
+        res = self.critic_with([pad], gate, song)
         self.assertEqual(res["moves"], [])
         self.assertEqual(res["verdict"], "review", "nothing a remix fader can fix: the loop stops")
         self.assertTrue(any("Your song already has this" in f for f in res["findings"]), res["findings"])
+        # the song's own peak must not hide what the remix adds on top: +2.0 dBTP is 1.5 dB worse than the song
+        worse = self.critic_with([pad], fake_gate(failed=("clicks_clipping_and_true_peak",), tp=2.0), song)
+        self.assertTrue(worse["moves"], "a remix that makes the song's peak worse still moves")
 
     def test_the_remix_may_not_bury_the_vocal_more_than_the_song_does(self):
         pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True}
         c9 = {"ok": False, "metrics": {"median_vocal_to_backing_snr_db": -14.0, "min_snr_threshold_db": -9.0}}
-        song = {"song_failed_checks": ["vocal_snr_and_anti_acapella"]}
-        self.assertEqual(self.critic_with([pad], fake_gate(c9=c9), dict(song, song_vocal_snr_db=-13.5))["moves"], [])
-        moved = self.critic_with([pad], fake_gate(c9=c9), dict(song, song_vocal_snr_db=-10.0))["moves"]
-        self.assertEqual([m["delta_db"] for m in moved], [-2.5])
+        song = lambda snr: {"song_failed_checks": ["vocal_snr_and_anti_acapella"], "song_vocal_snr_db": snr,
+                            "song_metrics": {"vocal_snr": snr}}
+        self.assertEqual(self.critic_with([pad], fake_gate(c9=c9), song(-13.5))["moves"], [])
+        moved = self.critic_with([pad], fake_gate(c9=c9), song(-10.0))["moves"]
+        # 4 dB worse than the song: half of that, not half of the 5 dB to the -9 dB line (it was -2.5)
+        self.assertEqual([m["delta_db"] for m in moved], [-2.0])
+
+    def test_a_vocal_the_song_already_buries_is_only_brought_back_to_the_song(self):
+        # review #11: song -15 dB, remix -16.2 dB: the remix is 1.2 dB to blame, so it moves 0.6 dB, not 2.5 dB
+        pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True}
+        c9 = {"ok": False, "metrics": {"median_vocal_to_backing_snr_db": -16.2, "min_snr_threshold_db": -9.0}}
+        data = {"song_failed_checks": ["vocal_snr_and_anti_acapella"], "song_vocal_snr_db": -15.0,
+                "song_metrics": {"vocal_snr": -15.0}}
+        self.assertEqual([m["delta_db"] for m in self.critic_with([pad], fake_gate(c9=c9), data)["moves"]], [-0.6])
+
+    def test_a_quiet_unmastered_song_is_a_loudness_note_never_squashed(self):
+        # review #1: a clean song under -16 LUFS fails check 4 on loudness alone; that is the master's job
+        c4 = {"integrated_lufs": -20.75, "crest_factor_db": 14.0, "min_crest_factor_db": 8.0,
+              "low_end_crest_db": 11.0, "min_low_end_crest_db": 6.5}
+        pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True}
+        bass = {"index": 1, "id": 6, "name": "[HypnoRemix] Sub Bass", "is_remix": True}
+        song = {"song_failed_checks": ["loudness_and_crest"], "song_metrics": {"low_end_crest": 11.0}}
+        res = self.critic_with([pad], fake_gate(failed=("loudness_and_crest",), metrics_by={"loudness_and_crest": c4}), song)
+        self.assertEqual(res["verdict"], "pass", res)
+        self.assertNotIn(4, res["release_gate"]["failed_checks"])
+        self.assertFalse(any("squashed" in f for f in res["findings"]), res["findings"])
+        self.assertTrue(any(f.startswith("Loudness before mastering") for f in res["findings"]), res["findings"])
+        # the remix crushing the low end of that same quiet song is still the remix's to fix
+        crushed = dict(c4, low_end_crest_db=5.0)
+        res = self.critic_with([pad, bass], fake_gate(failed=("loudness_and_crest",),
+                                                      metrics_by={"loudness_and_crest": crushed}), song)
+        self.assertEqual({m["track_index"]: m["delta_db"] for m in res["moves"]}, {1: -1.5})
 
     def test_a_move_that_changed_nothing_is_not_repeated(self):
         # before: mud from the user's own tracks cost a 20 s capture and another -0.5..-1.25 dB on the remix every pass
@@ -671,7 +703,7 @@ class Critic(Isolated):
                                       metrics_by={"tonal_balance_corridor": {"bands_rel_mid_db": {"low_mid_mud_250_500": mud}}})
         first = self.critic_with([pad], muddy(8.0), {})
         self.assertEqual([m["delta_db"] for m in first["moves"]], [-1.2])
-        self.assertEqual(first["progress"]["moved"], ["tonal_balance_corridor"])
+        self.assertEqual(first["progress"]["moved"], ["mud"])
         pad2 = dict(pad, volume_db=-9.2)
         same = self.critic_with([pad2], muddy(8.0), {"previous": first["progress"]})
         self.assertEqual(same["moves"], [])
@@ -679,6 +711,54 @@ class Critic(Isolated):
         self.assertTrue(any("didn't change this" in f for f in same["findings"]), same["findings"])
         better = self.critic_with([pad2], muddy(6.8), {"previous": first["progress"]})
         self.assertEqual([m["delta_db"] for m in better["moves"]], [-0.6], "a move that helped goes on")
+
+    def test_a_stalled_check_stays_stalled_for_the_rest_of_the_run(self):
+        # review #3: mud from the song stalled on pass 2; on pass 3 it came back and cost another capture
+        pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True, "volume_db": -8.0, "baseline_db": -8.0}
+
+        def gate(snr):
+            c9 = {"ok": snr >= -9.0, "metrics": {"median_vocal_to_backing_snr_db": snr, "min_snr_threshold_db": -9.0}}
+            return fake_gate(failed=("tonal_balance_corridor",), c9=c9,
+                             metrics_by={"tonal_balance_corridor": {"bands_rel_mid_db": {"low_mid_mud_250_500": 8.0}}})
+        p1 = self.critic_with([pad], gate(-14.0), {})
+        self.assertEqual(sorted(p1["progress"]["moved"]), ["mud", "vocal_snr"])
+        p2 = self.critic_with([dict(pad, volume_db=-9.5)], gate(-11.0), {"previous": p1["progress"]})
+        self.assertEqual([m["reason"] for m in p2["moves"]], ["vocal_snr_headroom"], "mud stalled, the vocal goes on")
+        p3 = self.critic_with([dict(pad, volume_db=-10.0)], gate(-8.5), {"previous": p2["progress"]})
+        self.assertEqual(p3["moves"], [], "the stalled mud must not wake up again")
+        self.assertEqual(p3["verdict"], "review")
+
+    def test_a_band_that_improves_is_not_stalled_by_one_that_cannot_be_fixed(self):
+        # review #4: thin sub with no bass layer pinned the whole tonal score, so 2 dB less mud read as no change
+        pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Pad", "is_remix": True, "volume_db": -8.0, "baseline_db": -8.0}
+        tonal = lambda mud: fake_gate(failed=("tonal_balance_corridor",), metrics_by={"tonal_balance_corridor": {
+            "bands_rel_mid_db": {"low_mid_mud_250_500": mud, "sub_bass_35_120": -20.0}}})
+        p1 = self.critic_with([pad], tonal(8.0), {})
+        self.assertEqual([m["delta_db"] for m in p1["moves"]], [-1.2])
+        p2 = self.critic_with([dict(pad, volume_db=-9.2)], tonal(6.0), {"previous": p1["progress"]})
+        self.assertEqual([m["delta_db"] for m in p2["moves"]], [-0.5], "the mud improved 2 dB: keep going")
+
+    def test_a_move_cancelled_by_an_opposite_move_does_not_count_as_made(self):
+        # review #12: -1.5 dB for a squashed low end and +2.5 dB for a thin sub net +1.0 dB on the bass: the low-end
+        # crest move was not made, so next pass it must not read as "moved and changed nothing"
+        bass = {"index": 0, "id": 6, "name": "[HypnoRemix] Sub Bass", "is_remix": True}
+        gate = fake_gate(failed=("loudness_and_crest", "tonal_balance_corridor"), metrics_by={
+            "loudness_and_crest": {"crest_factor_db": 12.0, "min_crest_factor_db": 8.0, "low_end_crest_db": 5.0,
+                                   "min_low_end_crest_db": 6.5},
+            "tonal_balance_corridor": {"bands_rel_mid_db": {"sub_bass_35_120": -20.0}}})
+        res = self.critic_with([bass], gate, {})
+        self.assertEqual([m["delta_db"] for m in res["moves"]], [1.0])
+        self.assertEqual(res["progress"]["moved"], ["sub_thin"])
+
+    def test_lifting_pads_for_bare_a_cappella_gaps_stops_when_it_does_not_help(self):
+        # review #12: the +1.5 dB pad lift for bare a cappella gaps was never checked, so it repeated to +3 dB
+        pad = {"index": 0, "id": 5, "name": "[HypnoRemix] Warm Pad", "is_remix": True, "volume_db": -8.0, "baseline_db": -8.0}
+        c9 = {"ok": False, "metrics": {"median_vocal_to_backing_snr_db": -5.0, "min_snr_threshold_db": -9.0,
+                                       "bare_acapella_dropouts": [{"start_s": 2.0}, {"start_s": 9.0}]}}
+        p1 = self.critic_with([pad], fake_gate(c9=c9), {})
+        self.assertEqual([m["delta_db"] for m in p1["moves"]], [1.5])
+        p2 = self.critic_with([dict(pad, volume_db=-6.5)], fake_gate(c9=c9), {"previous": p1["progress"]})
+        self.assertEqual(p2["moves"], [], "the gaps did not close: no second lift")
 
     def test_thin_low_end_lifts_only_a_bass_layer(self):
         # before: with no bass layer the pad was lifted 2.5 dB, which added mids and measured thinner still
@@ -1160,6 +1240,47 @@ class Bridge(Isolated):
                 }, 2200);
             }, 500);""")
         self.assertEqual(out["prev"], [None, {"metrics": {"a": 1}, "moved": ["a"]}])
+
+    def test_after_moving_faders_the_next_pass_reads_them_again(self):
+        # review #8: the set was read once per ratchet, so pass 2 on sent pass 1's levels: the critic could not see a
+        # track already at its 3 dB limit, asked for moves Live refused, and then blamed the user's tracks
+        out = self.run_node("""
+            const replies = [
+                { ok: true, verdict: "refine", moves: [{ track_index: 0, delta_db: -1.0 }], findings: [], progress: null },
+                { ok: true, verdict: "review", moves: [], findings: ["x"], progress: null },
+            ];
+            let n = 0;
+            const http = require("http");
+            http.request = (opts, cb) => {
+                const EE = require("events");
+                const req = new EE();
+                req.write = () => {};
+                req.destroy = () => {};
+                req.end = () => setImmediate(() => {
+                    const reply = opts.path === "/critic/ratchet" ? replies[n++] : { ok: true };
+                    const res = new EE(); res.statusCode = 200; cb(res);
+                    res.emit("data", Buffer.from(JSON.stringify(reply))); res.emit("end");
+                });
+                return req;
+            };
+            handlers.action_ratchet();
+            setTimeout(() => {
+                handlers.lom_reply("capture_done", "{}");
+                setTimeout(() => done({ lom: outs.filter((o) => o[0] === "lom").map((o) => o[1]) }), 900);
+            }, 500);""")
+        lom = out["lom"]
+        self.assertIn("apply_mix_moves", lom)
+        self.assertIn("inspect_set", lom[lom.index("apply_mix_moves") + 1:], lom)
+
+    def test_a_ratchet_click_during_a_capture_changes_nothing(self):
+        out = self.run_node("""
+            b.state.capturing = true;
+            b.state.ratchet_remaining = 2;
+            b.state.last_critic_progress = { metrics: { a: 1 }, moved: ["a"] };
+            handlers.action_ratchet();
+            setTimeout(() => done({ left: b.state.ratchet_remaining, prev: b.state.last_critic_progress }), 400);""")
+        self.assertEqual(out["left"], 2)
+        self.assertEqual(out["prev"], {"metrics": {"a": 1}, "moved": ["a"]})
 
     def test_master_captures_first_and_refuses_without_a_fresh_capture(self):
         out = self.run_node("""
