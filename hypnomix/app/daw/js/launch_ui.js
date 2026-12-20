@@ -124,7 +124,9 @@
       '.sg-scene-nav { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; }',
       '.sg-scene-nav button { background: rgba(255,255,255,0.06); color: inherit; border: 1px solid var(--line, #2e3440); border-radius: 3px; min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; padding: 0; font-size: 11px; line-height: 1; cursor: pointer; }',
       '.sg-scene-nav button:hover { background: rgba(255,255,255,0.14); }',
-      '.scene-fa-btn { margin-left: auto; background: transparent; border: 1px solid transparent; color: inherit; opacity: 0.6; font-size: 10px; padding: 0 3px; border-radius: 3px; cursor: pointer; line-height: 14px; }',
+      /* min-width: the button is as wide as its arrow, and the arrow comes from whichever font has it: about 17 px on a Mac,
+         13.7 px in Chrome on Windows, under the 16 px a click target needs (tests/test_daw_hit_targets_browser.py) */
+      '.scene-fa-btn { margin-left: auto; background: transparent; border: 1px solid transparent; color: inherit; opacity: 0.6; font-size: 10px; padding: 0 3px; border-radius: 3px; cursor: pointer; line-height: 14px; min-width: 16px; text-align: center; }',
       '.scene-fa-btn:hover, #viewSession .scene.has-follow .scene-fa-btn { opacity: 1; border-color: rgba(255,255,255,0.2); color: var(--acc, #e0895d); }',
       '.hx-scene-fa-pop { position: fixed; z-index: 980; width: 260px; background: var(--panel, #191c22); color: var(--text, #e8ecf2); border: 1px solid var(--line, #2e3440); border-radius: 8px; box-shadow: 0 12px 28px rgba(0,0,0,0.55); padding: 10px 12px; font: 12px/1.35 system-ui, -apple-system, sans-serif; }',
       '.hx-scene-fa-pop h4 { margin: 0 0 8px; font-size: 12px; display: flex; justify-content: space-between; align-items: center; }',
