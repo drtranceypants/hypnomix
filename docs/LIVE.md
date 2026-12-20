@@ -174,7 +174,9 @@ Four additional Max for Live Audio Effects integrate HypnoMix directly into Able
 - **No Python?** The device tries its own Python, then `python3` on your PATH, and shows "Bridge: Offline - Python not found" instead of crashing Max.
 - **Safety**: HypnoRemix's helper only answers requests from this Mac (the device itself). Web pages can't send it commands, and it only opens audio files (WAV, AIFF, FLAC, MP3, M4A, OGG) up to 15 minutes long. Running it for another computer (`--allow-remote`) needs a shared password in `HYPNOREMIX_TOKEN`. When it copies a 64-pad kit into your kits folder, the old pads are replaced only after every new pad has been copied.
 - **Old device name**: installing or updating HypnoRemix moves a leftover `HypnoMix Remixer` folder (if it holds only HypnoMix's own files) into `~/.hypnomix/backups/`, so you do not see two devices.
-- The fader mapping (0 dB = 0.85, about 0.025 per dB from -18 dB up to +6 dB) has not yet been checked in a real Live set.
+- **Track volumes** follow Live's own fader curve, read back from a real track in Live 12 (2026-12-19): 0 dB is 0.85 and about 0.025 per dB from -18 dB up to +6 dB, and below -18 dB the same curve Live uses (for example 0.25 is -28.8 dB).
+- **HypnoMix app closed?** The device checks for it every 4.5 seconds and picks it up again within that time once it opens.
+- Loaded in Live 12 on 2026-12-19: the device, its track reading and its fader curve. Its Python helper starts through Node for Max, so if Max's console says "Node for Max process manager quit", quit and reopen Live; that check is still to do.
 
 ## Limits (to verify on your machine)
 

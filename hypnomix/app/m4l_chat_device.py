@@ -251,7 +251,10 @@ function tick() {
     if (dead || IS_WIN) return;
     st.tickCount++;
     if (!connected()) st.wasConnected = false;
-    if (!(st.busy && now() - st.busyAt < 3000)) {
+    // the app is closed: ask every 5th tick (4.5 s) instead of every 0.9 s, so Max's log is not one refused
+    // connection after another; once it answers, every tick again
+    var due = connected() || st.tickCount % 5 === 1;
+    if (due && !(st.busy && now() - st.busyAt < 3000)) {
         st.busy = true;
         st.busyAt = now();
         request("GET", "/api/m4l/poll?since=" + st.seq, null, function (d) {

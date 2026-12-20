@@ -750,6 +750,30 @@ class LiveScript(Isolated):
         for v, want_db in self.LIVE_READINGS:
             self.assertAlmostEqual(MCU._slider_to_db(v), want_db, delta=0.06, msg=f"chat fallback, fader {v}")
 
+    def test_group_tracks_are_not_asked_for_arrangement_clips_and_a_closed_app_is_polled_slowly(self):
+        # Found in Live 12 (2026-12-19): asking a group track for arrangement_clips logged "Main, Group and Return
+        # Tracks have no arrangement clips" every sync, and with the app closed the device asked port 8791 every 0.9 s.
+        out = self.run_js(
+            "var asked = [], Orig = LiveAPI;"
+            "LiveAPI = function (p) { var o = new Orig(p), g = o.get;"
+            "  o.get = function (k) { if (k == 'arrangement_clips') asked.push(p); return g.call(o, k); }; return o; };"
+            "collectAudioClips('live_set tracks 0', 'Vocals'); collectAudioClips('live_set tracks 2', 'Drums');"
+            "LiveAPI = Orig;"
+            "var opened = 0;"
+            "XMLHttpRequest = function () { this.open = function () { opened++; }; this.setRequestHeader = function () {};"
+            "  this.send = function () {}; };"
+            "var closed = []; for (var i = 0; i < 12; i++) { st.busy = false; tick(); closed.push(opened); }"
+            "var before = opened; for (var j = 0; j < 4; j++) { st.busy = false; st.lastOk = now(); tick(); }"
+            "print(JSON.stringify({asked: asked, closed: closed, open: opened - before}));")
+        self.assertEqual(out["asked"], ["live_set tracks 2"])
+        self.assertEqual(out["closed"], [1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3])      # every 5th tick while closed
+        self.assertEqual(out["open"], 4)                                            # every tick once it answers
+        from hypnomix.app import m4l_arranger_device, m4l_chat_device
+        for mod in (m4l_arranger_device, m4l_chat_device):
+            src = Path(mod.__file__).read_text(encoding="utf-8")
+            self.assertIn("var due = connected() || st.tickCount % 5 === 1;", src, mod.__name__)
+        self.assertIn('if (readBool(trk, "is_foldable")) return clips;', Path(m4l_arranger_device.__file__).read_text(encoding="utf-8"))
+
     def test_restore_goes_back_to_the_first_snapshot_and_follows_track_ids(self):
         out = self.run_js(
             "snapshot_mix();"                                           # the original mix

@@ -302,6 +302,8 @@ function collectAudioClips(trackPath, trackName) {
     var clips = [];
     try {
         var trk = new LiveAPI(trackPath);
+        // a group track has no arrangement clips, and asking logs an error in Max's console on every sync
+        if (readBool(trk, "is_foldable")) return clips;
         var arrIds = trk.get("arrangement_clips");
         if (arrIds && arrIds.length >= 2) {
             for (var i = 0; i + 1 < arrIds.length && clips.length < 24; i += 2) {
@@ -568,7 +570,10 @@ function tick() {
     if (dead || IS_WIN) return;
     st.tickCount++;
     if (!connected()) st.wasConnected = false;
-    if (!(st.busy && now() - st.busyAt < 3000)) {
+    // the app is closed: ask every 5th tick (4.5 s) instead of every 0.9 s, so Max's log is not one refused
+    // connection after another; once it answers, every tick again
+    var due = connected() || st.tickCount % 5 === 1;
+    if (due && !(st.busy && now() - st.busyAt < 3000)) {
         st.busy = true;
         st.busyAt = now();
         request("GET", "/api/m4l/poll?role=arranger&since=" + st.seq, null, function (d) {
