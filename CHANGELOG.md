@@ -25,6 +25,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - **HypnoRemix Live device:** it reads the faders again after every move, ignores a second click while a capture runs, and its note says "turned up" when tracks were lifted.
 - **A damaged Assistant memory file is kept, not overwritten:** it's moved aside as `memory.corrupt-<date>.json` and a fresh one starts; a file saved with a byte-order mark now reads.
 - **Forgetting is safer:** forgetting by part of a note needs at least 3 letters, so "forget a" no longer wipes every note with an "a"; notes saved without an id keep a stable one and can be forgotten.
+- **HypnoDAW's side column can't stay hidden after a startup error:** the first-paint stand-in that hides it while the Assistant docks is now lifted 2 seconds after the page loads even if an app script failed first.
 - **The Assistant reads your session's real name** and shows playing or stopped (not a raw value); a slow engine read keeps the name it had, so the cached system prompt stays the same.
 - **Long global notes no longer hide the open project's notes** or the suggestions waiting for your OK.
 - **Long project notes no longer hide the suggestions waiting for your OK:** the open project's notes now share the Assistant's memory space too, newest first, so a suggestion and its id always reach the Assistant.

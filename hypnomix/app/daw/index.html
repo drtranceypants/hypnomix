@@ -208,7 +208,14 @@
         var app = document.getElementById('app');
         if (!app) return false;
         app.classList.add('browser-min', 'bottom-min');
-        if (dock) app.classList.add('as-dock-pending');      /* js/layout_mode.js lifts it once the Assistant has docked */
+        if (dock) {
+          app.classList.add('as-dock-pending');              /* js/layout_mode.js lifts it once the Assistant has docked */
+          /* fail-safe: if a script error stops layout_mode.js before it lifts the class, the side column would stay
+             hidden for good, so it is lifted 2 s after the page has loaded (a no-op on the normal path) */
+          window.addEventListener('load', function () {
+            setTimeout(function () { app.classList.remove('as-dock-pending'); }, 2000);
+          });
+        }
         return true;
       };
       if (tag() || typeof MutationObserver !== 'function') return;
