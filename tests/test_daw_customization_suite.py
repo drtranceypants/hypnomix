@@ -359,15 +359,17 @@ console.log(JSON.stringify({ flTopId, ranFl, switchedEmu, trackTopId, ranTrack, 
             skip_or_fail("Playwright is not installed")
         import functools
         import http.server
-        import socketserver
         import threading
 
         class _Quiet(http.server.SimpleHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"   # keep connections open: the page loads dozens of files
+
             def log_message(self, *args) -> None:
                 pass
 
-        socketserver.TCPServer.allow_reuse_address = True
-        httpd = socketserver.TCPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(JS_DIR.parent)))
+        # threaded: Chromium opens spare connections, and with a one-at-a-time server some of the page's scripts
+        # did not load on GitHub's Windows runner (HX.layoutMode, HX.setView or HX.emulator never appeared)
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(JS_DIR.parent)))
         port = httpd.server_address[1]
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
@@ -379,7 +381,7 @@ console.log(JSON.stringify({ flTopId, ranFl, switchedEmu, trackTopId, ranTrack, 
                 page = browser.new_page(viewport={"width": 1440, "height": 900})
                 page.goto(f"http://127.0.0.1:{port}/index.html", wait_until="domcontentloaded", timeout=30000)
                 page.wait_for_function(
-                    # HX.layoutMode too: on a slow Windows runner it arrived after the session (TypeError reading 'set')
+                    # HX.layoutMode too: layout_mode.js is one of the page's last scripts, after the ones that load the session
                     "() => window.HX && HX.commandPalette && HX.openSongKeyPopover && HX.layoutMode && HX.S && HX.S.session && HX.S.session.tracks.length > 0",
                     timeout=20000,
                 )
@@ -448,6 +450,7 @@ console.log(JSON.stringify({ flTopId, ranFl, switchedEmu, trackTopId, ranTrack, 
                 browser.close()
         finally:
             httpd.shutdown()
+            httpd.server_close()
 
 
 if __name__ == "__main__":

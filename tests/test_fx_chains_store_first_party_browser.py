@@ -5,7 +5,6 @@ from __future__ import annotations
 import functools
 import http.server
 import json
-import socketserver
 import threading
 import unittest
 from pathlib import Path
@@ -54,9 +53,13 @@ class FxChainsAndFirstPartyBrowser(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         class _Quiet(http.server.SimpleHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"   # keep connections open: the page loads dozens of files
+
             def log_message(self, *a):
                 pass
-        cls.httpd = socketserver.TCPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(DAW_DIR)))
+        # threaded: Chromium opens spare connections, and with a one-at-a-time server some of the page's scripts
+        # did not load on GitHub's Windows runner (HX.layoutMode, HX.setView or HX.emulator never appeared)
+        cls.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(DAW_DIR)))
         cls.port = cls.httpd.server_address[1]
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
         SHOTS.mkdir(parents=True, exist_ok=True)
