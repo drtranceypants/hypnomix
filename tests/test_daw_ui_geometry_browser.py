@@ -938,6 +938,45 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 browser.close()
         self.assertEqual(bad, [], "menu text below WCAG AA:\n" + "\n".join(bad[:30]))
 
+    def test_first_load_does_not_jump_as_the_simple_layout_settles(self) -> None:
+        """A new user's first look: the page painted with the Library, the Devices panel and the Assistant at the side, then
+        Simple layout folded them about a second later and everything jumped (a cumulative layout shift of 0.5). Now the
+        layout is set before the first paint (shift under 0.05), and an Assistant kept at the side still ends up there."""
+        from playwright.sync_api import sync_playwright
+
+        hook = """(() => { window.__ls = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__ls += e.value; })
+            .observe({ type: 'layout-shift', buffered: true }); } catch (e) {}
+            try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {} })()"""
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                for (w, h), prefs in (((1440, 900), {}), ((1280, 800), {}), ((1440, 900), {"hx.pref.asBottomDock": "false"})):
+                    page = browser.new_context(viewport={"width": w, "height": h}).new_page()
+                    page.add_init_script(hook)
+                    if prefs:
+                        page.add_init_script("(p) => { for (const k in p) localStorage.setItem(k, p[k]); }".replace("(p) =>", "((p) =>") + ")(" + json.dumps(prefs) + ")")
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && HX.emulator", timeout=15000)
+                    page.wait_for_timeout(2000)
+                    cls = page.evaluate("() => window.__ls")
+                    end = page.evaluate("""() => { const a = document.getElementById('app'), sc = document.querySelector('.sidecol');
+                        return { pending: a.classList.contains('as-dock-pending'), docked: a.classList.contains('as-bottom-dock'),
+                                 side: sc ? sc.getBoundingClientRect().width : 0 }; }""")
+                    self.assertFalse(end["pending"], "the first-paint stand-in should be gone once the page has settled")
+                    if prefs:
+                        self.assertFalse(end["docked"])
+                        self.assertGreater(end["side"], 100, "an Assistant kept at the side should still be there")
+                    else:
+                        self.assertLess(cls, 0.05, f"{w}x{h}: the first load shifted the layout by {cls:.3f}")
+                        self.assertTrue(end["docked"])
+                        self.assertEqual(end["side"], 0)
+                    page.context.close()
+            finally:
+                browser.close()
+
     # ------------------------------------------------------------------ 3. no fade-handle clutter at rest
     def test_fade_handles_hidden_at_rest_and_shown_on_hover(self) -> None:
         """Fade handles are painted (6x6 squares, 5x5 outline) on the arrangement canvas only for the selected or hovered clip."""

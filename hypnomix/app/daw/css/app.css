@@ -1107,6 +1107,14 @@ button { cursor: default; }
     "status status";
 }
 .app.as-bottom-dock.browser-min .sidecol { display: none; }
+/* first paint in Simple layout, until the Assistant docks at the bottom (index.html sets as-dock-pending when that is
+   where it will go): the side column is already gone, so the song area does not jump 280 px left a moment later */
+.app.as-dock-pending.browser-min.bottom-min:not(.as-bottom-dock):not(.dock-min) {
+  --browser-w: 0px;
+  grid-template-columns: 0px minmax(0, 1fr) !important;
+  grid-template-areas: "appbar appbar" "top top" "main main" "main main" "status status" !important;
+}
+.app.as-dock-pending.browser-min.bottom-min:not(.as-bottom-dock):not(.dock-min) .sidecol { display: none; }
 .app.as-bottom-dock.bottom-min.dock-min,
 .app.as-bottom-dock[data-view="review"].dock-min {
   grid-template-areas:
