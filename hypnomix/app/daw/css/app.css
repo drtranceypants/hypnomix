@@ -801,12 +801,14 @@
 :root[data-theme="paper"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill),
 :root[data-theme="rainbow"] #app .topbar .top-lib-btn.on,
 :root[data-theme="rainbow"] #panelToggles .ptog[aria-pressed="true"]:not(.ai-pill):not(.gen-pill) {
+  color: var(--tx0);   /* Safari 15 fallback */
   color: color-mix(in srgb, var(--acc) 40%, var(--tx0));
 }
 :root[data-theme="slate"] #btnFollow.on,
 :root[data-theme="slate"] #btnLoop.on,
 :root[data-theme="forest"] #btnFollow.on,
 :root[data-theme="forest"] #btnLoop.on {
+  color: var(--tx0) !important;   /* Safari 15 fallback */
   color: color-mix(in srgb, var(--acc) 40%, var(--tx0)) !important;
 }
 
