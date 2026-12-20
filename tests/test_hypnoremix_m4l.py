@@ -406,7 +406,7 @@ class MasterVerified(Isolated):
         res = srv.master_and_export({}, str(self.cap), {"export_mp3": True, "style": "Verify Song"})
         self.assertTrue(res["ok"], res)
         self.assertIsNotNone(res["mp3_path"])
-        self.assertIsInstance(res["mp3_true_peak_dbtp"], float)
+        self.assertIsInstance(res["mp3_true_peak_dbtp"], float, res.get("mp3_true_peak_error"))
 
     def test_a_decoded_mp3_over_0_dbtp_adds_a_plain_note(self):
         with mock.patch.object(srv, "_decoded_true_peak", return_value=0.4), \

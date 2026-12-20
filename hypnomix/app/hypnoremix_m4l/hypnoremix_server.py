@@ -1329,18 +1329,39 @@ def _encode_mp3(src_wav: Path, dst_mp3: Path) -> None:
     )
 
 
-def _decoded_true_peak(audio_path: Path, tmp_dir: Path) -> float | None:
-    """True peak of a finished file after it is decoded again (what a player hears), or None when ffmpeg cannot decode it."""
+def _decoded_true_peak(audio_path: Path, tmp_dir: Path, errors: list[str] | None = None) -> float | None:
+    """True peak of a finished file after it is decoded again (what a player hears), or None when it cannot be decoded.
+
+    The file is read by soundfile first (its libsndfile decodes MP3 on every platform, with no extra program), and by
+    ffmpeg only when that fails. When both fail, the reasons go into `errors` (if given) so a None says why."""
+    try:
+        y, sr = sf.read(str(audio_path), dtype="float64", always_2d=True)
+        tp = _true_peak_dbtp(dsp.as_stereo(y), sr)
+        if tp is not None:
+            return round(tp, 2)
+        if errors is not None:
+            errors.append("soundfile: no true peak from the decoded audio")
+    except Exception as exc:
+        if errors is not None:
+            errors.append(f"soundfile: {str(exc)[:120]}")
     if not shutil.which("ffmpeg"):
+        if errors is not None:
+            errors.append("ffmpeg not found")
         return None
     dec = tmp_dir / "decoded_check.wav"
     try:
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(audio_path), "-c:a", "pcm_f32le", str(dec)],
-                       check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+                       check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
         y, sr = sf.read(str(dec), dtype="float64", always_2d=True)
         tp = _true_peak_dbtp(dsp.as_stereo(y), sr)
+        if tp is None and errors is not None:
+            errors.append("ffmpeg: no true peak from the decoded audio")
         return None if tp is None else round(tp, 2)
-    except Exception:
+    except Exception as exc:
+        if errors is not None:
+            detail = getattr(exc, "stderr", None)
+            detail = detail.decode("utf-8", "replace").strip() if isinstance(detail, bytes) else ""
+            errors.append(f"ffmpeg: {(detail or str(exc))[:160]}")
         return None
     finally:
         try:
@@ -1450,7 +1471,8 @@ def master_and_export(set_info: dict[str, Any], capture_wav: str, config: dict[s
             }
         except Exception as exc:
             gate_error = f"Release Gate check could not run: {str(exc)[:120]}"
-        mp3_tp = _decoded_true_peak(work_mp3, tmp_dir) if work_mp3 else None
+        mp3_tp_errors: list[str] = []
+        mp3_tp = _decoded_true_peak(work_mp3, tmp_dir, mp3_tp_errors) if work_mp3 else None
         mp3_note = None
         if mp3_tp is not None and mp3_tp > -0.1:
             mp3_note = (f"The MP3 overshoots 0 dBTP after decoding ({mp3_tp:.1f} dBTP); "
@@ -1485,6 +1507,7 @@ def master_and_export(set_info: dict[str, Any], capture_wav: str, config: dict[s
         "mp3_bitrate_kbps": 320 if out_mp3 else None,
         "mp3_error": mp3_error,
         "mp3_true_peak_dbtp": mp3_tp,
+        "mp3_true_peak_error": ("; ".join(mp3_tp_errors) or None) if mp3_tp is None else None,
         "release_gate": gate_result,
         **({"release_gate_error": gate_error} if gate_error else {}),
     }

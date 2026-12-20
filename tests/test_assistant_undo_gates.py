@@ -237,7 +237,10 @@ class CliArgvTests(unittest.TestCase):
                          ["/b/claude", "-p", "--tools", "", "--strict-mcp-config", "--", "hi"])
         self.assertEqual(CP.build_argv("gemini", "/b/gemini", "-hi", "sys"), ["/b/gemini", "--prompt=sys\n\n-hi"])
         self.assertEqual(CP.build_argv("codex", "/b/codex", "-hi", "sys"),
-                         ["/b/codex", "exec", "--skip-git-repo-check", "--", "sys\n\n-hi"])
+                         ["/b/codex", "exec", "--skip-git-repo-check",
+                          "-c", f"developer_instructions={CP._CODEX_TOOL_INSTRUCTIONS}", "--", "sys\n\n-hi"])
+        self.assertEqual(CP.build_argv("codex", "/b/codex", "-hi", ""),
+                         ["/b/codex", "exec", "--skip-git-repo-check", "--", "-hi"])
 
     def test_stdin_invocation(self):
         from hypnomix.app import cli_provider as CP

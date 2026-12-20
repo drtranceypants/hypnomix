@@ -1086,7 +1086,7 @@
     if (tab === 'memory') {
       const wrap = h('div.as-mem', { style: { padding: '8px', display: 'flex', flexDirection: 'column', gap: '8px' } });
       wrap.append(h('div.msg.sys', null, 'Your AI remembers tastes, mixing preferences, and project notes locally across all sessions and projects.'));
-      const addInput = h('input', { type: 'text', placeholder: 'Add a taste or preference (e.g. Warm analog low end, subtle vocal tuning)…', style: { flex: '1', minWidth: '0', padding: '5px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg2)', color: 'var(--fg)', fontSize: '12px' } });
+      const addInput = h('input', { type: 'text', placeholder: 'Add a taste or preference (e.g. Warm analog low end, subtle vocal tuning)…', style: { flex: '1', minWidth: '0', padding: '5px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg2)', color: 'var(--tx0, #f2eee6)', fontSize: '12px' } });
       const addBtn = h('button.btn.sm.pri', {
         type: 'button',
         onclick: async () => {
