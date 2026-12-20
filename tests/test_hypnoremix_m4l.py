@@ -734,6 +734,54 @@ class CriticTechnique(Critic):
         self.assertNotIn("by ear", srv.gate_pass_text(10, True))
 
 
+class CriticSection(Isolated):
+    """A critic capture is a 20 s section: its first and last moments are not the song's intro and ending."""
+    def setUp(self):
+        super().setUp()
+        self.cap = write_tone(self.tmp / "cap.wav", 3.0, 0.2)
+
+    def gate(self):
+        def g(*_a, **_k):
+            checks = {"intro_outro_envelope": {"id": 10, "ok": False, "metrics": {}, "reasons": ["Abrupt hard-chopped ending"]},
+                      "clicks_clipping_and_true_peak": {"id": 3, "ok": True, "metrics": {}}}
+            return {"ok": False, "status": "FAIL", "failed_checks": ["intro_outro_envelope"],
+                    "failures": ["[#10 intro_outro_envelope] Abrupt hard-chopped ending: final 100 ms RMS is -12.03 dBFS"],
+                    "checks_by_name": checks, "checks_run": ["clicks_clipping_and_true_peak", "intro_outro_envelope"],
+                    "full_gate": True,
+                    "listen": [{"check": "silence_and_automation_mutes", "id": 2, "time_s": 0.0,
+                                "note": "The song starts with 6.0 seconds of near-silence; trim it unless the quiet start is intended."},
+                               {"check": "sudden_volume_jumps", "id": 5, "time_s": 8.0, "note": "The level jumps up by 9 dB at 0:08."}],
+                    "metrics": {"integrated_lufs": -12.0, "sample_peak_dbfs": -3.0, "true_peak_dbtp": -3.0, "crest_factor_db": 10.0}}
+        return g
+
+    def run_critic(self, **cfg):
+        with mock.patch.object(srv, "evaluate_audio_release_gate", self.gate()):
+            return srv.evaluate_and_recommend_mix({"tracks": []}, str(self.cap), cfg)
+
+    def test_section_skips_the_ending_check_and_edge_silence_notes(self):
+        r = self.run_critic()
+        self.assertEqual(r["verdict"], "pass")
+        self.assertFalse(any("Abrupt" in f for f in r["findings"]))
+        self.assertFalse(any("starts with" in f for f in r["findings"]))
+        self.assertTrue(any("0:08" in f for f in r["findings"]), "mid-section listen notes stay")
+        self.assertEqual(r["findings"][0].split(" \u2014")[0],
+                         "All 1 checks for this section passed; Master checks the song's start and end")
+
+    def test_full_song_capture_keeps_the_ending_check(self):
+        r = self.run_critic(full_song=True)
+        self.assertNotEqual(r["verdict"], "pass")
+        self.assertTrue(any("Abrupt" in f for f in r["findings"]))
+
+    def test_gate_as_section_leaves_the_original_alone(self):
+        g = self.gate()()
+        s = srv.gate_as_section(g)
+        self.assertTrue(s["ok"])
+        self.assertEqual(s["status"], "PASS")
+        self.assertTrue(s["checks_by_name"]["intro_outro_envelope"]["skipped"])
+        self.assertFalse(g["checks_by_name"]["intro_outro_envelope"]["ok"])
+        self.assertEqual(g["failed_checks"], ["intro_outro_envelope"])
+
+
 class TuneDefaults(Isolated):
     def test_defaults_and_clamps(self):
         t = srv._tune_settings({}, {})

@@ -969,10 +969,44 @@ def select_vocal_tracks(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def gate_pass_text(n_checks: int, full_gate: bool, n_spots: int = 0) -> str:
+SECTION_SKIPPED_CHECKS = ("intro_outro_envelope",)
+SECTION_NOTE = "Not judged on a short section: the master export checks how the whole song starts and ends."
+
+
+def gate_as_section(gate: dict[str, Any]) -> dict[str, Any]:
+    """A critic capture is a short section (about 20 s), so its first and last moments are not the song's intro and
+    ending: the ending check is skipped and the edge-silence notes are dropped. The master export runs the whole gate."""
+    g = dict(gate)
+    cbn = dict(g.get("checks_by_name") or {})
+    skip_ids: set[Any] = set()
+    for name in SECTION_SKIPPED_CHECKS:
+        c = cbn.get(name)
+        if c:
+            skip_ids.add(c.get("id"))
+            cbn[name] = dict(c, ok=True, skipped=True, advisory=True, reasons=[], listen=[], note=SECTION_NOTE)
+    g["checks_by_name"] = cbn
+    if isinstance(g.get("checks"), list):
+        g["checks"] = [cbn.get(c.get("name"), c) if isinstance(c, dict) else c for c in g["checks"]]
+    skip = set(SECTION_SKIPPED_CHECKS) | {i for i in skip_ids if i is not None}
+    g["failed_checks"] = [n for n in (g.get("failed_checks") or []) if n not in skip]
+    g["failures"] = [f for f in (g.get("failures") or []) if not any(n in str(f) for n in SECTION_SKIPPED_CHECKS)]
+    g["listen"] = [x for x in (g.get("listen") or []) if isinstance(x, dict)
+                   and x.get("check") not in skip and x.get("id") not in skip
+                   and not str(x.get("note") or "").startswith(("The song starts with", "The song ends with"))]
+    if not g["failed_checks"]:
+        g["ok"] = True
+        if str(g.get("status", "")).upper() == "FAIL":
+            g["status"] = "PASS"
+    g["checks_run"] = [n for n in (g.get("checks_run") or cbn) if n not in skip]
+    g["section"] = True
+    return g
+
+
+def gate_pass_text(n_checks: int, full_gate: bool, n_spots: int = 0, section: bool = False) -> str:
     """Says exactly which checks ran: never claims the full Release Gate when only the basic ones are installed."""
     if full_gate:
-        text = f"All {n_checks} Release Gate checks passed"
+        text = (f"All {n_checks} checks for this section passed; Master checks the song's start and end" if section
+                else f"All {n_checks} Release Gate checks passed")
         if n_spots:
             text += f" \u2014 {n_spots} spot{'s' if n_spots != 1 else ''} to check by ear"
         return text
@@ -1007,7 +1041,7 @@ def evaluate_and_recommend_mix(
 
     _check_audio_duration(cap)
     try:
-        y_cap, _sr_cap = sf.read(str(cap), dtype="float64", always_2d=True)
+        y_cap, _sr_cap = sf.read(str(cap), dtype="float32", always_2d=True)
     except Exception:
         y_cap = None
     if y_cap is not None and _rms_dbfs(y_cap) < SILENT_DBFS:
@@ -1029,6 +1063,8 @@ def evaluate_and_recommend_mix(
         backing_stem_path=back_stem if (back_stem and Path(back_stem).exists()) else None,
         profile=gate_profile,
     )
+    if not (data.get("full_song") or config.get("full_song")):
+        gate = gate_as_section(gate)
 
     tracks = set_info.get("tracks") or []
     remix_tracks = [tr for tr in tracks if tr.get("is_remix")]
@@ -1194,7 +1230,7 @@ def evaluate_and_recommend_mix(
     checks_run = list(gate.get("checks_run") or checks_by_name)
     full_gate = bool(gate.get("full_gate", FULL_RELEASE_GATE))
     if not failed_checks:
-        findings.insert(0, gate_pass_text(len(checks_run), full_gate, len(listen)))
+        findings.insert(0, gate_pass_text(len(checks_run), full_gate, len(listen), section=bool(gate.get("section"))))
 
     # refine: there are moves to try; pass: nothing left to fix; review: what is left needs your hands or ears
     # (a fader cannot fix it), so the device stops instead of capturing again for nothing
