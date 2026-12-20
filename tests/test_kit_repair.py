@@ -36,7 +36,7 @@ class KitRepairTests(unittest.TestCase):
         self.td = tempfile.TemporaryDirectory()
         self.d = Path(self.td.name)
         (self.d / "externals").mkdir()
-        (self.d / "externals/1-fly-situation-kit-kit.sfz").write_text("<region> sample=x.wav\n")
+        (self.d / "externals/1-fly-situation-kit-kit.sfz").write_text("<region> sample=x.wav\n", encoding="utf-8")
         (self.d / "externals/default-drum-kit.sf2").write_bytes(b"RIFF")
         self.sess = self.d / "T.ardour"
         self.sess.write_text(SESSION, encoding="utf-8")
@@ -45,11 +45,11 @@ class KitRepairTests(unittest.TestCase):
         self.td.cleanup()
 
     def test_dry_run_reports_without_changing(self):
-        before = self.sess.read_text()
+        before = self.sess.read_text(encoding="utf-8")
         fixes = DK.repair_missing_kits(self.sess, apply=False)
         self.assertEqual(fixes, [("1-Fly Situation Kit (10/10 Ableton kit samples)",
                                   "externals/1-fly-situation-kit-kit.sf2", "externals/1-fly-situation-kit-kit.sfz")])
-        self.assertEqual(self.sess.read_text(), before)
+        self.assertEqual(self.sess.read_text(encoding="utf-8"), before)
         self.assertFalse((self.d / "T.ardour.pre-kit-repair.bak").exists())
 
     def test_repair_switches_to_sfizz_and_keeps_working_kits(self):
@@ -62,7 +62,7 @@ class KitRepairTests(unittest.TestCase):
         vals = list(fixed.find("lv2/State"))
         self.assertEqual([(v.get("property"), v.get("value")) for v in vals],
                          [(DK.SFIZZ_PROP_URI, "externals/1-fly-situation-kit-kit.sfz")])
-        ttl = (self.d / "plugins/318/state1/state.ttl").read_text()
+        ttl = (self.d / "plugins/318/state1/state.ttl").read_text(encoding="utf-8")
         self.assertIn(DK.SFIZZ_PROP_URI, ttl)
         self.assertIn("1-fly-situation-kit-kit.sfz", ttl)
         # the Clean Kit's SoundFont is there: left alone
@@ -76,7 +76,7 @@ class KitRepairTests(unittest.TestCase):
 
     def test_unreadable_session_is_ignored(self):
         bad = self.d / "bad.ardour"
-        bad.write_text("<Session")
+        bad.write_text("<Session", encoding="utf-8")
         self.assertEqual(DK.repair_missing_kits(bad), [])
         self.assertEqual(DK.repair_missing_kits(self.d / "nope.ardour"), [])
 

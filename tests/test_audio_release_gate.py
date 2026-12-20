@@ -537,7 +537,7 @@ class TestAudioReleaseGate(unittest.TestCase):
             [sys.executable, "-m", "hypnomix.ears.release_gate", str(self.clean_mix_path), "--profile", "master"],
             cwd=str(Path(__file__).resolve().parents[1]),
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8",
             check=False,
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
@@ -625,7 +625,7 @@ class TestAudioReleaseGate(unittest.TestCase):
         self.assertIn(2, rep_intro_ref["failed_checks"])
         human = subprocess.run(
             [sys.executable, "-m", "hypnomix.ears.release_gate", str(intro_path)],
-            cwd=str(Path(__file__).resolve().parents[1]), capture_output=True, text=True, check=False,
+            cwd=str(Path(__file__).resolve().parents[1]), capture_output=True, text=True, encoding="utf-8", check=False,
         )
         self.assertEqual(human.returncode, 0, msg=human.stdout + human.stderr)
         self.assertIn("[LISTEN] #02", human.stdout)
