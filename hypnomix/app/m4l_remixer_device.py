@@ -262,20 +262,34 @@ function connected() {
     return st.lastOk > 0 && (now() - st.lastOk < 3500);
 }
 
-// Live's mixer volume: linear 0.025 per dB from -18 dB (0.40) to +6 dB (1.0), 0 dB = 0.85; below -18 dB it falls away smoothly.
-// NOT YET CHECKED IN A REAL LIVE SET.
+// Live's track fader, read back from Live 12 itself (2026-12-19, every value below shown as Live displays it):
+// linear 0.025 per dB from -18 dB (0.40) to +6 dB (1.0), 0 dB = 0.85; from 0.40 down to 0.03 (-60.9 dB) it follows
+// dB = -200 v^2 + 202 v - 66.8 to Live's 0.1 dB display (0.30 = -24.2, 0.15 = -41.0, 0.10 = -48.6, 0.05 = -57.2);
+// below that, straight lines through Live's own readings (0.02 = -63.37, 0.01 = -66.4) to -70 dB at 0.
+var LIVE_LOW = [[0.0, -70.0], [0.01, -66.4], [0.02, -63.373], [0.03, -60.92]];
+
 function dbToLiveGain(db) {
     if (db <= -70.0) return 0.0;
     if (db >= 6.0) return 1.0;
     if (db >= -18.0) return 0.85 + db * 0.025;
-    return 0.40 * Math.pow(10.0, (db + 18.0) / 40.0);
+    if (db >= -60.92) return (202.0 - Math.sqrt(202.0 * 202.0 - 800.0 * (66.8 + db))) / 400.0;
+    for (var i = 1; i < LIVE_LOW.length; i++) {
+        var a = LIVE_LOW[i - 1], b = LIVE_LOW[i];
+        if (db <= b[1]) return a[0] + (b[0] - a[0]) * (db - a[1]) / (b[1] - a[1]);
+    }
+    return 0.03;
 }
 
 function liveGainToDb(val) {
-    if (val <= 0.0001) return -70.0;
+    if (val <= 0.0) return -70.0;
     if (val >= 1.0) return 6.0;
     if (val >= 0.40) return (val - 0.85) / 0.025;
-    return Math.max(-70.0, -18.0 + 40.0 * Math.log(val / 0.40) / Math.LN10);
+    if (val >= 0.03) return -200.0 * val * val + 202.0 * val - 66.8;
+    for (var i = 1; i < LIVE_LOW.length; i++) {
+        var a = LIVE_LOW[i - 1], b = LIVE_LOW[i];
+        if (val <= b[0]) return a[1] + (b[1] - a[1]) * (val - a[0]) / (b[0] - a[0]);
+    }
+    return -60.92;
 }
 
 function nameOf(api) {

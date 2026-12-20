@@ -733,6 +733,23 @@ class LiveScript(Isolated):
         for got, want in zip(out["back"], (0.0, -3.0, 6.0, -18.0, -30.0)):
             self.assertAlmostEqual(got, want, places=4)
 
+    # Read back from Live 12 on 2026-12-19: (fader value, Live's own display in dB) on a real track.
+    LIVE_READINGS = ((1.0, 6.0), (0.85, 0.0), (0.775, -2.998), (0.45, -16.0), (0.40, -18.0), (0.375, -19.176),
+                     (0.35, -20.6), (0.30, -24.2), (0.25, -28.8), (0.20, -34.4), (0.15, -41.0), (0.10, -48.6),
+                     (0.07, -53.64), (0.05, -57.2), (0.03, -60.92), (0.02, -63.373), (0.01, -66.4))
+
+    def test_fader_mapping_matches_lives_own_display(self):
+        vals = [v for v, _ in self.LIVE_READINGS]
+        dbs = [d for _, d in self.LIVE_READINGS]
+        out = self.run_js("var V = %s, D = %s;"
+                          "print(JSON.stringify({db: V.map(liveGainToDb), v: D.map(dbToLiveGain)}));" % (json.dumps(vals), json.dumps(dbs)))
+        for (v, want_db), got_db, got_v in zip(self.LIVE_READINGS, out["db"], out["v"]):
+            self.assertAlmostEqual(got_db, want_db, delta=0.06, msg=f"fader {v}")      # Live shows 0.1 dB steps
+            self.assertAlmostEqual(got_v, v, delta=0.002, msg=f"{want_db} dB")
+        from hypnomix.app import m4l_chat_ui as MCU
+        for v, want_db in self.LIVE_READINGS:
+            self.assertAlmostEqual(MCU._slider_to_db(v), want_db, delta=0.06, msg=f"chat fallback, fader {v}")
+
     def test_restore_goes_back_to_the_first_snapshot_and_follows_track_ids(self):
         out = self.run_js(
             "snapshot_mix();"                                           # the original mix

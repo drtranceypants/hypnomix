@@ -329,15 +329,24 @@ def _find_track(ctx, payload):
 
 
 def _slider_to_db(v):
-    """Approximate Live fader position (0..1) to dB, matching the HypnoRemix daemon's mapping: 0.85 is 0 dB,
-    1.0 is +6 dB, 0.025 per dB down to -18 dB (0.40), steeper below that. Only a fallback for the ask-first gate
-    when the device did not send Live's own volume text."""
+    """Live track fader position (0..1) to dB, as Live 12 displays it (read back from Live, 2026-12-19; the same
+    mapping as the HypnoRemix device): 0.85 is 0 dB, 1.0 is +6 dB, 0.025 per dB down to -18 dB (0.40), then
+    -200 v^2 + 202 v - 66.8 down to 0.03 (-60.9 dB), then Live's own readings to -70 dB at 0. Only a fallback for the
+    ask-first gate when the device did not send Live's own volume text."""
     v = float(v)
     if v <= 0.0:
         return -70.0
+    if v >= 1.0:
+        return 6.0
     if v >= 0.40:
         return (v - 0.85) / 0.025
-    return max(-70.0, -18.0 + 40.0 * math.log10(v / 0.40))
+    if v >= 0.03:
+        return -200.0 * v * v + 202.0 * v - 66.8
+    pts = ((0.0, -70.0), (0.01, -66.4), (0.02, -63.373), (0.03, -60.92))
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        if v <= x1:
+            return y0 + (y1 - y0) * (v - x0) / (x1 - x0)
+    return -60.92
 
 
 def _current_db(track):
