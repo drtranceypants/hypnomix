@@ -2222,17 +2222,25 @@ def assistant_guide(text):
     return "".join(keep).rstrip() + "\n"
 
 
+_LAST_PROJECT = {"engine": None, "name": ""}
+
+
 def _current_project_name():
     """Best-effort name of the currently open DAW session or active song."""
     try:
         from hypnomix.app import daw as DW
-        if getattr(DW, "ENGINE", None) and DW.ENGINE.alive():
+        eng = getattr(DW, "ENGINE", None)
+        if eng and eng.alive():
             info = _engine_read("session_get_info", {}, timeout=MAP_READ_SECONDS)
+            if not isinstance(info, dict):
+                # a read that timed out (a busy engine) keeps the name this engine gave last: an empty name would change
+                # the memory part of the system prompt for one message, and every change re-caches the whole chat
+                return _LAST_PROJECT["name"] if _LAST_PROJECT["engine"] is eng else ""
             # the engine calls it sessionName (name: older builds); reading only "name" gave "" for every real session,
             # so project notes never reached the prompt and past chats were saved without their project
-            nm = (info.get("sessionName") or info.get("name")) if isinstance(info, dict) else ""
-            if nm:
-                return str(nm).strip()[:120]
+            nm = str(info.get("sessionName") or info.get("name") or "").strip()[:120]
+            _LAST_PROJECT.update(engine=eng, name=nm)
+            return nm
     except Exception:
         pass
     return ""

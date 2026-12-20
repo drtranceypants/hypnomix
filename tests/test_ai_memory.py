@@ -407,6 +407,22 @@ class TestAIMemoryBugs(unittest.TestCase):
         AM.remember("Keep the outro long", project="Night Drive", home=self.home)
         self.assertIn("Keep the outro long", CH.dynamic_system_prompt())
 
+    def test_a_slow_engine_read_keeps_the_project_and_the_cached_system_prompt(self):
+        from hypnomix.app import daw as DW
+        self._fake_engine({"sessionName": "Night Drive"}, [])
+        AM.remember("Keep the outro long", project="Night Drive", home=self.home)
+        before = CH.anthropic_system_blocks()
+        real = DW.ENGINE.call
+
+        def slow(method, params, timeout=None):
+            raise RuntimeError("the engine did not answer in time")
+        DW.ENGINE.call = slow
+        try:
+            self.assertEqual(CH._current_project_name(), "Night Drive")
+            self.assertEqual(CH.anthropic_system_blocks(), before)
+        finally:
+            DW.ENGINE.call = real
+
     def test_session_map_shows_the_transport_state_not_the_raw_object(self):
         self._fake_engine({"sessionName": "S", "transport": {"rolling": False, "speed": 0.0, "sample": 123456,
                                                              "state": "stopped"}}, [])
