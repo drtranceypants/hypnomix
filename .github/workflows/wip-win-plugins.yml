@@ -21,6 +21,14 @@ jobs:
       - name: Build the plug-ins (CLAP and VST3)
         shell: pwsh
         run: ./tools/build_native_plugins.ps1 -Strict
+      - name: Diagnostics (generated project settings)
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($f in "HypnoBass_vst3","HypnoBass_clap") {
+            Write-Host "=== $f"
+            Select-String -Path "build/native-cmake-win/hypnobass/$f.vcxproj" -Pattern "AdditionalOptions|LanguageStandard|CompileAs|experimental|hb_clap|RuntimeLibrary" | Select-Object -First 30 | ForEach-Object { Write-Host $_.Line.Trim().Substring(0, [Math]::Min(300, $_.Line.Trim().Length)) }
+          }
       - name: Check the build folder holds all 12 plug-ins and the manifest
         shell: pwsh
         run: |
