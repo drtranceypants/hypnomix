@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import datetime
 import math
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -247,7 +249,7 @@ def _time_varying_lpf_stereo(
 def _butter2_lowpass_sos(wn: np.ndarray) -> np.ndarray:
     """`signal.butter(2, w, btype="lowpass", output="sos")[0]` for every w in `wn` (0 < w < 1) at once, by scipy's own
     steps (pre-warp, analog poles, bilinear transform, one section). A coefficient can differ from scipy's in the last
-    bit (vectorised tan; scipy multiplies the poles through np.convolve); tests/test_render_lpf_speed.py bounds the
+    bit (vectorised tan; scipy multiplies the poles through np.convolve); tests/test_render_speed_exact.py bounds the
     filtered output against the per-block scipy design."""
     wn = np.asarray(wn, dtype=np.float64)
     warped = 4.0 * np.tan(np.pi * wn / 2.0)                              # iirfilter's pre-warp (fs = 2)
@@ -764,55 +766,68 @@ def _synth_atmospheric_pad(
     att_n = max(1, int(0.180 * sr))  # 180 ms slow attack
     rel_n = max(1, int(0.550 * sr))  # 550 ms lush release
 
-    for n in notes:
-        st = int(round(float(n.get("start", 0.0)) * beat_to_samp))
-        dur = max(1, int(round(float(n.get("dur", 2.0)) * beat_to_samp)))
-        if st >= n_samples:
-            continue
-        # Allow release tail to extend smoothly beyond note-off (up to end of song)
-        total_len = dur + rel_n
-        en = min(n_samples, st + total_len)
-        seg_len = en - st
-        if seg_len <= 0:
-            continue
+    workers = min(len(detune_ratios), os.cpu_count() or 1)
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pad-voice") if workers > 1 else None
+    try:
+        for n in notes:
+            st = int(round(float(n.get("start", 0.0)) * beat_to_samp))
+            dur = max(1, int(round(float(n.get("dur", 2.0)) * beat_to_samp)))
+            if st >= n_samples:
+                continue
+            # Allow release tail to extend smoothly beyond note-off (up to end of song)
+            total_len = dur + rel_n
+            en = min(n_samples, st + total_len)
+            seg_len = en - st
+            if seg_len <= 0:
+                continue
 
-        f0 = _midi_to_hz(int(n.get("pitch", 60)))
-        vel = max(1, min(127, int(n.get("vel", 74)))) / 127.0
+            f0 = _midi_to_hz(int(n.get("pitch", 60)))
+            vel = max(1, min(127, int(n.get("vel", 74)))) / 127.0
 
-        t = np.arange(seg_len, dtype=np.float64) / sr
-        env = np.ones(seg_len, dtype=np.float64) * vel
-        a_n = min(att_n, seg_len)
-        if a_n > 0:
-            env[:a_n] *= 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, a_n)))
-        rel_start = min(dur, seg_len)
-        r_len = seg_len - rel_start
-        if r_len > 0:
-            env[rel_start:] *= 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, r_len)))
-        elif seg_len > 16:
-            # Tiny anti-click tail if truncated at song end
-            tail = min(int(0.02 * sr), seg_len)
-            env[-tail:] *= np.linspace(1.0, 0.0, tail)
+            t = np.arange(seg_len, dtype=np.float64) / sr
+            env = np.ones(seg_len, dtype=np.float64) * vel
+            a_n = min(att_n, seg_len)
+            if a_n > 0:
+                env[:a_n] *= 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, a_n)))
+            rel_start = min(dur, seg_len)
+            r_len = seg_len - rel_start
+            if r_len > 0:
+                env[rel_start:] *= 0.5 * (1.0 + np.cos(np.pi * np.linspace(0.0, 1.0, r_len)))
+            elif seg_len > 16:
+                # Tiny anti-click tail if truncated at song end
+                tail = min(int(0.02 * sr), seg_len)
+                env[-tail:] *= np.linspace(1.0, 0.0, tail)
 
-        # Lush warm additive timbre (fundamental + soft 2nd/3rd/4th harmonics, zero harsh fizz)
-        seg_l = np.zeros(seg_len, dtype=np.float64)
-        seg_r = np.zeros(seg_len, dtype=np.float64)
-        for v_idx, ratio in enumerate(detune_ratios):
-            fv = f0 * ratio
-            ph0 = (v_idx * 2.13 + (st % 17) * 0.31) % (2.0 * math.pi)
-            base_ph = 2.0 * np.pi * fv * t + ph0
-            voice = (
-                1.00 * np.sin(base_ph)
-                + 0.42 * np.sin(2.0 * base_ph)
-                + 0.18 * np.sin(3.0 * base_ph)
-                + 0.08 * np.sin(4.0 * base_ph)
-            )
-            gl, gr = pan_gains[v_idx]
-            seg_l += voice * gl
-            seg_r += voice * gr
+            # Lush warm additive timbre (fundamental + soft 2nd/3rd/4th harmonics, zero harsh fizz)
+            seg_l = np.zeros(seg_len, dtype=np.float64)
+            seg_r = np.zeros(seg_len, dtype=np.float64)
 
-        scale = 0.065
-        out[st:en, 0] += seg_l * env * scale
-        out[st:en, 1] += seg_r * env * scale
+            def _voice(v_idx: int, f0: float = f0, st: int = st, t: np.ndarray = t) -> np.ndarray:
+                fv = f0 * detune_ratios[v_idx]
+                ph0 = (v_idx * 2.13 + (st % 17) * 0.31) % (2.0 * math.pi)
+                base_ph = 2.0 * np.pi * fv * t + ph0
+                return (
+                    1.00 * np.sin(base_ph)
+                    + 0.42 * np.sin(2.0 * base_ph)
+                    + 0.18 * np.sin(3.0 * base_ph)
+                    + 0.08 * np.sin(4.0 * base_ph)
+                )
+
+            # the seven voices are worked out side by side (numpy lets go of the GIL) and summed in voice order, so the
+            # sums are the ones a plain loop makes
+            voice_ids = range(len(detune_ratios))
+            voices = pool.map(_voice, voice_ids) if pool is not None else map(_voice, voice_ids)
+            for v_idx, voice in enumerate(voices):
+                gl, gr = pan_gains[v_idx]
+                seg_l += voice * gl
+                seg_r += voice * gr
+
+            scale = 0.065
+            out[st:en, 0] += seg_l * env * scale
+            out[st:en, 1] += seg_r * env * scale
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True)
 
     # Strict 180 Hz HPF + warm 1800 Hz LPF
     nyq = 0.5 * sr

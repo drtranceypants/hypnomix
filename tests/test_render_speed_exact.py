@@ -1,15 +1,17 @@
-"""The remix render's sweeping low-pass and shimmer reverb, made faster: the low-pass within rounding of scipy's own
-design, the reverb bit for bit.
+"""The remix render made faster: the sweeping low-pass within rounding of scipy's own design, the shimmer reverb and
+the pad's voices bit for bit.
 
 Before: `signal.butter(2, ...)` for every 256-sample block (about 4,200 calls in a 36 s render, most of the filter's
 time). Now `_butter2_lowpass_sos` follows scipy's steps for every block together. A coefficient can differ from scipy's
 in the last bit (tolerance: 1e-15 relative); the filtered audio stays within 1e-12 of the per-block scipy design (more
 than 200 dB under the signal). The reverb filters its four delay lines in one call each and works out the modulated
-delays once, not per block: the same numbers, compared here with the reverb as it was.
+delays once, not per block: the same numbers, compared here with the reverb as it was. The pad works out a note's
+seven voices on threads and adds them in voice order: the same as one after the other.
 """
 import math
 import time
 import unittest
+from unittest import mock
 
 import numpy as np
 from scipy import signal
@@ -195,6 +197,22 @@ class ShimmerReverb(unittest.TestCase):
                 fn(x, sr, wet_curve=wet)
                 best[name] = min(best.get(name, 1e9), time.perf_counter() - t)
         print(f"\nshimmer reverb, 10 s: before {best['before']:.2f} s, now {best['now']:.2f} s")
+
+
+class PadVoices(unittest.TestCase):
+    def test_threaded_voices_are_the_one_by_one_pad(self):
+        rng = np.random.default_rng(3)
+        notes = [{"start": b * 4.0 + k * 0.5, "dur": float(rng.choice([0.25, 1.0, 4.0, 40.0])),
+                  "pitch": int(48 + rng.integers(0, 24)), "vel": int(rng.integers(1, 128))}
+                 for b in range(6) for k in range(3)]
+        for sr in (44100, 48000):
+            n = int(6 * 4 * 60 / 140 * sr)
+            with self.subTest(sr=sr):
+                with mock.patch.object(R.os, "cpu_count", return_value=1):           # no pool: a plain loop
+                    want = R._synth_atmospheric_pad(notes, n, sr, 140.0, {}, [n // 3])
+                got = R._synth_atmospheric_pad(notes, n, sr, 140.0, {}, [n // 3])
+                self.assertTrue(np.array_equal(got, want))
+                self.assertGreater(np.abs(got).max(), 0.0)
 
 
 class SweepingLowPass(unittest.TestCase):
