@@ -529,30 +529,45 @@ def memory_prompt_block(project_name: str = "", home: Path | None = None) -> str
         "memory(action='recall_chats', ...) if they refer to an earlier conversation.",
     ]
 
-    if mem["global"]:
-        parts.append("Remembered tastes & preferences:")
-        for e in mem["global"][-25:]:
-            parts.append(f"- [{e['category']}] {e['text']}")
-
+    rest: list[str] = []
     proj = str(project_name or "").strip()
     if proj and proj in mem["projects"]:
-        parts.append(f"Remembered notes for current project ({proj}):")
+        rest.append(f"Remembered notes for current project ({proj}):")
         for e in mem["projects"][proj][-15:]:
-            parts.append(f"- {e['text']}")
+            rest.append(f"- {e['text']}")
     elif mem["projects"]:
         recent_projs = list(mem["projects"].keys())[-5:]
-        parts.append("Projects with saved notes: " + ", ".join(recent_projs))
+        rest.append("Projects with saved notes: " + ", ".join(recent_projs))
 
     if taste_lines:
-        parts.append("Saved HypnoMix taste/profile files:")
+        rest.append("Saved HypnoMix taste/profile files:")
         for line in taste_lines:
-            parts.append(f"- {line}")
+            rest.append(f"- {line}")
 
     if mem.get("proposals"):
-        parts.append(f"Pending /learn proposals awaiting user approval ({len(mem['proposals'])}):")
+        rest.append(f"Pending /learn proposals awaiting user approval ({len(mem['proposals'])}):")
         for pr in mem["proposals"][-5:]:
             scope = f"project:{pr['project']}" if pr.get("project") else pr.get("category", "preference")
-            parts.append(f"- [{scope}] {pr['text']} (id={pr['id']})")
+            rest.append(f"- [{scope}] {pr['text']} (id={pr['id']})")
+
+    if mem["global"]:
+        # The block is capped, and the cut used to fall at its end: with a few long global notes, the open project's
+        # notes and the proposals' ids never reached the model. Global notes now take only the room the rest leaves,
+        # newest first (shown oldest first), and say how many older ones are left out.
+        room = MAX_MEMORY_PROMPT_CHARS - len("\n".join(parts + rest)) - 140
+        shown: list[str] = []
+        for e in reversed(mem["global"][-25:]):
+            line = f"- [{e['category']}] {e['text']}"
+            if room - (len(line) + 1) < 0 and shown:
+                break
+            room -= len(line) + 1
+            shown.append(line)
+        parts.append("Remembered tastes & preferences:")
+        parts.extend(reversed(shown))
+        left = len(mem["global"]) - len(shown)
+        if left > 0:
+            parts.append(f"({left} older notes not shown: memory(action='list') reads them all)")
+    parts.extend(rest)
 
     block = "\n".join(parts)
     if len(block) > MAX_MEMORY_PROMPT_CHARS:
