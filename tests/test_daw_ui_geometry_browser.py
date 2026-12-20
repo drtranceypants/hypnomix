@@ -567,7 +567,8 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 if (onLanes(this)) {
                     const tr = this.getTransform();
                     const d = this.getImageData(Math.round(tr.a * (x + 4) + tr.e), Math.round(tr.d * y + tr.f), 1, 1).data;
-                    window.__arrText.push({ t: String(t), fs: String(this.fillStyle), ga: this.globalAlpha, bg: [d[0], d[1], d[2]], font: this.font });
+                    window.__arrText.push({ t: String(t), fs: String(this.fillStyle), ga: this.globalAlpha, bg: [d[0], d[1], d[2]], font: this.font,
+                                            px: Math.round(tr.a * (x + 4) + tr.e), py: Math.round(tr.d * y + tr.f), cw: this.canvas.width, ch: this.canvas.height });
                 }
             } catch (e) {}
             return P.__hxOrig.fillText.apply(this, arguments);
@@ -660,9 +661,11 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 offenders = []
                 for theme in ("dark", "light"):
                     self._set_theme(page, theme)
-                    # Measure a second, settled redraw: on a busy CI runner the first paint after the page opens can
-                    # draw the titles before the clip bodies under them (the hook then reads a blank pixel). A title
-                    # that is really too faint reads the same on every redraw, so this still catches it.
+                    # Measure a second, settled redraw. On a busy CI runner the first paint after the page opens came
+                    # while the window was still settling its height, and rows past the canvas edge had their titles
+                    # drawn into nothing (the hook read a blank pixel, rgb 0,0,0). The app no longer draws those rows
+                    # (test_arrangement_draws_no_clip_titles_past_the_canvas_edge) and titles cut by the edge are
+                    # skipped below. A title that is really too faint reads the same on every redraw.
                     for _ in range(2):
                         page.evaluate("() => { HX.setView('arrange'); window.__arrText = []; HX.arrange.dirty = true; }")
                         page.wait_for_timeout(350)
@@ -674,6 +677,8 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                         const out = [];
                         for (const rec of window.__arrText) {
                             if (!names.some((n) => rec.t.startsWith(n))) continue;
+                            // a title on a row cut by the canvas edge has no pixel under its middle: nobody sees it
+                            if (rec.px < 0 || rec.py < 0 || rec.px >= rec.cw || rec.py >= rec.ch) continue;
                             cv.fillStyle = '#000'; cv.fillStyle = rec.fs;          // normalise hex/rgba/named colours
                             const norm = cv.fillStyle;
                             let r, g, b, a = 1;
@@ -700,6 +705,45 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                     uniq,
                     "APP BUG: clip titles below WCAG AA (%d distinct, showing 8):\n  %s" % (len(uniq), "\n  ".join(uniq[:8])),
                 )
+            finally:
+                browser.close()
+
+    # ------------------------------------------------------------------ 2b. no clip titles drawn past the canvas
+    def test_arrangement_draws_no_clip_titles_past_the_canvas_edge(self) -> None:
+        """Rows below the lanes canvas must not be drawn at all.
+
+        The lanes canvas covers the visible rows plus a little; rows past it have no pixels to land on. A 40 px
+        culling margin used to draw their clip titles into nothing, and on the macOS CI runner the first paint
+        (window still settling its height) put titles there, so the contrast check read a blank pixel (rgb 0,0,0).
+        A row that straddles the bottom edge is drawn (its title may sit up to half a header past the edge).
+        """
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser, page = self._open_page(p, 1280, 800)
+            try:
+                page.evaluate("() => HX.setView('arrange')")
+                page.evaluate(self._ARR_CANVAS_HOOK)
+                names = page.evaluate("() => { const n = new Set(); HX.S.session.tracks.forEach(t => (t.clips || []).forEach(c => c.name && n.add(c.name))); return [...n]; }")
+                if not names:
+                    self.skipTest("default demo project has no clips to measure")
+                offenders = []
+                seen = 0
+                for h in range(560, 781, 20):
+                    page.set_viewport_size({"width": 1280, "height": h})
+                    page.wait_for_timeout(120)
+                    page.evaluate("() => { window.__arrText = []; HX.arrange.dirty = true; }")
+                    page.wait_for_timeout(250)
+                    self._settle(page, "(names) => (window.__arrText || []).some((r) => names.some((n) => r.t.startsWith(n)))", names)
+                    for r in page.evaluate("() => window.__arrText || []"):
+                        if not any(r["t"].startswith(n) for n in names):
+                            continue
+                        seen += 1
+                        past = r["py"] - r["ch"]
+                        if r["py"] < -12 or past > 12:
+                            offenders.append(f"{h}px window: '{r['t']}' drawn at y={r['py']} on a {r['ch']} px canvas")
+                self.assertGreater(seen, 0, "no clip titles were painted")
+                self.assertFalse(offenders, "clip titles drawn where the lanes canvas has no pixels:\n  " + "\n  ".join(sorted(set(offenders))[:8]))
             finally:
                 browser.close()
 

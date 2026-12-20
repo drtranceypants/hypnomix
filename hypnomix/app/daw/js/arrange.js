@@ -2423,11 +2423,12 @@
     if (typeof ctx.save === 'function') ctx.save();
     if (paintY > 0 && typeof ctx.translate === 'function') ctx.translate(0, -paintY);
     const z = S.ui.zoom, sx = S.ui.scrollX;
-    /* only the rows in view (and a little around them) are drawn, which keeps a
-       redraw of a 200-track session about as cheap as one of ten */
-    const vTop = Math.max(0, paintY - 40), vBot = Math.min(R.total, paintY + viewH + 40);
+    /* only the rows that touch the canvas are drawn, which keeps a redraw of a 200-track session about as cheap
+       as one of ten. The cut is the canvas itself: a row past its edge has no pixels to land on (a margin here
+       drew clip titles into nothing on the first paints, while the window was still settling its height) */
+    const vTop = paintY, vBot = paintY + viewH;
     const visTop = paintY, visH = viewH;
-    const inView = (r) => r.y + r.hgt >= vTop && r.y <= vBot;
+    const inView = (r) => r.y + r.hgt > vTop && r.y < vBot;
     ctx.fillStyle = colors['--bg0']; ctx.fillRect(0, visTop, w, visH);
     // selected lane tint + lane separators
     R.forEach((r) => {
