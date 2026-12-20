@@ -154,6 +154,10 @@
         HX.openContextMenu(r.left, r.bottom + 4, [
           { header: R.on ? 'Assistant · Live' : 'Assistant · Demo' },
           { label: 'AI Chat', checked: curTab === 'chat', run: () => setTab('chat') },
+          { label: 'New Chat (archive current)', run: () => startNewChat() },
+          { label: 'Past Chats', checked: curTab === 'chats', run: () => setTab('chats') },
+          { label: 'Memory & Tastes', checked: curTab === 'memory', run: () => setTab('memory') },
+          { sep: true },
           { label: 'Undo History', checked: curTab === 'history', run: () => setTab('history') },
           { label: 'Engine Log', checked: curTab === 'log', run: () => setTab('log') },
           { sep: true },
@@ -967,16 +971,60 @@
     });
   };
   function svg(d, fill) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('width', '13'); s.setAttribute('height', '13'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = '<path d="' + d + '" fill="' + (fill ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>'; return s; }
+  let memState = { loading: false, data: null, err: '' };
+  let chatsState = { loading: false, data: null, err: '' };
+
+  async function refreshMemory() {
+    if (!HX.api || !HX.api.inApp) { memState = { loading: false, data: { global: [], projects: {}, taste_summary: [] }, err: '' }; if (tab === 'memory') renderBody(); return; }
+    memState.loading = true; memState.err = '';
+    if (tab === 'memory') renderBody();
+    try {
+      memState.data = await HX.api.get('/api/chat/memory');
+    } catch (e) {
+      memState.err = (e && e.message) ? e.message : 'Could not load memory';
+    }
+    memState.loading = false;
+    if (tab === 'memory') renderBody();
+  }
+
+  async function refreshChats() {
+    if (!HX.api || !HX.api.inApp) { chatsState = { loading: false, data: { current_id: '', chats: [] }, err: '' }; if (tab === 'chats') renderBody(); return; }
+    chatsState.loading = true; chatsState.err = '';
+    if (tab === 'chats') renderBody();
+    try {
+      chatsState.data = await HX.api.get('/api/chat/history');
+    } catch (e) {
+      chatsState.err = (e && e.message) ? e.message : 'Could not load past chats';
+    }
+    chatsState.loading = false;
+    if (tab === 'chats') renderBody();
+  }
+
+  async function startNewChat() {
+    if (!HX.api || !HX.api.inApp) { msgs.length = 0; setTab('chat'); return; }
+    try {
+      await HX.api.post('/api/chat/reset', {});
+      R.total = 0; R.items = [];
+      setTab('chat');
+      realPoll(true);
+      HX.toast && HX.toast('Started a new chat (previous chat saved to Past Chats)', 2400);
+    } catch (e) {
+      HX.toast && HX.toast('Could not start a new chat: ' + ((e && e.message) || e), 3200);
+    }
+  }
+
   function setTab(t) {
     tab = t;
     if (modeEl) {
-      modeEl.textContent = t === 'history' ? 'History' : t === 'log' ? 'Log' : '';
+      modeEl.textContent = t === 'history' ? 'History' : t === 'log' ? 'Log' : t === 'memory' ? 'Memory' : t === 'chats' ? 'Chats' : '';
       modeEl.hidden = t === 'chat';
     }
     if (t !== 'chat' && HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
     else if (HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(soloChatExpanded);
     HX.syncPanelToggles && HX.syncPanelToggles();
-    renderBody();
+    if (t === 'memory') refreshMemory();
+    else if (t === 'chats') refreshChats();
+    else renderBody();
   }
   HX.getAssistantTab = () => tab;
   HX.setAssistantTab = (t) => setTab(t);
@@ -1033,6 +1081,123 @@
     if (tab === 'history') {
       if (HX.renderHistory) HX.renderHistory(body);
       if (sameTab && was > 0) body.scrollTop = was;         /* a new undo step does not send the list back to its top */
+      return;
+    }
+    if (tab === 'memory') {
+      const wrap = h('div.as-mem', { style: { padding: '8px', display: 'flex', flexDirection: 'column', gap: '8px' } });
+      wrap.append(h('div.msg.sys', null, 'Your AI remembers tastes, mixing preferences, and project notes locally across all sessions and projects.'));
+      const addInput = h('input', { type: 'text', placeholder: 'Add a taste or preference (e.g. Warm analog low end, subtle vocal tuning)…', style: { flex: '1', minWidth: '0', padding: '5px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg2)', color: 'var(--fg)', fontSize: '12px' } });
+      const addBtn = h('button.btn.sm.pri', {
+        type: 'button',
+        onclick: async () => {
+          const val = (addInput.value || '').trim();
+          if (!val || !HX.api || !HX.api.inApp) return;
+          addBtn.disabled = true;
+          try {
+            await HX.api.post('/api/chat/memory', { action: 'add', text: val, category: 'preference', project: '' });
+            addInput.value = '';
+            await refreshMemory();
+          } catch (e) {
+            HX.toast && HX.toast('Could not save memory: ' + ((e && e.message) || e), 3000);
+          }
+          addBtn.disabled = false;
+        },
+      }, 'Save');
+      addInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); addBtn.click(); } });
+      wrap.append(h('div', { style: { display: 'flex', gap: '6px' } }, addInput, addBtn));
+      if (memState.loading) {
+        wrap.append(h('div.msg.sys', null, 'Loading memory…'));
+      } else if (memState.err) {
+        wrap.append(h('div.msg.sys', null, memState.err));
+      } else if (memState.data) {
+        const glob = Array.isArray(memState.data.global) ? memState.data.global : [];
+        const projs = (memState.data.projects && typeof memState.data.projects === 'object') ? memState.data.projects : {};
+        const taste = Array.isArray(memState.data.taste_summary) ? memState.data.taste_summary : [];
+        if (glob.length) {
+          wrap.append(h('div', { style: { fontSize: '11px', fontWeight: '600', opacity: '0.75', marginTop: '4px' } }, 'Saved Tastes & Preferences'));
+          glob.forEach((m) => {
+            wrap.append(h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 8px', borderRadius: '6px', background: 'var(--bg2)', fontSize: '12px' } },
+              h('span', { style: { flex: '1', minWidth: '0', wordBreak: 'break-word' } }, '[' + (m.category || 'general') + '] ' + (m.text || '')),
+              h('button.btn.sm.ghost', {
+                type: 'button', title: 'Forget this memory',
+                onclick: async () => {
+                  try { await HX.api.post('/api/chat/memory', { action: 'forget', id: m.id }); await refreshMemory(); } catch (_) {}
+                },
+              }, '×')));
+          });
+        } else {
+          wrap.append(h('div.msg.sys', null, 'No custom preferences saved yet. Tell the AI your tastes in chat or add one above.'));
+        }
+        const projKeys = Object.keys(projs);
+        if (projKeys.length) {
+          wrap.append(h('div', { style: { fontSize: '11px', fontWeight: '600', opacity: '0.75', marginTop: '4px' } }, 'Project Notes'));
+          projKeys.forEach((pk) => {
+            (projs[pk] || []).forEach((m) => {
+              wrap.append(h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 8px', borderRadius: '6px', background: 'var(--bg2)', fontSize: '12px' } },
+                h('span', { style: { flex: '1', minWidth: '0', wordBreak: 'break-word' } }, pk + ': ' + (m.text || '')),
+                h('button.btn.sm.ghost', {
+                  type: 'button', title: 'Forget this project note',
+                  onclick: async () => {
+                    try { await HX.api.post('/api/chat/memory', { action: 'forget', id: m.id, project: pk }); await refreshMemory(); } catch (_) {}
+                  },
+                }, '×')));
+            });
+          });
+        }
+        if (taste.length) {
+          wrap.append(h('div', { style: { fontSize: '11px', fontWeight: '600', opacity: '0.75', marginTop: '4px' } }, 'Learned HypnoMix Taste & Profile'));
+          taste.forEach((line) => wrap.append(h('div', { style: { padding: '5px 8px', borderRadius: '6px', background: 'var(--bg2)', fontSize: '11.5px', opacity: '0.9' } }, line)));
+        }
+      }
+      body.append(wrap);
+      return;
+    }
+    if (tab === 'chats') {
+      const wrap = h('div.as-chats', { style: { padding: '8px', display: 'flex', flexDirection: 'column', gap: '8px' } });
+      wrap.append(h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' } },
+        h('span', { style: { fontSize: '11.5px', fontWeight: '600', opacity: '0.8' } }, 'Saved Conversations'),
+        h('button.btn.sm.pri', { type: 'button', onclick: () => startNewChat() }, '+ New Chat')));
+      if (chatsState.loading) {
+        wrap.append(h('div.msg.sys', null, 'Loading past chats…'));
+      } else if (chatsState.err) {
+        wrap.append(h('div.msg.sys', null, chatsState.err));
+      } else if (chatsState.data) {
+        const list = Array.isArray(chatsState.data.chats) ? chatsState.data.chats : [];
+        const curId = chatsState.data.current_id || '';
+        if (!list.length) {
+          wrap.append(h('div.msg.sys', null, 'No archived chats yet. Your conversations are saved automatically when you start a new chat.'));
+        } else {
+          list.forEach((c) => {
+            const isCur = c.id === curId;
+            wrap.append(h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '7px 8px', borderRadius: '6px', background: 'var(--bg2)', border: isCur ? '1px solid var(--ai)' : '1px solid transparent' } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+                h('span', { style: { flex: '1', minWidth: '0', fontSize: '12px', fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c.title || 'Untitled chat'),
+                isCur ? h('span', { style: { fontSize: '10.5px', color: 'var(--ai)', fontWeight: '600' } }, 'Active')
+                  : h('button.btn.sm', {
+                    type: 'button',
+                    onclick: async () => {
+                      try {
+                        await HX.api.post('/api/chat/load', { id: c.id });
+                        R.total = 0; R.items = [];
+                        setTab('chat');
+                        realPoll(true);
+                      } catch (e) {
+                        HX.toast && HX.toast('Could not open chat: ' + ((e && e.message) || e), 3000);
+                      }
+                    },
+                  }, 'Open'),
+                !isCur ? h('button.btn.sm.ghost', {
+                  type: 'button', title: 'Delete archived chat',
+                  onclick: async () => {
+                    try { await HX.api.post('/api/chat/delete', { id: c.id }); await refreshChats(); } catch (_) {}
+                  },
+                }, '×') : null),
+              h('div', { style: { fontSize: '11px', opacity: '0.7' } },
+                (c.project ? c.project + ' · ' : '') + (c.message_count || 0) + ' msg' + ((c.message_count || 0) === 1 ? '' : 's'))));
+          });
+        }
+      }
+      body.append(wrap);
       return;
     }
     if (tab === 'log') {

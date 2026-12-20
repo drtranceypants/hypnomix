@@ -1,0 +1,684 @@
+"""Cross-session/cross-project AI memory, chat archive, and bundled skills/docs loader for HypnoDAW.
+
+Everything stays local on the user's computer:
+- User & project memory: <HYPNOMIX_HOME>/memory.json (and human-readable memory.md)
+- Past chat archive:     <songs folder>/assistant/chats/<id>.json
+- Bundled skills & docs: repo checkout (skills/, docs/, agents/) or installed wheel (hypnomix/app/wiki/)
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import threading
+import uuid
+
+MEMORY_SCHEMA_VERSION = 1
+MAX_GLOBAL_MEMORIES = 80
+MAX_PROJECT_MEMORIES = 30
+MAX_MEMORY_CHARS = 500
+MAX_MEMORY_PROMPT_CHARS = 3500
+MAX_ARCHIVED_CHATS = 120
+GUIDE_CHUNK_CHARS = 12_000
+
+VALID_CATEGORIES = ("taste", "preference", "workflow", "gear", "plugin", "genre", "project", "general")
+
+# Curated order for key docs shown in the static knowledge index
+CURATED_DOCS = (
+    ("HUMAN-FIRST.md", "Human-feel philosophy and musical guardrails"),
+    ("LESSONS.md", "Real-world mixing/production mistakes to avoid"),
+    ("WORKFLOW.md", "End-to-end song review, fix, and mastering workflow"),
+    ("MASTERING.md", "Loudness, true-peak, streaming, and mastering targets"),
+    ("CREATE.md", "Rule-based MIDI part generation (drums, bass, chords, pads, hooks)"),
+    ("PITCH.md", "Gentle chord-aware vocal tuning guidelines"),
+    ("ALIGN.md", "Vocal stack and timing alignment guidelines"),
+    ("TEMPO.md", "Tempo map and elastic audio / warp guidance"),
+    ("PLUGINS.md", "Plugin chains, Hypno Suite, and third-party VST3/AU/CLAP tips"),
+    ("LIVE.md", "Ableton Live bridge and .als workflow"),
+    ("REAPER.md", "REAPER bridge and .rpp workflow"),
+    ("LOGIC.md", "Logic Pro / GarageBand import workflow"),
+    ("LIBRARY.md", "Sample library, kits, and SoundFonts"),
+    ("GUIDE.md", "Complete HypnoDAW & HypnoMix user guide"),
+)
+
+_MEM_LOCK = threading.Lock()
+_CHAT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,40}$")
+_SECRET_RE = re.compile(
+    r"(?:sk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{16,})"
+)
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _scrub(text: str) -> str:
+    return _SECRET_RE.sub("[redacted]", str(text or ""))
+
+
+def _home_dir() -> Path:
+    env = os.environ.get("HYPNOMIX_HOME")
+    if env:
+        return Path(env).expanduser()
+    try:
+        from hypnomix.core.paths import HOME
+        return Path(HOME).expanduser()
+    except Exception:
+        return Path("~/.hypnomix").expanduser()
+
+
+def memory_json_path(home: Path | None = None) -> Path:
+    return (Path(home) if home is not None else _home_dir()) / "memory.json"
+
+
+def memory_md_path(home: Path | None = None) -> Path:
+    return (Path(home) if home is not None else _home_dir()) / "memory.md"
+
+
+def _atomic_write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + f".{uuid.uuid4().hex[:6]}.tmp")
+    try:
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        try:
+            from hypnomix.core.atomic import replace as atomic_replace
+            atomic_replace(tmp, path)
+        except Exception:
+            os.replace(tmp, path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    finally:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+
+
+def _empty_memory() -> dict:
+    return {
+        "schema_version": MEMORY_SCHEMA_VERSION,
+        "updated_at": _now_iso(),
+        "global": [],
+        "projects": {},
+    }
+
+
+def _clean_entry(raw: object) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    text = _scrub(str(raw.get("text") or "")).strip()
+    if not text:
+        return None
+    cat = str(raw.get("category") or "general").strip().lower()
+    if cat not in VALID_CATEGORIES:
+        cat = "general"
+    mid = str(raw.get("id") or "").strip() or ("mem_" + uuid.uuid4().hex[:8])
+    return {
+        "id": mid,
+        "category": cat,
+        "text": text[:MAX_MEMORY_CHARS],
+        "source": "user" if raw.get("source") == "user" else "assistant",
+        "updated_at": str(raw.get("updated_at") or _now_iso()),
+    }
+
+
+def load_memory(home: Path | None = None) -> dict:
+    """Load persistent user/project memory from <HYPNOMIX_HOME>/memory.json."""
+    p = memory_json_path(home)
+    if not p.exists():
+        return _empty_memory()
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return _empty_memory()
+    if not isinstance(raw, dict):
+        return _empty_memory()
+    out = _empty_memory()
+    out["updated_at"] = str(raw.get("updated_at") or out["updated_at"])
+    glob = raw.get("global")
+    if isinstance(glob, list):
+        out["global"] = [e for e in (_clean_entry(x) for x in glob) if e is not None][:MAX_GLOBAL_MEMORIES]
+    projs = raw.get("projects")
+    if isinstance(projs, dict):
+        for k, v in projs.items():
+            key = str(k or "").strip()[:120]
+            if not key or not isinstance(v, list):
+                continue
+            cleaned = [e for e in (_clean_entry(x) for x in v) if e is not None][:MAX_PROJECT_MEMORIES]
+            if cleaned:
+                out["projects"][key] = cleaned
+    return out
+
+
+def _render_memory_md(mem: dict) -> str:
+    lines = [
+        "# HypnoDAW AI Memory",
+        "",
+        "Saved automatically across sessions and projects. Everything stays local on your computer.",
+        "",
+        "## Global Tastes, Preferences & Habits",
+    ]
+    if mem["global"]:
+        for e in mem["global"]:
+            lines.append(f"- [{e['category']}] {e['text']}")
+    else:
+        lines.append("- _(none saved yet)_")
+    if mem["projects"]:
+        lines.append("")
+        lines.append("## Project Notes")
+        for proj, items in sorted(mem["projects"].items()):
+            lines.append(f"### {proj}")
+            for e in items:
+                lines.append(f"- {e['text']}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def save_memory(mem: dict, home: Path | None = None) -> dict:
+    mem["schema_version"] = MEMORY_SCHEMA_VERSION
+    mem["updated_at"] = _now_iso()
+    _atomic_write_private(memory_json_path(home), json.dumps(mem, indent=2, ensure_ascii=False))
+    try:
+        _atomic_write_private(memory_md_path(home), _render_memory_md(mem))
+    except OSError:
+        pass
+    return mem
+
+
+def remember(
+    text: str,
+    category: str = "preference",
+    project: str = "",
+    source: str = "assistant",
+    home: Path | None = None,
+) -> dict:
+    """Save a taste, preference, workflow habit, or project note across sessions."""
+    clean_text = _scrub(str(text or "")).strip()[:MAX_MEMORY_CHARS]
+    if not clean_text:
+        raise ValueError("memory text cannot be empty")
+    cat = str(category or "preference").strip().lower()
+    if cat not in VALID_CATEGORIES:
+        cat = "general"
+    proj = str(project or "").strip()[:120]
+    norm = re.sub(r"\s+", " ", clean_text.lower())
+
+    with _MEM_LOCK:
+        mem = load_memory(home)
+        bucket = mem["projects"].setdefault(proj, []) if proj else mem["global"]
+        cap = MAX_PROJECT_MEMORIES if proj else MAX_GLOBAL_MEMORIES
+        existing = next((e for e in bucket if re.sub(r"\s+", " ", e["text"].lower()) == norm), None)
+        if existing is not None:
+            existing["text"] = clean_text
+            existing["category"] = "project" if proj else cat
+            existing["source"] = "user" if source == "user" else "assistant"
+            existing["updated_at"] = _now_iso()
+            entry = existing
+        else:
+            entry = {
+                "id": "mem_" + uuid.uuid4().hex[:8],
+                "category": "project" if proj else cat,
+                "text": clean_text,
+                "source": "user" if source == "user" else "assistant",
+                "updated_at": _now_iso(),
+            }
+            bucket.append(entry)
+            if len(bucket) > cap:
+                del bucket[:-cap]
+        save_memory(mem, home)
+    return entry
+
+
+def forget(query_or_id: str, project: str = "", home: Path | None = None) -> int:
+    """Remove matching memory entries by id or case-insensitive substring. Returns count removed."""
+    needle = str(query_or_id or "").strip().lower()
+    if not needle:
+        return 0
+    proj = str(project or "").strip()
+    removed = 0
+
+    def _keep(items: list[dict]) -> list[dict]:
+        nonlocal removed
+        out = []
+        for e in items:
+            if e["id"].lower() == needle or needle in e["text"].lower():
+                removed += 1
+            else:
+                out.append(e)
+        return out
+
+    with _MEM_LOCK:
+        mem = load_memory(home)
+        if not proj:
+            mem["global"] = _keep(mem["global"])
+            for k in list(mem["projects"].keys()):
+                mem["projects"][k] = _keep(mem["projects"][k])
+                if not mem["projects"][k]:
+                    del mem["projects"][k]
+        elif proj in mem["projects"]:
+            mem["projects"][proj] = _keep(mem["projects"][proj])
+            if not mem["projects"][proj]:
+                del mem["projects"][proj]
+        if removed:
+            save_memory(mem, home)
+    return removed
+
+
+def clear_memory(home: Path | None = None) -> None:
+    with _MEM_LOCK:
+        save_memory(_empty_memory(), home)
+
+
+def _summarize_taste_files(home: Path) -> list[str]:
+    """Build compact plain-text lines from existing HypnoMix taste/prefs/profile files."""
+    lines: list[str] = []
+
+    # 1. review-taste.json (from 'Train on my taste')
+    rt_path = home / "review-taste.json"
+    if rt_path.exists():
+        try:
+            rt = json.loads(rt_path.read_text(encoding="utf-8"))
+            traits = rt.get("traits") if isinstance(rt, dict) else None
+            if isinstance(traits, list):
+                kept = [str(t.get("text") or "").strip() for t in traits if isinstance(t, dict) and t.get("keep", True)]
+                kept = [x for x in kept if x][:8]
+                if kept:
+                    lines.append("Learned taste traits: " + "; ".join(kept))
+        except Exception:
+            pass
+
+    # 2. preferences.json
+    pref_path = home / "preferences.json"
+    if pref_path.exists():
+        try:
+            pr = json.loads(pref_path.read_text(encoding="utf-8"))
+            if isinstance(pr, dict):
+                bits = []
+                harm = pr.get("harmony")
+                if isinstance(harm, dict) and harm.get("reference"):
+                    bits.append(f"harmony alignment={harm['reference']}")
+                taste = pr.get("taste")
+                if isinstance(taste, dict):
+                    for k in ("timing_amount", "tuning_amount", "target_lufs", "genre"):
+                        if taste.get(k) not in (None, ""):
+                            bits.append(f"{k}={taste[k]}")
+                if bits:
+                    lines.append("Saved preferences: " + ", ".join(bits))
+        except Exception:
+            pass
+
+    # 3. taste.json
+    taste_path = home / "taste.json"
+    if taste_path.exists():
+        try:
+            tj = json.loads(taste_path.read_text(encoding="utf-8"))
+            if isinstance(tj, dict):
+                summary = tj.get("summary") or tj.get("notes")
+                if isinstance(summary, str) and summary.strip():
+                    lines.append("Taste profile: " + summary.strip()[:260])
+                elif isinstance(tj.get("targets"), dict):
+                    tbits = [f"{k}={v}" for k, v in list(tj["targets"].items())[:6]]
+                    if tbits:
+                        lines.append("Taste targets: " + ", ".join(tbits))
+        except Exception:
+            pass
+
+    # 4. profile.md (first ~320 chars if present)
+    prof_md = home / "profile.md"
+    if prof_md.exists():
+        try:
+            txt = " ".join(prof_md.read_text(encoding="utf-8").split())
+            if txt:
+                lines.append("Producer profile: " + txt[:320])
+        except Exception:
+            pass
+
+    return lines
+
+
+def memory_prompt_block(project_name: str = "", home: Path | None = None) -> str:
+    """Dynamic memory & taste block placed at the TAIL of system_prompt() (preserves static prefix caching)."""
+    h = Path(home) if home is not None else _home_dir()
+    mem = load_memory(h)
+    taste_lines = _summarize_taste_files(h)
+
+    parts = [
+        "--- USER MEMORY & TASTE (DYNAMIC) ---",
+        "Cross-session memory is enabled by default. You remember this producer's tastes, mixing preferences, "
+        "favorite gear/plugins, and project notes across sessions and projects. Whenever the user shares a lasting "
+        "taste, genre preference, plugin favorite, workflow rule, or important project goal, call "
+        "memory(action='remember', ...) proactively (briefly note what you remembered). Use "
+        "memory(action='recall_chats', ...) if they refer to an earlier conversation.",
+    ]
+
+    if mem["global"]:
+        parts.append("Remembered tastes & preferences:")
+        for e in mem["global"][-25:]:
+            parts.append(f"- [{e['category']}] {e['text']}")
+
+    proj = str(project_name or "").strip()
+    if proj and proj in mem["projects"]:
+        parts.append(f"Remembered notes for current project ({proj}):")
+        for e in mem["projects"][proj][-15:]:
+            parts.append(f"- {e['text']}")
+    elif mem["projects"]:
+        recent_projs = list(mem["projects"].keys())[-5:]
+        parts.append("Projects with saved notes: " + ", ".join(recent_projs))
+
+    if taste_lines:
+        parts.append("Saved HypnoMix taste/profile files:")
+        for line in taste_lines:
+            parts.append(f"- {line}")
+
+    block = "\n".join(parts)
+    if len(block) > MAX_MEMORY_PROMPT_CHARS:
+        block = block[: MAX_MEMORY_PROMPT_CHARS - 20].rstrip() + "\n[memory truncated]"
+    return block
+
+
+# ---------------------------------------------------------------- Multi-Chat Archive & Recall
+def chats_dir(work: Path) -> Path:
+    return Path(work) / "assistant" / "chats"
+
+
+def _chat_title(items: list[dict], fallback: str = "Untitled chat") -> str:
+    for it in items or ():
+        if isinstance(it, dict) and it.get("kind") == "user":
+            txt = " ".join(str(it.get("text") or "").split()).strip()
+            if txt:
+                return txt[:72] + ("…" if len(txt) > 72 else "")
+    return fallback
+
+
+def _chat_preview(items: list[dict]) -> str:
+    for it in reversed(items or ()):
+        if isinstance(it, dict) and it.get("kind") in ("assistant", "user"):
+            txt = " ".join(str(it.get("text") or "").split()).strip()
+            if txt:
+                return txt[:140] + ("…" if len(txt) > 140 else "")
+    return ""
+
+
+def _valid_chat_id(chat_id: str) -> str:
+    cid = str(chat_id or "").strip()
+    if not _CHAT_ID_RE.match(cid):
+        raise ValueError("invalid chat id")
+    return cid
+
+
+def archive_chat(work: Path, chat_state: dict, project: str = "") -> dict | None:
+    """Save a snapshot of a non-empty conversation into <work>/assistant/chats/<id>.json."""
+    items = chat_state.get("items") or []
+    has_real = any(isinstance(it, dict) and it.get("kind") in ("user", "assistant") for it in items)
+    if not has_real:
+        return None
+    cid = str(chat_state.get("id") or "").strip()
+    if not _CHAT_ID_RE.match(cid):
+        cid = uuid.uuid4().hex[:8]
+    cdir = chats_dir(work)
+    cdir.mkdir(parents=True, exist_ok=True)
+    record = {
+        "id": cid,
+        "title": _chat_title(items),
+        "project": str(project or "").strip()[:120],
+        "updated_at": _now_iso(),
+        "message_count": sum(1 for it in items if isinstance(it, dict) and it.get("kind") in ("user", "assistant")),
+        "preview": _chat_preview(items),
+        "provider": chat_state.get("provider"),
+        "usage": chat_state.get("usage"),
+        "engine_mark": chat_state.get("engine_mark"),
+        "items": items,
+        "history": chat_state.get("history") or [],
+    }
+    body = _scrub(json.dumps(record, default=str))
+    _atomic_write_private(cdir / f"{cid}.json", body)
+    _prune_archives(cdir)
+    return {k: record[k] for k in ("id", "title", "project", "updated_at", "message_count", "preview")}
+
+
+def _prune_archives(cdir: Path) -> None:
+    try:
+        files = sorted(cdir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in files[MAX_ARCHIVED_CHATS:]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def list_archived_chats(work: Path, limit: int = 40) -> list[dict]:
+    """Return newest-first metadata for archived conversations."""
+    cdir = chats_dir(work)
+    if not cdir.is_dir():
+        return []
+    out = []
+    files = sorted(cdir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for f in files[: max(1, min(int(limit), MAX_ARCHIVED_CHATS))]:
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            if not isinstance(d, dict):
+                continue
+            out.append({
+                "id": str(d.get("id") or f.stem),
+                "title": str(d.get("title") or _chat_title(d.get("items") or [])),
+                "project": str(d.get("project") or ""),
+                "updated_at": str(d.get("updated_at") or ""),
+                "message_count": int(d.get("message_count") or 0),
+                "preview": str(d.get("preview") or ""),
+            })
+        except Exception:
+            continue
+    return out
+
+
+def load_archived_chat(work: Path, chat_id: str) -> dict:
+    cid = _valid_chat_id(chat_id)
+    f = chats_dir(work) / f"{cid}.json"
+    if not f.is_file():
+        raise FileNotFoundError(f"chat {cid} not found")
+    d = json.loads(f.read_text(encoding="utf-8"))
+    if not isinstance(d, dict):
+        raise ValueError("corrupt archived chat")
+    return d
+
+
+def delete_archived_chat(work: Path, chat_id: str) -> bool:
+    cid = _valid_chat_id(chat_id)
+    f = chats_dir(work) / f"{cid}.json"
+    if f.is_file():
+        f.unlink()
+        return True
+    return False
+
+
+def search_archived_chats(work: Path, query: str = "", limit: int = 6) -> list[dict]:
+    """Search past chats by keyword (or return most recent chats if query is empty)."""
+    cdir = chats_dir(work)
+    if not cdir.is_dir():
+        return []
+    q = str(query or "").strip().lower()
+    terms = [t for t in re.split(r"\s+", q) if t]
+    hits = []
+    files = sorted(cdir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for f in files:
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            if not isinstance(d, dict):
+                continue
+        except Exception:
+            continue
+        title = str(d.get("title") or "")
+        proj = str(d.get("project") or "")
+        items = d.get("items") or []
+        msgs = [
+            f"{it.get('kind')}: {str(it.get('text') or '').strip()}"
+            for it in items
+            if isinstance(it, dict) and it.get("kind") in ("user", "assistant") and str(it.get("text") or "").strip()
+        ]
+        blob = "\n".join([title, proj] + msgs).lower()
+        if not terms:
+            score = 1
+            snippet = " | ".join(msgs[-2:])[:360]
+        else:
+            score = sum(blob.count(t) for t in terms)
+            if score <= 0:
+                continue
+            # Find best matching message snippet
+            best_msg = next((m for m in msgs if any(t in m.lower() for t in terms)), msgs[0] if msgs else "")
+            snippet = best_msg[:360]
+        hits.append({
+            "id": str(d.get("id") or f.stem),
+            "title": title,
+            "project": proj,
+            "updated_at": str(d.get("updated_at") or ""),
+            "score": score,
+            "snippet": snippet,
+        })
+    if terms:
+        hits.sort(key=lambda x: x["score"], reverse=True)
+    return hits[: max(1, min(int(limit), 15))]
+
+
+# ---------------------------------------------------------------- Bundled Skills & .md Guides Loader
+def _asset_roots() -> list[Path]:
+    """Return candidate roots containing skills/, docs/, agents/ (checkout first, then installed wheel)."""
+    here = Path(__file__).resolve()
+    roots = []
+    repo_root = here.parents[2]
+    wiki_root = here.with_name("wiki")
+    for r in (repo_root, wiki_root):
+        if r.is_dir():
+            roots.append(r)
+    return roots
+
+
+def _parse_skill_meta(path: Path) -> tuple[str, str]:
+    """Extract (name, short_description) from a SKILL.md or agent .md file."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    name = path.parent.name if path.name.upper() == "SKILL.MD" else path.stem
+    desc = ""
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) >= 3:
+            fm = parts[1]
+            m_name = re.search(r"^name:\s*(.+)$", fm, re.MULTILINE)
+            m_desc = re.search(r"^description:\s*(.+)$", fm, re.MULTILINE)
+            if m_name:
+                name = m_name.group(1).strip().strip("\"'")
+            if m_desc:
+                desc = m_desc.group(1).strip().strip("\"'")
+    if not desc:
+        for line in text.splitlines():
+            s = line.strip()
+            if s and not s.startswith("#") and not s.startswith("---"):
+                desc = s
+                break
+    return name, desc[:180]
+
+
+def list_skills() -> list[dict]:
+    """List all bundled skills (skills/*/SKILL.md) and agents (agents/*.md)."""
+    seen: dict[str, dict] = {}
+    for root in _asset_roots():
+        sdir = root / "skills"
+        if sdir.is_dir():
+            for p in sorted(sdir.glob("*/SKILL.md")):
+                key = p.parent.name
+                if key not in seen:
+                    name, desc = _parse_skill_meta(p)
+                    seen[key] = {"name": name or key, "slug": key, "kind": "skill", "description": desc, "path": str(p)}
+        adir = root / "agents"
+        if adir.is_dir():
+            for p in sorted(adir.glob("*.md")):
+                key = p.stem
+                if key not in seen:
+                    name, desc = _parse_skill_meta(p)
+                    seen[key] = {"name": name or key, "slug": key, "kind": "agent", "description": desc, "path": str(p)}
+    return list(seen.values())
+
+
+def read_skill(name: str) -> str:
+    """Read a bundled skill's SKILL.md (or agent .md) by name or slug."""
+    want = str(name or "").strip().lower()
+    if not want:
+        names = ", ".join(s["slug"] for s in list_skills())
+        return f"Available skills: {names}"
+    skills = list_skills()
+    match = next((s for s in skills if s["slug"].lower() == want or s["name"].lower() == want), None)
+    if match is None:
+        match = next((s for s in skills if want in s["slug"].lower() or want in s["name"].lower()), None)
+    if match is None:
+        names = ", ".join(s["slug"] for s in skills)
+        return f"Unknown skill {name!r}. Available skills: {names}"
+    return Path(match["path"]).read_text(encoding="utf-8", errors="replace")
+
+
+def list_guides() -> list[dict]:
+    """List all bundled Markdown guides and docs."""
+    seen: dict[str, dict] = {}
+    curated_desc = dict(CURATED_DOCS)
+    for root in _asset_roots():
+        candidates = []
+        for sub in (root, root / "docs", root / "guides", root / "docs" / "guides"):
+            if sub.is_dir():
+                candidates.extend(sorted(sub.glob("*.md")))
+        for p in candidates:
+            fname = p.name
+            if fname in seen:
+                continue
+            if fname in curated_desc or p.parent.name == "guides":
+                desc = curated_desc.get(fname, "")
+                if not desc:
+                    _, desc = _parse_skill_meta(p)
+                seen[fname] = {"name": fname, "description": desc, "path": str(p)}
+    # Order curated docs first, then remaining guides alphabetically
+    ordered = [seen[k] for k, _ in CURATED_DOCS if k in seen]
+    rest = [v for k, v in sorted(seen.items()) if k not in curated_desc]
+    return ordered + rest
+
+
+def read_guide(name: str, offset: int = 0) -> str:
+    """Read a bundled .md guide/doc with pagination."""
+    want = str(name or "").strip()
+    guides = list_guides()
+    if not want:
+        return "Available guides: " + ", ".join(g["name"] for g in guides)
+    wl = want.lower()
+    match = next(
+        (g for g in guides if g["name"].lower() == wl or g["name"].lower() == wl + ".md" or Path(g["name"]).stem.lower() == wl),
+        None,
+    )
+    if match is None:
+        match = next((g for g in guides if wl in g["name"].lower()), None)
+    if match is None:
+        return f"Unknown guide {name!r}. Available guides: " + ", ".join(g["name"] for g in guides)
+    text = Path(match["path"]).read_text(encoding="utf-8", errors="replace")
+    off = max(0, int(offset or 0))
+    chunk = text[off : off + GUIDE_CHUNK_CHARS]
+    if off + len(chunk) < len(text):
+        chunk += f"\n\n[more in {match['name']}: call read_guide(name={match['name']!r}, offset={off + len(chunk)})]"
+    return chunk
+
+
+def skills_and_guides_prompt_index() -> str:
+    """Compact static catalog of bundled skills & .md guides for system_prompt()."""
+    skills = list_skills()
+    guides = list_guides()
+    lines = ["Preloaded skills & guides (load any full workflow with knowledge(action='read_skill'|'read_guide', name=...)):"]
+    if skills:
+        lines.append("Skills:")
+        for s in skills:
+            lines.append(f"- {s['slug']}: {s['description']}")
+    if guides:
+        top = guides[:14]
+        lines.append("Docs & Guides: " + ", ".join(g["name"] for g in top))
+    return "\n".join(lines)
