@@ -554,6 +554,12 @@ class PackagingTests(unittest.TestCase):
         ps = self.read("tools/build_native_plugins.ps1")
         self.assertIn("--allow-missing", ps)
         self.assertIn("/experimental:c11atomics", ps)
+        # MSVC builds none of them yet: the Windows installer ships without them (no manifest) unless -Strict
+        self.assertIn("param([switch]$Strict)", ps)
+        self.assertLess(ps.index("if ($Failed.Count -eq $Plugins.Count)"), ps.index("native_manifest.py"))
+        yml = self.read(".github/workflows/installers.yml")
+        self.assertIn('if (Test-Path "build\\native-plugins\\manifest.json")', yml)
+        self.assertNotIn('throw "the built plug-ins are missing"', yml)        # the Mac still requires them
 
     def test_installers_carry_the_plugins_inside_the_app(self):
         dmg, ps1, yml = self.read("packaging/mac/build_dmg.sh"), self.read("packaging/windows/build.ps1"), self.read(".github/workflows/installers.yml")

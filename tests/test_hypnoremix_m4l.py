@@ -888,11 +888,18 @@ class Bridge(Isolated):
     def test_device_names_are_per_instance_temp_files(self):
         out = self.run_node("done({ a: b.state.last_capture_path, m: b.state.master_capture_path });")
         self.assertNotEqual(out["a"], out["m"])
-        def norm(x):                       # Windows: 8.3 short names, case and slashes can differ between node and Python
-            return os.path.normcase(os.path.realpath(x)).replace("\\", "/")
-        tmp = norm(__import__("tempfile").gettempdir())
+        # The folder is node's os.tmpdir(). Windows can spell it with an 8.3 short name (RUNNER~1), another case and
+        # forward slashes, and realpath does not always expand the short name, so compare the folder itself (samefile
+        # stats both) with every temp folder the child could have read.
+        import tempfile
+        cands = {c for c in (tempfile.gettempdir(), os.environ.get("TEMP"), os.environ.get("TMP"), os.environ.get("TMPDIR")) if c}
+        def same(d, c):
+            try:
+                return os.path.samefile(d, c)
+            except OSError:
+                return os.path.normcase(os.path.realpath(d)) == os.path.normcase(os.path.realpath(c))
         for p in out.values():
-            self.assertTrue(norm(os.path.dirname(p)).startswith(tmp), p)
+            self.assertTrue(any(same(os.path.dirname(p), c) for c in cands), (p, sorted(cands)))
 
 
 if __name__ == "__main__":

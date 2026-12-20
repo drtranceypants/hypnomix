@@ -6,6 +6,8 @@
 #   build\native-plugins\CLAP\*.clap     build\native-plugins\VST3\*.vst3
 # The CLAP SDK, clap-wrapper and the VST3 SDK are fetched by CMake at the versions pinned in native\*\CMakeLists.txt;
 # set CPM_SOURCE_CACHE to reuse downloads. Needs CMake and Visual Studio Build Tools (both on GitHub's Windows runners).
+# -Strict: fail when no plug-in builds at all (by default the installer then ships without them).
+param([switch]$Strict)
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Repo = (Resolve-Path "$Here\..").Path
@@ -59,8 +61,17 @@ foreach ($p in $Plugins) {
     $Failed += $dir
   }
 }
-if ($Failed.Count -eq $Plugins.Count) { throw "No plug-in built" }
 Set-Content -Path "$Out\not-built.txt" -Value ($Failed -join "`n") -Encoding utf8
+if ($Failed.Count -eq $Plugins.Count) {
+  # The plug-in sources still use GCC/Clang-only atomics and POSIX headers, so MSVC builds none of them yet. The Windows
+  # installer then ships without them, as every Windows release before 2.1.0 did: no manifest.json, and the installer job
+  # sees that and leaves the plug-ins out instead of failing the release. -Strict turns this back into an error.
+  $msg = "No HypnoMix plug-in builds on Windows yet (MSVC): the Windows installer ships without them."
+  if ($Strict) { throw $msg }
+  Write-Host "::warning title=Windows plug-ins::$msg"
+  if ($env:GITHUB_STEP_SUMMARY) { Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Native plug-ins (Windows)`n$msg" }
+  exit 0
+}
 if ($env:GITHUB_STEP_SUMMARY) {
   $note = if ($Failed.Count) { "Not built on Windows: " + ($Failed -join ", ") } else { "Every plug-in built." }
   Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Native plug-ins (Windows)`n$note"

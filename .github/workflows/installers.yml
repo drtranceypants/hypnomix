@@ -220,9 +220,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $buildArgs = @{ Edition = "${{ matrix.edition }}" }
-          # the plug-ins go inside the app ({app}\plugins); always present now, so a missing folder is an error
-          if (-not (Test-Path "build\native-plugins\manifest.json")) { throw "the built plug-ins are missing" }
-          $buildArgs["NativePluginsDir"] = "build\native-plugins"
+          # the plug-ins go inside the app ({app}\plugins). No manifest.json means none built with MSVC yet (the
+          # native-windows job says so in a warning); the installer then ships without them, as before 2.1.0.
+          if (Test-Path "build\native-plugins\manifest.json") {
+            $buildArgs["NativePluginsDir"] = "build\native-plugins"
+          } else {
+            Write-Host "::warning title=Windows plug-ins::No native plug-ins built for Windows; this installer leaves them out."
+          }
           ./packaging/windows/build.ps1 @buildArgs
       - name: Smoke test (silent install, the app answers, uninstall)
         shell: pwsh
