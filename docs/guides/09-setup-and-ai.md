@@ -295,7 +295,8 @@ why and the note stays as it was.
 
 - Asking the Assistant to forget something needs a word of three letters or more (or the note's id), so a stray
   "e" never wipes your notes. If the words match more than one note, nothing is forgotten: the Assistant lists the
-  notes it found and asks which one you mean. When it has a note's id, it forgets that note only.
+  notes it found, each marked global or with its project name, and asks which one you mean. Every note has its own
+  id, even when the same words are saved both globally and in a project, so forgetting by id removes that note only.
 - If `memory.json` gets damaged (for example a hand edit cut short), HypnoMix doesn't overwrite it: it renames it
   to `memory.corrupt-<date>.json` in the same folder and starts a new one. Copy your notes back from it by hand.
 

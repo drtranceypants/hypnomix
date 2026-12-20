@@ -1728,8 +1728,10 @@ def _tool(name, inp):
                 n = res["removed"]
                 if res["matches"]:
                     listed = "\n".join(
-                        f"- {m['text'][:80]}{'…' if len(m['text']) > 80 else ''} (id={m['id']})" for m in res["matches"][:10])
-                    return (f"That phrase matches {len(res['matches'])} notes, so nothing was forgotten. "
+                        f"- {m['text'][:80]}{'…' if len(m['text']) > 80 else ''} "
+                        f"(id={m['id']}, {('project ' + repr(m['project'])) if m.get('project') else 'global'})"
+                        for m in res["matches"][:10])
+                    return (f"That {'id' if id_val else 'phrase'} matches {len(res['matches'])} notes, so nothing was forgotten. "
                             f"Ask the user which one they mean, then forget it by its id:\n{listed}")
                 return f"Forgot {n} memory item{'s' if n != 1 else ''}." if n else "No matching memory item found."
             if act == "list":

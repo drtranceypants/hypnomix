@@ -124,7 +124,7 @@ def _empty_memory() -> dict:
     }
 
 
-def _clean_entry(raw: object) -> dict | None:
+def _clean_entry(raw: object, project: str = "") -> dict | None:
     if not isinstance(raw, dict):
         return None
     text = _scrub(str(raw.get("text") or "")).strip()
@@ -135,7 +135,10 @@ def _clean_entry(raw: object) -> dict | None:
         cat = "general"
     # A note added by hand without an id gets one made from its text, so it is the same on every load and the
     # Memory tab's forget (by id) finds it. A random one changed on each read and the note could not be removed.
-    mid = str(raw.get("id") or "").strip() or ("mem_" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:8])
+    # A global note keeps the id derived from its text alone (people's saved ids must keep working). A project note
+    # adds its project name, so the same text saved globally and in a project does not share one id.
+    seed = (project + "\n" + text) if project else text
+    mid = str(raw.get("id") or "").strip() or ("mem_" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:8])
     try:
         sv = int(raw.get("schema_version") or MEMORY_SCHEMA_VERSION)
     except (TypeError, ValueError):
@@ -173,6 +176,27 @@ def _clean_proposal(raw: object) -> dict | None:
     }
 
 
+def _unique_ids(out: dict) -> None:
+    """Make every note id unique across the global list and all projects, in place. The first note keeping an id is left
+    alone; a later copy (hand-written duplicates in memory.json) gets a new id derived from its scope, text and the old
+    id, so it is the same on every load. forget by id must never hit two notes."""
+    seen: set[str] = set()
+    scopes = [("", out["global"])] + list(out["projects"].items())
+    for proj, items in scopes:
+        for e in items:
+            mid = e["id"]
+            if mid.lower() in seen:
+                n = 0
+                while True:
+                    seed = f"{proj}\n{e['text']}\n{mid}" + (f"\n{n}" if n else "")
+                    mid = "mem_" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:8]
+                    if mid.lower() not in seen:
+                        break
+                    n += 1
+                e["id"] = mid
+            seen.add(mid.lower())
+
+
 def load_memory(home: Path | None = None) -> dict:
     """Load persistent user/project memory from <HYPNOMIX_HOME>/memory.json."""
     p = memory_json_path(home)
@@ -198,9 +222,10 @@ def load_memory(home: Path | None = None) -> dict:
             key = str(k or "").strip()[:120]
             if not key or not isinstance(v, list):
                 continue
-            cleaned = [e for e in (_clean_entry(x) for x in v) if e is not None][:MAX_PROJECT_MEMORIES]
+            cleaned = [e for e in (_clean_entry(x, key) for x in v) if e is not None][:MAX_PROJECT_MEMORIES]
             if cleaned:
                 out["projects"][key] = cleaned
+    _unique_ids(out)
     props = raw.get("proposals")
     if isinstance(props, list):
         out["proposals"] = [p for p in (_clean_proposal(x) for x in props) if p is not None][:MAX_PROPOSALS]
@@ -340,6 +365,10 @@ def forget_detail(query_or_id: str, project: str = "", home: Path | None = None,
         else:
             scopes = []
         hits = [(k, e) for k, items in scopes for e in items if e["id"].lower() == needle]
+        if len(hits) > 1:
+            # Ids are made unique on load, so this is only a safety net: never remove two notes by one id.
+            out["matches"] = [{"id": e["id"], "text": e["text"], "project": k} for k, e in hits]
+            return out
         if not hits and not by_id and len(needle) >= MIN_FORGET_CHARS:
             # A phrase of one or two letters ("a", "e") would match nearly every note: only an exact id then.
             hits = [(k, e) for k, items in scopes for e in items if needle in e["text"].lower()]
