@@ -105,41 +105,45 @@ def measure_audio(y: np.ndarray, sr: int) -> dict[str, Any]:
 
 
 try:
-    from ears.release_gate import evaluate_audio_release_gate  # noqa: E402
+    from hypnomix.ears.release_gate import evaluate_audio_release_gate  # noqa: E402
     FULL_RELEASE_GATE = True
 except ImportError:
-    FULL_RELEASE_GATE = False
+    try:
+        from ears.release_gate import evaluate_audio_release_gate  # noqa: E402
+        FULL_RELEASE_GATE = True
+    except ImportError:
+        FULL_RELEASE_GATE = False
 
-    def evaluate_audio_release_gate(wav_path, *, reference_path=None, vocal_stem_path=None, backing_stem_path=None, profile="remix"):
-        """Built-in fallback: only TWO real checks (peak headroom, loudness/crest). Says so in its result."""
-        y, sr = sf.read(str(wav_path), dtype="float64", always_2d=True)
-        y = dsp.as_stereo(y)
-        peak = float(np.abs(y).max()) if len(y) else 0.0
-        peak_db = 20.0 * math.log10(max(peak, 1e-12))
-        _, rms_db = dsp.active_p85_rms(y, sr)
-        lufs = _integrated_lufs(y, sr)
-        if lufs is None:
-            lufs = rms_db - 0.6
-        crest_db = peak_db - rms_db
-        failures = []
-        checks = {
-            "clicks_clipping_and_true_peak": {"ok": peak_db <= -0.5, "metrics": {"sample_peak_dbfs": round(peak_db, 2)}},
-            "loudness_and_crest": {"ok": -15.5 <= lufs <= -8.0 and crest_db >= 7.5, "metrics": {"integrated_lufs": round(lufs, 2), "target_lufs_range": [-14.5, -8.5], "crest_factor_db": round(crest_db, 2), "min_crest_factor_db": 8.5, "low_end_crest_db": round(crest_db, 2), "min_low_end_crest_db": 6.5}},
-        }
-        if not checks["clicks_clipping_and_true_peak"]["ok"]:
-            failures.append(f"Peak {peak_db:.1f} dBFS exceeds -0.5 dB headroom ceiling.")
-        if not checks["loudness_and_crest"]["ok"]:
-            failures.append(f"Loudness {lufs:.1f} LUFS / crest {crest_db:.1f} dB outside remix corridor.")
-        return {
-            "ok": not failures,
-            "status": "pass" if not failures else "refine",
-            "failures": failures,
-            "failed_checks": [k for k, v in checks.items() if not v["ok"]],
-            "checks_by_name": checks,
-            "checks_run": list(checks),
-            "full_gate": False,
-            "metrics": {"integrated_lufs": round(lufs, 2), "sample_peak_dbfs": round(peak_db, 2), "true_peak_dbtp": round(peak_db, 2), "crest_factor_db": round(crest_db, 2)},
-        }
+        def evaluate_audio_release_gate(wav_path, *, reference_path=None, vocal_stem_path=None, backing_stem_path=None, profile="remix"):
+            """Built-in fallback: only TWO real checks (peak headroom, loudness/crest). Says so in its result."""
+            y, sr = sf.read(str(wav_path), dtype="float64", always_2d=True)
+            y = dsp.as_stereo(y)
+            peak = float(np.abs(y).max()) if len(y) else 0.0
+            peak_db = 20.0 * math.log10(max(peak, 1e-12))
+            _, rms_db = dsp.active_p85_rms(y, sr)
+            lufs = _integrated_lufs(y, sr)
+            if lufs is None:
+                lufs = rms_db - 0.6
+            crest_db = peak_db - rms_db
+            failures = []
+            checks = {
+                "clicks_clipping_and_true_peak": {"ok": peak_db <= -0.5, "metrics": {"sample_peak_dbfs": round(peak_db, 2)}},
+                "loudness_and_crest": {"ok": -15.5 <= lufs <= -8.0 and crest_db >= 7.5, "metrics": {"integrated_lufs": round(lufs, 2), "target_lufs_range": [-14.5, -8.5], "crest_factor_db": round(crest_db, 2), "min_crest_factor_db": 8.5, "low_end_crest_db": round(crest_db, 2), "min_low_end_crest_db": 6.5}},
+            }
+            if not checks["clicks_clipping_and_true_peak"]["ok"]:
+                failures.append(f"Peak {peak_db:.1f} dBFS exceeds -0.5 dB headroom ceiling.")
+            if not checks["loudness_and_crest"]["ok"]:
+                failures.append(f"Loudness {lufs:.1f} LUFS / crest {crest_db:.1f} dB outside remix corridor.")
+            return {
+                "ok": not failures,
+                "status": "pass" if not failures else "refine",
+                "failures": failures,
+                "failed_checks": [k for k, v in checks.items() if not v["ok"]],
+                "checks_by_name": checks,
+                "checks_run": list(checks),
+                "full_gate": False,
+                "metrics": {"integrated_lufs": round(lufs, 2), "sample_peak_dbfs": round(peak_db, 2), "true_peak_dbtp": round(peak_db, 2), "crest_factor_db": round(crest_db, 2)},
+            }
 
 # Exports root: ~/Desktop/HypnoMix, or HYPNOREMIX_EXPORT_ROOT (tests and custom setups point it somewhere else).
 DESKTOP_ROOT = Path(os.environ.get("HYPNOREMIX_EXPORT_ROOT") or (Path.home() / "Desktop" / "HypnoMix"))
@@ -965,10 +969,13 @@ def select_vocal_tracks(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def gate_pass_text(n_checks: int, full_gate: bool) -> str:
+def gate_pass_text(n_checks: int, full_gate: bool, n_spots: int = 0) -> str:
     """Says exactly which checks ran: never claims the full Release Gate when only the basic ones are installed."""
     if full_gate:
-        return f"All {n_checks} Release Gate checks passed \u2014 mix balance, headroom, and tonal corridor clean."
+        text = f"All {n_checks} Release Gate checks passed"
+        if n_spots:
+            text += f" \u2014 {n_spots} spot{'s' if n_spots != 1 else ''} to check by ear"
+        return text
     return f"{n_checks} basic checks passed \u2014 full Release Gate not installed"
 
 
@@ -1042,58 +1049,78 @@ def evaluate_and_recommend_mix(
     move_acc: dict[int, dict[str, Any]] = {}
     findings: list[str] = list(gate.get("failures") or [])
     checks_by_name = gate.get("checks_by_name") or {}
+    listen = [dict(x) for x in (gate.get("listen") or []) if isinstance(x, dict)]
+    for item in listen:
+        note = str(item.get("note") or "").strip()
+        t = item.get("time_s")
+        if isinstance(t, (int, float)) and t >= 0:
+            secs = int(round(float(t)))
+            findings.append(f"Listen at {secs // 60}:{secs % 60:02d} \u2014 {note}")
+        elif note:
+            findings.append(note)
 
-    # Check #3: True Peak / Clipping
-    c3 = checks_by_name.get("clicks_clipping_and_true_peak", {})
-    if c3 and not c3.get("ok", True):
-        for tr in remix_tracks:
-            _add_track_move(move_acc, tr["index"], -2.0, "true_peak_headroom", track_id=tr.get("id"))
+    def _live(name: str) -> dict[str, Any]:
+        """A check that failed and counts (advisory checks only point to places to listen: never a move)."""
+        c = checks_by_name.get(name) or {}
+        return c if (c and not c.get("ok", True) and not c.get("advisory")) else {}
 
-    # Check #4: Loudness & Crest
-    c4 = checks_by_name.get("loudness_and_crest", {})
-    if c4 and not c4.get("ok", True):
+    def _half(excess: float) -> float:
+        """About half the measured excess, 0.1 dB steps, at least 0.5 dB and at most 2.5 dB (so passes converge, never overshoot)."""
+        return max(0.5, min(2.5, round(float(excess) * 0.5, 1)))
+
+    # Check #3: True peak. Only real headroom trouble (above -0.5 dBTP) moves faders; loudness is the master's job.
+    c3 = _live("clicks_clipping_and_true_peak")
+    if c3:
+        tp = (c3.get("metrics") or {}).get("true_peak_dbtp")
+        if tp is None:
+            tp = (gate.get("metrics") or {}).get("true_peak_dbtp")
+        if tp is not None and float(tp) > -0.5:
+            cut = _half(float(tp) + 1.0)
+            for tr in remix_tracks:
+                _add_track_move(move_acc, tr["index"], -cut, "true_peak_headroom", track_id=tr.get("id"))
+
+    # Check #4: Loudness & Crest. Loudness outside the corridor is a finding only; the low end still gets a move.
+    c4 = _live("loudness_and_crest")
+    if c4:
         c4m = c4.get("metrics", {})
-        lufs_val = float(c4m.get("integrated_lufs", -11.0))
-        l_min, l_max = c4m.get("target_lufs_range", [-14.5, -8.5])
-        if lufs_val > l_max or float(c4m.get("crest_factor_db", 12.0)) < float(c4m.get("min_crest_factor_db", 8.5)):
-            for tr in remix_tracks:
-                _add_track_move(move_acc, tr["index"], -1.5, "loudness_crest_headroom", track_id=tr.get("id"))
-        elif lufs_val < l_min:
-            for tr in remix_tracks:
-                _add_track_move(move_acc, tr["index"], +1.5, "loudness_target_lift", track_id=tr.get("id"))
         if float(c4m.get("low_end_crest_db", 10.0)) < float(c4m.get("min_low_end_crest_db", 6.5)):
             for tr in (bass_tracks or remix_tracks):
                 _add_track_move(move_acc, tr["index"], -1.5, "low_end_crest", track_id=tr.get("id"))
 
-    # Check #6: Tonal balance corridor (mud 250-500 Hz, sub, harshness, hiss)
-    c6 = checks_by_name.get("tonal_balance_corridor", {})
-    if c6 and not c6.get("ok", True):
+    # Check #6: Tonal balance corridor (mud 250-500 Hz, sub, harshness, hiss): half the excess, per band
+    c6 = _live("tonal_balance_corridor")
+    if c6:
         bands = c6.get("metrics", {}).get("bands_rel_mid_db", {})
-        if float(bands.get("low_mid_mud_250_500", 0.0)) > 5.5:
-            targets = pad_verb_tracks or remix_tracks
-            for tr in targets:
-                _add_track_move(move_acc, tr["index"], -2.0, "low_mid_mud_250_500", track_id=tr.get("id"))
-        if float(bands.get("sub_bass_35_120", 0.0)) > 14.0:
+        mud = float(bands.get("low_mid_mud_250_500", 0.0))
+        if mud > 5.5:
+            for tr in (pad_verb_tracks or remix_tracks):
+                _add_track_move(move_acc, tr["index"], -_half(mud - 5.5), "low_mid_mud_250_500", track_id=tr.get("id"))
+        sub = float(bands.get("sub_bass_35_120", 0.0))
+        if sub > 14.0:
             for tr in (bass_tracks or remix_tracks):
-                _add_track_move(move_acc, tr["index"], -2.0, "excess_sub_bass", track_id=tr.get("id"))
-        elif float(bands.get("sub_bass_35_120", 0.0)) < -14.0:
+                _add_track_move(move_acc, tr["index"], -_half(sub - 14.0), "excess_sub_bass", track_id=tr.get("id"))
+        elif sub < -14.0:
             for tr in (bass_tracks or remix_tracks):
-                _add_track_move(move_acc, tr["index"], +1.5, "thin_sub_bass", track_id=tr.get("id"))
-        if float(bands.get("harshness_2500_5500", 0.0)) > 3.5 or float(bands.get("air_hiss_7000_14000", 0.0)) > 1.0:
+                _add_track_move(move_acc, tr["index"], +_half(-14.0 - sub), "thin_sub_bass", track_id=tr.get("id"))
+        harsh = float(bands.get("harshness_2500_5500", 0.0))
+        air = float(bands.get("air_hiss_7000_14000", 0.0))
+        if harsh > 3.5 or air > 1.0:
             for tr in (bright_tracks or remix_tracks):
-                _add_track_move(move_acc, tr["index"], -1.5, "harshness_hiss", track_id=tr.get("id"))
+                _add_track_move(move_acc, tr["index"], -_half(max(harsh - 3.5, air - 1.0)), "harshness_hiss", track_id=tr.get("id"))
 
     # Check #9: Vocal SNR & Anti-Bare-Acapella
-    c9 = checks_by_name.get("vocal_snr_and_anti_acapella", {})
-    if c9 and not c9.get("ok", True):
+    c9 = _live("vocal_snr_and_anti_acapella")
+    if c9:
         c9m = c9.get("metrics", {})
         snr = c9m.get("median_vocal_to_backing_snr_db")
-        if snr is not None and float(snr) < float(c9m.get("min_snr_threshold_db", -9.0)):
-            # Preserve lead-vs-harmony balance by lifting all vocal tracks uniformly and tucking remix layers
+        thr = float(c9m.get("min_snr_threshold_db", -9.0))
+        if snr is not None and float(snr) < thr:
+            # Preserve lead-vs-harmony balance by lifting all vocal tracks uniformly and tucking remix layers by half that
+            lift = _half(thr - float(snr))
             for tr in vocal_tracks:
-                _add_track_move(move_acc, tr["index"], +1.5, "vocal_snr_clarity", track_id=tr.get("id"))
+                _add_track_move(move_acc, tr["index"], +lift, "vocal_snr_clarity", track_id=tr.get("id"))
             for tr in remix_tracks:
-                _add_track_move(move_acc, tr["index"], -1.0, "vocal_snr_headroom", track_id=tr.get("id"))
+                _add_track_move(move_acc, tr["index"], -round(lift * 0.5, 2), "vocal_snr_headroom", track_id=tr.get("id"))
         if c9m.get("bare_acapella_dropouts"):
             for tr in (pad_verb_tracks or remix_tracks):
                 _add_track_move(move_acc, tr["index"], +1.5, "anti_bare_acapella", track_id=tr.get("id"))
@@ -1151,12 +1178,12 @@ def evaluate_and_recommend_mix(
             moves.append(mv)
 
     gm = gate["metrics"]
-    failed_count = len(gate.get("failed_checks") or [])
-    score = max(1.0, min(10.0, 9.5 - failed_count * 1.1))
+    failed_checks = [n for n in (gate.get("failed_checks") or []) if not (checks_by_name.get(n) or {}).get("advisory")]
+    score = max(1.0, min(10.0, 9.5 - len(failed_checks) * 1.1 - len(listen) * 0.2))
     checks_run = list(gate.get("checks_run") or checks_by_name)
     full_gate = bool(gate.get("full_gate", FULL_RELEASE_GATE))
-    if not findings:
-        findings.append(gate_pass_text(len(checks_run), full_gate))
+    if not failed_checks and not gate.get("failures"):
+        findings.insert(0, gate_pass_text(len(checks_run), full_gate, len(listen)))
 
     verdict = "pass" if (gate["ok"] and not moves) else "refine"
     return {
@@ -1173,7 +1200,8 @@ def evaluate_and_recommend_mix(
             "ok": gate["ok"],
             "status": gate["status"],
             "profile": gate_profile,
-            "failed_checks": gate["failed_checks"],
+            "failed_checks": failed_checks,
+            "listen": listen,
             "checks_run": checks_run,
             "full_gate": full_gate,
             "metrics": gm,
@@ -1193,6 +1221,11 @@ def _fallback_limit(src_wav: Path, dst_wav: Path, target_lufs: float) -> None:
     gain_db = max(-6.0, min(14.0, (target_lufs + 0.6) - rms_db))
     y_g = y * (10.0 ** (gain_db / 20.0))
     y_lim = dsp.soft_tanh_ceiling(y_g, ceiling=dsp.CEIL_NEG1_DBFS)
+    for _ in range(2):          # the soft clip only limits sample peaks: trim until the true peak is also at or under -1.0 dBTP
+        tp = _true_peak_dbtp(y_lim, sr)
+        if tp is None or tp <= -1.0:
+            break
+        y_lim = y_lim * (10.0 ** ((-1.0 - tp - 0.05) / 20.0))
     sf.write(str(dst_wav), y_lim.astype(np.float32), 48000, subtype="PCM_24")
 
 
@@ -1245,6 +1278,26 @@ def _encode_mp3(src_wav: Path, dst_mp3: Path) -> None:
          "-codec:a", "libmp3lame", "-b:a", "320k", str(dst_mp3)],
         check=True, capture_output=True,
     )
+
+
+def _decoded_true_peak(audio_path: Path, tmp_dir: Path) -> float | None:
+    """True peak of a finished file after it is decoded again (what a player hears), or None when ffmpeg cannot decode it."""
+    if not shutil.which("ffmpeg"):
+        return None
+    dec = tmp_dir / "decoded_check.wav"
+    try:
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(audio_path), "-c:a", "pcm_f32le", str(dec)],
+                       check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+        y, sr = sf.read(str(dec), dtype="float64", always_2d=True)
+        tp = _true_peak_dbtp(dsp.as_stereo(y), sr)
+        return None if tp is None else round(tp, 2)
+    except Exception:
+        return None
+    finally:
+        try:
+            dec.unlink()
+        except OSError:
+            pass
 
 
 def _publish_pair(out_dir: Path, stem: str, parts: list[tuple[Path, str]]) -> list[Path]:
@@ -1335,6 +1388,25 @@ def master_and_export(set_info: dict[str, Any], capture_wav: str, config: dict[s
             else:
                 mp3_error = "ffmpeg not found \u2014 no MP3 written"
 
+        gate_result: dict[str, Any] | None = None
+        gate_error = None
+        try:
+            g = evaluate_audio_release_gate(str(work_wav), profile="master")
+            gate_result = {
+                "ok": bool(g.get("ok")),
+                "failed_checks": list(g.get("failed_checks") or []),
+                "failures": list(g.get("failures") or []),
+                "listen": list(g.get("listen") or []),
+                "metrics": g.get("metrics") or {},
+            }
+        except Exception as exc:
+            gate_error = f"Release Gate check could not run: {str(exc)[:120]}"
+        mp3_tp = _decoded_true_peak(work_mp3, tmp_dir) if work_mp3 else None
+        mp3_note = None
+        if mp3_tp is not None and mp3_tp > -0.1:
+            mp3_note = (f"The MP3 overshoots 0 dBTP after decoding ({mp3_tp:.1f} dBTP); "
+                        "lower the loudness target and export again.")
+
         stem = f"{slug}_{'HypnoMaster' if kind == 'hypnomaster' else 'QuickMaster'}"
         parts = [(work_wav, ".wav")] + ([(work_mp3, ".mp3")] if work_mp3 else [])
         finals = _publish_pair(out_dir, stem, parts)
@@ -1351,7 +1423,7 @@ def master_and_export(set_info: dict[str, Any], capture_wav: str, config: dict[s
         "ok": True,
         "master_kind": kind,
         "master_label": label,
-        "master_note": None if why_not is None else f"{label} used: {why_not}",
+        "master_note": " ".join(x for x in (None if why_not is None else f"{label} used: {why_not}", mp3_note) if x) or None,
         "target_lufs": target_lufs,
         "master_lufs": measured["lufs"],
         "measured": measured,
@@ -1363,6 +1435,9 @@ def master_and_export(set_info: dict[str, Any], capture_wav: str, config: dict[s
         "mp3_sr": 44100 if out_mp3 else None,
         "mp3_bitrate_kbps": 320 if out_mp3 else None,
         "mp3_error": mp3_error,
+        "mp3_true_peak_dbtp": mp3_tp,
+        "release_gate": gate_result,
+        **({"release_gate_error": gate_error} if gate_error else {}),
     }
 
 
