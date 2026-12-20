@@ -89,6 +89,24 @@ class Isolated(unittest.TestCase):
             conn.close()
 
 
+class NonFiniteReadings(unittest.TestCase):
+    def test_an_all_nan_capture_reads_as_silent_and_nan_samples_are_left_out(self):
+        self.assertEqual(srv._rms_dbfs(np.full((4800, 2), np.nan)), -120.0)
+        self.assertLess(srv._rms_dbfs(np.full((4800, 2), np.nan)), srv.SILENT_DBFS)
+        y = np.full((4800, 2), 0.5)
+        y[::7] = np.nan
+        y[3] = np.inf
+        self.assertAlmostEqual(srv._rms_dbfs(y), 20 * np.log10(0.5), places=6)
+
+    def test_numpy_numbers_count_and_numpy_nan_does_not(self):
+        self.assertTrue(srv._finite(np.float32(-1.5)))
+        self.assertTrue(srv._finite(np.int64(3)))
+        self.assertFalse(srv._finite(np.float32("nan")))
+        self.assertFalse(srv._finite(np.float64("inf")))
+        self.assertFalse(srv._finite(np.bool_(True)))
+        self.assertFalse(srv._finite(True))
+
+
 class HttpSecurity(Isolated):
     def test_host_and_origin_rejected_and_loopback_allowed(self):
         port = self.start_server()

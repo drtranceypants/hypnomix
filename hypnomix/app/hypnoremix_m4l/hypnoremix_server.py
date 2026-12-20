@@ -56,8 +56,14 @@ SILENT_MESSAGE = "Capture was silent \u2014 play the song while capturing"
 
 
 def _rms_dbfs(y: np.ndarray) -> float:
+    """RMS level in dBFS over the finite samples; a capture of only NaN or infinity reads as silent (-120)."""
     if y is None or not len(y):
         return -120.0
+    y = np.asarray(y)
+    if not np.isfinite(y).all():
+        y = y[np.isfinite(y)]
+        if not y.size:
+            return -120.0
     return 20.0 * math.log10(max(float(np.sqrt(np.mean(np.square(y, dtype=np.float64)))), 1e-12))
 
 
@@ -1002,7 +1008,8 @@ SONG_MARGIN_DB = 1.0     # a problem the song alone already has is the remix's o
 
 def _finite(v: Any) -> bool:
     """A real number the critic can act on: NaN or infinity (a failed measurement) never moves a fader."""
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+    return (isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, (bool, np.bool_))
+            and math.isfinite(float(v)))
 
 
 def critic_progress(checks_by_name: dict[str, Any], gate_metrics: dict[str, Any] | None = None) -> dict[str, float]:
@@ -1234,7 +1241,7 @@ def evaluate_and_recommend_mix(
     if c4 and not c4.get("ok", True) and not c4.get("advisory"):
         loudness_only = (float(c4m.get("crest_factor_db", 99.0)) >= float(c4m.get("min_crest_factor_db", 0.0))
                          and float(c4m.get("low_end_crest_db", 99.0)) >= float(c4m.get("min_low_end_crest_db", 0.0)))
-        if loudness_only and isinstance(c4m.get("integrated_lufs"), (int, float)):
+        if loudness_only and _finite(c4m.get("integrated_lufs")):
             findings = [f for f in findings if "loudness_and_crest" not in f and not f.startswith("Loudness ")]
             findings.append(f"Loudness before mastering: {float(c4m['integrated_lufs']):.1f} LUFS. "
                             "The master export brings it to your loudness target.")

@@ -434,6 +434,21 @@ class TestAIMemoryBugs(unittest.TestCase):
         ids = [e["id"] for e in AM.load_memory(self.home)["global"]]
         self.assertEqual(ids, [keep["id"]])
 
+    def test_a_long_project_name_and_many_project_notes_still_leave_the_proposal_whole(self):
+        proj = "P" * 120                                           # the longest project name memory keeps
+        for i in range(18):                                        # more than the 15 newest the block can show
+            AM.remember(f"Project note {i}: " + "tuck the pads under the vocal " * 8, project=proj, home=self.home)
+        for i in range(3):
+            AM.remember(f"Global taste {i}: " + "warm tape on the bus " * 6, home=self.home)
+        prop = AM.propose_learning("Check mono before export", home=self.home)
+        block = AM.memory_prompt_block(project_name=proj, home=self.home)
+        self.assertLessEqual(len(block), AM.MAX_MEMORY_PROMPT_CHARS)
+        self.assertNotIn("[memory truncated]", block)
+        self.assertIn(f"(id={prop['id']})", block)
+        self.assertIn("Project note 17", block)
+        shown = sum(1 for i in range(18) if f"Project note {i}:" in block)
+        self.assertIn(f"({18 - shown} older project notes not shown", block)   # counts all 18, not the newest 15
+
     def test_memory_tool_forget_prefers_the_id_over_the_phrase(self):
         a = AM.remember("Long reverb on the vocals", home=self.home)
         b = AM.remember("Short reverb on the snare", home=self.home)

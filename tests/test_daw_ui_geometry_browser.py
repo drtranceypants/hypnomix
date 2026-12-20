@@ -233,7 +233,6 @@ class DawUiGeometryStaticInvariants(unittest.TestCase):
         )
 
 
-@unittest.skipUnless(_playwright_available(), "playwright not installed in this Python environment")
 class FirstPaintFailSafe(unittest.TestCase):
     def test_head_script_lifts_the_dock_stand_in_after_load(self) -> None:
         """review R9: the head script must not rely on js/layout_mode.js alone to lift as-dock-pending."""
@@ -243,6 +242,7 @@ class FirstPaintFailSafe(unittest.TestCase):
         self.assertIsNotNone(m, "index.html's head script needs a fail-safe that lifts as-dock-pending after load")
 
 
+@unittest.skipUnless(_playwright_available(), "playwright not installed in this Python environment")
 class DawUiGeometryBrowserChecks(unittest.TestCase):
     """Real-Chrome geometry, overflow, SVG visibility, and popover hit-test assertions."""
 

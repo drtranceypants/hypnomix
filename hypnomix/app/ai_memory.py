@@ -572,18 +572,21 @@ def memory_prompt_block(project_name: str = "", home: Path | None = None) -> str
         recent_projs = list(mem["projects"].keys())[-5:]
         head.append("Projects with saved notes: " + ", ".join(recent_projs))
 
-    # 140 for the global heading and its "older notes" line, 160 for the project heading and its line
-    room = MAX_MEMORY_PROMPT_CHARS - len("\n".join(parts + head + tail)) - 140 - (160 if proj_notes else 0)
+    # 140 for the global heading and its "older notes" line; the project heading and its line at their real length
+    proj_head = f"Remembered notes for current project ({proj}):"
+    proj_more = "({n} older project notes not shown: memory(action='list') reads them all)"
+    proj_reserve = len(proj_head) + len(proj_more) + 12 if proj_notes else 0
+    room = MAX_MEMORY_PROMPT_CHARS - len("\n".join(parts + head + tail)) - 140 - proj_reserve
     room = max(room, 0)
     proj_lines: list[str] = []
     if proj_notes:
         proj_room = room * 2 // 3 if mem["global"] else room
         proj_lines = _fit([f"- {e['text']}" for e in proj_notes], proj_room)
         room -= len("\n".join(proj_lines)) + 1 if proj_lines else 0
-        left_p = len(proj_notes) - len(proj_lines)
-        proj_lines.insert(0, f"Remembered notes for current project ({proj}):")
+        left_p = len(mem["projects"][proj]) - len(proj_lines)
+        proj_lines.insert(0, proj_head)
         if left_p > 0:
-            proj_lines.append(f"({left_p} older project notes not shown: memory(action='list') reads them all)")
+            proj_lines.append(proj_more.format(n=left_p))
 
     if mem["global"]:
         shown = _fit([f"- [{e['category']}] {e['text']}" for e in mem["global"][-25:]], room)

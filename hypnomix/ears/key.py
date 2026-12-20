@@ -140,6 +140,9 @@ def hpss(S, margin=1.0, kernel_size=31):
     threads. Anything unusual (not 2-D, an even kernel, a NaN or infinity) goes to librosa itself."""
     import librosa
     S0 = S
+    style = _hpss_style(librosa) if FAST_HPSS else None
+    if style is None or isinstance(kernel_size, bool) or not isinstance(kernel_size, (int, np.integer)):
+        return librosa.decompose.hpss(S0, margin=margin, kernel_size=kernel_size)   # a (harmonic, percussive) pair too
     if np.iscomplexobj(S):
         S, phase = librosa.magphase(S)
     else:
@@ -149,9 +152,6 @@ def hpss(S, margin=1.0, kernel_size=31):
         return librosa.decompose.hpss(S0, margin=margin, kernel_size=kernel_size)
     if mh < 1 or mp < 1:
         return librosa.decompose.hpss(S0, margin=margin, kernel_size=kernel_size)    # librosa says why
-    style = _hpss_style(librosa) if FAST_HPSS else None
-    if style is None:
-        return librosa.decompose.hpss(S0, margin=margin, kernel_size=kernel_size)
     harm, perc = _median31(S, 1, kernel_size), _median31(S, 0, kernel_size)
     split = mh == 1 and mp == 1
     mask_h = librosa.util.softmask(harm, perc * mh, power=2.0, split_zeros=split)

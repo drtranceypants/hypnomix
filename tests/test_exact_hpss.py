@@ -53,7 +53,9 @@ class HpssIsLibrosas(unittest.TestCase):
                 self.assertIs(key.hpss(S), sentinel)
             with mock.patch.object(key, "FAST_HPSS", True), mock.patch.object(key, "_hpss_style_cache", [None]):
                 self.assertIs(key.hpss(S), sentinel)
-            self.assertEqual(theirs.call_count, 2)
+            with mock.patch.object(key, "FAST_HPSS", True), mock.patch.object(key, "_hpss_style_cache", ["1.0"]):
+                self.assertIs(key.hpss(S, kernel_size=(11, 31)), sentinel)    # a (harmonic, percussive) pair
+            self.assertEqual(theirs.call_count, 3)
 
     def test_spectrograms_of_every_kind_and_margin(self):
         import librosa
