@@ -232,14 +232,43 @@ def _time_varying_lpf_stereo(
     zi_l = np.zeros((1, 2), dtype=np.float64)
     zi_r = np.zeros((1, 2), dtype=np.float64)
 
-    for start in range(0, n, block_size):
+    starts = range(0, n, block_size)
+    fcs = []
+    for start in starts:
+        fc = float(np.mean(cutoff_hz[start:min(n, start + block_size)]))
+        fcs.append(max(40.0, min(fc, nyq * 0.92)))
+    # every block's filter designed in one go (signal.butter per block was most of the time)
+    all_sos = _butter2_lowpass_sos(np.asarray(fcs, dtype=np.float64) / nyq)
+    for i, start in enumerate(starts):
         end = min(n, start + block_size)
-        fc = float(np.mean(cutoff_hz[start:end]))
-        fc = max(40.0, min(fc, nyq * 0.92))
-        sos = signal.butter(2, fc / nyq, btype="lowpass", output="sos")
+        sos = all_sos[i:i + 1]
         out[start:end, 0], zi_l = signal.sosfilt(sos, stereo[start:end, 0], zi=zi_l)
         out[start:end, 1], zi_r = signal.sosfilt(sos, stereo[start:end, 1], zi=zi_r)
     return out
+
+
+def _butter2_lowpass_sos(wn: np.ndarray) -> np.ndarray:
+    """`signal.butter(2, w, btype="lowpass", output="sos")[0]` for every w in `wn` (0 < w < 1) at once, by scipy's own
+    steps (pre-warp, analog poles, bilinear transform, one section). A coefficient can differ from scipy's in the last
+    bit (vectorised tan; scipy multiplies the poles through np.convolve); tests/test_render_lpf_speed.py bounds the
+    filtered output against the per-block scipy design."""
+    wn = np.asarray(wn, dtype=np.float64)
+    warped = 4.0 * np.tan(np.pi * wn / 2.0)                              # iirfilter's pre-warp (fs = 2)
+    p = -np.exp(1j * np.pi * np.arange(-1, 2, 2) / 4.0)                  # buttap(2)
+    p = warped[:, None] * p[None, :]                                     # lp2lp_zpk
+    pz = (4.0 + p) / (4.0 - p)                                           # bilinear_zpk (fs2 = 4)
+    k = (warped ** 2) * np.real(1.0 / np.prod(4.0 - p, axis=1))
+    up = np.where(pz[:, 0].imag > 0, pz[:, 0], pz[:, 1])
+    down = np.where(pz[:, 0].imag > 0, pz[:, 1], pz[:, 0])
+    p1 = (up + np.conj(down)) / 2.0                                      # _cplxreal
+    sos = np.empty((wn.size, 6), dtype=np.float64)
+    sos[:, 0] = k
+    sos[:, 1] = 2.0 * k
+    sos[:, 2] = k
+    sos[:, 3] = 1.0
+    sos[:, 4] = (-2.0 * p1.real)
+    sos[:, 5] = (p1 * np.conj(p1)).real
+    return sos
 
 
 def _shimmer_plate_reverb(
