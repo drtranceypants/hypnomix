@@ -53,6 +53,12 @@ if (_REPO_TOP / "hypnomix" / "core").is_dir() and str(_REPO_TOP) not in sys.path
 
 SILENT_DBFS = -60.0
 SILENT_MESSAGE = "Capture was silent \u2014 play the song while capturing"
+# The shortest capture the critic will judge. The Release Gate itself only refuses audio under 0.25 s, but its
+# checks need room to see anything: loudness is read in 0.4 s blocks, the dynamics check follows a 1 s short-term
+# loudness curve (3 s is three readings), the dropout scan slides a 1.4 s window over the middle of the clip, and the
+# vocal-gap rule looks for a 3 s hole. Under that a verdict is a guess and a fader move is noise (a 0.25 s capture
+# once got a -2.5 dB move). The device records 20 s, so normal use is far above this.
+MIN_CAPTURE_SECONDS = 3.0
 
 
 def _rms_dbfs(y: np.ndarray) -> float:
@@ -1121,7 +1127,13 @@ def evaluate_and_recommend_mix(
     # NaN or infinite samples count as silence: a capture of nothing but NaN once got a -1.5 dB move
     if y_cap is not None and _rms_dbfs(y_cap[np.isfinite(y_cap)]) < SILENT_DBFS:
         return {"ok": False, "verdict": "silent", "score": 0, "moves": [], "findings": [SILENT_MESSAGE], "error": SILENT_MESSAGE}
+    cap_seconds = (float(y_cap.shape[0]) / float(_sr_cap)) if (y_cap is not None and _sr_cap) else None
     del y_cap
+    if cap_seconds is not None and cap_seconds < MIN_CAPTURE_SECONDS:
+        # no moves and no "progress": a capture too short to judge must not start (or extend) a stalled state
+        msg = (f"Too short to judge: record at least {MIN_CAPTURE_SECONDS:g} seconds "
+               f"(this capture is {cap_seconds:.1f} s)")
+        return {"ok": False, "verdict": "too_short", "score": 0, "moves": [], "findings": [msg], "error": msg}
 
     gate_profile = str(config.get("gate_profile") or ("premaster" if config.get("is_premaster") else "remix"))
     if gate_profile not in ("master", "premaster", "remix", "import"):
