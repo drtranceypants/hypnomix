@@ -281,6 +281,23 @@ usage limits; the work happens in the agent's chat, not inside the app.
 Keep the HypnoMix app open alongside: the review page's A/B players are the quickest way to hear what the agent
 proposes. The optional extras are on the setup's **Extras** step (below).
 
+## What the Assistant remembers
+
+The Assistant keeps your tastes and project notes between chats, on your computer only, in
+`~/.hypnomix/memory.json` (a readable copy is in `memory.md` next to it). See and remove them on the Assistant's
+**Memory & Tastes** tab (the × beside a note). Notes for one song are shown to the Assistant only while that
+HypnoDAW session is open. **New Chat** saves the old conversation to **Past Chats**, where you can open it again.
+
+When the Assistant thinks something is worth remembering for good, it asks first: the idea waits on the
+**Memory & Tastes** tab under **Waiting for your OK**. Click **Remember** to keep it, or × to drop it. Nothing
+waiting there is saved until you say so. If a click doesn't work (for example the disk is full), a message says
+why and the note stays as it was.
+
+- Asking the Assistant to forget something needs a word of three letters or more (or the note's id), so a stray
+  "e" never wipes your notes.
+- If `memory.json` gets damaged (for example a hand edit cut short), HypnoMix doesn't overwrite it: it renames it
+  to `memory.corrupt-<date>.json` in the same folder and starts a new one. Copy your notes back from it by hand.
+
 ## Optional extras
 
 The installer leaves out three extras: two are GPL-3.0 (HypnoMix itself stays MIT), and one is about a gigabyte.

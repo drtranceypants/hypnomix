@@ -337,16 +337,26 @@ def _k_weighting_sos(sr: int) -> np.ndarray:
         return hp
 
 
+def _channel_gains(channels: int) -> np.ndarray:
+    """BS.1770 channel weights (L, R, C 1.0; Ls, Rs 1.41); any channel past the fifth counts 1.0. Sliced to five, a
+    6- or 8-channel file used to crash the whole gate."""
+    g = np.ones(max(1, int(channels)))
+    g[3:5] = 1.41
+    return g
+
+
 def _integrated_lufs(track: _Track) -> float:
     """Gated integrated loudness (BS.1770-4, same gating as pyloudnorm), block-wise."""
     sr = track.sr
     if track.n == 0:
         return -120.0
+    gains = _channel_gains(track.channels)
     if track.n <= int(0.42 * sr):
-        ms = float(np.sum(np.mean(np.asarray(track.data, dtype=np.float64) ** 2, axis=0)))
+        # one block: still K-weighted (plain power read about 0.65 dB high on a 0.41 s clip)
+        y = sosfilt(_k_weighting_sos(sr), np.asarray(track.data, dtype=np.float64), axis=0)
+        ms = float(np.sum(gains * np.mean(y ** 2, axis=0)))
         return float(-0.691 + _pow_to_db(ms))
     energy, step = track.kweighted_subblocks()
-    gains = np.array([1.0, 1.0, 1.0, 1.41, 1.41])[: track.channels]
     t_total = track.n / float(sr)
     n_blocks = int(np.round((t_total - 0.4) / 0.1)) + 1
     n_sub = energy.shape[1]
@@ -1659,6 +1669,8 @@ def _extract_backing_proxy_frame_db(track: _Track, frame_s: float = 0.25) -> Tup
     sos_low = butter(4, min(200.0, 0.45 * sr), btype="lowpass", fs=sr, output="sos")
     sos_hi = butter(4, min(4800.0, 0.45 * sr), btype="highpass", fs=sr, output="sos") if sr > 10500 else None
 
+    if track.n == 0:                          # an empty file: nothing to filter (sosfilt fails on no samples)
+        return np.array([-120.0]), np.array([-120.0])
     if n_frames == 0:
         mid = np.asarray(track.mono, dtype=np.float64)
         side = (0.5 * (data[:, 0].astype(np.float64) - data[:, 1])) if track.channels >= 2 else np.zeros_like(mid)
@@ -1795,6 +1807,8 @@ def _check_9_vocal_snr_and_anti_acapella(
                         f"The backing seems to drop out for {t1 - t0:.1f} seconds at {_fmt_time(t0)} while the vocal keeps going; "
                         "make sure that a cappella moment is intended.", 0.5 + 0.05 * (t1 - t0)))
 
+    # one check can't crowd out the others: a long a cappella-heavy song made all 8 top-level notes check 9's
+    listen = sorted(listen, key=lambda it: -it["_severity"])[:PER_CHECK_LISTEN_CAP]
     return _finish_check(
         9, name, title, hard, soft, listen, warnings,
         metrics={

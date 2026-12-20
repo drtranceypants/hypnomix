@@ -200,7 +200,7 @@ class TestAIMemoryAndSkills(unittest.TestCase):
             DW.ENGINE = _FakeEngine()
             CH.CHAT["daw_tools"] = {"daw_tracks_list": {"engine": "tracks_list"}}
 
-            def _fake_read(tool_name, args):
+            def _fake_read(tool_name, args, **_kw):
                 if tool_name == "session_get_info":
                     return {"sessionName": "Night Drive", "tempoBpm": 124, "sampleRate": 48000, "transport": "stopped"}
                 if tool_name == "tracks_list":
@@ -226,7 +226,7 @@ class TestAIMemoryAndSkills(unittest.TestCase):
             self.assertTrue(CH.with_session_map("make the vocal louder").endswith("\n\nmake the vocal louder"))
 
             # Mutating live session state (BPM/solo) updates Block 2 without busting Block 1's cache
-            def _fake_read_2(tool_name, args):
+            def _fake_read_2(tool_name, args, **_kw):
                 if tool_name == "session_get_info":
                     return {"sessionName": "Night Drive", "tempoBpm": 128, "sampleRate": 48000, "transport": "stopped"}
                 if tool_name == "tracks_list":
@@ -292,6 +292,180 @@ class TestAIMemoryAndSkills(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(body["ok"])
         self.assertFalse(any("Temp idea" in m["text"] for m in AM.load_memory(self.home)["global"]))
+
+
+class TestAIMemoryBugs(unittest.TestCase):
+    """2.1.2 ratchet: each of these failed on the 2.1.1 code."""
+    setUp = TestAIMemoryAndSkills.setUp
+    tearDown = TestAIMemoryAndSkills.tearDown
+
+    def _fake_engine(self, info, tracks, calls=None):
+        from hypnomix.app import daw as DW
+
+        class _Eng:
+            def alive(self):
+                return True
+
+            def call(self, method, params, timeout=None):
+                if calls is not None:
+                    calls.append((params.get("name"), timeout))
+                if params.get("name") == "session_get_info":
+                    return {"structuredContent": info}
+                if params.get("name") == "tracks_list":
+                    return {"structuredContent": {"tracks": tracks}}
+                return {"structuredContent": {}}
+
+        old = getattr(DW, "ENGINE", None), CH.CHAT.get("daw_tools")
+        DW.ENGINE = _Eng()
+        CH.CHAT["daw_tools"] = {"daw_tracks_list": {"engine": "tracks_list"}}
+
+        def undo():
+            DW.ENGINE, CH.CHAT["daw_tools"] = old
+        self.addCleanup(undo)
+
+    # ---- ai_memory.py
+    def test_corrupt_memory_file_is_set_aside_not_overwritten(self):
+        p = AM.memory_json_path(self.home)
+        p.write_text('{"global": [{"text": "my hand-edited note", ', encoding="utf-8")   # cut short
+        AM.remember("A new note after the damage", home=self.home)
+        kept = list(self.home.glob("memory.corrupt-*.json"))
+        self.assertEqual(len(kept), 1, "the unreadable file must be kept, not overwritten by the next save")
+        self.assertIn("my hand-edited note", kept[0].read_text(encoding="utf-8"))
+        self.assertEqual([e["text"] for e in AM.load_memory(self.home)["global"]], ["A new note after the damage"])
+
+    def test_memory_file_with_a_bom_still_reads(self):
+        AM.memory_json_path(self.home).write_text(
+            json.dumps({"global": [{"id": "mem_bom1", "text": "Keep the kick dry", "category": "taste"}]}),
+            encoding="utf-8-sig")
+        self.assertEqual([e["text"] for e in AM.load_memory(self.home)["global"]], ["Keep the kick dry"])
+
+    def test_note_added_by_hand_without_id_can_be_forgotten_by_id(self):
+        AM.memory_json_path(self.home).write_text(
+            json.dumps({"global": [{"text": "Prefer tape saturation on bass"}]}), encoding="utf-8")
+        first = AM.load_memory(self.home)["global"][0]["id"]
+        self.assertEqual(first, AM.load_memory(self.home)["global"][0]["id"], "the id must not change between loads")
+        self.assertEqual(AM.forget(first, home=self.home), 1)
+
+    def test_forget_with_one_or_two_letters_matches_ids_only(self):
+        for t in ("Warm bass", "Bright vocals", "Gentle tuning"):
+            AM.remember(t, home=self.home)
+        self.assertEqual(AM.forget("e", home=self.home), 0)
+        self.assertEqual(AM.forget("ar", home=self.home), 0)
+        self.assertEqual(len(AM.load_memory(self.home)["global"]), 3)
+        self.assertEqual(AM.forget("warm", home=self.home), 1)
+
+    def test_approve_learning_saves_once_so_a_failed_save_never_loses_the_proposal(self):
+        from unittest import mock
+        prop = AM.propose_learning("Always gain-stage before compressing", home=self.home)
+        real_save, n = AM.save_memory, []
+
+        def flaky(mem, home=None):
+            n.append(1)
+            if len(n) > 1:
+                raise OSError("disk full")
+            return real_save(mem, home)
+        with mock.patch.object(AM, "save_memory", flaky):
+            try:
+                AM.approve_learning(prop["id"], home=self.home)
+            except OSError:
+                pass
+        mem = AM.load_memory(self.home)
+        saved = any("gain-stage" in e["text"] for e in mem["global"])
+        pending = any(p["id"] == prop["id"] for p in mem["proposals"])
+        self.assertTrue(saved or pending, "the proposal vanished without becoming a note")
+        self.assertEqual(len(n), 1)
+
+    def test_long_global_notes_never_push_out_the_project_notes_or_proposals(self):
+        for i in range(25):
+            AM.remember(f"Global taste number {i}: " + "warm tape saturation on the mix bus " * 12, home=self.home)
+        AM.remember("Keep the outro long", project="Night Drive", home=self.home)
+        prop = AM.propose_learning("Check mono before export", home=self.home)
+        block = AM.memory_prompt_block(project_name="Night Drive", home=self.home)
+        self.assertLessEqual(len(block), AM.MAX_MEMORY_PROMPT_CHARS)
+        self.assertIn("Keep the outro long", block)
+        self.assertIn(prop["id"], block)
+        self.assertIn("Global taste number 24", block)            # the newest global note is kept
+        self.assertIn("older notes not shown", block)
+
+    # ---- chat.py
+    def test_memory_tool_forget_by_json_id_removes_that_note_only(self):
+        keep = AM.remember("None of the reverb on the drums", home=self.home)
+        gone = AM.remember("Warm analog bass", home=self.home)
+        res = CH.tool("memory", {"action": "forget", "arg": json.dumps({"id": gone["id"]})})
+        self.assertIn("Forgot 1", res)
+        ids = [e["id"] for e in AM.load_memory(self.home)["global"]]
+        self.assertEqual(ids, [keep["id"]])
+
+    def test_memory_tool_remember_json_without_text_saves_nothing(self):
+        res = CH.tool("memory", {"action": "remember", "arg": json.dumps({"category": "taste"})})
+        self.assertNotIn("Remembered", res)
+        self.assertEqual(AM.load_memory(self.home)["global"], [])
+
+    def test_project_name_comes_from_the_engines_session_name(self):
+        self._fake_engine({"sessionName": "Night Drive", "tempoBpm": 120}, [])
+        self.assertEqual(CH._current_project_name(), "Night Drive")
+        AM.remember("Keep the outro long", project="Night Drive", home=self.home)
+        self.assertIn("Keep the outro long", CH.dynamic_system_prompt())
+
+    def test_a_slow_engine_read_keeps_the_project_and_the_cached_system_prompt(self):
+        from hypnomix.app import daw as DW
+        self._fake_engine({"sessionName": "Night Drive"}, [])
+        AM.remember("Keep the outro long", project="Night Drive", home=self.home)
+        before = CH.anthropic_system_blocks()
+        real = DW.ENGINE.call
+
+        def slow(method, params, timeout=None):
+            raise RuntimeError("the engine did not answer in time")
+        DW.ENGINE.call = slow
+        try:
+            self.assertEqual(CH._current_project_name(), "Night Drive")
+            self.assertEqual(CH.anthropic_system_blocks(), before)
+        finally:
+            DW.ENGINE.call = real
+
+    def test_session_map_shows_the_transport_state_not_the_raw_object(self):
+        self._fake_engine({"sessionName": "S", "transport": {"rolling": False, "speed": 0.0, "sample": 123456,
+                                                             "state": "stopped"}}, [])
+        note = CH._session_map_dynamic_note()
+        self.assertIn("Transport: stopped", note)
+        self.assertNotIn("123456", note)
+
+    def test_session_map_reads_never_hold_a_message_for_8_seconds(self):
+        calls = []
+        self._fake_engine({"sessionName": "S"}, [{"id": "1", "name": "Vox"}], calls)
+        CH._session_map_dynamic_note()
+        CH._current_project_name()
+        self.assertTrue(calls)
+        self.assertTrue(all(t is not None and t <= 2 for _, t in calls), calls)
+
+    def test_unchanged_session_map_is_not_repeated_on_every_message(self):
+        self._fake_engine({"sessionName": "Night Drive", "tempoBpm": 124}, [{"id": "101", "name": "Lead Vocal"}])
+        first = CH.with_session_map("make the vocal louder")
+        self.assertIn("LIVE SESSION MAP", first)
+        CH.CHAT["history"] = [{"role": "user", "content": first}, {"role": "assistant", "content": "Done."}]
+        second = CH.with_session_map("now the bass")
+        self.assertNotIn("LIVE SESSION MAP", second)
+        self.assertIn("unchanged", second)
+        self.assertTrue(second.endswith("now the bass"))
+        self._fake_engine({"sessionName": "Night Drive", "tempoBpm": 128}, [{"id": "101", "name": "Lead Vocal"}])
+        third = CH.with_session_map("and the drums")
+        self.assertIn("BPM: 128", third)
+
+    def test_new_chat_keeps_a_message_sent_while_the_old_chat_was_saved(self):
+        from unittest import mock
+        CH.CHAT["items"] = [{"kind": "user", "text": "old"}]
+
+        def busy_meanwhile():
+            CH.CHAT["busy"] = True
+            CH.CHAT["items"] = [{"kind": "user", "text": "sent just now"}]
+        with mock.patch.object(CH, "_archive_current", busy_meanwhile):
+            with self.assertRaises(RuntimeError):
+                CH.reset()
+        CH.CHAT["busy"] = False
+        self.assertEqual(CH.CHAT["items"], [{"kind": "user", "text": "sent just now"}])
+
+    def test_recall_chats_label_names_the_search(self):
+        self.assertIn("bass", CH._label_text("memory", {"action": "recall_chats", "arg": "punchy bass"}))
 
 
 if __name__ == "__main__":

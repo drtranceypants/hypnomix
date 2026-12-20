@@ -98,6 +98,33 @@ class TestCLIDetection(unittest.TestCase):
             child = CP._child_env(resolved, env={"PATH": "/usr/bin:/bin"}, home=home_dir, platform="darwin")
             self.assertIn(str(new_bin), child["PATH"].split(os.pathsep))
 
+    def test_detect_cli_under_current_fnm_and_custom_nvm_dir(self):
+        # 2.1.2 ratchet: only the old ~/.fnm and ~/.nvm were searched
+        if sys.platform == "win32":
+            self.skipTest("POSIX shims")
+        cases = [
+            ("darwin", {}, Path("Library/Application Support/fnm/aliases/default/bin")),
+            ("linux", {}, Path(".local/share/fnm/aliases/default/bin")),
+            ("linux", {"FNM_DIR": "{root}/myfnm"}, Path("../myfnm/aliases/default/bin")),
+            ("darwin", {"NVM_DIR": "{root}/home/.config/nvm"}, Path(".config/nvm/versions/node/v22.1.0/bin")),
+            ("linux", {"MISE_DATA_DIR": "{root}/mise"}, Path("../mise/shims")),
+        ]
+        for plat, extra, rel in cases:
+            with self.subTest(plat=plat, extra=extra), tempfile.TemporaryDirectory() as td:
+                home_dir = Path(td) / "home"
+                env = {"PATH": "/usr/bin:/bin", **{k: v.format(root=td) for k, v in extra.items()}}
+                bin_dir = (home_dir / rel).resolve()
+                bin_dir.mkdir(parents=True)
+                shim = _make_shim(bin_dir, "codex", "print('ok')")
+                resolved = CP.resolve_cli("codex", env=env, home=home_dir, platform=plat)
+                self.assertIsNotNone(resolved)
+                self.assertEqual(Path(resolved).resolve(), shim.resolve())
+
+    def test_windows_fnm_default_is_searched(self):
+        dirs = CP._extra_bin_dirs(home=Path("C:/Users/me"), env={"APPDATA": "C:/Users/me/AppData/Roaming"},
+                                  platform="win32")
+        self.assertIn(Path("C:/Users/me/AppData/Roaming/fnm/aliases/default"), dirs)
+
     def test_build_argv_uses_explicit_list(self):
         self.assertEqual(
             CP.build_argv("claude", "/bin/claude", "hello", "sys"),

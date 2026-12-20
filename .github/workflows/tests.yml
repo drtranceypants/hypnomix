@@ -290,6 +290,7 @@ jobs:
               tests/test_tune_align_ui_browser.py
               tests/test_v132_browser_e2e_matrix.py
               tests/test_v132_simple_mode_and_menus.py
+              tests/test_assistant_memory_tab_browser.py
           # the 4 slowest files (about 20 of the 24 minutes the browser files take on a laptop) run beside the rest
           - os: macos-15
             group: slow4
@@ -333,6 +334,7 @@ jobs:
               tests/test_tune_align_ui_browser.py
               tests/test_v132_browser_e2e_matrix.py
               tests/test_v132_simple_mode_and_menus.py
+              tests/test_assistant_memory_tab_browser.py
           - os: windows-latest
             group: slow4
             files: >-

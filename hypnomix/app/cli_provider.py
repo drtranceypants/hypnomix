@@ -126,6 +126,11 @@ def _extra_bin_dirs(home: Path | None = None, env: dict[str, str] | None = None,
             h / ".bun" / "bin",
             h / ".volta" / "bin",
         ])
+        # fnm keeps the default Node (and what npm -g installed with it) here; only a shell hook puts it on PATH
+        if e.get("FNM_DIR"):
+            dirs.append(Path(e["FNM_DIR"]) / "aliases" / "default")
+        if appdata:
+            dirs.append(Path(appdata) / "fnm" / "aliases" / "default")
     else:
         dirs.extend([
             h / ".local" / "bin",
@@ -136,11 +141,17 @@ def _extra_bin_dirs(home: Path | None = None, env: dict[str, str] | None = None,
             h / ".npm-global" / "bin",
             h / ".volta" / "bin",
             h / ".bun" / "bin",
-            h / ".fnm" / "aliases" / "default" / "bin",
-            h / ".asdf" / "shims",
-            h / ".local" / "share" / "mise" / "shims",
         ])
-        nvm_versions = h / ".nvm" / "versions" / "node"
+        # Node version managers. Each one's folder can be moved with its own variable, and fnm's default moved from
+        # ~/.fnm to the data folder (~/.local/share/fnm, or ~/Library/Application Support/fnm on a Mac): only the old
+        # ~/.fnm was looked at, so a CLI installed under a current fnm, or under NVM_DIR=~/.config/nvm, was not found.
+        data_home = Path(e["XDG_DATA_HOME"]) if e.get("XDG_DATA_HOME") else h / ".local" / "share"
+        fnm_roots = [Path(e["FNM_DIR"])] if e.get("FNM_DIR") else []
+        fnm_roots += [data_home / "fnm", h / "Library" / "Application Support" / "fnm", h / ".fnm"]
+        dirs.extend(r / "aliases" / "default" / "bin" for r in fnm_roots)
+        dirs.append((Path(e["ASDF_DATA_DIR"]) if e.get("ASDF_DATA_DIR") else h / ".asdf") / "shims")
+        dirs.append((Path(e["MISE_DATA_DIR"]) if e.get("MISE_DATA_DIR") else data_home / "mise") / "shims")
+        nvm_versions = (Path(e["NVM_DIR"]) if e.get("NVM_DIR") else h / ".nvm") / "versions" / "node"
         try:
             if nvm_versions.is_dir():
                 def _ver_key(p: Path) -> tuple[int, ...]:

@@ -769,5 +769,57 @@ class TestAudioReleaseGate(unittest.TestCase):
         self.assertLessEqual(len(rep_stairs["listen"]), 8)
 
 
+class ReleaseGateEdgeFiles(unittest.TestCase):
+    """2.1.2 ratchet: each of these failed on the 2.1.1 gate."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="test_release_gate_edges_")
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _wav(self, name, x, sr=48000):
+        p = self.dir / name
+        sf.write(str(p), x, sr, subtype="FLOAT")
+        return str(p)
+
+    def test_six_and_eight_channel_files_get_a_report_not_a_crash(self):
+        rng = np.random.default_rng(1)
+        for ch in (6, 8):
+            rep = evaluate_audio_release_gate(self._wav(f"surround{ch}.wav", (rng.standard_normal((48000 * 5, ch)) * 0.1).astype("float32")))
+            self.assertIn("ok", rep)
+            self.assertEqual(rep["metrics"]["channels"], ch)
+
+    def test_an_empty_file_is_reported_as_empty(self):
+        for shape in ((0, 2), (0,)):
+            rep = evaluate_audio_release_gate(self._wav("empty.wav", np.zeros(shape, dtype="float32")))
+            self.assertFalse(rep["ok"])
+            self.assertIn(1, rep["failed_checks"])
+
+    def test_short_clip_loudness_is_k_weighted(self):
+        import pyloudnorm as pyln
+        from hypnomix.ears import release_gate as RG
+        sr = 48000
+        t = np.arange(int(0.41 * sr)) / sr
+        x = (0.3 * np.sin(2 * np.pi * 60 * t) + 0.1 * np.sin(2 * np.pi * 3000 * t)).astype("float32")
+        x = np.stack([x, x], axis=1)
+        want = pyln.Meter(sr).integrated_loudness(x.astype("float64"))
+        got = RG._integrated_lufs(RG._Track(x, sr))
+        self.assertAlmostEqual(got, want, delta=0.2)
+
+    def test_one_check_never_fills_the_whole_listen_list(self):
+        sr = 48000
+        t = np.arange(60 * sr) / sr
+        x = 0.2 * np.sin(2 * np.pi * 1000 * t) * (1 + 0.3 * np.sin(2 * np.pi * 3 * t)) \
+            + 0.05 * np.sin(2 * np.pi * 100 * t) * ((t % 4) < 0.5)
+        rep = evaluate_audio_release_gate(self._wav("acap.wav", np.stack([x, x], axis=1).astype("float32"), sr))
+        from hypnomix.ears.release_gate import PER_CHECK_LISTEN_CAP
+        per = {}
+        for it in rep["listen"]:
+            per[it["id"]] = per.get(it["id"], 0) + 1
+        self.assertTrue(all(v <= PER_CHECK_LISTEN_CAP for v in per.values()), per)
+
+
 if __name__ == "__main__":
     unittest.main()
