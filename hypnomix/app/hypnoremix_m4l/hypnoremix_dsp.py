@@ -369,20 +369,30 @@ def _kit_dir_lock(kit_dir: Path):
             yield fd is not None   # True only when the folder lock is held (other processes are kept out)
         finally:
             if fd is not None:
-                os.close(fd)   # closing releases the lock
+                _close_kit_lock(fd)   # releases the lock
 
 
 def _open_kit_lock(kit_dir: Path):
     """Open and lock `<kit_dir>/.kit.lock` without following a link planted there (a link is removed and the lock
-    made fresh). Returns the descriptor, or None when locking isn't possible here."""
+    made fresh). Returns the descriptor, or None when locking isn't possible here. On Windows (no `flock`, no
+    O_NOFOLLOW) a link is removed before the open and checked for again after it, and the lock is `msvcrt.locking`."""
+    import errno
     try:
-        import errno
         import fcntl
     except ImportError:
-        return None
+        fcntl = None
+        try:
+            import msvcrt  # noqa: F401  (Windows)
+        except ImportError:
+            return None
     path = kit_dir / ".kit.lock"
-    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-    for _attempt in (1, 2):
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    for _attempt in (1, 2, 3):
+        if fcntl is None and path.is_symlink():
+            try:
+                path.unlink()
+            except OSError:
+                return None
         try:
             fd = os.open(str(path), flags, 0o644)
         except OSError as exc:
@@ -393,13 +403,52 @@ def _open_kit_lock(kit_dir: Path):
                     return None
                 continue
             return None
+        if fcntl is None and path.is_symlink():   # a link planted between the check and the open: start again
+            os.close(fd)
+            continue
+        if _lock_kit_fd(fd, fcntl):
+            return fd
+        os.close(fd)
+        return None
+    return None
+
+
+def _lock_kit_fd(fd, fcntl) -> bool:
+    """Wait for the exclusive lock on an open `.kit.lock` (up to 10 minutes on Windows, where a wait is ~10 s a try)."""
+    if fcntl is not None:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
+            return True
         except OSError:
-            os.close(fd)
-            return None
-        return fd
-    return None
+            return False
+    import errno
+    import msvcrt
+    import time
+    busy = {errno.EACCES, errno.EDEADLK, getattr(errno, "EDEADLOCK", errno.EDEADLK)}
+    deadline = time.monotonic() + 600
+    while True:
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)   # byte 0; Windows retries for about 10 s, then raises
+            return True
+        except OSError as exc:
+            if exc.errno not in busy or time.monotonic() > deadline:
+                return False
+
+
+def _close_kit_lock(fd) -> None:
+    """Release and close a `.kit.lock` descriptor (Windows wants the byte unlocked before the close)."""
+    try:
+        import msvcrt
+    except ImportError:
+        msvcrt = None
+    if msvcrt is not None:
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+    os.close(fd)
 
 
 def _previous_kit_pad_names(kit_json: Path) -> list[str]:

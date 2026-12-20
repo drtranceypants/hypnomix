@@ -956,6 +956,49 @@ class M4LSecurityAndAutonomyRegressionTests(unittest.TestCase):
                     MRU.build_64pad_kit({"audio_paths": [str(src)], "out_dir": str(kit), "bars": 4})
                 self.assertTrue(helper_tmp.exists())
 
+    def test_r16_windows_kit_lock_path_locks_unlocks_and_drops_a_planted_link(self):
+        """Windows has no flock and no O_NOFOLLOW: run that branch here with a stand-in msvcrt, for both writers."""
+        import errno
+        import importlib.util
+        import sys
+        import types
+        spec = importlib.util.spec_from_file_location(
+            "_hr_dsp_r16", Path(MRU.__file__).parent / "hypnoremix_m4l" / "hypnoremix_dsp.py")
+        dsp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(dsp)
+        for mod, lock_cm in ((MRU, MRU._kit_lock), (dsp, dsp._kit_dir_lock)):
+            calls = []
+            busy = [2]
+
+            def locking(fd, mode, n, calls=calls, busy=busy):
+                if mode == "L" and busy[0]:
+                    busy[0] -= 1
+                    raise OSError(errno.EDEADLK, "busy")   # another process holds it: keep waiting
+                calls.append((mode, n, os.lseek(fd, 0, os.SEEK_CUR)))
+
+            fake = types.SimpleNamespace(LK_LOCK="L", LK_UNLCK="U", locking=locking)
+            with tempfile.TemporaryDirectory() as td, \
+                    mock.patch.dict(sys.modules, {"fcntl": None, "msvcrt": fake}):
+                kit = Path(td) / "kit"
+                kit.mkdir()
+                target = Path(td) / "elsewhere.lock"
+                (kit / ".kit.lock").symlink_to(target)
+                with lock_cm(kit) as locked:
+                    self.assertTrue(locked, mod.__name__)
+                    self.assertFalse((kit / ".kit.lock").is_symlink())
+                    self.assertTrue((kit / ".kit.lock").is_file())
+                self.assertFalse(target.exists())
+                self.assertEqual(calls, [("L", 1, 0), ("U", 1, 0)], mod.__name__)
+
+            def refuse(fd, mode, n):
+                raise OSError(errno.EBADF, "no")   # not contention: give up, unlocked
+
+            fake = types.SimpleNamespace(LK_LOCK="L", LK_UNLCK="U", locking=refuse)
+            with tempfile.TemporaryDirectory() as td, \
+                    mock.patch.dict(sys.modules, {"fcntl": None, "msvcrt": fake}):
+                with lock_cm(Path(td)) as locked:
+                    self.assertFalse(locked, mod.__name__)
+
     def test_w12_take_preview_content_type_from_suffix(self):
         with tempfile.TemporaryDirectory() as td:
             home_dir = Path(td) / "home"
