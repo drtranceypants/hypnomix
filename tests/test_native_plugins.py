@@ -533,6 +533,28 @@ class PackagingTests(unittest.TestCase):
         self.assertTrue(all(re.fullmatch(r"\d+\.\d+\.\d+", p["version"]) for p in m["plugins"]))
         self.assertEqual({p["id"] for p in m["plugins"] if p.get("needs_optional")}, {"hypnojam"})
 
+    def test_manifest_can_leave_out_what_windows_could_not_build(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        try:
+            import native_manifest as NM
+        finally:
+            sys.path.pop(0)
+        cat = json.loads(self.read("native/plugins.json"))
+        first, rest = cat["plugins"][0], cat["plugins"][1:]
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "CLAP").mkdir()
+            (Path(t) / "CLAP" / (first["bundle"] + ".clap")).write_bytes(b"x")
+            with self.assertRaises(SystemExit):
+                NM.build(Path(t))                                   # the Mac build still needs every plug-in
+            m = NM.build(Path(t), allow_missing=True)
+            self.assertEqual([p["id"] for p in m["plugins"]], [first["id"]])
+            self.assertEqual(m["not_built"], [p["name"] for p in rest])
+        with tempfile.TemporaryDirectory() as t, self.assertRaises(SystemExit):
+            NM.build(Path(t), allow_missing=True)                   # nothing built at all is still a failure
+        ps = self.read("tools/build_native_plugins.ps1")
+        self.assertIn("--allow-missing", ps)
+        self.assertIn("/experimental:c11atomics", ps)
+
     def test_installers_carry_the_plugins_inside_the_app(self):
         dmg, ps1, yml = self.read("packaging/mac/build_dmg.sh"), self.read("packaging/windows/build.ps1"), self.read(".github/workflows/installers.yml")
         self.assertIn('bundle_native_plugins_into_app "$native_plugins_dir" "$res/plugins"', dmg)

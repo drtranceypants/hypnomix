@@ -23,9 +23,10 @@ def cmake_version(plugin_dir):
     return m.group(1)
 
 
-def build(out):
+def build(out, allow_missing=False):
+    """`allow_missing`: a plug-in that wasn't built is left out and named in "not_built" (Windows can't build every one)."""
     cat = json.loads((ROOT / "native" / "plugins.json").read_text(encoding="utf-8"))
-    plugins = []
+    plugins, not_built = [], []
     for p in cat["plugins"]:
         files = {}
         for folder, ending in ENDINGS.items():
@@ -33,15 +34,22 @@ def build(out):
             if f.exists():
                 files[folder] = f.name
         if not files:
+            if allow_missing:
+                not_built.append(p["name"])
+                continue
             raise SystemExit(f"{p['name']} was not built into {out}")
         plugins.append({k: p[k] for k in ("id", "name", "description") }
                        | ({"needs_optional": p["needs_optional"]} if p.get("needs_optional") else {})
                        | {"version": cmake_version(p["dir"]), "files": files})
-    return {"schema": 1, "plugins": plugins, "optional": cat.get("optional", [])}
+    if not plugins:
+        raise SystemExit(f"no plug-in was built into {out}")
+    return {"schema": 1, "plugins": plugins, "optional": cat.get("optional", [])} | ({"not_built": not_built} if not_built else {})
 
 
 if __name__ == "__main__":
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "build" / "native-plugins")
-    m = build(out)
+    args = [a for a in sys.argv[1:] if a != "--allow-missing"]
+    out = Path(args[0] if args else ROOT / "build" / "native-plugins")
+    m = build(out, allow_missing="--allow-missing" in sys.argv[1:])
     (out / "manifest.json").write_text(json.dumps(m, indent=1) + "\n", encoding="utf-8")
-    print(f"manifest: {len(m['plugins'])} plug-ins -> {out / 'manifest.json'}")
+    print(f"manifest: {len(m['plugins'])} plug-ins -> {out / 'manifest.json'}"
+          + (f" (not built: {', '.join(m['not_built'])})" if m.get("not_built") else ""))
