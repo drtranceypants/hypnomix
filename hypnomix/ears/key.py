@@ -16,7 +16,7 @@ Tested: 24/24 synthetic keys correct (relative major/minor pairs included); a sy
 mapped to the right bars. Real songs that move between closely related scales come out UNSURE with the one
 disputed note named (e.g. "F or F#?"): that is the question to ask the person before tuning.
 """
-import argparse, gzip, json, platform, sys
+import argparse, gzip, json, platform, sys, threading
 from hypnomix.core.gz import read_gz
 from hypnomix.core import args as A
 import xml.etree.ElementTree as ET
@@ -84,13 +84,36 @@ def _load_mono(path, sr):
     return m.astype(np.float32)
 
 
+def _scipy_reads_outside(n, w=31):
+    """True when scipy.ndimage's median_filter(mode="reflect") reads memory outside the array along an axis n long with
+    a window of w (scipy 1.17 and 1.18, NI_InitFilterOffsets): left of the array it folds a position cc that is a whole
+    number of periods (2n) away, 2 periods or more, to 0 and then mirrors that 0 to -1, the element just BEFORE the
+    array. That happens when 2 <= n and 4n <= w // 2: an axis 2 or 3 long for w = 31, which is a clip of 2 or 3 STFT
+    frames (512 to 1535 samples at hop 512). The value read is whatever lies in memory there (the row before, or freed
+    memory that can hold NaN), so scipy and librosa's hpss give different answers on different runs for those
+    shapes. A CI Mac failed test_percussive_whole_is_librosas on a 0.05 s (3-frame) clip that way."""
+    return 2 <= n and 4 * n <= w // 2
+
+
 def _median31(S, axis, w=31):
-    """scipy.ndimage.median_filter(S, size=w along `axis`, mode="reflect") for a 2-D array, to the last bit, in worker
-    threads: the middle of each window of 31 by partial sort (numpy lets go of the GIL while it sorts), the edges
-    mirrored as scipy's "reflect" does. The median filters are most of the time HPSS takes."""
+    """scipy.ndimage.median_filter(S, size=w along `axis`, mode="reflect") for a 2-D float array, to the last bit, in
+    worker threads: the middle of each window of w by partial sort (numpy lets go of the GIL while it sorts), the edges
+    mirrored as scipy's "reflect" does. The median filters are most of the time HPSS takes.
+
+    Anything it is not proven on goes to scipy itself: not 2-D, empty, an even window, a type other than float32/float64,
+    or a NaN (a partial sort and scipy order NaN differently). Where scipy reads outside the array (_scipy_reads_outside:
+    an axis 2 or 3 long) scipy has no one answer to match; this gives the plain definition there, every time, the
+    median of the edge mirrored as "reflect" says (c b a | a b c | c b a ...)."""
     import os
     from concurrent.futures import ThreadPoolExecutor
     from numpy.lib.stride_tricks import sliding_window_view
+    S = np.asarray(S)
+    if (S.ndim != 2 or S.size == 0 or isinstance(w, bool) or not isinstance(w, (int, np.integer)) or w < 1
+            or w % 2 != 1 or S.dtype not in (np.dtype(np.float32), np.dtype(np.float64)) or np.isnan(S).any()):
+        from scipy.ndimage import median_filter
+        size = [1] * S.ndim
+        size[axis] = w
+        return median_filter(S, size=size, mode="reflect")
     r = w // 2
     out = np.empty_like(S)
     if axis == 1:
@@ -116,29 +139,36 @@ def _median31(S, axis, w=31):
 
 # The threaded HPSS is proven bit-identical to librosa's only on Apple-silicon Macs (CI checks it there). On a Windows
 # runner the median filters matched but the split differed in the last bits, so everywhere else hpss() is librosa's own.
-FAST_HPSS = False   # 2.1.2: off. A CI Mac once gave a different answer on a 0.05 s clip (run to run, so likely a
-                    # race); the callers use librosa directly until it is found. Was: darwin and arm64.
+FAST_HPSS = False   # 2.1.2: off. A CI Mac once gave a different answer on a 0.05 s clip. 2.1.3 found why: scipy's
+                    # median filter reads outside the array on 2- and 3-frame axes (_scipy_reads_outside), so librosa
+                    # itself is not one answer there; _median31 had no race (tests/test_exact_hpss.py). The callers
+                    # still use librosa directly. Was: darwin and arm64.
 # ...and only for a librosa whose hpss and softmask we follow step by step (sha1 of their source, as fastpyin checks).
 # 0.10.2 and 0.11 share one hpss; 1.0 makes the percussive mask 1 - the harmonic one when both margins are 1.
 _HPSS_STYLES = {"bf7785df0cd8693c14e640b565affb8b8a4e24d1": "0.10", "215b63326eb9aecbfaa7caffe1ecd0d3c31f7e14": "1.0"}
 _SOFTMASKS = {"a7f7dbe455a8468e8d5fc9e4aa1904b9d3908c28"}
 _hpss_style_cache = []
+_hpss_style_lock = threading.Lock()
 
 
 def _hpss_style(librosa):
-    """'0.10' or '1.0' when the installed librosa's HPSS is one we follow exactly, otherwise None (use librosa's)."""
-    if not _hpss_style_cache:
-        from hypnomix.core.fastpyin import fingerprint
-        style = _HPSS_STYLES.get(fingerprint(librosa.decompose.hpss))
-        _hpss_style_cache.append(style if fingerprint(librosa.util.softmask) in _SOFTMASKS else None)
-    return _hpss_style_cache[0]
+    """'0.10' or '1.0' when the installed librosa's HPSS is one we follow exactly, otherwise None (use librosa's).
+    Worked out once, under a lock, so threads that ask at the same moment all get the same one answer."""
+    with _hpss_style_lock:
+        if not _hpss_style_cache:
+            from hypnomix.core.fastpyin import fingerprint
+            style = _HPSS_STYLES.get(fingerprint(librosa.decompose.hpss))
+            _hpss_style_cache.append(style if fingerprint(librosa.util.softmask) in _SOFTMASKS else None)
+        return _hpss_style_cache[0]
 
 
 def hpss(S, margin=1.0, kernel_size=31):
     """librosa.decompose.hpss(S, margin=margin, kernel_size=kernel_size) for a 2-D spectrogram (magnitude or complex),
     to the last bit: the same steps and the same librosa soft masks, with only the two median filters (most of the
     time HPSS takes: about 2.5 s of a 5 s track measurement) done by _median31, an exact partial sort in worker
-    threads. Anything unusual (not 2-D, an even kernel, a NaN or infinity) goes to librosa itself."""
+    threads. Anything unusual (not 2-D, an even kernel, a NaN or infinity) goes to librosa itself. On a spectrogram 2 or
+    3 frames long librosa's own answer depends on memory outside the array (_scipy_reads_outside); this one gives the
+    defined answer there, the same every run."""
     import librosa
     S0 = S
     style = _hpss_style(librosa) if FAST_HPSS else None
