@@ -922,9 +922,11 @@ def echo(d, macros=None, tempo=None, is_return=False):
     return [Plan("HypnoMix Delay", v, dev_on)], summary, notes
 
 
-# HypnoMix Reverb at 100% wet on an Ableton return bus: calibrated via A/B listening parity
-# against real Ableton Live vocal/hall returns (0.0 dB preserves full lush vocal hall tails).
-REVERB_RETURN_TRIM_DB = 0.0
+# HypnoMix Reverb at 100% wet against Live's Reverb at 100% wet, same input: the import's return was +6.8 and +7.3 dB
+# in two one-minute windows of one real set (importcheck, Live's own per-track export as the reference), and +0.2 dB
+# after this trim. A 0 dB trim "by A/B listening" (6ee7dce9) had no measurement behind it, and with Compressor2's
+# auto-makeup now carried the sends into a return are louder, not quieter, so the measured trim stays.
+REVERB_RETURN_TRIM_DB = -7.0
 
 
 def reverb(d, macros=None, is_return=False):

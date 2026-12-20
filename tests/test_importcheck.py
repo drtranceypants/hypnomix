@@ -164,14 +164,14 @@ class ReverbReturnLevel(unittest.TestCase):
     def test_a_return_reverb_gets_the_measured_trim(self):
         from unittest import mock
         from hypnomix.project import als_devices as AD
-        self.assertEqual(AD.REVERB_RETURN_TRIM_DB, 0.0)
+        self.assertEqual(AD.REVERB_RETURN_TRIM_DB, -7.0)     # measured against Live's own export (+7.3 dB untrimmed, +0.2 after)
         plans, summary, notes = AD.reverb(self.dev(), is_return=True)
-        self.assertEqual([p.name for p in plans], ["HypnoMix Reverb"])
+        self.assertEqual([p.name for p in plans], ["HypnoMix Reverb", "Hypnomix Utility"])
         self.assertEqual(plans[0].values["Dry/Wet"], 100.0)
-        with mock.patch.object(AD, "REVERB_RETURN_TRIM_DB", -7.0):
-            plans_trim, _, _ = AD.reverb(self.dev(), is_return=True)
-            self.assertEqual([p.name for p in plans_trim], ["HypnoMix Reverb", "Hypnomix Utility"])
-            self.assertEqual(plans_trim[1].values["Gain"], -7.0)
+        self.assertEqual(plans[1].values["Gain"], -7.0)
+        with mock.patch.dict("os.environ", {"HYPNOMIX_IMPORT_REVERB_TRIM": "0"}):
+            plans_off, _, _ = AD.reverb(self.dev(), is_return=True)
+            self.assertEqual([p.name for p in plans_off], ["HypnoMix Reverb"])
 
     def test_an_inline_reverb_has_none_and_the_way_back_works(self):
         import os
