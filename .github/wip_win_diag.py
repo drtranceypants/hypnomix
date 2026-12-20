@@ -148,11 +148,56 @@ def part_c():
     unittest.TextTestRunner(verbosity=1, stream=sys.stdout).run(suite)
 
 
+SWITCH_PARTS_JS = r"""async (v) => {
+  const b = document.querySelector('#viewTabs button[data-view="' + v + '"]');
+  const t0 = performance.now(); b.click(); const t1 = performance.now();
+  const app = document.getElementById('app');
+  for (let i = 0; i < 200 && app.dataset.view !== v; i++) await new Promise((r) => setTimeout(r, 5));
+  const t2 = performance.now();
+  await new Promise((r) => requestAnimationFrame(r)); const t3 = performance.now();
+  await new Promise((r) => requestAnimationFrame(r)); const t4 = performance.now();
+  return { click: t1 - t0, view: t2 - t0, frame1: t3 - t0, frame2: t4 - t0,
+           canvases: document.querySelectorAll('#app canvas').length, nodes: document.getElementsByTagName('*').length };
+}"""
+
+
+def part_d():
+    print("== D: where a view switch spends its time (median of 12, ms; CDP Performance metrics per switch)")
+    from tests import test_browser_chaos_and_perf_v170 as B
+
+    class Diag(B.BrowserChaosAndPerf):
+        def runTest(self):
+            page, _events = self.open_app(1440, 900)
+            cdp = page.context.new_cdp_session(page)
+            cdp.send("Performance.enable")
+
+            def metrics():
+                return {m["name"]: m["value"] for m in cdp.send("Performance.getMetrics")["metrics"]}
+            for v in B.VIEWS:
+                page.evaluate(B.SWITCH_JS, v)
+            for dest in ("dj", "session", "mixer", "looper"):
+                rows = []
+                for i in range(12):
+                    page.evaluate(B.SWITCH_JS, ("arrange", "session", "mixer")[i % 3] if dest != "session" else ("arrange", "mixer")[i % 2])
+                    page.wait_for_timeout(80)
+                    m0 = metrics()
+                    t = page.evaluate(SWITCH_PARTS_JS, dest)
+                    m1 = metrics()
+                    t.update({k: (m1.get(k, 0) - m0.get(k, 0)) * 1000 for k in ("TaskDuration", "ScriptDuration", "LayoutDuration", "RecalcStyleDuration")})
+                    rows.append(t)
+                med = {k: round(sorted(r[k] for r in rows)[len(rows) // 2], 1) for k in rows[0]}
+                print(f"  {dest}: {med}")
+
+    unittest.TextTestRunner(verbosity=1, stream=sys.stdout).run(unittest.TestSuite([Diag()]))
+
+
 if __name__ == "__main__":
-    which = sys.argv[1:] or ["a", "b", "c"]
+    which = sys.argv[1:] or ["a", "b", "c", "d"]
     if "a" in which:
         part_a()
     if "b" in which:
         part_b()
     if "c" in which:
         part_c()
+    if "d" in which:
+        part_d()
