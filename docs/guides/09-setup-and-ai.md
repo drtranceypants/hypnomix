@@ -288,6 +288,11 @@ The Assistant keeps your tastes and project notes between chats, on your compute
 **Memory & Tastes** tab (the × beside a note). Notes for one song are shown to the Assistant only while that
 HypnoDAW session is open. **New Chat** saves the old conversation to **Past Chats**, where you can open it again.
 
+When the Assistant thinks something is worth remembering for good, it asks first: the idea waits on the
+**Memory & Tastes** tab under **Waiting for your OK**. Click **Remember** to keep it, or × to drop it. Nothing
+waiting there is saved until you say so. If a click doesn't work (for example the disk is full), a message says
+why and the note stays as it was.
+
 - Asking the Assistant to forget something needs a word of three letters or more (or the note's id), so a stray
   "e" never wipes your notes.
 - If `memory.json` gets damaged (for example a hand edit cut short), HypnoMix doesn't overwrite it: it renames it
