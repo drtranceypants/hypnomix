@@ -17,6 +17,7 @@ Provides:
 """
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import importlib
@@ -1607,23 +1608,39 @@ def judge_remix_mix(
     in_song = [src for src in sources if str(Path(str(src["path"])).resolve()) in vocal_keys]
 
     def _sum(srcs: list[dict[str, Any]]) -> Any:
-        total = np.zeros((n, 2))
+        total = None
         for i in range(0, len(srcs), 12):                      # the renderer sums at most 12 sources per call
-            part, _ = render_mod._load_and_sum_host_audio(
+            part, _ = render_mod._load_and_sum_host_audio(     # its loudness is not used here: not measured
                 host_audio_paths=[{"path": str(x["path"]), "start_sec": x.get("start_sec", 0.0)} for x in srcs[i:i + 12]],
-                host_audio_path=None, sr=int(sr), target_len=n)
+                host_audio_path=None, sr=int(sr), target_len=n, with_lufs=False)
             if part is not None:
                 part = np.asarray(part, dtype=np.float64)[:n, :2]
+                if total is None and part.shape == (n, 2) and part.flags.writeable:
+                    total = part                               # the first part is the sum's buffer: no second copy
+                    total += 0.0                               # exactly what adding it to zeros gave (-0.0 -> 0.0)
+                    continue
+                if total is None:
+                    total = np.zeros((n, 2))
                 total[:part.shape[0]] += part
-        return total
+        return total if total is not None else np.zeros((n, 2))
 
     # the vocal check splits the mix into vocal and backing, so only a vocal that is part of the song is used
     vox = _sum(in_song) if in_song and len(in_song) == len(vocal_srcs) else None
     host = _sum([src for src in sources if vox is None or str(Path(str(src["path"])).resolve()) not in vocal_keys])
     if vox is not None:
-        host = host + vox
-        if vox is not None:
-            vox = np.asarray(vox, dtype=np.float64)[:n, :2]
+        host += vox                                          # in place: one full-length float64 copy fewer
+
+    # No full-length temporaries (abs(), astype(), host - vox, the mix itself): the WAVs are written in blocks, the same
+    # float64 sums in the same order, so the samples the gate reads are bit for bit what they were.
+    block = 1 << 18
+
+    def _peak(x: Any) -> float:
+        return max((float(np.max(np.abs(x[i:i + block]))) for i in range(0, x.shape[0], block)), default=0.0)
+
+    def _write_blocks(path: Path, make: Any) -> None:
+        with sf.SoundFile(str(path), "w", samplerate=int(sr), channels=2, subtype="FLOAT") as fh:
+            for i in range(0, n, block):
+                fh.write(np.asarray(make(i, min(n, i + block)), dtype=np.float64).astype("float32"))
 
     start = [float(remix_stem_start_fader_db(st.get("role"), balance)) for st in active]
     fader = list(start)
@@ -1636,17 +1653,17 @@ def judge_remix_mix(
     with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
         mix_wav, back_wav, vox_wav = Path(td) / "mix.wav", Path(td) / "backing.wav", Path(td) / "vocal.wav"
         data: dict[str, Any] = {}
-        if vox is not None and vox.size and float(np.max(np.abs(vox))) > 1e-5:
-            sf.write(str(vox_wav), vox.astype("float32"), int(sr), subtype="FLOAT")
+        if vox is not None and vox.size and _peak(vox) > 1e-5:
+            _write_blocks(vox_wav, lambda a, b: vox[a:b])
             data["vocal_stem_path"] = str(vox_wav)
             data["backing_stem_path"] = str(back_wav)
-        if host.size and float(np.max(np.abs(host))) > 1e-5:
+        if host.size and _peak(host) > 1e-5:
             # the song on its own, once: what it already fails is not the remix's doing, so no remix move chases it
             song_wav = Path(td) / "song.wav"
-            sf.write(str(song_wav), host.astype("float32"), int(sr), subtype="FLOAT")
+            _write_blocks(song_wav, lambda a, b: host[a:b])
             kw: dict[str, Any] = {"profile": "remix"}
             if "vocal_stem_path" in data:
-                sf.write(str(back_wav), (host - vox).astype("float32"), int(sr), subtype="FLOAT")
+                _write_blocks(back_wav, lambda a, b: host[a:b] - vox[a:b])
                 kw.update(vocal_stem_path=data["vocal_stem_path"], backing_stem_path=str(back_wav))
             song_gate = critic.evaluate_audio_release_gate(str(song_wav), **kw)
             if not full_song:
@@ -1666,12 +1683,19 @@ def judge_remix_mix(
                 if isinstance(c, dict) and not c.get("ok", True) and not c.get("advisory") and not _loudness_only(n, c))
         passes = max(1, int(max_passes))
         for pass_no in range(passes):
-            mix = host.copy()
-            for a, f in zip(arrs, fader):
-                mix += a * (10.0 ** (f / 20.0))
-            sf.write(str(mix_wav), mix.astype("float32"), int(sr), subtype="FLOAT")
-            if "backing_stem_path" in data:
-                sf.write(str(back_wav), (mix - vox).astype("float32"), int(sr), subtype="FLOAT")
+            gains = [10.0 ** (f / 20.0) for f in fader]
+            with_backing = "backing_stem_path" in data
+            with sf.SoundFile(str(mix_wav), "w", samplerate=int(sr), channels=2, subtype="FLOAT") as mfh, \
+                    (sf.SoundFile(str(back_wav), "w", samplerate=int(sr), channels=2, subtype="FLOAT")
+                     if with_backing else contextlib.nullcontext()) as bfh:
+                for lo in range(0, n, block):
+                    hi = min(n, lo + block)
+                    mix = host[lo:hi].copy()
+                    for a, g in zip(arrs, gains):
+                        mix += a[lo:hi] * g
+                    mfh.write(mix.astype("float32"))
+                    if with_backing:
+                        bfh.write((mix - vox[lo:hi]).astype("float32"))
             set_info = {"tracks": [dict(t, volume_db=fader[i], baseline_db=start[i]) for i, t in enumerate(tracks)]}
             result = critic.evaluate_and_recommend_mix(set_info, str(mix_wav), config, data)
             if not result.get("ok", True):

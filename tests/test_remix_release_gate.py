@@ -5,6 +5,7 @@ new remix tracks move; the song is never touched."""
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -153,6 +154,145 @@ class JudgeUsesTheReleaseGate(JudgeTestBase):
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
                              cwd=root, timeout=120)
         self.assertEqual(out.stdout.strip(), "True", out.stderr[-2000:])
+
+
+def _same_results_cases():
+    """Three songs for the judge-memory check: the buried-vocal mix, a quiet one and a vocal-heavy one in two clips."""
+    d = 6.0
+    return {
+        "buried_vocal": ([_band(d, 0.1)], _voice(d, 0.04),
+                         {"drums": _band(d, 0.6, (90.0, 180.0, 2000.0)), "pad": _band(d, 0.6, (220.0, 440.0))},
+                         {"balance": "forward"}),
+        "quiet": ([_band(d, 0.02)], _voice(d, 0.01), {"pad": _band(d, 0.05, (220.0, 330.0))}, {}),
+        "vocal_heavy": ([_band(d, 0.08), _band(d, 0.05, (55.0, 82.5))], _voice(d, 0.45),
+                        {"keys": _band(d, 0.2, (262.0, 330.0, 392.0)), "bass": _band(d, 0.3, (55.0,))},
+                        {"balance": "forward", "full_song": True}),
+    }
+
+
+# What the judge returned on these cases before its memory work (b6259c85, whole-song float64 copies); the work must
+# not change a fader, a verdict or a finding, and no measured value by more than 0.01 dB.
+SAME_RESULTS_BEFORE = {'buried_vocal': {'fader_db': {'drums': -4.5, 'pad': -9.5},
+                  'failed_checks': [9],
+                  'findings': ['[#9 vocal_snr_and_anti_acapella] Buried vocals (stems): median '
+                               'vocal-to-backing SNR -22.87 dB is below -9.0 dB threshold.'],
+                  'history': [{'failed_checks': [9],
+                               'moves': [[0, -2.5], [1, -2.5]],
+                               'verdict': 'refine'},
+                              {'failed_checks': [9],
+                               'moves': [[0, -0.5], [1, -0.5]],
+                               'verdict': 'refine'},
+                              {'failed_checks': [9], 'moves': [], 'verdict': 'review'}],
+                  'lufs': -10.94,
+                  'passes': 3,
+                  'song_failed_checks': ['tonal_balance_corridor'],
+                  'true_peak_dbtp': -3.53,
+                  'verdict': 'review'},
+ 'quiet': {'fader_db': {'pad': -9.5},
+           'failed_checks': [4, 6],
+           'findings': ['[#4 loudness_and_crest] Integrated loudness -33.48 LUFS is outside '
+                        "'remix' target [-16.0, -7.5] LUFS.",
+                        "[#4 loudness_and_crest] Global crest factor 7.71 dB is below 'remix' "
+                        'minimum 8.5 dB (over-compressed / crushed transients).',
+                        '[#6 tonal_balance_corridor] Excessive low-mid mud buildup (250–500 Hz '
+                        'is +14.00 dB relative to 500–2000 Hz; maximum +5.5 dB).'],
+           'history': [{'failed_checks': [4, 6], 'moves': [[0, -2.5]], 'verdict': 'refine'},
+                       {'failed_checks': [4, 6], 'moves': [[0, -0.5]], 'verdict': 'refine'},
+                       {'failed_checks': [4, 6], 'moves': [], 'verdict': 'review'}],
+           'lufs': -33.48,
+           'passes': 3,
+           'song_failed_checks': ['tonal_balance_corridor'],
+           'true_peak_dbtp': -27.92,
+           'verdict': 'review'},
+ 'vocal_heavy': {'fader_db': {'bass': -7.5, 'keys': -4.5},
+                 'failed_checks': [4, 10],
+                 'findings': ['[#4 loudness_and_crest] Low-end (< 200 Hz) crest factor 5.90 dB '
+                              'is below 6.5 dB minimum.',
+                              '[#10 intro_outro_envelope] Abrupt hard-chopped ending: final '
+                              '100 ms RMS is -12.99 dBFS (exceeds -22.0 dBFS ceiling for '
+                              'non-loop delivery).'],
+                 'history': [{'failed_checks': [4, 10],
+                              'moves': [[1, -1.5]],
+                              'verdict': 'refine'},
+                             {'failed_checks': [4, 10],
+                              'moves': [[1, -1.5]],
+                              'verdict': 'refine'},
+                             {'failed_checks': [4, 10], 'moves': [], 'verdict': 'review'}],
+                 'lufs': -11.74,
+                 'passes': 3,
+                 'song_failed_checks': ['intro_outro_envelope'],
+                 'true_peak_dbtp': -2.57,
+                 'verdict': 'review'}}
+
+
+class JudgeKeepsItsResultsWithLessMemory(JudgeTestBase):
+    """The judge now writes the mix, backing, vocal and song WAVs in blocks and skips the song loudness it never used:
+    every file the gate reads must hold exactly the samples the whole-song sums gave, and the summary must not move."""
+
+    def _old_way(self, host_parts, vocal, stems, set_info):
+        # the judge before: the song read as float32 and summed in float64, the vocal clip summed on its own and added
+        # last, then every stem (float32) times its fader gain added to a float64 copy of the whole song
+        song = np.zeros((vocal.shape[0], 2))
+        for part in host_parts:
+            song += part.astype("float32")
+        vox = np.zeros((vocal.shape[0], 2)) + vocal.astype("float32")
+        host = song + vox
+        mix = host.copy()
+        for (a, t) in zip(stems.values(), set_info["tracks"]):
+            mix += a.astype("float32") * (10.0 ** (t["volume_db"] / 20.0))
+        return host, vox, mix
+
+    def test_gate_inputs_are_bit_identical_and_the_summary_is_unchanged(self):
+        from unittest import mock
+        critic = DR._remix_critic_module()
+        read = lambda p: sf.read(str(p), dtype="float32", always_2d=True)[0]   # noqa: E731
+        for name, (host_parts, vocal, stems, kw) in _same_results_cases().items():
+            with self.subTest(case=name):
+                seen: dict[str, list] = {"song": [], "mix": []}
+                real_gate, real_mix = critic.evaluate_audio_release_gate, critic.evaluate_and_recommend_mix
+
+                def gate(path, **k):
+                    if not seen["mix"]:                     # the song alone, before the first pass
+                        seen["song"].append((read(path), read(k["vocal_stem_path"]) if k.get("vocal_stem_path") else None,
+                                             read(k["backing_stem_path"]) if k.get("backing_stem_path") else None))
+                    return real_gate(path, **k)
+
+                def mix(set_info, path, config, data):
+                    seen["mix"].append((set_info, read(path), read(data["vocal_stem_path"]),
+                                        read(data["backing_stem_path"])))
+                    return real_mix(set_info, path, config, data)
+
+                with mock.patch.object(critic, "evaluate_audio_release_gate", gate), \
+                        mock.patch.object(critic, "evaluate_and_recommend_mix", mix):
+                    out, _ = self.judge(host_parts, vocal, stems, **kw)
+                self.assertTrue(out["ran"], out)
+                self.assertTrue(seen["song"] and seen["mix"])
+                host, vox, _ = self._old_way(host_parts, vocal, stems, seen["mix"][0][0])
+                s_mix, s_vox, s_back = seen["song"][0]
+                self.assertTrue(np.array_equal(s_mix, host.astype("float32")), "song")
+                self.assertTrue(np.array_equal(s_vox, vox.astype("float32")), "song vocal")
+                self.assertTrue(np.array_equal(s_back, (host - vox).astype("float32")), "song backing")
+                for set_info, m_mix, m_vox, m_back in seen["mix"]:
+                    _, _, want = self._old_way(host_parts, vocal, stems, set_info)
+                    self.assertTrue(np.array_equal(m_mix, want.astype("float32")), "mix")
+                    self.assertTrue(np.array_equal(m_vox, vox.astype("float32")), "mix vocal")
+                    self.assertTrue(np.array_equal(m_back, (want - vox).astype("float32")), "mix backing")
+                got = {k: out[k] for k in ("verdict", "passes", "failed_checks", "findings", "fader_db",
+                                           "song_failed_checks")}
+                got["history"] = [{"verdict": h["verdict"], "failed_checks": h["failed_checks"],
+                                   "moves": [(m["track_index"], m["delta_db"]) for m in h["moves"]]}
+                                  for h in out["history"]]
+                want = dict(SAME_RESULTS_BEFORE[name])
+                for key in ("lufs", "true_peak_dbtp"):
+                    self.assertAlmostEqual(float(out[key]), want.pop(key), delta=0.01, msg=key)
+                # a finding's wording must match; the numbers in it (two decimals) within 0.01 dB
+                num = re.compile(r"-?\d+\.\d+")
+                got_f, want_f = got.pop("findings"), want.pop("findings")
+                self.assertEqual([num.sub("#", f) for f in got_f], [num.sub("#", f) for f in want_f])
+                for g, w in zip(got_f, want_f):
+                    for x, y in zip(num.findall(g), num.findall(w)):
+                        self.assertAlmostEqual(float(x), float(y), delta=0.0101, msg=g)
+                self.assertEqual(json.loads(json.dumps(got)), want)
 
 
 class RenderCarriesTheGate(unittest.TestCase):

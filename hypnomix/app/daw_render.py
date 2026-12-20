@@ -1075,8 +1075,11 @@ def _load_and_sum_host_audio(
     host_audio_path: str | None,
     sr: int,
     target_len: int,
+    with_lufs: bool = True,
 ) -> tuple[np.ndarray | None, float]:
-    """Load & sum host song audio to stereo `(target_len, 2)` and measure its integrated LUFS."""
+    """Load & sum host song audio to stereo `(target_len, 2)` and measure its integrated LUFS. A caller that throws
+    the loudness away passes with_lufs=False: the K-weighted copies it takes cost ~0.45 s and ~0.27 GB of peak memory on
+    a 4-minute 48 kHz stereo song, and DEFAULT_HOST_LUFS comes back instead."""
     sources = _normalize_host_sources(host_audio_paths, host_audio_path)
     if not sources:
         return None, DEFAULT_HOST_LUFS
@@ -1139,7 +1142,7 @@ def _load_and_sum_host_audio(
         return None, DEFAULT_HOST_LUFS
 
     host_full = raw_sum[:max_written]
-    host_lufs = measure_lufs(host_full, sr=sr)
+    host_lufs = measure_lufs(host_full, sr=sr) if with_lufs else DEFAULT_HOST_LUFS
     if not math.isfinite(host_lufs) or host_lufs <= -65.0:
         host_lufs = DEFAULT_HOST_LUFS
 
