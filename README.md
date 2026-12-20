@@ -31,7 +31,7 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 `v2.1.1` adds the Release Gate and a HypnoRemix critic that learns from it, and fixes the Windows plug-ins and silent drum kits (see [CHANGELOG.md](CHANGELOG.md)):
 
 - **Release Gate:** 10 checks on a finished mix or master (clicks, clipping, true peak, loudness, sudden jumps, tonal balance, compressor wobble, stereo and mono safety, vocal level, start and end), tuned on approved masters. What only an ear can judge comes back as times to listen to, not failures.
-- **Built-in AI Assistant harness:** 2-block prompt caching (so live session changes never bust the cached system prefix), an automatic Live Session Map with solo alerts, on-demand specialist playbooks (including `remix-production`), and opt-in `/learn` preference proposals with version-stamped producer memory.
+- **A sharper Assistant:** it sees a map of your open session with every message, warns about a soloed track before a bounce, loads specialist playbooks such as remix production only when needed, and asks before it remembers a new preference. Long chats cost less, too.
 - **HypnoRemix critic:** each pass runs the Release Gate and nudges only your vocals and HypnoRemix's own layers, never more than 3 dB in total. It stops when only hand fixes are left, and **Master** checks the finished master and its MP3.
 - **All 12 plug-ins on Windows:** HypnoSampler, HypnoDrumGate and HypnoShimmer join the other nine in the Windows installers, and the build stops if any one is missing or fails to load.
 - **HypnoJam only where it can play:** its AI engine runs only on Apple-silicon Macs, so on Windows and Intel Macs Setup shows it greyed out instead of installing a plug-in that stays silent.

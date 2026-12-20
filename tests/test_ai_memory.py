@@ -212,13 +212,18 @@ class TestAIMemoryAndSkills(unittest.TestCase):
 
             CH._engine_read = _fake_read
             daw_blocks_1 = CH.anthropic_system_blocks()
-            dyn = CH.dynamic_system_prompt()
+            dyn = CH._session_map_dynamic_note()
             self.assertIn("--- LIVE SESSION MAP (DYNAMIC) ---", dyn)
             self.assertIn("Night Drive", dyn)
             self.assertIn("BPM: 124", dyn)
             self.assertIn("SOLO ALERT: soloed tracks active (Lead Vocal)", dyn)
             self.assertIn("101:Lead Vocal[S]", dyn)
             self.assertEqual(CH._soloed_track_names(), ["Lead Vocal"])
+            # the map rides on the new message, never in the system prompt: a play, mute or solo change must not
+            # invalidate the cached conversation that follows the system prompt
+            self.assertNotIn("LIVE SESSION MAP", CH.dynamic_system_prompt())
+            self.assertTrue(CH.with_session_map("make the vocal louder").startswith("[--- LIVE SESSION MAP (DYNAMIC) ---"))
+            self.assertTrue(CH.with_session_map("make the vocal louder").endswith("\n\nmake the vocal louder"))
 
             # Mutating live session state (BPM/solo) updates Block 2 without busting Block 1's cache
             def _fake_read_2(tool_name, args):
@@ -233,9 +238,9 @@ class TestAIMemoryAndSkills(unittest.TestCase):
 
             CH._engine_read = _fake_read_2
             daw_blocks_2 = CH.anthropic_system_blocks()
-            self.assertEqual(daw_blocks_1[0]["text"], daw_blocks_2[0]["text"])
-            self.assertIn("BPM: 128", daw_blocks_2[1]["text"])
-            self.assertNotIn("SOLO ALERT", daw_blocks_2[1]["text"])
+            self.assertEqual(daw_blocks_1, daw_blocks_2)          # both blocks unchanged by a session change
+            self.assertIn("BPM: 128", CH.with_session_map("hi"))
+            self.assertNotIn("SOLO ALERT", CH.with_session_map("hi"))
         finally:
             DW.ENGINE = old_engine
             CH._engine_read = old_read

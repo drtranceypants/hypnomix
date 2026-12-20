@@ -2365,8 +2365,18 @@ def static_system_prompt():
 
 
 def dynamic_system_prompt():
-    """Per-turn dynamic context tail (live session map + user memory/taste), kept separate from the cached static prefix."""
-    return _session_map_dynamic_note() + _memory_dynamic_note()
+    """The system prompt's tail: saved memory and taste, which change only when the person saves or forgets something.
+    The live session map is not here: it rides on each new message (with_session_map), because the whole conversation is
+    cached after the system prompt, and a map that changed with every play, mute or solo would make each new message
+    re-cache the whole chat instead of reading it."""
+    return _memory_dynamic_note()
+
+
+def with_session_map(model_text, note=None):
+    """The person's message as the model sees it, led by the live session map when a HypnoDAW session is open
+    (note: the map already read, so send() can read the engine before it takes the lock)."""
+    note = (_session_map_dynamic_note() if note is None else note).strip()
+    return f"[{note}]\n\n{model_text}" if note else model_text
 
 
 def anthropic_system_blocks():
@@ -3401,6 +3411,7 @@ def send(text, view=None):
             raise ValueError(f"add a {d['label']} key in the settings first")
         if not model:
             raise ValueError("choose a model in the settings (List models shows what your key can use)")
+    session_map = _session_map_dynamic_note()             # read from the engine before the lock: it is I/O
     with LOCK:
         if CHAT["busy"]:
             raise RuntimeError("the assistant is still working on the last message")
@@ -3420,6 +3431,7 @@ def send(text, view=None):
         if deltas:
             delta_block = "[Manual session edits since last message:\n- " + "\n- ".join(deltas) + "]\n\n"
             model_text = delta_block + text
+        model_text = with_session_map(model_text, session_map)
         CHAT["history"].append({"role": "user", "content": model_text})
         say("user", text)
         begin_message()
