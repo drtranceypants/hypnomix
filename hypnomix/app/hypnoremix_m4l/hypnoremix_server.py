@@ -144,7 +144,7 @@ except ImportError:
 # Exports root: ~/Desktop/HypnoMix, or HYPNOREMIX_EXPORT_ROOT (tests and custom setups point it somewhere else).
 DESKTOP_ROOT = Path(os.environ.get("HYPNOREMIX_EXPORT_ROOT") or (Path.home() / "Desktop" / "HypnoMix"))
 _NAME_LOCK = threading.RLock()            # one lock around "pick a free name" + "write it": concurrent exports never share a name
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 MAX_TOTAL_MOVE_DB = 3.0                # most any track may change from its snapshot, across all ratchet passes
 MAX_BODY_BYTES = 10 * 1024 * 1024  # 10 MB JSON request cap
 
