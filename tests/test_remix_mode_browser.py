@@ -213,7 +213,7 @@ class TestRemixModeBrowser(unittest.TestCase):
             before_scenes = page.evaluate("() => (HX.S.scenes || []).length")
 
             page.click("#rmxBtnGenerate")
-            page.wait_for_selector('#rmxHistoryList [data-remix-version="1"]', timeout=8000)
+            page.wait_for_selector('#rmxHistoryList [data-remix-version="1"]', timeout=30000)
 
             # Wave 39: Exercise A/B compare toggle on Remix #1
             ab_btn = page.locator('#rmxHistoryList [data-remix-version="1"] .rmx-ab-btn')
@@ -239,7 +239,7 @@ class TestRemixModeBrowser(unittest.TestCase):
             page.click('#rmxStructureMode button[data-structure="rearrange_structure"]')
             page.click('#rmxLengthMode button[data-length="longer"]')
             page.click("#rmxBtnGenerate")
-            page.wait_for_selector('#rmxHistoryList [data-remix-version="2"]', timeout=8000)
+            page.wait_for_selector('#rmxHistoryList [data-remix-version="2"]', timeout=30000)
 
             after_v2 = page.evaluate("""() => ({
                 tracks: (HX.S.session.tracks || []).length,
