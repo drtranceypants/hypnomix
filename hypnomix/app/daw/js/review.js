@@ -2331,7 +2331,11 @@
       h('strong', { style: { color: 'var(--bad)' } }, 'The mix bounce is silent — the mix findings below can’t be trusted'),
       h('span', { style: { color: 'var(--tx2)' } }, silentMsg.replace(/^warning:\s*/i, '')),
       h('span', { style: { color: 'var(--tx2)' } }, 'Check before you scan again: no track is soloed by mistake · the Master track is not muted or turned all the way down · no Audio Unit plug-in on the Master is waiting to be authorized (an unlicensed plug-in can output silence).')) : null;
-    const clipWarn = (silentWarn || clipWarn0) ? h('div.rv-warns', null, silentWarn, clipWarn0) : null;
+    /* plug-ins the engine held off (loaded switched off) did nothing in the bounce: said once, plainly, above the findings */
+    const renderLines = R.data && Array.isArray(R.data.render_warnings) ? R.data.render_warnings.filter(Boolean) : [];
+    const renderWarn = renderLines.length ? h('div.rv-confirm.rv-render-warn', { role: 'alert', style: { borderColor: 'var(--warn)', background: 'transparent', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' } },
+      ...renderLines.map((t) => h('span', { style: { color: 'var(--warn)' } }, String(t)))) : null;
+    const clipWarn = (silentWarn || clipWarn0 || renderWarn) ? h('div.rv-warns', null, silentWarn, clipWarn0, renderWarn) : null;
     if (R.busy === 'scan' || (!L.length && (R.confirm === 'scan' || !R.data))) {
       const box = h('div.rv-empty.hx-empty', { style: { maxWidth: '460px' } });
       const firstModelId = (HX.getSelectedListenerModels && HX.getSelectedListenerModels()[0]) || undefined;

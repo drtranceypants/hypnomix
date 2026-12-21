@@ -136,7 +136,9 @@ class Routes(unittest.TestCase):
             steps[0][1]()                         # save
             steps[1][1]()                         # bounce, polled until done
         self.assertTrue(any("saved Song.ardour" in x for x in log))
-        self.assertEqual(self.eng.calls[-3:], ["session_save", "session_export_mix", "export_status"])
+        # the plug-in check after the bounce only reads (plugin_blocklist, plugin_scan_status, tracks_list)
+        asked = [c for c in self.eng.calls if c not in ("plugin_blocklist", "plugin_scan_status", "tracks_list")]
+        self.assertEqual(asked[-3:], ["session_save", "session_export_mix", "export_status"])
         self.assertEqual(self.eng.polls, 1)
         mix = Path(r["dir"]) / DR.MIX_NAME
         self.assertTrue(mix.exists())

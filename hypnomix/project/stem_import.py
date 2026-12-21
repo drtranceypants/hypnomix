@@ -446,8 +446,10 @@ def _render_via_engine(
     mode: str,
     end_samples: int,
     log,
+    notes: list[str] | None = None,
 ) -> list[Path] | None:
-    """Launch headless hypnomix-engine and export stems via MCP `stems_export`."""
+    """Launch headless hypnomix-engine and export stems via MCP `stems_export`. In wet mode `notes` collects the plain
+    warnings about plug-ins that did nothing in the render (loaded switched off), for the import report."""
     from hypnomix.app import daw
 
     if mode == "stems-dry":
@@ -546,6 +548,17 @@ def _render_via_engine(
             return None
         for p in matched:
             sf.info(str(p))
+        if notes is not None and mode != "stems-dry":     # dry stems print no plug-ins: nothing to have skipped
+            from hypnomix.app import render_stubs as RS
+
+            def _call(name: str, a: dict) -> dict:
+                return _mcp_tool(url, name, a, 10, timeout=15.0)
+            try:
+                notes += RS.render_report_lines(RS.check_render_stubs(_call))
+            except Exception as exc:                      # the stems stand: the report says the check was not made
+                notes.append(RS.could_not_check_text(exc))
+            for line in notes:
+                log(f"stem_import: {line}")
         return matched
     except Exception as e:
         log(f"stem_import: headless engine export failed ({e}); using offline renderer")
@@ -981,6 +994,7 @@ def _write_stems_session(
     src_info: dict,
     stem_wavs: list[Path],
     used_engine: bool,
+    render_notes: list[str] | None = None,
 ) -> tuple[Path, Path, str]:
     """Write the clean stems-only HypnoMix Studio session to `out_resolved` and verify read-back."""
     from hypnomix.project import als2ardour as A
@@ -1314,6 +1328,8 @@ def _write_stems_session(
                 plug_note = "none"
             files_cell = f"`{tr['stem_files'][0]}`, `{tr['stem_files'][1]}`"
             lines.append(f"| {idx} | {tr['clean_name']} | {tr['kind']} | {dur_s:.2f} s | {plug_note} | {files_cell} |")
+        if render_notes:
+            lines += ["", "## Warnings", "", *[f"- {n}" for n in render_notes]]
         if src_info["skipped_muted"]:
             lines += ["", "## Muted tracks skipped", "", *[f"- {n}" for n in src_info["skipped_muted"]]]
         lines.append("")
@@ -1393,6 +1409,7 @@ def convert_stems(project, out, mode="stems-wet", sr=None, kind=None, log=print,
         engine_bin = find_engine_binary()
         used_engine = False
         stem_wavs = None
+        render_notes: list[str] = []
         if engine_bin is not None:
             stem_wavs = _render_via_engine(
                 engine_bin,
@@ -1402,6 +1419,7 @@ def convert_stems(project, out, mode="stems-wet", sr=None, kind=None, log=print,
                 mode,
                 info["end_samples"],
                 log,
+                render_notes,
             )
             used_engine = stem_wavs is not None
         if stem_wavs is None:
@@ -1422,6 +1440,7 @@ def convert_stems(project, out, mode="stems-wet", sr=None, kind=None, log=print,
             info,
             stem_wavs,
             used_engine,
+            render_notes if used_engine else None,
         )
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)

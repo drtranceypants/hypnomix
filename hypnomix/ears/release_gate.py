@@ -2048,8 +2048,14 @@ def evaluate_audio_release_gate(
     backing_stem_path: Optional[Union[str, Path]] = None,
     profile: str = "master",
     expected_duration_s: Optional[float] = None,
+    stubbed_plugins: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """Run all 10 deterministic pre-delivery audio QA checks and return a structured report."""
+    """Run all 10 deterministic pre-delivery audio QA checks and return a structured report.
+
+    ``stubbed_plugins`` is optional context from the render: the plug-ins that loaded switched off (a headless engine's
+    blocklisted or bypassed stubs), such as ``["ACE EQ on Vocal Bus"]``. When it is not empty the report gets a
+    ``stubbed_plugins`` list, a first ``listen`` note and a warning saying the moves on them were skipped; the gate's
+    verdict and every check are unchanged. Without it the report is exactly what it always was."""
     if profile not in VALID_PROFILES:
         raise ValueError(f"Unsupported profile '{profile}'. Expected one of {VALID_PROFILES}.")
 
@@ -2095,7 +2101,7 @@ def evaluate_audio_release_gate(
     pool.sort(key=lambda it: -float(it.get("_severity", 0.0)))
     listen = [{k: v for k, v in item.items() if not k.startswith("_")} for item in pool[:LISTEN_CAP]]
 
-    return {
+    report = {
         "ok": ok,
         "status": "PASS" if ok else "FAIL",
         "full_gate": True,
@@ -2124,6 +2130,16 @@ def evaluate_audio_release_gate(
         "listen": listen,
         "warnings": warnings_flat,
     }
+    stubs = [str(x).strip() for x in (stubbed_plugins or []) if str(x).strip()]
+    if stubs:
+        n = len(stubs)
+        note = (f"{n} plug-in{'s' if n != 1 else ''} did nothing in this render (loaded switched off): "
+                + ", ".join(stubs) + ". The moves on " + ("them" if n != 1 else "it")
+                + " were skipped, so this is not how the session sounds.")
+        report["stubbed_plugins"] = stubs
+        report["warnings"] = [f"[plug-ins] {note}"] + report["warnings"]
+        report["listen"] = [{"check": "stubbed_plugins", "id": 0, "time_s": None, "note": note}] + report["listen"]
+    return report
 
 
 def _format_human_report(report: Dict[str, Any]) -> str:

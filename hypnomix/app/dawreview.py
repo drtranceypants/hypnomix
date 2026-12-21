@@ -116,6 +116,29 @@ def _lookup_media(source, track, eng_track=None):
     return None, None, None
 
 
+def render_stub_report(engine):
+    """{"lines": [str], "stubs": [str]}: what to tell about plug-ins that did nothing in a render just made (a stub the
+    engine loaded switched off, or a sampler whose filter is Off under cutoff automation). A check that cannot be made
+    is one of the lines: the render stands, but it never quietly skips the check."""
+    from hypnomix.app import render_stubs as RS
+
+    def call(name, args):
+        return _tool(engine, name, args, timeout=15.0)
+
+    lines, stubs = [], []
+    try:
+        res = RS.check_render_stubs(call)
+        lines += RS.render_report_lines(res)
+        stubs = RS.stub_names(res)
+    except Exception as exc:                                    # never fails the render itself
+        lines.append(RS.could_not_check_text(exc))
+    try:
+        lines += RS.sampler_filter_warnings(call)["warnings"]
+    except Exception:
+        pass
+    return {"lines": lines, "stubs": stubs}
+
+
 def _tool(engine, name, args=None, timeout=8.0):
     """One engine tool call -> its structured result (RuntimeError with the engine's message on an error)."""
     r = engine.call("tools/call", {"name": name, "arguments": args or {}}, timeout=timeout) or {}
@@ -473,8 +496,14 @@ def start_scan(srv, save=True, only=None, options=None, scan_mode=None, intake=N
         silent_warn = bounce_silence_warning(mix, a)
         if silent_warn:
             say(silent_warn)
+        stub_info = render_stub_report(engine)      # a plug-in the engine held off did nothing in this bounce: say so
+        for line in stub_info["lines"]:
+            say(line)
         from hypnomix.core import atomic
         meta = dict(session=str(session), mix=str(mix), when=time.time(), scan_mode=resolved_mode)
+        if stub_info["lines"]:
+            meta["render_warnings"] = stub_info["lines"]
+            meta["stubbed_plugins"] = stub_info["stubs"]
         if only_clean:
             meta["only"] = only_clean
         _map_song_sections(session, meta, say)
@@ -866,7 +895,9 @@ def findings(srv, d):
     log = fl.read_text(encoding="utf-8") if fl.exists() and fl.stat().st_mtime >= (d / "findings.json").stat().st_mtime else ""
     p.update(tempo=tempo, bpb=bpb, mix=meta.get("mix", ""), scanned=meta.get("when"), applied=applied_ids(log),
              clip_warning=clip_warn or meta.get("silent_warning") or "",   # the page's one warning line shows either
-             silent_warning=meta.get("silent_warning") or "", live_applied=live_applied_summary(load_live_applied(d)),
+             silent_warning=meta.get("silent_warning") or "",
+             render_warnings=[str(x) for x in (meta.get("render_warnings") or []) if x],   # plug-ins that did nothing
+             live_applied=live_applied_summary(load_live_applied(d)),
              scan_mode=meta.get("scan_mode") or ("mastering" if meta.get("mix") else "quick"))
     from hypnomix.app import dawrecs         # the plug-ins worth adding, each with a tick, in every scan mode
     p["recommendations"] = dawrecs.recommendations(srv, d, p.get("source") or meta.get("session") or "")
