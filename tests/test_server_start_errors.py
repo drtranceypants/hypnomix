@@ -64,11 +64,11 @@ class WindowsLauncherSaysWhy(unittest.TestCase):
         self._td.cleanup()
 
     def test_the_servers_own_message_is_shown(self):
-        self.log.write_text("HypnoMix can't save its files in C:\\Users\\Zoë\\.hypnomix (Not a directory).\r\n"
+        self.log.write_text("HypnoMix can't save its files in C:\\Users\\you\\Música\\.hypnomix (Not a directory).\r\n"
                             "Make sure that is a folder you can write to, not a file (rename or move what is there), "
                             "then open HypnoMix again.\r\n", encoding="utf-8")
         text = self.L.did_not_start_text(self.log)
-        self.assertIn("can't save its files in C:\\Users\\Zoë\\.hypnomix", text)
+        self.assertIn("can't save its files in C:\\Users\\you\\Música\\.hypnomix", text)
         self.assertIn("then open HypnoMix again.", text)
         self.assertIn(str(self.log), text)
         self.assertNotIn("\r", text)
