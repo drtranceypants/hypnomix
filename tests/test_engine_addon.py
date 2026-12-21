@@ -866,9 +866,9 @@ class Shipped(unittest.TestCase):
                 mac = EA.state()
             with mock.patch.object(EA, "platform_key", lambda: "windows-x64"):
                 win = EA.state()
-        self.assertEqual((mac["size"], mac["size_text"]), (30130567, "30 MB"))
-        self.assertIn("30 MB (about 105 MB once unpacked)", mac["what"])
-        self.assertEqual((win["size"], win["size_text"]), (96797124, "97 MB"))
+        self.assertEqual((mac["size"], mac["size_text"]), (29243378, "29 MB"))
+        self.assertIn("29 MB (about 105 MB once unpacked)", mac["what"])
+        self.assertEqual((win["size"], win["size_text"]), (96905037, "97 MB"))
         self.assertIn("97 MB", win["what"])
         self.assertNotIn("about 30 MB", win["what"])
         self.assertNotIn("about 105 MB once unpacked", win["what"])

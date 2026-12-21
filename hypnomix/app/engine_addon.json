@@ -1,31 +1,31 @@
 {
   "format": 1,
   "about": "Which HypnoMix Studio engine this version of the app works with, and where each platform's archive is. A platform with no 'url' has nothing to download. 'beta': true marks a platform whose engine has not been tested on real hardware yet (the app says so); 'min_os' is the oldest system it runs on. To publish one: see packaging/README.md.",
-  "engine": "0.6.1",
+  "engine": "0.6.2",
   "public_key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAhG+mxa+9jS/TASVtZY2zOO9S75/FuC0SMlTd7fV69Dc=\n-----END PUBLIC KEY-----\n",
   "platforms": {
     "darwin-arm64": {
-      "engine": "0.6.1",
-      "url": "https://github.com/drtranceypants/hypnomix/releases/download/engine-0.6.1/HypnoMix-engine-0.6.1-mac-arm64.tar.gz",
-      "sha256": "46388e4d844c66ffdcebea2dbdb73cd930872819664f8559ca05aa946bde1b92",
-      "size": 30130567,
+      "engine": "0.6.2",
+      "url": "https://github.com/drtranceypants/hypnomix/releases/download/engine-0.6.2/HypnoMix-engine-0.6.2-mac-arm64.tar.gz",
+      "sha256": "4660b847bbbd9660b61dda6b9c6d0183410d560be750d6335a43f14fcbd71ca0",
+      "size": 29243378,
       "signature": "",
       "min_os": "macOS 13"
     },
     "darwin-x86_64": {
-      "engine": "0.6.1",
-      "url": "https://github.com/drtranceypants/hypnomix/releases/download/engine-0.6.1/HypnoMix-engine-0.6.1-mac-intel.tar.gz",
-      "sha256": "5da7ccfd16471f2d7b54392b3aea7050a8891107d1f2dc9e0af5340eaa61e4f0",
-      "size": 48821324,
+      "engine": "0.6.2",
+      "url": "https://github.com/drtranceypants/hypnomix/releases/download/engine-0.6.2/HypnoMix-engine-0.6.2-mac-intel.tar.gz",
+      "sha256": "972943e4922607f7e7be35a2d81fe4c722f82c61c255fce21346ee1132243573",
+      "size": 48362335,
       "signature": "",
       "beta": true,
       "min_os": "macOS 11"
     },
     "windows-x64": {
-      "engine": "0.6.1",
-      "url": "https://github.com/drtranceypants/hypnomix/releases/download/engine-0.6.1/HypnoMix-engine-0.6.1-windows-x64.tar.gz",
-      "sha256": "d6c5cbaac3f392a07572a7d9e88dec1cc9d50ee40f3b3b5bf1a38363261868ed",
-      "size": 96797124,
+      "engine": "0.6.2",
+      "url": "https://github.com/drtranceypants/hypnomix/releases/download/engine-0.6.2/HypnoMix-engine-0.6.2-windows-x64.tar.gz",
+      "sha256": "73f09cf39f90c57119e484f544c82066fedff39ef292fd360cf4f1d1f1858d89",
+      "size": 96905037,
       "signature": "",
       "beta": true,
       "min_os": "Windows 10 or 11 (64-bit)"
