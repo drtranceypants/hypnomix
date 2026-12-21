@@ -250,8 +250,16 @@ var st = {
 };
 var pollTask = null;
 
+var STATUS_MAX = 80;   // what the 100 x 52 CRITIC STATUS box shows (4 lines); Max's console gets the whole text
+
 function postStatus(msg) {
-    if (!dead && !IS_WIN) outlet(2, "set", String(msg));
+    if (dead || IS_WIN) return;
+    var s = String(msg);
+    if (s.length > STATUS_MAX) {
+        post("HypnoRemix: " + s + "\n");
+        s = s.slice(0, STATUS_MAX - 3) + "...";
+    }
+    outlet(2, "set", s);
 }
 
 function sendJson(tag, obj) {
@@ -1242,6 +1250,8 @@ def build_patch(patch, port=None):
         "patching_rect": pos(),
         "presentation": 1,
         "presentation_rect": [0.0, 0.0, float(W), float(H)],
+        # Max's background layer: as the first box, the card backdrop was drawn over every control in Live 12
+        "background": 1,
     })
     hdr_col = [0.96, 0.68, 0.24, 1.0]
     label("HYPNOREMIX  ·  AI Remix, Critic Ratchet, HypnoMaster & 64-Pad", 10, 4, 402, 15, size=10.5, bold=True, color=hdr_col)
@@ -1297,8 +1307,8 @@ def build_patch(patch, port=None):
 
     # Column 5: CRITIC STATUS (x=602..714)
     label("CRITIC STATUS", 608, 26, 100, 14, size=9.0, bold=True, color=hdr_col)
-    status_lbl = label("Ready - drop on Master", 608, 44, 100, 42, size=8.5, color=[0.88, 0.91, 0.96, 1.0])
-    score_lbl = label("Score: --/10\nLUFS: --", 608, 90, 100, 34, size=9.0, bold=True, color=[0.52, 0.90, 0.68, 1.0])
+    status_lbl = label("Ready - drop on Master", 608, 44, 100, 52, size=8.5, color=[0.88, 0.91, 0.96, 1.0])
+    score_lbl = label("Score --/10\nLUFS --", 606, 98, 106, 36, size=8.5, bold=True, color=[0.52, 0.90, 0.68, 1.0])
     b_ping = live_toggle("Reconnect", "Reconnect HypnoMix Daemon", "Sync Set", "Sync Set", 0, 608, 134, 100, 22, mode=0)
 
     # --- Audio path: bit-transparent stereo pass-through + sfrecord~ 2 Master tap ---

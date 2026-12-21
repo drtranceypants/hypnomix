@@ -64,8 +64,19 @@ const state = {
     ratchet_remaining: 0,
 };
 
+const STATUS_MAX = 80; // what the device's 100 x 52 CRITIC STATUS box shows (4 lines)
+
+// The device line drops Release Gate check ids ("[#6 tonal_balance_corridor] ") and is cut to fit the box;
+// a cut message goes to Max's console whole.
+function fitStatus(msg) {
+    const s = String(msg).replace(/\[#\d+ [A-Za-z0-9_]+\]\s*/g, "").replace(/\s+/g, " ").trim();
+    return s.length > STATUS_MAX ? s.slice(0, STATUS_MAX - 3).trimEnd() + "..." : s;
+}
+
 function setStatus(msg) {
-    maxApi.outlet("status", "set", String(msg));
+    const s = fitStatus(msg);
+    if (s !== String(msg)) maxApi.post(`HypnoRemix: ${msg}`);
+    maxApi.outlet("status", "set", s);
 }
 
 function setScore(msg) {
@@ -236,8 +247,8 @@ async function runGenerateRemix() {
                 layers: res.layers || [],
                 midi_clips: res.midi_clips || [],
             }));
-            setStatus(`Generated ${(res.layers || []).length} audio + ${(res.midi_clips || []).length} MIDI tracks`);
-            if (res.summary) setScore(res.summary);
+            const made = `Generated ${(res.layers || []).length} audio + ${(res.midi_clips || []).length} MIDI tracks`;
+            setStatus(res.summary ? `${made}: ${res.summary}` : made);
         } else {
             setStatus(res.message || "No remix tracks generated");
         }
@@ -268,8 +279,8 @@ async function runCriticStep() {
             state.ratchet_remaining = 0;
             return;
         }
-        const lufsStr = typeof res.lufs === "number" ? `${res.lufs.toFixed(1)} LUFS` : "n/a";
-        setScore(`Score: ${res.score || "--"}/10 | ${lufsStr}`);
+        // short lines, like the box's starting text; in Live 12 the box wraps "Score 8.2/10" after "Score", so it has room for 3
+        setScore(`Score ${res.score || "--"}/10\nLUFS ${typeof res.lufs === "number" ? res.lufs.toFixed(1) : "n/a"}`);
         if (res.moves && res.moves.length) {
             maxApi.outlet("lom", "apply_mix_moves", JSON.stringify({ moves: res.moves }));
             // read the faders again, so the next pass sees where they are (and which already sit at the 3 dB limit)
@@ -282,7 +293,7 @@ async function runCriticStep() {
             notes.forEach((n) => maxApi.post(`HypnoRemix critic: ${n}`));      // every note, in Max's console
             const top = res.verdict === "pass" ? (notes[0] || "") : (notes.find((n) => !/^All \d+ Release Gate/.test(n)) || notes[0] || "");
             const head = res.verdict === "review" ? "Ratchet done, fix by hand" : `Ratchet done: ${res.verdict || "complete"}`;
-            setStatus(top ? `${head}: ${top.length > 110 ? top.slice(0, 107) + "..." : top}` : head);
+            setStatus(top ? `${head}: ${top}` : head);
             state.pending_action = null;
         } else {
             setStatus(`Refining mix (${state.ratchet_remaining} passes left)...`);
@@ -321,9 +332,9 @@ async function runMasterExport() {
         const label = res.master_label || "Master";
         const m = res.measured || {};
         const mp3 = res.mp3_path ? "MP3 OK" : "no MP3";
-        setScore(`${label}: ${fmtDb(m.lufs, "LUFS")}, ${fmtDb(m.true_peak_dbtp, "dBTP")} | ${mp3}`);
+        setScore(`LUFS ${typeof m.lufs === "number" ? m.lufs.toFixed(1) : "n/a"}\nTP ${fmtDb(m.true_peak_dbtp, "dB")}`);
         const note = res.master_note ? ` (${res.master_note})` : (res.mp3_error ? ` (${res.mp3_error})` : "");
-        setStatus(`Exported: ${res.mp3_name || res.wav_path || "master"}${note}`);
+        setStatus(`${label}, ${mp3}: ${res.mp3_name || res.wav_path || "master"}${note}`);
     } catch (err) {
         setStatus("Master error: " + err.message);
     }
@@ -448,4 +459,4 @@ if (require.main === module) {
     ensureServerRunning();
 }
 
-module.exports = { STYLES, SPEEDS, LOUDNESS_TARGETS, currentConfig, pythonCandidates, spawnPython, masterCapturePlan, state };
+module.exports = { STYLES, SPEEDS, LOUDNESS_TARGETS, currentConfig, pythonCandidates, spawnPython, masterCapturePlan, fitStatus, state };

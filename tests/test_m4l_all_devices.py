@@ -304,6 +304,24 @@ class TestAllM4LDevices(unittest.TestCase):
                         f"{id2} ({c2} {x2},{y2},{w2},{h2})",
                     )
 
+    def test_a_jsui_canvas_never_hides_the_widgets_on_top_of_it(self):
+        # Live 12 drew HypnoRemix's opaque card backdrop (the first box) over all 32 of its controls. Live draws widgets
+        # listed before a jsui over it (Groove Drummer's opaque canvas, listed after its controls, shows them all), and
+        # a jsui in Max's background layer sits behind everything.
+        for dev_name, patcher in self.patches.items():
+            boxes = [b["box"] for b in patcher["boxes"]]
+            for i, bx in enumerate(boxes):
+                if bx.get("maxclass") != "jsui" or bx.get("presentation") != 1 or bx.get("background") == 1:
+                    continue
+                x1, y1, w1, h1 = [float(v) for v in bx["presentation_rect"]]
+                for j, o in enumerate(boxes):
+                    if j <= i or o.get("presentation") != 1 or "presentation_rect" not in o:
+                        continue
+                    x2, y2, w2, h2 = [float(v) for v in o["presentation_rect"]]
+                    if (x1 < x2 + w2) and (x2 < x1 + w1) and (y1 < y2 + h2) and (y2 < y1 + h1):
+                        self.fail(f"{dev_name}: jsui {bx['id']} is listed before {o['id']} ({o.get('maxclass')}) and "
+                                  "would hide it in Live; set \"background\": 1 on the jsui or list it after")
+
     def test_every_js_sidecar_is_es5_for_max_js_object(self):
         # Max's [js] object (Live 11/12) runs old JavaScript: `let`, `const`, `class`, arrow functions and template strings
         # stop the device script from loading at all, while Node.js (which the parse test uses) accepts them happily.

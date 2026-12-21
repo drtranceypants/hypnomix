@@ -1381,6 +1381,17 @@ class Bridge(Isolated):
         self.assertAlmostEqual(out["loop"]["secs"], 32 + 1.5)
         self.assertIsNone(out["none"])
 
+    def test_a_long_status_fits_the_device_box_and_drops_check_ids(self):
+        # seen in Live 12: a 110-character "fix by hand" note ran over the Score and LUFS lines
+        long = ("Ratchet done, fix by hand: [#6 tonal_balance_corridor] Excessive sub-bass boom (35\u2013120 Hz is "
+                "+38.75 dB relative to 800\u20132000 Hz; max +12 dB)")
+        out = self.run_node("done({ cut: b.fitStatus(%s), short: b.fitStatus('Capturing live Master audio...') });"
+                            % json.dumps(long))
+        self.assertLessEqual(len(out["cut"]), 80)
+        self.assertTrue(out["cut"].startswith("Ratchet done, fix by hand: Excessive sub-bass boom"), out["cut"])
+        self.assertTrue(out["cut"].endswith("..."), out["cut"])
+        self.assertEqual(out["short"], "Capturing live Master audio...")
+
     def test_device_names_are_per_instance_temp_files(self):
         out = self.run_node("done({ a: b.state.last_capture_path, m: b.state.master_capture_path });")
         self.assertNotEqual(out["a"], out["m"])
