@@ -38,6 +38,10 @@ except Exception:  # pragma: no cover - optional accelerator
     _vita = None
 
 DEFAULT_SR = 48000
+# The five remix parts are made and levelled side by side in this many threads (the filters, FFTs and resampling let
+# go of the GIL): each part is the same pure function of its notes as one by one, so the stems are the same bit for bit
+# (tests/test_render_speed_exact.py). 1 makes them one after another.
+RENDER_THREADS = max(1, min(5, os.cpu_count() or 1))
 DEFAULT_HOST_LUFS = -16.0
 HOST_MAX_SEC = 900.0           # the most of the host song read (from the remix's start) to measure and unmask against
 PEAK_CEILING_DBFS = -1.5
@@ -1559,6 +1563,21 @@ def peak_guard_scale(
     return scale, False, ""
 
 
+def _run_jobs(jobs: dict[str, Any], order: tuple[str, ...] | list[str]) -> dict[str, Any]:
+    """Run independent jobs (name -> no-argument callable) side by side in RENDER_THREADS threads, longest listed first,
+    and return name -> result. An error is raised as one by one would raise it: the first job's in `order`."""
+    out: dict[str, Any] = {}
+    if RENDER_THREADS <= 1 or len(jobs) <= 1:
+        for name in order:
+            out[name] = jobs[name]()
+        return out
+    with ThreadPoolExecutor(max_workers=min(RENDER_THREADS, len(jobs)), thread_name_prefix="remix-part") as ex:
+        futures = {name: ex.submit(fn) for name, fn in jobs.items()}
+        for name in order:
+            out[name] = futures[name].result()
+    return out
+
+
 def auto_blend_stems(
     raw_stems: dict[str, np.ndarray],
     host_audio: np.ndarray | None = None,
@@ -1582,8 +1601,7 @@ def auto_blend_stems(
         if math.isfinite(measured_host_rms) and measured_host_rms > -68.0:
             host_rms_db = measured_host_rms
 
-    results: dict[str, dict[str, Any]] = {}
-    for role, stereo in raw_stems.items():
+    def blend_one(role: str, stereo: np.ndarray) -> dict[str, Any]:
         offset_db = ROLE_LUFS_OFFSETS_DB.get(role, -12.0)
         target_lufs = float(host_lufs) + float(offset_db)
 
@@ -1642,12 +1660,17 @@ def auto_blend_stems(
             trim = _db_to_lin(target_lufs - final_lufs)
             buf *= trim
 
-        results[role] = {
+        return {
             "audio": buf,
             "target_lufs": round(float(target_lufs), 2),
             "bass_mono_hz": round(float(bass_mono_hz), 1),
             "phase_alignment": phase_meta,
         }
+
+    # every part is levelled on its own, so they are done side by side and gathered back in their order
+    blended = _run_jobs({role: (lambda r=role, st=stereo: blend_one(r, st)) for role, stereo in raw_stems.items()},
+                        list(raw_stems))
+    results: dict[str, dict[str, Any]] = {role: blended[role] for role in raw_stems}
 
     # Combined-stems headroom guard: summed remix bus <= host_rms_db - 3.0 dB and host+stems peak <= -1.0 dBFS
     summed = None
@@ -1675,7 +1698,7 @@ def auto_blend_stems(
 
     total_scale = group_scale * blend_gain
 
-    for role, item in results.items():
+    def finish(item: dict[str, Any]) -> None:
         buf = item["audio"]
         if abs(total_scale - 1.0) > 1e-6:
             buf = buf * total_scale
@@ -1691,6 +1714,8 @@ def auto_blend_stems(
         if ceiling_unmet:
             item["ceiling_unmet"] = True
             item["ceiling_message"] = ceiling_message
+
+    _run_jobs({role: (lambda it=item: finish(it)) for role, item in results.items()}, list(results))
     return results
 
 
@@ -1738,38 +1763,16 @@ def render_remix_stems(
 
     rng = np.random.default_rng(424242)
 
-    raw_stems: dict[str, np.ndarray] = {
-        "drums": _synth_dubstep_drums(
+    def drums_then_fx() -> tuple[np.ndarray, np.ndarray]:
+        # one thread, in this order: the drums draw from the shared random generator first, then the risers
+        drums = _synth_dubstep_drums(
             notes=drum_notes,
             n_samples=n_samples,
             sr=sr,
             bpm=bpm,
             rng=rng,
-        ),
-        "sub_bass": _synth_mono_sub_bass(
-            notes=(tracks_by_role.get("sub_bass") or {}).get("notes") or [],
-            n_samples=n_samples,
-            sr=sr,
-            bpm=bpm,
-            automation=automation,
-            kick_beats=kick_beats,
-        ),
-        "wobble_bass": _synth_wobble_bass(
-            notes=(tracks_by_role.get("wobble_bass") or {}).get("notes") or [],
-            n_samples=n_samples,
-            sr=sr,
-            bpm=bpm,
-            automation=automation,
-        ),
-        "pad": _synth_atmospheric_pad(
-            notes=(tracks_by_role.get("pad") or {}).get("notes") or [],
-            n_samples=n_samples,
-            sr=sr,
-            bpm=bpm,
-            automation=automation,
-            drop_cut_samples=drop_cut_samples,
-        ),
-        "fx": _synth_risers_fx(
+        )
+        fx = _synth_risers_fx(
             notes=(tracks_by_role.get("fx") or {}).get("notes") or [],
             sections=sections,
             n_samples=n_samples,
@@ -1777,15 +1780,51 @@ def render_remix_stems(
             bpm=bpm,
             automation=automation,
             rng=rng,
+        )
+        return drums, fx
+
+    jobs = {
+        "pad": lambda: _synth_atmospheric_pad(
+            notes=(tracks_by_role.get("pad") or {}).get("notes") or [],
+            n_samples=n_samples,
+            sr=sr,
+            bpm=bpm,
+            automation=automation,
+            drop_cut_samples=drop_cut_samples,
+        ),
+        "wobble_bass": lambda: _synth_wobble_bass(
+            notes=(tracks_by_role.get("wobble_bass") or {}).get("notes") or [],
+            n_samples=n_samples,
+            sr=sr,
+            bpm=bpm,
+            automation=automation,
+        ),
+        "drums+fx": drums_then_fx,
+        "sub_bass": lambda: _synth_mono_sub_bass(
+            notes=(tracks_by_role.get("sub_bass") or {}).get("notes") or [],
+            n_samples=n_samples,
+            sr=sr,
+            bpm=bpm,
+            automation=automation,
+            kick_beats=kick_beats,
+        ),
+        "host": lambda: _load_and_sum_host_audio(
+            host_audio_paths=host_audio_paths,
+            host_audio_path=host_audio_path,
+            sr=sr,
+            target_len=n_samples,
         ),
     }
-
-    host_audio, host_lufs = _load_and_sum_host_audio(
-        host_audio_paths=host_audio_paths,
-        host_audio_path=host_audio_path,
-        sr=sr,
-        target_len=n_samples,
-    )
+    made = _run_jobs(jobs, ("drums+fx", "sub_bass", "wobble_bass", "pad", "host"))
+    drums, fx = made["drums+fx"]
+    raw_stems: dict[str, np.ndarray] = {
+        "drums": drums,
+        "sub_bass": made["sub_bass"],
+        "wobble_bass": made["wobble_bass"],
+        "pad": made["pad"],
+        "fx": fx,
+    }
+    host_audio, host_lufs = made["host"]
 
     eff_blend = _num(
         remix_blend_pct if remix_blend_pct is not None else remix.get("remix_blend_pct", 100.0),
