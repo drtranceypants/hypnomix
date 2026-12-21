@@ -131,6 +131,24 @@ def on_render_path(call: Call) -> dict[str, Any]:
     return {"rows": rows, "error": None}
 
 
+def _with_unique_id(call: Call, row: dict, cache: dict, errors: list[str]) -> dict:
+    """The plug-in entry with its uniqueId. track_get_info does not list it (engine 0.6.1), and a blocklist entry is only
+    an id ("urn:ardour:a-eq"), so it is read from plugin_get_description: {"plugin": {"uniqueId": ...}, ...}."""
+    pl = row["plugin"]
+    if _s(pl.get("uniqueId") or pl.get("unique_id")):
+        return pl
+    key = (row["track_id"], pl.get("index"))
+    if key not in cache:
+        cache[key] = ""
+        try:
+            d = call("plugin_get_description", {"id": row["track_id"], "pluginIndex": pl.get("index", 0)}) or {}
+            if isinstance(d, dict):
+                cache[key] = _s((d.get("plugin") or {}).get("uniqueId") or d.get("uniqueId"))
+        except Exception as exc:  # noqa: BLE001 - this plug-in is then matched by name only, and the report says so
+            errors.append(f"plugin_get_description {row['track']}: {exc}")
+    return dict(pl, uniqueId=cache[key]) if cache[key] else pl
+
+
 def check_render_stubs(call: Call) -> dict[str, Any]:
     """Ask the engine which plug-ins are stubs and keep the ones on the render path.
 
@@ -145,8 +163,10 @@ def check_render_stubs(call: Call) -> dict[str, Any]:
         return {"checked": False, "stubs": [], "error": path["error"], "message": could_not_check_text(path["error"])}
     found: list[dict] = []
     seen: set[tuple[str, str]] = set()
+    uid_cache: dict = {}
+    desc_errors: list[str] = []
     for row in path["rows"]:
-        pl = row["plugin"]
+        pl = _with_unique_id(call, row, uid_cache, desc_errors)
         hit = next((s for s in cat["stubs"] if _matches(s, pl)), None)
         flagged = bool(pl.get("stub") or pl.get("isStub") or pl.get("loadedAsStub"))
         if not hit and not flagged:
@@ -160,10 +180,10 @@ def check_render_stubs(call: Call) -> dict[str, Any]:
                       "why": (hit or {}).get("why") or "the engine loaded it switched off",
                       "id": (hit or {}).get("id") or _s(pl.get("uniqueId"))})
     message = stub_warning_text(found)
-    if cat.get("partial"):
-        message = (message + " " if message else "") + ("Only part of the plug-in check could be made "
-                                                       f"({cat['partial']}).")
-    return {"checked": True, "stubs": found, "error": cat.get("partial"), "message": message}
+    partial = "; ".join(x for x in [cat.get("partial")] + list(dict.fromkeys(desc_errors))[:3] if x) or None
+    if partial:
+        message = (message + " " if message else "") + f"Only part of the plug-in check could be made ({partial})."
+    return {"checked": True, "stubs": found, "error": partial, "message": message}
 
 
 def stub_warning_text(stubs: list[dict]) -> str:
@@ -241,10 +261,15 @@ def sampler_filter_warnings(call: Call) -> dict[str, Any]:
                           or (desc.get("plugin") or {}).get("processorId"))
                 cidx = _s(cutoff.get("index"))
                 for c in _entries(auto, "controls"):
-                    ctl = _s(c.get("control"))
-                    m = re.fullmatch(r"plugin:([^:]+):(\d+)", ctl)
-                    if not m or m.group(2) != cidx or (proc and m.group(1) != proc):
-                        continue
+                    if c.get("pluginIndex") is not None and c.get("parameterIndex") is not None:
+                        # automation_list names the plug-in by its index on the track: another plug-in's parameter
+                        # with the same number is not this sampler's cutoff
+                        if _s(c.get("pluginIndex")) != _s(pix) or _s(c.get("parameterIndex")) != cidx:
+                            continue
+                    else:
+                        m = re.fullmatch(r"plugin:([^:]+):(\d+)", _s(c.get("control")))
+                        if not m or m.group(2) != cidx or (proc and m.group(1) != proc):
+                            continue
                     try:
                         n_points = int(c.get("points") or 0)
                     except (TypeError, ValueError):

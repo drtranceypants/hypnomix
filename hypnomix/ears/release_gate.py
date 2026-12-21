@@ -2138,7 +2138,7 @@ def evaluate_audio_release_gate(
                 + " were skipped, so this is not how the session sounds.")
         report["stubbed_plugins"] = stubs
         report["warnings"] = [f"[plug-ins] {note}"] + report["warnings"]
-        report["listen"] = [{"check": "stubbed_plugins", "id": 0, "time_s": None, "note": note}] + report["listen"]
+        report["listen"] = ([{"check": "stubbed_plugins", "id": 0, "time_s": None, "note": note}] + report["listen"])[:8]
     return report
 
 
