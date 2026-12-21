@@ -165,6 +165,12 @@ function stopStudioWatcher() {
 }
 
 function removeDawBanner() {
+  if (bannerPlaceObs) {
+    if (typeof window.removeEventListener === 'function') window.removeEventListener('resize', bannerPlaceObs.again);
+    if (bannerPlaceObs.ro) bannerPlaceObs.ro.disconnect();
+    if (bannerPlaceObs.mo) bannerPlaceObs.mo.disconnect();
+    bannerPlaceObs = null;
+  }
   const b = document.getElementById('su-banner');
   if (b && b.remove) b.remove();
   else if (b && b.parentNode) b.parentNode.removeChild(b);
@@ -188,7 +194,7 @@ function syncWithStudioDialogs() {
     return;
   }
   const b = document.getElementById('su-banner');
-  if (b && !su && !(U && U.done)) b.hidden = false;
+  if (b && !su && !(U && U.done)) { b.hidden = false; try { placeDawBanner(); } catch (_) {} }
 }
 
 function watchStudioDialogs() {
@@ -216,6 +222,42 @@ function watchStudioDialogs() {
   studioObs = obs;
 }
 
+/* The card's corner (bottom right) is where the docked Assistant keeps its header buttons and the end of its input in the
+   Simple layout, so the card covered "Talk to AI", Menu and minimise. It now sits just above the Assistant, or beside it
+   when there is no room above, and stays in its corner when the Assistant is somewhere else. */
+let bannerPlaceObs = null;
+function placeDawBanner() {
+  const b = document.getElementById('su-banner');
+  if (!b || b.hidden || !b.getBoundingClientRect) return;
+  b.style.bottom = ''; b.style.right = '';
+  const as = document.getElementById('assistant');
+  if (!as || !as.getBoundingClientRect) return;
+  const ar = as.getBoundingClientRect(), br = b.getBoundingClientRect();
+  const cs = getComputedStyle(as);
+  if (!(ar.width > 0 && ar.height > 0) || cs.display === 'none' || cs.visibility === 'hidden') return;
+  if (!(br.left < ar.right && br.right > ar.left && br.top < ar.bottom && br.bottom > ar.top)) return;
+  const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+  const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+  const gap = 8;
+  if (ar.top - br.height - gap >= 56) b.style.bottom = Math.round(vh - ar.top + gap) + 'px';          // above it (clear of the top bars)
+  else if (ar.left - br.width - gap >= 8) b.style.right = Math.round(vw - ar.left + gap) + 'px';     // beside it
+}
+
+function watchBannerPlace() {
+  if (bannerPlaceObs) return;
+  const again = () => { try { placeDawBanner(); } catch (_) {} };
+  if (typeof window.addEventListener === 'function') window.addEventListener('resize', again);
+  const as = document.getElementById('assistant');
+  const ro = (typeof ResizeObserver === 'function' && as) ? new ResizeObserver(again) : null;
+  if (ro) ro.observe(as);
+  const mo = (typeof MutationObserver === 'function') ? new MutationObserver(again) : null;
+  if (mo) {
+    if (as) mo.observe(as, { attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-layout-mode', 'class'] });
+  }
+  bannerPlaceObs = { ro, mo, again };
+}
+
 function showDawBanner(startHidden) {
   if (!IN_DAW || !document.body) return;
   let b = document.getElementById('su-banner');
@@ -231,6 +273,7 @@ function showDawBanner(startHidden) {
   }
   b.hidden = !!startHidden;
   watchStudioDialogs();
+  try { watchBannerPlace(); placeDawBanner(); } catch (_) {}   // placement is a nicety: never let it stop the card showing
 }
 
 function clearDawPending(action) {

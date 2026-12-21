@@ -45,7 +45,9 @@ program and keeps its licence text and source details in the app's `licenses/rub
    - **macOS 12–14**: right-click the app, choose **Open**, then **Open**.
    - **Windows**: on "Windows protected your PC", click **More info → Run anyway**.
 4. The guided setup opens. It takes about two minutes, and you can run it again any time with the **Setup**
-   button at the top of the app.
+   button at the top of the app. In HypnoDAW it starts as a small **Welcome to HypnoMix** card in the bottom-right
+   corner (**Start setup** or **Skip setup**). When the Assistant is open along the bottom, the card sits just above
+   it, so the Assistant's buttons and the box you type in stay free.
 
 Not sure which Mac you have? Apple menu → **About This Mac**: "Chip: Apple M…" is Apple silicon, "Processor:
 Intel" is Intel (requires macOS 12 Monterey, including 12.7.6, or later).
