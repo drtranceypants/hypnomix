@@ -1511,7 +1511,7 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                     browser.close()
 
     def test_the_toolbars_of_a_daw_look_alike_layout_count_toward_the_view_room(self) -> None:
-        """In the Logic / GarageBand layouts the top bar is hidden and their own toolbar (42 px) and tracks bar (26 px)
+        """In the DAW look-alike layouts (Logic and the others) the top bar is hidden and their own toolbar (42 px) and tracks bar (26 px)
         sit above the view. The short-window check left them out, so the open Assistant stayed and covered the view."""
         from playwright.sync_api import sync_playwright
 

@@ -3,7 +3,8 @@
 Before 60077b69 HypnoRemix showed five empty cards in Live 12: its jsui backdrop, the patch's first box, was drawn over
 all 32 controls and labels, and no test caught it. These checks read the generated patchers of all eleven devices:
   (a) a jsui or panel that covers other presentation objects sits in Max's background layer ("background": 1) or is
-      listed after them (Live draws later boxes on top; Groove Drummer's canvas is listed last and shows every control);
+      listed after them (Live draws earlier boxes on top, so a canvas listed first hid all 32 controls; Groove Drummer's canvas
+      is listed last and shows every control);
   (b) every presentation object fits inside the device (its width, and Live's 169 px device height);
   (c) text fits its box at its font size, measured with Live 12's own font (tests/_m4l_text.py), including the status
       text HypnoRemix sets while it runs;

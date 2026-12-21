@@ -404,9 +404,9 @@
           ? name + ' froze the audio, so it was switched off.'
           : name + ' was switched off after a crash.';
       } else what = name + ' failed during plug-in scanning.';
-      /* the engine's own words ("Hung audio thread past watchdog limit", "Crashed engine during previous load") only repeat
-         the sentence above in jargon; any other reason is shown */
-      const said = st === 'blocklisted' && (HANG_RE.test(item.reason || '') || /crash/i.test(item.reason || ''));
+      /* the engine's own words ("Hung audio thread past watchdog limit", "Process call stalled", "Crashed engine during
+         previous load") only repeat the sentence above in jargon; any other reason is shown */
+      const said = (st === 'blocklisted' || st === 'bypassed') && /hung|watchdog|stall|time.?out|crash/i.test(item.reason || '');
       const why = said ? '' : friendlyReason(item.reason);
       const reason = why ? ' (' + why + ')' : '';
       return what + reason + ' Your session is safe.';
@@ -427,7 +427,7 @@
       const failed = (e) => { HX.toast && HX.toast('Could not try ' + (item.name || id) + ' again: ' + ((e && e.message) || 'the engine did not answer') + '.', 5000); return false; };
       if (kind === 'blocklisted' && PH.hasTool('plugin_blocklist')) {
         if (await PH.call('plugin_blocklist', { action: 'remove', id }).then(() => true, failed))
-          HX.toast && HX.toast('Removed ' + (item.name || id) + ' from the blocklist.', 3200);
+          HX.toast && HX.toast((item.name || id) + ' can load again the next time you open the session.', 3200);
       } else if (kind === 'failed' && PH.hasTool('plugin_rescan')) {
         const args = { force: true };
         let fmt = item.format ? String(item.format).toLowerCase() : '';
