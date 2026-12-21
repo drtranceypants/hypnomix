@@ -196,8 +196,8 @@ def candidates():
     """Where the engine program is looked for, in order."""
     out = []
     env = os.environ.get("HYPNOMIX_ENGINE") or os.environ.get("HYPNOMIX_ENGINE_BIN") or _conf().get("engine")
-    if env:
-        out.append(Path(env).expanduser())
+    if isinstance(env, str) and env.strip():            # a hand-edited daw.json with "engine": 5 or [..] used to raise here,
+        out.append(Path(env.strip()).expanduser())     # on every engine lookup, status and shutdown; it is ignored now
     add_cur, add_old, bundled = None, None, None
     try:
         from hypnomix.app import engine_addon
@@ -2348,6 +2348,8 @@ def extra_args():
     env_raw = os.environ.get("HYPNOMIX_ENGINE_ARGS")
     conf = _conf()
     raw = env_raw if env_raw is not None else (conf.get("args") or "")
+    if not isinstance(raw, (str, list, tuple)):
+        raw = ""                                         # "args": 5 or {...} in daw.json: no extra arguments, not a crash
     if isinstance(raw, str):
         is_posix = os.name != "nt"
         args = shlex.split(raw, posix=is_posix)
