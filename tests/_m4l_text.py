@@ -19,7 +19,7 @@ WIDTH = {
     "x": 552, "y": 557, "z": 512, "{": 463, "|": 423, "}": 433, "~": 600, "·": 340, "–": 700,
     "—": 990, "…": 972, "→": 579, "é": 592, "°": 398,
 }
-LINE = 1.2       # line height in font sizes (the font's ascent + descent)
+LINE = 1.4       # line pitch of a Max comment in font sizes: Live 12 shows 4 lines (not 5) of 8.5 pt in the 52 px CRITIC STATUS box
 PAD = 2.0        # Max insets text about 2 px from each side of its box
 
 
@@ -53,5 +53,5 @@ def wrap(s, size, width):
 
 
 def lines_fit(size, height):
-    """How many lines of text at `size` a box `height` pixels tall shows whole."""
-    return max(1, int(math.floor((height + 0.01) / (size * LINE))))
+    """How many lines of text at `size` a box `height` pixels tall shows whole (0 when not even one fits)."""
+    return int(math.floor((height + 0.01) / (size * LINE)))

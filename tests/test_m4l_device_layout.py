@@ -119,6 +119,24 @@ class TestM4LDeviceLayout(unittest.TestCase):
                         self.fail(f"{name}: {bx.get('maxclass')} {bx['id']} would hide {o['id']} ({o.get('maxclass')}) "
                                   "in Live; give it \"background\": 1 or list it after the objects it covers")
 
+    def test_hypnoremix_controls_stay_inside_the_card_they_start_in(self):
+        """The jsui draws five column cards (drawCard in the device's script). A control that starts inside a card must end
+        inside it: the Loudness menu once ended 2 px past its card, over the gap to the next column."""
+        src = Path(MRD.__file__).read_text(encoding="utf-8")
+        cards = [tuple(float(v) for v in m) for m in re.findall(r"^\s+drawCard\((\d+), (\d+), (\d+), (\d+)\);", src, re.M)]
+        self.assertEqual(len(cards), 5, cards)
+        checked = 0
+        for bx in self._shown_boxes(MRD.AMXD_NAME):
+            if bx.get("maxclass") in CANVASES:
+                continue
+            x, y, w, h = _rect(bx)
+            for cx, cy, cw, ch in cards:
+                if cx <= x < cx + cw and cy <= y < cy + ch:
+                    checked += 1
+                    self.assertLessEqual(x + w, cx + cw + 0.01, f"{bx['id']} {bx.get('varname') or bx.get('text')!r} ends at x={x + w}, past its card's {cx + cw}")
+                    self.assertLessEqual(y + h, cy + ch + 0.01, f"{bx['id']} ends at y={y + h}, past its card's {cy + ch}")
+        self.assertGreater(checked, 20, checked)
+
     def test_every_presentation_object_fits_inside_the_device(self):
         for name, p in self.patchers.items():
             dev_w = float(p["devicewidth"])
@@ -214,6 +232,18 @@ def _js_messages(js, func):
     return out
 
 
+class TestTextFitHelper(unittest.TestCase):
+    """lines_fit never calls an under-sized box one line tall, and matches what Live 12 shows."""
+
+    def test_a_box_too_short_for_one_line_shows_none(self):
+        self.assertEqual(lines_fit(12.0, 2.0), 0)
+        self.assertEqual(lines_fit(9.0, 8.0), 0)
+        self.assertEqual(lines_fit(9.0, 14.0), 1)
+
+    def test_the_52_px_status_box_shows_four_lines_not_five(self):
+        self.assertEqual(lines_fit(8.5, 52.0), 4)
+
+
 class TestHypnoRemixRuntimeText(unittest.TestCase):
     """The status, score and bridge lines HypnoRemix sets while it runs fit the boxes the device gives them."""
 
@@ -259,6 +289,9 @@ class TestHypnoRemixRuntimeText(unittest.TestCase):
         # the longest status the cut allows, made of real words
         msgs.append("Ratchet done, fix by hand: [#6 tonal_balance_corridor] Excessive sub-bass boom (35–120 Hz is "
                     "+38.75 dB relative to 800–2000 Hz; max +12 dB)")
+        # and two more made of wide words (capitals, m and w): Live 12 shows 4 lines of this box, not 5
+        msgs.append("Mastering the whole Mix Without Windows Makes Wonderful Memories When Mixing Mellow Moods Again Now")
+        msgs.append("Ratchet done, but the Master Bus Limiter Clipped Hard; Reduce Output Gain Immediately Please Now OK")
         self.assertGreaterEqual(len(msgs), 15, msgs)
         for m in msgs:
             shown = self._status_cut(m)

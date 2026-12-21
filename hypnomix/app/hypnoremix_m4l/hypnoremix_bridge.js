@@ -64,7 +64,7 @@ const state = {
     ratchet_remaining: 0,
 };
 
-const STATUS_MAX = 80; // what the device's 100 x 52 CRITIC STATUS box shows (4 lines)
+const STATUS_MAX = 72; // what the device's 100 x 52 CRITIC STATUS box shows (4 lines)
 
 // The device line drops Release Gate check ids ("[#6 tonal_balance_corridor] ") and is cut to fit the box;
 // a cut message goes to Max's console whole.
@@ -180,7 +180,7 @@ async function ensureServerRunning() {
     }
     if (!launched) {
         setBridgeLabel("Bridge: Offline (no Python)");   // one line in the 156 px box; the status line says what to do
-        setStatus("Python not found \u2014 install Python 3 or start hypnoremix_server.py manually");
+        setStatus("Python 3 is not installed. Install it, then reopen this device.");
         return false;
     }
     for (let i = 0; i < 20; i++) {

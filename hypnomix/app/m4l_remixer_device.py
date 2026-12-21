@@ -250,7 +250,7 @@ var st = {
 };
 var pollTask = null;
 
-var STATUS_MAX = 80;   // what the 100 x 52 CRITIC STATUS box shows (4 lines); Max's console gets the whole text
+var STATUS_MAX = 72;   // what the 100 x 52 CRITIC STATUS box shows (4 lines); Max's console gets the whole text
 
 function postStatus(msg) {
     if (dead || IS_WIN) return;
@@ -1301,8 +1301,8 @@ def build_patch(patch, port=None):
     label("Critic Rounds", 492, 44, 98, 14, size=8.5, color=[0.70, 0.75, 0.84, 1.0])
     c_rounds = live_numbox("Rounds", "Critic Ratchet Rounds", 1, 5, 3, 494, 60, 94, 18)
     label("Master Target", 492, 82, 98, 14, size=8.5, color=[0.70, 0.75, 0.84, 1.0])
-    # 104 px: "-11 LUFS (Balanced)" fits beside the menu arrow (column 5 starts at x=606)
-    c_lufs = live_menu("Loudness", "Master Loudness Target", LOUDNESS, 1, 494, 98, 104, 18)
+    # 104 px: "-11 LUFS (Balanced)" fits beside the menu arrow. x=490..594 stays inside this column's card (486..596).
+    c_lufs = live_menu("Loudness", "Master Loudness Target", LOUDNESS, 1, 490, 98, 104, 18)
     c_tune = live_toggle("VocalTune", "Chord-Safe Vocal Tuning", "Tune: OFF", "Tune: Safe", 1, 494, 120, 94, 18, mode=1)
     b_rest = live_toggle("RestoreMix", "Restore Original Mix Snapshot", "Restore Mix", "Restore Mix", 0, 494, 141, 94, 16, mode=0)
 
