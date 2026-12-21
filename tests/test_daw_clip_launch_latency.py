@@ -389,6 +389,76 @@ const { HX, slotEl } = mountHarness(async (name, args) => {
         self.assertLess(p95, 80.0, f"p95 UI launch->playing exceeded CI budget: {p95:.1f} ms")
         self.assertLess(max(out["queuedMs"]), 25.0, f"Synchronous .queued feedback too slow: {out['queuedMs']}")
 
+    def test_poll_started_while_the_launch_is_in_flight_never_unlights_the_confirmed_slot(self):
+        """A cue_list poll that STARTS after cue_launch was sent but before the engine switched reads the old slot, and
+        can land after the launch reply. It must not switch the confirmed slot back off. In the alternating-launch test
+        above this happened only when timers were coarse (Windows CI, 2026-12-20): the poll meant to start before the
+        launch started just after it. Here it is made to happen every time."""
+        out = _run_node(
+            self,
+            HARNESS_JS
+            + r"""
+let playingSlot = 1;
+const seen = [];   /* slot 0 lit? right after each cue_list answer was applied */
+function makeList(ps) {
+  return {
+    rolling: true, sample: 48000, sampleRate: 48000, scenes: 8,
+    tracks: [{
+      trackId: '117', name: 'Synth', dataType: 'audio', playingSlot: ps,
+      slots: [
+        { slot: 0, empty: false, name: 'Loop 0', regionId: 'r0', state: ps === 0 ? 'running' : 'stopped', queued: false, quantize: 'none', launchStyle: 'retrigger', lengthSeconds: 2, positionFraction: 0 },
+        { slot: 1, empty: false, name: 'Loop 1', regionId: 'r1', state: ps === 1 ? 'running' : 'stopped', queued: false, quantize: 'none', launchStyle: 'retrigger', lengthSeconds: 2, positionFraction: 0 },
+      ],
+    }],
+  };
+}
+let launchSent = false, pollDuringLaunch = false;
+/* Ordered by promises, not by timers, so a loaded machine cannot change the order: the launch is sent; a poll starts
+   and reads the engine; only then does the engine switch and the launch reply come back; the poll answers after that. */
+let pollRead, replyShown;
+const pollHasRead = new Promise((r) => { pollRead = r; });
+const replyWasShown = new Promise((r) => { replyShown = r; });
+const { HX, slotEl } = mountHarness(async (name, args) => {
+  if (name === 'cue_launch') {
+    launchSent = true;
+    HX.cues.kick(0);                                  /* a poll starts while the launch is in flight */
+    await pollHasRead;                                /* ... and reads the engine before it switches */
+    playingSlot = args.slot;
+    return { trackId: '117', slot: args.slot, empty: false, name: 'Loop ' + args.slot, state: 'running', playing: true,
+             activelyPlaying: true, queued: false, quantize: 'none', launchStyle: 'retrigger', lengthSeconds: 2, positionFraction: 0 };
+  }
+  if (name === 'cue_list') {
+    const snap = playingSlot;                         /* what the engine plays when the poll is read */
+    const started = launchSent && playingSlot !== 0;
+    if (started) { pollDuringLaunch = true; pollRead(); await replyWasShown; }   /* answered after the launch reply */
+    else await new Promise((r) => setTimeout(r, 2));
+    setTimeout(() => seen.push({ during: started, lit: slotEl(0).classList.contains('playing') }), 0);
+    return makeList(snap);
+  }
+  return { ok: true };
+});
+(async () => {
+  HX.cues.apply(makeList(1));
+  await new Promise((r) => setTimeout(r, 200));      /* the first polls are done: nothing is in flight */
+  const timeout = setTimeout(() => { console.log(JSON.stringify({ hung: true, pollDuringLaunch })); process.exit(0); }, 10000);
+  const p = HX.launch('117', 0);
+  await p;
+  const litAtReply = slotEl(0).classList.contains('playing');
+  replyShown();
+  await new Promise((r) => setTimeout(r, 300));      /* the in-flight poll lands, then a fresh one */
+  clearTimeout(timeout);
+  console.log(JSON.stringify({ litAtReply, pollDuringLaunch, seen, litAtEnd: slotEl(0).classList.contains('playing') }));
+  process.exit(0);
+})();
+""",
+        )
+        self.assertTrue(out["pollDuringLaunch"], f"the harness did not start a poll during the launch: {out}")
+        self.assertTrue(out["litAtReply"], out)
+        after = [s["lit"] for s in out["seen"] if s["during"]]
+        self.assertTrue(after, out)
+        self.assertTrue(all(after), f"a poll read before the engine switched turned the confirmed slot off: {out}")
+        self.assertTrue(out["litAtEnd"], out)
+
     def test_inflight_poll_never_drops_kick_and_scene_launch_confirms_without_150ms_stall(self):
         """A kick while cue_list is in flight must re-poll immediately on completion, and
         scene_launch must confirm across a ~22 ms audio buffer without falling into 150 ms polling."""
