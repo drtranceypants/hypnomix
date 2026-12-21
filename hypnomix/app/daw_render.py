@@ -23,6 +23,7 @@ import datetime
 import math
 import os
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -1005,6 +1006,12 @@ def _synth_risers_fx(
 # Loudness Measurement, Host Loader & STFT Cross-Adaptive Spectral Unmasking
 # ---------------------------------------------------------------------------
 
+# pyloudnorm wraps its maths in warnings.catch_warnings(), which edits the one warning-filter list the whole program
+# shares; two threads inside it at once can leave RuntimeWarnings switched off for good (tests/test_render_speed_exact.py
+# LoudnessFromManyThreads). The parts are levelled side by side, so their loudness is measured one at a time.
+_PYLN_LOCK = threading.Lock()
+
+
 def measure_lufs(audio: np.ndarray, sr: int = DEFAULT_SR) -> float:
     """Measure integrated LUFS using `pyloudnorm.Meter(sr)` with safe short/quiet fallback."""
     arr = np.asarray(audio, dtype=np.float64)
@@ -1026,7 +1033,8 @@ def measure_lufs(audio: np.ndarray, sr: int = DEFAULT_SR) -> float:
 
     meter = pyln.Meter(sr)
     try:
-        lufs = float(meter.integrated_loudness(arr_eval))
+        with _PYLN_LOCK:                 # one thread at a time: pyloudnorm switches warnings off and on for everyone
+            lufs = float(meter.integrated_loudness(arr_eval))
     except Exception:
         lufs = float("-inf")
 
@@ -1563,15 +1571,30 @@ def peak_guard_scale(
     return scale, False, ""
 
 
-def _run_jobs(jobs: dict[str, Any], order: tuple[str, ...] | list[str]) -> dict[str, Any]:
-    """Run independent jobs (name -> no-argument callable) side by side in RENDER_THREADS threads, longest listed first,
-    and return name -> result. An error is raised as one by one would raise it: the first job's in `order`."""
+# Levelling a part runs its 4x oversampled limiter: at its peak about 24 times the part's own samples (stereo, float64;
+# measured with tracemalloc on a 30 s part: 541 MB for 23 MB). Parts are levelled side by side only while that much for
+# each of them fits in this budget; a long remix is levelled one part at a time, as before, so an 8 GB computer does
+# not start swapping (a 30 s render: 4 at once, about 2.2 GB; 4 minutes: one at a time).
+BLEND_MEMORY_BUDGET = 2_500_000_000
+
+
+def _blend_threads(n_samples: int) -> int:
+    """How many parts of n_samples frames are levelled side by side (1 to RENDER_THREADS)."""
+    per_part = max(1, int(n_samples)) * 2 * 8 * 24
+    return max(1, min(RENDER_THREADS, BLEND_MEMORY_BUDGET // per_part))
+
+
+def _run_jobs(jobs: dict[str, Any], order: tuple[str, ...] | list[str], threads: int | None = None) -> dict[str, Any]:
+    """Run independent jobs (name -> no-argument callable) side by side in RENDER_THREADS threads (or `threads`),
+    longest listed first, and return name -> result. An error is raised as one by one would raise it: the first job's
+    in `order`."""
     out: dict[str, Any] = {}
-    if RENDER_THREADS <= 1 or len(jobs) <= 1:
+    threads = RENDER_THREADS if threads is None else max(1, min(int(threads), RENDER_THREADS))
+    if threads <= 1 or len(jobs) <= 1:
         for name in order:
             out[name] = jobs[name]()
         return out
-    with ThreadPoolExecutor(max_workers=min(RENDER_THREADS, len(jobs)), thread_name_prefix="remix-part") as ex:
+    with ThreadPoolExecutor(max_workers=min(threads, len(jobs)), thread_name_prefix="remix-part") as ex:
         futures = {name: ex.submit(fn) for name, fn in jobs.items()}
         for name in order:
             out[name] = futures[name].result()
@@ -1668,8 +1691,10 @@ def auto_blend_stems(
         }
 
     # every part is levelled on its own, so they are done side by side and gathered back in their order
+    longest = max((int(np.shape(st)[0]) for st in raw_stems.values()), default=0)
+    blend_threads = _blend_threads(longest)
     blended = _run_jobs({role: (lambda r=role, st=stereo: blend_one(r, st)) for role, stereo in raw_stems.items()},
-                        list(raw_stems))
+                        list(raw_stems), threads=blend_threads)
     results: dict[str, dict[str, Any]] = {role: blended[role] for role in raw_stems}
 
     # Combined-stems headroom guard: summed remix bus <= host_rms_db - 3.0 dB and host+stems peak <= -1.0 dBFS
@@ -1715,7 +1740,7 @@ def auto_blend_stems(
             item["ceiling_unmet"] = True
             item["ceiling_message"] = ceiling_message
 
-    _run_jobs({role: (lambda it=item: finish(it)) for role, item in results.items()}, list(results))
+    _run_jobs({role: (lambda it=item: finish(it)) for role, item in results.items()}, list(results), threads=blend_threads)
     return results
 
 
