@@ -41,5 +41,50 @@ class HomeThatIsAFile(unittest.TestCase):
         self.assertIn("not a file", out)
 
 
+def _load_windows_launcher():
+    import importlib.machinery
+    import importlib.util
+    path = ROOT / "packaging" / "windows" / "launcher.pyw"
+    loader = importlib.machinery.SourceFileLoader("win_launcher_start_errors", str(path))
+    spec = importlib.util.spec_from_loader("win_launcher_start_errors", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+class WindowsLauncherSaysWhy(unittest.TestCase):
+    """The Windows "did not start" box only named the log file; the server's own message now shows in it."""
+
+    def setUp(self):
+        self.L = _load_windows_launcher()
+        self._td = tempfile.TemporaryDirectory(prefix="test_server_start_errors_win_")
+        self.log = Path(self._td.name) / "server.log"
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def test_the_servers_own_message_is_shown(self):
+        self.log.write_text("HypnoMix can't save its files in C:\\Users\\Zoë\\.hypnomix (Not a directory).\r\n"
+                            "Make sure that is a folder you can write to, not a file (rename or move what is there), "
+                            "then open HypnoMix again.\r\n", encoding="utf-8")
+        text = self.L.did_not_start_text(self.log)
+        self.assertIn("can't save its files in C:\\Users\\Zoë\\.hypnomix", text)
+        self.assertIn("then open HypnoMix again.", text)
+        self.assertIn(str(self.log), text)
+        self.assertNotIn("\r", text)
+
+    def test_port_in_use_is_shown(self):
+        self.log.write_text("port 8791 is in use: is the HypnoMix app already running? (http://127.0.0.1:8791)\n", encoding="utf-8")
+        self.assertIn("port 8791 is in use", self.L.did_not_start_text(self.log))
+
+    def test_a_traceback_or_a_missing_log_keeps_the_plain_advice(self):
+        self.log.write_text("Traceback (most recent call last):\n  File \"x.py\", line 1\nValueError: boom\n", encoding="utf-8")
+        for log in (self.log, self.log.with_name("missing.log")):
+            text = self.L.did_not_start_text(log)
+            self.assertNotIn("boom", text)
+            self.assertIn("What it said is in", text)
+            self.assertIn("close it and try again", text)
+
+
 if __name__ == "__main__":
     unittest.main()
