@@ -26,6 +26,16 @@ prep pass (clicks, clipping, plosives, breaths, noise, silence, fades) …
 → My Song (automix).wav · My Song (master).wav · MIX NOTES.md · recipe.json
 ```
 
+## What's new in v2.2.0
+
+`v2.2.0` adds custom AI instruments and effects to HypnoDAW, makes Remix mode follow your song more closely, and fixes many bugs (see [CHANGELOG.md](CHANGELOG.md)):
+
+- **Custom AI Instruments and FX Racks:** describe a sound and HypnoDAW builds it from its own plug-ins, with 8 named knobs. If a build can't finish, it removes what it added and says why, so trying again never piles up tracks.
+- **Remix mode follows your song:** the remix parts follow the chords your tracks really play, drops come from your real drums, one-step Remix works on a whole song of any length, and the sample-flip tracks (reverse swells, chops) now get their sound.
+- **Faster:** the Release Gate's checks run side by side and Remix makes its parts side by side, both with the same results.
+- **Steadier HypnoDAW:** engine 0.6.2 reports its real version, a busy computer no longer switches off a plug-in, slow engine starts are waited for, and a render says when a plug-in did nothing in it.
+- **Easier to use:** the Assistant folds to a one-line bar in a small window, the HypnoRemix Live device shows all its controls, and messages are plainer when something is missing.
+
 ## What's new in v2.1.2
 
 `v2.1.2` makes Remix mode smarter, the app faster and easier to read, and the Assistant's memory safer (see [CHANGELOG.md](CHANGELOG.md)):

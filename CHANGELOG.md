@@ -3,25 +3,114 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [2.1.3] - 2026-12-20
+## [2.2.0] - 2026-12-21
 
 ### Added
+- **Custom AI Instruments and FX Racks build for real in HypnoDAW:** describe a sound ("heavy dubstep growl bass",
+  "warm vocal chain") and HypnoDAW builds it from its own plug-ins as a rack with 8 named knobs. An instrument gets its
+  own MIDI track; an effect goes on the track you picked, after its plug-ins. Checked against a real HypnoDAW engine.
+- **If a custom device build can't finish, HypnoDAW removes what it added**, says why in plain words and saves
+  nothing, so trying again never piles up tracks or Library entries. "Built" only shows when it really is, and a build
+  that worked but couldn't be saved to the Library says so.
 - **Lyric Scanner, Editor, Timeline Lane & `.txt` Export (`daw_lyrics.py`, `lyrics.js`, `export_dialog.js`):** scan any vocal track or selected audio clip for lyrical content with bar and second timestamps (uses local `mlx-whisper` / `faster-whisper` / `whisper` / macOS Speech when available, with built-in offline vocal-phrase alignment fallback), edit lines or raw text directly, toggle a synced **Lyrics** lane on the Arrangement timeline, click **Ask AI** on any line (or let the Assistant call `studio_control` `lyrics_find`) to pinpoint fixes by lyric phrase, and export editable lyrics to a `.txt` file (plain or timestamped with bars) right from the Lyrics Editor or the Export Audio dialog.
+- **Engine contract tests:** checks that run against a real HypnoDAW headless engine (render stub check, the Sampler's
+  filter-Off warning, missing plug-ins, measured renders, wet stem import, `importcheck`), and a CI job that runs them on
+  the pinned engine.
+- **Layout checks for every Max for Live device:** the background sits behind the controls, the device fits its 169 px
+  height, text fits its box, no controls overlap.
 
 ### Changed
 - **The HypnoDAW Remix judge hears your session as it plays:** it used to compare the remix with the song's files added together at full level from the start. Now every clip sits at its place, from its trim, for its length, at its track fader plus clip gain and pan, and muted or soloed-out tracks are left out. A centred mono track plays 3 dB down, as HypnoDAW's equal-power panner plays it. Plug-in effects can't be reproduced, and the judge's note says so. Before, a vocal with its fader at -10 dB was judged 10 dB too loud.
 - **Faster Release Gate true peak:** it oversamples only the parts of the song that could hold the peak, with the same answer to the last bit. On a 4-minute song, 1.45 s → 0.32 s of CPU time. The Remix judge runs it on every pass.
+- **Faster Release Gate:** its ten checks run side by side, so the Remix self-check is about a third faster, with the
+  same results.
+- **Faster Remix:** HypnoDAW makes and levels the remix parts side by side, about 30% faster, and it sounds exactly the
+  same. A long remix still levels its parts one at a time, so it never needs more memory than before.
+- **Plainer messages** when HypnoDAW's engine isn't on the computer yet (add it in Setup → Extras) and when a plug-in
+  was switched off (it froze the audio, crashed, or isn't installed). Try again now says the plug-in "can load again the
+  next time you open the session".
+- **Engine 0.6.2 blocklist entries carry the engine version** (for example `0.6.2 (…)`). Entries left by older engines
+  are cleared once, the first time 0.6.2 starts.
+- **Tests:** the test runner runs a file once more on its own after a native crash and says so (CRASH RETRY); a second
+  crash still fails the run.
 
 ### Fixed
 - **Forgetting one note can't remove another:** the same text saved as a general note and in a project used to share one id, so forgetting it removed both. Ids are now unique (general notes keep theirs). An id that still matches two notes removes nothing, and the Assistant lists both with their project.
 - **The HypnoRemix critic won't judge a capture under 3 seconds:** it says "Too short to judge" and moves nothing. A 0.25 s capture used to get a 2.5 dB fader move.
 - **HypnoRemix shows its controls in Live:** its card backdrop was drawn over every control and label, so in Live 12 the device looked like five empty boxes. The backdrop now sits behind them. A long critic message is shortened to fit its box (Max's console keeps all of it), and the score no longer runs into Sync Set. Checked in Live 12.
-- **A render says when a plug-in did nothing in it:** HypnoDAW's headless engine leaves a plug-in that hung or crashed it before out of a session it opens, keeping an empty stand-in, so every move on it is skipped without a sound. Review scans, measured renders, wet stem imports and Remix runs now name each one on a track you hear ("ACE EQ on Vocal Bus (it hung the audio thread earlier)"), and a plug-in that is not installed too, and say so when they could not check; the Release Gate and the Remix self-check list them too. This needs the next HypnoMix Studio engine, which reports those stand-ins (`missingPlugins` in `track_get_info`); with engine 0.6.1 the report says its blocklist holds plug-ins it cannot match to the session.
+- **A render says when a plug-in did nothing in it:** HypnoDAW's headless engine leaves a plug-in that hung or crashed it before out of a session it opens, keeping an empty stand-in, so every move on it is skipped without a sound. Review scans, measured renders, wet stem imports and Remix runs now name each one on a track you hear ("ACE EQ on Vocal Bus (it hung the audio thread earlier)"), and a plug-in that is not installed too, and say so when they could not check; the Release Gate and the Remix self-check list them too. HypnoDAW engine 0.6.2, which comes with this release, reports those stand-ins (`missingPlugins` in `track_get_info`); with an older engine the report says its blocklist holds plug-ins it cannot match to the session.
 - **Sampler cutoff automation with the filter Off is flagged:** the HypnoMix Sampler's cutoff does nothing while its filter type is Off, and a render now says so and which filter types to pick.
 - **The session map's Ollama check ignores a proxy setting:** asking an Ollama on this computer for its context window now always goes straight to it.
 - **The Assistant keeps your session map on small local models:** Ollama and custom models get the full map with every message (they drop old messages when their window fills). A hosted model gets it again once the last copy is far back. The app now asks Ollama for the model's real context window.
 - **The Remix judge loads its checks safely when two renders start at once.**
 - **Found why key detection's fast split gave a different answer on a 0.05 s clip in 2.1.2:** the median filter librosa uses (scipy) reads just past the start of the data when a clip is only 2 or 3 frames long, so librosa itself can answer differently from run to run there. HypnoMix's own filter had no threading bug. It now hands anything it isn't proven on to scipy and gives the same answer every run on those tiny clips. The fast split stays off for now; CI checks it against librosa on Apple-silicon Macs again.
+- **A busy computer no longer switches off a plug-in:** a moment when the whole computer froze (busy, swapping or
+  asleep) used to bypass whichever plug-in was running. Only a plug-in that is really slow is bypassed now.
+- **A plug-in that crashes HypnoDAW while loading goes on the blocklist straight away**, as it already did in the
+  background engine.
+- **The engine reports its real version (0.6.2).** The 0.6.0 and 0.6.1 engines said 0.5.2.
+- **Slow engine starts are waited for:** wet stem import, `hypnomix import` and an engine on the silent (Dummy) backend
+  wait up to 5 minutes for an engine that is slow because the computer is busy, with a note each minute, instead of giving
+  up after 1 or 2 minutes. `importcheck` no longer waits forever on an engine that never says it's ready, stops an engine
+  that reports an error, and isn't stalled by a stray non-text byte in the engine's log.
+- **Stem import no longer says "the engine is still starting"** about an engine that has already answered.
+- **The Assistant in a small or zoomed-in HypnoDAW window folds to a one-line bar** so Remix, Mixer and the other pages
+  keep their room. Click it or drag its top edge to open it. Changing the Zoom menu re-checks it, an Assistant you opened
+  in a short window doesn't stay open in the next one, and the Logic-style layouts' toolbars count toward the room. The
+  folded bar names its buttons for screen readers and doesn't open when you only Tab onto it.
+- **The Session bar's Fit button and the Mixer's More ▾ stay whole and on screen** on a narrow page, beside an Assistant
+  docked at the side, also in macOS 12's Safari.
+- **HypnoRemix in Live:** the bridge line, the Loudness menu and the status line fit their boxes; Turnaround's weight dial
+  names fit. The "Python 3 is not installed" status says what to do.
+- **A launched clip in HypnoDAW's Session view no longer blinks off for a moment** when a status check started just
+  before the engine switched.
+- **Create says when a tool crashed** ("it crashed … Try it again") instead of showing the last line the tool printed.
+- **Release Gate:** the command line exits 2 when it couldn't check a file (missing or not audio), so 1 always means a
+  real FAIL, and `--json` reports `"status": "ERROR"`. A click in the first or last 3 ms of a file is now found.
+- **HypnoRemix's first Generate no longer waits several seconds** for the audio libraries to load.
+- **A very short clip gets the same chord reading and instrument guess every time** (before, it could differ from run to
+  run or come out empty).
+- **A `daw.json` whose `engine` or `args` has the wrong type** no longer stops HypnoDAW from finding its engine.
+- **If the HypnoMix folder can't be written to**, HypnoMix says so in plain words instead of showing a bug report.
+- **Windows:** the "HypnoMix did not start" box shows the reason from the server log.
+- **The HypnoDAW Welcome card no longer covers the Assistant's buttons and input box.**
+- **Tests and tools:** the assistant save test and the resized Theme popover test no longer fail on a busy computer;
+  `tools/browser_groups.py --from-run` works on a developer's computer again.
+- **Remix Mode follows the song's own chords:**
+  - MIDI chords take the lowest note as the root, so Am7, power chords and a bass line read as themselves (before, an
+    Am7 could read as C).
+  - A MIDI track named "Bass" no longer stops the Pad, Strings and Synth MIDI tracks from being sent.
+  - A borrowed chord (an Ab in C major, say) must be heard in the upper parts, not only in the bass, so a stray or
+    distorted bass note no longer makes a chord that isn't there.
+  - The Remix panel's one-step flow keeps those borrowed chords instead of pulling them back into the key.
+  - A held bass note is kept in key half a bar at a time.
+- **Remix drops come from the real drums:** only drum tracks or drum MIDI choose the drop, so a snare roll in the
+  build-up isn't the drop and a one-bar count-in changes nothing. The drums set the sections only when they were heard
+  to the end of the song. Otherwise, the sections come from the harmony as before.
+- **MIDI chord clips that stop early repeat to the end of the song** in the sidebar's Analyze Song, so the remix doesn't
+  go quiet after the first clips.
+- **One-step Remix works on a full-length song:** a song longer than about 180 bars used to stop with "that request
+  is too large". Checked on a 495 s song (248 bars) with a real engine.
+- **Remix's sample-flip tracks get their sound:** the reverse swells, guitar chops and string swells are saved with the
+  other remix parts. Before, one-step Remix left those tracks empty and saved their audio (and two folders) in the
+  folder HypnoMix was started from.
+- **Go to start (Home) also moves the insert marker**, so Play after Go to start starts at the start.
+- **The Remix panel says when the Release Gate didn't run, and why**, and "peaks are too loud" now says "close to
+  clipping or over it".
+- **A start that can't save its files leaves nothing running:** HypnoMix checks its folder before it starts any helper.
+
+### Known issues
+- Windows: a plug-in that crashes the engine while loading isn't caught yet (no crash handler there).
+- The Welcome card above the Assistant can still cover the bottom of the track list in a short window.
+- macOS 12's Safari is checked by simulation here, not on a real Monterey Mac.
+- Remix Mode: with a separate Bass track, about 1 in 20 half-bar chord shapes changes (for example G to Gsus4), all in
+  the key. These haven't been ear-checked yet. The chord reading still assumes one key and 4/4 time for the whole song.
+- Remix Mode on a long song: the app can use about 10 GB of memory while it renders (checked on a 495 s song), takes
+  longer than the panel's estimate (11 min against "1–3 min"), and the window may not answer for up to about 25 s while
+  it builds.
+- Custom AI devices: linking their 8 knobs to a hardware MIDI controller is not in this release. A custom instrument
+  saved to the Library also shows in FX Chains, where it loads as plain inserts without its knobs. If a plug-in takes
+  more than 20 s to load during a build, it can be left on the track.
 
 ## [2.1.2] - 2026-12-20
 
