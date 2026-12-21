@@ -482,6 +482,24 @@ class Supervisor(unittest.TestCase):
         self.assertEqual((self.eng.state, self.eng.restarts), ("stopped", []))
 
 
+class BackendInArguments(unittest.TestCase):
+    """daw.backend_in_args reads the audio backend the way chose_backend() accepts it."""
+    def test_every_form_of_the_backend_option_is_read(self):
+        D = DW.DUMMY
+        for args in (["-b", D], ["--backend", D], ["--backend=" + D], ["-b" + D], ["--x", "-b", D, "--y"]):
+            with self.subTest(args=args):
+                self.assertEqual(DW.backend_in_args(args), D)
+
+    def test_no_backend_and_a_name_after_the_double_dash_are_not_a_backend(self):
+        D = DW.DUMMY
+        for args in ([], ["--port", "5419"], ["-b"], ["--", D, D], ["-b", "CoreAudio", "--", D],
+                     ["--output-device", D]):
+            with self.subTest(args=args):
+                self.assertNotEqual(DW.backend_in_args(args), D)
+        self.assertEqual(DW.backend_in_args(["-b", "CoreAudio", "--", D]), "CoreAudio")
+        self.assertIsNone(DW.backend_in_args(["--", "-b", D]))
+
+
 class EngineBinaryEnvAndRestart(unittest.TestCase):
     def test_engine_bin_env_and_last_binary_fallback(self):
         with tempfile.TemporaryDirectory() as td:
@@ -692,6 +710,16 @@ class Hardening(unittest.TestCase):
         self.assertEqual((st["state"], st["error"]), ("running", ""), self.eng.log)
         self.assertTrue(any("still starting" in l for l in self.eng.log), self.eng.log)
         self.assertEqual(len(self.started()), 1)                       # the same engine, not killed and started again
+
+    def test_the_other_ways_to_choose_the_dummy_backend_are_waited_for_too(self):
+        for opt in ('--backend="None (Dummy)"', '-b"None (Dummy)"'):
+            with self.subTest(opt=opt):
+                self.eng.stop()
+                with mock.patch.dict(os.environ, {"HYPNOMIX_FAKE_ENGINE_MODE": "slow", "HYPNOMIX_FAKE_ENGINE_SLOW_SEC": "1.8",
+                                                  "HYPNOMIX_ENGINE_ARGS": opt}), \
+                        mock.patch.object(DW, "READY_TIMEOUT", 1.0):
+                    st = self.eng.start()
+                self.assertEqual((st["state"], st["error"]), ("running", ""), self.eng.log)
 
     def test_a_dummy_start_that_never_answers_is_still_stopped_in_the_end(self):
         with mock.patch.dict(os.environ, {"HYPNOMIX_FAKE_ENGINE_MODE": "slow", "HYPNOMIX_FAKE_ENGINE_SLOW_SEC": "600",
