@@ -8,6 +8,8 @@ give the defined answer for every value there, and librosa's own answer for ever
 from __future__ import annotations
 
 import contextlib
+import platform
+import sys
 import unittest
 from unittest import mock
 
@@ -53,6 +55,8 @@ def spectrogram(frames, complex_=False, seed=3):
     return S.astype(np.complex64 if complex_ else np.float32)
 
 
+APPLE_SILICON = sys.platform == "darwin" and platform.machine() == "arm64"
+
 class ShortClipsSplitTheSameEveryRun(unittest.TestCase):
     def assertSamePair(self, a, b, what):
         for x, y in zip(a, b):
@@ -80,12 +84,20 @@ class ShortClipsSplitTheSameEveryRun(unittest.TestCase):
                     S = spectrogram(frames, complex_)
                     with scipy_with_edges_fixed():
                         want = librosa.decompose.hpss(S, margin=margin)
+                    first = None
                     for fill in FILLS:
                         with scipy_reading(fill):
                             got = hpss(S, margin=margin)
                         what = f"{frames} frames, complex {complex_}, margin {margin}, {fill} before it"
                         self.assertTrue(all(np.isfinite(g).all() for g in got), what)
-                        self.assertSamePair(got, want, what)
+                        # the same answer whatever lies before it, to the last bit, on every computer
+                        first = got if first is None else first
+                        self.assertSamePair(got, first, what)
+                        if APPLE_SILICON:
+                            self.assertSamePair(got, want, what)
+                        else:   # other CPUs can round librosa's soft mask a bit differently (test_exact_hpss.py)
+                            for g, w in zip(got, want):
+                                self.assertTrue(np.allclose(g, w, rtol=1e-12, atol=0.0), what)
 
     def test_every_other_shape_is_still_librosas_own(self):
         import librosa
