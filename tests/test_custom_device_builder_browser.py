@@ -1,4 +1,4 @@
-"""Real-browser Playwright tests for Custom AI MIDI Instrument / FX Builder & Verified Controller Auto-Mapping.
+"""Real-browser Playwright tests for the Custom AI MIDI Instrument / FX Builder.
 
 Runs across Chromium AND WebKit (via HX_UI_ENGINES, default chromium,webkit on macOS and chromium on Windows):
   1. Zero network calls to /api/daw/custom-device/* or /api/store/* at app start.
@@ -8,14 +8,15 @@ Runs across Chromium AND WebKit (via HX_UI_ENGINES, default chromium,webkit on m
      1440x900, 1280x800, 1024x640, and 150% effective zoom (683x427 @ 1.5x DPR).
   4. Zero overlap with the DAW Assistant in both Simple (bottom dock) and Advanced (right column) modes,
      and verifying the modal stacks cleanly above #assistant without interception.
-  5. End-to-end Store decline -> Fast (Built-in Only) offline flow -> Build -> verified controller bindings
-     (8 distinct macro keys [0,0]..[0,7] + bipolar DJ filter [-1, 1] + Pick-Up takeover) -> Quick Learn via
-     real 'midi-activity' events -> Audition button visible, zero pageerror/console CSP errors.
+  5. Store decline -> Fast (Built-in Only) -> no controller auto-map anywhere; a failed (422) build and an
+     offline save are shown as failures, only a complete build says "Built"; an effect with no picked
+     track asks for one and sends nothing; zero pageerrors.
 
 Skips cleanly when Playwright is missing locally; fails in the CI browser job (HX_BROWSER_JOB=1).
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import unittest
@@ -273,7 +274,7 @@ class CustomDeviceBuilderBrowserTests(unittest.TestCase):
         ))
         page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
         page.goto(self.srv.base + "/daw/", wait_until="load", timeout=60000)
-        page.wait_for_function("() => !!(window.HX && HX.customDeviceBuilder && HX.controllerProfiles && document.getElementById('app'))", timeout=30000)
+        page.wait_for_function("() => !!(window.HX && HX.customDeviceBuilder && document.getElementById('app'))", timeout=30000)
         page.wait_for_function("""() => {
             const a = document.getElementById('app'), ne = document.getElementById('noEngine');
             const shown = !!(ne && !ne.hidden && getComputedStyle(ne).display !== 'none');
@@ -333,7 +334,7 @@ class CustomDeviceBuilderBrowserTests(unittest.TestCase):
                             page.screenshot(path=str(Path(shot_dir) / f"cdb_{th}.png"))
                     self.assertEqual(contrast_failures, [], "Contrast failures:\n" + "\n".join(contrast_failures))
 
-                    # Reset theme to dark and test Store decline / Fast offline build + controller auto-mapping + Quick Learn
+                    # Reset theme to dark and test Store decline / Fast build and the honest build messages
                     page.evaluate("() => { document.documentElement.dataset.theme = 'dark'; }")
                     if page.locator("#cdbBtnDeclineStore").count():
                         page.click("#cdbBtnDeclineStore")
@@ -344,39 +345,37 @@ class CustomDeviceBuilderBrowserTests(unittest.TestCase):
                     page.wait_for_function("() => { const s = document.getElementById('cdbStatusText'); return s && !s.textContent.includes('Designing'); }", timeout=10000)
                     self.assertEqual(page.locator("#cdbStoreOfferCard").count(), 0)
 
-                    # Select verified Akai MPK Mini mk3/Plus, build, verify 8 distinct macros + 8 DJ knobs + Pick-Up
-                    page.select_option("#cdbControllerSelect", "akai_mpk_mini")
-                    page.click("#cdbBtnBuild")
+                    # B3: auto-map is out of this release; nothing offers or claims a controller mapping
+                    self.assertEqual(page.locator("#cdbControllerSelect").count(), 0)
+                    self.assertFalse(page.evaluate("() => !!(window.HX && HX.controllerProfiles)"))
+                    self.assertNotIn("Auto-map", page.inner_text("#customDeviceBuilderModal"))
+
+                    def build_with_reply(status, body):
+                        def handler(route):
+                            route.fulfill(status=status, content_type="application/json", body=json.dumps(body))
+                        page.route("**/api/daw/custom-device/build", handler)
+                        try:
+                            page.click("#cdbBtnBuild")
+                            page.wait_for_function("() => { const s = document.getElementById('cdbStatusText'); return s && !/^Building/.test(s.textContent); }", timeout=10000)
+                            return page.evaluate("() => { const s = document.getElementById('cdbStatusText'); return { text: s.textContent, cls: s.className }; }")
+                        finally:
+                            page.unroute("**/api/daw/custom-device/build")
+
+                    # B2: a failed build is shown as a failure, with the engine's own plain reason
+                    failed = build_with_reply(422, {"ok": False, "built": False, "error": "Not built: test reason (1 of 3 devices loaded, 0 of 8 knobs connected). Nothing was left behind."})
+                    self.assertIn("Not built: test reason", failed["text"], f"[{eng_name}] {failed}")
+                    self.assertIn("err", failed["cls"], f"[{eng_name}] {failed}")
+                    self.assertNotIn("Built \"", failed["text"])
+                    # Saved-but-not-built (engine offline) is not shown as success either
+                    offline = build_with_reply(200, {"ok": True, "built": False, "offline_note": "HypnoDAW's engine is not running, so nothing was put on a track."})
+                    self.assertIn("not running", offline["text"], f"[{eng_name}] {offline}")
+                    self.assertIn("err", offline["cls"], f"[{eng_name}] {offline}")
+                    # Only a complete build says Built
+                    done = build_with_reply(200, {"ok": True, "built": True, "summary": "5 of 5 devices loaded, 8 of 8 knobs connected", "track_id": "t9", "rack_id": "r-9-1"})
+                    self.assertIn("Built \"", done["text"], f"[{eng_name}] {done}")
+                    self.assertIn("8 of 8 knobs connected", done["text"])
+                    self.assertIn("ok", done["cls"], f"[{eng_name}] {done}")
                     page.wait_for_selector("#cdbBtnAudition", timeout=10000)
-
-                    bindings = page.evaluate("""() => {
-                        const list = window.HX.midiMap.listBindings();
-                        const macros = list.filter((b) => String(b.label || '').includes('[Auto-Macro]'));
-                        const djs = list.filter((b) => String(b.label || '').includes('[Auto-DJ]'));
-                        return {
-                            macroCount: macros.length,
-                            macroKeys: macros.map((b) => b.key),
-                            djCount: djs.length,
-                            takeover: window.HX.midiMap.getTakeoverMode(),
-                        };
-                    }""")
-                    self.assertEqual(bindings["macroCount"], 8, f"[{eng_name}] {bindings}")
-                    self.assertEqual(bindings["macroKeys"], [[0, i] for i in range(8)], f"[{eng_name}] {bindings}")
-                    self.assertEqual(bindings["djCount"], 8, f"[{eng_name}] {bindings}")
-                    self.assertEqual(bindings["takeover"], "pickup", f"[{eng_name}] {bindings}")
-
-                    # Verify Quick Learn captures real 'midi-activity' CC events on unlisted gear
-                    ql = page.evaluate("""() => {
-                        let doneRes = null;
-                        window.HX.controllerProfiles.startQuickLearn('Unlisted Boutique Box', {
-                            count: 4,
-                            onDone: (r) => { doneRes = r; },
-                        });
-                        [102, 103, 104, 105].forEach((cc) => window.HX.emit('midi-activity', { status: 0xb0, ch: 0, d1: cc, d2: 64, portName: 'Unlisted Boutique Box' }));
-                        return { ok: !!(doneRes && doneRes.profile), ccs: doneRes && doneRes.profile ? doneRes.profile.knobCCs : null };
-                    }""")
-                    self.assertTrue(ql["ok"], f"[{eng_name}] {ql}")
-                    self.assertEqual(ql["ccs"], [102, 103, 104, 105], f"[{eng_name}] {ql}")
 
                     # 3. Geometry & Assistant clearance at 1440x900, 1280x800, 1024x640 (Simple + Advanced), 150% browser zoom (683x427), and 130% in-app UI zoom
                     for label, vw, vh, layout, ui_zoom in (
@@ -399,6 +398,18 @@ class CustomDeviceBuilderBrowserTests(unittest.TestCase):
                         self.assertEqual(geom.get("collapsedSvgs"), [], f"[{eng_name}/{label}] collapsed SVGs: {geom['collapsedSvgs']}")
                         self.assertEqual(geom.get("blocked"), [], f"[{eng_name}/{label}] blocked hit-targets: {geom['blocked']}")
                         self.assertEqual(geom.get("assistantIntercepts"), [], f"[{eng_name}/{label}] Assistant overlaps modal: {geom['assistantIntercepts']}")
+
+                    # Should-fix: an effect with no picked track asks for one and sends nothing
+                    page.set_viewport_size({"width": 1440, "height": 900})
+                    page.click("#cdbBtnClose")
+                    builds = []
+                    page.on("request", lambda req: builds.append(req.url) if "/api/daw/custom-device/build" in req.url else None)
+                    page.evaluate("() => { if (HX.S && HX.S.ui) HX.S.ui.trackId = null; HX.customDeviceBuilder.open({ kind: 'fx_rack', prompt: 'dusty lo-fi tape' }); }")
+                    page.wait_for_function("() => { const s = document.getElementById('cdbStatusText'); return s && s.textContent && !s.textContent.includes('Designing'); }", timeout=10000)
+                    page.click("#cdbBtnBuild")
+                    fx_status = page.inner_text("#cdbStatusText")
+                    self.assertIn("Pick the track for this effect first", fx_status, f"[{eng_name}] {fx_status}")
+                    self.assertEqual(builds, [], f"[{eng_name}] an effect build was sent with no track")
 
                     page.click("#cdbBtnClose")
                     self.assertEqual(page.locator("#customDeviceBuilderModal").count(), 0)

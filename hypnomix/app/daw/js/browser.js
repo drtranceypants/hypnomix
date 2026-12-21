@@ -2809,7 +2809,7 @@
             type: 'button',
             id: 'btnBrowserCustomDevice',
             onclick: () => HX.customDeviceBuilder && HX.customDeviceBuilder.open({ kind: 'instrument_rack' }),
-            'data-info': 'Build a custom AI MIDI instrument or FX rack with 8 macros & MIDI controller auto-mapping',
+            'data-info': 'Build a custom AI MIDI instrument or FX rack with 8 macro knobs',
           }, '+ Custom AI Instrument / FX')));
       }
       renderPluginsSection();
@@ -2828,7 +2828,7 @@
           type: 'button',
           id: cat === 'inst' ? 'btnBrowserCustomInst' : 'btnBrowserCustomFx',
           onclick: () => HX.customDeviceBuilder && HX.customDeviceBuilder.open({ kind: cat === 'inst' ? 'instrument_rack' : 'fx_rack' }),
-          'data-info': 'Design a custom AI MIDI instrument or FX rack with 8 macros, top-rated free Store upgrades & MIDI controller auto-mapping',
+          'data-info': 'Design a custom AI MIDI instrument or FX rack with 8 macro knobs and optional free HypnoMix Store upgrades',
         }, cat === 'inst' ? '+ Custom AI MIDI Instrument' : '+ Custom AI FX Device')));
     }
     if (!similarState && cat === 'snaps' && !query) {

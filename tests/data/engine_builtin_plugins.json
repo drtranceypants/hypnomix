@@ -1,0 +1,1805 @@
+{
+ "note": "Recorded 2026-12-21 from a real headless HypnoDAW engine (engine-dev, hypnomix-daw-v213-engine 7a1927c848): plugin_list_available entries and plugin_get_description parameters for every plug-in the Custom AI Instrument/FX archetypes use. tests/test_custom_device_and_controllers.py answers like the engine from it.",
+ "plugins": [
+  {
+   "name": "ACE Compressor (stereo)",
+   "uniqueId": "urn:ardour:a-comp#stereo",
+   "type": "lv2",
+   "pluginId": "lv2:urn:ardour:a-comp#stereo",
+   "isInstrument": false
+  },
+  {
+   "name": "ACE Delay",
+   "uniqueId": "urn:ardour:a-delay",
+   "type": "lv2",
+   "pluginId": "lv2:urn:ardour:a-delay",
+   "isInstrument": false
+  },
+  {
+   "name": "ACE EQ",
+   "uniqueId": "urn:ardour:a-eq",
+   "type": "lv2",
+   "pluginId": "lv2:urn:ardour:a-eq",
+   "isInstrument": false
+  },
+  {
+   "name": "ACE Reverb",
+   "uniqueId": "urn:ardour:a-reverb",
+   "type": "lv2",
+   "pluginId": "lv2:urn:ardour:a-reverb",
+   "isInstrument": false
+  },
+  {
+   "name": "HypnoMix Delay",
+   "uniqueId": "urn:hypnomix:delay",
+   "type": "lv2",
+   "pluginId": "lv2:urn:hypnomix:delay",
+   "isInstrument": false
+  },
+  {
+   "name": "Hypnomix Drive",
+   "uniqueId": "urn:hypnomix:drive",
+   "type": "lv2",
+   "pluginId": "lv2:urn:hypnomix:drive",
+   "isInstrument": false
+  },
+  {
+   "name": "Hypnomix Filter",
+   "uniqueId": "urn:hypnomix:filter",
+   "type": "lv2",
+   "pluginId": "lv2:urn:hypnomix:filter",
+   "isInstrument": false
+  },
+  {
+   "name": "HypnoMix Multiband",
+   "uniqueId": "urn:hypnomix:multiband",
+   "type": "lv2",
+   "pluginId": "lv2:urn:hypnomix:multiband",
+   "isInstrument": false
+  },
+  {
+   "name": "HypnoMix Sampler",
+   "uniqueId": "urn:hypnomix:sampler",
+   "type": "lv2",
+   "pluginId": "lv2:urn:hypnomix:sampler",
+   "isInstrument": true
+  },
+  {
+   "name": "HypnoMix Synth",
+   "uniqueId": "urn:hypnomix:synth",
+   "type": "lv2",
+   "pluginId": "lv2:urn:hypnomix:synth",
+   "isInstrument": true
+  }
+ ],
+ "parameters": {
+  "urn:ardour:a-comp#stereo": [
+   {
+    "index": 0,
+    "label": "Attack",
+    "lower": 0.1,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 1,
+    "label": "Release",
+    "lower": 1,
+    "upper": 2000,
+    "isInput": true
+   },
+   {
+    "index": 2,
+    "label": "Knee",
+    "lower": 0,
+    "upper": 8,
+    "isInput": true
+   },
+   {
+    "index": 3,
+    "label": "Ratio",
+    "lower": 1,
+    "upper": 20,
+    "isInput": true
+   },
+   {
+    "index": 4,
+    "label": "Threshold",
+    "lower": -60,
+    "upper": 0,
+    "isInput": true
+   },
+   {
+    "index": 5,
+    "label": "Makeup",
+    "lower": 0,
+    "upper": 30,
+    "isInput": true
+   },
+   {
+    "index": 6,
+    "label": "Gain Reduction",
+    "lower": 0,
+    "upper": 45,
+    "isInput": false
+   },
+   {
+    "index": 7,
+    "label": "Input Level",
+    "lower": -60,
+    "upper": 10,
+    "isInput": false
+   },
+   {
+    "index": 8,
+    "label": "Output Level",
+    "lower": -60,
+    "upper": 10,
+    "isInput": false
+   },
+   {
+    "index": 9,
+    "label": "Sidechain",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 10,
+    "label": "Enable",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 11,
+    "label": "Range",
+    "lower": 0,
+    "upper": 60,
+    "isInput": true
+   },
+   {
+    "index": 12,
+    "label": "Auto Release",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 13,
+    "label": "Mix",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 14,
+    "label": "Soft Clip",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 15,
+    "label": "Sidechain HPF",
+    "lower": 20,
+    "upper": 2000,
+    "isInput": true
+   },
+   {
+    "index": 16,
+    "label": "Sidechain LPF",
+    "lower": 500,
+    "upper": 20000,
+    "isInput": true
+   }
+  ],
+  "urn:ardour:a-delay": [
+   {
+    "index": 0,
+    "label": "Invert",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 1,
+    "label": "Sync BPM",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 2,
+    "label": "Time",
+    "lower": 1,
+    "upper": 8000,
+    "isInput": true
+   },
+   {
+    "index": 3,
+    "label": "Divisor",
+    "lower": 1,
+    "upper": 48,
+    "isInput": true
+   },
+   {
+    "index": 4,
+    "label": "Dry/Wet",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 5,
+    "label": "Feedback",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 6,
+    "label": "LPF",
+    "lower": 20,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 7,
+    "label": "Output Gain",
+    "lower": -60,
+    "upper": 20,
+    "isInput": true
+   },
+   {
+    "index": 8,
+    "label": "Delaytime",
+    "lower": 1,
+    "upper": 8000,
+    "isInput": false
+   },
+   {
+    "index": 9,
+    "label": "Enable",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 10,
+    "label": "Dotted",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   }
+  ],
+  "urn:ardour:a-eq": [
+   {
+    "index": 0,
+    "label": "Frequency L",
+    "lower": 20,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 1,
+    "label": "Gain L",
+    "lower": -20,
+    "upper": 20,
+    "isInput": true
+   },
+   {
+    "index": 2,
+    "label": "Frequency 1",
+    "lower": 20,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 3,
+    "label": "Gain 1",
+    "lower": -20,
+    "upper": 20,
+    "isInput": true
+   },
+   {
+    "index": 4,
+    "label": "Bandwidth 1",
+    "lower": 0.1,
+    "upper": 4,
+    "isInput": true
+   },
+   {
+    "index": 5,
+    "label": "Frequency 2",
+    "lower": 20,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 6,
+    "label": "Gain 2",
+    "lower": -20,
+    "upper": 20,
+    "isInput": true
+   },
+   {
+    "index": 7,
+    "label": "Bandwidth 2",
+    "lower": 0.1,
+    "upper": 4,
+    "isInput": true
+   },
+   {
+    "index": 8,
+    "label": "Frequency 3",
+    "lower": 20,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 9,
+    "label": "Gain 3",
+    "lower": -20,
+    "upper": 20,
+    "isInput": true
+   },
+   {
+    "index": 10,
+    "label": "Bandwidth 3",
+    "lower": 0.1,
+    "upper": 4,
+    "isInput": true
+   },
+   {
+    "index": 11,
+    "label": "Frequency 4",
+    "lower": 20,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 12,
+    "label": "Gain 4",
+    "lower": -20,
+    "upper": 20,
+    "isInput": true
+   },
+   {
+    "index": 13,
+    "label": "Bandwidth 4",
+    "lower": 0.1,
+    "upper": 4,
+    "isInput": true
+   },
+   {
+    "index": 14,
+    "label": "Frequency H",
+    "lower": 20,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 15,
+    "label": "Gain H",
+    "lower": -20,
+    "upper": 20,
+    "isInput": true
+   },
+   {
+    "index": 16,
+    "label": "Master Gain",
+    "lower": -20,
+    "upper": 20,
+    "isInput": true
+   },
+   {
+    "index": 17,
+    "label": "Filter L",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 18,
+    "label": "Filter 1",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 19,
+    "label": "Filter 2",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 20,
+    "label": "Filter 3",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 21,
+    "label": "Filter 4",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 22,
+    "label": "Filter H",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 23,
+    "label": "Enable",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 24,
+    "label": "High Pass",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 25,
+    "label": "High Pass Frequency",
+    "lower": 10,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 26,
+    "label": "High Pass Slope",
+    "lower": 12,
+    "upper": 48,
+    "isInput": true
+   },
+   {
+    "index": 27,
+    "label": "Low Pass",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 28,
+    "label": "Low Pass Frequency",
+    "lower": 10,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 29,
+    "label": "Low Pass Slope",
+    "lower": 12,
+    "upper": 48,
+    "isInput": true
+   }
+  ],
+  "urn:ardour:a-reverb": [
+   {
+    "index": 0,
+    "label": "Blend",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 1,
+    "label": "Room Size",
+    "lower": 0.5,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 2,
+    "label": "Enable",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   }
+  ],
+  "urn:hypnomix:delay": [
+   {
+    "index": 0,
+    "label": "Tempo Sync",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 1,
+    "label": "Link L/R",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 2,
+    "label": "Time L",
+    "lower": 1,
+    "upper": 4000,
+    "isInput": true
+   },
+   {
+    "index": 3,
+    "label": "Time R",
+    "lower": 1,
+    "upper": 4000,
+    "isInput": true
+   },
+   {
+    "index": 4,
+    "label": "Division L",
+    "lower": 0,
+    "upper": 11,
+    "isInput": true
+   },
+   {
+    "index": 5,
+    "label": "Division R",
+    "lower": 0,
+    "upper": 11,
+    "isInput": true
+   },
+   {
+    "index": 6,
+    "label": "L/R Offset",
+    "lower": -33,
+    "upper": 33,
+    "isInput": true
+   },
+   {
+    "index": 7,
+    "label": "Ping-Pong",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 8,
+    "label": "Time Mode",
+    "lower": 0,
+    "upper": 2,
+    "isInput": true
+   },
+   {
+    "index": 9,
+    "label": "Feedback",
+    "lower": 0,
+    "upper": 110,
+    "isInput": true
+   },
+   {
+    "index": 10,
+    "label": "Freeze",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 11,
+    "label": "Feedback HPF",
+    "lower": 20,
+    "upper": 4000,
+    "isInput": true
+   },
+   {
+    "index": 12,
+    "label": "Feedback LPF",
+    "lower": 500,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 13,
+    "label": "Wobble Rate",
+    "lower": 0.05,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 14,
+    "label": "Wobble Depth",
+    "lower": 0,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 15,
+    "label": "Duck",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 16,
+    "label": "Dry/Wet",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 17,
+    "label": "Enable",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   }
+  ],
+  "urn:hypnomix:drive": [
+   {
+    "index": 0,
+    "label": "Drive",
+    "lower": 0,
+    "upper": 48,
+    "isInput": true
+   },
+   {
+    "index": 1,
+    "label": "Tone",
+    "lower": -12,
+    "upper": 12,
+    "isInput": true
+   },
+   {
+    "index": 2,
+    "label": "Band Low",
+    "lower": 20,
+    "upper": 2000,
+    "isInput": true
+   },
+   {
+    "index": 3,
+    "label": "Band High",
+    "lower": 500,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 4,
+    "label": "Type",
+    "lower": 0,
+    "upper": 2,
+    "isInput": true
+   },
+   {
+    "index": 5,
+    "label": "Dynamics",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 6,
+    "label": "Output",
+    "lower": -36,
+    "upper": 12,
+    "isInput": true
+   },
+   {
+    "index": 7,
+    "label": "Dry/Wet",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 8,
+    "label": "Enable",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 9,
+    "label": "Signal Latency",
+    "lower": 0,
+    "upper": 8192,
+    "isInput": false
+   }
+  ],
+  "urn:hypnomix:filter": [
+   {
+    "index": 0,
+    "label": "Mode",
+    "lower": 0,
+    "upper": 3,
+    "isInput": true
+   },
+   {
+    "index": 1,
+    "label": "Slope",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 2,
+    "label": "Frequency",
+    "lower": 20,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 3,
+    "label": "Resonance",
+    "lower": 0.5,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 4,
+    "label": "Drive",
+    "lower": 0,
+    "upper": 24,
+    "isInput": true
+   },
+   {
+    "index": 5,
+    "label": "LFO Amount",
+    "lower": 0,
+    "upper": 4,
+    "isInput": true
+   },
+   {
+    "index": 6,
+    "label": "LFO Rate",
+    "lower": 0.05,
+    "upper": 30,
+    "isInput": true
+   },
+   {
+    "index": 7,
+    "label": "LFO Sync",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 8,
+    "label": "LFO Division",
+    "lower": 0,
+    "upper": 11,
+    "isInput": true
+   },
+   {
+    "index": 9,
+    "label": "LFO Shape",
+    "lower": 0,
+    "upper": 3,
+    "isInput": true
+   },
+   {
+    "index": 10,
+    "label": "LFO Stereo Phase",
+    "lower": 0,
+    "upper": 180,
+    "isInput": true
+   },
+   {
+    "index": 11,
+    "label": "Envelope Amount",
+    "lower": -4,
+    "upper": 4,
+    "isInput": true
+   },
+   {
+    "index": 12,
+    "label": "Envelope Attack",
+    "lower": 0.5,
+    "upper": 500,
+    "isInput": true
+   },
+   {
+    "index": 13,
+    "label": "Envelope Release",
+    "lower": 5,
+    "upper": 2000,
+    "isInput": true
+   },
+   {
+    "index": 14,
+    "label": "Mix",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 15,
+    "label": "Enable",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   }
+  ],
+  "urn:hypnomix:multiband": [
+   {
+    "index": 0,
+    "label": "Low/Mid Crossover",
+    "lower": 20,
+    "upper": 4000,
+    "isInput": true
+   },
+   {
+    "index": 1,
+    "label": "Mid/High Crossover",
+    "lower": 100,
+    "upper": 18000,
+    "isInput": true
+   },
+   {
+    "index": 2,
+    "label": "Amount",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 3,
+    "label": "Time Scale",
+    "lower": 10,
+    "upper": 1000,
+    "isInput": true
+   },
+   {
+    "index": 4,
+    "label": "Output",
+    "lower": -36,
+    "upper": 36,
+    "isInput": true
+   },
+   {
+    "index": 5,
+    "label": "RMS Detection",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 6,
+    "label": "Enable",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 7,
+    "label": "Low Above Threshold",
+    "lower": -60,
+    "upper": 0,
+    "isInput": true
+   },
+   {
+    "index": 8,
+    "label": "Low Above Ratio",
+    "lower": 1,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 9,
+    "label": "Low Below Threshold",
+    "lower": -80,
+    "upper": 0,
+    "isInput": true
+   },
+   {
+    "index": 10,
+    "label": "Low Below Ratio",
+    "lower": 0.1,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 11,
+    "label": "Low Attack",
+    "lower": 0.1,
+    "upper": 200,
+    "isInput": true
+   },
+   {
+    "index": 12,
+    "label": "Low Release",
+    "lower": 10,
+    "upper": 2000,
+    "isInput": true
+   },
+   {
+    "index": 13,
+    "label": "Low Gain",
+    "lower": -36,
+    "upper": 36,
+    "isInput": true
+   },
+   {
+    "index": 14,
+    "label": "Low Solo",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 15,
+    "label": "Low Bypass",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 16,
+    "label": "Mid Above Threshold",
+    "lower": -60,
+    "upper": 0,
+    "isInput": true
+   },
+   {
+    "index": 17,
+    "label": "Mid Above Ratio",
+    "lower": 1,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 18,
+    "label": "Mid Below Threshold",
+    "lower": -80,
+    "upper": 0,
+    "isInput": true
+   },
+   {
+    "index": 19,
+    "label": "Mid Below Ratio",
+    "lower": 0.1,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 20,
+    "label": "Mid Attack",
+    "lower": 0.1,
+    "upper": 200,
+    "isInput": true
+   },
+   {
+    "index": 21,
+    "label": "Mid Release",
+    "lower": 10,
+    "upper": 2000,
+    "isInput": true
+   },
+   {
+    "index": 22,
+    "label": "Mid Gain",
+    "lower": -36,
+    "upper": 36,
+    "isInput": true
+   },
+   {
+    "index": 23,
+    "label": "Mid Solo",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 24,
+    "label": "Mid Bypass",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 25,
+    "label": "High Above Threshold",
+    "lower": -60,
+    "upper": 0,
+    "isInput": true
+   },
+   {
+    "index": 26,
+    "label": "High Above Ratio",
+    "lower": 1,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 27,
+    "label": "High Below Threshold",
+    "lower": -80,
+    "upper": 0,
+    "isInput": true
+   },
+   {
+    "index": 28,
+    "label": "High Below Ratio",
+    "lower": 0.1,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 29,
+    "label": "High Attack",
+    "lower": 0.1,
+    "upper": 200,
+    "isInput": true
+   },
+   {
+    "index": 30,
+    "label": "High Release",
+    "lower": 10,
+    "upper": 2000,
+    "isInput": true
+   },
+   {
+    "index": 31,
+    "label": "High Gain",
+    "lower": -36,
+    "upper": 36,
+    "isInput": true
+   },
+   {
+    "index": 32,
+    "label": "High Solo",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 33,
+    "label": "High Bypass",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 34,
+    "label": "Low Gain Reduction",
+    "lower": -60,
+    "upper": 30,
+    "isInput": false
+   },
+   {
+    "index": 35,
+    "label": "Mid Gain Reduction",
+    "lower": -60,
+    "upper": 30,
+    "isInput": false
+   },
+   {
+    "index": 36,
+    "label": "High Gain Reduction",
+    "lower": -60,
+    "upper": 30,
+    "isInput": false
+   }
+  ],
+  "urn:hypnomix:sampler": [
+   {
+    "index": 0,
+    "label": "Root Note",
+    "lower": 0,
+    "upper": 127,
+    "isInput": true
+   },
+   {
+    "index": 1,
+    "label": "Start",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 2,
+    "label": "End",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 3,
+    "label": "Loop",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 4,
+    "label": "Attack",
+    "lower": 0,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 5,
+    "label": "Release",
+    "lower": 0,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 6,
+    "label": "Gain",
+    "lower": -60,
+    "upper": 24,
+    "isInput": true
+   },
+   {
+    "index": 7,
+    "label": "One-Shot",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 8,
+    "label": "Decay",
+    "lower": 0,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 9,
+    "label": "Sustain",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 10,
+    "label": "Mod Attack",
+    "lower": 0,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 11,
+    "label": "Mod Decay",
+    "lower": 0,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 12,
+    "label": "Mod Sustain",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 13,
+    "label": "Mod Release",
+    "lower": 0,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 14,
+    "label": "Mod to Cutoff",
+    "lower": -1,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 15,
+    "label": "Mod to Pitch",
+    "lower": -24,
+    "upper": 24,
+    "isInput": true
+   },
+   {
+    "index": 16,
+    "label": "Filter Type",
+    "lower": 0,
+    "upper": 5,
+    "isInput": true
+   },
+   {
+    "index": 17,
+    "label": "Filter Cutoff",
+    "lower": 20,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 18,
+    "label": "Filter Resonance",
+    "lower": 0,
+    "upper": 0.96,
+    "isInput": true
+   },
+   {
+    "index": 19,
+    "label": "Drive",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 20,
+    "label": "Glide",
+    "lower": 0,
+    "upper": 2,
+    "isInput": true
+   },
+   {
+    "index": 21,
+    "label": "Voices",
+    "lower": 1,
+    "upper": 16,
+    "isInput": true
+   },
+   {
+    "index": 22,
+    "label": "LFO Shape",
+    "lower": 0,
+    "upper": 3,
+    "isInput": true
+   },
+   {
+    "index": 23,
+    "label": "LFO Rate",
+    "lower": 0.05,
+    "upper": 25,
+    "isInput": true
+   },
+   {
+    "index": 24,
+    "label": "LFO to Pitch",
+    "lower": 0,
+    "upper": 12,
+    "isInput": true
+   },
+   {
+    "index": 25,
+    "label": "LFO to Cutoff",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 26,
+    "label": "LFO to Pan",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 27,
+    "label": "LFO to Volume",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 28,
+    "label": "Chorus Rate",
+    "lower": 0.05,
+    "upper": 8,
+    "isInput": true
+   },
+   {
+    "index": 29,
+    "label": "Chorus Depth",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 30,
+    "label": "Chorus Mix",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 31,
+    "label": "Space Time",
+    "lower": 0.02,
+    "upper": 2,
+    "isInput": true
+   },
+   {
+    "index": 32,
+    "label": "Space Feedback",
+    "lower": 0,
+    "upper": 0.88,
+    "isInput": true
+   },
+   {
+    "index": 33,
+    "label": "Space Damp",
+    "lower": 0,
+    "upper": 0.92,
+    "isInput": true
+   },
+   {
+    "index": 34,
+    "label": "Space Mix",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 35,
+    "label": "FX Send",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 36,
+    "label": "MPE Enable",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 37,
+    "label": "MPE Bend Range",
+    "lower": 1,
+    "upper": 96,
+    "isInput": true
+   },
+   {
+    "index": 38,
+    "label": "MPE Pressure -> Cutoff",
+    "lower": -1,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 39,
+    "label": "MPE Pressure -> Drive",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 40,
+    "label": "MPE Pressure -> Volume",
+    "lower": -1,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 41,
+    "label": "MPE Pressure -> LFO",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 42,
+    "label": "MPE Pressure -> FX Send",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 43,
+    "label": "MPE Slide -> Cutoff",
+    "lower": -1,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 44,
+    "label": "MPE Slide -> Resonance",
+    "lower": -1,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 45,
+    "label": "MPE Slide -> Drive",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 46,
+    "label": "MPE Slide -> Start",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 47,
+    "label": "MPE Slide -> FX Send",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 48,
+    "label": "MPE Slide -> LFO",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 49,
+    "label": "MPE Strike -> Volume",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 50,
+    "label": "MPE Strike -> Cutoff",
+    "lower": -1,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 51,
+    "label": "MPE Strike -> Attack",
+    "lower": -1,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 52,
+    "label": "MPE Lift -> Release",
+    "lower": -1,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 53,
+    "label": "MPE Lift -> FX Send",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 54,
+    "label": "Distortion Mode",
+    "lower": 0,
+    "upper": 3,
+    "isInput": true
+   },
+   {
+    "index": 55,
+    "label": "MPE Pressure Curve",
+    "lower": -1,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 56,
+    "label": "MPE Slide Curve",
+    "lower": -1,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 57,
+    "label": "MPE Deadzone",
+    "lower": 0,
+    "upper": 0.25,
+    "isInput": true
+   }
+  ],
+  "urn:hypnomix:synth": [
+   {
+    "index": 0,
+    "label": "Osc 1 Wave",
+    "lower": 0,
+    "upper": 6,
+    "isInput": true
+   },
+   {
+    "index": 1,
+    "label": "Osc 1 Shape",
+    "lower": 0.05,
+    "upper": 0.95,
+    "isInput": true
+   },
+   {
+    "index": 2,
+    "label": "Osc 2 Wave",
+    "lower": 0,
+    "upper": 6,
+    "isInput": true
+   },
+   {
+    "index": 3,
+    "label": "Osc 2 Shape",
+    "lower": 0.05,
+    "upper": 0.95,
+    "isInput": true
+   },
+   {
+    "index": 4,
+    "label": "Osc 2 Semitones",
+    "lower": -24,
+    "upper": 24,
+    "isInput": true
+   },
+   {
+    "index": 5,
+    "label": "Osc 2 Detune",
+    "lower": -50,
+    "upper": 50,
+    "isInput": true
+   },
+   {
+    "index": 6,
+    "label": "Osc Mix",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 7,
+    "label": "Sub Osc",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 8,
+    "label": "Noise",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 9,
+    "label": "FM Ratio",
+    "lower": 0.5,
+    "upper": 8,
+    "isInput": true
+   },
+   {
+    "index": 10,
+    "label": "Filter Type",
+    "lower": 0,
+    "upper": 5,
+    "isInput": true
+   },
+   {
+    "index": 11,
+    "label": "Filter Cutoff",
+    "lower": 20,
+    "upper": 20000,
+    "isInput": true
+   },
+   {
+    "index": 12,
+    "label": "Filter Resonance",
+    "lower": 0,
+    "upper": 0.96,
+    "isInput": true
+   },
+   {
+    "index": 13,
+    "label": "Filter Drive",
+    "lower": 0,
+    "upper": 24,
+    "isInput": true
+   },
+   {
+    "index": 14,
+    "label": "Filter Env Amount",
+    "lower": -6,
+    "upper": 6,
+    "isInput": true
+   },
+   {
+    "index": 15,
+    "label": "Filter Keytrack",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 16,
+    "label": "Amp Attack",
+    "lower": 0.001,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 17,
+    "label": "Amp Decay",
+    "lower": 0.001,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 18,
+    "label": "Amp Sustain",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 19,
+    "label": "Amp Release",
+    "lower": 0.001,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 20,
+    "label": "Mod Attack",
+    "lower": 0.001,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 21,
+    "label": "Mod Decay",
+    "lower": 0.001,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 22,
+    "label": "Mod Sustain",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 23,
+    "label": "Mod Release",
+    "lower": 0.001,
+    "upper": 10,
+    "isInput": true
+   },
+   {
+    "index": 24,
+    "label": "LFO 1 Rate",
+    "lower": 0.05,
+    "upper": 25,
+    "isInput": true
+   },
+   {
+    "index": 25,
+    "label": "LFO 1 > Pitch",
+    "lower": 0,
+    "upper": 12,
+    "isInput": true
+   },
+   {
+    "index": 26,
+    "label": "LFO 1 > Cutoff",
+    "lower": 0,
+    "upper": 4,
+    "isInput": true
+   },
+   {
+    "index": 27,
+    "label": "LFO 2 Rate",
+    "lower": 0.05,
+    "upper": 25,
+    "isInput": true
+   },
+   {
+    "index": 28,
+    "label": "LFO 2 > Shape",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 29,
+    "label": "LFO 2 > Pan",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 30,
+    "label": "Glide",
+    "lower": 0,
+    "upper": 2,
+    "isInput": true
+   },
+   {
+    "index": 31,
+    "label": "Voices",
+    "lower": 1,
+    "upper": 16,
+    "isInput": true
+   },
+   {
+    "index": 32,
+    "label": "Chorus Mix",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 33,
+    "label": "Chorus Rate",
+    "lower": 0.1,
+    "upper": 5,
+    "isInput": true
+   },
+   {
+    "index": 34,
+    "label": "Delay Mix",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 35,
+    "label": "Delay Time",
+    "lower": 0.02,
+    "upper": 1.5,
+    "isInput": true
+   },
+   {
+    "index": 36,
+    "label": "Delay Feedback",
+    "lower": 0,
+    "upper": 85,
+    "isInput": true
+   },
+   {
+    "index": 37,
+    "label": "MPE Bend Range",
+    "lower": 1,
+    "upper": 96,
+    "isInput": true
+   },
+   {
+    "index": 38,
+    "label": "MPE Slide > Cutoff",
+    "lower": -4,
+    "upper": 4,
+    "isInput": true
+   },
+   {
+    "index": 39,
+    "label": "MPE Slide > Shape",
+    "lower": -1,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 40,
+    "label": "MPE Press > Cutoff",
+    "lower": -4,
+    "upper": 4,
+    "isInput": true
+   },
+   {
+    "index": 41,
+    "label": "MPE Press > Vol",
+    "lower": 0,
+    "upper": 1,
+    "isInput": true
+   },
+   {
+    "index": 42,
+    "label": "Velocity Sens",
+    "lower": 0,
+    "upper": 100,
+    "isInput": true
+   },
+   {
+    "index": 43,
+    "label": "Output Gain",
+    "lower": -36,
+    "upper": 12,
+    "isInput": true
+   }
+  ]
+ }
+}

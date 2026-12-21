@@ -1,7 +1,7 @@
 """Dynamic, rating-gated Store AI Tool Registry for HypnoDAW AI features.
 
 Reads ``hypnomix/store/catalogue.json`` live (via ``hypnomix.store.catalogue``) on every query so
-any new free synth, instrument, sampler, or effect added to the HypnoDAW Store is immediately
+any new free synth, instrument, sampler, or effect added to the HypnoMix Store is immediately
 discoverable offline with zero network calls at app start:
   - Custom Instrument & FX Builder (``custom_instrument``, ``custom_fx``)
   - AI Assistant & Sound Design (``sound_design``, ``mpe``)
@@ -169,7 +169,7 @@ def _availability_info(item: dict[str, Any], plat: str) -> tuple[bool, str]:
     """Return (installable_in_store, plain-language availability note)."""
     method = str(item.get("method") or "").strip().lower()
     if item.get("available") is False:
-        return False, "Unavailable in the HypnoDAW Store right now."
+        return False, "Unavailable in the HypnoMix Store right now."
     if _is_paid_item(item):
         return False, "Paid third-party plug-in (not included; build with built-in tools instead)."
     if not _store_install_supported(plat):
@@ -184,12 +184,12 @@ def _availability_info(item: dict[str, Any], plat: str) -> tuple[bool, str]:
 
 
 def _store_installed_ids() -> set[str]:
-    """Return store IDs currently installed in the local HypnoDAW Store manifest."""
+    """Return store IDs currently installed in the local HypnoMix Store manifest."""
     try:
         from hypnomix.store import install as SI
-        manifest = SI.installed()
-        if isinstance(manifest, dict):
-            return {str(k).strip().lower() for k in manifest.keys() if str(k).strip()}
+        items = (SI.manifest() or {}).get("items")        # {store id: install record}, as the Store tab keeps it
+        if isinstance(items, dict):
+            return {str(k).strip().lower() for k in items.keys() if str(k).strip()}
     except Exception:
         pass
     return set()
@@ -398,7 +398,7 @@ def recommend_for_intent(
     already_installed.sort(key=lambda x: (x["fit_score"], x["rating"], x["popularity"]), reverse=True)
 
     cap = max(1, min(10, int(limit or 3)))
-    platform_note = "" if store_ok else "HypnoDAW Store one-click installs are Mac-only for now; built-in tools work offline on every system."
+    platform_note = "" if store_ok else "HypnoMix Store one-click installs are Mac-only for now; built-in tools work offline on every system."
     return {
         "ok": True,
         "feature": feat_key,

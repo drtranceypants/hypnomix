@@ -8,19 +8,18 @@ Design principles:
   - **Quality-first generative patch building:** Starts from curated sound-design archetypes,
     dynamically queries ``hypnomix.store.ai_registry`` offline for top-rated (``>= 4.6★``,
     ``popularity >= 80``) free Store upgrades that genuinely improve sonic quality, lets the user
-    decline for instant built-in speed (100% offline), grounds every parameter write against live
-    ``plugin_get_description`` ranges, wraps the chain into an 8-Macro Rack, verifies audibility
-    and headroom, and saves the custom device into ``daw_chains`` so it acts like a reusable user
-    instrument/FX device.
-  - **Hardware controller auto-mapping ready:** Every custom device exposes 8 musical Macro Knobs
-    with clean labels and safe min/max ranges so verified MIDI controllers (and any controller via
-    10-second Quick Learn) auto-bind cleanly with Pick-Up takeover.
+    decline for instant built-in speed (100% offline), builds only from plug-ins every HypnoDAW engine
+    has, grounds every parameter write against live ``plugin_get_description`` ranges, wraps the
+    chain into a rack with 8 engine macros (read back with ``macro_list``), and only then saves the
+    custom device into ``daw_chains``. A failed build removes what it made (see ``build_custom_device``).
+  - Controller auto-mapping was taken out of this release: it never reached the engine's macros.
 """
 from __future__ import annotations
 
 import copy
 import json
 import re
+import time
 from typing import Any
 
 from hypnomix.store import ai_registry as AIR
@@ -31,11 +30,13 @@ _ACE_COMP = "urn:ardour:a-comp#stereo"
 _ACE_REVERB = "urn:ardour:a-reverb"
 _ACE_DELAY = "urn:ardour:a-delay"
 _HYPNOBASS = "urn:hypnomix:bass"
-_HYPNO_DUBSTEP = "HypnoMix Dubstep"
-_HYPNO_ENTRANCER = "The Entrancer"
-_HYPNO_HYPNOTIZER = "urn:hypnomix:hypnotizer"
 _HYPNO_SAMPLER = "urn:hypnomix:sampler"
-_HYPNO_RACK = "urn:hypnomix:rack"
+# Built into every HypnoDAW engine (read back from a real headless engine's plugin_list_available, 2026-12-21):
+_HYPNO_SYNTH = "urn:hypnomix:synth"
+_HYPNO_FILTER = "urn:hypnomix:filter"
+_HYPNO_DRIVE = "urn:hypnomix:drive"
+_HYPNO_MULTIBAND = "urn:hypnomix:multiband"
+_HYPNO_DELAY = "urn:hypnomix:delay"
 
 
 def _macro(idx: int, name: str, device: str, param: str, lo: float, hi: float, default: float, unit: str = "%") -> dict[str, Any]:
@@ -142,18 +143,20 @@ ARCHETYPES: list[dict[str, Any]] = [
         "dj_mode_rack": "dubstep",
         "devices": [
             _dev("HypnoBass", _HYPNOBASS, {"Drive": 0.48, "Sub": 0.72, "Cutoff": 0.62, "Resonance": 0.35}, fmt="clap", role="instrument"),
-            _dev("HypnoMix Dubstep", _HYPNO_DUBSTEP, {"Wobble": 0.85, "Formant": 0.78, "Vowel": 0.45, "Grit": 0.55, "OTT": 0.68, "Sub Weight": 0.6, "Dub Delay": 0.16, "Mix": 1.0}, fmt="lua", role="fx"),
+            _dev("Hypnomix Filter", _HYPNO_FILTER, {"Frequency": 900.0, "Resonance": 3.0, "LFO Amount": 2.4, "LFO Sync": 1, "Mix": 100.0}, fmt="lv2", role="fx"),
+            _dev("Hypnomix Drive", _HYPNO_DRIVE, {"Drive": 16.0, "Tone": 2.0, "Dry/Wet": 70.0}, fmt="lv2", role="fx"),
+            _dev("HypnoMix Multiband", _HYPNO_MULTIBAND, {"Amount": 60.0}, fmt="lv2", role="fx"),
             _dev("ACE EQ", _ACE_EQ, {"High Pass": 1, "High Pass Frequency": 30.0, "Frequency 1": 55.0, "Gain 1": 1.5, "Frequency 3": 2400.0, "Gain 3": 2.0}, fmt="lv2", role="fx"),
         ],
         "macros": [
-            _macro(0, "Wobble Rate", "HypnoMix Dubstep", "Wobble", 0.0, 1.0, 0.75),
+            _macro(0, "Wobble Depth", "Hypnomix Filter", "LFO Amount", 0.0, 4.0, 2.4, ""),
             _macro(1, "Filter Cutoff", "HypnoBass", "Cutoff", 0.12, 0.95, 0.62),
-            _macro(2, "Vowel / Growl", "HypnoMix Dubstep", "Vowel", 0.0, 1.0, 0.45),
-            _macro(3, "Grit / Fold", "HypnoMix Dubstep", "Grit", 0.0, 0.9, 0.55),
-            _macro(4, "OTT Squash", "HypnoMix Dubstep", "OTT", 0.0, 0.92, 0.68),
-            _macro(5, "Sub Weight", "HypnoMix Dubstep", "Sub Weight", 0.2, 0.95, 0.60),
-            _macro(6, "Comb / Metal", "HypnoMix Dubstep", "Comb", 0.0, 0.85, 0.15),
-            _macro(7, "Dub Throw", "HypnoMix Dubstep", "Dub Delay", 0.0, 0.65, 0.16),
+            _macro(2, "Growl Sweep", "Hypnomix Filter", "Frequency", 200.0, 6000.0, 900.0, "Hz"),
+            _macro(3, "Grit", "Hypnomix Drive", "Drive", 0.0, 36.0, 16.0, "dB"),
+            _macro(4, "OTT Squash", "HypnoMix Multiband", "Amount", 0.0, 100.0, 60.0),
+            _macro(5, "Sub Weight", "HypnoBass", "Sub", 0.2, 0.95, 0.60),
+            _macro(6, "Growl Peak", "Hypnomix Filter", "Resonance", 0.7, 8.0, 3.0, ""),
+            _macro(7, "Mid Bite", "ACE EQ", "Gain 3", -3.0, 6.0, 2.0, "dB"),
         ],
         "target_metrics": {"min_rms_db": -36.0, "max_peak_db": -0.5, "want_sub": True},
     },
@@ -416,7 +419,7 @@ ARCHETYPES: list[dict[str, Any]] = [
         "audition_pattern": "drums_groove",
         "dj_mode_rack": "entrancer",
         "devices": [
-            _dev("HypnoMix Sampler", _HYPNO_SAMPLER, {}, fmt="clap", role="instrument"),
+            _dev("HypnoMix Sampler", _HYPNO_SAMPLER, {}, fmt="lv2", role="instrument"),
             _dev("ACE EQ", _ACE_EQ, {"High Pass": 1, "High Pass Frequency": 30.0, "Frequency 1": 62.0, "Gain 1": 1.8, "Frequency 2": 380.0, "Gain 2": -1.8, "Frequency 4": 5500.0, "Gain 4": 1.8}, fmt="lv2", role="fx"),
             _dev("ACE Compressor (stereo)", _ACE_COMP, {"Attack": 25.0, "Release": 95.0, "Ratio": 4.0, "Threshold": -16.0, "Makeup": 2.5, "Mix": 65.0}, fmt="lv2", role="fx"),
         ],
@@ -446,18 +449,20 @@ ARCHETYPES: list[dict[str, Any]] = [
         "audition_pattern": None,
         "dj_mode_rack": "dubstep",
         "devices": [
-            _dev("HypnoMix Dubstep", _HYPNO_DUBSTEP, {"Wobble": 0.85, "Formant": 0.6, "Vowel": 0.4, "Grit": 0.5, "OTT": 0.6, "Sub Weight": 0.55, "Dub Delay": 0.16, "Mix": 1.0}, fmt="lua", role="fx"),
-            _dev("ACE EQ", _ACE_EQ, {"High Pass": 1, "High Pass Frequency": 30.0, "Frequency 3": 2200.0, "Gain 3": 1.5}, fmt="lv2", role="fx"),
+            _dev("Hypnomix Filter", _HYPNO_FILTER, {"Frequency": 1100.0, "Resonance": 2.5, "LFO Amount": 2.0, "LFO Sync": 1, "Mix": 100.0}, fmt="lv2", role="fx"),
+            _dev("Hypnomix Drive", _HYPNO_DRIVE, {"Drive": 12.0, "Tone": 1.5, "Dry/Wet": 60.0}, fmt="lv2", role="fx"),
+            _dev("HypnoMix Multiband", _HYPNO_MULTIBAND, {"Amount": 55.0}, fmt="lv2", role="fx"),
+            _dev("HypnoMix Delay", _HYPNO_DELAY, {"Tempo Sync": 1, "Feedback": 30.0, "Dry/Wet": 14.0}, fmt="lv2", role="fx"),
         ],
         "macros": [
-            _macro(0, "Wobble Depth", "HypnoMix Dubstep", "Wobble", 0.0, 1.0, 0.85),
-            _macro(1, "Formant", "HypnoMix Dubstep", "Formant", 0.0, 1.0, 0.60),
-            _macro(2, "Vowel Sweep", "HypnoMix Dubstep", "Vowel", 0.0, 1.0, 0.40),
-            _macro(3, "Tube Grit", "HypnoMix Dubstep", "Grit", 0.0, 0.92, 0.50),
-            _macro(4, "OTT Squash", "HypnoMix Dubstep", "OTT", 0.0, 0.92, 0.60),
-            _macro(5, "Sub Protect", "HypnoMix Dubstep", "Sub Weight", 0.0, 1.0, 0.55),
-            _macro(6, "Dub Throw", "HypnoMix Dubstep", "Dub Delay", 0.0, 0.7, 0.16),
-            _macro(7, "Dry / Wet", "HypnoMix Dubstep", "Mix", 0.0, 1.0, 1.0),
+            _macro(0, "Wobble Depth", "Hypnomix Filter", "LFO Amount", 0.0, 4.0, 2.0, ""),
+            _macro(1, "Growl Sweep", "Hypnomix Filter", "Frequency", 200.0, 8000.0, 1100.0, "Hz"),
+            _macro(2, "Growl Peak", "Hypnomix Filter", "Resonance", 0.7, 8.0, 2.5, ""),
+            _macro(3, "Grit", "Hypnomix Drive", "Drive", 0.0, 36.0, 12.0, "dB"),
+            _macro(4, "Grit Tone", "Hypnomix Drive", "Tone", -6.0, 9.0, 1.5, "dB"),
+            _macro(5, "OTT Squash", "HypnoMix Multiband", "Amount", 0.0, 100.0, 55.0),
+            _macro(6, "Dub Throw", "HypnoMix Delay", "Dry/Wet", 0.0, 60.0, 14.0),
+            _macro(7, "Echo Tail", "HypnoMix Delay", "Feedback", 0.0, 80.0, 30.0),
         ],
         "target_metrics": {"min_rms_db": -40.0, "max_peak_db": -0.5, "want_sub": False},
     },
@@ -524,6 +529,37 @@ ARCHETYPES: list[dict[str, Any]] = [
         "target_metrics": {"min_rms_db": -40.0, "max_peak_db": -0.5, "want_sub": False},
     },
 ]
+
+# The archetypes were first written for "HypnoBass" (0..1 knobs), which no HypnoDAW engine has. Every one of them now
+# plays the engine's own HypnoMix Synth, its knobs turned into that synth's real units (read from plugin_get_description
+# on a real engine: Filter Cutoff 20-20000 Hz on a log scale, Filter Resonance 0-0.96, Filter Drive 0-24 dB, Sub Osc
+# 0-100 %), so every value and every macro range is one the engine accepts as it is.
+_SYNTH_NAME = "HypnoMix Synth"
+_HYPNOBASS_TO_SYNTH = {
+    "Cutoff": ("Filter Cutoff", lambda f: round(20.0 * (1000.0 ** max(0.0, min(1.0, f))), 1), "Hz"),
+    "Resonance": ("Filter Resonance", lambda f: round(0.96 * max(0.0, min(1.0, f)), 3), ""),
+    "Drive": ("Filter Drive", lambda f: round(24.0 * max(0.0, min(1.0, f)), 2), "dB"),
+    "Sub": ("Sub Osc", lambda f: round(100.0 * max(0.0, min(1.0, f)), 1), "%"),
+}
+
+
+def _ground_on_builtin_synth(arch: dict[str, Any]) -> None:
+    for d in arch["devices"]:
+        if d.get("unique_id") != _HYPNOBASS:
+            continue
+        d.update(name=_SYNTH_NAME, unique_id=_HYPNO_SYNTH, format="lv2")
+        d["params"] = {_HYPNOBASS_TO_SYNTH[k][0]: _HYPNOBASS_TO_SYNTH[k][1](float(v)) for k, v in d["params"].items()}
+    for m in arch["macros"]:
+        if m.get("target_device") != "HypnoBass":
+            continue
+        nm, conv, unit = _HYPNOBASS_TO_SYNTH[m["target_param"]]
+        m.update(target_device=_SYNTH_NAME, target_param=nm, min=conv(m["min"]), max=conv(m["max"]),
+                 default=conv(m["default"]), unit=unit)
+
+
+for _a in ARCHETYPES:
+    _ground_on_builtin_synth(_a)
+del _a
 
 ARCHETYPE_BY_ID = {a["id"]: a for a in ARCHETYPES}
 
@@ -602,29 +638,31 @@ def _derive_custom_name(prompt: str, arch: dict[str, Any]) -> str:
 
 
 def _apply_prompt_modifiers(arch: dict[str, Any], prompt: str) -> None:
-    """Adjust archetype parameter defaults subtly to honor descriptive words like dark/bright/dirty/wet."""
+    """Adjust archetype parameter defaults subtly to honor descriptive words like dark/bright/dirty/wet.
+    Values are in each plug-in's own units (HypnoMix Synth's Filter Cutoff in Hz, drives in dB)."""
     p = str(prompt or "").lower()
     for dev in arch["devices"]:
         params = dev.get("params") or {}
+        is_delay = "delay" in str(dev.get("name") or "").lower()
         if any(w in p for w in ("dark", "warm", "mellow", "soft", "muted")):
-            if "Cutoff" in params:
-                params["Cutoff"] = round(max(0.18, float(params["Cutoff"]) - 0.16), 3)
+            if "Filter Cutoff" in params:
+                params["Filter Cutoff"] = round(max(200.0, float(params["Filter Cutoff"]) * 0.55), 1)
             if "Gain H" in params:
                 params["Gain H"] = round(max(-6.0, float(params["Gain H"]) - 2.0), 2)
         if any(w in p for w in ("bright", "crispy", "sharp", "sparkly", "airy", "glassy")):
-            if "Cutoff" in params:
-                params["Cutoff"] = round(min(0.95, float(params["Cutoff"]) + 0.14), 3)
+            if "Filter Cutoff" in params:
+                params["Filter Cutoff"] = round(min(16000.0, float(params["Filter Cutoff"]) * 1.8), 1)
             if "Gain H" in params:
                 params["Gain H"] = round(min(5.0, float(params["Gain H"]) + 1.8), 2)
         if any(w in p for w in ("dirty", "filthy", "heavy", "aggressive", "distorted", "gritty", "crunchy")):
+            if "Filter Drive" in params:
+                params["Filter Drive"] = round(min(21.0, float(params["Filter Drive"]) + 4.3), 2)
             if "Drive" in params:
-                params["Drive"] = round(min(0.88, float(params["Drive"]) + 0.18), 3)
-            if "Grit" in params:
-                params["Grit"] = round(min(0.88, float(params["Grit"]) + 0.18), 3)
+                params["Drive"] = round(min(36.0, float(params["Drive"]) + 6.0), 1)
         if any(w in p for w in ("huge", "washy", "cavern", "spacious", "dreamy", "ambient", "wet")):
             if "Blend" in params:
                 params["Blend"] = round(min(0.68, float(params["Blend"]) + 0.16), 3)
-            if "Dry/Wet" in params:
+            if is_delay and "Dry/Wet" in params:
                 params["Dry/Wet"] = round(min(48.0, float(params["Dry/Wet"]) + 10.0), 1)
         if any(w in p for w in ("dry", "tight", "punchy", "clean")):
             if "Blend" in params:
@@ -703,25 +741,16 @@ def plan_custom_device(
             catalogue_path=catalogue_path,
         )
 
-    # If the user already has a matching high-rated Store synth installed (e.g., Surge XT, OB-Xd),
-    # prefer it as the primary instrument when quality_priority == "quality".
+    # An installed high-rated synth (Surge XT, OB-Xd ...) is only OFFERED: its knobs are not HypnoMix Synth's, so
+    # swapping it in silently would leave the macros pointing at nothing and load it at its own default patch.
     devices = copy.deepcopy(arch["devices"])
     upgraded_with_installed = None
+    installed_instrument_options = []
     if arch["kind"] == "instrument_rack" and not fast_mode:
-        inst_matches = [
-            m for m in store_rec.get("already_installed_matches") or []
-            if m.get("kind") in ("synth", "instrument") and float(m.get("rating") or 0) >= 4.5
+        installed_instrument_options = [
+            str(m["name"]) for m in store_rec.get("already_installed_matches") or []
+            if m.get("kind") in ("synth", "instrument") and float(m.get("rating") or 0) >= 4.5 and m.get("name")
         ]
-        if inst_matches and devices and devices[0].get("role") == "instrument":
-            best_inst = inst_matches[0]
-            upgraded_with_installed = best_inst["name"]
-            devices[0] = _dev(
-                best_inst["name"],
-                "",
-                {},
-                fmt=(best_inst.get("formats") or ["vst3"])[0].lower(),
-                role="instrument",
-            )
 
     store_offers = [o for o in (store_rec.get("recommended") or []) if o.get("installable") and not o.get("paid")]
     should_prompt_store = bool(store_offers) and not fast_mode and bool(store_rec.get("store_install_supported", True))
@@ -749,6 +778,7 @@ def plan_custom_device(
         "bpm": float(bpm or 128.0),
         "key": str(key or "C minor"),
         "upgraded_with_installed": upgraded_with_installed,
+        "installed_instrument_options": installed_instrument_options,
         "store_upgrade": {
             "prompt_user": should_prompt_store,
             "store_install_supported": bool(store_rec.get("store_install_supported", False)),
@@ -788,33 +818,138 @@ def verify_and_refine_metrics(metrics: dict[str, Any], target_metrics: dict[str,
 
 
 def _resolve_engine_plugin(available: list[dict[str, Any]] | None, dev: dict[str, Any]) -> dict[str, Any] | None:
+    """The engine's own catalogue entry for a planned device: by unique id first, then by exact name."""
     uid = str(dev.get("unique_id") or "").strip().lower()
     name = str(dev.get("name") or "").strip().lower()
+    by_name = None
     for p in (available or ()):
         if not isinstance(p, dict):
             continue
-        p_uid = str(p.get("uniqueId") or p.get("unique_id") or "").strip().lower()
-        p_nm = str(p.get("name") or "").strip().lower()
+        p_uid = str(p.get("uniqueId") or "").strip().lower()
         if uid and p_uid == uid:
             return p
-        if name and (p_nm == name or name in p_nm):
-            return p
-    return None
+        if by_name is None and name and str(p.get("name") or "").strip().lower() == name:
+            by_name = p
+    return by_name
 
 
-def _engine_call(engine: Any, tool: str, args: dict[str, Any] | None = None) -> Any:
-    r = engine.call("tools/call", {"name": tool, "arguments": args or {}}, timeout=20.0) or {}
+BUILD_DEADLINE_SEC = 90.0       # one build, all its engine calls together (a hung plug-in must not hold it for minutes)
+ROLLBACK_SEC = 30.0             # removing what a failed build made gets its own time
+CALL_TIMEOUT_SEC = 20.0
+
+
+class BuildFailed(Exception):
+    """A build that did not finish. Whatever it made on the engine has been removed (see report["cleanup"])."""
+
+    def __init__(self, message: str, report: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.report = report
+
+
+def _engine_call(engine: Any, tool: str, args: dict[str, Any] | None = None, *, deadline: float | None = None) -> dict[str, Any]:
+    """One engine tool call -> its structured reply (always a dict). Raises RuntimeError in plain words."""
+    timeout = CALL_TIMEOUT_SEC
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise RuntimeError("the engine took too long (a plug-in may be stuck loading)")
+        timeout = max(1.0, min(CALL_TIMEOUT_SEC, left))
+    try:
+        r = engine.call("tools/call", {"name": tool, "arguments": args or {}}, timeout=timeout)
+    except Exception as e:
+        raise RuntimeError(f"{tool}: {e}") from e
+    if r is None:
+        r = {}
+    if not isinstance(r, dict):
+        raise RuntimeError(f"{tool}: the engine gave an answer HypnoMix could not read")
     if r.get("isError"):
         txt = "\n".join(c.get("text", "") for c in (r.get("content") or []) if isinstance(c, dict))
-        raise RuntimeError(txt or f"{tool} failed")
+        raise RuntimeError(f"{tool}: {txt or 'failed'}")
     sc = r.get("structuredContent")
-    if sc is not None:
-        return sc
-    txt = "\n".join(c.get("text", "") for c in (r.get("content") or []) if isinstance(c, dict))
-    try:
-        return json.loads(txt)
-    except ValueError:
-        return {"text": txt}
+    if sc is None:
+        txt = "\n".join(c.get("text", "") for c in (r.get("content") or []) if isinstance(c, dict))
+        try:
+            sc = json.loads(txt) if txt.strip() else {}
+        except ValueError:
+            sc = {"text": txt}
+    if not isinstance(sc, dict):
+        raise RuntimeError(f"{tool}: the engine gave an answer HypnoMix could not read")
+    return sc
+
+
+def _check_plan(plan: Any) -> dict[str, Any]:
+    """A plan sent by the window or the Assistant -> the same plan, or ValueError in plain words (a 400, never a 500)."""
+    if not isinstance(plan, dict):
+        raise ValueError("The build plan is missing. Make a new plan and try again.")
+    if plan.get("kind") not in ("instrument_rack", "fx_rack"):
+        raise ValueError("The build plan does not say whether it is an instrument or an effect. Make a new plan and try again.")
+    devs = plan.get("devices")
+    if not isinstance(devs, list) or not devs or not all(isinstance(d, dict) and str(d.get("name") or "").strip() for d in devs):
+        raise ValueError("The build plan has no devices. Make a new plan and try again.")
+    if plan["kind"] == "instrument_rack" and not any(d.get("role") == "instrument" for d in devs):
+        raise ValueError("This instrument plan has no instrument in it. Make a new plan and try again.")
+    macros = plan.get("macros") or []
+    if not isinstance(macros, list) or not all(isinstance(m, dict) for m in macros):
+        raise ValueError("The build plan's knobs are not readable. Make a new plan and try again.")
+    if not str(plan.get("name") or "").strip():
+        raise ValueError("The build plan has no name. Give it a name and try again.")
+    return plan
+
+
+def _save_plan_to_library(plan: dict[str, Any]) -> dict[str, Any]:
+    """Save (or update: same name and kind as an earlier AI custom device) the plan in the FX Chains Library."""
+    from hypnomix.app import daw_chains as FXC
+    body = {
+        "name": plan["name"],
+        "kind": plan["kind"],
+        "category": plan.get("category") or ("synth" if plan["kind"] == "instrument_rack" else "fx"),
+        "tags": ["ai-custom", plan.get("archetype_id", "custom"), plan.get("category", "synth")],
+        "description": plan.get("description") or f"AI custom {plan['kind'].replace('_', ' ')}",
+        "devices": [
+            {
+                "name": d.get("name") or "Device",
+                "unique_id": d.get("unique_id") or "",
+                "format": d.get("format") or "lv2",
+                "bypassed": bool(d.get("bypassed")),
+                "params": d.get("params") or {},
+            }
+            for d in plan["devices"]
+        ],
+        "macros": plan.get("macros") or [],
+        "dj_mode_rack": plan.get("dj_mode_rack") or "entrancer",
+        "audition_notes": plan.get("audition_notes") or [],
+    }
+    want = str(plan["name"]).strip().lower()
+    for c in (FXC.list_chains().get("chains") or []):
+        if (not c.get("builtin") and str(c.get("name") or "").strip().lower() == want
+                and c.get("kind") == plan["kind"] and "ai-custom" in (c.get("tags") or [])):
+            body["id"] = c["id"]                     # building it again updates it, never stacks copies
+            break
+    return FXC.save_chain(body)
+
+
+def _num(v: Any) -> float:
+    if isinstance(v, bool):
+        return 1.0 if v else 0.0
+    f = float(v)
+    if f != f or f in (float("inf"), float("-inf")):
+        raise ValueError("not a finite number")
+    return f
+
+
+def _macro_position(m: dict[str, Any]) -> float:
+    lo, hi = _num(m.get("min", 0.0)), _num(m.get("max", 1.0))
+    d = _num(m.get("default", lo))
+    return 0.0 if hi == lo else round(max(0.0, min(1.0, (d - lo) / (hi - lo))), 4)
+
+
+def _summary(report: dict[str, Any]) -> str:
+    devs = report.get("added_devices") or []
+    macs = report.get("mapped_macros") or []
+    n_dev = sum(1 for d in devs if d.get("loaded"))
+    n_mac = sum(1 for m in macs if m.get("mapped"))
+    return (f"{n_dev} of {report.get('planned_devices', len(devs))} devices loaded, "
+            f"{n_mac} of {report.get('planned_macros', len(macs))} knobs connected")
 
 
 def build_custom_device(
@@ -823,7 +958,12 @@ def build_custom_device(
     engine: Any = None,
     save_to_library: bool = True,
 ) -> dict[str, Any]:
-    """Execute a custom instrument or FX rack plan against the live engine & save to the library."""
+    """Build a custom instrument or FX rack on the engine, then save it to the Library.
+
+    Order: check every device exists on the engine, make the track (instrument: always a new MIDI track; effect: the
+    track named by track_id, which is required), load the devices, set their values, group them in a rack and map the 8
+    macros. Only when all of that worked is it saved to the Library. Any failure removes what this build made and
+    raises BuildFailed (the route answers 422 with the plain reason and what was cleaned up)."""
     plan = params.get("plan") if isinstance(params.get("plan"), dict) else None
     if plan is None:
         plan = plan_custom_device(
@@ -843,36 +983,18 @@ def build_custom_device(
         plan = dict(plan, devices=params["devices"])
     if params.get("name"):
         plan = dict(plan, name=str(params["name"]).strip()[:80])
-
-    saved_chain = None
-    if save_to_library:
-        from hypnomix.app import daw_chains as FXC
-        saved_chain = FXC.save_chain({
-            "name": plan["name"],
-            "kind": plan["kind"],
-            "category": plan.get("category") or ("synth" if plan["kind"] == "instrument_rack" else "fx"),
-            "tags": ["ai-custom", plan.get("archetype_id", "custom"), plan.get("category", "synth")],
-            "description": plan.get("description") or f"AI custom {plan['kind'].replace('_', ' ')}",
-            "devices": [
-                {
-                    "name": d.get("name") or "Device",
-                    "unique_id": d.get("unique_id") or "",
-                    "format": d.get("format") or "lv2",
-                    "bypassed": bool(d.get("bypassed")),
-                    "params": d.get("params") or {},
-                }
-                for d in plan["devices"]
-            ],
-            "macros": plan.get("macros") or [],
-            "dj_mode_rack": plan.get("dj_mode_rack") or "entrancer",
-            "audition_notes": plan.get("audition_notes") or [],
-        })
+    plan = _check_plan(plan)
+    macros = list(plan.get("macros") or [])[:8]
 
     if engine is None or not engine.connected():
+        saved_chain = _save_plan_to_library(plan) if save_to_library else None
         return {
             "ok": True,
+            "built": False,
             "applied_to_engine": False,
-            "offline_note": "Engine is not connected — saved custom device to your Library and ready for WebAudio preview.",
+            "offline_note": ("HypnoDAW's engine is not running, so nothing was put on a track. "
+                             + ("The device is saved in your Library: load it from there once the engine runs."
+                                if save_to_library else "")).strip(),
             "plan": plan,
             "saved_chain": saved_chain,
             "track_id": None,
@@ -880,172 +1002,206 @@ def build_custom_device(
             "mapped_macros": [],
         }
 
-    # 1. Resolve available engine plugins
-    avail_res = _engine_call(engine, "plugin_list_available") or {}
-    available = (avail_res.get("plugins") or []) if isinstance(avail_res, dict) else (avail_res if isinstance(avail_res, list) else [])
+    kind = plan["kind"]
+    track_id = str(params.get("track_id") or "").strip() if kind == "fx_rack" else ""
+    if kind == "fx_rack" and not track_id:
+        raise ValueError("Pick the track for this effect first, then build it again.")
 
-    # 2. Target track: create a new MIDI track for instrument racks (unless track_id provided),
-    #    or attach to selected track_id for fx_rack
-    track_id = str(params.get("track_id") or "").strip()
-    created_track = False
-    if plan["kind"] == "instrument_rack" and not track_id:
-        tr_res = _engine_call(engine, "track_add_midi", {"name": plan["name"]}) or {}
-        track_id = str(tr_res.get("id") or tr_res.get("track_id") or tr_res.get("trackId") or "")
-        created_track = bool(track_id)
-    if not track_id:
-        tracks_res = _engine_call(engine, "tracks_list", {"includeHidden": False}) or {}
-        tlist = tracks_res.get("tracks") if isinstance(tracks_res, dict) else (tracks_res or [])
-        non_master = [t for t in tlist if str(t.get("name", "")).lower() != "master"]
-        if non_master:
-            track_id = str(non_master[0].get("id") or "")
-    if not track_id:
-        raise RuntimeError("No target track available to host the custom device")
+    deadline = time.monotonic() + BUILD_DEADLINE_SEC
 
-    # 3. Insert instrument & FX devices, grounding parameter writes in plugin_get_description
-    added_devices: list[dict[str, Any]] = []
-    device_index_by_name: dict[str, int] = {}
-    device_param_maps: dict[str, dict[str, dict[str, Any]]] = {}
+    def call(tool: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
+        return _engine_call(engine, tool, args, deadline=deadline)
 
-    for dv in plan["devices"]:
-        resolved = _resolve_engine_plugin(available, dv)
-        p_idx = None
-        if dv.get("role") == "instrument" and plan["kind"] == "instrument_rack":
-            inst_args: dict[str, Any] = {"track_id": track_id}
-            if resolved and resolved.get("uniqueId"):
-                inst_args["uniqueId"] = resolved["uniqueId"]
-                if resolved.get("type"):
-                    inst_args["type"] = resolved["type"]
-            elif dv.get("unique_id"):
-                inst_args["uniqueId"] = dv["unique_id"]
+    report: dict[str, Any] = {
+        "planned_devices": len(plan["devices"]),
+        "planned_macros": len(macros),
+        "added_devices": [],
+        "mapped_macros": [],
+        "skipped_params": [],
+        "cleanup": [],
+    }
+    made: dict[str, Any] = {"track": None, "plugins": [], "rack": None, "maps": []}
+
+    def fail(reason: str) -> BuildFailed:
+        report["cleanup"] = _undo_build(engine, made, track_id)
+        left = [c for c in report["cleanup"] if not c.get("ok")]
+        tail = ("Nothing was left behind." if not left else
+                "HypnoMix could not remove everything it made: " + "; ".join(c["what"] for c in left) + ". Delete it by hand.")
+        return BuildFailed(f"Not built: {reason} ({_summary(report)}). {tail}", report)
+
+    # 1. every device must be on this engine, or nothing is made at all
+    try:
+        av = call("plugin_list_available", {})
+    except RuntimeError as e:
+        raise BuildFailed(f"Not built: {e}. Nothing was changed.", report) from e
+    available = av.get("plugins") if isinstance(av.get("plugins"), list) else []
+    resolved = [_resolve_engine_plugin(available, d) for d in plan["devices"]]
+    missing = [d["name"] for d, r in zip(plan["devices"], resolved) if not r or not r.get("uniqueId") or not r.get("type")]
+    if missing:
+        raise BuildFailed(f"Not built: HypnoDAW's engine does not have {', '.join(missing)}. Nothing was changed.", report)
+
+    try:
+        if kind == "fx_rack":
+            info = call("track_get_info", {"id": track_id})
+            if not str(info.get("id") or ""):
+                raise ValueError("That track is gone. Pick the track for this effect again.")
+            busy = [m.get("index") for m in (call("macro_list", {"track_id": track_id}).get("macros") or [])
+                    if isinstance(m, dict) and m.get("targets")]
+            if busy:
+                raise ValueError("This track's Macro knobs are already in use. Build the effect on another track, "
+                                 "or clear its macros first.")
+    except RuntimeError as e:
+        raise BuildFailed(f"Not built: {e}. Nothing was changed.", report) from e
+
+    try:
+        # 2. the track and its devices
+        device_index: dict[str, int] = {}
+        device_params: dict[str, dict[str, dict[str, Any]]] = {}
+        for dv, res in zip(plan["devices"], resolved):
+            if kind == "instrument_rack" and dv.get("role") == "instrument" and made["track"] is None:
+                r = call("track_add_midi", {"name": plan["name"], "instrument": res["uniqueId"]})
+                tid = str(r.get("trackId") or r.get("track_id") or r.get("id") or "")
+                if not tid:
+                    raise RuntimeError("the engine did not make the new MIDI track")
+                made["track"] = track_id = tid
+                inst = r.get("instrument") if isinstance(r.get("instrument"), dict) else {}
+                p_idx = inst.get("pluginIndex")
             else:
-                inst_args["name"] = dv["name"]
-            try:
-                res = _engine_call(engine, "instrument_set", inst_args) or {}
-                p_idx = res.get("pluginIndex") if isinstance(res, dict) else 0
-                if p_idx is None:
-                    p_idx = 0
-            except Exception:
-                if resolved and resolved.get("uniqueId"):
-                    res = _engine_call(engine, "plugin_add_by_unique_id", {"id": track_id, "uniqueId": resolved["uniqueId"]}) or {}
-                    p_idx = res.get("pluginIndex", res.get("index"))
-        else:
-            add_args: dict[str, Any] = {"id": track_id}
-            if resolved and resolved.get("uniqueId"):
-                add_args["uniqueId"] = resolved["uniqueId"]
-                if resolved.get("type"):
-                    add_args["type"] = resolved["type"]
-                tool_nm = "plugin_add_by_unique_id"
-            elif dv.get("unique_id"):
-                add_args["uniqueId"] = dv["unique_id"]
-                tool_nm = "plugin_add_by_unique_id"
-            else:
-                add_args["name"] = dv["name"]
-                tool_nm = "plugin_add"
-            try:
-                res = _engine_call(engine, tool_nm, add_args) or {}
-                p_idx = res.get("pluginIndex", res.get("index"))
-            except Exception:
-                p_idx = None
-
-        if p_idx is None:
-            added_devices.append({"name": dv["name"], "loaded": False})
-            continue
-
-        p_idx_int = int(p_idx)
-        device_index_by_name[dv["name"].lower()] = p_idx_int
-        applied_params: dict[str, Any] = {}
-        try:
-            desc = _engine_call(engine, "plugin_get_description", {"id": track_id, "pluginIndex": p_idx_int}) or {}
-            plist = desc.get("parameters") or desc.get("params") or []
-            pmap = {str(q.get("label") or q.get("name") or "").lower(): q for q in plist if isinstance(q, dict)}
-            device_param_maps[dv["name"].lower()] = pmap
+                if not track_id:
+                    raise RuntimeError("the instrument has to come first in the plan")
+                if str(res.get("type")).lower() == "lua":
+                    r = call("plugin_add_by_plugin_id", {"id": track_id, "pluginId": res.get("pluginId") or ("lua:" + res["uniqueId"])})
+                else:
+                    r = call("plugin_add_by_unique_id", {"id": track_id, "uniqueId": res["uniqueId"], "type": res["type"]})
+                p_idx = r.get("pluginIndex")
+                if isinstance(p_idx, int) and not isinstance(p_idx, bool):
+                    made["plugins"].append(p_idx)
+            if not isinstance(p_idx, int) or isinstance(p_idx, bool) or p_idx < 0:
+                report["added_devices"].append({"name": dv["name"], "loaded": False})
+                raise RuntimeError(f"{dv['name']} did not load")
+            device_index[dv["name"].lower()] = p_idx
+            desc = call("plugin_get_description", {"id": track_id, "pluginIndex": p_idx})
+            plist = desc.get("parameters") if isinstance(desc.get("parameters"), list) else []
+            pmap = {str(q.get("label") or "").lower(): q for q in plist if isinstance(q, dict) and q.get("isInput") is not False}
+            device_params[dv["name"].lower()] = pmap
+            applied: dict[str, float] = {}
             for pk, pv in (dv.get("params") or {}).items():
                 q = pmap.get(str(pk).lower())
-                if not q or q.get("isInput") is False:
+                if q is None or not isinstance(q.get("index"), int):
+                    report["skipped_params"].append(f"{dv['name']}: {pk} (no such knob)")
                     continue
-                val = 1.0 if pv is True else (0.0 if pv is False else float(pv))
-                lo = q.get("lower", q.get("min"))
-                hi = q.get("upper", q.get("max"))
+                try:
+                    val = _num(pv)
+                except (TypeError, ValueError):
+                    report["skipped_params"].append(f"{dv['name']}: {pk} (not a number)")
+                    continue
+                lo, hi = q.get("lower"), q.get("upper")
                 if isinstance(lo, (int, float)) and val < lo:
                     val = float(lo)
                 if isinstance(hi, (int, float)) and val > hi:
                     val = float(hi)
-                _engine_call(engine, "plugin_set_parameter_by_index_value", {
-                    "id": track_id,
-                    "pluginIndex": p_idx_int,
-                    "parameterIndex": int(q["index"]),
-                    "value": val,
-                })
-                applied_params[pk] = val
-        except Exception:
-            pass
+                call("plugin_set_parameter_by_index_value",
+                     {"id": track_id, "pluginIndex": p_idx, "parameterIndex": q["index"], "value": val})
+                applied[str(pk)] = val
+            report["added_devices"].append({"name": res.get("name") or dv["name"], "pluginIndex": p_idx, "loaded": True,
+                                            "applied_params": applied})
 
-        added_devices.append({
-            "name": (resolved or {}).get("name") or dv["name"],
-            "pluginIndex": p_idx_int,
-            "loaded": True,
-            "applied_params": applied_params,
-        })
+        # 3. one rack around them
+        rk = call("rack_create", {"track_id": track_id, "name": plan["name"],
+                                  "plugin_indices": [d["pluginIndex"] for d in report["added_devices"]]})
+        made["rack"] = str(rk.get("rackId") or rk.get("rack_id") or "") or None
+        if not made["rack"]:
+            raise RuntimeError("the engine did not make the rack")
 
-    # 4. Create Rack & Wire 8 Macros (gracefully degrades if engine lacks rack/macro tools)
-    mapped_macros: list[dict[str, Any]] = []
-    rack_id = None
-    loaded_indices = [d["pluginIndex"] for d in added_devices if d.get("loaded") and d.get("pluginIndex") is not None]
-    if loaded_indices:
-        try:
-            r_res = _engine_call(engine, "rack_create", {
-                "track_id": track_id,
-                "name": plan["name"],
-                "pluginIndices": loaded_indices,
-            }) or {}
-            rack_id = r_res.get("rack_id") or r_res.get("id")
-        except Exception:
-            rack_id = None
+        # 4. the 8 macros, each on its real parameter, in that parameter's own units
+        for i, m in enumerate(macros):
+            idx = int(m.get("index", i))
+            entry: dict[str, Any] = {"index": idx, "name": m.get("name"), "mapped": False}
+            report["mapped_macros"].append(entry)
+            p_idx = device_index.get(str(m.get("target_device") or "").lower())
+            q = (device_params.get(str(m.get("target_device") or "").lower()) or {}).get(str(m.get("target_param") or "").lower())
+            if p_idx is None or q is None:
+                raise RuntimeError(f"knob {idx + 1} ({m.get('name')}) has no {m.get('target_param')} on {m.get('target_device')}")
+            mp = call("macro_map", {"track_id": track_id, "macro_index": idx, "plugin_index": p_idx,
+                                    "parameter_index": q["index"], "min": _num(m.get("min", 0.0)),
+                                    "max": _num(m.get("max", 1.0))})
+            mid = str(mp.get("mappingId") or "")
+            if not mid:
+                raise RuntimeError(f"knob {idx + 1} ({m.get('name')}) was not connected")
+            made["maps"].append((idx, mid))
+            entry.update(mapped=True, mapping_id=mid, plugin_index=p_idx, parameter_index=q["index"])
+        for i, m in enumerate(macros):
+            call("macro_set", {"track_id": track_id, "macro_index": int(m.get("index", i)),
+                               "value": _macro_position(m), "name": str(m.get("name") or f"Macro {i + 1}")[:40]})
 
-    for m in (plan.get("macros") or [])[:8]:
-        tdev = str(m.get("target_device") or "").lower()
-        tpar = str(m.get("target_param") or "").lower()
-        p_idx = device_index_by_name.get(tdev)
-        q = (device_param_maps.get(tdev) or {}).get(tpar)
-        entry = {"index": int(m.get("index", len(mapped_macros))), "name": m.get("name"), "mapped": False}
-        if p_idx is not None and q is not None:
-            try:
-                _engine_call(engine, "macro_map", {
-                    "track_id": track_id,
-                    "macroIndex": entry["index"],
-                    "label": str(m.get("name") or f"Macro {entry['index'] + 1}"),
-                    "pluginIndex": p_idx,
-                    "parameterIndex": int(q["index"]),
-                    "min": float(m.get("min", 0.0)),
-                    "max": float(m.get("max", 1.0)),
-                })
-                entry["mapped"] = True
-            except Exception:
-                pass
-        mapped_macros.append(entry)
+        # 5. read it back with the engine's own calls: every knob must list its target
+        listed = {int(x.get("index")): x for x in (call("macro_list", {"track_id": track_id}).get("macros") or [])
+                  if isinstance(x, dict) and isinstance(x.get("index"), int)}
+        for e in report["mapped_macros"]:
+            tg = (listed.get(e["index"]) or {}).get("targets") or []
+            if not any(isinstance(t, dict) and t.get("mappingId") == e.get("mapping_id") for t in tg):
+                e["mapped"] = False
+                raise RuntimeError(f"knob {e['index'] + 1} ({e['name']}) does not show its target when read back")
+    except BuildFailed:
+        raise
+    except Exception as e:
+        raise fail(str(e)) from e
 
-    # 5. Optional arm track for immediate MIDI play
-    if created_track:
-        try:
-            _engine_call(engine, "track_set_rec_enable", {"id": track_id, "enabled": True})
-        except Exception:
-            pass
-
+    saved_chain = _save_plan_to_library(plan) if save_to_library else None
     return {
         "ok": True,
+        "built": True,
         "applied_to_engine": True,
+        "summary": _summary(report),
         "track_id": track_id,
-        "created_track": created_track,
-        "rack_id": rack_id,
+        "created_track": made["track"] is not None,
+        "rack_id": made["rack"],
         "plan": plan,
         "saved_chain": saved_chain,
-        "added_devices": added_devices,
-        "mapped_macros": mapped_macros,
+        "added_devices": report["added_devices"],
+        "mapped_macros": report["mapped_macros"],
+        "skipped_params": report["skipped_params"],
     }
+
+
+def _undo_build(engine: Any, made: dict[str, Any], track_id: str) -> list[dict[str, Any]]:
+    """Remove what a failed build made: its new track, or (on the user's own track) its knob mappings, rack and
+    plug-ins, newest first. -> one {"what", "ok"} per step."""
+    deadline = time.monotonic() + ROLLBACK_SEC
+    steps: list[dict[str, Any]] = []
+
+    def step(what: str, tool: str, args: dict[str, Any]) -> None:
+        try:
+            _engine_call(engine, tool, args, deadline=deadline)
+            steps.append({"what": what, "ok": True})
+        except Exception as e:
+            steps.append({"what": what, "ok": False, "error": str(e)})
+
+    if made.get("track"):
+        step("the new track", "track_remove", {"track_id": made["track"], "confirm": True})
+        return steps
+    for idx, mid in reversed(made.get("maps") or []):
+        step(f"knob {idx + 1}'s mapping", "macro_unmap", {"track_id": track_id, "macro_index": idx, "mapping_id": mid})
+    if made.get("rack"):
+        step("the rack", "rack_delete", {"rack_id": made["rack"], "keep_plugins": True, "confirm": True})
+    for p_idx in sorted(made.get("plugins") or [], reverse=True):
+        step(f"plug-in {p_idx + 1}", "plugin_remove", {"id": track_id, "pluginIndex": p_idx})
+    return steps
 
 
 # ---------------------------------------------------------------- REST Routes
 ROOT = "/api/daw/custom-device"
+
+
+def _installed_names(engine: Any) -> list[str]:
+    if engine is None or not engine.connected():
+        return []
+    try:
+        av = _engine_call(engine, "plugin_list_available", {})
+    except Exception:
+        return []
+    plist = av.get("plugins") if isinstance(av.get("plugins"), list) else []
+    return [str(p.get("name") or "") for p in plist if isinstance(p, dict) and p.get("name")]
 
 
 def handle(method: str, path: str, body: Any = None, *, engine: Any = None) -> tuple[int, dict[str, Any]] | None:
@@ -1057,25 +1213,18 @@ def handle(method: str, path: str, body: Any = None, *, engine: Any = None) -> t
         if m == "GET" and path == ROOT + "/archetypes":
             return 200, {"ok": True, "archetypes": list_archetypes(b.get("kind"))}
         if path == ROOT + "/store-recommend":
+            # the platform is this computer's, never one the page or the Assistant names
             res = AIR.recommend_for_intent(
                 str(b.get("prompt") or ""),
                 feature=str(b.get("feature") or "custom_instrument"),
                 installed_names=b.get("installed_plugins"),
-                platform=b.get("platform"),
                 min_rating=float(b.get("min_rating") or AIR.DEFAULT_MIN_RATING),
                 min_popularity=int(b.get("min_popularity") or AIR.DEFAULT_MIN_POPULARITY),
                 limit=int(b.get("limit") or 3),
             )
             return 200, res
         if m == "POST" and path == ROOT + "/plan":
-            installed = list(b.get("installed_plugins") or [])
-            if not installed and engine is not None and engine.connected():
-                try:
-                    av = _engine_call(engine, "plugin_list_available") or {}
-                    plist = av.get("plugins") if isinstance(av, dict) else (av or [])
-                    installed = [str(p.get("name") or "") for p in plist if isinstance(p, dict) and p.get("name")]
-                except Exception:
-                    pass
+            installed = list(b.get("installed_plugins") or []) or _installed_names(engine)
             res = plan_custom_device(
                 str(b.get("prompt") or ""),
                 kind=str(b.get("kind") or "auto"),
@@ -1086,7 +1235,6 @@ def handle(method: str, path: str, body: Any = None, *, engine: Any = None) -> t
                 quality_priority=str(b.get("quality_priority") or "quality"),
                 bpm=float(b.get("bpm") or 128.0),
                 key=str(b.get("key") or "C minor"),
-                platform=b.get("platform"),
             )
             return 200, res
         if m == "POST" and path == ROOT + "/build":
@@ -1096,6 +1244,8 @@ def handle(method: str, path: str, body: Any = None, *, engine: Any = None) -> t
                 save_to_library=bool(b.get("save_to_library", True)),
             )
             return 200, res
+    except BuildFailed as e:
+        return 422, dict({"ok": False, "built": False, "error": str(e)}, **e.report)
     except ValueError as e:
         return 400, {"ok": False, "error": str(e)}
     except Exception as e:

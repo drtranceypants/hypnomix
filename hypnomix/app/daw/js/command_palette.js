@@ -132,14 +132,8 @@
     add('act:addMidi', 'Track', 'Insert MIDI Track', 'Add a new MIDI instrument track', '⇧⌘T', 'new track midi synth', () => {
       if (typeof HX.addTrack === 'function') HX.addTrack('midi');
     });
-    add('act:customDevice', 'AI', 'Create Custom MIDI Instrument / FX Device…', 'Design a custom synth, dubstep bass, or FX rack with 8 macros, free Store upgrades & MIDI controller auto-map', '', 'custom instrument synth dubstep bass ai device plugin builder', () => {
+    add('act:customDevice', 'AI', 'Create Custom MIDI Instrument / FX Device…', 'Design a custom synth, dubstep bass, or FX rack with 8 macros and optional free HypnoMix Store upgrades', '', 'custom instrument synth dubstep bass ai device plugin builder', () => {
       if (HX.customDeviceBuilder && HX.customDeviceBuilder.open) HX.customDeviceBuilder.open({ kind: 'instrument_rack' });
-    });
-    add('act:autoMapController', 'MIDI', 'Auto-Map MIDI Controller (Verified Profiles & Quick Learn)', 'Auto-bind Push 2/3 or verified USB MIDI controllers to 8 Instrument Macros & DJ Mode knobs', '', 'midi controller auto map push akai arturia novation korg dj knobs quick learn', () => {
-      if (HX.controllerProfiles && HX.controllerProfiles.autoMapController) {
-        const res = HX.controllerProfiles.autoMapController({ mapMacros: true, mapDj: true });
-        if (HX.toast) HX.toast('Auto-mapped ' + res.profileName + ' (' + res.macroBindings + ' macros, ' + res.djBindings + ' DJ knobs)', 3200);
-      }
     });
     add('act:addReturn', 'Track', 'Insert Return / Bus Track', 'Add a new aux return bus', '⌥⌘T', 'new return aux bus', () => {
       if (typeof HX.addTrack === 'function') HX.addTrack('bus');

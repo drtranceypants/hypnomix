@@ -5,8 +5,10 @@
  *   2. Prioritize Sonic Quality (with live rating-gated >=4.6★ free Store upgrade offers that can be
  *      installed in 1 click OR declined for immediate offline built-in building)
  *   3. Review & edit the 8 Macro Knobs that wrap the custom device
- *   4. Auto-map verified MIDI hardware controllers (plus 10-second Quick Learn for any unlisted gear)
- *   5. Build onto a track, save to the library, audition a 2-bar riff, and refine with AI
+ *   4. Build it on HypnoDAW's engine (an instrument on a new MIDI track, an effect on the selected track), audition a
+ *      2-bar riff, and refine with AI. "Built" is shown only when the engine says every device loaded and all 8 knobs
+ *      are connected; a failed build shows the engine's plain reason and leaves nothing behind (the server removes it).
+ *   Controller auto-mapping is NOT in this release: it never reached the engine's macros (review 2026-12-21, B3).
  *
  * Zero network calls at app start: only queries local /api/daw/custom-device/* when opened.
  * Strict CSP safe: DOM created solely via HX.h / createElement / createElementNS.
@@ -93,11 +95,6 @@
     builtResult: null,
     statusText: '',
     statusKind: '',
-    selectedControllerId: '',
-    mapMacros: true,
-    mapDj: true,
-    quickLearning: false,
-    quickLearnProgress: '',
   };
 
   let backdrop = null;
@@ -111,7 +108,10 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Hypnomix': tok },
       body: JSON.stringify(body || {}),
-    }).then((r) => r.json().then((j) => { if (!r.ok) throw new Error((j && j.error) || 'Request failed'); return j; }));
+    }).then((r) => r.json().then((j) => {
+      if (!r.ok) { const e = new Error((j && j.error) || 'Request failed'); e.status = r.status; e.body = j; throw e; }
+      return j;
+    }));
   }
 
   function sessionTempo() {
@@ -128,37 +128,21 @@
     return list.map((p) => p && p.name).filter(Boolean);
   }
 
-  function detectedControllers() {
-    return (HX.controllerProfiles && typeof HX.controllerProfiles.detectConnected === 'function')
-      ? HX.controllerProfiles.detectConnected()
-      : [];
-  }
-
-  function allControllerProfiles() {
-    return (HX.controllerProfiles && typeof HX.controllerProfiles.listProfiles === 'function')
-      ? HX.controllerProfiles.listProfiles()
-      : [];
-  }
-
+  /* shown only when HypnoMix did not answer: a preview that can never be built (runBuild refuses it) */
   function buildFallbackPlan() {
     const chip = QUICK_CHIPS.find((c) => c.id === st.archetypeId) || QUICK_CHIPS[0];
     return {
       ok: true,
+      fallback: true,
       name: chip ? chip.label : 'Custom Synth Instrument',
       kind: st.kind,
       archetype_id: st.archetypeId || 'dubstep_growl',
-      description: 'Custom 8-macro rack built with HypnoDAW built-in tools.',
+      description: 'Preview only: HypnoMix did not answer, so nothing can be built yet.',
       devices: st.kind === 'fx_rack'
-        ? [{ name: 'HypnoMix Dubstep', role: 'fx' }, { name: 'ACE EQ', role: 'fx' }]
-        : [{ name: 'HypnoBass', role: 'instrument' }, { name: 'HypnoMix Dubstep', role: 'fx' }, { name: 'ACE EQ', role: 'fx' }],
+        ? [{ name: 'Hypnomix Filter', role: 'fx' }, { name: 'Hypnomix Drive', role: 'fx' }, { name: 'ACE EQ', role: 'fx' }]
+        : [{ name: 'HypnoMix Synth', role: 'instrument' }, { name: 'Hypnomix Filter', role: 'fx' }, { name: 'ACE EQ', role: 'fx' }],
       macros: FALLBACK_MACROS.map((m) => Object.assign({}, m)),
-      dj_mode_rack: /dubstep|wobble|growl|reese/i.test(st.prompt) ? 'dubstep' : 'entrancer',
-      audition_notes: [
-        { pitch: 36, beat: 0, duration: 1.5, velocity: 115 },
-        { pitch: 39, beat: 2, duration: 1.0, velocity: 110 },
-        { pitch: 36, beat: 4, duration: 1.5, velocity: 118 },
-        { pitch: 41, beat: 6, duration: 1.5, velocity: 112 },
-      ],
+      audition_notes: [],
       store_upgrade: { prompt_user: false, offers: [], already_installed: [] },
     };
   }
@@ -172,34 +156,31 @@
     st.statusKind = '';
     render();
     try {
-      const conn = detectedControllers().map((c) => ({
-        id: c.profile && c.profile.id,
-        name: c.portName,
-        hasMpe: !!(c.profile && c.profile.hasMpe),
-      }));
       const res = await apiPost('/api/daw/custom-device/plan', {
         prompt: st.prompt,
         kind: st.kind,
         archetype_id: st.archetypeId || null,
         installed_plugins: installedPluginNames(),
-        connected_controllers: conn,
         quality_priority: st.qualityPriority,
         bpm: sessionTempo(),
         key: sessionKey(),
       });
       if (res && res.ok) {
         st.plan = res;
-        st.statusText = res.upgraded_with_installed
-          ? ('Using installed high-rated engine: ' + res.upgraded_with_installed)
-          : 'Ready to build — review macros & hardware auto-map below.';
+        const alts = Array.isArray(res.installed_instrument_options) ? res.installed_instrument_options : [];
+        st.statusText = 'Ready to build: check the 8 knobs below.' + (alts.length
+          ? (' You also have ' + alts.slice(0, 2).join(' and ') + '; this build uses HypnoMix Synth so all 8 knobs work.')
+          : '');
         st.statusKind = 'ok';
       } else {
         st.plan = buildFallbackPlan();
-        st.statusText = 'Using built-in template (offline preview).';
+        st.statusText = 'HypnoMix did not answer, so this is only a preview. Click Design Patch to try again.';
+        st.statusKind = 'err';
       }
     } catch (_) {
       st.plan = buildFallbackPlan();
-      st.statusText = 'Using built-in template (offline mode).';
+      st.statusText = 'HypnoMix did not answer, so this is only a preview. Click Design Patch to try again.';
+      st.statusKind = 'err';
     }
     st.planning = false;
     render();
@@ -208,12 +189,12 @@
   async function installStoreOffer(offer) {
     if (!offer || !offer.id || st.installingStoreId || offer.installable === false) return;
     st.installingStoreId = offer.id;
-    st.statusText = 'Installing ' + offer.name + ' from HypnoDAW Store…';
+    st.statusText = 'Installing ' + offer.name + ' from the HypnoMix Store…';
     st.statusKind = '';
     render();
     try {
       await apiPost('/api/store/install', { id: offer.id });
-      st.statusText = offer.name + ' install started in Store — refreshing plan when ready (or click Build Now).';
+      st.statusText = offer.name + ' install started in the HypnoMix Store — refreshing plan when ready (or click Build Now).';
       st.statusKind = 'ok';
       if (HX.toast) HX.toast('Started Store install for ' + offer.name, 3200);
     } catch (e) {
@@ -224,33 +205,36 @@
     render();
   }
 
-  function applyHardwareAutoMap(planObj, trackId) {
-    if (!HX.controllerProfiles || typeof HX.controllerProfiles.autoMapController !== 'function') return null;
-    if (!st.mapMacros && !st.mapDj) return null;
-    const conn = detectedControllers();
-    const matched = conn.find((c) => c && c.profile);
-    const chosenId = st.selectedControllerId || (matched ? matched.profile.id : '');
-    if (!chosenId) return null;
-    return HX.controllerProfiles.autoMapController({
-      profileId: chosenId,
-      trackId: trackId || 'focused',
-      macros: (planObj && planObj.macros) || FALLBACK_MACROS,
-      mapMacros: st.mapMacros,
-      mapDj: st.mapDj,
-      djRack: (planObj && planObj.dj_mode_rack) || 'entrancer',
-      takeover: 'pickup',
-    });
+  /* the engine id of the selected track, or '' (an effect is only ever built on a track the user picked) */
+  function selectedTrackId() {
+    const id = HX.S && HX.S.ui && HX.S.ui.trackId;
+    if (id == null || id === '') return '';
+    const t = typeof HX.track === 'function' ? HX.track(id) : null;
+    if (t && t.real === false) return '';
+    return String(id);
   }
 
   async function runBuild() {
     if (st.building) return;
-    const plan = st.plan || buildFallbackPlan();
+    const plan = st.plan;
+    if (!plan || plan.fallback) {
+      st.statusText = 'Nothing to build yet: HypnoMix did not answer. Click Design Patch to try again.';
+      st.statusKind = 'err';
+      render();
+      return;
+    }
+    const trackId = st.kind === 'fx_rack' ? selectedTrackId() : '';
+    if (st.kind === 'fx_rack' && !trackId) {
+      st.statusText = 'Pick the track for this effect first (click its name), then build it again.';
+      st.statusKind = 'err';
+      render();
+      return;
+    }
     st.building = true;
-    st.statusText = 'Building custom 8-macro device & saving to Library…';
+    st.statusText = 'Building "' + plan.name + '" on HypnoDAW’s engine…';
     st.statusKind = '';
     render();
     try {
-      const trackId = (st.kind === 'fx_rack' && HX.S && HX.S.ui && HX.S.ui.trackId) ? String(HX.S.ui.trackId) : '';
       const res = await apiPost('/api/daw/custom-device/build', {
         plan: plan,
         name: plan.name,
@@ -258,18 +242,20 @@
         track_id: trackId,
         save_to_library: true,
       });
-      const hw = applyHardwareAutoMap(plan, res && res.track_id);
-      st.builtResult = Object.assign({}, res || { ok: true, plan: plan }, { hardwareAutoMap: hw });
-      st.statusText = (res && res.applied_to_engine)
-        ? ('Built "' + plan.name + '" on track & saved to Library' + (hw ? (' · Mapped to ' + hw.profileName) : '') + '.')
-        : ('Saved "' + plan.name + '" to Library' + (hw ? (' · Mapped to ' + hw.profileName) : '') + ' — click Audition to hear it.');
-      st.statusKind = 'ok';
-      if (HX.toast) HX.toast('Custom device "' + plan.name + '" ready!', 3200);
-    } catch (_) {
-      const hw = applyHardwareAutoMap(plan, 'focused');
-      st.builtResult = { ok: true, applied_to_engine: false, plan: plan, hardwareAutoMap: hw };
-      st.statusText = 'Prepared "' + plan.name + '" locally' + (hw ? (' · Mapped to ' + hw.profileName) : '') + '.';
-      st.statusKind = 'ok';
+      st.builtResult = res || null;
+      if (res && res.built) {
+        st.statusText = 'Built "' + plan.name + '": ' + res.summary + '. Saved to your Library.';
+        st.statusKind = 'ok';
+        if (HX.toast) HX.toast('Built "' + plan.name + '"', 3200);
+        if (typeof HX.loadFromEngine === 'function') { try { await HX.loadFromEngine(); } catch (_) {} }
+      } else {
+        st.statusText = (res && res.offline_note) || ('Saved "' + plan.name + '" to your Library. It is not on a track.');
+        st.statusKind = 'err';
+      }
+    } catch (e) {
+      st.builtResult = null;
+      st.statusText = (e && e.body && e.body.error) || ('Not built: ' + ((e && e.message) || e) + '. Nothing was saved.');
+      st.statusKind = 'err';
     }
     st.building = false;
     render();
@@ -317,43 +303,6 @@
     }
   }
 
-  function toggleQuickLearn() {
-    if (!HX.controllerProfiles) return;
-    if (st.quickLearning) {
-      HX.controllerProfiles.stopQuickLearn();
-      st.quickLearning = false;
-      st.quickLearnProgress = '';
-      render();
-      return;
-    }
-    const conn = detectedControllers();
-    const portName = (conn[0] && conn[0].portName) || 'My MIDI Controller';
-    st.quickLearning = true;
-    st.quickLearnProgress = 'Turn knobs 1 → 8 in order on ' + portName + ' (0 / 8 captured)…';
-    render();
-    HX.controllerProfiles.startQuickLearn(portName, {
-      count: 8,
-      macros: (st.plan && st.plan.macros) || FALLBACK_MACROS,
-      mapMacros: st.mapMacros,
-      mapDj: st.mapDj,
-      djRack: (st.plan && st.plan.dj_mode_rack) || 'entrancer',
-      onProgress: (n, total, cc) => {
-        st.quickLearnProgress = 'Captured Knob ' + n + '/' + total + ' (CC ' + cc + ') — turn next knob…';
-        render();
-      },
-      onDone: (res) => {
-        st.quickLearning = false;
-        st.quickLearnProgress = '';
-        if (res && res.profile) {
-          st.selectedControllerId = res.profile.id;
-          st.statusText = 'Learned & mapped ' + res.profile.name + '!';
-          st.statusKind = 'ok';
-        }
-        render();
-      },
-    });
-  }
-
   function licenceSummary(o) {
     const parts = [];
     if (o.paid) parts.push('Paid');
@@ -378,12 +327,6 @@
     backdrop.innerHTML = '';
 
     const plan = st.plan || buildFallbackPlan();
-    const conn = detectedControllers();
-    const profiles = allControllerProfiles();
-    if (!st.selectedControllerId) {
-      const matched = conn.find((c) => c && c.profile);
-      if (matched) st.selectedControllerId = matched.profile.id;
-    }
 
     const storeUp = plan.store_upgrade || {};
     const offers = Array.isArray(storeUp.offers) ? storeUp.offers.filter((o) => o && !o.paid && o.installable !== false) : [];
@@ -440,13 +383,13 @@
             el('button.cdb-seg-btn' + (st.qualityPriority === 'quality' ? '.active' : ''), {
               type: 'button',
               id: 'cdbPriorityQuality',
-              title: 'Prioritize best sonic quality & offer top-rated free Store upgrades',
+              title: 'Best sound: may suggest a top-rated free plug-in from the HypnoMix Store',
               onclick: () => { st.qualityPriority = 'quality'; st.storeDeclined = false; refreshPlan(); },
             }, 'Studio Quality'),
             el('button.cdb-seg-btn' + (st.qualityPriority === 'fast' ? '.active' : ''), {
               type: 'button',
               id: 'cdbPriorityFast',
-              title: 'Skip Store downloads and build immediately offline with built-in tools',
+              title: 'Build right away with the plug-ins HypnoDAW already has',
               onclick: () => { st.qualityPriority = 'fast'; refreshPlan(); },
             }, 'Fast (Built-in Only)'))),
 
@@ -489,13 +432,13 @@
               onclick: () => { st.storeDeclined = true; render(); },
             }, 'Skip Download (Use Built-in)')),
           el('p.cdb-sub', null,
-            'These highly rated free tools from the HypnoDAW Store elevate sound quality for this request. Install for best quality, or skip to build immediately offline.'),
+            'These highly rated free tools from the HypnoMix Store elevate sound quality for this request. Install for best quality, or skip to build immediately offline.'),
           el('div.cdb-store-offers-grid', null,
             ...offers.slice(0, 2).map((o) => el('div.cdb-store-offer', null,
               el('div.cdb-store-meta', null,
                 el('div', null,
                   el('span.cdb-store-name', null, o.name),
-                  el('span.cdb-store-rating', null, '★ ' + Number(o.rating || 4.8).toFixed(1))),
+                  Number(o.rating) > 0 ? el('span.cdb-store-rating', null, '★ ' + Number(o.rating).toFixed(1)) : null),
                 el('p.cdb-sub', null, licenceSummary(o))),
               el('button.cdb-btn.primary', {
                 type: 'button',
@@ -521,72 +464,28 @@
                 oninput: (e) => { m.name = e.target.value; },
               }))))),
 
-        /* Hardware Controller Auto-Map Card (Verified profiles + 10s Quick Learn) */
-        el('div.cdb-card', { id: 'cdbHardwareCard' },
-          el('div.cdb-card-title', null,
-            el('span', null, conn.length
-              ? ('MIDI Hardware Detected (' + conn.map((c) => c.portName).join(', ') + ')')
-              : 'MIDI Controller Auto-Mapping (Verified Profiles & Quick Learn)'),
-            el('button.cdb-btn', {
-              type: 'button',
-              id: 'cdbBtnQuickLearn',
-              onclick: toggleQuickLearn,
-            }, st.quickLearning ? 'Cancel Quick Learn' : '10s Quick Learn')),
-          st.quickLearnProgress ? el('p.cdb-status.ok', null, st.quickLearnProgress) : null,
-          el('div.cdb-hw-row', null,
-            el('select.cdb-select', {
-              id: 'cdbControllerSelect',
-              'aria-label': 'Select MIDI Controller Profile',
-              onchange: (e) => { st.selectedControllerId = e.target.value; render(); },
-            },
-              el('option', { value: '', selected: !st.selectedControllerId }, 'No controller auto-map'),
-              ...profiles.map((p) => el('option', {
-                value: p.id,
-                selected: st.selectedControllerId === p.id,
-              }, p.name + ' (' + p.vendor + ')'))),
-            el('label.cdb-check', null,
-              el('input', {
-                type: 'checkbox',
-                id: 'cdbChkMapMacros',
-                checked: st.mapMacros,
-                onchange: (e) => { st.mapMacros = !!e.target.checked; },
-              }),
-              'Auto-map 8 Synth Macros'),
-            el('label.cdb-check', null,
-              el('input', {
-                type: 'checkbox',
-                id: 'cdbChkMapDj',
-                checked: st.mapDj,
-                onchange: (e) => { st.mapDj = !!e.target.checked; },
-              }),
-              'Auto-map DJ / Dubstep Knobs'))),
       ),
 
       /* Footer */
       el('div.cdb-foot', null,
         el('span.cdb-status' + (st.statusKind ? ('.' + st.statusKind) : ''), { id: 'cdbStatusText' }, st.statusText),
         el('div.cdb-foot-acts', null,
-          st.builtResult ? el('button.cdb-btn', {
+          st.plan && !st.plan.fallback ? el('button.cdb-btn', {
             type: 'button',
             id: 'cdbBtnAudition',
             onclick: auditionRiff,
           }, '▶ Audition 2-Bar Riff') : null,
-          st.builtResult ? el('button.cdb-btn.ai', {
+          st.builtResult && st.builtResult.built ? el('button.cdb-btn.ai', {
             type: 'button',
             id: 'cdbBtnTweakAi',
             onclick: askAiToTweak,
           }, 'Ask AI to Tweak') : null,
-          st.builtResult && typeof HX.setView === 'function' ? el('button.cdb-btn', {
-            type: 'button',
-            id: 'cdbBtnOpenDj',
-            onclick: () => { close(); HX.setView('dj'); },
-          }, 'Open DJ Mode') : null,
           el('button.cdb-btn.primary', {
             type: 'button',
             id: 'cdbBtnBuild',
             disabled: st.building || st.planning,
             onclick: runBuild,
-          }, st.building ? 'Building…' : (st.builtResult ? 'Rebuild Device' : 'Build Custom Device'))))
+          }, st.building ? 'Building…' : (st.builtResult && st.builtResult.built ? 'Build Another Copy' : 'Build Custom Device'))))
     );
 
     backdrop.appendChild(dialog);
@@ -621,10 +520,6 @@
   function close() {
     if (!st.open) return;
     st.open = false;
-    if (HX.controllerProfiles && typeof HX.controllerProfiles.stopQuickLearn === 'function') {
-      HX.controllerProfiles.stopQuickLearn();
-    }
-    st.quickLearning = false;
     if (onKey) {
       document.removeEventListener('keydown', onKey);
       onKey = null;

@@ -695,7 +695,6 @@ def execute(
             str(p.get("prompt") or ""),
             feature=str(p.get("feature") or "custom_instrument"),
             installed_names=installed,
-            platform=p.get("platform"),
             min_rating=float(p.get("min_rating") or AIR.DEFAULT_MIN_RATING),
             min_popularity=int(p.get("min_popularity") or AIR.DEFAULT_MIN_POPULARITY),
             want_mpe=bool(p.get("want_mpe", False)),
@@ -723,15 +722,17 @@ def execute(
             quality_priority=str(p.get("quality_priority") or "quality"),
             bpm=float(p.get("bpm") or 128.0),
             key=str(p.get("key") or "C minor"),
-            platform=p.get("platform"),
         )
 
     if act == "custom_device_build":
         from hypnomix.app import daw_custom_device as DCD
-        return DCD.build_custom_device(
-            p,
-            engine=engine,
-            save_to_library=bool(p.get("save_to_library", True)),
-        )
+        try:
+            return DCD.build_custom_device(
+                p,
+                engine=engine,
+                save_to_library=bool(p.get("save_to_library", True)),
+            )
+        except DCD.BuildFailed as e:          # nothing was kept on the engine: say so plainly, never "built"
+            return dict({"ok": False, "built": False, "error": str(e)}, **e.report)
 
     raise ValueError(f"unhandled action: {act}")

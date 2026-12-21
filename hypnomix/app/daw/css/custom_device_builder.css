@@ -336,32 +336,6 @@
   font-size: 11px;
 }
 
-.cdb-hw-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 9px;
-}
-
-.cdb-select {
-  padding: 5px 9px;
-  border-radius: 7px;
-  border: 1px solid var(--line2, #374357);
-  background: var(--bg0, #0f1217);
-  color: var(--tx0, #f2f5fa);
-  font-size: 12px;
-  max-width: 100%;
-}
-
-.cdb-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--tx0, #f2f5fa);
-  cursor: pointer;
-}
-
 .cdb-foot {
   display: flex;
   flex-wrap: wrap;

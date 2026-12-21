@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,79 +16,149 @@ from hypnomix.app import daw_custom_device as DCD
 from hypnomix.store import ai_registry as AIR
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILES_JS = ROOT / "hypnomix" / "app" / "daw" / "js" / "controller_profiles.js"
+
+
+_SHAPE = {t["name"]: t for t in json.loads((ROOT / "tests" / "data" / "engine_tools_shape.json").read_text(encoding="utf-8"))["tools"]}
+_BUILTIN = json.loads((ROOT / "tests" / "data" / "engine_builtin_plugins.json").read_text(encoding="utf-8"))
 
 
 class _FakeEngine:
-    def __init__(self, connected: bool = True) -> None:
+    """Answers like the real HypnoDAW engine. Arguments are checked against the engine's recorded tool schema
+    (tests/data/engine_tools_shape.json): an unknown or missing argument is refused, as the engine refuses it, and
+    daw.Engine.call turns that into a RuntimeError. Plug-ins and their parameters are the ones a real engine lists
+    (tests/data/engine_builtin_plugins.json). `hooks[tool](args)` may raise or return a reply of its own."""
+
+    def __init__(self, connected: bool = True, plugins: list[dict[str, Any]] | None = None) -> None:
         self._connected = connected
         self.calls: list[tuple[str, dict[str, Any]]] = []
-        self._next_idx = 0
+        self.hooks: dict[str, Any] = {}
+        self.catalog = list(_BUILTIN["plugins"] if plugins is None else plugins)
+        self.tracks: dict[str, dict[str, Any]] = {"23": {"name": "Master", "type": "bus", "plugins": []}}
+        self.racks: dict[str, str] = {}
+        self.macros: dict[str, dict[int, list[dict[str, Any]]]] = {}
+        self._n = 100
 
     def connected(self) -> bool:
         return self._connected
 
     def tools(self) -> list[dict[str, Any]]:
-        return [{"name": "plugin_list_available", "description": "list plugins"}]
+        return [{"name": n} for n in _SHAPE]
 
-    def call(self, method: str, payload: dict[str, Any], timeout: float = 20.0) -> dict[str, Any]:
+    def add_track(self, name: str, plugins: tuple[str, ...] = ()) -> str:
+        self._n += 1
+        tid = str(self._n)
+        self.tracks[tid] = {"name": name, "type": "audio", "plugins": list(plugins)}
+        return tid
+
+    def _track(self, tid: Any) -> dict[str, Any]:
+        t = self.tracks.get(str(tid))
+        if t is None:
+            raise RuntimeError("Track not found")
+        return t
+
+    def _plugin(self, key: str, field: str = "uniqueId") -> dict[str, Any]:
+        for p in self.catalog:
+            if p[field] == key:
+                return p
+        raise RuntimeError(f"Plugin not found: {key}")
+
+    def _params(self, tid: str, idx: Any) -> list[dict[str, Any]]:
+        pl = self._track(tid)["plugins"]
+        if not isinstance(idx, int) or not 0 <= idx < len(pl):
+            raise RuntimeError("Invalid plugin index")
+        return _BUILTIN["parameters"].get(pl[idx], [])
+
+    def call(self, method: str, payload: dict[str, Any], timeout: float = 20.0) -> Any:
         assert method == "tools/call"
         name = payload["name"]
         args = dict(payload.get("arguments") or {})
         self.calls.append((name, args))
+        spec = _SHAPE.get(name)
+        if spec is None:
+            raise RuntimeError(f"Unknown tool: {name}")
+        unknown = sorted(set(args) - set(spec["properties"]))
+        missing = sorted(set(spec["required"]) - set(args))
+        if unknown:
+            raise RuntimeError(f"Unknown argument: {unknown[0]}")
+        if missing:
+            raise RuntimeError(f"Missing required argument: {missing[0]}")
+        if name in self.hooks:
+            got = self.hooks[name](args)
+            if got is not None:
+                return got
+        return {"structuredContent": self._answer(name, args)}
 
+    def _answer(self, name: str, a: dict[str, Any]) -> dict[str, Any]:
         if name == "plugin_list_available":
-            return {"structuredContent": {"plugins": [
-                {"name": "HypnoBass", "uniqueId": "urn:hypnomix:bass", "type": "clap"},
-                {"name": "HypnoMix Dubstep", "uniqueId": "HypnoMix Dubstep", "type": "lua"},
-                {"name": "ACE EQ", "uniqueId": "urn:ardour:a-eq", "type": "lv2"},
-                {"name": "ACE Delay", "uniqueId": "urn:ardour:a-delay", "type": "lv2"},
-                {"name": "ACE Reverb", "uniqueId": "urn:ardour:a-reverb", "type": "lv2"},
-            ]}}
+            return {"plugins": self.catalog}
+        if name == "tracks_list":
+            return {"tracks": [{"id": k, "name": v["name"]} for k, v in self.tracks.items()]}
+        if name == "track_get_info":
+            t = self._track(a["id"])
+            return {"id": a["id"], "name": t["name"], "plugins": [{"index": i, "name": u} for i, u in enumerate(t["plugins"])]}
         if name == "track_add_midi":
-            return {"structuredContent": {"id": "401", "name": args.get("name", "MIDI 1")}}
-        if name == "instrument_set":
-            self._next_idx = 0
-            return {"structuredContent": {"pluginIndex": 0}}
-        if name in ("plugin_add_by_unique_id", "plugin_add"):
-            self._next_idx += 1
-            return {"structuredContent": {"pluginIndex": self._next_idx}}
+            p = self._plugin(a["instrument"]) if a.get("instrument") else None
+            if p is not None and not p.get("isInstrument"):
+                raise RuntimeError("Plugin is not an instrument")
+            tid = self.add_track(a.get("name") or "MIDI 1", (p["uniqueId"],) if p else ())
+            self.tracks[tid]["type"] = "midi"
+            return {"trackId": tid, "instrument": {"pluginIndex": 0, "uniqueId": p["uniqueId"]} if p else None}
+        if name == "plugin_add_by_unique_id":
+            t = self._track(a["id"])
+            p = self._plugin(a["uniqueId"])
+            if p["type"] != a["type"]:
+                raise RuntimeError("Invalid plugin type")
+            t["plugins"].append(p["uniqueId"])
+            return {"id": a["id"], "pluginIndex": len(t["plugins"]) - 1}
+        if name == "plugin_add_by_plugin_id":
+            t = self._track(a["id"])
+            t["plugins"].append(self._plugin(a["pluginId"], "pluginId")["uniqueId"])
+            return {"id": a["id"], "pluginIndex": len(t["plugins"]) - 1}
         if name == "plugin_get_description":
-            pidx = int(args.get("pluginIndex", 0))
-            if pidx == 0:
-                return {"structuredContent": {"parameters": [
-                    {"index": 0, "label": "Drive", "lower": 0.0, "upper": 1.0, "isInput": True},
-                    {"index": 1, "label": "Sub", "lower": 0.0, "upper": 1.0, "isInput": True},
-                    {"index": 2, "label": "Cutoff", "lower": 0.0, "upper": 1.0, "isInput": True},
-                    {"index": 3, "label": "Resonance", "lower": 0.0, "upper": 1.0, "isInput": True},
-                ]}}
-            if pidx == 1:
-                return {"structuredContent": {"parameters": [
-                    {"index": 0, "label": "Wobble", "lower": 0.0, "upper": 1.0, "isInput": True},
-                    {"index": 1, "label": "Formant", "lower": 0.0, "upper": 1.0, "isInput": True},
-                    {"index": 2, "label": "Vowel", "lower": 0.0, "upper": 1.0, "isInput": True},
-                    {"index": 3, "label": "Grit", "lower": 0.0, "upper": 1.0, "isInput": True},
-                    {"index": 4, "label": "OTT", "lower": 0.0, "upper": 1.0, "isInput": True},
-                    {"index": 5, "label": "Sub Weight", "lower": 0.0, "upper": 1.0, "isInput": True},
-                    {"index": 6, "label": "Comb", "lower": 0.0, "upper": 1.0, "isInput": True},
-                    {"index": 7, "label": "Dub Delay", "lower": 0.0, "upper": 1.0, "isInput": True},
-                    {"index": 8, "label": "Mix", "lower": 0.0, "upper": 1.0, "isInput": True},
-                ]}}
-            return {"structuredContent": {"parameters": [
-                {"index": 0, "label": "High Pass", "lower": 0.0, "upper": 1.0, "isInput": True},
-                {"index": 1, "label": "High Pass Frequency", "lower": 20.0, "upper": 500.0, "isInput": True},
-                {"index": 2, "label": "Gain 1", "lower": -12.0, "upper": 12.0, "isInput": True},
-                {"index": 3, "label": "Gain 3", "lower": -12.0, "upper": 12.0, "isInput": True},
-            ]}}
+            return {"parameters": self._params(a["id"], a["pluginIndex"])}
         if name == "plugin_set_parameter_by_index_value":
-            return {"structuredContent": {"ok": True}}
+            if not 0 <= a["parameterIndex"] < len(self._params(a["id"], a["pluginIndex"])):
+                raise RuntimeError("Invalid parameter index")
+            return {"ok": True}
+        if name == "plugin_remove":
+            self._params(a["id"], a["pluginIndex"])
+            self._track(a["id"])["plugins"].pop(a["pluginIndex"])
+            return {"ok": True}
+        if name == "track_remove":
+            self._track(a["track_id"])
+            del self.tracks[a["track_id"]]
+            self.macros.pop(a["track_id"], None)               # its racks and macros go with it, as on the engine
+            self.racks = {r: t for r, t in self.racks.items() if t != a["track_id"]}
+            return {"removed": True}
         if name == "rack_create":
-            return {"structuredContent": {"rack_id": "rack-401"}}
+            for i in a["plugin_indices"]:
+                self._params(a["track_id"], i)
+            rid = f"r-{a['track_id']}-{len(self.racks) + 1}"
+            self.racks[rid] = a["track_id"]
+            return {"rackId": rid}
+        if name == "rack_delete":
+            self.racks.pop(a["rack_id"])
+            return {"ok": True}
         if name == "macro_map":
-            return {"structuredContent": {"ok": True}}
-        if name == "track_set_rec_enable":
-            return {"structuredContent": {"ok": True}}
-        return {"structuredContent": {"ok": True}}
+            params = self._params(a["track_id"], a["plugin_index"])
+            if not 0 <= a.get("parameter_index", 0) < len(params):
+                raise RuntimeError("Invalid parameter index")
+            bank = self.macros.setdefault(a["track_id"], {})
+            mid = f"m{a['macro_index']}_{len(bank.get(a['macro_index'], [])) + 1}"
+            bank.setdefault(a["macro_index"], []).append({"mappingId": mid})
+            return {"mappingId": mid, "macroIndex": a["macro_index"]}
+        if name == "macro_unmap":
+            bank = self.macros.get(a["track_id"], {})
+            bank[a["macro_index"]] = [t for t in bank.get(a["macro_index"], []) if t["mappingId"] != a["mapping_id"]]
+            return {"ok": True}
+        if name == "macro_list":
+            bank = self.macros.get(a["track_id"], {})
+            return {"macros": [{"index": i, "targets": list(bank.get(i, []))} for i in range(8)]}
+        return {"ok": True}
+
+    def leftovers(self) -> dict[str, Any]:
+        return {"tracks": sorted(self.tracks), "racks": sorted(self.racks),
+                "mapped": sum(len(v) for b in self.macros.values() for v in b.values())}
 
 
 class StoreAiRegistryTests(unittest.TestCase):
@@ -310,12 +379,13 @@ class CustomDeviceBuilderTests(unittest.TestCase):
             res = DCD.build_custom_device({"plan": plan_q}, engine=eng, save_to_library=True)
             self.assertTrue(res["ok"])
             self.assertTrue(res["applied_to_engine"])
-            self.assertEqual(res["track_id"], "401")
+            self.assertTrue(res["built"])
+            self.assertIn(res["track_id"], eng.tracks)
             self.assertTrue(res["created_track"])
-            self.assertEqual(res["rack_id"], "rack-401")
-            self.assertEqual(len(res["added_devices"]), 3)
+            self.assertIn(res["rack_id"], eng.racks)
+            self.assertEqual(len(res["added_devices"]), len(plan_q["devices"]))
             self.assertTrue(all(d["loaded"] for d in res["added_devices"]))
-            self.assertGreaterEqual(sum(1 for m in res["mapped_macros"] if m["mapped"]), 7)
+            self.assertEqual(sum(1 for m in res["mapped_macros"] if m["mapped"]), 8)
 
             # Persisted in daw_chains with kind + macros + audition_notes + export/import round-trip
             saved = res["saved_chain"]
@@ -338,6 +408,8 @@ class CustomDeviceBuilderTests(unittest.TestCase):
             off_res = DCD.build_custom_device({"plan": plan_fast}, engine=None, save_to_library=True)
             self.assertTrue(off_res["ok"])
             self.assertFalse(off_res["applied_to_engine"])
+            self.assertFalse(off_res["built"])
+            self.assertIn("nothing was put on a track", off_res["offline_note"])
             self.assertIsNotNone(off_res["saved_chain"])
 
             # Studio control actions route cleanly
@@ -373,105 +445,202 @@ class CustomDeviceBuilderTests(unittest.TestCase):
         self.assertEqual(clip_res["adjustments"][0]["action"], "trim_output_headroom")
 
 
-class VerifiedControllerProfilesTests(unittest.TestCase):
-    def test_only_verified_profiles_ship_and_automap_wires_distinct_macros_and_quick_learn(self) -> None:
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        script = r"""
-const fs = require('fs');
-const vm = require('vm');
-const listeners = {};
-const bindings = [];
-let takeover = 'none';
-const sandbox = {
-  window: {},
-  globalThis: {},
-  localStorage: {
-    _m: {},
-    getItem(k) { return Object.prototype.hasOwnProperty.call(this._m, k) ? this._m[k] : null; },
-    setItem(k, v) { this._m[k] = String(v); },
-  },
-};
-sandbox.window = sandbox;
-sandbox.globalThis = sandbox;
-sandbox.HX = {
-  on(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); return () => { listeners[ev] = (listeners[ev] || []).filter((x) => x !== fn); }; },
-  emit(ev, data) { (listeners[ev] || []).slice().forEach((fn) => fn(data)); },
-  midiMap: {
-    setTakeoverMode(m) { takeover = m; },
-    getTakeoverMode() { return takeover; },
-    listBindings() { return bindings.slice(); },
-    addBinding(b) { const item = Object.assign({ id: 'b-' + bindings.length }, b); bindings.push(item); return item; },
-    removeBinding(id) { const idx = bindings.findIndex((x) => x.id === id); if (idx >= 0) bindings.splice(idx, 1); },
-    syncMappedBadges() {},
-    getPorts() { return { inputs: [] }; },
-  },
-};
-vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);
-const cp = sandbox.HX.controllerProfiles;
-const ids = cp.PROFILES.map((p) => p.id);
+class CustomDeviceEngineContractTests(unittest.TestCase):
+    """The build against an engine that answers like the real one (see _FakeEngine). Each test failed on d594d2d4."""
 
-// Verify Launch Control XL channel 8 (MIDI Ch 9) and X-Touch Mini channel 10 (MIDI Ch 11)
-const lcxl = cp.PROFILES.find((p) => p.id === 'novation_launch_control');
-const xtm = cp.PROFILES.find((p) => p.id === 'xtouch_mini');
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory(prefix="hypnomix-cdb-")
+        self._env = mock.patch.dict(os.environ, {"HYPNOMIX_APP_HOME": self._td.name,
+                                                 "HYPNOMIX_HOME": os.path.join(self._td.name, "hm")})
+        self._env.start()
 
-// Verify unverified profiles are removed and narrowed regexes do not mis-match mk2/Key25/MiniLab mkII
-const removedIds = ['akai_mpk_full', 'akai_lpd8', 'arturia_beatstep', 'novation_launchkey', 'novation_launchpad', 'korg_keystage', 'pioneer_ddj', 'roland_a_series', 'nektar_impact'];
-const removedPresent = removedIds.filter((id) => ids.includes(id));
+    def tearDown(self) -> None:
+        self._env.stop()
+        self._td.cleanup()
 
-// Verify autoMapController binds distinct macro keys [0,0]..[0,7] and bipolar filter_pos [-1, 1]
-const mapRes = cp.autoMapController({ profileId: 'akai_mpk_mini', mapMacros: true, mapDj: true, djRack: 'entrancer' });
-const macroBinds = bindings.filter((b) => b.targetKind === 'macro');
-const djFilter = bindings.find((b) => b.targetKind === 'dj' && b.param === 'filter_pos');
+    def _user_chains(self) -> list[dict[str, Any]]:
+        return [c for c in FXC.list_chains()["chains"] if not c.get("builtin")]
 
-// Verify Quick Learn receives real midi_map.js 'midi-activity' CC events
-let learned = null;
-cp.startQuickLearn('Boutique Synth Box', { count: 4, onDone: (r) => { learned = r; } });
-[102, 103, 104, 105].forEach((cc) => sandbox.HX.emit('midi-activity', { status: 0xb0, ch: 0, d1: cc, d2: 64, portName: 'Boutique Synth Box' }));
+    def _build(self, eng: _FakeEngine, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        return DCD.handle("POST", "/api/daw/custom-device/build", body, engine=eng)
 
-console.log(JSON.stringify({
-  count: ids.length,
-  removedPresent,
-  lcxlChannel: lcxl && lcxl.channel,
-  xtmChannel: xtm && xtm.channel,
-  xtmFaders: xtm && xtm.faderCCs,
-  matchMpk3: (cp.matchPortName('MPK mini 3') || {}).id || null,
-  matchMpk2: (cp.matchPortName('MPK mini mk2') || {}).id || null,
-  matchMiniLab3: (cp.matchPortName('Minilab3 MIDI') || {}).id || null,
-  matchMiniLab2: (cp.matchPortName('Arturia MiniLab mkII') || {}).id || null,
-  matchApcMini: (cp.matchPortName('APC mini') || {}).id || null,
-  matchApcKey: (cp.matchPortName('APC Key 25') || {}).id || null,
-  macroKeys: macroBinds.map((b) => b.key),
-  djFilterRange: djFilter ? [djFilter.min, djFilter.max] : null,
-  takeover,
-  mapOk: mapRes.ok,
-  learnedCcs: learned && learned.profile ? learned.profile.knobCCs : null,
-}));
-"""
-        proc = subprocess.run(
-            ["node", "-e", script, str(PROFILES_JS)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            timeout=30,
-        )
-        out = json.loads(proc.stdout)
-        self.assertEqual(out["count"], 15, out)
-        self.assertEqual(out["removedPresent"], [], out)
-        self.assertEqual(out["lcxlChannel"], 8, out)
-        self.assertEqual(out["xtmChannel"], 10, out)
-        self.assertEqual(out["xtmFaders"], [], out)
-        self.assertEqual(out["matchMpk3"], "akai_mpk_mini", out)
-        self.assertIsNone(out["matchMpk2"], out)
-        self.assertEqual(out["matchMiniLab3"], "arturia_minilab", out)
-        self.assertIsNone(out["matchMiniLab2"], out)
-        self.assertEqual(out["matchApcMini"], "akai_apc_mini", out)
-        self.assertIsNone(out["matchApcKey"], out)
-        self.assertEqual(out["macroKeys"], [[0, i] for i in range(8)], out)
-        self.assertEqual(out["djFilterRange"], [-1, 1], out)
-        self.assertEqual(out["takeover"], "pickup", out)
-        self.assertEqual(out["learnedCcs"], [102, 103, 104, 105], out)
+    def test_every_archetype_builds_with_the_engines_own_argument_names(self) -> None:
+        # B1: on d594d2d4 instrument_set lacked `instrument`, its fallback lacked `type`, rack_create/macro_map used
+        # camelCase names, macro_map sent `label`: a 500 after a track was already made.
+        for arch in DCD.ARCHETYPES:
+            with self.subTest(arch=arch["id"]):
+                eng = _FakeEngine()
+                body: dict[str, Any] = {"archetype_id": arch["id"], "prompt": arch["name"], "quality_priority": "fast"}
+                if arch["kind"] == "fx_rack":
+                    body["track_id"] = eng.add_track("Lead Vocal", ("urn:ardour:a-comp#stereo",))
+                st, res = self._build(eng, body)
+                self.assertEqual(st, 200, res.get("error"))
+                self.assertTrue(res["built"])
+                self.assertEqual(res["summary"], f"{len(arch['devices'])} of {len(arch['devices'])} devices loaded, "
+                                                 "8 of 8 knobs connected")
+                self.assertEqual(res["skipped_params"], [])
+                used = {n for n, _ in eng.calls}
+                self.assertTrue({"rack_create", "macro_map", "macro_set", "macro_list"} <= used)
+                self.assertNotIn("instrument_set", used)          # a new track gets its instrument from track_add_midi
+
+    def test_failure_halfway_removes_the_new_track_and_saves_nothing(self) -> None:
+        # B2: on d594d2d4 macro_map errors were swallowed, the result said ok and the Library got a copy each try.
+        eng = _FakeEngine()
+
+        def refuse(a: dict[str, Any]) -> None:
+            if a["macro_index"] == 3:
+                raise RuntimeError("Invalid parameter index")
+        eng.hooks["macro_map"] = refuse
+        before = eng.leftovers()
+        for _ in range(3):                                         # retrying never stacks tracks or Library entries
+            st, res = self._build(eng, {"prompt": "acid 303 bass", "quality_priority": "fast"})
+            self.assertEqual(st, 422)
+            self.assertFalse(res["ok"])
+            self.assertFalse(res["built"])
+            self.assertIn("Not built", res["error"])
+            self.assertIn("3 of 8 knobs connected", res["error"])
+            self.assertIn("Nothing was left behind", res["error"])
+            self.assertEqual(eng.leftovers(), before)
+        self.assertEqual(self._user_chains(), [])
+
+    def test_failed_effect_leaves_the_users_own_track_as_it_was(self) -> None:
+        eng = _FakeEngine()
+        vox = eng.add_track("Vox", ("urn:ardour:a-comp#stereo",))
+        eng.hooks["macro_list"] = lambda a: ({"structuredContent": {"macros": []}}
+                                             if not any(n == "macro_set" for n, _ in eng.calls) else
+                                             {"structuredContent": {"macros": [{"index": 0, "targets": []}]}})
+        st, res = self._build(eng, {"prompt": "lush vocal reverb fx rack", "track_id": vox, "quality_priority": "fast"})
+        self.assertEqual(st, 422)
+        self.assertIn("does not show its target when read back", res["error"])
+        self.assertEqual(eng.tracks[vox]["plugins"], ["urn:ardour:a-comp#stereo"])
+        self.assertEqual(eng.leftovers()["racks"], [])
+        self.assertEqual(eng.leftovers()["mapped"], 0)
+        self.assertTrue(all(c["ok"] for c in res["cleanup"]))
+        self.assertEqual(self._user_chains(), [])
+
+    def test_an_effect_needs_a_track_and_never_lands_on_the_first_one(self) -> None:
+        # S1: on d594d2d4 an effect with no track went onto the first non-master track without a word.
+        eng = _FakeEngine()
+        lead = eng.add_track("Lead Vocal")
+        st, res = self._build(eng, {"prompt": "lush vocal reverb fx rack", "quality_priority": "fast"})
+        self.assertEqual(st, 400)
+        self.assertIn("Pick the track for this effect first", res["error"])
+        self.assertEqual(eng.tracks[lead]["plugins"], [])
+
+    def test_an_effect_on_a_track_whose_macros_are_in_use_is_refused_before_anything_changes(self) -> None:
+        eng = _FakeEngine()
+        tid = eng.add_track("Bass", ("urn:ardour:a-eq",))
+        eng.macros[tid] = {0: [{"mappingId": "m0_1"}]}
+        st, res = self._build(eng, {"prompt": "dubstep wobble fx rack", "track_id": tid, "quality_priority": "fast"})
+        self.assertEqual(st, 400)
+        self.assertIn("Macro knobs are already in use", res["error"])
+        self.assertEqual(eng.tracks[tid]["plugins"], ["urn:ardour:a-eq"])
+
+    def test_a_reply_that_is_not_an_object_is_a_plain_error_not_a_500(self) -> None:
+        # S2: on d594d2d4 a list or a string from the engine raised AttributeError -> 500.
+        for tool, reply in (("track_add_midi", ["401"]), ("plugin_list_available", "plugins"),
+                            ("rack_create", {"structuredContent": ["r-1"]})):
+            with self.subTest(tool=tool):
+                eng = _FakeEngine()
+                eng.hooks[tool] = lambda a, reply=reply: reply
+                before = eng.leftovers()
+                st, res = self._build(eng, {"prompt": "classic analog poly synth", "quality_priority": "fast"})
+                self.assertEqual(st, 422, res)
+                self.assertIn("could not read", res["error"])
+                self.assertEqual(eng.leftovers(), before)
+                self.assertEqual(self._user_chains(), [])
+
+    def test_a_device_the_engine_does_not_have_builds_nothing(self) -> None:
+        eng = _FakeEngine(plugins=[p for p in _BUILTIN["plugins"] if p["name"] != "ACE Reverb"])
+        st, res = self._build(eng, {"prompt": "warm chorus pad", "quality_priority": "fast"})
+        self.assertEqual(st, 422)
+        self.assertIn("does not have ACE Reverb", res["error"])
+        self.assertEqual([n for n, _ in eng.calls], ["plugin_list_available"])
+
+    def test_a_stuck_plugin_times_out_in_plain_words_and_is_cleaned_up(self) -> None:
+        # S6: on d594d2d4 each of 40+ calls had its own 20 s limit and there was no overall one.
+        import time as _t
+        eng = _FakeEngine()
+        eng.hooks["plugin_get_description"] = lambda a: _t.sleep(0.15)
+        before = eng.leftovers()
+        with mock.patch.object(DCD, "BUILD_DEADLINE_SEC", 0.4):
+            st, res = self._build(eng, {"prompt": "trance supersaw lead", "quality_priority": "fast"})
+        self.assertEqual(st, 422)
+        self.assertIn("took too long", res["error"])
+        self.assertEqual(eng.leftovers(), before)
+
+    def test_a_plan_without_kind_or_devices_is_a_400(self) -> None:
+        # N2: on d594d2d4 {"plan": {"name": "x"}} raised KeyError 'kind' -> 500.
+        for plan in ({"name": "x"}, {"name": "x", "kind": "fx_rack"}, {"name": "x", "kind": "instrument_rack",
+                                                                       "devices": [{"name": "ACE EQ", "role": "fx"}]}):
+            st, res = self._build(_FakeEngine(), {"plan": plan, "track_id": "101"})
+            self.assertEqual(st, 400, res)
+
+    def test_building_the_same_device_again_updates_its_library_entry(self) -> None:
+        eng = _FakeEngine()
+        for _ in range(2):
+            st, res = self._build(eng, {"prompt": "acid 303 bass", "name": "My Acid", "quality_priority": "fast"})
+            self.assertEqual(st, 200, res.get("error"))
+        self.assertEqual([c["name"] for c in self._user_chains()], ["My Acid"])
+
+    def test_an_installed_synth_is_offered_never_swapped_in(self) -> None:
+        # S4: on d594d2d4 OB-Xd replaced the instrument while 4 of the 8 knobs still pointed at the old one.
+        plan = DCD.plan_custom_device("warm analog poly synth", installed_plugins=["Surge XT", "OB-Xd"])
+        self.assertEqual(plan["devices"][0]["name"], "HypnoMix Synth")
+        self.assertIsNone(plan["upgraded_with_installed"])
+        self.assertTrue(plan["installed_instrument_options"])
+        names = {d["name"] for d in plan["devices"]}
+        self.assertTrue(all(m["target_device"] in names for m in plan["macros"]))
+
+    def test_store_plugins_already_installed_are_recognised(self) -> None:
+        # S5: on d594d2d4 SI.installed() did not exist, so nothing ever counted as installed.
+        sd = Path(os.environ["HYPNOMIX_HOME"]) / "store"
+        sd.mkdir(parents=True)
+        (sd / "manifest.json").write_text(json.dumps({"items": {"surge-xt": {"paths": []}}}), encoding="utf-8")
+        with mock.patch("hypnomix.store.install.root", return_value=None):
+            self.assertIn("surge-xt", AIR._store_installed_ids())
+
+    def test_the_page_cannot_choose_the_platform(self) -> None:
+        # N3: on d594d2d4 the page or the Assistant could say "macos_arm64" on Windows and get install offers.
+        here = AIR._detect_platform(None)
+        other = "windows" if here.startswith("macos") else "macos_arm64"
+        _, mine = DCD.handle("POST", "/api/daw/custom-device/plan", {"prompt": "dubstep growl bass"})
+        _, spoof = DCD.handle("POST", "/api/daw/custom-device/plan", {"prompt": "dubstep growl bass", "platform": other})
+        self.assertEqual(spoof["store_upgrade"]["store_install_supported"], mine["store_upgrade"]["store_install_supported"])
+        self.assertEqual(spoof["store_upgrade"]["prompt_user"], mine["store_upgrade"]["prompt_user"])
+
+    def test_the_assistant_hears_a_failed_build_as_a_failure(self) -> None:
+        eng = _FakeEngine()
+        eng.hooks["rack_create"] = lambda a: (_ for _ in ()).throw(RuntimeError("Invalid plugin index"))
+        res = DAT.execute("custom_device_build", {"prompt": "acid 303 bass", "quality_priority": "fast"}, engine=eng)
+        self.assertFalse(res["ok"])
+        self.assertFalse(res["built"])
+        self.assertIn("Not built", res["error"])
+
+
+class NoControllerAutoMapClaimTests(unittest.TestCase):
+    """B3: controller auto-map never moved an engine parameter, so it is out of
+    this release. Nothing in the app may claim a controller was mapped."""
+
+    JS = ROOT / "hypnomix" / "app" / "daw" / "js"
+
+    def test_controller_auto_map_is_gone_from_the_app(self):
+        self.assertFalse((self.JS / "controller_profiles.js").exists())
+        index = (ROOT / "hypnomix" / "app" / "daw" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("controller_profiles.js", index)
+        for name in ("command_palette.js", "custom_device_builder.js", "browser.js"):
+            text = (self.JS / name).read_text(encoding="utf-8")
+            with self.subTest(file=name):
+                self.assertNotIn("Auto-mapped", text)
+                self.assertNotIn("autoMapController", text)
+                self.assertNotIn("controllerProfiles", text)
+                self.assertNotIn("Quick Learn", text)
+
+    def test_the_wiki_does_not_promise_auto_map(self):
+        wiki = (ROOT / "hypnomix" / "app" / "wiki" / "articles" / "18-daw.html").read_text(encoding="utf-8")
+        for phrase in ("Auto-Mapping", "auto-map", "Quick Learn", "Pick-Up"):
+            with self.subTest(phrase=phrase):
+                self.assertNotIn(phrase, wiki)
 
 
 if __name__ == "__main__":
