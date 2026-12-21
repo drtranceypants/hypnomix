@@ -11,8 +11,9 @@
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
   const MOD = IS_MAC ? '⌘' : 'Ctrl+';
   const ALT_MOD = IS_MAC ? '⌥⌘' : 'Ctrl+Alt+';
-  let root, body, input, pal, tagEl, modeEl, expandBtn, workingPill, voiceBtn, talkCtaBtn, speakBtn, voiceBar, voiceBarText, inputBoxEl, tab = 'chat', palItems = [], palIdx = 0, palOpen = false;
+  let titleBtnEl, root, body, input, pal, tagEl, modeEl, expandBtn, workingPill, voiceBtn, talkCtaBtn, speakBtn, voiceBar, voiceBarText, inputBoxEl, tab = 'chat', palItems = [], palIdx = 0, palOpen = false;
   let soloChatExpanded = false;
+  let soloExpandCtx = '';   /* where it was opened: 'review' (the Review page) or 'short' (a short window on another view) */
   let awaitingReplyPopup = false;
   let lastSpokenRealId = 0;
   let uiActionsBootstrapped = false;
@@ -104,6 +105,8 @@
       type: 'button',
       title: 'Click to expand / collapse Assistant prompts · drag header to float (' + ALT_MOD + 'A toggles)',
       'aria-label': 'Expand or collapse Assistant',
+      'aria-expanded': 'false',
+      'aria-controls': 'asBody',
       'data-info': 'Click to expand Assistant & show AI suggestion prompts (or drag top border up) · drag header to float',
       onclick: () => {
         if (performance && performance.now && performance.now() < suppressTitleClickUntil) return;
@@ -119,11 +122,13 @@
         HX.toggleDock && HX.toggleDock();
       },
     }, svg('M8 1.5l1.6 4.2 4.4.3-3.4 2.8 1.1 4.3L8 10.7l-3.7 2.4 1.1-4.3L2 6l4.4-.3z', true), 'Assistant');
+    titleBtnEl = titleBtn;
     expandBtn = h('button.as-float-btn.as-expand-btn#asExpandBtn', {
       type: 'button',
       title: 'Show or collapse Assistant response drawer',
       'aria-label': 'Expand or collapse Assistant drawer',
       'aria-expanded': 'false',
+      'aria-controls': 'asBody',
       'data-info': 'Expand or collapse the bottom Assistant response drawer',
       onclick: (e) => {
         e.stopPropagation();
@@ -281,7 +286,7 @@
     }, '−');
     const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, workingPill, talkCtaBtn, expandBtn, speakBtn, floatBtn, menuBtn, minBtn);
     root.append(headEl);
-    body = h('div.as-body');
+    body = h('div.as-body#asBody');
     if (body.addEventListener) body.addEventListener('scroll', noteScroll, { passive: true });
     root.append(body);
     pal = h('div.palette', { hidden: true });
@@ -289,7 +294,9 @@
       placeholder: 'Ask, or type a command…',
       spellcheck: 'false',
       'data-info': 'Command palette + chat · ' + MOD + 'K · click mic or ' + (IS_MAC ? '⌥⇧V' : 'Alt+Shift+V') + ' for Voice Mode · ↑↓ choose · ⏎ run · Esc close',
-      onfocus: () => {
+      'aria-label': 'Ask the Assistant, or type a command',
+      /* Tab only moves the cursor here: the drawer opens on a click, on typing or on Enter, not on a bare focus */
+      oninput: () => {
         const appEl = HX.$('#app');
         if (appEl && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) {
           HX.setSoloAssistantExpanded(true);
@@ -301,6 +308,11 @@
           HX.setSoloAssistantExpanded(true);
         }
       },
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const appEl = HX.$('#app');
+      if (appEl && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
     });
     voiceBtn = h('button.as-voice-btn#asVoiceBtn', {
       type: 'button',
@@ -357,11 +369,20 @@
       const maxH = Math.max(minH, Math.floor(ch - minLib));
       return Math.round(Math.max(minH, Math.min(maxH, v)));
     };
+    /* everything above the view: the top bar plus, in a DAW look-alike layout, its own toolbar and the tracks bar
+       (the same sum as getBottomHeightBounds in app.js, so the two never drift) */
+    const measureTopChromeH = (sc) => {
+      const topBar = (app && app.classList.contains('top-min')) ? 0 : measureChromeH('.topbar', Math.round(66 * sc));
+      const emu = HX.$('#emulatorToolbar'), logic = HX.$('#logicTracksBar');
+      const emuH = (emu && !emu.hidden) ? measureChromeH('#emulatorToolbar', 0) : 0;
+      const logicH = (logic && !logic.hidden) ? measureChromeH('#logicTracksBar', 0) : 0;
+      return topBar + emuH + logicH;
+    };
     const clampSoloH = (v) => {
       const sc = getScale();
       const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
       const appH = measureChromeH('.appbar', Math.round(28 * sc));
-      const topH = (app && app.classList.contains('top-min')) ? 0 : measureChromeH('.topbar', Math.round(66 * sc));
+      const topH = measureTopChromeH(sc);
       const stH = measureChromeH('footer.status', Math.round(28 * sc));
       const minH = Math.round(140 * Math.min(1.2, Math.max(0.85, sc)));
       const maxH = Math.max(minH, Math.floor(vh - appH - topH - stH - Math.round(180 * Math.min(1.15, sc))));
@@ -466,7 +487,7 @@
           rmAppVar('--as-solo-h');
           HX.prefs && HX.prefs.set('assistantSoloH', null);
           if (isReviewCompactEligible()) {
-            soloChatExpanded = !soloChatExpanded;
+            markSoloExpanded(!soloChatExpanded);
             syncSoloCompactState();
           }
         } else {
@@ -510,13 +531,13 @@
           if (inReview) {
             if (nextH < 68) {
               if (soloChatExpanded) {
-                soloChatExpanded = false;
+                markSoloExpanded(false);
                 syncSoloCompactState();
               }
               return;
             }
             if (!soloChatExpanded) {
-              soloChatExpanded = true;
+              markSoloExpanded(true);
               syncSoloCompactState();
             }
           }
@@ -894,7 +915,7 @@
       const sc = getScale();
       const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
       const appH = measureChromeH('.appbar', Math.round(28 * sc));
-      const topH = app.classList.contains('top-min') ? 0 : measureChromeH('.topbar', Math.round(66 * sc));
+      const topH = measureTopChromeH(sc);
       const stH = measureChromeH('footer.status', Math.round(28 * sc));
       const soloH = Math.max(148, Math.min(190, 120 * sc));
       const keepView = Math.round(180 * Math.min(1.15, sc));
@@ -905,9 +926,17 @@
       const view = (S.ui && S.ui.view) || (app.dataset && app.dataset.view) || '';
       return view === 'review' || soloTooShort();
     };
+    /* Remember where the user opened the Assistant. An open Assistant stays open on that page in that window only:
+       when the window grows tall again, or the user goes to another page, the next short view starts folded. */
+    const soloCtxNow = () => (((S.ui && S.ui.view) || (app && app.dataset && app.dataset.view) || '') === 'review' ? 'review' : 'short');
+    function markSoloExpanded(on) {
+      soloChatExpanded = !!on;
+      soloExpandCtx = soloChatExpanded ? soloCtxNow() : '';
+    }
     function syncSoloCompactState() {
       if (!app || !root) return;
       const inReviewBot = isReviewCompactEligible();
+      if (soloChatExpanded && (!inReviewBot || soloExpandCtx !== soloCtxNow())) markSoloExpanded(false);
       const compact = inReviewBot && !soloChatExpanded && tab === 'chat';
       app.classList.toggle('as-solo-compact', compact);
       root.classList.toggle('as-compact-bar', compact);
@@ -916,6 +945,7 @@
         expandBtn.textContent = soloChatExpanded ? '▾' : '▴';
         expandBtn.setAttribute('aria-expanded', String(!!soloChatExpanded));
       }
+      if (titleBtnEl) titleBtnEl.setAttribute('aria-expanded', String(!compact));
       if (workingPill) workingPill.hidden = !(compact && (awaitingReplyPopup || R.busy));
       if (HX.arrange) HX.arrange.dirty = true;
     }
@@ -928,7 +958,7 @@
       });
     }
     HX.setSoloAssistantExpanded = (on) => {
-      soloChatExpanded = !!on;
+      markSoloExpanded(on);
       if (!soloChatExpanded) awaitingReplyPopup = false;
       syncSoloCompactState();
       if (soloChatExpanded && body) body.scrollTop = body.scrollHeight;
@@ -966,6 +996,7 @@
           fitDefaultHeight();
           reclampDocked();
           if (app && app.classList.contains('as-floating')) applyFloatRect(floatRect);
+          syncSoloCompactState();   /* a new UI zoom changes how much room the view has */
         };
         if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
         else run();
@@ -3015,6 +3046,7 @@
     if (appEl && appEl.classList.contains('dock-min') && HX.toggleDock) HX.toggleDock();
     if (HX.showAssistantInClip) HX.showAssistantInClip();
     const doFocus = () => {
+      if (appEl && appEl.classList.contains('as-solo-compact') && HX.setSoloAssistantExpanded) HX.setSoloAssistantExpanded(true);
       if (input) { input.focus(); input.select(); }
       const asEl = HX.$('#assistant');
       if (asEl) {

@@ -10019,11 +10019,12 @@ footer.status .ptog.gen-pill.on {
   #viewLooper .lp-ctl-row { grid-template-columns: repeat(6, minmax(min-content, 1fr)); }
 }
 
-/* ── Safari 15.6 (macOS 12 WKWebView) has no @container: fallbacks for the 26 @container rules in this file ──
+/* ── Safari 15.6 (macOS 12 WKWebView) has no @container: fallbacks for the @container rules in this file (no count here: it drifts) ──
    Already covered by the viewport fallback near the DJ view block: dj (640/820/440px), dj-knobs-panel (2040/1120/720/560px),
    .devices max-height 210px. Enhancement-only rules (the base layout is whole without them): strip min-width 156px
    (long send labels), lp-card min-width 167px (label-width columns), Session mix max-height 120px (the base fits a 92px mix row).
    Covered here:
+   - Mixer bar 520px (the width group drops its label and readout): mixer.js sets .mx-narrow-bar on the Mixer.
    - mixer strips 148/124/96/84/72px: the Mixer sets .mx-compact on its root when strips are under 86px, so that class
      stands in for the strip width; the 68px rule (hides the monitor pills) is left out so no control is lost at 86px.
      Strips 86px and wider keep the base layout, which fits from 78px (fader grid 20px + 24px + 14px, padding and gaps).
@@ -10101,6 +10102,9 @@ footer.status .ptog.gen-pill.on {
   .dj-knob-dial-row.has-side .dj-delay-side-src { flex: 1 1 72px; }
   /* = Assistant header (@container 280px / 245px): the mode tag ellipsizes so the minimize button stays in view */
   .as-head .as-mode { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* = Mixer bar (@container mxbar 520px): mixer.js sets .mx-narrow-bar on the Mixer when its bar is that narrow */
+  .view-mixer.mx-narrow-bar .hx-width-ctl .hx-width-lbl,
+  .view-mixer.mx-narrow-bar .hx-width-ctl .hx-width-val { display: none; }
   /* = Glass menus and pop-ups (not a container rule): --glass-pop is 84-95% opaque and leans on the backdrop blur; wherever
      macOS 12 WKWebView draws no blur, menu text sits over the clips behind it. Safari 15 gets the solid --bg2 surface. */
   .top-pop,

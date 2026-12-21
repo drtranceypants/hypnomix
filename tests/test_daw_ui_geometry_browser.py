@@ -1409,6 +1409,224 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             finally:
                 browser.close()
 
+    # ── Review fixes for the folded Assistant bar and the Mixer bar (both engines) ──────────────────────────────
+
+    _NO_TOUR = "try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}"
+    _ROOM_JS = """() => {
+        document.querySelectorAll('.tour-offer, .tour-nudge, .toast, #su-banner').forEach(e => e.remove());
+        const a = document.getElementById('app'), m = document.getElementById('main'), b = document.getElementById('bottomRow');
+        const mr = m.getBoundingClientRect(), br = b.getBoundingClientRect();
+        return { compact: a.classList.contains('as-solo-compact'), docked: a.classList.contains('as-bottom-dock'),
+                 room: Math.round(br.top - mr.top), mainBottom: Math.round(mr.bottom), barTop: Math.round(br.top) };
+    }"""
+
+    def _engines(self, p):
+        """(name, browser) for Chromium and for WebKit (the engine of the Mac app); WebKit is skipped only where it isn't installed."""
+        for name in ("chromium", "webkit"):
+            try:
+                browser = getattr(p, name).launch(headless=True)
+            except Exception:
+                if name == "chromium":
+                    try:
+                        browser = p.chromium.launch(channel="chrome", headless=True)
+                    except Exception:
+                        raise
+                else:
+                    continue
+            yield name, browser
+
+    def _demo_page(self, browser, width, height, zoom=1.0, view="remix"):
+        ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=zoom)
+        page = ctx.new_page()
+        page.add_init_script(self._NO_TOUR)
+        page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+        page.wait_for_function("() => window.HX && HX.emulator && HX.enterDemo && HX.setUiZoomPct", timeout=15000)
+        page.evaluate("(v) => { HX.enterDemo(); HX.setView(v); }", view)
+        self._settle(page, "() => { const a = document.getElementById('app'); return a && a.classList.contains('as-bottom-dock'); }")
+        page.wait_for_timeout(400)
+        return ctx, page
+
+    def _room(self, page, wait=350):
+        page.wait_for_timeout(wait)
+        return page.evaluate(self._ROOM_JS)
+
+    def test_changing_the_ui_zoom_folds_or_opens_the_assistant_to_fit(self) -> None:
+        """The Zoom menu changes how much room the view has, but only a window resize re-checked it: at 130% the
+        open Assistant stayed and the view was drawn 28 px under it; back at 70% the Assistant stayed folded."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            for eng, browser in self._engines(p):
+                try:
+                    ctx, page = self._demo_page(browser, 1024, 520)
+                    page.evaluate("() => HX.setUiZoomPct(70)")
+                    res = self._room(page)
+                    self.assertFalse(res["compact"], f"{eng}: 70% in 1024x520 has room for the open Assistant: {res}")
+                    self.assertLessEqual(res["mainBottom"], res["barTop"] + 1, f"{eng}: 70%: {res}")
+                    page.evaluate("() => HX.setUiZoomPct(130)")
+                    res = self._room(page)
+                    self.assertTrue(res["compact"], f"{eng}: after Zoom 130% the Assistant should fold: {res}")
+                    self.assertLessEqual(res["mainBottom"], res["barTop"] + 1, f"{eng}: 130%: the view is under the Assistant: {res}")
+                    page.evaluate("() => HX.setUiZoomPct(70)")
+                    res = self._room(page)
+                    self.assertFalse(res["compact"], f"{eng}: back at 70% the Assistant should open again: {res}")
+                    ctx.close()
+                finally:
+                    browser.close()
+
+    def test_opening_the_assistant_in_a_short_window_does_not_stick(self) -> None:
+        """Opening the folded Assistant on purpose must work, and must not leave the next short window crushed:
+        short -> open -> tall -> short folds again, and an Assistant opened on Review is not open on Remix."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            for eng, browser in self._engines(p):
+                try:
+                    ctx, page = self._demo_page(browser, 683, 427, 1.5)
+                    res = self._room(page)
+                    self.assertTrue(res["compact"], f"{eng}: a short window starts folded: {res}")
+                    page.click(".assistant.as-compact-bar .as-title-btn")
+                    res = self._room(page)
+                    self.assertFalse(res["compact"], f"{eng}: a click on the folded bar opens the Assistant: {res}")
+                    page.set_viewport_size({"width": 1440, "height": 900})
+                    res = self._room(page, 500)
+                    self.assertFalse(res["compact"], f"{eng}: a tall window keeps it open: {res}")
+                    page.set_viewport_size({"width": 683, "height": 427})
+                    res = self._room(page, 500)
+                    self.assertTrue(res["compact"], f"{eng}: short again should fold again, not draw the view under the chat: {res}")
+                    self.assertLessEqual(res["mainBottom"], res["barTop"] + 1, f"{eng}: view under the Assistant: {res}")
+                    # opened on Review, then another page in the same short window
+                    page.evaluate("() => HX.setView('review')")
+                    res = self._room(page)
+                    self.assertTrue(res["compact"], f"{eng}: Review starts folded: {res}")
+                    page.click(".assistant.as-compact-bar .as-title-btn")
+                    res = self._room(page)
+                    self.assertFalse(res["compact"], f"{eng}: Review: opened: {res}")
+                    page.evaluate("() => HX.setView('remix')")
+                    res = self._room(page, 500)
+                    self.assertTrue(res["compact"], f"{eng}: Remix was never opened, so it starts folded: {res}")
+                    self.assertGreaterEqual(res["room"], 100, f"{eng}: Remix is crushed: {res}")
+                    ctx.close()
+                finally:
+                    browser.close()
+
+    def test_the_toolbars_of_a_daw_look_alike_layout_count_toward_the_view_room(self) -> None:
+        """In the Logic / GarageBand layouts the top bar is hidden and their own toolbar (42 px) and tracks bar (26 px)
+        sit above the view. The short-window check left them out, so the open Assistant stayed and covered the view."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            for eng, browser in self._engines(p):
+                try:
+                    for emu, w, h in (("logic", 1024, 475), ("gb", 1024, 470)):
+                        ctx, page = self._demo_page(browser, w, h)
+                        page.evaluate("(e) => HX.emulator.set(e)", emu)
+                        page.evaluate("() => HX.setView('remix')")
+                        res = self._room(page, 600)
+                        where = f"{eng} {emu} {w}x{h}"
+                        self.assertTrue(res["docked"], f"{where}: {res}")
+                        self.assertLessEqual(res["mainBottom"], res["barTop"] + 1, f"{where}: the view is drawn under the Assistant: {res}")
+                        self.assertGreaterEqual(res["room"], 120, f"{where}: {res}")
+                        ctx.close()
+                finally:
+                    browser.close()
+
+    def test_mixer_more_button_stays_on_the_page_without_container_queries(self) -> None:
+        """Safari 15.6 (macOS 12) ignores @container rules. The stylesheet's own `@supports not (container-type)`
+        fallback must then keep the Mixer's More button on the page beside a side-docked Assistant. Simulated by
+        removing the @container rules and lifting the fallback block, as that Safari does."""
+        from playwright.sync_api import sync_playwright
+
+        no_container_js = r"""() => {
+            let dropped = 0, lifted = 0;
+            const walk = (owner) => {
+                let rules; try { rules = owner.cssRules; } catch (e) { return; }
+                for (let i = rules.length - 1; i >= 0; i--) {
+                    const r = rules[i], kind = r.constructor.name;
+                    if (kind === 'CSSContainerRule') { owner.deleteRule(i); dropped++; continue; }
+                    if (kind === 'CSSSupportsRule' && /not\s*\(\s*container-type/.test(r.conditionText)) {
+                        const inner = [...r.cssRules].map((x) => x.cssText);
+                        owner.deleteRule(i);
+                        inner.forEach((t, k) => { try { owner.insertRule(t, i + k); lifted++; } catch (e) {} });
+                        continue;
+                    }
+                    if (r.cssRules && kind !== 'CSSStyleRule') walk(r);
+                }
+            };
+            for (const sh of document.styleSheets) walk(sh);
+            return { dropped, lifted };
+        }"""
+        probe = """() => {
+            const more = document.querySelector('#viewMixer .mx-bar .hx-more-btn');
+            if (!more || !more.getBoundingClientRect().width) return null;
+            const r = more.getBoundingClientRect();
+            const lbl = document.querySelector('#viewMixer .mx-bar .hx-width-lbl');
+            return { right: Math.round(r.right), vw: innerWidth, lblShown: !!(lbl && lbl.getBoundingClientRect().width > 0),
+                     side: !document.getElementById('app').classList.contains('as-bottom-dock') };
+        }"""
+        with sync_playwright() as p:
+            for eng, browser in self._engines(p):
+                try:
+                    ctx = browser.new_context(viewport={"width": 640, "height": 480}, device_scale_factor=1.25)
+                    page = ctx.new_page()
+                    page.add_init_script(self._NO_TOUR)
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && HX.emulator && HX.enterDemo && HX.toggleAssistantBottomDock", timeout=15000)
+                    state = page.evaluate(no_container_js)
+                    self.assertGreater(state["dropped"], 10, f"{eng}: the simulation should remove the @container rules: {state}")
+                    self.assertGreater(state["lifted"], 5, f"{eng}: and lift the fallback block: {state}")
+                    page.evaluate("() => { HX.enterDemo(); HX.setView('mixer'); HX.toggleAssistantBottomDock(false, true); const a = document.getElementById('app'); if (a.classList.contains('dock-min')) HX.toggleDock(); }")
+                    self._settle(page, "() => { const m = document.querySelector('#viewMixer .mx-bar .hx-more-btn'); return !!m && m.getBoundingClientRect().right <= innerWidth + 1; }")
+                    page.wait_for_timeout(400)
+                    res = page.evaluate(probe)
+                    self.assertIsNotNone(res, f"{eng}: the Mixer bar's More button is missing")
+                    self.assertTrue(res["side"], f"{eng}: expected the Assistant docked at the side: {res}")
+                    self.assertFalse(res["lblShown"], f"{eng}: the width label should step aside on a narrow bar: {res}")
+                    self.assertLessEqual(res["right"], res["vw"] + 1, f"{eng}: More runs past the window edge without container queries: {res}")
+                    ctx.close()
+                finally:
+                    browser.close()
+
+    def test_folded_assistant_bar_names_its_controls_and_tab_does_not_open_it(self) -> None:
+        """The folded bar is in every short window now. Its buttons say whether the drawer is open and which part it
+        controls, its message box has a name, and moving through the page with Tab does not pop the drawer open."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            for eng, browser in self._engines(p):
+                try:
+                    ctx, page = self._demo_page(browser, 683, 427, 1.5)
+                    info = page.evaluate("""() => {
+                        const t = document.querySelector('.assistant .as-title-btn'), x = document.getElementById('asExpandBtn');
+                        const i = document.querySelector('.assistant .as-input input');
+                        const ok = (b) => { const id = b && b.getAttribute('aria-controls'); return !!(id && document.getElementById(id)); };
+                        return { compact: document.getElementById('app').classList.contains('as-solo-compact'),
+                                 titleExp: t.getAttribute('aria-expanded'), titleCtl: ok(t), btnExp: x.getAttribute('aria-expanded'), btnCtl: ok(x),
+                                 inputLabel: i.getAttribute('aria-label') || '', section: document.getElementById('assistant').getAttribute('aria-label') || '' };
+                    }""")
+                    self.assertTrue(info["compact"], f"{eng}: {info}")
+                    self.assertEqual(info["titleExp"], "false", f"{eng}: {info}")
+                    self.assertEqual(info["btnExp"], "false", f"{eng}: {info}")
+                    self.assertTrue(info["titleCtl"] and info["btnCtl"], f"{eng}: aria-controls must name an element: {info}")
+                    self.assertTrue(info["inputLabel"].strip(), f"{eng}: the message box needs a name: {info}")
+                    self.assertTrue(info["section"].strip(), f"{eng}: {info}")
+                    # Tab onto the message box: the bar stays folded
+                    page.evaluate("() => document.querySelector('.assistant .as-input input').focus()")
+                    page.wait_for_timeout(300)
+                    self.assertTrue(page.evaluate("() => document.getElementById('app').classList.contains('as-solo-compact')"),
+                                    f"{eng}: focusing the message box must not open the drawer")
+                    # typing opens it, and the buttons then say so
+                    page.keyboard.type("hi")
+                    page.wait_for_timeout(300)
+                    after = page.evaluate("""() => ({ compact: document.getElementById('app').classList.contains('as-solo-compact'),
+                        titleExp: document.querySelector('.assistant .as-title-btn').getAttribute('aria-expanded'),
+                        btnExp: document.getElementById('asExpandBtn').getAttribute('aria-expanded') })""")
+                    self.assertFalse(after["compact"], f"{eng}: typing should open the drawer: {after}")
+                    self.assertEqual((after["titleExp"], after["btnExp"]), ("true", "true"), f"{eng}: {after}")
+                    ctx.close()
+                finally:
+                    browser.close()
+
     def test_modular_module_names_print_above_patch_cables(self) -> None:
         """Wave 46: a cord resting across a second-row faceplate (DLY-2, CHAMBER REVERB) never hides the module name.
         The cable canvas is made hit-testable for the probe, so elementFromPoint reports the true paint order."""
