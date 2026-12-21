@@ -194,9 +194,9 @@ def drum_notes(song: Dict[str, Any]) -> List[Dict[str, Any]]:
 # Audio stems (short, mono, 22.05 kHz)
 # ---------------------------------------------------------------------------
 
-def render_stems(song: Dict[str, Any], folder: Path, sr: int = 22050) -> Dict[str, Path]:
+def synth_stems(song: Dict[str, Any], sr: int = 22050) -> Dict[str, Any]:
+    """The song played as audio: {"Keys", "Bass", "Drums"} -> float arrays at `sr` (simple tones, fixed seed)."""
     import numpy as np
-    import soundfile as sf
 
     spb = 60.0 / float(song["bpm"])
     n = int(math.ceil(song_bars(song) * 4.0 * spb * sr)) + sr // 2
@@ -234,10 +234,17 @@ def render_stems(song: Dict[str, Any], folder: Path, sr: int = 22050) -> Dict[st
         else:
             mm = min(m, int(0.04 * sr))
             drums[i0:i0 + mm] += 0.15 * np.exp(-t[:mm] / 0.01) * rng.standard_normal(mm)
+    return {name: np.clip(sig, -0.98, 0.98).astype("float32")
+            for name, sig in (("Keys", harm), ("Bass", bass), ("Drums", drums))}
+
+
+def render_stems(song: Dict[str, Any], folder: Path, sr: int = 22050) -> Dict[str, Path]:
+    import soundfile as sf
+
     out = {}
-    for name, sig in (("Keys", harm), ("Bass", bass), ("Drums", drums)):
+    for name, sig in synth_stems(song, sr).items():
         p = folder / f"{song['name']}_{name}.wav"
-        sf.write(str(p), (np.clip(sig, -0.98, 0.98)).astype("float32"), sr, subtype="FLOAT")
+        sf.write(str(p), sig, sr, subtype="FLOAT")
         out[name] = p
     return out
 

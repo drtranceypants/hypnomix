@@ -52,6 +52,11 @@ _QUALITY_DEFS: tuple[tuple[str, tuple[int, ...], tuple[float, ...], float], ...]
 )
 
 
+# A chord from outside the key is kept under the key lock only when the bass plays its root and its notes match the
+# half bar at least this well (cosine), and this much better than the best chord in the key.
+_BORROWED_MIN_MATCH = 0.70
+_BORROWED_MARGIN = 0.04
+
 MAX_BARS = 1024      # the most bars one analysis lays out (a request for more is cut to this, never a huge allocation)
 
 
@@ -731,23 +736,16 @@ def analyze_harmony_subbar(
     root_pc, root_name, scale_name, ivs = _estimate_global_key(chroma, rms)
     scale_pcs = {(root_pc + iv) % 12 for iv in ivs}
 
-    if strict_key_lock:
-        for bn in bass_midi_notes:
-            if isinstance(bn, dict) and "pitch" in bn:
-                q_p = quantize_midi_to_scale(int(bn["pitch"]), root_pc, ivs)
-                bn["pitch"] = q_p
-                bn["pc"] = q_p % 12
-        half_bar_bass_pc = [
-            (quantize_midi_to_scale(36 + int(pc), root_pc, ivs) % 12) if pc is not None else None
-            for pc in half_bar_bass_pc
-        ]
-
     # Build 72 chord templates
     templates = _build_chord_templates()
     n_states = len(templates)
     template_mat = np.stack([t[2] for t in templates], axis=0)  # (72, 12)
     template_priors = np.asarray([t[3] for t in templates], dtype=np.float64)
     state_roots = np.asarray([t[0] for t in templates], dtype=np.int32)
+    relaxed_bonus = np.asarray(
+        [0.015 if set(t[4]).issubset(scale_pcs) else 0.0 for t in templates],
+        dtype=np.float64,
+    )
     if strict_key_lock:
         diatonic_scores = []
         for t in templates:
@@ -760,10 +758,7 @@ def analyze_harmony_subbar(
                 diatonic_scores.append(root_pen - 0.12 * out_count)
         diatonic_bonus = np.asarray(diatonic_scores, dtype=np.float64)
     else:
-        diatonic_bonus = np.asarray(
-            [0.015 if set(t[4]).issubset(scale_pcs) else 0.0 for t in templates],
-            dtype=np.float64,
-        )
+        diatonic_bonus = relaxed_bonus
 
     # First pass: pool RMS & chroma per half-bar anchored to downbeat_offset_sec
     hb_rms_list: list[float] = []
@@ -803,6 +798,39 @@ def analyze_harmony_subbar(
         for h in range(n_half_bars)
     ]
 
+    # The key lock snaps the bass into the key and holds chords to it, so a stray half-step glitch never becomes a
+    # wrong note. A chord from outside the key that the song really plays (a borrowed Ab or Bb in C, the F before a
+    # key change) is kept: the bass plays its root and the chord's notes match it clearly better than any chord in
+    # the key. Those half bars keep the bass as played and are read without the lock.
+    borrowed_hb = [False] * n_half_bars
+    if strict_key_lock:
+        diatonic_idx = [i for i, t in enumerate(templates) if set(t[4]).issubset(scale_pcs)]
+        for h in range(n_half_bars):
+            bpc = half_bar_bass_pc[h]
+            if bpc is None or not active_flags[h] or not diatonic_idx:
+                continue
+            outside = [
+                i for i, t in enumerate(templates)
+                if t[0] == bpc and t[1] in ("maj", "min") and not set(t[4]).issubset(scale_pcs)
+            ]
+            if not outside:
+                continue
+            cos = template_mat @ hb_chroma_units[h]
+            best_out = max(float(cos[i]) for i in outside)
+            best_in = max(float(cos[i]) for i in diatonic_idx)
+            if best_out >= _BORROWED_MIN_MATCH and best_out >= best_in + _BORROWED_MARGIN:
+                borrowed_hb[h] = True
+        hb_of = [int(float(bn.get("start", 0.0)) // 2.0) if isinstance(bn, dict) else -1 for bn in bass_midi_notes]
+        for bn, hb in zip(bass_midi_notes, hb_of):
+            if isinstance(bn, dict) and "pitch" in bn and not (0 <= hb < n_half_bars and borrowed_hb[hb]):
+                q_p = quantize_midi_to_scale(int(bn["pitch"]), root_pc, ivs)
+                bn["pitch"] = q_p
+                bn["pc"] = q_p % 12
+        half_bar_bass_pc = [
+            pc if (pc is None or borrowed_hb[h]) else (quantize_midi_to_scale(36 + int(pc), root_pc, ivs) % 12)
+            for h, pc in enumerate(half_bar_bass_pc)
+        ]
+
     raw_cos_mat = np.zeros((n_half_bars, n_states), dtype=np.float64)
     emit_mat = np.full((n_half_bars, n_states), -1e9, dtype=np.float64)
 
@@ -826,7 +854,7 @@ def analyze_harmony_subbar(
                 elif bpc not in tones:
                     bass_bonus[s_idx] = -0.04
 
-        emit_mat[h] = raw_cos + template_priors + diatonic_bonus + bass_bonus
+        emit_mat[h] = raw_cos + template_priors + (relaxed_bonus if borrowed_hb[h] else diatonic_bonus) + bass_bonus
 
     chosen_states: list[int | None] = [None] * n_half_bars
     run_start: int | None = None
