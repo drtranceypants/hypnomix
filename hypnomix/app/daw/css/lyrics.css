@@ -1,0 +1,229 @@
+/* HypnoDAW · Lyrics Scanner, Editor & Timeline Lane */
+.lyrics-dlg {
+  width: min(820px, 94vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg1, #151922);
+  color: var(--tx, #e9eef7);
+  border: 1px solid var(--line, #2a3342);
+  border-radius: 12px;
+  padding: 16px 18px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+.lyrics-dlg h3 {
+  margin: 0;
+  font-size: 15px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lyrics-dlg h3 small {
+  margin-left: auto;
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--tx2, #9ca7b8);
+}
+.ly-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ly-search {
+  flex: 1 1 180px;
+  min-width: 140px;
+  background: var(--bg0, #0f1217);
+  color: var(--tx, #e9eef7);
+  border: 1px solid var(--line, #2a3342);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+.ly-status {
+  font-size: 11.5px;
+  color: var(--tx2, #9ca7b8);
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--bg0, #0f1217);
+  border: 1px solid var(--line, #2a3342);
+}
+.ly-status.err {
+  color: #ffb3ad;
+  border-color: rgba(224, 90, 84, 0.55);
+}
+.ly-status.ok {
+  color: #9be8c0;
+  border-color: rgba(86, 185, 134, 0.45);
+}
+.ly-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ly-tabs .btn.on {
+  background: var(--acc, #e0895d);
+  color: #101318;
+  border-color: transparent;
+}
+.ly-body {
+  flex: 1 1 auto;
+  min-height: 220px;
+  max-height: 48vh;
+  overflow-y: auto;
+  border: 1px solid var(--line, #2a3342);
+  border-radius: 8px;
+  background: var(--bg0, #0f1217);
+  padding: 8px;
+}
+.ly-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--tx2, #9ca7b8);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.ly-row {
+  display: grid;
+  grid-template-columns: 98px 56px 56px 1fr auto;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 6px;
+  border-radius: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+.ly-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+.ly-row.active {
+  background: rgba(224, 137, 93, 0.14);
+}
+.ly-time-btn {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line, #2a3342);
+  background: var(--bg1, #151922);
+  color: var(--tx, #e9eef7);
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+.ly-time-btn:hover {
+  border-color: var(--acc, #e0895d);
+}
+.ly-bar-in,
+.ly-text-in {
+  background: var(--bg1, #151922);
+  color: var(--tx, #e9eef7);
+  border: 1px solid var(--line, #2a3342);
+  border-radius: 5px;
+  padding: 4px 7px;
+  font-size: 12px;
+  min-width: 0;
+}
+.ly-bar-in {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  width: 100%;
+}
+.ly-row-acts {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.ly-raw-area {
+  width: 100%;
+  min-height: 240px;
+  resize: vertical;
+  background: var(--bg1, #151922);
+  color: var(--tx, #e9eef7);
+  border: 1px solid var(--line, #2a3342);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  line-height: 1.55;
+  box-sizing: border-box;
+}
+.ly-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ly-footer-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ly-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--tx2, #9ca7b8);
+  cursor: pointer;
+}
+/* Arrangement Lyrics Track header */
+.th.lyrics {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--line, #283140);
+  background: var(--bg1, #151922);
+}
+.th.lyrics .th-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.th.lyrics .th-name b {
+  display: block;
+  font-size: 11px;
+  line-height: 1.15;
+}
+.th.lyrics .th-name small {
+  display: block;
+  font-size: 10px;
+  color: var(--tx2, #9ca7b8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Export dialog inline lyrics section */
+.exp-lyrics-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.exp-lyrics-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.exp-lyrics-editor {
+  width: 100%;
+  min-height: 92px;
+  max-height: 180px;
+  resize: vertical;
+  background: var(--bg0, #0f1217);
+  color: var(--tx, #e9eef7);
+  border: 1px solid var(--line, #2a3342);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  line-height: 1.45;
+  box-sizing: border-box;
+}

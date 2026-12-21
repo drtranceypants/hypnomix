@@ -153,6 +153,12 @@
     add('act:export', 'File', 'Export Audio / Stems…', 'Open Export dialog with WAV/FLAC/MP3 & Quick Presets', '⇧⌘R', 'render bounce mixdown stems', () => {
       if (HX.exportDialog && HX.exportDialog.open) HX.exportDialog.open();
     });
+    add('act:lyricsScan', 'Lyrics', 'Scan & Edit Lyrics…', 'Scan vocal audio for lyrics, edit lines, reference fixes by lyric, or export .txt', '', 'lyrics transcribe vocal words text scan export', () => {
+      if (HX.lyrics && HX.lyrics.open) HX.lyrics.open();
+    });
+    add('act:lyricsLane', 'View', 'Toggle Lyrics Lane', 'Show or hide the synced Lyrics lane on the Arrangement timeline', '', 'lyrics track lane timeline words', () => {
+      if (HX.lyrics && HX.lyrics.toggle) HX.lyrics.toggle();
+    });
     add('act:newSet', 'File', 'New Set…', 'Create a fresh Live Set or template', '⌘N', 'new project template', () => {
       if (typeof HX.openNewSetDialog === 'function') HX.openNewSetDialog();
     });

@@ -168,6 +168,9 @@
     const tailSeconds = Math.max(0, Math.min(30, Number(els.tailSeconds && els.tailSeconds.value) || 0));
     const format = els.format.value || 'wav';
     const projectFormat = (els.projectFormat && els.projectFormat.value) || 'als';
+    const exportLyricsTxt = !!(els.exportLyricsTxt && els.exportLyricsTxt.checked);
+    const lyricsTimestamps = !!(els.lyricsTimestamps && els.lyricsTimestamps.checked);
+    const lyricsText = els.lyricsText ? String(els.lyricsText.value || '') : '';
     const folder = (els.folder.value || '').trim() || '~/Music/HypnoMix Exports';
     const name = sanitizeName(els.name.value);
     const tracks = renderedTrack === 'selected' ? selectedTracks()
@@ -191,6 +194,9 @@
       tailSeconds,
       format,
       projectFormat,
+      exportLyricsTxt,
+      lyricsTimestamps,
+      lyricsText,
       folder,
       name,
       tracks,
@@ -347,7 +353,7 @@
       els.closeBtn.textContent = running ? 'Hide' : 'Cancel';
       els.closeBtn.title = running ? 'Hide this window: the export keeps running and a message says when it is done' : '';
     }
-    [els.renderedTrack, els.startBar, els.lengthBars, els.sampleRate, els.bitDepth, els.dither, els.normalize, els.lufsTarget, els.truePeak, els.convertMono, els.realtime, els.includeMasterChain, els.tailSeconds, els.format, els.folder, els.folderBrowse, els.name, els.metaTitle, els.metaArtist, els.metaAlbum, els.metaBpm, els.metaKey, els.metaIsrc, els.projectFormat, els.projectExportBtn].forEach((el) => {
+    [els.renderedTrack, els.startBar, els.lengthBars, els.sampleRate, els.bitDepth, els.dither, els.normalize, els.lufsTarget, els.truePeak, els.convertMono, els.realtime, els.includeMasterChain, els.tailSeconds, els.format, els.folder, els.folderBrowse, els.name, els.metaTitle, els.metaArtist, els.metaAlbum, els.metaBpm, els.metaKey, els.metaIsrc, els.projectFormat, els.projectExportBtn, els.exportLyricsTxt, els.lyricsTimestamps, els.lyricsText, els.lyricsScanBtn, els.lyricsExportBtn, els.lyricsEditorBtn].forEach((el) => {
       if (el) el.disabled = running;
     });
     if (!running) updateDerived();
@@ -395,6 +401,25 @@
         ? 'Master (' + payload.args.path + ')'
         : (opts.renderedTrack === 'all' ? 'All Individual Tracks' : 'Selected Tracks') +
           ' (' + opts.tracks.length + ' stem' + (opts.tracks.length === 1 ? '' : 's') + ' → ' + opts.folder + ')';
+      let demoLyricNote = '';
+      if (opts.exportLyricsTxt && HX.lyrics && typeof HX.lyrics.exportTxt === 'function') {
+        const ltxt = (opts.lyricsText || '').trim() || (HX.lyrics.getText ? HX.lyrics.getText(opts.lyricsTimestamps) : '');
+        if (ltxt) {
+          try {
+            const lres = await HX.lyrics.exportTxt({
+              folder: opts.folder,
+              name: opts.name + '_lyrics.txt',
+              text: ltxt,
+              includeTimestamps: opts.lyricsTimestamps,
+              title: (opts.metadata && opts.metadata.title) || '',
+              save: true,
+            });
+            demoLyricNote = 'Lyrics (.txt): ' + (lres && lres.filename ? lres.filename : (opts.name + '_lyrics.txt'));
+          } catch (e) {
+            demoLyricNote = 'Lyrics (.txt) skipped: ' + formatExportError(e);
+          }
+        }
+      }
       showSummary([
         'Demo mode summary — no files were written to disk.',
         'Source: ' + targetLabel,
@@ -407,7 +432,7 @@
           + (Object.keys(opts.metadata || {}).length ? ' · Tagged (' + Object.keys(opts.metadata).join(', ') + ')' : ''),
         'Range: Bar ' + opts.startBar + ', length ' + opts.lengthBars + ' bars (' + fmtDur(beatsToSec(opts.lengthBeats)) + ')',
         'RPC: ' + payload.tool,
-      ]);
+      ].concat(demoLyricNote ? [demoLyricNote] : []));
       if (HX.toast) HX.toast('Demo export summary ready', 2400);
       setBusy(false);
       return;
@@ -540,6 +565,25 @@
           loudnessNote = 'Loudness: ' + fin.loudness.output_lufs + ' LUFS (from ' + fin.loudness.measured_lufs + ' LUFS) · Peak ' + fin.loudness.true_peak_db + ' dBTP';
         }
       }
+      let lyricsNote = '';
+      if (opts.exportLyricsTxt && HX.lyrics && typeof HX.lyrics.exportTxt === 'function') {
+        const ltxt = (opts.lyricsText || '').trim() || (HX.lyrics.getText ? HX.lyrics.getText(opts.lyricsTimestamps) : '');
+        if (ltxt) {
+          try {
+            const lres = await HX.lyrics.exportTxt({
+              folder: (prep && prep.folder) || opts.folder,
+              name: opts.name + '_lyrics.txt',
+              text: ltxt,
+              includeTimestamps: opts.lyricsTimestamps,
+              title: (opts.metadata && opts.metadata.title) || '',
+              save: true,
+            });
+            lyricsNote = 'Lyrics (.txt): ' + (lres && lres.path ? lres.path : (opts.name + '_lyrics.txt'));
+          } catch (lerr) {
+            lyricsNote = 'Lyrics (.txt) failed: ' + formatExportError(lerr);
+          }
+        }
+      }
       setProgress(100, 'Export complete', 'done');
 
       showSummary([
@@ -548,6 +592,7 @@
         'Format: ' + opts.format.toUpperCase() + ' · ' + opts.sampleRate + ' Hz · ' + opts.bitDepth + '-bit · Dither: ' + opts.dither
           + (opts.targetLufs != null ? ' · Target ' + opts.targetLufs + ' LUFS' : (opts.normalize ? ' · Normalized' : '')),
       ].concat(loudnessNote ? [loudnessNote] : [])
+        .concat(lyricsNote ? [lyricsNote] : [])
         .concat(skipped.map((sk) => 'Left out: ' + (sk.trackName || 'a track') + ' (' + (sk.reason || 'nothing to export') + ')' ))
         .concat(encodeNote ? [encodeNote] : []));
       if (HX.toast) HX.toast('Export finished', 2600);
@@ -597,6 +642,50 @@
     } catch (err) {
       if (els) setProgress(0, 'Project export failed: ' + formatExportError(err), 'err');
       if (HX.toast) HX.toast('Project export failed', 3000);
+      throw err;
+    } finally {
+      if (els) setBusy(false);
+    }
+  }
+
+  async function exportLyrics(extraOpts) {
+    if (running) return null;
+    const o = els ? readOptions() : null;
+    const folder = (extraOpts && extraOpts.folder) || (o && o.folder) || '~/Music/HypnoMix Exports';
+    const name = sanitizeName((extraOpts && extraOpts.name) || (o && o.name) || (HX.S && HX.S.session && HX.S.session.name) || 'Untitled');
+    const includeTimestamps = (extraOpts && extraOpts.includeTimestamps !== undefined)
+      ? !!extraOpts.includeTimestamps
+      : !!(o && o.lyricsTimestamps);
+    const rawText = (extraOpts && typeof extraOpts.text === 'string')
+      ? extraOpts.text
+      : (o ? o.lyricsText : (HX.lyrics && HX.lyrics.getText ? HX.lyrics.getText(includeTimestamps) : ''));
+    const title = (o && o.metadata && o.metadata.title) || '';
+    if (els) { els.summary.hidden = true; setBusy(true); setProgress(30, 'Exporting lyrics (.txt)…'); }
+    try {
+      if (!HX.lyrics || typeof HX.lyrics.exportTxt !== 'function') {
+        throw new Error('Lyrics module is not loaded.');
+      }
+      const res = await HX.lyrics.exportTxt({
+        folder,
+        name: name + '_lyrics.txt',
+        text: rawText,
+        includeTimestamps,
+        title,
+        save: true,
+      });
+      if (els) {
+        setProgress(100, 'Lyrics exported (.txt)', 'done');
+        showSummary([
+          'Exported lyrics (.txt)',
+          'Destination: ' + (res && res.path ? res.path : (folder + '/' + name + '_lyrics.txt')),
+          (res && res.line_count ? 'Lines: ' + res.line_count : ''),
+        ].filter(Boolean));
+      }
+      if (HX.toast) HX.toast('Exported ' + (res && res.filename ? res.filename : (name + '_lyrics.txt')), 2400);
+      return res;
+    } catch (err) {
+      if (els) setProgress(0, 'Lyrics export failed: ' + formatExportError(err), 'err');
+      if (HX.toast) HX.toast('Lyrics export failed', 2800);
       throw err;
     } finally {
       if (els) setBusy(false);
@@ -808,6 +897,82 @@
       ),
     );
 
+    const hasInitLyrics = !!(HX.lyrics && Array.isArray(HX.lyrics.lines) && HX.lyrics.lines.length > 0);
+    const exportLyricsTxt = h('input', {
+      id: 'expLyricsTxt',
+      type: 'checkbox',
+      checked: hasInitLyrics,
+      'aria-label': 'Also export lyrics as .txt',
+    });
+    const lyricsTimestamps = h('input', {
+      id: 'expLyricsTimestamps',
+      type: 'checkbox',
+      'aria-label': 'Include timestamps and bar numbers in lyrics .txt',
+      onchange: () => {
+        if (HX.lyrics && HX.lyrics.getText && HX.lyrics.lines && HX.lyrics.lines.length) {
+          lyricsText.value = HX.lyrics.getText(!!lyricsTimestamps.checked);
+        }
+      },
+    });
+    const lyricsText = h('textarea.exp-lyrics-editor', {
+      id: 'expLyricsText',
+      'aria-label': 'Editable lyrics for .txt export',
+      placeholder: 'Scan your song or type/edit lyrics here to export as a .txt file…',
+      oninput: () => {
+        if (HX.lyrics && typeof HX.lyrics.setText === 'function') {
+          HX.lyrics.setText(lyricsText.value);
+        }
+      },
+    });
+    lyricsText.value = (HX.lyrics && HX.lyrics.getText) ? HX.lyrics.getText(false) : '';
+
+    const lyricsScanBtn = h('button.btn.sm', {
+      type: 'button',
+      id: 'expLyricsScanBtn',
+      onclick: async () => {
+        if (!HX.lyrics || typeof HX.lyrics.scan !== 'function') return;
+        try {
+          setProgress(25, 'Scanning vocal audio for lyrics…');
+          await HX.lyrics.scan();
+          lyricsText.value = HX.lyrics.getText(!!lyricsTimestamps.checked);
+          exportLyricsTxt.checked = true;
+          setProgress(100, 'Lyrics scanned — review or edit below before exporting', 'done');
+        } catch (err) {
+          setProgress(0, 'Lyric scan failed: ' + formatExportError(err), 'err');
+        }
+      },
+    }, 'Scan Audio');
+
+    const lyricsExportBtn = h('button.btn.sm', {
+      type: 'button',
+      id: 'expLyricsExportBtn',
+      onclick: () => exportLyrics().catch(() => {}),
+    }, 'Export Lyrics (.txt)');
+
+    const lyricsEditorBtn = h('button.btn.sm', {
+      type: 'button',
+      id: 'expLyricsEditorBtn',
+      onclick: () => {
+        if (HX.lyrics && typeof HX.lyrics.open === 'function') {
+          if (lyricsText.value.trim() && HX.lyrics.setText) HX.lyrics.setText(lyricsText.value);
+          close();
+          HX.lyrics.open();
+        }
+      },
+    }, 'Full Editor…');
+
+    const lyricsDetails = h('details.exp-meta-details', { id: 'expLyricsDetails', open: hasInitLyrics },
+      h('summary.exp-meta-summary', null, 'Lyrics (.txt Export & Editor)'),
+      h('div.exp-lyrics-box', null,
+        h('div.exp-lyrics-controls', null,
+          h('label.exp-chk', null, exportLyricsTxt, h('span', null, 'Export Lyrics (.txt) with audio')),
+          h('label.exp-chk', null, lyricsTimestamps, h('span', null, 'Include timestamps & bars')),
+          lyricsScanBtn,
+          lyricsExportBtn,
+          lyricsEditorBtn),
+        lyricsText),
+    );
+
     const EXPORT_PRESETS = [
       { id: 'streaming', label: 'Streaming (-14 LUFS)', tip: 'Master · 48 kHz · 24-bit WAV · -14 LUFS · -1.0 dBTP', renderedTrack: 'master', sampleRate: '48000', bitDepth: '24', dither: 'none', format: 'wav', normalize: false, lufsTarget: '-14', truePeak: '-1.0', convertMono: false, includeMasterChain: false },
       { id: 'club', label: 'Club (-9 LUFS)', tip: 'Master · 48 kHz · 24-bit WAV · -9 LUFS · -0.5 dBTP', renderedTrack: 'master', sampleRate: '48000', bitDepth: '24', dither: 'none', format: 'wav', normalize: false, lufsTarget: '-9', truePeak: '-0.5', convertMono: false, includeMasterChain: false },
@@ -883,6 +1048,7 @@
       presetsRow,
       form,
       metaDetails,
+      lyricsDetails,
       progWrap,
       summary,
       h('div.exp-actions', null, closeBtn, exportBtn),
@@ -893,6 +1059,7 @@
       sampleRate, bitDepth, dither, normalize, lufsTarget, truePeak, convertMono, realtime, includeMasterChain, tailSeconds,
       format, projectFormat, projectExportBtn, folder, folderBrowse, name,
       metaTitle, metaArtist, metaAlbum, metaBpm, metaKey, metaIsrc,
+      exportLyricsTxt, lyricsTimestamps, lyricsText, lyricsScanBtn, lyricsExportBtn, lyricsEditorBtn,
       progWrap, progBar, progText, summary, closeBtn, exportBtn, dialog,
     };
 
@@ -975,6 +1142,7 @@
     buildPayload,
     run: runExport,
     exportProject,
+    exportLyrics,
   };
 
   HX.exportDialog = api;

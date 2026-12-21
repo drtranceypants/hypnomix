@@ -520,6 +520,7 @@
     const lanes = (t) => { if (HX.auto) HX.auto.rows(t, y).forEach((r) => { out.push(r); y += r.hgt; }); };   // automation lanes (js/automation.js)
     if (HX.auto) HX.auto.tempoRows().forEach((r) => { out.push(r); y += r.hgt; });                          // the tempo track
     if (HX.chordTrack) HX.chordTrack.rows().forEach((r) => { r.y = y; out.push(r); y += r.hgt; });          // the Chord Track (js/chord_track.js)
+    if (HX.lyrics) HX.lyrics.rows().forEach((r) => { r.y = y; out.push(r); y += r.hgt; });                  // the Lyrics Track (js/lyrics.js)
     S.session.tracks.forEach((t) => {
       if (HX.groups && HX.groups.hidden(t)) return;      /* folded group members: js/groups.js */
       if (HX.trackMatchesFilter && !HX.trackMatchesFilter(t)) return;
@@ -1748,6 +1749,7 @@
     };
     if (HX.auto) headers.append(...HX.auto.tempoHeader());
     if (HX.chordTrack) headers.append(...HX.chordTrack.header());
+    if (HX.lyrics) headers.append(...HX.lyrics.header());
     let visTrackIdx = 0;
     S.session.tracks.forEach((t) => {
       if (HX.groups && HX.groups.hidden(t)) return;      /* folded group members: js/groups.js */
@@ -2473,6 +2475,7 @@
       if (r.autoLane) return HX.auto.drawLane(ctx, r, { X, w, colors });
       if (r.tempoLane) return HX.auto.drawTempo(ctx, r, { X, w, colors });
       if (r.chordLane) return HX.chordTrack.draw(ctx, r, { X, w, colors });
+      if (r.lyricsLane) return HX.lyrics.draw(ctx, r, { X, w, colors });
       if (r.lane) return HX.takes.drawLane(ctx, r, { X, w, colors, drawClip });
       if (r.t && r.t.isMaster) { drawMasterWave(ctx, r, w); return; }
       if (r.t && r.t.isGroup && r.group) { drawGroupRow(ctx, r, w); return; }
@@ -3684,6 +3687,7 @@
       const hit = hitAt(x, y);
       if (!hit) return;
       if (hit.row.chordLane) return HX.chordTrack.pointerDown(e, hit, { rect, B, X, lanesWrap });   // a chord block (js/chord_track.js)
+      if (hit.row.lyricsLane) return HX.lyrics.pointerDown(e, hit, { rect, B, X, lanesWrap });      // a lyric line (js/lyrics.js)
       if (hit.row.lane) return HX.takes.pointerDown(e, hit, { rect, B, snap, lanesWrap });   // drag across a take: comp it
       if (hit.row.autoLane || hit.row.tempoLane) return HX.auto.pointerDown(e, hit, { rect, B, X, snap, lanesWrap });   // an automation point, or the tempo track
       if (hit.zone === 'xfade') return HX.xfade.pointerDown(e, hit, { rect, B, X, lanesWrap });
@@ -4217,6 +4221,7 @@
       const rect = lanesWrap.getBoundingClientRect();
       const hit = hitAt(e.clientX - rect.left, e.clientY - rect.top);
       if (hit && hit.row && hit.row.chordLane) return HX.chordTrack.dblclick(hit, e);   /* a chord block, or an empty spot on the Chord Track */
+      if (hit && hit.row && hit.row.lyricsLane) return HX.lyrics.dblclick(hit, e);      /* a lyric line on the Lyrics Track */
       if (HX.auto && HX.auto.dblclick(hit)) return;   /* a point on the line of an automation lane */
       if (hit && hit.row && hit.row.t && hit.row.t.isMaster) {
         if (HX.openMasterDevices) HX.openMasterDevices();
@@ -4546,6 +4551,7 @@
       if (!hit || !hit.row || !hit.row.t) return;
       e.preventDefault();
       if (hit.row.chordLane) return HX.chordTrack.contextMenu(e.clientX, e.clientY, hit.beat);
+      if (hit.row.lyricsLane) return HX.lyrics.open();
       if (hit.c) {
         if (!HX.isClipSelected || !HX.isClipSelected(hit.c.id)) HX.select(hit.row.t.id, hit.c.id);
         openClipMenu(e.clientX, e.clientY, hit.row, hit.c, hit.beat);
@@ -4571,7 +4577,7 @@
       const hz = c ? hit.zone : null;
       if (A.hover !== hv || A.hoverZone !== hz) { A.hover = hv; A.hoverZone = hz; A.dirty = true; }
       lanesWrap.style.cursor = c ? CURSOR[hit.zone] : '';
-      HX.info(hit && hit.zone === 'xfade' ? HX.xfade.info(hit) : hit && (hit.row.autoLane || hit.row.tempoLane) ? HX.auto.info(hit) : hit && hit.row.chordLane ? HX.chordTrack.info(hit) : hit && hit.row.lane ? HX.takes.info(hit) : c ? c.name + ' · ' + hit.row.t.name + ' · bar ' + (Math.floor(c.start / 4) + 1) + ', ' + (c.len / 4).toFixed(2) + ' bars · ' + INFO[hit.zone] : 'Click to place the playhead · pinch, ⌘-scroll, or Shift-scroll to zoom at pointer · ⌥-scroll: track height · drop audio files here to import');
+      HX.info(hit && hit.zone === 'xfade' ? HX.xfade.info(hit) : hit && (hit.row.autoLane || hit.row.tempoLane) ? HX.auto.info(hit) : hit && hit.row.chordLane ? HX.chordTrack.info(hit) : hit && hit.row.lyricsLane ? HX.lyrics.info(hit) : hit && hit.row.lane ? HX.takes.info(hit) : c ? c.name + ' · ' + hit.row.t.name + ' · bar ' + (Math.floor(c.start / 4) + 1) + ', ' + (c.len / 4).toFixed(2) + ' bars · ' + INFO[hit.zone] : 'Click to place the playhead · pinch, ⌘-scroll, or Shift-scroll to zoom at pointer · ⌥-scroll: track height · drop audio files here to import');
     });
     lanesWrap.addEventListener('mouseleave', () => { if (A.hover || A.hoverZone) { A.hover = null; A.hoverZone = null; A.dirty = true; } });
     bindDrop();

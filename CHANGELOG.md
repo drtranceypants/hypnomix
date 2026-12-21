@@ -3,7 +3,10 @@
 All notable changes to HypnoMix are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [2.1.3] - Unreleased
+## [2.1.3] - 2026-12-20
+
+### Added
+- **Lyric Scanner, Editor, Timeline Lane & `.txt` Export (`daw_lyrics.py`, `lyrics.js`, `export_dialog.js`):** scan any vocal track or selected audio clip for lyrical content with bar and second timestamps (uses local `mlx-whisper` / `faster-whisper` / `whisper` / macOS Speech when available, with built-in offline vocal-phrase alignment fallback), edit lines or raw text directly, toggle a synced **Lyrics** lane on the Arrangement timeline, click **Ask AI** on any line (or let the Assistant call `studio_control` `lyrics_find`) to pinpoint fixes by lyric phrase, and export editable lyrics to a `.txt` file (plain or timestamped with bars) right from the Lyrics Editor or the Export Audio dialog.
 
 ### Changed
 - **The HypnoDAW Remix judge hears your session as it plays:** it used to compare the remix with the song's files added together at full level from the start. Now every clip sits at its place, from its trim, for its length, at its track fader plus clip gain and pan, and muted or soloed-out tracks are left out. A centred mono track plays 3 dB down, as HypnoDAW's equal-power panner plays it. Plug-in effects can't be reproduced, and the judge's note says so. Before, a vocal with its fader at -10 dB was judged 10 dB too loud.

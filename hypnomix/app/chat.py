@@ -2330,6 +2330,21 @@ def _session_map_dynamic_note():
             if len(tl) > 24:
                 items.append(f"+{len(tl) - 24} more")
             lines.append("Track map: " + ", ".join(items))
+        try:
+            sess_path = getattr(DW.ENGINE, "session", None)
+            if sess_path:
+                sdir = Path(str(sess_path)).parent if Path(str(sess_path)).is_file() else Path(str(sess_path))
+                from hypnomix.app import daw_lyrics as _DLY
+                if _DLY.state_path(sdir).is_file():
+                    ly_data = _DLY.load(sdir)
+                    ly_n = len(ly_data.get("lines") or [])
+                    if ly_n > 0:
+                        lines.append(
+                            f"Lyrics: {ly_n} lines available (use studio_control action='lyrics_find' with "
+                            "{\"query\":\"...\"} to map lyric phrases to exact bars/seconds)."
+                        )
+        except Exception:
+            pass
         block = "\n".join(lines)
         if len(block) > MAX_SESSION_MAP_CHARS:
             block = block[: MAX_SESSION_MAP_CHARS - 16].rstrip() + "\n[map truncated]"

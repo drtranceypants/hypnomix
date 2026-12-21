@@ -21,6 +21,9 @@ READ_ONLY_ACTIONS: frozenset[str] = frozenset({
     "session_list_recent",
     "engine_list_all_tools",
     "mix_check",
+    "lyrics_get",
+    "lyrics_find",
+    "lyrics_scan",
 })
 
 MUTATING_ACTIONS: frozenset[str] = frozenset({
@@ -42,6 +45,8 @@ MUTATING_ACTIONS: frozenset[str] = frozenset({
     "engine_call_tool",
     "run_batch",
     "align_midi_to_audio",
+    "lyrics_save",
+    "lyrics_export",
 })
 
 ALL_ACTIONS: frozenset[str] = READ_ONLY_ACTIONS | MUTATING_ACTIONS
@@ -586,5 +591,90 @@ def execute(
             max_shift_ms=float(p.get("max_shift_ms") or 80.0),
             strength=float(p.get("strength") if p.get("strength") is not None else 1.0),
         )
+
+    # ── Session Lyrics: scan, inspect, search by lyric phrase, edit/save, export .txt ──
+    if act in ("lyrics_get", "lyrics_find", "lyrics_scan", "lyrics_save", "lyrics_export"):
+        from hypnomix.app import daw_lyrics as DLY
+        sp, err = _remix_anchor(engine, p)
+        if err:
+            return err
+        sess_dir = Path(str(sp)).parent if (sp and Path(str(sp)).is_file()) else (Path(str(sp)) if sp else None)
+
+        if act == "lyrics_get":
+            if not sess_dir or not sess_dir.is_dir():
+                return {"ok": False, "error": "open a HypnoDAW session first"}
+            data = DLY.load(sess_dir)
+            return {"ok": True, "count": len(data.get("lines") or []), **data}
+
+        if act == "lyrics_find":
+            query = str(p.get("query") or p.get("lyric") or p.get("text") or "").strip()
+            if not query:
+                raise ValueError("lyrics_find requires 'query' (a lyric word or phrase to locate)")
+            lines = p.get("lines")
+            if lines is None:
+                if not sess_dir or not sess_dir.is_dir():
+                    return {"ok": False, "error": "open a HypnoDAW session first"}
+                lines = DLY.load(sess_dir).get("lines") or []
+            matches = DLY.find_lyrics(lines, query, limit=int(p.get("limit") or 8))
+            return {"ok": True, "query": query, "count": len(matches), "matches": matches}
+
+        if act == "lyrics_scan":
+            audio_path = p.get("audio_path") or p.get("path")
+            if not audio_path and sess_dir and sess_dir.is_dir():
+                found = DLY.find_session_vocal_audio(sess_dir)
+                if found:
+                    audio_path = str(found)
+            if not audio_path:
+                return {"ok": False, "error": "no vocal audio file found; pass 'audio_path' or open a session with audio"}
+            bpm = float(p.get("bpm") or 120.0)
+            bpb = int(p.get("beats_per_bar") or 4)
+            res = DLY.scan_lyrics_from_audio(
+                audio_path,
+                bpm=bpm,
+                beats_per_bar=bpb,
+                language=str(p.get("language") or "en"),
+                lyrics_text=p.get("lyrics_text"),
+                allow_asr=bool(p.get("allow_asr", True)),
+            )
+            if sess_dir and sess_dir.is_dir() and bool(p.get("save", True)):
+                saved = DLY.save(
+                    sess_dir,
+                    res["lines"],
+                    bpm=bpm,
+                    beats_per_bar=bpb,
+                    source=res.get("source") or "scan",
+                    language=res.get("language") or "en",
+                    audio_file=res.get("audio_file") or Path(str(audio_path)).name,
+                )
+                res["lines"] = saved["lines"]
+                res["saved"] = True
+            return {"ok": True, "count": len(res.get("lines") or []), **res}
+
+        if act == "lyrics_save":
+            if not sess_dir or not sess_dir.is_dir():
+                return {"ok": False, "error": "open a HypnoDAW session first"}
+            bpm = float(p.get("bpm") or 120.0)
+            bpb = int(p.get("beats_per_bar") or 4)
+            lines = p.get("lines")
+            if lines is None and isinstance(p.get("text"), str):
+                lines = DLY.parse_lyrics_text(p["text"], bpm=bpm, beats_per_bar=bpb)
+            saved = DLY.save(sess_dir, lines or [], bpm=bpm, beats_per_bar=bpb, source="manual")
+            return {"ok": True, "count": len(saved.get("lines") or []), **saved}
+
+        if act == "lyrics_export":
+            folder = str(p.get("folder") or "~/Music/HypnoMix Exports")
+            name = str(p.get("name") or p.get("filename") or "Untitled_lyrics.txt")
+            raw_text = p.get("text") if isinstance(p.get("text"), str) else None
+            lines = p.get("lines")
+            if raw_text is None and lines is None and sess_dir and sess_dir.is_dir():
+                lines = DLY.load(sess_dir).get("lines") or []
+            return DLY.export_lyrics_txt(
+                folder,
+                name,
+                lines=lines,
+                raw_text=raw_text,
+                include_timestamps=bool(p.get("include_timestamps", False)),
+                title=str(p.get("title") or ""),
+            )
 
     raise ValueError(f"unhandled action: {act}")

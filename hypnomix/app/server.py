@@ -2408,22 +2408,22 @@ def _v170_route(method, path, body):
     """Tune & Align and Chord Track routes (v1.7.0) -> (status, payload) or None when the path is not theirs.
     Output paths must carry the right extension and the session must be an existing folder; bad input is a 400."""
     global _V170_ROUTES
-    if not (path.startswith("/api/daw/tune-align/") or path.startswith("/api/daw/chord-track/")):
+    if not (path.startswith("/api/daw/tune-align/") or path.startswith("/api/daw/chord-track/") or path.startswith("/api/daw/lyrics/")):
         return None
     if _V170_ROUTES is None:
-        from hypnomix.app import daw_chord_track as _CT, daw_tune_align as _TA
-        _V170_ROUTES = {**_TA.get_routes(), **_CT.get_routes()}
+        from hypnomix.app import daw_chord_track as _CT, daw_lyrics as _LY, daw_tune_align as _TA
+        _V170_ROUTES = {**_TA.get_routes(), **_CT.get_routes(), **_LY.get_routes()}
     fn = _V170_ROUTES.get((method, path))
     if fn is None:
         return 405 if any(p == path for _, p in _V170_ROUTES) else 404, {"error": "not here"}
     body = body if isinstance(body, dict) else {}
     out = body.get("out")
     if out:
-        want = ".wav" if path.startswith("/api/daw/tune-align/") else ".mid"
+        want = ".wav" if path.startswith("/api/daw/tune-align/") else (".txt" if path.startswith("/api/daw/lyrics/") else ".mid")
         if not isinstance(out, str) or Path(out).suffix.lower() != want:
             return 400, {"error": f"the output file must end in {want}"}
     for key, needed in (("path", path.endswith(("/analyze", "/apply", "/preview", "/detect"))),
-                        ("guide", path.endswith("/align") and body.get("guide_onsets") is None)):          # every audio file the request names is checked
+                        ("guide", path.startswith("/api/daw/tune-align/") and path.endswith("/align") and body.get("guide_onsets") is None)):          # every audio file the request names is checked
         src = body.get(key)
         if src is None and not needed:
             continue
@@ -2724,7 +2724,7 @@ def make_handler(port):
                                 r.append(None)
                             r[3] = dict(r[3] or {}, **{"Set-Cookie": AC.session_cookie_header(AC.new_session())})
                         return self.send(*r)
-                if u.path.startswith(("/api/daw/tune-align/", "/api/daw/chord-track/")):   # v1.7.0 tools (page token)
+                if u.path.startswith(("/api/daw/tune-align/", "/api/daw/chord-track/", "/api/daw/lyrics/")):   # v1.7.0+ tools (page token)
                     if not AC.is_authorized(self.headers, TOKEN):
                         return self.send(403, {"error": "open the app's own page to do this"})
                     if u.path == "/api/daw/tune-align/audio":     # a Tune & Align preview render, for the page to play
