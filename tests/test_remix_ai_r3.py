@@ -109,5 +109,46 @@ class TestMidiChordsFillTheSong(unittest.TestCase):
         self.assertEqual([c["bar"] for c in bp["bar_chords"] if c["quality"] == "rest"], [30, 31])
 
 
+class TestSampleFlipStemsLandWithTheOtherStems(unittest.TestCase):
+    """The one-step Remix sends no out_dir: the sample-flip stems were written as bare names into the server's own
+    folder (the full-song recheck of 2026-12-21 found 6 of them there and 5 empty tracks in HypnoDAW)."""
+
+    def _flip_out_dir(self, render_result):
+        import tempfile
+        import types
+        from unittest import mock
+        from hypnomix.app import daw_sample_flip as DSF
+        seen = {}
+
+        def fake_flips(**kw):
+            seen["out_dir"] = kw.get("out_dir")
+            return []
+
+        fake_render = types.SimpleNamespace(render_remix_stems=lambda **kw: render_result(kw))
+        body = {"remix": {"tracks": [{"role": "pad", "name": "Pad"}], "automation": [], "genre": "house"},
+                "techniques": ["reverse_pad_swells"], "render_engine": "python"}
+        with mock.patch.object(DR, "DREN", fake_render), mock.patch.object(DSF, "render_sample_flip_stems", fake_flips):
+            try:
+                DR.render_blended_stems(body)
+            except Exception:
+                pass                            # only the folder the flips were given matters here
+        self.assertIn("out_dir", seen, "the sample flips were never asked for")
+        return seen["out_dir"]
+
+    def test_flips_go_in_the_folder_the_renderer_reports(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            got = self._flip_out_dir(lambda kw: {"stems": [{"role": "pad", "path": str(Path(td) / "04_pad.wav")}],
+                                                 "stem_dir": td})
+            self.assertEqual(Path(str(got)).resolve(), Path(td).resolve())
+
+    def test_flips_go_beside_the_first_stem_when_no_folder_is_named(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            got = self._flip_out_dir(lambda kw: {"stems": [{"role": "pad", "path": str(Path(td) / "04_pad.wav")}]})
+            self.assertEqual(Path(str(got)).resolve(), Path(td).resolve())
+            self.assertNotEqual(str(got), ".", "never the server's own folder")
+
+
 if __name__ == "__main__":
     unittest.main()

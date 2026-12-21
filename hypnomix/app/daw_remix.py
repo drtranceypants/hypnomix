@@ -7406,11 +7406,15 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
     active_techs = _normalize_techniques(raw_techs, genre_id_eff)
     wants_flip_stems = any(t in SAMPLE_FLIP_AUDIO_TECHNIQUES for t in active_techs)
 
-    stem_out_dir = Path(str(res.get("out_dir") or out_dir or "")) if isinstance(res, dict) else None
-    if (not stem_out_dir or not str(stem_out_dir)) and stems_list:
-        first_p = stems_list[0].get("path")
-        if first_p:
-            stem_out_dir = Path(str(first_p)).parent
+    # the folder the stems are in (the renderers name it `stem_dir`); never Path(""), which is the server's own folder
+    # (the one-step Remix sends no out_dir, so its sample flips were written there and HypnoDAW got empty tracks)
+    stem_out_dir = None
+    if isinstance(res, dict):
+        raw_stem_dir = res.get("out_dir") or res.get("stem_dir") or out_dir
+        if raw_stem_dir:
+            stem_out_dir = Path(str(raw_stem_dir))
+        elif stems_list and isinstance(stems_list[0], dict) and stems_list[0].get("path"):
+            stem_out_dir = Path(str(stems_list[0]["path"])).parent
 
     if wants_flip_stems and stem_out_dir is not None:
         try:
