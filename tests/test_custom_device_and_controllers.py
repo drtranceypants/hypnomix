@@ -417,7 +417,10 @@ class CustomDeviceBuilderTests(unittest.TestCase):
             self.assertTrue(DAT.is_read_only("custom_device_plan"))
             self.assertFalse(DAT.is_read_only("custom_device_build"))
 
-            sc_rec = DAT.execute("store_recommend_tools", {"prompt": "warm vintage tape reverb", "feature": "custom_fx", "platform": "macos_arm64"}, engine=eng)
+            # The Store always uses this computer's platform, never one the caller names, and its
+            # installable offers are Mac-only, so pin a Mac host: on a Windows runner this came back empty.
+            with mock.patch.object(AIR, "_detect_platform", lambda override=None: "macos_arm64"):
+                sc_rec = DAT.execute("store_recommend_tools", {"prompt": "warm vintage tape reverb", "feature": "custom_fx", "platform": "macos_arm64"}, engine=eng)
             self.assertTrue(sc_rec["ok"])
             self.assertGreaterEqual(len(sc_rec["recommended"]), 1)
 
