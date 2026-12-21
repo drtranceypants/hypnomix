@@ -2965,6 +2965,13 @@ button { cursor: default; }
 .hx-width-val { font: 600 var(--fs-2xs)/1 var(--mono); color: var(--tx2); min-width: 34px; text-align: right; white-space: nowrap; }
 .arr-zoom .hx-width-slider { width: clamp(64px, calc(76px * var(--ui-scale)), 104px); margin: 0 2px; }
 
+/* A narrow Mixer bar (Assistant docked at the side, small window, big zoom): the width group drops its
+   label and readout, as the Session bar does, so More ▾ stays on the page instead of past its right edge */
+.view-mixer .mx-bar { container: mxbar / inline-size; }
+@container mxbar (max-width: 520px) {
+  .hx-width-ctl .hx-width-lbl, .hx-width-ctl .hx-width-val { display: none; }
+}
+
 /* ───────────── session clip grid ───────────── */
 :root { --sg-play: #38e56e; --sg-play-text: #4ef284; --sg-play-bg: rgba(56, 229, 110, 0.14); --sg-rec: #ff5566; }
 [data-theme="session-mid-dark"] {
@@ -4767,7 +4774,7 @@ button.cue-chip { border: 0; font: inherit; font-size: var(--fs-s); line-height:
 }
 @media (max-width: 600px) {
   .view-session .sg-bar { flex-wrap: nowrap; overflow: hidden; gap: 4px; padding: 2px 4px; }
-  .view-session .sg-bar .hx-width-ctl { gap: 3px; flex: 0 1 auto; min-width: 0; }
+  .view-session .sg-bar .hx-width-ctl { gap: 3px; flex: none; }   /* never narrower than its slider and Fit button: Fit would slide under the next group */
   .view-session .sg-bar .hx-width-lbl,
   .view-session .sg-bar .hx-width-val { display: none; }
   .view-session .sg-bar .hx-width-slider { width: 32px; min-width: 28px; }
@@ -6052,14 +6059,17 @@ html .app.as-bottom-dock[data-view="record"]:not(.as-view-hide):not(.dock-min):n
 html .app.as-bottom-dock[data-view="dj"]:not(.as-view-hide):not(.dock-min):not(.as-floating) {
   --bottom-h: var(--as-solo-h, clamp(148px, calc(120px * var(--ui-scale)), 190px)) !important;
 }
-/* Condensed single-row Assistant bar ONLY on the Review page by default; expands on click, reply, or top-border drag */
-html .app[data-view="review"].as-bottom-dock.as-solo-compact:not(.dock-min):not(.as-floating) {
+/* Condensed single-row Assistant bar on the Review page, and in any window too short for the open Assistant (assistant.js decides); expands on click, reply, or top-border drag */
+html .app.as-bottom-dock.as-solo-compact:not(.dock-min):not(.as-floating):not(.as-view-hide) {
   --bottom-h: calc(32px * var(--ui-scale)) !important;
 }
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .bottom-row {
+html .app.as-bottom-dock.as-solo-compact .bottom-row {
   overflow: visible;
 }
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .bottom-row > .assistant.as-compact-bar {
+/* the folded bar is there because the window is short: the view gives up its 180 px floor and scrolls
+   inside the room it has, so its foot is never drawn under the bar */
+html .app.as-bottom-dock.as-solo-compact:not(.dock-min):not(.as-floating) .main { min-height: 0; }
+html .app.as-bottom-dock.as-solo-compact .bottom-row > .assistant.as-compact-bar {
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -6071,11 +6081,11 @@ html .app[data-view="review"].as-bottom-dock.as-solo-compact .bottom-row > .assi
   position: relative;
   overflow: visible;
 }
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-body,
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-w-resize {
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-body,
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-w-resize {
   display: none !important;
 }
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-resize {
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-resize {
   display: block !important;
   position: absolute;
   left: 0;
@@ -6085,17 +6095,17 @@ html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compa
   cursor: row-resize;
   z-index: 35;
 }
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-head {
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-head {
   display: contents;
 }
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-title-btn,
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-mode,
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .demo-tag,
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-working-pill {
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-title-btn,
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-mode,
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .demo-tag,
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-working-pill {
   order: 0;
   flex: none;
 }
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-input {
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-input {
   flex: 1 1 auto;
   min-width: 180px;
   border-top: 0;
@@ -6104,17 +6114,17 @@ html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compa
   order: 1;
   position: relative;
 }
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-expand-btn,
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-float-btn,
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-menu-btn,
-html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-min-btn {
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-expand-btn,
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-float-btn,
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-menu-btn,
+html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-min-btn {
   order: 2;
   flex: none;
   margin-left: 0;
 }
 /* phone width: the message box gives up its 180 px floor so the bar fits instead of widening the page */
 @media (max-width: 600px) {
-  html .app[data-view="review"].as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-input { min-width: 0; }
+  html .app.as-bottom-dock.as-solo-compact .assistant.as-compact-bar .as-input { min-width: 0; }
 }
 .as-working-pill {
   font: 600 10.5px/1.2 var(--mono);

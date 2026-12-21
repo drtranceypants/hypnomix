@@ -1251,9 +1251,12 @@ def set_aside_stale_pending(session_path):
         return None
 
 
+NO_ENGINE_YET = "HypnoDAW's audio engine is not on this computer"   # Engine.attach() found nothing to use
+
+
 EXIT_CAUSES = {3: "The audio device was disconnected.", 4: "The audio device changed its sample rate.",
                9: "The engine hit a fatal error.", 70: "The engine hit an unexpected error.",
-               75: "A plug-in hung the audio thread."}
+               75: "A plug-in froze the audio."}
 EXIT_LINE = re.compile(r"hypnomix-engine exiting with code (\d+)")
 CRASH_LINE = re.compile(r"hypnomix-engine crashed: signal (\d+)")
 
@@ -3600,9 +3603,11 @@ class Engine:
                 self.mode, self.state, self.error = "attached", "attached", ""
             else:
                 self.mode, self.state = None, "stopped"
-                self.error = (f"no engine program found ({NAME}), and no HypnoMix Studio engine answers at {self.attach_url} "
-                              + ("(something else does, and it was left alone)" if answers(self.attach_url, timeout=0.4) else "")
-                              + ": open a HypnoMix Studio window and switch on Preferences → Control Surfaces → MCPHttp, or add HypnoMix Studio in Setup")
+                # plain words for a beginner; the address is named only when something else answers there
+                self.error = (NO_ENGINE_YET + " yet. Add it in Setup → Extras. If a HypnoDAW window is already open, switch on "
+                              "Preferences → Control Surfaces → MCPHttp in it, and HypnoMix uses that window."
+                              + (f" Another program answers at {self.attach_url}; it was left alone."
+                                 if answers(self.attach_url, timeout=0.4) else ""))
             return self.status()
 
     @staticmethod
@@ -4191,7 +4196,7 @@ class Engine:
                 self._last_exit = cause_text
                 if code == 75:
                     self.hung_plugin, self.hung_at = True, round(now, 3)
-                    self.error = "a plug-in hung the audio thread (exit code 75); starting the engine again on the same session"
+                    self.error = "a plug-in froze the audio (exit code 75); starting the engine again on the same session"
                 else:
                     self.error = f"the engine stopped (exit code {code}); starting it again on the same session"
                 if (was_starting or self.crashed_plugin or code == 75) and (now - self._last_crash_reported_at > 5.0):
@@ -4781,7 +4786,7 @@ class Engine:
     def status(self):
         b = self.binary()
         with self.lock:
-            if b and self.mode is None and self.error.startswith("no engine program found"):
+            if b and self.mode is None and self.error.startswith(NO_ENGINE_YET):
                 self.error = ""                           # HypnoMix Studio was added since that was said: it is no longer true
             pid = self.proc.pid if self.proc and self.proc.poll() is None else None
             sess = self.session

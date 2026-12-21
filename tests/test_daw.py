@@ -1439,6 +1439,17 @@ class Attach(unittest.TestCase):
         st = eng.start()
         self.assertEqual((st["state"], st["connected"]), ("stopped", False))
         self.assertIn("MCPHttp", st["error"])
+        # a beginner reads this under "Add HypnoMix Studio": what to do, in plain words, no program name or address
+        self.assertTrue(st["error"].startswith("HypnoDAW's audio engine is not on this computer yet. Add it in Setup"),
+                        st["error"])
+        for jargon in ("hypnomix-engine", "127.0.0.1", "/mcp", "HypnoMix Studio"):
+            self.assertNotIn(jargon, st["error"])
+
+    def test_the_no_engine_note_goes_once_the_engine_is_added(self):
+        eng = DW.Engine(attach_url="http://127.0.0.1:9/mcp")
+        self.assertTrue(eng.start()["error"])
+        with mock.patch.object(DW.Engine, "binary", lambda _self: Path(self.td.name) / "hypnomix-engine"):
+            self.assertEqual(eng.status()["error"], "")
 
     def test_finds_the_engine_program(self):
         self.patch.stop()

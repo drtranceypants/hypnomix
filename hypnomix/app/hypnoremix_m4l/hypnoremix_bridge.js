@@ -179,7 +179,7 @@ async function ensureServerRunning() {
         }
     }
     if (!launched) {
-        setBridgeLabel("Bridge: Offline \u2014 Python not found");
+        setBridgeLabel("Bridge: Offline (no Python)");   // one line in the 156 px box; the status line says what to do
         setStatus("Python not found \u2014 install Python 3 or start hypnoremix_server.py manually");
         return false;
     }

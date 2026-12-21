@@ -1267,6 +1267,148 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
                 finally:
                     browser.close()
 
+    def test_short_window_keeps_the_view_clear_of_the_docked_assistant(self) -> None:
+        """A 1024x640 window at 150% (or 800x600 at 125%) leaves about 200 px between the bars. The docked
+        Assistant used to keep its 180 px there, so the view row shrank to 20 px and the Remix page was drawn
+        under the chat. In a window that short the Assistant folds to its one-line bar instead."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            document.querySelectorAll('.tour-offer, .tour-nudge, .toast, #su-banner').forEach(e => e.remove());
+            const a = document.getElementById('app'), m = document.getElementById('main'), b = document.getElementById('bottomRow');
+            const mr = m.getBoundingClientRect(), br = b.getBoundingClientRect();
+            const x = mr.left + mr.width / 2, y = mr.top + Math.max(1, Math.min(mr.height, br.top - mr.top) / 2);
+            const hit = document.elementFromPoint(x, y);
+            return { cls: a.className, room: Math.round(br.top - mr.top), mainBottom: Math.round(mr.bottom), barTop: Math.round(br.top),
+                     barH: Math.round(br.height), hitsView: !!(hit && m.contains(hit)), hit: hit ? (hit.id || hit.className || hit.tagName) : null };
+        }"""
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                for css_w, css_h, zoom, short in ((683, 427, 1.5, True), (640, 480, 1.25, True), (1440, 900, 1.0, False)):
+                    ctx = browser.new_context(viewport={"width": css_w, "height": css_h}, device_scale_factor=zoom)
+                    page = ctx.new_page()
+                    page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && HX.emulator && HX.enterDemo", timeout=15000)
+                    page.evaluate("() => HX.enterDemo()")
+                    for view in ("remix", "mixer"):
+                        page.evaluate("(v) => { HX.setView(v); document.querySelectorAll('.tour-offer, .tour-nudge, .toast, #su-banner').forEach(e => e.remove()); }", view)
+                        self._settle(page, "() => { const a = document.getElementById('app'); return a && a.classList.contains('as-bottom-dock'); }")
+                        page.wait_for_timeout(400)
+                        res = page.evaluate(js)
+                        where = f"{round(css_w * zoom)}x{round(css_h * zoom)} at {round(zoom * 100)}%, {view}"
+                        self.assertIn("as-bottom-dock", res["cls"], f"{where}: expected the Assistant docked at the bottom: {res}")
+                        if short:
+                            self.assertIn("as-solo-compact", res["cls"], f"{where}: the Assistant should fold to its bar: {res}")
+                            self.assertGreaterEqual(res["room"], 120, f"{where}: the view gets too little height: {res}")
+                            self.assertLessEqual(res["mainBottom"], res["barTop"] + 1, f"{where}: the view is drawn under the Assistant: {res}")
+                            self.assertTrue(res["hitsView"], f"{where}: a click in the view lands on {res['hit']}: {res}")
+                        else:
+                            self.assertNotIn("as-solo-compact", res["cls"], f"{where}: a tall window keeps the open Assistant: {res}")
+                            self.assertGreaterEqual(res["barH"], 140, f"{where}: the open Assistant lost its height: {res}")
+                    ctx.close()
+            finally:
+                browser.close()
+
+    def test_session_bar_controls_stay_whole_and_apart_on_a_narrow_page(self) -> None:
+        """800x600 at 150% (or 1024x640 at 200%) gives a page under 600 px wide. The Session bar's track-width
+        group used to shrink below its own slider and Fit button there, so Fit slid under the Mixer / Sends
+        group and a click on it hit that group. Each control now keeps its size and the rest goes in More."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            document.querySelectorAll('.tour-offer, .tour-nudge, .toast, #su-banner').forEach(e => e.remove());
+            const bar = document.querySelector('#viewSession .sg-bar');
+            if (!bar) return null;
+            const br = bar.getBoundingClientRect();
+            const shown = [...bar.querySelectorAll('button, input')].filter(e => {
+                const r = e.getBoundingClientRect();
+                return r.width > 0 && r.height > 0 && !e.closest('.hx-more-pop') && r.left < br.right - 1;
+            });
+            const boxes = shown.map(e => { const r = e.getBoundingClientRect();
+                return { n: e.id || (e.textContent || '').trim().slice(0, 16) || e.className, l: r.left, r: r.right, t: r.top, b: r.bottom }; });
+            const overlaps = [];
+            for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+                const a = boxes[i], c = boxes[j];
+                const w = Math.min(a.r, c.r) - Math.max(a.l, c.l), h = Math.min(a.b, c.b) - Math.max(a.t, c.t);
+                if (w > 2 && h > 2) overlaps.push(a.n + ' / ' + c.n);
+            }
+            const fit = document.getElementById('sesWidthFitBtn'), fr = fit.getBoundingClientRect();
+            const hit = document.elementFromPoint(fr.left + fr.width / 2, fr.top + fr.height / 2);
+            const ctl = fit.closest('.hx-width-ctl').getBoundingClientRect();
+            return { overlaps, fitHit: !!(hit && fit.contains(hit)), hit: hit ? (hit.id || hit.className) : null,
+                     fitInside: fr.right <= ctl.right + 1 };
+        }"""
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                for css_w, css_h, zoom in ((533, 400, 1.5), (512, 320, 2.0)):
+                    ctx = browser.new_context(viewport={"width": css_w, "height": css_h}, device_scale_factor=zoom)
+                    page = ctx.new_page()
+                    page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && HX.emulator && HX.enterDemo", timeout=15000)
+                    page.evaluate("() => { HX.enterDemo(); HX.setView('session'); }")
+                    self._settle(page, "() => !!document.getElementById('sesWidthFitBtn') && document.getElementById('sesWidthFitBtn').getBoundingClientRect().width > 0")
+                    page.wait_for_timeout(500)
+                    res = page.evaluate(js)
+                    where = f"{round(css_w * zoom)}x{round(css_h * zoom)} at {round(zoom * 100)}%"
+                    self.assertIsNotNone(res, f"{where}: Session bar not found")
+                    self.assertEqual(res["overlaps"], [], f"{where}: Session bar controls overlap: {res}")
+                    self.assertTrue(res["fitInside"], f"{where}: Fit spills out of the track-width group: {res}")
+                    self.assertTrue(res["fitHit"], f"{where}: a click on Fit lands on {res['hit']}: {res}")
+                    ctx.close()
+            finally:
+                browser.close()
+
+    def test_mixer_more_button_stays_on_the_page_beside_a_side_assistant(self) -> None:
+        """800x600 at 125% with the Assistant docked at the side leaves the Mixer a 360 px bar. Its track-width
+        group (label, slider, readout, Fit) stayed 313 px wide, so More \u25be was pushed past the window's right
+        edge, out of reach. In a bar that narrow the label and readout step aside, as in the Session bar."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            document.querySelectorAll('.tour-offer, .tour-nudge, .toast, #su-banner').forEach(e => e.remove());
+            const more = document.querySelector('#viewMixer .mx-bar .hx-more-btn');
+            if (!more || !more.getBoundingClientRect().width) return null;
+            const r = more.getBoundingClientRect();
+            const hit = document.elementFromPoint(Math.min(innerWidth - 1, r.left + r.width / 2), r.top + r.height / 2);
+            const bar = more.closest('.mx-bar');
+            return { right: Math.round(r.right), vw: innerWidth, hits: !!(hit && more.contains(hit)), hit: hit ? (hit.id || hit.className) : null,
+                     barOver: bar.scrollWidth - bar.clientWidth, side: !document.getElementById('app').classList.contains('as-bottom-dock') };
+        }"""
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                for css_w, css_h, zoom in ((640, 480, 1.25), (640, 400, 2.0)):
+                    ctx = browser.new_context(viewport={"width": css_w, "height": css_h}, device_scale_factor=zoom)
+                    page = ctx.new_page()
+                    page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && HX.emulator && HX.enterDemo && HX.toggleAssistantBottomDock", timeout=15000)
+                    page.evaluate("() => { HX.enterDemo(); HX.setView('mixer'); HX.toggleAssistantBottomDock(false, true); const a = document.getElementById('app'); if (a.classList.contains('dock-min')) HX.toggleDock(); }")
+                    self._settle(page, "() => { const m = document.querySelector('#viewMixer .mx-bar .hx-more-btn'); return !!m && m.getBoundingClientRect().right <= innerWidth + 1; }")
+                    page.wait_for_timeout(300)
+                    res = page.evaluate(js)
+                    where = f"{round(css_w * zoom)}x{round(css_h * zoom)} at {round(zoom * 100)}%"
+                    self.assertIsNotNone(res, f"{where}: the Mixer bar's More button is missing")
+                    self.assertTrue(res["side"], f"{where}: expected the Assistant docked at the side: {res}")
+                    self.assertLessEqual(res["right"], res["vw"] + 1, f"{where}: More \u25be runs past the window edge: {res}")
+                    self.assertTrue(res["hits"], f"{where}: a click on More \u25be lands on {res['hit']}: {res}")
+                    ctx.close()
+            finally:
+                browser.close()
+
     def test_modular_module_names_print_above_patch_cables(self) -> None:
         """Wave 46: a cord resting across a second-row faceplate (DLY-2, CHAMBER REVERB) never hides the module name.
         The cable canvas is made hit-testable for the probe, so elementFromPoint reports the true paint order."""

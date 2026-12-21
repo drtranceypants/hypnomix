@@ -40,12 +40,12 @@ def _entries(res: Any, *keys: str) -> list[dict]:
 def _why(reason: Any, bypassed: bool) -> str:
     r = _s(reason)
     if _HANG_RE.search(r):
-        return "it hung the audio thread earlier"
+        return "it froze the audio earlier"
     if _CRASH_RE.search(r):
-        return "it crashed the engine during an earlier load"
+        return "it crashed HypnoDAW when it was loaded before"
     if bypassed:
-        return "the engine's watchdog switched it off"
-    return "it is on the engine's blocklist"
+        return "HypnoDAW switched it off when it stalled"
+    return "HypnoDAW keeps it switched off"
 
 
 def stub_catalog(call: Call) -> dict[str, Any]:
@@ -194,9 +194,9 @@ def check_render_stubs(call: Call) -> dict[str, Any]:
         elif missing and _s(pl.get("reason")):
             why = _why(pl.get("reason"), False)
         elif missing:
-            why = "it is not installed or did not load, so the engine kept an empty placeholder"
+            why = "it is not installed or did not load, so its slot stayed empty"
         else:
-            why = "the engine loaded it switched off"
+            why = "HypnoDAW opened it switched off"
         found.append({"name": name, "track": "Master" if row["is_master"] else row["track"], "why": why,
                       "id": (hit or {}).get("id") or _s(pl.get("uniqueId"))})
         if hit:
@@ -211,9 +211,9 @@ def check_render_stubs(call: Call) -> dict[str, Any]:
     if unseen and not path.get("lists_missing"):
         n = len({s.get("id") for s in unseen})
         message = (message + " " if message else "") + (
-            f"This engine version cannot list plug-ins it left out when it opened the session. Its blocklist holds {n} "
-            f"plug-in{'s' if n != 1 else ''}; if this session uses {'any of them' if n != 1 else 'it'}, "
-            f"{'they' if n != 1 else 'it'} did nothing in this render. Update the HypnoMix Studio engine for a full check.")
+            f"This version of HypnoDAW's engine can't say which plug-ins it left out of the session. It keeps {n} "
+            f"plug-in{'s' if n != 1 else ''} switched off; if this session uses {'any of them' if n != 1 else 'it'}, "
+            f"{'they' if n != 1 else 'it'} did nothing in this render. Update the engine in Setup → Extras for a full check.")
     return {"checked": True, "stubs": found, "error": partial, "message": message,
             "unverified": sorted({_s(s.get("id")) for s in unseen}) if not path.get("lists_missing") else []}
 
