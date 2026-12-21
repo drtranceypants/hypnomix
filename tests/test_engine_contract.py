@@ -53,6 +53,7 @@ SKIP_WHY = (f"SKIPPED: no engine named (set {ENGINE_ENV} to a hypnomix-engine pr
 
 BLOCKED_ID = "urn:ardour:a-eq"          # ACE EQ: kept out by hand (a manual blocklist entry stays on every build)
 BLOCKED_NAME = "ACE EQ"
+HEARD = ["ACE EQ on Master", "ACE EQ on Vox"]      # sorted; ACE EQ on the muted track did nothing anyway, so not named
 TONE_SEC = 8.0
 SR = 48000
 
@@ -167,7 +168,8 @@ def _automate(eng, track_id, control, lo, hi):
 
 
 def build_session(root):
-    """A new session: "Vox" (an imported 440 Hz tone, ACE EQ then ACE Reverb), "Keys" (the sampler, filter Off, its
+    """A new session: "Vox" (an imported 440 Hz tone, ACE EQ then ACE Reverb), "Muted" (a muted track with ACE EQ), ACE
+    EQ on the Master bus, "Keys" (the sampler, filter Off, its
     Filter Cutoff automated) and "Pads" (the sampler, filter Off, cutoff NOT automated, then a plug-in whose own
     parameter 17 is automated). Saved, the engine stopped, and ACE EQ then kept out by hand in the blocklist."""
     tone = Path(root) / "tone.wav"
@@ -180,6 +182,11 @@ def build_session(root):
         vox = ids["Vox"]
         eng.tool("plugin_add", {"id": vox, "uniqueId": BLOCKED_ID})
         eng.tool("plugin_add", {"id": vox, "uniqueId": "urn:ardour:a-reverb"})
+        eng.tool("tracks_add", {"type": "audio", "name": "Muted", "count": 1, "inputChannels": 2, "outputChannels": 2})
+        ids = _track_ids(eng)
+        eng.tool("plugin_add", {"id": ids["Muted"], "uniqueId": BLOCKED_ID})
+        eng.tool("track_set_mute", {"id": ids["Muted"], "value": True})
+        eng.tool("plugin_add", {"id": ids["Master"], "uniqueId": BLOCKED_ID})
         for name in ("Keys", "Pads"):
             eng.tool("tracks_add", {"type": "midi", "name": name, "count": 1})
         ids = _track_ids(eng)
@@ -260,8 +267,10 @@ class EngineContract(unittest.TestCase):
                              f"HYPNOMIX_CONTRACT_EXPECT_MISSING={EXPECT_MISSING} but the engine "
                              f"{'lists' if self.lists_missing else 'does not list'} missingPlugins")
         if self.lists_missing:
-            mp = self.vox_info["missingPlugins"]
-            self.assertTrue(any(m.get("uniqueId") == BLOCKED_ID and m.get("blocklisted") for m in mp), json.dumps(mp))
+            for name in ("Vox", "Muted", "Master"):      # the engine lists it on every track; the app drops the muted one
+                mp = self.headless.tool("track_get_info", {"id": self.facts["ids"][name]}).get("missingPlugins")
+                self.assertTrue(any(m.get("uniqueId") == BLOCKED_ID and m.get("blocklisted") for m in mp or []),
+                                f"{name}: {json.dumps(mp)}")
 
     # --- the app's own code, as a render runs it ------------------------------------------------------------------
 
@@ -270,8 +279,9 @@ class EngineContract(unittest.TestCase):
         res = RS.check_render_stubs(self.call)
         self.assertTrue(res["checked"], res)
         if self.lists_missing:
-            self.assertEqual([(s["name"], s["track"]) for s in res["stubs"]], [(BLOCKED_NAME, "Vox")], res)
+            self.assertEqual(sorted(f"{s['name']} on {s['track']}" for s in res["stubs"]), HEARD, res)
             self.assertIn("ACE EQ on Vox", res["message"])
+            self.assertNotIn("Muted", res["message"])
         else:
             self.assertEqual(res["stubs"], [], res)
             self.assertIn("cannot list plug-ins it left out", res["message"])
@@ -287,14 +297,14 @@ class EngineContract(unittest.TestCase):
     def test_dawreview_report_lists_the_stub(self):
         from hypnomix.app import dawreview as DR
         rep = DR.render_stub_report(self.engine)
-        self.assertEqual(rep["stubs"], ["ACE EQ on Vox"] if self.lists_missing else [], rep)
+        self.assertEqual(sorted(rep["stubs"]), HEARD if self.lists_missing else [], rep)
         self.assertTrue(rep["lines"], rep)
 
     def test_remix_stub_check_gives_the_release_gate_the_names(self):
         from hypnomix.app import daw_remix as RM
         res = RM.remix_stub_check(self.engine)
         self.assertTrue(res["checked"], res)
-        self.assertEqual(res["names"], ["ACE EQ on Vox"] if self.lists_missing else [], res)
+        self.assertEqual(sorted(res["names"]), HEARD if self.lists_missing else [], res)
         self.assertTrue(res["message"], res)
 
     def test_sampler_filter_off_warns_only_for_its_own_cutoff_lane(self):
@@ -315,6 +325,35 @@ class EngineContract(unittest.TestCase):
         self.assertGreater(m["rms_dbfs"], -50.0, m)
         want = "ACE EQ on Vox" if self.lists_missing else "cannot list plug-ins it left out"
         self.assertTrue(any(want in w for w in out.get("render_warnings") or []), out.get("render_warnings"))
+
+    def test_wet_stem_import_exports_with_the_engine_and_warns(self):
+        """stem_import starts its own engine (its own MCP client) on a copy of the session: the stems come from the
+        engine, not the offline renderer, the Vox stem is the tone, and the report carries the stub line."""
+        from unittest import mock
+        import soundfile as sf
+        from hypnomix.app import daw as DW
+        from hypnomix.project import stem_import as SI
+        copy = self.root / "StemCopy"
+        shutil.copytree(self.root / "Contract", copy, ignore=shutil.ignore_patterns("*.pending", "*.bak", "*.autosave*"))
+        ardour_file = copy / "Contract.ardour"
+        info = SI._parse_session_info(ardour_file)
+        tracks = [t for t in info["stem_tracks"] if t.get("name") == "Vox"]
+        self.assertEqual(len(tracks), 1, info["stem_tracks"])
+        stems = self.root / "stems"
+        stems.mkdir()
+        env = dict(DW.engine_env(), HOME=str(self.root / "home"), HYPNOMIX_HOME=str(self.root / "hm"),
+                   HYPNOMIX_APP_HOME=str(self.root / "app"), HYPNOMIX_DISKCARE="off",
+                   HYPNOMIX_VST3_PATH=str(self.root / "novst3"), HYPNOMIX_VST2_PATH=str(self.root / "novst2"))
+        notes, logs = [], []
+        with mock.patch.object(DW, "engine_env", return_value=env):
+            out = SI._render_via_engine(ENGINE, ardour_file, stems, tracks, "stems-wet", int(4.0 * SR), logs.append,
+                                        notes)
+        self.assertIsNotNone(out, logs)
+        data, sr = sf.read(str(out[0]), always_2d=True)
+        self.assertAlmostEqual(len(data) / sr, 4.0, delta=1.1, msg=logs)      # 4 s and up to 1 s of tail
+        self.assertGreater(float(abs(data).max()), 0.05, logs)
+        want = "ACE EQ on Vox" if self.lists_missing else "cannot list plug-ins it left out"
+        self.assertTrue(any(want in n for n in notes), notes)
 
 
 if __name__ == "__main__":
