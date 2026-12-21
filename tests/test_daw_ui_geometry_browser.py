@@ -1314,6 +1314,60 @@ class DawUiGeometryBrowserChecks(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_session_bar_controls_stay_whole_and_apart_on_a_narrow_page(self) -> None:
+        """800x600 at 150% (or 1024x640 at 200%) gives a page under 600 px wide. The Session bar's track-width
+        group used to shrink below its own slider and Fit button there, so Fit slid under the Mixer / Sends
+        group and a click on it hit that group. Each control now keeps its size and the rest goes in More."""
+        from playwright.sync_api import sync_playwright
+
+        js = """() => {
+            document.querySelectorAll('.tour-offer, .tour-nudge, .toast, #su-banner').forEach(e => e.remove());
+            const bar = document.querySelector('#viewSession .sg-bar');
+            if (!bar) return null;
+            const br = bar.getBoundingClientRect();
+            const shown = [...bar.querySelectorAll('button, input')].filter(e => {
+                const r = e.getBoundingClientRect();
+                return r.width > 0 && r.height > 0 && !e.closest('.hx-more-pop') && r.left < br.right - 1;
+            });
+            const boxes = shown.map(e => { const r = e.getBoundingClientRect();
+                return { n: e.id || (e.textContent || '').trim().slice(0, 16) || e.className, l: r.left, r: r.right, t: r.top, b: r.bottom }; });
+            const overlaps = [];
+            for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+                const a = boxes[i], c = boxes[j];
+                const w = Math.min(a.r, c.r) - Math.max(a.l, c.l), h = Math.min(a.b, c.b) - Math.max(a.t, c.t);
+                if (w > 2 && h > 2) overlaps.push(a.n + ' / ' + c.n);
+            }
+            const fit = document.getElementById('sesWidthFitBtn'), fr = fit.getBoundingClientRect();
+            const hit = document.elementFromPoint(fr.left + fr.width / 2, fr.top + fr.height / 2);
+            const ctl = fit.closest('.hx-width-ctl').getBoundingClientRect();
+            return { overlaps, fitHit: !!(hit && fit.contains(hit)), hit: hit ? (hit.id || hit.className) : null,
+                     fitInside: fr.right <= ctl.right + 1 };
+        }"""
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel="chrome", headless=True)
+            except Exception:
+                browser = p.chromium.launch(headless=True)
+            try:
+                for css_w, css_h, zoom in ((533, 400, 1.5), (512, 320, 2.0)):
+                    ctx = browser.new_context(viewport={"width": css_w, "height": css_h}, device_scale_factor=zoom)
+                    page = ctx.new_page()
+                    page.add_init_script("try { localStorage.setItem('hx.tourPrompted', '1'); localStorage.setItem('hx.tour', 'done'); } catch (e) {}")
+                    page.goto(f"http://127.0.0.1:{self.port}/index.html", wait_until="load", timeout=20000)
+                    page.wait_for_function("() => window.HX && HX.emulator && HX.enterDemo", timeout=15000)
+                    page.evaluate("() => { HX.enterDemo(); HX.setView('session'); }")
+                    self._settle(page, "() => !!document.getElementById('sesWidthFitBtn') && document.getElementById('sesWidthFitBtn').getBoundingClientRect().width > 0")
+                    page.wait_for_timeout(500)
+                    res = page.evaluate(js)
+                    where = f"{round(css_w * zoom)}x{round(css_h * zoom)} at {round(zoom * 100)}%"
+                    self.assertIsNotNone(res, f"{where}: Session bar not found")
+                    self.assertEqual(res["overlaps"], [], f"{where}: Session bar controls overlap: {res}")
+                    self.assertTrue(res["fitInside"], f"{where}: Fit spills out of the track-width group: {res}")
+                    self.assertTrue(res["fitHit"], f"{where}: a click on Fit lands on {res['hit']}: {res}")
+                    ctx.close()
+            finally:
+                browser.close()
+
     def test_modular_module_names_print_above_patch_cables(self) -> None:
         """Wave 46: a cord resting across a second-row faceplate (DLY-2, CHAMBER REVERB) never hides the module name.
         The cable canvas is made hit-testable for the probe, so elementFromPoint reports the true paint order."""
