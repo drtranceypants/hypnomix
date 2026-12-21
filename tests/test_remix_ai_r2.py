@@ -296,7 +296,7 @@ class TestDropsFromDrums(unittest.TestCase):
 
     def test_onsets_from_the_full_mix_are_not_drums(self):
         # a drumless song read through audio_path: its note attacks are counted as kicks and snares
-        rows = [{"bar": b, "kicks": [0.0, 1.0] if 4 <= b < 12 else [], "snares": [0.5] if 4 <= b < 12 else [],
+        rows = [{"bar": b, "kicks": [0.0, 1.0] if b >= 4 else [], "snares": [0.5] if b >= 4 else [],
                  "hats": []} for b in range(32)]
         groove = {"has_user_drums": True, "source": "full_mix", "bars": rows}
         self.assertIsNone(DR._sections_from_drum_groove(groove, None, 32))

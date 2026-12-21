@@ -3620,6 +3620,12 @@ def _sections_from_drum_groove(
     # A count-in or a fill or two is not a drum part to read sections from.
     if len(active) < max(4, bars // 4):
         return None
+    # Only a read of the whole song sets its sections. The drum reader loads a few drum regions (and the pages send
+    # the first clips of each track), so drums that stop well before the end usually mean the rest was never read:
+    # keep the harmony's sections then.
+    last_hit = max(i for i, d in enumerate(dens) if d > 0)
+    if drum_groove.get("partial") or bars - 1 - last_hit > max(8, bars // 8):
+        return None
     # Against the 95th percentile of the bars that have drums (not the single busiest bar), clamped to 1.
     pos = 0.95 * (len(active) - 1)
     lo_i = int(math.floor(pos))
@@ -3637,6 +3643,10 @@ def _sections_from_drum_groove(
         h_max = max(harm)
         if h_max > 0:
             energy = [round(0.7 * e + 0.3 * (h / h_max), 4) for e, h in zip(energy, harm)]
+    # Drums and harmony at one level all through: nothing to read (the energy reader would give its default layout,
+    # not this song's).
+    if max(energy) - min(energy) < 0.12:
+        return None
     sections = _detect_sections_from_energy(energy, bars)
     # Bars before the drums first come in are the intro, however long (the energy reader only calls the first
     # block an intro): whole blocks only, and never past the first drop.
@@ -3800,6 +3810,8 @@ def _extract_drum_groove(
     return {
         "has_user_drums": bool(total_kicks > 0 or total_snares > 0),
         "source": source_kind,
+        # More regions than the reader loads: the read covers only part of the song.
+        "partial": len(sources) > 6,
         "total_kicks": total_kicks,
         "total_snares": total_snares,
         "total_hats": total_hats,
@@ -4104,6 +4116,25 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                         h_entry["tones"] = list(entry["tones"])
                         h_entry.update(_half_fields(b_idx, half_i))
                         midi_half_chords.append(h_entry)
+                # The page sends only the first clips of each MIDI track, so a chord clip that repeats through the
+                # song arrives once. When the chords stop well before the song ends, the bars that were read repeat
+                # over the rest, instead of leaving the remix silent there. A real ending's few silent bars stay
+                # silent.
+                sounding = [i for i, bc in enumerate(midi_bar_chords) if bc["quality"] != "rest"]
+                if sounding and midi_bars - 1 - sounding[-1] >= max(4, midi_bars // 4):
+                    last = sounding[-1]
+                    period = int(math.ceil((last + 1) / 4.0)) * 4
+                    for b_idx in range(last + 1, midi_bars):
+                        src = b_idx % period
+                        if src > last:
+                            continue
+                        bc = dict(midi_bar_chords[src], bar=b_idx, tones=list(midi_bar_chords[src]["tones"]))
+                        midi_bar_chords[b_idx] = bc
+                        for half_i in (0, 1):
+                            h_src = midi_half_chords[src * 2 + half_i]
+                            h_entry = dict(h_src, bar=b_idx, tones=list(h_src.get("tones") or []))
+                            h_entry.update(_half_fields(b_idx, half_i))
+                            midi_half_chords[b_idx * 2 + half_i] = h_entry
                 if any(
                     (h0["root_pc"], h0["quality"]) != (h1["root_pc"], h1["quality"])
                     for h0, h1 in zip(midi_half_chords[0::2], midi_half_chords[1::2])
