@@ -365,5 +365,37 @@ class EngineContract(unittest.TestCase):
         self.assertTrue(any(want in n for n in notes), notes)
 
 
+    def test_importcheck_engine_opens_the_session_and_renders_an_excerpt(self):
+        """importcheck starts its own engine (its own READY wait and MCP client) on a copy of the session: it reads
+        the rate, lists the tracks and renders a 4 s excerpt of the mix, and close() stops it."""
+        import soundfile as sf
+        from hypnomix.project import importcheck as IC
+        copy = self.root / "ImportCheckCopy"
+        shutil.copytree(self.root / "Contract", copy, ignore=shutil.ignore_patterns("*.pending", "*.bak", "*.autosave*"))
+        keep = {k: os.environ.get(k) for k in ("HYPNOMIX_ENGINE", "HYPNOMIX_VST3_PATH", "HYPNOMIX_VST2_PATH",
+                                             "HYPNOMIX_DISKCARE")}
+        os.environ.update(HYPNOMIX_VST3_PATH=str(self.root / "novst3"), HYPNOMIX_VST2_PATH=str(self.root / "novst2"),
+                          HYPNOMIX_DISKCARE="off", HYPNOMIX_ENGINE=str(ENGINE))     # HYPNOMIX_ENGINE: what importcheck runs
+        eng = None
+        try:
+            eng = IC.Engine(copy, self.root / "home", port=_free_port(), snapshot="Contract")
+            self.assertEqual(eng.rate, SR)
+            self.assertIn("Vox", [t.get("name") for t in eng.tracks()])
+            out = self.root / "importcheck-mix.wav"
+            eng.mix(out, end_samples=5 * SR, start_samples=SR)
+            data, sr = sf.read(str(out), always_2d=True)
+            self.assertAlmostEqual(len(data) / sr, 4.0, delta=0.02)
+            self.assertGreater(float(abs(data).max()), 0.05)
+        finally:
+            if eng is not None:
+                eng.close()
+            for k, v in keep.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertIsNotNone(eng.p.poll(), "importcheck's engine still runs after close()")
+
+
 if __name__ == "__main__":
     unittest.main()

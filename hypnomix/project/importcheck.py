@@ -37,9 +37,11 @@ import argparse
 import json
 import math
 import os
+import queue
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -255,6 +257,7 @@ def compare_track(ref, test, sr):
 # ---------------------------------------------------------------- the private engine
 
 ENGINE_PORT = 47931
+READY_LIMIT_SEC = 300.0      # a busy computer can take minutes to open a big session; give up only after this
 
 
 def find_engine():
@@ -278,17 +281,50 @@ class Engine:
         self.p = subprocess.Popen([str(find_engine()), "--port", str(port), "--no-websockets", "-b", "None (Dummy)",
                                    "--parent-pid", str(os.getpid()), str(self.session), snapshot or self.session.name],
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True, encoding="utf-8")
-        for line in self.p.stdout:
-            if "READY" in line:
-                m = re.search(r"rate=(\d+)", line)
-                self.rate = int(m.group(1)) if m else 44100
-                break
-            if "ERROR" in line:
-                raise SystemExit("the engine could not open the session: " + line.strip())
-        else:
-            raise SystemExit("the engine did not start")
+        # Read the engine's output on a side thread for its whole life: the wait below can then give up on an engine
+        # that is running but silent (a plain `for line in stdout` waited forever), and a chatty engine never fills
+        # the pipe and stalls once READY has been read.
+        heard, seen = queue.Queue(), {}
+        self._listening = True
+        threading.Thread(target=self._drain, args=(heard,), daemon=True).start()
+
+        def _said_ready_or_error():
+            while True:
+                try:
+                    line = heard.get_nowait()
+                except queue.Empty:
+                    return False
+                if line is None:
+                    return False
+                for word in ("READY", "ERROR"):
+                    if word in line:
+                        seen[word] = line
+                        return True
+
+        from hypnomix.app import daw
+        ok, why = daw.wait_engine_ready(self.p, _said_ready_or_error, limit=READY_LIMIT_SEC,
+                                        say=lambda note: print("importcheck: " + note, file=sys.stderr, flush=True))
+        if not ok:
+            t_end = time.monotonic() + 2.0          # an engine that printed ERROR and quit: still give its last words
+            while "ERROR" not in seen and time.monotonic() < t_end and _said_ready_or_error() is False:
+                time.sleep(0.05)
+        self._listening = False                  # from here on the side thread only empties the pipe
+        if "ERROR" in seen:
+            self.close()
+            raise SystemExit("the engine could not open the session: " + seen["ERROR"].strip())
+        if not ok:
+            self.close()
+            raise SystemExit("the engine did not start: " + why)
+        m = re.search(r"rate=(\d+)", seen["READY"])
+        self.rate = int(m.group(1)) if m else 44100
         self.rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
                                 "clientInfo": {"name": "importcheck", "version": "1"}})
+
+    def _drain(self, heard):
+        for line in self.p.stdout:
+            if self._listening:
+                heard.put(line)
+        heard.put(None)
 
     def rpc(self, method, params=None):
         b = {"jsonrpc": "2.0", "id": 1, "method": method}
