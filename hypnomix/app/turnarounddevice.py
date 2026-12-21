@@ -988,10 +988,11 @@ def controls():
         None, label_rect=[176, y1 + 38, 32, 15])
     for i, (_, name, label, w) in enumerate(EFFECTS):
         if i < MAIN:
-            rect = [4 + i * 57.5, y2, 44, 48]
+            rect = [4 + i * 57.5, y2, 50, 48]
         else:
             j = i - MAIN
-            rect = [644 + (j % 4) * 57.5, y1 if j < 4 else y2, 44, 48]
+            # 50 px wide: Live 12 writes "Tape echo" and "Ping-pong" about 46 px wide above the knob
+            rect = [644 + (j % 4) * 57.5, y1 if j < 4 else y2, 50, 48]
         add(name, "live.dial", label, rect, _p(label + " weight", label, 1, 0, 10, w, unit=0), None)
     return c
 
