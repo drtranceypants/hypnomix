@@ -27,9 +27,11 @@ import hashlib
 import importlib
 import importlib.util
 import json
+import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -913,6 +915,29 @@ def _whole(v, what, lo, hi):
 
 
 # ---------------------------------------------------------------- running tools inside a job
+_CRASH_SIGNALS = ("SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE", "SIGABRT")
+_WINDOWS_CRASHES = {0xC0000005: "access violation", 0xC00000FD: "stack overflow", 0xC0000409: "stack buffer overrun"}
+
+
+def crash_sentence(cmd, code):
+    """A plain sentence when a tool's process died instead of finishing (a signal on macOS and Linux, a Windows
+    exception code), else "". Without it the page would show the tool's last progress line (or, with Python's fault
+    handler on, a list of loaded modules) as the reason the make failed."""
+    if code is None:
+        return ""
+    if os.name != "nt" and code < 0:
+        try:
+            name = signal.Signals(-code).name
+        except ValueError:
+            name = f"signal {-code}"
+        how = f"it crashed ({name})" if name in _CRASH_SIGNALS else f"it was ended ({name})"
+    elif os.name == "nt" and code >= 0xC0000000:
+        how = f"it crashed ({_WINDOWS_CRASHES.get(code, f'error 0x{code:08X}')})"
+    else:
+        return ""
+    return f"hypnomix {cmd} stopped before it finished: {how}. Try it again."
+
+
 def sh(argv):
     """Run one hypnomix command inside the job's thread, its output into the job's log. Returns (exit code, its text)."""
     SV = _sv()
@@ -936,6 +961,10 @@ def sh(argv):
         return 1, str(e)
     if SV.JOB["stopped"]:
         raise RuntimeError("Stopped by you.")
+    crash = crash_sentence(argv[0] if argv else "", code)
+    if crash:                                                # the last thing said is why it failed (last_line reads it)
+        SV.JOB["log"].append(crash)
+        lines.append(crash)
     return code, "\n".join(lines)
 
 

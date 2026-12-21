@@ -39,9 +39,18 @@ re-running 17 remaining files"), fails that one file only, and runs the files th
 so one crash can never hide the results of the files after it. A crash before any test started (while importing) is
 found by halving the unreached files until the one that crashes is alone.
 
+CRASH RETRY. A file whose child died of a NATIVE crash in the middle of its tests (a segfault or bus error on macOS, an
+access violation 0xC0000005 on Windows) is run once more, alone, in a fresh child. The CI crashes of this kind were inside
+numba's compiled code (librosa's localmax during estimate_tuning, Mac 3.12, twice on 2026-12-20; Windows 3.12 in gufunc
+code three times in the nightly shuffle) and the same files passed when run again. When the second run passes, the run
+passes, and a CRASH RETRY line says which file crashed and how (a ::warning:: on GitHub Actions, so it shows on the run's
+page). When it crashes or fails again, that fails the run as before. Never retried: a test failure, a timeout, an abort,
+an exit status a test chose, a crash between files or while importing; and at most MAX_CRASH_RETRIES files per run.
+
 The exit status is 0 only when every test passed.
 """
 import argparse
+import collections
 import json
 import os
 import re
@@ -200,6 +209,9 @@ class Group:
         self.todo = list(files)
         self.reruns = []            # the fresh groups that ran this group's files after it died (crash forensics)
         self.died = None            # (exit status, the file it was running or None) when the child died mid-run
+        self.file_counts = {}       # file -> passed + skipped results read for it (taken back when the file is retried)
+        self.crash_retry = None     # (file, how it crashed) when this group is a CRASH RETRY of one file
+        self.retried = []           # (file, how, passed again) for the files this group's crash sent round once more
 
     def tree(self):
         """This group and every re-run group under it."""
@@ -259,6 +271,21 @@ FILE_TIMEOUT = 420.0 if WINDOWS else 300.0
 # The API fuzz takes ~85 s on a macOS runner and over 300 s on a Windows one.
 FILE_TIMEOUT_AT_LEAST = {"test_api_fuzz_and_auth_v170.py": 900.0}
 MAX_RERUN_DEPTH = 12          # crash forensics never re-runs deeper than this (each level removes a file or halves the set)
+MAX_CRASH_RETRIES = 2         # files per run that a native crash may send round once more (CRASH RETRY in the docstring)
+# exit statuses of a native crash: killed by SIGSEGV / SIGBUS / SIGILL (POSIX gives -signal), or a Windows access violation
+NATIVE_CRASH_SIGNALS = tuple(getattr(signal, n) for n in ("SIGSEGV", "SIGBUS", "SIGILL") if hasattr(signal, n))
+WINDOWS_ACCESS_VIOLATION = 0xC0000005
+
+
+def native_crash(rc):
+    """How a child exit status reads when it is a native crash ("SIGSEGV", "access violation 0xC0000005"), else None."""
+    if rc is None:
+        return None
+    if rc < 0 and -rc in NATIVE_CRASH_SIGNALS:
+        return signal.Signals(-rc).name
+    if rc == WINDOWS_ACCESS_VIOLATION or rc == WINDOWS_ACCESS_VIOLATION - (1 << 32):
+        return "access violation 0xC0000005"
+    return None
 
 
 def run_group(g, runner, scratch_root, numba_dir, progress, total, done_files, file_timeout=FILE_TIMEOUT, depth=0):
@@ -299,6 +326,18 @@ def _fatal_excerpt(text, limit=14):
     return " | ".join(l.strip() for l in lines if l.strip())
 
 
+RETRY_LOCK = threading.Lock()
+CRASH_RETRIED = []            # the files this run has sent round once more (at most MAX_CRASH_RETRIES)
+
+
+def crash_retry_line(group, f, how):
+    line = (f"CRASH RETRY: {f} crashed in group {group} ({how}) and passed when run again on its own. It counts as "
+            f"passed; a second crash would have failed the run. A crash that comes back is a bug to find.")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        line += f"\n::warning title=Native crash, passed on retry::{f} crashed ({how}) and passed when run again on its own"
+    return line
+
+
 def handle_death(g, runner, scratch_root, numba_dir, progress, total, done_files, file_timeout, depth, state, unseen):
     """The child died before its summary. Name the file it was running, fail ONLY that file, and run the files it never
     reached in a fresh group, so one crash can never hide the results of the files after it. When the child died before
@@ -316,11 +355,25 @@ def handle_death(g, runner, scratch_root, numba_dir, progress, total, done_files
         if f not in done_files:
             done_files.append(f)
 
+    how = None if state["timed_out"] else native_crash(g.rc)
+    retry = None
+    if dead and how and g.crash_retry is None:
+        with RETRY_LOCK:
+            if len(CRASH_RETRIED) < MAX_CRASH_RETRIES and dead not in CRASH_RETRIED:
+                CRASH_RETRIED.append(dead)
+                retry = dead
     if dead:
         rest = [f for f in unseen if f != dead]
         progress(f"group {g.name} {why} while running {dead}; re-running {len(rest)} remaining files"
+                 + (f" and {dead} once more on its own ({how}: CRASH RETRY)" if retry else "")
                  + (f"\n    {excerpt}" if excerpt else ""))
-        fail(dead, "while running this file")
+        if retry:
+            # its results so far are taken back: the retry counts them again (or fails)
+            for k, n in g.file_counts.pop(dead, {}).items():
+                g.counts[k] -= n
+            g.per_file.setdefault(dead, 0.0)
+        else:
+            fail(dead, "while running this file")
         subsets = [rest] if rest else []
     elif len(unseen) == 1:
         progress(f"group {g.name} {why} while starting {unseen[0]}" + (f"\n    {excerpt}" if excerpt else ""))
@@ -344,6 +397,20 @@ def handle_death(g, runner, scratch_root, numba_dir, progress, total, done_files
         r = Group(f"{g.name}r{i + 1}" if len(subsets) > 1 else f"{g.name}r", files)
         g.reruns.append(r)
         run_group(r, runner, scratch_root, numba_dir, progress, total, done_files, file_timeout, depth + 1)
+    if retry:
+        c = Group(f"{g.name}c", [retry])
+        c.crash_retry = (retry, how)
+        g.reruns.append(c)
+        if retry in done_files:
+            done_files.remove(retry)
+        run_group(c, runner, scratch_root, numba_dir, progress, total, done_files, file_timeout, depth + 1)
+        again = not c.failures and not c.died
+        g.retried.append((retry, how, again))
+        if again:
+            progress(crash_retry_line(g.name, retry, how))
+        else:
+            progress(f"CRASH RETRY: {retry} crashed in group {g.name} ({how}) and did not pass when run again on its "
+                     f"own (group {c.name}): that fails the run")
     if not dead and len(subsets) == 2 and not any(r.died for r in g.reruns):
         # the halves both ran to the end: the crash came from the files together (or from the clean-up after the last test)
         last = state["started"] or g.name
@@ -452,8 +519,10 @@ def run_group_inner(g, runner, scratch_root, numba_dir, progress, total, done_fi
                 seen.add(f)
                 if status in ("PASSED", "XFAIL"):
                     g.counts["passed"] += 1
+                    g.file_counts.setdefault(f, collections.Counter())["passed"] += 1
                 elif status in ("SKIPPED",):
                     g.counts["skipped"] += 1
+                    g.file_counts.setdefault(f, collections.Counter())["skipped"] += 1
                 else:
                     g.counts["failed"] += 1
                     g.failures.append(f"{f}::{test}")
@@ -534,6 +603,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     runner = pick_runner(args.runner)
+    del CRASH_RETRIED[:]                                   # a new run: none retried yet
     files = all_test_files()
     durations = load_durations()
     w = weights(files, durations)
@@ -639,6 +709,10 @@ def main(argv=None):
     for g in deaths:
         log(f"group {g.name} died (exit {g.died[0]}) while running {g.died[1] or 'no single test (see its re-runs)'}; "
             f"re-ran: {', '.join(r.name for r in g.reruns) or 'nothing left'}")
+    for g in deaths:
+        for f, how, again in g.retried:
+            log(crash_retry_line(g.name, f, how) if again else
+                f"CRASH RETRY: {f} crashed in group {g.name} ({how}) and failed again when run on its own")
     if failures:
         log("FAILED:")
         for x in failures:

@@ -1768,7 +1768,13 @@
           suppressPendingStop = true;
         }
       }
-      const staleTrackLaunch = !staleTrackBta && pollSeq != null && trackAppliedSeq[tid] && pollSeq < trackAppliedSeq[tid] && Object.prototype.hasOwnProperty.call(prevTracks, t.trackId) && prevTracks[t.trackId];
+      /* A poll is stale for a track when it was read before the reply now shown for it. A poll that started WHILE that
+         track's launch was in flight carries the launch's own seq (a launch bumps cmdSeq again only when it ends), and it
+         may have read the engine before it switched: it is stale too. Not for a stop: a stop does not bump cmdSeq when it
+         ends, so the polls after it carry the stop's seq and must be read. */
+      const appliedSeq = trackAppliedSeq[tid];
+      const readBeforeReply = pollSeq != null && appliedSeq && (pollSeq < appliedSeq || (pollSeq === appliedSeq && trackLaunchSeq[tid] === appliedSeq));
+      const staleTrackLaunch = !staleTrackBta && readBeforeReply && Object.prototype.hasOwnProperty.call(prevTracks, t.trackId) && prevTracks[t.trackId];
       if (suppressPendingStop) {
         const stoppedSlots = {};
         for (const sk of Object.keys(slots)) {

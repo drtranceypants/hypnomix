@@ -33,7 +33,9 @@
 #
 # PYTHONFAULTHANDLER=1 in every test job: a native crash (numba/llvmlite on 3.9, a Windows access violation) prints the
 # Python stack of every thread instead of nothing, and tools/fasttest.py names the file a dead group was running and runs
-# the files it never reached in a fresh group. The nightly `unittest-shuffle` job deals the files into groups in a random
+# the files it never reached in a fresh group. A file whose child died of a native crash (segfault, access violation: the
+# numba crashes in librosa code) runs once more on its own; a pass there passes the job with a CRASH RETRY warning on the
+# run's page, a second crash fails it (tools/fasttest.py, "CRASH RETRY"). The nightly `unittest-shuffle` job deals the files into groups in a random
 # order (fasttest --shuffle, the seed is the run id and is printed), so a test that passes only after another one fails
 # there first. It runs on Windows: the Mac runners are the scarce ones, and this workflow never uses Linux (above).
 #

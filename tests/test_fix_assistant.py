@@ -397,11 +397,21 @@ class SavedAsItGoes(Base):
     def test_the_message_and_the_waiting_card_are_on_disk_before_the_turn_ends(self):
         CH.update_settings({"provider": "ollama", "model": "m"})
         conv = self.work / "assistant" / "conversation.json"
-        steps = lambda i, msgs: oresp(calls=[ocall("c1", "run_hypnomix", {"command": "tidy", "args": ["a.als", "--apply", "b.als"]})]) if i == 1 else oresp("ok")
+        # The model's first answer waits until the file has been read: on a loaded machine the turn's thread could
+        # otherwise answer and save its tool call before this test reads, and the file would hold two messages
+        # (['tidy my song', ''] in CI at load 48). Only the model waits; the save it checks is the real one.
+        read = threading.Event()
+
+        def steps(i, msgs):
+            if i == 1:
+                read.wait(10)
+                return oresp(calls=[ocall("c1", "run_hypnomix", {"command": "tidy", "args": ["a.als", "--apply", "b.als"]})])
+            return oresp("ok")
         Fake, seen = openai_fake(steps)
         with mock.patch("openai.OpenAI", Fake):
             CH.send("tidy my song")
             saved = json.loads(conv.read_text(encoding="utf-8"))                            # at once: just the person's words
+            read.set()
             self.assertEqual([m["content"] for m in saved["history"]], ["tidy my song"])
             for _ in range(200):
                 if CH.state()["pending"]:

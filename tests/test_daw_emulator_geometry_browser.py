@@ -934,6 +934,20 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
             rect: [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)],
         };
     }"""
+    @classmethod
+    def _wait_popover_on_screen(cls, page, pop_id: str, anchor_sel: str, timeout: int = 3000) -> None:
+        """After a window resize, wait until the page has handled it and the popover is back on screen. A fixed
+        200 ms wait failed on a busy CI runner: WebKit had not yet run the resize handler, so the popover still sat
+        where it was for the old, wider window. The test's assertion afterwards still decides; this only stops it
+        looking too early (a popover that never comes back on screen still fails, 3 s later)."""
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+        try:
+            page.wait_for_function("(a) => { const r = (" + cls._POP_JS + ")(a); return r.open && r.onScreen; }",
+                                   arg=[pop_id, anchor_sel], timeout=timeout)
+        except PlaywrightTimeout:
+            pass
+
     _LAYOUT_NAMES = {"ableton": "Ableton Live", "logic": "Logic-style", "pt": "PT-style", "gb": "GB-style", "fl": "FL-style", "reaper": "REAPER"}
 
     def _new_page(self, browser, vw: int, vh: int, extra_init: str = ""):
@@ -1060,7 +1074,7 @@ class DawEmulatorGeometryAndHotkeysBrowserTests(unittest.TestCase):
                         page.click("#emuBtnTheme", timeout=3000)
                         page.wait_for_timeout(80)
                         page.set_viewport_size({"width": 1024, "height": 640})
-                        page.wait_for_timeout(200)
+                        self._wait_popover_on_screen(page, "themePopover", "#emuBtnTheme")
                         res = page.evaluate(self._POP_JS, ["themePopover", "#emuBtnTheme"])
                         self.assertTrue(res["open"] and res["onScreen"], f"{engine}|resize to 1024x640: {res}")
                         self.assertEqual(errors, [], f"{engine}|{vw}x{vh}: page errors {errors[:3]}")
