@@ -920,8 +920,12 @@ def analyze_harmony_subbar(
         # match as clearly and its 3rd must sound on its own. Songs with no candidate skip this (no extra work).
         cand = [h for h in range(n_half_bars) if borrowed_hb[h]]
         # A bass note outside the key: a borrowed chord's root, or a stray note (a slip, a slide, a passing note).
+        # Only with a bass stem of its own: read from a full mix the bass note is often a guess, and the stray
+        # rule below then changed about 7% of the chords of real songs with nothing to show it was better.
+        has_bass_stem = y_bass_mono is not None and y_bass_mono.size > 0
         off_key_bass = [h for h in range(n_half_bars)
-                        if active_flags[h] and half_bar_bass_pc[h] is not None and half_bar_bass_pc[h] not in scale_pcs]
+                        if has_bass_stem and active_flags[h] and half_bar_bass_pc[h] is not None
+                        and half_bar_bass_pc[h] not in scale_pcs]
         upper_units: list[np.ndarray | None] = []
         if cand or off_key_bass:
             upper_units = _upper_halfbar_chroma(
