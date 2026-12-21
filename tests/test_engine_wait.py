@@ -155,6 +155,8 @@ class StemImportWaitsForASlowEngine(unittest.TestCase):
         self.assertIsNone(out)
         self.assertEqual(calls, [])
         self.assertTrue(any("no stems_export" in line for line in logs), logs)
+        # it answered, so it is not "still starting": the busy-computer note must not appear
+        self.assertFalse(any("still starting" in line for line in logs), logs)
         self.assertLess(waited, 75.0)
         self.assertTrue(proc.terminated)
 

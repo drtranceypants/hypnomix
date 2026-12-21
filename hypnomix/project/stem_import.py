@@ -497,7 +497,11 @@ def _render_via_engine(
             return time.monotonic() - answered_at[0] >= 60.0
 
         # a busy computer can take more than a minute to start it: keep waiting while the process lives (up to 5 min)
-        ready, why = daw.wait_engine_ready(proc, _answers, say=lambda line: log(f"stem_import: {line}"))
+        def _say(line: str) -> None:
+            if not answered_at:                  # an engine that already answered is not "still starting"
+                log(f"stem_import: {line}")
+
+        ready, why = daw.wait_engine_ready(proc, _answers, say=_say)
         if ready and "stems_export" not in tool_names:
             log("stem_import: this engine has no stems_export tool; using offline renderer")
             return None
