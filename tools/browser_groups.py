@@ -20,6 +20,7 @@ A key with "@engine" is that engine alone; a key without one is the file with th
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -27,6 +28,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
+# Importing the tests package gives the process a scratch HOME (tests/__init__.py), and `gh` then finds no login
+# ("gh auth login", exit 4). Keep the environment from before that import for the `gh` calls.
+_ENV = dict(os.environ)
 from tests.test_ci_browser_job_coverage import OS_ENGINES, job_groups, splits_by_engine  # noqa: E402  (one parser for both)
 
 TESTS = REPO / "tests"
@@ -78,8 +82,14 @@ def estimate(groups, durations):
 
 
 def _gh(*args):
-    return subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          check=True).stdout
+    run = lambda a: subprocess.run(["gh", *a], capture_output=True, text=True, encoding="utf-8", errors="replace", env=_ENV)
+    r = run(args)
+    if r.returncode and "--allow-escape-sequences" in (r.stderr or "") and args[:1] == ("api",):
+        # newer gh refuses to print a job log holding terminal colour codes unless asked; the log lines are only parsed
+        r = run(("api", "--allow-escape-sequences", *args[1:]))
+    if r.returncode:
+        raise subprocess.CalledProcessError(r.returncode, ["gh", *args], r.stdout, r.stderr)
+    return r.stdout
 
 
 def from_run(run, repo):
