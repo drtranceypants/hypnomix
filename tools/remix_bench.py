@@ -2,11 +2,13 @@
 """Remix Mode benchmark: songs made in code with known answers, scored on the plan Remix Mode makes.
 
 Every song is built here from a chord chart, a section map and a tempo, so the right answer is known exactly. Each
-song goes through `daw_remix.build_remix` in two ways:
+song goes through `daw_remix.build_remix` in three ways:
 
 * ``midi``:  the song's chord and drum parts as MIDI notes (what Generate sends from MIDI tracks), and
 * ``audio``: the same parts rendered to short WAV stems (harmonic, bass, drums) in a temp folder, which Remix Mode
-  reads with its audio chord and beat reader (no AI stem separation anywhere).
+  reads with its audio chord and beat reader (no AI stem separation anywhere), in the Generative AI sidebar's two
+  steps (Analyze, then Build from the blueprint), and
+* ``audio1``: the same stems in the Remix Mode panel's one step (the paths straight to Build, no chords sent).
 
 Metrics (lower is better unless noted):
 
@@ -27,7 +29,7 @@ Metrics (lower is better unless noted):
 
 ``plan_sha`` is a hash of the plan's notes and sections, so a change can show which songs' plans it left alone.
 
-Usage:  python tools/remix_bench.py [--mode midi|audio|both] [--json OUT.json] [--song NAME]
+Usage:  python tools/remix_bench.py [--mode midi|audio|audio1|both|all] [--json OUT.json] [--song NAME]
 """
 from __future__ import annotations
 
@@ -429,9 +431,24 @@ def build_request(bp: Dict[str, Any]) -> Dict[str, Any]:
     return body
 
 
+def one_step_request(song: Dict[str, Any], stems: Dict[str, Path]) -> Dict[str, Any]:
+    """What the Remix Mode panel sends (remix_mode.js buildRequestPayload): the audio paths straight to Build, with
+    no chords, so build_remix runs the analysis itself."""
+    body = analyze_request(song, "audio", stems)
+    body.update({"genre": "dubstep", "drum_groove_mode": "ai_sets_groove", "mpe_enabled": False})
+    return body
+
+
 def make_plan(song: Dict[str, Any], mode: str, stems: Optional[Dict[str, Path]] = None) -> Dict[str, Any]:
     from hypnomix.app import daw_remix as DR
 
+    if mode == "audio1":
+        assert stems is not None
+        plan = DR.build_remix(one_step_request(song, stems))
+        bp = plan.get("blueprint") or {}
+        plan["analyzed"] = {"root": bp.get("root"), "scale": bp.get("scale"), "sections": bp.get("sections"),
+                            "chords": bp.get("chords"), "half_bar_chords": plan.get("half_bar_chords")}
+        return plan
     bp = DR.analyze_song(analyze_request(song, mode, stems))["blueprint"]
     plan = DR.build_remix(build_request(bp))
     plan["analyzed"] = {"root": bp.get("root"), "scale": bp.get("scale"), "sections": bp.get("sections"),
@@ -486,13 +503,13 @@ def run(modes: List[str], only: Optional[str] = None) -> Dict[str, Any]:
     out: Dict[str, Any] = {"songs": {}, "summary": {}}
     tmp = None
     try:
-        if "audio" in modes:
+        if "audio" in modes or "audio1" in modes:
             tmp = Path(tempfile.mkdtemp(prefix="hypnomix-remixbench-"))
         for song in SONGS:
             if only and song["name"] != only:
                 continue
             for mode in modes:
-                stems = render_stems(song, tmp) if mode == "audio" else None
+                stems = render_stems(song, tmp) if mode in ("audio", "audio1") else None
                 plan = make_plan(song, mode, stems)
                 out["songs"][f"{song['name']}/{mode}"] = score_plan(plan, song)
                 if stems:
@@ -527,11 +544,12 @@ def _print_table(res: Dict[str, Any]) -> None:
 
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--mode", choices=("midi", "audio", "both"), default="both")
+    ap.add_argument("--mode", choices=("midi", "audio", "audio1", "both", "all"), default="both",
+                    help="audio1 = the Remix Mode panel's one step (paths straight to Build); all = midi+audio+audio1")
     ap.add_argument("--json", help="write the full result here")
     ap.add_argument("--song", help="only this song")
     a = ap.parse_args(argv)
-    modes = ["midi", "audio"] if a.mode == "both" else [a.mode]
+    modes = {"both": ["midi", "audio"], "all": ["midi", "audio", "audio1"]}.get(a.mode, [a.mode])
     res = run(modes, a.song)
     _print_table(res)
     if a.json:

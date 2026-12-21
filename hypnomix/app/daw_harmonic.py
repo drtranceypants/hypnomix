@@ -56,6 +56,99 @@ _QUALITY_DEFS: tuple[tuple[str, tuple[int, ...], tuple[float, ...], float], ...]
 # half bar at least this well (cosine), and this much better than the best chord in the key.
 _BORROWED_MIN_MATCH = 0.70
 _BORROWED_MARGIN = 0.04
+# ...and its 3rd must sound in the upper harmony at least this loud next to the loudest pitch class there.
+_BORROWED_THIRD_MIN = 0.20
+_UPPER_FMIN_HZ = 220.0  # A3: the upper-harmony check hears nothing below this
+
+
+def _lock_bass_notes_by_half_bar(
+    notes: list[dict[str, Any]],
+    borrowed_hb: list[bool],
+    root_pc: int,
+    ivs: Any,
+) -> list[dict[str, Any]]:
+    """Snap the bass notes into the key half bar by half bar (2 beats each), keeping them as played in the half
+    bars that hold a borrowed chord. A held note whose half bars disagree is split there, so an Ab held from a Dm
+    half bar into an Ab one plays A then Ab, never A against the Ab chord (or Ab against the Dm)."""
+    n_hb = len(borrowed_hb)
+    out: list[dict[str, Any]] = []
+    for bn in notes:
+        if not isinstance(bn, dict) or "pitch" not in bn:
+            continue
+        st = float(bn.get("start", 0.0))
+        end = st + float(bn.get("dur", 0.0))
+        pieces: list[tuple[float, float, bool]] = []
+        t = st
+        while t < end - 1e-6:
+            h = int(t // 2.0 + 1e-9)
+            seg_end = min(end, (h + 1) * 2.0)
+            keep = 0 <= h < n_hb and borrowed_hb[h]
+            if pieces and pieces[-1][2] == keep:
+                pieces[-1] = (pieces[-1][0], seg_end, keep)
+            else:
+                pieces.append((t, seg_end, keep))
+            t = seg_end
+        first_piece = len(out)
+        for p0, p1, keep in pieces or [(st, end, False)]:
+            pitch = int(bn["pitch"]) if keep else quantize_midi_to_scale(int(bn["pitch"]), root_pc, ivs)
+            piece = dict(bn)
+            piece.update({"pitch": pitch, "start": round(p0, 4), "dur": round(p1 - p0, 4)})
+            if "pc" in bn or not keep:
+                piece["pc"] = pitch % 12
+            if len(out) > first_piece and out[-1]["pitch"] == pitch:  # pieces of this one note only
+                out[-1]["dur"] = round(out[-1]["dur"] + piece["dur"], 4)
+                out[-1]["vel"] = max(out[-1].get("vel", 0), piece.get("vel", 0))
+            else:
+                out.append(piece)
+    return out
+
+
+def _upper_halfbar_chroma(
+    y_harm: np.ndarray,
+    y_bass: np.ndarray | None,
+    sr: int,
+    hop: int,
+    tuning: float,
+    downbeat_offset_sec: float,
+    half_bar_sec: float,
+    n_half_bars: int,
+    dur_sec: float,
+) -> list[np.ndarray | None]:
+    """Unit chroma per half bar of the harmony above the bass: the bass stem is taken out of the mix (at its own
+    least-squares level, so a mix made at other gains still loses it), and the chroma hears nothing below A3."""
+    y_up = np.asarray(y_harm, dtype=np.float64)
+    if y_bass is not None and y_bass.size > 0 and y_up.size > 0:
+        n = min(y_up.size, y_bass.size)
+        b = np.asarray(y_bass[:n], dtype=np.float64)
+        bb = float(np.dot(b, b))
+        if bb > 1e-12:
+            gain = float(np.dot(y_up[:n], b)) / bb
+            if gain > 0.0:
+                y_up = y_up.copy()
+                y_up[:n] = y_up[:n] - gain * b
+    try:
+        chroma_u = librosa.feature.chroma_cqt(
+            y=y_up.astype(np.float32), sr=sr, hop_length=hop, tuning=tuning, fmin=_UPPER_FMIN_HZ, n_octaves=5)
+    except Exception:
+        return [None] * n_half_bars
+    n_frames = chroma_u.shape[1]
+    out: list[np.ndarray | None] = []
+    for h in range(n_half_bars):
+        t0 = downbeat_offset_sec + h * half_bar_sec
+        t1 = t0 + half_bar_sec
+        f0 = max(0, int(librosa.time_to_frames(t0, sr=sr, hop_length=hop)))
+        f1 = min(n_frames, int(librosa.time_to_frames(t1, sr=sr, hop_length=hop)))
+        if f1 <= f0 or t0 >= dur_sec:
+            out.append(None)
+            continue
+        span = f1 - f0
+        pad = max(1, span // 16) if span >= 6 else 0
+        s0 = f0 + pad
+        s1 = f1 - pad if (f1 - pad) > s0 else f1
+        c_vec = np.mean(chroma_u[:, s0:s1], axis=1).astype(np.float64)
+        c_norm = float(np.linalg.norm(c_vec))
+        out.append(c_vec / c_norm if c_norm >= 1e-8 else None)
+    return out
 
 MAX_BARS = 1024      # the most bars one analysis lays out (a request for more is cut to this, never a huge allocation)
 
@@ -803,6 +896,7 @@ def analyze_harmony_subbar(
     # key change) is kept: the bass plays its root and the chord's notes match it clearly better than any chord in
     # the key. Those half bars keep the bass as played and are read without the lock.
     borrowed_hb = [False] * n_half_bars
+    stray_bass_hb = [False] * n_half_bars
     if strict_key_lock:
         diatonic_idx = [i for i, t in enumerate(templates) if set(t[4]).issubset(scale_pcs)]
         for h in range(n_half_bars):
@@ -820,12 +914,44 @@ def analyze_harmony_subbar(
             best_in = max(float(cos[i]) for i in diatonic_idx)
             if best_out >= _BORROWED_MIN_MATCH and best_out >= best_in + _BORROWED_MARGIN:
                 borrowed_hb[h] = True
-        hb_of = [int(float(bn.get("start", 0.0)) // 2.0) if isinstance(bn, dict) else -1 for bn in bass_midi_notes]
-        for bn, hb in zip(bass_midi_notes, hb_of):
-            if isinstance(bn, dict) and "pitch" in bn and not (0 <= hb < n_half_bars and borrowed_hb[hb]):
-                q_p = quantize_midi_to_scale(int(bn["pitch"]), root_pc, ivs)
-                bn["pitch"] = q_p
-                bn["pc"] = q_p % 12
+        # The bass alone can make its own chord: its note (and a bright bass's overtones: the 3rd harmonic is its
+        # 5th, the 5th its major 3rd) sits in the chroma above. So every candidate is checked again on the upper
+        # harmony only (the bass stem taken out when there is one, and nothing below A3), where the chord must
+        # match as clearly and its 3rd must sound on its own. Songs with no candidate skip this (no extra work).
+        cand = [h for h in range(n_half_bars) if borrowed_hb[h]]
+        # A bass note outside the key: a borrowed chord's root, or a stray note (a slip, a slide, a passing note).
+        off_key_bass = [h for h in range(n_half_bars)
+                        if active_flags[h] and half_bar_bass_pc[h] is not None and half_bar_bass_pc[h] not in scale_pcs]
+        upper_units: list[np.ndarray | None] = []
+        if cand or off_key_bass:
+            upper_units = _upper_halfbar_chroma(
+                y_harm_mono, y_bass_mono, sr, hop, tuning, downbeat_offset_sec, half_bar_sec, n_half_bars, dur_sec)
+            for h in cand:
+                borrowed_hb[h] = False
+                u = upper_units[h] if h < len(upper_units) else None
+                bpc = half_bar_bass_pc[h]
+                if u is None or bpc is None:
+                    continue
+                cos_u = template_mat @ u
+                outside = [
+                    i for i, t in enumerate(templates)
+                    if t[0] == bpc and t[1] in ("maj", "min") and not set(t[4]).issubset(scale_pcs)
+                ]
+                bo_i = max(outside, key=lambda i: float(cos_u[i]))
+                best_out = float(cos_u[bo_i])
+                best_in = max(float(cos_u[i]) for i in diatonic_idx)
+                third_pc = (bpc + (4 if templates[bo_i][1] == "maj" else 3)) % 12
+                third_ok = float(u[third_pc]) >= _BORROWED_THIRD_MIN * float(np.max(u))
+                if best_out >= _BORROWED_MIN_MATCH and best_out >= best_in + _BORROWED_MARGIN and third_ok:
+                    borrowed_hb[h] = True
+        # A stray bass note (outside the key, not a borrowed chord's root) says nothing about the chord: its half
+        # bar is read from the upper harmony alone, with no bass-root pull (a bright bass's overtones made Cm, E or
+        # Gm out of a G chord).
+        for h in off_key_bass:
+            if not borrowed_hb[h] and h < len(upper_units) and upper_units[h] is not None:
+                hb_chroma_units[h] = upper_units[h]
+                stray_bass_hb[h] = True
+        bass_midi_notes = _lock_bass_notes_by_half_bar(bass_midi_notes, borrowed_hb, root_pc, ivs)
         half_bar_bass_pc = [
             pc if (pc is None or borrowed_hb[h]) else (quantize_midi_to_scale(36 + int(pc), root_pc, ivs) % 12)
             for h, pc in enumerate(half_bar_bass_pc)
@@ -845,7 +971,7 @@ def analyze_harmony_subbar(
         # Bass-root anchoring bonus
         bpc = half_bar_bass_pc[h]
         bass_bonus = np.zeros(n_states, dtype=np.float64)
-        if bpc is not None:
+        if bpc is not None and not stray_bass_hb[h]:
             for s_idx, (r, _q, _vec, _prior, tones) in enumerate(templates):
                 if bpc == r:
                     bass_bonus[s_idx] = 0.18

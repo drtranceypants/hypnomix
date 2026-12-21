@@ -3600,7 +3600,9 @@ def _sections_from_drum_groove(
     with how loud its harmony is (70/30). The drums say where a song lifts and drops far better than chord
     loudness alone. None when the song has no drums to read."""
     rows = drum_groove.get("bars") if isinstance(drum_groove, dict) and drum_groove.get("has_user_drums") else None
-    if not isinstance(rows, list) or bars < 8:
+    # Only real drums say where a song lifts: drum tracks or drum MIDI. Note attacks counted in a full mix (a
+    # drumless ballad read through `audio_path`) are not drums.
+    if not isinstance(rows, list) or bars < 8 or drum_groove.get("source") not in ("drum_tracks", "midi"):
         return None
     dens = [0.0] * bars
     for row in rows:
@@ -3608,14 +3610,23 @@ def _sections_from_drum_groove(
             continue
         b = _soft_int(row.get("bar"), -1)
         if 0 <= b < bars:
-            dens[b] = (len(row.get("kicks") or []) + len(row.get("snares") or [])
-                       + 0.5 * len(row.get("hats") or []))
-    d_max = max(dens)
-    if d_max <= 0:
+            # Capped per bar, so a one-bar snare roll or a hat run never outweighs a whole drop's groove.
+            dens[b] = (min(4, len(row.get("kicks") or [])) + min(4, len(row.get("snares") or []))
+                       + 0.5 * min(8, len(row.get("hats") or [])))
+    active = sorted(d for d in dens if d > 0)
+    # A count-in or a fill or two is not a drum part to read sections from.
+    if len(active) < max(4, bars // 4):
+        return None
+    # Against the 95th percentile of the bars that have drums (not the single busiest bar), clamped to 1.
+    pos = 0.95 * (len(active) - 1)
+    lo_i = int(math.floor(pos))
+    hi_i = min(len(active) - 1, lo_i + 1)
+    d_ref = active[lo_i] + (active[hi_i] - active[lo_i]) * (pos - lo_i)
+    if d_ref <= 0:
         return None
     # Squared, so only the song's busiest drumming reads as a drop: a steady groove at 60% of the drop's hits
     # lands at 0.36 (a verse), not at a drop's level.
-    energy = [(d / d_max) ** 2 for d in dens]
+    energy = [min(1.0, d / d_ref) ** 2 for d in dens]
     if bar_chords:
         harm = [0.0 if str(bc.get("quality") or "").lower() == "rest" else max(0.0, _soft_float(bc.get("energy"), 0.5))
                 for bc in bar_chords[:bars]]
@@ -6125,6 +6136,35 @@ def _build_play_along_dropout_plan(
     return windows
 
 
+def _half_bar_tone_sets(
+    half_bar_chords: list[dict[str, Any]] | None,
+    bar_chords: list[dict[str, Any]] | None,
+) -> list[set[int]]:
+    """The chord tones (pitch classes) of every half bar: from the half-bar chords, else each bar's chord twice."""
+    rows: list[dict[str, Any]] = []
+    if isinstance(half_bar_chords, list) and half_bar_chords:
+        rows = [r if isinstance(r, dict) else {} for r in half_bar_chords]
+    elif isinstance(bar_chords, list) and bar_chords:
+        for r in bar_chords:
+            rows.extend([r if isinstance(r, dict) else {}] * 2)
+    out: list[set[int]] = []
+    for r in rows:
+        tones = r.get("tones") if str(r.get("quality") or "").lower() != "rest" else None
+        out.append({_soft_int(t, 0) % 12 for t in tones} if isinstance(tones, (list, tuple)) else set())
+    return out
+
+
+def _note_in_chord_tones(note: dict[str, Any], pc: int, half_tones: list[set[int]]) -> bool:
+    """True when `pc` is a chord tone in every half bar the note sounds in (2 beats a half bar)."""
+    st = max(0.0, _soft_float(note.get("start"), 0.0))
+    end = st + max(0.0, _soft_float(note.get("dur"), 0.0))
+    first = int(st // 2.0)
+    last = max(first, int(math.ceil(end / 2.0 - 1e-6)) - 1)
+    if first >= len(half_tones):
+        return False
+    return all(pc in half_tones[h] for h in range(first, min(last, len(half_tones) - 1) + 1))
+
+
 def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     """Generate editable MIDI tracks, automation curves, synth chains, and AI plan."""
     body = body if isinstance(body, dict) else {}
@@ -6558,10 +6598,18 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     # The snap is plain arithmetic (scale_snap): reaching it through DH loaded librosa and scipy.signal on the
     # first Generate, ~2 s here and well over 8 s on a busy computer, for a plan that has no audio at all.
     if strict_key_lock:
+        # The chords the analysis read and kept (an Ab or a Bb in C major it checked against the bass) are not
+        # stray notes: each note may keep the tones of the chord under it, every half bar it sounds in, as well as
+        # the key's. Without real chords there is nothing to keep, and every note is snapped as before.
+        half_tones = _half_bar_tone_sets(half_bar_chords_for_gen, bar_chords_for_gen) if has_real_bar_chords else []
+        key_pcs_lock = {(root_pc + int(i)) % 12 for i in ivs}
         for tr in tracks:
             if tr.get("role") in ("sub_bass", "wobble_bass", "pad"):
                 for n in tr.get("notes") or []:
                     if isinstance(n, dict) and "pitch" in n:
+                        pc_n = int(n["pitch"]) % 12
+                        if pc_n not in key_pcs_lock and half_tones and _note_in_chord_tones(n, pc_n, half_tones):
+                            continue
                         q_p = quantize_midi_to_scale(int(n["pitch"]), root_pc, ivs)
                         if tr.get("role") == "sub_bass":
                             q_p = _clamp_sub_pitch(q_p)

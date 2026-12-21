@@ -14,12 +14,15 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
-from hypnomix.app import daw_remix as DR
-
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:  # run directly, this checkout's hypnomix is the one imported
+    sys.path.insert(0, str(ROOT))
+
+from hypnomix.app import daw_remix as DR  # noqa: E402
 
 
 def _load_bench():
@@ -212,9 +215,6 @@ class TestRemixBenchmark(unittest.TestCase):
         self.assertEqual((lag, cnt), (4.0, 1))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestBorrowedChordsFromAudio(unittest.TestCase):
     """The audio key lock keeps a chord from outside the key only when the bass plays its root and its notes match
@@ -274,3 +274,6 @@ class TestBorrowedChordsFromAudio(unittest.TestCase):
         self.assertIn(res["half_bar_chords"][4]["bass_pc"], scale)
         self.assertTrue(all(n["pitch"] % 12 in scale for n in res["bass_midi_notes"]))
 
+
+if __name__ == "__main__":
+    unittest.main()
