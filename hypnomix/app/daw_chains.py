@@ -30,6 +30,7 @@ from hypnomix.core import atomic
 BUNDLE_FORMAT = "hypnomix-fx-chains"
 BUNDLE_VERSION = 1
 CATEGORIES = ("vocal", "drums", "bass", "keys", "synth", "guitar", "bus", "master", "fx", "other")
+KINDS = ("fx_chain", "instrument_rack", "fx_rack")
 FORMATS = ("lv2", "vst3", "vst", "au", "clap", "lua", "builtin", "unknown")
 
 MAX_NAME = 80
@@ -179,6 +180,50 @@ def _device(d, i):
     return {"name": name, "unique_id": uid, "format": fmt, "bypassed": bool(d.get("bypassed")), "params": clean}
 
 
+def _clean_macros(raw):
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for i, m in enumerate(raw[:16]):
+        if not isinstance(m, dict):
+            continue
+        name = _text(m.get("name") or f"Macro {i + 1}", 40, "macro name")
+        lo = float(m.get("min", 0.0)) if isinstance(m.get("min"), (int, float)) and not isinstance(m.get("min"), bool) and math.isfinite(float(m.get("min"))) else 0.0
+        hi = float(m.get("max", 1.0)) if isinstance(m.get("max"), (int, float)) and not isinstance(m.get("max"), bool) and math.isfinite(float(m.get("max"))) else 1.0
+        dflt = float(m.get("default", lo)) if isinstance(m.get("default"), (int, float)) and not isinstance(m.get("default"), bool) and math.isfinite(float(m.get("default"))) else lo
+        out.append({
+            "index": int(m.get("index")) if isinstance(m.get("index"), int) and not isinstance(m.get("index"), bool) and 0 <= m["index"] < 16 else i,
+            "name": name or f"Macro {i + 1}",
+            "target_device": _text(m.get("target_device") or "", MAX_NAME, "target_device"),
+            "target_param": _text(m.get("target_param") or "", MAX_PARAM_KEY, "target_param"),
+            "min": lo,
+            "max": hi,
+            "default": dflt,
+            "unit": _text(m.get("unit") or "%", 12, "unit"),
+        })
+    return out
+
+
+def _clean_audition(raw):
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for n in raw[:64]:
+        if not isinstance(n, dict):
+            continue
+        try:
+            pitch = int(n.get("pitch", 48))
+            beat = float(n.get("beat", 0.0))
+            dur = float(n.get("duration", 0.5))
+            vel = int(n.get("velocity", 100))
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= pitch <= 127 and math.isfinite(beat) and math.isfinite(dur) and 0.0 <= beat <= 64.0 and 0.01 <= dur <= 16.0):
+            continue
+        out.append({"pitch": pitch, "beat": round(beat, 4), "duration": round(dur, 4), "velocity": max(1, min(127, vel))})
+    return out
+
+
 def _clean(body):
     if not isinstance(body, dict):
         raise ValueError("a chain must be an object")
@@ -188,6 +233,7 @@ def _clean(body):
     if len(devices) > MAX_DEVICES:
         raise ValueError(f"a chain holds at most {MAX_DEVICES} devices")
     cat = str(body.get("category") or "").strip().lower()
+    kind = str(body.get("kind") or "").strip().lower()
     tags = []
     raw_tags = body.get("tags") if isinstance(body.get("tags"), list) else []
     for t in raw_tags:
@@ -204,6 +250,17 @@ def _clean(body):
         "description": _text(body.get("description"), MAX_DESC, "description"),
         "devices": [_device(d, i) for i, d in enumerate(devices)],
     }
+    if kind in KINDS and kind != "fx_chain":
+        chain["kind"] = kind
+    macros = _clean_macros(body.get("macros"))
+    if macros:
+        chain["macros"] = macros
+    audition = _clean_audition(body.get("audition_notes"))
+    if audition:
+        chain["audition_notes"] = audition
+    dj_rack = _text(body.get("dj_mode_rack") or "", 32, "dj_mode_rack").lower()
+    if dj_rack in ("entrancer", "dubstep"):
+        chain["dj_mode_rack"] = dj_rack
     if len(json.dumps(chain, separators=(",", ":")).encode()) > MAX_CHAIN_BYTES:
         raise ValueError(f"that chain is too large to save (the limit is {MAX_CHAIN_BYTES // 1024} KB)")
     return chain
@@ -341,7 +398,13 @@ def export_chains(ids=None):
                 picked.append(c)
     else:
         picked = sorted(users.values(), key=lambda c: c["name"].lower())
-    chains = [{k: c[k] for k in ("id", "name", "category", "tags", "description", "devices")} for c in picked]
+    chains = []
+    for c in picked:
+        entry = {k: c[k] for k in ("id", "name", "category", "tags", "description", "devices")}
+        for opt in ("kind", "macros", "audition_notes", "dj_mode_rack"):
+            if opt in c:
+                entry[opt] = c[opt]
+        chains.append(entry)
     return {"format": BUNDLE_FORMAT, "version": BUNDLE_VERSION, "exported_at": round(time.time(), 3), "chains": chains}
 
 

@@ -5596,6 +5596,9 @@ def handle_get(path, q, token, headers=None):
     if path.startswith("/api/daw/push"):
         from hypnomix.app import push3_bridge as P3
         return P3.handle_get(path, q)
+    if path.startswith("/api/daw/custom-device/"):
+        from hypnomix.app import daw_custom_device as DCD
+        return DCD.handle("GET", path, dict(q) if isinstance(q, dict) else {}, engine=ENGINE)
     return None
 
 
@@ -7562,6 +7565,9 @@ def handle_post(path, body):
                                             use_cache=not refresh)
     if path == "/api/daw/device-presets":
         return device_presets_handle(body)
+    if path.startswith("/api/daw/custom-device/"):
+        from hypnomix.app import daw_custom_device as DCD
+        return DCD.handle("POST", path, body, engine=ENGINE)
     if path == "/api/daw/export-prepare":
         return export_prepare_handle(body)
     if path == "/api/daw/export-finalize":

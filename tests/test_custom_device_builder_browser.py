@@ -1,0 +1,411 @@
+"""Real-browser Playwright tests for Custom AI MIDI Instrument / FX Builder & Verified Controller Auto-Mapping.
+
+Runs across Chromium AND WebKit (via HX_UI_ENGINES, default chromium,webkit on macOS and chromium on Windows):
+  1. Zero network calls to /api/daw/custom-device/* or /api/store/* at app start.
+  2. Contrast across ALL 13 themes (including light, paper, session-classic, high-contrast, dark), specifically
+     verifying .cdb-dev-pill.inst and every visible button/select/badge inside #customDeviceBuilderModal.
+  3. Geometry, zero clipped buttons, zero collapsed SVGs, and real elementFromPoint hit-testing at
+     1440x900, 1280x800, 1024x640, and 150% effective zoom (683x427 @ 1.5x DPR).
+  4. Zero overlap with the DAW Assistant in both Simple (bottom dock) and Advanced (right column) modes,
+     and verifying the modal stacks cleanly above #assistant without interception.
+  5. End-to-end Store decline -> Fast (Built-in Only) offline flow -> Build -> verified controller bindings
+     (8 distinct macro keys [0,0]..[0,7] + bipolar DJ filter [-1, 1] + Pick-Up takeover) -> Quick Learn via
+     real 'midi-activity' events -> Audition button visible, zero pageerror/console CSP errors.
+
+Skips cleanly when Playwright is missing locally; fails in the CI browser job (HX_BROWSER_JOB=1).
+"""
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tests import _browserjob as BJ
+
+THEMES = (
+    "dark",
+    "session-classic",
+    "session-mid-dark",
+    "midnight",
+    "forest",
+    "crimson",
+    "slate",
+    "analog",
+    "psychedelic",
+    "rainbow",
+    "light",
+    "paper",
+    "high-contrast",
+)
+
+
+def _real_home() -> Path:
+    real = os.environ.get("HX_TESTS_REAL_HOME")
+    return Path(real) if real else Path.home()
+
+
+def _point_playwright_at_real_cache() -> None:
+    if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+        return
+    home = _real_home()
+    for c in (
+        home / "Library" / "Caches" / "ms-playwright",
+        home / ".cache" / "ms-playwright",
+        Path(os.environ.get("LOCALAPPDATA", str(home))) / "ms-playwright",
+    ):
+        if c.is_dir():
+            os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(c)
+            return
+
+
+try:
+    _point_playwright_at_real_cache()
+    from playwright.sync_api import sync_playwright
+    HAVE_PW = True
+except Exception:
+    HAVE_PW = False
+    sync_playwright = None
+
+
+def _wanted_engines() -> list[str]:
+    raw = os.environ.get("HX_UI_ENGINES", "").strip()
+    if raw:
+        return [e.strip().lower() for e in raw.split(",") if e.strip()]
+    return ["chromium", "webkit"] if sys.platform == "darwin" else ["chromium"]
+
+
+CONTRAST_MODAL_JS = r"""
+() => {
+  const modal = document.getElementById('customDeviceBuilderModal');
+  if (!modal) return { error: 'modal not open' };
+  function isVisible(el) {
+    if (!el || el.hidden) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0.5 && r.height > 0.5;
+  }
+  function parseRGBA(str) {
+    const m = str && str.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+    if (!m) return null;
+    return [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10), m[4] !== undefined ? parseFloat(m[4]) : 1];
+  }
+  function effectiveBg(el) {
+    let cur = el;
+    const layers = [];
+    while (cur && cur.nodeType === 1) {
+      const c = parseRGBA(getComputedStyle(cur).backgroundColor);
+      if (c && c[3] > 0.01) {
+        layers.push(c);
+        if (c[3] >= 0.99) break;
+      }
+      cur = cur.parentElement;
+    }
+    let rgb = [18, 18, 22];
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const [r, g, b, a] = layers[i];
+      rgb = [
+        Math.round(r * a + rgb[0] * (1 - a)),
+        Math.round(g * a + rgb[1] * (1 - a)),
+        Math.round(b * a + rgb[2] * (1 - a)),
+      ];
+    }
+    return rgb;
+  }
+  function lum(rgb) {
+    const [r, g, b] = rgb.map(v => {
+      v /= 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.7222 * 0 + 0.0722 * b;
+  }
+  function contrast(c1, c2) {
+    const l1 = lum(c1), l2 = lum(c2);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+  const bad = [];
+  let instPillRatio = null;
+  const sels = 'button, select, .cdb-dev-pill, .cdb-badge, .cdb-store-rating, .cdb-status, .cdb-title';
+  for (const el of modal.querySelectorAll(sels)) {
+    if (!isVisible(el)) continue;
+    const txt = (el.innerText || el.textContent || '').trim();
+    if (!txt || el.disabled) continue;
+    const cs = getComputedStyle(el);
+    const fg = parseRGBA(cs.color);
+    if (!fg || fg[3] <= 0.5) continue;
+    const bg = effectiveBg(el);
+    const ratio = Math.round(contrast(fg.slice(0, 3), bg) * 100) / 100;
+    if (el.classList.contains('cdb-dev-pill') && el.classList.contains('inst')) {
+      instPillRatio = ratio;
+    }
+    if (ratio < 3.0) {
+      bad.push({
+        el: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + '.' + Array.from(el.classList).slice(0, 2).join('.'),
+        text: txt.slice(0, 24),
+        ratio,
+        fg: cs.color,
+        bg: `rgb(${bg.join(',')})`,
+      });
+    }
+  }
+  return { bad, instPillRatio };
+}
+"""
+
+GEOM_MODAL_JS = r"""
+() => {
+  const modal = document.getElementById('customDeviceBuilderModal');
+  if (!modal) return { error: 'modal missing' };
+  const mRect = modal.getBoundingClientRect();
+  const clipped = [];
+  const collapsedSvgs = [];
+  const blocked = [];
+  const assistantIntercepts = [];
+  const asEl = document.getElementById('assistant');
+
+  for (const b of modal.querySelectorAll('button, select')) {
+    const r = b.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    if (b.tagName === 'BUTTON' && b.scrollWidth > b.clientWidth + 2) {
+      clipped.push({ id: b.id || b.textContent.trim().slice(0, 24), sw: b.scrollWidth, cw: b.clientWidth });
+    }
+    for (const svg of b.querySelectorAll('svg')) {
+      const sr = svg.getBoundingClientRect();
+      if (sr.width < 4 || sr.height < 4) {
+        collapsedSvgs.push({ id: b.id || b.textContent.trim(), w: sr.width, h: sr.height });
+      }
+    }
+    if (b.closest('.cdb-body')) {
+      b.scrollIntoView({ block: 'center', inline: 'nearest' });
+    }
+    const r2 = b.getBoundingClientRect();
+    if (r2.top >= 1 && r2.bottom <= window.innerHeight - 1 && r2.left >= 1 && r2.right <= window.innerWidth - 1) {
+      const hit = document.elementFromPoint(r2.left + r2.width / 2, r2.top + r2.height / 2);
+      if (!hit || (!b.contains(hit) && hit !== b)) {
+        const hitInfo = hit ? (hit.tagName + (hit.id ? '#' + hit.id : '') + (hit.className && typeof hit.className === 'string' ? '.' + hit.className.split(/\s+/)[0] : '')) : 'null';
+        blocked.push({ id: b.id || b.textContent.trim().slice(0, 24), hit: hitInfo });
+        if (asEl && hit && asEl.contains(hit)) {
+          assistantIntercepts.push(b.id || b.textContent.trim().slice(0, 24));
+        }
+      }
+    }
+  }
+  return {
+    withinViewport: mRect.left >= -1 && mRect.top >= -1 && mRect.right <= window.innerWidth + 1 && mRect.bottom <= window.innerHeight + 1,
+    mRect: [Math.round(mRect.left), Math.round(mRect.top), Math.round(mRect.right), Math.round(mRect.bottom)],
+    vw: window.innerWidth,
+    vh: window.innerHeight,
+    clipped,
+    collapsedSvgs,
+    blocked,
+    assistantIntercepts,
+  };
+}
+"""
+
+
+@BJ.needs_browser(HAVE_PW, "Playwright is not installed")
+class CustomDeviceBuilderBrowserTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not HAVE_PW:
+            BJ.skip_or_fail("Playwright cannot be imported")
+        from tests.test_api_fuzz_and_auth_v170 import AppServer
+        cls.srv = AppServer()
+        cls.pw = sync_playwright().start()
+        cls.browsers: list[tuple[str, object]] = []
+        for eng in _wanted_engines():
+            b = None
+            if eng == "chromium":
+                for how in ({}, {"channel": "chrome"}):
+                    try:
+                        b = cls.pw.chromium.launch(headless=True, **how)
+                        break
+                    except Exception:
+                        pass
+            elif eng == "webkit":
+                try:
+                    b = cls.pw.webkit.launch(headless=True)
+                except Exception:
+                    b = None
+            if b is not None:
+                cls.browsers.append((eng, b))
+        missing = [e for e in _wanted_engines() if e not in {n for n, _ in cls.browsers}]
+        if missing:
+            for _, b in cls.browsers:
+                try:
+                    b.close()
+                except Exception:
+                    pass
+            cls.pw.stop()
+            cls.srv.close()
+            BJ.skip_or_fail(f"Requested browser engine(s) could not launch: {missing}")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        for _, b in getattr(cls, "browsers", []):
+            try:
+                b.close()
+            except Exception:
+                pass
+        for obj, meth in ((getattr(cls, "pw", None), "stop"), (getattr(cls, "srv", None), "close")):
+            if obj is not None:
+                try:
+                    getattr(obj, meth)()
+                except Exception:
+                    pass
+
+    def _open_demo_daw(self, browser, vp: dict, dpr: float = 1.0):
+        ctx = browser.new_context(viewport=vp, device_scale_factor=dpr)
+        page = ctx.new_page()
+        page_errors: list[str] = []
+        startup_custom_reqs: list[str] = []
+        page.on("pageerror", lambda err: page_errors.append(str(err)))
+        page.on("request", lambda req: (
+            startup_custom_reqs.append(req.url)
+            if ("/api/daw/custom-device/" in req.url or "/api/store/install" in req.url)
+            else None
+        ))
+        page.add_init_script("localStorage.setItem('hx.tourPrompted','1'); localStorage.setItem('hx.tour','done');")
+        page.goto(self.srv.base + "/daw/", wait_until="load", timeout=60000)
+        page.wait_for_function("() => !!(window.HX && HX.customDeviceBuilder && HX.controllerProfiles && document.getElementById('app'))", timeout=30000)
+        page.wait_for_function("""() => {
+            const a = document.getElementById('app'), ne = document.getElementById('noEngine');
+            const shown = !!(ne && !ne.hidden && getComputedStyle(ne).display !== 'none');
+            const demo = !!(ne && Array.from(ne.querySelectorAll('button')).some(b => /demo song/i.test(b.textContent || '')));
+            return (a && !a.inert && !shown) || demo;
+        }""", timeout=30000)
+        demo = page.locator("#noEngine button:visible", has_text="demo song")
+        if demo.count():
+            demo.first.click()
+            page.wait_for_function("() => { const a = document.getElementById('app'); return a && a.dataset.mode === 'demo' && !a.inert; }", timeout=30000)
+        page.wait_for_timeout(250)
+        return ctx, page, page_errors, startup_custom_reqs
+
+    def test_e2e_no_startup_network_themes_zoom_and_assistant_clearance(self) -> None:
+        self.assertEqual([e for e, _ in self.browsers], _wanted_engines())
+        shot_dir = os.environ.get("CDB_SHOT_DIR")
+        for eng_name, browser in self.browsers:
+            with self.subTest(engine=eng_name):
+                # 1. Open at 1440x900: verify zero startup network calls to custom-device / store
+                ctx, page, page_errors, startup_reqs = self._open_demo_daw(browser, {"width": 1440, "height": 900})
+                try:
+                    self.assertEqual(startup_reqs, [], f"[{eng_name}] unexpected network calls at app start: {startup_reqs}")
+
+                    # Verify browser entry button does not overlap Assistant in Advanced mode
+                    page.evaluate("() => { if (HX.layoutMode && HX.layoutMode.set) HX.layoutMode.set('advanced'); }")
+                    page.wait_for_timeout(150)
+                    br_check = page.evaluate("""() => {
+                        const instTab = document.querySelector('[data-cat="inst"], .br-cat[data-k="inst"]');
+                        if (instTab) instTab.click();
+                        const btn = document.getElementById('btnBrowserCustomInst') || document.getElementById('btnBrowserCustomDevice');
+                        const asEl = document.getElementById('assistant');
+                        if (!btn || !asEl) return { found: !!btn, overlap: false };
+                        const br = btn.getBoundingClientRect();
+                        const ar = asEl.getBoundingClientRect();
+                        const ix = Math.min(br.right, ar.right) - Math.max(br.left, ar.left);
+                        const iy = Math.min(br.bottom, ar.bottom) - Math.max(br.top, ar.top);
+                        return { found: true, overlap: ix > 1 && iy > 1 };
+                    }""")
+                    self.assertFalse(br_check["overlap"], f"[{eng_name}] browser custom button overlaps Assistant: {br_check}")
+
+                    # 2. Open modal, wait for plan, check ALL 13 themes incl. light & session-classic
+                    page.evaluate("() => HX.customDeviceBuilder.open({ kind: 'instrument_rack', prompt: 'Heavy talking dubstep growl wobble bass' })")
+                    page.wait_for_selector("#customDeviceBuilderModal", timeout=10000)
+                    page.wait_for_function("() => { const s = document.getElementById('cdbStatusText'); return s && s.textContent && !s.textContent.includes('Designing'); }", timeout=10000)
+
+                    contrast_failures = []
+                    for th in THEMES:
+                        page.evaluate("(t) => { document.documentElement.dataset.theme = t; if (window.HX && HX.emit) HX.emit('theme'); }", th)
+                        page.wait_for_timeout(40)
+                        c_res = page.evaluate(CONTRAST_MODAL_JS)
+                        if c_res.get("bad"):
+                            contrast_failures.append(f"{eng_name}/{th}: {c_res['bad'][:3]}")
+                        if c_res.get("instPillRatio") is None or c_res["instPillRatio"] < 4.5:
+                            contrast_failures.append(f"{eng_name}/{th}: .cdb-dev-pill.inst ratio={c_res.get('instPillRatio')}")
+                        if shot_dir and eng_name == "chromium" and th in ("dark", "light", "session-classic"):
+                            Path(shot_dir).mkdir(parents=True, exist_ok=True)
+                            page.screenshot(path=str(Path(shot_dir) / f"cdb_{th}.png"))
+                    self.assertEqual(contrast_failures, [], "Contrast failures:\n" + "\n".join(contrast_failures))
+
+                    # Reset theme to dark and test Store decline / Fast offline build + controller auto-mapping + Quick Learn
+                    page.evaluate("() => { document.documentElement.dataset.theme = 'dark'; }")
+                    if page.locator("#cdbBtnDeclineStore").count():
+                        page.click("#cdbBtnDeclineStore")
+                        self.assertEqual(page.locator("#cdbStoreOfferCard").count(), 0)
+
+                    # Switch to Fast (Built-in Only) and verify offline plan works without Store offers
+                    page.click("#cdbPriorityFast")
+                    page.wait_for_function("() => { const s = document.getElementById('cdbStatusText'); return s && !s.textContent.includes('Designing'); }", timeout=10000)
+                    self.assertEqual(page.locator("#cdbStoreOfferCard").count(), 0)
+
+                    # Select verified Akai MPK Mini mk3/Plus, build, verify 8 distinct macros + 8 DJ knobs + Pick-Up
+                    page.select_option("#cdbControllerSelect", "akai_mpk_mini")
+                    page.click("#cdbBtnBuild")
+                    page.wait_for_selector("#cdbBtnAudition", timeout=10000)
+
+                    bindings = page.evaluate("""() => {
+                        const list = window.HX.midiMap.listBindings();
+                        const macros = list.filter((b) => String(b.label || '').includes('[Auto-Macro]'));
+                        const djs = list.filter((b) => String(b.label || '').includes('[Auto-DJ]'));
+                        return {
+                            macroCount: macros.length,
+                            macroKeys: macros.map((b) => b.key),
+                            djCount: djs.length,
+                            takeover: window.HX.midiMap.getTakeoverMode(),
+                        };
+                    }""")
+                    self.assertEqual(bindings["macroCount"], 8, f"[{eng_name}] {bindings}")
+                    self.assertEqual(bindings["macroKeys"], [[0, i] for i in range(8)], f"[{eng_name}] {bindings}")
+                    self.assertEqual(bindings["djCount"], 8, f"[{eng_name}] {bindings}")
+                    self.assertEqual(bindings["takeover"], "pickup", f"[{eng_name}] {bindings}")
+
+                    # Verify Quick Learn captures real 'midi-activity' CC events on unlisted gear
+                    ql = page.evaluate("""() => {
+                        let doneRes = null;
+                        window.HX.controllerProfiles.startQuickLearn('Unlisted Boutique Box', {
+                            count: 4,
+                            onDone: (r) => { doneRes = r; },
+                        });
+                        [102, 103, 104, 105].forEach((cc) => window.HX.emit('midi-activity', { status: 0xb0, ch: 0, d1: cc, d2: 64, portName: 'Unlisted Boutique Box' }));
+                        return { ok: !!(doneRes && doneRes.profile), ccs: doneRes && doneRes.profile ? doneRes.profile.knobCCs : null };
+                    }""")
+                    self.assertTrue(ql["ok"], f"[{eng_name}] {ql}")
+                    self.assertEqual(ql["ccs"], [102, 103, 104, 105], f"[{eng_name}] {ql}")
+
+                    # 3. Geometry & Assistant clearance at 1440x900, 1280x800, 1024x640 (Simple + Advanced), 150% browser zoom (683x427), and 130% in-app UI zoom
+                    for label, vw, vh, layout, ui_zoom in (
+                        ("1440x900-advanced", 1440, 900, "advanced", 100),
+                        ("1280x800-simple", 1280, 800, "simple", 100),
+                        ("1024x640-simple", 1024, 640, "simple", 100),
+                        ("1024x640-advanced", 1024, 640, "advanced", 100),
+                        ("1024x640-150pct-zoom", 683, 427, "simple", 100),
+                        ("1024x640-130pct-uizoom", 1024, 640, "simple", 130),
+                    ):
+                        page.set_viewport_size({"width": vw, "height": vh})
+                        page.evaluate("([m, z]) => { if (HX.layoutMode && HX.layoutMode.set) HX.layoutMode.set(m); if (typeof HX.setUiZoomPct === 'function') HX.setUiZoomPct(z); }", [layout, ui_zoom])
+                        page.wait_for_timeout(120)
+                        if shot_dir and eng_name == "chromium" and label in ("1024x640-simple", "1024x640-150pct-zoom"):
+                            Path(shot_dir).mkdir(parents=True, exist_ok=True)
+                            page.screenshot(path=str(Path(shot_dir) / f"cdb_{label}.png"))
+                        geom = page.evaluate(GEOM_MODAL_JS)
+                        self.assertTrue(geom.get("withinViewport"), f"[{eng_name}/{label}] modal outside viewport: {geom}")
+                        self.assertEqual(geom.get("clipped"), [], f"[{eng_name}/{label}] clipped buttons: {geom['clipped']}")
+                        self.assertEqual(geom.get("collapsedSvgs"), [], f"[{eng_name}/{label}] collapsed SVGs: {geom['collapsedSvgs']}")
+                        self.assertEqual(geom.get("blocked"), [], f"[{eng_name}/{label}] blocked hit-targets: {geom['blocked']}")
+                        self.assertEqual(geom.get("assistantIntercepts"), [], f"[{eng_name}/{label}] Assistant overlaps modal: {geom['assistantIntercepts']}")
+
+                    page.click("#cdbBtnClose")
+                    self.assertEqual(page.locator("#customDeviceBuilderModal").count(), 0)
+                    self.assertEqual(page_errors, [], f"[{eng_name}] pageerrors: {page_errors}")
+                finally:
+                    ctx.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

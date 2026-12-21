@@ -2803,6 +2803,15 @@
       return;
     }
     if (!similarState && cat === 'plug' && pluginsFeatureEnabled()) {
+      if (!query) {
+        list.append(h('div.br-custom-ai-bar', null,
+          h('button.br-custom-ai-btn', {
+            type: 'button',
+            id: 'btnBrowserCustomDevice',
+            onclick: () => HX.customDeviceBuilder && HX.customDeviceBuilder.open({ kind: 'instrument_rack' }),
+            'data-info': 'Build a custom AI MIDI instrument or FX rack with 8 macros & MIDI controller auto-mapping',
+          }, '+ Custom AI Instrument / FX')));
+      }
       renderPluginsSection();
       /* plug-ins on the disk the engine does not list (SN.fill): greyed, never insertable */
       const off = query ? [] : (HX.BROWSER.items.plug || []).filter((x) => x && x.off);
@@ -2812,6 +2821,15 @@
       }
       if (!query && SN.data) footNote();
       return;
+    }
+    if (!similarState && (cat === 'inst' || cat === 'afx') && !query) {
+      list.append(h('div.br-custom-ai-bar', null,
+        h('button.br-custom-ai-btn', {
+          type: 'button',
+          id: cat === 'inst' ? 'btnBrowserCustomInst' : 'btnBrowserCustomFx',
+          onclick: () => HX.customDeviceBuilder && HX.customDeviceBuilder.open({ kind: cat === 'inst' ? 'instrument_rack' : 'fx_rack' }),
+          'data-info': 'Design a custom AI MIDI instrument or FX rack with 8 macros, top-rated free Store upgrades & MIDI controller auto-mapping',
+        }, cat === 'inst' ? '+ Custom AI MIDI Instrument' : '+ Custom AI FX Device')));
     }
     if (!similarState && cat === 'snaps' && !query) {
       const bar = h('div.snap-bar', null,

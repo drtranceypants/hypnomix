@@ -424,6 +424,7 @@ jobs:
               tests/test_v132_browser_e2e_matrix.py
               tests/test_v132_simple_mode_and_menus.py
               tests/test_daw_lyrics_browser.py
+              tests/test_custom_device_builder_browser.py
           # Windows runs every file too, with Chromium (WebView2) only. (2.1.0 left five files and one test off Windows: three
           # tests served the page from a one-at-a-time server, and Windows refused the connections that queued behind it,
           # so some of the page's scripts never loaded. The browser-job coverage test now fails on such a server.)
@@ -481,6 +482,7 @@ jobs:
               tests/test_v132_browser_e2e_matrix.py
               tests/test_v132_simple_mode_and_menus.py
               tests/test_daw_lyrics_browser.py
+              tests/test_custom_device_builder_browser.py
     env:
       CI: "true"
       PYTHONIOENCODING: utf-8
