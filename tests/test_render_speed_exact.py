@@ -296,3 +296,73 @@ class SweepingLowPass(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PartsSideBySide(unittest.TestCase):
+    """2.1.3: the five remix parts are made and levelled side by side (R.RENDER_THREADS threads). Each part is a pure
+    function of its notes (the drums and risers share one random generator, so they stay on one thread in that order),
+    so the stems are the one-by-one stems bit for bit."""
+
+    def _render(self, threads, host=True):
+        import tempfile
+        from pathlib import Path
+        import soundfile as sf
+        from hypnomix.app import daw_remix as DR
+        bpm, bars = 140.0, 6
+        sections = [{"role": "buildup", "label": "Buildup", "start_bar": 0, "end_bar": 2, "bars": 2, "start_beat": 0.0,
+                     "end_beat": 8.0},
+                    {"role": "drop", "label": "Drop", "start_bar": 2, "end_bar": 6, "bars": 4, "start_beat": 8.0,
+                     "end_beat": 24.0}]
+        remix = DR.build_remix({"genre": "dubstep", "substyle": "melodic_chill", "root": "A", "scale": "Minor",
+                                "bpm": bpm, "bars": bars, "sections": sections})
+        with tempfile.TemporaryDirectory(prefix="test_render_parts_") as td:
+            kw = {}
+            if host:
+                sr = 48000
+                t = np.arange(int(bars * 4 * 60 / bpm * sr)) / sr
+                x = 0.2 * np.sin(2 * np.pi * 220.0 * t) * (1 + 0.5 * np.sin(2 * np.pi * 0.5 * t))
+                sf.write(str(Path(td) / "host.wav"), np.stack([x, 0.9 * x], 1), sr, subtype="FLOAT")
+                kw["host_audio_path"] = str(Path(td) / "host.wav")
+            with mock.patch.object(R, "RENDER_THREADS", threads, create=True):
+                res = R.render_remix_stems(remix=remix, out_dir=str(Path(td) / "stems"), sr=48000, **kw)
+            stems = {st["role"]: sf.read(st["path"], dtype="float64")[0] for st in res["stems"]}
+            meta = [{k: v for k, v in st.items() if k != "path"} for st in res["stems"]]
+        return stems, meta, res.get("host_lufs")
+
+    def test_side_by_side_stems_are_the_one_by_one_stems(self):
+        for host in (True, False):
+            with self.subTest(host=host):
+                want, want_meta, want_lufs = self._render(1, host)
+                got, got_meta, got_lufs = self._render(5, host)
+                self.assertEqual(list(got), list(want))
+                for role in want:
+                    self.assertTrue(np.array_equal(got[role], want[role]), role)
+                    self.assertGreater(np.abs(got[role]).max(), 0.0, role)
+                self.assertEqual(got_meta, want_meta)
+                self.assertEqual(got_lufs, want_lufs)
+
+    def test_the_parts_are_made_side_by_side(self):
+        """Fails on the render before 2.1.3: every part was made on the caller's thread, one after another."""
+        import threading
+        seen, lock = {}, threading.Lock()
+
+        def spy(name, fn):
+            def run(*a, **k):
+                with lock:
+                    seen.setdefault(name, threading.get_ident())
+                return fn(*a, **k)
+            return run
+
+        names = ("_synth_atmospheric_pad", "_synth_wobble_bass", "_synth_mono_sub_bass", "unmask_stem_stft")
+        with mock.patch.multiple(R, **{n: spy(n, getattr(R, n)) for n in names}):
+            self._render(5, True)
+        self.assertEqual(set(seen), set(names))
+        self.assertNotIn(threading.get_ident(), seen.values())
+
+    def test_an_error_is_the_first_parts_as_one_by_one(self):
+        boom = {"_synth_wobble_bass": mock.Mock(side_effect=RuntimeError("wobble")),
+                "_synth_atmospheric_pad": mock.Mock(side_effect=RuntimeError("pad"))}
+        for threads in (1, 5):
+            with self.subTest(threads=threads), mock.patch.multiple(R, **boom):
+                with self.assertRaisesRegex(RuntimeError, "wobble"):
+                    self._render(threads, False)

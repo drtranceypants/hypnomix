@@ -95,6 +95,15 @@ def _scipy_reads_outside(n, w=31):
     return 2 <= n and 4 * n <= w // 2
 
 
+def _reads_outside(S, kernel_size):
+    """True when scipy's median filter in librosa's HPSS of S would read outside the array (_scipy_reads_outside) along
+    either axis: S 2-D, an odd whole-number kernel, and an axis 2 or 3 long for a kernel of 31."""
+    if isinstance(kernel_size, bool) or not isinstance(kernel_size, (int, np.integer)) or kernel_size % 2 != 1:
+        return False
+    shape = np.shape(S)
+    return len(shape) == 2 and any(_scipy_reads_outside(int(n), int(kernel_size)) for n in shape)
+
+
 def _median31(S, axis, w=31):
     """scipy.ndimage.median_filter(S, size=w along `axis`, mode="reflect") for a 2-D float array, to the last bit, in
     worker threads: the middle of each window of w by partial sort (numpy lets go of the GIL while it sorts), the edges
@@ -141,8 +150,9 @@ def _median31(S, axis, w=31):
 # runner the median filters matched but the split differed in the last bits, so everywhere else hpss() is librosa's own.
 FAST_HPSS = False   # 2.1.2: off. A CI Mac once gave a different answer on a 0.05 s clip. 2.1.3 found why: scipy's
                     # median filter reads outside the array on 2- and 3-frame axes (_scipy_reads_outside), so librosa
-                    # itself is not one answer there; _median31 had no race (tests/test_exact_hpss.py). The callers
-                    # still use librosa directly. Was: darwin and arm64.
+                    # itself is not one answer there; _median31 had no race (tests/test_exact_hpss.py). hpss() gives
+                    # the defined answer on those shapes even with this off (the scan's namer and the chord reader
+                    # use it; tests/test_hpss_short_clips.py). Was: darwin and arm64.
 # ...and only for a librosa whose hpss and softmask we follow step by step (sha1 of their source, as fastpyin checks).
 # 0.10.2 and 0.11 share one hpss; 1.0 makes the percussive mask 1 - the harmonic one when both margins are 1.
 _HPSS_STYLES = {"bf7785df0cd8693c14e640b565affb8b8a4e24d1": "0.10", "215b63326eb9aecbfaa7caffe1ecd0d3c31f7e14": "1.0"}
@@ -172,6 +182,12 @@ def hpss(S, margin=1.0, kernel_size=31):
     import librosa
     S0 = S
     style = _hpss_style(librosa) if FAST_HPSS else None
+    if style is None and _reads_outside(S0, kernel_size):
+        # 2.1.3: a spectrogram 2 or 3 frames long (a clip of 23 to 70 ms) made librosa read memory outside the array,
+        # a different answer (or NaN) each run, so a scan could call the same short track drums one run and keys the
+        # next. Here it gets the defined answer, the same every run (for a librosa whose steps we follow); every other
+        # shape is still librosa's own.
+        style = _hpss_style(librosa)
     if style is None or isinstance(kernel_size, bool) or not isinstance(kernel_size, (int, np.integer)):
         return librosa.decompose.hpss(S0, margin=margin, kernel_size=kernel_size)   # a (harmonic, percussive) pair too
     if np.iscomplexobj(S):

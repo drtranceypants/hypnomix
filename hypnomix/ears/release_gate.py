@@ -44,7 +44,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
@@ -117,6 +120,10 @@ CHECK_NAMES = [
 
 EPS = 1e-12
 BLOCK = 1 << 18  # samples per processing block (~5.5 s at 48 kHz)
+# The ten checks read the track and write nothing back to it but their cached analyses, so they run side by side in this
+# many threads (the filters, FFTs and sums let go of the GIL): the same code on the same samples, the same report bit
+# for bit (tests/test_release_gate_threads.py), in about a third of the time on a 4-min song. 1 runs them one by one.
+GATE_THREADS = max(1, min(4, os.cpu_count() or 1))
 LISTEN_CAP = 8
 PER_CHECK_LISTEN_CAP = 3  # one check can't crowd out the others in the top-level list
 
@@ -281,6 +288,8 @@ class _Track:
         self._frames: Dict[int, np.ndarray] = {}
         self._kw: Optional[Tuple[np.ndarray, int]] = None
         self._bands: Optional[Dict[str, Any]] = None
+        # one lock per cached analysis: checks running side by side wait for the first to work it out, never redo it
+        self._locks = {k: threading.Lock() for k in ("mono", "frames", "kw", "bands")}
 
     @property
     def duration_s(self) -> float:
@@ -289,35 +298,45 @@ class _Track:
     @property
     def mono(self) -> np.ndarray:
         if self._mono is None:
-            self._mono = _mono_of(self.data)
+            with self._locks["mono"]:
+                if self._mono is None:
+                    self._mono = _mono_of(self.data)
         return self._mono
 
     def frames_ms(self, frame_s: float) -> np.ndarray:
         step = max(1, int(round(frame_s * self.sr)))
         if step not in self._frames:
-            self._frames[step] = _frame_ms(self.data, step)
+            with self._locks["frames"]:
+                if step not in self._frames:
+                    self._frames[step] = _frame_ms(self.data, step)
         return self._frames[step]
 
     def kweighted_subblocks(self) -> Tuple[np.ndarray, int]:
         """BS.1770-4 K-weighted energy per channel in 100 ms sub-blocks: (channels, k), step."""
         if self._kw is None:
-            sr = self.sr
-            step = max(1, int(round(0.1 * sr)))
-            n_sub = int(np.ceil(self.n / step))
-            energy = np.zeros((self.channels, n_sub), dtype=np.float64)
-            sos = _k_weighting_sos(sr)
-            block = step * max(1, BLOCK // step)
-            for s, e, yb in _sos_blocks(sos, self.data, block=block):
-                f0 = s // step
-                nf = int(np.ceil((e - s) / step))
-                sq = yb * yb
-                full = (e - s) // step
-                if full:
-                    energy[:, f0 : f0 + full] = sq[: full * step].reshape(full, step, -1).sum(axis=1).T
-                if nf > full:
-                    energy[:, f0 + full] = sq[full * step :].sum(axis=0)
-            self._kw = (energy, step)
+            with self._locks["kw"]:
+                if self._kw is None:
+                    self._kw = self._kweighted_subblocks()
         return self._kw
+
+    def _kweighted_subblocks(self) -> Tuple[np.ndarray, int]:
+        """kweighted_subblocks() worked out (once, under its lock)."""
+        sr = self.sr
+        step = max(1, int(round(0.1 * sr)))
+        n_sub = int(np.ceil(self.n / step))
+        energy = np.zeros((self.channels, n_sub), dtype=np.float64)
+        sos = _k_weighting_sos(sr)
+        block = step * max(1, BLOCK // step)
+        for s, e, yb in _sos_blocks(sos, self.data, block=block):
+            f0 = s // step
+            nf = int(np.ceil((e - s) / step))
+            sq = yb * yb
+            full = (e - s) // step
+            if full:
+                energy[:, f0 : f0 + full] = sq[: full * step].reshape(full, step, -1).sum(axis=1).T
+            if nf > full:
+                energy[:, f0 + full] = sq[full * step :].sum(axis=0)
+        return (energy, step)
 
 
 def _k_weighting_sos(sr: int) -> np.ndarray:
@@ -952,6 +971,16 @@ def _detect_clicks(data: np.ndarray, sr: int) -> Tuple[int, List[float], int]:
     return len(merged), worst, ignored
 
 
+def _sample_peak(track: _Track) -> float:
+    """Largest |sample| over every channel, block by block."""
+    sample_peak = 0.0
+    for s in range(0, track.n, BLOCK):
+        blk = track.data[s : s + BLOCK]
+        if len(blk):
+            sample_peak = max(sample_peak, float(np.max(np.abs(blk))))
+    return sample_peak
+
+
 def _check_3_clicks_clipping_and_true_peak(track: _Track, profile: str) -> Tuple[Dict[str, Any], float, float]:
     reasons: List[str] = []
     warnings: List[str] = []
@@ -973,12 +1002,7 @@ def _check_3_clicks_clipping_and_true_peak(track: _Track, profile: str) -> Tuple
             f"Detected {click_count} isolated single-sample click spike(s) (worst at {click_times}s)."
         )
 
-    sample_peak = 0.0
-    for s in range(0, track.n, BLOCK):
-        blk = data[s : s + BLOCK]
-        if len(blk):
-            sample_peak = max(sample_peak, float(np.max(np.abs(blk))))
-    sample_peak_dbfs = _lin_to_db(sample_peak)
+    sample_peak_dbfs = _lin_to_db(_sample_peak(track))
     true_peak_dbtp = _compute_true_peak_dbtp(data)
     tp_ceiling = PROFILE_CONFIG[profile]["true_peak_max_dbtp"]
     if true_peak_dbtp > tp_ceiling:
@@ -1279,6 +1303,13 @@ def _band_frames(track: _Track) -> Dict[str, Any]:
     """Per-frame power in the TONAL_BANDS (8192-point STFT, 50% hop), cached on the track."""
     if track._bands is not None:
         return track._bands
+    with track._locks["bands"]:
+        if track._bands is None:
+            track._bands = _band_frames_of(track)
+    return track._bands
+
+
+def _band_frames_of(track: _Track) -> Dict[str, Any]:
     mono, sr = track.mono, track.sr
     n_fft = 8192 if len(mono) >= 8192 else max(256, 1 << int(np.floor(np.log2(max(len(mono), 256)))))
     hop = max(128, n_fft // 2)
@@ -1308,7 +1339,7 @@ def _band_frames(track: _Track) -> Dict[str, Any]:
         cs = np.concatenate([np.zeros((pw.shape[0], 1)), np.cumsum(pw, axis=1)], axis=1)
         tot_list.append(cs[:, -1])
         band_list.append(np.stack([cs[:, band_idx[b][1]] - cs[:, band_idx[b][0]] for b in names], axis=1))
-    track._bands = {
+    return {
         "names": names,
         "band_idx": band_idx,
         "n_fft": n_fft,
@@ -1317,7 +1348,6 @@ def _band_frames(track: _Track) -> Dict[str, Any]:
         "bands": np.concatenate(band_list, axis=0),
         "centers_s": (np.arange(n_frames) * hop + 0.5 * n_fft) / float(sr),
     }
-    return track._bands
 
 
 def _tonal_profile(track: _Track) -> Tuple[Dict[str, float], int]:
@@ -2068,17 +2098,32 @@ def evaluate_audio_release_gate(
         ref_data, ref_sr, ref_bad = _read_audio(reference_path)
         ref = _Track(ref_data, ref_sr, ref_bad)
 
-    c1 = _check_1_sample_rate_and_duration(track, profile, expected_duration_s, ref)
-    c2 = _check_2_silence_and_automation_mutes(track, ref)
-    c3, sample_peak_dbfs, true_peak_dbtp = _check_3_clicks_clipping_and_true_peak(track, profile)
-    sample_peak_lin = 10.0 ** (sample_peak_dbfs / 20.0) if sample_peak_dbfs > -120.0 else 0.0
-    c4, integrated_lufs, crest_db, low_crest_db = _check_4_loudness_and_crest(track, profile, sample_peak_lin)
-    c5 = _check_5_sudden_volume_jumps(track, ref, profile)
-    c6 = _check_6_tonal_balance_corridor(track, profile, ref)
-    c7 = _check_7_compressor_warble_flutter(track, ref)
-    c8, lr_corr, sub_corr, fold_loss_db = _check_8_stereo_phase_and_mono_compat(track)
-    c9 = _check_9_vocal_snr_and_anti_acapella(track, vocal_stem_path, backing_stem_path, ref)
-    c10 = _check_10_intro_outro_envelope(track, profile, ref)
+    # check 4 takes the sample peak check 3 reports, worked out here the same way (a few ms), so no check waits for
+    # another. Longest first, so the threads finish together.
+    peak_dbfs = _lin_to_db(_sample_peak(track))
+    sample_peak_lin = 10.0 ** (peak_dbfs / 20.0) if peak_dbfs > -120.0 else 0.0
+    jobs = [lambda: _check_3_clicks_clipping_and_true_peak(track, profile),
+            lambda: _check_4_loudness_and_crest(track, profile, sample_peak_lin),
+            lambda: _check_7_compressor_warble_flutter(track, ref),
+            lambda: _check_8_stereo_phase_and_mono_compat(track),
+            lambda: _check_9_vocal_snr_and_anti_acapella(track, vocal_stem_path, backing_stem_path, ref),
+            lambda: _check_6_tonal_balance_corridor(track, profile, ref),
+            lambda: _check_2_silence_and_automation_mutes(track, ref),
+            lambda: _check_10_intro_outro_envelope(track, profile, ref),
+            lambda: _check_5_sudden_volume_jumps(track, ref, profile),
+            lambda: _check_1_sample_rate_and_duration(track, profile, expected_duration_s, ref)]
+    in_check_order = (9, 6, 0, 1, 8, 5, 2, 3, 4, 7)       # checks 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+    results: List[Any] = [None] * len(jobs)
+    if GATE_THREADS > 1:
+        with ThreadPoolExecutor(max_workers=GATE_THREADS, thread_name_prefix="release-gate") as ex:
+            futures = [ex.submit(job) for job in jobs]
+            for i in in_check_order:                       # an error is raised as one by one did: the first check's
+                results[i] = futures[i].result()
+    else:
+        for i in in_check_order:
+            results[i] = jobs[i]()
+    (c3, sample_peak_dbfs, true_peak_dbtp), (c4, integrated_lufs, crest_db, low_crest_db), c7, \
+        (c8, lr_corr, sub_corr, fold_loss_db), c9, c6, c2, c10, c5, c1 = results
 
     checks = [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10]
     hard_failed = [c for c in checks if not c["ok"] and not c["advisory"]]

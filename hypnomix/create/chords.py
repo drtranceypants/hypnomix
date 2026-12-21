@@ -307,7 +307,8 @@ def audio_frontend(y, use_tuning=True):
         warnings.simplefilter("ignore")
         C = np.abs(librosa.cqt(y, sr=AUDIO_SR, hop_length=HOP, fmin=FMIN_HZ, n_bins=NOCT * BPO, bins_per_octave=BPO,
                                tuning=cents / 100.0 * (BPO / 12.0)))
-        H, _ = librosa.decompose.hpss(C, margin=3.0)             # the part that holds still: chords, not drum hits
+        from hypnomix.ears.key import hpss                      # librosa's split; the same every run on a 2- or 3-frame clip
+        H, _ = hpss(C, margin=3.0)                                # the part that holds still: chords, not drum hits
     Hc = H ** COMPRESS
     fm, fb = _fold_matrices()
     return {"ch": fm @ Hc, "bs": fb @ Hc, "en": H.sum(axis=0), "tuning_cents": float(cents), "dur": len(y) / float(AUDIO_SR)}
