@@ -193,7 +193,7 @@
 }
 .th.lyrics .th-name small {
   display: block;
-  font-size: 10px;
+  font-size: var(--fs-2xs, 10.5px);
   color: var(--tx2, #9ca7b8);
   white-space: nowrap;
   overflow: hidden;

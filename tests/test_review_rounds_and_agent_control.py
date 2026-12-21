@@ -528,6 +528,14 @@ class ReviewRoundsCriticTests(unittest.TestCase):
                 "run_batch": {"steps": [{"tool": "track_set_fader_db", "arguments": {"id": "4", "db": -1.5}}]},
                 "mix_check": {"audio_path": str(wav_path)},
                 "align_midi_to_audio": {"audio_path": str(wav_path), "notes": [{"pitch": 60, "start_beats": 1.0}]},
+                "lyrics_get": {"session_path": str(main_ardour)},
+                "lyrics_find": {"session_path": str(main_ardour), "query": "hello",
+                                "lines": [{"text": "hello there", "start_beats": 0.0}]},
+                "lyrics_scan": {"session_path": str(main_ardour), "audio_path": str(wav_path),
+                                "lyrics_text": "hello there", "allow_asr": False, "save": False},
+                "lyrics_save": {"session_path": str(main_ardour), "text": "hello there"},
+                "lyrics_export": {"session_path": str(main_ardour), "folder": str(td_path / "lyrics-out"),
+                                  "name": "test_lyrics.txt", "text": "hello there"},
             }
             self.assertEqual(set(sample_params), all_actions)
 
