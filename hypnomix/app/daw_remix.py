@@ -3605,14 +3605,17 @@ def _sections_from_drum_groove(
     if not isinstance(rows, list) or bars < 8 or drum_groove.get("source") not in ("drum_tracks", "midi"):
         return None
     dens = [0.0] * bars
+    # Capped per bar, so a one-bar snare roll or a hat run never outweighs a whole drop's groove. Drum MIDI holds
+    # the exact hits (a busy groove is 4 kicks, 4 snares, 8 hats); the audio reader counts onsets per band, about
+    # twice that on a busy bar, so its caps are twice as high.
+    k_cap, s_cap, h_cap = (4, 4, 8) if drum_groove.get("source") == "midi" else (8, 8, 16)
     for row in rows:
         if not isinstance(row, dict):
             continue
         b = _soft_int(row.get("bar"), -1)
         if 0 <= b < bars:
-            # Capped per bar, so a one-bar snare roll or a hat run never outweighs a whole drop's groove.
-            dens[b] = (min(4, len(row.get("kicks") or [])) + min(4, len(row.get("snares") or []))
-                       + 0.5 * min(8, len(row.get("hats") or [])))
+            dens[b] = (min(k_cap, len(row.get("kicks") or [])) + min(s_cap, len(row.get("snares") or []))
+                       + 0.5 * min(h_cap, len(row.get("hats") or [])))
     active = sorted(d for d in dens if d > 0)
     # A count-in or a fill or two is not a drum part to read sections from.
     if len(active) < max(4, bars // 4):

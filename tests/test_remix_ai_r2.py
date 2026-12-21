@@ -282,6 +282,18 @@ class TestDropsFromDrums(unittest.TestCase):
         without = DR.analyze_song(self._body(None))
         self.assertEqual(with_count_in["blueprint"]["sections"], without["blueprint"]["sections"])
 
+    def test_audio_drum_counts_keep_the_build_up_below_the_drop(self):
+        # per-bar onset counts the audio reader gives for the benchmark's diatonic_pop drums (kicks, snares, hats):
+        # about twice the hits, so MIDI-sized caps would make the build-up as busy as the drop
+        counts = ([(0, 0, 0)] * 4 + [(2, 2, 1)] * 8 + [(4, 4, 4)] * 4 + [(8, 8, 8)] * 8 + [(0, 0, 0)] * 4
+                  + [(2, 2, 1)] * 4)
+        rows = [{"bar": b, "kicks": [0.0] * k, "snares": [1.0] * sn, "hats": [0.5] * h}
+                for b, (k, sn, h) in enumerate(counts)]
+        secs = DR._sections_from_drum_groove({"has_user_drums": True, "source": "drum_tracks", "bars": rows}, None, 32)
+        roles = [(s["role"], s["start_bar"], s["end_bar"]) for s in secs]
+        self.assertIn(("drop", 16, 24), roles)
+        self.assertIn(("buildup", 12, 16), roles)
+
     def test_onsets_from_the_full_mix_are_not_drums(self):
         # a drumless song read through audio_path: its note attacks are counted as kicks and snares
         rows = [{"bar": b, "kicks": [0.0, 1.0] if 4 <= b < 12 else [], "snares": [0.5] if 4 <= b < 12 else [],
