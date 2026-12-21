@@ -93,9 +93,13 @@ class Headless:
             "--backend", "None (Dummy)", "--port", str(self.port), "--no-websockets", "--parent-pid", str(os.getpid()),
             str(self.root / "Contract"), "Contract"]
         self.log = open(self.root / "engine.log", "a", encoding="utf-8")
-        self.p = subprocess.Popen(cmd, env=env, cwd=str(self.root), stdout=subprocess.PIPE, stderr=self.log,
-                                  stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                                  start_new_session=True)
+        try:
+            self.p = subprocess.Popen(cmd, env=env, cwd=str(self.root), stdout=subprocess.PIPE, stderr=self.log,
+                                      stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                                      start_new_session=True)
+        except BaseException:
+            self.log.close()                    # a program that cannot start must not leave its log file open
+            raise
         self.ready_line = ""
         got = threading.Event()
 
@@ -105,7 +109,8 @@ class Headless:
                     self.ready_line = line.strip()
                     got.set()
             got.set()
-        threading.Thread(target=read, daemon=True).start()
+        self._reader = threading.Thread(target=read, daemon=True)
+        self._reader.start()
         t0 = time.monotonic()
         got.wait(READY_LIMIT)
         self.ready_sec = time.monotonic() - t0
@@ -138,9 +143,24 @@ class Headless:
                     self.p.wait(10)
                 except (OSError, subprocess.TimeoutExpired):
                     pass
-        if self.p.stdout:
+        reader = getattr(self, "_reader", None)
+        if reader is not None:
+            reader.join(10)                     # its output ended with the engine; close the pipe only after it stopped
+        if self.p.stdout and (reader is None or not reader.is_alive()):
             self.p.stdout.close()
         self.log.close()
+
+
+def _own_home(root, name):
+    """A HOME folder of its own for a second engine (its own config), holding only the blocklist the live engine's has,
+    so two engines never write the same config folder at once. -> the HOME path."""
+    src = Path(root) / "home" / "Library" / "Preferences" / ("Hypnomix" + "9") / "plugin_blocklist.txt"
+    home = Path(root) / name
+    dst = home / "Library" / "Preferences" / ("Hypnomix" + "9")
+    dst.mkdir(parents=True, exist_ok=True)
+    if src.is_file():
+        shutil.copyfile(src, dst / "plugin_blocklist.txt")
+    return home
 
 
 def _track_ids(eng):
@@ -278,6 +298,7 @@ class EngineContract(unittest.TestCase):
         from hypnomix.app import render_stubs as RS
         res = RS.check_render_stubs(self.call)
         self.assertTrue(res["checked"], res)
+        self.assertIsNone(res["error"], res)             # every engine call it made worked, not only the first
         if self.lists_missing:
             self.assertEqual(sorted(f"{s['name']} on {s['track']}" for s in res["stubs"]), HEARD, res)
             self.assertIn("ACE EQ on Vox", res["message"])
@@ -298,14 +319,18 @@ class EngineContract(unittest.TestCase):
         from hypnomix.app import dawreview as DR
         rep = DR.render_stub_report(self.engine)
         self.assertEqual(sorted(rep["stubs"]), HEARD if self.lists_missing else [], rep)
-        self.assertTrue(rep["lines"], rep)
+        want = "ACE EQ on Vox" if self.lists_missing else "cannot list plug-ins it left out"
+        self.assertTrue(any(want in line for line in rep["lines"]), rep)
+        self.assertFalse(any(line.startswith("Could not check") for line in rep["lines"]), rep)
 
     def test_remix_stub_check_gives_the_release_gate_the_names(self):
         from hypnomix.app import daw_remix as RM
         res = RM.remix_stub_check(self.engine)
         self.assertTrue(res["checked"], res)
         self.assertEqual(sorted(res["names"]), HEARD if self.lists_missing else [], res)
-        self.assertTrue(res["message"], res)
+        want = "ACE EQ on Vox" if self.lists_missing else "cannot list plug-ins it left out"
+        self.assertIn(want, res["message"], res)
+        self.assertFalse(res["message"].startswith("Could not check"), res)
 
     def test_sampler_filter_off_warns_only_for_its_own_cutoff_lane(self):
         from hypnomix.app import render_stubs as RS
@@ -350,8 +375,8 @@ class EngineContract(unittest.TestCase):
         self.assertEqual(len(tracks), 1, info["stem_tracks"])
         stems = self.root / "stems"
         stems.mkdir()
-        env = dict(DW.engine_env(), HOME=str(self.root / "home"), HYPNOMIX_HOME=str(self.root / "hm"),
-                   HYPNOMIX_APP_HOME=str(self.root / "app"), HYPNOMIX_DISKCARE="off",
+        env = dict(DW.engine_env(), HOME=str(_own_home(self.root, "home-stems")), HYPNOMIX_HOME=str(self.root / "hm-stems"),
+                   HYPNOMIX_APP_HOME=str(self.root / "app-stems"), HYPNOMIX_DISKCARE="off",
                    HYPNOMIX_VST3_PATH=str(self.root / "novst3"), HYPNOMIX_VST2_PATH=str(self.root / "novst2"))
         notes, logs = [], []
         with mock.patch.object(DW, "engine_env", return_value=env):
@@ -363,7 +388,6 @@ class EngineContract(unittest.TestCase):
         self.assertGreater(float(abs(data).max()), 0.05, logs)
         want = "ACE EQ on Vox" if self.lists_missing else "cannot list plug-ins it left out"
         self.assertTrue(any(want in n for n in notes), notes)
-
 
     def test_importcheck_engine_opens_the_session_and_renders_an_excerpt(self):
         """importcheck starts its own engine (its own READY wait and MCP client) on a copy of the session: it reads
@@ -378,7 +402,7 @@ class EngineContract(unittest.TestCase):
                           HYPNOMIX_DISKCARE="off", HYPNOMIX_ENGINE=str(ENGINE))     # HYPNOMIX_ENGINE: what importcheck runs
         eng = None
         try:
-            eng = IC.Engine(copy, self.root / "home", port=_free_port(), snapshot="Contract")
+            eng = IC.Engine(copy, _own_home(self.root, "home-importcheck"), port=_free_port(), snapshot="Contract")
             self.assertEqual(eng.rate, SR)
             self.assertIn("Vox", [t.get("name") for t in eng.tracks()])
             out = self.root / "importcheck-mix.wav"

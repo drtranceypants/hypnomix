@@ -284,10 +284,12 @@ jobs:
           # expect_missing: engines after 0.6.1 list the plug-ins they left out of a session (missingPlugins); the test
           # asserts it, so the job cannot pass on the wrong engine
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
-          import json
+          import json, re
           with open("hypnomix/app/engine_addon.json", encoding="utf-8") as f:
               p = json.load(f)["platforms"]["darwin-arm64"]
-          v = tuple(int(x) for x in p["engine"].split("."))
+          # the leading X.Y.Z only: a pre-release suffix such as 0.6.2-rc1 must not crash the job
+          m = re.match(r"(\d+)\.(\d+)\.(\d+)", p["engine"])
+          v = tuple(int(x) for x in m.groups())
           print(f"sha256={p['sha256']}")
           print(f"version={p['engine']}")
           print(f"expect_missing={1 if v > (0, 6, 1) else 0}")
@@ -306,6 +308,8 @@ jobs:
       - name: Fetch the pinned engine kit (SHA-256 checked)
         if: steps.kit-cache.outputs.cache-hit != 'true'
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}          # lets it download a draft release (a version not published yet) with gh
         run: .venv/bin/python packaging/fetch_engine_kit.py --platform darwin-arm64 --dest "$HOME/hypnomix-engine-kit"
       - name: Contract tests against the real engine ${{ steps.kit.outputs.version }}
         shell: bash

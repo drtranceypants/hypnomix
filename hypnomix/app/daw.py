@@ -251,6 +251,28 @@ def chose_backend(args):
     return any(a in ("-b", "--backend") or a.startswith("--backend=") or (a.startswith("-b") and len(a) > 2) for a in args)
 
 
+def backend_in_args(args):
+    """The audio backend an engine's arguments choose (`--backend X`, `--backend=X`, `-b X`, `-bX`), or None. What follows a
+    bare `--` is a session and snapshot name, never an option (a session may be called "None (Dummy)")."""
+    args = [str(a) for a in args]
+    if "--" in args:
+        args = args[:args.index("--")]
+    found = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-b", "--backend"):
+            if i + 1 < len(args):
+                found = args[i + 1]
+            i += 1
+        elif a.startswith("--backend="):
+            found = a[len("--backend="):]
+        elif a.startswith("-b") and len(a) > 2 and not a.startswith("--"):
+            found = a[2:]
+        i += 1
+    return found
+
+
 def _chose(args, *opts):
     return any(a in opts or any(a.startswith(o + "=") for o in opts if o.startswith("--")) for a in args)
 
@@ -3523,7 +3545,7 @@ class Engine:
             argv = list(proc.args) if isinstance(proc.args, (list, tuple)) else []
         except Exception:
             argv = []
-        on_dummy = bool(self.dummy) or DUMMY in argv
+        on_dummy = bool(self.dummy) or backend_in_args(argv) == DUMMY
         limit = READY_TIMEOUT * SLOW_START_FACTOR if on_dummy else READY_TIMEOUT
         t = time.time()
         next_note = READY_TIMEOUT / 2

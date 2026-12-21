@@ -280,7 +280,7 @@ class Engine:
         Path(home).mkdir(parents=True, exist_ok=True)
         self.p = subprocess.Popen([str(find_engine()), "--port", str(port), "--no-websockets", "-b", "None (Dummy)",
                                    "--parent-pid", str(os.getpid()), str(self.session), snapshot or self.session.name],
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True, encoding="utf-8")
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True, encoding="utf-8", errors="replace")
         # Read the engine's output on a side thread for its whole life: the wait below can then give up on an engine
         # that is running but silent (a plain `for line in stdout` waited forever), and a chatty engine never fills
         # the pipe and stalls once READY has been read.
@@ -318,14 +318,22 @@ class Engine:
             raise SystemExit("the engine did not start: " + why)
         m = re.search(r"rate=(\d+)", seen["READY"])
         self.rate = int(m.group(1)) if m else 44100
-        self.rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
-                                "clientInfo": {"name": "importcheck", "version": "1"}})
+        try:
+            self.rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                                    "clientInfo": {"name": "importcheck", "version": "1"}})
+        except BaseException:
+            self.close()                            # never leave the engine, its reader or its pipe behind
+            raise
 
     def _drain(self, heard):
-        for line in self.p.stdout:
-            if self._listening:
-                heard.put(line)
-        heard.put(None)
+        try:
+            for line in self.p.stdout:
+                if self._listening:
+                    heard.put(line)
+        except (OSError, ValueError):               # the pipe was closed under us: the engine is gone
+            pass
+        finally:
+            heard.put(None)
 
     def rpc(self, method, params=None):
         b = {"jsonrpc": "2.0", "id": 1, "method": method}
@@ -374,16 +382,24 @@ class Engine:
         return self.wait(r["jobId"]) if r.get("jobId") and r.get("state") != "done" else r
 
     def close(self):
+        """Stops the engine and its output reader. Safe to call again."""
         try:
             self.p.terminate()
             self.p.wait(30)
-        except Exception:
-            self.p.kill()
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                self.p.kill()
+                self.p.wait(timeout=5)              # reap it, so it does not stay a zombie
+            except (OSError, subprocess.TimeoutExpired):
+                pass
         reader = getattr(self, "_reader", None)
         if reader is not None:
             reader.join(5)                      # the engine is gone, so its output ends and the side thread stops
         if self.p.stdout is not None and (reader is None or not reader.is_alive()):
-            self.p.stdout.close()
+            try:
+                self.p.stdout.close()
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------- the command
