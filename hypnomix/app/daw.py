@@ -25,7 +25,9 @@ again. The engine prints
 `HYPNOMIX-ENGINE READY port=N ...` once its MCP surface answers at http://127.0.0.1:N/mcp, or
 `HYPNOMIX-ENGINE ERROR <message>` and stops. Only whole lines of that form, on the engine's standard output, count
 (its log, on standard error, is only kept for the engine panel), and the port must be the one it was given. A
-start that is not ready within READY_TIMEOUT seconds is stopped and reported (state "failed"). The supervisor keeps
+start that is not ready within READY_TIMEOUT seconds is stopped and reported (state "failed"); one already on the
+Dummy backend (where no audio device can be what hangs) gets READY_TIMEOUT * SLOW_START_FACTOR while it runs, and the
+log says each minute that it is still starting. The supervisor keeps
 it running: if it stops without being asked
 (a crash, or exit status 3: the audio engine halted), it is started again on the same session, at most 3 times a
 minute. An ERROR before READY (no such session, the port is taken, bad arguments) is reported and not retried.
@@ -68,6 +70,8 @@ NAME = "hypnomix-engine.exe" if sys.platform == "win32" else "hypnomix-engine"
 MAX_RESTARTS = 3                 # within RESTART_WINDOW seconds; then it stays stopped and says why
 RESTART_WINDOW = 60.0
 READY_TIMEOUT = 120.0            # a big session can take a while to load
+SLOW_START_FACTOR = 2.5          # on the Dummy backend no audio device can hang, so a slow start is a busy computer or a
+                                 # big session: it is given READY_TIMEOUT * this (5 minutes) while it runs
 RPC_TIMEOUT = 8.0
 FAST_RPC_TIMEOUT = 4.5
 FAST_RPC_TOOLS = frozenset({
@@ -2366,6 +2370,35 @@ def free_port():
         return so.getsockname()[1]
 
 
+ENGINE_PATIENCE_SEC = 60.0      # a headless engine slower than this is said to be slow, not given up on
+ENGINE_WAIT_LIMIT_SEC = 300.0   # ... until this: a live engine that has not answered in 5 minutes is stuck
+
+
+def wait_engine_ready(proc, probe, say=None, patience=ENGINE_PATIENCE_SEC, limit=ENGINE_WAIT_LIMIT_SEC, interval=0.25):
+    """Wait for a headless engine this app started to answer: probe() returns True once it does (it may raise before).
+
+    A busy computer can take well over a minute to start the engine, so the wait does not end after `patience` seconds
+    while the process is alive: it says so through say() (once, then each minute) and keeps going up to `limit`. It ends at
+    once when the process stops. -> (True, "") or (False, the plain reason)."""
+    t0 = time.monotonic()
+    next_note = patience
+    while True:
+        if proc.poll() is not None:
+            return False, f"the engine stopped before it was ready (exit code {proc.returncode})"
+        try:
+            if probe():
+                return True, ""
+        except Exception:  # noqa: BLE001 - not listening yet, or not answering yet: both mean "keep waiting"
+            pass
+        waited = time.monotonic() - t0
+        if waited >= limit:
+            return False, f"the engine was still not ready after {limit:.0f} s (it is running but does not answer)"
+        if say is not None and waited >= next_note:
+            say(f"the engine is still starting after {waited:.0f} s (the computer is busy); waiting up to {limit:.0f} s")
+            next_note += 60.0
+        time.sleep(interval)
+
+
 _mcp_conn_pool = threading.local()
 _MCP_SEND_RETRY_ERRORS = (
     BrokenPipeError,
@@ -3473,21 +3506,37 @@ class Engine:
     def _await(self, spawned, wait):
         if spawned is not None and wait:
             t = time.time()
-            while time.time() - t < READY_TIMEOUT * 2 + 15 and self.state == "starting":   # (a second try on the Dummy backend)
+            limit = READY_TIMEOUT * (1 + SLOW_START_FACTOR) + 15       # (a second, slower try on the Dummy backend)
+            while time.time() - t < limit and self.state == "starting":
                 time.sleep(0.05)
             if self.state == "starting":
-                self.error = f"the engine did not say it was ready within {READY_TIMEOUT:.0f} s"
+                self.error = f"the engine did not say it was ready within {limit:.0f} s"
         return self.status()
 
     def _deadline(self, proc, gen):
         """A start that is not ready within READY_TIMEOUT: killed, then once more on the Dummy backend if the audio
-        device may be what hangs (nothing in the arguments chose a backend), else reported as failed."""
+        device may be what hangs (nothing in the arguments chose a backend), else reported as failed. A start already
+        on the Dummy backend cannot be waiting on a device, so it is a busy computer or a big session: it gets
+        READY_TIMEOUT * SLOW_START_FACTOR while it runs. Either way the log says every half READY_TIMEOUT (a minute)
+        that it is still starting."""
+        try:
+            argv = list(proc.args) if isinstance(proc.args, (list, tuple)) else []
+        except Exception:
+            argv = []
+        on_dummy = bool(self.dummy) or DUMMY in argv
+        limit = READY_TIMEOUT * SLOW_START_FACTOR if on_dummy else READY_TIMEOUT
         t = time.time()
-        while time.time() - t < READY_TIMEOUT:
+        next_note = READY_TIMEOUT / 2
+        while time.time() - t < limit:
             time.sleep(0.1)
             with self.lock:
                 if gen != self._gen or self.state != "starting" or proc.poll() is not None:
                     return
+                waited = time.time() - t
+                if waited >= next_note and waited < limit:
+                    self._say(f"(the engine is still starting after {waited:.0f} s: a big session or a busy computer; "
+                              f"waiting up to {limit:.0f} s)")
+                    next_note += READY_TIMEOUT / 2
         with self.lock:
             if gen != self._gen or self.state != "starting":
                 return
@@ -3504,7 +3553,7 @@ class Engine:
                 # no process is the engine's any more in the same moment the state says "failed" (the status of a start that
                 # was waiting would otherwise name the pid of a process that is being killed); it is killed just below
                 self.state, self.mode, self.port, self.proc = "failed", None, None, None
-                self.error = (f"the engine was not ready within {READY_TIMEOUT:.0f} s, so it was stopped: press Restart "
+                self.error = (f"the engine was not ready within {limit:.0f} s, so it was stopped: press Restart "
                               "to try again (a different audio device or backend may help)")
                 self._say("(the engine was not ready in time: stopped)")
         self._signal(proc, getattr(signal, "SIGKILL", 9))

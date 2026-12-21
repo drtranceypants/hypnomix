@@ -55,6 +55,9 @@ FAKE = textwrap.dedent('''\
     if mode == "hang" and opts.get("backend") != "None (Dummy)":      # an audio device that never answers
         import time
         time.sleep(600)
+    if mode == "slow":                 # a busy computer: slow to say READY on any backend, then fine
+        import time
+        time.sleep(float(os.environ.get("HYPNOMIX_FAKE_ENGINE_SLOW_SEC", "1")))
     log = os.environ.get("HYPNOMIX_FAKE_ENGINE_CALLS")
     own_dirty = os.environ.get("HYPNOMIX_FAKE_ENGINE_DIRTY")   # keep its own unsaved flag, like Session::dirty()
     STATE = {{"dirty": False}}
@@ -678,6 +681,27 @@ class Hardening(unittest.TestCase):
         self.assertTrue(wait(lambda: not alive(pid), 5))
         time.sleep(0.3)
         self.assertEqual((self.eng.state, self.eng.restarts), ("failed", []))     # and it is not taken for a crash
+
+    def test_a_slow_start_on_the_dummy_backend_is_waited_for_and_said(self):
+        # no audio device can hang on the Dummy backend: a start slower than READY_TIMEOUT is a busy computer, so it is
+        # waited for (not killed as "failed", as it was) and the log says it is still starting
+        with mock.patch.dict(os.environ, {"HYPNOMIX_FAKE_ENGINE_MODE": "slow", "HYPNOMIX_FAKE_ENGINE_SLOW_SEC": "1.8",
+                                          "HYPNOMIX_ENGINE_ARGS": '-b "None (Dummy)"'}), \
+                mock.patch.object(DW, "READY_TIMEOUT", 1.0):
+            st = self.eng.start()
+        self.assertEqual((st["state"], st["error"]), ("running", ""), self.eng.log)
+        self.assertTrue(any("still starting" in l for l in self.eng.log), self.eng.log)
+        self.assertEqual(len(self.started()), 1)                       # the same engine, not killed and started again
+
+    def test_a_dummy_start_that_never_answers_is_still_stopped_in_the_end(self):
+        with mock.patch.dict(os.environ, {"HYPNOMIX_FAKE_ENGINE_MODE": "slow", "HYPNOMIX_FAKE_ENGINE_SLOW_SEC": "600",
+                                          "HYPNOMIX_ENGINE_ARGS": '-b "None (Dummy)"'}), \
+                mock.patch.object(DW, "READY_TIMEOUT", 0.8):
+            st = self.eng.start()
+            pid = self.started()[0]
+        self.assertEqual((st["state"], st["connected"], st["pid"]), ("failed", False, None))
+        self.assertIn("not ready within 2 s", st["error"])                 # 0.8 * 2.5
+        self.assertTrue(wait(lambda: not alive(pid), 5))
 
     def test_the_engine_gets_a_minimal_environment_and_the_sessions_folder(self):
         extra = {"GEMINI_API_KEY": "k", "ANTHROPIC_API_KEY": "k", "GITHUB_TOKEN": "t", "HYPNOMIX_GITHUB_TOKEN": "t",

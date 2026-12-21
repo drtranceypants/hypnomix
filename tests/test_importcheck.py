@@ -184,3 +184,81 @@ class ReverbReturnLevel(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EngineStartGivesUp(unittest.TestCase):
+    """The private engine start must end on its own: an engine that runs but never says READY used to be waited on
+    forever (a plain read of its output), and one that printed ERROR was left running."""
+
+    def setUp(self):
+        import os
+        from hypnomix.core import tmp as TMP
+        self.root = Path(TMP.make("work"))
+        self.pidfile = self.root / "engine.pid"
+        old_env, old_limit = os.environ.get("HYPNOMIX_ENGINE"), IC.READY_LIMIT_SEC if hasattr(IC, "READY_LIMIT_SEC") else None
+        IC.READY_LIMIT_SEC = 1.5
+        self.addCleanup(self._restore, old_env, old_limit)
+
+    def _restore(self, old_env, old_limit):
+        import os
+        import shutil
+        import signal
+        if old_env is None:
+            os.environ.pop("HYPNOMIX_ENGINE", None)
+        else:
+            os.environ["HYPNOMIX_ENGINE"] = old_env
+        if old_limit is None:
+            del IC.READY_LIMIT_SEC
+        else:
+            IC.READY_LIMIT_SEC = old_limit
+        if self.pidfile.exists():                       # never leave a fake engine behind, even when a test fails
+            try:
+                os.kill(int(self.pidfile.read_text(encoding="utf-8").strip()), signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def _fake_engine(self, says):
+        import os
+        exe = self.root / "fake-engine"
+        exe.write_text(f'#!/bin/sh\necho $$ > "{self.pidfile}"\n{says}exec sleep 60\n', encoding="utf-8")
+        exe.chmod(0o755)
+        os.environ["HYPNOMIX_ENGINE"] = str(exe)
+
+    def _start(self):
+        import threading
+        out = {}
+
+        def go():
+            try:
+                out["engine"] = IC.Engine(self.root / "Song", self.root / "home", port=5419)
+            except BaseException as e:                  # SystemExit is how importcheck reports it
+                out["error"] = e
+        t = threading.Thread(target=go, daemon=True)
+        t.start()
+        t.join(20)
+        self.assertFalse(t.is_alive(), "the engine start was still waiting after 20 s (it never gives up)")
+        return out
+
+    def _engine_pid_is_gone(self):
+        import os
+        pid = int(self.pidfile.read_text(encoding="utf-8").strip())
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    def test_a_running_but_silent_engine_is_given_up_and_stopped(self):
+        self._fake_engine("")
+        out = self._start()
+        self.assertIsInstance(out.get("error"), SystemExit)
+        self.assertIn("still not ready", str(out["error"]))
+        self.assertTrue(self._engine_pid_is_gone(), "the silent engine was left running")
+
+    def test_an_engine_that_says_error_is_stopped_and_its_words_kept(self):
+        self._fake_engine('echo "HYPNOMIX-ENGINE ERROR the session file is damaged"\n')
+        out = self._start()
+        self.assertIsInstance(out.get("error"), SystemExit)
+        self.assertIn("the session file is damaged", str(out["error"]))
+        self.assertTrue(self._engine_pid_is_gone(), "the engine that said ERROR was left running")

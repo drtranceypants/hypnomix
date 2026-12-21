@@ -477,27 +477,35 @@ def _render_via_engine(
     proc = subprocess.Popen(argv, **kw)
     url = f"http://127.0.0.1:{port}/mcp"
     try:
-        deadline = time.monotonic() + 60.0
-        ready = False
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                log(f"stem_import: headless engine exited early ({proc.returncode})")
-                return None
-            try:
-                _mcp_call(url, "initialize", {
-                    "protocolVersion": "2025-03-26",
-                    "capabilities": {},
-                    "clientInfo": {"name": "hypnomix-stem-import", "version": "1"},
-                }, 1, timeout=2.0)
-                tl = _mcp_call(url, "tools/list", {}, 2, timeout=3.0)
-                tool_names = {t.get("name") for t in (tl.get("tools") or []) if isinstance(t, dict)}
-                if "stems_export" in tool_names:
-                    ready = True
-                    break
-            except Exception:
-                time.sleep(0.25)
+        tool_names: set = set()
+        answered_at: list = []
+
+        def _answers() -> bool:
+            _mcp_call(url, "initialize", {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "hypnomix-stem-import", "version": "1"},
+            }, 1, timeout=2.0)
+            tl = _mcp_call(url, "tools/list", {}, 2, timeout=3.0)
+            tool_names.clear()
+            tool_names.update(t.get("name") for t in (tl.get("tools") or []) if isinstance(t, dict))
+            if "stems_export" in tool_names:
+                return True
+            # it answers but lists no stems_export (an older engine): stop waiting a minute after its first answer
+            if not answered_at:
+                answered_at.append(time.monotonic())
+            return time.monotonic() - answered_at[0] >= 60.0
+
+        # a busy computer can take more than a minute to start it: keep waiting while the process lives (up to 5 min)
+        ready, why = daw.wait_engine_ready(proc, _answers, say=lambda line: log(f"stem_import: {line}"))
+        if ready and "stems_export" not in tool_names:
+            log("stem_import: this engine has no stems_export tool; using offline renderer")
+            return None
         if not ready:
-            log("stem_import: headless engine MCP did not become ready in time; using offline renderer")
+            if proc.poll() is not None:
+                log(f"stem_import: headless engine exited early ({proc.returncode}); using offline renderer")
+            else:
+                log(f"stem_import: headless engine MCP did not become ready ({why}); using offline renderer")
             return None
 
         if mode == "stems-dry":

@@ -131,6 +131,10 @@ Library. To try a change safely, run it in an instance that cannot reach any of 
      name. Files in `SERIAL` run one at a time after the parallel groups. `--serial FILE` does the same for one run.
    - The tests that run a real Studio engine are skipped unless you name one:
      `HYPNOMIX_TEST_ENGINE=/path/to/bin/hypnomix-engine`. They never look in your own `~/.hypnomix/engine`.
+   - The engine contract tests (`tests/test_engine_contract.py`) run the app's render checks against a real engine:
+     `HYPNOMIX_CONTRACT_ENGINE=/abs/path/bin/hypnomix-engine python -m unittest -v tests.test_engine_contract`. Get the
+     engine this version pins with `python packaging/fetch_engine_kit.py --platform darwin-arm64 --dest /tmp/kit`. The
+     `engine-contract` CI job does exactly that.
 
 ### Making it easier to use
 
