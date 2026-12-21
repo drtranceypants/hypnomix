@@ -59,6 +59,7 @@ class _LazyModule:
 
 
 DH: Any = _LazyModule("hypnomix.app.daw_harmonic")
+from hypnomix.app.scale_snap import quantize_midi_to_scale  # noqa: E402  (light: no audio libraries)
 
 # daw_render (scipy / pyloudnorm) is imported by render_stems on first use
 DREN = None  # type: ignore[assignment]
@@ -6342,12 +6343,14 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     # respecting explicit caller-supplied `bar_chords` / `half_bar_chords` (e.g. borrowed chords).
     caller_explicit_chords = bool(body.get("bar_chords")) or bool(body.get("half_bar_chords"))
     strict_key_lock = bool(body.get("strict_key_lock", not caller_explicit_chords))
-    if strict_key_lock and DH is not None and hasattr(DH, "quantize_midi_to_scale"):
+    # The snap is plain arithmetic (scale_snap): reaching it through DH loaded librosa and scipy.signal on the
+    # first Generate, ~2 s here and well over 8 s on a busy computer, for a plan that has no audio at all.
+    if strict_key_lock:
         for tr in tracks:
             if tr.get("role") in ("sub_bass", "wobble_bass", "pad"):
                 for n in tr.get("notes") or []:
                     if isinstance(n, dict) and "pitch" in n:
-                        q_p = DH.quantize_midi_to_scale(int(n["pitch"]), root_pc, ivs)
+                        q_p = quantize_midi_to_scale(int(n["pitch"]), root_pc, ivs)
                         if tr.get("role") == "sub_bass":
                             q_p = _clamp_sub_pitch(q_p)
                         n["pitch"] = q_p

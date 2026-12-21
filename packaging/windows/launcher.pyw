@@ -395,7 +395,24 @@ def start(show=True, daw=None, session=None):
         if p.poll() is not None:
             break
         time.sleep(0.25)
-    message(f"{BRAND} did not start. What it said is in\n{LOG}\n\nIf another program uses port {PORT}, close it and try again.")
+    message(did_not_start_text())
+
+
+def did_not_start_text(log=None):
+    """The words for the "did not start" box. When the server stopped with a message of its own (port in use, a
+    HypnoMix folder it can't write), its last two lines are shown, so nobody has to find and open the log."""
+    log = Path(log) if log is not None else LOG
+    said = ""
+    try:
+        lines = [l.strip() for l in log.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+    except OSError:
+        lines = []
+    tail = lines[-2:]
+    if tail and not any(l.startswith(("Traceback", "File ")) or "Error:" in l or "hit a bug" in l for l in lines[-12:]):
+        said = "\n".join(tail)[:600]
+    if said:
+        return f"{BRAND} did not start:\n\n{said}\n\nThe full log is in\n{log}"
+    return f"{BRAND} did not start. What it said is in\n{log}\n\nIf another program uses port {PORT}, close it and try again."
 
 
 if __name__ == "__main__":

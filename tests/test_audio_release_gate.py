@@ -821,5 +821,88 @@ class ReleaseGateEdgeFiles(unittest.TestCase):
         self.assertTrue(all(v <= PER_CHECK_LISTEN_CAP for v in per.values()), per)
 
 
+class ReleaseGateClicksAtTheEdges(unittest.TestCase):
+    """1221 ratchet: a click in the first or last 3 ms of a file was never found (no room for the impulse test)."""
+
+    def _song(self, sr=48000, secs=4.0):
+        t = np.arange(int(secs * sr)) / sr
+        return 0.2 * np.sin(2 * np.pi * 220 * t)
+
+    def test_a_click_in_the_first_and_last_milliseconds_is_found(self):
+        from hypnomix.ears import release_gate as RG
+        sr = 48000
+        for pos in (1, 5, 48, 100, -2, -6, -48, -100):     # 0.02 ms .. 2 ms from an edge
+            x = self._song(sr)
+            x[pos] += 0.3
+            count, times, _ = RG._detect_clicks(np.stack([x, x], axis=1).astype("float32"), sr)
+            self.assertEqual(count, 1, f"click at sample {pos}")
+            want = (pos % len(x)) / sr
+            self.assertAlmostEqual(times[0], want, delta=0.002)
+
+    def test_a_clean_song_that_starts_and_ends_loud_has_no_click(self):
+        from hypnomix.ears import release_gate as RG
+        sr = 48000
+        t = np.arange(sr) / sr
+        rng = np.random.default_rng(7)
+        for x in (0.8 * np.sin(2 * np.pi * 6000 * t + 1.0), 0.3 * rng.standard_normal(sr)):
+            count, _, _ = RG._detect_clicks(np.stack([x, x], axis=1).astype("float32"), sr)
+            self.assertEqual(count, 0)
+
+    def test_the_gate_fails_a_render_with_a_click_at_its_start(self):
+        sr = 48000
+        x = self._song(sr, 6.0)
+        x[24] += 0.3                                         # 0.5 ms in
+        with tempfile.TemporaryDirectory(prefix="test_release_gate_edge_click_") as d:
+            path = Path(d) / "pop.wav"
+            sf.write(str(path), np.stack([x, x], axis=1).astype("float32"), sr, subtype="FLOAT")
+            rep = evaluate_audio_release_gate(str(path), profile="remix")
+        self.assertIn(3, rep["failed_checks"])
+
+
+class ReleaseGateCliExitCodes(unittest.TestCase):
+    """1221 ratchet: a file the gate could not check exited 1, the same as a mix that failed a check."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="test_release_gate_cli_")
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _run(self, argv):
+        buf = io.StringIO()
+        err = io.StringIO()
+        from contextlib import redirect_stderr
+        with redirect_stdout(buf), redirect_stderr(err):
+            rc = release_gate_cli(argv)
+        return rc, buf.getvalue(), err.getvalue()
+
+    def test_a_missing_file_is_an_error_not_a_failed_mix(self):
+        rc, out, _ = self._run([str(self.dir / "no such mix.wav"), "--json"])
+        self.assertEqual(rc, 2)
+        rep = json.loads(out)
+        self.assertFalse(rep["ok"])
+        self.assertEqual(rep["status"], "ERROR")
+        self.assertTrue(rep["error"])
+
+    def test_a_file_that_is_not_audio_is_an_error_with_words(self):
+        bad = self.dir / "notes.wav"
+        bad.write_text("this is not audio\r\n", encoding="utf-8")
+        rc, out, err = self._run([str(bad)])
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn("could not check", err)
+
+    def test_a_failed_check_still_exits_1(self):
+        sr = 48000
+        t = np.arange(6 * sr) / sr
+        x = 0.3 * np.sin(2 * np.pi * 220 * t)
+        path = self.dir / "polarity.wav"
+        sf.write(str(path), np.stack([x, -x], axis=1).astype("float32"), sr, subtype="FLOAT")
+        rc, out, _ = self._run([str(path), "--json"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(out)["status"], "FAIL")
+
+
 if __name__ == "__main__":
     unittest.main()

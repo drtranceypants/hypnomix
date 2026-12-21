@@ -39,6 +39,10 @@ CLI:
     python -m hypnomix.ears.release_gate render.wav [--reference orig.wav] \
         [--vocal-stem vox.wav] [--backing-stem band.wav] \
         [--profile master|premaster|remix|import] [--expected-duration 180.0] [--json]
+
+    Exit codes: 0 = pass, 1 = the audio failed a check, 2 = the gate could not check it (a missing
+    or unreadable file, a bad option, an internal error). A script can tell "this mix needs work"
+    from "nothing was checked". With --json a crash prints {"ok": false, "status": "ERROR", "error": ...}.
 """
 from __future__ import annotations
 
@@ -56,6 +60,8 @@ import soundfile as sf
 from scipy.fft import ifft, rfft
 from scipy.ndimage import uniform_filter1d
 from scipy.signal import butter, resample_poly, sosfilt
+
+EXIT_PASS, EXIT_FAIL, EXIT_ERROR = 0, 1, 2     # CLI exit codes: passed, failed a check, could not check
 
 VALID_PROFILES = ("master", "premaster", "remix", "import")
 SAME_LENGTH_PROFILES = ("master", "premaster", "import")
@@ -910,6 +916,14 @@ def _detect_clicks(data: np.ndarray, sr: int) -> Tuple[int, List[float], int]:
             y = np.asarray(col[a:b], dtype=np.float64)
             if len(y) < 8:
                 continue
+            # At the file's first and last samples there was no room for the 3 ms each side the impulse test needs,
+            # so a click in the first or last 3 ms was never found. Extend the audio with its edge sample there (a
+            # flat extension adds no impulse of its own) and count clicks only inside the file.
+            pad_l = margin if a == 0 else 0
+            pad_r = margin if b == n else 0
+            if pad_l or pad_r:
+                y = np.concatenate((np.full(pad_l, y[0]), y, np.full(pad_r, y[-1])))
+                a -= pad_l
             d2 = np.abs(np.diff(y, 2))
             loc = np.sqrt(np.maximum(0.0, uniform_filter1d(d2 * d2, win))) + 1e-6
             hits = np.flatnonzero((d2 > CLICK_MIN_D2) & (d2 > CLICK_CAND_SCORE * loc))
@@ -956,7 +970,9 @@ def _detect_clicks(data: np.ndarray, sr: int) -> Tuple[int, List[float], int]:
             is_click = (best_rr <= CLICK_RESIDUAL_MAX) & (best_sc >= CLICK_IMPULSE_SCORE_MIN) & (best_amp >= 0.5 * CLICK_MIN_D2)
             ignored += int(np.count_nonzero(~is_click))
             for idx in np.flatnonzero(is_click):
-                clicks.append((int(best_c[idx]) + a, float(best_amp[idx])))
+                pos = int(best_c[idx]) + a
+                if 0 <= pos < n:
+                    clicks.append((pos, float(best_amp[idx])))
     if not clicks:
         return 0, [], ignored
     clicks.sort(key=lambda e: e[0])
@@ -2239,17 +2255,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             expected_duration_s=args.expected_duration,
         )
     except Exception as exc:
+        # Not a verdict on the audio: the gate could not check it. Exit 2 (as argparse does for a bad option) so a
+        # script running the gate can tell "this mix failed a check" (1) from "nothing was checked".
         if args.json:
-            print(json.dumps({"ok": False, "status": "FAIL", "error": str(exc)}, indent=2))
+            print(json.dumps({"ok": False, "status": "ERROR", "error": str(exc)}, indent=2))
         else:
-            print(f"Audio Release Gate [FAIL] — {exc}", file=sys.stderr)
-        return 1
+            print(f"Audio Release Gate [ERROR] could not check this file: {exc}", file=sys.stderr)
+        return EXIT_ERROR
 
     if args.json:
         print(json.dumps(report, indent=2))
     else:
         print(_format_human_report(report))
-    return 0 if report["ok"] else 1
+    return EXIT_PASS if report["ok"] else EXIT_FAIL
 
 
 if __name__ == "__main__":
