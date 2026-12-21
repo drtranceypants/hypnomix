@@ -1143,12 +1143,17 @@ def evaluate_and_recommend_mix(
     vox_stem = data.get("vocal_stem_path") or config.get("vocal_stem_path")
     back_stem = data.get("backing_stem_path") or config.get("backing_stem_path")
 
+    stub_kw: dict[str, Any] = {}
+    stubbed = data.get("stubbed_plugins") or config.get("stubbed_plugins")
+    if isinstance(stubbed, (list, tuple)) and any(str(x).strip() for x in stubbed):
+        stub_kw["stubbed_plugins"] = [str(x) for x in stubbed]       # only passed when there are some: an older gate lacks it
     gate = evaluate_audio_release_gate(
         str(cap),
         reference_path=ref_path if (ref_path and Path(ref_path).exists()) else None,
         vocal_stem_path=vox_stem if (vox_stem and Path(vox_stem).exists()) else None,
         backing_stem_path=back_stem if (back_stem and Path(back_stem).exists()) else None,
         profile=gate_profile,
+        **stub_kw,
     )
     if not (data.get("full_song") or config.get("full_song")):
         gate = gate_as_section(gate)

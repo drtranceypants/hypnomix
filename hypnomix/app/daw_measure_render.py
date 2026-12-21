@@ -651,6 +651,26 @@ def _resolve_bounds(
     return start_s, end_s, explicit_end
 
 
+def render_stub_warnings(engine: Any) -> list[str]:
+    """Lines about plug-ins that did nothing in a render just made by the engine: a stub it loaded switched off, a
+    sampler whose filter is Off under cutoff automation, or the note that the check could not be made. Never raises."""
+    from hypnomix.app import render_stubs as RS
+
+    def call(name: str, args: dict[str, Any]) -> Any:
+        return _engine_tool(engine, name, args, timeout=15.0)
+
+    lines: list[str] = []
+    try:
+        lines += RS.render_report_lines(RS.check_render_stubs(call))
+    except Exception as exc:                            # noqa: BLE001
+        lines.append(RS.could_not_check_text(exc))
+    try:
+        lines += RS.sampler_filter_warnings(call)["warnings"]
+    except Exception:                                   # noqa: BLE001
+        pass
+    return lines
+
+
 def render_and_measure(body: dict[str, Any] | None, engine: Any = None) -> tuple[int, dict[str, Any]]:
     """Measure an existing audio file or render a short excerpt from the connected engine."""
     if body is None:
@@ -756,11 +776,15 @@ def render_and_measure(body: dict[str, Any] | None, engine: Any = None) -> tuple
         except (ValueError, dsp.AudioReadError, OSError, RuntimeError) as e:    # RuntimeError: a damaged bounce
             return 400, {"ok": False, "error": str(e)}
 
-        return 200, {
+        out = {
             "ok": True,
             "source": "engine_bounce",
             "range": {"start_sec": round(start_s, 4), "end_sec": round(start_s + metrics["duration_sec"], 4)},
             "metrics": metrics,
         }
+        warnings = render_stub_warnings(engine)         # a plug-in the engine held off did nothing in this bounce
+        if warnings:
+            out["render_warnings"] = warnings
+        return 200, out
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)

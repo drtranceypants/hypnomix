@@ -1885,6 +1885,14 @@ def measure_mix_tool(inp):
         solo_msg = "tracks currently soloed (" + ", ".join(soloed[:6]) + "): bounce does not reflect the full mix"
         out["soloWarning"] = solo_msg
         out["notes"].append(solo_msg)
+    try:                                            # a plug-in the engine held off did nothing in these bounces
+        from hypnomix.app import render_stubs as RS
+        stub_lines = RS.render_report_lines(RS.check_render_stubs(call))
+    except Exception as e:                          # never fails the measurement: the note says the check was not made
+        stub_lines = [RS.could_not_check_text(e)]
+    if stub_lines:
+        out["renderWarnings"] = stub_lines
+        out["notes"] += stub_lines
     for k in ("asIs", "withChanges"):
         if (out.get(k) or {}).get("clips"):
             out["notes"].append(f"{k} is over 0 dBTP: a 16- or 24-bit export or an MP3 of it will clip")

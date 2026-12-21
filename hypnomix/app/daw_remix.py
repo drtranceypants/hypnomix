@@ -1553,6 +1553,27 @@ def _remix_critic_module() -> Any:
     return critic
 
 
+def remix_stub_check(engine: Any = None) -> dict[str, Any]:
+    """Which plug-ins the headless engine holds off (loaded switched off) on the session a Remix run is judged against.
+    -> {"checked", "names", "message", "stubs"}. The remix itself is rendered offline and plays no plug-ins, so with no
+    engine running there is nothing to ask: that is said in "note", not made a warning. Never raises."""
+    from hypnomix.app import daw as DW, daw_measure_render as MR, render_stubs as RS
+    eng = engine if engine is not None else DW.ENGINE
+    try:
+        up = bool(eng.connected())
+    except Exception:  # noqa: BLE001
+        up = False
+    if not up:
+        return {"checked": False, "names": [], "stubs": [], "message": "",
+                "note": "Plug-ins were not checked: the engine is not running (the remix is rendered offline and plays "
+                        "no plug-ins)."}
+    try:
+        res = RS.check_render_stubs(lambda name, args: MR._engine_tool(eng, name, args, timeout=15.0))
+    except Exception as exc:  # noqa: BLE001
+        return {"checked": False, "names": [], "stubs": [], "message": RS.could_not_check_text(exc)}
+    return {"checked": res["checked"], "names": RS.stub_names(res), "stubs": res["stubs"], "message": res["message"]}
+
+
 def judge_remix_mix(
     stems_list: list[dict[str, Any]],
     *,
@@ -1565,6 +1586,7 @@ def judge_remix_mix(
     balance: Any = "tucked",
     full_song: bool = False,
     max_passes: int = JUDGE_MAX_PASSES,
+    stubbed_plugins: list[str] | None = None,
 ) -> dict[str, Any]:
     """Judge the remix the way the HypnoRemix device does, but offline: the song plus every remix stem at the fader it
     will get is run through the Release Gate (a section skips the start/end check; a full song runs every check), and
@@ -1677,6 +1699,9 @@ def judge_remix_mix(
     with tempfile.TemporaryDirectory(prefix="hypnomix-work-") as td:
         mix_wav, back_wav, vox_wav = Path(td) / "mix.wav", Path(td) / "backing.wav", Path(td) / "vocal.wav"
         data: dict[str, Any] = {}
+        stub_list = [str(x) for x in (stubbed_plugins or []) if str(x).strip()]
+        if stub_list:
+            data["stubbed_plugins"] = stub_list      # the Release Gate says which plug-ins did nothing in the render
         if vox is not None and vox.size and _peak(vox) > 1e-5:
             _write_blocks(vox_wav, lambda a, b: vox[a:b])
             data["vocal_stem_path"] = str(vox_wav)
@@ -1755,6 +1780,7 @@ def judge_remix_mix(
         "fader_db": {str(st.get("role") or i): st["fader_db"] for i, st in enumerate(active)},
         "fader_start_db": {str(st.get("role") or i): st["fader_start_db"] for i, st in enumerate(active)},
         "song_failed_checks": list(data.get("song_failed_checks") or []),
+        **({"stubbed_plugins": list(data["stubbed_plugins"])} if data.get("stubbed_plugins") else {}),
         "history": history,
         "reference": "session_mix" if session_mix else "source_files",
         "reference_note": reference_note,
@@ -7452,7 +7478,13 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
             res["reference_profile"] = remix.get("reference_profile")
         # The finished stems are judged like a HypnoRemix capture: song + stems at their faders through the Release
         # Gate, then the critic's bounded fader moves, offline, so the panel adds the remix already balanced.
+        stub_names: list[str] = []
         if stems_list and body.get("judge_mix", True) is not False:
+            stub_check = remix_stub_check()
+            res["stub_check"] = stub_check
+            if stub_check.get("message"):
+                res.setdefault("render_warnings", []).append(stub_check["message"])
+            stub_names = list(stub_check.get("names") or [])
             try:
                 res["release_gate"] = judge_remix_mix(
                     stems_list, render_mod=render_mod, host_audio_paths=host_audio_paths or None,
@@ -7460,7 +7492,7 @@ def render_blended_stems(body: dict[str, Any] | None = None) -> dict[str, Any]:
                     vocal_paths=body.get("vocal_paths") if isinstance(body.get("vocal_paths"), list) else None,
                     host_mix=body.get("host_mix") if isinstance(body.get("host_mix"), list) else None,
                     sr=sr, balance=body.get("companion_balance") or remix.get("companion_balance") or "tucked",
-                    full_song=bool(body.get("full_song")))
+                    full_song=bool(body.get("full_song")), stubbed_plugins=stub_names)
             except Exception as exc:
                 res["release_gate"] = {"ran": False, "reason": f"Release Gate could not run: {exc}"}
     return res
