@@ -290,9 +290,15 @@ class Flow(unittest.TestCase):
         CH.send(text, view)
 
     def card(self):
-        self.assertTrue(wait(lambda: CH.state()["pending"] is not None), "no proposal came")
-        pid = CH.state()["pending"]["id"]
-        return next(i for i in CH.state()["items"] if i.get("id") == pid)
+        seen = {}
+
+        def pending():                         # one read: a short-lived proposal can expire between two (Windows CI)
+            p = CH.state()["pending"]
+            if p is not None:
+                seen["id"] = p["id"]
+            return p is not None
+        self.assertTrue(wait(pending), "no proposal came")
+        return next(i for i in CH.state()["items"] if i.get("id") == seen["id"])   # the card stays after it expires
 
     def done(self):
         self.assertTrue(wait(lambda: not CH.state()["busy"]))
