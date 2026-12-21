@@ -249,7 +249,8 @@
       });
       st.builtResult = res || null;
       if (res && res.built) {
-        st.statusText = 'Built "' + plan.name + '": ' + res.summary + '. Saved to your Library.';
+        st.statusText = 'Built "' + plan.name + '": ' + res.summary + '. ' +
+          (res.library_note ? res.library_note : (res.saved_chain ? 'Saved to your Library.' : ''));
         st.statusKind = 'ok';
         if (HX.toast) HX.toast('Built "' + plan.name + '"', 3200);
         if (typeof HX.loadFromEngine === 'function') { try { await HX.loadFromEngine(); } catch (_) {} }

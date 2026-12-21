@@ -376,6 +376,11 @@ class CustomDeviceBuilderBrowserTests(unittest.TestCase):
                     self.assertIn("8 of 8 knobs connected", done["text"])
                     self.assertIn("ok", done["cls"], f"[{eng_name}] {done}")
                     page.wait_for_selector("#cdbBtnAudition", timeout=10000)
+                    # review r2 S2: built but the Library could not save it: say both, never "Saved to your Library"
+                    unsaved = build_with_reply(200, {"ok": True, "built": True, "summary": "5 of 5 devices loaded, 8 of 8 knobs connected", "track_id": "t9", "rack_id": "r-9-1", "saved_chain": None, "library_note": "Built, but not saved to your Library: the library is full (500 chains)"})
+                    self.assertIn("Built \"", unsaved["text"], f"[{eng_name}] {unsaved}")
+                    self.assertIn("not saved to your Library", unsaved["text"])
+                    self.assertNotIn("Saved to your Library.", unsaved["text"])
 
                     # 3. Geometry & Assistant clearance at 1440x900, 1280x800, 1024x640 (Simple + Advanced), 150% browser zoom (683x427), and 130% in-app UI zoom
                     for label, vw, vh, layout, ui_zoom in (

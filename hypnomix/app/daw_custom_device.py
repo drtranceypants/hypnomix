@@ -1147,10 +1147,16 @@ def build_custom_device(
     except Exception as e:
         raise fail(str(e)) from e
 
-    saved_chain = _save_plan_to_library(plan) if save_to_library else None
+    saved_chain, library_note = None, ""
+    if save_to_library:
+        try:
+            saved_chain = _save_plan_to_library(plan)
+        except Exception as e:                  # the device is on the track already: say so (a "failed" would make the
+            library_note = f"Built, but not saved to your Library: {e}"   # user build it again and stack tracks)
     return {
         "ok": True,
         "built": True,
+        "library_note": library_note,
         "applied_to_engine": True,
         "summary": _summary(report),
         "track_id": track_id,

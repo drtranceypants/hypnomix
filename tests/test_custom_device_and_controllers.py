@@ -583,6 +583,23 @@ class CustomDeviceEngineContractTests(unittest.TestCase):
             self.assertEqual(st, 200, res.get("error"))
         self.assertEqual([c["name"] for c in self._user_chains()], ["My Acid"])
 
+    def test_a_library_that_cannot_save_still_says_built(self) -> None:
+        # review r2 S2: the build had finished on the engine, then a full Library made the reply a failure, so the user
+        # built it again and got another track each time
+        eng = _FakeEngine()
+        tracks_before = len(eng.leftovers()["tracks"])
+        with mock.patch.object(DCD, "_save_plan_to_library", side_effect=ValueError("the library is full (500 chains)")):
+            st, res = self._build(eng, {"prompt": "acid 303 bass", "quality_priority": "fast"})
+            via_assistant = DAT.execute("custom_device_build", {"prompt": "acid 303 bass", "quality_priority": "fast"},
+                                        engine=eng)
+        self.assertEqual(st, 200, res.get("error"))
+        self.assertTrue(res["built"])
+        self.assertIsNone(res["saved_chain"])
+        self.assertIn("not saved to your Library: the library is full", res["library_note"])
+        self.assertTrue(via_assistant["built"], via_assistant)
+        self.assertEqual(self._user_chains(), [])
+        self.assertEqual(len(eng.leftovers()["tracks"]), tracks_before + 2, "each build kept its track (it is built)")
+
     def test_an_installed_synth_is_offered_never_swapped_in(self) -> None:
         # S4: on d594d2d4 OB-Xd replaced the instrument while 4 of the 8 knobs still pointed at the old one.
         plan = DCD.plan_custom_device("warm analog poly synth", installed_plugins=["Surge XT", "OB-Xd"])
