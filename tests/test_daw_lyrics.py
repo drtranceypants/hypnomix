@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+import tempfile
+import unittest
 from types import SimpleNamespace
 
 import numpy as np
@@ -30,7 +32,7 @@ def _make_vocal_wav(path: Path, sr: int = 16000) -> Path:
     return path
 
 
-def test_parse_format_and_find_lyrics():
+def _parse_format_and_find_lyrics():
     raw = (
         "[Verse 1]\n"
         "[0:02.0 | Bar 2] Midnight static on the bedroom floor\n"
@@ -65,7 +67,7 @@ def test_parse_format_and_find_lyrics():
     assert "[0:06.0 | Bar 4] Never let go of the signal tonight" in ts
 
 
-def test_detect_phrases_align_and_scan_fallback(tmp_path: Path):
+def _detect_phrases_align_and_scan_fallback(tmp_path: Path):
     wav = _make_vocal_wav(tmp_path / "Lead_Vocal.wav")
     phrases, dur = DLY.detect_vocal_phrases(wav, bpm=120.0, beats_per_bar=4)
     assert abs(dur - 6.0) < 0.05
@@ -89,7 +91,7 @@ def test_detect_phrases_align_and_scan_fallback(tmp_path: Path):
     assert len(scanned["lines"]) == 2
 
 
-def test_save_load_export_txt_and_http_routes(tmp_path: Path):
+def _save_load_export_txt_and_http_routes(tmp_path: Path):
     sess = tmp_path / "MySong"
     audio_dir = sess / "interchange" / "MySong" / "audiofiles"
     audio_dir.mkdir(parents=True)
@@ -151,7 +153,7 @@ def test_save_load_export_txt_and_http_routes(tmp_path: Path):
     assert any("Edited chorus line" in ln["text"] for ln in reloaded["lines"])
 
 
-def test_studio_control_lyric_actions(tmp_path: Path):
+def _studio_control_lyric_actions(tmp_path: Path):
     sess = tmp_path / "SongSess"
     sess.mkdir()
     engine = SimpleNamespace(session=str(sess))
@@ -183,3 +185,28 @@ def test_studio_control_lyric_actions(tmp_path: Path):
     assert res_exp["ok"] is True
     txt = Path(res_exp["path"]).read_text(encoding="utf-8")
     assert "[0:04.0 | Bar 3] Falling through the neon rain" in txt
+
+
+class DawLyrics(unittest.TestCase):
+    """The checks above as unittest cases (the repo runs unittest; tmp_path is a fresh temporary folder)."""
+
+    def _tmp(self) -> Path:
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        return Path(d.name)
+
+    def test_parse_format_and_find_lyrics(self):
+        _parse_format_and_find_lyrics()
+
+    def test_detect_phrases_align_and_scan_fallback(self):
+        _detect_phrases_align_and_scan_fallback(self._tmp())
+
+    def test_save_load_export_txt_and_http_routes(self):
+        _save_load_export_txt_and_http_routes(self._tmp())
+
+    def test_studio_control_lyric_actions(self):
+        _studio_control_lyric_actions(self._tmp())
+
+
+if __name__ == "__main__":
+    unittest.main()
