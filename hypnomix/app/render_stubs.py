@@ -1,7 +1,8 @@
 """Plug-ins that did nothing in a headless render: loaded as a bypassed stub, and the sampler filter that is Off.
 
 The headless engine keeps a blocklist of plug-ins that hung or crashed it, and its watchdog bypasses a plug-in that
-stalls. A plug-in on that list loads as a switched-off stub, so every move on it is skipped without a sound. On
+stalls. A plug-in on that list is left out of a session the engine opens (an empty placeholder takes its place), so
+every move on it is skipped without a sound. On
 2026-12-20 ACE EQ and a mastering plug-in loaded that way in every headless render and nobody noticed for hours. This module asks
 the engine which plug-ins are stubs, keeps the ones on the render path (a track that is not muted, a bus, the master),
 and writes one plain sentence naming each one. A render that could not ask says so: it never quietly skips the check.
@@ -96,13 +97,17 @@ def _is_master(t: dict) -> bool:
 
 
 def on_render_path(call: Call) -> dict[str, Any]:
-    """{"rows": [{track, plugin, plugin_info, is_master}], "error": str|None}: every plug-in on a track that is heard
-    (not muted; with a solo on, only soloed tracks, buses and the master). The engine does not say which output a track
-    feeds, so a track is taken to reach the master unless it is muted."""
+    """{"rows": [{track, plugin, plugin_info, is_master}], "error": str|None, "lists_missing": bool}: every plug-in on a
+    track that is heard (not muted; with a solo on, only soloed tracks, buses and the master). The engine does not say
+    which output a track feeds, so a track is taken to reach the master unless it is muted.
+
+    A plug-in the engine refused when it opened the session (blocklisted or not installed) is not in "plugins": the
+    engine keeps a placeholder that does nothing. Engines after 0.6.1 list those as "missingPlugins"; they come back as
+    rows whose plugin has "missing": True. "lists_missing" says whether the engine reported that list at all."""
     try:
         tl = _entries(call("tracks_list", {"includeHidden": True}), "tracks")
     except Exception as exc:  # noqa: BLE001
-        return {"rows": [], "error": f"tracks_list: {exc}"}
+        return {"rows": [], "error": f"tracks_list: {exc}", "lists_missing": False}
     infos: list[tuple[dict, dict]] = []
     for t in tl:
         tid = _s(t.get("id") or t.get("trackId"))
@@ -111,9 +116,10 @@ def on_render_path(call: Call) -> dict[str, Any]:
         try:
             ti = call("track_get_info", {"id": tid}) or {}
         except Exception as exc:  # noqa: BLE001
-            return {"rows": [], "error": f"track_get_info {tid}: {exc}"}
+            return {"rows": [], "error": f"track_get_info {tid}: {exc}", "lists_missing": False}
         infos.append((t, ti if isinstance(ti, dict) else {}))
     soloing = any(bool(ti.get("solo") or t.get("solo")) for t, ti in infos)
+    lists_missing = any(isinstance(ti.get("missingPlugins"), list) for _t, ti in infos)
     rows: list[dict] = []
     for t, ti in infos:
         master = _is_master(t) or _is_master(ti)
@@ -128,7 +134,11 @@ def on_render_path(call: Call) -> dict[str, Any]:
             if isinstance(pl, dict):
                 rows.append({"track": name, "track_id": _s(t.get("id") or t.get("trackId")), "plugin": pl,
                              "is_master": master})
-    return {"rows": rows, "error": None}
+        for mp in ti.get("missingPlugins") or []:
+            if isinstance(mp, dict):
+                rows.append({"track": name, "track_id": _s(t.get("id") or t.get("trackId")),
+                             "plugin": dict(mp, missing=True), "is_master": master})
+    return {"rows": rows, "error": None, "lists_missing": lists_missing}
 
 
 def _with_unique_id(call: Call, row: dict, cache: dict, errors: list[str]) -> dict:
@@ -158,17 +168,20 @@ def check_render_stubs(call: Call) -> dict[str, Any]:
     cat = stub_catalog(call)
     if cat["error"]:
         return {"checked": False, "stubs": [], "error": cat["error"], "message": could_not_check_text(cat["error"])}
-    path = on_render_path(call) if cat["stubs"] else {"rows": [], "error": None}
+    # always walk the tracks: a plug-in that is simply not installed leaves a placeholder with no blocklist entry
+    path = on_render_path(call)
     if path["error"]:
         return {"checked": False, "stubs": [], "error": path["error"], "message": could_not_check_text(path["error"])}
     found: list[dict] = []
     seen: set[tuple[str, str]] = set()
     uid_cache: dict = {}
     desc_errors: list[str] = []
+    matched_ids: set = set()
     for row in path["rows"]:
         pl = _with_unique_id(call, row, uid_cache, desc_errors)
         hit = next((s for s in cat["stubs"] if _matches(s, pl)), None)
-        flagged = bool(pl.get("stub") or pl.get("isStub") or pl.get("loadedAsStub"))
+        missing = bool(pl.get("missing"))
+        flagged = missing or bool(pl.get("stub") or pl.get("isStub") or pl.get("loadedAsStub"))
         if not hit and not flagged:
             continue
         name = _s(pl.get("displayName") or pl.get("name")) or (hit or {}).get("name") or "a plug-in"
@@ -176,14 +189,33 @@ def check_render_stubs(call: Call) -> dict[str, Any]:
         if key in seen:
             continue
         seen.add(key)
-        found.append({"name": name, "track": "Master" if row["is_master"] else row["track"],
-                      "why": (hit or {}).get("why") or "the engine loaded it switched off",
+        if hit:
+            why = hit["why"]
+        elif missing and _s(pl.get("reason")):
+            why = _why(pl.get("reason"), False)
+        elif missing:
+            why = "it is not installed or did not load, so the engine kept an empty placeholder"
+        else:
+            why = "the engine loaded it switched off"
+        found.append({"name": name, "track": "Master" if row["is_master"] else row["track"], "why": why,
                       "id": (hit or {}).get("id") or _s(pl.get("uniqueId"))})
+        if hit:
+            matched_ids.add(hit.get("id"))
     message = stub_warning_text(found)
     partial = "; ".join(x for x in [cat.get("partial")] + list(dict.fromkeys(desc_errors))[:3] if x) or None
     if partial:
         message = (message + " " if message else "") + f"Only part of the plug-in check could be made ({partial})."
-    return {"checked": True, "stubs": found, "error": partial, "message": message}
+    # Engine 0.6.1 and older drop a blocklisted plug-in from a reopened session without listing it anywhere, so a
+    # blocklist entry that matched nothing may still be a plug-in this session lost. Say so instead of passing quietly.
+    unseen = [s for s in cat["stubs"] if s.get("id") not in matched_ids]
+    if unseen and not path.get("lists_missing"):
+        n = len({s.get("id") for s in unseen})
+        message = (message + " " if message else "") + (
+            f"This engine version cannot list plug-ins it left out when it opened the session. Its blocklist holds {n} "
+            f"plug-in{'s' if n != 1 else ''}; if this session uses {'any of them' if n != 1 else 'it'}, "
+            f"{'they' if n != 1 else 'it'} did nothing in this render. Update the HypnoMix Studio engine for a full check.")
+    return {"checked": True, "stubs": found, "error": partial, "message": message,
+            "unverified": sorted({_s(s.get("id")) for s in unseen}) if not path.get("lists_missing") else []}
 
 
 def stub_warning_text(stubs: list[dict]) -> str:

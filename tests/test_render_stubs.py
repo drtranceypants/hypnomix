@@ -286,5 +286,59 @@ class SamplerFilterOff(unittest.TestCase):
         self.assertEqual(r["warnings"], [])
 
 
+class PluginsTheEngineLeftOut(unittest.TestCase):
+    """Checked against a real engine on 2026-12-20: on reopening a session, engine 0.6.1 leaves a blocklisted plug-in out
+    of track_get_info's "plugins" altogether (it keeps an empty placeholder), so a blocklist match there never fires.
+    Newer engines list the placeholders as "missingPlugins"."""
+    TRACKS = [{"id": "1", "name": "Vocal Bus", "isBus": True}, {"id": "3", "name": "Old Guitar"},
+              {"id": "9", "name": "Master", "isMaster": True}]
+
+    def _infos(self, missing_key=True):
+        mp = (lambda v: {"missingPlugins": v}) if missing_key else (lambda v: {})
+        return {
+            "1": {"name": "Vocal Bus", "plugins": [], **mp([{"position": 6, "name": "ACE EQ", "type": "lv2",
+                                                              "uniqueId": "urn:ardour:a-eq", "blocklisted": True,
+                                                              "reason": "Hung audio thread past watchdog limit"}])},
+            "3": {"name": "Old Guitar", "mute": True, "plugins": [],
+                  **mp([{"position": 5, "name": "Gone Synth", "type": "vst3", "uniqueId": "vst3:gone",
+                         "blocklisted": False, "reason": ""}])},
+            "9": {"name": "Master", "isMaster": True, "plugins": [],
+                  **mp([{"position": 7, "name": "Big Limiter", "type": "audiounit", "uniqueId": "aufx-LIMT-ACME",
+                         "blocklisted": False, "reason": ""}])},
+        }
+
+    def test_a_placeholder_is_named_with_its_reason_or_as_not_installed(self):
+        r = RS.check_render_stubs(_engine_answers(
+            blocklist=[{"id": "urn:ardour:a-eq", "reason": "Hung audio thread past watchdog limit"}],
+            tracks=self.TRACKS, infos=self._infos()))
+        self.assertTrue(r["checked"], r)
+        self.assertEqual(sorted(RS.stub_names(r)), ["ACE EQ on Vocal Bus", "Big Limiter on Master"])
+        self.assertIn("ACE EQ on Vocal Bus (it hung the audio thread earlier)", r["message"])
+        self.assertIn("Big Limiter on Master (it is not installed or did not load", r["message"])
+        self.assertNotIn("Gone Synth", r["message"])  # its track is muted: not on the render path
+        self.assertNotIn("cannot list", r["message"])
+        self.assertEqual(r["unverified"], [])
+
+    def test_a_placeholder_is_found_even_with_an_empty_blocklist(self):
+        r = RS.check_render_stubs(_engine_answers(tracks=self.TRACKS, infos=self._infos()))
+        self.assertEqual(sorted(RS.stub_names(r)), ["ACE EQ on Vocal Bus", "Big Limiter on Master"])
+
+    def test_an_engine_that_cannot_list_placeholders_says_the_check_is_incomplete(self):
+        r = RS.check_render_stubs(_engine_answers(
+            blocklist=[{"id": "urn:ardour:a-eq", "reason": "Hung audio thread past watchdog limit"},
+                       {"id": "aufx-ZBOZ-iZtp", "reason": "Crashed engine during previous load"}],
+            tracks=self.TRACKS, infos=self._infos(missing_key=False)))
+        self.assertTrue(r["checked"], r)
+        self.assertEqual(r["stubs"], [])
+        self.assertIn("cannot list plug-ins it left out when it opened the session", r["message"])
+        self.assertIn("blocklist holds 2 plug-ins", r["message"])
+        self.assertEqual(r["unverified"], ["aufx-ZBOZ-iZtp", "urn:ardour:a-eq"])
+        self.assertEqual(RS.render_report_lines(r), [r["message"]])
+
+    def test_an_old_engine_with_an_empty_blocklist_stays_quiet(self):
+        r = RS.check_render_stubs(_engine_answers(tracks=self.TRACKS, infos=self._infos(missing_key=False)))
+        self.assertEqual((r["stubs"], r["message"]), ([], ""))
+
+
 if __name__ == "__main__":
     unittest.main()
