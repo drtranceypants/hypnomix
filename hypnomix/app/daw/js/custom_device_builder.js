@@ -128,6 +128,11 @@
     return list.map((p) => p && p.name).filter(Boolean);
   }
 
+  /* the engine spells two of its plug-ins with a small m; the screen always says HypnoMix */
+  function shownName(n) {
+    return String(n || '').replace(/^Hypno[m]ix\b/, 'HypnoMix');
+  }
+
   /* shown only when HypnoMix did not answer: a preview that can never be built (runBuild refuses it) */
   function buildFallbackPlan() {
     const chip = QUICK_CHIPS.find((c) => c.id === st.archetypeId) || QUICK_CHIPS[0];
@@ -139,8 +144,8 @@
       archetype_id: st.archetypeId || 'dubstep_growl',
       description: 'Preview only: HypnoMix did not answer, so nothing can be built yet.',
       devices: st.kind === 'fx_rack'
-        ? [{ name: 'Hypnomix Filter', role: 'fx' }, { name: 'Hypnomix Drive', role: 'fx' }, { name: 'ACE EQ', role: 'fx' }]
-        : [{ name: 'HypnoMix Synth', role: 'instrument' }, { name: 'Hypnomix Filter', role: 'fx' }, { name: 'ACE EQ', role: 'fx' }],
+        ? [{ name: 'HypnoMix Filter', role: 'fx' }, { name: 'HypnoMix Drive', role: 'fx' }, { name: 'ACE EQ', role: 'fx' }]
+        : [{ name: 'HypnoMix Synth', role: 'instrument' }, { name: 'HypnoMix Filter', role: 'fx' }, { name: 'ACE EQ', role: 'fx' }],
       macros: FALLBACK_MACROS.map((m) => Object.assign({}, m)),
       audition_notes: [],
       store_upgrade: { prompt_user: false, offers: [], already_installed: [] },
@@ -453,7 +458,7 @@
             el('span.cdb-sub', null, '8 Macro Knobs (click any label to rename)')),
           el('div.cdb-devices-line', null,
             ...(plan.devices || []).map((d) => el('span.cdb-dev-pill' + (d.role === 'instrument' ? '.inst' : ''), null,
-              (d.role === 'instrument' ? '🎹 ' : '🎛 ') + d.name))),
+              (d.role === 'instrument' ? '🎹 ' : '🎛 ') + shownName(d.name)))),
           el('div.cdb-macros-grid', null,
             ...(plan.macros || FALLBACK_MACROS).slice(0, 8).map((m, idx) => el('div.cdb-macro-cell', null,
               el('span.cdb-macro-num', null, 'KNOB ' + (idx + 1)),
