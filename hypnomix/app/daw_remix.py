@@ -3591,6 +3591,77 @@ def _dedup_beat_hits(offsets: list[float], min_gap: float = 0.08) -> list[float]
     return out
 
 
+def _sections_from_drum_groove(
+    drum_groove: dict[str, Any],
+    bar_chords: list[dict[str, Any]] | None,
+    bars: int,
+) -> list[dict[str, Any]] | None:
+    """Section map from how busy the song's own drums are bar by bar (kicks, snares, half-weight hats), blended
+    with how loud its harmony is (70/30). The drums say where a song lifts and drops far better than chord
+    loudness alone. None when the song has no drums to read."""
+    rows = drum_groove.get("bars") if isinstance(drum_groove, dict) and drum_groove.get("has_user_drums") else None
+    # Only real drums say where a song lifts: drum tracks or drum MIDI. Note attacks counted in a full mix (a
+    # drumless ballad read through `audio_path`) are not drums.
+    if not isinstance(rows, list) or bars < 8 or drum_groove.get("source") not in ("drum_tracks", "midi"):
+        return None
+    dens = [0.0] * bars
+    # Capped per bar, so a one-bar snare roll or a hat run never outweighs a whole drop's groove. Drum MIDI holds
+    # the exact hits (a busy groove is 4 kicks, 4 snares, 8 hats); the audio reader counts onsets per band, about
+    # twice that on a busy bar, so its caps are twice as high.
+    k_cap, s_cap, h_cap = (4, 4, 8) if drum_groove.get("source") == "midi" else (8, 8, 16)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        b = _soft_int(row.get("bar"), -1)
+        if 0 <= b < bars:
+            dens[b] = (min(k_cap, len(row.get("kicks") or [])) + min(s_cap, len(row.get("snares") or []))
+                       + 0.5 * min(h_cap, len(row.get("hats") or [])))
+    active = sorted(d for d in dens if d > 0)
+    # A count-in or a fill or two is not a drum part to read sections from.
+    if len(active) < max(4, bars // 4):
+        return None
+    # Against the 95th percentile of the bars that have drums (not the single busiest bar), clamped to 1.
+    pos = 0.95 * (len(active) - 1)
+    lo_i = int(math.floor(pos))
+    hi_i = min(len(active) - 1, lo_i + 1)
+    d_ref = active[lo_i] + (active[hi_i] - active[lo_i]) * (pos - lo_i)
+    if d_ref <= 0:
+        return None
+    # Squared, so only the song's busiest drumming reads as a drop: a steady groove at 60% of the drop's hits
+    # lands at 0.36 (a verse), not at a drop's level.
+    energy = [min(1.0, d / d_ref) ** 2 for d in dens]
+    if bar_chords:
+        harm = [0.0 if str(bc.get("quality") or "").lower() == "rest" else max(0.0, _soft_float(bc.get("energy"), 0.5))
+                for bc in bar_chords[:bars]]
+        harm += [0.0] * (bars - len(harm))
+        h_max = max(harm)
+        if h_max > 0:
+            energy = [round(0.7 * e + 0.3 * (h / h_max), 4) for e, h in zip(energy, harm)]
+    sections = _detect_sections_from_energy(energy, bars)
+    # Bars before the drums first come in are the intro, however long (the energy reader only calls the first
+    # block an intro): whole blocks only, and never past the first drop.
+    block = 4 if bars >= 16 else 2
+    lead = next((i for i, d in enumerate(dens) if d > 0), bars)
+    lead -= lead % block
+    first_drop = min((int(s["start_bar"]) for s in sections if s.get("role") == "drop"), default=bars)
+    intro_end = int(sections[0]["end_bar"]) if sections and sections[0].get("role") == "intro" else 0
+    if intro_end < lead <= first_drop and lead < bars:
+        kept = []
+        for sec in sections:
+            if int(sec["end_bar"]) <= lead:
+                continue
+            sec = dict(sec)
+            if int(sec["start_bar"]) < lead:
+                sec["start_bar"] = lead
+                sec["start_beat"] = float(lead * 4)
+                sec["bars"] = int(sec["end_bar"]) - lead
+            kept.append(sec)
+        intro_e = round(sum(energy[:lead]) / max(1, lead), 4)
+        sections = [{"role": "intro", "label": "Intro", "start_bar": 0, "end_bar": lead, "bars": lead,
+                     "start_beat": 0.0, "end_beat": float(lead * 4), "energy": intro_e}] + kept
+    return sections
+
+
 def _empty_drum_groove() -> dict[str, Any]:
     return {
         "has_user_drums": False,
@@ -3735,6 +3806,12 @@ def _extract_drum_groove(
         "avg_offbeat_shift": round(avg_shift, 4),
         "bars": per_bar,
     }
+
+
+_MIDI_CHORD_SHAPES: tuple[tuple[str, tuple[int, ...]], ...] = (
+    ("maj", (0, 4, 7)), ("min", (0, 3, 7)), ("sus2", (0, 2, 7)), ("sus4", (0, 5, 7)),
+)
+_MIDI_CHORD_SHAPE_MAP: dict[str, tuple[int, ...]] = dict(_MIDI_CHORD_SHAPES)
 
 
 def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -3892,19 +3969,41 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
             max_beat = max(_soft_float(n.get("start"), 0.0) + _soft_float(n.get("dur"), 0.5) for n in harm_midi if isinstance(n, dict))
             midi_bars = max(bars, min(256, int(math.ceil(max_beat / 4.0)))) if not cap_bars else bars
             pc_totals = [0.0] * 12
-            per_bar_chroma: list[list[float]] = [[0.0] * 12 for _ in range(midi_bars)]
+            # Each note counts in every half bar it sounds in (a chord held over two bars is read in both, not as a
+            # rest in the second), weighted by how long it sounds there.
+            per_half_chroma: list[list[float]] = [[0.0] * 12 for _ in range(midi_bars * 2)]
+            # Per half bar, how long each pitch class is the lowest note sounding (any octave): that note is the
+            # chord's root far more often than not, so it breaks the ties a plain note count leaves (E+G sit in
+            # both C and Em; Am7 holds all of C).
+            per_half_low: list[list[float]] = [[0.0] * 12 for _ in range(midi_bars * 2)]
+            half_notes: list[list[tuple[float, float, int]]] = [[] for _ in range(midi_bars * 2)]
             for n in harm_midi:
                 if not isinstance(n, dict):
                     continue
                 st = max(0.0, _soft_float(n.get("start"), 0.0))
                 dur = max(0.0625, _soft_float(n.get("dur"), 0.5))
                 vel = max(1.0, _soft_float(n.get("vel"), 96.0)) / 127.0
-                pc = _soft_int(n.get("pitch"), 60) % 12
-                w = dur * vel * (1.4 if _soft_int(n.get("pitch"), 60) < 52 else 1.0)  # bass notes anchor root
+                pitch = _soft_int(n.get("pitch"), 60)
+                pc = pitch % 12
+                rate = vel * (1.4 if pitch < 52 else 1.0)  # bass notes anchor root
                 b_idx = int(st // 4.0)
                 if 0 <= b_idx < midi_bars:
-                    per_bar_chroma[b_idx][pc] += w
-                    pc_totals[pc] += w
+                    pc_totals[pc] += dur * rate
+                h_first = int(st // 2.0)
+                h_last = min(midi_bars * 2, int(math.ceil((st + dur) / 2.0)))
+                for h in range(max(0, h_first), h_last):
+                    overlap = min(st + dur, (h + 1) * 2.0) - max(st, h * 2.0)
+                    if overlap > 1e-6:
+                        per_half_chroma[h][pc] += overlap * rate
+                        half_notes[h].append((max(st, h * 2.0), min(st + dur, (h + 1) * 2.0), pitch))
+            for h, hn in enumerate(half_notes):
+                if not hn:
+                    continue
+                cuts = sorted({t for a, b, _ in hn for t in (a, b)})
+                for a, b in zip(cuts, cuts[1:]):
+                    sounding = [p for s0, e0, p in hn if s0 <= a + 1e-9 and e0 >= b - 1e-9]
+                    if sounding and b - a > 1e-9:
+                        per_half_low[h][min(sounding) % 12] += b - a
             if sum(pc_totals) > 0:
                 # Pick global key via best major/minor correlation
                 best_k = (0, "Minor", -1e9)
@@ -3917,29 +4016,99 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 root_name = DG.ROOT_NAMES[root_pc]
                 scale_name = best_k[1]
                 ivs = list(DG.SCALES[scale_name])
-                midi_bar_chords: list[dict[str, Any]] = []
-                for b_idx in range(midi_bars):
-                    vec = per_bar_chroma[b_idx]
+
+                key_pcs_midi = {(root_pc + i) % 12 for i in ivs}
+
+                def _midi_chord_score(vec: list[float], low: list[float], cr: int, q: str) -> float:
+                    # Notes inside the chord, less a little for notes outside; plus a root bonus by the share of
+                    # time the chord's root is the lowest note, a small sus penalty (a sus4 holds the same notes
+                    # as the sus2 a 4th up) and a small tie-break toward chords built from the key.
+                    iv_t = _MIDI_CHORD_SHAPE_MAP[q]
                     tot = sum(vec)
-                    if tot <= 1e-6:
-                        midi_bar_chords.append({
-                            "bar": b_idx, "root_pc": root_pc, "quality": "rest",
-                            "label": "Rest", "tones": [], "energy": 0.0, "confidence": 1.0,
-                        })
-                        continue
+                    inside = sum(vec[(cr + t) % 12] for t in iv_t)
+                    s_val = inside - 0.15 * (tot - inside)
+                    low_tot = sum(low)
+                    if low_tot > 1e-9:
+                        s_val += 0.15 * tot * (low[cr] / low_tot)
+                    if q in ("sus2", "sus4"):
+                        s_val -= 0.03 * tot
+                    if all((cr + t) % 12 in key_pcs_midi for t in iv_t):
+                        s_val += 0.015 * tot
+                    return s_val
+
+                def _best_midi_chord(vec: list[float], low: list[float]) -> tuple[int, str]:
+                    tot = sum(vec)
+                    active = [i for i in range(12) if vec[i] > 0.05 * tot]
+                    if len(active) == 1:
+                        # One note only (a bass line): that note is the root; the key says major or minor.
+                        cr = active[0]
+                        in_key = {q: sum((cr + t) % 12 in key_pcs_midi for t in _MIDI_CHORD_SHAPE_MAP[q])
+                                  for q in ("maj", "min")}
+                        return cr, ("min" if in_key["min"] > in_key["maj"] else "maj")
                     best_c = (root_pc, "min", -1e9)
                     for cr in range(12):
-                        for q, iv_t in (("maj", (0, 4, 7)), ("min", (0, 3, 7)), ("sus2", (0, 2, 7)), ("sus4", (0, 5, 7))):
-                            s_val = sum(vec[(cr + t) % 12] for t in iv_t) - 0.15 * (tot - sum(vec[(cr + t) % 12] for t in iv_t))
+                        for q, _iv in _MIDI_CHORD_SHAPES:
+                            s_val = _midi_chord_score(vec, low, cr, q)
                             if s_val > best_c[2]:
                                 best_c = (cr, q, s_val)
-                    cr, q, _ = best_c
-                    tones = _tones_from_quality(cr, q)
-                    midi_bar_chords.append({
+                    return best_c[0], best_c[1]
+
+                def _midi_chord_entry(b_idx: int, cr: int, q: str, tot: float) -> dict[str, Any]:
+                    return {
                         "bar": b_idx, "root_pc": cr, "quality": q,
-                        "label": _format_chord_label(cr, q), "tones": tones,
+                        "label": _chord_label_from_quality(cr, q), "tones": _tones_from_quality(cr, q),
                         "energy": round(min(1.0, tot / 6.0), 3), "confidence": 0.9,
-                    })
+                    }
+
+                midi_bar_chords: list[dict[str, Any]] = []
+                midi_half_chords: list[dict[str, Any]] = []
+                def _half_fields(b_idx: int, half_i: int) -> dict[str, Any]:
+                    return {"half_bar": b_idx * 2 + half_i, "half": half_i,
+                            "start_beat": float(b_idx * 4 + half_i * 2), "dur_beats": 2.0}
+
+                for b_idx in range(midi_bars):
+                    h_vecs = (per_half_chroma[b_idx * 2], per_half_chroma[b_idx * 2 + 1])
+                    h_lows = (per_half_low[b_idx * 2], per_half_low[b_idx * 2 + 1])
+                    vec = [h_vecs[0][i] + h_vecs[1][i] for i in range(12)]
+                    low_vec = [h_lows[0][i] + h_lows[1][i] for i in range(12)]
+                    tot = sum(vec)
+                    if tot <= 1e-6:
+                        rest = {
+                            "bar": b_idx, "root_pc": root_pc, "quality": "rest",
+                            "label": "Rest", "tones": [], "energy": 0.0, "confidence": 1.0,
+                        }
+                        midi_bar_chords.append(rest)
+                        midi_half_chords.extend([dict(rest, **_half_fields(b_idx, 0)),
+                                                 dict(rest, **_half_fields(b_idx, 1))])
+                        continue
+                    cr, q = _best_midi_chord(vec, low_vec)
+                    bar_entry = _midi_chord_entry(b_idx, cr, q, tot)
+                    midi_bar_chords.append(bar_entry)
+                    # A chord change inside the bar: both halves sound, read differently, and in one of them its own
+                    # chord fits clearly better (by a fifth of that half's notes) than the bar's chord. Otherwise both
+                    # halves keep the bar's chord, so a passing note or a short stab never splits a bar.
+                    halves = [bar_entry, bar_entry]
+                    h_tots = (sum(h_vecs[0]), sum(h_vecs[1]))
+                    if min(h_tots) > 1e-6:
+                        h_reads = [_best_midi_chord(hv, hl) for hv, hl in zip(h_vecs, h_lows)]
+                        margins = [
+                            (_midi_chord_score(hv, hl, hr[0], hr[1]) - _midi_chord_score(hv, hl, cr, q)) / ht
+                            for hv, hl, hr, ht in zip(h_vecs, h_lows, h_reads, h_tots)
+                        ]
+                        if h_reads[0] != h_reads[1] and max(margins) >= 0.2:
+                            halves = [
+                                _midi_chord_entry(b_idx, hr[0], hr[1], ht * 2.0) for hr, ht in zip(h_reads, h_tots)
+                            ]
+                    for half_i, entry in enumerate(halves):
+                        h_entry = dict(entry)
+                        h_entry["tones"] = list(entry["tones"])
+                        h_entry.update(_half_fields(b_idx, half_i))
+                        midi_half_chords.append(h_entry)
+                if any(
+                    (h0["root_pc"], h0["quality"]) != (h1["root_pc"], h1["quality"])
+                    for h0, h1 in zip(midi_half_chords[0::2], midi_half_chords[1::2])
+                ):
+                    half_bar_chords = midi_half_chords
                 bars = midi_bars
                 bar_chords = midi_bar_chords
                 chords = [bc["label"] for bc in midi_bar_chords]
@@ -3989,6 +4158,11 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 "avg_offbeat_shift": 0.0,
                 "bars": per_bar,
             }
+
+    if not body.get("sections"):
+        drum_sections = _sections_from_drum_groove(drum_groove, bar_chords, bars)
+        if drum_sections:
+            sections = drum_sections
 
     target_bpm_present = "target_bpm" in body
     target_bpm_in = body.get("target_bpm")
@@ -4720,7 +4894,8 @@ def _gen_wobble_bass(
             # fast triplet & turnaround fills with micro-gaps of silence — zero mid-note slicing!)
             bar_in_phrase = b % 4
             if bar_in_phrase == 1 and p0_set is not None:
-                notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 2.35, "vel": vel_base})
+                # The call stops at the mid-bar chord change (it used to ring 0.35 beats into the next chord).
+                notes.append({"pitch": p0_set[0], "start": round(o, 4), "dur": 1.92, "vel": vel_base})
                 fill_p = (p1_set[2] if (p1_set and len(p1_set) > 2) else (p1_set[0] if p1_set else p0_set[0]))
                 notes.append({"pitch": fill_p, "start": round(o + 2.75, 4), "dur": 1.10, "vel": min(124, vel_base + 12), "voice": "triplet_wub"})
             elif bar_in_phrase == 3 and p0_set is not None:
@@ -4942,12 +5117,46 @@ def _open_spread_voicing(
     return sorted(set([low_root, low_fifth, mid_guide, upper_guide, ninth, top_line]))
 
 
+def _nearby_chord_tones(
+    bar_chords: list[dict[str, Any]] | None,
+    half_bar_chords: list[dict[str, Any]] | None,
+    bar_idx: int,
+    radius: int = 4,
+) -> set[int]:
+    """Pitch classes the song's own chords play within `radius` bars of `bar_idx` (rests skipped)."""
+    pcs: set[int] = set()
+    for src, per_bar in ((bar_chords, 1), (half_bar_chords, 2)):
+        if not src:
+            continue
+        lo = max(0, (bar_idx - radius) * per_bar)
+        hi = min(len(src), (bar_idx + radius + 1) * per_bar)
+        for item in src[lo:hi]:
+            if not isinstance(item, dict) or str(item.get("quality") or "").lower() == "rest":
+                continue
+            pcs.update(_soft_pcs(item.get("tones")))
+    return pcs
+
+
+def _color_pc(candidates: list[int], allowed: set[int] | None) -> int | None:
+    """First colour tone the song allows (in its key, or played by a nearby chord); every candidate when unchecked."""
+    for pc in candidates:
+        if allowed is None or pc % 12 in allowed:
+            return pc % 12
+    return None
+
+
 def _open_spread_voicing_from_bar_chord(
     bc: dict[str, Any],
     seventh: bool,
     bar_idx: int,
+    allowed_colors: set[int] | None = None,
 ) -> list[int]:
-    """Build an open spread 5-6 note voicing locked strictly to `bar_chords[bar_idx]`."""
+    """Build an open spread 5-6 note voicing locked strictly to `bar_chords[bar_idx]`.
+
+    `allowed_colors`, when given, is the set of pitch classes an added 7th or 9th may use: the song's key plus the
+    notes its own chords play nearby. A colour tone outside it (F# on G in C major, D# and F# on E in A minor) gives
+    way to the other 7th (G7, E7) or is left out, so the pad never adds a note the song itself never plays.
+    """
     c_root = int(bc["root_pc"]) % 12
     q = str(bc.get("quality") or "maj").strip().lower()
     q_base = "min" if q == "m7" else ("maj" if q == "maj7" else q)
@@ -4974,7 +5183,10 @@ def _open_spread_voicing_from_bar_chord(
         mid_guide -= 12
 
     if seventh and q in ("maj", "min"):
-        sev_pc = (c_root + (11 if q == "maj" else 10)) % 12
+        # Major chords may fall back to the dominant 7th; a minor chord keeps its minor 7th or none (never m(maj7)).
+        sev_cands = [c_root + 11, c_root + 10] if q == "maj" else [c_root + 10]
+        sev_found = _color_pc(sev_cands, allowed_colors)
+        sev_pc = c_root if sev_found is None else sev_found
     else:
         sev_pc = c_root
     upper_guide = 60 + sev_pc
@@ -4984,6 +5196,8 @@ def _open_spread_voicing_from_bar_chord(
         upper_guide -= 12
 
     ninth_pc = (c_root + 2) % 12 if q != "sus4" else mid_pc
+    if allowed_colors is not None and ninth_pc not in tones and ninth_pc not in allowed_colors:
+        ninth_pc = fifth_pc
     ninth = 72 + ninth_pc
     while ninth <= upper_guide + 1:
         ninth += 12
@@ -5043,6 +5257,18 @@ def _gen_atmospheric_pad(
                 "vel": v,
             })
 
+    key_pcs = {(int(root_pc) + int(iv)) % 12 for iv in ivs}
+
+    def colors_at(bar_idx: int, chord: dict[str, Any]) -> set[int] | None:
+        if not bar_chords and not half_bar_chords:
+            return None
+        if set(_soft_pcs(chord.get("tones"))) <= key_pcs:
+            return key_pcs | _nearby_chord_tones(bar_chords, half_bar_chords, bar_idx)
+        # A chord from outside the key (a borrowed Ab in C) only takes a colour that is in the key and that the
+        # chord just before or after it plays (E7 between Dm and Am in A minor), so it never adds a second out-of-key
+        # note of its own.
+        return key_pcs & _nearby_chord_tones(bar_chords, half_bar_chords, bar_idx, radius=1)
+
     for b in range(bars):
         sec = _section_at_bar(sections, b)
         role = sec["role"]
@@ -5084,7 +5310,7 @@ def _gen_atmospheric_pad(
             for half_idx, hb in ((0, hb0), (1, hb1)):
                 if str(hb.get("quality") or "").lower() == "rest":
                     continue
-                hp = _open_spread_voicing_from_bar_chord(hb, seventh, b * 2 + half_idx)
+                hp = _open_spread_voicing_from_bar_chord(hb, seventh, b * 2 + half_idx, colors_at(b, hb))
                 if role == "buildup" and rel_bar == sec_len - 1:
                     hp = sorted(set(min(92, p + 12 if idx == 0 else p) for idx, p in enumerate(hp)))
                 add_strummed_chord(hp, o + half_idx * 2.0, 1.88, base_vel)
@@ -5094,7 +5320,7 @@ def _gen_atmospheric_pad(
             bc = bar_chords[b]
             if str(bc.get("quality") or "").lower() == "rest":
                 continue
-            pitches = _open_spread_voicing_from_bar_chord(bc, seventh, b)
+            pitches = _open_spread_voicing_from_bar_chord(bc, seventh, b, colors_at(b, bc))
         else:
             deg = prog[b % len(prog)]
             pitches = _open_spread_voicing(root_pc, ivs, deg, seventh, b)
@@ -5913,6 +6139,35 @@ def _build_play_along_dropout_plan(
     return windows
 
 
+def _half_bar_tone_sets(
+    half_bar_chords: list[dict[str, Any]] | None,
+    bar_chords: list[dict[str, Any]] | None,
+) -> list[set[int]]:
+    """The chord tones (pitch classes) of every half bar: from the half-bar chords, else each bar's chord twice."""
+    rows: list[dict[str, Any]] = []
+    if isinstance(half_bar_chords, list) and half_bar_chords:
+        rows = [r if isinstance(r, dict) else {} for r in half_bar_chords]
+    elif isinstance(bar_chords, list) and bar_chords:
+        for r in bar_chords:
+            rows.extend([r if isinstance(r, dict) else {}] * 2)
+    out: list[set[int]] = []
+    for r in rows:
+        tones = r.get("tones") if str(r.get("quality") or "").lower() != "rest" else None
+        out.append({_soft_int(t, 0) % 12 for t in tones} if isinstance(tones, (list, tuple)) else set())
+    return out
+
+
+def _note_in_chord_tones(note: dict[str, Any], pc: int, half_tones: list[set[int]]) -> bool:
+    """True when `pc` is a chord tone in every half bar the note sounds in (2 beats a half bar)."""
+    st = max(0.0, _soft_float(note.get("start"), 0.0))
+    end = st + max(0.0, _soft_float(note.get("dur"), 0.0))
+    first = int(st // 2.0)
+    last = max(first, int(math.ceil(end / 2.0 - 1e-6)) - 1)
+    if first >= len(half_tones):
+        return False
+    return all(pc in half_tones[h] for h in range(first, min(last, len(half_tones) - 1) + 1))
+
+
 def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     """Generate editable MIDI tracks, automation curves, synth chains, and AI plan."""
     body = body if isinstance(body, dict) else {}
@@ -6346,10 +6601,18 @@ def build_remix(body: dict[str, Any] | None = None) -> dict[str, Any]:
     # The snap is plain arithmetic (scale_snap): reaching it through DH loaded librosa and scipy.signal on the
     # first Generate, ~2 s here and well over 8 s on a busy computer, for a plan that has no audio at all.
     if strict_key_lock:
+        # The chords the analysis read and kept (an Ab or a Bb in C major it checked against the bass) are not
+        # stray notes: each note may keep the tones of the chord under it, every half bar it sounds in, as well as
+        # the key's. Without real chords there is nothing to keep, and every note is snapped as before.
+        half_tones = _half_bar_tone_sets(half_bar_chords_for_gen, bar_chords_for_gen) if has_real_bar_chords else []
+        key_pcs_lock = {(root_pc + int(i)) % 12 for i in ivs}
         for tr in tracks:
             if tr.get("role") in ("sub_bass", "wobble_bass", "pad"):
                 for n in tr.get("notes") or []:
                     if isinstance(n, dict) and "pitch" in n:
+                        pc_n = int(n["pitch"]) % 12
+                        if pc_n not in key_pcs_lock and half_tones and _note_in_chord_tones(n, pc_n, half_tones):
+                            continue
                         q_p = quantize_midi_to_scale(int(n["pitch"]), root_pc, ivs)
                         if tr.get("role") == "sub_bass":
                             q_p = _clamp_sub_pitch(q_p)

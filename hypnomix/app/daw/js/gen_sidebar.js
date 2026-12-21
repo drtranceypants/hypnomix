@@ -928,11 +928,16 @@
     const midiTracks = tracks
       .filter((tr) => tr && !isGeneratedRemixTrack(tr) && !tr.mute)
       .filter((tr) => String(tr.type || '').toLowerCase() === 'midi');
-    const hasPrimaryMidi = midiTracks.some((tr) => classifyAudioTrack(tr) === 'primary_harmonic' && Array.isArray(tr.clips) && tr.clips.length);
+    // A bass line alone cannot tell C/E from Em, so a "Bass" MIDI track never hides the Pad/Strings/Synth MIDI
+    // tracks: only a primary chord track (piano, keys, guitar...) does.
+    const hasPrimaryChordMidi = midiTracks.some((tr) => classifyAudioTrack(tr) === 'primary_harmonic'
+      && !/bass/i.test(String(tr.name || '')) && Array.isArray(tr.clips) && tr.clips.length);
+    const bassOnlyPrimaryMidi = !hasPrimaryChordMidi && midiTracks.some((tr) => classifyAudioTrack(tr) === 'primary_harmonic'
+      && Array.isArray(tr.clips) && tr.clips.length);
     for (let mi = 0; mi < midiTracks.length; mi++) {
       const tr = midiTracks[mi];
       const bucket = classifyAudioTrack(tr);
-      if (bucket === 'fallback_harmonic' && (hasPrimaryAudio || hasPrimaryMidi)) continue;
+      if (bucket === 'fallback_harmonic' && (hasPrimaryAudio || hasPrimaryChordMidi)) continue;
       const clips = Array.isArray(tr.clips) ? tr.clips : [];
       for (let ci = 0; ci < clips.length && ci < 2; ci++) {
         const clip = clips[ci];
@@ -956,7 +961,7 @@
         }
         if (!notes || !notes.length) continue;
         const dest = bucket === 'drum' ? drum_midi_notes
-          : (bucket === 'primary_harmonic' ? primary_midi_notes : fallback_midi_notes);
+          : ((bucket === 'primary_harmonic' || (bassOnlyPrimaryMidi && bucket === 'fallback_harmonic')) ? primary_midi_notes : fallback_midi_notes);
         for (let ni = 0; ni < notes.length && dest.length < 2000; ni++) {
           dest.push(notes[ni]);
         }
