@@ -326,6 +326,15 @@ class EngineContract(unittest.TestCase):
         want = "ACE EQ on Vox" if self.lists_missing else "cannot list plug-ins it left out"
         self.assertTrue(any(want in w for w in out.get("render_warnings") or []), out.get("render_warnings"))
 
+    def test_measure_render_asks_the_engine_for_only_the_excerpt_in_32_bit(self):
+        """From the engine's own tool schema: the excerpt's range (not the whole song, then sliced) and a 32-bit float
+        file (measured unclipped)."""
+        from hypnomix.app import daw_measure_render as MR
+        args, passed_range = MR._export_args_for_engine(self.engine, self.root / "x.wav", 48000, 240000)
+        self.assertTrue(passed_range, args)
+        self.assertEqual((args.get("start_samples"), args.get("end_samples")), (48000, 240000), args)
+        self.assertEqual(args.get("bit_depth"), 32, args)
+
     def test_wet_stem_import_exports_with_the_engine_and_warns(self):
         """stem_import starts its own engine (its own MCP client) on a copy of the session: the stems come from the
         engine, not the offline renderer, the Vox stem is the tone, and the report carries the stub line."""
