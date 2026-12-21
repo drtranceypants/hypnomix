@@ -182,10 +182,7 @@ class ReverbReturnLevel(unittest.TestCase):
             self.assertEqual([p.name for p in AD.reverb(self.dev(), is_return=True)[0]], ["HypnoMix Reverb"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
+@_isolate.POSIX_ONLY
 class EngineStartGivesUp(unittest.TestCase):
     """The private engine start must end on its own: an engine that runs but never says READY used to be waited on
     forever (a plain read of its output), and one that printed ERROR was left running."""
@@ -262,3 +259,38 @@ class EngineStartGivesUp(unittest.TestCase):
         self.assertIsInstance(out.get("error"), SystemExit)
         self.assertIn("the session file is damaged", str(out["error"]))
         self.assertTrue(self._engine_pid_is_gone(), "the engine that said ERROR was left running")
+
+    def test_a_byte_that_is_not_utf8_before_ready_does_not_stop_the_start(self):
+        # a Latin-1 plug-in name in the engine's log: the reader must keep going and READY must still be seen
+        self._fake_engine("printf 'loading caf\\351 plug-in\\n'\necho \"HYPNOMIX-ENGINE READY rate=48000\"\n")
+        from unittest import mock
+        calls = []
+
+        def fake_rpc(engine, method, params=None):
+            calls.append(method)
+            return {}
+        with mock.patch.object(IC.Engine, "rpc", fake_rpc):
+            out = self._start()
+        eng = out.get("engine")
+        self.assertIsNotNone(eng, f"the engine start failed: {out.get('error')!r}")
+        try:
+            self.assertEqual(eng.rate, 48000)
+            self.assertEqual(calls, ["initialize"])
+        finally:
+            eng.close()
+        eng.close()                                     # closing twice must be quiet
+
+    def test_a_failed_initialize_stops_the_engine_it_started(self):
+        self._fake_engine("echo \"HYPNOMIX-ENGINE READY rate=44100\"\n")
+        from unittest import mock
+
+        def broken_rpc(engine, method, params=None):
+            raise RuntimeError("the engine said no")
+        with mock.patch.object(IC.Engine, "rpc", broken_rpc):
+            out = self._start()
+        self.assertIsInstance(out.get("error"), RuntimeError)
+        self.assertTrue(self._engine_pid_is_gone(), "the engine was left running after initialize failed")
+
+
+if __name__ == "__main__":
+    unittest.main()
