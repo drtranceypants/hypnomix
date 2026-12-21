@@ -366,3 +366,66 @@ class PartsSideBySide(unittest.TestCase):
             with self.subTest(threads=threads), mock.patch.multiple(R, **boom):
                 with self.assertRaisesRegex(RuntimeError, "wobble"):
                     self._render(threads, False)
+
+
+class LoudnessFromManyThreads(unittest.TestCase):
+    """2.1.3: Remix levels its parts on threads, and pyloudnorm turns warnings off and on again around its maths with
+    warnings.catch_warnings(), which changes one list for the whole program. Two parts measured at the same moment
+    could leave RuntimeWarnings switched off for good (or, with warnings raised as errors, fall back to the rough RMS
+    figure). measure_lufs lets one thread at a time into pyloudnorm."""
+
+    def test_measuring_from_many_threads_leaves_the_warning_filters_as_they_were(self):
+        import threading
+        import warnings
+        import sys
+        x = np.random.default_rng(7).standard_normal((48000 * 4, 2)) * 0.1
+        want = R.measure_lufs(x, 48000)
+        old_switch = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)                 # switch threads often, as a loaded machine does
+        self.addCleanup(sys.setswitchinterval, old_switch)
+        with warnings.catch_warnings():
+            warnings.simplefilter("default")
+            before = list(warnings.filters)
+            got, start = [], threading.Barrier(8)
+
+            def work():
+                start.wait()
+                for _ in range(15):
+                    got.append(R.measure_lufs(x, 48000))
+
+            threads = [threading.Thread(target=work) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            after = list(warnings.filters)
+        self.assertEqual(after, before)
+        self.assertEqual(set(got), {want})
+
+
+class LongRemixesLevelOnePartAtATime(unittest.TestCase):
+    """Levelling a part runs a 4x oversampled limiter over all of it. Five 4-minute parts levelled at once would want
+    several GB together, so only parts that fit BLEND_MEMORY_BUDGET are levelled side by side."""
+
+    def test_a_short_render_levels_its_parts_side_by_side(self):
+        with mock.patch.object(R, "RENDER_THREADS", 5):
+            self.assertEqual(R._blend_threads(int(30 * 48000)), 4)
+            self.assertEqual(R._blend_threads(int(8 * 48000)), 5)
+
+    def test_a_four_minute_render_levels_one_part_at_a_time(self):
+        with mock.patch.object(R, "RENDER_THREADS", 5):
+            self.assertEqual(R._blend_threads(int(240 * 48000)), 1)
+
+    def test_auto_blend_stems_uses_that_many_threads(self):
+        seen = []
+        real = R._run_jobs
+
+        def spy(jobs, order, threads=None):
+            seen.append(threads)
+            return real(jobs, order, threads=threads)
+
+        x = np.random.default_rng(3).standard_normal((48000, 2)) * 0.05
+        with mock.patch.object(R, "RENDER_THREADS", 5), mock.patch.object(R, "BLEND_MEMORY_BUDGET", 48000 * 2 * 8 * 24 * 2), \
+                mock.patch.object(R, "_run_jobs", spy):
+            R.auto_blend_stems({"pad": x.copy(), "drums": x.copy(), "fx": x.copy()}, host_audio=None, sr=48000)
+        self.assertEqual(seen, [2, 2])
