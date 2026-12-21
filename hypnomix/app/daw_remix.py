@@ -3797,6 +3797,7 @@ def _extract_drum_groove(
 _MIDI_CHORD_SHAPES: tuple[tuple[str, tuple[int, ...]], ...] = (
     ("maj", (0, 4, 7)), ("min", (0, 3, 7)), ("sus2", (0, 2, 7)), ("sus4", (0, 5, 7)),
 )
+_MIDI_CHORD_SHAPE_MAP: dict[str, tuple[int, ...]] = dict(_MIDI_CHORD_SHAPES)
 
 
 def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -3957,14 +3958,20 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
             # Each note counts in every half bar it sounds in (a chord held over two bars is read in both, not as a
             # rest in the second), weighted by how long it sounds there.
             per_half_chroma: list[list[float]] = [[0.0] * 12 for _ in range(midi_bars * 2)]
+            # Per half bar, how long each pitch class is the lowest note sounding (any octave): that note is the
+            # chord's root far more often than not, so it breaks the ties a plain note count leaves (E+G sit in
+            # both C and Em; Am7 holds all of C).
+            per_half_low: list[list[float]] = [[0.0] * 12 for _ in range(midi_bars * 2)]
+            half_notes: list[list[tuple[float, float, int]]] = [[] for _ in range(midi_bars * 2)]
             for n in harm_midi:
                 if not isinstance(n, dict):
                     continue
                 st = max(0.0, _soft_float(n.get("start"), 0.0))
                 dur = max(0.0625, _soft_float(n.get("dur"), 0.5))
                 vel = max(1.0, _soft_float(n.get("vel"), 96.0)) / 127.0
-                pc = _soft_int(n.get("pitch"), 60) % 12
-                rate = vel * (1.4 if _soft_int(n.get("pitch"), 60) < 52 else 1.0)  # bass notes anchor root
+                pitch = _soft_int(n.get("pitch"), 60)
+                pc = pitch % 12
+                rate = vel * (1.4 if pitch < 52 else 1.0)  # bass notes anchor root
                 b_idx = int(st // 4.0)
                 if 0 <= b_idx < midi_bars:
                     pc_totals[pc] += dur * rate
@@ -3974,6 +3981,15 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                     overlap = min(st + dur, (h + 1) * 2.0) - max(st, h * 2.0)
                     if overlap > 1e-6:
                         per_half_chroma[h][pc] += overlap * rate
+                        half_notes[h].append((max(st, h * 2.0), min(st + dur, (h + 1) * 2.0), pitch))
+            for h, hn in enumerate(half_notes):
+                if not hn:
+                    continue
+                cuts = sorted({t for a, b, _ in hn for t in (a, b)})
+                for a, b in zip(cuts, cuts[1:]):
+                    sounding = [p for s0, e0, p in hn if s0 <= a + 1e-9 and e0 >= b - 1e-9]
+                    if sounding and b - a > 1e-9:
+                        per_half_low[h][min(sounding) % 12] += b - a
             if sum(pc_totals) > 0:
                 # Pick global key via best major/minor correlation
                 best_k = (0, "Minor", -1e9)
@@ -3987,15 +4003,38 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                 scale_name = best_k[1]
                 ivs = list(DG.SCALES[scale_name])
 
-                def _midi_chord_score(vec: list[float], cr: int, iv_t: tuple[int, ...]) -> float:
-                    inside = sum(vec[(cr + t) % 12] for t in iv_t)
-                    return inside - 0.15 * (sum(vec) - inside)
+                key_pcs_midi = {(root_pc + i) % 12 for i in ivs}
 
-                def _best_midi_chord(vec: list[float]) -> tuple[int, str]:
+                def _midi_chord_score(vec: list[float], low: list[float], cr: int, q: str) -> float:
+                    # Notes inside the chord, less a little for notes outside; plus a root bonus by the share of
+                    # time the chord's root is the lowest note, a small sus penalty (a sus4 holds the same notes
+                    # as the sus2 a 4th up) and a small tie-break toward chords built from the key.
+                    iv_t = _MIDI_CHORD_SHAPE_MAP[q]
+                    tot = sum(vec)
+                    inside = sum(vec[(cr + t) % 12] for t in iv_t)
+                    s_val = inside - 0.15 * (tot - inside)
+                    low_tot = sum(low)
+                    if low_tot > 1e-9:
+                        s_val += 0.15 * tot * (low[cr] / low_tot)
+                    if q in ("sus2", "sus4"):
+                        s_val -= 0.03 * tot
+                    if all((cr + t) % 12 in key_pcs_midi for t in iv_t):
+                        s_val += 0.015 * tot
+                    return s_val
+
+                def _best_midi_chord(vec: list[float], low: list[float]) -> tuple[int, str]:
+                    tot = sum(vec)
+                    active = [i for i in range(12) if vec[i] > 0.05 * tot]
+                    if len(active) == 1:
+                        # One note only (a bass line): that note is the root; the key says major or minor.
+                        cr = active[0]
+                        in_key = {q: sum((cr + t) % 12 in key_pcs_midi for t in _MIDI_CHORD_SHAPE_MAP[q])
+                                  for q in ("maj", "min")}
+                        return cr, ("min" if in_key["min"] > in_key["maj"] else "maj")
                     best_c = (root_pc, "min", -1e9)
                     for cr in range(12):
-                        for q, iv_t in _MIDI_CHORD_SHAPES:
-                            s_val = _midi_chord_score(vec, cr, iv_t)
+                        for q, _iv in _MIDI_CHORD_SHAPES:
+                            s_val = _midi_chord_score(vec, low, cr, q)
                             if s_val > best_c[2]:
                                 best_c = (cr, q, s_val)
                     return best_c[0], best_c[1]
@@ -4009,9 +4048,15 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
 
                 midi_bar_chords: list[dict[str, Any]] = []
                 midi_half_chords: list[dict[str, Any]] = []
+                def _half_fields(b_idx: int, half_i: int) -> dict[str, Any]:
+                    return {"half_bar": b_idx * 2 + half_i, "half": half_i,
+                            "start_beat": float(b_idx * 4 + half_i * 2), "dur_beats": 2.0}
+
                 for b_idx in range(midi_bars):
                     h_vecs = (per_half_chroma[b_idx * 2], per_half_chroma[b_idx * 2 + 1])
+                    h_lows = (per_half_low[b_idx * 2], per_half_low[b_idx * 2 + 1])
                     vec = [h_vecs[0][i] + h_vecs[1][i] for i in range(12)]
+                    low_vec = [h_lows[0][i] + h_lows[1][i] for i in range(12)]
                     tot = sum(vec)
                     if tot <= 1e-6:
                         rest = {
@@ -4019,9 +4064,10 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                             "label": "Rest", "tones": [], "energy": 0.0, "confidence": 1.0,
                         }
                         midi_bar_chords.append(rest)
-                        midi_half_chords.extend([dict(rest), dict(rest)])
+                        midi_half_chords.extend([dict(rest, **_half_fields(b_idx, 0)),
+                                                 dict(rest, **_half_fields(b_idx, 1))])
                         continue
-                    cr, q = _best_midi_chord(vec)
+                    cr, q = _best_midi_chord(vec, low_vec)
                     bar_entry = _midi_chord_entry(b_idx, cr, q, tot)
                     midi_bar_chords.append(bar_entry)
                     # A chord change inside the bar: both halves sound, read differently, and in one of them its own
@@ -4030,12 +4076,10 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                     halves = [bar_entry, bar_entry]
                     h_tots = (sum(h_vecs[0]), sum(h_vecs[1]))
                     if min(h_tots) > 1e-6:
-                        h_reads = [_best_midi_chord(list(hv)) for hv in h_vecs]
-                        bar_shape = dict(_MIDI_CHORD_SHAPES)[q]
+                        h_reads = [_best_midi_chord(hv, hl) for hv, hl in zip(h_vecs, h_lows)]
                         margins = [
-                            (_midi_chord_score(list(hv), hr[0], dict(_MIDI_CHORD_SHAPES)[hr[1]])
-                             - _midi_chord_score(list(hv), cr, bar_shape)) / ht
-                            for hv, hr, ht in zip(h_vecs, h_reads, h_tots)
+                            (_midi_chord_score(hv, hl, hr[0], hr[1]) - _midi_chord_score(hv, hl, cr, q)) / ht
+                            for hv, hl, hr, ht in zip(h_vecs, h_lows, h_reads, h_tots)
                         ]
                         if h_reads[0] != h_reads[1] and max(margins) >= 0.2:
                             halves = [
@@ -4044,10 +4088,7 @@ def analyze_song(body: dict[str, Any] | None = None) -> dict[str, Any]:
                     for half_i, entry in enumerate(halves):
                         h_entry = dict(entry)
                         h_entry["tones"] = list(entry["tones"])
-                        h_entry.update({
-                            "half_bar": b_idx * 2 + half_i, "half": half_i,
-                            "start_beat": float(b_idx * 4 + half_i * 2), "dur_beats": 2.0,
-                        })
+                        h_entry.update(_half_fields(b_idx, half_i))
                         midi_half_chords.append(h_entry)
                 if any(
                     (h0["root_pc"], h0["quality"]) != (h1["root_pc"], h1["quality"])
