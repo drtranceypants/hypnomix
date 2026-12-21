@@ -286,7 +286,8 @@
     }, '−');
     const headEl = h('div.as-head', null, titleBtn, modeEl, tagEl, workingPill, talkCtaBtn, expandBtn, speakBtn, floatBtn, menuBtn, minBtn);
     root.append(headEl);
-    body = h('div.as-body#asBody');
+    body = h('div.as-body');
+    body.id = 'asBody';   /* what the drawer buttons' aria-controls names */
     if (body.addEventListener) body.addEventListener('scroll', noteScroll, { passive: true });
     root.append(body);
     pal = h('div.palette', { hidden: true });
