@@ -3603,7 +3603,14 @@ def main():
     DC.start_in_background(lambda: JOB["status"] == "running")   # hourly look; cleans weekly or when the disk is nearly full
     import atexit, signal
     from hypnomix.app import access as AC, daw as DW, setup as SU
-    AC.write_token_file(TOKEN, port=a.port)                      # owner-only (0600 / Windows ACL); never in a URL or command line
+    try:
+        AC.write_token_file(TOKEN, port=a.port)                  # owner-only (0600 / Windows ACL); never in a URL or command line
+    except OSError as e:                                         # ~/.hypnomix is a file, or a folder this user cannot write
+        srv.server_close()                                       # (it used to end in a raw traceback)
+        folder = AC.token_path(port=a.port).parent
+        sys.exit(f"HypnoMix can't save its files in {folder} ({e.strerror or e}).\n"
+                 f"Make sure that is a folder you can write to, not a file (rename or move what is there), "
+                 f"then open HypnoMix again.")
     atexit.register(AC.remove_token_file, None, TOKEN, a.port)  # only while the file is still ours (another copy may have written its own)
     atexit.register(stop_job)                                    # quitting the app stops any running job tree cleanly
     atexit.register(DW.ENGINE.shutdown)                          # quitting the app stops an engine it started (also one started later, from the Studio tab)
