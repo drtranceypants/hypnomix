@@ -98,7 +98,7 @@ class WaitEngineReady(unittest.TestCase):
 class StemImportWaitsForASlowEngine(unittest.TestCase):
     """_render_via_engine on an engine that answers only after 90 s: it must export with the engine, not fall back."""
 
-    def run_import(self, ready_after, exit_at=None):
+    def run_import(self, ready_after, exit_at=None, tools=("stems_export",)):
         clock = FakeClock()
         proc = FakeProc(clock, exit_at=exit_at)
         t0 = clock.now
@@ -109,7 +109,7 @@ class StemImportWaitsForASlowEngine(unittest.TestCase):
             if clock.now - t0 < ready_after:
                 raise ConnectionRefusedError("engine not listening yet")
             if method == "tools/list":
-                return {"tools": [{"name": "stems_export"}]}
+                return {"tools": [{"name": n} for n in tools]}
             return {}
 
         def mcp_tool(url, name, args, req_id, timeout=60.0):
@@ -148,6 +148,15 @@ class StemImportWaitsForASlowEngine(unittest.TestCase):
         self.assertIsNone(out)
         self.assertTrue(any("exited early" in line for line in logs), logs)
         self.assertLess(waited, 10.0)
+
+    def test_an_engine_without_stems_export_is_not_waited_for_5_minutes(self):
+        # an engine that answers but has no stems_export tool (an older one): fall back after a minute, as before
+        out, calls, logs, waited, proc = self.run_import(ready_after=2.0, tools=("track_list",))
+        self.assertIsNone(out)
+        self.assertEqual(calls, [])
+        self.assertTrue(any("no stems_export" in line for line in logs), logs)
+        self.assertLess(waited, 75.0)
+        self.assertTrue(proc.terminated)
 
 
 if __name__ == "__main__":
