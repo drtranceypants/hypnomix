@@ -24,6 +24,8 @@ READ_ONLY_ACTIONS: frozenset[str] = frozenset({
     "lyrics_get",
     "lyrics_find",
     "lyrics_scan",
+    "store_recommend_tools",
+    "custom_device_plan",
 })
 
 MUTATING_ACTIONS: frozenset[str] = frozenset({
@@ -33,6 +35,7 @@ MUTATING_ACTIONS: frozenset[str] = frozenset({
     "review_apply_live",
     "review_undo_live",
     "plugin_add_hypno_chain",
+    "custom_device_build",
     "remix_version_create",
     "remix_version_switch",
     "remix_layout_mode",
@@ -676,5 +679,60 @@ def execute(
                 include_timestamps=bool(p.get("include_timestamps", False)),
                 title=str(p.get("title") or ""),
             )
+
+    # ── Dynamic Store AI Tool Recommendations (rating >= 4.6, popularity >= 80, free & available) ──
+    if act == "store_recommend_tools":
+        from hypnomix.store import ai_registry as AIR
+        installed = list(p.get("installed_plugins") or [])
+        if not installed and engine is not None and engine.connected():
+            try:
+                av = _engine_call(engine, "plugin_list_available") or {}
+                plist = av.get("plugins") if isinstance(av, dict) else (av or [])
+                installed = [str(x.get("name") or "") for x in plist if isinstance(x, dict) and x.get("name")]
+            except Exception:
+                pass
+        return AIR.recommend_for_intent(
+            str(p.get("prompt") or ""),
+            feature=str(p.get("feature") or "custom_instrument"),
+            installed_names=installed,
+            min_rating=float(p.get("min_rating") or AIR.DEFAULT_MIN_RATING),
+            min_popularity=int(p.get("min_popularity") or AIR.DEFAULT_MIN_POPULARITY),
+            want_mpe=bool(p.get("want_mpe", False)),
+            limit=int(p.get("limit") or 3),
+        )
+
+    # ── Custom MIDI Instrument / FX Device Planner & Builder ──
+    if act == "custom_device_plan":
+        from hypnomix.app import daw_custom_device as DCD
+        installed = list(p.get("installed_plugins") or [])
+        if not installed and engine is not None and engine.connected():
+            try:
+                av = _engine_call(engine, "plugin_list_available") or {}
+                plist = av.get("plugins") if isinstance(av, dict) else (av or [])
+                installed = [str(x.get("name") or "") for x in plist if isinstance(x, dict) and x.get("name")]
+            except Exception:
+                pass
+        return DCD.plan_custom_device(
+            str(p.get("prompt") or ""),
+            kind=str(p.get("kind") or "auto"),
+            archetype_id=p.get("archetype_id"),
+            name=p.get("name"),
+            installed_plugins=installed,
+            connected_controllers=p.get("connected_controllers"),
+            quality_priority=str(p.get("quality_priority") or "quality"),
+            bpm=float(p.get("bpm") or 128.0),
+            key=str(p.get("key") or "C minor"),
+        )
+
+    if act == "custom_device_build":
+        from hypnomix.app import daw_custom_device as DCD
+        try:
+            return DCD.build_custom_device(
+                p,
+                engine=engine,
+                save_to_library=bool(p.get("save_to_library", True)),
+            )
+        except DCD.BuildFailed as e:          # nothing was kept on the engine: say so plainly, never "built"
+            return dict({"ok": False, "built": False, "error": str(e)}, **e.report)
 
     raise ValueError(f"unhandled action: {act}")

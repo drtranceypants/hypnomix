@@ -1,0 +1,548 @@
+/* HypnoDAW · Custom MIDI Instrument & FX Device Builder UI (window.HX.customDeviceBuilder)
+ *
+ * Lets any producer click "+ Custom AI Device" (or run via Command Palette / AI Assistant) to:
+ *   1. Pick MIDI Instrument or FX Device + describe the sound in plain English (or click a starter chip)
+ *   2. Prioritize Sonic Quality (with live rating-gated >=4.6★ free Store upgrade offers that can be
+ *      installed in 1 click OR declined for immediate offline built-in building)
+ *   3. Review & edit the 8 Macro Knobs that wrap the custom device
+ *   4. Build it on HypnoDAW's engine (an instrument on a new MIDI track, an effect on the selected track), audition a
+ *      2-bar riff, and refine with AI. "Built" is shown only when the engine says every device loaded and all 8 knobs
+ *      are connected; a failed build shows the engine's plain reason and leaves nothing behind (the server removes it).
+ *   Controller auto-mapping is NOT in this release: it never reached the engine's macros (review 2026-12-21, B3).
+ *
+ * Zero network calls at app start: only queries local /api/daw/custom-device/* when opened.
+ * Strict CSP safe: DOM created solely via HX.h / createElement / createElementNS.
+ */
+(function () {
+  'use strict';
+
+  const root = typeof window !== 'undefined' ? window : globalThis;
+  const HX = (root.HX = root.HX || {});
+
+  const QUICK_CHIPS = [
+    { id: 'dubstep_growl',        kind: 'instrument_rack', label: 'Dubstep Growl Bass',   prompt: 'Heavy talking dubstep growl wobble bass' },
+    { id: 'classic_analog_synth', kind: 'instrument_rack', label: 'Classic Analog Synth', prompt: 'Warm classic 80s analog poly synth' },
+    { id: 'warm_chorus_pad',      kind: 'instrument_rack', label: 'Warm Chorus Pad',      prompt: 'Lush dreamy analog chorus synth pad' },
+    { id: 'acid_303_bass',        kind: 'instrument_rack', label: 'Acid 303 Bass',        prompt: 'Squelchy resonant acid 303 bassline' },
+    { id: 'reese_neuro_bass',     kind: 'instrument_rack', label: 'Reese / Neuro Bass',   prompt: 'Dark moving Reese neuro bass' },
+    { id: 'trance_supersaw',      kind: 'instrument_rack', label: 'Trance Supersaw',      prompt: 'Wide euphoric trance supersaw lead' },
+    { id: 'fm_electric_keys',     kind: 'instrument_rack', label: 'FM Electric Keys',     prompt: 'Glassy FM electric piano keys' },
+    { id: 'lofi_tape_keys',       kind: 'instrument_rack', label: 'Lo-Fi Tape Keys',      prompt: 'Dusty warm lo-fi cassette keys' },
+    { id: 'sub_808_bass',         kind: 'instrument_rack', label: 'Trap 808 Sub',         prompt: 'Punchy distorted trap 808 sub bass' },
+    { id: 'dubstep_fx_rack',      kind: 'fx_rack',         label: 'Dubstep Wobble FX',    prompt: 'Dubstep wobble and vowel growl FX rack' },
+    { id: 'vocal_space_fx_rack',  kind: 'fx_rack',         label: 'Lush Vocal Space FX',  prompt: 'Lush vocal shimmer reverb and delay FX rack' },
+    { id: 'lofi_tape_fx_rack',    kind: 'fx_rack',         label: 'Lo-Fi Tape FX Rack',   prompt: 'Vintage warm lo-fi tape FX rack' },
+  ];
+
+  const FALLBACK_MACROS = [
+    { index: 0, name: 'Filter Cutoff' }, { index: 1, name: 'Resonance' },
+    { index: 2, name: 'Drive / Grit' },  { index: 3, name: 'Sub Weight' },
+    { index: 4, name: 'Tone / Air' },    { index: 5, name: 'Modulation' },
+    { index: 6, name: 'Delay Mix' },     { index: 7, name: 'Space Reverb' },
+  ];
+
+  function el(tag, attrs, ...children) {
+    if (typeof HX.h === 'function') return HX.h(tag, attrs, ...children);
+    const node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach((k) => {
+        const v = attrs[k];
+        if (v == null || v === false) return;
+        if (k === 'class') node.className = v;
+        else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
+        else node.setAttribute(k, v === true ? '' : String(v));
+      });
+    }
+    children.flat().forEach((c) => {
+      if (c == null || c === false) return;
+      node.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+    });
+    return node;
+  }
+
+  function makeSvg(paths, size) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const s = document.createElementNS(ns, 'svg');
+    const sz = String(size || 15);
+    s.setAttribute('width', sz);
+    s.setAttribute('height', sz);
+    s.setAttribute('viewBox', '0 0 16 16');
+    s.setAttribute('fill', 'none');
+    s.setAttribute('stroke', 'currentColor');
+    s.setAttribute('stroke-width', '1.5');
+    s.setAttribute('stroke-linecap', 'round');
+    s.setAttribute('stroke-linejoin', 'round');
+    s.setAttribute('aria-hidden', 'true');
+    paths.forEach((d) => {
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', d);
+      s.appendChild(p);
+    });
+    return s;
+  }
+
+  const st = {
+    open: false,
+    kind: 'instrument_rack',
+    qualityPriority: 'quality',
+    prompt: 'Heavy talking dubstep growl wobble bass',
+    archetypeId: 'dubstep_growl',
+    plan: null,
+    planning: false,
+    building: false,
+    installingStoreId: '',
+    storeDeclined: false,
+    builtResult: null,
+    statusText: '',
+    statusKind: '',
+  };
+
+  let backdrop = null;
+  let prevFocus = null;
+  let onKey = null;
+
+  function apiPost(url, body) {
+    if (HX.api && typeof HX.api.post === 'function') return HX.api.post(url, body);
+    const tok = (window.HX_TOKEN && !/^__/.test(window.HX_TOKEN)) ? window.HX_TOKEN : '';
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hypnomix': tok },
+      body: JSON.stringify(body || {}),
+    }).then((r) => r.json().then((j) => {
+      if (!r.ok) { const e = new Error((j && j.error) || 'Request failed'); e.status = r.status; e.body = j; throw e; }
+      return j;
+    }));
+  }
+
+  function sessionTempo() {
+    const t = HX.S && HX.S.session && Number(HX.S.session.tempo);
+    return Number.isFinite(t) && t >= 40 && t <= 240 ? t : 128;
+  }
+
+  function sessionKey() {
+    return (HX.S && HX.S.session && HX.S.session.key) || 'C minor';
+  }
+
+  function installedPluginNames() {
+    const list = (HX.liveEngine && Array.isArray(HX.liveEngine.plugins)) ? HX.liveEngine.plugins : [];
+    return list.map((p) => p && p.name).filter(Boolean);
+  }
+
+  /* the engine spells two of its plug-ins with a small m; the screen always says HypnoMix */
+  function shownName(n) {
+    return String(n || '').replace(/^Hypno[m]ix\b/, 'HypnoMix');
+  }
+
+  /* shown only when HypnoMix did not answer: a preview that can never be built (runBuild refuses it) */
+  function buildFallbackPlan() {
+    const chip = QUICK_CHIPS.find((c) => c.id === st.archetypeId) || QUICK_CHIPS[0];
+    return {
+      ok: true,
+      fallback: true,
+      name: chip ? chip.label : 'Custom Synth Instrument',
+      kind: st.kind,
+      archetype_id: st.archetypeId || 'dubstep_growl',
+      description: 'Preview only: HypnoMix did not answer, so nothing can be built yet.',
+      devices: st.kind === 'fx_rack'
+        ? [{ name: 'HypnoMix Filter', role: 'fx' }, { name: 'HypnoMix Drive', role: 'fx' }, { name: 'ACE EQ', role: 'fx' }]
+        : [{ name: 'HypnoMix Synth', role: 'instrument' }, { name: 'HypnoMix Filter', role: 'fx' }, { name: 'ACE EQ', role: 'fx' }],
+      macros: FALLBACK_MACROS.map((m) => Object.assign({}, m)),
+      audition_notes: [],
+      store_upgrade: { prompt_user: false, offers: [], already_installed: [] },
+    };
+  }
+
+  async function refreshPlan() {
+    st.planning = true;
+    st.builtResult = null;
+    st.statusText = st.qualityPriority === 'fast'
+      ? 'Designing custom patch with built-in tools…'
+      : 'Designing custom patch & checking top-rated free Store tools…';
+    st.statusKind = '';
+    render();
+    try {
+      const res = await apiPost('/api/daw/custom-device/plan', {
+        prompt: st.prompt,
+        kind: st.kind,
+        archetype_id: st.archetypeId || null,
+        installed_plugins: installedPluginNames(),
+        quality_priority: st.qualityPriority,
+        bpm: sessionTempo(),
+        key: sessionKey(),
+      });
+      if (res && res.ok) {
+        st.plan = res;
+        const alts = Array.isArray(res.installed_instrument_options) ? res.installed_instrument_options : [];
+        st.statusText = 'Ready to build: check the 8 knobs below.' + (alts.length
+          ? (' You also have ' + alts.slice(0, 2).join(' and ') + '; this build uses HypnoMix Synth so all 8 knobs work.')
+          : '');
+        st.statusKind = 'ok';
+      } else {
+        st.plan = buildFallbackPlan();
+        st.statusText = 'HypnoMix did not answer, so this is only a preview. Click Design Patch to try again.';
+        st.statusKind = 'err';
+      }
+    } catch (_) {
+      st.plan = buildFallbackPlan();
+      st.statusText = 'HypnoMix did not answer, so this is only a preview. Click Design Patch to try again.';
+      st.statusKind = 'err';
+    }
+    st.planning = false;
+    render();
+  }
+
+  async function installStoreOffer(offer) {
+    if (!offer || !offer.id || st.installingStoreId || offer.installable === false) return;
+    st.installingStoreId = offer.id;
+    st.statusText = 'Installing ' + offer.name + ' from the HypnoMix Store…';
+    st.statusKind = '';
+    render();
+    try {
+      await apiPost('/api/store/install', { id: offer.id });
+      st.statusText = offer.name + ' install started in the HypnoMix Store — refreshing plan when ready (or click Build Now).';
+      st.statusKind = 'ok';
+      if (HX.toast) HX.toast('Started Store install for ' + offer.name, 3200);
+    } catch (e) {
+      st.statusText = 'Store install could not start: ' + ((e && e.message) || e) + ' — you can still Build Now with built-in tools.';
+      st.statusKind = 'err';
+    }
+    st.installingStoreId = '';
+    render();
+  }
+
+  /* the engine id of the selected track, or '' (an effect is only ever built on a track the user picked) */
+  function selectedTrackId() {
+    const id = HX.S && HX.S.ui && HX.S.ui.trackId;
+    if (id == null || id === '') return '';
+    const t = typeof HX.track === 'function' ? HX.track(id) : null;
+    if (t && t.real === false) return '';
+    return String(id);
+  }
+
+  async function runBuild() {
+    if (st.building) return;
+    const plan = st.plan;
+    if (!plan || plan.fallback) {
+      st.statusText = 'Nothing to build yet: HypnoMix did not answer. Click Design Patch to try again.';
+      st.statusKind = 'err';
+      render();
+      return;
+    }
+    const trackId = st.kind === 'fx_rack' ? selectedTrackId() : '';
+    if (st.kind === 'fx_rack' && !trackId) {
+      st.statusText = 'Pick the track for this effect first (click its name), then build it again.';
+      st.statusKind = 'err';
+      render();
+      return;
+    }
+    st.building = true;
+    st.statusText = 'Building "' + plan.name + '" on HypnoDAW’s engine…';
+    st.statusKind = '';
+    render();
+    try {
+      const res = await apiPost('/api/daw/custom-device/build', {
+        plan: plan,
+        name: plan.name,
+        macros: plan.macros,
+        track_id: trackId,
+        save_to_library: true,
+      });
+      st.builtResult = res || null;
+      if (res && res.built) {
+        st.statusText = 'Built "' + plan.name + '": ' + res.summary + '. Saved to your Library.';
+        st.statusKind = 'ok';
+        if (HX.toast) HX.toast('Built "' + plan.name + '"', 3200);
+        if (typeof HX.loadFromEngine === 'function') { try { await HX.loadFromEngine(); } catch (_) {} }
+      } else {
+        st.statusText = (res && res.offline_note) || ('Saved "' + plan.name + '" to your Library. It is not on a track.');
+        st.statusKind = 'err';
+      }
+    } catch (e) {
+      st.builtResult = null;
+      st.statusText = (e && e.body && e.body.error) || ('Not built: ' + ((e && e.message) || e) + '. Nothing was saved.');
+      st.statusKind = 'err';
+    }
+    st.building = false;
+    render();
+  }
+
+  function auditionRiff() {
+    const plan = (st.builtResult && st.builtResult.plan) || st.plan || buildFallbackPlan();
+    const notes = Array.isArray(plan.audition_notes) && plan.audition_notes.length ? plan.audition_notes : [
+      { pitch: 36, beat: 0, duration: 0.75, velocity: 112 },
+      { pitch: 43, beat: 1, duration: 0.75, velocity: 108 },
+      { pitch: 48, beat: 2, duration: 1.5, velocity: 116 },
+    ];
+    const synth = HX.mpeSynth;
+    const msPerBeat = 60000 / sessionTempo();
+    if (synth && typeof synth.noteOn === 'function' && typeof synth.noteOff === 'function') {
+      if (typeof synth.ensureAudio === 'function') {
+        try { synth.ensureAudio(); } catch (_) {}
+      }
+      notes.forEach((n, idx) => {
+        const startMs = Math.max(0, Math.round((n.beat || 0) * msPerBeat));
+        const durMs = Math.max(120, Math.round((n.duration || 0.5) * msPerBeat));
+        const voiceKey = 'cdb-' + idx + '-' + Date.now();
+        setTimeout(() => {
+          try { synth.noteOn(voiceKey, n.pitch || 48, (n.velocity || 100) / 127); } catch (_) {}
+          setTimeout(() => {
+            try { synth.noteOff(voiceKey); } catch (_) {}
+          }, durMs);
+        }, startMs);
+      });
+      if (HX.toast) HX.toast('Auditioning 2-bar riff for ' + plan.name + '…', 2400);
+      return;
+    }
+    if (HX.toast) HX.toast('Preview ready — play MIDI keys or arm the track in HypnoDAW to hear ' + plan.name, 2600);
+  }
+
+  function askAiToTweak() {
+    const plan = (st.builtResult && st.builtResult.plan) || st.plan;
+    close();
+    const prompt = 'Tweak my custom device "' + (plan ? plan.name : 'Custom Synth') + '" — ';
+    if (HX.assistant && typeof HX.assistant.prefill === 'function') {
+      HX.assistant.prefill(prompt);
+    } else {
+      const box = document.querySelector('#chatInput, #assistantInput, textarea[data-assistant]');
+      if (box) { box.value = prompt; box.focus(); }
+    }
+  }
+
+  function licenceSummary(o) {
+    const parts = [];
+    if (o.paid) parts.push('Paid');
+    else if (o.open_source) parts.push('Open-source (' + (o.licence || 'Free') + ')');
+    else parts.push(o.licence ? ('Free (' + o.licence + ')') : 'Free');
+    if (o.size) parts.push(o.size);
+    if (o.availability_note) parts.push(o.availability_note);
+    else if (o.fit_reason) parts.push(o.fit_reason);
+    return parts.join(' · ');
+  }
+
+  function render() {
+    if (!st.open) return;
+    if (!backdrop) {
+      backdrop = el('div.cdb-backdrop', {
+        id: 'customDeviceBuilderBackdrop',
+        role: 'presentation',
+        onclick: (e) => { if (e.target === backdrop) close(); },
+      });
+      document.body.appendChild(backdrop);
+    }
+    backdrop.innerHTML = '';
+
+    const plan = st.plan || buildFallbackPlan();
+
+    const storeUp = plan.store_upgrade || {};
+    const offers = Array.isArray(storeUp.offers) ? storeUp.offers.filter((o) => o && !o.paid && o.installable !== false) : [];
+    const showStoreCard = !st.storeDeclined && offers.length > 0 && st.qualityPriority !== 'fast' && storeUp.prompt_user !== false;
+
+    const chipsForKind = QUICK_CHIPS.filter((c) => c.kind === st.kind);
+
+    const dialog = el('div.cdb-dialog', {
+      id: 'customDeviceBuilderModal',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': 'cdbDialogTitle',
+    },
+      /* Header */
+      el('div.cdb-head', null,
+        el('div.cdb-title-wrap', null,
+          el('span.cdb-badge', null, 'AI Device Builder'),
+          el('h2.cdb-title', { id: 'cdbDialogTitle' }, 'Create Custom MIDI Instrument / FX Device')),
+        el('button.cdb-close', {
+          type: 'button',
+          id: 'cdbBtnClose',
+          'aria-label': 'Close Custom Device Builder',
+          onclick: close,
+        }, makeSvg(['M4 4l8 8', 'M12 4l-8 8'], 14))),
+
+      /* Body */
+      el('div.cdb-body', null,
+        /* Top row: Mode + Quality Priority */
+        el('div.cdb-row-top', null,
+          el('div.cdb-seg', { role: 'tablist', 'aria-label': 'Device Type' },
+            el('button.cdb-seg-btn' + (st.kind === 'instrument_rack' ? '.active' : ''), {
+              type: 'button',
+              id: 'cdbKindInst',
+              onclick: () => {
+                st.kind = 'instrument_rack';
+                st.archetypeId = 'dubstep_growl';
+                st.prompt = 'Heavy talking dubstep growl wobble bass';
+                st.storeDeclined = false;
+                refreshPlan();
+              },
+            }, 'MIDI Instrument'),
+            el('button.cdb-seg-btn' + (st.kind === 'fx_rack' ? '.active' : ''), {
+              type: 'button',
+              id: 'cdbKindFx',
+              onclick: () => {
+                st.kind = 'fx_rack';
+                st.archetypeId = 'dubstep_fx_rack';
+                st.prompt = 'Dubstep wobble and vowel growl FX rack';
+                st.storeDeclined = false;
+                refreshPlan();
+              },
+            }, 'FX Device Rack')),
+          el('div.cdb-seg', { role: 'tablist', 'aria-label': 'Build Priority' },
+            el('button.cdb-seg-btn' + (st.qualityPriority === 'quality' ? '.active' : ''), {
+              type: 'button',
+              id: 'cdbPriorityQuality',
+              title: 'Best sound: may suggest a top-rated free plug-in from the HypnoMix Store',
+              onclick: () => { st.qualityPriority = 'quality'; st.storeDeclined = false; refreshPlan(); },
+            }, 'Studio Quality'),
+            el('button.cdb-seg-btn' + (st.qualityPriority === 'fast' ? '.active' : ''), {
+              type: 'button',
+              id: 'cdbPriorityFast',
+              title: 'Build right away with the plug-ins HypnoDAW already has',
+              onclick: () => { st.qualityPriority = 'fast'; refreshPlan(); },
+            }, 'Fast (Built-in Only)'))),
+
+        /* Prompt row */
+        el('div.cdb-prompt-wrap', null,
+          el('input.cdb-prompt', {
+            type: 'text',
+            id: 'cdbPromptInput',
+            value: st.prompt,
+            placeholder: 'e.g. "classic 80s analog poly synth" or "heavy talking dubstep growl bass"',
+            oninput: (e) => { st.prompt = e.target.value; st.archetypeId = ''; },
+            onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); st.storeDeclined = false; refreshPlan(); } },
+          }),
+          el('button.cdb-btn.ai', {
+            type: 'button',
+            id: 'cdbBtnPlan',
+            disabled: st.planning,
+            onclick: () => { st.storeDeclined = false; refreshPlan(); },
+          }, st.planning ? 'Designing…' : 'Design Patch')),
+
+        /* Starter Chips */
+        el('div.cdb-chips', null,
+          ...chipsForKind.map((chip) => el('button.cdb-chip' + (st.archetypeId === chip.id ? '.active' : ''), {
+            type: 'button',
+            onclick: () => {
+              st.archetypeId = chip.id;
+              st.prompt = chip.prompt;
+              st.storeDeclined = false;
+              refreshPlan();
+            },
+          }, chip.label))),
+
+        /* Quality-Gated Free Store Upgrade Offer (only shown when >=4.6★, free & installable) */
+        showStoreCard ? el('div.cdb-card.cdb-store-card', { id: 'cdbStoreOfferCard' },
+          el('div.cdb-card-title', null,
+            el('span', null, 'Top-Rated Free Store Upgrade Available'),
+            el('button.cdb-btn', {
+              type: 'button',
+              id: 'cdbBtnDeclineStore',
+              onclick: () => { st.storeDeclined = true; render(); },
+            }, 'Skip Download (Use Built-in)')),
+          el('p.cdb-sub', null,
+            'These highly rated free tools from the HypnoMix Store elevate sound quality for this request. Install for best quality, or skip to build immediately offline.'),
+          el('div.cdb-store-offers-grid', null,
+            ...offers.slice(0, 2).map((o) => el('div.cdb-store-offer', null,
+              el('div.cdb-store-meta', null,
+                el('div', null,
+                  el('span.cdb-store-name', null, o.name),
+                  Number(o.rating) > 0 ? el('span.cdb-store-rating', null, '★ ' + Number(o.rating).toFixed(1)) : null),
+                el('p.cdb-sub', null, licenceSummary(o))),
+              el('button.cdb-btn.primary', {
+                type: 'button',
+                disabled: st.installingStoreId === o.id,
+                onclick: () => installStoreOffer(o),
+              }, st.installingStoreId === o.id ? 'Installing…' : 'Install'))))) : null,
+
+        /* Signal Chain + 8 Macro Knobs Card */
+        el('div.cdb-card', null,
+          el('div.cdb-card-title', null,
+            el('span', null, 'Custom Rack: ' + (plan.name || 'Custom Device')),
+            el('span.cdb-sub', null, '8 Macro Knobs (click any label to rename)')),
+          el('div.cdb-devices-line', null,
+            ...(plan.devices || []).map((d) => el('span.cdb-dev-pill' + (d.role === 'instrument' ? '.inst' : ''), null,
+              (d.role === 'instrument' ? '🎹 ' : '🎛 ') + shownName(d.name)))),
+          el('div.cdb-macros-grid', null,
+            ...(plan.macros || FALLBACK_MACROS).slice(0, 8).map((m, idx) => el('div.cdb-macro-cell', null,
+              el('span.cdb-macro-num', null, 'KNOB ' + (idx + 1)),
+              el('input.cdb-macro-input', {
+                type: 'text',
+                value: m.name || ('Macro ' + (idx + 1)),
+                'aria-label': 'Macro ' + (idx + 1) + ' name',
+                oninput: (e) => { m.name = e.target.value; },
+              }))))),
+
+      ),
+
+      /* Footer */
+      el('div.cdb-foot', null,
+        el('span.cdb-status' + (st.statusKind ? ('.' + st.statusKind) : ''), { id: 'cdbStatusText' }, st.statusText),
+        el('div.cdb-foot-acts', null,
+          st.plan && !st.plan.fallback ? el('button.cdb-btn', {
+            type: 'button',
+            id: 'cdbBtnAudition',
+            onclick: auditionRiff,
+          }, '▶ Audition 2-Bar Riff') : null,
+          st.builtResult && st.builtResult.built ? el('button.cdb-btn.ai', {
+            type: 'button',
+            id: 'cdbBtnTweakAi',
+            onclick: askAiToTweak,
+          }, 'Ask AI to Tweak') : null,
+          el('button.cdb-btn.primary', {
+            type: 'button',
+            id: 'cdbBtnBuild',
+            disabled: st.building || st.planning,
+            onclick: runBuild,
+          }, st.building ? 'Building…' : (st.builtResult && st.builtResult.built ? 'Build Another Copy' : 'Build Custom Device'))))
+    );
+
+    backdrop.appendChild(dialog);
+  }
+
+  function open(opts) {
+    const o = opts || {};
+    if (o.kind === 'fx_rack' || o.kind === 'fx') {
+      st.kind = 'fx_rack';
+      st.archetypeId = o.archetypeId || 'dubstep_fx_rack';
+      st.prompt = o.prompt || 'Dubstep wobble and vowel growl FX rack';
+    } else {
+      st.kind = 'instrument_rack';
+      st.archetypeId = o.archetypeId || 'dubstep_growl';
+      st.prompt = o.prompt || 'Heavy talking dubstep growl wobble bass';
+    }
+    if (o.qualityPriority === 'fast' || o.qualityPriority === 'quality') {
+      st.qualityPriority = o.qualityPriority;
+    }
+    st.storeDeclined = false;
+    st.builtResult = null;
+    st.open = true;
+    prevFocus = document.activeElement;
+    onKey = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    render();
+    refreshPlan();
+    const inp = document.getElementById('cdbPromptInput');
+    if (inp && typeof inp.focus === 'function') inp.focus();
+  }
+
+  function close() {
+    if (!st.open) return;
+    st.open = false;
+    if (onKey) {
+      document.removeEventListener('keydown', onKey);
+      onKey = null;
+    }
+    if (backdrop && backdrop.parentNode) {
+      backdrop.parentNode.removeChild(backdrop);
+    }
+    backdrop = null;
+    if (prevFocus && typeof prevFocus.focus === 'function') {
+      try { prevFocus.focus(); } catch (_) {}
+    }
+  }
+
+  HX.customDeviceBuilder = {
+    open: open,
+    close: close,
+    isOpen: () => st.open,
+    QUICK_CHIPS: QUICK_CHIPS,
+    auditionRiff: auditionRiff,
+  };
+})();

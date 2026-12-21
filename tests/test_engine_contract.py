@@ -421,5 +421,125 @@ class EngineContract(unittest.TestCase):
         self.assertIsNotNone(eng.p.poll(), "importcheck's engine still runs after close()")
 
 
+
+@unittest.skipUnless(NAMED, SKIP_WHY)
+class CustomDeviceContract(unittest.TestCase):
+    """The Custom AI Instrument/FX builder (daw_custom_device) on a real engine with only its built-in plug-ins, through
+    the same route the window posts to. Why: on 2026-12-21 the builder passed every test against a fake that took any
+    argument names, while the real engine refused its very first call. Here each build is read back with the engine's
+    own track_get_info, rack_list and macro_list, and a failed build must leave the session exactly as it was."""
+
+    @classmethod
+    def setUpClass(cls):
+        from hypnomix.app import daw as DW
+        if ENGINE is None:
+            raise AssertionError(f"{ENGINE_ENV}={NAMED!r} is not a program that can run")
+        cls.root = TMP.make("work")
+        cls.headless = None
+        try:
+            cls.headless = Headless(cls.root, new=True)
+            cls.engine = DW.Engine(binary=str(cls.root / "no-engine-here"), attach_url=cls.headless.url)
+            t0 = time.monotonic()
+            cls.engine.attach()
+            while not cls.engine.connected() and time.monotonic() - t0 < 60:     # a loaded Mac can miss the first try
+                time.sleep(2)
+                cls.engine.attach()
+            if not cls.engine.connected():
+                raise RuntimeError(f"the app could not attach to {cls.headless.url}: {cls.engine.error}")
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "headless", None) is not None:
+            cls.headless.close()
+            cls.headless = None
+        if os.environ.get("HYPNOMIX_CONTRACT_KEEP"):
+            print(f"\n(contract scratch kept: {cls.root})")
+        else:
+            shutil.rmtree(cls.root, ignore_errors=True)
+
+    def build(self, body):
+        from hypnomix.app import daw_custom_device as DCD
+        return DCD.handle("POST", "/api/daw/custom-device/build", dict(body, quality_priority="fast"), engine=self.engine)
+
+    def tracks(self):
+        return {t["id"]: t["name"] for t in self.headless.tool("tracks_list", {"includeHidden": True}).get("tracks") or []}
+
+    def read_back(self, track_id):
+        info = self.headless.tool("track_get_info", {"id": track_id})
+        racks = self.headless.tool("rack_list", {"track_id": track_id}).get("racks") or []
+        macros = self.headless.tool("macro_list", {"track_id": track_id}).get("macros") or []
+        return [p.get("name") for p in info.get("plugins") or []], racks, macros
+
+    def check_built(self, res, plan_devices, track_id):
+        names, racks, macros = self.read_back(track_id)
+        print(f"\n  built {res['plan']['name']!r} on track {track_id}: {res['summary']}; plug-ins {names}; "
+              f"racks {[(r.get('name'), r.get('memberPluginIndices')) for r in racks]}; "
+              f"macros {[(m.get('name'), len(m.get('targets') or [])) for m in macros]}")
+        for d in plan_devices:
+            self.assertIn(d["name"], names)
+        self.assertEqual(len(racks), 1)
+        self.assertEqual(sorted(racks[0].get("memberPluginIndices") or []),
+                         sorted(d["pluginIndex"] for d in res["added_devices"]))
+        n = len(res["plan"]["macros"])
+        self.assertEqual(n, 8)
+        self.assertEqual([m.get("name") for m in macros[:n]], [m["name"] for m in res["plan"]["macros"]])
+        self.assertEqual([m for m in macros[n:] if m.get("targets")], [])     # the engine has more slots: left empty
+        for m, want in zip(macros, res["plan"]["macros"]):
+            tg = m.get("targets") or []
+            self.assertEqual(len(tg), 1, m)
+            self.assertEqual(tg[0].get("pluginName"), want["target_device"])
+            self.assertEqual(str(tg[0].get("parameterName")).lower(), want["target_param"].lower())
+        self.assertEqual(res["skipped_params"], [])
+
+    def test_an_instrument_builds_end_to_end_on_a_new_midi_track(self):
+        before = self.tracks()
+        st, res = self.build({"prompt": "heavy dubstep growl bass"})
+        self.assertEqual(st, 200, res.get("error"))
+        self.assertTrue(res["built"])
+        self.assertTrue(res["created_track"])
+        self.assertNotIn(res["track_id"], before)
+        self.check_built(res, res["plan"]["devices"], res["track_id"])
+        names, _, _ = self.read_back(res["track_id"])
+        self.assertEqual(names[0], "HypnoMix Synth")              # the instrument comes first, the effects after it
+
+    def test_an_effect_builds_on_the_users_own_track_after_its_plugins(self):
+        self.headless.tool("tracks_add", {"type": "audio", "name": "FX Vocal", "count": 1})
+        tid = next(k for k, v in self.tracks().items() if v == "FX Vocal")
+        self.headless.tool("plugin_add_by_unique_id", {"id": tid, "uniqueId": "urn:ardour:a-comp", "type": "lv2"})
+        st, res = self.build({"prompt": "lush vocal reverb fx rack", "track_id": tid})
+        self.assertEqual(st, 200, res.get("error"))
+        self.assertTrue(res["built"])
+        self.assertFalse(res["created_track"])
+        self.check_built(res, res["plan"]["devices"], tid)
+        names, _, _ = self.read_back(tid)
+        self.assertEqual(names[0], "ACE Compressor")              # the user's own plug-in stays where it was
+
+    def test_a_build_that_fails_halfway_leaves_the_session_as_it_was(self):
+        from hypnomix.app import daw_custom_device as DCD
+        before = self.tracks()
+        plan = DCD.plan_custom_device("acid 303 bass", quality_priority="fast")
+        plan["macros"][5] = dict(plan["macros"][5], target_param="No Such Knob")
+        st, res = self.build({"plan": plan})
+        print(f"\n  forced failure: {st} {res.get('error')}")
+        self.assertEqual(st, 422)
+        self.assertIn("Nothing was left behind", res["error"])
+        self.assertEqual(self.tracks(), before)
+        # and on the user's own track: the build's plug-ins, rack and knob mappings all go, the user's plug-in stays
+        self.headless.tool("tracks_add", {"type": "audio", "name": "FX Keep", "count": 1})
+        tid = next(k for k, v in self.tracks().items() if v == "FX Keep")
+        self.headless.tool("plugin_add_by_unique_id", {"id": tid, "uniqueId": "urn:ardour:a-comp", "type": "lv2"})
+        plan = DCD.plan_custom_device("vintage lofi tape fx rack", archetype_id="lofi_tape_fx_rack", quality_priority="fast")
+        plan["macros"][7] = dict(plan["macros"][7], target_param="No Such Knob")
+        st, res = self.build({"plan": plan, "track_id": tid})
+        self.assertEqual(st, 422)
+        names, racks, macros = self.read_back(tid)
+        self.assertEqual(names, ["ACE Compressor"])
+        self.assertEqual(racks, [])
+        self.assertEqual([m for m in macros if m.get("targets")], [])
+
+
 if __name__ == "__main__":
     unittest.main()

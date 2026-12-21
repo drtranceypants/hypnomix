@@ -536,6 +536,9 @@ class ReviewRoundsCriticTests(unittest.TestCase):
                 "lyrics_save": {"session_path": str(main_ardour), "text": "hello there"},
                 "lyrics_export": {"session_path": str(main_ardour), "folder": str(td_path / "lyrics-out"),
                                   "name": "test_lyrics.txt", "text": "hello there"},
+                "store_recommend_tools": {"prompt": "warm analog synth", "feature": "custom_instrument"},
+                "custom_device_plan": {"prompt": "warm analog synth", "quality_priority": "fast"},
+                "custom_device_build": {"prompt": "warm analog synth", "quality_priority": "fast", "save_to_library": False},
             }
             self.assertEqual(set(sample_params), all_actions)
 

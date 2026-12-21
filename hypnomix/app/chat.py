@@ -2542,7 +2542,15 @@ def _daw_note():
             "You also have full control of every HypnoDAW feature, setting, Review pass/undo, HypnoChannel/HypnoMaster/"
             "HypnoVocal plugin chain, Audio device/buffer optimizer, Remix Version Snapshot, and engine MCP tool via "
             "studio_control — never tell the user you lack a tool before checking studio_control(action='list_actions') "
-            "or studio_control(action='engine_list_all_tools')." + _automation_note())
+            "or studio_control(action='engine_list_all_tools'). "
+            "When the user asks to create a custom MIDI instrument, synth patch, dubstep bass, or custom FX device: "
+            "call studio_control(action='custom_device_plan', params={prompt, kind}) FIRST. Prioritize sonic quality: "
+            "if store_upgrade.prompt_user is true (a top-rated >=4.6★ free Store plug-in fits and is installable on this "
+            "system), briefly offer to install it from the Store for best sound quality while noting they can decline to "
+            "build immediately with built-in tools. Once ready, call studio_control(action='custom_device_build', ...) "
+            "(an effect needs params.track_id; an instrument always gets a new MIDI track). It answers built:true only "
+            "when every device loaded and all 8 knobs are connected; otherwise ok:false with the reason, and nothing "
+            "was kept. Tell the user exactly that, never that it was built." + _automation_note())
 
 
 def _studio_guide_note():
