@@ -18,6 +18,8 @@ import librosa
 import numpy as np
 from scipy import signal
 
+from .scale_snap import quantize_midi_to_scale  # noqa: F401  (re-exported: light, no audio libraries)
+
 try:
     from . import daw_generate as DG
     ROOT_NAMES: list[str] = list(DG.ROOT_NAMES)
@@ -630,25 +632,6 @@ def _viterbi_decode(
     for t in range(n_steps - 2, -1, -1):
         path[t] = int(back[t + 1, path[t + 1]])
     return path
-
-
-def quantize_midi_to_scale(
-    pitch: int,
-    root_pc: int,
-    ivs: list[int] | tuple[int, ...],
-) -> int:
-    """Snap a MIDI pitch to the nearest note in the `(root_pc, ivs)` diatonic scale.
-    Eliminates half-step clashes (e.g. B natural in Bb Minor).
-    """
-    scale_pcs = {(int(root_pc) + int(iv)) % 12 for iv in (ivs or (0, 2, 3, 5, 7, 8, 10))}
-    p = int(pitch)
-    if (p % 12) in scale_pcs:
-        return p
-    for delta in (1, -1, 2, -2, 3, -3):
-        cand = p + delta
-        if (cand % 12) in scale_pcs:
-            return cand
-    return p
 
 
 def analyze_harmony_subbar(
