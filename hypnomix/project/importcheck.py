@@ -286,7 +286,8 @@ class Engine:
         # the pipe and stalls once READY has been read.
         heard, seen = queue.Queue(), {}
         self._listening = True
-        threading.Thread(target=self._drain, args=(heard,), daemon=True).start()
+        self._reader = threading.Thread(target=self._drain, args=(heard,), daemon=True)
+        self._reader.start()
 
         def _said_ready_or_error():
             while True:
@@ -378,6 +379,11 @@ class Engine:
             self.p.wait(30)
         except Exception:
             self.p.kill()
+        reader = getattr(self, "_reader", None)
+        if reader is not None:
+            reader.join(5)                      # the engine is gone, so its output ends and the side thread stops
+        if self.p.stdout is not None and (reader is None or not reader.is_alive()):
+            self.p.stdout.close()
 
 
 # ---------------------------------------------------------------- the command
