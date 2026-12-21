@@ -1611,9 +1611,17 @@
     if (HX.bindToolbarOverflow) HX.bindToolbarOverflow(mxBar, { keepFirst: 1, label: 'More' });
     syncClearSolo();
     if (mxRO) { mxRO.disconnect(); mxRO = null; }
+    /* Safari 15.6 has no container queries: this class stands in for `@container mxbar (max-width: 520px)` */
+    const syncNarrowBar = () => {
+      const bw = mxBar.clientWidth || 0;
+      root.classList.toggle('mx-narrow-bar', bw > 0 && bw <= 520);
+    };
+    syncNarrowBar();
+    raf(syncNarrowBar);
     if (typeof ResizeObserver !== 'undefined') {
       let mxRoPending = false;
       mxRO = new ResizeObserver((entries) => {
+        syncNarrowBar();
         const cr = entries && entries[0] && entries[0].contentRect;
         if (cr) {
           if (!cr.width || !cr.height) return;                 // hidden: measured again when shown

@@ -142,6 +142,12 @@ HX.pluginHealth.check().then(function (first) {
         self.assertTrue(any("BrokenDemo.vst3" in t and "Your session is safe." in t for t in r["toasts1"]), r["toasts1"])
         self.assertIn("Heavy Reverb", r["bypassedTitle"])
         self.assertIn("Your session is safe.", r["bypassedBody"])
+        # plain words: the engine's "watchdog" / "stalled" reason only repeats the sentence in jargon
+        self.assertNotIn("watchdog", r["bypassedBody"].lower())
+        self.assertNotIn("stalled", r["bypassedBody"].lower())
+        # Try again on a blocklisted plug-in toasts in plain words, not 'Removed … from the blocklist'
+        self.assertTrue(any("can load again" in t for t in r["toasts1"]), r["toasts1"])
+        self.assertFalse(any("blocklist" in t.lower() for t in r["toasts1"]), r["toasts1"])
         self.assertEqual(r["bypassedButtons"], ["Keep it off"])
         self.assertEqual(r["blocklistedButtons"], ["Keep it off", "Try again"])
         self.assertEqual(r["rescanCallsAfterRetry"], 1)
