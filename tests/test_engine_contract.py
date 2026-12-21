@@ -1,0 +1,319 @@
+"""Contract tests: the app's own engine-calling code against a REAL headless HypnoMix Studio engine.
+
+Why: on 2026-12-20 the render stub check passed every test against a FAKE engine and missed every real stub. A real
+engine leaves a blocklisted plug-in out of a reopened session's "plugins" altogether (only engines after 0.6.1 list it
+under "missingPlugins"), and a lane's parameterIndex is the plug-in's own parameter number (the sampler's Filter Cutoff
+is 17), not some other plug-in's parameter 17. These tests build a small session on a real engine, reopen it with a
+plug-in kept out by hand, attach the app's own `daw.Engine` to it and run the code a render runs:
+`daw_measure_render.render_stub_warnings` / `render_and_measure`, `dawreview.render_stub_report` and
+`daw_remix.remix_stub_check`.
+
+Opt in: HYPNOMIX_CONTRACT_ENGINE names the engine program (a kit's bin/hypnomix-engine, or a build tree's engine-dev).
+Unset, every test here is skipped and says so. The engine runs on the Dummy backend with its own HOME on
+HYPNOMIX_CONTRACT_PORT (default: a free port), and is stopped when the tests end.
+
+HYPNOMIX_CONTRACT_EXPECT_MISSING=1 (or 0) also asserts whether the engine lists missingPlugins (the pinned 0.6.1 kit
+does not; the next engine does), so a CI job cannot pass by quietly running the wrong engine.
+"""
+import json
+import math
+import os
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import threading
+import time
+import unittest
+import urllib.request
+import wave
+from pathlib import Path
+
+from tests import _isolate  # noqa: F401 - isolates HOME and the hypnomix folders before hypnomix is imported
+from hypnomix.core import tmp as TMP
+
+ENGINE_ENV = "HYPNOMIX_CONTRACT_ENGINE"
+PORT = int(os.environ.get("HYPNOMIX_CONTRACT_PORT") or 0)      # 0: a free port, picked at each start
+EXPECT_MISSING = os.environ.get("HYPNOMIX_CONTRACT_EXPECT_MISSING", "").strip()
+READY_LIMIT = float(os.environ.get("HYPNOMIX_CONTRACT_READY_SEC", "300"))   # a loaded CI Mac can be slow to start it
+
+
+NAMED = os.environ.get(ENGINE_ENV, "").strip()        # an absolute path: HOME has already moved (tests/_isolate.py)
+
+
+def _engine_program():
+    cand = Path(NAMED) if NAMED else None
+    return cand if cand is not None and cand.is_file() and os.access(cand, os.X_OK) else None
+
+
+ENGINE = _engine_program()
+SKIP_WHY = (f"SKIPPED: no engine named (set {ENGINE_ENV} to a hypnomix-engine program, e.g. the kit fetched by "
+            "packaging/fetch_engine_kit.py), so the real-engine contract tests were NOT run")
+
+BLOCKED_ID = "urn:ardour:a-eq"          # ACE EQ: kept out by hand (a manual blocklist entry stays on every build)
+BLOCKED_NAME = "ACE EQ"
+TONE_SEC = 8.0
+SR = 48000
+
+
+def _free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _write_tone(path, seconds=TONE_SEC, sr=SR, hz=440.0, dbfs=-12.0):
+    amp = 10 ** (dbfs / 20.0) * 32767
+    n = int(seconds * sr)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        frames = bytearray()
+        for i in range(n):
+            v = int(amp * math.sin(2 * math.pi * hz * i / sr))
+            frames += struct.pack("<hh", v, v)
+        w.writeframes(bytes(frames))
+
+
+class Headless:
+    """One engine process on the Dummy backend, its own HOME, our port. Stopped by close() (SIGTERM, then SIGKILL)."""
+
+    def __init__(self, root, new):
+        self.root = Path(root)
+        self.port = PORT or _free_port()
+        home = self.root / "home"
+        env = dict(os.environ)
+        env.update({"HOME": str(home), "HYPNOMIX_HOME": str(self.root / "hm"), "HYPNOMIX_APP_HOME": str(self.root / "app"),
+                    "HYPNOMIX_DISKCARE": "off", "HYPNOMIX_VST3_PATH": str(self.root / "novst3"),
+                    "HYPNOMIX_VST2_PATH": str(self.root / "novst2")})
+        cmd = [str(ENGINE)] + (["--new"] if new else []) + [
+            "--backend", "None (Dummy)", "--port", str(self.port), "--no-websockets", "--parent-pid", str(os.getpid()),
+            str(self.root / "Contract"), "Contract"]
+        self.log = open(self.root / "engine.log", "a", encoding="utf-8")
+        self.p = subprocess.Popen(cmd, env=env, cwd=str(self.root), stdout=subprocess.PIPE, stderr=self.log,
+                                  stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                                  start_new_session=True)
+        self.ready_line = ""
+        got = threading.Event()
+
+        def read():
+            for line in self.p.stdout:
+                if line.startswith("HYPNOMIX-ENGINE READY") or line.startswith("HYPNOMIX-ENGINE ERROR"):
+                    self.ready_line = line.strip()
+                    got.set()
+            got.set()
+        threading.Thread(target=read, daemon=True).start()
+        t0 = time.monotonic()
+        got.wait(READY_LIMIT)
+        self.ready_sec = time.monotonic() - t0
+        if not self.ready_line.startswith("HYPNOMIX-ENGINE READY"):
+            self.close()
+            raise RuntimeError(f"engine did not start ({self.ready_line or 'no READY line'} after {self.ready_sec:.0f} s); "
+                               f"log: {self.root / 'engine.log'}")
+        self.url = f"http://127.0.0.1:{self.port}/mcp"
+
+    def tool(self, name, args=None, timeout=120):
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": name, "arguments": args or {}}}).encode()
+        rq = urllib.request.Request(self.url, body, {"Content-Type": "application/json"})
+        msg = json.loads(urllib.request.urlopen(rq, timeout=timeout).read())
+        if msg.get("error"):
+            raise RuntimeError(f"{name}: {msg['error'].get('message')}")
+        res = msg.get("result") or {}
+        if res.get("isError"):
+            raise RuntimeError(f"{name}: {json.dumps(res)[:400]}")
+        return res.get("structuredContent", res)
+
+    def close(self):
+        if self.p.poll() is None:
+            try:
+                os.killpg(self.p.pid, signal.SIGTERM)
+                self.p.wait(30)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    os.killpg(self.p.pid, signal.SIGKILL)
+                    self.p.wait(10)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+        self.log.close()
+
+
+def _track_ids(eng):
+    return {t.get("name"): t.get("id") for t in (eng.tool("tracks_list", {"includeHidden": True}).get("tracks") or [])}
+
+
+def _add_sampler(eng, track_id):
+    lst = eng.tool("plugin_list_available", {"search": "HypnoMix Sampler"}).get("plugins") or []
+    pid = next(p.get("pluginId") for p in lst if p.get("uniqueId") == "urn:hypnomix:sampler")
+    eng.tool("plugin_add_by_plugin_id", {"id": track_id, "pluginId": pid})
+
+
+def _lane(eng, track_id, plugin_index, parameter_index):
+    """The engine's own automation control name for a plug-in parameter, from automation_list."""
+    for c in eng.tool("automation_list", {"track_id": track_id}).get("controls") or []:
+        if c.get("pluginIndex") == plugin_index and c.get("parameterIndex") == parameter_index:
+            return c
+    raise AssertionError(f"no lane for plug-in {plugin_index} parameter {parameter_index} on track {track_id}")
+
+
+def _automate(eng, track_id, control, lo, hi):
+    eng.tool("automation_write", {"track_id": track_id, "control": control, "points": [[0.0, lo], [4.0, hi]],
+                                  "force": True})
+    eng.tool("automation_set_state", {"track_id": track_id, "control": control, "state": "play"})
+
+
+def build_session(root):
+    """A new session: "Vox" (an imported 440 Hz tone, ACE EQ then ACE Reverb), "Keys" (the sampler, filter Off, its
+    Filter Cutoff automated) and "Pads" (the sampler, filter Off, cutoff NOT automated, then a plug-in whose own
+    parameter 17 is automated). Saved, the engine stopped, and ACE EQ then kept out by hand in the blocklist."""
+    tone = Path(root) / "tone.wav"
+    _write_tone(tone)
+    eng = Headless(root, new=True)
+    facts = {"first_start_sec": round(eng.ready_sec, 1)}
+    try:
+        eng.tool("session_import_audio", {"paths": [str(tone)], "names": ["Vox"]}, timeout=600)
+        ids = _track_ids(eng)
+        vox = ids["Vox"]
+        eng.tool("plugin_add", {"id": vox, "uniqueId": BLOCKED_ID})
+        eng.tool("plugin_add", {"id": vox, "uniqueId": "urn:ardour:a-reverb"})
+        for name in ("Keys", "Pads"):
+            eng.tool("tracks_add", {"type": "midi", "name": name, "count": 1})
+        ids = _track_ids(eng)
+        for name in ("Keys", "Pads"):
+            _add_sampler(eng, ids[name])
+        cut = _lane(eng, ids["Keys"], 0, 17)
+        assert cut.get("parameterName") == "Filter Cutoff", cut
+        _automate(eng, ids["Keys"], cut["control"], 500.0, 4000.0)
+        # Pads: the sampler's own cutoff is NOT automated; HypnoMix EQ8 after it has ITS parameter 17 (Band 2 Q) automated
+        eng.tool("plugin_add", {"id": ids["Pads"], "uniqueId": "urn:hypnomix:eq8"})
+        other = _lane(eng, ids["Pads"], 1, 17)
+        lo, hi = float(other["min"]), float(other["max"])
+        _automate(eng, ids["Pads"], other["control"], lo + (hi - lo) * 0.25, lo + (hi - lo) * 0.75)
+        facts["pads_other_lane"] = other["control"]
+        eng.tool("session_save")
+        facts["ids"] = ids
+        facts["keys_cutoff_control"] = cut["control"]
+    finally:
+        eng.close()
+    cfg = Path(root) / "home" / "Library" / "Preferences" / ("Hypnomix" + "9")      # the engine's own config folder
+    cfg.mkdir(parents=True, exist_ok=True)
+    (cfg / "plugin_blocklist.txt").write_text(f"{BLOCKED_ID}\tKept out by hand\n", encoding="utf-8")
+    return facts
+
+
+@unittest.skipUnless(NAMED, SKIP_WHY)
+class EngineContract(unittest.TestCase):
+    """The session from build_session, reopened with ACE EQ kept out, the app's own daw.Engine attached to it."""
+
+    @classmethod
+    def setUpClass(cls):
+        from hypnomix.app import daw as DW
+        if ENGINE is None:          # named but not there: a CI job that fetched nothing must fail, not skip
+            raise AssertionError(f"{ENGINE_ENV}={NAMED!r} is not a program that can run")
+        cls.root = TMP.make("work")
+        cls.headless = None
+        try:
+            cls.facts = build_session(cls.root)
+            cls.headless = Headless(cls.root, new=False)
+            cls.facts["reopen_sec"] = round(cls.headless.ready_sec, 1)
+            cls.engine = DW.Engine(binary=str(cls.root / "no-engine-here"), attach_url=cls.headless.url)
+            cls.engine.attach()
+            if not cls.engine.connected():
+                raise RuntimeError(f"the app could not attach to {cls.headless.url}: {cls.engine.error}")
+            vox = cls.facts["ids"]["Vox"]
+            cls.vox_info = cls.headless.tool("track_get_info", {"id": vox})
+            cls.lists_missing = isinstance(cls.vox_info.get("missingPlugins"), list)
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "headless", None) is not None:
+            cls.headless.close()
+            cls.headless = None
+        if os.environ.get("HYPNOMIX_CONTRACT_KEEP"):
+            print(f"\n(contract scratch kept: {cls.root})")
+        else:
+            shutil.rmtree(cls.root, ignore_errors=True)
+
+    def call(self, name, args):
+        from hypnomix.app import daw_measure_render as MR
+        return MR._engine_tool(self.engine, name, args, timeout=30.0)
+
+    # --- what the engine itself does: the facts the app's check is built on ------------------------------------------
+
+    def test_engine_keeps_the_blocklist_entry_and_leaves_the_plugin_out(self):
+        bl = self.headless.tool("plugin_blocklist", {"action": "list"})
+        self.assertIn(BLOCKED_ID, [e.get("id") for e in bl.get("entries") or []], json.dumps(bl))
+        names = [p.get("displayName") or p.get("name") for p in self.vox_info.get("plugins") or []]
+        self.assertIn("ACE Reverb", names, "the reopened session lost a plug-in that is not blocklisted")
+        self.assertNotIn(BLOCKED_NAME, names, "this engine now loads a blocklisted plug-in: recheck render_stubs")
+
+    def test_missing_plugins_capability_is_the_expected_one(self):
+        if EXPECT_MISSING in ("0", "1"):
+            self.assertEqual(self.lists_missing, EXPECT_MISSING == "1",
+                             f"HYPNOMIX_CONTRACT_EXPECT_MISSING={EXPECT_MISSING} but the engine "
+                             f"{'lists' if self.lists_missing else 'does not list'} missingPlugins")
+        if self.lists_missing:
+            mp = self.vox_info["missingPlugins"]
+            self.assertTrue(any(m.get("uniqueId") == BLOCKED_ID and m.get("blocklisted") for m in mp), json.dumps(mp))
+
+    # --- the app's own code, as a render runs it ------------------------------------------------------------------
+
+    def test_stub_check_names_the_kept_out_plugin_or_says_it_cannot_list(self):
+        from hypnomix.app import render_stubs as RS
+        res = RS.check_render_stubs(self.call)
+        self.assertTrue(res["checked"], res)
+        if self.lists_missing:
+            self.assertEqual([(s["name"], s["track"]) for s in res["stubs"]], [(BLOCKED_NAME, "Vox")], res)
+            self.assertIn("ACE EQ on Vox", res["message"])
+        else:
+            self.assertEqual(res["stubs"], [], res)
+            self.assertIn("cannot list plug-ins it left out", res["message"])
+            self.assertEqual(res.get("unverified"), [BLOCKED_ID], res)
+
+    def test_render_warnings_are_never_silent_about_the_kept_out_plugin(self):
+        from hypnomix.app import daw_measure_render as MR
+        lines = MR.render_stub_warnings(self.engine)
+        want = "ACE EQ on Vox" if self.lists_missing else "cannot list plug-ins it left out"
+        self.assertTrue(any(want in line for line in lines), lines)
+        self.assertFalse(any(line.startswith("Could not check") for line in lines), lines)
+
+    def test_dawreview_report_lists_the_stub(self):
+        from hypnomix.app import dawreview as DR
+        rep = DR.render_stub_report(self.engine)
+        self.assertEqual(rep["stubs"], ["ACE EQ on Vox"] if self.lists_missing else [], rep)
+        self.assertTrue(rep["lines"], rep)
+
+    def test_remix_stub_check_gives_the_release_gate_the_names(self):
+        from hypnomix.app import daw_remix as RM
+        res = RM.remix_stub_check(self.engine)
+        self.assertTrue(res["checked"], res)
+        self.assertEqual(res["names"], ["ACE EQ on Vox"] if self.lists_missing else [], res)
+        self.assertTrue(res["message"], res)
+
+    def test_sampler_filter_off_warns_only_for_its_own_cutoff_lane(self):
+        from hypnomix.app import render_stubs as RS
+        res = RS.sampler_filter_warnings(self.call)
+        self.assertTrue(res["checked"], res)
+        self.assertEqual(len([w for w in res["warnings"] if "The sampler on Keys" in w]), 1, res)
+        # Pads: EQ8's parameter 17 is automated, the sampler's own Filter Cutoff (also its parameter 17) is not
+        self.assertFalse(any("Pads" in w for w in res["warnings"]), res)
+
+    def test_plain_render_is_the_right_length_and_not_silent(self):
+        from hypnomix.app import daw_measure_render as MR
+        code, out = MR.render_and_measure({"start_sec": 1.0, "duration_sec": 4.0}, engine=self.engine)
+        self.assertEqual(code, 200, out)
+        m = out["metrics"]
+        self.assertAlmostEqual(m["duration_sec"], 4.0, delta=0.02, msg=m)
+        self.assertGreater(m["sample_peak_dbfs"], -40.0, m)       # the -12 dBFS tone through ACE Reverb
+        self.assertGreater(m["rms_dbfs"], -50.0, m)
+        want = "ACE EQ on Vox" if self.lists_missing else "cannot list plug-ins it left out"
+        self.assertTrue(any(want in w for w in out.get("render_warnings") or []), out.get("render_warnings"))
+
+
+if __name__ == "__main__":
+    unittest.main()
