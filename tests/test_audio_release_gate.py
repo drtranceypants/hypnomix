@@ -821,5 +821,50 @@ class ReleaseGateEdgeFiles(unittest.TestCase):
         self.assertTrue(all(v <= PER_CHECK_LISTEN_CAP for v in per.values()), per)
 
 
+class ReleaseGateCliExitCodes(unittest.TestCase):
+    """1221 ratchet: a file the gate could not check exited 1, the same as a mix that failed a check."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="test_release_gate_cli_")
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _run(self, argv):
+        buf = io.StringIO()
+        err = io.StringIO()
+        from contextlib import redirect_stderr
+        with redirect_stdout(buf), redirect_stderr(err):
+            rc = release_gate_cli(argv)
+        return rc, buf.getvalue(), err.getvalue()
+
+    def test_a_missing_file_is_an_error_not_a_failed_mix(self):
+        rc, out, _ = self._run([str(self.dir / "no such mix.wav"), "--json"])
+        self.assertEqual(rc, 2)
+        rep = json.loads(out)
+        self.assertFalse(rep["ok"])
+        self.assertEqual(rep["status"], "ERROR")
+        self.assertTrue(rep["error"])
+
+    def test_a_file_that_is_not_audio_is_an_error_with_words(self):
+        bad = self.dir / "notes.wav"
+        bad.write_text("this is not audio\r\n", encoding="utf-8")
+        rc, out, err = self._run([str(bad)])
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn("could not check", err)
+
+    def test_a_failed_check_still_exits_1(self):
+        sr = 48000
+        t = np.arange(6 * sr) / sr
+        x = 0.3 * np.sin(2 * np.pi * 220 * t)
+        path = self.dir / "polarity.wav"
+        sf.write(str(path), np.stack([x, -x], axis=1).astype("float32"), sr, subtype="FLOAT")
+        rc, out, _ = self._run([str(path), "--json"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(out)["status"], "FAIL")
+
+
 if __name__ == "__main__":
     unittest.main()

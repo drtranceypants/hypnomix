@@ -39,6 +39,10 @@ CLI:
     python -m hypnomix.ears.release_gate render.wav [--reference orig.wav] \
         [--vocal-stem vox.wav] [--backing-stem band.wav] \
         [--profile master|premaster|remix|import] [--expected-duration 180.0] [--json]
+
+    Exit codes: 0 = pass, 1 = the audio failed a check, 2 = the gate could not check it (a missing
+    or unreadable file, a bad option, an internal error). A script can tell "this mix needs work"
+    from "nothing was checked". With --json a crash prints {"ok": false, "status": "ERROR", "error": ...}.
 """
 from __future__ import annotations
 
@@ -53,6 +57,8 @@ import soundfile as sf
 from scipy.fft import ifft, rfft
 from scipy.ndimage import uniform_filter1d
 from scipy.signal import butter, resample_poly, sosfilt
+
+EXIT_PASS, EXIT_FAIL, EXIT_ERROR = 0, 1, 2     # CLI exit codes: passed, failed a check, could not check
 
 VALID_PROFILES = ("master", "premaster", "remix", "import")
 SAME_LENGTH_PROFILES = ("master", "premaster", "import")
@@ -2194,17 +2200,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             expected_duration_s=args.expected_duration,
         )
     except Exception as exc:
+        # Not a verdict on the audio: the gate could not check it. Exit 2 (as argparse does for a bad option) so a
+        # script running the gate can tell "this mix failed a check" (1) from "nothing was checked".
         if args.json:
-            print(json.dumps({"ok": False, "status": "FAIL", "error": str(exc)}, indent=2))
+            print(json.dumps({"ok": False, "status": "ERROR", "error": str(exc)}, indent=2))
         else:
-            print(f"Audio Release Gate [FAIL] — {exc}", file=sys.stderr)
-        return 1
+            print(f"Audio Release Gate [ERROR] could not check this file: {exc}", file=sys.stderr)
+        return EXIT_ERROR
 
     if args.json:
         print(json.dumps(report, indent=2))
     else:
         print(_format_human_report(report))
-    return 0 if report["ok"] else 1
+    return EXIT_PASS if report["ok"] else EXIT_FAIL
 
 
 if __name__ == "__main__":
