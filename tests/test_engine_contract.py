@@ -137,6 +137,8 @@ class Headless:
                     self.p.wait(10)
                 except (OSError, subprocess.TimeoutExpired):
                     pass
+        if self.p.stdout:
+            self.p.stdout.close()
         self.log.close()
 
 

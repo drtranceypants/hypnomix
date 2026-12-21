@@ -477,27 +477,22 @@ def _render_via_engine(
     proc = subprocess.Popen(argv, **kw)
     url = f"http://127.0.0.1:{port}/mcp"
     try:
-        deadline = time.monotonic() + 60.0
-        ready = False
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                log(f"stem_import: headless engine exited early ({proc.returncode})")
-                return None
-            try:
-                _mcp_call(url, "initialize", {
-                    "protocolVersion": "2025-03-26",
-                    "capabilities": {},
-                    "clientInfo": {"name": "hypnomix-stem-import", "version": "1"},
-                }, 1, timeout=2.0)
-                tl = _mcp_call(url, "tools/list", {}, 2, timeout=3.0)
-                tool_names = {t.get("name") for t in (tl.get("tools") or []) if isinstance(t, dict)}
-                if "stems_export" in tool_names:
-                    ready = True
-                    break
-            except Exception:
-                time.sleep(0.25)
+        def _answers() -> bool:
+            _mcp_call(url, "initialize", {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "hypnomix-stem-import", "version": "1"},
+            }, 1, timeout=2.0)
+            tl = _mcp_call(url, "tools/list", {}, 2, timeout=3.0)
+            return "stems_export" in {t.get("name") for t in (tl.get("tools") or []) if isinstance(t, dict)}
+
+        # a busy computer can take more than a minute to start it: keep waiting while the process lives (up to 5 min)
+        ready, why = daw.wait_engine_ready(proc, _answers, say=lambda line: log(f"stem_import: {line}"))
         if not ready:
-            log("stem_import: headless engine MCP did not become ready in time; using offline renderer")
+            if proc.poll() is not None:
+                log(f"stem_import: headless engine exited early ({proc.returncode}); using offline renderer")
+            else:
+                log(f"stem_import: headless engine MCP did not become ready ({why}); using offline renderer")
             return None
 
         if mode == "stems-dry":

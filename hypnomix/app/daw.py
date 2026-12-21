@@ -2366,6 +2366,35 @@ def free_port():
         return so.getsockname()[1]
 
 
+ENGINE_PATIENCE_SEC = 60.0      # a headless engine slower than this is said to be slow, not given up on
+ENGINE_WAIT_LIMIT_SEC = 300.0   # ... until this: a live engine that has not answered in 5 minutes is stuck
+
+
+def wait_engine_ready(proc, probe, say=None, patience=ENGINE_PATIENCE_SEC, limit=ENGINE_WAIT_LIMIT_SEC, interval=0.25):
+    """Wait for a headless engine this app started to answer: probe() returns True once it does (it may raise before).
+
+    A busy computer can take well over a minute to start the engine, so the wait does not end after `patience` seconds
+    while the process is alive: it says so through say() (once, then each minute) and keeps going up to `limit`. It ends at
+    once when the process stops. -> (True, "") or (False, the plain reason)."""
+    t0 = time.monotonic()
+    next_note = patience
+    while True:
+        if proc.poll() is not None:
+            return False, f"the engine stopped before it was ready (exit code {proc.returncode})"
+        try:
+            if probe():
+                return True, ""
+        except Exception:  # noqa: BLE001 - not listening yet, or not answering yet: both mean "keep waiting"
+            pass
+        waited = time.monotonic() - t0
+        if waited >= limit:
+            return False, f"the engine was still not ready after {limit:.0f} s (it is running but does not answer)"
+        if say is not None and waited >= next_note:
+            say(f"the engine is still starting after {waited:.0f} s (the computer is busy); waiting up to {limit:.0f} s")
+            next_note += 60.0
+        time.sleep(interval)
+
+
 _mcp_conn_pool = threading.local()
 _MCP_SEND_RETRY_ERRORS = (
     BrokenPipeError,
